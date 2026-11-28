@@ -120,7 +120,7 @@ async function showView(view: string) {
 
   await viewport.setDisplaySets({
     displaySetId: volumeDisplaySetId,
-    options: { orientation, mode: 'volume' },
+    options: { orientation },
   });
 }
 

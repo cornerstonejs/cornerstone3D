@@ -128,13 +128,11 @@ const viewportType =
 renderingEngine.enableElement({ viewportId, type: viewportType, element });
 
 const viewport = renderingEngine.getViewport(viewportId);
-await viewport.setDisplaySets({
-  displaySetId,
-  options:
-    viewportType === ViewportType.PLANAR && displaySet.isReconstructable
-      ? { mode: 'volume' }
-      : undefined,
-});
+await viewport.setDisplaySets({ displaySetId });
+
+if (viewportType === ViewportType.PLANAR && displaySet.isReconstructable) {
+  await viewport.ensureVolume();
+}
 
 viewport.getDisplaySets(); // [{ displaySetId }] — reflects what was mounted
 ```

@@ -9,15 +9,19 @@ import {
 } from './utils/planarSeriesBothModes';
 
 const { Enums, utilities } = cornerstone3D;
-const { Events, BlendModes, InterpolationType } = Enums;
+const { Events, BlendModes, InterpolationType, OrientationAxis } = Enums;
 
 const renderingEngineId = utilities.uuidv4();
 
 const CASES = [
   ['a stack on the GPU', showStack, {}],
   ['a stack on the CPU', showStack, { renderBackend: 'cpu' }],
-  ['a volume on the GPU', showVolume, {}],
-  ['a volume on the CPU', showVolume, { renderBackend: 'cpu' }],
+  ['a volume on the GPU', showVolume, { orientation: OrientationAxis.AXIAL }],
+  [
+    'a volume on the CPU',
+    showVolume,
+    { orientation: OrientationAxis.AXIAL, renderBackend: 'cpu' },
+  ],
 ];
 
 /**

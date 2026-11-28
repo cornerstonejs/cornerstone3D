@@ -318,7 +318,8 @@ function setStackOnNextViewport(
  * `viewport.setVolumes` and of `setVolumesForViewports`. Each volume is
  * registered as a display set under an id of the viewport and the volume.
  * The orientation is that of the viewport options, unless `options` name
- * one. `options` are options of each display set.
+ * one, and the source is drawn from its volume also in the plane of its
+ * images (`ensureVolume`). `options` are options of each display set.
  * @param {object} viewport - A direct next planar viewport
  * @param {string[]} volumeIds - The ids of volumes that are in the cache
  * @param {object} options - Options of each display set
@@ -333,10 +334,13 @@ function setVolumesOnNextViewport(viewport, volumeIds, options = {}) {
       volumeId,
     });
 
-    return { displaySetId, options: { mode: 'volume', ...options } };
+    return { displaySetId, options };
   });
 
-  return viewport.setDisplaySets(...entries);
+  return viewport
+    .setDisplaySets(...entries)
+    .then(() => viewport.ensureVolume())
+    .then(() => undefined);
 }
 
 /**
@@ -436,7 +440,12 @@ function compareImages(
     );
   }
 
-  return runResembleComparison(imageDataURL, baseline.default, outputName, testName);
+  return runResembleComparison(
+    imageDataURL,
+    baseline.default,
+    outputName,
+    testName
+  );
 }
 
 /**
@@ -515,7 +524,12 @@ function compareWithCompatBaseline(imageDataURL, outputName, mode, testName) {
 // regressions.
 const KARMA_IMAGE_MISMATCH_THRESHOLD = 15;
 
-function runResembleComparison(imageDataURL, expectedDataUrl, outputName, testName) {
+function runResembleComparison(
+  imageDataURL,
+  expectedDataUrl,
+  outputName,
+  testName
+) {
   return new Promise((resolve, reject) => {
     resemble.outputSettings({
       useCrossOrigin: false,

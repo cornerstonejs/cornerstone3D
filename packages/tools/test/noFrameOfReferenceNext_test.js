@@ -251,8 +251,9 @@ describe('Images without a frame of reference on direct next planar viewports --
     await showStackAt(stack, 'noFrame:stack', imageIds, 3);
     await volume.setDisplaySets({
       displaySetId: 'noFrame:volume',
-      options: { orientation: OrientationAxis.ACQUISITION, mode: 'volume' },
+      options: { orientation: OrientationAxis.ACQUISITION },
     });
+    await volume.ensureVolume();
     await renderAndWait(volume);
 
     const stackRef = stack.getViewReference();
@@ -315,8 +316,9 @@ describe('Images without a frame of reference on direct next planar viewports --
     await showStackAt(stack, 'noFrame:earlier', imageIds, 1);
     await volume.setDisplaySets({
       displaySetId: 'noFrame:earlierVolume',
-      options: { orientation: OrientationAxis.ACQUISITION, mode: 'volume' },
+      options: { orientation: OrientationAxis.ACQUISITION },
     });
+    await volume.ensureVolume();
     await renderAndWait(volume);
 
     expect(saved.FrameOfReferenceUID).not.toBe(stack.getFrameOfReferenceUID());

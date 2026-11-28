@@ -185,7 +185,7 @@ async function run() {
 
   const viewport2: PlanarViewport = renderingEngine.getViewport(viewportId2);
 
-  await viewport2.setDisplaySets({ displaySetId, options: { mode: 'volume' } });
+  await viewport2.setDisplaySets({ displaySetId });
   viewport2.setDisplaySetAppearance(displaySetId, ctPresentation());
 
   const geometryIds = await createAndCacheGeometriesFromSurfaces();

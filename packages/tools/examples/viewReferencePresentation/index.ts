@@ -499,8 +499,8 @@ async function run() {
           renderingEngine.getViewport<PlanarViewport>(viewportId);
         await volumeViewport.setDisplaySets({
           displaySetId,
-          options: { mode: 'volume' },
         });
+        await volumeViewport.ensureVolume();
         volumeViewport.setDisplaySetAppearance(displaySetId, ctPresentation());
       })
   );

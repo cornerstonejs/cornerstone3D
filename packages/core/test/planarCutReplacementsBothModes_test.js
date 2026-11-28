@@ -155,7 +155,6 @@ describe('What a caller uses in place of cut planar members, in stack mode and i
       const empty = createNextViewport(renderingEngine, 'emptyURI');
       const options = {
         orientation: OrientationAxis.ACQUISITION,
-        mode: 'volume',
       };
 
       [
@@ -171,6 +170,7 @@ describe('What a caller uses in place of cut planar members, in stack mode and i
         { displaySetId: 'uri:source', options },
         { displaySetId: 'uri:overlay', options }
       );
+      await fused.ensureVolume();
       await renderAndWait(fused);
 
       expect(fused.getCurrentMode()).toBe('volume');

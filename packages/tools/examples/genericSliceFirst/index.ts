@@ -900,7 +900,6 @@ async function mountViewport(
       displaySetId,
       options: {
         orientation: spec.orientation,
-        mode: 'volume' as const,
         initialImageIdIndex: initialImageIdIndexes[displaySetId],
       },
     }))

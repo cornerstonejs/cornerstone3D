@@ -226,7 +226,7 @@ describe('slice first decision', () => {
     imageIds: Array.from({ length: 10 }, (_, i) => `ct:${i}`),
     volumeId: 'ct-volume',
   };
-  const VOLUME_MODE = { mode: 'volume' };
+  const VOLUME_MODE = { preferVolumePath: true };
   let service;
   let volume;
 
@@ -291,13 +291,15 @@ describe('slice first decision', () => {
 
   it('lets the option of the display set win over the global value', () => {
     expect(
-      service.select(dataSet, { mode: 'volume', sliceFirst: true }).renderMode
+      service.select(dataSet, { preferVolumePath: true, sliceFirst: true })
+        .renderMode
     ).toBe(PlanarRenderModeId.VTK_CPU_SLICE);
 
     setSliceFirst(true);
 
     expect(
-      service.select(dataSet, { mode: 'volume', sliceFirst: false }).renderMode
+      service.select(dataSet, { preferVolumePath: true, sliceFirst: false })
+        .renderMode
     ).toBe(PlanarRenderModeId.VTK_GPU_VOLUME_SLICE);
   });
 
@@ -312,14 +314,14 @@ describe('slice first decision', () => {
 
     expect(
       service.select(dataSet, {
-        mode: 'volume',
+        preferVolumePath: true,
         sliceFirst: true,
         renderBackend: 'cpu',
       }).renderMode
     ).toBe(PlanarRenderModeId.CANVAS_CPU_SLICE);
     expect(
       service.select(dataSet, {
-        mode: 'volume',
+        preferVolumePath: true,
         sliceFirst: true,
         renderBackend: 'test:plain',
       }).renderMode
@@ -340,14 +342,15 @@ describe('slice first decision', () => {
     expect(
       service.select(
         { imageIds: dataSet.imageIds, volumeId: 'not-cached' },
-        { mode: 'volume', sliceFirst: true }
+        { preferVolumePath: true, sliceFirst: true }
       ).renderMode
     ).toBe(PlanarRenderModeId.VTK_GPU_VOLUME_SLICE);
 
     volume = createVolume({ numberOfComponents: 3 });
 
     expect(
-      service.select(dataSet, { mode: 'volume', sliceFirst: true }).renderMode
+      service.select(dataSet, { preferVolumePath: true, sliceFirst: true })
+        .renderMode
     ).toBe(PlanarRenderModeId.VTK_GPU_VOLUME_SLICE);
   });
 
@@ -359,18 +362,18 @@ describe('slice first decision', () => {
 
     expect(
       service.select(segmentation, {
-        mode: 'volume',
+        preferVolumePath: true,
         sliceFirst: true,
         role: 'overlay',
       }).renderMode
     ).toBe(PlanarRenderModeId.VTK_GPU_VOLUME_SLICE);
     expect(
-      service.select(segmentation, { mode: 'volume', sliceFirst: true })
+      service.select(segmentation, { preferVolumePath: true, sliceFirst: true })
         .renderMode
     ).toBe(PlanarRenderModeId.VTK_GPU_VOLUME_SLICE);
     expect(
       service.select(segmentation, {
-        mode: 'volume',
+        preferVolumePath: true,
         sliceFirst: true,
         role: 'source',
       }).renderMode
@@ -385,7 +388,7 @@ describe('slice first decision', () => {
 
     expect(
       service.select(dataSet, {
-        mode: 'volume',
+        preferVolumePath: true,
         sliceFirst: true,
         slabThickness: 10,
         blendMode: BlendModes.MAXIMUM_INTENSITY_BLEND,
@@ -393,7 +396,7 @@ describe('slice first decision', () => {
     ).toBe(PlanarRenderModeId.VTK_GPU_VOLUME_SLICE);
     expect(
       service.select(dataSet, {
-        mode: 'volume',
+        preferVolumePath: true,
         sliceFirst: true,
         slabThickness: 2,
         blendMode: BlendModes.AVERAGE_INTENSITY_BLEND,
@@ -401,7 +404,7 @@ describe('slice first decision', () => {
     ).toBe(PlanarRenderModeId.VTK_GPU_VOLUME_SLICE);
     expect(
       service.select(dataSet, {
-        mode: 'volume',
+        preferVolumePath: true,
         sliceFirst: true,
         slabThickness: 1,
         blendMode: BlendModes.MAXIMUM_INTENSITY_BLEND,
@@ -447,11 +450,11 @@ describe('slice first decision', () => {
 
   it('does not change whether a data set can render', () => {
     expect(
-      service.canRender(dataSet, { mode: 'volume', sliceFirst: true })
+      service.canRender(dataSet, { preferVolumePath: true, sliceFirst: true })
     ).toBe(true);
     expect(
       service.canRender(dataSet, {
-        mode: 'volume',
+        preferVolumePath: true,
         sliceFirst: true,
         slabThickness: 1000,
       })
@@ -1828,7 +1831,6 @@ describe('PlanarViewport with slice first (render path)', () => {
       displaySetId: displaySetId,
       options: {
         orientation: OrientationAxis.AXIAL,
-        mode: 'volume',
         sliceFirst: true,
         ...options,
       },
@@ -2352,13 +2354,12 @@ describe('PlanarViewport with slice first (render path)', () => {
     await viewport.setDisplaySets(
       {
         displaySetId: displaySetId,
-        options: { orientation: OrientationAxis.AXIAL, mode: 'volume' },
+        options: { orientation: OrientationAxis.AXIAL },
       },
       {
         displaySetId: overlayId,
         options: {
           orientation: OrientationAxis.AXIAL,
-          mode: 'volume',
           sliceFirst: false,
         },
       }

@@ -227,7 +227,6 @@ async function run() {
           .getViewport<PlanarViewport>(volumeViewportId)
           .setDisplaySets({
             displaySetId: volumeDisplaySetId,
-            options: { mode: 'volume' },
           })
     )
   );

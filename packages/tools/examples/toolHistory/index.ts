@@ -272,7 +272,7 @@ async function run() {
     volumeId,
   });
 
-  await viewport.setDisplaySets({ displaySetId, options: { mode: 'volume' } });
+  await viewport.setDisplaySets({ displaySetId });
 
   // Render the image
   viewport.render();

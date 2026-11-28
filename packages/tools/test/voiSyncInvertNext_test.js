@@ -87,14 +87,19 @@ async function registerVolume() {
  * them with a VOI synchronizer that syncs the invert, the first viewport as
  * the source.
  */
-async function showAndLink(viewports, displaySetId, options = {}) {
+async function showAndLink(viewports, displaySetId, asVolume = false) {
   const synchronizer = synchronizers.createVOISynchronizer(synchronizerId, {
     syncInvertState: true,
     syncColormap: true,
   });
 
   for (const viewport of viewports) {
-    await viewport.setDisplaySets({ displaySetId, options });
+    await viewport.setDisplaySets({ displaySetId });
+
+    if (asVolume) {
+      await viewport.ensureVolume();
+    }
+
     await renderAndWait(viewport);
   }
 
@@ -148,7 +153,7 @@ describe('VOI synchronizer on direct next planar viewports -- ', () => {
     const [source, target] = createNextViewports(renderingEngine);
     const displaySetId = await registerVolume();
 
-    await showAndLink([source, target], displaySetId, { mode: 'volume' });
+    await showAndLink([source, target], displaySetId, true);
 
     expect(source.getCurrentMode()).toBe('volume');
     expect(Boolean(invertOf(target))).toBe(false);
@@ -243,12 +248,18 @@ describe('VOI synchronizer on direct next planar viewports -- ', () => {
         synchronizer.add({ renderingEngineId, viewportId: viewport.id });
       });
 
-      await first.setDisplaySets({ displaySetId, options: { mode } });
-      await renderAndWait(first);
-      await second.setDisplaySets({ displaySetId, options: { mode } });
-      await renderAndWait(second);
-      await first.setDisplaySets({ displaySetId, options: { mode } });
-      await renderAndWait(first);
+      const show = async (viewport) => {
+        await viewport.setDisplaySets({
+          displaySetId,
+          options:
+            mode === 'volume' ? { orientation: OrientationAxis.AXIAL } : {},
+        });
+        await renderAndWait(viewport);
+      };
+
+      await show(first);
+      await show(second);
+      await show(first);
 
       expect(first.getCurrentMode()).toBe(mode);
       expect(first.getDisplaySetAppearance(displaySetId)).toEqual({});

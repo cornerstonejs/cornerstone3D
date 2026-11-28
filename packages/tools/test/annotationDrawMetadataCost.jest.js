@@ -233,8 +233,12 @@ describe('The metadata calls of a draw of the annotations', () => {
     });
     await viewport.setDisplaySets({
       displaySetId: `cost-${mode}-${slices}`,
-      options: { mode, initialImageIdIndex },
+      options: { initialImageIdIndex },
     });
+
+    if (mode === 'volume') {
+      await viewport.ensureVolume();
+    }
     counter = addCountingProvider();
 
     return { viewport, imageIds };

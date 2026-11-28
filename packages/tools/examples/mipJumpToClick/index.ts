@@ -226,18 +226,15 @@ async function run() {
 
   await ctViewport.setDisplaySets({
     displaySetId: ctDisplaySetId,
-    options: { mode: 'volume' },
   });
 
   await ptViewport.setDisplaySets({
     displaySetId: ptDisplaySetId,
-    options: { mode: 'volume' },
   });
   ptViewport.setDisplaySetAppearance(ptDisplaySetId, petPresentation());
 
   await mipViewport.setDisplaySets({
     displaySetId: ptDisplaySetId,
-    options: { mode: 'volume' },
   });
   mipViewport.setDisplaySetAppearance(ptDisplaySetId, {
     ...petPresentation(),

@@ -129,7 +129,7 @@ test('enable -> disable -> re-enable the same element yields a live, distinct vi
     type: ViewportType.PLANAR,
     element,
     defaultOptions: {
-      orientation: OrientationAxis.AXIAL,
+      orientation: OrientationAxis.ACQUISITION,
     },
   });
 
@@ -141,7 +141,7 @@ test('enable -> disable -> re-enable the same element yields a live, distinct vi
   await secondViewport.setDisplaySets({
     displaySetId,
     options: {
-      orientation: OrientationAxis.AXIAL,
+      orientation: OrientationAxis.ACQUISITION,
       renderBackend: RenderBackends.GPU,
     },
   });
@@ -632,7 +632,7 @@ test('a 2x2 grid of viewports on one engine renders independently; disabling one
       type: ViewportType.PLANAR,
       element,
       defaultOptions: {
-        orientation: OrientationAxis.AXIAL,
+        orientation: OrientationAxis.ACQUISITION,
       },
     });
   }

@@ -167,13 +167,12 @@ async function showNextVolumes(viewport, volumeIds, orientation) {
 
     return {
       displaySetId,
-      options: index
-        ? { role: 'overlay', orientation, mode: 'volume' }
-        : { orientation, mode: 'volume' },
+      options: index ? { role: 'overlay', orientation } : { orientation },
     };
   });
 
   await viewport.setDisplaySets(...entries);
+  await viewport.ensureVolume();
   await renderAndWait(viewport);
 }
 

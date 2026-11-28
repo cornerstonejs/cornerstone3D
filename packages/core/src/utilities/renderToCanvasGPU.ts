@@ -215,17 +215,19 @@ export default function renderToCanvasGPU(
 }
 
 /**
- * Shows a volume of the cache on a planar viewport, in the orientation of the
- * viewport options, at the middle image of the volume when that orientation
- * is the acquisition plane. The volume is registered as the display set
- * `displaySetId`.
+ * Shows a volume of the cache on a planar viewport as a volume, in the
+ * orientation of the viewport options, at the middle image of the volume
+ * when that orientation is the plane of its images. The volume is registered
+ * as the display set `displaySetId`. A mount with no orientation draws the
+ * images, so the display set is moved to the volume after it
+ * (`ensureVolume`).
  *
  * @param viewport - The planar viewport
  * @param volume - The volume to show
  * @param displaySetId - The id to register the volume under
- * @returns The promise of `setDisplaySets`
+ * @returns A promise that resolves when the volume is mounted
  */
-function showVolume(
+async function showVolume(
   viewport: PlanarViewport,
   volume: IVolume,
   displaySetId: string
@@ -235,11 +237,11 @@ function showVolume(
     volumeId: volume.volumeId,
   });
 
-  return viewport.setDisplaySets({
+  await viewport.setDisplaySets({
     displaySetId,
     options: {
-      mode: 'volume',
       initialImageIdIndex: Math.floor(volume.imageIds.length / 2),
     },
   });
+  await viewport.ensureVolume();
 }

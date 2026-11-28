@@ -717,6 +717,7 @@ describe('cameraSyncCallback', () => {
       getResolvedView: jest.fn(() => ({ toICamera: () => camera })),
       getFrameOfReferenceUID: jest.fn(() => frameOfReferenceUID),
       getCurrentMode: jest.fn(() => mode),
+      canRenderOrientation: jest.fn(() => mode !== 'stack'),
       getScale: jest.fn(() => scale),
       getNumberOfSlices: jest.fn(() => slices.count),
       getSliceIndex: jest.fn(() => slices.index),
@@ -1011,7 +1012,7 @@ describe('cameraSyncCallback', () => {
     );
   });
 
-  it('turns a volume target of another plane through a view reference of the plane and the point of the source, and gives a stack of another plane nothing', () => {
+  it('turns a target of another plane through a view reference of the plane and the point of the source, and gives a target that cannot render that plane nothing', () => {
     const camera = makeCamera({
       focalPoint: [1, 2, 3],
       viewPlaneNormal: [0, 0, -1],

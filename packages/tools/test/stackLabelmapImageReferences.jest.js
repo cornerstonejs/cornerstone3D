@@ -236,7 +236,7 @@ describe('The labelmap images of the images of a stack', () => {
     displaySetRegistry.add(displaySetId, { imageIds: stackImageIds });
     await viewport.setDisplaySets({
       displaySetId,
-      options: { mode: 'stack', initialImageIdIndex },
+      options: { initialImageIdIndex },
     });
   }
 

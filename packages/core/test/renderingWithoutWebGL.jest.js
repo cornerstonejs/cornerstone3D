@@ -166,7 +166,7 @@ describe('Rendering on a device without WebGL', () => {
         PlanarRenderModeId.CANVAS_FRAME
       );
       expect(
-        service.select(VOLUME_DATASET, { mode: 'volume' }).renderMode
+        service.select(VOLUME_DATASET, { preferVolumePath: true }).renderMode
       ).toBe(PlanarRenderModeId.CANVAS_CPU_SLICE);
     } finally {
       getVolumeSpy.mockRestore();

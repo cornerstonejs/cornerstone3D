@@ -20,6 +20,12 @@ an alias of `Enums`, the namespace import, or `const { ViewportType } = Enums`.
 - An `ORTHOGRAPHIC` viewport input without an orientation gets the 5.x
   default written out: `defaultOptions: { orientation: Enums.OrientationAxis.AXIAL }`,
   or `orientation` added first to its `defaultOptions`.
+- A `STACK` viewport input (also `type: 'stack'`) loses the `orientation` of
+  its `defaultOptions`, and options that say nothing else go with it. A 5.x
+  stack viewport did not read it; a 6.0 planar mount with no orientation of
+  its own takes the one of the viewport options, and any orientation but
+  `ACQUISITION` shows a cut of the volume of the images in place of the
+  images. Options that the step cannot read (a name, a spread) are left.
 - `viewport.type === ViewportType.STACK` becomes
   `viewport.getCurrentMode() === 'stack'`, `ORTHOGRAPHIC` `'volume'`; the
   same for `!==` and for the strings `'stack'` and `'orthographic'`. Only on
@@ -45,6 +51,7 @@ an alias of `Enums`, the namespace import, or `const { ViewportType } = Enums`.
 - Review: each `AXIAL` written for an `ORTHOGRAPHIC` viewport, and an
   `ORTHOGRAPHIC` whose orientation the codemod cannot see (a conditional
   type, a variable).
+- Review: each `orientation` deleted from the options of a `STACK` viewport.
 - Review: a function (a declaration, an arrow, a method) in which the
   rewrite turns a return of `STACK` and a return of `ORTHOGRAPHIC` into
   `PLANAR`

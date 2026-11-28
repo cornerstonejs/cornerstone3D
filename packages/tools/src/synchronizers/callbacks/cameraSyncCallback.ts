@@ -364,8 +364,11 @@ function getViewUpFramingTowards(
  * the view up, and with `moveSlice` the slice of its own grid nearest to the
  * position of `from`. A view of one frame of reference that shows another
  * plane turns to the plane of `from` first, through a view reference of the
- * plane and the point, as the 5.x camera did; a stack cannot turn and takes
- * nothing. A view of another frame of reference takes the parallel scale
+ * plane and the point, as the 5.x camera did; a view that draws its images
+ * moves to the volume of those images for it (`ensureVolume`) and shows the
+ * plane once the volume is mounted, and one whose images form no regular
+ * grid cannot turn and takes nothing. A view of another frame of reference
+ * takes the parallel scale
  * only. Nothing is written when `to` has all of it. A 3D view as `from` is
  * a view of its direction, its view up and its focal point, neither turned
  * in its plane nor flipped, whose scale is the half height of its canvas at
@@ -387,16 +390,19 @@ function followPlanarView(
     sameFrame &&
     !areParallel(camera.viewPlaneNormal, from.camera.viewPlaneNormal)
   ) {
-    if (to.viewport.getCurrentMode() === 'stack') {
+    const viewPlaneNormal = [...from.camera.viewPlaneNormal] as Types.Point3;
+    const viewUp = from.camera.viewUp
+      ? ([...from.camera.viewUp] as Types.Point3)
+      : undefined;
+
+    if (!to.viewport.canRenderOrientation({ viewPlaneNormal, viewUp })) {
       return false;
     }
 
     to.viewport.setViewReference({
       FrameOfReferenceUID: frameOfReferenceUID,
-      viewPlaneNormal: [...from.camera.viewPlaneNormal] as Types.Point3,
-      viewUp: from.camera.viewUp
-        ? ([...from.camera.viewUp] as Types.Point3)
-        : undefined,
+      viewPlaneNormal,
+      viewUp,
       cameraFocalPoint: [...from.camera.focalPoint] as Types.Point3,
     });
     camera = getPlanarCamera(to.viewport);

@@ -233,7 +233,7 @@ describe('The camera position synchronizer between direct next planar viewports 
     );
   });
 
-  it('leaves a stack target on its image when the source is a sagittal slice of a volume of the series, whose slice index counts in that view', async function () {
+  it('moves a stack target to the volume of its images and turns it to the plane of the source when the source is a sagittal slice of a volume of the series', async function () {
     const series = await createSeries({ id: 'cameraSyncSagittalToStack' });
     const source = createNextViewport(renderingEngine, 'sagittalToStackSource');
     const target = createNextViewport(renderingEngine, 'sagittalToStackTarget');
@@ -242,6 +242,9 @@ describe('The camera position synchronizer between direct next planar viewports 
       orientation: OrientationAxis.SAGITTAL,
     });
     await showStack(target, series, 2);
+
+    expect(target.getCurrentMode()).toBe('stack');
+    expect(target.canRenderOrientation(OrientationAxis.SAGITTAL)).toBe(true);
 
     const synchronizer =
       synchronizers.createCameraPositionSynchronizer(synchronizerId);
@@ -253,14 +256,20 @@ describe('The camera position synchronizer between direct next planar viewports 
 
     source.scroll(1);
     await renderAndWait(source);
-    await waitFor(
-      () => source.getViewReference().sliceIndex === sliceIndex + 1,
-      1000
-    ).catch(() => undefined);
+    await waitFor(() => target.getCurrentMode() === 'volume');
     await renderAndWait(target);
 
+    const sourceNormal = source.getResolvedView().toICamera().viewPlaneNormal;
+    const targetNormal = target.getResolvedView().toICamera().viewPlaneNormal;
+
     expect(source.getViewReference().sliceIndex).toBe(sliceIndex + 1);
-    expect(target.getCurrentImageIdIndex()).toBe(2);
-    expect(target.getCurrentImageId()).toBe(series.imageIds[2]);
+    expect(target.getRenderPlan()[0].slice).toBe('cpu');
+    expect(
+      Math.abs(
+        sourceNormal[0] * targetNormal[0] +
+          sourceNormal[1] * targetNormal[1] +
+          sourceNormal[2] * targetNormal[2]
+      )
+    ).toBeCloseTo(1, 4);
   });
 });

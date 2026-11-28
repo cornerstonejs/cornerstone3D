@@ -24,7 +24,6 @@ type PlanarVolumeViewport = Types.IViewport<
   addDisplaySet: (
     displaySetId: string,
     options: {
-      mode?: 'auto' | 'stack' | 'volume';
       orientation?: unknown;
       role?: 'source' | 'overlay';
       initialImageIdIndex?: number;
@@ -136,7 +135,6 @@ async function addLabelmapToPlanarVolumeViewport(args: {
     });
 
     await viewport.addDisplaySet(displaySetId, {
-      mode: 'volume',
       orientation: requestedOrientation,
       role: 'overlay',
       initialImageIdIndex: Math.min(

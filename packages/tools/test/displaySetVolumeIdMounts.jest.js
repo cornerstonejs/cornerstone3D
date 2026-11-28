@@ -198,7 +198,7 @@ describe('The volume id of a display set: one default, given at registration or 
     displaySetRegistry.add(displaySetId, { imageIds: full.imageIds });
     await viewport.setDisplaySets({
       displaySetId,
-      options: { mode: 'stack', volumeId: reducedVolumeId },
+      options: { volumeId: reducedVolumeId },
     });
 
     expect(viewport.getCurrentMode()).toBe('stack');
@@ -226,7 +226,8 @@ describe('The volume id of a display set: one default, given at registration or 
     const viewport3D = create3DViewport('default-3d');
 
     displaySetRegistry.add(displaySetId, { imageIds });
-    await planar.setDisplaySets({ displaySetId, options: { mode: 'volume' } });
+    await planar.setDisplaySets({ displaySetId });
+    await planar.ensureVolume();
     await viewport3D.setDisplaySets({ displaySetId });
 
     expect(planar.getCurrentMode()).toBe('volume');
@@ -251,8 +252,9 @@ describe('The volume id of a display set: one default, given at registration or 
     });
     await planar.setDisplaySets({
       displaySetId,
-      options: { mode: 'volume', volumeId: reducedVolumeId },
+      options: { volumeId: reducedVolumeId },
     });
+    await planar.ensureVolume();
     await viewport3D.setDisplaySets({
       displaySetId,
       options: { volumeId: reducedVolumeId },
@@ -277,12 +279,11 @@ describe('The volume id of a display set: one default, given at registration or 
     });
     await fullViewport.setDisplaySets({
       displaySetId,
-      options: { mode: 'volume', orientation: OrientationAxis.AXIAL },
+      options: { orientation: OrientationAxis.AXIAL },
     });
     await reducedViewport.setDisplaySets({
       displaySetId,
       options: {
-        mode: 'volume',
         orientation: OrientationAxis.AXIAL,
         volumeId: reducedVolumeId,
       },
@@ -312,9 +313,6 @@ describe('The volume id of a display set: one default, given at registration or 
     expect(planar.getVolumeId()).toBe(fullVolumeId);
     expect(planar.getImageIds()).toEqual(full.imageIds);
     expect(viewport3D.getVolumeId()).toBe(fullVolumeId);
-    await expect(
-      planar.setDisplaySets({ displaySetId, options: { mode: 'stack' } })
-    ).rejects.toThrow("mode 'stack'");
   });
 
   it('shows the volume with the default id for a mount that asks for a volume, also without a volumeId in the registration', async () => {
@@ -326,8 +324,8 @@ describe('The volume id of a display set: one default, given at registration or 
     displaySetRegistry.add(displaySetId, { imageIds });
     await viewport.setDisplaySets({
       displaySetId,
-      options: { mode: 'volume' },
     });
+    await viewport.ensureVolume();
 
     expect(viewport.getCurrentMode()).toBe('volume');
     expect(viewport.getVolumeIds()).toEqual([

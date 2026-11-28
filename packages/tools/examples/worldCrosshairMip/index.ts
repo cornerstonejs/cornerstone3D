@@ -260,7 +260,6 @@ async function run() {
         displaySetId: spec.isMip ? ptMipDisplaySetId : ctMprDisplaySetId,
         options: {
           orientation: spec.orientation,
-          mode: 'volume',
           initialImageIdIndex: Math.floor(
             (spec.isMip ? ptImageIds : ctImageIds).length / 2
           ),

@@ -71,7 +71,6 @@ describe('A planar mount that starts at a view reference -- ', () => {
     await viewport.setDisplaySets({
       displaySetId: 'initialViewReference',
       options: {
-        mode: 'volume',
         orientation: OrientationAxis.SAGITTAL,
         initialViewReference: {
           FrameOfReferenceUID: 'bothModesFrame',
@@ -95,7 +94,7 @@ describe('A planar mount that starts at a view reference -- ', () => {
 
     await source.setDisplaySets({
       displaySetId: 'initialViewReference',
-      options: { mode: 'volume', orientation: OrientationAxis.SAGITTAL },
+      options: { orientation: OrientationAxis.SAGITTAL },
     });
     await source.setImageIdIndex(20);
     await renderAndWait(source);
@@ -107,7 +106,6 @@ describe('A planar mount that starts at a view reference -- ', () => {
     await viewport.setDisplaySets({
       displaySetId: 'initialViewReference',
       options: {
-        mode: 'volume',
         orientation: OrientationAxis.SAGITTAL,
         initialViewReference: reference,
       },
@@ -131,7 +129,7 @@ describe('A planar mount that starts at a view reference -- ', () => {
     await viewport.setDisplaySets({
       displaySetId: 'initialViewReference',
       options: {
-        mode: 'volume',
+        orientation: OrientationAxis.AXIAL,
         initialViewReference: {
           FrameOfReferenceUID: 'bothModesFrame',
           referencedImageId,
@@ -154,7 +152,6 @@ describe('A planar mount that starts at a view reference -- ', () => {
     await viewport.setDisplaySets({
       displaySetId: 'initialViewReference',
       options: {
-        mode: 'stack',
         initialViewReference: { referencedImageId },
       },
     });
@@ -174,7 +171,6 @@ describe('A planar mount that starts at a view reference -- ', () => {
     await viewport.setDisplaySets({
       displaySetId: 'initialViewReference',
       options: {
-        mode: 'volume',
         orientation: OrientationAxis.SAGITTAL,
         initialViewReference: {
           FrameOfReferenceUID: 'bothModesFrame',
@@ -185,7 +181,7 @@ describe('A planar mount that starts at a view reference -- ', () => {
     });
     await reference.setDisplaySets({
       displaySetId: 'initialViewReference',
-      options: { mode: 'volume', orientation: OrientationAxis.SAGITTAL },
+      options: { orientation: OrientationAxis.SAGITTAL },
     });
     await renderAndWait(viewport);
 

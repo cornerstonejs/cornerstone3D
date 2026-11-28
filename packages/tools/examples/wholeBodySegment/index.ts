@@ -278,7 +278,6 @@ async function setUpDisplay() {
     ctViewports.map((viewport) =>
       viewport.setDisplaySets({
         displaySetId: ctDisplaySetId,
-        options: { mode: 'volume' },
       })
     )
   );
@@ -287,7 +286,6 @@ async function setUpDisplay() {
     ptViewports.map(async (viewport) => {
       await viewport.setDisplaySets({
         displaySetId: ptDisplaySetId,
-        options: { mode: 'volume' },
       });
       viewport.setDisplaySetAppearance(ptDisplaySetId, petPresentation());
     })

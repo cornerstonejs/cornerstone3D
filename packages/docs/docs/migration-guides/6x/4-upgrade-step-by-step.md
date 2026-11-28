@@ -361,8 +361,10 @@ are the work list of steps 3 to 8.
 **What can go wrong**
 
 - A planar viewport can change its mode. `setDisplaySets` with another display
-  set turns a stack into a volume. Ask for the mode when you need it, and do
-  not store it.
+  set turns a stack into a volume, and a viewport that draws images moves to
+  their volume in place when it is asked for another plane, for a slab or by
+  `ensureVolume()`. Ask for the mode when you need it, and do not store it;
+  `Events.RENDER_PLAN_CHANGED` tells when it changes.
 - `utilities.viewportIsInVolumeMode(viewport)` is true for a 3D viewport too.
 - A check for a member, such as `'setStack' in viewport` or
   `'setVolumes' in viewport`, is false for every 6.0 viewport, and a check
@@ -472,12 +474,14 @@ displaySetRegistry.add(displaySetId, {
 
 await viewport.setDisplaySets({
   displaySetId,
-  options: { orientation: Enums.OrientationAxis.AXIAL, mode: 'volume' },
+  options: { orientation: Enums.OrientationAxis.AXIAL },
 });
 ```
 
-`mode: 'volume'` asks for the volume: without it the viewport shows the
-images as a stack in their acquisition plane, also with a `volumeId`. The
+The orientation asks for the volume: a mount with no orientation, or
+`ACQUISITION`, draws the images in their own plane, also with a `volumeId`.
+For a volume in the plane of the images with no named orientation, call
+`await viewport.ensureVolume()` after the mount. The
 viewport takes the volume from the cache. When the volume is not there, the
 viewport makes it from the image ids and starts its load. Without a
 `volumeId` the viewport names the volume `utilities.getDefaultVolumeId(imageIds)`.
@@ -507,7 +511,13 @@ const viewports = viewportIds.map((viewportId) => {
 
 await Promise.all(
   viewports.map((viewport) =>
-    viewport.setDisplaySets({ displaySetId, options: { mode: 'volume' } })
+    viewport
+      .setDisplaySets({ displaySetId })
+      .then(() =>
+        viewport.type === Enums.ViewportType.PLANAR
+          ? viewport.ensureVolume()
+          : undefined
+      )
   )
 );
 ```
@@ -520,10 +530,20 @@ new display sets.
 
 **What can go wrong**
 
-- A planar viewport shows a volume when the mount asks for
-  `mode: 'volume'`. Without a mode the same images show as a stack in their
-  acquisition plane, whatever the registration gives: a `volumeId` names the
-  volume and never chooses the mode.
+- A planar viewport shows a volume when the mount, or the options of the
+  viewport, name an orientation other than `ACQUISITION`, also when that
+  orientation is the plane of the images. With no orientation the same
+  images show as a stack in their own plane, whatever the registration
+  gives: a `volumeId` names the volume and never chooses. A call of
+  `viewport.ensureVolume()` moves such a viewport to the volume in the plane
+  of its images. A planar mount has no `mode`.
+- A stack viewport of 5.x did not read an `orientation` in its options. A
+  planar mount with no orientation of its own takes it, so a pane whose
+  options name a plane and whose mount gives none shows a volume. Take the
+  orientation out of the options of a pane that shows a stack (the
+  `viewport-types` step does it for a `STACK` viewport input that it can
+  read), or pass `orientation: Enums.OrientationAxis.ACQUISITION` on the
+  mount.
 - A stack that is asked for an orientation other than its acquisition plane
   shows as a volume when its images form one. The mount throws when they do
   not. Ask `viewport.canRenderOrientation(orientation)` first.

@@ -226,7 +226,6 @@ async function initViewports(volume, elements) {
 
       await viewport.setDisplaySets({
         displaySetId,
-        options: { mode: 'volume' },
       });
       viewport.setDisplaySetAppearance(displaySetId, petPresentation());
     })

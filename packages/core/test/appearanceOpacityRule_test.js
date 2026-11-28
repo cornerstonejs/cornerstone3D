@@ -182,12 +182,15 @@ async function showSeries(viewport, series, path) {
   await viewport.setDisplaySets({
     displaySetId,
     options: {
-      mode: path.mode,
       orientation: OrientationAxis.ACQUISITION,
       ...(path.mode === 'stack' ? { initialImageIdIndex: 1 } : {}),
       ...path.options,
     },
   });
+
+  if (path.mode === 'volume') {
+    await viewport.ensureVolume();
+  }
 
   return displaySetId;
 }

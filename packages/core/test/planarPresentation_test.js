@@ -109,7 +109,7 @@ async function showVolumeOnNext(viewport, volumeId, options = {}) {
   });
   await viewport.setDisplaySets({
     displaySetId,
-    options: { mode: 'volume', orientation: OrientationAxis.AXIAL, ...options },
+    options: { orientation: OrientationAxis.AXIAL, ...options },
   });
 
   return displaySetId;
@@ -484,9 +484,9 @@ describe('Planar presentation, the opacity mapping of a colormap -- ', () => {
         volumeId: overlayId,
       });
       await viewport.addDisplaySet(overlayDisplaySetId, {
-        mode: 'volume',
         ...path.options,
       });
+      await viewport.ensureVolume(overlayDisplaySetId);
       viewport.setDisplaySetAppearance(sourceDisplaySetId, {
         voiRange: { lower: 0, upper: 252 },
       });

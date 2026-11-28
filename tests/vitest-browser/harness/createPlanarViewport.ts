@@ -41,6 +41,12 @@ export type HarnessRenderMode =
 
 export interface CreatePlanarViewportOptions {
   renderMode?: HarnessRenderMode;
+  /**
+   * The orientation of the viewport options and of the mount. A planar mount
+   * has no mode: the orientation chooses. Without one, a frame render mode
+   * takes ACQUISITION, which draws the images of the stack, and a
+   * volume-backed render mode takes AXIAL, which draws a cut of their volume.
+   */
   orientation?: Enums.OrientationAxis;
   width?: number;
   height?: number;
@@ -121,7 +127,6 @@ export async function createPlanarViewport(
   opts: CreatePlanarViewportOptions = {}
 ): Promise<PlanarViewportContext> {
   const renderMode = opts.renderMode ?? 'vtkFrame';
-  const orientation = opts.orientation ?? OrientationAxis.AXIAL;
   const width = opts.width ?? 400;
   const height = opts.height ?? 400;
   const viewportId = opts.viewportId ?? nextId('vitest-planar-viewport');
@@ -140,6 +145,9 @@ export async function createPlanarViewport(
     renderMode === 'canvasCpuSlice' ||
     drawsVolumeTexture;
   const isCpu = renderMode === 'canvasFrame' || renderMode === 'canvasCpuSlice';
+  const orientation =
+    opts.orientation ??
+    (isVolumeBacked ? OrientationAxis.AXIAL : OrientationAxis.ACQUISITION);
 
   if (isVolumeBacked) {
     ensureFakeVolumeLoaderRegistered();
@@ -221,13 +229,16 @@ export async function createPlanarViewport(
       options: {
         initialImageIdIndex: 0,
         orientation,
-        mode: isVolumeBacked ? 'volume' : 'stack',
         renderBackend: isCpu ? RenderBackends.CPU : RenderBackends.GPU,
         ...(isVolumeBacked && !isCpu
           ? { sliceFirst: !drawsVolumeTexture }
           : {}),
       },
     });
+
+    if (isVolumeBacked) {
+      await viewport.ensureVolume();
+    }
   } catch (error) {
     cleanup();
     throw error;

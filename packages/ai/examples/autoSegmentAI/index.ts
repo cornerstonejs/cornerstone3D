@@ -196,8 +196,8 @@ async function updateViewport() {
     viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
     await viewport.setDisplaySets({
       displaySetId: volumeDisplaySetId,
-      options: { mode: 'volume' },
     });
+    await viewport.ensureVolume();
     viewport.render();
   }
 

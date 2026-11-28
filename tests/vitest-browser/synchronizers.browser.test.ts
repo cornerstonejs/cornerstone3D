@@ -114,7 +114,7 @@ async function attachSharedViewport(
     type: ViewportType.PLANAR,
     element,
     defaultOptions: {
-      orientation: OrientationAxis.AXIAL,
+      orientation: OrientationAxis.ACQUISITION,
     },
   });
 
@@ -123,7 +123,7 @@ async function attachSharedViewport(
   await viewport.setDisplaySets({
     displaySetId: base.displaySetId,
     options: {
-      orientation: OrientationAxis.AXIAL,
+      orientation: OrientationAxis.ACQUISITION,
       renderBackend: RenderBackends.GPU,
     },
   });

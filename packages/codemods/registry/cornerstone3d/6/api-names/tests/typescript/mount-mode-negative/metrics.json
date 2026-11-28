@@ -1,0 +1,12 @@
+{
+  "cornerstone3d-6-review": [
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "29",
+        "rule": "setDisplaySets: the viewport is not shown, if it is a planar viewport a planar mount has no mode in 6.0: delete it; for mode: 'volume' give the mount an orientation other than ACQUISITION, or call await viewport.ensureVolume() after the mount when it shows the plane of the images"
+      },
+      "count": 1
+    }
+  ]
+}

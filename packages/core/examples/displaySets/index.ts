@@ -249,7 +249,7 @@ async function mountRow(row: Row) {
 
     const options =
       row.hint === 'volume'
-        ? { orientation: Enums.OrientationAxis.AXIAL, mode: 'volume' as const }
+        ? { orientation: Enums.OrientationAxis.AXIAL }
         : row.hint === 'stack'
           ? {
               initialImageIdIndex: Math.floor(

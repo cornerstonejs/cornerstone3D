@@ -599,6 +599,10 @@
         "name": "DICOM Reformats in MPR",
         "description": "Aligns MPR viewports to dicom acquisition orientations"
       },
+      "mprFromStack": {
+        "name": "MPR from a stack",
+        "description": "One CT in three panes: one mounted with no orientation, which draws the images, and a sagittal and a coronal pane. Shows the render plan of each pane while the crosshairs or a slab move the first pane to the volume."
+      },
       "overlayGrid": {
         "name": "Overlay Grid",
         "description": "Demonstrate overlay grid tool usage with three viewports one for each orientation"

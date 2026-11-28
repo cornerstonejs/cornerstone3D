@@ -169,7 +169,7 @@ async function showVolume(renderingEngine, viewportId, volumeId, options) {
   });
   await viewport.setDisplaySets({
     displaySetId,
-    options: { ...options, orientation: OrientationAxis.AXIAL, mode: 'volume' },
+    options: { ...options, orientation: OrientationAxis.AXIAL },
   });
   viewport.setDisplaySetAppearance(displaySetId, { voiRange: VOI_RANGE });
   await renderAndWait(viewport);
@@ -240,9 +240,9 @@ async function addFullLabelmap(viewport, volumeId) {
   await viewport.addDisplaySet(representationUID, {
     role: 'overlay',
     renderBackend: 'cpu',
-    mode: 'volume',
     initialImageIdIndex: 0,
   });
+  await viewport.ensureVolume(representationUID);
 
   const colours = vtkColorTransferFunction.newInstance();
 

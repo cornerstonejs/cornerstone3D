@@ -69,8 +69,8 @@ addButtonToToolbar({
     } else {
       await viewport.addDisplaySet(ptDisplaySetId, {
         role: 'overlay',
-        mode: 'volume',
       });
+      await viewport.ensureVolume(ptDisplaySetId);
 
       viewport.setDisplaySetAppearance(ptDisplaySetId, {
         colormap: {
@@ -198,7 +198,6 @@ async function run() {
 
   await viewport.setDisplaySets({
     displaySetId: ctDisplaySetId,
-    options: { mode: 'volume' },
   });
   viewport.setDisplaySetAppearance(ctDisplaySetId, ctPresentation());
 

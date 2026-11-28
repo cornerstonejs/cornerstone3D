@@ -95,9 +95,11 @@ async function showScene(renderingEngine, scene) {
   for (const viewport of viewports) {
     await viewport.setDisplaySets({
       displaySetId: 'destroyListenersVolume',
-      options:
-        viewport.type === ViewportType.PLANAR ? { mode: 'volume' } : undefined,
     });
+
+    if (viewport.type === ViewportType.PLANAR) {
+      await viewport.ensureVolume();
+    }
   }
 
   renderingEngine.render();

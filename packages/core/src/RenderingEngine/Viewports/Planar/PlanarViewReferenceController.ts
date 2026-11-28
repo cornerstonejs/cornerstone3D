@@ -90,6 +90,12 @@ export type PlanarViewReferenceHost = {
   ): Point3 | undefined;
   setImageIdIndex(imageIdIndex: number): Promise<string>;
   setViewState(viewStatePatch: Partial<PlanarViewState>): void;
+  /**
+   * Turns a source that is drawn from its images to the plane of a
+   * reference, by moving it to the volume of its images. False when the
+   * images cannot move, and nothing is turned then.
+   */
+  turnToViewReference(viewRef: ViewReference): boolean;
 };
 
 class PlanarViewReferenceController {
@@ -757,6 +763,14 @@ class PlanarViewReferenceController {
    * (`namesOnlyFrameOfReferencePlaneOrPoints`), moves nothing either: the
    * stack does not take it with navigation, so `setViewReference` and
    * `isReferenceViewable(ref, { withNavigation: true })` agree.
+   *
+   * A reference that names no image and has a `viewPlaneNormal` of another
+   * plane than the image on display (`asksForAnotherPlane`) is of what only
+   * a volume draws: the source moves to the volume of its images in place
+   * and then goes to the reference (`turnToViewReference` of the host). It
+   * moves nothing when the images form no regular grid.
+   * `isReferenceViewable` still answers for the images as they are drawn:
+   * ask it with `asVolume` for a reference that the volume could show.
    */
   private applyImageViewReference(
     referenceContext: PlanarReferenceContext,
@@ -776,6 +790,10 @@ class PlanarViewReferenceController {
 
     if (viewRef.referencedImageId || viewRef.referencedImageURI) {
       return false;
+    }
+
+    if (this.asksForAnotherPlane(referenceContext, viewRef, imageIds)) {
+      return this.host.turnToViewReference(viewRef);
     }
 
     if (
@@ -829,6 +847,58 @@ class PlanarViewReferenceController {
     }
 
     return false;
+  }
+
+  /**
+   * Whether a reference names a view plane that is not the plane of the
+   * image on display of a stack: its `viewPlaneNormal` is not parallel to the
+   * normal of that image. A reference of a volume that the viewport does not
+   * show, or of a display set that it does not show, asks for nothing here.
+   */
+  private asksForAnotherPlane(
+    referenceContext: PlanarReferenceContext,
+    viewRef: ViewReference,
+    imageIds: string[]
+  ): boolean {
+    const imageId =
+      imageIds[referenceContext.rendering.currentImageIdIndex ?? 0] ??
+      imageIds[0];
+    const imagePlane = imageId
+      ? metaData.get(MetadataModules.IMAGE_PLANE, imageId)
+      : undefined;
+
+    if (
+      !viewRef.viewPlaneNormal ||
+      !imagePlane?.rowCosines ||
+      !imagePlane.columnCosines
+    ) {
+      return false;
+    }
+
+    if (
+      viewRef.volumeId &&
+      !this.findPlanarReferenceContextByVolumeId(viewRef.volumeId)
+    ) {
+      return false;
+    }
+
+    if (
+      viewRef.displaySetId &&
+      !this.getPlanarReferenceContextByDisplaySetId(viewRef.displaySetId)
+    ) {
+      return false;
+    }
+
+    const normal = vec3.cross(
+      vec3.create(),
+      imagePlane.rowCosines,
+      imagePlane.columnCosines
+    );
+
+    return (
+      Math.abs(vec3.dot(normal, viewRef.viewPlaneNormal as vec3)) <
+      PARALLEL_COSINE
+    );
   }
 
   /**

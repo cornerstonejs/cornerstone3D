@@ -214,7 +214,6 @@ async function initializeVolumeViewport(
   });
   displaySets.push({
     displaySetId: ctVolumeDisplaySetId,
-    options: { mode: 'volume' },
   });
 
   // Add PT volume on fusion viewports
@@ -229,12 +228,12 @@ async function initializeVolumeViewport(
     });
     displaySets.push({
       displaySetId: ptVolumeDisplaySetId,
-      options: { mode: 'volume' },
     });
   }
 
   // Set the volume on the viewport
   await viewport.setDisplaySets(...displaySets);
+  await viewport.ensureVolume();
   viewport.setDisplaySetAppearance(ctVolumeDisplaySetId, ctPresentation());
 
   // Apply initial CT colormap

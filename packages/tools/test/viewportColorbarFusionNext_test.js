@@ -46,17 +46,17 @@ async function showFusion(viewport) {
   await viewport.setDisplaySets(
     {
       displaySetId: CT_DISPLAY_SET_ID,
-      options: { orientation: OrientationAxis.ACQUISITION, mode: 'volume' },
+      options: { orientation: OrientationAxis.ACQUISITION },
     },
     {
       displaySetId: PT_DISPLAY_SET_ID,
       options: {
         orientation: OrientationAxis.ACQUISITION,
         role: 'overlay',
-        mode: 'volume',
       },
     }
   );
+  await viewport.ensureVolume();
   await renderAndWait(viewport);
   await viewport.setImageIdIndex(2);
   await renderAndWait(viewport);

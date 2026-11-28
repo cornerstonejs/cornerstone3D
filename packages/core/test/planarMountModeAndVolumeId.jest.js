@@ -31,7 +31,7 @@ function cacheVolume(volumeId, ids = imageIds) {
   return volume;
 }
 
-describe('the mode and the volume id of a planar mount', () => {
+describe('the render path and the volume id of a planar mount', () => {
   let service;
 
   beforeEach(() => {
@@ -52,7 +52,7 @@ describe('the mode and the volume id of a planar mount', () => {
     jest.restoreAllMocks();
   });
 
-  it('takes the image path for a data set with a volumeId in the acquisition plane, as the mount asks for no mode', () => {
+  it('takes the image path for a data set with a volumeId in the acquisition plane: a volumeId never chooses the volume', () => {
     cacheVolume('ct-volume');
 
     const dataSet = { imageIds, volumeId: 'ct-volume' };
@@ -61,53 +61,45 @@ describe('the mode and the volume id of a planar mount', () => {
       service.select(dataSet, { orientation: OrientationAxis.ACQUISITION })
         .renderMode
     ).toBe(PlanarRenderModeId.VTK_FRAME);
-    expect(
-      service.select(dataSet, {
-        orientation: OrientationAxis.ACQUISITION,
-        mode: 'auto',
-      }).renderMode
-    ).toBe(PlanarRenderModeId.VTK_FRAME);
+    expect(service.select(dataSet).renderMode).toBe(
+      PlanarRenderModeId.VTK_FRAME
+    );
   });
 
-  it('takes the path that the mode asks for in the acquisition plane', () => {
+  it('takes the volume path in the acquisition plane for a display set that the viewport keeps or moves there, and the image path for one that it keeps on its images', () => {
     cacheVolume('ct-volume');
 
     const dataSet = { imageIds, volumeId: 'ct-volume' };
     const acquisition = { orientation: OrientationAxis.ACQUISITION };
 
     expect(
-      service.select(dataSet, { ...acquisition, mode: 'volume' }).renderMode
+      service.select(dataSet, { ...acquisition, preferVolumePath: true })
+        .renderMode
     ).toBe(PlanarRenderModeId.VTK_GPU_VOLUME_SLICE);
     expect(
-      service.select(dataSet, { ...acquisition, mode: 'stack' }).renderMode
+      service.selectFramePath(dataSet, { ...acquisition, slabThickness: 10 })
+        .renderMode
     ).toBe(PlanarRenderModeId.VTK_FRAME);
   });
 
-  it('refuses a stack in another orientation than the acquisition plane, and a stack of a display set that names a volume only', () => {
+  it('shows another orientation than the acquisition plane as a volume, and a display set that names a volume only too', () => {
     cacheVolume('ct-volume');
 
     const dataSet = { imageIds, volumeId: 'ct-volume' };
     const volumeOnly = { imageIds, volumeId: 'ct-volume', volumeOnly: true };
+    const sagittal = { orientation: OrientationAxis.SAGITTAL };
 
-    expect(() =>
-      service.select(dataSet, {
-        orientation: OrientationAxis.SAGITTAL,
-        mode: 'stack',
-      })
-    ).toThrow("mode 'stack' shows the images in their acquisition plane only");
-    expect(
-      service.canRender(dataSet, {
-        orientation: OrientationAxis.SAGITTAL,
-        mode: 'stack',
-      })
-    ).toBe(false);
-    expect(() => service.select(volumeOnly, { mode: 'stack' })).toThrow(
-      "mode 'stack' shows the image ids of a display set"
+    expect(service.select(dataSet, sagittal).renderMode).toBe(
+      PlanarRenderModeId.VTK_GPU_VOLUME_SLICE
     );
-    expect(service.canRender(volumeOnly, { mode: 'stack' })).toBe(false);
+    expect(service.canRender(dataSet, sagittal)).toBe(true);
+    expect(service.select(volumeOnly).renderMode).toBe(
+      PlanarRenderModeId.VTK_GPU_VOLUME_SLICE
+    );
+    expect(service.canRender(volumeOnly)).toBe(true);
   });
 
-  it('takes the volume path for a slab in the acquisition plane when the mount asks for no mode, and the image path without one or for mode stack', () => {
+  it('takes the volume path for a slab in the acquisition plane, and the image path without one', () => {
     jest
       .spyOn(require('../src/utilities/isValidVolume'), 'isValidVolume')
       .mockReturnValue(true);
@@ -121,13 +113,6 @@ describe('the mode and the volume id of a planar mount', () => {
     expect(service.select(dataSet, acquisition).renderMode).toBe(
       PlanarRenderModeId.VTK_FRAME
     );
-    expect(
-      service.select(dataSet, {
-        ...acquisition,
-        mode: 'stack',
-        slabThickness: 10,
-      }).renderMode
-    ).toBe(PlanarRenderModeId.VTK_FRAME);
   });
 
   it('takes the image path for a slab when the images form no volume', () => {
@@ -143,7 +128,7 @@ describe('the mode and the volume id of a planar mount', () => {
     ).toBe(PlanarRenderModeId.VTK_FRAME);
   });
 
-  it('takes the volume path for a display set whose volume is a dynamic volume of the cache when the mount asks for no mode', () => {
+  it('takes the volume path for a display set whose volume is a dynamic volume of the cache', () => {
     const dynamic = cacheVolume('pet-dynamic');
 
     dynamic.isDynamicVolume = () => true;
@@ -163,15 +148,9 @@ describe('the mode and the volume id of a planar mount', () => {
       service.select({ imageIds, volumeId: 'ct-static' }, acquisition)
         .renderMode
     ).toBe(PlanarRenderModeId.VTK_FRAME);
-    expect(
-      service.select(
-        { imageIds, volumeId: 'pet-dynamic' },
-        { ...acquisition, mode: 'stack' }
-      ).renderMode
-    ).toBe(PlanarRenderModeId.VTK_FRAME);
   });
 
-  it('shows a display set that names a volume only as a volume when the mount asks for no mode', () => {
+  it('shows a display set that names a volume only as a volume', () => {
     cacheVolume('pmap-volume', volumeImageIds);
 
     expect(
@@ -183,14 +162,14 @@ describe('the mode and the volume id of a planar mount', () => {
     ).toBe(PlanarRenderModeId.VTK_GPU_VOLUME_SLICE);
   });
 
-  it('takes the volume id of the mount, then of the data set, then the default id of the image ids, and the mount id only in volume mode', () => {
+  it('takes the volume id of the mount, then of the data set, then the default id of the image ids, and the mount id only on the volume path', () => {
     cacheVolume('ct-volume');
     cacheVolume('ct-reduced');
     jest
       .spyOn(require('../src/utilities/isValidVolume'), 'isValidVolume')
       .mockReturnValue(true);
 
-    const volume = { mode: 'volume' };
+    const volume = { preferVolumePath: true };
 
     expect(
       service.select(
@@ -207,24 +186,21 @@ describe('the mode and the volume id of a planar mount', () => {
     expect(
       service.select(
         { imageIds, volumeId: 'ct-volume' },
-        { mode: 'stack', volumeId: 'ct-reduced' }
+        { volumeId: 'ct-reduced' }
       ).volumeId
     ).toBe('ct-volume');
   });
 
   it('gives a given volume id the scheme of the streaming loader unless the cache holds it or the id names a scheme', () => {
+    expect(service.select({ imageIds }, { volumeId: 'x' }).volumeId).toBe(
+      getDefaultVolumeId(imageIds)
+    );
+    expect(service.select({ imageIds, volumeId: 'plain' }).volumeId).toBe(
+      'cornerstoneStreamingImageVolume:plain'
+    );
     expect(
-      service.select({ imageIds }, { mode: 'stack', volumeId: 'x' }).volumeId
-    ).toBe(getDefaultVolumeId(imageIds));
-    expect(
-      service.select({ imageIds, volumeId: 'plain' }, { mode: 'stack' })
+      service.select({ imageIds, volumeId: 'nifti:https://host/ct.nii.gz' })
         .volumeId
-    ).toBe('cornerstoneStreamingImageVolume:plain');
-    expect(
-      service.select(
-        { imageIds, volumeId: 'nifti:https://host/ct.nii.gz' },
-        { mode: 'stack' }
-      ).volumeId
     ).toBe('nifti:https://host/ct.nii.gz');
   });
 });

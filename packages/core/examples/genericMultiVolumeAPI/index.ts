@@ -307,7 +307,6 @@ async function run() {
       displaySetId: ctDisplaySetId,
       options: {
         orientation: defaultOrientation,
-        mode: 'volume',
         initialImageIdIndex: Math.floor(ctImageIds.length / 2),
       },
     },
@@ -315,7 +314,6 @@ async function run() {
       displaySetId: ptDisplaySetId,
       options: {
         orientation: defaultOrientation,
-        mode: 'volume',
         initialImageIdIndex: Math.floor(ptImageIds.length / 2),
       },
     }

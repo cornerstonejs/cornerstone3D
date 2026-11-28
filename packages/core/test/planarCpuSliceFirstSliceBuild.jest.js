@@ -363,9 +363,10 @@ async function mount(pane, entries, orientation) {
   await pane.viewport.setDisplaySets(
     ...entries.map(({ displaySetId, options = {} }) => ({
       displaySetId,
-      options: { orientation, mode: 'volume', sliceFirst: true, ...options },
+      options: { orientation, sliceFirst: true, ...options },
     }))
   );
+  await pane.viewport.ensureVolume();
   await frames(2);
   await idleTasks();
 }

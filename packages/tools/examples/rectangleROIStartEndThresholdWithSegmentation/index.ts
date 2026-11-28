@@ -224,8 +224,8 @@ async function setViewMode(mode: string) {
           renderingEngine.getViewport<PlanarViewport>(viewportId);
 
         await viewport.setDisplaySets(
-          { displaySetId: ctDisplaySetId, options: { mode: 'volume' } },
-          { displaySetId: ptDisplaySetId, options: { mode: 'volume' } }
+          { displaySetId: ctDisplaySetId },
+          { displaySetId: ptDisplaySetId }
         );
         viewport.setDisplaySetAppearance(ctDisplaySetId, ctPresentation());
         viewport.resetDisplaySetAppearance(ptDisplaySetId);
@@ -246,7 +246,6 @@ async function setViewMode(mode: string) {
 
         await viewport.setDisplaySets({
           displaySetId: ptDisplaySetId,
-          options: { mode: 'volume' },
         });
         viewport.resetDisplaySetAppearance(ptDisplaySetId);
         viewport.setDisplaySetAppearance(ptDisplaySetId, petPresentation());

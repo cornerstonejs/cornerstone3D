@@ -249,11 +249,11 @@ export async function showVolume(
   await viewport.setDisplaySets({
     displaySetId,
     options: {
-      mode: 'volume',
       orientation: OrientationAxis.ACQUISITION,
       ...options,
     },
   });
+  await viewport.ensureVolume();
   await renderAndWait(viewport);
   viewport.setViewState({
     slice: {

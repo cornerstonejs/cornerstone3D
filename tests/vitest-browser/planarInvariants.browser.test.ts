@@ -353,7 +353,7 @@ describe('planarInvariants: cross-viewport reference (same frame of reference)',
       type: ViewportType.PLANAR,
       element: elementB,
       defaultOptions: {
-        orientation: OrientationAxis.AXIAL,
+        orientation: OrientationAxis.ACQUISITION,
       },
     });
 
@@ -362,7 +362,7 @@ describe('planarInvariants: cross-viewport reference (same frame of reference)',
     await viewportB.setDisplaySets({
       displaySetId: a.displaySetId,
       options: {
-        orientation: OrientationAxis.AXIAL,
+        orientation: OrientationAxis.ACQUISITION,
         renderBackend: RenderBackends.GPU,
       },
     });

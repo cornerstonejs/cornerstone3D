@@ -204,7 +204,7 @@ async function renderNextStackViewport() {
     type: ViewportType.PLANAR,
     element,
     defaultOptions: {
-      orientation: OrientationAxis.AXIAL,
+      orientation: OrientationAxis.ACQUISITION,
       renderMode: 'vtkFrame',
     },
   });

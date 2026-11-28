@@ -239,8 +239,8 @@ async function run() {
       const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
       await viewport.setDisplaySets({
         displaySetId: volumeDisplaySetId,
-        options: { mode: 'volume' },
       });
+      await viewport.ensureVolume();
       if (sliceIndex !== undefined) {
         await utilities.jumpToSlice(viewport.element, {
           imageIndex: sliceIndex,

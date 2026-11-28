@@ -369,7 +369,7 @@ async function run() {
     volumeId,
   });
 
-  await viewport.setDisplaySets({ displaySetId, options: { mode: 'volume' } });
+  await viewport.setDisplaySets({ displaySetId });
   viewport.setDisplaySetAppearance(displaySetId, ctPresentation());
   viewport.setDisplaySetAppearance(displaySetId, {
     voiRange: { lower: -160, upper: 240 },

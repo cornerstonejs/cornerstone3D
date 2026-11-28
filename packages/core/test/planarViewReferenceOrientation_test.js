@@ -86,7 +86,7 @@ async function showSagittalAndAxial(renderingEngine, id) {
 
   await axial.setDisplaySets({
     displaySetId: sagittalRef16.displaySetId,
-    options: { orientation: OrientationAxis.AXIAL, mode: 'volume' },
+    options: { orientation: OrientationAxis.AXIAL },
   });
   await renderAndWait(axial);
   await moveTo(axial, worldOfVoxel(series, [16, 12, 3]));
@@ -260,8 +260,8 @@ describe('The option asVolume of a direct next planar viewport in stack mode -- 
 
     await stack.setDisplaySets({
       displaySetId: sagittalRef16.displaySetId,
-      options: { mode: 'volume' },
     });
+    await stack.ensureVolume();
     await renderAndWait(stack);
     stack.setViewReference(sagittalRef16);
     await renderAndWait(stack);

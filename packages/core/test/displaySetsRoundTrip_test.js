@@ -86,7 +86,6 @@ describe('getDisplaySets gives what other.setDisplaySets(...viewport.getDisplayS
       {
         displaySetId: ctId,
         options: {
-          mode: 'volume',
           volumeId: ct.volumeId,
           orientation: OrientationAxis.AXIAL,
           appearance: { voiRange: { lower: 20, upper: 180 } },
@@ -95,12 +94,12 @@ describe('getDisplaySets gives what other.setDisplaySets(...viewport.getDisplayS
       {
         displaySetId: ptId,
         options: {
-          mode: 'volume',
           volumeId: pt.volumeId,
           appearance: { opacity: 0.4 },
         },
       }
     );
+    await source.ensureVolume();
     await renderAndWait(source);
 
     const volumesBefore = cachedVolumeIds();
@@ -109,7 +108,6 @@ describe('getDisplaySets gives what other.setDisplaySets(...viewport.getDisplayS
       {
         displaySetId: ctId,
         options: {
-          mode: 'volume',
           volumeId: ct.volumeId,
           orientation: OrientationAxis.AXIAL,
           role: 'source',
@@ -117,7 +115,7 @@ describe('getDisplaySets gives what other.setDisplaySets(...viewport.getDisplayS
       },
       {
         displaySetId: ptId,
-        options: { mode: 'volume', volumeId: pt.volumeId, role: 'overlay' },
+        options: { volumeId: pt.volumeId, role: 'overlay' },
       },
     ]);
 
@@ -156,7 +154,7 @@ describe('getDisplaySets gives what other.setDisplaySets(...viewport.getDisplayS
     expect(source.getDisplaySets()).toEqual([
       {
         displaySetId,
-        options: { initialImageIdIndex: 3, mode: 'stack', role: 'source' },
+        options: { initialImageIdIndex: 3, role: 'source' },
       },
     ]);
     expect(target.getDisplaySets()).toEqual(source.getDisplaySets());

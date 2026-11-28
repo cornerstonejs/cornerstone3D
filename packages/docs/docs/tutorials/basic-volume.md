@@ -114,8 +114,9 @@ volume.load();
 ```
 
 Finally, register the volume once as a display set, under an id that we
-choose, and show it in both viewports. The mount asks for the volume with
-`mode: 'volume'`; the `volumeId` names the volume that the viewports show.
+choose, and show it in both viewports. Each viewport names an orientation, so
+it draws a cut of the volume; the `volumeId` names the volume that the
+viewports show.
 
 ```js
 const displaySetId = 'ctVolume';
@@ -127,9 +128,7 @@ displaySetRegistry.add(displaySetId, {
 
 await Promise.all(
   [viewportId1, viewportId2].map((viewportId) =>
-    renderingEngine
-      .getViewport(viewportId)
-      .setDisplaySets({ displaySetId, options: { mode: 'volume' } })
+    renderingEngine.getViewport(viewportId).setDisplaySets({ displaySetId })
   )
 );
 
@@ -236,9 +235,7 @@ async function run() {
 
   await Promise.all(
     [viewportId1, viewportId2].map((viewportId) =>
-      renderingEngine
-        .getViewport(viewportId)
-        .setDisplaySets({ displaySetId, options: { mode: 'volume' } })
+      renderingEngine.getViewport(viewportId).setDisplaySets({ displaySetId })
     )
   );
 }

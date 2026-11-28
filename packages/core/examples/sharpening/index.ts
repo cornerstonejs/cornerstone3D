@@ -454,8 +454,8 @@ async function run() {
 
   await volumeViewport.setDisplaySets({
     displaySetId: volumeDisplaySetId,
-    options: { mode: 'volume' },
   });
+  await volumeViewport.ensureVolume();
   volumeViewport.setDisplaySetAppearance(volumeDisplaySetId, ctPresentation());
 
   // Render the volume viewport

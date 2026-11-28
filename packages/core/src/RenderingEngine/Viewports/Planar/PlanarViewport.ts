@@ -96,6 +96,7 @@ import {
 } from './planarRenderPathSelector';
 import type { SelectedPlanarRenderPath } from './planarRenderPathSelector';
 import { clonePlanarOrientation } from './planarOrientationAndScaling';
+import { resolveSlabThickness } from './planarVolumeSliceBlendMode';
 import {
   getPlanarRotationAfterFlips,
   normalizePlanarRotation,
@@ -399,8 +400,9 @@ function isRemovedVolume({ data }: PlanarDataLoad): boolean {
 /**
  * Whether two render path decisions of one display set have the same inputs
  * from the display sets that are mounted: the backend that an overlay takes
- * from the source, and the slab of the stored appearance. The other inputs
- * come from the options and the orientation of the display set.
+ * from the source, the slab of the stored appearance, and the volume path
+ * that an overlay takes from the source. The other inputs come from the
+ * options and the orientation of the display set.
  */
 function hasSameMountInputs(
   a: PlanarRenderPathDecisionOptions,
@@ -409,9 +411,52 @@ function hasSameMountInputs(
   return (
     a.renderBackend === b.renderBackend &&
     a.slabThickness === b.slabThickness &&
-    a.blendMode === b.blendMode
+    a.blendMode === b.blendMode &&
+    Boolean(a.preferVolumePath) === Boolean(b.preferVolumePath)
   );
 }
+
+/**
+ * What `loadPlanarData` takes beside the options of the mount.
+ */
+type PlanarDataLoadContext = {
+  /**
+   * What this gave for the display set before `setDisplaySets` removed the
+   * shown display sets.
+   */
+  loaded?: PlanarDataLoad;
+  /** The descriptor of a mounted display set, in place of the registration. */
+  descriptor?: PlanarDisplaySetDescriptor;
+  /**
+   * The display set is on the volume path, or moves to it: the decision
+   * takes the volume path whatever the orientation.
+   */
+  preferVolumePath?: boolean;
+  /**
+   * The display set is mounted on its images and stays there: no decision
+   * runs (`PlanarRenderPathDecisionService.selectFramePath`).
+   */
+  keepsFramePath?: boolean;
+  /**
+   * The source that the display set is an overlay of is on the volume path,
+   * so the overlay takes it too when it can (`followsSourcePath`).
+   */
+  sourceOnVolumePath?: boolean;
+};
+
+/**
+ * What a display set that moves from the frame path to the volume path
+ * keeps of the request that moves it.
+ */
+type PlanarVolumeMove = {
+  /**
+   * The orientation of the view state before the request gave it another
+   * one, which a move that fails puts back.
+   */
+  orientationBefore?: PlanarViewState['orientation'];
+  /** The view reference of another plane that the view goes to once moved. */
+  viewReference?: ViewReference;
+};
 
 /** The fields of an image path rendering that track its image loads. */
 type PlanarStackImageLoads = {
@@ -545,6 +590,19 @@ class PlanarViewport extends BaseViewport<
     string,
     RenderPlanLayer
   >();
+  /**
+   * The display sets on the frame path that a pass of
+   * `applyRenderingPipelineUpdate` moves to the volume path, by id, from the
+   * request (`requestVolumeMove`) until a pass has moved them or failed.
+   */
+  private readonly volumeMoves = new Map<string, PlanarVolumeMove>();
+  /** Set when a request of `volumeMoves` waits for a pass to start. */
+  private volumeMovePassNeeded = false;
+  /**
+   * The mounted display sets that the viewport warned of once: their images
+   * form no regular grid, so they stay on the frame path.
+   */
+  private readonly warnedOfNoVolume = new Set<string>();
   /** The passes of `applyRenderingPipelineUpdate` that hold the renders. */
   private remountRenderHolds = 0;
   /** Set when a render was asked for while a remount held the renders. */
@@ -603,6 +661,8 @@ class PlanarViewport extends BaseViewport<
         this.stagesInitialViewReference
           ? this.stageImageIdIndex(imageIdIndex)
           : this.setImageIdIndex(imageIdIndex),
+      turnToViewReference: (viewRef) =>
+        !this.stagesInitialViewReference && this.turnToViewReference(viewRef),
       setViewState: (viewStatePatch) =>
         this.stagesInitialViewReference
           ? this.stageViewState(viewStatePatch)
@@ -773,7 +833,9 @@ class PlanarViewport extends BaseViewport<
    * DISPLAY_SETS_CHANGED. A call that a newer one stops, or that rejects,
    * fires nothing.
    *
-   * The data of every entry is loaded before the shown display sets go, so an
+   * The data of every entry is loaded before the shown display sets go, the
+   * source first, because an overlay of a source on the volume path takes
+   * the volume path too when it can (`followsSourcePath`). So an
    * entry without data rejects and leaves the shown scene as it was, as the
    * legacy `setVolumes` did for a volume that was not in the cache. A loaded
    * volume that leaves the cache before the shown display sets go rejects the
@@ -817,15 +879,26 @@ class PlanarViewport extends BaseViewport<
 
     try {
       const loaded: PlanarDataLoad[] = [];
+      const sourceIndex = mounts.findIndex(
+        ({ options }) => options.role === 'source'
+      );
+      let sourceOnVolumePath = false;
 
-      for (const { displaySetId, options } of mounts) {
-        const load = await this.loadPlanarData(displaySetId, options);
+      for (const index of getSourceFirstOrder(mounts.length, sourceIndex)) {
+        const { displaySetId, options } = mounts[index];
+        const load = await this.loadPlanarData(displaySetId, options, {
+          sourceOnVolumePath: index !== sourceIndex && sourceOnVolumePath,
+        });
 
         if (isStale()) {
           return;
         }
 
-        loaded.push(load);
+        loaded[index] = load;
+
+        if (index === sourceIndex) {
+          sourceOnVolumePath = isVolumeRenderMode(load.selectedPath.renderMode);
+        }
       }
 
       if (this.mountCommit) {
@@ -925,7 +998,9 @@ class PlanarViewport extends BaseViewport<
    *
    * What the mount read and chose (`PlanarMountedDisplaySet`) and the
    * appearance of the mount option `appearance` are in place before the
-   * bind, so the first draw has them; the mount fires
+   * bind, so the first draw has them. An overlay that mounts over a source on
+   * the volume path takes the volume path too when it can
+   * (`followsSourcePath`). The mount fires
    * `DISPLAY_SET_APPEARANCE_CHANGED` once, with cause `'mount'`. A source
    * that comes after its overlays in one `setDisplaySets` call gives them
    * its slice once it is bound. A mount that `shouldIgnore` tells, after its
@@ -945,7 +1020,10 @@ class PlanarViewport extends BaseViewport<
     const planarLoad = await this.loadPlanarData(
       displaySetId,
       resolvedOptions,
-      loaded
+      {
+        loaded,
+        sourceOnVolumePath: role !== 'source' && this.isSourceOnVolumePath(),
+      }
     );
     const { dataSet, data, resolvedOrientation, selectedPath } = loaded
       ? withBestCachedImage(planarLoad)
@@ -956,7 +1034,7 @@ class PlanarViewport extends BaseViewport<
       this.applyLoadedPlanarViewState(resolvedOrientation, data, selectedPath);
     }
 
-    const mode = getMountMode(selectedPath.renderMode);
+    const onVolumePath = isVolumeRenderMode(selectedPath.renderMode);
     const previousMount = this.mountedDisplaySets.get(displaySetId);
     const restoreAppearance = this.stageMountedAppearance(
       displaySetId,
@@ -967,9 +1045,12 @@ class PlanarViewport extends BaseViewport<
 
     this.mountedDisplaySets.set(displaySetId, {
       descriptor: dataSet,
-      mode,
-      options: getMountedOptions(resolvedOptions, mode, data.volumeId),
+      onVolumePath,
+      requestedVolumeId: resolvedOptions.volumeId,
+      options: getMountedOptions(resolvedOptions, onVolumePath, data.volumeId),
     });
+    this.volumeMoves.delete(displaySetId);
+    this.warnedOfNoVolume.delete(displaySetId);
     this.pendingInitialViewReference =
       role === 'source' && options.initialViewReference
         ? { displaySetId, viewRef: options.initialViewReference }
@@ -1077,12 +1158,14 @@ class PlanarViewport extends BaseViewport<
   /**
    * The display sets that the viewport shows, in mount order, each with the
    * options of its mount: the options that it was given, without
-   * `appearance` (applied once, at the mount), with the role that it has now,
-   * the mode that the mount chose (`'stack'` or `'volume'`, never `'auto'`)
-   * and, in volume mode, the id of the volume that it shows. Mounting them on
-   * another planar viewport shows the same data the same way, so a stack and
-   * a volume of one display set keep their modes, and a mount of another
-   * volume of a display set keeps that volume.
+   * `appearance` (applied once, at the mount), with the role that it has now
+   * and, on the volume path, the id of the volume that it shows. Mounting
+   * them on another planar viewport mounts the same data by the same rule,
+   * so a mount of another volume of a display set keeps that volume. The
+   * options do not say whether a display set moved from its images to the
+   * volume after its mount (`ensureVolume`): `getRenderPlan()` says how each
+   * is drawn now, and a copy that must be a volume in the plane of its
+   * images calls `ensureVolume()` after its mount.
    */
   override getDisplaySets(): Array<{
     displaySetId: string;
@@ -1199,6 +1282,8 @@ class PlanarViewport extends BaseViewport<
   protected override removeDisplaySetBinding(displaySetId: string): void {
     this.clearResolvedViewCache();
     this.mountedDisplaySets.delete(displaySetId);
+    this.volumeMoves.delete(displaySetId);
+    this.warnedOfNoVolume.delete(displaySetId);
     this.overlayImageRequests.delete(displaySetId);
     this.lastRenderPathErrorByDisplaySetId.delete(displaySetId);
     this.renderPlanReasonByDisplaySetId.delete(displaySetId);
@@ -1890,6 +1975,15 @@ class PlanarViewport extends BaseViewport<
    * field of the patch wins. `{ displayArea: undefined }` clears the area. A
    * display area with `storeAsInitialCamera: true` becomes the one that
    * `resetViewState` goes back to.
+   *
+   * An `orientation` that is not the plane of the images, on a source that
+   * is drawn from its images, moves the source to the volume of its images
+   * in place (`ensureVolume`). The call is synchronous and the volume is
+   * not: the view state holds the orientation when the call returns, the
+   * pane keeps the picture that it shows, and it draws the new plane once
+   * the volume is mounted (`RENDER_PLAN_CHANGED` tells). When the images
+   * form no regular grid the orientation of the view state stays as it is,
+   * with one warning.
    */
   public override setViewState(viewStatePatch: Partial<PlanarViewState>): void {
     if (this.isDestroyed) {
@@ -1917,9 +2011,20 @@ class PlanarViewport extends BaseViewport<
       );
     }
 
+    const startsVolumeMove = this.volumeMovePassNeeded;
+
+    if (startsVolumeMove) {
+      this.remountRenderHolds += 1;
+    }
+
     this.clearResolvedViewCache();
     this.viewState = this.normalizeViewState(next);
     this.modified(previousCamera);
+
+    if (startsVolumeMove) {
+      this.startRequestedVolumeMoves();
+      this.releaseRemountRenderHold();
+    }
   }
 
   setDisplaySetAppearance(props: Partial<PlanarDisplaySetAppearance>): void;
@@ -1950,6 +2055,11 @@ class PlanarViewport extends BaseViewport<
    * appearance is the new one, and the remounted binding gets it. When the
    * change starts a remount, the render that it asks for is held with the
    * renders of the remount (`applyRenderingPipelineUpdate`).
+   *
+   * A slab on a display set that is drawn from its images moves it to the
+   * volume of its images in place, by the same remount (`ensureVolume`).
+   * When the images form no regular grid the slab is stored and not drawn,
+   * with one warning.
    */
   protected override setAppearanceState(
     displaySetId: string,
@@ -2000,6 +2110,7 @@ class PlanarViewport extends BaseViewport<
     }
 
     if (remounts) {
+      this.volumeMovePassNeeded = false;
       this.startRenderingPipelineUpdate();
       this.releaseRemountRenderHold();
     } else if (decision && binding) {
@@ -2008,15 +2119,17 @@ class PlanarViewport extends BaseViewport<
   }
 
   /**
-   * The render mode, and its reason, that a mounted volume display set needs
-   * for a new appearance, when it may change: a slab moves a sampled slice
-   * to the GPU volume path, and back. Only a change of the slab thickness or
-   * the blend mode runs the decision, so a window level change costs nothing.
-   * Returns undefined when the decision does not run. The caller starts the
-   * remount (`applyRenderingPipelineUpdate`) when the mode differs from the
-   * mounted one, and also while a pass is pending, because the pending pass
-   * may mount the mode that an older appearance chose. Otherwise it stores
-   * the reason in the render plan.
+   * The render mode, and its reason, that a mounted display set needs for a
+   * new appearance, when it may change: a slab moves a sampled slice to the
+   * GPU volume path, and back, and a slab moves a display set that is drawn
+   * from its images to the volume path (`requestVolumeMove`). Only a change
+   * of the slab thickness or the blend mode runs the decision, so a window
+   * level change costs nothing. Returns undefined when the decision does not
+   * run, and for images that form no regular grid, which keep the frame
+   * path. The caller starts the remount (`applyRenderingPipelineUpdate`) when
+   * the mode differs from the mounted one, and also while a pass is pending,
+   * because the pending pass may mount the mode that an older appearance
+   * chose. Otherwise it stores the reason in the render plan.
    */
   private getRenderModeForAppearance(
     displaySetId: string,
@@ -2033,11 +2146,14 @@ class PlanarViewport extends BaseViewport<
     const binding = this.bindings.get(displaySetId);
     const mounted = this.mountedDisplaySets.get(displaySetId);
 
+    if (this.isDestroyed || !binding || !mounted) {
+      return;
+    }
+
     if (
-      this.isDestroyed ||
-      !binding ||
-      !mounted ||
-      !isVolumeRenderMode(binding.rendering.renderMode)
+      !mounted.onVolumePath &&
+      (resolveSlabThickness(props?.slabThickness) === 0 ||
+        !this.requestVolumeMove(displaySetId))
     ) {
       return;
     }
@@ -2045,13 +2161,13 @@ class PlanarViewport extends BaseViewport<
     const dataSet = mounted.descriptor;
     const options = {
       ...mounted.options,
+      volumeId: mounted.options.volumeId ?? mounted.requestedVolumeId,
       role: binding.role,
     };
 
     try {
-      const { renderMode, reason } = selectPlanarRenderPath(
-        dataSet,
-        this.getRenderPathDecisionOptions(
+      const { renderMode, reason } = selectPlanarRenderPath(dataSet, {
+        ...this.getRenderPathDecisionOptions(
           displaySetId,
           options,
           this.resolveRequestedOrientation(
@@ -2059,11 +2175,15 @@ class PlanarViewport extends BaseViewport<
             dataSet.imageIds
           ),
           props
-        )
-      );
+        ),
+        preferVolumePath: true,
+      });
 
       return { renderMode, reason };
     } catch {
+      this.endVolumeMove(displaySetId, false);
+      this.volumeMovePassNeeded = false;
+
       return;
     }
   }
@@ -2664,14 +2784,157 @@ class PlanarViewport extends BaseViewport<
    * Sets the orientation of the view. It is `setViewState({ orientation })`:
    * the same input gives the same view by either call.
    *
-   * In stack mode an orientation cannot change: a stack shows its images in
-   * their acquisition plane. The call then does nothing and does not throw.
-   * `canRenderOrientation` says beforehand whether the view can take one.
+   * A source that is drawn from its images moves to the volume of its
+   * images in place for an orientation that is not their plane
+   * (`ensureVolume`, and see `setViewState` for how the call and the volume
+   * meet). When the images form no regular grid the call changes nothing,
+   * with one warning, and does not throw. `canRenderOrientation` says
+   * beforehand whether the view can take an orientation.
    *
    * @param orientation - The orientation of the view (see `PlanarOrientation`).
    */
   setOrientation(orientation: PlanarOrientation): void {
     this.setViewState({ orientation });
+  }
+
+  /**
+   * Makes sure that a display set is drawn from the volume of its images
+   * (the volume path), and moves it there in place when it is drawn from its
+   * images (the frame path). It is the way to ask for a volume in the plane
+   * of the images; a turn to another plane (`setOrientation`,
+   * `setViewState({ orientation })`, `setViewReference` of another plane)
+   * and a slab (`setDisplaySetAppearance` with a `slabThickness` above 0) ask
+   * for it by themselves.
+   *
+   * The move is one pass of the in-place remount: the volume is created (the
+   * load of every image of the series starts; the volume reads the images of
+   * the cache, so there is no second copy) and the display set is mounted on
+   * it while the renders are held, so no empty pane is drawn. The view keeps
+   * the image on display by its position (the volume sorts its slices by
+   * position, so the index can change), the zoom, the pan, the rotation and
+   * the flips, the window, the invert and the VOI LUT function that the
+   * image on display was drawn with, and the overlays, the annotations and
+   * the tool group of the pane. An overlay that can takes the volume path
+   * with its source. `RENDER_PLAN_CHANGED` fires once for each display set
+   * that moves and `RENDERING_PIPELINE_CHANGED` once for the pass. The move
+   * goes one way: the display set stays on the volume until the next
+   * `setDisplaySets`.
+   *
+   * It does not move images that form no regular grid: a series that is no
+   * valid volume, that has uneven slice spacing or a missing slice, or two
+   * images at one position (`isRegularVolumeGrid`), unless the display set
+   * names a volume of the cache. It then resolves false and warns once.
+   *
+   * @param displaySetId - The display set; the source when not given.
+   * @returns Whether the display set is on the volume path after the call.
+   */
+  async ensureVolume(displaySetId?: string): Promise<boolean> {
+    const targetDisplaySetId = displaySetId ?? this.getSourceDisplaySetId();
+
+    if (!targetDisplaySetId || !this.requestVolumeMove(targetDisplaySetId)) {
+      return false;
+    }
+
+    this.startRequestedVolumeMoves();
+
+    while (this.pendingRenderPipelineUpdate) {
+      await this.pendingRenderPipelineUpdate.catch(() => undefined);
+    }
+
+    return (
+      this.mountedDisplaySets.get(targetDisplaySetId)?.onVolumePath === true
+    );
+  }
+
+  /**
+   * Asks for the move of a mounted display set from the frame path to the
+   * volume path, which the next pass of `applyRenderingPipelineUpdate` makes
+   * (`startRequestedVolumeMoves`). Gives true for a display set that is on
+   * the volume path already. Gives false, with one warning for each mount,
+   * for a display set that is not mounted or whose images cannot move
+   * (`PlanarRenderPathDecisionService.canMoveToVolumePath`).
+   */
+  private requestVolumeMove(
+    displaySetId: string,
+    move: PlanarVolumeMove = {}
+  ): boolean {
+    const mounted = this.mountedDisplaySets.get(displaySetId);
+
+    if (this.isDestroyed || !mounted || !this.bindings.has(displaySetId)) {
+      return false;
+    }
+
+    if (mounted.onVolumePath) {
+      return true;
+    }
+
+    if (
+      !defaultPlanarRenderPathDecisionService.canMoveToVolumePath(
+        mounted.descriptor,
+        { volumeId: mounted.requestedVolumeId }
+      )
+    ) {
+      if (!this.warnedOfNoVolume.has(displaySetId)) {
+        this.warnedOfNoVolume.add(displaySetId);
+        log.warn(
+          `[PlanarViewport] The images of the display set "${displaySetId}" form no regular grid (one series of one size and orientation, with even slice spacing and one image at each position), so viewport ${this.id} keeps drawing its images: it shows no other plane and no slab of it`
+        );
+      }
+
+      return false;
+    }
+
+    const pending = this.volumeMoves.get(displaySetId);
+
+    this.volumeMoves.set(displaySetId, {
+      ...move,
+      ...pending,
+      viewReference: move.viewReference ?? pending?.viewReference,
+    });
+    this.volumeMovePassNeeded = this.volumeMovePassNeeded || !pending;
+
+    return true;
+  }
+
+  /** Starts the pass that makes the moves that `requestVolumeMove` took. */
+  private startRequestedVolumeMoves(): void {
+    if (!this.volumeMovePassNeeded) {
+      return;
+    }
+
+    this.volumeMovePassNeeded = false;
+    this.startRenderingPipelineUpdate();
+  }
+
+  /**
+   * Turns a source that is drawn from its images to the plane of a view
+   * reference, for `setViewReference`: asks for its move to the volume, gives
+   * the view state the plane of the reference at once, and keeps the
+   * reference, which the view goes to once the volume is mounted. Gives
+   * false when the images cannot move.
+   */
+  private turnToViewReference(viewRef: ViewReference): boolean {
+    const sourceDisplaySetId = this.getSourceDisplaySetId();
+
+    if (
+      !sourceDisplaySetId ||
+      !viewRef.viewPlaneNormal ||
+      !this.requestVolumeMove(sourceDisplaySetId, {
+        orientationBefore: this.viewState.orientation,
+        viewReference: viewRef,
+      })
+    ) {
+      return false;
+    }
+
+    this.setViewState({
+      orientation: {
+        viewPlaneNormal: [...viewRef.viewPlaneNormal] as Point3,
+        ...(viewRef.viewUp ? { viewUp: [...viewRef.viewUp] as Point3 } : {}),
+      },
+    });
+
+    return true;
   }
 
   /**
@@ -2684,10 +2947,11 @@ class PlanarViewport extends BaseViewport<
    * (for example to enable/disable an MPR control) instead of relying on the
    * render-path decision service throwing on an unsupported request.
    *
-   * For a display set that is mounted in stack mode the answer is false for
-   * every orientation but the one of its images: a stack cannot change its
-   * orientation. For a display set that is not mounted it says whether a
-   * mount with that orientation would render.
+   * For a display set that is drawn from its images the answer is true for
+   * the plane of its images, and for any other orientation when its images
+   * can move to the volume (`ensureVolume`): they form a regular grid. For a
+   * display set that is not mounted it says whether a mount with that
+   * orientation would render.
    *
    * @param orientation - The orientation to test.
    * @param displaySetId - Optional display set id; defaults to the active source.
@@ -2732,6 +2996,11 @@ class PlanarViewport extends BaseViewport<
    * view state patch), and clears any other display area, as the legacy
    * `resetCamera` applied the display area of the options.
    *
+   * A reset of the orientation goes back to the orientation of the viewport
+   * options. It never moves a source that draws its images to the volume:
+   * such a source goes back to the plane of its images
+   * (`getResetOrientation`).
+   *
    * @param options - Flags controlling which view-state fields are reset.
    * @returns Always `true` for compatibility with legacy viewport contracts.
    */
@@ -2757,10 +3026,7 @@ class PlanarViewport extends BaseViewport<
     }
 
     if (resetOrientation) {
-      nextCamera.orientation = this.resolveRequestedOrientation(
-        undefined,
-        this.getImageIds()
-      );
+      nextCamera.orientation = this.getResetOrientation();
     }
 
     if (resetFlip) {
@@ -2776,6 +3042,33 @@ class PlanarViewport extends BaseViewport<
     this.triggerCameraResetEvent();
 
     return true;
+  }
+
+  /**
+   * The orientation that `resetViewState` goes back to: the orientation of
+   * the viewport options, by the rule of `resolveRequestedOrientation`. For a
+   * source that draws its images and whose viewport options name another
+   * plane than that of the images, it is ACQUISITION: a reset shows the
+   * images as their mount showed them and asks for no volume.
+   */
+  private getResetOrientation(): PlanarViewState['orientation'] {
+    const orientation = this.resolveRequestedOrientation(
+      undefined,
+      this.getImageIds()
+    );
+    const sourceDisplaySetId = this.getSourceDisplaySetId();
+    const mounted = sourceDisplaySetId
+      ? this.mountedDisplaySets.get(sourceDisplaySetId)
+      : undefined;
+
+    return mounted &&
+      !mounted.onVolumePath &&
+      !defaultPlanarRenderPathDecisionService.showsPlaneOfImages(
+        mounted.descriptor,
+        orientation
+      )
+      ? OrientationAxis.ACQUISITION
+      : orientation;
   }
 
   /**
@@ -3237,6 +3530,11 @@ class PlanarViewport extends BaseViewport<
    * Each remounted binding keeps the place of the one it replaces in the draw
    * order (`keepViewPropPlace`). A binding whose render mode stays gets the
    * stored appearance when it drew a withheld slab.
+   *
+   * The pass also makes the moves from the frame path to the volume path
+   * that were asked for (`requestVolumeMove`): see `remountBindings`. A pass
+   * that started with such a request and mounted the source again fires
+   * `CAMERA_MODIFIED` once when the view changed, after its one render.
    */
   private async applyRenderingPipelineUpdate(): Promise<void> {
     if (this.isDestroyed) {
@@ -3244,6 +3542,10 @@ class PlanarViewport extends BaseViewport<
     }
 
     const swapId = ++this.renderPipelineSwapId;
+    const sourceBinding = this.getCurrentBinding();
+    const previousCamera = this.volumeMoves.size
+      ? this.getResolvedCameraForEvent()
+      : undefined;
     let changed = false;
 
     this.remountRenderHolds += 1;
@@ -3262,6 +3564,14 @@ class PlanarViewport extends BaseViewport<
       return;
     }
 
+    if (
+      previousCamera &&
+      sourceBinding !== this.getCurrentBinding() &&
+      !deepEqual(previousCamera, this.getResolvedCameraForEvent())
+    ) {
+      this.triggerCameraModifiedEvent(previousCamera);
+    }
+
     // The rebuilt render paths replaced this viewport's actors. Announce it so
     // consumers that decorate actors (segmentation representations restyle
     // their labelmap overlays through this) can re-reconcile against the new
@@ -3276,6 +3586,15 @@ class PlanarViewport extends BaseViewport<
    * Decides, loads and mounts the bindings of one pass of
    * `applyRenderingPipelineUpdate`. Returns whether the pass is still the
    * current one and changed a binding.
+   *
+   * A display set keeps the path that it is mounted on: one on the volume
+   * path stays there, and one on the frame path stays on its images
+   * whatever its slab and the cache say now, unless its move was asked for
+   * (`requestVolumeMove`) or it is an overlay that can follow its source to
+   * the volume path (`followsSourcePath`). A display set that moves is
+   * mounted on the volume in place (`moveBindingToVolumePath`). A move that
+   * fails keeps the frame path and puts back the orientation that the
+   * request replaced.
    */
   private async remountBindings(swapId: number): Promise<boolean> {
     const isStale = () =>
@@ -3301,6 +3620,7 @@ class PlanarViewport extends BaseViewport<
       reason: RenderPlanReason;
     }> = [];
     let sourceRenderBackend: EffectiveRenderBackend | undefined;
+    let sourceMovesToVolumePath = false;
 
     for (const [displaySetId, binding] of orderedEntries) {
       if (isStale()) {
@@ -3320,26 +3640,38 @@ class PlanarViewport extends BaseViewport<
       }
 
       const { options } = mounted;
+      const movesToVolumePath =
+        !mounted.onVolumePath &&
+        (this.volumeMoves.has(displaySetId) ||
+          (sourceMovesToVolumePath &&
+            binding !== sourceBinding &&
+            followsSourcePath(mounted.descriptor, binding.role)));
 
       try {
         const { data, selectedPath } = await this.loadPlanarData(
           displaySetId,
           {
             ...options,
+            volumeId: options.volumeId ?? mounted.requestedVolumeId,
             role: binding.role,
             renderBackend:
               binding === sourceBinding
                 ? options.renderBackend
                 : (options.renderBackend ?? sourceRenderBackend),
           },
-          undefined,
-          mounted.descriptor
+          {
+            descriptor: mounted.descriptor,
+            preferVolumePath: mounted.onVolumePath || movesToVolumePath,
+            keepsFramePath: !mounted.onVolumePath && !movesToVolumePath,
+          }
         );
 
         if (binding === sourceBinding) {
           sourceRenderBackend = getRenderBackendForRenderMode(
             selectedPath.renderMode
           );
+          sourceMovesToVolumePath =
+            movesToVolumePath && isVolumeRenderMode(selectedPath.renderMode);
         }
 
         if (isStale() || this.bindings.get(displaySetId) !== binding) {
@@ -3349,6 +3681,7 @@ class PlanarViewport extends BaseViewport<
         if (selectedPath.renderMode === binding.rendering.renderMode) {
           this.updateRenderPlan(displaySetId, selectedPath.reason);
           this.releaseWithheldSlab(displaySetId, binding);
+          this.endVolumeMove(displaySetId, false);
           continue;
         }
 
@@ -3362,6 +3695,7 @@ class PlanarViewport extends BaseViewport<
       } catch (error) {
         this.reportRenderPathError(error, displaySetId);
         this.releaseWithheldSlabAfterError(displaySetId, binding);
+        this.endVolumeMove(displaySetId, false);
       }
     }
 
@@ -3374,10 +3708,20 @@ class PlanarViewport extends BaseViewport<
         continue;
       }
 
+      const undoMove =
+        isImageRenderMode(binding.rendering.renderMode) &&
+        isVolumeRenderMode(renderMode)
+          ? this.moveBindingToVolumePath(displaySetId, binding, data)
+          : undefined;
+      let added = false;
+
       try {
         const propsBefore = this.getViewProps();
-        const appearanceBefore = this.getAppearanceSnapshot(displaySetId);
-        const added = await this.addLoadedData(
+        const appearanceBefore =
+          undoMove?.appearanceBefore ??
+          this.getAppearanceSnapshot(displaySetId);
+
+        added = await this.addLoadedData(
           displaySetId,
           data,
           { renderMode, role: binding.role },
@@ -3399,9 +3743,183 @@ class PlanarViewport extends BaseViewport<
         this.reportRenderPathError(error, displaySetId);
         this.releaseWithheldSlabAfterError(displaySetId, binding);
       }
+
+      if (undoMove && !added) {
+        undoMove.undo();
+      }
+
+      if (undoMove && (added || !isStale())) {
+        this.endVolumeMove(displaySetId, added);
+      }
     }
 
     return changed && !isStale();
+  }
+
+  /**
+   * Prepares the mount of a display set that moves from the frame path to
+   * the volume path, before its new binding takes the view state and the
+   * appearance, so its first draw is the picture on display:
+   * - the mount record says that it is on the volume path, with the id of
+   *   the volume that it shows;
+   * - the window, the invert and the VOI LUT function that the image on
+   *   display is drawn with become overrides where the display set has
+   *   none, because a volume has other defaults than an image;
+   * - for the source, the slice of the view state becomes the world point of
+   *   the image on display, by its place in the volume: the volume sorts its
+   *   images by position, so the index of the image can be another. A slice
+   *   that a caller gave as a world point meanwhile stays. An orientation
+   *   name that the frame path drew as the plane of the images becomes
+   *   ACQUISITION, so the volume shows the images as they were shown.
+   *
+   * @returns The appearance before the move, and a function that puts all
+   * of it back for a mount that did not bind.
+   */
+  private moveBindingToVolumePath(
+    displaySetId: string,
+    binding: ViewportDataBinding<PlanarDisplaySetAppearance>,
+    data: LoadedData<PlanarPayload>
+  ): {
+    appearanceBefore: ReturnType<PlanarViewport['getAppearanceSnapshot']>;
+    undo: () => void;
+  } {
+    const mounted = this.mountedDisplaySets.get(displaySetId);
+    const appearanceBefore = this.getAppearanceSnapshot(displaySetId);
+    const overridesBefore = this.displaySetAppearances.get(displaySetId);
+    const viewStateBefore = this.viewState;
+    const { effective } = appearanceBefore;
+    const carried = Object.fromEntries(
+      (['voiRange', 'invert', 'voiLUTFunction'] as const)
+        .filter(
+          (key) =>
+            effective[key] !== undefined &&
+            effective[key] !== false &&
+            appearanceBefore.overrides[key] === undefined
+        )
+        .map((key) => [key, effective[key]])
+    ) as Partial<PlanarDisplaySetAppearance>;
+
+    if (Object.keys(carried).length) {
+      this.displaySetAppearances.set(displaySetId, {
+        ...(overridesBefore ?? {}),
+        ...carried,
+      });
+    }
+
+    if (mounted) {
+      this.mountedDisplaySets.set(displaySetId, {
+        ...mounted,
+        onVolumePath: true,
+        options: getMountedOptions(
+          { ...mounted.options, volumeId: mounted.requestedVolumeId },
+          true,
+          data.volumeId
+        ),
+      });
+    }
+
+    if (binding === this.getCurrentBinding()) {
+      this.stageViewState(
+        this.getViewStateOnVolumePath(mounted?.descriptor, binding, data)
+      );
+    }
+
+    return {
+      appearanceBefore,
+      undo: () => {
+        if (overridesBefore) {
+          this.displaySetAppearances.set(displaySetId, overridesBefore);
+        } else {
+          this.displaySetAppearances.delete(displaySetId);
+        }
+
+        if (mounted && this.mountedDisplaySets.has(displaySetId)) {
+          this.mountedDisplaySets.set(displaySetId, mounted);
+        }
+
+        if (this.bindings.get(displaySetId) === binding) {
+          this.clearResolvedViewCache();
+          this.viewState = {
+            ...this.viewState,
+            slice: viewStateBefore.slice,
+            orientation: viewStateBefore.orientation,
+          };
+        }
+      },
+    };
+  }
+
+  /**
+   * The slice and the orientation of the view state of a source that moves
+   * from the frame path to the volume path (`moveBindingToVolumePath`).
+   */
+  private getViewStateOnVolumePath(
+    dataSet: PlanarDisplaySetDescriptor | undefined,
+    binding: ViewportDataBinding<PlanarDisplaySetAppearance>,
+    data: LoadedData<PlanarPayload>
+  ): Partial<PlanarViewState> {
+    const { slice, orientation } = this.viewState;
+    const patch: Partial<PlanarViewState> = {};
+    const frameData = binding.data as LoadedData<PlanarPayload>;
+    const imageId = frameData.imageIds[this.getCurrentImageIdIndex()];
+    const volumeImageIdIndex = data.imageVolume?.imageIds?.indexOf(imageId);
+    const sliceWorldPoint =
+      data.imageVolume && volumeImageIdIndex >= 0
+        ? getVolumeImageIdIndexWorldPoint(data.imageVolume, volumeImageIdIndex)
+        : (this.getResolvedCameraForEvent()?.focalPoint as Point3 | undefined);
+
+    if (slice?.kind !== 'volumePoint' && sliceWorldPoint) {
+      patch.slice = {
+        kind: 'volumePoint',
+        sliceWorldPoint: [...sliceWorldPoint] as Point3,
+      };
+    }
+
+    if (
+      dataSet &&
+      typeof orientation === 'string' &&
+      defaultPlanarRenderPathDecisionService.showsPlaneOfImages(
+        dataSet,
+        orientation
+      )
+    ) {
+      patch.orientation = OrientationAxis.ACQUISITION;
+    }
+
+    return patch;
+  }
+
+  /**
+   * Ends the request that moves a display set to the volume path, once a
+   * pass has moved it or failed. A source that moved goes to the view
+   * reference that asked for the move. A move that failed puts back the
+   * orientation that the request replaced, when the view state still has no
+   * volume to show it.
+   */
+  private endVolumeMove(displaySetId: string, moved: boolean): void {
+    const move = this.volumeMoves.get(displaySetId);
+
+    if (!move) {
+      return;
+    }
+
+    this.volumeMoves.delete(displaySetId);
+
+    if (displaySetId !== this.getSourceDisplaySetId()) {
+      return;
+    }
+
+    if (moved && move.viewReference) {
+      this.viewReferences.setViewReference(move.viewReference);
+      return;
+    }
+
+    if (
+      !moved &&
+      Object.prototype.hasOwnProperty.call(move, 'orientationBefore')
+    ) {
+      this.stageViewState({ orientation: move.orientationBefore });
+    }
   }
 
   /**
@@ -3679,7 +4197,6 @@ class PlanarViewport extends BaseViewport<
   ): PlanarRenderPathDecisionOptions {
     return {
       orientation,
-      mode: options.mode,
       volumeId: options.volumeId,
       // Per-mount backend pin/override. Overlays without an explicit pin
       // follow the source binding's mounted backend rather than the global
@@ -3890,17 +4407,18 @@ class PlanarViewport extends BaseViewport<
   /**
    * Tears down currently-mounted data ahead of a `setDisplaySets` replace, but
    * preserves externally-managed segmentation overlays when the source is being
-   * re-set to the same display set in the same mode.
+   * re-set to the same display set on the same path.
    *
    * The segmentation display tool mounts labelmap overlays out-of-band (via
    * `addDisplaySet`), so a full teardown on every `setDisplaySets` would blank a
    * hydrated segmentation whenever the source is re-applied (e.g. when an
    * application re-runs its viewport-data sync). When the source changes (or no
    * source is being set), everything is removed so a stale segmentation cannot
-   * leak across datasets. The mode counts too: one display set shows as a
-   * stack or as a volume under the same id, and the labelmap of a stack is
-   * drawn as images, that of a volume as a volume, so a source that changes
-   * its mode drops them as well. The overlays to keep are found before any
+   * leak across datasets. The path counts too: one display set is drawn from
+   * its images or from its volume under the same id, and the labelmap of
+   * images is drawn as images, that of a volume as a volume, so a source
+   * that `setDisplaySets` mounts on the other path drops them as well (a
+   * move in place, `ensureVolume`, keeps them). The overlays to keep are found before any
    * binding goes: the removal of the source makes the first binding left the
    * source, which would then no longer count as an overlay.
    */
@@ -3920,8 +4438,8 @@ class PlanarViewport extends BaseViewport<
       nextSourceId !== undefined &&
       nextSourceId === sourceDisplaySetId &&
       nextSourceRenderMode !== undefined &&
-      getMountMode(nextSourceRenderMode) ===
-        this.mountedDisplaySets.get(sourceDisplaySetId)?.mode;
+      isVolumeRenderMode(nextSourceRenderMode) ===
+        this.mountedDisplaySets.get(sourceDisplaySetId)?.onVolumePath;
 
     const displaySetIds = Array.from(this.bindings.keys());
     const kept = new Set(
@@ -4026,53 +4544,59 @@ class PlanarViewport extends BaseViewport<
    * modes take the same payload, so only its render mode changes. With slice
    * first off that second choice ends at the configuration check.
    *
-   * With `loaded`, what this gave for the display set before `setDisplaySets`
-   * removed the shown display sets, it gives that again when the inputs from
-   * the mounted display sets are the same (`hasSameMountInputs`) and the
-   * configuration gives the same backend as at that decision (a
-   * `setRenderBackend` meanwhile changes it), so the decision runs once.
-   * Else it decides again and takes the loaded data with the render mode of
-   * the new decision in place of a load: only the render mode can change, as
-   * whether the display set takes the volume path is kept: the decision
-   * runs in the mode of the loaded data. With `loaded` it reads the
-   * registration that the load had, so a registration that goes or changes
-   * after the load does not count.
+   * With `context.loaded`, what this gave for the display set before
+   * `setDisplaySets` removed the shown display sets, it gives that again
+   * when the inputs from the mounted display sets are the same
+   * (`hasSameMountInputs`) and the configuration gives the same backend as at
+   * that decision (a `setRenderBackend` meanwhile changes it), so the
+   * decision runs once. Else it decides again, and data that was loaded for
+   * the volume path keeps that path. It takes the loaded data with the
+   * render mode of the new decision in place of a load; only when the new
+   * decision moves a display set that was loaded as images to the volume
+   * path (a slab that came meanwhile) it loads again. With `loaded` it reads
+   * the registration that the load had, so a registration that goes or
+   * changes after the load does not count.
    *
-   * Without `loaded` it reads the registration once (`descriptor`, which a
-   * remount of a mounted display set gives in its place) and gives it to the
-   * data provider with the `initialImageIdIndex` of the options. The
-   * decision takes the mount option `appearance` over the stored
-   * appearance, so a slab that the mount asks for chooses the path.
+   * Without `loaded` it reads the registration once (`context.descriptor`,
+   * which a remount of a mounted display set gives in its place) and gives
+   * it to the data provider with the `initialImageIdIndex` of the options.
+   * The decision takes the mount option `appearance` over the stored
+   * appearance, so a slab that the mount asks for chooses the path. The
+   * context says what the viewport knows beside the options: whether the
+   * display set keeps or takes the volume path, keeps the frame path, or is
+   * an overlay of a source on the volume path (`PlanarDataLoadContext`).
    */
   private async loadPlanarData(
     displaySetId: string,
     options: PlanarMountOptions,
-    loaded?: PlanarDataLoad,
-    descriptor?: PlanarDisplaySetDescriptor
+    context: PlanarDataLoadContext = {}
   ): Promise<PlanarDataLoad> {
+    const { loaded } = context;
     const dataSet =
       loaded?.dataSet ??
-      descriptor ??
+      context.descriptor ??
       this.readRegisteredDescriptor(displaySetId);
-    const decisionMountOptions = loaded
-      ? {
-          ...options,
-          mode: getMountMode(loaded.selectedPath.renderMode),
-        }
-      : options;
     const resolvedOrientation = this.resolveRequestedOrientation(
       options.orientation,
       dataSet.imageIds
     );
     const storedAppearance = this.getAppearanceState(displaySetId);
-    const decisionOptions = this.getRenderPathDecisionOptions(
-      displaySetId,
-      decisionMountOptions,
-      resolvedOrientation,
-      options.appearance
-        ? { ...(storedAppearance ?? {}), ...options.appearance }
-        : storedAppearance
-    );
+    const preferVolumePath = loaded
+      ? loaded.decisionOptions.preferVolumePath
+      : Boolean(context.preferVolumePath) ||
+        (Boolean(context.sourceOnVolumePath) &&
+          followsSourcePath(dataSet, options.role));
+    const decisionOptions: PlanarRenderPathDecisionOptions = {
+      ...this.getRenderPathDecisionOptions(
+        displaySetId,
+        options,
+        resolvedOrientation,
+        options.appearance
+          ? { ...(storedAppearance ?? {}), ...options.appearance }
+          : storedAppearance
+      ),
+      preferVolumePath,
+    };
 
     const renderBackend = getEffectiveRenderBackend(
       decisionOptions.renderBackend
@@ -4086,19 +4610,33 @@ class PlanarViewport extends BaseViewport<
       return loaded;
     }
 
-    const selectedPath = selectPlanarRenderPath(dataSet, decisionOptions);
-    const data = loaded
-      ? { ...loaded.data, renderMode: selectedPath.renderMode }
-      : await (this.dataProvider as PlanarDataProvider).load(displaySetId, {
-          acquisitionOrientation: selectedPath.acquisitionOrientation,
-          orientation: resolvedOrientation,
-          renderMode: selectedPath.renderMode,
-          volumeId: selectedPath.volumeId,
-          initialImageIdIndex:
-            options.initialImageIdIndex ??
-            getImageIdIndexOfInitialViewReference(dataSet.imageIds, options),
-          descriptor: dataSet,
-        });
+    const loadedOnVolumePath =
+      !!loaded && isVolumeRenderMode(loaded.selectedPath.renderMode);
+    const selectedPath = context.keepsFramePath
+      ? defaultPlanarRenderPathDecisionService.selectFramePath(
+          dataSet,
+          decisionOptions
+        )
+      : selectPlanarRenderPath(
+          dataSet,
+          loadedOnVolumePath
+            ? { ...decisionOptions, preferVolumePath: true }
+            : decisionOptions
+        );
+    const data =
+      loaded &&
+      isVolumeRenderMode(selectedPath.renderMode) === loadedOnVolumePath
+        ? { ...loaded.data, renderMode: selectedPath.renderMode }
+        : await (this.dataProvider as PlanarDataProvider).load(displaySetId, {
+            acquisitionOrientation: selectedPath.acquisitionOrientation,
+            orientation: resolvedOrientation,
+            renderMode: selectedPath.renderMode,
+            volumeId: selectedPath.volumeId,
+            initialImageIdIndex:
+              options.initialImageIdIndex ??
+              getImageIdIndexOfInitialViewReference(dataSet.imageIds, options),
+            descriptor: dataSet,
+          });
     const { renderMode, reason } = isVolumeRenderMode(selectedPath.renderMode)
       ? defaultPlanarRenderPathDecisionService.selectVolumeRenderModeForDataSet(
           dataSet,
@@ -4125,6 +4663,11 @@ class PlanarViewport extends BaseViewport<
       decisionOptions,
       renderBackend,
     };
+  }
+
+  /** Whether the source of the viewport is on the volume path. */
+  private isSourceOnVolumePath(): boolean {
+    return isVolumeRenderMode(this.getCurrentPlanarRendering()?.renderMode);
   }
 
   /**
@@ -4288,10 +4831,12 @@ class PlanarViewport extends BaseViewport<
 
   /**
    * The orientation of the view state after `setViewState` or
-   * `setOrientation` gave one. In stack mode an orientation that the stack
-   * cannot show changes nothing: the state keeps the orientation that it
-   * has. Otherwise it is the orientation by the rule of
-   * `resolveOrientation`, with the view on display for REFORMAT.
+   * `setOrientation` gave one: the orientation by the rule of
+   * `resolveOrientation`, with the view on display for REFORMAT. For a source
+   * that is drawn from its images, an orientation that is not the plane of
+   * those images (`showsPlaneOfImages`) asks for the move of the source to
+   * the volume (`requestVolumeMove`), which the caller starts; when the
+   * images cannot move, the state keeps the orientation that it has.
    */
   private resolveNextOrientation(
     orientation: PlanarOrientation | undefined
@@ -4302,63 +4847,65 @@ class PlanarViewport extends BaseViewport<
       this.getImageIds(),
       this.getResolvedCameraForEvent()?.viewPlaneNormal
     );
+    const mounted = sourceDisplaySetId
+      ? this.mountedDisplaySets.get(sourceDisplaySetId)
+      : undefined;
 
     if (
-      sourceDisplaySetId &&
-      resolved !== OrientationAxis.ACQUISITION &&
-      this.getCurrentMode() === 'stack' &&
-      !this.canShowOrientation(sourceDisplaySetId, resolved)
+      !mounted ||
+      mounted.onVolumePath ||
+      !this.bindings.has(sourceDisplaySetId) ||
+      defaultPlanarRenderPathDecisionService.showsPlaneOfImages(
+        mounted.descriptor,
+        resolved
+      )
     ) {
-      return this.viewState.orientation;
+      return resolved;
     }
 
-    return resolved;
+    return this.requestVolumeMove(sourceDisplaySetId, {
+      orientationBefore: this.viewState.orientation,
+    })
+      ? resolved
+      : this.viewState.orientation;
   }
 
   /**
-   * Whether a display set can show an orientation as it is mounted. A volume
-   * shows every orientation that its data can render. A stack shows its
-   * images in their acquisition plane, so it shows an orientation only when
-   * that keeps the image path that draws it. A display set that is not
-   * mounted answers for a mount with that orientation.
+   * Whether a display set can show an orientation. A display set on the
+   * volume path shows every orientation that its data can render. A display
+   * set that is drawn from its images shows the plane of its images, and any
+   * other orientation when its images can move to the volume
+   * (`canMoveToVolumePath`). A display set that is not mounted answers for a
+   * mount with that orientation.
    */
   private canShowOrientation(
     displaySetId: string,
     orientation: PlanarViewState['orientation']
   ): boolean {
     const dataSet = this.getDescriptor(displaySetId);
-    const binding = this.getBinding(displaySetId);
+    const mounted = this.mountedDisplaySets.get(displaySetId);
 
-    if (
-      !dataSet ||
-      !defaultPlanarRenderPathDecisionService.canRender(dataSet, {
+    if (!dataSet) {
+      return false;
+    }
+
+    if (!mounted || !this.getBinding(displaySetId) || mounted.onVolumePath) {
+      return defaultPlanarRenderPathDecisionService.canRender(dataSet, {
         orientation,
+        volumeId: mounted?.options.volumeId,
+        preferVolumePath: mounted?.onVolumePath,
+      });
+    }
+
+    return (
+      defaultPlanarRenderPathDecisionService.showsPlaneOfImages(
+        dataSet,
+        orientation
+      ) ||
+      defaultPlanarRenderPathDecisionService.canMoveToVolumePath(dataSet, {
+        volumeId: mounted.requestedVolumeId,
       })
-    ) {
-      return false;
-    }
-
-    if (!binding || !isImageRenderMode(binding.rendering.renderMode)) {
-      return true;
-    }
-
-    try {
-      return isImageRenderMode(
-        selectPlanarRenderPath(
-          dataSet,
-          this.getRenderPathDecisionOptions(
-            displaySetId,
-            {
-              ...(this.mountedDisplaySets.get(displaySetId)?.options ?? {}),
-              role: binding.role,
-            },
-            orientation
-          )
-        ).renderMode
-      );
-    } catch {
-      return false;
-    }
+    );
   }
 
   private resolveStackInputImage(stackInput: IStackInput): IImage | undefined {
@@ -4923,19 +5470,6 @@ function isPlanarDisplaySetDescriptor(
   return value.volumeId === undefined || typeof value.volumeId === 'string';
 }
 
-/** The mode of a mount whose display set draws in `renderMode`. */
-function getMountMode(
-  renderMode: PlanarEffectiveRenderMode
-): PlanarMountedDisplaySet['mode'] {
-  return isVolumeRenderMode(renderMode) ? 'volume' : 'stack';
-}
-
-/**
- * The options that a mount keeps: the options that it was given, without
- * the appearance (applied once, at the mount), with the mode that it chose
- * and, in volume mode, the id of the volume that it shows in place of the
- * `volumeId` that it was given (a stack shows no volume).
- */
 /**
  * The index of the image that the `initialViewReference` of a source names,
  * when it is one of the images of the display set, so the first image that a
@@ -4956,21 +5490,59 @@ function getImageIdIndexOfInitialViewReference(
   return index >= 0 ? index : undefined;
 }
 
+/**
+ * The options that a mount keeps: the options that it was given, without
+ * the appearance (applied once, at the mount) and, on the volume path, with
+ * the id of the volume that it shows in place of the `volumeId` that it was
+ * given. A display set that is drawn from its images shows no volume, so
+ * its options name none.
+ */
 function getMountedOptions(
   options: PlanarMountOptions,
-  mode: PlanarMountedDisplaySet['mode'],
+  onVolumePath: boolean,
   volumeId: string | undefined
 ): PlanarMountedDisplaySet['options'] {
-  const mounted: PlanarMountOptions = { ...options, mode };
+  const mounted: PlanarMountOptions = { ...options };
 
   delete mounted.appearance;
   delete mounted.volumeId;
 
-  if (mode === 'volume' && volumeId) {
+  if (onVolumePath && volumeId) {
     mounted.volumeId = volumeId;
   }
 
   return mounted;
+}
+
+/**
+ * Whether a display set that is no source takes the volume path because its
+ * source is on it, when its images form a volume: a display set registered
+ * with its image ids, as the PT of a fusion. An overlay registered with its
+ * image (`addImages`, as the labelmap image of a slice) is drawn as that
+ * image on either path, and an image overlay in world coordinates too.
+ */
+function followsSourcePath(
+  dataSet: PlanarDisplaySetDescriptor,
+  role: PlanarMountOptions['role']
+): boolean {
+  return (
+    role !== 'source' &&
+    !dataSet.image &&
+    !dataSet.imageData &&
+    !dataSet.useWorldCoordinateImageData
+  );
+}
+
+/**
+ * The order in which `setDisplaySets` loads its entries: the source first,
+ * then the others in their order.
+ */
+function getSourceFirstOrder(count: number, sourceIndex: number): number[] {
+  const order = Array.from({ length: count }, (_, index) => index);
+
+  return sourceIndex > 0
+    ? [sourceIndex, ...order.filter((index) => index !== sourceIndex)]
+    : order;
 }
 
 export default PlanarViewport;

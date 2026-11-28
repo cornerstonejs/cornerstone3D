@@ -36,16 +36,19 @@ copying camera objects between viewport families.
 images or a slice of a volume. What it shows decides how it behaves, and
 `viewport.getCurrentMode()` says `'stack'`, `'volume'` or `'empty'`.
 
-- **Stack mode**: the mount asks for `mode: 'stack'`, or leaves the mode to
-  `'auto'` in the acquisition plane. Suitable for
+- **Stack mode**: the mount names no orientation, or `ACQUISITION`, and the
+  viewport draws the images of the display set. Suitable for
   rendering a stack of images, that might or might not belong to the same
   series. A stack can include 2D images of various shapes, sizes and
   directions, and shows in its acquisition plane.
-- **Volume mode**: the mount asks for `mode: 'volume'` (`'auto'` shows a
-  volume in another orientation than the acquisition plane, for a slab of the
-  mount, for a display set whose volume is a dynamic volume of the cache, and
-  for a display set registered with a `volumeId` and no image ids). A `volumeId` names the
-  volume and never chooses the mode. Suitable for
+- **Volume mode**: the mount names an orientation other than `ACQUISITION`
+  (a named plane or view vectors, also when that plane is the plane of the
+  images), asks for a slab, or shows a display set whose volume is a dynamic
+  volume of the cache or that is registered with a `volumeId` and no image
+  ids. A `volumeId` names the volume and never chooses it. A viewport in
+  stack mode moves to volume mode in place when it is asked for another
+  plane or a slab, or by `await viewport.ensureVolume()`; it does not go
+  back before the next `setDisplaySets`. Suitable for
   rendering a volumetric data which is considered as one 3D image. It enables
   Multi-planar reformation or reconstruction (MPR) by design, in which you can
   visualize the volume from various different orientations without addition

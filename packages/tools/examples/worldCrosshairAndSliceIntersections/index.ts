@@ -132,7 +132,6 @@ async function run() {
         displaySetId: mprDisplaySetId,
         options: {
           orientation: orientations[index],
-          mode: 'volume',
           initialImageIdIndex: Math.floor(imageIds.length / 2),
         },
       });

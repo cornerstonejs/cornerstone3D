@@ -31,8 +31,8 @@ export async function created(element: HTMLDivElement, imageIds: string[]) {
     { viewportId: 'MIXED', type: ViewportType.PLANAR, element },
     { viewportId: 'MIXED', type: ViewportType.VOLUME_3D, element },
   ]);
-  await renderingEngine.getViewport('AXIAL').setDisplaySets({ displaySetId: 'mpr', options: { mode: 'volume' } });
-  await renderingEngine.getViewport('MIXED').setDisplaySets({ displaySetId: 'mpr', options: { mode: 'volume' } });
+  await renderingEngine.getViewport('AXIAL').setDisplaySets({ displaySetId: 'mpr' });
+  await renderingEngine.getViewport('MIXED').setDisplaySets({ displaySetId: 'mpr' });
 }
 
 export async function helper(renderingEngine: RenderingEngine, viewportId: string) {
@@ -47,5 +47,5 @@ export async function helper(renderingEngine: RenderingEngine, viewportId: strin
 }
 
 export async function elsewhere(renderingEngine: RenderingEngine) {
-  await renderingEngine.getViewport('3D_INPUT').setDisplaySets({ displaySetId: 'mpr', options: { mode: 'volume' } });
+  await renderingEngine.getViewport('3D_INPUT').setDisplaySets({ displaySetId: 'mpr' });
 }

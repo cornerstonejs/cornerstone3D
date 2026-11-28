@@ -848,8 +848,8 @@ async function run() {
 
   await sagittalViewport.setDisplaySets({
     displaySetId: volumeDisplaySetId,
-    options: { mode: 'volume' },
   });
+  await sagittalViewport.ensureVolume();
   sagittalViewport.setDisplaySetAppearance(
     volumeDisplaySetId,
     ctPresentation()

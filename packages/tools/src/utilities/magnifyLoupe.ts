@@ -24,7 +24,7 @@ export function getWorldHeightPerPixel(viewport: {
 
 /**
  * The display sets of a planar viewport that a loupe shows, in mount order
- * with the options of their mounts (role, mode, volume): all but the
+ * with the options of their mounts (role, volume): all but the
  * labelmaps, which the tools mount as display sets named by the
  * representation of the segmentation and which a loupe gets as segmentation
  * representations.
@@ -48,8 +48,10 @@ function getMagnifiedDisplaySets(
  * Mounts on a loupe the display sets of the planar viewport that it
  * magnifies, in the orientation of the view of that viewport and with the
  * options of their mounts there: the source display set and its overlays,
- * as a fusion, each in its mode and with the volume that it shows. A stack
- * shows its images, a volume shows its slices.
+ * as a fusion, each with the volume that it shows. The options do not say
+ * whether the source is drawn from its images or from their volume in the
+ * plane of the images, so a loupe of a source that draws a volume is moved
+ * to the volume after its mount (`ensureVolume`).
  *
  * @returns False when the source viewport shows nothing.
  */
@@ -71,6 +73,10 @@ export async function mountLoupeSource(
       options: { ...options, orientation },
     }))
   );
+
+  if (sourceViewport.getCurrentMode() === 'volume') {
+    await loupeViewport.ensureVolume();
+  }
 
   return true;
 }

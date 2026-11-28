@@ -65,7 +65,7 @@ async function mount(viewport, series, orientation) {
   });
   await viewport.setDisplaySets({
     displaySetId,
-    options: { mode: 'volume', orientation },
+    options: { orientation },
   });
   await renderAndWait(viewport);
 }

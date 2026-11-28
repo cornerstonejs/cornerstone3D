@@ -208,7 +208,7 @@ test('enable fires exactly one ELEMENT_ENABLED on eventTarget with the viewportI
     type: ViewportType.PLANAR,
     element: secondElement,
     defaultOptions: {
-      orientation: OrientationAxis.AXIAL,
+      orientation: OrientationAxis.ACQUISITION,
     },
   });
 
@@ -330,7 +330,7 @@ test('golden event sequence for load -> scroll -> zoom', async () => {
 
   await viewport.setDisplaySets({
     displaySetId: ctx.displaySetId,
-    options: { orientation: OrientationAxis.AXIAL, initialImageIdIndex: 0 },
+    options: { orientation: OrientationAxis.ACQUISITION, initialImageIdIndex: 0 },
   });
   await renderAndWait(element, viewport);
   await waitForQuiescence(recorder);

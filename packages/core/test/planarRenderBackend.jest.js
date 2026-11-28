@@ -27,7 +27,7 @@ const VOLUME_DATASET = {
   imageIds: ['vol-img-1', 'vol-img-2'],
   volumeId: 'vol-1',
 };
-const VOLUME_MODE = { mode: 'volume' };
+const VOLUME_MODE = { preferVolumePath: true };
 
 describe('Planar render backend resolution', () => {
   let service;
@@ -269,7 +269,7 @@ describe('Planar render backend resolution', () => {
       ).toBe('test:canvasCpuFrame');
       expect(
         service.select(VOLUME_DATASET, {
-          mode: 'volume',
+          preferVolumePath: true,
           renderBackend: 'test:canvasCpu',
         }).renderMode
       ).toBe('test:canvasCpuSlice');
@@ -280,7 +280,7 @@ describe('Planar render backend resolution', () => {
       });
       expect(
         service.select(VOLUME_DATASET, {
-          mode: 'volume',
+          preferVolumePath: true,
           renderBackend: 'test:gpuVolumeOnly',
         }).renderMode
       ).toBe('test:gpuVolumeOnlySlice');

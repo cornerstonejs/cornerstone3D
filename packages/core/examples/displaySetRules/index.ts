@@ -1369,15 +1369,11 @@ async function mountViewport(
   await viewport.setDisplaySets({
     displaySetId: displaySet.displaySetId,
     options:
-      viewportType !== ViewportType.PLANAR
+      viewportType !== ViewportType.PLANAR || orientation
         ? undefined
-        : orientation
-          ? { mode: 'volume' }
-          : {
-              initialImageIdIndex: initialImageIndex(
-                displaySet.imageIds.length
-              ),
-            },
+        : {
+            initialImageIdIndex: initialImageIndex(displaySet.imageIds.length),
+          },
   });
 
   if (viewportType === ViewportType.PLANAR && orientation) {

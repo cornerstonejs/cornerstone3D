@@ -5,7 +5,6 @@ import {
   eventTarget,
   getEnabledElement,
   getEnabledElementByIds,
-  utilities as csUtils,
   getLossyDownsampling,
 } from '@cornerstonejs/core';
 import type {
@@ -237,13 +236,15 @@ class TrackballRotateTool extends BaseTool {
   };
 
   /**
-   * Turns the view of a planar viewport that shows a volume by an angle about
-   * an axis through a world point, as the camera of a legacy volume viewport
-   * turned about its focal point. The orientation of the view state turns,
-   * the cut goes through the point, the point stays at the centre of the
-   * canvas, and the size of the picture stays: a fit to the new cut would
-   * change it. A viewport that shows a stack has one orientation, so nothing
-   * changes there.
+   * Turns the view of a planar viewport by an angle about an axis through a
+   * world point, as the camera of a legacy volume viewport turned about its
+   * focal point. The orientation of the view state turns, the cut goes
+   * through the point, the point stays at the centre of the canvas, and the
+   * size of the picture stays: a fit to the new cut would change it. A
+   * viewport that draws its images moves to the volume of those images for
+   * the turn (`ensureVolume`) and shows it once the volume is mounted.
+   * Nothing changes on a viewport that cannot show the turned view
+   * (`canRenderOrientation`): its images form no regular grid.
    */
   private _rotatePlanarView(
     viewport: PlanarViewport,
@@ -253,26 +254,32 @@ class TrackballRotateTool extends BaseTool {
   ): void {
     const { viewPlaneNormal, viewUp } = getViewportICamera(viewport);
 
-    if (!csUtils.viewportIsInVolumeMode(viewport) || !viewPlaneNormal) {
+    if (!viewPlaneNormal) {
       return;
     }
 
     const rotation = mat4.fromRotation(mat4.create(), angle, axis);
+    const orientation = {
+      viewPlaneNormal: vec3.transformMat4(
+        vec3.create(),
+        viewPlaneNormal,
+        rotation
+      ) as Types.Point3,
+      viewUp: vec3.transformMat4(
+        vec3.create(),
+        viewUp,
+        rotation
+      ) as Types.Point3,
+    };
+
+    if (!viewport.canRenderOrientation(orientation)) {
+      return;
+    }
+
     const parallelScale = viewport.getResolvedView()?.toICamera().parallelScale;
 
     viewport.setViewState({
-      orientation: {
-        viewPlaneNormal: vec3.transformMat4(
-          vec3.create(),
-          viewPlaneNormal,
-          rotation
-        ) as Types.Point3,
-        viewUp: vec3.transformMat4(
-          vec3.create(),
-          viewUp,
-          rotation
-        ) as Types.Point3,
-      },
+      orientation,
       slice: { kind: 'volumePoint', sliceWorldPoint: centerWorld },
       anchorWorld: centerWorld,
       anchorCanvas: [0.5, 0.5],

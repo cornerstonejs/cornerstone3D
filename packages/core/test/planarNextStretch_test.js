@@ -96,7 +96,6 @@ async function showVolume(viewport, renderBackend) {
     options: {
       orientation: OrientationAxis.AXIAL,
       renderBackend,
-      mode: 'volume',
     },
   });
   await renderAndWait(viewport);

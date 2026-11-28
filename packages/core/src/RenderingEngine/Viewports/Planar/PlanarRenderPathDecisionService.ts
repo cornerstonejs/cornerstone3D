@@ -29,7 +29,10 @@ import {
 } from '../../../utilities/gpuSettingsPresets';
 import { deriveBoxAverageGrid } from '../../../utilities/voxelGrid';
 import type { EffectiveRenderBackend } from '../../../types/RenderBackendRegistry';
-import { isValidVolume } from '../../../utilities/isValidVolume';
+import {
+  isRegularVolumeGrid,
+  isValidVolume,
+} from '../../../utilities/isValidVolume';
 import { getRenderingCapabilities } from '../../../utilities/renderingCapabilities';
 import type { RenderingCapabilities } from '../../../utilities/renderingCapabilities';
 import { getSlabSampleOffsets } from '../../../utilities/sampleVolumeSlice';
@@ -45,7 +48,6 @@ import type {
   PlanarEffectiveRenderMode,
   PlanarOrientation,
   PlanarDisplaySetDescriptor,
-  PlanarMountOptions,
   RenderPlanReason,
 } from './PlanarViewportTypes';
 
@@ -62,8 +64,14 @@ export interface SelectedPlanarRenderPath extends PlanarRenderModeDecision {
 
 export interface PlanarRenderPathDecisionOptions {
   orientation?: PlanarOrientation;
-  /** Stack, volume or auto (see `PlanarMountOptions.mode`). */
-  mode?: PlanarMountOptions['mode'];
+  /**
+   * Set by the viewport, never by an application: the display set is on the
+   * volume path already (a mounted display set never goes back to the frame
+   * path), moves to it (`PlanarViewport.ensureVolume`), or is an overlay of a
+   * source on the volume path. The decision then takes the volume path
+   * whatever the orientation, when the images form a volume.
+   */
+  preferVolumePath?: boolean;
   /** The volume id of the mount options (see `PlanarMountOptions.volumeId`). */
   volumeId?: string;
   useSliceRendering?: boolean;
@@ -420,21 +428,13 @@ export class PlanarRenderPathDecisionService {
       this.resolvePathInputs(dataSet, options);
     const volumeId = getVolumeId(dataSet, useVolumePath, options);
 
-    if (options.mode === 'stack' && dataSet.volumeOnly) {
-      throw new Error(
-        "[PlanarViewport] mode 'stack' shows the image ids of a display set, and this one names a volume only"
-      );
-    }
-
     if (
       !isAcquisitionPath &&
       !useVolumePath &&
       !dataSet.useWorldCoordinateImageData
     ) {
       throw new Error(
-        options.mode === 'stack'
-          ? "[PlanarViewport] mode 'stack' shows the images in their acquisition plane only"
-          : '[PlanarViewport] Non-acquisition rendering requires a valid volume dataset'
+        '[PlanarViewport] Non-acquisition rendering requires a valid volume dataset'
       );
     }
 
@@ -476,10 +476,6 @@ export class PlanarRenderPathDecisionService {
       options
     );
 
-    if (options.mode === 'stack' && dataSet.volumeOnly) {
-      return false;
-    }
-
     if (
       !isAcquisitionPath &&
       !useVolumePath &&
@@ -496,12 +492,97 @@ export class PlanarRenderPathDecisionService {
   }
 
   /**
+   * Whether the images of a data set can move from the frame path to the
+   * volume path while it is mounted (`PlanarViewport.ensureVolume`, a turn to
+   * another plane, a slab). The move is not asked for by name as a mount is,
+   * so it is stricter than the mount: the volume that the data set would
+   * show (`getVolumeId`: of the mount, of the registration, else the default
+   * id of its image ids) is in the cache already, as another pane or the
+   * application made it, or its images are the slices of one regular grid
+   * (`isRegularVolumeGrid`). A series with uneven slice spacing or with two
+   * images at one position would give a wrong reformat, so it stays on its
+   * images until something makes its volume on purpose. A display set that
+   * is registered with its image (an overlay of `addImages`) is that image
+   * and never moves.
+   */
+  canMoveToVolumePath(
+    dataSet: PlanarDisplaySetDescriptor,
+    options: PlanarRenderPathDecisionOptions = {}
+  ): boolean {
+    if (
+      !dataSet.imageIds.length ||
+      dataSet.useWorldCoordinateImageData ||
+      dataSet.image
+    ) {
+      return false;
+    }
+
+    return (
+      Boolean(dataSet.volumeOnly) ||
+      Boolean(cache.getVolume(getVolumeId(dataSet, true, options))) ||
+      isRegularVolumeGrid(dataSet.imageIds)
+    );
+  }
+
+  /**
+   * Whether an orientation is the plane of the images of a data set as the
+   * frame path draws it: ACQUISITION or none, and the name of the patient
+   * axis of the images (`getPlanarAcquisitionOrientation`). View vectors are
+   * never: only a volume draws a view by its vectors.
+   */
+  showsPlaneOfImages(
+    dataSet: PlanarDisplaySetDescriptor,
+    orientation: PlanarOrientation | undefined,
+    options: PlanarRenderPathDecisionOptions = {}
+  ): boolean {
+    if (!orientation || orientation === OrientationAxis.ACQUISITION) {
+      return true;
+    }
+
+    return (
+      typeof orientation === 'string' &&
+      orientation ===
+        getPlanarAcquisitionOrientation(
+          dataSet.imageIds,
+          !dataSet.useWorldCoordinateImageData &&
+            supportsVolumeRendering(dataSet, options)
+        )
+    );
+  }
+
+  /**
+   * The frame path of a data set, with no decision: for a display set that
+   * is mounted on its images and stays there in a pass that mounts it again,
+   * as a render backend switch. A slab of its appearance or a volume that
+   * came into the cache since does not move it: only a request does
+   * (`PlanarViewport.ensureVolume`).
+   */
+  selectFramePath(
+    dataSet: PlanarDisplaySetDescriptor,
+    options: PlanarRenderPathDecisionOptions = {}
+  ): SelectedPlanarRenderPath {
+    return {
+      acquisitionOrientation: getPlanarAcquisitionOrientation(
+        dataSet.imageIds,
+        !dataSet.useWorldCoordinateImageData &&
+          supportsVolumeRendering(dataSet, options)
+      ),
+      ...this.selectImageRenderMode(options),
+      volumeId: getVolumeId(dataSet, false, options),
+    };
+  }
+
+  /**
    * The inputs that `select` and `canRender` share, so the two cannot drift.
-   * The mode of the options decides the path: 'stack' the image path,
-   * 'volume' the volume path, 'auto' (the default) the volume path for a
-   * display set that names a volume only, and, when the images form a
-   * volume, for an orientation other than the acquisition plane, for a slab
-   * and for a dynamic volume of the cache (`isVolumeBackedDataSet`). A data
+   * The data and the orientation decide the path, with no mode: the volume
+   * path for a display set that names a volume only, and, when the images
+   * form a volume, for any orientation other than ACQUISITION (a named plane
+   * or view vectors, also when that plane is the plane of the images), for a
+   * slab, for a dynamic volume of the cache and for `preferVolumePath`
+   * (`isVolumeBackedDataSet`). Else the frame path, which draws the images in
+   * their own plane. A data set that is registered with its image (an
+   * overlay of `addImages`, the image of `renderImageObject`) is that one
+   * image: the name of its own plane draws it as an image, as before. A data
    * set on the volume path keeps it also when its slice path draws the
    * acquired frames (see `canDrawAcquiredFrames`).
    */
@@ -510,20 +591,25 @@ export class PlanarRenderPathDecisionService {
     options: PlanarRenderPathDecisionOptions
   ): PlanarPathInputs {
     const orientation = options.orientation || OrientationAxis.ACQUISITION;
+    const canBeVolume =
+      !dataSet.useWorldCoordinateImageData &&
+      supportsVolumeRendering(dataSet, options);
     const acquisitionOrientation = getPlanarAcquisitionOrientation(
       dataSet.imageIds,
-      !dataSet.useWorldCoordinateImageData &&
-        supportsVolumeRendering(dataSet, options)
+      canBeVolume
     );
     const isAcquisitionPath =
       orientation === OrientationAxis.ACQUISITION ||
       (acquisitionOrientation !== undefined &&
         orientation === acquisitionOrientation);
-    const mode = options.mode ?? 'auto';
-    const useVolumePath =
-      mode === 'auto'
-        ? isVolumeBackedDataSet(dataSet, isAcquisitionPath, options)
-        : mode === 'volume';
+    const useVolumePath = isVolumeBackedDataSet(
+      dataSet,
+      dataSet.image
+        ? !isAcquisitionPath
+        : orientation !== OrientationAxis.ACQUISITION,
+      options,
+      canBeVolume
+    );
 
     return {
       acquisitionOrientation,
@@ -880,23 +966,28 @@ function supportsVolumeRendering(
 }
 
 /**
- * Whether the 'auto' mode puts a data set on the volume path: a data set
- * that names a volume only, and a data set whose images form a volume when
- * one of these holds:
- * - the orientation is not the acquisition plane;
+ * Whether a data set takes the volume path: a data set that names a volume
+ * only, and a data set whose images form a volume (`canBeVolume`) when one of
+ * these holds:
+ * - the mount asks for a plane (`asksForPlane`): its orientation is anything
+ *   but ACQUISITION, a named plane or view vectors, also when that plane is
+ *   the plane of the images, so the pane of an MPR in the plane of the
+ *   images is a cut of the volume like the two panes beside it;
  * - the appearance asks for a slab (`slabThickness`), which only a volume
- *   draws, so the slab is not dropped by a stack;
+ *   draws;
  * - its volume (the volume id of the mount, else of the descriptor) is a
- *   dynamic (4D) volume of the cache: as a stack it would show the images of
- *   every time point one after the other, where an application that mounts a
- *   4D display set wants the time point of a volume, as 5.x `setVolumes`
- *   showed it.
+ *   dynamic (4D) volume of the cache: on the frame path it would show the
+ *   images of every dimension group one after the other, where an
+ *   application that mounts a 4D display set wants the dimension group of a
+ *   volume, as 5.x `setVolumes` showed it;
+ * - the viewport prefers the volume path for it (`preferVolumePath`).
  * A volume id alone does not count.
  */
 function isVolumeBackedDataSet(
   dataSet: PlanarDisplaySetDescriptor,
-  isAcquisitionPath: boolean,
-  options: PlanarRenderPathDecisionOptions
+  asksForPlane: boolean,
+  options: PlanarRenderPathDecisionOptions,
+  canBeVolume: boolean
 ): boolean {
   if (dataSet.useWorldCoordinateImageData) {
     return false;
@@ -907,10 +998,11 @@ function isVolumeBackedDataSet(
   }
 
   return (
-    (!isAcquisitionPath ||
+    canBeVolume &&
+    (asksForPlane ||
       resolveSlabThickness(options.slabThickness) > 0 ||
-      hasDynamicVolume(dataSet, options)) &&
-    supportsVolumeRendering(dataSet, options)
+      hasDynamicVolume(dataSet, options) ||
+      Boolean(options.preferVolumePath))
   );
 }
 

@@ -91,7 +91,7 @@ async function showVolume(viewport) {
   });
   await viewport.setDisplaySets({
     displaySetId: 'brushVolume',
-    options: { orientation: OrientationAxis.AXIAL, mode: 'volume' },
+    options: { orientation: OrientationAxis.AXIAL },
   });
   await renderAndWait(viewport);
 

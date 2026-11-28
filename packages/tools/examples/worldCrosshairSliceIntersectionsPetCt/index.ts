@@ -385,7 +385,7 @@ async function run() {
     await viewport.setDisplaySets({
       displaySetId,
       options: spec.orientation
-        ? { orientation: spec.orientation, mode: 'volume', initialImageIdIndex }
+        ? { orientation: spec.orientation, initialImageIdIndex }
         : { initialImageIdIndex },
     });
     viewport.setDisplaySetAppearance(displaySetId, {

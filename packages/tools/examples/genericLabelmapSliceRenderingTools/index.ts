@@ -258,7 +258,6 @@ async function run() {
         displaySetId: displaySetId,
         options: {
           orientation,
-          mode: 'volume',
           initialImageIdIndex: Math.floor(imageIds.length / 2),
         },
       });

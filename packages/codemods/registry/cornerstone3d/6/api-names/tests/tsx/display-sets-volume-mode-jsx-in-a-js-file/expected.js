@@ -11,7 +11,7 @@ export function Viewer({ imageIds }) {
     imageIds,
     volumeId: 'cornerstoneStreamingImageVolume:CT',
   });
-  viewport.setDisplaySets({ displaySetId: 'ct', options: { mode: 'volume' } });
+  viewport.setDisplaySets({ displaySetId: 'ct' });
 
   return <div className="viewport" />;
 }

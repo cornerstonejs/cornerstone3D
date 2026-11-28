@@ -395,7 +395,6 @@ async function run() {
 
       await viewport.setDisplaySets({
         displaySetId: ctDisplaySetId,
-        options: { mode: 'volume' },
       });
       viewport.setDisplaySetAppearance(ctDisplaySetId, ctPresentation());
     })
@@ -418,7 +417,6 @@ async function run() {
 
       await viewport.setDisplaySets({
         displaySetId: ptDisplaySetId,
-        options: { mode: 'volume' },
       });
       viewport.setDisplaySetAppearance(ptDisplaySetId, petPresentation());
     })

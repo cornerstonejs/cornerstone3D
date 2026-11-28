@@ -19,7 +19,7 @@ const {
   metaData,
   ProgressiveRetrieveImages,
 } = cornerstone3D;
-const { ImageQualityStatus } = Enums;
+const { ImageQualityStatus, OrientationAxis } = Enums;
 const { imageRetrieveMetadataProvider } = utilities;
 
 const renderingEngineId = utilities.uuidv4();
@@ -198,16 +198,24 @@ async function streamOverlay(
   await fused.setDisplaySets(
     {
       displaySetId: `${id}Source`,
-      options: { mode: 'volume', initialImageIdIndex: SLICE, ...sourceOptions },
+      options: {
+        orientation: OrientationAxis.AXIAL,
+        initialImageIdIndex: SLICE,
+        ...sourceOptions,
+      },
     },
     {
       displaySetId: id,
-      options: { mode: 'volume', role: 'overlay', ...overlayOptions },
+      options: { role: 'overlay', ...overlayOptions },
     }
   );
   await alone.setDisplaySets({
     displaySetId: id,
-    options: { mode: 'volume', initialImageIdIndex: SLICE, ...sourceOptions },
+    options: {
+      orientation: OrientationAxis.AXIAL,
+      initialImageIdIndex: SLICE,
+      ...sourceOptions,
+    },
   });
   mounted = true;
   await steps;

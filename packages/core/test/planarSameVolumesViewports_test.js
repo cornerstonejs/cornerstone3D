@@ -71,7 +71,6 @@ describe('utilities.getVolumeViewportsContainingSameVolumes on direct next plana
     const other = await createSeries({ id: 'sameVolumesOther' });
     const options = {
       orientation: OrientationAxis.ACQUISITION,
-      mode: 'volume',
     };
     const twice = createNextViewport(renderingEngine, 'twice');
     const twiceToo = createNextViewport(renderingEngine, 'twiceToo');
@@ -91,14 +90,17 @@ describe('utilities.getVolumeViewportsContainingSameVolumes on direct next plana
       { displaySetId: 'twice:first', options },
       { displaySetId: 'twice:second', options }
     );
+    await twice.ensureVolume();
     await twiceToo.setDisplaySets(
       { displaySetId: 'twice:first', options },
       { displaySetId: 'twice:second', options }
     );
+    await twiceToo.ensureVolume();
     await mixed.setDisplaySets(
       { displaySetId: 'twice:first', options },
       { displaySetId: 'twice:other', options }
     );
+    await mixed.ensureVolume();
 
     expect(twice.getActors().map(({ referencedId }) => referencedId)).toEqual([
       series.volumeId,

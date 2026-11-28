@@ -57,11 +57,14 @@ as `viewport` alone, a `let`, a `var` and a container type such as
 
 - `viewport.setVolumes([{ volumeId }])` and
   `setVolumesForViewports(renderingEngine, [{ volumeId }], viewportIds)` as
-  statements become a registration under the volume id and
-  `setDisplaySets({ displaySetId: volumeId, options: { mode: 'volume' } })`
-  on each viewport (without the options on a viewport that the file types as
-  a 3D viewport: a planar viewport shows a volume when the mount asks for
-  one, whatever the registration gives), when the
+  statements become a registration under the volume id,
+  `setDisplaySets({ displaySetId: volumeId })` on each viewport and
+  `await viewport.ensureVolume()` after it (not on a viewport that the file
+  types as a 3D viewport, and under `viewport.type === Enums.ViewportType.PLANAR`
+  on one whose family the file does not show: a planar mount with no
+  orientation draws the images, whatever the registration gives, and
+  `ensureVolume()` moves it to their volume; it returns at once when the
+  orientation of the viewport made it a volume already), when the
   function of the call creates that volume with
   `volumeLoader.createAndCacheVolume(volumeId, { imageIds })` in a statement
   that runs before the call on every path: an expression statement or a
@@ -102,12 +105,13 @@ as `viewport` alone, a `let`, a `var` and a container type such as
   });
 
   await Promise.all(
-    viewports.map((viewport) =>
-      viewport.setDisplaySets({
-        displaySetId: volumeId,
-        options: { mode: 'volume' },
-      })
-    )
+    viewports.map(async (viewport) => {
+      await viewport.setDisplaySets({ displaySetId: volumeId });
+
+      if (viewport.type === Enums.ViewportType.PLANAR) {
+        await viewport.ensureVolume();
+      }
+    })
   );
   ```
 

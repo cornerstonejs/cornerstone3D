@@ -468,7 +468,6 @@ async function run() {
       displaySetId: mprDisplaySetId,
       options: {
         orientation: OrientationAxis.AXIAL,
-        mode: 'volume',
         initialImageIdIndex: middleImageIndex,
       },
     }),
@@ -476,7 +475,6 @@ async function run() {
       displaySetId: mprDisplaySetId,
       options: {
         orientation: OrientationAxis.SAGITTAL,
-        mode: 'volume',
         initialImageIdIndex: middleImageIndex,
       },
     }),
@@ -484,7 +482,6 @@ async function run() {
       displaySetId: mprDisplaySetId,
       options: {
         orientation: OrientationAxis.CORONAL,
-        mode: 'volume',
         initialImageIdIndex: middleImageIndex,
       },
     }),

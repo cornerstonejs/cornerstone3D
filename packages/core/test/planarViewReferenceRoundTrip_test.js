@@ -44,7 +44,7 @@ async function settle(viewport) {
 async function showVolumeIn(viewport, orientation) {
   await viewport.setDisplaySets({
     displaySetId,
-    options: { orientation, mode: 'volume' },
+    options: { orientation },
   });
   await settle(viewport);
 }

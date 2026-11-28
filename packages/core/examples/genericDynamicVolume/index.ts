@@ -263,9 +263,9 @@ async function run() {
     displaySetId: displaySetId,
     options: {
       orientation: Enums.OrientationAxis.ACQUISITION,
-      mode: 'volume',
     },
   });
+  await viewport.ensureVolume();
 
   viewport.render();
 }

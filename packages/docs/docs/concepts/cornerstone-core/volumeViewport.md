@@ -7,9 +7,12 @@ summary: Cornerstone3D 6.0 has no volume viewport class. A planar viewport shows
 # Volumes in a Planar Viewport
 
 Cornerstone3D 6.0 has no volume viewport class. A planar viewport
-(`ViewportType.PLANAR`) shows a slice of a volume in volume mode: the mount
-asks for `mode: 'volume'`, and `viewport.getCurrentMode()` says `'volume'`. Pass the orientation in the options of the display set or in
-`defaultOptions`. A volume in 3D is shown by a 3D viewport
+(`ViewportType.PLANAR`) draws a cut of the volume of a display set when the
+mount, or `defaultOptions`, names an orientation other than `ACQUISITION`
+(`AXIAL`, `SAGITTAL`, `CORONAL`, a reformat name or view vectors), and
+`viewport.getCurrentMode()` says `'volume'`. There is no mode to choose. For a
+volume in the plane of its images with no named orientation, mount the
+display set and call `await viewport.ensureVolume()`. A volume in 3D is shown by a 3D viewport
 (`ViewportType.VOLUME_3D`). See [Planar viewport](./viewports.md#planar-viewport)
 and [3D Viewport](./viewports.md#3d-viewport).
 

@@ -193,7 +193,6 @@ async function run() {
     displaySetId: sourceDisplaySetId,
     options: {
       orientation: Enums.OrientationAxis.CORONAL,
-      mode: 'volume',
       initialImageIdIndex: Math.floor(imageIds.length / 2),
     },
   });
@@ -202,7 +201,6 @@ async function run() {
     displaySetId: sourceDisplaySetId,
     options: {
       orientation: Enums.OrientationAxis.SAGITTAL,
-      mode: 'volume',
       initialImageIdIndex: Math.floor(imageIds.length / 2),
     },
   });

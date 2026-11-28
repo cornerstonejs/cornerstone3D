@@ -233,7 +233,6 @@ describe.each(backends)(
           displaySetId: 'ct',
           options: {
             orientation: OrientationAxis.SAGITTAL,
-            mode: 'volume',
             sliceFirst: true,
             ...backendOptions,
           },
@@ -241,7 +240,6 @@ describe.each(backends)(
         {
           displaySetId: 'pt',
           options: {
-            mode: 'volume',
             role: 'overlay',
             sliceFirst: true,
             ...backendOptions,

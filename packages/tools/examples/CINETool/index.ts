@@ -302,12 +302,14 @@ async function run() {
     });
 
   await Promise.all(
-    volumeViewportsIds.map((viewportId) =>
-      renderingEngine.getViewport<PlanarViewport>(viewportId).setDisplaySets({
+    volumeViewportsIds.map(async (viewportId) => {
+      const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
+
+      await viewport.setDisplaySets({
         displaySetId: volumeDisplaySetId,
-        options: { mode: 'volume' },
-      })
-    )
+      });
+      await viewport.ensureVolume();
+    })
   );
 
   // Render the image

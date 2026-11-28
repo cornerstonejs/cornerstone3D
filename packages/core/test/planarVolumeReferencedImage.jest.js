@@ -118,8 +118,9 @@ describe('The referenced image of a planar viewport in volume mode', () => {
     displaySetRegistry.add(name, { imageIds, volumeId });
     await viewport.setDisplaySets({
       displaySetId: name,
-      options: { mode: 'volume', initialImageIdIndex: 0 },
+      options: { initialImageIdIndex: 0 },
     });
+    await viewport.ensureVolume();
 
     return { viewport, volume };
   }

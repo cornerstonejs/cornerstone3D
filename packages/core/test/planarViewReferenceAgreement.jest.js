@@ -194,7 +194,7 @@ describe('setViewReference and isReferenceViewable of a stack agree', () => {
     displaySetRegistry.add(DISPLAY_SET_ID, { imageIds });
     await viewport.setDisplaySets({
       displaySetId: DISPLAY_SET_ID,
-      options: { mode: 'stack', initialImageIdIndex: START },
+      options: { initialImageIdIndex: START },
     });
 
     return { viewport, imageIds };
@@ -202,8 +202,16 @@ describe('setViewReference and isReferenceViewable of a stack agree', () => {
 
   const kinds = Object.keys(references([], []));
 
+  /**
+   * The one reference that a stack does not show as it is drawn and that
+   * moves it all the same: it names no image and another plane, which only a
+   * volume draws, so the view state takes the plane at once and the stack
+   * moves to the volume of its images.
+   */
+  const OTHER_PLANE = 'frame of reference, other plane and point';
+
   it.each(kinds)(
-    'moves nothing for a reference that is not viewable with navigation: %s',
+    'moves nothing for a reference that is not viewable with navigation, but for another plane, which turns the view by a move to the volume: %s',
     async (kind) => {
       const { viewport, imageIds } = await mountStack();
       const reference = references(imageIds, createImageIds('other'))[kind];
@@ -217,6 +225,17 @@ describe('setViewReference and isReferenceViewable of a stack agree', () => {
       viewport.setViewReference(reference);
 
       expect(viewport.getCurrentImageIdIndex()).toBe(START);
+
+      if (kind === OTHER_PLANE) {
+        expect(viewport.getViewState().orientation).toEqual({
+          viewPlaneNormal: reference.viewPlaneNormal,
+        });
+        expect(viewport.getCurrentMode()).toBe('stack');
+        expect(viewport.canRenderOrientation('sagittal')).toBe(true);
+
+        return;
+      }
+
       expect(JSON.stringify(viewport.getViewState())).toBe(before);
     }
   );

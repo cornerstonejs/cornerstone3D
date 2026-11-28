@@ -333,7 +333,6 @@ async function run() {
 
       return viewport.setDisplaySets({
         displaySetId,
-        options: { mode: 'volume' },
       });
     })
   );

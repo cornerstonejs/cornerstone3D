@@ -302,7 +302,6 @@ async function scrollThroughStack(name, ArrayType, options = {}) {
     displaySetId: name,
     options: {
       orientation: OrientationAxis.ACQUISITION,
-      mode: 'stack',
       ...options.displaySet,
     },
   });

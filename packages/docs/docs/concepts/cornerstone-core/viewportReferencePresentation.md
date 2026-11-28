@@ -258,8 +258,9 @@ async function findViewportForAnnotation(
     if (stackViewport) {
       await stackViewport.setDisplaySets({
         displaySetId: metadata.displaySetId,
-        options: { mode: 'volume', volumeId: metadata.volumeId },
+        options: { volumeId: metadata.volumeId },
       });
+      await stackViewport.ensureVolume();
       return stackViewport;
     }
   }

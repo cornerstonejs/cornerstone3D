@@ -226,12 +226,14 @@ async function run() {
     volumeId,
   });
 
-  await renderingEngine
-    .getViewport<PlanarViewport>(viewportIds[2])
-    .setDisplaySets({
-      displaySetId: volumeDisplaySetId,
-      options: { mode: 'volume' },
-    });
+  const volumeViewport = renderingEngine.getViewport<PlanarViewport>(
+    viewportIds[2]
+  );
+
+  await volumeViewport.setDisplaySets({
+    displaySetId: volumeDisplaySetId,
+  });
+  await volumeViewport.ensureVolume();
 
   // Render the image
   renderingEngine.renderViewports(viewportIds);

@@ -326,8 +326,8 @@ async function run() {
   // Set the volume on the viewport
   await volumeViewport.setDisplaySets({
     displaySetId: volumeDisplaySetId,
-    options: { mode: 'volume' },
   });
+  await volumeViewport.ensureVolume();
 
   // Render the image
   renderingEngine.renderViewports(viewportIds);

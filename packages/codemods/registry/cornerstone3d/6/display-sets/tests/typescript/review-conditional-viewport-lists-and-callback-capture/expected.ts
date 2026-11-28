@@ -40,6 +40,12 @@ export async function show(
   });
 
   await Promise.all(
-    viewports.map((viewport) => viewport.setDisplaySets({ displaySetId: viewportId, options: { mode: 'volume' } }))
+    viewports.map(async (viewport) => {
+      await viewport.setDisplaySets({ displaySetId: viewportId });
+
+      if (viewport.type === Enums.ViewportType.PLANAR) {
+        await viewport.ensureVolume();
+      }
+    })
   );
 }

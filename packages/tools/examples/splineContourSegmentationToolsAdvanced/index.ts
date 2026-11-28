@@ -594,7 +594,6 @@ async function run() {
     viewportIds.slice(1).map((viewportId) =>
       renderingEngine.getViewport<PlanarViewport>(viewportId).setDisplaySets({
         displaySetId: volumeDisplaySetId,
-        options: { mode: 'volume' },
       })
     )
   );

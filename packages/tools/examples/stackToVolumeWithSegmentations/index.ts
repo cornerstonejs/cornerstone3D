@@ -340,7 +340,6 @@ async function _startFromVolume(
   registerDisplaySets(imageIds);
   await renderingEngine.getViewport<PlanarViewport>(viewportId).setDisplaySets({
     displaySetId: volumeDisplaySetId,
-    options: { mode: 'volume' },
   });
 
   renderingEngine.render();

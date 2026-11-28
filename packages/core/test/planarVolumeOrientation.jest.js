@@ -135,12 +135,11 @@ async function showVolume(viewport, volume, options = {}) {
 
   addImagePlaneProvider(volume);
   displaySetRegistry.add(displaySetId, {
-    imageIds: volume.imageIds,
     volumeId: volume.volumeId,
   });
   await viewport.setDisplaySets({
     displaySetId,
-    options: { mode: 'volume', ...options },
+    options: { ...options },
   });
 
   return displaySetId;
@@ -449,9 +448,12 @@ describe('one rule for the orientation of a direct next planar viewport', () => 
     expect(viewport.getViewState().orientation).toEqual(before);
   });
 
-  /** Shows a stack of four images of the fake image loader on the viewport. */
+  /**
+   * Shows a stack of four images of the fake image loader on the viewport.
+   * Their positions are not evenly spaced, so they form no regular grid.
+   */
   async function showStack(viewport) {
-    const imageIds = [0, 1, 2, 3].map(
+    const imageIds = [0, 1, 2, 7].map(
       (sliceIndex) =>
         `fakeImageLoader:${encodeURIComponent(
           JSON.stringify({
@@ -481,7 +483,7 @@ describe('one rule for the orientation of a direct next planar viewport', () => 
     return imageIds;
   }
 
-  it('leaves the view of a stack as it is for every orientation, without a throw, and says that a stack renders its acquisition only', async () => {
+  it('leaves the view of images that form no regular grid as it is for every orientation, without a throw, and says that they render their own plane only', async () => {
     let viewport;
 
     ({ renderingEngine, viewport } = createViewport());

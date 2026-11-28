@@ -97,8 +97,9 @@ describe('One display set as a stack and as a volume on two direct next planar v
     });
     await volume.setDisplaySets({
       displaySetId,
-      options: { mode: 'volume', initialImageIdIndex: 5 },
+      options: { initialImageIdIndex: 5 },
     });
+    await volume.ensureVolume();
     await renderAndWait(stack);
     await renderAndWait(volume);
 
@@ -109,7 +110,7 @@ describe('One display set as a stack and as a volume on two direct next planar v
     expect(stack.getDisplaySets()).toEqual([
       {
         displaySetId,
-        options: { role: 'source', mode: 'stack', initialImageIdIndex: 2 },
+        options: { role: 'source', initialImageIdIndex: 2 },
       },
     ]);
     expect(volume.getDisplaySets()).toEqual([
@@ -117,7 +118,6 @@ describe('One display set as a stack and as a volume on two direct next planar v
         displaySetId,
         options: {
           role: 'source',
-          mode: 'volume',
           initialImageIdIndex: 5,
           volumeId: series.volumeId,
         },
@@ -181,9 +181,11 @@ describe('One display set as a stack and as a volume on two direct next planar v
       imageIds: series.imageIds,
       volumeId: series.volumeId,
     });
-    await volume.setDisplaySets({ displaySetId, options: { mode: 'volume' } });
+    await volume.setDisplaySets({ displaySetId });
+    await volume.ensureVolume();
     await stack.setDisplaySets({ displaySetId });
-    await volume.setDisplaySets({ displaySetId, options: { mode: 'volume' } });
+    await volume.setDisplaySets({ displaySetId });
+    await volume.ensureVolume();
     await stack.setDisplaySets({ displaySetId });
     await renderAndWait(stack);
     await renderAndWait(volume);

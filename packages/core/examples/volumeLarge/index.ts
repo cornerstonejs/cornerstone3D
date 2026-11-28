@@ -91,7 +91,6 @@ async function loadImage32Float() {
     // Set the volume on the viewport
     await viewport.setDisplaySets({
       displaySetId,
-      options: { mode: 'volume' },
     });
     viewport.setDisplaySetAppearance(displaySetId, ctPresentation());
 
@@ -142,7 +141,6 @@ async function loadImage16Float() {
     // Set the volume on the viewport
     await viewport.setDisplaySets({
       displaySetId: displaySetId16,
-      options: { mode: 'volume' },
     });
     viewport.setDisplaySetAppearance(displaySetId16, ctPresentation());
 
@@ -203,7 +201,7 @@ async function run() {
     volumeId: volumeId16,
   });
 
-  await viewport.setDisplaySets({ displaySetId, options: { mode: 'volume' } });
+  await viewport.setDisplaySets({ displaySetId });
   viewport.setDisplaySetAppearance(displaySetId, ctPresentation());
 
   // Render the image

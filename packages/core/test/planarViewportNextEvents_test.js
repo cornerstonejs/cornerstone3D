@@ -293,7 +293,7 @@ async function showVolume(viewport, volumeId, orientation) {
   });
   await viewport.setDisplaySets({
     displaySetId,
-    options: { orientation, mode: 'volume' },
+    options: { orientation },
   });
   await renderAndWait(viewport);
 }
@@ -546,7 +546,12 @@ describe('Direct next planar viewport events against the legacy viewports -- ', 
             `voiEvents${counts.length}`
           );
 
-          await show(viewport, series, 0, options);
+          await show(viewport, series, 0, {
+            ...options,
+            ...(show === showSeriesVolume
+              ? { orientation: OrientationAxis.AXIAL }
+              : {}),
+          });
           counts.push(await countVOIEvents(viewport));
         }
       }
@@ -654,7 +659,7 @@ describe('Direct next planar viewport events against the legacy viewports -- ', 
       await target.setDisplaySets(
         ...[volumeId, secondVolumeId].map((id) => ({
           displaySetId: `volume:${target.id}:${id}`,
-          options: { orientation: OrientationAxis.CORONAL, mode: 'volume' },
+          options: { orientation: OrientationAxis.CORONAL },
         }))
       );
       await renderAndWait(target);
@@ -1168,8 +1173,7 @@ describe('Direct next planar viewport events against the legacy viewports -- ', 
         await viewport.setDisplaySets({
           displaySetId,
           options: {
-            mode: 'volume',
-            orientation: OrientationAxis.ACQUISITION,
+            orientation: OrientationAxis.AXIAL,
             ...options,
           },
         });

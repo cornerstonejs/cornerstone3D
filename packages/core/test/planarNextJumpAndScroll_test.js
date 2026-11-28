@@ -90,7 +90,7 @@ async function showVolume(
   });
   await viewport.setDisplaySets({
     displaySetId,
-    options: { orientation, mode: 'volume' },
+    options: { orientation },
   });
   await renderAndWait(viewport);
 
@@ -110,7 +110,7 @@ async function showTwoVolumes(viewport) {
     id: 'scrollCoarse',
     size: { ...SERIES_SIZE, slices: 5, sliceSpacing: 3 },
   });
-  const options = { orientation: OrientationAxis.ACQUISITION, mode: 'volume' };
+  const options = { orientation: OrientationAxis.ACQUISITION };
 
   [fine, coarse].forEach(({ imageIds, volumeId }) => {
     cornerstone3D.displaySetRegistry.add(volumeId, {
@@ -122,6 +122,7 @@ async function showTwoVolumes(viewport) {
     { displaySetId: fine.volumeId, options },
     { displaySetId: coarse.volumeId, options }
   );
+  await viewport.ensureVolume();
   await renderAndWait(viewport);
 
   return coarse.volumeId;

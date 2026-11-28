@@ -431,8 +431,9 @@ async function showVolume(source, name, orientation, imageIdIndex, view) {
   });
   await source.setDisplaySets({
     displaySetId: name,
-    options: { orientation, mode: 'volume' },
+    options: { orientation },
   });
+  await source.ensureVolume();
   await source.setImageIdIndex(imageIdIndex);
   source.setDisplaySetAppearance(name, PRESENTATION);
   source.setViewState(view);
@@ -461,14 +462,13 @@ async function showFusion(source, name) {
   await source.setDisplaySets(
     {
       displaySetId: displaySetIds[0],
-      options: { orientation: OrientationAxis.AXIAL, mode: 'volume' },
+      options: { orientation: OrientationAxis.AXIAL },
     },
     {
       displaySetId: displaySetIds[1],
       options: {
         orientation: OrientationAxis.AXIAL,
         role: 'overlay',
-        mode: 'volume',
       },
     }
   );
@@ -898,7 +898,6 @@ describe('The loupe of MagnifyTool on a next planar viewport -- ', () => {
       displaySetId: 'magnifyLoupeMountVolume',
       options: {
         orientation: OrientationAxis.AXIAL,
-        mode: 'volume',
         volumeId: mounted.volumeId,
       },
     });

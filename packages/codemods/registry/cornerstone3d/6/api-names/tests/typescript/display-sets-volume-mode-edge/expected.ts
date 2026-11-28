@@ -33,14 +33,14 @@ async function run(
   displaySetRegistry.add('heldOptions', { imageIds: ['e'], volumeId: 'v-e' });
   displaySetRegistry.add('spreadOptions', { imageIds: ['f'], volumeId: 'v-f' });
 
-  await getViewport('HELD').setDisplaySets({ displaySetId: 'held', options: { mode: 'volume' } });
+  await getViewport('HELD').setDisplaySets({ displaySetId: 'held' });
   await getViewport('SPREAD').addDisplaySet('spread', {
     role: 'overlay',
-    mode: 'volume',
   });
   await getViewport('HIDDEN').setDisplaySets({ displaySetId: 'hidden' });
   mountElsewhere('elsewhere');
-  await viewport.setDisplaySets({ displaySetId: 'byName', options: { mode: 'volume' } });
+  await viewport.setDisplaySets({ displaySetId: 'byName' });
+  await viewport.ensureVolume();
   await appViewer.setDisplaySets({ displaySetId: 'appViewer' });
 
   const engine = new RenderingEngine('engine');
@@ -56,7 +56,7 @@ async function run(
   });
   await getViewport('OPTIONS').setDisplaySets({
     displaySetId: 'spreadOptions',
-    options: { mode: 'volume', ...mountOptions },
+    options: { ...mountOptions },
   });
 
   const options = { orientation: 'axial' };

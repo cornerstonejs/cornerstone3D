@@ -255,17 +255,17 @@ describe('A direct next planar viewport in stack mode and in volume mode -- ', (
       await viewport.setDisplaySets(
         {
           displaySetId: 'fusion:0',
-          options: { orientation: OrientationAxis.ACQUISITION, mode: 'volume' },
+          options: { orientation: OrientationAxis.ACQUISITION },
         },
         {
           displaySetId: 'fusion:1',
           options: {
             role: 'overlay',
             orientation: OrientationAxis.ACQUISITION,
-            mode: 'volume',
           },
         }
       );
+      await viewport.ensureVolume();
       await renderAndWait(viewport);
 
       const sourceBounds = viewport

@@ -53,9 +53,7 @@ describe('The display set id of an actor entry of a direct planar viewport -- ',
         const overlayId = `entry:${mode}:${backend}:overlay`;
         const viewport = createNextViewport(renderingEngine, viewportId);
         const options = {
-          mode,
           orientation: OrientationAxis.ACQUISITION,
-          mode,
           renderBackend: backend,
         };
 
@@ -65,6 +63,11 @@ describe('The display set id of an actor entry of a direct planar viewport -- ',
           { displaySetId: sourceId, options },
           { displaySetId: overlayId, options: { ...options, role: 'overlay' } }
         );
+
+        if (mode === 'volume') {
+          await viewport.ensureVolume();
+        }
+
         await renderAndWait(viewport);
 
         const plan = viewport.getRenderPlan();

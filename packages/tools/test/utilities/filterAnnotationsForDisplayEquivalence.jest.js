@@ -689,7 +689,7 @@ describe('filterAnnotationsForDisplay keeps the annotations that it kept before 
     displaySetRegistry.add(id, { imageIds });
     await viewport.setDisplaySets({
       displaySetId: id,
-      options: { mode: 'stack', initialImageIdIndex: 0 },
+      options: { initialImageIdIndex: 0 },
     });
 
     return { viewport, imageIds };
@@ -981,8 +981,9 @@ describe('filterAnnotationsForDisplay keeps the annotations that it kept before 
     displaySetRegistry.add('regular', { imageIds, volumeId });
     await viewport.setDisplaySets({
       displaySetId: 'regular',
-      options: { mode: 'volume', initialImageIdIndex: 0 },
+      options: { initialImageIdIndex: 0 },
     });
+    await viewport.ensureVolume();
 
     await probe('volume', viewport, [3, 4, 0], () =>
       mixedSet(viewport, imageIds, REGULAR, 'regular')

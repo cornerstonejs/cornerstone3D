@@ -132,7 +132,8 @@ describe('slab routing of the slice first decision', () => {
   ];
 
   function modeOf(options) {
-    return service.select(dataSet, { mode: 'volume', ...options }).renderMode;
+    return service.select(dataSet, { preferVolumePath: true, ...options })
+      .renderMode;
   }
 
   it('draws a slab of any blend mode on the GPU volume path with slice first on', () => {
@@ -412,7 +413,6 @@ describe('PlanarViewport remount after presentation changes', () => {
       displaySetId: displaySetId,
       options: {
         orientation: OrientationAxis.AXIAL,
-        mode: 'volume',
         sliceFirst: true,
       },
     });
@@ -445,7 +445,6 @@ describe('PlanarViewport remount after presentation changes', () => {
       displaySetId: displaySetId,
       options: {
         orientation: OrientationAxis.AXIAL,
-        mode: 'volume',
         sliceFirst: true,
       },
     });
@@ -470,7 +469,6 @@ describe('PlanarViewport remount after presentation changes', () => {
         displaySetId: displaySetId,
         options: {
           orientation: OrientationAxis.AXIAL,
-          mode: 'volume',
           ...options,
         },
       },
@@ -478,7 +476,6 @@ describe('PlanarViewport remount after presentation changes', () => {
         displaySetId: overlayId,
         options: {
           orientation: OrientationAxis.AXIAL,
-          mode: 'volume',
           ...options,
         },
       }
@@ -621,7 +618,6 @@ describe('PlanarViewport remount after presentation changes', () => {
       displaySetId: displaySetId,
       options: {
         orientation: OrientationAxis.AXIAL,
-        mode: 'volume',
         sliceFirst: true,
       },
     });
@@ -671,7 +667,6 @@ describe('PlanarViewport remount after presentation changes', () => {
       displaySetId: displaySetId,
       options: {
         orientation: OrientationAxis.AXIAL,
-        mode: 'volume',
         sliceFirst: true,
       },
     });
@@ -701,7 +696,7 @@ describe('PlanarViewport remount after presentation changes', () => {
   it('gives the whole presentation at once with slice first off', async () => {
     await viewport.setDisplaySets({
       displaySetId: displaySetId,
-      options: { orientation: OrientationAxis.AXIAL, mode: 'volume' },
+      options: { orientation: OrientationAxis.AXIAL },
     });
     await flush();
 

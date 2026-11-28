@@ -17,9 +17,9 @@ async function run(imageIds: string[]) {
 
   await axial.setDisplaySets({
     displaySetId: 'mpr',
-    options: { mode: 'volume' },
   });
-  await axial.setDisplaySets({ displaySetId: 'mpr', options: { mode: 'stack' } });
+  await axial.ensureVolume();
+  await axial.setDisplaySets({ displaySetId: 'mpr' });
 
   const threeD = renderingEngine.getViewport<VolumeViewport3D>('3D');
 

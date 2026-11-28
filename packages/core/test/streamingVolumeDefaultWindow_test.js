@@ -16,6 +16,7 @@ const {
   metaData,
   ProgressiveRetrieveImages,
 } = cornerstone3D;
+const { OrientationAxis } = cornerstone3D.Enums;
 const { imageRetrieveMetadataProvider } = utilities;
 
 const renderingEngineId = utilities.uuidv4();
@@ -183,7 +184,10 @@ describe('A planar mount of a streaming volume without a window in its metadata 
         (viewport) =>
           viewport.setDisplaySets({
             displaySetId: `defaultWindowSource${slices}`,
-            options: { mode: 'volume', initialImageIdIndex: 40 },
+            options: {
+              orientation: OrientationAxis.AXIAL,
+              initialImageIdIndex: 40,
+            },
           })
       );
 
@@ -212,11 +216,14 @@ describe('A planar mount of a streaming volume without a window in its metadata 
         viewport.setDisplaySets(
           {
             displaySetId: 'defaultWindowOverlaySource',
-            options: { mode: 'volume', initialImageIdIndex: 40 },
+            options: {
+              orientation: OrientationAxis.AXIAL,
+              initialImageIdIndex: 40,
+            },
           },
           {
             displaySetId: 'defaultWindowOverlay',
-            options: { mode: 'volume', role: 'overlay' },
+            options: { role: 'overlay' },
           }
         )
     );

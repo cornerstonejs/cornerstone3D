@@ -167,7 +167,6 @@ async function loadDicom() {
 
       return viewport.setDisplaySets({
         displaySetId,
-        options: { mode: 'volume' },
       });
     })
   );

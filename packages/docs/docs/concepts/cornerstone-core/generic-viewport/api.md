@@ -69,7 +69,7 @@ viewport.render();
 ```
 
 What is true of the data is registered once; what one viewport wants is said
-on its mount: the mode, the orientation, the first image
+on its mount: the orientation, the first image
 (`initialImageIdIndex`) and the appearance that the display set has from its
 first draw (`appearance`). The mount draws once with that appearance and fires
 `DISPLAY_SET_APPEARANCE_CHANGED` once, with cause `'mount'`.
@@ -84,11 +84,12 @@ and view-reference operations.
 
 ## Add Volume Slice Data
 
-Volume slice data uses the same viewport API. The mount asks for the volume
-with `mode: 'volume'`, so the viewport selects a volume slice render path; an
-orientation other than the acquisition plane shows a volume without it. The
-`volumeId` of the registration names the volume in the cache and never chooses
-the mode.
+Volume slice data uses the same viewport API. The mount names an orientation
+other than `ACQUISITION`, so the viewport selects a volume slice render path;
+a mount with no orientation draws the images, and a call of
+`viewport.ensureVolume()` moves it to the volume in the plane of the images.
+The `volumeId` of the registration names the volume in the cache and never
+chooses the path.
 
 ```ts
 const ctDisplaySetId = 'ct-volume-source';
@@ -102,7 +103,6 @@ await viewport.setDisplaySets({
   displaySetId: ctDisplaySetId,
   options: {
     orientation: Enums.OrientationAxis.SAGITTAL,
-    mode: 'volume',
   },
 });
 ```
@@ -351,7 +351,6 @@ mounted viewport:
 await otherViewport.setDisplaySets({
   displaySetId: ctDisplaySetId,
   options: {
-    mode: 'volume',
     orientation: Enums.OrientationAxis.SAGITTAL,
     initialViewReference: reference,
   },
@@ -378,7 +377,6 @@ grid.getSliceWorldPoint(100); // the focal point of slice 100
 await petViewport.setDisplaySets({
   displaySetId: petDisplaySetId,
   options: {
-    mode: 'volume',
     orientation: Enums.OrientationAxis.SAGITTAL,
     initialViewReference: grid.getViewReference(),
   },

@@ -141,7 +141,6 @@ export function membersOfTheClasses() {
   const camera3D: Types.ICamera = volume3D.getResolvedView()?.toICamera();
 
   const planarMount: PlanarMountOptions = {
-    mode: 'auto',
     role: 'source',
     orientation,
     initialImageIdIndex: 3,
@@ -171,13 +170,13 @@ export function membersOfTheClasses() {
     planar.setDisplaySets({
       displaySetId,
       options: {
-        mode: 'volume',
         volumeId: 'cornerstoneStreamingImageVolume:ct',
       },
     }),
-    planar.addDisplaySet(displaySetId, { mode: 'stack', role: 'overlay' }),
+    planar.addDisplaySet(displaySetId, { role: 'overlay' }),
     planar.setDisplaySets({ displaySetId, options: planarMount }),
-    planar.getDisplaySets()[0].options.mode,
+    planar.ensureVolume(),
+    planar.ensureVolume(displaySetId),
     planar.getDisplaySets()[0].options.volumeId,
     volume3D.setDisplaySets({
       displaySetId,

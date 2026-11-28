@@ -275,7 +275,7 @@ describe('renderPathParity', () => {
   // Confirmed cross-render-path divergences (shared-context rule 5).
   //
   // vtkGpuVolumeSlice and canvasCpuSlice are volume-backed: the harness mounts
-  // their planar display set with `mode: 'volume'` (see
+  // their planar display set and then calls `ensureVolume()` (see
   // createPlanarViewport.ts) so PlanarRenderPathDecisionService selects the
   // volume render path (packages/core/src/RenderingEngine/Viewports/
   // Planar/PlanarRenderPathDecisionService.ts, resolvePathInputs). Two

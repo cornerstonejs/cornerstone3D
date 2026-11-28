@@ -17,6 +17,7 @@ import {
   mergedOperands,
   methodCall,
   objectEntries,
+  removeProperty,
   referencesOf,
   site,
   staticKeyName,
@@ -419,6 +420,47 @@ function addDefaultOrientation(run: Run, typePair: Node, rule: string): void {
 }
 
 /**
+ * Deletes the `orientation` of the options of a 5.x stack viewport input and
+ * reports the site for review. A 5.x stack viewport did not read it. A 6.0
+ * planar mount with no orientation of its own takes the one of the viewport
+ * options, and any orientation but ACQUISITION shows a cut of the volume of
+ * the images in place of the images. Options that say nothing else go with
+ * it. Options that the step cannot read (a name, a spread) are left: the
+ * guide tells of the case.
+ */
+function dropStackOrientation(run: Run, typePair: Node, rule: string): void {
+  const optionsPair = objectEntries(typePair.parent()).pairs.get(
+    'defaultOptions'
+  );
+  const options = optionsPair?.field('value');
+
+  if (options?.kind() !== 'object') {
+    return;
+  }
+
+  const orientation = objectEntries(options).pairs.get('orientation');
+  const others = options
+    .children()
+    .filter(
+      (child) =>
+        child.isNamed() &&
+        child.kind() !== 'comment' &&
+        child.id() !== orientation?.id()
+    );
+
+  if (
+    !orientation ||
+    !run.edits.add(removeProperty(others.length ? orientation : optionsPair))
+  ) {
+    return;
+  }
+
+  review.increment(
+    site(run.root, `${rule}: orientation of a stack viewport deleted`, typePair)
+  );
+}
+
+/**
  * Rewrites one use of a removed or deprecated `ViewportType` member.
  */
 function rewriteMember(run: Run, node: Node, member: string): void {
@@ -456,6 +498,14 @@ function rewriteMember(run: Run, node: Node, member: string): void {
 
   if (typePair || isTypeValuePosition(node)) {
     run.edits.add(property.replace('PLANAR'));
+
+    if (
+      member === 'STACK' &&
+      typePair?.direct &&
+      isViewportInput(typePair.pair.parent())
+    ) {
+      dropStackOrientation(run, typePair.pair, rule);
+    }
 
     if (member !== 'ORTHOGRAPHIC') {
       return;
@@ -540,6 +590,10 @@ function rewriteString(run: Run, node: Node, value: string): void {
   }
 
   run.edits.add(node.replace(`${quote}planar${quote}`));
+
+  if (value === 'stack' && typePair.direct) {
+    dropStackOrientation(run, typePair.pair, `'${value}'`);
+  }
 
   if (value === 'orthographic') {
     if (typePair.direct) {

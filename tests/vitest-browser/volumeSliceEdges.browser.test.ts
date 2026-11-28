@@ -412,7 +412,6 @@ describe('The GPU volume slice path at the edge of the volume', () => {
     });
     const overlayDisplaySetId = `${displaySetId}:overlay`;
     const volumeOptions = {
-      mode: 'volume' as const,
       orientation: OrientationAxis.SAGITTAL,
       sliceFirst: false,
     };

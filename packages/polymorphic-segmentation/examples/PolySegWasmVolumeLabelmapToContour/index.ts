@@ -230,7 +230,6 @@ async function run() {
 
       await viewport.setDisplaySets({
         displaySetId,
-        options: { mode: 'volume' },
       });
       viewport.setDisplaySetAppearance(displaySetId, ctPresentation());
     })

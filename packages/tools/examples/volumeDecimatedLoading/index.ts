@@ -473,7 +473,6 @@ async function run() {
       ...planarViewports.map((viewport) =>
         viewport.setDisplaySets({
           displaySetId: currentVolumeId,
-          options: { mode: 'volume' },
         })
       ),
       vrtViewport.setDisplaySets({ displaySetId: currentVolumeId }),

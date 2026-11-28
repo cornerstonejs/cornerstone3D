@@ -96,7 +96,6 @@ async function show(viewport, ...displaySetIds) {
       displaySetId,
       options: {
         orientation: OrientationAxis.AXIAL,
-        mode: 'volume',
         ...(index ? { role: 'overlay' } : {}),
       },
     }))
@@ -153,25 +152,25 @@ describe('A planar viewport in volume mode on a dynamic volume -- ', () => {
     });
   });
 
-  it('shows a display set whose volume is a dynamic volume of the cache as a volume when the mount asks for no mode', async function () {
+  it('shows a display set whose volume is a dynamic volume of the cache as a volume, with no orientation on the mount, and its images as a stack under a display set that names no volume', async function () {
     const viewport = createNextViewport(renderingEngine, 'timePointAuto');
     const stack = createNextViewport(renderingEngine, 'timePointAutoStack');
 
     await volumeLoader.createAndCacheVolume(dynamicVolumeId, {
       imageIds: seriesImageIds('dynamic', TIME_POINTS),
     });
-    await viewport.setDisplaySets({ displaySetId: 'dynamic' });
-    await stack.setDisplaySets({
-      displaySetId: 'dynamic',
-      options: { mode: 'stack' },
+    cornerstone3D.displaySetRegistry.add('dynamic:images', {
+      imageIds: seriesImageIds('dynamic', TIME_POINTS),
     });
+    await viewport.setDisplaySets({ displaySetId: 'dynamic' });
+    await stack.setDisplaySets({ displaySetId: 'dynamic:images' });
     await frames();
     await renderAndWait(viewport);
 
     expect(cache.getVolume(dynamicVolumeId).isDynamicVolume()).toBe(true);
     expect(viewport.getCurrentMode()).toBe('volume');
     expect(viewport.getVolumeIds()).toEqual([dynamicVolumeId]);
-    expect(viewport.getDisplaySets()[0].options.mode).toBe('volume');
+    expect(viewport.getDisplaySets()[0].options.mode).toBeUndefined();
     expect(viewport.getNumberOfSlices()).toBe(SLICES);
     expect(stack.getCurrentMode()).toBe('stack');
     expect(stack.getNumberOfSlices()).toBe(SLICES * TIME_POINTS);

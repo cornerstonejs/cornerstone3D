@@ -268,7 +268,7 @@ describe('The mount of a volume with no frame on the sampled slice path of the G
   async function mount(viewport, displaySetId, orientation) {
     await viewport.setDisplaySets({
       displaySetId,
-      options: { orientation, mode: 'volume', sliceFirst: true },
+      options: { orientation, sliceFirst: true },
     });
     await flush();
   }

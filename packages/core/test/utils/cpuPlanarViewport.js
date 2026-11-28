@@ -157,8 +157,9 @@ export async function mountVolume(viewport, displaySetId, options = {}) {
   try {
     await viewport.setDisplaySets({
       displaySetId,
-      options: { mode: 'volume', ...options },
+      options: { ...options },
     });
+    await viewport.ensureVolume();
   } finally {
     viewport.element.removeEventListener(Enums.Events.NEW_IMAGE, onNewImage);
   }

@@ -161,8 +161,7 @@ describe('The new image event of a mount and of a scroll on a planar viewport --
       await viewport.setDisplaySets({
         displaySetId: addVolumeDisplaySet(viewport, series),
         options: {
-          mode: 'volume',
-          orientation: OrientationAxis.ACQUISITION,
+          orientation: OrientationAxis.AXIAL,
           ...pathOptions,
         },
       });
@@ -194,8 +193,7 @@ describe('The new image event of a mount and of a scroll on a planar viewport --
       await viewport.setDisplaySets({
         displaySetId: addVolumeDisplaySet(viewport, series),
         options: {
-          mode: 'volume',
-          orientation: OrientationAxis.ACQUISITION,
+          orientation: OrientationAxis.AXIAL,
           initialImageIdIndex: 6,
           ...pathOptions,
         },
@@ -227,8 +225,7 @@ describe('The new image event of a mount and of a scroll on a planar viewport --
       await viewport.setDisplaySets({
         displaySetId: addVolumeDisplaySet(viewport, series),
         options: {
-          mode: 'volume',
-          orientation: OrientationAxis.ACQUISITION,
+          orientation: OrientationAxis.AXIAL,
           initialImageIdIndex: 3,
           ...pathOptions,
         },
@@ -255,7 +252,6 @@ describe('The new image event of a mount and of a scroll on a planar viewport --
       await viewport.setDisplaySets({
         displaySetId: addVolumeDisplaySet(viewport, series),
         options: {
-          mode: 'volume',
           orientation: OrientationAxis.SAGITTAL,
           ...pathOptions,
         },
@@ -302,15 +298,13 @@ describe('The new image event of a mount and of a scroll on a planar viewport --
         {
           displaySetId: addVolumeDisplaySet(viewport, series),
           options: {
-            mode: 'volume',
-            orientation: OrientationAxis.ACQUISITION,
+            orientation: OrientationAxis.AXIAL,
             ...pathOptions,
           },
         },
         {
           displaySetId: addVolumeDisplaySet(viewport, over),
           options: {
-            mode: 'volume',
             orientation: OrientationAxis.ACQUISITION,
             ...pathOptions,
           },
@@ -356,8 +350,7 @@ describe('The new image event of a mount and of a scroll on a planar viewport --
       await viewport.setDisplaySets({
         displaySetId: addVolumeDisplaySet(viewport, series),
         options: {
-          mode: 'volume',
-          orientation: OrientationAxis.ACQUISITION,
+          orientation: OrientationAxis.AXIAL,
           initialImageIdIndex: 6,
           ...pathOptions,
         },

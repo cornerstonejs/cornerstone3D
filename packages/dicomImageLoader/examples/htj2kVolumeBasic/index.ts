@@ -338,7 +338,7 @@ async function run() {
     viewportIds.forEach((viewportId) => {
       renderingEngine
         .getViewport<PlanarViewport>(viewportId)
-        .setDisplaySets({ displaySetId, options: { mode: 'volume' } });
+        .setDisplaySets({ displaySetId });
     });
 
     // Render the image

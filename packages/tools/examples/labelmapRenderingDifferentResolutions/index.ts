@@ -224,7 +224,7 @@ async function run() {
 
   const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId1);
 
-  await viewport.setDisplaySets({ displaySetId, options: { mode: 'volume' } });
+  await viewport.setDisplaySets({ displaySetId });
 
   // Render the image
   renderingEngine.render();

@@ -236,7 +236,6 @@ describe.each(backends)(
         displaySetId,
         options: {
           orientation: OrientationAxis.AXIAL,
-          mode: 'volume',
           sliceFirst: true,
           ...backendOptions,
         },

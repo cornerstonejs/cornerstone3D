@@ -24,7 +24,8 @@ async function run(imageIds: string[], ptImageIds: string[]) {
 
   const axial = renderingEngine.getViewport<PlanarViewport>('CT_AXIAL');
 
-  await axial.setDisplaySets({ displaySetId, options: { mode: 'volume' } });
+  await axial.setDisplaySets({ displaySetId });
+  await axial.ensureVolume();
 
   const sagittal = renderingEngine.getViewport('CT_SAGITTAL') as PlanarViewport;
 
@@ -33,32 +34,35 @@ async function run(imageIds: string[], ptImageIds: string[]) {
       displaySetId,
       options: {
         orientation: Enums.OrientationAxis.SAGITTAL,
-        mode: 'volume',
       },
     },
-    { displaySetId: ptDisplaySetId, options: { role: 'overlay', mode: 'volume' } }
+    { displaySetId: ptDisplaySetId, options: { role: 'overlay' } }
   );
 
   const coronal = renderingEngine.getViewport('CT_CORONAL');
 
-  await coronal.setDisplaySets({ displaySetId, options: { mode: 'volume' } });
-  await coronal.addDisplaySet(ptDisplaySetId, { mode: 'volume' });
+  await coronal.setDisplaySets({ displaySetId, options: {} });
+  await coronal.ensureVolume();
+  await coronal.addDisplaySet(ptDisplaySetId);
+  await coronal.ensureVolume(ptDisplaySetId);
 
   let mpr = renderingEngine.getViewport<PlanarViewport>('MPR_1');
   mpr = renderingEngine.getViewport<PlanarViewport>('MPR_2');
 
-  const entries = [{ displaySetId, options: { mode: 'volume' } }];
+  const entries = [{ displaySetId }];
 
-  entries.push({ displaySetId: ptDisplaySetId, options: { mode: 'volume' } });
+  entries.push({ displaySetId: ptDisplaySetId });
   await mpr.setDisplaySets(...entries);
+  await mpr.ensureVolume();
 
   await renderingEngine
     .getViewport<PlanarViewport>('CHAINED')
-    .setDisplaySets({ displaySetId, options: { mode: 'volume' } });
+    .setDisplaySets({ displaySetId });
 
   let typed: PlanarViewport;
   typed = renderingEngine.getViewport('TYPED');
-  await typed.setDisplaySets({ displaySetId, options: { mode: 'volume' } });
+  await typed.setDisplaySets({ displaySetId });
+  await typed.ensureVolume();
 }
 
 run(['a', 'b'], ['c', 'd']);

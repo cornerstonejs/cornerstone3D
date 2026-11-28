@@ -366,14 +366,19 @@ give no orientation.
   position** and moved the focal point, so the cut moved too.
   `setViewState({ orientation })` keeps the point in view, so on a thin
   volume the two show cuts that are slices apart.
-- **A stack has one orientation.** A display set mounted without a mode
-  shows as a stack in its acquisition plane, with or without a `volumeId`.
-  Mounted with another orientation, the viewport shows the images as a volume
-  when they form one, and the mount throws when they do not. After the mount, `setOrientation` and
-  `setViewState({ orientation })` change nothing on a stack and do not throw,
-  and the view state keeps its orientation.
-  `canRenderOrientation(orientation)` tells before the call: for a mounted
-  stack it is false for every orientation but the acquisition.
+- **A stack that is asked for another plane moves to its volume.** A
+  display set mounted with no orientation, or `ACQUISITION`, shows as a stack
+  in the plane of its images, with or without a `volumeId`. Mounted with
+  another orientation, the viewport shows the images as a volume when they
+  form one, and the mount throws when they do not. After the mount,
+  `setOrientation` and `setViewState({ orientation })` with an orientation
+  that is not the plane of the images move the stack to the volume of its
+  images in place (`ensureVolume()`), and the pane draws the new plane when
+  the volume is mounted. On images that form no regular grid they change
+  nothing and do not throw, the view state keeps its orientation, and the
+  viewport warns once. `canRenderOrientation(orientation)` tells before the
+  call: for a mounted stack it is true for the plane of its images, and for
+  another orientation when its images form a regular grid.
 - **A flip is a flag of the view state.** The legacy volume viewport flipped
   by moving its camera to the other side of the slice, so its view plane
   normal turned around. A next viewport keeps `flipHorizontal` and
@@ -1687,10 +1692,7 @@ point of the image on display.
   if (stackViewport.isReferenceViewable(viewRef, { withNavigation: true })) {
     stackViewport.setViewReference(viewRef);
   } else if (stackViewport.isReferenceViewable(viewRef, { asVolume: true })) {
-    await stackViewport.setDisplaySets({
-      displaySetId,
-      options: { mode: 'volume' },
-    });
+    await stackViewport.ensureVolume();
     stackViewport.setViewReference(viewRef);
   }
   ```
@@ -2010,8 +2012,14 @@ draws as before.
 
 ```ts
 viewport.setDisplaySets(
-  { displaySetId: 'ct', options: { mode: 'volume', initialImageIdIndex: 40 } },
-  { displaySetId: 'pt', options: { mode: 'volume', role: 'overlay' } }
+  {
+    displaySetId: 'ct',
+    options: {
+      orientation: Enums.OrientationAxis.AXIAL,
+      initialImageIdIndex: 40,
+    },
+  },
+  { displaySetId: 'pt', options: { role: 'overlay' } }
 );
 // Before: the PET layer showed copies of other PET slices while it loaded.
 // Now: the PET layer is empty on slice 40 until its frame there arrives.
@@ -2068,7 +2076,7 @@ image is there.
 ```ts
 await viewport.setDisplaySets({
   displaySetId: 'pt',
-  options: { mode: 'volume' },
+  options: { orientation: Enums.OrientationAxis.AXIAL },
 });
 // Before: resolved after every image of a PET without a window had loaded.
 // Now: resolves after its middle image, the first request of the stages.
@@ -2110,7 +2118,7 @@ and `reRenderTarget` of the streaming volume are gone.
 document.addEventListener('CORNERSTONE_IMAGE_RENDERED', countFrames, true);
 await viewport.setDisplaySets({
   displaySetId: 'pt',
-  options: { mode: 'volume' },
+  options: { orientation: Enums.OrientationAxis.AXIAL },
 });
 // Before: every pane that shows the PET fired IMAGE_RENDERED at every 2% of
 // its deliveries, whether its picture changed or not.
@@ -2142,7 +2150,7 @@ const requests = [...ct.getImageLoadRequests(0), ...pt.getImageLoadRequests(0)];
 requests.forEach(queueInYourOrder);
 await viewport.setDisplaySets({
   displaySetId: 'ct',
-  options: { mode: 'volume' },
+  options: { orientation: Enums.OrientationAxis.AXIAL },
 });
 // Before: the mount started the retrieve stages of the CT beside these
 // requests (372 copies into empty frames, 69 frames delivered twice).
@@ -2163,7 +2171,10 @@ refused with its message once the `setDisplaySets` has settled. The 3D and the
 whole slide viewport had no queue at all; they follow the rule now too.
 
 ```ts
-viewport.setDisplaySets({ displaySetId: 'ct', options: { mode: 'volume' } });
+viewport.setDisplaySets({
+  displaySetId: 'ct',
+  options: { orientation: Enums.OrientationAxis.AXIAL },
+});
 viewport.addDisplaySet('labelmap', { role: 'overlay' });
 // Before: the labelmap mounted first and the CT replaced it.
 // Now: the CT mounts, then the labelmap over it; DISPLAY_SETS_CHANGED fires

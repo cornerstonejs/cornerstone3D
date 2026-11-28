@@ -149,8 +149,11 @@ export type RenderPlanChangedEventDetail = {
  * The view state keeps a reformat name as the view vectors that it stands
  * for, so `getViewState().orientation` never gives one.
  *
- * A stack shows its images in their acquisition plane: in stack mode the
- * orientation of the view state cannot change.
+ * A display set that is drawn from its images shows them in their own
+ * plane. Asked for another plane, a planar viewport moves it to the volume of
+ * its images in place when they form a regular grid
+ * (`PlanarViewport.ensureVolume`); when they do not, the orientation of the
+ * view state stays as it is.
  */
 export type PlanarOrientation =
   | OrientationAxis.ACQUISITION
@@ -186,32 +189,38 @@ export interface PlanarDisplaySetDescriptor extends DisplaySetDescriptor {
  * What one planar viewport wants of a display set that it mounts, given to
  * `setDisplaySets` and `addDisplaySet`. What is true of the data (its image
  * ids, its volume id) is registered once in `displaySetRegistry`; these
- * options are of this mount only, so one display set can show as a stack in
- * one viewport and as a volume in another under the same id.
+ * options are of this mount only, so one display set can show its images in
+ * one viewport and a cut of its volume in another under the same id.
+ *
+ * There is no mode. The mount draws the images of the display set (the
+ * frame path) unless one of these holds, and then it draws cuts of the
+ * volume of the images (the volume path):
+ * - the display set is registered with a `volumeId` and no image ids;
+ * - `orientation` (else the orientation of the viewport options) is
+ *   anything but `ACQUISITION`: a named plane or view vectors, also when that
+ *   plane is the plane of the images;
+ * - `appearance.slabThickness` asks for a slab;
+ * - the volume of the display set is a dynamic (4D) volume of the cache.
+ * The last three need images that form a volume. A named plane on images
+ * that form none draws the images when it is their plane, and fails the
+ * mount otherwise. A `volumeId` of the display set or of these options never
+ * chooses the volume. A display set that is mounted on its images moves to
+ * the volume in place later, when the pane is asked for what only a volume
+ * draws (`PlanarViewport.ensureVolume`).
  */
 export interface PlanarMountOptions {
+  /**
+   * The orientation of the mount. `ACQUISITION`, the default, draws the
+   * images; any other orientation draws a cut of the volume of the images.
+   */
   orientation?: PlanarOrientation;
   /**
-   * Whether the display set shows as a stack of its images or as a volume.
-   * 'stack' draws the images in their acquisition plane and fails the mount
-   * for another orientation. 'volume' draws slices of the volume of the
-   * images in any orientation and fails the mount when the images form no
-   * volume. 'auto', the default, shows a volume when the images form one
-   * and the mount asks for an orientation other than the acquisition plane,
-   * or for a slab (`appearance.slabThickness`), or when the volume of the
-   * display set is a dynamic (4D) volume of the cache; it also shows a
-   * volume for a display set registered with a `volumeId` and no image ids.
-   * Else a stack. A `volumeId` of the display set or of these options never
-   * chooses the volume.
-   */
-  mode?: 'auto' | 'stack' | 'volume';
-  /**
    * The index, in the registered image ids, of the image that the mount
-   * shows first: the image of a stack, the slice of a volume in its
-   * acquisition plane. Without it a stack shows its first image and a volume
-   * its middle slice. A volume in another orientation (sagittal, coronal,
-   * oblique) does not read it and shows its middle slice: start such a mount
-   * with `initialViewReference`.
+   * shows first: the image of a display set drawn from its images, the slice
+   * of a volume in the plane of its images. Without it the images start at
+   * the first one and a volume at its middle slice. A volume in another
+   * orientation (sagittal, coronal, oblique) does not read it and shows its
+   * middle slice: start such a mount with `initialViewReference`.
    */
   initialImageIdIndex?: number;
   /**
@@ -235,11 +244,12 @@ export interface PlanarMountOptions {
    */
   appearance?: Partial<PlanarDisplaySetAppearance>;
   /**
-   * The volume that the display set shows in volume mode, in place of the
-   * `volumeId` of its registration, so two viewports can show two volumes
-   * of one display set (a reduced one and the full one). Without either,
-   * the volume id is made from the image ids (`utilities.getDefaultVolumeId`).
-   * A stack ignores it.
+   * The volume that the display set shows on the volume path, in place of
+   * the `volumeId` of its registration, so two viewports can show two
+   * volumes of one display set (a reduced one and the full one). Without
+   * either, the volume id is made from the image ids
+   * (`utilities.getDefaultVolumeId`). A display set drawn from its images
+   * does not read it.
    */
   volumeId?: string;
   /**
@@ -277,21 +287,30 @@ export interface PlanarStackImageLoadFailure {
 
 /**
  * What a planar viewport keeps of a display set that it mounted: the facts
- * of the descriptor, read once at the mount, the mode that the mount chose,
- * and the options of the mount. A change of the registration after the mount
- * does not reach it; the next mount reads the registration again.
+ * of the descriptor, read once at the mount, whether it is on the volume
+ * path, and the options of the mount. A change of the registration after the
+ * mount does not reach it; the next mount reads the registration again.
  *
  * @internal
  */
 export interface PlanarMountedDisplaySet {
   /** A copy of the descriptor that the mount read. */
   descriptor: PlanarDisplaySetDescriptor;
-  /** The mode that the mount chose. */
-  mode: 'stack' | 'volume';
+  /**
+   * Whether the display set is on the volume path: by its mount, or by a
+   * move since (`PlanarViewport.ensureVolume`). A display set on the volume
+   * path stays there until the next mount.
+   */
+  onVolumePath: boolean;
+  /**
+   * The `volumeId` of the mount options, which the options of a display set
+   * drawn from its images do not keep: the volume that it shows once it
+   * moves to the volume path.
+   */
+  requestedVolumeId?: string;
   /**
    * The options of the mount, without the appearance (applied once), with
-   * the role and the mode that the mount chose and, in volume mode, the id
-   * of the volume that it shows.
+   * the role and, on the volume path, the id of the volume that it shows.
    */
   options: Omit<PlanarMountOptions, 'appearance'>;
 }

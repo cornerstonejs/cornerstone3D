@@ -188,11 +188,11 @@ describe('A planar viewport that draws on the CPU on a device with WebGL is not 
       volumeId: `${FAKE_VOLUME_LOADER_SCHEME}:${overlayId}`,
     });
     await active.viewport.addDisplaySet(overlayId, {
-      mode: 'volume',
       role: 'overlay',
       renderBackend: RenderBackends.CPU,
       appearance: { opacity: 0.5 },
     });
+    await active.viewport.ensureVolume(overlayId);
     await renderAndWait(active.element, active.viewport);
 
     expect(active.viewport.getDisplaySets().length).toBe(2);

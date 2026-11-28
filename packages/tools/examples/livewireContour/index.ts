@@ -214,8 +214,8 @@ async function run() {
   // Set the volume on the viewport
   await volumeCoronalViewport.setDisplaySets({
     displaySetId: volumeDisplaySetId,
-    options: { mode: 'volume' },
   });
+  await volumeCoronalViewport.ensureVolume();
   volumeCoronalViewport.setDisplaySetAppearance(
     volumeDisplaySetId,
     ctPresentation()
@@ -249,8 +249,8 @@ async function run() {
   // Set the volume on the viewport
   await volumeSagittalViewport.setDisplaySets({
     displaySetId: volumeDisplaySetId,
-    options: { mode: 'volume' },
   });
+  await volumeSagittalViewport.ensureVolume();
   volumeSagittalViewport.setDisplaySetAppearance(
     volumeDisplaySetId,
     ctPresentation()

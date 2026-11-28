@@ -14,7 +14,7 @@
       "cardinality": {
         "file": "input.ts",
         "line": "19",
-        "rule": "displaySetRegistry.add: a volumeId no longer makes a planar viewport show a volume: the viewport shows this display set as a stack in its acquisition plane unless its mount asks for mode: 'volume' (setDisplaySets({ displaySetId, options: { mode: 'volume' } }) or addDisplaySet(displaySetId, { mode: 'volume' })); a 3D viewport shows it as before"
+        "rule": "displaySetRegistry.add: a volumeId no longer makes a planar viewport show a volume: the viewport draws the images of this display set unless its mount, or the viewport, names an orientation other than ACQUISITION (setDisplaySets({ displaySetId, options: { orientation } })) or the code calls await viewport.ensureVolume() after the mount; a 3D viewport shows it as before"
       },
       "count": 1
     }

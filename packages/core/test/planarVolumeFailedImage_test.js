@@ -89,8 +89,9 @@ describe('A streaming volume with an image that fails to load, on a direct next 
       });
       await viewport.setDisplaySets({
         displaySetId: 'failedImageStream',
-        options: { orientation: OrientationAxis.ACQUISITION, mode: 'volume' },
+        options: { orientation: OrientationAxis.ACQUISITION },
       });
+      await viewport.ensureVolume();
       await renderAndWait(viewport);
 
       const loadEnded = () => {

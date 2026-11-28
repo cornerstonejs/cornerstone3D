@@ -98,7 +98,8 @@ async function showFusion(
   sourceId,
   overlayId,
   options = {},
-  overlayFirst = false
+  overlayFirst = false,
+  asVolume = false
 ) {
   const entryOf = (displaySetId, role) => ({
     displaySetId,
@@ -110,6 +111,11 @@ async function showFusion(
   await viewport.setDisplaySets(
     ...(overlayFirst ? [overlay, source] : [source, overlay])
   );
+
+  if (asVolume) {
+    await viewport.ensureVolume();
+  }
+
   await renderAndWait(viewport);
 }
 
@@ -244,11 +250,17 @@ describe('The queries of a direct planar and 3D viewport -- ', () => {
 
           register(ctId, ct);
           register(ptId, pt);
-          await showFusion(viewport, ctId, ptId, {
-            ...options,
-            mode,
-            ...(mode === 'stack' ? { initialImageIdIndex: SLICE } : {}),
-          });
+          await showFusion(
+            viewport,
+            ctId,
+            ptId,
+            {
+              ...options,
+              ...(mode === 'stack' ? { initialImageIdIndex: SLICE } : {}),
+            },
+            false,
+            mode === 'volume'
+          );
 
           if (mode === 'stack') {
             await waitFor(
@@ -285,13 +297,7 @@ describe('The queries of a direct planar and 3D viewport -- ', () => {
 
         registerVolume(ctId, ct);
         registerVolume(ptId, pt);
-        await showFusion(
-          viewport,
-          ctId,
-          ptId,
-          { ...options, mode: 'volume' },
-          true
-        );
+        await showFusion(viewport, ctId, ptId, options, true, true);
 
         expect(viewport.getDisplaySets().map((entry) => entry.displaySetId))
           .withContext('the mount order')
@@ -323,18 +329,17 @@ describe('The queries of a direct planar and 3D viewport -- ', () => {
       await viewport.setDisplaySets(
         {
           displaySetId: 'idsLabelmap:ct',
-          options: { orientation: OrientationAxis.ACQUISITION, mode: 'volume' },
+          options: { orientation: OrientationAxis.ACQUISITION },
         },
         {
           displaySetId: representationUID,
           options: {
-            mode: 'volume',
             orientation: OrientationAxis.ACQUISITION,
-            mode: 'volume',
             role: 'overlay',
           },
         }
       );
+      await viewport.ensureVolume();
       await renderAndWait(viewport);
 
       expect(viewport.getDisplaySets().length).toBe(2);

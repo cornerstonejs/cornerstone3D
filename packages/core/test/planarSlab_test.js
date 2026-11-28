@@ -113,7 +113,7 @@ async function showVolumeOnNext(viewport, volumeId) {
   });
   await viewport.setDisplaySets({
     displaySetId,
-    options: { orientation: OrientationAxis.AXIAL, mode: 'volume' },
+    options: { orientation: OrientationAxis.AXIAL },
   });
   viewport.setDisplaySetAppearance(displaySetId, { voiRange: VOI_RANGE });
 

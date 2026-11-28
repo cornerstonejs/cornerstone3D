@@ -139,12 +139,12 @@ describe('The mount options of a direct next planar viewport -- ', () => {
         await viewport.setDisplaySets({
           displaySetId,
           options: {
-            mode: 'volume',
             orientation: OrientationAxis.ACQUISITION,
             initialImageIdIndex: 5,
             renderBackend: backend,
           },
         });
+        await viewport.ensureVolume();
         await renderAndWait(viewport);
 
         expect(viewport.getCurrentMode()).toBe('volume');
@@ -223,7 +223,7 @@ describe('The mount options of a direct next planar viewport -- ', () => {
       expect(record.appearance.map(({ cause }) => cause)).toEqual(['mount']);
     });
 
-    it('shows a display set as a volume, with no remount, when the mount asks for a slab and for no mode', async function () {
+    it('shows a display set as a volume, with no remount, when the mount asks for a slab', async function () {
       const series = await createSeries({ id: 'appearanceSlab' });
       const viewport = createNextViewport(renderingEngine, 'appearanceSlab');
       const displaySetId = register('appearanceSlab', series);
@@ -240,7 +240,7 @@ describe('The mount options of a direct next planar viewport -- ', () => {
       expect(viewport.getDisplaySetAppearance(displaySetId)).toEqual({
         slabThickness: 6,
       });
-      expect(viewport.getDisplaySets()[0].options.mode).toBe('volume');
+      expect(viewport.getDisplaySets()[0].options.mode).toBeUndefined();
     });
 
     it('takes the slab of the mount for the first render path of a volume with slice first on, with no remount', async function () {
@@ -253,12 +253,12 @@ describe('The mount options of a direct next planar viewport -- ', () => {
       const displaySetId = register('appearanceSlabSliceFirst', series);
       const plainId = register('appearanceNoSlab', series);
       const plainRecord = await mountAndRecord(plain, plainId, {
-        mode: 'volume',
+        orientation: OrientationAxis.AXIAL,
         sliceFirst: true,
         renderBackend: 'gpu',
       });
       const record = await mountAndRecord(viewport, displaySetId, {
-        mode: 'volume',
+        orientation: OrientationAxis.AXIAL,
         sliceFirst: true,
         renderBackend: 'gpu',
         appearance: { slabThickness: 6 },
@@ -271,7 +271,7 @@ describe('The mount options of a direct next planar viewport -- ', () => {
       expect(record.pipelines).toBe(0);
     });
 
-    it('leaves a stack a stack when the mount gives no slab, and the slab set later does not change its mode', async function () {
+    it('draws the images when the mount gives no slab, and moves to the volume in place when a slab is set later', async function () {
       const series = await createSeries({ id: 'appearanceLaterSlab' });
       const viewport = createNextViewport(
         renderingEngine,
@@ -280,13 +280,21 @@ describe('The mount options of a direct next planar viewport -- ', () => {
       const displaySetId = register('appearanceLaterSlab', series);
 
       await mountAndRecord(viewport, displaySetId, {});
-      viewport.setDisplaySetAppearance(displaySetId, { slabThickness: 6 });
-      setRenderBackend('cpu');
-      await frames(8);
-      await renderAndWait(viewport);
 
       expect(viewport.getCurrentMode()).toBe('stack');
-      expect(viewport.getRenderPlan()[0].draw).toBe('cpu');
+      expect(viewport.getRenderPlan()[0].slice).toBe('frame');
+
+      viewport.setDisplaySetAppearance(displaySetId, { slabThickness: 6 });
+      await waitFor(() => viewport.getCurrentMode() === 'volume');
+      await renderAndWait(viewport);
+
+      expect(viewport.getRenderPlan()[0].slice).toBe('gpuVolume');
+
+      setRenderBackend('cpu');
+      await waitFor(() => viewport.getRenderPlan()[0]?.draw === 'cpu');
+      await renderAndWait(viewport);
+
+      expect(viewport.getCurrentMode()).toBe('volume');
     });
   });
 
@@ -314,7 +322,7 @@ describe('The mount options of a direct next planar viewport -- ', () => {
       ).toBe(true);
       expect(
         viewport.canRenderOrientation(OrientationAxis.SAGITTAL, displaySetId)
-      ).toBe(false);
+      ).toBe(true);
 
       setRenderBackend('cpu');
       await waitFor(() => viewport.getRenderPlan()[0]?.draw === 'cpu');
@@ -347,13 +355,22 @@ describe('The mount options of a direct next planar viewport -- ', () => {
 
   describe('the segmentation overlays of a setDisplaySets that replaces the source', () => {
     /**
-     * Shows `sourceId` in `mode` with a labelmap overlay of a segmentation,
-     * mounted out of band as the segmentation display tool mounts it.
+     * The mount options that draw the images (`stack`) or a cut of their
+     * volume (`volume`): a planar mount has no mode, the orientation says it.
+     */
+    function optionsOf(mode) {
+      return mode === 'volume' ? { orientation: OrientationAxis.AXIAL } : {};
+    }
+
+    /**
+     * Shows `sourceId` as images (`stack`) or as a volume (`volume`, by a
+     * named orientation) with a labelmap overlay of a segmentation, mounted
+     * out of band as the segmentation display tool mounts it.
      */
     async function showWithLabelmap(viewport, sourceId, mode, labelmap) {
       await viewport.setDisplaySets({
         displaySetId: sourceId,
-        options: { mode },
+        options: optionsOf(mode),
       });
       displaySetRegistry.add('labelmapOverlay', {
         imageIds: labelmap.imageIds,
@@ -366,7 +383,7 @@ describe('The mount options of a direct next planar viewport -- ', () => {
         },
       });
       await viewport.addDisplaySet('labelmapOverlay', {
-        mode,
+        ...optionsOf(mode),
         role: 'overlay',
       });
       await renderAndWait(viewport);
@@ -394,7 +411,7 @@ describe('The mount options of a direct next planar viewport -- ', () => {
 
         await viewport.setDisplaySets({
           displaySetId: nextSource,
-          options: { mode: nextMode },
+          options: optionsOf(nextMode),
         });
         await renderAndWait(viewport);
 

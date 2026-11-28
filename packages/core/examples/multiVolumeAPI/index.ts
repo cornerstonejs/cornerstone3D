@@ -171,8 +171,8 @@ addButtonToToolbar({
     const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
     await viewport.addDisplaySet(ptDisplaySetId, {
       role: 'overlay',
-      mode: 'volume',
     });
+    await viewport.ensureVolume(ptDisplaySetId);
     viewport.resetDisplaySetAppearance(ptDisplaySetId);
     viewport.setDisplaySetAppearance(ptDisplaySetId, petColorMapPresentation());
     viewport.render();
@@ -368,8 +368,8 @@ async function run() {
   });
 
   await viewport.setDisplaySets(
-    { displaySetId: ctDisplaySetId, options: { mode: 'volume' } },
-    { displaySetId: ptDisplaySetId, options: { mode: 'volume' } }
+    { displaySetId: ctDisplaySetId },
+    { displaySetId: ptDisplaySetId }
   );
   viewport.setDisplaySetAppearance(ptDisplaySetId, {
     voiRange: petColorMapPresentation().voiRange,

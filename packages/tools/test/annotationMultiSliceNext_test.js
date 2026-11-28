@@ -89,7 +89,7 @@ async function showNextVolume(
   });
   await viewport.setDisplaySets({
     displaySetId,
-    options: { orientation, mode: 'volume' },
+    options: { orientation },
   });
   await renderAndWait(viewport);
 }

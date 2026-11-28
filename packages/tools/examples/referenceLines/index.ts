@@ -372,7 +372,6 @@ async function run() {
   await Promise.all([
     volumeViewport.setDisplaySets({
       displaySetId: displaySetIds.volume,
-      options: { mode: 'volume' },
     }),
     stackViewport.setDisplaySets({
       displaySetId: displaySetIds.sagittal,

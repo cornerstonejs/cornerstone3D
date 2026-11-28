@@ -38,7 +38,7 @@
       "cardinality": {
         "file": "input.ts",
         "line": "11",
-        "rule": "setDisplaySets: the file does not bind utilities; if it is Cornerstone's and the viewport is planar, write mode: 'volume' in its options to show the volume, a volumeId no longer makes a planar viewport show one"
+        "rule": "setDisplaySets: the file does not bind utilities; if it is Cornerstone's and the viewport is planar, give it an orientation other than ACQUISITION or call await viewport.ensureVolume() after it to show the volume, a volumeId no longer makes a planar viewport show one"
       },
       "count": 1
     },
@@ -46,7 +46,7 @@
       "cardinality": {
         "file": "input.ts",
         "line": "19",
-        "rule": "setDisplaySets: the file does not bind utilities; if it is Cornerstone's and the viewport is planar, write mode: 'volume' in its options to show the volume, a volumeId no longer makes a planar viewport show one"
+        "rule": "setDisplaySets: the file does not bind utilities; if it is Cornerstone's and the viewport is planar, give it an orientation other than ACQUISITION or call await viewport.ensureVolume() after it to show the volume, a volumeId no longer makes a planar viewport show one"
       },
       "count": 1
     },
@@ -54,7 +54,7 @@
       "cardinality": {
         "file": "input.ts",
         "line": "20",
-        "rule": "addDisplaySet: the file does not bind utilities; if it is Cornerstone's and the viewport is planar, write mode: 'volume' in its options to show the volume, a volumeId no longer makes a planar viewport show one"
+        "rule": "addDisplaySet: the file does not bind utilities; if it is Cornerstone's and the viewport is planar, give it an orientation other than ACQUISITION or call await viewport.ensureVolume() after it to show the volume, a volumeId no longer makes a planar viewport show one"
       },
       "count": 1
     },
@@ -62,7 +62,7 @@
       "cardinality": {
         "file": "input.ts",
         "line": "25",
-        "rule": "setDisplaySets: the file does not bind utilities; if it is Cornerstone's and the viewport is planar, write mode: 'volume' in its options to show the volume, a volumeId no longer makes a planar viewport show one"
+        "rule": "setDisplaySets: the file does not bind utilities; if it is Cornerstone's and the viewport is planar, give it an orientation other than ACQUISITION or call await viewport.ensureVolume() after it to show the volume, a volumeId no longer makes a planar viewport show one"
       },
       "count": 1
     },
@@ -70,7 +70,15 @@
       "cardinality": {
         "file": "input.ts",
         "line": "27",
-        "rule": "utilities.genericViewportDisplaySetMetadataProvider.add: the file does not bind utilities; if it is Cornerstone's, a volumeId no longer makes a planar viewport show a volume: the viewport shows this display set as a stack in its acquisition plane unless its mount asks for mode: 'volume' (setDisplaySets({ displaySetId, options: { mode: 'volume' } }) or addDisplaySet(displaySetId, { mode: 'volume' })); a 3D viewport shows it as before"
+        "rule": "utilities.genericViewportDisplaySetMetadataProvider.add: the file does not bind utilities; if it is Cornerstone's, a volumeId no longer makes a planar viewport show a volume: the viewport draws the images of this display set unless its mount, or the viewport, names an orientation other than ACQUISITION (setDisplaySets({ displaySetId, options: { orientation } })) or the code calls await viewport.ensureVolume() after the mount; a 3D viewport shows it as before"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "33",
+        "rule": "setDisplaySets: the file does not bind utilities; if it is Cornerstone's and the viewport is planar, give it an orientation other than ACQUISITION or call await viewport.ensureVolume() after it to show the volume, a volumeId no longer makes a planar viewport show one"
       },
       "count": 1
     }

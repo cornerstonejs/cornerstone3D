@@ -149,10 +149,7 @@ await Promise.all(
   [viewportId1, viewportId2].map(async (viewportId) => {
     const viewport = renderingEngine.getViewport(viewportId);
 
-    await viewport.setDisplaySets({
-      displaySetId,
-      options: { mode: 'volume' },
-    });
+    await viewport.setDisplaySets({ displaySetId });
     viewport.setDisplaySetAppearance(displaySetId, {
       voiRange: { lower: -180, upper: 220 },
     });
@@ -287,8 +284,8 @@ async function run() {
 
       await viewport.setDisplaySets({
         displaySetId,
-        options: { mode: 'volume' },
       });
+      await viewport.ensureVolume();
       viewport.setDisplaySetAppearance(displaySetId, {
         voiRange: { lower: -180, upper: 220 },
       });

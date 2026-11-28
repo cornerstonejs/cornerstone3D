@@ -432,7 +432,6 @@ async function run(numViewports = getNumViewportsFromUrl()) {
       const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
       await viewport.setDisplaySets({
         displaySetId,
-        options: { mode: 'volume' },
       });
       viewport.setDisplaySetAppearance(displaySetId, ctPresentation());
     }),

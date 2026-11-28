@@ -85,11 +85,15 @@ async function mount(viewport, series, mode) {
       mode === '3d'
         ? {}
         : {
-            mode,
             orientation: OrientationAxis.ACQUISITION,
             initialImageIdIndex: 2,
           },
   });
+
+  if (mode === 'volume') {
+    await viewport.ensureVolume();
+  }
+
   await renderAndWait(viewport);
 }
 

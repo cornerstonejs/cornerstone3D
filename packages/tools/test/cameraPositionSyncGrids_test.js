@@ -129,7 +129,7 @@ async function mountSagittal(viewport, series) {
   });
   await viewport.setDisplaySets({
     displaySetId,
-    options: { mode: 'volume', orientation: OrientationAxis.SAGITTAL },
+    options: { orientation: OrientationAxis.SAGITTAL },
   });
   await renderAndWait(viewport);
 }

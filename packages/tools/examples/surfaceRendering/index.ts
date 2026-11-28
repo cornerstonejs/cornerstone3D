@@ -232,7 +232,6 @@ async function run() {
 
   await axialViewport.setDisplaySets({
     displaySetId: axialDisplaySetId,
-    options: { mode: 'volume' },
   });
 
   const viewport3d: VolumeViewport3D = renderingEngine.getViewport(viewportId2);

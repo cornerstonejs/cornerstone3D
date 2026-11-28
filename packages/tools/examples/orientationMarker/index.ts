@@ -265,7 +265,6 @@ async function run() {
   ptViewport
     .setDisplaySets({
       displaySetId: ptDisplaySetId,
-      options: { mode: 'volume' },
     })
     .then(() => {
       ptViewport.setDisplaySetAppearance(ptDisplaySetId, {

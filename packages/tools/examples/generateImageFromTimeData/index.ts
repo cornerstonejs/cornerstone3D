@@ -187,8 +187,8 @@ async function createVolumeFromTimeData(dataInTime) {
   // Set computed volume to second viewport
   await viewport2.setDisplaySets({
     displaySetId: computedDisplaySetId,
-    options: { mode: 'volume' },
   });
+  await viewport2.ensureVolume();
 
   viewport2.render();
 }
@@ -296,7 +296,8 @@ async function run() {
     volumeId: computedVolumeId,
   });
 
-  await viewport.setDisplaySets({ displaySetId, options: { mode: 'volume' } });
+  await viewport.setDisplaySets({ displaySetId });
+  await viewport.ensureVolume();
 
   // Render the image
   viewport.render();

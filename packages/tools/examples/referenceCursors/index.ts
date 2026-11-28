@@ -290,8 +290,8 @@ async function run() {
   // Set the volume on the viewport
   await volumeViewport.setDisplaySets({
     displaySetId: volumeDisplaySetId,
-    options: { mode: 'volume' },
   });
+  await volumeViewport.ensureVolume();
   volumeViewport.setViewState({
     orientation: {
       viewPlaneNormal: [0, 0.1, -1],

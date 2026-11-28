@@ -36,7 +36,7 @@ import {
   drawLine as drawLineSvg,
 } from '../drawingSvg';
 import { state } from '../store/state';
-import { Events } from '../enums';
+import { Events, ToolModes } from '../enums';
 import { getViewportIdsWithToolToRender } from '../utilities/viewportFilters';
 import getViewportICamera from '../utilities/getViewportICamera';
 import {
@@ -44,7 +44,7 @@ import {
   hideElementCursor,
 } from '../cursors/elementCursor';
 import liangBarksyClip from '../utilities/math/vec2/liangBarksyClip';
-import { jumpToFocalPoint } from '../utilities/viewportToolHelpers';
+import { navigatePlanarViewportToPoint } from '../utilities/viewportToolHelpers';
 import { isMobile } from '../utilities/touch';
 import {
   applyViewportFraming,
@@ -343,14 +343,53 @@ class CrosshairsTool extends AnnotationTool {
 
   onSetToolActive() {
     this._reinitializeListenersAndCenter();
+    this._ensureVolumes();
   }
 
   onSetToolPassive() {
     this._reinitializeListenersAndCenter();
+    this._ensureVolumes();
   }
 
   onSetToolEnabled() {
     this._reinitializeListenersAndCenter();
+    this._ensureVolumes();
+  }
+
+  /**
+   * Asks each planar viewport of the tool group that draws its images to
+   * draw the volume of those images (`ensureVolume`), because the panes of
+   * the crosshairs must cut any plane: a pane that draws images cannot turn.
+   * A pane whose images form no regular grid stays as it is; it follows the
+   * centre to its nearest image and stays straight. The centre is computed
+   * again once a pane has moved.
+   */
+  private _ensureVolumes(): void {
+    this._getViewportsInfo().forEach(({ renderingEngineId, viewportId }) => {
+      const viewport = getEnabledElementByIds(viewportId, renderingEngineId)
+        ?.viewport as Types.IViewport & {
+        ensureVolume?: () => Promise<boolean>;
+      };
+
+      if (
+        typeof viewport?.ensureVolume !== 'function' ||
+        viewport.getCurrentMode() !== 'stack'
+      ) {
+        return;
+      }
+
+      void viewport.ensureVolume().then((moved) => {
+        if (
+          moved &&
+          this.mode !== ToolModes.Disabled &&
+          getToolGroup(this.toolGroupId)?.viewportsInfo.some(
+            (info) => info.viewportId === viewportId
+          )
+        ) {
+          this._computeToolCenter(this._getViewportsInfo());
+        }
+      });
+    });
   }
 
   onSetToolDisabled() {
@@ -428,7 +467,10 @@ class CrosshairsTool extends AnnotationTool {
             resetFlip: true,
           });
         }
-        jumpToFocalPoint(viewport, getViewportICamera(viewport).focalPoint);
+        navigatePlanarViewportToPoint(
+          viewport,
+          getViewportICamera(viewport).focalPoint
+        );
         this._resetSlabThickness(viewport);
       } finally {
         this._ignoreFiredEvents = previousIgnoreFiredEvents;
@@ -539,7 +581,7 @@ class CrosshairsTool extends AnnotationTool {
         ];
 
         if (Math.abs(scroll) > TOOL_CENTER_PLANE_TOLERANCE) {
-          jumpToFocalPoint(viewport, newFocalPoint);
+          navigatePlanarViewportToPoint(viewport, newFocalPoint);
         }
 
         viewport.render();
@@ -2793,7 +2835,7 @@ class CrosshairsTool extends AnnotationTool {
       const previousIgnoreFiredEvents = this._ignoreFiredEvents;
       this._ignoreFiredEvents = true;
       try {
-        jumpToFocalPoint(viewport, newFocalPoint);
+        navigatePlanarViewportToPoint(viewport, newFocalPoint);
       } finally {
         this._ignoreFiredEvents = previousIgnoreFiredEvents;
       }

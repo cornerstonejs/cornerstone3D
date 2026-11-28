@@ -568,8 +568,8 @@ async function run() {
 
         await viewport.setDisplaySets({
           displaySetId: volumeDisplaySetId,
-          options: { mode: 'volume' },
         });
+        await viewport.ensureVolume();
         viewport.setDisplaySetAppearance(volumeDisplaySetId, ctPresentation());
       })
     );

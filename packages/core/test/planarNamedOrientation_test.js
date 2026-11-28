@@ -194,12 +194,10 @@ describe('A named orientation at the mount of a direct next planar viewport', ()
       expectView(viewOf(viewport, series), seriesCase.legacyVolume);
     }, 20000);
 
-    it(`shows the stack of ${seriesCase.description} in the plane of its images, as the legacy stack viewport`, async function () {
+    it(`shows the images of ${seriesCase.description} in their own plane when the mount names no orientation, as the legacy stack viewport`, async function () {
       const series = await createCaseSeries(seriesCase);
 
-      await showStack(viewport, series, 2, {
-        orientation: seriesCase.orientation,
-      });
+      await showStack(viewport, series, 2);
 
       expect(viewport.getCurrentMode()).toBe('stack');
       expectView(viewOf(viewport, series), seriesCase.legacyStack);
