@@ -1633,6 +1633,9 @@ export default class ONNXSegmentationController {
         sessionOptions
       );
     }
+    // A successful (re)load recovers from an earlier failure, so encoding
+    // must no longer be skipped.
+    this.modelLoadError = null;
     const stop = performance.now();
     const loadTime = stop - start;
 

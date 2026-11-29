@@ -4,7 +4,10 @@ import { Events as aiEvents } from './enums';
 
 jest.mock('onnxruntime-web/webgpu', () => ({
   __esModule: true,
-  default: { env: { wasm: {} } },
+  default: {
+    env: { wasm: {} },
+    InferenceSession: { create: jest.fn(async () => ({ session: true })) },
+  },
 }));
 
 jest.mock('@cornerstonejs/core', () => {
@@ -132,6 +135,7 @@ describe('ONNXSegmentationController model loading failure', () => {
     ) => Promise<void>;
     load: () => Promise<void>;
     loadModels: (models: unknown, imageSession: unknown) => Promise<void>;
+    fetchAndCacheModel: (url: string, name: string) => Promise<Uint8Array>;
   };
 
   beforeEach(() => {
@@ -219,5 +223,55 @@ describe('ONNXSegmentationController model loading failure', () => {
       modelConfig: 'sam_b',
       error: failure,
     });
+  });
+
+  it('clears the recorded failure once loadModels succeeds on a retry', async () => {
+    internals.modelLoadError = new Error('earlier download failed');
+    const cacheEntry = { match: jest.fn(async () => ({})) };
+    Object.defineProperty(globalThis, 'caches', {
+      configurable: true,
+      value: { open: jest.fn(async () => cacheEntry) },
+    });
+    jest
+      .spyOn(internals, 'fetchAndCacheModel')
+      .mockResolvedValue(new Uint8Array(1));
+    const session = makeImageSession();
+
+    try {
+      await internals.loadModels(
+        { encoder: { key: 'encoder', url: 'u1', name: 'n1', size: 1 } },
+        session
+      );
+    } finally {
+      delete (globalThis as { caches?: unknown }).caches;
+    }
+
+    expect(internals.modelLoadError).toBeNull();
+    expect(session.encoder).toEqual({ session: true });
+  });
+
+  it('keeps the recorded failure when a retry of loadModels fails', async () => {
+    const failure = new Error('earlier download failed');
+    internals.modelLoadError = failure;
+    Object.defineProperty(globalThis, 'caches', {
+      configurable: true,
+      value: { open: jest.fn(async () => ({ match: async () => ({}) })) },
+    });
+    jest
+      .spyOn(internals, 'fetchAndCacheModel')
+      .mockRejectedValue(new Error('still offline'));
+
+    try {
+      await expect(
+        internals.loadModels(
+          { encoder: { key: 'encoder', url: 'u1', name: 'n1', size: 1 } },
+          makeImageSession()
+        )
+      ).rejects.toThrow('still offline');
+    } finally {
+      delete (globalThis as { caches?: unknown }).caches;
+    }
+
+    expect(internals.modelLoadError).toBe(failure);
   });
 });

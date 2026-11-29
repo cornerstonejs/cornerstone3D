@@ -231,7 +231,11 @@ class MarkerLabelmapTool extends LabelmapBaseTool {
   };
 
   interpolateScroll = (): void => {
-    // The hotkey can fire before the tool was ever activated (no segmentAI yet).
+    // The hotkey can fire before the tool was activated or while it is still
+    // initializing; the controller needs the viewport and tool set by _init.
+    if (!this._initialized) {
+      return;
+    }
     this.segmentAI?.interpolateScroll();
   };
 
