@@ -114,5 +114,20 @@ describe('isValidVolume', () => {
       expect(isValidVolume(wadouri([8, 6, 4.5, 1.5, 0]))).toBe(false);
       expect(isValidVolume(wadouri([4.5, 3.5, 2.5, 1.4, 0]))).toBe(true);
     });
+
+    it('gives a reversed stack the answer its stored imageIds get', () => {
+      // Spacing 1 from the first and middle images of the given order, which
+      // the reversed images fit. The builder stores them as 0, 1, 1.625, 3,
+      // where the middle image gives spacing 0.8125 and 3 is 0.5625 off 2.4375.
+      expect(isValidVolume(wadouri([3, 1.625, 1, 0]))).toBe(false);
+      expect(isValidVolume(wadouri([0, 1, 1.625, 3]))).toBe(false);
+    });
+
+    it('rejects a stack whose first and middle images share a position while others move', () => {
+      // No spacing from the first and middle images: the fallback spacing from
+      // the slice metadata does not place the last image at 30.
+      expect(isValidVolume(wadouri([0, 0, 0, 30]))).toBe(false);
+      expect(isValidVolume(wadouri([7, 7, 7, 7]))).toBe(true);
+    });
   });
 });

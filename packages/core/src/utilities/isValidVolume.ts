@@ -118,9 +118,17 @@ function isValidVolume(imageIds: string[]): boolean {
  * half a slice off its grid position is drawn, and edited, at a neighbouring
  * slice.
  *
- * Images without a position are skipped, and a stack whose images do not move
- * along the scan axis is accepted: the spacing then falls back to the slice
- * metadata, so there is no grid to check against.
+ * A `wadouri` volume keeps its images in the reversed order when it reversed
+ * them, and those imageIds can be checked again later. The middle image of that
+ * order can differ from the middle image of the given one, so a reversed stack
+ * must also fit the grid it would be laid on from the reversed order. A stack
+ * that passes is then accepted again when its stored imageIds are checked.
+ *
+ * Images without a position are skipped. A stack whose images all share one
+ * position along the scan axis is accepted: the spacing then falls back to the
+ * slice metadata, so there is no grid to check against. A stack whose sampled
+ * images share a position while others do not is rejected, as the fallback
+ * spacing does not place those others.
  *
  * @param imageIds - The imageIds to check.
  * @param imageOrientationPatient - The orientation shared by all the images.
@@ -161,37 +169,103 @@ function framesAlignWithVolumeGrid(
       : undefined;
   });
 
-  // The images in volume slice order, and the spacing between slices.
-  let slices: (number | undefined)[];
-  let spacing: number;
+  const positioned = distances.filter((distance) => distance !== undefined);
 
-  if (imageIds[0].split(':')[0] === 'wadouri') {
-    const middleIndex = Math.floor(imageIds.length / 2);
-    const first = distances[0];
-    const middle = distances[middleIndex];
-
-    if (first === undefined || middle === undefined) {
-      return true;
-    }
-
-    spacing = Math.abs(middle - first) / middleIndex;
-    slices = first > middle ? [...distances].reverse() : distances;
-  } else {
-    slices = distances
-      .filter((distance) => distance !== undefined)
-      .sort((a, b) => a - b);
-
-    if (slices.length < 3) {
-      return true;
-    }
-
-    spacing = (slices[slices.length - 1] - slices[0]) / (slices.length - 1);
+  if (positioned.length < 2) {
+    return true;
   }
 
+  if (positioned.every((distance) => distance === positioned[0])) {
+    return true;
+  }
+
+  if (imageIds[0].split(':')[0] === 'wadouri') {
+    return wadouriSlicesAlign(distances);
+  }
+
+  const slices = [...positioned].sort((a, b) => a - b);
+
+  if (slices.length < 3) {
+    return true;
+  }
+
+  return slicesAlign(
+    slices,
+    (slices[slices.length - 1] - slices[0]) / (slices.length - 1)
+  );
+}
+
+/**
+ * Checks a `wadouri` stack, in the given order, against the grid the volume
+ * builder lays it on: spaced by the first and middle images, and reversed when
+ * the first image lies beyond the middle one. A reversed stack is also checked
+ * in the reversed order it is stored in, as a later check reads that order.
+ *
+ * @param distances - Each image's distance along the scan axis, in order.
+ * @returns false if an image is more than half a slice off the grid, or if the
+ * first and middle images give no spacing while the images move.
+ */
+function wadouriSlicesAlign(distances: (number | undefined)[]): boolean {
+  const grid = wadouriGrid(distances);
+
+  if (!grid) {
+    return true;
+  }
+
+  if (!slicesAlign(grid.slices, grid.spacing)) {
+    return false;
+  }
+
+  if (grid.slices === distances) {
+    return true;
+  }
+
+  const storedGrid = wadouriGrid(grid.slices);
+
+  return !storedGrid || slicesAlign(storedGrid.slices, storedGrid.spacing);
+}
+
+/**
+ * The grid the volume builder lays a `wadouri` stack on, in the given order.
+ *
+ * @param distances - Each image's distance along the scan axis, in order.
+ * @returns The images in volume slice order and the spacing between slices, or
+ * undefined when the first or middle image has no position.
+ */
+function wadouriGrid(
+  distances: (number | undefined)[]
+): { slices: (number | undefined)[]; spacing: number } | undefined {
+  const middleIndex = Math.floor(distances.length / 2);
+  const first = distances[0];
+  const middle = distances[middleIndex];
+
+  if (first === undefined || middle === undefined) {
+    return undefined;
+  }
+
+  return {
+    slices: first > middle ? [...distances].reverse() : distances,
+    spacing: Math.abs(middle - first) / middleIndex,
+  };
+}
+
+/**
+ * Checks that each slice lies within half a spacing of its grid position,
+ * counted from the first slice. Slices without a position are skipped.
+ *
+ * @param slices - Distances along the scan axis, in volume slice order.
+ * @param spacing - The spacing between volume slices.
+ * @returns false if the spacing is not positive or a slice is off the grid.
+ */
+function slicesAlign(slices: (number | undefined)[], spacing: number): boolean {
   const origin = slices[0];
 
-  if (origin === undefined || !(spacing > 0)) {
+  if (origin === undefined) {
     return true;
+  }
+
+  if (!(spacing > 0)) {
+    return false;
   }
 
   return slices.every(
