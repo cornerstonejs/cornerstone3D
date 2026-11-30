@@ -71,6 +71,15 @@ describe('Segmentation_3X', () => {
     const seg = DicomMetaDictionary.naturalizeDataset(dict);
     expect(seg.SOPClassUID).toBe(BINARY_SEG_SOP_CLASS_UID);
     expect(Number(seg.NumberOfFrames)).toBe(1);
+    // The brush on slice 2 must reference slice 2, not the normalizer's sorted order.
+    const slice2UID = stack.metadataProvider.get(
+      'instance',
+      stack.imageIds[1]
+    ).SOPInstanceUID;
+    expect(
+      seg.PerFrameFunctionalGroupsSequence[0].DerivationImageSequence[0]
+        .SourceImageSequence[0].ReferencedSOPInstanceUID
+    ).toBe(slice2UID);
 
     const metadataProvider = {
       get: (moduleType, imageId) =>
@@ -93,5 +102,7 @@ describe('Segmentation_3X', () => {
     );
     expect(brushes).toHaveLength(1);
     expect(Array.from(brushes[0].pixelData)).toEqual(SHAPE);
+    expect(result.toolState[stack.imageIds[1]]).toBeDefined();
+    expect(result.toolState[stack.imageIds[0]]).toBeUndefined();
   });
 });

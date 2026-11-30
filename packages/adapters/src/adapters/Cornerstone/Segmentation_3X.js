@@ -67,7 +67,33 @@ function generateSegmentation(
   }
 
   const isMultiframe = image0.imageId.includes('?frame');
-  const seg = _createSegFromImages(images, isMultiframe, options);
+  const { seg, multiframe } = _createSegFromImages(
+    images,
+    isMultiframe,
+    options
+  );
+
+  // The normalizer sorts the slices by position, so map each image to its frame by UID.
+  const frameNumbers = images.map((_, i) => i + 1);
+  if (!isMultiframe) {
+    const series = [].concat(multiframe.ReferencedSeriesSequence)[0];
+    const uids = series.ReferencedInstanceSequence.map(
+      (item) => item.ReferencedSOPInstanceUID
+    );
+    images.forEach((image, i) => {
+      const uid =
+        image.data.string?.('x00080018') ??
+        DicomMetaDictionary.naturalizeDataset(
+          DicomMessage.readFile(image.data.byteArray.buffer).dict
+        ).SOPInstanceUID;
+      frameNumbers[i] = uids.indexOf(uid) + 1;
+      if (!frameNumbers[i]) {
+        throw new Error(
+          `Cannot find source image ${uid} in the SEG references`
+        );
+      }
+    });
+  }
 
   const { referencedFramesPerSegment, segmentIndicies } =
     _getNumberOfFramesPerSegment(toolState, images, segments);
@@ -84,10 +110,9 @@ function generateSegmentation(
     const segmentIndex = segmentIndicies[i];
     const referencedFrameIndicies = referencedFramesPerSegment[i];
 
-    // Frame numbers start from 1.
-    const referencedFrameNumbers = referencedFrameIndicies.map((element) => {
-      return element + 1;
-    });
+    const referencedFrameNumbers = referencedFrameIndicies.map(
+      (element) => frameNumbers[element]
+    );
 
     const segment = segments[segmentIndex];
 
@@ -193,7 +218,7 @@ function _getSegCount(segments) {
  *
  * @param  {Object[]} images    An array of the cornerstone image objects.
  * @param  {Boolean} isMultiframe Whether the images are multiframe.
- * @returns {Object}              The Seg derived dataSet.
+ * @returns {Object}              The Seg derivation and the normalized source multiframe.
  */
 function _createSegFromImages(
   images,
@@ -202,10 +227,11 @@ function _createSegFromImages(
 ) {
   const multiframe = getDatasetsFromImages(images, isMultiframe);
 
-  return new SegmentationDerivation([multiframe], {
+  const seg = new SegmentationDerivation([multiframe], {
     ...options,
     ...getWriterHeader(options),
   });
+  return { seg, multiframe };
 }
 
 /**
