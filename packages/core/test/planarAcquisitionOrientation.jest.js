@@ -1,5 +1,7 @@
 import * as metaData from '../src/metaData';
 import { OrientationAxis } from '../src/enums';
+import { ActorRenderMode } from '../src/types';
+import { PlanarRenderPathDecisionService } from '../src/RenderingEngine/GenericViewport/Planar/PlanarRenderPathDecisionService';
 import {
   getPlanarAcquisitionOrientation,
   normalizePlanarOrientation,
@@ -62,5 +64,45 @@ describe('getPlanarAcquisitionOrientation', () => {
     expect(
       getPlanarAcquisitionOrientation(['mirroredSagittal'])
     ).toBeUndefined();
+  });
+
+  describe('a data set that cannot reformat', () => {
+    const service = new PlanarRenderPathDecisionService();
+    const sagittal = { orientation: OrientationAxis.SAGITTAL };
+
+    it('shows the acquired image of a non-reconstructable oblique display set', () => {
+      const dataSet = {
+        imageIds: ['obliqueSagittal'],
+        volumeId: 'displaySetUID',
+        isReconstructable: false,
+      };
+
+      const { acquisitionOrientation, renderMode } = service.select(
+        dataSet,
+        sagittal
+      );
+
+      expect(acquisitionOrientation).toBe(OrientationAxis.SAGITTAL);
+      expect(renderMode).toBe(ActorRenderMode.VTK_IMAGE);
+    });
+
+    it('uses the acquired image for a single oblique image with no flag', () => {
+      const { acquisitionOrientation, renderMode } = service.select(
+        { imageIds: ['obliqueSagittal'] },
+        sagittal
+      );
+
+      expect(acquisitionOrientation).toBe(OrientationAxis.SAGITTAL);
+      expect(renderMode).toBe(ActorRenderMode.VTK_IMAGE);
+    });
+
+    it('lets isReconstructable: true ask for the reformat', () => {
+      expect(
+        service.canRender(
+          { imageIds: ['obliqueSagittal'], isReconstructable: true },
+          sagittal
+        )
+      ).toBe(false);
+    });
   });
 });

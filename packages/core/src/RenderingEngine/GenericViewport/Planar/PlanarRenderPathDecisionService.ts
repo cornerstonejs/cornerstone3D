@@ -149,15 +149,24 @@ export class PlanarRenderPathDecisionService {
    * The inputs that `select` and `canRender` share, so the two cannot drift.
    * A data set with a volume always takes the volume path, also when its
    * slice path draws the acquired frames (see `canDrawAcquiredFrames`).
+   *
+   * A data set that cannot reformat (see `canReformat`) keeps the nearest
+   * standard orientation of its frames as its acquisition orientation, so a
+   * request for that orientation shows the acquired image, as before the
+   * oblique check.
    */
   private resolvePathInputs(
     dataSet: PlanarRegisteredDataSet,
     options: PlanarRenderPathDecisionOptions
   ): PlanarPathInputs {
     const orientation = options.orientation || OrientationAxis.ACQUISITION;
-    const acquisitionOrientation = getPlanarAcquisitionOrientation(
+    let acquisitionOrientation = getPlanarAcquisitionOrientation(
       dataSet.imageIds
     );
+
+    if (acquisitionOrientation === undefined && !canReformat(dataSet)) {
+      acquisitionOrientation = getNearestPlanarOrientation(dataSet.imageIds);
+    }
     const isAcquisitionPath =
       orientation === OrientationAxis.ACQUISITION ||
       (acquisitionOrientation !== undefined &&
@@ -288,48 +297,14 @@ export function selectPlanarRenderPath(
 export function getPlanarAcquisitionOrientation(
   imageIds: string[]
 ): PlanarViewState['orientation'] | undefined {
-  const imageId = imageIds[0];
+  const frameAxes = getFrameAxes(imageIds[0]);
 
-  if (!imageId) {
+  if (!frameAxes) {
     return;
   }
 
-  const imagePlaneModule = metaData.get('imagePlaneModule', imageId);
-  const imageOrientationPatient = imagePlaneModule?.imageOrientationPatient;
-
-  if (!imageOrientationPatient || imageOrientationPatient.length !== 6) {
-    return;
-  }
-
-  const rowVec = vec3.fromValues(
-    imageOrientationPatient[0],
-    imageOrientationPatient[1],
-    imageOrientationPatient[2]
-  );
-  const colVec = vec3.fromValues(
-    imageOrientationPatient[3],
-    imageOrientationPatient[4],
-    imageOrientationPatient[5]
-  );
-  const scanAxisNormal = vec3.create();
-
-  vec3.cross(scanAxisNormal, rowVec, colVec);
-  vec3.normalize(scanAxisNormal, scanAxisNormal);
-
-  const orientation = getOrientationFromScanAxisNormal([
-    scanAxisNormal[0],
-    scanAxisNormal[1],
-    scanAxisNormal[2],
-  ]);
-
-  if (
-    orientation !== OrientationAxis.AXIAL &&
-    orientation !== OrientationAxis.CORONAL &&
-    orientation !== OrientationAxis.SAGITTAL
-  ) {
-    return;
-  }
-
+  const { imagePlaneModule, rowVec, colVec, scanAxisNormal, orientation } =
+    frameAxes;
   const {
     rows = 1,
     columns = 1,
@@ -377,6 +352,76 @@ export function getPlanarAcquisitionOrientation(
   return orientation;
 }
 
+/** The standard orientation nearest to the frames, with no tilt check. */
+function getNearestPlanarOrientation(
+  imageIds: string[]
+): PlanarViewState['orientation'] | undefined {
+  return getFrameAxes(imageIds[0])?.orientation;
+}
+
+function getFrameAxes(imageId: string | undefined) {
+  if (!imageId) {
+    return;
+  }
+
+  const imagePlaneModule = metaData.get('imagePlaneModule', imageId);
+  const imageOrientationPatient = imagePlaneModule?.imageOrientationPatient;
+
+  if (!imageOrientationPatient || imageOrientationPatient.length !== 6) {
+    return;
+  }
+
+  const rowVec = vec3.fromValues(
+    imageOrientationPatient[0],
+    imageOrientationPatient[1],
+    imageOrientationPatient[2]
+  );
+  const colVec = vec3.fromValues(
+    imageOrientationPatient[3],
+    imageOrientationPatient[4],
+    imageOrientationPatient[5]
+  );
+  const scanAxisNormal = vec3.create();
+
+  vec3.cross(scanAxisNormal, rowVec, colVec);
+  vec3.normalize(scanAxisNormal, scanAxisNormal);
+
+  const orientation = getOrientationFromScanAxisNormal([
+    scanAxisNormal[0],
+    scanAxisNormal[1],
+    scanAxisNormal[2],
+  ]);
+
+  if (
+    orientation !== OrientationAxis.AXIAL &&
+    orientation !== OrientationAxis.CORONAL &&
+    orientation !== OrientationAxis.SAGITTAL
+  ) {
+    return;
+  }
+
+  return { imagePlaneModule, rowVec, colVec, scanAxisNormal, orientation };
+}
+
+/**
+ * Whether the data set can reformat to a standard orientation. The display
+ * set flag `isReconstructable` decides when it is set. A `volumeId` does not
+ * decide: a newer viewport can name a non-volume display set by a volume id.
+ * With no flag, the data set must have more than one image and pass
+ * `isValidVolume`. World-coordinate image data always reformats.
+ */
+function canReformat(dataSet: PlanarRegisteredDataSet): boolean {
+  if (dataSet.useWorldCoordinateImageData) {
+    return true;
+  }
+
+  if (typeof dataSet.isReconstructable === 'boolean') {
+    return dataSet.isReconstructable;
+  }
+
+  return dataSet.imageIds.length > 1 && isValidVolume(dataSet.imageIds);
+}
+
 function getVolumeId(dataSet: PlanarRegisteredDataSet): string {
   return dataSet.volumeId || cache.generateVolumeId(dataSet.imageIds);
 }
@@ -395,6 +440,11 @@ function isVolumeBackedDataSet(
 ): boolean {
   if (dataSet.useWorldCoordinateImageData) {
     return false;
+  }
+
+  // The volumeId of a non-reconstructable display set can be its display set UID.
+  if (dataSet.isReconstructable === false) {
+    return hasExplicitCachedVolume(dataSet);
   }
 
   if (dataSet.volumeId) {
