@@ -58,8 +58,8 @@ approach appears, as long as the user requirements stay satisfied.
 ## The edge probe
 
 - **GPULIM-I-5** The startup probe runs in its own small WebGL2 context, at
-  the first detection of the capabilities, and only when the record holds no
-  formats. It tests the texel formats at an edge of 8, then searches the edge
+  the first detection of the capabilities, when the record holds no formats or
+  holds an edge that failed once (GPULIM-I-7). It tests the texel formats at an edge of 8, then searches the edge
   with an N x 4 x 4 texture on each of the three axes. The search starts at
   the minimum of `maxTextureEdge`, `MAX_3D_TEXTURE_SIZE` and 2048, starts below
   a failed edge of the record, and halves on each failure down to 16; 16 is
@@ -83,8 +83,11 @@ approach appears, as long as the user requirements stay satisfied.
   smaller `maxTextureEdge` is the remedy.
 
 - **GPULIM-I-7** A context lost during the test of an edge stores that edge as
-  failed, and ends the search. The next search starts below it.
-  (GPULIM-U-4)
+  failed, and ends the search. A failed edge bounds the search of the startup
+  probe only after two failures: after one failure, the startup probe of the
+  next page tests that edge again in its own context, once. A pass clears the
+  failure. A search in a viewport context always starts below a failed edge,
+  so it cannot lose the context of the viewport. (GPULIM-U-4)
 - **GPULIM-I-8** The render path creates no probe context. The edge search
   runs again only in three cases: the startup probe could not run, the
   application called `retestRenderingCapabilities({ edge: true })`, or the
@@ -108,8 +111,9 @@ approach appears, as long as the user requirements stay satisfied.
 - **GPULIM-I-10** `gpuTextureBytesPerVoxel` is the one count of the bytes of a
   voxel of a texture. The strategy, the texture store and the allocation
   tracker use it. A 16-bit voxel (`Int16Array`, `Uint16Array`) takes 2 bytes
-  when the upload gets the norm16 extension, or when
-  `rendering.preferSizeOverAccuracy` is on, and 4 bytes otherwise.
+  when the upload gets the norm16 extension, and 4 bytes otherwise. The
+  volume mappers turn half float off, so `rendering.preferSizeOverAccuracy`
+  does not change the count.
   `Uint8Array` takes 1 byte, and every other type 4 bytes. (GPULIM-U-10)
 
 ## The fair share
@@ -143,8 +147,10 @@ approach appears, as long as the user requirements stay satisfied.
   then shows and frees GPU memory at once. (GPULIM-U-8)
 - **GPULIM-I-13** The mapper check (`gridFitsGpuSettings`) uses the memory
   limit of the whole page, not the share, so a mapper never refuses a grid that
-  the strategy chose. A full-resolution reslice texture that the check refuses
-  draws nothing, and the next render tries the upload again. (GPULIM-U-13)
+  the strategy chose. A texture above the memory limit passes the check with
+  a warning, and the mapper allocates it. Only a texture edge above the edge
+  limit fails the check: that texture draws nothing, and the next render tries
+  the upload again. (GPULIM-U-13, GPULIM-U-14)
 
 ## The allocation tracker
 
@@ -163,7 +169,7 @@ approach appears, as long as the user requirements stay satisfied.
   hidden page, and except during a calibration run and for 5 s after it
   (GPULIM-I-21). A success or a failure also goes in the history
   (GPULIM-I-16), and a failure is reported (GPULIM-I-17).
-  (GPULIM-U-9, GPULIM-U-14)
+  (GPULIM-U-9, GPULIM-U-15)
 - **GPULIM-I-15** A start that finds a pending record of the same renderer,
   older than 60 s, records its total as a crash (`gpuBytes`). A pending record
   of another renderer stays for 7 days. `pagehide` and a hidden page remove the
@@ -185,7 +191,7 @@ approach appears, as long as the user requirements stay satisfied.
   nothing. Without `BroadcastChannel`, the start records the
   crash at once. No heartbeat refreshes a pending record: it lives at most
   35 s (the 30 s render timeout and the 5 s settle), under the 60 s rule.
-  (GPULIM-U-9, GPULIM-U-15)
+  (GPULIM-U-9, GPULIM-U-16)
 
 ## The history and the failures
 
@@ -202,7 +208,7 @@ approach appears, as long as the user requirements stay satisfied.
   A settled allocation, a context loss during an allocation, an out of
   memory and a crash found at a start write it. `resetGpuMemoryLimit` clears
   it. `getGpuMemoryHistory()` returns a copy, with every bucket in order.
-  (GPULIM-U-9, GPULIM-U-20)
+  (GPULIM-U-9, GPULIM-U-21)
 
 - **GPULIM-I-17** A failure fires `GPU_MEMORY_FAILURE`. Its detail holds the
   kind (`contextLost`, `crash`, `outOfMemory`), the page total and the
@@ -228,7 +234,7 @@ approach appears, as long as the user requirements stay satisfied.
   `acknowledgeGpuMemoryFailure()`. A crash found at a start is reported once
   the detection ends, so an application that subscribes later reads it
   there. A lost context or an out of memory is kept for the page only.
-  (GPULIM-U-14, GPULIM-U-15)
+  (GPULIM-U-15, GPULIM-U-16)
 
 - **GPULIM-I-18** Outside Chromium, a large allocation reads every error that
   waits after the upload, because an earlier error can hide `OUT_OF_MEMORY`:
@@ -241,7 +247,7 @@ approach appears, as long as the user requirements stay satisfied.
   deleted and its draw skipped. The volume mapper does not draw a texture
   with no storage. Chromium is left out: it reports an out of memory as a
   lost context, and its `getError()` waits for the GPU process.
-  (GPULIM-U-13, GPULIM-U-14)
+  (GPULIM-U-14, GPULIM-U-15)
 
 ## The wait for WebGL
 
@@ -271,7 +277,7 @@ approach appears, as long as the user requirements stay satisfied.
   reported only after that check.
   `WEBGL_AVAILABILITY_CHANGED` fires at the start and at the end, with
   `sourceTab` `self` or `other`. A crash found at a start starts no wait,
-  because it happened in an earlier page. (GPULIM-U-16)
+  because it happened in an earlier page. (GPULIM-U-17)
 
 - **GPULIM-I-20** While WebGL waits:
   - the detection creates no context. The profile comes from the record of
@@ -285,7 +291,7 @@ approach appears, as long as the user requirements stay satisfied.
     settings, and the next render tries again.
 
   When the wait ends, `whenWebGLAvailable()` resolves and every rendering
-  engine renders. (GPULIM-U-16, GPULIM-U-17)
+  engine renders. (GPULIM-U-17, GPULIM-U-18)
 
 ## The calibration run and the status
 
@@ -302,7 +308,7 @@ approach appears, as long as the user requirements stay satisfied.
   run with no failure ends its wait. A start that finds the record of an
   earlier page of its tab, or an old record of another tab, records the last
   size that worked and the target of the step as the failure.
-  (GPULIM-U-18)
+  (GPULIM-U-19)
 - **GPULIM-I-22** `getGpuMemoryStatus()` states whether the GPU settings
   apply, the limit, its source and whether it is hard, the start of the
   device, the class of the renderer, the bytes of the page from the ledger,
@@ -312,4 +318,4 @@ approach appears, as long as the user requirements stay satisfied.
   or below.
   `setGpuMemoryLimit` and `resetGpuMemoryLimit` fire
   `GPU_MEMORY_LIMIT_CHANGED` with the limit before and after, then
-  `VOLUME_TEXTURE_LIMITS_CHANGED`. (GPULIM-U-19, GPULIM-U-20)
+  `VOLUME_TEXTURE_LIMITS_CHANGED`. (GPULIM-U-20, GPULIM-U-21)

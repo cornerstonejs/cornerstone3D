@@ -464,7 +464,7 @@ test.describe('GPU memory limits and failures', () => {
   });
 
   /**
-   * GPULIM-U-14, GPULIM-U-8: a context lost during a large upload reports a
+   * GPULIM-U-15, GPULIM-U-8: a context lost during a large upload reports a
    * failure with a suggested limit; the user takes it in the popup, and the
    * limit stays after the page reloads.
    */
@@ -599,7 +599,7 @@ test.describe('GPU memory limits and failures', () => {
   });
 
   /**
-   * GPULIM-I-15, GPULIM-U-15: a duplicated tab shares the tab id. Its start
+   * GPULIM-I-15, GPULIM-U-16: a duplicated tab shares the tab id. Its start
    * finds the pending record of the first page, asks that page over the
    * `BroadcastChannel`, and records nothing while it answers. Once the first
    * page is gone, the same young record is a crash at the next start.
@@ -725,7 +725,7 @@ test.describe('GPU memory limits and failures', () => {
   });
 
   /**
-   * GPULIM-U-16, GPULIM-I-19: a wait for WebGL that one tab stores reaches
+   * GPULIM-U-17, GPULIM-I-19: a wait for WebGL that one tab stores reaches
    * every tab through the storage event, and so does its end.
    */
   test('a wait for WebGL reaches every tab and ends in every tab', async ({
