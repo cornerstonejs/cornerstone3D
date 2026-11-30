@@ -88,6 +88,19 @@ describe('combineFrameInstance fallbacks', () => {
       0, 0, 2,
     ]);
   });
+
+  // The API must do this: a frame request that is not valid does not throw
+  // inside the metadata provider chain.
+  it('gives the instance for one frame, and for a frame above NumberOfFrames', () => {
+    const single = naturalizeDataset({ '00280008': { vr: 'IS', Value: [1] } });
+    const multi = naturalizeDataset({ '00280008': { vr: 'IS', Value: [3] } });
+
+    expect(combineFrameInstance(1, single)).toBe(single);
+    expect(combineFrameInstance(4, multi)).toBe(multi);
+    expect(combineFrameInstance('2,3', multi).ImagePositionPatient).toEqual([
+      0, 0, 2,
+    ]);
+  });
 });
 
 // The API must do this: a private sequence directly in a functional group item

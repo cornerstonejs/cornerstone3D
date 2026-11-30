@@ -1103,19 +1103,30 @@ These shapes reach your code through the adapters:
   instances, and the `annotationUID` of the annotations that the SR reader
   makes, from a random UUID (`2.25.<integer>`). The integer has 39 digits or
   fewer. In 0.52 it always had 39 digits.
-- `@cornerstonejs/utils` takes `loglevel` (`^1.9.2`) as a peer dependency,
-  and no longer depends on dcmjs. The Cornerstone loggers, the application
-  and `@dcmjs-org/dcmjs` share the log root of that one `loglevel` copy.
+- `@cornerstonejs/utils` takes `loglevel` 1.9.2 as a peer dependency, and no
+  longer depends on dcmjs. The Cornerstone loggers, the application and
+  `@dcmjs-org/dcmjs` share the log root of that one `loglevel` copy. The
+  version is exact, the same as the `loglevel` of `@dcmjs-org/core`, so that
+  the package manager installs one copy. An application that installs a
+  different `loglevel` version gets a second copy, and the levels that it sets
+  do not change the dcmjs loggers.
+- An SR measurement keeps the calibration type of its unit (`ERMF`, `User`,
+  `Proj`, `Error`, `Calibrated`, `Unknown`, `US Region`) as a HAS CONCEPT MOD
+  item of the NUM content item: (`CalibrationType`, `99CS3D`, "Pixel Spacing
+  Calibration Type"). The NUM unit is the plain UCUM unit, for example `cm`
+  and not `[arb'U]{cm US Region}`. The reader adds the calibration type to the
+  unit again ("cm US Region"), and it still reads the `[arb'U]{…}` units of an
+  earlier SR.
 - A zero-length string element now naturalizes as empty: `[]` for a list VM
   and `null` for VM 1. Before 1.0.0-beta.9 the reader gave `['']`.
 - `combineFrameInstance` of `@cornerstonejs/metadata` now uses the dcmjs
   `frameDataset`. The frame view is cached on the instance, and the function
   no longer changes the instance (`ImageType`, `ImageOrientationPatient`,
   `_parentInstance`). `frameNumber` is a non-enumerable property of the view.
-  An enhanced instance with one frame now gets a frame view. A frame with no
-  position gets `[0, 0, frameNumber]`, also for a plain multi-frame image. A
-  missing or `0` frame number is frame 1. A frame number above
-  `NumberOfFrames`, or one that is not an integer, throws a `RangeError`. The export
+  An instance with fewer than 2 frames comes back unchanged, as before. A frame
+  with no position gets `[0, 0, frameNumber]`, also for a plain multi-frame
+  image. A missing or `0` frame number is frame 1. A frame number above
+  `NumberOfFrames` logs a warning and gives the instance. The export
   `createCombinedValue` is removed.
 
 ### Why This Matters

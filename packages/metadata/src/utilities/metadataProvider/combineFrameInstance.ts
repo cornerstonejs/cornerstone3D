@@ -4,6 +4,12 @@ import { dicomSplit } from './dicomSplit';
 import { addTypedProvider, getMetaData } from '../../metaData';
 import { MetadataModules } from '../../enums';
 import { isEqual } from '../isEqual';
+import { logging } from '@cornerstonejs/utils';
+
+const log = logging.metadataLog.getLogger(
+  'metadataProvider',
+  'combineFrameInstance'
+);
 
 /** The position of `origin` moved `distance` along the normal of `orientation`. */
 function alongNormal(origin, orientation, distance) {
@@ -113,11 +119,26 @@ const frameOptions = { frameAttributes, frameProperties, privateMacros: true };
  * (for example Philips `00211001`) is merged too (`privateMacros: true`). The
  * view is cached on the instance, and the instance is not changed.
  * `frameNumber` is a non-enumerable property of the view.
- * An instance with fewer than 2 frames and no functional groups comes back
- * unchanged. An undefined frame is frame 1.
+ * An instance with fewer than 2 frames comes back unchanged, also with
+ * functional groups. An undefined frame is frame 1. A frame string such as
+ * '2,3' gives frame 2. A frame number that is not valid for the instance logs
+ * a warning and gives the instance.
  */
-export const combineFrameInstance = (frame, instance) =>
-  frameDataset(instance, frame || 1, frameOptions);
+export const combineFrameInstance = (frame, instance) => {
+  if (!(Number(instance.NumberOfFrames) >= 2)) {
+    return instance;
+  }
+  const frameNumber = Number.parseInt(frame || 1);
+  try {
+    return frameDataset(instance, frameNumber, frameOptions);
+  } catch (error) {
+    if (!(error instanceof RangeError)) {
+      throw error;
+    }
+    log.warn(`Frame ${frame} is not valid: ${error.message}`);
+    return instance;
+  }
+};
 
 export const combineFrameProvider = (next, query, instance, options) => {
   if (!instance) {
