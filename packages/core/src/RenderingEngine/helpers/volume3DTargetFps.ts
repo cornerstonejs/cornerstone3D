@@ -99,6 +99,8 @@ type Volume3DTargetFpsEntry = {
   /** Start time of the current interactive render; 0 when none is pending. */
   renderStartMs: number;
   lastBudgetUpdateAtMs: number;
+  /** Time of the last budget.update that ran in this drag; 0 when none. */
+  budgetAppliedAtMs: number;
   dragFrameCount: number;
   budgetHoldFrames: number;
   lastGoodBudgetPx: number;
@@ -174,6 +176,7 @@ function ensureEntry(
     emaMs: 0,
     renderStartMs: 0,
     lastBudgetUpdateAtMs: 0,
+    budgetAppliedAtMs: 0,
     dragFrameCount: 0,
     budgetHoldFrames: 0,
     lastGoodBudgetPx: 0,
@@ -282,6 +285,7 @@ function computeLod(
 function rearmLearning(entry: Volume3DTargetFpsEntry) {
   entry.emaMs = 0;
   entry.lastBudgetUpdateAtMs = 0;
+  entry.budgetAppliedAtMs = 0;
   entry.dragFrameCount = 0;
   entry.budgetHoldFrames = 0;
   entry.lastGoodBudgetPx = 0;
@@ -458,6 +462,7 @@ export function beginVolume3DInteraction(
     entry.skipNextSample = true;
     entry.dragFrameCount = 0;
     entry.lastBudgetUpdateAtMs = 0;
+    entry.budgetAppliedAtMs = 0;
     entry.emaMs = 0;
     entry.lastUpdateSettled = false;
     entry.lastLod = computeLod(entry, viewport);
@@ -488,7 +493,11 @@ export function endVolume3DInteraction(viewport: IViewport): boolean {
     return false;
   }
 
-  if (isTargetFpsPolicyActive(entry) && entry.emaMs > 0) {
+  // Skip when a drag update ran within the interval: the same EMA would apply twice.
+  const updatedRecently =
+    entry.budgetAppliedAtMs > 0 &&
+    performance.now() - entry.budgetAppliedAtMs < BUDGET_UPDATE_INTERVAL_MS;
+  if (isTargetFpsPolicyActive(entry) && entry.emaMs > 0 && !updatedRecently) {
     const result = entry.fpsBudget.update(entry.emaMs, { allowGrow: true });
     entry.lastUpdateSettled = result.settled;
     if (result.settled) {
@@ -604,6 +613,7 @@ export function recordVolume3DPresent(viewport: IViewport): void {
     return;
   }
   entry.lastBudgetUpdateAtMs = now;
+  entry.budgetAppliedAtMs = now;
 
   entry.fpsBudget.targetMs = 1000 / entry.targetFps;
   const allowGrow =
