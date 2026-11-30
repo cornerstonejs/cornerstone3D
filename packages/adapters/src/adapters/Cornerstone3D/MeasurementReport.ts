@@ -25,6 +25,7 @@ import { toPoint3 } from '../helpers/toPoint3';
 import {
   COMMENT_CODE,
   CONTROL_POINTS_CODE,
+  CS3D_CODING_SCHEME,
   metaSRAnnotation,
   NO_IMAGE_ID,
   TEXT_ANNOTATION_POSITION,
@@ -771,6 +772,10 @@ export default class MeasurementReport {
     // Merge the derived dataset with the content from the Measurement Report
     report.dataset = Object.assign(report.dataset, contentItem);
     report.dataset._meta = _meta;
+    report.dataset.CodingSchemeIdentificationSequence = [
+      ...toArray(report.dataset.CodingSchemeIdentificationSequence),
+      CS3D_CODING_SCHEME,
+    ];
     report.SpecificCharacterSet = 'ISO_IR 192';
 
     report.dataset.InstanceNumber ||= options.InstanceNumber || 1;

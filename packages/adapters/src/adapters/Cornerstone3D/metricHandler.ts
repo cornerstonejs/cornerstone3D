@@ -1,12 +1,7 @@
 import { mapUnitFromUCUM } from './unitMapper';
 import { toArray } from '../helpers';
-
-const INTENSITY_METRICS = new Set([
-  'Mean',
-  'Standard Deviation',
-  'Maximum',
-  'Minimum',
-]);
+import { INTENSITY_METRICS } from './constants';
+import { getCalibrationType } from './calibrationType';
 
 export interface AdditionalMetrics {
   mean?: number;
@@ -74,6 +69,7 @@ export function extractAllNUMGroups(
           numGroupsBySOPInstanceUID[referencedSOPInstanceUID][codeMeaning] = {
             value: numericValue,
             unit,
+            calibrationType: getCalibrationType(item),
           };
         }
       }
@@ -137,7 +133,7 @@ export function restoreAdditionalMetrics(numGroups): AdditionalMetrics {
       continue;
     }
 
-    const { value, unit } = group;
+    const { value, unit, calibrationType } = group;
     if (value == null) {
       continue;
     }
@@ -148,10 +144,13 @@ export function restoreAdditionalMetrics(numGroups): AdditionalMetrics {
       continue;
     }
 
-    const mappedUnit = mapUnitFromUCUM(unit);
+    let mappedUnit = mapUnitFromUCUM(unit);
 
     if (!mappedUnit) {
       continue;
+    }
+    if (calibrationType) {
+      mappedUnit = `${mappedUnit} ${calibrationType}`;
     }
 
     if (INTENSITY_METRICS.has(codeMeaning) && !modalityUnit) {
