@@ -1,0 +1,2406 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Viewport Annotation Groups — Cornerstone3D 6.0 &amp; OHIF Proposal</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap">
+<style>
+  :root {
+    --bg: #f6f8fa;
+    --surface: #ffffff;
+    --surface-2: #f0f4f8;
+    --fg: #141d26;
+    --fg-soft: #313e4b;
+    --muted: #566370;
+    --line: #d8e0e8;
+    --line-strong: #c2ceda;
+    --accent: #0b6a87;
+    --accent-soft: #e3f2f7;
+    --accent-border: #9fd0df;
+    --code-bg: #eef2f6;
+    --code-fg: #1b2834;
+    --code-string: #0a6b4f;
+    --code-key: #7339ab;
+    --code-word: #b4531a;
+    --code-comment: #5b6977;
+    --pane-bg: #000000;
+    --pane-fg: #eaf0f6;
+    --pane-muted: #b6c0ca;
+    --reader-a: #4ea1ff;
+    --reader-a-ui: #1f74d4;
+    --reader-b: #f5a524;
+    --reader-b-ui: #b87000;
+    --lung-nodule-ai: #c38cff;
+    --lung-nodule-ai-ui: #7c42c7;
+    --good: #166e43;
+    --good-soft: #e5f5ed;
+    --warn: #9a4d09;
+    --warn-soft: #fdf1e3;
+    --warn-border: #efc99c;
+    --font-display: "Space Grotesk", "Segoe UI", system-ui, -apple-system, sans-serif;
+    --font-body: "IBM Plex Sans", "Segoe UI", system-ui, -apple-system, sans-serif;
+    --font-mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+    --radius: 10px;
+    --radius-lg: 14px;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #0d1218;
+      --surface: #141b23;
+      --surface-2: #19222c;
+      --fg: #e6edf3;
+      --fg-soft: #c5d1dc;
+      --muted: #93a1b0;
+      --line: #25313e;
+      --line-strong: #344455;
+      --accent: #5cbcd9;
+      --accent-soft: #132e38;
+      --accent-border: #255768;
+      --code-bg: #10171f;
+      --code-fg: #dbe4ec;
+      --code-string: #6fd3a8;
+      --code-key: #caa3ff;
+      --code-word: #f2a46b;
+      --code-comment: #8594a3;
+      --reader-a-ui: #4ea1ff;
+      --reader-b-ui: #f5a524;
+      --lung-nodule-ai-ui: #c38cff;
+      --good: #5fd39a;
+      --good-soft: #122d21;
+      --warn: #f0ad5e;
+      --warn-soft: #2b1f12;
+      --warn-border: #5a3c1a;
+      color-scheme: dark;
+    }
+  }
+
+  :root[data-theme="dark"] {
+    --bg: #0d1218;
+    --surface: #141b23;
+    --surface-2: #19222c;
+    --fg: #e6edf3;
+    --fg-soft: #c5d1dc;
+    --muted: #93a1b0;
+    --line: #25313e;
+    --line-strong: #344455;
+    --accent: #5cbcd9;
+    --accent-soft: #132e38;
+    --accent-border: #255768;
+    --code-bg: #10171f;
+    --code-fg: #dbe4ec;
+    --code-string: #6fd3a8;
+    --code-key: #caa3ff;
+    --code-word: #f2a46b;
+    --code-comment: #8594a3;
+    --reader-a-ui: #4ea1ff;
+    --reader-b-ui: #f5a524;
+    --lung-nodule-ai-ui: #c38cff;
+    --good: #5fd39a;
+    --good-soft: #122d21;
+    --warn: #f0ad5e;
+    --warn-soft: #2b1f12;
+    --warn-border: #5a3c1a;
+    color-scheme: dark;
+  }
+
+  *, *::before, *::after { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  html, body { margin: 0; max-width: 100%; }
+
+  body {
+    background: var(--bg);
+    color: var(--fg);
+    font: 400 15.5px/1.6 var(--font-body);
+    padding-left: max(16px, env(safe-area-inset-left, 0px));
+    padding-right: max(16px, env(safe-area-inset-right, 0px));
+    padding-block: 36px 76px;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .page {
+    max-width: 1020px;
+    margin: 0 auto;
+    display: grid;
+    gap: 56px;
+  }
+
+  .narrow { max-width: 720px; }
+  section { display: grid; gap: 20px; min-width: 0; scroll-margin-top: 24px; }
+
+  h1, h2, h3, h4 {
+    font-family: var(--font-display);
+    font-weight: 600;
+    text-wrap: balance;
+    margin: 0;
+    line-height: 1.2;
+  }
+  h1 { font-size: clamp(2rem, 4.6vw, 2.85rem); letter-spacing: -0.02em; }
+  h2 { font-size: clamp(1.35rem, 2.6vw, 1.65rem); letter-spacing: -0.01em; }
+  h3 { font-size: 1.08rem; }
+  h4 { font-size: 0.95rem; }
+
+  p { margin: 0; color: var(--fg-soft); }
+  ul, ol { margin: 0; padding-left: 1.2em; display: grid; gap: 8px; color: var(--fg-soft); }
+  li strong, p strong { color: var(--fg); font-weight: 600; }
+
+  code {
+    font-family: var(--font-mono);
+    font-size: 0.85em;
+    background: var(--code-bg);
+    color: var(--code-fg);
+    padding: 0.1em 0.36em;
+    border-radius: 4px;
+    overflow-wrap: break-word;
+    word-break: normal;
+  }
+
+  .eyebrow {
+    font: 500 0.76rem/1.4 var(--font-mono);
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--accent);
+  }
+  .lede {
+    font-size: 1.12rem;
+    line-height: 1.55;
+    color: var(--fg);
+    max-width: 680px;
+  }
+  .muted { color: var(--muted); }
+  .small { font-size: 0.88rem; }
+
+  /* Header & section navigation */
+  header {
+    display: grid;
+    gap: 18px;
+    padding-bottom: 24px;
+    border-bottom: 1px solid var(--line);
+  }
+  .status { display: flex; flex-wrap: wrap; gap: 8px; }
+  .pill {
+    font-size: 0.8rem;
+    font-weight: 500;
+    padding: 4px 11px;
+    border-radius: 999px;
+    border: 1px solid var(--line);
+    background: var(--surface);
+    color: var(--muted);
+  }
+  .pill.lead {
+    border-color: var(--accent-border);
+    color: var(--accent);
+    background: var(--accent-soft);
+  }
+
+  .toc {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding-top: 4px;
+  }
+  .toc a {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 10px;
+    border-radius: 7px;
+    border: 1px solid var(--line);
+    background: var(--surface);
+    color: var(--fg-soft);
+    text-decoration: none;
+    font-size: 0.83rem;
+    font-weight: 500;
+    transition: border-color 0.12s ease, color 0.12s ease;
+  }
+  .toc a:hover { border-color: var(--accent); color: var(--accent); }
+  .toc .num { font: 500 0.72rem/1 var(--font-mono); color: var(--muted); }
+
+  /* Section header */
+  .sec-head {
+    display: grid;
+    gap: 8px;
+    padding-top: 8px;
+    border-top: 1px solid var(--line);
+  }
+  .sec-head.first { border-top: 0; padding-top: 0; }
+  .sec-kicker {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font: 500 0.74rem/1.3 var(--font-mono);
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--accent);
+  }
+
+  /* Generic layout helpers */
+  .grid-2 {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 18px;
+  }
+  .grid-3 {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 16px;
+  }
+
+  .card {
+    display: grid;
+    gap: 12px;
+    align-content: start;
+    padding: 20px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--surface);
+    min-width: 0;
+  }
+  .card.subtle { background: var(--surface-2); }
+
+  .callout {
+    padding: 14px 18px;
+    border-radius: var(--radius);
+    border: 1px solid var(--accent-border);
+    background: var(--accent-soft);
+    color: var(--fg);
+    font-size: 0.96rem;
+  }
+  .callout strong { color: var(--fg); }
+
+  /* Architecture diagram (Today vs Proposed) */
+  .diagram-card {
+    padding: 20px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-lg);
+    background: var(--surface);
+    display: grid;
+    gap: 14px;
+    min-width: 0;
+  }
+  .diagram-head {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 8px;
+  }
+  .diagram-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+  }
+  .diag-panel {
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--surface-2);
+    padding: 14px;
+    display: grid;
+    gap: 10px;
+    min-width: 0;
+  }
+  .diag-panel.proposed {
+    border-color: var(--accent-border);
+    background: color-mix(in srgb, var(--accent-soft) 45%, var(--surface));
+  }
+  .diag-label {
+    font: 600 0.76rem/1.3 var(--font-mono);
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+  .diag-panel.proposed .diag-label { color: var(--accent); }
+  .diag-panel svg {
+    display: block;
+    width: 100%;
+    height: auto;
+  }
+  .diag-caption { font-size: 0.86rem; color: var(--muted); }
+
+  /* Three questions cards */
+  .owner-card {
+    display: grid;
+    gap: 12px;
+    align-content: start;
+    padding: 20px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--surface);
+    min-width: 0;
+  }
+  .owner-step {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .step-badge {
+    font: 600 0.75rem/1 var(--font-mono);
+    padding: 4px 8px;
+    border-radius: 6px;
+    background: var(--accent-soft);
+    color: var(--accent);
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+  .owner-who {
+    font: 500 0.72rem/1.25 var(--font-mono);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--muted);
+    text-align: right;
+  }
+  .owner-card h3 { font-size: 1.12rem; }
+  .owner-how {
+    padding-top: 10px;
+    border-top: 1px solid var(--line);
+    font-size: 0.9rem;
+    color: var(--fg-soft);
+    display: grid;
+    gap: 6px;
+  }
+
+  /* Tables */
+  .table-wrap {
+    overflow-x: auto;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--surface);
+    -webkit-overflow-scrolling: touch;
+  }
+  table { border-collapse: collapse; width: 100%; font-size: 0.93rem; }
+  th, td {
+    text-align: left;
+    vertical-align: top;
+    padding: 11px 14px;
+    border-top: 1px solid var(--line);
+  }
+  thead th {
+    border-top: 0;
+    background: var(--surface-2);
+    font: 500 0.73rem/1.4 var(--font-mono);
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--muted);
+    white-space: nowrap;
+  }
+  td.num, th.num {
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    font-family: var(--font-mono);
+    font-size: 0.86rem;
+  }
+  td.after { color: var(--good); font-weight: 500; }
+  .reason-cat {
+    display: inline-block;
+    font: 500 0.7rem/1.2 var(--font-mono);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    padding: 2px 7px;
+    border-radius: 4px;
+    background: var(--surface-2);
+    color: var(--muted);
+    white-space: nowrap;
+  }
+  .reason-cat.owner { background: var(--accent-soft); color: var(--accent); }
+
+  /* Code blocks */
+  pre.code {
+    margin: 0;
+    padding: 14px 16px;
+    background: var(--code-bg);
+    color: var(--code-fg);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    font: 0.83rem/1.62 var(--font-mono);
+    overflow-x: auto;
+    white-space: pre;
+    -webkit-overflow-scrolling: touch;
+  }
+  pre.code code {
+    background: none;
+    padding: 0;
+    font-size: inherit;
+    overflow-wrap: normal;
+    border-radius: 0;
+  }
+  .tk-s { color: var(--code-string); }
+  .tk-k { color: var(--code-key); }
+  .tk-w { color: var(--code-word); }
+
+  /* Interactive demo */
+  .demo {
+    display: grid;
+    gap: 18px;
+    padding: 20px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-lg);
+    background: var(--surface);
+    min-width: 0;
+  }
+  .demo-top {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px 16px;
+  }
+  .bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+  }
+  .bar-label {
+    font: 500 0.74rem/1.3 var(--font-mono);
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--muted);
+    margin-right: 4px;
+  }
+  .btn {
+    padding: 6px 12px;
+    border: 1px solid var(--line-strong);
+    border-radius: 999px;
+    background: var(--surface);
+    color: var(--fg);
+    font: 500 0.84rem/1.2 var(--font-body);
+    cursor: pointer;
+    transition: border-color 0.12s ease, background-color 0.12s ease;
+  }
+  .btn:hover { border-color: var(--accent); }
+  .btn[aria-pressed="true"] {
+    background: var(--accent-soft);
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+
+  .legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 16px;
+    font-size: 0.82rem;
+    color: var(--muted);
+  }
+  .legend-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .legend-item svg { width: 14px; height: 14px; color: var(--fg-soft); }
+
+  .panes {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+  .pane {
+    position: relative;
+    margin: 0;
+    background: var(--pane-bg);
+    border-radius: 10px;
+    overflow: hidden;
+    border: 1px solid var(--line);
+  }
+  .pane svg { display: block; width: 100%; height: auto; }
+  .lbl {
+    font: 600 9.5px var(--font-body);
+    fill: currentColor;
+    stroke: #000;
+    stroke-width: 2.6px;
+    paint-order: stroke;
+    stroke-linejoin: round;
+  }
+  .off { display: none; }
+  .chips {
+    position: absolute;
+    left: 8px;
+    top: 8px;
+    right: 8px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: rgba(0, 0, 0, 0.72);
+    border: 1px solid rgba(255, 255, 255, 0.22);
+    font-size: 11px;
+    line-height: 17px;
+    white-space: nowrap;
+    color: var(--tone, var(--pane-fg));
+  }
+  .chip span { color: var(--pane-fg); }
+  .chip.none { color: var(--pane-muted); }
+  .chip svg { width: 11px; height: 11px; }
+  .corner {
+    position: absolute;
+    left: 9px;
+    right: 9px;
+    bottom: 6px;
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+    color: var(--pane-muted);
+    font: 10.5px/1.4 var(--font-mono);
+  }
+  .dot {
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    flex: none;
+    background: var(--tone);
+    display: inline-block;
+  }
+  svg.ico {
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.5;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  .matrix-box {
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--surface-2);
+    padding: 12px 16px;
+    display: grid;
+    gap: 10px;
+    min-width: 0;
+  }
+  .matrix {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    column-gap: 20px;
+    align-items: stretch;
+  }
+  .matrix > * {
+    display: flex;
+    align-items: center;
+    padding: 9px 0;
+    border-top: 1px solid var(--line);
+    min-width: 0;
+  }
+  .matrix > .head {
+    border-top: 0;
+    padding: 0 0 8px;
+    justify-content: center;
+    font: 500 0.73rem/1.3 var(--font-mono);
+    color: var(--muted);
+    text-align: center;
+  }
+  .matrix > .head.left { justify-content: flex-start; text-align: left; }
+  .matrix .who { gap: 10px; }
+  .matrix .who b { font-weight: 600; display: block; color: var(--fg); line-height: 1.3; }
+  .matrix .who small { color: var(--muted); font-size: 0.81rem; display: block; line-height: 1.35; }
+  .matrix .cell { gap: 6px; justify-content: center; }
+  .tog {
+    width: 34px;
+    height: 30px;
+    display: grid;
+    place-items: center;
+    padding: 0;
+    border: 1px solid var(--line-strong);
+    border-radius: 7px;
+    background: var(--surface);
+    color: var(--muted);
+    cursor: pointer;
+    transition: border-color 0.12s ease, background-color 0.12s ease, color 0.12s ease;
+  }
+  .tog:hover:not([disabled]) { border-color: var(--fg-soft); color: var(--fg); }
+  .tog svg { width: 15px; height: 15px; }
+  .tog[aria-pressed="true"] {
+    color: var(--tone-ui, var(--tone));
+    border-color: var(--tone-ui, var(--tone));
+    background: color-mix(in srgb, var(--tone-ui, var(--tone)) 15%, var(--surface));
+  }
+  .tog[disabled] { cursor: not-allowed; opacity: 0.5; background: transparent; }
+  button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  .live-code-wrap { display: grid; gap: 6px; min-width: 0; }
+  .live-code-label {
+    font: 500 0.74rem/1.3 var(--font-mono);
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--muted);
+  }
+
+  /* API section */
+  .api-list { display: grid; gap: 24px; }
+  .api-card {
+    display: grid;
+    gap: 16px;
+    padding: 22px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-lg);
+    background: var(--surface);
+    min-width: 0;
+  }
+  .api-card.prereq {
+    border-color: var(--accent-border);
+  }
+  .api-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 14px;
+  }
+  .tag {
+    display: inline-block;
+    font: 500 0.72rem/1.2 var(--font-mono);
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    padding: 3px 8px;
+    border-radius: 5px;
+    background: var(--surface-2);
+    border: 1px solid var(--line);
+    color: var(--muted);
+  }
+  .tag.core {
+    background: var(--accent-soft);
+    border-color: var(--accent-border);
+    color: var(--accent);
+  }
+
+  .rules-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px 18px;
+    list-style: none;
+    padding: 0;
+    margin: 0;
+  }
+  .rules-grid li {
+    padding: 10px 12px;
+    border-radius: 8px;
+    background: var(--surface-2);
+    font-size: 0.9rem;
+    line-height: 1.5;
+    color: var(--fg-soft);
+  }
+  .rules-grid li b {
+    display: block;
+    color: var(--fg);
+    font-weight: 600;
+    margin-bottom: 2px;
+    font-size: 0.88rem;
+  }
+
+  /* Use cases */
+  .cases {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+  }
+  .case {
+    display: grid;
+    gap: 12px;
+    align-content: start;
+    padding: 18px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--surface);
+    min-width: 0;
+  }
+  .case-top {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 6px 10px;
+  }
+  .case p { color: var(--fg-soft); font-size: 0.91rem; }
+  .case pre.code { font-size: 0.78rem; padding: 12px 14px; }
+  .no-call {
+    padding: 12px 14px;
+    border-radius: var(--radius);
+    border: 1px dashed var(--line-strong);
+    background: var(--surface-2);
+    font: 500 0.82rem/1.5 var(--font-mono);
+    color: var(--muted);
+  }
+
+  .use-intro { max-width: 760px; color: var(--fg-soft); }
+  .kind-switch { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+  .kind-label { font: 500 0.74rem/1.3 var(--font-mono); letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); margin-right: 4px; }
+  .seg-tabs { display: flex; flex-wrap: wrap; gap: 2px; border-bottom: 1px solid var(--line); }
+  .seg-tabs [role="tab"] {
+    appearance: none;
+    border: 0;
+    border-bottom: 2px solid transparent;
+    margin-bottom: -1px;
+    background: none;
+    padding: 6px 10px;
+    font: 500 0.84rem/1.3 var(--font-body);
+    color: var(--muted);
+    cursor: pointer;
+  }
+  .seg-tabs [role="tab"]:hover { color: var(--fg); }
+  .seg-tabs [role="tab"][aria-selected="true"] { color: var(--accent); border-bottom-color: var(--accent); }
+  .seg-tabs [role="tab"]:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .seg-panel { display: grid; gap: 10px; min-width: 0; }
+  .seg-panel[hidden] { display: none; }
+  .new-badge {
+    display: inline-block;
+    font: 500 0.7rem/1.5 var(--font-mono);
+    padding: 0 6px;
+    border-radius: 4px;
+    background: var(--accent-soft);
+    color: var(--accent);
+    white-space: nowrap;
+  }
+
+  .verdict {
+    display: inline-block;
+    margin-right: 6px;
+    padding: 0 8px;
+    border-radius: 999px;
+    border: 1px solid transparent;
+    font: 500 0.72rem/1.6 var(--font-mono);
+    white-space: nowrap;
+  }
+  .verdict.retire { background: var(--warn-soft); color: var(--warn); border-color: var(--warn-border); }
+  .verdict.keep { background: var(--good-soft); color: var(--good); }
+  .verdict.later { background: var(--surface-2); color: var(--muted); border-color: var(--line); }
+  #reference-check h3 { margin-top: 6px; }
+
+  /* Memory comparison visual */
+  .mem-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+  }
+  .mem-card {
+    padding: 18px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--surface);
+    display: grid;
+    gap: 12px;
+    min-width: 0;
+  }
+  .bar-row { display: grid; gap: 5px; }
+  .bar-meta {
+    display: flex;
+    justify-content: space-between;
+    gap: 10px;
+    font-size: 0.86rem;
+  }
+  .bar-meta strong { font-family: var(--font-mono); font-size: 0.84rem; }
+  .track {
+    height: 10px;
+    border-radius: 999px;
+    background: var(--surface-2);
+    border: 1px solid var(--line);
+    overflow: hidden;
+  }
+  .fill { height: 100%; border-radius: 999px; background: var(--muted); }
+  .fill.good { background: var(--good); }
+  .fill.warn { background: var(--warn); }
+
+  /* Roadmap / order of work */
+  .roadmap {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 14px;
+    list-style: none;
+    padding: 0;
+    margin: 0;
+  }
+  .roadmap li {
+    display: grid;
+    gap: 10px;
+    align-content: start;
+    padding: 18px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--surface);
+    min-width: 0;
+  }
+  .roadmap .phase {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .roadmap .idx {
+    width: 1.75rem;
+    height: 1.75rem;
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    font: 600 0.9rem/1 var(--font-display);
+    background: var(--accent-soft);
+    color: var(--accent);
+  }
+  .roadmap h3 { font-size: 1rem; }
+  .roadmap p { font-size: 0.9rem; }
+
+  /* Compatibility list */
+  .compat-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+  .compat-item {
+    padding: 14px 16px;
+    border-radius: var(--radius);
+    border: 1px solid var(--line);
+    background: var(--surface);
+    display: grid;
+    gap: 4px;
+  }
+  .compat-item.breaking {
+    border-color: var(--warn-border);
+    background: var(--warn-soft);
+  }
+  .compat-badge {
+    font: 500 0.7rem/1.2 var(--font-mono);
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--good);
+  }
+  .compat-item.breaking .compat-badge { color: var(--warn); }
+
+  /* Decisions */
+  .decide {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+    display: grid;
+    gap: 12px;
+  }
+  .decide li {
+    padding: 16px 18px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--surface);
+    display: grid;
+    grid-template-columns: 2.2rem minmax(0, 1fr);
+    gap: 12px;
+    align-items: start;
+  }
+  .decide-num {
+    font: 600 0.8rem/1.8rem var(--font-mono);
+    text-align: center;
+    border-radius: 7px;
+    background: var(--surface-2);
+    border: 1px solid var(--line);
+    color: var(--accent);
+  }
+  .decide-body { display: grid; gap: 6px; min-width: 0; }
+  .decide-body b { font-size: 1rem; color: var(--fg); }
+  .decide-detail { font-size: 0.92rem; color: var(--fg-soft); }
+
+  footer {
+    color: var(--muted);
+    font-size: 0.84rem;
+    border-top: 1px solid var(--line);
+    padding-top: 18px;
+  }
+
+  /* Responsive breakpoints */
+  @media (max-width: 820px) {
+    .grid-2, .grid-3, .diagram-grid, .panes, .rules-grid, .cases, .mem-grid, .roadmap, .compat-grid {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+
+  @media (max-width: 520px) {
+    body { padding-block: 24px 56px; font-size: 15px; }
+    .page { gap: 40px; }
+    .demo, .api-card, .card, .diagram-card { padding: 14px; }
+    .matrix-box { padding: 10px 12px; }
+    .matrix { column-gap: 10px; }
+    .matrix > .head { font-size: 0.66rem; }
+    .matrix .who { gap: 8px; }
+    .matrix .who small { font-size: 0.75rem; }
+    .tog { width: 30px; height: 28px; }
+    .tog svg { width: 14px; height: 14px; }
+    .decide li { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+    .decide-num { width: 2.4rem; }
+    th, td { padding: 9px 10px; font-size: 0.87rem; }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    html { scroll-behavior: auto; }
+    * { transition: none !important; }
+  }
+</style>
+</head>
+<body>
+<main class="page">
+
+  <header>
+    <span class="eyebrow">Cornerstone3D 6.0 and OHIF · proposal · draft of 30 November 2026</span>
+    <h1>Viewport annotation groups</h1>
+    <p class="lede">Each viewport chooses whose annotations and segmentations it shows. Two viewports of the same series can then show two different reads. Nothing here is built yet.</p>
+    <div class="status">
+      <span class="pill lead">Proposal for the team</span>
+      <span class="pill">Additive, one unused class removed</span>
+      <span class="pill">Needs a time point per viewport first</span>
+    </div>
+    <nav class="toc" aria-label="Proposal sections">
+      <a href="#problem"><span class="num">01</span>Problem today</a>
+      <a href="#model"><span class="num">02</span>Three questions</a>
+      <a href="#demo"><span class="num">03</span>Interactive demo</a>
+      <a href="#api"><span class="num">04</span>API</a>
+      <a href="#use-cases"><span class="num">05</span>Use cases</a>
+      <a href="#scale"><span class="num">06</span>Scale (10,000+)</a>
+      <a href="#reference-check"><span class="num">07</span>isReferenceViewable</a>
+      <a href="#ohif-migration"><span class="num">08</span>OHIF &amp; migration</a>
+      <a href="#decisions"><span class="num">09</span>Open decisions</a>
+    </nav>
+  </header>
+
+  <!-- 01. PROBLEM TODAY -->
+  <section id="problem">
+    <div class="sec-head first">
+      <span class="sec-kicker">01 · The problem today</span>
+      <h2>Why two viewports of one series cannot show different reads</h2>
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <h3>Workflows we cannot build today</h3>
+        <ul>
+          <li><strong>Side-by-side readers:</strong> Reader A and Reader B on the same CT, each seeing only their own measurements.</li>
+          <li><strong>Prior vs. current:</strong> the prior study's read next to the current one, with the prior locked.</li>
+          <li><strong>AI vs. reader:</strong> an AI result in one viewport and the reader's own work in the other.</li>
+          <li><strong>4D side by side:</strong> one 4D series at time point 1 and time point 20 side by side, each with its own segmentation.</li>
+          <li><strong>High volume:</strong> 10,000+ annotations, or a 10,000-frame 4D series with a segmentation on each frame, without slowing down.</li>
+        </ul>
+      </div>
+
+      <div class="card">
+        <h3>Why Cornerstone blocks them today</h3>
+        <ul>
+          <li><strong>Frame of reference owns display:</strong> annotations are stored by frame of reference, and every viewport in that frame of reference draws all of them.</li>
+          <li><strong>Global visibility and lock flags:</strong> visible and locked are one flag per annotation, the same in every viewport.</li>
+          <li><strong>Volume owns the 4D time point:</strong> a 4D time point belongs to the volume, so every viewport of the series moves to the same time point.</li>
+          <li><strong>Annotations lag segmentations:</strong> segmentations are already chosen per viewport, while annotations have no such choice.</li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="diagram-card">
+      <div class="diagram-head">
+        <h3>Architectural shift: broadcast by frame of reference vs. explicit viewport display rules</h3>
+        <span class="small muted">Same CT series in two viewports</span>
+      </div>
+      <div class="diagram-grid">
+        <div class="diag-panel">
+          <span class="diag-label">Today</span>
+          <svg viewBox="0 0 420 176" role="img" aria-label="Today: one frame of reference broadcasts all annotations to every viewport, and the volume fixes one time point">
+            <rect x="8" y="8" width="404" height="44" rx="8" fill="var(--surface)" stroke="var(--line-strong)" stroke-width="1.2"/>
+            <text x="210" y="27" text-anchor="middle" fill="var(--fg)" font-family="var(--font-display)" font-size="12" font-weight="600">Frame of Reference + Volume</text>
+            <text x="210" y="43" text-anchor="middle" fill="var(--muted)" font-family="var(--font-body)" font-size="10.5">All annotations · global visible/locked flags · one 4D time point</text>
+
+            <path d="M135 52 L105 92" stroke="var(--muted)" stroke-width="1.5" fill="none"/>
+            <polygon points="105,92 112,85 104,82" fill="var(--muted)"/>
+            <path d="M285 52 L315 92" stroke="var(--muted)" stroke-width="1.5" fill="none"/>
+            <polygon points="315,92 316,82 308,85" fill="var(--muted)"/>
+            <text x="210" y="78" text-anchor="middle" fill="var(--muted)" font-family="var(--font-mono)" font-size="9.5">broadcasts everything</text>
+
+            <rect x="8" y="94" width="192" height="74" rx="8" fill="var(--surface)" stroke="var(--line)" stroke-width="1.2"/>
+            <text x="104" y="116" text-anchor="middle" fill="var(--fg)" font-family="var(--font-mono)" font-size="11" font-weight="500">Viewport A</text>
+            <text x="104" y="136" text-anchor="middle" fill="var(--muted)" font-family="var(--font-body)" font-size="10.5">Draws Reader A + Reader B + AI</text>
+            <text x="104" y="153" text-anchor="middle" fill="var(--muted)" font-family="var(--font-body)" font-size="10">Same time point as Viewport B</text>
+
+            <rect x="220" y="94" width="192" height="74" rx="8" fill="var(--surface)" stroke="var(--line)" stroke-width="1.2"/>
+            <text x="316" y="116" text-anchor="middle" fill="var(--fg)" font-family="var(--font-mono)" font-size="11" font-weight="500">Viewport B</text>
+            <text x="316" y="136" text-anchor="middle" fill="var(--muted)" font-family="var(--font-body)" font-size="10.5">Draws Reader A + Reader B + AI</text>
+            <text x="316" y="153" text-anchor="middle" fill="var(--muted)" font-family="var(--font-body)" font-size="10">Same time point as Viewport A</text>
+          </svg>
+          <p class="diag-caption">Both viewports show the same annotations and the same 4D time point.</p>
+        </div>
+
+        <div class="diag-panel proposed">
+          <span class="diag-label">Proposed</span>
+          <svg viewBox="0 0 420 176" role="img" aria-label="Proposed: named annotation groups hold annotations and segmentations, and each viewport selects its visible groups, active group, and time point">
+            <rect x="8" y="8" width="124" height="44" rx="8" fill="var(--surface)" stroke="var(--reader-a-ui)" stroke-width="1.4"/>
+            <text x="70" y="27" text-anchor="middle" fill="var(--reader-a-ui)" font-family="var(--font-mono)" font-size="11" font-weight="600">reader-a</text>
+            <text x="70" y="42" text-anchor="middle" fill="var(--muted)" font-family="var(--font-body)" font-size="10">Annotations</text>
+
+            <rect x="148" y="8" width="124" height="44" rx="8" fill="var(--surface)" stroke="var(--reader-b-ui)" stroke-width="1.4"/>
+            <text x="210" y="27" text-anchor="middle" fill="var(--reader-b-ui)" font-family="var(--font-mono)" font-size="11" font-weight="600">reader-b</text>
+            <text x="210" y="42" text-anchor="middle" fill="var(--muted)" font-family="var(--font-body)" font-size="10">Annotations + SEG</text>
+
+            <rect x="288" y="8" width="124" height="44" rx="8" fill="var(--surface)" stroke="var(--lung-nodule-ai-ui)" stroke-width="1.4"/>
+            <text x="350" y="27" text-anchor="middle" fill="var(--lung-nodule-ai-ui)" font-family="var(--font-mono)" font-size="11" font-weight="600">lung-nodule-ai</text>
+            <text x="350" y="42" text-anchor="middle" fill="var(--muted)" font-family="var(--font-body)" font-size="10">Locked findings</text>
+
+            <path d="M70 52 L92 92" stroke="var(--reader-a-ui)" stroke-width="1.5" fill="none"/>
+            <polygon points="92,92 92,83 85,87" fill="var(--reader-a-ui)"/>
+            <path d="M210 52 L310 92" stroke="var(--reader-b-ui)" stroke-width="1.5" fill="none"/>
+            <polygon points="310,92 305,85 301,92" fill="var(--reader-b-ui)"/>
+            <path d="M350 52 L134 92" stroke="var(--lung-nodule-ai-ui)" stroke-width="1.3" stroke-dasharray="4 3" fill="none"/>
+            <polygon points="134,92 143,94 141,87" fill="var(--lung-nodule-ai-ui)"/>
+
+            <rect x="8" y="94" width="204" height="74" rx="8" fill="var(--surface)" stroke="var(--accent-border)" stroke-width="1.4"/>
+            <text x="110" y="113" text-anchor="middle" fill="var(--fg)" font-family="var(--font-mono)" font-size="10.5" font-weight="600">reader-a-viewport</text>
+            <text x="110" y="130" text-anchor="middle" fill="var(--fg-soft)" font-family="var(--font-mono)" font-size="8.6">visible: [reader-a, lung-nodule-ai]</text>
+            <text x="110" y="145" text-anchor="middle" fill="var(--muted)" font-family="var(--font-mono)" font-size="8.8">active: reader-a</text>
+            <text x="110" y="159" text-anchor="middle" fill="var(--muted)" font-family="var(--font-mono)" font-size="8.8">dimensionGroupNumber: 1</text>
+
+            <rect x="224" y="94" width="188" height="74" rx="8" fill="var(--surface)" stroke="var(--accent-border)" stroke-width="1.4"/>
+            <text x="318" y="113" text-anchor="middle" fill="var(--fg)" font-family="var(--font-mono)" font-size="10.5" font-weight="600">reader-b-viewport</text>
+            <text x="318" y="130" text-anchor="middle" fill="var(--fg-soft)" font-family="var(--font-mono)" font-size="8.8">visible: [reader-b]</text>
+            <text x="318" y="145" text-anchor="middle" fill="var(--muted)" font-family="var(--font-mono)" font-size="8.8">active: reader-b</text>
+            <text x="318" y="159" text-anchor="middle" fill="var(--muted)" font-family="var(--font-mono)" font-size="8.8">dimensionGroupNumber: 20</text>
+          </svg>
+          <p class="diag-caption">Each viewport picks its visible groups, active write target, scope, and time point.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 02. THE MENTAL MODEL -->
+  <section id="model">
+    <div class="sec-head">
+      <span class="sec-kicker">02 · The idea</span>
+      <h2>Three questions, three owners</h2>
+      <p class="narrow">Separate who owns an annotation, what a viewport wants to show, and whether the viewport can physically draw it.</p>
+    </div>
+
+    <div class="grid-3">
+      <div class="owner-card">
+        <div class="owner-step">
+          <span class="step-badge">Question 1</span>
+          <span class="owner-who">Owner: Application</span>
+        </div>
+        <h3>Whose is it?</h3>
+        <p>The application creates a group for a reader's read, a timepoint, an AI run, or a consensus.</p>
+        <div class="owner-how">
+          <span>Every annotation has one <code>groupId</code>.</span>
+          <span>A segmentation may have one.</span>
+        </div>
+      </div>
+
+      <div class="owner-card">
+        <div class="owner-step">
+          <span class="step-badge">Question 2</span>
+          <span class="owner-who">Owner: Application, per viewport</span>
+        </div>
+        <h3>What does this viewport show?</h3>
+        <p>The application declares the display rule for each viewport independently.</p>
+        <div class="owner-how">
+          <span>Images: <code>setDisplaySets</code></span>
+          <span>Time point: <code>setViewReference</code></span>
+          <span>Groups: <code>setViewportDisplay</code></span>
+        </div>
+      </div>
+
+      <div class="owner-card">
+        <div class="owner-step">
+          <span class="step-badge">Question 3</span>
+          <span class="owner-who">Owner: Cornerstone</span>
+        </div>
+        <h3>Can this viewport draw it here?</h3>
+        <p>Cornerstone checks geometry and time automatically: frame of reference, display set, plane, slice, and time point.</p>
+        <div class="owner-how">
+          <span><code>getDisplayStatus</code> tells you why an annotation is not drawn.</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="callout">
+      <strong>Core rule:</strong> The frame of reference only says where an annotation is. It no longer decides who owns it or which viewport shows it.
+    </div>
+  </section>
+
+  <!-- 03. INTERACTIVE DEMO -->
+  <section id="demo">
+    <div class="sec-head">
+      <span class="sec-kicker">03 · Interactive demo</span>
+      <h2>Try per-viewport display rules</h2>
+      <p class="narrow">Both viewports show the same CT slice (142/310). Toggle a group's visibility or active write target per viewport, or pick a preset, and watch the rendered viewports and API calls update together. Reader B's segmentation belongs to <code>'reader-b'</code>, so its amber nodule mask appears wherever Reader B is shown.</p>
+    </div>
+
+    <div class="demo">
+      <div class="demo-top">
+        <div class="bar" role="group" aria-label="Example arrangements">
+          <span class="bar-label">Presets</span>
+          <button class="btn" type="button" id="preset-split" data-preset="split">One reader per viewport</button>
+          <button class="btn" type="button" id="preset-overlay" data-preset="overlay">Both readers left, AI right</button>
+          <button class="btn" type="button" id="preset-today" data-preset="today">Everything everywhere, as today</button>
+        </div>
+      </div>
+
+      <div class="panes">
+        <figure class="pane" id="left-viewport">
+          <div class="img"></div>
+          <div class="chips"></div>
+          <div class="corner"><span>viewportId: left-viewport</span><span>CT chest · 142/310</span></div>
+        </figure>
+        <figure class="pane" id="right-viewport">
+          <div class="img"></div>
+          <div class="chips"></div>
+          <div class="corner"><span>viewportId: right-viewport</span><span>CT chest · 142/310</span></div>
+        </figure>
+      </div>
+
+      <div class="matrix-box">
+        <div class="legend" aria-label="Control icon legend">
+          <span class="legend-item">
+            <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 8s2.5-4.5 6.5-4.5S14.5 8 14.5 8s-2.5 4.5-6.5 4.5S1.5 8 1.5 8Z"/><circle cx="8" cy="8" r="2"/></svg>
+            <span><strong>Eye:</strong> show group in viewport (<code>visibleGroupIds</code>)</span>
+          </span>
+          <span class="legend-item">
+            <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 13l.7-3 7-7 2.3 2.3-7 7L3 13Z"/></svg>
+            <span><strong>Pencil:</strong> target for new annotations (<code>activeGroupId</code>)</span>
+          </span>
+          <span class="legend-item">
+            <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><rect x="3.5" y="7" width="9" height="6.5" rx="1.2"/><path d="M5.5 7V5.2a2.5 2.5 0 0 1 5 0V7"/></svg>
+            <span><strong>Lock:</strong> locked group, cannot write</span>
+          </span>
+        </div>
+        <div class="matrix" id="matrix"></div>
+      </div>
+
+      <div class="live-code-wrap">
+        <span class="live-code-label">Live API calls for the viewports above</span>
+        <pre class="code"><code id="demo-code"></code></pre>
+      </div>
+    </div>
+  </section>
+
+  <!-- 04. THE API -->
+  <section id="api">
+    <div class="sec-head">
+      <span class="sec-kicker">04 · The API</span>
+      <h2>Five small surfaces across tools and core</h2>
+      <p class="narrow">Groups, per-viewport display rules, display diagnostics, and events live in <code>@cornerstonejs/tools</code>. Per-viewport 4D time points land first in <code>@cornerstonejs/core</code>.</p>
+    </div>
+
+    <div class="api-list">
+      <!-- 4.1 Groups -->
+      <article class="api-card">
+        <div class="api-header">
+          <h3>4.1 Groups: who owns what</h3>
+          <span class="tag">tools · new</span>
+        </div>
+        <pre class="code"><code class="js">import { annotationGroups, annotation, segmentation } from '@cornerstonejs/tools';
+
+annotationGroups.create({
+  groupId: 'reader-a',
+  label: 'Reader A',
+  color: '#4ea1ff',
+  locked: false,
+  metadata: { readerName: 'Reader A', studyDate: '2026-11-20' },
+});
+annotationGroups.update('reader-a', { locked: true });
+annotationGroups.remove('lung-nodule-ai');
+annotationGroups.get('reader-a');
+annotationGroups.getAll();
+
+annotation.state.addAnnotations(annotationsFromSR, { groupId: 'baseline-read' });
+annotation.state.removeAnnotationsByUID(annotationUIDs);
+annotationGroups.copyAnnotations({ annotationUIDs: keptUIDs, toGroupId: 'consensus' });
+annotationGroups.moveAnnotations({ annotationUIDs: acceptedUIDs, toGroupId: 'reader-a' });
+annotationGroups.getAnnotationUIDs('reader-a', { displaySetId: 'ct-chest-2026-11-20' });
+
+segmentation.addSegmentations([
+  { segmentationId: 'reader-b-nodule', groupId: 'reader-b', representation },
+]);
+annotationGroups.getSegmentationIds('reader-b');
+segmentation.copySegment({
+  segmentationId: 'reader-b-labelmap',
+  segmentIndex: 1,
+  toSegmentationId: 'consensus-labelmap',
+});</code></pre>
+
+        <ul class="rules-grid">
+          <li><b>Default assignment</b>An annotation drawn in a viewport joins that viewport's active group. One added without a group joins <code>'default'</code>, which always exists.</li>
+          <li><b>Cascading removal</b>Removing a group removes the annotations and segmentations in it.</li>
+          <li><b>Locking</b>No tool can move, edit or delete the annotations of a locked group, and no brush can paint its segmentations.</li>
+          <li><b>Batch events</b>Batch add and remove fire one event each, not one per annotation.</li>
+          <li><b>App-owned metadata</b><code>metadata</code> belongs to the application. Cornerstone never reads it.</li>
+          <li><b>Segment copy <span class="new-badge">new call</span></b><code>segmentation.copySegment</code> copies one segment of a labelmap or contour segmentation into another segmentation, for adjudication and for accepting an AI finding. The source is not changed, so it can come from a locked group.</li>
+          <li><b>Non-group annotations</b>Crosshairs and reference lines still belong to their viewport. Contours still belong to their contour segmentation.</li>
+        </ul>
+      </article>
+
+      <!-- 4.2 Viewport display -->
+      <article class="api-card">
+        <div class="api-header">
+          <h3>4.2 What a viewport shows</h3>
+          <span class="tag">tools · new</span>
+        </div>
+        <pre class="code"><code class="js">annotationGroups.setViewportDisplay({
+  viewportId: 'reader-a-viewport',
+  visibleGroupIds: ['reader-a', 'lung-nodule-ai'],
+  activeGroupId: 'reader-a',
+  scope: 'frameOfReference',
+});
+
+annotationGroups.getViewportDisplay('reader-a-viewport');
+annotationGroups.clearViewportDisplay('reader-a-viewport');</code></pre>
+
+        <ul class="rules-grid">
+          <li><b><code>visibleGroupIds</code></b>The groups this viewport draws: both their annotations and their segmentations. Cornerstone adds a group's segmentations to the viewport and takes them off when the group is hidden. Each segmentation keeps its own style in that viewport.</li>
+          <li><b><code>activeGroupId</code></b>Where new annotations and brush strokes drawn in this viewport go. <code>null</code> makes the viewport read only. The viewport's active segmentation must belong to this group.</li>
+          <li><b><code>scope</code></b><code>'frameOfReference'</code> shows a CT measurement on the PET viewport too. <code>'displaySet'</code> keeps it on the series it was drawn on. Segmentations follow the same scope.</li>
+          <li><b>Existing behaviour preserved</b>A viewport with no display rule behaves as today: every annotation, and only the segmentations added to it. Segmentations with no group also behave as today: the application adds them to a viewport itself.</li>
+        </ul>
+      </article>
+
+      <!-- 4.3 Display status -->
+      <article class="api-card">
+        <div class="api-header">
+          <h3>4.3 Why an annotation is not shown</h3>
+          <span class="tag">tools · new</span>
+        </div>
+        <pre class="code"><code class="js">annotationGroups.getDisplayStatus({
+  viewportId: 'reader-b-viewport',
+  annotationUID,
+});</code></pre>
+        <p class="narrow">Returns <code>{ shown: true }</code>, or <code>{ shown: false, reason }</code> with one of these seven reasons:</p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>Reason</th><th>Category</th><th>Meaning</th></tr>
+            </thead>
+            <tbody>
+              <tr><td><code>'groupNotVisible'</code></td><td><span class="reason-cat owner">Display rule</span></td><td>Its group is not in the viewport's <code>visibleGroupIds</code></td></tr>
+              <tr><td><code>'hidden'</code></td><td><span class="reason-cat owner">Visibility</span></td><td>The annotation itself is hidden</td></tr>
+              <tr><td><code>'otherFrameOfReference'</code></td><td><span class="reason-cat">Geometry &amp; time</span></td><td>Drawn in another frame of reference</td></tr>
+              <tr><td><code>'otherDisplaySet'</code></td><td><span class="reason-cat">Geometry &amp; time</span></td><td>The viewport's scope is <code>'displaySet'</code> and it was drawn on another series</td></tr>
+              <tr><td><code>'otherPlane'</code></td><td><span class="reason-cat">Geometry &amp; time</span></td><td>Drawn in a plane the viewport does not show</td></tr>
+              <tr><td><code>'otherSlice'</code></td><td><span class="reason-cat">Geometry &amp; time</span></td><td>On another slice</td></tr>
+              <tr><td><code>'otherTimePoint'</code></td><td><span class="reason-cat">Geometry &amp; time</span></td><td>Drawn at another time point of a 4D series</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="muted narrow small">An annotation records where it was drawn: frame of reference, display set, plane, slice and time point. That is its place. Its owner is its group.</p>
+      </article>
+
+      <!-- 4.4 Time point per viewport -->
+      <article class="api-card prereq">
+        <div class="api-header">
+          <h3>4.4 A time point per viewport</h3>
+          <span class="tag core">core · step 1 prerequisite</span>
+        </div>
+        <pre class="code"><code class="js">await viewport.setDisplaySets({
+  displaySetId: 'dynamic-pet',
+  options: { initialViewReference: { dimensionGroupNumber: 1 } },
+});
+viewport.setViewReference({ dimensionGroupNumber: 20 });
+viewport.getViewReference().dimensionGroupNumber;</code></pre>
+
+        <ul class="rules-grid">
+          <li><b>Viewport-scoped change</b>Changes the time point of this viewport only. Today it changes the volume, so every viewport of the series moves with it.</li>
+          <li><b>Volume-following default</b>A viewport that never sets a time point follows the volume, so a time slider that moves every viewport together still works.</li>
+          <li><b>Labelmaps and brushes</b>The labelmap of a viewport shows that viewport's time point, and a brush writes to it.</li>
+          <li><b>Why this ships first</b>This comes first, with its tests. The display rule above needs to know the viewport's time point.</li>
+        </ul>
+      </article>
+
+      <!-- 4.5 Events -->
+      <article class="api-card">
+        <div class="api-header">
+          <h3>4.5 Events</h3>
+          <span class="tag">events · new</span>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>Event</th><th>Fires when</th></tr>
+            </thead>
+            <tbody>
+              <tr><td><code>ANNOTATIONS_ADDED</code></td><td>A batch was added. Carries the annotation ids and the group.</td></tr>
+              <tr><td><code>ANNOTATIONS_REMOVED</code></td><td>A batch was removed.</td></tr>
+              <tr><td><code>ANNOTATION_GROUP_CHANGED</code></td><td>A group was created, removed, or had its label, colour or lock changed.</td></tr>
+              <tr><td><code>VIEWPORT_ANNOTATION_GROUPS_CHANGED</code></td><td>A viewport's display rule changed.</td></tr>
+              <tr><td><code>VIEWPORT_DIMENSION_GROUP_CHANGED</code></td><td>A viewport's time point changed.</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="muted narrow small">The events for a single annotation stay as they are.</p>
+      </article>
+    </div>
+  </section>
+
+  <!-- 05. USE CASES -->
+  <section id="use-cases">
+    <div class="sec-head">
+      <span class="sec-kicker">05 · Use cases</span>
+      <h2>How the API covers eight clinical and research workflows</h2>
+    </div>
+    <p class="use-intro">A group owns measurements and segmentations alike. The same <code>setViewportDisplay</code> call decides where both show. A brush or a contour tool writes into the viewport's active segmentation, which must belong to the viewport's active group.</p>
+    <div class="kind-switch" role="group" aria-label="Show every case as">
+      <span class="kind-label">Show every case as</span>
+      <button type="button" class="btn" id="kind-all-measurements" data-all-kind="measurements" aria-pressed="true">Measurements</button>
+      <button type="button" class="btn" id="kind-all-labelmap" data-all-kind="labelmap" aria-pressed="false">Labelmap</button>
+      <button type="button" class="btn" id="kind-all-contour" data-all-kind="contour" aria-pressed="false">Contour</button>
+    </div>
+
+    <div class="cases">
+      <article class="case" data-case="readers">
+        <div class="case-top">
+          <h3>Two readers, same CT, side by side</h3>
+          <span class="tag">Multi-reader</span>
+        </div>
+        <div class="seg-tabs" role="tablist" aria-label="Two readers, same CT, side by side: example for">
+          <button type="button" role="tab" id="tab-readers-measurements" aria-controls="panel-readers-measurements" aria-selected="true" tabindex="0" data-kind="measurements">Measurements</button><button type="button" role="tab" id="tab-readers-labelmap" aria-controls="panel-readers-labelmap" aria-selected="false" tabindex="-1" data-kind="labelmap">Labelmap</button><button type="button" role="tab" id="tab-readers-contour" aria-controls="panel-readers-contour" aria-selected="false" tabindex="-1" data-kind="contour">Contour</button>
+        </div>
+        <div class="seg-panel" role="tabpanel" id="panel-readers-measurements" aria-labelledby="tab-readers-measurements" data-kind="measurements">
+          <p>Each reader sees and writes only their own measurements.</p>
+          <pre class="code"><code class="js">annotationGroups.setViewportDisplay({
+  viewportId: 'reader-a-viewport',
+  visibleGroupIds: ['reader-a'],
+  activeGroupId: 'reader-a',
+});
+annotationGroups.setViewportDisplay({
+  viewportId: 'reader-b-viewport',
+  visibleGroupIds: ['reader-b'],
+  activeGroupId: 'reader-b',
+});</code></pre>
+        </div>
+        <div class="seg-panel" role="tabpanel" id="panel-readers-labelmap" aria-labelledby="tab-readers-labelmap" data-kind="labelmap" hidden>
+          <p>Each reader paints their own labelmap on the same CT images. A brush in Reader A's viewport paints Reader A's labelmap. Reader B is set up the same way.</p>
+          <pre class="code"><code class="js">const readerALabelmap = imageLoader.createAndCacheDerivedLabelmapImages(ctImageIds);
+
+segmentation.addSegmentations([
+  {
+    segmentationId: 'reader-a-labelmap',
+    groupId: 'reader-a',
+    representation: {
+      type: SegmentationRepresentations.Labelmap,
+      data: { imageIds: readerALabelmap.map((image) =&gt; image.imageId) },
+    },
+  },
+]);
+
+annotationGroups.setViewportDisplay({
+  viewportId: 'reader-a-viewport',
+  visibleGroupIds: ['reader-a'],
+  activeGroupId: 'reader-a',
+});
+segmentation.activeSegmentation.setActiveSegmentation(
+  'reader-a-viewport',
+  'reader-a-labelmap'
+);</code></pre>
+        </div>
+        <div class="seg-panel" role="tabpanel" id="panel-readers-contour" aria-labelledby="tab-readers-contour" data-kind="contour" hidden>
+          <p>Each reader's contours are a contour segmentation in their group, loaded from their RTSTRUCT or drawn with a contour tool. A contour drawn in Reader A's viewport goes into Reader A's segmentation.</p>
+          <pre class="code"><code class="js">segmentation.addSegmentations([
+  {
+    segmentationId: 'reader-a-contours',
+    groupId: 'reader-a',
+    representation: {
+      type: SegmentationRepresentations.Contour,
+      data: { geometryIds: readerARtStructGeometryIds },
+    },
+  },
+]);
+
+annotationGroups.setViewportDisplay({
+  viewportId: 'reader-a-viewport',
+  visibleGroupIds: ['reader-a'],
+  activeGroupId: 'reader-a',
+});
+segmentation.activeSegmentation.setActiveSegmentation(
+  'reader-a-viewport',
+  'reader-a-contours'
+);</code></pre>
+        </div>
+      </article>
+      <article class="case" data-case="prior">
+        <div class="case-top">
+          <h3>Current and prior</h3>
+          <span class="tag">Longitudinal</span>
+        </div>
+        <div class="seg-tabs" role="tablist" aria-label="Current and prior: example for">
+          <button type="button" role="tab" id="tab-prior-measurements" aria-controls="panel-prior-measurements" aria-selected="true" tabindex="0" data-kind="measurements">Measurements</button><button type="button" role="tab" id="tab-prior-labelmap" aria-controls="panel-prior-labelmap" aria-selected="false" tabindex="-1" data-kind="labelmap">Labelmap</button><button type="button" role="tab" id="tab-prior-contour" aria-controls="panel-prior-contour" aria-selected="false" tabindex="-1" data-kind="contour">Contour</button>
+        </div>
+        <div class="seg-panel" role="tabpanel" id="panel-prior-measurements" aria-labelledby="tab-prior-measurements" data-kind="measurements">
+          <p>The baseline read comes from its SR and is locked. To draw it over the current scan as well, add <code>'baseline-read'</code> to the current viewport, when the two scans share a frame of reference or are registered.</p>
+          <pre class="code"><code class="js">annotationGroups.create({ groupId: 'baseline-read', label: 'Baseline', locked: true });
+annotation.state.addAnnotations(baselineSR, { groupId: 'baseline-read' });
+
+annotationGroups.setViewportDisplay({
+  viewportId: 'baseline-viewport',
+  visibleGroupIds: ['baseline-read'],
+  activeGroupId: null,
+});
+annotationGroups.setViewportDisplay({
+  viewportId: 'follow-up-viewport',
+  visibleGroupIds: ['follow-up-read'],
+  activeGroupId: 'follow-up-read',
+});</code></pre>
+        </div>
+        <div class="seg-panel" role="tabpanel" id="panel-prior-labelmap" aria-labelledby="tab-prior-labelmap" data-kind="labelmap" hidden>
+          <p>The baseline SEG is loaded into the locked baseline read. The follow-up labelmap is made on the current CT and belongs to the follow-up read. The groups are created as in the Measurements tab.</p>
+          <pre class="code"><code class="js">segmentation.addSegmentations([
+  {
+    segmentationId: 'baseline-seg',
+    groupId: 'baseline-read',
+    representation: {
+      type: SegmentationRepresentations.Labelmap,
+      data: { imageIds: baselineSegImageIds },
+    },
+  },
+  {
+    segmentationId: 'follow-up-labelmap',
+    groupId: 'follow-up-read',
+    representation: {
+      type: SegmentationRepresentations.Labelmap,
+      data: { imageIds: followUpLabelmapImageIds },
+    },
+  },
+]);
+
+annotationGroups.setViewportDisplay({
+  viewportId: 'baseline-viewport',
+  visibleGroupIds: ['baseline-read'],
+  activeGroupId: null,
+});
+annotationGroups.setViewportDisplay({
+  viewportId: 'follow-up-viewport',
+  visibleGroupIds: ['follow-up-read'],
+  activeGroupId: 'follow-up-read',
+});
+segmentation.activeSegmentation.setActiveSegmentation(
+  'follow-up-viewport',
+  'follow-up-labelmap'
+);</code></pre>
+        </div>
+        <div class="seg-panel" role="tabpanel" id="panel-prior-contour" aria-labelledby="tab-prior-contour" data-kind="contour" hidden>
+          <p>The baseline RTSTRUCT is loaded into the locked baseline read. New contours drawn on the current scan go into the follow-up read.</p>
+          <pre class="code"><code class="js">segmentation.addSegmentations([
+  {
+    segmentationId: 'baseline-rtstruct',
+    groupId: 'baseline-read',
+    representation: {
+      type: SegmentationRepresentations.Contour,
+      data: { geometryIds: baselineRtStructGeometryIds },
+    },
+  },
+  {
+    segmentationId: 'follow-up-contours',
+    groupId: 'follow-up-read',
+    representation: { type: SegmentationRepresentations.Contour },
+  },
+]);
+
+annotationGroups.setViewportDisplay({
+  viewportId: 'baseline-viewport',
+  visibleGroupIds: ['baseline-read'],
+  activeGroupId: null,
+});
+annotationGroups.setViewportDisplay({
+  viewportId: 'follow-up-viewport',
+  visibleGroupIds: ['follow-up-read'],
+  activeGroupId: 'follow-up-read',
+});
+segmentation.activeSegmentation.setActiveSegmentation(
+  'follow-up-viewport',
+  'follow-up-contours'
+);</code></pre>
+        </div>
+      </article>
+      <article class="case" data-case="adjudication">
+        <div class="case-top">
+          <h3>Adjudication</h3>
+          <span class="tag">Consensus</span>
+        </div>
+        <div class="seg-tabs" role="tablist" aria-label="Adjudication: example for">
+          <button type="button" role="tab" id="tab-adjudication-measurements" aria-controls="panel-adjudication-measurements" aria-selected="true" tabindex="0" data-kind="measurements">Measurements</button><button type="button" role="tab" id="tab-adjudication-labelmap" aria-controls="panel-adjudication-labelmap" aria-selected="false" tabindex="-1" data-kind="labelmap">Labelmap</button><button type="button" role="tab" id="tab-adjudication-contour" aria-controls="panel-adjudication-contour" aria-selected="false" tabindex="-1" data-kind="contour">Contour</button>
+        </div>
+        <div class="seg-panel" role="tabpanel" id="panel-adjudication-measurements" aria-labelledby="tab-adjudication-measurements" data-kind="measurements">
+          <p>Both reads locked, one viewport shows all three, and kept findings are copied into the consensus.</p>
+          <pre class="code"><code class="js">annotationGroups.setViewportDisplay({
+  viewportId: 'adjudication-viewport',
+  visibleGroupIds: ['reader-a', 'reader-b', 'consensus'],
+  activeGroupId: 'consensus',
+});
+annotationGroups.copyAnnotations({
+  annotationUIDs: keptUIDs,
+  toGroupId: 'consensus',
+});</code></pre>
+        </div>
+        <div class="seg-panel" role="tabpanel" id="panel-adjudication-labelmap" aria-labelledby="tab-adjudication-labelmap" data-kind="labelmap" hidden>
+          <p>One viewport shows both readers' labelmaps and the consensus labelmap. Keeping Reader B's nodule copies that segment into the consensus. The reader groups stay locked and unchanged. <span class="new-badge">new call</span></p>
+          <pre class="code"><code class="js">annotationGroups.setViewportDisplay({
+  viewportId: 'adjudication-viewport',
+  visibleGroupIds: ['reader-a', 'reader-b', 'consensus'],
+  activeGroupId: 'consensus',
+});
+segmentation.activeSegmentation.setActiveSegmentation(
+  'adjudication-viewport',
+  'consensus-labelmap'
+);
+segmentation.copySegment({
+  segmentationId: 'reader-b-labelmap',
+  segmentIndex: 1,
+  toSegmentationId: 'consensus-labelmap',
+});</code></pre>
+        </div>
+        <div class="seg-panel" role="tabpanel" id="panel-adjudication-contour" aria-labelledby="tab-adjudication-contour" data-kind="contour" hidden>
+          <p>One viewport shows both readers' contours and the consensus contours. Keeping Reader A's contour of segment 2 copies it into the consensus. <span class="new-badge">new call</span></p>
+          <pre class="code"><code class="js">annotationGroups.setViewportDisplay({
+  viewportId: 'adjudication-viewport',
+  visibleGroupIds: ['reader-a', 'reader-b', 'consensus'],
+  activeGroupId: 'consensus',
+});
+segmentation.activeSegmentation.setActiveSegmentation(
+  'adjudication-viewport',
+  'consensus-contours'
+);
+segmentation.copySegment({
+  segmentationId: 'reader-a-contours',
+  segmentIndex: 2,
+  toSegmentationId: 'consensus-contours',
+});</code></pre>
+        </div>
+      </article>
+      <article class="case" data-case="ai">
+        <div class="case-top">
+          <h3>AI next to the reader</h3>
+          <span class="tag">AI review</span>
+        </div>
+        <div class="seg-tabs" role="tablist" aria-label="AI next to the reader: example for">
+          <button type="button" role="tab" id="tab-ai-measurements" aria-controls="panel-ai-measurements" aria-selected="true" tabindex="0" data-kind="measurements">Measurements</button><button type="button" role="tab" id="tab-ai-labelmap" aria-controls="panel-ai-labelmap" aria-selected="false" tabindex="-1" data-kind="labelmap">Labelmap</button><button type="button" role="tab" id="tab-ai-contour" aria-controls="panel-ai-contour" aria-selected="false" tabindex="-1" data-kind="contour">Contour</button>
+        </div>
+        <div class="seg-panel" role="tabpanel" id="panel-ai-measurements" aria-labelledby="tab-ai-measurements" data-kind="measurements">
+          <p>The AI result is a locked group. Accepting a finding moves it into the reader's group.</p>
+          <pre class="code"><code class="js">annotationGroups.create({ groupId: 'lung-nodule-ai', label: 'Lung nodule AI', locked: true });
+
+annotationGroups.setViewportDisplay({
+  viewportId: 'ai-viewport',
+  visibleGroupIds: ['lung-nodule-ai'],
+  activeGroupId: null,
+});
+annotationGroups.moveAnnotations({
+  annotationUIDs: acceptedUIDs,
+  toGroupId: 'reader-a',
+});</code></pre>
+        </div>
+        <div class="seg-panel" role="tabpanel" id="panel-ai-labelmap" aria-labelledby="tab-ai-labelmap" data-kind="labelmap" hidden>
+          <p>The AI's SEG is a locked group. Accepting a finding copies its segment into the reader's labelmap. The AI result itself is never changed. <span class="new-badge">new call</span></p>
+          <pre class="code"><code class="js">segmentation.addSegmentations([
+  {
+    segmentationId: 'lung-nodule-ai-seg',
+    groupId: 'lung-nodule-ai',
+    representation: {
+      type: SegmentationRepresentations.Labelmap,
+      data: { imageIds: aiSegImageIds },
+    },
+  },
+]);
+
+annotationGroups.setViewportDisplay({
+  viewportId: 'ai-viewport',
+  visibleGroupIds: ['lung-nodule-ai'],
+  activeGroupId: null,
+});
+segmentation.copySegment({
+  segmentationId: 'lung-nodule-ai-seg',
+  segmentIndex: 1,
+  toSegmentationId: 'reader-a-labelmap',
+});</code></pre>
+        </div>
+        <div class="seg-panel" role="tabpanel" id="panel-ai-contour" aria-labelledby="tab-ai-contour" data-kind="contour" hidden>
+          <p>The AI's RTSTRUCT is a locked group. Accepting a finding copies its contour into the reader's contour segmentation. <span class="new-badge">new call</span></p>
+          <pre class="code"><code class="js">segmentation.addSegmentations([
+  {
+    segmentationId: 'lung-nodule-ai-contours',
+    groupId: 'lung-nodule-ai',
+    representation: {
+      type: SegmentationRepresentations.Contour,
+      data: { geometryIds: aiRtStructGeometryIds },
+    },
+  },
+]);
+
+annotationGroups.setViewportDisplay({
+  viewportId: 'ai-viewport',
+  visibleGroupIds: ['lung-nodule-ai'],
+  activeGroupId: null,
+});
+segmentation.copySegment({
+  segmentationId: 'lung-nodule-ai-contours',
+  segmentIndex: 1,
+  toSegmentationId: 'reader-a-contours',
+});</code></pre>
+        </div>
+      </article>
+      <article class="case" data-case="four-d">
+        <div class="case-top">
+          <h3>One 4D series at two time points</h3>
+          <span class="tag">4D</span>
+        </div>
+        <div class="seg-tabs" role="tablist" aria-label="One 4D series at two time points: example for">
+          <button type="button" role="tab" id="tab-four-d-measurements" aria-controls="panel-four-d-measurements" aria-selected="true" tabindex="0" data-kind="measurements">Measurements</button><button type="button" role="tab" id="tab-four-d-labelmap" aria-controls="panel-four-d-labelmap" aria-selected="false" tabindex="-1" data-kind="labelmap">Labelmap</button><button type="button" role="tab" id="tab-four-d-contour" aria-controls="panel-four-d-contour" aria-selected="false" tabindex="-1" data-kind="contour">Contour</button>
+        </div>
+        <div class="seg-panel" role="tabpanel" id="panel-four-d-measurements" aria-labelledby="tab-four-d-measurements" data-kind="measurements">
+          <p>Each viewport draws Reader A's annotations at its own time point. A measurement drawn at time point 20 shows only where time point 20 is shown.</p>
+          <pre class="code"><code class="js">earlyViewport.setViewReference({ dimensionGroupNumber: 1 });
+lateViewport.setViewReference({ dimensionGroupNumber: 20 });
+
+for (const viewportId of ['early-viewport', 'late-viewport']) {
+  annotationGroups.setViewportDisplay({
+    viewportId,
+    visibleGroupIds: ['reader-a'],
+    activeGroupId: 'reader-a',
+  });
+}</code></pre>
+        </div>
+        <div class="seg-panel" role="tabpanel" id="panel-four-d-labelmap" aria-labelledby="tab-four-d-labelmap" data-kind="labelmap" hidden>
+          <p>One labelmap covers every frame of the 4D series, compressed by default as proposed. Each viewport draws and paints the labelmap of its own time point.</p>
+          <pre class="code"><code class="js">const readerA4dLabelmap = imageLoader.createAndCacheDerivedLabelmapImages(allFrameImageIds);
+
+segmentation.addSegmentations([
+  {
+    segmentationId: 'reader-a-4d-labelmap',
+    groupId: 'reader-a',
+    representation: {
+      type: SegmentationRepresentations.Labelmap,
+      data: { imageIds: readerA4dLabelmap.map((image) =&gt; image.imageId) },
+    },
+  },
+]);
+
+earlyViewport.setViewReference({ dimensionGroupNumber: 1 });
+lateViewport.setViewReference({ dimensionGroupNumber: 20 });
+
+for (const viewportId of ['early-viewport', 'late-viewport']) {
+  annotationGroups.setViewportDisplay({
+    viewportId,
+    visibleGroupIds: ['reader-a'],
+    activeGroupId: 'reader-a',
+  });
+  segmentation.activeSegmentation.setActiveSegmentation(
+    viewportId,
+    'reader-a-4d-labelmap'
+  );
+}</code></pre>
+        </div>
+        <div class="seg-panel" role="tabpanel" id="panel-four-d-contour" aria-labelledby="tab-four-d-contour" data-kind="contour" hidden>
+          <p>A contour records the time point it was drawn at, and shows only in viewports at that time point.</p>
+          <pre class="code"><code class="js">segmentation.addSegmentations([
+  {
+    segmentationId: 'reader-a-4d-contours',
+    groupId: 'reader-a',
+    representation: { type: SegmentationRepresentations.Contour },
+  },
+]);
+
+earlyViewport.setViewReference({ dimensionGroupNumber: 1 });
+lateViewport.setViewReference({ dimensionGroupNumber: 20 });
+
+for (const viewportId of ['early-viewport', 'late-viewport']) {
+  annotationGroups.setViewportDisplay({
+    viewportId,
+    visibleGroupIds: ['reader-a'],
+    activeGroupId: 'reader-a',
+  });
+  segmentation.activeSegmentation.setActiveSegmentation(
+    viewportId,
+    'reader-a-4d-contours'
+  );
+}</code></pre>
+        </div>
+      </article>
+      <article class="case" data-case="pet-ct">
+        <div class="case-top">
+          <h3>PET/CT: shared, or kept on their series</h3>
+          <span class="tag">Multi-modality</span>
+        </div>
+        <div class="seg-tabs" role="tablist" aria-label="PET/CT: shared, or kept on their series: example for">
+          <button type="button" role="tab" id="tab-pet-ct-measurements" aria-controls="panel-pet-ct-measurements" aria-selected="true" tabindex="0" data-kind="measurements">Measurements</button><button type="button" role="tab" id="tab-pet-ct-labelmap" aria-controls="panel-pet-ct-labelmap" aria-selected="false" tabindex="-1" data-kind="labelmap">Labelmap</button><button type="button" role="tab" id="tab-pet-ct-contour" aria-controls="panel-pet-ct-contour" aria-selected="false" tabindex="-1" data-kind="contour">Contour</button>
+        </div>
+        <div class="seg-panel" role="tabpanel" id="panel-pet-ct-measurements" aria-labelledby="tab-pet-ct-measurements" data-kind="measurements">
+          <p>A CT measurement does not appear on the PET viewport.</p>
+          <pre class="code"><code class="js">annotationGroups.setViewportDisplay({
+  viewportId: 'pet-viewport',
+  visibleGroupIds: ['reader-a'],
+  activeGroupId: 'reader-a',
+  scope: 'displaySet',
+});</code></pre>
+        </div>
+        <div class="seg-panel" role="tabpanel" id="panel-pet-ct-labelmap" aria-labelledby="tab-pet-ct-labelmap" data-kind="labelmap" hidden>
+          <p>A lesion labelmap painted on the PET also shows on the CT viewport, placed by position, as in a total tumour volume read. To keep it on the PET only, give the CT viewport <code>scope: 'displaySet'</code>.</p>
+          <pre class="code"><code class="js">annotationGroups.setViewportDisplay({
+  viewportId: 'pet-viewport',
+  visibleGroupIds: ['reader-a'],
+  activeGroupId: 'reader-a',
+});
+annotationGroups.setViewportDisplay({
+  viewportId: 'ct-viewport',
+  visibleGroupIds: ['reader-a'],
+  activeGroupId: null,
+  scope: 'frameOfReference',
+});
+segmentation.activeSegmentation.setActiveSegmentation(
+  'pet-viewport',
+  'reader-a-pet-labelmap'
+);</code></pre>
+        </div>
+        <div class="seg-panel" role="tabpanel" id="panel-pet-ct-contour" aria-labelledby="tab-pet-ct-contour" data-kind="contour" hidden>
+          <p>An RTSTRUCT drawn on the CT also shows on the PET viewport by position. Here the PET viewport keeps the CT contours off with <code>scope: 'displaySet'</code>.</p>
+          <pre class="code"><code class="js">annotationGroups.setViewportDisplay({
+  viewportId: 'pet-viewport',
+  visibleGroupIds: ['reader-a'],
+  activeGroupId: 'reader-a',
+  scope: 'displaySet',
+});</code></pre>
+        </div>
+      </article>
+      <article class="case" data-case="blinded">
+        <div class="case-top">
+          <h3>Blinded second read</h3>
+          <span class="tag">App policy</span>
+        </div>
+        <div class="seg-tabs" role="tablist" aria-label="Blinded second read: example for">
+          <button type="button" role="tab" id="tab-blinded-measurements" aria-controls="panel-blinded-measurements" aria-selected="true" tabindex="0" data-kind="measurements">Measurements</button><button type="button" role="tab" id="tab-blinded-labelmap" aria-controls="panel-blinded-labelmap" aria-selected="false" tabindex="-1" data-kind="labelmap">Labelmap</button><button type="button" role="tab" id="tab-blinded-contour" aria-controls="panel-blinded-contour" aria-selected="false" tabindex="-1" data-kind="contour">Contour</button>
+        </div>
+        <div class="seg-panel" role="tabpanel" id="panel-blinded-measurements" aria-labelledby="tab-blinded-measurements" data-kind="measurements">
+          <p>The application never lists Reader A for Reader B. That is the application's policy. Cornerstone only does what the rule says.</p>
+          <pre class="code"><code class="js">annotationGroups.setViewportDisplay({
+  viewportId: 'reader-b-viewport',
+  visibleGroupIds: ['reader-b'],
+  activeGroupId: 'reader-b',
+});</code></pre>
+        </div>
+        <div class="seg-panel" role="tabpanel" id="panel-blinded-labelmap" aria-labelledby="tab-blinded-labelmap" data-kind="labelmap" hidden>
+          <p>Reader A's labelmap is never added to Reader B's viewport, because Reader A's group is not in its rule.</p>
+          <pre class="code"><code class="js">annotationGroups.setViewportDisplay({
+  viewportId: 'reader-b-viewport',
+  visibleGroupIds: ['reader-b'],
+  activeGroupId: 'reader-b',
+});
+segmentation.activeSegmentation.setActiveSegmentation(
+  'reader-b-viewport',
+  'reader-b-labelmap'
+);</code></pre>
+        </div>
+        <div class="seg-panel" role="tabpanel" id="panel-blinded-contour" aria-labelledby="tab-blinded-contour" data-kind="contour" hidden>
+          <p>Reader A's contours are never drawn in Reader B's viewport, for the same reason.</p>
+          <pre class="code"><code class="js">annotationGroups.setViewportDisplay({
+  viewportId: 'reader-b-viewport',
+  visibleGroupIds: ['reader-b'],
+  activeGroupId: 'reader-b',
+});
+segmentation.activeSegmentation.setActiveSegmentation(
+  'reader-b-viewport',
+  'reader-b-contours'
+);</code></pre>
+        </div>
+      </article>
+      <article class="case" data-case="mpr">
+        <div class="case-top">
+          <h3>MPR, or two windows of one series</h3>
+          <span class="tag">Default</span>
+        </div>
+        <div class="seg-tabs" role="tablist" aria-label="MPR, or two windows of one series: example for">
+          <button type="button" role="tab" id="tab-mpr-measurements" aria-controls="panel-mpr-measurements" aria-selected="true" tabindex="0" data-kind="measurements">Measurements</button><button type="button" role="tab" id="tab-mpr-labelmap" aria-controls="panel-mpr-labelmap" aria-selected="false" tabindex="-1" data-kind="labelmap">Labelmap</button><button type="button" role="tab" id="tab-mpr-contour" aria-controls="panel-mpr-contour" aria-selected="false" tabindex="-1" data-kind="contour">Contour</button>
+        </div>
+        <div class="seg-panel" role="tabpanel" id="panel-mpr-measurements" aria-labelledby="tab-mpr-measurements" data-kind="measurements">
+          <p>One read shown in every viewport. Nothing to call: a viewport with no rule shows every group, as today.</p>
+          <div class="no-call">No display rule needed: default viewport behaviour</div>
+        </div>
+        <div class="seg-panel" role="tabpanel" id="panel-mpr-labelmap" aria-labelledby="tab-mpr-labelmap" data-kind="labelmap" hidden>
+          <p>The labelmap shows in all three planes, and a brush in any plane paints the same labelmap.</p>
+          <div class="no-call">No display rule needed: default viewport behaviour</div>
+        </div>
+        <div class="seg-panel" role="tabpanel" id="panel-mpr-contour" aria-labelledby="tab-mpr-contour" data-kind="contour" hidden>
+          <p>Contours drawn in one plane are cut into the other planes.</p>
+          <div class="no-call">No display rule needed: default viewport behaviour</div>
+        </div>
+      </article>
+    </div>
+  </section>
+
+  <!-- 06. PERFORMANCE & SCALE -->
+  <section id="scale">
+    <div class="sec-head">
+      <span class="sec-kicker">06 · Performance &amp; scale</span>
+      <h2>At 10,000+ annotations and 10,000 frames</h2>
+      <p class="narrow">Measured on 30 November 2026 in Jest (Node), with 10,000 length measurements over 300 slices and 10,000 labelmap frames of 256 × 256. None of these fixes needs new API. They change how Cornerstone stores and looks things up.</p>
+    </div>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr><th>Operation</th><th class="num">Today</th><th>After (internal storage &amp; lookup fixes)</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Drawing one viewport, and every mouse move for hover</td>
+            <td class="num">3.3 ms per viewport</td>
+            <td class="after">Reads only the annotations on the slice shown, through a slice index</td>
+          </tr>
+          <tr>
+            <td>Drawing one viewport with the group check added</td>
+            <td class="num">2.2 ms per viewport</td>
+            <td class="after">The check costs nothing: one set lookup per annotation, and hidden groups skip the plane check</td>
+          </tr>
+          <tr>
+            <td>Hiding one reader's 5,000 annotations, one at a time</td>
+            <td class="num">208 ms</td>
+            <td class="after">One flag on the group</td>
+          </tr>
+          <tr>
+            <td>Removing one reader's 5,000 annotations</td>
+            <td class="num">132 ms</td>
+            <td class="after">A direct lookup by id, no scan of the store</td>
+          </tr>
+          <tr>
+            <td>Loading a 10,000-measurement SR</td>
+            <td class="num">10,000 events</td>
+            <td class="after">One event</td>
+          </tr>
+          <tr>
+            <td>10,000 labelmap frames, full size</td>
+            <td class="num">625 MB, 1.46 s</td>
+            <td class="after">Compressed by default for 4D and large labelmaps: 49 MB, 0.55 s</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="mem-grid">
+      <div class="mem-card">
+        <h3>10,000 labelmap frames at 256 × 256</h3>
+        <div class="bar-row">
+          <div class="bar-meta"><span>Full size (today)</span><strong>625 MB · 1.46 s</strong></div>
+          <div class="track"><div class="fill" style="width: 100%"></div></div>
+        </div>
+        <div class="bar-row">
+          <div class="bar-meta"><span>Compressed by default</span><strong>49 MB · 0.55 s</strong></div>
+          <div class="track"><div class="fill good" style="width: 7.8%"></div></div>
+        </div>
+      </div>
+
+      <div class="mem-card">
+        <h3>10,000 full-size frames at 512 × 512 vs. default cache</h3>
+        <div class="bar-row">
+          <div class="bar-meta"><span>Full-size labelmap alone</span><strong>2.6 GB</strong></div>
+          <div class="track"><div class="fill warn" style="width: 86.7%"></div></div>
+        </div>
+        <div class="bar-row">
+          <div class="bar-meta"><span>Default cache (also holds images)</span><strong>3 GB</strong></div>
+          <div class="track"><div class="fill" style="width: 100%"></div></div>
+        </div>
+      </div>
+    </div>
+
+    <p class="muted narrow small">The two lookups that scan grow with the square of the count. At 512 × 512, 10,000 full-size labelmap frames take 2.6 GB, against a 3 GB default cache that also holds the images.</p>
+  </section>
+
+  <!-- 07. WHAT HAPPENS TO isReferenceViewable -->
+  <section id="reference-check">
+    <div class="sec-head">
+      <span class="sec-kicker">07 · isReferenceViewable</span>
+      <h2>What happens to isReferenceViewable</h2>
+      <p class="narrow">Groups answer "does this viewport want it?". <code>isReferenceViewable</code> answers "can this viewport draw it, or get to it?". That second question stays with Cornerstone. Most of the jobs the check does today move elsewhere, and so do most of its options.</p>
+    </div>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr><th>What it is used for today</th><th>Where</th><th>With groups</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Is this annotation on the slice shown, for drawing and clicking?</td>
+            <td>tools <code>filterAnnotationsForDisplay</code> (32 tools), <code>applyContourStroke</code></td>
+            <td><span class="verdict retire">Retire</span> One rule replaces it: the group check, then the same image, or the same plane, slice and time point. The slice index answers it without asking the viewport once per annotation, and <code>getDisplayStatus</code> gives the reason. This is also the slow path at 10,000 annotations.</td>
+          </tr>
+          <tr>
+            <td>Does this viewport show display set X?</td>
+            <td>tools <code>voiSyncCallback</code></td>
+            <td><span class="verdict retire">Retire</span> It is not a geometry question. <code>getDisplaySets()</code> already answers it.</td>
+          </tr>
+          <tr>
+            <td>Which viewport can jump to this measurement?</td>
+            <td>OHIF <code>CornerstoneViewportService</code> (5 places), the viewport grid, measurement tracking, <code>SegmentationService</code></td>
+            <td><span class="verdict keep">Keep</span> As navigation only. Groups add a preference: jump to a viewport that shows the measurement's group.</td>
+          </tr>
+          <tr>
+            <td>Restore a saved view, or check a <code>setViewReference</code></td>
+            <td>OHIF <code>viewportPresentations</code>, core <code>PlanarViewReferenceController</code></td>
+            <td><span class="verdict keep">Keep</span> Navigation.</td>
+          </tr>
+          <tr>
+            <td>Which labelmap image goes with the image on display?</td>
+            <td>tools <code>labelmapImageReferenceResolver</code>, <code>stackLabelmapImageReferences</code></td>
+            <td><span class="verdict later">Keep for now</span> It matches data and has nothing to do with groups. It could become a position lookup later.</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h3>Its options</h3>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr><th>Option</th><th>Why it exists</th><th>Verdict</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><code>asVolume</code> (30 uses)</td>
+            <td>"This stack could show it if it were a volume."</td>
+            <td><span class="verdict retire">Retire</span> A viewport now moves to the volume in place, so what it can show no longer depends on stack or volume.</td>
+          </tr>
+          <tr>
+            <td><code>asNearbyProjection</code> (3 uses)</td>
+            <td>A stack special case: a point near the image.</td>
+            <td><span class="verdict retire">Retire</span> The plane-and-slice rule covers it.</td>
+          </tr>
+          <tr>
+            <td><code>imageURI</code></td>
+            <td>A speed-up, already marked deprecated in the code.</td>
+            <td><span class="verdict retire">Remove in 6.0</span></td>
+          </tr>
+          <tr>
+            <td><code>withNavigation</code>, <code>withOrientation</code></td>
+            <td>"Could get there by scrolling" and "could get there by changing plane".</td>
+            <td><span class="verdict keep">Keep</span> OHIF uses the difference to prefer a viewport that is already in the right plane.</td>
+          </tr>
+          <tr>
+            <td><code>asOverlay</code> (7 uses)</td>
+            <td>Labelmap matching.</td>
+            <td><span class="verdict keep">Keep</span> Together with that use.</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <h3>What is left</h3>
+        <ul>
+          <li>One public question, <code>isReferenceViewable(reference, { withNavigation, withOrientation })</code>: can this viewport go there. It is used for navigation, not on every draw.</li>
+          <li>The stack-versus-volume branches in the planar viewport's check go. They copy how the old stack and volume viewports behaved.</li>
+          <li>The shared engine, <code>viewReferenceCompatibility.ts</code> (1,140 lines), shrinks rather than disappears. The new display rule reuses its plane, slice, time point and display set checks.</li>
+        </ul>
+      </div>
+      <div class="card subtle">
+        <h3>Images with no position</h3>
+        <p>Ultrasound cine, secondary captures, video, ECG and whole-slide images have no geometry to compare. There the display rule matches the image itself: the "same image" half of the rule. Video, ECG and whole-slide viewports already work this way in their own checks.</p>
+      </div>
+    </div>
+
+    <p class="muted small narrow">Traced from every call site in Cornerstone3D at <code>98782145e</code> and OHIF at <code>f373e4ca66</code>. The annotation display part ships with annotation groups. The option clean-up fits the planned work to hide a viewport's render path.</p>
+  </section>
+
+  <!-- 08. OHIF, COMPATIBILITY, AND ORDER OF WORK -->
+  <section id="ohif-migration">
+    <div class="sec-head">
+      <span class="sec-kicker">08 · OHIF, compatibility &amp; rollout</span>
+      <h2>How OHIF uses it, what changes, and what ships first</h2>
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <h3>In OHIF</h3>
+        <ul>
+          <li><strong>UI term:</strong> the word on screen is <strong>reading</strong>: one group, its segmentations, who made it and when.</li>
+          <li><strong>Service:</strong> a <code>ReadingService</code> keeps the readings and calls <code>annotationGroups</code>.</li>
+          <li><strong>Viewport overlays:</strong> each viewport shows chips for its readings, with a pencil on the one being written to.</li>
+          <li><strong>Viewport menu:</strong> gets two rows: "Readings shown here" and "New measurements go to".</li>
+          <li><strong>Readings panel:</strong> lists each reading with an eye and a pencil per viewport.</li>
+          <li><strong>4D controls:</strong> each viewport can get its own time slider.</li>
+          <li><strong>Persistence:</strong> one SR and one SEG per reading.</li>
+          <li><strong>Large lists:</strong> a list that draws only the rows on screen, grouped by reading.</li>
+        </ul>
+      </div>
+
+      <div class="card">
+        <h3>Hanging protocols</h3>
+        <p>A viewport names its readings and time point, as it names display sets today. A sketch:</p>
+        <pre class="code"><code class="js">viewports: [
+  {
+    viewportOptions: {
+      viewportId: 'reader-a-viewport',
+      annotationGroups: { visibleGroupIds: ['reader-a'], activeGroupId: 'reader-a' },
+      initialViewReference: { dimensionGroupNumber: 1 },
+    },
+    displaySets: [{ id: 'ctDisplaySet' }],
+  },
+]</code></pre>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>What changes for existing apps</h3>
+      <div class="compat-grid">
+        <div class="compat-item">
+          <span class="compat-badge">No change</span>
+          <p>An app that never sets a display rule sees no change.</p>
+        </div>
+        <div class="compat-item">
+          <span class="compat-badge">Default group</span>
+          <p>Annotations added with no group go to <code>'default'</code>.</p>
+        </div>
+        <div class="compat-item">
+          <span class="compat-badge">Events kept</span>
+          <p>The events for a single annotation stay.</p>
+        </div>
+        <div class="compat-item breaking">
+          <span class="compat-badge">Removed in 6.0</span>
+          <p>Removed: the <code>AnnotationGroup</code> class, which nothing in Cornerstone or OHIF uses.</p>
+        </div>
+      </div>
+    </div>
+
+    <div>
+      <h3 style="margin-bottom: 12px;">Order of work</h3>
+      <ol class="roadmap">
+        <li>
+          <div class="phase"><span class="idx">1</span><span class="tag core">core</span></div>
+          <h3>A time point per viewport</h3>
+          <p>With tests: two viewports of one 4D series at different time points, a brush writing the viewport's time point, view references, MIP.</p>
+        </li>
+        <li>
+          <div class="phase"><span class="idx">2</span><span class="tag">tools</span></div>
+          <h3>Annotation groups</h3>
+          <p>Registry, display rule, display status, batch calls, lookup by id, slice index, compressed labelmaps by default.</p>
+        </li>
+        <li>
+          <div class="phase"><span class="idx">3</span><span class="tag">OHIF</span></div>
+          <h3>Readings</h3>
+          <p>Service, viewport menu, readings panel, hanging protocols, SR per reading.</p>
+        </li>
+      </ol>
+    </div>
+  </section>
+
+  <!-- 08. OPEN DECISIONS -->
+  <section id="decisions" class="narrow">
+    <div class="sec-head">
+      <span class="sec-kicker">09 · Open decisions</span>
+      <h2>For the team to decide</h2>
+    </div>
+
+    <ol class="decide">
+      <li>
+        <span class="decide-num">D1</span>
+        <div class="decide-body">
+          <b>The name</b>
+          <span class="decide-detail">"Group" already means a tool group, and the annotation store calls its frame-of-reference key a group (<code>getGroupKey</code>). Alternatives: readings, annotation sets.</span>
+        </div>
+      </li>
+      <li>
+        <span class="decide-num">D2</span>
+        <div class="decide-body">
+          <b>Segmentations follow the display rule</b>
+          <span class="decide-detail"><strong>Proposed:</strong> yes, in Cornerstone, so one call says what a viewport shows. <strong>Alternative:</strong> the application adds them itself.</span>
+        </div>
+      </li>
+      <li>
+        <span class="decide-num">D3</span>
+        <div class="decide-body">
+          <b>A viewport with no rule</b>
+          <span class="decide-detail"><strong>Proposed:</strong> it shows every group, as today. <strong>Alternative:</strong> nothing until a rule is set.</span>
+        </div>
+      </li>
+      <li>
+        <span class="decide-num">D4</span>
+        <div class="decide-body">
+          <b>6.0 or after</b>
+          <span class="decide-detail">Only removing <code>AnnotationGroup</code> has to be in 6.0. The rest is additive.</span>
+        </div>
+      </li>
+      <li>
+        <span class="decide-num">D5</span>
+        <div class="decide-body">
+          <b>The volume's time point</b>
+          <span class="decide-detail">Whether setting it also moves viewports that have their own.</span>
+        </div>
+      </li>
+    </ol>
+  </section>
+
+  <footer>Code references and measurements: Cornerstone3D <code>feat/slice-first-step-1</code> at <code>98782145e</code>.</footer>
+</main>
+
+<script>
+  const ICON = {
+    eye: '<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 8s2.5-4.5 6.5-4.5S14.5 8 14.5 8s-2.5 4.5-6.5 4.5S1.5 8 1.5 8Z"/><circle cx="8" cy="8" r="2"/></svg>',
+    pen: '<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 13l.7-3 7-7 2.3 2.3-7 7L3 13Z"/></svg>',
+    lock: '<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><rect x="3.5" y="7" width="9" height="6.5" rx="1.2"/><path d="M5.5 7V5.2a2.5 2.5 0 0 1 5 0V7"/></svg>',
+  };
+
+  const GROUPS = [
+    { groupId: 'reader-a', name: 'Reader A', note: '2 measurements', locked: false },
+    { groupId: 'reader-b', name: 'Reader B', note: '2 measurements, 1 segmentation', locked: false },
+    { groupId: 'lung-nodule-ai', name: 'Lung nodule AI', note: '2 findings, locked', locked: true },
+  ];
+  const VIEWPORTS = ['left-viewport', 'right-viewport'];
+  const NODULES = [
+    [92, 108, 9],
+    [234, 152, 6, '#989898'],
+    [120, 176, 3.4, '#8a8a8a'],
+  ];
+  const PRESETS = {
+    split: {
+      'left-viewport': { visible: ['reader-a'], active: 'reader-a' },
+      'right-viewport': { visible: ['reader-b'], active: 'reader-b' },
+    },
+    overlay: {
+      'left-viewport': { visible: ['reader-a', 'reader-b'], active: null },
+      'right-viewport': { visible: ['lung-nodule-ai'], active: null },
+    },
+    today: {
+      'left-viewport': { visible: ['reader-a', 'reader-b', 'lung-nodule-ai'], active: 'reader-a' },
+      'right-viewport': { visible: ['reader-a', 'reader-b', 'lung-nodule-ai'], active: 'reader-a' },
+    },
+  };
+
+  function slice(id) {
+    const spots = NODULES.map(([cx, cy, r, grey]) => `<circle cx="${cx}" cy="${cy}" r="${r}" fill="${grey || '#a3a3a3'}"/>`).join('');
+
+    return `<defs><filter id="soft-${id}"><feGaussianBlur stdDeviation="0.7"/></filter></defs>
+<rect width="320" height="260" fill="#000"/>
+<g filter="url(#soft-${id})">
+<ellipse cx="160" cy="134" rx="142" ry="102" fill="#2c2c2c"/>
+<ellipse cx="160" cy="134" rx="131" ry="92" fill="#646464"/>
+<ellipse cx="160" cy="134" rx="126" ry="87" fill="none" stroke="#d9d9d9" stroke-width="5" stroke-dasharray="15 21"/>
+<ellipse cx="98" cy="128" rx="54" ry="66" fill="#0a0a0a"/>
+<ellipse cx="224" cy="130" rx="52" ry="64" fill="#0a0a0a"/>
+<ellipse cx="168" cy="142" rx="40" ry="46" fill="#7c7c7c"/>
+<circle cx="186" cy="182" r="11" fill="#8e8e8e"/>
+<ellipse cx="160" cy="48" rx="16" ry="6" fill="#d0d0d0"/>
+<circle cx="160" cy="206" r="17" fill="#dcdcdc"/>
+<circle cx="160" cy="206" r="6" fill="#5a5a5a"/>
+<g fill="#4a4a4a"><circle cx="70" cy="140" r="2"/><circle cx="112" cy="150" r="2.4"/><circle cx="78" cy="96" r="1.6"/><circle cx="118" cy="92" r="2"/><circle cx="246" cy="110" r="2.2"/><circle cx="212" cy="96" r="1.8"/><circle cx="252" cy="170" r="2"/><circle cx="208" cy="168" r="1.6"/></g>
+${spots}
+</g>`;
+  }
+
+  function label(x, y, text) {
+    return `<text x="${x}" y="${y}" class="lbl">${text}</text>`;
+  }
+
+  function length(x1, y1, x2, y2, text, lx, ly) {
+    return `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+<circle cx="${x1}" cy="${y1}" r="1.8" fill="currentColor"/><circle cx="${x2}" cy="${y2}" r="1.8" fill="currentColor"/>${label(lx, ly, text)}`;
+  }
+
+  function ring(cx, cy, r, text, lx, ly) {
+    return `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="currentColor" stroke-width="1.4" stroke-dasharray="3 3"/>${label(lx, ly, text)}`;
+  }
+
+  function mask(cx, cy, r) {
+    return `<circle cx="${cx}" cy="${cy}" r="${r}" fill="currentColor" fill-opacity="0.36" stroke="currentColor" stroke-width="1.1"/>`;
+  }
+
+  const LAYERS = {
+    'reader-a': length(85, 102, 99, 114, '14.2 mm', 105, 100) + length(229, 148, 239, 157, '8.1 mm', 244, 151),
+    'reader-b': mask(92, 108, 10.5) + length(83, 113, 101, 104, '15.0 mm', 46, 96) + length(117, 174, 123, 178, '5.3 mm', 128, 187),
+    'lung-nodule-ai': ring(92, 108, 16, 'Nodule 0.93', 56, 136) + ring(234, 152, 12, 'Nodule 0.71', 206, 176),
+  };
+
+  let state = structuredClone(PRESETS.split);
+  let preset = 'split';
+
+  function escapeHtml(text) {
+    return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  }
+
+  function highlight(source) {
+    return escapeHtml(source).replace(
+      /('[^'\n]*')|(\b[A-Za-z]+(?=:\s))|\b(null|true|false|await|const|for|of|import|from)\b/g,
+      (match, string, key, word) => {
+        if (string) {
+          return `<span class="tk-s">${string}</span>`;
+        }
+        if (key) {
+          return `<span class="tk-k">${key}</span>`;
+        }
+        return `<span class="tk-w">${word}</span>`;
+      }
+    );
+  }
+
+  function drawViewport(id) {
+    const el = document.getElementById(id);
+    const layers = GROUPS.map(
+      (group) => `<g class="layer" data-group="${group.groupId}" style="color:var(--${group.groupId})">${LAYERS[group.groupId]}</g>`
+    ).join('');
+
+    el.querySelector('.img').innerHTML = `<svg viewBox="0 0 320 260" role="img" aria-label="Axial CT slice of the chest in ${id}">${slice(id)}${layers}</svg>`;
+  }
+
+  function buildMatrix() {
+    const head = '<div class="head left">Group</div>' + VIEWPORTS.map((id) => `<div class="head">${id}</div>`).join('');
+    const rows = GROUPS.map((group) => {
+      const cells = VIEWPORTS.map((viewportId) => {
+        const write = group.locked
+          ? `<button class="tog" type="button" disabled aria-label="${group.name} is locked" title="${group.name} is locked">${ICON.lock}</button>`
+          : `<button class="tog" type="button" id="write-${group.groupId}-${viewportId}" data-act="write" data-viewport="${viewportId}" data-group="${group.groupId}" style="--tone:var(--${group.groupId});--tone-ui:var(--${group.groupId}-ui)" aria-label="New annotations in ${viewportId} go to ${group.name}" title="Write new annotations to ${group.name}">${ICON.pen}</button>`;
+
+        return `<div class="cell"><button class="tog" type="button" id="show-${group.groupId}-${viewportId}" data-act="show" data-viewport="${viewportId}" data-group="${group.groupId}" style="--tone:var(--${group.groupId});--tone-ui:var(--${group.groupId}-ui)" aria-label="Show ${group.name} in ${viewportId}" title="Show ${group.name}">${ICON.eye}</button>${write}</div>`;
+      }).join('');
+
+      return `<div class="who"><span class="dot" style="--tone:var(--${group.groupId}-ui)"></span><span><b>${group.name}</b><small>${group.note}</small></span></div>${cells}`;
+    }).join('');
+
+    document.getElementById('matrix').innerHTML = head + rows;
+  }
+
+  function ordered(list) {
+    return GROUPS.map((group) => group.groupId).filter((groupId) => list.includes(groupId));
+  }
+
+  function render() {
+    VIEWPORTS.forEach((viewportId) => {
+      const el = document.getElementById(viewportId);
+      const rule = state[viewportId];
+
+      el.querySelectorAll('.layer').forEach((g) => {
+        g.classList.toggle('off', !rule.visible.includes(g.dataset.group));
+      });
+
+      const chips = GROUPS.filter((group) => rule.visible.includes(group.groupId)).map(
+        (group) => `<span class="chip" style="--tone:var(--${group.groupId})"><span class="dot"></span><span>${group.name}</span>${rule.active === group.groupId ? ICON.pen : ''}</span>`
+      );
+
+      if (!rule.visible.length) {
+        chips.push('<span class="chip none">No group shown</span>');
+      }
+      if (!rule.active) {
+        chips.push(`<span class="chip none">${ICON.lock}Read only</span>`);
+      }
+      el.querySelector('.chips').innerHTML = chips.join('');
+    });
+
+    document.querySelectorAll('.tog[data-act]').forEach((button) => {
+      const rule = state[button.dataset.viewport];
+      const on = button.dataset.act === 'show' ? rule.visible.includes(button.dataset.group) : rule.active === button.dataset.group;
+
+      button.setAttribute('aria-pressed', String(on));
+    });
+
+    document.querySelectorAll('[data-preset]').forEach((button) => {
+      button.setAttribute('aria-pressed', String(button.dataset.preset === preset));
+    });
+
+    const code = VIEWPORTS.map((viewportId) => {
+      const rule = state[viewportId];
+      const visible = rule.visible.map((groupId) => `'${groupId}'`).join(', ');
+      const active = rule.active ? `'${rule.active}'` : 'null';
+
+      return `annotationGroups.setViewportDisplay({\n  viewportId: '${viewportId}',\n  visibleGroupIds: [${visible}],\n  activeGroupId: ${active},\n});`;
+    }).join('\n');
+
+    document.getElementById('demo-code').innerHTML = highlight(code);
+  }
+
+  document.addEventListener('click', (event) => {
+    const presetButton = event.target.closest('[data-preset]');
+
+    if (presetButton) {
+      preset = presetButton.dataset.preset;
+      state = structuredClone(PRESETS[preset]);
+      render();
+      return;
+    }
+
+    const button = event.target.closest('.tog[data-act]');
+
+    if (!button) {
+      return;
+    }
+
+    const rule = state[button.dataset.viewport];
+    const groupId = button.dataset.group;
+
+    if (button.dataset.act === 'show') {
+      if (rule.visible.includes(groupId)) {
+        rule.visible = rule.visible.filter((shown) => shown !== groupId);
+        rule.active = rule.active === groupId ? null : rule.active;
+      } else {
+        rule.visible = ordered([...rule.visible, groupId]);
+      }
+    } else if (rule.active === groupId) {
+      rule.active = null;
+    } else {
+      rule.active = groupId;
+      rule.visible = ordered([...rule.visible, groupId]);
+    }
+
+    preset = '';
+    render();
+  });
+
+  function showCaseKind(card, kind) {
+    card.querySelectorAll('[role="tab"]').forEach((tab) => {
+      const selected = tab.dataset.kind === kind;
+
+      tab.setAttribute('aria-selected', String(selected));
+      tab.tabIndex = selected ? 0 : -1;
+    });
+    card.querySelectorAll('[role="tabpanel"]').forEach((panel) => {
+      panel.hidden = panel.dataset.kind !== kind;
+    });
+  }
+
+  function syncKindSwitch() {
+    const kinds = new Set(
+      [...document.querySelectorAll('.case [role="tab"][aria-selected="true"]')].map((tab) => tab.dataset.kind)
+    );
+    const shared = kinds.size === 1 ? [...kinds][0] : '';
+
+    document.querySelectorAll('[data-all-kind]').forEach((button) => {
+      button.setAttribute('aria-pressed', String(button.dataset.allKind === shared));
+    });
+  }
+
+  document.addEventListener('click', (event) => {
+    const all = event.target.closest('[data-all-kind]');
+
+    if (all) {
+      document.querySelectorAll('.case').forEach((card) => showCaseKind(card, all.dataset.allKind));
+      syncKindSwitch();
+      return;
+    }
+
+    const tab = event.target.closest('.seg-tabs [role="tab"]');
+
+    if (tab) {
+      showCaseKind(tab.closest('.case'), tab.dataset.kind);
+      syncKindSwitch();
+    }
+  });
+
+  document.addEventListener('keydown', (event) => {
+    const tab = event.target.closest?.('.seg-tabs [role="tab"]');
+
+    if (!tab || (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft')) {
+      return;
+    }
+
+    const tabs = [...tab.parentElement.querySelectorAll('[role="tab"]')];
+    const step = event.key === 'ArrowRight' ? 1 : -1;
+    const next = tabs[(tabs.indexOf(tab) + step + tabs.length) % tabs.length];
+
+    event.preventDefault();
+    showCaseKind(tab.closest('.case'), next.dataset.kind);
+    next.focus();
+    syncKindSwitch();
+  });
+
+  document.querySelectorAll('code.js').forEach((block) => {
+    block.innerHTML = highlight(block.textContent);
+  });
+  VIEWPORTS.forEach(drawViewport);
+  buildMatrix();
+  render();
+</script>
+</body>
+</html>
