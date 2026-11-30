@@ -19,6 +19,7 @@ import { registerScalingFromInstanceProvider } from './utilities/metadataProvide
 import { registerNaturalizedHandlers } from './utilities/metadataProvider/naturalizedHandlers';
 import { registerImageIdProviders } from './utilities/metadataProvider/imageIdsProviders';
 import { registerDisplaySetProviders } from './displayset/displaySetProvider';
+import { registerPrivateTags } from './utilities/registerPrivateTags';
 
 const TYPED_PROVIDER_BRIDGE_PRIORITY = -1000;
 
@@ -41,6 +42,9 @@ const TYPED_PROVIDER_BRIDGE_PRIORITY = -1000;
  * Call at start or after removeAllProviders() to re-establish typed providers; duplicates are skipped.
  */
 export function registerDefaultProviders() {
+  // Before any read, so that dcmjs gives these private values their VR
+  registerPrivateTags();
+
   // Register the typed provider bridge at low priority so that
   // legacy providers added via addProvider() run first
   addProvider(metadataModuleProvider, TYPED_PROVIDER_BRIDGE_PRIORITY);
