@@ -21,10 +21,15 @@ describe('isValidVolume', () => {
   };
 
   // One image per position, `axis` giving the direction the stack moves in.
-  const stack = (positions, orientation = AXIAL, axis = [0, 0, 1]) => {
+  const stack = (
+    positions,
+    orientation = AXIAL,
+    axis = [0, 0, 1],
+    scheme = 'test'
+  ) => {
     planes = {};
     return positions.map((distance, index) => {
-      const imageId = `test:image-${index}`;
+      const imageId = `${scheme}:image-${index}`;
       planes[imageId] = {
         imageOrientationPatient: orientation,
         imagePositionPatient: axis.map((component) => component * distance),
@@ -84,5 +89,30 @@ describe('isValidVolume', () => {
 
   it('accepts two images, which always fit a grid', () => {
     expect(isValidVolume(stack([0, 40]))).toBe(true);
+  });
+
+  describe('with wadouri, on the grid the volume builder lays out from the first and middle images', () => {
+    const wadouri = (positions) =>
+      stack(positions, AXIAL, [0, 0, 1], 'wadouri');
+
+    it('rejects an image off that grid, though it fits the first-to-last one', () => {
+      // Spacing 1.75 from the first and middle images: image 3 at 6.5 is 1.25
+      // from its grid position 5.25. The first-to-last spacing of 2 would fit it.
+      expect(isValidVolume(wadouri([0, 2, 3.5, 6.5, 8]))).toBe(false);
+    });
+
+    it('accepts images on that grid, though they miss the first-to-last one', () => {
+      // Spacing 1 from the first and middle images, which every image is within
+      // half a slice of. The first-to-last spacing of 1.09 would not fit image 3.
+      expect(isValidVolume(wadouri([0, 1, 2, 2.625, 4.375]))).toBe(true);
+    });
+
+    it('anchors the grid on the last image when the given order runs against the scan axis', () => {
+      // Spacing 1.75 from the first and middle images, laid out from the last
+      // one as the builder reverses the order: image 2 at 4.5 is 1 from its grid
+      // position 3.5. The first-to-last spacing of 2 would fit every image.
+      expect(isValidVolume(wadouri([8, 6, 4.5, 1.5, 0]))).toBe(false);
+      expect(isValidVolume(wadouri([4.5, 3.5, 2.5, 1.4, 0]))).toBe(true);
+    });
   });
 });

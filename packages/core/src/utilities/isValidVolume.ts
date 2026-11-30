@@ -107,11 +107,16 @@ function isValidVolume(imageIds: string[]): boolean {
  * Checks that every image lies within half a slice of the evenly spaced grid
  * the volume is built on.
  *
- * The volume is built on a single spacing, the distance between the first and
- * last images along the scan axis divided by the number of gaps (see
- * calculateSpacingBetweenImageIds). On an unevenly spaced stack, slice k of the
- * volume is then not image k: an image more than half a slice off its grid
- * position is drawn, and edited, at a neighbouring slice.
+ * The volume is built on a single spacing, laid out as sortImageIdsAndGetSpacing
+ * does. For most schemes the images are sorted along the scan axis and the
+ * spacing is the distance between the first and last of them divided by the
+ * number of gaps. For `wadouri`, only the first and middle images are known up
+ * front, so the given order is kept (reversed when it runs against the scan
+ * axis) and the spacing is the distance between those two images divided by the
+ * slices between them (see calculateSpacingBetweenImageIds). On an unevenly
+ * spaced stack, slice k of the volume is then not image k: an image more than
+ * half a slice off its grid position is drawn, and edited, at a neighbouring
+ * slice.
  *
  * Images without a position are skipped, and a stack whose images do not move
  * along the scan axis is accepted: the spacing then falls back to the slice
@@ -141,41 +146,58 @@ function framesAlignWithVolumeGrid(
   );
   const scanAxis = vec3.cross(vec3.create(), rowCosine, columnCosine);
 
-  const distances: number[] = [];
-
-  for (const imageId of imageIds) {
+  // Each image's distance along the scan axis, undefined without a position.
+  const distances = imageIds.map((imageId) => {
     const position = metaData.get(
       MetadataModules.IMAGE_PLANE,
       imageId
     )?.imagePositionPatient;
 
-    if (position) {
-      distances.push(
-        vec3.dot(
+    return position
+      ? vec3.dot(
           vec3.fromValues(position[0], position[1], position[2]),
           scanAxis
         )
-      );
+      : undefined;
+  });
+
+  // The images in volume slice order, and the spacing between slices.
+  let slices: (number | undefined)[];
+  let spacing: number;
+
+  if (imageIds[0].split(':')[0] === 'wadouri') {
+    const middleIndex = Math.floor(imageIds.length / 2);
+    const first = distances[0];
+    const middle = distances[middleIndex];
+
+    if (first === undefined || middle === undefined) {
+      return true;
     }
+
+    spacing = Math.abs(middle - first) / middleIndex;
+    slices = first > middle ? [...distances].reverse() : distances;
+  } else {
+    slices = distances
+      .filter((distance) => distance !== undefined)
+      .sort((a, b) => a - b);
+
+    if (slices.length < 3) {
+      return true;
+    }
+
+    spacing = (slices[slices.length - 1] - slices[0]) / (slices.length - 1);
   }
 
-  if (distances.length < 3) {
+  const origin = slices[0];
+
+  if (origin === undefined || !(spacing > 0)) {
     return true;
   }
 
-  distances.sort((a, b) => a - b);
-
-  const first = distances[0];
-  const spacing =
-    (distances[distances.length - 1] - first) / (distances.length - 1);
-
-  if (!(spacing > 0)) {
-    return true;
-  }
-
-  return distances.every(
+  return slices.every(
     (distance, index) =>
-      Math.abs(distance - (first + index * spacing)) <= spacing / 2
+      distance === undefined ||
+      Math.abs(distance - (origin + index * spacing)) <= spacing / 2
   );
 }
 
