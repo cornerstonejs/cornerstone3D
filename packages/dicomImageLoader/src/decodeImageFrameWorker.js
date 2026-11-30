@@ -4,6 +4,7 @@ import replicate from './shared/scaling/replicate';
 import { expose } from 'comlink';
 
 import decodeLittleEndian from './shared/decoders/decodeLittleEndian';
+import decodeBigEndian from './shared/decoders/decodeBigEndian';
 import decodeRLE from './shared/decoders/decodeRLE';
 import decodeJPEGBaseline8Bit from './shared/decoders/decodeJPEGBaseline8Bit';
 // import decodeJPEGBaseline12Bit from './shared/decoders/decodeJPEGBaseline12Bit';
@@ -397,11 +398,12 @@ export async function decodeImageFrame(
   switch (transferSyntax) {
     case '1.2.840.10008.1.2':
     case '1.2.840.10008.1.2.1':
-    case '1.2.840.10008.1.2.2':
-      // Implicit or Explicit VR Little Endian, and Explicit VR Big Endian
-      // (retired): the frame reaches the decoder as little endian words, from
-      // dcmjs (NAT-U-BIN-7) or from getUncompressedImageFrame.
+      // Implicit or Explicit VR Little Endian
       decodePromise = decodeLittleEndian(imageFrame, pixelData);
+      break;
+    case '1.2.840.10008.1.2.2':
+      // Explicit VR Big Endian (retired)
+      decodePromise = decodeBigEndian(imageFrame, pixelData);
       break;
     case '1.2.840.10008.1.2.1.99':
       // Deflated Explicit VR Little Endian - the whole data set is deflated, so
