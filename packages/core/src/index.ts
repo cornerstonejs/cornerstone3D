@@ -14,16 +14,11 @@ import {
   VOLUME_3D_DEFAULT_TARGET_FPS,
   VOLUME_3D_MIN_TARGET_FPS,
   VOLUME_3D_MAX_TARGET_FPS,
-  VOLUME_3D_DEFAULT_INTERACTIVE_SAMPLE_DISTANCE_FACTOR,
   setVolume3DTargetFps,
   getVolume3DTargetFps,
   setVolume3DTargetFpsEnabled,
   getVolume3DTargetFpsEnabled,
-  setVolume3DInteractiveQualityPolicy,
-  getVolume3DInteractiveQualityPolicy,
   getVolume3DTargetFpsSnapshot,
-  beginVolume3DInteraction,
-  endVolume3DInteraction,
 } from './RenderingEngine/helpers/volume3DTargetFps';
 export type {
   Volume3DInteractiveQualityPolicy,
@@ -481,16 +476,11 @@ export {
   VOLUME_3D_DEFAULT_TARGET_FPS,
   VOLUME_3D_MIN_TARGET_FPS,
   VOLUME_3D_MAX_TARGET_FPS,
-  VOLUME_3D_DEFAULT_INTERACTIVE_SAMPLE_DISTANCE_FACTOR,
   setVolume3DTargetFps,
   getVolume3DTargetFps,
   setVolume3DTargetFpsEnabled,
   getVolume3DTargetFpsEnabled,
-  setVolume3DInteractiveQualityPolicy,
-  getVolume3DInteractiveQualityPolicy,
   getVolume3DTargetFpsSnapshot,
-  beginVolume3DInteraction,
-  endVolume3DInteraction,
   // cache
   cache,
   // event helpers

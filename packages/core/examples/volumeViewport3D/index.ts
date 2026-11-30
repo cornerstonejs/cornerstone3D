@@ -196,7 +196,7 @@ function startTargetFpsOverlay(): void {
 
 const instructions = document.createElement('p');
 instructions.innerText =
-  'MPR: pan/zoom/scroll. 3D: click and drag to rotate (pan/zoom with other mouse buttons). Sampling Distance, presets, and Interactive fidelity degradation apply to the 3D viewport only. During 3D drag a fixed ×2 sample-distance factor applies unless IFD is enabled.';
+  'MPR: pan/zoom/scroll. 3D: click and drag to rotate (pan/zoom with other mouse buttons). Sampling Distance, presets, and Interactive fidelity degradation apply to the 3D viewport only. Interactive fidelity degradation (Target FPS) is on by default; turn it off to use a fixed ×2 sample-distance factor during a 3D drag.';
 
 content.append(instructions);
 
@@ -253,6 +253,7 @@ toolbar?.appendChild(fidelityRow);
 addCheckboxToToolbar({
   id: 'interactive-fidelity-enabled',
   title: 'Interactive fidelity degradation',
+  checked: true,
   container: fidelityRow,
   onChange: (checked) => {
     setVolume3DTargetFpsEnabled(viewportIds.volume3d, checked);
@@ -266,11 +267,6 @@ addCheckboxToToolbar({
     renderingEngine?.getViewport(viewportIds.volume3d)?.render();
   },
 });
-
-// Helper sets checked="false" as an attribute, which HTML still treats as checked.
-(
-  document.getElementById('interactive-fidelity-enabled') as HTMLInputElement
-).checked = false;
 
 addSliderToToolbar({
   id: 'interactive-fidelity-fps',
@@ -288,14 +284,6 @@ addSliderToToolbar({
     label.innerHTML = `Target FPS: ${value}`;
   },
 });
-
-// Target FPS slider starts disabled while Interactive fidelity degradation is off.
-const fpsSliderEl = document.getElementById(
-  'interactive-fidelity-fps'
-) as HTMLInputElement | null;
-if (fpsSliderEl) {
-  fpsSliderEl.disabled = true;
-}
 
 // ============================= //
 
@@ -397,7 +385,6 @@ async function run() {
       preset: 'CT-Bone',
     });
     setVolume3DTargetFps(viewportIds.volume3d, VOLUME_3D_DEFAULT_TARGET_FPS);
-    setVolume3DTargetFpsEnabled(viewportIds.volume3d, false);
     startTargetFpsOverlay();
     renderingEngine.renderViewports(allViewportIds);
   });

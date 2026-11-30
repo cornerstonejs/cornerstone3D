@@ -783,10 +783,8 @@ abstract class BaseRenderingEngine {
 
     const { element, canvas, id: viewportId } = viewport;
 
-    // Drop Adaptive Target FPS state before destroying the viewport so a later
-    // enable with the same viewportId (via disableElement, setViewports, or
-    // destroy) does not reuse stale budgets/mappers.
-    unregisterVolume3DTargetFps(viewportId);
+    // Restore full quality if the viewport is removed during a drag.
+    unregisterVolume3DTargetFps(viewport);
 
     const eventDetail: EventTypes.ElementDisabledEventDetail = {
       element,

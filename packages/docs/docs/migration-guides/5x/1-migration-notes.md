@@ -203,38 +203,49 @@ as `any` or fail to resolve. This is a **type-resolution** concern only —
 runtime behavior is unaffected — but if you see missing types, switch to
 `"bundler"`/`"node16"`/`"nodenext"`.
 
-## Volume3D interactive LOD: viewport policy owns sample distance during drag
+## Volume3D interactive LOD: Target FPS is the default during a drag
 
 ### What Changed
 
-Legacy `VolumeViewport3D` interactive quality during rotate/pan/zoom/crop is
-now owned by a **viewport policy**, not by each tool mutating the mapper
-directly. Tools call `armVolume3DInteraction`, which begins/ends interaction
-on the viewport.
+The legacy `VolumeViewport3D` now controls the interactive quality during
+rotate, pan, zoom, and crop. The tools no longer change the mapper directly.
 
-Two policies exist:
+- **Target FPS (the default):** during a drag, the viewport measures the render
+  cost of each frame. It lowers the ray-cast steps first, then the render
+  resolution (down to 0.35), so that a frame takes no more time than the Target
+  FPS allows. The default target is 10 FPS. On fast hardware the image stays at
+  full quality. On slow hardware the image becomes coarser during the drag and
+  returns to full quality on mouse up.
+- **Fixed factor (opt-in):** `setVolume3DTargetFpsEnabled(viewportId, false)`
+  restores the earlier rotate behavior. The sample distance is multiplied by the
+  tool's `rotateSampleDistanceFactor` (`TrackballRotateTool`,
+  `VolumeCroppingTool`), or by 2 for a tool with no factor (`PanTool`,
+  `ZoomTool`).
 
-- **`fixedSampleDistance` (default):** multiplies the baseline sample distance
-  during drag. `TrackballRotateTool` / `VolumeCroppingTool`
-  `configuration.rotateSampleDistanceFactor` still applies when it is a finite
-  number `> 0`; otherwise the default ×2 is used.
-- **`targetFps`:** opt in with `setVolume3DTargetFpsEnabled(viewportId, true)`
-  (and optionally `setVolume3DTargetFps`). LOD is steered toward a Target FPS;
-  tool `rotateSampleDistanceFactor` is **ignored** while this policy is active.
+`PanTool` and `ZoomTool` now also lower the quality during a drag on a legacy 3D
+viewport. Before this change, pan and zoom always rendered at full quality.
+
+Target FPS needs the ContextPool rendering engine (the default). With
+`renderingEngineMode: 'tiled'`, the viewport uses the fixed factor.
 
 ### Why This Matters
 
-Existing tool configurations that set `rotateSampleDistanceFactor` keep working
-under the default policy. Applications that enable Target FPS must not expect
-that tool key to drive interactive LOD.
+- On slow hardware, pan and zoom on a 3D viewport look coarser during the drag.
+  The drag stays responsive in exchange.
+- `rotateSampleDistanceFactor` has an effect only when Target FPS is off.
 
 ### Migration Guidance
 
-- Leave tool `rotateSampleDistanceFactor` as-is if you stay on the default
-  fixed sample-distance policy.
-- To use adaptive Target FPS, call `setVolume3DTargetFps` /
-  `setVolume3DTargetFpsEnabled` on the legacy Volume3D viewport id; do not rely
-  on per-tool sample-distance factors for that mode.
+- To keep full quality during all 3D drags, set
+  `rendering.lossyDownsampling.interactive` to `false` in `init`.
+- To keep the earlier fixed factor for rotate, call
+  `setVolume3DTargetFpsEnabled(viewportId, false)` after the viewport is
+  enabled. A viewport that is created again starts with Target FPS on.
+- To change the target, call `setVolume3DTargetFps(viewportId, fps)`
+  (1–60). Pass `renderingEngineId` as the last argument when two rendering
+  engines use the same viewport id.
+- `getVolume3DTargetFpsSnapshot(viewportId)` returns the controller state for
+  an overlay or a log.
 
 ## Oblique brush fills use the shared voxel slab iterator
 

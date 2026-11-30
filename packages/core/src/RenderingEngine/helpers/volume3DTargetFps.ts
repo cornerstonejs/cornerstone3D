@@ -1,6 +1,11 @@
-import { getEnabledElementByViewportId } from '../../getEnabledElement';
-import { getLossyDownsampling } from '../../init';
+import {
+  getEnabledElementByIds,
+  getEnabledElementByViewportId,
+} from '../../getEnabledElement';
+import { getConfiguration, getLossyDownsampling } from '../../init';
 import ViewportType from '../../enums/ViewportType';
+import RenderingEngineModeEnum from '../../enums/RenderingEngineModeEnum';
+import clamp from '../../utilities/clamp';
 import type { IViewport } from '../../types/IViewport';
 import type { ActorEntry } from '../../types/IActor';
 import {
@@ -25,6 +30,7 @@ export {
 /** Fixed interactive sample-distance factor (legacy rotate ×2). */
 export const VOLUME_3D_DEFAULT_INTERACTIVE_SAMPLE_DISTANCE_FACTOR = 2;
 
+/** The policy that is in effect; derived from the enabled flag and the engine. */
 export type Volume3DInteractiveQualityPolicy =
   | 'fixedSampleDistance'
   | 'targetFps';
@@ -43,7 +49,9 @@ export type Volume3DTargetFpsSnapshot = {
   phase: Volume3DTargetFpsPhase;
   targetFps: number;
   targetMs: number;
+  /** Frame rate that the measured render cost allows (1000 / emaMs). */
   emaFps: number;
+  /** EMA of the render cost of one interactive frame. */
   emaMs: number;
   budgetPx: number;
   minPx: number;
@@ -69,40 +77,44 @@ const AGGRESSIVE_WINDOW_MS = 2000;
 const INTERACTIVE_FULL_STEPS = 136;
 const INTERACTIVE_MIN_SCALE = 0.35;
 
+type VolumeMapperLike = {
+  getSampleDistance?: () => number;
+  setSampleDistance?: (distance: number) => void;
+};
+
 type MapperSampleDistance = {
-  mapper: {
-    getSampleDistance?: () => number;
-    setSampleDistance?: (distance: number) => void;
-  };
+  mapper: VolumeMapperLike;
   baselineSampleDistance: number;
 };
 
+type PresentSize = { renderWidth: number; renderHeight: number; scale: number };
+
 type Volume3DTargetFpsEntry = {
   targetFps: number;
-  /** True when Target FPS / IFD is opted in. */
+  /** True when Target FPS is on (the default); false selects the fixed factor. */
   enabled: boolean;
-  policy: Volume3DInteractiveQualityPolicy;
   interacting: boolean;
   fpsBudget: FpsBudget;
   emaMs: number;
-  lastPresentMs: number;
+  /** Start time of the current interactive render; 0 when none is pending. */
+  renderStartMs: number;
   lastBudgetUpdateAtMs: number;
   dragFrameCount: number;
   budgetHoldFrames: number;
   lastGoodBudgetPx: number;
   aggressiveUntilMs: number;
-  skipNextDt: boolean;
+  skipNextSample: boolean;
   lastUpdateSettled: boolean;
   baselineMappers: MapperSampleDistance[];
   lastLod: ResolvedLod;
-  lastPresentSize: {
-    renderWidth: number;
-    renderHeight: number;
-    scale: number;
-  } | null;
+  lastPresentSize: PresentSize | null;
 };
 
-const entries = new Map<string, Volume3DTargetFpsEntry>();
+/**
+ * State per viewport instance. A re-created viewport with the same id gets a
+ * new entry, and two rendering engines with the same viewport id never share.
+ */
+const entries = new WeakMap<IViewport, Volume3DTargetFpsEntry>();
 
 const interactiveProfile: LodProfile = {
   minimumScale: INTERACTIVE_MIN_SCALE,
@@ -116,26 +128,33 @@ function isLegacyVolume3DViewport(viewport: IViewport | undefined): boolean {
   return viewport?.type === ViewportType.VOLUME_3D;
 }
 
-function resolveViewport(viewportId: string): IViewport | undefined {
-  return getEnabledElementByViewportId(viewportId)?.viewport;
+function resolveViewport(
+  viewportId: string,
+  renderingEngineId?: string
+): IViewport | undefined {
+  const enabledElement = renderingEngineId
+    ? getEnabledElementByIds(viewportId, renderingEngineId)
+    : getEnabledElementByViewportId(viewportId);
+  const viewport = enabledElement?.viewport;
+  return isLegacyVolume3DViewport(viewport) ? viewport : undefined;
 }
 
-function ensureEntry(viewportId: string): Volume3DTargetFpsEntry | undefined {
-  const existing = entries.get(viewportId);
+function nativePixelsOf(viewport: IViewport): number {
+  return Math.max(1, (viewport.sWidth || 1) * (viewport.sHeight || 1));
+}
+
+function ensureEntry(
+  viewport: IViewport | undefined
+): Volume3DTargetFpsEntry | undefined {
+  if (!isLegacyVolume3DViewport(viewport)) {
+    return undefined;
+  }
+  const existing = entries.get(viewport);
   if (existing) {
     return existing;
   }
 
-  const viewport = resolveViewport(viewportId);
-  if (!viewport || !isLegacyVolume3DViewport(viewport)) {
-    return undefined;
-  }
-
-  const nativePixels = Math.max(
-    1,
-    (viewport.sWidth || 1) * (viewport.sHeight || 1)
-  );
-  const maxPx = nativePixels;
+  const maxPx = nativePixelsOf(viewport);
   const minPx = HARD_MIN_BUDGET_PX;
   const startPx = Math.max(
     minPx,
@@ -144,8 +163,7 @@ function ensureEntry(viewportId: string): Volume3DTargetFpsEntry | undefined {
   const targetFps = VOLUME_3D_DEFAULT_TARGET_FPS;
   const entry: Volume3DTargetFpsEntry = {
     targetFps,
-    enabled: false,
-    policy: 'fixedSampleDistance',
+    enabled: true,
     interacting: false,
     fpsBudget: createFpsBudget({
       targetMs: 1000 / targetFps,
@@ -154,13 +172,13 @@ function ensureEntry(viewportId: string): Volume3DTargetFpsEntry | undefined {
       startPx,
     }),
     emaMs: 0,
-    lastPresentMs: 0,
+    renderStartMs: 0,
     lastBudgetUpdateAtMs: 0,
     dragFrameCount: 0,
     budgetHoldFrames: 0,
     lastGoodBudgetPx: 0,
     aggressiveUntilMs: 0,
-    skipNextDt: false,
+    skipNextSample: false,
     lastUpdateSettled: false,
     baselineMappers: [],
     lastLod: {
@@ -170,88 +188,50 @@ function ensureEntry(viewportId: string): Volume3DTargetFpsEntry | undefined {
     },
     lastPresentSize: null,
   };
-  entries.set(viewportId, entry);
+  entries.set(viewport, entry);
   return entry;
 }
 
 function syncBudgetLimits(entry: Volume3DTargetFpsEntry, viewport: IViewport) {
-  const nativePixels = Math.max(
-    1,
-    (viewport.sWidth || 1) * (viewport.sHeight || 1)
-  );
-  entry.fpsBudget.maxPx = Math.max(HARD_MIN_BUDGET_PX, nativePixels);
-  entry.fpsBudget.minPx = HARD_MIN_BUDGET_PX;
-  entry.fpsBudget.budgetPx = Math.max(
-    entry.fpsBudget.minPx,
-    Math.min(entry.fpsBudget.maxPx, entry.fpsBudget.budgetPx)
-  );
+  const budget = entry.fpsBudget;
+  budget.maxPx = Math.max(HARD_MIN_BUDGET_PX, nativePixelsOf(viewport));
+  budget.minPx = HARD_MIN_BUDGET_PX;
+  budget.budgetPx = clamp(budget.budgetPx, budget.minPx, budget.maxPx);
   if (entry.lastGoodBudgetPx > 0) {
-    entry.lastGoodBudgetPx = Math.max(
-      entry.fpsBudget.minPx,
-      Math.min(entry.fpsBudget.maxPx, entry.lastGoodBudgetPx)
+    entry.lastGoodBudgetPx = clamp(
+      entry.lastGoodBudgetPx,
+      budget.minPx,
+      budget.maxPx
     );
   }
 }
 
-function captureBaselineMappers(viewport: IViewport): MapperSampleDistance[] {
+/** Volume mappers of the viewport that support a sample distance. */
+function getSampleDistanceMappers(viewport: IViewport): VolumeMapperLike[] {
   const actors =
-    typeof (viewport as { getActors?: () => ActorEntry[] }).getActors ===
-    'function'
-      ? (viewport as { getActors: () => ActorEntry[] }).getActors()
-      : [];
-
-  const baselines: MapperSampleDistance[] = [];
+    (viewport as { getActors?: () => ActorEntry[] }).getActors?.() ?? [];
+  const mappers: VolumeMapperLike[] = [];
   for (const actorEntry of actors) {
     const actor = actorEntry?.actor as
-      | { getMapper?: () => MapperSampleDistance['mapper'] }
+      | { getMapper?: () => VolumeMapperLike }
       | undefined;
     const mapper = actor?.getMapper?.();
-    if (!mapper?.getSampleDistance || !mapper?.setSampleDistance) {
-      continue;
+    if (mapper?.getSampleDistance && mapper?.setSampleDistance) {
+      mappers.push(mapper);
     }
-    baselines.push({
-      mapper,
-      baselineSampleDistance: mapper.getSampleDistance(),
-    });
   }
-  return baselines;
+  return mappers;
 }
 
 /** Live VTK sample distance for overlays (first volume mapper). */
 function resolveSampleDistance(
   entry: Volume3DTargetFpsEntry,
-  viewportId: string
+  viewport: IViewport
 ): number {
-  const held = entry.baselineMappers[0]?.mapper?.getSampleDistance?.();
-  if (typeof held === 'number' && Number.isFinite(held) && held > 0) {
-    return held;
-  }
-
-  const viewport = resolveViewport(viewportId);
-  if (!viewport) {
-    return 0;
-  }
-
-  const actors =
-    typeof (viewport as { getActors?: () => ActorEntry[] }).getActors ===
-    'function'
-      ? (viewport as { getActors: () => ActorEntry[] }).getActors()
-      : [];
-
-  for (const actorEntry of actors) {
-    const actor = actorEntry?.actor as
-      | { getMapper?: () => MapperSampleDistance['mapper'] }
-      | undefined;
-    const distance = actor?.getMapper?.()?.getSampleDistance?.();
-    if (
-      typeof distance === 'number' &&
-      Number.isFinite(distance) &&
-      distance > 0
-    ) {
-      return distance;
-    }
-  }
-  return 0;
+  const mapper =
+    entry.baselineMappers[0]?.mapper ?? getSampleDistanceMappers(viewport)[0];
+  const distance = mapper?.getSampleDistance?.();
+  return Number.isFinite(distance) && distance > 0 ? distance : 0;
 }
 
 /**
@@ -268,11 +248,10 @@ export function resolveFixedSampleDistanceFactor(
   return VOLUME_3D_DEFAULT_INTERACTIVE_SAMPLE_DISTANCE_FACTOR;
 }
 
-function applyFixedSampleDistanceFactor(
+function setSampleDistanceFactor(
   entry: Volume3DTargetFpsEntry,
-  sampleDistanceFactor?: number
+  factor: number
 ) {
-  const factor = resolveFixedSampleDistanceFactor(sampleDistanceFactor);
   for (const { mapper, baselineSampleDistance } of entry.baselineMappers) {
     mapper.setSampleDistance?.(baselineSampleDistance * factor);
   }
@@ -282,17 +261,10 @@ function applySampleDistanceForLod(
   entry: Volume3DTargetFpsEntry,
   lod: ResolvedLod
 ) {
-  const fullSteps = INTERACTIVE_FULL_STEPS;
-  const stepRatio = lod.steps > 0 ? fullSteps / lod.steps : 1;
-  for (const { mapper, baselineSampleDistance } of entry.baselineMappers) {
-    mapper.setSampleDistance?.(baselineSampleDistance * stepRatio);
-  }
-}
-
-function restoreBaselineSampleDistances(entry: Volume3DTargetFpsEntry) {
-  for (const { mapper, baselineSampleDistance } of entry.baselineMappers) {
-    mapper.setSampleDistance?.(baselineSampleDistance);
-  }
+  setSampleDistanceFactor(
+    entry,
+    lod.steps > 0 ? INTERACTIVE_FULL_STEPS / lod.steps : 1
+  );
 }
 
 function computeLod(
@@ -300,13 +272,9 @@ function computeLod(
   viewport: IViewport
 ): ResolvedLod {
   syncBudgetLimits(entry, viewport);
-  const nativePixels = Math.max(
-    1,
-    (viewport.sWidth || 1) * (viewport.sHeight || 1)
-  );
   return resolveTargetedLod(
     interactiveProfile,
-    nativePixels,
+    nativePixelsOf(viewport),
     entry.fpsBudget.budgetPx
   );
 }
@@ -318,7 +286,7 @@ function rearmLearning(entry: Volume3DTargetFpsEntry) {
   entry.budgetHoldFrames = 0;
   entry.lastGoodBudgetPx = 0;
   entry.aggressiveUntilMs = performance.now() + AGGRESSIVE_WINDOW_MS;
-  entry.skipNextDt = true;
+  entry.skipNextSample = true;
   entry.lastUpdateSettled = false;
 }
 
@@ -326,19 +294,31 @@ function isInteractiveLodAllowed(): boolean {
   return Boolean(getLossyDownsampling().interactive);
 }
 
+/**
+ * Only the ContextPool engine calls the present-size and timing hooks.
+ * shortcut: reads the configured engine mode, not the viewport's engine; fine
+ * while the mode is set once at init.
+ */
+function isTargetFpsEngine(): boolean {
+  return (
+    getConfiguration().rendering?.renderingEngineMode !==
+    RenderingEngineModeEnum.Tiled
+  );
+}
+
 function isTargetFpsPolicyActive(entry: Volume3DTargetFpsEntry): boolean {
   // Honor the global interactive LOD kill-switch from lossyDownsampling.
-  return (
-    entry.policy === 'targetFps' && entry.enabled && isInteractiveLodAllowed()
-  );
+  return entry.enabled && isInteractiveLodAllowed() && isTargetFpsEngine();
 }
 
 function resolvePhase(entry: Volume3DTargetFpsEntry): Volume3DTargetFpsPhase {
   if (!entry.interacting) {
     return 'idle';
   }
-  const now = performance.now();
-  if (entry.aggressiveUntilMs > 0 && now < entry.aggressiveUntilMs) {
+  if (
+    entry.aggressiveUntilMs > 0 &&
+    performance.now() < entry.aggressiveUntilMs
+  ) {
     return 'learn';
   }
   if (entry.budgetHoldFrames > 0) {
@@ -351,12 +331,17 @@ function resolvePhase(entry: Volume3DTargetFpsEntry): Volume3DTargetFpsPhase {
 }
 
 /**
- * Set the Target FPS for a legacy Volume3D viewport.
- * Clamps to 1–60. Returns false when the viewport is not legacy Volume3D.
- * Does not enable targeting by itself — use setVolume3DTargetFpsEnabled.
+ * Set the Target FPS for a legacy Volume3D viewport. Clamps to 1–60.
+ * Returns false when the viewport is not a legacy Volume3D viewport.
+ * Pass `renderingEngineId` when more than one engine uses the same viewport id.
  */
-export function setVolume3DTargetFps(viewportId: string, fps: number): boolean {
-  const entry = ensureEntry(viewportId);
+export function setVolume3DTargetFps(
+  viewportId: string,
+  fps: number,
+  renderingEngineId?: string
+): boolean {
+  const viewport = resolveViewport(viewportId, renderingEngineId);
+  const entry = ensureEntry(viewport);
   if (!entry) {
     return false;
   }
@@ -367,75 +352,47 @@ export function setVolume3DTargetFps(viewportId: string, fps: number): boolean {
   if (next !== previous) {
     rearmLearning(entry);
   }
-  const viewport = resolveViewport(viewportId);
-  if (viewport) {
-    syncBudgetLimits(entry, viewport);
-  }
+  syncBudgetLimits(entry, viewport);
   return true;
 }
 
-export function getVolume3DTargetFps(viewportId: string): number | undefined {
-  const entry = entries.get(viewportId) ?? ensureEntry(viewportId);
-  return entry?.targetFps;
-}
-
-/**
- * Set interactive quality policy for a legacy Volume3D viewport.
- * `fixedSampleDistance` (default) applies a fixed sample-distance multiplier
- * during drag (tool `rotateSampleDistanceFactor` when provided, else ×2);
- * `targetFps` uses adaptive budget LOD when also enabled via
- * setVolume3DTargetFpsEnabled.
- */
-export function setVolume3DInteractiveQualityPolicy(
+export function getVolume3DTargetFps(
   viewportId: string,
-  policy: Volume3DInteractiveQualityPolicy
-): boolean {
-  const entry = ensureEntry(viewportId);
-  if (!entry) {
-    return false;
+  renderingEngineId?: string
+): number | undefined {
+  const viewport = resolveViewport(viewportId, renderingEngineId);
+  if (!viewport) {
+    return undefined;
   }
-  if (policy !== 'fixedSampleDistance' && policy !== 'targetFps') {
-    return false;
-  }
-  entry.policy = policy;
-  if (policy === 'targetFps') {
-    entry.enabled = true;
-    rearmLearning(entry);
-  } else {
-    entry.enabled = false;
-    if (entry.interacting) {
-      endVolume3DInteraction(viewportId);
-    }
-  }
-  return true;
-}
-
-export function getVolume3DInteractiveQualityPolicy(
-  viewportId: string
-): Volume3DInteractiveQualityPolicy | undefined {
-  const entry = entries.get(viewportId) ?? ensureEntry(viewportId);
-  return entry?.policy;
+  return entries.get(viewport)?.targetFps ?? VOLUME_3D_DEFAULT_TARGET_FPS;
 }
 
 /**
- * Enable or disable interactive Target FPS for a legacy Volume3D viewport.
- * When enabled, policy becomes `targetFps`. When disabled, policy restores
- * `fixedSampleDistance` and any active interaction ends.
+ * Turn Target FPS on (the default) or off for a legacy Volume3D viewport.
+ *
+ * - On: interactive LOD is steered toward the Target FPS (ContextPool engine
+ *   only; the Tiled engine uses the fixed factor).
+ * - Off: the fixed sample-distance factor applies during a drag (the tool's
+ *   `rotateSampleDistanceFactor`, else ×2), and an active interaction ends.
  */
 export function setVolume3DTargetFpsEnabled(
   viewportId: string,
-  enabled: boolean
+  enabled: boolean,
+  renderingEngineId?: string
 ): boolean {
-  const entry = ensureEntry(viewportId);
+  const viewport = resolveViewport(viewportId, renderingEngineId);
+  const entry = ensureEntry(viewport);
   if (!entry) {
     return false;
   }
   const next = Boolean(enabled);
-  entry.enabled = next;
-  entry.policy = next ? 'targetFps' : 'fixedSampleDistance';
-  if (!next && entry.interacting) {
-    endVolume3DInteraction(viewportId);
+  if (next === entry.enabled) {
+    return true;
   }
+  if (entry.interacting) {
+    endVolume3DInteraction(viewport);
+  }
+  entry.enabled = next;
   if (next) {
     rearmLearning(entry);
   }
@@ -443,31 +400,32 @@ export function setVolume3DTargetFpsEnabled(
 }
 
 export function getVolume3DTargetFpsEnabled(
-  viewportId: string
+  viewportId: string,
+  renderingEngineId?: string
 ): boolean | undefined {
-  const entry = entries.get(viewportId) ?? ensureEntry(viewportId);
-  return entry?.enabled;
+  const viewport = resolveViewport(viewportId, renderingEngineId);
+  if (!viewport) {
+    return undefined;
+  }
+  return entries.get(viewport)?.enabled ?? true;
 }
 
 /**
- * Begin interactive LOD for a legacy Volume3D viewport.
- * Returns true when interaction quality was armed (fixed sample-distance
- * factor or Target FPS).
+ * Begin interactive LOD for a legacy Volume3D viewport. Returns true when
+ * interaction quality was armed.
  *
- * Under `fixedSampleDistance`, optional `sampleDistanceFactor` (e.g. from
- * tool `rotateSampleDistanceFactor`) multiplies baseline sample distance when
- * it is a finite number > 0; otherwise the default ×2 is used.
- * Under `targetFps`, the factor is ignored.
- * When `rendering.lossyDownsampling.interactive` is false, interactive LOD is
- * disabled for the drag (fixed factor ×1; Target FPS does not steer).
+ * With Target FPS off (or on the Tiled engine), `sampleDistanceFactor`
+ * multiplies the baseline sample distance when it is a finite number > 0;
+ * otherwise the default ×2 is used. With Target FPS on, the factor is ignored.
+ * When `rendering.lossyDownsampling.interactive` is false, the drag keeps full
+ * quality (factor ×1).
  */
 export function beginVolume3DInteraction(
-  viewportId: string,
+  viewport: IViewport,
   options?: { sampleDistanceFactor?: number }
 ): boolean {
-  const entry = ensureEntry(viewportId);
-  const viewport = resolveViewport(viewportId);
-  if (!entry || !viewport) {
+  const entry = ensureEntry(viewport);
+  if (!entry) {
     return false;
   }
 
@@ -477,13 +435,17 @@ export function beginVolume3DInteraction(
     return true;
   }
 
-  entry.baselineMappers = captureBaselineMappers(viewport);
+  entry.baselineMappers = getSampleDistanceMappers(viewport).map((mapper) => ({
+    mapper,
+    baselineSampleDistance: mapper.getSampleDistance(),
+  }));
   if (!entry.baselineMappers.length) {
     return false;
   }
 
   entry.interacting = true;
   entry.lastPresentSize = null;
+  entry.renderStartMs = 0;
 
   if (isTargetFpsPolicyActive(entry)) {
     syncBudgetLimits(entry, viewport);
@@ -493,7 +455,7 @@ export function beginVolume3DInteraction(
         entry.lastGoodBudgetPx
       );
     }
-    entry.skipNextDt = true;
+    entry.skipNextSample = true;
     entry.dragFrameCount = 0;
     entry.lastBudgetUpdateAtMs = 0;
     entry.emaMs = 0;
@@ -501,11 +463,11 @@ export function beginVolume3DInteraction(
     entry.lastLod = computeLod(entry, viewport);
     applySampleDistanceForLod(entry, entry.lastLod);
   } else {
-    // fixedSampleDistance (default), or Target FPS with interactive LOD off.
-    // When lossyDownsampling.interactive is false, use ×1 (Bill's kill-switch).
-    applyFixedSampleDistanceFactor(
+    setSampleDistanceFactor(
       entry,
-      isInteractiveLodAllowed() ? options?.sampleDistanceFactor : 1
+      isInteractiveLodAllowed()
+        ? resolveFixedSampleDistanceFactor(options?.sampleDistanceFactor)
+        : 1
     );
     entry.lastLod = {
       scale: 1,
@@ -520,9 +482,9 @@ export function beginVolume3DInteraction(
 /**
  * End interactive LOD and restore full-quality sample distances.
  */
-export function endVolume3DInteraction(viewportId: string): boolean {
-  const entry = entries.get(viewportId);
-  if (!entry || !entry.interacting) {
+export function endVolume3DInteraction(viewport: IViewport): boolean {
+  const entry = entries.get(viewport);
+  if (!entry?.interacting) {
     return false;
   }
 
@@ -534,10 +496,11 @@ export function endVolume3DInteraction(viewportId: string): boolean {
     }
   }
 
-  restoreBaselineSampleDistances(entry);
+  setSampleDistanceFactor(entry, 1);
   entry.baselineMappers = [];
   entry.interacting = false;
-  entry.skipNextDt = false;
+  entry.skipNextSample = false;
+  entry.renderStartMs = 0;
   entry.lastPresentSize = null;
   entry.lastLod = {
     scale: 1,
@@ -547,29 +510,22 @@ export function endVolume3DInteraction(viewportId: string): boolean {
   return true;
 }
 
-export function isVolume3DInteracting(viewportId: string): boolean {
-  return entries.get(viewportId)?.interacting === true;
-}
-
 /**
  * Interactive present size for ContextPool (smaller GL rect during Target FPS).
- * Returns null for fixedSampleDistance policy or when not interacting.
+ * Called just before the VTK render; it also starts the render-cost timer.
+ * Returns null when Target FPS is not active or the viewport is not dragged.
  */
 export function getVolume3DInteractivePresentSize(
-  viewportId: string,
+  viewport: IViewport,
   sWidth: number,
   sHeight: number
-): { renderWidth: number; renderHeight: number; scale: number } | null {
-  const entry = entries.get(viewportId);
+): PresentSize | null {
+  const entry = entries.get(viewport);
   if (!entry?.interacting || !isTargetFpsPolicyActive(entry)) {
     return null;
   }
 
-  const viewport = resolveViewport(viewportId);
-  if (!viewport) {
-    return null;
-  }
-
+  entry.renderStartMs = performance.now();
   const lod = computeLod(entry, viewport);
   entry.lastLod = lod;
   applySampleDistanceForLod(entry, lod);
@@ -579,9 +535,11 @@ export function getVolume3DInteractivePresentSize(
     return null;
   }
 
-  const renderWidth = Math.max(1, Math.round(sWidth * lod.scale));
-  const renderHeight = Math.max(1, Math.round(sHeight * lod.scale));
-  const present = { renderWidth, renderHeight, scale: lod.scale };
+  const present = {
+    renderWidth: Math.max(1, Math.round(sWidth * lod.scale)),
+    renderHeight: Math.max(1, Math.round(sHeight * lod.scale)),
+    scale: lod.scale,
+  };
   entry.lastPresentSize = present;
   return present;
 }
@@ -590,9 +548,9 @@ export function getVolume3DInteractivePresentSize(
  * Present size used for the most recent interactive VTK draw (for matching blit).
  */
 export function peekVolume3DInteractivePresentSize(
-  viewportId: string
-): { renderWidth: number; renderHeight: number; scale: number } | null {
-  const entry = entries.get(viewportId);
+  viewport: IViewport
+): PresentSize | null {
+  const entry = entries.get(viewport);
   if (!entry || !isTargetFpsPolicyActive(entry)) {
     return null;
   }
@@ -600,30 +558,32 @@ export function peekVolume3DInteractivePresentSize(
 }
 
 /**
- * Record wall-clock present dt after ContextPool blit and steer budgetPx.
- * No-op unless Target FPS policy is active and interacting.
+ * Record the render cost of an interactive frame after the ContextPool blit,
+ * and steer budgetPx. The cost runs from getVolume3DInteractivePresentSize to
+ * the blit, which waits for the GPU. Idle time between frames (a pause in the
+ * drag, a slow mouse) is not counted, so it does not lower the quality.
  */
-export function recordVolume3DPresent(viewportId: string): void {
-  const entry = entries.get(viewportId);
+export function recordVolume3DPresent(viewport: IViewport): void {
+  const entry = entries.get(viewport);
   if (!entry?.interacting || !isTargetFpsPolicyActive(entry)) {
     return;
   }
 
   const now = performance.now();
-  if (entry.skipNextDt || !(entry.lastPresentMs > 0)) {
-    entry.lastPresentMs = now;
-    entry.skipNextDt = false;
+  const renderMs = now - entry.renderStartMs;
+  const timed = entry.renderStartMs > 0;
+  entry.renderStartMs = 0;
+  if (!timed || !(renderMs > 0) || !Number.isFinite(renderMs)) {
     return;
   }
-
-  const dt = now - entry.lastPresentMs;
-  entry.lastPresentMs = now;
-  if (!(dt > 0) || !Number.isFinite(dt)) {
+  if (entry.skipNextSample) {
+    // The first frame of a drag carries one-time setup cost.
+    entry.skipNextSample = false;
     return;
   }
 
   entry.dragFrameCount += 1;
-  entry.emaMs = updateEmaMs(entry.emaMs, dt);
+  entry.emaMs = updateEmaMs(entry.emaMs, renderMs);
 
   const aggressive =
     entry.aggressiveUntilMs > 0 && now < entry.aggressiveUntilMs;
@@ -668,27 +628,30 @@ export function recordVolume3DPresent(viewportId: string): void {
 
 /**
  * Read-only snapshot of Target FPS controller state for overlays / debugging.
+ * Returns undefined until the viewport has Target FPS state (after a setter
+ * call or the first drag).
  */
 export function getVolume3DTargetFpsSnapshot(
-  viewportId: string
+  viewportId: string,
+  renderingEngineId?: string
 ): Volume3DTargetFpsSnapshot | undefined {
-  const entry = entries.get(viewportId);
+  const viewport = resolveViewport(viewportId, renderingEngineId);
+  const entry = viewport && entries.get(viewport);
   if (!entry) {
     return undefined;
   }
 
-  const targetMs = 1000 / entry.targetFps;
   const emaMs = entry.emaMs;
-  const emaFps = emaMs > 0 ? 1000 / emaMs : 0;
-
   return {
     enabled: entry.enabled,
-    policy: entry.policy,
+    policy: isTargetFpsPolicyActive(entry)
+      ? 'targetFps'
+      : 'fixedSampleDistance',
     interacting: entry.interacting,
     phase: resolvePhase(entry),
     targetFps: entry.targetFps,
-    targetMs,
-    emaFps,
+    targetMs: 1000 / entry.targetFps,
+    emaFps: emaMs > 0 ? 1000 / emaMs : 0,
     emaMs,
     budgetPx: entry.fpsBudget.budgetPx,
     minPx: entry.fpsBudget.minPx,
@@ -696,19 +659,20 @@ export function getVolume3DTargetFpsSnapshot(
     lastGoodBudgetPx: entry.lastGoodBudgetPx,
     scale: entry.lastLod.scale,
     steps: entry.lastLod.steps,
-    sampleDistance: resolveSampleDistance(entry, viewportId),
+    sampleDistance: resolveSampleDistance(entry, viewport),
     dragFrames: entry.dragFrameCount,
     budgetHoldFrames: entry.budgetHoldFrames,
   };
 }
 
-export function unregisterVolume3DTargetFps(viewportId: string): void {
-  const entry = entries.get(viewportId);
+/** Restore full quality and drop the state of a viewport that is removed. */
+export function unregisterVolume3DTargetFps(viewport: IViewport): void {
+  const entry = entries.get(viewport);
   if (!entry) {
     return;
   }
   if (entry.interacting) {
-    restoreBaselineSampleDistances(entry);
+    setSampleDistanceFactor(entry, 1);
   }
-  entries.delete(viewportId);
+  entries.delete(viewport);
 }

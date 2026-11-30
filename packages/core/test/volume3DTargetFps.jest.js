@@ -1,0 +1,142 @@
+import { describe, it, expect, jest, afterEach } from '@jest/globals';
+import {
+  beginVolume3DInteraction,
+  endVolume3DInteraction,
+  getVolume3DInteractivePresentSize,
+  getVolume3DTargetFpsSnapshot,
+  recordVolume3DPresent,
+  setVolume3DTargetFpsEnabled,
+  unregisterVolume3DTargetFps,
+} from '../src/RenderingEngine/helpers/volume3DTargetFps';
+import {
+  createFpsBudget,
+  resolveTargetedLod,
+} from '../src/RenderingEngine/helpers/fpsBudgetController';
+
+const mockViewports = new Map();
+
+jest.mock('../src/getEnabledElement', () => ({
+  getEnabledElementByViewportId: (id) =>
+    mockViewports.has(id) ? { viewport: mockViewports.get(id) } : undefined,
+  getEnabledElementByIds: (id) =>
+    mockViewports.has(id) ? { viewport: mockViewports.get(id) } : undefined,
+}));
+
+const BASELINE = 1;
+
+function makeViewport(id) {
+  const mapper = {
+    distance: BASELINE,
+    getSampleDistance() {
+      return this.distance;
+    },
+    setSampleDistance(distance) {
+      this.distance = distance;
+    },
+  };
+  const viewport = {
+    id,
+    type: 'volume3d',
+    sWidth: 1000,
+    sHeight: 1000,
+    getActors: () => [{ actor: { getMapper: () => mapper } }],
+  };
+  mockViewports.set(id, viewport);
+  return { viewport, mapper };
+}
+
+afterEach(() => {
+  mockViewports.clear();
+  jest.restoreAllMocks();
+});
+
+describe('Volume3D interactive quality', () => {
+  it('restores the baseline sample distance after a drag under both policies', () => {
+    const target = makeViewport('target');
+    expect(beginVolume3DInteraction(target.viewport)).toBe(true);
+    expect(target.mapper.distance).toBeGreaterThan(BASELINE);
+    endVolume3DInteraction(target.viewport);
+    expect(target.mapper.distance).toBe(BASELINE);
+
+    const fixed = makeViewport('fixed');
+    setVolume3DTargetFpsEnabled('fixed', false);
+    beginVolume3DInteraction(fixed.viewport, { sampleDistanceFactor: 3 });
+    expect(fixed.mapper.distance).toBe(3 * BASELINE);
+    endVolume3DInteraction(fixed.viewport);
+    expect(fixed.mapper.distance).toBe(BASELINE);
+  });
+
+  it('restores the baseline when the viewport is removed during a drag', () => {
+    const { viewport, mapper } = makeViewport('removed');
+    beginVolume3DInteraction(viewport);
+    unregisterVolume3DTargetFps(viewport);
+    expect(mapper.distance).toBe(BASELINE);
+  });
+
+  it('does not lower the quality after a pause in the drag', () => {
+    let now = 1000;
+    jest.spyOn(performance, 'now').mockImplementation(() => now);
+    const { viewport } = makeViewport('pause');
+    const frame = (renderMs, idleMs) => {
+      now += idleMs;
+      getVolume3DInteractivePresentSize(viewport, 1000, 1000);
+      now += renderMs;
+      recordVolume3DPresent(viewport);
+    };
+
+    beginVolume3DInteraction(viewport);
+    for (let i = 0; i < 40; i++) {
+      frame(20, 30);
+    }
+    const before = getVolume3DTargetFpsSnapshot('pause').budgetPx;
+
+    frame(20, 3000);
+    for (let i = 0; i < 5; i++) {
+      frame(20, 30);
+    }
+    const after = getVolume3DTargetFpsSnapshot('pause');
+    expect(after.emaMs).toBeLessThan(25);
+    expect(after.budgetPx).toBeGreaterThanOrEqual(before);
+  });
+});
+
+describe('resolveTargetedLod', () => {
+  const profile = { minimumScale: 0.35, maximumScale: 1, steps: 136 };
+  const nativePixels = 1_000_000;
+
+  it('cuts the ray steps before the scale, and stays above the floors', () => {
+    const budgets = [1e6, 8e5, 6e5, 5.5e5, 4e5, 2e5, 1e4];
+    const lods = budgets.map((b) =>
+      resolveTargetedLod(profile, nativePixels, b)
+    );
+    for (let i = 1; i < lods.length; i++) {
+      expect(lods[i].steps).toBeLessThanOrEqual(lods[i - 1].steps);
+      expect(lods[i].scale).toBeLessThanOrEqual(lods[i - 1].scale);
+    }
+    lods
+      .filter((lod) => lod.budgetPx / nativePixels >= 0.55)
+      .forEach((lod) => expect(lod.scale).toBe(1));
+    const last = lods[lods.length - 1];
+    expect(last.scale).toBeGreaterThanOrEqual(0.35);
+    expect(last.steps).toBeGreaterThanOrEqual(64);
+  });
+});
+
+describe('createFpsBudget', () => {
+  const make = () =>
+    createFpsBudget({ targetMs: 100, minPx: 1e4, maxPx: 1e6, startPx: 5e5 });
+
+  it('shrinks for slow frames, grows for fast frames, and holds near the target', () => {
+    const slow = make();
+    expect(slow.update(300).shrunk).toBe(true);
+    expect(slow.budgetPx).toBeLessThan(5e5);
+
+    const fast = make();
+    fast.update(30);
+    expect(fast.budgetPx).toBeGreaterThan(5e5);
+
+    const near = make();
+    expect(near.update(105).settled).toBe(true);
+    expect(near.budgetPx).toBe(5e5);
+  });
+});

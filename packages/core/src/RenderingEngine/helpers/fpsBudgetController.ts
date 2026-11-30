@@ -2,6 +2,7 @@
  * Per-frame Target FPS budget controller (EMA + damped budgetPx) and
  * steps-then-scale LOD mapping used by legacy Volume3D interactive fidelity.
  */
+import clamp from '../../utilities/clamp';
 
 export const VOLUME_3D_DEFAULT_TARGET_FPS = 10;
 /** Inclusive floor for Target FPS after normalization. */
@@ -54,16 +55,16 @@ export type FpsBudget = {
   };
 };
 
-export function clamp(value: number, minimum: number, maximum: number): number {
-  return Math.max(minimum, Math.min(maximum, value));
-}
-
 export function normalizeTargetFps(value: unknown): number {
   const fps = Number(value);
   if (!Number.isFinite(fps) || fps <= 0) {
     return VOLUME_3D_DEFAULT_TARGET_FPS;
   }
-  return clamp(Math.round(fps), VOLUME_3D_MIN_TARGET_FPS, VOLUME_3D_MAX_TARGET_FPS);
+  return clamp(
+    Math.round(fps),
+    VOLUME_3D_MIN_TARGET_FPS,
+    VOLUME_3D_MAX_TARGET_FPS
+  );
 }
 
 /**
@@ -133,7 +134,10 @@ export function createFpsBudget({
     targetMs: Math.max(4, Number(targetMs) || 33),
     minPx: Math.max(HARD_MIN_BUDGET_PX, Number(minPx) || HARD_MIN_BUDGET_PX),
     maxPx: Math.max(HARD_MIN_BUDGET_PX, Number(maxPx) || HARD_MIN_BUDGET_PX),
-    budgetPx: Math.max(HARD_MIN_BUDGET_PX, Number(startPx) || HARD_MIN_BUDGET_PX),
+    budgetPx: Math.max(
+      HARD_MIN_BUDGET_PX,
+      Number(startPx) || HARD_MIN_BUDGET_PX
+    ),
     update(measuredMs, { allowGrow = true, aggressive = false } = {}) {
       const result = {
         changed: false,
@@ -153,7 +157,9 @@ export function createFpsBudget({
       if (adj > 1 && !allowGrow) {
         return result;
       }
-      const shrinkFar = aggressive ? BUDGET_SHRINK_AGGRESSIVE : BUDGET_SHRINK_FAR;
+      const shrinkFar = aggressive
+        ? BUDGET_SHRINK_AGGRESSIVE
+        : BUDGET_SHRINK_FAR;
       const shrinkNear = aggressive
         ? Math.min(BUDGET_SHRINK_NEAR, 0.7)
         : BUDGET_SHRINK_NEAR;
@@ -161,10 +167,10 @@ export function createFpsBudget({
       const growNear = aggressive ? 1.02 : BUDGET_GROW_NEAR;
       const limited =
         adj < 0.65 || adj > 1.5
-          ? Math.max(shrinkFar, Math.min(growFar, adj))
-          : Math.max(shrinkNear, Math.min(growNear, adj));
+          ? clamp(adj, shrinkFar, growFar)
+          : clamp(adj, shrinkNear, growNear);
       const previous = this.budgetPx;
-      const next = Math.max(this.minPx, Math.min(this.maxPx, previous * limited));
+      const next = clamp(previous * limited, this.minPx, this.maxPx);
       if (Math.abs(next - previous) < previous * 0.02) {
         return result;
       }

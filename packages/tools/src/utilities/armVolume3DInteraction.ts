@@ -1,17 +1,14 @@
-import {
-  beginVolume3DInteraction,
-  endVolume3DInteraction,
-  getEnabledElement,
-} from '@cornerstonejs/core';
+import { getEnabledElement, utilities } from '@cornerstonejs/core';
+
+const { beginVolume3DInteraction, endVolume3DInteraction } = utilities;
 
 /**
- * Arms legacy Volume3D interactive quality for the element (fixed sample-
- * distance factor or Target FPS, per viewport policy), and restores full
+ * Arms legacy Volume3D interactive quality for the element, and restores full
  * quality on mouseup / touchend / touchcancel.
  *
- * Under `fixedSampleDistance`, optional `sampleDistanceFactor` is applied
- * when it is a finite number > 0; otherwise the default ×2 is used.
- * Under `targetFps`, the factor is ignored.
+ * With Target FPS on (the default), the viewport steers the quality and
+ * `sampleDistanceFactor` is ignored. With Target FPS off, `sampleDistanceFactor`
+ * is applied when it is a finite number > 0; otherwise the default ×2 is used.
  *
  * Returns true when interaction quality was armed.
  */
@@ -19,13 +16,8 @@ export default function armVolume3DInteraction(
   element: HTMLDivElement,
   options?: { sampleDistanceFactor?: number }
 ): boolean {
-  const enabledElement = getEnabledElement(element);
-  if (!enabledElement?.viewport) {
-    return false;
-  }
-
-  const { viewport } = enabledElement;
-  if (!beginVolume3DInteraction(viewport.id, options)) {
+  const viewport = getEnabledElement(element)?.viewport;
+  if (!viewport || !beginVolume3DInteraction(viewport, options)) {
     return false;
   }
 
@@ -33,7 +25,7 @@ export default function armVolume3DInteraction(
     document.removeEventListener('mouseup', cleanup);
     document.removeEventListener('touchend', cleanup);
     document.removeEventListener('touchcancel', cleanup);
-    if (endVolume3DInteraction(viewport.id)) {
+    if (endVolume3DInteraction(viewport)) {
       viewport.render();
     }
   };

@@ -529,7 +529,7 @@ class ContextPoolRenderingEngine extends BaseRenderingEngine {
     const viewportWidth = viewport.sWidth;
     const viewportHeight = viewport.sHeight;
     const interactivePresent = getVolume3DInteractivePresentSize(
-      viewport.id,
+      viewport,
       viewportWidth,
       viewportHeight
     );
@@ -657,7 +657,7 @@ class ContextPoolRenderingEngine extends BaseRenderingEngine {
     } = viewport;
     const dWidth = viewport.sWidth;
     const dHeight = viewport.sHeight;
-    const interactivePresent = peekVolume3DInteractivePresentSize(viewportId);
+    const interactivePresent = peekVolume3DInteractivePresentSize(viewport);
     const sourceWidth = interactivePresent?.renderWidth ?? dWidth;
     const sourceHeight = interactivePresent?.renderHeight ?? dHeight;
 
@@ -686,7 +686,7 @@ class ContextPoolRenderingEngine extends BaseRenderingEngine {
       dHeight // Destination height
     );
 
-    recordVolume3DPresent(viewportId);
+    recordVolume3DPresent(viewport);
 
     return {
       element,
