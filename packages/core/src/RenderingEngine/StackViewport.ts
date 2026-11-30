@@ -36,6 +36,7 @@ import type {
   Scaling,
   StackViewportProperties,
   VOIRange,
+  VOILUTState,
   ViewReference,
   VolumeActor,
   ViewReferenceSpecifier,
@@ -1732,8 +1733,7 @@ class StackViewport extends Viewport {
     const eventDetail: VoiModifiedEventDetail = {
       viewportId: this.id,
       range: voiRange,
-      VOILUTFunction: voiLUTFunction,
-      voiLUTSequenceApplied: !!viewport.voiLUT,
+      ...this.getVOILUTState(),
     };
 
     if (!suppressEvents) {
@@ -1962,8 +1962,7 @@ class StackViewport extends Viewport {
     const eventDetail: VoiModifiedEventDetail = {
       viewportId: this.id,
       range: voiRangeToUse,
-      VOILUTFunction: this._getEffectiveVOILUTFunction(),
-      voiLUTSequenceApplied: appliedVOILUTSequence,
+      ...this.getVOILUTState(),
     };
 
     triggerEvent(this.element, Events.VOI_MODIFIED, eventDetail);
@@ -3830,6 +3829,22 @@ class StackViewport extends Viewport {
       this.VOILUTFunction ??
       getValidVOILUTFunction(this.csImage?.voiLUTFunction)
     );
+  }
+
+  /**
+   * The VOI LUT state of the displayed image: the VOI LUT Function in effect,
+   * and whether the VOI LUT Sequence of the image draws the display. The values
+   * are the values that the VOI_MODIFIED event carries, so an application can
+   * read the state when a viewport mounts, before any event fires. When the
+   * sequence draws the display, the window width and center do not describe it.
+   */
+  public getVOILUTState(): VOILUTState {
+    return {
+      VOILUTFunction: this._getEffectiveVOILUTFunction(),
+      voiLUTSequenceApplied: this.useCPURendering
+        ? !!this._cpuFallbackEnabledElement?.viewport?.voiLUT
+        : this.voiLUTSequenceApplied,
+    };
   }
 
   /**

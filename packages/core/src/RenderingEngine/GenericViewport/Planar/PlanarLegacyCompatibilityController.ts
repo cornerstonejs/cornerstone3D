@@ -3,7 +3,12 @@ import type BlendModes from '../../../enums/BlendModes';
 import { Events } from '../../../enums';
 import type { VOILUTFunctionType } from '../../../enums';
 import { ActorRenderMode } from '../../../types';
-import type { ActorEntry, ColormapPublic, IVolumeInput } from '../../../types';
+import type {
+  ActorEntry,
+  ColormapPublic,
+  IVolumeInput,
+  VOILUTState,
+} from '../../../types';
 import triggerEvent from '../../../utilities/triggerEvent';
 import { getValidVOILUTFunction } from '../../../utilities/voiLUTFunction';
 import {
@@ -62,10 +67,7 @@ export type PlanarLegacyCompatibilityHost = {
   getDefaultVOIRange(
     dataId: string
   ): { lower: number; upper: number } | undefined;
-  getVOILUTState(dataId: string): {
-    VOILUTFunction: VOILUTFunctionType;
-    voiLUTSequenceApplied: boolean;
-  };
+  getVOILUTState(dataId: string): VOILUTState;
   getDefaultVOILUTFunction(dataId: string): VOILUTFunctionType | undefined;
   getImageCount(): number;
   getMaxImageIdIndex(): number;

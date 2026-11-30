@@ -190,6 +190,30 @@ describe('stackViewport_node_render', function () {
       );
     });
 
+    it('getVOILUTState returns the state of VOI_MODIFIED before any event', async () => {
+      const ids = await loadFrames('cpuGetter', [
+        { voiLUT: lutA, voiLUTFunction: 'LINEAR_EXACT' },
+      ]);
+      await viewport.setStack(ids, 0);
+
+      expect(viewport.getVOILUTState()).toEqual({
+        VOILUTFunction: 'LINEAR_EXACT',
+        voiLUTSequenceApplied: true,
+      });
+
+      let detail;
+      element.addEventListener(
+        Events.VOI_MODIFIED,
+        (evt) => (detail = evt.detail)
+      );
+      viewport.setProperties({ voiRange: { lower: 0, upper: 2 } });
+
+      expect(viewport.getVOILUTState()).toEqual({
+        VOILUTFunction: detail.VOILUTFunction,
+        voiLUTSequenceApplied: detail.voiLUTSequenceApplied,
+      });
+    });
+
     it('drops the VOI LUT Sequence for a colormap, as the GPU path does', async () => {
       const ids = await loadFrames('cpuColormap', [{ voiLUT: lutA }]);
       await viewport.setStack(ids, 0);

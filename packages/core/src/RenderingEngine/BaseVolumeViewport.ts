@@ -32,6 +32,7 @@ import type {
   Point2,
   Point3,
   VOIRange,
+  VOILUTState,
   EventTypes,
   VolumeViewportProperties,
   ViewReferenceSpecifier,
@@ -750,7 +751,7 @@ abstract class BaseVolumeViewport extends Viewport {
     // function. A sampled sigmoid bakes its curve into the nodes, so its
     // mapping range is the whole node domain (~3.3x the window width, and
     // off-center) - getProperties decodes the real window back out of it.
-    const { VOILUTFunction, invert, voiRange } = this.getProperties(volumeId);
+    const { invert, voiRange } = this.getProperties(volumeId);
 
     return {
       viewportId: this.id,
@@ -759,18 +760,35 @@ abstract class BaseVolumeViewport extends Viewport {
         upper: voiRange.upper,
       },
       volumeId: applicableVolumeActorInfo.volumeId,
-      VOILUTFunction: VOILUTFunction,
-      // What reached the actor, and not what the file asks for: a colormap
-      // replaces the curve of the sequence, and setColormap then records that
-      // no curve is on the actor. StackViewport reports the applied state in
-      // the same way. A sequence always wins over a sigmoid in
-      // createVolumeVOITransferFunction, so a recorded curve plus a sequence
-      // that applies means the curve is the curve of the sequence.
-      voiLUTSequenceApplied:
-        !!this._getVOILUTSequenceToApply(volumeId) &&
-        !!this.volumeVOICurveApplied.get(applicableVolumeActorInfo.volumeId),
+      ...this.getVOILUTState(volumeId),
       colormap: matchedColormap,
       invert,
+    };
+  }
+
+  /**
+   * The VOI LUT state of a volume: the VOI LUT Function in effect, and whether
+   * the VOI LUT Sequence of the volume draws the display. The values are the
+   * values that the VOI_MODIFIED event carries, so an application can read the
+   * state when a viewport mounts, before any event fires. When the sequence
+   * draws the display, the window width and center do not describe it.
+   *
+   * `voiLUTSequenceApplied` tells what reached the actor, not what the file
+   * asks for: a colormap replaces the curve of the sequence, and setColormap
+   * then records that no curve is on the actor. A sequence always wins over a
+   * sigmoid in createVolumeVOITransferFunction, so a recorded curve plus a
+   * sequence that applies means the curve is the curve of the sequence.
+   *
+   * @param volumeId - The volume to read. Default: the volume of the first actor.
+   */
+  public getVOILUTState(volumeId?: string): VOILUTState {
+    const actorVolumeId = this._getApplicableVolumeActor(volumeId)?.volumeId;
+
+    return {
+      VOILUTFunction: this._getVOILUTFunctionToApply(volumeId),
+      voiLUTSequenceApplied:
+        !!this._getVOILUTSequenceToApply(volumeId) &&
+        !!this.volumeVOICurveApplied.get(actorVolumeId),
     };
   }
 
