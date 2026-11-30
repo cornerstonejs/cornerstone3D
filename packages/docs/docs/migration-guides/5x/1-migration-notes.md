@@ -213,7 +213,8 @@ rotate, pan, zoom, and crop. The tools no longer change the mapper directly.
 - **Target FPS (the default):** during a drag, the viewport measures the render
   cost of each frame. It lowers the ray-cast steps first, then the render
   resolution (down to 0.35), so that a frame takes no more time than the Target
-  FPS allows. The default target is 10 FPS. On fast hardware the image stays at
+  FPS allows. The default target is 10 FPS. On fast hardware, the first drag on
+  a new viewport is coarse for about one second, and then the image stays at
   full quality. On slow hardware the image becomes coarser during the drag and
   returns to full quality on mouse up.
 - **Fixed factor (opt-in):** `setVolume3DTargetFpsEnabled(viewportId, false)`

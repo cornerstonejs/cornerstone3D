@@ -12,6 +12,7 @@ import {
   createFpsBudget,
   resolveTargetedLod,
 } from '../src/RenderingEngine/helpers/fpsBudgetController';
+import { setLossyDownsampling } from '../src/init';
 
 const mockViewports = new Map();
 
@@ -73,6 +74,20 @@ describe('Volume3D interactive quality', () => {
     expect(mapper.distance).toBe(BASELINE);
   });
 
+  it('keeps full quality when lossyDownsampling.interactive is false', () => {
+    setLossyDownsampling({ interactive: false });
+    try {
+      const { viewport, mapper } = makeViewport('lossless');
+      beginVolume3DInteraction(viewport, { sampleDistanceFactor: 3 });
+      expect(mapper.distance).toBe(BASELINE);
+      expect(
+        getVolume3DInteractivePresentSize(viewport, 1000, 1000)
+      ).toBeNull();
+    } finally {
+      setLossyDownsampling({ interactive: true });
+    }
+  });
+
   it('does not lower the quality after a pause in the drag', () => {
     let now = 1000;
     jest.spyOn(performance, 'now').mockImplementation(() => now);
@@ -132,8 +147,9 @@ describe('createFpsBudget', () => {
     expect(slow.budgetPx).toBeLessThan(5e5);
 
     const fast = make();
+    // Ample headroom returns to full quality in one update, not many.
     fast.update(30);
-    expect(fast.budgetPx).toBeGreaterThan(5e5);
+    expect(fast.budgetPx).toBe(1e6);
 
     const near = make();
     expect(near.update(105).settled).toBe(true);

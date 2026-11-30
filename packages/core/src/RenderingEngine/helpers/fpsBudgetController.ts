@@ -18,7 +18,8 @@ const FPS_DEADBAND = 0.12;
 const BUDGET_SHRINK_NEAR = 0.85;
 const BUDGET_GROW_NEAR = 1.05;
 const BUDGET_SHRINK_FAR = 0.55;
-const BUDGET_GROW_FAR = 1.08;
+/** Far below target, grow in proportion to the headroom (cost ∝ budget). */
+const BUDGET_GROW_FAR = 2;
 const BUDGET_SHRINK_AGGRESSIVE = 0.35;
 const BIG_SHRINK_RATIO = 0.18;
 const MIN_ADAPTIVE_STEPS = 64;

@@ -197,7 +197,7 @@ abstract class BaseRenderingEngine {
     }
 
     // 3. Reset the viewport to remove attributes, and reset the canvas
-    // (also unregisters Adaptive Target FPS state via _resetViewport)
+    // (also unregisters Target FPS state via _resetViewport)
     this._resetViewport(viewport);
 
     // 4. Remove the related renderer from the offScreenMultiRenderWindow

@@ -10,7 +10,6 @@ import {
   setVolume3DTargetFpsEnabled,
   getVolume3DTargetFpsSnapshot,
   VOLUME_3D_DEFAULT_TARGET_FPS,
-  VOLUME_3D_DEFAULT_INTERACTIVE_SAMPLE_DISTANCE_FACTOR,
   VOLUME_3D_MIN_TARGET_FPS,
   VOLUME_3D_MAX_TARGET_FPS,
 } from '@cornerstonejs/core';
@@ -173,13 +172,9 @@ function renderTargetFpsOverlay(): void {
   }
 
   const interacting = snapshot?.interacting === true;
-  const factor = interacting
-    ? VOLUME_3D_DEFAULT_INTERACTIVE_SAMPLE_DISTANCE_FACTOR
-    : 1;
   targetFpsOverlay.textContent = [
-    `LOD         fixedSampleDistance`,
+    `LOD         fixedSampleDistance${interacting ? ' (drag)' : ' (idle)'}`,
     `Multiplier  ${sampleDistanceMultiplier}`,
-    `Factor      ×${factor}${interacting ? ' (drag)' : ' (idle)'}`,
     `Sample      ${sampleText}`,
   ].join('\n');
 }
