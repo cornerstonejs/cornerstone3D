@@ -31,6 +31,7 @@ import {
 } from './constants';
 import LabelData from './LabelData';
 import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
+import { getWriterHeader } from '../../utilities/getWriterHeader';
 
 const cs3dLogger = cornerstoneUtilities.logger.adaptersLog.getLogger(
   'Cornerstone3D.MeasurementReport'
@@ -106,11 +107,12 @@ type SetupMeasurementData = {
   ReferencedFrameNumber?: string;
   SCOORD3DGroup?: ScoordType;
   FrameOfReferenceUID?: string;
+  statsTargetId?: string;
 };
 
 type SpatialCoordinatesData = Omit<
   SetupMeasurementData,
-  'defaultState' | 'NUMGroup'
+  'defaultState' | 'NUMGroup' | 'statsTargetId'
 > & {
   state: SpatialCoordinatesState;
 };
@@ -599,7 +601,12 @@ export default class MeasurementReport {
       toolType,
     });
 
-    const { referencedImageId } = spatialGroup.state.annotation.metadata;
+    const { referencedImageId, FrameOfReferenceUID } =
+      spatialGroup.state.annotation.metadata;
+    // A SCOORD3D references the frame of reference only, with no image
+    const statsTargetId = referencedImageId
+      ? `imageId:${referencedImageId}`
+      : FrameOfReferenceUID && `frameOfReference:${FrameOfReferenceUID}`;
     const is3DMeasurement = !!spatialGroup.SCOORD3DGroup;
     const scoordArgs = {
       referencedImageId,
@@ -614,6 +621,7 @@ export default class MeasurementReport {
       scoordArgs,
       scoord,
       worldCoords,
+      statsTargetId,
     };
   }
 
@@ -682,6 +690,12 @@ export default class MeasurementReport {
     return imageId;
   }
 
+  /**
+   * Generates the SR report dataset from the tool state.
+   *
+   * The writer header (`Manufacturer`, `ManufacturerModelName`,
+   * `SoftwareVersions`) comes from `getWriterHeader(options)`.
+   */
   static generateReport(toolState, metadataProvider, options) {
     // ToolState for array of imageIDs to a Report
     // Assume Cornerstone metadata provider has access to Study / Series / Sop Instance UID
@@ -742,7 +756,10 @@ export default class MeasurementReport {
       options
     );
 
-    const report = new StructuredReport(derivationSourceDatasets, options);
+    const report = new StructuredReport(derivationSourceDatasets, {
+      ...options,
+      ...getWriterHeader(options),
+    });
 
     const contentItem = tid1500MeasurementReport.contentItem(
       derivationSourceDatasets,
@@ -865,7 +882,11 @@ export default class MeasurementReport {
           measurementData[toolAdapter.toolType].push(measurement);
         }
       } catch (e) {
-        cs3dLogger.warn('Unable to generate tool state for', measurementGroup, e);
+        cs3dLogger.warn(
+          'Unable to generate tool state for',
+          measurementGroup,
+          e
+        );
       }
     });
 

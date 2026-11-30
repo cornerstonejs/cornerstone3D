@@ -1,6 +1,7 @@
 import type vtkRenderer from '@kitware/vtk.js/Rendering/Core/Renderer';
 import type vtkVolume from '@kitware/vtk.js/Rendering/Core/Volume';
 import type vtkVolumeMapper from '@kitware/vtk.js/Rendering/Core/VolumeMapper';
+import type { BlendMode } from '@kitware/vtk.js/Rendering/Core/VolumeMapper/Constants';
 import type { GeometryOptions } from '../../../loaders/geometryLoader';
 import type {
   ActorEntry,
@@ -11,6 +12,7 @@ import type {
   VOIRange,
   Point3,
 } from '../../../types';
+import type { VolumeStrategyState } from '../../helpers/volumeStrategyLifecycle';
 import type { ViewportInput } from '../../../types/IViewport';
 import type ViewportInputOptions from '../../../types/ViewportInputOptions';
 import type { InterpolationType } from '../../../enums';
@@ -68,6 +70,7 @@ export interface Volume3DPresentationProps extends BasePresentationProps {
 
 export interface Volume3DProperties {
   interpolationType?: InterpolationType;
+  blendMode?: BlendMode;
   sampleDistanceMultiplier?: number;
 }
 
@@ -127,7 +130,8 @@ export type Volume3DVolumeRendering = MountedRendering<{
   imageVolume: IImageVolume;
   mapper: vtkVolumeMapper;
   removeStreamingSubscriptions?: () => void;
-}>;
+}> &
+  VolumeStrategyState;
 
 /** @internal */
 export type Volume3DGeometryRendering = MountedRendering<{

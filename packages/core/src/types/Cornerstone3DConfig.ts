@@ -14,6 +14,14 @@ interface Cornerstone3DConfig {
    */
   isMobile?: boolean;
 
+  /**
+   * When true, viewports do not show the built-in fidelity indicator. For an
+   * application that shows its own indicator, for example OHIF. Dangerous:
+   * without such an indicator the user sees lossy pixels with no disclosure
+   * (FIDELITY-CONF-4).
+   */
+  dangerouslyDisableFidelityIndicator?: boolean;
+
   rendering?: {
     // vtk.js supports 8bit integer textures and 32bit float textures.
     // However, if the client has norm16 textures (it can be seen by visiting
@@ -56,6 +64,28 @@ interface Cornerstone3DConfig {
      * it might be wrong assumption in certain scenarios.
      */
     strictZSpacingForVolumeViewport?: boolean;
+
+    /**
+     * EXPERIMENTAL, and off by default. Which measure gives the distance
+     * between two adjacent slices of a volume viewport.
+     *
+     * - `'l2'` - the default and the historic behaviour.
+     *   `getSpacingInNormalDirection` gives the L2 length of the projected
+     *   spacing vector, `sqrt( Σᵢ (n · aᵢ · sᵢ)² )`.
+     * - `'l1'` - `getVoxelThicknessAlongNormal` gives the L1 length,
+     *   `Σᵢ |n · aᵢ| · sᵢ`, which is how far one voxel reaches along the
+     *   normal.
+     *
+     * The two measures are equal when the normal is parallel to a voxel axis,
+     * so an acquisition-orientation view behaves the same either way. The L2
+     * value is the smaller one for an oblique normal, so the viewport steps
+     * less than the width of one voxel, and two adjacent oblique slices show
+     * some of the same voxels. A brush fill on an oblique plane then appears
+     * on the next slice and on the previous slice.
+     *
+     * See https://github.com/cornerstonejs/cornerstone3D/issues/2912.
+     */
+    sliceStepMeasure?: 'l1' | 'l2';
 
     /**
      * The rendering engine mode to use.
@@ -103,22 +133,59 @@ interface Cornerstone3DConfig {
       sampleDistanceMultiplier?: number;
     };
     /**
+     * The work that one render does to fill the dirty slices of a reduced
+     * volume texture. The render stops after `maxSlicesPerRender` slices that
+     * hold data, or when `maxMillisecondsPerRender` has passed after at least
+     * one slice. It then requests another render for the slices that remain.
+     * The defaults are 16 slices and 8 ms. A value below 1 slice counts as 1.
+     */
+    reducedTextureFill?: {
+      maxSlicesPerRender?: number;
+      maxMillisecondsPerRender?: number;
+    };
+    /**
      * Which lossy downsampling the viewer may use. Each kind shows pixels that
      * differ from the source data, so an application turns on a kind only
      * when it also shows a fidelity indication.
      *
-     * - `final` reduces a volume texture that exceeds the active GPU settings.
-     *   Off by default (unused on this branch until multi-resolution lands).
+     * - `final` reduces a volume texture that exceeds the active GPU settings
+     *   (see `setGpuSettingsPreset`), so the image stays reduced after all of
+     *   the data loads. Off by default: a volume then gets a full-resolution
+     *   texture whatever its size, as before the GPU settings existed.
      * - `interactive` lowers the detail while the user interacts, for example
      *   a larger sample distance during a 3D rotation. The full detail
-     *   returns when the interaction ends. On by default. Honored by
-     *   `beginVolume3DInteraction` for legacy Volume3D.
-     * - `interleavedLoading` fills unloaded frames with nearby loaded frames
-     *   during load. On by default (unused until progressive multi-res lands).
+     *   returns when the interaction ends. On by default.
+     * - `interleavedLoading` fills the frames that have not loaded yet with
+     *   copies of the nearby loaded frames, so the whole volume shows early.
+     *   Each frame becomes exact when its own data loads. On by default.
      *
-     * Read the merged value with `getLossyDownsampling`.
+     * Read the merged value with `getLossyDownsampling`. A change applies to
+     * the next texture that a viewport provisions and to the next load.
      */
     lossyDownsampling?: LossyDownsampling;
+    /**
+     * The settings of the `auto` GPU settings preset. A named preset ignores
+     * them. Each size is in GPU bytes of the page and must be at least 128 MB.
+     *
+     * - `hardMemoryBytes` is a hard memory limit, used as it is. It wins over
+     *   a limit that the user sets (see `setGpuMemoryLimit`).
+     * - `startMemoryBytes` is the initial memory limit, which applies while
+     *   the user has set none. With neither, `auto` starts from the class of
+     *   the device: 1 GB for a phone or a tablet, 2 GB for any other GPU, and
+     *   0.5 GB when the probed texture edge is below 2048.
+     * - `maxTextureEdge` caps the texture edge of `auto`, and the edge that the
+     *   startup probe tests. The probe never tests above 2048. When the test
+     *   at 2048 passes, `auto` uses `MAX_3D_TEXTURE_SIZE` of the device, or
+     *   this value when it is smaller.
+     *
+     * An application maps its own settings to these values. Nothing raises or
+     * lowers the limit by itself.
+     */
+    autoGpuSettings?: {
+      hardMemoryBytes?: number;
+      startMemoryBytes?: number;
+      maxTextureEdge?: number;
+    };
     /**
      * When true, legacy viewport types (STACK, ORTHOGRAPHIC, VIDEO, ECG,
      * WHOLE_SLIDE) are internally backed by GenericViewport implementations
@@ -167,6 +234,12 @@ interface Cornerstone3DConfig {
      * - MB MBytes of allocated memory. (Run Chrome with --enable-precise-memory-info)
      */
     statsOverlay?: boolean;
+    /**
+     * When true, the fidelity indicator also shows the verbose text badge
+     * (top-left) beside the fidelity text label (top-right).
+     * When false/unset (default), only the text label is shown.
+     */
+    fidelityIndicatorDebug?: boolean;
   };
 
   /**

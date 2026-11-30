@@ -31,6 +31,12 @@ export type {
   Volume3DTargetFpsSnapshot,
 } from './RenderingEngine/helpers/volume3DTargetFps';
 export * from './RenderingEngine/helpers/getOrCreateCanvas';
+export {
+  attachFidelityIndicator,
+  maybeAttachFidelityIndicator,
+  detachFidelityIndicator,
+  canReportFidelity,
+} from './RenderingEngine/helpers/fidelityIndicator';
 import VolumeViewport from './RenderingEngine/VolumeViewport';
 import VolumeViewport3D from './RenderingEngine/VolumeViewport3D';
 import BaseVolumeViewport from './RenderingEngine/BaseVolumeViewport';
@@ -54,6 +60,22 @@ import ECGGenericViewport, {
   createECGRenderPathResolver,
   DefaultECGDataProvider,
   ecgProjection,
+  registerECGTraceLayout,
+  getECGTraceLayout,
+  getECGTraceLayoutNames,
+  resolveDefaultECGTraceLayout,
+  ECG_CLINICAL_SWEEP_SPEEDS,
+  ECG_CLINICAL_SENSITIVITIES,
+  type ECGClinicalSweepSpeed,
+  type ECGClinicalSensitivity,
+  type ECGTraceLayout,
+  type ECGTraceLayoutContext,
+  type ECGTraceLayoutDefinition,
+  type ECGTraceLayoutFactory,
+  type ECGTraceLayoutName,
+  type ECGTraceLayoutRegistry,
+  type ECGTraceRegion,
+  type ECGProperties,
 } from './RenderingEngine/GenericViewport/ECG';
 import VideoGenericViewport, {
   createDefaultVideoRenderPaths,
@@ -109,6 +131,8 @@ export type {
   ECGProjectionRequest,
   ECGProjectionSnapshot,
   ECGViewState,
+  ECGClinicalSweepSpeed,
+  ECGClinicalSensitivity,
 } from './RenderingEngine/GenericViewport/ECG';
 export type {
   VideoProjectionPresentation,
@@ -152,7 +176,51 @@ import {
   Surface,
   StreamingDynamicImageVolume,
   StreamingImageVolume,
+  VolumeTextureSet,
+  VolumeTextureStore,
+  volumeTextureStore,
 } from './cache';
+export type {
+  FixedVolumeTextureSlot,
+  ProvisionTextureSetOptions,
+  VolumeTextureSlot,
+} from './cache';
+export {
+  getGpuSettingsPreset,
+  getGpuSettingsPresets,
+  getActiveGpuSettings,
+  setGpuSettingsPreset,
+  resetGpuSettingsPreset,
+  gridLimitsOfGpuSettings,
+  gpuSettingsForRender,
+  getGpuMemoryLimit,
+  setGpuMemoryLimit,
+  resetGpuMemoryLimit,
+} from './utilities/gpuSettingsPresets';
+export type {
+  GpuSettings,
+  GpuSettingsPresetId,
+  GpuSpeedIndex,
+  GpuMemoryLimit,
+  GpuMemoryLimitSource,
+} from './utilities/gpuSettingsPresets';
+export {
+  defaultVolumeStrategyProvider,
+  provisionFullResolutionStrategy,
+  provisionReducedResolutionStrategy,
+  selectFirstReadyStrategy,
+  reducedStrategyName,
+} from './RenderingEngine/helpers/volumeRenderStrategy';
+export type {
+  IVolumeRenderStrategy,
+  SelectVolumeStrategy,
+  SelectVolumeStrategyContext,
+  StrategyBinding,
+  StrategyBindingRole,
+  VolumeStrategyProvider,
+  VolumeStrategyProvisionContext,
+  VolumeStrategyProvisionReason,
+} from './RenderingEngine/helpers/volumeRenderStrategy';
 import cache from './cache/cache';
 import imageRetrievalPoolManager from './requestPool/imageRetrievalPoolManager';
 import imageLoadPoolManager from './requestPool/imageLoadPoolManager';
@@ -186,7 +254,35 @@ import {
 import {
   getRenderingCapabilities,
   detectRenderingCapabilities,
+  getStoredRenderingCapabilities,
+  retestRenderingCapabilities,
+  resetRenderingCapabilities,
 } from './utilities/renderingCapabilities';
+export type {
+  GpuMemoryUserLimit,
+  RendererClass,
+  RenderingCapabilities,
+  RenderingCapabilityCategory,
+  RenderingCapabilityFailure,
+  RenderingCapabilitySuccess,
+  RenderingCapabilityMemory,
+  RetestRenderingCapabilitiesOptions,
+  StoredRenderingCapabilities,
+} from './utilities/renderingCapabilities';
+export { GPU_MEMORY_MIN_BYTES } from './utilities/renderingCapabilities';
+export {
+  getCapabilityStorage,
+  setCapabilityStorage,
+} from './utilities/capabilityStorage';
+export type { CapabilityStorage } from './utilities/capabilityStorage';
+export {
+  getGpuMemoryTotal,
+  getGpuMemoryByKind,
+} from './utilities/gpuMemoryLedger';
+export type {
+  GpuMemoryKind,
+  GpuMemoryEntry,
+} from './utilities/gpuMemoryLedger';
 
 // Classes
 import Settings from './Settings';
@@ -232,6 +328,10 @@ import {
   registerRenderBackend,
   isRegisteredRenderBackend,
 } from './RenderingEngine/helpers/renderBackendRegistry';
+import {
+  registerVoxelStatistic,
+  isRegisteredVoxelStatistic,
+} from './utilities/voxelGrid/voxelStatistics';
 export type {
   ViewportType,
   ViewportTypeConstants,
@@ -254,6 +354,13 @@ export type {
   RenderBackendRenderModes,
   RenderSurface,
 } from './RenderingEngine/helpers/renderBackendRegistry';
+export type {
+  VoxelStatistic,
+  VoxelStatisticConstants,
+  VoxelStatisticRegistry,
+} from './types/VoxelStatisticRegistry';
+export type { VoxelStatisticsMap } from './enums/VoxelStatistics';
+export type { RegisterVoxelStatisticOptions } from './utilities/voxelGrid/voxelStatistics';
 
 export * from './loaders/decimatedVolumeLoader';
 
@@ -266,6 +373,12 @@ const renderingEngineExportsV2 = {
   createECGRenderPathResolver,
   DefaultECGDataProvider,
   ecgProjection,
+  registerECGTraceLayout,
+  getECGTraceLayout,
+  getECGTraceLayoutNames,
+  resolveDefaultECGTraceLayout,
+  ECG_CLINICAL_SWEEP_SPEEDS,
+  ECG_CLINICAL_SENSITIVITIES,
   VideoGenericViewport,
   createDefaultVideoRenderPaths,
   createVideoRenderPathResolver,
@@ -298,6 +411,14 @@ export type {
   RetrieveStage,
   ImageLoadListener,
   IImagesLoader,
+  ECGTraceLayout,
+  ECGTraceLayoutContext,
+  ECGTraceLayoutDefinition,
+  ECGTraceLayoutFactory,
+  ECGTraceLayoutName,
+  ECGTraceLayoutRegistry,
+  ECGTraceRegion,
+  ECGProperties,
 };
 
 export {
@@ -344,6 +465,9 @@ export {
   ContextPoolRenderingEngine,
   ImageVolume,
   Surface,
+  VolumeTextureSet,
+  VolumeTextureStore,
+  volumeTextureStore,
   // Helpers
   getRenderingEngine,
   getRenderingEngines,
@@ -391,6 +515,12 @@ export {
   createECGRenderPathResolver,
   DefaultECGDataProvider,
   ecgProjection,
+  registerECGTraceLayout,
+  getECGTraceLayout,
+  getECGTraceLayoutNames,
+  resolveDefaultECGTraceLayout,
+  ECG_CLINICAL_SWEEP_SPEEDS,
+  ECG_CLINICAL_SENSITIVITIES,
   VideoGenericViewport,
   createDefaultVideoRenderPaths,
   createVideoRenderPathResolver,
@@ -416,6 +546,8 @@ export {
   isRegisteredViewportType,
   registerRenderBackend,
   isRegisteredRenderBackend,
+  registerVoxelStatistic,
+  isRegisteredVoxelStatistic,
   //
   imageLoadPoolManager as requestPoolManager,
   imageRetrievalPoolManager,
@@ -432,6 +564,9 @@ export {
   getEffectiveRenderBackend,
   getRenderingCapabilities,
   detectRenderingCapabilities,
+  getStoredRenderingCapabilities,
+  retestRenderingCapabilities,
+  resetRenderingCapabilities,
   // GenericViewport
   getUseGenericViewport,
   // Geometry Loader

@@ -8,7 +8,12 @@ import { getTransferFunctionsHash } from '@kitware/vtk.js/Rendering/OpenGL/Rende
 import { Representation } from '@kitware/vtk.js/Rendering/Core/Property/Constants';
 import { BlendMode } from '@kitware/vtk.js/Rendering/Core/VolumeMapper/Constants';
 import { getCanUseNorm16Texture } from '../../init';
+import cache from '../../cache/cache';
 import canUseFloatOpacityTexture from './canUseFloatOpacityTexture';
+import takeBoundScalarTexture from './takeBoundScalarTexture';
+import actorsWaitingForStorage from '../helpers/actorsWaitingForStorage';
+import { noteTextureRendered } from '../../utilities/gpuAllocationTracker';
+import gridFitsGpuSettings from './gridFitsGpuSettings';
 import { coreLog } from '../../utilities/logger';
 
 const log = coreLog.getLogger(
@@ -129,7 +134,17 @@ function vtkStreamingOpenGLVolumeMapper(publicAPI, model) {
     }
 
     publicAPI.renderPieceStart(ren, actor);
-    publicAPI.renderPieceDraw(ren, actor);
+
+    // A draw that samples storage that the browser still clears would block.
+    if (model.scalarTextures.some((texture) => texture?.isInitializing?.())) {
+      actorsWaitingForStorage.set(actor, performance.now());
+    } else {
+      actorsWaitingForStorage.delete(actor);
+      publicAPI.renderPieceDraw(ren, actor);
+      /** Only a draw that ran settles a large allocation. */
+      noteTextureRendered(model.context, model.scalarTextures);
+    }
+
     publicAPI.renderPieceFinish(ren, actor);
   };
 
@@ -139,6 +154,19 @@ function vtkStreamingOpenGLVolumeMapper(publicAPI, model) {
    * vtkStreamingOpenGLTexture's methods, and also prevents recomputation of the texture for each
    * vtkStreamingOpenGLVolumeMapper using the texture.
    *
+   * The texture dimensions come from the grid of the texture when it states
+   * one. `imageData` always describes the full-resolution grid, so a mapper
+   * that read `imageData` alone would allocate every texture at full size and
+   * overwrite a reduced texture on the next render. The texture coordinates
+   * stay normalized over the same world bounds, so a reduced texture covers
+   * the same volume with fewer voxels.
+   *
+   * The cost of a texture is counted here, before the allocation, because this
+   * is the only place where the dimensions are known and the allocation has not
+   * started. An allocation that the device cannot hold fails inside the driver
+   * and shows a black viewport, so the mapper refuses it and draws nothing for
+   * this volume. A change of the limits rebinds a texture that fits them, so a
+   * refusal lasts only until then.
    *
    * @param {*} ren The renderer.
    * @param {*} actor The actor to build the buffer objects for.
@@ -218,7 +246,7 @@ function vtkStreamingOpenGLVolumeMapper(publicAPI, model) {
       // for this table. Errors in low values of opacity accumulate to
       // visible artifacts. High values of opacity quickly terminate without
       // artifacts.
-      if (canUseFloatOpacityTexture(model._openGLRenderWindow, model.context)) {
+      if (canUseFloatOpacityTexture(model.context)) {
         newOpacityTexture.create2DFromRaw({
           width: oWidth,
           height: 2 * numIComps,
@@ -324,6 +352,7 @@ function vtkStreamingOpenGLVolumeMapper(publicAPI, model) {
     model._colorTextureCore = firstColorTransferFunc;
 
     // rebuild scalarTextures using custom streaming approach
+    takeBoundScalarTexture(model);
     model.currentValidInputs.forEach(
       ({ imageData, inputIndex: _inputIndex }, component) => {
         // rebuild the scalarTexture if the data has changed
@@ -354,8 +383,9 @@ function vtkStreamingOpenGLVolumeMapper(publicAPI, model) {
         }
 
         if (model.scalarTextureStrings[component] !== toString) {
-          // Build the textures
-          const dims = imageData.getDimensions();
+          // A reduced texture states its own grid.
+          const dims =
+            currentTexture.getGrid?.()?.dimensions ?? imageData.getDimensions();
           currentTexture.setOpenGLRenderWindow(model._openGLRenderWindow);
 
           // Set not to use half float initially since we don't know if the
@@ -390,6 +420,20 @@ function vtkStreamingOpenGLVolumeMapper(publicAPI, model) {
           }
 
           if (shouldReset) {
+            // Refuse a texture that the device cannot hold.
+            if (
+              !gridFitsGpuSettings(dims, dataType, textureNumberOfComponents, {
+                volumeId: currentTexture.getVolumeId?.(),
+                dynamic: cache
+                  .getVolume(currentTexture.getVolumeId?.())
+                  ?.isDynamicVolume?.(),
+              })
+            ) {
+              currentTexture.deactivate();
+
+              return;
+            }
+
             const norm16Ext = model.context.getExtension('EXT_texture_norm16');
             currentTexture.setOglNorm16Ext(
               getCanUseNorm16Texture() ? norm16Ext : null
