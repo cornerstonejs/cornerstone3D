@@ -95,7 +95,7 @@ type SetupMeasurementData = {
   NUMGroup: {
     MeasuredValueSequence: {
       MeasurementUnitsCodeSequence: { CodeValue: string };
-      NumericValue: number;
+      NumericValue: number | number[];
     };
   };
   SCOORDGroup?: ScoordType;

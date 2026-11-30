@@ -1,3 +1,4 @@
+import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
 import { utilities } from '@dcmjs-org/dcmjs';
 
 import MeasurementReport from './MeasurementReport';
@@ -25,7 +26,11 @@ class FreehandRoi {
         },
       },
       cachedStats: {
-        area: NUMGroup ? NUMGroup.MeasuredValueSequence.NumericValue : 0,
+        area: NUMGroup
+          ? cornerstoneUtilities.asSingleOrArray(
+              NUMGroup.MeasuredValueSequence.NumericValue
+            )
+          : 0,
       },
       color: undefined,
       invalidated: true,

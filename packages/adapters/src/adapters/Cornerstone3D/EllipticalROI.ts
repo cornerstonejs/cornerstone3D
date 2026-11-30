@@ -1,3 +1,4 @@
+import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
 import { vec3 } from 'gl-matrix';
 import { utilities } from '@dcmjs-org/dcmjs';
 
@@ -46,7 +47,11 @@ class EllipticalROI extends BaseAdapter3D {
     state.annotation.data.cachedStats = statsTargetId
       ? {
           [statsTargetId]: {
-            area: NUMGroup ? NUMGroup.MeasuredValueSequence.NumericValue : 0,
+            area: NUMGroup
+              ? cornerstoneUtilities.asSingleOrArray(
+                  NUMGroup.MeasuredValueSequence.NumericValue
+                )
+              : 0,
             ...restoreAdditionalMetrics(measurementNUMGroups),
           },
         }

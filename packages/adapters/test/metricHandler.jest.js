@@ -103,6 +103,15 @@ describe('restoreAdditionalMetrics', () => {
     });
   });
 
+  it('restores a one-value NumericValue list (dcmjs 1.x) as a number', () => {
+    const measurementGroup = createMeasurementGroup([
+      createNumItem('Maximum', [50], UCUM_HOUNSFIELD_UNIT),
+    ]);
+    const numGroups = extractAllNUMGroups(measurementGroup, sopInstanceUID);
+
+    expect(restoreAdditionalMetrics(numGroups[sopInstanceUID]).max).toBe(50);
+  });
+
   it('restores the body weight SUV code as the SUV display unit', () => {
     const measurementGroup = createMeasurementGroup([
       createNumItem('Mean', 2.5, UCUM_SUV_BODY_WEIGHT),

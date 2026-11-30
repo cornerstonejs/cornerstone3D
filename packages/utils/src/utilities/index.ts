@@ -3,7 +3,12 @@ export * as math from './math';
 export * as logging from './logging';
 export * as dicom from './dicom';
 
-export { asArray, asArrayFirst, asMultiValueArray } from './object';
+export {
+  asArray,
+  asArrayFirst,
+  asMultiValueArray,
+  asSingleOrArray,
+} from './object';
 export { findPrivateTag, getPrivateTagValue } from './dicom';
 export type { PrivateTagLocation } from './dicom';
 export {

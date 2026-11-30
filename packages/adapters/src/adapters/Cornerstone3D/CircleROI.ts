@@ -1,3 +1,4 @@
+import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
 import { utilities } from '@dcmjs-org/dcmjs';
 import MeasurementReport from './MeasurementReport';
 import BaseAdapter3D from './BaseAdapter3D';
@@ -49,7 +50,11 @@ class CircleROI extends BaseAdapter3D {
       const radius = metrics.radius ?? (metrics.perimeter ?? 0) / (2 * Math.PI);
       state.annotation.data.cachedStats = {
         [statsTargetId]: {
-          area: NUMGroup ? NUMGroup.MeasuredValueSequence.NumericValue : 0,
+          area: NUMGroup
+            ? cornerstoneUtilities.asSingleOrArray(
+                NUMGroup.MeasuredValueSequence.NumericValue
+              )
+            : 0,
           perimeter: 0,
           ...metrics,
           radius,
@@ -98,6 +103,8 @@ class CircleROI extends BaseAdapter3D {
       area,
       areaUnit,
       perimeter,
+      // 2*pi*radius has the radius unit; dcmjs defaults the perimeter to mm
+      unit: radiusUnit,
       modalityUnit: mapUnitToUCUM(modalityUnit),
       radiusUnit,
       radius,

@@ -1,3 +1,4 @@
+import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
 import MeasurementReport from './MeasurementReport';
 import { utilities } from '@dcmjs-org/dcmjs';
 import { vec3 } from 'gl-matrix';
@@ -102,7 +103,11 @@ class PlanarFreehandROI extends BaseAdapter3D {
       state.annotation.data.cachedStats = {
         [statsTargetId]: {
           ...(!isOpenContour && NUMGroup
-            ? { area: NUMGroup.MeasuredValueSequence.NumericValue }
+            ? {
+                area: cornerstoneUtilities.asSingleOrArray(
+                  NUMGroup.MeasuredValueSequence.NumericValue
+                ),
+              }
             : {}),
           ...metrics,
           // An SR may store the length of an open contour as a Length item
@@ -146,6 +151,7 @@ class PlanarFreehandROI extends BaseAdapter3D {
       max,
       stdDev,
       length,
+      unit,
     } = super.getCachedStats(data.cachedStats, metadata);
 
     return {
@@ -155,6 +161,8 @@ class PlanarFreehandROI extends BaseAdapter3D {
       area,
       areaUnit,
       perimeter: perimeter ?? length,
+      // without it, dcmjs labels the perimeter mm
+      unit,
       modalityUnit: mapUnitToUCUM(modalityUnit),
       mean,
       max,

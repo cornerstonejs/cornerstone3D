@@ -156,7 +156,12 @@ export * from './getPixelSpacingInformation';
 export * from './getPlaneCubeIntersectionDimensions';
 export * from './rotateToViewCoordinates';
 export * as voxelSlab from './voxelSlab';
-import { asArray, asArrayFirst, asMultiValueArray } from './asArray';
+import {
+  asArray,
+  asArrayFirst,
+  asMultiValueArray,
+  asSingleOrArray,
+} from './asArray';
 import { findPrivateTag, getPrivateTagValue } from './privateTag';
 import {
   viewportSupportsImageSlices,
@@ -313,6 +318,7 @@ export {
   asArray,
   asArrayFirst,
   asMultiValueArray,
+  asSingleOrArray,
   findPrivateTag,
   getPrivateTagValue,
   viewportSupportsImageSlices,

@@ -48,11 +48,15 @@ class Bidirectional {
     // Long axis
 
     const longestDiameter = String(
-      longAxisNUMGroup.MeasuredValueSequence.NumericValue
+      cornerstoneUtilities.asSingleOrArray(
+        longAxisNUMGroup.MeasuredValueSequence.NumericValue
+      )
     );
 
     const shortestDiameter = String(
-      shortAxisNUMGroup.MeasuredValueSequence.NumericValue
+      cornerstoneUtilities.asSingleOrArray(
+        shortAxisNUMGroup.MeasuredValueSequence.NumericValue
+      )
     );
 
     const bottomRight = {

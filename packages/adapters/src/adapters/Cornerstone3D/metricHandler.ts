@@ -1,13 +1,14 @@
+import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
 import { mapUnitFromUCUM } from './unitMapper';
 import { toArray } from '../helpers';
 import { INTENSITY_METRICS } from './constants';
 import { getCalibrationType } from './calibrationType';
 
 export interface AdditionalMetrics {
-  mean?: number;
-  stdDev?: number;
-  max?: number;
-  min?: number;
+  mean?: number | number[];
+  stdDev?: number | number[];
+  max?: number | number[];
+  min?: number | number[];
   area?: number;
   radius?: number;
   perimeter?: number;
@@ -18,7 +19,7 @@ export interface AdditionalMetrics {
   areaUnit?: string;
   radiusUnit?: string;
   unit?: string;
-  [key: string]: number | string | undefined;
+  [key: string]: number | number[] | string | undefined;
 }
 
 /**
@@ -50,7 +51,9 @@ export function extractAllNUMGroups(
     toArray(MeasurementGroup.ContentSequence).forEach((item) => {
       if (item.ValueType === 'NUM' && item.ConceptNameCodeSequence) {
         const codeMeaning = item.ConceptNameCodeSequence.CodeMeaning;
-        const numericValue = item.MeasuredValueSequence?.NumericValue;
+        const numericValue = cornerstoneUtilities.asSingleOrArray(
+          item.MeasuredValueSequence?.NumericValue
+        );
         // resolveUnit reads both CodeValue and CodeMeaning: px is written as
         // the UCUM unity code "1" with CodeMeaning "px"
         const unitCode =

@@ -1,3 +1,4 @@
+import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
 import { utilities } from '@dcmjs-org/dcmjs';
 
 import MeasurementReport from './MeasurementReport';
@@ -17,7 +18,9 @@ class Angle {
 
     const state = {
       ...defaultState,
-      rAngle: NUMGroup.MeasuredValueSequence.NumericValue,
+      rAngle: cornerstoneUtilities.asSingleOrArray(
+        NUMGroup.MeasuredValueSequence.NumericValue
+      ),
       toolType: Angle.toolType,
       handles: {
         start: {},
