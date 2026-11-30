@@ -86,7 +86,8 @@
     "@cornerstonejs/utils": "5.24.0",
     "@dcmjs-org/core": "1.1.0",
     "@dcmjs-org/legacy": "1.1.0",
-    "gl-matrix": "3.4.3"
+    "gl-matrix": "3.4.3",
+    "loglevel": "1.9.2"
   },
   "contributors": [
     {

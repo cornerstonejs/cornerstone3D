@@ -84,7 +84,7 @@
     "prepublishOnly": "pnpm run build"
   },
   "peerDependencies": {
-    "loglevel": "^1.9.2"
+    "loglevel": "1.9.2"
   },
   "devDependencies": {
     "@dcmjs-org/core": "1.1.0",

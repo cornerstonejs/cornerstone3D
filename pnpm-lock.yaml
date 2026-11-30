@@ -862,6 +862,9 @@ importers:
       gl-matrix:
         specifier: 3.4.3
         version: 3.4.3
+      loglevel:
+        specifier: 1.9.2
+        version: 1.9.2
 
   packages/nifti-volume-loader:
     dependencies:
