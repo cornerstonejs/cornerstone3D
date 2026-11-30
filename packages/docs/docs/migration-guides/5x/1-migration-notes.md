@@ -1117,6 +1117,12 @@ These shapes reach your code through the adapters:
   and not `[arb'U]{cm US Region}`. The reader adds the calibration type to the
   unit again ("cm US Region"), and it still reads the `[arb'U]{…}` units of an
   earlier SR.
+- In Explicit VR Big Endian, dcmjs 1.0 gives the pixel data as little endian
+  words. The decoders now take every native frame as little endian words, so
+  `1.2.840.10008.1.2.2` uses the little endian decoder. The legacy dicom-parser
+  path swaps the frame once in `getUncompressedImageFrame`, and the exported
+  wadouri `getPixelData` now gives little endian words for a big endian file.
+  Code that swapped that frame itself must remove its swap.
 - A zero-length string element now naturalizes as empty: `[]` for a list VM
   and `null` for VM 1. Before 1.0.0-beta.9 the reader gave `['']`.
 - `combineFrameInstance` of `@cornerstonejs/metadata` now uses the dcmjs

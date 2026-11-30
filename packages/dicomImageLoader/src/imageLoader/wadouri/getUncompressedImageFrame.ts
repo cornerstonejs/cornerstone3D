@@ -4,6 +4,31 @@ import unpackBinaryFrame from './unpackBinaryFrame';
 
 const log = logging.loaderLog.getLogger('wadouri');
 
+const EXPLICIT_BIG_ENDIAN = '1.2.840.10008.1.2.2';
+
+/**
+ * dicom-parser keeps Explicit VR Big Endian pixel data in file byte order. The
+ * decoders take little endian words, as dcmjs 1.x gives them (NAT-U-BIN-7), so
+ * swap the frame copy here, where the data leaves dicom-parser.
+ */
+function toLittleEndianWords(
+  dataSet: DataSet,
+  frame: Uint8Array,
+  wordBytes: number
+): Uint8Array {
+  if (dataSet.string('x00020010') !== EXPLICIT_BIG_ENDIAN) {
+    return frame;
+  }
+  for (let i = 0; i + wordBytes <= frame.length; i += wordBytes) {
+    for (let lo = i, hi = i + wordBytes - 1; lo < hi; lo++, hi--) {
+      const byte = frame[lo];
+      frame[lo] = frame[hi];
+      frame[hi] = byte;
+    }
+  }
+  return frame;
+}
+
 /**
  * Function to deal with extracting an image frame from an encapsulated data set.
  */
@@ -68,11 +93,15 @@ function getUncompressedImageFrame(
       throw new Error('frame exceeds size of pixelData');
     }
 
-    return new Uint8Array(
-      dataSet.byteArray.buffer.slice(
-        frameOffset,
-        frameOffset + pixelsPerFrame * 2
-      )
+    return toLittleEndianWords(
+      dataSet,
+      new Uint8Array(
+        dataSet.byteArray.buffer.slice(
+          frameOffset,
+          frameOffset + pixelsPerFrame * 2
+        )
+      ),
+      2
     );
   } else if (bitsAllocated === 1) {
     frameOffset = pixelDataOffset + frameIndex * pixelsPerFrame * 0.125;
@@ -87,11 +116,15 @@ function getUncompressedImageFrame(
       throw new Error('frame exceeds size of pixelData');
     }
 
-    return new Uint8Array(
-      dataSet.byteArray.buffer.slice(
-        frameOffset,
-        frameOffset + pixelsPerFrame * 4
-      )
+    return toLittleEndianWords(
+      dataSet,
+      new Uint8Array(
+        dataSet.byteArray.buffer.slice(
+          frameOffset,
+          frameOffset + pixelsPerFrame * 4
+        )
+      ),
+      4
     );
   }
 
