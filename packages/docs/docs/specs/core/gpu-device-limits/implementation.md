@@ -296,9 +296,8 @@ approach appears, as long as the user requirements stay satisfied.
     settings, and the next render tries again.
 
   When the wait ends, `whenWebGLAvailable()` resolves and every rendering
-  engine renders. A render asked for while a frame runs, for example when a
-  read of the wait during a render ends it, gets a frame of its own after
-  that frame. (GPULIM-U-17, GPULIM-U-18)
+  engine renders, once the current task ends, so a read of the wait during a
+  render that ends it still gets a frame. (GPULIM-U-17, GPULIM-U-18)
 
 ## The calibration run and the status
 

@@ -74,14 +74,24 @@ abstract class BaseRenderingEngine {
    * Renders every viewport when a wait for WebGL ends, so the textures and the
    * contexts that waited are created, and the images catch up with the data
    * that loaded during the wait.
+   *
+   * A read of the wait during a render can find its end, for example in a tab
+   * whose timer ran late, and the frame flag is still set then, so a render
+   * would get no frame. The render runs once the current task ends.
    */
   private _onWebGLAvailabilityChanged = (event: Event): void => {
     const { blocked } =
       (event as CustomEvent<{ blocked: boolean }>).detail ?? {};
 
-    if (!blocked && !this.hasBeenDestroyed) {
-      this.render();
+    if (blocked || this.hasBeenDestroyed) {
+      return;
     }
+
+    queueMicrotask(() => {
+      if (!this.hasBeenDestroyed) {
+        this.render();
+      }
+    });
   };
 
   /**
@@ -762,22 +772,6 @@ abstract class BaseRenderingEngine {
     });
 
     // Render any flagged viewports
-    this._render();
-  }
-
-  /**
-   * Schedules a frame for the viewports that asked for a render while a frame
-   * ran, for example from a listener of the end of a wait for WebGL: during a
-   * frame the frame flag is still set, so `render()` schedules none. The
-   * engines call this after a frame. A viewport that went no longer counts.
-   */
-  protected _scheduleRendersRequestedDuringFrame(): void {
-    for (const viewportId of this._needsRender) {
-      if (!this._viewports.has(viewportId)) {
-        this._needsRender.delete(viewportId);
-      }
-    }
-
     this._render();
   }
 

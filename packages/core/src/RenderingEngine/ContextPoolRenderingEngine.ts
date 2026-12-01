@@ -385,8 +385,6 @@ class ContextPoolRenderingEngine extends BaseRenderingEngine {
       this._animationFrameHandle = null;
     }
 
-    this._scheduleRendersRequestedDuringFrame();
-
     const waiting = viewportsToRender.map((vp) =>
       this._waitsForStorage(vp, renderStart)
     );

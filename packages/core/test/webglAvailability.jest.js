@@ -596,6 +596,41 @@ describe('the end of a wait', () => {
     }
   });
 
+  it('renders after the frame in which a render finds the end of the wait', () => {
+    jest.spyOn(init, 'isCornerstoneInitialized').mockReturnValue(true);
+
+    class Engine extends BaseRenderingEngine {}
+
+    const engine = new Engine('frame-engine');
+    let renderedInFrame = false;
+    let inFrame = false;
+
+    engine.render = jest.fn(() => {
+      renderedInFrame ||= inFrame;
+    });
+
+    try {
+      inFrame = true;
+      eventTarget.dispatchEvent(
+        new CustomEvent(Events.WEBGL_AVAILABILITY_CHANGED, {
+          detail: { blocked: false, sourceTab: 'self' },
+        })
+      );
+      inFrame = false;
+      jest.advanceTimersByTime(0);
+
+      expect(engine.render).toHaveBeenCalledTimes(1);
+      expect(renderedInFrame).toBe(false);
+    } finally {
+      eventTarget.removeEventListener(
+        Events.WEBGL_AVAILABILITY_CHANGED,
+        engine._onWebGLAvailabilityChanged
+      );
+      renderingEngineCache.delete(engine.id);
+      jest.restoreAllMocks();
+    }
+  });
+
   it('does not resolve a waiter of a wait that a listener starts at the end', async () => {
     startWebGLBlock(Date.now() + 1000, 'cooldown');
 

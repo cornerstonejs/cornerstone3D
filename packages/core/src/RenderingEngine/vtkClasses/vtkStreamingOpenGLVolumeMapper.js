@@ -432,9 +432,15 @@ function vtkStreamingOpenGLVolumeMapper(publicAPI, model) {
           }
 
           if (shouldReset) {
-            /** The gate counts the bytes of the format that vtk.js uploads. */
+            /**
+             * The gate counts the bytes of the format that vtk.js uploads.
+             * The extension is asked for in any case, as before, since asking
+             * turns it on in the context.
+             */
+            const contextNorm16Ext =
+              model.context.getExtension('EXT_texture_norm16');
             const norm16Ext = getCanUseNorm16Texture()
-              ? model.context.getExtension('EXT_texture_norm16')
+              ? contextNorm16Ext
               : null;
 
             // Refuse a texture that the device cannot hold.

@@ -422,8 +422,6 @@ class TiledRenderingEngine extends BaseRenderingEngine {
       this._animationFrameHandle = null;
     }
 
-    this._scheduleRendersRequestedDuringFrame();
-
     eventDetailArray.forEach((eventDetail) => {
       // Very small viewports won't have an element
       if (!eventDetail?.element) {
