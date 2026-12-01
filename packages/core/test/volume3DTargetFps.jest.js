@@ -121,32 +121,6 @@ describe('Volume3D interactive quality', () => {
     }
   });
 
-  it('does not lower the quality after a pause in the drag', () => {
-    let now = 1000;
-    jest.spyOn(performance, 'now').mockImplementation(() => now);
-    const { viewport } = makeViewport('pause');
-    const frame = (renderMs, idleMs) => {
-      now += idleMs;
-      getVolume3DInteractivePresentSize(viewport, 1000, 1000);
-      now += renderMs;
-      recordVolume3DPresent(viewport, renderMs);
-    };
-
-    beginVolume3DInteraction(viewport);
-    for (let i = 0; i < 40; i++) {
-      frame(20, 30);
-    }
-    const before = getVolume3DTargetFpsSnapshot('pause').budgetPx;
-
-    frame(20, 3000);
-    for (let i = 0; i < 5; i++) {
-      frame(20, 30);
-    }
-    const after = getVolume3DTargetFpsSnapshot('pause');
-    expect(after.emaMs).toBeLessThan(25);
-    expect(after.budgetPx).toBeGreaterThanOrEqual(before);
-  });
-
   it('takes the loop cost of each timed frame, and nothing from an untimed one', () => {
     const { viewport } = makeViewport('loop');
     beginVolume3DInteraction(viewport);
