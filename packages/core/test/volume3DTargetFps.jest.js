@@ -131,8 +131,26 @@ describe('Volume3D interactive quality', () => {
     }
     expect(budget).toBeGreaterThan(start);
 
+    now += 600; // the user holds still, then releases
     endVolume3DInteraction(viewport);
     expect(getVolume3DTargetFpsSnapshot('mouseup').budgetPx).toBe(budget);
+  });
+
+  it('learns from a short drag at mouseup', () => {
+    let now = 1000;
+    jest.spyOn(performance, 'now').mockImplementation(() => now);
+    const { viewport } = makeViewport('short');
+    beginVolume3DInteraction(viewport);
+    const start = getVolume3DTargetFpsSnapshot('short').budgetPx;
+    for (let i = 0; i < 3; i++) {
+      getVolume3DInteractivePresentSize(viewport, 1000, 1000);
+      now += 10;
+      recordVolume3DPresent(viewport);
+    }
+    endVolume3DInteraction(viewport);
+    expect(getVolume3DTargetFpsSnapshot('short').budgetPx).toBeGreaterThan(
+      start
+    );
   });
 });
 
