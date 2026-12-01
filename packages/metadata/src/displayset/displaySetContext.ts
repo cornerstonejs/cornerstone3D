@@ -197,6 +197,7 @@ const RESERVED_LITERALS = new Set([
   'defined',
 ]);
 const HEX_TAG = /^[0-9A-Fa-f]{8}$/;
+const PRIVATE_HEX_TAG = /^[0-9A-Fa-f]{3}[13579BDFbdf][0-9A-Fa-f]{4}$/;
 
 /** True when the name is a keyword of the DICOM dictionary of dcmjs. */
 export function isTagKeyword(name: string): boolean {
@@ -1406,16 +1407,15 @@ export class ContextProgram {
       }
       case 'declaration': {
         const { attribute, creator } = definition;
-        bound.compute =
-          creator && HEX_TAG.test(attribute)
-            ? (_runtime, instance) =>
-                getPrivateTagValue(
-                  instance,
-                  attribute.slice(0, 4),
-                  creator,
-                  attribute.slice(6, 8)
-                )
-            : (_runtime, instance) => readOwn(instance, attribute);
+        bound.compute = creator
+          ? (_runtime, instance) =>
+              getPrivateTagValue(
+                instance,
+                attribute.slice(0, 4),
+                creator,
+                attribute.slice(6, 8)
+              )
+          : (_runtime, instance) => readOwn(instance, attribute);
         break;
       }
       case 'code': {
@@ -1570,6 +1570,16 @@ export class ContextProgram {
         return invalidAt(
           at(site, 'attribute'),
           `the attribute '${attribute}' is on the deny list of the host, so no rule can read it`
+        );
+      }
+      if (
+        fields.creator !== undefined &&
+        !(fields.creator && PRIVATE_HEX_TAG.test(attribute))
+      ) {
+        return invalidAt(
+          at(site, 'creator'),
+          'expected a non-empty creator, with an attribute that is an 8-digit private (odd group) hex tag',
+          fields.creator
         );
       }
 

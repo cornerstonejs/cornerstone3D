@@ -42,6 +42,12 @@ describe('getPrivateTagValue', () => {
     expect(getPrivateTagValue(dataset, 0x0029, creator, 0x01)).toEqual([
       'value',
     ]);
+    // A padded key of another writer, escaped or with the raw line break.
+    for (const key of ['0029:Line\\nBreak ', '0029:Line\nBreak ']) {
+      expect(
+        getPrivateTagValue({ [key]: { x01: [1] } }, 0x0029, creator, 0x01)
+      ).toEqual([1]);
+    }
   });
 
   it('gives undefined when the creator is absent', () => {

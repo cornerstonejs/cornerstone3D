@@ -9,7 +9,7 @@ export type PrivateTagLocation = {
   key: string;
 };
 
-const BLOCK_KEY = /^([0-9A-Fa-f]{4}):(.+)$/;
+const BLOCK_KEY = /^([0-9A-Fa-f]{4}):(.+)$/s;
 
 function toHex(value: number | string, digits: number): string | undefined {
   if (typeof value === 'number') {
@@ -73,7 +73,7 @@ function findBlock(
     if (
       match &&
       match[1].toUpperCase() === group &&
-      trimCreator(match[2]) === creator &&
+      [keyText, creator].includes(trimCreator(match[2])) &&
       isBlock(dataset[key])
     ) {
       return dataset[key] as Record<string, unknown>;

@@ -4,7 +4,7 @@ import { dicomSplit } from './dicomSplit';
 import { addTypedProvider, getMetaData } from '../../metaData';
 import { MetadataModules } from '../../enums';
 import { isEqual } from '../isEqual';
-import { logging } from '@cornerstonejs/utils';
+import { asArrayFirst, logging } from '@cornerstonejs/utils';
 
 const log = logging.metadataLog.getLogger(
   'metadataProvider',
@@ -67,7 +67,7 @@ function frameAttributes(view, { dataset, frameNumber }) {
   if (view.ImageType !== undefined) {
     attributes.ImageType = dicomSplit(view.ImageType);
   }
-  const detector = dataset.DetectorInformationSequence?.[0];
+  const detector = asArrayFirst(dataset.DetectorInformationSequence);
   const isEnhanced =
     (dataset.PerFrameFunctionalGroupsSequence &&
       dataset.SharedFunctionalGroupsSequence) ||
@@ -120,7 +120,7 @@ const frameOptions = { frameAttributes, frameProperties, privateMacros: true };
  * view is cached on the instance, and the instance is not changed.
  * `frameNumber` is a non-enumerable property of the view.
  * An instance with fewer than 2 frames comes back unchanged, also with
- * functional groups. An undefined frame is frame 1. A frame string such as
+ * functional groups. An undefined or 0 frame is frame 1. A frame string such as
  * '2,3' gives frame 2. A frame number that is not valid for the instance logs
  * a warning and gives the instance.
  */
@@ -128,7 +128,7 @@ export const combineFrameInstance = (frame, instance) => {
   if (!(Number(instance.NumberOfFrames) >= 2)) {
     return instance;
   }
-  const frameNumber = Number.parseInt(frame || 1);
+  const frameNumber = Number.parseInt(frame) || 1;
   try {
     return frameDataset(instance, frameNumber, frameOptions);
   } catch (error) {

@@ -1,7 +1,6 @@
 import { NaturalTagListener } from '../src/utilities/dicomStream/NaturalTagListener';
 import { Tags } from '../src/utilities/Tags';
 
-import { registerDefaultProviders } from '../src/registerDefaultProviders';
 import { getPrivateTagValue } from '@cornerstonejs/utils';
 import { AsyncDicomReader, DicomDict } from '@dcmjs-org/legacy';
 
@@ -72,8 +71,7 @@ describe('NaturalTagListener', () => {
       expect(root.sequence[1].abList).toEqual(abList);
     });
 
-    it('keeps the hex key of a registered private tag', async () => {
-      registerDefaultProviders();
+    it('keeps the hex key of a private tag', async () => {
       const dicomDict = new DicomDict({
         '00020010': { vr: 'UI', Value: ['1.2.840.10008.1.2.1'] },
         '00020002': { vr: 'UI', Value: ['1.2.840.10008.5.1.4.1.1.128'] },

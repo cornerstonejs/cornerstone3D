@@ -6,27 +6,47 @@ const log = logging.loaderLog.getLogger('wadouri');
 
 const EXPLICIT_BIG_ENDIAN = '1.2.840.10008.1.2.2';
 
-/**
- * dicom-parser keeps Explicit VR Big Endian pixel data in file byte order. The
- * decoders take little endian words, as dcmjs 1.x gives them (NAT-U-BIN-7), so
- * swap the frame copy here, where the data leaves dicom-parser.
- */
-function toLittleEndianWords(
-  dataSet: DataSet,
-  frame: Uint8Array,
-  wordBytes: number
-): Uint8Array {
-  if (dataSet.string('x00020010') !== EXPLICIT_BIG_ENDIAN) {
-    return frame;
+/** Bytes per word of the Pixel Data VR; a missing VR is OW, as in dcmjs. */
+function getWordBytes(vr?: string): number {
+  if (vr === 'OB') {
+    return 1;
   }
-  for (let i = 0; i + wordBytes <= frame.length; i += wordBytes) {
+  return vr === 'OF' || vr === 'OL' ? 4 : vr === 'OD' || vr === 'OV' ? 8 : 2;
+}
+
+/**
+ * Copies `length` bytes at `start` of the pixel data. dicom-parser keeps
+ * Explicit VR Big Endian pixel data in file byte order; the decoders take
+ * little endian words, as dcmjs 1.x gives them (NAT-U-BIN-7). The swap width
+ * is the word of the VR (OW is 16 bit, also for 8, 1 or 32 bit pixels).
+ */
+function readFrameBytes(
+  dataSet: DataSet,
+  pixelDataElement,
+  start: number,
+  length: number
+): Uint8Array {
+  const wordBytes =
+    dataSet.string('x00020010') === EXPLICIT_BIG_ENDIAN
+      ? getWordBytes(pixelDataElement.vr)
+      : 1;
+  const first = start - (start % wordBytes);
+  const end = Math.ceil((start + length) / wordBytes) * wordBytes;
+  const offset = pixelDataElement.dataOffset;
+  const bytes = new Uint8Array(
+    dataSet.byteArray.buffer.slice(offset + first, offset + end)
+  );
+  if (wordBytes === 1) {
+    return bytes;
+  }
+  for (let i = 0; i + wordBytes <= bytes.length; i += wordBytes) {
     for (let lo = i, hi = i + wordBytes - 1; lo < hi; lo++, hi--) {
-      const byte = frame[lo];
-      frame[lo] = frame[hi];
-      frame[hi] = byte;
+      const byte = bytes[lo];
+      bytes[lo] = bytes[hi];
+      bytes[hi] = byte;
     }
   }
-  return frame;
+  return bytes.slice(start - first, start - first + length);
 }
 
 /**
@@ -76,55 +96,37 @@ function getUncompressedImageFrame(
   const pixelDataOffset = pixelDataElement.dataOffset;
   const pixelsPerFrame = rows * columns * samplesPerPixel;
 
-  let frameOffset;
-
-  if (bitsAllocated === 8) {
-    frameOffset = pixelDataOffset + frameIndex * pixelsPerFrame;
-    if (frameOffset >= dataSet.byteArray.length) {
+  const bytesPerPixel = { 8: 1, 16: 2, 32: 4 }[bitsAllocated];
+  if (bytesPerPixel) {
+    const frameStart = frameIndex * pixelsPerFrame * bytesPerPixel;
+    if (pixelDataOffset + frameStart >= dataSet.byteArray.length) {
       throw new Error('frame exceeds size of pixelData');
     }
-
-    return new Uint8Array(
-      dataSet.byteArray.buffer.slice(frameOffset, frameOffset + pixelsPerFrame)
-    );
-  } else if (bitsAllocated === 16) {
-    frameOffset = pixelDataOffset + frameIndex * pixelsPerFrame * 2;
-    if (frameOffset >= dataSet.byteArray.length) {
-      throw new Error('frame exceeds size of pixelData');
-    }
-
-    return toLittleEndianWords(
+    return readFrameBytes(
       dataSet,
-      new Uint8Array(
-        dataSet.byteArray.buffer.slice(
-          frameOffset,
-          frameOffset + pixelsPerFrame * 2
-        )
-      ),
-      2
+      pixelDataElement,
+      frameStart,
+      pixelsPerFrame * bytesPerPixel
     );
-  } else if (bitsAllocated === 1) {
-    frameOffset = pixelDataOffset + frameIndex * pixelsPerFrame * 0.125;
+  }
+  if (bitsAllocated === 1) {
+    const frameOffset = pixelDataOffset + frameIndex * pixelsPerFrame * 0.125;
     if (frameOffset >= dataSet.byteArray.length) {
       throw new Error('frame exceeds size of pixelData');
     }
-
-    return unpackBinaryFrame(dataSet.byteArray, frameOffset, pixelsPerFrame);
-  } else if (bitsAllocated === 32) {
-    frameOffset = pixelDataOffset + frameIndex * pixelsPerFrame * 4;
-    if (frameOffset >= dataSet.byteArray.length) {
-      throw new Error('frame exceeds size of pixelData');
+    if (dataSet.string('x00020010') !== EXPLICIT_BIG_ENDIAN) {
+      return unpackBinaryFrame(dataSet.byteArray, frameOffset, pixelsPerFrame);
     }
-
-    return toLittleEndianWords(
+    const pixelData = readFrameBytes(
       dataSet,
-      new Uint8Array(
-        dataSet.byteArray.buffer.slice(
-          frameOffset,
-          frameOffset + pixelsPerFrame * 4
-        )
-      ),
-      4
+      pixelDataElement,
+      0,
+      pixelDataElement.length
+    );
+    return unpackBinaryFrame(
+      pixelData,
+      frameOffset - pixelDataOffset,
+      pixelsPerFrame
     );
   }
 

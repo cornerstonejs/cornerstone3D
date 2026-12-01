@@ -1280,7 +1280,8 @@ displaySetRuleOrder }`. A host gives it to `createDisplaySetSplitRules` as
   creator. It reads the dcmjs 1.0 private block
   (`"0019:SIEMENS MR HEADER": { "x10": ... }`), also in a copy of the instance,
   and the 8-digit hex keys of other naturalizers. A declaration with no
-  `creator` reads the hex key only.
+  `creator` reads the hex key only. The compiler rejects an empty `creator`,
+  and a `creator` with an attribute that is not an 8-digit odd-group hex tag.
 
 ### Example 8: the code form
 

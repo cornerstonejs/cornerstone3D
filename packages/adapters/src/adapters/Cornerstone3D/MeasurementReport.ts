@@ -340,9 +340,11 @@ export default class MeasurementReport {
     const { ReferencedSOPInstanceUID } = ReferencedSOPSequence;
     // VM 1-n: dcmjs 1.0 naturalizes it as a list, also for one value.
     const ReferencedFrameNumber =
-      cornerstoneUtilities.asArrayFirst(
-        ReferencedSOPSequence.ReferencedFrameNumber
-      ) ?? 1;
+      Number(
+        cornerstoneUtilities.asArrayFirst(
+          ReferencedSOPSequence.ReferencedFrameNumber
+        )
+      ) || 1;
 
     const referencedImageId =
       sopInstanceUIDToImageIdMap[
@@ -772,10 +774,19 @@ export default class MeasurementReport {
     // Merge the derived dataset with the content from the Measurement Report
     report.dataset = Object.assign(report.dataset, contentItem);
     report.dataset._meta = _meta;
-    report.dataset.CodingSchemeIdentificationSequence = [
+    const codingSchemes = [
       ...toArray(report.dataset.CodingSchemeIdentificationSequence),
-      CS3D_CODING_SCHEME,
     ];
+    if (
+      !codingSchemes.some(
+        (scheme) =>
+          scheme?.CodingSchemeDesignator ===
+          CS3D_CODING_SCHEME.CodingSchemeDesignator
+      )
+    ) {
+      codingSchemes.push(CS3D_CODING_SCHEME);
+    }
+    report.dataset.CodingSchemeIdentificationSequence = codingSchemes;
     report.dataset.SpecificCharacterSet ??= 'ISO_IR 192';
 
     report.dataset.InstanceNumber ||= options.InstanceNumber || 1;

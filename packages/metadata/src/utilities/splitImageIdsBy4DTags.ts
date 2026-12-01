@@ -396,16 +396,20 @@ function getPrivateValue(
   creator: string,
   element: string
 ) {
+  const creatorKey = new RegExp(`^${group}(:|00[1-9A-F][0-9A-F]$)`, 'i');
+  let hasCreators = false;
   for (const type of [MetadataModules.INSTANCE, MetadataModules.NATURALIZED]) {
-    const value = getPrivateTagValue(
-      metaData.get(type, imageId),
-      group,
-      creator,
-      element
-    );
+    const instance = metaData.get(type, imageId);
+    const value = getPrivateTagValue(instance, group, creator, element);
     if (value !== undefined) {
       return value;
     }
+    hasCreators ||=
+      !!instance && Object.keys(instance).some((key) => creatorKey.test(key));
+  }
+  // The creators of the group are known, so a hex tag can be another creator's.
+  if (hasCreators) {
+    return undefined;
   }
   const hexTag = `${group}10${element}`.toUpperCase();
   return (

@@ -100,6 +100,12 @@ describe('combineFrameInstance fallbacks', () => {
     expect(combineFrameInstance('2,3', multi).ImagePositionPatient).toEqual([
       0, 0, 2,
     ]);
+    // A 0 frame number, as a number or as a string, is frame 1.
+    for (const frame of [0, '0']) {
+      expect(combineFrameInstance(frame, multi).ImagePositionPatient).toEqual([
+        0, 0, 1,
+      ]);
+    }
   });
 });
 
