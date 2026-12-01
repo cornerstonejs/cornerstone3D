@@ -162,9 +162,8 @@ export type RenderPlanChangedEventDetail = {
  *
  * A display set that is drawn from its images shows them in their own
  * plane. Asked for another plane, a planar viewport moves it to the volume of
- * its images in place when they form a regular grid
- * (`PlanarViewport.ensureVolume`); when they do not, the orientation of the
- * view state stays as it is.
+ * its images in place when they form a regular grid; when they do not, the
+ * orientation of the view state stays as it is.
  */
 export type PlanarOrientation =
   | OrientationAxis.ACQUISITION
@@ -203,7 +202,8 @@ export interface PlanarDisplaySetDescriptor extends DisplaySetDescriptor {
  * options are of this mount only, so one display set can show its images in
  * one viewport and a cut of its volume in another under the same id.
  *
- * There is no mode. The mount draws the images of the display set (the
+ * There is no mode: a mount that still passes `mode` is ignored, with one
+ * warning on the console. The mount draws the images of the display set (the
  * frame path) unless one of these holds, and then it draws cuts of the
  * volume of the images (the volume path):
  * - the display set is registered with a `volumeId` and no image ids;
@@ -220,8 +220,8 @@ export interface PlanarDisplaySetDescriptor extends DisplaySetDescriptor {
  * that form none draws the images when it is their plane, and fails the
  * mount otherwise. A `volumeId` of the display set or of these options never
  * chooses the volume. A display set that is mounted on its images moves to
- * the volume in place later, when the pane is asked for what only a volume
- * draws (`PlanarViewport.ensureVolume`).
+ * the volume in place later, by itself, when the pane is asked for what only
+ * a volume draws. The application has nothing to call for it.
  */
 export interface PlanarMountOptions {
   /**

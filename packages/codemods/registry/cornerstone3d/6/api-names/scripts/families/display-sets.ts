@@ -13,7 +13,6 @@ import {
   referencesOf,
   removeProperty,
   removeStatement,
-  statementOfCall,
   staticKeyName,
   topLevelCoreTypes,
   unwrap,
@@ -29,7 +28,6 @@ import {
   pathOf,
   receiverEvidence,
   report,
-  unboundPath,
 } from '../rules.ts';
 import type { Rules, Run } from '../rules.ts';
 
@@ -140,10 +138,11 @@ export const THREE_D_MODES = new Set(['vtkVolume3d', 'vtkGeometry3d']);
 /**
  * Display sets: the registry (`displaySetRegistry.add` in place of the beta
  * metadata provider), `displaySetId` in place of `dataId`, the deleted
- * `kind` of a registered display set, `ensureVolume()` after the mount of a
- * display set registered with a `volumeId`, the deleted `mode` of a planar
- * mount, and `initialImageIdIndex` from the registration to the mount
- * (lanes N2, DS1 to DS3, MODE1).
+ * `kind` of a registered display set, the deleted `mode` of a planar mount,
+ * and `initialImageIdIndex` from the registration to the mount (lanes N2,
+ * DS1 to DS3, MODE1). A display set registered with a `volumeId` needs
+ * nothing at its mounts: a planar viewport decides by itself whether it
+ * draws the images or their volume (ticket #98).
  */
 export const rules: Rules = {
   exports: [{ namespace: 'utilities', name: OLD_NAME, moveTo: REGISTRY }],
@@ -176,8 +175,6 @@ export const rules: Rules = {
  * (`run.handled`), and the tables leave it.
  */
 export function rewrite(run: Run): void {
-  reportUnboundRegistrations(run);
-
   if (!importsCornerstone(run)) {
     return;
   }
@@ -1442,25 +1439,11 @@ function projectionSnapshotEvidence(node: Node): Evidence {
 }
 
 /**
- * The text of a registration with a `volumeId` whose planar mounts the file
- * does not show, word for word in the guide.
- */
-const VOLUME_ID_NO_MOUNT =
-  'a volumeId no longer makes a planar viewport show a volume: the viewport draws the images of this display set unless its mount, or the viewport, names an orientation other than ACQUISITION (setDisplaySets({ displaySetId, options: { orientation } })) or the code calls await viewport.ensureVolume() after the mount; a 3D viewport shows it as before';
-
-/**
- * The text of a mount of such a registration that the step cannot write,
- * with the reason in front.
- */
-const VOLUME_ID_MOUNT =
-  'give it an orientation other than ACQUISITION or call await viewport.ensureVolume() after it to show the volume, a volumeId no longer makes a planar viewport show one';
-
-/**
  * The text of a `mode` mount option that the step cannot take away, word for
  * word in the guide.
  */
 const MODE_REMOVED =
-  "a planar mount has no mode in 6.0: delete it; for mode: 'volume' give the mount an orientation other than ACQUISITION, or call await viewport.ensureVolume() after the mount when it shows the plane of the images";
+  'a planar mount has no mode in 6.0: delete it; the viewport decides by itself whether it draws the images or their volume, and the picture is the same, so name an orientation other than ACQUISITION only to show another plane';
 
 /** The family of each core viewport type that a mount can name. */
 const FAMILY_OF_TYPE: Record<string, ViewportFamily> = {
@@ -1521,24 +1504,15 @@ const INDEX_NOT_MOVED =
  * file with the same id, on a viewport that the file shows to be
  * Cornerstone's and not of another family than planar (`mountBlocker`).
  *
- * - A registration on the beta registry with a `volumeId` and its image
- *   ids: `await viewport.ensureVolume()` after each mount that names no
- *   plane (`ensureVolumeAfter`), as a `volumeId` made a planar viewport show
- *   a volume and a mount of 6.0 with no orientation draws the images. A
- *   registration with no such mount in the file, and a mount that the step
- *   cannot write, are reported. A registration with a `volumeId` and no
- *   image ids shows a volume as it is. A registration on
- *   `displaySetRegistry` is 6.0 code, as no released Cornerstone had the
- *   name (the 5.x steps write it with `ensureVolume()` after every mount
- *   that the file does not show to be 3D): its mounts mean what they say, so
- *   a second run changes nothing.
- * - A registration with `initialImageIdIndex`: the key moves to the options
- *   of every planar mount of the display set in the file
- *   (`initialIndexMove`); a mount that names it already keeps its own. When
- *   it cannot move to all of them, nothing moves and the registration is
- *   reported as manual.
+ * A registration with `initialImageIdIndex`: the key moves to the options
+ * of every planar mount of the display set in the file
+ * (`initialIndexMove`); a mount that names it already keeps its own. When it
+ * cannot move to all of them, nothing moves and the registration is
+ * reported as manual.
  *
- * The two go into one edit of each mount, so they do not overlap.
+ * A registration with a `volumeId` and its image ids needs nothing at its
+ * mounts: a planar viewport decides by itself whether it draws the images
+ * or their volume, and the picture is the same.
  */
 function rewriteRegisteredMounts(run: Run): void {
   const mounts = mountsOf(run);
@@ -1566,38 +1540,21 @@ function rewriteRegisteredMounts(run: Run): void {
       continue;
     }
 
-    const { keys, hasSpread } = objectEntries(object);
-    const asVolume =
-      registryPath(member.field('object')) === OLD_REGISTRY &&
-      keys.includes('volumeId') &&
-      (keys.includes('imageIds') || hasSpread);
+    const { keys } = objectEntries(object);
     const own = mounts.filter((mount) => isSameId(mount.id, id));
     const index = keys.includes('initialImageIdIndex')
       ? initialIndexMove(run, call, descriptor, object, own)
       : undefined;
 
-    if (!asVolume && !index) {
+    if (!index) {
       continue;
     }
 
-    if (asVolume && !own.length) {
-      report(
-        run,
-        'review',
-        `displaySetRegistry.add: ${VOLUME_ID_NO_MOUNT}`,
-        call
-      );
-    }
-
     for (const mount of own) {
-      writeMountOptions(run, mount, asVolume, index?.text);
+      writeMountOptions(run, mount, index.text);
     }
 
-    if (asVolume) {
-      ensureVolumeAfterMounts(run, own, 'a registration with a volumeId');
-    }
-
-    if (index && run.edits.add(index.removal)) {
+    if (run.edits.add(index.removal)) {
       noteRewritten(
         run,
         'displaySetRegistry.add: initialImageIdIndex -> the options of its planar mounts',
@@ -1605,261 +1562,6 @@ function rewriteRegisteredMounts(run: Run): void {
       );
     }
   }
-}
-
-/**
- * Reports the mounts of a display set that the beta registry, by a name
- * that the file binds nowhere, registers with a `volumeId` and image ids, as
- * in a code block of a page whose import is in another block. The file does
- * not show that the registry or the viewport is Cornerstone's, so the step
- * writes nothing, as for every name that such a file does not bind
- * (`unboundPath`). A mount that names a plane, or that is not planar, is left;
- * a registration with no mount in the file is reported where it is. A
- * registration on `displaySetRegistry` is 6.0 code, here as in a file that
- * imports it (`rewriteRegisteredMounts`).
- */
-function reportUnboundRegistrations(run: Run): void {
-  let mounts: Mount[] | undefined;
-
-  for (const member of run.rootNode.findAll({
-    rule: {
-      kind: 'member_expression',
-      has: { field: 'property', regex: '^add$' },
-    },
-  })) {
-    const call = member.parent();
-    const path = unboundPath(member.field('object'));
-
-    if (
-      path !== OLD_REGISTRY ||
-      call?.kind() !== 'call_expression' ||
-      call.field('function')?.id() !== member.id()
-    ) {
-      continue;
-    }
-
-    const [id, descriptor] = argumentsOf(call);
-    const object = descriptor ? literalObjectOf(descriptor) : undefined;
-    const entries = object ? objectEntries(object) : undefined;
-
-    if (
-      !id ||
-      !entries?.keys.includes('volumeId') ||
-      !(entries.keys.includes('imageIds') || entries.hasSpread)
-    ) {
-      continue;
-    }
-
-    const unbound = `the file does not bind ${path.split('.')[0]}; if it is Cornerstone's`;
-
-    mounts ??= mountsOf(run);
-
-    const own = mounts.filter((mount) => isSameFragmentId(mount.id, id));
-
-    if (!own.length) {
-      report(
-        run,
-        'review',
-        `${path}.add: ${unbound}, ${VOLUME_ID_NO_MOUNT}`,
-        call
-      );
-    }
-
-    for (const mount of own.filter((mount) => !choosesItsPath(mount))) {
-      report(
-        run,
-        'review',
-        `${methodName(mount)}: ${unbound} and the viewport is planar, ${VOLUME_ID_MOUNT}`,
-        mount.call
-      );
-    }
-  }
-}
-
-/**
- * Tells whether two ids of a code block name one display set: as
- * `isSameId` does, or as one name that the block declares nowhere, such as
- * the `displaySetId` of an earlier block of a page.
- */
-function isSameFragmentId(a: Node, b: Node): boolean {
-  const left = unwrap(a);
-  const right = unwrap(b);
-  const isUnboundName = (node: Node) =>
-    (node.kind() === 'identifier' ||
-      node.kind() === 'shorthand_property_identifier') &&
-    !declarationNodeOf(node);
-
-  return (
-    isSameId(a, b) ||
-    (isUnboundName(left) &&
-      isUnboundName(right) &&
-      left.text() === right.text())
-  );
-}
-
-/**
- * Tells whether a mount needs nothing more to show a volume: its options
- * name a plane (`namesAPlane`), a literal `renderMode` of the 3D viewport,
- * or the file shows a viewport of another family than planar.
- */
-function choosesItsPath(mount: Mount): boolean {
-  const options = mount.options ? unwrap(mount.options) : undefined;
-  const entries =
-    options?.kind() === 'object' ? objectEntries(options) : undefined;
-  const renderMode = entries?.pairs.get('renderMode')?.field('value');
-  const family = mountFamily(mount.receiver);
-
-  return Boolean(
-    namesAPlane(mount) ||
-      (renderMode?.kind() === 'string' &&
-        THREE_D_MODES.has(renderMode.text().slice(1, -1))) ||
-      (family && family !== 'planar' && family !== 'mixed')
-  );
-}
-
-/**
- * Tells whether the options of a mount name an orientation other than
- * ACQUISITION, so the mount of 6.0 shows a cut of the volume: an
- * `orientation` whose value is not the acquisition (`ACQUISITION` of the
- * enum or the string `'acquisition'`). A value that the step cannot read,
- * such as a name, counts: the application chose it.
- */
-function namesAPlane(mount: Mount): boolean {
-  const options = mount.options ? unwrap(mount.options) : undefined;
-  const entries =
-    options?.kind() === 'object' ? objectEntries(options) : undefined;
-  const pair = entries?.pairs.get('orientation');
-  const value = pair?.field('value');
-
-  if (!entries?.keys.includes('orientation')) {
-    return false;
-  }
-
-  if (!value) {
-    return true;
-  }
-
-  const text = unwrap(value).text();
-
-  return !(/\bACQUISITION$/.test(text) || /^['"`]acquisition['"`]$/.test(text));
-}
-
-/** The statements that already got an `ensureVolume()` after them, by run. */
-const ensuredStatements = new WeakMap<Run, Set<number>>();
-
-/**
- * Writes `await <viewport>.ensureVolume()` after the mounts of a display set
- * that showed a volume before and whose mount of 6.0 would draw the images:
- * one for each `setDisplaySets` call whose first entry (its source) is such
- * a mount and names no plane, as an overlay follows its source to the
- * volume, and `ensureVolume(<id>)` after an `addDisplaySet` that names no
- * plane. A mount that is not an awaited statement, whose viewport is not a
- * name that can be written twice, or that the step cannot write
- * (`mountBlocker`) is reported for review. A mount of another family is
- * left.
- */
-function ensureVolumeAfterMounts(
-  run: Run,
-  mounts: Mount[],
-  label: string
-): void {
-  for (const mount of mounts) {
-    const blocker = mountBlocker(run, mount);
-    const isAdd = methodName(mount) === 'addDisplaySet';
-
-    if (
-      blocker === 'other family' ||
-      namesAPlane(mount) ||
-      hasMode(mount) ||
-      (!isAdd && !isFirstEntry(mount))
-    ) {
-      continue;
-    }
-
-    if (blocker && blocker !== NOT_A_LITERAL) {
-      continue;
-    }
-
-    ensureVolumeAfter(run, mount, label, isAdd ? mount.id.text() : '');
-  }
-}
-
-/** Tells whether the options of a mount say `mode`, which has its own rule. */
-function hasMode(mount: Mount): boolean {
-  const options = mount.options ? unwrap(mount.options) : undefined;
-
-  return Boolean(
-    options?.kind() === 'object' && objectEntries(options).keys.includes('mode')
-  );
-}
-
-/** The reason of `mountBlocker` for options that are no literal. */
-const NOT_A_LITERAL = 'the options are not a literal that the step can extend';
-
-/** Tells whether a mount is the first entry of its `setDisplaySets` call. */
-function isFirstEntry(mount: Mount): boolean {
-  const first = methodCall(mount.call)?.args.flatMap(spreadEntries)[0];
-
-  return Boolean(first && unwrap(first).id() === mount.holder.id());
-}
-
-/**
- * Writes `await <viewport>.ensureVolume(<argument>)` after the statement of
- * one mount, once for a statement, or reports the mount for review when it
- * is not an awaited statement or its viewport cannot be written twice.
- */
-function ensureVolumeAfter(
-  run: Run,
-  mount: Mount,
-  label: string,
-  argument: string
-): void {
-  const statement = statementOfCall(mount.call);
-  const ensured = ensuredStatements.get(run) ?? new Set<number>();
-
-  ensuredStatements.set(run, ensured);
-
-  if (!statement?.awaited || !isRepeatable(unwrap(mount.receiver))) {
-    report(
-      run,
-      'review',
-      `${methodName(mount)}: ${statement?.awaited ? 'the viewport is not a name' : 'the mount is not an awaited statement'}, ${VOLUME_ID_MOUNT}`,
-      mount.call
-    );
-
-    return;
-  }
-
-  const after = statement.statement.range().end.index;
-
-  if (!argument && ensured.has(after)) {
-    return;
-  }
-
-  ensured.add(after);
-
-  const edit: Edit = {
-    startPos: after,
-    endPos: after,
-    insertedText: `\n${indentOf(run.rootNode, statement.statement)}await ${unwrap(mount.receiver).text()}.ensureVolume(${argument});`,
-  };
-
-  if (!run.edits.add(edit)) {
-    report(
-      run,
-      'review',
-      `${methodName(mount)}: another rewrite of the line overlaps it, ${VOLUME_ID_MOUNT}`,
-      mount.call
-    );
-
-    return;
-  }
-
-  noteRewritten(
-    run,
-    `${methodName(mount)}: ${label} -> await viewport.ensureVolume() after the mount`,
-    mount.call
-  );
 }
 
 /**
@@ -1901,14 +1603,10 @@ function removeModeOption(mount: Mount, options: Node, pair: Node): Edit {
  * Takes the `mode` option out of the planar mounts of the file: 6.0 has no
  * mode, the mount decides by its orientation.
  *
- * - `mode: 'stack'` and `mode: 'auto'`: the key is deleted.
- * - `mode: 'volume'` beside an orientation other than ACQUISITION
- *   (`namesAPlane`): the key is deleted, the orientation says it.
- * - `mode: 'volume'` with no orientation, or with ACQUISITION: the key is
- *   deleted and `await <viewport>.ensureVolume()` goes after the awaited
- *   mount (`ensureVolumeAfter`); a mount that cannot take it is reported
- *   for review. In a `setDisplaySets` call only the first entry, its source,
- *   gets it: an overlay follows its source to the volume.
+ * - `mode: 'stack'`, `mode: 'auto'` and `mode: 'volume'`: the key is
+ *   deleted. Nothing is written for `mode: 'volume'`: the viewport decides
+ *   by itself whether it draws the images or their volume, and the picture
+ *   is the same.
  * - a `mode` whose value is no string of these three, and a mount whose
  *   viewport the file does not show to be planar: reported, nothing changes.
  *
@@ -1976,21 +1674,6 @@ function rewriteMountModes(run: Run): void {
       `${methodName(mount)}: mode: '${mode}' -> deleted`,
       pair
     );
-
-    const isAdd = methodName(mount) === 'addDisplaySet';
-
-    if (
-      mode === 'volume' &&
-      !namesAPlane(mount) &&
-      (isAdd || isFirstEntry(mount))
-    ) {
-      ensureVolumeAfter(
-        run,
-        mount,
-        "mode: 'volume' with no plane",
-        isAdd ? mount.id.text() : ''
-      );
-    }
   }
 }
 
@@ -2204,35 +1887,17 @@ function mountBlocker(run: Run, mount: Mount): string | undefined {
 
 /**
  * Writes in the options of one mount the moved `initialImageIdIndex`
- * (`index`, unless the options say it). A mount of a registration that
- * showed a volume (`asVolume`) and that the step cannot judge is reported
- * (the move of the index was refused before, by `initialIndexMove`); what
- * such a mount needs to show a volume is written by
- * `ensureVolumeAfterMounts`. In options with a spread the key goes first, so
- * a key of the spread still wins.
+ * (`index`, unless the options say it). A mount that the step cannot judge
+ * is left (the move of the index was refused before, by
+ * `initialIndexMove`). In options with a spread the key goes first, so a
+ * key of the spread still wins.
  */
 function writeMountOptions(
   run: Run,
   mount: Mount,
-  asVolume: boolean,
   index: string | undefined
 ): void {
-  const blocker = mountBlocker(run, mount);
-
-  if (blocker === 'other family') {
-    return;
-  }
-
-  if (blocker) {
-    if (asVolume && blocker !== NOT_A_LITERAL && !namesAPlane(mount)) {
-      report(
-        run,
-        'review',
-        `${methodName(mount)}: ${blocker}, if it is a planar viewport ${VOLUME_ID_MOUNT}`,
-        mount.call
-      );
-    }
-
+  if (mountBlocker(run, mount)) {
     return;
   }
 

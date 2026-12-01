@@ -87,9 +87,6 @@ const UNREACHABLE = {
     'a behaviour change: a mounted viewport no longer reads the registration again',
   Volume3DRequestedRenderMode:
     'the type of the renderMode mount option, which render-modes deletes or reports; the type was not exported at 6.0.0-beta.2',
-  'viewport.getCurrentMode()':
-    "a changed answer, not a name: a 3D viewport that shows a surface says 'geometry3d'",
-  "'unknown'": "a changed answer, not a name: 'geometry3d' in its place",
   'tools/displayTools/Labelmap':
     'the folder of the modules of the rows below it, which have their rules',
 };

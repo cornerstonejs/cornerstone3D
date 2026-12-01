@@ -33,8 +33,10 @@ copying camera objects between viewport families.
 ## Planar viewport
 
 `PlanarViewport`, made with `ViewportType.PLANAR`. One class shows a stack of
-images or a slice of a volume. What it shows decides how it behaves, and
-`viewport.getCurrentMode()` says `'stack'`, `'volume'` or `'empty'`.
+images or a slice of a volume. The application says what to show and where;
+the viewport decides whether it draws the images or their volume, and the
+picture is the same either way. `viewport.getRenderPlan()` reports how each
+layer is drawn.
 
 - **Stack mode**: the mount names no orientation, or `ACQUISITION`, and the
   viewport draws the images of the display set. Suitable for
@@ -46,9 +48,9 @@ images or a slice of a volume. What it shows decides how it behaves, and
   images), asks for a slab, or shows a display set whose volume is a dynamic
   volume of the cache or that is registered with a `volumeId` and no image
   ids. A `volumeId` names the volume and never chooses it. A viewport in
-  stack mode moves to volume mode in place when it is asked for another
-  plane or a slab, or by `await viewport.ensureVolume()`; it does not go
-  back before the next `setDisplaySets`. Suitable for
+  stack mode moves to volume mode in place by itself when it is asked for
+  another plane or a slab, or when a tool needs the volume (Crosshairs); it
+  does not go back before the next `setDisplaySets`. Suitable for
   rendering a volumetric data which is considered as one 3D image. It enables
   Multi-planar reformation or reconstruction (MPR) by design, in which you can
   visualize the volume from various different orientations without addition

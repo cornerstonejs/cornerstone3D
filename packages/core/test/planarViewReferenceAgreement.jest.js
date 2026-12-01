@@ -3,7 +3,7 @@ import {
   fakeImageLoader,
   fakeMetaDataProvider,
 } from '../../../utils/test/testUtilsImageLoader';
-import { describe, it, expect, afterEach } from '@jest/globals';
+import { describe, it, expect, afterEach, jest } from '@jest/globals';
 import { displaySetRegistry } from '@cornerstonejs/metadata';
 import { createPlanarViewportOnStandInEngine } from './utils/planarViewportOnStandInEngine';
 import {
@@ -32,9 +32,12 @@ function setSize(element, width, height) {
   });
 }
 
-/** Image ids of six 16 by 16 axial images, one per millimetre. */
-function createImageIds(name = 'agreement') {
-  return [0, 1, 2, 3, 4, 5].map(
+/**
+ * Image ids of 16 by 16 axial images at the given positions in millimetres,
+ * by default six, one per millimetre.
+ */
+function createImageIds(name = 'agreement', sliceIndices = [0, 1, 2, 3, 4, 5]) {
+  return sliceIndices.map(
     (sliceIndex) =>
       `fakeImageLoader:${encodeURIComponent(
         JSON.stringify({
@@ -169,7 +172,7 @@ describe('setViewReference and isReferenceViewable of a stack agree', () => {
     metaData.removeAllProviders();
   });
 
-  async function mountStack() {
+  async function mountStack(imageIds = createImageIds()) {
     window.devicePixelRatio = 1;
     init({});
     setRenderBackend('cpu');
@@ -188,8 +191,6 @@ describe('setViewReference and isReferenceViewable of a stack agree', () => {
       element,
       'agreement'
     ));
-
-    const imageIds = createImageIds();
 
     displaySetRegistry.add(DISPLAY_SET_ID, { imageIds });
     await viewport.setDisplaySets({
@@ -239,6 +240,72 @@ describe('setViewReference and isReferenceViewable of a stack agree', () => {
       expect(JSON.stringify(viewport.getViewState())).toBe(before);
     }
   );
+
+  it.each(kinds)(
+    'moves nothing for a reference that is not viewable with orientation and navigation, and takes a reference of another plane, which it turns to: %s',
+    async (kind) => {
+      const { viewport, imageIds } = await mountStack();
+      const reference = references(imageIds, createImageIds('other'))[kind];
+      const options = { withNavigation: true, withOrientation: true };
+
+      if (kind === OTHER_PLANE) {
+        expect(viewport.isReferenceViewable(reference, options)).toBe(true);
+        expect(
+          viewport.isReferenceViewable(reference, { withNavigation: true })
+        ).toBe(false);
+
+        viewport.setViewReference(reference);
+
+        expect(viewport.getViewState().orientation).toEqual({
+          viewPlaneNormal: reference.viewPlaneNormal,
+        });
+
+        return;
+      }
+
+      if (viewport.isReferenceViewable(reference, options)) {
+        return;
+      }
+
+      const before = JSON.stringify(viewport.getViewState());
+
+      viewport.setViewReference(reference);
+
+      expect(viewport.getCurrentImageIdIndex()).toBe(START);
+      expect(JSON.stringify(viewport.getViewState())).toBe(before);
+    }
+  );
+
+  it('does not read withOrientation on images that form no regular grid, which setViewReference does not turn', async () => {
+    const { viewport, imageIds } = await mountStack(
+      createImageIds('agreement-uneven', [0, 1, 2, 3, 7, 8])
+    );
+    const reference = references(imageIds, createImageIds('other'))[
+      OTHER_PLANE
+    ];
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+
+    try {
+      expect(
+        viewport.isReferenceViewable(reference, {
+          withNavigation: true,
+          withOrientation: true,
+        })
+      ).toBe(false);
+      expect(viewport.isReferenceViewable(reference, { asVolume: true })).toBe(
+        true
+      );
+
+      const before = JSON.stringify(viewport.getViewState());
+
+      viewport.setViewReference(reference);
+
+      expect(JSON.stringify(viewport.getViewState())).toBe(before);
+      expect(viewport.getCurrentImageIdIndex()).toBe(START);
+    } finally {
+      warn.mockRestore();
+    }
+  });
 
   it('takes a slice index only of the display set of the stack or of none', async () => {
     const { viewport, imageIds } = await mountStack();

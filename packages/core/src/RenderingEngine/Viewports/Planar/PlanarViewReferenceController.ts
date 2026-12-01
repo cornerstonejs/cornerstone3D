@@ -727,6 +727,50 @@ class PlanarViewReferenceController {
     );
   }
 
+  /**
+   * Whether `setViewReference` of a reference turns a source that is drawn
+   * from its images to another plane (`turnToViewReference` of the host): it
+   * resolves to the source, or to an overlay whose reference the source
+   * takes, it names no image, and its `viewPlaneNormal` is not the plane of
+   * the image on display (`asksForAnotherPlane`). Whether the images can
+   * move to their volume is not asked here. Changes nothing.
+   */
+  turnsTo(viewRef: ViewReference): boolean {
+    if (!viewRef || hasNonFiniteViewReferenceGeometry(viewRef)) {
+      return false;
+    }
+
+    const targetContext = this.resolveViewReferenceContext(viewRef);
+    const sourceContext = this.getCurrentPlanarReferenceContext();
+
+    if (
+      !targetContext ||
+      !sourceContext ||
+      !isImageRenderMode(sourceContext.rendering?.renderMode)
+    ) {
+      return false;
+    }
+
+    const reference =
+      sourceContext.displaySetId !== targetContext.displaySetId
+        ? this.getSourceReferenceForOverlay(viewRef, sourceContext)
+        : viewRef;
+
+    if (
+      reference.referencedImageId ||
+      reference.referencedImageURI ||
+      !this.isInFrameOfReference(reference, sourceContext)
+    ) {
+      return false;
+    }
+
+    return this.asksForAnotherPlane(
+      sourceContext,
+      reference,
+      this.getImageIdsForReferenceContext(sourceContext)
+    );
+  }
+
   private applyViewReferenceToCurrentBinding(viewRef: ViewReference): boolean {
     const referenceContext = this.getCurrentPlanarReferenceContext();
 
@@ -778,8 +822,8 @@ class PlanarViewReferenceController {
    * a volume draws: the source moves to the volume of its images in place
    * and then goes to the reference (`turnToViewReference` of the host). It
    * moves nothing when the images form no regular grid.
-   * `isReferenceViewable` still answers for the images as they are drawn:
-   * ask it with `asVolume` for a reference that the volume could show.
+   * `isReferenceViewable` with `withOrientation` answers for that turn, and
+   * agrees: it takes such a reference when the images form a regular grid.
    */
   private applyImageViewReference(
     referenceContext: PlanarReferenceContext,

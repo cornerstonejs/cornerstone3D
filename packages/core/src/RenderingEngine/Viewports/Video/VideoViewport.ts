@@ -478,6 +478,8 @@ class VideoViewport extends BaseViewport<
    * The content mode of the video family: `video` once a video is mounted,
    * `empty` before. `utilities.getViewportContentMode` gives `video` for the
    * legacy video viewport too.
+   *
+   * @internal
    */
   getCurrentMode(): ViewportContentMode {
     return this.getSourceBinding() ? 'video' : 'empty';

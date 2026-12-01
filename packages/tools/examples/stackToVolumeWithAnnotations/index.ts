@@ -123,11 +123,10 @@ addButtonToToolbar({
 
     let newViewport;
 
-    if (viewport.getCurrentMode() === 'stack') {
+    if (viewport.getDisplaySets()[0]?.displaySetId === stackDisplaySetId) {
       newViewport = await showDisplaySetInPlace(viewport, volumeDisplaySetId, {
         background: [0, 0.4, 0],
         keepPresentation: true,
-        asVolume: true,
       });
     } else {
       newViewport = await showDisplaySetInPlace(viewport, stackDisplaySetId, {
@@ -146,8 +145,8 @@ addButtonToToolbar({
 // ============================= //
 
 /**
- * Shows a display set in place of what a viewport shows, on the same slice,
- * drawn from its images, or from their volume with `options.asVolume`.
+ * Shows a display set in place of what a viewport shows, on the same slice.
+ * The library decides whether it draws the images or their volume.
  * The background is an option of a viewport, so the element is enabled again
  * with the new colour. With `keepPresentation` the zoom, the pan and the
  * rotation stay too.
@@ -158,7 +157,6 @@ async function showDisplaySetInPlace(
   options: {
     background: Types.Point3;
     keepPresentation?: boolean;
-    asVolume?: boolean;
   }
 ): Promise<PlanarViewport> {
   const { id: viewportId, element } = viewport;
@@ -178,10 +176,6 @@ async function showDisplaySetInPlace(
   const newViewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
 
   await newViewport.setDisplaySets({ displaySetId });
-
-  if (options.asVolume) {
-    await newViewport.ensureVolume();
-  }
 
   const viewState =
     viewPresentation &&

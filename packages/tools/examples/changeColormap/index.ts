@@ -70,7 +70,6 @@ addButtonToToolbar({
       await viewport.addDisplaySet(ptDisplaySetId, {
         role: 'overlay',
       });
-      await viewport.ensureVolume(ptDisplaySetId);
 
       viewport.setDisplaySetAppearance(ptDisplaySetId, {
         colormap: {

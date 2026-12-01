@@ -4,7 +4,7 @@
       "cardinality": {
         "file": "input.ts",
         "line": "29",
-        "rule": "setDisplaySets: the viewport is not shown, if it is a planar viewport a planar mount has no mode in 6.0: delete it; for mode: 'volume' give the mount an orientation other than ACQUISITION, or call await viewport.ensureVolume() after the mount when it shows the plane of the images"
+        "rule": "setDisplaySets: the viewport is not shown, if it is a planar viewport a planar mount has no mode in 6.0: delete it; the viewport decides by itself whether it draws the images or their volume, and the picture is the same, so name an orientation other than ACQUISITION only to show another plane"
       },
       "count": 1
     }

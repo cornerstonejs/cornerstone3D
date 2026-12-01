@@ -403,6 +403,8 @@ class ECGViewport extends BaseViewport<
   /**
    * Reports the content-true classification of the viewport's bound data.
    * Returns 'ecg' when a waveform is mounted, 'empty' otherwise.
+   *
+   * @internal
    */
   getCurrentMode(): ViewportContentMode {
     return this.getWaveformData() ? 'ecg' : 'empty';

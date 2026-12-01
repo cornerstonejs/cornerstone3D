@@ -92,7 +92,7 @@ export async function memberAndString(
 
   await viewport.setStack(imageIds);
 
-  return viewport.getCurrentMode() === 'stack' || viewport.getCurrentMode() === 'stack';
+  return viewport.type === ViewportType.STACK || viewport.type === 'stack';
 }
 
 export function castOperand(type: string) {

@@ -1,10 +1,10 @@
 {
-  "cornerstone3d-6-review": [
+  "cornerstone3d-6-manual": [
     {
       "cardinality": {
         "file": "input.ts",
         "line": "7",
-        "rule": "instanceof StackViewport"
+        "rule": "instanceof StackViewport: a 6.0 planar viewport draws the images or their volume as it decides, and the picture is the same, so it has no public stack or volume mode; delete the test where both branches work on a planar viewport, test viewport.type === Enums.ViewportType.PLANAR for the family, or read viewport.getRenderPlan() where the application shows how the viewport draws"
       },
       "count": 1
     }

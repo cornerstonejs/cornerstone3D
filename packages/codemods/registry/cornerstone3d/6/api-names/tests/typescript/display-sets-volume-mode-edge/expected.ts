@@ -40,7 +40,6 @@ async function run(
   await getViewport('HIDDEN').setDisplaySets({ displaySetId: 'hidden' });
   mountElsewhere('elsewhere');
   await viewport.setDisplaySets({ displaySetId: 'byName' });
-  await viewport.ensureVolume();
   await appViewer.setDisplaySets({ displaySetId: 'appViewer' });
 
   const engine = new RenderingEngine('engine');

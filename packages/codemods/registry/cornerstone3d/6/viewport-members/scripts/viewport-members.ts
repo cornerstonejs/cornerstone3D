@@ -15,7 +15,6 @@ import {
   isCoreExport,
   isMountedBefore,
   isRenderingEngine,
-  isRepeatable,
   keptValue,
   viewportEvidence,
   memberRule,
@@ -78,6 +77,14 @@ const ACTOR_READ_REVIEWS: Record<string, string> = {
   getAllVolumeIds:
     'getAllVolumeIds: getVolumeIds gives the source first, [] while the viewport shows a stack, and no labelmap that the tools draw as images beside a slice cut on the CPU',
 };
+
+/**
+ * The text of `isOrientationChangeable()`, word for word in the guide: a
+ * 6.0 planar viewport has no public stack or volume mode to answer it with
+ * (ticket #98).
+ */
+const ORIENTATION_CHANGEABLE =
+  'a 6.0 planar viewport turns to another plane by itself when its images form a volume, so ask viewport.canRenderOrientation(orientation) for one orientation; a 3D viewport always turns';
 
 /** The members whose call becomes a function of the core `utilities`. */
 const UTILITY_CALLS: Record<
@@ -925,29 +932,10 @@ function rewriteCall(run: Run, call: Node): void {
       return;
     }
 
-    case 'isOrientationChangeable': {
-      const enums =
-        isRepeatable(object) && !args.length
-          ? run.imports.ensure('Enums', { at: call })
-          : undefined;
-      const utilities = enums
-        ? run.imports.ensure('utilities', { at: call })
-        : undefined;
-      const viewport = unwrap(object).text();
-
-      if (
-        !utilities ||
-        !run.edits.add(
-          call.replace(
-            `(${viewport}.type === ${enums}.ViewportType.VOLUME_3D || ${utilities}.viewportIsInVolumeMode(${viewport}))`
-          )
-        )
-      ) {
-        reportSite(run, method, call);
-      }
+    case 'isOrientationChangeable':
+      reportSite(run, `${method}: ${ORIENTATION_CHANGEABLE}`, call);
 
       return;
-    }
 
     case 'getCornerstoneImage': {
       const cache =

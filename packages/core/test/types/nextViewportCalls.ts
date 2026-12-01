@@ -64,7 +64,6 @@ export const nextViewports: Types.IViewport[] = [
 /** The members of the base class, read from the interface. */
 export function membersOfTheInterface() {
   const viewState: object = viewport.getViewState();
-  const mode: Types.ViewportContentMode = viewport.getCurrentMode();
   const reference: Types.ViewReference = viewport.getViewReference();
   const referenceId: string = viewport.getViewReferenceId();
   const viewable: boolean = viewport.isReferenceViewable(reference, {
@@ -99,7 +98,6 @@ export function membersOfTheInterface() {
 
   return [
     viewState,
-    mode,
     referenceId,
     viewable,
     viewableByCheck,
@@ -175,8 +173,7 @@ export function membersOfTheClasses() {
     }),
     planar.addDisplaySet(displaySetId, { role: 'overlay' }),
     planar.setDisplaySets({ displaySetId, options: planarMount }),
-    planar.ensureVolume(),
-    planar.ensureVolume(displaySetId),
+    planar.getRenderPlan()[0]?.reslice,
     planar.getDisplaySets()[0].options.volumeId,
     volume3D.setDisplaySets({
       displaySetId,
@@ -297,9 +294,6 @@ export function functionsOfTheGuide() {
       planar,
       planar.getResolvedView()?.toICamera()
     ),
-    utilities.getViewportContentMode(planar),
-    utilities.viewportIsInStackMode(planar),
-    utilities.viewportIsInVolumeMode(planar),
   ];
 }
 
@@ -455,7 +449,7 @@ export function guards() {
   planarOfTheEngine.setViewState({ rotation: 90 });
   enabledElement.viewport.setDisplaySetAppearance(displaySetId, {});
 
-  return utilities.getViewportContentMode(enabledElement.viewport) === 'stack';
+  return enabledElement.viewport.type === Enums.ViewportType.PLANAR;
 }
 
 /** The queries of a planar and a 3D viewport, as the guide gives them. */
@@ -473,7 +467,6 @@ export function queriesOfTheViewports() {
   const ofVolume3D: string | undefined =
     volume3D.getDisplaySetIdForVolumeId('volume');
   const inAcquisitionPlane: boolean = planar.isInAcquisitionPlane();
-  const surfaceMode: Types.ViewportContentMode = 'geometry3d';
 
   return [
     withLabelmaps,
@@ -482,6 +475,5 @@ export function queriesOfTheViewports() {
     ofVolume,
     ofVolume3D,
     inAcquisitionPlane,
-    surfaceMode,
   ];
 }

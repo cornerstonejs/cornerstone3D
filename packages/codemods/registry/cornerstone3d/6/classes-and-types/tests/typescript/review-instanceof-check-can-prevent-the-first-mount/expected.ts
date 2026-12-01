@@ -1,6 +1,7 @@
 import {
   StackViewport,
-  utilities,
+  VolumeViewport,
+  BaseVolumeViewport,
 } from '@cornerstonejs/core';
 import type { Types } from '@cornerstonejs/core';
 
@@ -17,8 +18,8 @@ export async function afterMount(
   await viewport.setDisplaySets({ displaySetId });
 
   return [
-    utilities.viewportIsInStackMode(viewport),
-    utilities.getViewportContentMode(viewport) === 'volume',
-    utilities.viewportIsInVolumeMode(viewport),
+    viewport instanceof StackViewport,
+    viewport instanceof VolumeViewport,
+    viewport instanceof BaseVolumeViewport,
   ];
 }

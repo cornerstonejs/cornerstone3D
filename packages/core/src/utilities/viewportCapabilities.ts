@@ -171,7 +171,11 @@ export function viewportSupportsWaveform(
  * what the viewport is actually showing. A planar viewport cannot
  * answer that through `viewportSupportsImageSlices` /
  * `viewportSupportsVolumeId` alone, since it supports both regardless of
- * content. See {@link ViewportContentMode}.
+ * content. See {@link ViewportContentMode}. Internal, as
+ * `IViewport.getCurrentMode` is: the public report of how a planar viewport
+ * draws is `PlanarViewport.getRenderPlan()`.
+ *
+ * @internal
  */
 export function getViewportContentMode(
   viewport: unknown
@@ -186,6 +190,8 @@ export function getViewportContentMode(
 /**
  * Returns `true` when the viewport is currently rendering volume-backed content
  * (a volume slice or a 3D volume). Content-true; see {@link getViewportContentMode}.
+ *
+ * @internal
  */
 export function viewportIsInVolumeMode(viewport: unknown): boolean {
   const mode = getViewportContentMode(viewport);
@@ -195,6 +201,8 @@ export function viewportIsInVolumeMode(viewport: unknown): boolean {
 /**
  * Returns `true` when the viewport is currently rendering image-id stack
  * content. Content-true; see {@link getViewportContentMode}.
+ *
+ * @internal
  */
 export function viewportIsInStackMode(viewport: unknown): boolean {
   return getViewportContentMode(viewport) === 'stack';

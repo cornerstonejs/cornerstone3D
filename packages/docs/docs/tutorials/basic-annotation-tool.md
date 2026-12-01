@@ -285,7 +285,6 @@ async function run() {
       await viewport.setDisplaySets({
         displaySetId,
       });
-      await viewport.ensureVolume();
       viewport.setDisplaySetAppearance(displaySetId, {
         voiRange: { lower: -180, upper: 220 },
       });

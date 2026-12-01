@@ -80,8 +80,8 @@ changes what the code says:
   callers. Where a caller passes the answer to a viewport input, there is
   nothing to do. Where the application stores or compares it to tell a stack
   from a volume, the answer is lost: give the application its own values for
-  the shape of its data, and ask `viewport.getCurrentMode()` for a live
-  viewport.
+  the shape of its data. A 6.0 planar viewport decides by itself whether it
+  draws the images or their volume, and has no public stack or volume mode.
 - A rule such as
   `ViewportType.VOLUME_3D: two operands of one || are the same now`, at the
   line of the second operand; also for `&&`, for two `case` labels of one

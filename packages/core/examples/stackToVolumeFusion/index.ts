@@ -237,7 +237,6 @@ async function convertStackToFusionVolume() {
     { displaySetId: ctDisplaySetId },
     { displaySetId: ptDisplaySetId }
   );
-  await viewport.ensureVolume();
   viewport.setDisplaySetAppearance(ctDisplaySetId, ctPresentation());
   viewport.setDisplaySetAppearance(ptDisplaySetId, petColorMapPresentation());
 }
@@ -283,7 +282,6 @@ async function convertStackToVolumeWithLabelmap() {
   await viewport.setDisplaySets({
     displaySetId: ctDisplaySetId,
   });
-  await viewport.ensureVolume();
   viewport.setDisplaySetAppearance(ctDisplaySetId, ctPresentation());
 
   // Add the segmentation representation to the viewport

@@ -267,7 +267,6 @@ async function _handleVolumeViewports(volumeImageIds, renderingEngine) {
       await viewport.setDisplaySets({
         displaySetId: volumeDisplaySetId,
       });
-      await viewport.ensureVolume();
       viewport.setDisplaySetAppearance(volumeDisplaySetId, ctPresentation());
     })
   );

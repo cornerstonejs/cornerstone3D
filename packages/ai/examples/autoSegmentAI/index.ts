@@ -197,7 +197,6 @@ async function updateViewport() {
     await viewport.setDisplaySets({
       displaySetId: volumeDisplaySetId,
     });
-    await viewport.ensureVolume();
     viewport.render();
   }
 

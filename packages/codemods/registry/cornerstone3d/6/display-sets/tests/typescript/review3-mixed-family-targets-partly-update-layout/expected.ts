@@ -36,12 +36,8 @@ export async function layout(imageIds: string[]) {
   });
 
   await Promise.all(
-    viewports.map(async (viewport) => {
-      await viewport.setDisplaySets({ displaySetId: volumeId });
-
-      if (viewport.type === Enums.ViewportType.PLANAR) {
-        await viewport.ensureVolume();
-      }
-    })
+    viewports.map((viewport) =>
+      viewport.setDisplaySets({ displaySetId: volumeId })
+    )
   );
 }

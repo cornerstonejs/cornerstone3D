@@ -712,6 +712,8 @@ abstract class BaseViewport<
    * source binding. The base implementation only distinguishes "has bound data"
    * from "empty"; concrete viewport families override it to report `stack`,
    * `volume`, `volume3d`, etc. See {@link ViewportContentMode}.
+   *
+   * @internal
    */
   getCurrentMode(): ViewportContentMode {
     return this.getSourceBinding() ? 'unknown' : 'empty';

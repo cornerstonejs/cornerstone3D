@@ -94,15 +94,10 @@ that has no entry yet changes nothing.
 - `mode` is deleted from the options of a planar mount (an entry of
   `setDisplaySets`, also of an array that the call spreads, built of
   literals and `push`, or an `addDisplaySet`): a planar mount has no mode in
-  6.0, its orientation chooses. `mode: 'stack'` and `mode: 'auto'` go alone.
-  `mode: 'volume'` beside an `orientation` other than `ACQUISITION` goes
-  alone (a value that the step cannot read, such as a name, counts as a
-  plane). Any other `mode: 'volume'` goes, and
-  `await <viewport>.ensureVolume()` is written after the awaited statement
-  of the mount (`ensureVolume(<id>)` after an `addDisplaySet`): once for a
-  `setDisplaySets` call, and only when its first entry, the source, is such
-  a mount, as an overlay follows its source to the volume. Options that say
-  nothing but `mode` go with it. The mount is on a viewport that the file
+  6.0: the viewport decides by itself whether it draws the images or their
+  volume, and the picture is the same. `mode: 'stack'`, `mode: 'auto'` and
+  `mode: 'volume'` go alone, and nothing is written in their place. Options
+  that say nothing but `mode` go with it. The mount is on a viewport that the file
   shows to be Cornerstone's and not of another family than planar: a
   `getViewport<PlanarViewport>` (also on an engine that the file does not
   show), a cast or an annotation, a `let` whose every value is one of these,
@@ -110,34 +105,34 @@ that has no entry yet changes nothing.
   type, a viewport of the core of any family, a name in a JavaScript file,
   or a parameter without a type. A mount with `renderMode` (a 3D viewport)
   and a viewport of another family (by its type, or by the input that
-  creates it in the same function) are left. The step reads an orientation
-  only in the options of the mount, not in the options of the viewport, so
-  an `ensureVolume()` that it writes can be one that returns at once.
-- Reported, review: a `mode: 'volume'` mount that names no plane and is not
-  an awaited statement or whose viewport is not a name (the key is deleted;
-  the text: `give it an orientation other than ACQUISITION or call await
-viewport.ensureVolume() after it to show the volume, ...`), and a `mode` on
-  a viewport that the file does not show to be planar (nothing changes; the
-  text of the guide row: `a planar mount has no mode in 6.0: delete it; ...`).
+  creates it in the same function) are left.
+- Reported, review: a `mode` on a viewport that the file does not show to be
+  planar (nothing changes; the text of the guide row: `a planar mount has no
+mode in 6.0: delete it; ...`).
   Reported, manual: a `mode` whose value is no string of the three, and a
   `mode` in options that a `const` holds.
-- `await <viewport>.ensureVolume()` is written the same way after a planar
-  mount that names no plane of a display set that a literal (or a `const`
-  that holds one) registers on the beta registry
-  (`utilities.genericViewportDisplaySetMetadataProvider`, by any path) with a
-  `volumeId` and image ids, in the same file, with the same id (a string, the
-  same binding, or the same chain of property reads). A `volumeId` made a
-  planar viewport show a volume; in 6.0 a mount with no orientation draws the
-  images. A registration with a `volumeId` and no image ids is left: it shows
-  a volume as it is.
-- A registration on `displaySetRegistry` is 6.0 code: no released
-  Cornerstone had the name (5.19.4 and 6.0.0-beta.2 have the beta registry),
-  and the 5.x steps write it with `ensureVolume()` after every mount that
-  the file does not show to be 3D. Its mounts mean what they say, the images
-  where they name no plane, so the step writes and reports nothing about
-  their `volumeId`, and a second run of the workflow changes nothing (the
-  step renames the registry and writes the call in one run). An application
-  that renamed the registry by hand before the run adds the call itself.
+- A display set registered with a `volumeId` and its image ids needs
+  nothing at its mounts. A `volumeId` made a planar viewport of the betas
+  show a volume; a 6.0 planar viewport decides by itself whether it draws
+  the images or their volume, and the picture is the same.
+- Each statement that only calls `ensureVolume()` of a Cornerstone viewport
+  (`await viewport.ensureVolume()`, also with a display set id, with `void`
+  or without `await`) is deleted, as an earlier run of the display-sets step
+  or of this step wrote it after a mount. An `if` that holds nothing else
+  and tests `viewport.type === Enums.ViewportType.PLANAR`, as the
+  display-sets step wrote it, goes with it, and so does an empty line before
+  it that only the end of its block follows. `ensureVolume()` is internal in
+  6.0: the library moves a pane to the volume of its images by itself.
+- Reported, manual: a call of `ensureVolume()` whose answer the code reads
+  (`const moved = await viewport.ensureVolume()`, an `if`, a `then`), an
+  optional call, a call with more arguments, and a call that is all that its
+  block holds; each read of `viewport.getCurrentMode()`, of
+  `utilities.getViewportContentMode`, `utilities.viewportIsInStackMode` and
+  `utilities.viewportIsInVolumeMode`, and each use of
+  `Types.ViewportContentMode`. They are internal in 6.0 (the text says to
+  read `viewport.getRenderPlan()` where the application shows how a pane
+  draws, `viewport.type` for the family and `viewport.getDisplaySets()` for
+  what it shows).
 - `initialImageIdIndex` of a registration moves to the options of every
   planar mount of the display set in the file, found as for `mode`: 6.0 reads
   it from the mount, and a
@@ -155,26 +150,6 @@ viewport.ensureVolume() after it to show the volume, ...`), and a `mode` on
   application or of several families), or the value cannot be read at every
   mount. The text is that of the guide row: `initialImageIdIndex is a mount
 option in 6.0, and a planar viewport refuses a descriptor that has it: ...`.
-- Reported, review: such a registration whose planar mount the file does not
-  show (the text of the guide row: `a volumeId no longer makes a planar
-viewport show a volume: ...`), and such a mount whose options are not a
-  literal (a name, also as `{ displaySetId, options }`), on a viewport known
-  by its name only, of a type of the application, or of several families
-  (`PlanarViewport | VolumeViewport3D`).
-- Reported, review: such a registration on the beta registry by a name that
-  the file binds nowhere, as in a code block of a page whose import is in
-  another block (`utilities.genericViewportDisplaySetMetadataProvider.add(displaySetId, { imageIds, volumeId })`
-  and its mount in one block, with no import): each mount of the display set
-  in the file that names no plane, has no literal 3D `renderMode` and is
-  not shown to be of another family, with the text
-  `setDisplaySets: the file does not bind utilities; if it is Cornerstone's and the viewport is planar, give it an orientation other than ACQUISITION or call await viewport.ensureVolume() after it to show the volume, a volumeId no longer makes a planar viewport show one`,
-  or the registration when the file shows no mount of it. The ids match as
-  above, or as one name that the file declares nowhere. Nothing is written:
-  the file does not show that the registry and the viewport are
-  Cornerstone's. The docs author names the plane on the mount or adds
-  `await viewport.ensureVolume()` after it, or leaves the mount where the
-  stack is meant. A block on `displaySetRegistry`
-  is 6.0 code, as in a file.
 - Reported, manual: a descriptor of `add` that is not a literal (`kind` and
   `sourceDataId` may be in it), a registry in a name that the file writes,
   a `get` with other arguments or handed on as a metadata provider,

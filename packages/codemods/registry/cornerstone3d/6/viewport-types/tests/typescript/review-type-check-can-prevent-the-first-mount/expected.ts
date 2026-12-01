@@ -21,7 +21,7 @@ export async function afterMount(imageIds: string[]) {
 
   await viewport.setStack(imageIds);
 
-  if (viewport.getCurrentMode() !== 'volume') {
-    return viewport?.getCurrentMode() === 'stack';
+  if (viewport.type !== 'orthographic') {
+    return viewport?.type === Enums.ViewportType.STACK;
   }
 }

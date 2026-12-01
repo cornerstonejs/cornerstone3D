@@ -61,7 +61,6 @@ const viewport = renderingEngine.getViewport(viewportId);
 await viewport.setDisplaySets({
   displaySetId: 'ctVolume',
 });
-await viewport.ensureVolume();
 
 // The look of the data is the appearance of its display set
 viewport.setDisplaySetAppearance('ctVolume', {

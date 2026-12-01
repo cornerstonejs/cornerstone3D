@@ -1022,6 +1022,8 @@ class PlanarViewport extends BaseViewport<
     loaded?: PlanarDataLoad,
     shouldIgnore?: () => boolean
   ): Promise<boolean> {
+    warnOfMountMode(options);
+
     const role = this.mountedData.resolveBindingRole(options);
     const resolvedOptions: PlanarMountOptions = {
       ...options,
@@ -1169,10 +1171,9 @@ class PlanarViewport extends BaseViewport<
    * and, on the volume path, the id of the volume that it shows. Mounting
    * them on another planar viewport mounts the same data by the same rule,
    * so a mount of another volume of a display set keeps that volume. The
-   * options do not say whether a display set moved from its images to the
-   * volume after its mount (`ensureVolume`): `getRenderPlan()` says how each
-   * is drawn now, and a copy that must be a volume in the plane of its
-   * images calls `ensureVolume()` after its mount.
+   * options do not say whether the library moved a display set from its
+   * images to the volume after its mount: `getRenderPlan()` says how each is
+   * drawn now. A copy shows the same picture either way.
    */
   override getDisplaySets(): Array<{
     displaySetId: string;
@@ -1757,6 +1758,10 @@ class PlanarViewport extends BaseViewport<
    * this: a volume in the plane of its images reads `reslice: 'none'` as its
    * images do.
    *
+   * Internal: the tools read it to choose how to draw on a layer. The public
+   * report of how a layer is drawn is `getRenderPlan()`.
+   *
+   * @internal
    * @param displaySetId - The display set; the source when not given.
    */
   getCurrentMode(displaySetId?: string): ViewportContentMode {
@@ -2023,9 +2028,9 @@ class PlanarViewport extends BaseViewport<
    *
    * An `orientation` that is not the plane of the images, on a source that
    * is drawn from its images, moves the source to the volume of its images
-   * in place (`ensureVolume`). The call is synchronous and the volume is
-   * not: the view state holds the orientation when the call returns, the
-   * pane keeps the picture that it shows, and it draws the new plane once
+   * in place. The call is synchronous and the volume is not: the view state
+   * holds the orientation when the call returns, the pane keeps the picture
+   * that it shows, and it draws the new plane once
    * the volume is mounted (`RENDER_PLAN_CHANGED` tells). When the images
    * form no regular grid the orientation of the view state stays as it is,
    * with one warning.
@@ -2701,9 +2706,16 @@ class PlanarViewport extends BaseViewport<
    * frame of reference of the stack, whatever its plane and slice, as the
    * legacy stack viewport does: the stack could show it as a volume. A
    * reference that names an image by its URI only is taken so when the
-   * stack has that image. In stack mode `withOrientation` is not read: a
-   * reference of another plane needs `asVolume`, as on the legacy stack
-   * viewport. In volume mode `asVolume` has no effect.
+   * stack has that image. In volume mode `asVolume` has no effect.
+   *
+   * In stack mode `withOrientation` answers for what the pane can show by a
+   * turn: `setViewReference` of a reference that names no image and another
+   * plane of the display set on display turns a source drawn from its images
+   * to that plane, by a move to the volume of its images in place, when they
+   * form a regular grid. With `withOrientation` such a reference is
+   * viewable, so the question and `setViewReference` agree. A stack whose
+   * images form no regular grid does not turn, and answers as without
+   * `withOrientation`.
    *
    * In stack mode with `withNavigation` a reference that names an image of
    * the stack is viewable whatever plane it names, as on the legacy stack
@@ -2733,6 +2745,19 @@ class PlanarViewport extends BaseViewport<
     const currentImageId = isStack ? this.getCurrentImageId() : undefined;
     let imageData: CPUIImageData | undefined;
     let halfSlices: StackImageHalfSlices | undefined;
+    let sourceCanTurn: boolean | undefined;
+    const turnsTo = (
+      viewRef: ViewReference,
+      options: ReferenceCompatibleOptions
+    ): boolean => {
+      if (!isStack || !options.withOrientation) {
+        return false;
+      }
+
+      sourceCanTurn ??= this.canSourceMoveToVolume();
+
+      return sourceCanTurn && this.viewReferences.turnsTo(viewRef);
+    };
     const isNearImageOnDisplay = (point: Point3): boolean => {
       imageData ??= this.getImageData() as CPUIImageData | undefined;
 
@@ -2777,6 +2802,10 @@ class PlanarViewport extends BaseViewport<
           return isViewReferenceViewableAsVolume(reference, contexts);
         }
 
+        if (turnsTo(viewRef, options)) {
+          return true;
+        }
+
         if (
           !options.asNearbyProjection ||
           !viewRef.cameraFocalPoint ||
@@ -2804,6 +2833,10 @@ class PlanarViewport extends BaseViewport<
 
       if (!isViewable && options.asVolume && isStack) {
         return isViewReferenceViewableAsVolume(reference, contexts);
+      }
+
+      if (!isViewable && turnsTo(viewRef, options)) {
+        return true;
       }
 
       if (
@@ -2922,9 +2955,9 @@ class PlanarViewport extends BaseViewport<
    * the same input gives the same view by either call.
    *
    * A source that is drawn from its images moves to the volume of its
-   * images in place for an orientation that is not their plane
-   * (`ensureVolume`, and see `setViewState` for how the call and the volume
-   * meet). When the images form no regular grid the call changes nothing,
+   * images in place for an orientation that is not their plane (see
+   * `setViewState` for how the call and the volume meet). When the images
+   * form no regular grid the call changes nothing,
    * with one warning, and does not throw. `canRenderOrientation` says
    * beforehand whether the view can take an orientation.
    *
@@ -2937,11 +2970,17 @@ class PlanarViewport extends BaseViewport<
   /**
    * Makes sure that a display set is drawn from the volume of its images
    * (the volume path), and moves it there in place when it is drawn from its
-   * images (the frame path). It is the way to ask for a volume in the plane
-   * of the images; a turn to another plane (`setOrientation`,
-   * `setViewState({ orientation })`, `setViewReference` of another plane)
-   * and a slab (`setDisplaySetAppearance` with a `slabThickness` above 0) ask
-   * for it by themselves.
+   * images (the frame path).
+   *
+   * Internal: an application has nothing to call. The library moves a
+   * display set by itself where only a volume draws what is asked: a turn to
+   * another plane (`setOrientation`, `setViewState({ orientation })`,
+   * `setViewReference` of another plane), a slab (`setDisplaySetAppearance`
+   * with a `slabThickness` above 0), and the tools that need the volume
+   * (Crosshairs, the magnify loupe). A layer and a segmentation of another
+   * series are cut out of their own volume at the plane of the source
+   * without a move. The tools of this repository call it across packages,
+   * so it is not private.
    *
    * The move is one pass of the in-place remount: the volume is created (the
    * load of every image of the series starts; the volume reads the images of
@@ -2962,6 +3001,7 @@ class PlanarViewport extends BaseViewport<
    * images at one position (`isRegularVolumeGrid`), unless the display set
    * names a volume of the cache. It then resolves false and warns once.
    *
+   * @internal
    * @param displaySetId - The display set; the source when not given.
    * @returns Whether the display set is on the volume path after the call.
    */
@@ -3033,6 +3073,31 @@ class PlanarViewport extends BaseViewport<
     return true;
   }
 
+  /**
+   * Whether the source can be drawn from the volume of its images: it is on
+   * the volume path, or its images can move there
+   * (`PlanarRenderPathDecisionService.canMoveToVolumePath`), as a turn to
+   * another plane moves them. Asks nothing and warns of nothing.
+   */
+  private canSourceMoveToVolume(): boolean {
+    const displaySetId = this.getSourceDisplaySetId();
+    const mounted = displaySetId
+      ? this.mountedDisplaySets.get(displaySetId)
+      : undefined;
+
+    if (!mounted || !this.bindings.has(displaySetId)) {
+      return false;
+    }
+
+    return (
+      mounted.onVolumePath ||
+      defaultPlanarRenderPathDecisionService.canMoveToVolumePath(
+        mounted.descriptor,
+        { volumeId: mounted.requestedVolumeId }
+      )
+    );
+  }
+
   /** Starts the pass that makes the moves that `requestVolumeMove` took. */
   private startRequestedVolumeMoves(): void {
     if (!this.volumeMovePassNeeded) {
@@ -3086,7 +3151,7 @@ class PlanarViewport extends BaseViewport<
    *
    * For a display set that is drawn from its images the answer is true for
    * the plane of its images, and for any other orientation when its images
-   * can move to the volume (`ensureVolume`): they form a regular grid. For a
+   * can move to the volume: they form a regular grid. For a
    * display set that is not mounted it says whether a mount with that
    * orientation would render.
    *
@@ -5631,6 +5696,24 @@ function getImageIdIndexOfInitialViewReference(
   const index = imageIds.indexOf(referencedImageId);
 
   return index >= 0 ? index : undefined;
+}
+
+let warnedOfMountMode = false;
+
+/**
+ * Warns once on the page when a mount passes `mode`, an option of the 6.0
+ * betas that 6.0 ignores: the application says what a pane shows and where,
+ * and the library decides whether it draws the images or their volume.
+ */
+function warnOfMountMode(options: PlanarMountOptions): void {
+  if (warnedOfMountMode || !options || !('mode' in options)) {
+    return;
+  }
+
+  warnedOfMountMode = true;
+  log.warn(
+    '[PlanarViewport] A mount passes "mode", which 6.0 ignores: a planar viewport decides by itself whether it draws the images of a display set or their volume. Delete the option; to show another plane, name its orientation in the mount options or in the viewport options'
+  );
 }
 
 /**

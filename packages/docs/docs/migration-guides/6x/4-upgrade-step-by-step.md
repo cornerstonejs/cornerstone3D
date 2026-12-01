@@ -170,8 +170,9 @@ changes what the code says:
   Read its callers. Where the answer is the `type` of a viewport input,
   there is nothing to do. Where the application stores it or compares it to
   tell a stack from a volume, the answer is lost: give the application its
-  own values for the shape of its data, and ask `viewport.getCurrentMode()`
-  for a live viewport ([step 1](#step-1-the-viewport-types)).
+  own values for the shape of its data. A 6.0 planar viewport decides by
+  itself whether it draws the images or their volume, and has no public mode
+  ([step 1](#step-1-the-viewport-types)).
 - A rule such as
   `ViewportType.VOLUME_3D: two operands of one || are the same now`, also
   for `&&`, for two `case` labels of one `switch`, for two entries of a list
@@ -253,7 +254,7 @@ and the 5.x name is gone: the codemod renames it, see
 [Viewport types](./3-api-map.md#viewport-types).
 
 **Check.** `viewport.type` is `'planar'` on 6.0 (`'planarNext'` on 5.x), and
-`viewport.getCurrentMode()` is `'empty'` until step 3 shows data.
+`viewport.getDisplaySets()` is empty until step 3 shows data.
 
 **What can go wrong**
 
@@ -272,8 +273,13 @@ and the 5.x name is gone: the codemod renames it, see
   to tell a stack from a volume. Both are `PLANAR` now, so the marker says
   nothing, and the codemod also rewrites the function that makes it (a
   function that returned `STACK` or `ORTHOGRAPHIC` returns `PLANAR` on both
-  paths). Give the application its own values for the shape of its data, and
-  ask `viewport.getCurrentMode()` for a live viewport.
+  paths). Give the application its own values for the shape of its data; a
+  6.0 viewport has no public stack or volume mode.
+- The codemod reports a comparison of `viewport.type` with `STACK` or
+  `ORTHOGRAPHIC`, and does not change it: a planar viewport draws the images
+  or their volume as it decides, and the picture is the same. Delete the test
+  where both branches work on a planar viewport, or test
+  `viewport.type === Enums.ViewportType.PLANAR` for the family.
 
 ## Step 2. Class checks and TypeScript types
 
@@ -289,29 +295,31 @@ rg -n "viewportSupports(Stack|Volume)Compatibility|requestedType" src
 rg -n "'(setStack|setVolumes|setVideo|setWSI|setEcg)' in |\.type *[!=]==? *['\"](stack|orthographic|perspective)['\"]" src
 ```
 
-**Change.** Ask what the viewport shows, not which class it is.
+**Change.** Ask which family the viewport is, not whether it draws a stack
+or a volume: a planar viewport does both, decides by itself which, and draws
+the same picture either way.
 
 Before:
 
 ```ts
 if (viewport instanceof StackViewport) {
-  showStackControls();
+  showImageControls();
 }
 ```
 
 After:
 
 ```ts
-const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
-
-if (viewport.getCurrentMode() === 'stack') {
-  showStackControls();
+if (viewport.type === Enums.ViewportType.PLANAR) {
+  showImageControls();
 }
 ```
 
-For a viewport of any family, `utilities.getViewportContentMode(viewport)`
-returns `'stack'`, `'volume'`, `'volume3d'`, `'geometry3d'`, `'video'`,
-`'wholeSlide'`, `'ecg'` or `'empty'`.
+Where the controls depend on what a pane can do, ask that:
+`viewport.canRenderOrientation(orientation)` for a turn, and
+`viewport.getRenderPlan()` for how each layer is drawn now. The codemod
+reports `instanceof StackViewport`, `VolumeViewport` and
+`BaseVolumeViewport` and does not change them.
 
 **The types.** `Types.IViewport` is the interface of a viewport of any
 family: the members that every family has. `getEnabledElement(element).viewport`,
@@ -360,21 +368,20 @@ are the work list of steps 3 to 8.
 
 **What can go wrong**
 
-- A planar viewport can change its mode. `setDisplaySets` with another display
-  set turns a stack into a volume, and a viewport that draws images moves to
-  their volume in place when it is asked for another plane, for a slab or by
-  `ensureVolume()`. Ask for the mode when you need it, and do not store it;
+- A planar viewport changes how it draws by itself. `setDisplaySets` with
+  another display set can turn a stack into a volume, and a viewport that
+  draws images moves to their volume in place when it is asked for another
+  plane or for a slab. Do not store how it draws;
   `Events.RENDERING_PIPELINE_CHANGED` fires when a pass mounts the display
   sets of a viewport again in place (a move to the volume, a slab, a switch
   of the render backend). `Events.RENDER_PLAN_CHANGED` fires only when the
   render plan of a layer changes, and a move in the plane of the images
   leaves it as it was.
-- `utilities.viewportIsInVolumeMode(viewport)` is true for a 3D viewport too.
 - A check for a member, such as `'setStack' in viewport` or
   `'setVolumes' in viewport`, is false for every 6.0 viewport, and a check
   `viewport.type === 'stack'` with a string is false too. Neither fails: the
   code takes its other branch for every viewport. The last search of the
-  step finds both kinds. Ask for the mode in their place.
+  step finds both kinds. Test `viewport.type` in their place.
 - An optional call of a removed member, such as
   `viewport.getAllVolumeIds?.()`, `viewport?.getBlendMode?.() === 1` or a
   guard `if (!viewport?.getCamera) return`, does not fail either. It gives
@@ -382,9 +389,8 @@ are the work list of steps 3 to 8.
   viewport without a type, so the code behind it never runs. The codemod
   reports each removed name: read every reported optional call, and do not
   take a screen that still opens as proof that it still does its work.
-- `utilities.getViewportContentMode(viewport)` says `'empty'` before the
-  mount. A guard that ran before `setStack` and asked whether the viewport
-  can take a stack has no twin: drop it.
+- A guard that ran before `setStack` and asked whether the viewport can take
+  a stack has no twin: drop it. A planar viewport takes both.
 - The guards `utilities.viewportSupportsImageSlices`,
   `utilities.viewportSupportsVolumeId` and the like test which members a
   viewport has. A planar viewport has them all in both modes, so they do not
@@ -483,10 +489,10 @@ await viewport.setDisplaySets({
 ```
 
 The orientation asks for the volume: a mount with no orientation, or
-`ACQUISITION`, draws the images in their own plane, also with a `volumeId`.
-For a volume in the plane of the images with no named orientation, call
-`await viewport.ensureVolume()` after the mount. The
-viewport takes the volume from the cache. When the volume is not there, the
+`ACQUISITION`, draws the images in their own plane, also with a `volumeId`,
+and the picture is that of the volume in that plane: there is nothing to call
+for a volume there. When the viewport draws the volume, it takes it from the
+cache. When the volume is not there, the
 viewport makes it from the image ids and starts its load. Without a
 `volumeId` the viewport names the volume `utilities.getDefaultVolumeId(imageIds)`.
 
@@ -514,20 +520,12 @@ const viewports = viewportIds.map((viewportId) => {
 });
 
 await Promise.all(
-  viewports.map((viewport) =>
-    viewport
-      .setDisplaySets({ displaySetId })
-      .then(() =>
-        viewport.type === Enums.ViewportType.PLANAR
-          ? viewport.ensureVolume()
-          : undefined
-      )
-  )
+  viewports.map((viewport) => viewport.setDisplaySets({ displaySetId }))
 );
 ```
 
-**Check.** `viewport.getCurrentMode()` is `'stack'` or `'volume'`.
-`viewport.getDisplaySets()` lists the ids, the source first. The picture
+**Check.** `viewport.getDisplaySets()` lists the ids, the source first, and
+`viewport.getRenderPlan()` has one entry for each of them. The picture
 shows. On 6.0 `DISPLAY_SETS_CHANGED` fires once for each `setDisplaySets`,
 for a stack and for a volume, when the getters of the viewport answer for the
 new display sets.
@@ -538,9 +536,9 @@ new display sets.
   viewport, name an orientation other than `ACQUISITION`, also when that
   orientation is the plane of the images. With no orientation the same
   images show as a stack in their own plane, whatever the registration
-  gives: a `volumeId` names the volume and never chooses. A call of
-  `viewport.ensureVolume()` moves such a viewport to the volume in the plane
-  of its images. A planar mount has no `mode`.
+  gives: a `volumeId` names the volume and never chooses. The picture is
+  the same as that of the volume in that plane. A planar mount has no
+  `mode`: a mount that still passes it warns once on the console.
 - A stack viewport of 5.x did not read an `orientation` in its options. A
   planar mount with no orientation of its own takes it, so a pane whose
   options name a plane and whose mount gives none shows a volume. Take the
@@ -576,7 +574,7 @@ new display sets.
   took a `background`, which a next viewport takes only at `enableElement`:
   a new background needs the element enabled again, which takes the
   viewport out of its tool group. Code that asked `viewport.type` after them
-  asks `viewport.getCurrentMode()`.
+  to tell a stack from a volume has no twin: a planar viewport does both.
 - An input of the legacy calls could carry a `callback`, an `actorUID`, a
   `blendMode`, a `slabThickness` and a `visibility`. A display set has none of
   them. They are keys of the appearance, which is step 4.

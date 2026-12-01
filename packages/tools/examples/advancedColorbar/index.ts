@@ -233,7 +233,6 @@ async function initializeVolumeViewport(
 
   // Set the volume on the viewport
   await viewport.setDisplaySets(...displaySets);
-  await viewport.ensureVolume();
   viewport.setDisplaySetAppearance(ctVolumeDisplaySetId, ctPresentation());
 
   // Apply initial CT colormap

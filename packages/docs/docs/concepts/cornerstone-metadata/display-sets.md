@@ -120,19 +120,14 @@ const displaySetId = displaySet.displaySetId;
 //    from the image ids unless the descriptor or the mount names one.
 registerDisplaySetMetadata([], displaySet);
 
-// 2. Choose the viewport: from the handler, else a planar viewport. The mount
-//    says how a planar viewport shows the display set: here as a volume when
-//    its images form one, else as a stack.
+// 2. Choose the viewport: from the handler, else a planar viewport. A planar
+//    viewport decides by itself whether it draws the images or their volume.
 const viewportType =
   HANDLER_TO_VIEWPORT_TYPE[displaySet.handler ?? ''] ?? ViewportType.PLANAR;
 renderingEngine.enableElement({ viewportId, type: viewportType, element });
 
 const viewport = renderingEngine.getViewport(viewportId);
 await viewport.setDisplaySets({ displaySetId });
-
-if (viewportType === ViewportType.PLANAR && displaySet.isReconstructable) {
-  await viewport.ensureVolume();
-}
 
 viewport.getDisplaySets(); // [{ displaySetId }] — reflects what was mounted
 ```

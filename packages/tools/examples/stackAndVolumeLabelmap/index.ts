@@ -205,7 +205,6 @@ async function run() {
   await viewport1.setDisplaySets({
     displaySetId: ctDisplaySetId,
   });
-  await viewport1.ensureVolume();
 
   renderingEngine.render();
 

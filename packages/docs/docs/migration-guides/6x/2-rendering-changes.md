@@ -375,7 +375,7 @@ give no orientation.
   form one, and the mount throws when they do not. After the mount,
   `setOrientation` and `setViewState({ orientation })` with an orientation
   that is not the plane of the images move the stack to the volume of its
-  images in place (`ensureVolume()`), and the pane draws the new plane when
+  images in place, and the pane draws the new plane when
   the volume is mounted. On images that form no regular grid they change
   nothing and do not throw, the view state keeps its orientation, and the
   viewport warns once. `canRenderOrientation(orientation)` tells before the
@@ -1589,7 +1589,7 @@ remove();
   for volumes become one listener. `detail.imageIndex` of `VOLUME_NEW_IMAGE`
   is `detail.sliceIndex` now. A listener that came from `STACK_NEW_IMAGE`
   and reads `detail.image` also runs for a volume, where there is no image:
-  check `detail.image`, or `viewport.getCurrentMode()`. It fires for the
+  check `detail.image`. It fires for the
   source display set only: an overlay such as a labelmap fires nothing. The
   detail has the same keys in every mode:
   - `viewportId` and `renderingEngineId`.
@@ -1774,7 +1774,8 @@ remove();
   image of the stack at that slice index (a sagittal slice 16 put a stack of
   8 images on its last image). A stack that shows that volume as an overlay
   still goes to the image at the point of the reference. To show the
-  reference, the application mounts the display set in volume mode:
+  reference, the application mounts the display set of the reference, and
+  the viewport turns to its plane by itself:
 
   ```js
   // Before: the stack went to the image at viewRef.sliceIndex
@@ -1782,13 +1783,13 @@ remove();
 
   // After
   const viewRef = sagittalViewport.getViewReference();
+  const turn = { withNavigation: true, withOrientation: true };
 
-  if (stackViewport.isReferenceViewable(viewRef, { withNavigation: true })) {
-    stackViewport.setViewReference(viewRef);
-  } else if (stackViewport.isReferenceViewable(viewRef, { asVolume: true })) {
-    await stackViewport.ensureVolume();
-    stackViewport.setViewReference(viewRef);
+  if (!stackViewport.isReferenceViewable(viewRef, turn)) {
+    await stackViewport.setDisplaySets({ displaySetId: viewRef.displaySetId });
   }
+
+  stackViewport.setViewReference(viewRef);
   ```
 
 - **A stack decides a reference of one of its images by the image.** In
@@ -2380,6 +2381,89 @@ viewport.addDisplaySet('labelmap', { role: 'overlay' });
   `VOLUME_3D` viewport: `getRenderer().addActor(actor)`,
   `setViewState({ viewPlaneNormal, viewUp })`, `resetViewState()`.
 
+## How a pane draws is hidden
+
+The application says what a pane shows and where; Cornerstone decides how it
+draws it. A planar viewport draws the images of a display set or cuts of
+their volume, and the choice never changes the picture: the window comes
+from one rule ([One window for a pane drawn from its volume](#one-window-for-a-pane-drawn-from-its-volume)),
+a layer and a segmentation of another series are placed by their position
+whatever the path of the source. So 6.0 has nothing to call for it:
+
+- The viewport moves to the volume of its images by itself for another
+  plane, a slab and the crosshairs. A layer or a segmentation of another
+  series is cut out of its own volume, without a move. The
+  `viewport.ensureVolume()` of the 6.0 betas is internal.
+- There is no public stack or volume mode. `viewport.getRenderPlan()`
+  reports how each layer is drawn. `viewport.getCurrentMode()`,
+  `utilities.getViewportContentMode()`, `utilities.viewportIsInStackMode()`,
+  `utilities.viewportIsInVolumeMode()` and `Types.ViewportContentMode` are
+  internal.
+
+They stay members and functions of the library, marked `@internal`, because
+the tools of Cornerstone call them; they are not in the API reference, and
+an application does not call them. See
+[How a pane draws is hidden](./3-api-map.md#how-a-pane-draws-is-hidden) in
+the map.
+
+```ts
+// Before (a 6.0 beta)
+await viewport.setDisplaySets({ displaySetId: 'ct' });
+await viewport.ensureVolume();
+
+if (viewport.getCurrentMode() === 'volume') {
+  showVolumeBadge();
+}
+
+// After
+await viewport.setDisplaySets({ displaySetId: 'ct' });
+
+const [source] = viewport.getRenderPlan();
+
+if (source.reslice !== 'none' || source.slab > 0) {
+  showReformatBadge();
+}
+```
+
+### A question of a view reference with orientation agrees with setViewReference
+
+`setViewReference` of a reference that names no image and another plane of
+the display set on display turns a pane drawn from its images to that plane,
+by a move to the volume of its images, when they form a regular grid.
+`isReferenceViewable(reference, { withOrientation: true })` now answers yes
+for such a reference, as for a pane drawn from its volume. The betas did not
+read `withOrientation` on a pane drawn from its images: they answered no,
+and `setViewReference` turned the pane all the same. A pane whose images
+form no regular grid does not turn, and answers no.
+
+```ts
+const sagittal = sagittalViewport.getViewReference();
+const options = { withNavigation: true, withOrientation: true };
+
+// Before (a 6.0 beta): false, though setViewReference turned the pane
+// After: true, and setViewReference turns the pane to the sagittal plane
+stackViewport.isReferenceViewable(sagittal, options);
+```
+
+The display filters of the annotations pass no `withOrientation`, so a pane
+shows the same annotations on the same slices as before.
+
+### A mount that passes mode warns once
+
+`mode` is no option of a planar mount. A mount that still passes it draws
+what a mount without it draws, and the page warns once on the console that
+the option is ignored, for the first such mount; the betas said nothing.
+
+```ts
+// Before (a 6.0 beta): no word
+// After: one warning, '[PlanarViewport] A mount passes "mode", which 6.0
+// ignores: ...'
+await viewport.setDisplaySets({
+  displaySetId: 'ct',
+  options: { mode: 'volume' },
+});
+```
+
 ## A layer of another series is placed by its position
 
 A layer of another series on a planar viewport, a display set mounted as an
@@ -2396,8 +2480,10 @@ await viewport.setDisplaySets(
   { displaySetId: 'pt', options: { role: 'overlay' } }
 );
 
-viewport.getCurrentMode(); // 'stack': the CT is drawn from its images
-viewport.getCurrentMode('pt'); // 'volume': the PT is cut out of its volume
+viewport.getRenderPlan();
+// [{ displaySetId: 'ct', reslice: 'none', ... },
+//  { displaySetId: 'pt', reslice: 'none', ... }]: the PT is cut out of its
+// volume at the plane of the CT image on display
 ```
 
 In the 6.0 betas a layer took the path of its source. Over a source drawn
@@ -2434,13 +2520,13 @@ await viewport.setDisplaySets(
   volume, as for any layer drawn from its volume
   ([One window for a pane drawn from its volume](#one-window-for-a-pane-drawn-from-its-volume)).
 - A 4D layer shows the dimension group that the viewport shows.
-- `ensureVolume()` of the source moves the source only: the layers are on
-  their volumes already. A layer that becomes the source, when the source is
-  removed, keeps its volume.
+- A move of the source to its volume moves the source only: the layers are
+  on their volumes already. A layer that becomes the source, when the source
+  is removed, keeps its volume.
 - In its render plan the layer reads `'none'` in the plane of its own images
   (an axial PT over an axial CT), `'gather'` across them and `'resample'`
-  for any other plane, never `'texture3d'` without a slab.
-  `getCurrentMode(displaySetId)` tells it from a layer drawn from its images.
+  for any other plane, never `'texture3d'` without a slab. The picture is
+  that of the volume either way.
 - With slice first off (`sliceFirst: false`) the layer takes the GPU volume
   path, as on a pane drawn from its volume.
 
@@ -2596,8 +2682,7 @@ turned to sagittal goes from `'none'` to `'gather'`), a new slab thickness, a
 new render backend, a new reason. A turn from one oblique plane to another, a
 scroll, a zoom and a pan fire nothing. A pane that moves from its images to
 their volume in the plane of the images reads `'none'` before and after, so
-it fires nothing either; `ensureVolume()` resolves when the volume is
-mounted. Cornerstone changes the path of a layer by itself only when the new
+it fires nothing either: the picture is the same. Cornerstone changes the path of a layer by itself only when the new
 path draws the same pixels. `retryGpu()` lets the layers that left the GPU
 try it again.
 
@@ -2652,9 +2737,9 @@ const mapper = entry.actor.getMapper();
 | `cpuImage`        | `none`                                       | `canvas` |
 | `cpuVolume`       | `none`, `gather` or `resample`, by the plane | `canvas` |
 
-`viewport.getCurrentMode()` gives `stack` or `volume` for the content, and
 `entry.actor.isA('vtkImageSlice')` tells an image slice actor from a canvas
-actor (`CanvasActor`) or a volume actor.
+actor (`CanvasActor`) or a volume actor. There is no public stack or volume
+mode: see [How a pane draws is hidden](#how-a-pane-draws-is-hidden).
 
 An extension backend registers one render mode for each code path, in the
 slots `frame`, `cpu` and `gpuVolume`. The slots name code paths; the render
@@ -2800,19 +2885,19 @@ an ECG viewport.
 ### A 3D viewport that shows a surface
 
 ```ts
-// Before: a 3D viewport whose source is a surface
+// Before (6.0.0-beta.2): a 3D viewport whose source is a surface
 viewport.getCurrentMode() === 'unknown';
 
-// After
-viewport.getCurrentMode() === 'geometry3d';
+// After: the application knows what it mounted
+viewport.getDisplaySets();
 ```
 
-`getCurrentMode()` of a 3D viewport is `'volume3d'` when its source is a
-volume and `'geometry3d'` when its source is a surface, where it was
-`'unknown'`. `utilities.getViewportContentMode(viewport)` gives the same, and
-`utilities.viewportIsInVolumeMode(viewport)` is false for it. A test of the
-content such as `mode !== 'empty' && mode !== 'unknown'` now counts a 3D
-viewport with surfaces as one that shows something.
+The betas answered `getCurrentMode()` of a 3D viewport whose source is a
+surface with `'unknown'`. `getCurrentMode()` is internal in 6.0 (see
+[How a pane draws is hidden](#how-a-pane-draws-is-hidden)); internally it
+says `'geometry3d'` there. A test of the content such as
+`mode !== 'empty' && mode !== 'unknown'` reads `getDisplaySets()` in its
+place.
 
 ## A viewport on the CPU shows the GPU picture
 
@@ -2975,9 +3060,9 @@ volume of those images. The two take their default look in two ways:
   that image of the dimension group at `floor(G / 2)` of its `G` groups, so
   one window serves all dimension groups.
 
-A pane that moves from its images to the volume in place (`ensureVolume()`,
-the crosshairs, a slab, `setOrientation` or `setViewState` with another or
-an oblique plane) changes its window once, from the window of the image on
+A pane that moves from its images to the volume in place (the crosshairs, a
+slab, `setOrientation` or `setViewState` with another or an oblique plane)
+changes its window once, from the window of the image on
 display to the window of the middle image, and keeps that window: the move
 goes one way, so turning the slab off or turning back to the plane of the
 images does not bring the window of each image back. The same MR in the same
@@ -2998,10 +3083,10 @@ await stackViewport.setStack(imageIds, 0);
 await mprViewport.setVolumes([{ volumeId }]);
 // The window of the middle image, 0 to 5,411, on every slice.
 
-// 6.0: one pane moves from the images to the volume.
+// 6.0: one pane moves from the images to the volume, for a slab.
 await viewport.setDisplaySets({ displaySetId: 'mr' });
 // The window of image 1, 0 to 1,047, and of each image after a scroll.
-await viewport.ensureVolume();
+viewport.setDisplaySetAppearance('mr', { slabThickness: 10 });
 viewport.getEffectiveDisplaySetAppearance().voiRange;
 // { lower: 0, upper: 5411 } on every slice, also after a slab is turned off
 viewport.getDisplaySetAppearance();
@@ -3340,9 +3425,9 @@ viewport.getDisplaySetAppearance();
   the next 3D viewport drew other arrays only, not a face appended in place.
   Values changed in place, in the same arrays with the same lengths, do not
   show, as on the legacy viewport: give the surface new arrays.
-- **A viewport that shows only surfaces says `'empty'`.** The tools mount a
-  surface as an overlay, and `getCurrentMode()` answers for the source
-  display set.
+- **A viewport that shows only surfaces has no source.** The tools mount a
+  surface as an overlay, so `getDisplaySets()` lists it with the role
+  `'overlay'`.
 - **A prop of a tool belongs to the tool.** A handle or a line goes into the
   scene with `viewport.getRenderer().addActor(actor)`. The tool keeps the
   actor and removes it itself. `getActors()` does not list it, and a reset
@@ -4408,7 +4493,7 @@ if (utilities.viewportSupportsImageSlices(viewport)) {
   const imageId = viewport.getCurrentImageId();
 }
 
-if (utilities.getViewportContentMode(viewport) === 'stack') {
+if (viewport.type === Enums.ViewportType.PLANAR) {
   const planar = viewport as PlanarViewport;
 }
 ```

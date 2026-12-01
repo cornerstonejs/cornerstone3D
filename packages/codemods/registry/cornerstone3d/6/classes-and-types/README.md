@@ -56,14 +56,6 @@ npx codemod @cornerstonejs/cornerstone3d-6-classes-and-types
 - The legacy classes `StackViewport`, `VolumeViewport` and
   `BaseVolumeViewport` become `PlanarViewport` in a type, and `Viewport`
   becomes `BaseViewport`.
-- `x instanceof StackViewport` becomes `utilities.viewportIsInStackMode(x)`,
-  `VolumeViewport` `(utilities.getViewportContentMode(x) === 'volume')` (in
-  parentheses where the comparison would bind otherwise),
-  `BaseVolumeViewport` `utilities.viewportIsInVolumeMode(x)`. Only after an
-  awaited mount of the same binding of `x` (`await x.setStack(...)` and its
-  kin) that runs before it in the same function, where `x` is a `const` or a
-  parameter that the file never writes: before its first mount a viewport is
-  in the mode `empty`, where a 5.x instance check was already true.
 - `GenericVolumeViewport3D`, `VideoGenericViewport`, `WSIGenericViewport`,
   `ECGGenericViewport` and the legacy `LegacyVolumeViewport3D` become
   `VolumeViewport3D`, `VideoViewport`, `WSIViewport` and `ECGViewport`, in
@@ -74,7 +66,16 @@ npx codemod @cornerstonejs/cornerstone3d-6-classes-and-types
 
 ## Reported
 
-- Review: each `instanceof` rewrite.
+- Manual: `x instanceof StackViewport`, `VolumeViewport` and
+  `BaseVolumeViewport`. In 5.x the test told a stack from a volume; a 6.0
+  planar viewport decides by itself whether it draws the images or their
+  volume, the picture is the same, and it has no public mode to test in
+  its place
+  (`instanceof StackViewport: a 6.0 planar viewport draws the images or their volume as it decides, ...`).
+  Delete the test where both branches work on a planar viewport, test
+  `viewport.type === Enums.ViewportType.PLANAR` for the family, or read
+  `viewport.getRenderPlan()` where the application shows how the viewport
+  draws. The test and the import of the class stay.
 - Review: two operands that a class rename makes the same expression
   (`VolumeViewport3D: two operands of one || are the same now, read what each tested in 5.x`,
   at the line of the second one): in a chain of `||` or of `&&`, as `case`
@@ -87,8 +88,7 @@ npx codemod @cornerstonejs/cornerstone3d-6-classes-and-types
   comments, casts and white space, so two casts of one value
   (`(viewport as Types.IStackViewport).id || (viewport as Types.IVolumeViewport).id`)
   have no entry.
-- Manual: an `instanceof` before a mount
-  (`the viewport may not show its data yet`), a legacy class used as a value
+- Manual: a legacy class used as a value
   (`new StackViewport(...)`, a shorthand property, an export or a re-export
   of the core; its import stays), a class in brackets on the core namespace
   (`cs['StackViewport']`), an `IVolumeViewport` under a test of

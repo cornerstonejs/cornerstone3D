@@ -4,7 +4,7 @@
       "cardinality": {
         "file": "input.js",
         "line": "11",
-        "rule": "instanceof VolumeViewport: the viewport may not show its data yet"
+        "rule": "instanceof VolumeViewport: a 6.0 planar viewport draws the images or their volume as it decides, and the picture is the same, so it has no public stack or volume mode; delete the test where both branches work on a planar viewport, test viewport.type === Enums.ViewportType.PLANAR for the family, or read viewport.getRenderPlan() where the application shows how the viewport draws"
       },
       "count": 1
     },

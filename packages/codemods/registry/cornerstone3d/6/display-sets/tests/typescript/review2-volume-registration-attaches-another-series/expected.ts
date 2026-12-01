@@ -2,7 +2,6 @@ import {
   RenderingEngine,
   volumeLoader,
   displaySetRegistry,
-  Enums,
 } from '@cornerstonejs/core';
 
 const engine = new RenderingEngine('engine');
@@ -48,7 +47,4 @@ export async function sameFunction(imageIds: string[]) {
     volumeId,
   });
   await viewport.setDisplaySets({ displaySetId: volumeId });
-  if (viewport.type === Enums.ViewportType.PLANAR) {
-    await viewport.ensureVolume();
-  }
 }

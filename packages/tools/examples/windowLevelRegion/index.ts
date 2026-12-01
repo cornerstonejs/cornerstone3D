@@ -147,7 +147,6 @@ async function initializeVolumeViewport(
   await viewport.setDisplaySets({
     displaySetId: volumeDisplaySetId,
   });
-  await viewport.ensureVolume();
   viewport.setDisplaySetAppearance(volumeDisplaySetId, ctPresentation());
 
   return volume;

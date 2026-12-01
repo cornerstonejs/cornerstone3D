@@ -183,7 +183,6 @@ async function run() {
   await viewport2.setDisplaySets({
     displaySetId: volumeDisplaySetId,
   });
-  await viewport2.ensureVolume();
   viewport2.setDisplaySetAppearance(volumeDisplaySetId, ctPresentation());
 
   const viewport1: PlanarViewport = renderingEngine.getViewport(viewportId1);

@@ -121,7 +121,7 @@ function isValidVolume(imageIds: string[]): boolean {
  * wrong. One image is a grid of one slice.
  *
  * A planar viewport asks this before it moves a display set from its images
- * to the volume by itself (`PlanarViewport.ensureVolume`, a turn, a slab).
+ * to the volume by itself (a turn, a slab, a tool that needs the volume).
  *
  * @param imageIds - The image ids of the series.
  * @returns Whether the images are the slices of one regular grid.

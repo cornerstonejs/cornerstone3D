@@ -172,7 +172,6 @@ addButtonToToolbar({
     await viewport.addDisplaySet(ptDisplaySetId, {
       role: 'overlay',
     });
-    await viewport.ensureVolume(ptDisplaySetId);
     viewport.resetDisplaySetAppearance(ptDisplaySetId);
     viewport.setDisplaySetAppearance(ptDisplaySetId, petColorMapPresentation());
     viewport.render();

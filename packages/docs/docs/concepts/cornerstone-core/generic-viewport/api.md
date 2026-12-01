@@ -86,10 +86,9 @@ and view-reference operations.
 
 Volume slice data uses the same viewport API. The mount names an orientation
 other than `ACQUISITION`, so the viewport selects a volume slice render path;
-a mount with no orientation draws the images, and a call of
-`viewport.ensureVolume()` moves it to the volume in the plane of the images.
-The `volumeId` of the registration names the volume in the cache and never
-chooses the path.
+in the plane of the images the viewport decides by itself whether it draws
+the images or their volume, and the picture is the same. The `volumeId` of
+the registration names the volume in the cache and never chooses the path.
 
 ```ts
 const ctDisplaySetId = 'ct-volume-source';

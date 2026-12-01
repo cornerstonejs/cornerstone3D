@@ -400,6 +400,8 @@ export default class WSIViewport extends BaseViewport<
    * The content mode of the whole slide family: `wholeSlide` once a slide is
    * mounted, `empty` before. `utilities.getViewportContentMode` gives
    * `wholeSlide` for the legacy whole slide viewport too.
+   *
+   * @internal
    */
   getCurrentMode(): ViewportContentMode {
     return this.getSourceBinding() ? 'wholeSlide' : 'empty';

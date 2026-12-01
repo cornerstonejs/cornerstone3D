@@ -52,7 +52,7 @@ const MODE_VALUES: Record<string, string> = {
 
 /** The text of `ActorRenderMode.VTK_VOLUME`, which no viewport of 6.0 mounts. */
 const VTK_VOLUME_TEXT =
-  "never drawn in 6.0, delete the branch (a 3D viewport that shows a volume gives viewport.getCurrentMode() === 'volume3d')";
+  'never drawn in 6.0, delete the branch (a 3D viewport, viewport.type === Enums.ViewportType.VOLUME_3D, shows a volume when its display set is one)';
 
 /** The text of `ActorRenderMode` and its type, word for word in the guide. */
 const ACTOR_RENDER_MODE =

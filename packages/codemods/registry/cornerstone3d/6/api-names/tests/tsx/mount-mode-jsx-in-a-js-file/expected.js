@@ -20,7 +20,6 @@ export function Pane({ imageIds, sagittal }) {
         await viewport.setDisplaySets({
           displaySetId: 'ct',
         });
-        await viewport.ensureVolume();
       }
 
       viewport.render();

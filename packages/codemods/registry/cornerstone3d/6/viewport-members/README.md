@@ -52,8 +52,7 @@ its name, and so is a legacy member in brackets
 - `isInAcquisitionPlane()`, `getSlicesClippingPlanes()`,
   `getVtkDisplayCoords(point)` and `getCurrentSlicePixelData()` become
   functions of the core `utilities`; `getCornerstoneImage()` becomes
-  `cache.getImage(viewport.getCurrentImageId())`; `isOrientationChangeable()`
-  the test of the map.
+  `cache.getImage(viewport.getCurrentImageId())`.
 - Reads of `modality`, `isDisabled`, `uid`, `fps` and `numberOfFrames` become
   `utilities.getViewportModality(viewport)`, `isDestroyed`, `id`,
   `getFrameRate()` and `getNumberOfFrames()`.
@@ -81,6 +80,11 @@ viewport.getCamera()`, `viewport.getCamera().flipVertical`) becomes
 
 ## Reported
 
+- Manual: `isOrientationChangeable()`. A 6.0 planar viewport turns to
+  another plane by itself when its images form a volume, and has no public
+  stack or volume mode to answer with: ask
+  `viewport.canRenderOrientation(orientation)` for one orientation; a 3D
+  viewport always turns.
 - On a viewport that the file shows to be of one family (a cast, a type, or
   an input of that type in the same function), the members that family lost
   while the other families keep them, with the 6.0 call: on a 3D viewport

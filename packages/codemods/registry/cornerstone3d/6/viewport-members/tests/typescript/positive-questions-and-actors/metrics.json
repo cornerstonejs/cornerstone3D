@@ -7,6 +7,14 @@
         "rule": "getSliceIndexForImage"
       },
       "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "22",
+        "rule": "isOrientationChangeable: a 6.0 planar viewport turns to another plane by itself when its images form a volume, so ask viewport.canRenderOrientation(orientation) for one orientation; a 3D viewport always turns"
+      },
+      "count": 1
     }
   ],
   "cornerstone3d-6-review": [

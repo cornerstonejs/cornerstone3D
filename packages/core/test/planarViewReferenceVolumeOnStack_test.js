@@ -145,7 +145,6 @@ describe('A view reference of a volume that names no image, on a planar viewport
         orientation: OrientationAxis.ACQUISITION,
         ...options,
       });
-      await stack.ensureVolume(overlayId);
       await settle(stack);
 
       const reference = volume.getViewReference();

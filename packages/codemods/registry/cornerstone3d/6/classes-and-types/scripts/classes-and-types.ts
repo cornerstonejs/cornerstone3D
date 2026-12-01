@@ -8,7 +8,6 @@ import {
   HeldMetric,
   analysed,
   bracketKey,
-  comparisonAt,
   coreImportOf,
   declarationNodeOf,
   definitionAt,
@@ -17,7 +16,6 @@ import {
   isCoreEnum,
   isCoreExport,
   isCoreNamespace,
-  isMountedBefore,
   isStableBinding,
   keptValue,
   mergedOperands,
@@ -83,18 +81,16 @@ const TYPES_REPORTED = new Set([
   'ImageSetOptions',
 ]);
 
-/** The test of the content mode that replaces an `instanceof` check. */
-const INSTANCEOF_TEST: Record<
-  string,
-  (utilities: string, value: string) => string
-> = {
-  StackViewport: (utilities, value) =>
-    `${utilities}.viewportIsInStackMode(${value})`,
-  VolumeViewport: (utilities, value) =>
-    `${utilities}.getViewportContentMode(${value}) === 'volume'`,
-  BaseVolumeViewport: (utilities, value) =>
-    `${utilities}.viewportIsInVolumeMode(${value})`,
-};
+/** The legacy classes that an `instanceof` test told a stack from a volume with. */
+const LEGACY_PLANAR_CLASSES = new Set([
+  'StackViewport',
+  'VolumeViewport',
+  'BaseVolumeViewport',
+]);
+
+/** The text of such a test, word for word in the guide. */
+const MODE_TEST =
+  'a 6.0 planar viewport draws the images or their volume as it decides, and the picture is the same, so it has no public stack or volume mode; delete the test where both branches work on a planar viewport, test viewport.type === Enums.ViewportType.PLANAR for the family, or read viewport.getRenderPlan() where the application shows how the viewport draws';
 
 /**
  * The names that typed a 3D viewport in 5.x as well as a volume viewport:
@@ -1112,47 +1108,24 @@ function instanceofOf(node: Node): Node | undefined {
 }
 
 /**
- * Rewrites `value instanceof LegacyClass` to the test of the content mode,
- * when an awaited mount of the value comes before it: a 5.x class is known
- * from the creation of the viewport, a 6.0 mode only from its first mount.
- * Reports the test otherwise.
+ * Reports `value instanceof LegacyClass`. A test of `StackViewport`,
+ * `VolumeViewport` or `BaseVolumeViewport` told a stack from a volume in
+ * 5.x; a 6.0 planar viewport decides by itself whether it draws the images
+ * or their volume, and has no public mode to test in its place (ticket
+ * #98). The test stays, and so does the import of the class. Gives false.
  */
 function rewriteInstanceof(run: Run, binary: Node, name: string): boolean {
-  const test = INSTANCEOF_TEST[name];
-  const left = binary.field('left');
-
-  if (test && !isMountedBefore(binary, left)) {
-    manual.increment(
-      site(
-        run.root,
-        `instanceof ${name}: the viewport may not show its data yet`,
-        binary
-      )
-    );
-
-    return false;
-  }
-
-  const utilities = test
-    ? run.imports.ensure('utilities', { at: binary })
-    : undefined;
-
-  if (!test || !utilities) {
-    manual.increment(site(run.root, `instanceof ${name}`, binary));
-
-    return false;
-  }
-
-  const text = test(utilities, left.text());
-  const added = run.edits.add(
-    binary.replace(text.includes(' === ') ? comparisonAt(binary, text) : text)
+  manual.increment(
+    site(
+      run.root,
+      LEGACY_PLANAR_CLASSES.has(name)
+        ? `instanceof ${name}: ${MODE_TEST}`
+        : `instanceof ${name}`,
+      binary
+    )
   );
 
-  if (added) {
-    review.increment(site(run.root, `instanceof ${name}`, binary));
-  }
-
-  return added;
+  return false;
 }
 
 /**

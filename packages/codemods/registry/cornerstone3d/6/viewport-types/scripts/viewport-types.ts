@@ -11,7 +11,6 @@ import {
   enclosingFunction,
   indentOf,
   isCoreEnum,
-  isMountedBefore,
   isRenderingEngine,
   isStableBinding,
   mergedOperands,
@@ -43,13 +42,17 @@ const NEXT_MEMBERS: Record<string, string> = {
   ECG_NEXT: 'ECG',
 };
 
-/** The content mode that a comparison with a removed type asks for. */
-const MODE_OF_LEGACY: Record<string, string> = {
-  STACK: 'stack',
-  ORTHOGRAPHIC: 'volume',
-  stack: 'stack',
-  orthographic: 'volume',
-};
+/** The removed types that a comparison told a stack from a volume with. */
+const LEGACY_PLANAR = new Set([
+  'STACK',
+  'ORTHOGRAPHIC',
+  'stack',
+  'orthographic',
+]);
+
+/** The text of a comparison with such a type, word for word in the guide. */
+const MODE_TEST =
+  'a 6.0 planar viewport draws the images or their volume as it decides, and the picture is the same, so it has no public stack or volume mode; delete the test where both branches work on a planar viewport, test viewport.type === Enums.ViewportType.PLANAR for the family, or read viewport.getRenderPlan() where the application shows how the viewport draws';
 
 /** The deprecated `*Next` strings and their plain strings. */
 const NEXT_STRINGS: Record<string, string> = {
@@ -247,35 +250,13 @@ function comparedViewport(node: Node):
 }
 
 /**
- * Rewrites a comparison of the type of a viewport with a removed type to a
- * test of its content mode, when an awaited mount of the same binding of the
- * viewport runs before it in its function: the type of a viewport is known
- * from its creation, its mode only from its first mount. Reports the
- * comparison otherwise. `?.type` keeps its `?.`.
+ * Reports a comparison of the type of a viewport with a removed type. In
+ * 5.x it told a stack viewport from a volume viewport; 6.0 has one planar
+ * viewport, which decides by itself whether it draws the images or their
+ * volume, and no public mode to test in its place (ticket #98).
  */
-function rewriteModeTest(
-  run: Run,
-  comparison: ReturnType<typeof comparedViewport>,
-  mode: string,
-  rule: string,
-  node: Node
-): void {
-  if (!isMountedBefore(comparison.binary, comparison.viewport)) {
-    manual.increment(
-      site(run.root, `${rule}: the viewport may not show its data yet`, node)
-    );
-
-    return;
-  }
-
-  const operator = comparison.operator.startsWith('!') ? '!==' : '===';
-  const access = comparison.optional ? '?.' : '.';
-
-  run.edits.add(
-    comparison.binary.replace(
-      `${comparison.viewport.text()}${access}getCurrentMode() ${operator} '${mode}'`
-    )
-  );
+function reportModeTest(run: Run, rule: string, node: Node): void {
+  manual.increment(site(run.root, `${rule}: ${MODE_TEST}`, node));
 }
 
 /**
@@ -489,7 +470,7 @@ function rewriteMember(run: Run, node: Node, member: string): void {
   }
 
   if (comparison) {
-    rewriteModeTest(run, comparison, MODE_OF_LEGACY[member], rule, node);
+    reportModeTest(run, rule, node);
 
     return;
   }
@@ -542,14 +523,8 @@ function rewriteString(run: Run, node: Node, value: string): void {
   if (comparison) {
     if (NEXT_STRINGS[value]) {
       run.edits.add(node.replace(`${quote}${NEXT_STRINGS[value]}${quote}`));
-    } else if (MODE_OF_LEGACY[value]) {
-      rewriteModeTest(
-        run,
-        comparison,
-        MODE_OF_LEGACY[value],
-        `'${value}'`,
-        node
-      );
+    } else if (LEGACY_PLANAR.has(value)) {
+      reportModeTest(run, `'${value}'`, node);
     } else {
       manual.increment(site(run.root, `'${value}'`, node));
     }
@@ -783,7 +758,7 @@ function reportMergedReturns(run: Run): void {
     return;
   }
 
-  const order = Object.keys(MODE_OF_LEGACY);
+  const order = [...LEGACY_PLANAR];
   const returned = new Map<number, { fn: Node; members: Node[] }>();
   const values = [
     ...run.rootNode

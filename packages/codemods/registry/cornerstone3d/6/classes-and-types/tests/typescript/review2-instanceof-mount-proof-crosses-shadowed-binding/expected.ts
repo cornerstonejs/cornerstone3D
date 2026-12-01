@@ -1,4 +1,4 @@
-import { RenderingEngine, StackViewport, utilities } from '@cornerstonejs/core';
+import { RenderingEngine, StackViewport } from '@cornerstonejs/core';
 
 const engine = new RenderingEngine('engine');
 
@@ -15,5 +15,5 @@ export async function shadowed(ids: string[]) {
     }
   }
 
-  return utilities.viewportIsInStackMode(viewport);
+  return viewport instanceof StackViewport;
 }

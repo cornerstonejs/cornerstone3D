@@ -495,6 +495,12 @@ export interface ViewFramingSelector {
  * - `ecg`        — ECG waveform
  * - `empty`      — no source data is bound yet
  * - `unknown`    — a viewport family that does not classify its content
+ *
+ * It is internal: an application says what a viewport shows and where, and
+ * the library decides how it draws it. The public report of how each layer
+ * of a planar viewport is drawn is `PlanarViewport.getRenderPlan()`.
+ *
+ * @internal
  */
 type ViewportContentMode =
   | 'stack'
@@ -517,8 +523,7 @@ type ViewportContentMode =
  * the variable with the class when the family is
  * known, for instance with
  * `renderingEngine.getViewport<PlanarViewport>(viewportId)`, or narrow with
- * `utilities.viewportSupportsDisplaySetAppearance` and
- * `utilities.getViewportContentMode(viewport) === 'stack'`.
+ * `viewport.type` and `utilities.viewportSupportsDisplaySetAppearance`.
  *
  * @typeParam TViewState - The view state of the family. The bare name takes
  * any object.
@@ -603,7 +608,11 @@ interface IViewport<
     displaySetId?: string,
     keys?: ReadonlyArray<keyof TAppearance & string>
   ): void;
-  /** What the viewport shows now. See {@link ViewportContentMode}. */
+  /**
+   * What the viewport shows now. See {@link ViewportContentMode}.
+   *
+   * @internal
+   */
   getCurrentMode(): ViewportContentMode;
 
   /** Merges a patch into the view state and draws again. */

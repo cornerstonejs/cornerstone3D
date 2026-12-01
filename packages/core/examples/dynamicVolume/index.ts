@@ -131,7 +131,6 @@ async function run() {
   });
 
   await viewport.setDisplaySets({ displaySetId });
-  await viewport.ensureVolume();
 
   // Render the image
   viewport.render();

@@ -500,7 +500,6 @@ async function run() {
         await volumeViewport.setDisplaySets({
           displaySetId,
         });
-        await volumeViewport.ensureVolume();
         volumeViewport.setDisplaySetAppearance(displaySetId, ctPresentation());
       })
   );

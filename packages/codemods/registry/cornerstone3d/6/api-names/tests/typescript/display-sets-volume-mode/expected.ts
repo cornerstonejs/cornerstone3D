@@ -25,7 +25,6 @@ async function run(imageIds: string[], ptImageIds: string[]) {
   const axial = renderingEngine.getViewport<PlanarViewport>('CT_AXIAL');
 
   await axial.setDisplaySets({ displaySetId });
-  await axial.ensureVolume();
 
   const sagittal = renderingEngine.getViewport('CT_SAGITTAL') as PlanarViewport;
 
@@ -42,9 +41,7 @@ async function run(imageIds: string[], ptImageIds: string[]) {
   const coronal = renderingEngine.getViewport('CT_CORONAL');
 
   await coronal.setDisplaySets({ displaySetId, options: {} });
-  await coronal.ensureVolume();
   await coronal.addDisplaySet(ptDisplaySetId);
-  await coronal.ensureVolume(ptDisplaySetId);
 
   let mpr = renderingEngine.getViewport<PlanarViewport>('MPR_1');
   mpr = renderingEngine.getViewport<PlanarViewport>('MPR_2');
@@ -53,7 +50,6 @@ async function run(imageIds: string[], ptImageIds: string[]) {
 
   entries.push({ displaySetId: ptDisplaySetId });
   await mpr.setDisplaySets(...entries);
-  await mpr.ensureVolume();
 
   await renderingEngine
     .getViewport<PlanarViewport>('CHAINED')
@@ -62,7 +58,6 @@ async function run(imageIds: string[], ptImageIds: string[]) {
   let typed: PlanarViewport;
   typed = renderingEngine.getViewport('TYPED');
   await typed.setDisplaySets({ displaySetId });
-  await typed.ensureVolume();
 }
 
 run(['a', 'b'], ['c', 'd']);

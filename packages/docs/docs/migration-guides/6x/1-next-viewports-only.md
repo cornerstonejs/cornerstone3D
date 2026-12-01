@@ -62,13 +62,15 @@ are temporary.
   `setVolumesForViewports` and `addVolumesToViewports` (call
   `viewport.setDisplaySets` or `viewport.addDisplaySet` on each viewport),
   `utilities.convertStackToVolumeViewport` and
-  `utilities.convertVolumeToStackViewport` (`await viewport.ensureVolume()`
-  moves a viewport from its images to their volume in place; `setDisplaySets`
-  with no orientation shows the images again), the guards
+  `utilities.convertVolumeToStackViewport` (nothing to call: a planar
+  viewport moves from its images to their volume in place by itself when it
+  is asked for another plane or a slab, and draws the same picture in the
+  plane of the images either way), the guards
   `utilities.viewportSupportsStackCompatibility` and
   `utilities.viewportSupportsVolumeCompatibility` with their types
-  `StackCompatibilityViewport` and `VolumeCompatibilityViewport` (ask
-  `utilities.getViewportContentMode(viewport)`),
+  `StackCompatibilityViewport` and `VolumeCompatibilityViewport` (test
+  `viewport.type`; `viewport.getRenderPlan()` says how a planar viewport
+  draws),
   `utilities.getVolumeViewportScrollInfo`,
   `utilities.getImageSliceDataForVolumeViewport` and
   `utilities.getVolumeSliceRangeInfo` (ask `viewport.getNumberOfSlices()` and
@@ -154,8 +156,9 @@ drew.
 
 ## One planar viewport for stacks and volumes
 
-A stack viewport and an orthographic viewport become one type. What the
-viewport shows decides how it behaves, not its type:
+A stack viewport and an orthographic viewport become one type. The
+application says what to show and where; the viewport decides whether it
+draws the images or their volume, and the picture is the same either way:
 
 ```ts
 renderingEngine.enableElement({
@@ -167,17 +170,16 @@ renderingEngine.enableElement({
 
 const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
 
-viewport.getCurrentMode();
+viewport.getRenderPlan();
 ```
 
-`getCurrentMode()` returns `'stack'`, `'volume'` or `'empty'` for a planar
-viewport. A 3D viewport says `'volume3d'`, or `'geometry3d'` when its source
-is a surface, a video viewport `'video'`, a whole slide viewport
-`'wholeSlide'` and an ECG viewport `'ecg'`, and each says `'empty'` with
-nothing mounted.
-`utilities.getViewportContentMode(viewport)` gives the same answer for any
-viewport. Use them where the code asked
-`viewport instanceof StackViewport` or `viewport.type === ViewportType.STACK`.
+There is no public stack or volume mode. `getRenderPlan()` reports how each
+layer is drawn: how one plane of it is read (`reslice`), its slab, what
+draws it and why. Where the code asked `viewport instanceof StackViewport` or
+`viewport.type === ViewportType.STACK`, delete the test where both branches
+work on a planar viewport, and test `viewport.type` for the family.
+`getCurrentMode()` and `utilities.getViewportContentMode()` are internal in
+6.0 (see [the map](./3-api-map.md#how-a-pane-draws-is-hidden)).
 
 Every call of the API answers in both modes. Where the answer differs between
 a stack and a volume, [the map](./3-api-map.md) says so in its last column.
@@ -186,10 +188,10 @@ A planar mount has no mode. The orientation says what the viewport draws:
 with no orientation, or `ACQUISITION`, it draws the images of the display set
 (a stack); with any other orientation (a named plane or view vectors) it
 draws a cut of their volume. A legacy `ORTHOGRAPHIC` viewport without options
-opened in `AXIAL`: give that orientation. For a volume in the plane of the
-images with no named orientation, mount the display set and call
-`await viewport.ensureVolume()`. A viewport that draws images moves to the
-volume in place when it is asked for another plane or a slab; see
+opened in `AXIAL`: give that orientation. In the plane of the images there is
+nothing to call for a volume: the picture is the same. A viewport that draws
+images moves to the volume in place by itself when it is asked for another
+plane or a slab; see
 [A volume id names a volume, the orientation of the mount chooses](#a-volume-id-names-a-volume-the-orientation-of-the-mount-chooses).
 
 ## A display set is registered once
@@ -431,8 +433,7 @@ plane, see
     the role that the display set has now and, on the volume path, the id of
     the volume that it shows. They have no `mode`, and they do not say
     whether the viewport moved from its images to the volume after its mount:
-    a copy that must be a volume in the plane of its images calls
-    `ensureVolume()`. The loupe of the magnify tools mounts its source so.
+    a copy shows the same picture either way.
   - 3D (`Volume3DMountOptions`): the role and, for a volume, the `volumeId`
     of the volume that it shows (the volume of the mount option, else of the
     registration, else the default id of its images). A copy loads no volume
@@ -465,8 +466,7 @@ plane, see
   segmentation only when the source stays the same and is drawn the same
   way.** The same display set mounted from its images where it was a volume,
   or as a volume where it was drawn from its images, drops them, as another
-  source does. A move in place (`ensureVolume()`, a turn, a slab) keeps
-  them.
+  source does. A move in place (a turn, a slab) keeps them.
 - **A mount that has no data names it.** An id that nothing is registered
   under fails with
   `[PlanarViewport] No display set is registered under "ct": register it with displaySetRegistry.add(displaySetId, descriptor)`,
@@ -520,10 +520,9 @@ From 5.x, a volume viewport with no orientation, or `ACQUISITION`:
 // 5.x
 await viewport.setVolumes([{ volumeId }]);
 
-// 6.0
+// 6.0: the same picture, the viewport decides whether it draws the images
 displaySetRegistry.add('ct', { imageIds, volumeId });
 await viewport.setDisplaySets({ displaySetId: 'ct' });
-await viewport.ensureVolume();
 ```
 
 From 6.0.0-beta.2, where the `volumeId` of the registration chose:
@@ -533,11 +532,8 @@ From 6.0.0-beta.2, where the `volumeId` of the registration chose:
 displaySetRegistry.add('ct', { imageIds, volumeId });
 await viewport.setDisplaySets({ displaySetId: 'ct' });
 
-// 6.0: name the plane, or ask for the volume after the mount
-await viewport.setDisplaySets({
-  displaySetId: 'ct',
-  options: { orientation: Enums.OrientationAxis.AXIAL },
-});
+// 6.0: the same mount; name a plane only to show another one
+await viewport.setDisplaySets({ displaySetId: 'ct' });
 ```
 
 From a 6.0 beta that wrote `mode`:
@@ -564,13 +560,15 @@ await sagittalViewport.setDisplaySets({
   options: { orientation: Enums.OrientationAxis.SAGITTAL },
 });
 await acquisitionViewport.setDisplaySets({ displaySetId: 'ct' });
-await acquisitionViewport.ensureVolume();
 ```
 
+A mount that still passes `mode` draws what a mount without it draws, and
+the page warns once on the console that the option is ignored.
+
 - **The rule of the mount.** A planar viewport draws the images of a display
-  set (`getCurrentMode()` `'stack'`) unless one of these holds, and then it
-  draws cuts of the volume of the images (mode `'volume'`; in the render plan
-  `reslice` is `'none'` in the plane of the images, as for the images,
+  set unless one of these holds, and then it draws cuts of the volume of the
+  images (in the render plan `reslice` is `'none'` in the plane of the
+  images, as for the images,
   `'gather'` or `'resample'` in another plane, and `'texture3d'` for a
   slab):
   - the display set is registered with a `volumeId` and no image ids;
@@ -599,8 +597,8 @@ await acquisitionViewport.ensureVolume();
   stack viewport did not read that option, and a 6.0 beta drew the images
   for the name of their own plane. So a pane whose options say `AXIAL` and
   whose mount gives no orientation draws a cut of the volume of an axial
-  series, loads the whole series, says `'volume'` in `getCurrentMode()`,
-  fires `NEW_IMAGE` for slices and steps through slices sorted by position.
+  series, loads the whole series, fires `NEW_IMAGE` for slices and steps
+  through slices sorted by position.
   Nothing fails or warns. For a stack, take the orientation out of the
   options of the viewport, or name it on the mount:
 
@@ -625,9 +623,11 @@ await acquisitionViewport.ensureVolume();
     nothing on a stack, with no warning;
   - a slab: `setDisplaySetAppearance` with a `slabThickness` above 0. With a
     6.0 beta the slab was stored and not drawn;
-  - `await viewport.ensureVolume(displaySetId?)`, which resolves `true` when
-    the display set is on the volume after the call. It is the way to ask
-    for a volume in the plane of the images.
+  - a tool that needs the volume: the crosshairs move the planar viewports
+    of their tool group.
+
+  There is nothing to call for it. `viewport.ensureVolume()` of the 6.0
+  betas is internal in 6.0.
 
   The move is one pass of the in-place remount. The volume is created and
   the load of every image of the series starts (the volume reads the images
@@ -656,29 +656,25 @@ await acquisitionViewport.ensureVolume();
   not.** When the call returns, `getViewState().orientation` is the
   orientation that was asked for and the pane still shows the picture it
   showed; the camera of `getResolvedView()` is still that of the images. The
-  pane draws the new plane when the volume is mounted: `await
-viewport.ensureVolume()` first, or wait for the `RENDER_PLAN_CHANGED` that
-  a plane read another way than the images (`'gather'`, `'resample'`)
-  fires. A tool
-  that turns views calls `ensureVolume()` when it is set up, as the
-  crosshairs do for the planar viewports of their tool group.
+  pane draws the new plane when the volume is mounted: wait for the
+  `RENDER_PLAN_CHANGED` that a plane read another way than the images
+  (`'gather'`, `'resample'`) fires.
 - **Images that form no regular grid stay images.** The move is not asked
-  for by name, so it is stricter than the mount: it needs images that form a
+  for by the application, so it is stricter than the mount: it needs images that form a
   valid volume with every image at its own position and every gap between
   two neighbouring slices within 20% of the slice spacing (uneven spacing, a
   missing slice and two images at one position are refused), or a volume of
   those images that is in the cache already. For other images the call
-  changes nothing, the viewport warns once, `ensureVolume()` resolves
-  `false`, and `canRenderOrientation(orientation)` answers `false` for
-  another plane. The crosshairs still move such a pane to its image nearest
+  changes nothing, the viewport warns once, and
+  `canRenderOrientation(orientation)` and `isReferenceViewable(reference, { withOrientation: true })`
+  answer `false` for another plane. The crosshairs still move such a pane to its image nearest
   to their centre, and do not turn it.
-- **`getCurrentMode()` can change while a display set is mounted.** It says
-  `'stack'` before a move and `'volume'` after it, as an observation of how
-  the source is drawn now. The render plan does not tell it: a volume in the
-  plane of its images reads `reslice: 'none'`, as the images do. `getDisplaySets()` gives the options of the mount
-  with no `mode`, and does not say whether the viewport moved since: a copy
-  that must be a volume in the plane of its images calls `ensureVolume()`
-  after its mount.
+- **How a pane draws can change while a display set is mounted.** The
+  render plan tells a move to another plane or to a slab. It does not tell a
+  move in the plane of the images: a volume there reads `reslice: 'none'`,
+  as the images do, and draws the same picture. `getDisplaySets()` gives the
+  options of the mount with no `mode`, and does not say whether the viewport
+  moved since.
 - **Two volumes of one display set.** The mount options take a `volumeId`
   too. It wins over the one of the registration, so two panes can show a
   reduced and the full volume of one display set:
@@ -717,27 +713,14 @@ viewport.ensureVolume()` first, or wait for the `RENDER_PLAN_CHANGED` that
   dynamic volume (`cornerstoneStreamingDynamicImageVolume:...`), of a NIfTI
   volume or of a scheme of the application, such as
   `${volumeLoaderSchema}:${displaySetInstanceUID}`, at registration or on
-  the mount, with a named orientation on a planar mount or
-  `ensureVolume()` after it.
+  the mount.
 - `npx codemod @cornerstonejs/cornerstone3d-6-api-names` deletes `mode` from
-  the planar mounts of the file: `mode: 'stack'` and `mode: 'auto'` alone,
-  `mode: 'volume'` beside an orientation other than `ACQUISITION` alone, and
-  any other `mode: 'volume'` with `await viewport.ensureVolume()` written
-  after the awaited mount. It also writes `await viewport.ensureVolume()`
-  after each planar mount that names no plane of a display set registered on
-  the beta registry (`utilities.genericViewportDisplaySetMetadataProvider`)
-  with a `volumeId` and image ids in the same file, and reports the
-  registration when the file shows no such mount. The step reads an
-  orientation only in the options of the mount, not in the options of the
-  viewport, so it may write an `ensureVolume()` that returns at once: delete
-  it where the viewport names a plane. It reads a registration on
-  `displaySetRegistry` as 6.0 code and leaves its mounts as they are, so run
-  it before renaming the registry by hand. The reports:
-  `a volumeId no longer makes a planar viewport show a volume: the viewport draws the images of this display set unless its mount, or the viewport, names an orientation other than ACQUISITION (setDisplaySets({ displaySetId, options: { orientation } })) or the code calls await viewport.ensureVolume() after the mount; a 3D viewport shows it as before`,
-  for a mount that the step cannot write
-  `give it an orientation other than ACQUISITION or call await viewport.ensureVolume() after it to show the volume, a volumeId no longer makes a planar viewport show one`,
-  and for a `mode` that it cannot take away
-  `a planar mount has no mode in 6.0: delete it; for mode: 'volume' give the mount an orientation other than ACQUISITION, or call await viewport.ensureVolume() after the mount when it shows the plane of the images`.
+  the planar mounts of the file (`'stack'`, `'auto'` and `'volume'`) and
+  writes nothing in its place. It deletes each statement that only calls
+  `ensureVolume()` of a Cornerstone viewport, as earlier runs of the codemod
+  wrote it after a mount, and reports a call whose answer the code reads.
+  The report for a `mode` that it cannot take away:
+  `a planar mount has no mode in 6.0: delete it; the viewport decides by itself whether it draws the images or their volume, and the picture is the same, so name an orientation other than ACQUISITION only to show another plane`.
 
 ### One store for display sets
 

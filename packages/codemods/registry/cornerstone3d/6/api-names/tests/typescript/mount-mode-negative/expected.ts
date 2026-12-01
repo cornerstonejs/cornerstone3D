@@ -20,7 +20,6 @@ async function run(imageIds: string[], scene: Scene) {
     displaySetId: 'ct',
     options: { orientation: Enums.OrientationAxis.SAGITTAL },
   });
-  await planar.ensureVolume();
 
   const threeD = renderingEngine.getViewport<VolumeViewport3D>('3D');
 

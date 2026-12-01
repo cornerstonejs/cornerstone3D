@@ -203,7 +203,13 @@ describe('A view reference of another orientation of a volume on a direct next p
 /**
  * The option `asVolume` asks whether a stack could show a reference if it
  * showed its images as a volume. The legacy stack viewport of commit
- * 58914567b, in the same scene, gave the answers that the tests state.
+ * 58914567b, in the same scene, gave the answers that the tests state, but
+ * one: since ticket #98 a stack whose images form a regular grid takes with
+ * `withOrientation` a reference that names no image and another plane of
+ * the display set on display, because `setViewReference` turns it there by
+ * a move to its volume. The legacy stack viewport did not read
+ * `withOrientation`. A reference of a display set that the stack does not
+ * show turns nothing, and is still taken only with `asVolume`.
  */
 describe('The option asVolume of a direct next planar viewport in stack mode -- ', () => {
   let renderingEngine;
@@ -270,7 +276,7 @@ describe('The option asVolume of a direct next planar viewport in stack mode -- 
     expect(stack.isReferenceViewable(sagittalRef16)).toBe(true);
   });
 
-  it('keeps the plane of its images without asVolume for a reference of another plane that names no data', async function () {
+  it('takes a reference of another plane that names no data with orientation, which it turns to by a move to its volume, and not without', async function () {
     const { series, sagittalRef16 } = await showSagittalAndAxial(
       renderingEngine,
       'as-volume-plane'
@@ -288,14 +294,14 @@ describe('The option asVolume of a direct next planar viewport in stack mode -- 
     expect(answers(stack, frameOnly)).toEqual({
       plain: false,
       withNavigation: false,
-      withOrientation: false,
-      withOrientationAndNavigation: false,
+      withOrientation: true,
+      withOrientationAndNavigation: true,
     });
     expect(answers(stack, { ...frameOnly, sliceIndex: 3 })).toEqual({
       plain: false,
       withNavigation: false,
-      withOrientation: false,
-      withOrientationAndNavigation: false,
+      withOrientation: true,
+      withOrientationAndNavigation: true,
     });
     expect(answersAsVolume(stack, frameOnly)).toEqual({
       asVolume: true,

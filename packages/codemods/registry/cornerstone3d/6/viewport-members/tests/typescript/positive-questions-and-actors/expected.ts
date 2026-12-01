@@ -1,10 +1,5 @@
 import type { PlanarViewport } from '@cornerstonejs/core';
-import {
-  getRenderingEngine,
-  utilities,
-  cache,
-  Enums,
-} from '@cornerstonejs/core';
+import { getRenderingEngine, utilities, cache } from '@cornerstonejs/core';
 
 function describe(viewportId: string, imageId: string, canvasPoint: number[]) {
   const viewport =
@@ -24,7 +19,7 @@ function describe(viewportId: string, imageId: string, canvasPoint: number[]) {
     modality: utilities.getViewportModality(viewport),
     destroyed: viewport.isDestroyed,
     index: viewport.getSliceIndexForImage(imageId),
-    changeable: (viewport.type === Enums.ViewportType.VOLUME_3D || utilities.viewportIsInVolumeMode(viewport)),
+    changeable: viewport.isOrientationChangeable(),
   };
 }
 

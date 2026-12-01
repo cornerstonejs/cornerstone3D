@@ -190,7 +190,6 @@ async function run() {
   await volumeViewport.setDisplaySets({
     displaySetId: volumeDisplaySetId,
   });
-  await volumeViewport.ensureVolume();
 
   // Render the image
   renderingEngine.renderViewports(viewportIds);

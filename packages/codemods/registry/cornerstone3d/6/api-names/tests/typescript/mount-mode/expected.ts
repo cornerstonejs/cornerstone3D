@@ -38,7 +38,6 @@ async function run(imageIds: string[], ptImageIds: string[]) {
   const acquisition = renderingEngine.getViewport<PlanarViewport>('ACQUISITION');
 
   await acquisition.setDisplaySets({ displaySetId });
-  await acquisition.ensureVolume();
   await acquisition.setDisplaySets(
     {
       displaySetId,
@@ -49,9 +48,7 @@ async function run(imageIds: string[], ptImageIds: string[]) {
     },
     { displaySetId: ptDisplaySetId }
   );
-  await acquisition.ensureVolume();
   await acquisition.addDisplaySet(ptDisplaySetId);
-  await acquisition.ensureVolume(ptDisplaySetId);
   await acquisition.addDisplaySet(ptDisplaySetId, {
     orientation: 'coronal',
     role: 'overlay',

@@ -423,7 +423,6 @@ async function run() {
   await volumeViewport.setDisplaySets({
     displaySetId: volumeDisplaySetId,
   });
-  await volumeViewport.ensureVolume();
   viewports.push(volumeViewport);
 
   // Render the image

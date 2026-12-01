@@ -88,7 +88,7 @@ addButtonToToolbar({
     const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
 
     let newViewport;
-    if (viewport.getCurrentMode() === 'stack') {
+    if (viewport.getDisplaySets()[0]?.displaySetId === stackDisplaySetId) {
       newViewport = await showDisplaySetInPlace(viewport, volumeDisplaySetId, {
         background: [0, 0.4, 0],
         keepPresentation: true,
@@ -136,7 +136,7 @@ addButtonToToolbar({
 
 /**
  * Shows a display set in place of what a viewport shows, on the same slice.
- * A display set with a volume id shows as a volume, one without as a stack.
+ * The library decides whether it draws the images or their volume.
  * The background is an option of a viewport, so the element is enabled again
  * with the new colour. With `keepPresentation` the zoom, the pan and the
  * rotation stay too.
@@ -182,8 +182,7 @@ function addOrientationDropdownIfVolumeViewport() {
   const renderingEngine = getRenderingEngine(renderingEngineId);
   const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
 
-  // Check if the current viewport shows a volume
-  if (viewport.getCurrentMode() === 'volume') {
+  if (viewport.getDisplaySets()[0]?.displaySetId === volumeDisplaySetId) {
     addDropdownToToolbar({
       id: 'orientationDropdown',
       options: {

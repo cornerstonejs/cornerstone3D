@@ -130,7 +130,6 @@ const convertButton = addButtonToToolbar({
     await viewport.setDisplaySets({
       displaySetId: volumeDisplaySetId,
     });
-    await viewport.ensureVolume();
     viewport.setDisplaySetAppearance(volumeDisplaySetId, ctPresentation());
     // Set the VOI range
     viewport.setDisplaySetAppearance(volumeDisplaySetId, {

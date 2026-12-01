@@ -3,7 +3,6 @@ import {
   RenderingEngine,
   volumeLoader,
   displaySetRegistry,
-  Enums,
 } from '@cornerstonejs/core';
 
 async function run(imageIds: string[]) {
@@ -22,7 +21,6 @@ async function run(imageIds: string[]) {
     volumeId,
   });
   await planar.setDisplaySets({ displaySetId: volumeId });
-  await planar.ensureVolume();
   planar.render();
 
   const threeD = renderingEngine.getViewport<VolumeViewport3D>('CT_3D');
@@ -40,9 +38,6 @@ async function run(imageIds: string[]) {
     volumeId,
   });
   await unknown.setDisplaySets({ displaySetId: volumeId });
-  if (unknown.type === Enums.ViewportType.PLANAR) {
-    await unknown.ensureVolume();
-  }
 
   await renderingEngine.getViewport('CT_CHAINED').setVolumes([{ volumeId }]);
 }

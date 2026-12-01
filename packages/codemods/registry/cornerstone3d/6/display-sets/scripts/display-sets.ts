@@ -339,37 +339,6 @@ function registration(
 }
 
 /**
- * The statements after the mount of a 5.x `setVolumes` that keep a planar
- * viewport on the volume: a planar mount of 6.0 with no orientation draws the
- * images, and `ensureVolume()` moves it to their volume (at once when the
- * orientation of the viewport made it a volume already). A viewport that the
- * file shows to be planar gets the call alone; one of an unknown family gets
- * it under a check of its type, as a 3D viewport has no such member.
- */
-function ensureVolumeCalls(
-  viewport: string,
-  family: string | undefined,
-  enums: string,
-  indent: string
-): string[] {
-  if (family === '3d') {
-    return [];
-  }
-
-  if (family === 'planar') {
-    return [`await ${viewport}.ensureVolume();`];
-  }
-
-  return [
-    [
-      `if (${viewport}.type === ${enums}.ViewportType.PLANAR) {`,
-      `${indent}  await ${viewport}.ensureVolume();`,
-      `${indent}}`,
-    ].join('\n'),
-  ];
-}
-
-/**
  * Formats the awaited call that mounts a display set by the expression of its
  * id, with the mount options `options` (the text of their properties), if
  * any.
@@ -564,17 +533,13 @@ function rewriteSetVolumes(
   const registry = reason
     ? undefined
     : run.imports.ensure('displaySetRegistry', { at: call });
-  const enums =
-    registry && !family ? run.imports.ensure('Enums', { at: call }) : 'Enums';
 
-  if (reason || !registry || !enums || (!family && !isRepeatable(object))) {
+  if (reason || !registry || (!family && !isRepeatable(object))) {
     const cause =
       reason ??
       (!registry
         ? 'displaySetRegistry cannot be imported'
-        : !enums
-          ? 'Enums cannot be imported'
-          : 'the viewport is not a name');
+        : 'the viewport is not a name');
 
     manual.increment(site(run.root, `setVolumes: ${cause}`, call));
 
@@ -594,7 +559,6 @@ function rewriteSetVolumes(
       indent
     ),
     mountCall(object.text(), id),
-    ...ensureVolumeCalls(object.text(), family, enums, indent),
   ]);
 
   if (!run.edits.add(edit)) {
@@ -708,13 +672,9 @@ function rewriteSetVolumesForViewports(run: Run, call: Node): boolean {
     '',
     [
       'await Promise.all(',
-      `${indent}  ${viewports}.map(async (${element}) => {`,
-      `${indent}    await ${element}.setDisplaySets({ displaySetId: ${id} });`,
-      '',
-      `${indent}    if (${element}.type === ${enums}.ViewportType.PLANAR) {`,
-      `${indent}      await ${element}.ensureVolume();`,
-      `${indent}    }`,
-      `${indent}  })`,
+      `${indent}  ${viewports}.map((${element}) =>`,
+      `${indent}    ${element}.setDisplaySets({ displaySetId: ${id} })`,
+      `${indent}  )`,
       `${indent});`,
     ].join('\n'),
   ]);

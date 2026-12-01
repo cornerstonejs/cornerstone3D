@@ -240,7 +240,6 @@ async function run() {
       await viewport.setDisplaySets({
         displaySetId: volumeDisplaySetId,
       });
-      await viewport.ensureVolume();
       if (sliceIndex !== undefined) {
         await utilities.jumpToSlice(viewport.element, {
           imageIndex: sliceIndex,

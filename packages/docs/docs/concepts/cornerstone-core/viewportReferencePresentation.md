@@ -193,11 +193,14 @@ if (viewport.isReferenceViewable(metadata, { withNavigation: true })) {
 
 ### Finding the best viewport for displaying an annotation
 
-A stack shows its images in their acquisition plane only, so in stack mode
-`isReferenceViewable` is false for a reference in another plane, unless the
-option `asVolume` asks whether the stack could show it as a volume: then a
-reference that names no image is viewable when it is in the frame of
-reference of the stack, as on the legacy stack viewport. A reference in
+A viewport that draws its images shows them in their acquisition plane, and
+turns to another plane by moving to the volume of its images by itself, when
+they form a regular grid. So `isReferenceViewable` without `withOrientation`
+is false for a reference in another plane, and with `withOrientation` it
+answers for that turn, as `setViewReference` makes it: a reference that names
+no image is viewable when it is in the frame of reference of the viewport.
+The option `asVolume` asks the same without the grid, as on the legacy stack
+viewport. A reference in
 another plane comes from a volume: it names that volume (`volumeId`) and the display set it was made on
 (`displaySetId`), and no image, so only a viewport that shows that display set
 takes it. To show
@@ -246,22 +249,20 @@ async function findViewportForAnnotation(
     : undefined;
 
   if (metadata.displaySetId && volumeImageIds) {
-    const stackViewport = viewports.find(
+    const imagesViewport = viewports.find(
       (viewport): viewport is PlanarViewport =>
         viewport instanceof PlanarViewport &&
-        viewport.getCurrentMode() === 'stack' &&
         viewport
           .getImageIds()
           .some((imageId) => volumeImageIds.includes(imageId))
     );
 
-    if (stackViewport) {
-      await stackViewport.setDisplaySets({
+    if (imagesViewport) {
+      await imagesViewport.setDisplaySets({
         displaySetId: metadata.displaySetId,
         options: { volumeId: metadata.volumeId },
       });
-      await stackViewport.ensureVolume();
-      return stackViewport;
+      return imagesViewport;
     }
   }
 

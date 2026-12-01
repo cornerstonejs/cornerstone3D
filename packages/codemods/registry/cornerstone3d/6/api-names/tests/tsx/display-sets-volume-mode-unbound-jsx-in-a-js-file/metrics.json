@@ -8,15 +8,5 @@
       },
       "count": 1
     }
-  ],
-  "cornerstone3d-6-review": [
-    {
-      "cardinality": {
-        "file": "input.js",
-        "line": "6",
-        "rule": "setDisplaySets: the file does not bind utilities; if it is Cornerstone's and the viewport is planar, give it an orientation other than ACQUISITION or call await viewport.ensureVolume() after it to show the volume, a volumeId no longer makes a planar viewport show one"
-      },
-      "count": 1
-    }
   ]
 }

@@ -245,6 +245,8 @@ class VolumeViewport3D extends BaseViewport<
    * Content mode of the 3D family (GENVIEW-FAMILY-5): `volume3d` for a
    * mounted volume, `geometry3d` when the source is a surface, `empty` with
    * no source.
+   *
+   * @internal
    */
   getCurrentMode(): ViewportContentMode {
     const binding = this.getSourceBinding();

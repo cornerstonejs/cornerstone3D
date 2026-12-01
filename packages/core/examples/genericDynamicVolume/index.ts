@@ -265,7 +265,6 @@ async function run() {
       orientation: Enums.OrientationAxis.ACQUISITION,
     },
   });
-  await viewport.ensureVolume();
 
   viewport.render();
 }
