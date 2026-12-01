@@ -1081,6 +1081,7 @@ async function updateRenderedImage(args: {
     previousDefaults
   );
   if (ctx.viewport.isCurrentDisplaySetId(displaySetId)) {
+    ctx.viewport.notifySourceImagePlaced?.();
     triggerPlanarNewImage(ctx, {
       displaySetId,
       image,

@@ -220,7 +220,7 @@ describe('The queries of a direct planar and 3D viewport -- ', () => {
       expect(viewport3D.getScalarRange('notMounted')).toBeUndefined();
     });
 
-    it('gives the range of the source and of an overlay of a fusion on each draw path', async function () {
+    it('gives the range of the source of a fusion on each draw path, and of its overlay, which is cut out of its volume, the range of that volume', async function () {
       const ct = await createSeries({ id: 'rangeFusionCT' });
       const pt = await createSeries({ id: 'rangeFusionPT' });
       const ctRanges = stateImageRanges(ct, -1000, 1000);
@@ -272,7 +272,7 @@ describe('The queries of a direct planar and 3D viewport -- ', () => {
           expect(drawPathOf(viewport)).toBe(drawPath);
           expect(viewport.getScalarRange()).toEqual(rangeOf(ctRanges));
           expect(viewport.getScalarRange(ctId)).toEqual(rangeOf(ctRanges));
-          expect(viewport.getScalarRange(ptId)).toEqual(rangeOf(ptRanges));
+          expect(viewport.getScalarRange(ptId)).toEqual(ptRanges.volumeRange);
           expect(viewport.getScalarRange('notMounted')).toBeUndefined();
         }
       }
@@ -353,7 +353,7 @@ describe('The queries of a direct planar and 3D viewport -- ', () => {
       );
     });
 
-    it('give no volume in stack mode, also for a fusion of two stacks', async function () {
+    it('give no volume for a source drawn from its images, and the volume of an overlay of another series over it', async function () {
       const ct = await createSeries({ id: 'idsStackCT' });
       const pt = await createSeries({ id: 'idsStackPT' });
       const viewport = createNextViewport(renderingEngine, 'idsStack');
@@ -364,8 +364,14 @@ describe('The queries of a direct planar and 3D viewport -- ', () => {
 
       expect(viewport.getCurrentMode()).toBe('stack');
       expect(viewport.getDisplaySets().length).toBe(2);
-      expect(viewport.getVolumeIds()).toEqual([]);
-      expect(viewport.getVolumeIds({ includeSegmentations: true })).toEqual([]);
+      expect(
+        viewport
+          .getVolumeIds()
+          .map((volumeId) => viewport.getDisplaySetIdForVolumeId(volumeId))
+      ).toEqual(['idsStack:pt']);
+      expect(viewport.getVolumeIds({ includeSegmentations: true })).toEqual(
+        viewport.getVolumeIds()
+      );
     });
 
     it('give the volume of a 3D viewport, without a labelmap overlay or a surface, and nothing for a surface alone', async function () {

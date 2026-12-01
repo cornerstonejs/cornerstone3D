@@ -450,11 +450,6 @@ type PlanarDataLoadContext = {
    * runs (`PlanarRenderPathDecisionService.selectFramePath`).
    */
   keepsFramePath?: boolean;
-  /**
-   * The source that the display set is an overlay of is on the volume path,
-   * so the overlay takes it too when it can (`followsSourcePath`).
-   */
-  sourceOnVolumePath?: boolean;
 };
 
 /**
@@ -754,6 +749,7 @@ class PlanarViewport extends BaseViewport<
             displaySetId,
             previousDefaults
           ),
+        notifySourceImagePlaced: () => this.applyViewStateToVolumeOverlays(),
         getViewState: () => this.getViewState(),
         isCurrentDisplaySetId: (displaySetId) =>
           this.getCurrentBinding()?.data.id === displaySetId,
@@ -855,8 +851,8 @@ class PlanarViewport extends BaseViewport<
    * fires nothing.
    *
    * The data of every entry is loaded before the shown display sets go, the
-   * source first, because an overlay of a source on the volume path takes
-   * the volume path too when it can (`followsSourcePath`). So an
+   * source first. An overlay of other images takes its own volume whatever
+   * the path of the source (`drawsFromOwnVolume`). So an
    * entry without data rejects and leaves the shown scene as it was, as the
    * legacy `setVolumes` did for a volume that was not in the cache. A loaded
    * volume that leaves the cache before the shown display sets go rejects the
@@ -903,23 +899,16 @@ class PlanarViewport extends BaseViewport<
       const sourceIndex = mounts.findIndex(
         ({ options }) => options.role === 'source'
       );
-      let sourceOnVolumePath = false;
 
       for (const index of getSourceFirstOrder(mounts.length, sourceIndex)) {
         const { displaySetId, options } = mounts[index];
-        const load = await this.loadPlanarData(displaySetId, options, {
-          sourceOnVolumePath: index !== sourceIndex && sourceOnVolumePath,
-        });
+        const load = await this.loadPlanarData(displaySetId, options);
 
         if (isStale()) {
           return;
         }
 
         loaded[index] = load;
-
-        if (index === sourceIndex) {
-          sourceOnVolumePath = isVolumeRenderMode(load.selectedPath.renderMode);
-        }
       }
 
       if (this.mountCommit) {
@@ -1019,9 +1008,9 @@ class PlanarViewport extends BaseViewport<
    *
    * What the mount read and chose (`PlanarMountedDisplaySet`) and the
    * appearance of the mount option `appearance` are in place before the
-   * bind, so the first draw has them. An overlay that mounts over a source on
-   * the volume path takes the volume path too when it can
-   * (`followsSourcePath`). The mount fires
+   * bind, so the first draw has them. An overlay of other images takes its
+   * own volume whatever the path of the source (`drawsFromOwnVolume`). The
+   * mount fires
    * `DISPLAY_SET_APPEARANCE_CHANGED` once, with cause `'mount'`. A source
    * that comes after its overlays in one `setDisplaySets` call gives them
    * its slice once it is bound. A mount that `shouldIgnore` tells, after its
@@ -1041,10 +1030,7 @@ class PlanarViewport extends BaseViewport<
     const planarLoad = await this.loadPlanarData(
       displaySetId,
       resolvedOptions,
-      {
-        loaded,
-        sourceOnVolumePath: role !== 'source' && this.isSourceOnVolumePath(),
-      }
+      { loaded }
     );
     const { dataSet, data, resolvedOrientation, selectedPath } = loaded
       ? withBestCachedImage(planarLoad)
@@ -1673,7 +1659,9 @@ class PlanarViewport extends BaseViewport<
   /**
    * The ids of the volumes that the viewport shows, each once: the volume of
    * the source first, then those of the overlays in mount order. A display
-   * set drawn as images shows no volume, so in stack mode the list is empty.
+   * set drawn as images shows no volume, so in stack mode the list holds
+   * only the volumes of the overlays of other images, each cut out of its own
+   * volume (`drawsFromOwnVolume`).
    *
    * The labelmap of a segmentation, an overlay whose descriptor has a
    * `reference` of kind `'segmentation'`, is left out: the list holds the
@@ -3748,8 +3736,9 @@ class PlanarViewport extends BaseViewport<
    * A display set keeps the path that it is mounted on: one on the volume
    * path stays there, and one on the frame path stays on its images
    * whatever its slab and the cache say now, unless its move was asked for
-   * (`requestVolumeMove`) or it is an overlay that can follow its source to
-   * the volume path (`followsSourcePath`). A display set that moves is
+   * (`requestVolumeMove`). An overlay of other images is on its own volume
+   * from its mount on when its images form one (`drawsFromOwnVolume`), so a
+   * move of the source moves no overlay. A display set that moves is
    * mounted on the volume in place (`moveBindingToVolumePath`). A move that
    * fails keeps the frame path and puts back the orientation that the
    * request replaced.
@@ -3778,7 +3767,6 @@ class PlanarViewport extends BaseViewport<
       reason?: RenderPlanReason;
     }> = [];
     let sourceRenderBackend: EffectiveRenderBackend | undefined;
-    let sourceMovesToVolumePath = false;
 
     for (const [displaySetId, binding] of orderedEntries) {
       if (isStale()) {
@@ -3799,11 +3787,7 @@ class PlanarViewport extends BaseViewport<
 
       const { options } = mounted;
       const movesToVolumePath =
-        !mounted.onVolumePath &&
-        (this.volumeMoves.has(displaySetId) ||
-          (sourceMovesToVolumePath &&
-            binding !== sourceBinding &&
-            followsSourcePath(mounted.descriptor, binding.role)));
+        !mounted.onVolumePath && this.volumeMoves.has(displaySetId);
 
       try {
         const { data, selectedPath } = await this.loadPlanarData(
@@ -3828,8 +3812,6 @@ class PlanarViewport extends BaseViewport<
           sourceRenderBackend = getRenderBackendForRenderMode(
             selectedPath.renderMode
           );
-          sourceMovesToVolumePath =
-            movesToVolumePath && isVolumeRenderMode(selectedPath.renderMode);
         }
 
         if (isStale() || this.bindings.get(displaySetId) !== binding) {
@@ -4467,6 +4449,26 @@ class PlanarViewport extends BaseViewport<
     }
   }
 
+  /**
+   * Gives the view state again to the overlays drawn from their volume,
+   * after the source drawn from its images placed a new image: such an
+   * overlay is cut at the plane of the camera of the source
+   * (`drawsFromOwnVolume`), which reaches that image when the image is shown,
+   * after `updateBindingsCameraState` asked for it.
+   */
+  private applyViewStateToVolumeOverlays(): void {
+    const currentBinding = this.getCurrentBinding();
+
+    this.forEachBinding((binding) => {
+      if (
+        binding !== currentBinding &&
+        isVolumeRenderMode(binding.rendering.renderMode)
+      ) {
+        binding.applyViewState(this.viewState);
+      }
+    });
+  }
+
   private resizeBindingsWithActiveFirst(): void {
     const currentBinding = this.getCurrentBinding();
 
@@ -4709,8 +4711,9 @@ class PlanarViewport extends BaseViewport<
    * The decision takes the mount option `appearance` over the stored
    * appearance, so a slab that the mount asks for chooses the path. The
    * context says what the viewport knows beside the options: whether the
-   * display set keeps or takes the volume path, keeps the frame path, or is
-   * an overlay of a source on the volume path (`PlanarDataLoadContext`).
+   * display set keeps or takes the volume path, or keeps the frame path
+   * (`PlanarDataLoadContext`). An overlay of other images prefers the volume
+   * path whatever the path of the source (`drawsFromOwnVolume`).
    */
   private async loadPlanarData(
     displaySetId: string,
@@ -4730,8 +4733,7 @@ class PlanarViewport extends BaseViewport<
     const preferVolumePath = loaded
       ? loaded.decisionOptions.preferVolumePath
       : Boolean(context.preferVolumePath) ||
-        (Boolean(context.sourceOnVolumePath) &&
-          followsSourcePath(dataSet, options.role));
+        drawsFromOwnVolume(dataSet, options.role);
     const decisionOptions: PlanarRenderPathDecisionOptions = {
       ...this.getRenderPathDecisionOptions(
         displaySetId,
@@ -4809,11 +4811,6 @@ class PlanarViewport extends BaseViewport<
       decisionOptions,
       renderBackend,
     };
-  }
-
-  /** Whether the source of the viewport is on the volume path. */
-  private isSourceOnVolumePath(): boolean {
-    return isVolumeRenderMode(this.getCurrentPlanarRendering()?.renderMode);
   }
 
   /**
@@ -5661,13 +5658,16 @@ function getMountedOptions(
 }
 
 /**
- * Whether a display set that is no source takes the volume path because its
- * source is on it, when its images form a volume: a display set registered
- * with its image ids, as the PT of a fusion. An overlay registered with its
- * image (`addImages`, as the labelmap image of a slice) is drawn as that
- * image on either path, and an image overlay in world coordinates too.
+ * Whether a display set that is no source is drawn from its own volume, when
+ * its images form one, whatever the path of the source: a display set
+ * registered with its image ids, as the PT of a fusion. Its slice is cut on
+ * its own voxel grid at the plane of the source image on display, so it is
+ * placed by its position and not by its index in a list; a source drawn from
+ * its images keeps that path. An overlay registered with its image
+ * (`addImages`, as the labelmap image of a slice) is drawn as that image on
+ * either path, and an image overlay in world coordinates too.
  */
-function followsSourcePath(
+function drawsFromOwnVolume(
   dataSet: PlanarDisplaySetDescriptor,
   role: PlanarMountOptions['role']
 ): boolean {

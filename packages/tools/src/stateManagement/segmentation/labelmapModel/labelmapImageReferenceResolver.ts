@@ -26,6 +26,28 @@ import {
 
 type GetSegmentation = (segmentationId: string) => Segmentation | undefined;
 
+/**
+ * The labelmap image of the layer of the active segment among the labelmap
+ * images of the image on display, which `StackLabelmapImageReferences`
+ * matched by reference, plane or index; undefined when that layer has none
+ * there.
+ */
+function getActiveLayerImageId(
+  segmentation: Segmentation | undefined,
+  activeSegmentIndex: string | undefined,
+  labelmapImageIds: string[]
+): string | undefined {
+  const activeLayerImageIds =
+    segmentation && activeSegmentIndex
+      ? getLabelmapForSegment(segmentation, Number(activeSegmentIndex))
+          ?.imageIds
+      : undefined;
+
+  return activeLayerImageIds
+    ? labelmapImageIds.find((imageId) => activeLayerImageIds.includes(imageId))
+    : undefined;
+}
+
 class LabelmapImageReferenceResolver {
   private readonly getSegmentation: GetSegmentation;
   private readonly stackLabelmapImageIdReferenceMap = new Map<
@@ -339,7 +361,6 @@ class LabelmapImageReferenceResolver {
       viewport as PlanarViewport,
       getLabelmaps(segmentation) ?? []
     );
-    const currentIndex = stackImageReferences.getImageIndex(referenceImageId);
     const resolvedImageIds = stackImageReferences.getLabelmapImageIds(
       referenceImageId,
       viewport
@@ -357,10 +378,11 @@ class LabelmapImageReferenceResolver {
     const activeSegmentIndex = Object.keys(segmentation.segments).find(
       (segmentIndex) => segmentation.segments[segmentIndex].active
     );
-    const activeImageId = activeSegmentIndex
-      ? getLabelmapForSegment(segmentation, Number(activeSegmentIndex))
-          ?.imageIds?.[currentIndex]
-      : undefined;
+    const activeImageId = getActiveLayerImageId(
+      segmentation,
+      activeSegmentIndex,
+      resolvedImageIds
+    );
 
     this.stackLabelmapImageIdReferenceMap
       .get(segmentationId)
@@ -389,7 +411,6 @@ class LabelmapImageReferenceResolver {
       return;
     }
 
-    const currentImageId = (viewport as PlanarViewport).getCurrentImageId();
     const currentImageIds = this.getCurrentLabelmapImageIdsForViewport(
       viewportId,
       segmentationId
@@ -399,19 +420,16 @@ class LabelmapImageReferenceResolver {
     }
 
     const segmentation = this.getSegmentation(segmentationId);
-    const currentIndex = (viewport as PlanarViewport)
-      .getImageIds()
-      .indexOf(currentImageId);
     const activeSegmentIndex = segmentation
       ? Object.keys(segmentation.segments).find(
           (segmentIndex) => segmentation.segments[segmentIndex].active
         )
       : undefined;
-    const activeImageId =
-      segmentation && activeSegmentIndex
-        ? getLabelmapForSegment(segmentation, Number(activeSegmentIndex))
-            ?.imageIds?.[currentIndex]
-        : undefined;
+    const activeImageId = getActiveLayerImageId(
+      segmentation,
+      activeSegmentIndex,
+      currentImageIds
+    );
 
     return activeImageId ?? currentImageIds[0];
   }

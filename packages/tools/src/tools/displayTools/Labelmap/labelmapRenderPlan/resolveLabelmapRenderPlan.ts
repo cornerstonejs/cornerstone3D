@@ -34,7 +34,8 @@ function resolveLabelmapRenderPlan({
     useSliceRendering,
   });
   const isVolumeImageMapper =
-    useSliceRendering && canRenderVolumeViewportLabelmapAsImage(viewport);
+    useSliceRendering &&
+    canRenderVolumeViewportLabelmapAsImage(viewport, segmentation);
 
   if (renderMode === 'unsupported') {
     return createLabelmapRenderPlan({
@@ -43,7 +44,7 @@ function resolveLabelmapRenderPlan({
       renderMode,
       segmentationId,
       unsupportedStateKey: useSliceRendering
-        ? getVolumeViewportLabelmapImageMapperState(viewport).key
+        ? getVolumeViewportLabelmapImageMapperState(viewport, segmentation).key
         : undefined,
       useSliceRendering,
       viewport,

@@ -4,6 +4,7 @@ jest.mock('@cornerstonejs/core', () => {
       Events: {
         CAMERA_MODIFIED: 'CORNERSTONE_CAMERA_MODIFIED',
         IMAGE_RENDERED: 'CORNERSTONE_IMAGE_RENDERED',
+        NEW_IMAGE: 'CORNERSTONE_NEW_IMAGE',
       },
       ViewportType: {
         PLANAR: 'planar',
@@ -33,6 +34,7 @@ jest.mock(
   '../src/stateManagement/segmentation/helpers/labelmapImageMapperSupport',
   () => ({
     canRenderVolumeViewportLabelmapAsImage: jest.fn(() => false),
+    cutsLabelmapOfOtherImages: jest.fn(() => false),
     getVolumeViewportLabelmapImageMapperState: jest.fn(),
     shouldUseSliceRendering: jest.fn(() => false),
   })
@@ -46,7 +48,7 @@ jest.mock(
 );
 
 jest.mock('../src/stateManagement/segmentation/getSegmentation', () => ({
-  getSegmentation: jest.fn(() => ({})),
+  getSegmentation: jest.fn((segmentationId) => ({ segmentationId })),
 }));
 
 jest.mock('../src/tools/displayTools/Labelmap/syncStackLabelmapActors', () => ({
@@ -70,6 +72,7 @@ import imageChangeEventListener from '../src/eventListeners/segmentation/imageCh
 import { getSegmentationRepresentations } from '../src/stateManagement/segmentation/getSegmentationRepresentation';
 import {
   canRenderVolumeViewportLabelmapAsImage,
+  cutsLabelmapOfOtherImages,
   getVolumeViewportLabelmapImageMapperState,
   shouldUseSliceRendering,
 } from '../src/stateManagement/segmentation/helpers/labelmapImageMapperSupport';
@@ -200,6 +203,7 @@ describe('segmentation imageChangeEventListener on a planar viewport with slice-
     expect(placeVolumeLabelmapImageMapperActors).toHaveBeenCalledWith({
       viewport,
       segmentationId: 'segmentation',
+      segmentation: expect.any(Object),
     });
   });
 
@@ -223,5 +227,101 @@ describe('segmentation imageChangeEventListener on a planar viewport with slice-
     fireCameraModified();
 
     expect(placeVolumeLabelmapImageMapperActors).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * Audit row 9 (Vikunja #94): a planar viewport that draws its images cuts a
+ * labelmap of another series at the plane of the image on display. Its
+ * camera reaches the plane of a new image when the image is shown, after the
+ * CAMERA_MODIFIED of the request, so the labelmap is cut again at the
+ * NEW_IMAGE of that image. A labelmap made on its images keeps the pairing,
+ * also next to a cut one.
+ */
+describe('segmentation imageChangeEventListener on a planar viewport that draws its images, with a labelmap of another series', () => {
+  let element;
+  let viewport;
+
+  function fire(type) {
+    element.dispatchEvent(
+      new CustomEvent(type, { detail: { viewportId, renderingEngineId } })
+    );
+  }
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    element = document.createElement('div');
+    viewport = {
+      id: viewportId,
+      type: Enums.ViewportType.PLANAR,
+      element,
+      getCurrentImageId: () => 'image:0',
+    };
+
+    getEnabledElement.mockReturnValue({ viewport });
+    getEnabledElementByIds.mockReturnValue({ viewport });
+    getSegmentationRepresentations.mockReturnValue([
+      { segmentationId: 'other', type: SegmentationRepresentations.Labelmap },
+      { segmentationId: 'own', type: SegmentationRepresentations.Labelmap },
+    ]);
+
+    const cuts = (_, segmentation) => segmentation?.segmentationId === 'other';
+
+    canRenderVolumeViewportLabelmapAsImage.mockImplementation(cuts);
+    cutsLabelmapOfOtherImages.mockImplementation(cuts);
+    shouldUseSliceRendering.mockImplementation(
+      (segmentation) => segmentation?.segmentationId === 'other'
+    );
+    getVolumeViewportLabelmapImageMapperState.mockReturnValue({
+      key: 'supported:images:0,0,1:10',
+    });
+    imageChangeEventListener.enable(element);
+  });
+
+  afterEach(() => {
+    imageChangeEventListener.disable(element);
+    canRenderVolumeViewportLabelmapAsImage.mockReset();
+    canRenderVolumeViewportLabelmapAsImage.mockReturnValue(false);
+    cutsLabelmapOfOtherImages.mockReset();
+    cutsLabelmapOfOtherImages.mockReturnValue(false);
+    shouldUseSliceRendering.mockReset();
+    shouldUseSliceRendering.mockReturnValue(false);
+  });
+
+  it('cuts the labelmap again at the NEW_IMAGE of an image on another plane, and syncs only the labelmap made on its images at a scroll', () => {
+    fire(Enums.Events.NEW_IMAGE);
+
+    expect(triggerSegmentationRender).toHaveBeenCalledTimes(1);
+
+    fire(Enums.Events.CAMERA_MODIFIED);
+
+    expect(triggerSegmentationRender).toHaveBeenCalledTimes(1);
+    expect(syncStackLabelmapActors).toHaveBeenCalledTimes(1);
+    expect(syncStackLabelmapActors).toHaveBeenCalledWith(viewport, 'own');
+
+    getVolumeViewportLabelmapImageMapperState.mockReturnValue({
+      key: 'supported:images:0,0,1:13',
+    });
+    fire(Enums.Events.NEW_IMAGE);
+
+    expect(triggerSegmentationRender).toHaveBeenCalledTimes(2);
+    expect(getVolumeViewportLabelmapImageMapperState).toHaveBeenLastCalledWith(
+      viewport,
+      { segmentationId: 'other' }
+    );
+    expect(placeVolumeLabelmapImageMapperActors).toHaveBeenCalledWith({
+      viewport,
+      segmentationId: 'other',
+      segmentation: { segmentationId: 'other' },
+    });
+  });
+
+  it('does nothing at a NEW_IMAGE when no labelmap is cut at the plane', () => {
+    canRenderVolumeViewportLabelmapAsImage.mockReturnValue(false);
+    cutsLabelmapOfOtherImages.mockReturnValue(false);
+    fire(Enums.Events.NEW_IMAGE);
+
+    expect(triggerSegmentationRender).not.toHaveBeenCalled();
+    expect(syncStackLabelmapActors).not.toHaveBeenCalled();
   });
 });

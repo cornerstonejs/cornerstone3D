@@ -116,6 +116,10 @@ describe('The listeners of the stack prefetch -- ', () => {
     it(`${name}: three enables add one IMAGE_CACHE_IMAGE_REMOVED listener and one disable removes it`, async function () {
       const { viewport } = await showStack(renderingEngine, `${name}Listeners`);
       const before = counts.onEventTarget(Events.IMAGE_CACHE_IMAGE_REMOVED);
+      const newImageBefore = counts.onElement(
+        viewport.element,
+        Events.NEW_IMAGE
+      );
 
       prefetch.enable(viewport.element);
       prefetch.enable(viewport.element);
@@ -124,14 +128,18 @@ describe('The listeners of the stack prefetch -- ', () => {
       expect(counts.onEventTarget(Events.IMAGE_CACHE_IMAGE_REMOVED)).toBe(
         before + 1
       );
-      expect(counts.onElement(viewport.element, Events.NEW_IMAGE)).toBe(1);
+      expect(counts.onElement(viewport.element, Events.NEW_IMAGE)).toBe(
+        newImageBefore + 1
+      );
 
       prefetch.disable(viewport.element);
 
       expect(counts.onEventTarget(Events.IMAGE_CACHE_IMAGE_REMOVED)).toBe(
         before
       );
-      expect(counts.onElement(viewport.element, Events.NEW_IMAGE)).toBe(0);
+      expect(counts.onElement(viewport.element, Events.NEW_IMAGE)).toBe(
+        newImageBefore
+      );
     });
 
     for (const [ending, startRound] of endings) {

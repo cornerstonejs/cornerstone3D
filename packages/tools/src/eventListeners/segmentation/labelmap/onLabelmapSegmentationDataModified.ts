@@ -69,7 +69,10 @@ const onLabelmapSegmentationDataModified = function (
     if (renderMode === 'image') {
       if (
         useSliceRendering &&
-        canRenderVolumeViewportLabelmapAsImage(viewport)
+        canRenderVolumeViewportLabelmapAsImage(
+          viewport,
+          getSegmentation(segmentationId)
+        )
       ) {
         imageMapperViewportIds.push(viewportId);
       } else {

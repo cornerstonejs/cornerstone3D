@@ -67,6 +67,29 @@ function unloadedImageIds(series, id) {
   );
 }
 
+/**
+ * The image ids of a series whose images form no volume: the first image as
+ * it is, the others with half its rows. An overlay whose images form a
+ * volume is cut out of that volume, whose mount waits for no image (Vikunja
+ * #94); an overlay of these images is drawn from its images, so its mount
+ * loads its first image.
+ */
+function withoutVolume(imageIds) {
+  return imageIds.map((imageId, index) => {
+    if (!index) {
+      return imageId;
+    }
+
+    const info = testUtils.decodeImageIdInfo(imageId);
+
+    return testUtils.encodeImageIdInfo({
+      ...info,
+      rows: info.rows / 2,
+      size: { ...info.size, rows: info.size.rows / 2 },
+    });
+  });
+}
+
 /** The picture of the canvas that the viewport draws on. */
 function pictureOf(viewport) {
   const canvases = Array.from(viewport.element.querySelectorAll('canvas'));
@@ -114,8 +137,8 @@ function countNewDataEvents(viewport) {
 /**
  * Registers the two display sets of the replacement in `mode`: `next`, the
  * images of `next` that load, and `failing`, whose load rejects. In stack
- * mode the first image of `failing` does not load; in volume mode its
- * volume does not load.
+ * mode the first image of `failing` does not load, and its images form no
+ * volume (`withoutVolume`); in volume mode its volume does not load.
  */
 function registerReplacement(mode, next, failing) {
   const provider = cornerstone3D.displaySetRegistry;
@@ -125,7 +148,7 @@ function registerReplacement(mode, next, failing) {
       imageIds: next.imageIds,
     });
     provider.add('replacement:failing', {
-      imageIds: failing,
+      imageIds: withoutVolume(failing),
     });
 
     return;
@@ -377,7 +400,7 @@ describe('A replacement of the display sets of a direct next planar viewport who
       imageIds: next.imageIds,
     });
     provider.add('replacement:overlay', {
-      imageIds: overlay.imageIds,
+      imageIds: withoutVolume(overlay.imageIds),
     });
     viewport.element.addEventListener(Events.IMAGE_RENDERED, () => {
       if (counting) {

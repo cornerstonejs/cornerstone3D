@@ -211,8 +211,12 @@ export interface PlanarDisplaySetDescriptor extends DisplaySetDescriptor {
  *   anything but `ACQUISITION`: a named plane or view vectors, also when that
  *   plane is the plane of the images;
  * - `appearance.slabThickness` asks for a slab;
- * - the volume of the display set is a dynamic (4D) volume of the cache.
- * The last three need images that form a volume. A named plane on images
+ * - the volume of the display set is a dynamic (4D) volume of the cache;
+ * - the display set is no source (`role`): a layer of other images, as the
+ *   PT of a fusion, is cut out of its own volume at the plane of the source
+ *   image on display, so it is placed by its position, whatever the path of
+ *   the source. The source keeps its own path.
+ * The last four need images that form a volume. A named plane on images
  * that form none draws the images when it is their plane, and fails the
  * mount otherwise. A `volumeId` of the display set or of these options never
  * chooses the volume. A display set that is mounted on its images moves to
@@ -504,6 +508,12 @@ export interface PlanarViewportRenderContext extends BaseViewportRenderContext {
         'voiRange' | 'invert' | 'voiLUTFunction'
       >
     ): void;
+    /**
+     * Tells the viewport that the source, drawn from its images, shows a new
+     * image. The camera of the source is at the plane of that image only now,
+     * so the overlays cut out of their own volume take that plane.
+     */
+    notifySourceImagePlaced?(): void;
     getViewState(): PlanarViewState;
     isCurrentDisplaySetId(displaySetId: string): boolean;
     getOverlayActors(): ActorEntry[];

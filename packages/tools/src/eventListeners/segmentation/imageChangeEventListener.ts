@@ -9,6 +9,7 @@ import { SegmentationRepresentations } from '../../enums';
 import getViewportLabelmapRenderMode from '../../stateManagement/segmentation/helpers/getViewportLabelmapRenderMode';
 import {
   canRenderVolumeViewportLabelmapAsImage,
+  cutsLabelmapOfOtherImages,
   getVolumeViewportLabelmapImageMapperState,
   shouldUseSliceRendering,
 } from '../../stateManagement/segmentation/helpers/labelmapImageMapperSupport';
@@ -37,6 +38,10 @@ const enable = function (element: HTMLDivElement): void {
   if (isPlanarViewport) {
     element.addEventListener(
       Enums.Events.CAMERA_MODIFIED,
+      _imageChangeEventListener as EventListener
+    );
+    element.addEventListener(
+      Enums.Events.NEW_IMAGE,
       _imageChangeEventListener as EventListener
     );
     element.addEventListener(
@@ -175,12 +180,14 @@ function _imageChangeEventListener(evt) {
       representation.type === SegmentationRepresentations.Labelmap
   );
 
-  const hasVolumeImageMapperRepresentation = labelmapRepresentations.some(
-    (representation) => {
-      const segmentation = getSegmentation(representation.segmentationId);
-
-      return (
-        canRenderVolumeViewportLabelmapAsImage(viewport) &&
+  const volumeImageMapperSegmentation = labelmapRepresentations
+    .map((representation) => ({
+      representation,
+      segmentation: getSegmentation(representation.segmentationId),
+    }))
+    .find(
+      ({ representation, segmentation }) =>
+        canRenderVolumeViewportLabelmapAsImage(viewport, segmentation) &&
         shouldUseSliceRendering(
           segmentation,
           (
@@ -190,26 +197,49 @@ function _imageChangeEventListener(evt) {
           ).config,
           viewport
         )
-      );
-    }
-  );
+    )?.segmentation;
+  const hasVolumeImageMapperRepresentation = !!volumeImageMapperSegmentation;
 
-  if (evt.type === Enums.Events.CAMERA_MODIFIED) {
+  if (
+    evt.type === Enums.Events.NEW_IMAGE &&
+    viewport.type === Enums.ViewportType.PLANAR &&
+    !hasVolumeImageMapperRepresentation
+  ) {
+    return;
+  }
+
+  if (
+    evt.type === Enums.Events.CAMERA_MODIFIED ||
+    (evt.type === Enums.Events.NEW_IMAGE &&
+      viewport.type === Enums.ViewportType.PLANAR)
+  ) {
     if (hasVolumeImageMapperRepresentation) {
       labelmapRepresentations.forEach(({ segmentationId }) => {
-        placeVolumeLabelmapImageMapperActors({ viewport, segmentationId });
+        placeVolumeLabelmapImageMapperActors({
+          viewport,
+          segmentationId,
+          segmentation: getSegmentation(segmentationId),
+        });
       });
 
-      const nextState = getVolumeViewportLabelmapImageMapperState(viewport);
+      const nextState = getVolumeViewportLabelmapImageMapperState(
+        viewport,
+        volumeImageMapperSegmentation
+      );
       const previousState = perViewportManualTriggers.get(viewportId);
 
-      if (previousState === nextState.key) {
+      if (previousState !== nextState.key) {
+        perViewportManualTriggers.set(viewportId, nextState.key);
+        triggerSegmentationRender(viewportId);
         return;
       }
 
-      perViewportManualTriggers.set(viewportId, nextState.key);
-      triggerSegmentationRender(viewportId);
-      return;
+      if (
+        evt.type === Enums.Events.NEW_IMAGE ||
+        canRenderVolumeViewportLabelmapAsImage(viewport)
+      ) {
+        return;
+      }
     }
 
     // A planar viewport fires CAMERA_MODIFIED when it scrolls, so the stack
@@ -244,6 +274,10 @@ function _imageChangeEventListener(evt) {
 
   labelmapRepresentations.forEach((representation) => {
     const { segmentationId } = representation;
+
+    if (cutsLabelmapOfOtherImages(viewport, getSegmentation(segmentationId))) {
+      return;
+    }
 
     // if one or more actors were added to the viewport
     // we need to trigger a segmentation render

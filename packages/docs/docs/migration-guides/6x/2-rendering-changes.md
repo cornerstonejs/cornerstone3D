@@ -2380,6 +2380,151 @@ viewport.addDisplaySet('labelmap', { role: 'overlay' });
   `VOLUME_3D` viewport: `getRenderer().addActor(actor)`,
   `setViewState({ viewPlaneNormal, viewUp })`, `resetViewState()`.
 
+## A layer of another series is placed by its position
+
+A layer of another series on a planar viewport, a display set mounted as an
+overlay from its image ids (a PT over a CT, a second MR series), is cut out
+of its own volume at the plane of the source image on display, whatever the
+path of the source. The source keeps its own path: a CT drawn from its
+images stays on its images. The layer is gathered on the CPU when the plane
+lies along its voxel grid and resampled for any other plane, and drawn as a
+2D texture; it holds no 3D texture.
+
+```ts
+await viewport.setDisplaySets(
+  { displaySetId: 'ct' },
+  { displaySetId: 'pt', options: { role: 'overlay' } }
+);
+
+viewport.getCurrentMode(); // 'stack': the CT is drawn from its images
+viewport.getCurrentMode('pt'); // 'volume': the PT is cut out of its volume
+```
+
+In the 6.0 betas a layer took the path of its source. Over a source drawn
+from its images the layer was drawn from its images too, and each image of
+the source showed the image of the layer at the same index in its list,
+whatever its position. A PT over a CT was right only when the two series had
+the same count, order and positions; two MR series of one study (19 and 21
+images, 3 mm apart) showed an image 3 to 39 mm away from the plane of the
+source on every image. An application moved the pane to the volume to place
+the layer by position, which is no longer needed:
+
+```ts
+// Before (6.0.0-beta.2): the pane moved to the volume for the PT
+await viewport.setDisplaySets(
+  { displaySetId: 'ct', options: { orientation: OrientationAxis.AXIAL } },
+  { displaySetId: 'pt', options: { role: 'overlay' } }
+);
+
+// After: the CT may stay on its images, the PT is placed by position
+await viewport.setDisplaySets(
+  { displaySetId: 'ct' },
+  { displaySetId: 'pt', options: { role: 'overlay' } }
+);
+```
+
+- The layer makes a volume of its images and loads all of them, as on a pane
+  drawn from a volume. A layer whose images form no volume (images of other
+  sizes, or with no regular spacing) is still drawn from its images, by index.
+- Its mount waits for none of its images, as the mount of a volume: a layer
+  whose images do not load is mounted with empty slices, and
+  `setDisplaySets` does not reject for it. The betas loaded the image at the
+  index first and rejected when that image failed.
+- Its window, invert and VOI LUT function come from the middle image of its
+  volume, as for any layer drawn from its volume
+  ([One window for a pane drawn from its volume](#one-window-for-a-pane-drawn-from-its-volume)).
+- A 4D layer shows the dimension group that the viewport shows.
+- `ensureVolume()` of the source moves the source only: the layers are on
+  their volumes already. A layer that becomes the source, when the source is
+  removed, keeps its volume.
+- In its render plan the layer reads `'none'` in the plane of its own images
+  (an axial PT over an axial CT), `'gather'` across them and `'resample'`
+  for any other plane, never `'texture3d'` without a slab.
+  `getCurrentMode(displaySetId)` tells it from a layer drawn from its images.
+- With slice first off (`sliceFirst: false`) the layer takes the GPU volume
+  path, as on a pane drawn from its volume.
+
+### A segmentation of another series on a pane drawn from its images
+
+A labelmap of another series (a CT segmentation on a PET, a SEG of a T2 on
+an ADC) on a planar viewport that draws its source from its images is cut
+at the plane of the image on display, as on a pane drawn from its volume: a
+plane along the voxel rows and columns of the labelmap copies one slice of
+it, any other plane takes the nearest voxel for each pixel. It is drawn as a
+2D image over the source, with no 3D texture, and the pane stays on its
+images. A labelmap made on the images of the pane keeps the pairing of its
+images with them (no resample): a labelmap image that references an image
+of the pane (`referencedImageIds`, or the `referencedImageId` of a derived
+labelmap image), lies on one, or has neither a reference nor a plane.
+
+```ts
+segmentation.addSegmentations([
+  {
+    segmentationId: 'ctSeg',
+    representation: {
+      type: SegmentationRepresentations.Labelmap,
+      data: { imageIds: ctLabelmapImageIds },
+    },
+  },
+]);
+await segmentation.addLabelmapRepresentationToViewport(petViewport.id, [
+  { segmentationId: 'ctSeg' },
+]);
+```
+
+In the 6.0 betas the pane refused it, with the warning `Skipping Labelmap
+representation of segmentation "ctSeg" on viewport "...": the viewport is
+not a compatible destination for it.`, and an application moved the pane to
+the volume to show it. That move is no longer needed. The labelmap must be
+in the frame of reference of the pane, as on a pane drawn from its volume.
+On a device without WebGL (the CPU backend) such a labelmap is still refused
+on a pane drawn from its images.
+
+## A stack labelmap image is matched by reference, then by plane
+
+On a planar viewport that draws a stack, the labelmap image of each image on
+display is, for each labelmap layer:
+
+1. the labelmap images that reference the image: the image at the same
+   place in the `referencedImageIds` of the layer, else the
+   `referencedImageId` of the labelmap image (a derived labelmap image has
+   it);
+2. else the labelmap image that lies on the image: the same rows, columns,
+   orientation and position;
+3. else the labelmap image at the index of the image in the stack, only when
+   that labelmap image has neither a reference nor a plane (an image plane
+   with a position and an orientation).
+
+The 6.0 betas, and 5.18.3, took the labelmap image at the index of the
+image in the stack before the plane, wherever no labelmap image referenced
+the image. A labelmap of part of a stack showed on the other images:
+
+```ts
+const labelmapImageIds = imageLoader
+  .createAndCacheDerivedLabelmapImages(stackImageIds.slice(20, 40))
+  .map((image) => image.imageId);
+
+segmentation.addSegmentations([
+  {
+    segmentationId: 'part',
+    representation: {
+      type: SegmentationRepresentations.Labelmap,
+      data: { imageIds: labelmapImageIds },
+    },
+  },
+]);
+
+// Before: stack images 0 to 19 showed the labelmaps of images 20 to 39,
+// also with referencedImageIds: stackImageIds.slice(20, 40).
+// After: stack images 0 to 19 show no labelmap, images 20 to 39 their own.
+```
+
+A labelmap with only `imageIds` on a stack of the same images in another
+order (a reversed stack) now shows on each image its own labelmap image; the
+betas showed the labelmap of another image. Nothing changes for a labelmap
+of the whole stack in the order of the stack, and for one with
+`referencedImageIds`.
+
 ## The render plan
 
 Each layer of a planar viewport has a plan: how one plane of it is read, the
@@ -2433,6 +2578,7 @@ volume read on the CPU and drawn by WebGL, has no `reason`.
 | Case                                      | `reslice`   | `slab`              | `draw`   | `reason`  |
 | ----------------------------------------- | ----------- | ------------------- | -------- | --------- |
 | A CT drawn from its images                | `none`      | 0                   | `webgl`  |           |
+| An axial PT layer over that CT            | `none`      | 0                   | `webgl`  |           |
 | An axial CT drawn from its volume         | `none`      | 0                   | `webgl`  |           |
 | A sagittal or coronal pane of an axial CT | `gather`    | 0                   | `webgl`  |           |
 | An oblique pane                           | `resample`  | 0                   | `webgl`  |           |
@@ -2569,7 +2715,9 @@ in mount order. It leaves out the labelmap of a segmentation, an overlay
 whose descriptor has a `reference` of kind `'segmentation'` as the tools
 mount it, so a window level panel with a row for each volume gets no row for
 a hydrated SEG. `getVolumeIds({ includeSegmentations: true })` lists the
-labelmaps too. In stack mode the list is empty. A labelmap that the tools draw
+labelmaps too. A source drawn from its images has no volume, so in stack mode
+the list holds only the volumes of the layers of other series over it, each
+cut out of its own volume (a PT over a CT drawn from its images). A labelmap that the tools draw
 as images beside a slice cut on the CPU is not a volume of the viewport, and
 is in neither list.
 

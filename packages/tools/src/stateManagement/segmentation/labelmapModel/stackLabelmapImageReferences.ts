@@ -1,6 +1,9 @@
-import { cache, type Types } from '@cornerstonejs/core';
+import { cache, Enums, metaData, type Types } from '@cornerstonejs/core';
 import type { LabelmapLayer } from '../../../types/LabelmapTypes';
-import { forEachLabelmapImageReference } from './labelmapImageIdMapping';
+import {
+  forEachLabelmapImageReference,
+  getReferencedImageIdForImageIndex,
+} from './labelmapImageIdMapping';
 import OverlayImageCandidates from './overlayImageCandidates';
 
 type ImageIdSource = {
@@ -88,15 +91,51 @@ function createViewableCheck(viewport: Types.IViewport): () => ViewableCheck {
 }
 
 /**
+ * The image that a labelmap image of a layer is made on: its referenced
+ * image id in `referencedImageIds` when the layer has that list, else the
+ * `referencedImageId` of the labelmap image (a derived labelmap image points
+ * back at the image it was made from). Undefined when neither is known.
+ */
+function getLabelmapImageReference(
+  layer: LabelmapLayer,
+  imageIndex: number
+): string | undefined {
+  if (layer.referencedImageIds?.length) {
+    return getReferencedImageIdForImageIndex(layer, imageIndex);
+  }
+
+  const labelmapImageId = layer.imageIds?.[imageIndex];
+
+  return labelmapImageId
+    ? cache.getImage(labelmapImageId)?.referencedImageId
+    : undefined;
+}
+
+/**
+ * Whether an image has a place in the patient: an image plane with a
+ * position and an orientation.
+ */
+function hasPlane(imageId: string): boolean {
+  const plane = metaData.get(Enums.MetadataModules.IMAGE_PLANE, imageId);
+
+  return Boolean(plane?.imagePositionPatient && plane.imageOrientationPatient);
+}
+
+/**
  * The labelmap images of each image of a stack, for one viewport and one
  * segmentation, as `getCurrentLabelmapImageIdsForViewport` gives them for the
- * image on display: for each layer, the images that reference the image,
- * else the image at the index of the image in the stack, else the first image
- * of the layer that the viewport takes as an overlay of it. It is made for
- * the image ids of the stack and of the layers (`getSignature`), and its maps
- * are made at their first use, so a scroll looks the image up and reads the
- * metadata of at most the image and the few labelmap images on its plane,
- * whatever the number of labelmap images.
+ * image on display. For each layer:
+ * - the images that reference the image (`getLabelmapImageReference`);
+ * - else the first image of the layer with a plane that the viewport takes as
+ *   an overlay of it: the labelmap image that lies on the image on display;
+ * - else the image at the index of the image in the stack, only when that
+ *   labelmap image has neither a reference nor a plane.
+ * So a labelmap of part of the stack shows nothing on the other images, and
+ * a stack in another order than the labelmap shows the labelmap image of
+ * each image. It is made for the image ids of the stack and of the layers
+ * (`getSignature`), and its maps are made at their first use, so a scroll
+ * looks the image up and reads the metadata of at most the image and the few
+ * labelmap images on its plane, whatever the number of labelmap images.
  */
 export class StackLabelmapImageReferences {
   readonly signature: unknown[];
@@ -105,6 +144,7 @@ export class StackLabelmapImageReferences {
   private imageIndexByImageId?: Map<string, number>;
   private readonly referencesByLayer: Array<Map<string, string[]>> = [];
   private readonly candidatesByLayer: OverlayImageCandidates[] = [];
+  private madeOnStack?: boolean;
 
   constructor(stackImageIds: string[], layers: LabelmapLayer[]) {
     this.stackImageIds = stackImageIds ?? [];
@@ -145,43 +185,107 @@ export class StackLabelmapImageReferences {
         return;
       }
 
-      if (currentIndex !== -1 && layer.imageIds?.[currentIndex]) {
-        labelmapImageIds.push(layer.imageIds[currentIndex]);
-        return;
-      }
-
       const viewableImageId = this.getCandidates(layerIndex)
         .getCandidatePositions(imageId)
         .map((position) => layer.imageIds[position])
-        .find((candidateImageId) =>
-          getCheck()(
-            { referencedImageId: candidateImageId },
-            { asOverlay: true }
-          )
+        .find(
+          (candidateImageId) =>
+            hasPlane(candidateImageId) &&
+            getCheck()(
+              { referencedImageId: candidateImageId },
+              { asOverlay: true }
+            )
         );
 
       if (viewableImageId) {
         labelmapImageIds.push(viewableImageId);
+        return;
+      }
+
+      const indexImageId = layer.imageIds?.[currentIndex];
+
+      if (
+        indexImageId &&
+        !getLabelmapImageReference(layer, currentIndex) &&
+        !hasPlane(indexImageId)
+      ) {
+        labelmapImageIds.push(indexImageId);
       }
     });
 
     return Array.from(new Set(labelmapImageIds));
   }
 
+  /**
+   * Whether the labelmap is made on images of the stack, so that its images
+   * pair with them: a labelmap image references an image of the stack, can
+   * lie on one (a candidate with a plane, `OverlayImageCandidates`), or has
+   * neither a reference nor a plane and pairs by its index. A labelmap of
+   * other images, as the segmentation of another series, is none of these.
+   * It is read once for the image ids of the stack and of the layers.
+   */
+  isMadeOnStack(): boolean {
+    this.madeOnStack ??= this.layers.some((layer, layerIndex) => {
+      const references = this.getReferences(layerIndex);
+      const labelmapImageIds = layer.imageIds ?? [];
+
+      return (
+        this.stackImageIds.some((imageId) => references.has(imageId)) ||
+        labelmapImageIds.some(
+          (labelmapImageId, imageIndex) =>
+            labelmapImageId &&
+            !getLabelmapImageReference(layer, imageIndex) &&
+            !hasPlane(labelmapImageId)
+        ) ||
+        this.stackImageIds.some((imageId) =>
+          this.getCandidates(layerIndex)
+            .getCandidatePositions(imageId)
+            .some((position) => hasPlane(labelmapImageIds[position]))
+        )
+      );
+    });
+
+    return this.madeOnStack;
+  }
+
+  /**
+   * The labelmap images of a layer by the image that each is made on
+   * (`getLabelmapImageReference`). A layer without `referencedImageIds` also
+   * names each labelmap image under its own id, as a stack of the labelmap
+   * images shows each one on itself.
+   */
   private getReferences(layerIndex: number): Map<string, string[]> {
     let references = this.referencesByLayer[layerIndex];
 
     if (!references) {
-      references = new Map();
-      forEachLabelmapImageReference(
-        this.layers[layerIndex],
-        (referencedImageId, labelmapImageId) => {
-          const imageIds = references.get(referencedImageId) ?? [];
+      const layer = this.layers[layerIndex];
+      const byImageId = new Map<string, string[]>();
+      const add = (referencedImageId: string, labelmapImageId: string) => {
+        const imageIds = byImageId.get(referencedImageId) ?? [];
 
+        if (!imageIds.includes(labelmapImageId)) {
           imageIds.push(labelmapImageId);
-          references.set(referencedImageId, imageIds);
         }
-      );
+
+        byImageId.set(referencedImageId, imageIds);
+      };
+
+      forEachLabelmapImageReference(layer, add);
+
+      if (!layer.referencedImageIds?.length) {
+        layer.imageIds?.forEach((labelmapImageId, imageIndex) => {
+          const referencedImageId = getLabelmapImageReference(
+            layer,
+            imageIndex
+          );
+
+          if (labelmapImageId && referencedImageId) {
+            add(referencedImageId, labelmapImageId);
+          }
+        });
+      }
+
+      references = byImageId;
       this.referencesByLayer[layerIndex] = references;
     }
 

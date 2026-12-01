@@ -268,7 +268,7 @@ describe('A planar viewport that draws images moves to the volume of those image
     expect(seen.drawnGreys.every((grey) => grey > 0)).toBe(true);
   });
 
-  it('keeps an overlay of the pane, which follows its source to the volume, and never goes back to the images before the next setDisplaySets', async function () {
+  it('keeps an overlay of the pane, which is on its own volume from its mount, and never goes back to the images before the next setDisplaySets', async function () {
     const { series, viewport } = await showZoomedStack('moveOverlay');
     const overlay = await createSeries({ id: 'moveOverlayPT' });
     const overlayId = 'moveOverlayPT:displaySet';
@@ -284,7 +284,7 @@ describe('A planar viewport that draws images moves to the volume of those image
       viewport
         .getRenderPlan()
         .map(({ displaySetId }) => drawPathOf(viewport, displaySetId))
-    ).toEqual(['frame-gpu', 'frame-gpu']);
+    ).toEqual(['frame-gpu', 'cpu-gpu']);
 
     expect(await viewport.ensureVolume()).toBe(true);
     await renderAndWait(viewport);

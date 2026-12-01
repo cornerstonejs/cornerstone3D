@@ -639,8 +639,10 @@ await acquisitionViewport.ensureVolume();
   Where none was set, the window, the invert and the VOI LUT function become
   those of the middle image of the volume, once (see
   [One window for a pane drawn from its volume](./2-rendering-changes.md#one-window-for-a-pane-drawn-from-its-volume)).
-  An overlay that was
-  mounted from its image ids follows its source to the volume. No empty pane
+  An overlay mounted from its image ids (a layer of another series) is on
+  its own volume from its mount, whatever the path of the source
+  ([A layer of another series is placed by its position](./2-rendering-changes.md#a-layer-of-another-series-is-placed-by-its-position)),
+  so it does not move. No empty pane
   is drawn. `RENDERING_PIPELINE_CHANGED` fires once, `CAMERA_MODIFIED` when
   the view changed, and `RENDER_PLAN_CHANGED` for each display set whose
   entry of the render plan changed: a move to another plane or for a slab

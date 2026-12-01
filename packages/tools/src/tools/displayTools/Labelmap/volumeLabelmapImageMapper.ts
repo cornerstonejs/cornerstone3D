@@ -90,7 +90,7 @@ export function getVolumeLabelmapImageMapperRepresentationUIDs(
   segmentation: Segmentation
 ): string[] {
   if (
-    !canRenderVolumeViewportLabelmapAsImage(viewport) ||
+    !canRenderVolumeViewportLabelmapAsImage(viewport, segmentation) ||
     !isPlanarSliceRenderingViewport(viewport)
   ) {
     return [];
@@ -128,7 +128,7 @@ export async function addVolumeLabelmapImageMapperActors(args: {
   const { viewport, segmentation, segmentationId, outlineAtImageEdges } = args;
 
   if (
-    !canRenderVolumeViewportLabelmapAsImage(viewport) ||
+    !canRenderVolumeViewportLabelmapAsImage(viewport, segmentation) ||
     !isPlanarSliceRenderingViewport(viewport)
   ) {
     return;
@@ -158,7 +158,7 @@ export function updateVolumeLabelmapImageMapperActors(args: {
   } = args;
 
   if (
-    !canRenderVolumeViewportLabelmapAsImage(viewport) ||
+    !canRenderVolumeViewportLabelmapAsImage(viewport, segmentation) ||
     !isPlanarSliceRenderingViewport(viewport)
   ) {
     return;
@@ -336,16 +336,19 @@ function updatePlanarLabelmapImageMapperActors(args: {
  * slice image for the new plane arrives with the next segmentation render.
  * Without this placement in between, the actors stay on the old plane for one
  * frame, where the image hides them when the plane moved toward the camera.
+ * A viewport that draws its source from its images has such actors only for
+ * the labelmap of other images of `segmentation`.
  */
 export function placeVolumeLabelmapImageMapperActors(args: {
   viewport: Types.IViewport;
   segmentationId: string;
+  segmentation?: Segmentation;
 }): void {
-  const { viewport, segmentationId } = args;
+  const { viewport, segmentationId, segmentation } = args;
 
   if (
     !isPlanarSliceRenderingViewport(viewport) ||
-    !canRenderVolumeViewportLabelmapAsImage(viewport)
+    !canRenderVolumeViewportLabelmapAsImage(viewport, segmentation)
   ) {
     return;
   }

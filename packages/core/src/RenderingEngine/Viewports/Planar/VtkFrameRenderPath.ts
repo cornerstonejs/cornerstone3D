@@ -518,6 +518,7 @@ async function updateRenderedImage(args: {
   // Only the source binding's slice change should drive the slice scrollbar; an
   // overlay (segmentation) slice update must not emit NEW_IMAGE.
   if (projection?.isSourceBinding) {
+    ctx.viewport.notifySourceImagePlaced?.();
     triggerPlanarNewImage(ctx, {
       displaySetId,
       image,

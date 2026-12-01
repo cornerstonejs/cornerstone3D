@@ -323,6 +323,12 @@ describe('DISPLAY_SETS_CHANGED and NEW_IMAGE on a planar viewport', () => {
     expect(newImages.at(-1).sliceIndex).toBe(viewport.getSliceIndex());
   });
 
+  /**
+   * The overlays are layers of other images, each cut out of its own volume
+   * (Vikunja #94), so the overlay that becomes the source keeps its volume,
+   * and an index names a slice in view order, which runs against the slices
+   * of these images: index 2 of 4 is the image at z = 1.
+   */
   it('makes the first display set that remains the source when the source goes, in the event, the getters, the render plan and NEW_IMAGE', async () => {
     const viewport = createViewport();
 
@@ -352,7 +358,9 @@ describe('DISPLAY_SETS_CHANGED and NEW_IMAGE on a planar viewport', () => {
       ),
     ]);
     expect(viewport.getSourceDisplaySetId()).toBe('first');
-    expect(viewport.getCurrentImageId()).toBe(createImageIds('first')[2]);
+    expect(viewport.getCurrentMode()).toBe('volume');
+    expect(viewport.getCurrentImageIdIndex()).toBe(2);
+    expect(viewport.getCurrentImageId()).toBe(createImageIds('first')[1]);
     expect(
       viewport
         .getRenderPlan()

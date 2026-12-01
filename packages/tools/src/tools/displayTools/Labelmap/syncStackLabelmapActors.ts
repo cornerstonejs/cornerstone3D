@@ -5,6 +5,7 @@ import { cache, Enums, utilities, type Types } from '@cornerstonejs/core';
 import type { PlanarViewport } from '@cornerstonejs/core';
 import { triggerSegmentationRender } from '../../../stateManagement/segmentation/SegmentationRenderingEngine';
 import { isSegmentationOverlayCompatible } from '../../../stateManagement/segmentation/helpers/isSegmentationOverlayCompatible';
+import { cutsLabelmapOfOtherImages } from '../../../stateManagement/segmentation/helpers/labelmapImageMapperSupport';
 import { SegmentationRepresentations } from '../../../enums';
 import { getCurrentLabelmapImageIdsForViewport } from '../../../stateManagement/segmentation/getCurrentLabelmapImageIdForViewport';
 import { getLabelmapActorEntries } from '../../../stateManagement/segmentation/helpers/getSegmentationActor';
@@ -74,7 +75,9 @@ export function getCurrentStackLabelmapImages(
  * stack to their labelmap images, which is made once for the image ids of the
  * stack and of the labelmap, so a scroll looks its image up; it runs no scan
  * of the labelmap images (`updateLabelmapSegmentationImageReferences`), whose
- * answer nothing here reads.
+ * answer nothing here reads. A labelmap of other images on a viewport that
+ * draws its source from its images is cut at the plane of the image on
+ * display (`cutsLabelmapOfOtherImages`), not paired, so it has nothing here.
  */
 export function syncStackLabelmapActors(
   viewport: PlanarViewport,
@@ -104,7 +107,8 @@ export function syncStackLabelmapActors(
       viewport,
       segmentationId,
       SegmentationRepresentations.Labelmap
-    )
+    ) ||
+    cutsLabelmapOfOtherImages(viewport, getSegmentation(segmentationId))
   ) {
     return;
   }

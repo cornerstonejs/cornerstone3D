@@ -39,6 +39,23 @@ function createImageIds(id) {
   );
 }
 
+/**
+ * The ids of two images of two sizes, which form no volume: an overlay of
+ * them is drawn from its images, so its mount loads its first image and the
+ * mount waits for it. An overlay whose images form a volume is cut out of
+ * that volume, whose mount waits for no image (Vikunja #94).
+ */
+function createOverlayImageIds(id) {
+  return createImageIds(id).map((imageId, index) =>
+    index
+      ? testUtils.encodeImageIdInfo({
+          ...testUtils.decodeImageIdInfo(imageId),
+          rows: 8,
+        })
+      : imageId
+  );
+}
+
 /** A promise and the function that resolves it. */
 function createGate() {
   let open;
@@ -171,7 +188,9 @@ describe('A stack of a direct next planar viewport whose final image stage comes
   for (const renderBackend of ['gpu', 'cpu']) {
     it(`draws the final image on the ${renderBackend.toUpperCase()}, not the preview`, async function () {
       const sourceImageIds = createImageIds(`stagedSource${renderBackend}`);
-      const overlayImageIds = createImageIds(`stagedOverlay${renderBackend}`);
+      const overlayImageIds = createOverlayImageIds(
+        `stagedOverlay${renderBackend}`
+      );
       const finalStage = createGate();
       const overlay = createGate();
       const overlayRequested = createGate();
@@ -220,7 +239,9 @@ describe('A stack of a direct next planar viewport whose final image stage comes
 
     it(`draws the final image on the ${renderBackend.toUpperCase()} when it comes just after the commit looks for the best cached image`, async function () {
       const sourceImageIds = createImageIds(`commitSource${renderBackend}`);
-      const overlayImageIds = createImageIds(`commitOverlay${renderBackend}`);
+      const overlayImageIds = createOverlayImageIds(
+        `commitOverlay${renderBackend}`
+      );
       const finalStage = createGate();
       const overlay = createGate();
       const overlayRequested = createGate();

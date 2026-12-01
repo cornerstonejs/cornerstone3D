@@ -152,11 +152,33 @@ function addLabelmapSegmentation(labelmaps) {
 }
 
 /**
- * The labelmap images of the image on display as they were found before the
- * map of the stack, by a pass over the labelmap images: for each layer, the
- * images that reference the image, else the image at its index in the stack,
- * else the first image of the layer that the viewport takes as an overlay;
- * and the last of all labelmap images that the viewport takes as an overlay.
+ * Whether a labelmap image has a place in the patient: an image plane with a
+ * position and an orientation.
+ */
+function hasPlane(labelmapImageId) {
+  const plane = metaData.get('imagePlaneModule', labelmapImageId);
+
+  return Boolean(plane?.imagePositionPatient && plane.imageOrientationPatient);
+}
+
+/**
+ * The image that a labelmap image of a layer is made on: its referenced image
+ * in `referencedImageIds`, else the `referencedImageId` of the image.
+ */
+function referenceOf(layer, index) {
+  return layer.referencedImageIds?.length
+    ? layer.referencedImageIds[index]
+    : cache.getImage(layer.imageIds[index])?.referencedImageId;
+}
+
+/**
+ * The labelmap images of the image on display by a pass over the labelmap
+ * images, by the rule of row 271 of v6-open-issues.md: for each layer, the
+ * images that reference the image, or that are the image, else the first
+ * image with a plane that the viewport takes as an overlay (it lies on the
+ * image), else the image at the index of the image in the stack when that
+ * image has neither a reference nor a plane; and the last of all labelmap
+ * images that the viewport takes as an overlay.
  */
 function scanLabelmapImages(viewport) {
   const imageId = viewport.getCurrentImageId();
@@ -173,19 +195,29 @@ function scanLabelmapImages(viewport) {
     const referenced = (layer.imageIds ?? []).filter(
       (labelmapImageId, index) =>
         labelmapImageId &&
-        (layer.referencedImageIds ?? layer.imageIds)[index] === imageId
+        (referenceOf(layer, index) === imageId ||
+          (!layer.referencedImageIds?.length && labelmapImageId === imageId))
     );
 
     if (referenced.length) {
       current.push(...referenced);
-    } else if (currentIndex !== -1 && layer.imageIds?.[currentIndex]) {
-      current.push(layer.imageIds[currentIndex]);
-    } else {
-      const overlay = layer.imageIds?.find(isOverlay);
+      return;
+    }
 
-      if (overlay) {
-        current.push(overlay);
-      }
+    const overlay = layer.imageIds?.find(
+      (labelmapImageId) =>
+        hasPlane(labelmapImageId) && isOverlay(labelmapImageId)
+    );
+
+    if (overlay) {
+      current.push(overlay);
+      return;
+    }
+
+    const atIndex = layer.imageIds?.[currentIndex];
+
+    if (atIndex && !referenceOf(layer, currentIndex) && !hasPlane(atIndex)) {
+      current.push(atIndex);
     }
   });
 
@@ -197,6 +229,27 @@ function scanLabelmapImages(viewport) {
     current: Array.from(new Set(current)),
     reference: all.filter(isOverlay).pop(),
   };
+}
+
+/**
+ * Labelmap images with neither a reference nor a plane, as images of an
+ * application that names no position: images of the fake loader under a
+ * scheme that no metadata provider answers.
+ */
+async function createPlanelessLabelmapImageIds(name, count) {
+  imageLoader.registerImageLoader('planeless', (imageId) =>
+    fakeImageLoader(imageId.replace(/^planeless:/, 'fakeImageLoader:'))
+  );
+
+  const imageIds = createImageIds(name, range(0, count)).map((imageId) =>
+    imageId.replace(/^fakeImageLoader:/, 'planeless:')
+  );
+
+  await Promise.all(
+    imageIds.map((imageId) => imageLoader.loadAndCacheImage(imageId))
+  );
+
+  return imageIds;
 }
 
 function resolveLabelmapImages(viewport) {
@@ -463,7 +516,7 @@ describe('The labelmap images of the images of a stack', () => {
 
     expect(viewport.getCurrentImageId()).toBe(stackImageIds[29]);
     expect(resolveLabelmapImages(viewport)).toEqual({
-      current: [labelmapImageIds[0]],
+      current: [labelmapImageIds[29]],
       reference: labelmapImageIds[29],
     });
     expect(resolveLabelmapImages(viewport)).toEqual(
@@ -525,5 +578,108 @@ describe('The labelmap images of the images of a stack', () => {
       current: [second[3]],
       reference: second[3],
     });
+  });
+  /**
+   * Row 271 of v6-open-issues.md (Vikunja #76): the labelmap image of an
+   * image is the one made on it, then the one that lies on it, and the one
+   * at its index in the stack only when it has neither a reference nor a
+   * plane. Before, the image at the index came before the plane, so a
+   * labelmap of part of a stack showed on the other images, and a stack in
+   * another order showed the labelmap of another image.
+   */
+  async function shownOnEachImage(viewport, count) {
+    const shown = [];
+
+    for (const sliceIndex of range(0, count)) {
+      await viewport.setImageIdIndex(sliceIndex);
+      shown.push(
+        getCurrentStackLabelmapImages(viewport.id, SEGMENTATION_ID).map(
+          ({ imageId }) => imageId
+        )
+      );
+    }
+
+    return shown;
+  }
+
+  it.each([
+    ['with only its image ids', () => undefined],
+    [
+      'with its referenced image ids',
+      (stackImageIds) => stackImageIds.slice(20, 40),
+    ],
+  ])(
+    'shows a labelmap made on stack images 20 to 39 on those images only, %s',
+    async (_, getReferencedImageIds) => {
+      const stackImageIds = createImageIds('stack', range(0, 50));
+      const viewport = await mount(stackImageIds);
+      const labelmapImageIds = deriveLabelmapImageIds(
+        stackImageIds.slice(20, 40)
+      );
+
+      addLabelmapSegmentation([
+        {
+          imageIds: labelmapImageIds,
+          referencedImageIds: getReferencedImageIds(stackImageIds),
+        },
+      ]);
+
+      expect(await shownOnEachImage(viewport, 50)).toEqual(
+        range(0, 50).map((index) =>
+          index >= 20 && index < 40 ? [labelmapImageIds[index - 20]] : []
+        )
+      );
+    }
+  );
+
+  it.each([
+    [
+      'with only its image ids',
+      async (stackImageIds) => ({
+        imageIds: deriveLabelmapImageIds(stackImageIds),
+      }),
+    ],
+    [
+      'with its referenced image ids',
+      async (stackImageIds) => ({
+        imageIds: deriveLabelmapImageIds(stackImageIds),
+        referencedImageIds: stackImageIds,
+      }),
+    ],
+    [
+      'of images of its own on the planes of the stack',
+      async () => ({
+        imageIds: await createOwnLabelmapImageIds('own', range(0, 40)),
+      }),
+    ],
+  ])(
+    'shows on each image of a stack in reversed order the labelmap image of that image, %s',
+    async (_, createLabelmap) => {
+      const stackImageIds = createImageIds('stack', range(0, 40));
+      const viewport = await mount([...stackImageIds].reverse());
+      const labelmap = await createLabelmap(stackImageIds);
+
+      addLabelmapSegmentation([labelmap]);
+
+      expect(await shownOnEachImage(viewport, 40)).toEqual(
+        range(0, 40).map((index) => [labelmap.imageIds[39 - index]])
+      );
+    }
+  );
+
+  it('takes the labelmap image at the index of the image on display only when it has neither a reference nor a plane', async () => {
+    const stackImageIds = createImageIds('stack', range(0, 10));
+    const viewport = await mount(stackImageIds);
+    const planeless = await createPlanelessLabelmapImageIds('planeless', 10);
+    const elsewhere = await createOwnLabelmapImageIds(
+      'elsewhere',
+      range(100, 110)
+    );
+
+    addLabelmapSegmentation([{ imageIds: planeless }, { imageIds: elsewhere }]);
+
+    expect(await shownOnEachImage(viewport, 10)).toEqual(
+      range(0, 10).map((index) => [planeless[index]])
+    );
   });
 });
