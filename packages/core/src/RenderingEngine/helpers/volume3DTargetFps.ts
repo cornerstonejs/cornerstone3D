@@ -308,7 +308,7 @@ function setShaderReplacements(
     return;
   }
   const openGL = properties.OpenGL ?? {};
-  // A new array: vtk.js compares the list by reference to rebuild the shader.
+  // A new array: vtk.js keeps the old list to compare, so an in-place change would hide the change.
   properties.OpenGL = {
     ...openGL,
     ShaderReplacements: update(openGL.ShaderReplacements ?? []),
