@@ -617,15 +617,6 @@ importers:
       '@babel/runtime-corejs2':
         specifier: 7.26.10
         version: 7.26.10
-      '@dcmjs-org/core':
-        specifier: 1.1.0
-        version: 1.1.0
-      '@dcmjs-org/dcmjs':
-        specifier: 1.1.0
-        version: 1.1.0
-      '@dcmjs-org/legacy':
-        specifier: 1.1.0
-        version: 1.1.0
       buffer:
         specifier: 6.0.3
         version: 6.0.3
@@ -645,6 +636,15 @@ importers:
       '@cornerstonejs/tools':
         specifier: 5.24.0
         version: link:../tools
+      '@dcmjs-org/core':
+        specifier: 1.1.0
+        version: 1.1.0
+      '@dcmjs-org/dcmjs':
+        specifier: 1.1.0
+        version: 1.1.0
+      '@dcmjs-org/legacy':
+        specifier: 1.1.0
+        version: 1.1.0
 
   packages/ai:
     dependencies:
@@ -853,18 +853,19 @@ importers:
       '@cornerstonejs/utils':
         specifier: 5.24.0
         version: link:../utils
-      '@dcmjs-org/core':
-        specifier: 1.1.0
-        version: 1.1.0
-      '@dcmjs-org/legacy':
-        specifier: 1.1.0
-        version: 1.1.0
       gl-matrix:
         specifier: 3.4.3
         version: 3.4.3
       loglevel:
         specifier: 1.9.2
         version: 1.9.2
+    devDependencies:
+      '@dcmjs-org/core':
+        specifier: 1.1.0
+        version: 1.1.0
+      '@dcmjs-org/legacy':
+        specifier: 1.1.0
+        version: 1.1.0
 
   packages/nifti-volume-loader:
     dependencies:

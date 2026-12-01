@@ -9,6 +9,8 @@ import { DicomMessage } from '@dcmjs-org/legacy';
 import ndarray from 'ndarray';
 import { vec3 } from 'gl-matrix';
 import getDatasetsFromImages from '../helpers/getDatasetsFromImages';
+import { stripPrivateTags } from '../helpers/stripPrivateTags';
+import { toArray } from '../helpers/toArray';
 import { getWriterHeader } from '../../utilities/getWriterHeader';
 import checkOrientation from '../helpers/checkOrientation';
 import { utilities as csUtilities } from '@cornerstonejs/core';
@@ -489,10 +491,13 @@ export function _createSegFromImages(
 ) {
   const multiframe = getDatasetsFromImages(images, isMultiframe);
 
-  return new SegmentationDerivation([multiframe], {
+  const seg = new SegmentationDerivation([multiframe], {
     ...options,
     ...getWriterHeader(options),
   });
+  // The derivation copies the source shared group; vendor private data can hold PHI.
+  stripPrivateTags(seg.dataset.SharedFunctionalGroupsSequence);
+  return seg;
 }
 
 /**
@@ -1013,7 +1018,7 @@ export function checkSEGsOverlapping(
     Columns,
   } = multiframe;
 
-  let numberOfSegs = SegmentSequence.length;
+  let numberOfSegs = toArray(SegmentSequence).length;
   if (numberOfSegs < 2) {
     return false;
   }
@@ -1172,7 +1177,7 @@ export function insertOverlappingPixelDataPlanar(
    *  D) if overlap, repeat increasing the index m up to M (if out of memory, add new buffer in the array and M++);
    */
 
-  let numberOfSegs = multiframe.SegmentSequence.length;
+  let numberOfSegs = toArray(multiframe.SegmentSequence).length;
   for (
     let segmentIndexToProcess = 1;
     segmentIndexToProcess <= numberOfSegs;

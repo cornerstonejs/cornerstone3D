@@ -76,6 +76,17 @@ describe('extractAllNUMGroups', () => {
     });
   });
 
+  it('skips a NUM item whose NumericValue is empty (dcmjs 1.x [] from DICOMweb JSON)', () => {
+    const measurementGroup = createMeasurementGroup([
+      createNumItem('Area', [], UCUM_SQUARE_MILLIMETER),
+      createNumItem('Mean', [40], UCUM_HOUNSFIELD_UNIT),
+    ]);
+
+    expect(extractAllNUMGroups(measurementGroup, sopInstanceUID)).toEqual({
+      [sopInstanceUID]: { Mean: { value: 40, unit: UCUM_HOUNSFIELD_UNIT } },
+    });
+  });
+
   it('returns no groups without a referenced SOP Instance UID', () => {
     const measurementGroup = createMeasurementGroup([
       createNumItem('Area', 100, UCUM_SQUARE_MILLIMETER),

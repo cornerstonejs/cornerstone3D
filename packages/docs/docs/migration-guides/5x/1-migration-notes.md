@@ -1138,6 +1138,26 @@ These shapes reach your code through the adapters:
   image. A missing or `0` frame number is frame 1. A frame number above
   `NumberOfFrames` logs a warning and gives the instance. The export
   `createCombinedValue` is removed.
+- dcmjs 1.0 converts a CIELab colour (for example the
+  `RecommendedDisplayCIELabValue` of a SEG segment) with the D50 white point.
+  The conversion of 0.52 gave different values. Thus a colour that 0.52 wrote
+  reads back with a different RGB value in 1.0. For example, 0.52 writes
+  `[0, 0, 255]`, and 1.0 reads it as `[91, 0, 255]`. Grey values do not change.
+- In the output of `MeasurementReport.generateReport`, and in `state.finding`
+  and `state.findingSites`, a code sequence with one item is the item object
+  with a hidden `[0]`. It is not an array. `Array.isArray` gives `false`, and a
+  JSON copy loses the `[0]`.
+- dcmjs sets the root logger of the shared `loglevel` copy to WARN when dcmjs
+  loads. This change also sets the Cornerstone loggers to WARN.
+- The legacy SEG export (`Cornerstone.Segmentation`) no longer copies the
+  private elements of the shared functional group of a multi-frame source into
+  the SEG. Private data can hold patient information.
+- `@cornerstonejs/metadata` declares `@dcmjs-org/core` and `@dcmjs-org/legacy`
+  as peer dependencies (`^1.1.0`). `@cornerstonejs/adapters` declares
+  `@dcmjs-org/core`, `@dcmjs-org/legacy` and `@dcmjs-org/dcmjs` as peer
+  dependencies (`^1.1.0`). The application installs these packages. Thus the
+  application and Cornerstone3D share one copy of `@dcmjs-org/core` and one tag
+  registry for `registerTag()`.
 
 ### Why This Matters
 
@@ -1170,6 +1190,10 @@ These shapes reach your code through the adapters:
   release, so that one copy of `@dcmjs-org/core` sets the log levels and the
   shapes.
 - Do not rely on a fixed length of the generated UIDs.
+- Set the log level of the application after dcmjs has loaded. Otherwise
+  dcmjs sets the root level back to WARN.
+- Read a code sequence of the SR output with `toArray` or `asArray`, and not
+  with `Array.isArray`.
 
 ## Adapters name the writer in SR, SEG and RTSTRUCT
 

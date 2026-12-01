@@ -5,6 +5,7 @@ import { DicomMetaDictionary } from '@dcmjs-org/core';
 import { DicomMessage } from '@dcmjs-org/legacy';
 import ndarray from 'ndarray';
 import checkOrientation from '../../helpers/checkOrientation';
+import { toArray } from '../../helpers/toArray';
 import {
   createDecodeImageDataFromMultiframe,
   getSegNumberOfFramesFromDataset,
@@ -1565,7 +1566,7 @@ const getArrayOfSegmentData = ({
   segmentsPixelIndices,
 }) => {
   const arrayOfSegmentData = [];
-  const numberOfSegments = multiframe.SegmentSequence.length;
+  const numberOfSegments = toArray(multiframe.SegmentSequence).length;
   for (
     let currentSegmentIndex = 1;
     currentSegmentIndex <= numberOfSegments;

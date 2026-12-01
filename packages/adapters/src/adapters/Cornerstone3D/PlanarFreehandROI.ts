@@ -1,11 +1,10 @@
-import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
 import MeasurementReport from './MeasurementReport';
 import { utilities } from '@dcmjs-org/dcmjs';
 import { vec3 } from 'gl-matrix';
 import BaseAdapter3D from './BaseAdapter3D';
 import { extractAllNUMGroups, restoreAdditionalMetrics } from './metricHandler';
 import { mapUnitToUCUM } from './unitMapper';
-import { toScoords, toArray } from '../helpers';
+import { toScoords, toArray, toNumericValue } from '../helpers';
 import ControlPointPolyline from './ControlPointPolyline';
 import { SPLINE_TYPE_CODE } from './constants';
 
@@ -104,7 +103,7 @@ class PlanarFreehandROI extends BaseAdapter3D {
         [statsTargetId]: {
           ...(!isOpenContour && NUMGroup
             ? {
-                area: cornerstoneUtilities.asSingleOrArray(
+                area: toNumericValue(
                   NUMGroup.MeasuredValueSequence.NumericValue
                 ),
               }

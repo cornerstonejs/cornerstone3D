@@ -9,7 +9,7 @@ import { registerTag } from '@dcmjs-org/core';
  * The name is the input field name of calculate-suv.
  */
 export function registerPrivateTags(): void {
-  // shortcut: registered by number, so only GEMS_PETD_01 in block 10 matches;
+  // shortcut: registered by number, so every creator in block 10 of group 0009 matches;
   // register by creator, (0009,"GEMS_PETD_01",0D), when dcmjs-org/dcmjs#693 is released.
   registerTag('0009100D', {
     name: 'GEPrivatePostInjectionDateTime',

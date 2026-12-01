@@ -1,6 +1,5 @@
-import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
 import { mapUnitFromUCUM } from './unitMapper';
-import { toArray } from '../helpers';
+import { toArray, toNumericValue } from '../helpers';
 import { INTENSITY_METRICS } from './constants';
 import { getCalibrationType } from './calibrationType';
 
@@ -51,7 +50,7 @@ export function extractAllNUMGroups(
     toArray(MeasurementGroup.ContentSequence).forEach((item) => {
       if (item.ValueType === 'NUM' && item.ConceptNameCodeSequence) {
         const codeMeaning = item.ConceptNameCodeSequence.CodeMeaning;
-        const numericValue = cornerstoneUtilities.asSingleOrArray(
+        const numericValue = toNumericValue(
           item.MeasuredValueSequence?.NumericValue
         );
         // resolveUnit reads both CodeValue and CodeMeaning: px is written as

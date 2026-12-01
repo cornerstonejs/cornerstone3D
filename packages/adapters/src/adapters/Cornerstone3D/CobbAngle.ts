@@ -1,8 +1,7 @@
-import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
 import { utilities } from '@dcmjs-org/dcmjs';
 import MeasurementReport from './MeasurementReport';
 import BaseAdapter3D from './BaseAdapter3D';
-import { toScoords } from '../helpers';
+import { toScoords, toNumericValue } from '../helpers';
 
 const { CobbAngle: TID300CobbAngle } = utilities.TID300;
 
@@ -49,9 +48,7 @@ class CobbAngle extends BaseAdapter3D {
       state.annotation.data.cachedStats = {
         [statsTargetId]: {
           angle: NUMGroup
-            ? cornerstoneUtilities.asSingleOrArray(
-                NUMGroup.MeasuredValueSequence.NumericValue
-              )
+            ? toNumericValue(NUMGroup.MeasuredValueSequence.NumericValue)
             : null,
         },
       };

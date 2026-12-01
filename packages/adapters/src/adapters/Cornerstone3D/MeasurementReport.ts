@@ -776,7 +776,7 @@ export default class MeasurementReport {
       ...toArray(report.dataset.CodingSchemeIdentificationSequence),
       CS3D_CODING_SCHEME,
     ];
-    report.SpecificCharacterSet = 'ISO_IR 192';
+    report.dataset.SpecificCharacterSet ??= 'ISO_IR 192';
 
     report.dataset.InstanceNumber ||= options.InstanceNumber || 1;
     if (options.predecessorImageId) {

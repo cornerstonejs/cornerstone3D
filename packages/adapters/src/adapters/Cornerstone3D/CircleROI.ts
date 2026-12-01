@@ -1,8 +1,7 @@
-import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
 import { utilities } from '@dcmjs-org/dcmjs';
 import MeasurementReport from './MeasurementReport';
 import BaseAdapter3D from './BaseAdapter3D';
-import { toScoord } from '../helpers';
+import { toScoord, toNumericValue } from '../helpers';
 import { extractAllNUMGroups, restoreAdditionalMetrics } from './metricHandler';
 import { mapUnitToUCUM } from './unitMapper';
 
@@ -51,9 +50,7 @@ class CircleROI extends BaseAdapter3D {
       state.annotation.data.cachedStats = {
         [statsTargetId]: {
           area: NUMGroup
-            ? cornerstoneUtilities.asSingleOrArray(
-                NUMGroup.MeasuredValueSequence.NumericValue
-              )
+            ? toNumericValue(NUMGroup.MeasuredValueSequence.NumericValue)
             : 0,
           perimeter: 0,
           ...metrics,

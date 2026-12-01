@@ -3,6 +3,7 @@ import { log, DicomMetaDictionary } from '@dcmjs-org/core';
 import { datasetToBlob, DicomMessage } from '@dcmjs-org/legacy';
 import ndarray from 'ndarray';
 import getDatasetsFromImages from '../helpers/getDatasetsFromImages';
+import { stripPrivateTags } from '../helpers/stripPrivateTags';
 import { getWriterHeader } from '../../utilities/getWriterHeader';
 import {
   alignPixelDataWithSourceData,
@@ -231,6 +232,8 @@ function _createSegFromImages(
     ...options,
     ...getWriterHeader(options),
   });
+  // The derivation copies the source shared group; vendor private data can hold PHI.
+  stripPrivateTags(seg.dataset.SharedFunctionalGroupsSequence);
   return { seg, multiframe };
 }
 

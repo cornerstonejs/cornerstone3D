@@ -1,8 +1,7 @@
-import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
 import { utilities } from '@dcmjs-org/dcmjs';
 import MeasurementReport from './MeasurementReport';
 import BaseAdapter3D from './BaseAdapter3D';
-import { toScoords } from '../helpers';
+import { toScoords, toNumericValue } from '../helpers';
 
 const { Point: TID300Point } = utilities.TID300;
 
@@ -42,9 +41,7 @@ class Probe extends BaseAdapter3D {
     );
 
     // A probe with no NUM value (often SCOORD3D) gets no stats, so viewers show no value
-    const value = cornerstoneUtilities.asSingleOrArray(
-      NUMGroup?.MeasuredValueSequence?.NumericValue
-    );
+    const value = toNumericValue(NUMGroup?.MeasuredValueSequence?.NumericValue);
     const cachedStats =
       statsTargetId && value != null ? { [statsTargetId]: { value } } : {};
     state.annotation.data = {

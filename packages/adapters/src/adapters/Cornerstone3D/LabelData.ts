@@ -2,10 +2,10 @@ import type { Types } from '@cornerstonejs/tools';
 import { COMMENT_CODE, TEXT_ANNOTATION_POSITION } from './constants';
 import { toArray, toScoord } from '../helpers';
 import dcmjs from '@dcmjs-org/dcmjs';
+import CodingScheme from './CodingScheme';
 
 const {
   sr: { valueTypes, coding },
-  adapters: { Cornerstone3D },
 } = dcmjs;
 
 /**
@@ -84,7 +84,7 @@ export default class LabelData {
    * dcmjs 1.0 TID300 writer gives a one-item sequence as the item object.
    */
   public filterCornerstoneFreeText(contentEntries) {
-    const { codeValues } = Cornerstone3D.CodeScheme;
+    const { codeValues } = CodingScheme;
 
     const freeTextCodes = [
       codeValues.FREE_TEXT_CODE_VALUE,

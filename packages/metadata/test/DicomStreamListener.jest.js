@@ -1,6 +1,10 @@
 import { NaturalTagListener } from '../src/utilities/dicomStream/NaturalTagListener';
 import { Tags } from '../src/utilities/Tags';
 
+import { registerDefaultProviders } from '../src/registerDefaultProviders';
+import { getPrivateTagValue } from '@cornerstonejs/utils';
+import { AsyncDicomReader, DicomDict } from '@dcmjs-org/legacy';
+
 import { describe, beforeEach, it } from '@jest/globals';
 
 const abList = ['a', 'b'];
@@ -66,6 +70,27 @@ describe('NaturalTagListener', () => {
       expect(root.sequence.length).toBe(2);
       expect(root.sequence[0].abList).toEqual(abList);
       expect(root.sequence[1].abList).toEqual(abList);
+    });
+
+    it('keeps the hex key of a registered private tag', async () => {
+      registerDefaultProviders();
+      const dicomDict = new DicomDict({
+        '00020010': { vr: 'UI', Value: ['1.2.840.10008.1.2.1'] },
+        '00020002': { vr: 'UI', Value: ['1.2.840.10008.5.1.4.1.1.128'] },
+        '00020003': { vr: 'UI', Value: ['1.2.3'] },
+      });
+      dicomDict.dict = {
+        '00090010': { vr: 'LO', Value: ['GEMS_PETD_01'] },
+        '0009100D': { vr: 'DT', Value: ['20130606113000.00'] },
+      };
+      const reader = new AsyncDicomReader();
+      reader.stream.addBuffer(dicomDict.write());
+      reader.stream.setComplete();
+      await reader.readFile({ listener });
+
+      expect(
+        getPrivateTagValue(reader.dict, 0x0009, 'GEMS_PETD_01', 0x0d)
+      ).toEqual(['20130606113000.00 ']);
     });
   });
 });
