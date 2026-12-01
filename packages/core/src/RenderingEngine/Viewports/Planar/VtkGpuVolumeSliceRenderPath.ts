@@ -17,7 +17,7 @@ import type {
 import * as lifecycle from '../../helpers/volumeStrategyLifecycle';
 import type { VolumeStrategyHooks } from '../../helpers/volumeStrategyLifecycle';
 import { PlanarRenderModeId } from './planarRenderModeIds';
-import type { IImageData, ImageActor, Point2, Point3 } from '../../../types';
+import type { IImageData, Point2, Point3 } from '../../../types';
 import type {
   DataAddOptions,
   LoadedData,
@@ -49,6 +49,11 @@ import {
   resolvePlanarRenderPathProjection,
 } from './planarRenderPathProjection';
 import { applyPlanarVolumeAppearance } from './planarVolumeAppearance';
+import {
+  getPlanarVolumeDefaults,
+  settlePlanarVolumeDefaultVOIRange,
+  withPlanarVolumeDefaults,
+} from './planarVolumeDefaultAppearance';
 import {
   acquiredFrameActors,
   withAcquiredFrames,
@@ -190,8 +195,10 @@ export class VtkGpuVolumeSliceRenderPath
     ctx.display.activateRenderMode(PlanarRenderModeId.VTK_GPU_VOLUME_SLICE);
     ctx.vtk.renderer.addActor(actor);
 
-    const defaultRange = getVolumeSliceActorRange(actor);
-
+    const defaults = getPlanarVolumeDefaults(
+      imageVolume,
+      isSegmentationOverlay
+    );
     const rendering: PlanarVtkGpuVolumeSliceRendering = {
       renderMode: PlanarRenderModeId.VTK_GPU_VOLUME_SLICE,
       actorEntryUID: uuidv4(),
@@ -203,9 +210,9 @@ export class VtkGpuVolumeSliceRenderPath
       mapper,
       currentImageIdIndex: payload.initialImageIdIndex ?? 0,
       maxImageIdIndex: payload.imageIds.length - 1,
-      defaultVOIRange: defaultRange
-        ? { lower: defaultRange[0], upper: defaultRange[1] }
-        : undefined,
+      defaultVOIRange: defaults.defaultVOIRange,
+      defaultInvert: defaults.defaultInvert,
+      defaultVOILUTFunction: defaults.defaultVOILUTFunction,
       appearance: undefined,
       isSegmentationOverlay,
       viewportId: ctx.viewportId,
@@ -332,9 +339,29 @@ export class VtkGpuVolumeSliceRenderPath
       },
     };
 
-    return isSegmentationOverlay
+    const mounted = isSegmentationOverlay
       ? attachment
       : withAcquiredFrames(ctx, data as LoadedData<PlanarPayload>, attachment);
+
+    if (!defaults.settled) {
+      const removeSubscriptions = rendering.removeStreamingSubscriptions;
+      const stopDefaultVOIRange = settlePlanarVolumeDefaultVOIRange({
+        ctx,
+        displaySetId: data.id,
+        volumeId: payload.volumeId,
+        imageVolume,
+        middleImageId: defaults.middleImageId,
+        rendering,
+        reapply: () => mounted.updateAppearance(rendering.appearance),
+      });
+
+      rendering.removeStreamingSubscriptions = () => {
+        stopDefaultVOIRange();
+        removeSubscriptions();
+      };
+    }
+
+    return mounted;
   }
 
   private updateAppearance(
@@ -355,7 +382,7 @@ export class VtkGpuVolumeSliceRenderPath
         ? undefined
         : rendering.defaultVOIRange,
       mapper: rendering.mapper,
-      props: rendering.appearance,
+      props: withPlanarVolumeDefaults(rendering),
     });
     const activeSourceICamera = getPlanarRenderPathActiveSourceICamera(ctx);
 
@@ -634,30 +661,6 @@ export class VtkGpuVolumeSlicePath
       vtk: rootContext.vtk,
     };
   }
-}
-
-/**
- * The range of values that a new volume slice actor maps from black to
- * white: the range of its colour function, or, when the volume gave no VOI,
- * the window that `createVolumeSliceActor` set from the scalar range of the
- * volume instead.
- */
-function getVolumeSliceActorRange(
-  actor: ImageActor
-): [number, number] | undefined {
-  const property = actor.getProperty();
-  const transferFunctionRange = property
-    .getRGBTransferFunction(0)
-    ?.getRange?.();
-
-  if (transferFunctionRange) {
-    return transferFunctionRange as [number, number];
-  }
-
-  const window = property.getColorWindow();
-  const level = property.getColorLevel();
-
-  return [level - window / 2, level + window / 2];
 }
 
 function ensureSlicePlane(mapper: vtkImageResliceMapper): vtkPlane {

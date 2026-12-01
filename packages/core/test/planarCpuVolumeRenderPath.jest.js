@@ -253,8 +253,8 @@ describe('CanvasCpuSliceRenderPath', () => {
     jest.useFakeTimers();
     jest.clearAllMocks();
     voiSpy = jest
-      .spyOn(setDefaultVolumeVOIModule, 'getDefaultVolumeVOIRange')
-      .mockResolvedValue({ lower: 0, upper: 400 });
+      .spyOn(setDefaultVolumeVOIModule, 'getVolumeVOIRangeFromMetadata')
+      .mockReturnValue({ lower: 0, upper: 400 });
     drawSpy = jest.spyOn(PlanarCpuSliceCanvas.prototype, 'draw');
     putImageDataSpy = jest.spyOn(
       CanvasRenderingContext2D.prototype,

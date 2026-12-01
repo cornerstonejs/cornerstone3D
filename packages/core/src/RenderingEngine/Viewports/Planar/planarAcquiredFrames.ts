@@ -19,6 +19,7 @@ import type {
 import { applyPlanarICameraToActor } from './planarRenderCamera';
 import { getPlanarRenderPathActiveSourceICamera } from './planarRenderPathProjection';
 import { VtkFrameRenderPath } from './VtkFrameRenderPath';
+import { withPlanarVolumeDefaults } from './planarVolumeDefaultAppearance';
 
 const log = coreLog.getLogger('RenderingEngine', 'planarAcquiredFrames');
 
@@ -114,8 +115,9 @@ export function acquiredFrameIndexOfVolumePoint(
  * is in the acquisition plane, `canDrawAcquiredFrames` holds, and the frame of
  * the current plane has loaded; otherwise the volume slice actor is visible.
  *
- * The frame uses the appearance of the volume, with the default VOI of the
- * volume. The hidden rendering is excluded from the fidelity, so the indicator
+ * The frame uses the appearance of the volume, with the default window,
+ * invert and VOI LUT function of the volume, not those of its own image.
+ * The hidden rendering is excluded from the fidelity, so the indicator
  * follows the visible path.
  */
 export function withAcquiredFrames(
@@ -148,10 +150,10 @@ export function withAcquiredFrames(
       },
     },
   };
-  // The frame draws the VOI and the VOI LUT function of the volume slice.
-  // Limit: the frame has no colormap opacity table.
+  // The frame draws the VOI, the invert and the VOI LUT function of the
+  // volume slice. Limit: the frame has no colormap opacity table.
   const frameAppearance = (): PlanarDisplaySetAppearance => ({
-    ...volumeRendering.appearance,
+    ...withPlanarVolumeDefaults(volumeRendering),
     voiRange:
       volumeRendering.appearance?.voiRange ?? volumeRendering.defaultVOIRange,
   });

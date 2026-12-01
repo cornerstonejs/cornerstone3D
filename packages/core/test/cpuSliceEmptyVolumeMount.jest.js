@@ -261,8 +261,8 @@ describe('The mount of a volume with no frame on the sampled slice path of the G
         volumes.find((volume) => volume.volumeId === id)
       );
     jest
-      .spyOn(setDefaultVolumeVOIModule, 'getDefaultVolumeVOIRange')
-      .mockResolvedValue({ lower: 0, upper: 60 });
+      .spyOn(setDefaultVolumeVOIModule, 'getVolumeVOIRangeFromMetadata')
+      .mockReturnValue({ lower: 0, upper: 60 });
   }
 
   async function mount(viewport, displaySetId, orientation) {

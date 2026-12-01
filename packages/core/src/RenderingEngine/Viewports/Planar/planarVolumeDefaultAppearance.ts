@@ -1,0 +1,291 @@
+import { utilities as metadataUtilities } from '@cornerstonejs/metadata';
+import { Events, MetadataModules } from '../../../enums';
+import type { VOILUTFunctionType } from '../../../enums';
+import * as metaData from '../../../metaData';
+import type { IImageVolume, VOIRange } from '../../../types';
+import { coreLog } from '../../../utilities/logger';
+import sortImageIdsAndGetSpacing from '../../../utilities/sortImageIdsAndGetSpacing';
+import {
+  getDeliveredVolumeImageVOIRange,
+  getVolumeImageVOIRange,
+  getVolumeVOIRangeFromMetadata,
+} from '../../helpers/setDefaultVolumeVOI';
+import { subscribeToVolumeEvents } from '../../helpers/volumeStrategyLifecycle';
+import type {
+  PlanarDisplaySetAppearance,
+  PlanarViewportRenderContext,
+} from './PlanarViewportTypes';
+
+const log = coreLog.getLogger(
+  'RenderingEngine',
+  'planarVolumeDefaultAppearance'
+);
+
+/**
+ * The default appearance of a display set on a volume path, which its
+ * rendering keeps: the window, the invert and the VOI LUT function that the
+ * slices are drawn with where the appearance sets none.
+ */
+export type PlanarVolumeDefaults = {
+  defaultVOIRange?: VOIRange;
+  /** True when the canonical middle image is MONOCHROME1. */
+  defaultInvert?: boolean;
+  /** The VOI LUT function of the metadata of the canonical middle image. */
+  defaultVOILUTFunction?: VOILUTFunctionType;
+};
+
+/**
+ * The defaults of a mount (`getPlanarVolumeDefaults`), with the canonical
+ * middle image and whether the window still waits for its pixels.
+ */
+export type PlanarVolumeMountDefaults = PlanarVolumeDefaults & {
+  middleImageId?: string;
+  /**
+   * True when the window is the one of the canonical middle image; false
+   * when it is provisional until that image arrives
+   * (`settlePlanarVolumeDefaultVOIRange`).
+   */
+  settled: boolean;
+};
+
+/** The canonical middle image of each volume, found once. */
+const middleImageIds = new WeakMap<IImageVolume, string | undefined>();
+
+/**
+ * The canonical middle image of a volume, whose window, invert and VOI LUT
+ * function are the defaults of every slice, plane and dimension group of
+ * the volume on a volume path.
+ *
+ * - A volume of one dimension group: the images sorted along the scan axis
+ *   (`sortImageIdsAndGetSpacing`), then the image at half their count,
+ *   rounded down. A list in the reverse order gives the same image, for an
+ *   even count too.
+ * - A dynamic volume: its images split into dimension groups
+ *   (`splitImageIdsBy4DTags`), the group at half the number of groups,
+ *   rounded down, then the middle image of that group as above. Images that
+ *   do not split are taken as one group.
+ *
+ * Images without an image plane keep the order of the list.
+ *
+ * @param imageVolume - The volume.
+ * @returns The image id, or undefined for a volume without images.
+ */
+export function getCanonicalMiddleImageId(
+  imageVolume: IImageVolume
+): string | undefined {
+  if (middleImageIds.has(imageVolume)) {
+    return middleImageIds.get(imageVolume);
+  }
+
+  const { imageIds } = imageVolume;
+  let middleImageId: string | undefined;
+
+  if (imageIds?.length) {
+    const groups = imageVolume.isDynamicVolume?.()
+      ? metadataUtilities.splitImageIdsBy4DTags(imageIds).imageIdGroups
+      : [imageIds];
+    const sortedImageIds = getSortedImageIds(
+      groups[Math.floor(groups.length / 2)]
+    );
+
+    middleImageId = sortedImageIds[Math.floor(sortedImageIds.length / 2)];
+  }
+
+  middleImageIds.set(imageVolume, middleImageId);
+
+  return middleImageId;
+}
+
+function getSortedImageIds(imageIds: string[]): string[] {
+  try {
+    return sortImageIdsAndGetSpacing([...imageIds]).sortedImageIds;
+  } catch {
+    return imageIds;
+  }
+}
+
+/**
+ * The default appearance of a display set on a volume path, as far as it is
+ * known at the mount, from the canonical middle image
+ * (`getCanonicalMiddleImageId`). The window is the one of its metadata, else
+ * 0 to 5 for a PT volume in SUV, else the range of its values when the
+ * volume has it now. Else the window is provisional, the range of the
+ * values of the images that arrived, and `settled` is false. The labelmap
+ * of a segmentation has no defaults: its style colours it.
+ *
+ * @param imageVolume - The volume of the display set.
+ * @param isSegmentationOverlay - Whether the display set is a labelmap.
+ */
+export function getPlanarVolumeDefaults(
+  imageVolume: IImageVolume,
+  isSegmentationOverlay: boolean
+): PlanarVolumeMountDefaults {
+  if (isSegmentationOverlay) {
+    return { settled: true };
+  }
+
+  const middleImageId = getCanonicalMiddleImageId(imageVolume);
+  const imagePixelModule = middleImageId
+    ? metaData.get(MetadataModules.IMAGE_PIXEL, middleImageId)
+    : undefined;
+  const voiLutModule = middleImageId
+    ? metaData.get(MetadataModules.VOI_LUT, middleImageId)
+    : undefined;
+  const settledRange =
+    getUsableRange(getVolumeVOIRangeFromMetadata(imageVolume, middleImageId)) ??
+    (middleImageId
+      ? getUsableRange(
+          getDeliveredVolumeImageVOIRange(imageVolume, middleImageId)
+        )
+      : undefined);
+
+  return {
+    middleImageId,
+    defaultVOIRange: settledRange ?? getVolumeVoxelRange(imageVolume),
+    defaultInvert:
+      imagePixelModule?.photometricInterpretation === 'MONOCHROME1',
+    defaultVOILUTFunction: voiLutModule?.voiLUTFunction,
+    settled: Boolean(settledRange) || !middleImageId,
+  };
+}
+
+/**
+ * Sets the window of a display set on a volume path whose defaults are not
+ * settled (`getPlanarVolumeDefaults`), without holding its mount:
+ *
+ * - while the window is provisional and empty, the first volume data that
+ *   gives a range of values sets it to that range, so the first slice that
+ *   arrived draws at once;
+ * - from the first frame after the bind, it waits for the canonical middle
+ *   image as `getDefaultVolumeVOIRange` waits for its middle image, sets the
+ *   window to the range of its values (0 to 5 for a PT volume in SUV) once,
+ *   draws the display set again with it and fires
+ *   `DISPLAY_SET_APPEARANCE_CHANGED` once with cause `'default'`, unless the
+ *   appearance sets a window, which then stays on display.
+ *
+ * An image that does not load keeps the provisional window.
+ *
+ * @param args.reapply - Draws the display set with its appearance again.
+ * @returns The function that stops it, for the removal of the display set.
+ */
+export function settlePlanarVolumeDefaultVOIRange(args: {
+  ctx: Pick<PlanarViewportRenderContext, 'viewport' | 'display'>;
+  displaySetId: string;
+  volumeId: string;
+  imageVolume: IImageVolume;
+  middleImageId: string;
+  rendering: PlanarVolumeDefaults;
+  reapply: () => void;
+}): () => void {
+  const { ctx, displaySetId, imageVolume, middleImageId, rendering, reapply } =
+    args;
+  let active = true;
+  const removeVolumeSubscriptions = subscribeToVolumeEvents(
+    args.volumeId,
+    (eventType) => {
+      if (
+        eventType === Events.VOLUME_TEXTURE_LIMITS_CHANGED ||
+        rendering.defaultVOIRange
+      ) {
+        return;
+      }
+
+      rendering.defaultVOIRange = getVolumeVoxelRange(imageVolume);
+
+      if (rendering.defaultVOIRange) {
+        reapply();
+      }
+    }
+  );
+  const settle = (range: VOIRange | undefined) => {
+    const usableRange = getUsableRange(range);
+
+    removeVolumeSubscriptions();
+
+    if (!active || !usableRange) {
+      return;
+    }
+
+    const previousDefaults: Pick<
+      PlanarDisplaySetAppearance,
+      'voiRange' | 'invert' | 'voiLUTFunction'
+    > = {
+      voiRange: rendering.defaultVOIRange,
+      invert: rendering.defaultInvert,
+      voiLUTFunction: rendering.defaultVOILUTFunction,
+    };
+
+    rendering.defaultVOIRange = {
+      lower: usableRange.lower,
+      upper: usableRange.upper,
+    };
+    reapply();
+    ctx.viewport.notifyDefaultAppearanceOfNewImage?.(
+      displaySetId,
+      previousDefaults
+    );
+    ctx.display.requestRender();
+  };
+  const start = () => {
+    getVolumeImageVOIRange(imageVolume, middleImageId).then(settle, (error) => {
+      removeVolumeSubscriptions();
+      log.debug('The canonical middle image gave no window', error);
+    });
+  };
+  const cancelStart = ctx.display.scheduleBeforeRender
+    ? ctx.display.scheduleBeforeRender(start)
+    : (start(), undefined);
+
+  return () => {
+    active = false;
+    cancelStart?.();
+    removeVolumeSubscriptions();
+  };
+}
+
+/**
+ * The appearance that a volume path draws with: the appearance over the
+ * default invert and VOI LUT function of its rendering. The window stays
+ * apart: the paths take the default window where the appearance has none.
+ */
+export function withPlanarVolumeDefaults(
+  rendering: PlanarVolumeDefaults & { appearance?: PlanarDisplaySetAppearance }
+): PlanarDisplaySetAppearance | undefined {
+  const { appearance, defaultInvert, defaultVOILUTFunction } = rendering;
+
+  if (defaultInvert === undefined && defaultVOILUTFunction === undefined) {
+    return appearance;
+  }
+
+  return {
+    ...appearance,
+    invert: appearance?.invert ?? defaultInvert,
+    voiLUTFunction: appearance?.voiLUTFunction ?? defaultVOILUTFunction,
+  };
+}
+
+/**
+ * The range of the values of the images of a volume that arrived, as its
+ * voxel manager knows it, or undefined while it gives no range.
+ */
+function getVolumeVoxelRange(imageVolume: IImageVolume): VOIRange | undefined {
+  const range = imageVolume.voxelManager?.getRange?.();
+
+  return range?.length === 2 && range[1] > range[0]
+    ? getUsableRange({ lower: range[0], upper: range[1] })
+    : undefined;
+}
+
+/** The range when both ends are finite numbers and not both 0. */
+function getUsableRange(range: VOIRange | undefined): VOIRange | undefined {
+  if (
+    !range ||
+    !Number.isFinite(range.lower) ||
+    !Number.isFinite(range.upper) ||
+    (range.lower === 0 && range.upper === 0)
+  ) {
+    return;
+  }
+
+  return range;
+}

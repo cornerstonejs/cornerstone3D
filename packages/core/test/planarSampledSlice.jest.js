@@ -55,10 +55,8 @@ import {
   needsScreenGridSample,
 } from '../src/RenderingEngine/Viewports/Planar/planarCpuSlice';
 import { PlanarCpuSliceActor } from '../src/RenderingEngine/Viewports/Planar/planarCpuSliceActor';
-import {
-  getCpuSliceDefaultVOIRange,
-  getCpuSliceMaxSize,
-} from '../src/RenderingEngine/Viewports/Planar/VtkCpuSliceRenderPath';
+import { getCpuSliceMaxSize } from '../src/RenderingEngine/Viewports/Planar/VtkCpuSliceRenderPath';
+import { getPlanarVolumeDefaults } from '../src/RenderingEngine/Viewports/Planar/planarVolumeDefaultAppearance';
 import { PLANAR_LOADING_UPDATE_MS } from '../src/RenderingEngine/Viewports/Planar/planarLoadingUpdates';
 import { MAX_CPU_CANVAS_SLICE_SIZE } from '../src/RenderingEngine/Viewports/Planar/CanvasCpuSliceRenderPath';
 import {
@@ -1694,22 +1692,22 @@ describe('work at rest after a cancel', () => {
 describe('default VOI of a sampled slice', () => {
   afterEach(() => jest.restoreAllMocks());
 
-  it('takes the default VOI of the volume path, else the voxel range', async () => {
+  it('takes the window of the metadata of the volume, else the voxel range until the middle image arrives', () => {
     const volume = createVolume();
     const spy = jest
-      .spyOn(setDefaultVolumeVOIModule, 'getDefaultVolumeVOIRange')
-      .mockResolvedValue({ lower: 40, upper: 400 });
+      .spyOn(setDefaultVolumeVOIModule, 'getVolumeVOIRangeFromMetadata')
+      .mockReturnValue({ lower: 40, upper: 400 });
 
-    expect(await getCpuSliceDefaultVOIRange(volume)).toEqual({
-      lower: 40,
-      upper: 400,
+    expect(getPlanarVolumeDefaults(volume, false)).toMatchObject({
+      defaultVOIRange: { lower: 40, upper: 400 },
+      settled: true,
     });
 
-    spy.mockResolvedValue(undefined);
+    spy.mockReturnValue(undefined);
 
-    expect(await getCpuSliceDefaultVOIRange(volume)).toEqual({
-      lower: -1000,
-      upper: 2000,
+    expect(getPlanarVolumeDefaults(volume, false)).toMatchObject({
+      defaultVOIRange: { lower: -1000, upper: 2000 },
+      settled: false,
     });
   });
 });
@@ -1795,8 +1793,8 @@ describe('PlanarViewport with slice first (render path)', () => {
         volumeId,
       }));
     jest
-      .spyOn(setDefaultVolumeVOIModule, 'getDefaultVolumeVOIRange')
-      .mockResolvedValue({ lower: -100, upper: 300 });
+      .spyOn(setDefaultVolumeVOIModule, 'getVolumeVOIRangeFromMetadata')
+      .mockReturnValue({ lower: -100, upper: 300 });
     sampleSpy = mockSampler();
   });
 

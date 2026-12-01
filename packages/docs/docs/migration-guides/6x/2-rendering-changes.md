@@ -769,11 +769,11 @@ source.
   nothing compares numbers. Without an id it reads the source display set.
   It gives `{}` for a mounted display set without overrides.
 - `getEffectiveDisplaySetAppearance(displaySetId?)` gives what is drawn: on a
-  planar viewport the overrides over `visible: true`, `opacity: 1`, the
-  default window of the image or the volume on display, the default invert
-  of the image (true for MONOCHROME1) and the VOI LUT function of the
-  metadata of the image (`voiLUTFunction`, which a volume and an image
-  without one do not have: they are drawn linear); on a 3D viewport over
+  planar viewport the overrides over `visible: true`, `opacity: 1`, and the
+  default window, invert (true for MONOCHROME1) and VOI LUT function of the
+  image on display, or of the canonical middle image for a display set drawn
+  from its volume (`voiLUTFunction` is undefined where the metadata has
+  none: such data is drawn linear); on a 3D viewport over
   `visible: true`, `opacity: 1` and the default window of the volume; on a
   video, an ECG and a whole slide over the defaults that the mount sets
   (`playbackRate: 1`, `loop: true`, `muted: true`, `objectFit: 'contain'`,
@@ -2152,18 +2152,26 @@ thick slab) and for an edit of the voxels of a loaded volume.
 
 ### The default window of a streaming volume
 
-A volume whose metadata gives no window takes the range of its middle image
-(`floor(N / 2)`), as before. That image came from a second request, made after
-the volume had queued every request of its retrieve stages, so the mount of
-the volume (`setDisplaySets`) waited for the whole load. In 6.0 the window of
-a streaming volume reads the image that the volume itself loads: the image of
-the cache once the volume has that frame, else the pending request of the
-volume for it. A volume that does not stream loads the image as before. The stages ask for that image first: a
-position between 0 and 1 of a stage is rounded to the nearest image, so
-position 0.5 is image `floor(N / 2)` for an even count too (it was
-`floor((N - 1) / 2)`). A PT volume scaled to SUV takes the window 0 to 5 at
-once, as it did after loading the image. The mount settles once the middle
-image is there.
+A volume whose metadata gives no window takes the range of the values of its
+canonical middle image (see
+[One window for a pane drawn from its volume](#one-window-for-a-pane-drawn-from-its-volume)).
+That image came from a second request, made after the volume had queued every
+request of its retrieve stages, so the mount of the volume (`setDisplaySets`)
+waited for the whole load. In 6.0 the window of a streaming volume reads the
+image that the volume itself loads: the image of the cache once the volume
+has that frame, else the pending request of the volume for it. A volume that
+does not stream loads the image as before. The stages ask for the image in
+the middle of the list first: a position between 0 and 1 of a stage is
+rounded to the nearest image, so position 0.5 is image `floor(N / 2)` for an
+even count too (it was `floor((N - 1) / 2)`). A PT volume scaled to SUV takes
+the window 0 to 5.
+
+A planar viewport does not wait for that image. The mount resolves, and the
+first slice that arrived is drawn at once with the range of the values of the
+images that arrived as its window. When the middle image arrives, the window
+becomes its range once, and `DISPLAY_SET_APPEARANCE_CHANGED` fires once with
+cause `'default'`. A window that the user or the application set before stays
+on display; the default changes under it, for a reset.
 
 ```ts
 await viewport.setDisplaySets({
@@ -2171,7 +2179,8 @@ await viewport.setDisplaySets({
   options: { orientation: Enums.OrientationAxis.AXIAL },
 });
 // Before: resolved after every image of a PET without a window had loaded.
-// Now: resolves after its middle image, the first request of the stages.
+// Now: resolves without waiting for an image; the window follows when the
+// middle image arrives.
 ```
 
 ### When a pane draws while a volume loads
@@ -2722,13 +2731,84 @@ levels of 255.
   the metadata decides, and each image of a mixed stack follows its own until
   the application sets `invert`.
 - **An image without a window starts at its pixel range.** It was 0 to 255.
-- **A volume without window metadata** starts at the window its layer draws
-  with.
+- **A volume without window metadata** starts at the range of the values of
+  its canonical middle image; until that image arrives, at the range of the
+  values of the images that arrived (see
+  [The default window of a streaming volume](#the-default-window-of-a-streaming-volume)).
+- **A volume starts with the look of its canonical middle image:** its
+  window, its invert (MONOCHROME1) and its VOI LUT function. See
+  [One window for a pane drawn from its volume](#one-window-for-a-pane-drawn-from-its-volume).
 - **`invert` inverts a colour (RGB) volume.** The legacy volume viewport
   inverted the transfer function of an RGB volume, which vtk.js ignores for
   three dependent components, so `invert: true` left its colours as they
   were. In 6.0 the colours are inverted, as for a grey volume; leave `invert`
   out to keep the 5.x picture.
+
+## One window for a pane drawn from its volume
+
+A planar pane draws a display set from its images (a stack) or from the
+volume of those images. The two take their default look in two ways:
+
+- **A pane drawn from its images** takes the window, the invert and the VOI
+  LUT function of each image, as the legacy stack viewport did. A scroll
+  through an MR whose files give a window for each image changes the window
+  at each image, and so do the frames of a US cine and the images of a
+  display set of several series.
+- **A pane drawn from a volume** takes one look for every slice, every plane
+  and every dimension group: the window, the invert (MONOCHROME1) and the VOI
+  LUT function of the canonical middle image of the volume, as the legacy
+  volume viewport took the window of its middle image. The canonical middle
+  image is the image at `floor(N / 2)` of the images sorted along the scan
+  axis, the same for a list in either order; for a dynamic (4D) volume it is
+  that image of the dimension group at `floor(G / 2)` of its `G` groups, so
+  one window serves all dimension groups.
+
+A pane that moves from its images to the volume in place (`ensureVolume()`,
+the crosshairs, a slab, `setOrientation` or `setViewState` with another or
+an oblique plane) changes its window once, from the window of the image on
+display to the window of the middle image, and keeps that window: the move
+goes one way, so turning the slab off or turning back to the plane of the
+images does not bring the window of each image back. The same MR in the same
+plane can look different mounted with no orientation (the window of each
+image) and mounted as `AXIAL` (the window of the middle image), as a legacy
+stack viewport next to a legacy volume viewport did.
+
+The move copies nothing into the overrides. `getDisplaySetAppearance()`
+holds only what the user or the application set, and such a window, invert
+or VOI LUT function stays on display through the move, a slab and a turn,
+for every image, until `resetDisplaySetAppearance()`.
+
+```ts
+// 5.x: a stack viewport and the volume viewport of an MPR were two
+// viewports of the MR.
+await stackViewport.setStack(imageIds, 0);
+// The window of image 1, 0 to 1,047, and of each image after a scroll.
+await mprViewport.setVolumes([{ volumeId }]);
+// The window of the middle image, 0 to 5,411, on every slice.
+
+// 6.0: one pane moves from the images to the volume.
+await viewport.setDisplaySets({ displaySetId: 'mr' });
+// The window of image 1, 0 to 1,047, and of each image after a scroll.
+await viewport.ensureVolume();
+viewport.getEffectiveDisplaySetAppearance().voiRange;
+// { lower: 0, upper: 5411 } on every slice, also after a slab is turned off
+viewport.getDisplaySetAppearance();
+// {}: the move sets no override
+```
+
+- **A MONOCHROME1 volume starts inverted, and a volume keeps the VOI LUT
+  function of its files,** as a stack does. In 6.0.0-beta.2 a pane on a
+  volume had no default invert and no default VOI LUT function, so a
+  MONOCHROME1 series mounted as a volume was not inverted and a SIGMOID
+  window in its files was drawn linear. `getDefaultInvert()` now answers for
+  a volume too.
+- **A 4D volume with an even number of dimension groups opens with another
+  window.** 5.x and 6.0.0-beta.2 took the image at `floor(N / 2)` of the
+  flat list of all groups, the first slice of a group. 6.0 takes the middle
+  slice of the middle group.
+- **A window per image is kept on a pane drawn from its images only.** To
+  keep it on a pane drawn from its volume, set it as an override from the
+  image (the application knows which image it wants).
 
 ## The array type of a volume
 

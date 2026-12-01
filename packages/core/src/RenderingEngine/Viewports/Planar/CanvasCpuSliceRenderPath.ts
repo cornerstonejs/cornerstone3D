@@ -52,7 +52,6 @@ import {
 import type { PlanarSlicePlaneMoves } from './planarCpuSliceRest';
 import { buildPlanarVolumeImageData } from './VtkGpuVolumeSliceRenderPath';
 import {
-  getCpuSliceDefaultVOIRange,
   refreshCpuSliceFidelity,
   reportSamplingState,
 } from './VtkCpuSliceRenderPath';
@@ -68,6 +67,11 @@ import {
 import type { PlanarOverlayFrameState } from './planarOverlayFrames';
 import { resolveSlabThickness } from './planarVolumeSliceBlendMode';
 import { isGpuVolumePathClosed } from './PlanarRenderPathDecisionService';
+import {
+  getPlanarVolumeDefaults,
+  settlePlanarVolumeDefaultVOIRange,
+  withPlanarVolumeDefaults,
+} from './planarVolumeDefaultAppearance';
 
 /**
  * The largest width or height of a slice that this path draws: 16384, the
@@ -144,8 +148,10 @@ export class CanvasCpuSliceRenderPath
     }
 
     const compositeActor = payload.reference?.kind === 'segmentation';
-    const defaultVOIRange = await getCpuSliceDefaultVOIRange(
-      payload.imageVolume
+    const isSegmentationOverlay = isSegmentationOverlayData(payload, options);
+    const defaults = getPlanarVolumeDefaults(
+      payload.imageVolume,
+      isSegmentationOverlay
     );
     const sampler = new PlanarSliceSampler({
       enlargesColours: true,
@@ -174,7 +180,7 @@ export class CanvasCpuSliceRenderPath
     const rendering: PlanarCanvasCpuSliceRendering = {
       renderMode: PlanarRenderModeId.CANVAS_CPU_SLICE,
       actorEntryUID: uuidv4(),
-      excludeFromFidelity: isSegmentationOverlayData(payload, options),
+      excludeFromFidelity: isSegmentationOverlay,
       fullGrid: payload.imageVolume.voxelGrid,
       sampleDistanceLod: 1,
       compatibilityActor,
@@ -183,7 +189,9 @@ export class CanvasCpuSliceRenderPath
       acquisitionOrientation: payload.acquisitionOrientation,
       currentImageIdIndex: payload.initialImageIdIndex ?? 0,
       maxImageIdIndex: payload.imageIds.length - 1,
-      defaultVOIRange,
+      defaultVOIRange: defaults.defaultVOIRange,
+      defaultInvert: defaults.defaultInvert,
+      defaultVOILUTFunction: defaults.defaultVOILUTFunction,
       renderingInvalidated: true,
       compositeActor,
       getSliceCacheStatistics: () => sampler.getStatistics(),
@@ -198,10 +206,27 @@ export class CanvasCpuSliceRenderPath
 
     rendering.refreshFidelity = () =>
       refreshCpuVolumeFidelity(rendering, sampler);
-    rendering.removeStreamingSubscriptions = this.subscribeToVolumeData(
+
+    const removeVolumeSubscriptions = this.subscribeToVolumeData(
       mount,
       payload.volumeId
     );
+    const stopDefaultVOIRange = defaults.settled
+      ? undefined
+      : settlePlanarVolumeDefaultVOIRange({
+          ctx,
+          displaySetId: data.id,
+          volumeId: payload.volumeId,
+          imageVolume: payload.imageVolume,
+          middleImageId: defaults.middleImageId,
+          rendering,
+          reapply: () => this.updateAppearance(mount, rendering.appearance),
+        });
+
+    rendering.removeStreamingSubscriptions = () => {
+      stopDefaultVOIRange?.();
+      removeVolumeSubscriptions();
+    };
 
     return {
       rendering,
@@ -586,7 +611,7 @@ export class CanvasCpuSliceRenderPath
     draw.draw({
       target: ctx.cpu,
       camera,
-      appearance: rendering.appearance,
+      appearance: withPlanarVolumeDefaults(rendering),
       defaultVOIRange: rendering.defaultVOIRange,
       invalidated: rendering.renderingInvalidated,
       canvasActor: rendering.compositeActor

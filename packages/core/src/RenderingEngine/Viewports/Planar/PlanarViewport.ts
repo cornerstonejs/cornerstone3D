@@ -1779,13 +1779,13 @@ class PlanarViewport extends BaseViewport<
 
   /**
    * Fires `DISPLAY_SET_APPEARANCE_CHANGED` once with cause `'default'` when
-   * a new image of a stack changed the window, the invert or the VOI LUT
+   * a new image of a stack, or the canonical middle image of a volume that
+   * arrived after the mount, changed the window, the invert or the VOI LUT
    * function on display: the key is not set for the display set, and the
-   * default of the new image is another than in `previousDefaults`, those
-   * of the image before. A key that is set stays on display over a scroll,
-   * so nothing fires for it, and nothing fires for the window of an image
-   * without one (no range, or a range whose upper end is below its lower
-   * end).
+   * default now is another than in `previousDefaults`, those before. A key
+   * that is set stays on display, so nothing fires for it, and nothing fires
+   * for the window of an image without one (no range, or a range whose upper
+   * end is below its lower end).
    */
   private notifyDefaultAppearanceOfNewImage(
     displaySetId: string,
@@ -1836,10 +1836,12 @@ class PlanarViewport extends BaseViewport<
 
   /**
    * The defaults that the effective appearance shows under the overrides:
-   * visible, an opacity of 1, the default window of the image or volume on
-   * display, the default invert of the image (true for MONOCHROME1), and
-   * the VOI LUT function of the metadata of the image, which a volume and
-   * an image without one do not have.
+   * visible, an opacity of 1, and the window, the invert (true for
+   * MONOCHROME1) and the VOI LUT function of the data on display. A display
+   * set drawn from its images takes them from the image on display; one
+   * drawn from its volume takes them from the canonical middle image of the
+   * volume, for every slice, plane and dimension group. The VOI LUT function
+   * is undefined where the metadata has none.
    */
   protected override getDefaultDisplaySetAppearance(
     displaySetId: string
@@ -1858,9 +1860,11 @@ class PlanarViewport extends BaseViewport<
   }
 
   /**
-   * Whether the image of a display set is drawn inverted when its
-   * appearance does not set `invert`: true for a MONOCHROME1 image. It is
-   * undefined for data that has no such default, as a volume.
+   * Whether a display set is drawn inverted when its appearance does not set
+   * `invert`: true for MONOCHROME1 data. A display set drawn from its images
+   * reads the image on display; one drawn from its volume reads the canonical
+   * middle image of the volume. It is undefined for data that has no such
+   * default, as the labelmap of a segmentation.
    *
    * @param displaySetId - Optional display set id; defaults to the active source.
    */
@@ -3875,12 +3879,14 @@ class PlanarViewport extends BaseViewport<
   /**
    * Prepares the mount of a display set that moves from the frame path to
    * the volume path, before its new binding takes the view state and the
-   * appearance, so its first draw is the picture on display:
+   * appearance, so its first draw shows the image on display in its place:
    * - the mount record says that it is on the volume path, with the id of
    *   the volume that it shows;
-   * - the window, the invert and the VOI LUT function that the image on
-   *   display is drawn with become overrides where the display set has
-   *   none, because a volume has other defaults than an image;
+   * - the overrides of its appearance stay as they are: a window, an invert
+   *   or a VOI LUT function that the user or the application set stays on
+   *   display, and a key without one takes the default of the volume, the
+   *   one of its canonical middle image, in place of the default of the
+   *   image on display;
    * - for the source, the slice of the view state becomes the world point of
    *   the image on display, by its place in the volume: the volume sorts its
    *   images by position, so the index of the image can be another. A slice
@@ -3888,8 +3894,8 @@ class PlanarViewport extends BaseViewport<
    *   name that the frame path drew as the plane of the images becomes
    *   ACQUISITION, so the volume shows the images as they were shown.
    *
-   * @returns The appearance before the move, and a function that puts all
-   * of it back for a mount that did not bind.
+   * @returns The appearance before the move, and a function that puts the
+   * mount record and the view state back for a mount that did not bind.
    */
   private moveBindingToVolumePath(
     displaySetId: string,
@@ -3901,26 +3907,7 @@ class PlanarViewport extends BaseViewport<
   } {
     const mounted = this.mountedDisplaySets.get(displaySetId);
     const appearanceBefore = this.getAppearanceSnapshot(displaySetId);
-    const overridesBefore = this.displaySetAppearances.get(displaySetId);
     const viewStateBefore = this.viewState;
-    const { effective } = appearanceBefore;
-    const carried = Object.fromEntries(
-      (['voiRange', 'invert', 'voiLUTFunction'] as const)
-        .filter(
-          (key) =>
-            effective[key] !== undefined &&
-            effective[key] !== false &&
-            appearanceBefore.overrides[key] === undefined
-        )
-        .map((key) => [key, effective[key]])
-    ) as Partial<PlanarDisplaySetAppearance>;
-
-    if (Object.keys(carried).length) {
-      this.displaySetAppearances.set(displaySetId, {
-        ...(overridesBefore ?? {}),
-        ...carried,
-      });
-    }
 
     if (mounted) {
       this.mountedDisplaySets.set(displaySetId, {
@@ -3943,12 +3930,6 @@ class PlanarViewport extends BaseViewport<
     return {
       appearanceBefore,
       undo: () => {
-        if (overridesBefore) {
-          this.displaySetAppearances.set(displaySetId, overridesBefore);
-        } else {
-          this.displaySetAppearances.delete(displaySetId);
-        }
-
         if (mounted && this.mountedDisplaySets.has(displaySetId)) {
           this.mountedDisplaySets.set(displaySetId, mounted);
         }

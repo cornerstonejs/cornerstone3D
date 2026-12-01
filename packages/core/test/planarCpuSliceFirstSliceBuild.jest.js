@@ -133,8 +133,8 @@ beforeEach(() => {
       volumes.find((volume) => volume.volumeId === id)
     );
   jest
-    .spyOn(setDefaultVolumeVOIModule, 'getDefaultVolumeVOIRange')
-    .mockResolvedValue({ lower: 0, upper: 60 });
+    .spyOn(setDefaultVolumeVOIModule, 'getVolumeVOIRangeFromMetadata')
+    .mockReturnValue({ lower: 0, upper: 60 });
   resetInitialization();
   init();
 });

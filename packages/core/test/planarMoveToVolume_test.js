@@ -145,7 +145,7 @@ describe('A planar viewport that draws images moves to the volume of those image
     return { series, viewport };
   }
 
-  it('by ensureVolume(): the plan goes from frame to cpu, and the image, the world point of the slice, the zoom, the pan and the window stay, with one RENDER_PLAN_CHANGED and no draw of an empty pane', async function () {
+  it('by ensureVolume(): the plan goes from frame to cpu, the image, the world point of the slice, the zoom and the pan stay, and the window becomes the default window of the volume with no override, with one RENDER_PLAN_CHANGED and no draw of an empty pane', async function () {
     const { series, viewport } = await showZoomedStack('moveEnsure');
     const before = readPane(viewport);
     const seen = watchPane(viewport);
@@ -172,7 +172,8 @@ describe('A planar viewport that draws images moves to the volume of those image
     expect(after.zoom).toBeCloseTo(before.zoom, 4);
     expectPointsClose(after.pan, before.pan, 2);
     expectPointsClose(after.centreWorld, before.centreWorld, 2);
-    expect(after.voiRange).toEqual(before.voiRange);
+    expect(after.voiRange).toEqual(viewport.getDefaultVOIRange());
+    expect(viewport.getDisplaySetAppearance()).toEqual({});
     expect(after.displaySetIds).toEqual(before.displaySetIds);
     expect(seen.renderPlanChanged.length).toBe(1);
     expect(seen.renderPlanChanged[0].previous.slice).toBe('frame');
@@ -225,7 +226,8 @@ describe('A planar viewport that draws images moves to the volume of those image
       expectPointsClose(after.viewPlaneNormal.map(Math.abs), [1, 0, 0]);
       expect(after.focalPoint[0]).toBeCloseTo(imageCentre[0], 0);
       expect(after.zoom).toBeCloseTo(before.zoom, 4);
-      expect(after.voiRange).toEqual(before.voiRange);
+      expect(after.voiRange).toEqual(viewport.getDefaultVOIRange());
+      expect(viewport.getDisplaySetAppearance()).toEqual({});
       expect(seen.renderPlanChanged.length).toBe(1);
       expect(seen.renderPlanChanged[0].current.slice).toBe('cpu');
       expect(seen.pipelineChanged).toBe(1);

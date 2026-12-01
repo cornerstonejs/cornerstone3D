@@ -136,6 +136,13 @@ export type PlanarCanvasCpuSliceRendering = MountedRendering<{
   currentImageIdIndex: number;
   maxImageIdIndex: number;
   defaultVOIRange?: VOIRange;
+  /**
+   * Whether the slices start inverted: the canonical middle image is
+   * MONOCHROME1.
+   */
+  defaultInvert?: boolean;
+  /** The VOI LUT function of the metadata of the canonical middle image. */
+  defaultVOILUTFunction?: VOILUTFunctionType;
   renderingInvalidated: boolean;
   appearance?: PlanarDisplaySetAppearance;
   compositeActor?: boolean;
@@ -173,6 +180,13 @@ export type PlanarVtkGpuVolumeSliceRendering = MountedRendering<{
   currentImageIdIndex: number;
   maxImageIdIndex: number;
   defaultVOIRange?: VOIRange;
+  /**
+   * Whether the slices start inverted: the canonical middle image is
+   * MONOCHROME1.
+   */
+  defaultInvert?: boolean;
+  /** The VOI LUT function of the metadata of the canonical middle image. */
+  defaultVOILUTFunction?: VOILUTFunctionType;
   appearance?: PlanarDisplaySetAppearance;
   isSegmentationOverlay?: boolean;
   removeStreamingSubscriptions?: () => void;
@@ -209,6 +223,13 @@ export type PlanarVtkCpuSliceRendering = MountedRendering<{
   currentImageIdIndex: number;
   maxImageIdIndex: number;
   defaultVOIRange?: VOIRange;
+  /**
+   * Whether the slices start inverted: the canonical middle image is
+   * MONOCHROME1.
+   */
+  defaultInvert?: boolean;
+  /** The VOI LUT function of the metadata of the canonical middle image. */
+  defaultVOILUTFunction?: VOILUTFunctionType;
   appearance?: PlanarDisplaySetAppearance;
   isSegmentationOverlay?: boolean;
   removeStreamingSubscriptions?: () => void;

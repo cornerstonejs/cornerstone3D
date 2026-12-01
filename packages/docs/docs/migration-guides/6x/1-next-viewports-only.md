@@ -632,8 +632,12 @@ await acquisitionViewport.ensureVolume();
   of the cache, so there is no second copy). The viewport keeps the image on
   display by its position (a volume sorts its slices by position, so the
   index of the image can be another), the zoom, the pan, the rotation and
-  the flips, the window that the image on display was drawn with, and its
-  overlays, labelmaps, annotations and tool group. An overlay that was
+  the flips, the window, invert and VOI LUT function that the user or the
+  application set, and its overlays, labelmaps, annotations and tool group.
+  Where none was set, the window, the invert and the VOI LUT function become
+  those of the middle image of the volume, once (see
+  [One window for a pane drawn from its volume](./2-rendering-changes.md#one-window-for-a-pane-drawn-from-its-volume)).
+  An overlay that was
   mounted from its image ids follows its source to the volume. No empty pane
   is drawn. `RENDER_PLAN_CHANGED` fires once for each display set that
   moves, `RENDERING_PIPELINE_CHANGED` once, and `CAMERA_MODIFIED` when the

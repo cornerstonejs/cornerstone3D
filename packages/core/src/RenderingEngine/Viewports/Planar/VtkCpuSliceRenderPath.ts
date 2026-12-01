@@ -2,10 +2,9 @@ import { buildPlanarActorEntry } from './buildPlanarActorEntry';
 import uuidv4 from '../../../utilities/uuidv4';
 import { Events, ViewportType } from '../../../enums';
 import eventTarget from '../../../eventTarget';
-import { getDefaultVolumeVOIRange } from '../../helpers/setDefaultVolumeVOI';
 import * as lifecycle from '../../helpers/volumeStrategyLifecycle';
 import { PlanarRenderModeId } from './planarRenderModeIds';
-import type { IImageData, IImageVolume, VOIRange } from '../../../types';
+import type { IImageData, IImageVolume } from '../../../types';
 import type {
   DataAddOptions,
   LoadedData,
@@ -70,6 +69,11 @@ import { resolveSlabThickness } from './planarVolumeSliceBlendMode';
 import { isGpuVolumePathClosed } from './PlanarRenderPathDecisionService';
 import { createPlanarLoadingUpdates } from './planarLoadingUpdates';
 import { inBackgroundTask } from '../../../utilities/whenIdle';
+import {
+  getPlanarVolumeDefaults,
+  settlePlanarVolumeDefaultVOIRange,
+  withPlanarVolumeDefaults,
+} from './planarVolumeDefaultAppearance';
 
 /**
  * The layers of each pane (by its vtk.js renderer) whose build before the
@@ -149,7 +153,10 @@ export class VtkCpuSliceRenderPath
       );
     }
 
-    const defaultVOIRange = await getCpuSliceDefaultVOIRange(imageVolume);
+    const defaults = getPlanarVolumeDefaults(
+      imageVolume,
+      isSegmentationOverlay
+    );
     const draw = new PlanarCpuSliceActor({
       voxelManager: imageVolume.voxelManager,
       viewportId: ctx.viewportId,
@@ -178,7 +185,9 @@ export class VtkCpuSliceRenderPath
       acquisitionOrientation: payload.acquisitionOrientation,
       currentImageIdIndex: payload.initialImageIdIndex ?? 0,
       maxImageIdIndex: payload.imageIds.length - 1,
-      defaultVOIRange,
+      defaultVOIRange: defaults.defaultVOIRange,
+      defaultInvert: defaults.defaultInvert,
+      defaultVOILUTFunction: defaults.defaultVOILUTFunction,
       appearance: undefined,
       isSegmentationOverlay,
       excludeFromFidelity: isSegmentationOverlay,
@@ -198,10 +207,27 @@ export class VtkCpuSliceRenderPath
     rendering.refreshFidelity = () =>
       refreshCpuSliceFidelity(rendering, sampler);
     rendering.refreshFidelity();
-    rendering.removeStreamingSubscriptions = this.subscribeToVolumeData(
+
+    const removeVolumeSubscriptions = this.subscribeToVolumeData(
       mount,
       payload.volumeId
     );
+    const stopDefaultVOIRange = defaults.settled
+      ? undefined
+      : settlePlanarVolumeDefaultVOIRange({
+          ctx,
+          displaySetId: data.id,
+          volumeId: payload.volumeId,
+          imageVolume,
+          middleImageId: defaults.middleImageId,
+          rendering,
+          reapply: () => this.updateAppearance(mount, rendering.appearance),
+        });
+
+    rendering.removeStreamingSubscriptions = () => {
+      stopDefaultVOIRange?.();
+      removeVolumeSubscriptions();
+    };
     mount.cancelBuildBeforeFirstSlice =
       this.scheduleBuildBeforeFirstSlice(mount);
 
@@ -356,7 +382,7 @@ export class VtkCpuSliceRenderPath
 
     rendering.appearance = props as PlanarDisplaySetAppearance | undefined;
     draw.applyAppearance(
-      rendering.appearance,
+      withPlanarVolumeDefaults(rendering),
       rendering.isSegmentationOverlay ? undefined : rendering.defaultVOIRange
     );
     this.updateSlice(mount, getPlanarRenderPathActiveSourceICamera(ctx));
@@ -789,40 +815,6 @@ export function getCpuSliceMaxSize(): number {
   const { webgl, maxTextureSize } = getRenderingCapabilities();
 
   return webgl && maxTextureSize > 0 ? maxTextureSize : MAX_SCREEN_SLICE_SIZE;
-}
-
-/**
- * The default VOI of a sampled slice. It is the default VOI of the volume
- * path (`getDefaultVolumeVOIRange`: the VOI of the metadata, else the range of
- * the middle image, 0 to 5 for a PT in SUV). Where that gives nothing, the
- * volume path keeps no transfer function and its actor shows the voxel range
- * of the volume (see `createVolumeSliceActor`), so the voxel range is the
- * default here.
- */
-export async function getCpuSliceDefaultVOIRange(
-  imageVolume: IImageVolume
-): Promise<VOIRange | undefined> {
-  const voi = await getDefaultVolumeVOIRange(imageVolume);
-
-  if (
-    voi &&
-    Number.isFinite(voi.lower) &&
-    Number.isFinite(voi.upper) &&
-    !(voi.lower === 0 && voi.upper === 0)
-  ) {
-    return voi;
-  }
-
-  const range = imageVolume.voxelManager?.getRange?.();
-
-  if (
-    range?.length === 2 &&
-    Number.isFinite(range[0]) &&
-    Number.isFinite(range[1]) &&
-    range[1] > range[0]
-  ) {
-    return { lower: range[0], upper: range[1] };
-  }
 }
 
 /**
