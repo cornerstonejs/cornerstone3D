@@ -15,7 +15,6 @@ import {
   normalizeTargetFps,
   resolveTargetedLod,
   updateEmaMs,
-  VOLUME_3D_DEFAULT_TARGET_FPS,
   type FpsBudget,
   type LodProfile,
   type ResolvedLod,
@@ -90,7 +89,10 @@ type MapperSampleDistance = {
 type PresentSize = { renderWidth: number; renderHeight: number; scale: number };
 
 type Volume3DTargetFpsEntry = {
-  targetFps: number;
+  /** Per-viewport override; undefined follows the rendering configuration. */
+  targetFpsOverride: number | undefined;
+  /** The target that the budget uses now; a change re-arms learning. */
+  appliedTargetFps: number;
   /** True when Target FPS is on (the default); false selects the fixed factor. */
   enabled: boolean;
   interacting: boolean;
@@ -141,6 +143,28 @@ function resolveViewport(
   return isLegacyVolume3DViewport(viewport) ? viewport : undefined;
 }
 
+/** `rendering.volumeRendering.interactiveTargetFps`, clamped to 1–60. */
+function getConfiguredTargetFps(): number {
+  return normalizeTargetFps(
+    getConfiguration().rendering?.volumeRendering?.interactiveTargetFps
+  );
+}
+
+function resolveTargetFps(entry: Volume3DTargetFpsEntry): number {
+  return entry.targetFpsOverride ?? getConfiguredTargetFps();
+}
+
+/** Apply a changed target (override or configuration) to the budget. */
+function syncTargetFps(entry: Volume3DTargetFpsEntry) {
+  const fps = resolveTargetFps(entry);
+  if (fps === entry.appliedTargetFps) {
+    return;
+  }
+  entry.appliedTargetFps = fps;
+  entry.fpsBudget.targetMs = 1000 / fps;
+  rearmLearning(entry);
+}
+
 function nativePixelsOf(viewport: IViewport): number {
   return Math.max(1, (viewport.sWidth || 1) * (viewport.sHeight || 1));
 }
@@ -162,9 +186,10 @@ function ensureEntry(
     minPx,
     Math.round(maxPx * AGGRESSIVE_START_BUDGET_FRAC)
   );
-  const targetFps = VOLUME_3D_DEFAULT_TARGET_FPS;
+  const targetFps = getConfiguredTargetFps();
   const entry: Volume3DTargetFpsEntry = {
-    targetFps,
+    targetFpsOverride: undefined,
+    appliedTargetFps: targetFps,
     enabled: true,
     interacting: false,
     fpsBudget: createFpsBudget({
@@ -335,13 +360,14 @@ function resolvePhase(entry: Volume3DTargetFpsEntry): Volume3DTargetFpsPhase {
 }
 
 /**
- * Set the Target FPS for a legacy Volume3D viewport. Clamps to 1–60.
- * Returns false when the viewport is not a legacy Volume3D viewport.
+ * Override the Target FPS of one legacy Volume3D viewport. Clamps to 1–60.
+ * Pass `undefined` to follow `rendering.volumeRendering.interactiveTargetFps`
+ * again. Returns false when the viewport is not a legacy Volume3D viewport.
  * Pass `renderingEngineId` when more than one engine uses the same viewport id.
  */
 export function setVolume3DTargetFps(
   viewportId: string,
-  fps: number,
+  fps: number | undefined,
   renderingEngineId?: string
 ): boolean {
   const viewport = resolveViewport(viewportId, renderingEngineId);
@@ -349,17 +375,14 @@ export function setVolume3DTargetFps(
   if (!entry) {
     return false;
   }
-  const next = normalizeTargetFps(fps);
-  const previous = entry.targetFps;
-  entry.targetFps = next;
-  entry.fpsBudget.targetMs = 1000 / next;
-  if (next !== previous) {
-    rearmLearning(entry);
-  }
+  entry.targetFpsOverride =
+    fps === undefined ? undefined : normalizeTargetFps(fps);
+  syncTargetFps(entry);
   syncBudgetLimits(entry, viewport);
   return true;
 }
 
+/** The Target FPS that the viewport uses: its override, else the configuration. */
 export function getVolume3DTargetFps(
   viewportId: string,
   renderingEngineId?: string
@@ -368,7 +391,8 @@ export function getVolume3DTargetFps(
   if (!viewport) {
     return undefined;
   }
-  return entries.get(viewport)?.targetFps ?? VOLUME_3D_DEFAULT_TARGET_FPS;
+  const entry = entries.get(viewport);
+  return entry ? resolveTargetFps(entry) : getConfiguredTargetFps();
 }
 
 /**
@@ -452,6 +476,8 @@ export function beginVolume3DInteraction(
   entry.renderStartMs = 0;
 
   if (isTargetFpsPolicyActive(entry)) {
+    // A configuration change takes effect at the next drag.
+    syncTargetFps(entry);
     syncBudgetLimits(entry, viewport);
     if (entry.lastGoodBudgetPx > 0) {
       entry.fpsBudget.budgetPx = Math.min(
@@ -617,7 +643,6 @@ export function recordVolume3DPresent(viewport: IViewport): void {
   entry.lastBudgetUpdateAtMs = now;
   entry.samplesSinceUpdate = 0;
 
-  entry.fpsBudget.targetMs = 1000 / entry.targetFps;
   const allowGrow =
     !aggressive && entry.dragFrameCount > RESUME_SHRINK_ONLY_FRAMES;
   const result = entry.fpsBudget.update(entry.emaMs, {
@@ -661,8 +686,8 @@ export function getVolume3DTargetFpsSnapshot(
       : 'fixedSampleDistance',
     interacting: entry.interacting,
     phase: resolvePhase(entry),
-    targetFps: entry.targetFps,
-    targetMs: 1000 / entry.targetFps,
+    targetFps: entry.appliedTargetFps,
+    targetMs: 1000 / entry.appliedTargetFps,
     emaFps: emaMs > 0 ? 1000 / emaMs : 0,
     emaMs,
     budgetPx: entry.fpsBudget.budgetPx,

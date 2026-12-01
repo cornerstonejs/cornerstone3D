@@ -4,7 +4,7 @@
  */
 import clamp from '../../utilities/clamp';
 
-export const VOLUME_3D_DEFAULT_TARGET_FPS = 10;
+export const VOLUME_3D_DEFAULT_TARGET_FPS = 20;
 /** Inclusive floor for Target FPS after normalization. */
 export const VOLUME_3D_MIN_TARGET_FPS = 1;
 /** Inclusive ceiling for Target FPS after normalization. */

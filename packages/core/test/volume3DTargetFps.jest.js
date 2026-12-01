@@ -3,8 +3,10 @@ import {
   beginVolume3DInteraction,
   endVolume3DInteraction,
   getVolume3DInteractivePresentSize,
+  getVolume3DTargetFps,
   getVolume3DTargetFpsSnapshot,
   recordVolume3DPresent,
+  setVolume3DTargetFps,
   setVolume3DTargetFpsEnabled,
   unregisterVolume3DTargetFps,
 } from '../src/RenderingEngine/helpers/volume3DTargetFps';
@@ -12,7 +14,11 @@ import {
   createFpsBudget,
   resolveTargetedLod,
 } from '../src/RenderingEngine/helpers/fpsBudgetController';
-import { setLossyDownsampling } from '../src/init';
+import {
+  getConfiguration,
+  setConfiguration,
+  setLossyDownsampling,
+} from '../src/init';
 
 const mockViewports = new Map();
 
@@ -52,6 +58,32 @@ afterEach(() => {
 });
 
 describe('Volume3D interactive quality', () => {
+  it('takes the target from the configuration, and a viewport override wins', () => {
+    makeViewport('config');
+    expect(getVolume3DTargetFps('config')).toBe(20);
+
+    const original = getConfiguration();
+    setConfiguration({
+      ...original,
+      rendering: {
+        ...original.rendering,
+        volumeRendering: {
+          ...original.rendering.volumeRendering,
+          interactiveTargetFps: 30,
+        },
+      },
+    });
+    try {
+      expect(getVolume3DTargetFps('config')).toBe(30);
+      setVolume3DTargetFps('config', 15);
+      expect(getVolume3DTargetFps('config')).toBe(15);
+      setVolume3DTargetFps('config', undefined);
+      expect(getVolume3DTargetFps('config')).toBe(30);
+    } finally {
+      setConfiguration(original);
+    }
+  });
+
   it('restores the baseline sample distance after a drag under both policies', () => {
     const target = makeViewport('target');
     expect(beginVolume3DInteraction(target.viewport)).toBe(true);

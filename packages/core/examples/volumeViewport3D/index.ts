@@ -379,7 +379,9 @@ async function run() {
     viewport3d.setProperties({
       preset: 'CT-Bone',
     });
-    setVolume3DTargetFps(viewportIds.volume3d, VOLUME_3D_DEFAULT_TARGET_FPS);
+    // The target comes from rendering.volumeRendering.interactiveTargetFps;
+    // the slider overrides it for this viewport.
+    setVolume3DTargetFpsEnabled(viewportIds.volume3d, true);
     startTargetFpsOverlay();
     renderingEngine.renderViewports(allViewportIds);
   });

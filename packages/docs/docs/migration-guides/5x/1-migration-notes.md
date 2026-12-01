@@ -213,7 +213,8 @@ rotate, pan, zoom, and crop. The tools no longer change the mapper directly.
 - **Target FPS (the default):** during a drag, the viewport measures the render
   cost of each frame. It lowers the ray-cast steps first, then the render
   resolution (down to 0.35), so that a frame takes no more time than the Target
-  FPS allows. The default target is 10 FPS. On fast hardware, the first drag on
+  FPS allows. The target is `rendering.volumeRendering.interactiveTargetFps`
+  (default 20 FPS, clamped to 1–60). On fast hardware, the first drag on
   a new viewport is coarse for about one second, and then the image stays at
   full quality. On slow hardware the image becomes coarser during the drag and
   returns to full quality on mouse up.
@@ -242,9 +243,13 @@ Target FPS needs the ContextPool rendering engine (the default). With
 - To keep the earlier fixed factor for rotate, call
   `setVolume3DTargetFpsEnabled(viewportId, false)` after the viewport is
   enabled. A viewport that is created again starts with Target FPS on.
-- To change the target, call `setVolume3DTargetFps(viewportId, fps)`
-  (1–60). Pass `renderingEngineId` as the last argument when two rendering
-  engines use the same viewport id.
+- To change the target for all 3D viewports, set
+  `rendering.volumeRendering.interactiveTargetFps` in `init`. A change takes
+  effect at the next drag.
+- To override the target for one viewport, call
+  `setVolume3DTargetFps(viewportId, fps)`. Pass `undefined` as `fps` to follow
+  the configuration again. Pass `renderingEngineId` as the last argument when
+  two rendering engines use the same viewport id.
 - `getVolume3DTargetFpsSnapshot(viewportId)` returns the controller state for
   an overlay or a log.
 
