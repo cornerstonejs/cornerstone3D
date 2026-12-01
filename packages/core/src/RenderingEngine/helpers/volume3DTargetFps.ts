@@ -76,14 +76,28 @@ const AGGRESSIVE_WINDOW_MS = 2000;
 const INTERACTIVE_FULL_STEPS = 136;
 const INTERACTIVE_MIN_SCALE = 0.35;
 
+type ShaderReplacement = {
+  shaderType: string;
+  originalValue: string;
+  replacementValue: string;
+  replaceFirst: boolean;
+  replaceAll: boolean;
+};
+
 type VolumeMapperLike = {
   getSampleDistance?: () => number;
   setSampleDistance?: (distance: number) => void;
+  getInputData?: () => { getBounds?: () => number[] } | undefined;
+  getViewSpecificProperties?: () => {
+    OpenGL?: { ShaderReplacements?: ShaderReplacement[] };
+  };
 };
 
 type MapperSampleDistance = {
   mapper: VolumeMapperLike;
   baselineSampleDistance: number;
+  /** The pin of the shader sample count while a drag runs; null when none. */
+  pin: ShaderReplacement | null;
 };
 
 type PresentSize = { renderWidth: number; renderHeight: number; scale: number };
@@ -285,6 +299,71 @@ function setSampleDistanceFactor(
   }
 }
 
+function setShaderReplacements(
+  mapper: VolumeMapperLike,
+  update: (list: ShaderReplacement[]) => ShaderReplacement[]
+) {
+  const properties = mapper.getViewSpecificProperties?.();
+  if (!properties) {
+    return;
+  }
+  const openGL = properties.OpenGL ?? {};
+  // A new array: vtk.js compares the list by reference to rebuild the shader.
+  properties.OpenGL = {
+    ...openGL,
+    ShaderReplacements: update(openGL.ShaderReplacements ?? []),
+  };
+}
+
+/**
+ * Keep the volume shader source fixed while a drag changes the sample
+ * distance. vtk.js writes `ceil(rayLength / sampleDistance)` into the fragment
+ * shader as the loop bound, so each new sample distance compiles a new shader.
+ * A compile can take a second or more on ANGLE/D3D11, and it grows with the
+ * ray length. The pin keeps the baseline count, whose shader is already
+ * compiled; the ray loop still ends where the ray leaves the volume.
+ * `minimumFactor` is the smallest sample-distance factor of the drag, so the
+ * bound always covers the samples that the drag needs.
+ */
+function pinShaderSampleCount(
+  entry: Volume3DTargetFpsEntry,
+  minimumFactor: number
+) {
+  for (const item of entry.baselineMappers) {
+    const bounds = item.mapper.getInputData?.()?.getBounds?.();
+    const distance = item.baselineSampleDistance * Math.min(1, minimumFactor);
+    if (!bounds || !(distance > 0)) {
+      continue;
+    }
+    const rayLength = Math.hypot(
+      bounds[1] - bounds[0],
+      bounds[3] - bounds[2],
+      bounds[5] - bounds[4]
+    );
+    const pin: ShaderReplacement = {
+      shaderType: 'Fragment',
+      originalValue: '//VTK::MaximumNumberOfSamples',
+      replacementValue: String(Math.ceil(rayLength / distance)),
+      replaceFirst: true,
+      replaceAll: false,
+    };
+    item.pin = pin;
+    setShaderReplacements(item.mapper, (list) => [...list, pin]);
+  }
+}
+
+function unpinShaderSampleCount(entry: Volume3DTargetFpsEntry) {
+  for (const item of entry.baselineMappers) {
+    const { pin } = item;
+    if (pin) {
+      setShaderReplacements(item.mapper, (list) =>
+        list.filter((replacement) => replacement !== pin)
+      );
+      item.pin = null;
+    }
+  }
+}
+
 function applySampleDistanceForLod(
   entry: Volume3DTargetFpsEntry,
   lod: ResolvedLod
@@ -466,6 +545,7 @@ export function beginVolume3DInteraction(
   entry.baselineMappers = getSampleDistanceMappers(viewport).map((mapper) => ({
     mapper,
     baselineSampleDistance: mapper.getSampleDistance(),
+    pin: null,
   }));
   if (!entry.baselineMappers.length) {
     return false;
@@ -491,15 +571,16 @@ export function beginVolume3DInteraction(
     entry.samplesSinceUpdate = 0;
     entry.emaMs = 0;
     entry.lastUpdateSettled = false;
+    // Target FPS only raises the sample distance (factor >= 1).
+    pinShaderSampleCount(entry, 1);
     entry.lastLod = computeLod(entry, viewport);
     applySampleDistanceForLod(entry, entry.lastLod);
   } else {
-    setSampleDistanceFactor(
-      entry,
-      isInteractiveLodAllowed()
-        ? resolveFixedSampleDistanceFactor(options?.sampleDistanceFactor)
-        : 1
-    );
+    const factor = isInteractiveLodAllowed()
+      ? resolveFixedSampleDistanceFactor(options?.sampleDistanceFactor)
+      : 1;
+    pinShaderSampleCount(entry, factor);
+    setSampleDistanceFactor(entry, factor);
     entry.lastLod = {
       scale: 1,
       steps: INTERACTIVE_FULL_STEPS,
@@ -533,6 +614,7 @@ export function endVolume3DInteraction(viewport: IViewport): boolean {
   }
 
   setSampleDistanceFactor(entry, 1);
+  unpinShaderSampleCount(entry);
   entry.baselineMappers = [];
   entry.interacting = false;
   entry.skipNextSample = false;
@@ -724,6 +806,7 @@ export function unregisterVolume3DTargetFps(viewport: IViewport): void {
   }
   if (entry.interacting) {
     setSampleDistanceFactor(entry, 1);
+    unpinShaderSampleCount(entry);
   }
   entries.delete(viewport);
 }

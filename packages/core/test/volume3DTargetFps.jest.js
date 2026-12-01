@@ -41,6 +41,12 @@ function makeViewport(id) {
     setSampleDistance(distance) {
       this.distance = distance;
     },
+    viewSpecific: {},
+    getViewSpecificProperties() {
+      return this.viewSpecific;
+    },
+    // A 100 mm cube: the ray length is 173.2 mm.
+    getInputData: () => ({ getBounds: () => [0, 100, 0, 100, 0, 100] }),
   };
   const viewport = {
     id,
@@ -98,6 +104,39 @@ describe('Volume3D interactive quality', () => {
     expect(fixed.mapper.distance).toBe(3 * BASELINE);
     endVolume3DInteraction(fixed.viewport);
     expect(fixed.mapper.distance).toBe(BASELINE);
+  });
+
+  it('keeps the shader sample count fixed during a drag, so no shader compiles', () => {
+    const pins = (mapper) =>
+      (mapper.viewSpecific.OpenGL?.ShaderReplacements ?? []).filter(
+        (r) => r.originalValue === '//VTK::MaximumNumberOfSamples'
+      );
+    const { viewport, mapper } = makeViewport('pin');
+    const other = {
+      shaderType: 'Fragment',
+      originalValue: '//other',
+      replacementValue: 'x',
+    };
+    mapper.viewSpecific.OpenGL = { ShaderReplacements: [other] };
+
+    beginVolume3DInteraction(viewport);
+    expect(pins(mapper).map((p) => p.replacementValue)).toEqual(['174']);
+    for (let i = 0; i < 3; i++) {
+      getVolume3DInteractivePresentSize(viewport, 1000, 1000);
+      recordVolume3DPresent(viewport, 500); // slow frames: the sample distance changes
+    }
+    expect(mapper.distance).toBeGreaterThan(BASELINE);
+    expect(pins(mapper).map((p) => p.replacementValue)).toEqual(['174']);
+
+    endVolume3DInteraction(viewport);
+    expect(pins(mapper)).toEqual([]);
+    expect(mapper.viewSpecific.OpenGL.ShaderReplacements).toEqual([other]);
+
+    // A fixed factor below 1 needs more samples, so the bound grows with it.
+    setVolume3DTargetFpsEnabled('pin', false);
+    beginVolume3DInteraction(viewport, { sampleDistanceFactor: 0.5 });
+    expect(pins(mapper).map((p) => p.replacementValue)).toEqual(['347']);
+    endVolume3DInteraction(viewport);
   });
 
   it('restores the baseline when the viewport is removed during a drag', () => {
