@@ -10,7 +10,7 @@ import { getCapabilityStorage } from './capabilityStorage';
 import {
   getPageIdentity,
   getRenderingCapabilities,
-  setDetectionListener,
+  addDetectionListener,
   storeGpuMemoryCalibration,
 } from './renderingCapabilities';
 import { getGpuMemoryHistory } from './gpuMemoryHistory';
@@ -88,6 +88,8 @@ function isGpuMemoryCalibrationActive(): boolean {
  * A calibration run allocates until the GPU fails, so the browser blocks
  * WebGL for about two minutes afterwards. The application warns the user of
  * that before it starts a run.
+ *
+ * @experimental It may change in a later 5.x version.
  */
 function canRunGpuMemoryCalibration(): boolean {
   return (
@@ -145,6 +147,9 @@ function finish(result: GpuMemoryCalibration): GpuMemoryCalibration {
  * - In Chromium the viewports lose their contexts with the context of the
  *   run, so the application reloads the page when the wait ends, as after any
  *   failure.
+ * - A page that the user closes or leaves during the run removes the record
+ *   of its step (`pagehide`), so the run records nothing. A tab that the
+ *   system stops gets no `pagehide`, and its record stays.
  *
  * It runs only when the application calls it, never at the start of a page.
  * It rejects when `canRunGpuMemoryCalibration()` is false.
@@ -152,6 +157,8 @@ function finish(result: GpuMemoryCalibration): GpuMemoryCalibration {
  * @param options.startBytes - the size of the first step
  * @param options.stepBytes - the growth of each step
  * @returns the result, when the page survives the run
+ *
+ * @experimental It may change in a later 5.x version.
  */
 async function runGpuMemoryCalibration(
   options: RunGpuMemoryCalibrationOptions = {}
@@ -183,6 +190,7 @@ async function runGpuMemoryCalibration(
   let failedAt: number | undefined;
 
   running = true;
+  window.addEventListener('pagehide', removePending);
 
   try {
     for (
@@ -209,6 +217,7 @@ async function runGpuMemoryCalibration(
       lastOkBytes = targetBytes;
     }
   } finally {
+    window.removeEventListener('pagehide', removePending);
     stress.release();
     removePending();
     running = false;
@@ -265,7 +274,12 @@ function recoverStoppedCalibration(): void {
   });
 }
 
-setDetectionListener(recoverStoppedCalibration);
+/**
+ * This runs when the module loads, and the package states no side effects, so
+ * the module must stay imported by code that runs: `gpuAllocationTracker`
+ * imports it, and the public API exports it.
+ */
+addDetectionListener(recoverStoppedCalibration);
 
 export {
   canRunGpuMemoryCalibration,

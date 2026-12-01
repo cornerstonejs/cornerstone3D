@@ -9,6 +9,8 @@
  * counts as a failure at that size.
  */
 
+import { hasOutOfMemoryError, loseContext } from './webglScratch';
+
 /** The largest texture of the run. */
 const PIECE_BYTES = 256 * 1024 * 1024;
 
@@ -66,23 +68,6 @@ function sampleProgram(gl: WebGL2RenderingContext): WebGLProgram | null {
   return gl.getProgramParameter(program, gl.LINK_STATUS) ? program : null;
 }
 
-/** True when an error that waits is `OUT_OF_MEMORY`. Reads every error. */
-function outOfMemory(gl: WebGL2RenderingContext): boolean {
-  let found = false;
-
-  for (let index = 0; index < 16; index++) {
-    const error = gl.getError();
-
-    if (error === gl.NO_ERROR) {
-      break;
-    }
-
-    found ||= error === gl.OUT_OF_MEMORY;
-  }
-
-  return found;
-}
-
 /**
  * Creates the context of a run.
  *
@@ -121,7 +106,7 @@ export function createGpuMemoryStress(
   gl.uniform1i(gl.getUniformLocation(program, 'pieceTexture'), 0);
   gl.activeTexture(gl.TEXTURE0);
 
-  const failed = () => lost || gl.isContextLost() || outOfMemory(gl);
+  const failed = () => lost || gl.isContextLost() || hasOutOfMemoryError(gl);
 
   return {
     allocatedBytes: () => allocated,
@@ -161,7 +146,7 @@ export function createGpuMemoryStress(
     release: () => {
       if (!gl.isContextLost()) {
         textures.forEach((texture) => gl.deleteTexture(texture));
-        gl.getExtension('WEBGL_lose_context')?.loseContext();
+        loseContext(gl);
       }
 
       textures.length = 0;

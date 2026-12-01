@@ -1056,6 +1056,10 @@ Cornerstone3D reports a GPU memory failure, waits for WebGL after it in every
 tab of the site, and offers one calibration run. It never changes the memory
 limit by itself: the application shows the facts and the user picks.
 
+The functions, events and types below are experimental: they may change in a
+later 5.x version, for example to names that do not depend on WebGL when
+another rendering backend arrives.
+
 | Event                        | When it fires                                                                                      |
 | ---------------------------- | -------------------------------------------------------------------------------------------------- |
 | `GPU_MEMORY_FAILURE`         | A lost context, a tab that stopped (found at the next start), or an out of memory during an upload |

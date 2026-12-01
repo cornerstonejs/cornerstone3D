@@ -1,6 +1,8 @@
 import { describe, it, expect, jest } from '@jest/globals';
 
 const mockAllocate = jest.fn();
+/** Whether a refusal after an out of memory has ended, as the tracker decides. */
+const mockRefusal = { ended: false };
 
 jest.mock('../src/init', () => ({
   getConfiguration: () => ({ rendering: {} }),
@@ -15,6 +17,9 @@ jest.mock('../src/utilities/gpuAllocationTracker', () => ({
   noteTextureAllocation: jest.fn(),
   cancelTextureAllocation: jest.fn(),
   checkTextureOutOfMemory: jest.fn(() => false),
+  refuseAfterOutOfMemory: jest.fn((shape) => ({ shape })),
+  isRefusedAfterOutOfMemory: (refusal, shape) =>
+    refusal?.shape === shape && !mockRefusal.ended,
 }));
 /** The superclass allocation alone, with the size that vtk.js records. */
 jest.mock('@kitware/vtk.js/Rendering/OpenGL/Texture', () => {
@@ -123,6 +128,23 @@ describe('a texture that runs out of GPU memory', () => {
     expect(texture.create3DFromRaw(upload(32))).toBe(true);
     expect(mockAllocate).toHaveBeenCalledTimes(1);
     expect(getGpuMemoryEntryBytes(texture)).toBe(256 * 256 * 32 * 4);
+  });
+
+  it('allocates the same shape again once its refusal ends', () => {
+    const { texture } = newTexture();
+
+    mockRefusal.ended = false;
+    checkTextureOutOfMemory.mockReturnValueOnce(true);
+
+    expect(texture.create3DFromRaw(upload(64))).toBe(false);
+    expect(texture.create3DFromRaw(upload(64))).toBe(false);
+
+    mockAllocate.mockClear();
+    mockRefusal.ended = true;
+
+    expect(texture.create3DFromRaw(upload(64))).toBe(true);
+    expect(mockAllocate).toHaveBeenCalledTimes(1);
+    expect(getGpuMemoryEntryBytes(texture)).toBe(256 * 256 * 64 * 4);
   });
 });
 

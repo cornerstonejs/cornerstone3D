@@ -354,6 +354,8 @@ enum Events {
    * loss, a tab that stopped (found at the next start), or `OUT_OF_MEMORY`.
    * The detail holds the failure, the record and a suggested limit, which
    * Cornerstone3D does not apply. See `GpuMemoryFailureEventDetail`.
+   *
+   * @experimental It may change in a later 5.x version.
    */
   GPU_MEMORY_FAILURE = 'CORNERSTONE_GPU_MEMORY_FAILURE',
 
@@ -361,12 +363,16 @@ enum Events {
    * Triggers on the eventTarget when `setGpuMemoryLimit` or
    * `resetGpuMemoryLimit` runs. `VOLUME_TEXTURE_LIMITS_CHANGED` follows.
    * See `GpuMemoryLimitChangedEventDetail`.
+   *
+   * @experimental It may change in a later 5.x version.
    */
   GPU_MEMORY_LIMIT_CHANGED = 'CORNERSTONE_GPU_MEMORY_LIMIT_CHANGED',
 
   /**
    * Triggers on the eventTarget when a calibration run ends with a result.
    * See `GpuMemoryCalibratedEventDetail`.
+   *
+   * @experimental It may change in a later 5.x version.
    */
   GPU_MEMORY_CALIBRATED = 'CORNERSTONE_GPU_MEMORY_CALIBRATED',
 
@@ -374,6 +380,8 @@ enum Events {
    * Triggers on the eventTarget when new WebGL contexts and large GPU
    * allocations start to wait, and again when the wait ends, in every open
    * tab of the site. See `WebGLAvailabilityChangedEventDetail`.
+   *
+   * @experimental It may change in a later 5.x version.
    */
   WEBGL_AVAILABILITY_CHANGED = 'CORNERSTONE_WEBGL_AVAILABILITY_CHANGED',
 

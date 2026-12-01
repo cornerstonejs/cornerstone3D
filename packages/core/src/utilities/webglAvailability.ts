@@ -5,6 +5,7 @@ import triggerEvent from './triggerEvent';
 import { coreLog } from './logger';
 import { getCapabilityStorage } from './capabilityStorage';
 import isChromium from './isChromium';
+import { createScratchContext, loseContext } from './webglScratch';
 
 /**
  * Whether new WebGL contexts and large GPU allocations wait, and why. Every
@@ -71,6 +72,9 @@ let listening = false;
  * store refuses a write.
  */
 let localFailureTimes: number[] = [];
+/** How many waits ended in this tab, so a refusal can expire at an end. */
+let waitEnds = 0;
+let chromeCheckTimer: ReturnType<typeof setTimeout> | undefined;
 
 const REASONS: WebGLBlockReason[] = ['chrome', 'cooldown', 'calibration'];
 
@@ -126,6 +130,7 @@ function announce(block: WebGLBlock | undefined, sourceTab: 'self' | 'other') {
   const resolved = waiters;
 
   waiters = [];
+  waitEnds++;
   triggerEvent(eventTarget, Events.WEBGL_AVAILABILITY_CHANGED, {
     blocked: false,
     sourceTab,
@@ -182,7 +187,12 @@ function effectiveBlock(): WebGLBlock | undefined {
   return local && (!stored || local.until >= stored.until) ? local : stored;
 }
 
-/** Follows the wait that another tab of the site starts or ends. */
+/**
+ * Follows the wait that another tab of the site starts or ends. A removed
+ * wait tells why it went: one whose end had passed ran out, and a later wait
+ * of this tab, which the store refused, holds. One that another tab removed
+ * before its end was ended on purpose.
+ */
 function onStorage(event: StorageEvent): void {
   if (event.key !== WEBGL_BLOCK_KEY && event.key !== null) {
     return;
@@ -200,11 +210,7 @@ function onStorage(event: StorageEvent): void {
       announce(stored, 'other');
     }
   } else if (announced) {
-    /**
-     * The removed wait tells why it went: one whose end had passed ran out,
-     * and a later wait of this tab, which the store refused, holds. One that
-     * another tab removed before its end was ended on purpose.
-     */
+    /** A wait that ran out leaves a later wait of this tab (see above). */
     if (local && hadEnded(event.oldValue)) {
       return;
     }
@@ -236,6 +242,12 @@ function listen(): void {
 /**
  * The wait now: its end and its reason, or `undefined` when none runs. It
  * reads the store, so a wait that another tab started counts at once.
+ *
+ * A store that refused the wait reads back empty, or with an earlier end, so
+ * the wait of this tab holds until its end; another tab that ends a wait
+ * early is followed through its storage event. The timer of a hidden tab can
+ * run late, so a wait whose end passed ends here, with the check of Chromium,
+ * which can extend it: availability is reported only after that check.
  */
 function getWebGLBlock(): WebGLBlock | undefined {
   listen();
@@ -243,11 +255,7 @@ function getWebGLBlock(): WebGLBlock | undefined {
   const stored = readStoredBlock();
   const local = localBlock();
 
-  /**
-   * A store that refused the wait reads back empty, or with an earlier end,
-   * so the wait of this tab holds until its end. Another tab that ends a
-   * wait early is followed through its storage event.
-   */
+  /** The wait of this tab holds over a store that refused it (see above). */
   if (local && (!stored || local.until >= stored.until)) {
     return local;
   }
@@ -261,11 +269,7 @@ function getWebGLBlock(): WebGLBlock | undefined {
   }
 
   if (announced) {
-    /**
-     * The timer of a hidden tab can run late, so the wait ends here, with
-     * the check of Chromium, which can extend it. Availability is reported
-     * only after that check.
-     */
+    /** A late timer: the wait ends here (see above). */
     endWait();
 
     return effectiveBlock();
@@ -274,7 +278,16 @@ function getWebGLBlock(): WebGLBlock | undefined {
   return undefined;
 }
 
-/** True while new WebGL contexts and large GPU allocations wait. */
+/** How many waits for WebGL ended in this tab since the page started. */
+function getWebGLWaitEndCount(): number {
+  return waitEnds;
+}
+
+/**
+ * True while new WebGL contexts and large GPU allocations wait.
+ *
+ * @experimental It may change in a later 5.x version.
+ */
 function isWebGLBlocked(): boolean {
   return getWebGLBlock() !== undefined;
 }
@@ -282,6 +295,8 @@ function isWebGLBlocked(): boolean {
 /**
  * Resolves when WebGL is available: at once when no wait runs, else when the
  * wait ends. `WEBGL_AVAILABILITY_CHANGED` fires at the same time.
+ *
+ * @experimental It may change in a later 5.x version.
  */
 function whenWebGLAvailable(): Promise<void> {
   if (!isWebGLBlocked()) {
@@ -374,7 +389,12 @@ function recentFailureTimes(now: number): number[] {
     .sort((a, b) => a - b);
 }
 
-/** The failure times of the last two minutes, with this one added. */
+/**
+ * The failure times of the last two minutes, with this one added. The read
+ * and the write are not atomic: two tabs that fail at the same moment can each
+ * write one time, and then no wait starts. The failures stay in the record of
+ * each tab, so the risk is one wait that does not start.
+ */
 function addFailureTime(now: number): number[] {
   const times = [...recentFailureTimes(now), now];
 
@@ -405,20 +425,11 @@ function canCreateContext(): boolean {
     return true;
   }
 
-  try {
-    const canvas = document.createElement('canvas');
+  const gl = createScratchContext();
 
-    canvas.width = 1;
-    canvas.height = 1;
+  loseContext(gl);
 
-    const gl = canvas.getContext('webgl2');
-
-    gl?.getExtension('WEBGL_lose_context')?.loseContext();
-
-    return Boolean(gl);
-  } catch {
-    return false;
-  }
+  return Boolean(gl);
 }
 
 /**
@@ -446,7 +457,10 @@ function noteGpuMemoryFailure(): void {
     return;
   }
 
-  setTimeout(() => {
+  clearTimeout(chromeCheckTimer);
+  chromeCheckTimer = setTimeout(() => {
+    chromeCheckTimer = undefined;
+
     if (!isWebGLBlocked() && !canCreateContext()) {
       startWebGLBlock(now + WEBGL_BLOCK_MS, 'chrome');
     }
@@ -494,6 +508,8 @@ function noteContextCreationRefused(
 function resetWebGLAvailability(): void {
   clearTimeout(endTimer);
   endTimer = undefined;
+  clearTimeout(chromeCheckTimer);
+  chromeCheckTimer = undefined;
   announced = undefined;
   waiters = [];
   localFailureTimes = [];
@@ -501,6 +517,7 @@ function resetWebGLAvailability(): void {
 
 export {
   getWebGLBlock,
+  getWebGLWaitEndCount,
   isWebGLBlocked,
   whenWebGLAvailable,
   startWebGLBlock,

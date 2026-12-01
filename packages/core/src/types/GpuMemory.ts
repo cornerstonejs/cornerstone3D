@@ -13,6 +13,8 @@ import type { RendererClass } from '../utilities/renderingCapabilities';
  *   this site, starts a wait of two minutes in browsers that do not block.
  * - `calibration`: a calibration run allocates until the GPU fails, so the
  *   other tabs wait for it.
+ *
+ * @experimental It may change in a later 5.x version.
  */
 type WebGLBlockReason = 'chrome' | 'cooldown' | 'calibration';
 
@@ -26,10 +28,16 @@ type WebGLBlockReason = 'chrome' | 'cooldown' | 'calibration';
  *   its pending record.
  * - `outOfMemory`: `getError()` reported `OUT_OF_MEMORY`, and the context
  *   stays alive (Firefox).
+ *
+ * @experimental It may change in a later 5.x version.
  */
 type GpuMemoryFailureKind = 'contextLost' | 'crash' | 'outOfMemory';
 
-/** The GPU memory of `auto` now. See `getGpuMemoryStatus`. */
+/**
+ * The GPU memory of `auto` now. See `getGpuMemoryStatus`.
+ *
+ * @experimental It may change in a later 5.x version.
+ */
 type GpuMemoryStatus = {
   /**
    * True when the GPU settings apply: a WebGL GPU that is not a software
@@ -66,6 +74,8 @@ type GpuMemoryStatus = {
  * in the smallest bucket whose `gb` is at least the load. The last bucket,
  * with `gb` of `Number.POSITIVE_INFINITY`, holds every load above the largest
  * size of `GPU_MEMORY_BUCKETS_GB`.
+ *
+ * @experimental It may change in a later 5.x version.
  */
 type GpuMemoryBucket = {
   gb: number;
@@ -73,13 +83,21 @@ type GpuMemoryBucket = {
   failures: number;
 };
 
-/** The largest size that worked, and how often it worked. */
+/**
+ * The largest size that worked, and how often it worked.
+ *
+ * @experimental It may change in a later 5.x version.
+ */
 type GpuMemoryLargestSuccess = {
   bytes: number;
   successes: number;
 };
 
-/** The result of a calibration run. See `runGpuMemoryCalibration`. */
+/**
+ * The result of a calibration run. See `runGpuMemoryCalibration`.
+ *
+ * @experimental It may change in a later 5.x version.
+ */
 type GpuMemoryCalibration = {
   /** The largest texture memory that worked, in bytes. */
   largestSuccessBytes: number;
@@ -89,7 +107,11 @@ type GpuMemoryCalibration = {
   at: number;
 };
 
-/** One GPU memory failure, as the record keeps it. */
+/**
+ * One GPU memory failure, as the record keeps it.
+ *
+ * @experimental It may change in a later 5.x version.
+ */
 type GpuMemoryFailure = {
   kind: GpuMemoryFailureKind;
   /** When the failure happened, in milliseconds since the epoch. */
@@ -108,6 +130,8 @@ type GpuMemoryFailure = {
  * worked and failed, the largest successes, the last failure and the last
  * calibration. The application shows it in its memory dialog. Nothing in it
  * changes the limit. See `getGpuMemoryHistory`.
+ *
+ * @experimental It may change in a later 5.x version.
  */
 type GpuMemoryHistory = {
   buckets: GpuMemoryBucket[];
@@ -119,7 +143,11 @@ type GpuMemoryHistory = {
   calibration?: GpuMemoryCalibration;
 };
 
-/** The options of `runGpuMemoryCalibration`. */
+/**
+ * The options of `runGpuMemoryCalibration`.
+ *
+ * @experimental It may change in a later 5.x version.
+ */
 type RunGpuMemoryCalibrationOptions = {
   /** The size of the first step, in bytes. */
   startBytes?: number;
@@ -130,6 +158,8 @@ type RunGpuMemoryCalibrationOptions = {
 /**
  * The detail of `GPU_MEMORY_FAILURE`: the failure, and what the application
  * needs to show the user and to choose what comes next.
+ *
+ * @experimental It may change in a later 5.x version.
  */
 type GpuMemoryFailureEventDetail = GpuMemoryFailure & {
   /** How often a page total at or above the failed size worked. */
@@ -155,7 +185,11 @@ type GpuMemoryFailureEventDetail = GpuMemoryFailure & {
   history: GpuMemoryHistory;
 };
 
-/** The detail of `GPU_MEMORY_LIMIT_CHANGED`. */
+/**
+ * The detail of `GPU_MEMORY_LIMIT_CHANGED`.
+ *
+ * @experimental It may change in a later 5.x version.
+ */
 type GpuMemoryLimitChangedEventDetail = {
   /** The limit before the change, or `undefined` when no limit applied. */
   previous?: GpuMemoryLimit;
@@ -163,10 +197,18 @@ type GpuMemoryLimitChangedEventDetail = {
   current?: GpuMemoryLimit;
 };
 
-/** The detail of `GPU_MEMORY_CALIBRATED`. */
+/**
+ * The detail of `GPU_MEMORY_CALIBRATED`.
+ *
+ * @experimental It may change in a later 5.x version.
+ */
 type GpuMemoryCalibratedEventDetail = GpuMemoryCalibration;
 
-/** The detail of `WEBGL_AVAILABILITY_CHANGED`. */
+/**
+ * The detail of `WEBGL_AVAILABILITY_CHANGED`.
+ *
+ * @experimental It may change in a later 5.x version.
+ */
 type WebGLAvailabilityChangedEventDetail = {
   blocked: boolean;
   /** When the wait ends, in milliseconds since the epoch, when known. */

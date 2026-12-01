@@ -334,15 +334,15 @@ class ContextPoolRenderingEngine extends BaseRenderingEngine {
   }
 
   /**
-   * Renders all viewports.
-   */
-  /**
-   * The viewports of this frame whose render a lost WebGL context skipped:
-   * their canvas keeps its image, so they count as neither rendered nor
-   * drawn at a new fidelity.
+   * The viewports of this frame whose render a lost WebGL context, or no
+   * context while WebGL waits, skipped: their canvas keeps its image, so they
+   * count as neither rendered nor drawn at a new fidelity.
    */
   private _skippedByLostContext = new Set<string>();
 
+  /**
+   * Renders the viewports that need a render.
+   */
   protected _renderFlaggedViewports = (): void => {
     this._throwIfDestroyed();
 
@@ -384,6 +384,8 @@ class ContextPoolRenderingEngine extends BaseRenderingEngine {
       this._animationFrameSet = false;
       this._animationFrameHandle = null;
     }
+
+    this._scheduleRendersRequestedDuringFrame();
 
     const waiting = viewportsToRender.map((vp) =>
       this._waitsForStorage(vp, renderStart)
@@ -480,6 +482,14 @@ class ContextPoolRenderingEngine extends BaseRenderingEngine {
     return eventDetail;
   }
 
+  /**
+   * Renders one viewport in its context of the pool and copies the image to
+   * its canvas. A context can be lost in the middle of a render, for example
+   * during the upload of a large texture, and vtk.js then throws at the next
+   * call that the lost context refuses: that render ends quietly, and any
+   * other error is thrown on. A render skipped by a lost context, or by no
+   * context while WebGL waits, copies nothing, and the canvas keeps its image.
+   */
   private _renderViewportWithContext(
     viewport: IViewport,
     offscreenMultiRenderWindow: VtkOffscreenMultiRenderWindow,
@@ -582,12 +592,7 @@ class ContextPoolRenderingEngine extends BaseRenderingEngine {
     try {
       renderWindow.render();
     } catch (error) {
-      /**
-       * A context can be lost in the middle of a render, for example during
-       * the upload of a large texture, and vtk.js then throws at the next call
-       * that the lost context refuses. That render ends here; any other error
-       * is thrown on.
-       */
+      /** Only a loss during the render ends it quietly (see above). */
       if (!isWebGLContextLost(offscreenMultiRenderWindow)) {
         throw error;
       }
@@ -624,6 +629,7 @@ class ContextPoolRenderingEngine extends BaseRenderingEngine {
 
     /** No context while WebGL waits: the image on screen stays. */
     if (!context) {
+      this._skippedByLostContext.add(viewport.id);
       return undefined;
     }
 

@@ -19,8 +19,6 @@ import type {
   GpuMemoryCalibration,
   GpuMemoryFailure,
 } from '../types/GpuMemory';
-import Events from '../enums/Events';
-import eventTarget from '../eventTarget';
 import {
   isWebGLBlocked,
   noteContextCreationRefused,
@@ -270,11 +268,6 @@ interface WebGLContextInfo {
   blocked?: boolean;
 }
 
-/**
- * The context information while WebGL waits: the renderer of the last page,
- * from the store, and WebGL taken as available, because a wait follows a
- * failure of a page that had WebGL.
- */
 /** True when a page of this site found a WebGL renderer before. */
 function hadWebGL(): boolean {
   try {
@@ -284,6 +277,11 @@ function hadWebGL(): boolean {
   }
 }
 
+/**
+ * The context information while WebGL waits: the renderer of the last page,
+ * from the store, and WebGL taken as available, because a wait follows a
+ * failure of a page that had WebGL.
+ */
 function blockedContextInfo(): WebGLContextInfo {
   let renderer = '';
 
@@ -333,14 +331,17 @@ let unconfirmedEdgeTested = false;
 /** The time of the last probe context, from `performance.now()`. */
 let lastProbeAt = Number.NEGATIVE_INFINITY;
 
+/** Created on first use, so an import needs no `crypto`. */
 let tabId: string | undefined;
 
-/** Created on first use, so an import needs no `crypto`. */
 /** The key of the id of this tab in `sessionStorage`. */
 const TAB_ID_KEY = 'cornerstone3D.tabId';
 
-/** The id of this page load. A pending record states it (see `getTabId`). */
-const pageId = uuidv4();
+/**
+ * The id of this page load. A pending record states it (see `getTabId`).
+ * Created on first use, so an import needs no `crypto`.
+ */
+let pageId: string | undefined;
 
 /** The channel on which a page answers whether it still runs. */
 const PAGES_CHANNEL = 'cornerstone3D.pages';
@@ -349,27 +350,40 @@ const PAGES_CHANNEL = 'cornerstone3D.pages';
 const ALIVE_WAIT_MS = 300;
 
 /**
- * Each page answers whether it runs, for a start of the same tab id that
- * found its pending record: a tab that the browser duplicated shares the id
- * of this tab, and must not count a live allocation of this page as a crash.
+ * The id of this page load, created with the channel on which the page
+ * answers whether it runs. A start of the same tab id that found a pending
+ * record of this page asks there: a tab that the browser duplicated shares
+ * the id of this tab, and must not count a live allocation of this page as a
+ * crash. Only a page that states its id in a record needs to answer.
  */
-if (typeof BroadcastChannel !== 'undefined') {
-  try {
-    const responder = new BroadcastChannel(PAGES_CHANNEL);
-
-    responder.onmessage = (event: MessageEvent) => {
-      if (event.data?.type === 'alive?' && event.data.pageId === pageId) {
-        responder.postMessage({ type: 'alive', pageId });
-      }
-    };
-    /**
-     * Node has `BroadcastChannel` too, and an open channel keeps its process
-     * running: a script that imports this package would never exit.
-     */
-    (responder as BroadcastChannel & { unref?: () => void }).unref?.();
-  } catch {
-    /** A page with no channel answers nothing, and a start records at once. */
+function getPageId(): string {
+  if (pageId) {
+    return pageId;
   }
+
+  pageId = uuidv4();
+
+  if (typeof BroadcastChannel !== 'undefined') {
+    try {
+      const responder = new BroadcastChannel(PAGES_CHANNEL);
+      const id = pageId;
+
+      responder.onmessage = (event: MessageEvent) => {
+        if (event.data?.type === 'alive?' && event.data.pageId === id) {
+          responder.postMessage({ type: 'alive', pageId: id });
+        }
+      };
+      /**
+       * Node has `BroadcastChannel` too, and an open channel keeps its
+       * process running: a script that uses this package would never exit.
+       */
+      (responder as BroadcastChannel & { unref?: () => void }).unref?.();
+    } catch {
+      /** A page with no channel answers nothing, and a start records at once. */
+    }
+  }
+
+  return pageId;
 }
 
 /** A crash record that a start found, and what it holds. */
@@ -391,16 +405,16 @@ type RecoveryResult = {
 };
 
 /**
- * Receives each crash that the start of this page found, after the detection
- * ends. See `setRecoveredCrashListener`.
+ * Receive each crash that the start of this page found, after the detection
+ * ends. See `addRecoveredCrashListener`.
  */
-let onRecoveredCrash: ((totalBytes: number) => void) | undefined;
+const recoveredCrashListeners = new Set<(totalBytes: number) => void>();
 
 /**
- * Runs after each detection that found WebGL, once the detection ends. See
- * `setDetectionListener`.
+ * Run after each detection that found WebGL, once the detection ends. See
+ * `addDetectionListener`.
  */
-let onDetected: (() => void) | undefined;
+const detectionListeners = new Set<() => void>();
 
 /**
  * The id of this tab. It stays in `sessionStorage` across the loads of the
@@ -1012,11 +1026,14 @@ function finishRecovery(handled: RecoveryResult): void {
       }
     });
 
-  const listener = onRecoveredCrash;
   const crashes = handled.crashes.filter(({ id }) => confirmed.includes(id));
 
-  if (listener && crashes.length) {
-    setTimeout(() => crashes.forEach(({ totalBytes }) => listener(totalBytes)));
+  if (recoveredCrashListeners.size && crashes.length) {
+    setTimeout(() =>
+      crashes.forEach(({ totalBytes }) =>
+        recoveredCrashListeners.forEach((listener) => listener(totalBytes))
+      )
+    );
   }
 }
 
@@ -1089,6 +1106,14 @@ async function recordSuspectedCrashes(
  * receives the id and the page total of each crash that this start counted,
  * and `suspected` the young records of an earlier page of this tab, to ask
  * that page first.
+ *
+ * The pending record of this tab is live while this page wrote it. An earlier
+ * page of this tab removes its record on `pagehide`, so a record of an earlier
+ * page means that page stopped, whatever its age, unless that page answers (a
+ * tab that the browser duplicated). Such a young record can belong to a page
+ * that still runs in a duplicated tab, so that page is asked first (see
+ * `recordSuspectedCrashes`); only a record that this start would count is
+ * asked about.
  */
 function recoverPendingAllocations(
   target: StoredRenderingCapabilities,
@@ -1102,14 +1127,9 @@ function recoverPendingAllocations(
     try {
       const pending = JSON.parse(storage.getItem(key) ?? 'null');
 
-      /**
-       * The pending record of this tab is live while this page wrote it. An
-       * earlier page of this tab removes its record on `pagehide`, so a record
-       * of an earlier page means that page stopped, whatever its age, unless
-       * that page answers (a tab that the browser duplicated).
-       */
+      /** A record of an earlier page of this tab (see above). */
       const fromEarlierPageOfThisTab =
-        key === ownKey && pending?.page !== pageId;
+        key === ownKey && pending?.page !== getPageId();
 
       if (key === ownKey && !fromEarlierPageOfThisTab) {
         continue;
@@ -1121,12 +1141,7 @@ function recoverPendingAllocations(
         continue;
       }
 
-      /**
-       * A young record of an earlier page of this tab can belong to a page
-       * that still runs, in a tab that the browser duplicated, so that page
-       * is asked first (see `recordSuspectedCrashes`). Only a record that
-       * this start would count is asked about.
-       */
+      /** A young one may be a live duplicated tab: ask it (see above). */
       if (
         fromEarlierPageOfThisTab &&
         age < PENDING_STALE_MS &&
@@ -1270,8 +1285,8 @@ export function detectRenderingCapabilities({
     void recordSuspectedCrashes(handled.suspected);
   }
 
-  if (onDetected) {
-    setTimeout(onDetected);
+  if (detectionListeners.size) {
+    setTimeout(() => detectionListeners.forEach((listener) => listener()));
   }
 
   return {
@@ -1283,24 +1298,19 @@ export function detectRenderingCapabilities({
 }
 
 /**
- * A profile that came from the stored record during a wait is detected again
- * when WebGL is available, so the probe and the crash records run then.
- */
-eventTarget.addEventListener(Events.WEBGL_AVAILABILITY_CHANGED, (event) => {
-  if (
-    !(event as CustomEvent<{ blocked: boolean }>).detail?.blocked &&
-    cachedCapabilities?.webglBlocked
-  ) {
-    cachedCapabilities = null;
-  }
-});
-
-/**
  * Returns the memoized capability profile, detecting it on first access.
  * This is the accessor the rest of the library (backend resolution, texture
  * format selection) reads.
  */
 export function getRenderingCapabilities(): RenderingCapabilities {
+  /**
+   * A profile that came from the stored record during a wait is detected
+   * again once WebGL is available, so the probe and the crash records run.
+   */
+  if (cachedCapabilities?.webglBlocked && !isWebGLBlocked()) {
+    cachedCapabilities = null;
+  }
+
   if (!cachedCapabilities) {
     cachedCapabilities = detectRenderingCapabilities();
   }
@@ -1496,26 +1506,26 @@ export function recordGpuMemoryOutcome({
 }
 
 /**
- * Sets the function that receives each crash that the start of a page found:
- * a pending record that a stopped page left. It runs once the record holds the
- * crash, after the detection. The failure events set it; an application
- * listens to `GPU_MEMORY_FAILURE` instead.
+ * Adds a function that receives each crash that the start of a page found: a
+ * pending record that a stopped page left. It runs once the record holds the
+ * crash, after the detection. The failure events add one when their module
+ * loads; an application listens to `GPU_MEMORY_FAILURE` instead.
  *
  * @param listener - receives the GPU bytes of the page at the crash
  */
-export function setRecoveredCrashListener(
-  listener: ((totalBytes: number) => void) | undefined
+export function addRecoveredCrashListener(
+  listener: (totalBytes: number) => void
 ): void {
-  onRecoveredCrash = listener;
+  recoveredCrashListeners.add(listener);
 }
 
 /**
- * Sets the function that runs after each detection that found WebGL, once
- * the detection ends, for work that reads the record at the start of a page.
- * The calibration run sets it.
+ * Adds a function that runs after each detection that found WebGL, once the
+ * detection ends, for work that reads the record at the start of a page. The
+ * calibration run adds one when its module loads.
  */
-export function setDetectionListener(listener: (() => void) | undefined): void {
-  onDetected = listener;
+export function addDetectionListener(listener: () => void): void {
+  detectionListeners.add(listener);
 }
 
 /**
@@ -1524,7 +1534,7 @@ export function setDetectionListener(listener: (() => void) | undefined): void {
  * the same tab knows that the earlier page stopped.
  */
 export function getPageIdentity(): { tabId: string; pageId: string } {
-  return { tabId: getTabId(), pageId };
+  return { tabId: getTabId(), pageId: getPageId() };
 }
 
 /**
@@ -1691,7 +1701,7 @@ export function beginPendingAllocation(totalBytes: number): void {
       probeVersion: RENDERING_CAPABILITIES_PROBE_VERSION,
       totalBytes,
       at: Date.now(),
-      page: pageId,
+      page: getPageId(),
     })
   );
 }

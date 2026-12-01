@@ -16,6 +16,8 @@ import { getGpuMemoryHistory } from './gpuMemoryHistory';
  *
  * With GPU settings that do not apply (a software renderer, CPU rendering or
  * no WebGL), `applies` is false and the limit fields are absent.
+ *
+ * @experimental It may change in a later 5.x version.
  */
 function getGpuMemoryStatus(): GpuMemoryStatus {
   const limit = getGpuMemoryLimit();

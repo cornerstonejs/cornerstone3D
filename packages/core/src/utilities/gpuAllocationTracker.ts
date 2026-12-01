@@ -9,9 +9,16 @@ import {
   recordRenderingCapabilityFailure,
   recordRenderingCapabilitySuccess,
 } from './renderingCapabilities';
-import { gpuSettingsForRender } from './gpuSettingsPresets';
-import { reportGpuMemoryFailure } from './gpuMemoryFailures';
+import { getGpuMemoryLimit, gpuSettingsForRender } from './gpuSettingsPresets';
+import { getWebGLWaitEndCount, WEBGL_BLOCK_MS } from './webglAvailability';
+import renderingEngineCache from '../RenderingEngine/renderingEngineCache';
 import isChromium from './isChromium';
+import { hasOutOfMemoryError } from './webglScratch';
+/**
+ * These two imports also load the modules that register the recovery of a
+ * crash and of a stopped calibration with the detection.
+ */
+import { reportGpuMemoryFailure } from './gpuMemoryFailures';
 import { isGpuMemoryCalibrationActive } from './gpuMemoryCalibration';
 
 const log = coreLog.getLogger('utilities', 'gpuAllocationTracker');
@@ -265,19 +272,7 @@ export function checkTextureOutOfMemory(
     return false;
   }
 
-  let outOfMemory = false;
-
-  for (let index = 0; index < 16; index++) {
-    const error = gl.getError();
-
-    if (error === gl.NO_ERROR) {
-      break;
-    }
-
-    outOfMemory ||= error === gl.OUT_OF_MEMORY;
-  }
-
-  if (!outOfMemory) {
+  if (!hasOutOfMemoryError(gl)) {
     return false;
   }
 
@@ -296,6 +291,100 @@ export function checkTextureOutOfMemory(
   });
 
   return true;
+}
+
+/**
+ * The time after a first out of memory at which a texture of the same shape
+ * tries again. It equals the window of the cooldown, so the retry and the
+ * failure before it never start a wait together.
+ */
+export const OUT_OF_MEMORY_RETRY_MS = WEBGL_BLOCK_MS;
+
+/** The time to a retry doubles at most this often: 64 minutes. */
+const OUT_OF_MEMORY_MAX_DOUBLINGS = 5;
+
+/** A texture shape that ran out of GPU memory, and what held then. */
+export type OutOfMemoryRefusal = {
+  shape: string;
+  at: number;
+  /** The time from `at` to the retry. */
+  retryMs: number;
+  /** How many retries of this shape failed before this refusal. */
+  retries: number;
+  limitBytes?: number;
+  waitEnds: number;
+};
+
+const retryTimers = new Set<ReturnType<typeof setTimeout>>();
+
+/** Renders every rendering engine, so a refused texture tries again. */
+function renderAllEngines(): void {
+  renderingEngineCache.getAll().forEach((engine) => {
+    if (!engine.hasBeenDestroyed) {
+      engine.render();
+    }
+  });
+}
+
+/**
+ * Refuses a texture shape after its allocation ran out of GPU memory, so a
+ * render does not allocate and report the same failure again. The shape may
+ * try again after a change of the memory limit, at the end of a wait for
+ * WebGL, or at its retry time, when the engines render. The retry time is
+ * `OUT_OF_MEMORY_RETRY_MS` and doubles after each retry of the same shape that
+ * fails again, up to 64 minutes, so a texture that never fits does not fail
+ * and report every 2 minutes.
+ *
+ * @param shape - the dimensions, components and type of the texture
+ * @param previous - the last refusal of the same texture, if any
+ * @returns the refusal, for {@link isRefusedAfterOutOfMemory}
+ */
+export function refuseAfterOutOfMemory(
+  shape: string,
+  previous?: OutOfMemoryRefusal
+): OutOfMemoryRefusal {
+  const retries = previous?.shape === shape ? previous.retries + 1 : 0;
+  const retryMs =
+    OUT_OF_MEMORY_RETRY_MS *
+    2 ** Math.min(retries, OUT_OF_MEMORY_MAX_DOUBLINGS);
+  const timer = setTimeout(() => {
+    retryTimers.delete(timer);
+    renderAllEngines();
+  }, retryMs);
+
+  retryTimers.add(timer);
+
+  return {
+    shape,
+    at: Date.now(),
+    retryMs,
+    retries,
+    limitBytes: getGpuMemoryLimit()?.bytes,
+    waitEnds: getWebGLWaitEndCount(),
+  };
+}
+
+/**
+ * True while a refusal of {@link refuseAfterOutOfMemory} still holds for
+ * `shape`: the same shape, the same memory limit, no wait that ended since,
+ * and the retry time not reached.
+ */
+export function isRefusedAfterOutOfMemory(
+  refusal: OutOfMemoryRefusal | undefined,
+  shape: string
+): boolean {
+  return (
+    refusal?.shape === shape &&
+    Date.now() - refusal.at < refusal.retryMs &&
+    refusal.limitBytes === getGpuMemoryLimit()?.bytes &&
+    refusal.waitEnds === getWebGLWaitEndCount()
+  );
+}
+
+/** Stops the timers of the retries after an out of memory, for tests. */
+export function resetOutOfMemoryRetry(): void {
+  retryTimers.forEach((timer) => clearTimeout(timer));
+  retryTimers.clear();
 }
 
 /**

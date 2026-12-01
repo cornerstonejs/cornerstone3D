@@ -73,6 +73,11 @@ function vtkStreamingOpenGLVolumeMapper(publicAPI, model) {
     increaseGraphicsResourceCount(openGLRenderWindow, newResourceCoreObject);
   }
 
+  /**
+   * Renders the volume. A texture with no storage, refused by the GPU
+   * settings or released after an out of memory, is not drawn, because vtk.js
+   * would activate it with no handle; the next build tries the upload again.
+   */
   publicAPI.renderPiece = (ren, actor) => {
     publicAPI.invokeEvent({ type: 'StartEvent' });
 
@@ -143,11 +148,7 @@ function vtkStreamingOpenGLVolumeMapper(publicAPI, model) {
         (texture) => texture?.getHandle && !texture.getHandle()
       )
     ) {
-      /**
-       * A texture with no storage (refused by the GPU settings, or released
-       * after an out of memory) is not drawn: vtk.js would activate it with
-       * no handle. The next build tries the upload again.
-       */
+      /** A texture with no storage is not drawn (see above). */
       actorsWaitingForStorage.delete(actor);
     } else {
       actorsWaitingForStorage.delete(actor);
@@ -431,6 +432,11 @@ function vtkStreamingOpenGLVolumeMapper(publicAPI, model) {
           }
 
           if (shouldReset) {
+            /** The gate counts the bytes of the format that vtk.js uploads. */
+            const norm16Ext = getCanUseNorm16Texture()
+              ? model.context.getExtension('EXT_texture_norm16')
+              : null;
+
             // Refuse a texture that the device cannot hold.
             if (
               !gridFitsGpuSettings(dims, dataType, textureNumberOfComponents, {
@@ -438,6 +444,7 @@ function vtkStreamingOpenGLVolumeMapper(publicAPI, model) {
                 dynamic: cache
                   .getVolume(currentTexture.getVolumeId?.())
                   ?.isDynamicVolume?.(),
+                norm16: Boolean(norm16Ext),
               })
             ) {
               currentTexture.deactivate();
@@ -445,10 +452,7 @@ function vtkStreamingOpenGLVolumeMapper(publicAPI, model) {
               return;
             }
 
-            const norm16Ext = model.context.getExtension('EXT_texture_norm16');
-            currentTexture.setOglNorm16Ext(
-              getCanUseNorm16Texture() ? norm16Ext : null
-            );
+            currentTexture.setOglNorm16Ext(norm16Ext);
             currentTexture.resetFormatAndType();
 
             currentTexture.setTextureParameters({
@@ -470,11 +474,7 @@ function vtkStreamingOpenGLVolumeMapper(publicAPI, model) {
               data: null,
             });
 
-            /**
-             * A texture that got no storage (the GPU ran out of memory) is
-             * skipped like a texture that the GPU settings refuse, and the
-             * next build tries again.
-             */
+            /** No storage (an out of memory): skipped like a refused texture. */
             if (!created) {
               currentTexture.deactivate();
 

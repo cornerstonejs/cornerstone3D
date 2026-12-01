@@ -208,6 +208,23 @@ describe('a calibration run', () => {
     expect(isWebGLBlocked()).toBe(true);
   });
 
+  it('removes the record of its step when the user leaves the page during the run', async () => {
+    fail(GIGABYTE);
+
+    let leftWith;
+
+    fakeStress(2 * GIGABYTE, () => {
+      if (leftWith === undefined) {
+        window.dispatchEvent(new Event('pagehide'));
+        leftWith = window.localStorage.getItem(CALIBRATION_PENDING_KEY);
+      }
+    });
+
+    await runGpuMemoryCalibration();
+
+    expect(leftWith).toBeNull();
+  });
+
   it('stops at 32 GB with no failure, and ends its wait', async () => {
     fail(GIGABYTE);
 

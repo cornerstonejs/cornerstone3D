@@ -18,6 +18,8 @@ function sizeOf(entry: GpuMemorySizeCount | undefined) {
  * bucket above the last size, with zero counts where nothing is recorded. A
  * record from before the history existed states its largest page total from
  * the memory record of the device.
+ *
+ * @experimental It may change in a later 5.x version.
  */
 function getGpuMemoryHistory(): GpuMemoryHistory {
   const record = peekStoredRenderingCapabilities();

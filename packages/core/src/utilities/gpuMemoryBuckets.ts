@@ -18,6 +18,8 @@ const GIGABYTE = 1024 ** 3;
  * The size ranges of the history, in GB of the page, which are also the sizes
  * that a memory dialog offers. A load goes in the smallest bucket that holds
  * it, or in the bucket above the last size.
+ *
+ * @experimental It may change in a later 5.x version.
  */
 export const GPU_MEMORY_BUCKETS_GB: readonly number[] = Object.freeze([
   0.125, 0.25, 0.5, 1, 1.5, 2, 3, 4, 6, 8, 12, 16, 24, 32,

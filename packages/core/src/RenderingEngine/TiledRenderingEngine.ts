@@ -365,9 +365,9 @@ class TiledRenderingEngine extends BaseRenderingEngine {
   }
 
   /**
-   * The viewports of this frame whose copy a lost WebGL context skipped:
-   * their canvas keeps its image, so they count as neither rendered nor
-   * drawn at a new fidelity.
+   * The viewports of this frame whose copy a lost WebGL context, or no
+   * context while WebGL waits, skipped: their canvas keeps its image, so they
+   * count as neither rendered nor drawn at a new fidelity.
    */
   private _skippedByLostContext = new Set<string>();
 
@@ -422,6 +422,8 @@ class TiledRenderingEngine extends BaseRenderingEngine {
       this._animationFrameHandle = null;
     }
 
+    this._scheduleRendersRequestedDuringFrame();
+
     eventDetailArray.forEach((eventDetail) => {
       // Very small viewports won't have an element
       if (!eventDetail?.element) {
@@ -439,15 +441,18 @@ class TiledRenderingEngine extends BaseRenderingEngine {
    * Performs the single `vtk.js` draw call which is used to render the offscreen
    * canvas for vtk.js. This is a bulk rendering step for all Volume and Stack
    * viewports when GPU rendering is available.
+   *
+   * A lost context draws nothing: vtk.js throws there, and the throw would stop
+   * the renders of every viewport. The canvases keep their image. A context
+   * lost in the middle of the draw, for example during the upload of a large
+   * texture, also makes vtk.js throw: that draw ends quietly, and any other
+   * error is thrown on.
    */
   private performVtkDrawCall() {
     // Render all viewports under vtk.js' control.
     const { offscreenMultiRenderWindow } = this;
 
-    /**
-     * A lost context draws nothing: vtk.js throws there, and the throw would
-     * stop the renders of every viewport. The canvases keep their image.
-     */
+    /** A lost context draws nothing (see above). */
     if (isWebGLContextLost(offscreenMultiRenderWindow)) {
       return;
     }
@@ -476,11 +481,7 @@ class TiledRenderingEngine extends BaseRenderingEngine {
     try {
       renderWindow.render();
     } catch (error) {
-      /**
-       * A context lost in the middle of the draw, for example during the
-       * upload of a large texture, makes vtk.js throw. That draw ends here;
-       * any other error is thrown on.
-       */
+      /** Only a loss during the draw ends it quietly (see above). */
       if (!isWebGLContextLost(offscreenMultiRenderWindow)) {
         throw error;
       }
@@ -540,12 +541,15 @@ class TiledRenderingEngine extends BaseRenderingEngine {
       const context = openGLRenderWindow.get3DContext();
 
       /** No context while WebGL waits: the image on screen stays. */
-      if (context) {
-        eventDetail = this._renderViewportFromVtkCanvasToOnscreenCanvas(
-          viewport,
-          context.canvas
-        );
+      if (!context) {
+        this._skippedByLostContext.add(viewport.id);
+        return;
       }
+
+      eventDetail = this._renderViewportFromVtkCanvasToOnscreenCanvas(
+        viewport,
+        context.canvas
+      );
     }
 
     return eventDetail;

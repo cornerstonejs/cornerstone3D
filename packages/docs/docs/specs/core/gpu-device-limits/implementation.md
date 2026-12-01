@@ -241,13 +241,16 @@ approach appears, as long as the user requirements stay satisfied.
   the streaming texture (also for a same-shape upload after a move to another
   context, which writes no pending record) and the full-resolution reslice
   texture. An out of memory removes the pending record, counts as a failure,
-  and is reported. The streaming texture releases its storage and refuses
-  that shape until its shape changes, for example after a new limit, so a
-  render does not fail again with the same size; the reslice texture is
-  deleted and its draw skipped. The volume mapper does not draw a texture
-  with no storage. Chromium is left out: it reports an out of memory as a
-  lost context, and its `getError()` waits for the GPU process.
-  (GPULIM-U-14, GPULIM-U-15)
+  and is reported. The streaming texture releases its storage, and the
+  reslice texture is deleted and its draw skipped. Both refuse that shape,
+  so a render does not allocate it and report the failure again, until the
+  memory limit changes, a wait for WebGL ends, or its retry time passes, when
+  every rendering engine renders; another shape allocates at once. The retry
+  time is 2 minutes, and doubles after each retry of the same shape that
+  fails again, up to 64 minutes. The volume
+  mapper does not draw a texture with no storage. Chromium is left out: it
+  reports an out of memory as a lost context, and its `getError()` waits for
+  the GPU process. (GPULIM-U-14, GPULIM-U-15)
 
 ## The wait for WebGL
 
@@ -285,13 +288,17 @@ approach appears, as long as the user requirements stay satisfied.
     keeps GPU rendering, and the profile is detected again when the wait
     ends;
   - a render window asks for no context, returns `null` where vtk.js would
-    throw on a refused context, and skips its render until it has a context.
-    The engines keep the image on screen;
+    throw on a refused context (with one warning for each window, and at most
+    one ask a second; any other error is thrown), and skips its render until
+    it has a context. The engines keep the image on screen, and a viewport
+    with no context counts as neither rendered nor drawn at a new fidelity;
   - `gridFitsGpuSettings` refuses a texture of 64 MB or more, whatever the GPU
     settings, and the next render tries again.
 
   When the wait ends, `whenWebGLAvailable()` resolves and every rendering
-  engine renders. (GPULIM-U-17, GPULIM-U-18)
+  engine renders. A render asked for while a frame runs, for example when a
+  read of the wait during a render ends it, gets a frame of its own after
+  that frame. (GPULIM-U-17, GPULIM-U-18)
 
 ## The calibration run and the status
 
@@ -305,10 +312,11 @@ approach appears, as long as the user requirements stay satisfied.
   stores `cornerstone3D.gpuMemoryCalibration` (the tab, the page load, the
   step, the target and the last size that worked) and starts a `calibration`
   wait. The result goes in the history, and `GPU_MEMORY_CALIBRATED` fires. A
-  run with no failure ends its wait. A start that finds the record of an
-  earlier page of its tab, or an old record of another tab, records the last
-  size that worked and the target of the step as the failure.
-  (GPULIM-U-19)
+  run with no failure ends its wait. A page that the user closes or leaves
+  during the run removes the record (`pagehide`). A start that finds the
+  record of an earlier page of its tab, or an old record of another tab,
+  records the last size that worked and the target of the step as the
+  failure. (GPULIM-U-19)
 - **GPULIM-I-22** `getGpuMemoryStatus()` states whether the GPU settings
   apply, the limit, its source and whether it is hard, the start of the
   device, the class of the renderer, the bytes of the page from the ledger,

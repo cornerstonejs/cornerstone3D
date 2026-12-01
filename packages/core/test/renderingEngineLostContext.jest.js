@@ -165,6 +165,62 @@ describe('a WebGL context lost in the middle of a render', () => {
     expect(engine._skippedByLostContext.has(viewport.id)).toBe(true);
   });
 
+  it('marks a render of the context pool with no context while WebGL waits as skipped', () => {
+    const gl = { isContextLost: () => false };
+    const renderer = { setViewport: jest.fn(), setDraw: jest.fn() };
+    const window = {
+      getOpenGLRenderWindow: () => ({
+        getContext: () => gl,
+        get3DContext: () => null,
+      }),
+      getRenderer: () => renderer,
+      getRenderers: () => [{ renderer, id: viewport.id }],
+      getRenderWindow: () => ({
+        getViews: () => [
+          { getRenderPasses: () => null, setRenderPasses: jest.fn() },
+        ],
+        render: jest.fn(),
+      }),
+    };
+    const engine = Object.create(ContextPoolRenderingEngine.prototype);
+
+    Object.assign(engine, {
+      contextPool: {
+        getContextIndexForViewport: () => 0,
+        getMaxSizeForContext: () => ({ width: 256, height: 256 }),
+      },
+      getViewportRenderPasses: () => undefined,
+      _resizeOffScreenCanvasForViewport: () => undefined,
+      getWidgetRenderers: () => new Map(),
+      _copyToOnscreenCanvas: jest.fn(),
+      _skippedByLostContext: new Set(),
+    });
+
+    expect(
+      engine._renderViewportWithContext(viewport, window, {})
+    ).toBeUndefined();
+    expect(engine._copyToOnscreenCanvas).not.toHaveBeenCalled();
+    expect(engine._skippedByLostContext.has(viewport.id)).toBe(true);
+  });
+
+  it('marks a copy of the tiled engine with no context while WebGL waits as skipped', () => {
+    const engine = Object.create(TiledRenderingEngine.prototype);
+    const window = offscreenWindow(false);
+
+    window.getOpenGLRenderWindow().get3DContext.mockReturnValue(null);
+    engine.offscreenMultiRenderWindow = window;
+    engine._skippedByLostContext = new Set();
+    engine._renderViewportFromVtkCanvasToOnscreenCanvas = jest.fn();
+
+    expect(
+      engine.renderViewportUsingCustomOrVtkPipeline(viewport)
+    ).toBeUndefined();
+    expect(
+      engine._renderViewportFromVtkCanvasToOnscreenCanvas
+    ).not.toHaveBeenCalled();
+    expect(engine._skippedByLostContext.has(viewport.id)).toBe(true);
+  });
+
   it('throws on an error of a render whose context is not lost', () => {
     const engine = Object.create(TiledRenderingEngine.prototype);
     const renderWindow = {
@@ -285,6 +341,51 @@ describe('a frame that a lost context skipped', () => {
         );
         expect(engine._needsRender.size).toBe(0);
         expect(engine._animationFrameSet).toBe(false);
+      } finally {
+        renderingEngineCache.delete(engine.id);
+        jest.restoreAllMocks();
+      }
+    }
+  );
+});
+
+describe('a render that a listener asks for during a frame', () => {
+  it.each([ContextPoolRenderingEngine, TiledRenderingEngine])(
+    'gets a frame of its own in %p',
+    (EngineClass) => {
+      jest.spyOn(init, 'isCornerstoneInitialized').mockReturnValue(true);
+      jest.spyOn(init, 'getShouldUseCPURendering').mockReturnValue(true);
+
+      const engine = new EngineClass(`asking-${EngineClass.name}`);
+      const first = { ...viewport, id: 'first', setRendered: jest.fn() };
+      const second = { ...viewport, id: 'second', setRendered: jest.fn() };
+      const requestFrame = jest
+        .spyOn(window, 'requestAnimationFrame')
+        .mockReturnValue(1);
+
+      try {
+        engine._viewports = new Map([
+          [first.id, first],
+          [second.id, second],
+        ]);
+        Object.assign(engine, {
+          _needsRender: new Set([first.id, second.id]),
+          _animationFrameSet: true,
+          _waitsForStorage: () => false,
+          _notifyFidelityOfRenderedViewports: jest.fn(),
+          /** The end of a wait, found during the render of the second. */
+          renderViewportUsingCustomOrVtkPipeline(vp) {
+            if (vp.id === second.id) {
+              this.render();
+            }
+          },
+        });
+
+        engine._renderFlaggedViewports();
+
+        expect(engine._needsRender.has(first.id)).toBe(true);
+        expect(requestFrame).toHaveBeenCalledTimes(1);
+        expect(engine._animationFrameSet).toBe(true);
       } finally {
         renderingEngineCache.delete(engine.id);
         jest.restoreAllMocks();

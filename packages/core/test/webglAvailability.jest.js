@@ -33,6 +33,7 @@ import BaseRenderingEngine from '../src/RenderingEngine/BaseRenderingEngine';
 import renderingEngineCache from '../src/RenderingEngine/renderingEngineCache';
 import eventTarget from '../src/eventTarget';
 import Events from '../src/enums/Events';
+import { coreLog } from '../src/utilities/logger';
 
 jest.mock('../src/utilities/textureSupport', () => ({
   probeRenderingLimits: jest.fn(),
@@ -700,7 +701,7 @@ describe('a render window with no context', () => {
 
     expect(renderWindow.get3DContext()).toBeNull();
     expect(() => renderWindow.traverseAllPasses()).not.toThrow();
-    expect(renderWindow.isWaitingForWebGL()).toBe(true);
+    expect(renderWindow.getContext()).toBeFalsy();
     expect(getContextSpy).not.toHaveBeenCalled();
 
     renderWindow.delete();
@@ -716,5 +717,66 @@ describe('a render window with no context', () => {
     expect(getWebGLBlock()?.reason).toBe('chrome');
 
     renderWindow.delete();
+  });
+
+  it('warns once for each window that the browser refuses a context', () => {
+    mockContexts(false);
+
+    const warn = jest.spyOn(
+      coreLog.getLogger('RenderingEngine', 'vtkStreamingOpenGLRenderWindow'),
+      'warn'
+    );
+    const renderWindow = vtkStreamingOpenGLRenderWindow.newInstance();
+
+    try {
+      expect(renderWindow.get3DContext()).toBeNull();
+      jest.advanceTimersByTime(1000);
+      expect(renderWindow.get3DContext()).toBeNull();
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn.mock.calls[0][0]).toMatch(/refused a WebGL context/);
+    } finally {
+      warn.mockRestore();
+      renderWindow.delete();
+    }
+  });
+
+  it('asks the browser again at most once a second after a refusal', () => {
+    mockContexts(false);
+
+    const renderWindow = vtkStreamingOpenGLRenderWindow.newInstance();
+
+    try {
+      expect(renderWindow.get3DContext()).toBeNull();
+
+      const asked = getContextSpy.mock.calls.length;
+
+      expect(renderWindow.get3DContext()).toBeNull();
+      expect(getContextSpy.mock.calls.length).toBe(asked);
+
+      jest.advanceTimersByTime(1000);
+      /** jsdom has no WebGL2 type, so vtk.js asks for `webgl` here. */
+      getContextSpy.mockImplementation(() => ({}));
+
+      expect(renderWindow.get3DContext()).toBeTruthy();
+    } finally {
+      renderWindow.delete();
+    }
+  });
+
+  it('throws an error that is no refused context', () => {
+    /** A value that vtk.js cannot wrap, while the canvas holds a context. */
+    getContextSpy?.mockRestore();
+    getContextSpy = jest
+      .spyOn(HTMLCanvasElement.prototype, 'getContext')
+      .mockImplementation((type) => (type === 'webgl2' ? 1 : null));
+
+    const renderWindow = vtkStreamingOpenGLRenderWindow.newInstance();
+
+    try {
+      expect(() => renderWindow.get3DContext()).toThrow();
+      expect(getWebGLBlock()).toBeUndefined();
+    } finally {
+      renderWindow.delete();
+    }
   });
 });

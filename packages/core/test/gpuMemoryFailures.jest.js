@@ -15,9 +15,14 @@ import {
   storeGpuMemoryCalibration,
 } from '../src/utilities/renderingCapabilities';
 import {
+  OUT_OF_MEMORY_RETRY_MS,
   checkTextureOutOfMemory,
+  isRefusedAfterOutOfMemory,
   noteTextureAllocation,
+  refuseAfterOutOfMemory,
+  resetOutOfMemoryRetry,
 } from '../src/utilities/gpuAllocationTracker';
+import renderingEngineCache from '../src/RenderingEngine/renderingEngineCache';
 import {
   ONE_OFF_MIN_SUCCESSES,
   acknowledgeGpuMemoryFailure,
@@ -26,12 +31,17 @@ import {
   suggestGpuMemoryLimit,
 } from '../src/utilities/gpuMemoryFailures';
 import { getGpuMemoryStatus } from '../src/utilities/gpuMemoryStatus';
-import { resetGpuMemoryLimit } from '../src/utilities/gpuSettingsPresets';
+import {
+  resetGpuMemoryLimit,
+  setGpuMemoryLimit,
+} from '../src/utilities/gpuSettingsPresets';
 import { probeRenderingLimits } from '../src/utilities/textureSupport';
 import { setLossyDownsampling } from '../src/init';
 import {
+  endWebGLBlock,
   isWebGLBlocked,
   resetWebGLAvailability,
+  startWebGLBlock,
 } from '../src/utilities/webglAvailability';
 import eventTarget from '../src/eventTarget';
 import Events from '../src/enums/Events';
@@ -113,6 +123,7 @@ afterEach(() => {
   getContextSpy = undefined;
   resetRenderingCapabilities({ clearStorage: true });
   setLossyDownsampling({ final: false });
+  resetOutOfMemoryRetry();
   jest.useRealTimers();
 });
 
@@ -363,6 +374,79 @@ describe('OUT_OF_MEMORY from getError', () => {
     } finally {
       userAgent.mockRestore();
     }
+  });
+});
+
+describe('a texture shape that ran out of GPU memory', () => {
+  const SHAPE = '512x512x512x1xInt16Array';
+
+  it('is refused for the same shape only', () => {
+    const refusal = refuseAfterOutOfMemory(SHAPE);
+
+    expect(isRefusedAfterOutOfMemory(refusal, SHAPE)).toBe(true);
+    expect(isRefusedAfterOutOfMemory(refusal, '256x256x256x1xInt16Array')).toBe(
+      false
+    );
+    expect(isRefusedAfterOutOfMemory(undefined, SHAPE)).toBe(false);
+  });
+
+  it('tries again after a change of the memory limit', () => {
+    const refusal = refuseAfterOutOfMemory(SHAPE);
+
+    setGpuMemoryLimit({ bytes: GIGABYTE });
+
+    expect(isRefusedAfterOutOfMemory(refusal, SHAPE)).toBe(false);
+  });
+
+  it('tries again at the end of a wait for WebGL', () => {
+    const refusal = refuseAfterOutOfMemory(SHAPE);
+
+    startWebGLBlock(Date.now() + 60000, 'cooldown');
+
+    expect(isRefusedAfterOutOfMemory(refusal, SHAPE)).toBe(true);
+
+    endWebGLBlock('cooldown');
+
+    expect(isRefusedAfterOutOfMemory(refusal, SHAPE)).toBe(false);
+  });
+
+  it('tries again after the retry time, when every engine renders', () => {
+    jest.useFakeTimers();
+
+    const engine = { id: 'retry-engine', render: jest.fn() };
+
+    renderingEngineCache.set(engine);
+
+    try {
+      const refusal = refuseAfterOutOfMemory(SHAPE);
+
+      jest.advanceTimersByTime(OUT_OF_MEMORY_RETRY_MS - 1);
+
+      expect(isRefusedAfterOutOfMemory(refusal, SHAPE)).toBe(true);
+      expect(engine.render).not.toHaveBeenCalled();
+
+      jest.advanceTimersByTime(1);
+
+      expect(isRefusedAfterOutOfMemory(refusal, SHAPE)).toBe(false);
+      expect(engine.render).toHaveBeenCalledTimes(1);
+    } finally {
+      renderingEngineCache.delete(engine.id);
+    }
+  });
+
+  it('waits twice as long after each retry that fails again, up to 64 minutes', () => {
+    let refusal;
+    const waits = [];
+
+    for (let failure = 0; failure < 8; failure++) {
+      refusal = refuseAfterOutOfMemory(SHAPE, refusal);
+      waits.push(refusal.retryMs / OUT_OF_MEMORY_RETRY_MS);
+    }
+
+    expect(waits).toEqual([1, 2, 4, 8, 16, 32, 32, 32]);
+    expect(
+      refuseAfterOutOfMemory('256x256x256x1xInt16Array', refusal).retryMs
+    ).toBe(OUT_OF_MEMORY_RETRY_MS);
   });
 });
 

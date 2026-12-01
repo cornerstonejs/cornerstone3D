@@ -766,6 +766,22 @@ abstract class BaseRenderingEngine {
   }
 
   /**
+   * Schedules a frame for the viewports that asked for a render while a frame
+   * ran, for example from a listener of the end of a wait for WebGL: during a
+   * frame the frame flag is still set, so `render()` schedules none. The
+   * engines call this after a frame. A viewport that went no longer counts.
+   */
+  protected _scheduleRendersRequestedDuringFrame(): void {
+    for (const viewportId of this._needsRender) {
+      if (!this._viewports.has(viewportId)) {
+        this._needsRender.delete(viewportId);
+      }
+    }
+
+    this._render();
+  }
+
+  /**
    * Sets up animation frame if necessary
    */
   private _render() {

@@ -13,7 +13,9 @@ import { getConfiguration } from '../../init';
 import {
   cancelTextureAllocation,
   checkTextureOutOfMemory,
+  isRefusedAfterOutOfMemory,
   noteTextureAllocation,
+  refuseAfterOutOfMemory,
 } from '../../utilities/gpuAllocationTracker';
 import { gpuTextureBytesPerVoxel } from '../../utilities/gpuSettingsPresets';
 import {
@@ -195,14 +197,17 @@ function vtkStreamingOpenGLTexture(publicAPI, model) {
    * The mappers allocate with `data: null`, which leaves the GPU storage empty,
    * so every slice needs a fill. `modified()` no longer implies that, and a
    * re-allocation after the first fill would otherwise stay black.
+   *
+   * Firefox and Safari report a GPU out of memory through `getError()` and
+   * keep the context. The storage is then released, the shape is refused for
+   * a time (see `refuseAfterOutOfMemory`), and the caller skips the draw, as
+   * for a texture that the GPU settings refuse. The sizes go with the check
+   * for an upload that wrote no pending record of this texture, for example
+   * a texture that moved to another context and uploads its shape again.
    */
   publicAPI.create3DFromRaw = (options) => {
-    /**
-     * A shape that ran out of GPU memory is refused until the shape changes,
-     * for example after a new memory limit, so a render does not fail again
-     * with the same size.
-     */
-    if (shapeOf(options) === model.outOfMemoryShape) {
+    /** A shape that ran out of GPU memory waits; see `refuseAfterOutOfMemory`. */
+    if (isRefusedAfterOutOfMemory(model.outOfMemoryRefusal, shapeOf(options))) {
       return false;
     }
 
@@ -210,21 +215,18 @@ function vtkStreamingOpenGLTexture(publicAPI, model) {
     const shape = noteAllocation(options);
     let created = superCreate3DFromRaw(options);
 
-    /**
-     * Firefox and Safari report a GPU out of memory through `getError()` and
-     * keep the context. The storage is released and the caller skips the
-     * draw, as for a texture that the GPU settings refuse. The sizes go
-     * with the check, for an upload that wrote no pending record (a hidden
-     * page, or a texture below the size that the tracker notes).
-     */
+    /** Firefox and Safari keep the context after an out of memory. */
     if (created && checkTextureOutOfMemory(model.context, publicAPI, sizes)) {
-      model.outOfMemoryShape = shape;
+      model.outOfMemoryRefusal = refuseAfterOutOfMemory(
+        shape,
+        model.outOfMemoryRefusal
+      );
       publicAPI.releaseGraphicsResources();
       created = false;
     }
 
     if (created) {
-      model.outOfMemoryShape = undefined;
+      model.outOfMemoryRefusal = undefined;
       model.allocatedShape = shape;
       noteAllocated();
     }

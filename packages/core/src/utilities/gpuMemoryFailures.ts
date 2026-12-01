@@ -11,7 +11,7 @@ import { coreLog } from './logger';
 import { getGpuMemoryLimit } from './gpuSettingsPresets';
 import {
   GPU_MEMORY_MIN_BYTES,
-  setRecoveredCrashListener,
+  addRecoveredCrashListener,
   storeLastGpuMemoryFailure,
 } from './renderingCapabilities';
 import { GPU_MEMORY_BUCKETS_GB, bucketKeyOf } from './gpuMemoryBuckets';
@@ -87,7 +87,10 @@ function countsAtOrAbove(history: GpuMemoryHistory, failedBytes: number) {
  *   unless the failure came after the calibration at a size below that
  *   success (for example with memory held in another tab): the rules above
  *   apply then. A calibration after a failure below its success gives no more
- *   than the largest bucket below the failed size.
+ *   than the largest bucket below the failed size: a calibration measures the
+ *   GPU in a context of its own, and iOS stops a tab for its whole memory,
+ *   which holds the CPU copy of each volume too. On an iPad a calibration
+ *   reached 2.1 GB where the viewer stopped at 1.3 GB.
  *
  * The result is never below 128 MB.
  */
@@ -111,11 +114,7 @@ function suggestedLimitFor(
 
   let worked: number | undefined;
 
-  /**
-   * A calibration after the failure is the newer measurement. A failure
-   * after the calibration, at or below its largest success (for example with
-   * memory held in another tab), shows that the calibration no longer holds.
-   */
+  /** A calibration holds unless a later failure came below its success. */
   const { calibration } = history;
 
   if (
@@ -125,13 +124,7 @@ function suggestedLimitFor(
   ) {
     worked = calibration.largestSuccessBytes;
 
-    /**
-     * A calibration measures the GPU in a context of its own, with none of
-     * the memory that the viewer holds besides its textures. iOS stops a tab
-     * for its whole memory, which holds the CPU copy of each volume too, so
-     * on an iPad a calibration reached 2.1 GB where the viewer stopped at
-     * 1.3 GB twice. The failure of the viewer is the stronger evidence.
-     */
+    /** The failure of the viewer caps a calibration (see above). */
     if (worked >= failure.failedBytes) {
       worked = bucketBelow(failure.failedBytes) ?? 0;
     }
@@ -251,6 +244,8 @@ export function reportGpuMemoryFailure({
  * the last failure of the record (see `GpuMemoryFailureEventDetail`), and
  * with no failure recorded it is the current limit, or 128 MB when no limit
  * applies.
+ *
+ * @experimental It may change in a later 5.x version.
  */
 export function suggestGpuMemoryLimit(): number {
   const history = getGpuMemoryHistory();
@@ -265,6 +260,8 @@ export function suggestGpuMemoryLimit(): number {
  * acknowledged, for a listener that subscribes after the event fired. A crash
  * that the start of the page found counts, so an application can show it
  * once it is ready. `undefined` when there is none.
+ *
+ * @experimental It may change in a later 5.x version.
  */
 export function getLastGpuMemoryFailure():
   | GpuMemoryFailureEventDetail
@@ -275,12 +272,19 @@ export function getLastGpuMemoryFailure():
 /**
  * Marks the last failure as handled, so `getLastGpuMemoryFailure` returns
  * `undefined` until the next failure. The record keeps the failure.
+ *
+ * @experimental It may change in a later 5.x version.
  */
 export function acknowledgeGpuMemoryFailure(): void {
   unacknowledged = undefined;
 }
 
-/** A crash that the start of the page found is a failure of that page. */
-setRecoveredCrashListener((totalBytes) =>
+/**
+ * A crash that the start of the page found is a failure of that page. This
+ * runs when the module loads, and the package states no side effects, so the
+ * module must stay imported by code that runs: `gpuAllocationTracker` imports
+ * it, and the public API exports it.
+ */
+addRecoveredCrashListener((totalBytes) =>
   reportGpuMemoryFailure({ kind: 'crash', failedBytes: totalBytes })
 );

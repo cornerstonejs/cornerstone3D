@@ -1,3 +1,5 @@
+import { createScratchContext, loseContext } from './webglScratch';
+
 /**
  * Per-format results of the offscreen WebGL texture probes. Each flag is true
  * only when a real draw + readback through that texture format produced the
@@ -171,15 +173,7 @@ export class TextureProbe {
    */
   public static create(): TextureProbe | null {
     try {
-      if (typeof document === 'undefined') {
-        return null;
-      }
-
-      const canvas = document.createElement('canvas');
-      canvas.width = 4;
-      canvas.height = 1;
-
-      const gl = canvas.getContext('webgl2');
+      const gl = createScratchContext(4, 1);
       const program = gl && createProbeProgram(gl);
 
       if (!program) {
@@ -296,7 +290,7 @@ export class TextureProbe {
     const { gl, target } = this;
 
     if (!target) {
-      gl.getExtension('WEBGL_lose_context')?.loseContext();
+      loseContext(gl);
 
       return;
     }
