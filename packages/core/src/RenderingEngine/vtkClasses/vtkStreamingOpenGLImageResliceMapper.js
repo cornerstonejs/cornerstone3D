@@ -140,6 +140,8 @@ export function uploadFullResolutionTexture(model, imageData, scalars) {
       totalBytes,
     })
   ) {
+    /** `delete()` alone keeps the GL texture; the release deletes it. */
+    newScalarTexture.releaseGraphicsResources(model._openGLRenderWindow);
     newScalarTexture.delete();
     outOfMemoryRefusals.set(
       scalars,

@@ -1,6 +1,7 @@
 import { describe, it, expect, jest, afterEach } from '@jest/globals';
 
 const mockCreate = jest.fn(() => true);
+const mockRelease = jest.fn();
 
 jest.mock('../src/utilities/gpuAllocationTracker', () => ({
   ...jest.requireActual('../src/utilities/gpuAllocationTracker'),
@@ -25,6 +26,7 @@ jest.mock('@kitware/vtk.js/Rendering/OpenGL/Texture', () => {
       extend: (publicAPI, model, initialValues) => {
         actual.extend(publicAPI, model, initialValues);
         publicAPI.create3DFilterableFromDataArray = mockCreate;
+        publicAPI.releaseGraphicsResources = mockRelease;
       },
     },
   };
@@ -74,6 +76,7 @@ describe('a full-resolution reslice texture that runs out of GPU memory', () => 
     checkTextureOutOfMemory.mockReturnValueOnce(true);
     noteTextureAllocation.mockClear();
     mockCreate.mockClear();
+    mockRelease.mockClear();
 
     for (let render = 0; render < 5; render++) {
       expect(
@@ -84,6 +87,8 @@ describe('a full-resolution reslice texture that runs out of GPU memory', () => 
     expect(checkTextureOutOfMemory).toHaveBeenCalledTimes(1);
     expect(noteTextureAllocation).toHaveBeenCalledTimes(1);
     expect(mockCreate).toHaveBeenCalledTimes(1);
+    /** The GL texture goes, not only the vtk.js object. */
+    expect(mockRelease).toHaveBeenCalledWith(model._openGLRenderWindow);
   });
 
   it('reports one failure for all the viewports that share the scalars', () => {
