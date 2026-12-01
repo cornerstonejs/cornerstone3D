@@ -5,6 +5,7 @@ import {
   getVolume3DInteractivePresentSize,
   getVolume3DTargetFps,
   getVolume3DTargetFpsSnapshot,
+  isVolume3DFrameTimed,
   recordVolume3DPresent,
   setVolume3DTargetFps,
   setVolume3DTargetFpsEnabled,
@@ -128,7 +129,7 @@ describe('Volume3D interactive quality', () => {
       now += idleMs;
       getVolume3DInteractivePresentSize(viewport, 1000, 1000);
       now += renderMs;
-      recordVolume3DPresent(viewport);
+      recordVolume3DPresent(viewport, renderMs);
     };
 
     beginVolume3DInteraction(viewport);
@@ -146,26 +147,23 @@ describe('Volume3D interactive quality', () => {
     expect(after.budgetPx).toBeGreaterThanOrEqual(before);
   });
 
-  it('counts the GPU wait in the render cost', () => {
-    let now = 1000;
-    jest.spyOn(performance, 'now').mockImplementation(() => now);
-    const { viewport } = makeViewport('gpu');
-    const waitForGpu = jest.fn(() => {
-      now += 40; // the GPU finishes the ray cast after the CPU returned
-    });
-
+  it('takes the loop cost of each timed frame, and nothing from an untimed one', () => {
+    const { viewport } = makeViewport('loop');
     beginVolume3DInteraction(viewport);
     for (let i = 0; i < 4; i++) {
       getVolume3DInteractivePresentSize(viewport, 1000, 1000);
-      now += 1;
-      recordVolume3DPresent(viewport, waitForGpu);
+      expect(isVolume3DFrameTimed(viewport)).toBe(true);
+      recordVolume3DPresent(viewport, 41);
+      expect(isVolume3DFrameTimed(viewport)).toBe(false);
     }
-    expect(getVolume3DTargetFpsSnapshot('gpu').emaMs).toBeCloseTo(41);
+    const snapshot = getVolume3DTargetFpsSnapshot('loop');
+    expect(snapshot.emaMs).toBeCloseTo(41);
 
-    // No wait for a frame that was not timed (no present-size call).
-    waitForGpu.mockClear();
-    recordVolume3DPresent(viewport, waitForGpu);
-    expect(waitForGpu).not.toHaveBeenCalled();
+    // A loop that did not draw a Target FPS frame of this viewport.
+    recordVolume3DPresent(viewport, 500);
+    expect(getVolume3DTargetFpsSnapshot('loop').dragFrames).toBe(
+      snapshot.dragFrames
+    );
   });
 
   it('does not apply the same measurement again at mouseup', () => {
@@ -179,7 +177,7 @@ describe('Volume3D interactive quality', () => {
     for (let i = 0; i < 100 && budget === start; i++) {
       getVolume3DInteractivePresentSize(viewport, 1000, 1000);
       now += 10;
-      recordVolume3DPresent(viewport);
+      recordVolume3DPresent(viewport, 10);
       now += 10;
       budget = getVolume3DTargetFpsSnapshot('mouseup').budgetPx;
     }
@@ -199,7 +197,7 @@ describe('Volume3D interactive quality', () => {
     for (let i = 0; i < 3; i++) {
       getVolume3DInteractivePresentSize(viewport, 1000, 1000);
       now += 10;
-      recordVolume3DPresent(viewport);
+      recordVolume3DPresent(viewport, 10);
     }
     endVolume3DInteraction(viewport);
     expect(getVolume3DTargetFpsSnapshot('short').budgetPx).toBeGreaterThan(

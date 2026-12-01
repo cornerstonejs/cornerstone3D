@@ -31,6 +31,7 @@ import { getViewportClassForInput } from './helpers/viewportTypeToViewportClass'
 import { isGenericViewport } from '../utilities/viewportCapabilities';
 import {
   getVolume3DInteractivePresentSize,
+  isVolume3DFrameTimed,
   peekVolume3DInteractivePresentSize,
   recordVolume3DPresent,
 } from './helpers/volume3DTargetFps';
@@ -51,6 +52,20 @@ const syncPixel = new Uint8Array(4);
  * and a drawImage into a GPU-accelerated 2D canvas does not wait either.
  */
 function waitForGpu(gl: WebGLRenderingContext | WebGL2RenderingContext) {
+  if (
+    typeof WebGL2RenderingContext !== 'undefined' &&
+    gl instanceof WebGL2RenderingContext
+  ) {
+    // A bound pack buffer turns the read into an error that does not sync.
+    const read = gl.getParameter(gl.READ_FRAMEBUFFER_BINDING);
+    const pack = gl.getParameter(gl.PIXEL_PACK_BUFFER_BINDING);
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+    gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, syncPixel);
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, pack);
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, read);
+    return;
+  }
   const bound = gl.getParameter(gl.FRAMEBUFFER_BINDING);
   gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, syncPixel);
@@ -397,7 +412,42 @@ class ContextPoolRenderingEngine extends BaseRenderingEngine {
     this._notifyFidelityOfRenderedViewports(
       viewportsToRender.filter((_vp, index) => !waiting[index])
     );
+
+    this._recordVolume3DFrameCost(viewportsToRender, renderStart);
   };
+
+  /**
+   * Target FPS cost of this loop: from its start to its end, after the GPU
+   * finished every context the loop drew on. It covers all viewports of the
+   * frame and the work of the IMAGE_RENDERED handlers; annotation drawing will
+   * count once it runs inside this loop.
+   */
+  private _recordVolume3DFrameCost(
+    viewports: IViewport[],
+    loopStart: number
+  ): void {
+    const timed = viewports.filter(isVolume3DFrameTimed);
+    if (!timed.length || !this.contextPool) {
+      return;
+    }
+    const contextIndices = new Set(
+      viewports.map((vp) => this.contextPool.getContextIndexForViewport(vp.id))
+    );
+    contextIndices.forEach((index) => {
+      if (index === undefined) {
+        return;
+      }
+      const gl = this.contextPool
+        .getContextByIndex(index)
+        ?.context.getOpenGLRenderWindow()
+        .get3DContext();
+      if (gl) {
+        waitForGpu(gl);
+      }
+    });
+    const frameMs = performance.now() - loopStart;
+    timed.forEach((vp) => recordVolume3DPresent(vp, frameMs));
+  }
 
   /**
    * Runs for each viewport that goes, by a removal or by a reset of the layout
@@ -587,7 +637,6 @@ class ContextPoolRenderingEngine extends BaseRenderingEngine {
     const offScreenCanvas = context.canvas;
 
     const eventDetail = this._copyToOnscreenCanvas(viewport, offScreenCanvas);
-    recordVolume3DPresent(viewport, () => waitForGpu(context));
 
     return eventDetail;
   }

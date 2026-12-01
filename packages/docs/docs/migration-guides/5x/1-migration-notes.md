@@ -210,8 +210,10 @@ runtime behavior is unaffected — but if you see missing types, switch to
 The legacy `VolumeViewport3D` now controls the interactive quality during
 rotate, pan, zoom, and crop. The tools no longer change the mapper directly.
 
-- **Target FPS (the default):** during a drag, the viewport measures the render
-  cost of each frame. It lowers the ray-cast steps first, then the render
+- **Target FPS (the default):** during a drag, the rendering engine measures
+  the cost of each frame: the whole render loop, with every viewport that the
+  loop draws and the GPU time. Idle time between frames does not count. The
+  viewport lowers the ray-cast steps first, then the render
   resolution (down to 0.35), so that a frame takes no more time than the Target
   FPS allows. The target is `rendering.volumeRendering.interactiveTargetFps`
   (default 20 FPS, clamped to 1–60). On fast hardware, the first drag on

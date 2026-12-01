@@ -98,8 +98,8 @@ type Volume3DTargetFpsEntry = {
   interacting: boolean;
   fpsBudget: FpsBudget;
   emaMs: number;
-  /** Start time of the current interactive render; 0 when none is pending. */
-  renderStartMs: number;
+  /** True after a Target FPS frame was drawn and before its cost is recorded. */
+  timedFrame: boolean;
   lastBudgetUpdateAtMs: number;
   /** Render samples since the last budget.update in this drag. */
   samplesSinceUpdate: number;
@@ -199,7 +199,7 @@ function ensureEntry(
       startPx,
     }),
     emaMs: 0,
-    renderStartMs: 0,
+    timedFrame: false,
     lastBudgetUpdateAtMs: 0,
     samplesSinceUpdate: 0,
     dragFrameCount: 0,
@@ -473,7 +473,7 @@ export function beginVolume3DInteraction(
 
   entry.interacting = true;
   entry.lastPresentSize = null;
-  entry.renderStartMs = 0;
+  entry.timedFrame = false;
 
   if (isTargetFpsPolicyActive(entry)) {
     // A configuration change takes effect at the next drag.
@@ -536,7 +536,7 @@ export function endVolume3DInteraction(viewport: IViewport): boolean {
   entry.baselineMappers = [];
   entry.interacting = false;
   entry.skipNextSample = false;
-  entry.renderStartMs = 0;
+  entry.timedFrame = false;
   entry.lastPresentSize = null;
   entry.lastLod = {
     scale: 1,
@@ -548,7 +548,7 @@ export function endVolume3DInteraction(viewport: IViewport): boolean {
 
 /**
  * Interactive present size for ContextPool (smaller GL rect during Target FPS).
- * Called just before the VTK render; it also starts the render-cost timer.
+ * Called just before the VTK render; it marks the frame as timed.
  * Returns null when Target FPS is not active or the viewport is not dragged.
  */
 export function getVolume3DInteractivePresentSize(
@@ -561,7 +561,7 @@ export function getVolume3DInteractivePresentSize(
     return null;
   }
 
-  entry.renderStartMs = performance.now();
+  entry.timedFrame = true;
   const lod = computeLod(entry, viewport);
   entry.lastLod = lod;
   applySampleDistanceForLod(entry, lod);
@@ -593,34 +593,39 @@ export function peekVolume3DInteractivePresentSize(
   return entry.lastPresentSize ?? null;
 }
 
+/** True when the viewport drew a Target FPS frame whose cost is not recorded yet. */
+export function isVolume3DFrameTimed(viewport: IViewport): boolean {
+  const entry = entries.get(viewport);
+  return Boolean(
+    entry?.timedFrame && entry.interacting && isTargetFpsPolicyActive(entry)
+  );
+}
+
 /**
- * Record the render cost of an interactive frame after the ContextPool blit,
- * and steer budgetPx. The cost runs from getVolume3DInteractivePresentSize to
- * the return of `waitForGpu`, so it includes the GPU work of the frame. A blit
- * by itself does not wait for the GPU when the 2D canvas is GPU-accelerated.
- * `waitForGpu` runs only for a timed frame. Every timed frame is a sample
- * (only the first frame of a drag is skipped), so a fast machine measures its
- * low cost and grows the budget. Idle time between frames is not counted.
+ * Record the cost of the render loop that drew a Target FPS frame, and steer
+ * budgetPx. The engine measures `frameMs` from the start of its render loop to
+ * the end of that loop, after the GPU finished every context the loop drew on.
+ * So the cost includes every viewport of the frame and the GPU time. Every
+ * timed frame is a sample (only the first frame of a drag is skipped), so a
+ * fast machine measures its low cost and grows the budget. Idle time between
+ * frames is not counted.
  */
 export function recordVolume3DPresent(
   viewport: IViewport,
-  waitForGpu?: () => void
+  frameMs: number
 ): void {
   const entry = entries.get(viewport);
   if (!entry?.interacting || !isTargetFpsPolicyActive(entry)) {
     return;
   }
 
-  const timed = entry.renderStartMs > 0;
-  if (timed) {
-    waitForGpu?.();
-  }
-  const now = performance.now();
-  const renderMs = now - entry.renderStartMs;
-  entry.renderStartMs = 0;
+  const timed = entry.timedFrame;
+  entry.timedFrame = false;
+  const renderMs = frameMs;
   if (!timed || !(renderMs > 0) || !Number.isFinite(renderMs)) {
     return;
   }
+  const now = performance.now();
   if (entry.skipNextSample) {
     // The first frame of a drag carries one-time setup cost.
     entry.skipNextSample = false;
