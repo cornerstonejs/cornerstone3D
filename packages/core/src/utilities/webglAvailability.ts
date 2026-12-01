@@ -54,6 +54,20 @@ const CHROME_CHECK_DELAY_MS = 1000;
 const CHROME_RECHECK_MS = 30 * 1000;
 
 /**
+ * How many checks at the end of a Chromium wait find the block before the
+ * page stops waiting: 3 minutes after the first wait.
+ */
+const MAX_CHROME_RECHECKS = 6;
+
+/**
+ * Set when Chromium refused WebGL through a full wait and its checks: WebGL
+ * is off on the device (no GPU acceleration), not blocked for the site. A
+ * refused context then needs a sign of a block to start a wait. A created
+ * context removes it.
+ */
+export const WEBGL_UNAVAILABLE_KEY = 'cornerstone3D.webglUnavailable';
+
+/**
  * True to detect the block of Chromium with a test context after a failure.
  * False writes a wait of two minutes right after any failure in Chromium,
  * for a device where the test context itself extends the block.
@@ -75,6 +89,10 @@ let localFailureTimes: number[] = [];
 /** How many waits ended in this tab, so a refusal can expire at an end. */
 let waitEnds = 0;
 let chromeCheckTimer: ReturnType<typeof setTimeout> | undefined;
+/** The checks of the running Chromium wait that found the block. */
+let chromeRechecks = 0;
+/** `WEBGL_UNAVAILABLE_KEY` of this tab, for a store that refuses the write. */
+let webglUnavailable = false;
 
 const REASONS: WebGLBlockReason[] = ['chrome', 'cooldown', 'calibration'];
 
@@ -131,6 +149,7 @@ function announce(block: WebGLBlock | undefined, sourceTab: 'self' | 'other') {
 
   waiters = [];
   waitEnds++;
+  chromeRechecks = 0;
   triggerEvent(eventTarget, Events.WEBGL_AVAILABILITY_CHANGED, {
     blocked: false,
     sourceTab,
@@ -157,9 +176,14 @@ function endWait(): void {
   }
 
   if (announced?.reason === 'chrome' && isChromium() && !canCreateContext()) {
-    startWebGLBlock(Date.now() + CHROME_RECHECK_MS, 'chrome');
+    if (chromeRechecks < MAX_CHROME_RECHECKS) {
+      chromeRechecks++;
+      startWebGLBlock(Date.now() + CHROME_RECHECK_MS, 'chrome');
 
-    return;
+      return;
+    }
+
+    noteWebGLUnavailable();
   }
 
   try {
@@ -492,13 +516,55 @@ function noteContextCreationRefused(
 
   const recent = recentFailureTimes(Date.now());
 
-  if (!blockMessage && !hadWebGL && !recent.length) {
+  if (
+    !blockMessage &&
+    !(hadWebGL && !isWebGLKnownUnavailable()) &&
+    !recent.length
+  ) {
     return;
   }
 
   const lastFailure = recent.length ? Math.max(...recent) : Date.now();
 
   startWebGLBlock(lastFailure + WEBGL_BLOCK_MS, 'chrome');
+}
+
+/** Stores that WebGL is off on the device; see `WEBGL_UNAVAILABLE_KEY`. */
+function noteWebGLUnavailable(): void {
+  webglUnavailable = true;
+  log.warn(
+    'Chromium refused WebGL through a full wait; WebGL is taken as off on this device until a context is created'
+  );
+
+  try {
+    getCapabilityStorage().setItem(WEBGL_UNAVAILABLE_KEY, String(Date.now()));
+  } catch {
+    /** The other tabs then find it at their own end of the wait. */
+  }
+}
+
+/** True when a page found WebGL off on the device; see `WEBGL_UNAVAILABLE_KEY`. */
+function isWebGLKnownUnavailable(): boolean {
+  if (webglUnavailable) {
+    return true;
+  }
+
+  try {
+    return Boolean(getCapabilityStorage().getItem(WEBGL_UNAVAILABLE_KEY));
+  } catch {
+    return false;
+  }
+}
+
+/** Notes a created WebGL context, which shows that WebGL is on again. */
+function noteWebGLContextCreated(): void {
+  webglUnavailable = false;
+
+  try {
+    getCapabilityStorage().removeItem(WEBGL_UNAVAILABLE_KEY);
+  } catch {
+    /** A store that refuses the removal refused the write too. */
+  }
 }
 
 /**
@@ -510,6 +576,8 @@ function resetWebGLAvailability(): void {
   endTimer = undefined;
   clearTimeout(chromeCheckTimer);
   chromeCheckTimer = undefined;
+  chromeRechecks = 0;
+  webglUnavailable = false;
   announced = undefined;
   waiters = [];
   localFailureTimes = [];
@@ -524,6 +592,7 @@ export {
   endWebGLBlock,
   noteGpuMemoryFailure,
   noteContextCreationRefused,
+  noteWebGLContextCreated,
   canCreateContext,
   resetWebGLAvailability,
 };

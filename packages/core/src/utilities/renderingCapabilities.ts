@@ -22,6 +22,7 @@ import type {
 import {
   isWebGLBlocked,
   noteContextCreationRefused,
+  noteWebGLContextCreated,
 } from './webglAvailability';
 
 const log = coreLog.getLogger('utilities', 'renderingCapabilities');
@@ -479,6 +480,7 @@ function getWebGLContextInfo(): WebGLContextInfo {
     }
 
     info.webgl = true;
+    noteWebGLContextCreated();
     info.maxTextureSize = Number(gl.getParameter(gl.MAX_TEXTURE_SIZE)) || 0;
 
     /**

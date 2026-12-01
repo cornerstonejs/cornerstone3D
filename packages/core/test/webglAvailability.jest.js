@@ -10,6 +10,7 @@ import {
   GPU_FAILURE_TIMES_KEY,
   WEBGL_BLOCK_KEY,
   WEBGL_BLOCK_MS,
+  WEBGL_UNAVAILABLE_KEY,
   endWebGLBlock,
   getWebGLBlock,
   isWebGLBlocked,
@@ -320,6 +321,65 @@ describe('the block of Chromium', () => {
       until: Date.now() - 20000 + WEBGL_BLOCK_MS,
       reason: 'chrome',
     });
+  });
+
+  /** WebGL off on the device: the end of the wait plus six checks of 30 s. */
+  const UNTIL_GIVE_UP_MS = 1000 + 6 * 30000;
+
+  it('stops waiting after six checks that find the block, and starts no wait at the next refusal', () => {
+    mockContexts(false);
+    startWebGLBlock(Date.now() + 1000, 'chrome');
+    jest.advanceTimersByTime(UNTIL_GIVE_UP_MS - 1);
+
+    expect(isWebGLBlocked()).toBe(true);
+
+    jest.advanceTimersByTime(1);
+
+    expect(isWebGLBlocked()).toBe(false);
+    expect(availability[availability.length - 1].blocked).toBe(false);
+    expect(window.localStorage.getItem(WEBGL_UNAVAILABLE_KEY)).not.toBeNull();
+
+    /** A device that had WebGL: alone, that no longer starts a wait. */
+    noteContextCreationRefused('', true);
+
+    expect(isWebGLBlocked()).toBe(false);
+
+    noteContextCreationRefused('Web page caused context loss and was blocked');
+
+    expect(getWebGLBlock()?.reason).toBe('chrome');
+  });
+
+  it('forgets that WebGL is off once a context is created', () => {
+    window.localStorage.setItem(WEBGL_UNAVAILABLE_KEY, String(Date.now()));
+    mockContexts(true);
+    detectRenderingCapabilities();
+
+    expect(window.localStorage.getItem(WEBGL_UNAVAILABLE_KEY)).toBeNull();
+
+    mockContexts(false);
+    noteContextCreationRefused('', true);
+
+    expect(getWebGLBlock()?.reason).toBe('chrome');
+  });
+
+  it('switches a page that started during the wait to CPU rendering when WebGL stays off', async () => {
+    mockContexts(false);
+    startWebGLBlock(Date.now() + 1000, 'chrome');
+    init.resetInitialization();
+
+    try {
+      init.init();
+
+      expect(init.getShouldUseCPURendering()).toBe(false);
+
+      jest.advanceTimersByTime(UNTIL_GIVE_UP_MS);
+      await Promise.resolve();
+
+      expect(init.getShouldUseCPURendering()).toBe(true);
+    } finally {
+      init.setUseCPURendering(false, false);
+      init.resetInitialization();
+    }
   });
 });
 

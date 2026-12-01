@@ -270,7 +270,11 @@ approach appears, as long as the user requirements stay satisfied.
     sign of a block: a block message, a failure of the last two minutes, or
     a renderer that a page found before. Without one, for example with WebGL
     turned off, the page has no WebGL. At the end of a `chrome` wait the test
-    context runs again, and a refusal adds 30 s;
+    context runs again, and a refusal adds 30 s, at most six times. After
+    the sixth refusal the wait ends, and `cornerstone3D.webglUnavailable`
+    records that WebGL is off on the device: a renderer that a page found
+    before is then no sign of a block, until a detection creates a context
+    and removes the key;
   - before each step of a calibration run (`calibration`).
 
   Another tab follows the wait through the `storage` event. A store that
@@ -297,7 +301,9 @@ approach appears, as long as the user requirements stay satisfied.
 
   When the wait ends, `whenWebGLAvailable()` resolves and every rendering
   engine renders, once the current task ends, so a read of the wait during a
-  render that ends it still gets a frame. (GPULIM-U-17, GPULIM-U-18)
+  render that ends it still gets a frame. `init` of a page that started
+  during the wait detects again then, and calls `setUseCPURendering(true)`
+  when the profile has no WebGL. (GPULIM-U-17, GPULIM-U-18)
 
 ## The calibration run and the status
 

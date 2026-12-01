@@ -116,7 +116,9 @@ Related documents:
   viewer states that (`mustReload`), and the application reloads the page
   then. The viewer never reloads a page.
 - **GPULIM-U-18** While WebGL waits, a page keeps GPU rendering. It does not
-  switch to CPU rendering by itself.
+  switch to CPU rendering by itself. A wait has an end: when the device still
+  has no WebGL after it, the page uses CPU rendering, as a page that starts
+  with no WebGL does.
 - **GPULIM-U-19** After a failure, the user can start one calibration run,
   after a warning that the run causes a failure and the wait. The run finds
   the largest memory that works, and the result is offered as a limit.
