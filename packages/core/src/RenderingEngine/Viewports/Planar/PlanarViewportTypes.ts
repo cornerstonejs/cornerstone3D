@@ -410,6 +410,13 @@ export interface PlanarViewState {
   flipHorizontal?: boolean;
   flipVertical?: boolean;
   displayArea?: PlanarDisplayArea;
+  /**
+   * The dimension group that the viewport shows of a dynamic (4D) volume,
+   * from 1. Undefined: the viewport shows the dimension group of the volume
+   * (`volume.dimensionGroupNumber`) and follows its changes. A number that
+   * the volume does not have shows the dimension group of the volume too.
+   */
+  dimensionGroupNumber?: number;
 }
 
 export interface PlanarResolvedICamera extends ICamera<PlanarScaleInput> {

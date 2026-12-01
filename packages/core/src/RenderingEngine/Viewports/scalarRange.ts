@@ -24,7 +24,7 @@ export function getImageScalarRange(
  * The range of the values of a whole volume, as its voxel manager knows it
  * (`voxelManager.getRange()`): the range over the images of the volume that
  * have arrived, from the pixel values that their loader gave, or over the
- * images of the time point on display of a dynamic volume. Undefined while
+ * images of the active dimension group of a dynamic volume. Undefined while
  * the volume loads and no image of it has arrived (its voxel manager then
  * gives `[0, 0]`), and for a voxel manager without `getRange`.
  */

@@ -5,7 +5,7 @@ import { updateStackSegmentationState } from '../helpers/updateStackSegmentation
 import type { LabelmapSegmentationDataVolume } from '../../../types/LabelmapTypes';
 import { getDynamicLabelmapImageIds } from '../labelmapModel/dynamicLabelmapVolume';
 
-/** The labelmap images of a volume; every time point of a 4D labelmap. */
+/** The labelmap images of a volume; every dimension group of a 4D labelmap. */
 function getStackImageIds(segmentationVolume: Types.IImageVolume): string[] {
   return (
     getDynamicLabelmapImageIds(segmentationVolume) ??

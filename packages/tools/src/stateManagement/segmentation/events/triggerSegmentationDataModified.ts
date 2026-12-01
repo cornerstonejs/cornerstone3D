@@ -3,15 +3,15 @@ import { triggerEvent, eventTarget } from '@cornerstonejs/core';
 import { Events } from '../../../enums';
 import type { SegmentationDataModifiedEventDetail } from '../../../types/EventTypes';
 import { setSegmentationDirty } from '../../../utilities/segmentation/utilities';
-import { getDynamicLabelmapTimePointForSegmentation } from '../labelmapModel/dynamicLabelmapVolume';
+import { getDynamicLabelmapDimensionGroupForSegmentation } from '../labelmapModel/dynamicLabelmapVolume';
 
 /**
  * Trigger an event that a segmentation data has been modified
  * @param segmentationId - The Id of segmentation
  * @param options.voxelsUnchanged - the event announces a new view of the
  * segmentation and no voxel changed, so labelmap volumes skip re-reducing
- * @param options.dimensionGroupNumber - the time point of the change. The
- * default for a 4D labelmap is the time point that the labelmap shows.
+ * @param options.dimensionGroupNumber - the dimension group of the change. The
+ * default for a 4D labelmap is the dimension group that the labelmap shows.
  */
 export function triggerSegmentationDataModified(
   segmentationId: string,
@@ -19,7 +19,7 @@ export function triggerSegmentationDataModified(
   segmentIndex?: number,
   {
     voxelsUnchanged,
-    dimensionGroupNumber = getDynamicLabelmapTimePointForSegmentation(
+    dimensionGroupNumber = getDynamicLabelmapDimensionGroupForSegmentation(
       segmentationId
     ),
   }: { voxelsUnchanged?: boolean; dimensionGroupNumber?: number } = {}

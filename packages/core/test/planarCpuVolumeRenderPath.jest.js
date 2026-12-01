@@ -503,7 +503,7 @@ describe('CanvasCpuSliceRenderPath', () => {
     expect(rendering.qualityPending).toBe(false);
   });
 
-  it('samples again and renders when the time point of a dynamic volume changes', async () => {
+  it('samples again and renders when the dimension group of a dynamic volume changes', async () => {
     const volume = createTestVolume({ dynamic: true });
     const { attachment, ctx, rendering } = await mount({
       volume,

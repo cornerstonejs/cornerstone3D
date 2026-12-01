@@ -602,12 +602,12 @@ describe('sample step', () => {
     sampler.sample(volume, axialCamera([3.5, 2.5, 8]), nearest);
     sampler.sample(volume, axialCamera([3.5, 2.5, 8]), {
       ...nearest,
-      timePoint: 1,
+      dimensionGroupNumber: 1,
     });
 
     expect(sampler.getStatistics().size).toBe(1);
 
-    sampler.sample(volume, sagittal, { ...nearest, timePoint: 1 });
+    sampler.sample(volume, sagittal, { ...nearest, dimensionGroupNumber: 1 });
 
     expect(sampler.getStatistics().size).toBe(1);
     expect(sampleSpy).toHaveBeenCalledTimes(5);
@@ -626,7 +626,7 @@ describe('sample step', () => {
     );
   });
 
-  it('samples again when the interpolation, the slab or the time point changes', () => {
+  it('samples again when the interpolation, the slab or the dimension group changes', () => {
     const sampler = new PlanarSliceSampler();
     const camera = axialCamera();
 
@@ -643,7 +643,7 @@ describe('sample step', () => {
     sampler.sample(volume, camera, {
       ...linear,
       slab: { thickness: 6, blendMode: BlendModes.MINIMUM_INTENSITY_BLEND },
-      timePoint: 2,
+      dimensionGroupNumber: 2,
     });
 
     expect(sampleSpy).toHaveBeenCalledTimes(5);
@@ -959,7 +959,7 @@ describe('sample step', () => {
     expect(getPlanarCpuSliceInputs(volume, undefined)).toEqual({
       interpolationType: InterpolationType.LINEAR,
       slab: undefined,
-      timePoint: undefined,
+      dimensionGroupNumber: undefined,
     });
     expect(
       getPlanarCpuSliceInputs(volume, {
@@ -969,7 +969,7 @@ describe('sample step', () => {
     ).toEqual({
       interpolationType: InterpolationType.NEAREST,
       slab: { thickness: 4, blendMode: BlendModes.AVERAGE_INTENSITY_BLEND },
-      timePoint: undefined,
+      dimensionGroupNumber: undefined,
     });
 
     const dynamicVolume = {
@@ -981,7 +981,7 @@ describe('sample step', () => {
     expect(
       getPlanarCpuSliceInputs(dynamicVolume, {
         blendMode: BlendModes.MAXIMUM_INTENSITY_BLEND,
-      }).timePoint
+      }).dimensionGroupNumber
     ).toBe(3);
   });
 
@@ -1922,7 +1922,7 @@ describe('PlanarViewport with slice first (render path)', () => {
     expect(remount).toHaveBeenCalledTimes(1);
   });
 
-  it('samples again when the volume changes, and when the time point changes', async () => {
+  it('samples again when the volume changes, and when the dimension group changes', async () => {
     await mount();
     sampleSpy.mockClear();
 

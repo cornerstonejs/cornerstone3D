@@ -69,6 +69,10 @@ abstract class BaseRenderingEngine {
   protected _needsRender = new Set<string>();
   /** The tasks that run at the start of the next frame (`runBeforeNextRender`). */
   protected _beforeRenderTasks = new Set<() => void>();
+  /** The tasks that run after each frame that drew (`registerAfterRenderTask`). */
+  protected _afterRenderTasks = new Set<
+    (renderedViewportIds: ReadonlyArray<string>) => void
+  >();
   protected _animationFrameSet = false;
   protected _animationFrameHandle: number | null = null;
   /**
@@ -427,6 +431,29 @@ abstract class BaseRenderingEngine {
   }
 
   /**
+   * Registers a task that runs after each frame of this engine that drew
+   * viewports, with the ids of the viewports that the frame drew. It runs
+   * synchronously in the animation frame of the draw, right after the
+   * `IMAGE_RENDERED` events of that frame and before the frame returns, so
+   * what it draws over a viewport shows in the same frame as the pixels of
+   * the viewport. It is the counterpart of the tasks that run before a
+   * frame. A task runs at every such frame until the returned function
+   * removes it; a task that throws is logged and the frame goes on.
+   *
+   * @param task - What to run, with the ids of the viewports that the frame drew
+   * @returns A function that removes the task
+   */
+  public registerAfterRenderTask(
+    task: (renderedViewportIds: ReadonlyArray<string>) => void
+  ): () => void {
+    this._afterRenderTasks.add(task);
+
+    return () => {
+      this._afterRenderTasks.delete(task);
+    };
+  }
+
+  /**
    * destroy the rendering engine. It will remove all the viewports and,
    * if the rendering engine is using the GPU, it will also destroy the GPU
    * resources.
@@ -461,6 +488,7 @@ abstract class BaseRenderingEngine {
     }
 
     renderingEngineCache.delete(this.id);
+    this._afterRenderTasks.clear();
 
     this.hasBeenDestroyed = true;
   }
@@ -729,6 +757,36 @@ abstract class BaseRenderingEngine {
         task();
       } catch (error) {
         log.error('A task before the render of a frame failed', error);
+      }
+    });
+  }
+
+  /**
+   * Runs the tasks of `registerAfterRenderTask` with the ids of the
+   * viewports that a frame drew, in the order they were registered. A frame
+   * that drew no viewport runs none. A task that an earlier task removes does
+   * not run; a task that one of them registers runs from the next frame.
+   */
+  protected _runAfterRenderTasks(
+    viewports: ReadonlyArray<{ id: string }>
+  ): void {
+    if (!this._afterRenderTasks.size || !viewports.length) {
+      return;
+    }
+
+    const renderedViewportIds = Object.freeze(
+      viewports.map((viewport) => viewport.id)
+    );
+
+    [...this._afterRenderTasks].forEach((task) => {
+      if (!this._afterRenderTasks.has(task)) {
+        return;
+      }
+
+      try {
+        task(renderedViewportIds);
+      } catch (error) {
+        log.error('A task after the render of a frame failed', error);
       }
     });
   }

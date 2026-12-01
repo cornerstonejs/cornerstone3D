@@ -21,7 +21,9 @@ import type { EffectiveRenderBackend } from '../../../types/RenderBackendRegistr
 import type {
   ActorEntry,
   CPUIImageData,
+  EventTypes,
   ICamera,
+  IDynamicImageVolume,
   IImage,
   IImageData,
   IStackInput,
@@ -96,6 +98,10 @@ import {
 } from './planarRenderPathSelector';
 import type { SelectedPlanarRenderPath } from './planarRenderPathSelector';
 import { clonePlanarOrientation } from './planarOrientationAndScaling';
+import {
+  getOwnDimensionGroupNumber,
+  getShownDimensionGroupNumber,
+} from './planarDimensionGroup';
 import { resolveSlabThickness } from './planarVolumeSliceBlendMode';
 import {
   getPlanarRotationAfterFlips,
@@ -203,6 +209,12 @@ export type PlanarResetViewStateOptions = {
   resetZoom?: boolean;
   resetOrientation?: boolean;
   resetFlip?: boolean;
+  /**
+   * Puts the viewport back on the dimension group of its dynamic volume
+   * (`PlanarViewState.dimensionGroupNumber` undefined). True by default; a
+   * reset for a resize keeps the dimension group.
+   */
+  resetDimensionGroup?: boolean;
 };
 
 const log = coreLog.getLogger('RenderingEngine', 'PlanarViewport');
@@ -806,6 +818,10 @@ class PlanarViewport extends BaseViewport<
     this.element.setAttribute(
       'data-rendering-engine-uid',
       this.renderingEngineId
+    );
+    eventTarget.addEventListener(
+      Events.DYNAMIC_VOLUME_DIMENSION_GROUP_CHANGED,
+      this.onVolumeDimensionGroupChanged
     );
     this.resize();
   }
@@ -1657,7 +1673,7 @@ class PlanarViewport extends BaseViewport<
    *   voxel manager knows it (`voxelManager.getRange()`). While the volume
    *   loads it is the range of the images that have arrived, so it can
    *   grow: read it again at `IMAGE_VOLUME_MODIFIED`. A dynamic volume gives
-   *   the range of its time point on display.
+   *   the range of the dimension group of the volume.
    * - A display set drawn as images (stack mode): the range of the image on
    *   display, its `minPixelValue` and `maxPixelValue`; read it again at
    *   `NEW_IMAGE`.
@@ -2012,6 +2028,7 @@ class PlanarViewport extends BaseViewport<
     }
 
     const startsVolumeMove = this.volumeMovePassNeeded;
+    const previousDimensionGroup = this.getShownDimensionGroup();
 
     if (startsVolumeMove) {
       this.remountRenderHolds += 1;
@@ -2025,7 +2042,97 @@ class PlanarViewport extends BaseViewport<
       this.startRequestedVolumeMoves();
       this.releaseRemountRenderHold();
     }
+
+    if (
+      this.getShownDimensionGroup()?.dimensionGroupNumber !==
+      previousDimensionGroup?.dimensionGroupNumber
+    ) {
+      this.triggerDimensionGroupChangedEvent();
+    }
   }
+
+  /**
+   * The dynamic volume whose dimension group the viewport shows, and that
+   * dimension group (`getShownDimensionGroupNumber`): the volume of the
+   * source when it is dynamic, else the first dynamic volume of an overlay,
+   * as the PET of a fusion. Undefined when the viewport shows no dynamic
+   * volume; a display set drawn as images shows every image of every
+   * dimension group, and no volume.
+   */
+  private getShownDimensionGroup():
+    | { volume: IDynamicImageVolume; dimensionGroupNumber: number }
+    | undefined {
+    const bindings = [this.getCurrentBinding(), ...this.bindings.values()];
+
+    for (const binding of bindings) {
+      if (!binding || isImageRenderMode(binding.rendering?.renderMode)) {
+        continue;
+      }
+
+      const volume = (binding.data as LoadedData<PlanarPayload>).imageVolume;
+      const dimensionGroupNumber = getShownDimensionGroupNumber(
+        this.viewState,
+        volume
+      );
+
+      if (dimensionGroupNumber) {
+        return {
+          volume: volume as IDynamicImageVolume,
+          dimensionGroupNumber,
+        };
+      }
+    }
+  }
+
+  /**
+   * Fires {@link Events.VIEWPORT_DIMENSION_GROUP_CHANGED} on the element of
+   * the viewport and on the event target with the dimension group that the
+   * viewport shows now, unless the viewport was made with the
+   * `suppressEvents` option.
+   */
+  private triggerDimensionGroupChangedEvent(): void {
+    const shown = this.getShownDimensionGroup();
+
+    if (!shown || this.defaultOptions.suppressEvents) {
+      return;
+    }
+
+    const detail: EventTypes.ViewportDimensionGroupChangedEventDetail = {
+      element: this.element,
+      viewportId: this.id,
+      renderingEngineId: this.renderingEngineId,
+      volumeId: shown.volume.volumeId,
+      dimensionGroupNumber: shown.dimensionGroupNumber,
+      numDimensionGroups: shown.volume.numDimensionGroups,
+      followsVolume:
+        getOwnDimensionGroupNumber(this.viewState, shown.volume) === undefined,
+    };
+
+    triggerEvent(this.element, Events.VIEWPORT_DIMENSION_GROUP_CHANGED, detail);
+    triggerEvent(eventTarget, Events.VIEWPORT_DIMENSION_GROUP_CHANGED, detail);
+  }
+
+  /**
+   * A change of the dimension group of a dynamic volume moves a viewport
+   * that shows the volume and has no dimension group of its own: the
+   * viewport tells it with its own event.
+   */
+  private readonly onVolumeDimensionGroupChanged = (evt: Event): void => {
+    const { volumeId } =
+      (evt as CustomEvent<{ volumeId?: string }>).detail ?? {};
+    const shown = this.getShownDimensionGroup();
+
+    if (
+      this.isDestroyed ||
+      !shown ||
+      shown.volume.volumeId !== volumeId ||
+      getOwnDimensionGroupNumber(this.viewState, shown.volume) !== undefined
+    ) {
+      return;
+    }
+
+    this.triggerDimensionGroupChangedEvent();
+  };
 
   setDisplaySetAppearance(props: Partial<PlanarDisplaySetAppearance>): void;
   setDisplaySetAppearance(
@@ -2378,7 +2485,7 @@ class PlanarViewport extends BaseViewport<
   }
 
   /**
-   * Moves the view to the slice, the plane and the time point of a view
+   * Moves the view to the slice, the plane and the dimension group of a view
    * reference. The source stays the source: a reference of an overlay moves
    * the source to the plane and the point of the reference, and no reference
    * makes another display set the source.
@@ -3010,6 +3117,7 @@ class PlanarViewport extends BaseViewport<
       resetZoom = true,
       resetOrientation = true,
       resetFlip = true,
+      resetDimensionGroup = true,
     } = options || {};
     const nextCamera: Partial<PlanarViewState> = {
       rotation: 0,
@@ -3036,6 +3144,10 @@ class PlanarViewport extends BaseViewport<
 
     if (resetPan && resetZoom) {
       nextCamera.displayArea = cloneDisplayArea(this.initialDisplayArea);
+    }
+
+    if (resetDimensionGroup) {
+      nextCamera.dimensionGroupNumber = undefined;
     }
 
     this.setViewState(nextCamera);
@@ -3078,7 +3190,7 @@ class PlanarViewport extends BaseViewport<
    * @returns Always `true` for compatibility with legacy viewport contracts.
    */
   resetViewStateForResize(): boolean {
-    return this.resetViewState();
+    return this.resetViewState({ resetDimensionGroup: false });
   }
 
   // ====================================================================
@@ -3416,6 +3528,10 @@ class PlanarViewport extends BaseViewport<
   }
 
   protected override onDestroy(): void {
+    eventTarget.removeEventListener(
+      Events.DYNAMIC_VOLUME_DIMENSION_GROUP_CHANGED,
+      this.onVolumeDimensionGroupChanged
+    );
     this.clearResolvedViewCache();
     if (this.renderImageObjectDisplaySetId) {
       displaySetRegistry.remove(this.renderImageObjectDisplaySetId);

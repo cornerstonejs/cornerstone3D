@@ -359,7 +359,7 @@ export class BaseStreamingImageVolume
       imageQualityStatus
     );
 
-    // Check if this completes a timepoint (for dynamic volumes)
+    // Check if this completes a dimension group (for dynamic volumes)
     if (this.isDynamicVolume()) {
       this.checkDimensionGroupCompletion(imageIdIndex);
     }
@@ -738,12 +738,12 @@ export class BaseStreamingImageVolume
     this.loadStatus.loading = true;
     this.totalNumFrames = this.imageIds.length;
 
-    // 4D datasets load one time point at a time and the frameIndex is
-    // the position of the imageId in the current time point while the
+    // 4D datasets load one dimension group at a time and the frameIndex is
+    // the position of the imageId in the current dimension group while the
     // imageIdIndex is its absolute position in the array that contains
     // all other imageIds. In a 4D dataset the frameIndex can also be
     // calculated as `imageIdIndex % numFrames` where numFrames is the
-    // number of frames per time point. The frameIndex and imageIdIndex
+    // number of frames per dimension group. The frameIndex and imageIdIndex
     // will be the same when working with 3D datasets.
     const requests = imageIds.map((imageId) => {
       const imageIdIndex = this.getImageIdIndex(imageId);

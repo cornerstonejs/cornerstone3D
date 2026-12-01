@@ -81,6 +81,13 @@ export interface vtkStreamingOpenGLTexture extends vtkOpenGLTexture {
   setStatistic: (statistic: VoxelStatistic) => void;
   /** The statistic that this texture holds. */
   getStatistic: () => VoxelStatistic | null | undefined;
+  /**
+   * States the dimension group of a dynamic volume that this texture holds;
+   * undefined holds the dimension group of the volume.
+   */
+  setDimensionGroupNumber: (dimensionGroupNumber: number | undefined) => void;
+  /** The dimension group that this texture holds, see `setDimensionGroupNumber`. */
+  getDimensionGroupNumber: () => number | undefined;
 }
 
 /** The base class for volume data. It includes the volume metadata
@@ -158,16 +165,6 @@ export class ImageVolume {
   /** The number of components of one voxel, which gives the cost of a texture. */
   private _numberOfComponents: number;
 
-  /**
-   * Calculates the number of time points to be the number of dimension groups
-   * as a fallback for existing handling.
-   * @deprecated
-   */
-  get numTimePoints(): number {
-    return typeof this.numDimensionGroups === 'number'
-      ? this.numDimensionGroups
-      : 1;
-  }
   numFrames = null as number;
   suppressWarnings: boolean;
 
@@ -695,11 +692,7 @@ export class ImageVolume {
 
   /** return true if it is a 4D volume or false if it is 3D volume */
   public isDynamicVolume(): boolean {
-    if (this.numTimePoints) {
-      return this.numTimePoints > 1;
-    }
-
-    return false;
+    return this.numDimensionGroups > 1;
   }
 
   /**
@@ -773,7 +766,7 @@ export class ImageVolume {
   /**
    * Returns the number of frames stored in a scalarData object. The number of
    * frames is equal to the number of images for 3D volumes or the number of
-   * frames per time poins for 4D volumes.
+   * frames per dimension group for 4D volumes.
    * @returns number of frames per volume
    */
   private _getNumFrames(): number {
@@ -781,7 +774,7 @@ export class ImageVolume {
       return this.imageIds.length;
     }
 
-    return this.numTimePoints;
+    return this.numDimensionGroups;
   }
 
   /**

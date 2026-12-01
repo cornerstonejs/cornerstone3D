@@ -27,7 +27,6 @@ import {
 } from '../../helpers/renderBackendRegistry';
 import { getViewportLocalFrameOfReferenceUID } from '../../helpers/getViewportLocalFrameOfReferenceUID';
 import {
-  getDimensionGroupReferenceContext,
   isViewReferenceViewable,
   type ViewReferenceContext,
 } from '../viewReferenceCompatibility';
@@ -35,6 +34,7 @@ import type { LoadedData } from '../ViewportArchitectureTypes';
 import type { PlanarRendering } from './planarRuntimeTypes';
 import { getVolumeImageIdIndexWorldPoint } from './planarSliceBasis';
 import {
+  getPlanarDimensionGroupReferenceContext,
   getPlanarReferencedImageId,
   getPlanarViewReference,
   getPlanarViewReferenceId,
@@ -233,12 +233,15 @@ class PlanarViewReferenceController {
   }
 
   /**
-   * Selects the time point of a reference on the dynamic volume that it
-   * names, or on the volume on display when it names none: the time point
-   * belongs to the referenced volume, for example the PET of a fusion. As on
-   * the legacy volume viewport, the reference must be in the frame of
-   * reference of the viewport and its time point one of the volume. A stack
-   * shows no volume, so it selects nothing.
+   * Selects the dimension group of a reference for this viewport alone: the
+   * dimension group of the dynamic volume that the reference names, or of
+   * the volume on display when it names none, for example the PET of a
+   * fusion. The viewport keeps it as its own (`PlanarViewState`
+   * `dimensionGroupNumber`); the volume and the other viewports of the
+   * volume do not change. The reference must be in the frame of reference of
+   * the viewport, or name none, and its dimension group must be one of the
+   * volume (1 to `numDimensionGroups`). A stack shows no volume, so it
+   * selects nothing.
    */
   private selectDimensionGroup(viewRef: ViewReference): void {
     const { dimensionGroupNumber, FrameOfReferenceUID } = viewRef;
@@ -249,14 +252,17 @@ class PlanarViewReferenceController {
 
     if (
       !volume?.isDynamicVolume?.() ||
-      !dimensionGroupNumber ||
+      !Number.isInteger(dimensionGroupNumber) ||
+      dimensionGroupNumber < 1 ||
       dimensionGroupNumber > volume.numDimensionGroups ||
-      FrameOfReferenceUID !== this.getFrameOfReferenceUID()
+      (FrameOfReferenceUID &&
+        FrameOfReferenceUID !== this.getFrameOfReferenceUID()) ||
+      dimensionGroupNumber === this.host.getViewState().dimensionGroupNumber
     ) {
       return;
     }
 
-    volume.dimensionGroupNumber = dimensionGroupNumber;
+    this.host.setViewState({ dimensionGroupNumber });
   }
 
   getFrameOfReferenceUID(): string {
@@ -431,7 +437,10 @@ class PlanarViewReferenceController {
       volumeIds: volumeId ? [volumeId] : undefined,
       cameraFocalPoint: resolvedView?.focalPoint,
       viewPlaneNormal: resolvedView?.viewPlaneNormal,
-      ...getDimensionGroupReferenceContext(referenceContext.data.imageVolume),
+      ...getPlanarDimensionGroupReferenceContext(
+        this.host.getViewState(),
+        referenceContext.data.imageVolume
+      ),
     };
   }
 

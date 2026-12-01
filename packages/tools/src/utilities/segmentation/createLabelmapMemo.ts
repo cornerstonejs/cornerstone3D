@@ -1,7 +1,7 @@
 import { utilities } from '@cornerstonejs/core';
 import { triggerSegmentationDataModified } from '../../stateManagement/segmentation/triggerSegmentationEvents';
 import type { Types } from '@cornerstonejs/core';
-import { getVoxelManagerTimePoint } from '../../stateManagement/segmentation/labelmapModel/dynamicLabelmapVolume';
+import { getVoxelManagerDimensionGroup } from '../../stateManagement/segmentation/labelmapModel/dynamicLabelmapVolume';
 
 const { VoxelManager, RLEVoxelMap } = utilities;
 
@@ -90,7 +90,7 @@ export function restoreMemo(isUndo?: boolean) {
       segmentationVoxelManager.setAtIJKPoint(pointIJK, value);
     });
     const slices = useVoxelManager.getArrayOfModifiedSlices();
-    const dimensionGroupNumber = getVoxelManagerTimePoint(
+    const dimensionGroupNumber = getVoxelManagerDimensionGroup(
       segmentationVoxelManager
     );
     if (dimensionGroupNumber) {

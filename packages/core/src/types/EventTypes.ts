@@ -104,6 +104,30 @@ interface DisplaySetAppearanceChangedEventDetail<
 }
 
 /**
+ * VIEWPORT_DIMENSION_GROUP_CHANGED Event's data: the dimension group that a
+ * planar viewport shows of a dynamic (4D) volume changed.
+ */
+interface ViewportDimensionGroupChangedEventDetail {
+  /** Viewport HTML element in the DOM */
+  element: HTMLDivElement;
+  /** Viewport Unique ID in the renderingEngine */
+  viewportId: string;
+  /** Unique ID for the renderingEngine */
+  renderingEngineId: string;
+  /** The dynamic volume whose dimension group the viewport shows */
+  volumeId: string;
+  /** The dimension group that the viewport shows now, from 1 */
+  dimensionGroupNumber: number;
+  /** The number of dimension groups of the volume */
+  numDimensionGroups: number;
+  /**
+   * True when the viewport has no dimension group of its own and shows the
+   * dimension group of the volume (`volume.dimensionGroupNumber`)
+   */
+  followsVolume: boolean;
+}
+
+/**
  * ELEMENT_DISABLED Event's data
  */
 interface ElementDisabledEventDetail {
@@ -424,6 +448,12 @@ type DisplaySetAppearanceChangedEvent<
 > = CustomEventType<DisplaySetAppearanceChangedEventDetail<TAppearance>>;
 
 /**
+ * VIEWPORT_DIMENSION_GROUP_CHANGED Event type
+ */
+type ViewportDimensionGroupChangedEvent =
+  CustomEventType<ViewportDimensionGroupChangedEventDetail>;
+
+/**
  * ELEMENT_DISABLED Event type
  */
 type ElementDisabledEvent = CustomEventType<ElementDisabledEventDetail>;
@@ -529,6 +559,8 @@ export type {
   DisplaySetAppearanceChangeCause,
   DisplaySetAppearanceChangedEvent,
   DisplaySetAppearanceChangedEventDetail,
+  ViewportDimensionGroupChangedEvent,
+  ViewportDimensionGroupChangedEventDetail,
   ElementDisabledEvent,
   ElementDisabledEventDetail,
   ElementEnabledEvent,

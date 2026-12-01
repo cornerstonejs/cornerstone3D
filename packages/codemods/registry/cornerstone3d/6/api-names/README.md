@@ -464,6 +464,34 @@ and 6.0.0-beta.2 kept of `createImageSliceSynchronizer`, is gone.
 - Left: a member of that name on another object, such as a module of the
   application or an object literal, and a local function of that name.
 
+### Dimension group names
+
+A 4D series is split into dimension groups, also by tags other than time
+(b-value, echo, cardiac trigger time), so every "time point" name of 5.x and
+6.0.0-beta.2 is gone. A time point counted from 0; a dimension group number
+counts from 1.
+
+- The key `timePoints` of the result of `utilities.getDynamicVolumeInfo`
+  becomes `dimensionGroups` where the file calls the function of the core
+  (through `utilities`, a name destructured from it, or a named import of
+  `@cornerstonejs/core/utilities`): a member of the call or of a `const`
+  that holds it, a string in brackets, and a key of a destructuring pattern,
+  which keeps its local name (`{ dimensionGroups: timePoints }`).
+- The option `timePoint` of
+  `utilities.VoxelManager.createScalarDynamicVolumeVoxelManager` is deleted,
+  in the review list: it did nothing, `dimensionGroupNumber` (1 by default)
+  won.
+- Reported, manual: a result of `getDynamicVolumeInfo` that leaves the
+  function (an argument, a return, a property of an object) and a rest
+  element that takes it apart; each member `setTimePoint`,
+  `getAtIndexAndTimePoint`, `getTimePointScalarData`,
+  `getCurrentTimePointScalarData`, `getCurrentTimePoint` and `numTimePoints`
+  in a file that imports Cornerstone, with the call to use counted from 1:
+  their receivers are a voxel manager or a volume of the cache, which a file
+  does not show to be Cornerstone's.
+- Left: a key `timePoints` or `timePoint` of anything else, and a local
+  function named `getDynamicVolumeInfo`.
+
 ## Reported
 
 - Manual: each site of a removed name, and each site of a renamed name

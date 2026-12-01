@@ -137,6 +137,7 @@ function vtkStreamingOpenGLTexture(publicAPI, model) {
   // Fidelity reads it so the record matches the voxels in the texture
   // (FIDELITY-RECORD-3), not a later `volume.reductionStatistic`.
   model.statistic = null;
+  model.dimensionGroupNumber = undefined;
 
   const superCreate3DFilterableFromRaw = publicAPI.create3DFilterableFromRaw;
 
@@ -1000,8 +1001,10 @@ function vtkStreamingOpenGLTexture(publicAPI, model) {
   function updateDynamicVolumeTexture() {
     const volume = cache.getVolume(model.volumeId);
 
-    // loop over imageIds of the current time point and update the texture
-    const imageIds = volume.getCurrentDimensionGroupImageIds();
+    // loop over imageIds of the dimension group of this texture and update it
+    const imageIds = model.dimensionGroupNumber
+      ? volume.getDimensionGroupImageIds(model.dimensionGroupNumber)
+      : volume.getCurrentDimensionGroupImageIds();
 
     if (!imageIds.length) {
       return false;
@@ -1140,6 +1143,24 @@ function vtkStreamingOpenGLTexture(publicAPI, model) {
    * back to `volume.reductionStatistic` for fidelity.
    */
   publicAPI.getStatistic = () => model.statistic;
+
+  /**
+   * States the dimension group of a dynamic volume that this texture holds,
+   * for a viewport that shows a dimension group of its own. Undefined holds
+   * the dimension group of the volume. A change refills the texture at the
+   * next render.
+   */
+  publicAPI.setDimensionGroupNumber = (dimensionGroupNumber) => {
+    if (model.dimensionGroupNumber === dimensionGroupNumber) {
+      return;
+    }
+
+    model.dimensionGroupNumber = dimensionGroupNumber;
+    publicAPI.modified();
+  };
+
+  /** The dimension group that this texture holds, see `setDimensionGroupNumber`. */
+  publicAPI.getDimensionGroupNumber = () => model.dimensionGroupNumber;
 
   publicAPI.setTextureParameters = ({
     width,

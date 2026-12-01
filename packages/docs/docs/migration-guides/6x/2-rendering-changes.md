@@ -1377,33 +1377,124 @@ moves a slice only with a move along the normal" below. 6.0.0-beta.2 copied
 the view reference, the zoom and the pan against the fit as they were, so
 between viewports of other data it gave another size.
 
-## The time point of a dynamic volume
+## The dimension group of a dynamic volume
 
-5.19.0 put the time point of a dynamic (4D) volume into the view reference of
+A dynamic (4D) volume is split into dimension groups: by time, or by another
+tag such as the b-value, the echo or the cardiac trigger time. 6.0 says
+"dimension group" in every name, numbered from 1, and the older names are
+gone (see [Dimension group names](./3-api-map.md#dimension-group-names)).
+
+5.19.0 put the dimension group of a dynamic volume into the view reference of
 the legacy volume viewport. A planar viewport that shows a dynamic volume
-does the same:
+does the same, and in 6.0 each planar viewport has a dimension group of its
+own:
 
-- **`getViewReference()` has `dimensionGroupNumber`,** the time point on
-  display, from 1. With `{ volumeId }` it is the time point of that volume,
-  for example the PET overlay of a fusion. A static volume gives none.
-- **`isReferenceViewable(viewRef)` is false for another time point.** With
-  `{ withNavigation: true }` it is true when the volume has that time point.
-- **`setViewReference(viewRef)` selects the time point of the reference**
-  on the dynamic volume that the reference names, else on the volume on
-  display, as `volume.dimensionGroupNumber = viewRef.dimensionGroupNumber`
-  does. As in 5.19, the reference must be in the frame of reference of the
-  viewport and its time point one of the volume; else the time point stays.
-- **A viewport whose data has no time point takes a reference with a time
-  point as if it had none,** with or without navigation (a static volume,
-  a stack, a whole slide or an ECG), as the legacy viewports of 5.19
-  did. A dynamic volume of one time point counts as a static volume, as
-  in 5.19: its view reference has no time point.
+- **`setViewReference({ dimensionGroupNumber })` changes this viewport
+  alone.** The viewport keeps the number in its view state
+  (`getViewState().dimensionGroupNumber`) and draws that dimension group on
+  every render path; `volume.dimensionGroupNumber` and the other viewports
+  of the volume do not change. 5.19 and 6.0.0-beta.2 wrote
+  `volume.dimensionGroupNumber`, which moved every viewport of the volume.
+  The reference names the dynamic volume, or the viewport takes the volume on
+  display, for example the PET overlay of a fusion; the reference must be in
+  the frame of reference of the viewport (or name none) and its number one
+  of the volume (1 to `numDimensionGroups`), else nothing changes.
+  `setViewState({ dimensionGroupNumber })` does the same without the checks;
+  a number that the volume does not have draws the dimension group of the
+  volume.
+- **A viewport that has no dimension group of its own follows the
+  volume.** `volume.dimensionGroupNumber = n` and `volume.scroll(delta)` stay
+  the shared default: they move every viewport of the volume that never set
+  one, as before. `setViewState({ dimensionGroupNumber: undefined })` and
+  `resetViewState()` put a viewport back on the dimension group of the
+  volume; `resetViewState({ resetDimensionGroup: false })` keeps it, and so
+  does the reset of a resize.
+- **A mount can start on a dimension group:**
+  `setDisplaySets({ displaySetId, options: { initialViewReference: { dimensionGroupNumber } } })`.
+- **`Enums.Events.VIEWPORT_DIMENSION_GROUP_CHANGED`** fires on the element
+  of the viewport and on the event target when the dimension group that the
+  viewport shows changes: by its own number, or by the number of the volume
+  while it has none of its own (`followsVolume: true`). The detail has
+  `viewportId`, `renderingEngineId`, `volumeId`, `dimensionGroupNumber` and
+  `numDimensionGroups`. The mount fires none, and
+  `DYNAMIC_VOLUME_DIMENSION_GROUP_CHANGED` still fires for the volume.
+- **`getViewReference()` has `dimensionGroupNumber`,** the dimension group
+  that the viewport shows, from 1. With `{ volumeId }` it is that of the
+  named volume, for example the PET overlay of a fusion. A static volume
+  gives none.
+- **`isReferenceViewable(viewRef)` is false for another dimension group** of
+  the viewport. With `{ withNavigation: true }` it is true when the volume
+  has that dimension group.
+- **A viewport whose data has no dimension group takes a reference with one
+  as if it had none,** with or without navigation (a static volume, a stack,
+  a whole slide or an ECG), as the legacy viewports of 5.19 did. A dynamic
+  volume of one dimension group counts as a static volume, as in 5.19: its
+  view reference has no dimension group.
 
-The labelmap of a 4D series follows the time point as the 5.x guide says
-under "Labelmaps of a 4D series follow the time point". Read its stack
-viewport as a planar viewport in stack mode, and its volume viewport as a
-planar viewport in volume mode: an edit in stack mode first selects the time
-point of the image on display.
+Before (5.19 and 6.0.0-beta.2), one number for every pane of the volume:
+
+```ts
+left.setViewReference({ ...left.getViewReference(), dimensionGroupNumber: 1 });
+right.setViewReference({
+  ...right.getViewReference(),
+  dimensionGroupNumber: 20,
+});
+// volume.dimensionGroupNumber is 20, and both panes show dimension group 20
+```
+
+After (6.0), each pane keeps its own, and a pane without one follows the
+volume:
+
+```ts
+left.setViewReference({ ...left.getViewReference(), dimensionGroupNumber: 1 });
+right.setViewReference({
+  ...right.getViewReference(),
+  dimensionGroupNumber: 20,
+});
+// left shows 1, right shows 20, volume.dimensionGroupNumber is unchanged
+
+volume.dimensionGroupNumber = 7;
+// a third pane of the volume shows 7; left and right keep 1 and 20
+
+left.setViewState({ dimensionGroupNumber: undefined });
+// left follows the volume again and shows 7
+```
+
+On the GPU volume path a viewport with a dimension group of its own draws
+from a 3D texture of its own, the size of one dimension group of the volume
+(`full-resolution/full-extent/viewport/<viewportId>` in the texture store);
+a change of its number refills that texture. A viewport that follows the
+volume shares the texture of the volume, as before. The sampled slice paths
+read the voxels of the dimension group of the viewport and need no texture.
+
+A 4D labelmap still follows the dimension group of the volume
+(`volume.dimensionGroupNumber`), not that of a viewport: a viewport with a
+dimension group of its own shows the image of its dimension group under the
+labelmap of the dimension group of the volume, and the brush paints that
+labelmap. The labelmap of a 4D series otherwise follows the dimension group
+as the [5.x migration notes](../5x/1-migration-notes.md) describe for
+labelmaps of a 4D series. Read its stack viewport as a planar viewport in
+stack mode, and its volume viewport as a planar viewport in volume mode: an
+edit in stack mode first selects the dimension group of the image on
+display.
+
+## A task after the render of a frame
+
+`renderingEngine.registerAfterRenderTask(task)` runs `task` after each frame
+of the engine that drew viewports, with the ids of the viewports that the
+frame drew (a frozen array). It runs synchronously in the animation frame of
+the draw, right after the `IMAGE_RENDERED` events of that frame and before
+the frame returns, so what it draws over a viewport shows in the same frame
+as its pixels. It returns the function that removes the task; a task that
+throws is logged and the frame goes on. Both rendering engines have it.
+
+```ts
+const remove = renderingEngine.registerAfterRenderTask((viewportIds) => {
+  viewportIds.forEach((viewportId) => drawOverlay(viewportId));
+});
+
+remove();
+```
 
 ## Events and image loading of a planar viewport
 
@@ -1890,8 +1981,9 @@ true })`. The tools draw their annotations without that option, so the
   overlay and is not used; a stack goes to its image at the point of the
   reference. In 5.x the next planar viewport made the overlay its source.
   A reference that names the source, or a display set that the viewport
-  does not show, does what it did; the time point of a dynamic overlay is
-  selected as before.
+  does not show, does what it did; the dimension group of a dynamic overlay
+  is selected as before, for the viewport alone (see
+  [The dimension group of a dynamic volume](#the-dimension-group-of-a-dynamic-volume)).
 - **No view reference changes the source.** `setViewReference` moves the
   view and never makes the display set that it names the source. This holds
   also while `addDisplaySet(displaySetId, { role: 'source' })` mounts its
@@ -2443,8 +2535,8 @@ set, of the source without an id:
   of the whole volume, as `voxelManager.getRange()` gives it from the pixel
   values that the loader gave for each image. While the volume loads it is
   the range of the images that have arrived: read it again at
-  `IMAGE_VOLUME_MODIFIED`. A dynamic volume gives the range of its time point
-  on display.
+  `IMAGE_VOLUME_MODIFIED`. A dynamic volume gives the range of the dimension
+  group of the volume.
 - A display set drawn as images (a stack): the range of the image on display,
   its `minPixelValue` and `maxPixelValue`. Read it again at `NEW_IMAGE`.
 
@@ -3466,14 +3558,14 @@ levels of 255.
   no slice; with a camera position synchronizer on the same panes the two
   write the scale in turn.
 
-  The time point of a dynamic (4D) volume does not travel with the camera
-  position synchronizer, as in 5.18.3: a target keeps its time point. The
-  6.0 betas gave the target the view reference of the source, with its
-  `dimensionGroupNumber`, so a target that showed another dynamic volume
-  of the frame of reference took the time point of the source. Panes that
-  show one dynamic volume show one time point, the time point of the
-  volume. To give the panes of another volume the time point of a source,
-  set it on them:
+  The dimension group of a dynamic (4D) volume does not travel with the
+  camera position synchronizer, as in 5.18.3: a target keeps its dimension
+  group. The 6.0 betas gave the target the view reference of the source,
+  with its `dimensionGroupNumber`, so a target that showed another dynamic
+  volume of the frame of reference took the dimension group of the source.
+  Panes of one dynamic volume that set no dimension group of their own show
+  the dimension group of the volume. To give other panes the dimension group
+  of a source, set it on them (each target then keeps it as its own):
 
   ```ts
   const { dimensionGroupNumber } = source.getViewReference();
@@ -4286,7 +4378,7 @@ is one, see [Functions of the core package](./3-api-map.md#functions-of-the-core
   voxels of a labelmap.** For a labelmap segmentation it gives the segments
   that have at least one voxel, in every labelmap of the segmentation, for a
   stack and for a volume labelmap. A 4D labelmap gives the segments of the
-  time point on display. In 5.x it gave the segment list
+  dimension group on display. In 5.x it gave the segment list
   (`segmentation.segments`): a segment stayed after an undo, an erase or
   `clearSegmentValue` took its last voxel, a segment came as soon as it was
   made active, and a labelmap added without a segment list gave none. A 5.x

@@ -46,8 +46,8 @@ The VoxelManager API replaces direct scalar data access with methods that provid
 
 ### Specialized Methods
 
-- **`setTimePoint(timePoint)`**: For 4D datasets, sets the current time point.
-- **`getAtIndexAndTimePoint(index, timePoint)`**: Retrieves the voxel value at a specified index and time point.
+- **`setDimensionGroupNumber(dimensionGroupNumber)`**: For 4D datasets, sets the active dimension group, from 1.
+- **`getAtIndexAndDimensionGroup(index, dimensionGroupNumber)`**: Retrieves the voxel value at a specified index of a dimension group, from 1.
 
 ### Example: Migrating Data Access and Manipulation
 

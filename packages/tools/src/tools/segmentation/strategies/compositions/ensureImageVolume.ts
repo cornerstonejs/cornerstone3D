@@ -9,9 +9,9 @@ import { syncDynamicLabelmapVolumeToImageId } from '../../../../stateManagement/
 
 /**
  * Gets the dynamic image volume that holds the referenced images, when that
- * volume shows the time point of the labelmap, or when the labelmap is a 3D
- * labelmap that all time points share. A shared labelmap then reads the
- * values of the time point on display.
+ * volume shows the dimension group of the labelmap, or when the labelmap is a 3D
+ * labelmap that all dimension groups share. A shared labelmap then reads the
+ * values of the dimension group on display.
  */
 function getDynamicImageVolume(
   referencedImageIds: string[],
@@ -45,7 +45,7 @@ export default {
 
     let referencedImageIds;
     if (dynamicLabelmapVolume) {
-      // A 4D labelmap: the images of the time point that it shows.
+      // A 4D labelmap: the images of the dimension group that it shows.
       if (viewport) {
         syncDynamicLabelmapVolumeToImageId(
           dynamicLabelmapVolume,

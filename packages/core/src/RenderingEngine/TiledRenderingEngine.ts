@@ -450,6 +450,8 @@ class TiledRenderingEngine extends BaseRenderingEngine {
       triggerEvent(eventDetail.element, Events.IMAGE_RENDERED, eventDetail);
     });
 
+    this._runAfterRenderTasks(renderedViewports);
+
     // Fidelity event after IMAGE_RENDERED so consumers can query the frame
     // that was just drawn.
     this._notifyFidelityOfRenderedViewports(renderedViewports);

@@ -251,6 +251,19 @@ enum Events {
   DYNAMIC_VOLUME_DIMENSION_GROUP_LOADED = 'DYNAMIC_VOLUME_DIMENSION_GROUP_LOADED',
 
   /**
+   * Triggers on the element of a planar viewport and on the eventTarget when
+   * the dimension group that the viewport shows of a dynamic (4D) volume
+   * changes: by its own dimension group (`setViewReference({
+   * dimensionGroupNumber })`, `setViewState({ dimensionGroupNumber })`,
+   * `resetViewState()`), or by the dimension group of the volume while the
+   * viewport has none of its own. The first dimension group number is 1.
+   *
+   * Make use of {@link EventTypes.ViewportDimensionGroupChangedEvent | ViewportDimensionGroupChanged Event Type } for typing your event listeners for VIEWPORT_DIMENSION_GROUP_CHANGED event,
+   * and see what event detail is included in {@link EventTypes.ViewportDimensionGroupChangedEventDetail | ViewportDimensionGroupChanged Event Detail }
+   */
+  VIEWPORT_DIMENSION_GROUP_CHANGED = 'CORNERSTONE_VIEWPORT_DIMENSION_GROUP_CHANGED',
+
+  /**
    * Triggers on the eventTarget when a geometry has successfully loaded by geometryLoaders
    *
    * Make use of {@link EventTypes.GeometryLoadedEvent | GeometryLoaded Event Type } for typing your event listeners for GEOMETRY_LOADED event,

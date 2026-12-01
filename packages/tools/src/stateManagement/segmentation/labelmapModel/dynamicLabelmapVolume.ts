@@ -21,17 +21,17 @@ interface DynamicLabelmap {
 }
 
 const dynamicLabelmaps = new WeakMap<Types.IImageVolume, DynamicLabelmap>();
-const timePointByVoxelManager = new WeakMap<object, number>();
+const dimensionGroupByVoxelManager = new WeakMap<object, number>();
 const volumeIdBySegmentationId = new Map<string, string>();
 
 /**
  * Creates one labelmap volume for a labelmap whose referenced images are the
- * time points of a 4D series, for example a dynamic PET or a cardiac cine.
+ * dimension groups of a 4D series, for example a dynamic PET or a cardiac cine.
  *
- * The volume has one slice for each position, like one time point of the
- * image volume. Internally it holds the labelmap images of every time point,
+ * The volume has one slice for each position, like one dimension group of the
+ * image volume. Internally it holds the labelmap images of every dimension group,
  * and its voxel manager, `imageIds` and `referencedImageIds` give the images
- * of one time point. `syncDynamicLabelmapVolume` selects the time point that
+ * of one dimension group. `syncDynamicLabelmapVolume` selects the dimension group that
  * a dynamic image volume shows. The labelmap images keep their own storage,
  * so an RLE labelmap stays RLE.
  *
@@ -144,7 +144,7 @@ function createDynamicLabelmapVolume(
   dynamicLabelmaps.set(volume, dynamicLabelmap);
   cache.putVolumeSync(volumeId, volume);
 
-  // Start on the time point that a cached image volume already shows.
+  // Start on the dimension group that a cached image volume already shows.
   for (const imageVolume of cache.getVolumes()) {
     if (syncDynamicLabelmapVolume(volume, imageVolume)) {
       break;
@@ -155,10 +155,10 @@ function createDynamicLabelmapVolume(
 }
 
 /**
- * Selects the time point of a dynamic labelmap volume that a dynamic image
+ * Selects the dimension group of a dynamic labelmap volume that a dynamic image
  * volume shows.
  *
- * @returns true when the labelmap volume changed its time point
+ * @returns true when the labelmap volume changed its dimension group
  */
 function syncDynamicLabelmapVolume(
   labelmapVolume: Types.IImageVolume,
@@ -177,10 +177,10 @@ function syncDynamicLabelmapVolume(
 }
 
 /**
- * Selects the time point of a dynamic labelmap volume that holds a referenced
+ * Selects the dimension group of a dynamic labelmap volume that holds a referenced
  * image, for example the image on display in a stack viewport.
  *
- * @returns true when the labelmap volume changed its time point
+ * @returns true when the labelmap volume changed its dimension group
  */
 function syncDynamicLabelmapVolumeToImageId(
   labelmapVolume: Types.IImageVolume,
@@ -200,9 +200,9 @@ function syncDynamicLabelmapVolumeToImageId(
 }
 
 /**
- * True when the labelmap has a time point for the referenced image, or when
+ * True when the labelmap has a dimension group for the referenced image, or when
  * the volume is not a dynamic labelmap volume. An edit must stop when this is
- * false, because the labelmap still shows its last covered time point.
+ * false, because the labelmap still shows its last covered dimension group.
  */
 function isDynamicLabelmapImageCovered(
   labelmapVolume: Types.IImageVolume | undefined,
@@ -217,15 +217,15 @@ function isDynamicLabelmapImageCovered(
 }
 
 /**
- * Gets the time point that a dynamic labelmap volume shows, and a voxel
- * manager that stays on that time point.
+ * Gets the dimension group that a dynamic labelmap volume shows, and a voxel
+ * manager that stays on that dimension group.
  *
  * An edit and its undo memo use this voxel manager, so that an undo after a
- * change of time point restores the time point of the edit.
+ * change of dimension group restores the dimension group of the edit.
  *
  * @returns undefined for a volume that is not a dynamic labelmap volume
  */
-function getDynamicLabelmapTimePoint(volume?: Types.IImageVolume):
+function getDynamicLabelmapDimensionGroup(volume?: Types.IImageVolume):
   | {
       dimensionGroupNumber: number;
       voxelManager: Types.IVoxelManager<number>;
@@ -248,7 +248,7 @@ function getDynamicLabelmapTimePoint(volume?: Types.IImageVolume):
       id: `${volume.volumeId}-${dimensionGroupNumber}`,
     }
   ) as Types.IVoxelManager<number>;
-  timePointByVoxelManager.set(
+  dimensionGroupByVoxelManager.set(
     groupVoxelManagers[groupIndex],
     dimensionGroupNumber
   );
@@ -256,9 +256,11 @@ function getDynamicLabelmapTimePoint(volume?: Types.IImageVolume):
   return { dimensionGroupNumber, voxelManager: groupVoxelManagers[groupIndex] };
 }
 
-/** The time point of a voxel manager from `getDynamicLabelmapTimePoint`. */
-function getVoxelManagerTimePoint(voxelManager: unknown): number | undefined {
-  return timePointByVoxelManager.get(voxelManager as object);
+/** The dimension group of a voxel manager from `getDynamicLabelmapDimensionGroup`. */
+function getVoxelManagerDimensionGroup(
+  voxelManager: unknown
+): number | undefined {
+  return dimensionGroupByVoxelManager.get(voxelManager as object);
 }
 
 /** Records the dynamic labelmap volume of a segmentation. */
@@ -270,10 +272,10 @@ function setDynamicLabelmapVolumeId(
 }
 
 /**
- * The time point that the dynamic labelmap volume of a segmentation shows.
+ * The dimension group that the dynamic labelmap volume of a segmentation shows.
  * Creates no volume.
  */
-function getDynamicLabelmapTimePointForSegmentation(
+function getDynamicLabelmapDimensionGroupForSegmentation(
   segmentationId: string
 ): number | undefined {
   const volumeId = volumeIdBySegmentationId.get(segmentationId);
@@ -283,7 +285,7 @@ function getDynamicLabelmapTimePointForSegmentation(
   return dynamicLabelmap && dynamicLabelmap.groupIndex + 1;
 }
 
-/** The labelmap images of every time point of a dynamic labelmap volume. */
+/** The labelmap images of every dimension group of a dynamic labelmap volume. */
 function getDynamicLabelmapImageIds(
   volume?: Types.IImageVolume
 ): string[] | undefined {
@@ -298,9 +300,9 @@ function isDynamicLabelmapVolume(volume?: Types.IImageVolume): boolean {
 export {
   createDynamicLabelmapVolume,
   getDynamicLabelmapImageIds,
-  getDynamicLabelmapTimePoint,
-  getDynamicLabelmapTimePointForSegmentation,
-  getVoxelManagerTimePoint,
+  getDynamicLabelmapDimensionGroup,
+  getDynamicLabelmapDimensionGroupForSegmentation,
+  getVoxelManagerDimensionGroup,
   isDynamicLabelmapImageCovered,
   isDynamicLabelmapVolume,
   setDynamicLabelmapVolumeId,

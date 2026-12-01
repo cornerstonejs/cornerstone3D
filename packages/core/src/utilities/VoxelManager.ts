@@ -1797,7 +1797,6 @@ export default class VoxelManager<T> implements IVoxelManager<T> {
     imageIdGroups,
     dimensions,
     dimensionGroupNumber = 1,
-    timePoint = 0,
     numberOfComponents = 1,
     id,
     dataType,
@@ -1805,22 +1804,12 @@ export default class VoxelManager<T> implements IVoxelManager<T> {
     imageIdGroups: string[][];
     dimensions: Point3;
     dimensionGroupNumber?: number;
-    timePoint?: number;
     numberOfComponents?: number;
     id?: string;
     dataType?: PixelDataTypedArrayString;
   }): IVoxelManager<number> | IVoxelManager<RGB> {
     // Convert to zero-based index for internal use
-    let activeDimensionGroup = 0;
-
-    if (dimensionGroupNumber !== undefined) {
-      activeDimensionGroup = dimensionGroupNumber - 1;
-    } else if (timePoint !== undefined) {
-      log.warn(
-        'Warning: timePoint parameter is deprecated. Please use dimensionGroupNumber instead. timePoint is zero-based while dimensionGroupNumber starts at 1.'
-      );
-      activeDimensionGroup = timePoint;
-    }
+    let activeDimensionGroup = dimensionGroupNumber - 1;
 
     if (!numberOfComponents) {
       const firstImage = cache.getImage(imageIdGroups[0][0]);
@@ -1900,15 +1889,6 @@ export default class VoxelManager<T> implements IVoxelManager<T> {
     };
 
     // @ts-ignore
-    voxelManager.setTimePoint = (newTimePoint: number) => {
-      log.warn(
-        'Warning: setTimePoint is deprecated. Please use setDimensionGroupNumber instead. Note that timePoint is zero-based while dimensionGroupNumber starts at 1.'
-      );
-      // @ts-ignore
-      voxelManager.setDimensionGroupNumber(newTimePoint + 1);
-    };
-
-    // @ts-ignore
     voxelManager.setDimensionGroupNumber = (
       newDimensionGroupNumber: number
     ) => {
@@ -1922,29 +1902,11 @@ export default class VoxelManager<T> implements IVoxelManager<T> {
     };
 
     // @ts-ignore
-    voxelManager.getAtIndexAndTimePoint = (index: number, tp: number) => {
-      log.warn(
-        'Warning: getAtIndexAndTimePoint is deprecated. Please use getAtIndexAndDimensionGroup instead. Note that timePoint is zero-based while dimensionGroupNumber starts at 1.'
-      );
-      // @ts-ignore
-      return voxelManager.getAtIndexAndDimensionGroup(index, tp + 1);
-    };
-
-    // @ts-ignore
     voxelManager.getAtIndexAndDimensionGroup = (
       index: number,
       dimensionGroupNumber: number
     ) => {
       return voxelGroups[dimensionGroupNumber - 1]._get(index);
-    };
-
-    // @ts-ignore
-    voxelManager.getTimePointScalarData = (tp: number) => {
-      log.warn(
-        'Warning: getTimePointScalarData is deprecated. Please use getDimensionGroupScalarData instead. Note that timePoint is zero-based while dimensionGroupNumber starts at 1.'
-      );
-      // @ts-ignore
-      return voxelManager.getDimensionGroupScalarData(tp + 1);
     };
 
     // @ts-ignore
@@ -1954,13 +1916,14 @@ export default class VoxelManager<T> implements IVoxelManager<T> {
       return voxelGroups[dimensionGroupNumber - 1].getCompleteScalarDataArray();
     };
 
-    // @ts-ignore
-    voxelManager.getCurrentTimePointScalarData = () => {
-      log.warn(
-        'Warning: getCurrentTimePointScalarData is deprecated. Please use getCurrentDimensionGroupScalarData instead.'
-      );
-      // @ts-ignore
-      return voxelManager.getCurrentDimensionGroupScalarData();
+    (
+      voxelManager as unknown as {
+        getDimensionGroupVoxelManager: (
+          dimensionGroupNumber: number
+        ) => IVoxelManager<number> | IVoxelManager<RGB> | undefined;
+      }
+    ).getDimensionGroupVoxelManager = (dimensionGroupNumber: number) => {
+      return voxelGroups[dimensionGroupNumber - 1];
     };
 
     // @ts-ignore
@@ -1982,14 +1945,6 @@ export default class VoxelManager<T> implements IVoxelManager<T> {
 
     voxelManager.invalidateCache = () => {
       voxelGroups[activeDimensionGroup].invalidateCache?.();
-    };
-
-    // @ts-ignore
-    voxelManager.getCurrentTimePoint = () => {
-      log.warn(
-        'Warning: getCurrentTimePoint is deprecated. Please use getCurrentDimensionGroupNumber instead. Note that timePoint is zero-based while dimensionGroupNumber starts at 1.'
-      );
-      return activeDimensionGroup;
     };
 
     // @ts-ignore

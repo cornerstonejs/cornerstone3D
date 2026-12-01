@@ -402,11 +402,15 @@ class ContextPoolRenderingEngine extends BaseRenderingEngine {
       }
     });
 
+    const renderedViewports = viewportsToRender.filter(
+      (_vp, index) => !waiting[index]
+    );
+
+    this._runAfterRenderTasks(renderedViewports);
+
     // Fidelity event after IMAGE_RENDERED so consumers can query the frame
     // that was just drawn.
-    this._notifyFidelityOfRenderedViewports(
-      viewportsToRender.filter((_vp, index) => !waiting[index])
-    );
+    this._notifyFidelityOfRenderedViewports(renderedViewports);
   };
 
   private renderViewportUsingCustomOrVtkPipeline(

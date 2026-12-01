@@ -25,6 +25,12 @@ interface IDynamicImageVolume extends IImageVolume {
    * @param delta - The number of dimension groups to scroll by (positive or negative)
    */
   scroll(delta: number): void;
+
+  /**
+   * The image ids of a dimension group (1-based), which a viewport that shows
+   * a dimension group of its own draws
+   */
+  getDimensionGroupImageIds(dimensionGroupNumber: number): string[];
 }
 
 export type { IDynamicImageVolume as default };

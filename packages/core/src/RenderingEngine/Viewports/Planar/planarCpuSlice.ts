@@ -165,8 +165,8 @@ export type PlanarCpuSliceInputs = {
   interpolationType: InterpolationType;
   /** The slab around the plane, or undefined for a plain slice. */
   slab?: VolumeSliceSlab;
-  /** The active time point (dimension group) of a dynamic volume. */
-  timePoint?: number;
+  /** The active dimension group of a dynamic volume. */
+  dimensionGroupNumber?: number;
   /**
    * Puts a slice along the frames on the centre of its nearest frame, as
    * NEAREST does, so a linear sample reads that frame alone. An overlay
@@ -2286,15 +2286,17 @@ export function getPlanarCpuSliceInputs(
               appearance?.blendMode ?? BlendModes.AVERAGE_INTENSITY_BLEND,
           }
         : undefined,
-    timePoint: getActiveTimePoint(volume),
+    dimensionGroupNumber: getActiveDimensionGroupNumber(volume),
   };
 }
 
 /**
- * The active time point (dimension group number) of a dynamic volume, or
- * undefined for a volume with one time point.
+ * The active dimension group number of a dynamic volume, or
+ * undefined for a volume with one dimension group.
  */
-export function getActiveTimePoint(volume: IImageVolume): number | undefined {
+export function getActiveDimensionGroupNumber(
+  volume: IImageVolume
+): number | undefined {
   if (!volume.isDynamicVolume?.()) {
     return;
   }
@@ -2410,7 +2412,7 @@ function isSamePoint(a: Point3, b: Point3, tolerance: number): boolean {
 function isSameInputs(previous: SampledInputs, next: SampledInputs): boolean {
   return (
     previous.interpolationType === next.interpolationType &&
-    previous.timePoint === next.timePoint &&
+    previous.dimensionGroupNumber === next.dimensionGroupNumber &&
     !!previous.snapToSlice === !!next.snapToSlice &&
     previous.slab?.thickness === next.slab?.thickness &&
     previous.slab?.blendMode === next.slab?.blendMode &&

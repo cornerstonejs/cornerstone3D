@@ -21,8 +21,8 @@ function getOrCreateSegmentationVolume(
     return;
   }
 
-  // A 4D labelmap is one volume of the current time point, and not a volume
-  // of the images of every time point.
+  // A 4D labelmap is one volume of the current dimension group, and not a volume
+  // of the images of every dimension group.
   const dynamicVolume = getOrCreateDynamicLabelmapVolume(segmentation);
   if (dynamicVolume) {
     return dynamicVolume;

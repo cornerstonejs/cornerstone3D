@@ -93,9 +93,9 @@ export function isViewReferenceViewableAsVolume(
 }
 
 /**
- * The time point on display and the number of time points of a dynamic
+ * The dimension group on display and the number of dimension groups of a dynamic
  * volume or a video. A volume that says it is not dynamic, as a dynamic
- * volume of one time point does, has none, as on the 5.x volume viewport.
+ * volume of one dimension group does, has none, as on the 5.x volume viewport.
  */
 export function getDimensionGroupReferenceContext(
   value: unknown
@@ -595,11 +595,11 @@ function isReferencedImageCompatible(
 }
 
 /**
- * Whether the time point (dimension group) of a reference is the one on
- * display, or one that navigation reaches. A context without a time point,
+ * Whether the dimension group of a reference is the one on
+ * display, or one that navigation reaches. A context without a dimension group,
  * as a static volume or a stack, takes the reference as if it had none, as
- * the legacy viewports of 5.x did: the volume viewport checked the time
- * point only on a dynamic volume.
+ * the legacy viewports of 5.x did: the volume viewport checked the
+ * dimension group only on a dynamic volume.
  */
 function isDimensionGroupCompatible(
   viewRef: ViewReference,

@@ -110,6 +110,12 @@ export type VolumeStrategyProvisionContext = {
   viewportId?: string;
   /** Why this provision runs. */
   reason?: VolumeStrategyProvisionReason;
+  /**
+   * The dimension group of a dynamic volume that the viewport shows as its
+   * own, from 1. Undefined: the viewport shows the dimension group of the
+   * volume, which the full-resolution texture of the volume holds.
+   */
+  dimensionGroupNumber?: number;
 };
 
 /**
@@ -455,9 +461,57 @@ export function provisionReducedResolutionStrategy({
 }
 
 /**
+ * The name of the set that holds the dimension group of its own that one
+ * viewport shows of a dynamic volume. Each viewport has a set of its own, so a
+ * change of its dimension group refills that set alone.
+ */
+export function dimensionGroupStrategyName(viewportId: string): string {
+  return `${FULL_RESOLUTION_TEXTURE_SET}/viewport/${viewportId}`;
+}
+
+/**
+ * Builds the strategy of a viewport that shows a dimension group of its own
+ * of a dynamic volume (`VolumeStrategyProvisionContext.dimensionGroupNumber`):
+ * a full-resolution texture of the viewport that holds that dimension group.
+ * A dynamic volume is never reduced (`gpuSettingsReductionFactors`).
+ *
+ * @returns the strategy, or `undefined` when the viewport shows the dimension
+ * group of the volume or the store refuses the set
+ */
+export function provisionDimensionGroupStrategy({
+  volume,
+  viewportId,
+  dimensionGroupNumber,
+}: VolumeStrategyProvisionContext): IVolumeRenderStrategy | undefined {
+  if (!dimensionGroupNumber || !viewportId || !volume.isDynamicVolume?.()) {
+    return undefined;
+  }
+
+  const grid = volume.voxelGrid;
+  const name = dimensionGroupStrategyName(viewportId);
+  const set = volume.provisionTextureSet({
+    name,
+    grids: [grid],
+    coverage: 'full-extent',
+  });
+  const texture = set?.members()[0]?.texture;
+
+  if (!texture) {
+    return undefined;
+  }
+
+  texture.setDimensionGroupNumber(dimensionGroupNumber);
+
+  return new FullExtentTextureStrategy({ name, volume, grid });
+}
+
+/**
  * The default provider, and the only one that this version ships.
  *
- * It builds the full-resolution strategy when the device can hold it, and the
+ * It builds the strategy of a dimension group of the viewport's own when the
+ * viewport shows one of a dynamic volume
+ * (`provisionDimensionGroupStrategy`). Otherwise it builds the
+ * full-resolution strategy when the device can hold it, and the
  * reduced-resolution strategy otherwise. It reads the capability alone.
  *
  * It implements no performance-bound reduction. "The texture is too large" and
@@ -471,6 +525,14 @@ export const defaultVolumeStrategyProvider: VolumeStrategyProvider = (
   context
 ) => {
   const strategies: IVolumeRenderStrategy[] = [];
+  const ownDimensionGroup = provisionDimensionGroupStrategy(context);
+
+  if (ownDimensionGroup) {
+    strategies.push(ownDimensionGroup);
+
+    return strategies;
+  }
+
   const full = provisionFullResolutionStrategy(context);
 
   if (full) {

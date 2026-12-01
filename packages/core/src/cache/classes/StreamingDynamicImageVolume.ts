@@ -121,6 +121,18 @@ export default class StreamingDynamicImageVolume
     return this._imageIdGroups[this._dimensionGroupNumber - 1];
   }
 
+  /**
+   * Returns the image ids of a dimension group, which a viewport that shows
+   * a dimension group of its own draws.
+   *
+   * @param dimensionGroupNumber - The dimension group number (1-based)
+   * @returns the image ids, or an empty list for a group that the volume does
+   * not have
+   */
+  public getDimensionGroupImageIds(dimensionGroupNumber: number): string[] {
+    return this._imageIdGroups[dimensionGroupNumber - 1] ?? [];
+  }
+
   public flatImageIdIndexToDimensionGroupNumber(
     flatImageIdIndex: number
   ): number {

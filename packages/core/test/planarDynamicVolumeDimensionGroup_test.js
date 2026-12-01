@@ -18,32 +18,34 @@ const { OrientationAxis } = Enums;
 
 const renderingEngineId = utilities.uuidv4();
 const dynamicScheme = 'cornerstoneStreamingDynamicImageVolume';
-const TIME_POINTS = 3;
+const DIMENSION_GROUPS = 3;
 const SLICES = 4;
-const FRAME_OF_REFERENCE = 'dynamicTimePointFrame';
-const dynamicVolumeId = `${dynamicScheme}:timePointDynamic`;
-const staticVolumeId = 'cornerstoneStreamingImageVolume:timePointStatic';
+const FRAME_OF_REFERENCE = 'dynamicDimensionGroupFrame';
+const dynamicVolumeId = `${dynamicScheme}:dimensionGroupDynamic`;
+const staticVolumeId = 'cornerstoneStreamingImageVolume:dimensionGroupStatic';
 
 /**
- * The image ids of a series of fake images. A dynamic one has `TIME_POINTS`
- * images at each of its `SLICES` positions, one for each time point.
+ * The image ids of a series of fake images. A dynamic one has `DIMENSION_GROUPS`
+ * images at each of its `SLICES` positions, one for each dimension group. The
+ * image of dimension group g has a bright bar at the columns 4 (g - 1) to
+ * 4 (g - 1) + 3, so a picture tells its dimension group.
  */
-function seriesImageIds(name, timePoints) {
-  return Array.from({ length: timePoints }, (_, timePoint) =>
+function seriesImageIds(name, dimensionGroups) {
+  return Array.from({ length: dimensionGroups }, (_, dimensionGroup) =>
     Array.from({ length: SLICES }, (_, sliceIndex) =>
       testUtils.encodeImageIdInfo({
         loader: 'fakeImageLoader',
         name,
-        id: `${name}-${timePoint}`,
+        id: `${name}-${dimensionGroup}`,
         rows: 16,
         columns: 16,
-        barStart: 0,
+        barStart: dimensionGroup * 4,
         barWidth: 4,
         xSpacing: 1,
         ySpacing: 1,
         sliceIndex,
-        timePoint: timePoint + 1,
-        dynamicTimePointTest: true,
+        dimensionGroup: dimensionGroup + 1,
+        dynamicDimensionGroupTest: true,
       })
     )
   ).flat();
@@ -51,19 +53,19 @@ function seriesImageIds(name, timePoints) {
 
 /**
  * The image plane of the images of these tests, in one frame of reference,
- * and the time point of each, which splits a dynamic series into its time
- * points.
+ * and the dimension group of each, which splits a dynamic series into its
+ * dimension groups.
  */
-function timePointMetaDataProvider(type, imageId) {
+function dimensionGroupMetaDataProvider(type, imageId) {
   const info =
     typeof imageId === 'string' ? testUtils.decodeImageIdInfo(imageId) : null;
 
-  if (!info?.dynamicTimePointTest) {
+  if (!info?.dynamicDimensionGroupTest) {
     return;
   }
 
   if (type === 'TemporalPositionIdentifier') {
-    return info.timePoint;
+    return info.dimensionGroup;
   }
 
   if (type === 'imagePlaneModule') {
@@ -104,8 +106,40 @@ async function show(viewport, ...displaySetIds) {
   await renderAndWait(viewport);
 }
 
+/** One canvas for every read of a pixel: a read makes no canvas of its own. */
+const pixelReader = document.createElement('canvas');
+
+/** The red value that the canvas of a viewport shows at a world point. */
+function redAt(viewport, worldPoint) {
+  const source = viewport.getCanvas();
+  const [x, y] = viewport.worldToCanvas(worldPoint);
+  const ratio = source.width / source.clientWidth;
+  const context = pixelReader.getContext('2d', { willReadFrequently: true });
+
+  pixelReader.width = source.width;
+  pixelReader.height = source.height;
+  context.drawImage(source, 0, 0);
+
+  return context.getImageData(
+    Math.floor(x * ratio),
+    Math.floor(y * ratio),
+    1,
+    1
+  ).data[0];
+}
+
 /**
- * A reference of a time point that names no data: the frame of reference,
+ * Whether a viewport shows the bar of the image of a dimension group (see
+ * `seriesImageIds`), at the middle row of the slice on display.
+ */
+function showsBarOf(viewport, dimensionGroupNumber) {
+  const z = viewport.getViewReference().cameraFocalPoint[2];
+
+  return redAt(viewport, [(dimensionGroupNumber - 1) * 4 + 1.5, 8, z]) > 128;
+}
+
+/**
+ * A reference of a dimension group that names no data: the frame of reference,
  * the view plane normal and the focal point of the view on a viewport.
  */
 function planeOnlyReference(viewport, dimensionGroupNumber) {
@@ -132,9 +166,9 @@ describe('A planar viewport in volume mode on a dynamic volume -- ', () => {
       dynamicScheme,
       cornerstoneStreamingDynamicImageVolumeLoader
     );
-    metaData.addProvider(timePointMetaDataProvider, 30000);
+    metaData.addProvider(dimensionGroupMetaDataProvider, 30000);
     cornerstone3D.displaySetRegistry.add('dynamic', {
-      imageIds: seriesImageIds('dynamic', TIME_POINTS),
+      imageIds: seriesImageIds('dynamic', DIMENSION_GROUPS),
       volumeId: dynamicVolumeId,
     });
     cornerstone3D.displaySetRegistry.add('static', {
@@ -144,7 +178,7 @@ describe('A planar viewport in volume mode on a dynamic volume -- ', () => {
   });
 
   afterEach(function () {
-    metaData.removeProvider(timePointMetaDataProvider);
+    metaData.removeProvider(dimensionGroupMetaDataProvider);
     cornerstone3D.displaySetRegistry.clear();
     testUtils.cleanupTestEnvironment({
       renderingEngineId,
@@ -153,14 +187,17 @@ describe('A planar viewport in volume mode on a dynamic volume -- ', () => {
   });
 
   it('shows a display set whose volume is a dynamic volume of the cache as a volume, with no orientation on the mount, and its images as a stack under a display set that names no volume', async function () {
-    const viewport = createNextViewport(renderingEngine, 'timePointAuto');
-    const stack = createNextViewport(renderingEngine, 'timePointAutoStack');
+    const viewport = createNextViewport(renderingEngine, 'dimensionGroupAuto');
+    const stack = createNextViewport(
+      renderingEngine,
+      'dimensionGroupAutoStack'
+    );
 
     await volumeLoader.createAndCacheVolume(dynamicVolumeId, {
-      imageIds: seriesImageIds('dynamic', TIME_POINTS),
+      imageIds: seriesImageIds('dynamic', DIMENSION_GROUPS),
     });
     cornerstone3D.displaySetRegistry.add('dynamic:images', {
-      imageIds: seriesImageIds('dynamic', TIME_POINTS),
+      imageIds: seriesImageIds('dynamic', DIMENSION_GROUPS),
     });
     await viewport.setDisplaySets({ displaySetId: 'dynamic' });
     await stack.setDisplaySets({ displaySetId: 'dynamic:images' });
@@ -173,18 +210,18 @@ describe('A planar viewport in volume mode on a dynamic volume -- ', () => {
     expect(viewport.getDisplaySets()[0].options.mode).toBeUndefined();
     expect(viewport.getNumberOfSlices()).toBe(SLICES);
     expect(stack.getCurrentMode()).toBe('stack');
-    expect(stack.getNumberOfSlices()).toBe(SLICES * TIME_POINTS);
+    expect(stack.getNumberOfSlices()).toBe(SLICES * DIMENSION_GROUPS);
   });
 
-  it('keeps the time point on display in its view reference', async function () {
-    const viewport = createNextViewport(renderingEngine, 'timePointRef');
+  it('keeps the dimension group on display in its view reference', async function () {
+    const viewport = createNextViewport(renderingEngine, 'dimensionGroupRef');
 
     await show(viewport, 'dynamic');
 
     const volume = cache.getVolume(dynamicVolumeId);
 
     expect(volume.isDynamicVolume()).toBe(true);
-    expect(volume.numDimensionGroups).toBe(TIME_POINTS);
+    expect(volume.numDimensionGroups).toBe(DIMENSION_GROUPS);
     expect(viewport.getCurrentMode()).toBe('volume');
     expect(viewport.getViewReference().dimensionGroupNumber).toBe(1);
 
@@ -194,28 +231,90 @@ describe('A planar viewport in volume mode on a dynamic volume -- ', () => {
     expect(viewport.getViewReference().dimensionGroupNumber).toBe(3);
   });
 
-  it('takes a reference of another time point only with navigation', async function () {
-    const viewport = createNextViewport(renderingEngine, 'timePointViewable');
+  [false, true].forEach((sliceFirst) => {
+    it(`draws the dimension group of each viewport, and the volume moves only a viewport that has none of its own (slice first ${sliceFirst})`, async function () {
+      const first = createNextViewport(renderingEngine, 'dimensionGroupOwn1');
+      const second = createNextViewport(renderingEngine, 'dimensionGroupOwn2');
+      const third = createNextViewport(renderingEngine, 'dimensionGroupOwn3');
+      const viewports = [first, second, third];
+
+      await volumeLoader.createAndCacheVolume(dynamicVolumeId, {
+        imageIds: seriesImageIds('dynamic', DIMENSION_GROUPS),
+      });
+
+      const volume = cache.getVolume(dynamicVolumeId);
+
+      for (const viewport of viewports) {
+        await viewport.setDisplaySets({
+          displaySetId: 'dynamic',
+          options: { orientation: OrientationAxis.AXIAL, sliceFirst },
+        });
+      }
+      await waitFor(() => volume.loadStatus.loaded);
+      first.setViewReference({ dimensionGroupNumber: 1 });
+      second.setViewReference({ dimensionGroupNumber: 3 });
+      await frames();
+      await Promise.all(viewports.map(renderAndWait));
+
+      expect(
+        viewports.map((viewport) => viewport.getRenderPlan()[0].slice)
+      ).toEqual(Array(3).fill(sliceFirst ? 'cpu' : 'gpuVolume'));
+      expect(volume.dimensionGroupNumber).toBe(1);
+      expect(showsBarOf(first, 1)).toBe(true);
+      expect(showsBarOf(first, 3)).toBe(false);
+      expect(showsBarOf(second, 3)).toBe(true);
+      expect(showsBarOf(second, 1)).toBe(false);
+      expect(showsBarOf(third, 1)).toBe(true);
+
+      volume.dimensionGroupNumber = 2;
+      await frames();
+      await Promise.all(viewports.map(renderAndWait));
+
+      expect(first.getViewReference().dimensionGroupNumber).toBe(1);
+      expect(second.getViewReference().dimensionGroupNumber).toBe(3);
+      expect(third.getViewReference().dimensionGroupNumber).toBe(2);
+      expect(showsBarOf(first, 1)).toBe(true);
+      expect(showsBarOf(second, 3)).toBe(true);
+      expect(showsBarOf(third, 2)).toBe(true);
+      expect(showsBarOf(third, 1)).toBe(false);
+
+      first.setViewState({ dimensionGroupNumber: undefined });
+      await frames();
+      await renderAndWait(first);
+
+      expect(first.getViewReference().dimensionGroupNumber).toBe(2);
+      expect(showsBarOf(first, 2)).toBe(true);
+      expect(showsBarOf(first, 1)).toBe(false);
+    });
+  });
+
+  it('takes a reference of another dimension group only with navigation', async function () {
+    const viewport = createNextViewport(
+      renderingEngine,
+      'dimensionGroupViewable'
+    );
 
     await show(viewport, 'dynamic');
 
     const volume = cache.getVolume(dynamicVolumeId);
-    const firstTimePoint = viewport.getViewReference();
+    const firstDimensionGroup = viewport.getViewReference();
 
     volume.dimensionGroupNumber = 2;
     await waitFor(() => viewport.getViewReference().dimensionGroupNumber === 2);
 
-    expect(viewport.isReferenceViewable(firstTimePoint)).toBe(false);
+    expect(viewport.isReferenceViewable(firstDimensionGroup)).toBe(false);
     expect(
-      viewport.isReferenceViewable(firstTimePoint, { withNavigation: true })
+      viewport.isReferenceViewable(firstDimensionGroup, {
+        withNavigation: true,
+      })
     ).toBe(true);
     expect(viewport.isReferenceViewable(viewport.getViewReference())).toBe(
       true
     );
   });
 
-  it('selects the time point of a reference on setViewReference', async function () {
-    const viewport = createNextViewport(renderingEngine, 'timePointSet');
+  it('selects the dimension group of a reference on setViewReference for the viewport alone', async function () {
+    const viewport = createNextViewport(renderingEngine, 'dimensionGroupSet');
 
     await show(viewport, 'dynamic');
 
@@ -226,19 +325,21 @@ describe('A planar viewport in volume mode on a dynamic volume -- ', () => {
 
     viewport.setViewReference({ ...viewRef, dimensionGroupNumber: 3 });
 
-    expect(volume.dimensionGroupNumber).toBe(3);
+    expect(volume.dimensionGroupNumber).toBe(1);
+    expect(viewport.getViewState().dimensionGroupNumber).toBe(3);
     await waitFor(() => viewport.getViewReference().dimensionGroupNumber === 3);
 
     viewport.setViewReference({ ...viewRef, dimensionGroupNumber: 2 });
 
-    expect(volume.dimensionGroupNumber).toBe(2);
+    expect(volume.dimensionGroupNumber).toBe(1);
+    expect(viewport.getViewReference().dimensionGroupNumber).toBe(2);
     expect(viewport.isReferenceViewable(viewport.getViewReference())).toBe(
       true
     );
   });
 
-  it('keeps the time point when the reference names one the volume does not have, or another frame of reference', async function () {
-    const viewport = createNextViewport(renderingEngine, 'timePointKept');
+  it('keeps the dimension group when the reference names one the volume does not have, or another frame of reference', async function () {
+    const viewport = createNextViewport(renderingEngine, 'dimensionGroupKept');
 
     await show(viewport, 'dynamic');
 
@@ -247,10 +348,11 @@ describe('A planar viewport in volume mode on a dynamic volume -- ', () => {
 
     viewport.setViewReference({
       ...viewRef,
-      dimensionGroupNumber: TIME_POINTS + 1,
+      dimensionGroupNumber: DIMENSION_GROUPS + 1,
     });
 
     expect(volume.dimensionGroupNumber).toBe(1);
+    expect(viewport.getViewReference().dimensionGroupNumber).toBe(1);
 
     viewport.setViewReference({
       ...viewRef,
@@ -258,11 +360,16 @@ describe('A planar viewport in volume mode on a dynamic volume -- ', () => {
       dimensionGroupNumber: 2,
     });
 
+    expect(viewport.getViewReference().dimensionGroupNumber).toBe(1);
+
     expect(volume.dimensionGroupNumber).toBe(1);
   });
 
-  it('selects the time point of the dynamic overlay that a reference names, as the PET of a fusion', async function () {
-    const viewport = createNextViewport(renderingEngine, 'timePointFusion');
+  it('selects the dimension group of the dynamic overlay that a reference names, as the PET of a fusion', async function () {
+    const viewport = createNextViewport(
+      renderingEngine,
+      'dimensionGroupFusion'
+    );
 
     await show(viewport, 'static', 'dynamic');
 
@@ -276,11 +383,18 @@ describe('A planar viewport in volume mode on a dynamic volume -- ', () => {
 
     viewport.setViewReference({ ...viewRef, dimensionGroupNumber: 2 });
 
-    expect(volume.dimensionGroupNumber).toBe(2);
+    expect(volume.dimensionGroupNumber).toBe(1);
+    expect(
+      viewport.getViewReference({ volumeId: dynamicVolumeId })
+        .dimensionGroupNumber
+    ).toBe(2);
   });
 
-  it('takes a reference of a time point that names only a frame of reference, a plane and a focal point on a static volume', async function () {
-    const viewport = createNextViewport(renderingEngine, 'timePointStatic');
+  it('takes a reference of a dimension group that names only a frame of reference, a plane and a focal point on a static volume', async function () {
+    const viewport = createNextViewport(
+      renderingEngine,
+      'dimensionGroupStatic'
+    );
 
     await show(viewport, 'static');
 
@@ -294,8 +408,8 @@ describe('A planar viewport in volume mode on a dynamic volume -- ', () => {
     ).toBe(true);
   });
 
-  it('takes a reference of a time point that names only a frame of reference, a plane and a focal point on a stack as a nearby projection or a volume only', async function () {
-    const viewport = createNextViewport(renderingEngine, 'timePointStack');
+  it('takes a reference of a dimension group that names only a frame of reference, a plane and a focal point on a stack as a nearby projection or a volume only', async function () {
+    const viewport = createNextViewport(renderingEngine, 'dimensionGroupStack');
 
     cornerstone3D.displaySetRegistry.add('staticStack', {
       imageIds: seriesImageIds('static', 1),
@@ -326,8 +440,8 @@ describe('A planar viewport in volume mode on a dynamic volume -- ', () => {
     );
   });
 
-  it('takes such a reference of another time point on the dynamic volume only with navigation', async function () {
-    const viewport = createNextViewport(renderingEngine, 'timePointPlane');
+  it('takes such a reference of another dimension group on the dynamic volume only with navigation', async function () {
+    const viewport = createNextViewport(renderingEngine, 'dimensionGroupPlane');
 
     await show(viewport, 'dynamic');
 
@@ -345,7 +459,7 @@ describe('A planar viewport in volume mode on a dynamic volume -- ', () => {
     ).toBe(true);
     expect(
       viewport.isReferenceViewable(
-        planeOnlyReference(viewport, TIME_POINTS + 1),
+        planeOnlyReference(viewport, DIMENSION_GROUPS + 1),
         {
           withNavigation: true,
         }

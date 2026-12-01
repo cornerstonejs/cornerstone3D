@@ -2,7 +2,7 @@ import { utilities, cache } from '@cornerstonejs/core';
 import StrategyCallbacks from '../../../../enums/StrategyCallbacks';
 import getOrCreateSegmentationVolume from '../../../../utilities/segmentation/getOrCreateSegmentationVolume';
 import {
-  getDynamicLabelmapTimePoint,
+  getDynamicLabelmapDimensionGroup,
   isDynamicLabelmapImageCovered,
   isDynamicLabelmapVolume,
   syncDynamicLabelmapVolumeToImageId,
@@ -16,18 +16,18 @@ export default {
     const segVolume = getOrCreateSegmentationVolume(segmentationId);
 
     if (isDynamicLabelmapVolume(segVolume)) {
-      // A 4D labelmap: edit the time point of the image on display.
+      // A 4D labelmap: edit the dimension group of the image on display.
       if (viewport) {
         const imageId = viewport.getCurrentImageId();
         if (!isDynamicLabelmapImageCovered(segVolume, imageId)) {
-          // No labelmap time point for this image: getStrategyData stops the edit.
+          // No labelmap dimension group for this image: getStrategyData stops the edit.
           operationData.segmentationVoxelManager = undefined;
           return;
         }
         syncDynamicLabelmapVolumeToImageId(segVolume, imageId);
       }
       operationData.segmentationVoxelManager =
-        getDynamicLabelmapTimePoint(segVolume).voxelManager;
+        getDynamicLabelmapDimensionGroup(segVolume).voxelManager;
       operationData.segmentationImageData = segVolume.imageData;
       return;
     }

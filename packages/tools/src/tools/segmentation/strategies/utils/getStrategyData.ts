@@ -7,7 +7,7 @@ import type {
 import { getCurrentLabelmapImageIdForViewport } from '../../../../stateManagement/segmentation/segmentationState';
 import { getLabelmapActorEntry } from '../../../../stateManagement/segmentation/helpers';
 import {
-  getDynamicLabelmapTimePoint,
+  getDynamicLabelmapDimensionGroup,
   isDynamicLabelmapImageCovered,
 } from '../../../../stateManagement/segmentation/labelmapModel/dynamicLabelmapVolume';
 import { getReferenceVolumeForSegmentationVolume } from '../../../../utilities/segmentation/getReferenceVolumeForSegmentationVolume';
@@ -66,7 +66,7 @@ function getStrategyDataForVolumeViewport({
     return null;
   }
 
-  // The image shows a time point that the 4D labelmap does not cover.
+  // The image shows a dimension group that the 4D labelmap does not cover.
   const currentImageIds = (
     imageVolume as { getCurrentDimensionGroupImageIds?: () => string[] }
   ).getCurrentDimensionGroupImageIds?.();
@@ -78,10 +78,10 @@ function getStrategyDataForVolumeViewport({
   }
 
   const { imageData: segmentationImageData } = segmentationVolume;
-  // A 4D labelmap edits through the voxel manager of one time point, so that
-  // the undo memo restores that time point.
+  // A 4D labelmap edits through the voxel manager of one dimension group, so that
+  // the undo memo restores that dimension group.
   const segmentationVoxelManager =
-    getDynamicLabelmapTimePoint(segmentationVolume)?.voxelManager ??
+    getDynamicLabelmapDimensionGroup(segmentationVolume)?.voxelManager ??
     segmentationVolume.voxelManager;
   const { voxelManager: imageVoxelManager, imageData } = imageVolume;
 

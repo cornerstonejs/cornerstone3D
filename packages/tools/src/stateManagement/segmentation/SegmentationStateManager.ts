@@ -1060,8 +1060,8 @@ async function internalConvertStackToVolumeLabelmap({
   const data = sourceSegmentation.representationData
     .Labelmap as LabelmapSegmentationDataStack;
 
-  // A 4D labelmap already is one volume of the current time point. A volume of
-  // the images of every time point has the wrong depth. Its layer tracks that
+  // A 4D labelmap already is one volume of the current dimension group. A volume of
+  // the images of every dimension group has the wrong depth. Its layer tracks that
   // volume as geometryVolumeId and stays stack-backed, so the primary layer
   // must not take it as volumeId below.
   const dynamicVolume = getOrCreateDynamicLabelmapVolume(sourceSegmentation);

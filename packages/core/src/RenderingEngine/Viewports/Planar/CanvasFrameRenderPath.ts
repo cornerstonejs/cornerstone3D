@@ -940,7 +940,7 @@ function getImagePlaneCamera(
 /**
  * The sampling inputs of an image: its interpolation, LINEAR unless the
  * appearance asks for NEAREST, as on the GPU image path. An image has no
- * slab and no time point.
+ * slab and no dimension group.
  */
 function getImageSliceInputs(
   rendering: PlanarCanvasFrameRendering

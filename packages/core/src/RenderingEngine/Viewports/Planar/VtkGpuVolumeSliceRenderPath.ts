@@ -67,6 +67,7 @@ import {
 } from './planarOverlayFrames';
 import { resolveSlabThickness } from './planarVolumeSliceBlendMode';
 import { createPlanarLoadingUpdates } from './planarLoadingUpdates';
+import { getOwnDimensionGroupNumber } from './planarDimensionGroup';
 
 const SLICE_OVERLAY_DEPTH_EPSILON = 1e-4;
 
@@ -387,7 +388,32 @@ export class VtkGpuVolumeSliceRenderPath
     const camera = cameraInput as PlanarViewState | undefined;
 
     ctx.display.activateRenderMode(PlanarRenderModeId.VTK_GPU_VOLUME_SLICE);
+    this.applyDimensionGroup(rendering, camera);
     this.syncRenderCamera(ctx, rendering, displaySetId, camera, true);
+  }
+
+  /**
+   * Binds the texture of the dimension group that the viewport shows: a
+   * texture of the viewport for a dimension group of its own
+   * (`provisionDimensionGroupStrategy`), else the texture of the volume,
+   * which holds the dimension group of the volume.
+   */
+  private applyDimensionGroup(
+    rendering: PlanarVtkGpuVolumeSliceRendering,
+    viewState: PlanarViewState | undefined
+  ): void {
+    const dimensionGroupNumber = getOwnDimensionGroupNumber(
+      viewState,
+      rendering.imageVolume
+    );
+
+    if (dimensionGroupNumber === rendering.dimensionGroupNumber) {
+      return;
+    }
+
+    rendering.dimensionGroupNumber = dimensionGroupNumber;
+    this.provisionStrategies(rendering, 'dimensionGroup');
+    this.applyStrategy(rendering);
   }
 
   private syncRenderCamera(

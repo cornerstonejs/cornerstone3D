@@ -16,7 +16,7 @@ import type { LabelmapLayer } from '../../types/LabelmapTypes';
  *
  * For a labelmap these are the segments that have at least one voxel: the
  * label values of the voxels of every labelmap layer, each mapped to its
- * segment. A 4D labelmap gives the segments of the time point on display.
+ * segment. A 4D labelmap gives the segments of the dimension group on display.
  * Each call reads the voxels, so an edit costs nothing more and the answer
  * holds also after a write that fired no SEGMENTATION_DATA_MODIFIED. The
  * answer for contours and surfaces is kept until the next
@@ -95,7 +95,7 @@ const PREVIEW_SEGMENT_INDEX = 255;
 
 /**
  * The voxel managers that hold the voxels of one labelmap layer: those of its
- * volume, or of the time point on display of a 4D labelmap, or else those of
+ * volume, or of the dimension group on display of a 4D labelmap, or else those of
  * its images.
  */
 function getLayerVoxelManagers(

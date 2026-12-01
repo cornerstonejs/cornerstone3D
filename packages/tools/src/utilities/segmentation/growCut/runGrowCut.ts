@@ -143,12 +143,12 @@ async function runGrowCut(
 
   const labelmapData =
     labelmap.voxelManager.getCompleteScalarDataArray() as Types.PixelDataTypedArray;
-  // A 4D labelmap can change its time point during the GPU work below.
-  const getTimePoint = () =>
+  // A 4D labelmap can change its dimension group during the GPU work below.
+  const getDimensionGroupNumber = () =>
     (
       labelmap.voxelManager as { getCurrentDimensionGroupNumber?: () => number }
     ).getCurrentDimensionGroupNumber?.();
-  const startTimePoint = getTimePoint();
+  const startDimensionGroupNumber = getDimensionGroupNumber();
 
   let volumePixelData =
     volume.voxelManager.getCompleteScalarDataArray() as Types.PixelDataTypedArray;
@@ -569,8 +569,8 @@ async function runGrowCut(
   const maxY = boundsResult[4];
   const maxZ = boundsResult[5];
 
-  if (getTimePoint() !== startTimePoint) {
-    // The result belongs to a different time point; discard it.
+  if (getDimensionGroupNumber() !== startDimensionGroupNumber) {
+    // The result belongs to a different dimension group; discard it.
     return;
   }
 

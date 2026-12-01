@@ -11,9 +11,9 @@ import { triggerSegmentationDataModified } from '../../stateManagement/segmentat
 /**
  * Listens to the core DYNAMIC_VOLUME_DIMENSION_GROUP_CHANGED event.
  *
- * A 4D labelmap moves to the time point that the image volume now shows. A 3D
+ * A 4D labelmap moves to the dimension group that the image volume now shows. A 3D
  * labelmap over the images of the dynamic volume keeps its voxels, but its
- * statistics now use the new time point. Both get SEGMENTATION_DATA_MODIFIED
+ * statistics now use the new dimension group. Both get SEGMENTATION_DATA_MODIFIED
  * with the new `dimensionGroupNumber`; the 3D labelmap also gets
  * `voxelsUnchanged`.
  */

@@ -217,6 +217,103 @@ describe.each([
   });
 });
 
+/**
+ * Wraps the frame of an engine, so that `order` gets 'frame start' and
+ * 'frame end' around what happens inside one animation frame of the engine.
+ */
+function recordFrames(engine, order) {
+  const renderFlaggedViewports = engine._renderFlaggedViewports;
+
+  engine._renderFlaggedViewports = () => {
+    order.push('frame start');
+    renderFlaggedViewports();
+    order.push('frame end');
+  };
+}
+
+/**
+ * #103: `registerAfterRenderTask` runs a task synchronously in the animation
+ * frame that draws, right after the `IMAGE_RENDERED` events of that frame,
+ * with the ids of the viewports that it drew.
+ */
+describe.each([
+  ['the context pool engine', ContextPoolRenderingEngine],
+  ['the tiled engine', TiledRenderingEngine],
+])('The tasks after the render of %s', (name, Engine) => {
+  it('runs a task in the frame of the draw, right after IMAGE_RENDERED, with the ids of the viewports that it drew', async () => {
+    const { engine, viewportId, order } = await createEngine(
+      Engine,
+      `${name}-after`
+    );
+    const received = [];
+
+    recordFrames(engine, order);
+    engine.registerAfterRenderTask((renderedViewportIds) => {
+      received.push(renderedViewportIds);
+      order.push('after');
+    });
+    engine.renderViewport(viewportId);
+    await frames(1);
+
+    expect(order.filter((step) => step !== 'rendered')).toEqual([
+      'frame start',
+      'drawn',
+      'after',
+      'frame end',
+    ]);
+    expect(order.indexOf('rendered')).toBeLessThan(order.indexOf('after'));
+
+    if (Engine === ContextPoolRenderingEngine) {
+      expect(order).toContain('rendered');
+    }
+
+    expect(received).toEqual([[viewportId]]);
+    expect(Object.isFrozen(received[0])).toBe(true);
+
+    engine.renderViewport(viewportId);
+    await frames(1);
+
+    expect(received).toEqual([[viewportId], [viewportId]]);
+  });
+
+  it('runs no task in a frame that drew nothing, and none after it is removed', async () => {
+    const { engine, viewportId } = await createEngine(
+      Engine,
+      `${name}-after-removed`
+    );
+    const task = jest.fn();
+    const remove = engine.registerAfterRenderTask(task);
+
+    engine.runBeforeNextRender(() => undefined);
+    await frames(1);
+
+    expect(task).not.toHaveBeenCalled();
+
+    remove();
+    engine.renderViewport(viewportId);
+    await frames(1);
+
+    expect(task).not.toHaveBeenCalled();
+  });
+
+  it('goes on with the other tasks after a task that throws', async () => {
+    const { engine, viewportId } = await createEngine(
+      Engine,
+      `${name}-after-throw`
+    );
+    const kept = jest.fn();
+
+    engine.registerAfterRenderTask(() => {
+      throw new Error('a failing task');
+    });
+    engine.registerAfterRenderTask(kept);
+    engine.renderViewport(viewportId);
+    await frames(1);
+
+    expect(kept).toHaveBeenCalledWith([viewportId]);
+  });
+});
+
 describe('prepareViewport of the context pool engine', () => {
   it('draws a viewport into its context, without the copy to its canvas and without an event', async () => {
     const { engine, element, viewportId, order } = await createEngine(

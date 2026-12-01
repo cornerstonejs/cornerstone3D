@@ -23,11 +23,11 @@ import dynamicVolumeDimensionGroupChangedListener from '../../eventListeners/seg
 
 const SIZE = 4;
 const FRAME = SIZE * SIZE;
-const TIME_POINTS = 2;
+const DIMENSION_GROUPS = 2;
 const POSITIONS = [0, 1, 2];
 
-const ids = (prefix: string, timePoints = 1) =>
-  Array.from({ length: timePoints }, (_, t) =>
+const ids = (prefix: string, dimensionGroups = 1) =>
+  Array.from({ length: dimensionGroups }, (_, t) =>
     POSITIONS.map((z) => `${prefix}:${t}:${z}`)
   ).flat();
 
@@ -308,12 +308,15 @@ describe('getUniqueSegmentIndices', () => {
     expect(getUniqueSegmentIndices('seg-layers')).toEqual([1, 6]);
   });
 
-  it('gives the segments of the time point on display of a 4D labelmap', () => {
-    cacheLabelmapImages(ids('lm4d', TIME_POINTS), ids('ref4d', TIME_POINTS));
+  it('gives the segments of the dimension group on display of a 4D labelmap', () => {
+    cacheLabelmapImages(
+      ids('lm4d', DIMENSION_GROUPS),
+      ids('ref4d', DIMENSION_GROUPS)
+    );
     addStackSegmentation(
       'seg-4d',
-      ids('lm4d', TIME_POINTS),
-      ids('ref4d', TIME_POINTS)
+      ids('lm4d', DIMENSION_GROUPS),
+      ids('ref4d', DIMENSION_GROUPS)
     );
     voxels('lm4d:0:1').setAtIndex(0, 1);
     voxels('lm4d:1:2').setAtIndex(0, 2);

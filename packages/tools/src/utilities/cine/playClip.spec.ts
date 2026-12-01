@@ -33,7 +33,7 @@ const getEnabledElementMock = getEnabledElement as jest.Mock;
 const scrollMock = utilities.scroll as jest.Mock;
 
 /**
- * A 4D volume of the cache with `numDimensionGroups` time points.
+ * A 4D volume of the cache with `numDimensionGroups` dimension groups.
  */
 function makeDynamicVolume(volumeId: string, numDimensionGroups = 5) {
   return {
@@ -115,7 +115,7 @@ describe('playClip on next viewports', () => {
     jest.useRealTimers();
   });
 
-  it('plays the time points of a 4D volume on a PlanarViewport', () => {
+  it('plays the dimension groups of a 4D volume on a PlanarViewport', () => {
     const volume = makeDynamicVolume('dynamic-volume');
     const viewport = makeViewport({
       id: 'planar',
@@ -132,7 +132,7 @@ describe('playClip on next viewports', () => {
     expect(scrollMock).not.toHaveBeenCalled();
   });
 
-  it('plays the time points of a 4D volume on a legacy adapter viewport', () => {
+  it('plays the dimension groups of a 4D volume on a legacy adapter viewport', () => {
     const volume = makeDynamicVolume('dynamic-volume');
     const viewport = makeViewport({
       id: 'adapter',
@@ -150,7 +150,7 @@ describe('playClip on next viewports', () => {
     expect(scrollMock).not.toHaveBeenCalled();
   });
 
-  it('starts again at the first time point after the last one', () => {
+  it('starts again at the first dimension group after the last one', () => {
     const volume = makeDynamicVolume('dynamic-volume', 3);
     const viewport = makeViewport({
       id: 'planar-loop',

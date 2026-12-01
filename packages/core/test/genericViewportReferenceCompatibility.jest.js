@@ -453,7 +453,7 @@ describe('BaseViewport reference compatibility', () => {
     ).toBe(false);
   });
 
-  it('takes a time point on a context without time points, as a static volume or a stack', () => {
+  it('takes a dimension group on a context without dimension groups, as a static volume or a stack', () => {
     const viewRef = {
       FrameOfReferenceUID: 'for-1',
       viewPlaneNormal: [0, 0, 1],
@@ -485,8 +485,8 @@ describe('BaseViewport reference compatibility', () => {
     });
   });
 
-  it('reads a dynamic volume of one time point as a static volume, as 5.19.4', () => {
-    const oneTimePoint = {
+  it('reads a dynamic volume of one dimension group as a static volume, as 5.19.4', () => {
+    const oneDimensionGroup = {
       dimensionGroupNumber: 1,
       numDimensionGroups: 1,
       isDynamicVolume: () => false,
@@ -498,13 +498,16 @@ describe('BaseViewport reference compatibility', () => {
       dimensionGroupNumber: 2,
     };
 
-    expect(getDimensionGroupReferenceContext(oneTimePoint)).toEqual({
+    expect(getDimensionGroupReferenceContext(oneDimensionGroup)).toEqual({
       dimensionGroupNumber: undefined,
       numDimensionGroups: undefined,
     });
     expect(
       isViewReferenceViewable(viewRef, [
-        { ...baseContext, ...getDimensionGroupReferenceContext(oneTimePoint) },
+        {
+          ...baseContext,
+          ...getDimensionGroupReferenceContext(oneDimensionGroup),
+        },
       ])
     ).toBe(true);
     expect(

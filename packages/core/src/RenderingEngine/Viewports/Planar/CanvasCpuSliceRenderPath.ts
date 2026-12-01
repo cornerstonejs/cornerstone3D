@@ -36,6 +36,7 @@ import {
   resolvePlanarRenderPathProjection,
 } from './planarRenderPathProjection';
 import { PlanarSliceSampler, getPlanarCpuSliceInputs } from './planarCpuSlice';
+import { getDimensionGroupVolume } from './planarDimensionGroup';
 import type { PlanarCpuSlice, PlanarCpuSliceInputs } from './planarCpuSlice';
 import {
   PlanarCpuSliceCanvas,
@@ -110,7 +111,7 @@ type CpuVolumeSliceMount = PlanarSlicePlaneMoves & {
  *
  * It wires the same two steps as the sampled slice path of the GPU
  * (`VtkCpuSliceRenderPath`): the sample step (`PlanarSliceSampler`, plain
- * data, with its cache of neighbour slices, slabs and time points) and a draw
+ * data, with its cache of neighbour slices, slabs and dimension groups) and a draw
  * step (`PlanarCpuSliceCanvas`, the only part that knows the canvas
  * drawing). The slice is sampled when the viewport renders; a render with the
  * same plane and inputs finds the kept slice. When the slice on screen or the
@@ -240,7 +241,7 @@ export class CanvasCpuSliceRenderPath
 
   /**
    * Listens for new voxel data of the volume and for a change of its active
-   * time point. Each makes the kept slices stale, so the next render samples
+   * dimension group. Each makes the kept slices stale, so the next render samples
    * again, and asks for a render. A delivery while the volume loads follows
    * the rule of both sampled slice paths (`getPlanarDeliveryUpdate`): one that
    * leaves the frames of the plane as they were samples nothing (the slice on
@@ -252,7 +253,7 @@ export class CanvasCpuSliceRenderPath
    * `rendering.planar.cpuVolume.volumeModifiedThrottleMs`; the end of the load
    * renders at once and once more at the next animation frame, because the
    * completion event can arrive before the streamed voxels are stable; a new
-   * time point renders at once.
+   * dimension group renders at once.
    *
    * @returns the function that removes the listeners
    */
@@ -389,7 +390,7 @@ export class CanvasCpuSliceRenderPath
         onLoadingCompleted();
       }
     );
-    const onTimePointChanged = (evt: Event) => {
+    const onDimensionGroupChanged = (evt: Event) => {
       if (
         !isActive ||
         (evt as CustomEvent<{ volumeId?: string }>).detail?.volumeId !==
@@ -404,7 +405,7 @@ export class CanvasCpuSliceRenderPath
 
     eventTarget.addEventListener(
       Events.DYNAMIC_VOLUME_DIMENSION_GROUP_CHANGED,
-      onTimePointChanged
+      onDimensionGroupChanged
     );
 
     return () => {
@@ -425,7 +426,7 @@ export class CanvasCpuSliceRenderPath
       removeVolumeSubscriptions();
       eventTarget.removeEventListener(
         Events.DYNAMIC_VOLUME_DIMENSION_GROUP_CHANGED,
-        onTimePointChanged
+        onDimensionGroupChanged
       );
     };
   }
@@ -553,7 +554,7 @@ export class CanvasCpuSliceRenderPath
     const slice =
       request === mount.sampledFor && mount.shownSlice
         ? mount.shownSlice
-        : sampler.sample(rendering.imageVolume, camera, inputs, screen);
+        : sampler.sample(getCanvasSliceVolume(mount), camera, inputs, screen);
 
     mount.sampledFor = request;
 
@@ -619,7 +620,7 @@ export class CanvasCpuSliceRenderPath
     mount.cancelRestWork?.();
     mount.cancelRestWork = scheduleCpuSliceRestWork({
       sampler,
-      volume: rendering.imageVolume,
+      volume: getCanvasSliceVolume(mount),
       getCamera: () => getPlanarRenderPathActiveSourceICamera(ctx),
       getInputs: () => getCanvasSliceMountInputs(mount),
       getScreen: (camera) =>
@@ -694,13 +695,27 @@ function getCanvasSliceOverlayFrames(
 }
 
 /**
+ * The volume that a mount samples: the volume of its rendering at the
+ * dimension group that the viewport shows (`getDimensionGroupVolume`).
+ */
+function getCanvasSliceVolume(mount: CpuVolumeSliceMount): IImageVolume {
+  return getDimensionGroupVolume(
+    mount.rendering.imageVolume,
+    mount.ctx.viewport.getViewState()
+  );
+}
+
+/**
  * The sample inputs of a mount, on the nearest frame while that frame alone
  * holds data of its own position.
  */
 function getCanvasSliceMountInputs(
   mount: CpuVolumeSliceMount
 ): PlanarCpuSliceInputs {
-  const inputs = getCpuSliceInputs(mount.rendering);
+  const inputs = getCpuSliceInputs(
+    mount.rendering,
+    getCanvasSliceVolume(mount)
+  );
 
   return mount.overlayFrames === 'nearest'
     ? { ...inputs, snapToSlice: true }
@@ -715,10 +730,11 @@ function getCanvasSliceMountInputs(
  * any other slab keeps the picture of the GPU volume path.
  */
 function getCpuSliceInputs(
-  rendering: PlanarCanvasCpuSliceRendering
+  rendering: PlanarCanvasCpuSliceRendering,
+  volume: IImageVolume
 ): PlanarCpuSliceInputs {
   const appearanceInputs = getPlanarCpuSliceInputs(
-    rendering.imageVolume,
+    volume,
     rendering.appearance
   );
   const inputs =

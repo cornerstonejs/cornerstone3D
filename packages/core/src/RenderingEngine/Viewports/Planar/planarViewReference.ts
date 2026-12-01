@@ -40,6 +40,7 @@ import type {
 } from './PlanarViewportTypes';
 import { resolvePlanarViewportView } from './PlanarResolvedView';
 import type { PlanarRendering } from './planarRuntimeTypes';
+import { getShownDimensionGroupNumber } from './planarDimensionGroup';
 
 /**
  * Returns the imageId that the viewport is currently displaying (or would
@@ -161,6 +162,28 @@ function getClosestImageIdOfVolume(
 }
 
 /**
+ * The dimension group facts of a view of a volume, as
+ * `getDimensionGroupReferenceContext` gives them for the volume, with the
+ * dimension group that the viewport shows (`getShownDimensionGroupNumber`):
+ * its own, else that of the volume.
+ */
+export function getPlanarDimensionGroupReferenceContext(
+  viewState: PlanarViewState | undefined,
+  imageVolume: IImageVolume | undefined
+): ReturnType<typeof getDimensionGroupReferenceContext> {
+  const context = getDimensionGroupReferenceContext(imageVolume);
+
+  if (context.dimensionGroupNumber === undefined) {
+    return context;
+  }
+
+  return {
+    ...context,
+    dimensionGroupNumber: getShownDimensionGroupNumber(viewState, imageVolume),
+  };
+}
+
+/**
  * Constructs a full `ViewReference` describing the viewport's current
  * spatial state. This is the primary output consumed by cross-viewport
  * synchronization (e.g. crosshairs, reference lines).
@@ -198,7 +221,8 @@ export function getPlanarViewReference(args: {
   referencePlaneThickness?: number;
 }): ViewReference {
   const { frameOfReferenceUID, rendering, viewRefSpecifier } = args;
-  const { dimensionGroupNumber } = getDimensionGroupReferenceContext(
+  const { dimensionGroupNumber } = getPlanarDimensionGroupReferenceContext(
+    args.viewState,
     args.data?.imageVolume
   );
   const sliceIndex =

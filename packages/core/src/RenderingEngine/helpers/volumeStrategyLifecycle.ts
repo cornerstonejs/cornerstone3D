@@ -30,6 +30,11 @@ export type VolumeStrategyState = {
   fidelityStale?: boolean;
   /** The grid of the base texture that the mapper holds. */
   boundGrid?: BoundGrid;
+  /**
+   * The dimension group of its own that the viewport shows of a dynamic
+   * volume, which the provider gets. Undefined: that of the volume.
+   */
+  dimensionGroupNumber?: number;
 };
 
 /** A rendering that the functions of this module drive. */
@@ -93,6 +98,7 @@ export function provisionStrategies(
     gpuSettings: gpuSettingsForRender(),
     viewportId: rendering.viewportId,
     reason,
+    dimensionGroupNumber: rendering.dimensionGroupNumber,
   });
   const strategies = built.map(
     (fresh) => held.find((existing) => existing.name === fresh.name) ?? fresh

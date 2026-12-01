@@ -2,7 +2,7 @@ import { cache, eventTarget, imageLoader, metaData } from '@cornerstonejs/core';
 import type { Types } from '@cornerstonejs/core';
 import {
   createDynamicLabelmapVolume,
-  getDynamicLabelmapTimePoint,
+  getDynamicLabelmapDimensionGroup,
   isDynamicLabelmapImageCovered,
   syncDynamicLabelmapVolume,
 } from './dynamicLabelmapVolume';
@@ -17,12 +17,12 @@ import dynamicVolumeDimensionGroupChangedListener from '../../../eventListeners/
 import { Events } from '../../../enums';
 import type { Segmentation } from '../../../types/SegmentationStateTypes';
 
-const TIME_POINTS = 2;
-// Unsorted on purpose: the volume sorts each time point by position.
+const DIMENSION_GROUPS = 2;
+// Unsorted on purpose: the volume sorts each dimension group by position.
 const POSITIONS = [2, 0, 1];
 
-const ids = (prefix: string, timePoints = TIME_POINTS) =>
-  Array.from({ length: timePoints }, (_, t) =>
+const ids = (prefix: string, dimensionGroups = DIMENSION_GROUPS) =>
+  Array.from({ length: dimensionGroups }, (_, t) =>
     POSITIONS.map((z) => `${prefix}:${t}:${z}`)
   ).flat();
 
@@ -58,22 +58,22 @@ function provider(type: string, imageId: string) {
 }
 
 /** The part of a dynamic image volume that the sync reads. */
-const imageVolumeAt = (timePoint: number) =>
+const imageVolumeAt = (dimensionGroup: number) =>
   ({
     getCurrentDimensionGroupImageIds: () =>
-      POSITIONS.map((z) => `ref:${timePoint}:${z}`),
+      POSITIONS.map((z) => `ref:${dimensionGroup}:${z}`),
   }) as unknown as Types.IImageVolume;
 
 /** Caches one 2x2 labelmap image for each referenced image. */
-function cacheLabelmapImages(timePoints = TIME_POINTS) {
-  ids('lm', timePoints).forEach((imageId, i) =>
+function cacheLabelmapImages(dimensionGroups = DIMENSION_GROUPS) {
+  ids('lm', dimensionGroups).forEach((imageId, i) =>
     imageLoader.createAndCacheLocalImage(imageId, {
       dimensions: [2, 2],
       spacing: [1, 1, 1],
       origin: [0, 0, 0],
       direction: [1, 0, 0, 0, 1, 0, 0, 0, 1],
       scalarData: new Uint8Array(4),
-      referencedImageId: ids('ref', timePoints)[i],
+      referencedImageId: ids('ref', dimensionGroups)[i],
     })
   );
 }
@@ -89,7 +89,7 @@ describe('dynamic labelmap volume', () => {
     cache.purgeCache();
   });
 
-  it('is one volume of one time point that follows the image volume', () => {
+  it('is one volume of one dimension group that follows the image volume', () => {
     const volume = createDynamicLabelmapVolume('labelmap-4d', {
       labelmapId: 'labelmap',
       imageIds: ids('lm'),
@@ -122,7 +122,7 @@ describe('dynamic labelmap volume', () => {
     ).toBeUndefined();
   });
 
-  it('restores the time point of an edit after a change of time point', () => {
+  it('restores the dimension group of an edit after a change of dimension group', () => {
     cacheLabelmapImages();
     const volume = createDynamicLabelmapVolume('labelmap-4d', {
       labelmapId: 'labelmap',
@@ -131,16 +131,16 @@ describe('dynamic labelmap volume', () => {
     });
     cache.getImage('lm:1:0').voxelManager.setAtIndex(0, 3);
 
-    const timePoint = getDynamicLabelmapTimePoint(volume);
-    expect(timePoint.dimensionGroupNumber).toBe(1);
+    const dimensionGroup = getDynamicLabelmapDimensionGroup(volume);
+    expect(dimensionGroup.dimensionGroupNumber).toBe(1);
     const memo = createLabelmapMemo(
       'segmentation',
-      timePoint.voxelManager
+      dimensionGroup.voxelManager
     ) as unknown as LabelmapMemo;
     memo.voxelManager.setAtIndex(0, 1);
     memo.commitMemo();
 
-    // The paint shows only at its own time point.
+    // The paint shows only at its own dimension group.
     expect(pixel('lm:0:0')).toBe(1);
     expect(pixel('lm:1:0')).toBe(3);
 
@@ -151,7 +151,7 @@ describe('dynamic labelmap volume', () => {
     expect(pixel('lm:1:0')).toBe(3);
   });
 
-  it('keeps every time point in a conversion back to a stack', async () => {
+  it('keeps every dimension group in a conversion back to a stack', async () => {
     cacheLabelmapImages();
     createDynamicLabelmapVolume('labelmap-4d', {
       labelmapId: 'labelmap',
@@ -199,7 +199,7 @@ describe('dynamic labelmap volume', () => {
     expect(getOrCreateDynamicLabelmapVolume(segmentation)).toBeUndefined();
   });
 
-  it('reports an image of a time point that the labelmap does not cover', () => {
+  it('reports an image of a dimension group that the labelmap does not cover', () => {
     const volume = createDynamicLabelmapVolume('labelmap-4d', {
       labelmapId: 'labelmap',
       imageIds: ids('lm'),
@@ -210,7 +210,7 @@ describe('dynamic labelmap volume', () => {
     expect(isDynamicLabelmapImageCovered(volume, 'ref:2:0')).toBe(false);
   });
 
-  it('writes a complete array to the time point on display', () => {
+  it('writes a complete array to the dimension group on display', () => {
     cacheLabelmapImages();
     const volume = createDynamicLabelmapVolume('labelmap-4d', {
       labelmapId: 'labelmap',
@@ -225,7 +225,7 @@ describe('dynamic labelmap volume', () => {
     expect(pixel('lm:0:0')).toBe(0);
   });
 
-  it('sends the time point when the image volume changes time point', () => {
+  it('sends the dimension group when the image volume changes dimension group', () => {
     cacheLabelmapImages();
     addSegmentations([
       {
@@ -272,7 +272,7 @@ describe('dynamic labelmap volume', () => {
     expect(details[0].voxelsUnchanged).toBeUndefined();
   });
 
-  it('sends the time point for a 3D labelmap that has only a volume', () => {
+  it('sends the dimension group for a 3D labelmap that has only a volume', () => {
     const labelmapVolume = { referencedImageIds: ['ref:1:0'] };
     const imageVolume = {
       ...imageVolumeAt(1),

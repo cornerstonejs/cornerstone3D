@@ -108,5 +108,13 @@ export function normalizePlanarViewState(
     ...(viewState.anchorWorld
       ? { anchorWorld: [...viewState.anchorWorld] }
       : {}),
+    ...(isDimensionGroupNumber(viewState.dimensionGroupNumber)
+      ? { dimensionGroupNumber: viewState.dimensionGroupNumber }
+      : {}),
   };
+}
+
+/** Whether a value is a dimension group number: an integer from 1. */
+function isDimensionGroupNumber(value: unknown): value is number {
+  return Number.isInteger(value) && (value as number) >= 1;
 }

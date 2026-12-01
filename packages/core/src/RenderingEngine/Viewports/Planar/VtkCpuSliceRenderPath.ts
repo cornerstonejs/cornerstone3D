@@ -38,6 +38,7 @@ import {
   getVolumeClipPlanes,
 } from './planarCpuSlice';
 import type { PlanarCpuSlice, PlanarCpuSliceInputs } from './planarCpuSlice';
+import { getDimensionGroupVolume } from './planarDimensionGroup';
 import {
   getCanvasScreenSliceGeometry,
   getNeighbourCameras,
@@ -242,7 +243,7 @@ export class VtkCpuSliceRenderPath
 
   /**
    * Listens for new voxel data of the volume and for a change of its active
-   * time point, and samples the visible slice again for each. A delivery of
+   * dimension group, and samples the visible slice again for each. A delivery of
    * a load changes frames only (`PlanarSliceSampler.invalidateFrames`): the
    * acquisition plane takes its frame again, and a plane across the frames
    * gathers again the rows of the frames that arrived and uploads only those;
@@ -255,7 +256,7 @@ export class VtkCpuSliceRenderPath
    * one that changes them samples at the next animation frame, so the own
    * frame of the plane shows as soon as it arrives; the kept slices are
    * stale all the same, so a move to another plane samples it again. Any other
-   * change (an edit of the voxels, the end of the load, a new time point)
+   * change (an edit of the voxels, the end of the load, a new dimension group)
    * samples at the next animation frame. An update renders only when the
    * layer drew something before or draws something now (`updateSlice`): an
    * overlay whose frames still hold no data of its plane, and a layer none of
@@ -315,7 +316,7 @@ export class VtkCpuSliceRenderPath
         }
       }
     );
-    const onTimePointChanged = (evt: Event) => {
+    const onDimensionGroupChanged = (evt: Event) => {
       if (
         (evt as CustomEvent<{ volumeId?: string }>).detail?.volumeId !==
         volumeId
@@ -329,7 +330,7 @@ export class VtkCpuSliceRenderPath
 
     eventTarget.addEventListener(
       Events.DYNAMIC_VOLUME_DIMENSION_GROUP_CHANGED,
-      onTimePointChanged
+      onDimensionGroupChanged
     );
     let active = true;
 
@@ -345,7 +346,7 @@ export class VtkCpuSliceRenderPath
       removeVolumeSubscriptions();
       eventTarget.removeEventListener(
         Events.DYNAMIC_VOLUME_DIMENSION_GROUP_CHANGED,
-        onTimePointChanged
+        onDimensionGroupChanged
       );
     };
   }
@@ -455,7 +456,7 @@ export class VtkCpuSliceRenderPath
     }
 
     const slice = sampler.sample(
-      rendering.imageVolume,
+      getCpuSliceVolume(mount),
       camera,
       getCpuSliceMountInputs(mount),
       getCanvasScreenSliceGeometry(
@@ -515,7 +516,7 @@ export class VtkCpuSliceRenderPath
 
     mount.cancelRestWork = scheduleCpuSliceRestWork({
       sampler,
-      volume: rendering.imageVolume,
+      volume: getCpuSliceVolume(mount),
       getCamera: () => getPlanarRenderPathActiveSourceICamera(ctx),
       getInputs: () => getCpuSliceMountInputs(mount),
       getScreen: (camera) =>
@@ -656,6 +657,17 @@ function getCpuSliceDeliveryKey(
 }
 
 /**
+ * The volume that a mount samples: the volume of its rendering at the
+ * dimension group that the viewport shows (`getDimensionGroupVolume`).
+ */
+function getCpuSliceVolume(mount: CpuSliceMount): IImageVolume {
+  return getDimensionGroupVolume(
+    mount.rendering.imageVolume,
+    mount.ctx.viewport.getViewState()
+  );
+}
+
+/**
  * The sample inputs of a mount: those of its appearance, on the nearest
  * frame while that frame alone holds data of its own position. The slab of
  * a layer that the GPU volume path cannot draw at all
@@ -666,7 +678,7 @@ function getCpuSliceDeliveryKey(
 function getCpuSliceMountInputs(mount: CpuSliceMount): PlanarCpuSliceInputs {
   const { rendering } = mount;
   const inputs = getPlanarCpuSliceInputs(
-    rendering.imageVolume,
+    getCpuSliceVolume(mount),
     rendering.appearance
   );
   const stepped =
