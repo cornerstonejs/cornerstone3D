@@ -57,7 +57,11 @@ export async function expectPlanarLayersDrawOnCpu(
   }
 
   const layersNotOnCpu = await page.evaluate(() => {
-    type RenderPlanLayer = { displaySetId: string; draw: string; reason: string };
+    type RenderPlanLayer = {
+      displaySetId: string;
+      draw: string;
+      reason?: string;
+    };
     type PlanViewport = {
       id: string;
       getRenderPlan?: () => RenderPlanLayer[];
@@ -75,7 +79,7 @@ export async function expectPlanarLayersDrawOnCpu(
 
     return viewports.flatMap((viewport) =>
       (viewport.getRenderPlan?.() ?? [])
-        .filter((layer) => layer.draw !== 'cpu')
+        .filter((layer) => layer.draw !== 'canvas')
         .map(
           (layer) =>
             `${viewport.id}/${layer.displaySetId}: ${layer.draw} (${layer.reason})`

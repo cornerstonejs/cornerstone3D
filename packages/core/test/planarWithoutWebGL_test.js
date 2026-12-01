@@ -229,12 +229,15 @@ describe('A planar viewport on a device without WebGL -- ', () => {
       await rendered;
 
       expect(
-        viewport.getRenderPlan().map(({ slice, draw, backend }) => ({
-          slice,
+        viewport.getRenderPlan().map(({ reslice, draw, backend, reason }) => ({
+          reslice,
           draw,
           backend,
+          reason,
         }))
-      ).toEqual([{ slice: 'frame', draw: 'cpu', backend: 'cpu' }]);
+      ).toEqual([
+        { reslice: 'none', draw: 'canvas', backend: 'cpu', reason: 'noWebGL' },
+      ]);
       expect(brightestShownValue(element)).toBeGreaterThan(0);
       expect(webGL.counter.webGLContexts).toBe(0);
       expect(renderWindowSpy).not.toHaveBeenCalled();

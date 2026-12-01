@@ -106,7 +106,7 @@ are temporary.
   `enableElement` throws there. To force the CPU on the planar
   viewports, set `rendering.planar.renderBackend` to `'cpu'`, or call
   `setRenderBackend('cpu')`. In place of `getShouldUseCPURendering()` read
-  `getEffectiveRenderBackend() === 'cpu'`, or `draw` in
+  `getEffectiveRenderBackend() === 'cpu'`, or `draw` (`'canvas'`) in
   `viewport.getRenderPlan()`. In place of `setUseCPURendering(false)` and
   `resetUseCPURendering()` call `setRenderBackend('auto')`.
   `setUseCPURendering(true)` turned off the GPU settings presets
@@ -568,9 +568,11 @@ await acquisitionViewport.ensureVolume();
 ```
 
 - **The rule of the mount.** A planar viewport draws the images of a display
-  set (`getRenderPlan()` slice `frame`, `getCurrentMode()` `'stack'`) unless
-  one of these holds, and then it draws cuts of the volume of the images
-  (slice `cpu` or `gpuVolume`, mode `'volume'`):
+  set (`getCurrentMode()` `'stack'`) unless one of these holds, and then it
+  draws cuts of the volume of the images (mode `'volume'`; in the render plan
+  `reslice` is `'none'` in the plane of the images, as for the images,
+  `'gather'` or `'resample'` in another plane, and `'texture3d'` for a
+  slab):
   - the display set is registered with a `volumeId` and no image ids;
   - the orientation of the mount, else of the options of the viewport, is
     anything but `ACQUISITION`: `AXIAL`, `SAGITTAL`, `CORONAL`, a reformat
@@ -639,9 +641,11 @@ await acquisitionViewport.ensureVolume();
   [One window for a pane drawn from its volume](./2-rendering-changes.md#one-window-for-a-pane-drawn-from-its-volume)).
   An overlay that was
   mounted from its image ids follows its source to the volume. No empty pane
-  is drawn. `RENDER_PLAN_CHANGED` fires once for each display set that
-  moves, `RENDERING_PIPELINE_CHANGED` once, and `CAMERA_MODIFIED` when the
-  view changed. The move goes one way: the display set stays on the volume
+  is drawn. `RENDERING_PIPELINE_CHANGED` fires once, `CAMERA_MODIFIED` when
+  the view changed, and `RENDER_PLAN_CHANGED` for each display set whose
+  entry of the render plan changed: a move to another plane or for a slab
+  changes its `reslice`, a move in the plane of the images does not (it reads
+  `'none'` on the images and on the volume). The move goes one way: the display set stays on the volume
   until the next `setDisplaySets`. `resetViewState()` never moves a
   viewport: a source that draws its images goes back to the plane of its
   images, also when the options of the viewport name another plane.
@@ -650,8 +654,10 @@ await acquisitionViewport.ensureVolume();
   not.** When the call returns, `getViewState().orientation` is the
   orientation that was asked for and the pane still shows the picture it
   showed; the camera of `getResolvedView()` is still that of the images. The
-  pane draws the new plane when the volume is mounted: wait for
-  `RENDER_PLAN_CHANGED`, or `await viewport.ensureVolume()` first. A tool
+  pane draws the new plane when the volume is mounted: `await
+viewport.ensureVolume()` first, or wait for the `RENDER_PLAN_CHANGED` that
+  a plane read another way than the images (`'gather'`, `'resample'`)
+  fires. A tool
   that turns views calls `ensureVolume()` when it is set up, as the
   crosshairs do for the planar viewports of their tool group.
 - **Images that form no regular grid stay images.** The move is not asked
@@ -666,8 +672,8 @@ await acquisitionViewport.ensureVolume();
   to their centre, and do not turn it.
 - **`getCurrentMode()` can change while a display set is mounted.** It says
   `'stack'` before a move and `'volume'` after it, as an observation of how
-  the source is drawn now; it is the same as `getRenderPlan()[0].slice`
-  being `frame` or not. `getDisplaySets()` gives the options of the mount
+  the source is drawn now. The render plan does not tell it: a volume in the
+  plane of its images reads `reslice: 'none'`, as the images do. `getDisplaySets()` gives the options of the mount
   with no `mode`, and does not say whether the viewport moved since: a copy
   that must be a volume in the plane of its images calls `ensureVolume()`
   after its mount.

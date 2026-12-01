@@ -176,7 +176,7 @@ describe('The queries of a direct planar and 3D viewport -- ', () => {
 
         await showStack(viewport, series, SLICE, options);
 
-        expect(drawPathOf(viewport.getRenderPlan()[0])).toBe(drawPath);
+        expect(drawPathOf(viewport)).toBe(drawPath);
         expect(viewport.getScalarRange()).toEqual(imageRange(SLICE));
         expect(
           viewport.getScalarRange(viewport.getSourceDisplaySetId())
@@ -205,7 +205,7 @@ describe('The queries of a direct planar and 3D viewport -- ', () => {
 
         await showVolume(viewport, series, SLICE, options);
 
-        expect(drawPathOf(viewport.getRenderPlan()[0])).toBe(drawPath);
+        expect(drawPathOf(viewport)).toBe(drawPath);
         expect(viewport.getScalarRange()).toEqual(volumeRange);
       }
 
@@ -269,7 +269,7 @@ describe('The queries of a direct planar and 3D viewport -- ', () => {
           }
 
           expect(viewport.getCurrentMode()).toBe(mode);
-          expect(drawPathOf(viewport.getRenderPlan()[0])).toBe(drawPath);
+          expect(drawPathOf(viewport)).toBe(drawPath);
           expect(viewport.getScalarRange()).toEqual(rangeOf(ctRanges));
           expect(viewport.getScalarRange(ctId)).toEqual(rangeOf(ctRanges));
           expect(viewport.getScalarRange(ptId)).toEqual(rangeOf(ptRanges));

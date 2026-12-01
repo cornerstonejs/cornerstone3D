@@ -364,7 +364,11 @@ are the work list of steps 3 to 8.
   set turns a stack into a volume, and a viewport that draws images moves to
   their volume in place when it is asked for another plane, for a slab or by
   `ensureVolume()`. Ask for the mode when you need it, and do not store it;
-  `Events.RENDER_PLAN_CHANGED` tells when it changes.
+  `Events.RENDERING_PIPELINE_CHANGED` fires when a pass mounts the display
+  sets of a viewport again in place (a move to the volume, a slab, a switch
+  of the render backend). `Events.RENDER_PLAN_CHANGED` fires only when the
+  render plan of a layer changes, and a move in the plane of the images
+  leaves it as it was.
 - `utilities.viewportIsInVolumeMode(viewport)` is true for a 3D viewport too.
 - A check for a member, such as `'setStack' in viewport` or
   `'setVolumes' in viewport`, is false for every 6.0 viewport, and a check

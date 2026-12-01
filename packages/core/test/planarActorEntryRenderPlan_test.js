@@ -96,7 +96,7 @@ describe('The display set id of an actor entry of a direct planar viewport -- ',
           entries.every(
             (entry) =>
               entry.actor.isA('vtkImageSlice') ===
-              (layerOf(entry).draw === 'gpu')
+              (layerOf(entry).draw === 'webgl')
           )
         ).toBe(true);
       });

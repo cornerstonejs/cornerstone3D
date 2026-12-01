@@ -366,8 +366,8 @@ async function compareStripedSlabEdges(renderingEngine, valueOf) {
   });
   const { gpuRed, cpuRed } = await drawBoth(gpu, cpu, showStripedSlabEdges);
 
-  expect(drawPathOf(gpu.getRenderPlan()[0])).toBe('gpuVolume-gpu');
-  expect(drawPathOf(cpu.getRenderPlan()[0])).toBe('cpu-cpu');
+  expect(drawPathOf(gpu)).toBe('gpuVolume-gpu');
+  expect(drawPathOf(cpu)).toBe('cpu-cpu');
 
   return compareEdges(gpuRed, cpuRed);
 }
@@ -440,8 +440,8 @@ describe('The edge pixels of a slice on the CPU against the GPU picture -- ', ()
     );
     const result = compare(gpuRed, cpuRed);
 
-    expect(drawPathOf(gpu.getRenderPlan()[0])).toBe('cpu-gpu');
-    expect(drawPathOf(cpu.getRenderPlan()[0])).toBe('cpu-cpu');
+    expect(drawPathOf(gpu)).toBe('cpu-gpu');
+    expect(drawPathOf(cpu)).toBe('cpu-cpu');
     expect(result.edge).toBeGreaterThan(0);
     expect(result.max).toBeLessThanOrEqual(ONE_SAMPLE);
     expect(result.differing).toBeLessThanOrEqual(
@@ -462,8 +462,8 @@ describe('The edge pixels of a slice on the CPU against the GPU picture -- ', ()
     );
     const result = compare(gpuRed, cpuRed);
 
-    expect(drawPathOf(gpu.getRenderPlan()[0])).toBe('frame-gpu');
-    expect(drawPathOf(cpu.getRenderPlan()[0])).toBe('frame-cpu');
+    expect(drawPathOf(gpu)).toBe('frame-gpu');
+    expect(drawPathOf(cpu)).toBe('frame-cpu');
     expect(result.edge).toBeGreaterThan(0);
     expect(result.max).toBeLessThanOrEqual(ONE_SAMPLE);
     expect(result.differing).toBeLessThanOrEqual(
@@ -482,8 +482,8 @@ describe('The edge pixels of a slice on the CPU against the GPU picture -- ', ()
     const { gpuRed, cpuRed } = await drawBoth(gpu, cpu, showStripedEdges);
     const result = compareEdges(gpuRed, cpuRed);
 
-    expect(drawPathOf(gpu.getRenderPlan()[0])).toBe('frame-gpu');
-    expect(drawPathOf(cpu.getRenderPlan()[0])).toBe('frame-cpu');
+    expect(drawPathOf(gpu)).toBe('frame-gpu');
+    expect(drawPathOf(cpu)).toBe('frame-cpu');
     expect(result.edge).toBeGreaterThan(0);
     expect(result.max).toBeLessThanOrEqual(ONE_SAMPLE);
     expect(result.differing).toBeLessThanOrEqual(
@@ -502,8 +502,8 @@ describe('The edge pixels of a slice on the CPU against the GPU picture -- ', ()
     const { gpuRed, cpuRed } = await drawBoth(gpu, cpu, showStripedEdges);
     const result = compareEdges(gpuRed, cpuRed);
 
-    expect(drawPathOf(gpu.getRenderPlan()[0])).toBe('cpu-gpu');
-    expect(drawPathOf(cpu.getRenderPlan()[0])).toBe('cpu-cpu');
+    expect(drawPathOf(gpu)).toBe('cpu-gpu');
+    expect(drawPathOf(cpu)).toBe('cpu-cpu');
     expect(result.edge).toBeGreaterThan(0);
     expect(result.max).toBeLessThanOrEqual(ONE_SAMPLE);
     expect(result.differing).toBeLessThanOrEqual(
@@ -548,7 +548,7 @@ describe('The edge pixels of a slice on the CPU against the GPU picture -- ', ()
     );
     const result = compare(gpuRed, cpuRed);
 
-    expect(drawPathOf(gpu.getRenderPlan()[0])).toBe('cpu-gpu');
+    expect(drawPathOf(gpu)).toBe('cpu-gpu');
     expect(result.edge).toBe(0);
     expect(result.differing).toBe(0);
   }, 30000);
@@ -598,7 +598,9 @@ describe('The edge pixels of a slice on the CPU against the GPU picture -- ', ()
     expect(cpu.getRenderPlan().length).toBe(2);
     cpu
       .getRenderPlan()
-      .forEach((layer) => expect(drawPathOf(layer)).toBe('cpu-cpu'));
+      .forEach((layer) =>
+        expect(drawPathOf(cpu, layer.displaySetId)).toBe('cpu-cpu')
+      );
     expect(inside).toBeGreaterThan(0);
     expect(inside).toBeLessThan(slice.length);
     expect(labelledFarOutside).toBe(0);

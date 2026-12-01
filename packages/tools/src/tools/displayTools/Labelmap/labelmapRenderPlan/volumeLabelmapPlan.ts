@@ -26,7 +26,10 @@ import {
 import { tagLabelmapVolume } from '../../../../stateManagement/segmentation/labelmapModel/labelmapLayerStore';
 import { createLabelmapRepresentationUID } from '../labelmapRepresentationUID';
 import { createLabelmapRenderPlan } from './createLabelmapRenderPlan';
-import { getRenderPlanLayer } from '../../../../utilities/viewport/getRenderPlanLayer';
+import {
+  getRenderPlanLayer,
+  isImageLayer,
+} from '../../../../utilities/viewport/getRenderPlanLayer';
 import {
   addLabelmapToPlanarVolumeViewport,
   isPlanarVolumeViewport,
@@ -96,15 +99,16 @@ function createVolumeLabelmapPlan({
 }
 
 /**
- * Whether the viewport draws an actor entry as a frame: its layer in the
- * render plan has `slice: 'frame'`.
+ * Whether the viewport draws an actor entry as a frame: its layer of the
+ * render plan is drawn from its images (`isImageLayer`).
  */
 function isImageMountedActorEntry(
   viewport: Types.IViewport,
   actorEntry: Types.ActorEntry
 ): boolean {
-  return (
-    getRenderPlanLayer(viewport, actorEntry.displaySetId)?.slice === 'frame'
+  return isImageLayer(
+    viewport,
+    getRenderPlanLayer(viewport, actorEntry.displaySetId)
   );
 }
 

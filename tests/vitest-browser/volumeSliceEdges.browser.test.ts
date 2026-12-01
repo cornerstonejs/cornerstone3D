@@ -101,11 +101,24 @@ async function mountVolume(options: {
   return ctx;
 }
 
-/** The draw paths of the layers of the render plan, as `slice-draw`. */
+/**
+ * The draw paths of the layers of the render plan, as `slot-surface`: the
+ * slot of `registerRenderBackend()` (`frame` while
+ * `getCurrentMode(displaySetId)` is `stack`, `gpuVolume` for `reslice:
+ * 'texture3d'`, else `cpu`) and `gpu` for `draw: 'webgl'` or `cpu` for
+ * `'canvas'`.
+ */
 function drawPaths(viewport: PlanarViewport): string[] {
-  return viewport
-    .getRenderPlan()
-    .map((layer) => `${layer.slice}-${layer.draw}`);
+  return viewport.getRenderPlan().map((layer) => {
+    const slot =
+      viewport.getCurrentMode(layer.displaySetId) === 'stack'
+        ? 'frame'
+        : layer.reslice === 'texture3d'
+          ? 'gpuVolume'
+          : 'cpu';
+
+    return `${slot}-${layer.draw === 'canvas' ? 'cpu' : 'gpu'}`;
+  });
 }
 
 function readPixels(viewport: PlanarViewport): Pixels {

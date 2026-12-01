@@ -5,7 +5,7 @@ import {
 } from '../shouldUseLazyLabelmapEditing';
 
 /** A planar viewport whose render plan has one source layer. */
-function createViewport(layer?: { slice: string; draw: string }) {
+function createViewport(layer?: { reslice: string; draw: string }) {
   return {
     getRenderPlan: () =>
       layer ? [{ displaySetId: 'ct', role: 'source', ...layer }] : [],
@@ -24,7 +24,7 @@ describe('shouldUseLazyLabelmapEditing', () => {
 
     expect(
       shouldUseLazyLabelmapEditing(
-        createViewport({ slice: 'frame', draw: 'cpu' }) as never
+        createViewport({ reslice: 'none', draw: 'canvas' }) as never
       )
     ).toBe(true);
   });
@@ -34,7 +34,7 @@ describe('shouldUseLazyLabelmapEditing', () => {
 
     expect(
       shouldUseLazyLabelmapEditing(
-        createViewport({ slice: 'cpu', draw: 'cpu' }) as never
+        createViewport({ reslice: 'gather', draw: 'canvas' }) as never
       )
     ).toBe(true);
   });
@@ -48,7 +48,7 @@ describe('shouldUseLazyLabelmapEditing', () => {
 
     expect(
       shouldUseLazyLabelmapEditing(
-        createViewport({ slice: 'frame', draw: 'gpu' }) as never
+        createViewport({ reslice: 'none', draw: 'webgl' }) as never
       )
     ).toBe(true);
   });
@@ -59,7 +59,7 @@ describe('shouldUseLazyLabelmapEditing', () => {
     expect(
       isCPUViewport({
         getRenderPlan: () => [
-          { displaySetId: 'ct', role: 'source', draw: 'cpu' },
+          { displaySetId: 'ct', role: 'source', draw: 'canvas' },
         ],
       } as never)
     ).toBe(true);
@@ -70,10 +70,10 @@ describe('shouldUseLazyLabelmapEditing', () => {
 
     expect(
       isCPUViewport({
-        ...createViewport({ slice: 'frame', draw: 'gpu' }),
+        ...createViewport({ reslice: 'none', draw: 'webgl' }),
         getRenderPlan: () => [
-          { displaySetId: 'ct', role: 'source', draw: 'gpu' },
-          { displaySetId: 'pt', role: 'overlay', draw: 'cpu' },
+          { displaySetId: 'ct', role: 'source', draw: 'webgl' },
+          { displaySetId: 'pt', role: 'overlay', draw: 'canvas' },
         ],
       } as never)
     ).toBe(false);
@@ -84,11 +84,11 @@ describe('shouldUseLazyLabelmapEditing', () => {
 
     expect(
       isCPUViewport({
-        ...createViewport({ slice: 'frame', draw: 'gpu' }),
+        ...createViewport({ reslice: 'none', draw: 'webgl' }),
         _cpuFallbackEnabledElement: {},
         useCPURendering: true,
         getRenderPlan: () => [
-          { displaySetId: 'ct', role: 'source', draw: 'gpu' },
+          { displaySetId: 'ct', role: 'source', draw: 'webgl' },
         ],
       } as never)
     ).toBe(false);

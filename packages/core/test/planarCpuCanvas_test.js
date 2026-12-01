@@ -50,7 +50,7 @@ describe('The canvas named cornerstone-canvas of a direct next planar viewport -
 
       await show(viewport, series, 2, options);
 
-      expect(drawPathOf(viewport.getRenderPlan()[0])).toBe(drawPath);
+      expect(drawPathOf(viewport)).toBe(drawPath);
 
       const named = namedCanvases(viewport.element);
 

@@ -286,7 +286,7 @@ const VIEW_CASES: StackCase[] = [
 
 type TestViewport = {
   getImageIds: () => string[];
-  getRenderPlan: () => Array<{ draw: string; slice: string }>;
+  getRenderPlan: () => Array<{ draw: string; reslice: string }>;
   setDisplaySets: (...entries: unknown[]) => Promise<void>;
   setDisplaySetAppearance: (
     displaySetId: string,
@@ -746,7 +746,10 @@ async function openExample(page: Page): Promise<string> {
             () =>
               mounted.viewport
                 .getRenderPlan()
-                .every((layer: { draw: string }) => layer.draw === backend),
+                .every(
+                  (layer: { draw: string }) =>
+                    layer.draw === (backend === 'cpu' ? 'canvas' : 'webgl')
+                ),
             30000
           );
           mounted.viewport.render();

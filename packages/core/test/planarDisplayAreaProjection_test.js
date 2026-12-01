@@ -167,7 +167,7 @@ describe('The projection service on a planar view with a display area -- ', () =
       const greyOfVoxel = redAt(next, area.a);
 
       expect(next.getCurrentMode()).toBe(mode);
-      expect(drawPathOf(next.getRenderPlan()[0])).toBe(drawPath);
+      expect(drawPathOf(next)).toBe(drawPath);
       expect(zoom).toBeCloseTo(2, 4);
       expect(area.size / fit.size).toBeCloseTo(2, 3);
       expect(Math.hypot(pan[0], pan[1])).toBeGreaterThan(10);

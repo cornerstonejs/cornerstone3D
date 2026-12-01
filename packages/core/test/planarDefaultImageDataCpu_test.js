@@ -72,9 +72,7 @@ describe('getDefaultImageData of a direct next planar viewport on the CPU -- ', 
         await show(viewport, series, SLICE_INDEX, { renderBackend: backend });
 
         expect(viewport.getCurrentMode()).toBe(mode);
-        expect(drawPathOf(viewport.getRenderPlan()[0]) === cpuDrawPath).toBe(
-          backend === 'cpu'
-        );
+        expect(drawPathOf(viewport) === cpuDrawPath).toBe(backend === 'cpu');
 
         const imageData = viewport.getDefaultImageData();
 

@@ -74,5 +74,5 @@ export type {
   RenderPlanDraw,
   RenderPlanLayer,
   RenderPlanReason,
-  RenderPlanSlice,
+  RenderPlanReslice,
 } from './PlanarViewportTypes';

@@ -18,7 +18,13 @@ const ALL_MODES: HarnessRenderMode[] = [
 ];
 const BASELINE_MODE: HarnessRenderMode = 'vtkFrame';
 
-/** The `slice-draw` of the render plan layer that each mode of the harness mounts. */
+/**
+ * The draw path of the render plan layer that each mode of the harness
+ * mounts, `slot-surface`: the slot of `registerRenderBackend()` (`frame`
+ * while `getCurrentMode(displaySetId)` is `stack`, `gpuVolume` for `reslice:
+ * 'texture3d'`, else `cpu`) and `gpu` for `draw: 'webgl'` or `cpu` for
+ * `'canvas'`.
+ */
 const DRAW_PATH_OF_MODE: Partial<Record<HarnessRenderMode, string>> = {
   vtkFrame: 'frame-gpu',
   vtkCpuSlice: 'cpu-gpu',
@@ -229,9 +235,17 @@ describe('renderPathParity', () => {
           );
         }
 
-        const { slice, draw } = viewport.getRenderPlan()[0];
+        const { displaySetId, reslice, draw } = viewport.getRenderPlan()[0];
+        const slot =
+          viewport.getCurrentMode(displaySetId) === 'stack'
+            ? 'frame'
+            : reslice === 'texture3d'
+              ? 'gpuVolume'
+              : 'cpu';
 
-        expect(`${slice}-${draw}`).toBe(DRAW_PATH_OF_MODE[mode]);
+        expect(`${slot}-${draw === 'canvas' ? 'cpu' : 'gpu'}`).toBe(
+          DRAW_PATH_OF_MODE[mode]
+        );
       } finally {
         teardown(ctx);
       }

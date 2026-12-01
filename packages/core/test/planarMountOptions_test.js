@@ -233,9 +233,10 @@ describe('The mount options of a direct next planar viewport -- ', () => {
       const [layer] = viewport.getRenderPlan();
 
       expect(viewport.getCurrentMode()).toBe('volume');
-      expect(layer.slice).toBe('gpuVolume');
+      expect(layer.reslice).toBe('texture3d');
+      expect(layer.slab).toBe(6);
       expect(layer.reason).toBe('slab');
-      expect(record.plans.map(({ slice }) => slice)).toEqual(['gpuVolume']);
+      expect(record.plans.map(({ reslice }) => reslice)).toEqual(['texture3d']);
       expect(record.pipelines).toBe(0);
       expect(viewport.getDisplaySetAppearance(displaySetId)).toEqual({
         slabThickness: 6,
@@ -264,10 +265,16 @@ describe('The mount options of a direct next planar viewport -- ', () => {
         appearance: { slabThickness: 6 },
       });
 
-      expect(plainRecord.plans.map(({ slice }) => slice)).toEqual(['cpu']);
-      expect(record.plans.map(({ slice, reason }) => [slice, reason])).toEqual([
-        ['gpuVolume', 'slab'],
-      ]);
+      expect(
+        plainRecord.plans.map(({ reslice, slab, draw }) => [
+          reslice,
+          slab,
+          draw,
+        ])
+      ).toEqual([['none', 0, 'webgl']]);
+      expect(
+        record.plans.map(({ reslice, slab, reason }) => [reslice, slab, reason])
+      ).toEqual([['texture3d', 6, 'slab']]);
       expect(record.pipelines).toBe(0);
     });
 
@@ -282,16 +289,16 @@ describe('The mount options of a direct next planar viewport -- ', () => {
       await mountAndRecord(viewport, displaySetId, {});
 
       expect(viewport.getCurrentMode()).toBe('stack');
-      expect(viewport.getRenderPlan()[0].slice).toBe('frame');
+      expect(viewport.getRenderPlan()[0].reslice).toBe('none');
 
       viewport.setDisplaySetAppearance(displaySetId, { slabThickness: 6 });
       await waitFor(() => viewport.getCurrentMode() === 'volume');
       await renderAndWait(viewport);
 
-      expect(viewport.getRenderPlan()[0].slice).toBe('gpuVolume');
+      expect(viewport.getRenderPlan()[0].reslice).toBe('texture3d');
 
       setRenderBackend('cpu');
-      await waitFor(() => viewport.getRenderPlan()[0]?.draw === 'cpu');
+      await waitFor(() => viewport.getRenderPlan()[0]?.draw === 'canvas');
       await renderAndWait(viewport);
 
       expect(viewport.getCurrentMode()).toBe('volume');
@@ -325,7 +332,7 @@ describe('The mount options of a direct next planar viewport -- ', () => {
       ).toBe(true);
 
       setRenderBackend('cpu');
-      await waitFor(() => viewport.getRenderPlan()[0]?.draw === 'cpu');
+      await waitFor(() => viewport.getRenderPlan()[0]?.draw === 'canvas');
       await renderAndWait(viewport);
 
       expect(viewport.getCurrentMode()).toBe('stack');
@@ -334,7 +341,7 @@ describe('The mount options of a direct next planar viewport -- ', () => {
 
       displaySetRegistry.remove(displaySetId);
       setRenderBackend('gpu');
-      await waitFor(() => viewport.getRenderPlan()[0]?.draw === 'gpu');
+      await waitFor(() => viewport.getRenderPlan()[0]?.draw === 'webgl');
       await renderAndWait(viewport);
 
       expect(viewport.getImageIds()).toEqual(series.imageIds);

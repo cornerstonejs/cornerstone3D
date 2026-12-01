@@ -164,11 +164,11 @@ describe('The dynamic threshold brush on a CPU viewport:', () => {
     renderingEngine.render();
     await wait(500);
 
-    if (gpuViewport.getRenderPlan()[0].draw !== 'gpu') {
+    if (gpuViewport.getRenderPlan()[0].draw !== 'webgl') {
       pending('this karma run draws every viewport on the CPU');
     }
 
-    expect(cpuViewport.getRenderPlan()[0].draw).toBe('cpu');
+    expect(cpuViewport.getRenderPlan()[0].draw).toBe('canvas');
 
     await strokeAlongRow(gpuViewport, 32, 8, 40);
     await strokeAlongRow(cpuViewport, 32, 8, 40);

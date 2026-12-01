@@ -127,7 +127,7 @@ describe('Stack segmentation scissors on the CPU:', () => {
         .getRenderPlan()
         .find((layer) => layer.role === 'overlay');
 
-      expect(overlay?.draw).toBe('cpu');
+      expect(overlay?.draw).toBe('canvas');
       expect(vp.getActors()[1].actor.getClassName()).toBe('CanvasActor');
 
       eventTarget.addEventListener(

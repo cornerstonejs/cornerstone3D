@@ -4,7 +4,7 @@
       "cardinality": {
         "file": "input.js",
         "line": "8",
-        "rule": "renderMode: removed from the render plan layer: read its slice ('frame' | 'cpu' | 'gpuVolume'), draw ('gpu' | 'cpu') and backend"
+        "rule": "renderMode: removed from the render plan layer: read its reslice ('none' | 'gather' | 'resample' | 'texture3d'), slab, draw ('webgl' | 'canvas') and backend"
       },
       "count": 1
     }

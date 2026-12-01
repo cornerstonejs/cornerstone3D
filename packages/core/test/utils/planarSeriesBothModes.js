@@ -276,9 +276,31 @@ export function expectPointsClose(actual, expected, precision = 4) {
 }
 
 /**
- * The draw path of a layer of a render plan in one word, its `slice` and its
- * `draw`: `frame-gpu`, `cpu-gpu`, `gpuVolume-gpu`, `frame-cpu` or `cpu-cpu`.
+ * The code path of a layer of a planar viewport in one word (the first layer
+ * of its render plan when no display set is given): the slot of
+ * `registerRenderBackend()` that draws it and what draws it. The slot is
+ * `frame` while the layer is drawn from its images (`getCurrentMode` of the
+ * display set), `gpuVolume` for `reslice: 'texture3d'` and `cpu` for any
+ * other read of a volume; `gpu` stands for `draw: 'webgl'`, `cpu` for
+ * `'canvas'`. So `frame-gpu`, `cpu-gpu`, `gpuVolume-gpu`, `frame-cpu` or
+ * `cpu-cpu`.
  */
-export function drawPathOf(layer) {
-  return layer && `${layer.slice}-${layer.draw}`;
+export function drawPathOf(viewport, displaySetId) {
+  const plan = viewport.getRenderPlan();
+  const layer = displaySetId
+    ? plan.find((entry) => entry.displaySetId === displaySetId)
+    : plan[0];
+
+  if (!layer) {
+    return undefined;
+  }
+
+  const slot =
+    viewport.getCurrentMode(layer.displaySetId) === 'stack'
+      ? 'frame'
+      : layer.reslice === 'texture3d'
+        ? 'gpuVolume'
+        : 'cpu';
+
+  return `${slot}-${layer.draw === 'canvas' ? 'cpu' : 'gpu'}`;
 }

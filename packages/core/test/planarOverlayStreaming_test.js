@@ -292,9 +292,13 @@ describe('An overlay of a volume that streams with the interleaved stages -- ', 
 
     const overlay = actorOf(fused, 'overlayStreamCpu');
 
-    expect(
-      fused.getRenderPlan().find(({ role }) => role === 'overlay').slice
-    ).toBe('cpu');
+    const overlayLayer = fused
+      .getRenderPlan()
+      .find(({ role }) => role === 'overlay');
+
+    expect(fused.getCurrentMode(overlayLayer.displaySetId)).toBe('volume');
+    expect(overlayLayer.reslice).not.toBe('texture3d');
+    expect(overlayLayer.draw).toBe('webgl');
     expect(overlay.getVisibility()).toBe(true);
     slicePixels(overlay).forEach((value) =>
       expect(value).toBeCloseTo(frameValue(SLICE), 3)
@@ -369,9 +373,14 @@ describe('An overlay of a volume that streams with the interleaved stages -- ', 
     expect(firstOwn).toBeGreaterThan(0);
     shown.slice(firstOwn).forEach(({ drawn }) => expect(drawn).toBe(true));
     expect(previewSeen).toBe(true);
-    expect(
-      fused.getRenderPlan().find(({ role }) => role === 'overlay')
-    ).toEqual(jasmine.objectContaining({ slice: 'cpu', backend: 'cpu' }));
+    const overlayLayer = fused
+      .getRenderPlan()
+      .find(({ role }) => role === 'overlay');
+
+    expect(overlayLayer).toEqual(
+      jasmine.objectContaining({ draw: 'canvas', backend: 'cpu' })
+    );
+    expect(fused.getCurrentMode(overlayLayer.displaySetId)).toBe('volume');
   }, 60000);
 
   it('hides the slice of the GPU volume path until the frame on the plane of the source has its own data', async function () {
@@ -388,8 +397,8 @@ describe('An overlay of a volume that streams with the interleaved stages -- ', 
     );
 
     expect(
-      fused.getRenderPlan().find(({ role }) => role === 'overlay').slice
-    ).toBe('gpuVolume');
+      fused.getRenderPlan().find(({ role }) => role === 'overlay').reslice
+    ).toBe('texture3d');
     shown.forEach(({ ownFrame, visible }) => expect(visible).toBe(ownFrame));
     expect(actorOf(fused, 'overlayStreamGpu').getVisibility()).toBe(true);
   }, 60000);

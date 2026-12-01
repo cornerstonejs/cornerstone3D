@@ -98,7 +98,7 @@ describe('The anchor of a zoom in the planar projection -- ', () => {
       const presentation = viewportProjection.getFraming(next);
 
       expect(next.getCurrentMode()).toBe(mode);
-      expect(drawPathOf(next.getRenderPlan()[0])).toBe(drawPath);
+      expect(drawPathOf(next)).toBe(drawPath);
       expect(events.count).toBe(1);
       expect(presentation.zoom).toBeCloseTo(1.8, 6);
       expect(presentation.scale[0]).toBeCloseTo(1.8, 6);
@@ -260,7 +260,7 @@ describe('A zoom of the planar projection on a stretched view -- ', () => {
 
       const read = viewportProjection.getFraming(next);
 
-      expect(drawPathOf(next.getRenderPlan()[0])).toBe(drawPath);
+      expect(drawPathOf(next)).toBe(drawPath);
       expect(read.zoom).toBeCloseTo(1, 6);
       expect(read.scale).toEqual([1.5, 1]);
 

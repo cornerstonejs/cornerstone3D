@@ -493,12 +493,14 @@ describe('labelmapRenderPlan', () => {
       id: 'viewport-id',
       type: 'planar',
       removeDisplaySet: jest.fn(),
+      getCurrentMode: jest.fn(() => 'volume'),
       getRenderPlan: jest.fn(() => [
         {
           displaySetId: 'segmentation-id-Labelmap-layer-id',
           role: 'overlay',
-          slice: 'gpuVolume',
-          draw: 'gpu',
+          reslice: 'texture3d',
+          slab: 0,
+          draw: 'webgl',
         },
       ]),
     };
@@ -603,18 +605,23 @@ describe('labelmapRenderPlan', () => {
     const viewport = {
       id: 'viewport-id',
       type: 'planar',
+      getCurrentMode: jest.fn((displaySetId) =>
+        displaySetId === 'cpu-slice-display-set' ? 'volume' : 'stack'
+      ),
       getRenderPlan: jest.fn(() => [
         {
           displaySetId: 'slice-display-set',
           role: 'overlay',
-          slice: 'frame',
-          draw: 'gpu',
+          reslice: 'none',
+          slab: 0,
+          draw: 'webgl',
         },
         {
           displaySetId: 'cpu-slice-display-set',
           role: 'overlay',
-          slice: 'cpu',
-          draw: 'gpu',
+          reslice: 'none',
+          slab: 0,
+          draw: 'webgl',
         },
       ]),
     };

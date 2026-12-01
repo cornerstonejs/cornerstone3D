@@ -312,7 +312,7 @@ describe('One opacity rule, opacity * ramp(value) and 0 below the threshold, on 
 
         rows.push({
           case: testCase.name,
-          drawPath: drawPathOf(viewport.getRenderPlan()[0]),
+          drawPath: drawPathOf(viewport),
           levels: alphas.map((alpha) => Math.round(255 * alpha)),
           expected: testCase.alphas.map((alpha) => Math.round(255 * alpha)),
           largest: largestLevelDifference(alphas, testCase.alphas),
@@ -329,7 +329,7 @@ describe('One opacity rule, opacity * ramp(value) and 0 below the threshold, on 
 
         rows.push({
           case: `${testCase.name}, then removed`,
-          drawPath: drawPathOf(viewport.getRenderPlan()[0]),
+          drawPath: drawPathOf(viewport),
           levels: removed.map((alpha) => Math.round(255 * alpha)),
           expected: opaque.map((alpha) => Math.round(255 * alpha)),
           largest: largestLevelDifference(removed, opaque),
@@ -419,7 +419,7 @@ describe('One opacity rule, opacity * ramp(value) and 0 below the threshold, on 
       await renderAndSettle(viewport);
 
       rows.push({
-        drawPath: drawPathOf(viewport.getRenderPlan()[0]),
+        drawPath: drawPathOf(viewport),
         ratio: shown / getLargestChannel(viewport),
       });
     }

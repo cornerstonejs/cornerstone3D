@@ -14,7 +14,7 @@ import {
   __resetRenderBackendRegistry,
   getRenderBackendForRenderMode,
   getRenderModeForBackend,
-  getRenderPlanSliceForRenderMode,
+  getRenderBackendSlotForRenderMode,
   getRenderSurfaceForRenderMode,
   isRegisteredRenderBackend,
   registerRenderBackend,
@@ -177,16 +177,26 @@ describe('Planar render backend resolution', () => {
       __resetRenderBackendRegistry();
     });
 
-    /** The plan entry of a layer drawn with a render mode, without its ids. */
+    /**
+     * The plan entry of a layer drawn with a render mode, without its ids,
+     * for a sagittal view of an axial volume.
+     */
     function layerOf(renderMode) {
-      const { slice, draw, backend } = createRenderPlanLayer(
+      const { reslice, draw, backend } = createRenderPlanLayer(
         'layer',
         'source',
         renderMode,
-        'pinned'
+        'pinned',
+        {
+          volume: {
+            direction: [1, 0, 0, 0, 1, 0, 0, 0, 1],
+            spacing: [1, 1, 3],
+          },
+          viewPlaneNormal: [1, 0, 0],
+        }
       );
 
-      return { slice, draw, backend };
+      return { reslice, draw, backend };
     }
 
     it('files the modes of the core backends under frame, cpu and gpuVolume', () => {
@@ -207,18 +217,18 @@ describe('Planar render backend resolution', () => {
       );
       expect(getRenderModeForBackend('cpu', 'gpuVolume')).toBeUndefined();
       expect(layerOf(PlanarRenderModeId.CANVAS_CPU_SLICE)).toEqual({
-        slice: 'cpu',
-        draw: 'cpu',
+        reslice: 'gather',
+        draw: 'canvas',
         backend: 'cpu',
       });
       expect(layerOf(PlanarRenderModeId.VTK_CPU_SLICE)).toEqual({
-        slice: 'cpu',
-        draw: 'gpu',
+        reslice: 'gather',
+        draw: 'webgl',
         backend: 'gpu',
       });
     });
 
-    it('gives a layer the slot of its mode as its slice, for each slot', () => {
+    it('gives a layer the reslice of the slot of its mode, for each slot', () => {
       registerRenderBackend({
         backend: 'test:slots',
         renderModes: {
@@ -229,21 +239,21 @@ describe('Planar render backend resolution', () => {
       });
 
       expect(layerOf('test:slotsFrame')).toEqual({
-        slice: 'frame',
-        draw: 'gpu',
+        reslice: 'none',
+        draw: 'webgl',
         backend: 'test:slots',
       });
       expect(layerOf('test:slotsCpu')).toEqual({
-        slice: 'cpu',
-        draw: 'gpu',
+        reslice: 'gather',
+        draw: 'webgl',
         backend: 'test:slots',
       });
       expect(layerOf('test:slotsGpuVolume')).toEqual({
-        slice: 'gpuVolume',
-        draw: 'gpu',
+        reslice: 'texture3d',
+        draw: 'webgl',
         backend: 'test:slots',
       });
-      expect(getRenderPlanSliceForRenderMode('test:slotsCpu')).toBe('cpu');
+      expect(getRenderBackendSlotForRenderMode('test:slotsCpu')).toBe('cpu');
     });
 
     it('selects the frame slot for a stack and the slot that a volume needs', () => {
@@ -274,8 +284,8 @@ describe('Planar render backend resolution', () => {
         }).renderMode
       ).toBe('test:canvasCpuSlice');
       expect(layerOf('test:canvasCpuSlice')).toEqual({
-        slice: 'cpu',
-        draw: 'cpu',
+        reslice: 'gather',
+        draw: 'canvas',
         backend: 'test:canvasCpu',
       });
       expect(
@@ -284,7 +294,7 @@ describe('Planar render backend resolution', () => {
           renderBackend: 'test:gpuVolumeOnly',
         }).renderMode
       ).toBe('test:gpuVolumeOnlySlice');
-      expect(layerOf('test:gpuVolumeOnlySlice').slice).toBe('gpuVolume');
+      expect(layerOf('test:gpuVolumeOnlySlice').reslice).toBe('texture3d');
     });
 
     it('rejects a backend without a frame mode, as one with the old slot names', () => {

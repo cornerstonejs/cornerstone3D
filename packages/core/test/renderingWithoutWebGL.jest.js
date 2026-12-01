@@ -204,18 +204,22 @@ describe('Rendering on a device without WebGL', () => {
     expect(
       viewport
         .getRenderPlan()
-        .map(({ displaySetId, slice, draw, backend }) => ({
+        .map(({ displaySetId, reslice, slab, draw, backend, reason }) => ({
           displaySetId,
-          slice,
+          reslice,
+          slab,
           draw,
           backend,
+          reason,
         }))
     ).toEqual([
       {
         displaySetId: 'withoutWebGL:stack',
-        slice: 'frame',
-        draw: 'cpu',
+        reslice: 'none',
+        slab: 0,
+        draw: 'canvas',
         backend: 'cpu',
+        reason: 'noWebGL',
       },
     ]);
   });

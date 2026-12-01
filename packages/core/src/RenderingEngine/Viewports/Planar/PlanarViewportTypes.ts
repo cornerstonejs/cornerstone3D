@@ -50,11 +50,10 @@ import type { EffectiveRenderBackend } from '../../../types/RenderBackendRegistr
  */
 export type PlanarEffectiveRenderMode = PlanarRenderModeId | (string & {});
 /**
- * Why a layer of a planar viewport is drawn the way it is, in one word:
- * - `frame`: the view is the acquisition plane, so the acquired frame is the
- *   image.
- * - `slice`: the view is a plain slice, cut on the CPU (slice first).
- * - `slab`: the view is a slab, drawn from the GPU volume texture.
+ * Why a layer of a planar viewport is drawn the way it is, in one word. A
+ * layer that is drawn the plain way has no reason: its images, or a plane of
+ * its volume read on the CPU, drawn by WebGL.
+ * - `slab`: the view is a slab, read from the 3D texture of the volume.
  * - `sliceFirstOff`: slice first is off for this layer.
  * - `notSampled`: slice first is on, but the CPU sampler does not take this
  *   layer (a segmentation overlay, colour data, or a volume not loaded yet).
@@ -66,13 +65,11 @@ export type PlanarEffectiveRenderMode = PlanarRenderModeId | (string & {});
  * - `slabTooLarge`: the CPU slab cannot be made exact within the work limit,
  *   so the picture is not the slab yet.
  * - `pinned`: the application pinned the render backend.
- * - `noWebGL`: the device has no WebGL2, so the CPU draws.
- * - `contextLost`: the WebGL context was lost and did not come back, so the
- *   CPU draws.
+ * - `noWebGL`: the device has no WebGL2, so a canvas draws.
+ * - `contextLost`: the WebGL context was lost and did not come back, so a
+ *   canvas draws.
  */
 export type RenderPlanReason =
-  | 'frame'
-  | 'slice'
   | 'slab'
   | 'sliceFirstOff'
   | 'notSampled'
@@ -86,15 +83,21 @@ export type RenderPlanReason =
   | 'contextLost';
 
 /**
- * How the slice of a layer is made: `frame` (the acquired frame is the
- * image), `cpu` (the CPU cuts the slice out of the volume) or `gpuVolume`
- * (the GPU cuts it out of a 3D texture of the volume). The same words name the
- * slots of `registerRenderBackend()`.
+ * How one plane of a layer is read. The value names the method, not the
+ * processor:
+ * - `none`: the image itself, with no copy: a layer drawn from its images,
+ *   or a volume in the plane of its images.
+ * - `gather`: copied out of the images, for a plane along the voxel grid
+ *   (the sagittal and the coronal plane of an axial series).
+ * - `resample`: interpolated on the CPU, for any other plane (an oblique
+ *   plane).
+ * - `texture3d`: cut by the GPU out of a 3D texture of the volume. Only this
+ *   value holds a 3D texture.
  */
-export type RenderPlanSlice = 'frame' | 'cpu' | 'gpuVolume';
+export type RenderPlanReslice = 'none' | 'gather' | 'resample' | 'texture3d';
 
-/** What draws the slice of a layer: the GPU, or the CPU on a 2D canvas. */
-export type RenderPlanDraw = 'gpu' | 'cpu';
+/** What draws a layer: WebGL, or a 2D canvas on the CPU. */
+export type RenderPlanDraw = 'webgl' | 'canvas';
 
 /**
  * How one layer (display set) of a planar viewport is drawn
@@ -105,9 +108,16 @@ export type RenderPlanLayer = {
   /** The display set id of the layer. */
   displaySetId: string;
   role: BindingRole;
-  /** How the slice is made. */
-  slice: RenderPlanSlice;
-  /** What draws the slice. */
+  /** How one plane of the layer is read. */
+  reslice: RenderPlanReslice;
+  /**
+   * The thickness of the slab in mm, 0 without a slab. A slab combines many
+   * planes, each read as `reslice` says: from the 3D texture on WebGL, by a
+   * gather or a resample where the CPU makes the slab (no WebGL, or a volume
+   * that the GPU cannot take).
+   */
+  slab: number;
+  /** What draws the layer. */
   draw: RenderPlanDraw;
   /**
    * The render backend that draws the layer, as `registerRenderBackend()`
@@ -116,7 +126,8 @@ export type RenderPlanLayer = {
    * `'auto'`: the plan gives the backend that `'auto'` resolved to.
    */
   backend: EffectiveRenderBackend;
-  reason: RenderPlanReason;
+  /** Why the layer is drawn this way; undefined when nothing needs saying. */
+  reason?: RenderPlanReason;
 };
 
 /**
@@ -130,7 +141,7 @@ export type RenderPlanChangedEventDetail = {
   displaySetId: string;
   previous?: RenderPlanLayer;
   current: RenderPlanLayer;
-  reason: RenderPlanReason;
+  reason?: RenderPlanReason;
 };
 
 /**

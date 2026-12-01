@@ -3,6 +3,7 @@ import type { RenderPlanLayer, Types } from '@cornerstonejs/core';
 type RenderPlanViewport = Types.IViewport & {
   getRenderPlan?: () => RenderPlanLayer[];
   getSourceDisplaySetId?: () => string | undefined;
+  getCurrentMode?: (displaySetId?: string) => Types.ViewportContentMode;
 };
 
 /**
@@ -47,11 +48,54 @@ function getSourceRenderPlanLayer(
 }
 
 /**
- * Whether a layer draws a slice of a volume on the GPU, as a `vtkImageSlice`:
- * cut on the GPU from the 3D texture (`gpuVolume`) or cut on the CPU (`cpu`).
+ * Whether a planar viewport draws the layer of a render plan from the volume
+ * of its display set (`getCurrentMode(displaySetId)` is `'volume'`), not from
+ * its images. The plan does not say it: a volume in the plane of its images
+ * reads `reslice: 'none'` as its images do. False for no layer.
  */
-function isGpuDrawnVolumeSlice(layer: RenderPlanLayer | undefined): boolean {
-  return layer?.draw === 'gpu' && layer.slice !== 'frame';
+function isVolumeLayer(
+  viewport: Types.IViewport,
+  layer: RenderPlanLayer | undefined
+): boolean {
+  return (
+    !!layer &&
+    (viewport as RenderPlanViewport).getCurrentMode?.(layer.displaySetId) ===
+      'volume'
+  );
 }
 
-export { getRenderPlanLayer, getSourceRenderPlanLayer, isGpuDrawnVolumeSlice };
+/**
+ * Whether a planar viewport draws the layer of a render plan from the images
+ * of its display set (`getCurrentMode(displaySetId)` is `'stack'`). False for
+ * no layer.
+ */
+function isImageLayer(
+  viewport: Types.IViewport,
+  layer: RenderPlanLayer | undefined
+): boolean {
+  return (
+    !!layer &&
+    (viewport as RenderPlanViewport).getCurrentMode?.(layer.displaySetId) ===
+      'stack'
+  );
+}
+
+/**
+ * Whether a layer draws a slice of a volume with WebGL, as a
+ * `vtkImageSlice`: cut on the GPU from the 3D texture (`reslice:
+ * 'texture3d'`) or read on the CPU.
+ */
+function isGpuDrawnVolumeSlice(
+  viewport: Types.IViewport,
+  layer: RenderPlanLayer | undefined
+): boolean {
+  return layer?.draw === 'webgl' && isVolumeLayer(viewport, layer);
+}
+
+export {
+  getRenderPlanLayer,
+  getSourceRenderPlanLayer,
+  isGpuDrawnVolumeSlice,
+  isImageLayer,
+  isVolumeLayer,
+};

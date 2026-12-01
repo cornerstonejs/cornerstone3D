@@ -48,9 +48,10 @@ type TestEngine = TestEngineInternals & {
         }>;
         getRenderPlan: () => Array<{
           displaySetId: string;
-          slice: string;
+          reslice: string;
           draw: string;
         }>;
+        getCurrentMode: (displaySetId?: string) => string;
       }
     | undefined;
   _implementation?: TestEngineInternals;
@@ -216,9 +217,12 @@ function loseAndRestoreEngineContexts(
 }
 
 /**
- * Returns the draw path (`slice-draw` of its render plan layer) of the source
- * actor of every given viewport: the actor of the volume when the viewport
- * shows it, else the first actor.
+ * Returns the draw path of the source actor of every given viewport (the
+ * actor of the volume when the viewport shows it, else the first actor), as
+ * `slot-surface`: the slot of `registerRenderBackend()` that draws its layer
+ * (`frame` while `getCurrentMode(displaySetId)` is `stack`, `gpuVolume` for
+ * `reslice: 'texture3d'`, else `cpu`) and `gpu` for `draw: 'webgl'` or `cpu`
+ * for `'canvas'`.
  */
 function getRenderModes(page: Page, viewportIds: string[]): Promise<string[]> {
   return page.evaluate(
@@ -236,7 +240,9 @@ function getRenderModes(page: Page, viewportIds: string[]): Promise<string[]> {
           ?.getRenderPlan()
           .find((planLayer) => planLayer.displaySetId === source?.displaySetId);
 
-        return layer ? `${layer.slice}-${layer.draw}` : 'missing';
+        return layer
+          ? `${viewport.getCurrentMode(layer.displaySetId) === 'stack' ? 'frame' : layer.reslice === 'texture3d' ? 'gpuVolume' : 'cpu'}-${layer.draw === 'canvas' ? 'cpu' : 'gpu'}`
+          : 'missing';
       });
     },
     { engineId: ENGINE_ID, viewportIds, volumeId: VOLUME_ID }

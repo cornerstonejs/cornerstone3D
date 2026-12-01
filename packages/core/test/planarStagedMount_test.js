@@ -505,23 +505,26 @@ describe('A stack of a direct next planar viewport whose render backend changes 
     expect(
       viewport
         .getRenderPlan()
-        .map(({ displaySetId, slice, draw, backend }) => ({
+        .map(({ displaySetId, reslice, slab, draw, backend }) => ({
           displaySetId,
-          slice,
+          reslice,
+          slab,
           draw,
           backend,
         }))
     ).toEqual([
       {
         displaySetId: 'backend:source',
-        slice: 'frame',
-        draw: 'cpu',
+        reslice: 'none',
+        slab: 0,
+        draw: 'canvas',
         backend: 'cpu',
       },
       {
         displaySetId: 'backend:overlay',
-        slice: 'frame',
-        draw: 'cpu',
+        reslice: 'none',
+        slab: 0,
+        draw: 'canvas',
         backend: 'cpu',
       },
     ]);

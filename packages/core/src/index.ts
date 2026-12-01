@@ -136,7 +136,7 @@ export type {
   RenderPlanDraw,
   RenderPlanLayer,
   RenderPlanReason,
-  RenderPlanSlice,
+  RenderPlanReslice,
 } from './RenderingEngine/Viewports/Planar';
 export type {
   WSIMountOptions,

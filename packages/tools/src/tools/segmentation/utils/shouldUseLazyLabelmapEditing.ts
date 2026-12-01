@@ -25,15 +25,15 @@ function getDefaultActor(viewport: Types.IViewport) {
 }
 
 /**
- * Whether the render plan of a planar viewport draws its source layer on the
- * CPU. A viewport without a render plan gives false.
+ * Whether the render plan of a planar viewport draws its source layer on a
+ * 2D canvas (`draw: 'canvas'`). A viewport without a render plan gives false.
  */
 function drawsSourceOnCpu(viewport: Types.IViewport): boolean {
   const plan = (
     viewport as Partial<Pick<PlanarViewport, 'getRenderPlan'>>
   ).getRenderPlan?.();
 
-  return plan?.[0]?.draw === 'cpu';
+  return plan?.[0]?.draw === 'canvas';
 }
 
 export function isCPUViewport(viewport?: Types.IViewport): boolean {

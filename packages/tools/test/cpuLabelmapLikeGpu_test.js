@@ -293,9 +293,9 @@ function drawsOnBothBackends(gpuViewport, cpuViewport) {
   const cpuLayers = cpuViewport.getRenderPlan();
 
   expect(cpuLayers.length).toBeGreaterThan(1);
-  cpuLayers.forEach((layer) => expect(layer.draw).toBe('cpu'));
+  cpuLayers.forEach((layer) => expect(layer.draw).toBe('canvas'));
 
-  return gpuLayers.every((layer) => layer.draw === 'gpu');
+  return gpuLayers.every((layer) => layer.draw === 'webgl');
 }
 
 const outlineStyle = {

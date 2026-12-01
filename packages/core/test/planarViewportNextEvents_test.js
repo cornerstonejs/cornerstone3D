@@ -1143,7 +1143,7 @@ describe('Direct next planar viewport events against the legacy viewports -- ', 
         const detail = await scrollOneSlice(viewport, events);
 
         expect(viewport.getCurrentMode()).toBe('stack');
-        expect(drawPathOf(viewport.getRenderPlan()[0])).toBe(drawPath);
+        expect(drawPathOf(viewport)).toBe(drawPath);
         expect(detail.imageId).toBe(series.imageIds[3]);
         expect(detail.imageId).toBe(viewport.getCurrentImageId());
         expect(detail.image.imageId).toBe(series.imageIds[3]);
@@ -1182,7 +1182,7 @@ describe('Direct next planar viewport events against the legacy viewports -- ', 
         const mountDetails = detailsOf(events, Events.NEW_IMAGE);
 
         expect(viewport.getCurrentMode()).toBe('volume');
-        expect(drawPathOf(viewport.getRenderPlan()[0])).toBe(drawPath);
+        expect(drawPathOf(viewport)).toBe(drawPath);
         expect(mountDetails.length).toBeGreaterThan(0);
         mountDetails.forEach((mountDetail) => {
           expect(mountDetail.imageId).toBe(viewport.getCurrentImageId());

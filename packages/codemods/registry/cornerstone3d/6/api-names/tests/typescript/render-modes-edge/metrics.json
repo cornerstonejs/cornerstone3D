@@ -4,7 +4,7 @@
       "cardinality": {
         "file": "input.ts",
         "line": "15",
-        "rule": "ActorRenderMode.VTK_SAMPLED_SLICE: removed from the public API: read the layer of viewport.getRenderPlan() whose displaySetId is the displaySetId of the actor entry and test slice 'cpu' and draw 'gpu'"
+        "rule": "ActorRenderMode.VTK_SAMPLED_SLICE: removed from the public API: read the layer of viewport.getRenderPlan() whose displaySetId is the displaySetId of the actor entry and test reslice 'gather' or 'resample' and draw 'webgl' (a volume in the plane of its images reads 'none', as its images do)"
       },
       "count": 1
     },
@@ -36,7 +36,7 @@
       "cardinality": {
         "file": "input.ts",
         "line": "31",
-        "rule": "renderMode: removed from the render plan layer: read its slice ('frame' | 'cpu' | 'gpuVolume'), draw ('gpu' | 'cpu') and backend"
+        "rule": "renderMode: removed from the render plan layer: read its reslice ('none' | 'gather' | 'resample' | 'texture3d'), slab, draw ('webgl' | 'canvas') and backend"
       },
       "count": 1
     },
@@ -52,7 +52,7 @@
       "cardinality": {
         "file": "input.ts",
         "line": "41",
-        "rule": "actorMapper.renderMode: removed: read the layer of viewport.getRenderPlan() whose displaySetId is the displaySetId of the actor entry, its slice, draw and backend"
+        "rule": "actorMapper.renderMode: removed: read the layer of viewport.getRenderPlan() whose displaySetId is the displaySetId of the actor entry, its reslice, slab, draw and backend"
       },
       "count": 1
     },
@@ -60,7 +60,7 @@
       "cardinality": {
         "file": "input.ts",
         "line": "42",
-        "rule": "ActorRenderMode.CPU_VOLUME: removed from the public API: read the layer of viewport.getRenderPlan() whose displaySetId is the displaySetId of the actor entry and test slice 'cpu' and draw 'cpu'"
+        "rule": "ActorRenderMode.CPU_VOLUME: removed from the public API: read the layer of viewport.getRenderPlan() whose displaySetId is the displaySetId of the actor entry and test reslice 'gather' or 'resample' and draw 'canvas' (a volume in the plane of its images reads 'none', as its images do)"
       },
       "count": 1
     },
@@ -76,7 +76,7 @@
       "cardinality": {
         "file": "input.ts",
         "line": "47",
-        "rule": "renderMode: removed from the render plan layer: read its slice ('frame' | 'cpu' | 'gpuVolume'), draw ('gpu' | 'cpu') and backend"
+        "rule": "renderMode: removed from the render plan layer: read its reslice ('none' | 'gather' | 'resample' | 'texture3d'), slab, draw ('webgl' | 'canvas') and backend"
       },
       "count": 1
     },

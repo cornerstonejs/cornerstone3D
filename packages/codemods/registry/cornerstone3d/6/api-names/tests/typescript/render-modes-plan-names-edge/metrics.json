@@ -1,0 +1,36 @@
+{
+  "cornerstone3d-6-manual": [
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "14",
+        "rule": "slice: replaced by reslice ('none' | 'gather' | 'resample' | 'texture3d'): 'gpuVolume' is 'texture3d', 'frame' is 'none', and 'cpu' is 'none' in the plane of the images, else 'gather' or 'resample'"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "24",
+        "rule": "reason !== 'frame': the reasons 'frame' and 'slice' are gone: a layer drawn the plain way (its images, or a plane of its volume read on the CPU and drawn by WebGL) has no reason, so test reslice, draw and whether reason is undefined"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "25",
+        "rule": "slice: replaced by reslice ('none' | 'gather' | 'resample' | 'texture3d'): 'gpuVolume' is 'texture3d', 'frame' is 'none', and 'cpu' is 'none' in the plane of the images, else 'gather' or 'resample'"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "36",
+        "rule": "reason toBe 'frame': the reasons 'frame' and 'slice' are gone: a layer drawn the plain way (its images, or a plane of its volume read on the CPU and drawn by WebGL) has no reason, so test reslice, draw and whether reason is undefined"
+      },
+      "count": 1
+    }
+  ]
+}

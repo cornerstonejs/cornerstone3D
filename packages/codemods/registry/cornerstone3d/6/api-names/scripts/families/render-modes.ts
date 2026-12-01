@@ -31,11 +31,13 @@ const PLAN_QUERY =
 
 /** The test of the render plan layer that stands for each old render mode. */
 const MODE_TESTS: Record<string, string> = {
-  VTK_IMAGE: "slice 'frame' and draw 'gpu'",
-  VTK_VOLUME_SLICE: "slice 'gpuVolume'",
-  VTK_SAMPLED_SLICE: "slice 'cpu' and draw 'gpu'",
-  CPU_IMAGE: "slice 'frame' and draw 'cpu'",
-  CPU_VOLUME: "slice 'cpu' and draw 'cpu'",
+  VTK_IMAGE: "reslice 'none' and draw 'webgl'",
+  VTK_VOLUME_SLICE: "reslice 'texture3d'",
+  VTK_SAMPLED_SLICE:
+    "reslice 'gather' or 'resample' and draw 'webgl' (a volume in the plane of its images reads 'none', as its images do)",
+  CPU_IMAGE: "reslice 'none' and draw 'canvas'",
+  CPU_VOLUME:
+    "reslice 'gather' or 'resample' and draw 'canvas' (a volume in the plane of its images reads 'none', as its images do)",
 };
 
 /** The members of `ActorRenderMode` by their string values. */
@@ -54,7 +56,7 @@ const VTK_VOLUME_TEXT =
 
 /** The text of `ActorRenderMode` and its type, word for word in the guide. */
 const ACTOR_RENDER_MODE =
-  "removed from the public API: viewport.getRenderPlan() says how each display set is drawn, by slice ('frame' | 'cpu' | 'gpuVolume'), draw ('gpu' | 'cpu') and backend; an actor entry names its layer by displaySetId";
+  "removed from the public API: viewport.getRenderPlan() says how each display set is drawn, by reslice ('none' | 'gather' | 'resample' | 'texture3d'), slab, draw ('webgl' | 'canvas') and backend; an actor entry names its layer by displaySetId";
 
 /** The text of `ActorMapperProxy` and `ActorEntry.actorMapper`. */
 const ACTOR_MAPPER =
@@ -65,7 +67,29 @@ const ACTOR_MAPPER_UNPROVEN = `if this is an actor entry of Cornerstone, actorMa
 
 /** The text of `renderMode` of a render plan layer. */
 const PLAN_RENDER_MODE =
-  "removed from the render plan layer: read its slice ('frame' | 'cpu' | 'gpuVolume'), draw ('gpu' | 'cpu') and backend";
+  "removed from the render plan layer: read its reslice ('none' | 'gather' | 'resample' | 'texture3d'), slab, draw ('webgl' | 'canvas') and backend";
+
+/** The text of `slice` of a render plan layer, word for word in the guide. */
+const PLAN_SLICE =
+  "replaced by reslice ('none' | 'gather' | 'resample' | 'texture3d'): 'gpuVolume' is 'texture3d', 'frame' is 'none', and 'cpu' is 'none' in the plane of the images, else 'gather' or 'resample'";
+
+/** The text of a read of `draw` of a render plan layer that is not rewritten. */
+const PLAN_DRAW =
+  "its values are 'webgl' and 'canvas' in 6.0, in place of 'gpu' and 'cpu'";
+
+/** The text of a test of a reason of a render plan layer that is gone. */
+const PLAN_REASON =
+  "the reasons 'frame' and 'slice' are gone: a layer drawn the plain way (its images, or a plane of its volume read on the CPU and drawn by WebGL) has no reason, so test reslice, draw and whether reason is undefined";
+
+/** The text of the type `RenderPlanSlice`. */
+const PLAN_SLICE_TYPE =
+  "replaced by RenderPlanReslice ('none' | 'gather' | 'resample' | 'texture3d'), the type of reslice of a render plan layer: its values are not those of the old type";
+
+/** The values of `draw` of 6.0.0-beta.2 and the values of 6.0. */
+const DRAW_VALUES: Record<string, string> = { gpu: 'webgl', cpu: 'canvas' };
+
+/** The reasons of 6.0.0-beta.2 that 6.0 does not give. */
+const GONE_REASONS = new Set(['frame', 'slice']);
 
 /** The text of a `registerRenderBackend` whose slots the step cannot see. */
 const BACKEND_SLOTS =
@@ -113,12 +137,16 @@ type Evidence = 'proven' | 'name' | undefined;
  * `ActorEntry.actorMapper` leave the public API, `renderMode` of a render plan
  * layer gives way to `backend`, the slots of `registerRenderBackend` are
  * `frame`, `cpu` and `gpuVolume`, and a 3D viewport has no `renderMode` mount
- * option (lane RM1).
+ * option (lane RM1). A render plan layer reads `reslice`, `slab` and `draw`
+ * (`'webgl'` | `'canvas'`) in place of `slice` and `draw` (`'gpu'` | `'cpu'`)
+ * of 6.0.0-beta.2, and `RenderPlanReslice` replaces `RenderPlanSlice` (lane
+ * RP1).
  */
 export const rules: Rules = {
   exports: [
     { namespace: 'Types', name: 'ActorMapperProxy', manual: ACTOR_MAPPER },
     { namespace: 'Types', name: 'ActorRenderMode', manual: ACTOR_RENDER_MODE },
+    { name: 'RenderPlanSlice', manual: PLAN_SLICE_TYPE },
   ],
   members: [],
   keys: [],
@@ -500,7 +528,7 @@ function rewriteActorMappers(run: Run): void {
         run,
         'actorMapper.renderMode',
         parent,
-        `removed: ${PLAN_QUERY}, its slice, draw and backend`
+        `removed: ${PLAN_QUERY}, its reslice, slab, draw and backend`
       );
 
       continue;
@@ -619,6 +647,283 @@ function reportPlanRenderModes(run: Run): void {
         run.handled.add(keyNode.range().start.index);
         report(run, 'manual', `renderMode: ${PLAN_RENDER_MODE}`, entry);
       }
+    }
+  }
+}
+
+/** The matchers of a test that compare their argument with the value. */
+const EQUALITY_MATCHERS = new Set(['toBe', 'toEqual', 'toStrictEqual']);
+
+/** A string literal that a read is compared with, and the comparison. */
+type ComparedString = {
+  comparison: Node;
+  operator: string;
+  literal: Node;
+  value: string;
+};
+
+/**
+ * Returns the string literal that a read is compared with: the other operand
+ * of `===`, `!==`, `==` or `!=`, on either side, or the argument of
+ * `expect(read).toBe(...)` (also `toEqual` and `toStrictEqual`, and after
+ * `.not`). Undefined for any other read.
+ */
+function comparedString(read: Node): ComparedString | undefined {
+  const parent = read.parent();
+  const operator = parent
+    ?.children()
+    .find((child) => COMPARISONS.has(child.text()))
+    ?.text();
+
+  if (parent?.kind() === 'binary_expression' && operator) {
+    const left = parent.field('left');
+    const right = parent.field('right');
+    const other = left?.id() === read.id() ? right : left;
+    const literal = other ? unwrap(other) : undefined;
+
+    return literal?.kind() === 'string'
+      ? {
+          comparison: parent,
+          operator,
+          literal,
+          value: literal.text().slice(1, -1),
+        }
+      : undefined;
+  }
+
+  return expectedString(read);
+}
+
+/** Returns the string that a test expects of a read, as `expect(read).toBe('a')`. */
+function expectedString(read: Node): ComparedString | undefined {
+  const args = read.parent();
+  const expectCall = args?.parent();
+
+  if (
+    args?.kind() !== 'arguments' ||
+    expectCall?.kind() !== 'call_expression' ||
+    expectCall.field('function')?.text() !== 'expect'
+  ) {
+    return undefined;
+  }
+
+  let matcher = expectCall.parent();
+
+  if (
+    matcher?.kind() === 'member_expression' &&
+    matcher.field('property')?.text() === 'not'
+  ) {
+    matcher = matcher.parent();
+  }
+
+  const name =
+    matcher?.kind() === 'member_expression'
+      ? matcher.field('property')?.text()
+      : undefined;
+  const call = matcher?.parent();
+
+  if (
+    !name ||
+    !EQUALITY_MATCHERS.has(name) ||
+    call?.kind() !== 'call_expression' ||
+    call.field('function')?.id() !== matcher.id()
+  ) {
+    return undefined;
+  }
+
+  const literal = call
+    .field('arguments')
+    ?.children()
+    .find((child) => child.isNamed());
+
+  return literal?.kind() === 'string'
+    ? {
+        comparison: call,
+        operator: name,
+        literal,
+        value: literal.text().slice(1, -1),
+      }
+    : undefined;
+}
+
+/** The string values of the `case` labels of a `switch` on a read. */
+function switchCaseStrings(read: Node): Node[] {
+  const parenthesized = read.parent();
+  const statement = parenthesized?.parent();
+
+  if (
+    parenthesized?.kind() !== 'parenthesized_expression' ||
+    statement?.kind() !== 'switch_statement'
+  ) {
+    return [];
+  }
+
+  return statement
+    .findAll({ rule: { kind: 'switch_case' } })
+    .filter(
+      (label) =>
+        label
+          .ancestors()
+          .find((ancestor) => ancestor.kind() === 'switch_statement')
+          ?.id() === statement.id()
+    )
+    .map((label) => label.field('value'))
+    .filter((value): value is Node => value?.kind() === 'string');
+}
+
+/** Tells whether a member expression is the function of a call, as `a.slice(1)`. */
+function isCalled(node: Node): boolean {
+  const parent = node.parent();
+
+  return (
+    parent?.kind() === 'call_expression' &&
+    parent.field('function')?.id() === node.id()
+  );
+}
+
+/**
+ * Rewrites the `'gpu'` and `'cpu'` that a read of `draw` of a render plan
+ * layer is tested against, to `'webgl'` and `'canvas'`: the other operand of
+ * a comparison, the argument of `expect(...).toBe`, and the `case` labels of
+ * a `switch` on it. Reports the read when another rewrite of the line
+ * overlaps it. Other reads are left: `draw` is a name of 6.0 too.
+ */
+function rewriteDrawRead(run: Run, read: Node): void {
+  const compared = comparedString(read);
+  const literals = (compared ? [compared.literal] : switchCaseStrings(read))
+    .map((literal) => ({
+      literal,
+      value: DRAW_VALUES[literal.text().slice(1, -1)],
+    }))
+    .filter(({ value }) => value);
+
+  if (!literals.length) {
+    return;
+  }
+
+  const edits = literals.map(({ literal, value }) =>
+    literal.replace(`${literal.text()[0]}${value}${literal.text()[0]}`)
+  );
+
+  if (!run.edits.add(...edits)) {
+    report(run, 'manual', `draw: ${PLAN_DRAW}`, read);
+
+    return;
+  }
+
+  literals.forEach(({ literal, value }) =>
+    noteRewritten(run, `draw ${literal.text()} -> '${value}'`, literal)
+  );
+}
+
+/**
+ * Rewrites and reports the reads of a render plan layer whose names and
+ * values changed since 6.0.0-beta.2: a test of `draw` against `'gpu'` or
+ * `'cpu'` takes `'webgl'` or `'canvas'` (`rewriteDrawRead`), a comparison of
+ * `slice` with `'gpuVolume'` (or `expect(...).toBe('gpuVolume')`) becomes one
+ * of `reslice` with `'texture3d'`, and every other read of `slice` is
+ * reported, as each comparison of `reason` with `'frame'` or `'slice'`. A
+ * destructured `slice` of a layer is reported.
+ */
+function rewritePlanReadings(run: Run): void {
+  for (const node of run.rootNode.findAll({
+    rule: {
+      kind: 'member_expression',
+      has: { field: 'property', regex: '^(slice|draw|reason)$' },
+    },
+  })) {
+    const property = node.field('property');
+
+    if (
+      !property ||
+      run.handled.has(property.range().start.index) ||
+      isCalled(node) ||
+      !planLayerEvidence(run, node.field('object'))
+    ) {
+      continue;
+    }
+
+    const name = property.text();
+
+    if (name === 'draw') {
+      run.handled.add(property.range().start.index);
+      rewriteDrawRead(run, node);
+
+      continue;
+    }
+
+    const compared = comparedString(node);
+
+    if (name === 'reason') {
+      if (compared && GONE_REASONS.has(compared.value)) {
+        run.handled.add(property.range().start.index);
+        report(
+          run,
+          'manual',
+          `reason ${compared.operator} ${compared.literal.text()}: ${PLAN_REASON}`,
+          compared.comparison
+        );
+      }
+
+      continue;
+    }
+
+    run.handled.add(property.range().start.index);
+
+    if (compared?.value === 'gpuVolume') {
+      const quote = compared.literal.text()[0];
+
+      if (
+        run.edits.add(
+          property.replace('reslice'),
+          compared.literal.replace(`${quote}texture3d${quote}`)
+        )
+      ) {
+        noteRewritten(
+          run,
+          `slice ${compared.literal.text()} -> reslice ${quote}texture3d${quote}`,
+          compared.comparison
+        );
+
+        continue;
+      }
+    }
+
+    report(run, 'manual', `slice: ${PLAN_SLICE}`, node);
+  }
+
+  for (const pattern of run.rootNode.findAll({
+    rule: { kind: 'object_pattern' },
+  })) {
+    const holder = pattern.parent();
+    const source =
+      holder?.kind() === 'variable_declarator' &&
+      holder.field('name')?.id() === pattern.id()
+        ? holder.field('value')
+        : pattern;
+
+    if (!planLayerEvidence(run, source)) {
+      continue;
+    }
+
+    for (const entry of pattern.children()) {
+      const keyNode =
+        entry.kind() === 'shorthand_property_identifier_pattern'
+          ? entry
+          : entry.kind() === 'pair_pattern'
+            ? entry.field('key')
+            : undefined;
+
+      if (
+        !keyNode ||
+        staticKeyName(keyNode) !== 'slice' ||
+        run.handled.has(keyNode.range().start.index)
+      ) {
+        continue;
+      }
+
+      run.handled.add(keyNode.range().start.index);
+      report(run, 'manual', `slice: ${PLAN_SLICE}`, entry);
     }
   }
 }
@@ -1011,6 +1316,7 @@ export function rewrite(run: Run): void {
   reportOtherMountRenderModes(run);
   rewriteActorMappers(run);
   reportPlanRenderModes(run);
+  rewritePlanReadings(run);
   reportActorRenderModes(run);
   rewriteBackendSlots(run);
 }

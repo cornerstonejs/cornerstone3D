@@ -371,8 +371,9 @@ function setVolumesOnNextViewports(
 }
 
 /**
- * Checks that a direct next planar viewport draws every layer on the CPU, by
- * its render plan. Call it after the display set is shown.
+ * Checks that a direct next planar viewport draws every layer on a 2D canvas
+ * (`draw: 'canvas'`), by its render plan. Call it after the display set is
+ * shown.
  * @param {object} viewport - A direct next planar viewport
  */
 function expectNextViewportToDrawOnCPU(viewport) {
@@ -380,7 +381,7 @@ function expectNextViewportToDrawOnCPU(viewport) {
 
   expect(renderPlan.length).toBeGreaterThan(0);
   renderPlan.forEach((layer) => {
-    expect(layer.draw).toBe('cpu');
+    expect(layer.draw).toBe('canvas');
   });
 }
 

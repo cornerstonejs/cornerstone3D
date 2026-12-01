@@ -112,7 +112,8 @@ describe('The crosshairs over a pane that draws images and two reformat panes --
       series.imageIds
     );
 
-    expect(images.getRenderPlan()[0].slice).toBe('frame');
+    expect(images.getCurrentMode()).toBe('stack');
+    expect(images.getRenderPlan()[0].reslice).toBe('none');
     expect(images.getCurrentImageId()).toBe(series.imageIds[0]);
 
     const tool = activateCrosshairs();
@@ -120,7 +121,8 @@ describe('The crosshairs over a pane that draws images and two reformat panes --
     await waitFor(() => images.getCurrentMode() === 'volume');
     await renderAll(panes);
 
-    expect(images.getRenderPlan()[0].slice).toBe('cpu');
+    expect(images.getRenderPlan()[0].reslice).toBe('none');
+    expect(images.getRenderPlan()[0].draw).toBe('webgl');
     expect(images.getCurrentImageId()).toBe(series.imageIds[0]);
 
     const centre = worldOfVoxel(series, [16, 12, 5]);

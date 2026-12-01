@@ -484,8 +484,8 @@ describe('Zoom and pan tools on a direct next planar viewport -- ', () => {
     }, 15000);
 
     for (const [backend, options, draw] of [
-      ['GPU', {}, 'gpu'],
-      ['CPU', { renderBackend: 'cpu' }, 'cpu'],
+      ['GPU', {}, 'webgl'],
+      ['CPU', { renderBackend: 'cpu' }, 'canvas'],
     ]) {
       it(`changes the view once for one wheel step at the mouse in ${mode} mode on the ${backend}, and the point under the mouse stays`, async function () {
         await show(next, series, 2, options);
@@ -513,8 +513,8 @@ describe('Zoom and pan tools on a direct next planar viewport -- ', () => {
     }
 
     for (const [backend, options, draw] of [
-      ['GPU', {}, 'gpu'],
-      ['CPU', { renderBackend: 'cpu' }, 'cpu'],
+      ['GPU', {}, 'webgl'],
+      ['CPU', { renderBackend: 'cpu' }, 'canvas'],
     ]) {
       it(`moves the picture of a view with a display area with the mouse of the pan tool, at the size that the display area gave, in ${mode} mode on the ${backend}`, async function () {
         await show(next, series, 2, options);

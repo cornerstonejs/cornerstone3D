@@ -487,7 +487,7 @@ async function showReference(renderingEngine, referenceName) {
 
 /**
  * The direct next viewports: a name, the reference, how to show it, the
- * draw path of its source (`drawPathOf` its render plan layer), and whether
+ * draw path of its source (`drawPathOf` of the viewport), and whether
  * its picture is compared with the reference.
  */
 const NEXT_SCENES = [
@@ -608,7 +608,7 @@ describe('Sharpening and smoothing of the planar viewports -- ', () => {
         const plainNext = readPixels(next);
         const plain = compareInside(reference.readPixels(), plainNext);
 
-        expect(drawPathOf(next.getRenderPlan()[0])).toBe(drawPath);
+        expect(drawPathOf(next)).toBe(drawPath);
 
         if (comparesPicture) {
           expect(plain.over).toBe(0);

@@ -263,7 +263,7 @@ describe('A jump to an image by a view reference on a direct next planar viewpor
           });
 
           expect(viewport.getCurrentMode()).toBe('volume');
-          expect(drawPathOf(viewport.getRenderPlan()[0])).toBe(drawPath);
+          expect(drawPathOf(viewport)).toBe(drawPath);
 
           await viewport.setImageIdIndex(1);
           await settle(viewport);
@@ -314,7 +314,7 @@ describe('A jump to an image by a view reference on a direct next planar viewpor
         await showStack(viewport, series, 2, pathOptions);
 
         expect(viewport.getCurrentMode()).toBe('stack');
-        expect(drawPathOf(viewport.getRenderPlan()[0])).toBe(drawPath);
+        expect(drawPathOf(viewport)).toBe(drawPath);
 
         const greys = await greysByPlace(viewport, series);
 

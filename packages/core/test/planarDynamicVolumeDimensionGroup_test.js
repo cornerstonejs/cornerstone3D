@@ -257,8 +257,10 @@ describe('A planar viewport in volume mode on a dynamic volume -- ', () => {
       await Promise.all(viewports.map(renderAndWait));
 
       expect(
-        viewports.map((viewport) => viewport.getRenderPlan()[0].slice)
-      ).toEqual(Array(3).fill(sliceFirst ? 'cpu' : 'gpuVolume'));
+        viewports.map(
+          (viewport) => viewport.getRenderPlan()[0].reslice === 'texture3d'
+        )
+      ).toEqual(Array(3).fill(!sliceFirst));
       expect(volume.dimensionGroupNumber).toBe(1);
       expect(showsBarOf(first, 1)).toBe(true);
       expect(showsBarOf(first, 3)).toBe(false);

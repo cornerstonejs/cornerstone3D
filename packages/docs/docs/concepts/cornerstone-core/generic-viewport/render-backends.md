@@ -87,14 +87,17 @@ The definition carries the semantic wiring the viewport needs today:
 
 - `backend` — the wire id, e.g. `'myOrg:webgpu'`. Prefix custom ids with an
   organization namespace; `'auto'` is reserved.
-- `renderModes` — the render mode of each way of making the slice, one slot
-  each, co-locating each mode's wire `id` with the `createDefinition` factory
-  for the planar render path definition that implements it (see
+- `renderModes` — the render mode of each code path, one slot each,
+  co-locating each mode's wire `id` with the `createDefinition` factory for
+  the planar render path definition that implements it (see
   [Render Paths](./render-paths.md) for what a path implements). The slots
-  are the values of `slice` in `viewport.getRenderPlan()`: `frame` (a stack,
-  whose acquired frame is the image) is required; `cpu` (a slice of a volume
-  cut on the CPU and drawn as a 2D image) and `gpuVolume` (a slice or a slab
-  cut on the GPU from a 3D texture of the volume) are optional. With both,
+  name code paths: `frame` (a stack, whose acquired frame is the image) is
+  required; `cpu` (a slice of a volume read on the CPU and drawn as a 2D
+  image) and `gpuVolume` (a slice or a slab cut on the GPU from a 3D texture
+  of the volume) are optional. The render plan says what a layer does in its
+  own words: a layer of the `frame` slot reads `reslice: 'none'`, of the
+  `gpuVolume` slot `reslice: 'texture3d'`, and of the `cpu` slot `'none'`,
+  `'gather'` or `'resample'` by the plane of the view. With both,
   slice first picks `cpu` for a plain slice and `gpuVolume` for a slab; with
   one, a volume-backed dataset always takes it; with neither, selecting the
   backend for such a dataset fails with a descriptive error. Each slot needs

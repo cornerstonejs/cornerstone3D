@@ -75,8 +75,15 @@ function makeSegmentation() {
   } as never;
 }
 
-/** The render plan layer of each labelmap display set of a test. */
-const labelmapLayers = new Map<string, { slice: string; draw: string }>();
+/**
+ * The render plan layer of each labelmap display set of a test, and what
+ * `getCurrentMode` of it says: `stack` for a labelmap drawn as images,
+ * `volume` for one drawn from its volume.
+ */
+const labelmapLayers = new Map<
+  string,
+  { reslice: string; draw: string; mode: string }
+>();
 
 afterEach(() => {
   labelmapLayers.clear();
@@ -89,11 +96,16 @@ function makePlanarViewport() {
     addImages: jest.fn(async () => {}),
     getCurrentImageId: jest.fn(() => 'curr-image'),
     getActors: jest.fn(() => []),
+    getCurrentMode: jest.fn(
+      (displaySetId: string) => labelmapLayers.get(displaySetId)?.mode
+    ),
     getRenderPlan: jest.fn(() =>
       [...labelmapLayers].map(([displaySetId, layer]) => ({
         displaySetId,
         role: 'overlay',
-        ...layer,
+        reslice: layer.reslice,
+        slab: 0,
+        draw: layer.draw,
       }))
     ),
     render: jest.fn(),
@@ -122,7 +134,7 @@ function makeLabelmapSliceEntry(args: {
   representationUID: string;
   referencedId: string;
   imageData?: unknown;
-  slice?: string;
+  onVolume?: boolean;
 }) {
   const mapper = {
     setInputData: jest.fn(),
@@ -131,8 +143,9 @@ function makeLabelmapSliceEntry(args: {
   };
 
   labelmapLayers.set(args.representationUID, {
-    slice: args.slice ?? 'frame',
-    draw: 'gpu',
+    reslice: args.onVolume ? 'texture3d' : 'none',
+    draw: 'webgl',
+    mode: args.onVolume ? 'volume' : 'stack',
   });
 
   return {
@@ -674,7 +687,7 @@ describe('placeVolumeLabelmapImageMapperActors', () => {
       representationUID: 'seg-1-Labelmap-layer-c',
       referencedId: 'layer-c',
       imageData: {},
-      slice: 'gpuVolume',
+      onVolume: true,
     });
     const viewport = makePlanarViewport();
 

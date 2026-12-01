@@ -17,9 +17,15 @@ const VIEWPORT_IDS = [
 const ALIGNED_VIEWPORT_INDICES = [0, 1];
 const VOLUME_ID = 'cornerstoneStreamingImageVolume:CT_VOLUME_ID';
 const DATA_ID = 'volume-annotation-tools-next:source';
-/** The draw path (`slice-draw` of a render plan layer) of a GPU volume slice. */
+/**
+ * The draw path of a render plan layer, `slot-surface`: the slot of
+ * `registerRenderBackend()` that draws it (`frame` while
+ * `getCurrentMode(displaySetId)` is `stack`, `gpuVolume` for `reslice:
+ * 'texture3d'`, else `cpu`) and `gpu` for `draw: 'webgl'` or `cpu` for
+ * `'canvas'`. This one is a GPU volume slice.
+ */
 const GPU_VOLUME_MODE = 'gpuVolume-gpu';
-/** The draw path of a slice cut on the CPU and drawn on the GPU. */
+/** The draw path of a slice read on the CPU and drawn by WebGL. */
 const SAMPLED_MODE = 'cpu-gpu';
 /** The render mode that the debug modal names for a slice cut on the CPU. */
 const SAMPLED_MODE_LABEL = 'vtkCpuSlice';
@@ -39,9 +45,10 @@ type TestViewport = {
   }>;
   getRenderPlan: () => Array<{
     displaySetId: string;
-    slice: string;
+    reslice: string;
     draw: string;
   }>;
+  getCurrentMode: (displaySetId?: string) => string;
   scroll: (delta: number) => Promise<string>;
   getZoom: () => number;
   setZoom: (zoom: number) => void;
@@ -112,7 +119,9 @@ function getSourceRenderModes(page: Page): Promise<string[]> {
           ?.getRenderPlan()
           .find((planLayer) => planLayer.displaySetId === entry?.displaySetId);
 
-        return layer ? `${layer.slice}-${layer.draw}` : 'missing';
+        return layer
+          ? `${viewport.getCurrentMode(layer.displaySetId) === 'stack' ? 'frame' : layer.reslice === 'texture3d' ? 'gpuVolume' : 'cpu'}-${layer.draw === 'canvas' ? 'cpu' : 'gpu'}`
+          : 'missing';
       });
     },
     { engineId: ENGINE_ID, viewportIds: VIEWPORT_IDS, volumeId: VOLUME_ID }
@@ -357,7 +366,9 @@ function getDebugExampleRenderModes(page: Page): Promise<string[][]> {
               (planLayer) => planLayer.displaySetId === entry.displaySetId
             );
 
-            return layer ? `${layer.slice}-${layer.draw}` : 'missing';
+            return layer
+              ? `${viewport.getCurrentMode(layer.displaySetId) === 'stack' ? 'frame' : layer.reslice === 'texture3d' ? 'gpuVolume' : 'cpu'}-${layer.draw === 'canvas' ? 'cpu' : 'gpu'}`
+              : 'missing';
           }) ?? []
         );
       });

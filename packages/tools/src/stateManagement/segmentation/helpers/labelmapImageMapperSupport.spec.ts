@@ -36,17 +36,34 @@ const { getLabelmaps } = jest.requireMock(
 
 const { Enums } = jest.requireMock('@cornerstonejs/core');
 
+/**
+ * A layer of a render plan, and what `getCurrentMode` of its display set
+ * says: `volume` when it is drawn from its volume, `stack` from its images.
+ */
+type PlanLayer = { reslice: string; draw: string; mode: string };
+
 /** The render plan layer of a source cut on the GPU from its 3D texture. */
-const GPU_VOLUME_SLICE = { slice: 'gpuVolume', draw: 'gpu' };
+const GPU_VOLUME_SLICE = {
+  reslice: 'texture3d',
+  draw: 'webgl',
+  mode: 'volume',
+};
 
-/** The render plan layer of a source cut on the CPU and drawn on the GPU. */
-const CPU_SLICE_ON_GPU = { slice: 'cpu', draw: 'gpu' };
+/**
+ * The render plan layer of a source read on the CPU and drawn by WebGL: a
+ * volume in the plane of its images, which reads `reslice: 'none'` as its
+ * images do.
+ */
+const CPU_SLICE_ON_GPU = { reslice: 'none', draw: 'webgl', mode: 'volume' };
 
-/** The render plan layer of a source cut on the CPU and drawn on the CPU. */
-const CPU_SLICE_ON_CPU = { slice: 'cpu', draw: 'cpu' };
+/** The render plan layer of a source read on the CPU and drawn on a canvas. */
+const CPU_SLICE_ON_CPU = { reslice: 'gather', draw: 'canvas', mode: 'volume' };
+
+/** The render plan layer of a source drawn from its images by WebGL. */
+const IMAGES_ON_GPU = { reslice: 'none', draw: 'webgl', mode: 'stack' };
 
 function makePlanarViewport(opts: {
-  layer?: { slice: string; draw: string };
+  layer?: PlanLayer;
   blendMode?: number;
   slabThickness?: number;
   sliceIndex?: number;
@@ -56,13 +73,15 @@ function makePlanarViewport(opts: {
   return {
     type: 'planar',
     getSourceDisplaySetId: () => 'src',
+    getCurrentMode: () => layer.mode,
     getRenderPlan: () => [
       {
         displaySetId: 'src',
         role: 'source',
-        backend: layer.draw,
-        reason: 'slice',
-        ...layer,
+        reslice: layer.reslice,
+        slab: 0,
+        draw: layer.draw,
+        backend: layer.draw === 'canvas' ? 'cpu' : 'gpu',
       },
     ],
     getAppearance: () => ({
@@ -403,6 +422,11 @@ describe('isPlanarCpuSliceViewport', () => {
     expect(
       isPlanarCpuSliceViewport(
         makePlanarViewport({ layer: GPU_VOLUME_SLICE }) as never
+      )
+    ).toBe(false);
+    expect(
+      isPlanarCpuSliceViewport(
+        makePlanarViewport({ layer: IMAGES_ON_GPU }) as never
       )
     ).toBe(false);
     expect(

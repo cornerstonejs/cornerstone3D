@@ -257,7 +257,7 @@ describe('Planar presentation, a sigmoid window on a volume -- ', () => {
 
       rows.push({
         path: path.viewportId,
-        drawPath: drawPathOf(next.getRenderPlan()[0]),
+        drawPath: drawPathOf(next),
         linearDifference,
         sigmoidDifference: getLargestDifference(legacyPicture, picture),
         next: middleRow(picture).filter((_, x) => x % 8 === 0),
@@ -505,7 +505,7 @@ describe('Planar presentation, the opacity mapping of a colormap -- ', () => {
 
       rows.push({
         path: path.viewportId,
-        drawPath: drawPathOf(viewport.getRenderPlan()[0]),
+        drawPath: drawPathOf(viewport),
         mapped: row,
         mappedPoints: drawsWithVtk ? opacityPointsOf(viewport) : null,
         largestToLegacy: Math.max(

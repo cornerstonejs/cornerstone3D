@@ -1860,8 +1860,9 @@ describe('PlanarViewport with slice first (render path)', () => {
     expect(viewport.getRenderPlan()).toEqual([
       expect.objectContaining({
         displaySetId,
-        slice: 'cpu',
-        draw: 'gpu',
+        reslice: 'none',
+        slab: 0,
+        draw: 'webgl',
         backend: 'gpu',
       }),
     ]);

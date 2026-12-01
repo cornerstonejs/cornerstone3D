@@ -160,7 +160,8 @@ describe('The labelmap of a pane that draws images, when the pane moves to the v
     await addLabelmapAndWaitForRender(viewport);
     await settle();
 
-    expect(viewport.getRenderPlan()[0].slice).toBe('frame');
+    expect(viewport.getCurrentMode()).toBe('stack');
+    expect(viewport.getRenderPlan()[0].reslice).toBe('none');
     expect(viewport.getCurrentImageId()).toBe(imageIds[LABELLED_SLICE]);
     expect(labelmapActors(viewport).length).toBe(1);
     expect(isLabelled(colourAtSquare(viewport))).toBe(true);

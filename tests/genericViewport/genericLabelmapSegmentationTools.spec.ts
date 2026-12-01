@@ -219,9 +219,10 @@ async function getSegmentationActorRenderModes(page) {
               }>;
               getRenderPlan?: () => Array<{
                 displaySetId: string;
-                slice: string;
+                reslice: string;
                 draw: string;
               }>;
+              getCurrentMode?: (displaySetId?: string) => string;
             };
           }>;
         };
@@ -242,7 +243,10 @@ async function getSegmentationActorRenderModes(page) {
           (planLayer) => planLayer.displaySetId === actor.displaySetId
         );
 
-        return layer && `${layer.slice}-${layer.draw}`;
+        return (
+          layer &&
+          `${viewport.getCurrentMode?.(layer.displaySetId) === 'stack' ? 'frame' : layer.reslice === 'texture3d' ? 'gpuVolume' : 'cpu'}-${layer.draw === 'canvas' ? 'cpu' : 'gpu'}`
+        );
       })
       .filter(Boolean);
   }, SEGMENTATION_ID);

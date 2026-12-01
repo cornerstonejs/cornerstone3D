@@ -33,8 +33,10 @@ What changes for an application:
 - **GPU memory is much smaller** for plain slices, and a volume that is too
   large for a 3D texture on the device still shows.
 - **A plain volume slice is a CPU slice drawn on the GPU.** Its layer in
-  `viewport.getRenderPlan()` has `slice: 'cpu'` and `draw: 'gpu'`; a slab
-  has `slice: 'gpuVolume'`. The render plan is the one public way to ask how
+  `viewport.getRenderPlan()` has `reslice: 'none'` (the plane of the
+  images), `'gather'` (another plane of the voxel grid) or `'resample'` (an
+  oblique plane), and `draw: 'webgl'`; a slab has `reslice: 'texture3d'` and
+  its `slab` in mm. The render plan is the one public way to ask how
   a layer is drawn: the render mode names (`ActorRenderMode`, the
   `actorMapper` of an actor entry) are gone, see
   [The render plan](#the-render-plan).
@@ -454,7 +456,8 @@ give no orientation.
   volume with more slices, rows or columns than the largest 3D texture of the
   device (`max3DTextureSize`, 2048 on many GPUs) cannot be drawn by the GPU
   volume path, so the CPU cuts its slabs too: the layer of the render plan has
-  `slice: 'cpu'` and `reason: 'textureSize'` (`'textureFailed'` after its 3D
+  `reslice: 'gather'` or `'resample'`, its `slab`, and
+  `reason: 'textureSize'` (`'textureFailed'` after its 3D
   texture failed on the page). With no GPU picture to match, such a slab, on
   the GPU backend and on the CPU backend, takes one sample per voxel along
   the view normal, on the voxel centres, as far as the slab of the GPU volume
@@ -2379,8 +2382,9 @@ viewport.addDisplaySet('labelmap', { role: 'overlay' });
 
 ## The render plan
 
-Each layer of a planar viewport has a plan: how its slice is made, what draws
-it, the render backend that draws it, and why.
+Each layer of a planar viewport has a plan: how one plane of it is read, the
+thickness of its slab, what draws it, the render backend that draws it, and
+why.
 
 ```ts
 viewport.getRenderPlan();
@@ -2391,32 +2395,89 @@ viewport.getRenderPlan();
   {
     displaySetId: 'ct',
     role: 'source',
-    slice: 'cpu',
-    draw: 'gpu',
+    reslice: 'gather',
+    slab: 0,
+    draw: 'webgl',
     backend: 'gpu',
-    reason: 'slice',
   },
 ];
 ```
 
-`slice` says how the slice is made: `frame` (the acquired frame is the image),
-`cpu` (the CPU cuts the slice out of the volume) or `gpuVolume` (the GPU cuts
-it out of a 3D texture of the volume). `draw` is `gpu` or `cpu` (a 2D
-canvas). `backend` is the render backend that draws the layer, as
-`setRenderBackend()`, the `renderBackend` mount option and
+`reslice` names the method that reads one plane of the layer, not the
+processor that runs it:
+
+- `'none'`: the image itself, with no copy: a layer drawn from its images,
+  or a volume in the plane of its images.
+- `'gather'`: copied out of the images, for a plane along the voxel grid,
+  such as the sagittal and the coronal plane of an axial series.
+- `'resample'`: interpolated on the CPU, for any other plane (an oblique
+  plane).
+- `'texture3d'`: cut by the GPU out of a 3D texture of the volume (the
+  `vtkImageResliceMapper` path). Only this value holds a 3D texture.
+
+`slab` is the thickness of the slab in mm, and 0 without a slab (a
+thickness of one sample along the view normal is no slab). A slab combines
+many planes, each read as `reslice` says: every slab drawn by WebGL is read
+from the 3D texture (`reslice: 'texture3d'`), and a slab that the CPU makes,
+on a device without WebGL or for a volume that the GPU cannot take, reads its
+planes with `'gather'` or `'resample'`. `draw` is `'webgl'` or `'canvas'` (a
+2D canvas, drawn on the CPU). `backend` is the render backend that draws the
+layer, as `setRenderBackend()`, the `renderBackend` mount option and
 `registerRenderBackend()` name it: `'gpu'`, `'cpu'` or the id of an extension
-backend, never `'auto'`. `reason` says why the layer is on this path:
-`frame`, `slice`, `slab`, `sliceFirstOff`, `notSampled`, `floatFilter`,
-`textureSize`, `textureReduced`, `textureFailed`, `slabTooLarge`, `pinned`,
-`noWebGL` or `contextLost`.
+backend, never `'auto'`. `reason` says why the layer is drawn this way:
+`slab`, `sliceFirstOff`, `notSampled`, `floatFilter`, `textureSize`,
+`textureReduced`, `textureFailed`, `slabTooLarge`, `pinned`, `noWebGL` or
+`contextLost`. A layer drawn the plain way, its images or a plane of its
+volume read on the CPU and drawn by WebGL, has no `reason`.
+
+| Case                                      | `reslice`   | `slab`              | `draw`   | `reason`  |
+| ----------------------------------------- | ----------- | ------------------- | -------- | --------- |
+| A CT drawn from its images                | `none`      | 0                   | `webgl`  |           |
+| An axial CT drawn from its volume         | `none`      | 0                   | `webgl`  |           |
+| A sagittal or coronal pane of an axial CT | `gather`    | 0                   | `webgl`  |           |
+| An oblique pane                           | `resample`  | 0                   | `webgl`  |           |
+| A 5 mm MIP of a sagittal pane             | `texture3d` | 5                   | `webgl`  | `slab`    |
+| A full PT MIP                             | `texture3d` | the depth of the PT | `webgl`  | `slab`    |
+| No WebGL, a sagittal pane                 | `gather`    | 0                   | `canvas` | `noWebGL` |
+| No WebGL, a 5 mm MIP of a sagittal pane   | `gather`    | 5                   | `canvas` | `noWebGL` |
 
 `getRenderPlan()`, `Events.RENDER_PLAN_CHANGED` and their types
-(`RenderPlanLayer`, `RenderPlanSlice`, `RenderPlanDraw`, `RenderPlanReason`,
+(`RenderPlanLayer`, `RenderPlanReslice`, `RenderPlanDraw`, `RenderPlanReason`,
 `RenderPlanChangedEventDetail`) are stable API. `Events.RENDER_PLAN_CHANGED`
-fires on the element and on the `eventTarget` when the plan of a layer
-changes. Cornerstone changes the path of a layer by itself only when the new
+fires on the element and on the `eventTarget` when an entry changes, whatever
+field changes: a turn to a plane that is read another way (an axial pane
+turned to sagittal goes from `'none'` to `'gather'`), a new slab thickness, a
+new render backend, a new reason. A turn from one oblique plane to another, a
+scroll, a zoom and a pan fire nothing. A pane that moves from its images to
+their volume in the plane of the images reads `'none'` before and after, so
+it fires nothing either; `ensureVolume()` resolves when the volume is
+mounted. Cornerstone changes the path of a layer by itself only when the new
 path draws the same pixels. `retryGpu()` lets the layers that left the GPU
 try it again.
+
+The 6.0 betas named the layer `{ slice, draw, backend, reason }`:
+
+```ts
+// Before (6.0.0-beta.2)
+const [layer] = viewport.getRenderPlan();
+const holds3DTexture = layer.slice === 'gpuVolume';
+const onCanvas = layer.draw === 'cpu';
+
+// After
+const [layer] = viewport.getRenderPlan();
+const holds3DTexture = layer.reslice === 'texture3d';
+const onCanvas = layer.draw === 'canvas';
+```
+
+`slice: 'gpuVolume'` is `reslice: 'texture3d'`. `slice: 'frame'` and
+`slice: 'cpu'` have no one word each: the images and a volume in the plane of
+its images both read `'none'`, and a plane cut on the CPU reads `'gather'`
+or `'resample'` by its plane. `draw: 'gpu'` is `'webgl'` and `draw: 'cpu'`
+is `'canvas'`. The reasons `frame` and `slice` are gone: such a layer has no
+`reason`. The type `RenderPlanSlice` is gone; `RenderPlanReslice` is the type
+of `reslice`. The codemod renames `draw` and a test of
+`slice === 'gpuVolume'`, and reports every other read of `slice` and of the
+two reasons.
 
 The plan is the one public description of a render path. The 5.x names of the
 paths are gone from the public API: `ActorRenderMode`, `ActorMapperProxy`,
@@ -2433,24 +2494,27 @@ const mapper = entry.actorMapper.mapper;
 const layer = viewport
   .getRenderPlan()
   .find((planLayer) => planLayer.displaySetId === entry.displaySetId);
-const isImageSlice = layer?.slice === 'frame' && layer.draw === 'gpu';
+const isImageSlice = layer?.reslice === 'none' && layer.draw === 'webgl';
 const mapper = entry.actor.getMapper();
 ```
 
-| 5.x render mode   | `slice`     | `draw` |
-| ----------------- | ----------- | ------ |
-| `vtkImage`        | `frame`     | `gpu`  |
-| `vtkSampledSlice` | `cpu`       | `gpu`  |
-| `vtkVolumeSlice`  | `gpuVolume` | `gpu`  |
-| `cpuImage`        | `frame`     | `cpu`  |
-| `cpuVolume`       | `cpu`       | `cpu`  |
+| 5.x render mode   | `reslice`                                    | `draw`   |
+| ----------------- | -------------------------------------------- | -------- |
+| `vtkImage`        | `none`                                       | `webgl`  |
+| `vtkSampledSlice` | `none`, `gather` or `resample`, by the plane | `webgl`  |
+| `vtkVolumeSlice`  | `texture3d`                                  | `webgl`  |
+| `cpuImage`        | `none`                                       | `canvas` |
+| `cpuVolume`       | `none`, `gather` or `resample`, by the plane | `canvas` |
 
 `viewport.getCurrentMode()` gives `stack` or `volume` for the content, and
 `entry.actor.isA('vtkImageSlice')` tells an image slice actor from a canvas
 actor (`CanvasActor`) or a volume actor.
 
-An extension backend registers one render mode for each way of making the
-slice, in the slots of the same words as `slice`:
+An extension backend registers one render mode for each code path, in the
+slots `frame`, `cpu` and `gpuVolume`. The slots name code paths; the render
+plan says what a layer drawn by the mode of a slot does: `frame` reads
+`reslice: 'none'`, `gpuVolume` reads `'texture3d'`, and `cpu` reads
+`'none'`, `'gather'` or `'resample'` by the plane:
 
 ```ts
 // Before

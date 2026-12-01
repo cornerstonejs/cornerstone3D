@@ -676,10 +676,12 @@ describe('PlanarViewport acquired frames in the volume path (user experience)', 
     ]);
     expect(actors[1].actor).toBe(frameRendering().actor);
     expect(
-      viewport.getRenderPlan().map((layer) => [layer.displaySetId, layer.slice])
+      viewport
+        .getRenderPlan()
+        .map((layer) => [layer.displaySetId, layer.reslice])
     ).toEqual([
-      [displaySetId, 'gpuVolume'],
-      [segId, 'gpuVolume'],
+      [displaySetId, 'texture3d'],
+      [segId, 'texture3d'],
     ]);
     // The frame entry gives no second measurement target.
     expect(actors[1].referencedId).toBeUndefined();

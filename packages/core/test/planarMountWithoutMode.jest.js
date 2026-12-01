@@ -8,7 +8,7 @@ import {
   isValidVolume,
 } from '../src/utilities/isValidVolume';
 import { PlanarRenderPathDecisionService } from '../src/RenderingEngine/Viewports/Planar/PlanarRenderPathDecisionService';
-import { createRenderPlanLayer } from '../src/RenderingEngine/Viewports/Planar/planarRenderPlan';
+import { getRenderBackendSlotForRenderMode } from '../src/RenderingEngine/helpers/renderBackendRegistry';
 
 /**
  * The positions along the scan axis, in mm, of the images of each test
@@ -91,10 +91,10 @@ const ERROR = 'Non-acquisition rendering requires a valid volume dataset';
 
 /**
  * The mount table: for each data and each slab, what each orientation
- * gives. `frame` and `gpuVolume` are the slice of the render plan (with no
- * volume loaded yet the volume path is `gpuVolume`; the viewport decides
- * between `cpu` and `gpuVolume` again after the load), `error` is the
- * message of the mount that fails.
+ * gives. `frame` and `gpuVolume` are the slot of `registerRenderBackend()`
+ * whose render mode the decision picks (with no volume loaded yet the volume
+ * path is `gpuVolume`; the viewport decides between `cpu` and `gpuVolume`
+ * again after the load), `error` is the message of the mount that fails.
  */
 const MOUNT_TABLE = [
   {
@@ -226,16 +226,16 @@ describe('a planar mount decides its render path with no mode', () => {
     jest.restoreAllMocks();
   });
 
-  /** The slice of the render plan of a mount, or `error` with its message. */
+  /** The backend slot of the path of a mount, or `error` with its message. */
   function mount(data, orientation, slabThickness) {
     const options = { orientation, slabThickness };
 
     try {
-      const { renderMode, reason } = service.select(dataSets[data], options);
+      const { renderMode } = service.select(dataSets[data], options);
 
       expect(service.canRender(dataSets[data], options)).toBe(true);
 
-      return createRenderPlanLayer('id', 'source', renderMode, reason).slice;
+      return getRenderBackendSlotForRenderMode(renderMode);
     } catch (error) {
       expect(error.message).toContain(ERROR);
       expect(service.canRender(dataSets[data], options)).toBe(false);
@@ -256,44 +256,32 @@ describe('a planar mount decides its render path with no mode', () => {
     const grid = dataSets['a grid'];
 
     expect(
-      createRenderPlanLayer(
-        'id',
-        'source',
-        service.select(grid, { mode: 'volume' }).renderMode,
-        'frame'
-      ).slice
+      getRenderBackendSlotForRenderMode(
+        service.select(grid, { mode: 'volume' }).renderMode
+      )
     ).toBe('frame');
     expect(
-      createRenderPlanLayer(
-        'id',
-        'source',
+      getRenderBackendSlotForRenderMode(
         service.select(grid, {
           mode: 'stack',
           orientation: OrientationAxis.SAGITTAL,
-        }).renderMode,
-        'slice'
-      ).slice
+        }).renderMode
+      )
     ).toBe('gpuVolume');
   });
 
   it('takes the volume path in the plane of the images for a display set that the viewport prefers on it, when its images form a volume', () => {
     expect(
-      createRenderPlanLayer(
-        'id',
-        'source',
+      getRenderBackendSlotForRenderMode(
         service.select(dataSets['a grid'], { preferVolumePath: true })
-          .renderMode,
-        'slice'
-      ).slice
+          .renderMode
+      )
     ).toBe('gpuVolume');
     expect(
-      createRenderPlanLayer(
-        'id',
-        'source',
+      getRenderBackendSlotForRenderMode(
         service.select(dataSets['no grid'], { preferVolumePath: true })
-          .renderMode,
-        'frame'
-      ).slice
+          .renderMode
+      )
     ).toBe('frame');
   });
 
@@ -303,9 +291,7 @@ describe('a planar mount decides its render path with no mode', () => {
       orientation: OrientationAxis.SAGITTAL,
     });
 
-    expect(
-      createRenderPlanLayer('id', 'source', path.renderMode, 'frame').slice
-    ).toBe('frame');
+    expect(getRenderBackendSlotForRenderMode(path.renderMode)).toBe('frame');
     expect(path.volumeId).toBe(getDefaultVolumeId(imageIdsOf('grid')));
   });
 

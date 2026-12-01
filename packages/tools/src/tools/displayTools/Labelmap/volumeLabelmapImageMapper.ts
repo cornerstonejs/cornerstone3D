@@ -4,7 +4,10 @@ import type vtkImageSlice from '@kitware/vtk.js/Rendering/Core/ImageSlice';
 import { Enums, type Types } from '@cornerstonejs/core';
 import type { Segmentation } from '../../../types/SegmentationStateTypes';
 import { canRenderVolumeViewportLabelmapAsImage } from '../../../stateManagement/segmentation/helpers/labelmapImageMapperSupport';
-import { getRenderPlanLayer } from '../../../utilities/viewport/getRenderPlanLayer';
+import {
+  getRenderPlanLayer,
+  isImageLayer,
+} from '../../../utilities/viewport/getRenderPlanLayer';
 import {
   getLabelmap,
   getOrCreateLabelmapVolume,
@@ -359,8 +362,8 @@ export function placeVolumeLabelmapImageMapperActors(args: {
       const layer = getRenderPlanLayer(viewport, actorEntry.displaySetId);
 
       return (
-        layer?.slice === 'frame' &&
-        layer.draw === 'gpu' &&
+        layer?.draw === 'webgl' &&
+        isImageLayer(viewport, layer) &&
         isLabelmapRepresentationUID(
           actorEntry.representationUID,
           segmentationId

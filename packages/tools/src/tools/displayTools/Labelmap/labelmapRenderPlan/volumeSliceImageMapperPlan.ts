@@ -8,7 +8,10 @@ import {
   updateVolumeLabelmapImageMapperActors,
 } from '../volumeLabelmapImageMapper';
 import { createLabelmapRenderPlan } from './createLabelmapRenderPlan';
-import { getRenderPlanLayer } from '../../../../utilities/viewport/getRenderPlanLayer';
+import {
+  getRenderPlanLayer,
+  isVolumeLayer,
+} from '../../../../utilities/viewport/getRenderPlanLayer';
 import type { LabelmapRenderPlan } from './types';
 
 /**
@@ -73,16 +76,18 @@ function createVolumeSliceImageMapperPlan({
 }
 
 /**
- * Whether the viewport draws an actor entry from a volume: its layer in the
- * render plan cuts the slice out of a volume (`cpu` or `gpuVolume`).
+ * Whether the viewport draws an actor entry from a volume: its layer of the
+ * render plan reads its planes out of a volume (`isVolumeLayer`), on the CPU
+ * or from the 3D texture.
  */
 function isVolumeMountedActorEntry(
   viewport: Types.IViewport,
   actorEntry: Types.ActorEntry
 ): boolean {
-  const slice = getRenderPlanLayer(viewport, actorEntry.displaySetId)?.slice;
-
-  return slice === 'cpu' || slice === 'gpuVolume';
+  return isVolumeLayer(
+    viewport,
+    getRenderPlanLayer(viewport, actorEntry.displaySetId)
+  );
 }
 
 async function mountVolumeLabelmapImageMapper({

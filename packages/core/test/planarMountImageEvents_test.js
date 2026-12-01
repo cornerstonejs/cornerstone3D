@@ -171,7 +171,7 @@ describe('The new image event of a mount and of a scroll on a planar viewport --
       const imageId = viewport.getCurrentImageId();
 
       expect(viewport.getCurrentMode()).toBe('volume');
-      expect(drawPathOf(viewport.getRenderPlan()[0])).toBe(drawPath);
+      expect(drawPathOf(viewport)).toBe(drawPath);
       expect(imageIdIndex).toBeGreaterThan(0);
       expect(series.imageIds).toContain(imageId);
       expect(viewport.getNumberOfSlices()).toBe(series.size.slices);
@@ -315,10 +315,11 @@ describe('The new image event of a mount and of a scroll on a planar viewport --
       const imageIdIndex = viewport.getCurrentImageIdIndex();
       const imageId = viewport.getCurrentImageId();
 
-      expect(viewport.getRenderPlan().map(drawPathOf)).toEqual([
-        drawPath,
-        drawPath,
-      ]);
+      expect(
+        viewport
+          .getRenderPlan()
+          .map(({ displaySetId }) => drawPathOf(viewport, displaySetId))
+      ).toEqual([drawPath, drawPath]);
       expect(series.imageIds).toContain(imageId);
       expect(events.newImage).toEqual(
         newImageOfSlice(viewport, {
@@ -400,7 +401,7 @@ describe('The new image event of a mount and of a scroll on a planar viewport --
         await firstRenderDone(viewport);
 
         expect(viewport.getCurrentMode()).toBe('stack');
-        expect(drawPathOf(viewport.getRenderPlan()[0])).toBe(drawPath);
+        expect(drawPathOf(viewport)).toBe(drawPath);
         expect(viewport.getCurrentImageId()).toBe(series.imageIds[first]);
         expect(viewport.getCurrentImageIdIndex()).toBe(first);
         expect(viewport.getNumberOfSlices()).toBe(series.size.slices);

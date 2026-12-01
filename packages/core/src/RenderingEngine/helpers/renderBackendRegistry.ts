@@ -8,7 +8,6 @@ import type {
   RenderBackendConstants,
 } from '../../types/RenderBackendRegistry';
 import type { RenderPathDefinition } from '../Viewports/ViewportArchitectureTypes';
-import type { RenderPlanSlice } from '../Viewports/Planar/PlanarViewportTypes';
 
 /**
  * The composited canvas a render mode draws to inside a planar
@@ -31,9 +30,11 @@ export interface RenderBackendRenderMode {
 }
 
 /**
- * The render modes of a backend, one for each way of making the slice. The
- * slot names are the values of `RenderPlanLayer.slice`: a layer drawn by the
- * mode of a slot has that `slice` in `viewport.getRenderPlan()`.
+ * The render modes of a backend, one for each code path of a planar layer.
+ * The slots name the code paths; `viewport.getRenderPlan()` says what a
+ * layer drawn by the mode of a slot does: `frame` reads `reslice: 'none'`,
+ * `gpuVolume` reads `'texture3d'`, and `cpu` reads `'none'`, `'gather'` or
+ * `'resample'` by the plane of the view against the voxel grid.
  */
 export interface RenderBackendRenderModes {
   /**
@@ -89,13 +90,16 @@ export type RegisterRenderBackendOptions =
   | RegisterRenderBackendNamedOptions<keyof RenderBackendConstants>
   | RegisterRenderBackendUnnamedOptions;
 
+/** A slot of `RenderBackendRenderModes`: `frame`, `cpu` or `gpuVolume`. */
+export type RenderBackendSlot = keyof RenderBackendRenderModes;
+
 interface RenderModeEntry {
   backend: EffectiveRenderBackend;
-  slice: RenderPlanSlice;
+  slot: RenderBackendSlot;
   surface: RenderSurface;
 }
 
-const renderPlanSlices: RenderPlanSlice[] = ['frame', 'cpu', 'gpuVolume'];
+const renderBackendSlots: RenderBackendSlot[] = ['frame', 'cpu', 'gpuVolume'];
 
 type InternalRenderBackendDefinition = RenderBackendDefinition & {
   surface: RenderSurface;
@@ -142,10 +146,11 @@ function registerCoreRenderBackends() {
  *
  * The definition carries the semantic wiring the viewport needs:
  * - `renderModes` tells the planar render-path decision which render mode to
- *   select for each way of making the slice: `frame` (a stack, or the
- *   acquired frame), `cpu` (a slice cut on the CPU) and `gpuVolume` (a slice
- *   or slab cut on the GPU from a 3D texture). The slot of the mode a layer
- *   uses is the `slice` of its entry in `viewport.getRenderPlan()`. Each mode
+ *   select for each code path: `frame` (a stack, or the acquired frame),
+ *   `cpu` (a slice cut on the CPU) and `gpuVolume` (a slice or slab cut on
+ *   the GPU from a 3D texture). The `reslice` of the entry of a layer in
+ *   `viewport.getRenderPlan()` follows the slot of the mode it uses
+ *   (`RenderBackendRenderModes`). Each mode
  *   co-locates its wire id with the `createDefinition` factory that injects
  *   the render path implementing it into every planar viewport's render path
  *   resolver.
@@ -212,13 +217,13 @@ export function registerRenderBackend({
     );
   }
 
-  const modeEntries: Array<[string, RenderPlanSlice]> = [];
+  const modeEntries: Array<[string, RenderBackendSlot]> = [];
 
-  for (const slice of renderPlanSlices) {
-    const mode = renderModes[slice];
+  for (const slot of renderBackendSlots) {
+    const mode = renderModes[slot];
 
     if (mode) {
-      modeEntries.push([mode.id, slice]);
+      modeEntries.push([mode.id, slot]);
     }
   }
 
@@ -250,10 +255,10 @@ export function registerRenderBackend({
     surface,
   });
 
-  for (const [renderMode, slice] of modeEntries) {
+  for (const [renderMode, slot] of modeEntries) {
     renderModeIndex.set(renderMode, {
       backend: backend as EffectiveRenderBackend,
-      slice,
+      slot,
       surface,
     });
   }
@@ -285,13 +290,13 @@ export function getRenderBackendDefinition(
 }
 
 /**
- * Render mode of the slot `slice` of a backend, or undefined when the
+ * Render mode of the slot `slot` of a backend, or undefined when the
  * backend has no mode in that slot. Throws a descriptive error when the
  * backend is unknown.
  */
 export function getRenderModeForBackend(
   backend: string,
-  slice: RenderPlanSlice
+  slot: RenderBackendSlot
 ): string | undefined {
   const definition = getRenderBackendDefinition(backend);
 
@@ -301,7 +306,7 @@ export function getRenderModeForBackend(
     );
   }
 
-  return definition.renderModes[slice]?.id;
+  return definition.renderModes[slot]?.id;
 }
 
 /** Backend that provides `renderMode`, or undefined for unknown modes. */
@@ -313,15 +318,14 @@ export function getRenderBackendForRenderMode(
 }
 
 /**
- * The slot of a registered backend that provides `renderMode`: how a layer
- * drawn with it makes its slice (`RenderPlanLayer.slice`). Undefined for
- * unknown modes.
+ * The slot of a registered backend that provides `renderMode`: the code path
+ * of a layer drawn with it. Undefined for unknown modes.
  */
-export function getRenderPlanSliceForRenderMode(
+export function getRenderBackendSlotForRenderMode(
   renderMode: string | undefined
-): RenderPlanSlice | undefined {
+): RenderBackendSlot | undefined {
   registerCoreRenderBackends();
-  return renderMode ? renderModeIndex.get(renderMode)?.slice : undefined;
+  return renderMode ? renderModeIndex.get(renderMode)?.slot : undefined;
 }
 
 /**
@@ -329,14 +333,14 @@ export function getRenderPlanSliceForRenderMode(
  * of its `cpu` or `gpuVolume` slot.
  */
 export function isVolumeRenderMode(renderMode: string | undefined): boolean {
-  const slice = getRenderPlanSliceForRenderMode(renderMode);
+  const slot = getRenderBackendSlotForRenderMode(renderMode);
 
-  return slice === 'cpu' || slice === 'gpuVolume';
+  return slot === 'cpu' || slot === 'gpuVolume';
 }
 
 /** Whether `renderMode` is a registered backend's `frame` render mode. */
 export function isImageRenderMode(renderMode: string | undefined): boolean {
-  return getRenderPlanSliceForRenderMode(renderMode) === 'frame';
+  return getRenderBackendSlotForRenderMode(renderMode) === 'frame';
 }
 
 /**
@@ -361,8 +365,8 @@ export function createRegisteredPlanarRenderPaths(): RenderPathDefinition[] {
   const paths: RenderPathDefinition[] = [];
 
   for (const definition of backendDefinitions.values()) {
-    for (const slice of renderPlanSlices) {
-      const mode = definition.renderModes[slice];
+    for (const slot of renderBackendSlots) {
+      const mode = definition.renderModes[slot];
 
       if (mode?.createDefinition) {
         paths.push(mode.createDefinition());

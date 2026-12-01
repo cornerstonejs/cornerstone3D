@@ -5,6 +5,7 @@ import { getLabelmaps } from '../labelmapModel/labelmapLayerStore';
 import {
   getSourceRenderPlanLayer,
   isGpuDrawnVolumeSlice,
+  isVolumeLayer,
 } from '../../../utilities/viewport/getRenderPlanLayer';
 
 const DIRECTION_ALIGNMENT_TOLERANCE = 0.999;
@@ -50,13 +51,14 @@ function isPlanarGpuVolumeSliceViewport(
 
   const layer = getSourceRenderPlanLayer(viewport);
 
-  return layer?.slice === 'gpuVolume' && layer.draw === 'gpu';
+  return layer?.reslice === 'texture3d' && layer.draw === 'webgl';
 }
 
 /**
  * Whether a planar next viewport draws its source as a slice of a volume
- * cut on the CPU and drawn on the GPU (`slice: 'cpu'`, `draw: 'gpu'` in its
- * render plan). Such a viewport makes no 3D texture for its source, so while
+ * read on the CPU and drawn by WebGL (`draw: 'webgl'` and a `reslice` other
+ * than `'texture3d'` in its render plan, on its volume: `isVolumeLayer`).
+ * Such a viewport makes no 3D texture for its source, so while
  * it shows no slab a labelmap on it is drawn as labelmap slice images with no
  * flag needed. With a slab the labelmap takes the plan it takes on the GPU
  * volume path with that slab.
@@ -73,7 +75,11 @@ export function isPlanarCpuSliceViewport(
 
   const layer = getSourceRenderPlanLayer(viewport);
 
-  return layer?.slice === 'cpu' && layer.draw === 'gpu';
+  return (
+    layer?.draw === 'webgl' &&
+    layer.reslice !== 'texture3d' &&
+    isVolumeLayer(viewport, layer)
+  );
 }
 
 /**
@@ -308,7 +314,7 @@ export function getVolumeViewportLabelmapImageMapperState(
     };
   }
 
-  if (!isGpuDrawnVolumeSlice(getSourceRenderPlanLayer(viewport))) {
+  if (!isGpuDrawnVolumeSlice(viewport, getSourceRenderPlanLayer(viewport))) {
     return {
       key: `unsupported:renderMode:${orientationKey}`,
       sliceIndex: sliceIndex ?? NaN,

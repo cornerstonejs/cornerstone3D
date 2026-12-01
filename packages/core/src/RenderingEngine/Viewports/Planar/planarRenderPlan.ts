@@ -1,37 +1,119 @@
 import RenderBackends from '../../../enums/RenderBackends';
+import type { IImageVolume, Point3 } from '../../../types';
+import { getExactSliceAxis } from '../../../utilities/volumeSliceGeometry';
 import {
   getRenderBackendForRenderMode,
-  getRenderPlanSliceForRenderMode,
+  getRenderBackendSlotForRenderMode,
   getRenderSurfaceForRenderMode,
 } from '../../helpers/renderBackendRegistry';
+import type { RenderBackendSlot } from '../../helpers/renderBackendRegistry';
 import type { BindingRole } from '../ViewportArchitectureTypes';
+import { hasSlab } from './PlanarRenderPathDecisionService';
+import { resolveSlabThickness } from './planarVolumeSliceBlendMode';
 import type {
   PlanarEffectiveRenderMode,
   RenderPlanLayer,
   RenderPlanReason,
+  RenderPlanReslice,
 } from './PlanarViewportTypes';
 
 /**
- * The entry of one layer of a render plan. `slice` is the slot of
- * `registerRenderBackend()` that holds the render mode, `draw` follows the
- * surface of its backend, and `backend` is that backend. A mode that no
- * backend registered reads as a frame drawn by the GPU backend, as the
- * surface of such a mode defaults to the vtk.js canvas.
+ * What the render plan reads of a layer drawn from a volume: the volume, the
+ * slab thickness of the appearance that the layer draws, and the view plane
+ * normal of the viewport.
+ */
+export type RenderPlanVolumeView = {
+  volume: Pick<IImageVolume, 'direction' | 'spacing'>;
+  slabThickness?: number;
+  viewPlaneNormal?: Point3;
+};
+
+/**
+ * The entry of one layer of a render plan. `reslice` follows the slot of
+ * `registerRenderBackend()` that holds the render mode: `frame` is `'none'`,
+ * `gpuVolume` is `'texture3d'`, and `cpu` is read from the view plane normal
+ * against the voxel grid of the volume (`getCpuReslice`). `slab` is the
+ * thickness of the slab of a layer drawn from a volume, 0 when the thickness
+ * gives one sample along the normal (`hasSlab`). `draw` follows the surface of
+ * the backend, and `backend` is that backend. A mode that no backend
+ * registered reads as an image drawn by the GPU backend, as the surface of
+ * such a mode defaults to the vtk.js canvas. `reason` is left out when there
+ * is none.
  */
 export function createRenderPlanLayer(
   displaySetId: string,
   role: BindingRole,
   renderMode: PlanarEffectiveRenderMode,
-  reason: RenderPlanReason
+  reason: RenderPlanReason | undefined,
+  volumeView?: RenderPlanVolumeView
 ): RenderPlanLayer {
-  return {
+  const slot = getRenderBackendSlotForRenderMode(renderMode) ?? 'frame';
+  const layer: RenderPlanLayer = {
     displaySetId,
     role,
-    slice: getRenderPlanSliceForRenderMode(renderMode) ?? 'frame',
-    draw: getRenderSurfaceForRenderMode(renderMode) === 'cpu' ? 'cpu' : 'gpu',
+    reslice: getReslice(slot, volumeView),
+    slab: slot === 'frame' ? 0 : getSlab(volumeView),
+    draw:
+      getRenderSurfaceForRenderMode(renderMode) === 'cpu' ? 'canvas' : 'webgl',
     backend: getRenderBackendForRenderMode(renderMode) ?? RenderBackends.GPU,
-    reason,
   };
+
+  return reason ? { ...layer, reason } : layer;
+}
+
+/** How a layer drawn by the mode of a slot reads one plane. */
+function getReslice(
+  slot: RenderBackendSlot,
+  volumeView: RenderPlanVolumeView | undefined
+): RenderPlanReslice {
+  if (slot === 'frame') {
+    return 'none';
+  }
+
+  if (slot === 'gpuVolume') {
+    return 'texture3d';
+  }
+
+  return getCpuReslice(volumeView);
+}
+
+/**
+ * How the CPU reads one plane of a volume, by the axis of the voxel grid that
+ * the view plane normal follows (`getExactSliceAxis`, the rule by which the
+ * CPU sampler cuts a plane along the grid): the frame axis is the plane of
+ * the images (`'none'`), another axis a plane across them (`'gather'`), and
+ * no axis an oblique plane (`'resample'`). With no volume or no normal the
+ * plane is not known, and the general method stands for it.
+ */
+function getCpuReslice(
+  volumeView: RenderPlanVolumeView | undefined
+): RenderPlanReslice {
+  if (!volumeView?.volume?.direction || !volumeView.viewPlaneNormal) {
+    return 'resample';
+  }
+
+  const axis = getExactSliceAxis(
+    volumeView.volume as IImageVolume,
+    volumeView.viewPlaneNormal
+  );
+
+  if (axis === 2) {
+    return 'none';
+  }
+
+  return axis === undefined ? 'resample' : 'gather';
+}
+
+/** The thickness of the slab of a layer drawn from a volume, or 0. */
+function getSlab(volumeView: RenderPlanVolumeView | undefined): number {
+  if (
+    !volumeView?.volume?.spacing ||
+    !hasSlab(volumeView.volume, volumeView.slabThickness)
+  ) {
+    return 0;
+  }
+
+  return resolveSlabThickness(volumeView.slabThickness);
 }
 
 /** Whether two entries of a render plan say the same. */
@@ -42,7 +124,8 @@ export function isSameRenderPlanLayer(
   return (
     a?.displaySetId === b?.displaySetId &&
     a?.role === b?.role &&
-    a?.slice === b?.slice &&
+    a?.reslice === b?.reslice &&
+    a?.slab === b?.slab &&
     a?.draw === b?.draw &&
     a?.backend === b?.backend &&
     a?.reason === b?.reason

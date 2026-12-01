@@ -288,9 +288,10 @@ const VIEW_CASES: ParityCase[] = [
 type TestViewport = {
   getRenderPlan: () => Array<{
     displaySetId: string;
-    slice: string;
+    reslice: string;
+    slab: number;
     draw: string;
-    reason: string;
+    reason?: string;
   }>;
   getDebugBindings: () => Array<{
     rendering: { refreshFidelity?: () => void; qualityPending?: boolean };
@@ -396,7 +397,11 @@ async function pinBackend(
         })
       );
     },
-    { engineId: ENGINE_ID, id: viewportId, draw: backend },
+    {
+      engineId: ENGINE_ID,
+      id: viewportId,
+      draw: backend === 'cpu' ? 'canvas' : 'webgl',
+    },
     { timeout: SWITCH_TIMEOUT_MS, polling: 100 }
   );
   await waitForRenderSettled(page, { quietMs: 500, timeout: 30000 });
@@ -696,13 +701,18 @@ test.describe('Draw parity: the CPU draw step draws the picture of the GPU draw 
 
             return viewport
               .getRenderPlan()
-              .map(({ slice, draw, reason }) => [slice, draw, reason]);
+              .map(({ reslice, slab, draw, reason }) => [
+                reslice,
+                slab,
+                draw,
+                reason,
+              ]);
           }, ENGINE_ID),
         { timeout: SWITCH_TIMEOUT_MS }
       )
       .toEqual([
-        ['cpu', 'cpu', 'slabTooLarge'],
-        ['cpu', 'cpu', 'slabTooLarge'],
+        ['gather', 1000, 'canvas', 'slabTooLarge'],
+        ['gather', 1000, 'canvas', 'slabTooLarge'],
       ]);
   });
 });

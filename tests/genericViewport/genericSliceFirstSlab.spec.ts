@@ -16,9 +16,15 @@ const CT_DATA_ID = 'slice-first:ct';
 const PT_DATA_ID = 'slice-first:pt';
 const CT_VOLUME_ID = 'cornerstoneStreamingImageVolume:SLICE_FIRST_CT';
 const PT_VOLUME_ID = 'cornerstoneStreamingImageVolume:SLICE_FIRST_PT';
-/** The draw path (`slice-draw` of a render plan layer) of a GPU volume slice. */
+/**
+ * The draw path of a render plan layer, `slot-surface`: the slot of
+ * `registerRenderBackend()` that draws it (`frame` while
+ * `getCurrentMode(displaySetId)` is `stack`, `gpuVolume` for `reslice:
+ * 'texture3d'`, else `cpu`) and `gpu` for `draw: 'webgl'` or `cpu` for
+ * `'canvas'`. This one is a GPU volume slice.
+ */
 const GPU_VOLUME_MODE = 'gpuVolume-gpu';
-/** The draw path of a slice cut on the CPU and drawn on the GPU. */
+/** The draw path of a slice read on the CPU and drawn by WebGL. */
 const SAMPLED_MODE = 'cpu-gpu';
 const MAX_GREY_DIFFERENCE = 3;
 /** The part of the canvas that must be content, not background. */
@@ -46,9 +52,10 @@ type TestViewport = {
   }>;
   getRenderPlan: () => Array<{
     displaySetId: string;
-    slice: string;
+    reslice: string;
     draw: string;
   }>;
+  getCurrentMode: (displaySetId?: string) => string;
   setDisplaySetAppearance: (
     displaySetId: string,
     props: { slabThickness?: number; blendMode?: number }
@@ -134,7 +141,9 @@ function getCoronalModes(page: Page): Promise<string[]> {
           (planLayer) => planLayer.displaySetId === entry?.displaySetId
         );
 
-        return layer ? `${layer.slice}-${layer.draw}` : 'missing';
+        return layer
+          ? `${viewport.getCurrentMode(layer.displaySetId) === 'stack' ? 'frame' : layer.reslice === 'texture3d' ? 'gpuVolume' : 'cpu'}-${layer.draw === 'canvas' ? 'cpu' : 'gpu'}`
+          : 'missing';
       });
     },
     {

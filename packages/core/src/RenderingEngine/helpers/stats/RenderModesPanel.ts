@@ -389,8 +389,6 @@ const ROLE_STYLES: Record<
 
 /** The reasons of a render plan (`RenderPlanReason`), in a few words each. */
 const REASON_TEXT: Record<string, string> = {
-  frame: 'acquired frame',
-  slice: 'plain slice',
   slab: 'slab',
   sliceFirstOff: 'slice first off',
   notSampled: 'not sampled on the CPU',

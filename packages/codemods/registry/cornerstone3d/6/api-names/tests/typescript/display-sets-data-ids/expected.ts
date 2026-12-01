@@ -31,7 +31,7 @@ export function renderPlan(engine: RenderingEngine) {
   const ids = plan.map((layer) => layer.displaySetId);
   const source = viewport.getRenderPlan().find(({ displaySetId: dataId }) => dataId === 'ct');
 
-  for (const layer of plan.filter((entry) => entry.draw === 'cpu')) {
+  for (const layer of plan.filter((entry) => entry.draw === 'canvas')) {
     ids.push(layer.displaySetId);
   }
 

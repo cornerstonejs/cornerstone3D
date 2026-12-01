@@ -17,6 +17,7 @@ import {
   getRenderModeForBackend,
   getRenderSurfaceForRenderMode,
 } from '../../helpers/renderBackendRegistry';
+import type { RenderBackendSlot } from '../../helpers/renderBackendRegistry';
 import resolveDisplaySetVolumeId from '../../helpers/resolveDisplaySetVolumeId';
 import toCacheVolumeId from '../../helpers/toCacheVolumeId';
 import {
@@ -51,10 +52,13 @@ import type {
   RenderPlanReason,
 } from './PlanarViewportTypes';
 
-/** A render mode and the reason of the decision that chose it. */
+/**
+ * A render mode and the reason of the decision that chose it, undefined for
+ * the plain paths: the images, or a plane cut on the CPU with no slab.
+ */
 export type PlanarRenderModeDecision = {
   renderMode: PlanarEffectiveRenderMode;
-  reason: RenderPlanReason;
+  reason?: RenderPlanReason;
 };
 
 export interface SelectedPlanarRenderPath extends PlanarRenderModeDecision {
@@ -355,15 +359,15 @@ function getLayerFacts(volume: IImageVolume): PlanarLayerFacts {
 }
 
 /**
- * The render mode of the slot `slice` of a backend for a volume-backed data
+ * The render mode of the slot `slot` of a backend for a volume-backed data
  * set. Throws a descriptive error when the backend has no mode there, so a
  * backend with neither `cpu` nor `gpuVolume` cannot mount such a data set.
  */
 function getVolumeRenderModeOrThrow(
   backend: EffectiveRenderBackend,
-  slice: 'cpu' | 'gpuVolume'
+  slot: Exclude<RenderBackendSlot, 'frame'>
 ): string {
-  const renderMode = getRenderModeForBackend(backend, slice);
+  const renderMode = getRenderModeForBackend(backend, slot);
 
   if (!renderMode) {
     throw new Error(
@@ -677,7 +681,7 @@ export class PlanarRenderPathDecisionService {
 
     return {
       renderMode: getRenderModeForBackend(backend, 'frame'),
-      reason: getBackendReason(backend) ?? 'frame',
+      reason: getBackendReason(backend),
     };
   }
 
@@ -736,7 +740,8 @@ export class PlanarRenderPathDecisionService {
 
   /**
    * Whether a volume data set draws its slice sampled on the CPU (slice
-   * first), and why. It samples when all of these hold: slice first is on
+   * first), and why; a plain slice sampled on the CPU has no reason. It
+   * samples when all of these hold: slice first is on
    * for the data set (its own option, else the global configuration); the
    * volume is in the cache, under the id that the data provider gives it
    * (`getVolumeId`), and holds one value per voxel (a colour
@@ -750,7 +755,7 @@ export class PlanarRenderPathDecisionService {
   private decideSliceOnCpu(
     dataSet: PlanarDisplaySetDescriptor,
     options: PlanarRenderPathDecisionOptions
-  ): { sampled: boolean; reason: RenderPlanReason } {
+  ): { sampled: boolean; reason?: RenderPlanReason } {
     const sliceFirst =
       options.sliceFirst ??
       getConfiguration().rendering?.planar?.sliceFirst ??
@@ -780,7 +785,7 @@ export class PlanarRenderPathDecisionService {
     }
 
     if (!hasSlab(volume, options.slabThickness)) {
-      return { sampled: true, reason: 'slice' };
+      return { sampled: true };
     }
 
     const limit = getGpuVolumePathLimit(

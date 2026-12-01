@@ -183,7 +183,7 @@ describe('A jump to an annotation on a direct next planar viewport -- ', () => {
       toolGroup.addViewport(viewport.id, renderingEngineId);
       await show(viewport, series, IMAGE, options);
 
-      expect(drawPathOf(viewport.getRenderPlan()[0])).toBe(drawPath);
+      expect(drawPathOf(viewport)).toBe(drawPath);
       expect(viewport.getCurrentImageId()).toBe(series.imageIds[IMAGE]);
 
       const length = await drawLength(viewport);

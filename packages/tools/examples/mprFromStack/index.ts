@@ -102,23 +102,21 @@ function getViewport(viewportId: string): PlanarViewport | undefined {
 }
 
 /**
- * Writes the panel: for each pane, the slice of the render plan of its
- * source, its content mode and the slab of its source.
+ * Writes the panel: for each pane, how its source reads one plane
+ * (`reslice` of the render plan), its content mode and the slab of its
+ * source as the render plan gives it.
  */
 function updatePanel(): void {
   panel.innerText = panes
     .map(({ viewportId, label }) => {
       const viewport = getViewport(viewportId);
       const [source] = viewport?.getRenderPlan?.() ?? [];
-      const appearance = viewport?.getDisplaySetAppearance?.(displaySetId) as
-        | { slabThickness?: number }
-        | undefined;
 
       return [
         label.padEnd(26),
-        `render plan slice: ${String(source?.slice ?? '-').padEnd(10)}`,
+        `render plan reslice: ${String(source?.reslice ?? '-').padEnd(10)}`,
         `getCurrentMode(): ${String(viewport?.getCurrentMode?.() ?? '-').padEnd(7)}`,
-        `slab: ${appearance?.slabThickness ?? 0} mm`,
+        `slab: ${source?.slab ?? 0} mm`,
       ].join('  ');
     })
     .join('\n');

@@ -461,8 +461,8 @@ describe('A turned and flipped stack on the CPU path -- ', () => {
         await writePresentation(cpu, view);
         await waitForDraws();
 
-        expect(drawPathOf(gpu.getRenderPlan()[0])).toBe('frame-gpu');
-        expect(drawPathOf(cpu.getRenderPlan()[0])).toBe('frame-cpu');
+        expect(drawPathOf(gpu)).toBe('frame-gpu');
+        expect(drawPathOf(cpu)).toBe('frame-cpu');
 
         PROBE_VOXELS.forEach(([i, j]) => {
           const world = worldOfVoxel(series, [i, j, 2]);

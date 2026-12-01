@@ -41,17 +41,18 @@ const SWITCH_TIMEOUT_MS = 30000;
 type PlanLayer = {
   displaySetId: string;
   role: string;
-  slice: string;
+  reslice: string;
+  slab: number;
   draw: string;
   backend: string;
-  reason: string;
+  reason?: string;
 };
 
 type PlanEvent = {
   displaySetId: string;
   previous?: PlanLayer;
   current: PlanLayer;
-  reason: string;
+  reason?: string;
 };
 
 type TestWindow = typeof window & {
@@ -161,7 +162,7 @@ function getPlan(page: Page): Promise<PlanLayer[]> {
   );
 }
 
-/** The slice, the draw, the backend and the reason of the CT and the PT. */
+/** The reslice, the draw, the backend and the reason of the CT and the PT. */
 async function getPlanSummary(page: Page): Promise<string[][]> {
   const plan = await getPlan(page);
 
@@ -169,7 +170,7 @@ async function getPlanSummary(page: Page): Promise<string[][]> {
     const layer = plan.find((entry) => entry.displaySetId === displaySetId);
 
     return layer
-      ? [layer.slice, layer.draw, layer.backend, layer.reason]
+      ? [layer.reslice, layer.draw, layer.backend, layer.reason]
       : ['missing'];
   });
 }
@@ -177,8 +178,8 @@ async function getPlanSummary(page: Page): Promise<string[][]> {
 /** Waits until the plan of the CT and the PT is the given one. */
 async function expectPlan(
   page: Page,
-  ct: string[],
-  pt: string[]
+  ct: Array<string | undefined>,
+  pt: Array<string | undefined>
 ): Promise<void> {
   await expect
     .poll(() => getPlanSummary(page), { timeout: SWITCH_TIMEOUT_MS })
@@ -378,8 +379,8 @@ async function getHealthyPicture(browser: Browser): Promise<ViewportPixels> {
     await setCoronalSlab(page, SLAB_THICKNESS);
     await expectPlan(
       page,
-      ['gpuVolume', 'gpu', 'gpu', 'slab'],
-      ['gpuVolume', 'gpu', 'gpu', 'slab']
+      ['texture3d', 'webgl', 'gpu', 'slab'],
+      ['texture3d', 'webgl', 'gpu', 'slab']
     );
     healthyPicture = await readCoronal(page);
   } finally {
@@ -396,8 +397,8 @@ async function getHealthyPicture(browser: Browser): Promise<ViewportPixels> {
 async function expectStaysDown(
   page: Page,
   movedDisplaySetId: string,
-  ct: string[],
-  pt: string[]
+  ct: Array<string | undefined>,
+  pt: Array<string | undefined>
 ): Promise<void> {
   await takePlanEvents(page);
 
@@ -413,9 +414,9 @@ async function expectStaysDown(
   expect(
     events
       .filter((event) => event.displaySetId === movedDisplaySetId)
-      .map((event) => event.current.slice),
-    `${movedDisplaySetId}: slices during a second slab on and off`
-  ).not.toContain('gpuVolume');
+      .map((event) => event.current.reslice),
+    `${movedDisplaySetId}: reslices during a second slab on and off`
+  ).not.toContain('texture3d');
 }
 
 test.describe('Router: a layer leaves the GPU volume path when its 3D texture cannot work', () => {
@@ -455,9 +456,9 @@ test.describe('Router: a layer leaves the GPU volume path when its 3D texture ca
 
     const ctFloat = !(capabilities.norm16 && capabilities.norm16Linear);
     const ctPlan = ctFloat
-      ? ['cpu', 'gpu', 'gpu', 'floatFilter']
-      : ['gpuVolume', 'gpu', 'gpu', 'slab'];
-    const ptPlan = ['cpu', 'gpu', 'gpu', 'floatFilter'];
+      ? ['gather', 'webgl', 'gpu', 'floatFilter']
+      : ['texture3d', 'webgl', 'gpu', 'slab'];
+    const ptPlan = ['gather', 'webgl', 'gpu', 'floatFilter'];
 
     console.log(
       `the CT 3D texture is ${ctFloat ? 'R32F (no norm16 here)' : 'norm16'}, so the CT ${ctFloat ? 'moves too' : 'stays on the GPU'}`
@@ -475,8 +476,8 @@ test.describe('Router: a layer leaves the GPU volume path when its 3D texture ca
       ).toBe(false);
       await expectPlan(
         page,
-        ['cpu', 'gpu', 'gpu', 'slice'],
-        ['cpu', 'gpu', 'gpu', 'slice']
+        ['gather', 'webgl', 'gpu', undefined],
+        ['gather', 'webgl', 'gpu', undefined]
       );
       await takePlanEvents(page);
       await setCoronalSlab(page, SLAB_THICKNESS);
@@ -531,8 +532,8 @@ test.describe('Router: a layer leaves the GPU volume path when its 3D texture ca
     await setCoronalSlab(page, SLAB_THICKNESS);
     await expectPlan(
       page,
-      ['cpu', 'gpu', 'gpu', 'textureSize'],
-      ['gpuVolume', 'gpu', 'gpu', 'slab']
+      ['gather', 'webgl', 'gpu', 'textureSize'],
+      ['texture3d', 'webgl', 'gpu', 'slab']
     );
 
     const events = await takePlanEvents(page);
@@ -554,8 +555,8 @@ test.describe('Router: a layer leaves the GPU volume path when its 3D texture ca
     await expectStaysDown(
       page,
       CT_DATA_ID,
-      ['cpu', 'gpu', 'gpu', 'textureSize'],
-      ['gpuVolume', 'gpu', 'gpu', 'slab']
+      ['gather', 'webgl', 'gpu', 'textureSize'],
+      ['texture3d', 'webgl', 'gpu', 'slab']
     );
     expect(await getTextureSetCount(page, CT_VOLUME_ID)).toBe(0);
   });
@@ -621,8 +622,8 @@ test.describe('Router: a layer leaves the GPU volume path when its 3D texture ca
     await setCoronalSlab(page, SLAB_THICKNESS);
     await expectPlan(
       page,
-      ['cpu', 'gpu', 'gpu', 'textureFailed'],
-      ['gpuVolume', 'gpu', 'gpu', 'slab']
+      ['gather', 'webgl', 'gpu', 'textureFailed'],
+      ['texture3d', 'webgl', 'gpu', 'slab']
     );
 
     const events = await takePlanEvents(page);
@@ -630,8 +631,8 @@ test.describe('Router: a layer leaves the GPU volume path when its 3D texture ca
     expect(
       events
         .filter((event) => event.reason === 'textureFailed')
-        .map((event) => [event.displaySetId, event.previous?.slice])
-    ).toEqual([[CT_DATA_ID, 'gpuVolume']]);
+        .map((event) => [event.displaySetId, event.previous?.reslice])
+    ).toEqual([[CT_DATA_ID, 'texture3d']]);
     expect(events.filter((event) => event.displaySetId === PT_DATA_ID).length).toBe(
       1
     );
@@ -652,8 +653,8 @@ test.describe('Router: a layer leaves the GPU volume path when its 3D texture ca
     await expectStaysDown(
       page,
       CT_DATA_ID,
-      ['cpu', 'gpu', 'gpu', 'textureFailed'],
-      ['gpuVolume', 'gpu', 'gpu', 'slab']
+      ['gather', 'webgl', 'gpu', 'textureFailed'],
+      ['texture3d', 'webgl', 'gpu', 'slab']
     );
     expect(
       await page.evaluate(
@@ -672,8 +673,8 @@ test.describe('Router: a layer leaves the GPU volume path when its 3D texture ca
     browser,
   }) => {
     const healthy = await getHealthyPicture(browser);
-    const gpuPlan = ['gpuVolume', 'gpu', 'gpu', 'slab'];
-    const cpuPlan = ['cpu', 'cpu', 'cpu', 'contextLost'];
+    const gpuPlan = ['texture3d', 'webgl', 'gpu', 'slab'];
+    const cpuPlan = ['gather', 'canvas', 'cpu', 'contextLost'];
 
     await recordWebGLContexts(page);
     await openExample(page);
@@ -723,7 +724,7 @@ test.describe('Router: a layer leaves the GPU volume path when its 3D texture ca
               .getRenderPlan(),
           { engineId: ENGINE_ID, viewportId }
         )
-      ).map((layer) => [layer.displaySetId, layer.slice, layer.draw]);
+      ).map((layer) => [layer.displaySetId, layer.reslice, layer.draw]);
     const url = createExampleUrl('genericStackAPI.html');
 
     url.searchParams.set('sliceFirst', '1');
@@ -758,14 +759,14 @@ test.describe('Router: a layer leaves the GPU volume path when its 3D texture ca
         }
       );
     }, viewportId);
-    expect(await stackPlan()).toEqual([[stackDisplaySetId, 'frame', 'gpu']]);
+    expect(await stackPlan()).toEqual([[stackDisplaySetId, 'none', 'webgl']]);
 
     const gpu = await readViewportPixels(page, 0, { stableMs: 500 });
 
     expect(await loseWebGLContexts(page)).toBeGreaterThan(0);
     await expect
       .poll(stackPlan, { timeout: SWITCH_TIMEOUT_MS })
-      .toEqual([[stackDisplaySetId, 'frame', 'cpu']]);
+      .toEqual([[stackDisplaySetId, 'none', 'canvas']]);
     await waitForRenderSettled(page, { quietMs: 800, timeout: 30000 });
 
     const events = await takePlanEvents(page);

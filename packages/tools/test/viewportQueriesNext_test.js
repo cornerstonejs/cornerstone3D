@@ -125,7 +125,7 @@ describe('The volume ids and the scalar range of direct next planar viewports, f
       .getDisplaySets()
       .find(({ options }) => options.role === 'overlay')?.displaySetId;
 
-    expect(drawPathOf(viewport.getRenderPlan()[0])).toBe('gpuVolume-gpu');
+    expect(drawPathOf(viewport)).toBe('gpuVolume-gpu');
     expect(viewport.getDisplaySets().length).toBe(2);
     expect(viewport.getVolumeIds()).toEqual([volumeId]);
     expect(viewport.getVolumeIds({ includeSegmentations: true })).toEqual([
@@ -147,7 +147,7 @@ describe('The volume ids and the scalar range of direct next planar viewports, f
     );
     const { volumeId } = await showVolumeWithLabelmap(viewport, segmentationId);
 
-    expect(drawPathOf(viewport.getRenderPlan()[0])).toBe('cpu-gpu');
+    expect(drawPathOf(viewport)).toBe('cpu-gpu');
     expect(viewport.getDisplaySets().length).toBe(2);
     expect(viewport.getVolumeIds()).toEqual([volumeId]);
     expect(viewport.getVolumeIds({ includeSegmentations: true })).toEqual([
@@ -187,7 +187,7 @@ describe('The volume ids and the scalar range of direct next planar viewports, f
       const { colorbar, container } = addColorbar(viewport);
       const [lower, upper] = viewport.getScalarRange();
 
-      expect(drawPathOf(viewport.getRenderPlan()[0])).toBe(drawPath);
+      expect(drawPathOf(viewport)).toBe(drawPath);
       expect(colorbar.imageRange).toEqual({ lower, upper });
       expect(colorbar.imageRange).toEqual(
         show === showStack

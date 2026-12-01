@@ -5,6 +5,7 @@ import {
   createNextViewport,
   createSeries,
   dot,
+  drawPathOf,
   expectPointsClose,
   renderAndWait,
   showStack,
@@ -20,7 +21,8 @@ const renderingEngineId = utilities.uuidv4();
 
 /**
  * What a test reads of a pane before and after its move from its images to
- * the volume: how its source is drawn, the image and the world point of the
+ * the volume: how its source reads one plane (`reslice` of the render plan)
+ * and its code path (`drawPathOf`), the image and the world point of the
  * slice, the zoom and the pan, the window on display and the display sets.
  */
 function readPane(viewport) {
@@ -28,7 +30,8 @@ function readPane(viewport) {
   const sourceDisplaySetId = viewport.getSourceDisplaySetId();
 
   return {
-    plan: viewport.getRenderPlan().map(({ slice }) => slice),
+    plan: viewport.getRenderPlan().map(({ reslice }) => reslice),
+    path: drawPathOf(viewport),
     mode: viewport.getCurrentMode(),
     imageId: viewport.getCurrentImageId(),
     focalPoint: camera.focalPoint,
@@ -145,12 +148,13 @@ describe('A planar viewport that draws images moves to the volume of those image
     return { series, viewport };
   }
 
-  it('by ensureVolume(): the plan goes from frame to cpu, the image, the world point of the slice, the zoom and the pan stay, and the window becomes the default window of the volume with no override, with one RENDER_PLAN_CHANGED and no draw of an empty pane', async function () {
+  it('by ensureVolume(): the path goes from frame to cpu, the image, the world point of the slice, the zoom and the pan stay, and the window becomes the default window of the volume with no override, with no RENDER_PLAN_CHANGED (the plane is read as it was, with no copy) and no draw of an empty pane', async function () {
     const { series, viewport } = await showZoomedStack('moveEnsure');
     const before = readPane(viewport);
     const seen = watchPane(viewport);
 
-    expect(before.plan).toEqual(['frame']);
+    expect(before.plan).toEqual(['none']);
+    expect(before.path).toBe('frame-gpu');
     expect(before.mode).toBe('stack');
     expect(before.imageId).toBe(series.imageIds[5]);
 
@@ -161,7 +165,8 @@ describe('A planar viewport that draws images moves to the volume of those image
     const after = readPane(viewport);
 
     expect(moved).toBe(true);
-    expect(after.plan).toEqual(['cpu']);
+    expect(after.plan).toEqual(['none']);
+    expect(after.path).toBe('cpu-gpu');
     expect(after.mode).toBe('volume');
     expect(after.imageId).toBe(before.imageId);
     expect(dot(after.focalPoint, IMAGES_NORMAL)).toBeCloseTo(
@@ -175,14 +180,13 @@ describe('A planar viewport that draws images moves to the volume of those image
     expect(after.voiRange).toEqual(viewport.getDefaultVOIRange());
     expect(viewport.getDisplaySetAppearance()).toEqual({});
     expect(after.displaySetIds).toEqual(before.displaySetIds);
-    expect(seen.renderPlanChanged.length).toBe(1);
-    expect(seen.renderPlanChanged[0].previous.slice).toBe('frame');
-    expect(seen.renderPlanChanged[0].current.slice).toBe('cpu');
+    expect(seen.renderPlanChanged.length).toBe(0);
     expect(seen.pipelineChanged).toBe(1);
     expect(seen.drawnGreys.length).toBeGreaterThan(0);
     expect(seen.drawnGreys.every((grey) => grey > 0)).toBe(true);
     expect(await viewport.ensureVolume()).toBe(true);
-    expect(seen.renderPlanChanged.length).toBe(1);
+    expect(seen.renderPlanChanged.length).toBe(0);
+    expect(seen.pipelineChanged).toBe(1);
   });
 
   [
@@ -219,7 +223,8 @@ describe('A planar viewport that draws images moves to the volume of those image
         5,
       ]);
 
-      expect(after.plan).toEqual(['cpu']);
+      expect(after.plan).toEqual(['gather']);
+      expect(after.path).toBe('cpu-gpu');
       expect(viewport.getViewState().orientation).toBe(
         OrientationAxis.SAGITTAL
       );
@@ -229,7 +234,8 @@ describe('A planar viewport that draws images moves to the volume of those image
       expect(after.voiRange).toEqual(viewport.getDefaultVOIRange());
       expect(viewport.getDisplaySetAppearance()).toEqual({});
       expect(seen.renderPlanChanged.length).toBe(1);
-      expect(seen.renderPlanChanged[0].current.slice).toBe('cpu');
+      expect(seen.renderPlanChanged[0].previous.reslice).toBe('none');
+      expect(seen.renderPlanChanged[0].current.reslice).toBe('gather');
       expect(seen.pipelineChanged).toBe(1);
       expect(seen.drawnGreys.every((grey) => grey > 0)).toBe(true);
     });
@@ -250,13 +256,15 @@ describe('A planar viewport that draws images moves to the volume of those image
 
     const after = readPane(viewport);
 
-    expect(after.plan).toEqual(['gpuVolume']);
+    expect(after.plan).toEqual(['texture3d']);
+    expect(after.path).toBe('gpuVolume-gpu');
     expect(after.imageId).toBe(before.imageId);
     expect(after.zoom).toBeCloseTo(before.zoom, 4);
     expectPointsClose(after.pan, before.pan, 2);
     expect(seen.renderPlanChanged.length).toBe(1);
-    expect(seen.renderPlanChanged[0].previous.slice).toBe('frame');
-    expect(seen.renderPlanChanged[0].current.slice).toBe('gpuVolume');
+    expect(seen.renderPlanChanged[0].previous.reslice).toBe('none');
+    expect(seen.renderPlanChanged[0].current.reslice).toBe('texture3d');
+    expect(seen.renderPlanChanged[0].current.slab).toBe(6);
     expect(seen.drawnGreys.every((grey) => grey > 0)).toBe(true);
   });
 
@@ -272,10 +280,11 @@ describe('A planar viewport that draws images moves to the volume of those image
     });
     await renderAndWait(viewport);
 
-    expect(viewport.getRenderPlan().map(({ slice }) => slice)).toEqual([
-      'frame',
-      'frame',
-    ]);
+    expect(
+      viewport
+        .getRenderPlan()
+        .map(({ displaySetId }) => drawPathOf(viewport, displaySetId))
+    ).toEqual(['frame-gpu', 'frame-gpu']);
 
     expect(await viewport.ensureVolume()).toBe(true);
     await renderAndWait(viewport);
@@ -283,9 +292,14 @@ describe('A planar viewport that draws images moves to the volume of those image
     expect(
       viewport.getDisplaySets().map(({ displaySetId }) => displaySetId)
     ).toEqual([viewport.getSourceDisplaySetId(), overlayId]);
-    expect(viewport.getRenderPlan().map(({ slice }) => slice)).toEqual([
-      'cpu',
-      'cpu',
+    expect(
+      viewport
+        .getRenderPlan()
+        .map(({ displaySetId }) => drawPathOf(viewport, displaySetId))
+    ).toEqual(['cpu-gpu', 'cpu-gpu']);
+    expect(viewport.getRenderPlan().map(({ reslice }) => reslice)).toEqual([
+      'none',
+      'none',
     ]);
 
     viewport.setOrientation(OrientationAxis.ACQUISITION);
@@ -294,9 +308,9 @@ describe('A planar viewport that draws images moves to the volume of those image
     const backend = cornerstone3D.getRenderBackend();
 
     cornerstone3D.setRenderBackend('cpu');
-    await waitFor(() => viewport.getRenderPlan()[0].draw === 'cpu');
+    await waitFor(() => viewport.getRenderPlan()[0].draw === 'canvas');
     cornerstone3D.setRenderBackend(backend);
-    await waitFor(() => viewport.getRenderPlan()[0].draw === 'gpu');
+    await waitFor(() => viewport.getRenderPlan()[0].draw === 'webgl');
 
     expect(viewport.getCurrentMode()).toBe('volume');
     expect(viewport.getCurrentImageId()).toBe(series.imageIds[5]);
@@ -328,14 +342,14 @@ describe('A planar viewport that draws images moves to the volume of those image
 
       const asImages = readCanvas(viewport);
 
-      expect(viewport.getRenderPlan()[0].slice).toBe('frame');
+      expect(drawPathOf(viewport)).toBe('frame-gpu');
       expect(await viewport.ensureVolume()).toBe(true);
       await renderAndWait(viewport);
 
       const asVolume = readCanvas(viewport);
       const parity = comparePictures(asImages, asVolume, 2);
 
-      expect(viewport.getRenderPlan()[0].slice).toBe('cpu');
+      expect(drawPathOf(viewport)).toBe('cpu-gpu');
       expect(parity.drawn).toBeGreaterThan(parity.pixels / 4);
       expect(parity.largest).toBeLessThanOrEqual(2);
       expect(parity.differing).toBe(0);
@@ -380,7 +394,8 @@ describe('A planar viewport that draws images moves to the volume of those image
     const after = readPane(viewport);
 
     expect(warnings.length).toBe(1);
-    expect(after.plan).toEqual(['frame']);
+    expect(after.plan).toEqual(['none']);
+    expect(after.path).toBe('frame-gpu');
     expect(after.mode).toBe('stack');
     expect(after.imageId).toBe(before.imageId);
     expect(viewport.getViewState().orientation).toBe(
@@ -393,18 +408,25 @@ describe('A planar viewport that draws images moves to the volume of those image
   });
 
   [
-    ['no orientation', undefined, 0, 'frame'],
-    ['ACQUISITION', OrientationAxis.ACQUISITION, 0, 'frame'],
-    ['the plane of the images by name', OrientationAxis.AXIAL, 0, 'cpu'],
-    ['another plane', OrientationAxis.SAGITTAL, 0, 'cpu'],
+    ['no orientation', undefined, 0, 'frame', 'none'],
+    ['ACQUISITION', OrientationAxis.ACQUISITION, 0, 'frame', 'none'],
+    [
+      'the plane of the images by name',
+      OrientationAxis.AXIAL,
+      0,
+      'cpu',
+      'none',
+    ],
+    ['another plane', OrientationAxis.SAGITTAL, 0, 'cpu', 'gather'],
     [
       'view vectors',
       { viewPlaneNormal: [0, 0, -1], viewUp: [0, -1, 0] },
       0,
       'cpu',
+      'none',
     ],
-    ['no orientation and a slab', undefined, 6, 'gpuVolume'],
-  ].forEach(([name, orientation, slabThickness, slice], index) => {
+    ['no orientation and a slab', undefined, 6, 'gpuVolume', 'texture3d'],
+  ].forEach(([name, orientation, slabThickness, slice, reslice], index) => {
     it(`mounts a grid with ${name} as ${slice}`, async function () {
       const series = await createSeries({ id: `mountTable${index}` });
       const viewport = createNextViewport(
@@ -430,7 +452,9 @@ describe('A planar viewport that draws images moves to the volume of those image
       });
       await renderAndWait(viewport);
 
-      expect(viewport.getRenderPlan()[0].slice).toBe(slice);
+      expect(drawPathOf(viewport)).toBe(`${slice}-gpu`);
+      expect(viewport.getRenderPlan()[0].reslice).toBe(reslice);
+      expect(viewport.getRenderPlan()[0].slab).toBe(slabThickness);
       expect(viewport.getCurrentMode()).toBe(
         slice === 'frame' ? 'stack' : 'volume'
       );
@@ -464,7 +488,7 @@ describe('A planar viewport that draws images moves to the volume of those image
     await renderAndWait(viewport);
 
     expect(viewport.getCurrentMode()).toBe('stack');
-    expect(viewport.getRenderPlan()[0].slice).toBe('frame');
+    expect(drawPathOf(viewport)).toBe('frame-gpu');
     expect(viewport.getViewState().orientation).toBe(
       OrientationAxis.ACQUISITION
     );

@@ -263,7 +263,7 @@ describe('The camera position synchronizer between direct next planar viewports 
     const targetNormal = target.getResolvedView().toICamera().viewPlaneNormal;
 
     expect(source.getViewReference().sliceIndex).toBe(sliceIndex + 1);
-    expect(target.getRenderPlan()[0].slice).toBe('cpu');
+    expect(target.getRenderPlan()[0].reslice).toBe('gather');
     expect(
       Math.abs(
         sourceNormal[0] * targetNormal[0] +

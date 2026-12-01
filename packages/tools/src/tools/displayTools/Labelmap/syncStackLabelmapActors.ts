@@ -9,7 +9,10 @@ import { SegmentationRepresentations } from '../../../enums';
 import { getCurrentLabelmapImageIdsForViewport } from '../../../stateManagement/segmentation/getCurrentLabelmapImageIdForViewport';
 import { getLabelmapActorEntries } from '../../../stateManagement/segmentation/helpers/getSegmentationActor';
 import getViewportLabelmapRenderMode from '../../../stateManagement/segmentation/helpers/getViewportLabelmapRenderMode';
-import { getSourceRenderPlanLayer } from '../../../utilities/viewport/getRenderPlanLayer';
+import {
+  getSourceRenderPlanLayer,
+  isImageLayer,
+} from '../../../utilities/viewport/getRenderPlanLayer';
 import { getSegmentationRepresentations } from '../../../stateManagement/segmentation/getSegmentationRepresentation';
 import { getSegmentation } from '../../../stateManagement/segmentation/getSegmentation';
 import { getLabelmapForImageId } from '../../../stateManagement/segmentation/helpers/labelmapSegmentationState';
@@ -150,8 +153,8 @@ export function syncStackLabelmapActors(
   const drawsOnCanvas =
     isVideo ||
     (renderMode === 'image' &&
-      sourceLayer?.slice === 'frame' &&
-      sourceLayer.draw === 'cpu');
+      sourceLayer?.draw === 'canvas' &&
+      isImageLayer(viewport, sourceLayer));
   const currentImage =
     cache.getImage(currentImageId) ||
     ({

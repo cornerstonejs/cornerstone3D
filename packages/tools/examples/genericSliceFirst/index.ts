@@ -371,8 +371,9 @@ function formatMegabytes(bytes: number): string {
 }
 
 /**
- * Names the display sets of a viewport with how their slice is made and what
- * draws it, from the render plan, as "CT cpu slice on the gpu".
+ * Names the display sets of a viewport with how one plane of each is read,
+ * its slab and what draws it, from the render plan, as "CT gather on webgl"
+ * or "PT texture3d, slab 10 mm, on webgl".
  */
 function describeModes(viewport: PlanarViewport): string {
   const plan = viewport.getRenderPlan();
@@ -383,8 +384,9 @@ function describeModes(viewport: PlanarViewport): string {
       const layer = plan.find(
         (planLayer) => planLayer.displaySetId === entry.displaySetId
       );
+      const slab = layer?.slab ? `, slab ${layer.slab} mm,` : '';
       const path = layer
-        ? `${layer.slice} slice on the ${layer.draw}`
+        ? `${layer.reslice}${slab} on ${layer.draw}`
         : 'unknown';
 
       return `${getVolumeLabel(entry.referencedId)} ${path}`;

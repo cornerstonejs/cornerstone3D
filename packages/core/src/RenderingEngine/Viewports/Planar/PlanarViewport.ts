@@ -26,6 +26,7 @@ import type {
   IDynamicImageVolume,
   IImage,
   IImageData,
+  IImageVolume,
   IStackInput,
   ImageActor,
   OrientationVectors,
@@ -592,10 +593,14 @@ class PlanarViewport extends BaseViewport<
     object,
     PlanarSlabAppearance
   >();
-  /** The reason of the decision behind the mounted render mode of each display set. */
+  /**
+   * The reason of the decision behind the mounted render mode of each display
+   * set, undefined for a plain path. A display set has an entry once its
+   * decision is stored.
+   */
   private readonly renderPlanReasonByDisplaySetId = new Map<
     string,
-    RenderPlanReason
+    RenderPlanReason | undefined
   >();
   /** The render plan entry of each display set that the last event gave. */
   private readonly renderPlanByDisplaySetId = new Map<
@@ -1095,8 +1100,8 @@ class PlanarViewport extends BaseViewport<
       return false;
     }
 
-    this.updateRenderPlan(displaySetId, selectedPath.reason);
     this.clearResolvedViewCache();
+    this.updateRenderPlan(displaySetId, selectedPath);
 
     if (role === 'source' && this.bindings.size > 1) {
       this.updateBindingsCameraState();
@@ -1200,13 +1205,16 @@ class PlanarViewport extends BaseViewport<
 
   /**
    * The render plan of this viewport: for each mounted layer (display set),
-   * source first, how its slice is made (`slice`), what draws it (`draw`),
-   * the render backend that draws it (`backend`) and the reason of the
-   * decision. It is the one public way to ask how a layer is drawn: the
-   * entry of an actor is the layer whose `displaySetId` is the
-   * `displaySetId` of its `ActorEntry`. It reads what the last decision
-   * stored, so it gives the same answer at any time and costs nothing.
-   * `Events.RENDER_PLAN_CHANGED` fires when an entry changes.
+   * source first, how one plane of it is read (`reslice`), the thickness of
+   * its slab (`slab`), what draws it (`draw`), the render backend that draws
+   * it (`backend`) and the reason of the decision, when there is one. It is
+   * the one public way to ask how a layer is drawn: the entry of an actor is
+   * the layer whose `displaySetId` is the `displaySetId` of its `ActorEntry`.
+   * It reads what the last decision stored, the appearance that the layer
+   * draws and the plane of the view, so it costs next to nothing.
+   * `Events.RENDER_PLAN_CHANGED` fires when an entry changes, also when only
+   * its `reslice` or its `slab` does (a turn to another plane, a new slab
+   * thickness).
    */
   getRenderPlan(): RenderPlanLayer[] {
     const source = this.getCurrentBinding();
@@ -1229,14 +1237,18 @@ class PlanarViewport extends BaseViewport<
     return plan;
   }
 
-  /** The render plan entry of one mounted display set. */
+  /**
+   * The render plan entry of one mounted display set. A layer drawn from a
+   * volume is read with its volume, the slab that it draws (the slab that it
+   * keeps while a remount for a new slab is pending, else the slab of its
+   * appearance) and the plane of the view that the source draws.
+   */
   private getRenderPlanLayer(
     displaySetId: string
   ): RenderPlanLayer | undefined {
     const binding = this.bindings.get(displaySetId);
-    const reason = this.renderPlanReasonByDisplaySetId.get(displaySetId);
 
-    if (!binding || !reason) {
+    if (!binding || !this.renderPlanReasonByDisplaySetId.has(displaySetId)) {
       return;
     }
 
@@ -1244,29 +1256,43 @@ class PlanarViewport extends BaseViewport<
       rendering: {
         renderMode: PlanarEffectiveRenderMode;
         slabTooLarge?: boolean;
+        imageVolume?: IImageVolume;
       };
     };
+    const drawnSlab =
+      this.withheldSlabByBinding.get(binding) ??
+      this.getAppliedAppearance(displaySetId);
 
     return createRenderPlanLayer(
       displaySetId,
       binding.role,
       rendering.renderMode,
-      rendering.slabTooLarge ? 'slabTooLarge' : reason
+      rendering.slabTooLarge
+        ? 'slabTooLarge'
+        : this.renderPlanReasonByDisplaySetId.get(displaySetId),
+      rendering.imageVolume && {
+        volume: rendering.imageVolume,
+        slabThickness: drawnSlab?.slabThickness,
+        viewPlaneNormal: (
+          this.renderContext.view.activeSourceICamera ??
+          this.getResolvedView()?.toICamera()
+        )?.viewPlaneNormal,
+      }
     );
   }
 
   /**
    * Stores the reason of the decision behind the mounted render mode of a
-   * display set, when one is given, and fires `RENDER_PLAN_CHANGED` on the
-   * element and on the event target when its entry differs from the entry of
-   * the last event.
+   * display set, when a decision is given, and fires `RENDER_PLAN_CHANGED` on
+   * the element and on the event target when its entry differs from the
+   * entry of the last event.
    */
   private updateRenderPlan(
     displaySetId: string,
-    reason?: RenderPlanReason
+    decision?: { reason?: RenderPlanReason }
   ): void {
-    if (reason) {
-      this.renderPlanReasonByDisplaySetId.set(displaySetId, reason);
+    if (decision) {
+      this.renderPlanReasonByDisplaySetId.set(displaySetId, decision.reason);
     }
 
     const previous = this.renderPlanByDisplaySetId.get(displaySetId);
@@ -1736,9 +1762,20 @@ class PlanarViewport extends BaseViewport<
    * its content mode is derived from the active source binding's render mode
    * (and, as a fallback, from whether a source volume id is bound) rather than
    * from the viewport type. Returns `empty` when no source data is mounted.
+   *
+   * With a display set id it classifies that display set: `stack` while it
+   * is drawn from its images, `volume` while it is drawn from its volume, and
+   * `empty` when the viewport does not show it. The render plan does not say
+   * this: a volume in the plane of its images reads `reslice: 'none'` as its
+   * images do.
+   *
+   * @param displaySetId - The display set; the source when not given.
    */
-  getCurrentMode(): ViewportContentMode {
-    const binding = this.getSourceBinding();
+  getCurrentMode(displaySetId?: string): ViewportContentMode {
+    const binding =
+      displaySetId === undefined
+        ? this.getSourceBinding()
+        : this.getBinding(displaySetId);
 
     if (!binding) {
       return 'empty';
@@ -2224,8 +2261,8 @@ class PlanarViewport extends BaseViewport<
       this.volumeMovePassNeeded = false;
       this.startRenderingPipelineUpdate();
       this.releaseRemountRenderHold();
-    } else if (decision && binding) {
-      this.updateRenderPlan(displaySetId, decision.reason);
+    } else if (binding) {
+      this.updateRenderPlan(displaySetId, decision);
     }
   }
 
@@ -2240,7 +2277,8 @@ class PlanarViewport extends BaseViewport<
    * path. The caller starts the remount (`applyRenderingPipelineUpdate`) when
    * the mode differs from the mounted one, and also while a pass is pending,
    * because the pending pass may mount the mode that an older appearance
-   * chose. Otherwise it stores the reason in the render plan.
+   * chose. Otherwise it stores the reason in the render plan, whose entry
+   * reads the new slab.
    */
   private getRenderModeForAppearance(
     displaySetId: string,
@@ -3737,7 +3775,7 @@ class PlanarViewport extends BaseViewport<
       binding: ViewportDataBinding<PlanarDisplaySetAppearance>;
       data: LoadedData<PlanarPayload>;
       renderMode: PlanarEffectiveRenderMode;
-      reason: RenderPlanReason;
+      reason?: RenderPlanReason;
     }> = [];
     let sourceRenderBackend: EffectiveRenderBackend | undefined;
     let sourceMovesToVolumePath = false;
@@ -3799,7 +3837,7 @@ class PlanarViewport extends BaseViewport<
         }
 
         if (selectedPath.renderMode === binding.rendering.renderMode) {
-          this.updateRenderPlan(displaySetId, selectedPath.reason);
+          this.updateRenderPlan(displaySetId, selectedPath);
           this.releaseWithheldSlab(displaySetId, binding);
           this.endVolumeMove(displaySetId, false);
           continue;
@@ -3850,7 +3888,7 @@ class PlanarViewport extends BaseViewport<
 
         if (added) {
           this.keepViewPropPlace(propsBefore, this.bindings.get(displaySetId));
-          this.updateRenderPlan(displaySetId, reason);
+          this.updateRenderPlan(displaySetId, { reason });
           this.notifyAppearanceChangedSince(
             displaySetId,
             'default',
@@ -4041,7 +4079,8 @@ class PlanarViewport extends BaseViewport<
 
   /**
    * Gives a binding the stored appearance when it drew a withheld slab
-   * (`setAppearanceState`) and keeps its render mode after all.
+   * (`setAppearanceState`) and keeps its render mode after all. Its entry of
+   * the render plan then reads the stored slab.
    */
   private releaseWithheldSlab(
     displaySetId: string,
@@ -4059,6 +4098,8 @@ class PlanarViewport extends BaseViewport<
       binding.updateAppearance(props);
       this.render();
     }
+
+    this.updateRenderPlan(displaySetId);
   }
 
   /**
@@ -4402,6 +4443,10 @@ class PlanarViewport extends BaseViewport<
     }
   }
 
+  /**
+   * Gives the view state to every binding, the source first, and updates the
+   * render plan of each layer, whose `reslice` follows the plane of the view.
+   */
   protected updateBindingsCameraState(): void {
     const currentBinding = this.getCurrentBinding();
 
@@ -4416,6 +4461,10 @@ class PlanarViewport extends BaseViewport<
         binding.applyViewState(this.viewState);
       }
     });
+
+    for (const displaySetId of this.bindings.keys()) {
+      this.updateRenderPlan(displaySetId);
+    }
   }
 
   private resizeBindingsWithActiveFirst(): void {
