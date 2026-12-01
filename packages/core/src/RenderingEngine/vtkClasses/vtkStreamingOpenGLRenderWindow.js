@@ -9,6 +9,36 @@ import {
   setGpuMemoryEntry,
 } from '../../utilities/gpuMemoryLedger';
 import { runPendingEdgeSearch } from '../../utilities/gpuSettingsPresets';
+import {
+  isWebGLBlocked,
+  noteContextCreationRefused,
+} from '../../utilities/webglAvailability';
+import { coreLog } from '../../utilities/logger';
+
+const log = coreLog.getLogger(
+  'RenderingEngine',
+  'vtkStreamingOpenGLRenderWindow'
+);
+
+/** A window that the browser refused a context asks again after this time. */
+const REFUSED_CONTEXT_RETRY_MS = 1000;
+
+/**
+ * True when the browser refused the canvas a context: the canvas exists and
+ * gives no WebGL2 context. vtk.js throws on a refused context only, since it
+ * wraps any context it gets, so another error leaves this false.
+ */
+function contextRefused(canvas) {
+  if (!canvas) {
+    return false;
+  }
+
+  try {
+    return !canvas.getContext('webgl2');
+  } catch {
+    return false;
+  }
+}
 
 /**
  * vtkStreamingOpenGLRenderWindow - A derived class of the core vtkOpenGLRenderWindow class.
@@ -40,11 +70,105 @@ function vtkStreamingOpenGLRenderWindow(publicAPI, model) {
     }
   };
 
+  const superGet3DContext = publicAPI.get3DContext;
+
+  /**
+   * vtk.js wraps the context in a Proxy, which throws when the browser
+   * refuses the context, for example while Chromium blocks WebGL for the site.
+   * This returns `null` then, with a warning once for each window, and asks
+   * again at most once a second, since each ask tries every WebGL version. It
+   * creates no context at all while WebGL waits (see `isWebGLBlocked`), since
+   * a new context could extend the block. Any other error is thrown.
+   */
+  publicAPI.get3DContext = (options) => {
+    if (!model.context && isWebGLBlocked()) {
+      return null;
+    }
+
+    if (
+      !model.context &&
+      Date.now() - (model.contextRefusedAt ?? -Infinity) <
+        REFUSED_CONTEXT_RETRY_MS
+    ) {
+      return null;
+    }
+
+    let statusMessage = '';
+    const onCreationError = (event) => {
+      statusMessage = event.statusMessage ?? '';
+    };
+
+    model.canvas?.addEventListener?.(
+      'webglcontextcreationerror',
+      onCreationError
+    );
+
+    try {
+      return options === undefined
+        ? superGet3DContext()
+        : superGet3DContext(options);
+    } catch (error) {
+      if (!contextRefused(model.canvas)) {
+        throw error;
+      }
+
+      model.contextRefusedAt = Date.now();
+
+      if (!model.warnedRefusedContext) {
+        model.warnedRefusedContext = true;
+        log.warn(
+          `the browser refused a WebGL context${statusMessage ? ` (${statusMessage})` : ''}; the viewports of this window draw nothing until a context is created`
+        );
+      }
+
+      /** A render window exists only after a detection that found WebGL. */
+      noteContextCreationRefused(statusMessage, true);
+
+      return null;
+    } finally {
+      model.canvas?.removeEventListener?.(
+        'webglcontextcreationerror',
+        onCreationError
+      );
+    }
+  };
+
+  /**
+   * True when this window can render: it has its context, or it draws into
+   * the context of a parent window. Without either, it asks for its context,
+   * and it waits when it gets none.
+   */
+  function ensureContext() {
+    if (model.context || model.initialized) {
+      return true;
+    }
+
+    if (publicAPI.getLastAncestorOfType('vtkOpenGLRenderWindow')) {
+      return true;
+    }
+
+    const context = publicAPI.get3DContext();
+
+    if (context) {
+      model.context = context;
+    }
+
+    return Boolean(context);
+  }
+
   const superTraverseAllPasses = publicAPI.traverseAllPasses;
 
-  /** A pending edge search of `auto` runs in this context, not in a new one. */
+  /**
+   * A window with no context skips the render, so vtk.js never draws with a
+   * missing context, and the next render asks again. A pending edge search
+   * of `auto` runs in this context, not in a new one.
+   */
   publicAPI.traverseAllPasses = () => {
-    if (model.context && !model.rootOpenGLRenderWindow) {
+    if (!ensureContext()) {
+      return;
+    }
+
+    if (model.initialized && model.context && !model.rootOpenGLRenderWindow) {
       runPendingEdgeSearch(model.context);
     }
 

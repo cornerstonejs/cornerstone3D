@@ -18,8 +18,12 @@ import {
   cancelTextureAllocation,
   noteTextureAllocation,
   noteTextureRendered,
+  checkTextureOutOfMemory,
+  isRefusedAfterOutOfMemory,
+  refuseAfterOutOfMemory,
 } from '../../utilities/gpuAllocationTracker';
 import gridFitsGpuSettings from './gridFitsGpuSettings';
+import allocatedTextureBytes from './allocatedTextureBytes';
 import { gpuTextureBytesPerVoxel } from '../../utilities/gpuSettingsPresets';
 import takeBoundScalarTexture from './takeBoundScalarTexture';
 import actorsWaitingForStorage from '../helpers/actorsWaitingForStorage';
@@ -50,6 +54,113 @@ export const newLedgerTexture = macro.newInstance(
     };
   }
 );
+
+/** The out-of-memory refusal of each scalars array, shared by its viewports. */
+const outOfMemoryRefusals = new WeakMap();
+
+/**
+ * Uploads the full-resolution scalars of `imageData` into a new texture, for
+ * the path that cannot stream. This path builds the texture from the scalars
+ * of `imageData`, which are the full-resolution voxels, so the dimensions are
+ * the ones of `imageData`.
+ *
+ * Firefox and Safari report a GPU out of memory through `getError()` and keep
+ * the context, so the error is read after the upload. The texture then goes,
+ * and its shape is refused for a time (see `refuseAfterOutOfMemory`), so the
+ * renders that follow neither allocate it again nor report the failure again.
+ * The refusal belongs to the scalars, not to the mapper: every viewport of the
+ * scalars shares their texture, so one failure stops the uploads of all of them.
+ *
+ * @returns the texture, or `undefined` when nothing was uploaded
+ */
+export function uploadFullResolutionTexture(model, imageData, scalars) {
+  const dims = imageData.getDimensions();
+  const numberOfComponents = scalars.getNumberOfComponents();
+  const volumeId = imageData.get('id')?.id;
+  /**
+   * This path hands vtk.js the norm16 extension whenever the context
+   * has it, so 16-bit data uploads as 2 bytes then.
+   */
+  const norm16Ext = model.context.getExtension('EXT_texture_norm16');
+
+  const shape = `${dims.join('x')}x${numberOfComponents}x${scalars.getDataType()}`;
+
+  /** A shape that ran out of GPU memory waits; see `refuseAfterOutOfMemory`. */
+  if (isRefusedAfterOutOfMemory(outOfMemoryRefusals.get(scalars), shape)) {
+    return undefined;
+  }
+
+  /** No reduction here: an edge above the limit gets no texture rather than a gray one. */
+  if (
+    !gridFitsGpuSettings(dims, scalars.getDataType(), numberOfComponents, {
+      volumeId,
+      norm16: Boolean(norm16Ext),
+    })
+  ) {
+    return undefined;
+  }
+
+  /** The format that vtk.js uploads, not the type of the scalars. */
+  const textureBytes =
+    dims[0] *
+    dims[1] *
+    dims[2] *
+    gpuTextureBytesPerVoxel(scalars.getDataType(), numberOfComponents, {
+      norm16: Boolean(norm16Ext),
+    });
+
+  const newScalarTexture = newLedgerTexture();
+  const totalBytes = getGpuMemoryTotal() + textureBytes;
+
+  noteTextureAllocation({
+    textureBytes,
+    totalBytes,
+    owner: newScalarTexture,
+  });
+  newScalarTexture.setOpenGLRenderWindow(model._openGLRenderWindow);
+  newScalarTexture.setOglNorm16Ext(norm16Ext);
+  newScalarTexture.resetFormatAndType();
+  const created = newScalarTexture.create3DFilterableFromDataArray({
+    width: dims[0],
+    height: dims[1],
+    depth: dims[2],
+    dataArray: scalars,
+  });
+
+  /** An upload that vtk.js refused holds no memory and draws nothing. */
+  if (created === false) {
+    cancelTextureAllocation(newScalarTexture);
+    newScalarTexture.delete();
+    return undefined;
+  }
+
+  if (
+    checkTextureOutOfMemory(model.context, newScalarTexture, {
+      textureBytes,
+      totalBytes,
+    })
+  ) {
+    /** `delete()` alone keeps the GL texture; the release deletes it. */
+    newScalarTexture.releaseGraphicsResources(model._openGLRenderWindow);
+    newScalarTexture.delete();
+    outOfMemoryRefusals.set(
+      scalars,
+      refuseAfterOutOfMemory(shape, outOfMemoryRefusals.get(scalars))
+    );
+    return undefined;
+  }
+
+  outOfMemoryRefusals.delete(scalars);
+
+  /** The bytes of the type that vtk.js uploaded. */
+  setGpuMemoryEntry(newScalarTexture, {
+    kind: 'texture',
+    bytes: allocatedTextureBytes(newScalarTexture) || textureBytes,
+    volumeId,
+  });
+
+  return newScalarTexture;
+}
 
 function findLabelOutlineProperties(actor, currentValidInputs) {
   const labelmapProperties = [];
@@ -184,7 +295,8 @@ function vtkStreamingOpenGLImageResliceMapper(publicAPI, model) {
 
     /**
      * A refused upload tries again on each render, also when the slot still
-     * holds an earlier texture, until the upload succeeds.
+     * holds an earlier texture, until the upload succeeds. A shape that ran
+     * out of GPU memory does not allocate again until its refusal ends.
      */
     if (model.scalarTextureRefused) {
       return true;
@@ -337,77 +449,17 @@ function vtkStreamingOpenGLImageResliceMapper(publicAPI, model) {
         !tex?.oglObject?.getHandle() || tex?.hash !== scalarsHash;
 
       if (reBuildTex && !hasUpdatedExtents) {
-        /**
-         * This path builds the texture from the scalars of `imageData`, which
-         * are the full-resolution voxels, so the dimensions must be the ones of
-         * `imageData`. Only the streaming path below reads a reduced grid.
-         */
-        const dims = imageData.getDimensions();
-        const numberOfComponents = scalars.getNumberOfComponents();
-        const volumeId = imageData.get('id')?.id;
-        /**
-         * This path hands vtk.js the norm16 extension whenever the context
-         * has it, so 16-bit data uploads as 2 bytes then.
-         */
-        const norm16Ext = model.context.getExtension('EXT_texture_norm16');
+        const newScalarTexture = uploadFullResolutionTexture(
+          model,
+          imageData,
+          scalars
+        );
 
-        /** No reduction here: an edge above the limit gets no texture rather than a gray one. */
-        if (
-          !gridFitsGpuSettings(
-            dims,
-            scalars.getDataType(),
-            numberOfComponents,
-            {
-              volumeId,
-              norm16: Boolean(norm16Ext),
-            }
-          )
-        ) {
+        if (!newScalarTexture) {
           model.scalarTextureRefused = true;
           return;
         }
 
-        /** The format that vtk.js uploads, not the type of the scalars. */
-        const textureBytes =
-          dims[0] *
-          dims[1] *
-          dims[2] *
-          gpuTextureBytesPerVoxel(scalars.getDataType(), numberOfComponents, {
-            norm16: Boolean(norm16Ext),
-          });
-
-        const newScalarTexture = newLedgerTexture();
-
-        noteTextureAllocation({
-          textureBytes,
-          totalBytes: getGpuMemoryTotal() + textureBytes,
-          owner: newScalarTexture,
-        });
-        newScalarTexture.setOpenGLRenderWindow(model._openGLRenderWindow);
-        newScalarTexture.setOglNorm16Ext(norm16Ext);
-        newScalarTexture.resetFormatAndType();
-        const created = newScalarTexture.create3DFilterableFromDataArray({
-          width: dims[0],
-          height: dims[1],
-          depth: dims[2],
-          dataArray: scalars,
-        });
-
-        /** An upload that vtk.js refused holds no memory and draws nothing. */
-        if (created === false) {
-          cancelTextureAllocation(newScalarTexture);
-          newScalarTexture.delete();
-          model.scalarTextureRefused = true;
-          return;
-        }
-
-        /** The size that vtk.js computed for the format it chose. */
-        setGpuMemoryEntry(newScalarTexture, {
-          kind: 'texture',
-          bytes:
-            newScalarTexture.getAllocatedGPUMemoryInBytes?.() || textureBytes,
-          volumeId,
-        });
         model._openGLRenderWindow.setGraphicsResourceForObject(
           scalars,
           newScalarTexture,

@@ -263,6 +263,24 @@ export type {
   GpuMemoryKind,
   GpuMemoryEntry,
 } from './utilities/gpuMemoryLedger';
+export { getGpuMemoryStatus } from './utilities/gpuMemoryStatus';
+export {
+  GPU_MEMORY_BUCKETS_GB,
+  getGpuMemoryHistory,
+} from './utilities/gpuMemoryHistory';
+export {
+  suggestGpuMemoryLimit,
+  getLastGpuMemoryFailure,
+  acknowledgeGpuMemoryFailure,
+} from './utilities/gpuMemoryFailures';
+export {
+  canRunGpuMemoryCalibration,
+  runGpuMemoryCalibration,
+} from './utilities/gpuMemoryCalibration';
+export {
+  isWebGLBlocked,
+  whenWebGLAvailable,
+} from './utilities/webglAvailability';
 
 // Classes
 import Settings from './Settings';

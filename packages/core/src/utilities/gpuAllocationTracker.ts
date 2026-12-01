@@ -5,10 +5,21 @@ import {
   beginPendingAllocation,
   clearPendingAllocation,
   getLastProbeTime,
+  recordGpuMemoryOutcome,
   recordRenderingCapabilityFailure,
   recordRenderingCapabilitySuccess,
 } from './renderingCapabilities';
-import { gpuSettingsForRender } from './gpuSettingsPresets';
+import { getGpuMemoryLimit, gpuSettingsForRender } from './gpuSettingsPresets';
+import { getWebGLWaitEndCount, WEBGL_BLOCK_MS } from './webglAvailability';
+import renderingEngineCache from '../RenderingEngine/renderingEngineCache';
+import isChromium from './isChromium';
+import { hasOutOfMemoryError } from './webglScratch';
+/**
+ * These two imports also load the modules that register the recovery of a
+ * crash and of a stopped calibration with the detection.
+ */
+import { reportGpuMemoryFailure } from './gpuMemoryFailures';
+import { isGpuMemoryCalibrationActive } from './gpuMemoryCalibration';
 
 const log = coreLog.getLogger('utilities', 'gpuAllocationTracker');
 
@@ -43,6 +54,8 @@ const PROBE_LOSS_WINDOW_MS = 1000;
  */
 type LargeAllocation = {
   totalBytes: number;
+  /** The bytes of the texture, for the largest texture of the history. */
+  textureBytes: number;
   at: number;
   probeAt: number;
   /**
@@ -55,6 +68,8 @@ type LargeAllocation = {
 type PendingAllocation = LargeAllocation & {
   rendered: boolean;
   timer: ReturnType<typeof setTimeout>;
+  /** The context of the draw that started the settle. */
+  gl?: WebGL2RenderingContext;
 };
 
 let pending: PendingAllocation | null = null;
@@ -107,12 +122,26 @@ function settle(): void {
     return;
   }
 
-  const { totalBytes } = pending;
+  /**
+   * A context that is lost when the settle time comes has a loss event
+   * queued: a main thread busy for the whole settle time runs the timer and
+   * the event in one turn, and the timer can come first. The allocation stays
+   * pending, so the loss event reports it as a failure. When no event comes,
+   * the allocation is abandoned, and nothing is recorded.
+   */
+  if (pending.gl?.isContextLost?.()) {
+    pending.timer = setTimeout(abandonPendingAllocation, RENDER_TIMEOUT_MS);
+
+    return;
+  }
+
+  const { totalBytes, textureBytes } = pending;
 
   pending = null;
   clearPendingAllocation();
   recordRenderingCapabilitySuccess('textureBytes', totalBytes);
   recordRenderingCapabilitySuccess('gpuBytes', totalBytes);
+  recordGpuMemoryOutcome({ succeeded: true, totalBytes, textureBytes });
 }
 
 /**
@@ -128,7 +157,16 @@ function settle(): void {
  * pending record. The edge probe that runs just before an allocation does not
  * exempt a loss of that allocation.
  */
-function onContextLost(): void {
+function onContextLost(event?: Event): void {
+  /** A calibration run fails on purpose, and can take the viewer with it. */
+  if (isGpuMemoryCalibrationActive()) {
+    abandonPendingAllocation();
+    lastLargeAllocation = null;
+    log.debug('a WebGL context was lost during a calibration run');
+
+    return;
+  }
+
   const allocation =
     pending ??
     (lastLargeAllocation && Date.now() - lastLargeAllocation.at < LOSS_WINDOW_MS
@@ -170,9 +208,183 @@ function onContextLost(): void {
   }
 
   recordRenderingCapabilityFailure('textureBytes', totalBytes);
+  recordGpuMemoryOutcome({ succeeded: false, totalBytes });
   log.warn(
     `a WebGL context was lost after a texture allocation, with ${totalBytes} texture bytes in use; the total is recorded as lost`
   );
+
+  const { renderingEngineId, contextIndex } =
+    (event as CustomEvent)?.detail ?? {};
+
+  reportGpuMemoryFailure({
+    kind: 'contextLost',
+    failedBytes: totalBytes,
+    textureBytes: allocation?.textureBytes,
+    renderingEngineId,
+    contextIndex,
+  });
+}
+
+/**
+ * Checks a large allocation for `OUT_OF_MEMORY`, just after the allocation,
+ * in a browser that reports a GPU out of memory through `getError()` and
+ * keeps the context (Firefox, Safari). Chromium loses the context instead,
+ * which `onContextLost` handles.
+ *
+ * The allocation is the pending one of this owner, or, with `sizes`, an
+ * allocation that wrote no pending record, for example a texture that moved
+ * to another context and uploads the same shape again. A small allocation, a
+ * hidden page and GPU settings that do not apply are not checked.
+ *
+ * An out of memory removes the pending record, counts the page total as a
+ * failure in the history, and reports the failure. The caller releases the
+ * texture and skips its draw.
+ *
+ * The check reads every error that waits, because an earlier error can hide
+ * `OUT_OF_MEMORY` behind it.
+ *
+ * @param gl - the context of the allocation
+ * @param owner - the texture that allocated
+ * @param sizes - the bytes of the texture and of the page with it, for an
+ * allocation with no pending record
+ * @returns true when the GPU ran out of memory
+ */
+export function checkTextureOutOfMemory(
+  gl: WebGL2RenderingContext | undefined,
+  owner: unknown,
+  sizes?: { textureBytes: number; totalBytes: number }
+): boolean {
+  if (!gl || isChromium()) {
+    return false;
+  }
+
+  const allocation =
+    pending?.owner === owner
+      ? pending
+      : sizes &&
+          sizes.textureBytes >= LARGE_ALLOCATION_BYTES &&
+          !isHidden() &&
+          gpuSettingsForRender()
+        ? sizes
+        : undefined;
+
+  if (!allocation) {
+    return false;
+  }
+
+  if (!hasOutOfMemoryError(gl)) {
+    return false;
+  }
+
+  const { totalBytes, textureBytes } = allocation;
+
+  if (allocation === pending) {
+    abandonPendingAllocation();
+  }
+
+  lastLargeAllocation = null;
+  recordGpuMemoryOutcome({ succeeded: false, totalBytes });
+  reportGpuMemoryFailure({
+    kind: 'outOfMemory',
+    failedBytes: totalBytes,
+    textureBytes,
+  });
+
+  return true;
+}
+
+/**
+ * The time after a first out of memory at which a texture of the same shape
+ * tries again. It equals the window of the cooldown, so the retry and the
+ * failure before it never start a wait together.
+ */
+export const OUT_OF_MEMORY_RETRY_MS = WEBGL_BLOCK_MS;
+
+/** The time to a retry doubles at most this often: 64 minutes. */
+const OUT_OF_MEMORY_MAX_DOUBLINGS = 5;
+
+/** A texture shape that ran out of GPU memory, and what held then. */
+export type OutOfMemoryRefusal = {
+  shape: string;
+  at: number;
+  /** The time from `at` to the retry. */
+  retryMs: number;
+  /** How many retries of this shape failed before this refusal. */
+  retries: number;
+  limitBytes?: number;
+  waitEnds: number;
+};
+
+const retryTimers = new Set<ReturnType<typeof setTimeout>>();
+
+/** Renders every rendering engine, so a refused texture tries again. */
+function renderAllEngines(): void {
+  renderingEngineCache.getAll().forEach((engine) => {
+    if (!engine.hasBeenDestroyed) {
+      engine.render();
+    }
+  });
+}
+
+/**
+ * Refuses a texture shape after its allocation ran out of GPU memory, so a
+ * render does not allocate and report the same failure again. The shape may
+ * try again after a change of the memory limit, at the end of a wait for
+ * WebGL, or at its retry time, when the engines render. The retry time is
+ * `OUT_OF_MEMORY_RETRY_MS` and doubles after each retry of the same shape that
+ * fails again, up to 64 minutes, so a texture that never fits does not fail
+ * and report every 2 minutes.
+ *
+ * @param shape - the dimensions, components and type of the texture
+ * @param previous - the last refusal of the same texture, if any
+ * @returns the refusal, for {@link isRefusedAfterOutOfMemory}
+ */
+export function refuseAfterOutOfMemory(
+  shape: string,
+  previous?: OutOfMemoryRefusal
+): OutOfMemoryRefusal {
+  const retries = previous?.shape === shape ? previous.retries + 1 : 0;
+  const retryMs =
+    OUT_OF_MEMORY_RETRY_MS *
+    2 ** Math.min(retries, OUT_OF_MEMORY_MAX_DOUBLINGS);
+  const timer = setTimeout(() => {
+    retryTimers.delete(timer);
+    renderAllEngines();
+  }, retryMs);
+
+  retryTimers.add(timer);
+
+  return {
+    shape,
+    at: Date.now(),
+    retryMs,
+    retries,
+    limitBytes: getGpuMemoryLimit()?.bytes,
+    waitEnds: getWebGLWaitEndCount(),
+  };
+}
+
+/**
+ * True while a refusal of {@link refuseAfterOutOfMemory} still holds for
+ * `shape`: the same shape, the same memory limit, no wait that ended since,
+ * and the retry time not reached.
+ */
+export function isRefusedAfterOutOfMemory(
+  refusal: OutOfMemoryRefusal | undefined,
+  shape: string
+): boolean {
+  return (
+    refusal?.shape === shape &&
+    Date.now() - refusal.at < refusal.retryMs &&
+    refusal.limitBytes === getGpuMemoryLimit()?.bytes &&
+    refusal.waitEnds === getWebGLWaitEndCount()
+  );
+}
+
+/** Stops the timers of the retries after an out of memory, for tests. */
+export function resetOutOfMemoryRetry(): void {
+  retryTimers.forEach((timer) => clearTimeout(timer));
+  retryTimers.clear();
 }
 
 /**
@@ -225,7 +437,7 @@ export function noteTextureAllocation({
 
   /**
    * A new upload of the same owner replaces the earlier one, whose storage
-   * goes, so only its own total counts: an earlier, larger upload that never
+   * goes, so only its own sizes count: an earlier, larger upload that never
    * drew is not credited when this one draws. The total of another owner's
    * allocation is already part of `totalBytes`, through the ledger, while
    * that allocation lives.
@@ -236,6 +448,7 @@ export function noteTextureAllocation({
 
   lastLargeAllocation = {
     totalBytes,
+    textureBytes,
     at: Date.now(),
     probeAt: getLastProbeTime(),
     owner,
@@ -288,5 +501,6 @@ export function noteTextureRendered(
 
   clearTimeout(pending.timer);
   pending.rendered = true;
+  pending.gl = gl;
   pending.timer = setTimeout(settle, SETTLE_MS);
 }
