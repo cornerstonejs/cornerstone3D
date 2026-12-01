@@ -55,6 +55,9 @@ export const newLedgerTexture = macro.newInstance(
   }
 );
 
+/** The out-of-memory refusal of each scalars array, shared by its viewports. */
+const outOfMemoryRefusals = new WeakMap();
+
 /**
  * Uploads the full-resolution scalars of `imageData` into a new texture, for
  * the path that cannot stream. This path builds the texture from the scalars
@@ -65,6 +68,8 @@ export const newLedgerTexture = macro.newInstance(
  * the context, so the error is read after the upload. The texture then goes,
  * and its shape is refused for a time (see `refuseAfterOutOfMemory`), so the
  * renders that follow neither allocate it again nor report the failure again.
+ * The refusal belongs to the scalars, not to the mapper: every viewport of the
+ * scalars shares their texture, so one failure stops the uploads of all of them.
  *
  * @returns the texture, or `undefined` when nothing was uploaded
  */
@@ -81,7 +86,7 @@ export function uploadFullResolutionTexture(model, imageData, scalars) {
   const shape = `${dims.join('x')}x${numberOfComponents}x${scalars.getDataType()}`;
 
   /** A shape that ran out of GPU memory waits; see `refuseAfterOutOfMemory`. */
-  if (isRefusedAfterOutOfMemory(model.outOfMemoryRefusal, shape)) {
+  if (isRefusedAfterOutOfMemory(outOfMemoryRefusals.get(scalars), shape)) {
     return undefined;
   }
 
@@ -136,14 +141,14 @@ export function uploadFullResolutionTexture(model, imageData, scalars) {
     })
   ) {
     newScalarTexture.delete();
-    model.outOfMemoryRefusal = refuseAfterOutOfMemory(
-      shape,
-      model.outOfMemoryRefusal
+    outOfMemoryRefusals.set(
+      scalars,
+      refuseAfterOutOfMemory(shape, outOfMemoryRefusals.get(scalars))
     );
     return undefined;
   }
 
-  model.outOfMemoryRefusal = undefined;
+  outOfMemoryRefusals.delete(scalars);
 
   /** The bytes of the type that vtk.js uploaded. */
   setGpuMemoryEntry(newScalarTexture, {

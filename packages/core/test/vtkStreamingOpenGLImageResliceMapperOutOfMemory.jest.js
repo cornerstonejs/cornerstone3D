@@ -53,10 +53,12 @@ const imageData = {
   getDimensions: () => [256, 256, 256],
   get: () => ({ id: { id: 'volume' } }),
 };
-const scalars = {
-  getNumberOfComponents: () => 1,
-  getDataType: () => 'Int16Array',
-};
+function newScalars() {
+  return {
+    getNumberOfComponents: () => 1,
+    getDataType: () => 'Int16Array',
+  };
+}
 
 afterEach(() => {
   resetOutOfMemoryRetry();
@@ -66,7 +68,9 @@ afterEach(() => {
 describe('a full-resolution reslice texture that runs out of GPU memory', () => {
   it('reports one failure and allocates once over the renders that follow', () => {
     const model = newModel();
+    const scalars = newScalars();
 
+    checkTextureOutOfMemory.mockClear();
     checkTextureOutOfMemory.mockReturnValueOnce(true);
     noteTextureAllocation.mockClear();
     mockCreate.mockClear();
@@ -82,8 +86,27 @@ describe('a full-resolution reslice texture that runs out of GPU memory', () => 
     expect(mockCreate).toHaveBeenCalledTimes(1);
   });
 
+  it('reports one failure for all the viewports that share the scalars', () => {
+    const scalars = newScalars();
+    const models = [newModel(), newModel(), newModel()];
+
+    checkTextureOutOfMemory.mockClear();
+    checkTextureOutOfMemory.mockReturnValueOnce(true);
+    mockCreate.mockClear();
+
+    for (const model of models) {
+      expect(
+        uploadFullResolutionTexture(model, imageData, scalars)
+      ).toBeUndefined();
+    }
+
+    expect(checkTextureOutOfMemory).toHaveBeenCalledTimes(1);
+    expect(mockCreate).toHaveBeenCalledTimes(1);
+  });
+
   it('uploads the same shape again after the retry time', () => {
     const model = newModel();
+    const scalars = newScalars();
     const now = Date.now();
     const clock = jest.spyOn(Date, 'now').mockReturnValue(now);
 
@@ -98,6 +121,5 @@ describe('a full-resolution reslice texture that runs out of GPU memory', () => 
 
     expect(uploadFullResolutionTexture(model, imageData, scalars)).toBeTruthy();
     expect(mockCreate).toHaveBeenCalledTimes(1);
-    expect(model.outOfMemoryRefusal).toBeUndefined();
   });
 });
