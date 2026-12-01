@@ -24,6 +24,7 @@ import {
   getVolumeSliceFrameRows,
   getVolumeSliceFrameSpan,
   getEvenSlabSampleCount,
+  getVoxelStepSlabSpacing,
   sampleVolumeSlice,
 } from '../../../utilities/sampleVolumeSlice';
 import { getFrameArray } from '../../../utilities/sampleVolumeGrid';
@@ -36,7 +37,10 @@ import type {
 import type { PlanarDisplaySetAppearance } from './PlanarViewportTypes';
 import { resolveSlabThickness } from './planarVolumeSliceBlendMode';
 import { canvasToWorldPlanarViewState } from './planarAdapterCoordinateTransforms';
-import { MAX_CPU_SLICE_SAMPLES } from './PlanarRenderPathDecisionService';
+import {
+  MAX_CPU_SLICE_SAMPLES,
+  getCpuSlabBounds,
+} from './PlanarRenderPathDecisionService';
 
 const POSITION_TOLERANCE = 1e-6;
 const DIRECTION_TOLERANCE = 1e-9;
@@ -68,13 +72,6 @@ const HALF_FLOAT_EXACT_LIMIT = 2048;
 const SCREEN_GRID_TOLERANCE = 1e-6;
 
 /**
- * A voxel spacing along the normal counts as larger than the smallest voxel
- * spacing only beyond this fraction of it, so a volume whose spacings differ
- * by the rounding of its geometry keeps the sample positions of the mapper.
- */
-const SPACING_TOLERANCE = 1e-6;
-
-/**
  * The number of neighbour slices on each side of the slice on screen that a
  * sampler keeps and prefetches: 3, so that a scroll of up to three slices in
  * either direction finds its slice ready.
@@ -102,11 +99,14 @@ const MAX_SPARE_PIXEL_ARRAYS = 2;
 
 /**
  * The most voxel samples that a slab of a sampler that samples slabs in steps
- * (`PlanarSliceSamplerOptions.sampleSlabsInSteps`) takes at once: 250
- * thousand, about 6 to 15 ms at the 23 to 59 ns per slab sample measured. A
- * larger slab is sampled in steps (`continueSampling`).
+ * (`PlanarSliceSamplerOptions.sampleSlabsInSteps`) takes at once, unless it
+ * is a slab of a plane of the voxel grid within the work bound of
+ * `rendering.planar.cpuSlab`, which a gather reads and is always sampled at
+ * once: 1 million, about 11 to 19 ms at the 11 to 19 ns per sample measured
+ * for the slab sampler of an oblique plane (`sampleVolumeSlice`). A larger
+ * slab is sampled in steps (`continueSampling`).
  */
-export const MAX_SLAB_SAMPLES_AT_ONCE = 250_000;
+export const MAX_SLAB_SAMPLES_AT_ONCE = 1_000_000;
 
 /**
  * The most voxel samples that a slab sampled in steps may take: 200 million,
@@ -176,8 +176,9 @@ export type PlanarCpuSliceInputs = {
   snapToSlice?: boolean;
   /**
    * True for a layer whose slab has no GPU picture to match: a layer that the
-   * GPU volume path cannot draw at all (`isGpuVolumePathClosed`) or a layer of
-   * the CPU backend. Its slab then takes one sample per voxel along the normal
+   * GPU volume path cannot draw at all (`isGpuVolumePathClosed`), or a slab
+   * within the bounds of `rendering.planar.cpuSlab`, which no 3D texture
+   * draws (`stepsCpuSlabByVoxels`). Its slab then takes one sample per voxel along the normal
    * of the view (`getSpacingInNormalDirection`), on the voxel centres, as far
    * as the slab of the GPU volume path reaches, whenever that takes fewer
    * samples than the positions of the vtk.js image reslice mapper (half the
@@ -1289,14 +1290,18 @@ export class PlanarSliceSampler {
   }
 
   /**
-   * For a sampler that samples slabs in steps, a slab of more than
-   * MAX_SLAB_SAMPLES_AT_ONCE voxel samples that the cache does not hold:
-   * shows a coarse slab of the plane at once, of at most
-   * MAX_PREVIEW_SLAB_SAMPLES voxel samples (`coarsenSlab`), and starts the
-   * steps of the slab, unless the steps of that slab run already. So the
-   * plain slice of the plane is never shown in place of a slab. A kept slab
-   * of the screen grid for the same plane, inputs and screen grid is shown in
-   * place of the coarse slab.
+   * For a sampler that samples slabs in steps, a slab that the cache does not
+   * hold and that is too much work for one request: more than
+   * MAX_SLAB_SAMPLES_AT_ONCE voxel samples, or, for a slab of a plane of the
+   * voxel grid, which a gather reads (`gatherVolumeSlice`), more than the work
+   * bound of `rendering.planar.cpuSlab` (`maxVoxelSamples`). So a slab that
+   * slice first computes on the CPU along the voxel grid is always the full
+   * slab of the frame. For any other slab it shows a coarse slab of the plane
+   * at once, of at most MAX_PREVIEW_SLAB_SAMPLES voxel samples
+   * (`coarsenSlab`), and starts the steps of the slab, unless the steps of
+   * that slab run already. So the plain slice of the plane is never shown in
+   * place of a slab. A kept slab of the screen grid for the same plane,
+   * inputs and screen grid is shown in place of the coarse slab.
    *
    * @returns false when the slab is sampled at once, as by any sampler
    */
@@ -1311,12 +1316,16 @@ export class PlanarSliceSampler {
       return false;
     }
 
-    if (getSampleCount(volume, geometry, inputs) <= MAX_SLAB_SAMPLES_AT_ONCE) {
-      return false;
-    }
-
     const insideVolume =
       getExactSliceAxis(volume, geometry.zDirection) !== undefined;
+    const sampleCount = getSampleCount(volume, geometry, inputs);
+
+    if (
+      sampleCount <= MAX_SLAB_SAMPLES_AT_ONCE ||
+      (insideVolume && sampleCount <= getCpuSlabBounds().maxVoxelSamples)
+    ) {
+      return false;
+    }
     const pending = this.steps;
 
     this.current = undefined;
@@ -2033,22 +2042,22 @@ function getSampleSlab(inputs: SampledInputs): VolumeSliceSlab | undefined {
  * inputs with `stepSlabByVoxels` takes even samples one voxel spacing along
  * the normal apart (`getSpacingInNormalDirection`, `sampleSpacing`), when
  * that is fewer samples than the positions of the vtk.js image reslice
- * mapper (`getSlabSampleOffsets`). Any other request keeps the positions of
- * the mapper.
+ * mapper (`getVoxelStepSlabSpacing`). Any other request keeps the positions
+ * of the mapper.
  *
- * The rule: a slab whose normal crosses voxels larger than the smallest
- * spacing, of a layer that no GPU picture has to match. The mapper steps by
- * half the smallest voxel spacing in every direction and takes its samples
- * at odd multiples of that step, two per step of the distance it counts, so
- * on each side they lie the smallest spacing apart and reach about the
- * thickness. The even samples reach as far, one voxel apart: a sagittal slab
- * of a CT with 0.3 mm slices and 1 mm pixels takes about three times fewer
- * samples, the ratio of the two spacings. The plane of a planar volume view
- * sits on a slice centre, so they lie on voxel centres, where the mapper's
- * walk with a step of half the voxel spacing would put every sample halfway
- * between two voxels, and a maximum keeps the value of a voxel. A slab of a
- * layer whose spacing along the normal is the smallest spacing keeps the
- * positions of the mapper, so it shows the picture of the GPU volume path.
+ * The rule: a slab of a layer that no GPU picture has to match. The mapper
+ * steps by half the smallest voxel spacing in every direction and takes its
+ * samples at odd multiples of that step, two per step of the distance it
+ * counts, so on each side they lie the smallest spacing apart and reach about
+ * the thickness. The even samples reach as far, one voxel apart: a sagittal
+ * slab of a CT with 0.3 mm slices and 1 mm pixels takes about three times
+ * fewer samples, the ratio of the two spacings, and a slab along the
+ * smallest spacing one pair fewer. The plane of a planar volume view sits on
+ * a slice centre, so they lie on voxel centres, where the mapper's walk with
+ * a step of half the voxel spacing would put every sample halfway between two
+ * voxels: a maximum keeps the value of a voxel, and the slab of a plane of
+ * the voxel grid is a maximum, minimum or mean of gathered planes
+ * (`gatherVolumeSlice`).
  */
 function resolveSlabStep(
   volume: IImageVolume,
@@ -2059,26 +2068,15 @@ function resolveSlabStep(
     return inputs;
   }
 
-  const smallest = Math.min(...volume.spacing);
-  const spacing = getSpacingInNormalDirection(volume, viewPlaneNormal);
-
-  if (!(spacing > smallest * (1 + SPACING_TOLERANCE))) {
-    return inputs;
-  }
-
-  const evenCount = getEvenSlabSampleCount(
+  const slabSampleSpacing = getVoxelStepSlabSpacing(
     volume,
     inputs.slab.thickness,
-    spacing
+    getSpacingInNormalDirection(volume, viewPlaneNormal)
   );
-  const mapperCount = getSlabSampleOffsets(
-    volume,
-    inputs.slab.thickness
-  ).length;
 
-  return evenCount < mapperCount
-    ? { ...inputs, slabSampleSpacing: spacing }
-    : inputs;
+  return slabSampleSpacing === undefined
+    ? inputs
+    : { ...inputs, slabSampleSpacing };
 }
 
 /**

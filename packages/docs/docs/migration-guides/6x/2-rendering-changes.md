@@ -25,8 +25,10 @@ listener as `Event`.
 
 A planar viewport that shows one slice of a volume no longer puts the whole
 volume in a 3D texture. The CPU cuts the slice out of the frames it already
-holds, and the GPU draws that 2D image. The 3D texture is made only when a
-layer asks for a slab (a MIP, for example) or for 3D.
+holds, and the GPU draws that 2D image. A slab of up to 10 mm (a thin MIP of
+the crosshairs, for example) is computed on the CPU too. The 3D texture is
+made only when a layer asks for a thicker slab or for 3D (see
+[A slab of up to 10 mm is computed on the CPU](#a-slab-of-up-to-10-mm-is-computed-on-the-cpu)).
 
 What changes for an application:
 
@@ -35,8 +37,9 @@ What changes for an application:
 - **A plain volume slice is a CPU slice drawn on the GPU.** Its layer in
   `viewport.getRenderPlan()` has `reslice: 'none'` (the plane of the
   images), `'gather'` (another plane of the voxel grid) or `'resample'` (an
-  oblique plane), and `draw: 'webgl'`; a slab has `reslice: 'texture3d'` and
-  its `slab` in mm. The render plan is the one public way to ask how
+  oblique plane), and `draw: 'webgl'`; a slab of up to 10 mm has
+  `reslice: 'gather'` or `'resample'` and its `slab` in mm, a thicker slab
+  `reslice: 'texture3d'`. The render plan is the one public way to ask how
   a layer is drawn: the render mode names (`ActorRenderMode`, the
   `actorMapper` of an actor entry) are gone, see
   [The render plan](#the-render-plan).
@@ -403,6 +406,95 @@ give no orientation.
 
 ## Slabs and scrolling
 
+### A slab of up to 10 mm is computed on the CPU
+
+A planar pane on the default path (slice first on, the `'gpu'` backend)
+computes a slab of up to 10 mm on the CPU and draws it as a 2D image, as it
+draws a plain slice: no 3D texture is made for it. A thicker slab mounts the
+3D texture of the volume, as every slab did before. The rule holds for a slab
+from the slab handles of Crosshairs and for a slab that an application sets,
+for the maximum, the minimum and the average.
+
+```ts
+viewport.setDisplaySetAppearance(displaySetId, {
+  blendMode: Enums.BlendModes.MAXIMUM_INTENSITY_BLEND,
+  slabThickness: 5,
+});
+
+const [layer] = viewport.getRenderPlan();
+// 6.0.0-beta.2: { reslice: 'texture3d', slab: 5, draw: 'webgl', reason: 'slab' }
+//   and a 3D texture of the whole volume (135 MB for a 512 x 512 x 135 CT).
+// 6.0: { reslice: 'gather', slab: 5, draw: 'webgl' } on a plane of the voxel
+//   grid ('resample' on an oblique plane), no reason, and no 3D texture.
+```
+
+- **The bounds are settings.** `rendering.planar.cpuSlab.maxThicknessMm`
+  (default 10) is the thickest slab computed on the CPU, and
+  `rendering.planar.cpuSlab.maxVoxelSamples` (default 25 000 000) bounds the
+  work of one slab: the pixels of a slice times the samples through the slab,
+  for the plane of the voxel grid that takes the most. The same 10 mm is 4.4
+  times the work on a CT of 0.3 mm slices as on one of 3 mm slices, so a slab
+  of a large thin-slice volume can mount the 3D texture under 10 mm; its
+  layer then says `reason: 'slabWork'`. `maxThicknessMm: 0` sends every slab
+  to the 3D texture, as before:
+
+  ```ts
+  init({ rendering: { planar: { cpuSlab: { maxThicknessMm: 0 } } } });
+  ```
+
+- **What they trade.** A slab on the CPU holds no 3D texture (135 MB for a
+  512 x 512 x 135 CT, 600 MB for a 512 x 512 x 600 one, and the same again in
+  the memory of the machine on a software rasterizer) and shows its first
+  frame sooner, most of all on a large volume. On a device with a GPU each
+  frame of it costs more than a frame of the 3D texture, which draws any slab
+  in about 1.5 ms. Without a GPU (SwiftShader) the CPU slab is the faster
+  path. A larger `maxThicknessMm` keeps more slabs off the GPU memory at the
+  cost of frame time; a smaller one the other way round.
+- **The full slab is the picture of every frame** on a plane of the voxel
+  grid (the axial, sagittal and coronal planes of a volume that is not
+  rotated, also the plane of the images): it is the maximum, minimum or mean
+  of planes gathered from the frames, sampled at once, with no coarse preview
+  first. On an oblique plane a sampler made for slabs samples it; a slab of
+  more than 1 million voxel samples there shows a coarse slab while the view
+  moves and the full slab within about 100 ms at rest. As for a plain slice
+  of a coloured layer, a maximum or minimum slab with linear interpolation is
+  sampled once more on the screen grid 100 ms after the view rests, one
+  sample per screen pixel as the 3D texture takes them.
+- **The samples are the voxels.** A slab computed on the CPU takes one sample
+  per voxel along the view normal, on the voxel centres, as far as the slab of
+  the 3D texture reaches (about the thickness on each side); the 3D texture
+  samples half the smallest voxel spacing apart. On a plane of the voxel grid
+  each sample is then a voxel, apart from the farthest pair, and a maximum
+  keeps the value of the brightest voxel, where the 3D texture can show a thin
+  peak mixed with a neighbour. The two pictures of the same slab differ in a
+  few pixels: on a CT and PT fusion, 1.2 % of the pixels of a 10 mm maximum
+  and 1.7 % of a 10 mm average differ by more than 16 grey levels, at thin
+  bright structures and in the steep colours of the PT. A slab handle dragged
+  past `maxThicknessMm` shows that change.
+- **The render plan says how the slab is read.** A slab on the CPU has
+  `reslice: 'gather'` on a plane of the voxel grid, also in the plane of the
+  images, where it read `'none'` in the betas when the CPU made it, and
+  `'resample'` on any other plane, with `slab` in mm and `draw: 'webgl'`. A
+  slab of the 3D texture has `reslice: 'texture3d'` and `reason: 'slab'` (or
+  `'slabWork'`). One `RENDER_PLAN_CHANGED` fires when a slab crosses
+  `maxThicknessMm`.
+- **A slab handle dragged over the threshold mounts the 3D texture once.**
+  Once a pane draws a slab from the 3D texture, a change of its slab keeps
+  the 3D texture until the slab has rested for a second
+  (`reason: 'slab'` while it waits); a slab that the CPU computes then frees
+  it. A slab turned off leaves the 3D texture at once. So dragging a slab
+  handle from 2 mm to 20 mm and back draws every step, mounts the 3D texture
+  once, and frees it when the drag ends under the threshold.
+- **Unchanged:** a pane on the GPU volume path (slice first off, for the
+  pane or globally) draws every slab from the 3D texture; with no WebGL (the
+  `'cpu'` backend) every slab is computed on the CPU and drawn on a canvas; a
+  layer that the 3D texture cannot draw exactly on the device (too large, a
+  failed texture, a texture the GPU settings would reduce, float data on a
+  device without float filtering) computes every slab on the CPU, whatever
+  the bounds.
+- **A 4D volume:** the slab is of the dimension group that the viewport
+  shows.
+
 - **A slab thickness draws the same slab as on a legacy volume viewport.**
   Measured with a maximum intensity and an average slab: the same number
   reaches as far on both.
@@ -466,10 +558,14 @@ give no orientation.
   direction, so a sagittal slab of a CT with 0.3 mm slices and 1 mm pixels
   takes about three times fewer samples. A nearest maximum or minimum is the
   same as on the GPU; a linear maximum keeps each voxel peak, which the GPU
-  samples between two voxels can miss by a part of its neighbour. A slab
-  whose spacing along the normal is the smallest spacing, and the slab of
-  any layer that fits a 3D texture, keep the positions of the GPU volume
-  path, also on the CPU backend. While a large slab is sampled
+  samples between two voxels can miss by a part of its neighbour. This holds
+  also where the spacing along the normal is the smallest spacing (one pair
+  of samples fewer, and the samples on voxel centres; the betas kept the
+  positions of the GPU volume path there). A slab over
+  `rendering.planar.cpuSlab.maxThicknessMm` of a layer that fits a 3D texture
+  and that the device cannot draw exactly keeps the positions of the GPU
+  volume path, as does every slab of the CPU backend of a volume that fits a
+  3D texture. While a large slab is sampled
   in steps, a coarse slab of the plane shows at once in place of the plain
   slice. A slab that needs more than 200 million voxel samples shows a
   coarser slab within that limit (one sample per voxel along the normal,

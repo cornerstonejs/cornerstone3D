@@ -162,13 +162,73 @@ function getFrameArray(
 }
 
 /**
+ * Returns the typed array that a sample reads for one frame of a single
+ * component volume, or undefined when the frame has to be read one voxel at
+ * a time. A frame has such an array when the volume holds it in one
+ * (`getFrameArray`; `volumeArray` is the array of every voxel when the caller
+ * has it). A frame that the voxel manager holds no voxels for
+ * (`_getSliceReader` gives null) reads as a frame of zeros
+ * (`getEmptySlice`), unless the volume holds every voxel in one array.
+ */
+function getReadableFrame(
+  volume: SampledVolume,
+  sliceIndex: number,
+  volumeArray?: PixelDataTypedArray
+): PixelDataTypedArray | undefined {
+  if (volumeArray) {
+    return getFrameArray(volume, sliceIndex, volumeArray);
+  }
+
+  const frame = getFrameArray(volume, sliceIndex);
+
+  if (
+    frame ||
+    (volume.voxelManager as SliceAccess)._getSliceReader?.(sliceIndex) !== null
+  ) {
+    return frame;
+  }
+
+  const [columns, rows] = volume.dimensions;
+
+  return getEmptySlice(columns * rows);
+}
+
+/**
+ * Puts into `frames` the array that a sample reads for each frame from
+ * `first` to `last` (`getReadableFrame`), the array of frame `first` at index
+ * 0. Returns false as soon as a frame has to be read one voxel at a time; the
+ * frames put until then stay. `first` and `last` must be frames of the
+ * volume.
+ */
+function getReadableFrames(
+  volume: SampledVolume,
+  first: number,
+  last: number,
+  frames: PixelDataTypedArray[]
+): boolean {
+  const [columns, rows, slices] = volume.dimensions;
+  const volumeArray = getVolumeArray(volume, columns * rows * slices);
+
+  frames.length = 0;
+
+  for (let sliceIndex = first; sliceIndex <= last; sliceIndex++) {
+    const frame = getReadableFrame(volume, sliceIndex, volumeArray);
+
+    if (!frame) {
+      return false;
+    }
+
+    frames.push(frame);
+  }
+
+  return true;
+}
+
+/**
  * Returns the typed array that holds the voxels of one slice of the volume,
- * or null when the slice has to be read one voxel at a time. A slice has such
- * an array when the volume holds the frame in one (`getFrameArray`). A slice
- * that the voxel manager holds no voxels for (`_getSliceReader` gives null)
- * reads as a slice of zeros (`getEmptySlice`). Any other slice gives null and
- * is read through its reader (`getSliceReader`). The answer is kept for the
- * next read.
+ * or null when the slice has to be read one voxel at a time
+ * (`getReadableFrame`); such a slice is read through its reader
+ * (`getSliceReader`). The answer is kept for the next read.
  */
 function getSliceArray(
   context: GridSamplingContext,
@@ -180,22 +240,8 @@ function getSliceArray(
     return known;
   }
 
-  const { volume, volumeArray, columns, rows } = context;
-  let sliceArray: SliceArray = null;
-
-  if (volumeArray) {
-    sliceArray = getFrameArray(volume, sliceIndex, volumeArray) ?? null;
-  } else {
-    sliceArray = getFrameArray(volume, sliceIndex) ?? null;
-
-    if (
-      !sliceArray &&
-      (volume.voxelManager as SliceAccess)._getSliceReader?.(sliceIndex) ===
-        null
-    ) {
-      sliceArray = getEmptySlice(columns * rows);
-    }
-  }
+  const sliceArray =
+    getReadableFrame(context.volume, sliceIndex, context.volumeArray) ?? null;
 
   context.sliceArrays[sliceIndex] = sliceArray;
 
@@ -1285,6 +1331,9 @@ export {
   sampleVolumeGrid,
   sampleStraightCutGrid,
   getFrameArray,
+  getReadableFrames,
+  getWholeSpan,
+  getWholeStepAxis,
   isIndexInsideVolume,
 };
 export type { SampleVolumeGridOptions, SampledValueRange };

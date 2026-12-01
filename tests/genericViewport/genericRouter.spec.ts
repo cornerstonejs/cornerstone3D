@@ -19,8 +19,12 @@ const PT_VOLUME_ID = 'cornerstoneStreamingImageVolume:SLICE_FIRST_PT';
 const STORAGE_KEY = 'cornerstone3D.renderingCapabilities';
 const PROBE_VERSION = 2;
 const MAX_3D_TEXTURE_SIZE = 0x8073;
-/** The slab of every case: a maximum intensity slab of 10 mm. */
-const SLAB_THICKNESS = 10;
+/**
+ * The slab of every case: a maximum intensity slab of 20 mm, thicker than
+ * the 10 mm that slice first computes on the CPU, so a layer that the GPU
+ * can draw takes the GPU volume path.
+ */
+const SLAB_THICKNESS = 20;
 /**
  * The tolerance of `genericSliceFirstSlab.spec.ts` for a layer drawn by the
  * sampled path against the GPU volume path: at most 1 percent of the pixels

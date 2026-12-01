@@ -53,7 +53,12 @@ export type PlanarEffectiveRenderMode = PlanarRenderModeId | (string & {});
  * Why a layer of a planar viewport is drawn the way it is, in one word. A
  * layer that is drawn the plain way has no reason: its images, or a plane of
  * its volume read on the CPU, drawn by WebGL.
- * - `slab`: the view is a slab, read from the 3D texture of the volume.
+ * - `slab`: the view is a slab read from the 3D texture of the volume: it is
+ *   thicker than `rendering.planar.cpuSlab.maxThicknessMm`, or a thicker slab
+ *   was drawn a moment ago and the 3D texture stays while the slab changes.
+ * - `slabWork`: the view is a slab read from the 3D texture of the volume,
+ *   because its work on the CPU is over
+ *   `rendering.planar.cpuSlab.maxVoxelSamples`.
  * - `sliceFirstOff`: slice first is off for this layer.
  * - `notSampled`: slice first is on, but the CPU sampler does not take this
  *   layer (a segmentation overlay, colour data, or a volume not loaded yet).
@@ -71,6 +76,7 @@ export type PlanarEffectiveRenderMode = PlanarRenderModeId | (string & {});
  */
 export type RenderPlanReason =
   | 'slab'
+  | 'slabWork'
   | 'sliceFirstOff'
   | 'notSampled'
   | 'floatFilter'
@@ -86,11 +92,13 @@ export type RenderPlanReason =
  * How one plane of a layer is read. The value names the method, not the
  * processor:
  * - `none`: the image itself, with no copy: a layer drawn from its images,
- *   or a volume in the plane of its images.
+ *   or a volume in the plane of its images with no slab.
  * - `gather`: copied out of the images, for a plane along the voxel grid
- *   (the sagittal and the coronal plane of an axial series).
+ *   (the sagittal and the coronal plane of an axial series); a slab on such
+ *   a plane, also in the plane of the images, is the maximum, minimum or
+ *   mean of gathered planes.
  * - `resample`: interpolated on the CPU, for any other plane (an oblique
- *   plane).
+ *   plane), with or without a slab.
  * - `texture3d`: cut by the GPU out of a 3D texture of the volume. Only this
  *   value holds a 3D texture.
  */
@@ -112,9 +120,10 @@ export type RenderPlanLayer = {
   reslice: RenderPlanReslice;
   /**
    * The thickness of the slab in mm, 0 without a slab. A slab combines many
-   * planes, each read as `reslice` says: from the 3D texture on WebGL, by a
-   * gather or a resample where the CPU makes the slab (no WebGL, or a volume
-   * that the GPU cannot take).
+   * planes, each read as `reslice` says: from the 3D texture, or by a gather
+   * (a plane of the voxel grid) or a resample (any other plane) where the CPU
+   * makes the slab (a slab within `rendering.planar.cpuSlab`, no WebGL, or a
+   * volume that the GPU cannot take).
    */
   slab: number;
   /** What draws the layer. */

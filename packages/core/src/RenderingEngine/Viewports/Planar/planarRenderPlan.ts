@@ -32,7 +32,7 @@ export type RenderPlanVolumeView = {
  * The entry of one layer of a render plan. `reslice` follows the slot of
  * `registerRenderBackend()` that holds the render mode: `frame` is `'none'`,
  * `gpuVolume` is `'texture3d'`, and `cpu` is read from the view plane normal
- * against the voxel grid of the volume (`getCpuReslice`). `slab` is the
+ * against the voxel grid of the volume and from the slab (`getCpuReslice`). `slab` is the
  * thickness of the slab of a layer drawn from a volume, 0 when the thickness
  * gives one sample along the normal (`hasSlab`). `draw` follows the surface of
  * the backend, and `backend` is that backend. A mode that no backend
@@ -48,11 +48,12 @@ export function createRenderPlanLayer(
   volumeView?: RenderPlanVolumeView
 ): RenderPlanLayer {
   const slot = getRenderBackendSlotForRenderMode(renderMode) ?? 'frame';
+  const slab = slot === 'frame' ? 0 : getSlab(volumeView);
   const layer: RenderPlanLayer = {
     displaySetId,
     role,
-    reslice: getReslice(slot, volumeView),
-    slab: slot === 'frame' ? 0 : getSlab(volumeView),
+    reslice: getReslice(slot, volumeView, slab > 0),
+    slab,
     draw:
       getRenderSurfaceForRenderMode(renderMode) === 'cpu' ? 'canvas' : 'webgl',
     backend: getRenderBackendForRenderMode(renderMode) ?? RenderBackends.GPU,
@@ -64,7 +65,8 @@ export function createRenderPlanLayer(
 /** How a layer drawn by the mode of a slot reads one plane. */
 function getReslice(
   slot: RenderBackendSlot,
-  volumeView: RenderPlanVolumeView | undefined
+  volumeView: RenderPlanVolumeView | undefined,
+  hasSlab: boolean
 ): RenderPlanReslice {
   if (slot === 'frame') {
     return 'none';
@@ -74,7 +76,7 @@ function getReslice(
     return 'texture3d';
   }
 
-  return getCpuReslice(volumeView);
+  return getCpuReslice(volumeView, hasSlab);
 }
 
 /**
@@ -82,11 +84,14 @@ function getReslice(
  * the view plane normal follows (`getExactSliceAxis`, the rule by which the
  * CPU sampler cuts a plane along the grid): the frame axis is the plane of
  * the images (`'none'`), another axis a plane across them (`'gather'`), and
- * no axis an oblique plane (`'resample'`). With no volume or no normal the
+ * no axis an oblique plane (`'resample'`). A slab along an axis is the
+ * maximum, minimum or mean of gathered planes (`gatherVolumeSlice`), also in
+ * the plane of the images (`'gather'`). With no volume or no normal the
  * plane is not known, and the general method stands for it.
  */
 function getCpuReslice(
-  volumeView: RenderPlanVolumeView | undefined
+  volumeView: RenderPlanVolumeView | undefined,
+  hasSlab: boolean
 ): RenderPlanReslice {
   if (!volumeView?.volume?.direction || !volumeView.viewPlaneNormal) {
     return 'resample';
@@ -97,11 +102,11 @@ function getCpuReslice(
     volumeView.viewPlaneNormal
   );
 
-  if (axis === 2) {
-    return 'none';
+  if (axis === undefined) {
+    return 'resample';
   }
 
-  return axis === undefined ? 'resample' : 'gather';
+  return axis === 2 && !hasSlab ? 'none' : 'gather';
 }
 
 /** The thickness of the slab of a layer drawn from a volume, or 0. */

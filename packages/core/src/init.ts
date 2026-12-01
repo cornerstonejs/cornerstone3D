@@ -51,6 +51,10 @@ const defaultConfig: Cornerstone3DConfig = {
        */
       renderBackend: RenderBackends.Auto,
       sliceFirst: true,
+      cpuSlab: {
+        maxThicknessMm: 10,
+        maxVoxelSamples: 25_000_000,
+      },
       cpuVolume: {
         useViewportSamplingForLinear: true,
         volumeModifiedThrottleMs: 5000,

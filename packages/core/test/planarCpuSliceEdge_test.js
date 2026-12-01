@@ -354,22 +354,34 @@ function showStripedSlabEdges(viewport) {
 
 /**
  * Shows a volume on a GPU and a CPU viewport with the view of
- * `showStripedSlabEdges` and compares the edge pixels of their pictures.
+ * `showStripedSlabEdges` and compares the edge pixels of their pictures. The
+ * GPU viewport draws the slab from the 3D texture: the threshold of
+ * `rendering.planar.cpuSlab` is 0 while it draws, since a 4 mm slab is
+ * computed on the CPU otherwise.
  */
 async function compareStripedSlabEdges(renderingEngine, valueOf) {
-  const volumeId = await createVolume(valueOf);
-  const gpu = await showVolume(renderingEngine, 'gpu', volumeId, {
-    renderBackend: 'gpu',
-  });
-  const cpu = await showVolume(renderingEngine, 'cpu', volumeId, {
-    renderBackend: 'cpu',
-  });
-  const { gpuRed, cpuRed } = await drawBoth(gpu, cpu, showStripedSlabEdges);
+  const planar = cornerstone3D.getConfiguration().rendering.planar;
+  const { cpuSlab } = planar;
 
-  expect(drawPathOf(gpu)).toBe('gpuVolume-gpu');
-  expect(drawPathOf(cpu)).toBe('cpu-cpu');
+  planar.cpuSlab = { ...cpuSlab, maxThicknessMm: 0 };
 
-  return compareEdges(gpuRed, cpuRed);
+  try {
+    const volumeId = await createVolume(valueOf);
+    const gpu = await showVolume(renderingEngine, 'gpu', volumeId, {
+      renderBackend: 'gpu',
+    });
+    const cpu = await showVolume(renderingEngine, 'cpu', volumeId, {
+      renderBackend: 'cpu',
+    });
+    const { gpuRed, cpuRed } = await drawBoth(gpu, cpu, showStripedSlabEdges);
+
+    expect(drawPathOf(gpu)).toBe('gpuVolume-gpu');
+    expect(drawPathOf(cpu)).toBe('cpu-cpu');
+
+    return compareEdges(gpuRed, cpuRed);
+  } finally {
+    planar.cpuSlab = cpuSlab;
+  }
 }
 
 /**

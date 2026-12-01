@@ -186,7 +186,11 @@ const FUSION_CASES: ParityCase[] = [
   },
 ];
 
-/** The cases of a slab, which the GPU draws from its 3D texture. */
+/**
+ * The cases of a slab, which the GPU draws from its 3D texture: they run with
+ * `rendering.planar.cpuSlab.maxThicknessMm` 0, since slice first computes a
+ * slab of up to 10 mm on the CPU and draws it as a 2D texture.
+ */
 const SLAB_CASES: ParityCase[] = [
   {
     name: 'axial, maximum 10 mm',
@@ -324,6 +328,9 @@ type TestWindow = typeof window & {
       };
     };
     setRenderBackend: (backend: string) => void;
+    getConfiguration: () => {
+      rendering: { planar: { cpuSlab: { maxThicknessMm?: number } } };
+    };
     Enums: { BlendModes: Record<string, number> };
   };
 };
@@ -407,7 +414,11 @@ async function pinBackend(
   await waitForRenderSettled(page, { quietMs: 500, timeout: 30000 });
 }
 
-/** Applies the presentations, the slab and the view of a case. */
+/**
+ * Applies the presentations, the slab and the view of a case. A slab is set
+ * with `rendering.planar.cpuSlab.maxThicknessMm` 0, so the GPU draw step
+ * draws it from the 3D texture.
+ */
 async function applyCase(page: Page, parityCase: ParityCase): Promise<void> {
   await page.evaluate(
     ({ engineId, parityCase }) => {
@@ -422,6 +433,7 @@ async function applyCase(page: Page, parityCase: ParityCase): Promise<void> {
       );
 
       if (slab) {
+        cornerstone.getConfiguration().rendering.planar.cpuSlab.maxThicknessMm = 0;
         viewport.getRenderPlan().forEach(({ displaySetId }) =>
           viewport.setDisplaySetAppearance(displaySetId, {
             slabThickness: slab.thickness,

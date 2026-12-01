@@ -1,12 +1,22 @@
-import { describe, it, expect, jest, afterEach } from '@jest/globals';
+import {
+  describe,
+  it,
+  expect,
+  jest,
+  afterEach,
+  beforeEach,
+} from '@jest/globals';
+import { getConfiguration } from '../src/init';
 import vtkImageData from '@kitware/vtk.js/Common/DataModel/ImageData';
 import { BlendModes, InterpolationType } from '../src/enums';
 import VoxelManager from '../src/utilities/VoxelManager';
 import * as sampleVolumeSliceModule from '../src/utilities/sampleVolumeSlice';
+import { getSlabSampleOffsets } from '../src/utilities/sampleVolumeSlice';
 import {
   MAX_PREVIEW_SLAB_SAMPLES,
   MAX_SLAB_SAMPLES_AT_ONCE,
   PlanarSliceSampler,
+  getOutsideValue,
 } from '../src/RenderingEngine/Viewports/Planar/planarCpuSlice';
 import {
   VtkCpuSliceRenderPath,
@@ -73,7 +83,7 @@ const CAMERAS = {
   },
 };
 
-function slabInputs(blendMode, interpolationType, thickness = 20) {
+function slabInputs(blendMode, interpolationType, thickness = 80) {
   return { interpolationType, slab: { thickness, blendMode } };
 }
 
@@ -91,9 +101,54 @@ function finishSteps(sampler, volume) {
 }
 
 describe('a slab sampled in steps', () => {
+  const planar = getConfiguration().rendering.planar;
+  const { cpuSlab } = planar;
+
+  beforeEach(() => {
+    planar.cpuSlab = { ...cpuSlab, maxVoxelSamples: 0 };
+  });
+
   afterEach(() => {
+    planar.cpuSlab = cpuSlab;
     jest.restoreAllMocks();
     jest.useRealTimers();
+  });
+
+  it('samples a slab of a plane of the voxel grid at once, as a gather, while its work is within rendering.planar.cpuSlab', () => {
+    planar.cpuSlab = cpuSlab;
+
+    const volume = createVolume();
+    const gather = jest.spyOn(sampleVolumeSliceModule, 'gatherVolumeSlice');
+
+    ['axial', 'coronal'].forEach((view) => {
+      const sampler = new PlanarSliceSampler({ sampleSlabsInSteps: true });
+      const inputs = slabInputs(
+        BlendModes.MAXIMUM_INTENSITY_BLEND,
+        InterpolationType.LINEAR
+      );
+      const slice = sampler.sample(volume, CAMERAS[view], inputs);
+      const expected = sampleVolumeSliceModule.sampleVolumeSlice({
+        volume,
+        geometry: {
+          ...slice,
+          sliceIndex: slice.sampledFor.sliceIndex,
+        },
+        interpolationType: InterpolationType.LINEAR,
+        outsideValue: getOutsideValue(volume),
+        slab: inputs.slab,
+      });
+
+      expect(slice.coarse).toBeUndefined();
+      expect(sampler.hasPendingSteps()).toBe(false);
+      expect(sampler.getStatistics()).toMatchObject({
+        gatheredSlices: 1,
+        generalSamples: 0,
+      });
+      expect(Array.from(slice.pixelData)).toEqual(
+        Array.from(expected.pixelData)
+      );
+    });
+    expect(gather.mock.results.some(({ value }) => value)).toBe(true);
   });
 
   const cases = [];
@@ -129,9 +184,11 @@ describe('a slab sampled in steps', () => {
       const sampler = new PlanarSliceSampler({ sampleSlabsInSteps: true });
       const first = sampler.sample(volume, CAMERAS[view], inputs);
 
-      expect(oneShot.width * oneShot.height * 41).toBeGreaterThan(
-        MAX_SLAB_SAMPLES_AT_ONCE
-      );
+      expect(
+        oneShot.width *
+          oneShot.height *
+          getSlabSampleOffsets(volume, inputs.slab.thickness).length
+      ).toBeGreaterThan(MAX_SLAB_SAMPLES_AT_ONCE);
       expect(first.coarse).toBe(true);
       expect(first.sampledFor.slab).toEqual(inputs.slab);
       expect(sampler.hasPendingSteps()).toBe(true);

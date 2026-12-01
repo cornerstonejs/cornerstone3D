@@ -247,7 +247,7 @@ describe('A planar viewport that draws images moves to the volume of those image
     const seen = watchPane(viewport);
 
     viewport.setDisplaySetAppearance({
-      slabThickness: 6,
+      slabThickness: 20,
       blendMode: BlendModes.MAXIMUM_INTENSITY_BLEND,
     });
 
@@ -264,7 +264,7 @@ describe('A planar viewport that draws images moves to the volume of those image
     expect(seen.renderPlanChanged.length).toBe(1);
     expect(seen.renderPlanChanged[0].previous.reslice).toBe('none');
     expect(seen.renderPlanChanged[0].current.reslice).toBe('texture3d');
-    expect(seen.renderPlanChanged[0].current.slab).toBe(6);
+    expect(seen.renderPlanChanged[0].current.slab).toBe(20);
     expect(seen.drawnGreys.every((grey) => grey > 0)).toBe(true);
   });
 
@@ -425,7 +425,8 @@ describe('A planar viewport that draws images moves to the volume of those image
       'cpu',
       'none',
     ],
-    ['no orientation and a slab', undefined, 6, 'gpuVolume', 'texture3d'],
+    ['no orientation and a slab', undefined, 20, 'gpuVolume', 'texture3d'],
+    ['no orientation and a thin slab', undefined, 6, 'cpu', 'gather'],
   ].forEach(([name, orientation, slabThickness, slice, reslice], index) => {
     it(`mounts a grid with ${name} as ${slice}`, async function () {
       const series = await createSeries({ id: `mountTable${index}` });

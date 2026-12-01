@@ -7,7 +7,12 @@ import {
   jest,
 } from '@jest/globals';
 import vtkCamera from '@kitware/vtk.js/Rendering/Core/Camera';
-import { Events, MetadataModules, OrientationAxis } from '../src/enums';
+import {
+  BlendModes,
+  Events,
+  MetadataModules,
+  OrientationAxis,
+} from '../src/enums';
 import * as metaData from '../src/metaData';
 import cache from '../src/cache/cache';
 import StreamingDynamicImageVolume from '../src/cache/classes/StreamingDynamicImageVolume';
@@ -300,6 +305,49 @@ describe.each(backends)(
       displaySetRegistry.clear();
       cache.purgeCache();
       jest.restoreAllMocks();
+    });
+
+    it('computes the slab of the dimension group that each viewport shows, on the CPU', async () => {
+      const first = createViewport('dimension-group-slab-first');
+      const second = createViewport('dimension-group-slab-second');
+
+      await mount(first);
+      await mount(second);
+      first.setViewReference({
+        ...first.getViewReference(),
+        dimensionGroupNumber: 3,
+      });
+      second.setViewReference({
+        ...second.getViewReference(),
+        dimensionGroupNumber: 17,
+      });
+
+      const plain = await drawnValue(first);
+
+      [first, second].forEach((viewport) =>
+        viewport.setDisplaySetAppearance(displaySetId, {
+          slabThickness: 4,
+          blendMode: BlendModes.MAXIMUM_INTENSITY_BLEND,
+        })
+      );
+      await flush();
+
+      const firstSlab = await drawnValue(first);
+      const secondSlab = await drawnValue(second);
+
+      [first, second].forEach((viewport) => {
+        expect(viewport.getRenderPlan()[0]).toMatchObject({
+          reslice: 'gather',
+          slab: 4,
+        });
+        expect(viewport.getRenderPlan()[0].reason).not.toBe('slab');
+      });
+      expect(Math.floor(plain / 100)).toBe(3);
+      expect(Math.floor(firstSlab / 100)).toBe(3);
+      expect(Math.floor(secondSlab / 100)).toBe(17);
+      expect(firstSlab % 100).toBe(SLICES - 1);
+      expect(firstSlab % 100).toBeGreaterThan(plain % 100);
+      expect(volume.dimensionGroupNumber).toBe(1);
     });
 
     it('draws and references the dimension group of each viewport, and the volume moves only a viewport without one', async () => {

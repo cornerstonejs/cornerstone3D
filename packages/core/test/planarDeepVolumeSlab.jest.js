@@ -11,6 +11,7 @@ import {
 } from '../src/RenderingEngine/Viewports/Planar/planarCpuSlice';
 import { isGpuVolumePathClosed } from '../src/RenderingEngine/Viewports/Planar/PlanarRenderPathDecisionService';
 import { getVolumeSliceGeometry } from '../src/utilities/volumeSliceGeometry';
+import { getConfiguration } from '../src/init';
 
 /** The voxel-size geometry that a sampler cuts for a linear request. */
 function getGeometry(volume, camera) {
@@ -103,11 +104,20 @@ function finishSteps(sampler, volume) {
   return slice;
 }
 
-/** The voxel samples of every call of sampleVolumeSlice that a spy saw. */
-function countSamples(spy) {
-  return spy.mock.calls.reduce(
-    (total, [options]) =>
-      total + sampleVolumeSliceModule.getVolumeSliceSampleCount(options),
+/**
+ * The voxel samples of every call that a spy saw: each call of
+ * sampleVolumeSlice, and each call of gatherVolumeSlice that gave a slice.
+ */
+function countSamples(...spies) {
+  return spies.reduce(
+    (total, spy) =>
+      spy.mock.calls.reduce(
+        (sum, [options], index) =>
+          spy.mock.results[index]?.value === undefined
+            ? sum
+            : sum + sampleVolumeSliceModule.getVolumeSliceSampleCount(options),
+        total
+      ),
     0
   );
 }
@@ -117,8 +127,24 @@ function maxOf(pixelData) {
 }
 
 describe('the slab of a volume too deep for a 3D texture', () => {
+  const planar = getConfiguration().rendering.planar;
+  const { cpuSlab } = planar;
+
   afterEach(() => {
+    planar.cpuSlab = cpuSlab;
     jest.restoreAllMocks();
+  });
+
+  it('shows a 30 mm maximum of a sagittal plane at once, within the work bound of rendering.planar.cpuSlab, with the brightest voxel of the slab', () => {
+    const volume = createDeepVolume();
+    const camera = sagittalCamera(32, volume);
+    const sampler = new PlanarSliceSampler({ sampleSlabsInSteps: true });
+    const first = sampler.sample(volume, camera, mipInputs(30, true));
+
+    expect(first.coarse).toBeUndefined();
+    expect(sampler.hasPendingSteps()).toBe(false);
+    expect(maxOf(first.pixelData)).toBe(BRIGHT);
+    expect(sampler.getStatistics().gatheredSlices).toBe(1);
   });
 
   it('is a layer that the GPU volume path cannot draw on a device whose largest 3D texture is 2048', () => {
@@ -139,8 +165,10 @@ describe('the slab of a volume too deep for a 3D texture', () => {
   });
 
   it.each([30, 60])(
-    'shows a %s mm maximum of a sagittal plane as a slab from the first picture on, with the brightest voxel of the slab',
+    'shows a %s mm maximum of a sagittal plane beyond the work done at once as a slab from the first picture on, with the brightest voxel of the slab',
     (thickness) => {
+      planar.cpuSlab = { ...cpuSlab, maxVoxelSamples: 0 };
+
       const volume = createDeepVolume();
       const camera = sagittalCamera(32, volume);
       const sampler = new PlanarSliceSampler({ sampleSlabsInSteps: true });
@@ -278,15 +306,17 @@ describe('the slab of a volume too deep for a 3D texture', () => {
     const volume = createDeepVolume({ bright: null });
     const camera = sagittalCamera(32, volume);
     const spy = jest.spyOn(sampleVolumeSliceModule, 'sampleVolumeSlice');
+    const gather = jest.spyOn(sampleVolumeSliceModule, 'gatherVolumeSlice');
     const count = (stepSlabByVoxels) => {
       spy.mockClear();
+      gather.mockClear();
       new PlanarSliceSampler().sample(
         volume,
         camera,
         mipInputs(20, stepSlabByVoxels)
       );
 
-      return countSamples(spy);
+      return countSamples(spy, gather);
     };
     const mapper = count(false);
     const byVoxels = count(true);

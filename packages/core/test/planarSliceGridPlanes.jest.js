@@ -477,7 +477,7 @@ describe.each(Object.entries(ORIENTATIONS))('A volume %s', (name, axes) => {
         expect(sampler.getStatistics().generalSamples).toBe(1);
       });
 
-      it('keeps the path of a slab', () => {
+      it('keeps the path of a slab: a gather of the planes of its layers, never the frame', () => {
         const { volume } = createVolume(
           `${name}-slab-${interpolationName}`,
           axes
@@ -487,15 +487,27 @@ describe.each(Object.entries(ORIENTATIONS))('A volume %s', (name, axes) => {
           sampleVolumeSliceModule,
           'sampleVolumeSlice'
         );
-
-        sampler.sample(volume, cameras(volume).acquisitionPlane, {
+        const gather = jest.spyOn(sampleVolumeSliceModule, 'gatherVolumeSlice');
+        const slab = {
+          thickness: 6,
+          blendMode: BlendModes.MAXIMUM_INTENSITY_BLEND,
+        };
+        const slice = sampler.sample(volume, cameras(volume).acquisitionPlane, {
           ...inputs,
-          slab: { thickness: 6, blendMode: BlendModes.MAXIMUM_INTENSITY_BLEND },
+          slab,
         });
+        const gathered = gather.mock.calls.findIndex(
+          (call, index) => gather.mock.results[index].value
+        );
 
-        expect(general).toHaveBeenCalledTimes(1);
-        expect(general.mock.calls[0][0].slab).toBeDefined();
-        expect(sampler.getStatistics().frameSlices).toBe(0);
+        expect(general).not.toHaveBeenCalled();
+        expect(gather.mock.calls[gathered][0].slab).toEqual(slab);
+        expect(sampler.getStatistics()).toMatchObject({
+          frameSlices: 0,
+          gatheredSlices: 1,
+          generalSamples: 0,
+        });
+        expect(slice.frameOfVolume).toBeUndefined();
       });
     }
   );

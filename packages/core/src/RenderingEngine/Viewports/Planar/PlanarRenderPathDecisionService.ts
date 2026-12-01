@@ -36,8 +36,11 @@ import {
 } from '../../../utilities/isValidVolume';
 import { getRenderingCapabilities } from '../../../utilities/renderingCapabilities';
 import type { RenderingCapabilities } from '../../../utilities/renderingCapabilities';
-import { getSlabSampleOffsets } from '../../../utilities/sampleVolumeSlice';
-import { getExactSliceAxis } from '../../../utilities/volumeSliceGeometry';
+import {
+  getEvenSlabSampleCount,
+  getSlabSampleOffsets,
+  getVoxelStepSlabSpacing,
+} from '../../../utilities/sampleVolumeSlice';
 import { isAcquisitionPlaneNormal } from '../../../utilities/isAcquisitionPlaneNormal';
 import { getOrientationFromScanAxisNormal } from '../../helpers/getCameraVectors';
 import { resolveSlabThickness } from './planarVolumeSliceBlendMode';
@@ -105,82 +108,119 @@ export interface PlanarRenderPathDecisionOptions {
   sliceFirst?: boolean;
   /** The role of the data set; a segmentation overlay never samples on the CPU. */
   role?: BindingRole;
+  /**
+   * Set by the viewport, never by an application: the display set draws a
+   * slab from the 3D texture and its slab changed a moment ago
+   * (`PlanarViewport`, `CPU_SLAB_RETURN_DELAY_MS`). A slab that the CPU would
+   * compute then stays on the 3D texture, so a slab handle dragged back and
+   * forth over `rendering.planar.cpuSlab.maxThicknessMm` mounts the 3D
+   * texture once and does not free it at every step.
+   */
+  holdsGpuSlab?: boolean;
 }
 
 /**
- * The most voxel samples that one sampled slice may take on the CPU: 5 million,
- * about 50 ms at the 8 to 12 ns per sample measured for sampleVolumeGrid. The
- * CPU volume path draws a slab only when it needs no more work than this.
+ * The most voxel samples that one sampled slice of the screen grid may take
+ * at rest on the CPU (`PlanarSliceSampler.sampleFiner`): 5 million, about 50
+ * ms at the 8 to 12 ns per sample measured for sampleVolumeGrid.
  */
 export const MAX_CPU_SLICE_SAMPLES = 5_000_000;
 
 /**
- * Whether the CPU can sample the slab of a view in time, for the CPU volume
- * path. A view with no slab always can. For a slab the estimated work is the number of samples that
- * `sampleVolumeSlice` takes along the normal, which `getSlabSampleOffsets`
- * gives, times the number of pixels of the slice, and it must stay at or
- * under MAX_CPU_SLICE_SAMPLES.
- *
- * The samples along the normal are those of the vtk.js reslice mapper: half
- * the smallest voxel spacing apart, whatever the direction of the normal, so
- * their number depends on the thickness only. The pixels of the slice depend
- * on the view: when the view plane normal follows an axis of the volume
- * (`getExactSliceAxis`), the slice has the size of the volume across that
- * axis. For any other normal, or with no normal, the largest slice of the
- * volume stands for the view, the worst case.
+ * The default of `rendering.planar.cpuSlab.maxThicknessMm`: the thickest
+ * slab, in mm, that slice first computes on the CPU.
  */
-export function canSampleSlabOnCpu(
-  volume: Pick<IImageVolume, 'dimensions' | 'spacing'> &
-    Partial<Pick<IImageVolume, 'direction'>>,
-  slabThickness?: number,
-  viewPlaneNormal?: Point3
-): boolean {
-  const thickness = resolveSlabThickness(slabThickness);
+export const DEFAULT_CPU_SLAB_MAX_THICKNESS_MM = 10;
 
-  if (thickness === 0) {
-    return true;
-  }
+/**
+ * The default of `rendering.planar.cpuSlab.maxVoxelSamples`: the most work,
+ * in voxel samples, of a slab that slice first computes on the CPU
+ * (`getCpuSlabWork`). Measured in Chromium on an Apple M2 Ultra: a slab of a
+ * plane of the voxel grid samples at 1.4 to 2.1 ns per sample, so the 10 mm
+ * slab of a 512 x 512 x 600 CT of 0.3 mm slices (17 million samples along
+ * its slices, 24 to 36 ms) stays on the CPU, and the 10 mm slab of a
+ * 1024 x 1024 matrix of 0.5 mm voxels (about 41 million) does not.
+ */
+export const DEFAULT_CPU_SLAB_MAX_VOXEL_SAMPLES = 25_000_000;
 
-  const smallestSpacing = Math.min(...volume.spacing);
+/**
+ * The bounds of the slabs that slice first computes on the CPU
+ * (`rendering.planar.cpuSlab`), with the defaults for those the
+ * configuration does not give.
+ */
+export function getCpuSlabBounds(): {
+  maxThicknessMm: number;
+  maxVoxelSamples: number;
+} {
+  const cpuSlab = getConfiguration().rendering?.planar?.cpuSlab;
 
-  if (!(smallestSpacing > 0)) {
-    return false;
-  }
-
-  const sampleCount = getSlabSampleOffsets(
-    volume as IImageVolume,
-    thickness
-  ).length;
-
-  return (
-    sampleCount * getSliceAreaEstimate(volume, viewPlaneNormal) <=
-    MAX_CPU_SLICE_SAMPLES
-  );
+  return {
+    maxThicknessMm:
+      cpuSlab?.maxThicknessMm ?? DEFAULT_CPU_SLAB_MAX_THICKNESS_MM,
+    maxVoxelSamples:
+      cpuSlab?.maxVoxelSamples ?? DEFAULT_CPU_SLAB_MAX_VOXEL_SAMPLES,
+  };
 }
 
 /**
- * The number of pixels of a slice of the volume with the given view plane
- * normal: the size of the volume across the axis that the normal follows, or
- * the area of the largest slice when the normal follows no axis or is
- * missing.
+ * The work of a slab sampled on the CPU, in voxel samples, whatever the view:
+ * for each of the three planes of the voxel grid, the pixels of its slice
+ * (the size of the volume across that axis) times the samples through the
+ * slab that the CPU takes along its normal, one per voxel along the normal
+ * where that is fewer than the samples of the GPU volume path
+ * (`getVoxelStepSlabSpacing`); the largest of the three. The decision runs
+ * again only when the slab changes, not when the view turns, so it does not
+ * depend on the view. A slab of a thin slice series along its slices takes
+ * the most: about three times the samples of the same slab across them on a
+ * series of 0.3 mm slices and 1 mm pixels.
  */
-function getSliceAreaEstimate(
-  volume: Pick<IImageVolume, 'dimensions'> &
-    Partial<Pick<IImageVolume, 'direction'>>,
-  viewPlaneNormal?: Point3
+export function getCpuSlabWork(
+  volume: Pick<IImageVolume, 'dimensions' | 'spacing'>,
+  slabThickness?: number
 ): number {
+  const thickness = resolveSlabThickness(slabThickness);
   const [columns, rows, slices] = volume.dimensions;
   const sliceAreas = [rows * slices, columns * slices, columns * rows];
-  const sliceAxis =
-    viewPlaneNormal && volume.direction
-      ? getExactSliceAxis(volume as IImageVolume, viewPlaneNormal)
-      : undefined;
+  let work = 0;
 
-  if (sliceAxis !== undefined) {
-    return sliceAreas[sliceAxis];
+  for (let axis = 0; axis < 3; axis++) {
+    const step = getVoxelStepSlabSpacing(
+      volume as IImageVolume,
+      thickness,
+      volume.spacing[axis]
+    );
+    const samples =
+      step === undefined
+        ? getSlabSampleOffsets(volume as IImageVolume, thickness).length
+        : getEvenSlabSampleCount(volume as IImageVolume, thickness, step);
+
+    work = Math.max(work, sliceAreas[axis] * samples);
   }
 
-  return Math.max(...sliceAreas);
+  return work;
+}
+
+/**
+ * Why slice first does not compute a slab of a volume on the CPU, or
+ * undefined when it does: `slab` for a slab thicker than
+ * `rendering.planar.cpuSlab.maxThicknessMm`, `slabWork` for a slab whose work
+ * (`getCpuSlabWork`) is over `rendering.planar.cpuSlab.maxVoxelSamples`. A
+ * thickness of one sample along the normal is no slab and is not asked about
+ * (`hasSlab`).
+ */
+export function getCpuSlabLimit(
+  volume: Pick<IImageVolume, 'dimensions' | 'spacing'>,
+  slabThickness?: number
+): 'slab' | 'slabWork' | undefined {
+  const { maxThicknessMm, maxVoxelSamples } = getCpuSlabBounds();
+
+  if (!(resolveSlabThickness(slabThickness) <= maxThicknessMm)) {
+    return 'slab';
+  }
+
+  return getCpuSlabWork(volume, slabThickness) > maxVoxelSamples
+    ? 'slabWork'
+    : undefined;
 }
 
 /**
@@ -298,6 +338,24 @@ export function isGpuVolumePathClosed(volume: IImageVolume): boolean {
   );
 
   return limit === 'textureFailed' || limit === 'textureSize';
+}
+
+/**
+ * Whether the CPU slab of a layer has no GPU picture to match, so that it
+ * steps by the voxels along the normal
+ * (`PlanarCpuSliceInputs.stepSlabByVoxels`): the GPU volume path cannot draw
+ * the layer at all (`isGpuVolumePathClosed`), or the slab is within the
+ * bounds of `rendering.planar.cpuSlab` (`getCpuSlabLimit`), which slice first
+ * computes on the CPU and no 3D texture draws.
+ */
+export function stepsCpuSlabByVoxels(
+  volume: IImageVolume,
+  slabThickness?: number
+): boolean {
+  return (
+    isGpuVolumePathClosed(volume) ||
+    getCpuSlabLimit(volume, slabThickness) === undefined
+  );
 }
 
 /**
@@ -705,8 +763,9 @@ export class PlanarRenderPathDecisionService {
    * The volume render mode of one data set and its reason: the `cpu` mode of
    * the resolved backend when `decideSliceOnCpu` samples, its `gpuVolume`
    * mode otherwise. So with slice first on and the 'gpu' backend, a plain
-   * slice is cut on the CPU and any slab is drawn by the GPU volume path,
-   * except the slab of a layer that this device cannot draw there exactly
+   * slice and a slab within `rendering.planar.cpuSlab` are cut on the CPU,
+   * and a thicker or larger slab is drawn by the GPU volume path, except the
+   * slab of a layer that this device cannot draw there exactly
    * (`getGpuVolumePathLimit`), which is cut on the CPU too. A backend with
    * one of the two modes (the 'cpu' backend has only `cpu`) keeps that mode.
    * The viewport calls it again once the data provider has loaded a data set
@@ -749,8 +808,13 @@ export class PlanarRenderPathDecisionService {
    * overlay; and the view has no slab (`hasSlab`), or the GPU volume path
    * cannot draw this layer exactly on this device (`getGpuVolumePathLimit`
    * with the capability profile), so its slab is sampled on the CPU whatever
-   * its thickness. The caller checks that the data set takes the volume path
-   * and that the backend has a `cpu` mode.
+   * its thickness, or the slab is within the bounds of
+   * `rendering.planar.cpuSlab` (`getCpuSlabLimit`) and the viewport does not
+   * hold the 3D texture of a thicker slab drawn a moment ago
+   * (`holdsGpuSlab`). A slab with no reason to sample on the CPU takes the
+   * GPU volume path with the reason `slab` or `slabWork`. The caller checks
+   * that the data set takes the volume path and that the backend has a `cpu`
+   * mode.
    */
   private decideSliceOnCpu(
     dataSet: PlanarDisplaySetDescriptor,
@@ -793,9 +857,17 @@ export class PlanarRenderPathDecisionService {
       getRenderingCapabilities()
     );
 
-    return limit
-      ? { sampled: true, reason: limit }
-      : { sampled: false, reason: 'slab' };
+    if (limit) {
+      return { sampled: true, reason: limit };
+    }
+
+    const cpuSlabLimit = getCpuSlabLimit(volume, options.slabThickness);
+
+    if (cpuSlabLimit || options.holdsGpuSlab) {
+      return { sampled: false, reason: cpuSlabLimit ?? 'slab' };
+    }
+
+    return { sampled: true };
   }
 
   /**

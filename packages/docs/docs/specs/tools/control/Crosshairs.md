@@ -85,6 +85,15 @@ specification holds for an oblique plane.
 - **CROSSHAIRS-SLAB-6** The slab is at the minimum, and the user sees no dashed
   line. The hollow control points still appear near the line, because the user
   must be able to make the slab thicker again.
+- **CROSSHAIRS-SLAB-7** The user drags a hollow control point, and every step
+  of the drag shows the slab of that step. A slab of up to 10 mm
+  (`rendering.planar.cpuSlab.maxThicknessMm`) is computed on the CPU, with no
+  3D texture, on the planes of the voxel grid as the full slab of every frame.
+  A thicker slab mounts the 3D texture of the volume. A drag from a thin slab
+  to a thick one and back mounts the 3D texture once: the pane keeps it while
+  the slab changes, and the slab goes back to the CPU when it has rested for a
+  second under the threshold. The user never waits for a 3D texture at every
+  step of a drag.
 
 ### Oblique planes (CROSSHAIRS-OBLIQUE)
 

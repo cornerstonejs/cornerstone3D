@@ -13,6 +13,7 @@ import { PlanarRenderModeId } from './planarRenderModeIds';
 import { coreLog } from '../../../utilities/logger';
 import {
   getRenderBackendForRenderMode,
+  getRenderBackendSlotForRenderMode,
   getRenderSurfaceForRenderMode,
   isImageRenderMode,
   isVolumeRenderMode,
@@ -243,6 +244,15 @@ const CANVAS_CSS_CLASS = 'cornerstone-canvas';
 const CPU_CANVAS_CONTEXT_ATTRIBUTES: CanvasRenderingContext2DSettings = {
   willReadFrequently: true,
 };
+
+/**
+ * How long the slab of a display set that draws a slab from the 3D texture
+ * must rest before a slab that the CPU computes
+ * (`rendering.planar.cpuSlab`) takes it back from the 3D texture: 1000 ms.
+ * A slab handle moves the slab many times a second, so while it is dragged
+ * over the threshold and back the 3D texture stays, and is mounted once.
+ */
+export const CPU_SLAB_RETURN_DELAY_MS = 1000;
 
 type PlanarSlabAppearance = Pick<
   PlanarDisplaySetAppearance,
@@ -587,6 +597,15 @@ class PlanarViewport extends BaseViewport<
   private readonly withheldSlabByBinding = new WeakMap<
     object,
     PlanarSlabAppearance
+  >();
+  /**
+   * The display sets that keep the 3D texture of a slab while their slab
+   * changes (`updateGpuSlabHold`), each with the timer that lets the slab go
+   * back to the CPU once it has not changed for CPU_SLAB_RETURN_DELAY_MS.
+   */
+  private readonly gpuSlabHolds = new Map<
+    string,
+    ReturnType<typeof setTimeout>
   >();
   /**
    * The reason of the decision behind the mounted render mode of each display
@@ -1317,6 +1336,7 @@ class PlanarViewport extends BaseViewport<
     this.lastRenderPathErrorByDisplaySetId.delete(displaySetId);
     this.renderPlanReasonByDisplaySetId.delete(displaySetId);
     this.renderPlanByDisplaySetId.delete(displaySetId);
+    this.endGpuSlabHold(displaySetId);
     super.removeDisplaySetBinding(displaySetId);
     this.mountedData.handleRemovedData(displaySetId);
 
@@ -2208,6 +2228,9 @@ class PlanarViewport extends BaseViewport<
   ): void {
     const previousProps = this.getAppearanceState(displaySetId);
     const binding = this.bindings.get(displaySetId);
+
+    this.updateGpuSlabHold(displaySetId, previousProps, props);
+
     const decision = this.getRenderModeForAppearance(
       displaySetId,
       previousProps,
@@ -2285,6 +2308,18 @@ class PlanarViewport extends BaseViewport<
       return;
     }
 
+    return this.selectRenderModeForAppearance(displaySetId, props);
+  }
+
+  /**
+   * The render mode, and its reason, that a mounted display set needs for an
+   * appearance, by the decision of `getRenderModeForAppearance` without its
+   * test of a change.
+   */
+  private selectRenderModeForAppearance(
+    displaySetId: string,
+    props: PlanarDisplaySetAppearance | undefined
+  ): PlanarRenderModeDecision | undefined {
     const binding = this.bindings.get(displaySetId);
     const mounted = this.mountedDisplaySets.get(displaySetId);
 
@@ -2327,6 +2362,88 @@ class PlanarViewport extends BaseViewport<
       this.volumeMovePassNeeded = false;
 
       return;
+    }
+  }
+
+  /**
+   * Keeps the 3D texture of a display set while its slab changes: when the
+   * slab thickness or the blend mode of a display set that draws a slab from
+   * the 3D texture (render plan reason `slab` or `slabWork`) changes to
+   * another slab, the render path decision holds the 3D texture
+   * (`PlanarRenderPathDecisionOptions.holdsGpuSlab`), also for a slab that
+   * the CPU would compute, until the slab has not changed for
+   * CPU_SLAB_RETURN_DELAY_MS (`releaseGpuSlabHold`). So a slab handle dragged
+   * over `rendering.planar.cpuSlab.maxThicknessMm` and back mounts the 3D
+   * texture once, and its 3D texture is freed only when the drag rests on a
+   * slab that the CPU computes. A change to no slab ends the hold at once.
+   */
+  private updateGpuSlabHold(
+    displaySetId: string,
+    previousProps: PlanarDisplaySetAppearance | undefined,
+    props: PlanarDisplaySetAppearance | undefined
+  ): void {
+    if (
+      previousProps?.slabThickness === props?.slabThickness &&
+      previousProps?.blendMode === props?.blendMode
+    ) {
+      return;
+    }
+
+    const binding = this.bindings.get(displaySetId);
+    const reason = this.renderPlanReasonByDisplaySetId.get(displaySetId);
+    const holds =
+      !this.isDestroyed &&
+      !!binding &&
+      resolveSlabThickness(props?.slabThickness) > 0 &&
+      getRenderBackendSlotForRenderMode(binding.rendering.renderMode) ===
+        'gpuVolume' &&
+      (reason === 'slab' || reason === 'slabWork');
+
+    this.endGpuSlabHold(displaySetId);
+
+    if (holds) {
+      this.gpuSlabHolds.set(
+        displaySetId,
+        setTimeout(
+          () => this.releaseGpuSlabHold(displaySetId),
+          CPU_SLAB_RETURN_DELAY_MS
+        )
+      );
+    }
+  }
+
+  /**
+   * Ends the hold of the 3D texture of a display set once its slab has
+   * rested (`updateGpuSlabHold`): when the decision without the hold gives
+   * another render mode, the display set is mounted again
+   * (`applyRenderingPipelineUpdate`), and a slab that the CPU computes frees
+   * the 3D texture.
+   */
+  private releaseGpuSlabHold(displaySetId: string): void {
+    this.gpuSlabHolds.delete(displaySetId);
+
+    const binding = this.bindings.get(displaySetId);
+    const decision = this.selectRenderModeForAppearance(
+      displaySetId,
+      this.getAppearanceState(displaySetId)
+    );
+
+    if (
+      binding &&
+      decision &&
+      decision.renderMode !== binding.rendering.renderMode
+    ) {
+      this.startRenderingPipelineUpdate();
+    }
+  }
+
+  /** Stops the hold of the 3D texture of a display set, if any. */
+  private endGpuSlabHold(displaySetId: string): void {
+    const timer = this.gpuSlabHolds.get(displaySetId);
+
+    if (timer !== undefined) {
+      clearTimeout(timer);
+      this.gpuSlabHolds.delete(displaySetId);
     }
   }
 
@@ -3627,6 +3744,9 @@ class PlanarViewport extends BaseViewport<
       Events.DYNAMIC_VOLUME_DIMENSION_GROUP_CHANGED,
       this.onVolumeDimensionGroupChanged
     );
+    [...this.gpuSlabHolds.keys()].forEach((displaySetId) =>
+      this.endGpuSlabHold(displaySetId)
+    );
     this.clearResolvedViewCache();
     if (this.renderImageObjectDisplaySetId) {
       displaySetRegistry.remove(this.renderImageObjectDisplaySetId);
@@ -4394,6 +4514,7 @@ class PlanarViewport extends BaseViewport<
       blendMode: appearance?.blendMode,
       sliceFirst: options.sliceFirst,
       role: options.role,
+      holdsGpuSlab: this.gpuSlabHolds.has(displaySetId),
     };
   }
 

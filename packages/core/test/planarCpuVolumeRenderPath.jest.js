@@ -475,6 +475,24 @@ describe('CanvasCpuSliceRenderPath', () => {
   });
 
   it('draws a coarse slab, never the plain slice, for a slab beyond the work done at once, then the slab sampled in steps at rest', async () => {
+    const planar = getConfiguration().rendering.planar;
+    const { cpuSlab } = planar;
+
+    planar.cpuSlab = { ...cpuSlab, maxVoxelSamples: 0 };
+
+    try {
+      await drawsCoarseSlabThenStepsAtRest();
+    } finally {
+      planar.cpuSlab = cpuSlab;
+    }
+  });
+
+  /**
+   * Mounts a slab far thicker than the volume, which the work at once does
+   * not cover, and checks that the first draw is a coarse slab and the draw
+   * at rest the slab.
+   */
+  async function drawsCoarseSlabThenStepsAtRest() {
     const { attachment, rendering } = await mount({
       canvas: createCanvas(8, 8),
       camera: axialCamera(1),
@@ -495,6 +513,26 @@ describe('CanvasCpuSliceRenderPath', () => {
 
     jest.advanceTimersByTime(CPU_SLICE_REST_DELAY_MS);
     jest.runAllTimers();
+    rendering.refreshFidelity();
+
+    expect(
+      lastDrawnPixels().every((value) => Math.floor(value / 100) === 3)
+    ).toBe(true);
+    expect(rendering.qualityPending).toBe(false);
+  }
+
+  it('draws the full slab of a plane of the voxel grid within the work bound of rendering.planar.cpuSlab at once, with no coarse slab', async () => {
+    const { attachment, rendering } = await mount({
+      canvas: createCanvas(8, 8),
+      camera: axialCamera(1),
+      appearance: {
+        interpolationType: InterpolationType.NEAREST,
+        slabThickness: 2e5,
+        blendMode: BlendModes.MAXIMUM_INTENSITY_BLEND,
+      },
+    });
+
+    attachment.render();
     rendering.refreshFidelity();
 
     expect(

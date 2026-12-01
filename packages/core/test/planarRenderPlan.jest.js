@@ -13,6 +13,7 @@ import { PlanarRenderModeId } from '../src/RenderingEngine/Viewports/Planar/plan
 import cache from '../src/cache/cache';
 import eventTarget from '../src/eventTarget';
 import {
+  getConfiguration,
   hasLostContext,
   recordLostContext,
   recordVolumeTextureFailure,
@@ -29,7 +30,9 @@ import {
   PlanarRenderPathDecisionService,
   getGpuVolumePathLimit,
 } from '../src/RenderingEngine/Viewports/Planar/PlanarRenderPathDecisionService';
-import PlanarViewport from '../src/RenderingEngine/Viewports/Planar/PlanarViewport';
+import PlanarViewport, {
+  CPU_SLAB_RETURN_DELAY_MS,
+} from '../src/RenderingEngine/Viewports/Planar/PlanarViewport';
 import renderingEngineCache from '../src/RenderingEngine/renderingEngineCache';
 import { collectBindingFacts } from '../src/RenderingEngine/helpers/stats/collectBindingFacts';
 import {
@@ -114,8 +117,8 @@ function createVolume(
   };
 }
 
-const mip10 = {
-  slabThickness: 10,
+const mip20 = {
+  slabThickness: 20,
   blendMode: BlendModes.MAXIMUM_INTENSITY_BLEND,
 };
 
@@ -231,7 +234,7 @@ describe('the reason of each decision', () => {
   }
 
   it('says slice first off and slab, and nothing for a plain slice', () => {
-    expect(decide(ct, { sliceFirst: false, ...mip10 })).toEqual([
+    expect(decide(ct, { sliceFirst: false, ...mip20 })).toEqual([
       PlanarRenderModeId.VTK_GPU_VOLUME_SLICE,
       'sliceFirstOff',
     ]);
@@ -239,7 +242,7 @@ describe('the reason of each decision', () => {
       PlanarRenderModeId.VTK_CPU_SLICE,
       undefined,
     ]);
-    expect(decide(ct, { sliceFirst: true, ...mip10 })).toEqual([
+    expect(decide(ct, { sliceFirst: true, ...mip20 })).toEqual([
       PlanarRenderModeId.VTK_GPU_VOLUME_SLICE,
       'slab',
     ]);
@@ -248,11 +251,11 @@ describe('the reason of each decision', () => {
   it('moves only the float layer on a device that cannot filter float textures', () => {
     setProfile(PHONE);
 
-    expect(decide(pt, { sliceFirst: true, ...mip10 })).toEqual([
+    expect(decide(pt, { sliceFirst: true, ...mip20 })).toEqual([
       PlanarRenderModeId.VTK_CPU_SLICE,
       'floatFilter',
     ]);
-    expect(decide(ct, { sliceFirst: true, ...mip10 })).toEqual([
+    expect(decide(ct, { sliceFirst: true, ...mip20 })).toEqual([
       PlanarRenderModeId.VTK_GPU_VOLUME_SLICE,
       'slab',
     ]);
@@ -261,15 +264,15 @@ describe('the reason of each decision', () => {
   it('samples the slab of a volume larger than the largest 3D texture', () => {
     setProfile({ ...DESKTOP, max3DTextureSize: 256 });
 
-    expect(decide(big, { sliceFirst: true, ...mip10 })).toEqual([
+    expect(decide(big, { sliceFirst: true, ...mip20 })).toEqual([
       PlanarRenderModeId.VTK_CPU_SLICE,
       'textureSize',
     ]);
-    expect(decide(ct, { sliceFirst: true, ...mip10 })).toEqual([
+    expect(decide(ct, { sliceFirst: true, ...mip20 })).toEqual([
       PlanarRenderModeId.VTK_GPU_VOLUME_SLICE,
       'slab',
     ]);
-    expect(decide(big, { sliceFirst: false, ...mip10 })).toEqual([
+    expect(decide(big, { sliceFirst: false, ...mip20 })).toEqual([
       PlanarRenderModeId.VTK_GPU_VOLUME_SLICE,
       'sliceFirstOff',
     ]);
@@ -278,25 +281,25 @@ describe('the reason of each decision', () => {
   it('samples the slab of a volume that the GPU settings would reduce, unless the application asked for reduced textures', () => {
     setGpuSettingsPreset('low');
 
-    expect(decide(big, { sliceFirst: true, ...mip10 })).toEqual([
+    expect(decide(big, { sliceFirst: true, ...mip20 })).toEqual([
       PlanarRenderModeId.VTK_CPU_SLICE,
       'textureReduced',
     ]);
-    expect(decide(ct, { sliceFirst: true, ...mip10 })).toEqual([
+    expect(decide(ct, { sliceFirst: true, ...mip20 })).toEqual([
       PlanarRenderModeId.VTK_GPU_VOLUME_SLICE,
       'slab',
     ]);
 
     setLossyDownsampling({ final: true });
 
-    expect(decide(big, { sliceFirst: true, ...mip10 })).toEqual([
+    expect(decide(big, { sliceFirst: true, ...mip20 })).toEqual([
       PlanarRenderModeId.VTK_GPU_VOLUME_SLICE,
       'slab',
     ]);
 
     setProfile({ ...DESKTOP, max3DTextureSize: 128 });
 
-    expect(decide(big, { sliceFirst: true, ...mip10 })).toEqual([
+    expect(decide(big, { sliceFirst: true, ...mip20 })).toEqual([
       PlanarRenderModeId.VTK_CPU_SLICE,
       'textureSize',
     ]);
@@ -305,18 +308,18 @@ describe('the reason of each decision', () => {
   it('samples the slab of a volume whose 3D texture failed until retryGpu', () => {
     recordVolumeTextureFailure('ct-volume');
 
-    expect(decide(ct, { sliceFirst: true, ...mip10 })).toEqual([
+    expect(decide(ct, { sliceFirst: true, ...mip20 })).toEqual([
       PlanarRenderModeId.VTK_CPU_SLICE,
       'textureFailed',
     ]);
-    expect(decide(pt, { sliceFirst: true, ...mip10 })).toEqual([
+    expect(decide(pt, { sliceFirst: true, ...mip20 })).toEqual([
       PlanarRenderModeId.VTK_GPU_VOLUME_SLICE,
       'slab',
     ]);
 
     retryGpu();
 
-    expect(decide(ct, { sliceFirst: true, ...mip10 })).toEqual([
+    expect(decide(ct, { sliceFirst: true, ...mip20 })).toEqual([
       PlanarRenderModeId.VTK_GPU_VOLUME_SLICE,
       'slab',
     ]);
@@ -546,11 +549,11 @@ describe('PlanarViewport render plan', () => {
     await mountFusion();
     events.length = 0;
 
-    await setSlab(mip10);
+    await setSlab(mip20);
 
     expect(planOf()).toEqual([
-      [ctId, 'texture3d', 10, 'webgl', 'gpu', 'slab'],
-      [ptId, 'gather', 10, 'webgl', 'gpu', 'floatFilter'],
+      [ctId, 'texture3d', 20, 'webgl', 'gpu', 'slab'],
+      [ptId, 'gather', 20, 'webgl', 'gpu', 'floatFilter'],
     ]);
     expect(eventsOf(ctId).length).toBe(1);
     expect(eventsOf(ptId).length).toBe(1);
@@ -565,11 +568,11 @@ describe('PlanarViewport render plan', () => {
     events.length = 0;
     mountedModes.length = 0;
 
-    await setSlab(mip10);
+    await setSlab(mip20);
 
     expect(planOf()).toEqual([
-      [ctId, 'gather', 10, 'webgl', 'gpu', 'floatFilter'],
-      [ptId, 'gather', 10, 'webgl', 'gpu', 'floatFilter'],
+      [ctId, 'gather', 20, 'webgl', 'gpu', 'floatFilter'],
+      [ptId, 'gather', 20, 'webgl', 'gpu', 'floatFilter'],
     ]);
     expect(mountedModes).toEqual([]);
     expect(eventsOf(ctId).length).toBe(1);
@@ -585,7 +588,7 @@ describe('PlanarViewport render plan', () => {
 
   it('sends a layer whose 3D texture failed to the CPU slab, keeps it there, and goes back up only on retryGpu', async () => {
     await mountFusion();
-    await setSlab(mip10);
+    await setSlab(mip20);
     events.length = 0;
     mountedModes.length = 0;
 
@@ -596,7 +599,7 @@ describe('PlanarViewport render plan', () => {
     expect(planOf()[0]).toEqual([
       ctId,
       'gather',
-      10,
+      20,
       'webgl',
       'gpu',
       'textureFailed',
@@ -605,9 +608,9 @@ describe('PlanarViewport render plan', () => {
     expect(eventsOf(ptId).length).toBe(0);
 
     await setSlab({ slabThickness: 0 });
-    await setSlab(mip10);
+    await setSlab(mip20);
     await setSlab({ slabThickness: 0 });
-    await setSlab(mip10);
+    await setSlab(mip20);
 
     expect(planOf()[0][5]).toBe('textureFailed');
     expect(
@@ -624,7 +627,7 @@ describe('PlanarViewport render plan', () => {
     expect(planOf()[0]).toEqual([
       ctId,
       'texture3d',
-      10,
+      20,
       'webgl',
       'gpu',
       'slab',
@@ -637,16 +640,16 @@ describe('PlanarViewport render plan', () => {
     failingMode = PlanarRenderModeId.VTK_GPU_VOLUME_SLICE;
     jest.spyOn(console, 'error').mockImplementation(() => undefined);
 
-    await setSlab(mip10);
+    await setSlab(mip20);
 
     const ct = viewport.bindings.get(ctId);
     const lastProps = ct.updateAppearance.mock.calls.at(-1)[0];
 
     expect(ct.rendering.renderMode).toBe(PlanarRenderModeId.VTK_CPU_SLICE);
-    expect(lastProps.slabThickness).toBe(10);
+    expect(lastProps.slabThickness).toBe(20);
     expect(lastProps.blendMode).toBe(BlendModes.MAXIMUM_INTENSITY_BLEND);
     expect(viewport.withheldSlabByBinding.has(ct)).toBe(false);
-    expect(planOf()[0].slice(0, 3)).toEqual([ctId, 'gather', 10]);
+    expect(planOf()[0].slice(0, 3)).toEqual([ctId, 'gather', 20]);
     expect(eventsOf(ctId).at(-1).current).toEqual(viewport.getRenderPlan()[0]);
   });
 
@@ -655,12 +658,12 @@ describe('PlanarViewport render plan', () => {
     failLoads = true;
     jest.spyOn(console, 'error').mockImplementation(() => undefined);
 
-    await setSlab(mip10);
+    await setSlab(mip20);
 
     const ct = viewport.bindings.get(ctId);
 
     expect(ct.rendering.renderMode).toBe(PlanarRenderModeId.VTK_CPU_SLICE);
-    expect(ct.updateAppearance.mock.calls.at(-1)[0].slabThickness).toBe(10);
+    expect(ct.updateAppearance.mock.calls.at(-1)[0].slabThickness).toBe(20);
     expect(viewport.withheldSlabByBinding.has(ct)).toBe(false);
   });
 
@@ -727,16 +730,16 @@ describe('PlanarViewport render plan', () => {
   it('gives the slab in mm and fires RENDER_PLAN_CHANGED for a new thickness on the 3D texture, with no remount', async () => {
     setProfile(DESKTOP);
     await mountFusion();
-    await setSlab(mip10);
+    await setSlab(mip20);
 
     expect(planOf()).toEqual([
-      [ctId, 'texture3d', 10, 'webgl', 'gpu', 'slab'],
-      [ptId, 'texture3d', 10, 'webgl', 'gpu', 'slab'],
+      [ctId, 'texture3d', 20, 'webgl', 'gpu', 'slab'],
+      [ptId, 'texture3d', 20, 'webgl', 'gpu', 'slab'],
     ]);
 
     events.length = 0;
     mountedModes.length = 0;
-    await setSlab({ ...mip10, slabThickness: 600 });
+    await setSlab({ ...mip20, slabThickness: 600 });
 
     expect(planOf().map(([, reslice, slab]) => [reslice, slab])).toEqual([
       ['texture3d', 600],
@@ -746,19 +749,235 @@ describe('PlanarViewport render plan', () => {
     expect(
       events.map((e) => [e.displaySetId, e.previous.slab, e.current.slab])
     ).toEqual([
-      [ctId, 10, 600],
-      [ptId, 10, 600],
+      [ctId, 20, 600],
+      [ptId, 20, 600],
     ]);
   });
 
   it('gives no slab for a thickness of one sample along the normal, which the CPU still reads as a plane', async () => {
     await mountFusion();
-    await setSlab({ ...mip10, slabThickness: 0.5 });
+    await setSlab({ ...mip20, slabThickness: 0.5 });
 
     expect(planOf()).toEqual([
       [ctId, 'gather', 0, 'webgl', 'gpu', undefined],
       [ptId, 'gather', 0, 'webgl', 'gpu', undefined],
     ]);
+  });
+
+  const gpuMountsOf = (displaySetId) =>
+    mountedModes.filter(
+      ([id, mode]) =>
+        id === displaySetId && mode === PlanarRenderModeId.VTK_GPU_VOLUME_SLICE
+    ).length;
+
+  it('computes a slab of up to 10 mm on the CPU: gather on a plane of the voxel grid, also of the images, resample on any other plane, with no 3D texture', async () => {
+    setProfile(DESKTOP);
+    await mountFusion();
+    mountedModes.length = 0;
+
+    [
+      BlendModes.MAXIMUM_INTENSITY_BLEND,
+      BlendModes.MINIMUM_INTENSITY_BLEND,
+      BlendModes.AVERAGE_INTENSITY_BLEND,
+    ].forEach((blendMode) => {
+      [4, 5, 10].forEach((slabThickness) => {
+        viewport.setDisplaySetAppearance(ctId, { slabThickness, blendMode });
+        viewport.setDisplaySetAppearance(ptId, { slabThickness, blendMode });
+
+        expect(planOf()).toEqual([
+          [ctId, 'gather', slabThickness, 'webgl', 'gpu', undefined],
+          [ptId, 'gather', slabThickness, 'webgl', 'gpu', undefined],
+        ]);
+      });
+    });
+
+    viewport.setViewState({ orientation: OrientationAxis.AXIAL });
+    await flush();
+
+    expect(planOf().map(([, reslice, slab]) => [reslice, slab])).toEqual([
+      ['gather', 10],
+      ['gather', 10],
+    ]);
+
+    viewport.setViewState({
+      orientation: {
+        viewPlaneNormal: [Math.cos(0.35), Math.sin(0.35), 0],
+        viewUp: [0, 0, 1],
+      },
+    });
+    await flush();
+
+    expect(planOf().map(([, reslice, slab]) => [reslice, slab])).toEqual([
+      ['resample', 10],
+      ['resample', 10],
+    ]);
+    expect(mountedModes).toEqual([]);
+
+    await setSlab({ ...mip20, slabThickness: 10.5 });
+
+    expect(planOf()).toEqual([
+      [ctId, 'texture3d', 10.5, 'webgl', 'gpu', 'slab'],
+      [ptId, 'texture3d', 10.5, 'webgl', 'gpu', 'slab'],
+    ]);
+    expect(gpuMountsOf(ctId)).toBe(1);
+  });
+
+  it('sends a slab under the threshold whose work is over rendering.planar.cpuSlab.maxVoxelSamples to the 3D texture, with the reason slabWork', async () => {
+    const planar = getConfiguration().rendering.planar;
+    const { cpuSlab } = planar;
+
+    setProfile(DESKTOP);
+    await mountFusion();
+
+    try {
+      planar.cpuSlab = { ...cpuSlab, maxVoxelSamples: 128 * 128 * 3 };
+      await setSlab({ ...mip20, slabThickness: 5 });
+
+      expect(planOf().map((layer) => layer.slice(1))).toEqual([
+        ['texture3d', 5, 'webgl', 'gpu', 'slabWork'],
+        ['texture3d', 5, 'webgl', 'gpu', 'slabWork'],
+      ]);
+    } finally {
+      planar.cpuSlab = cpuSlab;
+    }
+  });
+
+  it("keeps today's rule with a threshold of 0: every slab on the 3D texture", async () => {
+    const planar = getConfiguration().rendering.planar;
+    const { cpuSlab } = planar;
+
+    setProfile(DESKTOP);
+    await mountFusion();
+
+    try {
+      planar.cpuSlab = { ...cpuSlab, maxThicknessMm: 0 };
+      await setSlab({ ...mip20, slabThickness: 4 });
+
+      expect(planOf().map((layer) => layer.slice(1))).toEqual([
+        ['texture3d', 4, 'webgl', 'gpu', 'slab'],
+        ['texture3d', 4, 'webgl', 'gpu', 'slab'],
+      ]);
+    } finally {
+      planar.cpuSlab = cpuSlab;
+    }
+  });
+
+  it('fires one RENDER_PLAN_CHANGED for each layer when a slab crosses the threshold', async () => {
+    setProfile(DESKTOP);
+    await mountFusion();
+    await setSlab({ ...mip20, slabThickness: 9 });
+    events.length = 0;
+
+    await setSlab({ ...mip20, slabThickness: 11 });
+
+    expect(
+      events.map((e) => [
+        e.displaySetId,
+        e.previous.reslice,
+        e.previous.slab,
+        e.current.reslice,
+        e.current.slab,
+        e.reason,
+      ])
+    ).toEqual([
+      [ctId, 'gather', 9, 'texture3d', 11, 'slab'],
+      [ptId, 'gather', 9, 'texture3d', 11, 'slab'],
+    ]);
+  });
+
+  it('mounts the 3D texture once while a slab handle is dragged from 2 mm to 20 mm and back, draws every step, and goes back to the CPU when the slab rests under the threshold', async () => {
+    jest.useFakeTimers();
+
+    try {
+      [ct, pt].forEach((volume) => {
+        volume.spacing.splice(0, 3, 1, 1, 1);
+        volume.imageData.setSpacing(volume.spacing);
+      });
+      setProfile(DESKTOP);
+      await mountFusion();
+      mountedModes.length = 0;
+
+      const up = [2, 4, 6, 8, 10, 12, 14, 16, 18, 20];
+      const steps = [...up, ...up.slice(0, -1).reverse()];
+      const removedGpu = [];
+
+      for (const slabThickness of steps) {
+        const before = viewport.bindings.get(ctId);
+
+        await setSlab({
+          slabThickness,
+          blendMode: BlendModes.MAXIMUM_INTENSITY_BLEND,
+        });
+        jest.advanceTimersByTime(100);
+
+        const binding = viewport.bindings.get(ctId);
+
+        if (
+          before !== binding &&
+          before.rendering.renderMode ===
+            PlanarRenderModeId.VTK_GPU_VOLUME_SLICE
+        ) {
+          removedGpu.push(slabThickness);
+        }
+
+        expect(
+          binding.updateAppearance.mock.calls.at(-1)[0].slabThickness
+        ).toBe(slabThickness);
+        expect(planOf()[0][2]).toBe(slabThickness);
+      }
+
+      expect(gpuMountsOf(ctId)).toBe(1);
+      expect(removedGpu).toEqual([]);
+      expect(planOf()[0].slice(1)).toEqual([
+        'texture3d',
+        2,
+        'webgl',
+        'gpu',
+        'slab',
+      ]);
+
+      await setSlab({
+        slabThickness: 4,
+        blendMode: BlendModes.MAXIMUM_INTENSITY_BLEND,
+      });
+      jest.advanceTimersByTime(CPU_SLAB_RETURN_DELAY_MS - 1);
+      await flush();
+
+      expect(planOf()[0][1]).toBe('texture3d');
+
+      jest.advanceTimersByTime(1);
+      await flush();
+
+      expect(planOf()[0].slice(1)).toEqual([
+        'gather',
+        4,
+        'webgl',
+        'gpu',
+        undefined,
+      ]);
+      expect(gpuMountsOf(ctId)).toBe(1);
+      expect(viewport.bindings.get(ctId).rendering.renderMode).toBe(
+        PlanarRenderModeId.VTK_CPU_SLICE
+      );
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('leaves the 3D texture at once when the slab is turned off', async () => {
+    setProfile(DESKTOP);
+    await mountFusion();
+    await setSlab(mip20);
+    await setSlab({ slabThickness: 0 });
+
+    expect(planOf()[0].slice(1)).toEqual([
+      'gather',
+      0,
+      'webgl',
+      'gpu',
+      undefined,
+    ]);
+    expect(viewport.gpuSlabHolds.size).toBe(0);
   });
 });
 

@@ -2,11 +2,17 @@ import { SlabTypes } from '@kitware/vtk.js/Rendering/Core/ImageResliceMapper/Con
 import { vec3 } from 'gl-matrix';
 import InterpolationType from '../enums/InterpolationType';
 import type BlendModes from '../enums/BlendModes';
-import { SOURCE_SLICE_INDEX_TOLERANCE } from '../RenderingEngine/Viewports/Planar/planarCPUVolumeSamplingUtils';
+import {
+  NEAREST_VOXEL_TIE_EPSILON,
+  SOURCE_SLICE_INDEX_TOLERANCE,
+} from '../RenderingEngine/Viewports/Planar/planarCPUVolumeSamplingUtils';
 import { mapBlendModeToSlabType } from '../RenderingEngine/Viewports/Planar/planarVolumeSliceBlendMode';
 import type { IImageVolume, PixelDataTypedArray, Point3 } from '../types';
 import sampleVolumeGrid, {
   getFrameArray,
+  getReadableFrames,
+  getWholeSpan,
+  getWholeStepAxis,
   isIndexInsideVolume,
   sampleStraightCutGrid,
 } from './sampleVolumeGrid';
@@ -115,11 +121,14 @@ function stepAlong(start: Point3, direction: Point3, distance: number): Point3 {
  * difference of two voxels.
  */
 function snapToWholeIndex(index: Point3): Point3 {
-  return index.map((value) => {
-    const whole = Math.round(value);
+  return index.map(snapToWholeNumber) as Point3;
+}
 
-    return Math.abs(value - whole) < WHOLE_INDEX_EPSILON ? whole : value;
-  }) as Point3;
+/** One coordinate of `snapToWholeIndex`. */
+function snapToWholeNumber(value: number): number {
+  const whole = Math.round(value);
+
+  return Math.abs(value - whole) < WHOLE_INDEX_EPSILON ? whole : value;
 }
 
 /**
@@ -169,6 +178,42 @@ function snapStraightCutToSlice(
   snapped[fixedAxis] = whole;
 
   return snapped;
+}
+
+/**
+ * The continuous voxel index of the first pixel of the layer of a slab that
+ * lies `offset` mm along the normal from the plane of a grid, snapped
+ * (`snapToWholeIndex`); for a straight cut (`straightAxis`, from
+ * `getStraightSlabAxis`, -1 for any other grid) its coordinate on the slab
+ * axis is also moved onto a whole number within SOURCE_SLICE_INDEX_TOLERANCE,
+ * as the plane itself is (`snapStraightCutToSlice`). The layers of a slab
+ * that steps by the voxels lie whole multiples of the voxel spacing along the
+ * normal apart, but the volume holds its spacing in double precision and
+ * vtk.js its index matrix in single precision, so each step misses a voxel
+ * centre by about 1e-8 of a voxel: without the move each layer would mix two
+ * planes with a weight of about 1e-8, at the cost of a mix. The move changes a
+ * sample by at most the tolerance times the difference of two voxels.
+ */
+function getSlabLayerStart(
+  grid: SliceGrid,
+  offset: number,
+  straightAxis: number
+): Point3 {
+  const start = snapToWholeIndex([
+    grid.startIndex[0] + offset * grid.normalStep[0],
+    grid.startIndex[1] + offset * grid.normalStep[1],
+    grid.startIndex[2] + offset * grid.normalStep[2],
+  ]);
+
+  if (straightAxis >= 0) {
+    const whole = Math.round(start[straightAxis]);
+
+    if (Math.abs(start[straightAxis] - whole) <= SOURCE_SLICE_INDEX_TOLERANCE) {
+      start[straightAxis] = whole;
+    }
+  }
+
+  return start;
 }
 
 /**
@@ -540,6 +585,33 @@ function getEvenSlabSampleCount(
 }
 
 /**
+ * The sample spacing along the normal of a slab that steps by the voxels
+ * (`VolumeSliceSlab.sampleSpacing`): the voxel spacing along the normal
+ * (`spacingAlongNormal`), when its even samples are fewer than the samples of
+ * the vtk.js image reslice mapper (`getSlabSampleOffsets`), else undefined,
+ * for the positions of the mapper. The even samples reach as far as the
+ * mapper's. A slab of a plane of the voxel grid then reads the voxels
+ * themselves: the samples lie on voxel centres, one per voxel along the
+ * normal, apart from the farthest pair. That holds also where the spacing
+ * along the normal is the smallest spacing, where the mapper would take every
+ * sample halfway between two voxels.
+ */
+function getVoxelStepSlabSpacing(
+  volume: IImageVolume,
+  thickness: number,
+  spacingAlongNormal: number
+): number | undefined {
+  if (!(spacingAlongNormal > 0)) {
+    return;
+  }
+
+  return getEvenSlabSampleCount(volume, thickness, spacingAlongNormal) <
+    getSlabSampleOffsets(volume, thickness).length
+    ? spacingAlongNormal
+    : undefined;
+}
+
+/**
  * Returns the offsets of a slab whose samples lie evenly along the normal
  * (`VolumeSliceSlab.sampleSpacing`): 0, then the pairs -k and +k times the
  * spacing below the reach of the samples of the vtk.js mapper, then the pair
@@ -885,12 +957,9 @@ function sampleSlab(
   const layer = new Float64Array(valueCount);
   const isSum = slabType === SlabTypes.MEAN || slabType === SlabTypes.SUM;
   const isMax = slabType === SlabTypes.MAX;
+  const straightAxis = getStraightSlabAxis(grid, width, height);
   const sampleLayer = (offset: number, target: Float64Array): Point3 => {
-    const startIndex = snapToWholeIndex([
-      grid.startIndex[0] + offset * grid.normalStep[0],
-      grid.startIndex[1] + offset * grid.normalStep[1],
-      grid.startIndex[2] + offset * grid.normalStep[2],
-    ]);
+    const startIndex = getSlabLayerStart(grid, offset, straightAxis);
 
     sampleVolumeGrid({
       volume,
@@ -956,6 +1025,1299 @@ function sampleSlab(
 }
 
 /**
+ * How the slab loops combine the layers after the first of a pixel: keep the
+ * larger value, keep the smaller value, or add. Plain numbers, so a loop
+ * compares a constant and reads no object.
+ */
+const COMBINE_MAXIMUM = 0;
+const COMBINE_MINIMUM = 1;
+const COMBINE_SUM = 2;
+
+/**
+ * The scratch arrays of the slab loops: one row of combined values, missing
+ * samples and pixels outside the volume, the tables of the layers of a
+ * straight slab (where each layer reads, and its two weights), and the voxel
+ * indices of the layers of an oblique slab. They grow to the largest slab sampled and are kept, so a slab
+ * of a size seen before makes no array. `slabFrames` holds the frames that one
+ * slab reads while it runs, and is emptied after, so it keeps no volume.
+ */
+let slabRowValues = new Float64Array(0);
+let slabRowMissing = new Uint32Array(0);
+let slabRowOutside = new Uint8Array(0);
+let slabRowSamples = new Float64Array(0);
+let slabLayerReads = new Int32Array(0);
+let slabLayerWeights = new Float64Array(0);
+let slabLayerIndices = new Float64Array(0);
+const slabFrames: PixelDataTypedArray[] = [];
+
+/**
+ * The scratch rows of a slab, at least `length` long: the combined values,
+ * the missing samples and, for an oblique slab, the pixels whose plane lies
+ * outside the volume and the samples of one layer.
+ */
+function getSlabRows(length: number): {
+  values: Float64Array;
+  missing: Uint32Array;
+  outside: Uint8Array;
+  samples: Float64Array;
+} {
+  if (slabRowValues.length < length) {
+    slabRowValues = new Float64Array(length);
+    slabRowMissing = new Uint32Array(length);
+    slabRowOutside = new Uint8Array(length);
+    slabRowSamples = new Float64Array(length);
+  }
+
+  return {
+    values: slabRowValues,
+    missing: slabRowMissing,
+    outside: slabRowOutside,
+    samples: slabRowSamples,
+  };
+}
+
+/**
+ * The scratch tables of the layers of a straight slab, two entries per
+ * layer: where the layer reads its lower and its upper plane, and the weight
+ * of its upper plane and of its lower plane.
+ */
+function getSlabLayerTables(layerCount: number): {
+  reads: Int32Array;
+  weights: Float64Array;
+} {
+  if (slabLayerReads.length < 2 * layerCount) {
+    slabLayerReads = new Int32Array(2 * layerCount);
+    slabLayerWeights = new Float64Array(2 * layerCount);
+  }
+
+  return { reads: slabLayerReads, weights: slabLayerWeights };
+}
+
+/** The scratch of the voxel indices of the layers, at least `length` long. */
+function getSlabLayerIndices(length: number): Float64Array {
+  if (slabLayerIndices.length < length) {
+    slabLayerIndices = new Float64Array(length);
+  }
+
+  return slabLayerIndices;
+}
+
+/** How the layers of a slab type combine after the first. */
+function getSlabCombine(slabType: SlabTypes): number {
+  if (slabType === SlabTypes.MAX) {
+    return COMBINE_MAXIMUM;
+  }
+
+  return slabType === SlabTypes.MIN ? COMBINE_MINIMUM : COMBINE_SUM;
+}
+
+/**
+ * Combines one layer of a straight slab into a row of values: `count` voxels
+ * read from `low` from `lowOffset` on, `offsetStep` apart, and, with a weight
+ * above 0, mixed with the voxels of `high` from `highOffset` on as
+ * `sampleVolumeGrid` mixes the two planes of a straight cut (`keep` is
+ * 1 - weight). The first layer sets the values (a sum starts at 0 and counts
+ * a NaN as missing); the others keep the larger, keep the smaller, or add,
+ * with the NaN rules of `combineMaximum`, `combineMinimum` and `addToSums`.
+ * One loop per case, so no call is made per voxel. It suits a slab whose
+ * layers lie in other rows or frames than the row of values (a coronal or an
+ * axial slab of an axial series): each layer reads its voxels one after the
+ * other, while the row of values stays in the cache.
+ */
+function combineSlabRow(
+  values: Float64Array,
+  missing: Uint32Array,
+  combine: number,
+  first: boolean,
+  low: PixelDataTypedArray,
+  high: PixelDataTypedArray,
+  lowOffset: number,
+  highOffset: number,
+  offsetStep: number,
+  count: number,
+  weight: number,
+  keep: number
+): void {
+  let read = lowOffset;
+  let readHigh = highOffset;
+
+  if (weight > 0) {
+    if (first && combine !== COMBINE_SUM) {
+      for (let index = 0; index < count; index++) {
+        values[index] = low[read] * keep + high[readHigh] * weight;
+        read += offsetStep;
+        readHigh += offsetStep;
+      }
+    } else if (first) {
+      for (let index = 0; index < count; index++) {
+        const value = low[read] * keep + high[readHigh] * weight;
+
+        values[index] = value === value ? 0 + value : 0;
+        missing[index] = value === value ? 0 : 1;
+        read += offsetStep;
+        readHigh += offsetStep;
+      }
+    } else if (combine === COMBINE_MAXIMUM) {
+      for (let index = 0; index < count; index++) {
+        const value = low[read] * keep + high[readHigh] * weight;
+        const current = values[index];
+
+        if (value > current || current !== current) {
+          values[index] = value;
+        }
+
+        read += offsetStep;
+        readHigh += offsetStep;
+      }
+    } else if (combine === COMBINE_MINIMUM) {
+      for (let index = 0; index < count; index++) {
+        const value = low[read] * keep + high[readHigh] * weight;
+        const current = values[index];
+
+        if (value < current || current !== current) {
+          values[index] = value;
+        }
+
+        read += offsetStep;
+        readHigh += offsetStep;
+      }
+    } else {
+      for (let index = 0; index < count; index++) {
+        const value = low[read] * keep + high[readHigh] * weight;
+
+        if (value === value) {
+          values[index] += value;
+        } else {
+          missing[index]++;
+        }
+
+        read += offsetStep;
+        readHigh += offsetStep;
+      }
+    }
+
+    return;
+  }
+
+  if (first && combine !== COMBINE_SUM) {
+    for (let index = 0; index < count; index++) {
+      values[index] = low[read];
+      read += offsetStep;
+    }
+  } else if (first) {
+    for (let index = 0; index < count; index++) {
+      const value = low[read];
+
+      values[index] = value === value ? 0 + value : 0;
+      missing[index] = value === value ? 0 : 1;
+      read += offsetStep;
+    }
+  } else if (combine === COMBINE_MAXIMUM) {
+    for (let index = 0; index < count; index++) {
+      const value = low[read];
+      const current = values[index];
+
+      if (value > current || current !== current) {
+        values[index] = value;
+      }
+
+      read += offsetStep;
+    }
+  } else if (combine === COMBINE_MINIMUM) {
+    for (let index = 0; index < count; index++) {
+      const value = low[read];
+      const current = values[index];
+
+      if (value < current || current !== current) {
+        values[index] = value;
+      }
+
+      read += offsetStep;
+    }
+  } else {
+    for (let index = 0; index < count; index++) {
+      const value = low[read];
+
+      if (value === value) {
+        values[index] += value;
+      } else {
+        missing[index]++;
+      }
+
+      read += offsetStep;
+    }
+  }
+}
+
+/**
+ * Combines one layer after the first of a straight slab into a row of values,
+ * as `combineSlabRow` does, for frames of whole numbers (no NaN, no negative
+ * zero): the larger and the smaller value with `Math.max` and `Math.min`,
+ * which compile to code without a branch (see `combineSlabPixelRun`), and a
+ * sum with no test for a missing sample, which such frames never have. The
+ * values are those of `combineSlabRow`.
+ */
+function combineSlabRowOfIntegers(
+  values: Float64Array,
+  combine: number,
+  low: PixelDataTypedArray,
+  high: PixelDataTypedArray,
+  lowOffset: number,
+  highOffset: number,
+  offsetStep: number,
+  count: number,
+  weight: number,
+  keep: number
+): void {
+  let read = lowOffset;
+  let readHigh = highOffset;
+
+  if (weight > 0) {
+    if (combine === COMBINE_MAXIMUM) {
+      for (let index = 0; index < count; index++) {
+        values[index] = Math.max(
+          values[index],
+          low[read] * keep + high[readHigh] * weight
+        );
+        read += offsetStep;
+        readHigh += offsetStep;
+      }
+    } else if (combine === COMBINE_MINIMUM) {
+      for (let index = 0; index < count; index++) {
+        values[index] = Math.min(
+          values[index],
+          low[read] * keep + high[readHigh] * weight
+        );
+        read += offsetStep;
+        readHigh += offsetStep;
+      }
+    } else {
+      for (let index = 0; index < count; index++) {
+        values[index] += low[read] * keep + high[readHigh] * weight;
+        read += offsetStep;
+        readHigh += offsetStep;
+      }
+    }
+
+    return;
+  }
+
+  if (combine === COMBINE_MAXIMUM) {
+    for (let index = 0; index < count; index++) {
+      values[index] = Math.max(values[index], low[read]);
+      read += offsetStep;
+    }
+  } else if (combine === COMBINE_MINIMUM) {
+    for (let index = 0; index < count; index++) {
+      values[index] = Math.min(values[index], low[read]);
+      read += offsetStep;
+    }
+  } else {
+    for (let index = 0; index < count; index++) {
+      values[index] += low[read];
+      read += offsetStep;
+    }
+  }
+}
+
+/**
+ * Combines every layer of a straight slab for `count` pixels of one row of
+ * values, pixel by pixel, when the layers of a pixel lie next to each other
+ * in one row of one frame (a sagittal slab of an axial series): pixel
+ * `index` reads `frame` from `offset + index * offsetStep`, each layer at its
+ * place in the row (`reads`, the lower and the upper plane) with its weights
+ * (`weights`, upper then lower), as `combineSlabRow` reads it. So the voxels
+ * of a pixel are read together, from one or two lines of the cache, as the
+ * benchmark prototype read them. The values and the missing samples of the
+ * row are written as `combineSlabRow` leaves them.
+ */
+function combineSlabPixels(
+  values: Float64Array,
+  missing: Uint32Array,
+  combine: number,
+  frame: PixelDataTypedArray,
+  offset: number,
+  offsetStep: number,
+  count: number,
+  reads: Int32Array,
+  weights: Float64Array,
+  layerCount: number
+): void {
+  let base = offset;
+
+  for (let index = 0; index < count; index++) {
+    const firstWeight = weights[0];
+    let combined =
+      firstWeight > 0
+        ? frame[base + reads[0]] * weights[1] +
+          frame[base + reads[1]] * firstWeight
+        : frame[base + reads[0]];
+    let missed = 0;
+
+    if (combine === COMBINE_MAXIMUM) {
+      for (let layer = 1; layer < layerCount; layer++) {
+        const weight = weights[2 * layer];
+        const value =
+          weight > 0
+            ? frame[base + reads[2 * layer]] * weights[2 * layer + 1] +
+              frame[base + reads[2 * layer + 1]] * weight
+            : frame[base + reads[2 * layer]];
+
+        if (value > combined || combined !== combined) {
+          combined = value;
+        }
+      }
+    } else if (combine === COMBINE_MINIMUM) {
+      for (let layer = 1; layer < layerCount; layer++) {
+        const weight = weights[2 * layer];
+        const value =
+          weight > 0
+            ? frame[base + reads[2 * layer]] * weights[2 * layer + 1] +
+              frame[base + reads[2 * layer + 1]] * weight
+            : frame[base + reads[2 * layer]];
+
+        if (value < combined || combined !== combined) {
+          combined = value;
+        }
+      }
+    } else {
+      missed = combined === combined ? 0 : 1;
+      combined = combined === combined ? 0 + combined : 0;
+
+      for (let layer = 1; layer < layerCount; layer++) {
+        const weight = weights[2 * layer];
+        const value =
+          weight > 0
+            ? frame[base + reads[2 * layer]] * weights[2 * layer + 1] +
+              frame[base + reads[2 * layer + 1]] * weight
+            : frame[base + reads[2 * layer]];
+
+        if (value === value) {
+          combined += value;
+        } else {
+          missed++;
+        }
+      }
+    }
+
+    values[index] = combined;
+    missing[index] = missed;
+    base += offsetStep;
+  }
+}
+
+/**
+ * Starts the values of `count` pixels of one row of a straight slab whose
+ * layers lie next to each other in the row of a frame (`combineSlabPixels`),
+ * for frames of whole numbers (no NaN, no negative zero): the maximum, the
+ * minimum or the sum of the run of planes on voxel centres from `runFirst` to
+ * `runLast` of each pixel, read as one loop over neighbour voxels, as the
+ * benchmark prototype read them. `Math.max` and `Math.min` compile to code
+ * without a branch: a comparison that branches on the values of a CT
+ * mispredicts so often that it costs more than the reads (measured in
+ * Chromium on a 10 mm sagittal slab of a 512 x 512 x 600 CT: 28 ms with the
+ * branch, 8 ms without). The maximum and the minimum of a set of whole
+ * numbers do not depend on the order, and a sum of whole numbers is exact in
+ * any order, so these are the values of `combineSlabPixels` before its mixed
+ * layers, which the caller adds after, in their order
+ * (`combineSlabRowOfIntegers`): a loop that mixes the whole numbers of the
+ * run with fractions compiles to slower code. No sample is missing.
+ */
+function combineSlabPixelRun(
+  values: Float64Array,
+  missing: Uint32Array,
+  combine: number,
+  frame: PixelDataTypedArray,
+  offset: number,
+  offsetStep: number,
+  count: number,
+  runFirst: number,
+  runLast: number
+): void {
+  let base = offset;
+
+  if (combine === COMBINE_MAXIMUM) {
+    for (let index = 0; index < count; index++) {
+      const end = base + runLast;
+      let run = frame[base + runFirst];
+
+      for (let read = base + runFirst + 1; read <= end; read++) {
+        run = Math.max(run, frame[read]);
+      }
+
+      values[index] = run;
+      base += offsetStep;
+    }
+  } else if (combine === COMBINE_MINIMUM) {
+    for (let index = 0; index < count; index++) {
+      const end = base + runLast;
+      let run = frame[base + runFirst];
+
+      for (let read = base + runFirst + 1; read <= end; read++) {
+        run = Math.min(run, frame[read]);
+      }
+
+      values[index] = run;
+      base += offsetStep;
+    }
+  } else {
+    for (let index = 0; index < count; index++) {
+      const end = base + runLast;
+      let run = frame[base + runFirst];
+
+      for (let read = base + runFirst + 1; read <= end; read++) {
+        run += frame[read];
+      }
+
+      values[index] = run;
+      base += offsetStep;
+    }
+  }
+
+  missing.fill(0, 0, count);
+}
+
+/**
+ * The run of planes on voxel centres that a straight slab whose layers lie
+ * next to each other in a row of a frame starts with, for
+ * `combineSlabPixelRun`, for frames of whole numbers: the first and the
+ * last place of the run in the row and the first layer after it, when the
+ * layers before `firstMixed` take one plane each with no mix, those planes
+ * are each a neighbour of the next, with no plane twice, and every layer
+ * after them mixes two planes. Undefined otherwise, for `combineSlabPixels`.
+ * The places are whole numbers held as such (no start at an infinity), so the
+ * loop of the run indexes its frame with integers.
+ */
+function getSlabPixelRun(
+  reads: Int32Array,
+  weights: Float64Array,
+  layerCount: number
+): { runFirst: number; runLast: number; firstMixed: number } | undefined {
+  let firstMixed = 0;
+  let runFirst = reads[0];
+  let runLast = reads[0];
+
+  while (firstMixed < layerCount && weights[2 * firstMixed] === 0) {
+    runFirst = Math.min(runFirst, reads[2 * firstMixed]);
+    runLast = Math.max(runLast, reads[2 * firstMixed]);
+    firstMixed++;
+  }
+
+  for (let layer = firstMixed; layer < layerCount; layer++) {
+    if (!(weights[2 * layer] > 0)) {
+      return;
+    }
+  }
+
+  if (firstMixed === 0 || runLast - runFirst + 1 !== firstMixed) {
+    return;
+  }
+
+  for (let layer = 1; layer < firstMixed; layer++) {
+    for (let other = 0; other < layer; other++) {
+      if (reads[2 * layer] === reads[2 * other]) {
+        return;
+      }
+    }
+  }
+
+  return { runFirst, runLast, firstMixed };
+}
+
+/**
+ * The axes of a grid whose slab a gather can read (`gatherStraightSlab`): the
+ * grid steps by whole voxels along two axes of the volume, its columns along
+ * `columnAxis` and its rows along `rowAxis`, starts on a voxel of each, and
+ * its normal follows the third axis, `fixedAxis` (`getStraightSlabAxis`).
+ * Undefined for any other grid.
+ */
+function getStraightSlabAxes(
+  grid: SliceGrid,
+  width: number,
+  height: number
+): { columnAxis: number; rowAxis: number; fixedAxis: number } | undefined {
+  const { startIndex, columnStep, rowStep } = grid;
+  const columnAxis = getWholeStepAxis(columnStep);
+  const rowAxis = getWholeStepAxis(rowStep);
+
+  if (
+    columnAxis === undefined ||
+    rowAxis === undefined ||
+    columnAxis === rowAxis ||
+    !Number.isInteger(startIndex[columnAxis]) ||
+    !Number.isInteger(startIndex[rowAxis])
+  ) {
+    return;
+  }
+
+  const fixedAxis = 3 - columnAxis - rowAxis;
+
+  return getStraightSlabAxis(grid, width, height) === fixedAxis
+    ? { columnAxis, rowAxis, fixedAxis }
+    : undefined;
+}
+
+/**
+ * Samples the slab of a straight cut from the arrays of the frames: the grid
+ * steps by whole voxels along two axes of the volume and starts on a voxel of
+ * each, the normal follows the third axis (`getStraightSlabAxes`), so every
+ * layer of the slab is a plane of the voxel grid, or the mix of the two planes
+ * around it, which a gather reads (`gatherVolumeSlice`). The slab is the
+ * maximum, the minimum or the mean of those gathered planes, built one row of
+ * the slice at a time in tight loops over the typed arrays: pixel by pixel
+ * when the layers of a pixel lie next to each other in a row of a frame
+ * (`combineSlabPixels`), layer by layer otherwise (`combineSlabRow`). No call
+ * is made per voxel and no array beyond the kept scratch.
+ *
+ * It gives the values of the layer-by-layer loop (`sampleSlab`) bit for bit:
+ * each layer starts where that loop starts it (`getSlabLayerStart`), is read
+ * as `sampleVolumeGrid` reads a straight cut, and is combined in the same
+ * order with the same NaN rules; a layer outside the volume along the normal
+ * gives nothing, and a
+ * pixel whose plane lies outside the volume gets the outside value. Returns
+ * false, with the pixels not all written, for any other slice: a grid that is
+ * not such a cut, a layer whose start leaves the voxels of the plane, a
+ * volume of several components, or a frame held in no array. The places and
+ * steps that the loops index the frames with are held as integers (`| 0`, of
+ * whole numbers): the grid holds them as floating point numbers, and a loop
+ * that indexes a typed array with one runs at half the speed.
+ */
+function gatherStraightSlab(
+  volume: IImageVolume,
+  geometry: VolumeSliceGeometry,
+  plan: SlicePlan,
+  interpolationType: InterpolationType,
+  pixelData: PixelDataTypedArray,
+  outsideValue: number
+): boolean {
+  const { grid, offsets, slabType, round } = plan;
+  const { startIndex, columnStep, rowStep } = grid;
+  const { width, height } = geometry;
+  const axes = getStraightSlabAxes(grid, width, height);
+
+  if (getNumberOfComponents(volume) !== 1 || !axes) {
+    return false;
+  }
+
+  const { columnAxis, rowAxis, fixedAxis } = axes;
+  const { dimensions } = volume;
+  const [columns] = dimensions;
+  const fixedLast = dimensions[fixedAxis] - 1;
+  const fixedStride = fixedAxis === 0 ? 1 : columns;
+  const useNearest = interpolationType === InterpolationType.NEAREST;
+  const { reads, weights } = getSlabLayerTables(offsets.length);
+  let usedLayers = 0;
+  let planeInside = false;
+  let lowestPlane = Infinity;
+  let highestPlane = -Infinity;
+
+  for (let layer = 0; layer < offsets.length; layer++) {
+    const layerStart = getSlabLayerStart(grid, offsets[layer], fixedAxis);
+
+    if (
+      layerStart[columnAxis] !== startIndex[columnAxis] ||
+      layerStart[rowAxis] !== startIndex[rowAxis]
+    ) {
+      return false;
+    }
+
+    const coordinate = layerStart[fixedAxis];
+
+    if (
+      !(coordinate >= -0.5 - SOURCE_SLICE_INDEX_TOLERANCE) ||
+      !(coordinate <= fixedLast + 0.5 + SOURCE_SLICE_INDEX_TOLERANCE)
+    ) {
+      continue;
+    }
+
+    const clamped =
+      coordinate < 0 ? 0 : coordinate > fixedLast ? fixedLast : coordinate;
+    const lower = useNearest
+      ? Math.floor(clamped + 0.5 - NEAREST_VOXEL_TIE_EPSILON)
+      : Math.floor(clamped);
+    const upper = lower < fixedLast ? lower + 1 : fixedLast;
+    const weight = useNearest ? 0 : clamped - lower;
+
+    planeInside ||= layer === 0;
+    reads[2 * usedLayers] = fixedAxis === 2 ? lower : lower * fixedStride;
+    reads[2 * usedLayers + 1] = fixedAxis === 2 ? upper : upper * fixedStride;
+    weights[2 * usedLayers] = weight;
+    weights[2 * usedLayers + 1] = 1 - weight;
+    lowestPlane = lower < lowestPlane ? lower : lowestPlane;
+    highestPlane = upper > highestPlane ? upper : highestPlane;
+    usedLayers++;
+  }
+
+  const columnSpan = getWholeSpan(
+    startIndex[columnAxis],
+    columnStep[columnAxis],
+    dimensions[columnAxis] - 1,
+    width
+  );
+  const rowSpan = getWholeSpan(
+    startIndex[rowAxis],
+    rowStep[rowAxis],
+    dimensions[rowAxis] - 1,
+    height
+  );
+
+  if (
+    !planeInside ||
+    columnSpan.first > columnSpan.last ||
+    rowSpan.first > rowSpan.last
+  ) {
+    pixelData.fill(outsideValue);
+
+    return true;
+  }
+
+  const innerIsColumn = columnAxis !== 2;
+  const innerAxis = innerIsColumn ? columnAxis : rowAxis;
+  const outerAxis = innerIsColumn ? rowAxis : columnAxis;
+  const innerSpan = innerIsColumn ? columnSpan : rowSpan;
+  const outerSpan = innerIsColumn ? rowSpan : columnSpan;
+  const innerStep = innerIsColumn ? columnStep[columnAxis] : rowStep[rowAxis];
+  const outerStep = innerIsColumn ? rowStep[rowAxis] : columnStep[columnAxis];
+  const innerOffsetStep =
+    (innerAxis === 0 ? innerStep : innerStep * columns) | 0;
+  const innerOutputStride = innerIsColumn ? 1 : width;
+  const outerOutputStride = innerIsColumn ? width : 1;
+  const innerCount = innerSpan.last - innerSpan.first + 1;
+  const innerCoordinate = startIndex[innerAxis] + innerSpan.first * innerStep;
+  const innerOffset =
+    (innerAxis === 0 ? innerCoordinate : innerCoordinate * columns) | 0;
+  const outerFirst = startIndex[outerAxis] + outerSpan.first * outerStep;
+  const outerLast = startIndex[outerAxis] + outerSpan.last * outerStep;
+  const firstFrame =
+    (fixedAxis === 2 ? lowestPlane : Math.min(outerFirst, outerLast)) | 0;
+  const lastFrame =
+    (fixedAxis === 2 ? highestPlane : Math.max(outerFirst, outerLast)) | 0;
+  const frames = slabFrames;
+
+  if (!getReadableFrames(volume, firstFrame, lastFrame, frames)) {
+    frames.length = 0;
+
+    return false;
+  }
+
+  if (
+    columnSpan.first > 0 ||
+    columnSpan.last < width - 1 ||
+    rowSpan.first > 0 ||
+    rowSpan.last < height - 1
+  ) {
+    pixelData.fill(outsideValue);
+  }
+
+  const combine = getSlabCombine(slabType);
+  const isSum = combine === COMBINE_SUM;
+  const divide = slabType === SlabTypes.MEAN;
+  const { values, missing } = getSlabRows(innerCount);
+  const integers = frames.every((frame) => holdsIntegers(frame.constructor));
+  const run =
+    fixedAxis === 0 && integers
+      ? getSlabPixelRun(reads, weights, usedLayers)
+      : undefined;
+
+  for (let outer = outerSpan.first; outer <= outerSpan.last; outer++) {
+    const outerCoordinate = (startIndex[outerAxis] + outer * outerStep) | 0;
+
+    if (run) {
+      const frame = frames[outerCoordinate - firstFrame];
+
+      combineSlabPixelRun(
+        values,
+        missing,
+        combine,
+        frame,
+        innerOffset,
+        innerOffsetStep,
+        innerCount,
+        run.runFirst,
+        run.runLast
+      );
+
+      for (let layer = run.firstMixed; layer < usedLayers; layer++) {
+        combineSlabRowOfIntegers(
+          values,
+          combine,
+          frame,
+          frame,
+          innerOffset + reads[2 * layer],
+          innerOffset + reads[2 * layer + 1],
+          innerOffsetStep,
+          innerCount,
+          weights[2 * layer],
+          weights[2 * layer + 1]
+        );
+      }
+    } else if (fixedAxis === 0) {
+      combineSlabPixels(
+        values,
+        missing,
+        combine,
+        frames[outerCoordinate - firstFrame],
+        innerOffset,
+        innerOffsetStep,
+        innerCount,
+        reads,
+        weights,
+        usedLayers
+      );
+    } else {
+      for (let layer = 0; layer < usedLayers; layer++) {
+        const lowRead = reads[2 * layer];
+        const highRead = reads[2 * layer + 1];
+        const offset =
+          fixedAxis === 1
+            ? innerOffset
+            : innerAxis === 0
+              ? outerCoordinate * columns + innerOffset
+              : innerOffset + outerCoordinate;
+        const low =
+          frames[(fixedAxis === 2 ? lowRead : outerCoordinate) - firstFrame];
+        const high =
+          frames[(fixedAxis === 2 ? highRead : outerCoordinate) - firstFrame];
+        const lowOffset = fixedAxis === 2 ? offset : offset + lowRead;
+        const highOffset = fixedAxis === 2 ? offset : offset + highRead;
+
+        if (integers && layer > 0) {
+          combineSlabRowOfIntegers(
+            values,
+            combine,
+            low,
+            high,
+            lowOffset,
+            highOffset,
+            innerOffsetStep,
+            innerCount,
+            weights[2 * layer],
+            weights[2 * layer + 1]
+          );
+        } else {
+          combineSlabRow(
+            values,
+            missing,
+            combine,
+            layer === 0,
+            low,
+            high,
+            lowOffset,
+            highOffset,
+            innerOffsetStep,
+            innerCount,
+            weights[2 * layer],
+            weights[2 * layer + 1]
+          );
+        }
+      }
+    }
+
+    writeSlabRow(
+      pixelData,
+      outer * outerOutputStride + innerSpan.first * innerOutputStride,
+      innerOutputStride,
+      innerCount,
+      values,
+      missing,
+      undefined,
+      outsideValue,
+      isSum,
+      divide,
+      usedLayers,
+      round
+    );
+  }
+
+  frames.length = 0;
+
+  return true;
+}
+
+/**
+ * What `sampleObliqueRow` reads for one slab: the frames from `firstFrame`
+ * on, the size of the volume, the column step of the grid, the
+ * interpolation, and whether a row on a whole frame index may be sampled in
+ * that frame alone (`sampleObliqueRowInFrame`: frames of whole numbers and a
+ * column step that does not move along the frames).
+ */
+type ObliqueSlabRows = {
+  frames: PixelDataTypedArray[];
+  firstFrame: number;
+  columns: number;
+  rows: number;
+  slices: number;
+  stepI: number;
+  stepJ: number;
+  stepK: number;
+  useNearest: boolean;
+  inFrame: boolean;
+};
+
+/**
+ * Samples one layer of an oblique slab along one row of `width` pixels into
+ * `samples`, from the voxel index (i, j, k) of its first pixel, moving by the
+ * column step of the grid once per pixel as `sampleVolumeGrid` does. A
+ * sample is taken where `isIndexInsideVolume` accepts its index, NaN
+ * elsewhere: the nearest voxel or the trilinear mix of the eight voxels
+ * around it, with the clamping, the weights and the order of
+ * `sampleCheckedPoint`. The samples are combined by a loop of their own
+ * (`combineSlabSamples`): a loop that only samples compiles to faster code
+ * than one that also combines, or one that skips the voxels of a weight of
+ * 0, both measured. One call per row of a layer, so no call is made per voxel and
+ * the loop is compiled as a whole.
+ */
+function sampleObliqueRow(
+  slab: ObliqueSlabRows,
+  startI: number,
+  startJ: number,
+  startK: number,
+  width: number,
+  samples: Float64Array
+): void {
+  const {
+    frames,
+    firstFrame,
+    columns,
+    rows,
+    slices,
+    stepI,
+    stepJ,
+    stepK,
+    useNearest,
+  } = slab;
+  const lowerBound = -0.5 - SOURCE_SLICE_INDEX_TOLERANCE;
+  const highI = columns - 0.5 + SOURCE_SLICE_INDEX_TOLERANCE;
+  const highJ = rows - 0.5 + SOURCE_SLICE_INDEX_TOLERANCE;
+  const highK = slices - 0.5 + SOURCE_SLICE_INDEX_TOLERANCE;
+  const lastI = columns - 1;
+  const lastJ = rows - 1;
+  const lastK = slices - 1;
+  let i = startI;
+  let j = startJ;
+  let k = startK;
+
+  for (let column = 0; column < width; column++) {
+    let value = NaN;
+
+    if (
+      i >= lowerBound &&
+      i <= highI &&
+      j >= lowerBound &&
+      j <= highJ &&
+      k >= lowerBound &&
+      k <= highK
+    ) {
+      const clampedI = i < 0 ? 0 : i > lastI ? lastI : i;
+      const clampedJ = j < 0 ? 0 : j > lastJ ? lastJ : j;
+      const clampedK = k < 0 ? 0 : k > lastK ? lastK : k;
+
+      if (useNearest) {
+        value =
+          frames[
+            Math.floor(clampedK + 0.5 - NEAREST_VOXEL_TIE_EPSILON) - firstFrame
+          ][
+            Math.floor(clampedJ + 0.5 - NEAREST_VOXEL_TIE_EPSILON) * columns +
+              Math.floor(clampedI + 0.5 - NEAREST_VOXEL_TIE_EPSILON)
+          ];
+      } else {
+        const i0 = Math.floor(clampedI);
+        const j0 = Math.floor(clampedJ);
+        const k0 = Math.floor(clampedK);
+        const i1 = i0 < lastI ? i0 + 1 : lastI;
+        const row0 = j0 * columns;
+        const row1 = (j0 < lastJ ? j0 + 1 : lastJ) * columns;
+        const lower = frames[k0 - firstFrame];
+        const upper = frames[(k0 < lastK ? k0 + 1 : lastK) - firstFrame];
+        const di = clampedI - i0;
+        const dj = clampedJ - j0;
+        const dk = clampedK - k0;
+        const oneMinusDi = 1 - di;
+        const oneMinusDj = 1 - dj;
+        const c00 = lower[row0 + i0] * oneMinusDi + lower[row0 + i1] * di;
+        const c10 = lower[row1 + i0] * oneMinusDi + lower[row1 + i1] * di;
+        const c01 = upper[row0 + i0] * oneMinusDi + upper[row0 + i1] * di;
+        const c11 = upper[row1 + i0] * oneMinusDi + upper[row1 + i1] * di;
+        const c0 = c00 * oneMinusDj + c10 * dj;
+        const c1 = c01 * oneMinusDj + c11 * dj;
+
+        value = c0 * (1 - dk) + c1 * dk;
+      }
+    }
+
+    samples[column] = value;
+    i += stepI;
+    j += stepJ;
+    k += stepK;
+  }
+}
+
+/**
+ * Samples one layer of an oblique slab along one row, as `sampleObliqueRow`
+ * does, when the whole row lies on the frame `frameIndex` (a whole frame
+ * index inside the volume, and a column step that does not move along the
+ * frames) and the frames hold whole numbers: the plane of a rotation about
+ * the frame axis, as a crosshairs turn of an axial series gives. The mix of
+ * the two frames around the sample then has a weight of 0 for the upper
+ * frame, and a whole number times 1 plus a whole number times 0 is that whole
+ * number, so the bilinear mix of the four voxels of the frame gives the value
+ * of the trilinear mix of eight, with half the reads.
+ */
+function sampleObliqueRowInFrame(
+  slab: ObliqueSlabRows,
+  frameIndex: number,
+  startI: number,
+  startJ: number,
+  width: number,
+  samples: Float64Array
+): void {
+  const { frames, firstFrame, columns, rows, stepI, stepJ, useNearest } = slab;
+  const frame = frames[frameIndex - firstFrame];
+  const lowerBound = -0.5 - SOURCE_SLICE_INDEX_TOLERANCE;
+  const highI = columns - 0.5 + SOURCE_SLICE_INDEX_TOLERANCE;
+  const highJ = rows - 0.5 + SOURCE_SLICE_INDEX_TOLERANCE;
+  const lastI = columns - 1;
+  const lastJ = rows - 1;
+  let i = startI;
+  let j = startJ;
+
+  for (let column = 0; column < width; column++) {
+    let value = NaN;
+
+    if (i >= lowerBound && i <= highI && j >= lowerBound && j <= highJ) {
+      const clampedI = i < 0 ? 0 : i > lastI ? lastI : i;
+      const clampedJ = j < 0 ? 0 : j > lastJ ? lastJ : j;
+
+      if (useNearest) {
+        value =
+          frame[
+            Math.floor(clampedJ + 0.5 - NEAREST_VOXEL_TIE_EPSILON) * columns +
+              Math.floor(clampedI + 0.5 - NEAREST_VOXEL_TIE_EPSILON)
+          ];
+      } else {
+        const i0 = Math.floor(clampedI);
+        const j0 = Math.floor(clampedJ);
+        const i1 = i0 < lastI ? i0 + 1 : lastI;
+        const row0 = j0 * columns;
+        const row1 = (j0 < lastJ ? j0 + 1 : lastJ) * columns;
+        const di = clampedI - i0;
+        const dj = clampedJ - j0;
+        const oneMinusDi = 1 - di;
+        const c00 = frame[row0 + i0] * oneMinusDi + frame[row0 + i1] * di;
+        const c10 = frame[row1 + i0] * oneMinusDi + frame[row1 + i1] * di;
+
+        value = c00 * (1 - dj) + c10 * dj;
+      }
+    }
+
+    samples[column] = value;
+    i += stepI;
+    j += stepJ;
+  }
+}
+
+/**
+ * Combines a row of samples of one layer after the first into a row of
+ * values: keeps the larger, keeps the smaller, or adds, value by value, with
+ * the NaN rules of `combineMaximum`, `combineMinimum` and `addToSums`.
+ */
+function combineSlabSamples(
+  values: Float64Array,
+  missing: Uint32Array,
+  samples: Float64Array,
+  count: number,
+  combine: number
+): void {
+  if (combine === COMBINE_MAXIMUM) {
+    for (let index = 0; index < count; index++) {
+      const value = samples[index];
+      const current = values[index];
+
+      if (value > current || current !== current) {
+        values[index] = value;
+      }
+    }
+  } else if (combine === COMBINE_MINIMUM) {
+    for (let index = 0; index < count; index++) {
+      const value = samples[index];
+      const current = values[index];
+
+      if (value < current || current !== current) {
+        values[index] = value;
+      }
+    }
+  } else {
+    for (let index = 0; index < count; index++) {
+      const value = samples[index];
+
+      if (value === value) {
+        values[index] += value;
+      } else {
+        missing[index]++;
+      }
+    }
+  }
+}
+
+/**
+ * Prepares the row of values of a slab after its first layer
+ * (`sampleObliqueRow` with `first`): marks in `outside` each pixel whose
+ * sample on the plane is NaN and whose index on the plane lies outside the
+ * volume (`isIndexInsideVolume`, at the index that `getOutsidePixels`
+ * computes), and, for a sum, turns the samples into sums that start at 0 with
+ * a NaN counted as missing.
+ */
+function startSlabRow(
+  dimensions: Point3,
+  plane: Point3,
+  columnStep: Point3,
+  rowStep: Point3,
+  row: number,
+  width: number,
+  isSum: boolean,
+  values: Float64Array,
+  missing: Uint32Array,
+  outside: Uint8Array
+): void {
+  for (let column = 0; column < width; column++) {
+    const value = values[column];
+
+    outside[column] =
+      value !== value &&
+      !isIndexInsideVolume(
+        dimensions,
+        plane[0] + column * columnStep[0] + row * rowStep[0],
+        plane[1] + column * columnStep[1] + row * rowStep[1],
+        plane[2] + column * columnStep[2] + row * rowStep[2]
+      )
+        ? 1
+        : 0;
+
+    if (isSum) {
+      values[column] = value === value ? 0 + value : 0;
+      missing[column] = value === value ? 0 : 1;
+    }
+  }
+}
+
+/**
+ * Writes `count` combined values of a slab into the pixels, from
+ * `pixelIndex` on, `stride` apart: the outside value for a pixel marked in
+ * `outside` (when given), else the value, the mean or the sum of the
+ * samples that are not missing for a sum (`layerCount` samples per pixel,
+ * NaN when every one is missing), rounded when `round` is set.
+ */
+function writeSlabRow(
+  pixelData: PixelDataTypedArray,
+  pixelIndex: number,
+  stride: number,
+  count: number,
+  values: Float64Array,
+  missing: Uint32Array,
+  outside: Uint8Array | undefined,
+  outsideValue: number,
+  isSum: boolean,
+  divide: boolean,
+  layerCount: number,
+  round: boolean
+): void {
+  let index = pixelIndex;
+
+  for (let column = 0; column < count; column++) {
+    if (outside && outside[column]) {
+      pixelData[index] = outsideValue;
+      index += stride;
+      continue;
+    }
+
+    let value = values[column];
+
+    if (isSum) {
+      const samples = layerCount - missing[column];
+
+      value = samples === 0 ? NaN : divide ? value / samples : value;
+    }
+
+    pixelData[index] = round ? Math.round(value) : value;
+    index += stride;
+  }
+}
+
+/**
+ * Samples the slab of any grid that is not a straight cut (an oblique plane,
+ * or the screen grid of a plane along an axis): a sampler made for slabs. For
+ * each row of the slice it walks every layer of the slab along the row
+ * (`sampleObliqueRow`) and combines its samples into one row of values
+ * (`combineSlabSamples`); both rows stay in the cache (`getSlabRows`), so no
+ * plane of samples is made per layer and no pass over the slice combines
+ * them. Each sample is read from the arrays
+ * of the frames, inline, with no call per voxel and no array made beyond the
+ * kept scratch.
+ *
+ * It gives the values of the layer-by-layer loop (`sampleSlab`) bit for bit:
+ * the voxel index of each layer starts where that loop starts it and moves by
+ * the same additions (`sampleVolumeGrid` adds the row step once per row and
+ * the column step once per column), each sample is the one of
+ * `sampleVolumeGrid`, and the layers combine in the same order with the same
+ * NaN rules. A pixel whose plane lies outside the volume gets the outside
+ * value. Returns false, with nothing written, for a straight cut (whole steps
+ * along two axes, which `sampleVolumeGrid` reads as a gather), a volume of
+ * several components, and a slab that reads a frame held in no array.
+ */
+function sampleObliqueSlab(
+  volume: IImageVolume,
+  geometry: VolumeSliceGeometry,
+  plan: SlicePlan,
+  interpolationType: InterpolationType,
+  pixelData: PixelDataTypedArray,
+  outsideValue: number
+): boolean {
+  const { grid, offsets, slabType, round } = plan;
+  const { startIndex, columnStep, rowStep, normalStep } = grid;
+  const { width, height } = geometry;
+  const columnAxis = getWholeStepAxis(columnStep);
+  const rowAxis = getWholeStepAxis(rowStep);
+
+  if (
+    getNumberOfComponents(volume) !== 1 ||
+    (columnAxis !== undefined &&
+      rowAxis !== undefined &&
+      columnAxis !== rowAxis)
+  ) {
+    return false;
+  }
+
+  const [columns, rows, slices] = volume.dimensions;
+  const layerCount = offsets.length;
+  const rowStarts = getSlabLayerIndices(3 * layerCount);
+  const frameReach =
+    Math.abs((width - 1) * columnStep[2]) + Math.abs((height - 1) * rowStep[2]);
+  let lowestFrame = Infinity;
+  let highestFrame = -Infinity;
+
+  for (let layer = 0; layer < layerCount; layer++) {
+    const offset = offsets[layer];
+    const at = 3 * layer;
+
+    rowStarts[at] = snapToWholeNumber(startIndex[0] + offset * normalStep[0]);
+    rowStarts[at + 1] = snapToWholeNumber(
+      startIndex[1] + offset * normalStep[1]
+    );
+    rowStarts[at + 2] = snapToWholeNumber(
+      startIndex[2] + offset * normalStep[2]
+    );
+    lowestFrame = Math.min(lowestFrame, rowStarts[at + 2] - frameReach);
+    highestFrame = Math.max(highestFrame, rowStarts[at + 2] + frameReach);
+  }
+
+  const firstFrame = Math.max(0, Math.floor(lowestFrame) - 1) | 0;
+  const lastFrame = Math.min(slices - 1, Math.ceil(highestFrame) + 1) | 0;
+  const frames = slabFrames;
+
+  if (
+    firstFrame <= lastFrame &&
+    !getReadableFrames(volume, firstFrame, lastFrame, frames)
+  ) {
+    frames.length = 0;
+
+    return false;
+  }
+
+  const combine = getSlabCombine(slabType);
+  const isSum = combine === COMBINE_SUM;
+  const divide = slabType === SlabTypes.MEAN;
+  const slab: ObliqueSlabRows = {
+    frames,
+    firstFrame,
+    columns,
+    rows,
+    slices,
+    stepI: columnStep[0],
+    stepJ: columnStep[1],
+    stepK: columnStep[2],
+    useNearest: interpolationType === InterpolationType.NEAREST,
+    inFrame:
+      columnStep[2] === 0 &&
+      frames.every((frame) => holdsIntegers(frame.constructor)),
+  };
+  const plane: Point3 = [rowStarts[0], rowStarts[1], rowStarts[2]];
+  const { values, missing, outside, samples } = getSlabRows(width);
+
+  for (let row = 0; row < height; row++) {
+    for (let layer = 0; layer < layerCount; layer++) {
+      const at = 3 * layer;
+
+      const frameIndex = rowStarts[at + 2];
+
+      if (
+        slab.inFrame &&
+        Number.isInteger(frameIndex) &&
+        frameIndex >= 0 &&
+        frameIndex < slices
+      ) {
+        sampleObliqueRowInFrame(
+          slab,
+          frameIndex,
+          rowStarts[at],
+          rowStarts[at + 1],
+          width,
+          layer === 0 ? values : samples
+        );
+      } else {
+        sampleObliqueRow(
+          slab,
+          rowStarts[at],
+          rowStarts[at + 1],
+          frameIndex,
+          width,
+          layer === 0 ? values : samples
+        );
+      }
+
+      if (layer > 0) {
+        combineSlabSamples(values, missing, samples, width, combine);
+      } else {
+        startSlabRow(
+          volume.dimensions,
+          plane,
+          columnStep,
+          rowStep,
+          row,
+          width,
+          isSum,
+          values,
+          missing,
+          outside
+        );
+      }
+
+      rowStarts[at] += rowStep[0];
+      rowStarts[at + 1] += rowStep[1];
+      rowStarts[at + 2] += rowStep[2];
+    }
+
+    writeSlabRow(
+      pixelData,
+      row * width,
+      1,
+      width,
+      values,
+      missing,
+      outside,
+      outsideValue,
+      isSum,
+      divide,
+      layerCount,
+      round
+    );
+  }
+
+  frames.length = 0;
+
+  return true;
+}
+
+/**
  * Samples the slice of a volume that a geometry from getVolumeSliceGeometry
  * describes, through sampleVolumeGrid. A sample of a float volume is never
  * rounded. For an integer volume:
@@ -990,6 +2352,13 @@ function sampleSlab(
  * A slab with a sample spacing (`VolumeSliceSlab.sampleSpacing`) takes even
  * samples as far as the mapper's reach instead (getEvenSlabOffsets), for a
  * slab that no GPU picture has to match.
+ *
+ * A slab of a straight cut along the voxel grid is the maximum, minimum or
+ * mean of gathered planes (`gatherStraightSlab`); a slab of any other grid is
+ * sampled pixel by pixel, all its layers at once (`sampleObliqueSlab`). Both
+ * give the values of the layer-by-layer loop (`sampleSlab`) bit for bit, and
+ * that loop samples what they do not take: a volume of several components,
+ * and a slab that reads a frame held in no array.
  * The mapper works in single precision on the GPU, and its average is a
  * float. Without keepFractions the average of an integer volume is rounded.
  * A slab of zero thickness, or of a blend mode without a slab type, gives the
@@ -1003,6 +2372,32 @@ function sampleSlab(
  */
 function sampleVolumeSlice(
   options: SampleVolumeSliceOptions
+): SampledVolumeSlice {
+  return sampleVolumeSliceWith(options, true);
+}
+
+/**
+ * The slice of `sampleVolumeSlice` with its slab sampled by the general loop
+ * only, one `sampleVolumeGrid` call per layer (`sampleSlab`), with no gather
+ * and no sampler made for slabs: the reference that the fast slab loops give
+ * bit for bit, for the tests.
+ *
+ * @internal
+ */
+function sampleVolumeSliceByLayers(
+  options: SampleVolumeSliceOptions
+): SampledVolumeSlice {
+  return sampleVolumeSliceWith(options, false);
+}
+
+/**
+ * `sampleVolumeSlice`, with the fast slab loops (`gatherStraightSlab`,
+ * `sampleObliqueSlab`) when `fastSlabs` is set, else with the general loop
+ * of `sampleSlab` for every slab.
+ */
+function sampleVolumeSliceWith(
+  options: SampleVolumeSliceOptions,
+  fastSlabs: boolean
 ): SampledVolumeSlice {
   const {
     volume,
@@ -1039,18 +2434,45 @@ function sampleVolumeSlice(
     return { pixelData, min, max };
   }
 
-  sampleSlab(
-    volume,
-    geometry,
-    grid,
-    offsets,
-    slabType,
-    interpolationType,
-    pixelData,
-    outsideValue,
-    round,
-    numberOfComponents
-  );
+  const plan = { grid, slabType, offsets, ArrayType, round };
+
+  if (
+    !(
+      fastSlabs &&
+      gatherStraightSlab(
+        volume,
+        geometry,
+        plan,
+        interpolationType,
+        pixelData,
+        outsideValue
+      )
+    ) &&
+    !(
+      fastSlabs &&
+      sampleObliqueSlab(
+        volume,
+        geometry,
+        plan,
+        interpolationType,
+        pixelData,
+        outsideValue
+      )
+    )
+  ) {
+    sampleSlab(
+      volume,
+      geometry,
+      grid,
+      offsets,
+      slabType,
+      interpolationType,
+      pixelData,
+      outsideValue,
+      round,
+      numberOfComponents
+    );
+  }
 
   return { pixelData, ...getValueRange(pixelData) };
 }
@@ -1122,10 +2544,14 @@ function getFrameOfVolumeSlice(
  * `rowRanges`, the lowest and highest value of each row written is kept
  * there, from index 0 for `firstRow`.
  *
+ * A slice with a slab along the normal of such a cut, whole, is the maximum,
+ * minimum or mean of the gathered planes of its layers
+ * (`gatherStraightSlab`), with the values of `sampleVolumeSlice`.
+ *
  * @returns the pixels and the lowest and highest value of the rows written,
- *   or undefined for a slice that is not such a cut, has a slab, has several
- *   components or reads a frame held in no array: `sampleVolumeSlice`
- *   samples that one.
+ *   or undefined for a slice that is not such a cut, has several components,
+ *   reads a frame held in no array, or asks for some rows of a slab:
+ *   `sampleVolumeSlice` samples that one.
  */
 function gatherVolumeSlice(
   options: SampleVolumeSliceOptions,
@@ -1144,19 +2570,41 @@ function gatherVolumeSlice(
     return;
   }
 
-  const { grid, offsets, ArrayType, round } = planVolumeSlice(options);
-
-  if (offsets.length !== 1) {
-    return;
-  }
-
+  const plan = planVolumeSlice(options);
+  const { grid, offsets, ArrayType, round } = plan;
   const { width, height } = geometry;
   const length = width * height;
-  const pixelData =
+  const takePixelData = () =>
     options.pixelData instanceof ArrayType &&
     options.pixelData.length === length
       ? options.pixelData
       : (new ArrayType(length) as PixelDataTypedArray);
+
+  if (offsets.length !== 1) {
+    if (
+      firstRow !== 0 ||
+      rowCount !== height ||
+      rowRanges ||
+      !getStraightSlabAxes(grid, width, height)
+    ) {
+      return;
+    }
+
+    const slabPixels = takePixelData();
+
+    return gatherStraightSlab(
+      volume,
+      geometry,
+      plan,
+      interpolationType,
+      slabPixels,
+      outsideValue
+    )
+      ? { pixelData: slabPixels, ...getValueRange(slabPixels) }
+      : undefined;
+  }
+
+  const pixelData = takePixelData();
   const { startIndex, rowStep, columnStep } = grid;
   const range = sampleStraightCutGrid(
     {
@@ -1249,6 +2697,7 @@ function getVolumeSliceFrameSpan(
 export {
   sampleVolumeSlice as default,
   sampleVolumeSlice,
+  sampleVolumeSliceByLayers,
   getFrameOfVolumeSlice,
   gatherVolumeSlice,
   getVolumeSliceFrameRows,
@@ -1259,5 +2708,6 @@ export {
   getVolumeSliceArrayType,
   getVolumeSliceSampleCount,
   getEvenSlabSampleCount,
+  getVoxelStepSlabSpacing,
 };
 export type { SampleVolumeSliceOptions, SampledVolumeSlice, VolumeSliceSlab };

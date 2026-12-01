@@ -136,7 +136,7 @@ describe('slab routing of each layer of a fusion viewport', () => {
     }).renderMode;
   }
 
-  it('samples the slab of the float layer on the CPU and draws the slab of the integer layer on the GPU', () => {
+  it('samples the slab of the float layer on the CPU and draws the slab of the integer layer on the GPU above 10 mm', () => {
     setProfile(PHONE);
 
     blendModes.forEach((blendMode) => {
@@ -147,7 +147,9 @@ describe('slab routing of each layer of a fusion viewport', () => {
           PlanarRenderModeId.VTK_CPU_SLICE
         );
         expect(modeOf(ctDataSet, options)).toBe(
-          PlanarRenderModeId.VTK_GPU_VOLUME_SLICE
+          slabThickness > 10
+            ? PlanarRenderModeId.VTK_GPU_VOLUME_SLICE
+            : PlanarRenderModeId.VTK_CPU_SLICE
         );
       });
     });
@@ -163,7 +165,7 @@ describe('slab routing of each layer of a fusion viewport', () => {
     });
   });
 
-  it('draws the slab of both layers on the GPU on a device that filters float textures', () => {
+  it('draws the slab of both layers on the GPU above 10 mm on a device that filters float textures', () => {
     setProfile(DESKTOP);
 
     [ctDataSet, ptDataSet].forEach((dataSet) => {
@@ -171,9 +173,16 @@ describe('slab routing of each layer of a fusion viewport', () => {
         modeOf(dataSet, {
           sliceFirst: true,
           blendMode: BlendModes.MAXIMUM_INTENSITY_BLEND,
-          slabThickness: 10,
+          slabThickness: 20,
         })
       ).toBe(PlanarRenderModeId.VTK_GPU_VOLUME_SLICE);
+      expect(
+        modeOf(dataSet, {
+          sliceFirst: true,
+          blendMode: BlendModes.MAXIMUM_INTENSITY_BLEND,
+          slabThickness: 10,
+        })
+      ).toBe(PlanarRenderModeId.VTK_CPU_SLICE);
     });
   });
 

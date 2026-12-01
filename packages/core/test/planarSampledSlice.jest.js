@@ -20,13 +20,19 @@ import triggerEvent from '../src/utilities/triggerEvent';
 import {
   getConfiguration,
   isCornerstoneInitialized,
+  recordVolumeTextureFailure,
   resetInitialization,
+  retryGpu,
   setConfiguration,
   setRenderBackend,
   setSliceFirst,
 } from '../src/init';
 import * as sampleVolumeSliceModule from '../src/utilities/sampleVolumeSlice';
-import { getSlabSampleOffsets } from '../src/utilities/sampleVolumeSlice';
+import {
+  getEvenSlabSampleCount,
+  getSlabSampleOffsets,
+  getVoxelStepSlabSpacing,
+} from '../src/utilities/sampleVolumeSlice';
 import * as setDefaultVolumeVOIModule from '../src/RenderingEngine/helpers/setDefaultVolumeVOI';
 import {
   __resetRenderBackendRegistry,
@@ -40,7 +46,8 @@ import {
 import {
   MAX_CPU_SLICE_SAMPLES,
   PlanarRenderPathDecisionService,
-  canSampleSlabOnCpu,
+  getCpuSlabBounds,
+  getCpuSlabWork,
 } from '../src/RenderingEngine/Viewports/Planar/PlanarRenderPathDecisionService';
 import { createDefaultPlanarRenderPaths } from '../src/RenderingEngine/Viewports/Planar/PlanarRenderPathResolver';
 import {
@@ -378,72 +385,185 @@ describe('slice first decision', () => {
     ).toBe(PlanarRenderModeId.VTK_CPU_SLICE);
   });
 
-  it('leaves every slab to the GPU volume path and samples a thickness of one sample on the CPU', () => {
+  it('computes a slab of up to 10 mm on the CPU and leaves a thicker one to the GPU volume path', () => {
     volume = createVolume({
       dimensions: [512, 512, 300],
       spacing: [1, 1, 1],
     });
 
-    expect(
+    const decide = (slabThickness, blendMode) =>
       service.select(dataSet, {
         preferVolumePath: true,
         sliceFirst: true,
-        slabThickness: 10,
+        slabThickness,
+        blendMode,
+      });
+
+    [
+      BlendModes.MAXIMUM_INTENSITY_BLEND,
+      BlendModes.MINIMUM_INTENSITY_BLEND,
+      BlendModes.AVERAGE_INTENSITY_BLEND,
+    ].forEach((blendMode) => {
+      [1, 2, 5, 10].forEach((slabThickness) => {
+        expect(decide(slabThickness, blendMode)).toMatchObject({
+          renderMode: PlanarRenderModeId.VTK_CPU_SLICE,
+          reason: undefined,
+        });
+      });
+      [10.5, 20, 600].forEach((slabThickness) => {
+        expect(decide(slabThickness, blendMode)).toMatchObject({
+          renderMode: PlanarRenderModeId.VTK_GPU_VOLUME_SLICE,
+          reason: 'slab',
+        });
+      });
+    });
+  });
+
+  it('moves the threshold with rendering.planar.cpuSlab, and 0 sends every slab to the GPU volume path as before', () => {
+    const configuration = getConfiguration();
+    const withCpuSlab = (cpuSlab) =>
+      setConfiguration({
+        ...configuration,
+        rendering: {
+          ...configuration.rendering,
+          planar: { ...configuration.rendering.planar, cpuSlab },
+        },
+      });
+    const modeOf = (slabThickness) =>
+      service.select(dataSet, {
+        preferVolumePath: true,
+        sliceFirst: true,
+        slabThickness,
         blendMode: BlendModes.MAXIMUM_INTENSITY_BLEND,
-      }).renderMode
-    ).toBe(PlanarRenderModeId.VTK_GPU_VOLUME_SLICE);
+      }).renderMode;
+
+    volume = createVolume({ dimensions: [512, 512, 300], spacing: [1, 1, 1] });
+
+    try {
+      withCpuSlab({ maxThicknessMm: 20 });
+      expect(modeOf(20)).toBe(PlanarRenderModeId.VTK_CPU_SLICE);
+      expect(modeOf(21)).toBe(PlanarRenderModeId.VTK_GPU_VOLUME_SLICE);
+
+      withCpuSlab({ maxThicknessMm: 0 });
+      expect(modeOf(2)).toBe(PlanarRenderModeId.VTK_GPU_VOLUME_SLICE);
+      expect(modeOf(0.5)).toBe(PlanarRenderModeId.VTK_CPU_SLICE);
+      expect(modeOf(0)).toBe(PlanarRenderModeId.VTK_CPU_SLICE);
+
+      withCpuSlab({ maxVoxelSamples: 512 * 512 * 19 });
+      expect(getCpuSlabBounds()).toEqual({
+        maxThicknessMm: 10,
+        maxVoxelSamples: 512 * 512 * 19,
+      });
+      expect(modeOf(10)).toBe(PlanarRenderModeId.VTK_CPU_SLICE);
+
+      withCpuSlab({ maxVoxelSamples: 512 * 512 * 19 - 1 });
+      expect(
+        service.select(dataSet, {
+          preferVolumePath: true,
+          sliceFirst: true,
+          slabThickness: 10,
+          blendMode: BlendModes.MAXIMUM_INTENSITY_BLEND,
+        })
+      ).toMatchObject({
+        renderMode: PlanarRenderModeId.VTK_GPU_VOLUME_SLICE,
+        reason: 'slabWork',
+      });
+      expect(modeOf(5)).toBe(PlanarRenderModeId.VTK_CPU_SLICE);
+    } finally {
+      setConfiguration(configuration);
+    }
+
+    expect(getCpuSlabBounds()).toEqual({
+      maxThicknessMm: 10,
+      maxVoxelSamples: 25_000_000,
+    });
+  });
+
+  it('keeps every slab of a volume the GPU cannot draw on the CPU, whatever the bounds', () => {
+    volume = createVolume({ dimensions: [512, 512, 300], spacing: [1, 1, 1] });
+    jest
+      .spyOn(renderingCapabilitiesModule, 'getRenderingCapabilities')
+      .mockReturnValue({
+        webgl: true,
+        floatLinear: true,
+        max3DTextureSize: 2048,
+        norm16: true,
+        norm16Linear: true,
+      });
+    recordVolumeTextureFailure('ct-volume');
+
+    try {
+      [2, 10, 20, 600].forEach((slabThickness) => {
+        expect(
+          service.select(dataSet, {
+            preferVolumePath: true,
+            sliceFirst: true,
+            slabThickness,
+            blendMode: BlendModes.MAXIMUM_INTENSITY_BLEND,
+          })
+        ).toMatchObject({
+          renderMode: PlanarRenderModeId.VTK_CPU_SLICE,
+          reason: 'textureFailed',
+        });
+      });
+    } finally {
+      retryGpu();
+    }
+  });
+
+  it('holds the 3D texture of a slab that the CPU would compute only while the viewport asks for it', () => {
+    volume = createVolume({ dimensions: [512, 512, 300], spacing: [1, 1, 1] });
+
+    const options = {
+      preferVolumePath: true,
+      sliceFirst: true,
+      slabThickness: 5,
+      blendMode: BlendModes.MAXIMUM_INTENSITY_BLEND,
+    };
+
+    expect(
+      service.select(dataSet, { ...options, holdsGpuSlab: true })
+    ).toMatchObject({
+      renderMode: PlanarRenderModeId.VTK_GPU_VOLUME_SLICE,
+      reason: 'slab',
+    });
+    expect(service.select(dataSet, options).renderMode).toBe(
+      PlanarRenderModeId.VTK_CPU_SLICE
+    );
     expect(
       service.select(dataSet, {
-        preferVolumePath: true,
-        sliceFirst: true,
-        slabThickness: 2,
-        blendMode: BlendModes.AVERAGE_INTENSITY_BLEND,
-      }).renderMode
-    ).toBe(PlanarRenderModeId.VTK_GPU_VOLUME_SLICE);
-    expect(
-      service.select(dataSet, {
-        preferVolumePath: true,
-        sliceFirst: true,
-        slabThickness: 1,
-        blendMode: BlendModes.MAXIMUM_INTENSITY_BLEND,
+        ...options,
+        slabThickness: 0,
+        holdsGpuSlab: true,
       }).renderMode
     ).toBe(PlanarRenderModeId.VTK_CPU_SLICE);
   });
 
-  it('estimates the slab work from the slab samples and the largest slice', () => {
-    const ct = { dimensions: [512, 512, 300], spacing: [1, 1, 1] };
-
-    expect(canSampleSlabOnCpu(ct, undefined)).toBe(true);
-    expect(canSampleSlabOnCpu(ct, 0)).toBe(true);
-    expect(canSampleSlabOnCpu(ct, 10)).toBe(true);
-    expect(19 * 512 * 512).toBeLessThanOrEqual(MAX_CPU_SLICE_SAMPLES);
-    expect(canSampleSlabOnCpu(ct, 10.5)).toBe(false);
-    expect(
-      canSampleSlabOnCpu(
-        { dimensions: [64, 2048, 2048], spacing: [1, 1, 1] },
-        1
-      )
-    ).toBe(true);
-    expect(
-      canSampleSlabOnCpu(
-        { dimensions: [64, 2048, 2048], spacing: [1, 1, 1] },
-        2
-      )
-    ).toBe(false);
-  });
-
-  it('counts the slab samples with the offsets of sampleVolumeSlice', () => {
+  it('estimates the work of a CPU slab from its samples along each axis of the voxel grid', () => {
     const ct = { dimensions: [512, 512, 300], spacing: [0.7, 0.7, 1.25] };
 
-    [0.5, 1, 1.3, 2.9, 5.1, 6.6, 6.7, 7, 8.4, 20].forEach((thickness) => {
-      const count = getSlabSampleOffsets(ct, thickness).length;
+    [0.5, 1, 1.3, 2.9, 5.1, 6.6, 7, 8.4, 10, 20].forEach((thickness) => {
+      const samplesAlong = (axis) => {
+        const step = getVoxelStepSlabSpacing(ct, thickness, ct.spacing[axis]);
 
-      expect(canSampleSlabOnCpu(ct, thickness)).toBe(
-        count * 512 * 512 <= MAX_CPU_SLICE_SAMPLES
+        return step === undefined
+          ? getSlabSampleOffsets(ct, thickness).length
+          : getEvenSlabSampleCount(ct, thickness, step);
+      };
+
+      expect(getCpuSlabWork(ct, thickness)).toBe(
+        Math.max(
+          512 * 300 * samplesAlong(0),
+          512 * 300 * samplesAlong(1),
+          512 * 512 * samplesAlong(2)
+        )
       );
     });
-    expect(canSampleSlabOnCpu(ct, 7)).toBe(true);
-    expect(canSampleSlabOnCpu(ct, 8.4)).toBe(false);
+    expect(getCpuSlabWork(ct, 0)).toBe(512 * 512);
+    expect(getVoxelStepSlabSpacing(ct, 10, 0.7)).toBe(0.7);
+    expect(getEvenSlabSampleCount(ct, 10, 0.7)).toBeLessThan(
+      getSlabSampleOffsets(ct, 10).length
+    );
   });
 
   it('does not change whether a data set can render', () => {
@@ -1913,10 +2033,12 @@ describe('PlanarViewport with slice first (render path)', () => {
       voiRange: { lower: 0, upper: 80 },
     });
     viewport.setDisplaySetAppearance(displaySetId, { slabThickness: 0.8 });
+    viewport.setDisplaySetAppearance(displaySetId, { slabThickness: 2 });
+    viewport.setDisplaySetAppearance(displaySetId, { slabThickness: 10 });
 
     expect(remount).not.toHaveBeenCalled();
 
-    viewport.setDisplaySetAppearance(displaySetId, { slabThickness: 2 });
+    viewport.setDisplaySetAppearance(displaySetId, { slabThickness: 20 });
 
     expect(remount).toHaveBeenCalledTimes(1);
   });

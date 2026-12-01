@@ -228,18 +228,18 @@ describe('The mount options of a direct next planar viewport -- ', () => {
       const viewport = createNextViewport(renderingEngine, 'appearanceSlab');
       const displaySetId = register('appearanceSlab', series);
       const record = await mountAndRecord(viewport, displaySetId, {
-        appearance: { slabThickness: 6 },
+        appearance: { slabThickness: 20 },
       });
       const [layer] = viewport.getRenderPlan();
 
       expect(viewport.getCurrentMode()).toBe('volume');
       expect(layer.reslice).toBe('texture3d');
-      expect(layer.slab).toBe(6);
+      expect(layer.slab).toBe(20);
       expect(layer.reason).toBe('slab');
       expect(record.plans.map(({ reslice }) => reslice)).toEqual(['texture3d']);
       expect(record.pipelines).toBe(0);
       expect(viewport.getDisplaySetAppearance(displaySetId)).toEqual({
-        slabThickness: 6,
+        slabThickness: 20,
       });
       expect(viewport.getDisplaySets()[0].options.mode).toBeUndefined();
     });
@@ -262,7 +262,7 @@ describe('The mount options of a direct next planar viewport -- ', () => {
         orientation: OrientationAxis.AXIAL,
         sliceFirst: true,
         renderBackend: 'gpu',
-        appearance: { slabThickness: 6 },
+        appearance: { slabThickness: 20 },
       });
 
       expect(
@@ -274,7 +274,7 @@ describe('The mount options of a direct next planar viewport -- ', () => {
       ).toEqual([['none', 0, 'webgl']]);
       expect(
         record.plans.map(({ reslice, slab, reason }) => [reslice, slab, reason])
-      ).toEqual([['texture3d', 6, 'slab']]);
+      ).toEqual([['texture3d', 20, 'slab']]);
       expect(record.pipelines).toBe(0);
     });
 
@@ -291,7 +291,7 @@ describe('The mount options of a direct next planar viewport -- ', () => {
       expect(viewport.getCurrentMode()).toBe('stack');
       expect(viewport.getRenderPlan()[0].reslice).toBe('none');
 
-      viewport.setDisplaySetAppearance(displaySetId, { slabThickness: 6 });
+      viewport.setDisplaySetAppearance(displaySetId, { slabThickness: 20 });
       await waitFor(() => viewport.getCurrentMode() === 'volume');
       await renderAndWait(viewport);
 

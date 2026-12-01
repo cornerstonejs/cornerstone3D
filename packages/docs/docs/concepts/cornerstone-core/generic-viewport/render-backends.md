@@ -98,7 +98,9 @@ The definition carries the semantic wiring the viewport needs today:
   own words: a layer of the `frame` slot reads `reslice: 'none'`, of the
   `gpuVolume` slot `reslice: 'texture3d'`, and of the `cpu` slot `'none'`,
   `'gather'` or `'resample'` by the plane of the view. With both,
-  slice first picks `cpu` for a plain slice and `gpuVolume` for a slab; with
+  slice first picks `cpu` for a plain slice and for a slab within
+  `rendering.planar.cpuSlab` (10 mm by default), and `gpuVolume` for a
+  thicker slab; with
   one, a volume-backed dataset always takes it; with neither, selecting the
   backend for such a dataset fails with a descriptive error. Each slot needs
   its own id. The factory is called once per viewport (each planar viewport

@@ -5,6 +5,8 @@ import { BlendModes, InterpolationType } from '../src/enums';
 import sampleVolumeSlice, {
   getSlabSampleOffsets,
   getVolumeSliceArrayType,
+  getVolumeSliceSampleCount,
+  sampleVolumeSliceByLayers,
 } from '../src/utilities/sampleVolumeSlice';
 import * as sampleVolumeGridModule from '../src/utilities/sampleVolumeGrid';
 import sampleVolumeGrid, {
@@ -1485,5 +1487,271 @@ describe('sampleVolumeSlice', () => {
         }
       }
     );
+  });
+});
+
+describe('the slab of the CPU against the general sampler', () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  it('reads the voxels themselves for a slab that steps by the voxels of a volume whose index matrix holds its spacing in single precision', () => {
+    const exact = makeVolumeOf(
+      [24, 6, 5],
+      [1.01, 1, 3],
+      Int16Array,
+      (i, j, k) => ((i * 37 + j * 101 + k * 53) % 211) - 70
+    );
+    const single = makeVolumeOf(
+      [24, 6, 5],
+      [1.01, 1, 3],
+      Int16Array,
+      (i, j, k) => ((i * 37 + j * 101 + k * 53) % 211) - 70
+    );
+
+    single.imageData.setSpacing([Math.fround(1.01), 1, 3]);
+
+    [
+      BlendModes.MAXIMUM_INTENSITY_BLEND,
+      BlendModes.AVERAGE_INTENSITY_BLEND,
+    ].forEach((blendMode) => {
+      const options = {
+        interpolationType: InterpolationType.LINEAR,
+        outsideValue: -3000,
+        keepFractions: true,
+        slab: { thickness: 10, blendMode, sampleSpacing: 1.01 },
+      };
+      const fromSingle = sampleVolumeSlice({
+        ...options,
+        volume: single,
+        geometry: straightGeometry(single, 0, 12),
+      });
+      const fromExact = sampleVolumeSlice({
+        ...options,
+        volume: exact,
+        geometry: straightGeometry(exact, 0, 12),
+      });
+
+      expect(Array.from(fromSingle.pixelData)).toEqual(
+        Array.from(fromExact.pixelData)
+      );
+      expect(Array.from(fromSingle.pixelData)).toEqual(
+        Array.from(
+          sampleVolumeSliceByLayers({
+            ...options,
+            volume: single,
+            geometry: straightGeometry(single, 0, 12),
+          }).pixelData
+        )
+      );
+    });
+  });
+
+  const spacings = [
+    ['an axial CT', [0.8, 0.8, 2.5]],
+    ['a thin-slice CT', [1, 1, 0.3]],
+  ];
+  const arrayTypes = [
+    ['Int16Array', Int16Array, false],
+    ['Float32Array with NaN voxels', Float32Array, true],
+  ];
+
+  describe.each(spacings)('on %s', (_name, volumeSpacing) => {
+    describe.each(arrayTypes)('of %s', (_type, ArrayType, withNaN) => {
+      const volumeDimensions = [9, 8, 23];
+      const volume = makeVolumeOf(
+        volumeDimensions,
+        volumeSpacing,
+        ArrayType,
+        (i, j, k) => {
+          const value = ((i * 37 + j * 101 + k * 53) % 211) - 70;
+
+          if (withNaN && (i * 7 + j * 3 + k) % 41 === 0) {
+            return NaN;
+          }
+
+          return ArrayType === Float32Array ? value + 0.25 : value;
+        }
+      );
+      it('gives the same pixels on every plane of the voxel grid, at the first, the last, a middle and a between slice, for every slab', () => {
+        const spy = jest.spyOn(sampleVolumeGridModule, 'default');
+        let compared = 0;
+
+        [0, 1, 2].forEach((normalAxis) => {
+          const last = volumeDimensions[normalAxis] - 1;
+
+          [0, last, Math.floor(last / 2), 2.5].forEach((position) => {
+            const geometry = straightGeometry(volume, normalAxis, position);
+            const spacingAlongNormal = volumeSpacing[normalAxis];
+
+            [spacingAlongNormal * 0.4, 2, 3, 4, 5, 7.3, 10].forEach(
+              (thickness) => {
+                [undefined, spacingAlongNormal].forEach((sampleSpacing) => {
+                  [InterpolationType.NEAREST, InterpolationType.LINEAR].forEach(
+                    (interpolationType) => {
+                      slabBlendModes.forEach((blendMode) => {
+                        const options = {
+                          geometry,
+                          interpolationType,
+                          outsideValue: -3000,
+                          keepFractions:
+                            interpolationType === InterpolationType.LINEAR,
+                          slab: { thickness, blendMode, sampleSpacing },
+                        };
+
+                        spy.mockClear();
+
+                        const fast = sampleVolumeSlice({ ...options, volume });
+                        const fastCalls = spy.mock.calls.length;
+                        const reference = sampleVolumeSliceByLayers({
+                          ...options,
+                          volume,
+                        });
+                        const layers =
+                          getVolumeSliceSampleCount({ ...options, volume }) /
+                          (geometry.width * geometry.height);
+                        const label = {
+                          normalAxis,
+                          position,
+                          thickness,
+                          sampleSpacing,
+                          interpolationType,
+                          blendMode,
+                        };
+
+                        expect({ ...label, fastCalls }).toEqual({
+                          ...label,
+                          fastCalls: layers > 1 ? 0 : 1,
+                        });
+                        expect({
+                          ...label,
+                          pixelData: Array.from(fast.pixelData),
+                          min: fast.min,
+                          max: fast.max,
+                        }).toEqual({
+                          ...label,
+                          pixelData: Array.from(reference.pixelData),
+                          min: reference.min,
+                          max: reference.max,
+                        });
+                        compared++;
+                      });
+                    }
+                  );
+                });
+              }
+            );
+          });
+        });
+
+        expect(compared).toBe(3 * 4 * 7 * 2 * 2 * 3);
+      });
+
+      it('gives the same pixels on a plane turned about the frame axis, as a crosshairs turn gives, on a frame and between two', () => {
+        const spy = jest.spyOn(sampleVolumeGridModule, 'default');
+        let compared = 0;
+
+        [0.2, 0.35, 1.1, 2.6].forEach((angle) => {
+          [10, 10.5].forEach((frame) => {
+            const geometry = getVolumeSliceGeometry(
+              volume,
+              {
+                focalPoint: volume.imageData.indexToWorld([4.2, 3.7, frame]),
+                viewPlaneNormal: [Math.cos(angle), Math.sin(angle), 0],
+                viewUp: [0, 0, 1],
+              },
+              { snapToSlice: false, maxSize: 2048 }
+            );
+
+            [3, 6.5].forEach((thickness) => {
+              [undefined, 0.9].forEach((sampleSpacing) => {
+                [InterpolationType.NEAREST, InterpolationType.LINEAR].forEach(
+                  (interpolationType) => {
+                    slabBlendModes.forEach((blendMode) => {
+                      const options = {
+                        volume,
+                        geometry,
+                        interpolationType,
+                        outsideValue: -3000,
+                        slab: { thickness, blendMode, sampleSpacing },
+                      };
+
+                      spy.mockClear();
+
+                      const fast = sampleVolumeSlice(options);
+
+                      expect(spy).not.toHaveBeenCalled();
+                      expect({
+                        angle,
+                        frame,
+                        thickness,
+                        blendMode,
+                        pixelData: Array.from(fast.pixelData),
+                      }).toEqual({
+                        angle,
+                        frame,
+                        thickness,
+                        blendMode,
+                        pixelData: Array.from(
+                          sampleVolumeSliceByLayers(options).pixelData
+                        ),
+                      });
+                      compared++;
+                    });
+                  }
+                );
+              });
+            });
+          });
+        });
+
+        expect(compared).toBe(4 * 2 * 2 * 2 * 2 * 3);
+      });
+
+      it('gives the same pixels on an oblique plane, with a stated tolerance of 0', () => {
+        const random = createRandom(97);
+        const spy = jest.spyOn(sampleVolumeGridModule, 'default');
+
+        for (let caseNumber = 0; caseNumber < 40; caseNumber++) {
+          const geometry = makeRandomGeometry(random, volume, false);
+          const thickness = 1 + random() * 9;
+          const sampleSpacing = random() < 0.5 ? undefined : 0.7 + random();
+          const interpolationType =
+            random() < 0.5
+              ? InterpolationType.NEAREST
+              : InterpolationType.LINEAR;
+
+          slabBlendModes.forEach((blendMode) => {
+            const options = {
+              geometry,
+              interpolationType,
+              outsideValue: -3000,
+              slab: { thickness, blendMode, sampleSpacing },
+            };
+
+            spy.mockClear();
+
+            const fast = sampleVolumeSlice({ ...options, volume });
+            const fastCalls = spy.mock.calls.length;
+            const reference = sampleVolumeSliceByLayers({ ...options, volume });
+
+            expect({ caseNumber, blendMode, fastCalls }).toEqual({
+              caseNumber,
+              blendMode,
+              fastCalls: 0,
+            });
+            expect({
+              caseNumber,
+              blendMode,
+              pixelData: Array.from(fast.pixelData),
+            }).toEqual({
+              caseNumber,
+              blendMode,
+              pixelData: Array.from(reference.pixelData),
+            });
+          });
+        }
+      });
+    });
   });
 });
