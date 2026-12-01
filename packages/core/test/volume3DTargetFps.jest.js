@@ -146,6 +146,28 @@ describe('Volume3D interactive quality', () => {
     expect(after.budgetPx).toBeGreaterThanOrEqual(before);
   });
 
+  it('counts the GPU wait in the render cost', () => {
+    let now = 1000;
+    jest.spyOn(performance, 'now').mockImplementation(() => now);
+    const { viewport } = makeViewport('gpu');
+    const waitForGpu = jest.fn(() => {
+      now += 40; // the GPU finishes the ray cast after the CPU returned
+    });
+
+    beginVolume3DInteraction(viewport);
+    for (let i = 0; i < 4; i++) {
+      getVolume3DInteractivePresentSize(viewport, 1000, 1000);
+      now += 1;
+      recordVolume3DPresent(viewport, waitForGpu);
+    }
+    expect(getVolume3DTargetFpsSnapshot('gpu').emaMs).toBeCloseTo(41);
+
+    // No wait for a frame that was not timed (no present-size call).
+    waitForGpu.mockClear();
+    recordVolume3DPresent(viewport, waitForGpu);
+    expect(waitForGpu).not.toHaveBeenCalled();
+  });
+
   it('does not apply the same measurement again at mouseup', () => {
     let now = 1000;
     jest.spyOn(performance, 'now').mockImplementation(() => now);

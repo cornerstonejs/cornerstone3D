@@ -596,18 +596,27 @@ export function peekVolume3DInteractivePresentSize(
 /**
  * Record the render cost of an interactive frame after the ContextPool blit,
  * and steer budgetPx. The cost runs from getVolume3DInteractivePresentSize to
- * the blit, which waits for the GPU. Idle time between frames (a pause in the
- * drag, a slow mouse) is not counted, so it does not lower the quality.
+ * the return of `waitForGpu`, so it includes the GPU work of the frame. A blit
+ * by itself does not wait for the GPU when the 2D canvas is GPU-accelerated.
+ * `waitForGpu` runs only for a timed frame. Every timed frame is a sample
+ * (only the first frame of a drag is skipped), so a fast machine measures its
+ * low cost and grows the budget. Idle time between frames is not counted.
  */
-export function recordVolume3DPresent(viewport: IViewport): void {
+export function recordVolume3DPresent(
+  viewport: IViewport,
+  waitForGpu?: () => void
+): void {
   const entry = entries.get(viewport);
   if (!entry?.interacting || !isTargetFpsPolicyActive(entry)) {
     return;
   }
 
+  const timed = entry.renderStartMs > 0;
+  if (timed) {
+    waitForGpu?.();
+  }
   const now = performance.now();
   const renderMs = now - entry.renderStartMs;
-  const timed = entry.renderStartMs > 0;
   entry.renderStartMs = 0;
   if (!timed || !(renderMs > 0) || !Number.isFinite(renderMs)) {
     return;

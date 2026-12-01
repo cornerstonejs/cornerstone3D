@@ -43,6 +43,20 @@ import {
  */
 const log = coreLog.getLogger('RenderingEngine', 'ContextPoolRenderingEngine');
 
+const syncPixel = new Uint8Array(4);
+
+/**
+ * Block until the GPU has run the commands of this context. A 1×1 read of the
+ * default framebuffer is a sync point in every browser; `gl.finish()` is not,
+ * and a drawImage into a GPU-accelerated 2D canvas does not wait either.
+ */
+function waitForGpu(gl: WebGLRenderingContext | WebGL2RenderingContext) {
+  const bound = gl.getParameter(gl.FRAMEBUFFER_BINDING);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, syncPixel);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, bound);
+}
+
 class ContextPoolRenderingEngine extends BaseRenderingEngine {
   private contextPool?: WebGLContextPool;
 
@@ -573,6 +587,7 @@ class ContextPoolRenderingEngine extends BaseRenderingEngine {
     const offScreenCanvas = context.canvas;
 
     const eventDetail = this._copyToOnscreenCanvas(viewport, offScreenCanvas);
+    recordVolume3DPresent(viewport, () => waitForGpu(context));
 
     return eventDetail;
   }
@@ -685,8 +700,6 @@ class ContextPoolRenderingEngine extends BaseRenderingEngine {
       dWidth, // Destination width (always full on-screen size)
       dHeight // Destination height
     );
-
-    recordVolume3DPresent(viewport);
 
     return {
       element,
