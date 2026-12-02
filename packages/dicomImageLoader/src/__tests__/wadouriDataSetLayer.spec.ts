@@ -1535,6 +1535,21 @@ describe('wadouri dataSet-layer', () => {
       ]);
     });
 
+    it('does not change a Buffer byteArray when it swaps big endian words', () => {
+      const dataSet = dataSetWithPixelData(0, [2, 1, 4, 3], {
+        x00280010: 1,
+        x00280011: 4,
+        x00020010: '1.2.840.10008.1.2.2',
+      });
+      dataSet.elements.x7fe00010.vr = 'OW';
+      dataSet.byteArray = Buffer.from(dataSet.byteArray);
+
+      expect(Array.from(getUncompressedImageFrame(dataSet as any, 0))).toEqual([
+        1, 2, 3, 4,
+      ]);
+      expect(Array.from(dataSet.byteArray)).toEqual([2, 1, 4, 3]);
+    });
+
     it('extracts a 16-bit frame using 2 bytes per sample', () => {
       // rows=2, cols=2, samplesPerPixel=1 -> pixelsPerFrame=4, *2 bytes = 8 bytes/frame
       const frame0 = [1, 0, 2, 0, 3, 0, 4, 0]; // little endian 1,2,3,4
