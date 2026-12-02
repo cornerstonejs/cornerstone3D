@@ -24,11 +24,13 @@ const valueForSlice = (sliceIndex) => (sliceIndex + 1) * 1.5;
  * A Part 10 Parametric Map with one frame per entry of `frameSlices`, in that
  * order. The frame over source slice `s` holds `valueForSlice(s)`.
  *
- * `referenceBy` is 'sop' for frames with a SourceImageSequence, or 'geometry'
- * for frames that only have their ImagePositionPatient.
+ * `referenceBy` is 'sop' for frames with a SourceImageSequence, 'frame' for
+ * frames that reference a frame of one multiframe source instance, or
+ * 'geometry' for frames that only have their ImagePositionPatient.
+ * `positionOffset` moves every frame along the slice axis.
  */
 function buildParametricMap(frameSlices, options = {}) {
-  const { referenceBy = 'sop' } = options;
+  const { referenceBy = 'sop', positionOffset = 0 } = options;
   const pixelData = new Float32Array(frameSlices.length * PIXELS_PER_SLICE);
 
   frameSlices.forEach((sliceIndex, frameIndex) => {
@@ -60,7 +62,9 @@ function buildParametricMap(frameSlices, options = {}) {
       },
     ],
     PerFrameFunctionalGroupsSequence: frameSlices.map((sliceIndex) => ({
-      PlanePositionSequence: [{ ImagePositionPatient: [0, 0, sliceIndex] }],
+      PlanePositionSequence: [
+        { ImagePositionPatient: [0, 0, sliceIndex + positionOffset] },
+      ],
       ...(referenceBy === 'sop' && {
         DerivationImageSequence: [
           {
@@ -73,12 +77,73 @@ function buildParametricMap(frameSlices, options = {}) {
           },
         ],
       }),
+      ...(referenceBy === 'frame' && {
+        DerivationImageSequence: [
+          {
+            SourceImageSequence: [
+              {
+                ReferencedSOPClassUID: CT_SOP_CLASS_UID,
+                ReferencedSOPInstanceUID: sopInstanceUidForSlice(0),
+                ReferencedFrameNumber: sliceIndex + 1,
+              },
+            ],
+          },
+        ],
+      }),
     })),
     FloatPixelData: [pixelData.buffer],
     _meta: { TransferSyntaxUID: { Value: [EXPLICIT_VR_LITTLE_ENDIAN] } },
   };
 
   return datasetToPart10Buffer(dataset);
+}
+
+/**
+ * A source stack that is one multiframe instance, with one imageId for each
+ * frame. Only the image plane module has the position of a frame.
+ */
+function makeMultiframeStack(frameCount) {
+  const imageIds = Array.from(
+    { length: frameCount },
+    (_, frameIndex) =>
+      `wadors:https://example.com/studies/1/series/2/instances/3/frames/${frameIndex + 1}`
+  );
+  const instance = {
+    SOPInstanceUID: sopInstanceUidForSlice(0),
+    SeriesInstanceUID: SERIES_INSTANCE_UID,
+    FrameOfReferenceUID: FRAME_OF_REFERENCE_UID,
+    NumberOfFrames: frameCount,
+    Rows: ROWS,
+    Columns: COLUMNS,
+  };
+  const metadataProvider = {
+    get(moduleType, imageId) {
+      const frameIndex = imageIds.indexOf(imageId);
+
+      if (frameIndex === -1) {
+        return undefined;
+      }
+
+      switch (moduleType) {
+        case 'instance':
+          return instance;
+        case 'generalImageModule':
+          return { sopInstanceUID: instance.SOPInstanceUID };
+        case 'imagePlaneModule':
+          return {
+            rows: ROWS,
+            columns: COLUMNS,
+            rowCosines: [1, 0, 0],
+            columnCosines: [0, 1, 0],
+            imagePositionPatient: [0, 0, frameIndex],
+          };
+        default:
+          return undefined;
+      }
+    },
+  };
+
+  return { imageIds, metadataProvider };
 }
 
 /** The value at the first pixel of each slice of the referenced stack. */
@@ -130,6 +195,39 @@ describe('ParametricMap.generateToolState', () => {
       ]);
     }
   );
+
+  it('matches a frame whose position is within the tolerance of its source image', async () => {
+    const { imageIds, metadataProvider } = stack();
+    const arrayBuffer = buildParametricMap([2, 1, 0], {
+      referenceBy: 'geometry',
+      positionOffset: 0.0005,
+    });
+
+    const { pixelData } = await generateToolState(
+      imageIds,
+      arrayBuffer,
+      metadataProvider
+    );
+
+    expect(firstPixelOfEachSlice(pixelData, SLICE_COUNT)).toEqual([
+      1.5, 3, 4.5,
+    ]);
+  });
+
+  it('puts each frame on the frame of a multiframe source image it references', async () => {
+    const { imageIds, metadataProvider } = makeMultiframeStack(SLICE_COUNT);
+    const arrayBuffer = buildParametricMap([2, 1, 0], { referenceBy: 'frame' });
+
+    const { pixelData } = await generateToolState(
+      imageIds,
+      arrayBuffer,
+      metadataProvider
+    );
+
+    expect(firstPixelOfEachSlice(pixelData, SLICE_COUNT)).toEqual([
+      1.5, 3, 4.5,
+    ]);
+  });
 
   it('leaves the slices without a frame empty', async () => {
     const { imageIds, metadataProvider } = stack();

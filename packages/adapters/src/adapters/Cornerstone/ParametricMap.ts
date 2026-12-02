@@ -1,6 +1,6 @@
 import { log, data as dcmjsData, normalizers } from 'dcmjs';
 import checkOrientation from '../helpers/checkOrientation';
-import { utilities } from '@cornerstonejs/core';
+import { findReferenceSourceImageId } from './Segmentation_4X';
 import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
 
 const cs3dLogger = cornerstoneUtilities.logger.adaptersLog.getLogger(
@@ -130,7 +130,7 @@ function insertPixelDataPlanar(
       sopUIDImageIdIndexMap
     );
 
-    if (!imageId) {
+    if (imageIdMaps.indices[imageId] === undefined) {
       cs3dLogger.warn(
         "Image not present in stack, can't import frame : " + i + '.'
       );
@@ -194,178 +194,6 @@ function getPixelData(multiframe) {
   }
 
   return new TypedArrayClass(data);
-}
-
-function findReferenceSourceImageId(
-  multiframe,
-  frameSegment,
-  imageIds,
-  metadataProvider,
-  tolerance,
-  sopUIDImageIdIndexMap
-) {
-  let imageId = undefined;
-
-  if (!multiframe) {
-    return imageId;
-  }
-
-  const {
-    FrameOfReferenceUID,
-    PerFrameFunctionalGroupsSequence,
-    SourceImageSequence,
-    ReferencedSeriesSequence,
-  } = multiframe;
-
-  if (
-    !PerFrameFunctionalGroupsSequence ||
-    PerFrameFunctionalGroupsSequence.length === 0
-  ) {
-    return imageId;
-  }
-
-  const PerFrameFunctionalGroup =
-    PerFrameFunctionalGroupsSequence[frameSegment];
-
-  if (!PerFrameFunctionalGroup) {
-    return imageId;
-  }
-
-  let frameSourceImageSequence = undefined;
-  if (PerFrameFunctionalGroup.DerivationImageSequence) {
-    let DerivationImageSequence =
-      PerFrameFunctionalGroup.DerivationImageSequence;
-    if (Array.isArray(DerivationImageSequence)) {
-      if (DerivationImageSequence.length !== 0) {
-        DerivationImageSequence = DerivationImageSequence[0];
-      } else {
-        DerivationImageSequence = undefined;
-      }
-    }
-
-    if (DerivationImageSequence) {
-      frameSourceImageSequence = DerivationImageSequence.SourceImageSequence;
-      if (Array.isArray(frameSourceImageSequence)) {
-        if (frameSourceImageSequence.length !== 0) {
-          frameSourceImageSequence = frameSourceImageSequence[0];
-        } else {
-          frameSourceImageSequence = undefined;
-        }
-      }
-    }
-  } else if (SourceImageSequence && SourceImageSequence.length !== 0) {
-    cs3dLogger.warn(
-      'DerivationImageSequence not present, using SourceImageSequence assuming SEG has the same geometry as the source image.'
-    );
-    frameSourceImageSequence = SourceImageSequence[frameSegment];
-  }
-
-  if (frameSourceImageSequence) {
-    imageId = getImageIdOfSourceImageBySourceImageSequence(
-      frameSourceImageSequence,
-      sopUIDImageIdIndexMap
-    );
-  }
-
-  if (imageId === undefined && ReferencedSeriesSequence) {
-    const referencedSeriesSequence = Array.isArray(ReferencedSeriesSequence)
-      ? ReferencedSeriesSequence[0]
-      : ReferencedSeriesSequence;
-    const ReferencedSeriesInstanceUID =
-      referencedSeriesSequence.SeriesInstanceUID;
-
-    imageId = getImageIdOfSourceImagebyGeometry(
-      ReferencedSeriesInstanceUID,
-      FrameOfReferenceUID,
-      PerFrameFunctionalGroup,
-      imageIds,
-      metadataProvider,
-      tolerance
-    );
-  }
-
-  return imageId;
-}
-
-function getImageIdOfSourceImageBySourceImageSequence(
-  SourceImageSequence,
-  sopUIDImageIdIndexMap
-) {
-  const { ReferencedSOPInstanceUID, ReferencedFrameNumber } =
-    SourceImageSequence;
-
-  return ReferencedFrameNumber
-    ? getImageIdOfReferencedFrame(
-        ReferencedSOPInstanceUID,
-        ReferencedFrameNumber,
-        sopUIDImageIdIndexMap
-      )
-    : sopUIDImageIdIndexMap[ReferencedSOPInstanceUID];
-}
-
-function getImageIdOfSourceImagebyGeometry(
-  ReferencedSeriesInstanceUID,
-  FrameOfReferenceUID,
-  PerFrameFunctionalGroup,
-  imageIds,
-  metadataProvider,
-  tolerance
-) {
-  if (
-    ReferencedSeriesInstanceUID === undefined ||
-    PerFrameFunctionalGroup.PlanePositionSequence === undefined ||
-    PerFrameFunctionalGroup.PlanePositionSequence[0] === undefined ||
-    PerFrameFunctionalGroup.PlanePositionSequence[0].ImagePositionPatient ===
-      undefined
-  ) {
-    return undefined;
-  }
-
-  for (
-    let imageIdsIndex = 0;
-    imageIdsIndex < imageIds.length;
-    ++imageIdsIndex
-  ) {
-    const sourceImageMetadata = metadataProvider.get(
-      'instance',
-      imageIds[imageIdsIndex]
-    );
-
-    if (
-      sourceImageMetadata === undefined ||
-      sourceImageMetadata.ImagePositionPatient === undefined ||
-      sourceImageMetadata.FrameOfReferenceUID !== FrameOfReferenceUID ||
-      sourceImageMetadata.SeriesInstanceUID !== ReferencedSeriesInstanceUID
-    ) {
-      continue;
-    }
-
-    if (
-      utilities.isEqual(
-        PerFrameFunctionalGroup.PlanePositionSequence[0].ImagePositionPatient,
-        sourceImageMetadata.ImagePositionPatient,
-        tolerance
-      )
-    ) {
-      return imageIds[imageIdsIndex];
-    }
-  }
-}
-
-function getImageIdOfReferencedFrame(
-  sopInstanceUid,
-  frameNumber,
-  sopUIDImageIdIndexMap
-) {
-  const imageId = sopUIDImageIdIndexMap[sopInstanceUid];
-
-  if (!imageId) {
-    return;
-  }
-
-  const imageIdFrameNumber = Number(imageId.split('frame=')[1]);
-
-  return imageIdFrameNumber === frameNumber - 1 ? imageId : undefined;
 }
 
 const ParametricMapObj = {
