@@ -84,7 +84,7 @@ async function generateToolState(
     { indices: {}, metadata: {} }
   );
 
-  await insertPixelDataPlanar(
+  const targetPixelData = insertPixelDataPlanar(
     pixelData,
     multiframe,
     imageIds,
@@ -94,7 +94,7 @@ async function generateToolState(
     imageIdMaps
   );
 
-  return { pixelData };
+  return { pixelData: targetPixelData };
 }
 
 function insertPixelDataPlanar(
@@ -106,19 +106,19 @@ function insertPixelDataPlanar(
   sopUIDImageIdIndexMap,
   imageIdMaps
 ) {
-  const targetPixelData = new sourcePixelData.constructor(
-    sourcePixelData.length
-  );
-
   const { PerFrameFunctionalGroupsSequence, Rows, Columns } = multiframe;
   const sliceLength = Columns * Rows;
   const numSlices = PerFrameFunctionalGroupsSequence.length;
+  // One slice for each source image. A frame goes to the slice of its source
+  // image, and the map can have fewer frames than the stack has images.
+  const targetPixelData = new sourcePixelData.constructor(
+    sliceLength * imageIds.length
+  );
 
   for (let i = 0; i < numSlices; i++) {
-    const sourceSliceDataView = new sourcePixelData.constructor(
-      sourcePixelData.buffer,
+    const sourceSliceDataView = sourcePixelData.subarray(
       i * sliceLength,
-      sliceLength
+      (i + 1) * sliceLength
     );
 
     const imageId = findReferenceSourceImageId(
