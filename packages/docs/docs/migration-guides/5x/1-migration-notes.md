@@ -203,6 +203,58 @@ as `any` or fail to resolve. This is a **type-resolution** concern only —
 runtime behavior is unaffected — but if you see missing types, switch to
 `"bundler"`/`"node16"`/`"nodenext"`.
 
+## Volume3D interactive LOD: Target FPS is the default during a drag
+
+### What Changed
+
+The legacy `VolumeViewport3D` now controls the interactive quality during
+rotate, pan, zoom, and crop. The tools no longer change the mapper directly.
+
+- **Target FPS (the default):** during a drag, the rendering engine measures
+  the cost of each frame: the whole render loop, with every viewport that the
+  loop draws and the GPU time. Idle time between frames does not count. The
+  viewport lowers the ray-cast steps first, then the render
+  resolution (down to 0.35), so that a frame takes no more time than the Target
+  FPS allows. The target is `rendering.volumeRendering.interactiveTargetFps`
+  (default 20 FPS, clamped to 1–60). On fast hardware, the first drag on
+  a new viewport is coarse for about one second, and then the image stays at
+  full quality. On slow hardware the image becomes coarser during the drag and
+  returns to full quality on mouse up.
+- **Fixed factor (opt-in):** `setVolume3DTargetFpsEnabled(viewportId, false)`
+  restores the earlier rotate behavior. The sample distance is multiplied by the
+  tool's `rotateSampleDistanceFactor` (`TrackballRotateTool`,
+  `VolumeCroppingTool`), or by 2 for a tool with no factor (`PanTool`,
+  `ZoomTool`).
+
+`PanTool` and `ZoomTool` now also lower the quality during a drag on a legacy 3D
+viewport. Before this change, pan and zoom always rendered at full quality.
+
+Target FPS needs the ContextPool rendering engine (the default). With
+`renderingEngineMode: 'tiled'`, the viewport uses the fixed factor.
+
+### Why This Matters
+
+- On slow hardware, pan and zoom on a 3D viewport look coarser during the drag.
+  The drag stays responsive in exchange.
+- `rotateSampleDistanceFactor` has an effect only when Target FPS is off.
+
+### Migration Guidance
+
+- To keep full quality during all 3D drags, set
+  `rendering.lossyDownsampling.interactive` to `false` in `init`.
+- To keep the earlier fixed factor for rotate, call
+  `setVolume3DTargetFpsEnabled(viewportId, false)` after the viewport is
+  enabled. A viewport that is created again starts with Target FPS on.
+- To change the target for all 3D viewports, set
+  `rendering.volumeRendering.interactiveTargetFps` in `init`. A change takes
+  effect at the next drag.
+- To override the target for one viewport, call
+  `setVolume3DTargetFps(viewportId, fps)`. Pass `undefined` as `fps` to follow
+  the configuration again. Pass `renderingEngineId` as the last argument when
+  two rendering engines use the same viewport id.
+- `getVolume3DTargetFpsSnapshot(viewportId)` returns the controller state for
+  an overlay or a log.
+
 ## Oblique brush fills use the shared voxel slab iterator
 
 ### What Changed

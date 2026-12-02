@@ -43,6 +43,7 @@ import {
   maybeAttachFidelityIndicator,
 } from './helpers/fidelityIndicator';
 import { convertColorArrayToRgbString } from '../utilities/convertColorArrayToRgbString';
+import { unregisterVolume3DTargetFps } from './helpers/volume3DTargetFps';
 
 // Rendering engines seem to not like rendering things less than 2 pixels per side
 export const VIEWPORT_MIN_SIZE = 2;
@@ -224,6 +225,7 @@ abstract class BaseRenderingEngine {
     }
 
     // 3. Reset the viewport to remove attributes, and reset the canvas
+    // (also unregisters Target FPS state via _resetViewport)
     this._resetViewport(viewport);
 
     // 4. Remove the related renderer from the offScreenMultiRenderWindow
@@ -812,6 +814,9 @@ abstract class BaseRenderingEngine {
     const renderingEngineId = this.id;
 
     const { element, canvas, id: viewportId } = viewport;
+
+    // Restore full quality if the viewport is removed during a drag.
+    unregisterVolume3DTargetFps(viewport);
 
     const eventDetail: EventTypes.ElementDisabledEventDetail = {
       element,
