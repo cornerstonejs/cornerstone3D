@@ -45,7 +45,12 @@ function getImageSliceDataForVolumeViewport(
   const sliceRange = getSliceRange(volumeActor, viewPlaneNormal, focalPoint);
 
   const { min, max, current } = sliceRange;
-  const grid = getVolumeSliceGrid(min, max, spacingInNormalDirection);
+  const grid = getVolumeSliceGrid(
+    min,
+    max,
+    spacingInNormalDirection,
+    sliceRange.voxelDepthSteps
+  );
   const numberOfSlices = grid.maxIndex + 1;
   // The same index as the scroll and the planar viewport (VSN-I-4).
   const imageIndex = getSliceGridIndex(grid, current);

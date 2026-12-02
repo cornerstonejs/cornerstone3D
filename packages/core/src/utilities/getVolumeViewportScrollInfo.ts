@@ -32,7 +32,12 @@ function getVolumeViewportScrollInfo(
 
   // A single-slice volume collapses the range to zero; the grid then has no
   // steps and index 0, so no NaN reaches getCurrentImageIdIndex() or the overlay.
-  const grid = getVolumeSliceGrid(min, max, spacingInNormalDirection);
+  const grid = getVolumeSliceGrid(
+    min,
+    max,
+    spacingInNormalDirection,
+    sliceRange.voxelDepthSteps
+  );
   const numScrollSteps = grid.maxIndex;
   const currentStepIndex = getSliceGridIndex(grid, current);
 

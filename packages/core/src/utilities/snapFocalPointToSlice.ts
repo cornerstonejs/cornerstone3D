@@ -26,7 +26,12 @@ export default function snapFocalPointToSlice(
   deltaFrames: number
 ): { newFocalPoint: Point3; newPosition: Point3 } {
   const { min, max, current } = sliceRange;
-  const grid = getVolumeSliceGrid(min, max, spacingInNormalDirection);
+  const grid = getVolumeSliceGrid(
+    min,
+    max,
+    spacingInNormalDirection,
+    sliceRange.voxelDepthSteps
+  );
 
   // A single-slice volume, or a spacing that is zero, negative, NaN or
   // undefined, has no slice to snap to. A camera with a NaN focal point and

@@ -27,7 +27,8 @@ export function getPlanarVolumeSliceNavigationState(args: {
   const grid = getVolumeSliceGrid(
     sliceRange.min,
     sliceRange.max,
-    spacingInNormalDirection
+    spacingInNormalDirection,
+    sliceRange.voxelDepthSteps
   );
 
   return {

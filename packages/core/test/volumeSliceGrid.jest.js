@@ -11,7 +11,10 @@ import { createPlanarVolumeSliceBasis } from '../src/RenderingEngine/GenericView
 import { getVolumeCenterIJK } from '../src/RenderingEngine/Viewport';
 import getVolumeSliceRangeInfo from '../src/utilities/getVolumeSliceRangeInfo';
 import getVolumeViewportScrollInfo from '../src/utilities/getVolumeViewportScrollInfo';
-import { getSliceStep } from '../src/utilities/getVolumeSliceGrid';
+import getVolumeSliceGrid, {
+  getSliceStep,
+  getVoxelDepthSteps,
+} from '../src/utilities/getVolumeSliceGrid';
 import snapFocalPointToSlice from '../src/utilities/snapFocalPointToSlice';
 
 // Axis-aligned volume: 10 x 8 x 6 voxels, spacing [0.5, 1, 2], origin
@@ -98,6 +101,7 @@ function sliceRangeOf(normal, focalPoint) {
     min: Math.min(...depths),
     max: Math.max(...depths),
     current: dot(focalPoint, normal),
+    voxelDepthSteps: getVoxelDepthSteps(direction, spacing, dimensions, normal),
   };
 }
 
@@ -117,8 +121,8 @@ describe('volume slice grid (volume slice navigation spec)', () => {
         const touches = planes.filter(
           (d) => Math.abs(d - centre) <= step / 2 + TOLERANCE
         );
-        expect(cuts.length).toBeLessThanOrEqual(1);
-        expect(touches.length).toBeGreaterThanOrEqual(1);
+        expect(cuts.length).toBe(1);
+        expect(touches.length).toBe(1);
       });
     }
   );
@@ -202,6 +206,61 @@ describe('volume slice grid (volume slice navigation spec)', () => {
     expect(opened.currentImageIdIndex).toBe(3);
     expect(resetFocalPoint[2]).toBeCloseTo(304, PRECISION);
     expect(opened.sliceBasis.sliceCenterWorld[2]).toBeCloseTo(304, PRECISION);
+  });
+
+  // In-plane 5 x 5 grids, unit spacing: at 45° the centres are in two depth
+  // groups half a step apart, and both centred grids only touch one group.
+  it.each([
+    ['45°', [1, 1]],
+    ['(1, 3)', [1, 3]],
+  ])(
+    'moves the grid off the tie for an in-plane normal at %s (VSN-I-2)',
+    (_, [a, b]) => {
+      const length = Math.hypot(a, b);
+      const voxelDepthSteps = [
+        { step: a / length, count: 5 },
+        { step: b / length, count: 5 },
+        { step: 0, count: 1 },
+      ];
+      const step = (a + b) / length;
+      const depths = [];
+      for (let i = 0; i < 5; i++) {
+        for (let j = 0; j < 5; j++) {
+          depths.push((i * a + j * b) / length);
+        }
+      }
+      const grid = getVolumeSliceGrid(
+        0,
+        Math.max(...depths),
+        step,
+        voxelDepthSteps
+      );
+      const planes = Array.from(
+        { length: grid.maxIndex + 1 },
+        (__, k) => grid.start + k * step
+      );
+
+      depths.forEach((centre) => {
+        expect(
+          planes.filter((d) => Math.abs(d - centre) < step / 2 - TOLERANCE)
+        ).toHaveLength(1);
+      });
+    }
+  );
+
+  it('keeps the grid of a normal along a voxel axis (VSN-I-5)', () => {
+    const normal = [0, 0, -1];
+    const { min, max } = sliceRangeOf(normal, origin);
+    const step = getSliceStep(imageVolume, normal);
+
+    expect(
+      getVolumeSliceGrid(
+        min,
+        max,
+        step,
+        getVoxelDepthSteps(direction, spacing, dimensions, normal)
+      )
+    ).toEqual(getVolumeSliceGrid(min, max, step));
   });
 
   describe('for an axis-aligned normal (VSN-I-5)', () => {

@@ -25,6 +25,7 @@ import getVolumeSliceGrid, {
   getInitialSliceGridIndex,
   getSliceGridIndex,
   getSliceStep,
+  getVoxelDepthSteps,
 } from '../../../utilities/getVolumeSliceGrid';
 import { getVolumeCenterIJK } from '../../Viewport';
 import {
@@ -390,7 +391,17 @@ function getSliceMetrics(args: {
   );
   const min = corners.length ? Math.min(...projectedValues) : 0;
   const max = corners.length ? Math.max(...projectedValues) : 0;
-  const grid = getVolumeSliceGrid(min, max, spacingInNormalDirection);
+  const grid = getVolumeSliceGrid(
+    min,
+    max,
+    spacingInNormalDirection,
+    getVoxelDepthSteps(
+      imageVolume.direction,
+      imageVolume.spacing,
+      imageVolume.dimensions,
+      viewPlaneNormal
+    )
+  );
 
   return {
     min,

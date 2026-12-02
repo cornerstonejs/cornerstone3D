@@ -59,6 +59,7 @@ import { getConfiguration } from '../init';
 import getVolumeSliceGrid, {
   getInitialSliceGridIndex,
   getSliceStep,
+  getVoxelDepthSteps,
 } from '../utilities/getVolumeSliceGrid';
 import type { extendedVtkCamera } from './vtkClasses/extendedVtkCamera';
 import type { FidelityLine } from './helpers/fidelityIndicator/fidelityIndicatorState';
@@ -2797,7 +2798,12 @@ export function getVolumeCenterIJK(
     (sum, d, i) => sum + Math.abs(dots[i]) * spacing[i] * (d - 1),
     0
   );
-  const grid = getVolumeSliceGrid(0, range, step);
+  const grid = getVolumeSliceGrid(
+    0,
+    range,
+    step,
+    getVoxelDepthSteps(direction, spacing, dimensions, normal)
+  );
   const offset =
     grid.start + getInitialSliceGridIndex(grid) * grid.step - range / 2;
 
