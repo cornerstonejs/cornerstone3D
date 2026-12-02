@@ -64,6 +64,13 @@ describe('isValidVolume', () => {
     expect(isValidVolume(stack([0, 3.4, 5.8, 9]))).toBe(true);
   });
 
+  it('accepts an image exactly half a slice off the grid, despite rounding', () => {
+    // Spacing 1/3: image 1 at 0.5 is half a slice from 1/3, which rounding
+    // would otherwise put just over the limit. 0.6 is clearly beyond it.
+    expect(isValidVolume(stack([0, 0.5, 0.75, 1]))).toBe(true);
+    expect(isValidVolume(stack([0, 0.6, 0.75, 1]))).toBe(false);
+  });
+
   it('measures the spacing along the scan axis of the orientation', () => {
     expect(isValidVolume(stack([0, 2, 4, 6], SAGITTAL, [1, 0, 0]))).toBe(true);
     expect(isValidVolume(stack([0, 1, 11, 12], SAGITTAL, [1, 0, 0]))).toBe(
@@ -121,6 +128,16 @@ describe('isValidVolume', () => {
       // where the middle image gives spacing 0.8125 and 3 is 0.5625 off 2.4375.
       expect(isValidVolume(wadouri([3, 1.625, 1, 0]))).toBe(false);
       expect(isValidVolume(wadouri([0, 1, 1.625, 3]))).toBe(false);
+    });
+
+    it('answers each given order for the grid the builder lays that order on', () => {
+      // The builder takes the spacing from the first and middle images of the
+      // order it is given, so the same positions get a different grid per
+      // order. Given as 0, 1.375, 2, 3 the spacing is 1, which every image is
+      // within half a slice of. Given as 3, 2, 1.375, 0 the spacing is 0.8125
+      // and 3 lands 0.5625 off 2.4375, so that volume would misplace it.
+      expect(isValidVolume(wadouri([0, 1.375, 2, 3]))).toBe(true);
+      expect(isValidVolume(wadouri([3, 2, 1.375, 0]))).toBe(false);
     });
 
     it('rejects a stack whose first and middle images share a position while others move', () => {

@@ -250,6 +250,12 @@ function wadouriGrid(
 }
 
 /**
+ * Relative tolerance on the half-slice limit, for floating-point rounding in the
+ * grid positions. Far below any real misplacement of a slice.
+ */
+const HALF_SLICE_RELATIVE_TOLERANCE = 1e-9;
+
+/**
  * Checks that each slice lies within half a spacing of its grid position,
  * counted from the first slice. Slices without a position are skipped.
  *
@@ -268,10 +274,14 @@ function slicesAlign(slices: (number | undefined)[], spacing: number): boolean {
     return false;
   }
 
+  // A slice exactly half a spacing off its grid position is on the boundary
+  // the check allows; the tolerance keeps rounding from rejecting it.
+  const limit = (spacing / 2) * (1 + HALF_SLICE_RELATIVE_TOLERANCE);
+
   return slices.every(
     (distance, index) =>
       distance === undefined ||
-      Math.abs(distance - (origin + index * spacing)) <= spacing / 2
+      Math.abs(distance - (origin + index * spacing)) <= limit
   );
 }
 
