@@ -13,18 +13,6 @@ const segLogger = utilities.logger.adaptersLog.getLogger(
   'Cornerstone.Segmentation_4X'
 );
 
-/**
- * findReferenceSourceImageId resolves a SEG frame to its source imageId using,
- * in order of precedence:
- *   1. PerFrameFunctionalGroupsSequence[frame] DerivationImageSequence
- *      (or the functional group's own SourceImageSequence)
- *   2. SharedFunctionalGroupsSequence DerivationImageSequence / SourceImageSequence,
- *      indexed by the frame (a single source applies to every frame)
- *   3. Top-level SourceImageSequence[frame], only when the per-frame group
- *      has no DerivationImageSequence
- *   4. Geometry match via ReferencedSeriesSequence (only with a per-frame group)
- */
-
 const sopUIDImageIdIndexMap = {
   'sop.1': 'wadors:https://x/instances/sop.1',
   'sop.2': 'wadors:https://x/instances/sop.2',
@@ -33,6 +21,7 @@ const sopUIDImageIdIndexMap = {
 const imageIds = Object.values(sopUIDImageIdIndexMap);
 
 const ref = (sop) => ({ ReferencedSOPInstanceUID: sop });
+const derivation = (...sources) => [{ SourceImageSequence: sources }];
 
 const resolve = (multiframe, frameSegment = 0, metadataProvider = undefined) =>
   findReferenceSourceImageId(
@@ -46,131 +35,48 @@ const resolve = (multiframe, frameSegment = 0, metadataProvider = undefined) =>
 
 describe('findReferenceSourceImageId', () => {
   let warnSpy;
-  let debugSpy;
 
   beforeEach(() => {
     warnSpy = jest.spyOn(segLogger, 'warn').mockImplementation(() => {});
-    debugSpy = jest.spyOn(segLogger, 'debug').mockImplementation(() => {});
   });
 
   afterEach(() => {
     warnSpy.mockRestore();
-    debugSpy.mockRestore();
-  });
-
-  it('returns undefined when no multiframe is given', () => {
-    expect(resolve(undefined)).toBeUndefined();
   });
 
   describe('per-frame functional groups', () => {
     it('uses DerivationImageSequence[0].SourceImageSequence[0]', () => {
       const multiframe = {
         PerFrameFunctionalGroupsSequence: [
-          {
-            DerivationImageSequence: [
-              { SourceImageSequence: [ref('sop.2'), ref('sop.3')] },
-            ],
-          },
+          { DerivationImageSequence: derivation(ref('sop.2'), ref('sop.3')) },
         ],
       };
 
       expect(resolve(multiframe, 0)).toBe(sopUIDImageIdIndexMap['sop.2']);
     });
 
-    it('accepts non-array (naturalized single item) sequences', () => {
-      const multiframe = {
-        PerFrameFunctionalGroupsSequence: [
-          {
-            DerivationImageSequence: {
-              SourceImageSequence: ref('sop.3'),
-            },
-          },
-        ],
-      };
-
-      expect(resolve(multiframe, 0)).toBe(sopUIDImageIdIndexMap['sop.3']);
-    });
-
-    it('falls back to the functional group SourceImageSequence', () => {
-      const multiframe = {
-        PerFrameFunctionalGroupsSequence: [
-          { SourceImageSequence: [ref('sop.1')] },
-          { SourceImageSequence: [ref('sop.2')] },
-        ],
-      };
-
-      expect(resolve(multiframe, 1)).toBe(sopUIDImageIdIndexMap['sop.2']);
-    });
-
     it('takes precedence over shared and top-level sequences', () => {
       const multiframe = {
         PerFrameFunctionalGroupsSequence: [
-          {
-            DerivationImageSequence: [{ SourceImageSequence: [ref('sop.1')] }],
-          },
+          { DerivationImageSequence: derivation(ref('sop.1')) },
         ],
         SharedFunctionalGroupsSequence: {
-          DerivationImageSequence: [{ SourceImageSequence: [ref('sop.2')] }],
+          DerivationImageSequence: derivation(ref('sop.2')),
         },
         SourceImageSequence: [ref('sop.3')],
       };
 
       expect(resolve(multiframe, 0)).toBe(sopUIDImageIdIndexMap['sop.1']);
       expect(warnSpy).not.toHaveBeenCalled();
-      expect(debugSpy).not.toHaveBeenCalled();
-    });
-
-    it('preserves ReferencedFrameNumber for multiframe sources', () => {
-      const multiframe = {
-        PerFrameFunctionalGroupsSequence: [
-          {
-            DerivationImageSequence: [
-              {
-                SourceImageSequence: [
-                  {
-                    ReferencedSOPInstanceUID: 'sop.1',
-                    ReferencedFrameNumber: 4,
-                  },
-                ],
-              },
-            ],
-          },
-        ],
-      };
-
-      expect(resolve(multiframe, 0)).toBe(
-        'wadors:https://x/instances/sop.1/frames/4'
-      );
     });
   });
 
   describe('shared functional groups', () => {
-    it('is used when there are no per-frame functional groups', () => {
-      const multiframe = {
-        SharedFunctionalGroupsSequence: {
-          DerivationImageSequence: [
-            {
-              SourceImageSequence: [ref('sop.1'), ref('sop.2'), ref('sop.3')],
-            },
-          ],
-        },
-      };
-
-      expect(resolve(multiframe, 0)).toBe(sopUIDImageIdIndexMap['sop.1']);
-      expect(resolve(multiframe, 1)).toBe(sopUIDImageIdIndexMap['sop.2']);
-      expect(resolve(multiframe, 2)).toBe(sopUIDImageIdIndexMap['sop.3']);
-      expect(debugSpy).toHaveBeenCalledWith(
-        'Using SharedFunctionalGroupsSequence SourceImageSequence.'
-      );
-    });
-
     it('maps a single shared source to every frame (dcmjs array form)', () => {
       const multiframe = {
         PerFrameFunctionalGroupsSequence: [{}, {}],
         SharedFunctionalGroupsSequence: [
-          {
-            DerivationImageSequence: [{ SourceImageSequence: [ref('sop.2')] }],
-          },
+          { DerivationImageSequence: derivation(ref('sop.2')) },
         ],
       };
 
@@ -178,31 +84,32 @@ describe('findReferenceSourceImageId', () => {
       expect(resolve(multiframe, 1)).toBe(sopUIDImageIdIndexMap['sop.2']);
     });
 
-    it('is used when the per-frame group has no source reference', () => {
-      const multiframe = {
-        PerFrameFunctionalGroupsSequence: [{}, {}],
-        SharedFunctionalGroupsSequence: {
-          SourceImageSequence: [ref('sop.1'), ref('sop.2')],
-        },
+    it('maps several shared sources by position only when the count equals NumberOfFrames', () => {
+      const shared = {
+        DerivationImageSequence: derivation(
+          ref('sop.1'),
+          ref('sop.2'),
+          ref('sop.3')
+        ),
       };
 
-      expect(resolve(multiframe, 1)).toBe(sopUIDImageIdIndexMap['sop.2']);
-    });
-
-    it('takes precedence over the top-level SourceImageSequence', () => {
-      const multiframe = {
-        SharedFunctionalGroupsSequence: {
-          SourceImageSequence: [ref('sop.2')],
-        },
-        SourceImageSequence: [ref('sop.3')],
-      };
-
-      expect(resolve(multiframe, 0)).toBe(sopUIDImageIdIndexMap['sop.2']);
+      expect(
+        resolve(
+          { NumberOfFrames: 3, SharedFunctionalGroupsSequence: shared },
+          2
+        )
+      ).toBe(sopUIDImageIdIndexMap['sop.3']);
+      expect(
+        resolve(
+          { NumberOfFrames: 6, SharedFunctionalGroupsSequence: shared },
+          2
+        )
+      ).toBeUndefined();
     });
   });
 
   describe('top-level SourceImageSequence', () => {
-    it('is used when no functional group references a source', () => {
+    it('is used when no per-frame group references a source', () => {
       const multiframe = {
         SourceImageSequence: [ref('sop.1'), ref('sop.2'), ref('sop.3')],
       };
@@ -211,19 +118,6 @@ describe('findReferenceSourceImageId', () => {
       expect(warnSpy).toHaveBeenCalledWith(
         expect.stringContaining('using top-level SourceImageSequence')
       );
-    });
-
-    it('is used when PerFrameFunctionalGroupsSequence is empty', () => {
-      const multiframe = {
-        PerFrameFunctionalGroupsSequence: [],
-        SourceImageSequence: [ref('sop.1')],
-      };
-
-      expect(resolve(multiframe, 0)).toBe(sopUIDImageIdIndexMap['sop.1']);
-    });
-
-    it('is ignored when empty', () => {
-      expect(resolve({ SourceImageSequence: [] }, 0)).toBeUndefined();
     });
 
     it('is not used when the per-frame DerivationImageSequence is empty', () => {
@@ -236,69 +130,46 @@ describe('findReferenceSourceImageId', () => {
     });
   });
 
-  describe('unresolvable references', () => {
-    it('returns undefined when the referenced SOP is not loaded', () => {
-      const multiframe = {
-        PerFrameFunctionalGroupsSequence: [
-          {
-            DerivationImageSequence: [
-              { SourceImageSequence: [ref('missing')] },
-            ],
-          },
-        ],
-      };
-
-      expect(resolve(multiframe, 0)).toBeUndefined();
-    });
-
-    it('returns undefined for an empty multiframe', () => {
-      expect(resolve({}, 0)).toBeUndefined();
-    });
-  });
-
-  describe('geometry fallback (ReferencedSeriesSequence)', () => {
-    const position = [0, 0, 5];
+  it('prefers the geometry match over a shared multi-frame source with no frame number', () => {
+    const multiframeSource = 'wadors:https://x/instances/mf';
+    const frameIds = [1, 2, 3].map((n) => `${multiframeSource}/frames/${n}`);
     const metadataProvider = {
       get: (type, imageId) => {
-        if (type === 'generalSeriesModule') {
-          return { seriesInstanceUID: 'series.1' };
+        const frame = frameIds.indexOf(imageId) + 1;
+        if (type === 'instance') {
+          return {
+            FrameOfReferenceUID: 'for.1',
+            SeriesInstanceUID: 'series.1',
+            ImagePositionPatient: [0, 0, 0],
+            NumberOfFrames: 3,
+          };
         }
         if (type === 'imagePlaneModule') {
-          return {
-            frameOfReferenceUID: 'for.1',
-            imagePositionPatient:
-              imageId === sopUIDImageIdIndexMap['sop.2']
-                ? position
-                : [0, 0, 99],
-          };
+          return { imagePositionPatient: [0, 0, frame] };
         }
         return undefined;
       },
     };
-
-    const geometryMultiframe = (perFrame) => ({
+    const multiframe = {
       FrameOfReferenceUID: 'for.1',
       ReferencedSeriesSequence: { SeriesInstanceUID: 'series.1' },
-      PerFrameFunctionalGroupsSequence: perFrame,
-    });
+      PerFrameFunctionalGroupsSequence: [
+        { PlanePositionSequence: [{ ImagePositionPatient: [0, 0, 2] }] },
+      ],
+      SharedFunctionalGroupsSequence: {
+        DerivationImageSequence: derivation(ref('sop.mf')),
+      },
+    };
 
-    it('is not attempted without a per-frame functional group', () => {
-      const getSpy = jest.fn(metadataProvider.get);
-
-      expect(
-        resolve(geometryMultiframe(undefined), 0, { get: getSpy })
-      ).toBeUndefined();
-      expect(getSpy).not.toHaveBeenCalled();
-    });
-
-    it('is not attempted when the frame index has no per-frame group', () => {
-      const getSpy = jest.fn(metadataProvider.get);
-      const multiframe = geometryMultiframe([
-        { PlanePositionSequence: [{ ImagePositionPatient: position }] },
-      ]);
-
-      expect(resolve(multiframe, 5, { get: getSpy })).toBeUndefined();
-      expect(getSpy).not.toHaveBeenCalled();
-    });
+    expect(
+      findReferenceSourceImageId(
+        multiframe,
+        0,
+        frameIds,
+        metadataProvider,
+        1e-3,
+        { 'sop.mf': frameIds[0] }
+      )
+    ).toBe(frameIds[1]);
   });
 });

@@ -887,8 +887,58 @@ export async function generateToolState(
 //     return [topLeft, topRight, bottomLeft, bottomRight];
 // }
 
+const firstItem = (value) => (Array.isArray(value) ? value[0] : value);
+
+/**
+ * Returns the first `SourceImageSequence` item of the first
+ * `DerivationImageSequence` item of a functional group. Accepts the array and
+ * the naturalized single-item forms of both sequences.
+ */
+export function getSourceImageSequenceItem(functionalGroup) {
+  return firstItem(
+    firstItem(functionalGroup?.DerivationImageSequence)?.SourceImageSequence
+  );
+}
+
+/**
+ * Returns the shared `SourceImageSequence` item for one SEG frame. A shared
+ * functional group applies to every frame (PS3.3 C.7.6.16), so a single item
+ * is the source of every frame. Several items map to the frames by position
+ * only when the item count equals `NumberOfFrames`, as older dcmjs readers did.
+ */
+function getSharedSourceImageSequenceItem(multiframe, frameSegment) {
+  const items = firstItem(
+    getSharedFunctionalGroupsSequence(multiframe)?.DerivationImageSequence
+  )?.SourceImageSequence;
+
+  if (!Array.isArray(items) || items.length === 1) {
+    return firstItem(items);
+  }
+
+  if (items.length !== Number(multiframe.NumberOfFrames)) {
+    return undefined;
+  }
+
+  if (frameSegment === 0) {
+    cs3dLogger.warn(
+      'Mapping shared SourceImageSequence items to SEG frames by position.'
+    );
+  }
+  return items[frameSegment];
+}
+
 /**
  * Find the reference frame of the segmentation frame in the source data.
+ *
+ * The order of the rules:
+ *   1. The per-frame `DerivationImageSequence` reference.
+ *   2. The top-level `SourceImageSequence[frameSegment]`, only when the
+ *      per-frame group has no `DerivationImageSequence`.
+ *   3. The geometry match (`ReferencedSeriesSequence` and the per-frame
+ *      `PlanePositionSequence`).
+ *   4. The shared `DerivationImageSequence` reference. It comes after the
+ *      geometry match, because a shared reference to a multi-frame source with
+ *      no `ReferencedFrameNumber` cannot identify the frame.
  *
  * @param  {Object}      multiframe        dicom metadata
  * @param  {Int}         frameSegment      frame dicom index
@@ -922,64 +972,11 @@ export function findReferenceSourceImageId(
   const PerFrameFunctionalGroup =
     PerFrameFunctionalGroupsSequence?.[frameSegment];
 
-  let frameSourceImageSequence;
+  let frameSourceImageSequence = getSourceImageSequenceItem(
+    PerFrameFunctionalGroup
+  );
 
-  const getSourceImageSequenceItem = (
-    functionalGroup,
-    sourceImageIndex = 0
-  ) => {
-    if (!functionalGroup) {
-      return undefined;
-    }
-
-    let derivationImageSequence = functionalGroup?.DerivationImageSequence;
-
-    if (Array.isArray(derivationImageSequence)) {
-      derivationImageSequence = derivationImageSequence[0];
-    }
-
-    // fallback to functionalGroup.sourceImageSequence for backward compatiability
-    let sourceImageSequence =
-      derivationImageSequence?.SourceImageSequence ??
-      functionalGroup?.SourceImageSequence;
-    if (sourceImageSequence) {
-      if (Array.isArray(sourceImageSequence)) {
-        // A single source applies to every frame
-        sourceImageSequence =
-          sourceImageSequence[
-            sourceImageSequence.length === 1 ? 0 : sourceImageIndex
-          ];
-      }
-
-      return sourceImageSequence;
-    }
-
-    return undefined;
-  };
-
-  // 1. Per-frame DerivationImageSequence / SourceImageSequence
-  if (PerFrameFunctionalGroup) {
-    frameSourceImageSequence = getSourceImageSequenceItem(
-      PerFrameFunctionalGroup
-    );
-  }
-
-  // 2. SharedFunctionalGroupsSequence DerivationImageSequence / SourceImageSequence
-  const sharedFunctionalGroup = getSharedFunctionalGroupsSequence(multiframe);
-  if (!frameSourceImageSequence && sharedFunctionalGroup) {
-    frameSourceImageSequence = getSourceImageSequenceItem(
-      sharedFunctionalGroup,
-      frameSegment
-    );
-    if (frameSourceImageSequence) {
-      cs3dLogger.debug(
-        'Using SharedFunctionalGroupsSequence SourceImageSequence.'
-      );
-    }
-  }
-
-  // 3. Top-level SourceImageSequence (legacy fallback). As on main, a per-frame
-  // DerivationImageSequence, even an empty one, goes to the geometry match.
+  // As on main, a per-frame DerivationImageSequence, even an empty one, skips this rule.
   if (
     !frameSourceImageSequence &&
     !PerFrameFunctionalGroup?.DerivationImageSequence &&
@@ -1018,6 +1015,19 @@ export function findReferenceSourceImageId(
       metadataProvider,
       tolerance
     );
+  }
+
+  if (imageId === undefined) {
+    const sharedItem = getSharedSourceImageSequenceItem(
+      multiframe,
+      frameSegment
+    );
+    if (sharedItem) {
+      imageId = getImageIdOfSourceImageBySourceImageSequence(
+        sharedItem,
+        sopUIDImageIdIndexMap
+      );
+    }
   }
 
   return imageId;
