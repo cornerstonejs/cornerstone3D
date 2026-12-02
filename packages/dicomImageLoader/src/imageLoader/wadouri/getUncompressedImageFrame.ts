@@ -33,9 +33,8 @@ function readFrameBytes(
   const first = start - (start % wordBytes);
   const end = Math.ceil((start + length) / wordBytes) * wordBytes;
   const offset = pixelDataElement.dataOffset;
-  const bytes = new Uint8Array(
-    dataSet.byteArray.buffer.slice(offset + first, offset + end)
-  );
+  // byteArray.slice copies relative to the view, so a subarray DataSet works.
+  const bytes = dataSet.byteArray.slice(offset + first, offset + end);
   if (wordBytes === 1) {
     return bytes;
   }

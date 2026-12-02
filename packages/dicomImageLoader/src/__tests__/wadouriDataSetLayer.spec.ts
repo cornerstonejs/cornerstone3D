@@ -1524,6 +1524,17 @@ describe('wadouri dataSet-layer', () => {
       ]);
     });
 
+    it('reads a DataSet parsed from a subarray at its view offsets', () => {
+      const dataSet = dataSetWithPixelData(2, [10, 20, 30, 40]);
+      const backing = new Uint8Array(3 + dataSet.byteArray.length).fill(99);
+      backing.set(dataSet.byteArray, 3);
+      dataSet.byteArray = backing.subarray(3);
+
+      expect(Array.from(getUncompressedImageFrame(dataSet as any, 0))).toEqual([
+        10, 20, 30, 40,
+      ]);
+    });
+
     it('extracts a 16-bit frame using 2 bytes per sample', () => {
       // rows=2, cols=2, samplesPerPixel=1 -> pixelsPerFrame=4, *2 bytes = 8 bytes/frame
       const frame0 = [1, 0, 2, 0, 3, 0, 4, 0]; // little endian 1,2,3,4
