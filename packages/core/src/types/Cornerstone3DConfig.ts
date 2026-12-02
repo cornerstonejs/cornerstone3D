@@ -133,6 +133,14 @@ interface Cornerstone3DConfig {
     volumeRendering?: {
       /** Multiplier for the calculated sample distance */
       sampleDistanceMultiplier?: number;
+      /**
+       * The frame rate that a legacy VolumeViewport3D aims for during a drag
+       * (rotate, pan, zoom, crop). The viewport lowers the ray steps, then the
+       * render resolution, to reach it. Clamped to 1–60; default 20
+       * (`VOLUME_3D_DEFAULT_TARGET_FPS`). `setVolume3DTargetFps` overrides it
+       * for one viewport. A change takes effect at the next drag.
+       */
+      interactiveTargetFps?: number;
     };
     /**
      * The work that one render does to fill the dirty slices of a reduced
