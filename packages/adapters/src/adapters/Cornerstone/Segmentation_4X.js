@@ -1618,7 +1618,8 @@ export function getUnpackedChunks(data, maxBytesPerChunk) {
  *
  * @param  {Object}   SourceImageSequence  Sequence describing the source image.
  * @param  {Object}   sopUIDImageIdIndexMap A map of SOPInstanceUIDs to the list
- *                                         of imageIds (one per frame, in frame order).
+ *                                         of imageIds of that instance, at index
+ *                                         frameNumber - 1 when the frame is known.
  * @return {String}                        The corresponding imageId.
  */
 export function getImageIdOfSourceImageBySourceImageSequence(
@@ -1631,8 +1632,10 @@ export function getImageIdOfSourceImageBySourceImageSequence(
   const mapped = sopUIDImageIdIndexMap[ReferencedSOPInstanceUID];
   // Accept a single imageId too, for callers still building a string-valued map.
   const baseImageIds = Array.isArray(mapped) ? mapped : mapped ? [mapped] : [];
+  // The list is indexed by frame number, so it can have holes.
+  const baseImageId = baseImageIds.find(Boolean);
 
-  if (!baseImageIds.length) {
+  if (!baseImageId) {
     cs3dLogger.warn(
       `No imageId found for SOPInstanceUID: ${ReferencedSOPInstanceUID}`
     );
@@ -1640,12 +1643,8 @@ export function getImageIdOfSourceImageBySourceImageSequence(
   }
 
   if (ReferencedFrameNumber === undefined) {
-    return baseImageIds[0];
+    return baseImageId;
   }
-
-  // Otherwise derive the frame's imageId from the first one by rewriting
-  // the frame number.
-  const [baseImageId] = baseImageIds;
 
   if (baseImageId.includes('frames/')) {
     return baseImageId.replace(

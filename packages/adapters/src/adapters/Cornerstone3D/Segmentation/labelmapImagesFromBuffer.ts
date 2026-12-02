@@ -19,7 +19,10 @@ import {
   readFromUnpackedChunks,
 } from '../../Cornerstone/Segmentation_4X';
 import { compactMergeSegmentDataWithoutInformationLoss } from './compactMergeSegData';
-import { normalizeSharedFunctionalGroupsSequence } from './perFrameFunctionalGroups';
+import {
+  getReferencedFrameNumber,
+  normalizeSharedFunctionalGroupsSequence,
+} from './perFrameFunctionalGroups';
 import { Events } from '../../enums';
 import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
 
@@ -128,19 +131,17 @@ function isPseudoBinaryFractionalFromChunks(
 }
 
 /**
- * Builds a `SOP Instance UID → source imageId` lookup for a referenced (source)
+ * Builds a `SOP Instance UID → source imageId[]` lookup for a referenced (source)
  * stack, so the per-frame loop does not have to call `metadataProvider.get()`
  * for every imageId repeatedly.
  *
- * The stored value is the *frame-qualified* imageId (e.g. `…?frame=1`,
- * `…/frames/1`), NOT a frame-stripped base. A multiframe source series shares a
- * single SOP Instance UID across all of its frames, so the first frame's fully
- * qualified id is stored and {@link getImageIdOfSourceImageBySourceImageSequence}
- * rewrites the frame number from each SEG frame's `ReferencedFrameNumber`.
- * Storing a stripped base breaks that rewrite for the `?frame=`/`&frame=`
- * schemes (wadouri / dicomfile) — the regex has nothing to replace, so every SEG
- * frame collapses onto frame 1 and overlapping segments are dropped. (wadors is
- * unaffected because the base is re-appended with `/frames/N`.)
+ * Each list holds the *frame-qualified* imageIds (e.g. `…?frame=1`,
+ * `…/frames/1`) of one instance. When {@link getReferencedFrameNumber} resolves
+ * the frame number of an imageId, the imageId is stored at `frameNumber - 1`, so
+ * the list is in frame order whatever the stack order is. Other imageIds are
+ * appended. {@link getImageIdOfSourceImageBySourceImageSequence} rewrites the
+ * frame number of the first imageId for the schemes that encode it, and uses the
+ * list index for a scheme that does not (for example a custom data source).
  */
 function buildSopUIDImageIdIndexMap(referencedImageIds, metadataProvider) {
   return referencedImageIds.reduce((acc, imageId) => {
@@ -151,16 +152,12 @@ function buildSopUIDImageIdIndexMap(referencedImageIds, metadataProvider) {
       return acc;
     }
 
-    const existingImageId = acc[sopInstanceUID];
-    if (existingImageId === undefined) {
-      // If DerivationImageSequence is missing from the PerFrameFunctionalGroupsSequence in
-      //current data (eg: segmentation generated from 3d slicer app)
-      // multiple frames may map to the same SOP Instance UID in multi frame data.
-      acc[sopInstanceUID] = [imageId];
-    } else if (Array.isArray(existingImageId)) {
-      existingImageId.push(imageId);
+    const list = (acc[sopInstanceUID] ||= []);
+    const frameNumber = getReferencedFrameNumber(imageId, metadataProvider);
+    if (frameNumber > 0) {
+      list[frameNumber - 1] = imageId;
     } else {
-      acc[sopInstanceUID] = [existingImageId, imageId];
+      list.push(imageId);
     }
 
     return acc;
