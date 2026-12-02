@@ -1721,7 +1721,6 @@ export function getImageIdOfSourceImagebyGeometry(
     }
 
     if (
-      !sourceImageMetadata.ImagePositionPatient ||
       sourceImageMetadata.FrameOfReferenceUID !== FrameOfReferenceUID ||
       sourceImageMetadata.SeriesInstanceUID !== ReferencedSeriesInstanceUID
     ) {

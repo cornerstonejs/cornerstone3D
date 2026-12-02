@@ -229,6 +229,23 @@ describe('ParametricMap.generateToolState', () => {
     ]);
   });
 
+  it('puts each frame on the frame of a multiframe source image at its position', async () => {
+    const { imageIds, metadataProvider } = makeMultiframeStack(SLICE_COUNT);
+    const arrayBuffer = buildParametricMap([2, 1, 0], {
+      referenceBy: 'geometry',
+    });
+
+    const { pixelData } = await generateToolState(
+      imageIds,
+      arrayBuffer,
+      metadataProvider
+    );
+
+    expect(firstPixelOfEachSlice(pixelData, SLICE_COUNT)).toEqual([
+      1.5, 3, 4.5,
+    ]);
+  });
+
   it('leaves the slices without a frame empty', async () => {
     const { imageIds, metadataProvider } = stack();
     // A map over the last source slice only
