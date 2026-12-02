@@ -15,6 +15,10 @@ import getVOIRangeFromWindowLevel from './getVOIRangeFromWindowLevel';
 import imageIdToURI from './imageIdToURI';
 import calibratedPixelSpacingMetadataProvider from './calibratedPixelSpacingMetadataProvider';
 import clamp from './clamp';
+import {
+  beginVolume3DInteraction,
+  endVolume3DInteraction,
+} from '../RenderingEngine/helpers/volume3DTargetFps';
 import isOpposite from './isOpposite';
 import getClosestImageId from './getClosestImageId';
 import getSpacingInNormalDirection from './getSpacingInNormalDirection';
@@ -207,6 +211,8 @@ export {
   fnv1aHash,
   calibratedPixelSpacingMetadataProvider,
   clamp,
+  beginVolume3DInteraction,
+  endVolume3DInteraction,
   uuidv4,
   getMinMax,
   clonePoint3,
