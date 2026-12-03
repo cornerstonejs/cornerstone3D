@@ -10,6 +10,21 @@ import createVolumeActor from './RenderingEngine/helpers/createVolumeActor';
 import createVolumeMapper, {
   convertMapperToNotSharedMapper,
 } from './RenderingEngine/helpers/createVolumeMapper';
+import {
+  VOLUME_3D_DEFAULT_TARGET_FPS,
+  VOLUME_3D_MIN_TARGET_FPS,
+  VOLUME_3D_MAX_TARGET_FPS,
+  setVolume3DTargetFps,
+  getVolume3DTargetFps,
+  setVolume3DTargetFpsEnabled,
+  getVolume3DTargetFpsEnabled,
+  getVolume3DTargetFpsSnapshot,
+} from './RenderingEngine/helpers/volume3DTargetFps';
+export type {
+  Volume3DInteractiveQualityPolicy,
+  Volume3DTargetFpsPhase,
+  Volume3DTargetFpsSnapshot,
+} from './RenderingEngine/helpers/volume3DTargetFps';
 export * from './RenderingEngine/helpers/getOrCreateCanvas';
 export {
   attachFidelityIndicator,
@@ -263,6 +278,24 @@ export type {
   GpuMemoryKind,
   GpuMemoryEntry,
 } from './utilities/gpuMemoryLedger';
+export { getGpuMemoryStatus } from './utilities/gpuMemoryStatus';
+export {
+  GPU_MEMORY_BUCKETS_GB,
+  getGpuMemoryHistory,
+} from './utilities/gpuMemoryHistory';
+export {
+  suggestGpuMemoryLimit,
+  getLastGpuMemoryFailure,
+  acknowledgeGpuMemoryFailure,
+} from './utilities/gpuMemoryFailures';
+export {
+  canRunGpuMemoryCalibration,
+  runGpuMemoryCalibration,
+} from './utilities/gpuMemoryCalibration';
+export {
+  isWebGLBlocked,
+  whenWebGLAvailable,
+} from './utilities/webglAvailability';
 
 // Classes
 import Settings from './Settings';
@@ -457,6 +490,15 @@ export {
   getEnabledElementByViewportId,
   createVolumeActor,
   createVolumeMapper,
+  // Volume3D Target FPS (legacy VolumeViewport3D interactive LOD)
+  VOLUME_3D_DEFAULT_TARGET_FPS,
+  VOLUME_3D_MIN_TARGET_FPS,
+  VOLUME_3D_MAX_TARGET_FPS,
+  setVolume3DTargetFps,
+  getVolume3DTargetFps,
+  setVolume3DTargetFpsEnabled,
+  getVolume3DTargetFpsEnabled,
+  getVolume3DTargetFpsSnapshot,
   // cache
   cache,
   // event helpers

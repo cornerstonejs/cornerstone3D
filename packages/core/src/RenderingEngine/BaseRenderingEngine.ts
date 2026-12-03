@@ -43,6 +43,7 @@ import {
   maybeAttachFidelityIndicator,
 } from './helpers/fidelityIndicator';
 import { convertColorArrayToRgbString } from '../utilities/convertColorArrayToRgbString';
+import { unregisterVolume3DTargetFps } from './helpers/volume3DTargetFps';
 
 // Rendering engines seem to not like rendering things less than 2 pixels per side
 export const VIEWPORT_MIN_SIZE = 2;
@@ -71,6 +72,30 @@ abstract class BaseRenderingEngine {
   protected useCPURendering: boolean;
 
   /**
+   * Renders every viewport when a wait for WebGL ends, so the textures and the
+   * contexts that waited are created, and the images catch up with the data
+   * that loaded during the wait.
+   *
+   * A read of the wait during a render can find its end, for example in a tab
+   * whose timer ran late, and the frame flag is still set then, so a render
+   * would get no frame. The render runs once the current task ends.
+   */
+  private _onWebGLAvailabilityChanged = (event: Event): void => {
+    const { blocked } =
+      (event as CustomEvent<{ blocked: boolean }>).detail ?? {};
+
+    if (blocked || this.hasBeenDestroyed) {
+      return;
+    }
+
+    queueMicrotask(() => {
+      if (!this.hasBeenDestroyed) {
+        this.render();
+      }
+    });
+  };
+
+  /**
    * @param uid - Unique identifier for RenderingEngine
    */
   constructor(id?: string) {
@@ -87,6 +112,10 @@ abstract class BaseRenderingEngine {
 
     this._viewports = new Map();
     this.hasBeenDestroyed = false;
+    eventTarget.addEventListener(
+      Events.WEBGL_AVAILABILITY_CHANGED,
+      this._onWebGLAvailabilityChanged
+    );
 
     const config = getConfiguration();
 
@@ -196,6 +225,7 @@ abstract class BaseRenderingEngine {
     }
 
     // 3. Reset the viewport to remove attributes, and reset the canvas
+    // (also unregisters Target FPS state via _resetViewport)
     this._resetViewport(viewport);
 
     // 4. Remove the related renderer from the offScreenMultiRenderWindow
@@ -444,6 +474,10 @@ abstract class BaseRenderingEngine {
     }
 
     renderingEngineCache.delete(this.id);
+    eventTarget.removeEventListener(
+      Events.WEBGL_AVAILABILITY_CHANGED,
+      this._onWebGLAvailabilityChanged
+    );
 
     this.hasBeenDestroyed = true;
   }
@@ -780,6 +814,9 @@ abstract class BaseRenderingEngine {
     const renderingEngineId = this.id;
 
     const { element, canvas, id: viewportId } = viewport;
+
+    // Restore full quality if the viewport is removed during a drag.
+    unregisterVolume3DTargetFps(viewport);
 
     const eventDetail: EventTypes.ElementDisabledEventDetail = {
       element,

@@ -20,6 +20,7 @@ import {
 import eventTarget from '../src/eventTarget';
 import { setLossyDownsampling } from '../src/init';
 import Events from '../src/enums/Events';
+import { resetWebGLAvailability } from '../src/utilities/webglAvailability';
 
 jest.mock('../src/utilities/textureSupport', () => ({
   probeRenderingLimits: jest.fn(),
@@ -98,6 +99,8 @@ describe('renderingCapabilities', () => {
 
   beforeEach(() => {
     window.localStorage.clear();
+    /** A wait or failure times of an earlier test stay in this tab. */
+    resetWebGLAvailability();
     resetRenderingCapabilities();
     /** The tracker records only when the GPU settings apply. */
     setLossyDownsampling({ final: true });
@@ -378,6 +381,26 @@ describe('renderingCapabilities', () => {
     });
   });
 
+  it('keeps what another tab stored since this page read the record', () => {
+    mockWebGL();
+    /** The detection of this page reads the record once, and keeps it. */
+    getRenderingCapabilities();
+
+    /** Another tab of the site records a success in the shared record. */
+    const key = recordKey();
+    const stored = JSON.parse(window.localStorage.getItem(key));
+
+    stored.gpuBytes = { largest: { value: 6000, successes: 1 } };
+    window.localStorage.setItem(key, JSON.stringify(stored));
+
+    recordRenderingCapabilityFailure('textureBytes', 4000);
+
+    expect(getStoredRenderingCapabilities()).toMatchObject({
+      gpuBytes: { largest: { value: 6000, successes: 1 } },
+      textureBytes: { failed: { value: 4000, failures: 1 } },
+    });
+  });
+
   it('removes the single record of version 1, and keeps the last renderer', () => {
     window.localStorage.setItem(
       STORAGE_KEY,
@@ -454,6 +477,9 @@ describe('renderingCapabilities', () => {
     const stored = getStoredRenderingCapabilities();
 
     expect(stored.gpuBytes.failed).toEqual({ value: 9000, failures: 1 });
+    expect(stored.history.buckets).toEqual({
+      0.125: { successes: 0, failures: 1 },
+    });
     expect(
       window.localStorage.getItem(`${STORAGE_KEY}.pending.another-tab`)
     ).toBeNull();
@@ -909,6 +935,62 @@ describe('renderingCapabilities', () => {
     ).toHaveLength(0);
   });
 
+  it('keeps the id of a crash record whose removal failed, so it counts once', () => {
+    mockWebGL();
+    detectRenderingCapabilities();
+
+    const start = Date.now();
+    const marker = (index) =>
+      JSON.stringify({
+        renderer: 'NVIDIA GeForce RTX 3080',
+        probeVersion: RENDERING_CAPABILITIES_PROBE_VERSION,
+        totalBytes: 9000,
+        at: start - 60000 - index,
+      });
+    const stuck = `${STORAGE_KEY}.pending.stuck-tab`;
+    const removeItem = Storage.prototype.removeItem;
+    const refuse = jest
+      .spyOn(Storage.prototype, 'removeItem')
+      .mockImplementation(function (key) {
+        if (key === stuck) {
+          throw new Error('SecurityError');
+        }
+
+        return removeItem.call(this, key);
+      });
+
+    try {
+      window.localStorage.setItem(stuck, marker(0));
+      resetRenderingCapabilities();
+
+      expect(getStoredRenderingCapabilities().gpuBytes.failed.failures).toBe(1);
+
+      for (let index = 1; index <= 20; index++) {
+        window.localStorage.setItem(
+          `${STORAGE_KEY}.pending.stopped-tab-${index}`,
+          marker(index)
+        );
+      }
+
+      /** The stuck id and 19 new ones fill the 20 ids; one record waits. */
+      resetRenderingCapabilities();
+      expect(getStoredRenderingCapabilities().gpuBytes.failed.failures).toBe(
+        20
+      );
+
+      resetRenderingCapabilities();
+      expect(getStoredRenderingCapabilities().gpuBytes.failed.failures).toBe(
+        21
+      );
+      expect(window.localStorage.getItem(stuck)).not.toBeNull();
+      expect(getStoredRenderingCapabilities().recoveredPending).toContain(
+        `${stuck}@${JSON.parse(marker(0)).at}`
+      );
+    } finally {
+      refuse.mockRestore();
+    }
+  });
+
   it('reports one allocation once when two contexts lose their context', () => {
     const GIGABYTE = 1024 * 1024 * 1024;
 
@@ -956,6 +1038,10 @@ describe('renderingCapabilities', () => {
         value: 128 * MEGABYTE,
         successes: 1,
       });
+      expect(getStoredRenderingCapabilities().history.largestTexture).toEqual({
+        value: 128 * MEGABYTE,
+        successes: 1,
+      });
     } finally {
       jest.useRealTimers();
     }
@@ -986,8 +1072,240 @@ describe('renderingCapabilities', () => {
       expect(
         getStoredRenderingCapabilities().textureBytes.largest
       ).toBeUndefined();
+      expect(
+        getStoredRenderingCapabilities().history?.largestTexture
+      ).toBeUndefined();
     } finally {
       jest.useRealTimers();
     }
+  });
+
+  /**
+   * A pending record that stays is counted as a crash by the next start, so
+   * each way a page ends an allocation with no crash must remove it.
+   */
+  describe('the pending record of a large allocation', () => {
+    const MEGABYTE = 1024 * 1024;
+    const pendingKeys = () =>
+      Object.keys(window.localStorage).filter((key) =>
+        key.includes('.pending.')
+      );
+    const allocate = () =>
+      noteTextureAllocation({
+        textureBytes: 128 * MEGABYTE,
+        totalBytes: 512 * MEGABYTE,
+      });
+
+    /** The failures that a context loss reports now. */
+    function failuresOfLoss() {
+      const failures = [];
+      const listener = (event) => failures.push(event.detail);
+
+      eventTarget.addEventListener(Events.GPU_MEMORY_FAILURE, listener);
+      eventTarget.dispatchEvent(
+        new CustomEvent(Events.WEBGL_CONTEXT_LOST, { detail: {} })
+      );
+      eventTarget.removeEventListener(Events.GPU_MEMORY_FAILURE, listener);
+
+      return failures;
+    }
+
+    it('goes when the page closes normally, so the next start finds no crash', () => {
+      mockWebGL();
+      detectRenderingCapabilities();
+      allocate();
+
+      expect(pendingKeys()).toHaveLength(1);
+
+      window.dispatchEvent(new Event('pagehide'));
+
+      expect(pendingKeys()).toEqual([]);
+    });
+
+    it('is not written by a hidden page, and goes when the page hides, with no failure for a later loss', () => {
+      mockWebGL();
+      detectRenderingCapabilities();
+
+      const visibility = jest
+        .spyOn(document, 'visibilityState', 'get')
+        .mockReturnValue('hidden');
+
+      try {
+        allocate();
+
+        expect(pendingKeys()).toEqual([]);
+
+        visibility.mockReturnValue('visible');
+        allocate();
+
+        expect(pendingKeys()).toHaveLength(1);
+
+        /** The browser can reclaim the GPU of a hidden page. */
+        visibility.mockReturnValue('hidden');
+        document.dispatchEvent(new Event('visibilitychange'));
+
+        expect(pendingKeys()).toEqual([]);
+        expect(failuresOfLoss()).toEqual([]);
+      } finally {
+        visibility.mockRestore();
+      }
+    });
+
+    it('reports a loss whose event comes after the settle time as a failure, not a success', () => {
+      jest.useFakeTimers();
+
+      try {
+        mockWebGL();
+        detectRenderingCapabilities();
+
+        let lost = false;
+        const gl = { isContextLost: () => lost };
+
+        allocate();
+        noteTextureRendered(gl);
+        /**
+         * The context is lost while the main thread is busy: the settle timer
+         * runs before the browser dispatches the loss event.
+         */
+        lost = true;
+        jest.advanceTimersByTime(5000);
+
+        expect(
+          getStoredRenderingCapabilities().textureBytes?.largest
+        ).toBeUndefined();
+        expect(failuresOfLoss()).toMatchObject([
+          { kind: 'contextLost', failedBytes: 512 * MEGABYTE },
+        ]);
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it('goes when no draw samples the texture in 30 s, and records nothing', () => {
+      jest.useFakeTimers();
+
+      try {
+        mockWebGL();
+        detectRenderingCapabilities();
+        allocate();
+        jest.advanceTimersByTime(30000);
+
+        expect(pendingKeys()).toEqual([]);
+
+        const { textureBytes, gpuBytes } = getStoredRenderingCapabilities();
+
+        expect(textureBytes?.largest).toBeUndefined();
+        expect(gpuBytes?.failed).toBeUndefined();
+        expect(
+          getStoredRenderingCapabilities().history?.buckets?.some(
+            ({ successes, failures }) => successes || failures
+          ) ?? false
+        ).toBe(false);
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+  });
+
+  describe('the history of the GPU memory', () => {
+    const MEGABYTE = 1024 * 1024;
+    const GIGABYTE = 1024 * MEGABYTE;
+
+    beforeEach(() => jest.useFakeTimers());
+    afterEach(() => jest.useRealTimers());
+
+    it('adds a settled allocation with its page total and its texture', () => {
+      mockWebGL();
+      detectRenderingCapabilities();
+      noteTextureAllocation({
+        textureBytes: 512 * MEGABYTE,
+        totalBytes: 1.2 * GIGABYTE,
+      });
+      noteTextureRendered();
+      jest.advanceTimersByTime(5000);
+
+      expect(getStoredRenderingCapabilities().history).toEqual({
+        buckets: { 1.5: { successes: 1, failures: 0 } },
+        largestLoad: { value: 1.2 * GIGABYTE, successes: 1 },
+        largestTexture: { value: 512 * MEGABYTE, successes: 1 },
+      });
+    });
+
+    it('adds a context loss during an allocation as a failure of its page total', () => {
+      mockWebGL();
+      detectRenderingCapabilities();
+      noteTextureAllocation({
+        textureBytes: GIGABYTE,
+        totalBytes: 3 * GIGABYTE,
+      });
+      eventTarget.dispatchEvent(
+        new CustomEvent(Events.WEBGL_CONTEXT_LOST, { detail: {} })
+      );
+
+      expect(getStoredRenderingCapabilities().history).toEqual({
+        buckets: { 3: { successes: 0, failures: 1 } },
+        lastFailure: {
+          kind: 'contextLost',
+          at: expect.any(Number),
+          failedBytes: 3 * GIGABYTE,
+          textureBytes: GIGABYTE,
+          limitBytes: 2 * GIGABYTE,
+          limitSource: 'start',
+        },
+      });
+    });
+
+    it('goes with a reset of the memory records, and the edge stays', () => {
+      mockWebGL();
+      detectRenderingCapabilities();
+      noteTextureAllocation({ textureBytes: GIGABYTE, totalBytes: GIGABYTE });
+      noteTextureRendered();
+      jest.advanceTimersByTime(5000);
+
+      expect(getStoredRenderingCapabilities().history).toBeDefined();
+
+      clearGpuMemoryRecords();
+
+      const cleared = getStoredRenderingCapabilities();
+
+      expect(cleared.history).toBeUndefined();
+      expect(cleared.edge.reliable).toEqual({ value: 2048, successes: 1 });
+    });
+
+    it('drops the invalid parts of a stored history and keeps the rest of the record', () => {
+      mockWebGL();
+      detectRenderingCapabilities();
+
+      const key = recordKey();
+      const stored = JSON.parse(window.localStorage.getItem(key));
+
+      window.localStorage.setItem(
+        key,
+        JSON.stringify({
+          ...stored,
+          memoryLimit: { bytes: GIGABYTE, hard: false },
+          history: {
+            buckets: {
+              2: { successes: 3, failures: 1 },
+              5: { successes: 1, failures: 0 },
+              4: { successes: -1, failures: 0 },
+              8: { successes: 0, failures: 0 },
+            },
+            largestLoad: { value: 'big', successes: 1 },
+            largestTexture: { value: GIGABYTE, successes: 2 },
+          },
+        })
+      );
+      resetRenderingCapabilities();
+
+      const read = getStoredRenderingCapabilities();
+
+      expect(read.history).toEqual({
+        buckets: { 2: { successes: 3, failures: 1 } },
+        largestTexture: { value: GIGABYTE, successes: 2 },
+      });
+      expect(read.memoryLimit).toEqual({ bytes: GIGABYTE, hard: false });
+      expect(read.probeVersion).toBe(RENDERING_CAPABILITIES_PROBE_VERSION);
+    });
   });
 });

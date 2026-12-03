@@ -73,6 +73,11 @@ function vtkStreamingOpenGLVolumeMapper(publicAPI, model) {
     increaseGraphicsResourceCount(openGLRenderWindow, newResourceCoreObject);
   }
 
+  /**
+   * Renders the volume. A texture with no storage, refused by the GPU
+   * settings or released after an out of memory, is not drawn, because vtk.js
+   * would activate it with no handle; the next build tries the upload again.
+   */
   publicAPI.renderPiece = (ren, actor) => {
     publicAPI.invokeEvent({ type: 'StartEvent' });
 
@@ -138,6 +143,13 @@ function vtkStreamingOpenGLVolumeMapper(publicAPI, model) {
     // A draw that samples storage that the browser still clears would block.
     if (model.scalarTextures.some((texture) => texture?.isInitializing?.())) {
       actorsWaitingForStorage.set(actor, performance.now());
+    } else if (
+      model.scalarTextures.some(
+        (texture) => texture?.getHandle && !texture.getHandle()
+      )
+    ) {
+      /** A texture with no storage is not drawn (see above). */
+      actorsWaitingForStorage.delete(actor);
     } else {
       actorsWaitingForStorage.delete(actor);
       publicAPI.renderPieceDraw(ren, actor);
@@ -420,6 +432,17 @@ function vtkStreamingOpenGLVolumeMapper(publicAPI, model) {
           }
 
           if (shouldReset) {
+            /**
+             * The gate counts the bytes of the format that vtk.js uploads.
+             * The extension is asked for in any case, as before, since asking
+             * turns it on in the context.
+             */
+            const contextNorm16Ext =
+              model.context.getExtension('EXT_texture_norm16');
+            const norm16Ext = getCanUseNorm16Texture()
+              ? contextNorm16Ext
+              : null;
+
             // Refuse a texture that the device cannot hold.
             if (
               !gridFitsGpuSettings(dims, dataType, textureNumberOfComponents, {
@@ -427,6 +450,7 @@ function vtkStreamingOpenGLVolumeMapper(publicAPI, model) {
                 dynamic: cache
                   .getVolume(currentTexture.getVolumeId?.())
                   ?.isDynamicVolume?.(),
+                norm16: Boolean(norm16Ext),
               })
             ) {
               currentTexture.deactivate();
@@ -434,10 +458,7 @@ function vtkStreamingOpenGLVolumeMapper(publicAPI, model) {
               return;
             }
 
-            const norm16Ext = model.context.getExtension('EXT_texture_norm16');
-            currentTexture.setOglNorm16Ext(
-              getCanUseNorm16Texture() ? norm16Ext : null
-            );
+            currentTexture.setOglNorm16Ext(norm16Ext);
             currentTexture.resetFormatAndType();
 
             currentTexture.setTextureParameters({
@@ -450,7 +471,7 @@ function vtkStreamingOpenGLVolumeMapper(publicAPI, model) {
 
             // There are some bugs in mac for texStorage3D so basically here
             // we let the vtk.js decide if it wants to use it or not
-            currentTexture.create3DFromRaw({
+            const created = currentTexture.create3DFromRaw({
               width: dims[0],
               height: dims[1],
               depth: dims[2],
@@ -458,6 +479,13 @@ function vtkStreamingOpenGLVolumeMapper(publicAPI, model) {
               dataType,
               data: null,
             });
+
+            /** No storage (an out of memory): skipped like a refused texture. */
+            if (!created) {
+              currentTexture.deactivate();
+
+              return;
+            }
 
             // do an initial update since some data may be already
             // available and we can avoid a re-render to trigger

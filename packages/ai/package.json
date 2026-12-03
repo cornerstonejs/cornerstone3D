@@ -1,6 +1,6 @@
 {
   "name": "@cornerstonejs/ai",
-  "version": "5.22.1",
+  "version": "5.27.3",
   "description": "AI and ML Interfaces for Cornerstone3D",
   "files": [
     "dist"
@@ -55,7 +55,6 @@
   "dependencies": {
     "@babel/runtime-corejs2": "7.26.10",
     "buffer": "6.0.3",
-    "dcmjs": "0.52.0",
     "gl-matrix": "3.4.3",
     "lodash.clonedeep": "4.5.0",
     "ndarray": "1.0.19",
@@ -63,11 +62,11 @@
     "onnxruntime-web": "1.17.1"
   },
   "devDependencies": {
-    "@cornerstonejs/core": "5.22.1",
-    "@cornerstonejs/tools": "5.22.1"
+    "@cornerstonejs/core": "5.27.3",
+    "@cornerstonejs/tools": "5.27.3"
   },
   "peerDependencies": {
-    "@cornerstonejs/core": "5.22.1",
-    "@cornerstonejs/tools": "5.22.1"
+    "@cornerstonejs/core": "5.27.3",
+    "@cornerstonejs/tools": "5.27.3"
   }
 }

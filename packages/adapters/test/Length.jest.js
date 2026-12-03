@@ -147,6 +147,31 @@ describe('Length measurement unit', () => {
     expect(tidArgs.unit).toBe('cm US Region');
   });
 
+  it('Must write the calibration type as a modifier of the cm unit', () => {
+    const tidArgs = Length.getTID300RepresentationArguments(
+      toolWithUnit('cm US Region'),
+      false
+    );
+    const NUMGroup = new Length.TID300Representation(tidArgs)
+      .contentItem()
+      .find((item) => item.ValueType === 'NUM');
+
+    expect(
+      NUMGroup.MeasuredValueSequence.MeasurementUnitsCodeSequence.CodeValue
+    ).toBe('cm');
+    const modifier = []
+      .concat(NUMGroup.ContentSequence)
+      .find((item) => item.RelationshipType === 'HAS CONCEPT MOD');
+    expect(modifier.ConceptNameCodeSequence).toMatchObject({
+      CodeValue: 'CalibrationType',
+      CodingSchemeDesignator: '99CS3D',
+    });
+    expect(modifier.ConceptCodeSequence).toMatchObject({
+      CodeValue: 'USRegion',
+      CodingSchemeDesignator: '99CS3D',
+    });
+  });
+
   it('Must pass a px unit to TID300', () => {
     const tidArgs = Length.getTID300RepresentationArguments(
       toolWithUnit('px'),
