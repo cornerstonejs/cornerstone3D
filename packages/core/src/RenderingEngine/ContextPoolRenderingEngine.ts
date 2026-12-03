@@ -30,6 +30,12 @@ import type {
 import { getViewportClassForInput } from './helpers/viewportTypeToViewportClass';
 import isWebGLContextLost from './helpers/isWebGLContextLost';
 import { isGenericViewport } from '../utilities/viewportCapabilities';
+import {
+  getVolume3DInteractivePresentSize,
+  isVolume3DFrameTimed,
+  peekVolume3DInteractivePresentSize,
+  recordVolume3DPresent,
+} from './helpers/volume3DTargetFps';
 
 /**
  * ContextPoolRenderingEngine extends BaseRenderingEngine to provide parallel rendering
@@ -38,6 +44,34 @@ import { isGenericViewport } from '../utilities/viewportCapabilities';
  * @public
  */
 const log = coreLog.getLogger('RenderingEngine', 'ContextPoolRenderingEngine');
+
+const syncPixel = new Uint8Array(4);
+
+/**
+ * Block until the GPU has run the commands of this context. A 1×1 read of the
+ * default framebuffer is a sync point in every browser; `gl.finish()` is not,
+ * and a drawImage into a GPU-accelerated 2D canvas does not wait either.
+ */
+function waitForGpu(gl: WebGLRenderingContext | WebGL2RenderingContext) {
+  if (
+    typeof WebGL2RenderingContext !== 'undefined' &&
+    gl instanceof WebGL2RenderingContext
+  ) {
+    // A bound pack buffer turns the read into an error that does not sync.
+    const read = gl.getParameter(gl.READ_FRAMEBUFFER_BINDING);
+    const pack = gl.getParameter(gl.PIXEL_PACK_BUFFER_BINDING);
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+    gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, syncPixel);
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, pack);
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, read);
+    return;
+  }
+  const bound = gl.getParameter(gl.FRAMEBUFFER_BINDING);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, syncPixel);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, bound);
+}
 
 class ContextPoolRenderingEngine extends BaseRenderingEngine {
   private contextPool?: WebGLContextPool;
@@ -403,7 +437,42 @@ class ContextPoolRenderingEngine extends BaseRenderingEngine {
         (vp, index) => !waiting[index] && !this._skippedByLostContext.has(vp.id)
       )
     );
+
+    this._recordVolume3DFrameCost(viewportsToRender, renderStart);
   };
+
+  /**
+   * Target FPS cost of this loop: from its start to its end, after the GPU
+   * finished every context the loop drew on. It covers all viewports of the
+   * frame and the work of the IMAGE_RENDERED handlers; annotation drawing will
+   * count once it runs inside this loop.
+   */
+  private _recordVolume3DFrameCost(
+    viewports: IViewport[],
+    loopStart: number
+  ): void {
+    const timed = viewports.filter(isVolume3DFrameTimed);
+    if (!timed.length || !this.contextPool) {
+      return;
+    }
+    const contextIndices = new Set(
+      viewports.map((vp) => this.contextPool.getContextIndexForViewport(vp.id))
+    );
+    contextIndices.forEach((index) => {
+      if (index === undefined) {
+        return;
+      }
+      const gl = this.contextPool
+        .getContextByIndex(index)
+        ?.context.getOpenGLRenderWindow()
+        .get3DContext();
+      if (gl) {
+        waitForGpu(gl);
+      }
+    });
+    const frameMs = performance.now() - loopStart;
+    timed.forEach((vp) => recordVolume3DPresent(vp, frameMs));
+  }
 
   /**
    * Runs for each viewport that goes, by a removal or by a reset of the layout
@@ -565,9 +634,16 @@ class ContextPoolRenderingEngine extends BaseRenderingEngine {
 
     const viewportWidth = viewport.sWidth;
     const viewportHeight = viewport.sHeight;
+    const interactivePresent = getVolume3DInteractivePresentSize(
+      viewport,
+      viewportWidth,
+      viewportHeight
+    );
+    const renderWidth = interactivePresent?.renderWidth ?? viewportWidth;
+    const renderHeight = interactivePresent?.renderHeight ?? viewportHeight;
 
-    const xEnd = Math.min(1, viewportWidth / maxSize.width);
-    const yEnd = Math.min(1, viewportHeight / maxSize.height);
+    const xEnd = Math.min(1, renderWidth / maxSize.width);
+    const yEnd = Math.min(1, renderHeight / maxSize.height);
 
     renderer.setViewport(0, 0, xEnd, yEnd);
 
@@ -718,6 +794,9 @@ class ContextPoolRenderingEngine extends BaseRenderingEngine {
     } = viewport;
     const dWidth = viewport.sWidth;
     const dHeight = viewport.sHeight;
+    const interactivePresent = peekVolume3DInteractivePresentSize(viewport);
+    const sourceWidth = interactivePresent?.renderWidth ?? dWidth;
+    const sourceHeight = interactivePresent?.renderHeight ?? dHeight;
 
     // Update on-screen canvas size only when the VTK render result is available,
     // so the displayed size matches the rendered size and aspect ratio without flicker.
@@ -730,17 +809,17 @@ class ContextPoolRenderingEngine extends BaseRenderingEngine {
       this.contextPool.getContextIndexForViewport(viewportId);
     const maxSize = this.contextPool.getMaxSizeForContext(contextIndex);
 
-    const sourceY = maxSize.height - dHeight;
+    const sourceY = maxSize.height - sourceHeight;
 
     onScreenContext.drawImage(
       offScreenCanvas,
       0, // Source X
       sourceY, // Source Y (copy from where VTK rendered at bottom)
-      dWidth, // Source width
-      dHeight, // Source height
+      sourceWidth, // Source width (may be smaller during Target FPS interaction)
+      sourceHeight, // Source height
       0, // Destination X
       0, // Destination Y
-      dWidth, // Destination width
+      dWidth, // Destination width (always full on-screen size)
       dHeight // Destination height
     );
 
