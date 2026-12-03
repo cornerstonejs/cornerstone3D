@@ -30,7 +30,7 @@ export interface CPUImageData {
  * Renders a cornerstone image to RGBA pixel values with the CPU, with no
  * canvas and no DOM. The function uses the same display pipeline as
  * renderToCanvasCPU: modality LUT, VOI (window, VOI LUT sequence, sigmoid),
- * invert, pixel padding, color and colormap. It does not apply the display
+ * invert, color and colormap. It does not apply the display
  * transform (zoom, pan, rotation, flip): the result has the size of the image.
  *
  * The result is the same as the canvas of renderToCanvasCPU at the image size:
