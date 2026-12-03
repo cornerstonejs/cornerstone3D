@@ -1029,6 +1029,11 @@ function isFrameUnidentified(item, sopUIDImageIdIndexMap) {
  * @param  {Object}      sopUIDImageIdIndexMap  A map of SOPInstanceUID to the
  *                                         list of imageIds of that instance
  *                                         (see buildSopUIDImageIdIndexMap)
+ * @param  {Object}      [options]
+ * @param  {Boolean}     [options.useUnidentifiedFrame=true]  When false, a
+ *                                         reference that does not identify one
+ *                                         source frame gives undefined if no
+ *                                         rule finds the frame.
  *
  * @returns {String}     Returns the imageId
  */
@@ -1038,7 +1043,8 @@ export function findReferenceSourceImageId(
   imageIds,
   metadataProvider,
   tolerance,
-  sopUIDImageIdIndexMap
+  sopUIDImageIdIndexMap,
+  { useUnidentifiedFrame = true } = {}
 ) {
   let imageId = undefined;
 
@@ -1128,7 +1134,7 @@ export function findReferenceSourceImageId(
     }
   }
 
-  if (imageId === undefined && unidentifiedItem) {
+  if (imageId === undefined && unidentifiedItem && useUnidentifiedFrame) {
     warnOnce(
       multiframe,
       'SEG frames reference a multi-frame source with no ReferencedFrameNumber, or with ' +

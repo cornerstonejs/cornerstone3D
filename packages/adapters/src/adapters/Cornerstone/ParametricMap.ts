@@ -122,13 +122,17 @@ function insertPixelDataPlanar(
       (i + 1) * sliceLength
     );
 
+    // A frame is copied to one slice, so a reference that does not identify
+    // one source frame is not used when no image is at the position of the
+    // frame.
     let imageId = findReferenceSourceImageId(
       multiframe,
       i,
       imageIds,
       metadataProvider,
       tolerance,
-      sopUIDImageIdIndexMap
+      sopUIDImageIdIndexMap,
+      { useUnidentifiedFrame: false }
     );
 
     // A reference can name an image that is not in the stack. An image of the

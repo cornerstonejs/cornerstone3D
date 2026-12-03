@@ -281,6 +281,23 @@ describe('ParametricMap.generateToolState', () => {
     ]);
   });
 
+  it('leaves out a frame that references a multiframe source image with no frame number and is at no source position', async () => {
+    const { imageIds, metadataProvider } = makeMultiframeStack(SLICE_COUNT);
+    // The frames are 10 away from the frames of the source image
+    const arrayBuffer = buildParametricMap([2, 1, 0], {
+      referenceBy: 'instance',
+      positionOffset: 10,
+    });
+
+    const { pixelData } = await generateToolState(
+      imageIds,
+      arrayBuffer,
+      metadataProvider
+    );
+
+    expect(firstPixelOfEachSlice(pixelData, SLICE_COUNT)).toEqual([0, 0, 0]);
+  });
+
   it('puts a frame at its position when it references a frame that is not in the stack', async () => {
     const { imageIds, metadataProvider } = makeMultiframeStack(SLICE_COUNT);
     // One frame at the position of frame 3, which references frame 4
