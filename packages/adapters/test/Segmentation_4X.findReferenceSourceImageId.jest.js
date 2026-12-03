@@ -109,8 +109,9 @@ describe('findReferenceSourceImageId', () => {
   });
 
   describe('top-level SourceImageSequence', () => {
-    it('is used when no per-frame group references a source', () => {
+    it('maps one item for each frame by position, when no per-frame group references a source', () => {
       const multiframe = {
+        NumberOfFrames: 3,
         SourceImageSequence: [ref('sop.1'), ref('sop.2'), ref('sop.3')],
       };
 
@@ -118,6 +119,21 @@ describe('findReferenceSourceImageId', () => {
       expect(warnSpy).toHaveBeenCalledWith(
         expect.stringContaining('using top-level SourceImageSequence')
       );
+    });
+
+    it('applies one item to every frame, and no item when the count is not the frame count', () => {
+      expect(
+        resolve({ NumberOfFrames: 4, SourceImageSequence: [ref('sop.2')] }, 3)
+      ).toBe(idOf('sop.2'));
+      expect(
+        resolve(
+          {
+            NumberOfFrames: 6,
+            SourceImageSequence: [ref('sop.1'), ref('sop.2'), ref('sop.3')],
+          },
+          2
+        )
+      ).toBeUndefined();
     });
 
     it('is not used when the per-frame DerivationImageSequence is empty', () => {

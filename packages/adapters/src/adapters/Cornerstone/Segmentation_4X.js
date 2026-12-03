@@ -900,16 +900,19 @@ function getSourceImageSequenceItem(functionalGroup) {
 }
 
 /**
- * Returns the shared `SourceImageSequence` item for one SEG frame. A shared
+ * Returns the item of one SEG frame from a `SourceImageSequence` that is not
+ * per frame: the shared functional group, or the top-level sequence. A shared
  * functional group applies to every frame (PS3.3 C.7.6.16), so a single item
  * is the source of every frame. Several items map to the frames by position
  * only when the item count equals `NumberOfFrames`, as older dcmjs readers did.
+ * Other counts give undefined, so that the geometry match can run.
  */
-function getSharedSourceImageSequenceItem(multiframe, frameSegment) {
-  const items = csUtilities.asArrayFirst(
-    getSharedFunctionalGroupsSequence(multiframe)?.DerivationImageSequence
-  )?.SourceImageSequence;
-
+function getSourceImageSequenceItemByPosition(
+  items,
+  multiframe,
+  frameSegment,
+  sequenceName
+) {
   if (!Array.isArray(items) || items.length === 1) {
     return csUtilities.asArrayFirst(items);
   }
@@ -920,13 +923,44 @@ function getSharedSourceImageSequenceItem(multiframe, frameSegment) {
 
   warnOnce(
     multiframe,
-    'Mapping shared SourceImageSequence items to SEG frames by position.'
+    `Mapping ${sequenceName} items to SEG frames by position.`
   );
   return items[frameSegment];
 }
 
-/** The imageId forms whose frame number `getImageIdOfSourceImageBySourceImageSequence` rewrites. */
-const FRAME_IN_IMAGE_ID = /frames\/|dicomfile:|frame=|wadouri:|wadors:/;
+function getSharedSourceImageSequenceItem(multiframe, frameSegment) {
+  return getSourceImageSequenceItemByPosition(
+    csUtilities.asArrayFirst(
+      getSharedFunctionalGroupsSequence(multiframe)?.DerivationImageSequence
+    )?.SourceImageSequence,
+    multiframe,
+    frameSegment,
+    'shared SourceImageSequence'
+  );
+}
+
+/**
+ * Rewrites the frame number of an imageId whose scheme holds the frame number
+ * (`/frames/N`, `frame=N`, `wadouri:`, `dicomfile:`, `wadors:`). Returns
+ * undefined for a scheme that does not hold the frame number.
+ */
+function rewriteFrameNumber(imageId, frameNumber) {
+  if (imageId.includes('frames/')) {
+    return imageId.replace(/frames\/\d+/, `frames/${frameNumber}`);
+  }
+  // dicomfile, wadouri and OHIF local imageIds use a 1-based ?frame= / &frame=.
+  if (
+    imageId.includes('dicomfile:') ||
+    imageId.includes('frame=') ||
+    imageId.includes('wadouri:')
+  ) {
+    return imageId.replace(/frame=\d+/, `frame=${frameNumber}`);
+  }
+  if (imageId.includes('wadors:')) {
+    return `${imageId}/frames/${frameNumber}`;
+  }
+  return undefined;
+}
 
 const warnedMessages = new WeakMap();
 
@@ -960,7 +994,7 @@ function isFrameUnidentified(item, sopUIDImageIdIndexMap) {
   }
   return (
     !!mapped.framesUnreliable &&
-    !FRAME_IN_IMAGE_ID.test(mapped.find(Boolean) ?? '')
+    rewriteFrameNumber(mapped.find(Boolean) ?? '', frameNumber) === undefined
   );
 }
 
@@ -974,8 +1008,9 @@ function isFrameUnidentified(item, sopUIDImageIdIndexMap) {
  *
  * The order of the rules:
  *   1. The per-frame `DerivationImageSequence` reference.
- *   2. The top-level `SourceImageSequence[frameSegment]`, only when the
- *      per-frame group has no `DerivationImageSequence`.
+ *   2. The top-level `SourceImageSequence`, only when the per-frame group has
+ *      no `DerivationImageSequence`. See
+ *      `getSourceImageSequenceItemByPosition` for the item of each frame.
  *   3. The geometry match (`ReferencedSeriesSequence` and the per-frame
  *      `PlanePositionSequence`).
  *   4. The shared `DerivationImageSequence` reference. It comes after the
@@ -1029,7 +1064,12 @@ export function findReferenceSourceImageId(
       'DerivationImageSequence not present, using top-level SourceImageSequence assuming SEG has the same geometry as the source image.'
     );
 
-    frameSourceImageSequence = SourceImageSequence[frameSegment];
+    frameSourceImageSequence = getSourceImageSequenceItemByPosition(
+      SourceImageSequence,
+      multiframe,
+      frameSegment,
+      'top-level SourceImageSequence'
+    );
   }
 
   let unidentifiedItem;
@@ -1756,22 +1796,9 @@ export function getImageIdOfSourceImageBySourceImageSequence(
     return baseImageId;
   }
 
-  if (baseImageId.includes('frames/')) {
-    return baseImageId.replace(
-      /frames\/\d+/,
-      `frames/${ReferencedFrameNumber}`
-    );
-  } else if (baseImageId.includes('dicomfile:')) {
-    // dicomfile base 1, despite having frame=
-    return baseImageId.replace(/frame=\d+/, `frame=${ReferencedFrameNumber}`);
-  } else if (
-    baseImageId.includes('frame=') ||
-    baseImageId.includes('wadouri:')
-  ) {
-    // OHIF local/wadouri use 1-based ?frame= / &frame= (same as dicomfile:).
-    return baseImageId.replace(/frame=\d+/, `frame=${ReferencedFrameNumber}`);
-  } else if (baseImageId.includes('wadors:')) {
-    return `${baseImageId}/frames/${ReferencedFrameNumber}`;
+  const rewritten = rewriteFrameNumber(baseImageId, ReferencedFrameNumber);
+  if (rewritten !== undefined) {
+    return rewritten;
   }
 
   if (!Array.isArray(mapped)) {
