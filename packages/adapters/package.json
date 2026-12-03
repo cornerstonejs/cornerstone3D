@@ -1,6 +1,6 @@
 {
   "name": "@cornerstonejs/adapters",
-  "version": "5.27.1",
+  "version": "5.27.2",
   "description": "Adapters for Cornerstone3D to/from formats including DICOM SR and others",
   "module": "./dist/esm/index.js",
   "types": "./dist/esm/index.d.ts",
@@ -98,17 +98,17 @@
     "ndarray": "1.0.19"
   },
   "devDependencies": {
-    "@cornerstonejs/core": "5.27.1",
-    "@cornerstonejs/metadata": "5.27.1",
-    "@cornerstonejs/tools": "5.27.1",
+    "@cornerstonejs/core": "5.27.2",
+    "@cornerstonejs/metadata": "5.27.2",
+    "@cornerstonejs/tools": "5.27.2",
     "@dcmjs-org/core": "1.1.0",
     "@dcmjs-org/dcmjs": "1.1.0",
     "@dcmjs-org/legacy": "1.1.0"
   },
   "peerDependencies": {
-    "@cornerstonejs/core": "5.27.1",
-    "@cornerstonejs/metadata": "5.27.1",
-    "@cornerstonejs/tools": "5.27.1",
+    "@cornerstonejs/core": "5.27.2",
+    "@cornerstonejs/metadata": "5.27.2",
+    "@cornerstonejs/tools": "5.27.2",
     "@dcmjs-org/core": "^1.1.0",
     "@dcmjs-org/dcmjs": "^1.1.0",
     "@dcmjs-org/legacy": "^1.1.0"
