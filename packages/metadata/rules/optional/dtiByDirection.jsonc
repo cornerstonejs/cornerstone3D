@@ -10,7 +10,10 @@
 // of single directions; it is not a default.
 //
 // The rule reads the standard DiffusionGradientOrientation (0018,9089) only.
-// A series without it gives the result of dwiByBValue.
+// A series without it gives the groups of dwiByBValue. The rule groups by the
+// raw value: b=0 images with a direction split by that direction, and a
+// direction that the server sends as BulkDataURI gives one display set for
+// each image.
 //
 // The description is `<SeriesDescription> b=<DiffusionBValue> #<InstanceNumber>`,
 // with the InstanceNumber of the first image of the display set. A DICOMweb

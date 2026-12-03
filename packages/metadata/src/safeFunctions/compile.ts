@@ -296,8 +296,10 @@ export function compileTemplate<Subject extends SafeFunctionSubject>(
 /**
  * Joins the values of the segments of a template into its text. A segment
  * with no value gives an empty string, and the text is trimmed, so a name with no
- * value at the start or the end leaves no space. Each template compiler of
- * the package uses this function, so all templates give the same text.
+ * value at the start or the end leaves no space. Each `{ template }`
+ * compiler of the package uses this function, so all of them give the same
+ * text. A template literal of an expression does not use it, and is not
+ * trimmed.
  */
 export function templateText(values: unknown[]): string {
   return values
