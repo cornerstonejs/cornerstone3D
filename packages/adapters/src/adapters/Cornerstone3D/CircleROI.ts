@@ -1,7 +1,7 @@
-import { utilities } from 'dcmjs';
+import { utilities } from '@dcmjs-org/dcmjs';
 import MeasurementReport from './MeasurementReport';
 import BaseAdapter3D from './BaseAdapter3D';
-import { toScoord } from '../helpers';
+import { toScoord, toNumericValue } from '../helpers';
 import { extractAllNUMGroups, restoreAdditionalMetrics } from './metricHandler';
 import { mapUnitToUCUM } from './unitMapper';
 
@@ -49,7 +49,9 @@ class CircleROI extends BaseAdapter3D {
       const radius = metrics.radius ?? (metrics.perimeter ?? 0) / (2 * Math.PI);
       state.annotation.data.cachedStats = {
         [statsTargetId]: {
-          area: NUMGroup ? NUMGroup.MeasuredValueSequence.NumericValue : 0,
+          area: NUMGroup
+            ? toNumericValue(NUMGroup.MeasuredValueSequence.NumericValue)
+            : 0,
           perimeter: 0,
           ...metrics,
           radius,
@@ -98,6 +100,8 @@ class CircleROI extends BaseAdapter3D {
       area,
       areaUnit,
       perimeter,
+      // 2*pi*radius has the radius unit; dcmjs defaults the perimeter to mm
+      unit: radiusUnit,
       modalityUnit: mapUnitToUCUM(modalityUnit),
       radiusUnit,
       radius,

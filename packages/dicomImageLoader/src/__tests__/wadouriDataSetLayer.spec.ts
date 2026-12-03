@@ -1524,6 +1524,32 @@ describe('wadouri dataSet-layer', () => {
       ]);
     });
 
+    it('reads a DataSet parsed from a subarray at its view offsets', () => {
+      const dataSet = dataSetWithPixelData(2, [10, 20, 30, 40]);
+      const backing = new Uint8Array(3 + dataSet.byteArray.length).fill(99);
+      backing.set(dataSet.byteArray, 3);
+      dataSet.byteArray = backing.subarray(3);
+
+      expect(Array.from(getUncompressedImageFrame(dataSet as any, 0))).toEqual([
+        10, 20, 30, 40,
+      ]);
+    });
+
+    it('does not change a Buffer byteArray when it swaps big endian words', () => {
+      const dataSet = dataSetWithPixelData(0, [2, 1, 4, 3], {
+        x00280010: 1,
+        x00280011: 4,
+        x00020010: '1.2.840.10008.1.2.2',
+      });
+      dataSet.elements.x7fe00010.vr = 'OW';
+      dataSet.byteArray = Buffer.from(dataSet.byteArray);
+
+      expect(Array.from(getUncompressedImageFrame(dataSet as any, 0))).toEqual([
+        1, 2, 3, 4,
+      ]);
+      expect(Array.from(dataSet.byteArray)).toEqual([2, 1, 4, 3]);
+    });
+
     it('extracts a 16-bit frame using 2 bytes per sample', () => {
       // rows=2, cols=2, samplesPerPixel=1 -> pixelsPerFrame=4, *2 bytes = 8 bytes/frame
       const frame0 = [1, 0, 2, 0, 3, 0, 4, 0]; // little endian 1,2,3,4
@@ -1552,6 +1578,32 @@ describe('wadouri dataSet-layer', () => {
       expect(Array.from(getUncompressedImageFrame(dataSet as any, 0))).toEqual(
         frame0
       );
+    });
+
+    it('swaps Explicit VR Big Endian OW pixel data in 16-bit words', () => {
+      // OW is 16-bit words also for 32-bit and 8-bit pixels (PS3.5 Annex D).
+      const big32 = dataSetWithPixelData(0, [0x33, 0x44, 0x11, 0x22], {
+        x00280100: 32,
+        x00280010: 1,
+        x00280011: 1,
+        x00020010: '1.2.840.10008.1.2.2',
+      });
+      big32.elements.x7fe00010.vr = 'OW';
+      expect(Array.from(getUncompressedImageFrame(big32 as any, 0))).toEqual([
+        0x44, 0x33, 0x22, 0x11,
+      ]);
+
+      // 8-bit, 3 pixels per frame: frame 1 starts in the middle of a word.
+      const big8 = dataSetWithPixelData(0, [2, 1, 4, 3, 6, 5], {
+        x00280100: 8,
+        x00280010: 1,
+        x00280011: 3,
+        x00020010: '1.2.840.10008.1.2.2',
+      });
+      big8.elements.x7fe00010.vr = 'OW';
+      expect(Array.from(getUncompressedImageFrame(big8 as any, 1))).toEqual([
+        4, 5, 6,
+      ]);
     });
 
     it('delegates 1-bit frames to unpackBinaryFrame', () => {

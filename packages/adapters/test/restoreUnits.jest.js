@@ -7,13 +7,12 @@ import {
   jest,
 } from '@jest/globals';
 import { utilities } from '@cornerstonejs/core';
-import { data as dcmjsData } from 'dcmjs';
+import { DicomMetaDictionary } from '@dcmjs-org/core';
 import { Cornerstone3DSR } from '../src/adapters/Cornerstone3D';
 import MeasurementReport from '../src/adapters/Cornerstone3D/MeasurementReport';
 import { setWorldToImageCoords } from '../src/adapters/helpers';
 
 const { worldToImageCoords: globalWorldToImageCoords } = utilities;
-const { DicomMetaDictionary } = dcmjsData;
 
 const {
   Bidirectional,
@@ -136,7 +135,13 @@ describe('units restored from an SR', () => {
         })
       );
 
-      expect(stats).toMatchObject({ areaUnit, radiusUnit: unit, modalityUnit });
+      // the perimeter (unit) is 2*pi*radius, so it has the radius unit
+      expect(stats).toMatchObject({
+        areaUnit,
+        radiusUnit: unit,
+        unit,
+        modalityUnit,
+      });
       expect(Number(stats.radius)).toBe(5);
     }
   );
@@ -220,6 +225,28 @@ describe('units restored from an SR', () => {
     expect(stats).toMatchObject({ areaUnit, modalityUnit });
   });
 
+  it('RectangleROI keeps an RGB mean as three values', () => {
+    const stats = roundTrip(
+      RectangleROI,
+      toolWith({
+        handles: {
+          points: [
+            [0, 0, 2],
+            [10, 0, 2],
+            [0, 10, 2],
+            [10, 10, 2],
+          ],
+        },
+        cachedStats: {
+          [imageKey]: { area: 100, areaUnit: 'mm²', mean: [10, 20, 30] },
+        },
+      })
+    );
+
+    // this encoding keeps DS values as strings (see roundTrip)
+    expect(stats.mean.map(Number)).toEqual([10, 20, 30]);
+  });
+
   const square = [
     [0, 0, 2],
     [10, 0, 2],
@@ -248,8 +275,7 @@ describe('units restored from an SR', () => {
         })
       );
 
-      // The perimeter unit is written right only with #2944
-      expect(stats).toMatchObject({ areaUnit, modalityUnit });
+      expect(stats).toMatchObject({ areaUnit, unit, modalityUnit });
       expect(Number(stats.perimeter)).toBe(40);
       expect(stats.length).toBeUndefined();
     }

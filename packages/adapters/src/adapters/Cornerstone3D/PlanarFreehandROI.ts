@@ -1,10 +1,10 @@
 import MeasurementReport from './MeasurementReport';
-import { utilities } from 'dcmjs';
+import { utilities } from '@dcmjs-org/dcmjs';
 import { vec3 } from 'gl-matrix';
 import BaseAdapter3D from './BaseAdapter3D';
 import { extractAllNUMGroups, restoreAdditionalMetrics } from './metricHandler';
 import { mapUnitToUCUM } from './unitMapper';
-import { toScoords, toArray } from '../helpers';
+import { toScoords, toArray, toNumericValue } from '../helpers';
 import ControlPointPolyline from './ControlPointPolyline';
 import { SPLINE_TYPE_CODE } from './constants';
 
@@ -102,7 +102,11 @@ class PlanarFreehandROI extends BaseAdapter3D {
       state.annotation.data.cachedStats = {
         [statsTargetId]: {
           ...(!isOpenContour && NUMGroup
-            ? { area: NUMGroup.MeasuredValueSequence.NumericValue }
+            ? {
+                area: toNumericValue(
+                  NUMGroup.MeasuredValueSequence.NumericValue
+                ),
+              }
             : {}),
           ...metrics,
           // An SR may store the length of an open contour as a Length item
@@ -146,6 +150,7 @@ class PlanarFreehandROI extends BaseAdapter3D {
       max,
       stdDev,
       length,
+      unit,
     } = super.getCachedStats(data.cachedStats, metadata);
 
     return {
@@ -155,6 +160,8 @@ class PlanarFreehandROI extends BaseAdapter3D {
       area,
       areaUnit,
       perimeter: perimeter ?? length,
+      // without it, dcmjs labels the perimeter mm
+      unit,
       modalityUnit: mapUnitToUCUM(modalityUnit),
       mean,
       max,

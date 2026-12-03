@@ -188,7 +188,11 @@ function compressedFrameDataFromNatural(
   }
 
   return {
-    transferSyntaxUid,
+    // dcmjs gives big endian pixel data as little endian words (NAT-U-BIN-7).
+    transferSyntaxUid:
+      transferSyntaxUid === '1.2.840.10008.1.2.2'
+        ? '1.2.840.10008.1.2.1'
+        : transferSyntaxUid,
     frameOfInterest,
     frameNumber,
     pixelData,
