@@ -976,7 +976,8 @@ function warnOnce(multiframe, message) {
 
 /**
  * True when a source reference does not identify one source frame:
- * - it names a multi-frame instance of the map, but no frame. DICOM reads such
+ * - it names an instance with more than one imageId in the map, but no frame
+ *   (a multi-frame instance). DICOM reads such
  *   a reference as "all frames of the instance" (Image SOP Instance Reference
  *   macro);
  * - or the frame numbers of that instance are not reliable

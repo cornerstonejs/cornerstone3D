@@ -541,10 +541,12 @@ function fillLabelmapSegmentation(
   };
 
   // Reference and geometry checks run before the encode; see the doc comment.
+  // The full series also goes to the check of colliding frame numbers, which
+  // one exported slice alone cannot show.
   const sourceImageSequenceItems = getReferencedSourceImageSequenceItems(
-    images,
+    [...images, ...sourceImages],
     metadata
-  );
+  ).slice(0, images.length);
   const frames = images.map((image, outputIndex) => {
     const sourceImageSequenceItem = sourceImageSequenceItems[outputIndex];
 

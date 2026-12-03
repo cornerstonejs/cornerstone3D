@@ -263,30 +263,39 @@ describe('SEG source frame round trip', () => {
     });
   });
 
-  it('writes no frame number when the data source gives the same frame for each imageId', async () => {
-    const perFrameLogger = utilities.logger.adaptersLog.getLogger(
-      'Cornerstone3D.perFrameFunctionalGroups'
-    );
-    const warn = jest
-      .spyOn(perFrameLogger, 'warn')
-      .mockImplementation(() => {});
-    const source = makeReferencedSource(SLICE_COUNT, {
-      layout: 'multiframe',
-      scheme: 'custom',
-      frameModuleFrame: () => 1,
-    });
-    const dataset = write(source, {});
+  it.each(SEG_TYPES)(
+    'writes no frame number in a %s SEG when the data source gives the same frame for each imageId',
+    async (_type, segOptions) => {
+      const perFrameLogger = utilities.logger.adaptersLog.getLogger(
+        'Cornerstone3D.perFrameFunctionalGroups'
+      );
+      const warn = jest
+        .spyOn(perFrameLogger, 'warn')
+        .mockImplementation(() => {});
+      const source = makeReferencedSource(SLICE_COUNT, {
+        layout: 'multiframe',
+        scheme: 'custom',
+        frameModuleFrame: () => 1,
+      });
+      // One drawn slice: only the full stack shows the collision.
+      const dataset = generateSegmentation(
+        source.sliceImages,
+        buildLabelmap3D(SLICE_COUNT, { 4: SHAPE_A }),
+        source.metadataProvider,
+        segOptions
+      ).dataset;
 
-    perFrame(dataset).forEach((group) =>
-      expect(
-        getFrameSourceReference(group).ReferencedFrameNumber
-      ).toBeUndefined()
-    );
-    expect(warn).toHaveBeenCalledWith(
-      expect.stringContaining('give the same frame number')
-    );
-    expectDrawnSlices(await readSlices(source, dataset));
-  });
+      perFrame(dataset).forEach((group) =>
+        expect(
+          getFrameSourceReference(group).ReferencedFrameNumber
+        ).toBeUndefined()
+      );
+      expect(warn).toHaveBeenCalledWith(
+        expect.stringContaining('give the same frame number')
+      );
+      expect((await readSlices(source, dataset))(4)).toEqual(SHAPE_A);
+    }
+  );
 
   it('warns, and uses the first frame, when nothing identifies the frame', async () => {
     const segLogger = utilities.logger.adaptersLog.getLogger(
