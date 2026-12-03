@@ -39,9 +39,9 @@ export function getReferencedFrameNumber(imageId, metadata) {
       ? Number(providerFrame)
       : utilities.FrameRange.imageIdToFrameStart(imageId);
 
-  // Schemes that do not encode the frame in the imageId (for example, a custom
-  // custom:// scheme) fall back to the frame module metadata, but only for
-  // multi-frame instances.
+  // A scheme with no frame in the imageId: the frame module, for a multi-frame
+  // instance. The instance NumberOfFrames comes first, because OHIF's frame
+  // module reports numberOfFrames 1 for a naturalized instance.
   if (!Number.isFinite(frameNumber)) {
     const frameModule = metadata?.get?.(MetadataModules.FRAME_MODULE, imageId);
     const numberOfFrames =
@@ -54,6 +54,56 @@ export function getReferencedFrameNumber(imageId, metadata) {
   }
 
   return Number.isFinite(frameNumber) ? frameNumber : undefined;
+}
+
+/**
+ * Builds a `SOP Instance UID → source imageId[]` lookup for a referenced
+ * (source) stack, so the per-frame loop does not call `metadataProvider.get()`
+ * for every imageId repeatedly.
+ *
+ * Each list holds the frame-qualified imageIds (e.g. `…?frame=1`, `…/frames/1`)
+ * of one instance. When {@link getReferencedFrameNumber} resolves the frame
+ * number of an imageId, the imageId is stored at `frameNumber - 1`, so the list
+ * is in frame order whatever the stack order is. Other imageIds are appended.
+ *
+ * When two imageIds of one instance give the same frame number, the frame
+ * numbers are not reliable. The list of that instance is then in stack order,
+ * and has the non-enumerable flag `framesUnreliable`, so that the reader does
+ * not use a list index as a frame number.
+ */
+export function buildSopUIDImageIdIndexMap(
+  referencedImageIds,
+  metadataProvider
+) {
+  const map = {};
+  const inStackOrder = {};
+  const unreliable = new Set();
+
+  referencedImageIds.forEach((imageId) => {
+    const { sopInstanceUID } =
+      metadataProvider.get('generalImageModule', imageId) ?? {};
+
+    if (!sopInstanceUID) {
+      return;
+    }
+
+    (inStackOrder[sopInstanceUID] ||= []).push(imageId);
+    const list = (map[sopInstanceUID] ||= []);
+    const frameNumber = getReferencedFrameNumber(imageId, metadataProvider);
+    if (!(frameNumber > 0)) {
+      list.push(imageId);
+    } else if (list[frameNumber - 1] && list[frameNumber - 1] !== imageId) {
+      unreliable.add(sopInstanceUID);
+    } else {
+      list[frameNumber - 1] = imageId;
+    }
+  });
+
+  unreliable.forEach((uid) => {
+    map[uid] = inStackOrder[uid];
+    Object.defineProperty(map[uid], 'framesUnreliable', { value: true });
+  });
+  return map;
 }
 
 /**

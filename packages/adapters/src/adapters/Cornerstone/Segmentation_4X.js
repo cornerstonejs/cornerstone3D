@@ -17,6 +17,7 @@ import { utilities as csUtilities } from '@cornerstonejs/core';
 import { utilities as metadataUtilities } from '@cornerstonejs/metadata';
 import {
   applyPerFrameFunctionalGroups,
+  buildSopUIDImageIdIndexMap,
   getReferencedSourceImageSequenceItems,
   setPlaneOrientations,
 } from '../Cornerstone3D/Segmentation/perFrameFunctionalGroups';
@@ -606,17 +607,10 @@ export async function generateToolState(
     tolerance
   );
 
-  // Pre-compute the sop UID to imageId index map so that in the for loop
-  // we don't have to call metadataProvider.get() for each imageId over
-  // and over again.
-  const sopUIDImageIdIndexMap = referencedImageIds.reduce((acc, imageId) => {
-    const { sopInstanceUID } = metadataProvider.get(
-      'generalImageModule',
-      imageId
-    );
-    acc[sopInstanceUID] = imageId;
-    return acc;
-  }, {});
+  const sopUIDImageIdIndexMap = buildSopUIDImageIdIndexMap(
+    referencedImageIds,
+    metadataProvider
+  );
 
   let overlapping = false;
   if (!skipOverlapping) {
@@ -893,16 +887,15 @@ export async function generateToolState(
 //     return [topLeft, topRight, bottomLeft, bottomRight];
 // }
 
-const firstItem = (value) => (Array.isArray(value) ? value[0] : value);
-
 /**
  * Returns the first `SourceImageSequence` item of the first
  * `DerivationImageSequence` item of a functional group. Accepts the array and
  * the naturalized single-item forms of both sequences.
  */
 export function getSourceImageSequenceItem(functionalGroup) {
-  return firstItem(
-    firstItem(functionalGroup?.DerivationImageSequence)?.SourceImageSequence
+  return csUtilities.asArrayFirst(
+    csUtilities.asArrayFirst(functionalGroup?.DerivationImageSequence)
+      ?.SourceImageSequence
   );
 }
 
@@ -913,12 +906,12 @@ export function getSourceImageSequenceItem(functionalGroup) {
  * only when the item count equals `NumberOfFrames`, as older dcmjs readers did.
  */
 function getSharedSourceImageSequenceItem(multiframe, frameSegment) {
-  const items = firstItem(
+  const items = csUtilities.asArrayFirst(
     getSharedFunctionalGroupsSequence(multiframe)?.DerivationImageSequence
   )?.SourceImageSequence;
 
   if (!Array.isArray(items) || items.length === 1) {
-    return firstItem(items);
+    return csUtilities.asArrayFirst(items);
   }
 
   if (items.length !== Number(multiframe.NumberOfFrames)) {
@@ -934,17 +927,26 @@ function getSharedSourceImageSequenceItem(multiframe, frameSegment) {
 }
 
 /**
- * True when a source reference names a multi-frame instance of the map, but no
- * frame. DICOM reads such a reference as "all frames of the instance" (Image
- * SOP Instance Reference macro), so it does not identify the source frame.
+ * True when a source reference does not identify one source frame:
+ * - it names a multi-frame instance of the map, but no frame. DICOM reads such
+ *   a reference as "all frames of the instance" (Image SOP Instance Reference
+ *   macro);
+ * - or the frame numbers of that instance are not reliable
+ *   (`framesUnreliable`, see `buildSopUIDImageIdIndexMap`).
  */
-function referencesAllFrames(item, sopUIDImageIdIndexMap) {
-  const frameNumber = csUtilities.asArrayFirst(item?.ReferencedFrameNumber);
-  if (frameNumber !== undefined && frameNumber !== null) {
+function isFrameUnidentified(item, sopUIDImageIdIndexMap) {
+  const mapped = sopUIDImageIdIndexMap?.[item?.ReferencedSOPInstanceUID];
+  if (!Array.isArray(mapped)) {
     return false;
   }
-  const mapped = sopUIDImageIdIndexMap?.[item?.ReferencedSOPInstanceUID];
-  return Array.isArray(mapped) && mapped.filter(Boolean).length > 1;
+  if (mapped.framesUnreliable) {
+    return true;
+  }
+  const frameNumber = csUtilities.asArrayFirst(item.ReferencedFrameNumber);
+  return (
+    (frameNumber === undefined || frameNumber === null) &&
+    mapped.filter(Boolean).length > 1
+  );
 }
 
 const warnedFrameGuess = new WeakSet();
@@ -952,9 +954,10 @@ const warnedFrameGuess = new WeakSet();
 /**
  * Find the reference frame of the segmentation frame in the source data.
  *
- * A reference to a multi-frame source with no `ReferencedFrameNumber` does not
- * identify the frame. The rules skip it, and use it (frame 1) only when no rule
- * finds the frame, with one warning for each SEG.
+ * A reference that does not identify one source frame (see
+ * `isFrameUnidentified`) is skipped. The function uses it (the first frame of
+ * the instance) only when no rule finds the frame, with one warning for each
+ * SEG dataset.
  *
  * The order of the rules:
  *   1. The per-frame `DerivationImageSequence` reference.
@@ -1002,7 +1005,7 @@ export function findReferenceSourceImageId(
     PerFrameFunctionalGroup
   );
 
-  // As on main, a per-frame DerivationImageSequence, even an empty one, skips this rule.
+  // A per-frame DerivationImageSequence, even an empty one, skips this rule.
   if (
     !frameSourceImageSequence &&
     !PerFrameFunctionalGroup?.DerivationImageSequence &&
@@ -1015,9 +1018,9 @@ export function findReferenceSourceImageId(
     frameSourceImageSequence = SourceImageSequence[frameSegment];
   }
 
-  let allFramesItem;
-  if (referencesAllFrames(frameSourceImageSequence, sopUIDImageIdIndexMap)) {
-    allFramesItem = frameSourceImageSequence;
+  let unidentifiedItem;
+  if (isFrameUnidentified(frameSourceImageSequence, sopUIDImageIdIndexMap)) {
+    unidentifiedItem = frameSourceImageSequence;
   } else if (frameSourceImageSequence) {
     imageId = getImageIdOfSourceImageBySourceImageSequence(
       frameSourceImageSequence,
@@ -1051,8 +1054,8 @@ export function findReferenceSourceImageId(
       multiframe,
       frameSegment
     );
-    if (referencesAllFrames(sharedItem, sopUIDImageIdIndexMap)) {
-      allFramesItem ||= sharedItem;
+    if (isFrameUnidentified(sharedItem, sopUIDImageIdIndexMap)) {
+      unidentifiedItem ||= sharedItem;
     } else if (sharedItem) {
       imageId = getImageIdOfSourceImageBySourceImageSequence(
         sharedItem,
@@ -1061,16 +1064,17 @@ export function findReferenceSourceImageId(
     }
   }
 
-  if (imageId === undefined && allFramesItem) {
+  if (imageId === undefined && unidentifiedItem) {
     if (!warnedFrameGuess.has(multiframe)) {
       warnedFrameGuess.add(multiframe);
       cs3dLogger.warn(
-        'SEG frames reference a multi-frame source with no ReferencedFrameNumber, ' +
-          'and the geometry match found no frame. These SEG frames show on the first source frame.'
+        'SEG frames reference a multi-frame source with no ReferencedFrameNumber, or with ' +
+          'unreliable source frame numbers, and the geometry match found no frame. ' +
+          'These SEG frames show on the first source frame.'
       );
     }
     imageId = getImageIdOfSourceImageBySourceImageSequence(
-      allFramesItem,
+      { ...unidentifiedItem, ReferencedFrameNumber: undefined },
       sopUIDImageIdIndexMap
     );
   }
@@ -1757,13 +1761,16 @@ export function getImageIdOfSourceImageBySourceImageSequence(
     return `${baseImageId}/frames/${ReferencedFrameNumber}`;
   }
 
-  // Direct hit: the imageId for this frame is already in the list.
-  const imageId = baseImageIds[ReferencedFrameNumber - 1];
-  if (imageId) {
-    return imageId;
+  if (!Array.isArray(mapped)) {
+    return `${baseImageId}?frame=${ReferencedFrameNumber}`;
   }
 
-  return `${baseImageId}?frame=${ReferencedFrameNumber}`;
+  // The list index is the frame number, unless the frame numbers are not
+  // reliable. A frame that is not in the stack gives undefined, so that the
+  // caller can use the geometry match.
+  return mapped.framesUnreliable
+    ? undefined
+    : mapped[ReferencedFrameNumber - 1];
 }
 
 /**

@@ -30,7 +30,8 @@ describe('getImageIdOfSourceImageBySourceImageSequence', () => {
     ids[1] = 'custom:b';
     expect(resolve(ids)).toBe('custom:b');
     expect(resolve(ids, 2)).toBe('custom:b');
-    expect(resolve(ids, 1)).toBe('custom:b?frame=1');
+    // Frame 1 is not in the stack: undefined lets the caller use the geometry match.
+    expect(resolve(ids, 1)).toBeUndefined();
   });
 
   it('accepts a string-valued map', () => {

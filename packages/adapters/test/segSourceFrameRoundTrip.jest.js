@@ -212,7 +212,12 @@ describe('SEG source frame round trip', () => {
         expect(written.sort((a, b) => a[0] - b[0])).toEqual(expected);
       });
 
-      it.each(READ_FORMS)(
+      // A stack writes no frame number, so that form repeats 'as written'.
+      const readForms = READ_FORMS.filter(
+        ([form]) =>
+          sourceOptions.layout === 'multiframe' || !form.startsWith('no Ref')
+      );
+      it.each(readForms)(
         'restores each segment onto its source frame: %s',
         async (_form, change) => {
           const source = makeReferencedSource(SLICE_COUNT, sourceOptions);
@@ -281,6 +286,69 @@ describe('SEG source frame round trip', () => {
       expect.stringContaining('no ReferencedFrameNumber')
     );
   });
+
+  it('uses the plane positions when the data source gives the same frame for each imageId', async () => {
+    // Another writer gave correct frame numbers. The data source of the reader
+    // does not give the frame, and the stack is in reverse order.
+    const writer = makeReferencedSource(SLICE_COUNT, {
+      layout: 'multiframe',
+      scheme: 'custom',
+    });
+    const dataset = write(writer, {});
+    const reader = makeReferencedSource(SLICE_COUNT, {
+      layout: 'multiframe',
+      scheme: 'custom',
+      order: 'reversed',
+      frameModuleFrame: () => 1,
+    });
+
+    expectDrawnSlices(await readSlices(reader, dataset));
+  });
+
+  it.each([
+    ['as written', () => {}],
+    ['plane positions only', removeDerivation],
+    [
+      'no ReferencedFrameNumber',
+      (dataset) =>
+        perFrame(dataset).forEach(
+          (group) => delete getFrameSourceReference(group).ReferencedFrameNumber
+        ),
+    ],
+  ])(
+    'restores overlapping segments onto their source frame: %s',
+    async (_form, change) => {
+      const source = makeReferencedSource(SLICE_COUNT, {
+        layout: 'multiframe',
+        scheme: 'custom',
+      });
+      const layerA = buildLabelmap3D(SLICE_COUNT, { 4: SHAPE_A });
+      // Segment 2 overlaps segment 1 at pixel 0 of slice 4.
+      const layerB = buildLabelmap3D(SLICE_COUNT, {
+        4: SHAPE_B.map((value, index) => (index === 0 ? 2 : value)),
+      });
+      const dataset = generateSegmentation(
+        source.sliceImages,
+        [layerA, layerB],
+        source.metadataProvider,
+        {}
+      ).dataset;
+      change(dataset);
+
+      const result = await createFromDICOMSegBuffer(
+        source.imageIds,
+        datasetToPart10Buffer(dataset),
+        { metadataProvider: source.metadataProvider }
+      );
+      expect(result.overlappingSegments).toBe(true);
+      const drawnSlices = result.labelMapImages
+        .flat()
+        .filter((image) => Array.from(image.getPixelData()).some(Boolean))
+        .map((image) => source.sliceIds.indexOf(image.referencedImageId));
+      expect(drawnSlices.length).toBeGreaterThanOrEqual(2);
+      drawnSlices.forEach((slice) => expect(slice).toBe(4));
+    }
+  );
 
   it.todo('writes a SEG for a source with no plane (secondary capture)');
 });

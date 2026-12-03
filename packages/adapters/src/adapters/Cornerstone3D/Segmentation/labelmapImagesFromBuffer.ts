@@ -24,7 +24,7 @@ import {
 } from '../../Cornerstone/Segmentation_4X';
 import { compactMergeSegmentDataWithoutInformationLoss } from './compactMergeSegData';
 import {
-  getReferencedFrameNumber,
+  buildSopUIDImageIdIndexMap,
   normalizeSharedFunctionalGroupsSequence,
 } from './perFrameFunctionalGroups';
 import { Events } from '../../enums';
@@ -131,51 +131,6 @@ function isPseudoBinaryFractionalFromChunks(
     }
   }
   return true;
-}
-
-/**
- * Builds a `SOP Instance UID → source imageId[]` lookup for a referenced (source)
- * stack, so the per-frame loop does not have to call `metadataProvider.get()`
- * for every imageId repeatedly.
- *
- * Each list holds the *frame-qualified* imageIds (e.g. `…?frame=1`,
- * `…/frames/1`) of one instance. When {@link getReferencedFrameNumber} resolves
- * the frame number of an imageId, the imageId is stored at `frameNumber - 1`, so
- * the list is in frame order whatever the stack order is. Other imageIds are
- * appended. {@link getImageIdOfSourceImageBySourceImageSequence} rewrites the
- * frame number of the first imageId for the schemes that encode it, and uses the
- * list index for a scheme that does not (for example a custom data source).
- *
- * When two imageIds of one instance give the same frame number, the frame
- * numbers are not reliable, and the list of that instance is in stack order.
- */
-function buildSopUIDImageIdIndexMap(referencedImageIds, metadataProvider) {
-  const map = {};
-  const inStackOrder = {};
-  const unreliable = new Set();
-
-  referencedImageIds.forEach((imageId) => {
-    const { sopInstanceUID } =
-      metadataProvider.get('generalImageModule', imageId) ?? {};
-
-    if (!sopInstanceUID) {
-      return;
-    }
-
-    (inStackOrder[sopInstanceUID] ||= []).push(imageId);
-    const list = (map[sopInstanceUID] ||= []);
-    const frameNumber = getReferencedFrameNumber(imageId, metadataProvider);
-    if (!(frameNumber > 0)) {
-      list.push(imageId);
-    } else if (list[frameNumber - 1] && list[frameNumber - 1] !== imageId) {
-      unreliable.add(sopInstanceUID);
-    } else {
-      list[frameNumber - 1] = imageId;
-    }
-  });
-
-  unreliable.forEach((uid) => (map[uid] = inStackOrder[uid]));
-  return map;
 }
 
 /**
@@ -692,29 +647,6 @@ const updateSegmentsPixelIndices = ({
   const segmentIndexObject = segmentsPixelIndices.get(segmentIndex);
   segmentIndexObject[imageIdIndex] = indexCache;
   segmentsPixelIndices.set(segmentIndex, segmentIndexObject);
-};
-
-const extractInfoFromPerFrameFunctionalGroups = ({
-  PerFrameFunctionalGroups,
-  sequenceIndex,
-  sopUIDImageIdIndexMap,
-  multiframe,
-}) => {
-  const normalizedSourceImageSequence = getSourceImageSequenceItem(
-    PerFrameFunctionalGroups
-  );
-  const referencedSOPInstanceUid =
-    normalizedSourceImageSequence?.ReferencedSOPInstanceUID;
-  const referencedImageId =
-    referencedSOPInstanceUid && normalizedSourceImageSequence
-      ? getImageIdOfSourceImageBySourceImageSequence(
-          normalizedSourceImageSequence,
-          sopUIDImageIdIndexMap
-        )
-      : undefined;
-  const segmentIndex = getSegmentIndex(multiframe, sequenceIndex);
-
-  return { referencedSOPInstanceUid, referencedImageId, segmentIndex };
 };
 
 const getReferencedImageIdFromPerFrameGroup = ({
@@ -1519,6 +1451,18 @@ export function insertOverlappingPixelDataPlanar({
           .ImageOrientationPatient
       : undefined;
   const sliceLength = Columns * Rows;
+  // The same rules as the non-overlapping path, one time for each SEG frame.
+  const frameSourceImageIds = PerFrameFunctionalGroupsSequence.map(
+    (_group, frameIndex) =>
+      findReferenceSourceImageId(
+        multiframe,
+        frameIndex,
+        referencedImageIds,
+        metadataProvider,
+        tolerance,
+        sopUIDImageIdIndexMap
+      )
+  );
 
   const arrayOfSegmentData = getArrayOfSegmentData({
     sliceLength,
@@ -1532,7 +1476,7 @@ export function insertOverlappingPixelDataPlanar({
     pixelDataChunks,
     PerFrameFunctionalGroupsSequence,
     labelMapImages,
-    sopUIDImageIdIndexMap,
+    frameSourceImageIds,
     multiframe,
     sharedImageOrientationPatient,
     segmentsPixelIndices,
@@ -1562,7 +1506,7 @@ const getArrayOfSegmentData = ({
   pixelDataChunks,
   PerFrameFunctionalGroupsSequence,
   labelMapImages,
-  sopUIDImageIdIndexMap,
+  frameSourceImageIds,
   multiframe,
   sharedImageOrientationPatient,
   segmentsPixelIndices,
@@ -1577,7 +1521,7 @@ const getArrayOfSegmentData = ({
     const segmentData = getSegmentData({
       PerFrameFunctionalGroupsSequence,
       labelMapImages,
-      sopUIDImageIdIndexMap,
+      frameSourceImageIds,
       multiframe,
       segmentIndex: currentSegmentIndex,
       sliceLength,
@@ -1605,7 +1549,7 @@ const getArrayOfSegmentData = ({
 const getSegmentData = ({
   PerFrameFunctionalGroupsSequence,
   labelMapImages,
-  sopUIDImageIdIndexMap,
+  frameSourceImageIds,
   multiframe,
   segmentIndex,
   sliceLength,
@@ -1632,23 +1576,9 @@ const getSegmentData = ({
 
     const PerFrameFunctionalGroupsIndex =
       PerFrameFunctionalGroupsSequence.findIndex(
-        (PerFrameFunctionalGroups, currentSequenceIndex) => {
-          const {
-            segmentIndex: groupsSegmentIndex,
-            referencedImageId: groupsReferenceImageId,
-          } = extractInfoFromPerFrameFunctionalGroups({
-            PerFrameFunctionalGroups,
-            sequenceIndex: currentSequenceIndex,
-            sopUIDImageIdIndexMap,
-            multiframe,
-          });
-
-          const isCorrectPerFrameFunctionalGroup =
-            groupsSegmentIndex === segmentIndex &&
-            groupsReferenceImageId === currentLabelMapImage.referencedImageId;
-
-          return isCorrectPerFrameFunctionalGroup;
-        }
+        (_group, frameIndex) =>
+          getSegmentIndex(multiframe, frameIndex) === segmentIndex &&
+          frameSourceImageIds[frameIndex] === referencedImageId
       );
 
     if (PerFrameFunctionalGroupsIndex === -1) {
