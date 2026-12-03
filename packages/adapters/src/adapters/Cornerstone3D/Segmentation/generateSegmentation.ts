@@ -12,7 +12,7 @@ import {
 } from '../encodePixelData';
 import {
   applyPerFrameFunctionalGroups,
-  getReferencedSourceImageSequenceItem,
+  getReferencedSourceImageSequenceItems,
   normalizeSharedFunctionalGroupsSequence,
   setPlaneOrientations,
 } from './perFrameFunctionalGroups.js';
@@ -541,11 +541,14 @@ function fillLabelmapSegmentation(
   };
 
   // Reference and geometry checks run before the encode; see the doc comment.
+  // The full series also goes to the check of colliding frame numbers, which
+  // one exported slice alone cannot show.
+  const sourceImageSequenceItems = getReferencedSourceImageSequenceItems(
+    [...images, ...sourceImages],
+    metadata
+  ).slice(0, images.length);
   const frames = images.map((image, outputIndex) => {
-    const sourceImageSequenceItem = getReferencedSourceImageSequenceItem(
-      image,
-      metadata
-    );
+    const sourceImageSequenceItem = sourceImageSequenceItems[outputIndex];
 
     if (!sourceImageSequenceItem?.ReferencedSOPInstanceUID) {
       throw new Error(
