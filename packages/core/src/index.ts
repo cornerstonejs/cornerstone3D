@@ -31,6 +31,8 @@ export {
   maybeAttachFidelityIndicator,
   detachFidelityIndicator,
   canReportFidelity,
+  isReduced,
+  formatReductionFactor,
 } from './RenderingEngine/helpers/fidelityIndicator';
 import VolumeViewport from './RenderingEngine/VolumeViewport';
 import VolumeViewport3D from './RenderingEngine/VolumeViewport3D';
