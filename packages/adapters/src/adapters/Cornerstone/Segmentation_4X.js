@@ -893,8 +893,58 @@ export async function generateToolState(
 //     return [topLeft, topRight, bottomLeft, bottomRight];
 // }
 
+const firstItem = (value) => (Array.isArray(value) ? value[0] : value);
+
+/**
+ * Returns the first `SourceImageSequence` item of the first
+ * `DerivationImageSequence` item of a functional group. Accepts the array and
+ * the naturalized single-item forms of both sequences.
+ */
+export function getSourceImageSequenceItem(functionalGroup) {
+  return firstItem(
+    firstItem(functionalGroup?.DerivationImageSequence)?.SourceImageSequence
+  );
+}
+
+/**
+ * Returns the shared `SourceImageSequence` item for one SEG frame. A shared
+ * functional group applies to every frame (PS3.3 C.7.6.16), so a single item
+ * is the source of every frame. Several items map to the frames by position
+ * only when the item count equals `NumberOfFrames`, as older dcmjs readers did.
+ */
+function getSharedSourceImageSequenceItem(multiframe, frameSegment) {
+  const items = firstItem(
+    getSharedFunctionalGroupsSequence(multiframe)?.DerivationImageSequence
+  )?.SourceImageSequence;
+
+  if (!Array.isArray(items) || items.length === 1) {
+    return firstItem(items);
+  }
+
+  if (items.length !== Number(multiframe.NumberOfFrames)) {
+    return undefined;
+  }
+
+  if (frameSegment === 0) {
+    cs3dLogger.warn(
+      'Mapping shared SourceImageSequence items to SEG frames by position.'
+    );
+  }
+  return items[frameSegment];
+}
+
 /**
  * Find the reference frame of the segmentation frame in the source data.
+ *
+ * The order of the rules:
+ *   1. The per-frame `DerivationImageSequence` reference.
+ *   2. The top-level `SourceImageSequence[frameSegment]`, only when the
+ *      per-frame group has no `DerivationImageSequence`.
+ *   3. The geometry match (`ReferencedSeriesSequence` and the per-frame
+ *      `PlanePositionSequence`).
+ *   4. The shared `DerivationImageSequence` reference. It comes after the
+ *      geometry match, because a shared reference to a multi-frame source with
+ *      no `ReferencedFrameNumber` cannot identify the frame.
  *
  * @param  {Object}      multiframe        dicom metadata
  * @param  {Int}         frameSegment      frame dicom index
@@ -925,46 +975,23 @@ export function findReferenceSourceImageId(
     ReferencedSeriesSequence,
   } = multiframe;
 
-  if (
-    !PerFrameFunctionalGroupsSequence ||
-    PerFrameFunctionalGroupsSequence.length === 0
-  ) {
-    return imageId;
-  }
-
   const PerFrameFunctionalGroup =
-    PerFrameFunctionalGroupsSequence[frameSegment];
+    PerFrameFunctionalGroupsSequence?.[frameSegment];
 
-  if (!PerFrameFunctionalGroup) {
-    return imageId;
-  }
+  let frameSourceImageSequence = getSourceImageSequenceItem(
+    PerFrameFunctionalGroup
+  );
 
-  let frameSourceImageSequence = undefined;
-  if (PerFrameFunctionalGroup.DerivationImageSequence) {
-    let DerivationImageSequence =
-      PerFrameFunctionalGroup.DerivationImageSequence;
-    if (Array.isArray(DerivationImageSequence)) {
-      if (DerivationImageSequence.length !== 0) {
-        DerivationImageSequence = DerivationImageSequence[0];
-      } else {
-        DerivationImageSequence = undefined;
-      }
-    }
-
-    if (DerivationImageSequence) {
-      frameSourceImageSequence = DerivationImageSequence.SourceImageSequence;
-      if (Array.isArray(frameSourceImageSequence)) {
-        if (frameSourceImageSequence.length !== 0) {
-          frameSourceImageSequence = frameSourceImageSequence[0];
-        } else {
-          frameSourceImageSequence = undefined;
-        }
-      }
-    }
-  } else if (SourceImageSequence && SourceImageSequence.length !== 0) {
+  // As on main, a per-frame DerivationImageSequence, even an empty one, skips this rule.
+  if (
+    !frameSourceImageSequence &&
+    !PerFrameFunctionalGroup?.DerivationImageSequence &&
+    SourceImageSequence?.length
+  ) {
     cs3dLogger.warn(
-      'DerivationImageSequence not present, using SourceImageSequence assuming SEG has the same geometry as the source image.'
+      'DerivationImageSequence not present, using top-level SourceImageSequence assuming SEG has the same geometry as the source image.'
     );
+
     frameSourceImageSequence = SourceImageSequence[frameSegment];
   }
 
@@ -975,7 +1002,11 @@ export function findReferenceSourceImageId(
     );
   }
 
-  if (imageId === undefined && ReferencedSeriesSequence) {
+  if (
+    imageId === undefined &&
+    ReferencedSeriesSequence &&
+    PerFrameFunctionalGroup
+  ) {
     const referencedSeriesSequence = Array.isArray(ReferencedSeriesSequence)
       ? ReferencedSeriesSequence[0]
       : ReferencedSeriesSequence;
@@ -990,6 +1021,19 @@ export function findReferenceSourceImageId(
       metadataProvider,
       tolerance
     );
+  }
+
+  if (imageId === undefined) {
+    const sharedItem = getSharedSourceImageSequenceItem(
+      multiframe,
+      frameSegment
+    );
+    if (sharedItem) {
+      imageId = getImageIdOfSourceImageBySourceImageSequence(
+        sharedItem,
+        sopUIDImageIdIndexMap
+      );
+    }
   }
 
   return imageId;

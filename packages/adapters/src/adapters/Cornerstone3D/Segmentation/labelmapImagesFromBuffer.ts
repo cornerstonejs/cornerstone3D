@@ -16,6 +16,7 @@ import {
   calculateCentroid,
   findReferenceSourceImageId,
   getImageIdOfSourceImageBySourceImageSequence,
+  getSourceImageSequenceItem,
   getSegmentIndex,
   getSegmentMetadata,
   getValidOrientations,
@@ -688,18 +689,9 @@ const extractInfoFromPerFrameFunctionalGroups = ({
   sopUIDImageIdIndexMap,
   multiframe,
 }) => {
-  const derivationImageSequence =
-    PerFrameFunctionalGroups?.DerivationImageSequence;
-  const normalizedDerivationImageSequence = Array.isArray(
-    derivationImageSequence
-  )
-    ? derivationImageSequence[0]
-    : derivationImageSequence;
-  const sourceImageSequence =
-    normalizedDerivationImageSequence?.SourceImageSequence;
-  const normalizedSourceImageSequence = Array.isArray(sourceImageSequence)
-    ? sourceImageSequence[0]
-    : sourceImageSequence;
+  const normalizedSourceImageSequence = getSourceImageSequenceItem(
+    PerFrameFunctionalGroups
+  );
   const referencedSOPInstanceUid =
     normalizedSourceImageSequence?.ReferencedSOPInstanceUID;
   const referencedImageId =
@@ -718,18 +710,9 @@ const getReferencedImageIdFromPerFrameGroup = ({
   perFrameFunctionalGroup,
   sopUIDImageIdIndexMap,
 }) => {
-  const derivationImageSequence =
-    perFrameFunctionalGroup?.DerivationImageSequence;
-  const normalizedDerivationImageSequence = Array.isArray(
-    derivationImageSequence
-  )
-    ? derivationImageSequence[0]
-    : derivationImageSequence;
-  const sourceImageSequence =
-    normalizedDerivationImageSequence?.SourceImageSequence;
-  const normalizedSourceImageSequence = Array.isArray(sourceImageSequence)
-    ? sourceImageSequence[0]
-    : sourceImageSequence;
+  const normalizedSourceImageSequence = getSourceImageSequenceItem(
+    perFrameFunctionalGroup
+  );
   const referencedSOPInstanceUID =
     normalizedSourceImageSequence?.ReferencedSOPInstanceUID;
 
