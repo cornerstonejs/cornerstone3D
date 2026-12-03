@@ -3,9 +3,14 @@
 // dwiByBValue gives one display set for each b-value, so a DTI b-value holds
 // all of its directions at each position, and shows as a stack. This rule
 // also groups by DiffusionGradientOrientation (0018,9089), so each direction
-// becomes its own display set of one image at each position. A DTI series of
-// 33 directions gives 34 display sets (b=0 and 33 directions). The rule is for
-// tests and for a review of single directions; it is not a default.
+// becomes its own display set of one image at each position. The test series
+// of 33 directions at one b-value gives 34 display sets (b=0 and 33
+// directions). Each extra b-value, and each b-value with images without a
+// direction, gives more display sets. The rule is for tests and for a review
+// of single directions; it is not a default.
+//
+// The rule reads the standard DiffusionGradientOrientation (0018,9089) only.
+// A series without it gives the result of dwiByBValue.
 //
 // The description is `<SeriesDescription> b=<DiffusionBValue> #<InstanceNumber>`,
 // with the InstanceNumber of the first image of the display set. A DICOMweb
@@ -27,6 +32,8 @@
         "description": "Diffusion MR: one display set for each b-value and gradient direction.",
         "context": {
           "bValue": "isLocalizer ? null : Number(DiffusionBValue)",
+          // Some scanners write DiffusionBValue = 0 into every MR series, so a
+          // series of b=0 images only is not a diffusion series.
           "isDiffusion": "series.instances.max(bValue) > 0"
         },
         "matches": {

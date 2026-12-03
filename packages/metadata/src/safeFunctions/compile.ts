@@ -294,8 +294,8 @@ export function compileTemplate<Subject extends SafeFunctionSubject>(
 }
 
 /**
- * Joins the values of the segments of a template into its text. A value with
- * no value gives an empty string, and the text is trimmed, so a name with no
+ * Joins the values of the segments of a template into its text. A segment
+ * with no value gives an empty string, and the text is trimmed, so a name with no
  * value at the start or the end leaves no space. Each template compiler of
  * the package uses this function, so all templates give the same text.
  */

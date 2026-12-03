@@ -164,6 +164,9 @@ describe('rules/optional/*.jsonc - placement', () => {
   it('the shipped files, each before its own anchor, give the same order in reverse', () => {
     const ids = Object.keys(optionalRules);
     expect(placed([...ids].reverse())).toEqual(placed(ids));
+    expect(placed(ids).indexOf('dtiByDirection')).toBeLessThan(
+      placed(ids).indexOf('dwiByBValue')
+    );
     expect(placed(ids).indexOf('regularVolume')).toBeLessThan(
       placed(ids).indexOf('dwiByBValue')
     );
