@@ -31,7 +31,14 @@ export interface CPUImageData {
  * canvas and no DOM. The function uses the same display pipeline as
  * renderToCanvasCPU: modality LUT, VOI (window, VOI LUT sequence, sigmoid),
  * invert, color and colormap. It does not apply the display
- * transform (zoom, pan, rotation, flip): the result has the size of the image.
+ * transform (zoom, pan, rotation, flip).
+ *
+ * The result has the size of viewport.displayedArea, which is the whole image
+ * by default. Set displayedArea to get a source region: tlhc and brhc are the
+ * first and the last pixel of the region, 1-based and inclusive, as in the
+ * canvas path. The result has one pixel for each image pixel of the region;
+ * a region pixel outside the image is opaque black. Scale the result, if
+ * necessary, after the call.
  *
  * The result is the same as the canvas of renderToCanvasCPU at the image size:
  * each pixel is drawn onto a black background, so the alpha is always 255.
@@ -86,5 +93,45 @@ export default function renderToImageDataCPU(
     }
   }
 
-  return { data, width, height };
+  return cropToDisplayedArea(data, width, height, viewport.displayedArea);
+}
+
+/** Crops the RGBA values to the displayed area, as drawImage does in the canvas path. */
+function cropToDisplayedArea(
+  data: Uint8ClampedArray,
+  width: number,
+  height: number,
+  area: CPUFallbackViewport['displayedArea']
+): CPUImageData {
+  const sx = area.tlhc.x - 1;
+  const sy = area.tlhc.y - 1;
+  const outWidth = area.brhc.x - sx;
+  const outHeight = area.brhc.y - sy;
+  if (sx === 0 && sy === 0 && outWidth === width && outHeight === height) {
+    return { data, width, height };
+  }
+  if (
+    !(outWidth > 0 && outHeight > 0) ||
+    ![sx, sy, outWidth, outHeight].every(Number.isInteger)
+  ) {
+    throw new Error(
+      'renderToImageDataCPU: displayedArea must be a non-empty region of whole pixels'
+    );
+  }
+
+  // Opaque black outside the image, as the canvas background.
+  const out = new Uint8ClampedArray(outWidth * outHeight * 4);
+  for (let i = 3; i < out.length; i += 4) {
+    out[i] = 255;
+  }
+  const x0 = Math.max(0, sx);
+  const x1 = Math.min(width, sx + outWidth);
+  const y1 = Math.min(height, sy + outHeight);
+  for (let y = Math.max(0, sy); x1 > x0 && y < y1; y++) {
+    out.set(
+      data.subarray((y * width + x0) * 4, (y * width + x1) * 4),
+      ((y - sy) * outWidth + x0 - sx) * 4
+    );
+  }
+  return { data: out, width: outWidth, height: outHeight };
 }

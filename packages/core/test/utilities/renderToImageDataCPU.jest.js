@@ -73,4 +73,39 @@ describe('renderToImageDataCPU', () => {
 
     expect(Array.from(data)).toEqual(Array.from(expected.data));
   });
+
+  it('crops to viewport.displayedArea, with black outside the image', () => {
+    // A wide window, so that each column has a different gray value.
+    const voi = { windowWidth: 512, windowCenter: 256 };
+    const full = renderToImageDataCPU(createImage(), {
+      viewport: { voi },
+    }).data;
+    const fullPixel = (x, y) =>
+      Array.from(full.slice((y * columns + x) * 4, (y * columns + x + 1) * 4));
+
+    // Columns 60..65 and rows 1..2 (0-based); columns 64 and 65 are outside.
+    const { data, width, height } = renderToImageDataCPU(createImage(), {
+      viewport: {
+        voi,
+        displayedArea: {
+          tlhc: { x: 61, y: 2 },
+          brhc: { x: 66, y: 3 },
+          rowPixelSpacing: 1,
+          columnPixelSpacing: 1,
+          presentationSizeMode: 'NONE',
+        },
+      },
+    });
+
+    expect([width, height]).toEqual([6, 2]);
+    const pixel = (x, y) =>
+      Array.from(data.slice((y * width + x) * 4, (y * width + x + 1) * 4));
+    for (let y = 0; y < 2; y++) {
+      for (let x = 0; x < 4; x++) {
+        expect(pixel(x, y)).toEqual(fullPixel(60 + x, 1 + y));
+      }
+      expect(pixel(4, y)).toEqual([0, 0, 0, 255]);
+      expect(pixel(5, y)).toEqual([0, 0, 0, 255]);
+    }
+  });
 });
