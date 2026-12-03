@@ -1030,7 +1030,15 @@ class VolumeCroppingTool extends BaseTool {
   _onControlToolChange = (evt) => {
     const viewport = this._getViewport();
 
-    if (evt.detail.seriesInstanceUID !== this.seriesInstanceUID) {
+    // Prefer the explicit tool group link. The series UID is not reliable for
+    // this (core does not populate it on image data, so different series often
+    // share the same value), but keep it as a fallback for events sent by
+    // older control tools that do not carry a toolGroupId.
+    if (evt.detail.toolGroupId !== undefined) {
+      if (evt.detail.toolGroupId !== this.toolGroupId) {
+        return;
+      }
+    } else if (evt.detail.seriesInstanceUID !== this.seriesInstanceUID) {
       return;
     }
 
@@ -2208,12 +2216,14 @@ class VolumeCroppingTool extends BaseTool {
   _notifyClippingPlanesChanged(viewport?): void {
     const eventData: {
       originalClippingPlanes: ClippingPlane[];
+      toolGroupId: string;
       seriesInstanceUID?: string;
       viewportId?: string;
       renderingEngineId?: string;
       disjointSegmentation: boolean;
     } = {
       originalClippingPlanes: this.originalClippingPlanes,
+      toolGroupId: this.toolGroupId,
       seriesInstanceUID: this.seriesInstanceUID,
       disjointSegmentation: this._isDisjointSegmentationActive(),
     };
