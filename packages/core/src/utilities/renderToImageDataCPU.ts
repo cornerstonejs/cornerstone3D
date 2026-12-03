@@ -103,6 +103,9 @@ function cropToDisplayedArea(
   height: number,
   area: CPUFallbackViewport['displayedArea']
 ): CPUImageData {
+  if (!area) {
+    return { data, width, height };
+  }
   const sx = area.tlhc.x - 1;
   const sy = area.tlhc.y - 1;
   const outWidth = area.brhc.x - sx;
