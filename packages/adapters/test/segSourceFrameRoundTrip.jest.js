@@ -73,6 +73,7 @@ const DRAWN = { 4: SHAPE_A, 9: SHAPE_B };
 
 const SOURCES = [
   ['single-frame stack', { layout: 'stack' }],
+  ['single-frame stack, wadors', { layout: 'stack', scheme: 'wadors' }],
   ['multiframe, wadors', { layout: 'multiframe', scheme: 'wadors' }],
   ['multiframe, wadouri', { layout: 'multiframe', scheme: 'wadouri' }],
   ['multiframe, custom scheme', { layout: 'multiframe', scheme: 'custom' }],
@@ -211,10 +212,12 @@ describe('SEG source frame round trip', () => {
             reference.ReferencedFrameNumber,
           ];
         });
+        // A wadors stack gives frame 1 of each single-frame instance, as on main.
+        const stackFrame = sourceOptions.scheme === 'wadors' ? 1 : undefined;
         const expected = [4, 9].map((slice) => [
           slice,
           source.sopInstanceUid(slice),
-          multiframe ? slice + 1 : undefined,
+          multiframe ? slice + 1 : stackFrame,
         ]);
         expect(written.sort((a, b) => a[0] - b[0])).toEqual(expected);
       });

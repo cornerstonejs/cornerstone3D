@@ -325,8 +325,10 @@ const MULTIFRAME_IMAGE_IDS = {
  *
  * - `layout`: `'stack'` (one single-frame instance per slice) or `'multiframe'`
  *   (one instance; slice i is frame i + 1).
- * - `scheme`: for a multiframe, `'wadors'` (`/frames/N`), `'wadouri'`
- *   (`?frame=N`) or `'custom'` (the frame number only in the frame module).
+ * - `scheme`: for a multiframe, `'wadors'` (the default, `/frames/N`),
+ *   `'wadouri'` (`?frame=N`) or `'custom'` (the frame number only in the frame
+ *   module). For a stack, `'wadors'` gives `…/frames/1` imageIds; the default
+ *   is `ctstack:` imageIds with no frame number.
  * - `order`: `'frame'`, or `'reversed'` for a stack in reverse frame order.
  * - `plane`: `false` gives a secondary capture with no plane and no Frame of
  *   Reference.
@@ -338,16 +340,21 @@ const MULTIFRAME_IMAGE_IDS = {
 function makeReferencedSource(sliceCount, options = {}) {
   const {
     layout = 'stack',
-    scheme = 'wadors',
+    scheme,
     order = 'frame',
     plane = true,
     frameModuleFrame = (slice) => slice + 1,
   } = options;
   const base = makeReferencedStack(sliceCount);
   const multiframe = layout === 'multiframe';
-  const sliceIds = base.imageIds.map((imageId, slice) =>
-    multiframe ? MULTIFRAME_IMAGE_IDS[scheme](slice + 1) : imageId
-  );
+  const sliceIds = base.imageIds.map((imageId, slice) => {
+    if (multiframe) {
+      return MULTIFRAME_IMAGE_IDS[scheme ?? 'wadors'](slice + 1);
+    }
+    return scheme === 'wadors'
+      ? `wadors:https://x/studies/1/series/2/instances/${sopInstanceUidForSlice(slice)}/frames/1`
+      : imageId;
+  });
 
   const metadataProvider = {
     get(type, imageId) {

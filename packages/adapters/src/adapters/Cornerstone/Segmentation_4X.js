@@ -892,7 +892,7 @@ export async function generateToolState(
  * `DerivationImageSequence` item of a functional group. Accepts the array and
  * the naturalized single-item forms of both sequences.
  */
-export function getSourceImageSequenceItem(functionalGroup) {
+function getSourceImageSequenceItem(functionalGroup) {
   return csUtilities.asArrayFirst(
     csUtilities.asArrayFirst(functionalGroup?.DerivationImageSequence)
       ?.SourceImageSequence
@@ -1083,7 +1083,8 @@ export function findReferenceSourceImageId(
       multiframe,
       'SEG frames reference a multi-frame source with no ReferencedFrameNumber, or with ' +
         'unreliable source frame numbers, and the geometry match found no frame. ' +
-        'These SEG frames show on the first source frame.'
+        'These SEG frames show on one image of the instance: frame 1, or the ' +
+        'first image of the stack when the frame numbers are unreliable.'
     );
     imageId = getImageIdOfSourceImageBySourceImageSequence(
       { ...unidentifiedItem, ReferencedFrameNumber: undefined },
