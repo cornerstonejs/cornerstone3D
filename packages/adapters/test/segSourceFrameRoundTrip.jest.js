@@ -144,6 +144,15 @@ const READ_FORMS = [
       removeDerivation(dataset);
     },
   ],
+  [
+    'one top-level SourceImageSequence item with no frame number',
+    (dataset) => {
+      const [item] = sourceItems(dataset);
+      delete item.ReferencedFrameNumber;
+      dataset.SourceImageSequence = [item];
+      removeDerivation(dataset);
+    },
+  ],
 ];
 
 function write(source, options) {
@@ -369,6 +378,13 @@ describe('SEG source frame round trip', () => {
       drawnSlices.forEach((slice) => expect(slice).toBe(4));
     }
   );
+
+  it('uses the plane positions before one top-level item of a single-frame stack', () =>
+    // The one item names slice 4. The plane positions place the other frame.
+    expectReadForm({ layout: 'stack' }, {}, (dataset) => {
+      dataset.SourceImageSequence = [sourceItems(dataset)[0]];
+      removeDerivation(dataset);
+    }));
 
   it.todo('writes a SEG for a source with no plane (secondary capture)');
 });

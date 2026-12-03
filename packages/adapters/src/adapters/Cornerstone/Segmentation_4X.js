@@ -900,8 +900,8 @@ function getSourceImageSequenceItem(functionalGroup) {
 }
 
 /**
- * Returns the item of one SEG frame from a `SourceImageSequence` that is not
- * per frame: the shared functional group, or the top-level sequence. A shared
+ * Returns the item of one SEG frame from the `SourceImageSequence` of the
+ * shared functional group. A shared
  * functional group applies to every frame (PS3.3 C.7.6.16), so a single item
  * is the source of every frame. Several items map to the frames by position
  * only when the item count equals `NumberOfFrames`, as older dcmjs readers did.
@@ -1009,19 +1009,25 @@ function isFrameUnidentified(item, sopUIDImageIdIndexMap) {
  * The order of the rules:
  *   1. The per-frame `DerivationImageSequence` reference.
  *   2. The top-level `SourceImageSequence`, only when the per-frame group has
- *      no `DerivationImageSequence`. See
- *      `getSourceImageSequenceItemByPosition` for the item of each frame.
+ *      no `DerivationImageSequence`, and only when the item count equals
+ *      `NumberOfFrames` (one item for each frame, by position).
  *   3. The geometry match (`ReferencedSeriesSequence` and the per-frame
  *      `PlanePositionSequence`).
- *   4. The shared `DerivationImageSequence` reference. It comes after the
- *      geometry match, because a shared reference to a multi-frame source with
- *      no `ReferencedFrameNumber` cannot identify the frame.
+ *   4. A reference that applies to every frame: the shared
+ *      `DerivationImageSequence` reference (see
+ *      `getSourceImageSequenceItemByPosition`), or one top-level
+ *      `SourceImageSequence` item. It comes after the geometry match, because
+ *      such a reference to a multi-frame source with no `ReferencedFrameNumber`
+ *      cannot identify the frame. Other top-level item counts give no item.
  *
  * @param  {Object}      multiframe        dicom metadata
  * @param  {Int}         frameSegment      frame dicom index
  * @param  {String[]}    imageIds          A list of imageIds.
- * @param  {Object}      sopUIDImageIdIndexMap  A map of SOPInstanceUID to imageId
+ * @param  {Object}      metadataProvider  The metadata provider, for the geometry match
  * @param  {Float}       tolerance         The tolerance parameter
+ * @param  {Object}      sopUIDImageIdIndexMap  A map of SOPInstanceUID to the
+ *                                         list of imageIds of that instance
+ *                                         (see buildSopUIDImageIdIndexMap)
  *
  * @returns {String}     Returns the imageId
  */
@@ -1053,23 +1059,23 @@ export function findReferenceSourceImageId(
     PerFrameFunctionalGroup
   );
 
-  // A per-frame DerivationImageSequence, even an empty one, skips this rule.
-  if (
+  // A per-frame DerivationImageSequence, even an empty one, skips the
+  // top-level SourceImageSequence.
+  const topLevelItems =
     !frameSourceImageSequence &&
     !PerFrameFunctionalGroup?.DerivationImageSequence &&
     SourceImageSequence?.length
-  ) {
+      ? SourceImageSequence
+      : undefined;
+  const warnTopLevel = () =>
     warnOnce(
       multiframe,
       'DerivationImageSequence not present, using top-level SourceImageSequence assuming SEG has the same geometry as the source image.'
     );
 
-    frameSourceImageSequence = getSourceImageSequenceItemByPosition(
-      SourceImageSequence,
-      multiframe,
-      frameSegment,
-      'top-level SourceImageSequence'
-    );
+  if (topLevelItems?.length === Number(multiframe.NumberOfFrames)) {
+    warnTopLevel();
+    frameSourceImageSequence = topLevelItems[frameSegment];
   }
 
   let unidentifiedItem;
@@ -1104,10 +1110,13 @@ export function findReferenceSourceImageId(
   }
 
   if (imageId === undefined) {
-    const sharedItem = getSharedSourceImageSequenceItem(
-      multiframe,
-      frameSegment
-    );
+    let sharedItem = getSharedSourceImageSequenceItem(multiframe, frameSegment);
+    // One top-level item for several frames applies to every frame, as a
+    // shared item does, so it also comes after the geometry match.
+    if (!sharedItem && topLevelItems?.length === 1) {
+      warnTopLevel();
+      sharedItem = topLevelItems[0];
+    }
     if (isFrameUnidentified(sharedItem, sopUIDImageIdIndexMap)) {
       unidentifiedItem ||= sharedItem;
     } else if (sharedItem) {
