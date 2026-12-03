@@ -17,7 +17,7 @@ import { utilities as csUtilities } from '@cornerstonejs/core';
 import { utilities as metadataUtilities } from '@cornerstonejs/metadata';
 import {
   applyPerFrameFunctionalGroups,
-  getReferencedSourceImageSequenceItem,
+  getReferencedSourceImageSequenceItems,
   setPlaneOrientations,
 } from '../Cornerstone3D/Segmentation/perFrameFunctionalGroups';
 import { getSourceFrame } from '../Cornerstone3D/Segmentation/sourceFrame';
@@ -293,17 +293,17 @@ export function fillSegmentation(
   });
 
   if (frameDescriptors.length && images?.length && metadata) {
+    const sourceImageSequenceItems = getReferencedSourceImageSequenceItems(
+      images,
+      metadata
+    );
     // Read each source image one time, also when it holds many segments.
     const sources = new Map();
     const getSource = (sourceFrameIndex) => {
       if (!sources.has(sourceFrameIndex)) {
-        const image = images[sourceFrameIndex];
         sources.set(sourceFrameIndex, {
-          ...getSourceFrame(image, metadata),
-          sourceImageSequenceItem: getReferencedSourceImageSequenceItem(
-            image,
-            metadata
-          ),
+          ...getSourceFrame(images[sourceFrameIndex], metadata),
+          sourceImageSequenceItem: sourceImageSequenceItems[sourceFrameIndex],
         });
       }
       return sources.get(sourceFrameIndex);
@@ -934,7 +934,27 @@ function getSharedSourceImageSequenceItem(multiframe, frameSegment) {
 }
 
 /**
+ * True when a source reference names a multi-frame instance of the map, but no
+ * frame. DICOM reads such a reference as "all frames of the instance" (Image
+ * SOP Instance Reference macro), so it does not identify the source frame.
+ */
+function referencesAllFrames(item, sopUIDImageIdIndexMap) {
+  const frameNumber = csUtilities.asArrayFirst(item?.ReferencedFrameNumber);
+  if (frameNumber !== undefined && frameNumber !== null) {
+    return false;
+  }
+  const mapped = sopUIDImageIdIndexMap?.[item?.ReferencedSOPInstanceUID];
+  return Array.isArray(mapped) && mapped.filter(Boolean).length > 1;
+}
+
+const warnedFrameGuess = new WeakSet();
+
+/**
  * Find the reference frame of the segmentation frame in the source data.
+ *
+ * A reference to a multi-frame source with no `ReferencedFrameNumber` does not
+ * identify the frame. The rules skip it, and use it (frame 1) only when no rule
+ * finds the frame, with one warning for each SEG.
  *
  * The order of the rules:
  *   1. The per-frame `DerivationImageSequence` reference.
@@ -995,7 +1015,10 @@ export function findReferenceSourceImageId(
     frameSourceImageSequence = SourceImageSequence[frameSegment];
   }
 
-  if (frameSourceImageSequence) {
+  let allFramesItem;
+  if (referencesAllFrames(frameSourceImageSequence, sopUIDImageIdIndexMap)) {
+    allFramesItem = frameSourceImageSequence;
+  } else if (frameSourceImageSequence) {
     imageId = getImageIdOfSourceImageBySourceImageSequence(
       frameSourceImageSequence,
       sopUIDImageIdIndexMap
@@ -1028,12 +1051,28 @@ export function findReferenceSourceImageId(
       multiframe,
       frameSegment
     );
-    if (sharedItem) {
+    if (referencesAllFrames(sharedItem, sopUIDImageIdIndexMap)) {
+      allFramesItem ||= sharedItem;
+    } else if (sharedItem) {
       imageId = getImageIdOfSourceImageBySourceImageSequence(
         sharedItem,
         sopUIDImageIdIndexMap
       );
     }
+  }
+
+  if (imageId === undefined && allFramesItem) {
+    if (!warnedFrameGuess.has(multiframe)) {
+      warnedFrameGuess.add(multiframe);
+      cs3dLogger.warn(
+        'SEG frames reference a multi-frame source with no ReferencedFrameNumber, ' +
+          'and the geometry match found no frame. These SEG frames show on the first source frame.'
+      );
+    }
+    imageId = getImageIdOfSourceImageBySourceImageSequence(
+      allFramesItem,
+      sopUIDImageIdIndexMap
+    );
   }
 
   return imageId;

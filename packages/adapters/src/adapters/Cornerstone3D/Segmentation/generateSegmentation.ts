@@ -12,7 +12,7 @@ import {
 } from '../encodePixelData';
 import {
   applyPerFrameFunctionalGroups,
-  getReferencedSourceImageSequenceItem,
+  getReferencedSourceImageSequenceItems,
   normalizeSharedFunctionalGroupsSequence,
   setPlaneOrientations,
 } from './perFrameFunctionalGroups.js';
@@ -541,11 +541,12 @@ function fillLabelmapSegmentation(
   };
 
   // Reference and geometry checks run before the encode; see the doc comment.
+  const sourceImageSequenceItems = getReferencedSourceImageSequenceItems(
+    images,
+    metadata
+  );
   const frames = images.map((image, outputIndex) => {
-    const sourceImageSequenceItem = getReferencedSourceImageSequenceItem(
-      image,
-      metadata
-    );
+    const sourceImageSequenceItem = sourceImageSequenceItems[outputIndex];
 
     if (!sourceImageSequenceItem?.ReferencedSOPInstanceUID) {
       throw new Error(

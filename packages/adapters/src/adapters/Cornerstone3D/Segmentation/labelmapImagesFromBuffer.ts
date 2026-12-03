@@ -145,26 +145,37 @@ function isPseudoBinaryFractionalFromChunks(
  * appended. {@link getImageIdOfSourceImageBySourceImageSequence} rewrites the
  * frame number of the first imageId for the schemes that encode it, and uses the
  * list index for a scheme that does not (for example a custom data source).
+ *
+ * When two imageIds of one instance give the same frame number, the frame
+ * numbers are not reliable, and the list of that instance is in stack order.
  */
 function buildSopUIDImageIdIndexMap(referencedImageIds, metadataProvider) {
-  return referencedImageIds.reduce((acc, imageId) => {
+  const map = {};
+  const inStackOrder = {};
+  const unreliable = new Set();
+
+  referencedImageIds.forEach((imageId) => {
     const { sopInstanceUID } =
       metadataProvider.get('generalImageModule', imageId) ?? {};
 
     if (!sopInstanceUID) {
-      return acc;
+      return;
     }
 
-    const list = (acc[sopInstanceUID] ||= []);
+    (inStackOrder[sopInstanceUID] ||= []).push(imageId);
+    const list = (map[sopInstanceUID] ||= []);
     const frameNumber = getReferencedFrameNumber(imageId, metadataProvider);
-    if (frameNumber > 0) {
-      list[frameNumber - 1] = imageId;
-    } else {
+    if (!(frameNumber > 0)) {
       list.push(imageId);
+    } else if (list[frameNumber - 1] && list[frameNumber - 1] !== imageId) {
+      unreliable.add(sopInstanceUID);
+    } else {
+      list[frameNumber - 1] = imageId;
     }
+  });
 
-    return acc;
-  }, {});
+  unreliable.forEach((uid) => (map[uid] = inStackOrder[uid]));
+  return map;
 }
 
 /**
@@ -787,16 +798,21 @@ async function createLabelmapsFromSegImageIds(
     cs3dLogger.warn('Insufficient metadata, imagePlaneModule missing.');
   }
 
-  const ImageOrientationPatient = Array.isArray(imagePlaneModule.rowCosines)
-    ? [...imagePlaneModule.rowCosines, ...imagePlaneModule.columnCosines]
-    : [
-        imagePlaneModule.rowCosines.x,
-        imagePlaneModule.rowCosines.y,
-        imagePlaneModule.rowCosines.z,
-        imagePlaneModule.columnCosines.x,
-        imagePlaneModule.columnCosines.y,
-        imagePlaneModule.columnCosines.z,
-      ];
+  const { rowCosines, columnCosines } = imagePlaneModule ?? {};
+  // A source with no plane (for example a secondary capture) gets the identity
+  // orientation: its SEG frames are on the source pixel grid (PS3.3 A.51.5.1).
+  const ImageOrientationPatient = !rowCosines
+    ? [1, 0, 0, 0, 1, 0]
+    : Array.isArray(rowCosines)
+      ? [...rowCosines, ...columnCosines]
+      : [
+          rowCosines.x,
+          rowCosines.y,
+          rowCosines.z,
+          columnCosines.x,
+          columnCosines.y,
+          columnCosines.z,
+        ];
 
   // Get IOP from ref series, compute supported orientations:
   const validOrientations = getValidOrientations(ImageOrientationPatient);
@@ -861,8 +877,8 @@ async function createLabelmapsFromSegImageIds(
     multiframe,
     validOrientations,
     [
-      imagePlaneModule.rows,
-      imagePlaneModule.columns,
+      imagePlaneModule?.rows ?? multiframe.Rows,
+      imagePlaneModule?.columns ?? multiframe.Columns,
       referencedImageIds.length,
     ],
     tolerance
@@ -1024,16 +1040,12 @@ export function insertPixelDataPlanar({
       ) {
         const PerFrameFunctionalGroups = PerFrameFunctionalGroupsSequence[i];
 
+        // A frame with no orientation is on the source pixel grid (PS3.3 A.51.5.1).
         const ImageOrientationPatientI =
           sharedImageOrientationPatient ||
           PerFrameFunctionalGroups?.PlaneOrientationSequence
-            ?.ImageOrientationPatient;
-
-        if (!ImageOrientationPatientI) {
-          throw new Error(
-            `SEG frame ${i + 1} is missing ImageOrientationPatient in per-frame and shared functional groups.`
-          );
-        }
+            ?.ImageOrientationPatient ||
+          validOrientations[0];
 
         const view = readFromUnpackedChunks(
           pixelDataChunks,
@@ -1373,7 +1385,9 @@ const getAlignedPixelData = ({
 }) => {
   const ImageOrientationPatientI =
     sharedImageOrientationPatient ||
-    PerFrameFunctionalGroups.PlaneOrientationSequence.ImageOrientationPatient;
+    PerFrameFunctionalGroups?.PlaneOrientationSequence
+      ?.ImageOrientationPatient ||
+    validOrientations[0];
 
   const view = readFromUnpackedChunks(
     pixelDataChunks,

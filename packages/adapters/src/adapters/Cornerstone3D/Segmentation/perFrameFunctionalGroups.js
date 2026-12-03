@@ -10,6 +10,9 @@ import { utilities as metadataUtilities } from '@cornerstonejs/metadata';
 import { GEOMETRY_TOLERANCE } from './sourceFrame';
 
 const { MetadataModules } = Enums;
+const cs3dLogger = utilities.logger.adaptersLog.getLogger(
+  'Cornerstone3D.perFrameFunctionalGroups'
+);
 
 /**
  * Resolves the 1-based DICOM frame number referenced by an imageId.
@@ -79,6 +82,57 @@ export function getReferencedSourceImageSequenceItem(image, metadata) {
   }
 
   return item;
+}
+
+/**
+ * Builds the SourceImageSequence item of each image, as
+ * {@link getReferencedSourceImageSequenceItem} does.
+ *
+ * When two different imageIds of one SOP instance give the same frame number,
+ * the metadata provider does not give the true frames (for example, a data
+ * source that registers no frame number gets frame 1 for every frame). The
+ * items of that instance then get no `ReferencedFrameNumber`, so that the
+ * reader uses the plane positions, and a warning is logged.
+ *
+ * @param {Array<{ imageId?: string }>} images
+ * @param {object} metadata - metadata provider
+ * @returns {Array<object>} One item for each image, in the same order.
+ */
+export function getReferencedSourceImageSequenceItems(images, metadata) {
+  const items = images.map((image) =>
+    getReferencedSourceImageSequenceItem(image, metadata)
+  );
+  const imageIdByFrame = new Map();
+  const unreliable = new Set();
+
+  items.forEach((item, index) => {
+    if (item.ReferencedFrameNumber === undefined) {
+      return;
+    }
+    const key = `${item.ReferencedSOPInstanceUID}#${item.ReferencedFrameNumber}`;
+    const imageId = images[index]?.imageId;
+    if (!imageIdByFrame.has(key)) {
+      imageIdByFrame.set(key, imageId);
+    } else if (imageIdByFrame.get(key) !== imageId) {
+      unreliable.add(item.ReferencedSOPInstanceUID);
+    }
+  });
+
+  if (unreliable.size) {
+    cs3dLogger.warn(
+      `Different source imageIds give the same frame number for SOP instances ` +
+        `${[...unreliable].join(', ')}. The SEG references these instances ` +
+        `with no ReferencedFrameNumber. Check that the data source gives the ` +
+        `frame number of each imageId.`
+    );
+    items.forEach((item) => {
+      if (unreliable.has(item.ReferencedSOPInstanceUID)) {
+        delete item.ReferencedFrameNumber;
+      }
+    });
+  }
+
+  return items;
 }
 
 export function normalizeSharedFunctionalGroupsSequence(dataset) {
