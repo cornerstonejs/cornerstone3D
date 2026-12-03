@@ -2,7 +2,11 @@ import { normalizers } from '@dcmjs-org/dcmjs';
 import { log, DicomMetaDictionary } from '@dcmjs-org/core';
 import { DicomMessage } from '@dcmjs-org/legacy';
 import checkOrientation from '../helpers/checkOrientation';
-import { findReferenceSourceImageId } from './Segmentation_4X';
+import {
+  findReferenceSourceImageId,
+  getImageIdOfSourceImagebyGeometry,
+} from './Segmentation_4X';
+import { buildSopUIDImageIdIndexMap } from '../Cornerstone3D/Segmentation/perFrameFunctionalGroups';
 import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
 
 const cs3dLogger = cornerstoneUtilities.logger.adaptersLog.getLogger(
@@ -54,14 +58,10 @@ async function generateToolState(
   // Pre-compute the sop UID to imageId index map so that in the for loop
   // we don't have to call metadataProvider.get() for each imageId over
   // and over again.
-  const sopUIDImageIdIndexMap = imageIds.reduce((acc, imageId) => {
-    const { sopInstanceUID } = metadataProvider.get(
-      'generalImageModule',
-      imageId
-    );
-    acc[sopInstanceUID] = imageId;
-    return acc;
-  }, {});
+  const sopUIDImageIdIndexMap = buildSopUIDImageIdIndexMap(
+    imageIds,
+    metadataProvider
+  );
 
   if (orientation !== 'Planar') {
     const orientationText = {
@@ -122,7 +122,7 @@ function insertPixelDataPlanar(
       (i + 1) * sliceLength
     );
 
-    const imageId = findReferenceSourceImageId(
+    let imageId = findReferenceSourceImageId(
       multiframe,
       i,
       imageIds,
@@ -130,6 +130,20 @@ function insertPixelDataPlanar(
       tolerance,
       sopUIDImageIdIndexMap
     );
+
+    // A reference can name an image that is not in the stack. An image of the
+    // stack can still be at the position of the frame.
+    if (imageId !== undefined && imageIdMaps.indices[imageId] === undefined) {
+      imageId = getImageIdOfSourceImagebyGeometry(
+        cornerstoneUtilities.asArrayFirst(multiframe.ReferencedSeriesSequence)
+          ?.SeriesInstanceUID,
+        multiframe.FrameOfReferenceUID,
+        PerFrameFunctionalGroupsSequence[i],
+        imageIds,
+        metadataProvider,
+        tolerance
+      );
+    }
 
     if (imageIdMaps.indices[imageId] === undefined) {
       cs3dLogger.warn(

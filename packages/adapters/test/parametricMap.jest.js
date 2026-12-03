@@ -25,12 +25,18 @@ const valueForSlice = (sliceIndex) => (sliceIndex + 1) * 1.5;
  * order. The frame over source slice `s` holds `valueForSlice(s)`.
  *
  * `referenceBy` is 'sop' for frames with a SourceImageSequence, 'frame' for
- * frames that reference a frame of one multiframe source instance, or
+ * frames that reference a frame of one multiframe source instance,
+ * 'instance' for frames that reference that instance with no frame number, or
  * 'geometry' for frames that only have their ImagePositionPatient.
- * `positionOffset` moves every frame along the slice axis.
+ * `positionOffset` moves every frame along the slice axis, and
+ * `frameNumberOffset` is added to every referenced frame number.
  */
 function buildParametricMap(frameSlices, options = {}) {
-  const { referenceBy = 'sop', positionOffset = 0 } = options;
+  const {
+    referenceBy = 'sop',
+    positionOffset = 0,
+    frameNumberOffset = 0,
+  } = options;
   const pixelData = new Float32Array(frameSlices.length * PIXELS_PER_SLICE);
 
   frameSlices.forEach((sliceIndex, frameIndex) => {
@@ -84,7 +90,19 @@ function buildParametricMap(frameSlices, options = {}) {
               {
                 ReferencedSOPClassUID: CT_SOP_CLASS_UID,
                 ReferencedSOPInstanceUID: sopInstanceUidForSlice(0),
-                ReferencedFrameNumber: sliceIndex + 1,
+                ReferencedFrameNumber: sliceIndex + 1 + frameNumberOffset,
+              },
+            ],
+          },
+        ],
+      }),
+      ...(referenceBy === 'instance' && {
+        DerivationImageSequence: [
+          {
+            SourceImageSequence: [
+              {
+                ReferencedSOPClassUID: CT_SOP_CLASS_UID,
+                ReferencedSOPInstanceUID: sopInstanceUidForSlice(0),
               },
             ],
           },
@@ -244,6 +262,40 @@ describe('ParametricMap.generateToolState', () => {
     expect(firstPixelOfEachSlice(pixelData, SLICE_COUNT)).toEqual([
       1.5, 3, 4.5,
     ]);
+  });
+
+  it('puts each frame at its position when it references a multiframe source image with no frame number', async () => {
+    const { imageIds, metadataProvider } = makeMultiframeStack(SLICE_COUNT);
+    const arrayBuffer = buildParametricMap([2, 1, 0], {
+      referenceBy: 'instance',
+    });
+
+    const { pixelData } = await generateToolState(
+      imageIds,
+      arrayBuffer,
+      metadataProvider
+    );
+
+    expect(firstPixelOfEachSlice(pixelData, SLICE_COUNT)).toEqual([
+      1.5, 3, 4.5,
+    ]);
+  });
+
+  it('puts a frame at its position when it references a frame that is not in the stack', async () => {
+    const { imageIds, metadataProvider } = makeMultiframeStack(SLICE_COUNT);
+    // One frame at the position of frame 3, which references frame 4
+    const arrayBuffer = buildParametricMap([2], {
+      referenceBy: 'frame',
+      frameNumberOffset: 1,
+    });
+
+    const { pixelData } = await generateToolState(
+      imageIds,
+      arrayBuffer,
+      metadataProvider
+    );
+
+    expect(firstPixelOfEachSlice(pixelData, SLICE_COUNT)).toEqual([0, 0, 4.5]);
   });
 
   it('leaves the slices without a frame empty', async () => {
