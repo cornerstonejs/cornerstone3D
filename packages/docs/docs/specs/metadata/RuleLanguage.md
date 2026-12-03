@@ -245,6 +245,16 @@ and no release had them:
   after OHIF/Viewers#6394, a boolean in a hanging protocol also equals only
   `'true'` and `'false'`, and not `1` or `0`.
 
+### Changes of 3 December
+
+- `RL-VAL-2` adds the trim of the text of a `{ template }`. Before,
+  `{SeriesDescription} b={DiffusionBValue}` without a description gave
+  `' b=0'`; now it gives `'b=0'`. The trim applies to the `attributes`, the
+  `context` and `compileTemplate`, and the trimmed `context` text is the value
+  of `groupBy`, `matches` and `sortBy`. A template literal of an expression
+  does not change. Reason: a label with a leading space was a defect that the
+  OHIF 3.14 testing found.
+
 ## Definitions
 
 **Subject.** The object that a condition or a value tests or reads. For a split
@@ -741,7 +751,10 @@ packages/metadata/src/
   value, for a blank string, and for a value that is not a finite number, and
   reads the first value of a multi-valued attribute.
 - **RL-VAL-2** A template placeholder is a name or a path. A placeholder with
-  no value gives `""`. `\{` and `\}` escape a brace.
+  no value gives `""`. The text of a `{ template }` is trimmed, so a
+  placeholder with no value at the start or the end leaves no space. A
+  template literal of an expression is not trimmed. `\{` and `\}` escape a
+  brace.
 - **RL-VAL-3** `looseEquals` (the `==` of expressions, and `equals`):
   two values with no value are equal only when they are of the same kind
   (absent, `null`, `""`, or an empty array); a value with no value is not
