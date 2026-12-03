@@ -35,6 +35,8 @@ export interface CPUImageData {
  *
  * The result is the same as the canvas of renderToCanvasCPU at the image size:
  * each pixel is drawn onto a black background, so the alpha is always 255.
+ * For a colormap with an alpha below 255, a value can differ by 1 from the
+ * canvas, because a canvas stores premultiplied alpha.
  * A custom image.render function is not used.
  *
  * @param image - Cornerstone image object, with its pixel data loaded
@@ -50,7 +52,7 @@ export default function renderToImageDataCPU(
     ...getDefaultViewport(
       { width, height } as HTMLCanvasElement,
       image,
-      options.modality
+      options.modality ?? options.viewport?.modality
     ),
     ...options.viewport,
   };
