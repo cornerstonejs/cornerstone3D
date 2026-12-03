@@ -1,7 +1,7 @@
-import { utilities } from 'dcmjs';
+import { utilities } from '@dcmjs-org/dcmjs';
 import MeasurementReport from './MeasurementReport';
 import BaseAdapter3D from './BaseAdapter3D';
-import { toScoords } from '../helpers';
+import { toScoords, toNumericValue } from '../helpers';
 
 const { CobbAngle: TID300CobbAngle } = utilities.TID300;
 
@@ -47,7 +47,9 @@ class CobbAngle extends BaseAdapter3D {
     if (statsTargetId) {
       state.annotation.data.cachedStats = {
         [statsTargetId]: {
-          angle: NUMGroup ? NUMGroup.MeasuredValueSequence.NumericValue : null,
+          angle: NUMGroup
+            ? toNumericValue(NUMGroup.MeasuredValueSequence.NumericValue)
+            : null,
         },
       };
     }

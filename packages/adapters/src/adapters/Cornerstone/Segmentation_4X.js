@@ -1,13 +1,16 @@
 import {
-  log,
   data as dcmjsData,
   utilities,
   normalizers,
   derivations,
-} from 'dcmjs';
+} from '@dcmjs-org/dcmjs';
+import { log, DicomMetaDictionary } from '@dcmjs-org/core';
+import { DicomMessage } from '@dcmjs-org/legacy';
 import ndarray from 'ndarray';
 import { vec3 } from 'gl-matrix';
 import getDatasetsFromImages from '../helpers/getDatasetsFromImages';
+import { stripPrivateTags } from '../helpers/stripPrivateTags';
+import { toArray } from '../helpers/toArray';
 import { getWriterHeader } from '../../utilities/getWriterHeader';
 import checkOrientation from '../helpers/checkOrientation';
 import { utilities as csUtilities } from '@cornerstonejs/core';
@@ -31,7 +34,7 @@ const cs3dLogger = cornerstoneUtilities.logger.adaptersLog.getLogger(
   'Cornerstone.Segmentation_4X'
 );
 
-const { BitArray, DicomMessage, DicomMetaDictionary } = dcmjsData;
+const { BitArray } = dcmjsData;
 
 const { Normalizer } = normalizers;
 const { Segmentation: SegmentationDerivation } = derivations;
@@ -488,10 +491,13 @@ export function _createSegFromImages(
 ) {
   const multiframe = getDatasetsFromImages(images, isMultiframe);
 
-  return new SegmentationDerivation([multiframe], {
+  const seg = new SegmentationDerivation([multiframe], {
     ...options,
     ...getWriterHeader(options),
   });
+  // The derivation copies the source shared group; vendor private data can hold PHI.
+  stripPrivateTags(seg.dataset.SharedFunctionalGroupsSequence);
+  return seg;
 }
 
 /**
@@ -1012,7 +1018,7 @@ export function checkSEGsOverlapping(
     Columns,
   } = multiframe;
 
-  let numberOfSegs = SegmentSequence.length;
+  let numberOfSegs = toArray(SegmentSequence).length;
   if (numberOfSegs < 2) {
     return false;
   }
@@ -1171,7 +1177,7 @@ export function insertOverlappingPixelDataPlanar(
    *  D) if overlap, repeat increasing the index m up to M (if out of memory, add new buffer in the array and M++);
    */
 
-  let numberOfSegs = multiframe.SegmentSequence.length;
+  let numberOfSegs = toArray(multiframe.SegmentSequence).length;
   for (
     let segmentIndexToProcess = 1;
     segmentIndexToProcess <= numberOfSegs;
@@ -1325,7 +1331,8 @@ function getReferencedSegmentNumberFromIdentificationSequence(
     ? segmentIdentificationSequence[0]
     : segmentIdentificationSequence;
 
-  return normalized?.ReferencedSegmentNumber;
+  // VM 1-n: dcmjs 1.0 naturalizes it as a list, also for one value.
+  return csUtilities.asArrayFirst(normalized?.ReferencedSegmentNumber);
 }
 
 function getSharedFunctionalGroupsSequence(multiframe) {
@@ -1626,8 +1633,10 @@ export function getImageIdOfSourceImageBySourceImageSequence(
   SourceImageSequence,
   sopUIDImageIdIndexMap
 ) {
-  const { ReferencedSOPInstanceUID, ReferencedFrameNumber } =
-    SourceImageSequence;
+  const { ReferencedSOPInstanceUID } = SourceImageSequence;
+  const ReferencedFrameNumber = csUtilities.asArrayFirst(
+    SourceImageSequence.ReferencedFrameNumber
+  );
 
   const mapped = sopUIDImageIdIndexMap[ReferencedSOPInstanceUID];
   // Accept a single imageId too, for callers still building a string-valued map.
@@ -1642,7 +1651,8 @@ export function getImageIdOfSourceImageBySourceImageSequence(
     return undefined;
   }
 
-  if (ReferencedFrameNumber === undefined) {
+  // An empty value ([] from DICOMweb JSON, or null) adds no frame suffix.
+  if (ReferencedFrameNumber === undefined || ReferencedFrameNumber === null) {
     return baseImageId;
   }
 

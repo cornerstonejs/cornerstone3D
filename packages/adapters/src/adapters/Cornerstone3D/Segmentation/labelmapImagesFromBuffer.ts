@@ -1,8 +1,11 @@
 import { eventTarget, imageLoader, triggerEvent } from '@cornerstonejs/core';
 import { utilities as cstUtils } from '@cornerstonejs/tools';
-import { data as dcmjsData, normalizers } from 'dcmjs';
+import { normalizers } from '@dcmjs-org/dcmjs';
+import { DicomMetaDictionary } from '@dcmjs-org/core';
+import { DicomMessage } from '@dcmjs-org/legacy';
 import ndarray from 'ndarray';
 import checkOrientation from '../../helpers/checkOrientation';
+import { toArray } from '../../helpers/toArray';
 import {
   createDecodeImageDataFromMultiframe,
   getSegNumberOfFramesFromDataset,
@@ -30,7 +33,6 @@ const cs3dLogger = cornerstoneUtilities.logger.adaptersLog.getLogger(
   'Cornerstone3D.Segmentation.labelmapImagesFromBuffer'
 );
 
-const { DicomMessage, DicomMetaDictionary } = dcmjsData;
 const { Normalizer } = normalizers;
 const LABELMAP_SEG_SOP_CLASS_UID = '1.2.840.10008.5.1.4.1.1.66.7';
 const BUFFER_SEG_IMAGE_ID = 'cornerstone-adapters-buffer-seg:0';
@@ -1569,7 +1571,7 @@ const getArrayOfSegmentData = ({
   segmentsPixelIndices,
 }) => {
   const arrayOfSegmentData = [];
-  const numberOfSegments = multiframe.SegmentSequence.length;
+  const numberOfSegments = toArray(multiframe.SegmentSequence).length;
   for (
     let currentSegmentIndex = 1;
     currentSegmentIndex <= numberOfSegments;
