@@ -38,6 +38,7 @@ import transformIndexToWorld from './transformIndexToWorld';
 import loadImageToCanvas from './loadImageToCanvas';
 import * as HistoryMemo from './historyMemo';
 import renderToCanvasCPU from './renderToCanvasCPU';
+import renderToImageDataCPU from './renderToImageDataCPU';
 import renderToCanvasGPU from './renderToCanvasGPU';
 import worldToImageCoords from './worldToImageCoords';
 import imageToWorldCoords from './imageToWorldCoords';
@@ -148,6 +149,10 @@ export {
   invertVOILUTSample,
 } from './createVOILUTSequenceTransferFunction';
 export type { RenderableVOILUT } from './createVOILUTSequenceTransferFunction';
+export type {
+  RenderToImageDataCPUOptions,
+  CPUImageData,
+} from './renderToImageDataCPU';
 export {
   normalizeVOILUTFunction,
   getValidVOILUTFunction,
@@ -241,6 +246,7 @@ export {
   transformIndexToWorld,
   loadImageToCanvas,
   renderToCanvasCPU,
+  renderToImageDataCPU,
   renderToCanvasGPU,
   worldToImageCoords,
   imageToWorldCoords,
