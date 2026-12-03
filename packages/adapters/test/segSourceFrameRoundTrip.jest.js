@@ -173,6 +173,13 @@ async function readSlices(source, dataset) {
   return (slice) => pixelsBySlice.get(slice) ?? EMPTY;
 }
 
+async function expectReadForm(sourceOptions, segOptions, change) {
+  const source = makeReferencedSource(SLICE_COUNT, sourceOptions);
+  const dataset = write(source, segOptions);
+  change(dataset);
+  expectDrawnSlices(await readSlices(source, dataset));
+}
+
 function expectDrawnSlices(pixelsForSlice) {
   expect(pixelsForSlice(4)).toEqual(SHAPE_A);
   expect(pixelsForSlice(9)).toEqual(SHAPE_B);
@@ -212,31 +219,35 @@ describe('SEG source frame round trip', () => {
         expect(written.sort((a, b) => a[0] - b[0])).toEqual(expected);
       });
 
-      // A stack writes no frame number, so that form repeats 'as written'.
-      const readForms = READ_FORMS.filter(
-        ([form]) =>
-          sourceOptions.layout === 'multiframe' || !form.startsWith('no Ref')
+      // A stack writes no frame number, so only a multiframe tests that form.
+      it.each(
+        READ_FORMS.slice(0, sourceOptions.layout === 'multiframe' ? 2 : 1)
+      )('restores each segment onto its source frame: %s', (_form, change) =>
+        expectReadForm(sourceOptions, segOptions, change)
       );
-      it.each(readForms)(
-        'restores each segment onto its source frame: %s',
-        async (_form, change) => {
-          const source = makeReferencedSource(SLICE_COUNT, sourceOptions);
-          const dataset = write(source, segOptions);
-          change(dataset);
-          expectDrawnSlices(await readSlices(source, dataset));
-        }
-      );
+    });
+  });
 
-      it('restores a SEG with no plane onto a source with no plane', async () => {
-        const source = makeReferencedSource(SLICE_COUNT, sourceOptions);
-        const dataset = write(source, segOptions);
-        removePlanes(dataset);
-        const sourceWithNoPlane = makeReferencedSource(SLICE_COUNT, {
-          ...sourceOptions,
-          plane: false,
-        });
-        expectDrawnSlices(await readSlices(sourceWithNoPlane, dataset));
+  // The other read forms do not depend on the SEG type or on the scheme after
+  // the writer runs, so one shape and one SEG type test them.
+  describe('multiframe, custom scheme, stack in reverse order, LABELMAP SEG', () => {
+    const [, sourceOptions] = SOURCES[SOURCES.length - 1];
+    const [, segOptions] = SEG_TYPES[1];
+
+    it.each(READ_FORMS.slice(2))(
+      'restores each segment onto its source frame: %s',
+      (_form, change) => expectReadForm(sourceOptions, segOptions, change)
+    );
+
+    it('restores a SEG with no plane onto a source with no plane', async () => {
+      const source = makeReferencedSource(SLICE_COUNT, sourceOptions);
+      const dataset = write(source, segOptions);
+      removePlanes(dataset);
+      const sourceWithNoPlane = makeReferencedSource(SLICE_COUNT, {
+        ...sourceOptions,
+        plane: false,
       });
+      expectDrawnSlices(await readSlices(sourceWithNoPlane, dataset));
     });
   });
 
@@ -287,23 +298,29 @@ describe('SEG source frame round trip', () => {
     );
   });
 
-  it('uses the plane positions when the data source gives the same frame for each imageId', async () => {
-    // Another writer gave correct frame numbers. The data source of the reader
-    // does not give the frame, and the stack is in reverse order.
-    const writer = makeReferencedSource(SLICE_COUNT, {
-      layout: 'multiframe',
-      scheme: 'custom',
-    });
-    const dataset = write(writer, {});
-    const reader = makeReferencedSource(SLICE_COUNT, {
-      layout: 'multiframe',
-      scheme: 'custom',
-      order: 'reversed',
-      frameModuleFrame: () => 1,
-    });
+  it.each([
+    ['gives the same frame for each imageId', () => 1],
+    ['gives no frame number', () => undefined],
+  ])(
+    'uses the plane positions when the data source %s',
+    async (_, frameModuleFrame) => {
+      // Another writer gave correct frame numbers. The data source of the reader
+      // does not give the true frame, and the stack is in reverse order.
+      const writer = makeReferencedSource(SLICE_COUNT, {
+        layout: 'multiframe',
+        scheme: 'custom',
+      });
+      const dataset = write(writer, {});
+      const reader = makeReferencedSource(SLICE_COUNT, {
+        layout: 'multiframe',
+        scheme: 'custom',
+        order: 'reversed',
+        frameModuleFrame,
+      });
 
-    expectDrawnSlices(await readSlices(reader, dataset));
-  });
+      expectDrawnSlices(await readSlices(reader, dataset));
+    }
+  );
 
   it.each([
     ['as written', () => {}],

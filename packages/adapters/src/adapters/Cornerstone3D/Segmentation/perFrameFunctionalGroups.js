@@ -66,7 +66,8 @@ export function getReferencedFrameNumber(imageId, metadata) {
  * number of an imageId, the imageId is stored at `frameNumber - 1`, so the list
  * is in frame order whatever the stack order is. Other imageIds are appended.
  *
- * When two imageIds of one instance give the same frame number, the frame
+ * When two imageIds of one instance give the same frame number, or an instance
+ * with several imageIds has an imageId with no frame number, the frame
  * numbers are not reliable. The list of that instance is then in stack order,
  * and has the non-enumerable flag `framesUnreliable`, so that the reader does
  * not use a list index as a frame number.
@@ -78,6 +79,7 @@ export function buildSopUIDImageIdIndexMap(
   const map = {};
   const inStackOrder = {};
   const unreliable = new Set();
+  const withoutFrame = new Set();
 
   referencedImageIds.forEach((imageId) => {
     const { sopInstanceUID } =
@@ -91,6 +93,7 @@ export function buildSopUIDImageIdIndexMap(
     const list = (map[sopInstanceUID] ||= []);
     const frameNumber = getReferencedFrameNumber(imageId, metadataProvider);
     if (!(frameNumber > 0)) {
+      withoutFrame.add(sopInstanceUID);
       list.push(imageId);
     } else if (list[frameNumber - 1] && list[frameNumber - 1] !== imageId) {
       unreliable.add(sopInstanceUID);
@@ -99,6 +102,12 @@ export function buildSopUIDImageIdIndexMap(
     }
   });
 
+  // Several imageIds and a missing frame number: a list index is not a frame.
+  withoutFrame.forEach((uid) => {
+    if (inStackOrder[uid].length > 1) {
+      unreliable.add(uid);
+    }
+  });
   unreliable.forEach((uid) => {
     map[uid] = inStackOrder[uid];
     Object.defineProperty(map[uid], 'framesUnreliable', { value: true });

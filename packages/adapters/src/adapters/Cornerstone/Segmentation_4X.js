@@ -918,12 +918,26 @@ function getSharedSourceImageSequenceItem(multiframe, frameSegment) {
     return undefined;
   }
 
-  if (frameSegment === 0) {
-    cs3dLogger.warn(
-      'Mapping shared SourceImageSequence items to SEG frames by position.'
-    );
-  }
+  warnOnce(
+    multiframe,
+    'Mapping shared SourceImageSequence items to SEG frames by position.'
+  );
   return items[frameSegment];
+}
+
+/** The imageId forms whose frame number `getImageIdOfSourceImageBySourceImageSequence` rewrites. */
+const FRAME_IN_IMAGE_ID = /frames\/|dicomfile:|frame=|wadouri:|wadors:/;
+
+const warnedMessages = new WeakMap();
+
+/** Logs a warning one time for each SEG dataset. */
+function warnOnce(multiframe, message) {
+  const warned = warnedMessages.get(multiframe) ?? new Set();
+  warnedMessages.set(multiframe, warned);
+  if (!warned.has(message)) {
+    warned.add(message);
+    cs3dLogger.warn(message);
+  }
 }
 
 /**
@@ -932,24 +946,23 @@ function getSharedSourceImageSequenceItem(multiframe, frameSegment) {
  *   a reference as "all frames of the instance" (Image SOP Instance Reference
  *   macro);
  * - or the frame numbers of that instance are not reliable
- *   (`framesUnreliable`, see `buildSopUIDImageIdIndexMap`).
+ *   (`framesUnreliable`, see `buildSopUIDImageIdIndexMap`), and the imageIds do
+ *   not hold the frame number, so the reference cannot be rewritten to a frame.
  */
 function isFrameUnidentified(item, sopUIDImageIdIndexMap) {
   const mapped = sopUIDImageIdIndexMap?.[item?.ReferencedSOPInstanceUID];
   if (!Array.isArray(mapped)) {
     return false;
   }
-  if (mapped.framesUnreliable) {
-    return true;
-  }
   const frameNumber = csUtilities.asArrayFirst(item.ReferencedFrameNumber);
+  if (frameNumber === undefined || frameNumber === null) {
+    return mapped.filter(Boolean).length > 1;
+  }
   return (
-    (frameNumber === undefined || frameNumber === null) &&
-    mapped.filter(Boolean).length > 1
+    !!mapped.framesUnreliable &&
+    !FRAME_IN_IMAGE_ID.test(mapped.find(Boolean) ?? '')
   );
 }
-
-const warnedFrameGuess = new WeakSet();
 
 /**
  * Find the reference frame of the segmentation frame in the source data.
@@ -1011,7 +1024,8 @@ export function findReferenceSourceImageId(
     !PerFrameFunctionalGroup?.DerivationImageSequence &&
     SourceImageSequence?.length
   ) {
-    cs3dLogger.warn(
+    warnOnce(
+      multiframe,
       'DerivationImageSequence not present, using top-level SourceImageSequence assuming SEG has the same geometry as the source image.'
     );
 
@@ -1065,14 +1079,12 @@ export function findReferenceSourceImageId(
   }
 
   if (imageId === undefined && unidentifiedItem) {
-    if (!warnedFrameGuess.has(multiframe)) {
-      warnedFrameGuess.add(multiframe);
-      cs3dLogger.warn(
-        'SEG frames reference a multi-frame source with no ReferencedFrameNumber, or with ' +
-          'unreliable source frame numbers, and the geometry match found no frame. ' +
-          'These SEG frames show on the first source frame.'
-      );
-    }
+    warnOnce(
+      multiframe,
+      'SEG frames reference a multi-frame source with no ReferencedFrameNumber, or with ' +
+        'unreliable source frame numbers, and the geometry match found no frame. ' +
+        'These SEG frames show on the first source frame.'
+    );
     imageId = getImageIdOfSourceImageBySourceImageSequence(
       { ...unidentifiedItem, ReferencedFrameNumber: undefined },
       sopUIDImageIdIndexMap
@@ -1873,37 +1885,6 @@ export function getImageIdOfSourceImagebyGeometry(
   }
 
   return undefined;
-}
-
-/**
- * getImageIdOfReferencedFrame - Returns the imageId corresponding to the
- * specified sopInstanceUid and frameNumber for multi-frame images.
- *
- * @param  {String} sopInstanceUid   The sopInstanceUid of the desired image.
- * @param  {Number} frameNumber      The frame number.
- * @param  {String} imageIds         The list of imageIds.
- * @param  {Object} sopUIDImageIdIndexMap A map of SOPInstanceUIDs to imageIds.
- * @return {String}                  The imageId that corresponds to the sopInstanceUid.
- */
-export function getImageIdOfReferencedFrame(
-  sopInstanceUid,
-  frameNumber,
-  sopUIDImageIdIndexMap
-) {
-  const baseImageId = sopUIDImageIdIndexMap[sopInstanceUid];
-
-  if (!baseImageId) {
-    cs3dLogger.warn(`No imageId found for SOPInstanceUID: ${sopInstanceUid}`);
-    return undefined;
-  }
-
-  // Handle wadors format differently from others
-  if (baseImageId.includes('wadors:')) {
-    return `${baseImageId}/frames/${frameNumber}`;
-  }
-
-  // For all other formats use frame parameter
-  return `${baseImageId}?frame=${frameNumber - 1}`;
 }
 
 /**

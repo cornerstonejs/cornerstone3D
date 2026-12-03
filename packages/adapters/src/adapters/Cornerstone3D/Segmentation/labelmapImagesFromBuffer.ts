@@ -15,8 +15,6 @@ import {
   alignPixelDataWithSourceData,
   calculateCentroid,
   findReferenceSourceImageId,
-  getImageIdOfSourceImageBySourceImageSequence,
-  getSourceImageSequenceItem,
   getSegmentIndex,
   getSegmentMetadata,
   getValidOrientations,
@@ -649,26 +647,6 @@ const updateSegmentsPixelIndices = ({
   segmentsPixelIndices.set(segmentIndex, segmentIndexObject);
 };
 
-const getReferencedImageIdFromPerFrameGroup = ({
-  perFrameFunctionalGroup,
-  sopUIDImageIdIndexMap,
-}) => {
-  const normalizedSourceImageSequence = getSourceImageSequenceItem(
-    perFrameFunctionalGroup
-  );
-  const referencedSOPInstanceUID =
-    normalizedSourceImageSequence?.ReferencedSOPInstanceUID;
-
-  if (!referencedSOPInstanceUID || !normalizedSourceImageSequence) {
-    return;
-  }
-
-  return getImageIdOfSourceImageBySourceImageSequence(
-    normalizedSourceImageSequence,
-    sopUIDImageIdIndexMap
-  );
-};
-
 /**
  * Creates labelmap images from a SEG instance using per-frame imageIds and a decode callback.
  * This is the primary entry point for OHIF and other hosts that load pixels via imageLoader.
@@ -1192,13 +1170,6 @@ export function insertPixelDataPlanar({
           tolerance,
           sopUIDImageIdIndexMap
         );
-        if (!imageId) {
-          imageId = getReferencedImageIdFromPerFrameGroup({
-            perFrameFunctionalGroup: PerFrameFunctionalGroups,
-            sopUIDImageIdIndexMap,
-          });
-        }
-
         if (!imageId) {
           cs3dLogger.warn(
             `Image not present in stack, can't import frame : ${i}.`

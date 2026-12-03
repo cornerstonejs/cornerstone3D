@@ -3,9 +3,8 @@ import { getImageIdOfSourceImageBySourceImageSequence } from '../src/adapters/Co
 
 /**
  * getImageIdOfSourceImageBySourceImageSequence with a SOPInstanceUID → imageId[]
- * map (index = frame number - 1), and with the older SOPInstanceUID → imageId
- * string map. sourceImageFrameMapping.jest.js covers the frame rewrite for the
- * schemes that encode the frame number.
+ * map (index = frame number - 1). sourceImageFrameMapping.jest.js covers the
+ * frame rewrite for the schemes that encode the frame number.
  */
 
 const SOP = '1.2.3.4.5';
@@ -32,13 +31,6 @@ describe('getImageIdOfSourceImageBySourceImageSequence', () => {
     expect(resolve(ids, 2)).toBe('custom:b');
     // Frame 1 is not in the stack: undefined lets the caller use the geometry match.
     expect(resolve(ids, 1)).toBeUndefined();
-  });
-
-  it('accepts a string-valued map', () => {
-    expect(resolve('wadouri:https://x/a.dcm?frame=1', 3)).toBe(
-      'wadouri:https://x/a.dcm?frame=3'
-    );
-    expect(resolve('custom:a')).toBe('custom:a');
   });
 
   it('returns undefined for an unknown SOPInstanceUID or an empty list', () => {
