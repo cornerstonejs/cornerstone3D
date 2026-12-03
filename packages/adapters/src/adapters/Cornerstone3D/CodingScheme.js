@@ -9,6 +9,7 @@ const CodingSchemeDesignator = 'CORNERSTONEJS';
 const CodingScheme = {
   CodingSchemeDesignator,
   codeValues: {
+    FREE_TEXT_CODE_VALUE: 'CS3DTEXT',
     CORNERSTONEFREETEXT,
   },
 };
