@@ -264,7 +264,7 @@ describe('renderToImageDataCPU', () => {
     }
   });
 
-  it('throws for an empty displayedArea', () => {
+  it('throws for an empty or incomplete displayedArea', () => {
     const displayedArea = {
       tlhc: { x: 5, y: 1 },
       brhc: { x: 4, y: 1 },
@@ -275,6 +275,11 @@ describe('renderToImageDataCPU', () => {
 
     expect(() =>
       renderToImageDataCPU(createImage(), { viewport: { displayedArea } })
+    ).toThrow(/displayedArea/);
+    expect(() =>
+      renderToImageDataCPU(createImage(), {
+        viewport: { displayedArea: { tlhc: { x: 1, y: 1 } } },
+      })
     ).toThrow(/displayedArea/);
   });
 });

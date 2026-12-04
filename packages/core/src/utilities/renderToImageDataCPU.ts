@@ -5,6 +5,7 @@ import type {
   CPUFallbackColormap,
   CPUFallbackEnabledElement,
   CPUFallbackViewport,
+  CPUFallbackViewportDisplayedArea,
 } from '../types';
 
 import getDefaultViewport from '../RenderingEngine/helpers/cpuFallback/rendering/getDefaultViewport';
@@ -27,13 +28,21 @@ export interface RenderToImageDataCPUOptions {
   /**
    * Values that replace the default viewport, for example voi, invert or
    * colormap. A key with the value undefined keeps the default. A partial voi
-   * merges into the default voi, so { voiLUTFunction: 'SIGMOID' } keeps the
-   * window of the image.
+   * merges into the default voi, so
+   * { voiLUTFunction: VOILUTFunctionType.SAMPLED_SIGMOID } keeps the window of
+   * the image.
    */
-  viewport?: Partial<Omit<CPUFallbackViewport, 'colormap' | 'voi'>> & {
+  viewport?: Partial<
+    Omit<CPUFallbackViewport, 'colormap' | 'voi' | 'displayedArea'>
+  > & {
     voi?: Partial<CPUFallbackViewport['voi']>;
-    /** A colormap name such as 'hsv', a colormap object, or a CPU colormap. */
-    colormap?: string | ColormapPublic | CPUFallbackColormap;
+    /** The source region. The function reads only tlhc and brhc. */
+    displayedArea?: Pick<CPUFallbackViewportDisplayedArea, 'tlhc' | 'brhc'>;
+    /**
+     * A colormap name such as 'hsv', a colormap object, or a CPU colormap.
+     * null gives no colormap.
+     */
+    colormap?: string | ColormapPublic | CPUFallbackColormap | null;
   };
 }
 
@@ -88,7 +97,8 @@ export interface RenderToImageDataCPUResult {
  * @param options - The modality and the viewport values to use
  * @returns The RGBA pixel values, and the size of the displayed area (the
  * whole image by default)
- * @throws Error when displayedArea is empty or is not on whole pixels.
+ * @throws Error when displayedArea has no tlhc or brhc, is empty, or is not on
+ * whole pixels.
  * @throws Error when viewport.colormap is a name with no CPU colormap,
  * including a grayscale name such as 'Grayscale' or 'gray'. For grayscale,
  * give no colormap, or null. renderToCanvasCPU has the same error.
@@ -166,15 +176,16 @@ type Region = { sx: number; sy: number; outWidth: number; outHeight: number };
 function getRegion(
   width: number,
   height: number,
-  area: CPUFallbackViewport['displayedArea']
+  area: Pick<CPUFallbackViewportDisplayedArea, 'tlhc' | 'brhc'> | undefined
 ): Region | undefined {
   if (!area) {
     return;
   }
-  const sx = area.tlhc.x - 1;
-  const sy = area.tlhc.y - 1;
-  const outWidth = area.brhc.x - sx;
-  const outHeight = area.brhc.y - sy;
+  // A missing corner gives NaN, which fails the check below.
+  const sx = area.tlhc?.x - 1;
+  const sy = area.tlhc?.y - 1;
+  const outWidth = area.brhc?.x - sx;
+  const outHeight = area.brhc?.y - sy;
   if (sx === 0 && sy === 0 && outWidth === width && outHeight === height) {
     return;
   }
