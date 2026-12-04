@@ -47,6 +47,7 @@ export function fillGrayscaleImageData(
   data: Uint8ClampedArray,
   useAlphaChannel = true
 ): void {
+  image.stats = image.stats || {};
   // If modality is 'PT' and the image is scaled then the results are floating points,
   // and we cannot create a lut for it (cannot have float indices). Therefore,
   // we use a mapping function to get the voiLUT from the values by applying

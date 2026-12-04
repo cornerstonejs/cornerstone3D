@@ -151,7 +151,7 @@ export {
 export type { RenderableVOILUT } from './createVOILUTSequenceTransferFunction';
 export type {
   RenderToImageDataCPUOptions,
-  CPUImageData,
+  RenderToImageDataCPUResult,
 } from './renderToImageDataCPU';
 export {
   normalizeVOILUTFunction,

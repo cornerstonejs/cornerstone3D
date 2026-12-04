@@ -1,5 +1,8 @@
+import { utilities as metadataUtilities } from '@cornerstonejs/metadata';
 import type {
   IImage,
+  ColormapPublic,
+  CPUFallbackColormap,
   CPUFallbackEnabledElement,
   CPUFallbackViewport,
 } from '../types';
@@ -11,15 +14,22 @@ import {
   fillPseudoColorImageData,
   resolveColormap,
 } from '../RenderingEngine/helpers/cpuFallback/rendering/renderPseudoColorImage';
+import markImagePreScaled from './markImagePreScaled';
 
 export interface RenderToImageDataCPUOptions {
   /** The modality, for example 'PT' for the pre-scaled PET window. */
   modality?: string;
-  /** Values that replace the default viewport, for example voi, invert or colormap. */
-  viewport?: Partial<CPUFallbackViewport>;
+  /**
+   * Values that replace the default viewport, for example voi, invert or
+   * colormap. A key with the value undefined keeps the default.
+   */
+  viewport?: Partial<Omit<CPUFallbackViewport, 'colormap'>> & {
+    /** A colormap name such as 'hsv', a colormap object, or a CPU colormap. */
+    colormap?: string | ColormapPublic | CPUFallbackColormap;
+  };
 }
 
-export interface CPUImageData {
+export interface RenderToImageDataCPUResult {
   /** RGBA values, 4 bytes for each pixel, row by row. */
   data: Uint8ClampedArray;
   width: number;
@@ -42,27 +52,40 @@ export interface CPUImageData {
  *
  * The result is the same as the canvas of renderToCanvasCPU at the image size:
  * each pixel is drawn onto a black background, so the alpha is always 255.
- * For a colormap with an alpha below 255, a value can differ by 1 from the
- * canvas, because a canvas stores premultiplied alpha.
+ * For a pixel with an alpha below 255 (a colormap or an RGBA image), a value
+ * can differ by 1 from the canvas, because a canvas stores premultiplied alpha.
  * A custom image.render function is not used.
+ *
+ * As the canvas renderers do, the function sets image.isPreScaled from
+ * image.preScale.scaled, caches the LUT in image.cachedLut, writes
+ * image.stats, and sets a passed colormap object to 256 colors. It does not
+ * change the other objects of options.
  *
  * @param image - Cornerstone image object, with its pixel data loaded
  * @param options - The modality and the viewport values to use
- * @returns The RGBA pixel values and the size of the image
+ * @returns The RGBA pixel values, and the size of the displayed area (the
+ * whole image by default)
  */
 export default function renderToImageDataCPU(
   image: IImage,
   options: RenderToImageDataCPUOptions = {}
-): CPUImageData {
+): RenderToImageDataCPUResult {
   const { width, height } = image;
-  const viewport: CPUFallbackViewport = {
-    ...getDefaultViewport(
-      { width, height } as HTMLCanvasElement,
-      image,
-      options.modality ?? options.viewport?.modality
-    ),
-    ...options.viewport,
-  };
+  markImagePreScaled(image, true);
+  const overrides = metadataUtilities.definedAttributesOf(options.viewport);
+  const modality = options.modality ?? overrides.modality;
+  const defaults = getDefaultViewport(
+    { width, height } as HTMLCanvasElement,
+    image,
+    modality
+  );
+  const viewport = {
+    ...defaults,
+    ...overrides,
+    modality,
+    // A copy, because computeAutoVoi writes the automatic window into voi.
+    voi: overrides.voi ? { ...overrides.voi } : defaults.voi,
+  } as CPUFallbackViewport;
   const enabledElement: CPUFallbackEnabledElement = {
     viewport,
     image,
@@ -102,7 +125,7 @@ function cropToDisplayedArea(
   width: number,
   height: number,
   area: CPUFallbackViewport['displayedArea']
-): CPUImageData {
+): RenderToImageDataCPUResult {
   if (!area) {
     return { data, width, height };
   }

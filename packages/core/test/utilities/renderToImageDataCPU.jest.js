@@ -14,24 +14,31 @@ import { setCanvasCreator } from '../../src/RenderingEngine/helpers/getOrCreateC
 const rows = 16;
 const columns = 64;
 
-function createImage() {
+function createImage(overrides = {}) {
   const pixelData = new Uint16Array(rows * columns);
   pixelData.forEach((_, i) => (pixelData[i] = (i % columns) * 4));
-  return {
-    imageId: 'test:renderToImageDataCPU',
+  return withPixelData(pixelData, {
     minPixelValue: 0,
     maxPixelValue: 252,
-    slope: 1,
-    intercept: 0,
     windowCenter: 100,
     windowWidth: 80,
+    ...overrides,
+  });
+}
+
+function withPixelData(pixelData, overrides) {
+  const numberOfComponents = overrides.numberOfComponents ?? 1;
+  return {
+    imageId: 'test:renderToImageDataCPU',
+    slope: 1,
+    intercept: 0,
     voiLUTFunction: VOILUTFunctionType.LINEAR,
     getPixelData: () => pixelData,
     rows,
     columns,
     height: rows,
     width: columns,
-    numberOfComponents: 1,
+    numberOfComponents,
     rowPixelSpacing: 1,
     columnPixelSpacing: 1,
     invert: false,
@@ -40,9 +47,32 @@ function createImage() {
       width: columns,
       height: rows,
       scalarData: pixelData,
-      numberOfComponents: 1,
+      numberOfComponents,
     }),
+    ...overrides,
   };
+}
+
+function createColorImage() {
+  const pixelData = new Uint8Array(rows * columns * 3);
+  pixelData.forEach((_, i) => (pixelData[i] = (i * 7) % 256));
+  return withPixelData(pixelData, {
+    color: true,
+    numberOfComponents: 3,
+    minPixelValue: 0,
+    maxPixelValue: 255,
+    windowCenter: 100,
+    windowWidth: 200,
+  });
+}
+
+async function renderCanvasData(image) {
+  setCanvasCreator(createCanvas);
+  const canvas = createCanvas(columns, rows);
+  await renderToCanvasCPU(canvas, image);
+  return Array.from(
+    canvas.getContext('2d').getImageData(0, 0, columns, rows).data
+  );
 }
 
 describe('renderToImageDataCPU', () => {
@@ -63,15 +93,61 @@ describe('renderToImageDataCPU', () => {
     ]);
   });
 
-  it('gives the same pixels as renderToCanvasCPU for a windowed grayscale image', async () => {
-    setCanvasCreator(createCanvas);
-    const canvas = createCanvas(columns, rows);
-    await renderToCanvasCPU(canvas, createImage());
-    const expected = canvas.getContext('2d').getImageData(0, 0, columns, rows);
+  it.each([
+    ['a windowed grayscale image', () => createImage()],
+    ['an RGB color image', createColorImage],
+    ['a colormap image', () => createImage({ colormap: 'hsv' })],
+  ])('gives the same pixels as renderToCanvasCPU for %s', async (_, create) => {
+    const expected = await renderCanvasData(create());
 
-    const { data } = renderToImageDataCPU(createImage());
+    const { data } = renderToImageDataCPU(create());
 
-    expect(Array.from(data)).toEqual(Array.from(expected.data));
+    expect(Array.from(data)).toEqual(expected);
+  });
+
+  it('does not apply the rescale again to a pre-scaled image', () => {
+    // A CT image in HU, as the image loader gives it, with no isPreScaled.
+    const pixelData = new Int16Array(rows * columns);
+    pixelData.forEach((_, i) => (pixelData[i] = (i % columns) * 7 - 200));
+    const ct = (overrides) =>
+      withPixelData(pixelData, {
+        minPixelValue: -200,
+        maxPixelValue: 241,
+        intercept: -1024,
+        windowCenter: 40,
+        windowWidth: 400,
+        ...overrides,
+      });
+
+    const { data } = renderToImageDataCPU(ct({ preScale: { scaled: true } }));
+
+    const expected = renderToImageDataCPU(ct({ isPreScaled: true })).data;
+    expect(Array.from(data)).toEqual(Array.from(expected));
+    expect(data.some((value, i) => i % 4 !== 3 && value > 0)).toBe(true);
+  });
+
+  it('keeps the default for an undefined viewport value', () => {
+    // MONOCHROME1: the default viewport inverts the image.
+    const image = createImage({ invert: true });
+
+    const { data } = renderToImageDataCPU(image, {
+      viewport: { invert: undefined, voi: undefined },
+    });
+
+    expect(Array.from(data)).toEqual(
+      Array.from(renderToImageDataCPU(image).data)
+    );
+  });
+
+  it('does not change the options, so a repeated call gives the same pixels', () => {
+    const options = { viewport: { voi: { voiLUTFunction: 'LINEAR' } } };
+    const before = JSON.stringify(options);
+
+    const first = renderToImageDataCPU(createImage(), options).data;
+    const second = renderToImageDataCPU(createImage(), options).data;
+
+    expect(JSON.stringify(options)).toBe(before);
+    expect(Array.from(second)).toEqual(Array.from(first));
   });
 
   it('crops to viewport.displayedArea, with black outside the image', () => {
@@ -107,5 +183,19 @@ describe('renderToImageDataCPU', () => {
       expect(pixel(4, y)).toEqual([0, 0, 0, 255]);
       expect(pixel(5, y)).toEqual([0, 0, 0, 255]);
     }
+  });
+
+  it('throws for an empty displayedArea', () => {
+    const displayedArea = {
+      tlhc: { x: 5, y: 1 },
+      brhc: { x: 4, y: 1 },
+      rowPixelSpacing: 1,
+      columnPixelSpacing: 1,
+      presentationSizeMode: 'NONE',
+    };
+
+    expect(() =>
+      renderToImageDataCPU(createImage(), { viewport: { displayedArea } })
+    ).toThrow(/displayedArea/);
   });
 });
