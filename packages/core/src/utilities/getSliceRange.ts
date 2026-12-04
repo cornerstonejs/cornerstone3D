@@ -2,6 +2,7 @@ import vtkMatrixBuilder from '@kitware/vtk.js/Common/Core/MatrixBuilder';
 import getVolumeActorCorners from './getVolumeActorCorners';
 import type { VolumeActor, Point3, ActorSliceRange } from '../types';
 import { EPSILON } from '../constants';
+import { getVoxelDepthSteps } from './getVolumeSliceGrid';
 
 const SMALL_EPSILON = EPSILON * EPSILON;
 const isOne = (v) => Math.abs(Math.abs(v) - 1) < SMALL_EPSILON;
@@ -82,5 +83,11 @@ export default function getSliceRange(
     actor: volumeActor,
     viewPlaneNormal,
     focalPoint,
+    voxelDepthSteps: getVoxelDepthSteps(
+      direction,
+      imageData.getSpacing(),
+      imageData.getDimensions(),
+      viewPlaneNormal
+    ),
   };
 }
