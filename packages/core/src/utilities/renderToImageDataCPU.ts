@@ -58,7 +58,7 @@ export interface RenderToImageDataCPUResult {
  *
  * As the canvas renderers do, the function sets image.isPreScaled from
  * image.preScale.scaled, caches the LUT in image.cachedLut, writes
- * image.stats, and sets a passed colormap object to 256 colors. It does not
+ * image.stats, and sets a passed CPU colormap object to 256 colors. It does not
  * change the other objects of options.
  *
  * @param image - Cornerstone image object, with its pixel data loaded
