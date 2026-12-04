@@ -1,9 +1,9 @@
 import { vec3 } from 'gl-matrix';
-import { utilities } from 'dcmjs';
+import { utilities } from '@dcmjs-org/dcmjs';
 
 import MeasurementReport from './MeasurementReport';
 import BaseAdapter3D from './BaseAdapter3D';
-import { toScoord } from '../helpers';
+import { toScoord, toNumericValue } from '../helpers';
 import { extractAllNUMGroups, restoreAdditionalMetrics } from './metricHandler';
 import { mapUnitToUCUM } from './unitMapper';
 
@@ -25,7 +25,7 @@ class EllipticalROI extends BaseAdapter3D {
       state,
       NUMGroup,
       worldCoords,
-      referencedImageId,
+      statsTargetId,
       ReferencedFrameNumber,
     } = MeasurementReport.getSetupMeasurementData(
       MeasurementGroup,
@@ -33,12 +33,8 @@ class EllipticalROI extends BaseAdapter3D {
       metadata,
       EllipticalROI.toolType
     );
-    const referencedSOPInstanceUID = state.sopInstanceUid;
-    const allNUMGroups = extractAllNUMGroups(
-      MeasurementGroup,
-      referencedSOPInstanceUID
-    );
-    const measurementNUMGroups = allNUMGroups[referencedSOPInstanceUID] || {};
+    const allNUMGroups = extractAllNUMGroups(MeasurementGroup, statsTargetId);
+    const measurementNUMGroups = allNUMGroups[statsTargetId] || {};
     state.annotation.data = {
       ...state.annotation.data,
       handles: {
@@ -47,10 +43,12 @@ class EllipticalROI extends BaseAdapter3D {
       },
       frameNumber: ReferencedFrameNumber,
     };
-    state.annotation.data.cachedStats = referencedImageId
+    state.annotation.data.cachedStats = statsTargetId
       ? {
-          [`imageId:${referencedImageId}`]: {
-            area: NUMGroup ? NUMGroup.MeasuredValueSequence.NumericValue : 0,
+          [statsTargetId]: {
+            area: NUMGroup
+              ? toNumericValue(NUMGroup.MeasuredValueSequence.NumericValue)
+              : 0,
             ...restoreAdditionalMetrics(measurementNUMGroups),
           },
         }

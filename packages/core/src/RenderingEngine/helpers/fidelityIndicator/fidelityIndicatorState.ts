@@ -298,6 +298,7 @@ export function reductionFactorsOf(drawn: VoxelGrid, full: VoxelGrid): Point3 {
   return factors;
 }
 
+/** Whether any per-axis reduction factor is above 1. */
 export function isReduced(factors: Point3): boolean {
   return factors.some((factor) => factor > 1 + 1e-6);
 }

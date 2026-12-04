@@ -1,25 +1,24 @@
 import { mapUnitFromUCUM } from './unitMapper';
-
-const INTENSITY_METRICS = new Set([
-  'Mean',
-  'Standard Deviation',
-  'Maximum',
-  'Minimum',
-]);
+import { toArray, toNumericValue } from '../helpers';
+import { INTENSITY_METRICS } from './constants';
+import { getCalibrationType } from './calibrationType';
 
 export interface AdditionalMetrics {
-  mean?: number;
-  stdDev?: number;
-  max?: number;
-  min?: number;
+  mean?: number | number[];
+  stdDev?: number | number[];
+  max?: number | number[];
+  min?: number | number[];
   area?: number;
   radius?: number;
   perimeter?: number;
+  length?: number;
+  width?: number;
   modalityUnit?: string;
+  widthUnit?: string;
   areaUnit?: string;
   radiusUnit?: string;
   unit?: string;
-  [key: string]: number | string | undefined;
+  [key: string]: number | number[] | string | undefined;
 }
 
 /**
@@ -34,6 +33,9 @@ export interface AdditionalMetrics {
  * contains a set of measurements for that instance (e.g., `{ Mean: { value, unit }, Area: { value, unit } }`).
  *
  * @param {Object} MeasurementGroup - The TID1500 Measurement Group content item to parse.
+ * @param referencedSOPInstanceUID - The key of the result. The adapters pass
+ *   the `statsTargetId` of `getSetupMeasurementData`, which also covers an SR
+ *   that references the frame of reference only.
  *
  * @returns {Object} A dictionary of extracted NUM groups organized by SOP Instance UID.
  */
@@ -45,10 +47,12 @@ export function extractAllNUMGroups(
   const numGroupsBySOPInstanceUID = {};
 
   if (MeasurementGroup.ContentSequence) {
-    MeasurementGroup.ContentSequence.forEach((item) => {
+    toArray(MeasurementGroup.ContentSequence).forEach((item) => {
       if (item.ValueType === 'NUM' && item.ConceptNameCodeSequence) {
         const codeMeaning = item.ConceptNameCodeSequence.CodeMeaning;
-        const numericValue = item.MeasuredValueSequence?.NumericValue;
+        const numericValue = toNumericValue(
+          item.MeasuredValueSequence?.NumericValue
+        );
         // resolveUnit reads both CodeValue and CodeMeaning: px is written as
         // the UCUM unity code "1" with CodeMeaning "px"
         const unitCode =
@@ -67,6 +71,7 @@ export function extractAllNUMGroups(
           numGroupsBySOPInstanceUID[referencedSOPInstanceUID][codeMeaning] = {
             value: numericValue,
             unit,
+            calibrationType: getCalibrationType(item),
           };
         }
       }
@@ -106,6 +111,9 @@ export function restoreAdditionalMetrics(numGroups): AdditionalMetrics {
     Perimeter: 'perimeter',
     Length: 'length',
     Width: 'width',
+    // The axes of a Bidirectional measurement
+    'Long Axis': 'length',
+    'Short Axis': 'width',
   };
 
   // Define what kind of unit each metric type should use
@@ -127,7 +135,7 @@ export function restoreAdditionalMetrics(numGroups): AdditionalMetrics {
       continue;
     }
 
-    const { value, unit } = group;
+    const { value, unit, calibrationType } = group;
     if (value == null) {
       continue;
     }
@@ -138,10 +146,13 @@ export function restoreAdditionalMetrics(numGroups): AdditionalMetrics {
       continue;
     }
 
-    const mappedUnit = mapUnitFromUCUM(unit);
+    let mappedUnit = mapUnitFromUCUM(unit);
 
     if (!mappedUnit) {
       continue;
+    }
+    if (calibrationType) {
+      mappedUnit = `${mappedUnit} ${calibrationType}`;
     }
 
     if (INTENSITY_METRICS.has(codeMeaning) && !modalityUnit) {

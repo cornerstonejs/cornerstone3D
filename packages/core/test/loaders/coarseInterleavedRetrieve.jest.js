@@ -1,5 +1,7 @@
 import { describe, it, expect } from '@jest/globals';
-import coarseInterleavedRetrieveStages from '../../src/loaders/configuration/coarseInterleavedRetrieve';
+import coarseInterleavedRetrieveStages, {
+  replicateDistanceOf,
+} from '../../src/loaders/configuration/coarseInterleavedRetrieve';
 import decimate from '../../src/utilities/decimate';
 import { ImageQualityStatus } from '../../src/enums';
 
@@ -120,5 +122,20 @@ describe('coarseInterleavedRetrieveStages', () => {
         );
       }
     }
+  });
+
+  it('gives back the distance of each replicate from its quality', () => {
+    for (const stage of coarseInterleavedRetrieveStages) {
+      for (const { offset, imageQualityStatus } of stage.nearbyFrames || []) {
+        expect(replicateDistanceOf(imageQualityStatus)).toBe(Math.abs(offset));
+      }
+    }
+    expect(
+      replicateDistanceOf(ImageQualityStatus.FAR_REPLICATE)
+    ).toBeUndefined();
+    expect(replicateDistanceOf(1.3)).toBeUndefined();
+    expect(
+      replicateDistanceOf(ImageQualityStatus.FULL_RESOLUTION)
+    ).toBeUndefined();
   });
 });

@@ -4,7 +4,8 @@ import MeasurementReport, {
   type AdapterOptions,
   type MeasurementAdapter,
 } from './MeasurementReport';
-import { toScoords } from '../helpers';
+import { toArray, toScoords } from '../helpers';
+import { withCalibrationType } from './calibrationType';
 
 export type Point = {
   x: number;
@@ -60,7 +61,7 @@ export default class BaseAdapter3D {
   }
 
   public static getGraphicItems(measurementGroup, filter) {
-    const items = measurementGroup.ContentSequence.filter(
+    const items = toArray(measurementGroup.ContentSequence).filter(
       (group) => group.ValueType === 'SCOORD' || group.ValueType === 'SCOORD3D'
     );
     return filter ? items.filter(filter) : items;
@@ -105,7 +106,7 @@ export default class BaseAdapter3D {
     this.parentType = options?.parentType;
     this.trackingIdentifiers = new Set<string>();
 
-    this.TID300Representation = representation;
+    this.TID300Representation = withCalibrationType(representation);
     if (this.parentType) {
       this.trackingIdentifierTextValue = `${CORNERSTONE_3D_TAG}:${this.parentType}:${this.toolType}`;
       const alternateTrackingIdentifier = `${CORNERSTONE_3D_TAG}:${this.toolType}`;
@@ -230,6 +231,9 @@ export default class BaseAdapter3D {
    *    insertion order of `cachedStats`, whose `sliceIndex` is equal to
    *    `metadata.sliceIndex` and whose `viewPlaneNormal` is equal to
    *    `metadata.viewPlaneNormal` within 1e-3 per component.
+   * 4. The `frameOfReference:<FrameOfReferenceUID>` key, which holds the
+   *    statistics read from an SR that references the frame of reference
+   *    only (SCOORD3D), until a viewport computes them.
    *
    * Step 3 is for MPR annotations from `createAnnotationForViewport`, which
    * deletes `volumeId` so that the annotation applies to all volumes of the
@@ -245,12 +249,19 @@ export default class BaseAdapter3D {
    * @returns The cached stats for the annotation target, or an empty object
    */
   public static getCachedStats(cachedStats, metadata) {
-    const { referencedImageId, volumeId, sliceIndex, viewPlaneNormal } =
-      metadata;
+    const {
+      referencedImageId,
+      volumeId,
+      sliceIndex,
+      viewPlaneNormal,
+      FrameOfReferenceUID,
+    } = metadata;
     const imageStats = cachedStats[`imageId:${referencedImageId}`];
     if (imageStats) {
       return imageStats;
     }
+    const frameOfReferenceStats =
+      cachedStats[`frameOfReference:${FrameOfReferenceUID}`] || {};
 
     if (!volumeId) {
       const targetId =
@@ -269,7 +280,7 @@ export default class BaseAdapter3D {
             )
           );
         });
-      return cachedStats[targetId] || {};
+      return cachedStats[targetId] || frameOfReferenceStats;
     }
 
     if (viewPlaneNormal) {
@@ -288,6 +299,6 @@ export default class BaseAdapter3D {
         key.startsWith('volumeId:') && csUtilities.getVolumeId(key) === volumeId
     );
 
-    return cachedStats[targetId] || {};
+    return cachedStats[targetId] || frameOfReferenceStats;
   }
 }
