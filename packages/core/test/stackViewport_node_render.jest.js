@@ -6,6 +6,8 @@ import {
 
 import { describe, it, expect } from '@jest/globals';
 import { render } from 'react-dom';
+import vtkColorTransferFunction from '@kitware/vtk.js/Rendering/Core/ColorTransferFunction';
+import StackViewport from '../src/RenderingEngine/StackViewport';
 
 const {
   utilities,
@@ -224,6 +226,7 @@ describe('stackViewport_node_render', function () {
       // The colormap maps the window of the sequence domain linearly.
       expect(cpuViewport().voiLUT).toBeUndefined();
       expect(viewport.getProperties().voiRange).toEqual(voiRange);
+      expect(viewport.getVOILUTState().voiLUTSequenceApplied).toBe(false);
     });
 
     it('drops the VOI LUT Sequence for a colormap name that does not resolve, as the GPU path does', async () => {
@@ -295,5 +298,30 @@ describe('stackViewport_node_render', function () {
       ).not.toThrow();
       await pending;
     });
+  });
+});
+
+describe('StackViewport.getVOILUTState on the GPU path', () => {
+  it('reports no VOI LUT Sequence after a colormap replaces it', () => {
+    const cfun = vtkColorTransferFunction.newInstance();
+    const property = {
+      getRGBTransferFunction: () => cfun,
+      setRGBTransferFunction: () => {},
+    };
+    // The prototype without the constructor, which needs WebGL.
+    const gpuViewport = Object.assign(Object.create(StackViewport.prototype), {
+      id: 'gpu',
+      element: document.createElement('div'),
+      useCPURendering: false,
+      voiLUTSequenceApplied: true,
+      VOILUTFunction: 'LINEAR',
+      voiRange: { lower: 0, upper: 2 },
+      getDefaultActor: () => ({ actor: { getProperty: () => property } }),
+      render: () => {},
+    });
+
+    expect(gpuViewport.getVOILUTState().voiLUTSequenceApplied).toBe(true);
+    gpuViewport.setColormapGPU({ name: 'hsv' });
+    expect(gpuViewport.getVOILUTState().voiLUTSequenceApplied).toBe(false);
   });
 });

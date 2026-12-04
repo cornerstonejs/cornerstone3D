@@ -3837,13 +3837,17 @@ class StackViewport extends Viewport {
    * are the values that the VOI_MODIFIED event carries, so an application can
    * read the state when a viewport mounts, before any event fires. When the
    * sequence draws the display, the window width and center do not describe it.
+   * A colormap replaces the sequence, so `voiLUTSequenceApplied` is then
+   * `false`. The value is valid after the first image of a stack renders.
    */
   public getVOILUTState(): VOILUTState {
     return {
       VOILUTFunction: this._getEffectiveVOILUTFunction(),
+      // GPU: setColormapGPU keeps the field, so apply the colormap rule of setVOIGPU.
       voiLUTSequenceApplied: this.useCPURendering
         ? !!this._cpuFallbackEnabledElement?.viewport?.voiLUT
-        : this.voiLUTSequenceApplied,
+        : this.voiLUTSequenceApplied &&
+          !(this.colormap as ColormapPublic)?.name,
     };
   }
 
