@@ -610,8 +610,9 @@ the VOI LUT Function in effect, as the stack and the volume viewports do:
   set a function.
 - The `VOI_MODIFIED` event carries `VOILUTFunction` and
   `voiLUTSequenceApplied`. `viewport.getVOILUTState()` gives the same two
-  values before the first event. The volume viewports take an optional
-  `volumeId`, and the planar viewport takes a `dataId`.
+  values, also to a listener that attaches after the load. A stack viewport
+  gives a valid state only after its first image renders. The volume viewports
+  take an optional `volumeId`, and the planar viewport takes a `dataId`.
 
 ### Migration Guidance
 
