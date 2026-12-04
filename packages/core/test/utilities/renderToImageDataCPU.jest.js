@@ -66,10 +66,22 @@ function createColorImage() {
   });
 }
 
-async function renderCanvasData(image) {
+function createPTImage() {
+  // SUV values, as a pre-scaled PET image from the image loader.
+  const pixelData = new Float32Array(rows * columns);
+  pixelData.forEach((_, i) => (pixelData[i] = (i % columns) * 0.1));
+  return withPixelData(pixelData, {
+    minPixelValue: 0,
+    maxPixelValue: 6.3,
+    isPreScaled: true,
+    preScale: { scaled: true, scalingParameters: { modality: 'PT' } },
+  });
+}
+
+async function renderCanvasData(image, modality) {
   setCanvasCreator(createCanvas);
   const canvas = createCanvas(columns, rows);
-  await renderToCanvasCPU(canvas, image);
+  await renderToCanvasCPU(canvas, image, modality);
   return Array.from(
     canvas.getContext('2d').getImageData(0, 0, columns, rows).data
   );
@@ -105,6 +117,24 @@ describe('renderToImageDataCPU', () => {
     expect(Array.from(data)).toEqual(expected);
   });
 
+  it('gives the same pixels as renderToCanvasCPU for a pre-scaled PT image', async () => {
+    const expected = await renderCanvasData(createPTImage(), 'PT');
+
+    const { data } = renderToImageDataCPU(createPTImage(), { modality: 'PT' });
+
+    expect(Array.from(data)).toEqual(expected);
+  });
+
+  it('uses the PET window for a pre-scaled PT image with no modality option', () => {
+    const { data } = renderToImageDataCPU(createPTImage());
+
+    const withOption = renderToImageDataCPU(createPTImage(), {
+      modality: 'PT',
+    }).data;
+    expect(Array.from(data)).toEqual(Array.from(withOption));
+    expect(data.some((value, i) => i % 4 !== 3 && value > 0)).toBe(true);
+  });
+
   it('does not apply the rescale again to a pre-scaled image', () => {
     // A CT image in HU, as the image loader gives it, with no isPreScaled.
     const pixelData = new Int16Array(rows * columns);
@@ -124,6 +154,18 @@ describe('renderToImageDataCPU', () => {
     const expected = renderToImageDataCPU(ct({ isPreScaled: true })).data;
     expect(Array.from(data)).toEqual(Array.from(expected));
     expect(data.some((value, i) => i % 4 !== 3 && value > 0)).toBe(true);
+  });
+
+  it('renders the same image twice when the image has no window', () => {
+    const image = createImage({
+      windowCenter: undefined,
+      windowWidth: undefined,
+    });
+
+    const first = renderToImageDataCPU(image).data;
+    const second = renderToImageDataCPU(image).data;
+
+    expect(Array.from(second)).toEqual(Array.from(first));
   });
 
   it('keeps the default for an undefined viewport value', () => {

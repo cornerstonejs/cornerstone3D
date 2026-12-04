@@ -18,6 +18,9 @@ export default function (
   viewport: CPUFallbackViewport,
   invalidated: boolean
 ): Uint8ClampedArray {
+  // Before the cache check, which reads viewport.voi.
+  computeAutoVoi(viewport, image);
+
   // If we have a cached lut and it has the right values, return it immediately
   if (
     image.cachedLut !== undefined &&
@@ -31,8 +34,6 @@ export default function (
   ) {
     return image.cachedLut.lutArray;
   }
-
-  computeAutoVoi(viewport, image);
 
   // Lut is invalid or not present, regenerate it and cache it
   generateLut(

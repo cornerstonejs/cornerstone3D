@@ -17,7 +17,10 @@ import {
 import markImagePreScaled from './markImagePreScaled';
 
 export interface RenderToImageDataCPUOptions {
-  /** The modality, for example 'PT' for the pre-scaled PET window. */
+  /**
+   * The modality, for example 'PT' for the pre-scaled PET window. The default
+   * is viewport.modality, then image.preScale.scalingParameters.modality.
+   */
   modality?: string;
   /**
    * Values that replace the default viewport, for example voi, invert or
@@ -50,14 +53,30 @@ export interface RenderToImageDataCPUResult {
  * a region pixel outside the image is opaque black. Scale the result, if
  * necessary, after the call.
  *
- * The result is the same as the canvas of renderToCanvasCPU at the image size:
- * each pixel is drawn onto a black background, so the alpha is always 255.
- * For a pixel with an alpha below 255 (a colormap or an RGBA image), a value
- * can differ by 1 from the canvas, because a canvas stores premultiplied alpha.
+ * The result is the same as the canvas of renderToCanvasCPU at the image size,
+ * with these differences:
+ * - Each pixel is drawn onto a black background, so the alpha is always 255.
+ *   For a pixel with an alpha below 255 (a colormap or an RGBA image), a value
+ *   can differ by 1 from the canvas, because a canvas stores premultiplied
+ *   alpha.
+ * - The function sets image.isPreScaled from image.preScale.scaled;
+ *   renderToCanvasCPU does not. For an image with only preScale.scaled, the
+ *   canvas applies the rescale again, and this function does not.
+ * - The function does not correct non-square pixel spacing. Scale the result
+ *   with image.columnPixelSpacing and image.rowPixelSpacing, if necessary.
+ * - With no modality option, the function uses
+ *   image.preScale.scalingParameters.modality, so a pre-scaled PT image gets
+ *   the PET window. renderToCanvasCPU needs the modality argument.
+ *
  * A custom image.render function is not used.
  *
- * As the canvas renderers do, the function sets image.isPreScaled from
- * image.preScale.scaled, caches the LUT in image.cachedLut, writes
+ * Known limit, the same as renderToCanvasCPU: a pre-scaled non-PT image with
+ * fractional pixel values (for example a Float32Array with 0.5) renders the
+ * fractional pixels black, because the LUT has integer indices.
+ *
+ * As the viewports and loadImageToCanvas do, the function sets
+ * image.isPreScaled from image.preScale.scaled. It also caches the LUT in
+ * image.cachedLut, writes
  * image.stats, and sets a passed CPU colormap object to 256 colors. It does not
  * change the other objects of options.
  *
@@ -73,7 +92,10 @@ export default function renderToImageDataCPU(
   const { width, height } = image;
   markImagePreScaled(image, true);
   const overrides = metadataUtilities.definedAttributesOf(options.viewport);
-  const modality = options.modality ?? overrides.modality;
+  const modality =
+    options.modality ??
+    overrides.modality ??
+    image.preScale?.scalingParameters?.modality;
   const defaults = getDefaultViewport(
     { width, height } as HTMLCanvasElement,
     image,
