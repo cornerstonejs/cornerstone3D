@@ -781,6 +781,9 @@ abstract class BaseVolumeViewport extends Viewport {
    * for: a colormap or a preset replaces the sequence, so the value is then
    * `false`.
    *
+   * `voiLUTSequenceApplied` is per volume, but the VOI LUT Function is one value
+   * for the whole viewport.
+   *
    * @param volumeId - The volume to read. Default: the volume of the first actor.
    */
   public getVOILUTState(volumeId?: string): VOILUTState {
