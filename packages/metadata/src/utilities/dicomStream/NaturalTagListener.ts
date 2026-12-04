@@ -1,9 +1,7 @@
-import dcmjs from 'dcmjs';
+import { DicomMetadataListener } from '@dcmjs-org/core';
 import { makeArrayLike } from '../metadataProvider/makeArrayLike';
 import { dictionaryLookup, mapTagInfo, parseVm } from '../Tags';
 import type { IListenerInfo } from '../../types';
-
-const { DicomMetadataListener } = dcmjs.utilities;
 
 export type ListenerContext = {
   natural?: { name: string; singleVm: boolean | null; tag: string };
@@ -92,13 +90,17 @@ export class NaturalTagListener {
     tagInfo?: IListenerInfo
   ) {
     const tagData = mapTagInfo.get(tag);
-    const dictEntry = !tagData ? dictionaryLookup(tag) : undefined;
+    // A private tag keeps its hex key: getPrivateTagValue reads it with the creator.
+    const isPrivate = (parseInt(tag.slice(0, 4), 16) & 1) === 1;
+    const dictEntry =
+      !tagData && !isPrivate ? dictionaryLookup(tag) : undefined;
+    const info = isPrivate ? undefined : tagInfo;
     // The Tags name comes first: a few Tags entries use a name that differs
     // from the dcmjs keyword (e.g. RadiopharmaceuticalInfo for 00540016), and
     // the dcmjs reader passes its own keyword as tagInfo.name.
     const name =
-      tagData?.[DEFAULT_NAME_KEY] || tagInfo?.name || dictEntry?.name || tag;
-    const singleVm = resolveSingleVm(tagData, dictEntry, tagInfo);
+      tagData?.[DEFAULT_NAME_KEY] || info?.name || dictEntry?.name || tag;
+    const singleVm = resolveSingleVm(tagData, dictEntry, info);
 
     next(tag, tagInfo);
 

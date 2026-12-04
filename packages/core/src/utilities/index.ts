@@ -15,6 +15,10 @@ import getVOIRangeFromWindowLevel from './getVOIRangeFromWindowLevel';
 import imageIdToURI from './imageIdToURI';
 import calibratedPixelSpacingMetadataProvider from './calibratedPixelSpacingMetadataProvider';
 import clamp from './clamp';
+import {
+  beginVolume3DInteraction,
+  endVolume3DInteraction,
+} from '../RenderingEngine/helpers/volume3DTargetFps';
 import isOpposite from './isOpposite';
 import getClosestImageId from './getClosestImageId';
 import getSpacingInNormalDirection from './getSpacingInNormalDirection';
@@ -156,7 +160,13 @@ export * from './getPixelSpacingInformation';
 export * from './getPlaneCubeIntersectionDimensions';
 export * from './rotateToViewCoordinates';
 export * as voxelSlab from './voxelSlab';
-import { asArray, asArrayFirst } from './asArray';
+import {
+  asArray,
+  asArrayFirst,
+  asMultiValueArray,
+  asSingleOrArray,
+} from './asArray';
+import { findPrivateTag, getPrivateTagValue } from './privateTag';
 import {
   viewportSupportsImageSlices,
   viewportSupportsStackCalibration,
@@ -201,6 +211,8 @@ export {
   fnv1aHash,
   calibratedPixelSpacingMetadataProvider,
   clamp,
+  beginVolume3DInteraction,
+  endVolume3DInteraction,
   uuidv4,
   getMinMax,
   clonePoint3,
@@ -311,6 +323,10 @@ export {
   mapMappedBandToRawRange,
   asArray,
   asArrayFirst,
+  asMultiValueArray,
+  asSingleOrArray,
+  findPrivateTag,
+  getPrivateTagValue,
   viewportSupportsImageSlices,
   viewportSupportsStackCalibration,
   viewportSupportsStackCompatibility,

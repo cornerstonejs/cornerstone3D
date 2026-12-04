@@ -203,6 +203,58 @@ as `any` or fail to resolve. This is a **type-resolution** concern only —
 runtime behavior is unaffected — but if you see missing types, switch to
 `"bundler"`/`"node16"`/`"nodenext"`.
 
+## Volume3D interactive LOD: Target FPS is the default during a drag
+
+### What Changed
+
+The legacy `VolumeViewport3D` now controls the interactive quality during
+rotate, pan, zoom, and crop. The tools no longer change the mapper directly.
+
+- **Target FPS (the default):** during a drag, the rendering engine measures
+  the cost of each frame: the whole render loop, with every viewport that the
+  loop draws and the GPU time. Idle time between frames does not count. The
+  viewport lowers the ray-cast steps first, then the render
+  resolution (down to 0.35), so that a frame takes no more time than the Target
+  FPS allows. The target is `rendering.volumeRendering.interactiveTargetFps`
+  (default 20 FPS, clamped to 1–60). On fast hardware, the first drag on
+  a new viewport is coarse for about one second, and then the image stays at
+  full quality. On slow hardware the image becomes coarser during the drag and
+  returns to full quality on mouse up.
+- **Fixed factor (opt-in):** `setVolume3DTargetFpsEnabled(viewportId, false)`
+  restores the earlier rotate behavior. The sample distance is multiplied by the
+  tool's `rotateSampleDistanceFactor` (`TrackballRotateTool`,
+  `VolumeCroppingTool`), or by 2 for a tool with no factor (`PanTool`,
+  `ZoomTool`).
+
+`PanTool` and `ZoomTool` now also lower the quality during a drag on a legacy 3D
+viewport. Before this change, pan and zoom always rendered at full quality.
+
+Target FPS needs the ContextPool rendering engine (the default). With
+`renderingEngineMode: 'tiled'`, the viewport uses the fixed factor.
+
+### Why This Matters
+
+- On slow hardware, pan and zoom on a 3D viewport look coarser during the drag.
+  The drag stays responsive in exchange.
+- `rotateSampleDistanceFactor` has an effect only when Target FPS is off.
+
+### Migration Guidance
+
+- To keep full quality during all 3D drags, set
+  `rendering.lossyDownsampling.interactive` to `false` in `init`.
+- To keep the earlier fixed factor for rotate, call
+  `setVolume3DTargetFpsEnabled(viewportId, false)` after the viewport is
+  enabled. A viewport that is created again starts with Target FPS on.
+- To change the target for all 3D viewports, set
+  `rendering.volumeRendering.interactiveTargetFps` in `init`. A change takes
+  effect at the next drag.
+- To override the target for one viewport, call
+  `setVolume3DTargetFps(viewportId, fps)`. Pass `undefined` as `fps` to follow
+  the configuration again. Pass `renderingEngineId` as the last argument when
+  two rendering engines use the same viewport id.
+- `getVolume3DTargetFpsSnapshot(viewportId)` returns the controller state for
+  an overlay or a log.
+
 ## Oblique brush fills use the shared voxel slab iterator
 
 ### What Changed
@@ -783,13 +835,17 @@ dimensions of the volume, no GPU settings preset applies, and a 3D render uses
 the sample distance of 4.x. The `interactive` and `interleavedLoading` kinds
 keep the behaviour of 4.x.
 
-With `final: true`, a volume texture comes from a GPU settings preset. A preset
-is a named set of values (`low-tablet`, `low`, `medium`, `high`), and nothing
-probes the device to choose it. When an application selects no preset, `high`
-applies, and it limits each edge of a 3D texture to 2048 voxels. A volume with a
-longer axis then draws from a box-average reduction of that axis. For example, a
-CT of 512 × 512 × 2464 draws with a factor of 2 along k, also on a device that
-supports a 4096 texture edge.
+With `final: true`, a volume texture comes from a GPU settings preset. When an
+application selects no preset, `auto` applies. `auto` tests the texture edge of
+the device once, keeps the result in the browser, and tests no edge above 2048.
+When 2048 passes, `auto` uses `MAX_3D_TEXTURE_SIZE` of the device. The memory
+limit of `auto` applies to the whole page: 2 GB on a desktop GPU and 1 GB on a
+phone or a tablet, unless the application or the user sets a different limit
+(`rendering.autoGpuSettings`, `setGpuMemoryLimit`). Each display set that fits a
+fair share of that limit draws at full resolution, and only a larger display set
+draws reduced. A named preset (`low-tablet`, `low`, `medium`, `high`) is a fixed
+limit for each texture, and it overrides `auto`. See
+[GPU device limits](../../specs/core/gpu-device-limits/requirements.md).
 
 ### Why This Matters
 
@@ -797,9 +853,9 @@ Each kind of lossy downsampling shows pixels that differ from the source data.
 An application turns on a kind only when it also tells the user that the image
 is lossy.
 
-The reported `MAX_3D_TEXTURE_SIZE` is not a reliable limit, so no preset reads
-it. Some Android devices report 2048 or more, but render only 256 per axis. No
-tested device renders beyond 2048. Without final downsampling, such a device can
+The reported `MAX_3D_TEXTURE_SIZE` is not a reliable limit below 2048: some
+Android devices report 2048 or more, but render only 256 per axis. The test of
+`auto` finds that edge. No tested device fails above 2048. Without final downsampling, such a device can
 show a uniform gray image or lose its WebGL context.
 
 ### Migration Guidance
@@ -812,8 +868,8 @@ show a uniform gray image or lose its WebGL context.
 - **To fit the texture to a weak device,** set
   `rendering.lossyDownsampling.final` to `true` in the `init` configuration, or
   call `setLossyDownsampling({ final: true })` before a viewport adds its
-  actors. Then call `setGpuSettingsPreset`. Use `low` or `low-tablet` for a
-  device that renders only 256 per axis.
+  actors. `auto` then fits the textures to the device. To force fixed limits,
+  call `setGpuSettingsPreset`, for example with `low` or `low-tablet`.
 - **To show no lossy pixels at all,** set `interactive` and
   `interleavedLoading` to `false` as well.
 - **For a full-resolution long axis with final downsampling on,** the only
@@ -1019,6 +1075,106 @@ differently, and the 5.x code to use.
     element.addEventListener(Events.IMAGE_RENDERED, capture, { once: true });
     ```
 
+14. **A page keeps GPU rendering while the browser blocks WebGL.** Default
+    settings. Chromium blocks WebGL for a site for about two minutes after
+    repeated context losses. In 4.x a page that loaded during the block found
+    no WebGL2 context, so `init` switched it to CPU rendering, and a render
+    window that got no context threw. In 5.x the page waits for WebGL:
+    `getRenderingCapabilities()` reports `webgl: true` with
+    `webglBlocked: true`, from the stored record of the device, the viewports
+    draw nothing until the wait ends, and then they draw. An application that
+    reads `webgl === false` as "no GPU" needs no change; one that shows its own
+    message during the wait reads `webglBlocked` or `isWebGLBlocked()`.
+
+    ```js
+    /** 5.x */
+    if (getRenderingCapabilities().webglBlocked) {
+      await whenWebGLAvailable();
+    }
+    ```
+
+15. **A large texture waits after a GPU memory failure.** Default settings.
+    After a failure, a texture of 64 MB or more is not allocated in any tab of
+    the site until WebGL works again (see
+    [GPU memory failures and the wait for WebGL](#gpu-memory-failures-and-the-wait-for-webgl)).
+    A viewport that needs one draws it when the wait ends, and every
+    rendering engine renders then.
+
+## GPU memory failures and the wait for WebGL
+
+### What Changed
+
+Cornerstone3D reports a GPU memory failure, waits for WebGL after it in every
+tab of the site, and offers one calibration run. It never changes the memory
+limit by itself: the application shows the facts and the user picks.
+
+The functions, events and types below are experimental: they may change in a
+later 5.x version, for example to names that do not depend on WebGL when
+another rendering backend arrives.
+
+| Event                        | When it fires                                                                                      |
+| ---------------------------- | -------------------------------------------------------------------------------------------------- |
+| `GPU_MEMORY_FAILURE`         | A lost context, a tab that stopped (found at the next start), or an out of memory during an upload |
+| `GPU_MEMORY_LIMIT_CHANGED`   | `setGpuMemoryLimit` or `resetGpuMemoryLimit`, with the limit before and after                      |
+| `WEBGL_AVAILABILITY_CHANGED` | A wait for WebGL starts or ends, in this tab or in another tab of the site                         |
+| `GPU_MEMORY_CALIBRATED`      | A calibration run ends with a result                                                               |
+
+The new functions of `@cornerstonejs/core`:
+
+- `getGpuMemoryStatus()`: the limit and its source, the GPU memory of the
+  page, `noGpuSizeWorks`, `cpuRecommended`, `canCalibrate` and the wait.
+- `getGpuMemoryHistory()`: the successes and the failures of each size of
+  `GPU_MEMORY_BUCKETS_GB`, the largest load and texture that worked, the last
+  failure and the last calibration.
+- `suggestGpuMemoryLimit()`, `getLastGpuMemoryFailure()`,
+  `acknowledgeGpuMemoryFailure()`.
+- `canRunGpuMemoryCalibration()`, `runGpuMemoryCalibration()`.
+- `isWebGLBlocked()`, `whenWebGLAvailable()`.
+
+The browser storage holds new keys: `cornerstone3D.webglBlockedUntil`,
+`cornerstone3D.gpuMemoryFailureTimes` and `cornerstone3D.gpuMemoryCalibration`
+in the capability storage, and `cornerstone3D.tabId` in `sessionStorage`.
+
+### Why This Matters
+
+After a GPU failure, a browser can fail again at once, and Chromium blocks
+WebGL for the site for about two minutes. A tab that creates a context or
+uploads a large texture during that time fails again, and in 4.x it fell back
+to CPU rendering. iOS stops a tab that runs out of GPU memory with no event;
+5.x finds that at the next load of the same tab. Firefox reports an out of
+memory through `getError()` and keeps the context; 5.x reads it.
+
+### Migration Guidance
+
+- **Nothing changes until a failure happens.** An application that ignores
+  the new events gets the wait for WebGL and the record, and no dialog.
+- **To offer a new limit,** listen to `GPU_MEMORY_FAILURE`, show the facts of
+  the detail, pre-select `suggestedBytes`, and call `setGpuMemoryLimit` with
+  the user's choice. Read `getLastGpuMemoryFailure()` when the application
+  starts listening, for a crash that the start of the page found, and call
+  `acknowledgeGpuMemoryFailure()` once the user answered.
+- **When `mustReload` is true,** the page must reload to draw again. A wait
+  does not always start: outside Chromium a first failure starts none, and
+  Chromium detects its block about one second after the failure. Wait a
+  moment, then reload once WebGL is available, preferably with the limit
+  that the user picked:
+
+  ```js
+  await new Promise((resolve) => setTimeout(resolve, 1500));
+  /** Resolves at once when no wait runs. */
+  await whenWebGLAvailable();
+  window.location.reload();
+  ```
+
+- **When `noGpuSizeWorks` is true,** offer CPU rendering with
+  `setRenderBackend('cpu')`. A legacy volume viewport cannot render on the
+  CPU.
+- **Offer the calibration run only when `canCalibrate` is true,** and warn the
+  user first that it causes a GPU failure and a wait of about two minutes in
+  every tab.
+- **A custom `CapabilityStorage`** (`setCapabilityStorage`) gets no `storage`
+  event, so the tabs share a wait only through the default `localStorage`.
+
 ## Locked segments stop the brush, and do not cause an overlap
 
 ### What Changed
@@ -1055,6 +1211,141 @@ gives that map for one layer.
   that list does not cause a move.
 - If you export SEG from a multi-layer labelmap, set `labelToSegmentIndex` on
   each `labelmap3D` instead of a remap of the voxel values in your own code.
+
+## dcmjs 1.0 (`@dcmjs-org/dcmjs`)
+
+### What Changed
+
+`@cornerstonejs/adapters`, `@cornerstonejs/metadata` and `@cornerstonejs/utils`
+now depend on dcmjs 1.1.0 instead of `dcmjs` 0.52.0. They import the dcmjs
+sub-packages directly: `@dcmjs-org/core` and `@dcmjs-org/legacy`. The adapters
+also import `@dcmjs-org/dcmjs` for the SR, SEG and normalizer code, because no
+sub-package exports that code.
+`@cornerstonejs/ai` no longer depends on dcmjs, because it did not use it.
+The default export of dcmjs 1.0 has the 0.52 names, but the naturalized
+datasets have new shapes (see the dcmjs `docs/MIGRATION.md`, section
+"Naturalization"):
+
+- A sequence with one item is the item object, not an array. The item has a
+  hidden `[0]` (the item), a `length` of 1 and an iterator. `Array.isArray`,
+  `map`, `forEach`, `filter` and `push` do not work on it.
+- The dictionary VM sets the shape of a value. A VM 1 value is a scalar (`null`
+  when it is empty). A VM 1-n value is a list, also for one value, for example
+  `ImageType`, `WindowCenter`, `ReferencedSegmentNumber` and
+  `ReferencedFrameNumber`.
+- A PN value is an object, for example `{ Alphabetic: 'Doe^John' }`.
+  `String(value)` gives `'Doe^John'`.
+
+These shapes reach your code through the adapters:
+
+- The segment items in `segMetadata.data` (from `getSegmentMetadata`) have the
+  new shapes when the adapter reads the Part 10 buffer itself
+  (`createLabelmapsFromDICOMBuffer`, `createFromDICOMSegBuffer`). When the SEG
+  comes from a metadata provider (`createFromDicomSegImageId`), the items have
+  the shapes of the code that naturalized the SEG.
+- `finding` and `findingSites[i]` of the SR `generateToolState` results come
+  from the dcmjs `addAccessors`. In 1.0 each one is the code item object, not a
+  Proxy array. The same applies to the one-item sequences of the SR writer
+  objects (`dcmjs.utilities.TID300`), for example `ConceptCodeSequence`. Read
+  them with `toArray` or `asArray`.
+- The `ReferencedFrameNumber` of the SR measurement data (`MeasurementReport`
+  in `Cornerstone3D`) now has the type `number | string`, not `string`, because
+  dcmjs 1.0 gives a number.
+- `DicomMetaDictionary.uid()` makes the UIDs of new SEG, SR and RTSTRUCT
+  instances, and the `annotationUID` of the annotations that the SR reader
+  makes, from a random UUID (`2.25.<integer>`). The integer has 39 digits or
+  fewer. In 0.52 it always had 39 digits.
+- `@cornerstonejs/utils` takes `loglevel` 1.9.2 as a peer dependency, and no
+  longer depends on dcmjs. The Cornerstone loggers, the application and
+  `@dcmjs-org/dcmjs` share the log root of that one `loglevel` copy. The
+  version is exact, the same as the `loglevel` of `@dcmjs-org/core`, so that
+  the package manager installs one copy. An application that installs a
+  different `loglevel` version gets a second copy, and the levels that it sets
+  do not change the dcmjs loggers.
+- An SR measurement keeps the calibration type of its unit (`ERMF`, `User`,
+  `Proj`, `Error`, `Calibrated`, `Unknown`, `US Region`) as a HAS CONCEPT MOD
+  item of the NUM content item: (`CalibrationType`, `99CS3D`, "Pixel Spacing
+  Calibration Type"). The NUM unit is the plain UCUM unit, for example `cm`
+  and not `[arb'U]{cm US Region}`. The reader adds the calibration type to the
+  unit again ("cm US Region"), and it still reads the `[arb'U]{…}` units of an
+  earlier SR.
+- In Explicit VR Big Endian, dcmjs 1.0 gives the pixel data as little endian
+  words. The legacy dicom-parser path swaps the frame once in
+  `getUncompressedImageFrame`, and the exported wadouri `getPixelData` now
+  gives little endian words for a big endian file. Code that swapped that
+  frame itself must remove its swap. The loaders give a frame that they
+  already swapped to the decoder as Explicit VR Little Endian
+  (`1.2.840.10008.1.2.1`). `COMPRESSED_FRAME_DATA` also gives
+  `1.2.840.10008.1.2.1` as `transferSyntaxUid` for a big endian source.
+  `decodeImageFrame` still decodes raw `1.2.840.10008.1.2.2` bytes as big
+  endian.
+- A zero-length string element now naturalizes as empty: `[]` for a list VM
+  and `null` for VM 1. Before 1.0.0-beta.9 the reader gave `['']`.
+- `combineFrameInstance` of `@cornerstonejs/metadata` now uses the dcmjs
+  `frameDataset`. The frame view is cached on the instance, and the function
+  no longer changes the instance (`ImageType`, `ImageOrientationPatient`,
+  `_parentInstance`). `frameNumber` is a non-enumerable property of the view.
+  An instance with fewer than 2 frames comes back unchanged, as before. A frame
+  with no position gets `[0, 0, frameNumber]`, also for a plain multi-frame
+  image. A missing or `0` frame number is frame 1. A frame number above
+  `NumberOfFrames` logs a warning and gives the instance. The export
+  `createCombinedValue` is removed.
+- dcmjs 1.0 converts a CIELab colour (for example the
+  `RecommendedDisplayCIELabValue` of a SEG segment) with the D50 white point.
+  The conversion of 0.52 gave different values. Thus a colour that 0.52 wrote
+  reads back with a different RGB value in 1.0. For example, 0.52 writes
+  `[0, 0, 255]`, and 1.0 reads it as `[91, 0, 255]`. Grey values do not change.
+- In the output of `MeasurementReport.generateReport`, and in `state.finding`
+  and `state.findingSites`, a code sequence with one item is the item object
+  with a hidden `[0]`. It is not an array. `Array.isArray` gives `false`, and a
+  JSON copy loses the `[0]`.
+- dcmjs sets the root logger of the shared `loglevel` copy to WARN when dcmjs
+  loads. This change also sets the Cornerstone loggers to WARN.
+- The legacy SEG export (`Cornerstone.Segmentation`) no longer copies the
+  private elements of the shared functional group of a multi-frame source into
+  the SEG. Private data can hold patient information.
+- `@cornerstonejs/metadata` declares `@dcmjs-org/core` and `@dcmjs-org/legacy`
+  as peer dependencies (`^1.1.0`). `@cornerstonejs/adapters` declares
+  `@dcmjs-org/core`, `@dcmjs-org/legacy` and `@dcmjs-org/dcmjs` as peer
+  dependencies (`^1.1.0`). The application installs these packages. Thus the
+  application and Cornerstone3D share one copy of `@dcmjs-org/core` and one tag
+  registry for `registerTag()`.
+
+### Why This Matters
+
+- Code that tests `Array.isArray(finding)`, or that calls `map` or `forEach` on a
+  sequence with one item, now gets a different result or a `TypeError`.
+- A spread, `structuredClone` or `JSON.stringify` of an item object does not
+  keep the hidden `[0]` and `length`.
+- An application that also loads `dcmjs` 0.x has two copies of dcmjs. Each copy
+  has its own `registerTag()` entries. dcmjs 0.x bundles its own copy of
+  `loglevel`, so the `log` of the 0.x copy does not control the Cornerstone
+  loggers.
+
+### Migration Guidance
+
+- Read a code item as `item.CodeValue` or `item[0].CodeValue`. Both work with
+  0.52 and with 1.0.
+- Use `asArray` or `asArrayFirst` from `@cornerstonejs/utils` when a value can
+  be a scalar or a list.
+- Use `asMultiValueArray` from `@cornerstonejs/utils` for a multi-valued
+  attribute such as `ImageType` or `CorrectedImage`: it splits a
+  backslash-joined value (`['DECY\\ATTN\\SCAT']` in 1.0, a string in 0.52) and
+  gives `[]` for a missing value, where `asArray(undefined)` gives `[undefined]`.
+- Read a private tag with `getPrivateTagValue(dataset, group, creator, element)`
+  from `@cornerstonejs/utils`, not by its 8-digit hex key. dcmjs 1.0 puts a
+  private element in a block (`dataset['7053:Philips PET Private Group'].x09`),
+  and the hex key is a hidden alias that a spread or JSON loses. The reader also
+  reads the hex-key form. A display set rule declaration takes `creator` for the
+  same read: `{ "attribute": "00431039", "creator": "GEMS_PARM_01" }`.
+- Move the application to dcmjs 1.1.0 (`dcmjs` or `@dcmjs-org/dcmjs`) in the same
+  release, so that one copy of `@dcmjs-org/core` sets the log levels and the
+  shapes.
+- Do not rely on a fixed length of the generated UIDs.
+- Set the log level of the application after dcmjs has loaded. Otherwise
+  dcmjs sets the root level back to WARN.
+- Read a code sequence of the SR output with `toArray` or `asArray`, and not
+  with `Array.isArray`.
 
 ## Adapters name the writer in SR, SEG and RTSTRUCT
 

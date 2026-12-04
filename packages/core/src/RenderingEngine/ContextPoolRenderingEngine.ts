@@ -28,7 +28,14 @@ import type {
   VtkOffscreenMultiRenderWindow,
 } from '../types';
 import { getViewportClassForInput } from './helpers/viewportTypeToViewportClass';
+import isWebGLContextLost from './helpers/isWebGLContextLost';
 import { isGenericViewport } from '../utilities/viewportCapabilities';
+import {
+  getVolume3DInteractivePresentSize,
+  isVolume3DFrameTimed,
+  peekVolume3DInteractivePresentSize,
+  recordVolume3DPresent,
+} from './helpers/volume3DTargetFps';
 
 /**
  * ContextPoolRenderingEngine extends BaseRenderingEngine to provide parallel rendering
@@ -37,6 +44,34 @@ import { isGenericViewport } from '../utilities/viewportCapabilities';
  * @public
  */
 const log = coreLog.getLogger('RenderingEngine', 'ContextPoolRenderingEngine');
+
+const syncPixel = new Uint8Array(4);
+
+/**
+ * Block until the GPU has run the commands of this context. A 1×1 read of the
+ * default framebuffer is a sync point in every browser; `gl.finish()` is not,
+ * and a drawImage into a GPU-accelerated 2D canvas does not wait either.
+ */
+function waitForGpu(gl: WebGLRenderingContext | WebGL2RenderingContext) {
+  if (
+    typeof WebGL2RenderingContext !== 'undefined' &&
+    gl instanceof WebGL2RenderingContext
+  ) {
+    // A bound pack buffer turns the read into an error that does not sync.
+    const read = gl.getParameter(gl.READ_FRAMEBUFFER_BINDING);
+    const pack = gl.getParameter(gl.PIXEL_PACK_BUFFER_BINDING);
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+    gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, syncPixel);
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, pack);
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, read);
+    return;
+  }
+  const bound = gl.getParameter(gl.FRAMEBUFFER_BINDING);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, syncPixel);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, bound);
+}
 
 class ContextPoolRenderingEngine extends BaseRenderingEngine {
   private contextPool?: WebGLContextPool;
@@ -333,7 +368,14 @@ class ContextPoolRenderingEngine extends BaseRenderingEngine {
   }
 
   /**
-   * Renders all viewports.
+   * The viewports of this frame whose render a lost WebGL context, or no
+   * context while WebGL waits, skipped: their canvas keeps its image, so they
+   * count as neither rendered nor drawn at a new fidelity.
+   */
+  private _skippedByLostContext = new Set<string>();
+
+  /**
+   * Renders the viewports that need a render.
    */
   protected _renderFlaggedViewports = (): void => {
     this._throwIfDestroyed();
@@ -351,16 +393,31 @@ class ContextPoolRenderingEngine extends BaseRenderingEngine {
 
     const renderStart = performance.now();
 
-    // Render all viewports synchronously
-    const eventDetails = viewportsToRender.map((viewport) => {
-      const eventDetail = this.renderViewportUsingCustomOrVtkPipeline(viewport);
-      viewport.setRendered();
-      this._needsRender.delete(viewport.id);
-      return eventDetail;
-    });
+    let eventDetails: EventTypes.ImageRenderedEventDetail[];
 
-    this._animationFrameSet = false;
-    this._animationFrameHandle = null;
+    this._skippedByLostContext.clear();
+
+    try {
+      /** Render all viewports synchronously. */
+      eventDetails = viewportsToRender.map((viewport) => {
+        const eventDetail =
+          this.renderViewportUsingCustomOrVtkPipeline(viewport);
+
+        if (!this._skippedByLostContext.has(viewport.id)) {
+          viewport.setRendered();
+        }
+
+        this._needsRender.delete(viewport.id);
+        return eventDetail;
+      });
+    } finally {
+      /**
+       * A render that throws must not leave the frame flag set: the engine
+       * would then schedule no frame again, for any viewport.
+       */
+      this._animationFrameSet = false;
+      this._animationFrameHandle = null;
+    }
 
     const waiting = viewportsToRender.map((vp) =>
       this._waitsForStorage(vp, renderStart)
@@ -376,9 +433,86 @@ class ContextPoolRenderingEngine extends BaseRenderingEngine {
     // Fidelity event after IMAGE_RENDERED so consumers can query the frame
     // that was just drawn.
     this._notifyFidelityOfRenderedViewports(
-      viewportsToRender.filter((_vp, index) => !waiting[index])
+      viewportsToRender.filter(
+        (vp, index) => !waiting[index] && !this._skippedByLostContext.has(vp.id)
+      )
     );
+
+    this._recordVolume3DFrameCost(viewportsToRender, renderStart);
   };
+
+  /**
+   * Target FPS cost of this loop: from its start to its end, after the GPU
+   * finished every context the loop drew on. It covers all viewports of the
+   * frame and the work of the IMAGE_RENDERED handlers; annotation drawing will
+   * count once it runs inside this loop.
+   */
+  private _recordVolume3DFrameCost(
+    viewports: IViewport[],
+    loopStart: number
+  ): void {
+    const timed = viewports.filter(isVolume3DFrameTimed);
+    if (!timed.length || !this.contextPool) {
+      return;
+    }
+    const contextIndices = new Set(
+      viewports.map((vp) => this.contextPool.getContextIndexForViewport(vp.id))
+    );
+    contextIndices.forEach((index) => {
+      if (index === undefined) {
+        return;
+      }
+      const gl = this.contextPool
+        .getContextByIndex(index)
+        ?.context.getOpenGLRenderWindow()
+        .get3DContext();
+      if (gl) {
+        waitForGpu(gl);
+      }
+    });
+    const frameMs = performance.now() - loopStart;
+    timed.forEach((vp) => recordVolume3DPresent(vp, frameMs));
+  }
+
+  /**
+   * Runs for each viewport that goes, by a removal or by a reset of the layout
+   * (`setViewports`): the shared render window drops its renderer, the pool
+   * forgets its size and its canvas entry in the GPU memory ledger, and the
+   * shared offscreen canvas of its context shrinks to the viewports that
+   * remain, so the render-buffer charge matches the canvas. The renderer goes
+   * first, because the fit of the canvas renders the shared window. The render
+   * buffer keeps its charge while no viewport remains.
+   */
+  protected _releaseViewportResources(viewport: IViewport): void {
+    if (!this.contextPool) {
+      return;
+    }
+
+    const viewportId = viewport.id;
+    const contextIndex =
+      this.contextPool.getContextIndexForViewport(viewportId);
+    const contextData =
+      contextIndex !== undefined
+        ? this.contextPool.getContextByIndex(contextIndex)
+        : null;
+
+    if (
+      contextData &&
+      !viewportTypeUsesCustomRenderingPipeline(viewport.type)
+    ) {
+      contextData.context.removeRenderer(viewportId);
+    }
+
+    this.contextPool.removeViewport(viewportId);
+
+    if (contextData) {
+      this._fitOffScreenCanvasToContext(
+        contextIndex,
+        contextData.container,
+        contextData.context
+      );
+    }
+  }
 
   private renderViewportUsingCustomOrVtkPipeline(
     viewport: IViewport
@@ -415,6 +549,14 @@ class ContextPoolRenderingEngine extends BaseRenderingEngine {
     return eventDetail;
   }
 
+  /**
+   * Renders one viewport in its context of the pool and copies the image to
+   * its canvas. A context can be lost in the middle of a render, for example
+   * during the upload of a large texture, and vtk.js then throws at the next
+   * call that the lost context refuses: that render ends quietly, and any
+   * other error is thrown on. A render skipped by a lost context, or by no
+   * context while WebGL waits, copies nothing, and the canvas keeps its image.
+   */
   private _renderViewportWithContext(
     viewport: IViewport,
     offscreenMultiRenderWindow: VtkOffscreenMultiRenderWindow,
@@ -443,6 +585,15 @@ class ContextPoolRenderingEngine extends BaseRenderingEngine {
       throw new Error(
         'GPU not available, and using a viewport with no custom render pipeline.'
       );
+    }
+
+    /**
+     * A lost context renders nothing: vtk.js throws there, and the throw would
+     * stop the renders of every other viewport. The canvas keeps its image.
+     */
+    if (isWebGLContextLost(offscreenMultiRenderWindow)) {
+      this._skippedByLostContext.add(viewport.id);
+      return;
     }
 
     // Add renderer if not already present
@@ -483,9 +634,16 @@ class ContextPoolRenderingEngine extends BaseRenderingEngine {
 
     const viewportWidth = viewport.sWidth;
     const viewportHeight = viewport.sHeight;
+    const interactivePresent = getVolume3DInteractivePresentSize(
+      viewport,
+      viewportWidth,
+      viewportHeight
+    );
+    const renderWidth = interactivePresent?.renderWidth ?? viewportWidth;
+    const renderHeight = interactivePresent?.renderHeight ?? viewportHeight;
 
-    const xEnd = Math.min(1, viewportWidth / maxSize.width);
-    const yEnd = Math.min(1, viewportHeight / maxSize.height);
+    const xEnd = Math.min(1, renderWidth / maxSize.width);
+    const yEnd = Math.min(1, renderHeight / maxSize.height);
 
     renderer.setViewport(0, 0, xEnd, yEnd);
 
@@ -503,21 +661,52 @@ class ContextPoolRenderingEngine extends BaseRenderingEngine {
       renderer.setDraw(viewportId === viewport.id);
     });
 
-    renderWindow.render();
+    let lostDuringRender = false;
 
-    allRenderers.forEach(({ renderer: r }) => r.setDraw(false));
+    try {
+      renderWindow.render();
+    } catch (error) {
+      /** Only a loss during the render ends it quietly (see above). */
+      if (!isWebGLContextLost(offscreenMultiRenderWindow)) {
+        throw error;
+      }
 
-    widgetRenderers.forEach((_, renderer) => {
-      renderer.setDraw(false);
-    });
+      lostDuringRender = true;
+      log.warn(
+        'a render ended because its WebGL context was lost during it',
+        error
+      );
+    } finally {
+      allRenderers.forEach(({ renderer: r }) => r.setDraw(false));
 
-    if (originalRenderPasses) {
-      view.setRenderPasses(originalRenderPasses);
+      widgetRenderers.forEach((_, renderer) => {
+        renderer.setDraw(false);
+      });
+
+      if (originalRenderPasses) {
+        view.setRenderPasses(originalRenderPasses);
+      }
+    }
+
+    /**
+     * A lost context can also fail its calls with no throw, so the render
+     * returns normally: its offscreen canvas then holds nothing to copy.
+     */
+    if (lostDuringRender || isWebGLContextLost(offscreenMultiRenderWindow)) {
+      this._skippedByLostContext.add(viewport.id);
+      return;
     }
 
     const openGLRenderWindow =
       offscreenMultiRenderWindow.getOpenGLRenderWindow();
     const context = openGLRenderWindow.get3DContext();
+
+    /** No context while WebGL waits: the image on screen stays. */
+    if (!context) {
+      this._skippedByLostContext.add(viewport.id);
+      return undefined;
+    }
+
     const offScreenCanvas = context.canvas;
 
     const eventDetail = this._copyToOnscreenCanvas(viewport, offScreenCanvas);
@@ -605,6 +794,9 @@ class ContextPoolRenderingEngine extends BaseRenderingEngine {
     } = viewport;
     const dWidth = viewport.sWidth;
     const dHeight = viewport.sHeight;
+    const interactivePresent = peekVolume3DInteractivePresentSize(viewport);
+    const sourceWidth = interactivePresent?.renderWidth ?? dWidth;
+    const sourceHeight = interactivePresent?.renderHeight ?? dHeight;
 
     // Update on-screen canvas size only when the VTK render result is available,
     // so the displayed size matches the rendered size and aspect ratio without flicker.
@@ -617,17 +809,17 @@ class ContextPoolRenderingEngine extends BaseRenderingEngine {
       this.contextPool.getContextIndexForViewport(viewportId);
     const maxSize = this.contextPool.getMaxSizeForContext(contextIndex);
 
-    const sourceY = maxSize.height - dHeight;
+    const sourceY = maxSize.height - sourceHeight;
 
     onScreenContext.drawImage(
       offScreenCanvas,
       0, // Source X
       sourceY, // Source Y (copy from where VTK rendered at bottom)
-      dWidth, // Source width
-      dHeight, // Source height
+      sourceWidth, // Source width (may be smaller during Target FPS interaction)
+      sourceHeight, // Source height
       0, // Destination X
       0, // Destination Y
-      dWidth, // Destination width
+      dWidth, // Destination width (always full on-screen size)
       dHeight // Destination height
     );
 
@@ -743,49 +935,6 @@ class ContextPoolRenderingEngine extends BaseRenderingEngine {
 
     const { context: offscreenMultiRenderWindow } = contextData;
     return offscreenMultiRenderWindow.getRenderer(viewportId);
-  }
-
-  /**
-   * Disables the requested viewportId from the rendering engine.
-   * Calls the base implementation and then handles context-specific cleanup.
-   *
-   * @param viewportId - viewport Id
-   */
-  public disableElement(viewportId: string): void {
-    const viewport = this.getViewport(viewportId);
-    if (!viewport) {
-      return;
-    }
-    super.disableElement(viewportId);
-
-    if (
-      !viewportTypeUsesCustomRenderingPipeline(viewport.type) &&
-      this.contextPool
-    ) {
-      const contextIndex =
-        this.contextPool.getContextIndexForViewport(viewportId);
-
-      const contextData =
-        contextIndex !== undefined
-          ? this.contextPool.getContextByIndex(contextIndex)
-          : null;
-
-      if (contextData) {
-        contextData.context.removeRenderer(viewportId);
-      }
-
-      this.contextPool.removeViewport(viewportId);
-
-      // The removed viewport may have been the largest one on this context:
-      // shrink the shared offscreen canvas to the viewports that remain.
-      if (contextData) {
-        this._fitOffScreenCanvasToContext(
-          contextIndex,
-          contextData.container,
-          contextData.context
-        );
-      }
-    }
   }
 
   public destroy(): void {
