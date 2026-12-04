@@ -14,7 +14,6 @@ function generateToolState(
     imageIds,
     arrayBuffer,
     metadataProvider,
-    skipOverlapping,
     tolerance
   );
 }
