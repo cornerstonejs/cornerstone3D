@@ -5,6 +5,7 @@ import type {
   VOIRange,
   ScalingParameters,
   CPUFallbackLUT,
+  VOILUTState,
 } from '../../types';
 import type vtkColorTransferFunctionType from '@kitware/vtk.js/Rendering/Core/ColorTransferFunction';
 import vtkColorTransferFunction from '@kitware/vtk.js/Rendering/Core/ColorTransferFunction';
@@ -12,7 +13,10 @@ import { loadAndCacheImage } from '../../loaders/imageLoader';
 import * as metaData from '../../metaData';
 import * as windowLevel from '../../utilities/windowLevel';
 import { asArrayFirst } from '../../utilities/asArray';
-import { normalizeVOILUTFunction } from '../../utilities/voiLUTFunction';
+import {
+  getValidVOILUTFunction,
+  normalizeVOILUTFunction,
+} from '../../utilities/voiLUTFunction';
 import normalizeVOILUTSequence from '../../utilities/normalizeVOILUTSequence';
 import createVOILUTSequenceTransferFunction, {
   getVOILUTSequenceRange,
@@ -60,14 +64,21 @@ type VolumeVOISource = VolumeVOIShape & {
  * Finally it sets the VOI on the volumeActor transferFunction
  * @param volumeActor - The volume actor
  * @param imageVolume - The image volume that we want to set the VOI for.
+ * @returns The VOI LUT state that the actor shows after the call.
  */
 async function setDefaultVolumeVOI(
   volumeActor: VolumeActor | ImageActor,
   imageVolume: IImageVolume
-): Promise<void> {
+): Promise<VOILUTState> {
   const voi = await getDefaultVolumeVOI(imageVolume);
 
   applyVolumeVOI(volumeActor, voi);
+
+  return {
+    VOILUTFunction: getValidVOILUTFunction(voi.voiLUTFunction),
+    voiLUTSequenceApplied:
+      isUsableVOIRange(voi.voiRange) && isRenderableVOILUT(voi.voiLUT),
+  };
 }
 
 /**

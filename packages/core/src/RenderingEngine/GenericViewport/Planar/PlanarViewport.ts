@@ -25,6 +25,7 @@ import type {
   Point3,
   ReferenceCompatibleOptions,
   VOIRange,
+  VOILUTState,
   ViewReference,
   ViewReferenceSpecifier,
   ViewportContentMode,
@@ -849,7 +850,7 @@ class PlanarViewport extends GenericViewport<
     presentation:
       | PlanarDataPresentation
       | undefined = this.getDisplaySetPresentation(dataId)
-  ): { VOILUTFunction: VOILUTFunctionType; voiLUTSequenceApplied: boolean } {
+  ): VOILUTState {
     const shape = this.mountedData.getDefaultVOIShape(dataId);
     const voiLUT =
       presentation?.colormap?.name === undefined

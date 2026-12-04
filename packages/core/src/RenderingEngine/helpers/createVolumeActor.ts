@@ -2,6 +2,7 @@ import vtkVolume from '@kitware/vtk.js/Rendering/Core/Volume';
 
 import type { VolumeActor } from './../../types/IActor';
 import type { VoiModifiedEventDetail } from './../../types/EventTypes';
+import type { VOILUTState } from './../../types';
 import { loadVolume } from '../../loaders/volumeLoader';
 import createVolumeMapper from './createVolumeMapper';
 import { resolveVolumeTexture } from './resolveVolumeTexture';
@@ -108,14 +109,14 @@ async function createVolumeActor(
     volumeActor.getProperty().setIndependentComponents(false);
   }
 
-  await setDefaultVolumeVOI(volumeActor, imageVolume);
+  const voiLUTState = await setDefaultVolumeVOI(volumeActor, imageVolume);
 
   if (callback) {
     callback({ volumeActor, volumeId });
   }
 
   if (!suppressEvents) {
-    triggerVOIModified(element, viewportId, volumeActor, volumeId);
+    triggerVOIModified(element, viewportId, volumeActor, volumeId, voiLUTState);
   }
 
   return volumeActor;
@@ -125,7 +126,8 @@ function triggerVOIModified(
   element: HTMLDivElement,
   viewportId: string,
   volumeActor: VolumeActor,
-  volumeId: string
+  volumeId: string,
+  voiLUTState: VOILUTState
 ) {
   const voiRange = volumeActor
     .getProperty()
@@ -139,6 +141,7 @@ function triggerVOIModified(
       upper: voiRange[1],
     },
     volumeId,
+    ...voiLUTState,
   };
 
   triggerEvent(element, Events.VOI_MODIFIED, voiModifiedEventDetail);

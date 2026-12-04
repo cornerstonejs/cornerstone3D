@@ -32,6 +32,7 @@ import type {
   Point2,
   Point3,
   VOIRange,
+  VOILUTState,
   EventTypes,
   VolumeViewportProperties,
   ViewReferenceSpecifier,
@@ -146,12 +147,15 @@ abstract class BaseVolumeViewport extends Viewport {
     { shape: VolumeVOIShape; loaded: boolean }
   >();
   /**
-   * Whether the transfer function of a volume is a curve (a VOI LUT Sequence or
-   * a sigmoid) at the moment. A curve cannot become a window by a change of the
-   * range, because vtk.js rescales the nodes that it holds. Thus the transition
-   * needs a new transfer function.
+   * The curve on the transfer function of each volume at the moment: the VOI
+   * LUT Sequence, a sigmoid, or false for none. A curve cannot become a window
+   * by a change of the range, because vtk.js rescales the nodes that it holds.
+   * Thus the transition needs a new transfer function.
    */
-  private volumeVOICurveApplied = new Map<string, boolean>();
+  private volumeVOICurveApplied = new Map<
+    string,
+    'sequence' | 'sigmoid' | false
+  >();
   /**
    * True when an application asked for a VOI LUT Function that is different
    * from the function of the volume. Only one of the function and the VOI LUT
@@ -632,6 +636,7 @@ abstract class BaseVolumeViewport extends Viewport {
         viewportId: this.id,
         colormap: completeColormap,
         volumeId,
+        ...this.getVOILUTState(volumeId),
       };
       triggerEvent(this.element, Events.VOI_MODIFIED, eventDetail);
       triggerEvent(this.element, Events.COLORMAP_MODIFIED, eventDetail);
@@ -750,7 +755,7 @@ abstract class BaseVolumeViewport extends Viewport {
     // function. A sampled sigmoid bakes its curve into the nodes, so its
     // mapping range is the whole node domain (~3.3x the window width, and
     // off-center) - getProperties decodes the real window back out of it.
-    const { VOILUTFunction, invert, voiRange } = this.getProperties(volumeId);
+    const { invert, voiRange } = this.getProperties(volumeId);
 
     return {
       viewportId: this.id,
@@ -759,18 +764,36 @@ abstract class BaseVolumeViewport extends Viewport {
         upper: voiRange.upper,
       },
       volumeId: applicableVolumeActorInfo.volumeId,
-      VOILUTFunction: VOILUTFunction,
-      // What reached the actor, and not what the file asks for: a colormap
-      // replaces the curve of the sequence, and setColormap then records that
-      // no curve is on the actor. StackViewport reports the applied state in
-      // the same way. A sequence always wins over a sigmoid in
-      // createVolumeVOITransferFunction, so a recorded curve plus a sequence
-      // that applies means the curve is the curve of the sequence.
-      voiLUTSequenceApplied:
-        !!this._getVOILUTSequenceToApply(volumeId) &&
-        !!this.volumeVOICurveApplied.get(applicableVolumeActorInfo.volumeId),
+      ...this.getVOILUTState(volumeId),
       colormap: matchedColormap,
       invert,
+    };
+  }
+
+  /**
+   * The VOI LUT state of a volume: the VOI LUT Function in effect, and whether
+   * the VOI LUT Sequence of the volume draws the display. The values are the
+   * values that the VOI_MODIFIED event carries, so an application can read the
+   * state when a viewport mounts, before any event fires. When the sequence
+   * draws the display, the window width and center do not describe it.
+   *
+   * `voiLUTSequenceApplied` tells what the volume shows, not what the file asks
+   * for: a colormap or a preset replaces the sequence, so the value is then
+   * `false`.
+   *
+   * `voiLUTSequenceApplied` is per volume, but the VOI LUT Function is one value
+   * for the whole viewport.
+   *
+   * @param volumeId - The volume to read. Default: the volume of the first actor.
+   */
+  public getVOILUTState(volumeId?: string): VOILUTState {
+    const actorVolumeId = this._getApplicableVolumeActor(volumeId)?.volumeId;
+
+    return {
+      VOILUTFunction: this._getVOILUTFunctionToApply(volumeId),
+      // Per volume record: the viewport-wide flags can change for another volume.
+      voiLUTSequenceApplied:
+        this.volumeVOICurveApplied.get(actorVolumeId) === 'sequence',
     };
   }
 
@@ -866,11 +889,12 @@ abstract class BaseVolumeViewport extends Viewport {
     // fills the transfer function with its own colors. The generic viewports
     // use the same rule (refer to createPlanarRGBTransferFunction).
     let curve;
+    const voiLUT = this._getVOILUTSequenceToApply(volumeIdToUse);
 
     if (!this.viewportProperties.colormap?.name) {
       curve = createVolumeVOITransferFunction({
         voiRange: voiRangeToUse,
-        voiLUT: this._getVOILUTSequenceToApply(volumeIdToUse),
+        voiLUT,
         voiLUTFunction: this._getVOILUTFunctionToApply(volumeIdToUse),
       });
     }
@@ -888,7 +912,11 @@ abstract class BaseVolumeViewport extends Viewport {
       }
 
       volumeActor.getProperty().setRGBTransferFunction(0, curve);
-      this.volumeVOICurveApplied.set(volumeIdToUse, true);
+      // createVolumeVOITransferFunction prefers the sequence over a sigmoid.
+      this.volumeVOICurveApplied.set(
+        volumeIdToUse,
+        voiLUT ? 'sequence' : 'sigmoid'
+      );
     } else if (this.volumeVOICurveApplied.get(volumeIdToUse)) {
       // A curve holds hundreds of nodes, and setRange only rescales them. Thus
       // the shape of the curve stays after the reason for it goes away
@@ -2370,9 +2398,15 @@ abstract class BaseVolumeViewport extends Viewport {
     for (const actorEntry of volumeActorEntries) {
       const volumeId = actorEntry.referencedId;
 
+      const shape = this._getVolumeVOIShape(volumeId);
+
       this.volumeVOICurveApplied.set(
         volumeId,
-        volumeVOIIsCurve(this._getVolumeVOIShape(volumeId))
+        isRenderableVOILUT(shape.voiLUT)
+          ? 'sequence'
+          : volumeVOIIsCurve(shape)
+            ? 'sigmoid'
+            : false
       );
     }
   }
