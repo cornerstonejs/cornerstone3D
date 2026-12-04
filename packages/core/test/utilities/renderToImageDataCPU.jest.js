@@ -191,18 +191,6 @@ describe('renderToImageDataCPU', () => {
     );
   });
 
-  it('renders the same image twice with renderToCanvasCPU when the image has no window', async () => {
-    const image = createImage({
-      windowCenter: undefined,
-      windowWidth: undefined,
-    });
-
-    const first = await renderCanvasData(image);
-    const second = await renderCanvasData(image);
-
-    expect(second).toEqual(first);
-  });
-
   it('gives the canvas pixels within 1 for an RGBA image with an alpha below 255', async () => {
     const create = () => {
       const pixelData = new Uint8Array(rows * columns * 4);

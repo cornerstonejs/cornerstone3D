@@ -30,7 +30,8 @@ export interface RenderToImageDataCPUOptions {
    * merges into the default voi, so { voiLUTFunction: 'SIGMOID' } keeps the
    * window of the image.
    */
-  viewport?: Partial<Omit<CPUFallbackViewport, 'colormap'>> & {
+  viewport?: Partial<Omit<CPUFallbackViewport, 'colormap' | 'voi'>> & {
+    voi?: Partial<CPUFallbackViewport['voi']>;
     /** A colormap name such as 'hsv', a colormap object, or a CPU colormap. */
     colormap?: string | ColormapPublic | CPUFallbackColormap;
   };
@@ -55,7 +56,8 @@ export interface RenderToImageDataCPUResult {
  * first and the last pixel of the region, 1-based and inclusive, as in the
  * canvas path. The result has one pixel for each image pixel of the region;
  * a region pixel outside the image is opaque black. Scale the result, if
- * necessary, after the call.
+ * necessary, after the call. The function does not limit the region size, so
+ * a caller that takes the region from a request must limit it.
  *
  * The result is the same as the canvas of renderToCanvasCPU at the image size,
  * with these differences:
