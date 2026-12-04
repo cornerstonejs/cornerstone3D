@@ -1,6 +1,6 @@
 import fs from 'fs';
 import path from 'path';
-import dcmjs from 'dcmjs';
+import { DicomDict } from '@dcmjs-org/legacy';
 import { metaData } from '@cornerstonejs/core';
 import { registerDefaultProviders, utilities } from '@cornerstonejs/metadata';
 
@@ -80,7 +80,6 @@ function writePart10({
   frames: number[][];
   transferSyntax?: string;
 }): ArrayBuffer {
-  const { DicomDict } = dcmjs.data;
   const dict = new DicomDict({
     '00020002': { vr: 'UI', Value: ['1.2.840.10008.5.1.4.1.1.3.1'] },
     '00020003': { vr: 'UI', Value: ['1.2.3.4'] },
