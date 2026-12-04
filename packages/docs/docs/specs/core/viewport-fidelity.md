@@ -295,8 +295,9 @@ states map to the states of this specification: transiently lossy is
   `sampleDistanceMultiplier` of the configuration. An idle ratio above 1 is a
   standing reduction (`lossy`, cause `performanceTarget`, not transient).
   The part of the current ratio above the idle ratio is `lod`: for example
+  the Target FPS reduction of a legacy 3D viewport during a drag, or
   `rotateSampleDistanceFactor` of `TrackballRotateTool` and
-  `VolumeCroppingTool` during an interaction. A line that states no idle ratio
+  `VolumeCroppingTool` when Target FPS is off. A line that states no idle ratio
   counts its whole ratio as standing, so it promises no recovery: a ratio
   above 1 gives `lossy`, also during an interaction. A custom render path
   reports the idle ratio in `RenderingFidelity.sampleDistanceIdle`. A slice view

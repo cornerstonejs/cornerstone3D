@@ -1,4 +1,5 @@
-import { utilities } from 'dcmjs';
+import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
+import { utilities } from '@dcmjs-org/dcmjs';
 import MeasurementReport from './MeasurementReport';
 import CORNERSTONE_4_TAG from './cornerstone4Tag';
 
@@ -22,7 +23,11 @@ class CircleRoi {
       toolType: CircleRoi.toolType,
       active: false,
       cachedStats: {
-        area: NUMGroup ? NUMGroup.MeasuredValueSequence.NumericValue : 0,
+        area: NUMGroup
+          ? cornerstoneUtilities.asSingleOrArray(
+              NUMGroup.MeasuredValueSequence.NumericValue
+            )
+          : 0,
         // Dummy values to be updated by cornerstone
         radius: 0,
         perimeter: 0,
