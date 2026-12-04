@@ -181,6 +181,55 @@ describe('renderToImageDataCPU', () => {
     );
   });
 
+  it('keeps the window of the image for a partial viewport.voi', () => {
+    const { data } = renderToImageDataCPU(createColorImage(), {
+      viewport: { voi: { voiLUTFunction: 'LINEAR' } },
+    });
+
+    expect(Array.from(data)).toEqual(
+      Array.from(renderToImageDataCPU(createColorImage()).data)
+    );
+  });
+
+  it('renders the same image twice with renderToCanvasCPU when the image has no window', async () => {
+    const image = createImage({
+      windowCenter: undefined,
+      windowWidth: undefined,
+    });
+
+    const first = await renderCanvasData(image);
+    const second = await renderCanvasData(image);
+
+    expect(second).toEqual(first);
+  });
+
+  it('gives the canvas pixels within 1 for an RGBA image with an alpha below 255', async () => {
+    const create = () => {
+      const pixelData = new Uint8Array(rows * columns * 4);
+      pixelData.forEach((_, i) => (pixelData[i] = (i * 7) % 256));
+      return withPixelData(pixelData, {
+        color: true,
+        rgba: true,
+        numberOfComponents: 4,
+        minPixelValue: 0,
+        maxPixelValue: 255,
+        windowCenter: 128,
+        windowWidth: 256,
+      });
+    };
+    const expected = await renderCanvasData(create());
+
+    const { data } = renderToImageDataCPU(create());
+
+    data.forEach((value, i) => {
+      if (i % 4 === 3) {
+        expect(value).toBe(255);
+      } else {
+        expect(Math.abs(value - expected[i])).toBeLessThanOrEqual(1);
+      }
+    });
+  });
+
   it('does not change the options, so a repeated call gives the same pixels', () => {
     const options = { viewport: { voi: { voiLUTFunction: 'LINEAR' } } };
     const before = JSON.stringify(options);

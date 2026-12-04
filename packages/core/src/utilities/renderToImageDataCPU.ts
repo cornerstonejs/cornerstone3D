@@ -18,14 +18,17 @@ import markImagePreScaled from './markImagePreScaled';
 
 export interface RenderToImageDataCPUOptions {
   /**
-   * The modality, for example 'PT' for the pre-scaled PET window. The default
-   * is viewport.modality, then image.preScale.scalingParameters.modality.
-   * The function does not read the metadata provider.
+   * The modality, for example 'PT' for the pre-scaled PET window. The order of
+   * precedence: options.modality, then options.viewport.modality, then
+   * image.preScale.scalingParameters.modality. The function does not read the
+   * metadata provider.
    */
   modality?: string;
   /**
    * Values that replace the default viewport, for example voi, invert or
-   * colormap. A key with the value undefined keeps the default.
+   * colormap. A key with the value undefined keeps the default. A partial voi
+   * merges into the default voi, so { voiLUTFunction: 'SIGMOID' } keeps the
+   * window of the image.
    */
   viewport?: Partial<Omit<CPUFallbackViewport, 'colormap'>> & {
     /** A colormap name such as 'hsv', a colormap object, or a CPU colormap. */
@@ -60,9 +63,8 @@ export interface RenderToImageDataCPUResult {
  *   For a pixel with an alpha below 255 (a colormap or an RGBA image), a value
  *   can differ by 1 from the canvas, because a canvas stores premultiplied
  *   alpha.
- * - The function sets image.isPreScaled from image.preScale.scaled;
- *   renderToCanvasCPU does not. For an image with only preScale.scaled, the
- *   canvas applies the rescale again, and this function does not.
+ * - For an image with only preScale.scaled, renderToCanvasCPU applies the
+ *   rescale again, and this function does not (see image.isPreScaled below).
  * - The function does not correct non-square pixel spacing. Scale the result
  *   with image.columnPixelSpacing and image.rowPixelSpacing, if necessary.
  * - With no modality option, the function uses
@@ -76,9 +78,9 @@ export interface RenderToImageDataCPUResult {
  * fractional pixels black, because the LUT has integer indices.
  *
  * As the viewports and loadImageToCanvas do, the function sets
- * image.isPreScaled (see above). It also caches the LUT in image.cachedLut,
- * writes image.stats, and sets a passed CPU colormap object to 256 colors. It
- * does not change the other objects of options.
+ * image.isPreScaled from image.preScale.scaled. It also caches the LUT in
+ * image.cachedLut, writes image.stats, and sets a passed CPU colormap object
+ * to 256 colors. It does not change the other objects of options.
  *
  * @param image - Cornerstone image object, with its pixel data loaded
  * @param options - The modality and the viewport values to use
@@ -88,14 +90,19 @@ export interface RenderToImageDataCPUResult {
  * @throws Error when viewport.colormap is a name with no CPU colormap,
  * including a grayscale name such as 'Grayscale' or 'gray'. For grayscale,
  * give no colormap, or null. renderToCanvasCPU has the same error.
+ * @throws TypeError when the image has no window and is a color image, has a
+ * VOI LUT, or is a PT image with a colormap that is not pre-scaled.
+ * renderToCanvasCPU has the same error.
  */
 export default function renderToImageDataCPU(
   image: IImage,
   options: RenderToImageDataCPUOptions = {}
 ): RenderToImageDataCPUResult {
   const { width, height } = image;
-  markImagePreScaled(image, true);
   const overrides = metadataUtilities.definedAttributesOf(options.viewport);
+  // Before the image changes, so that a region that is not valid throws first.
+  const region = getRegion(width, height, overrides.displayedArea);
+  markImagePreScaled(image, true);
   const modality =
     options.modality ??
     overrides.modality ??
@@ -109,8 +116,13 @@ export default function renderToImageDataCPU(
     ...defaults,
     ...overrides,
     modality,
-    // A copy, because computeAutoVoi writes the automatic window into voi.
-    voi: overrides.voi ? { ...overrides.voi } : defaults.voi,
+    // A new object, because computeAutoVoi writes the automatic window into voi.
+    voi: overrides.voi
+      ? {
+          ...defaults.voi,
+          ...metadataUtilities.definedAttributesOf(overrides.voi),
+        }
+      : defaults.voi,
   } as CPUFallbackViewport;
   const enabledElement: CPUFallbackEnabledElement = {
     viewport,
@@ -118,7 +130,6 @@ export default function renderToImageDataCPU(
     renderingTools: {},
     options: {},
   };
-  image.stats = image.stats || {};
 
   // White, as initializeRenderCanvas fills the render canvas.
   const data = new Uint8ClampedArray(width * height * 4).fill(255);
@@ -142,25 +153,28 @@ export default function renderToImageDataCPU(
     }
   }
 
-  return cropToDisplayedArea(data, width, height, viewport.displayedArea);
+  return region
+    ? cropToRegion(data, width, height, region)
+    : { data, width, height };
 }
 
-/** Crops the RGBA values to the displayed area, as drawImage does in the canvas path. */
-function cropToDisplayedArea(
-  data: Uint8ClampedArray,
+type Region = { sx: number; sy: number; outWidth: number; outHeight: number };
+
+/** Gets the 0-based source region of displayedArea, or undefined for the whole image. */
+function getRegion(
   width: number,
   height: number,
   area: CPUFallbackViewport['displayedArea']
-): RenderToImageDataCPUResult {
+): Region | undefined {
   if (!area) {
-    return { data, width, height };
+    return;
   }
   const sx = area.tlhc.x - 1;
   const sy = area.tlhc.y - 1;
   const outWidth = area.brhc.x - sx;
   const outHeight = area.brhc.y - sy;
   if (sx === 0 && sy === 0 && outWidth === width && outHeight === height) {
-    return { data, width, height };
+    return;
   }
   if (
     !(outWidth > 0 && outHeight > 0) ||
@@ -170,7 +184,16 @@ function cropToDisplayedArea(
       'renderToImageDataCPU: displayedArea must be a non-empty region of whole pixels'
     );
   }
+  return { sx, sy, outWidth, outHeight };
+}
 
+/** Crops the RGBA values to the region, as drawImage does in the canvas path. */
+function cropToRegion(
+  data: Uint8ClampedArray,
+  width: number,
+  height: number,
+  { sx, sy, outWidth, outHeight }: Region
+): RenderToImageDataCPUResult {
   // Opaque black outside the image, as the canvas background.
   const out = new Uint8ClampedArray(outWidth * outHeight * 4);
   for (let i = 3; i < out.length; i += 4) {

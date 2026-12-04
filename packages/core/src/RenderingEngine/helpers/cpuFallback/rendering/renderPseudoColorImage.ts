@@ -162,6 +162,7 @@ export function fillPseudoColorImageData(
   data: Uint8ClampedArray
 ): void {
   const { image, viewport } = enabledElement;
+  image.stats = image.stats || {};
   const colormapId = colormap.getId();
   // Get the lut to use
   const start = now();
@@ -215,7 +216,6 @@ export function fillPseudoColorImageData(
   } else {
     const lut = getColormapLut(image, viewport, invalidated);
 
-    image.stats = image.stats || {};
     image.stats.lastLutGenerateTime = now() - start;
 
     storedPixelDataToCanvasImageDataPseudocolorLUT(image, lut, colorLUT, data);
