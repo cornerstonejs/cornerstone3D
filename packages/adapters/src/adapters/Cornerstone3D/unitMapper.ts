@@ -2,6 +2,8 @@ export const UCUM_HOUNSFIELD_UNIT = "[hnsf'U]";
 export const DISPLAY_HOUNSFIELD_UNIT = 'HU';
 export const UCUM_SQUARE_MILLIMETER = 'mm2';
 export const DISPLAY_SQUARE_MILLIMETER = 'mm²';
+export const UCUM_SQUARE_CENTIMETER = 'cm2';
+export const DISPLAY_SQUARE_CENTIMETER = 'cm²';
 // Cornerstone reports SUV only for PT images prescaled with suvbw, so the
 // display unit SUV is always the body weight SUV (DICOM CID 85).
 export const UCUM_SUV_BODY_WEIGHT = 'g/ml{SUVbw}';
@@ -13,6 +15,7 @@ export const DISPLAY_SUV = 'SUV';
 const UNIT_MAP_FROM_UCUM: Record<string, string> = {
   [UCUM_HOUNSFIELD_UNIT]: DISPLAY_HOUNSFIELD_UNIT,
   [UCUM_SQUARE_MILLIMETER]: DISPLAY_SQUARE_MILLIMETER,
+  [UCUM_SQUARE_CENTIMETER]: DISPLAY_SQUARE_CENTIMETER,
   [UCUM_SUV_BODY_WEIGHT]: DISPLAY_SUV,
 };
 
@@ -40,8 +43,9 @@ export function mapUnitToUCUM(unit: string | undefined): string | undefined {
 }
 
 /**
- * dcmjs writes a unit it has no UCUM code for (SUV, raw, cm US Region...) as
- * the arbitrary unit "[arb'U]{<unit>}".
+ * dcmjs writes a unit it has no UCUM code for (SUV, raw...) as the arbitrary
+ * unit "[arb'U]{<unit>}". An SR from before the calibration type modifier
+ * also has "[arb'U]{cm US Region}".
  */
 const ARBITRARY_UNIT = /^\[arb'U\]\{(.*)\}$/;
 

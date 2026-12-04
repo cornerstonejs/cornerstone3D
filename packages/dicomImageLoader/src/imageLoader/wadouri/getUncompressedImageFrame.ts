@@ -4,6 +4,54 @@ import unpackBinaryFrame from './unpackBinaryFrame';
 
 const log = logging.loaderLog.getLogger('wadouri');
 
+const EXPLICIT_BIG_ENDIAN = '1.2.840.10008.1.2.2';
+
+/** Bytes per word of the Pixel Data VR; a missing VR is OW, as in dcmjs. */
+function getWordBytes(vr?: string): number {
+  if (vr === 'OB') {
+    return 1;
+  }
+  return vr === 'OF' || vr === 'OL' ? 4 : vr === 'OD' || vr === 'OV' ? 8 : 2;
+}
+
+/**
+ * Copies `length` bytes at `start` of the pixel data. dicom-parser keeps
+ * Explicit VR Big Endian pixel data in file byte order; the decoders take
+ * little endian words, as dcmjs 1.x gives them (NAT-U-BIN-7). The swap width
+ * is the word of the VR (OW is 16 bit, also for 8, 1 or 32 bit pixels).
+ */
+function readFrameBytes(
+  dataSet: DataSet,
+  pixelDataElement,
+  start: number,
+  length: number
+): Uint8Array {
+  const wordBytes =
+    dataSet.string('x00020010') === EXPLICIT_BIG_ENDIAN
+      ? getWordBytes(pixelDataElement.vr)
+      : 1;
+  const first = start - (start % wordBytes);
+  const end = Math.ceil((start + length) / wordBytes) * wordBytes;
+  const offset = pixelDataElement.dataOffset;
+  // Copy relative to the view; Buffer#slice is a view, so use the Uint8Array slice.
+  const bytes = Uint8Array.prototype.slice.call(
+    dataSet.byteArray,
+    offset + first,
+    offset + end
+  ) as Uint8Array;
+  if (wordBytes === 1) {
+    return bytes;
+  }
+  for (let i = 0; i + wordBytes <= bytes.length; i += wordBytes) {
+    for (let lo = i, hi = i + wordBytes - 1; lo < hi; lo++, hi--) {
+      const byte = bytes[lo];
+      bytes[lo] = bytes[hi];
+      bytes[hi] = byte;
+    }
+  }
+  return bytes.slice(start - first, start - first + length);
+}
+
 /**
  * Function to deal with extracting an image frame from an encapsulated data set.
  */
@@ -51,55 +99,47 @@ function getUncompressedImageFrame(
   const pixelDataOffset = pixelDataElement.dataOffset;
   const pixelsPerFrame = rows * columns * samplesPerPixel;
 
-  let frameOffset;
-
-  if (bitsAllocated === 8) {
-    frameOffset = pixelDataOffset + frameIndex * pixelsPerFrame;
-    if (frameOffset >= dataSet.byteArray.length) {
+  const bytesPerPixel = { 8: 1, 16: 2, 32: 4 }[bitsAllocated];
+  if (bytesPerPixel) {
+    const frameStart = frameIndex * pixelsPerFrame * bytesPerPixel;
+    if (pixelDataOffset + frameStart >= dataSet.byteArray.length) {
       throw new Error('frame exceeds size of pixelData');
     }
-
-    return new Uint8Array(
-      dataSet.byteArray.buffer.slice(frameOffset, frameOffset + pixelsPerFrame)
+    return readFrameBytes(
+      dataSet,
+      pixelDataElement,
+      frameStart,
+      pixelsPerFrame * bytesPerPixel
     );
-  } else if (bitsAllocated === 16) {
-    frameOffset = pixelDataOffset + frameIndex * pixelsPerFrame * 2;
-    if (frameOffset >= dataSet.byteArray.length) {
-      throw new Error('frame exceeds size of pixelData');
-    }
-
-    return new Uint8Array(
-      dataSet.byteArray.buffer.slice(
-        frameOffset,
-        frameOffset + pixelsPerFrame * 2
-      )
-    );
-  } else if (bitsAllocated === 1) {
+  }
+  if (bitsAllocated === 1) {
     // Frames are bit packed back to back (PS3.5 8.1.1), so a frame can start
     // part way through a byte when rows * columns is not a multiple of 8.
     const frameBitOffset = frameIndex * pixelsPerFrame;
-    frameOffset = pixelDataOffset + Math.floor(frameBitOffset / 8);
+    const frameOffset = pixelDataOffset + Math.floor(frameBitOffset / 8);
+    const bitOffset = frameBitOffset % 8;
     if (frameOffset >= dataSet.byteArray.length) {
       throw new Error('frame exceeds size of pixelData');
     }
-
-    return unpackBinaryFrame(
-      dataSet.byteArray,
-      frameOffset,
-      pixelsPerFrame,
-      frameBitOffset % 8
-    );
-  } else if (bitsAllocated === 32) {
-    frameOffset = pixelDataOffset + frameIndex * pixelsPerFrame * 4;
-    if (frameOffset >= dataSet.byteArray.length) {
-      throw new Error('frame exceeds size of pixelData');
-    }
-
-    return new Uint8Array(
-      dataSet.byteArray.buffer.slice(
+    if (dataSet.string('x00020010') !== EXPLICIT_BIG_ENDIAN) {
+      return unpackBinaryFrame(
+        dataSet.byteArray,
         frameOffset,
-        frameOffset + pixelsPerFrame * 4
-      )
+        pixelsPerFrame,
+        bitOffset
+      );
+    }
+    const pixelData = readFrameBytes(
+      dataSet,
+      pixelDataElement,
+      0,
+      pixelDataElement.length
+    );
+    return unpackBinaryFrame(
+      pixelData,
+      frameOffset - pixelDataOffset,
+      pixelsPerFrame,
+      bitOffset
     );
   }
 

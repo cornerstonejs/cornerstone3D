@@ -78,6 +78,24 @@ describe('bit packed (Bits Allocated 1) native frames', () => {
       ]);
     });
 
+    it('extracts mid-byte frames of Explicit VR Big Endian pixel data', () => {
+      // The same bits as above, stored as one big endian OW word.
+      const dataSet = bitPackedDataSet(1, 3, [0b00000001, 0b10101011], 4);
+      const { string } = dataSet;
+      dataSet.string = (tag: string) =>
+        tag === 'x00020010' ? '1.2.840.10008.1.2.2' : string(tag);
+
+      expect(Array.from(getUncompressedImageFrame(dataSet as any, 0))).toEqual([
+        1, 1, 0,
+      ]);
+      expect(Array.from(getUncompressedImageFrame(dataSet as any, 1))).toEqual([
+        1, 0, 1,
+      ]);
+      expect(Array.from(getUncompressedImageFrame(dataSet as any, 2))).toEqual([
+        0, 1, 1,
+      ]);
+    });
+
     it('still throws when the frame starts past the end of the pixel data', () => {
       const dataSet = bitPackedDataSet(3, 3, [0xff, 0xff, 0x03]);
 

@@ -3,7 +3,11 @@ let csRenderInitialized = false;
 import deepMerge from './utilities/deepMerge';
 import type { Cornerstone3DConfig, LossyDownsampling } from './types';
 import CentralizedWebWorkerManager from './webWorkerManager/webWorkerManager';
-import { getRenderingCapabilities } from './utilities/renderingCapabilities';
+import {
+  getRenderingCapabilities,
+  setMaxTextureEdgeReader,
+} from './utilities/renderingCapabilities';
+import { whenWebGLAvailable } from './utilities/webglAvailability';
 import triggerEvent from './utilities/triggerEvent';
 import eventTarget from './eventTarget';
 import {
@@ -99,6 +103,10 @@ let config: Cornerstone3DConfig = {
   segmentation: { ...defaultConfig.segmentation },
 };
 
+setMaxTextureEdgeReader(
+  () => config.rendering?.autoGpuSettings?.maxTextureEdge
+);
+
 let webWorkerManager: CentralizedWebWorkerManager | null = null;
 
 function _hasNorm16TextureSupport() {
@@ -155,6 +163,19 @@ function init(configuration = config): boolean {
   }
 
   const capabilities = getRenderingCapabilities();
+
+  /** A start during a wait for WebGL detects again at its end. */
+  if (capabilities.webglBlocked) {
+    whenWebGLAvailable().then(() => {
+      if (!getRenderingCapabilities().webgl) {
+        log.info(
+          'CornerstoneRender: no GPU after the wait for WebGL, using CPU rendering'
+        );
+        setUseCPURendering(true);
+      }
+    });
+  }
+
   if (!capabilities.webgl) {
     log.info('CornerstoneRender: GPU not detected, using CPU rendering');
     config.rendering.useCPURendering = true;

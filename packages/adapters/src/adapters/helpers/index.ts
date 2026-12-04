@@ -8,5 +8,6 @@ export { copySeriesTags } from './copySeriesTags';
 export * from './toScoordType';
 export * from './scoordToWorld';
 export * from './toPoint3';
+export * from './toNumericValue';
 
 export { toArray, codeMeaningEquals, graphicTypeEquals, downloadDICOMData };

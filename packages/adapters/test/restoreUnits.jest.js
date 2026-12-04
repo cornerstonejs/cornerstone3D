@@ -7,16 +7,21 @@ import {
   jest,
 } from '@jest/globals';
 import { utilities } from '@cornerstonejs/core';
-import { data as dcmjsData } from 'dcmjs';
+import { DicomMetaDictionary } from '@dcmjs-org/core';
 import { Cornerstone3DSR } from '../src/adapters/Cornerstone3D';
 import MeasurementReport from '../src/adapters/Cornerstone3D/MeasurementReport';
 import { setWorldToImageCoords } from '../src/adapters/helpers';
 
 const { worldToImageCoords: globalWorldToImageCoords } = utilities;
-const { DicomMetaDictionary } = dcmjsData;
 
-const { CircleROI, EllipticalROI, PlanarFreehandROI, RectangleROI } =
-  Cornerstone3DSR;
+const {
+  Bidirectional,
+  CircleROI,
+  EllipticalROI,
+  Length,
+  PlanarFreehandROI,
+  RectangleROI,
+} = Cornerstone3DSR;
 
 const referencedImageId = '2';
 const imageKey = `imageId:${referencedImageId}`;
@@ -50,7 +55,10 @@ function roundTrip(
       state: { annotation: { data: { handles: {} } }, sopInstanceUid },
       NUMGroup: items.find((item) => item.ValueType === 'NUM'),
       worldCoords: worldCoordsOf(tool),
+      // Bidirectional reads its points from the scoords. The test checks only the units.
+      scoordArgs: { is3DMeasurement: true, referencedImageId },
       referencedImageId,
+      statsTargetId: imageKey,
       ReferencedFrameNumber: undefined,
     });
   try {
@@ -127,10 +135,48 @@ describe('units restored from an SR', () => {
         })
       );
 
-      expect(stats).toMatchObject({ areaUnit, radiusUnit: unit, modalityUnit });
+      // the perimeter (unit) is 2*pi*radius, so it has the radius unit
+      expect(stats).toMatchObject({
+        areaUnit,
+        radiusUnit: unit,
+        unit,
+        modalityUnit,
+      });
       expect(Number(stats.radius)).toBe(5);
     }
   );
+
+  it.each(UNITS)('Length on %s', (_name, { unit }) => {
+    const stats = roundTrip(
+      Length,
+      toolWith({
+        handles: { points: circlePoints },
+        cachedStats: { [imageKey]: { length: 5, unit } },
+      })
+    );
+
+    expect(stats.unit).toBe(unit);
+    expect(Number(stats.length)).toBe(5);
+  });
+
+  it.each(UNITS)('Bidirectional on %s', (_name, { unit }) => {
+    const stats = roundTrip(
+      Bidirectional,
+      toolWith({
+        handles: {
+          points: [
+            [0, 5, 2],
+            [10, 5, 2],
+            [5, 3, 2],
+            [5, 7, 2],
+          ],
+        },
+        cachedStats: { [imageKey]: { length: 10, width: 4, unit } },
+      })
+    );
+
+    expect(stats).toMatchObject({ unit, widthUnit: unit });
+  });
 
   it.each(UNITS)('EllipticalROI on %s', (_name, { areaUnit, modalityUnit }) => {
     const stats = roundTrip(
@@ -179,6 +225,28 @@ describe('units restored from an SR', () => {
     expect(stats).toMatchObject({ areaUnit, modalityUnit });
   });
 
+  it('RectangleROI keeps an RGB mean as three values', () => {
+    const stats = roundTrip(
+      RectangleROI,
+      toolWith({
+        handles: {
+          points: [
+            [0, 0, 2],
+            [10, 0, 2],
+            [0, 10, 2],
+            [10, 10, 2],
+          ],
+        },
+        cachedStats: {
+          [imageKey]: { area: 100, areaUnit: 'mm²', mean: [10, 20, 30] },
+        },
+      })
+    );
+
+    // this encoding keeps DS values as strings (see roundTrip)
+    expect(stats.mean.map(Number)).toEqual([10, 20, 30]);
+  });
+
   const square = [
     [0, 0, 2],
     [10, 0, 2],
@@ -207,8 +275,7 @@ describe('units restored from an SR', () => {
         })
       );
 
-      // The perimeter unit is written right only with #2944
-      expect(stats).toMatchObject({ areaUnit, modalityUnit });
+      expect(stats).toMatchObject({ areaUnit, unit, modalityUnit });
       expect(Number(stats.perimeter)).toBe(40);
       expect(stats.length).toBeUndefined();
     }
@@ -294,5 +361,47 @@ describe('units restored from an SR', () => {
 
     expect(Number(stats.length)).toBe(20);
     expect(stats.unit).toBe('mm');
+  });
+});
+
+describe('an SR that references the frame of reference only', () => {
+  it('keeps the Length value and unit over a load and a second save', () => {
+    const FrameOfReferenceUID = '1.2.840.99';
+    const tidArgs = Length.getTID300RepresentationArguments(
+      {
+        metadata: { FrameOfReferenceUID, volumeId: 'ct' },
+        data: {
+          handles: { points: circlePoints },
+          cachedStats: {
+            'volumeId:ct?sliceIndex=2': { length: 5, unit: 'mm' },
+          },
+        },
+      },
+      true
+    );
+    // MeasurementReport adds the frame of reference for a 3D measurement
+    tidArgs.ReferencedFrameOfReferenceUID = FrameOfReferenceUID;
+    const { ContentSequence } = DicomMetaDictionary.naturalizeDataset(
+      DicomMetaDictionary.denaturalizeDataset({
+        ContentSequence: new Length.TID300Representation(tidArgs).contentItem(),
+      })
+    );
+
+    const { annotation } = Length.getMeasurementData(
+      { ContentSequence: [].concat(ContentSequence) },
+      {},
+      {}
+    );
+    const stats =
+      annotation.data.cachedStats[`frameOfReference:${FrameOfReferenceUID}`];
+    expect(stats.unit).toBe('mm');
+    expect(Number(stats.length)).toBe(5);
+
+    const saved = Length.getTID300RepresentationArguments(
+      { metadata: annotation.metadata, data: annotation.data },
+      true
+    );
+    expect(saved.unit).toBe('mm');
+    expect(Number(saved.distance)).toBe(5);
   });
 });
