@@ -609,7 +609,9 @@ the VOI LUT Function in effect, as the stack and the volume viewports do:
   or the function of the file. Before, it was `undefined` unless the application
   set a function.
 - The `VOI_MODIFIED` event carries `VOILUTFunction` and
-  `voiLUTSequenceApplied`.
+  `voiLUTSequenceApplied`. `viewport.getVOILUTState()` gives the same two
+  values before the first event. The volume viewports take an optional
+  `volumeId`, and the planar viewport takes a `dataId`.
 
 ### Migration Guidance
 
