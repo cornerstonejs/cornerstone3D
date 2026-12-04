@@ -20,6 +20,7 @@ export interface RenderToImageDataCPUOptions {
   /**
    * The modality, for example 'PT' for the pre-scaled PET window. The default
    * is viewport.modality, then image.preScale.scalingParameters.modality.
+   * The function does not read the metadata provider.
    */
   modality?: string;
   /**
@@ -75,15 +76,18 @@ export interface RenderToImageDataCPUResult {
  * fractional pixels black, because the LUT has integer indices.
  *
  * As the viewports and loadImageToCanvas do, the function sets
- * image.isPreScaled from image.preScale.scaled. It also caches the LUT in
- * image.cachedLut, writes
- * image.stats, and sets a passed CPU colormap object to 256 colors. It does not
- * change the other objects of options.
+ * image.isPreScaled (see above). It also caches the LUT in image.cachedLut,
+ * writes image.stats, and sets a passed CPU colormap object to 256 colors. It
+ * does not change the other objects of options.
  *
  * @param image - Cornerstone image object, with its pixel data loaded
  * @param options - The modality and the viewport values to use
  * @returns The RGBA pixel values, and the size of the displayed area (the
  * whole image by default)
+ * @throws Error when displayedArea is empty or is not on whole pixels.
+ * @throws Error when viewport.colormap is a name with no CPU colormap,
+ * including a grayscale name such as 'Grayscale' or 'gray'. For grayscale,
+ * give no colormap, or null. renderToCanvasCPU has the same error.
  */
 export default function renderToImageDataCPU(
   image: IImage,
