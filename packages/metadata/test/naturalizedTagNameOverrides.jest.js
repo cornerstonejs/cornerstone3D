@@ -10,7 +10,7 @@
  */
 
 import { describe, it, expect, beforeEach } from '@jest/globals';
-import dcmjs from 'dcmjs';
+import { DicomDict, DicomMetaDictionary } from '@dcmjs-org/legacy';
 import * as metaData from '../src/metaData';
 import { getMetaData, removeAllProviders } from '../src/metaData';
 import { registerDefaultProviders } from '../src/registerDefaultProviders';
@@ -20,8 +20,6 @@ import {
   addDicomWebInstance,
 } from '../src/utilities/metadataProvider/addDicomPart10Instance';
 import { MetadataModules } from '../src/enums';
-
-const { DicomDict, DicomMetaDictionary } = dcmjs.data;
 
 const PT_SOP_CLASS_UID = '1.2.840.10008.5.1.4.1.1.128';
 const US_SOP_CLASS_UID = '1.2.840.10008.5.1.4.1.1.6.1';
