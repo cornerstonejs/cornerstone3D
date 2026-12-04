@@ -170,6 +170,7 @@ const OPERATION = {
  * @property {number} lineWidth - Default width of reference lines in pixels (default: 1.5)
  * @property {number} lineWidthActive - Width of reference lines when actively dragging in pixels (default: 2.5)
  * @property {number} activeLineWidth - Alias for lineWidthActive for backward compatibility
+ * @property {string} sourceToolGroupId - Tool group id of the VolumeCroppingTool to follow. Defaults to this tool's own group; set it when the control tool lives in a different tool group.
 
  * @events
  * @event VOLUMECROPPINGCONTROL_TOOL_CHANGED - Fired when reference lines are dragged or tool state changes
@@ -215,6 +216,7 @@ class VolumeCroppingControlTool extends AnnotationTool {
         },
         lineWidth: 1.5,
         lineWidthActive: 2.5,
+        sourceToolGroupId: undefined,
       },
     }
   ) {
@@ -255,6 +257,11 @@ class VolumeCroppingControlTool extends AnnotationTool {
         this.seriesInstanceUID = imageData.seriesInstanceUID || 'unknown';
       }
     }
+  }
+
+  /** Tool group whose VolumeCroppingTool this control tool follows. */
+  private get sourceToolGroupId(): string {
+    return this.configuration.sourceToolGroupId ?? this.toolGroupId;
   }
 
   /**
@@ -368,7 +375,7 @@ class VolumeCroppingControlTool extends AnnotationTool {
       // Request the volume cropping tool to send current planes
       this._initializeViewports(viewportsInfo);
       triggerEvent(eventTarget, Events.VOLUMECROPPINGCONTROL_TOOL_CHANGED, {
-        toolGroupId: this.toolGroupId,
+        toolGroupId: this.sourceToolGroupId,
         viewportsInfo: viewportsInfo,
         seriesInstanceUID: this.seriesInstanceUID,
       });
@@ -403,7 +410,7 @@ class VolumeCroppingControlTool extends AnnotationTool {
     );
     // Asks the VolumeCroppingTool for its current planes and disjoint state.
     triggerEvent(eventTarget, Events.VOLUMECROPPINGCONTROL_TOOL_CHANGED, {
-      toolGroupId: this.toolGroupId,
+      toolGroupId: this.sourceToolGroupId,
       viewportsInfo: this._getViewportsInfo(),
       seriesInstanceUID: this.seriesInstanceUID,
     });
@@ -1105,16 +1112,23 @@ class VolumeCroppingControlTool extends AnnotationTool {
   };
 
   _onSphereMoved = (evt) => {
+    // The series UID cannot distinguish tools here: core often leaves it
+    // unset, so unrelated cropping tools in other tool groups share a value.
+    // Prefer the explicit source tool group link and fall back to the series
+    // UID only for senders that do not carry a toolGroupId.
+    if (evt.detail.toolGroupId !== undefined) {
+      if (evt.detail.toolGroupId !== this.sourceToolGroupId) {
+        return;
+      }
+    } else if (evt.detail.seriesInstanceUID !== this.seriesInstanceUID) {
+      return;
+    }
+
     if (evt.detail.originalClippingPlanes) {
       this._syncWithVolumeCroppingTool(
         evt.detail.originalClippingPlanes,
         !!evt.detail.disjointSegmentation
       );
-    } else {
-      if (evt.detail.seriesInstanceUID !== this.seriesInstanceUID) {
-        return;
-      }
-      return;
     }
   };
 
@@ -1141,7 +1155,7 @@ class VolumeCroppingControlTool extends AnnotationTool {
     }
     this._initializeViewports(viewportsInfo);
     triggerEvent(eventTarget, Events.VOLUMECROPPINGCONTROL_TOOL_CHANGED, {
-      toolGroupId: this.toolGroupId,
+      toolGroupId: this.sourceToolGroupId,
       viewportsInfo: viewportsInfo,
       seriesInstanceUID: this.seriesInstanceUID,
     });
@@ -1326,7 +1340,7 @@ class VolumeCroppingControlTool extends AnnotationTool {
       );
 
       triggerEvent(eventTarget, Events.VOLUMECROPPINGCONTROL_TOOL_CHANGED, {
-        toolGroupId: this.toolGroupId,
+        toolGroupId: this.sourceToolGroupId,
         clippingPlanes: this.clippingPlanes,
         handleType: handles.activeType,
         seriesInstanceUID: this.seriesInstanceUID,
