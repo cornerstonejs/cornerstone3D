@@ -1,4 +1,12 @@
-import { describe, it, expect } from '@jest/globals';
+import {
+  describe,
+  it,
+  expect,
+  beforeEach,
+  afterEach,
+  jest,
+} from '@jest/globals';
+import { utilities } from '@cornerstonejs/core';
 import {
   RLE_LOSSLESS_TRANSFER_SYNTAX_UID,
   EXPLICIT_VR_LITTLE_ENDIAN_TRANSFER_SYNTAX_UID,
@@ -9,6 +17,10 @@ import {
   getSegNumberOfFramesFromDataset,
   encodeFramesToTransferSyntax,
 } from '../src/adapters/Cornerstone3D/encodePixelData';
+
+const encodeLogger = utilities.logger.adaptersLog.getLogger(
+  'Cornerstone3D.encodePixelData'
+);
 
 /**
  * Minimal PackBits (DICOM RLE) decoder used to inspect encoder output directly,
@@ -109,17 +121,67 @@ describe('getBitmapFramesFromDataset', () => {
     expect(Array.from(frames[1])).toEqual([1, 1, 0, 0]);
   });
 
-  it('reads a per-frame-aligned packed 1-bit layout', () => {
-    // byte0 bits LSB-first: pixel0=1, pixel2=1 -> 0b0101 = 5
-    // byte1 bits LSB-first: pixel1=1, pixel3=1 -> 0b1010 = 10
-    const { frames } = getBitmapFramesFromDataset({
-      ...baseDataset,
+  describe('non-conformant per-frame 1-bit layouts', () => {
+    // 3 frames of 3 pixels: continuous = 2 bytes, so 3 or 6 bytes is larger.
+    const dataset = {
+      NumberOfFrames: 3,
+      Rows: 1,
+      Columns: 3,
       BitsAllocated: 1,
-      PixelData: new Uint8Array([5, 10]),
+    };
+    let warnSpy;
+
+    beforeEach(() => {
+      warnSpy = jest.spyOn(encodeLogger, 'warn').mockImplementation(() => {});
     });
 
-    expect(Array.from(frames[0])).toEqual([1, 0, 1, 0]);
-    expect(Array.from(frames[1])).toEqual([0, 1, 0, 1]);
+    afterEach(() => warnSpy.mockRestore());
+
+    it('reads frames that start on 8-bit boundaries, with a warning', () => {
+      const { frames } = getBitmapFramesFromDataset({
+        ...dataset,
+        PixelData: new Uint8Array([0b101, 0b010, 0b111]),
+      });
+
+      expect(frames.map((f) => Array.from(f))).toEqual([
+        [1, 0, 1],
+        [0, 1, 0],
+        [1, 1, 1],
+      ]);
+      expect(warnSpy).toHaveBeenCalledWith(
+        expect.stringContaining('8-bit boundary')
+      );
+    });
+
+    it('reads frames that start on 16-bit boundaries, with a warning', () => {
+      const { frames } = getBitmapFramesFromDataset({
+        ...dataset,
+        PixelData: new Uint8Array([0b101, 0, 0b010, 0, 0b111, 0]),
+      });
+
+      expect(frames.map((f) => Array.from(f))).toEqual([
+        [1, 0, 1],
+        [0, 1, 0],
+        [1, 1, 1],
+      ]);
+      expect(warnSpy).toHaveBeenCalledWith(
+        expect.stringContaining('16-bit boundary')
+      );
+    });
+
+    it('reads a length equal to the padded continuous size as continuous', () => {
+      // 2 frames of 12 pixels: continuous = 3 bytes (padded 4) = per-frame 4.
+      const { frames } = getBitmapFramesFromDataset({
+        NumberOfFrames: 2,
+        Rows: 1,
+        Columns: 12,
+        BitsAllocated: 1,
+        PixelData: new Uint8Array([0xff, 0xff, 0xff, 0]),
+      });
+
+      expect(Array.from(frames[1])).toEqual(new Array(12).fill(1));
+      expect(warnSpy).not.toHaveBeenCalled();
+    });
   });
 
   it('reads a continuous packed 1-bit bitstream across frames', () => {
@@ -132,6 +194,32 @@ describe('getBitmapFramesFromDataset', () => {
 
     expect(Array.from(frames[0])).toEqual([1, 0, 1, 0]);
     expect(Array.from(frames[1])).toEqual([0, 1, 0, 1]);
+  });
+
+  it('accepts a trailing even-length pad byte on packed 1-bit PixelData', () => {
+    const { frames } = getBitmapFramesFromDataset({
+      NumberOfFrames: 1,
+      Rows: 1,
+      Columns: 3,
+      BitsAllocated: 1,
+      // 3 pixels -> 1 packed byte, padded to 2 for even length (any VR)
+      PixelData: new Uint8Array([0b101, 0]),
+    });
+
+    expect(Array.from(frames[0])).toEqual([1, 0, 1]);
+  });
+
+  it('rejects an extra byte when the packed 1-bit length is already even', () => {
+    expect(() =>
+      getBitmapFramesFromDataset({
+        NumberOfFrames: 1,
+        Rows: 1,
+        Columns: 16,
+        BitsAllocated: 1,
+        // 16 pixels -> 2 packed bytes, so a third byte is not a pad byte
+        PixelData: new Uint8Array([0xff, 0xff, 0]),
+      })
+    ).toThrow(/Unexpected 1-bit SEG PixelData length/);
   });
 
   it('reads an 8-bit labelmap layout', () => {
@@ -172,7 +260,7 @@ describe('getBitmapFramesFromDataset', () => {
 });
 
 describe('encodeFramesToTransferSyntax - Explicit VR Little Endian', () => {
-  it('bit-packs 1-bit frames into a single OW blob', () => {
+  it('bit-packs 1-bit frames continuously into a single OW blob', () => {
     const frames = [
       Uint8Array.from([1, 0, 1, 0]),
       Uint8Array.from([0, 0, 1, 1]),
@@ -185,8 +273,32 @@ describe('encodeFramesToTransferSyntax - Explicit VR Little Endian', () => {
     });
 
     expect(pixelDataVR).toBe('OW');
-    // frame0: bit0,bit2 set -> 5 ; frame1: bit2,bit3 set -> 12
-    expect(Array.from(pixelData)).toEqual([5, 12]);
+    // frame0 in bits 0-3 (bits 0, 2), frame1 in bits 4-7 (bits 6, 7) -> 0xc5
+    expect(Array.from(pixelData)).toEqual([0xc5]);
+  });
+
+  it('round-trips 1-bit frames whose size is not a multiple of 8', () => {
+    const frames = [0, 1, 2].map((f) =>
+      Uint8Array.from({ length: 7 }, (_, i) => ((i + f) % 3 === 0 ? 1 : 0))
+    );
+    const { pixelData } = encodeFramesToTransferSyntax({
+      transferSyntaxUID: EXPLICIT_VR_LITTLE_ENDIAN_TRANSFER_SYNTAX_UID,
+      frames,
+      bitsAllocated: 1,
+    });
+
+    // 21 pixels -> 3 bytes, with no per-frame byte alignment
+    expect(pixelData.length).toBe(3);
+    const decoded = getBitmapFramesFromDataset({
+      NumberOfFrames: 3,
+      Rows: 1,
+      Columns: 7,
+      BitsAllocated: 1,
+      PixelData: pixelData,
+    }).frames;
+    expect(decoded.map((f) => Array.from(f))).toEqual(
+      frames.map((f) => Array.from(f))
+    );
   });
 
   it('concatenates 8-bit frames as OB', () => {

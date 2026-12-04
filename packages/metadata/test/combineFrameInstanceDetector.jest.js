@@ -7,7 +7,7 @@
  */
 
 import { describe, it, expect, beforeEach } from '@jest/globals';
-import dcmjs from 'dcmjs';
+import { DicomDict } from '@dcmjs-org/legacy';
 import { getMetaData, removeAllProviders } from '../src/metaData';
 import { registerDefaultProviders } from '../src/registerDefaultProviders';
 import {
@@ -21,7 +21,7 @@ import { MetadataModules } from '../src/enums';
 const BASE_IMAGE_ID = 'wadouri:https://example.com/nm.dcm';
 
 function writePart10(dataset) {
-  const dicomDict = new dcmjs.data.DicomDict({
+  const dicomDict = new DicomDict({
     '00020002': { vr: 'UI', Value: ['1.2.840.10008.5.1.4.1.1.20'] },
     '00020003': { vr: 'UI', Value: ['1.2.3.4'] },
     '00020010': { vr: 'UI', Value: ['1.2.840.10008.1.2.1'] },
@@ -60,8 +60,8 @@ describe('combineFrameInstance with a DetectorInformationSequence', () => {
 
     expect(imagePlane.rows).toBe(64);
     expect(imagePlane.imageOrientationPatient).toEqual([1, 0, 0, 0, 1, 0]);
-    expect(imagePlane.imagePositionPatient).toEqual([0, 0, 0]);
-    expect(imagePlane.usingDefaultValues).toBe(true);
+    // A frame with no position gets [0, 0, frameNumber]
+    expect(imagePlane.imagePositionPatient).toEqual([0, 0, 2]);
   });
 
   it('ignores an empty position and orientation in the detector item', async () => {

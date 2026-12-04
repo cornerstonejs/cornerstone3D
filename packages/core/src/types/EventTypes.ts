@@ -15,6 +15,12 @@ import type { ColormapPublic } from './Colormap';
 import type IVolumeViewport from './IVolumeViewport';
 import type { ActorEntry } from './IActor';
 import type { ViewportFidelityState } from './ViewportFidelity';
+import type {
+  GpuMemoryCalibratedEventDetail,
+  GpuMemoryFailureEventDetail,
+  GpuMemoryLimitChangedEventDetail,
+  WebGLAvailabilityChangedEventDetail,
+} from './GpuMemory';
 
 /**
  * CAMERA_MODIFIED Event's data
@@ -61,6 +67,13 @@ interface VoiModifiedEventDetail {
   volumeId?: string;
   /** VOILUTFunction */
   VOILUTFunction?: VOILUTFunctionType;
+  /**
+   * True when a VOI LUT Sequence (0028,3010) of the file controls the display.
+   * The range is then the input domain of the curve, and the VOI LUT Function
+   * does not apply. A colorbar that draws a ramp from the range and the
+   * function shows a curve that the viewport does not use.
+   */
+  voiLUTSequenceApplied?: boolean;
   /** inverted */
   invert?: boolean;
   /** Indicates if the 'invert' state has changed from the previous state */
@@ -495,6 +508,20 @@ type StackScrollOutOfBoundsEvent =
 type VolumeScrollOutOfBoundsEvent =
   CustomEventType<VolumeScrollOutOfBoundsEventDetail>;
 
+/** GPU_MEMORY_FAILURE event type */
+type GpuMemoryFailureEvent = CustomEventType<GpuMemoryFailureEventDetail>;
+
+/** GPU_MEMORY_LIMIT_CHANGED event type */
+type GpuMemoryLimitChangedEvent =
+  CustomEventType<GpuMemoryLimitChangedEventDetail>;
+
+/** GPU_MEMORY_CALIBRATED event type */
+type GpuMemoryCalibratedEvent = CustomEventType<GpuMemoryCalibratedEventDetail>;
+
+/** WEBGL_AVAILABILITY_CHANGED event type */
+type WebGLAvailabilityChangedEvent =
+  CustomEventType<WebGLAvailabilityChangedEventDetail>;
+
 /**
  * ACTORS_CHANGED Event's data
  */
@@ -569,4 +596,12 @@ export type {
   StackScrollOutOfBoundsEventDetail,
   CameraResetEvent,
   CameraResetEventDetail,
+  GpuMemoryFailureEvent,
+  GpuMemoryFailureEventDetail,
+  GpuMemoryLimitChangedEvent,
+  GpuMemoryLimitChangedEventDetail,
+  GpuMemoryCalibratedEvent,
+  GpuMemoryCalibratedEventDetail,
+  WebGLAvailabilityChangedEvent,
+  WebGLAvailabilityChangedEventDetail,
 };
