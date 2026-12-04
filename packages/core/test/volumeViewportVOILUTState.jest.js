@@ -50,6 +50,17 @@ describe('BaseVolumeViewport.getVOILUTState', () => {
     });
   });
 
+  it('returns the state at mount, before any setVOI or VOI_MODIFIED', () => {
+    const viewport = legacyViewport({ voiLUT });
+
+    viewport._recordVolumeVOICurves(viewport.getActors());
+
+    expect(viewport.getVOILUTState()).toEqual({
+      VOILUTFunction: 'LINEAR',
+      voiLUTSequenceApplied: true,
+    });
+  });
+
   it('reports each volume by the curve on its own actor', () => {
     const viewport = legacyViewport({ voiLUT }, ['A', 'B']);
 

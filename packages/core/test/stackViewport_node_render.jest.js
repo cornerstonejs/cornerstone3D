@@ -192,7 +192,7 @@ describe('stackViewport_node_render', function () {
       );
     });
 
-    it('getVOILUTState returns the state of VOI_MODIFIED before any event', async () => {
+    it('getVOILUTState returns the state of VOI_MODIFIED to a listener that attaches after the load', async () => {
       const ids = await loadFrames('cpuGetter', [
         { voiLUT: lutA, voiLUTFunction: 'LINEAR_EXACT' },
       ]);
