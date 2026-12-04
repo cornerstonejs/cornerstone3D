@@ -54,6 +54,31 @@ function getLut(image: IImage, viewport: CPUFallbackViewport) {
 }
 
 /**
+ * Writes the display values of a color image into an RGBA buffer, with no
+ * canvas. The alpha of each pixel is 255.
+ */
+export function fillColorImageData(
+  image: IImage,
+  viewport: CPUFallbackViewport,
+  data: Uint8ClampedArray
+): void {
+  // Get the lut to use
+  const start = now();
+  const colorLUT = getLut(image, viewport);
+
+  image.stats = image.stats || {};
+  image.stats.lastLutGenerateTime = now() - start;
+
+  // The color image voi/invert has been modified - apply the lut to the underlying
+  // Pixel data and put it into the renderCanvas
+  if (image.rgba) {
+    storedRGBAPixelDataToCanvasImageData(image, colorLUT, data);
+  } else {
+    storedColorPixelDataToCanvasImageData(image, colorLUT, data);
+  }
+}
+
+/**
  * Returns an appropriate canvas to render the Image. If the canvas available in the cache is appropriate
  * it is returned, otherwise adjustments are made. It also sets the color transfer functions.
  *
@@ -114,33 +139,12 @@ function getRenderCanvas(
     initializeRenderCanvas(enabledElement, image);
   }
 
-  // Get the lut to use
-  let start = now();
-  const colorLUT = getLut(image, enabledElement.viewport);
-
-  image.stats = image.stats || {};
-  image.stats.lastLutGenerateTime = now() - start;
-
   const renderCanvasData = enabledElement.renderingTools.renderCanvasData;
   const renderCanvasContext = enabledElement.renderingTools.renderCanvasContext;
 
-  // The color image voi/invert has been modified - apply the lut to the underlying
-  // Pixel data and put it into the renderCanvas
-  if (image.rgba) {
-    storedRGBAPixelDataToCanvasImageData(
-      image,
-      colorLUT,
-      renderCanvasData.data
-    );
-  } else {
-    storedColorPixelDataToCanvasImageData(
-      image,
-      colorLUT,
-      renderCanvasData.data
-    );
-  }
+  fillColorImageData(image, enabledElement.viewport, renderCanvasData.data);
 
-  start = now();
+  const start = now();
   renderCanvasContext.putImageData(renderCanvasData, 0, 0);
   image.stats.lastPutImageDataTime = now() - start;
 

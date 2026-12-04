@@ -114,6 +114,7 @@ import resetCamera from './helpers/cpuFallback/rendering/resetCamera';
 import { Transform } from './helpers/cpuFallback/rendering/transform';
 import type vtkRenderer from '@kitware/vtk.js/Rendering/Core/Renderer';
 import uuidv4 from '../utilities/uuidv4';
+import markImagePreScaled from '../utilities/markImagePreScaled';
 import getSpacingInNormalDirection from '../utilities/getSpacingInNormalDirection';
 import getClosestImageId from '../utilities/getClosestImageId';
 import { adjustInitialViewUp } from '../utilities/adjustInitialViewUp';
@@ -2786,7 +2787,7 @@ class StackViewport extends Viewport {
   };
 
   private _setCSImage = (image) => {
-    image.isPreScaled = image.preScale?.scaled;
+    markImagePreScaled(image);
     this.csImage = image;
   };
 

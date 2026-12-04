@@ -12,6 +12,7 @@ import VOILUTFunctionType from '../../../../enums/VOILUTFunctionType';
 import { getValidVOILUTFunction } from '../../../../utilities/voiLUTFunction';
 import type {
   ColormapPublic,
+  CPUFallbackColormap,
   IImage,
   CPUFallbackEnabledElement,
   CPUFallbackViewport,
@@ -79,28 +80,7 @@ function getRenderCanvas(
 
   const renderCanvas = enabledElement.renderingTools.renderCanvas;
 
-  let colormap =
-    enabledElement.viewport.colormap || enabledElement.options.colormap;
-
-  if (enabledElement.options && enabledElement.options.colormap) {
-    log.warn(
-      'enabledElement.options.colormap is deprecated. Use enabledElement.viewport.colormap instead'
-    );
-  }
-  if (colormap && typeof colormap === 'string') {
-    colormap = colors.resolveCPUFallbackColormap(colormap);
-  } else if (
-    colormap &&
-    typeof colormap === 'object' &&
-    typeof colormap.getId !== 'function'
-  ) {
-    colormap = colors.resolveCPUFallbackColormap(colormap as ColormapPublic);
-  }
-
-  if (!colormap) {
-    throw new Error('renderPseudoColorImage: colormap not found.');
-  }
-
+  const colormap = resolveColormap(enabledElement);
   const colormapId = colormap.getId();
 
   if (
@@ -122,8 +102,70 @@ function getRenderCanvas(
     initializeRenderCanvas(enabledElement, image);
   }
 
+  const renderCanvasData = enabledElement.renderingTools.renderCanvasData;
+  const renderCanvasContext = enabledElement.renderingTools.renderCanvasContext;
+
+  fillPseudoColorImageData(
+    enabledElement,
+    colormap,
+    invalidated,
+    renderCanvasData.data
+  );
+
+  const start = now();
+  renderCanvasContext.putImageData(renderCanvasData, 0, 0);
+  image.stats.lastPutImageDataTime = now() - start;
+
+  return renderCanvas;
+}
+
+/**
+ * Gets the colormap of the viewport (or of the deprecated options.colormap)
+ * as a CPU fallback colormap object.
+ */
+export function resolveColormap(
+  enabledElement: CPUFallbackEnabledElement
+): CPUFallbackColormap {
+  let colormap =
+    enabledElement.viewport.colormap || enabledElement.options.colormap;
+
+  if (enabledElement.options && enabledElement.options.colormap) {
+    log.warn(
+      'enabledElement.options.colormap is deprecated. Use enabledElement.viewport.colormap instead'
+    );
+  }
+  if (colormap && typeof colormap === 'string') {
+    colormap = colors.resolveCPUFallbackColormap(colormap);
+  } else if (
+    colormap &&
+    typeof colormap === 'object' &&
+    typeof colormap.getId !== 'function'
+  ) {
+    colormap = colors.resolveCPUFallbackColormap(colormap as ColormapPublic);
+  }
+
+  if (!colormap) {
+    throw new Error('renderPseudoColorImage: colormap not found.');
+  }
+  return colormap as CPUFallbackColormap;
+}
+
+/**
+ * Writes the colormap values of an image into an RGBA buffer, with no canvas.
+ * The alpha of each pixel comes from the colormap. The color LUT is cached in
+ * enabledElement.renderingTools.
+ */
+export function fillPseudoColorImageData(
+  enabledElement: CPUFallbackEnabledElement,
+  colormap: CPUFallbackColormap,
+  invalidated: boolean,
+  data: Uint8ClampedArray
+): void {
+  const { image, viewport } = enabledElement;
+  image.stats = image.stats || {};
+  const colormapId = colormap.getId();
   // Get the lut to use
-  let start = now();
+  const start = now();
 
   if (
     !enabledElement.renderingTools.colorLUT ||
@@ -135,9 +177,6 @@ function getRenderCanvas(
     enabledElement.renderingTools.colormapId = colormapId;
   }
 
-  const renderCanvasData = enabledElement.renderingTools.renderCanvasData;
-  const renderCanvasContext = enabledElement.renderingTools.renderCanvasContext;
-  const { viewport } = enabledElement;
   const colorLUT = enabledElement.renderingTools.colorLUT;
 
   if (viewport.modality === 'PT') {
@@ -172,27 +211,15 @@ function getRenderCanvas(
       image,
       petVOILutFunction,
       colorLUT,
-      renderCanvasData.data
+      data
     );
   } else {
     const lut = getColormapLut(image, viewport, invalidated);
 
-    image.stats = image.stats || {};
     image.stats.lastLutGenerateTime = now() - start;
 
-    storedPixelDataToCanvasImageDataPseudocolorLUT(
-      image,
-      lut,
-      colorLUT,
-      renderCanvasData.data
-    );
+    storedPixelDataToCanvasImageDataPseudocolorLUT(image, lut, colorLUT, data);
   }
-
-  start = now();
-  renderCanvasContext.putImageData(renderCanvasData, 0, 0);
-  image.stats.lastPutImageDataTime = now() - start;
-
-  return renderCanvas;
 }
 
 /**

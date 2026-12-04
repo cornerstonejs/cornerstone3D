@@ -5,7 +5,7 @@
  * @memberof Polyfills
  */
 export default function (): number {
-  if (window.performance) {
+  if (globalThis.performance) {
     return performance.now();
   }
 
