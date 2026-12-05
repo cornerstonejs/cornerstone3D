@@ -288,23 +288,28 @@ export function getOpacityState(volumeActor): {
 /**
  * Returns the opacity of a sorted opacity mapping at a value, interpolated
  * linearly between mapping points and clamped to the first and last points,
- * as the scalar-opacity function evaluates it.
+ * as the scalar-opacity function evaluates it. Of points with the same value,
+ * the last one wins, as when they are added to the function in order.
  */
 function getMappingOpacity(sorted: OpacityMapping[], value: number): number {
-  if (value <= sorted[0].value) {
-    return sorted[0].opacity;
+  // The last point at or below the value
+  let i = sorted.length - 1;
+  while (i > 0 && sorted[i].value > value) {
+    i--;
   }
-  for (let i = 1; i < sorted.length; i++) {
-    const { value: x1, opacity: y1 } = sorted[i];
-    if (value === x1) {
-      return y1;
+  if (sorted[i].value > value) {
+    // Below the first point: the last point with the first value
+    while (i + 1 < sorted.length && sorted[i + 1].value === sorted[0].value) {
+      i++;
     }
-    if (value < x1) {
-      const { value: x0, opacity: y0 } = sorted[i - 1];
-      return y0 + ((y1 - y0) * (value - x0)) / (x1 - x0);
-    }
+    return sorted[i].opacity;
   }
-  return sorted[sorted.length - 1].opacity;
+  const next = sorted[i + 1];
+  if (!next || sorted[i].value === value) {
+    return sorted[i].opacity;
+  }
+  const { value: x0, opacity: y0 } = sorted[i];
+  return y0 + ((next.opacity - y0) * (value - x0)) / (next.value - x0);
 }
 
 /**
