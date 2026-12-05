@@ -286,6 +286,28 @@ export function getOpacityState(volumeActor): {
 }
 
 /**
+ * Returns the opacity of a sorted opacity mapping at a value, interpolated
+ * linearly between mapping points and clamped to the first and last points,
+ * as the scalar-opacity function evaluates it.
+ */
+function getMappingOpacity(sorted: OpacityMapping[], value: number): number {
+  if (value <= sorted[0].value) {
+    return sorted[0].opacity;
+  }
+  for (let i = 1; i < sorted.length; i++) {
+    const { value: x1, opacity: y1 } = sorted[i];
+    if (value === x1) {
+      return y1;
+    }
+    if (value < x1) {
+      const { value: x0, opacity: y0 } = sorted[i - 1];
+      return y0 + ((y1 - y0) * (value - x0)) / (x1 - x0);
+    }
+  }
+  return sorted[sorted.length - 1].opacity;
+}
+
+/**
  * Derives and applies the scalar-opacity function from an opacity spec, then stores the spec on
  * the actor so later overall/threshold/mapping changes can re-derive without flattening.
  */
@@ -308,8 +330,9 @@ function applyOpacitySpec(volumeActor, spec: OpacitySpec) {
       const delta = span * 0.001;
       ofun.addPoint(sorted[0].value, 0);
       ofun.addPoint(threshold - delta, 0);
+      ofun.addPoint(threshold, getMappingOpacity(sorted, threshold) * overall);
       sorted.forEach(({ value, opacity }) => {
-        if (value >= threshold) {
+        if (value > threshold) {
           ofun.addPoint(value, opacity * overall);
         }
       });
