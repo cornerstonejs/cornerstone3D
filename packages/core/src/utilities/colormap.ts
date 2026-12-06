@@ -292,23 +292,20 @@ export function getOpacityState(volumeActor): {
  * the last one wins, as when they are added to the function in order.
  */
 function getMappingOpacity(sorted: OpacityMapping[], value: number): number {
-  // The last point at or below the value
-  let i = sorted.length - 1;
-  while (i > 0 && sorted[i].value > value) {
+  // Of points with the same value keep the last one, as the vtk function does
+  const points = sorted.filter(
+    (point, k) => sorted[k + 1]?.value !== point.value
+  );
+  // The last point at or below the value, or the first point below it
+  let i = points.length - 1;
+  while (i > 0 && points[i].value > value) {
     i--;
   }
-  if (sorted[i].value > value) {
-    // Below the first point: the last point with the first value
-    while (i + 1 < sorted.length && sorted[i + 1].value === sorted[0].value) {
-      i++;
-    }
-    return sorted[i].opacity;
+  const { value: x0, opacity: y0 } = points[i];
+  const next = points[i + 1];
+  if (!next || x0 >= value) {
+    return y0;
   }
-  const next = sorted[i + 1];
-  if (!next || sorted[i].value === value) {
-    return sorted[i].opacity;
-  }
-  const { value: x0, opacity: y0 } = sorted[i];
   return y0 + ((next.opacity - y0) * (value - x0)) / (next.value - x0);
 }
 

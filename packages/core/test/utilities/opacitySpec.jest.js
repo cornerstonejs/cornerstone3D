@@ -188,6 +188,24 @@ describe('opacity spec (overall x mapping, threshold cutoff)', () => {
     expect(ofun.getValue(0.5)).toBe(0);
   });
 
+  it('uses the last of mapping points with the same value after a threshold between points', () => {
+    const actor = createActor([0, 3]);
+    updateOpacityMapping(actor, [
+      { value: 0, opacity: 0 },
+      { value: 1, opacity: 0 },
+      { value: 1, opacity: 1 },
+      { value: 2, opacity: 1 },
+    ]);
+
+    updateThreshold(actor, 0.5);
+
+    const ofun = actor.getProperty().getScalarOpacity(0);
+    expect(ofun.getValue(0.5)).toBeCloseTo(0.5, 6);
+    expect(ofun.getValue(0.75)).toBeCloseTo(0.75, 6);
+    expect(ofun.getValue(1)).toBeCloseTo(1, 6);
+    expect(ofun.getValue(0.4)).toBe(0);
+  });
+
   it('uses the last of mapping points with the first value below the first point', () => {
     const actor = createActor([-1, 3]);
     updateOpacityMapping(actor, [
