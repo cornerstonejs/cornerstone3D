@@ -706,6 +706,44 @@ abstract class BaseTool {
   }
 
   /**
+   * The needsUpdate test of an area ROI for ensureCachedStatsTargets: the
+   * stats need computing when the units are missing, or when the entry was
+   * restored from an SR without the intensity statistics (an SR written
+   * before they were stored).  A computed entry always has a statsArray, so
+   * this does not recompute an ROI whose statistics cannot be computed.
+   */
+  protected areaStatsNeedUpdate = (stats): boolean =>
+    stats.areaUnit == null || (stats.mean == null && !stats.statsArray);
+
+  /**
+   * After the stats of restored entries are recomputed, puts the values that
+   * the SR stored back over the computed ones, so the viewer shows the stored
+   * values and the computed values only fill in what the SR left out.
+   *
+   * @param cachedStats - the annotation's cachedStats, after the computation
+   * @param stored - the entries as they were before the computation
+   */
+  protected keepStoredStats(
+    cachedStats: Record<string, unknown>,
+    stored: Record<string, unknown>
+  ): void {
+    for (const [targetId, entry] of Object.entries(stored ?? {})) {
+      const storedStats = entry as Record<string, unknown>;
+      // Only an SR-restored entry with units: one without units is fully
+      // recomputed, as before.
+      if (storedStats?.areaUnit == null || storedStats.statsArray) {
+        continue;
+      }
+      const target = (cachedStats[targetId] ??= {}) as Record<string, unknown>;
+      for (const [key, value] of Object.entries(storedStats)) {
+        if (value != null) {
+          target[key] = value;
+        }
+      }
+    }
+  }
+
+  /**
    * Undoes an action
    */
   public undo() {
