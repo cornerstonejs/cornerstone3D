@@ -723,16 +723,14 @@ class CircleROITool extends AnnotationTool {
       const { centerPointRadius } = this.configuration;
 
       // If cachedStats does not exist for one of the measurement targets, or
-      // the unit is missing (as part of import/hydration etc.), force to
-      // recalculate the stats from the points.  Every filtered target gets
+      // the unit or the intensity statistics are missing (as part of
+      // import/hydration etc.), force to recalculate the stats from the
+      // points, keeping the values an SR stored.  Every filtered target gets
       // seeded here, so a single (eg fusion) viewport computes the stats for
       // all of them even when no other viewport has done so.
+      const storedStats = { ...data.cachedStats };
       if (
-        this.ensureCachedStatsTargets(
-          data,
-          targetIds,
-          (stats) => stats.areaUnit == null
-        )
+        this.ensureCachedStatsTargets(data, targetIds, this.areaStatsNeedUpdate)
       ) {
         this._calculateCachedStats(
           annotation,
@@ -740,6 +738,7 @@ class CircleROITool extends AnnotationTool {
           renderingEngine,
           enabledElement
         );
+        this.keepStoredStats(data.cachedStats, storedStats);
       } else if (annotation.invalidated) {
         // A change - recompute (throttled, so slow stats are not recomputed
         // every frame during a drag).  Clearing stale targets and rebuilding

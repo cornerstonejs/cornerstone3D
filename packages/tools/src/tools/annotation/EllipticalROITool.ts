@@ -808,12 +808,11 @@ class EllipticalROITool extends AnnotationTool {
       );
 
       const { centerPointRadius } = this.configuration;
-      // If cachedStats does not exist, or the unit is missing (as part of import/hydration etc.),
-      // force to recalculate the stats from the points
-      if (
-        !data.cachedStats[targetId] ||
-        data.cachedStats[targetId].areaUnit == null
-      ) {
+      // If cachedStats does not exist, or the unit or the intensity statistics
+      // are missing (as part of import/hydration etc.), force to recalculate
+      // the stats from the points, keeping the values an SR stored.
+      const storedStats = data.cachedStats[targetId];
+      if (!storedStats || this.areaStatsNeedUpdate(storedStats)) {
         data.cachedStats[targetId] = {
           Modality: null,
           area: null,
@@ -824,6 +823,7 @@ class EllipticalROITool extends AnnotationTool {
         };
 
         this._calculateCachedStats(annotation, viewport, renderingEngine);
+        this.keepStoredStats(data.cachedStats, { [targetId]: storedStats });
       } else if (annotation.invalidated) {
         this._throttledCalculateCachedStats(
           annotation,
