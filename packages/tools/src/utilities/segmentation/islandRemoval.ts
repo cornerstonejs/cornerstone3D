@@ -122,7 +122,7 @@ export default class IslandRemoval {
       ? segmentationVoxels
       : VoxelManager.createRLEHistoryVoxelManager(segmentationVoxelManager);
 
-    const { segmentIndex = 1, previewSegmentIndex = 1 } = options;
+    const { segmentIndex = 1, previewSegmentIndex = segmentIndex } = options;
     const clickedPoints =
       options.points || segmentationVoxelManager.getPoints();
     if (!clickedPoints?.length) {
