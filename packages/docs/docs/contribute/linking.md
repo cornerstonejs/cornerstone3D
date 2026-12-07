@@ -13,10 +13,10 @@ Also, sometimes you may want to link the external packages to include libraries 
 your build that are not direct dependencies but are dynamically loaded. See the externals/README.md
 file for details.
 
-## Yarn Link
+## pnpm Link
 
 There are various ways to link to a package. The most common way is to use
-[`yarn link`](https://classic.yarnpkg.com/en/docs/cli/link).
+[`pnpm link`](https://pnpm.io/cli/link).
 
 This guide explains how to link local Cornerstone libraries for development with OHIF.
 
@@ -24,49 +24,50 @@ This guide explains how to link local Cornerstone libraries for development with
 
 - Local clone of OHIF Viewer
 - Local clone of desired Cornerstone libraries (@cornerstonejs/core, @cornerstonejs/tools, etc.)
-- Yarn package manager
+- pnpm package manager (the version is pinned via `packageManager` in `package.json`, so Corepack picks it up)
 
 ## Steps to Link Libraries
 
-1. **Prepare the Cornerstone Library**
+1. **Build the Cornerstone Library**
 
-   Navigate to the Cornerstone library directory you want to link (e.g., @cornerstonejs/core):
+   Navigate to the Cornerstone library directory you want to link (e.g., @cornerstonejs/core)
+   and build it in watch mode to ensure the latest changes are available:
 
    ```bash
    cd packages/core
+   pnpm run build:esm:watch
    ```
 
-   Unlink any existing links first:
-
-   ```bash
-   yarn unlink
-   ```
-
-   Create the link:
-
-   ```bash
-   yarn link
-   ```
-
-   Build the package to ensure latest changes:
-
-   ```bash
-   yarn dev
-   ```
+   This keeps watching for changes, so leave it running.
 
 2. **Link in OHIF**
 
-   In your OHIF project directory:
+   In your OHIF project directory, link the library by its path:
 
    ```bash
-   yarn link @cornerstonejs/core
+   pnpm link <path-to-cornerstone3D>/packages/core
    ```
 
    Start OHIF:
 
    ```bash
-   yarn dev
+   pnpm run dev
    ```
+
+## Linking All Packages at Once
+
+To link all of the Cornerstone packages into an OHIF checkout in one go, run the following
+from the root of the Cornerstone3D repository:
+
+```bash
+node scripts/link-ohif-cornerstone-node-modules.mjs <ohif-dir>
+```
+
+This replaces the packages in `<ohif-dir>/node_modules/@cornerstonejs/` with symlinks to
+the packages in this repository (this is what the OHIF downstream CI uses). The linked
+packages must be built first: run `pnpm run build:esm` at the root of this repository to
+build all of them. A later `pnpm install` in OHIF can restore the installed packages;
+run the script again afterwards.
 
 ## Working with Multiple Libraries
 
@@ -74,37 +75,34 @@ You can link multiple Cornerstone libraries simultaneously. For example, to link
 
 ```bash
 # In cornerstone/packages/core
-yarn unlink
-yarn link
-yarn dev
+pnpm run build:esm:watch
 
 # In cornerstone/packages/tools
-yarn unlink
-yarn link
-yarn dev
+pnpm run build:esm:watch
 
 # In OHIF
-yarn link @cornerstonejs/core
-yarn link @cornerstonejs/tools
+pnpm link <path-to-cornerstone3D>/packages/core
+pnpm link <path-to-cornerstone3D>/packages/tools
 ```
 
 ## Verifying the Link
 
 1. Make a visible change in the linked library (e.g., modify a line width in tools)
-2. Rebuild the library using `yarn dev`
+2. Wait for `pnpm run build:esm:watch` in the library to rebuild it
 3. The changes should reflect in OHIF automatically
 
 ## Important Notes
 
-- Always run `yarn dev` in the Cornerstone library after making changes
+- Keep `pnpm run build:esm:watch` running in the Cornerstone library while you make changes
 - Due to ESM migration in Cornerstone 3D 2.0, linking process is simpler than before
-- Remove links when finished using `yarn unlink` in both projects
+- Remove links when finished using `pnpm unlink @cornerstonejs/core` (and the other linked packages) in OHIF, which also reinstalls the packages
+- `pnpm link` adds a `link:` dependency to OHIF's `package.json`, an `overrides` entry in OHIF's `pnpm-workspace.yaml`, and updates its lockfile. Do not commit these changes in OHIF: run `pnpm unlink @cornerstonejs/core` (and the other linked packages) before committing
 
 ## Troubleshooting
 
 If changes aren't reflecting:
 
-1. Ensure the library is rebuilt (`yarn dev`)
+1. Ensure the library is rebuilt (`pnpm run build:esm:watch`)
 2. Check the console for any linking errors
 3. Verify the correct library version is linked using the browser console
 
@@ -114,8 +112,8 @@ If changes aren't reflecting:
 
 ## Tips
 
-1. `yarn link` is actually a symlink between packages. If your linking is not working,
-   check out the `node_modules` in the `Cornerstone3D` directory to see if the symlink
+1. `pnpm link` is actually a symlink between packages. If your linking is not working,
+   check out the `node_modules` in the OHIF directory to see if the symlink
    has been created (the updated source code - not the dist - is available in the `node_modules`).
 
 2. If your `debugger` is not hitting, you might want to change the `mode` setting

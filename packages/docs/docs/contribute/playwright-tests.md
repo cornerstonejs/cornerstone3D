@@ -220,7 +220,7 @@ By default, Playwright builds the examples in `playwright.globalSetup.ts` when i
 If you want to serve the examples manually during development, you can run the same command yourself and then tell Playwright to reuse the existing server:
 
 ```bash
-yarn run build-and-serve-static-examples
+pnpm run build-and-serve-static-examples
 PLAYWRIGHT_REUSE_EXISTING_SERVER=true ./scripts/run-playwright.sh
 ```
 
