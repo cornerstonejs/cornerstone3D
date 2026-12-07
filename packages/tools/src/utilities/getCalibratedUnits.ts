@@ -135,8 +135,6 @@ const getCalibratedLengthUnitsAndScale = (image, handles: IndexHandles) => {
       unit = UNIT_MAPPING[region.physicalUnitsXDirection] || 'unknown';
       areaUnit = unit + SQUARE;
     }
-  } else if (calibration.scale) {
-    scale = calibration.scale;
   }
 
   return {

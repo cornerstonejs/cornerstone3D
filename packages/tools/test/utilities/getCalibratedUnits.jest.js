@@ -136,6 +136,22 @@ describe('getCalibratedUnits', function () {
       expect(calibrate.areaUnit).toBe('mm\xb2');
       expect(area).toBeCloseTo(100, 6);
     });
+
+    it('applies a user calibration scale to both axes', () => {
+      const image = {
+        calibration: { type: CalibrationTypes.USER, scale: 2 },
+        hasPixelSpacing: true,
+        spacing: [0.5, 0.5, 1],
+      };
+      const { scale, scaleY } = getCalibratedLengthUnitsAndScale(image, []);
+      expect(scale).toBe(4);
+      expect(scaleY).toBe(4);
+
+      // 10 x 10 world is 20 x 20 pixels; each side is 20 * 0.5 / 2 = 5 mm
+      const { area, calibrate } = areaOf(image, 20, 30);
+      expect(calibrate.areaUnit).toBe('mm\xb2 User');
+      expect(area).toBeCloseTo(25, 6);
+    });
   });
 
   describe('ECG region lengths', () => {

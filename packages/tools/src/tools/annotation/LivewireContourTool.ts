@@ -3,7 +3,6 @@ import {
   getEnabledElement,
   utilities as csUtils,
   VolumeViewport,
-  utilities,
   triggerEvent,
   eventTarget,
 } from '@cornerstonejs/core';
