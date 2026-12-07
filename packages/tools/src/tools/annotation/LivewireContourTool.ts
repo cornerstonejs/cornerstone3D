@@ -1099,12 +1099,10 @@ class LivewireContourTool extends ContourSegmentationBaseTool {
       }
 
       const { metadata } = image;
-      const canvasCoordinates = points.map((p) => viewport.worldToCanvas(p));
-
       const { calibrate, area } = this.getCalibratedContourArea(
         viewport,
         image,
-        canvasCoordinates
+        points
       );
 
       cachedStats[targetId] = {

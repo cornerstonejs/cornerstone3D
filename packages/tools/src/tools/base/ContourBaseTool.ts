@@ -27,8 +27,6 @@ import {
   getCalibratedWorldArea,
 } from '../../utilities/getCalibratedUnits';
 
-const { transformWorldToIndex } = cornerstoneUtilities;
-
 const cs3dLogger = cornerstoneUtilities.logger.toolsLog.getLogger(
   'tools.base.ContourBaseTool'
 );
@@ -50,21 +48,32 @@ abstract class ContourBaseTool extends AnnotationTool {
    * same one that `calculateLengthInIndex` applies to lengths, so the area
    * agrees with the perimeter and with the areas of the other ROI tools.
    *
-   * @param canvasCoordinates - the contour polyline, in canvas coordinates
+   * The calibration comes from the index bounding box of the contour. An
+   * ultrasound region is a rectangle on the index axes, so a region that
+   * holds the two corners of this box holds every point of the contour, at
+   * any rotation of the viewport. Each region thus needs only two tests.
+   *
+   * @param points - the contour polyline, in world coordinates
    * @returns the result of `getCalibratedLengthUnitsAndScale` for the
    *   bounding box of the contour, and the calibrated area
    */
   protected getCalibratedContourArea(
     viewport: Types.IViewport,
     image: Types.IImageData | Types.CPUIImageData,
-    canvasCoordinates: Types.Point2[]
+    points: Types.Point3[]
   ) {
     const { imageData } = image;
-    const { minX, minY, maxX, maxY } = math.polyline.getAABB(canvasCoordinates);
+    const { minX, minY, maxX, maxY } = math.polyline.getAABB(
+      points.map((point) => imageData.worldToIndex(point) as Types.Point3)
+    );
     const calibrate = getCalibratedLengthUnitsAndScale(image, [
-      transformWorldToIndex(imageData, viewport.canvasToWorld([minX, minY])),
-      transformWorldToIndex(imageData, viewport.canvasToWorld([maxX, maxY])),
+      [minX, minY],
+      [maxX, maxY],
     ]);
+
+    const canvasCoordinates = points.map((point) =>
+      viewport.worldToCanvas(point)
+    );
 
     // The world size of one canvas pixel, at the first point of the contour.
     const [x, y] = canvasCoordinates[0];

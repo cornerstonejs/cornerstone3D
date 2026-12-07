@@ -174,12 +174,16 @@ describe('getCalibratedUnits', function () {
   });
 
   describe('ContourBaseTool.getCalibratedContourArea', () => {
-    // A square from `min` to `max` in canvas coordinates, which are also the
-    // world coordinates. The image index is the world point over `spacing`.
-    const areaOf = (image, min, max) =>
-      ContourBaseTool.prototype.getCalibratedContourArea.call(
+    // A world square from `min` to `max`, on a viewport that turns the world
+    // by `angle`. The image index is the world point over `spacing`.
+    const areaOf = (image, min, max, angle = 0) => {
+      const [c, s] = [Math.cos(angle), Math.sin(angle)];
+      return ContourBaseTool.prototype.getCalibratedContourArea.call(
         null,
-        { canvasToWorld: ([x, y]) => [x, y, 0] },
+        {
+          worldToCanvas: ([x, y]) => [c * x - s * y, s * x + c * y],
+          canvasToWorld: ([x, y]) => [c * x + s * y, c * y - s * x, 0],
+        },
         {
           ...image,
           imageData: {
@@ -187,12 +191,13 @@ describe('getCalibratedUnits', function () {
           },
         },
         [
-          [min, min],
-          [max, min],
-          [max, max],
-          [min, max],
+          [min, min, 0],
+          [max, min, 0],
+          [max, max, 0],
+          [min, max, 0],
         ]
       );
+    };
     const usImage = (spacing) => ({
       calibration: { sequenceOfUltrasoundRegions },
       spacing,
@@ -202,6 +207,19 @@ describe('getCalibratedUnits', function () {
       const { area, calibrate } = areaOf(usImage([1, 1, 1]), 20, 30);
       expect(calibrate.areaUnit).toBe('cm\xb2 US Region');
       // 100 pixels of 2 cm x 4 cm
+      expect(area).toBeCloseTo(800, 6);
+    });
+
+    it('finds the ultrasound region on a rotated viewport', () => {
+      // At 45°, the screen box of index (18..28) reaches index 13, outside
+      // the region that starts at 15; the contour itself stays inside.
+      const { area, calibrate } = areaOf(
+        usImage([1, 1, 1]),
+        18,
+        28,
+        Math.PI / 4
+      );
+      expect(calibrate.areaUnit).toBe('cm\xb2 US Region');
       expect(area).toBeCloseTo(800, 6);
     });
 

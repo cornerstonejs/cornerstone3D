@@ -805,7 +805,7 @@ class PlanarFreehandROITool extends ContourSegmentationBaseTool {
         modalityUnitOptions
       );
       const { calibrate: calibratedScale, area } =
-        this.getCalibratedContourArea(viewport, image, canvasCoordinates);
+        this.getCalibratedContourArea(viewport, image, points);
 
       const statsArgs = {
         targetId,
