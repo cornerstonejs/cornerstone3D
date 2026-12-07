@@ -1,6 +1,7 @@
 import { Enums } from '@cornerstonejs/core';
 import { getCalibratedLengthUnitsAndScale } from '../../src/utilities/getCalibratedUnits';
 import BaseTool from '../../src/tools/base/BaseTool';
+import ContourBaseTool from '../../src/tools/base/ContourBaseTool';
 
 const { CalibrationTypes } = Enums;
 
@@ -76,6 +77,64 @@ describe('getCalibratedUnits', function () {
       const { unit, scale, scaleY } = calibrate;
       expect(unit).toBe('mm');
       expect(scale).toBe(0.5);
+    });
+  });
+
+  describe('ContourBaseTool.getCalibratedContourArea', () => {
+    // A square from `min` to `max` in canvas coordinates, which are also the
+    // world coordinates. The image index is the world point over `spacing`.
+    const areaOf = (image, min, max) =>
+      ContourBaseTool.prototype.getCalibratedContourArea.call(
+        null,
+        { canvasToWorld: ([x, y]) => [x, y, 0] },
+        {
+          ...image,
+          imageData: {
+            worldToIndex: (p) => p.map((v, i) => v / image.spacing[i]),
+          },
+        },
+        [
+          [min, min],
+          [max, min],
+          [max, max],
+          [min, max],
+        ]
+      );
+    const usImage = (spacing) => ({
+      calibration: { sequenceOfUltrasoundRegions },
+      spacing,
+    });
+
+    it('gives the area in the unit of the ultrasound region', () => {
+      const { area, calibrate } = areaOf(usImage([1, 1, 1]), 20, 30);
+      expect(calibrate.areaUnit).toBe('cm\xb2 US Region');
+      // 100 pixels of 2 cm x 4 cm
+      expect(area).toBeCloseTo(800, 6);
+    });
+
+    it('applies the i and j spacings separately', () => {
+      // 10 x 10 world is 10 x 5 pixels, at index (40..50, 20..25)
+      const { area, calibrate } = areaOf(usImage([1, 2, 1]), 40, 50);
+      expect(calibrate.areaUnit).toBe('cm\xb2 US Region');
+      // 50 pixels of 2 cm x 4 cm
+      expect(area).toBeCloseTo(400, 6);
+    });
+
+    it('gives pixels for a region whose axes have different units', () => {
+      // Inside the seconds x hertz region
+      const { area, calibrate } = areaOf(usImage([1, 1, 1]), 16, 19);
+      expect(calibrate.areaUnit).toBe('px\xb2');
+      expect(area).toBeCloseTo(9, 6);
+    });
+
+    it('gives the world area for an image without calibration', () => {
+      const { area, calibrate } = areaOf(
+        { hasPixelSpacing: true, spacing: [2, 2, 1] },
+        20,
+        30
+      );
+      expect(calibrate.areaUnit).toBe('mm\xb2');
+      expect(area).toBeCloseTo(100, 6);
     });
   });
 

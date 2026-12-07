@@ -8,8 +8,6 @@ import {
 import type { Types } from '@cornerstonejs/core';
 import { vec3 } from 'gl-matrix';
 
-import { getCalibratedLengthUnitsAndScale } from '../../utilities/getCalibratedUnits';
-import * as math from '../../utilities/math';
 import { polyline } from '../../utilities/math';
 import { filterAnnotationsForDisplay } from '../../utilities/planar';
 import throttle from '../../utilities/throttle';
@@ -806,57 +804,8 @@ class PlanarFreehandROITool extends ContourSegmentationBaseTool {
         annotation.metadata.referencedImageId,
         modalityUnitOptions
       );
-      const polyline = data.contour.polyline;
-      const numPoints = polyline.length;
-      const projectedPolyline = new Array(numPoints);
-
-      for (let i = 0; i < numPoints; i++) {
-        projectedPolyline[i] = viewport.worldToCanvas(polyline[i]);
-      }
-
-      const {
-        maxX: canvasMaxX,
-        maxY: canvasMaxY,
-        minX: canvasMinX,
-        minY: canvasMinY,
-      } = math.polyline.getAABB(projectedPolyline);
-
-      const topLeftBBWorld = viewport.canvasToWorld([canvasMinX, canvasMinY]);
-
-      const topLeftBBIndex = csUtils.transformWorldToIndex(
-        imageData,
-        topLeftBBWorld
-      );
-
-      const bottomRightBBWorld = viewport.canvasToWorld([
-        canvasMaxX,
-        canvasMaxY,
-      ]);
-
-      const bottomRightBBIndex = csUtils.transformWorldToIndex(
-        imageData,
-        bottomRightBBWorld
-      );
-
-      const handles = [topLeftBBIndex, bottomRightBBIndex];
-
-      const calibratedScale = getCalibratedLengthUnitsAndScale(image, handles);
-
-      // Using an arbitrary start point (canvasPoint), calculate the
-      // mm spacing for the canvas in the X and Y directions.
-      const canvasPoint = canvasCoordinates[0];
-      const originalWorldPoint = viewport.canvasToWorld(canvasPoint);
-      const deltaXPoint = viewport.canvasToWorld([
-        canvasPoint[0] + 1,
-        canvasPoint[1],
-      ]);
-      const deltaYPoint = viewport.canvasToWorld([
-        canvasPoint[0],
-        canvasPoint[1] + 1,
-      ]);
-
-      const deltaInX = vec3.distance(originalWorldPoint, deltaXPoint);
-      const deltaInY = vec3.distance(originalWorldPoint, deltaYPoint);
+      const { calibrate: calibratedScale, area } =
+        this.getCalibratedContourArea(viewport, image, canvasCoordinates);
 
       const statsArgs = {
         targetId,
@@ -873,8 +822,7 @@ class PlanarFreehandROITool extends ContourSegmentationBaseTool {
         cachedStats,
         modalityUnit,
         calibratedScale,
-        deltaInX,
-        deltaInY,
+        area,
         // Voxel selection is driven by the annotation's own plane and
         // thickness, not by the viewport, so the annotation has to reach the
         // stats path. See updateClosedCachedStats.
@@ -913,16 +861,12 @@ class PlanarFreehandROITool extends ContourSegmentationBaseTool {
     modalityUnit,
     canvasCoordinates,
     calibratedScale,
-    deltaInX,
-    deltaInY,
+    area,
     annotation,
   }) {
     const { areaUnit, unit } = calibratedScale;
 
     const indexPoints = points.map((point) => imageData.worldToIndex(point));
-
-    // Convert from canvas_pixels ^2 to mm^2
-    const area = polyline.getArea(canvasCoordinates) * deltaInX * deltaInY;
 
     const perimeter = PlanarFreehandROITool.calculateLengthInIndex(
       calibratedScale,

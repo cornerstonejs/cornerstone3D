@@ -20,6 +20,11 @@ import updateContourPolyline from '../../utilities/contours/updateContourPolylin
 import getContourHolesDataCanvas from '../../utilities/contours/getContourHolesDataCanvas';
 import type { ContourWindingDirection } from '../../types/ContourAnnotation';
 import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
+import { vec3 } from 'gl-matrix';
+import * as math from '../../utilities/math';
+import { getCalibratedLengthUnitsAndScale } from '../../utilities/getCalibratedUnits';
+
+const { transformWorldToIndex } = cornerstoneUtilities;
 
 const cs3dLogger = cornerstoneUtilities.logger.toolsLog.getLogger(
   'tools.base.ContourBaseTool'
@@ -32,6 +37,52 @@ const cs3dLogger = cornerstoneUtilities.logger.toolsLog.getLogger(
 abstract class ContourBaseTool extends AnnotationTool {
   constructor(toolProps: PublicToolProps, defaultToolProps: ToolProps) {
     super(toolProps, defaultToolProps);
+  }
+
+  /**
+   * Gets the calibration and the area of a closed contour on one target image.
+   *
+   * The area is in the `areaUnit` of the calibration, for example cm² inside
+   * an ultrasound region or after a user calibration. The conversion is the
+   * same one that `calculateLengthInIndex` applies to lengths, so the area
+   * agrees with the perimeter and with the areas of the other ROI tools.
+   *
+   * @param canvasCoordinates - the contour polyline, in canvas coordinates
+   * @returns the result of `getCalibratedLengthUnitsAndScale` for the
+   *   bounding box of the contour, and the calibrated area
+   */
+  protected getCalibratedContourArea(
+    viewport: Types.IViewport,
+    image: Types.IImageData | Types.CPUIImageData,
+    canvasCoordinates: Types.Point2[]
+  ) {
+    const { imageData, spacing = [1, 1, 1] } = image;
+    const { minX, minY, maxX, maxY } = math.polyline.getAABB(canvasCoordinates);
+    const calibrate = getCalibratedLengthUnitsAndScale(image, [
+      transformWorldToIndex(imageData, viewport.canvasToWorld([minX, minY])),
+      transformWorldToIndex(imageData, viewport.canvasToWorld([maxX, maxY])),
+    ]);
+
+    // The world size of one canvas pixel, at the first point of the contour.
+    const [x, y] = canvasCoordinates[0];
+    const worldPoint = viewport.canvasToWorld([x, y]);
+    const deltaInX = vec3.distance(
+      worldPoint,
+      viewport.canvasToWorld([x + 1, y])
+    );
+    const deltaInY = vec3.distance(
+      worldPoint,
+      viewport.canvasToWorld([x, y + 1])
+    );
+    const worldArea =
+      math.polyline.getArea(canvasCoordinates) * deltaInX * deltaInY;
+
+    // World area to index area (spacing), then to the calibrated unit (scale).
+    const area =
+      worldArea /
+      (spacing[0] * calibrate.scale * spacing[1] * calibrate.scaleY);
+
+    return { calibrate, area };
   }
 
   static getContourSequence(toolData, metadataProvider) {

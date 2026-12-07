@@ -1,6 +1,10 @@
 import { Enums } from '@cornerstonejs/core';
+import type { Types } from '@cornerstonejs/core';
 
 const { CalibrationTypes } = Enums;
+
+/** Image index points, column first: `[i, j]` or `[i, j, k]`. */
+type IndexHandles = ReadonlyArray<Types.Point2 | Types.Point3>;
 const PIXEL_UNITS = 'px';
 const VOXEL_UNITS = 'voxels';
 /**
@@ -68,7 +72,7 @@ const types = [
  * @param image - to extract the calibration from
  * @returns Object containing the units, area units, and scale
  */
-const getCalibratedLengthUnitsAndScale = (image, handles) => {
+const getCalibratedLengthUnitsAndScale = (image, handles: IndexHandles) => {
   const { calibration, hasPixelSpacing, spacing = [1, 1, 1] } = image;
   let unit = hasPixelSpacing ? 'mm' : PIXEL_UNITS;
   const volumeUnit = hasPixelSpacing ? 'mm\xb3' : VOXEL_UNITS;
@@ -145,7 +149,7 @@ const getCalibratedLengthUnitsAndScale = (image, handles) => {
   };
 };
 
-const getCalibratedProbeUnitsAndValue = (image, handles) => {
+const getCalibratedProbeUnitsAndValue = (image, handles: IndexHandles) => {
   const [imageIndex] = handles;
   const { calibration } = image;
   let units = ['raw'];
