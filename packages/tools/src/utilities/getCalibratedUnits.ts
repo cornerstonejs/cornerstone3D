@@ -147,6 +147,29 @@ const getCalibratedLengthUnitsAndScale = (image, handles: IndexHandles) => {
   };
 };
 
+/**
+ * Converts an in-plane world area (mm²) to the `areaUnit` of `calibrate`.
+ *
+ * The world area divides by the i and j spacings to give pixels², then by
+ * `scale` (i) and `scaleY` (j). Because the result is a product, it does not
+ * depend on which world side pairs with i or j. A width/height pairing would
+ * matter only when the scale does not come from `spacing`: an ultrasound
+ * region, or a calibration with its own column/row pixel spacing.
+ *
+ * @param calibrate - the result of `getCalibratedLengthUnitsAndScale`
+ * @returns the area in the calibrated area unit
+ */
+const getCalibratedWorldArea = (
+  image,
+  calibrate: { scale: number; scaleY: number },
+  worldArea: number
+) => {
+  const { spacing = [1, 1, 1] } = image;
+  return (
+    worldArea / (spacing[0] * calibrate.scale * spacing[1] * calibrate.scaleY)
+  );
+};
+
 const getCalibratedProbeUnitsAndValue = (image, handles: IndexHandles) => {
   const [imageIndex] = handles;
   const { calibration } = image;
@@ -230,6 +253,7 @@ const getCalibratedAspect = (image) => image.calibration?.aspect || 1;
 
 export {
   getCalibratedLengthUnitsAndScale,
+  getCalibratedWorldArea,
   getCalibratedAspect,
   getCalibratedProbeUnitsAndValue,
 };

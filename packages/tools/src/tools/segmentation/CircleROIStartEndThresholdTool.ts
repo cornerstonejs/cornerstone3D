@@ -50,6 +50,7 @@ import {
 } from '../../utilities/math/circle';
 import {
   getCalibratedLengthUnitsAndScale,
+  getCalibratedWorldArea,
   getCalibratedAspect,
 } from '../../utilities/getCalibratedUnits';
 import { isViewportPreScaled } from '../../utilities/viewport/isViewportPreScaled';
@@ -670,11 +671,11 @@ class CircleROIStartEndThresholdTool extends CircleROITool {
       indexCoordinates
     );
     const aspect = getCalibratedAspect(image);
-    const { spacing = [1, 1, 1] } = image;
-    // shortcut: pairs width/height with the i/j spacing, exact only when the view is the acquisition plane.
-    const width = worldWidth / (spacing[0] * measureInfo.scale);
-    const height = worldHeight / (spacing[1] * measureInfo.scaleY);
-    const area = Math.abs(Math.PI * (width / 2) * (height / aspect / 2));
+    const area = Math.abs(
+      ((Math.PI / 4) *
+        getCalibratedWorldArea(image, measureInfo, worldWidth * worldHeight)) /
+        aspect
+    );
 
     const modalityUnitOptions = {
       isPreScaled: isViewportPreScaled(viewport, targetId),

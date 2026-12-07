@@ -1,5 +1,8 @@
 import { Enums } from '@cornerstonejs/core';
-import { getCalibratedLengthUnitsAndScale } from '../../src/utilities/getCalibratedUnits';
+import {
+  getCalibratedLengthUnitsAndScale,
+  getCalibratedWorldArea,
+} from '../../src/utilities/getCalibratedUnits';
 import BaseTool from '../../src/tools/base/BaseTool';
 import ContourBaseTool from '../../src/tools/base/ContourBaseTool';
 import HeightTool from '../../src/tools/annotation/HeightTool';
@@ -94,17 +97,29 @@ describe('getCalibratedUnits', function () {
     });
   });
 
+  describe('getCalibratedWorldArea', () => {
+    it('gives the world area for an image without calibration', () => {
+      const image = { hasPixelSpacing: true, spacing: [0.7, 0.7, 1] };
+      const calibrate = getCalibratedLengthUnitsAndScale(image, []);
+      expect(getCalibratedWorldArea(image, calibrate, 10 * 10)).toBeCloseTo(
+        100,
+        6
+      );
+    });
+  });
+
   describe('HeightTool height', () => {
     // An axial image: the index is the world point over `spacing`.
-    const heightOf = (image) => {
+    const heightOf = (
+      image,
+      points = [
+        [0, 0, 0],
+        [3, 10, 0],
+      ]
+    ) => {
       const annotation = {
         data: {
-          handles: {
-            points: [
-              [0, 0, 0],
-              [3, 10, 0],
-            ],
-          },
+          handles: { points },
           cachedStats: { target: {} },
         },
       };
@@ -144,6 +159,17 @@ describe('getCalibratedUnits', function () {
       });
       expect(unit).toBe('mm User');
       expect(height).toBeCloseTo(5, 6);
+    });
+
+    it('gives the world height on a coronal view', () => {
+      const { height } = heightOf(
+        { hasPixelSpacing: true, spacing: [0.7, 0.7, 2.5] },
+        [
+          [0, 0, 0],
+          [3, 0, 10],
+        ]
+      );
+      expect(height).toBeCloseTo(10, 6);
     });
   });
 

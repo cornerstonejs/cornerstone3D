@@ -22,7 +22,10 @@ import type { ContourWindingDirection } from '../../types/ContourAnnotation';
 import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
 import { vec3 } from 'gl-matrix';
 import * as math from '../../utilities/math';
-import { getCalibratedLengthUnitsAndScale } from '../../utilities/getCalibratedUnits';
+import {
+  getCalibratedLengthUnitsAndScale,
+  getCalibratedWorldArea,
+} from '../../utilities/getCalibratedUnits';
 
 const { transformWorldToIndex } = cornerstoneUtilities;
 
@@ -56,7 +59,7 @@ abstract class ContourBaseTool extends AnnotationTool {
     image: Types.IImageData | Types.CPUIImageData,
     canvasCoordinates: Types.Point2[]
   ) {
-    const { imageData, spacing = [1, 1, 1] } = image;
+    const { imageData } = image;
     const { minX, minY, maxX, maxY } = math.polyline.getAABB(canvasCoordinates);
     const calibrate = getCalibratedLengthUnitsAndScale(image, [
       transformWorldToIndex(imageData, viewport.canvasToWorld([minX, minY])),
@@ -77,10 +80,7 @@ abstract class ContourBaseTool extends AnnotationTool {
     const worldArea =
       math.polyline.getArea(canvasCoordinates) * deltaInX * deltaInY;
 
-    // World area to index area (spacing), then to the calibrated unit (scale).
-    const area =
-      worldArea /
-      (spacing[0] * calibrate.scale * spacing[1] * calibrate.scaleY);
+    const area = getCalibratedWorldArea(image, calibrate, worldArea);
 
     return { calibrate, area };
   }
