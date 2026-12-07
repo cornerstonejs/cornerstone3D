@@ -1471,7 +1471,7 @@ The public API changes in three ways:
    `calibration.scale` alone. Divide a length in index units (pixels) by
    `scale`, and divide a world length (mm) first by the pixel spacing.
 3. The arguments of `updateClosedCachedStats` in `PlanarFreehandROITool` (and
-   so in `LivewireContourTool` and `SplineROITool`) do not have `deltaInX`,
+   so in its subclass `PlanarFreehandContourSegmentationTool`) do not have `deltaInX`,
    `deltaInY` and `canvasCoordinates`. A new `area` argument gives the area of
    the contour in the `areaUnit` of `calibratedScale`.
 
