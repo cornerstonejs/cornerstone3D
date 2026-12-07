@@ -29,9 +29,9 @@ visit `http://localhost:3333` to see the documentation page.
 :::note Important
 Running the documentation server for the first time will probably fail complaining about the `example.md`
 file not being found. This is because the `example.md` file is created at build time
-and is not available in the repository. To fix this, for the first time, you can run `pnpm run dev` to build the
-examples and run the documentation server. After the first time, You can just run `pnpm run start`
-to run the documentation server.
+and is not available in the repository. To fix this, for the first time, run `pnpm run prep-examples`, which
+builds the examples and copies them into the documentation site, and then `pnpm run start`. After the first
+time, You can just run `pnpm run start` to run the documentation server.
 :::
 
 ## Potential problems you may encounter

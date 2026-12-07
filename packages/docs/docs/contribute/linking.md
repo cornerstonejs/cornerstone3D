@@ -65,9 +65,12 @@ node scripts/link-ohif-cornerstone-node-modules.mjs <ohif-dir>
 
 This replaces the packages in `<ohif-dir>/node_modules/@cornerstonejs/` with symlinks to
 the packages in this repository (this is what the OHIF downstream CI uses). The linked
-packages must be built first: run `pnpm run build:esm` at the root of this repository to
-build all of them. A later `pnpm install` in OHIF can restore the installed packages;
-run the script again afterwards.
+packages must be built: run `pnpm run build:esm:watch` at the root of this repository, which
+builds all of them once and then keeps rebuilding the ones you change (leave it running).
+A later `pnpm install` in OHIF can restore the installed packages; run the script again
+afterwards. When you are done, run `node scripts/unlink-ohif-cornerstone-node-modules.mjs <ohif-dir>`
+to remove the symlinks; it restores the installed packages with `pnpm install --frozen-lockfile`
+in OHIF.
 
 ## Working with Multiple Libraries
 
@@ -95,7 +98,7 @@ pnpm link <path-to-cornerstone3D>/packages/tools
 
 - Keep `pnpm run build:esm:watch` running in the Cornerstone library while you make changes
 - Due to ESM migration in Cornerstone 3D 2.0, linking process is simpler than before
-- Remove links when finished using `pnpm unlink @cornerstonejs/core` (and the other linked packages) in OHIF, which also reinstalls the packages
+- Remove links made with `pnpm link` when finished using `pnpm unlink @cornerstonejs/core` (and the other linked packages) in OHIF, which also reinstalls the packages. For the all-packages script, use its unlink script instead (see above)
 - `pnpm link` adds a `link:` dependency to OHIF's `package.json`, an `overrides` entry in OHIF's `pnpm-workspace.yaml`, and updates its lockfile. Do not commit these changes in OHIF: run `pnpm unlink @cornerstonejs/core` (and the other linked packages) before committing
 
 ## Troubleshooting
