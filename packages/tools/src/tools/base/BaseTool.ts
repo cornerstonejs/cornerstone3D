@@ -736,7 +736,8 @@ abstract class BaseTool {
       }
       const target = (cachedStats[targetId] ??= {}) as Record<string, unknown>;
       for (const [key, value] of Object.entries(storedStats)) {
-        if (value != null) {
+        // An empty unit is one the SR did not store: keep the computed one.
+        if (value != null && value !== '') {
           target[key] = value;
         }
       }

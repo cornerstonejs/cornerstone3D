@@ -728,7 +728,8 @@ class CircleROITool extends AnnotationTool {
       // points, keeping the values an SR stored.  Every filtered target gets
       // seeded here, so a single (eg fusion) viewport computes the stats for
       // all of them even when no other viewport has done so.
-      const storedStats = { ...data.cachedStats };
+      // An edited ROI keeps none: its stored values no longer match it.
+      const storedStats = annotation.invalidated ? {} : { ...data.cachedStats };
       if (
         this.ensureCachedStatsTargets(data, targetIds, this.areaStatsNeedUpdate)
       ) {

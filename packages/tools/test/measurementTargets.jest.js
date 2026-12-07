@@ -168,7 +168,14 @@ describe('measurement target regressions', () => {
     // An ROI from an SR written before the intensity statistics were stored.
     const data = {
       cachedStats: {
-        'imageId:ct': { area: 12, areaUnit: 'mm²', radius: 2, perimeter: 0 },
+        'imageId:ct': {
+          area: 12,
+          areaUnit: 'mm²',
+          radius: 2,
+          perimeter: 0,
+          // restoreAdditionalMetrics sets this when the SR has no intensities.
+          modalityUnit: '',
+        },
       },
     };
     const stored = { ...data.cachedStats };
@@ -188,12 +195,19 @@ describe('measurement target regressions', () => {
       perimeter: 12.6,
       mean: 40,
       max: 90,
+      modalityUnit: 'HU',
       statsArray: [],
     };
     tool.keepStoredStats(data.cachedStats, stored);
 
     expect(data.cachedStats['imageId:ct']).toEqual(
-      expect.objectContaining({ area: 12, perimeter: 0, mean: 40, max: 90 })
+      expect.objectContaining({
+        area: 12,
+        perimeter: 0,
+        mean: 40,
+        max: 90,
+        modalityUnit: 'HU',
+      })
     );
     // Computed once: the entry now has its statistics.
     expect(
