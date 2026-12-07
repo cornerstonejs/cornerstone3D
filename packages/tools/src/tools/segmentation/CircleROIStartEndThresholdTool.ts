@@ -670,11 +670,11 @@ class CircleROIStartEndThresholdTool extends CircleROITool {
       indexCoordinates
     );
     const aspect = getCalibratedAspect(image);
-    const area = Math.abs(
-      Math.PI *
-        (worldWidth / measureInfo.scale / 2) *
-        (worldHeight / aspect / measureInfo.scale / 2)
-    );
+    const { spacing = [1, 1, 1] } = image;
+    // shortcut: pairs width/height with the i/j spacing, exact only when the view is the acquisition plane.
+    const width = worldWidth / (spacing[0] * measureInfo.scale);
+    const height = worldHeight / (spacing[1] * measureInfo.scaleY);
+    const area = Math.abs(Math.PI * (width / 2) * (height / aspect / 2));
 
     const modalityUnitOptions = {
       isPreScaled: isViewportPreScaled(viewport, targetId),

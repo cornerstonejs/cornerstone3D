@@ -2,6 +2,7 @@ import { Enums } from '@cornerstonejs/core';
 import { getCalibratedLengthUnitsAndScale } from '../../src/utilities/getCalibratedUnits';
 import BaseTool from '../../src/tools/base/BaseTool';
 import ContourBaseTool from '../../src/tools/base/ContourBaseTool';
+import HeightTool from '../../src/tools/annotation/HeightTool';
 
 const { CalibrationTypes } = Enums;
 
@@ -78,6 +79,72 @@ describe('getCalibratedUnits', function () {
       expect(unit).toBe('mm');
       expect(scale).toBe(0.5);
     });
+
+    it('applies a user calibration scale to both axes', () => {
+      const { scale, scaleY } = getCalibratedLengthUnitsAndScale(
+        {
+          calibration: { type: CalibrationTypes.USER, scale: 2 },
+          hasPixelSpacing: true,
+          spacing: [0.5, 0.5, 1],
+        },
+        []
+      );
+      expect(scale).toBe(4);
+      expect(scaleY).toBe(4);
+    });
+  });
+
+  describe('HeightTool height', () => {
+    // An axial image: the index is the world point over `spacing`.
+    const heightOf = (image) => {
+      const annotation = {
+        data: {
+          handles: {
+            points: [
+              [0, 0, 0],
+              [3, 10, 0],
+            ],
+          },
+          cachedStats: { target: {} },
+        },
+      };
+      HeightTool.prototype._calculateCachedStats.call(
+        {
+          getTargetImageData: () => ({
+            ...image,
+            dimensions: [100, 100, 1],
+            imageData: {
+              worldToIndex: (p) => p.map((v, i) => v / image.spacing[i]),
+            },
+          }),
+          _calculateHeight: HeightTool.prototype._calculateHeight,
+          _isInsideVolume: () => true,
+        },
+        annotation,
+        null,
+        { viewport: {} }
+      );
+      return annotation.data.cachedStats.target;
+    };
+
+    it('gives the world height for an image without calibration', () => {
+      const { height, unit } = heightOf({
+        hasPixelSpacing: true,
+        spacing: [0.7, 0.7, 1],
+      });
+      expect(unit).toBe('mm');
+      expect(height).toBeCloseTo(10, 6);
+    });
+
+    it('applies a user calibration', () => {
+      const { height, unit } = heightOf({
+        calibration: { type: CalibrationTypes.USER, scale: 2 },
+        hasPixelSpacing: true,
+        spacing: [0.7, 0.7, 1],
+      });
+      expect(unit).toBe('mm User');
+      expect(height).toBeCloseTo(5, 6);
+    });
   });
 
   describe('ContourBaseTool.getCalibratedContourArea', () => {
@@ -143,10 +210,6 @@ describe('getCalibratedUnits', function () {
         hasPixelSpacing: true,
         spacing: [0.5, 0.5, 1],
       };
-      const { scale, scaleY } = getCalibratedLengthUnitsAndScale(image, []);
-      expect(scale).toBe(4);
-      expect(scaleY).toBe(4);
-
       // 10 x 10 world is 20 x 20 pixels; each side is 20 * 0.5 / 2 = 5 mm
       const { area, calibrate } = areaOf(image, 20, 30);
       expect(calibrate.areaUnit).toBe('mm\xb2 User');

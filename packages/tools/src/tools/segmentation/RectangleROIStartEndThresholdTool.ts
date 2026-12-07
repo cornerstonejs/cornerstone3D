@@ -433,9 +433,11 @@ class RectangleROIStartEndThresholdTool extends RectangleROITool {
       indexCoordinates
     );
 
+    const { spacing = [1, 1, 1] } = image;
+    // shortcut: pairs width/height with the i/j spacing, exact only when the view is the acquisition plane.
     const area =
       Math.abs(worldWidth * worldHeight) /
-      (measureInfo.scale * measureInfo.scale);
+      (spacing[0] * measureInfo.scale * spacing[1] * measureInfo.scaleY);
 
     const modalityUnitOptions = {
       isPreScaled: isViewportPreScaled(viewport, targetId),
