@@ -6,6 +6,7 @@ import {
 import type { Types } from '@cornerstonejs/core';
 import { getCalibratedLengthUnitsAndScale } from '../../utilities/getCalibratedUnits';
 import { vec3 } from 'gl-matrix';
+import getViewportICamera from '../../utilities/getViewportICamera';
 import {
   addAnnotation,
   getAnnotations,
@@ -154,8 +155,7 @@ class RectangleROIStartEndThresholdTool extends RectangleROITool {
     const enabledElement = getEnabledElement(element);
     const { viewport, renderingEngine } = enabledElement;
 
-    const camera = viewport.getCamera();
-    const { viewPlaneNormal, viewUp } = camera;
+    const { viewPlaneNormal, viewUp } = getViewportICamera(viewport);
 
     if (viewport instanceof StackViewport) {
       throw new Error('Stack Viewport Not implemented');
@@ -598,10 +598,11 @@ class RectangleROIStartEndThresholdTool extends RectangleROITool {
       return renderStatus;
     }
 
-    annotations = filterAnnotationsWithinSamePlane(
-      annotations,
-      viewport.getCamera()
-    );
+    const { focalPoint, viewPlaneNormal } = getViewportICamera(viewport);
+
+    annotations = filterAnnotationsWithinSamePlane(annotations, {
+      viewPlaneNormal,
+    });
 
     const styleSpecifier: StyleSpecifier = {
       toolGroupId: this.toolGroupId,
@@ -625,21 +626,19 @@ class RectangleROIStartEndThresholdTool extends RectangleROITool {
       const lineWidth = this.getStyle('lineWidth', styleSpecifier, annotation);
       const lineDash = this.getStyle('lineDash', styleSpecifier, annotation);
       const color = this.getStyle('color', styleSpecifier, annotation);
-      const focalPoint = viewport.getCamera().focalPoint;
-      const viewplaneNormal = viewport.getCamera().viewPlaneNormal;
 
       let startCoord: number = this._resolveViewPlaneCoordinate(
         startCoordinate as number | Types.Point3,
-        viewplaneNormal
+        viewPlaneNormal
       );
       let endCoord: number = this._resolveViewPlaneCoordinate(
         endCoordinate as number | Types.Point3,
-        viewplaneNormal
+        viewPlaneNormal
       );
 
       if (this._isCoordinateTuple(startCoordinate)) {
         const indexOfDirection =
-          this._getIndexOfCoordinatesForViewplaneNormal(viewplaneNormal);
+          this._getIndexOfCoordinatesForViewplaneNormal(viewPlaneNormal);
 
         data.handles.points.forEach((point) => {
           point[indexOfDirection] = startCoord;
@@ -657,7 +656,7 @@ class RectangleROIStartEndThresholdTool extends RectangleROITool {
 
       const coord = this._getCoordinateForViewplaneNormal(
         focalPoint,
-        viewplaneNormal
+        viewPlaneNormal
       );
       const roundedCoord = csUtils.roundToPrecision(coord);
       // if the focalpoint is outside the start/end coordinates, we don't render
