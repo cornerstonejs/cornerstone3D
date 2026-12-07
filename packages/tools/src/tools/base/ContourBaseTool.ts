@@ -41,12 +41,7 @@ abstract class ContourBaseTool extends AnnotationTool {
   }
 
   /**
-   * Gets the calibration and the area of a closed contour on one target image.
-   *
-   * The area is in the `areaUnit` of the calibration, for example cm² inside
-   * an ultrasound region or after a user calibration. The conversion is the
-   * same one that `calculateLengthInIndex` applies to lengths, so the area
-   * agrees with the perimeter and with the areas of the other ROI tools.
+   * Gets the calibration of a contour on one target image.
    *
    * The calibration comes from the index bounding box of the contour. An
    * ultrasound region is a rectangle on the index axes, so a region that
@@ -55,10 +50,9 @@ abstract class ContourBaseTool extends AnnotationTool {
    *
    * @param points - the contour polyline, in world coordinates
    * @returns the result of `getCalibratedLengthUnitsAndScale` for the
-   *   bounding box of the contour, and the calibrated area
+   *   bounding box of the contour
    */
-  protected getCalibratedContourArea(
-    viewport: Types.IViewport,
+  protected getContourCalibration(
     image: Types.IImageData | Types.CPUIImageData,
     points: Types.Point3[]
   ) {
@@ -66,10 +60,30 @@ abstract class ContourBaseTool extends AnnotationTool {
     const { minX, minY, maxX, maxY } = math.polyline.getAABB(
       points.map((point) => imageData.worldToIndex(point) as Types.Point3)
     );
-    const calibrate = getCalibratedLengthUnitsAndScale(image, [
+    return getCalibratedLengthUnitsAndScale(image, [
       [minX, minY],
       [maxX, maxY],
     ]);
+  }
+
+  /**
+   * Gets the calibration and the area of a closed contour on one target image.
+   *
+   * The area is in the `areaUnit` of the calibration, for example cm² inside
+   * an ultrasound region or after a user calibration. The conversion is the
+   * same one that `calculateLengthInIndex` applies to lengths, so the area
+   * agrees with the perimeter and with the areas of the other ROI tools.
+   * See `getContourCalibration` for the choice of the calibration region.
+   *
+   * @param points - the contour polyline, in world coordinates
+   * @returns the result of `getContourCalibration`, and the calibrated area
+   */
+  protected getCalibratedContourArea(
+    viewport: Types.IViewport,
+    image: Types.IImageData | Types.CPUIImageData,
+    points: Types.Point3[]
+  ) {
+    const calibrate = this.getContourCalibration(image, points);
 
     const canvasCoordinates = points.map((point) =>
       viewport.worldToCanvas(point)

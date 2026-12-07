@@ -1449,3 +1449,45 @@ Other changes:
   the work does not depend on the image values.
 - A listener that keeps data for each time point must read
   `dimensionGroupNumber`, and not the time point on display.
+
+## Calibrated lengths and areas use index units
+
+### What Changed
+
+The tools now divide a world distance by the pixel spacing before they apply
+the calibration scale. Before this change, some tools divided a world distance
+(mm) by a scale for pixels, and gave a wrong value for a user calibration or an
+ultrasound region.
+
+The public API changes in three ways:
+
+1. `getCalibratedLengthUnitsAndScale(image, handles)` expects `handles` in
+   image index coordinates (`[i, j]` or `[i, j, k]`), not in world
+   coordinates.
+2. For a user calibration, `scale` and `scaleY` from
+   `getCalibratedLengthUnitsAndScale` now include the pixel spacing:
+   `calibration.scale / columnPixelSpacing` and
+   `calibration.scale / rowPixelSpacing`. Before this change, `scale` was
+   `calibration.scale` alone. Divide a length in index units (pixels) by
+   `scale`, and divide a world length (mm) first by the pixel spacing.
+3. The arguments of `updateClosedCachedStats` in `PlanarFreehandROITool` (and
+   so in `LivewireContourTool` and `SplineROITool`) do not have `deltaInX`,
+   `deltaInY` and `canvasCoordinates`. A new `area` argument gives the area of
+   the contour in the `areaUnit` of `calibratedScale`.
+
+The contour tools get the calibration from the new protected methods
+`getContourCalibration` and `getCalibratedContourArea` of `ContourBaseTool`.
+The new utility `getCalibratedWorldArea` converts a world area (mm²) to the
+calibrated area unit.
+
+### Migration Guidance
+
+- A subclass that overrides `updateClosedCachedStats` and reads `deltaInX` or
+  `deltaInY` shows `NaN` for the area, and gives no error. Read `area` in its
+  place.
+- A subclass that reads `canvasCoordinates` must compute the coordinates
+  itself, for example with `points.map((p) => viewport.worldToCanvas(p))`.
+- Code that calls `getCalibratedLengthUnitsAndScale` with world handles must
+  convert the handles with `imageData.worldToIndex` first.
+- Code that divides a world distance by `scale` must divide the distance by
+  the pixel spacing first, or use `calculateLengthInIndex`.

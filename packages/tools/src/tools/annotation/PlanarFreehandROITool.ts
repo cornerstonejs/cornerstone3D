@@ -788,7 +788,6 @@ class PlanarFreehandROITool extends ContourSegmentationBaseTool {
       }
 
       const { imageData, metadata, voxelManager } = image;
-      const canvasCoordinates = points.map((p) => viewport.worldToCanvas(p));
 
       const modalityUnitOptions = {
         isPreScaled: isViewportPreScaled(viewport, targetId),
@@ -804,13 +803,14 @@ class PlanarFreehandROITool extends ContourSegmentationBaseTool {
         annotation.metadata.referencedImageId,
         modalityUnitOptions
       );
-      const { calibrate: calibratedScale, area } =
-        this.getCalibratedContourArea(viewport, image, points);
+      // An open contour has no area, so it needs only the calibration.
+      const { calibrate: calibratedScale, area } = closed
+        ? this.getCalibratedContourArea(viewport, image, points)
+        : { calibrate: this.getContourCalibration(image, points), area: null };
 
       const statsArgs = {
         targetId,
         viewport,
-        canvasCoordinates,
         points,
         imageData,
         // The volume geometry lives on the enclosing IImageData rather than on
@@ -859,7 +859,6 @@ class PlanarFreehandROITool extends ContourSegmentationBaseTool {
     cachedStats,
     targetId,
     modalityUnit,
-    canvasCoordinates,
     calibratedScale,
     area,
     annotation,

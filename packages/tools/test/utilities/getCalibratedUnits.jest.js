@@ -179,7 +179,7 @@ describe('getCalibratedUnits', function () {
     const areaOf = (image, min, max, angle = 0) => {
       const [c, s] = [Math.cos(angle), Math.sin(angle)];
       return ContourBaseTool.prototype.getCalibratedContourArea.call(
-        null,
+        ContourBaseTool.prototype,
         {
           worldToCanvas: ([x, y]) => [c * x - s * y, s * x + c * y],
           canvasToWorld: ([x, y]) => [c * x + s * y, c * y - s * x, 0],
