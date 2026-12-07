@@ -709,8 +709,12 @@ abstract class BaseTool {
    * The needsUpdate test of an area ROI for ensureCachedStatsTargets: the
    * stats need computing when the units are missing, or when the entry was
    * restored from an SR without the intensity statistics (an SR written
-   * before they were stored).  A computed entry always has a statsArray, so
-   * this does not recompute an ROI whose statistics cannot be computed.
+   * before they were stored).  A computed entry has a statsArray, so this
+   * does not recompute it.
+   * ponytail: a restored Rectangle/Elliptical ROI outside the image never
+   * gets a statsArray, so it reruns the calculation on every render; that
+   * pass returns at the bounds test, before sampling.  Record an
+   * "outside for this geometry" state if it ever shows up in a profile.
    */
   protected areaStatsNeedUpdate = (stats): boolean =>
     stats.areaUnit == null || (stats.mean == null && !stats.statsArray);
