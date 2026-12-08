@@ -281,6 +281,41 @@ describe('VolumeViewport.resetProperties', () => {
     expect(events).toHaveLength(1);
   });
 
+  it('finishes a reset without VOI metadata when the middle slice loads', async () => {
+    const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+    jest.spyOn(cache, 'getImage').mockReturnValue({
+      voxelManager: { getMinMax: () => ({ min: 0, max: 10 }) },
+    });
+    cache.getVolume.mockImplementation((id) => ({
+      ...cachedVolume(id),
+      imageIds: ['fake:1'],
+      referencedImageIds: ['fake:1'],
+    }));
+    const viewport = legacyViewport({}, [volumeId], VolumeViewport);
+    viewport.resetCamera = () => true;
+    viewport.getActors()[0].actor = mockLoadedActor({ volumeId });
+    const ranges = [];
+    viewport.element.addEventListener(Events.VOI_MODIFIED, (evt) =>
+      ranges.push(evt.detail.range)
+    );
+
+    viewport.resetProperties();
+    await flush();
+
+    expect(ranges).toEqual([{ lower: 0, upper: 10 }]);
+
+    // A VOI change during the wait wins over the late default range.
+    viewport.resetProperties();
+    viewport.setProperties({ voiRange: { lower: 5, upper: 6 } });
+    await flush();
+
+    expect(ranges).toEqual([
+      { lower: 0, upper: 10 },
+      { lower: 5, upper: 6 },
+    ]);
+    expect(viewport.getProperties().voiRange).toEqual({ lower: 5, upper: 6 });
+  });
+
   it('puts the sequence back after useVOILUTSequence: false', () => {
     // The sequence of the file, as the image loader caches it.
     jest.spyOn(cache, 'getImage').mockReturnValue({ voiLUT });

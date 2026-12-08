@@ -78,20 +78,8 @@ async function setDefaultVolumeVOI(
   );
 }
 
-/**
- * setDefaultVolumeVOI without a wait: it applies the VOI when the metadata
- * gives it, and returns undefined when the range needs the middle slice.
- */
-export function setDefaultVolumeVOISync(
-  volumeActor: VolumeActor | ImageActor,
-  imageVolume: IImageVolume
-): VOILUTState | undefined {
-  const voi = getDefaultVolumeVOISync(imageVolume);
-
-  return voi && applyDefaultVolumeVOI(volumeActor, voi);
-}
-
-function applyDefaultVolumeVOI(
+/** Puts a default VOI on an actor, and gives the state that the actor shows. */
+export function applyDefaultVolumeVOI(
   volumeActor: VolumeActor | ImageActor,
   voi: VolumeVOI
 ): VOILUTState {

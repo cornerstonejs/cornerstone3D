@@ -7,6 +7,7 @@ import {
 import { describe, it, expect } from '@jest/globals';
 import { render } from 'react-dom';
 import vtkColorTransferFunction from '@kitware/vtk.js/Rendering/Core/ColorTransferFunction';
+import vtkImageSlice from '@kitware/vtk.js/Rendering/Core/ImageSlice';
 import StackViewport from '../src/RenderingEngine/StackViewport';
 
 const {
@@ -323,8 +324,36 @@ describe('StackViewport.getVOILUTState on the GPU path', () => {
     expect(gpuViewport.getVOILUTState().voiLUTSequenceApplied).toBe(true);
     gpuViewport.setColormapGPU({ name: 'hsv' });
     expect(gpuViewport.getVOILUTState().voiLUTSequenceApplied).toBe(false);
-    // A reset removes the colormap; the curve is not back until setVOI rebuilds it.
+  });
+
+  it('shows the sequence again when a reset removes the colormap', () => {
+    const voiLUT = {
+      firstValueMapped: 0,
+      numBitsPerEntry: 8,
+      lut: [0, 64, 255],
+    };
+    const actor = vtkImageSlice.newInstance();
+    const gpuViewport = Object.assign(Object.create(StackViewport.prototype), {
+      id: 'gpu',
+      element: document.createElement('div'),
+      useCPURendering: false,
+      csImage: { voiLUT },
+      VOILUTFunction: 'LINEAR',
+      voiRange: { lower: 0, upper: 2 },
+      getDefaultActor: () => ({ uid: 'image', actor }),
+      render: () => {},
+    });
+    gpuViewport.setVOIGPU({ lower: 0, upper: 2 });
+    gpuViewport.setColormapGPU({ name: 'hsv' });
+    const colormapFunction = actor.getProperty().getRGBTransferFunction(0);
+
+    // What resetProperties does for the colormap and the VOI, with the same range.
     gpuViewport.colormap = undefined;
-    expect(gpuViewport.getVOILUTState().voiLUTSequenceApplied).toBe(false);
+    gpuViewport.setVOIGPU({ lower: 0, upper: 2 });
+
+    expect(gpuViewport.getVOILUTState().voiLUTSequenceApplied).toBe(true);
+    expect(actor.getProperty().getRGBTransferFunction(0)).not.toBe(
+      colormapFunction
+    );
   });
 });

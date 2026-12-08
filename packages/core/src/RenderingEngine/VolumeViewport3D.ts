@@ -127,11 +127,11 @@ class VolumeViewport3D extends BaseVolumeViewport {
   }
 
   /**
-   * Resets the properties of the volume to their default values.
+   * Resets the properties of the volume to their default values. The
+   * VOI_MODIFIED event fires before the call returns, except for a volume
+   * without VOI metadata (refer to _resetVolumeVOI).
    *
    * @param [volumeId] - The id of the volume to reset. If not provided, the default volume will be reset.
-   * @returns void. The VOI_MODIFIED event fires before the call returns, except
-   * for a volume without VOI metadata (refer to _resetVolumeVOI).
    */
   resetProperties(volumeId?: string): void {
     const volumeActor = volumeId

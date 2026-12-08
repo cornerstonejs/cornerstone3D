@@ -656,9 +656,15 @@ the VOI LUT Function in effect, as the stack and the volume viewports do:
 - `resetProperties` of `VolumeViewport` and `VolumeViewport3D` stays
   synchronous. When the metadata gives the VOI, the reset applies it, records
   the curve, and fires `VOI_MODIFIED` before it returns. Thus
-  `getVOILUTState` and `getProperties` are correct at once. A volume without VOI
-  metadata gets its default range from the middle slice later, as before. Its
-  `VOI_MODIFIED` event now fires when that slice loads.
+  `getVOILUTState` and `getProperties` are correct at once.
+- A volume without VOI metadata gets its default range from the middle slice
+  later, as before. The reset does the other steps at once: it removes the
+  choices, restores the defaults and the load nodes. Only the range, the record
+  of the curve, and the `VOI_MODIFIED` event of the reset wait for the slice.
+  Before, the event fired at once with the range from before the reset.
+- A VOI change during that wait wins: a window level change, a
+  `setProperties` call, or another reset. Then the late range is not applied,
+  and the reset fires no event.
 - A reset restores the load nodes of each volume. Before, the reset applied the
   nodes of the first volume to each volume, for example the nodes of the CT on
   a PT in a fusion.

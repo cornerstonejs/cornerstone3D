@@ -71,9 +71,11 @@ import { createAndCacheVolume } from '../loaders/volumeLoader';
 import resolveViewportVolumeId from './helpers/resolveViewportVolumeId';
 import { getGenericViewportImageDisplaySet } from './GenericViewport/genericViewportDisplaySetAccess';
 import createVolumeActor from './helpers/createVolumeActor';
-import setDefaultVolumeVOI, {
-  setDefaultVolumeVOISync,
+import {
+  applyDefaultVolumeVOI,
   createVolumeVOITransferFunction,
+  getDefaultVolumeVOI,
+  getDefaultVolumeVOISync,
   getVolumeVOIShape,
   isVolumeVOICurve,
   volumeVOIIsCurve,
@@ -132,6 +134,8 @@ abstract class BaseVolumeViewport extends Viewport {
    * nodes of each volume (initialVolumeTransferFunctionNodes).
    */
   protected initialTransferFunctionNodes: TransferFunctionNodes;
+  /** The number of VOI changes of each volume, for a late reset. */
+  private voiChangeCounts = new Map<string, number>();
   /** The transfer function nodes of each volume at its load, for a reset. */
   private initialVolumeTransferFunctionNodes = new Map<
     string,
@@ -886,6 +890,8 @@ abstract class BaseVolumeViewport extends Viewport {
     const { volumeActor } = applicableVolumeActorInfo;
     const volumeIdToUse = applicableVolumeActorInfo.volumeId;
 
+    this._countVOIChange(volumeIdToUse);
+
     const voiRangeToUse = voiRange;
     // Todo: not sure why this is needed, in the new model this will not work for sure
     if (typeof voiRangeToUse === 'undefined') {
@@ -1490,6 +1496,13 @@ abstract class BaseVolumeViewport extends Viewport {
     volumeId?: string,
     suppressEvents = false
   ): void {
+    const applicableVolumeId =
+      this._getApplicableVolumeActor(volumeId)?.volumeId;
+
+    if (applicableVolumeId) {
+      this._countVOIChange(applicableVolumeId);
+    }
+
     //If the viewport hasn't been initialized, we need to set the default properties
     if (this.globalDefaultProperties == null) {
       this.setDefaultProperties({
@@ -2447,12 +2460,15 @@ abstract class BaseVolumeViewport extends Viewport {
 
   /**
    * Puts the default VOI of the file back on a volume for resetProperties,
-   * records the curve that the actor then shows, fires VOI_MODIFIED and
-   * renders. When the metadata gives the VOI, all of this happens before the
-   * call returns, so getVOILUTState is correct at once. A volume without VOI
-   * metadata gets its range from the middle slice later, as before; the rest
-   * then follows when the slice loads, unless the viewport was disabled or the
-   * volume left it.
+   * records the curve that the actor then shows, renders and fires
+   * VOI_MODIFIED. When the metadata gives the VOI, all of this happens before
+   * the call returns, so getVOILUTState is correct at once.
+   *
+   * A volume without VOI metadata has no sequence and no sigmoid, so only its
+   * range waits for the middle slice, as before. The reset does the rest at
+   * once. When the slice loads, the range, the record, the render and the event
+   * follow, unless the viewport was disabled, the volume left it, or a VOI
+   * change or another reset came during the wait: the newer change wins.
    *
    * The VOI LUT Function and the useVOILUTSequence choice are one value for the
    * whole viewport. Thus the reset drops them only when the viewport holds one
@@ -2468,29 +2484,53 @@ abstract class BaseVolumeViewport extends Viewport {
     imageVolume: IImageVolume
   ): void {
     const actor = volumeActor.actor as vtkVolume;
+    const voi = getDefaultVolumeVOISync(imageVolume);
 
-    if (setDefaultVolumeVOISync(actor, imageVolume)) {
-      this._completeVolumeVOIReset(volumeActor, volumeId);
+    if (voi) {
+      applyDefaultVolumeVOI(actor, voi);
+    }
+
+    this._resetVolumeVOIChoices(volumeActor, volumeId);
+
+    if (voi) {
+      this._announceVolumeVOIReset(volumeId);
       return;
     }
 
-    setDefaultVolumeVOI(actor, imageVolume)
-      .then(() => {
+    const change = this._countVOIChange(volumeId);
+
+    getDefaultVolumeVOI(imageVolume)
+      .then((lateVOI) => {
         if (
           this.isDisabled ||
           !this.getRenderingEngine() ||
-          this._getApplicableVolumeActor(volumeId)?.volumeActor !== actor
+          this._getApplicableVolumeActor(volumeId)?.volumeActor !== actor ||
+          this.voiChangeCounts.get(volumeId) !== change
         ) {
           return;
         }
 
-        this._completeVolumeVOIReset(volumeActor, volumeId);
+        applyDefaultVolumeVOI(actor, lateVOI);
+        this._recordVolumeVOICurves([volumeActor]);
+        this._announceVolumeVOIReset(volumeId);
       })
       .catch((error) => log.warn('The reset of the default VOI failed', error));
   }
 
-  /** The steps of a reset after the default VOI is on the actor. */
-  private _completeVolumeVOIReset(
+  /**
+   * Counts a VOI change of a volume. A late reset of the volume compares the
+   * count, so that a newer change wins.
+   */
+  private _countVOIChange(volumeId: string): number {
+    const count = (this.voiChangeCounts.get(volumeId) ?? 0) + 1;
+
+    this.voiChangeCounts.set(volumeId, count);
+
+    return count;
+  }
+
+  /** The steps of a reset that do not need the default range. */
+  private _resetVolumeVOIChoices(
     volumeActor: ActorEntry,
     volumeId: string
   ): void {
@@ -2523,13 +2563,15 @@ abstract class BaseVolumeViewport extends Viewport {
     ) {
       this.setVOI(this.getProperties(volumeId).voiRange, volumeId, true);
     }
+  }
 
+  private _announceVolumeVOIReset(volumeId: string): void {
+    this.render();
     triggerEvent(
       this.element,
       Events.VOI_MODIFIED,
       this.getVOIModifiedEventDetail(volumeId)
     );
-    this.render();
   }
 
   /**

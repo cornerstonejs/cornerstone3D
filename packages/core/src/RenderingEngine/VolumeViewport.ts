@@ -811,14 +811,12 @@ class VolumeViewport extends BaseVolumeViewport {
     return viewRef;
   }
   /**
-   * Reset the viewport properties to the default values
+   * Reset the viewport properties to the default values. The VOI_MODIFIED
+   * event fires before the call returns, except for a volume without VOI
+   * metadata (refer to _resetVolumeVOI).
    *
-
    * @param volumeId - Optional volume ID to specify which volume properties to reset.
    * If not provided, it will reset the properties of the default actor.
-   *
-   * @returns void. The VOI_MODIFIED event fires before the call returns, except
-   * for a volume without VOI metadata (refer to _resetVolumeVOI).
    */
   public resetProperties(volumeId?: string): void {
     this._resetProperties(volumeId);
