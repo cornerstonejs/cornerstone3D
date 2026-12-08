@@ -1454,8 +1454,8 @@ Other changes:
 
 ### What Changed
 
-The tools now divide a world distance by the pixel spacing before they apply
-the calibration scale. Before this change, some tools divided a world distance
+The tools now convert the endpoints of a world distance to image index
+coordinates before they apply the calibration scale. Before this change, some tools divided a world distance
 (mm) by a scale for pixels, and gave a wrong value for a user calibration or an
 ultrasound region.
 
@@ -1469,7 +1469,8 @@ The public API changes in three ways:
    `calibration.scale / columnPixelSpacing` and
    `calibration.scale / rowPixelSpacing`. Before this change, `scale` was
    `calibration.scale` alone. Divide a length in index units (pixels) by
-   `scale`, and divide a world length (mm) first by the pixel spacing.
+   `scale`. For a world length (mm), convert the endpoints with
+   `imageData.worldToIndex`, and use `calculateLengthInIndex`.
 3. The arguments of `updateClosedCachedStats` in `PlanarFreehandROITool` (and
    so in its subclass `PlanarFreehandContourSegmentationTool`) do not have `deltaInX`,
    `deltaInY` and `canvasCoordinates`. A new `area` argument gives the area of
@@ -1489,5 +1490,8 @@ calibrated area unit.
   itself, for example with `points.map((p) => viewport.worldToCanvas(p))`.
 - Code that calls `getCalibratedLengthUnitsAndScale` with world handles must
   convert the handles with `imageData.worldToIndex` first.
-- Code that divides a world distance by `scale` must divide the distance by
-  the pixel spacing first, or use `calculateLengthInIndex`.
+- Code that divides a world distance by `scale` must convert the endpoints
+  with `imageData.worldToIndex`, and use `calculateLengthInIndex`. A division
+  of the world distance by the pixel spacing is wrong for a diagonal distance
+  when the two axes have different scales, for example in an ultrasound
+  region.
