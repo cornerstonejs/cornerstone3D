@@ -3844,7 +3844,7 @@ class StackViewport extends Viewport {
   public getVOILUTState(): VOILUTState {
     return {
       VOILUTFunction: this._getEffectiveVOILUTFunction(),
-      // GPU: setColormapGPU keeps the field, so apply the colormap rule of setVOIGPU.
+      // GPU: a colormap replaces the sequence, as in setVOIGPU and setColormapGPU.
       voiLUTSequenceApplied: this.useCPURendering
         ? !!this._cpuFallbackEnabledElement?.viewport?.voiLUT
         : this.voiLUTSequenceApplied &&
@@ -4210,6 +4210,9 @@ class StackViewport extends Viewport {
     }
 
     this.colormap = colormap;
+    // The colormap replaced the curve of a sequence. A reset must rebuild it.
+    this.voiLUTSequenceApplied = false;
+    this.processedVOILUTSequence = undefined;
     this.render();
 
     const eventDetail = {

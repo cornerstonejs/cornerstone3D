@@ -72,8 +72,29 @@ async function setDefaultVolumeVOI(
   volumeActor: VolumeActor | ImageActor,
   imageVolume: IImageVolume
 ): Promise<VOILUTState> {
-  const voi = await getDefaultVolumeVOI(imageVolume);
+  return applyDefaultVolumeVOI(
+    volumeActor,
+    await getDefaultVolumeVOI(imageVolume)
+  );
+}
 
+/**
+ * setDefaultVolumeVOI without a wait: it applies the VOI when the metadata
+ * gives it, and returns undefined when the range needs the middle slice.
+ */
+export function setDefaultVolumeVOISync(
+  volumeActor: VolumeActor | ImageActor,
+  imageVolume: IImageVolume
+): VOILUTState | undefined {
+  const voi = getDefaultVolumeVOISync(imageVolume);
+
+  return voi && applyDefaultVolumeVOI(volumeActor, voi);
+}
+
+function applyDefaultVolumeVOI(
+  volumeActor: VolumeActor | ImageActor,
+  voi: VolumeVOI
+): VOILUTState {
   applyVolumeVOI(volumeActor, voi);
 
   return {
@@ -231,6 +252,31 @@ function ensureRGBTransferFunction(volumeActor: VolumeActor | ImageActor) {
 export async function getDefaultVolumeVOI(
   imageVolume: IImageVolume
 ): Promise<VolumeVOI> {
+  const voi = getDefaultVolumeVOISync(imageVolume);
+
+  if (voi) {
+    return voi;
+  }
+
+  const minMaxRange = await getVOIFromMiddleSliceMinMax(imageVolume);
+  // The load can bring the VOI metadata of the instance. Read it again, so the
+  // applied VOI is the shape that getVolumeVOIShape later reports.
+  const source = getVolumeVOISource(imageVolume);
+
+  return {
+    voiRange: getRangeFromVOISource(source) ?? minMaxRange,
+    voiLUT: source?.voiLUT,
+    voiLUTFunction: source?.voiLUTFunction,
+  };
+}
+
+/**
+ * The default VOI of a volume from its metadata only, or undefined when the
+ * range needs the minimum and the maximum of the middle slice.
+ */
+export function getDefaultVolumeVOISync(
+  imageVolume: IImageVolume
+): VolumeVOI | undefined {
   // A prescaled PT volume contains SUV values, but the window and the curve in
   // the metadata are in the unscaled counts. Thus neither applies to it, and it
   // uses the default range 0 to 5. This is also correct for a volume that has
@@ -240,19 +286,15 @@ export async function getDefaultVolumeVOI(
     return { voiRange: PT_PRESCALED_RANGE };
   }
 
-  let source = getVolumeVOISource(imageVolume);
-  let voiRange = getRangeFromVOISource(source);
+  const source = getVolumeVOISource(imageVolume);
+  const voiRange = getRangeFromVOISource(source);
 
   if (
     !voiRange &&
     imageVolume.imageIds?.length &&
     shouldUseImageIdsForVOI(imageVolume)
   ) {
-    const minMaxRange = await getVOIFromMiddleSliceMinMax(imageVolume);
-    // The load can bring the VOI metadata of the instance. Read it again, so the
-    // applied VOI is the shape that getVolumeVOIShape later reports.
-    source = getVolumeVOISource(imageVolume);
-    voiRange = getRangeFromVOISource(source) ?? minMaxRange;
+    return undefined;
   }
 
   return {

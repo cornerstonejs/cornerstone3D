@@ -5,7 +5,6 @@ import vtkImageSlice from '@kitware/vtk.js/Rendering/Core/ImageSlice';
 import { vtkSharedImageResliceMapper } from '../vtkClasses';
 import type { ImageActor } from '../../types/IActor';
 import type { VoiModifiedEventDetail } from '../../types/EventTypes';
-import type { VOILUTState } from '../../types';
 import { loadVolume } from '../../loaders/volumeLoader';
 import triggerEvent from '../../utilities/triggerEvent';
 import { Events } from '../../enums';
@@ -92,7 +91,7 @@ async function createVolumeSliceActor(
   const imageProperty = actor.getProperty();
   imageProperty.set({ viewportId }, true);
 
-  const voiLUTState = await setDefaultVolumeVOI(actor, imageVolume);
+  await setDefaultVolumeVOI(actor, imageVolume);
 
   const defaultWindow = imageProperty.getColorWindow?.();
   const defaultLevel = imageProperty.getColorLevel?.();
@@ -111,7 +110,7 @@ async function createVolumeSliceActor(
   }
 
   if (!suppressEvents) {
-    triggerVOIModified(element, viewportId, actor, volumeId, voiLUTState);
+    triggerVOIModified(element, viewportId, actor, volumeId);
   }
 
   return { actor, slicePlane };
@@ -121,8 +120,7 @@ function triggerVOIModified(
   element: HTMLDivElement,
   viewportId: string,
   actor: ImageActor,
-  volumeId: string,
-  voiLUTState: VOILUTState
+  volumeId: string
 ) {
   const transferFunction = actor.getProperty().getRGBTransferFunction(0);
 
@@ -138,7 +136,6 @@ function triggerVOIModified(
       upper: voiRange[1],
     },
     volumeId,
-    ...voiLUTState,
   };
 
   triggerEvent(element, Events.VOI_MODIFIED, voiModifiedEventDetail);

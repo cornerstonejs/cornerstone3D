@@ -72,6 +72,7 @@ import resolveViewportVolumeId from './helpers/resolveViewportVolumeId';
 import { getGenericViewportImageDisplaySet } from './GenericViewport/genericViewportDisplaySetAccess';
 import createVolumeActor from './helpers/createVolumeActor';
 import setDefaultVolumeVOI, {
+  setDefaultVolumeVOISync,
   createVolumeVOITransferFunction,
   getVolumeVOIShape,
   isVolumeVOICurve,
@@ -1049,10 +1050,10 @@ abstract class BaseVolumeViewport extends Viewport {
    * @param volumeId If given, we remove the default properties only for this volumeId, if not
    * the global default properties will be removed
    */
-  public clearDefaultProperties(volumeId?: string): void | Promise<void> {
+  public clearDefaultProperties(volumeId?: string): void {
     if (volumeId == null) {
       this.globalDefaultProperties = {};
-      return this.resetProperties();
+      this.resetProperties();
     } else {
       this.perVolumeIdDefaultProperties.delete(volumeId);
       this.resetToDefaultProperties(volumeId);
@@ -2445,9 +2446,13 @@ abstract class BaseVolumeViewport extends Viewport {
   }
 
   /**
-   * Puts the default VOI of the file back on a volume for resetProperties, and
-   * records the curve that the actor then shows. The caller fires VOI_MODIFIED
-   * only when this resolves to true, so that the event and getVOILUTState agree.
+   * Puts the default VOI of the file back on a volume for resetProperties,
+   * records the curve that the actor then shows, fires VOI_MODIFIED and
+   * renders. When the metadata gives the VOI, all of this happens before the
+   * call returns, so getVOILUTState is correct at once. A volume without VOI
+   * metadata gets its range from the middle slice later, as before; the rest
+   * then follows when the slice loads, unless the viewport was disabled or the
+   * volume left it.
    *
    * The VOI LUT Function and the useVOILUTSequence choice are one value for the
    * whole viewport. Thus the reset drops them only when the viewport holds one
@@ -2456,27 +2461,39 @@ abstract class BaseVolumeViewport extends Viewport {
    * other volumes still show them. The reset applies them to the reset volume
    * again when a curve is involved (before or after the reset) and the defaults
    * hold no preset or colormap, so a restored colormap or preset stays.
-   *
-   * @returns false when the volume left the viewport, or the viewport was
-   * disabled, during the wait.
    */
-  protected async _resetVolumeVOI(
+  protected _resetVolumeVOI(
     volumeActor: ActorEntry,
     volumeId: string,
     imageVolume: IImageVolume
-  ): Promise<boolean> {
-    await setDefaultVolumeVOI(volumeActor.actor as vtkVolume, imageVolume);
+  ): void {
+    const actor = volumeActor.actor as vtkVolume;
 
-    // The wait can be long (a slice load); the viewport can go away meanwhile.
-    if (
-      this.isDisabled ||
-      !this.getRenderingEngine() ||
-      this._getApplicableVolumeActor(volumeId)?.volumeActor !==
-        volumeActor.actor
-    ) {
-      return false;
+    if (setDefaultVolumeVOISync(actor, imageVolume)) {
+      this._completeVolumeVOIReset(volumeActor, volumeId);
+      return;
     }
 
+    setDefaultVolumeVOI(actor, imageVolume)
+      .then(() => {
+        if (
+          this.isDisabled ||
+          !this.getRenderingEngine() ||
+          this._getApplicableVolumeActor(volumeId)?.volumeActor !== actor
+        ) {
+          return;
+        }
+
+        this._completeVolumeVOIReset(volumeActor, volumeId);
+      })
+      .catch((error) => log.warn('The reset of the default VOI failed', error));
+  }
+
+  /** The steps of a reset after the default VOI is on the actor. */
+  private _completeVolumeVOIReset(
+    volumeActor: ActorEntry,
+    volumeId: string
+  ): void {
     const imageVolumeCount = this.getActors().filter(
       (actorEntry) => isImageActor(actorEntry) && !actorEntry.representationUID
     ).length;
@@ -2507,9 +2524,12 @@ abstract class BaseVolumeViewport extends Viewport {
       this.setVOI(this.getProperties(volumeId).voiRange, volumeId, true);
     }
 
+    triggerEvent(
+      this.element,
+      Events.VOI_MODIFIED,
+      this.getVOIModifiedEventDetail(volumeId)
+    );
     this.render();
-
-    return true;
   }
 
   /**
@@ -3223,7 +3243,7 @@ abstract class BaseVolumeViewport extends Viewport {
 
   abstract resetSlabThickness(): void;
 
-  abstract resetProperties(volumeId?: string): void | Promise<void>;
+  abstract resetProperties(volumeId?: string): void;
 
   /**
    * Returns an array of all volumeIds currently in the viewport.

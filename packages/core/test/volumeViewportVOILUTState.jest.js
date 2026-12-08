@@ -196,13 +196,15 @@ describe('BaseVolumeViewport.getVOILUTState', () => {
     viewport.setVOILUTFunction('SAMPLED_SIGMOID');
     const seen = [];
     viewport.element.addEventListener(Events.VOI_MODIFIED, (evt) =>
-      seen.push(evt.detail.VOILUTFunction)
+      seen.push([
+        evt.detail.VOILUTFunction,
+        viewport.getVOILUTState(evt.detail.volumeId).VOILUTFunction,
+      ])
     );
 
     await viewport.setVolumes([{ volumeId: 'B' }]);
 
-    expect(seen).toEqual(['LINEAR_EXACT']);
-    expect(viewport.getVOILUTState('B').VOILUTFunction).toBe('LINEAR_EXACT');
+    expect(seen).toEqual([['LINEAR_EXACT', 'LINEAR_EXACT']]);
   });
 });
 
@@ -250,7 +252,7 @@ describe('VolumeViewport.resetProperties', () => {
       events.push(evt.detail)
     );
 
-    await viewport.resetProperties();
+    viewport.resetProperties();
 
     expect(viewport.getVOILUTState()).toEqual({
       VOILUTFunction: 'LINEAR',
@@ -263,14 +265,23 @@ describe('VolumeViewport.resetProperties', () => {
       range: { lower: -160, upper: 239 },
     });
 
-    // A volume that leaves the viewport during the reset gets no event.
-    const pending = viewport.resetProperties();
+    // Without VOI metadata the range waits for the middle slice. A volume that
+    // leaves the viewport during the wait gets no event.
+    jest.spyOn(cache, 'getImage').mockReturnValue({
+      voxelManager: { getMinMax: () => ({ min: 0, max: 10 }) },
+    });
+    cache.getVolume.mockImplementation((id) => ({
+      ...cachedVolume(id),
+      imageIds: ['fake:1'],
+      referencedImageIds: ['fake:1'],
+    }));
+    viewport.resetProperties();
     actors[0] = { ...actors[0], actor: vtkVolume.newInstance() };
-    await pending;
+    await new Promise((resolve) => setTimeout(resolve, 0));
     expect(events).toHaveLength(1);
   });
 
-  it('puts the sequence back after useVOILUTSequence: false', async () => {
+  it('puts the sequence back after useVOILUTSequence: false', () => {
     // The sequence of the file, as the image loader caches it.
     jest.spyOn(cache, 'getImage').mockReturnValue({ voiLUT });
     cache.getVolume.mockImplementation((id) => ({
@@ -289,7 +300,7 @@ describe('VolumeViewport.resetProperties', () => {
       events.push(evt.detail.voiLUTSequenceApplied)
     );
 
-    await viewport.resetProperties();
+    viewport.resetProperties();
 
     expect(viewport.getVOILUTState().voiLUTSequenceApplied).toBe(true);
     expect(events).toEqual([true]);
@@ -307,7 +318,7 @@ describe('VolumeViewport.resetProperties', () => {
     await viewport.setVolumes([{ volumeId: 'CT' }], false, true);
     await viewport.setVolumes([{ volumeId: 'MR', curve: true }], false, true);
     const [entry] = viewport.getActors();
-    await viewport._resetVolumeVOI(entry, 'MR', cache.getVolume('MR'));
+    viewport._resetVolumeVOI(entry, 'MR', cache.getVolume('MR'));
 
     const transferFunction = entry.actor
       .getProperty()

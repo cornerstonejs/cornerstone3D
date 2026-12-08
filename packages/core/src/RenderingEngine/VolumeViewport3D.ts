@@ -1,8 +1,7 @@
 import { RENDERING_DEFAULTS } from '../constants';
 import type { BlendModes } from '../enums';
-import { OrientationAxis, Events } from '../enums';
+import { OrientationAxis } from '../enums';
 import cache from '../cache/cache';
-import triggerEvent from '../utilities/triggerEvent';
 import { actorIsA } from '../utilities/actorCheck';
 import type { ViewportInput } from '../types/IViewport';
 import type { ResetCameraOptions } from '../types/ICamera';
@@ -131,11 +130,10 @@ class VolumeViewport3D extends BaseVolumeViewport {
    * Resets the properties of the volume to their default values.
    *
    * @param [volumeId] - The id of the volume to reset. If not provided, the default volume will be reset.
-   * @returns A promise that resolves when the default VOI is on the actor and
-   * VOI_MODIFIED fired. The camera reset is synchronous. A missing actor or
-   * volume rejects the promise.
+   * @returns void. The VOI_MODIFIED event fires before the call returns, except
+   * for a volume without VOI metadata (refer to _resetVolumeVOI).
    */
-  async resetProperties(volumeId?: string): Promise<void> {
+  resetProperties(volumeId?: string): void {
     const volumeActor = volumeId
       ? this.getActor(volumeId)
       : this.getDefaultActor();
@@ -162,13 +160,7 @@ class VolumeViewport3D extends BaseVolumeViewport {
 
     this.setCamera(this.initialCamera);
 
-    if (await this._resetVolumeVOI(volumeActor, volumeId, imageVolume)) {
-      triggerEvent(
-        this.element,
-        Events.VOI_MODIFIED,
-        super.getVOIModifiedEventDetail(volumeId)
-      );
-    }
+    this._resetVolumeVOI(volumeActor, volumeId, imageVolume);
   }
 
   public resetCameraForResize = (): boolean => {

@@ -640,6 +640,10 @@ the VOI LUT Function in effect, as the stack and the volume viewports do:
   `VOLUME_VIEWPORT_NEW_VOLUME`.
 - `setVolumes` removes the `VOILUTFunction` and the `useVOILUTSequence` that the
   application set, as `setStack` of the stack viewport does.
+- `addVolumes` keeps these choices. A `VOILUTFunction` that the application set
+  applies to the new volume at its next VOI change. Until then,
+  `getVOILUTState` gives the function of the application, and the new actor
+  shows the function of the file.
 - `resetProperties(volumeId)` removes the same two choices only when the
   viewport holds one image volume. A segmentation actor or another actor that
   is not an image does not count. These choices are one value for the whole
@@ -649,17 +653,15 @@ the VOI LUT Function in effect, as the stack and the volume viewports do:
   Thus a restored colormap or preset stays.
 - `resetProperties` puts the default VOI of the file back on the actor. A
   default preset or a default colormap of the viewport then replaces it.
-- `resetProperties` of `VolumeViewport` and `VolumeViewport3D` returns a
-  promise. The camera reset is immediate. The default VOI and the
-  `VOI_MODIFIED` event come when the promise resolves. A missing actor or volume
-  rejects the promise. Before, the reset threw.
+- `resetProperties` of `VolumeViewport` and `VolumeViewport3D` stays
+  synchronous. When the metadata gives the VOI, the reset applies it, records
+  the curve, and fires `VOI_MODIFIED` before it returns. Thus
+  `getVOILUTState` and `getProperties` are correct at once. A volume without VOI
+  metadata gets its default range from the middle slice later, as before. Its
+  `VOI_MODIFIED` event now fires when that slice loads.
 - A reset restores the load nodes of each volume. Before, the reset applied the
   nodes of the first volume to each volume, for example the nodes of the CT on
   a PT in a fusion.
-- `clearDefaultProperties()` without a `volumeId` returns the promise of the
-  reset.
-- The legacy adapters of the generic viewports keep a synchronous
-  `resetProperties` and `clearDefaultProperties`.
 - The `VOI_MODIFIED` event of a reset carries the reset range. Before, it
   carried the range from before the reset.
 - A volume input `callback` that replaces the transfer function of the actor,
@@ -669,11 +671,8 @@ the VOI LUT Function in effect, as the stack and the volume viewports do:
 
 ### Migration Guidance
 
-- `await viewport.resetProperties()` before you call `getProperties()`, or
-  before you call `setProperties` with `voiRange` or `VOILUTFunction`. If you do
-  not wait, the default VOI arrives later and replaces your values.
-- Read the reset VOI from the `VOI_MODIFIED` event of the reset, or after the
-  promise resolves.
+- Read the reset VOI from the `VOI_MODIFIED` event of the reset. For a volume
+  with VOI metadata, `getProperties()` after `resetProperties()` also gives it.
 
 ## The CPU path follows the GPU for a colormap and for prescaled PT
 

@@ -323,5 +323,8 @@ describe('StackViewport.getVOILUTState on the GPU path', () => {
     expect(gpuViewport.getVOILUTState().voiLUTSequenceApplied).toBe(true);
     gpuViewport.setColormapGPU({ name: 'hsv' });
     expect(gpuViewport.getVOILUTState().voiLUTSequenceApplied).toBe(false);
+    // A reset removes the colormap; the curve is not back until setVOI rebuilds it.
+    gpuViewport.colormap = undefined;
+    expect(gpuViewport.getVOILUTState().voiLUTSequenceApplied).toBe(false);
   });
 });
