@@ -613,6 +613,24 @@ the VOI LUT Function in effect, as the stack and the volume viewports do:
   values, also to a listener that attaches after the load. A stack viewport
   gives a valid state only after its first image renders. The volume viewports
   take an optional `volumeId`, and the planar viewport takes a `dataId`.
+- A volume viewport returns `undefined` from `getVOILUTState(volumeId)` when it
+  has no actor for that volume.
+- `setVolumes` and `addVolumes` of a volume viewport fire the `VOI_MODIFIED`
+  event of the load after the viewport records the new actors. Thus
+  `getVOILUTState(evt.detail.volumeId)` in a listener gives the values of the
+  event. Before, the event fired while each actor was created, before the
+  viewport held it.
+- `setVolumes` and `resetProperties` of a volume viewport remove the
+  `VOILUTFunction` and the `useVOILUTSequence` that the application set, as
+  `setStack` and `resetProperties` of the stack viewport do. The actor then shows
+  the VOI of the file, and the state gives the function of the file.
+- `resetProperties` of `VolumeViewport` and `VolumeViewport3D` returns a
+  promise. The camera reset is immediate. The default VOI and the
+  `VOI_MODIFIED` event come when the promise resolves.
+- A volume input `callback` that replaces the transfer function of the actor,
+  for example with a colormap, also removes the VOI LUT Sequence. The state then
+  gives `voiLUTSequenceApplied: false`. A callback that changes the nodes of the
+  transfer function in place is not part of the state.
 
 ### Migration Guidance
 

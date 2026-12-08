@@ -64,7 +64,9 @@ type VolumeVOISource = VolumeVOIShape & {
  * Finally it sets the VOI on the volumeActor transferFunction
  * @param volumeActor - The volume actor
  * @param imageVolume - The image volume that we want to set the VOI for.
- * @returns The VOI LUT state that the actor shows after the call.
+ * @returns The VOI LUT state that the actor shows after the call. The state
+ * comes from the file only: a viewport adds its own choices (refer to
+ * BaseVolumeViewport.getVOILUTState).
  */
 async function setDefaultVolumeVOI(
   volumeActor: VolumeActor | ImageActor,
@@ -130,15 +132,33 @@ export function createVolumeVOITransferFunction(
     return undefined;
   }
 
+  let curve: vtkColorTransferFunctionType | undefined;
+
   if (isRenderableVOILUT(voiLUT)) {
-    return createVOILUTSequenceTransferFunction(voiLUT, { voiRange });
+    curve = createVOILUTSequenceTransferFunction(voiLUT, { voiRange });
+  } else if (isSigmoid(voiLUTFunction)) {
+    curve = createSigmoidRGBTransferFunction(voiRange);
   }
 
-  if (isSigmoid(voiLUTFunction)) {
-    return createSigmoidRGBTransferFunction(voiRange);
+  if (curve) {
+    voiCurves.add(curve);
   }
 
-  return undefined;
+  return curve;
+}
+
+const voiCurves = new WeakSet<vtkColorTransferFunctionType>();
+
+/**
+ * True when the transfer function is a curve that createVolumeVOITransferFunction
+ * made. A volume input callback that replaces the transfer function of the
+ * actor, for example with a colormap, thus also removes the curve. A callback
+ * that changes the nodes of the curve in place is not detected.
+ */
+export function isVolumeVOICurve(
+  transferFunction: vtkColorTransferFunctionType | undefined
+): boolean {
+  return !!transferFunction && voiCurves.has(transferFunction);
 }
 
 /**

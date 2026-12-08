@@ -11,7 +11,7 @@ import { claimLegacyActorTextureSet } from './legacyActorTextureSet';
 import type BlendModes from '../../enums/BlendModes';
 import triggerEvent from '../../utilities/triggerEvent';
 import { Events } from '../../enums';
-import setDefaultVolumeVOI from './setDefaultVolumeVOI';
+import setDefaultVolumeVOI, { isVolumeVOICurve } from './setDefaultVolumeVOI';
 import type { BlendMode } from '@kitware/vtk.js/Rendering/Core/VolumeMapper/Constants';
 import { getConfiguration } from '../../init';
 
@@ -113,6 +113,10 @@ async function createVolumeActor(
 
   if (callback) {
     callback({ volumeActor, volumeId });
+    // A callback that replaces the transfer function also replaces the curve.
+    voiLUTState.voiLUTSequenceApplied &&= isVolumeVOICurve(
+      volumeActor.getProperty().getRGBTransferFunction(0)
+    );
   }
 
   if (!suppressEvents) {

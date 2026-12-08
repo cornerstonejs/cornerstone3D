@@ -2,10 +2,8 @@ import { RENDERING_DEFAULTS } from '../constants';
 import type { BlendModes } from '../enums';
 import { OrientationAxis, Events } from '../enums';
 import cache from '../cache/cache';
-import setDefaultVolumeVOI from './helpers/setDefaultVolumeVOI';
 import triggerEvent from '../utilities/triggerEvent';
 import { actorIsA } from '../utilities/actorCheck';
-import type vtkVolume from '@kitware/vtk.js/Rendering/Core/Volume';
 import type { ViewportInput } from '../types/IViewport';
 import type { ResetCameraOptions } from '../types/ICamera';
 import BaseVolumeViewport from './BaseVolumeViewport';
@@ -133,8 +131,10 @@ class VolumeViewport3D extends BaseVolumeViewport {
    * Resets the properties of the volume to their default values.
    *
    * @param [volumeId] - The id of the volume to reset. If not provided, the default volume will be reset.
+   * @returns A promise that resolves when the default VOI is on the actor and
+   * VOI_MODIFIED fired. The camera reset is synchronous.
    */
-  resetProperties(volumeId?: string): void {
+  resetProperties(volumeId?: string): Promise<void> {
     const volumeActor = volumeId
       ? this.getActor(volumeId)
       : this.getDefaultActor();
@@ -159,16 +159,15 @@ class VolumeViewport3D extends BaseVolumeViewport {
       );
     }
 
-    setDefaultVolumeVOI(volumeActor.actor as vtkVolume, imageVolume);
-
-    this._restoreVolumeRenderingDefaults(volumeActor, volumeId);
-
     this.setCamera(this.initialCamera);
-    triggerEvent(
-      this.element,
-      Events.VOI_MODIFIED,
-      super.getVOIModifiedEventDetail(volumeId)
-    );
+
+    return this._resetVolumeVOI(volumeActor, volumeId, imageVolume).then(() => {
+      triggerEvent(
+        this.element,
+        Events.VOI_MODIFIED,
+        super.getVOIModifiedEventDetail(volumeId)
+      );
+    });
   }
 
   public resetCameraForResize = (): boolean => {

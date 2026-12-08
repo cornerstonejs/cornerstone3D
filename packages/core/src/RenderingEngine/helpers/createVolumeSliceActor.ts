@@ -9,7 +9,7 @@ import type { VOILUTState } from '../../types';
 import { loadVolume } from '../../loaders/volumeLoader';
 import triggerEvent from '../../utilities/triggerEvent';
 import { Events } from '../../enums';
-import setDefaultVolumeVOI from './setDefaultVolumeVOI';
+import setDefaultVolumeVOI, { isVolumeVOICurve } from './setDefaultVolumeVOI';
 
 interface CreateVolumeSliceActorOptions extends ResolveVolumeTextureOptions {
   volumeId: string;
@@ -108,6 +108,10 @@ async function createVolumeSliceActor(
 
   if (callback) {
     callback({ volumeActor: actor, volumeId });
+    // A callback that replaces the transfer function also replaces the curve.
+    voiLUTState.voiLUTSequenceApplied &&= isVolumeVOICurve(
+      imageProperty.getRGBTransferFunction(0)
+    );
   }
 
   if (!suppressEvents) {

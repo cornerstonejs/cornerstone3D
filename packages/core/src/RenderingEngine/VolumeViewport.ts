@@ -23,7 +23,6 @@ import getClosestImageId from '../utilities/getClosestImageId';
 import triggerEvent from '../utilities/triggerEvent';
 
 import BaseVolumeViewport from './BaseVolumeViewport';
-import setDefaultVolumeVOI from './helpers/setDefaultVolumeVOI';
 import getImageSliceDataForVolumeViewport from '../utilities/getImageSliceDataForVolumeViewport';
 import { transformCanvasToIJK } from '../utilities/transformCanvasToIJK';
 import { transformIJKToCanvas } from '../utilities/transformIJKToCanvas';
@@ -818,13 +817,14 @@ class VolumeViewport extends BaseVolumeViewport {
    * @param volumeId - Optional volume ID to specify which volume properties to reset.
    * If not provided, it will reset the properties of the default actor.
    *
-   * @returns void
+   * @returns A promise that resolves when the default VOI is on the actor and
+   * VOI_MODIFIED fired. The camera reset is synchronous.
    */
-  public resetProperties(volumeId?: string): void {
-    this._resetProperties(volumeId);
+  public resetProperties(volumeId?: string): Promise<void> {
+    return this._resetProperties(volumeId);
   }
 
-  private _resetProperties(volumeId?: string) {
+  private _resetProperties(volumeId?: string): Promise<void> {
     // Get the actor based on the volumeId if provided, otherwise use the default actor.
     const volumeActor = volumeId
       ? this.getActor(volumeId)
@@ -848,14 +848,6 @@ class VolumeViewport extends BaseVolumeViewport {
         `imageVolume with id: ${volumeId} does not exist in cache`
       );
     }
-    setDefaultVolumeVOI(volumeActor.actor as vtkVolume, imageVolume);
-
-    this._restoreVolumeRenderingDefaults(volumeActor, volumeId);
-
-    const eventDetails = {
-      ...super.getVOIModifiedEventDetail(volumeId),
-    };
-
     const resetPan = true;
     const resetZoom = true;
     const resetToCenter = true;
@@ -869,7 +861,13 @@ class VolumeViewport extends BaseVolumeViewport {
       resetAspectRatio,
     });
 
-    triggerEvent(this.element, Events.VOI_MODIFIED, eventDetails);
+    return this._resetVolumeVOI(volumeActor, volumeId, imageVolume).then(() => {
+      triggerEvent(
+        this.element,
+        Events.VOI_MODIFIED,
+        super.getVOIModifiedEventDetail(volumeId)
+      );
+    });
   }
 
   /**
