@@ -638,15 +638,20 @@ the VOI LUT Function in effect, as the stack and the volume viewports do:
 - `setVolumes` removes the `VOILUTFunction` and the `useVOILUTSequence` that the
   application set, as `setStack` of the stack viewport does.
 - `resetProperties(volumeId)` removes the same two choices only when the
-  viewport holds one actor. These choices are one value for the whole viewport.
-  With more actors (fusion, segmentation), the choices stay for the other
-  volumes, and the reset volume gets them again at its next VOI change.
+  viewport holds one image volume. A segmentation actor does not count. These
+  choices are one value for the whole viewport. In a fusion, the choices stay,
+  and the reset applies them again to the reset volume.
 - `resetProperties` puts the default VOI of the file back on the actor. A
   default preset or a default colormap of the viewport then replaces it.
 - `resetProperties` of `VolumeViewport` and `VolumeViewport3D` returns a
   promise. The camera reset is immediate. The default VOI and the
   `VOI_MODIFIED` event come when the promise resolves. A missing actor or volume
   rejects the promise. Before, the reset threw.
+- A reset restores the load nodes of each volume. Before, the reset applied the
+  nodes of the first volume to each volume, for example the nodes of the CT on
+  a PT in a fusion.
+- `clearDefaultProperties()` without a `volumeId` returns the promise of the
+  reset.
 - The `VOI_MODIFIED` event of a reset carries the reset range. Before, it
   carried the range from before the reset.
 - A volume input `callback` that replaces the transfer function of the actor,

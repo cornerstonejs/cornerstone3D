@@ -1045,10 +1045,10 @@ abstract class BaseVolumeViewport extends Viewport {
    * @param volumeId If given, we remove the default properties only for this volumeId, if not
    * the global default properties will be removed
    */
-  public clearDefaultProperties(volumeId?: string): void {
+  public clearDefaultProperties(volumeId?: string): void | Promise<void> {
     if (volumeId == null) {
       this.globalDefaultProperties = {};
-      this.resetProperties();
+      return this.resetProperties();
     } else {
       this.perVolumeIdDefaultProperties.delete(volumeId);
       this.resetToDefaultProperties(volumeId);
@@ -1836,7 +1836,6 @@ abstract class BaseVolumeViewport extends Viewport {
     // thus an infinite width and a range of NaN, and the next setVOI then
     // rejects that range and leaves window level inert on the viewport.
     const sigmoidApplied =
-      VOILUTFunction === VOILUTFunctionType.SAMPLED_SIGMOID &&
       this.volumeVOICurveApplied.get(volumeId) === 'sigmoid';
     const [lower, upper] = sigmoidApplied
       ? getVoiFromSigmoidRGBTransferFunction(cfun)
@@ -2124,7 +2123,19 @@ abstract class BaseVolumeViewport extends Viewport {
    */
   public removeVolumeActors(actorUIDs: string[], immediate = false): void {
     // Todo: This is actually removeActors
+    const removedVolumeIds = this.getActors()
+      .filter(({ uid }) => actorUIDs.includes(uid))
+      .map(({ referencedId }) => referencedId);
+
     this.removeActors(actorUIDs);
+
+    for (const volumeId of removedVolumeIds) {
+      if (!this._getApplicableVolumeActor(volumeId)) {
+        this.initialVolumeTransferFunctionNodes.delete(volumeId);
+        this.volumeVOICurveApplied.delete(volumeId);
+        this.volumeVOIShapes.delete(volumeId);
+      }
+    }
 
     if (immediate) {
       this.render();
@@ -2436,9 +2447,10 @@ abstract class BaseVolumeViewport extends Viewport {
    *
    * The VOI LUT Function and the useVOILUTSequence choice are one value for the
    * whole viewport. Thus the reset drops them only when the viewport holds one
-   * actor. With more actors (fusion, segmentation) the choices stay, because the
-   * other volumes still show them, and the reset volume gets them again at its
-   * next VOI change.
+   * image volume; segmentation actors (a `representationUID`) do not count. In
+   * a fusion the choices stay, because the other volumes still show them, and
+   * the reset applies them to the reset volume again, so that the actor shows
+   * the state that getVOILUTState gives.
    *
    * @returns false when the volume left the viewport during the wait.
    */
@@ -2447,10 +2459,6 @@ abstract class BaseVolumeViewport extends Viewport {
     volumeId: string,
     imageVolume: IImageVolume
   ): Promise<boolean> {
-    if (this.getActors().length <= 1) {
-      this._clearVOILUTChoices();
-    }
-
     await setDefaultVolumeVOI(volumeActor.actor as vtkVolume, imageVolume);
 
     if (
@@ -2460,9 +2468,23 @@ abstract class BaseVolumeViewport extends Viewport {
       return false;
     }
 
+    const imageVolumeCount = this.getActors().filter(
+      (actorEntry) => !actorEntry.representationUID
+    ).length;
+
+    if (imageVolumeCount <= 1) {
+      this._clearVOILUTChoices();
+    }
+
     this._recordVolumeVOICurves([volumeActor]);
     // After the record: a default colormap replaces the curve and records that.
     this._restoreVolumeRenderingDefaults(volumeActor, volumeId);
+
+    if (this.voiLUTFunctionSetByUser || this.useVOILUTSequence !== undefined) {
+      this.setVOI(this.getProperties(volumeId).voiRange, volumeId, true);
+    }
+
+    this.render();
 
     return true;
   }
