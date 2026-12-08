@@ -132,19 +132,38 @@ const doubleClickState: IDoubleClickState = {
  */
 function mouseDownListener(evt: MouseEvent) {
   if (doubleClickState.doubleClickTimeout) {
-    // A second identical click will be a double click event, so ignore it
+    // A second press with the same buttons is only a double click when it
+    // lands on the same element and within the drag tolerance of the first
+    // press. Movement normally flushes the pending click via _onMouseMove,
+    // but pen/touch input, remote desktops and automation can deliver two
+    // presses with no mousemove on this element at all. Without this check
+    // the second press is ignored and the second mouseup simply discards the
+    // pending first click, losing both clicks.
     if (evt.buttons === doubleClickState.mouseDownEvent.buttons) {
+      const pending = doubleClickState.mouseDownEvent;
+      const isSamePress =
+        evt.currentTarget === state.element &&
+        Math.abs(evt.clientX - pending.clientX) +
+          Math.abs(evt.clientY - pending.clientY) <=
+          DOUBLE_CLICK_DRAG_TOLERANCE;
+      if (isSamePress) {
+        // A real double click: the browser's dblclick event follows.
+        return;
+      }
+
+      // The first press was a click of its own; dispatch it before this
+      // press starts its own double-click window below.
+      _doStateMouseDownAndUp();
+    } else {
+      // Record the second button or the changed button event as the initial
+      // button down state so that the multi-button event can be detected
+      doubleClickState.mouseDownEvent = evt;
+
+      // If second button is added, then ensure double click timeout is terminated
+      // and do not handle three or more button gestures.
+      _doStateMouseDownAndUp();
       return;
     }
-
-    // Record the second button or the changed button event as the initial
-    // button down state so that the multi-button event can be detected
-    doubleClickState.mouseDownEvent = evt;
-
-    // If second button is added, then ensure double click timeout is terminated
-    // and do not handle three or more button gestures.
-    _doStateMouseDownAndUp();
-    return;
   }
 
   // Handle multi-button clicks by adding a delay before handling them.
