@@ -132,9 +132,10 @@ class VolumeViewport3D extends BaseVolumeViewport {
    *
    * @param [volumeId] - The id of the volume to reset. If not provided, the default volume will be reset.
    * @returns A promise that resolves when the default VOI is on the actor and
-   * VOI_MODIFIED fired. The camera reset is synchronous.
+   * VOI_MODIFIED fired. The camera reset is synchronous. A missing actor or
+   * volume rejects the promise.
    */
-  resetProperties(volumeId?: string): Promise<void> {
+  async resetProperties(volumeId?: string): Promise<void> {
     const volumeActor = volumeId
       ? this.getActor(volumeId)
       : this.getDefaultActor();
@@ -161,13 +162,13 @@ class VolumeViewport3D extends BaseVolumeViewport {
 
     this.setCamera(this.initialCamera);
 
-    return this._resetVolumeVOI(volumeActor, volumeId, imageVolume).then(() => {
+    if (await this._resetVolumeVOI(volumeActor, volumeId, imageVolume)) {
       triggerEvent(
         this.element,
         Events.VOI_MODIFIED,
         super.getVOIModifiedEventDetail(volumeId)
       );
-    });
+    }
   }
 
   public resetCameraForResize = (): boolean => {

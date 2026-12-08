@@ -613,24 +613,6 @@ the VOI LUT Function in effect, as the stack and the volume viewports do:
   values, also to a listener that attaches after the load. A stack viewport
   gives a valid state only after its first image renders. The volume viewports
   take an optional `volumeId`, and the planar viewport takes a `dataId`.
-- A volume viewport returns `undefined` from `getVOILUTState(volumeId)` when it
-  has no actor for that volume.
-- `setVolumes` and `addVolumes` of a volume viewport fire the `VOI_MODIFIED`
-  event of the load after the viewport records the new actors. Thus
-  `getVOILUTState(evt.detail.volumeId)` in a listener gives the values of the
-  event. Before, the event fired while each actor was created, before the
-  viewport held it.
-- `setVolumes` and `resetProperties` of a volume viewport remove the
-  `VOILUTFunction` and the `useVOILUTSequence` that the application set, as
-  `setStack` and `resetProperties` of the stack viewport do. The actor then shows
-  the VOI of the file, and the state gives the function of the file.
-- `resetProperties` of `VolumeViewport` and `VolumeViewport3D` returns a
-  promise. The camera reset is immediate. The default VOI and the
-  `VOI_MODIFIED` event come when the promise resolves.
-- A volume input `callback` that replaces the transfer function of the actor,
-  for example with a colormap, also removes the VOI LUT Sequence. The state then
-  gives `voiLUTSequenceApplied: false`. A callback that changes the nodes of the
-  transfer function in place is not part of the state.
 
 ### Migration Guidance
 
@@ -640,6 +622,45 @@ the VOI LUT Function in effect, as the stack and the volume viewports do:
   `W 401 / C 40.5` for a window of `W 400 / C 40`.
 - When `voiLUTSequenceApplied` is `true`, show the range or a "VOI LUT" label.
   A window does not describe the curve.
+
+## The volume viewports keep the VOI LUT state in step with the actor
+
+### What Changed
+
+- `getVOILUTState(volumeId)` of a volume viewport returns `undefined` when the
+  viewport has no actor for that volume.
+- `setVolumes` and `addVolumes` fire the `VOI_MODIFIED` event of the load after
+  the viewport records the new actors. Thus `getVOILUTState(evt.detail.volumeId)`
+  in a listener gives the values of the event. Before, the event fired while
+  each actor was created, before the viewport held it. The `range` of the event
+  is the window, also for a sigmoid. Before, it was the node domain of the
+  sigmoid curve.
+- `setVolumes` removes the `VOILUTFunction` and the `useVOILUTSequence` that the
+  application set, as `setStack` of the stack viewport does.
+- `resetProperties(volumeId)` removes the same two choices only when the
+  viewport holds one actor. These choices are one value for the whole viewport.
+  With more actors (fusion, segmentation), the choices stay for the other
+  volumes, and the reset volume gets them again at its next VOI change.
+- `resetProperties` puts the default VOI of the file back on the actor. A
+  default preset or a default colormap of the viewport then replaces it.
+- `resetProperties` of `VolumeViewport` and `VolumeViewport3D` returns a
+  promise. The camera reset is immediate. The default VOI and the
+  `VOI_MODIFIED` event come when the promise resolves. A missing actor or volume
+  rejects the promise. Before, the reset threw.
+- The `VOI_MODIFIED` event of a reset carries the reset range. Before, it
+  carried the range from before the reset.
+- A volume input `callback` that replaces the transfer function of the actor,
+  for example with a colormap, also removes the VOI LUT Sequence. The state then
+  gives `voiLUTSequenceApplied: false`. A callback that changes the nodes of the
+  transfer function in place is not part of the state.
+
+### Migration Guidance
+
+- `await viewport.resetProperties()` before you call `getProperties()`, or
+  before you call `setProperties` with `voiRange` or `VOILUTFunction`. If you do
+  not wait, the default VOI arrives later and replaces your values.
+- Read the reset VOI from the `VOI_MODIFIED` event of the reset, or after the
+  promise resolves.
 
 ## The CPU path follows the GPU for a colormap and for prescaled PT
 

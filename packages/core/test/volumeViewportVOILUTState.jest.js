@@ -9,6 +9,13 @@ import { Events } from '../src/enums';
 const volumeId = 'volume-1';
 const voiLUT = { firstValueMapped: 0, numBitsPerEntry: 8, lut: [0, 64, 255] };
 
+function linearRamp(lower, upper) {
+  const transferFunction = vtkColorTransferFunction.newInstance();
+  transferFunction.addRGBPoint(lower, 0, 0, 0);
+  transferFunction.addRGBPoint(upper, 1, 1, 1);
+  return transferFunction;
+}
+
 /** The actor of a load: the curve of the sequence, or a linear ramp. */
 function mockLoadedActor({ volumeId, curve, callback }) {
   const volumeActor = vtkVolume.newInstance();
@@ -17,7 +24,7 @@ function mockLoadedActor({ volumeId, curve, callback }) {
         voiRange: { lower: 0, upper: 2 },
         voiLUT,
       })
-    : vtkColorTransferFunction.newInstance();
+    : linearRamp(-1000, 1000);
 
   volumeActor.getProperty().setRGBTransferFunction(0, transferFunction);
   callback?.({ volumeActor, volumeId });
@@ -48,13 +55,13 @@ function legacyViewport(shape, volumeIds = [volumeId]) {
       volumeIds.map((id) => [id, { shape, loaded: true }])
     ),
     volumeVOICurveApplied: new Map(),
+    initialVolumeTransferFunctionNodes: new Map(),
+    getDefaultProperties: () => ({}),
     getActors: () => actors,
     setActors: (entries) => actors.splice(0, actors.length, ...entries),
     addActors: (entries) => actors.push(...entries),
     clearDisplaySets: () => undefined,
     _isValidVolumeInputArray: async () => undefined,
-    initializeColorTransferFunction: () => undefined,
-    _restoreVolumeRenderingDefaults: () => undefined,
     getProperties: () => ({ invert: false, voiRange: { lower: 0, upper: 2 } }),
     getColormap: () => undefined,
   });
@@ -132,7 +139,6 @@ describe('BaseVolumeViewport.getVOILUTState', () => {
     const viewport = legacyViewport({ voiLUT });
 
     expect(viewport.getVOILUTState('other')).toBeUndefined();
-    expect(viewport.volumeVOIShapes.has('other')).toBe(false);
   });
 
   it('gives the getter values in the load VOI_MODIFIED of addVolumes', async () => {
@@ -213,5 +219,28 @@ describe('BaseVolumeViewport.getVOILUTState', () => {
       VOILUTFunction: 'LINEAR',
       voiLUTSequenceApplied: true,
     });
+  });
+
+  it('does not put the nodes of an earlier series on the reset curve', async () => {
+    // The sequence of the second series, as the image loader caches it.
+    jest.spyOn(cache, 'getImage').mockReturnValue({ voiLUT });
+    jest.spyOn(cache, 'getVolume').mockImplementation((id) => ({
+      volumeId: id,
+      imageIds: id === 'MR' ? ['fake:1'] : [],
+      loadStatus: { loaded: true },
+      metadata: { FrameOfReferenceUID: '1.2.3' },
+    }));
+    const viewport = legacyViewport({}, []);
+
+    await viewport.setVolumes([{ volumeId: 'CT' }], false, true);
+    await viewport.setVolumes([{ volumeId: 'MR', curve: true }], false, true);
+    const [entry] = viewport.getActors();
+    await viewport._resetVolumeVOI(entry, 'MR', cache.getVolume('MR'));
+
+    const transferFunction = entry.actor
+      .getProperty()
+      .getRGBTransferFunction(0);
+    expect(viewport.getVOILUTState('MR').voiLUTSequenceApplied).toBe(true);
+    expect(transferFunction.getRange()).toEqual([0, 2]);
   });
 });

@@ -127,6 +127,11 @@ abstract class BaseVolumeViewport extends Viewport {
   private smoothing: number = 0;
 
   protected initialTransferFunctionNodes: TransferFunctionNodes;
+  /** The transfer function nodes of each volume at its load, for a reset. */
+  private initialVolumeTransferFunctionNodes = new Map<
+    string,
+    TransferFunctionNodes
+  >();
   // Viewport Properties
   private globalDefaultProperties: VolumeViewportProperties;
   private perVolumeIdDefaultProperties = new Map<
@@ -1645,14 +1650,15 @@ abstract class BaseVolumeViewport extends Viewport {
 
     if (properties?.preset || properties?.colormap) {
       this.setProperties(properties, volumeId, true);
-    } else {
+    } else if (!this.volumeVOICurveApplied.get(volumeId)) {
+      // A curve is a new transfer function already: nodes would replace it.
       const transferFunction = (volumeActor.actor as ImageActor)
         .getProperty()
         .getRGBTransferFunction(0);
 
       setTransferFunctionNodes(
         transferFunction,
-        this.initialTransferFunctionNodes
+        this.initialVolumeTransferFunctionNodes.get(volumeId)
       );
     }
   }
@@ -2150,15 +2156,20 @@ abstract class BaseVolumeViewport extends Viewport {
    * @returns void
    */
   private initializeColorTransferFunction(volumeInputArray: IVolumeInput[]) {
-    const selectedVolumeId = volumeInputArray[0].volumeId;
-    const colorTransferFunction =
-      this._getOrCreateColorTransferFunction(selectedVolumeId);
+    for (const { volumeId } of volumeInputArray) {
+      const colorTransferFunction =
+        this._getOrCreateColorTransferFunction(volumeId);
 
-    if (!this.initialTransferFunctionNodes && colorTransferFunction) {
-      this.initialTransferFunctionNodes = getTransferFunctionNodes(
-        colorTransferFunction
-      );
+      if (colorTransferFunction) {
+        this.initialVolumeTransferFunctionNodes.set(
+          volumeId,
+          getTransferFunctionNodes(colorTransferFunction)
+        );
+      }
     }
+
+    this.initialTransferFunctionNodes ??=
+      this.initialVolumeTransferFunctionNodes.get(volumeInputArray[0].volumeId);
   }
 
   private _getApplicableVolumeActor(volumeId?: string) {
@@ -2398,6 +2409,8 @@ abstract class BaseVolumeViewport extends Viewport {
     this._clearVOILUTChoices();
     this.volumeVOICurveApplied.clear();
     this.volumeVOIShapes.clear();
+    this.initialTransferFunctionNodes = undefined;
+    this.initialVolumeTransferFunctionNodes.clear();
 
     this._recordVolumeVOICurves(volumeActorEntries);
 
@@ -2419,18 +2432,39 @@ abstract class BaseVolumeViewport extends Viewport {
   /**
    * Puts the default VOI of the file back on a volume for resetProperties, and
    * records the curve that the actor then shows. The caller fires VOI_MODIFIED
-   * after this resolves, so that the event and getVOILUTState agree.
+   * only when this resolves to true, so that the event and getVOILUTState agree.
+   *
+   * The VOI LUT Function and the useVOILUTSequence choice are one value for the
+   * whole viewport. Thus the reset drops them only when the viewport holds one
+   * actor. With more actors (fusion, segmentation) the choices stay, because the
+   * other volumes still show them, and the reset volume gets them again at its
+   * next VOI change.
+   *
+   * @returns false when the volume left the viewport during the wait.
    */
   protected async _resetVolumeVOI(
     volumeActor: ActorEntry,
     volumeId: string,
     imageVolume: IImageVolume
-  ): Promise<void> {
-    this._clearVOILUTChoices();
+  ): Promise<boolean> {
+    if (this.getActors().length <= 1) {
+      this._clearVOILUTChoices();
+    }
+
     await setDefaultVolumeVOI(volumeActor.actor as vtkVolume, imageVolume);
+
+    if (
+      this._getApplicableVolumeActor(volumeId)?.volumeActor !==
+      volumeActor.actor
+    ) {
+      return false;
+    }
+
     this._recordVolumeVOICurves([volumeActor]);
     // After the record: a default colormap replaces the curve and records that.
     this._restoreVolumeRenderingDefaults(volumeActor, volumeId);
+
+    return true;
   }
 
   /**
@@ -2438,14 +2472,11 @@ abstract class BaseVolumeViewport extends Viewport {
    * are recorded, so that getVOILUTState in a listener gives the same values.
    */
   private _triggerLoadVOIModified(volumeActorEntries: ActorEntry[]): void {
-    for (const { actor, referencedId: volumeId } of volumeActorEntries) {
-      const [lower, upper] = (actor as vtkVolume)
-        .getProperty()
-        .getRGBTransferFunction(0)
-        .getRange();
+    for (const { referencedId: volumeId } of volumeActorEntries) {
+      // getProperties decodes the window of a sigmoid from its nodes.
       const eventDetail: VoiModifiedEventDetail = {
         viewportId: this.id,
-        range: { lower, upper },
+        range: this.getProperties(volumeId)?.voiRange,
         volumeId,
         ...this.getVOILUTState(volumeId),
       };
@@ -3145,7 +3176,7 @@ abstract class BaseVolumeViewport extends Viewport {
 
   abstract resetSlabThickness(): void;
 
-  abstract resetProperties(volumeId?: string): void;
+  abstract resetProperties(volumeId?: string): void | Promise<void>;
 
   /**
    * Returns an array of all volumeIds currently in the viewport.
