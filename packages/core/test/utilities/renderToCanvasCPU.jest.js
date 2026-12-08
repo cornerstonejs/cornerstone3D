@@ -76,4 +76,23 @@ describe('Cornerstone-render Utilities:', function () {
     }
     console.log('canvas', canvas.toDataURL('image/png'));
   });
+
+  it('Should render the same image twice when the image has no window', async () => {
+    const noWindowImage = {
+      ...image,
+      windowCenter: undefined,
+      windowWidth: undefined,
+    };
+    const render = async () => {
+      const canvas = cs3dCreateCanvas(null, rows, columns);
+      await renderToCanvasCPU(canvas, noWindowImage);
+      return Array.from(
+        canvas.getContext('2d').getImageData(0, 0, columns, rows).data
+      );
+    };
+
+    const first = await render();
+
+    expect(await render()).toEqual(first);
+  });
 });
