@@ -126,6 +126,10 @@ abstract class BaseVolumeViewport extends Viewport {
   private sharpening: number = 0;
   private smoothing: number = 0;
 
+  /**
+   * @deprecated The viewport no longer reads this value. A reset uses the
+   * nodes of each volume (initialVolumeTransferFunctionNodes).
+   */
   protected initialTransferFunctionNodes: TransferFunctionNodes;
   /** The transfer function nodes of each volume at its load, for a reset. */
   private initialVolumeTransferFunctionNodes = new Map<
@@ -2447,12 +2451,14 @@ abstract class BaseVolumeViewport extends Viewport {
    *
    * The VOI LUT Function and the useVOILUTSequence choice are one value for the
    * whole viewport. Thus the reset drops them only when the viewport holds one
-   * image volume; segmentation actors (a `representationUID`) do not count. In
-   * a fusion the choices stay, because the other volumes still show them, and
-   * the reset applies them to the reset volume again, so that the actor shows
-   * the state that getVOILUTState gives.
+   * image volume; segmentation actors (a `representationUID`) and other
+   * non-image actors do not count. In a fusion the choices stay, because the
+   * other volumes still show them. The reset applies them to the reset volume
+   * again when a curve is involved (before or after the reset) and the defaults
+   * hold no preset or colormap, so a restored colormap or preset stays.
    *
-   * @returns false when the volume left the viewport during the wait.
+   * @returns false when the volume left the viewport, or the viewport was
+   * disabled, during the wait.
    */
   protected async _resetVolumeVOI(
     volumeActor: ActorEntry,
@@ -2461,26 +2467,43 @@ abstract class BaseVolumeViewport extends Viewport {
   ): Promise<boolean> {
     await setDefaultVolumeVOI(volumeActor.actor as vtkVolume, imageVolume);
 
+    // The wait can be long (a slice load); the viewport can go away meanwhile.
     if (
+      this.isDisabled ||
+      !this.getRenderingEngine() ||
       this._getApplicableVolumeActor(volumeId)?.volumeActor !==
-      volumeActor.actor
+        volumeActor.actor
     ) {
       return false;
     }
 
     const imageVolumeCount = this.getActors().filter(
-      (actorEntry) => !actorEntry.representationUID
+      (actorEntry) => isImageActor(actorEntry) && !actorEntry.representationUID
     ).length;
 
     if (imageVolumeCount <= 1) {
       this._clearVOILUTChoices();
     }
 
+    const hadCurve = !!this.volumeVOICurveApplied.get(volumeId);
     this._recordVolumeVOICurves([volumeActor]);
     // After the record: a default colormap replaces the curve and records that.
     this._restoreVolumeRenderingDefaults(volumeActor, volumeId);
 
-    if (this.voiLUTFunctionSetByUser || this.useVOILUTSequence !== undefined) {
+    const defaults = this.getDefaultProperties(volumeId);
+    const choicesKept =
+      this.voiLUTFunctionSetByUser || this.useVOILUTSequence !== undefined;
+    const curveInvolved =
+      hadCurve || !!this.volumeVOICurveApplied.get(volumeId);
+
+    // Only a curve can differ from the kept choices; a restored colormap or
+    // preset must stay.
+    if (
+      choicesKept &&
+      curveInvolved &&
+      !defaults?.preset &&
+      !defaults?.colormap
+    ) {
       this.setVOI(this.getProperties(volumeId).voiRange, volumeId, true);
     }
 
@@ -2495,7 +2518,9 @@ abstract class BaseVolumeViewport extends Viewport {
    */
   private _triggerLoadVOIModified(volumeActorEntries: ActorEntry[]): void {
     for (const { referencedId: volumeId } of volumeActorEntries) {
-      // getProperties decodes the window of a sigmoid from its nodes.
+      // getProperties decodes the window of a sigmoid from its nodes. Not
+      // getVOIModifiedEventDetail: its colormap makes voiSyncCallback with
+      // syncColormap copy a colormap at load.
       const eventDetail: VoiModifiedEventDetail = {
         viewportId: this.id,
         range: this.getProperties(volumeId)?.voiRange,

@@ -635,12 +635,18 @@ the VOI LUT Function in effect, as the stack and the volume viewports do:
   each actor was created, before the viewport held it. The `range` of the event
   is the window, also for a sigmoid. Before, it was the node domain of the
   sigmoid curve.
+- When `setVolumes` or `addVolumes` gets more than one volume, the load events
+  fire together after all the actors exist, and before
+  `VOLUME_VIEWPORT_NEW_VOLUME`.
 - `setVolumes` removes the `VOILUTFunction` and the `useVOILUTSequence` that the
   application set, as `setStack` of the stack viewport does.
 - `resetProperties(volumeId)` removes the same two choices only when the
-  viewport holds one image volume. A segmentation actor does not count. These
-  choices are one value for the whole viewport. In a fusion, the choices stay,
-  and the reset applies them again to the reset volume.
+  viewport holds one image volume. A segmentation actor or another actor that
+  is not an image does not count. These choices are one value for the whole
+  viewport. In a fusion, the choices stay. The reset applies them again to the
+  reset volume only when a curve (a sigmoid or a VOI LUT Sequence) is on the
+  actor before or after the reset, and the defaults hold no preset or colormap.
+  Thus a restored colormap or preset stays.
 - `resetProperties` puts the default VOI of the file back on the actor. A
   default preset or a default colormap of the viewport then replaces it.
 - `resetProperties` of `VolumeViewport` and `VolumeViewport3D` returns a
@@ -652,6 +658,8 @@ the VOI LUT Function in effect, as the stack and the volume viewports do:
   a PT in a fusion.
 - `clearDefaultProperties()` without a `volumeId` returns the promise of the
   reset.
+- The legacy adapters of the generic viewports keep a synchronous
+  `resetProperties` and `clearDefaultProperties`.
 - The `VOI_MODIFIED` event of a reset carries the reset range. Before, it
   carried the range from before the reset.
 - A volume input `callback` that replaces the transfer function of the actor,

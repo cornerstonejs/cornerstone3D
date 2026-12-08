@@ -98,6 +98,7 @@ function legacyViewport(
     setActors: (entries) => actors.splice(0, actors.length, ...entries),
     addActors: (entries) => actors.push(...entries),
     render: () => undefined,
+    getRenderingEngine: () => ({}),
     _isValidVolumeInputArray: async () => undefined,
   });
 }
@@ -267,6 +268,31 @@ describe('VolumeViewport.resetProperties', () => {
     actors[0] = { ...actors[0], actor: vtkVolume.newInstance() };
     await pending;
     expect(events).toHaveLength(1);
+  });
+
+  it('puts the sequence back after useVOILUTSequence: false', async () => {
+    // The sequence of the file, as the image loader caches it.
+    jest.spyOn(cache, 'getImage').mockReturnValue({ voiLUT });
+    cache.getVolume.mockImplementation((id) => ({
+      ...cachedVolume(id),
+      imageIds: ['fake:1'],
+    }));
+    const viewport = legacyViewport({ voiLUT }, [volumeId], VolumeViewport);
+    viewport.resetCamera = () => true;
+    const [entry] = viewport.getActors();
+    entry.actor = mockLoadedActor({ volumeId, curve: true });
+    viewport._recordVolumeVOICurves([entry]);
+    viewport.setProperties({ useVOILUTSequence: false });
+    expect(viewport.getVOILUTState().voiLUTSequenceApplied).toBe(false);
+    const events = [];
+    viewport.element.addEventListener(Events.VOI_MODIFIED, (evt) =>
+      events.push(evt.detail.voiLUTSequenceApplied)
+    );
+
+    await viewport.resetProperties();
+
+    expect(viewport.getVOILUTState().voiLUTSequenceApplied).toBe(true);
+    expect(events).toEqual([true]);
   });
 
   it('does not put the nodes of an earlier series on the reset curve', async () => {
