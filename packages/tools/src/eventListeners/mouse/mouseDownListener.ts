@@ -131,6 +131,11 @@ const doubleClickState: IDoubleClickState = {
  * @private
  */
 function mouseDownListener(evt: MouseEvent) {
+  // Set when this press flushes a rejected double-click pair. The browser may
+  // still emit a native dblclick for that pair, which must not clean up this
+  // press's pending click or emit MOUSE_DOUBLE_CLICK.
+  let rejectedDoubleClickPair = false;
+
   if (doubleClickState.doubleClickTimeout) {
     // A second press with the same buttons is only a double click when it
     // lands on the same element and within the drag tolerance of the first
@@ -148,12 +153,23 @@ function mouseDownListener(evt: MouseEvent) {
           DOUBLE_CLICK_DRAG_TOLERANCE;
       if (isSamePress) {
         // A real double click: the browser's dblclick event follows.
+        doubleClickState.ignoreDoubleClick = false;
         return;
+      }
+
+      // _doStateMouseDownAndUp only runs the mouse-up cleanup when a mouseup
+      // was recorded. Pen/touch emulation and automation can deliver two
+      // presses without one, so finish the previous interaction by hand
+      // before its state is replaced below.
+      if (!doubleClickState.mouseUpEvent) {
+        clearTimeout(state.preventClickTimeout);
+        state.element?.addEventListener('mousemove', mouseMoveListener);
       }
 
       // The first press was a click of its own; dispatch it before this
       // press starts its own double-click window below.
       _doStateMouseDownAndUp();
+      rejectedDoubleClickPair = true;
     } else {
       // Record the second button or the changed button event as the initial
       // button down state so that the multi-button event can be detected
@@ -179,7 +195,9 @@ function mouseDownListener(evt: MouseEvent) {
   // First mouse down of a potential double click. So save it and start
   // a timeout to determine a double click.
   doubleClickState.mouseDownEvent = evt;
-  doubleClickState.ignoreDoubleClick = false;
+  if (!rejectedDoubleClickPair) {
+    doubleClickState.ignoreDoubleClick = false;
+  }
 
   state.element = <HTMLDivElement>evt.currentTarget;
 

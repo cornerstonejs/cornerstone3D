@@ -27,7 +27,10 @@ jest.mock('../src/eventListeners/mouse/getMouseEventPoints', () => ({
 
 import { triggerEvent } from '@cornerstonejs/core';
 import Events from '../src/enums/Events';
-import mouseDownListener from '../src/eventListeners/mouse/mouseDownListener';
+import mouseDownListener, {
+  mouseDoubleClickIgnoreListener,
+} from '../src/eventListeners/mouse/mouseDownListener';
+import mouseDoubleClickListener from '../src/eventListeners/mouse/mouseDoubleClickListener';
 
 function makeElement() {
   const element = document.createElement('div');
@@ -166,5 +169,97 @@ describe('mouseDownListener double-click disambiguation (issue #3222)', () => {
 
     expect(clicks()).toHaveLength(1);
     expect(downs()).toHaveLength(1);
+  });
+
+  it('ignores a native dblclick after a rejected near-miss and keeps both clicks', () => {
+    element.addEventListener('dblclick', mouseDoubleClickIgnoreListener, {
+      capture: true,
+    });
+    element.addEventListener('dblclick', mouseDoubleClickListener);
+
+    press(element, 100, 100);
+    release(element, 100, 100);
+
+    jest.advanceTimersByTime(100);
+    // (2, 2) offset: Manhattan 4, so we reject it, but Chromium can still
+    // emit a native dblclick for that pair.
+    press(element, 102, 102);
+    release(element, 102, 102);
+
+    const dblclick = new MouseEvent('dblclick', {
+      bubbles: true,
+      cancelable: true,
+      clientX: 102,
+      clientY: 102,
+      buttons: 0,
+    });
+    element.dispatchEvent(dblclick);
+    expect(dblclick.defaultPrevented).toBe(true);
+
+    jest.advanceTimersByTime(400);
+
+    expect(clicks()).toHaveLength(2);
+    expect(downs()).toHaveLength(2);
+    expect(
+      triggerEvent.mock.calls.filter(
+        ([, name]) => name === Events.MOUSE_DOUBLE_CLICK
+      )
+    ).toHaveLength(0);
+  });
+
+  it('still processes a genuine double click after a rejected pair', () => {
+    element.addEventListener('dblclick', mouseDoubleClickIgnoreListener, {
+      capture: true,
+    });
+    element.addEventListener('dblclick', mouseDoubleClickListener);
+
+    // Rejected pair first.
+    press(element, 100, 100);
+    release(element, 100, 100);
+    jest.advanceTimersByTime(100);
+    press(element, 300, 100);
+    release(element, 300, 100);
+    jest.advanceTimersByTime(400);
+
+    // Then a genuine double click at the same position.
+    press(element, 50, 50);
+    release(element, 50, 50);
+    jest.advanceTimersByTime(100);
+    press(element, 50, 50);
+    release(element, 50, 50);
+
+    const dblclick = new MouseEvent('dblclick', {
+      bubbles: true,
+      cancelable: true,
+      clientX: 50,
+      clientY: 50,
+      buttons: 0,
+    });
+    element.dispatchEvent(dblclick);
+
+    expect(dblclick.defaultPrevented).toBe(false);
+    expect(
+      triggerEvent.mock.calls.filter(
+        ([, name]) => name === Events.MOUSE_DOUBLE_CLICK
+      )
+    ).toHaveLength(1);
+    expect(clicks()).toHaveLength(2);
+  });
+
+  it('cleans up the previous press when a second press arrives without a mouseup', () => {
+    const other = makeElement();
+    other.addEventListener('mousedown', mouseDownListener);
+
+    press(element, 100, 100);
+    // No mouseup for the first press (pen/touch emulation, automation).
+    jest.advanceTimersByTime(100);
+    press(other, 200, 100);
+    release(other, 200, 100);
+    jest.advanceTimersByTime(400);
+
+    // The first press is dispatched as a down (no up available), and the
+    // second press still produces its own down and click.
+    expect(downs()).toHaveLength(2);
+    expect(clicks()).toHaveLength(1);
   });
 });
