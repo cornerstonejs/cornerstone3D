@@ -109,6 +109,26 @@ describe('normalizeVOILUTSequence', () => {
     ).toEqual([0, 4096, 65535]);
   });
 
+  // The user experience must have this: a damaged item must not stop the load.
+  it('skips an item whose InlineBinary is not base64', () => {
+    expect(
+      normalizeVOILUTSequence([
+        { LUTDescriptor: [3, 10, 16], LUTData: { InlineBinary: '!' } },
+        {
+          '00283002': { Value: [3, 10, 16] },
+          '00283006': { InlineBinary: '!' },
+        },
+        { LUTDescriptor: [3, 10, 16], LUTData: [0, 128, 255] },
+      ])?.lut
+    ).toEqual([0, 128, 255]);
+    expect(
+      normalizeVOILUTSequence({
+        LUTDescriptor: [3, 10, 16],
+        LUTData: { InlineBinary: '!' },
+      })
+    ).toBeUndefined();
+  });
+
   it('reinterprets a byte view of a 16 bit LUT', () => {
     expect(
       normalizeVOILUTSequence({

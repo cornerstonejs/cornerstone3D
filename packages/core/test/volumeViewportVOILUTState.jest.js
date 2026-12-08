@@ -300,6 +300,8 @@ describe('VolumeViewport.resetProperties', () => {
     );
 
     viewport.resetProperties();
+    // A property that does not change the VOI does not stop the reset.
+    viewport.setProperties({ sharpening: 0 });
     await flush();
 
     expect(ranges).toEqual([{ lower: 0, upper: 10 }]);

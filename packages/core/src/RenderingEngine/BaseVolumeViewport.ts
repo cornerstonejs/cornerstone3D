@@ -1498,8 +1498,16 @@ abstract class BaseVolumeViewport extends Viewport {
   ): void {
     const applicableVolumeId =
       this._getApplicableVolumeActor(volumeId)?.volumeId;
+    const changesVOI = [
+      voiRange,
+      VOILUTFunction,
+      useVOILUTSequence,
+      invert,
+      colormap,
+      preset,
+    ].some((value) => value !== undefined);
 
-    if (applicableVolumeId) {
+    if (applicableVolumeId && changesVOI) {
       this._countVOIChange(applicableVolumeId);
     }
 
@@ -2510,8 +2518,14 @@ abstract class BaseVolumeViewport extends Viewport {
           return;
         }
 
-        applyDefaultVolumeVOI(actor, lateVOI);
-        this._recordVolumeVOICurves([volumeActor]);
+        if (isVolumeVOICurve(actor.getProperty().getRGBTransferFunction(0))) {
+          // A kept curve choice of a fusion: setVOI rebuilds it and records it.
+          this.setVOI(lateVOI.voiRange, volumeId, true);
+        } else {
+          applyDefaultVolumeVOI(actor, lateVOI);
+          this._recordVolumeVOICurves([volumeActor]);
+        }
+
         this._announceVolumeVOIReset(volumeId);
       })
       .catch((error) => log.warn('The reset of the default VOI failed', error));

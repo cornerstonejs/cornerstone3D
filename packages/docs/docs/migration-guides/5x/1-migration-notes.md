@@ -662,12 +662,16 @@ the VOI LUT Function in effect, as the stack and the volume viewports do:
   choices, restores the defaults and the load nodes. Only the range, the record
   of the curve, and the `VOI_MODIFIED` event of the reset wait for the slice.
   Before, the event fired at once with the range from before the reset.
-- A VOI change during that wait wins: a window level change, a
-  `setProperties` call, or another reset. Then the late range is not applied,
-  and the reset fires no event.
+- A VOI change of that volume during the wait wins: a window level change,
+  another reset, or a `setProperties` call with `voiRange`, `VOILUTFunction`,
+  `useVOILUTSequence`, `invert`, `colormap` or `preset`. Then the late range is
+  not applied, and the reset fires no event. A `setProperties` call with only
+  other properties, for example `sharpening`, does not stop the reset.
 - A reset restores the load nodes of each volume. Before, the reset applied the
   nodes of the first volume to each volume, for example the nodes of the CT on
   a PT in a fusion.
+- `BaseVolumeViewport.initialTransferFunctionNodes` is deprecated. The viewport
+  no longer reads it, so a change to the field has no effect on a reset.
 - The `VOI_MODIFIED` event of a reset carries the reset range. Before, it
   carried the range from before the reset.
 - A volume input `callback` that replaces the transfer function of the actor,
@@ -690,6 +694,9 @@ the VOI LUT Function in effect, as the stack and the volume viewports do:
   sigmoid and then the colormap.
 - A prescaled PT image on the CPU path without a colormap now uses the VOI LUT
   Function: a SIGMOID series shows a sigmoid and not a linear ramp.
+- On a GPU stack viewport whose image has a VOI LUT Sequence, a reset after a
+  colormap now shows the curve of the sequence again, as on the CPU. Before,
+  the colors of the colormap stayed when the range did not change.
 
 ### Migration Guidance
 

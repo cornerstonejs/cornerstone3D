@@ -148,7 +148,15 @@ function fromInlineBinary(
     return undefined;
   }
 
-  const binary = atob(inlineBinary);
+  let binary: string;
+
+  try {
+    binary = atob(inlineBinary);
+  } catch {
+    // Not base64: the item is not usable, and the next item or the window applies.
+    return undefined;
+  }
+
   const bytes = new Uint8Array(binary.length);
 
   for (let i = 0; i < bytes.length; i++) {
