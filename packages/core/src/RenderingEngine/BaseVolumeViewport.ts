@@ -2519,7 +2519,7 @@ abstract class BaseVolumeViewport extends Viewport {
         }
 
         if (isVolumeVOICurve(actor.getProperty().getRGBTransferFunction(0))) {
-          // A kept curve choice of a fusion: setVOI rebuilds it and records it.
+          // The actor holds a curve object: setVOI rebuilds or rescales it, and records it.
           this.setVOI(lateVOI.voiRange, volumeId, true);
         } else {
           applyDefaultVolumeVOI(actor, lateVOI);
