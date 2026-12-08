@@ -98,6 +98,17 @@ describe('normalizeVOILUTSequence', () => {
     ).toEqual([0, 4096, 65535]);
   });
 
+  // The API must do this: dcmjs naturalizes a DICOMweb OW value as
+  // `{ InlineBinary }`, and OHIF gives that shape to the image.
+  it('decodes naturalized InlineBinary LUT Data', () => {
+    expect(
+      normalizeVOILUTSequence({
+        LUTDescriptor: [3, 10, 16],
+        LUTData: { InlineBinary: toBase64([0, 0, 0, 0x10, 0xff, 0xff]) },
+      })?.lut
+    ).toEqual([0, 4096, 65535]);
+  });
+
   it('reinterprets a byte view of a 16 bit LUT', () => {
     expect(
       normalizeVOILUTSequence({
