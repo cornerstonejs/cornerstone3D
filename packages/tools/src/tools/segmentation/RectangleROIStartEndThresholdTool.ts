@@ -199,7 +199,7 @@ class RectangleROIStartEndThresholdTool extends RectangleROITool {
     const FrameOfReferenceUID = viewport.getFrameOfReferenceUID();
 
     const annotation = {
-      highlighted: true,
+      highlighted: false,
       invalidated: true,
       metadata: {
         viewPlaneNormal: <Types.Point3>[...viewPlaneNormal],

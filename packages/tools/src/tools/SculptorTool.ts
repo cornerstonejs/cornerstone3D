@@ -490,7 +490,7 @@ class SculptorTool extends BaseTool {
     this.commonData.canvasLocation = eventData.currentPoints.canvas;
 
     if (this.isActive) {
-      activeAnnotation.highlighted = true;
+      activeAnnotation.highlighted = false;
     } else {
       const cursorShape = this.registeredShapes.get(this.selectedShape);
       const canvasCoords = eventData.currentPoints.canvas;
