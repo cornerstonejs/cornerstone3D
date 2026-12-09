@@ -1205,9 +1205,10 @@ async function stepAllocate(): Promise<void> {
 async function stepCalibrate(): Promise<void> {
   /**
    * A calibration starts at 90 % of the failed size, and adds 10 % of that at
-   * each step. After the forced failure of step 4 (some 300 MB) on a GPU that
-   * does not fail, it would climb in steps of some 30 MB for a very long time,
-   * so it needs a real failure from step 6.
+   * each step, up to twice the failed size. After the forced failure of step
+   * 4 (some 300 MB) on a GPU that does not fail, it would end at some 600 MB
+   * with no failure and measure nothing, so it needs a real failure from
+   * step 6.
    */
   if (readResults().allocate?.status !== 'pass') {
     setResult(
