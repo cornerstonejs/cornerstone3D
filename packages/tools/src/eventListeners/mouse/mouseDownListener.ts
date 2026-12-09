@@ -163,6 +163,10 @@ function mouseDownListener(evt: MouseEvent) {
       // before its state is replaced below.
       if (!doubleClickState.mouseUpEvent) {
         clearTimeout(state.preventClickTimeout);
+        // A long first press may already have fired _preventClickHandler and
+        // marked it as not a click. Clearing the timer does not undo that, so
+        // reset it for the new press's own click classification.
+        state.isClickEvent = true;
         state.element?.addEventListener('mousemove', mouseMoveListener);
       }
 

@@ -262,4 +262,22 @@ describe('mouseDownListener double-click disambiguation (issue #3222)', () => {
     expect(downs()).toHaveLength(2);
     expect(clicks()).toHaveLength(1);
   });
+
+  it('classifies the new press as a click after a long press with no mouseup', () => {
+    const other = makeElement();
+    other.addEventListener('mousedown', mouseDownListener);
+
+    press(element, 100, 100);
+    // 250 ms is past the 200 ms click threshold but inside the 400 ms
+    // double-click window, so the first press's timer has fired already.
+    jest.advanceTimersByTime(250);
+    press(other, 200, 100);
+    release(other, 200, 100);
+    jest.advanceTimersByTime(400);
+
+    expect(clicks()).toHaveLength(1);
+    expect(
+      triggerEvent.mock.calls.filter(([, name]) => name === Events.MOUSE_UP)
+    ).toHaveLength(0);
+  });
 });
