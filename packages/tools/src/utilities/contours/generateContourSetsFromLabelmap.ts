@@ -88,6 +88,25 @@ async function generateContourSetsFromLabelmap({ segmentations }) {
     return utilities.getImageDataMetadata(image);
   });
 
+  // Find the referenced image whose plane the slice contour lies on
+  const findReferencedImageId = (sliceContour) => {
+    const p1 = sliceContour.polyData.points[0] as Types.Point3;
+
+    if (!p1) {
+      return;
+    }
+
+    const refImageIndex = refImageDataMetadata.findIndex(
+      (imageDataMetadata) => {
+        const { scanAxisNormal, origin } = imageDataMetadata;
+        const plane = utilities.planar.planeEquation(scanAxisNormal, origin);
+        return utilities.planar.isPointOnPlane(p1, plane);
+      }
+    );
+
+    return refImageIndex !== -1 ? refImages[refImageIndex].imageId : undefined;
+  };
+
   // Post-process to match expected return format
   const processedContourSets = contourSets
     .map((contourSet) => {
@@ -97,26 +116,7 @@ async function generateContourSetsFromLabelmap({ segmentations }) {
         return null;
       }
 
-      const p1 = contourSet.sliceContours[0].polyData.points[0] as Types.Point3;
-
-      let refImageId;
-      if (p1) {
-        // find the closest image that these two points are on its plane
-        const refImageIndex = refImageDataMetadata.findIndex(
-          (imageDataMetadata) => {
-            const { scanAxisNormal, origin } = imageDataMetadata;
-            const plane = utilities.planar.planeEquation(
-              scanAxisNormal,
-              origin
-            );
-            return utilities.planar.isPointOnPlane(p1, plane);
-          }
-        );
-
-        if (refImageIndex !== -1) {
-          refImageId = refImages[refImageIndex].imageId;
-        }
-      }
+      const refImageId = findReferencedImageId(contourSet.sliceContours[0]);
 
       return {
         label: segment.label,
@@ -131,7 +131,7 @@ async function generateContourSetsFromLabelmap({ segmentations }) {
           FrameNumber: contourData.sliceIndex + 1,
           sliceIndex: contourData.sliceIndex,
           FrameOfReferenceUID: vol.metadata.FrameOfReferenceUID,
-          referencedImageId: refImageId,
+          referencedImageId: findReferencedImageId(contourData),
         })),
       };
     })
