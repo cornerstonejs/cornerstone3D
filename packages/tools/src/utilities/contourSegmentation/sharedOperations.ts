@@ -302,7 +302,7 @@ export function createNewAnnotationFromPolyline(
       },
     },
     annotationUID: csUtils.uuidv4() as string,
-    highlighted: true,
+    highlighted: false,
     invalidated: true,
     isLocked: false,
     isVisible: undefined,
