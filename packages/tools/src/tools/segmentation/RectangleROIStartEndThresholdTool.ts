@@ -335,7 +335,18 @@ class RectangleROIStartEndThresholdTool extends RectangleROITool {
     }
   };
 
-  //Now works for axial, sagittal and coronal
+  /**
+   * Computes one projected rectangle for each slice from the start coordinate
+   * to the end coordinate, both included (one rectangle when they are equal).
+   * Works for axial, sagittal and coronal views.
+   *
+   * Saved annotations can hold coordinates that a float32 vector rounded, and
+   * that rounding error grows with the coordinate magnitude. The step count
+   * therefore adds a tolerance of a small fraction of the slice spacing plus
+   * about four float32 ulps at the coordinate magnitude (`2 ** -21`). The
+   * tolerance is capped at a quarter of the spacing, so it never adds a slice
+   * beyond the end.
+   */
   _computeProjectionPoints(
     annotation: RectangleROIStartEndThresholdAnnotation,
     imageVolume: Types.IImageVolume
@@ -390,12 +401,7 @@ class RectangleROIStartEndThresholdTool extends RectangleROITool {
 
     const newProjectionPoints = [];
 
-    // Include the end slice (and the single slice when start === end). The
-    // coordinates can come from float32 vectors (see _getEndCoordinate), whose
-    // rounding error grows with the coordinate magnitude, so the tolerance
-    // covers a few float32 ulps at that magnitude plus a small fraction of the
-    // slice spacing. It is capped at a quarter of the spacing so that it can
-    // never add a slice beyond the end.
+    // Inclusive: the end slice gets a projection (see the doc comment).
     const coordinateMagnitude = Math.max(
       Math.abs(startCoordinate),
       Math.abs(endCoordinate)
