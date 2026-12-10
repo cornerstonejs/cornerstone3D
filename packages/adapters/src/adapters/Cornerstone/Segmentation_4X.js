@@ -2197,8 +2197,8 @@ export function calculateCentroid(
     } = imagePlaneModule;
 
     for (const bufferIndex of bufferIndices) {
-      const y = Math.floor(bufferIndex / multiframe.Rows);
-      const x = bufferIndex % multiframe.Rows;
+      const y = Math.floor(bufferIndex / multiframe.Columns);
+      const x = bufferIndex % multiframe.Columns;
 
       // Image coordinates
       xAcc += x;
