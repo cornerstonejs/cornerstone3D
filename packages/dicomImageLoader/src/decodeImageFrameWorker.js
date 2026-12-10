@@ -395,6 +395,16 @@ export async function decodeImageFrame(
 
   let opts;
 
+  // Signedness from the data set, for the JPEG 2000 and HTJ2K decoders. The
+  // codestream carries its own sign flag, but Pixel Representation is what
+  // decides, so it overrides the codestream when present. When the data set
+  // omits it, this stays undefined and the codestream decides, as it did
+  // before the data set was consulted.
+  const signedFromDataSet =
+    imageFrame.pixelRepresentation == null
+      ? undefined
+      : imageFrame.pixelRepresentation === 1;
+
   switch (transferSyntax) {
     case '1.2.840.10008.1.2':
     case '1.2.840.10008.1.2.1':
@@ -478,8 +488,7 @@ export async function decodeImageFrame(
       break;
     case '1.2.840.10008.1.2.4.90':
       opts = {
-        // Signedness comes from the data set, not the codestream, as for JPEG-LS
-        signed: imageFrame.pixelRepresentation === 1,
+        signed: signedFromDataSet,
         ...imageFrame,
       };
 
@@ -490,7 +499,7 @@ export async function decodeImageFrame(
     case '1.2.840.10008.1.2.4.91':
       // JPEG 2000 Lossy
       opts = {
-        signed: imageFrame.pixelRepresentation === 1,
+        signed: signedFromDataSet,
         ...imageFrame,
       };
 
@@ -504,7 +513,7 @@ export async function decodeImageFrame(
     case '1.2.840.10008.1.2.4.203':
       // HTJ2K
       opts = {
-        signed: imageFrame.pixelRepresentation === 1,
+        signed: signedFromDataSet,
         ...imageFrame,
       };
 
