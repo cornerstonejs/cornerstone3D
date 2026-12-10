@@ -1422,17 +1422,28 @@ export function insertOverlappingPixelDataPlanar({
           .ImageOrientationPatient
       : undefined;
   const sliceLength = Columns * Rows;
-  // The same rules as the non-overlapping path, one time for each SEG frame.
+  // The same rules as the non-overlapping path, one time for each SEG frame:
+  // the reference is resolved to the stack imageId, which getSegmentData
+  // compares with the labelmap images.
   const frameSourceImageIds = PerFrameFunctionalGroupsSequence.map(
-    (_group, frameIndex) =>
-      findReferenceSourceImageId(
+    (_group, frameIndex) => {
+      const imageId = findReferenceSourceImageId(
         multiframe,
         frameIndex,
         referencedImageIds,
         metadataProvider,
         tolerance,
         sopUIDImageIdIndexMap
-      )
+      );
+      return imageId
+        ? ensureImageIdMapsEntry(
+            imageId,
+            referencedImageIds,
+            imageIdMaps,
+            metadataProvider
+          )
+        : undefined;
+    }
   );
 
   // This path reads every frame again, so drop what the planar path recorded

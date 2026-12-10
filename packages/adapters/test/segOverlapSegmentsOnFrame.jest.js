@@ -128,3 +128,98 @@ describe('importing a BINARY SEG whose segments overlap', () => {
     expect([...result.segmentsOnFrame[2]].sort()).toEqual([1, 2]);
   });
 });
+
+describe('importing an overlapping BINARY SEG on a multi-frame source', () => {
+  // One source instance with two frames whose imageIds differ in more than the
+  // frame number. The SEG references the frames by SOP Instance UID and
+  // ReferencedFrameNumber, so the reference is built from the first imageId
+  // (".../frames/2?v=a") and only matches the stack imageId
+  // (".../frames/2?v=b") once it is resolved against the stack.
+  const SOURCE_SOP = '1.2.826.0.1.3680043.8.498.900';
+  const BASE = 'wadors:https://pacs.test/studies/1/series/2/instances/3';
+  const SOURCE_IDS = [`${BASE}/frames/1?v=a`, `${BASE}/frames/2?v=b`];
+  const SCHEME_MF = 'segoverlapmf';
+  // [segmentNumber, source frame, 2 x 2 frame]
+  // prettier-ignore
+  const MF_FRAMES = [
+    [1, 1, [1, 1, 0, 0]],
+    [1, 2, [1, 0, 0, 0]],
+    [2, 2, [1, 1, 0, 0]],
+  ];
+
+  it('keeps every frame after the overlap hand-off', async () => {
+    const stack = makeReferencedStack(2, { rows: 2, columns: 2 });
+    const toStack = (imageId) => stack.imageIds[SOURCE_IDS.indexOf(imageId)];
+    const segImageId = `${SCHEME_MF}:seg-instance`;
+    const frameIds = MF_FRAMES.map((_, i) => `${SCHEME_MF}:frame-${i + 1}`);
+    imageLoader.registerImageLoader(SCHEME_MF, (imageId) => ({
+      promise: Promise.resolve({
+        imageId,
+        getPixelData: () =>
+          Uint8Array.from(MF_FRAMES[frameIds.indexOf(imageId)][2]),
+      }),
+      cancelFn: undefined,
+    }));
+    const multiframe = {
+      ...buildSegMultiframe(),
+      NumberOfFrames: MF_FRAMES.length,
+      PerFrameFunctionalGroupsSequence: MF_FRAMES.map(
+        ([segmentNumber, sourceFrame]) => ({
+          PlanePositionSequence: {
+            ImagePositionPatient: [0, 0, sourceFrame - 1],
+          },
+          DerivationImageSequence: {
+            SourceImageSequence: {
+              ReferencedSOPClassUID: CT_SOP_CLASS_UID,
+              ReferencedSOPInstanceUID: SOURCE_SOP,
+              ReferencedFrameNumber: sourceFrame,
+            },
+          },
+          SegmentIdentificationSequence: {
+            ReferencedSegmentNumber: segmentNumber,
+          },
+        })
+      ),
+    };
+    const metadataProvider = {
+      get: (type, imageId) => {
+        if (type === 'instance' && imageId === segImageId) {
+          return multiframe;
+        }
+        const value = stack.metadataProvider.get(type, toStack(imageId));
+        if (!value) {
+          return value;
+        }
+        if (type === 'generalImageModule') {
+          return { ...value, sopInstanceUID: SOURCE_SOP };
+        }
+        if (type === 'instance' || type === 'ImageData') {
+          return { ...value, SOPInstanceUID: SOURCE_SOP, NumberOfFrames: 2 };
+        }
+        return value;
+      },
+    };
+
+    const result = await createFromDicomSegImageId(SOURCE_IDS, segImageId, {
+      metadataProvider,
+      frameImageIds: frameIds,
+    });
+
+    expect(result.overlappingSegments).toBe(true);
+    expect(result.segmentsOnFrame[0]).toEqual([1]);
+    expect([...result.segmentsOnFrame[1]].sort()).toEqual([1, 2]);
+    const layersOnFrame2 = result.labelMapImages.map((images) =>
+      Array.from(
+        images
+          .find((image) => image.referencedImageId === SOURCE_IDS[1])
+          .getPixelData()
+      )
+    );
+    expect(layersOnFrame2).toEqual(
+      expect.arrayContaining([
+        [1, 0, 0, 0],
+        [2, 2, 0, 0],
+      ])
+    );
+  });
+});
