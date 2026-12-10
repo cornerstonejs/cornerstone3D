@@ -6,6 +6,9 @@ import {
 
 import { describe, it, expect } from '@jest/globals';
 import { render } from 'react-dom';
+import vtkColorTransferFunction from '@kitware/vtk.js/Rendering/Core/ColorTransferFunction';
+import vtkImageSlice from '@kitware/vtk.js/Rendering/Core/ImageSlice';
+import StackViewport from '../src/RenderingEngine/StackViewport';
 
 const {
   utilities,
@@ -190,16 +193,48 @@ describe('stackViewport_node_render', function () {
       );
     });
 
+    it('getVOILUTState returns the state of VOI_MODIFIED to a listener that attaches after the load', async () => {
+      const ids = await loadFrames('cpuGetter', [
+        { voiLUT: lutA, voiLUTFunction: 'LINEAR_EXACT' },
+      ]);
+      await viewport.setStack(ids, 0);
+
+      expect(viewport.getVOILUTState()).toEqual({
+        VOILUTFunction: 'LINEAR_EXACT',
+        voiLUTSequenceApplied: true,
+      });
+
+      let detail;
+      element.addEventListener(
+        Events.VOI_MODIFIED,
+        (evt) => (detail = evt.detail)
+      );
+      viewport.setProperties({ voiRange: { lower: 0, upper: 2 } });
+
+      expect(viewport.getVOILUTState()).toEqual({
+        VOILUTFunction: detail.VOILUTFunction,
+        voiLUTSequenceApplied: detail.voiLUTSequenceApplied,
+      });
+    });
+
     it('drops the VOI LUT Sequence for a colormap, as the GPU path does', async () => {
       const ids = await loadFrames('cpuColormap', [{ voiLUT: lutA }]);
       await viewport.setStack(ids, 0);
       const { voiRange } = viewport.getProperties();
+      const details = [];
+      element.addEventListener(Events.VOI_MODIFIED, (evt) =>
+        details.push(evt.detail)
+      );
 
       viewport.setProperties({ colormap: { name: 'hsv' } });
 
       // The colormap maps the window of the sequence domain linearly.
       expect(cpuViewport().voiLUT).toBeUndefined();
       expect(viewport.getProperties().voiRange).toEqual(voiRange);
+      expect(viewport.getVOILUTState().voiLUTSequenceApplied).toBe(false);
+      expect(details.at(-1)).toEqual(
+        expect.objectContaining({ voiLUTSequenceApplied: false })
+      );
     });
 
     it('drops the VOI LUT Sequence for a colormap name that does not resolve, as the GPU path does', async () => {
@@ -271,5 +306,74 @@ describe('stackViewport_node_render', function () {
       ).not.toThrow();
       await pending;
     });
+  });
+});
+
+describe('StackViewport.getVOILUTState on the GPU path', () => {
+  it('reports no VOI LUT Sequence after a colormap replaces it', () => {
+    const cfun = vtkColorTransferFunction.newInstance();
+    const property = {
+      getRGBTransferFunction: () => cfun,
+      setRGBTransferFunction: () => {},
+    };
+    // The prototype without the constructor, which needs WebGL.
+    const gpuViewport = Object.assign(Object.create(StackViewport.prototype), {
+      id: 'gpu',
+      element: document.createElement('div'),
+      useCPURendering: false,
+      voiLUTSequenceApplied: true,
+      VOILUTFunction: 'LINEAR',
+      voiRange: { lower: 0, upper: 2 },
+      getDefaultActor: () => ({ actor: { getProperty: () => property } }),
+      render: () => {},
+    });
+
+    const details = [];
+    gpuViewport.element.addEventListener(Events.VOI_MODIFIED, (evt) =>
+      details.push(evt.detail)
+    );
+
+    expect(gpuViewport.getVOILUTState().voiLUTSequenceApplied).toBe(true);
+    gpuViewport.setColormapGPU({ name: 'hsv' });
+    expect(gpuViewport.getVOILUTState().voiLUTSequenceApplied).toBe(false);
+    // A listener of VOI_MODIFIED sees the change; a second colormap sends nothing.
+    gpuViewport.setColormapGPU({ name: 'jet' });
+    expect(details).toEqual([
+      expect.objectContaining({
+        range: { lower: 0, upper: 2 },
+        voiLUTSequenceApplied: false,
+      }),
+    ]);
+  });
+
+  it('shows the sequence again when a reset removes the colormap', () => {
+    const voiLUT = {
+      firstValueMapped: 0,
+      numBitsPerEntry: 8,
+      lut: [0, 64, 255],
+    };
+    const actor = vtkImageSlice.newInstance();
+    const gpuViewport = Object.assign(Object.create(StackViewport.prototype), {
+      id: 'gpu',
+      element: document.createElement('div'),
+      useCPURendering: false,
+      csImage: { voiLUT },
+      VOILUTFunction: 'LINEAR',
+      voiRange: { lower: 0, upper: 2 },
+      getDefaultActor: () => ({ uid: 'image', actor }),
+      render: () => {},
+    });
+    gpuViewport.setVOIGPU({ lower: 0, upper: 2 });
+    gpuViewport.setColormapGPU({ name: 'hsv' });
+    const colormapFunction = actor.getProperty().getRGBTransferFunction(0);
+
+    // What resetProperties does for the colormap and the VOI, with the same range.
+    gpuViewport.colormap = undefined;
+    gpuViewport.setVOIGPU({ lower: 0, upper: 2 });
+
+    expect(gpuViewport.getVOILUTState().voiLUTSequenceApplied).toBe(true);
+    expect(actor.getProperty().getRGBTransferFunction(0)).not.toBe(
+      colormapFunction
+    );
   });
 });

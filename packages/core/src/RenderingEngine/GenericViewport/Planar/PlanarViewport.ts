@@ -25,6 +25,7 @@ import type {
   Point3,
   ReferenceCompatibleOptions,
   VOIRange,
+  VOILUTState,
   ViewReference,
   ViewReferenceSpecifier,
   ViewportContentMode,
@@ -785,15 +786,25 @@ class PlanarViewport extends GenericViewport<
    */
   protected notifyDataPresentationModified(
     displaySetId: string,
-    props: Partial<PlanarDataPresentation>
+    props: Partial<PlanarDataPresentation>,
+    previousPresentation?: PlanarDataPresentation
   ): void {
     if (this.suppressEvents) {
       return;
     }
 
-    const voiTouched =
-      'voiRange' in props || 'invert' in props || 'voiLUTFunction' in props;
     const colormapTouched = 'colormap' in props;
+    // A colormap replaces the VOI LUT Sequence: report the change in VOI_MODIFIED.
+    const sequenceToggled =
+      colormapTouched &&
+      this.getVOILUTState(displaySetId, previousPresentation ?? {})
+        .voiLUTSequenceApplied !==
+        this.getVOILUTState(displaySetId).voiLUTSequenceApplied;
+    const voiTouched =
+      'voiRange' in props ||
+      'invert' in props ||
+      'voiLUTFunction' in props ||
+      sequenceToggled;
 
     if (!voiTouched && !colormapTouched) {
       return;
@@ -849,7 +860,7 @@ class PlanarViewport extends GenericViewport<
     presentation:
       | PlanarDataPresentation
       | undefined = this.getDisplaySetPresentation(dataId)
-  ): { VOILUTFunction: VOILUTFunctionType; voiLUTSequenceApplied: boolean } {
+  ): VOILUTState {
     const shape = this.mountedData.getDefaultVOIShape(dataId);
     const voiLUT =
       presentation?.colormap?.name === undefined

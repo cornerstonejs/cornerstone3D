@@ -5,7 +5,8 @@ import type { CPUFallbackLUT } from '../types';
  * which metadata provider produced it:
  *
  * - the wadouri provider already returns `{ firstValueMapped, numBitsPerEntry, lut }`
- * - the naturalized (dcmjs) providers return `{ LUTDescriptor, LUTData }`
+ * - the naturalized (dcmjs) providers return `{ LUTDescriptor, LUTData }`, where
+ *   `LUTData` can also be `{ InlineBinary }` for a DICOMweb OW value
  * - raw DICOMweb JSON returns `{ '00283002': { Value }, '00283006': { Value | InlineBinary } }`
  *
  * Rendering only cares about the first form, so everything is converted to it.
@@ -147,7 +148,15 @@ function fromInlineBinary(
     return undefined;
   }
 
-  const binary = atob(inlineBinary);
+  let binary: string;
+
+  try {
+    binary = atob(inlineBinary);
+  } catch {
+    // Not base64: the item is not usable, and the next item or the window applies.
+    return undefined;
+  }
+
   const bytes = new Uint8Array(binary.length);
 
   for (let i = 0; i < bytes.length; i++) {
@@ -228,7 +237,8 @@ function normalizeItem(
     toNumberArray(item.LUTData, bitsPerEntry, declaredEntries) ??
     toNumberArray(item['00283006']?.Value, bitsPerEntry, declaredEntries) ??
     fromInlineBinary(
-      item['00283006']?.InlineBinary,
+      item['00283006']?.InlineBinary ??
+        (item.LUTData as { InlineBinary?: unknown })?.InlineBinary,
       bitsPerEntry,
       declaredEntries
     );
