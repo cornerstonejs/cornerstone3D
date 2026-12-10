@@ -1,6 +1,7 @@
 import { metaData } from '@cornerstonejs/core';
 import RectangleROIStartEndThresholdTool from '../src/tools/segmentation/RectangleROIStartEndThresholdTool';
 import RectangleROIStartEndThreshold from '../src/utilities/contours/RectangleROIStartEndThreshold';
+import getBoundsIJKFromRectangleAnnotations from '../src/utilities/rectangleROITool/getBoundsIJKFromRectangleAnnotations';
 
 describe('RectangleROIStartEndThresholdTool projection points', () => {
   // Axial volume with 1 mm in-plane spacing and 2 mm slice spacing, no
@@ -84,6 +85,20 @@ describe('RectangleROIStartEndThresholdTool projection points', () => {
     ]);
   });
 
+  it('includes the end slice in the threshold bounds', () => {
+    // rectangleROIThresholdVolumeByRange (TMTV) thresholds inside these bounds.
+    const annotation = createAnnotation(10, 20);
+    new RectangleROIStartEndThresholdTool()._computeProjectionPoints(
+      annotation,
+      imageVolume
+    );
+    const boundsIJK = getBoundsIJKFromRectangleAnnotations([annotation], {
+      ...imageVolume,
+      dimensions: [30, 30, imageIds.length],
+    });
+    expect(boundsIJK[2]).toEqual([5, 10]);
+  });
+
   it('includes the start and end slices when the end is before the start', () => {
     expect(getSliceCoordinates(createAnnotation(20, 10))).toEqual([
       20, 18, 16, 14, 12, 10,
@@ -95,9 +110,9 @@ describe('RectangleROIStartEndThresholdTool projection points', () => {
   });
 
   it('includes the end slice when float32 rounding shortens the distance', () => {
-    // _getEndCoordinate builds the end position in a float32 vec3, so an end
-    // coordinate of 1001.3 is stored as 1001.2999877929688, about 1.2e-5 short
-    // of one 1.3 mm step from 1000.
+    // A saved annotation can hold an end coordinate that a float32 vector
+    // rounded: 1001.3 becomes 1001.2999877929688, about 1.2e-5 short of one
+    // 1.3 mm step from 1000.
     for (const endCoordinate of [1001.3, Math.fround(1001.3)]) {
       const slices = getSliceCoordinates(
         createAnnotation(1000, endCoordinate, 1.3)
