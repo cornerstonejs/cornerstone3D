@@ -221,6 +221,10 @@ describe('stackViewport_node_render', function () {
       const ids = await loadFrames('cpuColormap', [{ voiLUT: lutA }]);
       await viewport.setStack(ids, 0);
       const { voiRange } = viewport.getProperties();
+      const details = [];
+      element.addEventListener(Events.VOI_MODIFIED, (evt) =>
+        details.push(evt.detail)
+      );
 
       viewport.setProperties({ colormap: { name: 'hsv' } });
 
@@ -228,6 +232,9 @@ describe('stackViewport_node_render', function () {
       expect(cpuViewport().voiLUT).toBeUndefined();
       expect(viewport.getProperties().voiRange).toEqual(voiRange);
       expect(viewport.getVOILUTState().voiLUTSequenceApplied).toBe(false);
+      expect(details.at(-1)).toEqual(
+        expect.objectContaining({ voiLUTSequenceApplied: false })
+      );
     });
 
     it('drops the VOI LUT Sequence for a colormap name that does not resolve, as the GPU path does', async () => {
@@ -321,9 +328,22 @@ describe('StackViewport.getVOILUTState on the GPU path', () => {
       render: () => {},
     });
 
+    const details = [];
+    gpuViewport.element.addEventListener(Events.VOI_MODIFIED, (evt) =>
+      details.push(evt.detail)
+    );
+
     expect(gpuViewport.getVOILUTState().voiLUTSequenceApplied).toBe(true);
     gpuViewport.setColormapGPU({ name: 'hsv' });
     expect(gpuViewport.getVOILUTState().voiLUTSequenceApplied).toBe(false);
+    // A listener of VOI_MODIFIED sees the change; a second colormap sends nothing.
+    gpuViewport.setColormapGPU({ name: 'jet' });
+    expect(details).toEqual([
+      expect.objectContaining({
+        range: { lower: 0, upper: 2 },
+        voiLUTSequenceApplied: false,
+      }),
+    ]);
   });
 
   it('shows the sequence again when a reset removes the colormap', () => {

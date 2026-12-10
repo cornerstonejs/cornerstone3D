@@ -4148,7 +4148,28 @@ class StackViewport extends Viewport {
     };
   };
 
+  /**
+   * Sends VOI_MODIFIED when a colormap change turns the VOI LUT Sequence of the
+   * image on or off, so a listener of VOI_MODIFIED sees the new
+   * `voiLUTSequenceApplied`, as after `BaseVolumeViewport.setColormap`. The
+   * event carries the current range, because the VOI synchronizer applies the
+   * range of the event to its targets.
+   */
+  private _triggerVOILUTSequenceChange(wasApplied: boolean): void {
+    const state = this.getVOILUTState();
+    if (state.voiLUTSequenceApplied === wasApplied || !this.voiRange) {
+      return;
+    }
+    const eventDetail: VoiModifiedEventDetail = {
+      viewportId: this.id,
+      range: this.voiRange,
+      ...state,
+    };
+    triggerEvent(this.element, Events.VOI_MODIFIED, eventDetail);
+  }
+
   private unsetColormapCPU() {
+    const wasApplied = this.getVOILUTState().voiLUTSequenceApplied;
     this.colormap = undefined;
     delete this._cpuFallbackEnabledElement.viewport.colormap;
     this._syncCPUVOILUTSequence();
@@ -4159,11 +4180,13 @@ class StackViewport extends Viewport {
     this.fillWithBackgroundColor();
 
     this.render();
+    this._triggerVOILUTSequenceChange(wasApplied);
   }
 
   private setColormapCPU(
     colormapData: CPUFallbackColormapData | ColormapPublic
   ) {
+    const wasApplied = this.getVOILUTState().voiLUTSequenceApplied;
     this.colormap = colormapData;
     const colormap = resolveCPUFallbackColormap(colormapData);
 
@@ -4181,6 +4204,7 @@ class StackViewport extends Viewport {
 
     this.render();
 
+    this._triggerVOILUTSequenceChange(wasApplied);
     const eventDetail = {
       viewportId: this.id,
       colormap: colormapData,
@@ -4189,6 +4213,7 @@ class StackViewport extends Viewport {
   }
 
   private setColormapGPU(colormap: ColormapPublic) {
+    const wasApplied = this.getVOILUTState().voiLUTSequenceApplied;
     const ActorEntry = this.getDefaultActor();
     const actor = ActorEntry.actor as ImageActor;
     const actorProp = actor.getProperty();
@@ -4214,6 +4239,7 @@ class StackViewport extends Viewport {
     this.voiLUTSequenceApplied = false;
     this.processedVOILUTSequence = undefined;
     this.render();
+    this._triggerVOILUTSequenceChange(wasApplied);
 
     const eventDetail = {
       viewportId: this.id,

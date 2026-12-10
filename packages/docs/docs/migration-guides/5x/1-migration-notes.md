@@ -613,6 +613,11 @@ the VOI LUT Function in effect, as the stack and the volume viewports do:
   values, also to a listener that attaches after the load. A stack viewport
   gives a valid state only after its first image renders. The volume viewports
   take an optional `volumeId`, and the planar viewport takes a `dataId`.
+- A colormap change that turns the VOI LUT Sequence off or on now sends
+  `VOI_MODIFIED` in a stack viewport and in a generic planar viewport, as
+  `BaseVolumeViewport.setColormap` does. The event carries the current range.
+  Before, these viewports sent only `COLORMAP_MODIFIED`, so a listener of
+  `VOI_MODIFIED` kept `voiLUTSequenceApplied: true` until the next VOI change.
 
 ### Migration Guidance
 

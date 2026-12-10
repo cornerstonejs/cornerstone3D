@@ -786,15 +786,25 @@ class PlanarViewport extends GenericViewport<
    */
   protected notifyDataPresentationModified(
     displaySetId: string,
-    props: Partial<PlanarDataPresentation>
+    props: Partial<PlanarDataPresentation>,
+    previousPresentation?: PlanarDataPresentation
   ): void {
     if (this.suppressEvents) {
       return;
     }
 
-    const voiTouched =
-      'voiRange' in props || 'invert' in props || 'voiLUTFunction' in props;
     const colormapTouched = 'colormap' in props;
+    // A colormap replaces the VOI LUT Sequence: report the change in VOI_MODIFIED.
+    const sequenceToggled =
+      colormapTouched &&
+      this.getVOILUTState(displaySetId, previousPresentation ?? {})
+        .voiLUTSequenceApplied !==
+        this.getVOILUTState(displaySetId).voiLUTSequenceApplied;
+    const voiTouched =
+      'voiRange' in props ||
+      'invert' in props ||
+      'voiLUTFunction' in props ||
+      sequenceToggled;
 
     if (!voiTouched && !colormapTouched) {
       return;

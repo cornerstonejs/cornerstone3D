@@ -223,6 +223,9 @@ class PlanarLegacyCompatibilityController {
       mergePlanarLegacyProperties(properties, currentDefaults)
     );
 
+    const wasSequenceApplied =
+      properties.colormap !== undefined &&
+      this.host.getVOILUTState(targetDataId).voiLUTSequenceApplied;
     this.properties.set(targetDataId, nextProperties);
 
     if (properties.orientation !== undefined) {
@@ -241,7 +244,17 @@ class PlanarLegacyCompatibilityController {
       return;
     }
 
-    if (properties.voiRange !== undefined || properties.invert !== undefined) {
+    // A colormap replaces the VOI LUT Sequence: report the change in VOI_MODIFIED.
+    const sequenceToggled =
+      properties.colormap !== undefined &&
+      this.host.getVOILUTState(targetDataId).voiLUTSequenceApplied !==
+        wasSequenceApplied;
+
+    if (
+      properties.voiRange !== undefined ||
+      properties.invert !== undefined ||
+      sequenceToggled
+    ) {
       this.emitVOIModified(
         targetDataId,
         volumeId,
