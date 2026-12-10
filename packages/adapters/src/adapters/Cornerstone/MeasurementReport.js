@@ -1,6 +1,8 @@
-import { normalizers, data, utilities, derivations } from 'dcmjs';
+import { normalizers, utilities, derivations } from '@dcmjs-org/dcmjs';
+import { DicomMetaDictionary } from '@dcmjs-org/core';
 
 import { toArray, codeMeaningEquals } from '../helpers';
+import { getWriterHeader } from '../../utilities/getWriterHeader';
 import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
 
 const cs3dLogger = cornerstoneUtilities.logger.adaptersLog.getLogger(
@@ -14,8 +16,6 @@ const { StructuredReport } = derivations;
 const { Normalizer } = normalizers;
 
 const { TID1500MeasurementReport, TID1501MeasurementGroup } = TID1500;
-
-const { DicomMetaDictionary } = data;
 
 const FINDING = { CodingSchemeDesignator: 'DCM', CodeValue: '121071' };
 const FINDING_SITE = { CodingSchemeDesignator: 'SCT', CodeValue: '363698007' };
@@ -94,7 +94,8 @@ export default class MeasurementReport {
 
     const defaultState = {
       sopInstanceUid: ReferencedSOPInstanceUID,
-      frameIndex: ReferencedFrameNumber || 1,
+      // VM 1-n: dcmjs 1.0 naturalizes it as a list, also for one value.
+      frameIndex: cornerstoneUtilities.asArrayFirst(ReferencedFrameNumber) || 1,
       complete: true,
       finding: findingGroup
         ? addAccessors(findingGroup.ConceptCodeSequence)
@@ -232,7 +233,10 @@ export default class MeasurementReport {
     derivationSourceDataset._meta = _meta;
     derivationSourceDataset._vrMap = _vrMap;
 
-    const report = new StructuredReport([derivationSourceDataset]);
+    const report = new StructuredReport(
+      [derivationSourceDataset],
+      getWriterHeader(options)
+    );
 
     const contentItem = tid1500MeasurementReport.contentItem(
       derivationSourceDataset

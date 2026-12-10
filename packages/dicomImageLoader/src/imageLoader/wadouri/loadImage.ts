@@ -24,6 +24,14 @@ const log = logging.loaderLog.getLogger('wadouri');
 const { addDicomPart10Instance } = utilities;
 const NATURALIZED = MetadataEnums.MetadataModules.NATURALIZED;
 
+// getPixelData already swapped a big endian frame, so the decoder must see little endian.
+function getDecodeTransferSyntax(dataSet: DataSet): string {
+  const transferSyntax = dataSet.string('x00020010');
+  return transferSyntax === '1.2.840.10008.1.2.2'
+    ? '1.2.840.10008.1.2.1'
+    : transferSyntax;
+}
+
 // add a decache callback function to clear out our dataSetCacheManager
 function addDecache(imageLoadObject: Types.IImageLoadObject, imageId: string) {
   imageLoadObject.decache = function () {
@@ -69,7 +77,7 @@ function loadImageFromPromise(
     dataSetPromise.then(
       (dataSet /* , xhr*/) => {
         const pixelData = getPixelData(dataSet, frame);
-        const transferSyntax = dataSet.string('x00020010');
+        const transferSyntax = getDecodeTransferSyntax(dataSet);
         const loadEnd = new Date().getTime();
         const imagePromise = createImage(
           imageId,
@@ -135,7 +143,7 @@ function loadImageFromDataSet(
 
       try {
         const pixelData = getPixelData(dataSet, frame);
-        const transferSyntax = dataSet.string('x00020010');
+        const transferSyntax = getDecodeTransferSyntax(dataSet);
 
         imagePromise = createImage(imageId, pixelData, transferSyntax, options);
       } catch (error) {

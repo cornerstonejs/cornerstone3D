@@ -115,6 +115,65 @@ The configuration looks like:
 
 - Replaces the low resolution data from #2 with full data
 
+## Coarse interleaved stages for a volume of many images
+
+`ProgressiveRetrieveImages.coarseInterleavedRetrieveStages` loads a volume in
+64 stages:
+
+- `initialImages` retrieves the middle image and the last image. Each one fills
+  the 63 frames around it.
+- 64 stages each retrieve every 64th image at one offset. The offsets follow the
+  bit-reversed order 0, 32, 16, 48, 8, 40, 24, 56, and so on. Each level of
+  stages halves the gap between the retrieved images over the whole volume: 64
+  after the first stage, 32 after the second, 16 after the fourth, and 1 after
+  the last.
+- Each image fills the frames up to half the gap of its level. The whole volume
+  holds data once 1/64 of the images have arrived.
+
+Each image is retrieved once, at full resolution. No stage sweeps the volume
+from one end to the other, so the whole volume sharpens at the same rate.
+
+The quality of a replicate falls with its distance from the source:
+`ADJACENT_REPLICATE` beside it, and `FAR_REPLICATE + 1 / distance` farther away.
+A nearby fill replaces a frame only with a strictly higher quality, so each frame
+holds its nearest source in whatever order the images arrive.
+
+The stock stages fill only the frames at -1, +1 and +2 of every 4th image. A
+frame stays empty until a neighbour arrives, and an empty CT frame displays as a
+gray line in a reformat.
+
+**A volume takes in the images that the cache already holds.** A stack viewport
+can load images of the series before a switch to MPR. When the load starts, the
+volume delivers those images to itself in batches of at most 8 ms, so a volume
+whose images are all cached does not stall. A delivery only marks the texture
+slices, and each render fills them under the budget of
+`rendering.reducedTextureFill`.
+
+```js
+imageRetrieveMetadataProvider.add(
+  'volume',
+  ProgressiveRetrieveImages.coarseInterleavedRetrieveStages
+);
+```
+
+## A stack prefetch stays out of a progressive volume load
+
+A progressive volume load orders its own requests. A stack prefetch of the same
+series loads the images from the top down, and it can use more request slots
+than the stages of the volume. Two rules keep the two loads apart:
+
+- When a volume starts a progressive load, it removes the queued `prefetch`
+  requests of other loaders for its images. A stack viewport that showed the
+  series before a switch to MPR queued such requests.
+- `stackPrefetch` and `stackContextPrefetch` queue nothing for a stack whose
+  images a volume loads progressively.
+- When the volume cancels its load, it fires
+  `Events.IMAGE_VOLUME_LOADING_CANCELLED`, and `stackPrefetch` queues the
+  prefetch of its stack again. `stackContextPrefetch` starts again on the next
+  change of the image.
+
+`volume.isLoadingProgressively()` states whether a volume loads in this way.
+
 ## HTJ2K Byte Range
 
 The volume progressive loading extends the basic stack loading with the ability
@@ -140,3 +199,24 @@ interval between images included, and the offset in that set.
 The same ordering is done if partial resolution is not configured, except that
 the last two stages are never run because the partial resolution has already
 loaded those. This DOES allow the interpolation of results to appear very quickly.
+
+## GPU memory controls of the example
+
+The `volumeProgressive` example also shows the GPU memory of `auto` (see
+[GPU device limits](../../specs/core/gpu-device-limits/requirements.md)), and
+models what an application shows after a GPU memory failure.
+
+| Control                | What it does                                                                                                                                                                                                                                               |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `?gpuMemory=512MB`     | Sets the memory limit before the first load, as the user would in a dialog (`MB` or `GB`). The limit is stored, so it stays after the parameter goes, until a reset.                                                                                       |
+| `?gpuMemoryHard=1`     | Makes that limit a hard limit.                                                                                                                                                                                                                             |
+| `?gpuReset=1`          | Clears the record of the device and the limit, so the device is tested again.                                                                                                                                                                              |
+| The status line        | The limit and its source, the GPU memory of the page, the start of the device, and whether WebGL waits.                                                                                                                                                    |
+| The GPU memory log     | Each limit change, failure, wait for WebGL and calibration result.                                                                                                                                                                                         |
+| View GPU probe         | The probed capabilities, the record, the memory status, the history of the sizes that worked and failed, and the suggested limit.                                                                                                                          |
+| Allocate until failure | A real GPU failure, for an end-to-end test: it doubles the frames that the 3D viewport shows (256, 512, 1024 and so on) until the WebGL context is lost, the page is hidden, or 32 GB. It applies a hard limit of 64 GB to the page until a reload.        |
+| The failure popup      | Opens after a failure. It offers the suggested limit and one step lower, CPU rendering when no GPU size works, and the calibration run, behind a warning. It counts down while WebGL waits, and reloads the page that lost its context when the wait ends. |
+
+"Allocate until failure" can stop the tab or the browser, and makes the
+browser block WebGL for the site for about two minutes. Run it on a device
+that you can spare.

@@ -1,9 +1,13 @@
-import { constants } from 'dcmjs';
+import { EXPLICIT_LITTLE_ENDIAN } from '@dcmjs-org/core';
+import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
+
+const cs3dLogger = cornerstoneUtilities.logger.adaptersLog.getLogger(
+  'Cornerstone3D.encodePixelData'
+);
 
 // dcmjs has no named constant for RLE Lossless, so keep it declared here.
 const RLE_LOSSLESS_TRANSFER_SYNTAX_UID = '1.2.840.10008.1.2.5';
-const EXPLICIT_VR_LITTLE_ENDIAN_TRANSFER_SYNTAX_UID =
-  constants.EXPLICIT_LITTLE_ENDIAN;
+const EXPLICIT_VR_LITTLE_ENDIAN_TRANSFER_SYNTAX_UID = EXPLICIT_LITTLE_ENDIAN;
 
 function getTransferSyntaxUid(multiframe: Record<string, unknown>): string {
   const meta = multiframe._meta as
@@ -279,6 +283,11 @@ function getBytesForBinaryFrame(numPixels: number) {
   return Math.ceil(numPixels / 8);
 }
 
+/** DICOM pads an odd-length value with one trailing byte. */
+function toEvenLength(bytes: number) {
+  return bytes + (bytes % 2);
+}
+
 function asUint8PixelData(pixelData: unknown): Uint8Array {
   if (pixelData instanceof Uint8Array) {
     return pixelData;
@@ -354,7 +363,18 @@ function unpackBinaryFrameFromContinuousPack(
 
 /**
  * Extracts per-frame 0/1 binary masks from a bitmap SEG dataset's PixelData.
- * Supports byte-per-pixel (pre-bitPack), per-frame-aligned packed, or continuous packed layouts.
+ *
+ * 1-bit layouts, in the order they are tried:
+ * - Continuous packing (the DICOM layout, PS3.5 §8.1.1): each frame starts at the
+ *   bit after the previous frame. The value may carry one trailing pad byte to an
+ *   even length, whatever its VR.
+ * - Byte-per-pixel (the pre-bitPack layout used inside the SEG writer).
+ * - Non-conformant per-frame packing, where each frame starts on an 8-bit or
+ *   16-bit boundary. Older Cornerstone3D uncompressed exports used the 8-bit
+ *   form. It is used only when the buffer is larger than the padded continuous
+ *   size and exactly matches one of those strides, and it logs a warning. A
+ *   per-frame buffer whose length equals the continuous size cannot be told
+ *   apart from it, and is read as continuous.
  */
 function getBitmapFramesFromDataset(dataset: {
   NumberOfFrames?: number | string;
@@ -375,32 +395,17 @@ function getBitmapFramesFromDataset(dataset: {
 
   if (bitsAllocated === 1) {
     const buffer = asUint8PixelData(dataset.PixelData);
+    const length = buffer.length;
     const bytesPerFrame = getBytesForBinaryFrame(samplesPerFrame);
-    const unpackedFrameBytes = samplesPerFrame * numberOfFrames;
-    const perFramePackedBytes = bytesPerFrame * numberOfFrames;
-    const continuousPackedBytes = getBytesForBinaryFrame(
+    const continuousBytes = getBytesForBinaryFrame(
       samplesPerFrame * numberOfFrames
     );
     const frames: Uint8Array[] = [];
 
-    if (buffer.length === unpackedFrameBytes) {
-      for (let frameIndex = 0; frameIndex < numberOfFrames; frameIndex++) {
-        const start = frameIndex * samplesPerFrame;
-        frames.push(
-          normalizeBinaryFrameTo01(
-            buffer.subarray(start, start + samplesPerFrame)
-          )
-        );
-      }
-    } else if (buffer.length === perFramePackedBytes) {
-      for (let frameIndex = 0; frameIndex < numberOfFrames; frameIndex++) {
-        const framePacked = buffer.subarray(
-          frameIndex * bytesPerFrame,
-          (frameIndex + 1) * bytesPerFrame
-        );
-        frames.push(unpackBinaryFrameFromPacked(framePacked, samplesPerFrame));
-      }
-    } else if (buffer.length === continuousPackedBytes) {
+    if (
+      length === continuousBytes ||
+      length === toEvenLength(continuousBytes)
+    ) {
       for (let frameIndex = 0; frameIndex < numberOfFrames; frameIndex++) {
         frames.push(
           unpackBinaryFrameFromContinuousPack(
@@ -410,9 +415,48 @@ function getBitmapFramesFromDataset(dataset: {
           )
         );
       }
-    } else {
+      return { frames, bitsAllocated };
+    }
+
+    if (length === samplesPerFrame * numberOfFrames) {
+      for (let frameIndex = 0; frameIndex < numberOfFrames; frameIndex++) {
+        const start = frameIndex * samplesPerFrame;
+        frames.push(
+          normalizeBinaryFrameTo01(
+            buffer.subarray(start, start + samplesPerFrame)
+          )
+        );
+      }
+      return { frames, bitsAllocated };
+    }
+
+    const byteAlignedBytes = bytesPerFrame * numberOfFrames;
+    const wordStride = toEvenLength(bytesPerFrame);
+    const frameStride =
+      length === byteAlignedBytes || length === toEvenLength(byteAlignedBytes)
+        ? bytesPerFrame
+        : length === wordStride * numberOfFrames
+          ? wordStride
+          : undefined;
+
+    if (length <= toEvenLength(continuousBytes) || !frameStride) {
       throw new Error(
-        `Unexpected 1-bit SEG PixelData length ${buffer.length} for ${numberOfFrames} frame(s) of ${samplesPerFrame} pixels`
+        `Unexpected 1-bit SEG PixelData length ${length} for ${numberOfFrames} frame(s) of ${samplesPerFrame} pixels`
+      );
+    }
+
+    cs3dLogger.warn(
+      `1-bit SEG PixelData is not continuously packed: each frame starts on a ${
+        frameStride === bytesPerFrame ? 8 : 16
+      }-bit boundary (length ${length}, conformant length ${continuousBytes}). Reading it as a non-conformant per-frame layout.`
+    );
+    for (let frameIndex = 0; frameIndex < numberOfFrames; frameIndex++) {
+      const start = frameIndex * frameStride;
+      frames.push(
+        unpackBinaryFrameFromPacked(
+          buffer.subarray(start, start + bytesPerFrame),
+          samplesPerFrame
+        )
       );
     }
 
@@ -534,12 +578,24 @@ function packBits(samples: ArrayLike<number>, rowLength?: number) {
 }
 
 function bitPackBinaryFrame(frame: ArrayLike<number>) {
-  const packedLength = Math.ceil(frame.length / 8);
-  const packed = new Uint8Array(packedLength);
+  return bitPackBinaryFrames([frame]);
+}
 
-  for (let i = 0; i < frame.length; i++) {
-    if (frame[i]) {
-      packed[i >> 3] |= 1 << i % 8;
+/**
+ * Packs binary frames into one continuous bit stream, first pixel in bit 0.
+ * Each frame starts at the bit after the previous frame, with no byte
+ * alignment, as DICOM requires for 1-bit multi-frame Pixel Data (PS3.5 §8.1.1).
+ */
+function bitPackBinaryFrames(frames: ArrayLike<number>[]) {
+  const totalPixels = frames.reduce((sum, frame) => sum + frame.length, 0);
+  const packed = new Uint8Array(getBytesForBinaryFrame(totalPixels));
+  let bit = 0;
+
+  for (const frame of frames) {
+    for (let i = 0; i < frame.length; i++, bit++) {
+      if (frame[i]) {
+        packed[bit >> 3] |= 1 << (bit & 7);
+      }
     }
   }
 
@@ -736,12 +792,10 @@ export function encodeFramesToTransferSyntax(
     const frames = materializeAllFrames(args);
 
     if (bitsAllocated === 1) {
-      const packedFrames = frames.map((frame) => bitPackBinaryFrame(frame));
-      const combinedPacked = concatUint8Frames(packedFrames);
       return {
         transferSyntaxUID,
         pixelDataVR: 'OW',
-        pixelData: combinedPacked,
+        pixelData: bitPackBinaryFrames(frames),
       };
     }
 
