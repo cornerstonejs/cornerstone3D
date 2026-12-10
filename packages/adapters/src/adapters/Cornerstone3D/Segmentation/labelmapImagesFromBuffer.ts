@@ -974,6 +974,13 @@ function placeAlignedFrameOnSourceGrid({
     return alignedPixelData;
   }
 
+  // Without both positions there is nothing to place, whatever the spacing.
+  const segPosition = getFramePosition(multiframe, PerFrameFunctionalGroups);
+  const sourcePosition = sourceFrame.position;
+  if (!segPosition || !sourcePosition) {
+    return alignedPixelData;
+  }
+
   const sourceRowCosines = sourceFrame.orientation.slice(0, 3);
   const sourceColumnCosines = sourceFrame.orientation.slice(3, 6);
   const [sourceRowSpacing, sourceColumnSpacing] = sourceFrame.pixelSpacing;
@@ -1002,12 +1009,6 @@ function placeAlignedFrameOnSourceGrid({
         `${segRowStep}\\${segColumnStep}. A different sampling is not yet ` +
         'supported. Aborting segmentation loading.'
     );
-  }
-
-  const segPosition = getFramePosition(multiframe, PerFrameFunctionalGroups);
-  const sourcePosition = sourceFrame.position;
-  if (!segPosition || !sourcePosition) {
-    return alignedPixelData;
   }
 
   // The aligned frame starts at the SEG corner with the smallest source row
@@ -1266,7 +1267,12 @@ export function insertPixelDataPlanar({
           alignedPixelData: alignedPixelDataI,
           multiframe,
           PerFrameFunctionalGroups,
-          segImageOrientationPatient: ImageOrientationPatientI,
+          // Only an orientation the SEG states; the fallback above serves the
+          // alignment, and a SEG with no orientation is not placed.
+          segImageOrientationPatient:
+            sharedImageOrientationPatient ||
+            PerFrameFunctionalGroups?.PlaneOrientationSequence
+              ?.ImageOrientationPatient,
           sourceImageId: stackImageId,
           sourceImageMetadata,
           metadataProvider,
@@ -1435,7 +1441,12 @@ export function insertPixelDataPlanar({
           alignedPixelData: alignedPixelDataI,
           multiframe,
           PerFrameFunctionalGroups,
-          segImageOrientationPatient: ImageOrientationPatientI,
+          // Only an orientation the SEG states; the fallback above serves the
+          // alignment, and a SEG with no orientation is not placed.
+          segImageOrientationPatient:
+            sharedPlaneOrientation ||
+            PerFrameFunctionalGroups?.PlaneOrientationSequence
+              ?.ImageOrientationPatient,
           sourceImageId: stackImageId,
           sourceImageMetadata,
           metadataProvider,
@@ -1808,8 +1819,7 @@ const getSegmentData = ({
       segImageOrientationPatient:
         sharedImageOrientationPatient ||
         PerFrameFunctionalGroups?.PlaneOrientationSequence
-          ?.ImageOrientationPatient ||
-        validOrientations[0],
+          ?.ImageOrientationPatient,
       sourceImageId: referencedImageId,
       sourceImageMetadata,
       metadataProvider,

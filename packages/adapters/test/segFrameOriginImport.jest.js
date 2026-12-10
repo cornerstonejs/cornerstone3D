@@ -223,6 +223,7 @@ function buildSeg({
   sourceFrame = AXIAL_SOURCE,
   pixelSpacingOfFrame = {},
   asDecimalStrings = false,
+  withOrientation = true,
 }) {
   // As a DICOM parser hands over DS values: strings with limited precision.
   const ds = (values) =>
@@ -258,12 +259,16 @@ function buildSeg({
       : {}),
     ReferencedSeriesSequence: { SeriesInstanceUID: SERIES_INSTANCE_UID },
     SharedFunctionalGroupsSequence: {
-      PlaneOrientationSequence: {
-        ImageOrientationPatient: ds([
-          ...directionToPatient(sourceFrame, segRow),
-          ...directionToPatient(sourceFrame, segColumn),
-        ]),
-      },
+      ...(withOrientation
+        ? {
+            PlaneOrientationSequence: {
+              ImageOrientationPatient: ds([
+                ...directionToPatient(sourceFrame, segRow),
+                ...directionToPatient(sourceFrame, segColumn),
+              ]),
+            },
+          }
+        : {}),
       ...(positionIn === 'shared' ? planePosition : {}),
       ...(withPixelSpacing
         ? {
@@ -324,6 +329,7 @@ async function importSeg(
     frameOfReferenceInPlaneOnly = false,
     sourcePixelSpacing = [ROW_SPACING, COLUMN_SPACING],
     imageData = undefined,
+    objectCosines = false,
   } = {}
 ) {
   const stack = makeReferencedStack(SLICE_COUNT, {
@@ -355,6 +361,17 @@ async function importSeg(
         return multiframe;
       }
       const value = stack.metadataProvider.get(type, imageId);
+      if (objectCosines && type === 'imagePlaneModule' && value) {
+        // A provider that gives the cosines as {x, y, z} and no combined
+        // orientation.
+        const { imageOrientationPatient: _, ...plane } = value;
+        const xyz = ([x, y, z]) => ({ x, y, z });
+        return {
+          ...plane,
+          rowCosines: xyz(value.rowCosines),
+          columnCosines: xyz(value.columnCosines),
+        };
+      }
       if (imageData && type === 'ImageData' && value) {
         return { ...value, ...imageData };
       }
@@ -766,5 +783,58 @@ describe('SEG frames the adapter cannot relate to the source by position', () =>
       { sourcePixelSpacing: null, imageData: { PixelSpacing: [1, 1] } }
     );
     expect(layers[0](TARGET_SLICE)).toEqual(LABELS);
+  });
+
+  it('keeps the frame on the source grid when the SEG states no orientation', async () => {
+    const [, segRow, segColumn] = IN_PLANE_ORIENTATIONS[0];
+    // An origin offset that would move the labels if the frame were placed.
+    const geometry = segGeometry(segRow, segColumn, [0, 1]);
+    const { layers } = await importSeg(
+      buildSeg({
+        segmentationType: 'LABELMAP',
+        geometry,
+        segRow,
+        segColumn,
+        labelmapFrame: Uint8Array.from(LABELS),
+        withOrientation: false,
+      })
+    );
+    expect(layers[0](TARGET_SLICE)).toEqual(LABELS);
+  });
+
+  it('keeps the frame on the source grid when the SEG has no position, whatever its spacing', async () => {
+    const [, segRow, segColumn] = IN_PLANE_ORIENTATIONS[0];
+    const geometry = segGeometry(segRow, segColumn, [0, 0]);
+    geometry.pixelSpacing = [ROW_SPACING, 2 * COLUMN_SPACING];
+    const { layers } = await importSeg(
+      buildSeg({
+        segmentationType: 'LABELMAP',
+        geometry,
+        segRow,
+        segColumn,
+        labelmapFrame: Uint8Array.from(LABELS),
+        positionIn: 'none',
+      })
+    );
+    expect(layers[0](TARGET_SLICE)).toEqual(LABELS);
+  });
+
+  it('places the frame when the source plane gives its cosines as {x, y, z} objects', async () => {
+    const [, segRow, segColumn] = IN_PLANE_ORIENTATIONS[0];
+    const geometry = segGeometry(segRow, segColumn, [0, 1]);
+    const labelmapFrame = sampleOnSeg(geometry, LABELS);
+    const { layers } = await importSeg(
+      buildSeg({
+        segmentationType: 'LABELMAP',
+        geometry,
+        segRow,
+        segColumn,
+        labelmapFrame,
+      }),
+      { objectCosines: true }
+    );
+    expect(layers[0](TARGET_SLICE)).toEqual(
+      expectedOnSource(geometry, labelmapFrame)
+    );
   });
 });
