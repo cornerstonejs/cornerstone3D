@@ -1435,6 +1435,10 @@ export function insertOverlappingPixelDataPlanar({
       )
   );
 
+  // This path reads every frame again, so drop what the planar path recorded
+  // before it found the overlap; otherwise those segments are listed twice.
+  segmentsOnFrame.length = 0;
+
   const arrayOfSegmentData = getArrayOfSegmentData({
     sliceLength,
     Rows,
