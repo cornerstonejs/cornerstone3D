@@ -277,4 +277,156 @@ describe('Sculptor Tool:', () => {
       done.fail(e);
     }
   });
+
+  describe('with a locked contour', () => {
+    const imageId = encodeImageIdInfo({
+      loader: 'fakeImageLoader',
+      name: 'imageURI',
+      rows: 64,
+      columns: 64,
+      barStart: 10,
+      barWidth: 5,
+      xSpacing: 1,
+      ySpacing: 1,
+      sliceIndex: 0,
+    });
+    const annotationUID = 'c6a4f2a8-4d6e-4b8e-9f1e-5b6f0c2d7a31';
+
+    const createContourAnnotation = () => ({
+      highlighted: false,
+      invalidated: false,
+      metadata: {
+        viewPlaneNormal: [0, 0, -1],
+        viewUp: [0, -1, 0],
+        referencedImageId: imageId,
+        toolName: PlanarFreehandROITool.toolName,
+      },
+      data: {
+        handles: {
+          points: [
+            [10, 10, 0],
+            [11, 12, 0],
+          ],
+          activeHandleIndex: null,
+          textBox: {
+            hasMoved: false,
+            worldPosition: [0, 0, 0],
+            worldBoundingBox: {
+              topLeft: [0, 0, 0],
+              topRight: [0, 0, 0],
+              bottomLeft: [0, 0, 0],
+              bottomRight: [0, 0, 0],
+            },
+          },
+        },
+        contour: {
+          closed: false,
+          polyline: [
+            [10, 10, 0],
+            [10, 10.5, 0],
+            [10, 11, 0],
+            [10.5, 11.5, 0],
+            [11, 12, 0],
+          ],
+        },
+        label: '',
+        cachedStats: {},
+      },
+      annotationUID,
+      isLocked: false,
+      isVisible: true,
+    });
+
+    /**
+     * Renders the stack, adds the contour, and calls back with what a test
+     * needs to press the sculptor on the contour.
+     */
+    const setUp = (done, callback) => {
+      const element = createViewports(renderingEngine, {
+        viewportType: ViewportType.STACK,
+        width: 512,
+        height: 128,
+        viewportId: viewportId,
+      });
+      const vp = renderingEngine.getViewport(viewportId);
+
+      element.addEventListener(Events.IMAGE_RENDERED, () => {
+        try {
+          annotation.state.addAnnotation(createContourAnnotation(), element);
+
+          const { imageData } = vp.getImageData();
+          const { worldCoord } = createNormalizedMouseEvent(
+            imageData,
+            [10, 11, 0],
+            element,
+            vp
+          );
+          const mouseDownEvent = {
+            detail: {
+              element,
+              currentPoints: {
+                world: worldCoord,
+                canvas: vp.worldToCanvas(worldCoord),
+              },
+            },
+          };
+          const sculptorTool = stackToolGroup.getToolInstance(
+            SculptorTool.toolName
+          );
+
+          callback({ element, sculptorTool, mouseDownEvent });
+        } catch (e) {
+          done.fail(e);
+        }
+      });
+
+      try {
+        vp.setStack([imageId], 0);
+        renderingEngine.render();
+      } catch (e) {
+        done.fail(e);
+      }
+    };
+
+    const getPolyline = () =>
+      annotation.state.getAnnotation(annotationUID).data.contour.polyline;
+
+    afterEach(() => {
+      // Locks live in a global set that removing the annotation leaves alone.
+      annotation.locking.setAnnotationLocked(annotationUID, false);
+      annotation.state.removeAnnotation(annotationUID);
+    });
+
+    it('Should ignore a press on a locked contour without throwing', function (done) {
+      setUp(done, ({ sculptorTool, mouseDownEvent }) => {
+        annotation.locking.setAnnotationLocked(annotationUID, true);
+        const polylineBefore = structuredClone(getPolyline());
+
+        let result;
+        expect(() => {
+          result = sculptorTool.preMouseDownCallback(mouseDownEvent);
+        }).not.toThrow();
+
+        expect(result).toBeFalsy();
+        expect(sculptorTool.isActive).toBe(false);
+        expect(getPolyline()).toEqual(polylineBefore);
+        done();
+      });
+    });
+
+    it('Should not resume sculpting a contour that was locked after it was last sculpted', function (done) {
+      setUp(done, ({ element, sculptorTool, mouseDownEvent }) => {
+        // Sculpt the unlocked contour once, so the tool remembers it.
+        expect(sculptorTool.preMouseDownCallback(mouseDownEvent)).toBe(true);
+        triggerEvent(element, csToolsEvents.MOUSE_UP, { element });
+        expect(sculptorTool.isActive).toBe(false);
+
+        annotation.locking.setAnnotationLocked(annotationUID, true);
+
+        expect(sculptorTool.preMouseDownCallback(mouseDownEvent)).toBeFalsy();
+        expect(sculptorTool.isActive).toBe(false);
+        done();
+      });
+    });
+  });
 });
