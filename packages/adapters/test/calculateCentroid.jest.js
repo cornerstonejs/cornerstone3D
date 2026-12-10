@@ -63,4 +63,22 @@ describe('calculateCentroid', () => {
     expect(centroid.world.y).toBeCloseTo(wy);
     expect(centroid.world.z).toBeCloseTo(wz);
   });
+
+  it('uses the source Columns when the SEG frame was transposed by the alignment', () => {
+    // SEG frame of 3 rows x 5 columns, aligned to a source of 5 rows x 3
+    // columns. The aligned buffer index 5 is row 1, column 2 of the source.
+    const transposedPlane = { ...imagePlaneModule, rows: 5, columns: 3 };
+    const provider = {
+      get: (type) =>
+        type === 'imagePlaneModule' ? transposedPlane : undefined,
+    };
+    const centroid = calculateCentroid(
+      { 0: [5] },
+      multiframe,
+      provider,
+      imageIds
+    );
+
+    expect(centroid.image).toEqual({ x: 2, y: 1, z: 0 });
+  });
 });

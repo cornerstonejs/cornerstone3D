@@ -2196,9 +2196,15 @@ export function calculateCentroid(
       columnPixelSpacing,
     } = imagePlaneModule;
 
+    // The buffer indices address the source image grid (the SEG frame is
+    // aligned to it before insertion), so the row length is the source
+    // Columns. For a SEG whose frame is transposed by the alignment this
+    // differs from multiframe.Columns.
+    const rowLength = imagePlaneModule.columns || multiframe.Columns;
+
     for (const bufferIndex of bufferIndices) {
-      const y = Math.floor(bufferIndex / multiframe.Columns);
-      const x = bufferIndex % multiframe.Columns;
+      const y = Math.floor(bufferIndex / rowLength);
+      const x = bufferIndex % rowLength;
 
       // Image coordinates
       xAcc += x;
