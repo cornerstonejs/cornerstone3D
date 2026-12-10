@@ -478,6 +478,8 @@ export async function decodeImageFrame(
       break;
     case '1.2.840.10008.1.2.4.90':
       opts = {
+        // Signedness comes from the data set, not the codestream, as for JPEG-LS
+        signed: imageFrame.pixelRepresentation === 1,
         ...imageFrame,
       };
 
@@ -488,6 +490,7 @@ export async function decodeImageFrame(
     case '1.2.840.10008.1.2.4.91':
       // JPEG 2000 Lossy
       opts = {
+        signed: imageFrame.pixelRepresentation === 1,
         ...imageFrame,
       };
 
@@ -501,6 +504,7 @@ export async function decodeImageFrame(
     case '1.2.840.10008.1.2.4.203':
       // HTJ2K
       opts = {
+        signed: imageFrame.pixelRepresentation === 1,
         ...imageFrame,
       };
 
