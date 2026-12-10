@@ -3,7 +3,6 @@ import {
   getEnabledElement,
   utilities as csUtils,
   VolumeViewport,
-  utilities,
   triggerEvent,
   eventTarget,
 } from '@cornerstonejs/core';
@@ -38,7 +37,7 @@ import { getViewportIdsWithToolToRender } from '../../utilities/viewportFilters'
 import ContourSegmentationBaseTool from '../base/ContourSegmentationBaseTool';
 import type { AnnotationStyle } from '../../types/AnnotationStyle';
 import type { AnnotationModifiedEventDetail } from '../../types/EventTypes';
-import { getCalibratedLengthUnitsAndScale, throttle } from '../../utilities';
+import { throttle } from '../../utilities';
 import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
 
 const cs3dLogger = cornerstoneUtilities.logger.toolsLog.getLogger(
@@ -1100,58 +1099,16 @@ class LivewireContourTool extends ContourSegmentationBaseTool {
       }
 
       const { metadata } = image;
-      const canvasCoordinates = points.map((p) => viewport.worldToCanvas(p));
-
-      const canvasPoint = canvasCoordinates[0];
-      const originalWorldPoint = viewport.canvasToWorld(canvasPoint);
-      const deltaXPoint = viewport.canvasToWorld([
-        canvasPoint[0] + 1,
-        canvasPoint[1],
-      ]);
-      const deltaYPoint = viewport.canvasToWorld([
-        canvasPoint[0],
-        canvasPoint[1] + 1,
-      ]);
-
-      const deltaInX = vec3.distance(originalWorldPoint, deltaXPoint);
-      const deltaInY = vec3.distance(originalWorldPoint, deltaYPoint);
-
-      const { imageData } = image;
-      const { areaUnit } = getCalibratedLengthUnitsAndScale(image, () => {
-        const {
-          maxX: canvasMaxX,
-          maxY: canvasMaxY,
-          minX: canvasMinX,
-          minY: canvasMinY,
-        } = math.polyline.getAABB(canvasCoordinates);
-
-        const topLeftBBWorld = viewport.canvasToWorld([canvasMinX, canvasMinY]);
-
-        const topLeftBBIndex = utilities.transformWorldToIndex(
-          imageData,
-          topLeftBBWorld
-        );
-
-        const bottomRightBBWorld = viewport.canvasToWorld([
-          canvasMaxX,
-          canvasMaxY,
-        ]);
-
-        const bottomRightBBIndex = utilities.transformWorldToIndex(
-          imageData,
-          bottomRightBBWorld
-        );
-
-        return [topLeftBBIndex, bottomRightBBIndex];
-      });
-      // Convert from canvas_pixels ^2 to mm^2
-      const area =
-        math.polyline.getArea(canvasCoordinates) * deltaInX * deltaInY;
+      const { calibrate, area } = this.getCalibratedContourArea(
+        viewport,
+        image,
+        points
+      );
 
       cachedStats[targetId] = {
         Modality: metadata.Modality,
         area,
-        areaUnit: areaUnit,
+        areaUnit: calibrate.areaUnit,
       };
     }
 

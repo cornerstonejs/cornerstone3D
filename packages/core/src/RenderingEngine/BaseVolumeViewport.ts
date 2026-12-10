@@ -22,6 +22,8 @@ import ViewportType from '../enums/ViewportType';
 import eventTarget from '../eventTarget';
 import { getShouldUseCPURendering } from '../init';
 import type {
+  IDynamicImageVolume,
+  IImageVolume,
   ActorEntry,
   ColormapPublic,
   FlipDirection,
@@ -31,6 +33,7 @@ import type {
   Point2,
   Point3,
   VOIRange,
+  VOILUTState,
   EventTypes,
   VolumeViewportProperties,
   ViewReferenceSpecifier,
@@ -45,7 +48,9 @@ import type { PlaneRestriction, ViewportInput } from '../types/IViewport';
 import triggerEvent from '../utilities/triggerEvent';
 import * as colormapUtils from '../utilities/colormap';
 import invertRgbTransferFunction from '../utilities/invertRgbTransferFunction';
-import createSigmoidRGBTransferFunction from '../utilities/createSigmoidRGBTransferFunction';
+import createLinearRGBTransferFunction from '../utilities/createLinearRGBTransferFunction';
+import { getValidVOILUTFunction } from '../utilities/voiLUTFunction';
+import { isRenderableVOILUT } from '../utilities/createVOILUTSequenceTransferFunction';
 import transformWorldToIndex from '../utilities/transformWorldToIndex';
 import {
   findMatchingColormap,
@@ -66,6 +71,16 @@ import { createAndCacheVolume } from '../loaders/volumeLoader';
 import resolveViewportVolumeId from './helpers/resolveViewportVolumeId';
 import { getGenericViewportImageDisplaySet } from './GenericViewport/genericViewportDisplaySetAccess';
 import createVolumeActor from './helpers/createVolumeActor';
+import {
+  applyDefaultVolumeVOI,
+  createVolumeVOITransferFunction,
+  getDefaultVolumeVOI,
+  getDefaultVolumeVOISync,
+  getVolumeVOIShape,
+  isVolumeVOICurve,
+  volumeVOIIsCurve,
+} from './helpers/setDefaultVolumeVOI';
+import type { VolumeVOIShape } from './helpers/setDefaultVolumeVOI';
 import volumeNewImageEventDispatcher, {
   resetVolumeNewImageState,
 } from './helpers/volumeNewImageEventDispatcher';
@@ -114,7 +129,18 @@ abstract class BaseVolumeViewport extends Viewport {
   private sharpening: number = 0;
   private smoothing: number = 0;
 
+  /**
+   * @deprecated The viewport no longer reads this value. A reset uses the
+   * nodes of each volume (initialVolumeTransferFunctionNodes).
+   */
   protected initialTransferFunctionNodes: TransferFunctionNodes;
+  /** The number of VOI changes of each volume, for a late reset. */
+  private voiChangeCounts = new Map<string, number>();
+  /** The transfer function nodes of each volume at its load, for a reset. */
+  private initialVolumeTransferFunctionNodes = new Map<
+    string,
+    TransferFunctionNodes
+  >();
   // Viewport Properties
   private globalDefaultProperties: VolumeViewportProperties;
   private perVolumeIdDefaultProperties = new Map<
@@ -125,6 +151,35 @@ abstract class BaseVolumeViewport extends Viewport {
   protected initialViewUp: Point3;
   protected viewportProperties: VolumeViewportProperties = {};
   private volumeIds = new Set<string>();
+  /**
+   * The VOI LUT Function and the VOI LUT Sequence that the file of each volume
+   * specifies, by volumeId, together with the load state of the volume that the
+   * shape was read under. The shape is kept because a window level drag asks
+   * for it on every mouse move, and the load state lets one more read happen
+   * after the load completes. Refer to _getVolumeVOIShape.
+   */
+  private volumeVOIShapes = new Map<
+    string,
+    { shape: VolumeVOIShape; loaded: boolean }
+  >();
+  /**
+   * The curve on the transfer function of each volume at the moment: the VOI
+   * LUT Sequence, a sigmoid, or false for none. A curve cannot become a window
+   * by a change of the range, because vtk.js rescales the nodes that it holds.
+   * Thus the transition needs a new transfer function.
+   */
+  private volumeVOICurveApplied = new Map<
+    string,
+    'sequence' | 'sigmoid' | false
+  >();
+  /**
+   * True when an application asked for a VOI LUT Function that is different
+   * from the function of the volume. Only one of the function and the VOI LUT
+   * Sequence can control the display.
+   */
+  private voiLUTFunctionSetByUser = false;
+  /** The `useVOILUTSequence` property, when an application set it. */
+  private useVOILUTSequence: boolean;
   /** Quality-record cache for fidelity lines; cleared on volume data events. */
   private _fidelityRecords = new Map<string, CachedRecord>();
   private _fidelityRecordListenersAttached = false;
@@ -441,19 +496,100 @@ abstract class BaseVolumeViewport extends Viewport {
    * @param VOILUTFunction - Sets the voi mode (LINEAR or SAMPLED_SIGMOID)
    * @param volumeId - The volume id to set the properties for (if `undefined`, the first volume)
    * @param suppressEvents - If `true`, the viewport will not emit events
+   * @param voiRange - The window to keep, read before a change of
+   *   `useVOILUTSequence`. Default: the current window of the viewport.
    */
   private setVOILUTFunction(
     voiLUTFunction: VOILUTFunctionType,
     volumeId?: string,
-    suppressEvents?: boolean
+    suppressEvents?: boolean,
+    voiRange = this.getProperties(volumeId)?.voiRange
   ): void {
-    // make sure the VOI LUT function is valid in the VOILUTFunctionType which is enum
-    if (!Object.values(VOILUTFunctionType).includes(voiLUTFunction)) {
-      voiLUTFunction = VOILUTFunctionType.LINEAR;
-    }
-    const { voiRange } = this.getProperties();
+    // Normalize rather than test for a member of the enum: the value reaches us
+    // as a padded, lower case or single element array attribute from the
+    // providers as well as from an application, and an unknown value must
+    // become LINEAR rather than break the render.
+    const newVOILUTFunction = getValidVOILUTFunction(voiLUTFunction);
+
+    // Only a function that is different from the function of the volume stops
+    // the use of the VOI LUT Sequence. An absent (0028,1056) becomes LINEAR,
+    // and getProperties gives that value to the application. Thus an
+    // application that keeps the properties and sets them again must not stop
+    // the sequence with a LINEAR value that no person selected. This is the
+    // same rule as StackViewport and applyPlanarImagePresentation use.
+    this.voiLUTFunctionSetByUser =
+      newVOILUTFunction !==
+      getValidVOILUTFunction(this._getVolumeVOIShape(volumeId).voiLUTFunction);
+
+    // The property has to hold the new function before the transfer function is
+    // made from it. The old order built the transfer function from the previous
+    // function, so a request for SIGMOID had no effect until the next change of
+    // the VOI.
+    this.viewportProperties.VOILUTFunction = newVOILUTFunction;
     this.setVOI(voiRange, volumeId, suppressEvents);
-    this.viewportProperties.VOILUTFunction = voiLUTFunction;
+  }
+
+  /**
+   * The VOI LUT Function and the VOI LUT Sequence of the file of a volume.
+   */
+  private _getVolumeVOIShape(volumeId?: string): VolumeVOIShape {
+    const volumeIdToUse =
+      volumeId ?? this._getApplicableVolumeActor(volumeId)?.volumeId;
+
+    if (!volumeIdToUse) {
+      return {};
+    }
+
+    const volume = cache.getVolume(volumeIdToUse);
+    // The wadouri provider reads the VOI from the file of the instance, and
+    // that file arrives after the volume. Thus a shape that was read while the
+    // volume still loaded can be empty, and an empty shape is not yet the
+    // answer. Read the shape one more time when the load completes, and keep
+    // that second answer. Without this the volume lost the VOI LUT Sequence of
+    // the file for the life of the viewport.
+    const loaded = !!volume?.loadStatus?.loaded;
+    const cached = this.volumeVOIShapes.get(volumeIdToUse);
+
+    if (cached && (cached.loaded || !loaded)) {
+      return cached.shape;
+    }
+
+    const shape = getVolumeVOIShape(volume);
+
+    this.volumeVOIShapes.set(volumeIdToUse, { shape, loaded });
+
+    return shape;
+  }
+
+  /**
+   * The VOI LUT Sequence (0028,3010) of a volume, when it should control the
+   * display instead of an analytic VOI LUT Function. Refer to
+   * resolveVOILUTSequenceToApply for the rule. A colormap also stops it, which
+   * setVOI does for the sigmoid also.
+   */
+  private _getVOILUTSequenceToApply(volumeId?: string) {
+    if (this.useVOILUTSequence === false) {
+      return undefined;
+    }
+
+    if (this.useVOILUTSequence !== true && this.voiLUTFunctionSetByUser) {
+      return undefined;
+    }
+
+    const { voiLUT } = this._getVolumeVOIShape(volumeId);
+
+    return isRenderableVOILUT(voiLUT) ? voiLUT : undefined;
+  }
+
+  /**
+   * The VOI LUT Function in effect: the one that an application set, or the one
+   * that the file of the volume carries.
+   */
+  private _getVOILUTFunctionToApply(volumeId?: string): VOILUTFunctionType {
+    return getValidVOILUTFunction(
+      this.viewportProperties.VOILUTFunction ??
+        this._getVolumeVOIShape(volumeId).voiLUTFunction
+    );
   }
 
   /**
@@ -492,6 +628,10 @@ abstract class BaseVolumeViewport extends Viewport {
     cfun.applyColorMap(colormapObj);
     cfun.setMappingRange(range[0], range[1]);
     volumeActor.getProperty().setRGBTransferFunction(0, cfun);
+    // The colormap replaces the transfer function. Thus a curve of a VOI LUT
+    // Sequence or of a sigmoid is no longer on the actor, and a later change of
+    // the VOI keeps the colors of the colormap.
+    this.volumeVOICurveApplied.set(applicableVolumeActorInfo.volumeId, false);
 
     // This configures the viewport to use the most recently applied colormap.
     // However, this approach is not optimal when dealing with two volumes, as it prevents retrieval of the
@@ -512,6 +652,7 @@ abstract class BaseVolumeViewport extends Viewport {
         viewportId: this.id,
         colormap: completeColormap,
         volumeId,
+        ...this.getVOILUTState(volumeId),
       };
       triggerEvent(this.element, Events.VOI_MODIFIED, eventDetail);
       triggerEvent(this.element, Events.COLORMAP_MODIFIED, eventDetail);
@@ -625,27 +766,62 @@ abstract class BaseVolumeViewport extends Viewport {
       throw new Error(`No actor found for the given volumeId: ${volumeId}`);
     }
 
-    const volumeActor = applicableVolumeActorInfo.volumeActor;
-
-    const transferFunction = volumeActor
-      .getProperty()
-      .getRGBTransferFunction(0);
-
-    const range = transferFunction.getMappingRange();
-
     const matchedColormap = this.getColormap(volumeId);
-    const { VOILUTFunction, invert } = this.getProperties(volumeId);
+    // The mapping range of the transfer function is only the VOI for a linear
+    // function. A sampled sigmoid bakes its curve into the nodes, so its
+    // mapping range is the whole node domain (~3.3x the window width, and
+    // off-center) - getProperties decodes the real window back out of it.
+    const { invert, voiRange } = this.getProperties(volumeId);
 
     return {
       viewportId: this.id,
       range: {
-        lower: range[0],
-        upper: range[1],
+        lower: voiRange.lower,
+        upper: voiRange.upper,
       },
       volumeId: applicableVolumeActorInfo.volumeId,
-      VOILUTFunction: VOILUTFunction,
+      ...this.getVOILUTState(volumeId),
       colormap: matchedColormap,
       invert,
+    };
+  }
+
+  /**
+   * The VOI LUT state of a volume: the VOI LUT Function in effect, and whether
+   * the VOI LUT Sequence of the volume draws the display. The values are the
+   * values that the VOI_MODIFIED event carries, so an application can read the
+   * state when a viewport mounts, before any event fires. When the sequence
+   * draws the display, the window width and center do not describe it.
+   *
+   * `voiLUTSequenceApplied` tells what the volume shows, not what the file asks
+   * for: a colormap or a preset replaces the sequence, so the value is then
+   * `false`.
+   *
+   * `voiLUTSequenceApplied` is per volume, but the VOI LUT Function is one value
+   * for the whole viewport. Thus after addVolumes, a function that the
+   * application set before applies to the new volume at its next VOI change.
+   *
+   * The state is valid when setVolumes or addVolumes fires the load
+   * VOI_MODIFIED event, and after. A volume input `callback` that replaces the
+   * transfer function of the actor also removes the sequence, and the state
+   * shows that. A callback that changes the nodes of the transfer function in
+   * place is not part of the state.
+   *
+   * @param volumeId - The volume to read. Default: the volume of the first actor.
+   * @returns The state, or undefined when the viewport has no actor for the volume.
+   */
+  public getVOILUTState(volumeId?: string): VOILUTState | undefined {
+    const actorVolumeId = this._getApplicableVolumeActor(volumeId)?.volumeId;
+
+    if (!actorVolumeId) {
+      return undefined;
+    }
+
+    return {
+      VOILUTFunction: this._getVOILUTFunctionToApply(actorVolumeId),
+      // Per volume record: the viewport-wide flags can change for another volume.
+      voiLUTSequenceApplied:
+        this.volumeVOICurveApplied.get(actorVolumeId) === 'sequence',
     };
   }
 
@@ -714,6 +890,8 @@ abstract class BaseVolumeViewport extends Viewport {
     const { volumeActor } = applicableVolumeActorInfo;
     const volumeIdToUse = applicableVolumeActorInfo.volumeId;
 
+    this._countVOIChange(volumeIdToUse);
+
     const voiRangeToUse = voiRange;
     // Todo: not sure why this is needed, in the new model this will not work for sure
     if (typeof voiRangeToUse === 'undefined') {
@@ -730,22 +908,67 @@ abstract class BaseVolumeViewport extends Viewport {
       return;
     }
 
-    const { VOILUTFunction } = this.getProperties(volumeIdToUse);
-
     // scaling logic here
     // https://github.com/Kitware/vtk-js/blob/c6f2e12cddfe5c0386a73f0793eb6d9ab20d573e/Sources/Rendering/OpenGL/VolumeMapper/index.js#L957-L972
-    if (VOILUTFunction === VOILUTFunctionType.SAMPLED_SIGMOID) {
-      const cfun = createSigmoidRGBTransferFunction(voiRangeToUse);
-      volumeActor.getProperty().setRGBTransferFunction(0, cfun);
-    } else {
-      // TODO: refactor and make it work for PET series (inverted/colormap)
-      // const cfun = createLinearRGBTransferFunction(voiRangeToUse);
-      // volumeActor.getProperty().setRGBTransferFunction(0, cfun);
+    // A VOI LUT Sequence of the file and the SIGMOID function are curves. Thus
+    // they need their own transfer function. The curve of a sequence is
+    // stretched over the range. Thus window level reshapes the curve and does
+    // not replace it, as on the stack and the generic viewports.
+    //
+    // A colormap stops both curves. A colormap is a choice of a person, and it
+    // fills the transfer function with its own colors. The generic viewports
+    // use the same rule (refer to createPlanarRGBTransferFunction).
+    let curve;
+    const voiLUT = this._getVOILUTSequenceToApply(volumeIdToUse);
 
-      // Todo: Moving from LINEAR to SIGMOID and back to LINEAR will not
-      // work until we implement it in a different way because the
-      // LINEAR transfer function is not recreated.
-      const { lower, upper } = voiRangeToUse;
+    if (!this.viewportProperties.colormap?.name) {
+      curve = createVolumeVOITransferFunction({
+        voiRange: voiRangeToUse,
+        voiLUT,
+        voiLUTFunction: this._getVOILUTFunctionToApply(volumeIdToUse),
+      });
+    }
+
+    const { lower, upper } = voiRangeToUse;
+
+    if (curve) {
+      // A transfer function that is made anew carries no inversion, and
+      // setInvert inverts only the one that is on the actor at the time. Thus
+      // carry the inversion over here, or a window level drag on a curve loses
+      // the inversion of a MONOCHROME1 volume and the inversion that a person
+      // chose. StackViewport.setVOIGPU does the same on the stack path.
+      if (this.viewportProperties.invert) {
+        invertRgbTransferFunction(curve);
+      }
+
+      volumeActor.getProperty().setRGBTransferFunction(0, curve);
+      // createVolumeVOITransferFunction prefers the sequence over a sigmoid.
+      this.volumeVOICurveApplied.set(
+        volumeIdToUse,
+        voiLUT ? 'sequence' : 'sigmoid'
+      );
+    } else if (this.volumeVOICurveApplied.get(volumeIdToUse)) {
+      // A curve holds hundreds of nodes, and setRange only rescales them. Thus
+      // the shape of the curve stays after the reason for it goes away
+      // (`useVOILUTSequence: false`, or a move back to LINEAR). Make the window
+      // again from nothing.
+      this.volumeVOICurveApplied.set(volumeIdToUse, false);
+      volumeActor
+        .getProperty()
+        .setRGBTransferFunction(
+          0,
+          createLinearRGBTransferFunction(voiRangeToUse)
+        );
+
+      if (this.viewportProperties.invert) {
+        invertRgbTransferFunction(
+          volumeActor.getProperty().getRGBTransferFunction(0)
+        );
+      }
+    } else {
+      // Todo: refactor and make it work for PET series (inverted/colormap)
+      // A range on the existing transfer function keeps the colormap and the
+      // inversion that it carries.
       volumeActor
         .getProperty()
         .getRGBTransferFunction(0)
@@ -860,6 +1083,10 @@ abstract class BaseVolumeViewport extends Viewport {
     if (viewRefSpecifier?.forFrameOfReference !== true) {
       target.volumeId = volumeId;
     }
+    const dimensionGroupNumber = this._getDimensionGroupNumber(volumeId);
+    if (dimensionGroupNumber) {
+      target.dimensionGroupNumber = dimensionGroupNumber;
+    }
     if (typeof viewRefSpecifier?.sliceIndex !== 'number') {
       return target;
     }
@@ -902,6 +1129,17 @@ abstract class BaseVolumeViewport extends Viewport {
       return false;
     }
     if (!super.isReferenceViewable(viewRef, options)) {
+      return false;
+    }
+    const dimensionGroupNumber = this._getDimensionGroupNumber(
+      this.getVolumeId({ volumeId: viewRef.volumeId })
+    );
+    if (
+      !options?.withNavigation &&
+      viewRef.dimensionGroupNumber &&
+      dimensionGroupNumber &&
+      viewRef.dimensionGroupNumber !== dimensionGroupNumber
+    ) {
       return false;
     }
     if (options?.withNavigation) {
@@ -1054,6 +1292,21 @@ abstract class BaseVolumeViewport extends Viewport {
       viewUp,
     } = viewRef;
     let { sliceIndex } = viewRef;
+
+    // The time point belongs to the referenced volume, for example the PET of a fusion.
+    const timePointVolumeId = this.getVolumeId({ volumeId: viewRef.volumeId });
+    const timePointVolume =
+      timePointVolumeId &&
+      this._getDimensionGroupNumber(timePointVolumeId) &&
+      (cache.getVolume(timePointVolumeId) as IDynamicImageVolume);
+    if (
+      timePointVolume &&
+      viewRef.dimensionGroupNumber &&
+      viewRef.dimensionGroupNumber <= timePointVolume.numDimensionGroups &&
+      refFrameOfReference === this.getFrameOfReferenceUID()
+    ) {
+      timePointVolume.dimensionGroupNumber = viewRef.dimensionGroupNumber;
+    }
 
     if (planeRestriction && !refViewPlaneNormal) {
       return this.setViewPlane(planeRestriction);
@@ -1230,6 +1483,7 @@ abstract class BaseVolumeViewport extends Viewport {
     {
       voiRange,
       VOILUTFunction,
+      useVOILUTSequence,
       invert,
       colormap,
       preset,
@@ -1242,11 +1496,27 @@ abstract class BaseVolumeViewport extends Viewport {
     volumeId?: string,
     suppressEvents = false
   ): void {
+    const applicableVolumeId =
+      this._getApplicableVolumeActor(volumeId)?.volumeId;
+    const changesVOI = [
+      voiRange,
+      VOILUTFunction,
+      useVOILUTSequence,
+      invert,
+      colormap,
+      preset,
+    ].some((value) => value !== undefined);
+
+    if (applicableVolumeId && changesVOI) {
+      this._countVOIChange(applicableVolumeId);
+    }
+
     //If the viewport hasn't been initialized, we need to set the default properties
     if (this.globalDefaultProperties == null) {
       this.setDefaultProperties({
         voiRange,
         VOILUTFunction,
+        useVOILUTSequence,
         invert,
         colormap,
         preset,
@@ -1273,6 +1543,17 @@ abstract class BaseVolumeViewport extends Viewport {
       this.setThreshold(colormap, volumeId);
     }
 
+    // Read the window before the sequence setting changes how getProperties
+    // decodes it: a sigmoid read as a sequence gives its wide node domain.
+    const currentVOIRange =
+      useVOILUTSequence !== undefined && voiRange === undefined
+        ? this.getProperties(volumeId)?.voiRange
+        : undefined;
+
+    if (useVOILUTSequence !== undefined) {
+      this.useVOILUTSequence = useVOILUTSequence;
+    }
+
     if (voiRange !== undefined) {
       this.setVOI(voiRange, volumeId, suppressEvents);
     }
@@ -1282,7 +1563,22 @@ abstract class BaseVolumeViewport extends Viewport {
     }
 
     if (VOILUTFunction !== undefined) {
-      this.setVOILUTFunction(VOILUTFunction, volumeId, suppressEvents);
+      this.setVOILUTFunction(
+        VOILUTFunction,
+        volumeId,
+        suppressEvents,
+        currentVOIRange
+      );
+    } else if (useVOILUTSequence !== undefined && voiRange === undefined) {
+      // A change of useVOILUTSequence changes the transfer function, but it
+      // does not change the VOI LUT Function or the range. Thus set the current
+      // function again to make the new transfer function.
+      this.setVOILUTFunction(
+        this._getVOILUTFunctionToApply(volumeId),
+        volumeId,
+        suppressEvents,
+        currentVOIRange
+      );
     }
 
     if (preset !== undefined) {
@@ -1380,14 +1676,15 @@ abstract class BaseVolumeViewport extends Viewport {
 
     if (properties?.preset || properties?.colormap) {
       this.setProperties(properties, volumeId, true);
-    } else {
+    } else if (!this.volumeVOICurveApplied.get(volumeId)) {
+      // A curve is a new transfer function already: nodes would replace it.
       const transferFunction = (volumeActor.actor as ImageActor)
         .getProperty()
         .getRGBTransferFunction(0);
 
       setTransferFunctionNodes(
         transferFunction,
-        this.initialTransferFunctionNodes
+        this.initialVolumeTransferFunctionNodes.get(volumeId)
       );
     }
   }
@@ -1397,6 +1694,11 @@ abstract class BaseVolumeViewport extends Viewport {
    */
   public resetToDefaultProperties(volumeId: string): void {
     const properties = this.globalDefaultProperties;
+    const currentVOIRange = this.getProperties(volumeId)?.voiRange;
+
+    this.voiLUTFunctionSetByUser = false;
+    this.useVOILUTSequence = properties.useVOILUTSequence;
+    this.viewportProperties.VOILUTFunction = properties.VOILUTFunction;
 
     if (properties.colormap?.name) {
       this.setColormap(properties.colormap, volumeId);
@@ -1411,6 +1713,10 @@ abstract class BaseVolumeViewport extends Viewport {
 
     if (properties.VOILUTFunction !== undefined) {
       this.setVOILUTFunction(properties.VOILUTFunction, volumeId);
+    } else if (properties.voiRange === undefined && currentVOIRange) {
+      // The cleared flags can change the required transfer function even when
+      // no saved default has a VOI value.
+      this.setVOI(currentVOIRange, volumeId);
     }
 
     if (properties.invert !== undefined) {
@@ -1465,6 +1771,8 @@ abstract class BaseVolumeViewport extends Viewport {
     }
 
     applyPreset(volumeActor, viewportPreset);
+    // The preset replaces the transfer function, as a colormap does.
+    this.volumeVOICurveApplied.set(applicableVolumeActorInfo.volumeId, false);
 
     this.viewportProperties.preset = viewportPreset.name;
     this.render();
@@ -1519,12 +1827,15 @@ abstract class BaseVolumeViewport extends Viewport {
 
     const {
       colormap: latestColormap,
-      VOILUTFunction,
       interpolationType,
       invert,
       slabThickness,
       preset,
     } = this.viewportProperties;
+    // The function of the file when no application set one, as on the stack
+    // viewport. An application that reads the properties and sets them again
+    // then keeps the VOI LUT Sequence of the file.
+    const VOILUTFunction = this._getVOILUTFunctionToApply(volumeId);
 
     volumeId ||= this.getVolumeId();
     const volume = cache.getVolume(volumeId);
@@ -1543,10 +1854,18 @@ abstract class BaseVolumeViewport extends Viewport {
 
     const volumeActor = volumeActorEntry.actor as vtkVolume;
     const cfun = volumeActor.getProperty().getRGBTransferFunction(0);
-    const [lower, upper] =
-      this.viewportProperties?.VOILUTFunction === 'SIGMOID'
-        ? getVoiFromSigmoidRGBTransferFunction(cfun)
-        : cfun.getRange();
+    // Solve the transfer function for a window only when a sigmoid is what the
+    // actor holds. The function in effect is not enough to know that: a
+    // colormap and a VOI LUT Sequence each replace the curve (refer to
+    // setVOI), while a SIGMOID value of (0028,1056) stays in effect over both.
+    // Solving a colormap ramp for a window takes log((1 - y) / y) of 0 or of 1,
+    // thus an infinite width and a range of NaN, and the next setVOI then
+    // rejects that range and leaves window level inert on the viewport.
+    const sigmoidApplied =
+      this.volumeVOICurveApplied.get(volumeId) === 'sigmoid';
+    const [lower, upper] = sigmoidApplied
+      ? getVoiFromSigmoidRGBTransferFunction(cfun)
+      : cfun.getRange();
 
     const voiRange = { lower, upper };
 
@@ -1559,6 +1878,8 @@ abstract class BaseVolumeViewport extends Viewport {
       colormap: colormap,
       voiRange: voiRange,
       VOILUTFunction: VOILUTFunction,
+      voiLUTFunctionSetByUser: this.voiLUTFunctionSetByUser,
+      useVOILUTSequence: this.useVOILUTSequence,
       interpolationType: interpolationType,
       invert: invert,
       slabThickness: slabThickness,
@@ -1652,11 +1973,12 @@ abstract class BaseVolumeViewport extends Viewport {
       const { volumeId, actorUID, slabThickness, ...rest } =
         volumeInputArray[i];
 
+      // The viewport fires the load VOI_MODIFIED after it records the actors.
       const actor = await createVolumeActor(
         volumeInputArray[i],
         this.element,
         this.id,
-        suppressEvents
+        true
       );
 
       // We cannot use only volumeId since then we cannot have for instance more
@@ -1678,6 +2000,10 @@ abstract class BaseVolumeViewport extends Viewport {
     this.viewportStatus = ViewportStatus.PRE_RENDER;
 
     this.initializeColorTransferFunction(volumeInputArray);
+
+    if (!suppressEvents) {
+      this._triggerLoadVOIModified(volumeActors);
+    }
 
     triggerEvent(this.element, Events.VOLUME_VIEWPORT_NEW_VOLUME, {
       viewportId: this.id,
@@ -1764,11 +2090,12 @@ abstract class BaseVolumeViewport extends Viewport {
       const { volumeId, visibility, actorUID, slabThickness, ...rest } =
         volumeInputArray[i];
 
+      // The viewport fires the load VOI_MODIFIED after it records the actors.
       const actor = await createVolumeActor(
         volumeInputArray[i],
         this.element,
         this.id,
-        suppressEvents
+        true
       );
 
       if (!visibility) {
@@ -1796,7 +2123,15 @@ abstract class BaseVolumeViewport extends Viewport {
 
     this.addActors(volumeActors);
 
+    // Before initializeColorTransferFunction, and before any colormap: a
+    // colormap replaces the curve, and setColormap records that itself.
+    this._recordVolumeVOICurves(volumeActors);
+
     this.initializeColorTransferFunction(volumeInputArray);
+
+    if (!suppressEvents) {
+      this._triggerLoadVOIModified(volumeActors);
+    }
 
     if (immediate) {
       // render
@@ -1814,7 +2149,19 @@ abstract class BaseVolumeViewport extends Viewport {
    */
   public removeVolumeActors(actorUIDs: string[], immediate = false): void {
     // Todo: This is actually removeActors
+    const removedVolumeIds = this.getActors()
+      .filter(({ uid }) => actorUIDs.includes(uid))
+      .map(({ referencedId }) => referencedId);
+
     this.removeActors(actorUIDs);
+
+    for (const volumeId of removedVolumeIds) {
+      if (!this._getApplicableVolumeActor(volumeId)) {
+        this.initialVolumeTransferFunctionNodes.delete(volumeId);
+        this.volumeVOICurveApplied.delete(volumeId);
+        this.volumeVOIShapes.delete(volumeId);
+      }
+    }
 
     if (immediate) {
       this.render();
@@ -1846,15 +2193,20 @@ abstract class BaseVolumeViewport extends Viewport {
    * @returns void
    */
   private initializeColorTransferFunction(volumeInputArray: IVolumeInput[]) {
-    const selectedVolumeId = volumeInputArray[0].volumeId;
-    const colorTransferFunction =
-      this._getOrCreateColorTransferFunction(selectedVolumeId);
+    for (const { volumeId } of volumeInputArray) {
+      const colorTransferFunction =
+        this._getOrCreateColorTransferFunction(volumeId);
 
-    if (!this.initialTransferFunctionNodes && colorTransferFunction) {
-      this.initialTransferFunctionNodes = getTransferFunctionNodes(
-        colorTransferFunction
-      );
+      if (colorTransferFunction) {
+        this.initialVolumeTransferFunctionNodes.set(
+          volumeId,
+          getTransferFunctionNodes(colorTransferFunction)
+        );
+      }
     }
+
+    this.initialTransferFunctionNodes ??=
+      this.initialVolumeTransferFunctionNodes.get(volumeInputArray[0].volumeId);
   }
 
   private _getApplicableVolumeActor(volumeId?: string) {
@@ -2088,7 +2440,208 @@ abstract class BaseVolumeViewport extends Viewport {
     for (let i = 0; i < volumeActorEntries.length; i++) {
       this.viewportProperties.invert = false;
     }
+
+    // A new set of volumes replaces every volume. Thus drop what the previous
+    // volumes recorded before the new actors are recorded.
+    this._clearVOILUTChoices();
+    this.volumeVOICurveApplied.clear();
+    this.volumeVOIShapes.clear();
+    this.initialTransferFunctionNodes = undefined;
+    this.initialVolumeTransferFunctionNodes.clear();
+
+    this._recordVolumeVOICurves(volumeActorEntries);
+
     this.setActors(volumeActorEntries);
+  }
+
+  /**
+   * Drops the VOI LUT Function and the VOI LUT Sequence choice of the
+   * application, as setStack and resetProperties of StackViewport do. The actor
+   * then shows the VOI of the file, and getVOILUTState and the next VOI change
+   * agree with it.
+   */
+  private _clearVOILUTChoices(): void {
+    this.voiLUTFunctionSetByUser = false;
+    this.useVOILUTSequence = undefined;
+    this.viewportProperties.VOILUTFunction = undefined;
+  }
+
+  /**
+   * Puts the default VOI of the file back on a volume for resetProperties,
+   * records the curve that the actor then shows, renders and fires
+   * VOI_MODIFIED. When the metadata gives the VOI, all of this happens before
+   * the call returns, so getVOILUTState is correct at once.
+   *
+   * A volume without VOI metadata has no sequence and no sigmoid, so only its
+   * range waits for the middle slice, as before. The reset does the rest at
+   * once. When the slice loads, the range, the record, the render and the event
+   * follow, unless the viewport was disabled, the volume left it, or a VOI
+   * change or another reset came during the wait: the newer change wins.
+   *
+   * The VOI LUT Function and the useVOILUTSequence choice are one value for the
+   * whole viewport. Thus the reset drops them only when the viewport holds one
+   * image volume; segmentation actors (a `representationUID`) and other
+   * non-image actors do not count. In a fusion the choices stay, because the
+   * other volumes still show them. The reset applies them to the reset volume
+   * again when a curve is involved (before or after the reset) and the defaults
+   * hold no preset or colormap, so a restored colormap or preset stays.
+   */
+  protected _resetVolumeVOI(
+    volumeActor: ActorEntry,
+    volumeId: string,
+    imageVolume: IImageVolume
+  ): void {
+    const actor = volumeActor.actor as vtkVolume;
+    const voi = getDefaultVolumeVOISync(imageVolume);
+
+    if (voi) {
+      applyDefaultVolumeVOI(actor, voi);
+    }
+
+    this._resetVolumeVOIChoices(volumeActor, volumeId);
+
+    if (voi) {
+      this._announceVolumeVOIReset(volumeId);
+      return;
+    }
+
+    const change = this._countVOIChange(volumeId);
+
+    getDefaultVolumeVOI(imageVolume)
+      .then((lateVOI) => {
+        if (
+          this.isDisabled ||
+          !this.getRenderingEngine() ||
+          this._getApplicableVolumeActor(volumeId)?.volumeActor !== actor ||
+          this.voiChangeCounts.get(volumeId) !== change
+        ) {
+          return;
+        }
+
+        if (isVolumeVOICurve(actor.getProperty().getRGBTransferFunction(0))) {
+          // The actor holds a curve object: setVOI rebuilds or rescales it, and records it.
+          this.setVOI(lateVOI.voiRange, volumeId, true);
+        } else {
+          applyDefaultVolumeVOI(actor, lateVOI);
+          this._recordVolumeVOICurves([volumeActor]);
+        }
+
+        this._announceVolumeVOIReset(volumeId);
+      })
+      .catch((error) => log.warn('The reset of the default VOI failed', error));
+  }
+
+  /**
+   * Counts a VOI change of a volume. A late reset of the volume compares the
+   * count, so that a newer change wins.
+   */
+  private _countVOIChange(volumeId: string): number {
+    const count = (this.voiChangeCounts.get(volumeId) ?? 0) + 1;
+
+    this.voiChangeCounts.set(volumeId, count);
+
+    return count;
+  }
+
+  /** The steps of a reset that do not need the default range. */
+  private _resetVolumeVOIChoices(
+    volumeActor: ActorEntry,
+    volumeId: string
+  ): void {
+    const imageVolumeCount = this.getActors().filter(
+      (actorEntry) => isImageActor(actorEntry) && !actorEntry.representationUID
+    ).length;
+
+    if (imageVolumeCount <= 1) {
+      this._clearVOILUTChoices();
+    }
+
+    const hadCurve = !!this.volumeVOICurveApplied.get(volumeId);
+    this._recordVolumeVOICurves([volumeActor]);
+    // After the record: a default colormap replaces the curve and records that.
+    this._restoreVolumeRenderingDefaults(volumeActor, volumeId);
+
+    const defaults = this.getDefaultProperties(volumeId);
+    const choicesKept =
+      this.voiLUTFunctionSetByUser || this.useVOILUTSequence !== undefined;
+    const curveInvolved =
+      hadCurve || !!this.volumeVOICurveApplied.get(volumeId);
+
+    // Only a curve can differ from the kept choices; a restored colormap or
+    // preset must stay.
+    if (
+      choicesKept &&
+      curveInvolved &&
+      !defaults?.preset &&
+      !defaults?.colormap
+    ) {
+      this.setVOI(this.getProperties(volumeId).voiRange, volumeId, true);
+    }
+  }
+
+  private _announceVolumeVOIReset(volumeId: string): void {
+    this.render();
+    triggerEvent(
+      this.element,
+      Events.VOI_MODIFIED,
+      this.getVOIModifiedEventDetail(volumeId)
+    );
+  }
+
+  /**
+   * The VOI_MODIFIED event of a load, fired after the actors and their curves
+   * are recorded, so that getVOILUTState in a listener gives the same values.
+   */
+  private _triggerLoadVOIModified(volumeActorEntries: ActorEntry[]): void {
+    for (const { referencedId: volumeId } of volumeActorEntries) {
+      // getProperties decodes the window of a sigmoid from its nodes. Not
+      // getVOIModifiedEventDetail: its colormap makes voiSyncCallback with
+      // syncColormap copy a colormap at load.
+      const eventDetail: VoiModifiedEventDetail = {
+        viewportId: this.id,
+        range: this.getProperties(volumeId)?.voiRange,
+        volumeId,
+        ...this.getVOILUTState(volumeId),
+      };
+
+      triggerEvent(this.element, Events.VOI_MODIFIED, eventDetail);
+    }
+  }
+
+  /**
+   * Records which of the given actors setDefaultVolumeVOI gave a curve to, so
+   * that a later change of the VOI knows that a range on that transfer function
+   * cannot remove the curve.
+   *
+   * Both _setVolumeActors and addVolumes call this. addVolumes adds an actor to
+   * the actors that are already on the viewport, and it must not drop what the
+   * other volumes recorded. Without the call from addVolumes, a fusion volume
+   * whose file gives a sigmoid or a VOI LUT Sequence had no record. Then
+   * getProperties reported the whole node domain of the curve as the VOI, which
+   * is about 3.3 times the window width for a sigmoid, and the window level tool
+   * and setVOILUTFunction both start from that value.
+   */
+  private _recordVolumeVOICurves(volumeActorEntries: ActorEntry[]): void {
+    for (const actorEntry of volumeActorEntries) {
+      const volumeId = actorEntry.referencedId;
+
+      const shape = this._getVolumeVOIShape(volumeId);
+      // No curve when the VOI range was unusable, or a callback replaced it.
+      const hasCurve = isVolumeVOICurve(
+        (actorEntry.actor as vtkVolume).getProperty().getRGBTransferFunction(0)
+      );
+
+      this.volumeVOICurveApplied.set(
+        volumeId,
+        !hasCurve
+          ? false
+          : isRenderableVOILUT(shape.voiLUT)
+            ? 'sequence'
+            : volumeVOIIsCurve(shape)
+              ? 'sigmoid'
+              : false
+      );
+    }
   }
 
   /**
@@ -2716,6 +3269,17 @@ abstract class BaseVolumeViewport extends Viewport {
       viewPlaneNormal,
       volumeId,
     });
+  }
+
+  /** The time point of a dynamic volume, or undefined for a 3D volume. */
+  private _getDimensionGroupNumber(
+    volumeId = this.getVolumeId()
+  ): number | undefined {
+    const volume =
+      volumeId && (cache.getVolume(volumeId) as IDynamicImageVolume);
+    return volume?.isDynamicVolume?.()
+      ? volume.dimensionGroupNumber
+      : undefined;
   }
 
   private _addVolumeId(volumeId: string): void {

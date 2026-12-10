@@ -18,6 +18,7 @@ export {
   isInteractiveLod,
   formatFactors,
   formatFactor,
+  formatReductionFactor,
 } from './fidelityIndicatorState';
 export { ensureFidelityIndicatorStyles } from './fidelityIndicatorStyles';
 export { displaySpacingOfViewport } from './displaySpacingOfViewport';

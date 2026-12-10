@@ -205,4 +205,29 @@ describe('applyPerFrameFunctionalGroups', () => {
     // Other inherited fields are preserved.
     expect(group.PlanePositionSequence.ImagePositionPatient).toEqual([0, 0, 0]);
   });
+
+  it('falls back to the frame module for a multiframe custom scheme', () => {
+    const frameMetadata = (numberOfFrames) => ({
+      get: (type) =>
+        type === 'frameModule' ? { frameNumber: 3, numberOfFrames } : undefined,
+    });
+
+    expect(getReferencedFrameNumber('custom://abc', frameMetadata(5))).toBe(3);
+    expect(
+      getReferencedFrameNumber('custom://abc', frameMetadata(1))
+    ).toBeUndefined();
+  });
+
+  it('prefers the instance NumberOfFrames over the frame module', () => {
+    const metadata = {
+      get: (type) =>
+        type === 'instance'
+          ? { NumberOfFrames: '12' }
+          : type === 'frameModule'
+            ? { frameNumber: 7, numberOfFrames: 1 }
+            : undefined,
+    };
+
+    expect(getReferencedFrameNumber('custom://abc', metadata)).toBe(7);
+  });
 });

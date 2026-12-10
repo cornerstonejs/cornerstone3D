@@ -4,7 +4,10 @@ import {
   utilities as csUtils,
 } from '@cornerstonejs/core';
 import type { Types } from '@cornerstonejs/core';
-import { getCalibratedLengthUnitsAndScale } from '../../utilities/getCalibratedUnits';
+import {
+  getCalibratedLengthUnitsAndScale,
+  getCalibratedWorldArea,
+} from '../../utilities/getCalibratedUnits';
 import { vec3 } from 'gl-matrix';
 import {
   addAnnotation,
@@ -464,9 +467,11 @@ class RectangleROIStartEndThresholdTool extends RectangleROITool {
       indexCoordinates
     );
 
-    const area =
-      Math.abs(worldWidth * worldHeight) /
-      (measureInfo.scale * measureInfo.scale);
+    const area = getCalibratedWorldArea(
+      image,
+      measureInfo,
+      Math.abs(worldWidth * worldHeight)
+    );
 
     const modalityUnitOptions = {
       isPreScaled: isViewportPreScaled(viewport, targetId),

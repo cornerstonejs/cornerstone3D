@@ -20,6 +20,30 @@ export const SPLINE_TYPE_CODE = {
   value: 'SplineType',
 };
 
+/** The concept name of the HAS CONCEPT MOD item that holds the calibration type of a NUM unit. */
+export const CALIBRATION_TYPE_CODE = {
+  schemeDesignator: CS3D_DESIGNATOR,
+  meaning: 'Pixel Spacing Calibration Type',
+  value: 'CalibrationType',
+};
+
+/** The coding scheme entry of `99CS3D` for the Coding Scheme Identification Sequence. */
+export const CS3D_CODING_SCHEME = {
+  CodingSchemeDesignator: CS3D_DESIGNATOR,
+  CodingSchemeName: 'Codes used for Cornerstone3D',
+  CodingSchemeVersion: '0',
+  CodingSchemeResponsibleOrganization:
+    'https://github.com/cornerstonejs/cornerstone3D',
+};
+
+/** The NUM concept names of intensity values: the calibration does not change them. */
+export const INTENSITY_METRICS = new Set([
+  'Mean',
+  'Standard Deviation',
+  'Maximum',
+  'Minimum',
+]);
+
 export const COMMENT_CODE = {
   schemeDesignator: 'DCM',
   meaning: 'Comment',
