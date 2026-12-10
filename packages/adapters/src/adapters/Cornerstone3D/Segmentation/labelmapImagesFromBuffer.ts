@@ -877,7 +877,11 @@ async function createLabelmapsFromSegImageIds(
       referencedImageIds
     );
 
-    centroidXYZ.set(segmentIndex, centroids);
+    // Placement can clip every voxel of a segment; such a segment has no
+    // centroid.
+    if (centroids.count > 0) {
+      centroidXYZ.set(segmentIndex, centroids);
+    }
   });
 
   return {
@@ -1845,11 +1849,15 @@ const getSegmentData = ({
 
     const imageIdIndex = imageIdMaps.indices[referencedImageId];
 
-    updateSegmentsOnFrame({
-      imageIdIndex,
-      segmentIndex,
-      segmentsOnFrame,
-    });
+    // A frame whose pixels were all clipped by placement adds nothing to
+    // this slice.
+    if (hasWrittenSegmentationData) {
+      updateSegmentsOnFrame({
+        imageIdIndex,
+        segmentIndex,
+        segmentsOnFrame,
+      });
+    }
     updateSegmentsPixelIndices({
       imageIdIndex,
       segmentIndex,

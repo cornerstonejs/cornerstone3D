@@ -838,3 +838,66 @@ describe('SEG frames the adapter cannot relate to the source by position', () =>
     );
   });
 });
+
+describe('segments whose every voxel placement clips', () => {
+  // One column to the right: SEG column 2 is at source column 3, outside the
+  // source image, so a segment drawn only there has no voxel on the source.
+  const clippedGeometry = () => {
+    const [, segRow, segColumn] = IN_PLANE_ORIENTATIONS[0];
+    return {
+      geometry: segGeometry(segRow, segColumn, [0, 1]),
+      segRow,
+      segColumn,
+    };
+  };
+
+  it.each([
+    [
+      'without overlap',
+      // prettier-ignore
+      {
+        1: [1, 0, 0, 0, 0, 0],
+        2: [0, 0, 0, 0, 1, 0],
+        3: [0, 0, 1, 0, 0, 0],
+      },
+      false,
+    ],
+    [
+      'on the overlapping path',
+      // Segments 1 and 2 share a placed pixel, so segment 3 is read by the
+      // overlapping path.
+      // prettier-ignore
+      {
+        1: [1, 0, 0, 0, 0, 0],
+        2: [1, 0, 0, 0, 0, 0],
+        3: [0, 0, 1, 0, 0, 0],
+      },
+      true,
+    ],
+  ])(
+    'leaves the clipped segment out of segmentsOnFrame and centroids, %s',
+    async (_label, masks, overlapping) => {
+      const { geometry, segRow, segColumn } = clippedGeometry();
+      const binaryFrames = [1, 2, 3].map((n) => [n, Uint8Array.from(masks[n])]);
+      const { result } = await importSeg(
+        buildSeg({
+          segmentationType: 'BINARY',
+          geometry,
+          segRow,
+          segColumn,
+          binaryFrames,
+        })
+      );
+
+      expect(result.overlappingSegments).toBe(overlapping);
+      const onTarget = result.segmentsOnFrame[TARGET_SLICE];
+      expect([...new Set(onTarget)].sort()).toEqual([1, 2]);
+      expect(result.centroids.has(3)).toBe(false);
+      for (const n of [1, 2]) {
+        const centroid = result.centroids.get(n);
+        expect(centroid.count).toBeGreaterThan(0);
+        expect(Number.isFinite(centroid.world.x)).toBe(true);
+      }
+    }
+  );
+});
