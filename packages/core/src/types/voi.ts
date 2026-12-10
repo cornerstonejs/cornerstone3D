@@ -1,3 +1,5 @@
+import type VOILUTFunctionType from '../enums/VOILUTFunctionType';
+
 interface VOI {
   /** Window Width for display */
   windowWidth: number;
@@ -17,4 +19,14 @@ interface VOIRange {
   lower: number;
 }
 
-export type { VOI, VOIRange };
+/**
+ * The VOI LUT state of the display: the VOI LUT Function in effect, and whether
+ * a VOI LUT Sequence draws the display. When the sequence draws the display,
+ * the window width and center do not describe it.
+ */
+interface VOILUTState {
+  VOILUTFunction: VOILUTFunctionType;
+  voiLUTSequenceApplied: boolean;
+}
+
+export type { VOI, VOIRange, VOILUTState };

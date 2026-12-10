@@ -36,6 +36,7 @@ import type {
   Scaling,
   StackViewportProperties,
   VOIRange,
+  VOILUTState,
   ViewReference,
   VolumeActor,
   ViewReferenceSpecifier,
@@ -1733,8 +1734,7 @@ class StackViewport extends Viewport {
     const eventDetail: VoiModifiedEventDetail = {
       viewportId: this.id,
       range: voiRange,
-      VOILUTFunction: voiLUTFunction,
-      voiLUTSequenceApplied: !!viewport.voiLUT,
+      ...this.getVOILUTState(),
     };
 
     if (!suppressEvents) {
@@ -1963,8 +1963,7 @@ class StackViewport extends Viewport {
     const eventDetail: VoiModifiedEventDetail = {
       viewportId: this.id,
       range: voiRangeToUse,
-      VOILUTFunction: this._getEffectiveVOILUTFunction(),
-      voiLUTSequenceApplied: appliedVOILUTSequence,
+      ...this.getVOILUTState(),
     };
 
     triggerEvent(this.element, Events.VOI_MODIFIED, eventDetail);
@@ -3834,6 +3833,26 @@ class StackViewport extends Viewport {
   }
 
   /**
+   * The VOI LUT state of the displayed image: the VOI LUT Function in effect,
+   * and whether the VOI LUT Sequence of the image draws the display. The values
+   * are the values that the VOI_MODIFIED event carries, so an application can
+   * read the state when a viewport mounts, before any event fires. When the
+   * sequence draws the display, the window width and center do not describe it.
+   * A colormap replaces the sequence, so `voiLUTSequenceApplied` is then
+   * `false`. The value is valid after the first image of a stack renders.
+   */
+  public getVOILUTState(): VOILUTState {
+    return {
+      VOILUTFunction: this._getEffectiveVOILUTFunction(),
+      // GPU: a colormap replaces the sequence, as in setVOIGPU and setColormapGPU.
+      voiLUTSequenceApplied: this.useCPURendering
+        ? !!this._cpuFallbackEnabledElement?.viewport?.voiLUT
+        : this.voiLUTSequenceApplied &&
+          !(this.colormap as ColormapPublic)?.name,
+    };
+  }
+
+  /**
    * Returns the index of the imageId being renderer
    *
    * @returns currently shown imageId index
@@ -4129,7 +4148,28 @@ class StackViewport extends Viewport {
     };
   };
 
+  /**
+   * Sends VOI_MODIFIED when a colormap change turns the VOI LUT Sequence of the
+   * image on or off, so a listener of VOI_MODIFIED sees the new
+   * `voiLUTSequenceApplied`, as after `BaseVolumeViewport.setColormap`. The
+   * event carries the current range, because the VOI synchronizer applies the
+   * range of the event to its targets.
+   */
+  private _triggerVOILUTSequenceChange(wasApplied: boolean): void {
+    const state = this.getVOILUTState();
+    if (state.voiLUTSequenceApplied === wasApplied || !this.voiRange) {
+      return;
+    }
+    const eventDetail: VoiModifiedEventDetail = {
+      viewportId: this.id,
+      range: this.voiRange,
+      ...state,
+    };
+    triggerEvent(this.element, Events.VOI_MODIFIED, eventDetail);
+  }
+
   private unsetColormapCPU() {
+    const wasApplied = this.getVOILUTState().voiLUTSequenceApplied;
     this.colormap = undefined;
     delete this._cpuFallbackEnabledElement.viewport.colormap;
     this._syncCPUVOILUTSequence();
@@ -4140,11 +4180,13 @@ class StackViewport extends Viewport {
     this.fillWithBackgroundColor();
 
     this.render();
+    this._triggerVOILUTSequenceChange(wasApplied);
   }
 
   private setColormapCPU(
     colormapData: CPUFallbackColormapData | ColormapPublic
   ) {
+    const wasApplied = this.getVOILUTState().voiLUTSequenceApplied;
     this.colormap = colormapData;
     const colormap = resolveCPUFallbackColormap(colormapData);
 
@@ -4162,6 +4204,7 @@ class StackViewport extends Viewport {
 
     this.render();
 
+    this._triggerVOILUTSequenceChange(wasApplied);
     const eventDetail = {
       viewportId: this.id,
       colormap: colormapData,
@@ -4170,6 +4213,7 @@ class StackViewport extends Viewport {
   }
 
   private setColormapGPU(colormap: ColormapPublic) {
+    const wasApplied = this.getVOILUTState().voiLUTSequenceApplied;
     const ActorEntry = this.getDefaultActor();
     const actor = ActorEntry.actor as ImageActor;
     const actorProp = actor.getProperty();
@@ -4191,7 +4235,11 @@ class StackViewport extends Viewport {
     }
 
     this.colormap = colormap;
+    // The colormap replaced the curve of a sequence. A reset must rebuild it.
+    this.voiLUTSequenceApplied = false;
+    this.processedVOILUTSequence = undefined;
     this.render();
+    this._triggerVOILUTSequenceChange(wasApplied);
 
     const eventDetail = {
       viewportId: this.id,

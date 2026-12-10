@@ -5,7 +5,7 @@ import type ICamera from './ICamera';
 import type IEnabledElement from './IEnabledElement';
 import type ICache from './ICache';
 import type { IVolume } from './IVolume';
-import type { VOI, VOIRange } from './voi';
+import type { VOI, VOIRange, VOILUTState } from './voi';
 import type DisplayArea from './displayArea';
 import type ImageLoaderFn from './ImageLoaderFn';
 import type IImageVolume from './IImageVolume';
@@ -308,6 +308,7 @@ export type {
   WSIViewportProperties,
   VOIRange,
   VOI,
+  VOILUTState,
   DisplayArea,
   FlipDirection,
   ICachedImage,

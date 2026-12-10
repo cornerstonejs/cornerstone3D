@@ -3,7 +3,12 @@ import type BlendModes from '../../../enums/BlendModes';
 import { Events } from '../../../enums';
 import type { VOILUTFunctionType } from '../../../enums';
 import { ActorRenderMode } from '../../../types';
-import type { ActorEntry, ColormapPublic, IVolumeInput } from '../../../types';
+import type {
+  ActorEntry,
+  ColormapPublic,
+  IVolumeInput,
+  VOILUTState,
+} from '../../../types';
 import triggerEvent from '../../../utilities/triggerEvent';
 import { getValidVOILUTFunction } from '../../../utilities/voiLUTFunction';
 import {
@@ -62,10 +67,7 @@ export type PlanarLegacyCompatibilityHost = {
   getDefaultVOIRange(
     dataId: string
   ): { lower: number; upper: number } | undefined;
-  getVOILUTState(dataId: string): {
-    VOILUTFunction: VOILUTFunctionType;
-    voiLUTSequenceApplied: boolean;
-  };
+  getVOILUTState(dataId: string): VOILUTState;
   getDefaultVOILUTFunction(dataId: string): VOILUTFunctionType | undefined;
   getImageCount(): number;
   getMaxImageIdIndex(): number;
@@ -221,6 +223,9 @@ class PlanarLegacyCompatibilityController {
       mergePlanarLegacyProperties(properties, currentDefaults)
     );
 
+    const wasSequenceApplied =
+      properties.colormap !== undefined &&
+      this.host.getVOILUTState(targetDataId).voiLUTSequenceApplied;
     this.properties.set(targetDataId, nextProperties);
 
     if (properties.orientation !== undefined) {
@@ -239,7 +244,17 @@ class PlanarLegacyCompatibilityController {
       return;
     }
 
-    if (properties.voiRange !== undefined || properties.invert !== undefined) {
+    // A colormap replaces the VOI LUT Sequence: report the change in VOI_MODIFIED.
+    const sequenceToggled =
+      properties.colormap !== undefined &&
+      this.host.getVOILUTState(targetDataId).voiLUTSequenceApplied !==
+        wasSequenceApplied;
+
+    if (
+      properties.voiRange !== undefined ||
+      properties.invert !== undefined ||
+      sequenceToggled
+    ) {
       this.emitVOIModified(
         targetDataId,
         volumeId,

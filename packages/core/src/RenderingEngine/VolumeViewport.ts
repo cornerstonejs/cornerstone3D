@@ -23,7 +23,6 @@ import getClosestImageId from '../utilities/getClosestImageId';
 import triggerEvent from '../utilities/triggerEvent';
 
 import BaseVolumeViewport from './BaseVolumeViewport';
-import setDefaultVolumeVOI from './helpers/setDefaultVolumeVOI';
 import getImageSliceDataForVolumeViewport from '../utilities/getImageSliceDataForVolumeViewport';
 import { transformCanvasToIJK } from '../utilities/transformCanvasToIJK';
 import { transformIJKToCanvas } from '../utilities/transformIJKToCanvas';
@@ -812,19 +811,18 @@ class VolumeViewport extends BaseVolumeViewport {
     return viewRef;
   }
   /**
-   * Reset the viewport properties to the default values
+   * Reset the viewport properties to the default values. The VOI_MODIFIED
+   * event fires before the call returns, except for a volume without VOI
+   * metadata (refer to _resetVolumeVOI).
    *
-
    * @param volumeId - Optional volume ID to specify which volume properties to reset.
    * If not provided, it will reset the properties of the default actor.
-   *
-   * @returns void
    */
   public resetProperties(volumeId?: string): void {
     this._resetProperties(volumeId);
   }
 
-  private _resetProperties(volumeId?: string) {
+  private _resetProperties(volumeId?: string): void {
     // Get the actor based on the volumeId if provided, otherwise use the default actor.
     const volumeActor = volumeId
       ? this.getActor(volumeId)
@@ -848,14 +846,6 @@ class VolumeViewport extends BaseVolumeViewport {
         `imageVolume with id: ${volumeId} does not exist in cache`
       );
     }
-    setDefaultVolumeVOI(volumeActor.actor as vtkVolume, imageVolume);
-
-    this._restoreVolumeRenderingDefaults(volumeActor, volumeId);
-
-    const eventDetails = {
-      ...super.getVOIModifiedEventDetail(volumeId),
-    };
-
     const resetPan = true;
     const resetZoom = true;
     const resetToCenter = true;
@@ -869,7 +859,7 @@ class VolumeViewport extends BaseVolumeViewport {
       resetAspectRatio,
     });
 
-    triggerEvent(this.element, Events.VOI_MODIFIED, eventDetails);
+    this._resetVolumeVOI(volumeActor, volumeId, imageVolume);
   }
 
   /**

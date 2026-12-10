@@ -609,7 +609,15 @@ the VOI LUT Function in effect, as the stack and the volume viewports do:
   or the function of the file. Before, it was `undefined` unless the application
   set a function.
 - The `VOI_MODIFIED` event carries `VOILUTFunction` and
-  `voiLUTSequenceApplied`.
+  `voiLUTSequenceApplied`. `viewport.getVOILUTState()` gives the same two
+  values, also to a listener that attaches after the load. A stack viewport
+  gives a valid state only after its first image renders. The volume viewports
+  take an optional `volumeId`, and the planar viewport takes a `dataId`.
+- A colormap change that turns the VOI LUT Sequence off or on now sends
+  `VOI_MODIFIED` in a stack viewport and in a generic planar viewport, as
+  `BaseVolumeViewport.setColormap` does. The event carries the current range.
+  Before, these viewports sent only `COLORMAP_MODIFIED`, so a listener of
+  `VOI_MODIFIED` kept `voiLUTSequenceApplied: true` until the next VOI change.
 
 ### Migration Guidance
 
@@ -619,6 +627,67 @@ the VOI LUT Function in effect, as the stack and the volume viewports do:
   `W 401 / C 40.5` for a window of `W 400 / C 40`.
 - When `voiLUTSequenceApplied` is `true`, show the range or a "VOI LUT" label.
   A window does not describe the curve.
+
+## The volume viewports keep the VOI LUT state in step with the actor
+
+### What Changed
+
+- `getVOILUTState(volumeId)` of a volume viewport returns `undefined` when the
+  viewport has no actor for that volume.
+- `setVolumes` and `addVolumes` fire the `VOI_MODIFIED` event of the load after
+  the viewport records the new actors. Thus `getVOILUTState(evt.detail.volumeId)`
+  in a listener gives the values of the event. Before, the event fired while
+  each actor was created, before the viewport held it. The `range` of the event
+  is the window, also for a sigmoid. Before, it was the node domain of the
+  sigmoid curve.
+- When `setVolumes` or `addVolumes` gets more than one volume, the load events
+  fire together after all the actors exist, and before
+  `VOLUME_VIEWPORT_NEW_VOLUME`.
+- `setVolumes` removes the `VOILUTFunction` and the `useVOILUTSequence` that the
+  application set, as `setStack` of the stack viewport does.
+- `addVolumes` keeps these choices. A `VOILUTFunction` that the application set
+  applies to the new volume at its next VOI change. Until then,
+  `getVOILUTState` gives the function of the application, and the new actor
+  shows the function of the file.
+- `resetProperties(volumeId)` removes the same two choices only when the
+  viewport holds one image volume. A segmentation actor or another actor that
+  is not an image does not count. These choices are one value for the whole
+  viewport. In a fusion, the choices stay. The reset applies them again to the
+  reset volume only when a curve (a sigmoid or a VOI LUT Sequence) is on the
+  actor before or after the reset, and the defaults hold no preset or colormap.
+  Thus a restored colormap or preset stays.
+- `resetProperties` puts the default VOI of the file back on the actor. A
+  default preset or a default colormap of the viewport then replaces it.
+- `resetProperties` of `VolumeViewport` and `VolumeViewport3D` stays
+  synchronous. When the metadata gives the VOI, the reset applies it, records
+  the curve, and fires `VOI_MODIFIED` before it returns. Thus
+  `getVOILUTState` and `getProperties` are correct at once.
+- A volume without VOI metadata gets its default range from the middle slice
+  later, as before. The reset does the other steps at once: it removes the
+  choices, restores the defaults and the load nodes. Only the range, the record
+  of the curve, and the `VOI_MODIFIED` event of the reset wait for the slice.
+  Before, the event fired at once with the range from before the reset.
+- A VOI change of that volume during the wait wins: a window level change,
+  another reset, or a `setProperties` call with `voiRange`, `VOILUTFunction`,
+  `useVOILUTSequence`, `invert`, `colormap` or `preset`. Then the late range is
+  not applied, and the reset fires no event. A `setProperties` call with only
+  other properties, for example `sharpening`, does not stop the reset.
+- A reset restores the load nodes of each volume. Before, the reset applied the
+  nodes of the first volume to each volume, for example the nodes of the CT on
+  a PT in a fusion.
+- `BaseVolumeViewport.initialTransferFunctionNodes` is deprecated. The viewport
+  no longer reads it, so a change to the field has no effect on a reset.
+- The `VOI_MODIFIED` event of a reset carries the reset range. Before, it
+  carried the range from before the reset.
+- A volume input `callback` that replaces the transfer function of the actor,
+  for example with a colormap, also removes the VOI LUT Sequence. The state then
+  gives `voiLUTSequenceApplied: false`. A callback that changes the nodes of the
+  transfer function in place is not part of the state.
+
+### Migration Guidance
+
+- Read the reset VOI from the `VOI_MODIFIED` event of the reset. For a volume
+  with VOI metadata, `getProperties()` after `resetProperties()` also gives it.
 
 ## The CPU path follows the GPU for a colormap and for prescaled PT
 
@@ -630,6 +699,9 @@ the VOI LUT Function in effect, as the stack and the volume viewports do:
   sigmoid and then the colormap.
 - A prescaled PT image on the CPU path without a colormap now uses the VOI LUT
   Function: a SIGMOID series shows a sigmoid and not a linear ramp.
+- On a GPU stack viewport whose image has a VOI LUT Sequence, a reset after a
+  colormap now shows the curve of the sequence again, as on the CPU. Before,
+  the colors of the colormap stayed when the range did not change.
 
 ### Migration Guidance
 
