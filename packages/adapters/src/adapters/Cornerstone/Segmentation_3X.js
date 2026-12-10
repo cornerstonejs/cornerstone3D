@@ -1,6 +1,10 @@
-import { log, utilities, normalizers, derivations } from 'dcmjs';
+import { data as dcmjsData, normalizers, derivations } from '@dcmjs-org/dcmjs';
+import { log, DicomMetaDictionary } from '@dcmjs-org/core';
+import { datasetToBlob, DicomMessage } from '@dcmjs-org/legacy';
 import ndarray from 'ndarray';
 import getDatasetsFromImages from '../helpers/getDatasetsFromImages';
+import { stripPrivateTags } from '../helpers/stripPrivateTags';
+import { getWriterHeader } from '../../utilities/getWriterHeader';
 import {
   alignPixelDataWithSourceData,
   getValidOrientations,
@@ -11,8 +15,7 @@ const cs3dLogger = cornerstoneUtilities.logger.adaptersLog.getLogger(
   'Cornerstone.Segmentation_3X'
 );
 
-const { datasetToBlob, BitArray, DicomMessage, DicomMetaDictionary } =
-  utilities;
+const { BitArray } = dcmjsData;
 
 const { Normalizer } = normalizers;
 const { Segmentation: SegmentationDerivation } = derivations;
@@ -58,14 +61,40 @@ function generateSegmentation(
 
   dims.xy = dims.x * dims.y;
 
-  const numSegments = _getSegCount(seg, segments);
+  const numSegments = _getSegCount(segments);
 
   if (!numSegments) {
     throw new Error('No segments to export!');
   }
 
   const isMultiframe = image0.imageId.includes('?frame');
-  const seg = _createSegFromImages(images, isMultiframe, options);
+  const { seg, multiframe } = _createSegFromImages(
+    images,
+    isMultiframe,
+    options
+  );
+
+  // The normalizer sorts the slices by position, so map each image to its frame by UID.
+  const frameNumbers = images.map((_, i) => i + 1);
+  if (!isMultiframe) {
+    const series = [].concat(multiframe.ReferencedSeriesSequence)[0];
+    const uids = series.ReferencedInstanceSequence.map(
+      (item) => item.ReferencedSOPInstanceUID
+    );
+    images.forEach((image, i) => {
+      const uid =
+        image.data.string?.('x00080018') ??
+        DicomMetaDictionary.naturalizeDataset(
+          DicomMessage.readFile(image.data.byteArray.buffer).dict
+        ).SOPInstanceUID;
+      frameNumbers[i] = uids.indexOf(uid) + 1;
+      if (!frameNumbers[i]) {
+        throw new Error(
+          `Cannot find source image ${uid} in the SEG references`
+        );
+      }
+    });
+  }
 
   const { referencedFramesPerSegment, segmentIndicies } =
     _getNumberOfFramesPerSegment(toolState, images, segments);
@@ -82,10 +111,9 @@ function generateSegmentation(
     const segmentIndex = segmentIndicies[i];
     const referencedFrameIndicies = referencedFramesPerSegment[i];
 
-    // Frame numbers start from 1.
-    const referencedFrameNumbers = referencedFrameIndicies.map((element) => {
-      return element + 1;
-    });
+    const referencedFrameNumbers = referencedFrameIndicies.map(
+      (element) => frameNumbers[element]
+    );
 
     const segment = segments[segmentIndex];
 
@@ -174,7 +202,7 @@ function _getNumberOfFramesPerSegment(toolState, images, segments) {
   };
 }
 
-function _getSegCount(seg, segments) {
+function _getSegCount(segments) {
   let numSegments = 0;
 
   for (let i = 0; i < segments.length; i++) {
@@ -191,12 +219,22 @@ function _getSegCount(seg, segments) {
  *
  * @param  {Object[]} images    An array of the cornerstone image objects.
  * @param  {Boolean} isMultiframe Whether the images are multiframe.
- * @returns {Object}              The Seg derived dataSet.
+ * @returns {Object}              The Seg derivation and the normalized source multiframe.
  */
-function _createSegFromImages(images, isMultiframe, options) {
+function _createSegFromImages(
+  images,
+  isMultiframe,
+  options = { includeSliceSpacing: true }
+) {
   const multiframe = getDatasetsFromImages(images, isMultiframe);
 
-  return new SegmentationDerivation([multiframe], options);
+  const seg = new SegmentationDerivation([multiframe], {
+    ...options,
+    ...getWriterHeader(options),
+  });
+  // The derivation copies the source shared group; vendor private data can hold PHI.
+  stripPrivateTags(seg.dataset.SharedFunctionalGroupsSequence);
+  return { seg, multiframe };
 }
 
 /**
@@ -285,8 +323,10 @@ function generateToolState(imageIds, arrayBuffer, metadataProvider) {
     }
 
     const segmentIndex =
-      PerFrameFunctionalGroups.SegmentIdentificationSequence
-        .ReferencedSegmentNumber - 1;
+      cornerstoneUtilities.asArrayFirst(
+        PerFrameFunctionalGroups.SegmentIdentificationSequence
+          .ReferencedSegmentNumber
+      ) - 1;
 
     let SourceImageSequence;
     if (
@@ -330,12 +370,16 @@ function generateToolState(imageIds, arrayBuffer, metadataProvider) {
  */
 function unpackPixelData(multiframe) {
   const segType = multiframe.SegmentationType;
+  // dcmjs naturalizes PixelData as a list of frame buffers.
+  const data = Array.isArray(multiframe.PixelData)
+    ? multiframe.PixelData[0]
+    : multiframe.PixelData;
 
   if (segType === 'BINARY') {
-    return BitArray.unpack(multiframe.PixelData);
+    return BitArray.unpack(data);
   }
 
-  const pixelData = new Uint8Array(multiframe.PixelData);
+  const pixelData = new Uint8Array(data);
 
   const max = multiframe.MaximumFractionalValue;
   const onlyMaxAndZero =
@@ -412,8 +456,10 @@ function getImageIdOfSourceImage(
   imageIds,
   metadataProvider
 ) {
-  const { ReferencedSOPInstanceUID, ReferencedFrameNumber } =
-    SourceImageSequence;
+  const { ReferencedSOPInstanceUID } = SourceImageSequence;
+  const ReferencedFrameNumber = cornerstoneUtilities.asArrayFirst(
+    SourceImageSequence.ReferencedFrameNumber
+  );
 
   return ReferencedFrameNumber
     ? getImageIdOfReferencedFrame(

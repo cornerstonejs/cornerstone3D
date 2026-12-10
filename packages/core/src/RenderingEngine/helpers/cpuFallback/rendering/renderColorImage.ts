@@ -12,6 +12,8 @@ import type {
   CPUFallbackEnabledElement,
 } from '../../../../types';
 import { createCanvas } from '../../getOrCreateCanvas';
+import VOILUTFunctionType from '../../../../enums/VOILUTFunctionType';
+import { getValidVOILUTFunction } from '../../../../utilities/voiLUTFunction';
 
 /**
  * Generates an appropriate Look Up Table to render the given image with the given window width and level (specified in the viewport)
@@ -28,6 +30,7 @@ function getLut(image: IImage, viewport: CPUFallbackViewport) {
     image.cachedLut !== undefined &&
     image.cachedLut.windowCenter === viewport.voi.windowCenter &&
     image.cachedLut.windowWidth === viewport.voi.windowWidth &&
+    image.cachedLut.voiLUTFunction === viewport.voi.voiLUTFunction &&
     image.cachedLut.invert === viewport.invert
   ) {
     return image.cachedLut.lutArray;
@@ -38,13 +41,41 @@ function getLut(image: IImage, viewport: CPUFallbackViewport) {
     image,
     viewport.voi.windowWidth,
     viewport.voi.windowCenter,
-    viewport.invert
+    viewport.invert,
+    undefined,
+    viewport.voi.voiLUTFunction
   );
   image.cachedLut.windowWidth = viewport.voi.windowWidth;
   image.cachedLut.windowCenter = viewport.voi.windowCenter;
+  image.cachedLut.voiLUTFunction = viewport.voi.voiLUTFunction;
   image.cachedLut.invert = viewport.invert;
 
   return image.cachedLut.lutArray;
+}
+
+/**
+ * Writes the display values of a color image into an RGBA buffer, with no
+ * canvas. The alpha of each pixel is 255.
+ */
+export function fillColorImageData(
+  image: IImage,
+  viewport: CPUFallbackViewport,
+  data: Uint8ClampedArray
+): void {
+  // Get the lut to use
+  const start = now();
+  const colorLUT = getLut(image, viewport);
+
+  image.stats = image.stats || {};
+  image.stats.lastLutGenerateTime = now() - start;
+
+  // The color image voi/invert has been modified - apply the lut to the underlying
+  // Pixel data and put it into the renderCanvas
+  if (image.rgba) {
+    storedRGBAPixelDataToCanvasImageData(image, colorLUT, data);
+  } else {
+    storedColorPixelDataToCanvasImageData(image, colorLUT, data);
+  }
 }
 
 /**
@@ -77,10 +108,14 @@ function getRenderCanvas(
   // The ww/wc is identity and not inverted - get a canvas with the image rendered into it for
   // Fast drawing.  Note that this is 256/128, and NOT 255/127, per the DICOM
   // standard, but allow either.
-  const { windowWidth, windowCenter } = enabledElement.viewport.voi;
+  const { windowWidth, windowCenter, voiLUTFunction } =
+    enabledElement.viewport.voi;
   if (
     (windowWidth === 256 || windowWidth === 255) &&
     (windowCenter === 128 || windowCenter === 127) &&
+    // Only a LINEAR window of those dimensions is the identity. SIGMOID and
+    // LINEAR_EXACT still reshape the pixels, so they have to go through the LUT
+    getValidVOILUTFunction(voiLUTFunction) === VOILUTFunctionType.LINEAR &&
     !enabledElement.viewport.invert &&
     image.getCanvas &&
     image.getCanvas()
@@ -104,33 +139,12 @@ function getRenderCanvas(
     initializeRenderCanvas(enabledElement, image);
   }
 
-  // Get the lut to use
-  let start = now();
-  const colorLUT = getLut(image, enabledElement.viewport);
-
-  image.stats = image.stats || {};
-  image.stats.lastLutGenerateTime = now() - start;
-
   const renderCanvasData = enabledElement.renderingTools.renderCanvasData;
   const renderCanvasContext = enabledElement.renderingTools.renderCanvasContext;
 
-  // The color image voi/invert has been modified - apply the lut to the underlying
-  // Pixel data and put it into the renderCanvas
-  if (image.rgba) {
-    storedRGBAPixelDataToCanvasImageData(
-      image,
-      colorLUT,
-      renderCanvasData.data
-    );
-  } else {
-    storedColorPixelDataToCanvasImageData(
-      image,
-      colorLUT,
-      renderCanvasData.data
-    );
-  }
+  fillColorImageData(image, enabledElement.viewport, renderCanvasData.data);
 
-  start = now();
+  const start = now();
   renderCanvasContext.putImageData(renderCanvasData, 0, 0);
   image.stats.lastPutImageDataTime = now() - start;
 

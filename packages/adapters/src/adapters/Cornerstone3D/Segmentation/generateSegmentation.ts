@@ -1,4 +1,5 @@
-import { normalizers, derivations, data as dcmjsData } from 'dcmjs';
+import { normalizers, derivations } from '@dcmjs-org/dcmjs';
+import { DicomMetaDictionary } from '@dcmjs-org/core';
 import { Enums } from '@cornerstonejs/core';
 import {
   fillSegmentation as fillBitmapSegmentation,
@@ -11,7 +12,7 @@ import {
 } from '../encodePixelData';
 import {
   applyPerFrameFunctionalGroups,
-  getReferencedSourceImageSequenceItem,
+  getReferencedSourceImageSequenceItems,
   normalizeSharedFunctionalGroupsSequence,
   setPlaneOrientations,
 } from './perFrameFunctionalGroups.js';
@@ -19,6 +20,7 @@ import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
 import { utilities as metadataUtilities } from '@cornerstonejs/metadata';
 import { vec3 } from 'gl-matrix';
 import { toArray } from '../../helpers/toArray';
+import { getWriterHeader } from '../../../utilities/getWriterHeader';
 import {
   GEOMETRY_TOLERANCE,
   getSourceFrame,
@@ -539,11 +541,14 @@ function fillLabelmapSegmentation(
   };
 
   // Reference and geometry checks run before the encode; see the doc comment.
+  // The full series also goes to the check of colliding frame numbers, which
+  // one exported slice alone cannot show.
+  const sourceImageSequenceItems = getReferencedSourceImageSequenceItems(
+    [...images, ...sourceImages],
+    metadata
+  ).slice(0, images.length);
   const frames = images.map((image, outputIndex) => {
-    const sourceImageSequenceItem = getReferencedSourceImageSequenceItem(
-      image,
-      metadata
-    );
+    const sourceImageSequenceItem = sourceImageSequenceItems[outputIndex];
 
     if (!sourceImageSequenceItem?.ReferencedSOPInstanceUID) {
       throw new Error(
@@ -615,7 +620,7 @@ function fillLabelmapSegmentation(
 
   const dimensionOrganizationUID =
     toArray(dataset.DimensionOrganizationSequence)[0]
-      ?.DimensionOrganizationUID ?? dcmjsData.DicomMetaDictionary.uid();
+      ?.DimensionOrganizationUID ?? DicomMetaDictionary.uid();
   dataset.DimensionOrganizationSequence = {
     DimensionOrganizationUID: dimensionOrganizationUID,
   };
@@ -820,7 +825,8 @@ function generateSegmentation(
  * series that the segmentation is derived from. You can use methods such as
  * volume.getCornerstoneImages() to get this array.
  *
- * @param options - the options object for the SegmentationDerivation.
+ * @param options - the options object for the SegmentationDerivation. The
+ * writer header comes from `getWriterHeader(options)`.
  * @returns The Seg derived dataSet.
  */
 function _createMultiframeSegmentationFromReferencedImages(
@@ -893,7 +899,10 @@ function _createMultiframeSegmentationFromReferencedImages(
     ];
     multiframe.NumberOfFrames = 1;
   }
-  return new SegmentationDerivation([multiframe], options);
+  return new SegmentationDerivation([multiframe], {
+    ...options,
+    ...getWriterHeader(options),
+  });
 }
 
 export {

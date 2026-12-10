@@ -1,5 +1,5 @@
 import * as metaData from '../metaData';
-import dcmjs from 'dcmjs';
+import { DicomMetaDictionary } from '@dcmjs-org/core';
 import {
   moduleDefinitions,
   USRegionChild,
@@ -11,8 +11,8 @@ import { logging as cornerstoneLogging } from '@cornerstonejs/utils';
 
 const cs3dLogger = cornerstoneLogging.metadataLog.getLogger('utilities.Tags');
 
-const dicomDictionary = dcmjs.data.DicomMetaDictionary.dictionary;
-const nameMap = dcmjs.data.DicomMetaDictionary.nameMap;
+const dicomDictionary = DicomMetaDictionary.dictionary;
+const nameMap = DicomMetaDictionary.nameMap;
 
 // Re-export custom module name constants for backward compatibility
 export { USRegionChild, CLINICAL_TRIAL, RadiopharmaceuticalInfoModule };
@@ -142,11 +142,31 @@ export function addTag(name: string, value: TagEntry) {
  * nameMap entries have tag in "(GGGG,EEEE)" format; we unpunctuate to "GGGGEEEE".
  */
 export function resolveHexFromKeyword(keyword: string): string | undefined {
-  const entry = nameMap[keyword];
-  if (!entry) {
+  // Own keys only: `constructor` or `toString` is not a keyword.
+  const entry = Object.prototype.hasOwnProperty.call(nameMap, keyword)
+    ? nameMap[keyword]
+    : undefined;
+  if (!entry?.tag) {
     return undefined;
   }
   return entry.tag.substring(1, 5) + entry.tag.substring(6, 10);
+}
+
+let keywordsByLowerCase: Map<string, string> | undefined;
+
+/**
+ * The DICOM keyword that equals `name` when case is ignored, or `undefined`.
+ * Names are case sensitive, as DICOM keywords are; this finds the correct
+ * name for an error message. The index is built once, at the first call.
+ */
+export function keywordIgnoringCase(name: string): string | undefined {
+  if (!keywordsByLowerCase) {
+    keywordsByLowerCase = new Map();
+    for (const keyword of Object.keys(nameMap)) {
+      keywordsByLowerCase.set(keyword.toLowerCase(), keyword);
+    }
+  }
+  return keywordsByLowerCase.get(name.toLowerCase());
 }
 
 /**

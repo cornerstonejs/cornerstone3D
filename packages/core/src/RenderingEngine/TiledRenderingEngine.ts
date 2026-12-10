@@ -9,6 +9,7 @@ import type IStackViewport from '../types/IStackViewport';
 import type IVolumeViewport from '../types/IVolumeViewport';
 import { vtkOffscreenMultiRenderWindow } from './vtkClasses';
 import { attachWebGLContextEvents } from './helpers/attachWebGLContextEvents';
+import isWebGLContextLost from './helpers/isWebGLContextLost';
 import { setElementTouchActionNone } from './helpers/elementTouchAction';
 
 import type * as EventTypes from '../types/EventTypes';
@@ -75,7 +76,10 @@ class TiledRenderingEngine extends BaseRenderingEngine {
     if (!this.offscreenMultiRenderWindow) {
       this.offscreenMultiRenderWindow =
         vtkOffscreenMultiRenderWindow.newInstance();
-      this.offScreenCanvasContainer = document.createElement('div');
+      this.offScreenCanvasContainer = Object.assign(
+        document.createElement('div'),
+        { width: 0, height: 0 }
+      );
       this.offscreenMultiRenderWindow.setContainer(
         this.offScreenCanvasContainer
       );
@@ -361,39 +365,62 @@ class TiledRenderingEngine extends BaseRenderingEngine {
   }
 
   /**
+   * The viewports of this frame whose copy a lost WebGL context, or no
+   * context while WebGL waits, skipped: their canvas keeps its image, so they
+   * count as neither rendered nor drawn at a new fidelity.
+   */
+  private _skippedByLostContext = new Set<string>();
+
+  /**
    * Renders all viewports.
    */
   protected _renderFlaggedViewports = () => {
     this._throwIfDestroyed();
-
-    if (this.offscreenMultiRenderWindow) {
-      this.performVtkDrawCall();
-    }
-
+    this._skippedByLostContext.clear();
+    const renderStart = performance.now();
     const viewports = this._getViewportsAsArray();
     const eventDetailArray = [];
+    const renderedViewports: IViewport[] = [];
 
-    for (let i = 0; i < viewports.length; i++) {
-      const viewport = viewports[i];
-      if (this._needsRender.has(viewport.id)) {
-        const eventDetail =
-          this.renderViewportUsingCustomOrVtkPipeline(viewport);
-        eventDetailArray.push(eventDetail);
-        viewport.setRendered();
+    try {
+      if (this.offscreenMultiRenderWindow) {
+        this.performVtkDrawCall();
+      }
 
-        // This viewport has been rendered, we can remove it from the set
-        this._needsRender.delete(viewport.id);
+      for (let i = 0; i < viewports.length; i++) {
+        const viewport = viewports[i];
+        if (this._needsRender.has(viewport.id)) {
+          const eventDetail =
+            this.renderViewportUsingCustomOrVtkPipeline(viewport);
 
-        // If there is nothing left that is flagged for rendering, stop the loop
-        if (this._needsRender.size === 0) {
-          break;
+          const skipped = this._skippedByLostContext.has(viewport.id);
+
+          if (!skipped && !this._waitsForStorage(viewport, renderStart)) {
+            eventDetailArray.push(eventDetail);
+            renderedViewports.push(viewport);
+          }
+
+          if (!skipped) {
+            viewport.setRendered();
+          }
+
+          /** This viewport has been rendered, so it leaves the set. */
+          this._needsRender.delete(viewport.id);
+
+          /** Nothing left that is flagged for rendering stops the loop. */
+          if (this._needsRender.size === 0) {
+            break;
+          }
         }
       }
+    } finally {
+      /**
+       * Allow the next animation frame, also after a render that threw: the
+       * engine would otherwise schedule no frame again, for any viewport.
+       */
+      this._animationFrameSet = false;
+      this._animationFrameHandle = null;
     }
-
-    // allow RAF to be called again
-    this._animationFrameSet = false;
-    this._animationFrameHandle = null;
 
     eventDetailArray.forEach((eventDetail) => {
       // Very small viewports won't have an element
@@ -402,16 +429,32 @@ class TiledRenderingEngine extends BaseRenderingEngine {
       }
       triggerEvent(eventDetail.element, Events.IMAGE_RENDERED, eventDetail);
     });
+
+    // Fidelity event after IMAGE_RENDERED so consumers can query the frame
+    // that was just drawn.
+    this._notifyFidelityOfRenderedViewports(renderedViewports);
   };
 
   /**
    * Performs the single `vtk.js` draw call which is used to render the offscreen
    * canvas for vtk.js. This is a bulk rendering step for all Volume and Stack
    * viewports when GPU rendering is available.
+   *
+   * A lost context draws nothing: vtk.js throws there, and the throw would stop
+   * the renders of every viewport. The canvases keep their image. A context
+   * lost in the middle of the draw, for example during the upload of a large
+   * texture, also makes vtk.js throw: that draw ends quietly, and any other
+   * error is thrown on.
    */
   private performVtkDrawCall() {
     // Render all viewports under vtk.js' control.
     const { offscreenMultiRenderWindow } = this;
+
+    /** A lost context draws nothing (see above). */
+    if (isWebGLContextLost(offscreenMultiRenderWindow)) {
+      return;
+    }
+
     const renderWindow = offscreenMultiRenderWindow.getRenderWindow();
 
     const renderers = offscreenMultiRenderWindow.getRenderers();
@@ -433,11 +476,23 @@ class TiledRenderingEngine extends BaseRenderingEngine {
       }
     }
 
-    renderWindow.render();
+    try {
+      renderWindow.render();
+    } catch (error) {
+      /** Only a loss during the draw ends it quietly (see above). */
+      if (!isWebGLContextLost(offscreenMultiRenderWindow)) {
+        throw error;
+      }
 
-    // After redraw we set all renderers to not render until necessary
-    for (let i = 0; i < renderers.length; i++) {
-      renderers[i].renderer.setDraw(false);
+      log.warn(
+        'a draw ended because its WebGL context was lost during it',
+        error
+      );
+    } finally {
+      /** After a draw, no renderer draws until it is needed. */
+      for (let i = 0; i < renderers.length; i++) {
+        renderers[i].renderer.setDraw(false);
+      }
     }
   }
 
@@ -472,14 +527,26 @@ class TiledRenderingEngine extends BaseRenderingEngine {
       }
 
       const { offscreenMultiRenderWindow } = this;
+
+      /** The offscreen canvas of a lost context holds nothing to copy. */
+      if (isWebGLContextLost(offscreenMultiRenderWindow)) {
+        this._skippedByLostContext.add(viewport.id);
+        return;
+      }
+
       const openGLRenderWindow =
         offscreenMultiRenderWindow.getOpenGLRenderWindow();
       const context = openGLRenderWindow.get3DContext();
-      const offScreenCanvas = context.canvas;
+
+      /** No context while WebGL waits: the image on screen stays. */
+      if (!context) {
+        this._skippedByLostContext.add(viewport.id);
+        return;
+      }
 
       eventDetail = this._renderViewportFromVtkCanvasToOnscreenCanvas(
         viewport,
-        offScreenCanvas
+        context.canvas
       );
     }
 
@@ -556,9 +623,7 @@ class TiledRenderingEngine extends BaseRenderingEngine {
       offScreenCanvasWidth += canvas.width;
     });
 
-    // @ts-expect-error
     offScreenCanvasContainer.width = offScreenCanvasWidth;
-    // @ts-expect-error
     offScreenCanvasContainer.height = offScreenCanvasHeight;
 
     // 3. Resize command

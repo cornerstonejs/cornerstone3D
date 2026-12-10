@@ -5,14 +5,14 @@ import {
   type Types,
 } from '@cornerstonejs/core';
 import { utilities as metadataUtilities } from '@cornerstonejs/metadata';
-import dcmjs from 'dcmjs';
+import { DicomMetaDictionary } from '@dcmjs-org/core';
 
 import {
   metaSRAnnotation,
   metaRTSSContour,
 } from '../adapters/Cornerstone3D/constants';
+import { getWriterHeader } from './getWriterHeader';
 
-const { DicomMetaDictionary } = dcmjs.data;
 const { MetadataModules } = Enums;
 const { definedAttributesOf } = metadataUtilities;
 
@@ -225,7 +225,7 @@ export const metadataProvider = {
       OperatorsName: '',
       ReferringPhysicianName: '',
       SpecificCharacterSet: 'ISO_IR 192',
-      Manufacturer: 'cs3d',
+      ...getWriterHeader(),
       SOPInstanceUID: DicomMetaDictionary.uid(),
       SeriesInstanceUID: DicomMetaDictionary.uid(),
     };
