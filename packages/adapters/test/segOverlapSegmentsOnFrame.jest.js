@@ -223,3 +223,109 @@ describe('importing an overlapping BINARY SEG on a multi-frame source', () => {
     );
   });
 });
+
+describe('overlap hand-off edge cases', () => {
+  // Runs `frames` ([segmentNumber, source slice, 2 x 2 frame]) through the
+  // import on a 3-slice stack and returns the result.
+  async function importFrames(scheme, frames, options = {}) {
+    const { segmentNumbers = [1, 2], hideInstanceForSlice } = options;
+    const stack = makeReferencedStack(SLICE_COUNT, { rows: 2, columns: 2 });
+    const segImageId = `${scheme}:seg-instance`;
+    const frameIds = frames.map((_, i) => `${scheme}:frame-${i + 1}`);
+    imageLoader.registerImageLoader(scheme, (imageId) => ({
+      promise: Promise.resolve({
+        imageId,
+        getPixelData: () =>
+          Uint8Array.from(frames[frameIds.indexOf(imageId)][2]),
+      }),
+      cancelFn: undefined,
+    }));
+    const multiframe = {
+      ...buildSegMultiframe(),
+      NumberOfFrames: frames.length,
+      PerFrameFunctionalGroupsSequence: frames.map(
+        ([segmentNumber, sliceIndex]) => ({
+          PlanePositionSequence: {
+            ImagePositionPatient: [0, 0, sliceIndex],
+          },
+          DerivationImageSequence: {
+            SourceImageSequence: {
+              ReferencedSOPClassUID: CT_SOP_CLASS_UID,
+              ReferencedSOPInstanceUID: sopInstanceUidForSlice(sliceIndex),
+            },
+          },
+          SegmentIdentificationSequence: {
+            ReferencedSegmentNumber: segmentNumber,
+          },
+        })
+      ),
+      SegmentSequence: segmentNumbers.map((segmentNumber) => ({
+        SegmentNumber: segmentNumber,
+        SegmentLabel: `Segment ${segmentNumber}`,
+        SegmentAlgorithmType: 'MANUAL',
+      })),
+    };
+    const metadataProvider = {
+      get: (type, imageId) => {
+        if (type === 'instance' && imageId === segImageId) {
+          return multiframe;
+        }
+        if (
+          type === 'instance' &&
+          imageId === stack.imageIds[hideInstanceForSlice]
+        ) {
+          return undefined;
+        }
+        return stack.metadataProvider.get(type, imageId);
+      },
+    };
+
+    return createFromDicomSegImageId(stack.imageIds, segImageId, {
+      metadataProvider,
+      frameImageIds: frameIds,
+    });
+  }
+
+  it('skips a frame whose source image has no instance metadata', async () => {
+    const result = await importFrames('segoverlapnometa', FRAMES, {
+      hideInstanceForSlice: 1,
+    });
+
+    expect(result.overlappingSegments).toBe(true);
+    expect(result.segmentsOnFrame[1]).toBeUndefined();
+    expect([...result.segmentsOnFrame[2]].sort()).toEqual([1, 2]);
+  });
+
+  it('rebuilds segments whose numbers are not 1..N', async () => {
+    // Segment 5 is read on slice 1 before segments 5 and 2 collide on slice 2.
+    // prettier-ignore
+    const frames = [
+      [5, 1, [1, 1, 0, 0]],
+      [5, 2, [1, 0, 0, 0]],
+      [2, 2, [1, 1, 0, 0]],
+    ];
+    const result = await importFrames('segoverlapsparse', frames, {
+      segmentNumbers: [5, 2],
+    });
+
+    expect(result.overlappingSegments).toBe(true);
+    expect(result.segmentsOnFrame[1]).toEqual([5]);
+    expect([...result.segmentsOnFrame[2]].sort((a, b) => a - b)).toEqual([
+      2, 5,
+    ]);
+    const stackIds = makeReferencedStack(SLICE_COUNT).imageIds;
+    const layersOnSlice2 = result.labelMapImages.map((images) =>
+      Array.from(
+        images
+          .find((image) => image.referencedImageId === stackIds[2])
+          .getPixelData()
+      )
+    );
+    expect(layersOnSlice2).toEqual(
+      expect.arrayContaining([
+        [5, 0, 0, 0],
+        [2, 2, 0, 0],
+      ])
+    );
+  });
+});

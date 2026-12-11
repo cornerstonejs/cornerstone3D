@@ -1424,7 +1424,8 @@ export function insertOverlappingPixelDataPlanar({
   const sliceLength = Columns * Rows;
   // The same rules as the non-overlapping path, one time for each SEG frame:
   // the reference is resolved to the stack imageId, which getSegmentData
-  // compares with the labelmap images.
+  // compares with the labelmap images, and a frame whose source image has no
+  // instance metadata is skipped.
   const frameSourceImageIds = PerFrameFunctionalGroupsSequence.map(
     (_group, frameIndex) => {
       const imageId = findReferenceSourceImageId(
@@ -1435,13 +1436,16 @@ export function insertOverlappingPixelDataPlanar({
         tolerance,
         sopUIDImageIdIndexMap
       );
-      return imageId
+      const stackImageId = imageId
         ? ensureImageIdMapsEntry(
             imageId,
             referencedImageIds,
             imageIdMaps,
             metadataProvider
           )
+        : undefined;
+      return stackImageId && imageIdMaps.metadata[stackImageId]
+        ? stackImageId
         : undefined;
     }
   );
@@ -1498,12 +1502,15 @@ const getArrayOfSegmentData = ({
   segmentsPixelIndices,
 }) => {
   const arrayOfSegmentData = [];
-  const numberOfSegments = toArray(multiframe.SegmentSequence).length;
-  for (
-    let currentSegmentIndex = 1;
-    currentSegmentIndex <= numberOfSegments;
-    ++currentSegmentIndex
-  ) {
+  // The labelmap value is the SegmentNumber, which need not run 1..N.
+  const segmentNumbers = [
+    ...new Set(
+      toArray(multiframe.SegmentSequence)
+        .map((segment, index) => Number(segment?.SegmentNumber ?? index + 1))
+        .filter(Number.isFinite)
+    ),
+  ].sort((a, b) => a - b);
+  for (const currentSegmentIndex of segmentNumbers) {
     const segmentData = getSegmentData({
       PerFrameFunctionalGroupsSequence,
       labelMapImages,
