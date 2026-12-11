@@ -19,6 +19,7 @@ import {
 } from '../../drawingSvg';
 import { getViewportIdsWithToolToRender } from '../../utilities/viewportFilters';
 import getWorldWidthAndHeightFromTwoPoints from '../../utilities/planar/getWorldWidthAndHeightFromTwoPoints';
+import getStartEndProjectionPoints from '../../utilities/planar/getStartEndProjectionPoints';
 import throttle from '../../utilities/throttle';
 import debounce from '../../utilities/debounce';
 import { isAnnotationVisible } from '../../stateManagement/annotation/annotationVisibility';
@@ -570,57 +571,24 @@ class CircleROIStartEndThresholdTool extends CircleROITool {
     return renderStatus;
   };
 
+  /**
+   * Computes one projected circle for each slice from the start coordinate
+   * to the end coordinate, both included. See `getStartEndProjectionPoints`.
+   */
   _computeProjectionPoints(
     annotation: CircleROIStartEndThresholdAnnotation,
-    imageVolume: Types.IImageVolume
+    _imageVolume?: Types.IImageVolume
   ): void {
     const { data, metadata } = annotation;
     const { viewPlaneNormal, spacingInNormal } = metadata;
-    const { startCoordinate, endCoordinate } = data;
-    const { points } = data.handles;
 
-    const projectionAxisIndex =
-      this._getIndexOfCoordinatesForViewplaneNormal(viewPlaneNormal);
-
-    const startWorld = vec3.clone(points[0]);
-    startWorld[projectionAxisIndex] = startCoordinate;
-
-    const endWorld = vec3.clone(points[0]);
-    endWorld[projectionAxisIndex] = endCoordinate;
-
-    const direction = vec3.create();
-    vec3.subtract(direction, endWorld, startWorld);
-
-    const distance = vec3.length(direction);
-
-    if (distance === 0) {
-      const handlesOnStartPlane = points.map((p) => {
-        const newPoint = vec3.clone(p as vec3);
-        newPoint[projectionAxisIndex] = startCoordinate;
-        return Array.from(newPoint) as Types.Point3;
-      });
-      data.cachedStats.projectionPoints = [handlesOnStartPlane];
-      return;
-    }
-
-    vec3.normalize(direction, direction);
-
-    const handlesToStart = csUtils.deepClone(points) as typeof points;
-    handlesToStart[0][projectionAxisIndex] = startCoordinate;
-    handlesToStart[1][projectionAxisIndex] = startCoordinate;
-
-    const newProjectionPoints = [];
-    for (let dist = 0; dist <= distance + 1e-6; dist += spacingInNormal) {
-      newProjectionPoints.push(
-        handlesToStart.map((point) => {
-          const newPoint = vec3.create();
-          vec3.scaleAndAdd(newPoint, point as vec3, direction, dist);
-          return Array.from(newPoint) as Types.Point3;
-        })
-      );
-    }
-
-    data.cachedStats.projectionPoints = newProjectionPoints;
+    data.cachedStats.projectionPoints = getStartEndProjectionPoints(
+      data.handles.points,
+      this._getIndexOfCoordinatesForViewplaneNormal(viewPlaneNormal),
+      data.startCoordinate,
+      data.endCoordinate,
+      spacingInNormal
+    );
   }
 
   _computePointsInsideVolume(
@@ -857,7 +825,8 @@ class CircleROIStartEndThresholdTool extends CircleROITool {
     const numSlicesToPropagateFromStart = Math.round(numSlicesToPropagate / 2);
     // get end position by moving from worldPos in the direction of viewplaneNormal
     // with amount of numSlicesToPropagate * spacingInNormal
-    const startPos = vec3.create();
+    // Double precision: a float32 vec3 rounds large coordinates.
+    const startPos = [0, 0, 0] as Types.Point3;
     vec3.scaleAndAdd(
       startPos,
       worldPos,
@@ -884,7 +853,8 @@ class CircleROIStartEndThresholdTool extends CircleROITool {
 
     // get end position by moving from worldPos in the direction of viewplaneNormal
     // with amount of numSlicesToPropagate * spacingInNormal
-    const endPos = vec3.create();
+    // Double precision: a float32 vec3 rounds large coordinates.
+    const endPos = [0, 0, 0] as Types.Point3;
     vec3.scaleAndAdd(
       endPos,
       worldPos,

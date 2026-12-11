@@ -23,6 +23,7 @@ import { getViewportIdsWithToolToRender } from '../../utilities/viewportFilters'
 import throttle from '../../utilities/throttle';
 import debounce from '../../utilities/debounce';
 import getWorldWidthAndHeightFromCorners from '../../utilities/planar/getWorldWidthAndHeightFromCorners';
+import getStartEndProjectionPoints from '../../utilities/planar/getStartEndProjectionPoints';
 
 import { isAnnotationVisible } from '../../stateManagement/annotation/annotationVisibility';
 import {
@@ -335,14 +336,16 @@ class RectangleROIStartEndThresholdTool extends RectangleROITool {
     }
   };
 
-  //Now works for axial, sagittal and coronal
+  /**
+   * Computes one projected rectangle for each slice from the start coordinate
+   * to the end coordinate, both included. See `getStartEndProjectionPoints`.
+   */
   _computeProjectionPoints(
     annotation: RectangleROIStartEndThresholdAnnotation,
     imageVolume: Types.IImageVolume
   ): void {
     const { data, metadata } = annotation;
     const { viewPlaneNormal, spacingInNormal } = metadata;
-    const { imageData } = imageVolume;
     const startCoordinate = this._resolveViewPlaneCoordinate(
       data.startCoordinate as number | Types.Point3,
       viewPlaneNormal
@@ -351,53 +354,28 @@ class RectangleROIStartEndThresholdTool extends RectangleROITool {
       data.endCoordinate as number | Types.Point3,
       viewPlaneNormal
     );
-    const { points } = data.handles;
 
-    const startIJK = transformWorldToIndex(imageData, points[0]);
-    const endIJK = transformWorldToIndex(imageData, points[0]);
-
-    const startWorld = vec3.create();
-    imageData.indexToWorldVec3(startIJK, startWorld);
-
-    const endWorld = vec3.create();
-    imageData.indexToWorldVec3(endIJK, endWorld);
-
-    const projectionAxisIndex =
-      this._getIndexOfCoordinatesForViewplaneNormal(viewPlaneNormal);
-
-    if (projectionAxisIndex == 2) {
-      startWorld[2] = startCoordinate;
-      endWorld[2] = endCoordinate;
-    } else if (projectionAxisIndex == 0) {
-      startWorld[0] = startCoordinate;
-      endWorld[0] = endCoordinate;
-    } else if (projectionAxisIndex == 1) {
-      startWorld[1] = startCoordinate;
-      endWorld[1] = endCoordinate;
-    }
-
-    // Calculate the explicit direction vector from start to end
-    const direction = vec3.create();
-    vec3.subtract(direction, endWorld, startWorld);
-
-    const distance = vec3.length(direction);
-
-    // Normalize the direction vector to get a unit vector for scaling.
-    vec3.normalize(direction, direction);
-
-    const newProjectionPoints = [];
-
-    for (let dist = 0; dist < distance; dist += spacingInNormal) {
-      newProjectionPoints.push(
-        points.map((point) => {
-          const newPoint = vec3.create();
-          vec3.scaleAndAdd(newPoint, point, direction, dist);
-          return Array.from(newPoint);
-        })
-      );
-    }
+    const newProjectionPoints = getStartEndProjectionPoints(
+      data.handles.points,
+      this._getIndexOfCoordinatesForViewplaneNormal(viewPlaneNormal),
+      startCoordinate,
+      endCoordinate,
+      spacingInNormal
+    );
 
     data.cachedStats.projectionPoints = newProjectionPoints;
+    // Contour export reads one image id per projection, so keep both arrays
+    // the same length. A projection that is not aligned with the acquisition
+    // planes, or that lies outside the volume, has no matching image and gets
+    // undefined.
+    data.cachedStats.projectionPointsImageIds = newProjectionPoints.map(
+      (projection) =>
+        csUtils.getClosestImageId(
+          imageVolume,
+          projection[0] as Types.Point3,
+          viewPlaneNormal
+        )
+    );
   }
 
   //This function return all the points inside the ROI and calculate statistics for every slices between startCoordinate and endCoordinate
@@ -799,8 +777,10 @@ class RectangleROIStartEndThresholdTool extends RectangleROITool {
     const numSlicesToPropagate = this.configuration.numSlicesToPropagate;
 
     // get end position by moving from worldPos in the direction of viewplaneNormal
-    // with amount of numSlicesToPropagate * spacingInNormal
-    const endPos = vec3.create();
+    // with amount of numSlicesToPropagate * spacingInNormal. Use a plain
+    // (double precision) array: a float32 vec3 rounds large coordinates by
+    // more than a small slice spacing.
+    const endPos = [0, 0, 0] as Types.Point3;
     vec3.scaleAndAdd(
       endPos,
       worldPos,
