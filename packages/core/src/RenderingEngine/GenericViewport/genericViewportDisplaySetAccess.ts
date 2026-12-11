@@ -16,6 +16,7 @@ export interface GenericViewportPlanarDisplaySet
   volumeId?: string;
   image?: IImage;
   reference?: ViewportDataReference;
+  isReconstructable?: boolean;
 }
 
 /**
@@ -28,6 +29,7 @@ export interface GenericViewportCachedDisplaySet
   extends GenericViewportImageDisplaySet {
   sourceDataId: string;
   webClient?: unknown;
+  isReconstructable?: boolean;
 }
 
 export interface GenericViewportSourceAliasDisplaySet {
@@ -105,9 +107,21 @@ function getCachedDisplaySet(
     underlyingImageIds[0] ||
     imageIds[0];
 
-  return sourceDataId
-    ? { imageIds, sourceDataId, webClient: displaySet.webClient }
-    : undefined;
+  if (!sourceDataId) {
+    return;
+  }
+
+  const cached: GenericViewportCachedDisplaySet = {
+    imageIds,
+    sourceDataId,
+    webClient: displaySet.webClient,
+  };
+
+  if (typeof displaySet.isReconstructable === 'boolean') {
+    cached.isReconstructable = displaySet.isReconstructable;
+  }
+
+  return cached;
 }
 
 export function getGenericViewportImageDisplaySet(
