@@ -1,5 +1,6 @@
 import type { ByteArray } from 'dicom-parser';
 import type { Types } from '@cornerstonejs/core';
+import isSignedPixelData from './isSignedPixelData';
 
 async function decodeLittleEndian(
   imageFrame: Types.IImageFrame,
@@ -23,6 +24,15 @@ async function decodeLittleEndian(
     } else {
       imageFrame.pixelData = new Int16Array(arrayBuffer, offset, length / 2);
     }
+  } else if (
+    imageFrame.bitsAllocated === 8 &&
+    isSignedPixelData({
+      isSigned: imageFrame.pixelRepresentation,
+      componentCount: imageFrame.samplesPerPixel,
+    })
+  ) {
+    // Signed grayscale: read the bytes as two's complement, as the codecs do.
+    imageFrame.pixelData = new Int8Array(arrayBuffer, offset, length);
   } else if (imageFrame.bitsAllocated === 8 || imageFrame.bitsAllocated === 1) {
     imageFrame.pixelData = pixelData;
   } else if (imageFrame.bitsAllocated === 32) {
