@@ -706,47 +706,38 @@ abstract class BaseTool {
   }
 
   /**
-   * The needsUpdate test of an area ROI for ensureCachedStatsTargets: the
-   * stats need computing when the units are missing, or when the entry was
-   * restored from an SR without the intensity statistics (an SR written
-   * before they were stored).  A computed entry has a statsArray, so this
-   * does not recompute it.
-   * ponytail: a restored Rectangle/Elliptical ROI outside the image never
-   * gets a statsArray, so it reruns the calculation on every render; that
-   * pass returns at the bounds test, before sampling.  Record an
-   * "outside for this geometry" state if it ever shows up in a profile.
-   */
-  protected areaStatsNeedUpdate = (stats): boolean =>
-    stats.areaUnit == null || (stats.mean == null && !stats.statsArray);
-
-  /**
-   * After the stats of restored entries are recomputed, puts the values that
-   * the SR stored back over the computed ones, so the viewer shows the stored
-   * values and the computed values only fill in what the SR left out.
+   * The recompute gate of the ROI tools: true when a cachedStats entry must
+   * be computed from the handles before it is shown.
    *
-   * @param cachedStats - the annotation's cachedStats, after the computation
-   * @param stored - the entries as they were before the computation
+   * - A stored entry (eg restored from an SR) that has its unit and every
+   *   statistic in statKeys is shown as stored, and is not recomputed.
+   * - A stored entry with a missing unit or statistic (eg an SR written
+   *   before the intensity statistics were stored) is recomputed, and the
+   *   computed entry replaces it as a whole, so values are never mixed.
+   * - A computed entry has a statsArray, so a statistic that the tool could
+   *   not compute (eg mean outside the image) does not recompute it again.
+   *
+   * An edit sets annotation.invalidated, which the tools recompute apart
+   * from this gate.  A tool that computes the stats of an annotation that is
+   * not invalidated sends the StatsUpdated event itself, because
+   * _calculateCachedStats sends it only for an invalidated annotation.
+   *
+   * Known limitation: a restored Rectangle/Elliptical ROI outside the image
+   * never gets a statsArray, so it reruns the calculation on every render;
+   * that pass returns at the bounds test, before sampling.  Record an
+   * "outside for this geometry" state if it ever shows up in a profile.
+   *
+   * @param stats - the cachedStats entry of one target
+   * @param unitKey - the unit that every entry of the tool has
+   * @param statKeys - the statistics that a complete entry has
    */
-  protected keepStoredStats(
-    cachedStats: Record<string, unknown>,
-    stored: Record<string, unknown>
-  ): void {
-    for (const [targetId, entry] of Object.entries(stored ?? {})) {
-      const storedStats = entry as Record<string, unknown>;
-      // Only an SR-restored entry with units: one without units is fully
-      // recomputed, as before.
-      if (storedStats?.areaUnit == null || storedStats.statsArray) {
-        continue;
-      }
-      const target = (cachedStats[targetId] ??= {}) as Record<string, unknown>;
-      for (const [key, value] of Object.entries(storedStats)) {
-        // An empty unit is one the SR did not store: keep the computed one.
-        if (value != null && value !== '') {
-          target[key] = value;
-        }
-      }
-    }
-  }
+  protected statsNeedUpdate = (
+    stats,
+    unitKey = 'areaUnit',
+    statKeys: string[] = ['mean', 'max', 'stdDev']
+  ): boolean =>
+    stats?.[unitKey] == null ||
+    (!stats.statsArray && statKeys.some((key) => stats[key] == null));
 
   /**
    * Undoes an action

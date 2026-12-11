@@ -808,14 +808,10 @@ class EllipticalROITool extends AnnotationTool {
       );
 
       const { centerPointRadius } = this.configuration;
-      // If cachedStats does not exist, or the unit or the intensity statistics
-      // are missing (as part of import/hydration etc.), force to recalculate
-      // the stats from the points, keeping the values an SR stored.
-      // Every target is recomputed, so keep the stored values of every one;
-      // an edited ROI keeps none: its stored values no longer match it.
-      const storedStats = annotation.invalidated ? {} : { ...data.cachedStats };
-      const targetStats = data.cachedStats[targetId];
-      if (!targetStats || this.areaStatsNeedUpdate(targetStats)) {
+      // If cachedStats does not exist, or is incomplete (see statsNeedUpdate),
+      // force to recalculate the stats from the points.
+      if (this.statsNeedUpdate(data.cachedStats[targetId])) {
+        const wasInvalidated = annotation.invalidated;
         data.cachedStats[targetId] = {
           Modality: null,
           area: null,
@@ -826,7 +822,16 @@ class EllipticalROITool extends AnnotationTool {
         };
 
         this._calculateCachedStats(annotation, viewport, renderingEngine);
-        this.keepStoredStats(data.cachedStats, storedStats);
+        if (
+          !wasInvalidated &&
+          !this.statsNeedUpdate(data.cachedStats[targetId])
+        ) {
+          triggerAnnotationModified(
+            annotation,
+            element,
+            ChangeTypes.StatsUpdated
+          );
+        }
       } else if (annotation.invalidated) {
         this._throttledCalculateCachedStats(
           annotation,
