@@ -1,6 +1,7 @@
 import macro from '@kitware/vtk.js/macros';
 import vtkOpenGLVolumeMapper from '@kitware/vtk.js/Rendering/OpenGL/VolumeMapper';
 import { noteTextureRendered } from '../../utilities/gpuAllocationTracker';
+import guardParallelRays from './guardParallelRays';
 
 /**
  * The OpenGL volume mapper of vtk.js for a plain `vtkVolumeMapper`, for
@@ -14,6 +15,7 @@ import { noteTextureRendered } from '../../utilities/gpuAllocationTracker';
  */
 function vtkLedgerOpenGLVolumeMapper(publicAPI, model) {
   model.classHierarchy.push('vtkLedgerOpenGLVolumeMapper');
+  guardParallelRays(publicAPI);
 
   const superRenderPieceDraw = publicAPI.renderPieceDraw;
 
