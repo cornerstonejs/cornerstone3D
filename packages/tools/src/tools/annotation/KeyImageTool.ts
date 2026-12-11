@@ -1,6 +1,7 @@
 import { Events } from '../../enums';
 import { getEnabledElement, utilities as csUtils } from '@cornerstonejs/core';
 import type { Types } from '@cornerstonejs/core';
+import { vec2 } from 'gl-matrix';
 
 import { AnnotationTool } from '../base';
 import {
@@ -164,19 +165,12 @@ class KeyImageTool extends AnnotationTool {
       return false;
     }
 
-    const { canvasPosition, canvasSize } = this.configuration;
-    if (!canvasPosition?.length) {
-      return false;
-    }
-    if (
-      Math.abs(canvasCoords[0] - canvasPosition[0] + canvasSize / 2) <=
-        canvasSize / 2 &&
-      Math.abs(canvasCoords[1] - canvasPosition[1] + canvasSize / 2) <=
-        canvasSize / 2
-    ) {
-      return true;
-    }
-    return false;
+    // A point key image is drawn as a handle at its point, not as the
+    // canvasPosition arrow, so it is near where that handle is.
+    const point = data.handles.points[0];
+    const annotationCanvasCoordinate = viewport.worldToCanvas(point);
+
+    return vec2.distance(canvasCoords, annotationCanvasCoordinate) < proximity;
   };
 
   toolSelectedCallback = (
