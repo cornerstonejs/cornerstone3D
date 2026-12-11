@@ -4,7 +4,12 @@ import { vec3 } from 'gl-matrix';
 import BaseAdapter3D from './BaseAdapter3D';
 import { extractAllNUMGroups, restoreAdditionalMetrics } from './metricHandler';
 import { mapUnitToUCUM } from './unitMapper';
-import { toScoords, toArray, toNumericValue } from '../helpers';
+import {
+  toScoords,
+  toArray,
+  toNumericValue,
+  getValidatedNumericValue,
+} from '../helpers';
 import ControlPointPolyline from './ControlPointPolyline';
 import { SPLINE_TYPE_CODE } from './constants';
 
@@ -157,15 +162,15 @@ class PlanarFreehandROI extends BaseAdapter3D {
       /** From cachedStats */
       points,
       controlPoints,
-      area,
+      area: getValidatedNumericValue(area),
       areaUnit,
-      perimeter: perimeter ?? length,
+      perimeter: getValidatedNumericValue(perimeter ?? length),
       // without it, dcmjs labels the perimeter mm
       unit,
       modalityUnit: mapUnitToUCUM(modalityUnit),
-      mean,
-      max,
-      stdDev,
+      mean: getValidatedNumericValue(mean),
+      max: getValidatedNumericValue(max),
+      stdDev: getValidatedNumericValue(stdDev),
       /** Other */
       splineType: data.spline?.type,
       trackingIdentifierTextValue: this.trackingIdentifierTextValue,

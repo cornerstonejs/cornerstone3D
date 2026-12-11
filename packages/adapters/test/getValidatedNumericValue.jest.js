@@ -1,0 +1,119 @@
+import { describe, it, expect } from '@jest/globals';
+import { getValidatedNumericValue } from '../src/adapters/helpers';
+import { RectangleROI } from '../src/adapters/Cornerstone3D/RectangleROI';
+
+describe('getValidatedNumericValue', () => {
+  it('keeps a finite number', () => {
+    expect(getValidatedNumericValue(12.5)).toBe(12.5);
+    expect(getValidatedNumericValue(0)).toBe(0);
+    expect(getValidatedNumericValue(-3)).toBe(-3);
+  });
+
+  it('drops a number that is not finite', () => {
+    expect(getValidatedNumericValue(NaN)).toBeUndefined();
+    expect(getValidatedNumericValue(Infinity)).toBeUndefined();
+    expect(getValidatedNumericValue(-Infinity)).toBeUndefined();
+  });
+
+  it('drops an absent or non-numeric value', () => {
+    expect(getValidatedNumericValue(undefined)).toBeUndefined();
+    expect(getValidatedNumericValue(null)).toBeUndefined();
+    expect(getValidatedNumericValue('5')).toBeUndefined();
+    expect(getValidatedNumericValue({})).toBeUndefined();
+  });
+
+  it('keeps an [R, G, B] array whose entries are all finite', () => {
+    expect(getValidatedNumericValue([10, 20, 30])).toEqual([10, 20, 30]);
+  });
+
+  it('keeps a typed array as a plain array', () => {
+    const value = getValidatedNumericValue(new Float32Array([1, 2, 3]));
+    expect(Array.isArray(value)).toBe(true);
+    expect(value).toEqual([1, 2, 3]);
+  });
+
+  it('returns a copy, not the array it was given', () => {
+    const rgb = [10, 20, 30];
+    const value = getValidatedNumericValue(rgb);
+    expect(value).toEqual(rgb);
+    expect(value).not.toBe(rgb);
+  });
+
+  it('drops an array with any entry that is not a finite number', () => {
+    expect(getValidatedNumericValue([10, NaN, 30])).toBeUndefined();
+    expect(getValidatedNumericValue([10, Infinity, 30])).toBeUndefined();
+    expect(getValidatedNumericValue([10, undefined, 30])).toBeUndefined();
+    expect(getValidatedNumericValue([10, '20', 30])).toBeUndefined();
+  });
+
+  it('drops an empty array', () => {
+    expect(getValidatedNumericValue([])).toBeUndefined();
+  });
+});
+
+describe('RectangleROI.getTID300RepresentationArguments statistics', () => {
+  const referencedImageId = 'imageId:1';
+
+  function toolWithStats(stats) {
+    return {
+      metadata: { referencedImageId: '1' },
+      data: {
+        handles: {
+          points: [
+            [0, 0, 0],
+            [10, 0, 0],
+            [0, 10, 0],
+            [10, 10, 0],
+          ],
+        },
+        cachedStats: {
+          [referencedImageId]: {
+            areaUnit: 'mm²',
+            modalityUnit: '',
+            ...stats,
+          },
+        },
+      },
+    };
+  }
+
+  function getArguments(stats) {
+    // A 3D measurement keeps the points as given, so no image conversion is needed.
+    return RectangleROI.getTID300RepresentationArguments(
+      toolWithStats(stats),
+      true
+    );
+  }
+
+  it('keeps [R, G, B] statistics of a color image', () => {
+    const args = getArguments({
+      area: 100,
+      perimeter: 40,
+      max: [255, 128, 64],
+      mean: [100.5, 60.25, 30],
+      stdDev: [5, 4, 3],
+    });
+
+    expect(args.area).toBe(100);
+    expect(args.perimeter).toBe(40);
+    expect(args.max).toEqual([255, 128, 64]);
+    expect(args.mean).toEqual([100.5, 60.25, 30]);
+    expect(args.stdDev).toEqual([5, 4, 3]);
+  });
+
+  it('leaves out statistics that are not finite', () => {
+    const args = getArguments({
+      area: Infinity,
+      perimeter: NaN,
+      max: [255, NaN, 64],
+      mean: [],
+      stdDev: 2,
+    });
+
+    expect(args.area).toBeUndefined();
+    expect(args.perimeter).toBeUndefined();
+    expect(args.max).toBeUndefined();
+    expect(args.mean).toBeUndefined();
+    expect(args.stdDev).toBe(2);
+  });
+});
