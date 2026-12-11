@@ -101,6 +101,137 @@ describe('opacity spec (overall x mapping, threshold cutoff)', () => {
     expect(state.threshold).toBe(0.1);
   });
 
+  it('keeps the mapping opacity from a threshold between two mapping points', () => {
+    const actor = createActor();
+    updateOpacityMapping(actor, HP_MAPPING);
+
+    updateThreshold(actor, 0.5);
+
+    const ofun = actor.getProperty().getScalarOpacity(0);
+    // mapping(0.5) = 0.8 + 0.1 * (0.4 / 0.9)
+    expect(ofun.getValue(0.5)).toBeCloseTo(0.8 + 0.1 * (0.4 / 0.9), 6);
+    expect(ofun.getValue(0.75)).toBeCloseTo(0.8 + 0.1 * (0.65 / 0.9), 6);
+    expect(ofun.getValue(1)).toBeCloseTo(0.9, 6);
+    expect(ofun.getValue(0.45)).toBe(0);
+  });
+
+  it('keeps values above a threshold past the last mapping point visible', () => {
+    // A PET fusion mapping in SUV, with a threshold above its last point
+    const actor = createActor([0, 20]);
+    updateOpacityMapping(actor, HP_MAPPING, 0.5);
+
+    updateThreshold(actor, 2.5);
+
+    const ofun = actor.getProperty().getScalarOpacity(0);
+    expect(ofun.getValue(2.5)).toBeCloseTo(0.45, 6);
+    expect(ofun.getValue(10)).toBeCloseTo(0.45, 6);
+    expect(ofun.getValue(2)).toBe(0);
+    expect(ofun.getValue(0.5)).toBe(0);
+  });
+
+  it('keeps the first mapping opacity for a threshold below the first mapping point', () => {
+    const mapping = [
+      { value: -100, opacity: 0.5 },
+      { value: 300, opacity: 1 },
+    ];
+    const actor = createActor([-1024, 3071]);
+    updateOpacityMapping(actor, mapping);
+
+    updateThreshold(actor, -200);
+
+    const ofun = actor.getProperty().getScalarOpacity(0);
+    expect(ofun.getValue(-200)).toBeCloseTo(0.5, 6);
+    expect(ofun.getValue(-150)).toBeCloseTo(0.5, 6);
+    expect(ofun.getValue(100)).toBeCloseTo(0.75, 6);
+    expect(ofun.getValue(-201)).toBe(0);
+  });
+
+  it('keeps the mapping unchanged for values at and above a threshold on a mapping point', () => {
+    const actor = createActor();
+    updateOpacityMapping(actor, HP_MAPPING, 0.5);
+
+    updateThreshold(actor, 0.1);
+
+    const ofun = actor.getProperty().getScalarOpacity(0);
+    expect(ofun.getValue(0.1)).toBeCloseTo(0.4, 6);
+    expect(ofun.getValue(0.55)).toBeCloseTo(0.425, 6);
+    expect(ofun.getValue(1)).toBeCloseTo(0.45, 6);
+    expect(ofun.getValue(0.05)).toBe(0);
+  });
+
+  it('cuts a single-point mapping at the threshold', () => {
+    const actor = createActor([0, 20]);
+    updateOpacityMapping(actor, [{ value: 1, opacity: 0.6 }]);
+
+    updateThreshold(actor, 1);
+
+    const ofun = actor.getProperty().getScalarOpacity(0);
+    expect(ofun.getValue(1)).toBeCloseTo(0.6, 6);
+    expect(ofun.getValue(5)).toBeCloseTo(0.6, 6);
+    expect(ofun.getValue(0.5)).toBe(0);
+  });
+
+  it('uses the last of mapping points with the same value at the threshold', () => {
+    const actor = createActor([0, 3]);
+    updateOpacityMapping(actor, [
+      { value: 0, opacity: 0 },
+      { value: 1, opacity: 0 },
+      { value: 1, opacity: 1 },
+      { value: 2, opacity: 1 },
+    ]);
+
+    updateThreshold(actor, 1);
+
+    const ofun = actor.getProperty().getScalarOpacity(0);
+    expect(ofun.getValue(1)).toBeCloseTo(1, 6);
+    expect(ofun.getValue(1.5)).toBeCloseTo(1, 6);
+    expect(ofun.getValue(0.5)).toBe(0);
+  });
+
+  it('uses the last of mapping points with the same value after a threshold between points', () => {
+    const actor = createActor([0, 3]);
+    updateOpacityMapping(actor, [
+      { value: 0, opacity: 0 },
+      { value: 1, opacity: 0 },
+      { value: 1, opacity: 1 },
+      { value: 2, opacity: 1 },
+    ]);
+
+    updateThreshold(actor, 0.5);
+
+    const ofun = actor.getProperty().getScalarOpacity(0);
+    expect(ofun.getValue(0.5)).toBeCloseTo(0.5, 6);
+    expect(ofun.getValue(0.75)).toBeCloseTo(0.75, 6);
+    expect(ofun.getValue(1)).toBeCloseTo(1, 6);
+    expect(ofun.getValue(0.4)).toBe(0);
+  });
+
+  it('uses the last of mapping points with the first value below the first point', () => {
+    const actor = createActor([-1, 3]);
+    updateOpacityMapping(actor, [
+      { value: 1, opacity: 0.2 },
+      { value: 1, opacity: 0.7 },
+      { value: 2, opacity: 0.7 },
+    ]);
+
+    updateThreshold(actor, 0);
+
+    const ofun = actor.getProperty().getScalarOpacity(0);
+    expect(ofun.getValue(0)).toBeCloseTo(0.7, 6);
+    expect(ofun.getValue(0.5)).toBeCloseTo(0.7, 6);
+    expect(ofun.getValue(1.5)).toBeCloseTo(0.7, 6);
+  });
+
+  it('restores the plain mapping when the threshold is removed', () => {
+    const actor = createActor([0, 20]);
+    updateOpacityMapping(actor, HP_MAPPING);
+
+    updateThreshold(actor, 0.5);
+    updateThreshold(actor, null);
+
+    expect(points(actor)).toEqual([0, 0, 0.1, 0.8, 1, 0.9]);
+  });
+
   it('value-0 stays transparent across repeated slider changes', () => {
     const actor = createActor();
     updateOpacityMapping(actor, HP_MAPPING);
