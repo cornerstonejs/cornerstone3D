@@ -960,7 +960,6 @@ class StackViewport extends Viewport {
     // keep windowing a LINEAR image as SIGMOID/LINEAR_EXACT; normalize rather
     // than validate here so an image without one leaves it unset and the
     // per image fallbacks apply.
-    const previousVOILUTFunction = this.VOILUTFunction;
     this.voiLUTFunctionSetByUser = false;
     this.useVOILUTSequence = undefined;
     this.VOILUTFunction = normalizeVOILUTFunction(this.csImage?.voiLUTFunction);
@@ -986,17 +985,12 @@ class StackViewport extends Viewport {
       this._syncCPUVOILUTSequence();
     }
 
-    this._resetProperties(previousVOILUTFunction !== this.VOILUTFunction);
+    this._resetProperties();
 
     this.render();
   }
 
-  /**
-   * @param forceRecreateLUTFunction - True when the VOI LUT Function changed.
-   * The range can stay the same, and without a new transfer function setVOIGPU
-   * returns early and the nodes of the previous function (a sigmoid) stay.
-   */
-  private _resetProperties(forceRecreateLUTFunction = false) {
+  private _resetProperties() {
     let voiRange;
     if (this._isCurrentImagePTPrescaled()) {
       // if not set via setProperties; if it is a PT image and is already prescaled,
@@ -1010,10 +1004,12 @@ class StackViewport extends Viewport {
     }
 
     // Restore the invert first: a recreated transfer function records its nodes
-    // as the initial nodes, and must not record the inverted nodes.
+    // as the initial nodes, and those nodes must agree with this.invert.
     this.setInvertColor(this.initialInvert);
 
-    this.setVOI(voiRange, { forceRecreateLUTFunction });
+    // Always rebuild: the current nodes can come from a colormap that
+    // resetProperties removed, and must not come back as the initial nodes.
+    this.setVOI(voiRange, { forceRecreateLUTFunction: true });
 
     this.setInterpolationType(InterpolationType.LINEAR);
 
@@ -1034,37 +1030,13 @@ class StackViewport extends Viewport {
 
     const nodes = getTransferFunctionNodes(transferFunction);
 
-    // findMatchingColormap compares the colors of the nodes only, and the plain
-    // grey ramp that every window builds has the same colors as the vtk.js
-    // `Grayscale` preset. Thus every reset of a grey image matched a colormap
-    // that no person selected. setVOIGPU reads this.colormap as a display
-    // choice of the application, and it stops the VOI LUT Sequence and the
-    // sigmoid for that viewport. Nothing clears this.colormap again, so one
-    // reset made both permanently inert: a sigmoid image rendered as a linear
-    // window, and a VOI LUT Sequence on a later image of the stack never
-    // reached the actor. A grey ramp is the absence of a colormap. Thus record
-    // the absence.
+    // setVOIGPU reads this.colormap as a display choice of the application,
+    // and a colormap stops the VOI LUT Sequence and the sigmoid. A grey ramp
+    // is the absence of a colormap. Thus record the absence.
     if (
       nodes.every(([, red, green, blue]) => red === green && green === blue)
     ) {
       this.colormap = undefined;
-
-      return;
-    }
-
-    const RGBPoints = nodes.reduce((acc, node) => {
-      acc.push(node[0], node[1], node[2], node[3]);
-      return acc;
-    }, []);
-
-    const defaultActor = this.getDefaultActor();
-    const matchedColormap = colormapUtils.findMatchingColormap(
-      RGBPoints,
-      defaultActor.actor
-    );
-
-    if (matchedColormap) {
-      this.setColormap(matchedColormap);
     }
   }
 
@@ -2883,6 +2855,12 @@ class StackViewport extends Viewport {
       currentVOI.windowWidth = window.windowWidth;
       currentVOI.windowCenter = window.windowCenter;
       currentVOI.voiLUTFunction = effectiveVOILUTFunction;
+    }
+
+    if (this.stackInvalidated) {
+      // A MONOCHROME1 image loads inverted: keep it so on resetProperties
+      this.initialInvert = !!viewport.invert;
+      this.invert = this.initialInvert;
     }
 
     // used the previous state of the viewport, then stackInvalidated is set to false
