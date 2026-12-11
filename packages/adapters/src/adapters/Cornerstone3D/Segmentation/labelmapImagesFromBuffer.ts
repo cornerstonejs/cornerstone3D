@@ -1015,30 +1015,28 @@ function placeAlignedFrameOnSourceGrid({
     );
   }
 
-  // The aligned frame starts at the SEG corner with the smallest source row
-  // and column.
+  // The aligned frame starts at the SEG pixel that alignment maps to its
+  // (0, 0): along each SEG axis, the first pixel when the axis runs with the
+  // source axis it is parallel to, else the last. Its position uses the SEG's
+  // own Pixel Spacing, or the source spacing when the SEG states none.
+  const runsBackward = (cosines) =>
+    Math.abs(vec3.dot(cosines, sourceRowCosines)) > 0.5
+      ? vec3.dot(cosines, sourceRowCosines) < 0
+      : vec3.dot(cosines, sourceColumnCosines) < 0;
+  const firstRow = runsBackward(segColumnCosines) ? Rows - 1 : 0;
+  const firstColumn = runsBackward(segRowCosines) ? Columns - 1 : 0;
+  const segRowPitch = segSpacing?.[0] ?? segRowStep;
+  const segColumnPitch = segSpacing?.[1] ?? segColumnStep;
   const delta = vec3.create();
-  let rowOffset = Infinity;
-  let columnOffset = Infinity;
-  for (const i of [0, Rows - 1]) {
-    for (const j of [0, Columns - 1]) {
-      for (let axis = 0; axis < 3; axis++) {
-        delta[axis] =
-          segPosition[axis] +
-          j * segColumnStep * segRowCosines[axis] +
-          i * segRowStep * segColumnCosines[axis] -
-          sourcePosition[axis];
-      }
-      rowOffset = Math.min(
-        rowOffset,
-        vec3.dot(delta, sourceColumnCosines) / sourceRowSpacing
-      );
-      columnOffset = Math.min(
-        columnOffset,
-        vec3.dot(delta, sourceRowCosines) / sourceColumnSpacing
-      );
-    }
+  for (let axis = 0; axis < 3; axis++) {
+    delta[axis] =
+      segPosition[axis] +
+      firstColumn * segColumnPitch * segRowCosines[axis] +
+      firstRow * segRowPitch * segColumnCosines[axis] -
+      sourcePosition[axis];
   }
+  const rowOffset = vec3.dot(delta, sourceColumnCosines) / sourceRowSpacing;
+  const columnOffset = vec3.dot(delta, sourceRowCosines) / sourceColumnSpacing;
 
   const rowShift = Math.round(rowOffset);
   const columnShift = Math.round(columnOffset);

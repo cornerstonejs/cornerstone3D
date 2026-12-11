@@ -7,6 +7,8 @@ import { describe, it, expect, jest } from '@jest/globals';
 // insertPixelDataPlanar / insertOverlappingPixelDataPlanar) and checks every
 // label against its patient position. Only the derived-labelmap image factory
 // is stubbed, as in the other SEG suites.
+// Pixels in each stubbed labelmap image (the source Rows x Columns).
+let mockLabelmapLength = 6;
 jest.mock('@cornerstonejs/core', () => {
   const actual = jest.requireActual('@cornerstonejs/core');
   return {
@@ -14,7 +16,7 @@ jest.mock('@cornerstonejs/core', () => {
     imageLoader: {
       ...actual.imageLoader,
       createAndCacheDerivedLabelmapImage: (referencedImageId) => {
-        const pixelData = new Uint8Array(6);
+        const pixelData = new Uint8Array(mockLabelmapLength);
         return {
           referencedImageId,
           getPixelData: () => pixelData,
@@ -330,11 +332,13 @@ async function importSeg(
     sourcePixelSpacing = [ROW_SPACING, COLUMN_SPACING],
     imageData = undefined,
     objectCosines = false,
+    rows = ROWS,
+    columns = COLUMNS,
   } = {}
 ) {
   const stack = makeReferencedStack(SLICE_COUNT, {
-    rows: ROWS,
-    columns: COLUMNS,
+    rows,
+    columns,
     pixelSpacingForSlice: () => sourcePixelSpacing,
     positionForSlice: (sliceIndex) =>
       positionToPatient(sourceFrame, [0, 0, sliceIndex]),
@@ -900,4 +904,74 @@ describe('segments whose every voxel placement clips', () => {
       }
     }
   );
+});
+
+describe('the SEG pixel placed at the source origin', () => {
+  it("steps to the aligned corner with the SEG's own Pixel Spacing", async () => {
+    // A column-flipped SEG whose spacing differs from the source's 0.5 mm by
+    // less than the drift tolerance. Its columns lie at x = 1.26 - 0.52 j mm,
+    // that is 2.52, 1.48 and 0.44 source columns, so the aligned frame starts
+    // at source column 0. Stepping by the source spacing would put it at
+    // 0.52 and round it to column 1.
+    const segRow = [-1, 0, 0];
+    const segColumn = [0, 1, 0];
+    const geometry = {
+      rows: ROWS,
+      columns: COLUMNS,
+      origin: [1.26, 0, TARGET_SLICE],
+      pixelSpacing: [ROW_SPACING, 0.52],
+    };
+    const { layers } = await importSeg(
+      buildSeg({
+        segmentationType: 'LABELMAP',
+        geometry,
+        segRow,
+        segColumn,
+        labelmapFrame: Uint8Array.from(LABELS),
+      })
+    );
+    // Source (r, c) holds SEG (r, COLUMNS - 1 - c).
+    // prettier-ignore
+    expect(layers[0](TARGET_SLICE)).toEqual([
+      0, 2, 1,
+      3, 0, 2,
+    ]);
+  });
+
+  it('keeps a label at the source origin when the SEG axes are rotated within tolerance', async () => {
+    // A tall frame rotated in-plane by 0.0009 rad, which the orientation
+    // tolerance accepts as the source orientation. The bottom-left corner of
+    // the SEG then lies 599 * sin(0.0009) mm = 1.08 source columns left of
+    // the origin; the frame must still start at the SEG pixel (0, 0).
+    const rows = 600;
+    const columns = 4;
+    const angle = 0.0009;
+    const segRow = [Math.cos(angle), Math.sin(angle), 0];
+    const segColumn = [-Math.sin(angle), Math.cos(angle), 0];
+    const geometry = {
+      rows,
+      columns,
+      origin: [0, 0, TARGET_SLICE],
+      pixelSpacing: [1, COLUMN_SPACING],
+    };
+    const labelmapFrame = new Uint8Array(rows * columns);
+    labelmapFrame[0] = 1;
+    labelmapFrame[rows * columns - 1] = 2;
+    mockLabelmapLength = rows * columns;
+    try {
+      const { layers } = await importSeg(
+        buildSeg({
+          segmentationType: 'LABELMAP',
+          geometry,
+          segRow,
+          segColumn,
+          labelmapFrame,
+        }),
+        { rows, columns, sourcePixelSpacing: [1, COLUMN_SPACING] }
+      );
+      expect(layers[0](TARGET_SLICE)).toEqual(Array.from(labelmapFrame));
+    } finally {
+      mockLabelmapLength = ROWS * COLUMNS;
+    }
+  });
 });
