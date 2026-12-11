@@ -12,6 +12,8 @@ interface ActorSliceRange {
   min: number;
   max: number;
   current: number;
+  /** The depth step and the voxel count of each voxel axis along the normal. */
+  voxelDepthSteps?: { step: number; count: number }[];
 }
 
 export type { ActorSliceRange as default };
