@@ -2,6 +2,7 @@ import { toArray } from './toArray';
 import { codeMeaningEquals } from './codeMeaningEquals';
 import { graphicTypeEquals } from './graphicTypeEquals';
 import { downloadDICOMData } from './downloadDICOMData';
+export { getValidatedNumericValue } from './getValidatedNumericValue';
 export { copyStudyTags } from './copyStudyTags';
 export { copySeriesTags } from './copySeriesTags';
 

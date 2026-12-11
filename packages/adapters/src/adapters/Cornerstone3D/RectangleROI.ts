@@ -1,6 +1,6 @@
 import { utilities } from '@dcmjs-org/dcmjs';
 
-import { toScoords } from '../helpers';
+import { toScoords, getValidatedNumericValue } from '../helpers';
 import MeasurementReport from './MeasurementReport';
 import BaseAdapter3D from './BaseAdapter3D';
 import { extractAllNUMGroups, restoreAdditionalMetrics } from './metricHandler';
@@ -83,13 +83,13 @@ export class RectangleROI extends BaseAdapter3D {
 
     return {
       points: [corners[0], corners[1], corners[3], corners[2], corners[0]],
-      area,
-      perimeter,
+      area: getValidatedNumericValue(area),
+      perimeter: getValidatedNumericValue(perimeter),
       // without it, dcmjs labels the perimeter mm
       unit,
-      max,
-      mean,
-      stdDev,
+      max: getValidatedNumericValue(max),
+      mean: getValidatedNumericValue(mean),
+      stdDev: getValidatedNumericValue(stdDev),
       areaUnit,
       modalityUnit: mapUnitToUCUM(modalityUnit),
       trackingIdentifierTextValue: this.trackingIdentifierTextValue,

@@ -1,7 +1,7 @@
 import { utilities } from '@dcmjs-org/dcmjs';
 import MeasurementReport from './MeasurementReport';
 import BaseAdapter3D from './BaseAdapter3D';
-import { toScoord, toNumericValue } from '../helpers';
+import { toScoord, toNumericValue, getValidatedNumericValue } from '../helpers';
 import { extractAllNUMGroups, restoreAdditionalMetrics } from './metricHandler';
 import { mapUnitToUCUM } from './unitMapper';
 
@@ -94,21 +94,36 @@ class CircleROI extends BaseAdapter3D {
       radiusUnit,
       areaUnit,
     } = super.getCachedStats(cachedStats, metadata);
-    const perimeter = 2 * Math.PI * radius;
+
+    // dcmjs writes the circle's SCOORD inside the first measurement it keeps.
+    // When no radius was cached (for example, calculateStats is disabled),
+    // use the world (mm) distance between the handles so the circle is
+    // still exported.
+    const hasCachedRadius = getValidatedNumericValue(radius) !== undefined;
+    const [centerWorld, endWorld] = handles.points;
+    const exportRadius = hasCachedRadius
+      ? radius
+      : Math.hypot(
+          endWorld[0] - centerWorld[0],
+          endWorld[1] - centerWorld[1],
+          endWorld[2] - centerWorld[2]
+        );
+    const exportRadiusUnit = hasCachedRadius ? radiusUnit : 'mm';
+    const perimeter = 2 * Math.PI * exportRadius;
 
     return {
-      area,
+      area: getValidatedNumericValue(area),
       areaUnit,
-      perimeter,
+      perimeter: getValidatedNumericValue(perimeter),
       // 2*pi*radius has the radius unit; dcmjs defaults the perimeter to mm
-      unit: radiusUnit,
+      unit: exportRadiusUnit,
       modalityUnit: mapUnitToUCUM(modalityUnit),
-      radiusUnit,
-      radius,
-      max,
-      min,
-      stdDev,
-      mean,
+      radiusUnit: exportRadiusUnit,
+      radius: getValidatedNumericValue(exportRadius),
+      max: getValidatedNumericValue(max),
+      min: getValidatedNumericValue(min),
+      stdDev: getValidatedNumericValue(stdDev),
+      mean: getValidatedNumericValue(mean),
       points: [center, end],
       trackingIdentifierTextValue: this.trackingIdentifierTextValue,
       finding,
