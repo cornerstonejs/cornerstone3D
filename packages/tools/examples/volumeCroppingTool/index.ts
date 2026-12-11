@@ -452,6 +452,8 @@ async function run(numViewports = getNumViewportsFromUrl()) {
   toolGroup.addTool(VolumeCroppingControlTool.toolName, {
     getReferenceLineColor,
     viewportIndicators: true,
+    // The cropping tool lives in a different tool group (toolGroupIdVRT).
+    sourceToolGroupId: toolGroupIdVRT,
   });
   toolGroup.setToolActive(VolumeCroppingControlTool.toolName, {
     bindings: [
