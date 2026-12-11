@@ -1422,18 +1422,37 @@ export function insertOverlappingPixelDataPlanar({
           .ImageOrientationPatient
       : undefined;
   const sliceLength = Columns * Rows;
-  // The same rules as the non-overlapping path, one time for each SEG frame.
+  // The same rules as the non-overlapping path, one time for each SEG frame:
+  // the reference is resolved to the stack imageId, which getSegmentData
+  // compares with the labelmap images, and a frame whose source image has no
+  // instance metadata is skipped.
   const frameSourceImageIds = PerFrameFunctionalGroupsSequence.map(
-    (_group, frameIndex) =>
-      findReferenceSourceImageId(
+    (_group, frameIndex) => {
+      const imageId = findReferenceSourceImageId(
         multiframe,
         frameIndex,
         referencedImageIds,
         metadataProvider,
         tolerance,
         sopUIDImageIdIndexMap
-      )
+      );
+      const stackImageId = imageId
+        ? ensureImageIdMapsEntry(
+            imageId,
+            referencedImageIds,
+            imageIdMaps,
+            metadataProvider
+          )
+        : undefined;
+      return stackImageId && imageIdMaps.metadata[stackImageId]
+        ? stackImageId
+        : undefined;
+    }
   );
+
+  // This path reads every frame again, so drop what the planar path recorded
+  // before it found the overlap; otherwise those segments are listed twice.
+  segmentsOnFrame.length = 0;
 
   const arrayOfSegmentData = getArrayOfSegmentData({
     sliceLength,
@@ -1483,12 +1502,15 @@ const getArrayOfSegmentData = ({
   segmentsPixelIndices,
 }) => {
   const arrayOfSegmentData = [];
-  const numberOfSegments = toArray(multiframe.SegmentSequence).length;
-  for (
-    let currentSegmentIndex = 1;
-    currentSegmentIndex <= numberOfSegments;
-    ++currentSegmentIndex
-  ) {
+  // The labelmap value is the SegmentNumber, which need not run 1..N.
+  const segmentNumbers = [
+    ...new Set(
+      toArray(multiframe.SegmentSequence)
+        .map((segment, index) => Number(segment?.SegmentNumber ?? index + 1))
+        .filter(Number.isFinite)
+    ),
+  ].sort((a, b) => a - b);
+  for (const currentSegmentIndex of segmentNumbers) {
     const segmentData = getSegmentData({
       PerFrameFunctionalGroupsSequence,
       labelMapImages,
