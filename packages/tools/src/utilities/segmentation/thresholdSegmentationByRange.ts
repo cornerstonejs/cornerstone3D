@@ -93,7 +93,7 @@ function _handleDifferentSizeVolume(
   const segScalarDataLength = segVoxelManager.getScalarDataLength();
 
   for (let i = 0; i < segScalarDataLength; i++) {
-    if (segScalarDataLength.getAtIndex(i) === segmentationIndex) {
+    if (segVoxelManager.getAtIndex(i) === segmentationIndex) {
       const overlapBounds = getVoxelOverlap(
         imageData,
         dimensions,
@@ -114,7 +114,7 @@ function _handleDifferentSizeVolume(
       let overlapTest = false;
 
       // check all voxel overlaps
-      segVoxelManager.forEach(callbackOverlap, {
+      volumeInfo.voxelManager.forEach(callbackOverlap, {
         imageData,
         boundsIJK: overlapBounds,
       });
@@ -136,8 +136,8 @@ function _handleSameSizeVolume(
   const scalarDataLength = segVoxelManager.getScalarDataLength();
 
   for (let i = 0; i < scalarDataLength; i++) {
-    if (segVoxelManager.getAtIndex[i] === segmentationIndex) {
-      const value = refVoxelManager.getAtIndex(i);
+    if (segVoxelManager.getAtIndex(i) === segmentationIndex) {
+      const value = volumeInfo.voxelManager.getAtIndex(i) as number;
       segVoxelManager.setAtIndex(
         i,
         value >= lower && value <= upper ? segmentationIndex : 0
