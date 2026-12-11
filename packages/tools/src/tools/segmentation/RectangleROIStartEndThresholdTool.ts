@@ -23,6 +23,7 @@ import { getViewportIdsWithToolToRender } from '../../utilities/viewportFilters'
 import throttle from '../../utilities/throttle';
 import debounce from '../../utilities/debounce';
 import getWorldWidthAndHeightFromCorners from '../../utilities/planar/getWorldWidthAndHeightFromCorners';
+import getStartEndProjectionPoints from '../../utilities/planar/getStartEndProjectionPoints';
 
 import { isAnnotationVisible } from '../../stateManagement/annotation/annotationVisibility';
 import {
@@ -337,15 +338,7 @@ class RectangleROIStartEndThresholdTool extends RectangleROITool {
 
   /**
    * Computes one projected rectangle for each slice from the start coordinate
-   * to the end coordinate, both included (one rectangle when they are equal).
-   * Works for axial, sagittal and coronal views.
-   *
-   * Saved annotations can hold coordinates that a float32 vector rounded, and
-   * that rounding error grows with the coordinate magnitude. The step count
-   * therefore adds a tolerance of a small fraction of the slice spacing plus
-   * about four float32 ulps at the coordinate magnitude (`2 ** -21`). The
-   * tolerance is capped at a quarter of the spacing, so it never adds a slice
-   * beyond the end.
+   * to the end coordinate, both included. See `getStartEndProjectionPoints`.
    */
   _computeProjectionPoints(
     annotation: RectangleROIStartEndThresholdAnnotation,
@@ -353,7 +346,6 @@ class RectangleROIStartEndThresholdTool extends RectangleROITool {
   ): void {
     const { data, metadata } = annotation;
     const { viewPlaneNormal, spacingInNormal } = metadata;
-    const { imageData } = imageVolume;
     const startCoordinate = this._resolveViewPlaneCoordinate(
       data.startCoordinate as number | Types.Point3,
       viewPlaneNormal
@@ -362,65 +354,14 @@ class RectangleROIStartEndThresholdTool extends RectangleROITool {
       data.endCoordinate as number | Types.Point3,
       viewPlaneNormal
     );
-    const { points } = data.handles;
 
-    const startIJK = transformWorldToIndex(imageData, points[0]);
-    const endIJK = transformWorldToIndex(imageData, points[0]);
-
-    const startWorld = vec3.create();
-    imageData.indexToWorldVec3(startIJK, startWorld);
-
-    const endWorld = vec3.create();
-    imageData.indexToWorldVec3(endIJK, endWorld);
-
-    const projectionAxisIndex =
-      this._getIndexOfCoordinatesForViewplaneNormal(viewPlaneNormal);
-
-    if (projectionAxisIndex == 2) {
-      startWorld[2] = startCoordinate;
-      endWorld[2] = endCoordinate;
-    } else if (projectionAxisIndex == 0) {
-      startWorld[0] = startCoordinate;
-      endWorld[0] = endCoordinate;
-    } else if (projectionAxisIndex == 1) {
-      startWorld[1] = startCoordinate;
-      endWorld[1] = endCoordinate;
-    }
-
-    // Calculate the explicit direction vector from start to end
-    const direction = vec3.create();
-    vec3.subtract(direction, endWorld, startWorld);
-
-    // startWorld and endWorld differ only on the projection axis. Take the
-    // distance from the double precision coordinates rather than from the
-    // float32 vectors.
-    const distance = Math.abs(endCoordinate - startCoordinate);
-
-    // Normalize the direction vector to get a unit vector for scaling.
-    vec3.normalize(direction, direction);
-
-    const newProjectionPoints = [];
-
-    // Inclusive: the end slice gets a projection (see the doc comment).
-    const coordinateMagnitude = Math.max(
-      Math.abs(startCoordinate),
-      Math.abs(endCoordinate)
+    const newProjectionPoints = getStartEndProjectionPoints(
+      data.handles.points,
+      this._getIndexOfCoordinatesForViewplaneNormal(viewPlaneNormal),
+      startCoordinate,
+      endCoordinate,
+      spacingInNormal
     );
-    const tolerance = Math.min(
-      spacingInNormal * 1e-3 + coordinateMagnitude * 2 ** -21,
-      spacingInNormal / 4
-    );
-    const numberOfSteps = Math.floor((distance + tolerance) / spacingInNormal);
-    for (let step = 0; step <= numberOfSteps; step++) {
-      const dist = step * spacingInNormal;
-      newProjectionPoints.push(
-        points.map((point) => {
-          const newPoint = vec3.create();
-          vec3.scaleAndAdd(newPoint, point, direction, dist);
-          return Array.from(newPoint);
-        })
-      );
-    }
 
     data.cachedStats.projectionPoints = newProjectionPoints;
     // Contour export reads one image id per projection, so keep both arrays

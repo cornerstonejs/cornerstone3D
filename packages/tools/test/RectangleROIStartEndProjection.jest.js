@@ -1,5 +1,6 @@
 import { metaData } from '@cornerstonejs/core';
 import RectangleROIStartEndThresholdTool from '../src/tools/segmentation/RectangleROIStartEndThresholdTool';
+import CircleROIStartEndThresholdTool from '../src/tools/segmentation/CircleROIStartEndThresholdTool';
 import RectangleROIStartEndThreshold from '../src/utilities/contours/RectangleROIStartEndThreshold';
 import getBoundsIJKFromRectangleAnnotations from '../src/utilities/rectangleROITool/getBoundsIJKFromRectangleAnnotations';
 
@@ -83,6 +84,14 @@ describe('RectangleROIStartEndThresholdTool projection points', () => {
     expect(getSliceCoordinates(createAnnotation(10, 20))).toEqual([
       10, 12, 14, 16, 18, 20,
     ]);
+  });
+
+  it('starts every projection on the start slice after a handle drag on the end slice', () => {
+    // RectangleROITool._dragCallback moves the dragged corner and its two
+    // neighbours to the current (end) slice.
+    const annotation = createAnnotation(10, 20);
+    annotation.data.handles.points.slice(1).forEach((point) => (point[2] = 20));
+    expect(getSliceCoordinates(annotation)).toEqual([10, 12, 14, 16, 18, 20]);
   });
 
   it('includes the end slice in the threshold bounds', () => {
@@ -211,5 +220,41 @@ describe('RectangleROIStartEndThresholdTool projection points', () => {
     const annotation = createAnnotation(10000, endCoordinate, 0.001);
     tool._computeProjectionPoints(annotation, imageVolume);
     expect(annotation.data.cachedStats.projectionPoints).toHaveLength(12);
+  });
+});
+
+describe('CircleROIStartEndThresholdTool projection points', () => {
+  it('keeps every propagated slice at a real PET coordinate', () => {
+    // In float32, the distance of 10 steps of 2.027 mm from z = -812.4 is
+    // 20.26995849609375, and the old loop lost the end slice.
+    const tool = new CircleROIStartEndThresholdTool({
+      configuration: { numSlicesToPropagate: 10 },
+    });
+    const worldPos = [10, 10, -812.4];
+    const viewPlaneNormal = [0, 0, 1];
+    const annotation = {
+      metadata: { viewPlaneNormal, spacingInNormal: 2.027 },
+      data: {
+        startCoordinate: tool._getStartCoordinate(
+          worldPos,
+          2.027,
+          viewPlaneNormal
+        ),
+        endCoordinate: tool._getEndCoordinate(worldPos, 2.027, viewPlaneNormal),
+        cachedStats: {},
+        handles: {
+          points: [
+            [10, 10, -812.4],
+            [15, 10, -812.4],
+          ],
+        },
+      },
+    };
+    tool._computeProjectionPoints(annotation);
+
+    const { projectionPoints } = annotation.data.cachedStats;
+    expect(projectionPoints).toHaveLength(11);
+    expect(projectionPoints[0][1][2]).toBeCloseTo(-812.4 - 5 * 2.027, 9);
+    expect(projectionPoints[10][0][2]).toBeCloseTo(-812.4 + 5 * 2.027, 9);
   });
 });
