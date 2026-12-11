@@ -7,6 +7,7 @@ import {
 } from '@cornerstonejs/core';
 
 import { vec3 } from 'gl-matrix';
+import getViewportICamera from '../../utilities/getViewportICamera';
 import {
   addAnnotation,
   removeAnnotation,
@@ -135,8 +136,7 @@ class CircleROIStartEndThresholdTool extends CircleROITool {
     const enabledElement = getEnabledElement(element);
     const { viewport } = enabledElement;
 
-    const camera = viewport.getCamera();
-    const { viewPlaneNormal, viewUp } = camera;
+    const { viewPlaneNormal, viewUp } = getViewportICamera(viewport);
 
     if (viewport instanceof StackViewport) {
       throw new Error('Stack Viewport Not implemented');
@@ -348,10 +348,11 @@ class CircleROIStartEndThresholdTool extends CircleROITool {
       return renderStatus;
     }
 
-    annotations = filterAnnotationsWithinSamePlane(
-      annotations,
-      viewport.getCamera()
-    );
+    const { focalPoint, viewPlaneNormal } = getViewportICamera(viewport);
+
+    annotations = filterAnnotationsWithinSamePlane(annotations, {
+      viewPlaneNormal,
+    });
 
     const styleSpecifier: StyleSpecifier = {
       toolGroupId: this.toolGroupId,
@@ -390,22 +391,19 @@ class CircleROIStartEndThresholdTool extends CircleROITool {
       // range of slices to render based on the start and end slice, like
       // np.arange
 
-      const focalPoint = viewport.getCamera().focalPoint;
-      const viewplaneNormal = viewport.getCamera().viewPlaneNormal;
-
       let tempStartCoordinate: number | vec3 = startCoordinate;
       let tempEndCoordinate: number | vec3 = endCoordinate;
       if (Array.isArray(startCoordinate)) {
         tempStartCoordinate = this._getCoordinateForViewplaneNormal(
           tempStartCoordinate,
-          viewplaneNormal
+          viewPlaneNormal
         );
         data.startCoordinate = tempStartCoordinate;
       }
       if (Array.isArray(endCoordinate)) {
         tempEndCoordinate = this._getCoordinateForViewplaneNormal(
           tempEndCoordinate,
-          viewplaneNormal
+          viewPlaneNormal
         );
         data.endCoordinate = tempEndCoordinate;
       }
@@ -419,7 +417,7 @@ class CircleROIStartEndThresholdTool extends CircleROITool {
 
       const cameraCoordinate = this._getCoordinateForViewplaneNormal(
         focalPoint,
-        viewplaneNormal
+        viewPlaneNormal
       );
       const roundedCameraCoordinate =
         coreUtils.roundToPrecision(cameraCoordinate);
@@ -445,7 +443,7 @@ class CircleROIStartEndThresholdTool extends CircleROITool {
       }
 
       data.handles.points[0][
-        this._getIndexOfCoordinatesForViewplaneNormal(viewplaneNormal)
+        this._getIndexOfCoordinatesForViewplaneNormal(viewPlaneNormal)
       ] = middleCoordinate;
 
       // WE HAVE TO CACHE STATS BEFORE FETCHING TEXT
