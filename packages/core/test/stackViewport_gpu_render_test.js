@@ -966,7 +966,9 @@ describe('renderingCore -- Stack', () => {
         .catch(done.fail);
     });
 
-    it('Should keep a MONOCHROME1 image inverted after resetProperties', function (done) {
+    // Regression guard for the reset order of #2856. It does not reach the
+    // matched-colormap branch of _resetProperties.
+    it('Should keep a MONOCHROME1 image inverted after resetProperties (#2856 guard)', function (done) {
       testUtils.createViewports(renderingEngine, {
         viewportId,
         orientation: Enums.OrientationAxis.AXIAL,
@@ -1026,6 +1028,66 @@ describe('renderingCore -- Stack', () => {
         })
         .then(done)
         .catch(done.fail);
+    });
+
+    it('Should remove a colormap recorded on another frame on resetProperties', async function () {
+      testUtils.createViewports(renderingEngine, {
+        viewportId,
+        orientation: Enums.OrientationAxis.AXIAL,
+      });
+
+      const imageInfo = {
+        loader: 'fakeImageLoader',
+        name: 'resetColormap',
+        rows: 64,
+        columns: 64,
+        barStart: 20,
+        barWidth: 5,
+        xSpacing: 1,
+        ySpacing: 1,
+        sliceIndex: 0,
+      };
+      const imageIds = [0, 1].map((sliceIndex) =>
+        encodeImageIdInfo({ ...imageInfo, sliceIndex })
+      );
+      metaData.addProvider((type, id) => {
+        if (type === 'imagePixelModule' && imageIds.includes(id)) {
+          return {
+            ...fakeMetaDataProvider(type, id),
+            photometricInterpretation: 'MONOCHROME1',
+          };
+        }
+      }, 20000);
+      const [, image2] = await Promise.all(
+        imageIds.map((imageId) => imageLoader.loadAndCacheImage(imageId))
+      );
+      image2.voiLUTFunction = Enums.VOILUTFunctionType.SAMPLED_SIGMOID;
+
+      const vp = renderingEngine.getViewport(viewportId);
+      await vp.setStack(imageIds, 0);
+      vp.resetProperties();
+      vp.setProperties({ colormap: { name: 'hsv' } });
+      // The new VOI LUT Function records the hsv nodes as the initial nodes
+      await vp.setImageIdIndex(1);
+      vp.resetProperties();
+
+      const transferFunction = vp
+        .getDefaultActor()
+        .actor.getProperty()
+        .getRGBTransferFunction(0);
+      const nodes =
+        transferFunctionUtils.getTransferFunctionNodes(transferFunction);
+      const { lower, upper } = vp.getProperties().voiRange;
+
+      expect(vp.getProperties().colormap).toBeUndefined();
+      expect(
+        nodes.every(([, red, green, blue]) => red === green && green === blue)
+      )
+        .withContext('grey')
+        .toBe(true);
+      expect(transferFunction.getRedValue(lower))
+        .withContext('MONOCHROME1 inverted')
+        .toBeGreaterThan(transferFunction.getRedValue(upper));
     });
 
     it('Should be able to resetProperties API', function (done) {
