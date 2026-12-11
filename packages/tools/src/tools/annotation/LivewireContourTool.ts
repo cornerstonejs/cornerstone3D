@@ -402,7 +402,7 @@ class LivewireContourTool extends ContourSegmentationBaseTool {
     const eventDetail = evt.detail;
     const { element } = eventDetail;
 
-    annotation.highlighted = true;
+    annotation.highlighted = false;
 
     const viewportIdsToRender = getViewportIdsWithToolToRender(
       element,
@@ -429,7 +429,7 @@ class LivewireContourTool extends ContourSegmentationBaseTool {
     const { element } = eventDetail;
     const { data } = annotation;
 
-    annotation.highlighted = true;
+    annotation.highlighted = false;
 
     let movingTextBox = false;
     let handleIndex;
@@ -1021,17 +1021,16 @@ class LivewireContourTool extends ContourSegmentationBaseTool {
     const { worldToCanvas } = viewport;
     const { annotationUID, data, highlighted } = annotation;
     const { handles } = data;
-    const newAnnotation = this.editData?.newAnnotation;
     const { lineWidth, lineDash, color } = annotationStyle;
 
-    // Render the first control point only when the annotation is drawn for the
-    // first time to make it easier to know where the user needs to click to
-    // to close the ROI.
-    if (
-      highlighted ||
-      (newAnnotation &&
-        annotation.annotationUID === this.editData?.annotation?.annotationUID)
-    ) {
+    // Render the control points while the annotation is hovered or being
+    // created or edited. While it is drawn for the first time this shows where
+    // the user needs to click to close the ROI. Editing no longer sets
+    // `highlighted`, so the edit data is checked as well.
+    const isBeingEdited =
+      annotationUID === this.editData?.annotation?.annotationUID;
+
+    if (highlighted || isBeingEdited) {
       const handleGroupUID = '0';
       const canvasHandles = handles.points.map(worldToCanvas);
 
