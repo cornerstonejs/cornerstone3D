@@ -1,6 +1,8 @@
 import { describe, it, expect } from '@jest/globals';
 import { getValidatedNumericValue } from '../src/adapters/helpers';
+import { utilities } from '@dcmjs-org/dcmjs';
 import { RectangleROI } from '../src/adapters/Cornerstone3D/RectangleROI';
+import CircleROI from '../src/adapters/Cornerstone3D/CircleROI';
 
 describe('getValidatedNumericValue', () => {
   it('keeps a finite number', () => {
@@ -115,5 +117,60 @@ describe('RectangleROI.getTID300RepresentationArguments statistics', () => {
     expect(args.max).toBeUndefined();
     expect(args.mean).toBeUndefined();
     expect(args.stdDev).toBe(2);
+  });
+});
+
+describe('CircleROI.getTID300RepresentationArguments statistics', () => {
+  function toolWithStats(cachedStats) {
+    return {
+      metadata: { referencedImageId: '1' },
+      data: {
+        handles: {
+          points: [
+            [0, 0, 0],
+            [3, 4, 0],
+          ],
+        },
+        cachedStats,
+      },
+    };
+  }
+
+  function getArguments(cachedStats) {
+    // A 3D measurement keeps the points as given, so no image conversion is needed.
+    return CircleROI.getTID300RepresentationArguments(
+      toolWithStats(cachedStats),
+      true
+    );
+  }
+
+  it('keeps the cached radius when it is finite', () => {
+    const args = getArguments({
+      'imageId:1': { radius: 10, radiusUnit: 'px', area: Infinity },
+    });
+
+    expect(args.radius).toBe(10);
+    expect(args.radiusUnit).toBe('px');
+    expect(args.perimeter).toBeCloseTo(2 * Math.PI * 10);
+    expect(args.area).toBeUndefined();
+  });
+
+  it('exports the SCOORD when no statistics were cached', () => {
+    const args = getArguments({});
+
+    expect(args.radius).toBe(5);
+    expect(args.radiusUnit).toBe('mm');
+    expect(args.perimeter).toBeCloseTo(2 * Math.PI * 5);
+    expect(args.area).toBeUndefined();
+    expect(args.mean).toBeUndefined();
+
+    const contentItems = new utilities.TID300.Circle(args).contentItem();
+    const numItems = contentItems.filter((item) => item.ValueType === 'NUM');
+    const scoordItems = numItems.flatMap((item) =>
+      [].concat(item.ContentSequence ?? [])
+    );
+
+    expect(numItems.length).toBeGreaterThan(0);
+    expect(scoordItems.map((item) => item.ValueType)).toContain('SCOORD3D');
   });
 });
