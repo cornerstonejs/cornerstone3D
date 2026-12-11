@@ -20,18 +20,18 @@ To run documentation you need to execute
 ```sh
 cd packages/docs/
 
-yarn run start
+pnpm run start
 ```
 
-This will open up port `3000` and start the documentation server. Then you can
-visit `http://localhost:3000` to see the documentation page.
+This will open up port `3333` and start the documentation server. Then you can
+visit `http://localhost:3333` to see the documentation page.
 
 :::note Important
 Running the documentation server for the first time will probably fail complaining about the `example.md`
 file not being found. This is because the `example.md` file is created at build time
-and is not available in the repository. To fix this, for the first time, you can run `yarn docs:dev` to build and
-to run the documentation server. After the first time, You can just run `yarn docs`
-to run the documentation server.
+and is not available in the repository. To fix this, for the first time, run `pnpm run prep-examples`, which
+builds the examples and copies them into the documentation site, and then `pnpm run start`. After the first
+time, You can just run `pnpm run start` to run the documentation server.
 :::
 
 ## Potential problems you may encounter
