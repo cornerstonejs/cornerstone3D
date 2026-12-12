@@ -1,0 +1,1496 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Viewport Display Overview</title>
+<style>
+:root {
+  --bg: #fbfbfa;
+  --fg: #1d1f21;
+  --muted: #5d636b;
+  --line: #dcdfe3;
+  --panel: #ffffff;
+  --code-bg: #f2f4f6;
+  --today: #8a5a00;
+  --today-bg: #fff4dc;
+  --new: #0b6b3a;
+  --new-bg: #e3f6ea;
+  --accent: #2557a7;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #15171a;
+    --fg: #e7e9ec;
+    --muted: #a3a9b1;
+    --line: #2e3238;
+    --panel: #1c1f23;
+    --code-bg: #23272c;
+    --today: #f0c36a;
+    --today-bg: #3a2e14;
+    --new: #7fd6a2;
+    --new-bg: #163223;
+    --accent: #8ab4f8;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #15171a;
+  --fg: #e7e9ec;
+  --muted: #a3a9b1;
+  --line: #2e3238;
+  --panel: #1c1f23;
+  --code-bg: #23272c;
+  --today: #f0c36a;
+  --today-bg: #3a2e14;
+  --new: #7fd6a2;
+  --new-bg: #163223;
+  --accent: #8ab4f8;
+}
+* { box-sizing: border-box; }
+html { scroll-snap-type: y proximity; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+  font: 17px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+}
+.slide {
+  min-height: 100vh;
+  scroll-snap-align: start;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: 56px 24px;
+  border-bottom: 1px solid var(--line);
+}
+.num { color: var(--muted); font-size: 13px; letter-spacing: .04em; margin-bottom: 8px; font-variant-numeric: tabular-nums; }
+h1 { font-size: 40px; line-height: 1.15; letter-spacing: -0.015em; margin: 0 0 16px; }
+h2 { font-size: 30px; line-height: 1.22; letter-spacing: -0.01em; margin: 0 0 18px; }
+p { margin: 0 0 14px; }
+ul { margin: 0 0 14px; padding-left: 22px; }
+li { margin: 7px 0; }
+.slide > p:not(.callout):not(.lead), .slide > ul { max-width: 74ch; }
+a { color: var(--accent); }
+.lead { font-size: 20px; line-height: 1.5; color: var(--muted); max-width: 780px; }
+.callout { border-left: 4px solid var(--accent); padding: 12px 16px; background: var(--panel); border-radius: 0 8px 8px 0; margin: 16px 0 0; }
+code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .88em; background: var(--code-bg); padding: 1px 5px; border-radius: 4px; }
+pre { background: var(--code-bg); border-radius: 8px; padding: 14px 16px; margin: 0 0 14px; font-size: 13.5px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+pre code { background: none; padding: 0; font-size: inherit; }
+.compare { display: grid; grid-template-columns: 1fr; gap: 16px; }
+.col { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; min-width: 0; }
+.col p:last-child, .col ul:last-child, .col pre:last-child { margin-bottom: 0; }
+.tag { display: inline-block; font-size: 12px; font-weight: 600; padding: 2px 9px; border-radius: 999px; margin-bottom: 12px; }
+.tag.today { color: var(--today); background: var(--today-bg); }
+.tag.new { color: var(--new); background: var(--new-bg); }
+table { border-collapse: collapse; width: 100%; font-size: 15px; line-height: 1.5; margin: 0 0 16px; }
+th, td { border: 1px solid var(--line); padding: 9px 12px; text-align: left; vertical-align: top; overflow-wrap: anywhere; }
+th { background: var(--panel); font-weight: 600; }
+.small { font-size: 14.5px; line-height: 1.55; color: var(--muted); }
+.hint { position: fixed; right: 16px; bottom: 12px; font-size: 12px; color: var(--muted); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; }
+.demo { margin-top: 18px; }
+.demo .small { margin-bottom: 8px; max-width: 82ch; }
+.mock { display: block; }
+@media (max-width: 760px) {
+  body { font-size: 16px; }
+  .slide { padding: 40px 16px; }
+  h1 { font-size: 30px; }
+  h2 { font-size: 24px; }
+  table { font-size: 14px; }
+  .hint { display: none; }
+}
+@media print {
+  html { scroll-snap-type: none; }
+  .slide { min-height: auto; page-break-after: always; border: none; }
+  .hint { display: none; }
+}
+</style>
+</head>
+<body>
+
+<section class="slide" id="s1">
+  <div class="num">1 / 28</div>
+  <h1>Viewport display in Cornerstone3D 6.0</h1>
+  <p class="lead">Collections, display scope, and one write gate for every edit. A quick tour of what 5.x cannot do, and of the proposed 6.0 API.</p>
+  <p class="small">For the OHIF core team · December 11, 2026</p>
+  <p>Need every rule, edge case, and rationale? Read the full proposal: <a href="viewport-display-proposal.html">viewport-display-proposal.html</a>.</p>
+</section>
+
+<section class="slide" id="s2">
+  <div class="num">2 / 28</div>
+  <h2>In 5.x, the Frame of Reference decides almost everything</h2>
+  <div><span class="tag today">Today (5.x)</span></div>
+  <ul>
+    <li><strong>Annotations:</strong> The Frame of Reference alone decides which viewports display an annotation.</li>
+    <li><strong>Segmentations:</strong> Representations have to be added to each viewport, one by one.</li>
+    <li><strong>Contours:</strong> Their state is split in two: half in the segmentation state, half in the annotation state.</li>
+    <li><strong>Locks:</strong> Enforced only where a tool hovers or grabs an item. The eraser, <code>removeAnnotation</code> and undo all bypass them.</li>
+    <li><strong>Undo:</strong> One list for the page, which 6.0 keeps. A lock is no undo step, and Ctrl+Z applies a step on a locked item all the same.</li>
+  </ul>
+  <p class="callout">Because of this, you cannot show Reader A in one viewport and Reader B in another on the same CT, reliably lock a single read, or express display rules for PET/CT, 4D or cardiology.</p>
+</section>
+
+<section class="slide" id="s3">
+  <div class="num">3 / 28</div>
+  <h2>Workflows that break in 5.x</h2>
+  <div><span class="tag today">Today (5.x)</span></div>
+  <table>
+    <tr><th>Workflow</th><th>Why it breaks in 5.x</th></tr>
+    <tr><td>Two readers side by side on one CT</td><td>Both viewports display every annotation that shares the Frame of Reference.</td></tr>
+    <tr><td>Prior next to current (prior locked)</td><td>Locking is set one annotation at a time, and the eraser, undo and most other write paths ignore the lock.</td></tr>
+    <tr><td>AI result next to the reader</td><td>Same visibility problem as two readers, and no read-only owner.</td></tr>
+    <tr><td>Adjudication into a consensus</td><td>Annotations have no owner, so there is no target collection to copy into.</td></tr>
+    <tr><td>One 4D series at two dimension groups</td><td>A dimension group belongs to the volume, so both viewports show the same one, and a 4D labelmap has one dimension group for the whole page.</td></tr>
+    <tr><td>PET/CT (masks cross to CT; SUV measurements stay on PET)</td><td>There is no way to define display rules per item kind.</td></tr>
+    <tr><td>Cardiology (related series only)</td><td>Display matching cannot go beyond Frame of Reference.</td></tr>
+    <tr><td>10,000+ annotations</td><td>Lookups scan the entire annotation store.</td></tr>
+  </table>
+</section>
+
+<section class="slide" id="s4">
+  <div class="num">4 / 28</div>
+  <h2>In 5.x: four item kinds, four different models</h2>
+  <div><span class="tag today">Today (5.x)</span></div>
+  <table>
+    <tr><th>Item kind</th><th>Shown in a viewport when</th><th>Visibility control</th><th>Edit locking</th></tr>
+    <tr><td>Measurement</td><td>Frame of Reference matches</td><td>One flag per annotation, for the entire page</td><td>One lock per annotation</td></tr>
+    <tr><td>Labelmap</td><td>Explicitly added to that viewport</td><td>Per viewport and per segment</td><td>Segment lock</td></tr>
+    <tr><td>Contour</td><td>Explicitly added to that viewport, and Frame of Reference matches</td><td>Per viewport, per segment, and per annotation</td><td>Segment lock (copied onto most contours)</td></tr>
+    <tr><td>Surface</td><td>Explicitly added to that viewport</td><td>Per viewport</td><td>None</td></tr>
+  </table>
+  <p>The root problem is not any single API. The four kinds follow four different sets of rules. In 6.0, one display layer answers these questions for all four (slide 6).</p>
+</section>
+
+<section class="slide" id="s5">
+  <div class="num">5 / 28</div>
+  <h2>Example: two readers on one CT, in 5.x</h2>
+  <div><span class="tag today">Today (5.x)</span></div>
+<pre><code>annotation.state.addAnnotation(readerALength, leftElement);
+annotation.state.addAnnotation(readerBLength, rightElement);
+annotation.visibility.setAnnotationVisibility(readerBLength.annotationUID, false);
+
+await segmentation.addSegmentationRepresentations('left', [
+  { segmentationId: 'reader-a-nodules', type: Labelmap },
+]);
+await segmentation.addSegmentationRepresentations('right', [
+  { segmentationId: 'reader-b-nodules', type: Labelmap },
+]);
+segmentation.activeSegmentation.setActiveSegmentation('left', 'reader-a-nodules');
+segmentation.activeSegmentation.setActiveSegmentation('right', 'reader-b-nodules');</code></pre>
+  <ul>
+    <li>Both lengths are stored under the same Frame of Reference, so both viewports draw both measurements.</li>
+    <li>Visibility is global: hiding Reader B's length in one viewport hides it in the other viewport too.</li>
+    <li>A newly drawn length has no owner, so it appears in both viewports at once.</li>
+    <li>Labelmaps can be split, but only by hand: switching readers means removing and adding representations viewport by viewport, then setting the active segmentation again.</li>
+  </ul>
+</section>
+
+<section class="slide" id="s6">
+  <div class="num">6 / 28</div>
+  <h2>The proposal: one unified <code>display</code> layer</h2>
+  <div><span class="tag new">Proposed (6.0)</span></div>
+  <table>
+    <tr><th>Question</th><th>Answered by</th><th>Setting</th></tr>
+    <tr><td>Whose work does this viewport show, and where do new edits go?</td><td>The app</td><td><code>collections</code></td></tr>
+    <tr><td>Which series and dimension groups can an item appear on?</td><td>The app (per viewport and per kind)</td><td><code>scope</code></td></tr>
+    <tr><td>Did the user hide an item here, and how is a segmentation drawn?</td><td>The app</td><td><code>setVisible</code>, <code>setRepresentation</code></td></tr>
+    <tr><td>Does it match the viewport's Frame of Reference, plane, and slice?</td><td>Cornerstone</td><td>Always checked</td></tr>
+    <tr><td>Can this item be modified at all?</td><td>The app (on the data)</td><td>Locks</td></tr>
+  </table>
+  <ul>
+    <li><strong>Uniform model:</strong> The same rules govern measurements, labelmaps, contours, and surfaces.</li>
+    <li><strong>Explicit ownership:</strong> Every annotation and segmentation gets a <code>collectionId</code>.</li>
+    <li><strong>Serializable config:</strong> Settings are plain data, so hanging protocols can store them directly.</li>
+    <li><strong>Safe default:</strong> A viewport with no settings displays every collection and allows editing all of them, as in 5.x.</li>
+  </ul>
+</section>
+
+<section class="slide" id="s7">
+  <div class="num">7 / 28</div>
+  <h2>The API at a glance</h2>
+  <div><span class="tag new">Proposed (6.0)</span></div>
+<pre><code>import { display, collections } from '@cornerstonejs/tools';
+
+display.setViewport('ct-axial', {
+  collections: { 'reader-a': 'edit', 'lung-ai': 'view' },
+  scope: { measurement: 'frameOfReference' },
+});
+
+display.setDefaults({ collections: { '*': 'view', 'reader-a': 'edit' } });
+display.setVisible('ct-axial', 'liver', false);
+collections.setLocked('baseline', true);
+
+display.getViewport('ct-axial');
+display.getShown('ct-axial');
+display.explain('ct-axial', uid);
+display.store.subscribe(listener);</code></pre>
+  <table>
+    <tr><th>Call</th><th>What it does</th></tr>
+    <tr><td><code>setViewport</code> / <code>setDefaults</code></td><td>Sets what one viewport shows, or sets page-wide defaults for any key a viewport does not override</td></tr>
+    <tr><td><code>setVisible</code> / <code>setRepresentation</code></td><td>Hides or shows one item in one viewport, or in every viewport with <code>'*'</code> / sets how a segmentation is drawn there</td></tr>
+    <tr><td><code>collections.setLocked</code></td><td>Blocks every change to that collection across the entire page. With <code>{ recordHistory: true }</code> the lock is the user's, and one undo step when it changes the lock.</td></tr>
+    <tr><td><code>getShown</code> / <code>explain</code></td><td>Returns what a viewport draws / explains why an item is shown or hidden</td></tr>
+    <tr><td><code>store</code></td><td>One subscription for every change to a viewport's record and to what it shows. A segment's color, the active segmentation and a style come as events.</td></tr>
+    <tr><td><code>DefaultHistoryMemo.undo()</code> / <code>redo()</code></td><td>Ctrl+Z and Ctrl+Y: the calls of 5.x, on one undo list for the page. <code>collections</code> has no undo call.</td></tr>
+  </table>
+</section>
+
+<section class="slide" id="s8">
+  <div class="num">8 / 28</div>
+  <h2>Collections: whose work is shown, and where the pen draws</h2>
+  <div class="compare">
+    <div class="col">
+      <span class="tag today">Today (5.x)</span>
+      <p>Annotations have no owner. Labelmaps have to be split across viewports by hand, and measurements cannot be split at all: both viewports share one Frame of Reference, so both draw every measurement.</p>
+<pre><code>await segmentation.addSegmentationRepresentations('left', [
+  { segmentationId: 'reader-a-nodules', type: Labelmap },
+]);
+segmentation.activeSegmentation
+  .setActiveSegmentation('left', 'reader-a-nodules');</code></pre>
+    </div>
+    <div class="col">
+      <span class="tag new">Proposed (6.0)</span>
+      <p>Each reading lives in its own collection. Each viewport lists the collections it displays and which of them it edits. New work goes to one of them, the pen.</p>
+<pre><code>annotation.state.addAnnotations(readerA, { collectionId: 'reader-a' });
+annotation.state.addAnnotations(readerB, { collectionId: 'reader-b' });
+
+display.setViewport('left', { collections: { 'reader-a': 'edit' } });
+display.setViewport('right', { collections: { 'reader-b': 'edit' } });</code></pre>
+      <p>A length drawn on the left belongs to Reader A and appears only where Reader A is shown. The brush paints Reader A's labelmap, with no call to <code>setActiveSegmentation</code>.</p>
+      <p>Undo stays one list for the page. Reader A draws a Length on the left, then Reader B an Angle on the right: the first Ctrl+Z, in either viewport, takes back the Angle, and the next the Length.</p>
+    </div>
+  </div>
+  <div class="demo">
+    <p class="small"><strong>Try it:</strong> Click a reader's avatar (top right of a viewport) to show or hide their read; the pen icon marks the read that receives new edits. Pick Length or Brush in the toolbar and click a viewport: the left draws for Reader A, the right for Reader B.</p>
+    <div class="mock" data-layout="readers"></div>
+  </div>
+</section>
+
+<section class="slide" id="s9">
+  <div class="num">9 / 28</div>
+  <h2>Scope: which series an item appears on</h2>
+  <div><span class="tag new">Proposed (6.0)</span></div>
+  <table>
+    <tr><th>Item kind</th><th>Built-in scope</th><th>What it means</th></tr>
+    <tr><td><code>measurement</code></td><td><code>'displaySet'</code></td><td>Only the series it was created on</td></tr>
+    <tr><td><code>labelmap</code>, <code>contour</code></td><td><code>'frameOfReference'</code></td><td>Every series sharing its Frame of Reference</td></tr>
+  </table>
+  <ul>
+    <li>Scope updates merge by kind: a call changes only the kinds you name. <code>null</code> resets a kind: on a viewport it follows the page again, and on the page it goes back to its built-in.</li>
+    <li>Apps can add scope keys of their own with <code>display.addScopeKey</code>, for example to match a point of the heart cycle across two cines.</li>
+  </ul>
+  <div class="compare">
+    <div class="col">
+      <span class="tag today">Today (5.x): PET over CT</span>
+<pre><code>await segmentation.addLabelmapRepresentationToViewportMap({
+  'ct-axial': [{ segmentationId: 'pet-lesions' }],
+  'pt-axial': [{ segmentationId: 'pet-lesions' }],
+  fusion: [{ segmentationId: 'pet-lesions' }],
+});</code></pre>
+      <p>The mask is added to each of the three viewports. Measurements have no option: OHIF's TMTV mode draws every viewport from a volume, so a Length drawn on the PET shows on the CT too.</p>
+    </div>
+    <div class="col">
+      <span class="tag new">Proposed (6.0): PET over CT</span>
+<pre><code>display.setDefaults({ scope: { measurement: 'frameOfReference' } });</code></pre>
+      <p>Masks cross onto the CT by their built-in scope. This one line lets measurements cross too, as OHIF's TMTV mode shows them in 5.x. Leave it out to keep SUV lengths on the PET.</p>
+    </div>
+  </div>
+  <div class="demo">
+    <p class="small"><strong>Try it:</strong> The PET mask and SUV probe live on dimension group 3. The mask appears on the CT automatically via its built-in scope, while the probe stays on the PET until you allow other-series measurements on the CT (via its <code>⋯</code> viewport menu or the hint in the Findings panel). You can also scrub the PET's dimension groups at the bottom right.</p>
+    <div class="mock" data-layout="petct"></div>
+  </div>
+</section>
+
+<section class="slide" id="s10">
+  <div class="num">10 / 28</div>
+  <h2>Visibility, representation and color</h2>
+  <div class="compare">
+    <div class="col">
+      <span class="tag today">Today (5.x)</span>
+<pre><code>segmentation.config.visibility
+  .setSegmentationRepresentationVisibility(viewportId, specifier, false);
+segmentation.config.color
+  .setSegmentIndexColor('ct-axial', 'liver', 1, [221, 84, 84, 255]);
+segmentation.removeSegmentationRepresentation(viewportId, specifier);</code></pre>
+      <p>Appearance is tied to a per-viewport representation, and segment colors live inside each viewport's own color table.</p>
+    </div>
+    <div class="col">
+      <span class="tag new">Proposed (6.0)</span>
+<pre><code>segmentation.addSegmentations([{
+  segmentationId: 'liver',
+  collectionId: 'reader-a',
+  representation,
+  segments: { 1: { label: 'Liver', color: [221, 84, 84] } },
+}]);
+
+display.setVisible('ct-axial', 'liver', false);
+display.setSegmentVisible('ct-axial', 'liver', 3, false);
+display.setRepresentation('volume-3d', 'liver', SegmentationRepresentations.Labelmap);</code></pre>
+      <p>Color is segment data: one color in every viewport, changed with <code>updateSegmentations</code>, and refused while the segment or its read is locked. Visibility and representation are set per viewport, with the viewport first, and <code>'*'</code> means every viewport. The viewport's record keeps what was set. <code>getViewport</code> returns it and <code>setViewport</code> takes it back, so a save and restore, a layout change or a copy into another viewport keeps the user's hides.</p>
+    </div>
+  </div>
+</section>
+
+<section class="slide" id="s11">
+  <div class="num">11 / 28</div>
+  <h2>Locks: one write gate for every mutation</h2>
+  <div class="compare">
+    <div class="col">
+      <span class="tag today">Today (5.x)</span>
+<pre><code>priorSR.forEach((a) =&gt; annotation.state.addAnnotation(a, FrameOfReferenceUID));
+priorSR.forEach((a) =&gt; annotation.locking.setAnnotationLocked(a.annotationUID, true));</code></pre>
+      <p>The prior has to be locked one annotation at a time. That lock stops tools from grabbing it, but the eraser, <code>removeAnnotation</code>, and undo all bypass it.</p>
+    </div>
+    <div class="col">
+      <span class="tag new">Proposed (6.0)</span>
+<pre><code>annotation.state.addAnnotations(priorSR, { collectionId: 'baseline' });
+collections.setLocked('baseline', true);
+
+display.setViewport('current', { collections: { '*': 'view', 'follow-up': 'edit' } });</code></pre>
+      <p>One call locks the whole collection. It is the app's lock: no undo step, and Ctrl+Z never lifts it. It holds in every viewport, for a panel's delete button and for undo: a step of the prior is held, with every older step on the page, until the app unlocks.</p>
+    </div>
+  </div>
+  <ul>
+    <li><strong>All-or-nothing gate:</strong> Every library write lists what it will change and asks one gate first. Then it writes all of it, or none of it.</li>
+    <li><strong>Clean refusal:</strong> A blocked change never throws. It returns <code>false</code> and fires one <code>CHANGE_REFUSED</code> event.</li>
+    <li><strong>Proactive UI checks:</strong> A panel can call <code>collections.canChange(id)</code> to turn off a delete button before the user clicks it.</li>
+  </ul>
+</section>
+
+<section class="slide" id="s12">
+  <div class="num">12 / 28</div>
+  <h2>Undo: one list for the page, and a lock is a step</h2>
+  <div class="compare">
+    <div class="col">
+      <span class="tag today">Today (5.x)</span>
+<pre><code>public undo() {
+  this.doneEditMemo();
+  DefaultHistoryMemo.undo();
+}</code></pre>
+      <p>This is <code>BaseTool.undo</code> of 5.x. Every step goes to one list for the page, <code>DefaultHistoryMemo</code>: annotation edits, labelmap strokes and the steps an app pushes. OHIF's Ctrl+Z calls <code>DefaultHistoryMemo.undo()</code>. A lock is no step, and Ctrl+Z applies a step on a locked item all the same.</p>
+    </div>
+    <div class="col">
+      <span class="tag new">Proposed (6.0)</span>
+<pre><code>const { DefaultHistoryMemo } = utilities.HistoryMemo;
+
+DefaultHistoryMemo.undo();
+DefaultHistoryMemo.redo();
+
+segmentation.segmentLocking.setSegmentIndexLocked('liver', 1, true, { recordHistory: true });
+collections.setLocked('reader-a', true);</code></pre>
+      <p>6.0 keeps the one list and the two calls of 5.x, so OHIF's undo and redo commands do not change. Ctrl+Z undoes the newest thing on the page, whichever pane is active, and a group is one step. <code>collections</code> has no undo call, and unloading a read with <code>collections.remove</code> empties the list.</p>
+      <p>The third call is a lock the user makes, from a segment's lock icon: one step, which Ctrl+Z takes back. The fourth call is an app's lock, such as a sign-off: no step, and it holds the steps of <code>'reader-a'</code>, and every older step, until the app unlocks.</p>
+    </div>
+  </div>
+  <table>
+    <tr><th>Who sets the lock</th><th>An undo step</th><th>Holds Ctrl+Z</th><th>Ends redo</th></tr>
+    <tr><td>The user, with <code>recordHistory</code></td><td>Yes, when it changes the lock</td><td>No</td><td>Yes</td></tr>
+    <tr><td>Code, with none</td><td>No</td><td>Yes: the steps that list its item or name its collection, and every older step, until code unlocks</td><td>No</td></tr>
+  </table>
+  <p class="small">Example: a Length, a brush stroke of Liver, then the user locks Liver. Ctrl+Z unlocks Liver, the next Ctrl+Z takes back the stroke, and the next removes the Length. A held press changes nothing and fires one <code>CHANGE_REFUSED</code>. An app's lock wins: once code locks what the user locked, Ctrl+Z cannot unlock it.</p>
+</section>
+
+<section class="slide" id="s13">
+  <div class="num">13 / 28</div>
+  <h2>Editing rules: previews, drawings, and navigation</h2>
+  <div><span class="tag new">Proposed (6.0)</span></div>
+  <ul>
+    <li><strong>One press, one thing:</strong> While a mouse button is held, <code>Ctrl+Z</code> and <code>Ctrl+Y</code> do nothing. Otherwise a drawing in progress takes the press first, then a newer step of a preview, then the next step of the list.</li>
+    <li><strong>Preview mode:</strong> When Preview edits are on, brush strokes gather into one preview. <code>Enter</code> accepts them as one undo step, <code>Esc</code> drops the preview, and <code>Ctrl+Z</code> takes back the newest stroke.</li>
+    <li><strong>Multi-click drawings:</strong> A spline or a livewire contour records one undo step when it is completed. While it is in progress, <code>Ctrl+Z</code> takes back its newest node, whichever pane is active, and <code>Ctrl+Y</code> puts it back.</li>
+    <li><strong>Viewport moves:</strong> A move of a view to another slice, plane, series or dimension group settles the preview it leaves and drops a drawing in progress there. A pan or a zoom does not.</li>
+    <li><strong>Cine playback:</strong> A click on a viewport pauses a cine that moves its view. A drag of Window/Level, Pan or Zoom does not.</li>
+    <li><strong>Esc priority:</strong> <code>Esc</code> cancels a drawing in progress first; otherwise it stops a running fill; otherwise it drops the preview.</li>
+    <li><strong>Redo stack:</strong> Any new work ends every redo, a lock the user makes included.</li>
+  </ul>
+  <p class="small">Most of these rules fix bugs of 5.x. The full proposal lists every bug in its Appendix A, and the lock and undo rules run as a model outside the library.</p>
+</section>
+
+<section class="slide" id="s14">
+  <div class="num">14 / 28</div>
+  <h2>Querying what a viewport displays</h2>
+  <div class="compare">
+    <div class="col">
+      <span class="tag today">Today (5.x)</span>
+      <ul>
+        <li>Each item kind has its own query API: <code>getViewportSegmentations</code>, <code>getViewportIdsWithSegmentation</code>, and <code>getAnnotations(toolName, element)</code>.</li>
+        <li>Finding every viewport showing an item requires looping over all viewports manually.</li>
+        <li>Apps juggle three <code>SEGMENTATION_REPRESENTATION_*</code> events, with no way to inspect why an item is hidden.</li>
+      </ul>
+    </div>
+    <div class="col">
+      <span class="tag new">Proposed (6.0)</span>
+<pre><code>display.getShown('ct-axial');
+display.getViewportIdsWith(segmentationId);
+display.explain('ct-axial', uid);
+display.store.subscribe(listener);</code></pre>
+      <p>One query API covers every kind. <code>explain()</code> says why an item is shown or hidden, down to the setting that decided it. React components can subscribe through <code>useSyncExternalStore</code>.</p>
+    </div>
+  </div>
+</section>
+
+<section class="slide" id="s15">
+  <div class="num">15 / 28</div>
+  <h2>Multi-read: AI alongside the reader</h2>
+  <div><span class="tag new">Proposed (6.0)</span></div>
+<pre><code>segmentation.addSegmentations([{ segmentationId: 'ai-nodules', collectionId: 'lung-ai', representation: aiLabelmap }]);
+annotation.state.addAnnotations(aiFindings, { collectionId: 'lung-ai' });
+collections.setLocked('lung-ai', true);
+
+segmentation.addSegmentations([{ segmentationId: 'reader-a-nodules', collectionId: 'reader-a', representation: readerLabelmap }]);
+display.setDefaults({ collections: { '*': 'view', 'reader-a': 'edit' } });
+
+annotation.state.copyAnnotations([aiFinding.annotationUID], { collectionId: 'reader-a', recordHistory: true });
+segmentation.copySegment({
+  segmentationId: 'ai-nodules',
+  segmentIndex: 2,
+  toSegmentationId: 'reader-a-nodules',
+  recordHistory: true,
+});</code></pre>
+  <ul>
+    <li>The AI output loads into its own collection (<code>'lung-ai'</code>), and the app locks it, so it can never change.</li>
+    <li>Every viewport shows every collection, and new edits go into <code>'reader-a'</code>.</li>
+    <li>Accepting an AI finding copies it into the reader's read under a new UID. Accepting segment 2 copies its voxels into a new segment of the reader's labelmap.</li>
+    <li>Each copy is one step on the page's undo list. The next <code>Ctrl+Z</code>, whichever viewport is active, takes the newest accept back, and the lock on <code>'lung-ai'</code> holds neither step.</li>
+  </ul>
+  <p class="small">Today (5.x): No way to separate or protect the AI read beyond hiding it in every viewport.</p>
+  <div class="demo">
+    <p class="small"><strong>Try it:</strong> The left viewport draws for Reader A while it shows the locked AI result. Click Accept on the AI finding in the Findings panel to copy it into Reader A's read. The AI result stays as it was.</p>
+    <div class="mock" data-layout="ai"></div>
+  </div>
+</section>
+
+<section class="slide" id="s16">
+  <div class="num">16 / 28</div>
+  <h2>Multi-read: adjudication into a consensus</h2>
+  <div><span class="tag new">Proposed (6.0)</span></div>
+<pre><code>collections.setLocked('reader-a', true);
+collections.setLocked('reader-b', true);
+
+segmentation.addSegmentations([{
+  segmentationId: 'consensus-nodules',
+  collectionId: 'consensus',
+  representation: { type: SegmentationRepresentations.Contour },
+  segments: { 1: { label: 'Nodule' } },
+}]);
+
+display.setViewport('adjudicate', {
+  collections: { 'reader-a': 'view', 'reader-b': 'view', consensus: 'edit' },
+});
+display.setViewport('consensus', { collections: { consensus: 'edit' } });
+
+annotation.state.copyAnnotations(keptUIDs, { collectionId: 'consensus', recordHistory: true });
+segmentation.copySegment({
+  segmentationId: 'reader-b-nodules',
+  segmentIndex: 1,
+  toSegmentationId: 'consensus-nodules',
+  toSegmentIndex: 1,
+  recordHistory: true,
+});</code></pre>
+  <ul>
+    <li>The app locks both reader collections. The consensus segmentation starts with an empty segment 1.</li>
+    <li>The first viewport shows both reads next to the consensus; the second shows the consensus alone.</li>
+    <li>Kept measurements and Reader B's segment 1 are copied into the consensus. A copy only adds: copying Reader A's segment 1 into the same segment adds Reader A's contours next to Reader B's.</li>
+    <li>A copy asks the gate for its target only (<code>'consensus'</code>), so a locked read can always be copied from. One <code>Ctrl+Z</code>, whichever viewport is active, takes back the last copy. A step of a locked read is held, with every older step, until the app unlocks the reads.</li>
+  </ul>
+  <p class="small">Today (5.x): Items have no owner or collection to copy into.</p>
+  <div class="demo">
+    <p class="small"><strong>Try it:</strong> The left viewport shows both readers alongside the consensus, and draws into the consensus. Click Accept on a finding to copy it in. The right viewport shows the consensus on its own.</p>
+    <div class="mock" data-layout="adjudicate"></div>
+  </div>
+</section>
+
+<section class="slide" id="s17">
+  <div class="num">17 / 28</div>
+  <h2>Multi-read: blinded reads and borrowing the pen</h2>
+  <div class="compare">
+    <div class="col">
+      <span class="tag new">Blinded second read (6.0)</span>
+<pre><code>display.setDefaults({ collections: { 'reader-b': 'edit' } });</code></pre>
+      <p>Because <code>'reader-a'</code> is omitted and there is no <code>'*'</code> wildcard, Reader A stays hidden in every viewport, including one the user opens later.</p>
+      <p class="small">Today (5.x): You cannot hide one reader's measurements from a viewport.</p>
+    </div>
+    <div class="col">
+      <span class="tag new">Temporarily edit Reader A in the right viewport (6.0)</span>
+<pre><code>const before = display.getViewport('right');
+
+display.setViewport('right', { collections: { 'reader-b': 'view', 'reader-a': 'edit' } });
+
+display.setViewport('right', { collections: before.collections });</code></pre>
+      <p>The second call replaces only <code>collections</code>. The last call puts back only <code>collections</code>, so eye toggles the user clicked while borrowing stay as they are.</p>
+    </div>
+  </div>
+  <p class="callout">These pieces compose. One page can hold a locked prior, two readers, an AI result and a consensus, each as its own collection. Each viewport says which collections it shows, which it edits, and where new work goes.</p>
+  <div class="demo">
+    <p class="small"><strong>Try it:</strong> Reader A is hidden in both viewports. Click the bottom-left badge to borrow the pen as Reader A in one viewport, then pick Reader B to hand it back.</p>
+    <div class="mock" data-layout="blinded"></div>
+  </div>
+</section>
+
+<section class="slide" id="s17b">
+  <div class="num">18 / 28</div>
+  <h2>Opening a SEG or RTSTRUCT: look first, then load</h2>
+  <div class="compare">
+    <div class="col">
+      <span class="tag today">Today (OHIF master)</span>
+      <p>A double click swaps the pane for a special SEG or RT viewport. It shows the SEG over its own series, alone and read-only, and asks whether to load it. Yes adds it to the other panes.</p>
+<pre><code>await commandsManager.runCommand('hydrateSecondaryDisplaySet', {
+  displaySet: segDisplaySet,
+  viewportId,
+});</code></pre>
+    </div>
+    <div class="col">
+      <span class="tag new">Proposed (6.0)</span>
+      <p>Each SEG is a read of its own. The page lists the reads it shows. The pane names the SEG <code>'view'</code>, so it shows alone and read-only, over the SEG's own series.</p>
+<pre><code>display.setDefaults({ collections: { default: 'edit' } });
+
+display.setViewport('left', { collections: { [segId]: 'view' } });
+
+display.setDefaults({ collections: { default: 'edit', [segId]: 'edit' } });
+display.setViewport('left', { collections: null });</code></pre>
+      <p>The last two lines are the user's Yes. The special viewports go. Opening a SEG first does what Esc does for the pane: it ends a drawing in progress, stops a running fill and drops the preview strokes not yet accepted. Strokes already painted stay. After Yes the SEG can be edited next to the user's own work, and another pane can still show it alone, read-only.</p>
+    </div>
+  </div>
+</section>
+
+<section class="slide" id="s17c">
+  <div class="num">19 / 28</div>
+  <h2>Opening an SR or a PMAP: an ordinary pane too</h2>
+  <div class="compare">
+    <div class="col">
+      <span class="tag today">Today (OHIF master)</span>
+      <p>A double click on a measurement SR swaps the pane for OHIF's SR viewport: the series of the SR's first measurement, at its image, in a tool group of its own, <code>SRToolGroup</code>. That tool group's style dashes the SR's shapes. A parametric map opens in OHIF's PMAP viewport, which mounts the map over its series.</p>
+<pre><code>const dashedLine = { lineDash: '4,4' };
+
+annotation.config.style.setToolGroupToolStyles('SRToolGroup', {
+  [toolNames.DICOMSRDisplay]: dashedLine,
+  SRLength: dashedLine,
+  SRBidirectional: dashedLine,
+});</code></pre>
+    </div>
+    <div class="col">
+      <span class="tag new">Proposed (6.0)</span>
+      <p>The SR opens the same series at the same image in an ordinary pane, still in <code>SRToolGroup</code>. Its stored shapes are a collection of their own, which the collection style dashes and the pane names <code>'view'</code>.</p>
+<pre><code>annotation.config.style.setCollectionStyles(storedId, { lineDash: '4,4' });
+annotation.state.addAnnotation(displayItem, { collectionId: storedId });
+
+const page = display.store.getState().defaults.collections;
+const pageAsView = Object.fromEntries(Object.keys(page).map((id) =&gt; [id, 'view']));
+
+display.setViewport(paneId, { collections: { ...pageAsView, [storedId]: 'view' } });</code></pre>
+      <p>The pane names the page's reads <code>'view'</code> too, so a loaded SEG still shows under the shapes. The badge, the two arrows and the question act as in 5.x, and Yes loads the measurements into the SR's read. A PMAP is an image, so <code>display</code> is not involved: the ordinary pane draws it as a color layer over its series, with the color map, opacity mapping, window, loading text and notice of the PMAP viewport.</p>
+    </div>
+  </div>
+  <ul>
+    <li><strong>A 3D point of an SR names no series:</strong> it shows in every pane of its Frame of Reference, on the slice through it, and looks as in 5.x: a Probe with its pixel position and value.</li>
+    <li><strong>Nothing of 5.x is lost:</strong> when the SR's pane is the only pane on screen, a row click keeps the SR there and moves the pane to the measurement's image. <code>Scoord3dProbe</code> and <code>SRHydrationArrowNavigation</code> (twice), which fail on OHIF's 6.0 branch, pass with the values they expect on OHIF master.</li>
+  </ul>
+</section>
+
+<section class="slide" id="s18">
+  <div class="num">20 / 28</div>
+  <h2>Scope: built-in keys and custom extensions</h2>
+  <div><span class="tag new">Proposed (6.0)</span></div>
+  <p>Beyond Frame of Reference (which Cornerstone always checks), a scope defines what else must match for an item to appear. Two keys are built in:</p>
+  <table>
+    <tr><th>Key</th><th>Item value</th><th>Viewport value</th></tr>
+    <tr><td><code>displaySet</code></td><td>The display set the item was created on</td><td>Each display set shown in the viewport</td></tr>
+    <tr><td><code>dimensionGroup</code></td><td>The dimension group the item was created on</td><td>The dimension group the viewport shows for the item's series</td></tr>
+  </table>
+  <p>Each key takes <code>'same'</code> or <code>'any'</code> (omitted keys default to <code>'any'</code>). Two shorthand names cover the common defaults:</p>
+  <table>
+    <tr><th>Shorthand</th><th>Expands to</th><th>Built-in default for</th></tr>
+    <tr><td><code>'displaySet'</code></td><td><code>{ displaySet: 'same', dimensionGroup: 'same' }</code></td><td>Measurements</td></tr>
+    <tr><td><code>'frameOfReference'</code></td><td><code>{ dimensionGroup: 'same' }</code></td><td>Labelmaps and contours</td></tr>
+  </table>
+  <p><strong>Extensible by apps:</strong> Register custom scope keys without waiting for a Cornerstone release, then reference them in scopes just like built-in keys:</p>
+<pre><code>display.addScopeKey('myKey', (place) =&gt; valueOf(place));
+
+display.setDefaults({ scope: { contour: { myKey: 'same' } } });
+
+display.removeScopeKey('myKey');</code></pre>
+  <ul>
+    <li><strong>Resolver function:</strong> <code>place</code> holds <code>displaySetId</code>, <code>FrameOfReferenceUID</code>, and <code>dimensionGroupNumber</code>. The function reads only <code>place</code> and app data, returning a string, a number, or <code>undefined</code>.</li>
+    <li><strong>Matching rule:</strong> An item produces one value per place; a viewport produces one value per displayed series at its current dimension group. A place passes when its value matches any of the viewport's values.</li>
+    <li><strong>Missing values don't block:</strong> If the item's value is <code>undefined</code>, or none of the viewport's display sets return a value, the key does not restrict display.</li>
+    <li><strong>Caching &amp; refresh:</strong> Results are computed once per display set and dimension group, and cached until the app adds the key again to signal updated data.</li>
+    <li><strong>Hanging-protocol friendly:</strong> Settings stay plain data, so a hanging protocol can name a key before a mode adds it. Until then the key does not restrict. A mode removes its keys when it exits.</li>
+    <li><strong>Reserved names:</strong> A custom key cannot reuse an item kind name, a built-in key name, <code>default</code> or <code>surface</code>.</li>
+  </ul>
+  <p class="small">Custom keys an app might add: point of the heart cycle, sequence type, orientation, or contrast timing. The next two slides walk through three of them on a cardiac MR study.</p>
+</section>
+
+<section class="slide" id="s19">
+  <div class="num">21 / 28</div>
+  <h2>Example: cardiac MR with three custom keys</h2>
+  <div><span class="tag new">Proposed (6.0)</span></div>
+  <p>Consider a cardiac MR study where all four series share one Frame of Reference: a 25-group short-axis cine (<code>'sax'</code>), a 30-group post-contrast short-axis cine (<code>'sax-post'</code>), a four-chamber cine (<code>'lax-4ch'</code>), and a short-axis late-enhancement series (<code>'lge'</code>). The viewports are <code>'sax-cine'</code>, <code>'sax-post-cine'</code>, <code>'lax-4ch-cine'</code> and <code>'lge-sax'</code>. Each cine's dimension groups represent points of the heart cycle. The reader contours the endocardium on <code>'sax'</code> at each group and paints scar tissue on <code>'lge'</code>.</p>
+<pre><code>display.addScopeKey('sequence', (place) =&gt; sequenceTypeOf(place.displaySetId));
+display.addScopeKey('orientation', (place) =&gt; orientationOf(place.displaySetId));
+display.addScopeKey('cyclePoint', (place) =&gt; cyclePointOf(place.displaySetId, place.dimensionGroupNumber));
+
+display.setDefaults({
+  scope: {
+    contour: { sequence: 'same', orientation: 'same', cyclePoint: 'same' },
+    labelmap: { orientation: 'same' },
+  },
+});</code></pre>
+  <table>
+    <tr><th>Key</th><th>Returns</th></tr>
+    <tr><td><code>sequence</code></td><td><code>'cine'</code> or <code>'lge'</code></td></tr>
+    <tr><td><code>orientation</code></td><td><code>'sax'</code> or <code>'lax-4ch'</code></td></tr>
+    <tr><td><code>cyclePoint</code></td><td>The point of the heart cycle (such as <code>'ED'</code> or <code>'ES'</code>), or <code>undefined</code> for non-cine series</td></tr>
+  </table>
+  <p class="small">All three functions are the app's. <code>cyclePointOf</code> reads the trigger times of each cine and names the point of the heart cycle of each group. A new key needs no Cornerstone release.</p>
+</section>
+
+<section class="slide" id="s20">
+  <div class="num">22 / 28</div>
+  <h2>Cardiac MR: what appears in each viewport</h2>
+  <div><span class="tag new">Proposed (6.0)</span></div>
+  <table>
+    <tr><th>Item</th><th><code>sax-cine</code></th><th><code>sax-post-cine</code></th><th><code>lax-4ch-cine</code></th><th><code>lge-sax</code></th></tr>
+    <tr><td>Contour drawn on <code>sax-cine</code> at ES (group 9 of 25)</td><td>Shown on group 9</td><td>Shown on whichever group <code>cyclePointOf</code> maps to <code>'ES'</code> (e.g., group 11 of 30)</td><td>Hidden (different orientation)</td><td>Hidden (different sequence)</td></tr>
+    <tr><td>Scar mask painted on <code>lge-sax</code></td><td>Shown on every group</td><td>Shown on every group</td><td>Hidden (different orientation)</td><td>Shown</td></tr>
+    <tr><td>Length drawn on <code>sax-cine</code> at ED</td><td>Shown on ED</td><td>Hidden (different series)</td><td>Hidden</td><td>Hidden</td></tr>
+  </table>
+  <ul>
+    <li>Contours appear on every short-axis cine at the matching point of the heart cycle, regardless of how many groups each cine has.</li>
+    <li>The built-in <code>dimensionGroup: 'same'</code> could not do row 1: it would pair group 9 with group 9, not with group 11.</li>
+    <li>The <code>orientation</code> key keeps the short-axis scar mask off the four-chamber view.</li>
+    <li>Measurements keep their built-in scope: only their own series, and on a cine, only their own dimension group.</li>
+  </ul>
+  <p><code>display.explain()</code> pinpoints the exact key that hid an item:</p>
+<pre><code>{ shown: false, reason: 'scope', key: 'cyclePoint', value: 'ED', viewportValue: ['ES'] }</code></pre>
+</section>
+
+<section class="slide" id="s21">
+  <div class="num">23 / 28</div>
+  <h2>Examples using built-in keys: diffusion and dynamic PET</h2>
+  <div class="compare">
+    <div class="col">
+      <span class="tag new">Diffusion: one ROI across every b-value (6.0)</span>
+<pre><code>display.setViewport('dwi', {
+  scope: { measurement: { displaySet: 'same', dimensionGroup: 'any' } },
+});</code></pre>
+      <p>The ROI stays on its own series and shows on every b-value. Its statistics are computed at the b-value each viewport shows, and kept per group. On the 6.0 branch they are computed at the group the volume is on, and one cached value serves every group.</p>
+    </div>
+    <div class="col">
+      <span class="tag new">Dynamic PET/CT: a 3D MIP across every group (6.0)</span>
+<pre><code>display.setViewport('mip-3d', {
+  scope: { dimensionGroup: 'any' },
+  representation: SegmentationRepresentations.Labelmap,
+});
+
+renderingEngine.getViewport('mip-3d').setViewReference({ dimensionGroupNumber: 20 });</code></pre>
+      <p>The 3D MIP shows the segmentations of every series and every dimension group of its Frame of Reference, drawn as Labelmaps. It holds a dimension group of its own: the last line keeps it on group 20 while the PET viewports follow the volume. Each PET viewport shows the items of the group it shows, and the CT gets the PET mask by its built-in scope.</p>
+    </div>
+  </div>
+</section>
+
+<section class="slide" id="s21b">
+  <div class="num">24 / 28</div>
+  <h2>Hanging protocols set display and scope</h2>
+  <div class="compare">
+    <div class="col">
+      <span class="tag today">Today (OHIF master)</span>
+      <p>A protocol lists panes and sync groups. A <code>hydrateseg</code> sync group copies a segmentation into the other panes. TMTV draws every pane from a volume, so a PET Length shows on the CT.</p>
+<pre><code>{
+  type: 'hydrateseg',
+  id: 'sameFORId',
+  source: true,
+  target: true,
+  options: { matchingRules: ['sameFOR'] },
+}</code></pre>
+    </div>
+    <div class="col">
+      <span class="tag new">Proposed (6.0)</span>
+      <p>A protocol carries <code>display</code>. OHIF applies it to the page when the protocol becomes active, and a pane's own <code>display</code> when the pane mounts.</p>
+<pre><code>ptCT.display = { scope: { measurement: 'frameOfReference' } };
+
+viewportOptions: {
+  viewportId: 'volume-3d',
+  display: { representation: SegmentationRepresentations.Surface },
+}</code></pre>
+      <p>TMTV and the 4D mode set their measurement scope in their protocols, to keep what OHIF master shows. The <code>hydrateseg</code> sync group goes: scope already shows a segmentation in every pane it fits.</p>
+    </div>
+  </div>
+</section>
+
+<section class="slide" id="s22">
+  <div class="num">25 / 28</div>
+  <h2>API changes: annotations</h2>
+  <table>
+    <tr><th>Today (5.x)</th><th>Proposed (6.0)</th></tr>
+    <tr><td><code>addAnnotation(annotation, element)</code></td><td><code>addAnnotation(annotation, { collectionId?, viewportId? })</code>. It returns the UID, or <code>false</code> if refused.</td></tr>
+    <tr><td><code>getAnnotations(toolName, FrameOfReferenceUID)</code></td><td><code>getAnnotations({ toolName?, collectionId?, FrameOfReferenceUID? })</code> (passing an element still works)</td></tr>
+    <tr><td><code>setAnnotationManager</code>, annotation manager classes and their group key, <code>AnnotationGroup</code></td><td>Removed: one store keyed by UID. Collections take over <code>AnnotationGroup</code>'s role.</td></tr>
+    <tr><td><code>setAnnotationVisibility(uid, visible)</code>, <code>isAnnotationVisible(uid)</code></td><td>Removed in 6.0. Use <code>display.setVisible('*', uid, visible)</code> and <code>display.isVisible('*', uid)</code>; for one viewport, <code>display.setVisible(viewportId, uid, visible)</code></td></tr>
+    <tr><td><code>setAnnotationLocked(uid, locked)</code>, which records no undo step</td><td><code>setAnnotationLocked(uid, locked, { recordHistory? })</code>. With <code>recordHistory</code> it is the user's lock, and one undo step when it changes the lock; with none it is code's lock, which holds the annotation's steps until code unlocks. On a contour of a segmentation it changes nothing: the contour is locked through its segment.</td></tr>
+    <tr><td><code>ANNOTATION_ADDED</code>, for an add with no element, once per viewport of the Frame of Reference whose tool group has the tool</td><td>Fires once per add</td></tr>
+    <tr><td><code>saveAnnotations()</code>, <code>restoreAnnotations(state)</code></td><td>Replaced by a short recipe using <code>getAllAnnotations()</code> and collections</td></tr>
+    <tr><td><code>DefaultHistoryMemo.undo()</code>, <code>redo()</code>, <code>push</code>, <code>startGroupRecording()</code>, <code>endGroupRecording()</code></td><td>Stay, on one undo list for the page, as in 5.x. The library hooks into <code>undo()</code> and <code>redo()</code>: a step under a lock that code set is held, with one <code>CHANGE_REFUSED</code>, and both return <code>true</code> when something moved.</td></tr>
+    <tr><td><em>New</em></td><td><code>copyAnnotations</code> (e.g., copying an AI finding into a reader's read) and <code>setCollectionStyles(collectionId, style)</code> (e.g., "Reader A in light blue")</td></tr>
+  </table>
+</section>
+
+<section class="slide" id="s23">
+  <div class="num">26 / 28</div>
+  <h2>API changes: segmentations</h2>
+  <table>
+    <tr><th>Today (5.x)</th><th>Proposed (6.0)</th></tr>
+    <tr><td><code>addSegmentationRepresentations</code>, <code>addLabelmapRepresentationToViewport(Map)</code></td><td>Removed: <code>collections</code> and <code>scope</code> decide where it appears, and <code>display.setVisible</code> hides it in a viewport</td></tr>
+    <tr><td><code>removeSegmentationRepresentation(s)</code></td><td>Removed: hide via <code>collections</code>, or per viewport with <code>display.setVisible(viewportId, id, false)</code></td></tr>
+    <tr><td><code>setSegmentationRepresentationVisibility</code>, <code>setSegmentIndexVisibility</code></td><td><code>display.setVisible(viewportId, id, visible)</code> and <code>display.setSegmentVisible(viewportId, id, segmentIndex, visible)</code></td></tr>
+    <tr><td>The <code>type</code> of the add (labelmap, contour, surface)</td><td><code>display.setRepresentation(viewportId, id, representation)</code>, or a viewport's <code>representation</code> default</td></tr>
+    <tr><td><code>setSegmentIndexColor(viewportId, …)</code>, <code>addColorLUT</code></td><td>One color per segment, in every viewport: segment data, written with <code>updateSegmentations</code>, and refused while the segment or its read is locked; color tables become internal</td></tr>
+    <tr><td><code>getViewportSegmentations</code>, <code>getViewportIdsWithSegmentation</code></td><td><code>display.getShown(viewportId)</code> and <code>display.getViewportIdsWith(id)</code></td></tr>
+    <tr><td><code>SEGMENTATION_REPRESENTATION_ADDED / _MODIFIED / _REMOVED</code></td><td>Removed: subscribe to <code>display.store</code> instead</td></tr>
+    <tr><td><code>addSegmentations([{ …, config: { segments } }])</code></td><td><code>addSegmentations([{ …, collectionId?, segments? }])</code></td></tr>
+    <tr><td><code>copyContourSegment</code> (contours only)</td><td><code>segmentation.copySegment</code> copies voxels or contours; <code>copyContourSegment</code> stays as its shorthand</td></tr>
+    <tr><td><code>segmentLocking.setSegmentIndexLocked(id, segmentIndex, locked)</code>, which records no undo step</td><td>Takes <code>{ recordHistory? }</code>, as <code>setAnnotationLocked</code> does. OHIF's segment lock icon passes it, so a lock the user makes there is one undo step.</td></tr>
+    <tr><td><code>utilities.segmentation.thresholdSegmentationByRange</code>, which writes nothing or throws</td><td>Deleted. Use <code>thresholdVolumeByRange</code>.</td></tr>
+  </table>
+  <p class="small">Contours have one home, the annotation store, and MPR cuts are drawn from a cache. Each viewport on a 4D series shows and paints its own dimension group.</p>
+</section>
+
+<section class="slide" id="s24">
+  <div class="num">27 / 28</div>
+  <h2>What users notice first</h2>
+  <table>
+    <tr><th></th><th>Today (5.x)</th><th>Proposed (6.0)</th></tr>
+    <tr><td>A measurement and other series</td><td>A measurement drawn on one series shows on another series of its Frame of Reference, in a viewport drawn from the volume.</td><td>It shows on its own series, unless the viewport's scope says <code>'frameOfReference'</code>.</td></tr>
+    <tr><td>A measurement on a 4D series</td><td>It shows on every dimension group of a viewport drawn from the volume.</td><td>It shows on its own dimension group.</td></tr>
+    <tr><td>A measurement and other planes</td><td>From 5.10.0, a Length drawn on an axial slice also shows in a sagittal and a coronal pane, on the slice through its first click.</td><td>A measurement shows only on the plane it was drawn on.</td></tr>
+    <tr><td>A segmentation in a 3D viewport</td><td>The type an app passes to the add decides how it is drawn, and in one narrow case a 3D viewport draws contour lines.</td><td>It is drawn as a Surface or as a Labelmap, as the viewport's <code>representation</code> setting says. With no setting, a 3D viewport draws surface data only, and it never draws contour lines.</td></tr>
+    <tr><td>Where a segmentation shows</td><td>In each viewport it was added to.</td><td>With the default settings, in every viewport of its Frame of Reference, with no add step: a mask painted on T1 shows on T2.</td></tr>
+    <tr><td>Segment color</td><td>Set per viewport, in a color table that several representations share.</td><td>One color per segment, in every viewport. A locked segment can be neither renamed nor recolored.</td></tr>
+    <tr><td>Locks and undo</td><td>A lock is no step, and Ctrl+Z applies a step on a locked item all the same.</td><td>A lock the user makes is a step that Ctrl+Z takes back. A lock that code sets holds the steps under it until code unlocks.</td></tr>
+    <tr><td>A SEG, an RTSTRUCT, an SR or a PMAP in OHIF</td><td>On OHIF master, it opens in a viewport of its own.</td><td>It opens in an ordinary pane, which shows what the special viewport shows.</td></tr>
+  </table>
+  <p>A viewport with no settings shows every collection, and all of it can be changed, as in 5.x.</p>
+</section>
+
+<section class="slide" id="s25">
+  <div class="num">28 / 28</div>
+  <h2>OHIF migration and rollout order</h2>
+  <ul>
+    <li><strong>OHIF migration:</strong> 22 steps in total, 21 of them needed to run on 6.0. One service alone makes 17 calls to display functions that 6.0 removes or changes. OHIF's first step keeps the user's own work in <code>'default'</code>, opens each SEG or RTSTRUCT as a read of its own, and lets hanging protocols set scope and representation. The SEG, RTSTRUCT, SR and PMAP viewports give way to ordinary panes.</li>
+    <li><strong>Undo in OHIF:</strong> Its two commands stay <code>DefaultHistoryMemo.undo()</code> and <code>redo()</code>. Its segment lock icon and measurement Lock pass <code>recordHistory</code>, so a lock the user makes is an undo step.</li>
+    <li><strong>Order of work:</strong> Tests first → standalone fixes → core, tools, metadata, display and polySeg → removal of the old segmentation display API → examples and docs → OHIF.</li>
+    <li><strong>Decision status:</strong> Section 8.1 of the full proposal lists what is agreed, section 8.2 what is proposed and open to change, and section 8.3 what is still open. The rule over every agreed row: 6.0 is never worse than released 5.x.</li>
+    <li><strong>Model verification:</strong> The lock, undo and scope rules run as an executable model, outside the library: 326 sequences and 1,287 checks, all passing. A search of every order of up to six lock calls, edits, Ctrl+Z and Ctrl+Y finds no order with a problem.</li>
+  </ul>
+  <p>Full proposal: <a href="viewport-display-proposal.html">viewport-display-proposal.html</a></p>
+</section>
+
+<template id="mock-tpl"><style>
+  :host { display: block; }
+  * { box-sizing: border-box; }
+  .app {
+    --bg: #0e1014;
+    --panel: #14171d;
+    --panel-2: #1c2028;
+    --line: rgba(237, 240, 245, 0.10);
+    --line-strong: rgba(237, 240, 245, 0.18);
+    --fg: #edf0f5;
+    --muted: #8b94a4;
+    --accent: #6ba4ff;
+    --a: #5ea3ff;
+    --b: #e6a23c;
+    --ai: #b68bf5;
+    --c: #4cc38a;
+    --font: "IBM Plex Sans", system-ui, -apple-system, sans-serif;
+    --mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+    background: var(--bg);
+    color: var(--fg);
+    border-radius: 14px;
+    overflow: hidden;
+    border: 1px solid var(--line-strong);
+    container-type: inline-size;
+    font: 13px/1.45 var(--font);
+    font-variant-numeric: tabular-nums;
+    display: grid;
+    grid-template-rows: auto 1fr auto;
+  }
+  button { font: inherit; color: inherit; transition: background-color 140ms cubic-bezier(0.22,1,0.36,1), border-color 140ms cubic-bezier(0.22,1,0.36,1), color 140ms cubic-bezier(0.22,1,0.36,1), opacity 140ms cubic-bezier(0.22,1,0.36,1); }
+  button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  svg.i { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+  svg.i.s { width: 14px; height: 14px; }
+
+  /* Top bar */
+  .topbar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 10px 16px; background: var(--panel); border-bottom: 1px solid var(--line); }
+  .brand { font-weight: 500; font-size: 14px; color: var(--fg); margin-right: 4px; }
+  .tools { display: flex; gap: 4px; padding-left: 12px; border-left: 1px solid var(--line); }
+  .tool { width: 32px; height: 32px; display: grid; place-items: center; border-radius: 6px; border: 1px solid transparent; background: transparent; cursor: pointer; color: var(--muted); }
+  .tool:hover { color: var(--fg); background: var(--panel-2); }
+  .tool[aria-pressed="true"] { color: var(--accent); background: rgba(107, 164, 255, 0.12); border-color: rgba(107, 164, 255, 0.32); }
+  .layouts { margin-left: auto; display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12px; }
+  .layout-seg { display: inline-flex; padding: 2px; gap: 2px; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; }
+  .pill { padding: 4px 10px; border-radius: 6px; border: 1px solid transparent; background: transparent; cursor: pointer; color: var(--muted); font-size: 12px; font-weight: 500; }
+  .pill:hover { color: var(--fg); }
+  .pill[aria-pressed="true"] { color: var(--fg); background: var(--panel-2); border-color: var(--line-strong); }
+
+  /* Main workspace */
+  .main { display: grid; grid-template-columns: minmax(0, 1fr) 296px; min-height: 0; }
+  .stage { padding: 8px; display: grid; gap: 8px; align-content: start; }
+  .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .vp { position: relative; background: #000; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  .vp.active { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+  .vp svg.img { display: block; width: 100%; height: auto; }
+  .vp.drawing svg.img { cursor: crosshair; }
+
+  .ov { position: absolute; display: flex; gap: 6px; align-items: center; }
+  .ov.tl { top: 8px; left: 8px; }
+  .ov.tr { top: 8px; right: 8px; }
+  .ov.bl { bottom: 8px; left: 8px; }
+  .ov.br { bottom: 8px; right: 8px; }
+  .series { font-size: 12px; font-weight: 500; color: #dde3ec; text-shadow: 0 1px 2px rgba(0,0,0,0.85); }
+  .series small { color: #9aa3b2; font-family: var(--mono); font-size: 11px; margin-left: 6px; font-weight: 400; }
+  .iconbtn { width: 28px; height: 28px; display: grid; place-items: center; border-radius: 6px; border: 1px solid rgba(255,255,255,0.08); background: rgba(14, 16, 20, 0.72); color: #cfd6e0; cursor: pointer; }
+  .iconbtn:hover { background: rgba(28, 32, 40, 0.92); color: var(--fg); }
+
+  .avatar {
+    position: relative; width: 24px; height: 24px; border-radius: 50%;
+    display: grid; place-items: center; font-size: 10px; font-weight: 600; color: #0e1014;
+    background: var(--col); border: 2px solid var(--col); cursor: pointer; padding: 0;
+  }
+  .avatar.off { background: rgba(14, 16, 20, 0.72); color: var(--col); opacity: 0.65; }
+  .avatar .pen {
+    position: absolute; right: -4px; bottom: -4px; width: 14px; height: 14px; border-radius: 50%;
+    background: #edf0f5; color: #0e1014; display: grid; place-items: center; box-shadow: 0 0 0 2px #000;
+  }
+  .avatar .pen svg { width: 9px; height: 9px; stroke-width: 2.2; }
+
+  .badge {
+    display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px 4px 8px; border-radius: 6px;
+    background: rgba(14, 16, 20, 0.84); border: 1px solid rgba(237, 240, 245, 0.16); cursor: pointer; font-size: 12px; font-weight: 500;
+  }
+  .badge:hover { border-color: rgba(237, 240, 245, 0.30); }
+  .badge .sw { width: 8px; height: 8px; border-radius: 50%; background: var(--col); }
+  .badge.view { color: #b5becc; }
+
+  .scrub { display: flex; gap: 2px; align-items: center; padding: 4px 6px; background: rgba(14, 16, 20, 0.84); border-radius: 8px; border: 1px solid rgba(237, 240, 245, 0.14); }
+  .tick { width: 22px; display: grid; justify-items: center; gap: 3px; cursor: pointer; background: none; border: 0; color: var(--muted); padding: 2px 0; font-size: 10px; }
+  .tick b { display: block; width: 16px; height: 4px; border-radius: 2px; background: #363d4a; }
+  .tick[aria-current="true"] { color: var(--fg); }
+  .tick[aria-current="true"] b { background: var(--accent); }
+  .tick i { display: block; width: 5px; height: 5px; border-radius: 50%; background: var(--col, transparent); }
+  .onion { margin-left: 4px; width: 26px; height: 26px; border-radius: 6px; border: 1px solid transparent; background: none; color: var(--muted); cursor: pointer; display: grid; place-items: center; }
+  .onion:hover { color: var(--fg); }
+  .onion[aria-pressed="true"] { color: var(--accent); border-color: rgba(107, 164, 255, 0.36); background: rgba(107, 164, 255, 0.12); }
+
+  .lbl { font: 500 9.5px var(--mono); fill: currentColor; stroke: #000; stroke-width: 2.6px; paint-order: stroke; stroke-linejoin: round; }
+
+  .menu { position: absolute; z-index: 5; min-width: 224px; background: var(--panel); border: 1px solid var(--line-strong); border-radius: 10px; padding: 6px; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55); }
+  .menu .title { font-size: 12px; font-weight: 500; color: var(--muted); padding: 4px 8px 4px; }
+  .menu .row { display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px 8px; border-radius: 6px; border: 0; background: none; cursor: pointer; text-align: left; font-size: 13px; }
+  .menu .row:hover:not([disabled]) { background: var(--panel-2); }
+  .menu .row[disabled] { opacity: 0.45; cursor: not-allowed; }
+  .menu .row .sw { width: 8px; height: 8px; border-radius: 50%; background: var(--col); flex: none; }
+  .menu .row small { color: var(--muted); margin-left: auto; display: inline-flex; align-items: center; gap: 4px; font-size: 11px; }
+  .menu .check { margin-left: auto; color: var(--accent); }
+  .menu .sep { height: 1px; background: var(--line); margin: 6px 2px; }
+  .switch { margin-left: auto; width: 28px; height: 16px; border-radius: 8px; background: #323845; position: relative; flex: none; }
+  .switch::after { content: ''; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%; background: #d5dce6; transition: transform 140ms cubic-bezier(0.22,1,0.36,1); }
+  .switch.on { background: var(--accent); }
+  .switch.on::after { transform: translateX(12px); background: #0e1014; }
+
+  .toast { min-height: 24px; font-size: 12px; color: #b5becc; padding: 0 4px; display: flex; gap: 8px; align-items: center; }
+  .undo { border: 1px solid var(--line-strong); background: var(--panel-2); color: var(--accent); border-radius: 6px; padding: 2px 8px; font-size: 12px; cursor: pointer; }
+  .vchip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 6px; border: 1px solid rgba(107, 164, 255, 0.36); background: rgba(14, 16, 20, 0.8); color: #dce4f0; font-size: 11px; cursor: pointer; }
+  .vchip:hover { border-color: var(--accent); color: var(--fg); }
+  .vchip span { color: var(--muted); }
+
+  /* Findings panel */
+  .side { background: var(--panel); border-left: 1px solid var(--line); padding: 12px; overflow: auto; display: grid; gap: 8px; align-content: start; }
+  .side-head { display: flex; align-items: baseline; justify-content: space-between; padding: 2px 2px 4px; }
+  .side-head h2 { margin: 0; font-size: 14px; font-weight: 500; }
+  .side-head span { color: var(--muted); font-size: 12px; font-family: var(--mono); }
+  .group { border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--panel-2); }
+  .ghead { display: flex; align-items: center; gap: 8px; padding: 8px 8px 8px 10px; }
+  .ghead .name { display: grid; line-height: 1.25; font-size: 13px; font-weight: 500; }
+  .ghead .name small { color: var(--muted); font-size: 11px; font-weight: 400; }
+  .ghead .actions { margin-left: auto; display: flex; gap: 4px; align-items: center; }
+  .gbtn { width: 28px; height: 26px; border-radius: 6px; border: 1px solid var(--line); background: transparent; color: var(--muted); display: grid; place-items: center; cursor: pointer; }
+  .gbtn:hover { color: var(--fg); border-color: var(--line-strong); }
+  .gbtn.on { color: var(--fg); }
+  .gbtn.pen.on { color: #0e1014; background: var(--col); border-color: var(--col); }
+  .gbtn[disabled] { opacity: 0.35; cursor: not-allowed; }
+  .group.hidden .items { display: none; }
+  .group.hidden .ghead { opacity: 0.72; }
+  .items { border-top: 1px solid var(--line); }
+  .item { display: flex; align-items: center; gap: 8px; padding: 7px 8px 7px 10px; }
+  .item + .item { border-top: 1px solid rgba(237, 240, 245, 0.06); }
+  .item .kind { color: var(--col); display: grid; place-items: center; width: 16px; }
+  .item .text { display: grid; line-height: 1.25; min-width: 0; font-size: 12.5px; }
+  .item .text small { color: var(--muted); font-size: 11px; }
+  .item.dim .text, .item.dim .kind { opacity: 0.48; }
+  .item .end { margin-left: auto; display: flex; gap: 4px; align-items: center; }
+  .hint { border: 1px solid var(--line-strong); background: var(--panel); color: #cfd6e0; border-radius: 6px; padding: 2px 7px; font-size: 11px; cursor: pointer; white-space: nowrap; }
+  .hint:hover { border-color: var(--accent); color: var(--fg); }
+  .accept { border: 1px solid rgba(76, 195, 138, 0.45); color: var(--c); background: rgba(76, 195, 138, 0.08); border-radius: 6px; padding: 2px 7px; font-size: 11px; cursor: pointer; }
+  .accept:hover { background: rgba(76, 195, 138, 0.16); }
+  .eye { width: 26px; height: 24px; border-radius: 6px; border: 0; background: transparent; color: var(--muted); display: grid; place-items: center; cursor: pointer; }
+  .eye:hover { color: var(--fg); background: rgba(255, 255, 255, 0.06); }
+  .eye.off { opacity: 0.45; }
+  .muted { color: var(--muted); }
+
+  /* Under the hood */
+  .dev { margin: 0 8px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
+  .dev summary { cursor: pointer; padding: 10px 12px; color: var(--muted); font-size: 12.5px; font-weight: 500; }
+  .dev summary:hover { color: var(--fg); }
+  .dev-body { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; padding: 0 12px 12px; }
+  .dev h3 { margin: 0 0 6px; font-size: 12px; font-weight: 500; color: var(--muted); }
+  .dev pre { margin: 0; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px; font: 11.5px/1.6 var(--mono); white-space: pre-wrap; word-break: break-word; min-height: 108px; color: #cfd6e0; }
+
+  @container (max-width: 820px) {
+    .main { grid-template-columns: minmax(0, 1fr); }
+    .side { border-left: 0; border-top: 1px solid var(--line); }
+    .dev-body { grid-template-columns: minmax(0, 1fr); }
+  }
+  @container (max-width: 540px) {
+    .grid { grid-template-columns: minmax(0, 1fr); }
+  }
+</style>
+<div class="app">
+  <header class="topbar">
+    <span class="brand">Viewer</span>
+    <div class="tools" role="toolbar" aria-label="Tools">
+      <button class="tool" data-tool="select" aria-pressed="true" title="Select"></button>
+      <button class="tool" data-tool="length" aria-pressed="false" title="Length"></button>
+      <button class="tool" data-tool="brush" aria-pressed="false" title="Brush"></button>
+    </div>
+    <div class="layouts"><span id="layout-name"></span><div class="layout-seg" id="layouts"></div></div>
+  </header>
+
+  <div class="main">
+    <section class="stage">
+      <div class="grid" id="grid"></div>
+      <div class="toast" id="toast" role="status"></div>
+    </section>
+    <aside class="side" id="side" aria-label="Findings"></aside>
+  </div>
+
+  <details class="dev">
+    <summary>Under the hood: the display settings and the calls this viewer makes</summary>
+    <div class="dev-body">
+      <div><h3>Viewport settings</h3><pre id="dev-settings"></pre></div>
+      <div><h3>Last calls</h3><pre id="dev-log"></pre></div>
+    </div>
+  </details>
+</div>
+</template>
+
+<div class="hint">← → or scroll</div>
+
+<script>
+(function () {
+  var slides = Array.prototype.slice.call(document.querySelectorAll('.slide'));
+  function current() {
+    var y = window.scrollY + window.innerHeight / 3;
+    var index = 0;
+    slides.forEach(function (slide, i) {
+      if (slide.offsetTop <= y) {
+        index = i;
+      }
+    });
+    return index;
+  }
+  function go(index) {
+    var target = slides[Math.max(0, Math.min(slides.length - 1, index))];
+    target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+  document.addEventListener('keydown', function (event) {
+    if (event.altKey || event.ctrlKey || event.metaKey) {
+      return;
+    }
+    if (event.composedPath().some((el) => el.classList && el.classList.contains('mock'))) {
+      return;
+    }
+    var keys = { ArrowRight: 1, ArrowDown: 1, PageDown: 1, ' ': 1, ArrowLeft: -1, ArrowUp: -1, PageUp: -1 };
+    if (event.key === 'Home') {
+      event.preventDefault();
+      go(0);
+    } else if (event.key === 'End') {
+      event.preventDefault();
+      go(slides.length - 1);
+    } else if (keys[event.key]) {
+      event.preventDefault();
+      go(current() + keys[event.key]);
+    }
+  });
+})();
+</script>
+<script>
+function mountViewerDemo(host, startLayout) {
+  const root = host.attachShadow({ mode: 'open' });
+  root.append(document.getElementById('mock-tpl').content.cloneNode(true));
+  const I = {
+    select: '<svg class="i" viewBox="0 0 24 24"><path d="M5 3l14 8-6 2-2 6z"/></svg>',
+    length: '<svg class="i" viewBox="0 0 24 24"><path d="M4 18L18 4"/><path d="M4 18l2 2M8 14l2 2M12 10l2 2M16 6l2 2"/></svg>',
+    brush: '<svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2" fill="currentColor"/></svg>',
+    eye: '<svg class="i s" viewBox="0 0 24 24"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>',
+    eyeOff: '<svg class="i s" viewBox="0 0 24 24"><path d="M3 3l18 18"/><path d="M10.6 5.1A11 11 0 0 1 12 5c6.4 0 10 7 10 7a17 17 0 0 1-3.2 4.2M6.2 6.2A17 17 0 0 0 2 12s3.6 7 10 7a10 10 0 0 0 4.3-1"/></svg>',
+    pen: '<svg class="i s" viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16v4z"/></svg>',
+    lock: '<svg class="i s" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>',
+    more: '<svg class="i" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.3" fill="currentColor"/><circle cx="12" cy="12" r="1.3" fill="currentColor"/><circle cx="19" cy="12" r="1.3" fill="currentColor"/></svg>',
+    onion: '<svg class="i" viewBox="0 0 24 24"><circle cx="9" cy="12" r="6" opacity=".45"/><circle cx="15" cy="12" r="6"/></svg>',
+    ruler: '<svg class="i s" viewBox="0 0 24 24"><path d="M4 18L18 4"/><path d="M7 15l2 2M11 11l2 2M15 7l2 2"/></svg>',
+    mask: '<svg class="i s" viewBox="0 0 24 24"><path d="M12 4c5 0 8 3 8 7s-4 9-8 9-8-4-8-9 3-7 8-7z" fill="currentColor" fill-opacity=".35"/></svg>',
+    ring: '<svg class="i s" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7" stroke-dasharray="3 3"/></svg>',
+    check: '<svg class="i s" viewBox="0 0 24 24"><path d="M5 12l5 5 9-10"/></svg>',
+  };
+
+  const READINGS = [
+    { id: 'reader-a', name: 'Reader A', short: 'A', col: 'var(--a)', canDraw: startLayout !== 'adjudicate' },
+    { id: 'reader-b', name: 'Reader B', short: 'B', col: 'var(--b)', canDraw: startLayout !== 'adjudicate' },
+    { id: 'lung-ai', name: 'Lung AI', short: 'AI', col: 'var(--ai)', canDraw: false },
+    { id: 'consensus', name: 'Consensus', short: 'C', col: 'var(--c)', canDraw: true },
+  ];
+  const R = Object.fromEntries(READINGS.map((r) => [r.id, r]));
+
+  const SERIES = {
+    ct: { name: 'CT Chest', short: 'CT', frames: 0 },
+    pt: { name: 'PET Dynamic', short: 'PET', frames: 5 },
+  };
+
+  const INITIAL = [
+    { uid: 'len-a', kind: 'measurement', readingId: 'reader-a', series: 'ct', shape: 'line', p: [[85, 102], [111, 116]], label: '14.2 mm', type: 'Length' },
+    { uid: 'len-b', kind: 'measurement', readingId: 'reader-b', series: 'ct', shape: 'line', p: [[84, 121], [112, 124]], label: '15.0 mm', type: 'Length' },
+    { uid: 'ai-1', kind: 'measurement', readingId: 'lung-ai', series: 'ct', shape: 'circle', c: [230, 152], r: 13, label: 'Nodule 0.93', type: 'AI finding' },
+    { uid: 'seg-a', kind: 'labelmap', readingId: 'reader-a', series: 'ct', shape: 'blob', c: [98, 109], r: 9, label: 'Nodule', type: 'Mask' },
+    { uid: 'seg-b', kind: 'labelmap', readingId: 'reader-b', series: 'ct', shape: 'blob', c: [230, 152], r: 8, label: 'Nodule', type: 'Mask' },
+    { uid: 'pet-mask', kind: 'labelmap', readingId: 'reader-a', series: 'pt', frame: 3, shape: 'blob', c: [205, 92], r: 10, label: 'Uptake', type: 'Mask · group 3' },
+    { uid: 'suv', kind: 'measurement', readingId: 'reader-a', series: 'pt', frame: 3, shape: 'circle', c: [205, 92], r: 13, label: 'SUV 6.1', type: 'Probe · group 3' },
+  ];
+
+  const LAYOUTS = {
+    readers: {
+      name: 'Compare readers',
+      vps: {
+        left: { series: 'ct', readings: { 'reader-a': 'edit' } },
+        right: { series: 'ct', readings: { 'reader-b': 'edit' } },
+      },
+    },
+    ai: {
+      name: 'AI next to the reader',
+      vps: {
+        left: { series: 'ct', readings: { 'reader-a': 'edit', 'reader-b': 'view', 'lung-ai': 'view' } },
+        right: { series: 'ct', readings: { 'reader-a': 'edit', 'reader-b': 'view', 'lung-ai': 'view' } },
+      },
+    },
+    adjudicate: {
+      name: 'Adjudicate',
+      vps: {
+        left: { series: 'ct', readings: { 'reader-a': 'view', 'reader-b': 'view', consensus: 'edit' } },
+        right: { series: 'ct', readings: { consensus: 'edit' } },
+      },
+    },
+    blinded: {
+      name: 'Blinded second read',
+      vps: {
+        left: { series: 'ct', readings: { 'reader-b': 'edit' } },
+        right: { series: 'ct', readings: { 'reader-b': 'edit' } },
+      },
+    },
+    petct: {
+      name: 'PET/CT · 4D',
+      vps: {
+        left: { series: 'ct', readings: { 'reader-a': 'edit' } },
+        right: { series: 'pt', frame: 3, readings: { 'reader-a': 'edit' } },
+      },
+    },
+  };
+
+  let items, V, layout;
+  let active = 'left';
+  let tool = 'select';
+  let menu = null;
+  let calls = [];
+  let n = 0;
+
+  function load(key) {
+    layout = key;
+    items = structuredClone(INITIAL);
+    V = {};
+    for (const [id, cfg] of Object.entries(LAYOUTS[key].vps)) {
+      V[id] = {
+        series: cfg.series,
+        frame: SERIES[cfg.series].frames ? cfg.frame || 1 : undefined,
+        readings: { ...cfg.readings },
+        linked: !!cfg.linked,
+        hidden: new Set(),
+      };
+    }
+    calls = [];
+    menu = null;
+    active = 'left';
+    root.getElementById('layout-name').textContent = LAYOUTS[key].name;
+    render();
+  }
+
+  const drawingAs = (id) => Object.keys(V[id].readings).find((r) => V[id].readings[r] === 'edit') || null;
+
+  function check(o, id) {
+    const vp = V[id];
+    if (!(o.readingId in vp.readings)) return { shown: false, why: 'reading' };
+    if (vp.hidden.has(o.uid)) return { shown: false, why: 'item' };
+    if (o.kind === 'measurement' && !vp.linked && o.series !== vp.series) return { shown: false, why: 'series' };
+    if (o.frame !== undefined && SERIES[vp.series].frames && o.frame !== vp.frame) return { shown: false, why: 'frame' };
+    return { shown: true, editable: vp.readings[o.readingId] === 'edit' };
+  }
+
+  function render() {
+    root.getElementById('grid').innerHTML = Object.keys(V).map(viewportHtml).join('');
+    renderSide();
+    renderDev();
+  }
+
+  function viewportHtml(id) {
+    const vp = V[id];
+    const s = SERIES[vp.series];
+    const draw = drawingAs(id);
+    const present = new Set([...items.map((o) => o.readingId), ...Object.values(V).flatMap((v) => Object.keys(v.readings))]);
+    const avatars = READINGS.filter((r) => present.has(r.id)).map((r) => {
+      const on = r.id in vp.readings;
+      const isDraw = r.id === draw;
+      return `<button class="avatar ${on ? '' : 'off'}" style="--col:${r.col}" data-act="toggle-reading" data-vp="${id}" data-reading="${r.id}"
+        title="${r.name}: ${on ? 'shown' : 'hidden'} here${isDraw ? ', drawing' : ''}. Click to ${on ? 'hide' : 'show'}.">${r.short}${isDraw ? `<span class="pen">${I.pen}</span>` : ''}</button>`;
+    }).join('');
+    const badge = draw
+      ? `<button class="badge" style="--col:${R[draw].col}" data-act="open-draw" data-vp="${id}"><span class="sw"></span>${I.pen} ${R[draw].name}</button>`
+      : `<button class="badge view" data-act="open-draw" data-vp="${id}">${I.eye} View only</button>`;
+    const scrub = s.frames ? scrubHtml(id) : '';
+    const others = linkedNames(id);
+    const linkedChip = vp.linked
+      ? `<button class="vchip" data-act="linked-off" data-vp="${id}" title="Also shows measurements drawn on ${others}. Click to turn off.">+ ${others} findings <span aria-hidden="true">✕</span></button>`
+      : '';
+    return `
+      <div class="vp ${id === active ? 'active' : ''} ${tool !== 'select' ? 'drawing' : ''}" data-vp-root="${id}">
+        <svg class="img" viewBox="0 0 320 250" data-img="${id}" role="img" aria-label="${s.name}">
+          ${vp.series === 'pt' ? petImage(id, vp.frame) : ctImage()}
+          ${items.map((o) => { const st = check(o, id); return st.shown ? itemSvg(o, st) : ''; }).join('')}
+        </svg>
+        <div class="ov tl">
+          <button class="iconbtn" data-act="open-more" data-vp="${id}" title="Viewport options">${I.more}</button>
+          <span class="series">${s.name}<small>${vp.frame ? `group ${vp.frame}/${s.frames} · ` : ''}142/310</small></span>
+          ${linkedChip}
+        </div>
+        <div class="ov tr">${avatars}</div>
+        <div class="ov bl">${badge}</div>
+        ${scrub ? `<div class="ov br">${scrub}</div>` : ''}
+        ${menu && menu.vp === id ? menuHtml(id) : ''}
+      </div>`;
+  }
+
+  function scrubHtml(id) {
+    const vp = V[id];
+    const ticks = Array.from({ length: SERIES[vp.series].frames }, (_, i) => {
+      const f = i + 1;
+      const found = items.find((o) => o.series === vp.series && o.frame === f && o.readingId in vp.readings);
+      return `<button class="tick" data-act="frame" data-vp="${id}" data-frame="${f}" aria-current="${f === vp.frame}" title="Dimension group ${f}"
+        style="${found ? `--col:${R[found.readingId].col}` : ''}"><b></b><i></i></button>`;
+    }).join('');
+    return `<div class="scrub">${ticks}</div>`;
+  }
+
+  function menuHtml(id) {
+    const vp = V[id];
+    if (menu.type === 'draw') {
+      const draw = drawingAs(id);
+      const rows = READINGS.map((r) => r.canDraw
+        ? `<button class="row" data-act="set-draw" data-vp="${id}" data-reading="${r.id}"><span class="sw" style="--col:${r.col}"></span>${r.name}${r.id === draw ? `<span class="check">${I.check}</span>` : ''}</button>`
+        : `<button class="row" disabled><span class="sw" style="--col:${r.col}"></span>${r.name}<small>${I.lock} read only</small></button>`).join('');
+      return `<div class="menu" style="left:8px; bottom:44px">
+        <div class="title">New findings go to</div>${rows}
+        <div class="sep"></div>
+        <button class="row" data-act="set-draw" data-vp="${id}" data-reading="">${I.eye} View only${!draw ? `<span class="check">${I.check}</span>` : ''}</button>
+      </div>`;
+    }
+    return `<div class="menu" style="left:8px; top:42px">
+      <div class="title">Show series</div>
+      ${Object.entries(SERIES).map(([k, s]) => `<button class="row" data-act="series" data-vp="${id}" data-series="${k}">${s.name}${k === vp.series ? `<span class="check">${I.check}</span>` : ''}</button>`).join('')}
+      <div class="sep"></div>
+      <div class="title">Also show</div>
+      <button class="row" data-act="linked" data-vp="${id}">Measurements of other series<span class="switch ${vp.linked ? 'on' : ''}"></span></button>
+    </div>`;
+  }
+
+  function ctImage() {
+    return `<rect width="320" height="250" fill="#000"/>
+      <ellipse cx="160" cy="130" rx="130" ry="92" fill="#525252"/>
+      <ellipse cx="160" cy="130" rx="120" ry="84" fill="#464646"/>
+      <ellipse cx="103" cy="118" rx="46" ry="58" fill="#151515"/>
+      <ellipse cx="217" cy="118" rx="46" ry="58" fill="#151515"/>
+      <ellipse cx="163" cy="146" rx="27" ry="23" fill="#666666"/>
+      <circle cx="160" cy="200" r="14" fill="#c8c8c8"/>
+      <circle cx="98" cy="109" r="6" fill="#8b8b8b"/>
+      <circle cx="230" cy="152" r="5" fill="#858585"/>
+      <circle cx="205" cy="92" r="4" fill="#7a7a7a"/>`;
+  }
+
+  function petImage(id, frame) {
+    return `<defs><radialGradient id="hot-${id}">
+        <stop offset="0" stop-color="#fff2b0"/><stop offset="0.35" stop-color="#ffb347"/>
+        <stop offset="0.75" stop-color="#d9480f" stop-opacity="0.7"/><stop offset="1" stop-color="#d9480f" stop-opacity="0"/>
+      </radialGradient></defs>
+      <rect width="320" height="250" fill="#000"/>
+      <ellipse cx="160" cy="130" rx="130" ry="92" fill="#140904" stroke="#2c1508" stroke-width="2"/>
+      <circle cx="163" cy="146" r="26" fill="url(#hot-${id})" opacity="0.8"/>
+      <circle cx="205" cy="92" r="${8 + frame * 2}" fill="url(#hot-${id})" opacity="${(0.25 + frame * 0.15).toFixed(2)}"/>
+      <circle cx="98" cy="109" r="9" fill="url(#hot-${id})" opacity="0.35"/>`;
+  }
+
+  function itemSvg(o, st) {
+    const col = R[o.readingId].col;
+    const g = (inner) => `<g style="color:${col}" opacity="${st.nearby ? 0.4 : 1}"><title>${R[o.readingId].name} · ${o.label}${st.nearby ? ' · nearby frame' : ''}</title>${inner}</g>`;
+    const dash = st.nearby ? 'stroke-dasharray="3 3"' : '';
+    const h = (x, y) => (st.editable && !st.nearby ? `<rect x="${x - 3}" y="${y - 3}" width="6" height="6" fill="none" stroke="currentColor" stroke-width="1.3"/>` : '');
+    if (o.shape === 'blob') {
+      return g(`<ellipse cx="${o.c[0]}" cy="${o.c[1]}" rx="${o.r * 1.15}" ry="${o.r}" fill="currentColor" fill-opacity="${st.nearby ? 0.15 : 0.35}" stroke="currentColor" stroke-width="1.2" ${dash}/>`);
+    }
+    if (o.shape === 'circle') {
+      return g(`<circle cx="${o.c[0]}" cy="${o.c[1]}" r="${o.r}" fill="none" stroke="currentColor" stroke-width="1.4" stroke-dasharray="3 3"/>${h(o.c[0], o.c[1] - o.r)}
+        <text class="lbl" x="${o.c[0] + o.r + 4}" y="${o.c[1] + o.r + 8}">${o.label}</text>`);
+    }
+    const [[x1, y1], [x2, y2]] = o.p;
+    return g(`<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="currentColor" stroke-width="1.6" ${dash}/>
+      ${st.editable && !st.nearby ? h(x1, y1) + h(x2, y2) : `<circle cx="${x1}" cy="${y1}" r="2" fill="currentColor"/><circle cx="${x2}" cy="${y2}" r="2" fill="currentColor"/>`}
+      <text class="lbl" x="${Math.max(x1, x2) + 5}" y="${Math.min(y1, y2) - 3}">${o.label}</text>`);
+  }
+
+  function renderSide() {
+    const vp = V[active];
+    const draw = drawingAs(active);
+    const groups = READINGS.map((r) => {
+      const mine = items.filter((o) => o.readingId === r.id);
+      if (!mine.length && r.id !== draw && !(r.id in vp.readings)) return '';
+      const on = r.id in vp.readings;
+      const isDraw = r.id === draw;
+      const shownCount = mine.filter((o) => check(o, active).shown).length;
+      const sub = isDraw ? 'drawing here' : on ? `${shownCount} of ${mine.length} in view` : 'hidden in this view';
+      return `<div class="group ${on ? '' : 'hidden'}">
+        <div class="ghead">
+          <span class="avatar" style="--col:${r.col}; cursor:default">${r.short}</span>
+          <span class="name">${r.name}<small>${sub}</small></span>
+          <span class="actions">
+            <button class="gbtn ${on ? 'on' : ''}" data-act="toggle-reading" data-vp="${active}" data-reading="${r.id}" title="${on ? 'Hide' : 'Show'} in this view">${on ? I.eye : I.eyeOff}</button>
+            <button class="gbtn pen ${isDraw ? 'on' : ''}" style="--col:${r.col}" data-act="set-draw" data-vp="${active}" data-reading="${isDraw ? '' : r.id}"
+              ${r.canDraw ? '' : 'disabled'} title="${r.canDraw ? (isDraw ? 'Stop drawing (view only)' : `Draw as ${r.name} here`) : 'Read-only result'}">${r.canDraw ? I.pen : I.lock}</button>
+          </span>
+        </div>
+        <div class="items">${mine.map((o) => itemRow(o, draw)).join('') || '<div class="item muted">No findings yet</div>'}</div>
+      </div>`;
+    }).join('');
+
+    root.getElementById('side').innerHTML = `
+      <div class="side-head"><h2>Findings</h2><span>${active} · ${SERIES[vp.series].name}</span></div>
+      ${groups}`;
+  }
+
+  function itemRow(o, draw) {
+    const st = check(o, active);
+    const vp = V[active];
+    const kindIcon = o.shape === 'blob' ? I.mask : o.shape === 'circle' ? I.ring : I.ruler;
+    let hint = '';
+    if (!st.shown && st.why === 'series') hint = `<button class="hint" data-act="linked-on" data-vp="${active}" title="Drawn on ${SERIES[o.series].name}. Show linked findings here.">Show ${SERIES[o.series].short} findings</button>`;
+    if (!st.shown && st.why === 'frame') hint = `<button class="hint" data-act="frame" data-vp="${active}" data-frame="${o.frame}">Group ${o.frame} · Go</button>`;
+    const canAccept = draw && o.readingId !== draw && st.shown && !o.accepted && (draw === 'consensus' || !R[o.readingId].canDraw);
+    const accept = canAccept ? `<button class="accept" data-act="accept" data-uid="${o.uid}">Accept</button>` : '';
+    const accepted = o.accepted ? `<span class="muted" title="Copied">${I.check}</span>` : '';
+    const eyeOn = !vp.hidden.has(o.uid);
+    return `<div class="item ${st.shown ? '' : 'dim'}" style="--col:${R[o.readingId].col}">
+      <span class="kind">${kindIcon}</span>
+      <span class="text">${o.label}<small>${o.type}${st.shown && o.series !== vp.series ? ` · from ${SERIES[o.series].short}` : ''}</small></span>
+      <span class="end">${hint}${accept}${accepted}
+        <button class="eye ${eyeOn ? '' : 'off'}" data-act="item-eye" data-uid="${o.uid}" title="${eyeOn ? 'Hide' : 'Show'} in this view">${eyeOn ? I.eye : I.eyeOff}</button>
+      </span>
+    </div>`;
+  }
+
+  const q = (k) => (/^[a-z][a-zA-Z0-9]*$/.test(k) ? k : `'${k}'`);
+  const readingsCode = (r) => `{ ${Object.entries(r).map(([k, v]) => `${q(k)}: '${v}'`).join(', ')} }`;
+
+  function renderDev() {
+    root.getElementById('dev-settings').textContent = Object.entries(V).map(([id, vp]) => {
+      const lines = [`display.setViewport('${id}', {`, `  collections: ${readingsCode(vp.readings)},`];
+      if (vp.linked) lines.push(`  scope: { measurement: 'frameOfReference' },`);
+      lines.push('});');
+      for (const uid of vp.hidden) {
+        lines.push(`display.setVisible('${id}', '${uid}', false);`);
+      }
+      return lines.join('\n');
+    }).join('\n\n');
+    root.getElementById('dev-log').textContent = calls.length ? calls.join('\n') : '// Use the viewer to see its calls here.';
+  }
+
+  const log = (line) => { calls.unshift(line); calls = calls.slice(0, 10); };
+  const logReadings = (id) => log(`display.setViewport('${id}', { collections: ${readingsCode(V[id].readings)} });`);
+  const logScope = (id) => log(`display.setViewport('${id}', { scope: { measurement: ${V[id].linked ? "'frameOfReference'" : 'null'} } });`);
+
+  function toast(text, undo) {
+    const el = root.getElementById('toast');
+    el.textContent = text;
+    if (undo) {
+      const b = document.createElement('button');
+      b.className = 'undo';
+      b.textContent = 'Undo';
+      b.addEventListener('click', () => { undo(); el.textContent = ''; render(); });
+      el.append(b);
+    }
+    clearTimeout(toast.t);
+    toast.t = setTimeout(() => (el.textContent = ''), 6000);
+  }
+
+  const linkedNames = (id) => Object.entries(SERIES).filter(([k]) => k !== V[id].series).map(([, s]) => s.short).join(', ');
+
+  function act(a, el) {
+    const id = el.dataset.vp || active;
+    const vp = V[id];
+    switch (a) {
+      case 'toggle-reading': {
+        const r = el.dataset.reading;
+        if (r in vp.readings) {
+          const wasDrawing = vp.readings[r] === 'edit';
+          delete vp.readings[r];
+          if (wasDrawing) toast(`${id}: ${R[r].name} hidden; this viewport is now view only.`);
+        } else {
+          vp.readings[r] = 'view';
+        }
+        logReadings(id);
+        break;
+      }
+      case 'open-draw':
+      case 'open-more':
+        menu = menu && menu.vp === id && menu.type === (a === 'open-draw' ? 'draw' : 'more') ? null : { vp: id, type: a === 'open-draw' ? 'draw' : 'more' };
+        active = id;
+        break;
+      case 'set-draw': {
+        const r = el.dataset.reading || null;
+        if (vp.before && r === vp.before.pen) {
+          vp.readings = vp.before.readings;
+          vp.before = null;
+        } else {
+          if (!vp.before && drawingAs(id) && r !== drawingAs(id)) vp.before = { pen: drawingAs(id), readings: { ...vp.readings } };
+          Object.keys(vp.readings).forEach((k) => { if (vp.readings[k] === 'edit') vp.readings[k] = 'view'; });
+          if (r) vp.readings[r] = 'edit';
+        }
+        menu = null;
+        logReadings(id);
+        break;
+      }
+      case 'series':
+        vp.series = el.dataset.series;
+        vp.frame = SERIES[vp.series].frames ? 1 : undefined;
+        menu = null;
+        break;
+      case 'linked':
+        vp.linked = !vp.linked;
+        logScope(id);
+        break;
+      case 'linked-on':
+        vp.linked = true;
+        logScope(id);
+        toast(`${id} now shows linked ${linkedNames(id)} findings.`, () => { V[id].linked = false; logScope(id); });
+        break;
+      case 'linked-off':
+        vp.linked = false;
+        logScope(id);
+        toast(`${id} shows only ${SERIES[vp.series].short} findings again.`, () => { V[id].linked = true; logScope(id); });
+        break;
+      case 'frame':
+        if (SERIES[vp.series].frames) vp.frame = Number(el.dataset.frame);
+        break;
+      case 'item-eye': {
+        const uid = el.dataset.uid;
+        const o = items.find((i) => i.uid === uid);
+        const hide = !vp.hidden.has(uid);
+        if (hide) vp.hidden.add(uid); else vp.hidden.delete(uid);
+        log(`display.setVisible('${id}', '${uid}', ${hide ? 'false' : 'null'});`);
+        break;
+      }
+      case 'accept': {
+        const o = items.find((i) => i.uid === el.dataset.uid);
+        const target = drawingAs(active);
+        if (!target) break;
+        o.accepted = true;
+        n += 1;
+        items.push({ ...structuredClone(o), uid: `c-${n}`, readingId: target, accepted: false });
+        log(o.kind === 'labelmap'
+          ? `segmentation.copySegment({ segmentationId: '${o.uid}', segmentIndex: 1, toSegmentationId: '${target}-nodules', recordHistory: true });`
+          : `annotation.state.copyAnnotations(['${o.uid}'], { collectionId: '${target}', recordHistory: true });`);
+        toast(`Copied into ${R[target].name}. ${R[o.readingId].name}'s finding is unchanged.`);
+        break;
+      }
+    }
+    render();
+  }
+
+  function drawAt(id, svg, evt) {
+    const draw = drawingAs(id);
+    if (!draw) {
+      toast(`${id} is view only. Pick whose read to draw into from the bottom-left badge.`);
+      return;
+    }
+    const rect = svg.getBoundingClientRect();
+    const x = ((evt.clientX - rect.left) / rect.width) * 320;
+    const y = ((evt.clientY - rect.top) / rect.height) * 250;
+    const vp = V[id];
+    n += 1;
+    if (tool === 'length') {
+      items.push({ uid: `new-${n}`, kind: 'measurement', readingId: draw, series: vp.series, frame: vp.frame, shape: 'line', p: [[x - 13, y + 7], [x + 13, y - 7]], label: `${(8 + Math.random() * 12).toFixed(1)} mm`, type: 'Length' });
+      log(`annotation.state.addAnnotation(length, { viewportId: '${id}' });`);
+    } else {
+      items.push({ uid: `paint-${n}`, kind: 'labelmap', readingId: draw, series: vp.series, frame: vp.frame, shape: 'blob', c: [x, y], r: 7, label: 'Painted region', type: 'Mask' });
+      log(`// the brush in ${id} paints ${R[draw].name}'s segmentation`);
+    }
+    toast(`Added to ${R[draw].name}. Shown wherever ${R[draw].name} is listed.`);
+  }
+
+  root.addEventListener('click', (evt) => {
+    const el = evt.target.closest('[data-act]');
+    if (el && !el.disabled) {
+      evt.stopPropagation();
+      act(el.dataset.act, el);
+      return;
+    }
+    const vpEl = evt.target.closest('[data-vp-root]');
+    if (vpEl) {
+      const id = vpEl.dataset.vpRoot;
+      const svg = evt.target.closest('svg.img');
+      active = id;
+      if (menu) menu = null;
+      else if (svg && tool !== 'select') drawAt(id, svg, evt);
+      render();
+      return;
+    }
+    if (menu && !evt.target.closest('.menu')) {
+      menu = null;
+      render();
+    }
+  });
+
+  root.querySelectorAll('[data-tool]').forEach((b) => {
+    b.innerHTML = I[b.dataset.tool];
+    b.addEventListener('click', () => {
+      tool = b.dataset.tool;
+      root.querySelectorAll('[data-tool]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+      render();
+    });
+  });
+
+  const layoutsEl = root.getElementById('layouts');
+  const reset = document.createElement('button');
+  reset.className = 'pill';
+  reset.textContent = 'Reset';
+  reset.addEventListener('click', () => load(layout));
+  layoutsEl.append(reset);
+  load(startLayout);
+}
+
+document.querySelectorAll('.mock[data-layout]').forEach((host) => mountViewerDemo(host, host.dataset.layout));
+</script>
+</body>
+</html>
