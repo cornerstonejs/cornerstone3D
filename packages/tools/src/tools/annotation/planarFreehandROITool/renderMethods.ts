@@ -26,6 +26,7 @@ function _getRenderingOptions(
   const styleSpecifier: StyleSpecifier = {
     toolGroupId: this.toolGroupId,
     toolName: this.getToolName(),
+    viewport: enabledElement.viewport,
     viewportId: enabledElement.viewport.id,
     annotationUID: annotation.annotationUID,
   };

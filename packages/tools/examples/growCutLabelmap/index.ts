@@ -2,7 +2,8 @@ import type { PlanarViewport, Types } from '@cornerstonejs/core';
 import {
   RenderingEngine,
   Enums,
-  cache,
+  getEnabledElement,
+  utilities,
   volumeLoader,
   displaySetRegistry,
 } from '@cornerstonejs/core';
@@ -183,31 +184,38 @@ addButtonToToolbar({
     this.disabled = true;
     statsElement.innerText = 'Processing...';
 
-    await segmentationUtils.growCut.run(
-      volumeId,
-      segmentationId,
-      growCutOptions
-    );
-
-    this.disabled = false;
-    statsElement.innerText = `Total time: ${(
-      performance.now() - startTime
-    ).toFixed(2)} ms`;
-
-    segmentation.triggerSegmentationEvents.triggerSegmentationDataModified(
-      segmentationId
-    );
+    try {
+      const segmentIndex =
+        segmentation.segmentIndex.getActiveSegmentIndex(segmentationId);
+      const { viewport } = getEnabledElement(element1);
+      await segmentationUtils.growCut.run(
+        { segmentationId, segmentIndex },
+        {
+          ...growCutOptions,
+          viewport,
+          recordHistory: true,
+        }
+      );
+      statsElement.innerText = `Total time: ${(performance.now() - startTime).toFixed(2)} ms`;
+    } finally {
+      this.disabled = false;
+    }
   },
 });
 
 addButtonToToolbar({
   title: 'Restart',
   onClick: async () => {
-    const labelmapVolume = cache.getVolume(segmentationId);
-    labelmapVolume.voxelManager.clear();
-    segmentation.triggerSegmentationEvents.triggerSegmentationDataModified(
-      segmentationId
-    );
+    const history = utilities.HistoryMemo.DefaultHistoryMemo;
+    history.startGroupRecording();
+    try {
+      for (const index of [1, 2, 3])
+        segmentation.helpers.clearSegmentValue(segmentationId, index, {
+          recordHistory: true,
+        });
+    } finally {
+      history.endGroupRecording();
+    }
   },
 });
 
@@ -361,14 +369,6 @@ async function run() {
       },
     },
   ]);
-
-  const segMap = {
-    [viewportId1]: [{ segmentationId }],
-    [viewportId2]: [{ segmentationId }],
-    [viewportId3]: [{ segmentationId }],
-  };
-  // Add the segmentation representation to the toolgroup
-  await segmentation.addLabelmapRepresentationToViewportMap(segMap);
 
   // Render the image
   renderingEngine.renderViewports([viewportId1, viewportId2, viewportId3]);

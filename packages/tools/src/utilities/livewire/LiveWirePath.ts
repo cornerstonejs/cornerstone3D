@@ -95,6 +95,20 @@ export class LivewirePath {
     return this._controlPointIndexes.length;
   }
 
+  /** Undo a confirmed path segment. The returned action reinstalls its
+   * original pixels without running a new shortest-path search. */
+  public takeLastSegment() {
+    const indexes = this._controlPointIndexes;
+    if (indexes.length < 2)
+      throw new Error('Cannot shorten a path with one node');
+    const last = indexes.pop();
+    const removed = this.pointArray.splice(indexes[indexes.length - 1] + 1);
+    return () => {
+      this.addPoints(removed);
+      indexes.push(last);
+    };
+  }
+
   public removeLastControlPoint(): void {
     if (this._controlPointIndexes.length) {
       this._controlPointIndexes.pop();

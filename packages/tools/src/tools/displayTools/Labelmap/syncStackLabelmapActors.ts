@@ -1,3 +1,4 @@
+import { renderImage } from '../../../display/draft';
 import vtkDataArray from '@kitware/vtk.js/Common/Core/DataArray';
 import vtkImageData from '@kitware/vtk.js/Common/DataModel/ImageData';
 import vtkPiecewiseFunction from '@kitware/vtk.js/Common/DataModel/PiecewiseFunction';
@@ -36,7 +37,7 @@ const cs3dLogger = cornerstoneUtilities.logger.toolsLog.getLogger(
  * of one layer on one image get one UID each, numbered after the first.
  */
 export function getCurrentStackLabelmapImages(
-  viewportId: string,
+  viewportId: string | Types.IViewport,
   segmentationId: string
 ): Array<{ imageId: string; representationUID: string }> {
   const imageIds =
@@ -79,10 +80,10 @@ export function getCurrentStackLabelmapImages(
  * draws its source from its images is cut at the plane of the image on
  * display (`cutsLabelmapOfOtherImages`), not paired, so it has nothing here.
  */
-export function syncStackLabelmapActors(
+export async function syncStackLabelmapActors(
   viewport: PlanarViewport,
   segmentationId: string
-): void {
+): Promise<void> {
   if (
     typeof (viewport as { getCurrentImageId?: () => string })
       .getCurrentImageId !== 'function'
@@ -117,14 +118,14 @@ export function syncStackLabelmapActors(
     (viewport as Types.IViewport).type === Enums.ViewportType.VIDEO;
 
   const labelmapImages = getCurrentStackLabelmapImages(
-    viewport.id,
+    viewport,
     segmentationId
   );
   const representationUIDs = new Set(
     labelmapImages.map(({ representationUID }) => representationUID)
   );
   const labelmapActorEntries =
-    getLabelmapActorEntries(viewport.id, segmentationId) ?? [];
+    getLabelmapActorEntries(viewport, segmentationId) ?? [];
   const staleActorEntries = labelmapActorEntries.filter(
     (actorEntry) =>
       !representationUIDs.has(actorEntry.representationUID as string)
@@ -167,13 +168,14 @@ export function syncStackLabelmapActors(
   const currentOrigin = drawsOnCanvas
     ? undefined
     : viewport.getImageDataMetadata(currentImage).origin;
-  const representation = getSegmentationRepresentations(viewport.id, {
+  const representation = getSegmentationRepresentations(viewport, {
     segmentationId,
     type: SegmentationRepresentations.Labelmap,
   })[0] as LabelmapRepresentation | undefined;
 
+  const mounts: Promise<void>[] = [];
   labelmapImages.forEach(({ imageId: derivedImageId, representationUID }) => {
-    const derivedImage = cache.getImage(derivedImageId);
+    const derivedImage = renderImage(cache.getImage(derivedImageId));
 
     if (!derivedImage) {
       cs3dLogger.warn(
@@ -196,7 +198,7 @@ export function syncStackLabelmapActors(
       const styleReplacement = (actor: unknown) => {
         if (replacesImage) {
           setLabelmapColorAndOpacity(
-            viewport.id,
+            viewport,
             {
               uid: representationUID,
               actor,
@@ -209,22 +211,24 @@ export function syncStackLabelmapActors(
       };
 
       if (drawsOnCanvas) {
-        viewport.addImages([
-          {
-            displaySetId: representationUID,
-            imageId: derivedImageId,
-            reference: {
-              kind: 'segmentation',
-              segmentationId,
+        mounts.push(
+          viewport.addImages([
+            {
+              displaySetId: representationUID,
+              imageId: derivedImageId,
+              reference: {
+                kind: 'segmentation',
+                segmentationId,
+                representationUID,
+                labelmapId: derivedImage.imageId,
+              },
               representationUID,
-              labelmapId: derivedImage.imageId,
+              // FIDELITY-STATE-9: labelmap overlay actors are out of fidelity scope.
+              excludeFromFidelity: true,
+              callback: ({ imageActor }) => styleReplacement(imageActor),
             },
-            representationUID,
-            // FIDELITY-STATE-9: labelmap overlay actors are out of fidelity scope.
-            excludeFromFidelity: true,
-            callback: ({ imageActor }) => styleReplacement(imageActor),
-          },
-        ]);
+          ])
+        );
       } else {
         const { dimensions, spacing, direction } =
           viewport.getImageDataMetadata(derivedImage);
@@ -247,29 +251,31 @@ export function syncStackLabelmapActors(
         imageData.getPointData().setScalars(scalarArray);
         imageData.modified();
 
-        viewport.addImages([
-          {
-            displaySetId: representationUID,
-            imageId: derivedImageId,
-            reference: {
-              kind: 'segmentation',
-              segmentationId,
+        mounts.push(
+          viewport.addImages([
+            {
+              displaySetId: representationUID,
+              imageId: derivedImageId,
+              reference: {
+                kind: 'segmentation',
+                segmentationId,
+                representationUID,
+                labelmapId: derivedImage.imageId,
+              },
               representationUID,
-              labelmapId: derivedImage.imageId,
+              // FIDELITY-STATE-9: labelmap overlay actors are out of fidelity scope.
+              excludeFromFidelity: true,
+              callback: ({ imageActor }) => {
+                imageActor.getMapper().setInputData(imageData);
+                applyInheritedLabelmapStyle(
+                  imageActor as never,
+                  inheritedLabelmapStyle
+                );
+                styleReplacement(imageActor);
+              },
             },
-            representationUID,
-            // FIDELITY-STATE-9: labelmap overlay actors are out of fidelity scope.
-            excludeFromFidelity: true,
-            callback: ({ imageActor }) => {
-              imageActor.getMapper().setInputData(imageData);
-              applyInheritedLabelmapStyle(
-                imageActor as never,
-                inheritedLabelmapStyle
-              );
-              styleReplacement(imageActor);
-            },
-          },
-        ]);
+          ])
+        );
       }
 
       shouldTriggerSegmentationRender ||= !replacesImage;
@@ -294,12 +300,14 @@ export function syncStackLabelmapActors(
     shouldRenderViewport = true;
   });
 
+  if (mounts.length) await Promise.all(mounts);
+  if (viewport.isDestroyed) return;
   if (isVideo && shouldTriggerSegmentationRender) {
     styleVideoLabelmapActors(viewport, segmentationId);
   }
 
   if (shouldTriggerSegmentationRender) {
-    triggerSegmentationRender(viewport.id);
+    triggerSegmentationRender(viewport);
   }
 
   if (shouldRenderViewport) {
@@ -317,7 +325,7 @@ function styleVideoLabelmapActors(
   viewport: Types.IViewport,
   segmentationId: string
 ): void {
-  const representation = getSegmentationRepresentations(viewport.id, {
+  const representation = getSegmentationRepresentations(viewport, {
     segmentationId,
     type: SegmentationRepresentations.Labelmap,
   })[0] as LabelmapRepresentation | undefined;
@@ -326,11 +334,9 @@ function styleVideoLabelmapActors(
     return;
   }
 
-  getLabelmapActorEntries(viewport.id, segmentationId)?.forEach(
-    (actorEntry) => {
-      setLabelmapColorAndOpacity(viewport.id, actorEntry, representation);
-    }
-  );
+  getLabelmapActorEntries(viewport, segmentationId)?.forEach((actorEntry) => {
+    setLabelmapColorAndOpacity(viewport, actorEntry, representation);
+  });
 }
 
 /**

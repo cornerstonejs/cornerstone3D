@@ -426,6 +426,7 @@ const EXPECTED = {
     'other-display-set-3',
     'other-frame-no-image',
     'plane-restriction-3',
+    'points-only', // 6.0 uses the same slice-depth tolerance for every point.
     'range-1-to-3',
     'slice-index-3',
     'slice-index-3-no-display-set',
@@ -443,6 +444,7 @@ const EXPECTED = {
     'other-display-set-3',
     'other-frame-no-image',
     'plane-restriction-3',
+    'points-only', // 6.0 uses the same slice-depth tolerance for every point.
     'range-1-to-3',
     'range-4-to-5',
     'slice-index-3',
@@ -461,6 +463,7 @@ const EXPECTED = {
     'other-display-set-3',
     'other-frame-no-image',
     'plane-restriction-3',
+    'points-only', // 6.0 uses the same slice-depth tolerance for every point.
     'range-1-to-3',
     'slice-index-3',
     'slice-index-3-no-display-set',

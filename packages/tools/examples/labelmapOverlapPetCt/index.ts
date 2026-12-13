@@ -306,14 +306,12 @@ async function run() {
           referencedImageIds: ctImageIds,
         },
       },
-      config: {
-        label: 'PET-CT Segmentation',
-        segmentOrder: [1, 2, 3],
-        segments: {
-          1: { label: 'Segment 1' },
-          2: { label: 'Segment 2' },
-          3: { label: 'Segment 3' },
-        },
+      label: 'PET-CT Segmentation',
+      segmentOrder: [1, 2, 3],
+      segments: {
+        1: { label: 'Segment 1' },
+        2: { label: 'Segment 2' },
+        3: { label: 'Segment 3' },
       },
     },
   ]);
@@ -422,25 +420,10 @@ async function run() {
     })
   );
 
-  // Add segmentation to all viewports (CT and PET)
-  const allViewportIds = [...ctViewportIds, ...ptViewportIds];
-  const segRepMap: Record<string, any[]> = {};
-  allViewportIds.forEach((vpId) => {
-    segRepMap[vpId] = [
-      {
-        segmentationId,
-        type: csToolsEnums.SegmentationRepresentations.Labelmap,
-        config: {
-          useSliceRendering: true,
-        },
-      },
-    ];
-  });
+  cornerstoneTools.display.setStyle('Labelmap', { useSliceRendering: true });
 
-  await segmentation.addLabelmapRepresentationToViewportMap(segRepMap);
-
-  segmentation.config.style.setStyle(
-    { type: csToolsEnums.SegmentationRepresentations.Labelmap },
+  cornerstoneTools.display.setStyle(
+    csToolsEnums.SegmentationRepresentations.Labelmap,
     {
       fillAlpha: 0.45,
       fillAlphaInactive: 0.45,

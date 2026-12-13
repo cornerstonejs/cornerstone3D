@@ -101,8 +101,8 @@ addToggleButtonToToolbar({
       ...instance.configuration,
       centerGapRadius: toggle ? 12 : 0,
     };
-    cornerstoneTools.utilities.triggerAnnotationRenderForViewportIds(
-      viewportIds
+    cornerstoneTools.utilities.triggerAnnotationRender(
+      viewportIds.map((viewportId) => ({ viewportId, renderingEngineId }))
     );
   },
 });

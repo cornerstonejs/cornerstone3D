@@ -1,5 +1,7 @@
 # The cuts, one by one: the owner's decisions
 
+> **6.0 update** — Read the [current design](design.md) and [implementation and verification plan](verification.md) first. The original draft below is retained for its workflow analysis and test cases. Its public names, lock ownership rules, in-place preview storage and schedule have been superseded.
+
 Started 11 December 2026. The owner goes through the cuts of section 11.1 of `implementation-plan.md` one at a time. Each answer is written here first. The plan file is changed once, at the end of the walk, and its round order is checked again then.
 
 ## Decided

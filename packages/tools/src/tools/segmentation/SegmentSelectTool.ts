@@ -4,8 +4,8 @@ import type { Types, PlanarViewport } from '@cornerstonejs/core';
 import { BaseTool } from '../base';
 import type { PublicToolProps, ToolProps, EventTypes } from '../../types';
 import { triggerSegmentationModified } from '../../stateManagement/segmentation/triggerSegmentationEvents';
-import triggerAnnotationRenderForViewportIds from '../../utilities/triggerAnnotationRenderForViewportIds';
-import { getActiveSegmentation } from '../../stateManagement/segmentation/activeSegmentation';
+import triggerAnnotationRender from '../../utilities/triggerAnnotationRender';
+import { getActiveSegmentation } from '../../stateManagement/segmentation/getActiveSegmentation';
 import { setActiveSegmentIndex } from '../../stateManagement/segmentation/segmentIndex';
 import {
   getHoveredContourSegmentationAnnotation,
@@ -132,7 +132,7 @@ class SegmentSelectTool extends BaseTool {
 
     const viewport = enabledElement.viewport as PlanarViewport;
 
-    const activeSegmentation = getActiveSegmentation(viewport.id);
+    const activeSegmentation = getActiveSegmentation(viewport);
 
     if (!activeSegmentation) {
       return;
@@ -190,11 +190,11 @@ class SegmentSelectTool extends BaseTool {
     setActiveSegmentIndex(segmentationId, hoveredSegmentIndex);
 
     const renderingEngine = viewport.getRenderingEngine();
-    const viewportIds = renderingEngine.getViewports().map((v) => v.id);
+    const viewports = renderingEngine.getViewports();
 
     // update states
     triggerSegmentationModified(segmentationId);
-    triggerAnnotationRenderForViewportIds(viewportIds);
+    triggerAnnotationRender(viewports);
   }
 }
 

@@ -115,6 +115,64 @@ describe('playClip on next viewports', () => {
     jest.useRealTimers();
   });
 
+  it('plays, loops and stops panes independently even across engines with the same viewport ID', () => {
+    const volume = makeDynamicVolume('shared', 20);
+    registerVolumes(volume);
+    const panes = [10, 20, undefined].map((group, index) => {
+      const pane = makeViewport({
+        id: 'same',
+        volumeId: 'shared',
+        mode: index === 1 ? 'volume3d' : 'volume',
+      });
+      return {
+        ...pane,
+        element: pane.element as HTMLDivElement,
+        renderingEngineId: 'engine-' + index,
+        getViewState: () => ({ dimensionGroupNumber: group }),
+        setViewState: ({ dimensionGroupNumber }) => {
+          group = dimensionGroupNumber;
+        },
+      };
+    });
+    getEnabledElementMock.mockImplementation((element) => {
+      const viewport = panes.find((pane) => pane.element === element);
+      if (viewport) return { viewport, viewportId: 'same' };
+    });
+    for (const pane of panes) playClip(pane.element, { framesPerSecond: 10 });
+    jest.advanceTimersByTime(100);
+    expect(
+      panes.map((pane) => pane.getViewState().dimensionGroupNumber)
+    ).toEqual([11, 1, undefined]);
+    expect(volume.scroll).toHaveBeenCalledTimes(1);
+    stopClip(panes[0].element);
+    jest.advanceTimersByTime(100);
+    expect(
+      panes.map((pane) => pane.getViewState().dimensionGroupNumber)
+    ).toEqual([11, 2, undefined]);
+    expect(volume.scroll).toHaveBeenCalledTimes(2);
+    stopClip(panes[1].element);
+    stopClip(panes[2].element);
+  });
+
+  it('uses the dynamic layer of a CT/PET fusion and stops if the pane is replaced', () => {
+    const volume = makeDynamicVolume('pt');
+    registerVolumes(makeStaticVolume('ct'), volume);
+    const viewport = makeViewport({ id: 'fusion', volumeId: 'ct' });
+    viewport.getVolumeIds = () => ['ct', 'pt'];
+    const element = mountViewport(viewport);
+    playClip(element, { framesPerSecond: 10 });
+    jest.advanceTimersByTime(100);
+    expect(volume.scroll).toHaveBeenCalledTimes(1);
+    getEnabledElementMock.mockReturnValue({
+      viewport: { ...viewport },
+      viewportId: 'fusion',
+    });
+    jest.advanceTimersByTime(200);
+    expect(volume.scroll).toHaveBeenCalledTimes(1);
+    expect(scrollMock).not.toHaveBeenCalled();
+    stopClip(element);
+  });
+
   it('plays the dimension groups of a 4D volume on a PlanarViewport', () => {
     const volume = makeDynamicVolume('dynamic-volume');
     const viewport = makeViewport({

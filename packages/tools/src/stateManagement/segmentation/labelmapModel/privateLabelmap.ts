@@ -18,15 +18,34 @@ import {
   setSegmentBinding,
 } from './labelmapSegmentBindings';
 import { syncLegacyLabelmapData } from './labelmapPrimaryLayerFields';
+import { segmentationEntry } from '../../../display/targets';
+import {
+  pixelSources,
+  forEachIndex,
+  labelRuns,
+  matchesLabelRuns,
+} from './segmentPixels';
+import {
+  getDynamicLabelmapGroups,
+  isDynamicLabelmapVolume,
+} from './dynamicLabelmapVolume';
 import type { LabelmapRestoreStep } from '../../../utilities/segmentation/createLabelmapMemo';
 
-/** One source->target voxel-manager pair touched by a segment move,
- *  with the indices whose value moved. */
-type MovedVoxels = {
-  source: Types.IVoxelManager<number>;
-  target: Types.IVoxelManager<number>;
-  indices: number[];
-};
+// Work on the backing images of every phase, including when the volume
+// exposes only its current group through imageIds.
+function backingLayer(layer: LabelmapLayer): LabelmapLayer {
+  const volume = layer.volumeId && cache.getVolume(layer.volumeId);
+  if (isDynamicLabelmapVolume(volume)) {
+    const groups = getDynamicLabelmapGroups(volume);
+    return {
+      ...layer,
+      volumeId: undefined,
+      imageIds: groups.flatMap((g) => g.imageIds),
+      referencedImageIds: groups.flatMap((g) => g.referencedImageIds),
+    };
+  }
+  return layer.imageIds?.length ? { ...layer, volumeId: undefined } : layer;
+}
 
 type MoveSegmentToPrivateLabelmapOptions = {
   /** When provided, receives an undo/redo step that reverses/replays the whole
@@ -101,18 +120,10 @@ function createPrivateLabelmap(
   segmentation: Segmentation,
   sourceLabelmap: LabelmapLayer
 ): LabelmapLayer {
-  if (
-    sourceLabelmap.imageIds?.length ||
-    sourceLabelmap.referencedImageIds?.length
-  ) {
-    return createPrivateStackLabelmap(segmentation, sourceLabelmap);
-  }
-
-  if (sourceLabelmap.volumeId) {
-    return createPrivateVolumeLabelmap(segmentation, sourceLabelmap);
-  }
-
-  return createPrivateStackLabelmap(segmentation, sourceLabelmap);
+  const source = backingLayer(sourceLabelmap);
+  return source.volumeId
+    ? createPrivateVolumeLabelmap(segmentation, source)
+    : createPrivateStackLabelmap(segmentation, source);
 }
 
 function moveSegmentToPrivateLabelmap(
@@ -136,63 +147,39 @@ function moveSegmentToPrivateLabelmap(
     return sourceLabelmap;
   }
 
+  const sources = pixelSources(backingLayer(sourceLabelmap));
+  if (!sources)
+    throw new Error('Cannot move a segment with a missing source frame');
   const privateLabelmap = createPrivateLabelmap(segmentation, sourceLabelmap);
-  registerLabelmap(segmentation, privateLabelmap);
-
-  const movedVoxels: MovedVoxels[] = [];
-
-  if (sourceLabelmap.volumeId && privateLabelmap.volumeId) {
-    const sourceVolume = cache.getVolume(sourceLabelmap.volumeId);
-    const targetVolume = cache.getVolume(privateLabelmap.volumeId);
-    const indices: number[] = [];
-    sourceVolume.voxelManager.forEach(({ value, index }) => {
-      if (value !== binding.labelValue) {
-        return;
-      }
-
-      targetVolume.voxelManager.setAtIndex(index, 1);
-      sourceVolume.voxelManager.setAtIndex(index, 0);
-      indices.push(index);
-    });
-    if (indices.length) {
-      movedVoxels.push({
-        source: sourceVolume.voxelManager as Types.IVoxelManager<number>,
-        target: targetVolume.voxelManager as Types.IVoxelManager<number>,
-        indices,
-      });
-    }
-  } else {
-    const sourceImageIds = sourceLabelmap.imageIds ?? [];
-    const targetImageIds = privateLabelmap.imageIds ?? [];
-
-    sourceImageIds.forEach((imageId, imageIndex) => {
-      const sourceImage = cache.getImage(imageId);
-      const targetImage = cache.getImage(targetImageIds[imageIndex]);
-
-      if (!sourceImage || !targetImage) {
-        return;
-      }
-
-      const indices: number[] = [];
-      sourceImage.voxelManager.forEach(({ value, index }) => {
-        if (value !== binding.labelValue) {
-          return;
-        }
-
-        targetImage.voxelManager.setAtIndex(index, 1);
-        sourceImage.voxelManager.setAtIndex(index, 0);
-        indices.push(index);
-      });
-      if (indices.length) {
-        movedVoxels.push({
-          source: sourceImage.voxelManager as Types.IVoxelManager<number>,
-          target: targetImage.voxelManager as Types.IVoxelManager<number>,
-          indices,
-        });
-      }
-    });
+  const targets = pixelSources(privateLabelmap);
+  if (
+    targets?.length !== sources.length ||
+    sources.some(({ pixels }, i) =>
+      pixels.dimensions.some(
+        (size, k) => size !== targets[i].pixels.dimensions[k]
+      )
+    )
+  ) {
+    throw new Error('Missing or incompatible private labelmap frame');
   }
 
+  // Collect all runs before changing one. Moving a voxel while visiting an
+  // RLE row can split or remove the very run being visited.
+  const frames = sources.map((source, i) => {
+    const moved = labelRuns(source.pixels, binding.labelValue);
+    return { source, target: targets[i], moved, after: moved, before: moved };
+  });
+
+  function transfer(undo: boolean) {
+    for (const { source, target, moved } of frames) {
+      forEachIndex(moved, (index) => {
+        target.pixels.setAtIndex(index, undo ? 0 : 1);
+        source.pixels.setAtIndex(index, undo ? binding.labelValue : 0);
+      });
+    }
+  }
+  registerLabelmap(segmentation, privateLabelmap);
+  transfer(false);
   const previousBinding = { ...binding };
   const newBinding = {
     labelmapId: privateLabelmap.labelmapId,
@@ -206,26 +193,74 @@ function moveSegmentToPrivateLabelmap(
   // recorded on the stroke's memo: without it, undo restores voxels but leaves
   // the private layer, its binding, and the bulk-moved voxels behind,
   // stranding the segment outside its history.
+  const entry = segmentationEntry(segmentation.segmentationId);
+  const current = () => (entry ? (entry.data() as Segmentation) : segmentation);
   options.moveStepCallback?.({
-    undo: () => {
-      for (const { source, target, indices } of movedVoxels) {
-        for (const index of indices) {
-          target.setAtIndex(index, 0);
-          source.setAtIndex(index, previousBinding.labelValue);
+    segmentIndex,
+    // The stroke can add pixels after moving, or start painting before it
+    // decides to split. Check the state at the boundary of the entire step.
+    commit() {
+      for (const frame of frames)
+        frame.after = labelRuns(frame.target.pixels, 1);
+    },
+    afterUndo() {
+      for (const frame of frames)
+        frame.before = labelRuns(
+          frame.source.pixels,
+          previousBinding.labelValue
+        );
+    },
+    canRestore(undo) {
+      const mask = current();
+      const actual = getSegmentBinding(mask, segmentIndex);
+      const expected = undo ? newBinding : previousBinding;
+      if (
+        (actual || undo) &&
+        (actual?.labelmapId !== expected.labelmapId ||
+          actual.labelValue !== expected.labelValue)
+      )
+        return 'retired';
+      const source = getLabelmap(mask, previousBinding.labelmapId);
+      const occupant =
+        source?.labelToSegmentIndex?.[previousBinding.labelValue];
+      if (!source || (occupant && occupant !== segmentIndex)) return 'retired';
+      if (
+        undo &&
+        getSegmentsOnLabelmap(mask, newBinding.labelmapId).length !== 1
+      )
+        return 'retired';
+      for (const { source, target, moved, before, after } of frames) {
+        if (!source.current() || !target.current()) return 'retired';
+        if (
+          !matchesLabelRuns(target.pixels, 1, undo ? after : [], true) ||
+          !matchesLabelRuns(
+            source.pixels,
+            previousBinding.labelValue,
+            undo ? [] : before
+          )
+        )
+          return 'retired';
+        if (undo) {
+          for (let i = 0; i < moved.length; i += 2) {
+            for (let index = moved[i]; index < moved[i + 1]; index++) {
+              if (source.pixels.getAtIndex(index)) return 'retired';
+            }
+          }
         }
       }
+      return true;
+    },
+    undo: () => {
+      const segmentation = current();
+      transfer(true);
       setSegmentBinding(segmentation, segmentIndex, { ...previousBinding });
       removeLabelmap(segmentation, privateLabelmap.labelmapId);
       syncLegacyLabelmapData(segmentation);
     },
     redo: () => {
+      const segmentation = current();
       registerLabelmap(segmentation, privateLabelmap);
-      for (const { source, target, indices } of movedVoxels) {
-        for (const index of indices) {
-          source.setAtIndex(index, 0);
-          target.setAtIndex(index, 1);
-        }
-      }
+      transfer(false);
       setSegmentBinding(segmentation, segmentIndex, { ...newBinding });
       syncLegacyLabelmapData(segmentation);
     },

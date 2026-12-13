@@ -2,7 +2,7 @@ import { quat, vec3 } from 'gl-matrix';
 import { utilities as csUtils, cache, volumeLoader } from '@cornerstonejs/core';
 import type { Types } from '@cornerstonejs/core';
 import getViewportICamera from '../../getViewportICamera';
-import { run, type GrowCutOptions } from './runGrowCut';
+import { computeSeedVolume, type GrowCutOptions } from './runGrowCut';
 import type { SphereBoundsInfo } from '../../getSphereBoundsInfo';
 import { getSphereBoundsInfo } from '../../getSphereBoundsInfo';
 import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
@@ -126,6 +126,7 @@ function _createSubVolumeFromSphere(
     referencedVolume.volumeId,
     subVolumeBoundsIJK,
     {
+      viewport,
       targetBuffer: {
         type: 'Float32Array',
       },
@@ -373,7 +374,7 @@ async function runGrowCutForSphere(
     options
   );
 
-  await run(subVolume.volumeId, labelmap.volumeId);
+  await computeSeedVolume(subVolume, labelmap, options);
 
   return labelmap;
 }

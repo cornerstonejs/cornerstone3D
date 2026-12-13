@@ -4,6 +4,10 @@ import type {
   PlanarViewState,
   Types,
 } from '@cornerstonejs/core';
+import { eventTarget, Enums } from '@cornerstonejs/core';
+import { Events } from '../enums';
+import { configure, snapshot } from '../display/settings';
+import { mountOf } from '../display/mounted';
 import { vec3 } from 'gl-matrix';
 import { applyViewportFraming, getViewportZoomPan } from './viewportFraming';
 
@@ -55,6 +59,46 @@ function getMagnifiedDisplaySets(
  *
  * @returns False when the source viewport shows nothing.
  */
+function followSource(source: PlanarViewport, loupe: PlanarViewport) {
+  const owner = mountOf(source);
+  const child = mountOf(loupe);
+  if (!owner || !child) return;
+
+  // Copy only local overrides. Both panes inherit the same live defaults.
+  function copySettings(event?: CustomEvent) {
+    if (
+      event &&
+      (event.detail?.viewportId !== source.id ||
+        event.detail?.renderingEngineId !== source.renderingEngineId)
+    )
+      return;
+    configure(loupe, snapshot(source), true);
+  }
+  function copyGroup() {
+    if (loupe.getCurrentMode() !== 'volume') return;
+    const { dimensionGroupNumber } = source.getViewState();
+    loupe.setViewState({ dimensionGroupNumber });
+    loupe.render();
+  }
+  function disconnect() {
+    owner.cleanup.delete(disconnect);
+    child.cleanup.delete(disconnect);
+    eventTarget.removeEventListener(Events.DISPLAY_MODIFIED, copySettings);
+    source.element.removeEventListener(
+      Enums.Events.VIEWPORT_DIMENSION_GROUP_CHANGED,
+      copyGroup
+    );
+  }
+  owner.cleanup.add(disconnect);
+  child.cleanup.add(disconnect);
+  eventTarget.addEventListener(Events.DISPLAY_MODIFIED, copySettings);
+  source.element.addEventListener(
+    Enums.Events.VIEWPORT_DIMENSION_GROUP_CHANGED,
+    copyGroup
+  );
+  copySettings();
+}
+
 export async function mountLoupeSource(
   sourceViewport: PlanarViewport,
   loupeViewport: PlanarViewport
@@ -65,6 +109,12 @@ export async function mountLoupeSource(
     return false;
   }
 
+  const sourceId = sourceViewport.getSourceDisplaySetId();
+  followSource(sourceViewport, loupeViewport);
+  const active = () =>
+    !loupeViewport.isDestroyed &&
+    !sourceViewport.isDestroyed &&
+    sourceViewport.getSourceDisplaySetId() === sourceId;
   const { orientation } = sourceViewport.getViewState();
 
   await loupeViewport.setDisplaySets(
@@ -74,11 +124,12 @@ export async function mountLoupeSource(
     }))
   );
 
+  if (!active()) return false;
   if (sourceViewport.getCurrentMode() === 'volume') {
     await loupeViewport.ensureVolume();
   }
 
-  return true;
+  return active();
 }
 
 /**
@@ -126,11 +177,18 @@ export function syncLoupeWithSource(
     loupeViewport.setDisplaySetAppearance(displaySetId, appearance);
   });
 
-  const { orientation, slice, rotation, flipHorizontal, flipVertical } =
-    sourceViewport.getViewState();
+  const {
+    orientation,
+    slice,
+    rotation,
+    flipHorizontal,
+    flipVertical,
+    dimensionGroupNumber,
+  } = sourceViewport.getViewState();
   const sourceScale = getViewportZoomPan(sourceViewport)?.scale ?? [1, 1];
   const viewState: Partial<PlanarViewState> = {
     orientation,
+    dimensionGroupNumber,
     rotation,
     flipHorizontal,
     flipVertical,

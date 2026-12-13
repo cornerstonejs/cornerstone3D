@@ -1,4 +1,5 @@
 import { describe, it, expect, jest, beforeEach } from '@jest/globals';
+import { applyDimensionGroup } from '../src/RenderingEngine/helpers/volumeStrategyLifecycle';
 import { VtkGpuVolumeSliceRenderPath } from '../src/RenderingEngine/Viewports/Planar/VtkGpuVolumeSliceRenderPath';
 import {
   defaultVolumeStrategyProvider,
@@ -96,6 +97,22 @@ describe('the default provider and a dimension group of the viewport', () => {
     expect(textureOf(shared).getDimensionGroupNumber()).toBeUndefined();
   });
 
+  it('keeps the same viewport ID on two engines independent', () => {
+    const volume = makeVolume({ groups: 20 });
+    const texture = (renderingEngineId, dimensionGroupNumber) =>
+      defaultVolumeStrategyProvider({
+        volume,
+        renderingEngineId,
+        viewportId: 'axial',
+        dimensionGroupNumber,
+      })[0].bindings()[0].texture;
+    const left = texture('left', 10);
+    const right = texture('right', 20);
+    expect(left).not.toBe(right);
+    expect(left.getDimensionGroupNumber()).toBe(10);
+    expect(right.getDimensionGroupNumber()).toBe(20);
+  });
+
   it('builds the texture of the volume for a volume that is not dynamic', () => {
     const volume = makeVolume({ groups: 1 });
     const [strategy] = defaultVolumeStrategyProvider({
@@ -146,7 +163,7 @@ describe('the GPU volume slice path and the dimension group of its viewport', ()
 
     expect(rendering.strategy.name).toBe(FULL_RESOLUTION_TEXTURE_SET);
 
-    path.applyDimensionGroup(rendering, { dimensionGroupNumber: 2 });
+    applyDimensionGroup(rendering, { dimensionGroupNumber: 2 }, path.hooks);
 
     const viewportTexture = rendering.boundTexture;
 
@@ -157,12 +174,12 @@ describe('the GPU volume slice path and the dimension group of its viewport', ()
     expect(viewportTexture.getDimensionGroupNumber()).toBe(2);
     expect(setScalarTexture).toHaveBeenLastCalledWith(viewportTexture);
 
-    path.applyDimensionGroup(rendering, { dimensionGroupNumber: 3 });
+    applyDimensionGroup(rendering, { dimensionGroupNumber: 3 }, path.hooks);
 
     expect(rendering.boundTexture).toBe(viewportTexture);
     expect(viewportTexture.getDimensionGroupNumber()).toBe(3);
 
-    path.applyDimensionGroup(rendering, {});
+    applyDimensionGroup(rendering, {}, path.hooks);
 
     expect(rendering.strategy.name).toBe(FULL_RESOLUTION_TEXTURE_SET);
     expect(rendering.boundTexture).toBe(volumeTexture);
@@ -175,7 +192,7 @@ describe('the GPU volume slice path and the dimension group of its viewport', ()
 
     path.provisionStrategies(rendering, 'initial');
     path.applyStrategy(rendering);
-    path.applyDimensionGroup(rendering, { dimensionGroupNumber: 4 });
+    applyDimensionGroup(rendering, { dimensionGroupNumber: 4 }, path.hooks);
 
     expect(rendering.strategy.name).toBe(FULL_RESOLUTION_TEXTURE_SET);
     expect(rendering.dimensionGroupNumber).toBeUndefined();

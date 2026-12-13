@@ -272,6 +272,17 @@ function overlayHostOf(element: HTMLDivElement): {
   };
 }
 
+function isolatePointerEvents(root: HTMLElement) {
+  // Keep the label from taking focus away from the application's shortcuts.
+  root.addEventListener('mousedown', (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+  });
+  for (const type of ['pointerdown', 'wheel']) {
+    root.addEventListener(type, (event) => event.stopPropagation());
+  }
+}
+
 function createProductIndicator(
   host: HTMLElement,
   readLines: () => FidelityLine[]
@@ -299,9 +310,7 @@ function createProductIndicator(
   let lastText: string | undefined;
   let lastState: string | undefined;
 
-  for (const type of ['mousedown', 'pointerdown', 'wheel']) {
-    root.addEventListener(type, (event) => event.stopPropagation());
-  }
+  isolatePointerEvents(root);
 
   // The hover text is built only while it shows.
   root.addEventListener('mouseenter', () => {
@@ -524,9 +533,7 @@ function createTextBadge(host: HTMLElement): FidelityView {
   let lastLines: FidelityLine[] = [];
   let lastPillsKey = '';
 
-  for (const type of ['mousedown', 'pointerdown', 'wheel']) {
-    root.addEventListener(type, (event) => event.stopPropagation());
-  }
+  isolatePointerEvents(root);
 
   root.addEventListener('mouseenter', () => {
     hovered = true;

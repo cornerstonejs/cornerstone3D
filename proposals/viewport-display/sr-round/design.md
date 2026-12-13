@@ -1,5 +1,7 @@
 # SR and PMAP in an ordinary pane: the design
 
+> **6.0 update** — Read the [current design](../design.md) and [implementation and verification plan](../verification.md) first. The original draft below is retained for its workflow analysis and test cases. Its public names, lock ownership rules, in-place preview storage and schedule have been superseded.
+
 11 December 2026, repaired the same day after two readers (section 9; the version before is `design.before-repair.md`). Base: Cornerstone3D `feat/slice-first-step-1` at `ebf87e893`; OHIF `feat/cornerstone3d-6` at `db5a0c3e53`, whose dev server on port 3355 runs that checkout on the link `323a2a0f7`. It follows the owner's decisions of 11 December (Q7, Q8, both halves of Q9, the point's look, the measurement's plane, R83, the one undo list and the lock as a step) and the SEG round (agreed row 6050 of the proposal, the plan's OH25, OH27, OH28).
 
 **Words.** "5.x" means OHIF master at `v3.14.0-beta.86` and at `6fe59945a0` (beta.101) on Cornerstone3D 5.x (`origin/main`, 5.29.5), as the map `maps/ohif-sr-pmap.md` read it. "The branch" means OHIF and Cornerstone3D as above. Each claim about 5.x or the branch says how it is known:

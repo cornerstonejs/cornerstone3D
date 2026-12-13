@@ -168,7 +168,7 @@ describe('SegmentationIntersectionTool with the surface that polySeg converts fr
       {
         segmentationId,
         representation: { type: Labelmap, data: { volumeId: segmentationId } },
-        config: { segments: { 1: {} } },
+        segments: { 1: {} },
       },
     ]);
     testUtils.createViewports(renderingEngine, {
@@ -179,9 +179,9 @@ describe('SegmentationIntersectionTool with the surface that polySeg converts fr
       height: 300,
       useEnableElement: true,
     });
-    segmentation.addSegmentationRepresentations(viewport3DId, [
-      { segmentationId, type: Surface },
-    ]);
+    csTools3d.display
+      .forViewport(renderingEngine.getViewport(viewport3DId))
+      .setRepresentation({ segmentationId }, Surface);
     await waitFor(
       () => getSurfaceActorEntry(viewport3DId, segmentationId, 1),
       FIRST_CONVERSION_TIMEOUT

@@ -1,6 +1,7 @@
 import { familiesCodemod } from './rules.ts';
 import * as appearanceAndFraming from './families/appearance-and-framing.ts';
 import * as dimensionGroups from './families/dimension-groups.ts';
+import * as display from './families/display.ts';
 import * as displaySets from './families/display-sets.ts';
 import * as events from './families/events.ts';
 import * as genericNames from './families/generic-names.ts';
@@ -23,4 +24,5 @@ export default familiesCodemod([
   viewportMembers,
   synchronizerNames,
   dimensionGroups,
+  display,
 ]);

@@ -352,18 +352,15 @@ async function run() {
   // Render all viewports
   renderingEngine.render();
 
-  // Add surface representation to 3D viewport
-  await segmentation.addSurfaceRepresentationToViewport(viewportId3D, [
-    {
-      segmentationId,
-    },
-  ]);
+  cornerstoneTools.display
+    .forViewport(viewport3D)
+    .set({ representation: 'Surface' });
 
-  await segmentation.addContourRepresentationToViewportMap({
-    [viewportIdAxial]: [{ segmentationId }],
-    [viewportIdCoronal]: [{ segmentationId }],
-    [viewportIdSagittal]: [{ segmentationId }],
-  });
+  for (const id of [viewportIdAxial, viewportIdCoronal, viewportIdSagittal]) {
+    cornerstoneTools.display
+      .forViewport(renderingEngine.getViewport(id))
+      .set({ representation: 'Contour' });
+  }
 
   // Final render
   renderingEngine.render();

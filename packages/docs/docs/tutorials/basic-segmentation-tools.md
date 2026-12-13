@@ -63,17 +63,16 @@ viewportGrid.appendChild(element3);
 content.appendChild(viewportGrid);
 ```
 
-For the brush tool, add the `BrushTool`. Both these tools should be added to the `Cornerstone3D` via the `addTool` API and the `ToolGroup`:
+Register the brush tool with Cornerstone and then add it to your tool group.
 
 ```js
 addTool(BrushTool);
 ```
 
-for the toolGroup:
+Create the group that handles painting in all three viewports.
 
 ```js
 const toolGroupId = 'CT_TOOLGROUP';
-// Define tool groups to add the segmentation display tool to
 const toolGroup = ToolGroupManager.createToolGroup(toolGroupId);
 
 // Segmentation Tools
@@ -112,7 +111,7 @@ volumeLoader.createAndCacheDerivedLabelmapVolume(volumeId, {
 });
 ```
 
-Then, add the created segmentation to the `Cornerstone3DTools` segmentation state. This is done via the `addSegmentation` API:
+Then, add the created segmentation to the `Cornerstone3DTools` segmentation state. Use `segmentation.addSegmentations`.
 
 ```js
 // Add the segmentations to state. As seen the labelmap data
@@ -133,10 +132,9 @@ segmentation.addSegmentations([
 ]);
 ```
 
-:::note Important
-Creation and addition of a segmentation to the `Cornerstone3DTools` segmentation state does not render it on the viewports. `Cornerstone3DTools` have decoupled `Segmentation` from a `Segmentation Representation`. In short, the `Segmentation` has the necessary data
-for rendering different `Segmentation Representation`s such as `Labelmap`, `Contour` (not supported yet, see roadmap). So you can have multiple `representation` of a single `Segmentation`. Read more at the end of this tutorial.
-:::
+This segmentation uses the `default` collection. Any compatible viewport
+showing this CT can display the labelmap. The brush selects the only
+editable segmentation automatically.
 
 Let's create a rendering engine and add viewports, and let the ToolGroup know about the viewports it is acting on:
 
@@ -210,31 +208,10 @@ await Promise.all(
 );
 ```
 
-Finally, we create a labelmap representation of the segmentation and
-add it to the toolGroup
+All three viewports share this labelmap. Render the panes and paint on
+one slice. The other views will show the same edits at the intersection.
 
 ```js
-await segmentation.addLabelmapRepresentationToViewportMap({
-  [viewportId1]: [
-    {
-      segmentationId,
-      type: csToolsEnums.SegmentationRepresentations.Labelmap,
-    },
-  ],
-  [viewportId2]: [
-    {
-      segmentationId,
-      type: csToolsEnums.SegmentationRepresentations.Labelmap,
-    },
-  ],
-  [viewportId3]: [
-    {
-      segmentationId,
-      type: csToolsEnums.SegmentationRepresentations.Labelmap,
-    },
-  ],
-});
-
 // Render the image
 renderingEngine.render();
 ```
@@ -258,7 +235,6 @@ import {
   ToolGroupManager,
   Enums as csToolsEnums,
   addTool,
-  BidirectionalTool,
   BrushTool,
   segmentation,
 } from '@cornerstonejs/tools';
@@ -316,7 +292,6 @@ async function run() {
   addTool(BrushTool);
 
   const toolGroupId = 'CT_TOOLGROUP';
-  // Define tool groups to add the segmentation display tool to
   const toolGroup = ToolGroupManager.createToolGroup(toolGroupId);
 
   // Segmentation Tools
@@ -419,27 +394,6 @@ async function run() {
     })
   );
 
-  await segmentation.addLabelmapRepresentationToViewportMap({
-    [viewportId1]: [
-      {
-        segmentationId,
-        type: csToolsEnums.SegmentationRepresentations.Labelmap,
-      },
-    ],
-    [viewportId2]: [
-      {
-        segmentationId,
-        type: csToolsEnums.SegmentationRepresentations.Labelmap,
-      },
-    ],
-    [viewportId3]: [
-      {
-        segmentationId,
-        type: csToolsEnums.SegmentationRepresentations.Labelmap,
-      },
-    ],
-  });
-
   // Render the image
   renderingEngine.render();
 }
@@ -462,7 +416,7 @@ Learn more about:
 
 :::note Tip
 
-- Visit [Examples](examples.md#run-examples-locally) page to see how to run the examples locally.
-- Check how to debug examples in the [Debugging](examples.md#debugging) section.
+- Visit [Examples](/docs/tutorials/examples#run-examples-locally) page to see how to run the examples locally.
+- Check how to debug examples in the [Debugging](/docs/tutorials/examples#source-code-and-debugging) section.
 
 :::

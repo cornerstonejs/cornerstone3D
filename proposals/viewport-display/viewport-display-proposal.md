@@ -1,5 +1,7 @@
 # Viewport display: collections and scope
 
+> **6.0 update** — Read the [current design](design.md) and [implementation and verification plan](verification.md) first. The original draft below is retained for its workflow analysis and test cases. Its public names, lock ownership rules, in-place preview storage and schedule have been superseded.
+
 **Proposal for Cornerstone3D 6.0 · 11 December 2026 · for the OHIF core team**
 
 This proposal adds one display layer for measurements, labelmaps, contours and surfaces. It says what each viewport shows, who may change it, and how an app reads the result back.

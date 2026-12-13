@@ -48,7 +48,7 @@ export interface SetupToolsOptions {
 
 export interface ToolsContext extends PlanarViewportContext {
   /** The IToolGroup returned by ToolGroupManager.createToolGroup. */
-  toolGroup: unknown;
+  toolGroup: ReturnType<typeof ToolGroupManager.createToolGroup>;
   toolGroupId: string;
   /** Idempotent: safe to call more than once. */
   cleanup(): void;

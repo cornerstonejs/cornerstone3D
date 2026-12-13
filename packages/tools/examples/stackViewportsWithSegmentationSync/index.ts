@@ -255,16 +255,6 @@ async function run() {
     },
   ]);
 
-  // Add segmentation representation only to the first viewport
-  const segmentationRepresentation = {
-    segmentationId,
-    type: SegmentationRepresentations.Labelmap,
-  };
-
-  await segmentation.addLabelmapRepresentationToViewportMap({
-    [viewportIds[0]]: [segmentationRepresentation],
-  });
-
   // Set up the synchronizer
   const synchronizer = SynchronizerManager.getSynchronizer(imageSliceSync);
 

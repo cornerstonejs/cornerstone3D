@@ -142,14 +142,11 @@ function cleanupTestEnvironment(options = {}) {
     unregisterImageLoaders = true,
     cleanupDOMElements = true,
   } = options;
-  segmentation.state.removeAllSegmentationRepresentations();
-  segmentation.state.removeAllSegmentations();
+  segmentation.removeAllSegmentations();
 
   // Clear the cache
   cache.purgeCache();
   destroy();
-
-  segmentation.state.destroy();
 
   // Destroy the rendering engine
   if (renderingEngineId) {

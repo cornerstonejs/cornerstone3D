@@ -37,7 +37,7 @@ import {
   getVolumeClipPlanes,
 } from './planarCpuSlice';
 import type { PlanarCpuSlice, PlanarCpuSliceInputs } from './planarCpuSlice';
-import { getDimensionGroupVolume } from './planarDimensionGroup';
+import { getShownVolume, getRenderVolume } from '../volumeDimensionGroup';
 import {
   getCanvasScreenSliceGeometry,
   getNeighbourCameras,
@@ -252,7 +252,9 @@ export class VtkCpuSliceRenderPath
         });
       },
       getImageData: (): IImageData | undefined => {
-        return buildPlanarVolumeImageData(rendering.imageVolume);
+        return buildPlanarVolumeImageData(
+          getShownVolume(rendering.imageVolume, ctx.viewport.getViewState())
+        );
       },
       render: () => {
         ctx.display.requestRender();
@@ -687,7 +689,7 @@ function getCpuSliceDeliveryKey(
  * dimension group that the viewport shows (`getDimensionGroupVolume`).
  */
 function getCpuSliceVolume(mount: CpuSliceMount): IImageVolume {
-  return getDimensionGroupVolume(
+  return getRenderVolume(
     mount.rendering.imageVolume,
     mount.ctx.viewport.getViewState()
   );

@@ -1,0 +1,46 @@
+{
+  "cornerstone3d-6-manual": [
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "12",
+        "rule": "annotation.state.removeAnnotations: pass { toolName, FrameOfReferenceUID } for a frame, or keep an element as the second argument"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "13",
+        "rule": "annotation.state.addAnnotation: set metadata.FrameOfReferenceUID before adding the annotation"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "14",
+        "rule": "annotation.state.removeAnnotations: pass { toolName, FrameOfReferenceUID } for a frame, or keep an element as the second argument"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "15",
+        "rule": "annotation.state.addAnnotation: set metadata.FrameOfReferenceUID before adding the annotation"
+      },
+      "count": 1
+    }
+  ],
+  "cornerstone3d-6-review": [
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "8",
+        "rule": "addAnnotation: verify the frame on annotation.metadata. The default manager ignored a string selector"
+      },
+      "count": 1
+    }
+  ]
+}

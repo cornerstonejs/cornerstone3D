@@ -220,6 +220,9 @@ function fakeMetaDataProvider(type, imageId) {
       rowCosines: [1, 0, 0],
       columnCosines: [0, 1, 0],
       imagePositionPatient: ipp,
+      ...(imageInfo.frameOfReferenceUID && {
+        frameOfReferenceUID: imageInfo.frameOfReferenceUID,
+      }),
       pixelSpacing: [xSpacing, ySpacing],
       rowPixelSpacing: ySpacing,
       columnPixelSpacing: xSpacing,

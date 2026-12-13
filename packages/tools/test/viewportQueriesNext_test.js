@@ -67,9 +67,6 @@ async function showVolumeWithHydratedLabelmap(viewport, options) {
       },
     },
   ]);
-  segmentation.addLabelmapRepresentationToViewportMap({
-    [viewport.id]: [{ segmentationId }],
-  });
   await rendered;
 
   return volumeId;

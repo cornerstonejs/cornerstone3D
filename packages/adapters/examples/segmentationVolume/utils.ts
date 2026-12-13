@@ -126,7 +126,7 @@ export async function loadSegmentationFromImageId(segImageId: string, state) {
 }
 
 export async function exportSegmentation(state) {
-  const { segmentationId, viewportIds } = state;
+  const { segmentationId } = state;
   const segmentationIds = getSegmentationIds();
   if (!segmentationIds.length) {
     return;
@@ -177,11 +177,10 @@ export async function exportSegmentation(state) {
   };
 
   labelmap3D.segmentsOnLabelmap.forEach((segmentIndex) => {
-    const color = csToolsSegmentation.config.color.getSegmentIndexColor(
-      viewportIds[0],
+    const color = cornerstoneTools.display.getSegmentColor({
       segmentationId,
-      segmentIndex
-    );
+      segmentIndex,
+    });
     const RecommendedDisplayCIELabValue = dcmjs.data.Colors.rgb2DICOMLAB(
       color.slice(0, 3).map((value) => value / 255)
     ).map((value) => Math.round(value));
@@ -224,11 +223,9 @@ export function restart(state) {
 
   cache.removeVolumeLoadObject(volumeId);
 
-  csToolsSegmentation.removeAllSegmentationRepresentations();
-
   const segmentationIds = getSegmentationIds();
+  csToolsSegmentation.removeAllSegmentations();
   segmentationIds.forEach((segmentationId) => {
-    csToolsSegmentation.state.removeSegmentation(segmentationId);
     cache.removeVolumeLoadObject(segmentationId);
   });
 }

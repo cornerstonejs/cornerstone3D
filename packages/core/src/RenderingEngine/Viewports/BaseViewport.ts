@@ -1246,7 +1246,8 @@ abstract class BaseViewport<
 
     if (
       this.viewportStatus === ViewportStatus.NO_DATA ||
-      this.viewportStatus === ViewportStatus.LOADING
+      this.viewportStatus === ViewportStatus.LOADING ||
+      this.viewportStatus === ViewportStatus.LOAD_FAILED
     ) {
       return;
     }

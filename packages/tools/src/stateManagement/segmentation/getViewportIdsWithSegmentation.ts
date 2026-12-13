@@ -1,24 +1,17 @@
-import { defaultSegmentationStateManager } from './SegmentationStateManager';
+import { mountedViews } from '../../display/mounted';
+import { segmentationEntry } from '../../display/targets';
+import { scopeContext } from '../../display/scope';
+import { describe } from '../../display/evaluation';
 
-/**
- * Retrieves the viewport IDs that have a specific segmentation.
- * @param segmentationId - The ID of the segmentation.
- * @returns An array of viewport IDs that have the specified segmentation.
- */
-export function getViewportIdsWithSegmentation(
-  segmentationId: string
-): string[] {
-  const segmentationStateManager = defaultSegmentationStateManager;
-  const state = segmentationStateManager.getState();
-  const viewportSegRepresentations = state.viewportSegRepresentations;
-
-  const viewportIdsWithSegmentation = Object.entries(viewportSegRepresentations)
-    .filter(([, viewportSegmentations]) =>
-      viewportSegmentations.some(
-        (segRep) => segRep.segmentationId === segmentationId
-      )
-    )
-    .map(([viewportId]) => viewportId);
-
-  return viewportIdsWithSegmentation;
+/** Resolve current settings, including changes made before the next frame.
+ * A worker started immediately after showing or hiding a mask must see them. */
+export function getViewportsWithSegmentation(segmentationId: string) {
+  const entry = segmentationEntry(segmentationId);
+  if (!entry) return [];
+  return Array.from(mountedViews()).filter(
+    (viewport) =>
+      !viewport.isDestroyed &&
+      viewport.getCurrentMode?.() !== 'empty' &&
+      describe(scopeContext(viewport), entry).visible
+  );
 }

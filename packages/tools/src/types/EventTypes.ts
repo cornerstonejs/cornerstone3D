@@ -1,3 +1,18 @@
+import type { DisplayTarget, DisplayReason } from '../display/types';
+
+export type DisplayModifiedEventDetail = {
+  target?: DisplayTarget;
+  viewportId?: string;
+  renderingEngineId?: string;
+};
+export type DisplayModifiedEventType =
+  Types.CustomEventType<DisplayModifiedEventDetail>;
+export type ChangeRefusedEventDetail = DisplayModifiedEventDetail & {
+  reason: DisplayReason;
+  collectionId?: string;
+};
+export type ChangeRefusedEventType =
+  Types.CustomEventType<ChangeRefusedEventDetail>;
 import type { Types } from '@cornerstonejs/core';
 import type { Annotation } from './AnnotationTypes';
 import type IPoints from './IPoints';
@@ -114,11 +129,28 @@ type AnnotationAddedEventDetail = {
   annotation: Annotation;
 };
 
+export type AnnotationsAddedEventDetail = {
+  annotations: Annotation[];
+  collectionIds: string[];
+};
+export type AnnotationsAddedEventType =
+  Types.CustomEventType<AnnotationsAddedEventDetail>;
+export type CollectionRemovedEventDetail = {
+  collectionId: string;
+  annotationUIDs: string[];
+  segmentationIds: string[];
+};
+export type CollectionRemovedEventType =
+  Types.CustomEventType<CollectionRemovedEventDetail>;
+
 /**
  * The data that is passed to the event handler when a new annotation is completed
  * drawing on the viewport.
  */
 type AnnotationCompletedEventDetail = {
+  /** Present for a gesture. A viewport ID is local to its engine. */
+  viewportId?: string;
+  renderingEngineId?: string;
   /** The annotation that is being added to the annotations manager. */
   annotation: Annotation;
   changeType?: ChangeTypes.Completed;
@@ -145,10 +177,11 @@ type AnnotationModifiedEventDetail = {
  * The data that is passed to the event handler when an annotation is completed drawing.
  */
 type AnnotationRemovedEventDetail = {
+  /** Present for a gesture. A viewport ID is local to its engine. */
+  viewportId?: string;
+  renderingEngineId?: string;
   /** The annotation that is being added to the annotations manager. */
   annotation: Annotation;
-  /** annotationManagerUID */
-  annotationManagerUID: string;
 };
 
 /**
@@ -230,6 +263,8 @@ type ContourAnnotationCompletedEventDetail = AnnotationCompletedEventDetail & {
  * EventDetail for when a Segmentation Data is modified by a tool
  */
 type SegmentationDataModifiedEventDetail = {
+  /** Count of protected source locations skipped by the current copy operation. */
+  skippedVoxelCount?: number;
   /** unique id of the segmentationData */
   segmentationId: string;
   /** array of slice indices in a labelmap which have been modified */
@@ -258,6 +293,7 @@ type SegmentationDataModifiedEventDetail = {
  * EventDetail for when a Segmentation is rendered by segmentation rendering engine
  */
 type SegmentationRenderedEventDetail = {
+  renderingEngineId?: string;
   /** unique id of the viewport */
   viewportId: string;
   /** unique id of the segmentation */
@@ -271,6 +307,7 @@ type SegmentationRenderedEventDetail = {
  * all drawn (`Events.SEGMENTATION_CONTOUR_CUTS_COMPLETED`)
  */
 type SegmentationContourCutsCompletedEventDetail = {
+  renderingEngineId: string;
   /** unique id of the viewport */
   viewportId: string;
   /** unique id of the segmentation */
@@ -292,35 +329,11 @@ type SegmentationContourCutsCompletedEventDetail = {
 };
 
 /**
- * EventDetail for when a Segmentation Representation for a toolGroup is modified
- */
-type SegmentationRepresentationModifiedEventDetail = {
-  /** segmentationId */
-  segmentationId: string;
-  /** type of the segmentation */
-  type: string;
-  /** viewport */
-  viewportId: string;
-};
-
-/**
  * EventDetail for when a Segmentation is removed
  */
 type SegmentationRemovedEventDetail = {
   /** the id of the removed segmentation */
   segmentationId: string;
-};
-
-/**
- * EventDetail for when a Segmentation Representation is removed
- */
-type SegmentationRepresentationRemovedEventDetail = {
-  /** segmentationId */
-  segmentationId: string;
-  /** type of the segmentation */
-  type: string;
-  /** viewport */
-  viewportId: string;
 };
 
 /**
@@ -342,7 +355,10 @@ type SegmentationAddedEventDetail = {
 /**
  * EventDetail for keyDown event
  */
-type KeyDownEventDetail = {
+type KeyDownEventDetail = Pick<
+  KeyboardEvent,
+  'ctrlKey' | 'shiftKey' | 'altKey' | 'metaKey' | 'repeat'
+> & {
   /** html element */
   element: HTMLDivElement;
   /** unique id of the viewport */
@@ -609,22 +625,10 @@ type SegmentationDataModifiedEventType =
   Types.CustomEventType<SegmentationDataModifiedEventDetail>;
 
 /**
- * Event for when Segmentation Representation is modified
- */
-type SegmentationRepresentationModifiedEventType =
-  Types.CustomEventType<SegmentationRepresentationModifiedEventDetail>;
-
-/**
  * Event for when Segmentation is removed
  */
 type SegmentationRemovedEventType =
   Types.CustomEventType<SegmentationRemovedEventDetail>;
-
-/**
- * Event for when Segmentation Representation is modified
- */
-type SegmentationRepresentationRemovedEventType =
-  Types.CustomEventType<SegmentationRepresentationRemovedEventDetail>;
 
 /**
  * Event for when Segmentation is rendered
@@ -786,10 +790,6 @@ export type {
   AnnotationInterpolationRemovedEventType,
   ContourAnnotationCompletedEventDetail,
   SegmentationDataModifiedEventType,
-  SegmentationRepresentationModifiedEventDetail,
-  SegmentationRepresentationModifiedEventType,
-  SegmentationRepresentationRemovedEventDetail,
-  SegmentationRepresentationRemovedEventType,
   SegmentationRemovedEventType,
   SegmentationRemovedEventDetail,
   SegmentationDataModifiedEventDetail,

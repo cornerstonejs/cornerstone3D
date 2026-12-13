@@ -11,7 +11,6 @@ function createSegment(segmentIndex: number) {
     label: `Segment ${segmentIndex}`,
     locked: false,
     cachedStats: {},
-    active: segmentIndex === 1,
   };
 }
 
@@ -22,6 +21,7 @@ function createSegmentation(
     segmentationId: 'segmentation',
     label: 'Segmentation',
     cachedStats: {},
+    activeSegmentIndex: 1,
     segments: {
       1: createSegment(1),
     },

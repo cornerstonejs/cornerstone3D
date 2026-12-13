@@ -38,13 +38,15 @@ type ImageScrollViewport = IViewport & {
  * viewport that has no index to scroll, as a 3D or a whole slide viewport,
  * is left as it is.
  *
+ * @returns Resolves after the requested stack frame finishes loading. Returns
+ * the image ID for indexed viewports, or undefined for other viewports.
  * @param viewport - The viewport in which to scroll
  * @param options - Options to use for scrolling, including direction, invert, and volumeId
  */
 export default function scroll(
   viewport: IViewport,
   options: ScrollOptions
-): void {
+): Promise<string | undefined> {
   const enabledElement = getEnabledElement(viewport.element);
 
   if (!enabledElement) {
@@ -60,7 +62,7 @@ export default function scroll(
 
   if (getViewportContentMode(viewport) === 'ecg') {
     (viewport as ImageScrollViewport).scroll(options.delta);
-    return;
+    return Promise.resolve(undefined);
   }
 
   if (
@@ -68,8 +70,8 @@ export default function scroll(
       'function' ||
     typeof (viewport as ImageScrollViewport).scroll !== 'function'
   ) {
-    return;
+    return Promise.resolve(undefined);
   }
 
-  scrollViewport(viewport, options);
+  return scrollViewport(viewport, options);
 }

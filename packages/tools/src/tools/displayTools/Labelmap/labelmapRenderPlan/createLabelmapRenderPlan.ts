@@ -55,10 +55,10 @@ function createLabelmapRenderPlan({
         await mount({ labelMapData });
       }
 
-      nextActorEntries = getLabelmapActorEntries(viewport.id, segmentationId);
+      nextActorEntries = getLabelmapActorEntries(viewport, segmentationId);
 
       if (nextActorEntries?.length && (!mounted || updateAfterMount)) {
-        update({ actorEntries: nextActorEntries });
+        await update({ actorEntries: nextActorEntries });
       }
 
       return nextActorEntries;

@@ -1,8 +1,10 @@
-import { BaseTool, AnnotationTool } from './base';
+import { getEnabledElement } from '@cornerstonejs/core';
+import { canEditAnnotation } from '../display/gesture';
+import { isToolState } from '../stateManagement/annotation/annotationIndex';
+import { BaseTool } from './base';
 import type { EventTypes, PublicToolProps, ToolProps } from '../types';
 import {
   getAnnotations,
-  getAnnotation,
   removeAnnotation,
 } from '../stateManagement/annotation/annotationState';
 import { setAnnotationSelected } from '../stateManagement/annotation/annotationSelection';
@@ -38,10 +40,12 @@ class AnnotationEraserTool extends BaseTool {
       return false;
     }
 
+    const { viewport } = getEnabledElement(element);
     const tools = toolGroup._toolInstances;
     const annotationsToRemove = [];
 
     for (const toolName in tools) {
+      if (isToolState(toolName)) continue;
       const toolInstance = tools[toolName];
 
       if (
@@ -66,6 +70,7 @@ class AnnotationEraserTool extends BaseTool {
 
       for (const annotation of interactableAnnotations) {
         if (
+          canEditAnnotation(element, annotation) &&
           toolInstance.isPointNearTool(
             element,
             annotation,
@@ -81,11 +86,7 @@ class AnnotationEraserTool extends BaseTool {
 
     for (const annotationUID of annotationsToRemove) {
       setAnnotationSelected(annotationUID);
-      const annotation = getAnnotation(annotationUID);
-      AnnotationTool.createAnnotationMemo(element, annotation, {
-        deleting: true,
-      });
-      removeAnnotation(annotationUID);
+      removeAnnotation(annotationUID, { recordHistory: true, viewport });
     }
 
     evt.preventDefault();

@@ -323,7 +323,7 @@ describe('The metadata calls of a draw of the annotations', () => {
       removeAllAnnotations();
       createContours(imageIds, count, null).forEach((annotation) => {
         annotation.metadata.toolName = PlanarFreehandROITool.toolName;
-        addAnnotation(annotation, FRAME_OF_REFERENCE_UID);
+        addAnnotation(annotation);
       });
       counter.reset();
       tool.renderAnnotation(enabledElement, svgDrawingHelper);
@@ -374,7 +374,7 @@ describe('The metadata calls of a draw of the annotations', () => {
         contours.forEach((annotation) => {
           annotation.metadata.toolName = PlanarFreehandROITool.toolName;
           annotation.data.contour.closed = !calculateStats;
-          addAnnotation(annotation, FRAME_OF_REFERENCE_UID);
+          addAnnotation(annotation);
         });
 
         return {

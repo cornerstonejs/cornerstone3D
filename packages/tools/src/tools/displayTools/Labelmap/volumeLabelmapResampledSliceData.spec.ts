@@ -12,6 +12,10 @@ jest.mock('@cornerstonejs/core', () => ({
     },
   },
   utilities: {
+    VoxelManager: jest.requireActual('@cornerstonejs/core').utilities
+      .VoxelManager,
+    getViewportVolume: jest.requireActual('@cornerstonejs/core').utilities
+      .getViewportVolume,
     getExactSliceAxis: jest.requireActual(
       '@cornerstonejs/core/utilities/volumeSliceGeometry'
     ).getExactSliceAxis,

@@ -1,0 +1,103 @@
+import { cache, utilities, type Types } from '@cornerstonejs/core';
+import type { Annotation } from '../../types/AnnotationTypes';
+import type {
+  CircleROIStartEndThresholdAnnotation,
+  RectangleROIStartEndThresholdAnnotation,
+} from '../../types/ToolSpecificAnnotationTypes';
+import getStartEndProjectionPoints from './getStartEndProjectionPoints';
+
+export type Boundary = number | Types.Point3 | Float32Array | Float64Array;
+
+// The threshold tools store an axis coordinate. Always choose the dominant
+// component of the ROI's original normal, including for reversed normals.
+export function sliceAxis(normal: Types.Point3) {
+  const axes = Array.from(normal, Math.abs);
+  return axes.indexOf(Math.max(...axes));
+}
+
+export function sliceCoordinate(value: Boundary, normal: Types.Point3): number {
+  return typeof value === 'number' ? value : value?.[sliceAxis(normal)];
+}
+
+export function placeRangeHandles(
+  record: Annotation,
+  start: number,
+  end: number
+) {
+  const axis = sliceAxis(record.metadata.viewPlaneNormal);
+  const { points } = record.data.handles;
+  if (record.metadata.toolName === 'CircleROIStartEndThreshold') {
+    points[0][axis] = utilities.roundToPrecision((start + end) / 2);
+  } else {
+    for (const point of points) point[axis] = start;
+  }
+}
+
+type ThresholdROI =
+  | RectangleROIStartEndThresholdAnnotation
+  | CircleROIStartEndThresholdAnnotation;
+
+export function isThresholdRange(record: Annotation): record is ThresholdROI {
+  return (
+    record.metadata?.toolName === 'CircleROIStartEndThreshold' ||
+    record.metadata?.toolName === 'RectangleROIStartEndThreshold'
+  );
+}
+
+/** An export can follow the edit or an undo before any pane has rendered.
+ * Keep the planes and image references together. Only statistics can wait. */
+export function updateThresholdProjections(
+  record: ThresholdROI,
+  volume?: Types.IImageVolume
+) {
+  const { data, metadata } = record;
+  const { viewPlaneNormal, spacingInNormal, volumeId, dimensionGroupNumber } =
+    metadata;
+  const stats = data.cachedStats;
+  if (
+    !stats ||
+    !data.handles?.points?.length ||
+    !(spacingInNormal > 0) ||
+    !viewPlaneNormal
+  )
+    return;
+  const axis = sliceAxis(viewPlaneNormal);
+  const projections = getStartEndProjectionPoints(
+    data.handles.points,
+    axis,
+    sliceCoordinate(data.startCoordinate, viewPlaneNormal),
+    sliceCoordinate(data.endCoordinate, viewPlaneNormal),
+    spacingInNormal
+  );
+
+  // History has no initiating viewport. A different pane may show another phase.
+  const source = volume ?? (volumeId && cache.getVolume(volumeId));
+  if (source) {
+    const { direction, spacing } = source;
+    const imageIds =
+      !volume && dimensionGroupNumber && source.isDynamicVolume?.()
+        ? (source as Types.IDynamicImageVolume).getDimensionGroupImageIds(
+            dimensionGroupNumber
+          )
+        : source.imageIds;
+    stats.projectionPointsImageIds = projections.map((points) =>
+      utilities.getClosestImageId(
+        { direction, spacing, imageIds },
+        points[0],
+        viewPlaneNormal
+      )
+    );
+  } else {
+    // With the source unloaded, retain only references to unchanged planes.
+    const known = new Map(
+      (stats.projectionPoints as Types.Point3[][])?.map((points, i) => [
+        points[0]?.[axis],
+        stats.projectionPointsImageIds?.[i],
+      ])
+    );
+    stats.projectionPointsImageIds = projections.map((points) =>
+      known.get(points[0][axis])
+    );
+  }
+  stats.projectionPoints = projections;
+}

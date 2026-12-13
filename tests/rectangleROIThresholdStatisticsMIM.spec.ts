@@ -9,11 +9,13 @@ test.beforeEach(async ({ page }) => {
   await visitExample(page, 'rectangleROIStartEndThresholdWithSegmentation');
 });
 
+// The UI numbers slices from one. jumpToSlice takes a zero-based index,
+// and the threshold includes both endpoints.
 const testCases = [
   {
     name: 'Slice 1-5 Threshold 0.41% Statistics',
     startSlice: 0,
-    endSlice: 5, // should be 4 once end slice also included
+    endSlice: 4,
     threshold: 0.41,
     maxRelative: true,
     expectedStats: {
@@ -33,7 +35,7 @@ const testCases = [
   {
     name: 'Slice 10-15 0.41% Threshold Statistics',
     startSlice: 9,
-    endSlice: 15, // should be 14 once end slice also included
+    endSlice: 14,
     threshold: 0.41,
     maxRelative: true,
     expectedStats: {
@@ -53,7 +55,7 @@ const testCases = [
   {
     name: 'Slice 1-5 Threshold 0.8 Statistics',
     startSlice: 0,
-    endSlice: 5, // should be 4 once end slice also included
+    endSlice: 4,
     threshold: 0.8,
     maxRelative: false,
     expectedStats: {
@@ -73,7 +75,7 @@ const testCases = [
   {
     name: 'Slice 10-15 0.8 Threshold Statistics',
     startSlice: 9,
-    endSlice: 15, // should be 14 once end slice also included
+    endSlice: 14,
     threshold: 0.8,
     maxRelative: false,
     expectedStats: {

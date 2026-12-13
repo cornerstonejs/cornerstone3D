@@ -1,15 +1,14 @@
 ---
 id: from-a-6-beta
 title: From a 6.0 beta to 6.0
-summary: For an application that already runs on 6.0.0-beta.1 or 6.0.0-beta.2 - every change since 6.0.0-beta.2 in one table, the codemod step that makes the renames, and the changes that the codemod cannot make
+summary: For an application that already runs on 6.0.0-beta.1 or 6.0.0-beta.2 - every change since 6.0.0-beta.2 in core and tools, the codemod step that makes the renames, and the changes that the codemod cannot make
 ---
 
 # From a 6.0 beta to 6.0
 
 This page is for an application that already runs on 6.0.0-beta.1 or
-6.0.0-beta.2 (6.0.0-beta.2 renamed nothing of 6.0.0-beta.1). It has every
-change since 6.0.0-beta.2 in one table, the command that makes the renames,
-and the changes that the codemod cannot make for the application. An
+6.0.0-beta.2 (6.0.0-beta.2 renamed nothing of 6.0.0-beta.1). It covers the viewport changes and the new display API, including
+the changes that require an application decision. An
 application on 5.x follows
 [The upgrade, step by step](./4-upgrade-step-by-step.md) instead: its codemod
 ends with the same step.
@@ -41,7 +40,17 @@ where a person should look. Then run the type checker: a name that the
 codemod did not reach is a compile error. The rows of each name are in
 [Names changed since 6.0.0-beta.2](./3-api-map.md#names-changed-since-600-beta2).
 
-## Every change since 6.0.0-beta.2
+## Measurements, segmentations and previews
+
+The same `api-names` step handles the tools package. Use
+[the display guide](./6-display-layer.md) to migrate viewport-ID-only
+calls, custom annotation stores and segmentation panels. The
+[tools API map](./3-api-map.md#display-measurement-and-segmentation-apis)
+lists the old names and replacements. Check the manual and review reports
+for those changes, including locks that an application sets when loading
+a signed report and previews that reserve a segment number.
+
+## Viewport changes since 6.0.0-beta.2 {#every-change-since-600-beta2}
 
 The rows are in the order in which an application is likely to meet them. The
 column "Codemod" says what the step above does: **Rewrites** where it needs no

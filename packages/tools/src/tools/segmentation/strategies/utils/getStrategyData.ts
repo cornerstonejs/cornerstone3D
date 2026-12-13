@@ -1,13 +1,21 @@
-import { cache, Enums, eventTarget, type Types } from '@cornerstonejs/core';
+import {
+  cache,
+  Enums,
+  eventTarget,
+  utilities,
+  type Types,
+} from '@cornerstonejs/core';
 import type vtkImageData from '@kitware/vtk.js/Common/DataModel/ImageData';
 import type {
   LabelmapToolOperationDataStack,
   LabelmapToolOperationDataVolume,
 } from '../../../../types';
+import { getLabelmapForSegment } from '../../../../stateManagement/segmentation/labelmapModel';
+import { getSegmentation } from '../../../../stateManagement/segmentation/getSegmentation';
 import { getCurrentLabelmapImageIdForViewport } from '../../../../stateManagement/segmentation/segmentationState';
 import { getLabelmapActorEntry } from '../../../../stateManagement/segmentation/helpers';
 import {
-  getDynamicLabelmapDimensionGroup,
+  getLabelmapPixels,
   isDynamicLabelmapImageCovered,
 } from '../../../../stateManagement/segmentation/labelmapModel/dynamicLabelmapVolume';
 import { getReferenceVolumeForSegmentationVolume } from '../../../../utilities/segmentation/getReferenceVolumeForSegmentationVolume';
@@ -43,9 +51,19 @@ export type StrategyData = {
  * @returns The strategy data for volume viewport or null if error
  */
 function getStrategyDataForVolumeViewport({
+  viewport,
   operationData,
 }): StrategyData | null {
-  const { volumeId } = operationData;
+  // A drag can split the active layer after the first pointer event.
+  const mask =
+    operationData.segmentationId &&
+    getSegmentation(operationData.segmentationId);
+  const layer =
+    mask &&
+    operationData.segmentIndex > 0 &&
+    getLabelmapForSegment(mask, operationData.segmentIndex);
+  const volumeId =
+    layer?.volumeId ?? layer?.geometryVolumeId ?? operationData.volumeId;
 
   if (!volumeId) {
     const event = new CustomEvent(Enums.Events.ERROR_EVENT, {
@@ -60,7 +78,12 @@ function getStrategyDataForVolumeViewport({
   }
 
   const segmentationVolume = cache.getVolume(volumeId);
-  const imageVolume = getReferenceVolumeForSegmentationVolume(volumeId);
+  const reference =
+    (operationData.referencedVolumeId &&
+      cache.getVolume(operationData.referencedVolumeId)) ??
+    getReferenceVolumeForSegmentationVolume(volumeId);
+  const imageVolume =
+    reference && utilities.getViewportVolume(viewport, reference);
 
   if (!segmentationVolume || !imageVolume) {
     return null;
@@ -80,9 +103,11 @@ function getStrategyDataForVolumeViewport({
   const { imageData: segmentationImageData } = segmentationVolume;
   // A 4D labelmap edits through the voxel manager of one dimension group, so that
   // the undo memo restores that dimension group.
-  const segmentationVoxelManager =
-    getDynamicLabelmapDimensionGroup(segmentationVolume)?.voxelManager ??
-    segmentationVolume.voxelManager;
+  const segmentationVoxelManager = getLabelmapPixels(
+    segmentationVolume,
+    viewport
+  );
+  if (!segmentationVoxelManager) return null;
   const { voxelManager: imageVoxelManager, imageData } = imageVolume;
 
   return {
@@ -130,14 +155,14 @@ function getStrategyDataForStackViewport({
     getSegmentationScalarData = () => null;
   } else {
     const labelmapImageId = getCurrentLabelmapImageIdForViewport(
-      viewport.id,
+      viewport,
       segmentationId
     );
     if (!labelmapImageId) {
       return null;
     }
     const actorEntry = getLabelmapActorEntry(
-      viewport.id,
+      viewport,
       segmentationId,
       labelmapImageId
     );
@@ -228,7 +253,7 @@ function getStrategyData({
     ('referencedVolumeId' in operationData &&
       operationData.referencedVolumeId != null)
   ) {
-    return getStrategyDataForVolumeViewport({ operationData });
+    return getStrategyDataForVolumeViewport({ operationData, viewport });
   }
 
   return getStrategyDataForStackViewport({ operationData, viewport, strategy });

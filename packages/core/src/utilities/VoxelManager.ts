@@ -66,6 +66,30 @@ type SliceScaling = {
  * a subclass of this class.
  */
 export default class VoxelManager<T> implements IVoxelManager<T> {
+  private static readonly renderOverlays = new WeakMap<object, object>();
+
+  /**
+   * @internal Rendering reads a temporary view. Analysis, editing, workers
+   * and export continue to read the unmodified cache. A late disposer cannot
+   * remove a replacement overlay.
+   */
+  static setRenderOverlay<T>(
+    source: IVoxelManager<T>,
+    overlay: IVoxelManager<T>
+  ) {
+    VoxelManager.renderOverlays.set(source, overlay);
+    return () => {
+      if (VoxelManager.renderOverlays.get(source) === overlay) {
+        VoxelManager.renderOverlays.delete(source);
+      }
+    };
+  }
+
+  /** @internal Only for consumers that draw pixels. */
+  static forRender<T extends object>(source: T): T {
+    return (VoxelManager.renderOverlays.get(source) as T) ?? source;
+  }
+
   public modifiedSlices = new Set<number>();
   private boundsIJK = [
     [Infinity, -Infinity],
@@ -1892,6 +1916,7 @@ export default class VoxelManager<T> implements IVoxelManager<T> {
     voxelManager.setDimensionGroupNumber = (
       newDimensionGroupNumber: number
     ) => {
+      if (!voxelGroups[newDimensionGroupNumber - 1]) return;
       activeDimensionGroup = newDimensionGroupNumber - 1;
       // @ts-ignore
       voxelManager._get = (index) =>
@@ -1906,14 +1931,16 @@ export default class VoxelManager<T> implements IVoxelManager<T> {
       index: number,
       dimensionGroupNumber: number
     ) => {
-      return voxelGroups[dimensionGroupNumber - 1]._get(index);
+      return voxelGroups[dimensionGroupNumber - 1]?._get(index);
     };
 
     // @ts-ignore
     voxelManager.getDimensionGroupScalarData = (
       dimensionGroupNumber: number
     ) => {
-      return voxelGroups[dimensionGroupNumber - 1].getCompleteScalarDataArray();
+      return voxelGroups[
+        dimensionGroupNumber - 1
+      ]?.getCompleteScalarDataArray();
     };
 
     (

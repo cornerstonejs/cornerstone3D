@@ -157,6 +157,7 @@ async function run() {
         type: csToolsEnums.SegmentationRepresentations.Contour,
         data: {
           geometryIds: geometriesInfo,
+          referencedImageIds: imageIds,
         },
       },
     },
@@ -231,30 +232,24 @@ async function run() {
       // Get the rendering engine
       const renderingEngine = getRenderingEngine(renderingEngineId);
 
-      // Add the segmentation representation to the sagittal and coronal viewports
-      await segmentation.addContourRepresentationToViewport(viewportId2, [
-        {
-          segmentationId,
-        },
-      ]);
+      cornerstoneTools.display
+        .forViewport(renderingEngine.getViewport(viewportId2))
+        .setVisible({ segmentationId }, true);
 
-      await segmentation.addContourRepresentationToViewport(viewportId3, [
-        {
-          segmentationId,
-        },
-      ]);
+      cornerstoneTools.display
+        .forViewport(renderingEngine.getViewport(viewportId3))
+        .setVisible({ segmentationId }, true);
 
       // Render to update the viewports
       renderingEngine.render();
     },
   });
 
-  // Add the segmentation representation to the axial viewport only initially
-  await segmentation.addContourRepresentationToViewport(viewportId1, [
-    {
-      segmentationId,
-    },
-  ]);
+  for (const id of [viewportId2, viewportId3]) {
+    cornerstoneTools.display
+      .forViewport(renderingEngine.getViewport(id))
+      .setVisible({ segmentationId }, false);
+  }
 
   // Render the image
   renderingEngine.render();

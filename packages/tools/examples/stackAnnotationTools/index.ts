@@ -105,17 +105,6 @@ element.addEventListener(Events.CAMERA_MODIFIED, (_) => {
 
 const toolGroupId = 'STACK_TOOL_GROUP_ID';
 
-const cancelToolDrawing = (evt) => {
-  const { element, key } = evt.detail;
-  if (key === 'Escape') {
-    cornerstoneTools.cancelActiveManipulations(element);
-  }
-};
-
-element.addEventListener(csToolsEnums.Events.KEY_DOWN, (evt) => {
-  cancelToolDrawing(evt);
-});
-
 const toolsNames = [
   LengthTool.toolName,
   HeightTool.toolName,
@@ -224,14 +213,9 @@ async function run() {
     : {};
   await initDemo(config);
 
-  const defaultToolStyles =
-    cornerstoneTools.annotation.config.style.getDefaultToolStyles();
-
-  defaultToolStyles.global.showHandlesAlways = true;
-  defaultToolStyles.global.showGrabCursor = true;
-
-  cornerstoneTools.annotation.config.style.setDefaultToolStyles(
-    defaultToolStyles
+  cornerstoneTools.display.setStyle(
+    { toolName: '*' },
+    { showHandlesAlways: true, showGrabCursor: true }
   );
 
   // Add tools to Cornerstone3D

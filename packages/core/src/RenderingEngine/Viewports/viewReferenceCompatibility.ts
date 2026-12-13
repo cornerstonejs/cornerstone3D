@@ -17,8 +17,12 @@ import isEqual from '../../utilities/isEqual';
 
 export type ViewReferenceContext = {
   allowAnyImageReference?: boolean;
+  /** A stack can use the distances to its neighbours for nearby projections. */
+  isPointOnSlice?: (point: Point3) => boolean;
   cameraFocalPoint?: Point3;
   currentImageIdIndex?: number;
+  /** Read the requested group without changing the volume or any pane. */
+  getDimensionGroupImageIds?: (dimensionGroupNumber: number) => string[];
   displaySetId?: string;
   displaySetIds?: string[];
   dimensionGroupNumber?: number;
@@ -144,11 +148,19 @@ function isReferenceViewableInContext(
     return false;
   }
 
-  if (!isReferencedImageCompatible(viewRef, context, options)) {
+  if (!isDimensionGroupCompatible(viewRef, context, options)) {
     return false;
   }
 
-  if (!isDimensionGroupCompatible(viewRef, context, options)) {
+  const group = viewRef.dimensionGroupNumber;
+  const images =
+    options.withNavigation &&
+    group &&
+    context.dimensionGroupNumber &&
+    group !== context.dimensionGroupNumber &&
+    context.getDimensionGroupImageIds?.(group);
+  const destination = images ? { ...context, imageIds: images } : context;
+  if (!isReferencedImageCompatible(viewRef, destination, options)) {
     return false;
   }
 
@@ -498,6 +510,15 @@ function isPlaneRestrictionViewable(
     return true;
   }
 
+  if (
+    options.asNearbyProjection &&
+    context.isPointOnSlice &&
+    !viewRef.referencedImageId &&
+    !viewRef.referencedImageURI
+  ) {
+    return context.isPointOnSlice(planeRestriction.point);
+  }
+
   const pointVector = vec3.sub(
     vec3.create(),
     planeRestriction.point as unknown as vec3,
@@ -625,9 +646,10 @@ function isDimensionGroupCompatible(
     return true;
   }
 
-  const rangeEndDimensionGroupNumber = getRangeEndDimensionGroupNumber(
-    viewRef,
-    dimensionGroupNumber
+  // A range of slices is spatial. Only a reference with an explicit
+  // end group (for example a video frame range) spans multiple phases.
+  const rangeEndDimensionGroupNumber = toPositiveInteger(
+    viewRef.multiSliceReference?.dimensionGroupNumber
   );
 
   if (
@@ -740,36 +762,6 @@ function getRangeEndSliceIndex(viewRef: ViewReference): number | undefined {
   }
 
   return rangeEndSliceIndex;
-}
-
-/**
- * The last dimension group of a reference over a range: the dimension group
- * of its `multiSliceReference`, or else the first dimension group moved by
- * the number of slices of the range.
- */
-function getRangeEndDimensionGroupNumber(
-  viewRef: ViewReference,
-  dimensionGroupNumber: number
-): number | undefined {
-  const rangeEndDimensionGroupNumber = toPositiveInteger(
-    viewRef.multiSliceReference?.dimensionGroupNumber
-  );
-
-  if (rangeEndDimensionGroupNumber) {
-    return rangeEndDimensionGroupNumber > dimensionGroupNumber
-      ? rangeEndDimensionGroupNumber
-      : undefined;
-  }
-
-  const rangeEndSliceIndex = getRangeEndSliceIndex(viewRef);
-
-  if (rangeEndSliceIndex === undefined) {
-    return;
-  }
-
-  return (
-    dimensionGroupNumber + rangeEndSliceIndex - (viewRef.sliceIndex as number)
-  );
 }
 
 function getReferencedImageURIs(viewRef: ViewReference): string[] {

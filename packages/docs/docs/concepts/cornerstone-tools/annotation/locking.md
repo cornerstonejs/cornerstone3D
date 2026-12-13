@@ -1,33 +1,35 @@
 ---
 id: locking
 title: Locking
-summary: API for preventing accidental changes to annotations by locking them, with methods to lock/unlock individual or all annotations
+summary: Protect a measurement and keep user locks separate from read-only data.
 ---
 
 # Locking
 
-Annotations can be locked to avoid accidental changes. You can use
-the locking API to lock/unlock annotations.
+For a lock button use `display.setLocked`. A successful change is one
+action in the user's undo history. The same lock applies in every pane.
 
-## API
+```ts
+import { display } from '@cornerstonejs/tools';
 
-There are various APIs for locking and unlocking annotations along with get/set methods
-
-```js
-import { annotation } from '@cornerstonejs/tools';
-
-// locking of an annotation
-annotation.locking.setAnnotationLocked(annotationUID, (locked = true));
-
-// get all the locked annotations
-annotation.locking.getAnnotationsLocked();
-
-// unlock all annotations
-annotation.locking.unlockAllAnnotations();
+const target = { annotationUID };
+display.setLocked(target, true);
+console.log(display.inspect(target)?.locked);
+display.setLocked(target, false);
 ```
 
-## Read more
+For an application rule such as a signed report use `setReadOnly`.
+Reopening a report keeps each user's lock. Undo cannot change protected
+data while the restriction is in place.
 
-:::note TIP
-Read more about the locking API [here](/docs/api/tools/namespaces/annotation/namespaces/locking)
-:::
+```ts
+const report = { collectionId: 'signed-report' };
+display.setReadOnly(report, true);
+const result = display.forViewport(viewport).check('edit', target);
+if (!result.allowed) console.log(result.reason);
+```
+
+For a comparison pane that should only show a reading, set that
+collection to `view` in the pane's [collection map](./annotationGroups.md).
+Other panes can continue editing. Use the
+[same commands for segments](../segmentation/locking.md).

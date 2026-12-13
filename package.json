@@ -45,6 +45,7 @@
     "test:e2e:update": "playwright test --update-snapshots -g shouldUpdateThis",
     "test:e2e:ui": "playwright test --ui",
     "test:e2e:headed": "playwright test --headed",
+    "test:display-api": "node packages/tools/test/types/check-display.mjs",
     "test:vitest:browser": "vitest --config vitest.browser.config.ts --browser --run --browser.headless",
     "test:vitest:browser:update": "vitest --config vitest.browser.config.ts --browser --run --browser.headless --update",
     "test:vitest:browser:ui": "vitest --config vitest.browser.config.ts --browser",

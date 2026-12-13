@@ -1,61 +1,42 @@
 ---
 id: active-segmentation
-title: Active Segmentation
-summary: Viewport-specific system for determining which segmentation is currently being edited, with distinct visual styling for active versus inactive segmentations
+title: Active segmentation
+summary: Choose the segmentation for a pane and the segment for a segmentation.
 ---
 
-# Active Segmentation
+# Active segmentation
 
-![](../../../assets/active-segmentation.png)
+The active segmentation determines which data receives an edit from this
+pane. If you have one editable segmentation you can start painting. With
+several, select it explicitly.
 
-Each viewport can display multiple segmentation representations simultaneously, but only one segmentation can be active per viewport. The active segmentation is the one that will be modified by segmentation tools.
+```ts
+import { display, segmentation } from '@cornerstonejs/tools';
 
-You can have different styles for active and inactive segmentations. For instance, you can configure different fill and outline properties for active versus inactive segmentations in each viewport.
+const left = display.forViewport(leftViewport);
+const right = display.forViewport(rightViewport);
+left.update({ activeSegmentationId: 'liver' });
+right.update({ activeSegmentationId: 'kidney' });
 
-As shown in the image above, you can display multiple labelmap segmentations in the same viewport. By default, active segmentations have a higher outline width to make them more visually distinct from inactive segmentations.
-
-## Viewport-Specific Active Segmentations
-
-An important concept in version 2.x is that active segmentations are viewport-specific. This means:
-
-- Each viewport can have its own active segmentation
-- The same segmentation can be active in one viewport and inactive in another
-- Segmentation tools will only modify the active segmentation in the viewport they're being used in
-
-## API
-
-The Active Segmentation API provides methods to get and set the active segmentation for each viewport:
-
-```js
-import { segmentation } from '@cornerstonejs/tools';
-
-// Get the active segmentation for a viewport
-const activeSegmentation = segmentation.getActiveSegmentation(viewportId);
-
-// Set the active segmentation for a viewport
-segmentation.setActiveSegmentation(viewportId, segmentationId);
+const id = left.activeSegmentationId;
+const record = id && segmentation.state.getSegmentation(id);
 ```
 
-### Getting Active Segmentation Data
+When the requested segmentation is unavailable the pane looks for an
+eligible visible segmentation. The result can be `undefined`. Closing the
+eye of the explicitly selected segmentation keeps the selection so a stroke
+cannot silently edit a different mask. Use
+`left.update({ activeSegmentationId: null })` to clear the local preference.
 
-Once you have the active segmentation, you can access various properties:
+The [segment index](./segmentIndex.md) belongs to the segmentation. Two
+panes can edit the same selected segment at different dimension groups.
+Before enabling the brush, check the intended target in the current pane.
 
-```js
-const activeSegmentation = segmentation.getActiveSegmentation(viewportId);
+```ts
+const target = { segmentationId: 'liver', segmentIndex: 2 };
+segmentation.segmentIndex.setActiveSegmentIndex(target.segmentationId, target.segmentIndex);
+const result = left.check('paint', target);
+if (!result.allowed) console.log(result.reason);
 ```
 
-### Working with Multiple Viewports
-
-Different viewports can have different active segmentations:
-
-```js
-// Set different active segmentations for different viewports
-segmentation.setActiveSegmentation('viewport1', 'segmentation1');
-segmentation.setActiveSegmentation('viewport2', 'segmentation2');
-
-// Check active segmentations
-const activeInViewport1 = segmentation.getActiveSegmentation('viewport1');
-const activeInViewport2 = segmentation.getActiveSegmentation('viewport2');
-```
-
-Remember that tools will respect these viewport-specific active segmentations when performing operations.
+See [choosing scopes and phases](../../../migration-guides/6x/6-display-layer.md).

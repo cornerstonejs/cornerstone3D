@@ -81,16 +81,13 @@ volume labelmaps render through the slice/image overlay path. Otherwise a
 volume labelmap is an overlay display set that the volume path draws.
 
 ```ts
-await segmentation.addLabelmapRepresentationToViewportMap({
-  [viewportId]: [
-    {
-      segmentationId,
-      config: {
-        useSliceRendering: true,
-      },
-    },
-  ],
-});
+import { display } from '@cornerstonejs/tools';
+
+display.forViewport(viewport).setStyle(
+  { segmentationId },
+  { useSliceRendering: true },
+  'Labelmap'
+);
 ```
 
 Internally, that representation maps to overlay data:

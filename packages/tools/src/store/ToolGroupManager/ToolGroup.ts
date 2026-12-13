@@ -219,7 +219,11 @@ export default class ToolGroup {
 
     // Don't overwrite if it already exists
     if (
-      !this.viewportsInfo.some(({ viewportId: vpId }) => vpId === viewportId)
+      !this.viewportsInfo.some(
+        (info) =>
+          info.viewportId === viewportId &&
+          info.renderingEngineId === renderingEngineUIDToUse
+      )
     ) {
       this.viewportsInfo.push({
         viewportId,

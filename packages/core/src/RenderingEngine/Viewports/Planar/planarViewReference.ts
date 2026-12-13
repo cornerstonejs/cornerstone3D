@@ -40,7 +40,11 @@ import type {
 } from './PlanarViewportTypes';
 import { resolvePlanarViewportView } from './PlanarResolvedView';
 import type { PlanarRendering } from './planarRuntimeTypes';
-import { getShownDimensionGroupNumber } from './planarDimensionGroup';
+import {
+  getShownDimensionGroupNumber,
+  getDimensionGroupVolume,
+} from '../volumeDimensionGroup';
+import { getImageDimensionGroup } from '../../../utilities/getViewportDimensionGroup';
 
 /**
  * Returns the imageId that the viewport is currently displaying (or would
@@ -72,7 +76,16 @@ export function getPlanarReferencedImageId(args: {
     return;
   }
 
-  const imageIds = getImageIds(args.data);
+  const volume = args.data?.imageVolume;
+  const shownVolume =
+    volume &&
+    getDimensionGroupVolume(volume, {
+      dimensionGroupNumber: getShownDimensionGroupNumber(
+        args.viewState,
+        volume
+      ),
+    });
+  const imageIds = shownVolume?.imageIds ?? getImageIds(args.data);
 
   if (!imageIds.length) {
     return;
@@ -114,7 +127,7 @@ export function getPlanarReferencedImageId(args: {
   }
 
   return getClosestImageIdOfVolume(
-    rendering.imageVolume,
+    shownVolume ?? rendering.imageVolume,
     resolvedView.focalPoint as Point3,
     resolvedView.viewPlaneNormal as Point3
   );
@@ -302,6 +315,12 @@ export function getPlanarViewReference(args: {
   }
 
   if (referencedImageId) {
+    if (!args.data?.imageVolume && args.data?.imageIds?.length) {
+      viewReference.dimensionGroupNumber = getImageDimensionGroup(
+        args.data.imageIds,
+        referencedImageId
+      );
+    }
     viewReference.referencedImageId = referencedImageId;
     viewReference.referencedImageURI = imageIdToURI(referencedImageId);
   }
@@ -371,6 +390,10 @@ export function getPlanarViewReferenceId(args: {
       sliceIndex,
       viewPlaneNormal: resolvedView.viewPlaneNormal as Point3,
       volumeId,
+      dimensionGroupNumber: getShownDimensionGroupNumber(
+        args.viewState,
+        args.data.imageVolume
+      ),
     });
   }
 

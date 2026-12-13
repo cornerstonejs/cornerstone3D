@@ -1,72 +1,34 @@
-// Functions to prevent ghost clicks following a touch
-// Since the event lifecycle is touchstart, mousedown, touchend, mouseup
-// we want to prevent mousedown and mouseup events after touch events
-// All credit to @kosich
-// https://gist.github.com/kosich/23188dd86633b6c2efb7
-
-const antiGhostDelay = 2000,
-  pointerType = {
-    mouse: 0,
-    touch: 1,
-  };
-
-let lastInteractionType, lastInteractionTime;
-
-function handleTap(type, e) {
-  const now = Date.now();
-
-  if (type !== lastInteractionType) {
-    if (now - lastInteractionTime <= antiGhostDelay) {
-      e.preventDefault();
-      e.stopPropagation();
-      e.stopImmediatePropagation();
-
-      return false;
-    }
-
-    lastInteractionType = type;
-  }
-
-  lastInteractionTime = now;
-}
-
-// Cacheing the function references
-// Necessary because a new function reference is created after .bind() is called
-// http://stackoverflow.com/questions/11565471/removing-event-listener-which-was-added-with-bind
-const handleTapMouse = handleTap.bind(null, pointerType.mouse);
-const handleTapTouch = handleTap.bind(null, pointerType.touch);
-
-function attachEvents(element, eventList, interactionType) {
-  const tapHandler = interactionType ? handleTapMouse : handleTapTouch;
-
-  eventList.forEach(function (eventName) {
-    element.addEventListener(eventName, tapHandler, { passive: false });
-  });
-}
-
-function removeEvents(element, eventList, interactionType) {
-  const tapHandler = interactionType ? handleTapMouse : handleTapTouch;
-
-  eventList.forEach(function (eventName) {
-    element.removeEventListener(eventName, tapHandler);
-  });
-}
-
+// Ignore compatibility mouse events generated for a touch on this
+// element. A real touch immediately after a mouse drag is valid input.
+const lastTouch = new WeakMap();
 const mouseEvents = ['mousedown', 'mouseup', 'mousemove'];
 const touchEvents = ['touchstart', 'touchend'];
 
+function remember(event) {
+  lastTouch.set(event.currentTarget, Date.now());
+}
+
+function suppress(event) {
+  const synthetic =
+    event.sourceCapabilities?.firesTouchEvents ??
+    Date.now() - lastTouch.get(event.currentTarget) <= 2000;
+  if (!synthetic) return;
+  event.preventDefault();
+  event.stopImmediatePropagation();
+}
+
 function disable(element) {
-  removeEvents(element, mouseEvents, pointerType.mouse);
-  removeEvents(element, touchEvents, pointerType.touch);
+  lastTouch.delete(element);
+  for (const name of mouseEvents) element.removeEventListener(name, suppress);
+  for (const name of touchEvents) element.removeEventListener(name, remember);
 }
 
 function enable(element) {
   disable(element);
-  attachEvents(element, mouseEvents, pointerType.mouse);
-  attachEvents(element, touchEvents, pointerType.touch);
+  for (const name of mouseEvents)
+    element.addEventListener(name, suppress, { passive: false });
+  for (const name of touchEvents)
+    element.addEventListener(name, remember, { passive: true });
 }
 
-export default {
-  enable,
-  disable,
-};
+export default { enable, disable };

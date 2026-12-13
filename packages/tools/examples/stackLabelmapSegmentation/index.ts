@@ -241,6 +241,7 @@ addButtonToToolbar({
     segmentation.addSegmentations([
       {
         segmentationId: newSegmentationId,
+        collectionId: 'ct',
         representation: {
           type: csToolsEnums.SegmentationRepresentations.Labelmap,
           data: {
@@ -250,18 +251,9 @@ addButtonToToolbar({
       },
     ]);
 
-    // Add the segmentation representation to the toolgroup
-    await segmentation.addSegmentationRepresentations(viewportId, [
-      {
-        segmentationId: newSegmentationId,
-        type: csToolsEnums.SegmentationRepresentations.Labelmap,
-      },
-    ]);
-
-    segmentation.activeSegmentation.setActiveSegmentation(
-      viewportId,
-      newSegmentationId
-    );
+    cornerstoneTools.display
+      .forViewport(viewport)
+      .update({ activeSegmentationId: newSegmentationId });
 
     // update the dropdown
     updateSegmentationDropdownOptions(segmentationIds, newSegmentationId);
@@ -292,7 +284,9 @@ addDropdownToToolbar({
   options: { values: segmentationIds, defaultValue: '' },
   onSelectedValueChange: (nameAsStringOrNumber) => {
     const name = String(nameAsStringOrNumber);
-    segmentation.activeSegmentation.setActiveSegmentation(viewportId, name);
+    cornerstoneTools.display
+      .forViewport(viewport)
+      .update({ activeSegmentationId: name });
 
     // Update the dropdown
     updateSegmentationDropdownOptions(segmentationIds, name);
@@ -524,6 +518,7 @@ async function run() {
   segmentation.addSegmentations([
     {
       segmentationId: segmentationIds[0],
+      collectionId: 'ct',
       representation: {
         type: csToolsEnums.SegmentationRepresentations.Labelmap,
         data: {
@@ -536,6 +531,7 @@ async function run() {
   segmentation.addSegmentations([
     {
       segmentationId: segmentationIds[1],
+      collectionId: 'mg',
       representation: {
         type: csToolsEnums.SegmentationRepresentations.Labelmap,
         data: {
@@ -548,20 +544,12 @@ async function run() {
     },
   ]);
 
-  // Add the segmentation representation to the toolgroup
-  await segmentation.addSegmentationRepresentations(viewportId, [
-    {
-      segmentationId: segmentationIds[0],
-      type: csToolsEnums.SegmentationRepresentations.Labelmap,
-    },
-  ]);
-
-  await segmentation.addSegmentationRepresentations(viewportId2, [
-    {
-      segmentationId: segmentationIds[1],
-      type: csToolsEnums.SegmentationRepresentations.Labelmap,
-    },
-  ]);
+  cornerstoneTools.display
+    .forViewport(viewport)
+    .set({ collections: { ct: 'edit' } });
+  cornerstoneTools.display
+    .forViewport({ renderingEngineId, viewportId: viewportId2 })
+    .set({ collections: { mg: 'edit' } });
 }
 
 run();

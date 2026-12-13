@@ -158,18 +158,7 @@ async function run() {
     },
   ]);
 
-  const segmentationRepresentation = {
-    segmentationId,
-    config: {
-      useSliceRendering: true,
-    },
-  };
-
-  await segmentation.addLabelmapRepresentationToViewportMap({
-    [viewportId1]: [segmentationRepresentation],
-    [viewportId2]: [segmentationRepresentation],
-    [viewportId3]: [segmentationRepresentation],
-  });
+  cornerstoneTools.display.setStyle('Labelmap', { useSliceRendering: true });
 
   triggerSegmentationDataModified(segmentationId);
 }

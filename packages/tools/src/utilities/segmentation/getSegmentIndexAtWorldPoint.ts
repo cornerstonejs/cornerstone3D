@@ -119,7 +119,7 @@ export function getSegmentIndexAtWorldForLabelmap(
 
   // stack segmentation case
   const segmentationImageIds = getCurrentLabelmapImageIdsForViewport(
-    viewport.id,
+    viewport,
     segmentation.segmentationId
   );
 

@@ -15,7 +15,6 @@ import type {
 } from '@cornerstonejs/tools';
 
 const { getSegmentation } = cornerstoneTools.segmentation.state;
-const { getSegmentIndexColor } = cornerstoneTools.segmentation.config.color;
 const { getAnnotation } = cornerstoneTools.annotation.state;
 const { SegmentationRepresentations } = cornerstoneTools.Enums;
 
@@ -126,40 +125,6 @@ function getSourceImageIds(
 }
 
 /**
- * The color of a segment for its surface: the one that the viewport of the
- * conversion gives it, else the one of a viewport that shows the
- * segmentation, else the one of the default color LUT. The viewport of a
- * conversion may stop showing the segmentation before the worker answers,
- * and the surface display colors a surface by its representation anyway.
- */
-function getSurfaceColor(
-  viewportId: string | undefined,
-  segmentationId: string,
-  segmentIndex: number
-): Types.Point3 {
-  const viewportIds = new Set([
-    viewportId,
-    ...cornerstoneTools.segmentation.state.getViewportIdsWithSegmentation(
-      segmentationId
-    ),
-  ]);
-
-  for (const id of viewportIds) {
-    const color = id
-      ? getSegmentIndexColor(id, segmentationId, segmentIndex)
-      : undefined;
-
-    if (color) {
-      return color.slice(0, 3) as Types.Point3;
-    }
-  }
-
-  const { COLOR_LUT } = cornerstoneTools.CONSTANTS;
-
-  return COLOR_LUT[segmentIndex % COLOR_LUT.length].slice(0, 3) as Types.Point3;
-}
-
-/**
  * Creates and caches surfaces from raw surface data.
  *
  * @param segmentationId - The id of the segmentation
@@ -175,51 +140,56 @@ export async function createAndCacheSurfacesFromRaw(
   options: PolySegConversionOptions,
   source: ToolsEnums.SegmentationRepresentations
 ) {
-  // Initialize segmentationRepresentation and toolGroupId if a representation UID is provided
-
   const segmentation = getSegmentation(segmentationId);
 
   const geometryIds = new Map<number, string>();
 
-  // Loop through raw surfaces data and create surfaces
-  const promises = Object.keys(rawSurfacesData).map(async (index: string) => {
-    const rawSurfaceData = rawSurfacesData[index];
-    const segmentIndex = rawSurfaceData.segmentIndex;
+  // Cache allocation is synchronous. Never leave a partial surface behind.
+  function discard() {
+    geometryIds.forEach((id) => cache.removeGeometryLoadObject(id));
+    geometryIds.clear();
+  }
+  try {
+    for (const rawSurfaceData of rawSurfacesData) {
+      const { segmentIndex } = rawSurfaceData;
+      // Geometry is shared. A pane can override its color at render time.
+      const color = cornerstoneTools.display
+        .getSegmentColor({
+          segmentationId,
+          segmentIndex,
+        })
+        .slice(0, 3) as Types.Point3;
 
-    const color = getSurfaceColor(
-      options.viewport?.id,
-      segmentation.segmentationId,
-      segmentIndex
-    );
-
-    if (!rawSurfaceData.data?.points) {
-      throw new Error('No points found for surface');
-    }
-    const closedSurface = {
-      id: `segmentation_${segmentation.segmentationId}_surface_${segmentIndex}`,
-      color,
-      frameOfReferenceUID: getFrameOfReferenceUID(
-        segmentation,
-        source,
+      if (!rawSurfaceData.data?.points) {
+        throw new Error('No points found for surface');
+      }
+      const closedSurface = {
+        // A previous conversion can still be finishing after a reload.
+        id: utilities.uuidv4(),
+        color,
+        frameOfReferenceUID: getFrameOfReferenceUID(
+          segmentation,
+          source,
+          segmentIndex,
+          options.viewport
+        ),
+        points: rawSurfaceData.data.points,
+        polys: rawSurfaceData.data.polys,
         segmentIndex,
-        options.viewport
-      ),
-      points: rawSurfaceData.data.points,
-      polys: rawSurfaceData.data.polys,
-      segmentIndex,
-    };
+      };
 
-    const geometryId = closedSurface.id;
-    geometryIds.set(segmentIndex, geometryId);
-
-    return geometryLoader.createAndCacheGeometry(geometryId, {
-      type: Enums.GeometryType.SURFACE,
-      geometryData: closedSurface as unknown as Types.PublicSurfaceData,
-    });
-  });
-
-  await Promise.all(promises);
-
+      const geometryId = closedSurface.id;
+      geometryLoader.createAndCacheGeometry(geometryId, {
+        type: Enums.GeometryType.SURFACE,
+        geometryData: closedSurface as unknown as Types.PublicSurfaceData,
+      });
+      geometryIds.set(segmentIndex, geometryId);
+    }
+  } catch (error) {
+    discard();
+    throw error;
+  }
+  if (options.isCurrent?.() === false) discard();
   return {
     geometryIds,
   };

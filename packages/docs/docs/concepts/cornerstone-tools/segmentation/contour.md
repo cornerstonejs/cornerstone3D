@@ -20,7 +20,7 @@ A Contour includes the information about the points that make up the contour. Ea
 
 ## Loading Contour as Segmentation Representation
 
-```js
+```ts
 // load each contour set and cache the geometry
 const promises = contourSets.map((contourSet) => {
   return geometryLoader.createAndCacheGeometry(contourSet.id, {
@@ -47,15 +47,14 @@ segmentation.addSegmentations([
   },
 ]);
 
-// Add contour representation to a specific viewport
-await segmentation.addContourRepresentationToViewport(viewportId, [
-  {
-    segmentationId,
-    type: Enums.SegmentationRepresentations.Contour,
-  },
-]);
-
+// A contour source displays automatically. Set a preference only when
+// switching this pane from another representation.
+display.forViewport(viewport).setRepresentation({ segmentationId }, 'Contour');
 ```
+
+Each segmentation contour has a view reference. The contour scope checks
+its phase independently so contours can be added to the same segment
+on different phases. See [scopes](../../../migration-guides/6x/6-display-layer.md#choose-what-travels-between-panes).
 
 ## Contours on a viewport of another plane
 
@@ -106,7 +105,7 @@ The cuts of a viewport come over seconds, structure by structure, so a test
 that takes a picture or an application that shows progress waits for them by
 their state, not by a time:
 
-- `segmentation.getContourCutsState(viewportId, segmentationId)` gives
+- `segmentation.getContourCutsState(viewport, segmentationId)` gives
   `'pending'` while the viewport has the Contour representation of the
   segmentation and the cut of its plane for the current contours is not all
   drawn (the representation has not rendered on it yet, its plane changed
@@ -116,7 +115,7 @@ their state, not by a time:
   `eventTarget` once per viewport and segmentation each time the state
   becomes complete: after the first conversion, and again after a change of
   the contours or of the plane once the new cuts are drawn. The contours of
-  the slice on display are drawn when it fires. Its detail has `viewportId`,
+  the slice on display are drawn when it fires. Its detail has `viewportId`, `renderingEngineId`,
   `segmentationId`, `segmentIndices` (the structures that are cut) and
   `failedSegmentIndices` (the structures that are not cut, each reported in
   the log with its reason).
@@ -129,9 +128,9 @@ segmentation whose contours are not contour sets (`geometryIds`) is not cut,
 so its state is complete.
 
 ```js
-async function waitForContourCuts(viewportId, segmentationId) {
+async function waitForContourCuts(viewport, segmentationId) {
   if (
-    segmentation.getContourCutsState(viewportId, segmentationId) === 'complete'
+    segmentation.getContourCutsState(viewport, segmentationId) === 'complete'
   ) {
     return;
   }
@@ -139,7 +138,8 @@ async function waitForContourCuts(viewportId, segmentationId) {
   await new Promise((resolve) => {
     const onCompleted = ({ detail }) => {
       if (
-        detail.viewportId === viewportId &&
+        detail.viewportId === viewport.id &&
+        detail.renderingEngineId === viewport.renderingEngineId &&
         detail.segmentationId === segmentationId
       ) {
         eventTarget.removeEventListener(

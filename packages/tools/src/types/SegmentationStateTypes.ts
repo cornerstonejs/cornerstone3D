@@ -18,22 +18,32 @@ export type RepresentationData =
   | SurfaceSegmentationData;
 
 export type Segment = {
+  /** Stable across index and label changes. */
+  segmentUID?: string;
   /** segment index */
   segmentIndex: number;
+  /** Default segment color, overridden by viewport presentation. */
+  color?: Types.RGB | [number, number, number, number];
   /** segment label */
   label: string;
   /** is segment locked for editing */
   locked: boolean;
   /** cached stats for the segment, e.g., pt suv mean, max etc. */
   cachedStats: { [key: string]: unknown };
-  /** is segment active for editing, at the same time only one segment can be active for editing */
-  active: boolean;
 };
 
 /**
  * Global Segmentation Data which is used for the segmentation
  */
 export type Segmentation = {
+  /** The selected index can precede the first stroke that creates a segment. */
+  activeSegmentIndex?: number;
+  /** The editable representation as supplied on import. */
+  sourceRepresentation?: Enums.SegmentationRepresentations;
+  /** The owning collection, shared by all segments and their contours. */
+  collectionId?: string;
+  /** Source for an empty segmentation or a representation without image references. */
+  source?: import('../display/types').ScopePlace;
   /** segmentation id  */
   segmentationId: string;
   /** segmentation label */
@@ -72,10 +82,23 @@ export type Segmentation = {
   cachedStats: { [key: string]: unknown };
 };
 
+/** Omitted fields keep their value. Supply only the rows and fields being changed. */
+export type SegmentationPatch = Partial<
+  Omit<
+    Segmentation,
+    | 'activeSegmentIndex'
+    | 'segments'
+    | 'collectionId'
+    | 'segmentationId'
+    | 'sourceRepresentation'
+  >
+> & {
+  segments?: Record<number, Partial<Segment>>;
+};
+
 export type LabelmapRenderingConfig = {
-  cfun: vtkColorTransferFunction;
-  ofun: vtkPiecewiseFunction;
-  colorLUTIndex: number;
+  cfun?: vtkColorTransferFunction;
+  ofun?: vtkPiecewiseFunction;
   // segmentation blend mode if desired
   blendMode?: coreEnums.BlendModes;
   useSliceRendering?: boolean;
@@ -91,7 +114,6 @@ export type RenderingConfig =
   | SurfaceRenderingConfig;
 
 type BaseSegmentationRepresentation = {
-  colorLUTIndex: number;
   // identifier for the segmentation representation
   segmentationId: string;
   type: Enums.SegmentationRepresentations;
@@ -123,48 +145,27 @@ export type SegmentationRepresentation =
   | SurfaceRepresentation;
 
 export type SegmentationState = {
-  /** Array of colorLUT for segmentation to render */
-  colorLUT: Types.ColorLUT[];
-  /** segmentations */
   segmentations: Segmentation[];
-  /** viewports association with segmentation representations */
-  viewportSegRepresentations: {
-    [viewportId: string]: Array<SegmentationRepresentation>;
-  };
 };
 
-export type SegmentationPublicInput = {
+type SegmentationOptions = {
+  collectionId?: string;
+  source?: import('../display/types').ScopePlace;
+  readOnly?: boolean;
+  segments?: { [segmentIndex: number]: Partial<Segment> };
+  activeSegmentIndex?: number;
+  segmentOrder?: number[];
+  label?: string;
+  fallbackLabel?: string;
+  labelIsGenerated?: boolean;
+  predecessorImageId?: string;
+  cachedStats?: { [key: string]: unknown };
+};
+
+export type SegmentationPublicInput = SegmentationOptions & {
   segmentationId: string;
   representation: {
     type: Enums.SegmentationRepresentations;
     data?: RepresentationData;
-  };
-  config?: {
-    segments?: {
-      [segmentIndex: number]: Partial<Segment>;
-    };
-    segmentOrder?: number[];
-    label?: string;
-    fallbackLabel?: string;
-    /** See `Segmentation.labelIsGenerated`. */
-    labelIsGenerated?: boolean;
-    /** See `Segmentation.predecessorImageId`. */
-    predecessorImageId?: string;
-    // segmentation level stats
-    cachedStats?: { [key: string]: unknown };
-  };
-};
-
-/**
- * Represents the input structure for adding a segmentation to a viewport.
- */
-export type RepresentationPublicInput = {
-  /** The unique identifier for the segmentation. */
-  segmentationId: string;
-  type?: Enums.SegmentationRepresentations;
-  config?: {
-    colorLUTOrIndex?: Types.ColorLUT | number;
-    blendMode?: coreEnums.BlendModes;
-    useSliceRendering?: boolean;
   };
 };

@@ -1,10 +1,8 @@
+import type { HydrateOptions } from '../../types/AnnotationTypes';
+import type { ViewportSelector } from '../../display/types';
 import { AnnotationTool } from '../base';
 
-import {
-  getEnabledElement,
-  utilities as csUtils,
-  getEnabledElementByViewportId,
-} from '@cornerstonejs/core';
+import { getEnabledElement, utilities as csUtils } from '@cornerstonejs/core';
 import type { Types } from '@cornerstonejs/core';
 
 import {
@@ -15,10 +13,8 @@ import throttle from '../../utilities/throttle';
 import {
   addAnnotation,
   getAnnotations,
-  removeAnnotation,
 } from '../../stateManagement/annotation/annotationState';
 import { isAnnotationLocked } from '../../stateManagement/annotation/annotationLocking';
-import { isAnnotationVisible } from '../../stateManagement/annotation/annotationVisibility';
 import {
   triggerAnnotationCompleted,
   triggerAnnotationModified,
@@ -30,7 +26,7 @@ import {
 } from '../../drawingSvg';
 import { state } from '../../store/state';
 import { ChangeTypes, Events } from '../../enums';
-import { getViewportIdsWithToolToRender } from '../../utilities/viewportFilters';
+import { getViewportsWithToolToRender } from '../../utilities/viewportFilters';
 import getViewportICamera from '../../utilities/getViewportICamera';
 import getWorldWidthAndHeightFromTwoPoints from '../../utilities/planar/getWorldWidthAndHeightFromTwoPoints';
 import sampleAreaAnnotationVoxels from '../../utilities/sampleAreaAnnotationVoxels';
@@ -51,7 +47,7 @@ import type {
 } from '../../types';
 import type { EllipticalROIAnnotation } from '../../types/ToolSpecificAnnotationTypes';
 
-import triggerAnnotationRenderForViewportIds from '../../utilities/triggerAnnotationRenderForViewportIds';
+import triggerAnnotationRender from '../../utilities/triggerAnnotationRender';
 import type { StyleSpecifier } from '../../types/AnnotationStyle';
 import { getPixelValueUnits } from '../../utilities/getPixelValueUnits';
 import { isViewportPreScaled } from '../../utilities/viewport/isViewportPreScaled';
@@ -120,7 +116,7 @@ class EllipticalROITool extends AnnotationTool {
   _throttledCalculateCachedStats: Function;
   editData: {
     annotation: Annotation;
-    viewportIdsToRender: Array<string>;
+    viewportsToRender: Types.IViewport[];
     handleIndex?: number;
     movingTextBox?: boolean;
     centerWorld?: Array<number>;
@@ -161,36 +157,13 @@ class EllipticalROITool extends AnnotationTool {
   }
 
   static hydrate = (
-    viewportId: string,
+    pane: ViewportSelector | string,
     points: Types.Point3[],
-    options?: {
-      annotationUID?: string;
-      toolInstance?: EllipticalROITool;
-      referencedImageId?: string;
-      viewplaneNormal?: Types.Point3;
-      viewUp?: Types.Point3;
-    }
-  ): EllipticalROIAnnotation => {
-    const enabledElement = getEnabledElementByViewportId(viewportId);
-    if (!enabledElement) {
-      return;
-    }
-    const {
-      FrameOfReferenceUID,
-      referencedImageId,
-      viewPlaneNormal,
-      instance,
-      viewport,
-    } = this.hydrateBase<EllipticalROITool>(
-      EllipticalROITool,
-      enabledElement,
-      points,
-      options
-    );
-
-    // Exclude toolInstance from the options passed into the metadata
-    const { toolInstance, ...serializableOptions } = options || {};
-
+    options?: HydrateOptions<EllipticalROITool>
+  ): EllipticalROIAnnotation | undefined => {
+    const base = this.hydrateBase(EllipticalROITool, pane, points, options);
+    if (!base) return;
+    const { metadata, viewport, placement } = base;
     const annotation = {
       annotationUID: options?.annotationUID || csUtils.uuidv4(),
       data: {
@@ -206,18 +179,11 @@ class EllipticalROITool extends AnnotationTool {
       invalidated: false,
       isLocked: false,
       isVisible: true,
-      metadata: {
-        toolName: instance.getToolName(),
-        viewPlaneNormal,
-        FrameOfReferenceUID,
-        referencedImageId,
-        ...serializableOptions,
-      },
+      metadata,
     };
-
-    addAnnotation(annotation, viewport.element);
-
-    triggerAnnotationRenderForViewportIds([viewport.id]);
+    if (!addAnnotation(annotation, placement)) return;
+    triggerAnnotationRender(viewport);
+    return annotation as EllipticalROIAnnotation;
   };
 
   /**
@@ -248,25 +214,26 @@ class EllipticalROITool extends AnnotationTool {
 
     addAnnotation(annotation, element);
 
-    const viewportIdsToRender = getViewportIdsWithToolToRender(
+    const viewportsToRender = getViewportsWithToolToRender(
       element,
       this.getToolName()
     );
 
     this.editData = {
       annotation,
-      viewportIdsToRender,
+      viewportsToRender,
       centerWorld: worldPos,
       newAnnotation: true,
       hasMoved: false,
     };
     this._activateDraw(element);
+    this.beginAnnotation(element, annotation);
 
     hideElementCursor(element);
 
     evt.preventDefault();
 
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+    triggerAnnotationRender(viewportsToRender);
 
     return annotation;
   };
@@ -350,14 +317,14 @@ class EllipticalROITool extends AnnotationTool {
 
     annotation.highlighted = true;
 
-    const viewportIdsToRender = getViewportIdsWithToolToRender(
+    const viewportsToRender = getViewportsWithToolToRender(
       element,
       this.getToolName()
     );
 
     this.editData = {
       annotation,
-      viewportIdsToRender,
+      viewportsToRender,
       movingTextBox: false,
     };
 
@@ -368,7 +335,7 @@ class EllipticalROITool extends AnnotationTool {
     const enabledElement = getEnabledElement(element);
     const { renderingEngine } = enabledElement;
 
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+    triggerAnnotationRender(viewportsToRender);
 
     evt.preventDefault();
   };
@@ -418,14 +385,14 @@ class EllipticalROITool extends AnnotationTool {
     }
 
     // Find viewports to render on drag.
-    const viewportIdsToRender = getViewportIdsWithToolToRender(
+    const viewportsToRender = getViewportsWithToolToRender(
       element,
       this.getToolName()
     );
 
     this.editData = {
       annotation,
-      viewportIdsToRender,
+      viewportsToRender,
       handleIndex,
       canvasWidth,
       canvasHeight,
@@ -437,7 +404,7 @@ class EllipticalROITool extends AnnotationTool {
 
     hideElementCursor(element);
 
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+    triggerAnnotationRender(viewportsToRender);
 
     evt.preventDefault();
   };
@@ -446,15 +413,13 @@ class EllipticalROITool extends AnnotationTool {
     const eventDetail = evt.detail;
     const { element } = eventDetail;
 
-    const { annotation, viewportIdsToRender, newAnnotation, hasMoved } =
+    const { annotation, viewportsToRender, newAnnotation, hasMoved } =
       this.editData;
     const { data } = annotation;
 
     if (newAnnotation && !hasMoved) {
       return;
     }
-
-    this.doneEditMemo();
 
     // Elliptical ROI tool should reset its highlight to false on mouse up (as opposed
     // to other tools that keep it highlighted until the user moves. The reason
@@ -471,18 +436,14 @@ class EllipticalROITool extends AnnotationTool {
     this.editData = null;
     this.isDrawing = false;
 
-    if (
-      this.isHandleOutsideImage &&
-      this.configuration.preventHandleOutsideImage
-    ) {
-      removeAnnotation(annotation.annotationUID);
-    }
+    if (!this.finishAnnotation(element, annotation, newAnnotation)) return;
 
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+    triggerAnnotationRender(viewportsToRender);
 
     if (newAnnotation) {
       triggerAnnotationCompleted(annotation);
     }
+    this.doneEditMemo();
   };
 
   _dragDrawCallback = (evt: EventTypes.InteractionEventType): void => {
@@ -496,7 +457,7 @@ class EllipticalROITool extends AnnotationTool {
     const { canvasToWorld } = viewport;
 
     //////
-    const { annotation, viewportIdsToRender, centerWorld, newAnnotation } =
+    const { annotation, viewportsToRender, centerWorld, newAnnotation } =
       this.editData;
     this.createMemo(element, annotation, { newAnnotation });
 
@@ -523,7 +484,7 @@ class EllipticalROITool extends AnnotationTool {
 
     this.editData.hasMoved = true;
 
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+    triggerAnnotationRender(viewportsToRender);
     triggerAnnotationModified(annotation, element, ChangeTypes.HandlesUpdated);
   };
 
@@ -534,7 +495,7 @@ class EllipticalROITool extends AnnotationTool {
 
     const {
       annotation,
-      viewportIdsToRender,
+      viewportsToRender,
       handleIndex,
       movingTextBox,
       newAnnotation,
@@ -575,7 +536,7 @@ class EllipticalROITool extends AnnotationTool {
     const enabledElement = getEnabledElement(element);
     const { renderingEngine } = enabledElement;
 
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+    triggerAnnotationRender(viewportsToRender);
 
     if (annotation.invalidated) {
       triggerAnnotationModified(
@@ -669,31 +630,6 @@ class EllipticalROITool extends AnnotationTool {
     }
   };
 
-  cancel = (element: HTMLDivElement) => {
-    // If it is mid-draw or mid-modify
-    if (this.isDrawing) {
-      this.isDrawing = false;
-      this._deactivateDraw(element);
-      this._deactivateModify(element);
-      resetElementCursor(element);
-
-      const { annotation, viewportIdsToRender, newAnnotation } = this.editData;
-      const { data } = annotation;
-
-      annotation.highlighted = false;
-      data.handles.activeHandleIndex = null;
-
-      triggerAnnotationRenderForViewportIds(viewportIdsToRender);
-
-      if (newAnnotation) {
-        triggerAnnotationCompleted(annotation);
-      }
-
-      this.editData = null;
-      return annotation.annotationUID;
-    }
-  };
-
   _activateModify = (element) => {
     state.isInteractingWithTool = true;
 
@@ -780,6 +716,7 @@ class EllipticalROITool extends AnnotationTool {
     const styleSpecifier: StyleSpecifier = {
       toolGroupId: this.toolGroupId,
       toolName: this.getToolName(),
+      viewport: enabledElement.viewport,
       viewportId: enabledElement.viewport.id,
     };
 
@@ -806,12 +743,10 @@ class EllipticalROITool extends AnnotationTool {
       );
 
       const { centerPointRadius } = this.configuration;
-      // If cachedStats does not exist, or the unit is missing (as part of import/hydration etc.),
-      // force to recalculate the stats from the points
-      if (
-        !data.cachedStats[targetId] ||
-        data.cachedStats[targetId].areaUnit == null
-      ) {
+      // If cachedStats does not exist, or is incomplete (see statsNeedUpdate),
+      // force to recalculate the stats from the points.
+      if (this.statsNeedUpdate(data.cachedStats[targetId])) {
+        const wasInvalidated = annotation.invalidated;
         data.cachedStats[targetId] = {
           Modality: null,
           area: null,
@@ -822,6 +757,16 @@ class EllipticalROITool extends AnnotationTool {
         };
 
         this._calculateCachedStats(annotation, viewport, renderingEngine);
+        if (
+          !wasInvalidated &&
+          !this.statsNeedUpdate(data.cachedStats[targetId])
+        ) {
+          triggerAnnotationModified(
+            annotation,
+            element,
+            ChangeTypes.StatsUpdated
+          );
+        }
       } else if (annotation.invalidated) {
         this._throttledCalculateCachedStats(
           annotation,
@@ -872,10 +817,6 @@ class EllipticalROITool extends AnnotationTool {
       }
 
       let activeHandleCanvasCoords;
-
-      if (!isAnnotationVisible(annotationUID)) {
-        continue;
-      }
 
       if (
         !isAnnotationLocked(annotationUID) &&

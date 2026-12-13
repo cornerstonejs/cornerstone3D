@@ -283,16 +283,6 @@ async function convertStackToVolumeWithLabelmap() {
     displaySetId: ctDisplaySetId,
   });
   viewport.setDisplaySetAppearance(ctDisplaySetId, ctPresentation());
-
-  // Add the segmentation representation to the viewport
-  const segmentationRepresentation = {
-    segmentationId,
-    type: cornerstoneTools.Enums.SegmentationRepresentations.Labelmap,
-  };
-
-  await segmentation.addLabelmapRepresentationToViewport(viewportId, [
-    segmentationRepresentation,
-  ]);
 }
 
 run();

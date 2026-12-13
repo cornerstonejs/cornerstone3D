@@ -419,6 +419,33 @@ describe('BaseViewport reference compatibility', () => {
     ).toBe(true);
   });
 
+  it('keeps spatial ranges within their group unless an end group is specified', () => {
+    const context = {
+      ...baseContext,
+      dimensionGroupNumber: 2,
+      numDimensionGroups: 3,
+    };
+    const start = {
+      displaySetId: 'data-1',
+      dimensionGroupNumber: 1,
+      sliceIndex: 0,
+    };
+    const range = { ...start, multiSliceReference: { sliceIndex: 2 } };
+    expect(isViewReferenceViewable(range, [context])).toBe(false);
+    expect(
+      isViewReferenceViewable(range, [{ ...context, dimensionGroupNumber: 1 }])
+    ).toBe(true);
+    expect(
+      isViewReferenceViewable(
+        {
+          ...start,
+          multiSliceReference: { sliceIndex: 2, dimensionGroupNumber: 2 },
+        },
+        [context]
+      )
+    ).toBe(true);
+  });
+
   it('matches 1-based dimension group restrictions', () => {
     const context = {
       ...baseContext,

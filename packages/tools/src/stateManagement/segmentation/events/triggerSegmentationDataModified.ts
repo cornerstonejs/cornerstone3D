@@ -1,5 +1,6 @@
 import { triggerEvent, eventTarget } from '@cornerstonejs/core';
 
+import { segmentationEntry } from '../../../display/targets';
 import { Events } from '../../../enums';
 import type { SegmentationDataModifiedEventDetail } from '../../../types/EventTypes';
 import { setSegmentationDirty } from '../../../utilities/segmentation/utilities';
@@ -19,15 +20,23 @@ export function triggerSegmentationDataModified(
   segmentIndex?: number,
   {
     voxelsUnchanged,
+    skippedVoxelCount,
     dimensionGroupNumber = getDynamicLabelmapDimensionGroupForSegmentation(
       segmentationId
     ),
-  }: { voxelsUnchanged?: boolean; dimensionGroupNumber?: number } = {}
+  }: {
+    voxelsUnchanged?: boolean;
+    dimensionGroupNumber?: number;
+    skippedVoxelCount?: number;
+  } = {}
 ): void {
+  const entry = segmentationEntry(segmentationId);
+  if (entry && !voxelsUnchanged) entry.revision++;
   const eventDetail: SegmentationDataModifiedEventDetail = {
     segmentationId,
     modifiedSlicesToUse,
     segmentIndex,
+    ...(skippedVoxelCount ? { skippedVoxelCount } : {}),
     ...(voxelsUnchanged ? { voxelsUnchanged } : {}),
     ...(dimensionGroupNumber ? { dimensionGroupNumber } : {}),
   };

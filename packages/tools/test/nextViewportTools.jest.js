@@ -48,6 +48,83 @@ beforeEach(() => {
   jest.clearAllMocks();
 });
 
+describe('editing the plane of a stored measurement', () => {
+  const {
+    display,
+    annotation: { state },
+  } = require('../src');
+  const target = { annotationUID: 'segment-length' };
+  const getViewReference = ({ sliceIndex = 3 } = {}) => ({
+    sliceIndex,
+    FrameOfReferenceUID: 'frame',
+    dimensionGroupNumber: 10,
+    viewPlaneNormal: [0, 0, 1],
+    cameraFocalPoint: [0, 0, sliceIndex],
+    planeRestriction: {
+      point: [0, 0, sliceIndex],
+      FrameOfReferenceUID: 'frame',
+    },
+  });
+  const pane = makeNextPlanar('volume', {
+    id: 'slice',
+    renderingEngineId: 'source',
+    getViewReference,
+    getFrameOfReferenceUID: () => 'frame',
+    getNumberOfSlices: () => 12,
+    getCurrentImageIdIndex: () => 3,
+  });
+  let record;
+  beforeEach(() => {
+    record = {
+      ...target,
+      metadata: { toolName: 'Length', ...getViewReference({ sliceIndex: 1 }) },
+      data: {
+        handles: {
+          points: [
+            [0, 0, 1],
+            [1, 2, 1],
+          ],
+        },
+      },
+    };
+    state.addAnnotation(record);
+  });
+  afterEach(() => state.removeAllAnnotations());
+
+  it('refuses context changes on a locked measurement and a stale copy', () => {
+    display.setLocked(target, true);
+    expect(AnnotationMultiSlice.setRange(pane, record, 2, 7)).toBe(false);
+    expect(moveAnnotationToViewPlane(record, pane)).toBeUndefined();
+    expect(record.data.handles.points[0]).toEqual([0, 0, 1]);
+    display.setLocked(target, false);
+    expect(AnnotationMultiSlice.setSingle(pane, { ...record })).toBe(false);
+    expect(record.metadata.sliceIndex).toBe(1);
+  });
+
+  it('moves the restriction with a range and a single slice', () => {
+    expect(AnnotationMultiSlice.setRange(pane, record, 2, 7)).toBe(true);
+    expect(record.metadata.multiSliceReference).toMatchObject({
+      dimensionGroupNumber: 10,
+      sliceIndex: 7,
+    });
+    expect(record.metadata.planeRestriction.point).toEqual([0, 0, 2]);
+    expect(AnnotationMultiSlice.setSingle(pane, record)).toBe(true);
+    expect(record.metadata.multiSliceReference).toBeUndefined();
+    expect(record.metadata.planeRestriction.point).toEqual([0, 0, 3]);
+    expect(record.metadata.cameraFocalPoint).toEqual([0, 0, 3]);
+  });
+
+  it('moves the depth reference along with the handles', () => {
+    expect(moveAnnotationToViewPlane(record, pane)).toBe(record);
+    expect(record.metadata.planeRestriction.point).toEqual(
+      record.data.handles.points[0]
+    );
+    expect(record.metadata.planeRestriction.point).not.toBe(
+      record.data.handles.points[0]
+    );
+  });
+});
+
 describe('moveAnnotationToViewPlane on a direct next planar viewport', () => {
   it('moves the points onto the plane of the view', () => {
     const viewport = makeNextPlanar('volume');

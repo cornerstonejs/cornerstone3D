@@ -39,6 +39,9 @@ export async function computeSurfaceData(
   segmentationId: string,
   options: PolySegConversionOptions = {}
 ) {
+  const current =
+    options.isCurrent ??
+    cornerstoneTools.utilities.captureRevision({ segmentationId });
   const segmentIndices = options.segmentIndices?.length
     ? options.segmentIndices
     : getUniqueSegmentIndices(segmentationId);
@@ -48,7 +51,11 @@ export async function computeSurfaceData(
   const segmentation = getSegmentation(segmentationId);
   const representationData = segmentation.representationData;
 
-  if (representationData.Contour) {
+  if (
+    representationData.Contour &&
+    (!segmentation.sourceRepresentation ||
+      segmentation.sourceRepresentation === SegmentationRepresentations.Contour)
+  ) {
     source = SegmentationRepresentations.Contour;
     rawSurfacesData = await computeSurfaceFromContourSegmentation(
       segmentationId,
@@ -77,10 +84,11 @@ export async function computeSurfaceData(
     );
   }
 
+  if (!current()) return;
   const surfacesData = await createAndCacheSurfacesFromRaw(
     segmentationId,
     rawSurfacesData.filter(({ data }) => data.points?.length),
-    options,
+    { ...options, isCurrent: current },
     source
   );
 

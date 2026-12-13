@@ -1,146 +1,144 @@
-import {
-  cache as cornerstoneCache,
-  type Types,
-  getWebWorkerManager,
-  cache,
-  utilities,
-} from '@cornerstonejs/core';
-import SegmentationRepresentations from '../../enums/SegmentationRepresentations';
+import { cache, getWebWorkerManager, type Types } from '@cornerstonejs/core';
+import { defaultSegmentColor } from '../../display/colors';
 import { WorkerTypes } from '../../enums';
+import type { Segmentation } from '../../types/SegmentationStateTypes';
+import type { LabelmapLayer } from '../../types/LabelmapTypes';
+import {
+  getOrCreateLabelmapVolume,
+  getSegmentOrder,
+} from '../../stateManagement/segmentation/labelmapModel';
+import {
+  getDynamicLabelmapDimensionGroup,
+  isDynamicLabelmapVolume,
+} from '../../stateManagement/segmentation/labelmapModel/dynamicLabelmapVolume';
+import { forEachLabelmapImageReference } from '../../stateManagement/segmentation/labelmapModel/labelmapImageIdMapping';
 import { registerComputeWorker } from '../registerComputeWorker';
-import { triggerWorkerProgress } from '../segmentation/utilsForWorker';
-import getOrCreateSegmentationVolume from '../segmentation/getOrCreateSegmentationVolume';
-import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
+import { getLabelmapReferenceVolume } from '../segmentation/getReferenceVolumeForSegmentation';
+import { workerLabelmaps } from '../segmentation/workerLabelmaps';
+import {
+  displayedFrames,
+  triggerWorkerProgress,
+} from '../segmentation/utilsForWorker';
 
-const cs3dLogger = cornerstoneUtilities.logger.toolsLog.getLogger(
-  'utilities.contours.generateContourSetsFromLabelmap'
-);
-const { Labelmap } = SegmentationRepresentations;
+type LayerContours = {
+  segment: { segmentIndex: number };
+  sliceContours: {
+    sliceIndex: number;
+    contours: { type: string; contourPoints: number[] }[];
+    polyData: { points: Types.Point3[]; lines: { a: number; b: number }[] };
+  }[];
+};
 
-async function generateContourSetsFromLabelmap({ segmentations }) {
-  // Register worker if not already registered
-  registerComputeWorker();
-
-  // Trigger progress indicator
-  triggerWorkerProgress(WorkerTypes.GENERATE_CONTOUR_SETS, 0);
-
-  const {
-    representationData,
-    segments = [0, 1],
-    segmentationId,
-  } = segmentations;
-  let { volumeId: segVolumeId } = representationData[Labelmap];
-
-  if (!segVolumeId) {
-    const segVolume = getOrCreateSegmentationVolume(segmentationId);
-    if (segVolume) {
-      segVolumeId = segVolume.volumeId;
-    }
-  }
-
-  // Get segmentation volume
-  const vol = cornerstoneCache.getVolume(segVolumeId);
-  if (!vol) {
-    cs3dLogger.warn(`No volume found for ${segVolumeId}`);
-    return;
-  }
-
-  const voxelManager = vol.voxelManager as Types.IVoxelManager<number>;
-  const segScalarData =
-    voxelManager.getCompleteScalarDataArray() as Array<number>;
-
-  // Prepare segmentation info for worker
-  const segmentationInfo = {
-    scalarData: segScalarData,
-    dimensions: vol.dimensions,
-    spacing: vol.imageData.getSpacing(),
-    origin: vol.imageData.getOrigin(),
-    direction: vol.imageData.getDirection(),
-  };
-
-  // Prepare indices from segments
-  const indices = Array.isArray(segments)
-    ? segments
-        .filter((segment) => segment !== null)
-        .map((segment) => segment.segmentIndex || segment)
-    : Object.values(segments)
-        .filter((segment) => segment !== null)
-        // @ts-expect-error
-        .map((segment) => segment.segmentIndex || segment);
-
-  // Execute task in worker
-  const contourSets = await getWebWorkerManager().executeTask(
-    'compute',
-    'generateContourSetsFromLabelmapVolume',
-    {
-      segmentation: segmentationInfo,
-      indices,
-      mode: 'individual',
-    }
+/** A volume may have sorted the planes or grouped them by time.
+ * Use each plane's own reference in the order sampled by the worker. */
+function referencesForVolume(
+  volume: Types.IImageVolume,
+  layer: LabelmapLayer,
+  segmentation: Segmentation,
+  viewport?: Types.IViewport
+) {
+  const refs = new Map<string, string>();
+  forEachLabelmapImageReference(layer, (ref, id) => {
+    if (id !== ref) refs.set(id, ref);
+  });
+  const ordered = volume.imageIds.map(
+    (id, i) =>
+      refs.get(id) ??
+      cache.getImage(id)?.referencedImageId ??
+      volume.referencedImageIds?.[i]
   );
-
-  const refImages = vol.imageIds.map((imageId) => {
-    const refImageId = cache.getImage(imageId)?.referencedImageId;
-    return refImageId ? cache.getImage(refImageId) : undefined;
-  });
-
-  const refImageDataMetadata = refImages.map((image) => {
-    return utilities.getImageDataMetadata(image);
-  });
-
-  // Post-process to match expected return format
-  const processedContourSets = contourSets
-    .map((contourSet) => {
-      const segment = segments[contourSet.segment.segmentIndex] || {};
-
-      if (!contourSet.sliceContours.length) {
-        return null;
-      }
-
-      const p1 = contourSet.sliceContours[0].polyData.points[0] as Types.Point3;
-
-      let refImageId;
-      if (p1) {
-        // find the closest image that these two points are on its plane
-        const refImageIndex = refImageDataMetadata.findIndex(
-          (imageDataMetadata) => {
-            const { scanAxisNormal, origin } = imageDataMetadata;
-            const plane = utilities.planar.planeEquation(
-              scanAxisNormal,
-              origin
-            );
-            return utilities.planar.isPointOnPlane(p1, plane);
-          }
-        );
-
-        if (refImageIndex !== -1) {
-          refImageId = refImages[refImageIndex].imageId;
-        }
-      }
-
-      return {
-        label: segment.label,
-        color: segment.color,
-        metadata: {
-          FrameOfReferenceUID: vol.metadata.FrameOfReferenceUID,
-          referencedImageId: refImageId,
-        },
-        sliceContours: contourSet.sliceContours.map((contourData) => ({
-          contours: contourData.contours,
-          polyData: contourData.polyData,
-          FrameNumber: contourData.sliceIndex + 1,
-          sliceIndex: contourData.sliceIndex,
-          FrameOfReferenceUID: vol.metadata.FrameOfReferenceUID,
-          referencedImageId: refImageId,
-        })),
-      };
-    })
-    .filter((contourSet) => contourSet !== null);
-
-  // Trigger completion
-  triggerWorkerProgress(WorkerTypes.GENERATE_CONTOUR_SETS, 100);
-
-  return processedContourSets;
+  const reference =
+    viewport && getLabelmapReferenceVolume(viewport, segmentation, layer);
+  return reference?.isDynamicVolume?.()
+    ? displayedFrames(viewport, reference as Types.IDynamicImageVolume, ordered)
+    : ordered;
 }
 
-export { generateContourSetsFromLabelmap };
+/** Trace each segment on its own committed layer in the requested viewport.
+ * An empty segment contributes no contours and never renumbers another ROI. */
+type ContourOptions = {
+  segmentation: Segmentation;
+  viewport?: Types.IViewport;
+  segmentIndices?: number[];
+};
+
+export async function generateContourSetsFromLabelmap(options: ContourOptions) {
+  const layers = await generateContourLayers(options);
+  return layers.map((layer) => layer.set);
+}
+
+/** @internal Keep the exact source chosen before dispatching the worker.
+ * A viewport can change phase while contouring is in progress. */
+export async function generateContourLayers({
+  segmentation,
+  viewport,
+  segmentIndices = getSegmentOrder(segmentation),
+}: ContourOptions) {
+  const requested = segmentIndices.filter(
+    (index) => index > 0 && segmentation.segments[index]
+  );
+  if (!requested.length) return [];
+  const layers = workerLabelmaps(
+    segmentation,
+    requested,
+    'individual',
+    viewport
+  );
+  registerComputeWorker();
+  triggerWorkerProgress(WorkerTypes.GENERATE_CONTOUR_SETS, 0);
+  try {
+    const results = await Promise.all(
+      layers.map(async (selection) => {
+        const { source, indices } = selection;
+        const volume = getOrCreateLabelmapVolume(source);
+        if (!volume)
+          throw new Error('Missing labelmap volume for ' + source.labelmapId);
+        const phase = getDynamicLabelmapDimensionGroup(volume, viewport);
+        if (!phase && isDynamicLabelmapVolume(volume)) return [];
+        const pixels = phase?.voxelManager ?? volume.voxelManager;
+        const refs =
+          phase?.referencedImageIds ??
+          referencesForVolume(volume, source, segmentation, viewport);
+        const { dimensions, origin, spacing, direction } = volume;
+        const scalarData = selection.volume(
+          pixels.getCompleteScalarDataArray(),
+          volume.imageData
+        );
+        const contours = await getWebWorkerManager().executeTask<
+          LayerContours[]
+        >('compute', 'generateContourSetsFromLabelmapVolume', {
+          segmentation: { scalarData, dimensions, origin, spacing, direction },
+          indices,
+        });
+        const { FrameOfReferenceUID } = volume.metadata;
+        return contours
+          .filter((set) => set.sliceContours.length)
+          .map(({ segment: { segmentIndex }, sliceContours }) => {
+            const segment = segmentation.segments[segmentIndex];
+            const set = {
+              segmentIndex,
+              label: segment.label,
+              color: segment.color ?? defaultSegmentColor(segmentIndex),
+              metadata: {
+                FrameOfReferenceUID,
+                referencedImageId: refs[sliceContours[0].sliceIndex],
+              },
+              sliceContours: sliceContours.map((slice) => ({
+                ...slice,
+                FrameNumber: slice.sliceIndex + 1,
+                FrameOfReferenceUID,
+                referencedImageId: refs[slice.sliceIndex],
+              })),
+            };
+            return { set, volume, pixels };
+          });
+      })
+    );
+    const byIndex = new Map(
+      results.flat().map((layer) => [layer.set.segmentIndex, layer])
+    );
+    return requested.map((index) => byIndex.get(index)).filter(Boolean);
+  } finally {
+    triggerWorkerProgress(WorkerTypes.GENERATE_CONTOUR_SETS, 100);
+  }
+}

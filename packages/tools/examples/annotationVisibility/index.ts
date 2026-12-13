@@ -13,6 +13,7 @@ import {
   addDropdownToToolbar,
 } from '../../../../utils/demo/helpers';
 import {
+  display,
   LengthTool,
   BidirectionalTool,
   ArrowAnnotateTool,
@@ -37,7 +38,7 @@ console.warn(
 
 const { MouseBindings } = csToolsEnums;
 
-const { selection, visibility } = annotation;
+const { selection } = annotation;
 const { ViewportType } = Enums;
 const displaySetId = 'annotationVisibilityt';
 const viewportId = 'CT_STACK';
@@ -81,7 +82,7 @@ addButtonToToolbar({
     if (annotationUIDs && annotationUIDs.length) {
       const annotationUID = annotationUIDs[0];
 
-      visibility.setAnnotationVisibility(annotationUID, false);
+      display.setVisible({ annotationUID }, false);
 
       // Render the image to see it was hidden
       const renderingEngine = getRenderingEngine(renderingEngineId);
@@ -90,29 +91,20 @@ addButtonToToolbar({
   },
 });
 
+function showAll(visible: boolean) {
+  const targets = annotation.state
+    .getAllAnnotations()
+    .map(({ annotationUID }) => ({ annotationUID }));
+  display.setVisible(targets, visible);
+}
+
 addButtonToToolbar({
   title: 'Show all Annotation',
-  onClick: () => {
-    visibility.showAllAnnotations();
-    const renderingEngine = getRenderingEngine(renderingEngineId);
-    renderingEngine.renderViewports([viewportId]);
-  },
+  onClick: () => showAll(true),
 });
-
 addButtonToToolbar({
   title: 'Hide All Annotations',
-  onClick: () => {
-    const annotationsUIDs = annotation.state
-      .getAllAnnotations()
-      .map((a) => a.annotationUID);
-
-    annotationsUIDs.forEach((annotationUID) => {
-      visibility.setAnnotationVisibility(annotationUID, false);
-    });
-
-    const renderingEngine = getRenderingEngine(renderingEngineId);
-    renderingEngine.renderViewports([viewportId]);
-  },
+  onClick: () => showAll(false),
 });
 
 const tools = [

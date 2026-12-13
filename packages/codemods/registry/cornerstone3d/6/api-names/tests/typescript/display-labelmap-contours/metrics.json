@@ -1,0 +1,28 @@
+{
+  "cornerstone3d-6-manual": [
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "10",
+        "rule": "adaptersRT.Cornerstone3D.RTSS.generateContourSetsFromLabelmap: pass { segmentation, viewport } to export the displayed phase of one mask"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "8",
+        "rule": "utilities.contours.generateContourSetsFromLabelmap: pass { segmentation, viewport } to export the displayed phase of one mask"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "9",
+        "rule": "utilities.contours.generateContourSetsFromLabelmap: pass { segmentation, viewport } to export the displayed phase of one mask"
+      },
+      "count": 1
+    }
+  ]
+}

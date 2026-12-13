@@ -169,14 +169,12 @@ async function addSegmentationToState(imageIds: string[]) {
           referencedImageIds: imageIds,
         },
       },
-      config: {
-        label: 'Overlap Playground',
-        segmentOrder: [1, 2, 3],
-        segments: {
-          1: { label: 'Segment 1' },
-          2: { label: 'Segment 2' },
-          3: { label: 'Segment 3' },
-        },
+      label: 'Overlap Playground',
+      segmentOrder: [1, 2, 3],
+      segments: {
+        1: { label: 'Segment 1' },
+        2: { label: 'Segment 2' },
+        3: { label: 'Segment 3' },
       },
     },
   ]);
@@ -417,49 +415,10 @@ async function run() {
     })
   );
 
-  await segmentation.addLabelmapRepresentationToViewportMap({
-    [viewportIds.STACK]: [
-      {
-        segmentationId,
-        type: csToolsEnums.SegmentationRepresentations.Labelmap,
-        config: {
-          useSliceRendering: true,
-        },
-      },
-    ],
-    [viewportIds.AXIAL]: [
-      {
-        segmentationId,
-        type: csToolsEnums.SegmentationRepresentations.Labelmap,
-        config: {
-          useSliceRendering: true,
-        },
-      },
-    ],
-    [viewportIds.SAGITTAL]: [
-      {
-        segmentationId,
-        type: csToolsEnums.SegmentationRepresentations.Labelmap,
-        config: {
-          useSliceRendering: true,
-        },
-      },
-    ],
-    [viewportIds.CORONAL]: [
-      {
-        segmentationId,
-        type: csToolsEnums.SegmentationRepresentations.Labelmap,
-        config: {
-          useSliceRendering: true,
-        },
-      },
-    ],
-  });
+  cornerstoneTools.display.setStyle('Labelmap', { useSliceRendering: true });
 
-  segmentation.config.style.setStyle(
-    {
-      type: csToolsEnums.SegmentationRepresentations.Labelmap,
-    },
+  cornerstoneTools.display.setStyle(
+    csToolsEnums.SegmentationRepresentations.Labelmap,
     {
       fillAlpha: 0.45,
       fillAlphaInactive: 0.45,

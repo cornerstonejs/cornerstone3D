@@ -1,0 +1,20 @@
+{
+  "cornerstone3d-6-review": [
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "6",
+        "rule": "segmentation.addSegmentationRepresentations: other compatible panes can also draw this segmentation. Set collections or scope to restrict it"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "7",
+        "rule": "segmentation.addContourRepresentationToViewport: other compatible panes can also draw this segmentation. Set collections or scope to restrict it"
+      },
+      "count": 1
+    }
+  ]
+}

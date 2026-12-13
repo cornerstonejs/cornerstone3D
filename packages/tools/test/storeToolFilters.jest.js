@@ -21,6 +21,7 @@ jest.mock('@cornerstonejs/core', () => {
 
   return {
     utilities: {
+      HistoryMemo: { DefaultHistoryMemo: { notify: jest.fn() } },
       logger: {
         toolsLog: {
           getLogger: jest.fn(() => toolsLogger),

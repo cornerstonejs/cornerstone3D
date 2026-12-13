@@ -1,6 +1,10 @@
 import { defaultSegmentationStateManager } from './SegmentationStateManager';
-import { triggerSegmentationRemoved } from './triggerSegmentationEvents';
-import { removeSegmentationRepresentations } from './removeSegmentationRepresentations';
+import {
+  getAllAnnotations,
+  removeAnnotation,
+} from '../annotation/annotationState';
+import { utilities } from '@cornerstonejs/core';
+import { detach, guard, segmentationEntry } from '../../display/targets';
 
 /**
  * Removes the segmentation from the segmentation state manager and its representations from all viewports
@@ -9,27 +13,23 @@ import { removeSegmentationRepresentations } from './removeSegmentationRepresent
  *
  * @param segmentationId - The id of the segmentation
  */
-export function removeSegmentation(segmentationId: string): void {
+export function removeSegmentation(segmentationId: string): boolean {
   const segmentationStateManager = defaultSegmentationStateManager;
 
-  // Get all viewport IDs that have a representation of this segmentation
-  const viewportsWithSegmentation = segmentationStateManager
-    .getAllViewportSegmentationRepresentations()
-    .filter(({ representations }) =>
-      representations.some((rep) => rep.segmentationId === segmentationId)
-    )
-    .map(({ viewportId }) => viewportId);
-
-  // Remove segmentation representations from all affected viewports
-  viewportsWithSegmentation.forEach((viewportId) => {
-    removeSegmentationRepresentations(viewportId, { segmentationId });
-  });
-
-  // Remove the segmentation from the state
+  const entry = segmentationEntry(segmentationId);
+  if (entry && !guard(entry, true)) return false;
+  if (!segmentationStateManager.getSegmentation(segmentationId)) return false;
+  for (const record of getAllAnnotations()) {
+    const linked = record.data?.segmentation as { segmentationId?: string };
+    if (
+      linked?.segmentationId === segmentationId ||
+      record.metadata?.segmentationId === segmentationId
+    ) {
+      removeAnnotation(record.annotationUID);
+    }
+  }
   segmentationStateManager.removeSegmentation(segmentationId);
-
-  // Trigger the removal event
-  triggerSegmentationRemoved(segmentationId);
+  return true;
 }
 
 /**
@@ -40,6 +40,10 @@ export function removeSegmentation(segmentationId: string): void {
 export function removeAllSegmentations(): void {
   const segmentationStateManager = defaultSegmentationStateManager;
   const segmentations = segmentationStateManager.getState().segmentations;
+
+  utilities.HistoryMemo.DefaultHistoryMemo.clear();
+  for (const { segmentationId } of segmentations)
+    detach(segmentationEntry(segmentationId));
 
   // Remove each segmentation
   const segmentationIds = segmentations.map(

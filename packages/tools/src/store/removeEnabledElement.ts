@@ -1,3 +1,6 @@
+import { viewportKey } from './viewportKey';
+import { finishInput } from '../eventListeners/interactionHistory';
+import { releaseDisplay } from '../display';
 import type { Types } from '@cornerstonejs/core';
 import { getEnabledElement } from '@cornerstonejs/core';
 import {
@@ -41,6 +44,9 @@ function removeEnabledElement(
   // Is DOM element
   const { element, viewportId } = elementDisabledEvt.detail;
 
+  const viewport = getEnabledElement(element)?.viewport;
+  finishInput(element);
+  releaseDisplay(viewport);
   _resetSvgNodeCache(element);
   _removeSvgNode(element);
 
@@ -72,7 +78,7 @@ function removeEnabledElement(
   _removeViewportFromSynchronizers(element);
   _removeViewportFromToolGroup(element);
   _removeSurfaceSliceProps(element);
-  removeContourCutsOfViewport(viewportId);
+  if (viewport) removeContourCutsOfViewport(viewport);
   _disableStackPrefetch(element);
 
   // _removeAllToolsForElement(canvas)
@@ -146,7 +152,7 @@ const _removeAllToolsForElement = function (element) {
 function _resetSvgNodeCache(element: HTMLDivElement) {
   const { viewportUid: viewportId, renderingEngineUid: renderingEngineId } =
     element.dataset;
-  const elementHash = `${viewportId}:${renderingEngineId}`;
+  const elementHash = viewportKey({ renderingEngineId, viewportId });
 
   delete state.svgNodeCache[elementHash];
 }

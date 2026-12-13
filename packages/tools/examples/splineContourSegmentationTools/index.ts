@@ -20,6 +20,7 @@ import {
 import type { Types as cstTypes } from '@cornerstonejs/tools';
 
 // This is for debugging purposes
+const renderingEngineId = 'myRenderingEngine';
 console.warn(
   'Click on index.ts to open source code for this example --------->'
 );
@@ -96,28 +97,14 @@ function getSegmentsVisibilityState() {
 }
 
 function updateSegmentationConfig(config) {
-  segmentation.config.style.setStyle(
-    {
-      segmentationId,
-      type: csToolsEnums.SegmentationRepresentations.Contour,
-    },
-    config
+  cornerstoneTools.display.setStyle(
+    { segmentationId },
+    config,
+    csToolsEnums.SegmentationRepresentations.Contour
   );
 }
 
 // ============================= //
-
-const cancelDrawingEventListener = (evt) => {
-  const { element, key } = evt.detail;
-  if (key === 'Escape') {
-    cornerstoneTools.cancelActiveManipulations(element);
-  }
-};
-
-element.addEventListener(
-  csToolsEnums.Events.KEY_DOWN,
-  cancelDrawingEventListener
-);
 
 const Splines = {
   CatmullRomSplineROI: {
@@ -166,14 +153,9 @@ addToggleButtonToToolbar({
   onClick: function (toggle) {
     const segmentsVisibility = getSegmentsVisibilityState();
 
-    segmentation.config.visibility.setSegmentationRepresentationVisibility(
-      viewportId,
-      {
-        segmentationId,
-        type: csToolsEnums.SegmentationRepresentations.Contour,
-      },
-      !toggle
-    );
+    cornerstoneTools.display
+      .forViewport({ renderingEngineId, viewportId })
+      .setVisible({ segmentationId }, !toggle);
 
     segmentsVisibility.fill(!toggle);
   },
@@ -185,15 +167,12 @@ addButtonToToolbar({
     const segmentsVisibility = getSegmentsVisibilityState();
     const visible = !segmentsVisibility[activeSegmentIndex];
 
-    segmentation.config.visibility.setSegmentIndexVisibility(
-      viewportId,
-      {
-        segmentationId,
-        type: csToolsEnums.SegmentationRepresentations.Contour,
-      },
-      activeSegmentIndex,
-      visible
-    );
+    cornerstoneTools.display
+      .forViewport({ renderingEngineId, viewportId })
+      .setVisible(
+        { segmentationId, segmentIndex: activeSegmentIndex },
+        visible
+      );
 
     segmentsVisibility[activeSegmentIndex] = visible;
   },
@@ -311,7 +290,6 @@ async function run() {
   });
 
   // Instantiate a rendering engine
-  const renderingEngineId = 'myRenderingEngine';
   const renderingEngine = new RenderingEngine(renderingEngineId);
 
   // Create the viewports
@@ -360,21 +338,12 @@ async function run() {
     },
   ]);
 
-  // Create a segmentation representation associated to the viewportId
-  await segmentation.addSegmentationRepresentations(viewportId, [
-    {
-      segmentationId,
-      type: csToolsEnums.SegmentationRepresentations.Contour,
-    },
-  ]);
-
   // Store the segmentation representation that was just created
 
   // Make the segmentation created as the active one
-  segmentation.activeSegmentation.setActiveSegmentation(
-    viewportId,
-    segmentationId
-  );
+  cornerstoneTools.display
+    .forViewport({ renderingEngineId, viewportId })
+    .update({ activeSegmentationId: segmentationId });
 
   updateActiveSegmentIndex(1);
 }

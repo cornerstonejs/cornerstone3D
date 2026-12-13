@@ -6,6 +6,7 @@ import type {
   OrientationAxis,
   RenderBackendValue,
   VOILUTFunctionType,
+  ViewportStatus,
 } from '../../../enums';
 import type {
   ActorEntry,
@@ -558,7 +559,7 @@ export interface PlanarViewportRenderContext extends BaseViewportRenderContext {
     drawWithoutShowing?(): boolean;
     renderNow(): void;
     setNeedsRender(): void;
-    markRendered(): void;
+    markRendered(): ViewportStatus;
     activateRenderMode(renderMode: PlanarEffectiveRenderMode): void;
   };
   cpu: {

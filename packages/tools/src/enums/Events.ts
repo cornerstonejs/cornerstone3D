@@ -101,6 +101,10 @@ enum Events {
    * detail is included in {@link EventTypes.AnnotationAddedEventDetail | Annotation Added Event Detail}.
    */
   ANNOTATION_ADDED = 'CORNERSTONE_TOOLS_ANNOTATION_ADDED',
+  /** A single notification after a complete import or copy. */
+  ANNOTATIONS_ADDED = 'CORNERSTONE_TOOLS_ANNOTATIONS_ADDED',
+  /** Fired after the individual removals when a read is unloaded. */
+  COLLECTION_REMOVED = 'CORNERSTONE_TOOLS_COLLECTION_REMOVED',
 
   /**
    * Triggers on the eventTarget when a new annotation is completed its drawing
@@ -220,20 +224,7 @@ enum Events {
    */
   SEGMENTATION_CONTOUR_CUTS_COMPLETED = 'CORNERSTONE_TOOLS_SEGMENTATION_CONTOUR_CUTS_COMPLETED',
 
-  /**
-   * Triggers on the eventTarget when a Segmentation representation of a toolGroup is added in the state manager.
-   */
-  SEGMENTATION_REPRESENTATION_ADDED = 'CORNERSTONE_TOOLS_SEGMENTATION_REPRESENTATION_ADDED',
-
   SEGMENTATION_ADDED = 'CORNERSTONE_TOOLS_SEGMENTATION_ADDED',
-
-  /**
-   * Triggers on the eventTarget when a Segmentation representation of a toolGroup is modified in the state manager.
-   * Make use of {@link EventTypes.SegmentationRepresentationModifiedEventType | Segmentation Representation Modified Event Type}
-   * for typing your event listeners for this segmentation representation modified event, and see what
-   * event detail is included in {@link EventTypes.SegmentationRepresentationModifiedEventDetail | Segmentation Representation Modified Event Detail}.
-   */
-  SEGMENTATION_REPRESENTATION_MODIFIED = 'CORNERSTONE_TOOLS_SEGMENTATION_REPRESENTATION_MODIFIED',
 
   /**
    * Triggers on the eventTarget when a Segmentation is removed from the state manager.
@@ -242,14 +233,6 @@ enum Events {
    * event detail is included in {@link EventTypes.SegmentationRemovedEventDetail | Segmentation Removed Event Detail}.
    */
   SEGMENTATION_REMOVED = 'CORNERSTONE_TOOLS_SEGMENTATION_REMOVED',
-
-  /**
-   * Triggers on the eventTarget when a Segmentation representation of a toolGroup is removed in the state manager.
-   * Make use of {@link EventTypes.SegmentationRepresentationRemovedEventType | Segmentation Representation Removed Event Type}
-   * for typing your event listeners for this segmentation representation removed event, and see what
-   * event detail is included in {@link EventTypes.SegmentationRepresentationRemovedEventDetail | Segmentation Representation Removed Event Detail}.
-   */
-  SEGMENTATION_REPRESENTATION_REMOVED = 'CORNERSTONE_TOOLS_SEGMENTATION_REPRESENTATION_REMOVED',
 
   /**
    * Triggers on the eventTarget when a Segmentation data is modified (e.g., by brush tool).
@@ -272,6 +255,15 @@ enum Events {
    * whether it was an undo or redo operation.
    */
   HISTORY_REDO = 'CORNERSTONE_TOOLS_HISTORY_REDO',
+
+  /** Undo/redo availability changed, including an application restriction. */
+  UNDO_STATE_CHANGED = 'CORNERSTONE_TOOLS_UNDO_STATE_CHANGED',
+
+  /** A write or history step was blocked. */
+  CHANGE_REFUSED = 'CORNERSTONE_TOOLS_CHANGE_REFUSED',
+
+  /** Presentation or effective protection changed. */
+  DISPLAY_MODIFIED = 'CORNERSTONE_TOOLS_DISPLAY_MODIFIED',
 
   ///////////////////////////////////////
   //         Keyboard Events

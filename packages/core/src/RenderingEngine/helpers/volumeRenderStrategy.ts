@@ -108,6 +108,7 @@ export type VolumeStrategyProvisionContext = {
   gpuSettings?: GpuSettings;
   /** The viewport that draws. */
   viewportId?: string;
+  renderingEngineId?: string;
   /** Why this provision runs. */
   reason?: VolumeStrategyProvisionReason;
   /**
@@ -151,6 +152,7 @@ export type SelectVolumeStrategyContext = {
   volume: IImageVolume;
   /** The viewport that draws. */
   viewportId?: string;
+  renderingEngineId?: string;
 };
 
 /**
@@ -465,8 +467,14 @@ export function provisionReducedResolutionStrategy({
  * viewport shows of a dynamic volume. Each viewport has a set of its own, so a
  * change of its dimension group refills that set alone.
  */
-export function dimensionGroupStrategyName(viewportId: string): string {
-  return `${FULL_RESOLUTION_TEXTURE_SET}/viewport/${viewportId}`;
+export function dimensionGroupStrategyName(
+  viewportId: string,
+  renderingEngineId?: string
+): string {
+  const owner = renderingEngineId
+    ? JSON.stringify([renderingEngineId, viewportId])
+    : viewportId;
+  return `${FULL_RESOLUTION_TEXTURE_SET}/viewport/${owner}`;
 }
 
 /**
@@ -481,6 +489,7 @@ export function dimensionGroupStrategyName(viewportId: string): string {
 export function provisionDimensionGroupStrategy({
   volume,
   viewportId,
+  renderingEngineId,
   dimensionGroupNumber,
 }: VolumeStrategyProvisionContext): IVolumeRenderStrategy | undefined {
   if (!dimensionGroupNumber || !viewportId || !volume.isDynamicVolume?.()) {
@@ -488,7 +497,7 @@ export function provisionDimensionGroupStrategy({
   }
 
   const grid = volume.voxelGrid;
-  const name = dimensionGroupStrategyName(viewportId);
+  const name = dimensionGroupStrategyName(viewportId, renderingEngineId);
   const set = volume.provisionTextureSet({
     name,
     grids: [grid],

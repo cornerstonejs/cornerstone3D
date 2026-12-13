@@ -207,10 +207,10 @@ describe('CrosshairsTool on a direct next planar viewport -- ', () => {
     const frameOfReferenceUID = viewports[0].getFrameOfReferenceUID();
 
     expect(
-      annotation.state.getAnnotations(
-        CrosshairsTool.toolName,
-        frameOfReferenceUID
-      ).length
+      annotation.state.getAnnotations({
+        toolName: CrosshairsTool.toolName,
+        FrameOfReferenceUID: frameOfReferenceUID,
+      }).length
     ).toBe(3);
 
     cache.purgeCache();
@@ -222,10 +222,10 @@ describe('CrosshairsTool on a direct next planar viewport -- ', () => {
     ToolGroupManager.destroyToolGroup(toolGroupId);
 
     expect(
-      annotation.state.getAnnotations(
-        CrosshairsTool.toolName,
-        frameOfReferenceUID
-      )?.length ?? 0
+      annotation.state.getAnnotations({
+        toolName: CrosshairsTool.toolName,
+        FrameOfReferenceUID: frameOfReferenceUID,
+      })?.length ?? 0
     ).toBe(0);
   });
 });

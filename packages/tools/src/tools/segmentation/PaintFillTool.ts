@@ -1,61 +1,35 @@
 import {
   cache,
   getEnabledElement,
-  utilities as csUtils,
+  utilities,
+  type Types,
+  type PlanarViewport,
 } from '@cornerstonejs/core';
-import type { Types, PlanarViewport } from '@cornerstonejs/core';
-
-import { BaseTool } from '../base';
-import type {
-  PublicToolProps,
-  ToolProps,
-  EventTypes,
-  FloodFillResult,
-  FloodFillGetter,
-} from '../../types';
-import { SegmentationRepresentations } from '../../enums';
-import { triggerSegmentationDataModified } from '../../stateManagement/segmentation/triggerSegmentationEvents';
-import {
-  segmentLocking,
-  activeSegmentation,
-  segmentIndex as segmentIndexController,
-} from '../../stateManagement/segmentation';
-import floodFill from '../../utilities/segmentation/floodFill';
-import getViewportICamera from '../../utilities/getViewportICamera';
-import {
-  getCurrentLabelmapImageIdForViewport,
-  getSegmentation,
-} from '../../stateManagement/segmentation/segmentationState';
+import { LabelmapDraft } from '../../display/draft';
+import { check } from '../../display/evaluation';
+import { rejectChange } from '../../display/targets';
+import { getActiveSegmentation } from '../../stateManagement/segmentation/getActiveSegmentation';
+import { getActiveSegmentIndex } from '../../stateManagement/segmentation/getActiveSegmentIndex';
+import { getCurrentLabelmapImageIdForViewport } from '../../stateManagement/segmentation/getCurrentLabelmapImageIdForViewport';
 import getViewportLabelmapRenderMode from '../../stateManagement/segmentation/helpers/getViewportLabelmapRenderMode';
 import {
   getOrCreateLabelmapVolume,
+  getLabelValueForSegment,
   resolveLabelmapForSegment,
-} from '../../stateManagement/segmentation/helpers/labelmapSegmentationState';
-import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
+} from '../../stateManagement/segmentation/labelmapModel';
+import { getLabelmapPixels } from '../../stateManagement/segmentation/labelmapModel/dynamicLabelmapVolume';
+import { BaseTool } from '../base';
+import type { PublicToolProps, ToolProps, EventTypes } from '../../types';
+import floodFill from '../../utilities/segmentation/floodFill';
+import getViewportICamera from '../../utilities/getViewportICamera';
 
-const cs3dLogger = cornerstoneUtilities.logger.toolsLog.getLogger(
+const logger = utilities.logger.toolsLog.getLogger(
   'tools.segmentation.PaintFillTool'
 );
 
-const { transformWorldToIndex, isEqual } = csUtils;
-
-type PaintFillToolHelpers = {
-  getScalarDataPositionFromPlane: (x: number, y: number) => number;
-  getLabelValue: (x: number, y: number, z: number) => number;
-  floodFillGetter: FloodFillGetter;
-  inPlaneSeedPoint: Types.Point2;
-  fixedDimensionValue: number;
-};
-
-/**
- * Tool for manipulating segmentation data by filling in regions. It acts on the
- * active Segmentation on the viewport (enabled element) and requires an active
- * segmentation to be already present. By default it will fill a given labelled
- * or empty region with the the activeSegmentIndex label. You can use the
- * SegmentationModule to set the active segmentation and segmentIndex.
- */
+/** Fill a connected region of the displayed plane as a single edit. */
 class PaintFillTool extends BaseTool {
-  static toolName;
+  static toolName = 'PaintFill';
 
   constructor(
     toolProps: PublicToolProps = {},
@@ -66,367 +40,81 @@ class PaintFillTool extends BaseTool {
     super(toolProps, defaultToolProps);
   }
 
-  /**
-   * Based on the current position of the mouse and the enabledElement, it
-   * finds the active segmentation info and use it for the current tool.
-   *
-   * @param evt -  EventTypes.NormalizedMouseEventType
-   * @returns The annotation object.
-   *
-   */
   preMouseDownCallback = (evt: EventTypes.InteractionEventType): boolean => {
-    const eventDetail = evt.detail;
-    const { currentPoints, element } = eventDetail;
-    const worldPos = currentPoints.world;
+    const { currentPoints, element } = evt.detail;
+    const viewport = getEnabledElement(element).viewport as PlanarViewport;
+    const mask = getActiveSegmentation(viewport);
+    if (!mask) return rejectChange('noTarget', undefined, viewport);
+    const { segmentationId } = mask;
+    const segmentIndex = getActiveSegmentIndex(segmentationId);
+    const target = { segmentationId, segmentIndex };
+    const decision = check(viewport, 'paint', target);
+    if ('reason' in decision)
+      return rejectChange(decision.reason, target, viewport);
 
-    const enabledElement = getEnabledElement(element);
-    const viewport = enabledElement.viewport as PlanarViewport;
+    const layer = resolveLabelmapForSegment(mask, segmentIndex);
+    if (!layer) return rejectChange('noTarget', target, viewport);
+    const volumeMode = getViewportLabelmapRenderMode(viewport) === 'volume';
+    const volume = volumeMode ? getOrCreateLabelmapVolume(layer) : undefined;
+    const imageId = volumeMode
+      ? undefined
+      : getCurrentLabelmapImageIdForViewport(viewport, segmentationId);
+    const image =
+      imageId && layer.imageIds?.includes(imageId)
+        ? cache.getImage(imageId)
+        : undefined;
+    const pixels = volume
+      ? getLabelmapPixels(volume, viewport)
+      : (image?.voxelManager as Types.IVoxelManager<number>);
+    if (!pixels) return rejectChange('noTarget', target, viewport);
+    const imageData = volume?.imageData ?? viewport.getImageData().imageData;
+    const seed = utilities.transformWorldToIndex(
+      imageData,
+      currentPoints.world
+    );
+    const [width, height, depth = 1] = pixels.dimensions;
+    const size = [width, height, depth];
+    if (seed.some((value, axis) => value < 0 || value >= size[axis]))
+      return false;
 
     const { viewPlaneNormal } = getViewportICamera(viewport);
-
-    const activeSegmentationRepresentation =
-      activeSegmentation.getActiveSegmentation(viewport.id);
-    if (!activeSegmentationRepresentation) {
-      throw new Error(
-        'No active segmentation detected, create one before using scissors tool'
-      );
-    }
-
-    const { segmentationId } = activeSegmentationRepresentation;
-    const segmentIndex =
-      segmentIndexController.getActiveSegmentIndex(segmentationId);
-    const segmentsLocked: number[] =
-      segmentLocking.getLockedSegmentIndices(segmentationId);
-    const { representationData } = getSegmentation(segmentationId);
-
-    let dimensions: Types.Point3;
-    let direction: Types.Mat3;
-    let index: Types.Point3;
-    let voxelManager;
-
-    this.doneEditMemo();
-
-    const viewportRenderMode = getViewportLabelmapRenderMode(viewport);
-
-    if (viewportRenderMode === 'volume') {
-      const layer = resolveLabelmapForSegment(
-        getSegmentation(segmentationId),
-        segmentIndex
-      );
-      const segmentation = layer ? getOrCreateLabelmapVolume(layer) : undefined;
-
-      if (!segmentation) {
-        return;
-      }
-      ({ dimensions, direction } = segmentation);
-
-      voxelManager = segmentation.voxelManager;
-      index = transformWorldToIndex(segmentation.imageData, worldPos);
-    } else {
-      const currentSegmentationImageId = getCurrentLabelmapImageIdForViewport(
-        viewport.id,
-        segmentationId
-      );
-
-      if (!currentSegmentationImageId) {
-        throw new Error(
-          'No active segmentation imageId detected, create one before using scissors tool'
-        );
-      }
-
-      const { imageData } = viewport.getImageData();
-      dimensions = imageData.getDimensions();
-      direction = imageData.getDirection();
-
-      const image = cache.getImage(currentSegmentationImageId);
-
-      voxelManager = image.voxelManager;
-
-      index = transformWorldToIndex(imageData, worldPos);
-    }
-    const fixedDimension = this.getFixedDimension(
-      viewPlaneNormal,
-      direction as number[]
-    );
-
-    if (fixedDimension === undefined) {
-      cs3dLogger.warn('Oblique paint fill not yet supported');
-      return;
-    }
-
-    const {
-      floodFillGetter,
-      getLabelValue,
-      getScalarDataPositionFromPlane,
-      inPlaneSeedPoint,
-      fixedDimensionValue,
-    } = this.generateHelpers(voxelManager, dimensions, index, fixedDimension);
-
-    // Check if within volume
-    if (
-      index[0] < 0 ||
-      index[0] >= dimensions[0] ||
-      index[1] < 0 ||
-      index[1] >= dimensions[1] ||
-      index[2] < 0 ||
-      index[2] >= dimensions[2]
-    ) {
-      // Clicked outside segmentation volume, no good way to fill.
-      return;
-    }
-    //@ts-ignore // todo type
-    const clickedLabelValue = getLabelValue(index[0], index[1], index[2]);
-
-    if (segmentsLocked.includes(clickedLabelValue)) {
-      // Label is locked, cannot fill.
-      return;
-    }
-
-    const floodFillResult = floodFill(floodFillGetter, inPlaneSeedPoint);
-
-    const { flooded } = floodFillResult;
-
-    flooded.forEach((index) => {
-      const scalarDataIndex = getScalarDataPositionFromPlane(
-        index[0],
-        index[1]
-      );
-
-      voxelManager.setAtIndex(scalarDataIndex, segmentIndex);
+    const direction = imageData.getDirection();
+    const axes = [0, 1, 2];
+    const fixed = axes.find((axis) => {
+      const offset = axis * 3;
+      const dot =
+        viewPlaneNormal[0] * direction[offset] +
+        viewPlaneNormal[1] * direction[offset + 1] +
+        viewPlaneNormal[2] * direction[offset + 2];
+      return utilities.isEqual(Math.abs(dot), 1);
     });
+    if (fixed === undefined) {
+      logger.warn('Oblique paint fill not yet supported');
+      return false;
+    }
 
-    const framesModified = this.getFramesModified(
-      fixedDimension,
-      fixedDimensionValue,
-      floodFillResult
+    // Keep the fixed coordinate of the click. The two remaining strides
+    // work for axial, sagittal and coronal planes in either direction.
+    const [u, v] = axes.filter((axis) => axis !== fixed);
+    const stride = [1, width, width * height];
+    const start = seed[fixed] * stride[fixed];
+    const index = (x: number, y: number) =>
+      start + x * stride[u] + y * stride[v];
+    const read = (x: number, y: number) => {
+      if (x >= 0 && y >= 0 && x < size[u] && y < size[v])
+        return pixels.getAtIndex(index(x, y)) ?? 0;
+    };
+    const label = getLabelValueForSegment(mask, segmentIndex);
+    if (read(seed[u], seed[v]) === label) return false;
+    const changes = new Map<number, number>();
+    floodFill(read, [seed[u], seed[v]], {
+      onFlood: (x, y) => changes.set(index(x, y), label),
+    });
+    return LabelmapDraft.commit(
+      { target, viewport, pixels, imageId, volumeId: volume?.volumeId },
+      changes
     );
-
-    triggerSegmentationDataModified(segmentationId, framesModified);
-
-    return true;
-  };
-
-  private getFramesModified = (
-    fixedDimension: number,
-    fixedDimensionValue: number,
-    floodFillResult: FloodFillResult
-  ): number[] => {
-    // TODO - call the boundary function as it proceeds
-    const { flooded: boundaries } = floodFillResult;
-
-    if (fixedDimension === 2) {
-      return [fixedDimensionValue];
-    }
-
-    // For both the fixedDimensions being 0 and 1, the Z (stack) direction is j,
-    // so we don't need to find min/max i.
-
-    let minJ = Infinity;
-    let maxJ = -Infinity;
-
-    for (let b = 0; b < boundaries.length; b++) {
-      const j = boundaries[b][1];
-
-      if (j < minJ) {
-        minJ = j;
-      }
-      if (j > maxJ) {
-        maxJ = j;
-      }
-    }
-
-    const framesModified = [];
-
-    for (let frame = minJ; frame <= maxJ; frame++) {
-      framesModified.push(frame);
-    }
-
-    return framesModified;
-  };
-
-  private generateHelpers = (
-    voxelManager,
-    dimensions: Types.Point3,
-    seedIndex3D: Types.Point3,
-    fixedDimension = 2
-  ): PaintFillToolHelpers => {
-    let fixedDimensionValue: number;
-    let inPlaneSeedPoint: Types.Point2;
-
-    switch (fixedDimension) {
-      case 0:
-        fixedDimensionValue = seedIndex3D[0]; // X
-        inPlaneSeedPoint = [seedIndex3D[1], seedIndex3D[2]]; // Y,Z
-        break;
-      case 1:
-        fixedDimensionValue = seedIndex3D[1]; // Y
-        inPlaneSeedPoint = [seedIndex3D[0], seedIndex3D[2]]; // X,Z
-        break;
-      case 2:
-        fixedDimensionValue = seedIndex3D[2]; // Z
-        inPlaneSeedPoint = [seedIndex3D[0], seedIndex3D[1]]; // X, Y
-        break;
-      default:
-        throw new Error(`Invalid fixedDimension: ${fixedDimension}`);
-    }
-
-    const getScalarDataPosition = (x: number, y: number, z: number): number => {
-      return voxelManager.toIndex([x, y, z]);
-    };
-
-    const getLabelValue = (x: number, y: number, z: number): number => {
-      return voxelManager.getAtIJK(x, y, z);
-    };
-
-    const floodFillGetter = this.generateFloodFillGetter(
-      dimensions,
-      fixedDimension,
-      fixedDimensionValue,
-      getLabelValue
-    );
-
-    const getScalarDataPositionFromPlane =
-      this.generateGetScalarDataPositionFromPlane(
-        getScalarDataPosition,
-        fixedDimension,
-        fixedDimensionValue
-      );
-
-    return {
-      getScalarDataPositionFromPlane,
-      getLabelValue,
-      floodFillGetter,
-      inPlaneSeedPoint,
-      fixedDimensionValue,
-    };
-  };
-
-  private getFixedDimension(
-    viewPlaneNormal: Types.Point3,
-    direction: number[]
-  ): number | undefined {
-    const xDirection = direction.slice(0, 3);
-    const yDirection = direction.slice(3, 6);
-    const zDirection = direction.slice(6, 9);
-
-    const absoluteOfViewPlaneNormal = [
-      Math.abs(viewPlaneNormal[0]),
-      Math.abs(viewPlaneNormal[1]),
-      Math.abs(viewPlaneNormal[2]),
-    ];
-
-    const absoluteOfXDirection = [
-      Math.abs(xDirection[0]),
-      Math.abs(xDirection[1]),
-      Math.abs(xDirection[2]),
-    ];
-
-    if (isEqual(absoluteOfViewPlaneNormal, absoluteOfXDirection)) {
-      return 0;
-    }
-
-    const absoluteOfYDirection = [
-      Math.abs(yDirection[0]),
-      Math.abs(yDirection[1]),
-      Math.abs(yDirection[2]),
-    ];
-
-    if (isEqual(absoluteOfViewPlaneNormal, absoluteOfYDirection)) {
-      return 1;
-    }
-
-    const absoluteOfZDirection = [
-      Math.abs(zDirection[0]),
-      Math.abs(zDirection[1]),
-      Math.abs(zDirection[2]),
-    ];
-
-    if (isEqual(absoluteOfViewPlaneNormal, absoluteOfZDirection)) {
-      return 2;
-    }
-  }
-
-  // Define a getter for the fill routine to access the working label map.
-  private generateFloodFillGetter = (
-    dimensions: Types.Point3,
-    fixedDimension: number,
-    fixedDimensionValue: number,
-    getLabelValue: PaintFillToolHelpers['getLabelValue']
-  ): FloodFillGetter => {
-    let floodFillGetter;
-
-    // In each helper we first check if out of bounds, as the flood filler
-    // doesn't know about the dimensions of the data structure that sits on top
-    // of the scalarData. E.g. if cols is 10, (0,1) and (10, 0) would point to
-    // the same position in these getters.
-
-    switch (fixedDimension) {
-      case 0:
-        floodFillGetter = (y, z) => {
-          if (y >= dimensions[1] || y < 0 || z >= dimensions[2] || z < 0) {
-            return;
-          }
-
-          return getLabelValue(fixedDimensionValue, y, z);
-        };
-        break;
-
-      case 1:
-        floodFillGetter = (x, z) => {
-          if (x >= dimensions[0] || x < 0 || z >= dimensions[2] || z < 0) {
-            return;
-          }
-
-          return getLabelValue(x, fixedDimensionValue, z);
-        };
-        break;
-
-      case 2:
-        floodFillGetter = (x, y) => {
-          if (x >= dimensions[0] || x < 0 || y >= dimensions[1] || y < 0) {
-            return;
-          }
-
-          return getLabelValue(x, y, fixedDimensionValue);
-        };
-        break;
-      default:
-        throw new Error(`Invalid fixedDimension: ${fixedDimension}`);
-    }
-
-    return floodFillGetter;
-  };
-
-  private generateGetScalarDataPositionFromPlane = (
-    getScalarDataPosition: (x: number, y: number, z: number) => number,
-    fixedDimension: number,
-    fixedDimensionValue: number
-  ): PaintFillToolHelpers['getScalarDataPositionFromPlane'] => {
-    let getScalarDataPositionFromPlane;
-
-    switch (fixedDimension) {
-      case 0:
-        getScalarDataPositionFromPlane = (y, z) => {
-          return getScalarDataPosition(fixedDimensionValue, y, z);
-        };
-        break;
-      case 1:
-        getScalarDataPositionFromPlane = (x, z) => {
-          return getScalarDataPosition(x, fixedDimensionValue, z);
-        };
-        break;
-      case 2:
-        getScalarDataPositionFromPlane = (x, y) => {
-          return getScalarDataPosition(x, y, fixedDimensionValue);
-        };
-        break;
-      default:
-        throw new Error(`Invalid fixedDimension: ${fixedDimension}`);
-    }
-
-    return getScalarDataPositionFromPlane;
   };
 }
 
-PaintFillTool.toolName = 'PaintFill';
 export default PaintFillTool;

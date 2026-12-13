@@ -1,72 +1,48 @@
-import * as cornerstone3D from '@cornerstonejs/core';
+import { Enums, eventTarget, volumeLoader } from '@cornerstonejs/core';
 import * as testUtils from '../../../utils/test/testUtils';
-import * as csTools3d from '../src/index';
-
-const { cache, RenderingEngine, Enums, metaData, volumeLoader, eventTarget } =
-  cornerstone3D;
-
-const { registerVolumeLoader, createAndCacheVolume } = volumeLoader;
-const { ViewportType, InterpolationType } = Enums;
+import { display, segmentation, Enums as toolsEnums } from '../src/index';
 
 const {
-  ToolGroupManager,
-  Enums: csToolsEnums,
-  segmentation,
-  utilities: { segmentation: segUtils },
-} = csTools3d;
-
-const { Events } = csToolsEnums;
-
-const { addSegmentationRepresentations, addSegmentations } = segmentation;
-const { SegmentationRepresentations } = csToolsEnums;
-
-const { fakeMetaDataProvider, fakeVolumeLoader } = testUtils;
+  Events,
+  SegmentationRepresentations: { Labelmap },
+} = toolsEnums;
 
 const renderingEngineId = 'renderingEngineId-segmentationState_test';
 const toolGroupId = 'toolGroupId-segmentationState_test';
 
 const viewportId = 'VIEWPORT';
 
-const Labelmap = SegmentationRepresentations.Labelmap;
-
 describe('Segmentation State:', () => {
-  let testEnv;
   let renderingEngine;
-  let segToolGroup;
+  let viewport;
 
-  beforeEach(function () {
-    testEnv = testUtils.setupTestEnvironment({
-      renderingEngineId: renderingEngineId,
+  beforeEach(async () => {
+    ({ renderingEngine } = testUtils.setupTestEnvironment({
+      renderingEngineId,
       toolGroupIds: [toolGroupId],
       viewportIds: [viewportId],
+    }));
+    testUtils.createViewports(renderingEngine, {
+      viewportType: Enums.ViewportType.PLANAR,
+      orientation: Enums.OrientationAxis.AXIAL,
+      viewportId: viewportId,
     });
-
-    renderingEngine = testEnv.renderingEngine;
-    segToolGroup = testEnv.toolGroups[toolGroupId];
+    viewport = renderingEngine.getViewport(viewportId);
+    const volume = await loadVolume('source');
+    await testUtils.setVolumesOnNextViewport(viewport, [volume.volumeId]);
   });
 
-  afterEach(function () {
+  afterEach(() => {
     testUtils.cleanupTestEnvironment({
-      renderingEngineId: renderingEngineId,
+      renderingEngineId,
       toolGroupIds: [toolGroupId],
-      cleanupDOMElements: true,
     });
   });
 
-  // Skipped: the SEGMENTATION_REPRESENTATION_MODIFIED listener below asserts
-  // state.representations, but the state shape no longer exposes a flat
-  // representations field (it lives under viewportSegRepresentations now).
-  // Refactor this once the new state shape is documented.
-  xit('should successfully create a state when segmentation is added', function (done) {
-    const element = testUtils.createViewports(renderingEngine, {
-      viewportType: ViewportType.PLANAR,
-      orientation: Enums.OrientationAxis.AXIAL,
-      viewportId: viewportId,
-    });
-
+  function loadVolume(id) {
     const volumeId = testUtils.encodeVolumeIdInfo({
       loader: 'fakeVolumeLoader',
-      name: 'volumeURI',
+      id,
       rows: 100,
       columns: 100,
       slices: 10,
@@ -74,168 +50,43 @@ describe('Segmentation State:', () => {
       ySpacing: 1,
       zSpacing: 1,
     });
+    return volumeLoader.createAndCacheVolume(volumeId, { imageIds: [] });
+  }
 
-    const segVolumeId = testUtils.encodeVolumeIdInfo({
-      loader: 'fakeVolumeLoader',
-      name: 'volumeURI',
-      rows: 100,
-      columns: 100,
-      slices: 10,
-      xSpacing: 1,
-      ySpacing: 1,
-      zSpacing: 1,
-    });
-
-    const vp = renderingEngine.getViewport(viewportId);
-
-    eventTarget.addEventListener(Events.SEGMENTATION_MODIFIED, (evt) => {
-      const globalState = segmentation.state.getSegmentation(segVolumeId);
-
-      expect(evt.detail.segmentationId.includes(segVolumeId)).toBe(true);
-
-      expect(globalState).toBeDefined();
-
-      expect(globalState.segmentationId).toBe(segVolumeId);
-      const segments = globalState.segments;
-      expect(Object.keys(segments).length).toBe(1);
-      expect(segments[1].active).toBe(true);
-    });
-
-    eventTarget.addEventListener(
-      Events.SEGMENTATION_REPRESENTATION_MODIFIED,
-      (evt) => {
-        const stateManager =
-          segmentation.state.getDefaultSegmentationStateManager(segVolumeId);
-
-        const state = stateManager.getState();
-
-        expect(state).toBeDefined();
-        expect(state.representations).toBeDefined();
-
-        const toolGroupSegRepresentations =
-          segmentation.state.getSegmentationRepresentations(viewportId);
-
-        const segRepresentation = toolGroupSegRepresentations[0];
-
-        expect(segRepresentation.segmentationId).toBe(segVolumeId);
-        expect(segRepresentation.type).toBe(Labelmap);
-        expect(segRepresentation.rendering).toBeDefined();
-      }
+  function nextRender() {
+    return new Promise((resolve) =>
+      eventTarget.addEventListenerOnce(Events.SEGMENTATION_RENDERED, resolve)
     );
+  }
 
-    eventTarget.addEventListener(Events.SEGMENTATION_RENDERED, (evt) => {
-      done();
-    });
+  it('creates the segmentation and displays its labelmap on a compatible viewport', async () => {
+    const { volumeId } = await loadVolume('mask');
+    const modified = new Promise((resolve) =>
+      eventTarget.addEventListenerOnce(Events.SEGMENTATION_MODIFIED, resolve)
+    );
+    const rendered = nextRender();
+    segmentation.addSegmentations([
+      {
+        segmentationId: 'mask',
+        representation: { type: Labelmap, data: { volumeId } },
+      },
+    ]);
+    const event = await modified;
+    expect(event.detail.segmentationId).toBe('mask');
+    const state = segmentation.state.getSegmentation('mask');
+    expect(state.segmentationId).toBe('mask');
+    expect(Object.keys(state.segments)).toEqual(['1']);
+    expect(state.activeSegmentIndex).toBe(1);
 
-    try {
-      createAndCacheVolume(volumeId, { imageIds: [] }).then(() => {
-        testUtils.setVolumesOnNextViewport(vp, [volumeId]).then(() => {
-          vp.setDisplaySetAppearance({
-            interpolationType: InterpolationType.NEAREST,
-          });
-        });
-        vp.render();
-        createAndCacheVolume(segVolumeId, { imageIds: [] }).then(() => {
-          addSegmentations([
-            {
-              segmentationId: segVolumeId,
-              representation: {
-                type: csToolsEnums.SegmentationRepresentations.Labelmap,
-                data: {
-                  volumeId: segVolumeId,
-                },
-              },
-            },
-          ]);
-
-          addSegmentationRepresentations(viewportId, [
-            {
-              segmentationId: segVolumeId,
-              type: csToolsEnums.SegmentationRepresentations.Labelmap,
-            },
-          ]);
-        });
-      });
-    } catch (e) {
-      done.fail(e);
-    }
+    await rendered;
+    const entries = display.forViewport(viewport).list('segmentation');
+    expect(entries.length).toBe(1);
+    expect(entries[0].target.segmentationId).toBe('mask');
+    expect(entries[0].representation).toBe(Labelmap);
+    expect(entries[0].visible).toBe(true);
   });
 
-  it('should successfully create a global default representation configuration', function (done) {
-    const element = testUtils.createViewports(renderingEngine, {
-      viewportType: ViewportType.PLANAR,
-      orientation: Enums.OrientationAxis.AXIAL,
-      viewportId: viewportId,
-    });
-
-    const volumeId = testUtils.encodeVolumeIdInfo({
-      loader: 'fakeVolumeLoader',
-      name: 'volumeURI',
-      rows: 100,
-      columns: 100,
-      slices: 10,
-      xSpacing: 1,
-      ySpacing: 1,
-      zSpacing: 1,
-    });
-
-    const segVolumeId = testUtils.encodeVolumeIdInfo({
-      loader: 'fakeVolumeLoader',
-      name: 'volumeURI',
-      rows: 100,
-      columns: 100,
-      slices: 10,
-      xSpacing: 1,
-      ySpacing: 1,
-      zSpacing: 1,
-    });
-
-    const vp = renderingEngine.getViewport(viewportId);
-
-    eventTarget.addEventListener(Events.SEGMENTATION_MODIFIED, (evt) => {
-      const globalConfig = segmentation.config.style.getStyle({
-        type: csToolsEnums.SegmentationRepresentations.Labelmap,
-      });
-
-      expect(globalConfig).toBeDefined();
-      expect(globalConfig.fillAlpha).toBe(0.5);
-    });
-
-    eventTarget.addEventListener(Events.SEGMENTATION_RENDERED, (evt) => {
-      done();
-    });
-
-    try {
-      createAndCacheVolume(volumeId, { imageIds: [] }).then(() => {
-        testUtils.setVolumesOnNextViewport(vp, [volumeId]).then(() => {
-          vp.setDisplaySetAppearance({
-            interpolationType: InterpolationType.NEAREST,
-          });
-        });
-        vp.render();
-        createAndCacheVolume(segVolumeId, { imageIds: [] }).then(() => {
-          addSegmentations([
-            {
-              segmentationId: segVolumeId,
-              representation: {
-                type: csToolsEnums.SegmentationRepresentations.Labelmap,
-                data: {
-                  volumeId: segVolumeId,
-                },
-              },
-            },
-          ]);
-
-          addSegmentationRepresentations(viewportId, [
-            {
-              segmentationId: segVolumeId,
-              type: csToolsEnums.SegmentationRepresentations.Labelmap,
-            },
-          ]);
-        });
-      });
-    } catch (e) {
-      done.fail(e);
-    }
+  it('provides the default global labelmap style before loading any mask', () => {
+    expect(display.getStyle(Labelmap).fillAlpha).toBe(0.5);
   });
 });

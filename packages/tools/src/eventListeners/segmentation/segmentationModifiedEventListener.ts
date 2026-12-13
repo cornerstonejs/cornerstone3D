@@ -1,9 +1,6 @@
 import type { SegmentationModifiedEventType } from '../../types/EventTypes';
 import { triggerSegmentationRenderBySegmentationId } from '../../stateManagement/segmentation/SegmentationRenderingEngine';
 
-/** A function that listens to the `segmentationModified` event and triggers
- * the triggerSegmentationRepresentationModified
- */
 const segmentationModifiedListener = function (
   evt: SegmentationModifiedEventType
 ): void {

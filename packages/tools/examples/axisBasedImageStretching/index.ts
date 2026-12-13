@@ -572,18 +572,6 @@ async function run() {
         viewport.setDisplaySetAppearance(volumeDisplaySetId, ctPresentation());
       })
     );
-
-    const segmentationRepresentation = {
-      segmentationId,
-      type: csToolsEnums.SegmentationRepresentations.Labelmap,
-    };
-
-    await segmentation.addLabelmapRepresentationToViewportMap({
-      [stackViewportId]: [segmentationRepresentation],
-      [axialViewportId]: [segmentationRepresentation],
-      [sagittalViewportId]: [segmentationRepresentation],
-      [coronalViewportId]: [segmentationRepresentation],
-    });
   }
 
   // Render the image

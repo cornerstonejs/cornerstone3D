@@ -1,3 +1,6 @@
+import { getAnnotation } from '../../stateManagement/annotation/annotationState';
+import { updateAnnotationData } from '../../stateManagement/annotation/updateAnnotationData';
+import { promptForLabel, editLabel } from './labelPrompt';
 import { Events } from '../../enums';
 import { getEnabledElement, utilities as csUtils } from '@cornerstonejs/core';
 import type { Types } from '@cornerstonejs/core';
@@ -6,20 +9,16 @@ import { AnnotationTool } from '../base';
 import {
   addAnnotation,
   getAnnotations,
-  removeAnnotation,
 } from '../../stateManagement/annotation/annotationState';
 
-import {
-  triggerAnnotationCompleted,
-  triggerAnnotationModified,
-} from '../../stateManagement/annotation/helpers/state';
+import { triggerAnnotationCompleted } from '../../stateManagement/annotation/helpers/state';
 import {
   drawArrow as drawArrowSvg,
   drawHandles as drawHandlesSvg,
 } from '../../drawingSvg';
 import { state } from '../../store/state';
-import { getViewportIdsWithToolToRender } from '../../utilities/viewportFilters';
-import triggerAnnotationRenderForViewportIds from '../../utilities/triggerAnnotationRenderForViewportIds';
+import { getViewportsWithToolToRender } from '../../utilities/viewportFilters';
+import triggerAnnotationRender from '../../utilities/triggerAnnotationRender';
 
 import {
   resetElementCursor,
@@ -111,30 +110,19 @@ class KeyImageTool extends AnnotationTool {
 
     addAnnotation(annotation, element);
 
-    const viewportIdsToRender = getViewportIdsWithToolToRender(
+    const viewportsToRender = getViewportsWithToolToRender(
       element,
       this.getToolName()
     );
 
     evt.preventDefault();
 
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+    triggerAnnotationRender(viewportsToRender);
 
-    this.configuration.getTextCallback((label) => {
-      if (!label) {
-        removeAnnotation(annotation.annotationUID);
-        triggerAnnotationRenderForViewportIds(viewportIdsToRender);
-        this.isDrawing = false;
-        return;
-      }
-      annotation.data.label = label;
-
-      triggerAnnotationCompleted(annotation);
-
-      triggerAnnotationRenderForViewportIds(viewportIdsToRender);
-    });
-
-    this.createMemo(element, annotation, { newAnnotation: true });
+    this.editData = null;
+    this.isDrawing = false;
+    resetElementCursor(element);
+    promptForLabel(this, evt, annotation);
 
     return annotation;
   };
@@ -197,7 +185,7 @@ class KeyImageTool extends AnnotationTool {
 
     annotation.highlighted = true;
 
-    const viewportIdsToRender = getViewportIdsWithToolToRender(
+    const viewportsToRender = getViewportsWithToolToRender(
       element,
       this.getToolName()
     );
@@ -207,31 +195,40 @@ class KeyImageTool extends AnnotationTool {
     this.editData = {
       //handle, // This would be useful for other tools with more than one handle
       annotation,
-      viewportIdsToRender,
+      viewportsToRender,
     };
     this._activateModify(element);
 
     hideElementCursor(element);
 
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+    triggerAnnotationRender(viewportsToRender);
 
     evt.preventDefault();
   }
 
   public static setPoint(
-    annotation,
+    annotation: Annotation,
     isPoint: boolean = !annotation.data.isPoint,
-    element?
+    element?: HTMLDivElement
   ) {
-    annotation.data.isPoint = isPoint;
-    triggerAnnotationModified(annotation, element);
+    const viewport = element && getEnabledElement(element)?.viewport;
+    if (
+      (element && !viewport) ||
+      getAnnotation(annotation.annotationUID) !== annotation
+    )
+      return false;
+    return updateAnnotationData(
+      annotation.annotationUID,
+      { isPoint },
+      { viewport, recordHistory: true }
+    );
   }
 
   _endCallback = (evt: EventTypes.InteractionEventType): void => {
     const eventDetail = evt.detail;
     const { element } = eventDetail;
 
-    const { annotation, viewportIdsToRender, newAnnotation } = this.editData;
+    const { annotation, viewportsToRender, newAnnotation } = this.editData;
 
     const { viewportId, renderingEngine } = getEnabledElement(element);
     this.eventDispatchDetail = {
@@ -249,80 +246,19 @@ class KeyImageTool extends AnnotationTool {
 
     this.editData = null;
     this.isDrawing = false;
-    this.doneEditMemo();
 
-    if (
-      this.isHandleOutsideImage &&
-      this.configuration.preventHandleOutsideImage
-    ) {
-      removeAnnotation(annotation.annotationUID);
-    }
+    if (!this.finishAnnotation(element, annotation, newAnnotation)) return;
 
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+    triggerAnnotationRender(viewportsToRender);
 
     if (newAnnotation) {
       triggerAnnotationCompleted(annotation);
     }
-  };
-
-  doubleClickCallback = (evt: EventTypes.TouchTapEventType): void => {
-    const eventDetail = evt.detail;
-    const { element } = eventDetail;
-    let annotations = getAnnotations(this.getToolName(), element);
-
-    annotations = this.filterInteractableAnnotationsForElement(
-      element,
-      annotations
-    );
-
-    if (!annotations?.length) {
-      return;
-    }
-
-    const clickedAnnotation = annotations.find((annotation) =>
-      this.isPointNearTool(
-        element,
-        annotation as Annotation,
-        eventDetail.currentPoints.canvas,
-        6 // Todo: get from configuration
-      )
-    );
-
-    if (!clickedAnnotation) {
-      return;
-    }
-
-    const annotation = clickedAnnotation as Annotation;
-    this.createMemo(element, annotation);
-    this.configuration.changeTextCallback(
-      clickedAnnotation,
-      evt.detail,
-      this._doneChangingTextCallback.bind(this, element, annotation)
-    );
-
-    this.isDrawing = false;
-
     this.doneEditMemo();
-    // This double click was handled and the dialogue was displayed.
-    // No need for any other listener to handle it too - stopImmediatePropagation
-    // helps ensure this primarily so that no other listeners on the target element
-    // get called.
-    evt.stopImmediatePropagation();
-    evt.preventDefault();
   };
 
-  _doneChangingTextCallback(element, annotation, updatedText): void {
-    annotation.data.label = updatedText;
-
-    const viewportIdsToRender = getViewportIdsWithToolToRender(
-      element,
-      this.getToolName()
-    );
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
-
-    // Dispatching annotation modified
-    triggerAnnotationModified(annotation, element);
-  }
+  doubleClickCallback = (evt: EventTypes.TouchTapEventType) =>
+    editLabel(this, evt);
 
   _dragCallback = (evt) => {
     this.isDrawing = true;
@@ -330,7 +266,7 @@ class KeyImageTool extends AnnotationTool {
     const { currentPoints, element } = eventDetail;
     const worldPos = currentPoints.world;
 
-    const { annotation, viewportIdsToRender, newAnnotation } = this.editData;
+    const { annotation, viewportsToRender, newAnnotation } = this.editData;
     const { data } = annotation;
 
     this.createMemo(element, annotation, { newAnnotation });
@@ -338,32 +274,8 @@ class KeyImageTool extends AnnotationTool {
     data.handles.points[0] = [...worldPos] as Types.Point3;
     annotation.invalidated = true;
 
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+    triggerAnnotationRender(viewportsToRender);
   };
-
-  public cancel(element: HTMLDivElement) {
-    // If it is mid-draw or mid-modify
-    if (this.isDrawing) {
-      this.isDrawing = false;
-      this._deactivateModify(element);
-      resetElementCursor(element);
-
-      const { annotation, viewportIdsToRender, newAnnotation } = this.editData;
-      const { data } = annotation;
-
-      annotation.highlighted = false;
-      data.handles.activeHandleIndex = null;
-
-      triggerAnnotationRenderForViewportIds(viewportIdsToRender);
-
-      if (newAnnotation) {
-        triggerAnnotationCompleted(annotation);
-      }
-
-      this.editData = null;
-      return annotation.annotationUID;
-    }
-  }
 
   _activateModify = (element) => {
     state.isInteractingWithTool = true;
@@ -424,6 +336,7 @@ class KeyImageTool extends AnnotationTool {
     const styleSpecifier: StyleSpecifier = {
       toolGroupId: this.toolGroupId,
       toolName: this.getToolName(),
+      viewport: enabledElement.viewport,
       viewportId: enabledElement.viewport.id,
     };
 

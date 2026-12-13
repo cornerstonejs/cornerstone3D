@@ -36,7 +36,11 @@ export async function computeLabelmapData(
   const representationData = segmentation.representationData;
 
   try {
-    if (representationData.Contour) {
+    if (
+      representationData.Contour &&
+      (!segmentation.sourceRepresentation ||
+        segmentation.sourceRepresentation === 'Contour')
+    ) {
       rawLabelmapData = await computeLabelmapFromContourSegmentation(
         segmentationId,
         {
@@ -58,6 +62,7 @@ export async function computeLabelmapData(
     throw error;
   }
 
+  if (options.isCurrent && !options.isCurrent()) return;
   if (!rawLabelmapData) {
     throw new Error(
       'Not enough data to convert to surface, currently only support converting volume labelmap to surface if available'

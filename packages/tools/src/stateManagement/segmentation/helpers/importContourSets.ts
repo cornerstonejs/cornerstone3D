@@ -1,0 +1,174 @@
+import {
+  cache,
+  CONSTANTS,
+  Enums,
+  metaData,
+  utilities,
+  type Types,
+} from '@cornerstonejs/core';
+import { vec3 } from 'gl-matrix';
+import type { Annotation } from '../../../types/AnnotationTypes';
+import type { Segmentation } from '../../../types/SegmentationStateTypes';
+import getNormal3 from '../../../utilities/math/polyline/getNormal3';
+import { storeAnnotation } from '../../annotation/annotationIndex';
+import { registerAnnotation } from '../../../display/annotationStore';
+import { getEntry } from '../../../display/targets';
+
+type Plane = {
+  frameOfReferenceUID?: string;
+  imagePositionPatient?: Types.Point3;
+  rowCosines?: Types.Point3;
+  columnCosines?: Types.Point3;
+};
+
+/** Prepare the complete import while it can still fail without side effects.
+ * Each contour gets its own reference, independently of the first viewport. */
+export function prepareContourSets(mask: Segmentation): Annotation[] {
+  const data = mask.representationData.Contour;
+  if (!data?.geometryIds?.length || data.annotationUIDsMap?.size) return [];
+
+  const planes = new Map<string, Plane>();
+  function getPlane(id: string) {
+    if (!id) return;
+    if (!planes.has(id)) planes.set(id, metaData.get('imagePlaneModule', id));
+    return planes.get(id);
+  }
+  const sets = data.geometryIds.map((id) => {
+    const geometry = cache.getGeometry(id);
+    if (!geometry?.data || geometry.type !== Enums.GeometryType.CONTOUR) {
+      throw new Error('Unknown contour geometry ' + id);
+    }
+    return geometry.data as Types.IContourSet;
+  });
+
+  let frame = mask.source?.FrameOfReferenceUID ?? data.FrameOfReferenceUID;
+  function includeFrame(next?: string) {
+    if (!next) return;
+    if (frame && frame !== next)
+      throw new Error('Contours must share one frame of reference');
+    frame = next;
+  }
+  for (const imageId of data.referencedImageIds ?? []) {
+    includeFrame(getPlane(imageId)?.frameOfReferenceUID);
+  }
+  for (const set of sets) {
+    includeFrame(set.frameOfReferenceUID);
+    for (const item of set.contours)
+      includeFrame(getPlane(item.referencedImageId)?.frameOfReferenceUID);
+  }
+  if (!frame)
+    throw new Error(
+      'A contour set or its referenced images must identify a frame of reference'
+    );
+  data.FrameOfReferenceUID = frame;
+  mask.source = { ...mask.source, FrameOfReferenceUID: frame };
+
+  // Build the list once. A named image always takes precedence over proximity.
+  const candidates = (data.referencedImageIds ?? [])
+    .map((id) => {
+      const plane = getPlane(id);
+      if (
+        !plane?.imagePositionPatient ||
+        (plane.frameOfReferenceUID && plane.frameOfReferenceUID !== frame)
+      )
+        return;
+      const normal =
+        plane.rowCosines &&
+        plane.columnCosines &&
+        vec3.cross(vec3.create(), plane.rowCosines, plane.columnCosines);
+      return { id, point: plane.imagePositionPatient, normal };
+    })
+    .filter(Boolean);
+  function closest(point: Types.Point3, normal: Types.Point3) {
+    if (!normal) return;
+    let imageId: string;
+    let best = Infinity;
+    for (const candidate of candidates) {
+      if (
+        candidate.normal &&
+        Math.abs(vec3.dot(normal, candidate.normal)) < 1 - CONSTANTS.EPSILON
+      )
+        continue;
+      const distance = Math.abs(
+        vec3.dot(point, normal) - vec3.dot(candidate.point, normal)
+      );
+      if (distance < best) {
+        imageId = candidate.id;
+        best = distance;
+      }
+    }
+    return imageId;
+  }
+
+  const records: Annotation[] = [];
+  for (const set of sets) {
+    const { segmentIndex } = set;
+    const segment = mask.segments[segmentIndex];
+    if (!segment || !segmentIndex)
+      throw new Error('Unknown contour segment ' + segmentIndex);
+    // ContourSet supplies a synthetic color even when the file has none.
+    // Preserve only explicit segment colors supplied by the importer.
+    for (const item of set.contours) {
+      const points = item.points.map((p) => [...p] as Types.Point3);
+      if (!points.length) continue;
+      const viewPlaneNormal = contourNormal(points);
+      const referencedImageId =
+        item.referencedImageId ?? closest(points[0], viewPlaneNormal);
+      const dimensionGroupNumber =
+        mask.source.dimensionGroupNumber ??
+        utilities.getImageDimensionGroup(
+          data.referencedImageIds,
+          referencedImageId
+        );
+      records.push({
+        annotationUID: utilities.uuidv4(),
+        collectionId: mask.collectionId,
+        data: {
+          contour: { closed: true, polyline: points },
+          segmentation: { segmentationId: mask.segmentationId, segmentIndex },
+          handles: {},
+        },
+        highlighted: false,
+        invalidated: false,
+        isLocked: false,
+        isVisible: true,
+        metadata: {
+          ...mask.source,
+          toolName: 'PlanarFreehandContourSegmentationTool',
+          referencedImageId,
+          viewPlaneNormal,
+          dimensionGroupNumber,
+        },
+      });
+    }
+  }
+  return records;
+}
+
+/** Part of initial registration, including when the supplied mask is read-only. */
+export function registerContourSets(records: Annotation[]) {
+  for (const item of records) {
+    const owner = getEntry(
+      item.data.segmentation as { segmentationId: string; segmentIndex: number }
+    );
+    storeAnnotation(item);
+    registerAnnotation(item, owner);
+  }
+}
+
+function contourNormal(points: Types.Point3[]): Types.Point3 | undefined {
+  if (points.length < 3) return;
+  const [x, y, z] = getNormal3(points);
+  const normal: Types.Point3 = [x, y, z];
+  if (!vec3.length(normal)) return;
+  const nearest = ['axial', 'sagittal', 'coronal']
+    .map(
+      (key): Types.Point3 => CONSTANTS.MPR_CAMERA_VALUES[key].viewPlaneNormal
+    )
+    .reduce((a, b) =>
+      Math.abs(vec3.dot(a, normal)) > Math.abs(vec3.dot(b, normal)) ? a : b
+    );
+  const dot = vec3.dot(nearest, normal);
+  if (Math.abs(dot) > 1 - CONSTANTS.EPSILON) return [...nearest];
+  return dot < 0 ? [-x, -y, -z] : normal;
+}

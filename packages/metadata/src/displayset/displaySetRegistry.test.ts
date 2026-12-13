@@ -1,6 +1,7 @@
 import { MetadataModules } from '../enums';
 import {
   clearCacheData,
+  clearTypedCacheData,
   getCacheData,
   setCacheData,
 } from '../utilities/metadataProvider/cacheData';
@@ -33,6 +34,60 @@ describe('displaySetRegistry', () => {
     displaySetRegistry.clear();
     clearCacheData();
   });
+
+  it('indexes the same frame under different loaders and forgets replaced sources', () => {
+    const uri = 'https://example.test/frames/1';
+    const alternate = 'dicomweb:' + uri;
+    displaySetRegistry.add('a', { imageIds: ['wadors:' + uri] });
+    displaySetRegistry.add('b', { imageId: alternate });
+    expect(displaySetRegistry.findIds(uri)).toEqual(['a', 'b']);
+    expect(displaySetRegistry.findIds(alternate)).toEqual(['a', 'b']);
+    expect(displaySetRegistry.findIds(uri + '0')).toEqual([]);
+    displaySetRegistry.add('a', { imageIds: ['new'] });
+    expect(displaySetRegistry.findIds('wadors:' + uri)).toEqual(['b']);
+    displaySetRegistry.remove('b');
+    expect(displaySetRegistry.findIds(alternate)).toEqual([]);
+    clearCacheData();
+    expect(displaySetRegistry.findIds('new')).toEqual([]);
+  });
+
+  it('indexes frames filled in at mount and refreshes a replaced or growing list', () => {
+    const displaySet = {
+      imageIds: [] as string[],
+      volumeId: undefined as string | undefined,
+    };
+    displaySetRegistry.add('late', displaySet);
+    displaySet.imageIds = ['frame-1', 'frame-2'];
+    expect(displaySetRegistry.get('late')).toBe(displaySet);
+    expect(displaySetRegistry.findIds('frame-2')).toEqual(['late']);
+    displaySet.imageIds.push('frame-3');
+    displaySetRegistry.get('late');
+    expect(displaySetRegistry.findIds('frame-3')).toEqual(['late']);
+    displaySet.imageIds = ['a', 'b', 'c'];
+    displaySet.volumeId = 'volume';
+    displaySetRegistry.get('late');
+    expect(displaySetRegistry.findIds('frame-1')).toEqual([]);
+    expect(displaySetRegistry.findIds('a')).toEqual(['late']);
+    expect(displaySetRegistry.findIds('volume')).toEqual(['late']);
+    displaySet.volumeId = 'new-volume';
+    displaySetRegistry.get('late');
+    expect(displaySetRegistry.findIds('volume')).toEqual([]);
+    expect(displaySetRegistry.findIds('new-volume')).toEqual(['late']);
+  });
+
+  for (const [what, clear] of Object.entries({
+    cache: () => clearCacheData(),
+    registrations: () => clearTypedCacheData(DISPLAY_SET),
+    descriptor: () => clearTypedCacheData(DISPLAY_SET, 'late'),
+  })) {
+    it(`does not adopt an unrelated entry after clearing the ${what}`, () => {
+      displaySetRegistry.add('late', { imageIds: ['frame-1'] });
+      clear();
+      setCacheData(DISPLAY_SET, 'late', { imageIds: ['other'] });
+      expect(displaySetRegistry.get('late')).toBeUndefined();
+      expect(displaySetRegistry.findIds('frame-1')).toEqual([]);
+    });
+  }
 
   describe('a write', () => {
     it('keeps the object itself in MetadataModules.DISPLAY_SET', () => {

@@ -74,13 +74,6 @@ export function addMockContourSegmentation({
       annotationGroupSelector
     );
 
-    cstUtils.contourSegmentation.addContourSegmentationAnnotation(
-      contourSegmentationAnnotation
-    );
-
-    cstUtils.triggerAnnotationRenderForViewportIds(
-      viewport.getRenderingEngine(),
-      [viewport.id]
-    );
+    cstUtils.triggerAnnotationRender(viewport);
   });
 }

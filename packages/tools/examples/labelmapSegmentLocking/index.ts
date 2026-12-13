@@ -104,9 +104,8 @@ addDropdownToToolbar({
 addToggleButtonToToolbar({
   title: 'Toggle Locked Segment 1',
   onClick: (toggle) => {
-    segmentation.segmentLocking.setSegmentIndexLocked(
-      segmentationId,
-      1,
+    cornerstoneTools.display.setLocked(
+      { segmentationId, segmentIndex: 1 },
       toggle
     );
   },
@@ -264,18 +263,6 @@ async function run() {
         .setDisplaySets({ displaySetId })
     )
   );
-
-  // Add the segmentation representation to the viewports
-  const segmentationRepresentation = {
-    segmentationId,
-    type: csToolsEnums.SegmentationRepresentations.Labelmap,
-  };
-
-  await segmentation.addLabelmapRepresentationToViewportMap({
-    [viewportId1]: [segmentationRepresentation],
-    [viewportId2]: [segmentationRepresentation],
-    [viewportId3]: [segmentationRepresentation],
-  });
 
   // Render the image
   renderingEngine.render();

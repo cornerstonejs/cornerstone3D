@@ -21,7 +21,7 @@ const {
 
 const { Events } = csToolsEnums;
 
-const { addSegmentationRepresentations, addSegmentations } = segmentation;
+const { addSegmentations } = segmentation;
 
 const {
   fakeVolumeLoader,
@@ -109,13 +109,6 @@ describe('Segmentation Tools:', () => {
                       volumeId: segmentationId,
                     },
                   },
-                },
-              ]);
-
-              addSegmentationRepresentations(viewportId1, [
-                {
-                  segmentationId: segmentationId,
-                  type: csToolsEnums.SegmentationRepresentations.Labelmap,
                 },
               ]);
             });
@@ -248,13 +241,6 @@ describe('Segmentation Tools:', () => {
                       volumeId: segmentationId,
                     },
                   },
-                },
-              ]);
-
-              addSegmentationRepresentations(viewportId1, [
-                {
-                  segmentationId: segmentationId,
-                  type: csToolsEnums.SegmentationRepresentations.Labelmap,
                 },
               ]);
             });
@@ -427,19 +413,6 @@ describe('Segmentation Tools:', () => {
                       volumeId: segmentationId,
                     },
                   },
-                },
-              ]);
-
-              addSegmentationRepresentations(viewportId1, [
-                {
-                  segmentationId: segmentationId,
-                  type: csToolsEnums.SegmentationRepresentations.Labelmap,
-                },
-              ]);
-              addSegmentationRepresentations(viewportId2, [
-                {
-                  segmentationId: segmentationId,
-                  type: csToolsEnums.SegmentationRepresentations.Labelmap,
                 },
               ]);
             });

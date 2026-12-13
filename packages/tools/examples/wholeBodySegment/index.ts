@@ -342,15 +342,6 @@ async function run() {
 
   // Tools and synchronizers can be set up in any order.
   await setUpToolGroups();
-
-  const segMap = {
-    [viewportIds.CT.AXIAL]: [{ segmentationId }],
-    [viewportIds.CT.SAGITTAL]: [{ segmentationId }],
-    [viewportIds.PT.AXIAL]: [{ segmentationId }],
-    [viewportIds.PT.SAGITTAL]: [{ segmentationId }],
-  };
-
-  await segmentation.addLabelmapRepresentationToViewportMap(segMap);
 }
 
 run();

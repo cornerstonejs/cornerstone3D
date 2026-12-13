@@ -18,6 +18,7 @@ import {
 } from '../../../../utils/demo/helpers';
 
 // This is for debugging purposes
+const renderingEngineId = 'myRenderingEngine';
 console.warn(
   'Click on index.ts to open source code for this example --------->'
 );
@@ -154,16 +155,6 @@ async function addNewSegmentation() {
 
   // Add the segmentation representation to the viewport
 
-  for (let i = 0; i < viewportIds.length; i++) {
-    const viewportId = viewportIds[i];
-    await segmentation.addSegmentationRepresentations(viewportId, [
-      {
-        segmentationId: newSegmentationId,
-        type: csToolsEnums.SegmentationRepresentations.Contour,
-      },
-    ]);
-  }
-
   // Update global state
   segmentationIds.push(newSegmentationId);
   activeSegmentationId = newSegmentationId;
@@ -176,10 +167,9 @@ function updateActiveSegmentationState() {
   const index = segmentationIds.indexOf(activeSegmentationId);
 
   viewportIds.forEach((viewportId) => {
-    segmentation.activeSegmentation.setActiveSegmentation(
-      viewportId,
-      activeSegmentationId
-    );
+    cornerstoneTools.display
+      .forViewport({ renderingEngineId, viewportId })
+      .update({ activeSegmentationId: activeSegmentationId });
   });
 
   segmentation.segmentIndex.setActiveSegmentIndex(
@@ -201,34 +191,18 @@ function getSegmentsVisibilityState(activeSegmentationId: string) {
 
 // ============================= //
 
-const cancelDrawingEventListener = (evt) => {
-  const { element, key } = evt.detail;
-  if (key === 'Escape') {
-    cornerstoneTools.cancelActiveManipulations(element);
-  }
-};
-
-elements.forEach((element) => {
-  element.addEventListener(
-    csToolsEnums.Events.KEY_DOWN,
-    cancelDrawingEventListener
-  );
-});
-
 function updateCurrentSegmentationConfig(config) {
-  const style = segmentation.config.style.getStyle({
-    segmentationId: activeSegmentationId,
-    type: csToolsEnums.SegmentationRepresentations.Contour,
-  });
+  const style = cornerstoneTools.display.getStyle(
+    { segmentationId: activeSegmentationId },
+    csToolsEnums.SegmentationRepresentations.Contour
+  );
 
   const mergedConfig = { ...style, ...config };
 
-  segmentation.config.style.setStyle(
-    {
-      segmentationId: activeSegmentationId,
-      type: csToolsEnums.SegmentationRepresentations.Contour,
-    },
-    mergedConfig
+  cornerstoneTools.display.setStyle(
+    { segmentationId: activeSegmentationId },
+    mergedConfig,
+    csToolsEnums.SegmentationRepresentations.Contour
   );
 }
 const Splines = {
@@ -301,14 +275,9 @@ addToggleButtonToToolbar({
     const segmentsVisibility = getSegmentsVisibilityState(activeSegmentationId);
 
     viewportIds.forEach((viewportId) => {
-      segmentation.config.visibility.setSegmentationRepresentationVisibility(
-        viewportId,
-        {
-          segmentationId: activeSegmentationId,
-          type: csToolsEnums.SegmentationRepresentations.Contour,
-        },
-        !toggle
-      );
+      cornerstoneTools.display
+        .forViewport({ renderingEngineId, viewportId })
+        .setVisible({ segmentationId: activeSegmentationId }, !toggle);
     });
 
     segmentsVisibility.fill(!toggle);
@@ -322,15 +291,15 @@ addButtonToToolbar({
     const visible = !segmentsVisibility[activeSegmentIndex];
 
     viewportIds.forEach((viewportId) => {
-      segmentation.config.visibility.setSegmentIndexVisibility(
-        viewportId,
-        {
-          segmentationId: activeSegmentationId,
-          type: csToolsEnums.SegmentationRepresentations.Contour,
-        },
-        activeSegmentIndex,
-        visible
-      );
+      cornerstoneTools.display
+        .forViewport({ renderingEngineId, viewportId })
+        .setVisible(
+          {
+            segmentationId: activeSegmentationId,
+            segmentIndex: activeSegmentIndex,
+          },
+          visible
+        );
     });
 
     segmentsVisibility[activeSegmentIndex] = visible;
@@ -528,7 +497,6 @@ async function run() {
   });
 
   // Instantiate a rendering engine
-  const renderingEngineId = 'myRenderingEngine';
   const renderingEngine = new RenderingEngine(renderingEngineId);
 
   // Create the viewports

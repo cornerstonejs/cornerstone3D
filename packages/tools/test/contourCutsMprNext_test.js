@@ -2,6 +2,7 @@ import * as cornerstone3D from '@cornerstonejs/core';
 import * as csTools3d from '../src/index';
 import * as polySeg from '../../polymorphic-segmentation/src/index';
 import * as testUtils from '../../../utils/test/testUtils';
+import { projectedContours } from '../src/display/projectedContours';
 import { getConfig, setConfig } from '../src/config';
 import {
   STRAIGHT_PLANE,
@@ -20,6 +21,7 @@ const {
   ToolGroupManager,
   PlanarFreehandContourSegmentationTool,
   segmentation,
+  display,
   annotation,
   Enums: csToolsEnums,
 } = csTools3d;
@@ -111,14 +113,13 @@ function addRtStructLikeSegmentation(segmentationId, structures) {
     {
       segmentationId,
       representation: { type: Contour, data: { geometryIds } },
-      config: {
-        segments: Object.fromEntries(
-          Object.keys(structures).map((segmentIndex) => [
-            segmentIndex,
-            { segmentIndex: Number(segmentIndex), label: segmentIndex },
-          ])
-        ),
-      },
+      collectionId: segmentationId,
+      segments: Object.fromEntries(
+        Object.keys(structures).map((segmentIndex) => [
+          segmentIndex,
+          { segmentIndex: Number(segmentIndex), label: segmentIndex },
+        ])
+      ),
     },
   ]);
 }
@@ -190,18 +191,17 @@ function contourAnnotations(viewport) {
 
 /** The contour annotations that the contour tool shows on the viewport. */
 function shownContours(viewport) {
-  const tool =
-    ToolGroupManager.getToolGroup(toolGroupId).getToolInstance(contourToolName);
-
-  if (!tool) {
+  const tools = ToolGroupManager.getToolGroup(toolGroupId);
+  if (!tools.hasTool(contourToolName)) {
     return [];
   }
 
+  const tool = tools.getToolInstance(contourToolName);
   return (
-    tool.filterInteractableAnnotationsForElement(
-      viewport.element,
-      contourAnnotations(viewport)
-    ) ?? []
+    tool.filterInteractableAnnotationsForElement(viewport.element, [
+      ...contourAnnotations(viewport),
+      ...projectedContours(viewport, contourToolName),
+    ]) ?? []
   );
 }
 
@@ -254,9 +254,13 @@ async function moveToPoint(viewport, point) {
  */
 async function showContours(segmentationId, viewports) {
   for (const viewport of viewports) {
-    await segmentation.addContourRepresentationToViewport(viewport.id, [
-      { segmentationId },
-    ]);
+    const view = display.forViewport(viewport);
+    view.update({
+      collections: {
+        ...view.snapshot('effective').collections,
+        [segmentationId]: 'edit',
+      },
+    });
   }
 }
 
@@ -292,10 +296,7 @@ const HYDRATED_STRUCTURES = {
  * panes. Gives the new sagittal pane.
  */
 async function hydrate(renderingEngine, series, panes, segmentationId) {
-  segmentation.removeSegmentationRepresentation(panes.sagittal.id, {
-    segmentationId,
-    type: Contour,
-  });
+  display.forViewport(panes.sagittal).set({});
   renderingEngine.disableElement(panes.sagittal.id);
 
   const sagittal = createNextViewport(renderingEngine, panes.sagittal.id);
@@ -523,9 +524,7 @@ describe('The contours of an RTSTRUCT on the panes of an MPR -- ', () => {
     const drawOnce = async (viewports) => {
       await settle(panes.sagittal);
       Object.keys(events).forEach((orientation) => (events[orientation] = 0));
-      csTools3d.utilities.triggerAnnotationRenderForViewportIds(
-        viewports.map((viewport) => viewport.id)
-      );
+      csTools3d.utilities.triggerAnnotationRender(viewports);
       await nextFrames();
       await nextFrames();
 
@@ -808,8 +807,9 @@ describe('The contours of an RTSTRUCT on the panes of an MPR -- ', () => {
 
     renderingEngine.disableElement(panes.sagittal.id);
     expect(contourAnnotations(panes.axial).length)
-      .withContext('annotations when the sagittal pane is gone')
-      .toBeLessThan(before);
+      .withContext('removing a pane cannot remove source contours')
+      .toBe(before);
+    expect(projectedContours(panes.sagittal, contourToolName)).toEqual([]);
 
     const sagittal = createNextViewport(renderingEngine, panes.sagittal.id);
 
@@ -1065,7 +1065,7 @@ function recordDrawnContours() {
  */
 async function drawnSegments(drawn, viewport, segmentationId) {
   drawn.length = 0;
-  csTools3d.utilities.triggerAnnotationRenderForViewportIds([viewport.id]);
+  csTools3d.utilities.triggerAnnotationRender(viewport);
   await renderAndWait(viewport);
   await nextFrames();
 
@@ -1141,7 +1141,6 @@ describe('The contours of a segmentation on a pane that has no contour represent
    */
   async function expectContoursOnlyWhereRepresented(panes, segmentationId) {
     const { A, B } = panes;
-    const specifier = { segmentationId, type: Contour };
     const otherId = `${segmentationId}Other`;
 
     addRtStructLikeSegmentation(otherId, {
@@ -1181,17 +1180,14 @@ describe('The contours of a segmentation on a pane that has no contour represent
     expect(await drawnSegments(drawn, B, segmentationId))
       .withContext('B, with its representation')
       .toEqual([1, 2]);
-    segmentation.removeSegmentationRepresentation(B.id, specifier);
+    display.forViewport(B).update({ collections: { [otherId]: 'edit' } });
     expect(await drawnSegments(drawn, B, segmentationId))
       .withContext('B, after its representation is removed')
       .toEqual([]);
 
-    segmentation.config.visibility.setSegmentIndexVisibility(
-      A.id,
-      specifier,
-      2,
-      false
-    );
+    display
+      .forViewport(A)
+      .setVisible({ segmentationId, segmentIndex: 2 }, false);
     expect(await drawnSegments(drawn, A, segmentationId))
       .withContext('A, segment 2 hidden')
       .toEqual([1]);
@@ -1199,11 +1195,7 @@ describe('The contours of a segmentation on a pane that has no contour represent
       .withContext('B, segment 2 hidden on A')
       .toEqual([]);
 
-    segmentation.config.visibility.setSegmentationRepresentationVisibility(
-      A.id,
-      specifier,
-      false
-    );
+    display.forViewport(A).setVisible({ segmentationId }, false);
     expect(await drawnSegments(drawn, A, segmentationId))
       .withContext('A, representation hidden')
       .toEqual([]);
@@ -1404,9 +1396,7 @@ describe('The end of the cuts of a contour segmentation on the panes of an MPR -
       .withContext('before the representation is added')
       .toBe('complete');
 
-    await segmentation.addContourRepresentationToViewport(panes.sagittal.id, [
-      { segmentationId: 'cutsCompleted' },
-    ]);
+    await showContours('cutsCompleted', [panes.sagittal]);
 
     expect(state(panes.sagittal))
       .withContext('before the representation is rendered')

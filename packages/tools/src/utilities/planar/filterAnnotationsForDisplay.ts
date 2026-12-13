@@ -1,7 +1,9 @@
+import { annotationEntry } from '../../display/targets';
+import { filterFindings } from '../../display/evaluation';
 import type { Types, PlanarViewport } from '@cornerstonejs/core';
-import { utilities as csUtils } from '@cornerstonejs/core';
+import { utilities as csUtils, displaySetRegistry } from '@cornerstonejs/core';
 
-import filterAnnotationsWithinSlice from './filterAnnotationsWithinSlice';
+import { onSlice } from './filterAnnotationsWithinSlice';
 import getViewportICamera from '../getViewportICamera';
 import type { Annotation, Annotations } from '../../types';
 
@@ -29,6 +31,20 @@ export default function filterAnnotationsForDisplay(
   annotations: Annotations,
   filterOptions: Types.ReferenceCompatibleOptions = {}
 ): Annotations {
+  return filterByPosition(
+    viewport,
+    filterFindings(viewport, annotations),
+    filterOptions
+  );
+}
+
+/** Apply slice, range and plane checks after the collection and scope checks. */
+export function filterByPosition(
+  viewport: Types.IViewport,
+  annotations: Annotations,
+  filterOptions: Types.ReferenceCompatibleOptions = {}
+): Annotations {
+  if (!annotations.length) return [];
   // Volume-backed viewports project annotations GEOMETRICALLY: an annotation
   // drawn on any viewport sharing the volume / frame of reference renders onto
   // this slice when it lies within it (parallel plane + world-space proximity).
@@ -52,7 +68,7 @@ export default function filterAnnotationsForDisplay(
 
     // Get data with same normal and within the same slice
     const annotationsWithinSlice = new Set(
-      filterAnnotationsWithinSlice(
+      onSlice(
         annotations.filter((annotation) => !hasSliceRange(annotation)),
         camera,
         spacingInNormalDirection
@@ -94,21 +110,54 @@ function createAnnotationViewableCheck(
   filterOptions: Types.ReferenceCompatibleOptions
 ) => boolean {
   let isReferenceViewable: Types.ReferenceViewableCheck | undefined;
+  let localSets: Set<string>;
 
   return (annotation, filterOptions) => {
-    if (!annotation.isVisible) {
-      return false;
-    }
     if (annotation.data.isCanvasAnnotation) {
       return true;
     }
-    const points = annotation.data?.handles?.points;
-
+    const { data, metadata } = annotation;
+    const points = data.handles?.points?.length
+      ? data.handles.points
+      : data.contour?.polyline;
     isReferenceViewable ??= viewport.getReferenceViewableCheck();
+    const options = points?.length
+      ? { ...filterOptions, points }
+      : filterOptions;
+    if (
+      !annotationEntry(annotation.annotationUID) ||
+      hasSliceRange(annotation)
+    ) {
+      return isReferenceViewable(metadata, options);
+    }
 
-    return isReferenceViewable(
-      annotation.metadata,
-      points?.length ? { ...filterOptions, points } : filterOptions
-    );
+    // Scope already established series, phase and frame. An imported contour
+    // or a 3D report point can have coordinates without an image reference.
+    // Use the distances to the two adjacent images, including on irregular stacks.
+    if (!metadata.referencedImageId && points?.length) {
+      return isReferenceViewable(
+        {
+          ...metadata,
+          cameraFocalPoint: metadata.planeRestriction?.point ?? points[0],
+        },
+        { ...options, asNearbyProjection: true }
+      );
+    }
+    // The viewport already knows the position of its own images. Looking
+    // up overlay geometry for every other slice is expensive and can make
+    // a non-current time frame appear on a coincident plane.
+    if (metadata.referencedImageId) {
+      localSets ??= new Set(
+        viewport.getDisplaySets?.().map(({ displaySetId }) => displaySetId)
+      );
+      if (
+        displaySetRegistry
+          ?.findIds?.(metadata.referencedImageId)
+          ?.some((id) => localSets.has(id))
+      ) {
+        return isReferenceViewable(metadata, options);
+      }
+    }
+    return isReferenceViewable(metadata, { ...options, asOverlay: true });
   };
 }

@@ -46,9 +46,6 @@ jest.mock('./addOrUpdateSurfaceToElement', () => ({
 jest.mock('../../../stateManagement/segmentation/getSegmentation', () => ({
   getSegmentation: (...a: unknown[]) => mockGetSegmentation(...a),
 }));
-jest.mock('../../../stateManagement/segmentation/getColorLUT', () => ({
-  getColorLUT: jest.fn(() => [null, [1, 2, 3, 255]]),
-}));
 jest.mock('../../../config', () => ({
   getPolySeg: () => ({
     canComputeRequestedRepresentation: (...a: unknown[]) =>
@@ -75,7 +72,6 @@ const makeViewport = (id: string) => ({ id, render: jest.fn() });
 const representation = {
   segmentationId: 'seg-1',
   type: Representations.Surface,
-  colorLUTIndex: 0,
 } as never;
 
 beforeEach(() => {

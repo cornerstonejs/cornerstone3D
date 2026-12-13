@@ -329,9 +329,6 @@ describe('The depth of a brush and of the statistics in a slab of a direct next 
       );
     });
 
-    segmentation.addLabelmapRepresentationToViewportMap({
-      [viewportId]: [{ segmentationId }],
-    });
     await labelmapRendered;
 
     const labelmap = cache.getVolume(segmentationId);

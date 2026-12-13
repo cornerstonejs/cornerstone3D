@@ -5,29 +5,27 @@ import {
   Enums,
   triggerEvent,
   metaData,
-  getEnabledElementByViewportId,
+  type Types,
   type VideoViewport,
 } from '@cornerstonejs/core';
+import getOrCreateImageVolume from './getOrCreateImageVolume';
+import { getLabelmapReferenceVolume } from './getReferenceVolumeForSegmentation';
+import {
+  getOrCreateLabelmapVolume,
+  getOrCreateDynamicLabelmapVolume,
+} from '../../stateManagement/segmentation/labelmapModel';
 import { getActiveSegmentIndex } from '../../stateManagement/segmentation/getActiveSegmentIndex';
 import { getSegmentation } from '../../stateManagement/segmentation/getSegmentation';
-import { getViewportIdsWithSegmentation } from '../../stateManagement/segmentation/getViewportIdsWithSegmentation';
+import { getViewportsWithSegmentation } from '../../stateManagement/segmentation/getViewportIdsWithSegmentation';
 import { getCurrentLabelmapImageIdsForViewport } from '../../stateManagement/segmentation/getCurrentLabelmapImageIdForViewport';
 import { getStrategyData } from '../../tools/segmentation/strategies/utils/getStrategyData';
 import type { StrategyData } from '../../tools/segmentation/strategies/utils/getStrategyData';
-import ensureSegmentationVolume from '../../tools/segmentation/strategies/compositions/ensureSegmentationVolume';
-import ensureImageVolume from '../../tools/segmentation/strategies/compositions/ensureImageVolume';
-import type {
-  LabelmapSegmentationDataStack,
-  LabelmapSegmentationDataVolume,
-} from '../../types/LabelmapTypes';
+import { workerLabelmaps, isSameImagePlane } from './workerLabelmaps';
 import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
 
 const cs3dLogger = cornerstoneUtilities.logger.toolsLog.getLogger(
   'utilities.segmentation.utilsForWorker'
 );
-
-/** The tolerance of a position, a direction and a spacing of one plane. */
-const IMAGE_PLANE_TOLERANCE = 1e-3;
 
 /**
  * Trigger worker progress event
@@ -48,8 +46,10 @@ export const triggerWorkerProgress = (workerType, progress) => {
  * @returns Object containing segmentation data and operation data
  */
 export const getSegmentationDataForWorker = (
-  segmentationId,
-  segmentIndices
+  segmentationId: string,
+  segmentIndices: number | number[],
+  viewport: Types.IViewport | undefined,
+  mode: 'individual' | 'collective'
 ) => {
   const segmentation = getSegmentation(segmentationId);
   if (!segmentation?.representationData) {
@@ -69,42 +69,88 @@ export const getSegmentationDataForWorker = (
     return null;
   }
 
-  const segVolumeId = (Labelmap as LabelmapSegmentationDataVolume).volumeId;
-  const segImageIds = (Labelmap as LabelmapSegmentationDataStack).imageIds;
-
-  // Create a minimal operationData object
-  const operationData = {
-    segmentationId,
-    volumeId: segVolumeId,
-    imageIds: segImageIds,
-  };
-
-  let reconstructableVolume = Boolean(segVolumeId);
-  if (!reconstructableVolume && segImageIds) {
-    const refImageIds = segImageIds.map((imageId) => {
-      const image = cache.getImage(imageId);
-      return image.referencedImageId;
-    });
-    reconstructableVolume = utilities.isValidVolume(refImageIds);
-  }
-
-  let indices = segmentIndices;
-
-  if (!indices) {
-    indices = [getActiveSegmentIndex(segmentationId)];
-  } else if (!Array.isArray(indices)) {
-    // Include the preview index
-    indices = [indices, 255];
-  }
-
-  return {
-    operationData,
-    segVolumeId,
-    segImageIds,
-    reconstructableVolume,
-    indices,
-  };
+  const requested = Array.isArray(segmentIndices)
+    ? segmentIndices
+    : [segmentIndices ?? getActiveSegmentIndex(segmentationId)];
+  return workerLabelmaps(segmentation, requested, mode, viewport).map(
+    (selection) => {
+      const { source, indices } = selection;
+      const segVolumeId =
+        source.volumeId ??
+        getOrCreateDynamicLabelmapVolume(segmentation, source)?.volumeId;
+      const stack = segVolumeId ? undefined : selection.stack();
+      const segImageIds = stack?.imageIds ?? source.imageIds;
+      let referencedImageIds =
+        stack?.references.length && stack.references.every(Boolean)
+          ? stack.references
+          : undefined;
+      const reference = getLabelmapReferenceVolume(
+        viewport,
+        segmentation,
+        source
+      );
+      const complete =
+        !stack?.sparse &&
+        (!reference || referencedImageIds?.length === reference.dimensions[2]);
+      const reconstructableVolume =
+        !!segVolumeId ||
+        (!!referencedImageIds &&
+          complete &&
+          utilities.isValidVolume(referencedImageIds));
+      if (
+        !reconstructableVolume &&
+        referencedImageIds &&
+        reference?.isDynamicVolume?.()
+      ) {
+        referencedImageIds = displayedFrames(
+          viewport,
+          reference as Types.IDynamicImageVolume,
+          referencedImageIds
+        );
+      }
+      const operationData = {
+        viewport,
+        segmentationId,
+        selection,
+        volumeId: segVolumeId,
+        referencedVolumeId: reconstructableVolume
+          ? (reference?.volumeId ?? source.referencedVolumeId)
+          : undefined,
+        referencedImageIds,
+        imageIds: segImageIds,
+      };
+      return {
+        operationData,
+        segVolumeId,
+        segImageIds,
+        reconstructableVolume,
+        indices,
+      };
+    }
+  );
 };
+
+/** When only some planes have masks, keep the slice index of each
+ * reference within its group. A partial stack does not start at z=0. */
+export function displayedFrames(
+  viewport: Types.IViewport,
+  source: Types.IDynamicImageVolume,
+  refs: string[]
+) {
+  const shown = source.getDimensionGroupImageIds(
+    utilities.getViewportDimensionGroup(viewport, source)
+  );
+  const indices = new Map<string, number>();
+  for (let n = 1; n <= source.numDimensionGroups; n++) {
+    source.getDimensionGroupImageIds(n).forEach((id, z) => indices.set(id, z));
+  }
+  return refs.map((id) => {
+    const imageId = shown[indices.get(id)];
+    if (!imageId)
+      throw new Error('Labelmap references do not match the source volume');
+    return imageId;
+  });
+}
 
 /**
  * Prepare strategy data for volume operations
@@ -114,14 +160,20 @@ export const getSegmentationDataForWorker = (
 export const prepareVolumeStrategyDataForWorker = (
   operationData
 ): StrategyData | null => {
+  // Resolving by segmentation ID here would always read the primary layer.
+  const volume = getOrCreateLabelmapVolume(operationData.selection.source);
+  if (!volume) return null;
+  const referencedVolumeId =
+    operationData.referencedVolumeId ??
+    getOrCreateImageVolume(operationData.referencedImageIds)?.volumeId;
   return getStrategyData({
-    operationData,
-    strategy: {
-      ensureSegmentationVolumeFor3DManipulation:
-        ensureSegmentationVolume.ensureSegmentationVolumeFor3DManipulation,
-      ensureImageVolumeFor3DManipulation:
-        ensureImageVolume.ensureImageVolumeFor3DManipulation,
+    viewport: operationData.viewport,
+    operationData: {
+      ...operationData,
+      volumeId: volume.volumeId,
+      referencedVolumeId,
     },
+    strategy: {},
   });
 };
 
@@ -214,9 +266,7 @@ export const prepareStackDataForWorker = (
 export const getVideoViewportOfSegmentation = (
   segmentationId: string
 ): VideoViewport | undefined => {
-  for (const viewportId of getViewportIdsWithSegmentation(segmentationId)) {
-    const viewport = getEnabledElementByViewportId(viewportId)?.viewport;
-
+  for (const viewport of getViewportsWithSegmentation(segmentationId)) {
     if (viewport?.type === Enums.ViewportType.VIDEO) {
       return viewport as VideoViewport;
     }
@@ -241,7 +291,7 @@ export const prepareVideoFrameDataForWorker = (
   const frameNumber = viewport.getFrameNumber();
   const segImageIdSet = new Set(segImageIds);
   const frameSegImageIds = (
-    getCurrentLabelmapImageIdsForViewport(viewport.id, segmentationId) ?? []
+    getCurrentLabelmapImageIdsForViewport(viewport, segmentationId) ?? []
   ).filter((imageId) => segImageIdSet.has(imageId));
   if (!frameSegImageIds.length) {
     throw new Error(
@@ -284,7 +334,7 @@ export const prepareVideoFrameDataForWorker = (
     });
   }
 
-  return { segmentationInfo, imageInfo, frameNumber };
+  return { segmentationInfo, imageInfo, frameNumber, frameSegImageIds };
 };
 
 /**
@@ -298,9 +348,13 @@ export const prepareVideoFrameDataForWorker = (
 export const getImageReferenceInfo = (
   segVolumeId,
   segImageIds,
-  referencedImageIds?: string[]
+  referencedImageIds?: string[],
+  referenceVolumeId?: string,
+  viewport?: Types.IViewport
 ) => {
-  let refImageId = referencedImageIds?.[0];
+  const reference = referenceVolumeId && cache.getVolume(referenceVolumeId);
+  const shown = reference && utilities.getViewportVolume(viewport, reference);
+  let refImageId = shown?.imageIds?.[0] ?? referencedImageIds?.[0];
 
   if (refImageId) {
     return getModalityUnitInfo(refImageId);
@@ -336,24 +390,6 @@ function getModalityUnitInfo(refImageId: string) {
   return { refImageId, modalityUnitOptions };
 }
 
-/** Whether two images lie on one plane with one pixel grid. */
-function isSameImagePlane(segImage, image): boolean {
-  if (!image) {
-    return false;
-  }
-
-  const a = utilities.getImageDataMetadata(segImage);
-  const b = utilities.getImageDataMetadata(image);
-
-  return (
-    a.dimensions[0] === b.dimensions[0] &&
-    a.dimensions[1] === b.dimensions[1] &&
-    utilities.isEqual(a.origin, b.origin, IMAGE_PLANE_TOLERANCE) &&
-    utilities.isEqual(a.direction, b.direction, IMAGE_PLANE_TOLERANCE) &&
-    utilities.isEqual(a.spacing, b.spacing, IMAGE_PLANE_TOLERANCE)
-  );
-}
-
 /**
  * The image that each labelmap image of a stack segmentation is drawn on:
  * its `referencedImageId`, else the image of the cache that lies on its
@@ -371,11 +407,9 @@ export const getReferencedImageIdsOfLabelmap = (
 ): string[] => {
   let candidates: string[] | undefined;
   const getCandidates = () => {
-    candidates ??= getViewportIdsWithSegmentation(segmentationId).flatMap(
-      (viewportId) => {
-        const viewport = getEnabledElementByViewportId(viewportId)?.viewport as
-          | { getImageIds?: () => string[] }
-          | undefined;
+    candidates ??= getViewportsWithSegmentation(segmentationId).flatMap(
+      (pane) => {
+        const viewport = pane as { getImageIds?: () => string[] } | undefined;
 
         return viewport?.getImageIds?.() ?? [];
       }

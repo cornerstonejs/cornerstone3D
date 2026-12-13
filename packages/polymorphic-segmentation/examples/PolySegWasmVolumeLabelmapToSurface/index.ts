@@ -104,13 +104,9 @@ const segmentIndexes = [1, 2, 3, 4, 5];
 addButtonToToolbar({
   title: 'Convert labelmap to surface',
   onClick: async () => {
-    // add the 3d representation to the 3d toolgroup
-    await segmentation.addSegmentationRepresentations(viewportId3, [
-      {
-        segmentationId,
-        type: csToolsEnums.SegmentationRepresentations.Surface,
-      },
-    ]);
+    cornerstoneTools.display
+      .forViewport(renderingEngine.getViewport(viewportId3))
+      .set({ representation: 'Surface' });
   },
 });
 
@@ -321,16 +317,10 @@ async function run() {
     },
   ]);
 
-  // Add the segmentation representation to the viewports
-  const segmentationRepresentation = {
-    segmentationId,
-    type: csToolsEnums.SegmentationRepresentations.Labelmap,
-  };
-
-  await segmentation.addLabelmapRepresentationToViewportMap({
-    [viewportId1]: [segmentationRepresentation],
-    [viewportId2]: [segmentationRepresentation],
-  });
+  // Keep the output empty until the user requests a conversion.
+  cornerstoneTools.display
+    .forViewport(renderingEngine.getViewport(viewportId3))
+    .set({ collections: {} });
 
   // Render the image
   renderingEngine.render();

@@ -1,0 +1,96 @@
+import type { Node } from '../lib.ts';
+import {
+  bracketKey,
+  declarationNodeOf,
+  isStableBinding,
+  unwrap,
+} from '../lib.ts';
+import { importOf, pathOf, report } from '../rules.ts';
+import type { Run } from '../rules.ts';
+import { constValue } from './display-sets.ts';
+
+const toolPackages = ['@cornerstonejs/tools', '@cornerstonejs/ai'];
+const preview =
+  'use display.forViewport(viewport).preview.pending to check for a draft';
+const cancel =
+  'use display.forViewport(viewport).cancel() to cancel one interaction';
+const guidance = new Map([
+  [
+    'previewData',
+    'use display.forViewport(viewport).preview to check, accept or reject a draft. Use segmentation.editSegmentMask for custom previews',
+  ],
+  ['hasPreviewData', preview],
+  ['shouldResolvePreviewRequests', preview],
+  ['cancelActiveOperation', cancel],
+  ['cancelInProgress', cancel],
+  [
+    'createAnnotationMemo',
+    'use annotation.state.updateAnnotationData or removeAnnotation with recordHistory. Custom tool gestures must finish the edit before recording history',
+  ],
+  [
+    'createAnnotationState',
+    'use annotation.state.updateAnnotationData with recordHistory to capture a data change',
+  ],
+]);
+
+function isToolClass(node?: Node) {
+  return (
+    !!node &&
+    toolPackages.some((pkg) =>
+      /^[A-Za-z0-9_]+Tool$/.test(pathOf(node, pkg) ?? '')
+    )
+  );
+}
+
+/** Only diagnose calls whose receiver can be tied to an imported tool.
+ * Escape handlers in applications also use the name cancelActiveOperation. */
+function toolInstance(node: Node, depth = 0): boolean {
+  if (depth > 4) return false;
+  const receiver = unwrap(node);
+  if (receiver.kind() === 'new_expression')
+    return isToolClass(receiver.field('constructor'));
+  if (receiver.kind() === 'identifier') {
+    const binding = declarationNodeOf(receiver);
+    if (!binding || !isStableBinding(binding)) return false;
+    const type = binding
+      .parent()
+      ?.field('type')
+      ?.children()
+      .find((item) => item.isNamed());
+    if (type?.kind() === 'type_identifier') {
+      const from = importOf(type);
+      return (
+        !!from &&
+        toolPackages.includes(from.source) &&
+        from.name?.endsWith('Tool')
+      );
+    }
+    const value = constValue(receiver);
+    return !!value && toolInstance(value, depth + 1);
+  }
+  if (
+    receiver.kind() !== 'call_expression' ||
+    receiver.field('function')?.field('property')?.text() !== 'getToolInstance'
+  )
+    return false;
+  const id = receiver
+    .field('arguments')
+    ?.children()
+    .find((item) => item.isNamed());
+  return (
+    id?.field('property')?.text() === 'toolName' &&
+    isToolClass(id.field('object'))
+  );
+}
+
+export function reportDrawingChange(run: Run, value: Node) {
+  const method = value.field('property')?.text() ?? bracketKey(value);
+  const message = guidance.get(method);
+  const receiver = value.field('object');
+  if (!message || !receiver) return;
+  const matches =
+    method === 'previewData' || method.startsWith('createAnnotation')
+      ? isToolClass(receiver)
+      : toolInstance(receiver);
+  if (matches) report(run, 'manual', method + ': ' + message, value);
+}

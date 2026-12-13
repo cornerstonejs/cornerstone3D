@@ -3,6 +3,7 @@ import type vtkImageData from '@kitware/vtk.js/Common/DataModel/ImageData';
 import type { Segmentation } from '../../../types/SegmentationStateTypes';
 import type { LabelmapLayer } from '../../../types/LabelmapTypes';
 jest.mock('@cornerstonejs/core', () => ({
+  ImageVolume: jest.requireActual('@cornerstonejs/core').ImageVolume,
   cache: {
     getImage: jest.fn(),
     getVolume: jest.fn(),
@@ -44,7 +45,6 @@ function createSegment(segmentIndex: number) {
     label: `Segment ${segmentIndex}`,
     locked: false,
     cachedStats: {},
-    active: segmentIndex === 1,
   };
 }
 
@@ -53,6 +53,7 @@ function createSegmentation(): Segmentation {
     segmentationId: 'segmentation',
     label: 'Segmentation',
     cachedStats: {},
+    activeSegmentIndex: 1,
     segments: {
       1: createSegment(1),
       2: createSegment(2),
@@ -155,10 +156,10 @@ function paintAllVoxels(
     memo: { voxelManager: segmentationVoxelManager },
   };
 
-  segmentationVoxelManager.values.forEach((value, index) =>
+  segmentationVoxelManager.values.forEach((_, index) =>
     setValueComposition[StrategyCallbacks.INTERNAL_setValue](
       operationData as never,
-      { value, index }
+      { index }
     )
   );
 }

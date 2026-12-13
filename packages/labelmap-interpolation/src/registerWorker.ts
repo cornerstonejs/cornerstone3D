@@ -6,19 +6,11 @@ export function registerInterpolationWorker() {
     return;
   }
 
-  registered = true;
-
-  const workerFn = () => {
-    // @ts-ignore
-    return new Worker(
-      // @ts-ignore
-      new URL('./workers/interpolationWorker.js', import.meta.url),
-      {
-        name: 'interpolation',
-        type: 'module',
-      }
-    );
-  };
+  const workerFn = () =>
+    new Worker(new URL('./workers/interpolationWorker.js', import.meta.url), {
+      name: 'interpolation',
+      type: 'module',
+    });
 
   const workerManager = getWebWorkerManager();
 
@@ -31,4 +23,5 @@ export function registerInterpolationWorker() {
   };
 
   workerManager.registerWorker('interpolation', workerFn, options);
+  registered = true;
 }

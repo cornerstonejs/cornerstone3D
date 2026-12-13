@@ -712,18 +712,6 @@ async function run() {
     renderingEngine.getViewport<PlanarViewport>(viewportId1)
   );
 
-  // Add the segmentation representation to the viewports
-  const segmentationRepresentation = {
-    segmentationId,
-    type: csToolsEnums.SegmentationRepresentations.Labelmap,
-  };
-
-  await segmentation.addLabelmapRepresentationToViewportMap({
-    [viewportId1]: [segmentationRepresentation],
-    [viewportId2]: [segmentationRepresentation],
-    [viewportId3]: [segmentationRepresentation],
-  });
-
   // Render the image
   renderingEngine.render();
 }

@@ -1,5 +1,6 @@
 import type { IViewport } from '../../types/IViewport';
 
+import VoxelManager from '../../utilities/VoxelManager';
 import CanvasProperties, { getCanvasLabelOutline } from './CanvasProperties';
 import CanvasMapper from './CanvasMapper';
 import {
@@ -154,11 +155,15 @@ export default class CanvasActor {
 
     const { width, height } = image;
 
-    const data = image.getScalarData();
+    const rendered = VoxelManager.forRender(image.voxelManager);
+    const data =
+      rendered !== image.voxelManager
+        ? rendered.getScalarData()
+        : image.getScalarData();
     if (!data) {
       return;
     }
-    const { voxelManager } = image;
+    const voxelManager = rendered;
     if (voxelManager?.map?.getRun) {
       this.renderRLE(viewport, context, voxelManager);
       return;

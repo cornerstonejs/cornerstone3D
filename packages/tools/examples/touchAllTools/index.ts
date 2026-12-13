@@ -887,12 +887,6 @@ async function run() {
       },
     },
   ]);
-  await segmentation.addSegmentationRepresentations(viewportIdSagittal, [
-    {
-      segmentationId,
-      type: csToolsEnums.SegmentationRepresentations.Labelmap,
-    },
-  ]);
 
   renderingEngine.render();
 }

@@ -95,13 +95,9 @@ const segmentIndexes = [1, 2, 3, 4, 5];
 addButtonToToolbar({
   title: 'Convert contour segmentation to labelmap segmentation',
   onClick: async () => {
-    // add the 3d representation to the 3d toolgroup
-    await segmentation.addSegmentationRepresentations(viewportId2, [
-      {
-        segmentationId,
-        type: csToolsEnums.SegmentationRepresentations.Labelmap,
-      },
-    ]);
+    cornerstoneTools.display
+      .forViewport(renderingEngine.getViewport(viewportId2))
+      .set({ representation: 'Labelmap' });
   },
 });
 
@@ -232,13 +228,10 @@ async function run() {
     },
   ]);
 
-  // // Add the segmentation representation to the viewport
-  await segmentation.addSegmentationRepresentations(viewportId1, [
-    {
-      segmentationId,
-      type: csToolsEnums.SegmentationRepresentations.Contour,
-    },
-  ]);
+  // Keep the output empty until the user requests a conversion.
+  cornerstoneTools.display
+    .forViewport(renderingEngine.getViewport(viewportId2))
+    .set({ collections: {} });
 
   // Render the image
   renderingEngine.renderViewports([viewportId1, viewportId2]);

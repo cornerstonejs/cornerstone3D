@@ -1,81 +1,70 @@
 ---
 id: state
 title: State
-summary: System for managing annotation data persistence organized by Frame of Reference, with APIs for adding, removing, and retrieving annotations
+summary: Add measurements, query stored annotations and remove a measurement family.
 ---
 
-# State Management
+# Annotation state
 
-`Cornerstone3DTools` implements a `FrameOfReference` annotations state manager, where annotations use world coordinates for points.
+Use `annotation.state` for stored data. A tool records its handles in world
+coordinates, along with the tool name and the view reference used to create
+the measurement. Each finding has one `collectionId`. If you only have one
+reader, Cornerstone uses `default` for you.
 
-## Annotation Data
+## Annotation data
 
-When a new annotation is created (`addNewAnnotation` method in the annotation tools), a new annotation data is created
-based on the metadata and the current state of the tool, and it gets added to the global annotation state.
+A probe, for example, has a single handle. The tool fills in details such
+as the plane, frame of reference, referenced image and dimension group from
+the current viewport. Keep these fields when importing or exporting data.
 
-In the following we show the annotation data for a `ProbeTool` instance. Other tools, basically follow the same pattern.
+```ts
+import { annotation } from '@cornerstonejs/tools';
 
-```js
-// ProbeTool Annotation Data
-const annotation = {
-  invalidated: boolean, // Whether the annotation data has been invalidated by e.g., moving its handles
-  highlighted: boolean, // Whether the annotation is highlighted by mouse over
-  annotationUID: string, // The UID of the annotation
-  metadata: {
-    viewPlaneNormal: Types.Point3, // The view plane normal of the camera
-    viewUp: Types.Point3, // The view up vector of the camera
-    FrameOfReferenceUID: string, // viewport's FrameOfReferenceUID the annotation has been drawn on
-    referencedImageId?: string, // The image ID the annotation has been drawn on (if applicable)
-    toolName: string, // The tool name
-  },
-  data: {
-    handles: {
-      points: [Types.Point3], // The handles points in world coordinates (probe tool = 1 handle = 1 x,y,z point)
-    },
-    cachedStats: {}, // Stored Statistics for the annotation
-  },
+const probe = annotation.state.getAnnotation(probeUID);
+if (probe) {
+  const { metadata, data, collectionId } = probe;
+  console.log(collectionId, metadata?.referencedImageId, data.handles?.points);
 }
 ```
 
-## Annotation State
-
-Annotations state keeps track of the annotations for each FrameOfReference. The state
-is composed of a `FrameOfReference`-specific state object, in which each annotation-specific
-state is stored. Below, you can see a high-level overview of the state object.
-
-<div style={{textAlign: 'center', width:"80%"}}>
-
-![](../../../assets/annotation-state.png)
-
-</div>
-
 ## API
 
-You can get/add annotations using the following API:
+Use a query for stored annotations, including those on other slices.
+All supplied fields must match. Omitting all fields returns every stored
+annotation, including segmentation contours and tool state.
 
-```js
-// Adds annotation
-cornerstone3DTools.annotation.state.addAnnotation(
-  annotation,
-  element,
-  suppressEvents
-);
-
-// Remove the annotations given the annotation reference.
-cornerstone3DTools.annotation.state.removeAnnotation(
-  annotationUID,
-  suppressEvents
-);
-
-// Returns the full annotations for a given Tool
-cornerstone3DTools.annotation.state.getAnnotations(toolName, element);
-
-// A helper which returns the single annotation entry matching the UID.
-cornerstone3DTools.annotation.state.getAnnotation(annotationUID);
+```ts
+const { state } = annotation;
+const query = { toolName: 'Length', collectionId: 'reader-a', FrameOfReferenceUID };
+const lengths = state.getAnnotations(query);
+const count = state.getNumberOfAnnotations(query);
 ```
 
-## Read more
+To add a measurement from an enabled pane, pass the viewport. Cornerstone
+checks the drawing destination. For an independent import, pass a collection
+ID or omit the options for the default collection. Put the frame of reference
+in `record.metadata.FrameOfReferenceUID`.
 
-:::note TIP
-Read more about the state API [here](/api/tools/namespace/annotation#state)
-:::
+```ts
+const uid = state.addAnnotation(record, { viewport });
+if (uid) console.log(state.getAnnotation(uid));
+
+const imported = state.addAnnotations(records, { collectionId: 'reader-a' });
+```
+
+An add returns its UID or `undefined` when refused. The batch form
+validates all records before adding them and returns a list of UIDs.
+
+```ts
+const removed = state.removeAnnotation(probeUID, { recordHistory: true });
+```
+
+Removing a parent also removes its children. `removeAnnotations(query)`
+checks all matching families first. An empty query matches the whole store.
+Reserve `removeAllAnnotations()` for teardown. It releases protected
+annotations too and clears shared undo history.
+
+The tool form `state.getAnnotations(toolName, element)` uses the enabled
+viewport. For a panel that includes hidden or off-slice rows, use
+[viewport display](./visibility.md). For persistence, see
+[save and restore](./annotationManager.md).

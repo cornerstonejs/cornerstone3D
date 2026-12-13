@@ -213,19 +213,15 @@ async function run() {
   _handleVolumeViewports(volumeImageIds, renderingEngine);
 
   // set the fillAlpha for the labelmap to 0
-  segmentation.config.style.setStyle(
-    {
-      type: csToolsEnums.SegmentationRepresentations.Labelmap,
-    },
+  cornerstoneTools.display.setStyle(
+    csToolsEnums.SegmentationRepresentations.Labelmap,
     {
       fillAlpha: 0.05,
       activeSegmentOutlineWidthDelta: 3,
     }
   );
-  segmentation.config.style.setStyle(
-    {
-      type: csToolsEnums.SegmentationRepresentations.Contour,
-    },
+  cornerstoneTools.display.setStyle(
+    csToolsEnums.SegmentationRepresentations.Contour,
     {
       fillAlpha: 0,
       activeSegmentOutlineWidthDelta: 3,
@@ -277,6 +273,7 @@ async function _handleVolumeViewports(volumeImageIds, renderingEngine) {
   segmentation.addSegmentations([
     {
       segmentationId: volumeSegLabelmapId,
+      collectionId: volumeSegLabelmapId,
       representation: {
         // The type of segmentation
         type: csToolsEnums.SegmentationRepresentations.Labelmap,
@@ -289,30 +286,23 @@ async function _handleVolumeViewports(volumeImageIds, renderingEngine) {
     },
   ]);
 
-  // Add the segmentation representation to the viewport
-  segmentation.addSegmentationRepresentations(viewportId2, [
-    {
-      segmentationId: volumeSegLabelmapId,
-      type: csToolsEnums.SegmentationRepresentations.Labelmap,
-    },
-  ]);
+  cornerstoneTools.display
+    .forViewport(renderingEngine.getViewport(viewportId2))
+    .set({ collections: { [volumeSegLabelmapId]: 'edit' } });
 
   segmentation.addSegmentations([
     {
       segmentationId: volumeSegContourId,
+      collectionId: volumeSegContourId,
       representation: {
         type: csToolsEnums.SegmentationRepresentations.Contour,
       },
     },
   ]);
 
-  // Add the segmentation representation to the viewport
-  await segmentation.addSegmentationRepresentations(viewportId4, [
-    {
-      segmentationId: volumeSegContourId,
-      type: csToolsEnums.SegmentationRepresentations.Contour,
-    },
-  ]);
+  cornerstoneTools.display
+    .forViewport(renderingEngine.getViewport(viewportId4))
+    .set({ collections: { [volumeSegContourId]: 'edit' } });
 
   addMockContourSegmentation({
     segmentationId: volumeSegContourId,
@@ -364,6 +354,7 @@ async function _handleStackViewports(stackImageIds: string[]) {
   segmentation.addSegmentations([
     {
       segmentationId: stackSegLabelmapId,
+      collectionId: stackSegLabelmapId,
       representation: {
         type: csToolsEnums.SegmentationRepresentations.Labelmap,
         data: {
@@ -373,30 +364,23 @@ async function _handleStackViewports(stackImageIds: string[]) {
     },
   ]);
 
-  // Add the segmentation representation to the viewport
-  await segmentation.addSegmentationRepresentations(viewportId1, [
-    {
-      segmentationId: stackSegLabelmapId,
-      type: csToolsEnums.SegmentationRepresentations.Labelmap,
-    },
-  ]);
+  cornerstoneTools.display
+    .forViewport(renderingEngine.getViewport(viewportId1))
+    .set({ collections: { [stackSegLabelmapId]: 'edit' } });
 
   segmentation.addSegmentations([
     {
       segmentationId: stackSegContourId,
+      collectionId: stackSegContourId,
       representation: {
         type: csToolsEnums.SegmentationRepresentations.Contour,
       },
     },
   ]);
 
-  // Add the segmentation representation to the viewport
-  await segmentation.addSegmentationRepresentations(viewportId3, [
-    {
-      segmentationId: stackSegContourId,
-      type: csToolsEnums.SegmentationRepresentations.Contour,
-    },
-  ]);
+  cornerstoneTools.display
+    .forViewport(renderingEngine.getViewport(viewportId3))
+    .set({ collections: { [stackSegContourId]: 'edit' } });
 
   addMockContourSegmentation({
     segmentationId: stackSegContourId,

@@ -1,24 +1,21 @@
+import { promptForLabel, editLabel } from './labelPrompt';
+import type { HydrateOptions } from '../../types/AnnotationTypes';
+import type { ViewportSelector } from '../../display/types';
 import { vec2 } from 'gl-matrix';
 import { ChangeTypes, Events } from '../../enums';
-import {
-  getEnabledElement,
-  utilities as csUtils,
-  getEnabledElementByViewportId,
-} from '@cornerstonejs/core';
+import { getEnabledElement, utilities as csUtils } from '@cornerstonejs/core';
 import type { Types } from '@cornerstonejs/core';
 
 import { AnnotationTool } from '../base';
 import {
   addAnnotation,
   getAnnotations,
-  removeAnnotation,
 } from '../../stateManagement/annotation/annotationState';
 
 import { drawTextBox as drawTextBoxSvg } from '../../drawingSvg';
 import { state } from '../../store/state';
-import { getViewportIdsWithToolToRender } from '../../utilities/viewportFilters';
-import getViewportICamera from '../../utilities/getViewportICamera';
-import triggerAnnotationRenderForViewportIds from '../../utilities/triggerAnnotationRenderForViewportIds';
+import { getViewportsWithToolToRender } from '../../utilities/viewportFilters';
+import triggerAnnotationRender from '../../utilities/triggerAnnotationRender';
 import {
   triggerAnnotationCompleted,
   triggerAnnotationModified,
@@ -40,7 +37,6 @@ import type {
 } from '../../types';
 import type { LabelAnnotation } from '../../types/ToolSpecificAnnotationTypes';
 import type { StyleSpecifier } from '../../types/AnnotationStyle';
-import { isAnnotationVisible } from '../../stateManagement/annotation/annotationVisibility';
 import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
 
 const cs3dLogger = cornerstoneUtilities.logger.toolsLog.getLogger(
@@ -52,7 +48,7 @@ class LabelTool extends AnnotationTool {
 
   editData: {
     annotation: Annotation;
-    viewportIdsToRender: string[];
+    viewportsToRender: Types.IViewport[];
     newAnnotation?: boolean;
     hasMoved?: boolean;
     offset: Types.Point3;
@@ -140,34 +136,15 @@ class LabelTool extends AnnotationTool {
   };
 
   static hydrate = (
-    viewportId: string,
+    pane: ViewportSelector | string,
     position: Types.Point3,
     label: string,
-    options?: {
-      annotationUID?: string;
-    }
-  ): LabelAnnotation => {
-    const enabledElement = getEnabledElementByViewportId(viewportId);
-    if (!enabledElement) {
-      return;
-    }
-    const { viewport } = enabledElement;
-    const FrameOfReferenceUID = viewport.getFrameOfReferenceUID();
-
-    // Native ("next") viewports expose no getCamera; read orientation via the bridge.
-    const { viewPlaneNormal, viewUp } = getViewportICamera(viewport);
-
-    // This is a workaround to access the protected method getReferencedImageId
-    // we should make those static too
-    const instance = new this();
-
-    const referencedImageId = instance.getReferencedImageId(
-      viewport,
-      position,
-      viewPlaneNormal,
-      viewUp
-    );
-
+    options?: HydrateOptions<LabelTool>
+  ): LabelAnnotation | undefined => {
+    const points = [position];
+    const base = this.hydrateBase(LabelTool, pane, points, options);
+    if (!base) return;
+    const { metadata, viewport, placement } = base;
     const annotation = {
       annotationUID: options?.annotationUID || csUtils.uuidv4(),
       data: {
@@ -181,18 +158,11 @@ class LabelTool extends AnnotationTool {
       invalidated: false,
       isLocked: false,
       isVisible: true,
-      metadata: {
-        toolName: instance.getToolName(),
-        viewPlaneNormal,
-        FrameOfReferenceUID,
-        referencedImageId,
-        ...options,
-      },
+      metadata,
     };
-
-    addAnnotation(annotation, viewport.element);
-
-    triggerAnnotationRenderForViewportIds([viewport.id]);
+    if (!addAnnotation(annotation, placement)) return;
+    triggerAnnotationRender(viewport);
+    return annotation as LabelAnnotation;
   };
 
   /**
@@ -222,7 +192,7 @@ class LabelTool extends AnnotationTool {
 
     addAnnotation(annotation, element);
 
-    const viewportIdsToRender = getViewportIdsWithToolToRender(
+    const viewportsToRender = getViewportsWithToolToRender(
       element,
       this.getToolName()
     );
@@ -230,29 +200,17 @@ class LabelTool extends AnnotationTool {
     this.editData = {
       annotation,
       newAnnotation: true,
-      viewportIdsToRender,
+      viewportsToRender,
       offset: [0, 0, 0],
     };
 
     evt.preventDefault();
 
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
-    this.configuration.getTextCallback((label) => {
-      if (!label) {
-        removeAnnotation(annotation.annotationUID);
-        triggerAnnotationRenderForViewportIds(viewportIdsToRender);
-        this.isDrawing = false;
-        return;
-      }
-      resetElementCursor(element);
-      annotation.data.label = label;
-
-      triggerAnnotationCompleted(annotation);
-
-      triggerAnnotationRenderForViewportIds(viewportIdsToRender);
-    });
-
-    this.createMemo(element, annotation, { newAnnotation: true });
+    triggerAnnotationRender(viewportsToRender);
+    this.editData = null;
+    this.isDrawing = false;
+    resetElementCursor(element);
+    promptForLabel(this, evt, annotation);
 
     return annotation;
   };
@@ -273,7 +231,7 @@ class LabelTool extends AnnotationTool {
 
     annotation.highlighted = true;
 
-    const viewportIdsToRender = getViewportIdsWithToolToRender(
+    const viewportsToRender = getViewportsWithToolToRender(
       element,
       this.getToolName()
     );
@@ -292,7 +250,7 @@ class LabelTool extends AnnotationTool {
 
     this.editData = {
       annotation,
-      viewportIdsToRender,
+      viewportsToRender,
       offset,
     };
 
@@ -300,7 +258,7 @@ class LabelTool extends AnnotationTool {
 
     hideElementCursor(element);
 
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+    triggerAnnotationRender(viewportsToRender);
 
     evt.preventDefault();
   };
@@ -309,7 +267,7 @@ class LabelTool extends AnnotationTool {
     const eventDetail = evt.detail;
     const { element } = eventDetail;
 
-    const { annotation, viewportIdsToRender, newAnnotation } = this.editData;
+    const { annotation, viewportsToRender, newAnnotation } = this.editData;
     this._deactivateDraw(element);
     this._deactivateModify(element);
 
@@ -321,20 +279,15 @@ class LabelTool extends AnnotationTool {
 
     this.editData = null;
     this.isDrawing = false;
-    this.doneEditMemo();
 
-    if (
-      this.isHandleOutsideImage &&
-      this.configuration.preventHandleOutsideImage
-    ) {
-      removeAnnotation(annotation.annotationUID);
-    }
+    if (!this.finishAnnotation(element, annotation, newAnnotation)) return;
 
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+    triggerAnnotationRender(viewportsToRender);
 
     if (newAnnotation) {
       triggerAnnotationCompleted(annotation);
     }
+    this.doneEditMemo();
   };
 
   _dragCallback = (evt: EventTypes.InteractionEventType): void => {
@@ -342,7 +295,9 @@ class LabelTool extends AnnotationTool {
     const { currentPoints, element } = eventDetail;
     const worldPos = currentPoints.world;
 
-    const { annotation, viewportIdsToRender, offset } = this.editData;
+    const { annotation, viewportsToRender, offset } = this.editData;
+    this.isDrawing = true;
+    this.createMemo(element, annotation);
 
     if (offset) {
       // without offset the move/drag will have a sudden weird jump
@@ -356,47 +311,14 @@ class LabelTool extends AnnotationTool {
     }
     annotation.invalidated = true;
 
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+    triggerAnnotationRender(viewportsToRender);
 
     // Dispatching annotation modified
     triggerAnnotationModified(annotation, element, ChangeTypes.LabelChange);
   };
 
-  _doneChangingTextCallback(element, annotation, updatedLabel): void {
-    annotation.data.label = updatedLabel;
-
-    const viewportIdsToRender = getViewportIdsWithToolToRender(
-      element,
-      this.getToolName()
-    );
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
-
-    // Dispatching annotation modified
-    triggerAnnotationModified(annotation, element);
-  }
-
-  cancel = (element: HTMLDivElement) => {
-    if (this.isDrawing) {
-      this.isDrawing = false;
-      this._deactivateModify(element);
-      resetElementCursor(element);
-
-      const { annotation, viewportIdsToRender, newAnnotation } = this.editData;
-      const { data } = annotation;
-
-      annotation.highlighted = false;
-      data.handles.activeHandleIndex = null;
-
-      triggerAnnotationRenderForViewportIds(viewportIdsToRender);
-
-      if (newAnnotation) {
-        triggerAnnotationCompleted(annotation);
-      }
-
-      this.editData = null;
-      return annotation.annotationUID;
-    }
-  };
+  doubleClickCallback = (evt: EventTypes.TouchTapEventType) =>
+    editLabel(this, evt);
 
   _activateModify = (element: HTMLDivElement) => {
     state.isInteractingWithTool = true;
@@ -557,6 +479,7 @@ class LabelTool extends AnnotationTool {
     const styleSpecifier: StyleSpecifier = {
       toolGroupId: this.toolGroupId,
       toolName: this.getToolName(),
+      viewport: enabledElement.viewport,
       viewportId: enabledElement.viewport.id,
     };
 
@@ -576,10 +499,6 @@ class LabelTool extends AnnotationTool {
       if (!viewport.getRenderingEngine()) {
         cs3dLogger.warn('Rendering Engine has been destroyed');
         return renderStatus;
-      }
-
-      if (!isAnnotationVisible(annotationUID)) {
-        continue;
       }
 
       if (!data.label) {

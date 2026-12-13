@@ -244,13 +244,6 @@ async function run() {
       },
     },
   ]);
-  // Add the segmentation representation to the viewport
-  await segmentation.addSegmentationRepresentations(viewport.id, [
-    {
-      segmentationId,
-      type: csToolsEnums.SegmentationRepresentations.Labelmap,
-    },
-  ]);
 }
 
 run();

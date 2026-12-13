@@ -2,7 +2,7 @@ import { utilities, getEnabledElement, cache } from '@cornerstonejs/core';
 import type { Types } from '@cornerstonejs/core';
 
 import BaseTool from './BaseTool';
-import { getAnnotationManager } from '../../stateManagement/annotation/annotationState';
+import { getAnnotations } from '../../stateManagement/annotation/annotationState';
 import type {
   Annotation,
   Annotations,
@@ -72,56 +72,22 @@ abstract class AnnotationDisplayTool extends BaseTool {
     return filterAnnotationsForDisplay(viewport, annotations);
   }
 
-  /**
-   * On Image Calibration, take all the annotation from the AnnotationState manager,
-   * and invalidate them to force them to be re-rendered and their stats to be recalculated.
-   * Then use the old and new imageData (non-calibrated and calibrated) to calculate the
-   * new position for the annotations in the space of the new imageData.
-   *
-   * @param evt - The calibration event
-   *
-   */
+  /** Calibration only invalidates measurements of the affected image. */
   public onImageSpacingCalibrated = (
     evt: Types.EventTypes.ImageSpacingCalibratedEvent
   ) => {
     const { element, imageId } = evt.detail;
-
     const imageURI = utilities.imageIdToURI(imageId);
-    const annotationManager = getAnnotationManager();
-    const framesOfReference = annotationManager.getFramesOfReference();
-
-    // For each frame Of Reference
-    framesOfReference.forEach((frameOfReference) => {
-      const frameOfReferenceSpecificAnnotations =
-        annotationManager.getAnnotations(frameOfReference);
-
-      const toolSpecificAnnotations =
-        frameOfReferenceSpecificAnnotations[this.getToolName()];
-
-      if (!toolSpecificAnnotations || !toolSpecificAnnotations.length) {
-        return;
-      }
-
-      // for this specific tool
-      toolSpecificAnnotations.forEach((annotation) => {
-        if (!annotation.metadata?.referencedImageId) {
-          return;
-        }
-
-        // if the annotation is drawn on the same imageId
-        const referencedImageURI = utilities.imageIdToURI(
-          annotation.metadata.referencedImageId
-        );
-
-        if (referencedImageURI === imageURI) {
-          // make them invalid since the image has been calibrated so that
-          // we can update the cachedStats and also rendering
-          annotation.invalidated = true;
-          annotation.data.cachedStats = {};
-        }
-      });
-      triggerAnnotationRender(element);
-    });
+    const records = getAnnotations({ toolName: this.getToolName() });
+    let changed = false;
+    for (const record of records) {
+      const source = record.metadata.referencedImageId;
+      if (!source || utilities.imageIdToURI(source) !== imageURI) continue;
+      record.invalidated = true;
+      record.data.cachedStats = {};
+      changed = true;
+    }
+    if (changed) triggerAnnotationRender(element);
   };
 
   /**
@@ -227,7 +193,10 @@ abstract class AnnotationDisplayTool extends BaseTool {
 
     if (utilities.viewportIsInVolumeMode(viewport)) {
       const volumeId = utilities.getVolumeId(targetId);
-      const imageVolume = cache.getVolume(volumeId);
+      const imageVolume = utilities.getViewportVolume(
+        viewport,
+        cache.getVolume(volumeId)
+      );
 
       referencedImageId = utilities.getClosestImageId(
         imageVolume,
@@ -259,10 +228,60 @@ abstract class AnnotationDisplayTool extends BaseTool {
   ): unknown {
     return getStyleProperty(
       property,
-      specifications,
+      annotation && !specifications.annotationUID
+        ? { ...specifications, annotationUID: annotation.annotationUID }
+        : specifications,
       getState(annotation),
       this.mode
     );
+  }
+
+  /** Text and link settings for the annotation in its viewport. */
+  public getLinkedTextBoxStyle(
+    specifications: StyleSpecifier,
+    annotation?: Annotation
+  ): Record<string, unknown> {
+    return {
+      visibility: this.getStyle(
+        'textBoxVisibility',
+        specifications,
+        annotation
+      ),
+      fontFamily: this.getStyle(
+        'textBoxFontFamily',
+        specifications,
+        annotation
+      ),
+      fontSize: this.getStyle('textBoxFontSize', specifications, annotation),
+      color: this.getStyle('textBoxColor', specifications, annotation),
+      shadow: this.getStyle('textBoxShadow', specifications, annotation),
+      background: this.getStyle(
+        'textBoxBackground',
+        specifications,
+        annotation
+      ),
+      lineWidth: this.getStyle(
+        'textBoxLinkLineWidth',
+        specifications,
+        annotation
+      ),
+      lineDash: this.getStyle(
+        'textBoxLinkLineDash',
+        specifications,
+        annotation
+      ),
+      textBoxBorderRadius: this.getStyle(
+        'textBoxBorderRadius',
+        specifications,
+        annotation
+      ),
+      textBoxMargin: this.getStyle('textBoxMargin', specifications, annotation),
+      textBoxLinkLineColor: this.getStyle(
+        'textBoxLinkLineColor',
+        specifications,
+        annotation
+      ),
+    };
   }
 }
 

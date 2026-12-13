@@ -1,4 +1,10 @@
-import { utilities, getWebWorkerManager } from '@cornerstonejs/core';
+import {
+  utilities,
+  getWebWorkerManager,
+  Enums,
+  type VideoViewport,
+  type Types,
+} from '@cornerstonejs/core';
 import {
   triggerWorkerProgress,
   getSegmentationDataForWorker,
@@ -43,22 +49,37 @@ const radiusForVol1 = Math.pow((3 * 1000) / (4 * Math.PI), 1 / 3);
 async function getStatistics({
   segmentationId,
   segmentIndices,
+  viewport,
   mode = 'collective',
 }: {
   segmentationId: string;
   segmentIndices: number[] | number;
+  /** Samples the selected group or video frame of this viewport. */
+  viewport?: Types.IViewport;
   mode?: 'collective' | 'individual';
 }): Promise<NamedStatistics | { [segmentIndex: number]: NamedStatistics }> {
   registerComputeWorker();
 
+  const tasks = getSegmentationDataForWorker(
+    segmentationId,
+    segmentIndices,
+    viewport,
+    mode
+  );
+  if (!tasks?.length) return;
   triggerWorkerProgress(WorkerTypes.COMPUTE_STATISTICS, 0);
-
-  const segData = getSegmentationDataForWorker(segmentationId, segmentIndices);
-
-  if (!segData) {
-    return;
+  try {
+    const results = await Promise.all(
+      tasks.map((task) => measureLayer(task, mode, viewport))
+    );
+    return results.length === 1 ? results[0] : Object.assign({}, ...results);
+  } finally {
+    triggerWorkerProgress(WorkerTypes.COMPUTE_STATISTICS, 100);
   }
+}
 
+async function measureLayer(segData, mode, viewport?: Types.IViewport) {
+  const { segmentationId } = segData.operationData;
   const {
     operationData,
     segVolumeId,
@@ -69,21 +90,29 @@ async function getStatistics({
 
   const referencedImageIds =
     !segVolumeId && segImageIds?.length
-      ? getReferencedImageIdsOfLabelmap(segmentationId, segImageIds)
+      ? (operationData.referencedImageIds ??
+        getReferencedImageIdsOfLabelmap(segmentationId, segImageIds))
       : undefined;
 
   // Get reference image ID and modality unit options
   const { refImageId, modalityUnitOptions } = getImageReferenceInfo(
     segVolumeId,
     segImageIds,
-    referencedImageIds
+    referencedImageIds,
+    operationData.referencedVolumeId,
+    viewport
   );
 
   const unit = getPixelValueUnitsImageId(refImageId, modalityUnitOptions);
-  const videoViewport = getVideoViewportOfSegmentation(segmentationId);
+  const videoViewport = viewport
+    ? viewport.type === Enums.ViewportType.VIDEO
+      ? (viewport as VideoViewport)
+      : undefined
+    : getVideoViewportOfSegmentation(segmentationId);
 
   if (videoViewport) {
     return calculateVideoFrameStatistics({
+      selection: operationData.selection,
       segmentationId,
       videoViewport,
       segImageIds,
@@ -101,6 +130,7 @@ async function getStatistics({
         mode,
       })
     : await calculateStackStatistics({
+        selection: operationData.selection,
         segImageIds,
         indices,
         unit,
@@ -155,7 +185,10 @@ async function calculateVolumeStatistics({
   }
 
   const segmentationInfo = {
-    scalarData: segmentationScalarData,
+    scalarData: operationData.selection.volume(
+      segmentationScalarData,
+      segmentationImageData
+    ),
     dimensions: segmentationImageData.getDimensions(),
     spacing: segmentationImageData.getSpacing(),
     origin: segmentationImageData.getOrigin(),
@@ -185,8 +218,6 @@ async function calculateVolumeStatistics({
       mode,
     }
   );
-
-  triggerWorkerProgress(WorkerTypes.COMPUTE_STATISTICS, 100);
 
   if (mode === 'collective') {
     return processSegmentationStatistics({
@@ -305,6 +336,7 @@ const processSegmentationStatistics = ({
  * statistics, and says which frame they are of.
  */
 async function calculateVideoFrameStatistics({
+  selection,
   segmentationId,
   videoViewport,
   segImageIds,
@@ -312,10 +344,11 @@ async function calculateVideoFrameStatistics({
   unit,
   mode,
 }) {
-  const { segmentationInfo, imageInfo, frameNumber } =
+  const { segmentationInfo, imageInfo, frameNumber, frameSegImageIds } =
     prepareVideoFrameDataForWorker(segmentationId, videoViewport, segImageIds);
   const stats = await calculateStackStatistics({
-    segImageIds,
+    selection,
+    segImageIds: frameSegImageIds,
     indices,
     unit,
     mode,
@@ -337,6 +370,7 @@ async function calculateVideoFrameStatistics({
  * Calculate statistics for a stack of images
  */
 async function calculateStackStatistics({
+  selection,
   segImageIds,
   indices,
   unit,
@@ -344,11 +378,12 @@ async function calculateStackStatistics({
   stackData = undefined,
   referencedImageIds = undefined,
 }) {
-  triggerWorkerProgress(WorkerTypes.COMPUTE_STATISTICS, 0);
-
   // Get segmentation and image info for each image in the stack
   const { segmentationInfo, imageInfo } =
     stackData ?? prepareStackDataForWorker(segImageIds, referencedImageIds);
+  segmentationInfo.forEach((frame, i) => {
+    frame.scalarData = selection.slice(frame.scalarData, segImageIds[i]);
+  });
 
   const stats = await getWebWorkerManager().executeTask(
     'compute',
@@ -360,8 +395,6 @@ async function calculateStackStatistics({
       mode,
     }
   );
-
-  triggerWorkerProgress(WorkerTypes.COMPUTE_STATISTICS, 100);
 
   const spacing = segmentationInfo[0].spacing;
   const segmentationImageData = segmentationInfo[0];

@@ -253,8 +253,8 @@ addToggleButtonToToolbar({
       ...instance.configuration,
       offSliceDisplay: toggle ? 'projectedWithDistance' : 'projected',
     };
-    cornerstoneTools.utilities.triggerAnnotationRenderForViewportIds(
-      allViewportIds
+    cornerstoneTools.utilities.triggerAnnotationRender(
+      allViewportIds.map((viewportId) => ({ viewportId, renderingEngineId }))
     );
   },
 });
@@ -273,8 +273,8 @@ addToggleButtonToToolbar({
       ...instance.configuration,
       centerGapRadius: toggle ? 12 : 0,
     };
-    cornerstoneTools.utilities.triggerAnnotationRenderForViewportIds(
-      allViewportIds
+    cornerstoneTools.utilities.triggerAnnotationRender(
+      allViewportIds.map((viewportId) => ({ viewportId, renderingEngineId }))
     );
   },
 });

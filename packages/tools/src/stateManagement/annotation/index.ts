@@ -1,25 +1,27 @@
+import { handleBackspace } from '../../eventListeners/interactionHistory';
+import { setSliceRange } from './setSliceRange';
+import { updateAnnotationData } from './updateAnnotationData';
+import { copyAnnotations } from './copyAnnotations';
 import * as config from './config';
-import * as locking from './annotationLocking';
 import * as selection from './annotationSelection';
 import * as annotationState from './annotationState';
-import * as annotationStateHelpers from './helpers/state';
-import * as visibility from './annotationVisibility';
-import FrameOfReferenceSpecificAnnotationManager from './FrameOfReferenceSpecificAnnotationManager';
-import AnnotationGroup from './AnnotationGroup';
-import { resetAnnotationManager } from './resetAnnotationManager';
+import {
+  triggerAnnotationCompleted,
+  triggerAnnotationModified,
+  triggerAnnotationRemoved,
+  triggerContourAnnotationCompleted,
+} from './helpers/state';
 
 const state = {
+  copyAnnotations,
+  handleBackspace,
+  setSliceRange,
+  updateAnnotationData,
   ...annotationState,
-  ...annotationStateHelpers,
-  resetAnnotationManager,
+  triggerAnnotationModified,
+  triggerAnnotationCompleted,
+  triggerContourAnnotationCompleted,
+  triggerAnnotationRemoved,
 };
 
-export {
-  config,
-  locking,
-  selection,
-  state,
-  visibility,
-  FrameOfReferenceSpecificAnnotationManager,
-  AnnotationGroup,
-};
+export { config, selection, state };

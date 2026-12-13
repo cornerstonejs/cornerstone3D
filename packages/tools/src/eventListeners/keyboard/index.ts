@@ -1,4 +1,4 @@
-import keyDownListener, { getModifierKey } from './keyDownListener';
+import keyDownListener, { clearKeys, getModifierKey } from './keyDownListener';
 
 function enable(element: HTMLDivElement): void {
   disable(element);
@@ -7,6 +7,7 @@ function enable(element: HTMLDivElement): void {
 
 function disable(element: HTMLDivElement): void {
   element.removeEventListener('keydown', keyDownListener);
+  clearKeys(element);
 }
 
 export default {

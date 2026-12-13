@@ -181,6 +181,50 @@ describe('Synchronizer', () => {
     );
   });
 
+  it.each(['keep', 'remove', 'disable'])(
+    'keeps only the latest source position while a target loads (%s)',
+    async (action) => {
+      const left = world.addViewport('a', 'pane');
+      const right = world.addViewport('b', 'pane');
+      const send = (view, detail) =>
+        view.element.dispatchEvent(new CustomEvent('slice', { detail }));
+      let finish;
+      const loading = new Promise((resolve) => {
+        finish = resolve;
+      });
+      const callback = jest.fn().mockImplementationOnce(() => {
+        send(right, 'echo');
+        return loading;
+      });
+      const sync = new Synchronizer('scroll', 'slice', callback, {
+        synchronizesPosition: true,
+      });
+      sync.add(left);
+      sync.add(right);
+      try {
+        send(left, 1);
+        send(left, 2);
+        send(left, 3);
+        send(right, 'echo');
+        expect(callback).toHaveBeenCalledTimes(1);
+        if (action === 'remove') {
+          sync.remove(left);
+          sync.add(left);
+        } else if (action === 'disable') {
+          sync.setEnabled(false);
+          sync.setEnabled(true);
+        }
+        finish();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(callback.mock.calls.map((call) => call[3].detail)).toEqual(
+          action === 'keep' ? [1, 3] : [1]
+        );
+      } finally {
+        sync.destroy();
+      }
+    }
+  );
+
   it('does not fire while disabled and resumes firing once re-enabled', () => {
     const callback = jest.fn();
     const sync = new Synchronizer('sync-b', 'my-event', callback);
@@ -205,6 +249,28 @@ describe('Synchronizer', () => {
     const source = world.addViewport('re1', 'vp-source');
     sync.addSource(source);
     expect(sync.isDisabled()).toBe(false);
+  });
+
+  it('removes the right listener when engine and pane names contain a colon', () => {
+    const callback = jest.fn();
+    const sync = new Synchronizer('panes', 'change', callback);
+    const left = world.addViewport('engine', 'read:left');
+    const right = world.addViewport('engine:read', 'left');
+    sync.addSource(left);
+    sync.addSource(right);
+    sync.addTarget({ renderingEngineId: 'engine', viewportId: 'frame' });
+    sync.removeSource(left);
+    try {
+      left.element.dispatchEvent(new CustomEvent('change'));
+      right.element.dispatchEvent(new CustomEvent('change'));
+      expect(callback).toHaveBeenCalledTimes(1);
+      expect(callback.mock.calls[0][1]).toMatchObject({
+        renderingEngineId: 'engine:read',
+        viewportId: 'left',
+      });
+    } finally {
+      sync.destroy();
+    }
   });
 
   it('does not add a duplicate source listener and does not double-fire', () => {

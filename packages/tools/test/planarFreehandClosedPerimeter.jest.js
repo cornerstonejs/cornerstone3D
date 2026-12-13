@@ -28,6 +28,14 @@ describe('The perimeter of a closed freehand contour', () => {
       statsCallback: () => undefined,
       getStatistics: () => ({ array: [] }),
     };
+    const { area, calibrate } = tool.getCalibratedContourArea(
+      {
+        worldToCanvas: ([x, y]) => [x, y],
+        canvasToWorld: ([x, y]) => [x, y, 0],
+      },
+      createImage(),
+      SQUARE
+    );
     tool.updateClosedCachedStats({
       points: SQUARE,
       imageData: createImage(),
@@ -37,10 +45,8 @@ describe('The perimeter of a closed freehand contour', () => {
       cachedStats,
       targetId: 'target',
       modalityUnit: 'HU',
-      canvasCoordinates: SQUARE.map(([x, y]) => [x, y]),
-      calibratedScale: { scale: 1, unit: 'mm', areaUnit: 'mm²' },
-      deltaInX: 1,
-      deltaInY: 1,
+      area,
+      calibratedScale: calibrate,
       annotation: {
         metadata: {
           viewPlaneNormal: [0, 0, 1],

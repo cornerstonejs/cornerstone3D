@@ -41,6 +41,10 @@ const { DefaultHistoryMemo } = csUtils.HistoryMemo;
  */
 abstract class BaseTool {
   static toolName;
+  /** Only findings belong to reads, filters, history and export. */
+  static annotationKind: 'finding' | 'toolState' = 'finding';
+  /** Limit temporary input (such as a model prompt) to its drawing viewport. */
+  static viewportLocal = false;
 
   /**
    * Set to the tool that is currently drawing the active cursor.  This
@@ -366,7 +370,12 @@ abstract class BaseTool {
       // a fusion viewport) returns the image data of this target's volume
       // rather than of its first/default one - otherwise the statistics of
       // every target would be computed over the same (first) volume.
-      return (viewports[0] as PlanarViewport).getImageData(volumeId);
+      const group = csUtils.getTargetDimensionGroup(targetId);
+      const volume = cache.getVolume(volumeId);
+      const viewport = viewports.find(
+        (pane) => csUtils.getViewportDimensionGroup(pane, volume) === group
+      );
+      return (viewport as PlanarViewport)?.getImageData(volumeId);
     } else if (targetId.startsWith('videoId:')) {
       // Video id can be multi-valued for the frame information
       const imageURI = csUtils.imageIdToURI(targetId.split('videoId:')[1]);
@@ -377,6 +386,9 @@ abstract class BaseTool {
       }
 
       return (viewports[0] as VideoViewport).getImageData();
+    } else if (targetId.startsWith('frameOfReference:')) {
+      // An imported report can have statistics without a source image.
+      return;
     } else {
       throw new Error(
         'getTargetIdImage: targetId must start with "imageId:" or "volumeId:"'
@@ -449,6 +461,15 @@ abstract class BaseTool {
     // targetsFilter keep working even for tools with a default filter.
     if (isPreferredTargetId && data?.cachedStats) {
       for (const [targetId, cachedStat] of Object.entries(data.cachedStats)) {
+        if (targetId.startsWith('volumeId:')) {
+          const volume = cache.getVolume(csUtils.getVolumeId(targetId));
+          if (
+            volume &&
+            csUtils.getTargetDimensionGroup(targetId) !==
+              csUtils.getViewportDimensionGroup(viewport, volume)
+          )
+            continue;
+        }
         if (isPreferredTargetId(viewport, { targetId, cachedStat })) {
           return [targetId];
         }
@@ -523,8 +544,11 @@ abstract class BaseTool {
         continue;
       }
       const targetId =
-        BaseTool.findCachedStatsTargetId(data, referencedId) ||
-        viewport.getViewReferenceId?.({ volumeId: referencedId });
+        BaseTool.findCachedStatsTargetId(
+          data,
+          referencedId,
+          csUtils.getViewportDimensionGroup(viewport, volume)
+        ) || viewport.getViewReferenceId?.({ volumeId: referencedId });
       if (!targetId) {
         continue;
       }
@@ -660,14 +684,17 @@ abstract class BaseTool {
    */
   protected static findCachedStatsTargetId(
     data: AnnotationData | undefined,
-    referencedId: string
+    referencedId: string,
+    dimensionGroupNumber?: number
   ): string | undefined {
     if (!data?.cachedStats) {
       return;
     }
     return Object.keys(data.cachedStats).find(
       (key) =>
-        key.startsWith('volumeId:') && csUtils.getVolumeId(key) === referencedId
+        key.startsWith('volumeId:') &&
+        csUtils.getVolumeId(key) === referencedId &&
+        csUtils.getTargetDimensionGroup(key) === dimensionGroupNumber
     );
   }
 
@@ -704,20 +731,50 @@ abstract class BaseTool {
   }
 
   /**
+   * The recompute gate of the ROI tools: true when a cachedStats entry must
+   * be computed from the handles before it is shown.
+   *
+   * - A stored entry (eg restored from an SR) that has its unit and every
+   *   statistic in statKeys is shown as stored, and is not recomputed.
+   * - A stored entry with a missing unit or statistic (eg an SR written
+   *   before the intensity statistics were stored) is recomputed, and the
+   *   computed entry replaces it as a whole, so values are never mixed.
+   * - A computed entry has a statsArray, so a statistic that the tool could
+   *   not compute (eg mean outside the image) does not recompute it again.
+   *
+   * An edit sets annotation.invalidated, which the tools recompute apart
+   * from this gate.  A tool that computes the stats of an annotation that is
+   * not invalidated sends the StatsUpdated event itself, because
+   * _calculateCachedStats sends it only for an invalidated annotation.
+   *
+   * Known limitation: a restored Rectangle/Elliptical ROI outside the image
+   * never gets a statsArray, so it reruns the calculation on every render;
+   * that pass returns at the bounds test, before sampling.  Record an
+   * "outside for this geometry" state if it ever shows up in a profile.
+   *
+   * @param stats - the cachedStats entry of one target
+   * @param unitKey - the unit that every entry of the tool has
+   * @param statKeys - the statistics that a complete entry has
+   */
+  protected statsNeedUpdate = (
+    stats,
+    unitKey = 'areaUnit',
+    statKeys: string[] = ['mean', 'max', 'stdDev']
+  ): boolean =>
+    stats?.[unitKey] == null ||
+    (!stats.statsArray && statKeys.some((key) => stats[key] == null));
+
+  /**
    * Undoes an action
    */
   public undo() {
-    // It is possible a user has started another action here, so ensure that one
-    // gets completed/stored correctly.  Normally this only occurs if the user
-    // starts an undo while dragging.
-    this.doneEditMemo();
-    DefaultHistoryMemo.undo();
+    return DefaultHistoryMemo.undo();
   }
   /**
    * Redo an action (undo the undo)
    */
   public redo() {
-    DefaultHistoryMemo.redo();
+    return DefaultHistoryMemo.redo();
   }
 
   /**

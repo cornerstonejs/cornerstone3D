@@ -122,11 +122,19 @@ describe('Circle Start End Tool: ', () => {
         expect(circleAnnotation.invalidated).toBe(false);
 
         const data = circleAnnotation.data.cachedStats;
-        const targets = Array.from(Object.keys(data));
-        expect(targets.length).toBe(3);
+        expect(Object.keys(data).sort()).toEqual([
+          'pointsInVolume',
+          'projectionPoints',
+          'projectionPointsImageIds',
+          'statistics',
+        ]);
+        expect(data.projectionPoints.length).toBeGreaterThan(0);
+        expect(data.projectionPointsImageIds.length).toBe(
+          data.projectionPoints.length
+        );
         expect(data.pointsInVolume).toBeInstanceOf(Array);
 
-        // the rectangle is drawn on the strip
+        // The circle is drawn on the strip.
         // we changed the camera FOV so this is changing too
         expect(data.statistics.mean).toBeCloseTo(25.5);
 
@@ -240,9 +248,16 @@ describe('Circle Start End Tool: ', () => {
         focalPoint = Float32Array.from(
           vp.getResolvedView().toICamera().focalPoint
         );
-        circleAnnotation.data.startCoordinate = focalPoint;
-        circleAnnotation.data.endCoordinate = Float32Array.from(focalPoint);
-        circleAnnotation.invalidated = true;
+        const changed = annotation.state.setSliceRange(
+          circleAnnotation.annotationUID,
+          { start: focalPoint, end: Float32Array.from(focalPoint) },
+          { viewport: vp }
+        );
+        expect(changed).toBe(true);
+        expect(circleAnnotation.data.startCoordinate).toBeCloseTo(
+          focalPoint[2]
+        );
+        expect(circleAnnotation.data.endCoordinate).toBeCloseTo(focalPoint[2]);
         vp.render();
         return;
       }

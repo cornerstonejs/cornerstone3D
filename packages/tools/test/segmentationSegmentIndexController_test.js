@@ -13,7 +13,7 @@ const { segmentation, Enums: csToolsEnums, RectangleScissorsTool } = csTools3d;
 
 const { Events } = csToolsEnums;
 
-const { addSegmentationRepresentations, addSegmentations } = segmentation;
+const { addSegmentations } = segmentation;
 
 const renderingEngineId =
   'renderingEngineId-segmentationSegmentIndexController_test';
@@ -175,13 +175,6 @@ describe('Segmentation Index Controller:', () => {
                       volumeId: segmentationId,
                     },
                   },
-                },
-              ]);
-
-              addSegmentationRepresentations(viewportId1, [
-                {
-                  segmentationId: segmentationId,
-                  type: csToolsEnums.SegmentationRepresentations.Labelmap,
                 },
               ]);
             });

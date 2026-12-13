@@ -134,22 +134,10 @@ function loadDicom() {
   renderingEngine.render();
 }
 
-function createSegmentationRepresentation() {
-  csToolsSegmentation.addLabelmapRepresentationToViewport(
-    state.viewportIds[0],
-    [{ segmentationId: state.segmentationId }]
-  );
-}
-
 let segmentationLoaded = false;
 
 function removeAllSegmentations() {
-  csToolsSegmentation.removeAllSegmentationRepresentations();
-  csToolsSegmentation.state
-    .getSegmentations()
-    .forEach(({ segmentationId }) =>
-      csToolsSegmentation.state.removeSegmentation(segmentationId)
-    );
+  csToolsSegmentation.removeAllSegmentations();
   segmentationLoaded = false;
 }
 
@@ -209,7 +197,6 @@ addButtonToToolbar({
     });
 
     await loadSegmentation(arrayBuffer, state);
-    createSegmentationRepresentation();
   },
   container: group1,
 });
@@ -229,7 +216,6 @@ addButtonToToolbar({
   title: 'Create Empty SEG',
   onClick: async () => {
     await createEmptySegmentation(state);
-    createSegmentationRepresentation();
   },
   container: group2,
 });
@@ -241,8 +227,6 @@ addUploadToToolbar({
     for (const file of files) {
       await readSegmentation(file, state);
     }
-
-    createSegmentationRepresentation();
   },
   container: group2,
 });

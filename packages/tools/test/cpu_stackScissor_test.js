@@ -155,12 +155,6 @@ describe('Stack segmentation scissors on the CPU:', () => {
             },
           },
         ]);
-        segmentation.addSegmentationRepresentations(viewportId, [
-          {
-            segmentationId,
-            type: csToolsEnums.SegmentationRepresentations.Labelmap,
-          },
-        ]);
         renderingEngine.render();
       })
       .catch(done.fail);

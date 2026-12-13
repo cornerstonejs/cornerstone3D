@@ -1,18 +1,13 @@
+import { watchHandle } from '../../stateManagement/annotation/annotationEdit';
+import { canEditAnnotation } from '../../display/gesture';
 import { state } from '../../store/state';
 import { ToolModes } from '../../enums';
 import type { EventTypes } from '../../types';
-import type {
-  ToolAnnotationPair,
-  ToolsWithMoveableHandles,
-} from '../../types/InternalToolTypes';
 
 import {
   setAnnotationSelected,
   isAnnotationSelected,
 } from '../../stateManagement/annotation/annotationSelection';
-
-import { isAnnotationLocked } from '../../stateManagement/annotation/annotationLocking';
-import { isAnnotationVisible } from '../../stateManagement/annotation/annotationVisibility';
 
 // Util
 import filterToolsWithMoveableHandles from '../../store/filterToolsWithMoveableHandles';
@@ -114,11 +109,11 @@ export default function mouseDown(evt: EventTypes.MouseDownEventType) {
   // If there are annotation tools whose handle is near the mouse, select the first one
   // that isn't locked. If there's only one annotation tool, select it.
   if (annotationToolsWithMoveableHandles.length > 0) {
-    const { tool, annotation, handle } = getAnnotationForSelection(
-      annotationToolsWithMoveableHandles
-    ) as ToolsWithMoveableHandles;
+    const { tool, annotation, handle } = annotationToolsWithMoveableHandles[0];
 
     toggleAnnotationSelection(annotation.annotationUID, isMultiSelect);
+    if (!canEditAnnotation(element, annotation)) return;
+    watchHandle(element, annotation, tool);
     tool.handleSelectedCallback(evt, annotation, handle, 'Mouse');
 
     return;
@@ -136,11 +131,11 @@ export default function mouseDown(evt: EventTypes.MouseDownEventType) {
   // If there are annotation tools that are interactable, select the first one
   // that isn't locked. If there's only one annotation tool, select it.
   if (moveableAnnotationTools.length > 0) {
-    const { tool, annotation } = getAnnotationForSelection(
-      moveableAnnotationTools
-    );
+    const { tool, annotation } = moveableAnnotationTools[0];
 
     toggleAnnotationSelection(annotation.annotationUID, isMultiSelect);
+    if (!canEditAnnotation(element, annotation)) return;
+    watchHandle(element, annotation, tool);
     tool.toolSelectedCallback(evt, annotation, 'Mouse', canvasCoords);
 
     return;
@@ -157,30 +152,6 @@ export default function mouseDown(evt: EventTypes.MouseDownEventType) {
   }
 
   // Don't stop propagation so that mouseDownActivate can handle the event
-}
-
-/**
- * If there are multiple annotation tools, return the first one that isn't locked neither hidden.
- * If there's only one annotation tool, return it
- * @param annotationTools - An array of tools and annotation.
- * @returns The candidate for selection
- */
-function getAnnotationForSelection(
-  toolsWithMovableHandles: ToolAnnotationPair[]
-): ToolAnnotationPair {
-  if (toolsWithMovableHandles.length > 1) {
-    const unlockAndVisibleAnnotation = toolsWithMovableHandles.find((item) => {
-      const isUnlocked = !isAnnotationLocked(item.annotation.annotationUID);
-      const isVisible = isAnnotationVisible(item.annotation.annotationUID);
-      return isUnlocked && isVisible;
-    });
-
-    if (unlockAndVisibleAnnotation) {
-      return unlockAndVisibleAnnotation;
-    }
-  }
-
-  return toolsWithMovableHandles[0];
 }
 
 /**

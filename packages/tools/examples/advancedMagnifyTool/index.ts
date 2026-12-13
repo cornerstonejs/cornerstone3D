@@ -281,14 +281,6 @@ async function initializeViewport(
     });
   } else {
     await initializeVolumeViewport(viewport, volumeId, imageIds);
-
-    // Add the segmentation representations to toolgroup1
-    await segmentation.addSegmentationRepresentations(viewport.id, [
-      {
-        segmentationId,
-        type: csToolsEnums.SegmentationRepresentations.Labelmap,
-      },
-    ]);
   }
 }
 

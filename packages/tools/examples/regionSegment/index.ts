@@ -301,15 +301,6 @@ async function run() {
       });
     }
   );
-
-  const segMap = {
-    [viewportIdAxial]: [{ segmentationId }],
-    [viewportIdCoronal]: [{ segmentationId }],
-    [viewportIdSagittal]: [{ segmentationId }],
-  };
-
-  // Add the segmentation representation to the toolgroup
-  await segmentation.addLabelmapRepresentationToViewportMap(segMap);
 }
 
 run();

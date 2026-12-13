@@ -1,6 +1,6 @@
 import { utilities as csUtils, cache, volumeLoader } from '@cornerstonejs/core';
 import type { Types } from '@cornerstonejs/core';
-import { run } from './runGrowCut';
+import { computeSeedVolume } from './runGrowCut';
 import type { GrowCutOptions } from './runGrowCut';
 import {
   POSITIVE_SEED_LABEL,
@@ -325,19 +325,12 @@ async function runOneClickGrowCut({
   worldPosition: Types.Point3;
   options?: GrowCutOneClickOptions;
 }): Promise<Types.IImageVolume | null> {
-  const referencedVolume = cache.getVolume(referencedVolumeId);
-  const labelmap =
-    volumeLoader.createAndCacheDerivedLabelmapVolume(referencedVolumeId);
-
-  // reset the volume
-  labelmap.voxelManager.forEach(({ index, value }) => {
-    if (value !== 0) {
-      labelmap.voxelManager.setAtIndex(index, 0);
-    }
-  });
-
+  const referencedVolume = csUtils.getViewportVolume(
+    options?.viewport,
+    cache.getVolume(referencedVolumeId)
+  );
   const seeds =
-    options.seeds ??
+    options?.seeds ??
     calculateGrowCutSeeds(referencedVolume, worldPosition, options);
 
   const positiveSeedLabel = options?.positiveSeedValue ?? POSITIVE_SEED_LABEL;
@@ -357,8 +350,13 @@ async function runOneClickGrowCut({
     cs3dLogger.warn(
       'Not enough seeds found. GrowCut might fail or produce poor results.'
     );
-    return labelmap;
+    return null;
   }
+
+  const labelmap = volumeLoader.createAndCacheDerivedLabelmapVolume(
+    referencedVolumeId,
+    { viewport: options?.viewport }
+  );
 
   // Apply the calculated seeds to the labelmap
   positiveSeedIndices.forEach((index) => {
@@ -369,7 +367,7 @@ async function runOneClickGrowCut({
     labelmap.voxelManager.setAtIndex(index, negativeSeedLabel);
   });
 
-  await run(referencedVolumeId, labelmap.volumeId, options);
+  await computeSeedVolume(referencedVolume, labelmap, options);
 
   return labelmap;
 }

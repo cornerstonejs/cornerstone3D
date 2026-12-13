@@ -59,15 +59,12 @@ addSliderToToolbar({
   onSelectedValueChange: (value) => {
     segment1FillAlpha = Number(value) / 100;
 
-    segmentation.config.style.setStyle(
-      {
-        segmentationId: segmentationId1,
-        type: csToolsEnums.SegmentationRepresentations.Labelmap,
-        segmentIndex: 1,
-      },
+    cornerstoneTools.display.setStyle(
+      { segmentationId: segmentationId1, segmentIndex: 1 },
       {
         fillAlpha: segment1FillAlpha,
-      }
+      },
+      csToolsEnums.SegmentationRepresentations.Labelmap
     );
   },
 });
@@ -79,15 +76,12 @@ addSliderToToolbar({
   onSelectedValueChange: (value) => {
     segment2FillAlpha = Number(value) / 100;
 
-    segmentation.config.style.setStyle(
-      {
-        segmentationId: segmentationId1,
-        type: csToolsEnums.SegmentationRepresentations.Labelmap,
-        segmentIndex: 2,
-      },
+    cornerstoneTools.display.setStyle(
+      { segmentationId: segmentationId1, segmentIndex: 2 },
       {
         fillAlpha: segment2FillAlpha,
-      }
+      },
+      csToolsEnums.SegmentationRepresentations.Labelmap
     );
   },
 });
@@ -187,14 +181,6 @@ async function run() {
   const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
 
   await viewport.setDisplaySets({ displaySetId });
-
-  // // Add the segmentation representations to the viewport
-  await segmentation.addSegmentationRepresentations(viewportId, [
-    {
-      segmentationId: segmentationId1,
-      type: csToolsEnums.SegmentationRepresentations.Labelmap,
-    },
-  ]);
 
   // Render the image
   renderingEngine.renderViewports([viewportId]);

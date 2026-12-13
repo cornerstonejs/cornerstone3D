@@ -1,0 +1,142 @@
+{
+  "cornerstone3d-6-manual": [
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "10",
+        "rule": "annotation.state.getAnnotationManager: use annotation.state to read and write data. Save a query with state.save and replace exactly that selection with state.restore"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "10",
+        "rule": "saveAnnotations: use annotation.state.save(query) and annotation.state.restore(snapshot). Convert saved data to a list of measurements with a selector"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "11",
+        "rule": "annotation.state.setAnnotationManager: use annotation.state to read and write data. Save a query with state.save and replace exactly that selection with state.restore"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "12",
+        "rule": "annotation.state.resetAnnotationManager: use annotation.state to read and write data. Save a query with state.save and replace exactly that selection with state.restore"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "13",
+        "rule": "Types.IAnnotationManager: use annotation.state to read and write data. Save a query with state.save and replace exactly that selection with state.restore"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "14",
+        "rule": "Types.SegmentationRepresentation: use Types.DisplayInspection for a row from view.list or view.inspect"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "15",
+        "rule": "segmentation.triggerSegmentationEvents.triggerSegmentationRemoved: removeSegmentation publishes the removal event once. Remove a second notification"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "16",
+        "rule": "segmentation.utilities.getViewportAssociatedToSegmentation: specify the source viewport or use segmentation.state.getViewportsWithSegmentation"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "19",
+        "rule": "annotation.state.getAnnotationManager: use annotation.state to read and write data. Save a query with state.save and replace exactly that selection with state.restore"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "2",
+        "rule": "@cornerstonejs/tools/annotation/FrameOfReferenceSpecificAnnotationManager: use the annotation, segmentation or display exports of @cornerstonejs/tools"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "20",
+        "rule": "restoreAnnotations: use annotation.state.save(query) and annotation.state.restore(snapshot). Convert saved data to a list of measurements with a selector"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "5",
+        "rule": "Types.AnnotationState: use Types.MeasurementSnapshot for saves and Types.Annotations for query results"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "6",
+        "rule": "@cornerstonejs/tools/segmentation/SegmentationStateManager: use the annotation, segmentation or display exports of @cornerstonejs/tools"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "7",
+        "rule": "@cornerstonejs/tools/annotation/annotationState: use the annotation, segmentation or display exports of @cornerstonejs/tools"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "8",
+        "rule": "annotation.AnnotationGroup: keep ordered annotation UID sets in your app. Change the eyes of members entering or leaving the visible sets with view.update"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "9",
+        "rule": "annotation.FrameOfReferenceSpecificAnnotationManager: use annotation.state to read and write data. Save a query with state.save and replace exactly that selection with state.restore"
+      },
+      "count": 1
+    }
+  ],
+  "cornerstone3d-6-review": [
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "21",
+        "rule": "annotationManagerUID: for ANNOTATION_REMOVED read detail.annotation.collectionId"
+      },
+      "count": 1
+    }
+  ]
+}

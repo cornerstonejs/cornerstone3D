@@ -11,7 +11,11 @@ import {
 } from './registerPolySegWorker';
 import { clipAndCacheSurfacesForViewport } from './utilities/clipAndCacheSurfacesForViewport';
 import { extractContourData } from './Contour/utils/extractContourData';
-import { createAndAddContourSegmentationsFromClippedSurfaces } from './Contour/utils/createAndAddContourSegmentationsFromClippedSurfaces';
+import { convertContourToSurface } from './Surface/convertContourToSurface';
+import {
+  createAndAddContourSegmentationsFromClippedSurfaces,
+  createContoursFromClippedSurfaces,
+} from './Contour/utils/createAndAddContourSegmentationsFromClippedSurfaces';
 
 function init(options?: PolySegInitOptions) {
   // register the worker if it hasn't been registered yet
@@ -31,4 +35,6 @@ export {
   clipAndCacheSurfacesForViewport,
   extractContourData,
   createAndAddContourSegmentationsFromClippedSurfaces,
+  createContoursFromClippedSurfaces,
+  convertContourToSurface,
 };

@@ -1,3 +1,4 @@
+import { editableFinding } from '../display/gesture';
 import { getEnabledElement, utilities } from '@cornerstonejs/core';
 import type { Types } from '@cornerstonejs/core';
 import { vec3 } from 'gl-matrix';
@@ -18,7 +19,7 @@ import {
   AnnotationStyleStates,
   ChangeTypes,
 } from '../enums';
-import { triggerAnnotationRenderForViewportIds } from '../utilities/triggerAnnotationRenderForViewportIds';
+import { triggerAnnotationRender } from '../utilities/triggerAnnotationRender';
 import {
   hideElementCursor,
   resetElementCursor,
@@ -65,7 +66,7 @@ export type ContourSelection = Array<SculptIntersect>;
 
 type CommonData = {
   activeAnnotationUID: string | null;
-  viewportIdsToRender: string[];
+  viewportsToRender: Types.IViewport[];
   isEditingOpenContour: boolean;
   canvasLocation: Types.Point2 | undefined;
   external: boolean;
@@ -83,7 +84,7 @@ class SculptorTool extends BaseTool {
   private selectedShape: string;
   private commonData: CommonData = {
     activeAnnotationUID: null,
-    viewportIdsToRender: [],
+    viewportsToRender: [],
     isEditingOpenContour: false,
     canvasLocation: undefined,
     external: true,
@@ -474,7 +475,7 @@ class SculptorTool extends BaseTool {
     const enabledElement = getEnabledElement(element);
     const { viewport } = enabledElement;
 
-    this.commonData.viewportIdsToRender = [viewport.id];
+    this.commonData.viewportsToRender = [viewport];
 
     const annotations = this.filterSculptableAnnotationsForElement(element);
 
@@ -501,7 +502,7 @@ class SculptorTool extends BaseTool {
       }
     }
 
-    triggerAnnotationRenderForViewportIds(this.commonData.viewportIdsToRender);
+    triggerAnnotationRender(this.commonData.viewportsToRender);
   }
 
   /**
@@ -560,6 +561,9 @@ class SculptorTool extends BaseTool {
       this.getClosestFreehandToolOnElement(eventData);
 
     if (closestAnnotationUID === undefined) {
+      // Clear the previous selection, or preMouseDownCallback would sculpt
+      // the last contour edited, even if it has since been locked or hidden.
+      this.commonData.activeAnnotationUID = null;
       return;
     }
 
@@ -609,7 +613,7 @@ class SculptorTool extends BaseTool {
     };
 
     for (let i = 0; i < annotations?.length; i++) {
-      if (annotations[i].isLocked || !annotations[i].isVisible) {
+      if (!editableFinding(element, annotations[i])) {
         continue;
       }
 
@@ -628,6 +632,11 @@ class SculptorTool extends BaseTool {
         closest.toolIndex = i;
         closest.annotationUID = annotations[i].annotationUID;
       }
+    }
+
+    // Every annotation was locked, hidden or out of reach.
+    if (closest.toolIndex === undefined) {
+      return;
     }
 
     this.commonData.isEditingOpenContour =
@@ -655,7 +664,6 @@ class SculptorTool extends BaseTool {
     resetElementCursor(element);
 
     const toolInstance = this.getToolInstance(element);
-    toolInstance.doneEditMemo?.();
 
     const annotations = this.filterSculptableAnnotationsForElement(element);
 
@@ -664,6 +672,10 @@ class SculptorTool extends BaseTool {
         annotation.annotationUID === this.commonData.activeAnnotationUID
     );
 
+    if (!activeAnnotation) {
+      toolInstance.doneEditMemo?.();
+      return;
+    }
     if (toolInstance.configuration.calculateStats) {
       activeAnnotation.invalidated = true;
     }
@@ -673,6 +685,7 @@ class SculptorTool extends BaseTool {
       element,
       ChangeTypes.HandlesUpdated
     );
+    toolInstance.doneEditMemo?.();
   };
 
   /**
@@ -692,7 +705,7 @@ class SculptorTool extends BaseTool {
         annotation.annotationUID === this.commonData.activeAnnotationUID
     );
 
-    if (!annotations?.length || !this.isActive) {
+    if (!activeAnnotation || !this.isActive) {
       return;
     }
 
@@ -708,7 +721,13 @@ class SculptorTool extends BaseTool {
   protected activateModify(element: HTMLDivElement): void {
     const annotation = getAnnotation(this.commonData.activeAnnotationUID);
     const instance = this.getToolInstance(element);
-    instance.createMemo?.(element, annotation);
+    instance.createMemo?.(element, annotation, {
+      interrupt: () => {
+        this.isActive = false;
+        this.deactivateModify(element);
+        resetElementCursor(element);
+      },
+    });
     element.addEventListener(
       Events.MOUSE_UP,
       this.endCallback as EventListener
@@ -785,12 +804,12 @@ class SculptorTool extends BaseTool {
     const { viewport } = enabledElement;
     const { element } = viewport;
 
-    const viewportIdsToRender = this.commonData.viewportIdsToRender;
+    const viewportsToRender = this.commonData.viewportsToRender;
 
     if (
       !this.commonData.canvasLocation ||
       this.mode !== ToolModes.Active ||
-      !viewportIdsToRender.includes(viewport.id)
+      !viewportsToRender.includes(viewport)
     ) {
       return;
     }
@@ -804,6 +823,7 @@ class SculptorTool extends BaseTool {
     const styleSpecifier: StyleSpecifier = {
       toolGroupId: this.toolGroupId,
       toolName: this.getToolName(),
+      viewport: enabledElement.viewport,
       viewportId: enabledElement.viewport.id,
     };
 

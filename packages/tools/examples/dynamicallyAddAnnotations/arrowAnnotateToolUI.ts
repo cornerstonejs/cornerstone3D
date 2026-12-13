@@ -102,7 +102,7 @@ function addButtonListeners(form: HTMLFormElement): void {
             )
           : viewport.canvasToWorld(coords.point2);
 
-      ArrowAnnotateTool.hydrate(viewport.id, [point1, point2], text);
+      ArrowAnnotateTool.hydrate(viewport, [point1, point2], text);
     });
   });
 }

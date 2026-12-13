@@ -9,35 +9,27 @@ import {useCurrentSidebarCategory} from '@docusaurus/theme-common';
 
 # Annotations
 
-In `Cornerstone3DTools`, Annotation Tools keep their state in a `state` object. This object is a plain JavaScript object that is
-used to store the state of the annotation instance. Information such as the statistics of the annotation, its data
-and camera position are stored in this object.
+A measurement records geometry, its source reference and any computed
+statistics. `annotation.state` stores the records, `annotation.selection`
+manages selection and `display` decides which ones belong in a viewport.
 
-There are various methods for adding/removing, selection, locking and unlocking of annotations. They can be accessed via the `annotations` name space in the `Cornerstone3DTools` by calling:
+```ts
+import { annotation, display } from '@cornerstonejs/tools';
 
-```js
-import { annotation } from '@cornerstonejs/tools';
-
-// All methods to deal with annotation state can be accessed via
-annotation.state.XYZ;
-
-// All methods for annotation selection can be accessed via
-annotation.selection.XYZ;
-
-// All methods for annotation locking can be accessed via
-annotation.locking.XYZ;
-
-// All methods for annotation styling can be accessed via
-annotation.config.XYZ;
-
-// The AnnotationGroup class allows for grouping of annotations
-annotation.AnnotationGroup;
+const view = display.forViewport(viewport);
+const rows = view.list('measurement');
+for (const { target } of rows) {
+  const record = annotation.state.getAnnotation(target.annotationUID);
+  console.log(record?.metadata?.toolName);
+}
 ```
 
-To store annotations as a DICOM SR, use `MeasurementReport.generateReport` of
-`@cornerstonejs/adapters`. The SR names its writer in its header; see
-[The writer of the object](../segmentation/saving.md#the-writer-of-the-object).
+Read [annotation state](./state.md) to import data and
+[the display guide](../../../migration-guides/6x/6-display-layer.md)
+to compare readers, display sets and phases.
 
-Let's start by looking deeper into each of these methods.
+To store annotations as a DICOM SR, use `MeasurementReport.generateReport` of
+`@cornerstonejs/adapters`. For the SR header, see
+[The writer of the object](../segmentation/saving.md#the-writer-of-the-object).
 
 <DocCardList items={useCurrentSidebarCategory().items}/>

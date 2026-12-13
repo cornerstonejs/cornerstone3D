@@ -1015,12 +1015,13 @@ function measureOhif(options) {
   }
 
   const wrongTypes = (found ?? []).filter((error) => error.kind === 'wrong');
+  const summary = summarize(run.results);
   const result = {
     input: `OHIF ${commit}`,
     registry: options.registry,
     steps,
     filesChanged: changed.length,
-    rewritten: Object.values(kinds).reduce((sum, count) => sum + count, 0),
+    rewritten: summary.totals.rewritten,
     kinds,
     manual: reportCounts(entries, METRICS.manual),
     review: reportCounts(entries, METRICS.review),
@@ -1030,14 +1031,18 @@ function measureOhif(options) {
     newTypeErrors: found,
     unchangedFileTypeErrors: unchangedFileErrors,
     wrong: newSyntax.length + wrongTypes.length,
-    summary: summarize(run.results),
+    summary,
     entries,
   };
 
   writeFileSync(join(work, 'measure.json'), JSON.stringify(result, null, 2));
   console.log(`\nMeasure of ${result.input}`);
   console.log(`  files changed: ${result.filesChanged}`);
-  console.log(`  rewritten (by kind, from the diff): ${result.rewritten}`);
+  console.log(`  rewritten (reported by transforms): ${result.rewritten}`);
+
+  if (Object.keys(kinds).length) {
+    console.log('  Selected patterns in the diff');
+  }
 
   for (const [name, count] of Object.entries(kinds)) {
     console.log(`    ${name}: ${count}`);

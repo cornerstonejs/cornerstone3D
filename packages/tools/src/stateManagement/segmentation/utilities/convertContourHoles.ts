@@ -1,122 +1,149 @@
-import type { ContourSegmentationAnnotation } from '../../../types';
-import { findContourHoles } from '../../../utilities/contours';
+import { utilities } from '@cornerstonejs/core';
 import {
-  getAnnotation,
-  clearParentAnnotation,
-} from '../../annotation/annotationState';
-import { getSegmentation } from '../getSegmentation';
-import { extractSegmentPolylines } from './extractSegmentPolylines';
-import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
-
-const cs3dLogger = cornerstoneUtilities.logger.toolsLog.getLogger(
-  'stateManagement.segmentation.utilities.convertContourHoles'
-);
+  annotationEntry,
+  getEntry,
+  guard,
+  guardMemo,
+  rejectChange,
+  segmentationEntry,
+} from '../../../display/targets';
+import { moveAnnotation } from '../../../display/annotationStore';
+import { segmentationPlace } from '../../../display/scope';
+import type {
+  ContourSegmentationAnnotation as Contour,
+  Segmentation,
+} from '../../../types';
+import type { SegmentationTarget, SegmentTarget } from '../../../display/types';
+import {
+  editable,
+  holes,
+  notify,
+  type ContourEditOptions,
+} from './contourEdits';
+import { contourDestination } from './contourDestination';
 
 /**
- * Discovers contour holes in a segment, clears their parent, and adds their annotationUID to the representationData.annotationUIDsSet.
- * Optionally, moves the holes to another segmentation/segment if targetSegmentationId and targetSegmentationIndex are provided.
- * @param segmentationId - The unique identifier of the segmentation
- * @param segmentIndex - The index of the segment within the segmentation
- * @param targetSegmentationId - (optional) The target segmentation to move holes to
- * @param targetSegmentationIndex - (optional) The target segment index in the target segmentation
+ * Make holes independent contours. Omit the destination to keep the same
+ * segment, or supply just a segmentation ID to create a new segment.
+ * Returns the destination index, or false if nothing changed.
  */
-export default function convertContourHoles(
-  segmentationId: string,
-  segmentIndex: number,
-  targetSegmentationId?: string,
-  targetSegmentationIndex?: number
-) {
-  const segmentation = getSegmentation(segmentationId);
-  if (!segmentation) {
-    cs3dLogger.warn(`Invalid segmentation given ${segmentationId}`);
-    return;
-  }
-  if (!segmentation.representationData.Contour) {
-    cs3dLogger.warn(
-      `No contour representation found for segmentation ${segmentationId}`
-    );
-    return;
-  }
-
-  const { annotationUIDsMap } = segmentation?.representationData.Contour || {};
-  if (!annotationUIDsMap) {
-    cs3dLogger.warn(
-      `No annotation map found for segmentation ${segmentationId}`
-    );
-    return;
-  }
-  const annotationsUIDsSet = annotationUIDsMap?.get(segmentIndex);
-  if (!annotationsUIDsSet) {
-    cs3dLogger.warn(
-      `Segmentation index ${segmentIndex} has no annotations in segmentation ${segmentationId}`
-    );
-    return;
-  }
-
-  // Check if targetSegmentationId and targetSegmentationIndex are provided
-  // If so get the targetUIDsSet variable
-  let targetUIDsSet: Set<string> | undefined;
-  if (targetSegmentationId && typeof targetSegmentationIndex === 'number') {
-    const targetSegmentation = getSegmentation(targetSegmentationId);
-    if (!targetSegmentation) {
-      cs3dLogger.warn(
-        `Target segmentation ${targetSegmentationId} does not exist.`
-      );
-      return;
-    }
-    if (!targetSegmentation.representationData.Contour) {
-      cs3dLogger.warn(
-        `No contour representation found for target segmentation ${targetSegmentationId}`
-      );
-      return;
-    }
-    targetUIDsSet =
-      targetSegmentation.representationData.Contour.annotationUIDsMap.get(
-        targetSegmentationIndex
-      );
-    if (!targetUIDsSet) {
-      // Create the set if it doesn't exist yet
-      targetUIDsSet = new Set();
-      targetSegmentation.representationData.Contour.annotationUIDsMap.set(
-        targetSegmentationIndex,
-        targetUIDsSet
-      );
-    }
-  }
-
-  const polylinesCanvasMap = extractSegmentPolylines(
-    segmentationId,
-    segmentIndex
-  );
-  if (!polylinesCanvasMap) {
-    cs3dLogger.warn(
-      `Error extracting contour data from segment ${segmentIndex} in segmentation ${segmentationId}`
-    );
-    return;
-  }
-
-  const keys = Array.from(polylinesCanvasMap?.keys());
-  const polylines = keys.map((key) => polylinesCanvasMap.get(key));
-
-  const holeDetectionResults = findContourHoles(polylines);
-  if (holeDetectionResults?.length > 0) {
-    holeDetectionResults.forEach((hole) => {
-      hole.holeIndexes.forEach((index) => {
-        const annotation = getAnnotation(
-          keys[index]
-        ) as ContourSegmentationAnnotation;
-        clearParentAnnotation(annotation);
-        if (
-          targetSegmentationId &&
-          typeof targetSegmentationIndex === 'number'
-        ) {
-          // Move to another segmentation/segment
-          targetUIDsSet.add(annotation.annotationUID);
-        } else {
-          // Add the annotationUID of the hole to the annotationUIDsSet in the current segmentation and segmentIndex
-          annotationsUIDsSet.add(annotation.annotationUID);
-        }
-      });
+export default function convertContourHoles({
+  from,
+  to = from,
+  viewport,
+  recordHistory,
+}: ContourEditOptions & {
+  from: SegmentTarget;
+  to?: SegmentTarget | SegmentationTarget;
+}): number | false {
+  if (!editable(from, viewport)) return false;
+  const same =
+    from.segmentationId === to.segmentationId &&
+    from.segmentIndex === to.segmentIndex;
+  const source = getEntry(from);
+  const destination = segmentationEntry(to.segmentationId);
+  if (!destination) return rejectChange('noTarget', to, viewport);
+  const frame = segmentationPlace(
+    destination.data() as Segmentation
+  ).FrameOfReferenceUID;
+  const changes = holes(from, viewport)
+    .filter((item) => !same || !!item.parentAnnotationUID)
+    .map((annotation) => {
+      const entry = annotationEntry(annotation.annotationUID);
+      const parent = entry.parent;
+      const root = parent.target.annotationUID
+        ? (parent.data() as Contour)
+        : undefined;
+      return {
+        annotation,
+        entry,
+        parent,
+        root,
+        position: root?.childAnnotationUIDs?.indexOf(annotation.annotationUID),
+      };
     });
+  if (!changes.length || !changes.every((item) => guard(item.entry, true)))
+    return false;
+  if (
+    frame &&
+    changes.some(
+      ({ annotation }) =>
+        annotation.metadata.FrameOfReferenceUID &&
+        annotation.metadata.FrameOfReferenceUID !== frame
+    )
+  ) {
+    return rejectChange('frameOfReference', to, viewport);
   }
+  const output = contourDestination(to, viewport);
+  if (!output) return false;
+  const moved = new Set(changes.map((item) => item.entry));
+  const apply = (undo: boolean) => {
+    const ordered = undo
+      ? [...changes].sort((a, b) => (a.position ?? 0) - (b.position ?? 0))
+      : changes;
+    for (const { annotation, entry, parent, root, position } of ordered) {
+      const uid = annotation.annotationUID;
+      if (root) {
+        if (undo) root.childAnnotationUIDs.splice(position, 0, uid);
+        else
+          root.childAnnotationUIDs.splice(
+            root.childAnnotationUIDs.indexOf(uid),
+            1
+          );
+        root.invalidated = true;
+      }
+      annotation.parentAnnotationUID = undo ? root?.annotationUID : undefined;
+      const owner = undo ? parent : output.entry;
+      moveAnnotation(entry, owner);
+    }
+  };
+  const publish = () => {
+    output.changed();
+    notify(
+      from,
+      changes.map((item) => item.annotation)
+    );
+    if (!same) notify(output.target);
+  };
+  apply(false);
+  if (recordHistory) {
+    utilities.HistoryMemo.DefaultHistoryMemo.push(
+      guardMemo(
+        {
+          id: source.key,
+          operationType: 'annotation',
+          canRestore(undo) {
+            if (
+              changes.some(
+                ({ entry, parent }) =>
+                  entry.parent !== (undo ? output.entry : parent)
+              )
+            )
+              return 'retired';
+            if (
+              undo &&
+              output.created &&
+              [...output.entry.children].some((child) => !moved.has(child))
+            )
+              return 'retired';
+            return output.canRestore(undo);
+          },
+          restoreMemo(undo = true) {
+            if (!undo) output.restore();
+            apply(undo);
+            if (undo) output.remove();
+            publish();
+          },
+        },
+        [
+          source,
+          destination,
+          ...(output.created ? [] : [output.entry]),
+          ...changes.flatMap((item) => [item.entry, item.parent]),
+        ]
+      )
+    );
+  }
+  publish();
+  return output.target.segmentIndex;
 }

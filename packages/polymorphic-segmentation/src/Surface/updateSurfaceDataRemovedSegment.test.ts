@@ -1,8 +1,4 @@
-import {
-  cache,
-  displaySetRegistry,
-  getEnabledElementByViewportId,
-} from '@cornerstonejs/core';
+import { cache, displaySetRegistry } from '@cornerstonejs/core';
 import { computeSurfaceFromLabelmapSegmentation } from './surfaceComputationStrategies';
 import { updateSurfaceData } from './updateSurfaceData';
 
@@ -18,24 +14,32 @@ jest.mock('@cornerstonejs/core', () => ({
     removeGeometryLoadObject: jest.fn(),
   },
   displaySetRegistry: { remove: jest.fn() },
-  getEnabledElementByViewportId: jest.fn(),
   utilities: {
     logger: {
       polySegLog: { getLogger: () => ({ warn: jest.fn() }) },
     },
   },
 }));
+const mockPanes: unknown[] = [];
+
 jest.mock('@cornerstonejs/tools', () => ({
   utilities: {
+    captureRevision: () => () => true,
     segmentation: { getUniqueSegmentIndices: () => [1] },
   },
   segmentation: {
     state: {
-      getViewportIdsWithSegmentation: () => ['next3D', 'other3D'],
+      getViewportsWithSegmentation: () => mockPanes,
       getSegmentation: () => ({
-        representationData: { Surface: { geometryIds: new Map() } },
+        representationData: {
+          Surface: {
+            geometryIds: new Map([
+              [1, 'segmentation_seg_surface_1'],
+              [2, 'segmentation_seg_surface_2'],
+            ]),
+          },
+        },
       }),
-      getSegmentationRepresentation: jest.fn(),
     },
     triggerSegmentationEvents: { triggerSegmentationModified: jest.fn() },
   },
@@ -76,10 +80,12 @@ describe('updateSurfaceData with a deleted segment', () => {
     (computeSurfaceFromLabelmapSegmentation as jest.Mock).mockResolvedValue([
       { segmentIndex: 1, data: { points: [1, 1, 1], polys: [1, 0] } },
     ]);
-    (getEnabledElementByViewportId as jest.Mock).mockImplementation(
-      (viewportId: string) => ({
-        viewport: viewportId === 'other3D' ? other : next,
-      })
+    // Both engines deliberately use the same viewport ID.
+    mockPanes.splice(
+      0,
+      mockPanes.length,
+      { ...other, id: '3d', renderingEngineId: 'one' },
+      { ...next, id: '3d', renderingEngineId: 'two' }
     );
     (cache.getGeometry as jest.Mock).mockImplementation((geometryId: string) =>
       cached.get(geometryId)

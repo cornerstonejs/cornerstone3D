@@ -1,10 +1,7 @@
+import type { HydrateOptions } from '../../../types/AnnotationTypes';
+import type { ViewportSelector } from '../../../display/types';
 import { Events, ChangeTypes } from '../../../enums';
-import {
-  getEnabledElement,
-  utilities,
-  metaData,
-  getEnabledElementByViewportId,
-} from '@cornerstonejs/core';
+import { getEnabledElement, utilities, metaData } from '@cornerstonejs/core';
 import type { Types, PlanarViewport } from '@cornerstonejs/core';
 
 import { AnnotationTool } from '../../base';
@@ -14,7 +11,6 @@ import {
   removeAnnotation,
 } from '../../../stateManagement/annotation/annotationState';
 import { isAnnotationLocked } from '../../../stateManagement/annotation/annotationLocking';
-import { isAnnotationVisible } from '../../../stateManagement/annotation/annotationVisibility';
 import {
   triggerAnnotationCompleted,
   triggerAnnotationModified,
@@ -27,9 +23,9 @@ import {
   drawFan as drawFanSvg,
 } from '../../../drawingSvg';
 import { state } from '../../../store/state';
-import { getViewportIdsWithToolToRender } from '../../../utilities/viewportFilters';
+import { getViewportsWithToolToRender } from '../../../utilities/viewportFilters';
 import getViewportICamera from '../../../utilities/getViewportICamera';
-import triggerAnnotationRenderForViewportIds from '../../../utilities/triggerAnnotationRenderForViewportIds';
+import triggerAnnotationRender from '../../../utilities/triggerAnnotationRender';
 
 import {
   resetElementCursor,
@@ -148,7 +144,7 @@ class UltrasoundPleuraBLineTool extends AnnotationTool {
   _throttledCalculateCachedStats: Function;
   editData: {
     annotation: Annotation;
-    viewportIdsToRender: string[];
+    viewportsToRender: Types.IViewport[];
     handleIndex?: number;
     movingTextBox?: boolean;
     newAnnotation?: boolean;
@@ -189,18 +185,6 @@ class UltrasoundPleuraBLineTool extends AnnotationTool {
         fanOpacity: 0.1,
         showFanAnnotations: true,
         updatePercentageCallback: null,
-        actions: {
-          // TODO - bind globally - but here is actually pretty good as it
-          // is almost always active.
-          undo: {
-            method: 'undo',
-            bindings: [{ key: 'z' }],
-          },
-          redo: {
-            method: 'redo',
-            bindings: [{ key: 'y' }],
-          },
-        },
       },
     }
   ) {
@@ -380,41 +364,23 @@ class UltrasoundPleuraBLineTool extends AnnotationTool {
    * @param {string} options.annotationUID - The annotation UID.
    * @param {UltrasoundPleuraBLineAnnotationTool} options.toolInstance - The tool instance.
    * @param {string} options.referencedImageId - The referenced image ID.
-   * @param {Types.Point3} options.viewplaneNormal - The viewplane normal.
+   * @param {Types.Point3} options.viewPlaneNormal - The viewplane normal.
    * @param {Types.Point3} options.viewUp - The view up.
    * @returns {UltrasoundPleuraBLineAnnotation} The hydrated annotation.
    */
   static hydrate = (
-    viewportId: string,
+    pane: ViewportSelector | string,
     points: Types.Point3[],
-    options?: {
-      annotationUID?: string;
-      toolInstance?: UltrasoundPleuraBLineTool;
-      referencedImageId?: string;
-      viewplaneNormal?: Types.Point3;
-      viewUp?: Types.Point3;
-    }
-  ): UltrasoundPleuraBLineAnnotation => {
-    const enabledElement = getEnabledElementByViewportId(viewportId);
-    if (!enabledElement) {
-      return;
-    }
-    const {
-      FrameOfReferenceUID,
-      referencedImageId,
-      viewPlaneNormal,
-      instance,
-      viewport,
-    } = this.hydrateBase<UltrasoundPleuraBLineTool>(
+    options?: HydrateOptions<UltrasoundPleuraBLineTool>
+  ): UltrasoundPleuraBLineAnnotation | undefined => {
+    const base = this.hydrateBase(
       UltrasoundPleuraBLineTool,
-      enabledElement,
+      pane,
       points,
       options
     );
-
-    // Exclude toolInstance from the options passed into the metadata
-    const { toolInstance, ...serializableOptions } = options || {};
-
+    if (!base) return;
+    const { metadata, viewport, placement } = base;
     const annotation = {
       annotationUID: options?.annotationUID || utilities.uuidv4(),
       data: {
@@ -427,17 +393,11 @@ class UltrasoundPleuraBLineTool extends AnnotationTool {
       invalidated: false,
       isLocked: false,
       isVisible: true,
-      metadata: {
-        toolName: instance.getToolName(),
-        viewPlaneNormal,
-        FrameOfReferenceUID,
-        referencedImageId,
-        ...serializableOptions,
-      },
+      metadata,
     };
-    addAnnotation(annotation, viewport.element);
-
-    triggerAnnotationRenderForViewportIds([viewport.id]);
+    if (!addAnnotation(annotation, placement)) return;
+    triggerAnnotationRender(viewport);
+    return annotation as UltrasoundPleuraBLineAnnotation;
   };
 
   /**
@@ -492,14 +452,14 @@ class UltrasoundPleuraBLineTool extends AnnotationTool {
 
     addAnnotation(annotation, element);
 
-    const viewportIdsToRender = getViewportIdsWithToolToRender(
+    const viewportsToRender = getViewportsWithToolToRender(
       element,
       this.getToolName()
     );
 
     this.editData = {
       annotation,
-      viewportIdsToRender,
+      viewportsToRender,
       handleIndex: 1,
       movingTextBox: false,
       newAnnotation: true,
@@ -509,7 +469,7 @@ class UltrasoundPleuraBLineTool extends AnnotationTool {
 
     evt.preventDefault();
 
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+    triggerAnnotationRender(viewportsToRender);
 
     return annotation as UltrasoundPleuraBLineAnnotation;
   };
@@ -577,14 +537,14 @@ class UltrasoundPleuraBLineTool extends AnnotationTool {
 
     annotation.highlighted = true;
 
-    const viewportIdsToRender = getViewportIdsWithToolToRender(
+    const viewportsToRender = getViewportsWithToolToRender(
       element,
       this.getToolName()
     );
 
     this.editData = {
       annotation,
-      viewportIdsToRender,
+      viewportsToRender,
       movingTextBox: false,
     };
 
@@ -592,7 +552,7 @@ class UltrasoundPleuraBLineTool extends AnnotationTool {
 
     hideElementCursor(element);
 
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+    triggerAnnotationRender(viewportsToRender);
 
     evt.preventDefault();
   };
@@ -625,14 +585,14 @@ class UltrasoundPleuraBLineTool extends AnnotationTool {
     }
 
     // Find viewports to render on drag.
-    const viewportIdsToRender = getViewportIdsWithToolToRender(
+    const viewportsToRender = getViewportsWithToolToRender(
       element,
       this.getToolName()
     );
 
     this.editData = {
       annotation,
-      viewportIdsToRender,
+      viewportsToRender,
       handleIndex,
       movingTextBox,
     };
@@ -640,7 +600,7 @@ class UltrasoundPleuraBLineTool extends AnnotationTool {
 
     hideElementCursor(element);
 
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+    triggerAnnotationRender(viewportsToRender);
 
     evt.preventDefault();
   }
@@ -654,7 +614,7 @@ class UltrasoundPleuraBLineTool extends AnnotationTool {
     const eventDetail = evt.detail;
     const { element } = eventDetail;
 
-    const { annotation, viewportIdsToRender, newAnnotation, hasMoved } =
+    const { annotation, viewportsToRender, newAnnotation, hasMoved } =
       this.editData;
     const { data } = annotation;
 
@@ -677,8 +637,7 @@ class UltrasoundPleuraBLineTool extends AnnotationTool {
       removeAnnotation(annotation.annotationUID);
     }
 
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
-    this.doneEditMemo();
+    triggerAnnotationRender(viewportsToRender);
 
     if (newAnnotation) {
       triggerAnnotationCompleted(annotation);
@@ -686,6 +645,7 @@ class UltrasoundPleuraBLineTool extends AnnotationTool {
 
     this.editData = null;
     this.isDrawing = false;
+    this.doneEditMemo();
   };
 
   /**
@@ -728,7 +688,7 @@ class UltrasoundPleuraBLineTool extends AnnotationTool {
 
     const {
       annotation,
-      viewportIdsToRender,
+      viewportsToRender,
       handleIndex,
       movingTextBox,
       newAnnotation,
@@ -789,7 +749,7 @@ class UltrasoundPleuraBLineTool extends AnnotationTool {
 
     this.editData.hasMoved = true;
 
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+    triggerAnnotationRender(viewportsToRender);
 
     if (annotation.invalidated) {
       triggerAnnotationModified(
@@ -813,13 +773,13 @@ class UltrasoundPleuraBLineTool extends AnnotationTool {
       this._deactivateModify(element);
       resetElementCursor(element);
 
-      const { annotation, viewportIdsToRender, newAnnotation } = this.editData;
+      const { annotation, viewportsToRender, newAnnotation } = this.editData;
       const { data } = annotation;
 
       annotation.highlighted = false;
       data.handles.activeHandleIndex = null;
 
-      triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+      triggerAnnotationRender(viewportsToRender);
 
       if (newAnnotation) {
         triggerAnnotationCompleted(annotation);
@@ -1295,6 +1255,7 @@ class UltrasoundPleuraBLineTool extends AnnotationTool {
     const styleSpecifier: StyleSpecifier = {
       toolGroupId: this.toolGroupId,
       toolName: this.getToolName(),
+      viewport: enabledElement.viewport,
       viewportId: enabledElement.viewport.id,
     };
 
@@ -1351,10 +1312,6 @@ class UltrasoundPleuraBLineTool extends AnnotationTool {
       }
 
       let activeHandleCanvasCoords;
-
-      if (!isAnnotationVisible(annotationUID)) {
-        return;
-      }
 
       if (
         !isAnnotationLocked(annotationUID) &&

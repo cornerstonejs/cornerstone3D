@@ -27,12 +27,10 @@ const UNREACHABLE = {
     'a key of the colormap given to setProperties: setProperties is rewritten key by key or reported as a whole ("setProperties: not one object literal")',
   isComputedVOI:
     'a key of setProperties: every key that the step does not rewrite is reported ("setProperties: the key isComputedVOI")',
-  pan: 'a key of setProperties of the whole slide viewport: reported as "setProperties: the key pan"',
   scrollSpeed:
     'a key of setProperties of the video viewport: reported as "setProperties: the key scrollSpeed"',
   actorUID:
     'a key of a volume input: a setVolumes input with a key that the step does not rewrite is reported ("setVolumes: more arguments", "the input has ...")',
-  visibility: 'a key of a volume input: reported with its setVolumes call',
   callback:
     'a key of a volume input: reported as "setVolumes: the input has callback"',
   blendMode: 'a key of a volume input: reported with its setVolumes call',
@@ -87,14 +85,13 @@ const UNREACHABLE = {
     'a behaviour change: a mounted viewport no longer reads the registration again',
   Volume3DRequestedRenderMode:
     'the type of the renderMode mount option, which render-modes deletes or reports; the type was not exported at 6.0.0-beta.2',
-  'tools/displayTools/Labelmap':
-    'the folder of the modules of the rows below it, which have their rules',
 };
 
 /** Names of a code cell that say where, not what: receivers, namespaces, arguments. */
 const NOT_NAMES = new Set([
   'viewport',
   'utilities',
+  'segmentation',
   'Enums',
   'Types',
   'Events',

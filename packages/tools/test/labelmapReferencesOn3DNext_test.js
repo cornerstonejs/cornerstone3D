@@ -99,21 +99,17 @@ describe('The labelmap image references of a segmentation on direct next viewpor
       labelmapImageIds
     );
 
-    let reference;
-
-    expect(() => {
-      reference = segmentation.state.updateLabelmapSegmentationImageReferences(
-        viewport3D.id,
-        segmentationId
-      );
-    }).not.toThrow();
-    expect(reference).toBeUndefined();
-
     expect(
-      segmentation.state.updateLabelmapSegmentationImageReferences(
-        stack.id,
+      segmentation.state.getCurrentLabelmapImageIdsForViewport(
+        viewport3D,
         segmentationId
       )
-    ).toBe(labelmapImageIds[2]);
+    ).toBeUndefined();
+    expect(
+      segmentation.state.getCurrentLabelmapImageIdsForViewport(
+        stack,
+        segmentationId
+      )
+    ).toEqual([labelmapImageIds[2]]);
   });
 });

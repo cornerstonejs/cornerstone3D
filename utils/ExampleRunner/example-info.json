@@ -247,6 +247,10 @@
         "name": "Calibration Tools",
         "description": "Demonstrates usage of calibration tools on a Stack Viewport."
       },
+      "viewportDisplay": {
+        "name": "Compare two phases of one volume",
+        "description": "Display measurements, masks and brush previews in independent dimension groups using a local synthetic study."
+      },
       "volumeAnnotationTools": {
         "name": "Volume Annotation Tools ",
         "description": "Demonstrates annotation using the Length tool in a Volume Viewport (on axial, sagittal, and oblique views)"

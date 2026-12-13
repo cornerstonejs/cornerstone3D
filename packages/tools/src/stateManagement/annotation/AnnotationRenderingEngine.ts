@@ -31,10 +31,10 @@ class AnnotationRenderingEngine {
   private _needsRender: Set<HTMLDivElement> = new Set();
   private _animationFrameSet = false;
   private _animationFrameHandle: number | null = null;
-  private _viewportElements: Map<string, HTMLDivElement>;
+  private _viewportElements: Set<HTMLDivElement>;
 
   constructor() {
-    this._viewportElements = new Map();
+    this._viewportElements = new Set();
   }
 
   /**
@@ -45,7 +45,7 @@ class AnnotationRenderingEngine {
    * @param element - HTMLDivElement
    */
   public addViewportElement(viewportId: string, element: HTMLDivElement) {
-    this._viewportElements.set(viewportId, element);
+    this._viewportElements.add(element);
   }
 
   /**
@@ -53,16 +53,12 @@ class AnnotationRenderingEngine {
    * @param viewportId - Viewport Unique identifier
    */
   public removeViewportElement(viewportId: string, element: HTMLDivElement) {
-    this._viewportElements.delete(viewportId);
+    this._viewportElements.delete(element);
 
     // delete element from needsRender if element exist
     this._needsRender.delete(element);
 
-    // I don' think there is any disadvantage to canceling the animation frame
-    // and resetting the flags on viewport's element removal, since the removeVIewportElement
-    // might be as a result of reEnabling the element (in re-enable we disable first), hence the need to render the
-    // new one while removing the old one
-    this._reset();
+    if (!this._needsRender.size) this._reset();
   }
 
   /**

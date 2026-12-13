@@ -257,7 +257,7 @@ function addFakeBidirectionalAnnotations(): void {
     }
 
     BidirectionalTool.hydrate(
-      spec.viewportId,
+      viewport,
       createBidirectionalAxis(viewport, spec)
     );
   }
@@ -303,6 +303,7 @@ async function addSegmentationOverlays(
   segmentation.addSegmentations([
     {
       segmentationId: stackSegmentationId,
+      collectionId: stackSegmentationId,
       representation: {
         type: csToolsEnums.SegmentationRepresentations.Labelmap,
         data: {
@@ -310,12 +311,11 @@ async function addSegmentationOverlays(
           referencedImageIds: ctStackImageIds,
         },
       },
-      config: {
-        label: 'CT Stack Labelmap',
-      },
+      label: 'CT Stack Labelmap',
     },
     {
       segmentationId: mprSegmentationId,
+      collectionId: mprSegmentationId,
       representation: {
         type: csToolsEnums.SegmentationRepresentations.Labelmap,
         data: {
@@ -324,12 +324,11 @@ async function addSegmentationOverlays(
           referencedImageIds: ctVolumeImageIds,
         },
       },
-      config: {
-        label: 'CT MPR Labelmap',
-      },
+      label: 'CT MPR Labelmap',
     },
     {
       segmentationId: petSegmentationId,
+      collectionId: petSegmentationId,
       representation: {
         type: csToolsEnums.SegmentationRepresentations.Labelmap,
         data: {
@@ -337,40 +336,24 @@ async function addSegmentationOverlays(
           referencedImageIds: petStackImageIds,
         },
       },
-      config: {
-        label: 'PET Stack Labelmap',
-      },
+      label: 'PET Stack Labelmap',
     },
   ]);
 
-  await segmentation.addLabelmapRepresentationToViewportMap({
-    [stackViewportId]: [
-      {
-        segmentationId: stackSegmentationId,
-        type: csToolsEnums.SegmentationRepresentations.Labelmap,
-      },
-    ],
-    [mprViewportId]: [
-      {
-        segmentationId: mprSegmentationId,
-        type: csToolsEnums.SegmentationRepresentations.Labelmap,
-        config: {
-          useSliceRendering: true,
-        },
-      },
-    ],
-    [petViewportId]: [
-      {
-        segmentationId: petSegmentationId,
-        type: csToolsEnums.SegmentationRepresentations.Labelmap,
-      },
-    ],
-  });
+  for (const [viewportId, collectionId] of [
+    [stackViewportId, stackSegmentationId],
+    [mprViewportId, mprSegmentationId],
+    [petViewportId, petSegmentationId],
+  ]) {
+    const view = cornerstoneTools.display.forViewport(getViewport(viewportId));
+    view.set({ collections: { [collectionId]: 'edit' } });
+  }
+  cornerstoneTools.display
+    .forViewport(getViewport(mprViewportId))
+    .setStyle('Labelmap', { useSliceRendering: true });
 
-  segmentation.config.style.setStyle(
-    {
-      type: csToolsEnums.SegmentationRepresentations.Labelmap,
-    },
+  cornerstoneTools.display.setStyle(
+    csToolsEnums.SegmentationRepresentations.Labelmap,
     {
       fillAlpha: 0.45,
       fillAlphaInactive: 0.45,

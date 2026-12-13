@@ -268,7 +268,7 @@ interpolation, and visibility.
 
 Segmentations are still added through `@cornerstonejs/tools`. For planar
 volume-slice viewports, labelmaps can use slice rendering by setting
-`config.useSliceRendering`.
+`useSliceRendering` on the view.
 
 ```ts
 import * as cornerstoneTools from '@cornerstonejs/tools';
@@ -290,17 +290,11 @@ segmentation.addSegmentations([
   },
 ]);
 
-await segmentation.addLabelmapRepresentationToViewportMap({
-  CT_AXIAL: [
-    {
-      segmentationId,
-      type: SegmentationRepresentations.Labelmap,
-      config: {
-        useSliceRendering: true,
-      },
-    },
-  ],
-});
+cornerstoneTools.display.forViewport(viewport).setStyle(
+  { segmentationId },
+  { useSliceRendering: true },
+  'Labelmap'
+);
 ```
 
 With `useSliceRendering`, a compatible volume labelmap is rendered through an

@@ -14,6 +14,7 @@ import { triggerSegmentationDataModified } from '../../src/stateManagement/segme
 import { BrushTool, SegmentSelectTool } from '../../src/tools';
 
 // This is for debugging purposes
+const renderingEngineId = 'myRenderingEngine';
 console.warn(
   'Click on index.ts to open source code for this example --------->'
 );
@@ -65,33 +66,22 @@ viewportGrid.appendChild(element2);
 
 content.appendChild(viewportGrid);
 
+function showProjection(visible: boolean) {
+  const mip = cornerstoneTools.display.forViewport({
+    renderingEngineId,
+    viewportId: viewportId2,
+  });
+  mip.setVisible({ segmentationId }, visible);
+}
+
 addButtonToToolbar({
   title: 'Add Labelmap Representation',
-  onClick: () => {
-    segmentation.addLabelmapRepresentationToViewport(viewportId2, [
-      {
-        segmentationId,
-        config: {
-          blendMode: BlendModes.LABELMAP_EDGE_PROJECTION_BLEND,
-        },
-      },
-    ]);
-  },
+  onClick: () => showProjection(true),
 });
 
 addButtonToToolbar({
   title: 'Delete Labelmap Representation',
-  onClick: () => {
-    const representations =
-      segmentation.state.getSegmentationRepresentations(viewportId2);
-
-    if (representations && representations.length > 0) {
-      segmentation.removeSegmentationRepresentation(viewportId2, {
-        segmentationId,
-        type: SegmentationRepresentations.Labelmap,
-      });
-    }
-  },
+  onClick: () => showProjection(false),
 });
 
 /**
@@ -133,7 +123,6 @@ async function run() {
   });
 
   // Instantiate a rendering engine
-  const renderingEngineId = 'myRenderingEngine';
   const renderingEngine = new RenderingEngine(renderingEngineId);
 
   const viewportInputArray = [
@@ -237,31 +226,22 @@ async function run() {
   // The reslice mapper draws outlines in data-texel units (not screen pixels
   // like the legacy volume path), so keep the width at 1 to avoid fat outlines
   // when zoomed in
-  segmentation.config.style.setStyle(
-    {
-      type: csToolsEnums.SegmentationRepresentations.Labelmap,
-      viewportId: viewportId1,
-    },
-    {
-      fillAlpha: 0.0,
-      outlineWidth: 1,
-      activeSegmentOutlineWidthDelta: 0,
-    }
-  );
+  cornerstoneTools.display.forViewport(viewport1).setStyle('Labelmap', {
+    fillAlpha: 0.0,
+    outlineWidth: 1,
+    activeSegmentOutlineWidthDelta: 0,
+  });
 
   // Edge-projection look: the labelmap projects across the same slab as the
   // MIP and only the per-label edges of the projected footprint are drawn
-  segmentation.config.style.setStyle(
-    {
-      type: csToolsEnums.SegmentationRepresentations.Labelmap,
-      viewportId: viewportId2,
-    },
-    {
+  cornerstoneTools.display
+    .forViewport(viewport2)
+    .setStyle('Labelmap', {
+      blendMode: BlendModes.LABELMAP_EDGE_PROJECTION_BLEND,
       fillAlpha: 0.0,
       outlineWidth: 1,
       activeSegmentOutlineWidthDelta: 0,
-    }
-  );
+    });
 
   // Add the segmentations to state
   segmentation.addSegmentations([
@@ -276,9 +256,7 @@ async function run() {
     },
   ]);
 
-  await segmentation.addLabelmapRepresentationToViewport(viewportId1, [
-    { segmentationId },
-  ]);
+  showProjection(false);
 
   triggerSegmentationDataModified(segmentationId);
 }

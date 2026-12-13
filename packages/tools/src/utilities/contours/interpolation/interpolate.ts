@@ -1,3 +1,6 @@
+import { interpolationContours } from './interpolationContours';
+import { captureRevision } from '../../captureRevision';
+import { annotationEntry, guard } from '../../../display/targets';
 import { eventTarget, triggerEvent, utilities } from '@cornerstonejs/core';
 import type { Types } from '@cornerstonejs/core';
 import { vec3 } from 'gl-matrix';
@@ -12,12 +15,7 @@ import * as annotationState from '../../../stateManagement/annotation';
 import selectHandles from './selectHandles';
 import updateChildInterpolationUID from './updateChildInterpolationUID';
 import { createPolylineHole } from '../../contourSegmentation';
-import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
-
-const cs3dLogger = cornerstoneUtilities.logger.toolsLog.getLogger(
-  'utilities.contours.interpolation.interpolate'
-);
-
+import { modeFor } from '../../../display/settings';
 const { PointsManager } = utilities;
 
 /**
@@ -53,7 +51,20 @@ function interpolate(viewportData: InterpolationViewportData) {
     return;
   }
   const { isInterpolationUpdate, annotation } = viewportData;
+  const current = captureRevision(
+    { annotationUID: annotation.annotationUID },
+    viewportData.viewport
+  );
   queueMicrotask(() => {
+    const entry = annotationEntry(annotation.annotationUID);
+    if (
+      !current() ||
+      !viewportData.interpolationUID ||
+      entry?.data() !== annotation ||
+      modeFor(viewportData.viewport, entry.collectionId) !== 'edit' ||
+      !guard(entry)
+    )
+      return;
     try {
       if (isInterpolationUpdate) {
         annotation.isInterpolationUpdate = true;
@@ -78,7 +89,8 @@ function interpolate(viewportData: InterpolationViewportData) {
  */
 function startInterpolation(viewportData: InterpolationViewportData) {
   const { annotation: toolData } = viewportData;
-  updateChildInterpolationUID(toolData);
+  if (!updateChildInterpolationUID(toolData)) return;
+  viewportData.interpolationUID = toolData.interpolationUID;
   const { interpolationData, interpolationList } =
     findAnnotationsForInterpolation(toolData, viewportData) || {};
 
@@ -86,6 +98,23 @@ function startInterpolation(viewportData: InterpolationViewportData) {
     return;
   }
 
+  // A protected intermediate ring must not leave half an interpolation in state.
+  for (const pair of interpolationList) {
+    for (const index of pair?.list ?? []) {
+      const existing = interpolationData.get(index)?.[0];
+      if (existing && !guard(annotationEntry(existing.annotationUID), true))
+        return;
+      const source = interpolationData.get(pair.pair[0])[0];
+      if (source.parentAnnotationUID && !existing) {
+        const parent = _findExistingAnnotation(
+          annotationState.state.getAnnotation(source.parentAnnotationUID),
+          index,
+          viewportData
+        );
+        if (!parent || !guard(annotationEntry(parent.annotationUID))) return;
+      }
+    }
+  }
   const eventData = {
     toolName: toolData.metadata.toolName,
     toolType: toolData.metadata.toolName,
@@ -146,7 +175,6 @@ function _linearlyInterpolateBetween(
   const annotation1 = interpolationData.get(annotationPair[1])[0];
   const c1 = _generateClosedContour(annotation0.data.contour.polyline);
   const c2 = _generateClosedContour(annotation1.data.contour.polyline);
-  cs3dLogger.warn('annotation0=', annotation0);
 
   const { c1Interp, c2Interp } = _generateInterpolationContourPair(c1, c2);
   c1Interp.kIndex = annotationPair[0];
@@ -256,37 +284,35 @@ function _addInterpolatedContour(
   if (!viewRef) {
     throw new Error(`Can't find slice ${sliceIndex}`);
   }
-  Object.assign(interpolatedAnnotation.metadata, viewRef);
-  annotationState.state.addAnnotation(interpolatedAnnotation, viewport.element);
+  Object.assign(interpolatedAnnotation.metadata, viewRef, { sliceIndex });
+  const { parentAnnotationUID } = referencedToolData;
+  const parent =
+    parentAnnotationUID &&
+    _findExistingAnnotation(
+      annotationState.state.getAnnotation(parentAnnotationUID),
+      sliceIndex,
+      eventData
+    );
+  if (
+    parentAnnotationUID &&
+    (!parent || !guard(annotationEntry(parent.annotationUID)))
+  )
+    return;
+  if (
+    !annotationState.state.addAnnotation(interpolatedAnnotation, { viewport })
+  )
+    return;
+  if (parent) createPolylineHole(viewport, parent, interpolatedAnnotation);
   referencedToolData.onInterpolationComplete?.(
     interpolatedAnnotation,
     referencedToolData
   );
-
-  const { parentAnnotationUID } = referencedToolData;
-  if (parentAnnotationUID) {
-    const parentReferenced =
-      annotationState.state.getAnnotation(parentAnnotationUID);
-    const parentAnnotation = _findExistingAnnotation(
-      parentReferenced,
-      sliceIndex,
-      eventData
-    );
-    createPolylineHole(viewport, parentAnnotation, interpolatedAnnotation);
-  }
 }
 
-/**
- * Finds an existing annotation on the given slide, with the interpolation UID as
- * specified in the referenced tool data.
- */
 function _findExistingAnnotation(referencedToolData, sliceIndex, eventData) {
   const { viewport } = eventData;
-  const annotations = annotationState.state.getAnnotations(
-    referencedToolData.metadata.toolName,
-    viewport.element
-  );
-
+  if (!referencedToolData) return;
+  const annotations = interpolationContours(viewport, referencedToolData);
   for (let i = 0; i < annotations.length; i++) {
     const annotation = annotations[i] as InterpolationROIAnnotation;
     if (
@@ -320,6 +346,11 @@ function _editInterpolatedContour(
     eventData
   );
 
+  if (
+    !oldAnnotationData ||
+    !guard(annotationEntry(oldAnnotationData.annotationUID))
+  )
+    return;
   const points = interpolated3DPoints.points;
   const interpolatedAnnotation = createPolylineToolData(
     points,
@@ -330,7 +361,9 @@ function _editInterpolatedContour(
   Object.assign(oldAnnotationData, {
     metadata: interpolatedAnnotation.metadata,
     data: interpolatedAnnotation.data,
+    invalidated: true,
   });
+  annotationEntry(oldAnnotationData.annotationUID).revision++;
 }
 
 /**

@@ -5,7 +5,10 @@ import { getSegmentationRepresentation } from '../../../../stateManagement/segme
 import type { InitializedOperationData } from '../BrushStrategy';
 
 function resolveOverwriteSegmentIndices(
-  operationData: InitializedOperationData
+  operationData: Pick<
+    InitializedOperationData,
+    'segmentationId' | 'segmentIndex' | 'viewport' | 'segmentsLocked'
+  >
 ): number[] {
   const { segmentationId, segmentIndex, segmentsLocked, viewport } =
     operationData;
@@ -32,7 +35,7 @@ function resolveOverwriteSegmentIndices(
     return allSegmentIndices;
   }
 
-  const representation = getSegmentationRepresentation(viewport.id, {
+  const representation = getSegmentationRepresentation(viewport, {
     segmentationId,
     type: SegmentationRepresentations.Labelmap,
   });

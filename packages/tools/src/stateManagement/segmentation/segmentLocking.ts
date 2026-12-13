@@ -1,37 +1,5 @@
 import { getSegmentation } from '../../stateManagement/segmentation/getSegmentation';
-import type { Segmentation } from '../../types';
-import { setAnnotationLocked } from '../annotation/annotationLocking';
-import { triggerSegmentationModified } from './triggerSegmentationEvents';
-import { getAnnotationsUIDMapFromSegmentation } from './utilities';
-
-/**
- * Set the locked status of every annotation in a segment.
- * @param segmentation - The segmentation to set the locked status for.
- * @param segmentIndex - The index of the segment to set the locked status for.
- * @param locked - The locked status to set.
- */
-function _setContourSegmentationSegmentAnnotationsLocked(
-  segmentation: Segmentation,
-  segmentIndex: number,
-  locked: boolean
-) {
-  const annotationUIDsMap = getAnnotationsUIDMapFromSegmentation(
-    segmentation.segmentationId
-  );
-
-  if (!annotationUIDsMap) {
-    return;
-  }
-
-  const annotationUIDs = annotationUIDsMap.get(segmentIndex);
-  if (!annotationUIDs) {
-    return;
-  }
-
-  annotationUIDs.forEach((annotationUID) => {
-    setAnnotationLocked(annotationUID, locked);
-  });
-}
+import { getEntry, protectedBy } from '../../display/targets';
 
 /**
  * Get the locked status for a segment index in a segmentation
@@ -52,39 +20,10 @@ function isSegmentIndexLocked(
   }
 
   const { segments } = segmentation;
-  return segments?.[segmentIndex]?.locked === true;
-}
-
-/**
- * Set the locked status of a segment index in a segmentation
- * @param segmentationId - The id of the segmentation whose segment
- * index is being modified.
- * @param segmentIndex - The index of the segment to lock/unlock.
- */
-function setSegmentIndexLocked(
-  segmentationId: string,
-  segmentIndex: number,
-  locked = true
-): void {
-  const segmentation = getSegmentation(segmentationId);
-
-  if (!segmentation) {
-    throw new Error(`No segmentation state found for ${segmentationId}`);
-  }
-
-  const { segments } = segmentation;
-
-  segments[segmentIndex].locked = locked;
-
-  if (segmentation?.representationData?.Contour) {
-    _setContourSegmentationSegmentAnnotationsLocked(
-      segmentation,
-      segmentIndex,
-      locked
-    );
-  }
-
-  triggerSegmentationModified(segmentationId);
+  const entry = segmentIndex > 0 && getEntry({ segmentationId, segmentIndex });
+  return entry
+    ? protectedBy(entry, 'locked') || protectedBy(entry, 'readOnly')
+    : segments?.[segmentIndex]?.locked === true;
 }
 
 /**
@@ -101,10 +40,10 @@ function getLockedSegmentIndices(segmentationId: string): number[] | [] {
   }
 
   const { segments } = segmentation;
-  const lockedSegmentIndices = Object.keys(segments).filter(
-    (segmentIndex) => segments[segmentIndex].locked
+  const lockedSegmentIndices = Object.keys(segments).filter((segmentIndex) =>
+    isSegmentIndexLocked(segmentationId, Number(segmentIndex))
   );
   return lockedSegmentIndices.map((segmentIndex) => parseInt(segmentIndex));
 }
 
-export { isSegmentIndexLocked, setSegmentIndexLocked, getLockedSegmentIndices };
+export { isSegmentIndexLocked, getLockedSegmentIndices };

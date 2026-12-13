@@ -185,11 +185,9 @@ async function run() {
 
   viewport3d.render();
 
-  await segmentation.addSurfaceRepresentationToViewport(viewportId2, [
-    {
-      segmentationId,
-    },
-  ]);
+  cornerstoneTools.display
+    .forViewport(renderingEngine.getViewport(viewportId2))
+    .set({ representation: 'Surface' });
 
   setTimeout(() => {
     viewport3d.setViewState({ parallelScale: 100 });

@@ -72,20 +72,19 @@ function makeSegmentation(overrides: Partial<Segmentation> = {}): Segmentation {
     segmentationId: 'seg-1',
     label: 'seg-1',
     cachedStats: {},
+    activeSegmentIndex: 1,
     segments: {
       1: {
         segmentIndex: 1,
         label: '1',
         locked: false,
         cachedStats: {},
-        active: true,
       },
       2: {
         segmentIndex: 2,
         label: '2',
         locked: false,
         cachedStats: {},
-        active: false,
       },
     },
     representationData: {
@@ -437,13 +436,13 @@ describe('LabelmapImageReferenceResolver', () => {
 
     it('falls back to first resolved image when no active binding exists', () => {
       const segmentation = makeSegmentation({
+        activeSegmentIndex: undefined,
         segments: {
           1: {
             segmentIndex: 1,
             label: '1',
             locked: false,
             cachedStats: {},
-            active: false,
           },
         },
       } as never);

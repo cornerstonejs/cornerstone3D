@@ -1,3 +1,4 @@
+import { viewportKey } from '../viewportKey';
 import type { Types } from '@cornerstonejs/core';
 import {
   getRenderingEngine,
@@ -22,6 +23,8 @@ type auxiliaryEvent = {
 };
 
 export type SynchronizerOptions = {
+  /** Pausing a target for drawing also pauses playback on sources that move it. */
+  synchronizesPosition?: boolean;
   auxiliaryEvents?: auxiliaryEvent[];
   eventSource?: eventSource;
   viewFraming?: Types.ViewFramingSelector;
@@ -43,11 +46,12 @@ class Synchronizer {
   private _eventHandler: ISynchronizerEventHandler;
   private _eventListener: EventListenerOrEventListenerObject;
   private _eventSource: eventSource;
-  private _ignoreFiredEvents: boolean;
+  private _dispatching = false;
+  private _loading?: { source: Types.IViewportId; latest?: Event };
   private _sourceViewports: Array<Types.IViewportId>;
   /**
    * The element of each source viewport whose events the synchronizer
-   * listens to, by `renderingEngineId:viewportId`. A source that is not
+   * listens to, by engine and viewport ID. A source that is not
    * enabled yet has none until its ELEMENT_ENABLED.
    */
   private _sourceElements = new Map<string, HTMLDivElement>();
@@ -74,7 +78,6 @@ class Synchronizer {
     this._eventName = eventName;
     this._eventHandler = eventHandler;
     this._eventListener = this._onEvent.bind(this);
-    this._ignoreFiredEvents = false;
     this._sourceViewports = [];
     this._targetViewports = [];
     this._options = options || {};
@@ -91,6 +94,10 @@ class Synchronizer {
    */
   public isDisabled(): boolean {
     return !this._enabled || !this._hasSourceElements();
+  }
+
+  public get synchronizesPosition(): boolean {
+    return this._options.synchronizesPosition === true;
   }
 
   /**
@@ -133,6 +140,7 @@ class Synchronizer {
    */
   public setEnabled(enabled: boolean) {
     this._enabled = enabled;
+    if (!enabled && this._loading) this._loading.latest = undefined;
   }
 
   /**
@@ -184,7 +192,8 @@ class Synchronizer {
       return;
     }
 
-    this._sourceViewports.push(viewportInfo);
+    const { renderingEngineId, viewportId } = viewportInfo;
+    this._sourceViewports.push({ renderingEngineId, viewportId });
     this._listenToSource(viewportInfo);
     this._updateElementHandlers();
   }
@@ -247,7 +256,8 @@ class Synchronizer {
       return;
     }
 
-    this._sourceViewports.splice(index, 1);
+    const [removed] = this._sourceViewports.splice(index, 1);
+    if (this._loading?.source === removed) this._loading.latest = undefined;
     this._stopListeningToSource(viewportInfo);
     this._updateElementHandlers();
   }
@@ -293,12 +303,21 @@ class Synchronizer {
     sourceViewport: Types.IViewportId,
     sourceEvent: Event
   ): void {
-    if (this.isDisabled() || this._ignoreFiredEvents) {
+    if (this.isDisabled() || this._dispatching) return;
+
+    // Keep up with rapid scrolling while the target is loading. Events from
+    // the target are feedback and must not move the original source.
+    if (this._loading) {
+      if (
+        this.synchronizesPosition &&
+        this._loading.source === sourceViewport
+      ) {
+        this._loading.latest = sourceEvent;
+      }
       return;
     }
 
-    this._ignoreFiredEvents = true;
-
+    this._dispatching = true;
     const promises = [];
     try {
       for (let i = 0; i < this._targetViewports.length; i++) {
@@ -319,8 +338,6 @@ class Synchronizer {
           this._options
         );
 
-        // if the result is a promise, then add it to the list of promises
-        // to wait for before setting _ignoreFiredEvents to false
         if (result instanceof Promise) {
           promises.push(result);
         }
@@ -328,20 +345,20 @@ class Synchronizer {
     } catch (ex) {
       cs3dLogger.warn(`Synchronizer, for: ${this._eventName}`, ex);
     } finally {
+      this._dispatching = false;
       if (promises.length) {
+        this._loading = { source: sourceViewport };
         Promise.allSettled(promises).then(() => {
-          this._ignoreFiredEvents = false;
+          const { latest } = this._loading;
+          this._loading = undefined;
+          if (latest) this.fireEvent(sourceViewport, latest);
         });
-      } else {
-        this._ignoreFiredEvents = false;
       }
     }
   }
 
   private _onEvent = (evt: Event): void => {
-    if (this._ignoreFiredEvents === true) {
-      return;
-    }
+    if (this._dispatching) return;
 
     // If no target viewports, then return immediately, this is useful
     // when switching between layouts, when previous layout has disabled
@@ -361,26 +378,11 @@ class Synchronizer {
       return;
     }
 
-    const { renderingEngineId, viewportId } = enabledElement;
-
-    // If the viewport has been removed from the synchronizer before the event is
-    // fired, then return immediately.
-    if (
-      !_containsViewport(this._sourceViewports, {
-        renderingEngineId,
-        viewportId,
-      })
-    ) {
-      return;
-    }
-
-    this.fireEvent(
-      {
-        renderingEngineId,
-        viewportId,
-      },
-      evt
-    );
+    const source =
+      this._sourceViewports[
+        _getViewportIndex(this._sourceViewports, enabledElement)
+      ];
+    if (source) this.fireEvent(source, evt);
   };
 
   private _hasSourceElements(): boolean {
@@ -411,7 +413,7 @@ class Synchronizer {
       target.addEventListener(name, this._eventListener);
     });
 
-    this._sourceElements.set(_getViewportKey(viewportInfo), element);
+    this._sourceElements.set(viewportKey(viewportInfo), element);
   }
 
   /**
@@ -420,7 +422,7 @@ class Synchronizer {
    * never enabled has none.
    */
   private _stopListeningToSource(viewportInfo: Types.IViewportId): void {
-    const key = _getViewportKey(viewportInfo);
+    const key = viewportKey(viewportInfo);
     const element = this._sourceElements.get(key);
 
     if (!element) {
@@ -451,7 +453,7 @@ class Synchronizer {
 
     if (
       !_containsViewport(this._sourceViewports, viewportInfo) ||
-      this._sourceElements.has(_getViewportKey(viewportInfo))
+      this._sourceElements.has(viewportKey(viewportInfo))
     ) {
       return;
     }
@@ -504,14 +506,6 @@ class Synchronizer {
       );
     }
   }
-}
-
-/** The key of a viewport in `_sourceElements`. */
-function _getViewportKey({
-  renderingEngineId,
-  viewportId,
-}: Types.IViewportId): string {
-  return `${renderingEngineId}:${viewportId}`;
 }
 
 function _getViewportIndex(

@@ -1,8 +1,9 @@
 import type { Types } from '@cornerstonejs/core';
 import { cache } from '@cornerstonejs/core';
 import { getSegmentation } from '../getSegmentation';
-import { updateStackSegmentationState } from '../helpers/updateStackSegmentationState';
-import type { LabelmapSegmentationDataVolume } from '../../../types/LabelmapTypes';
+import { ensureLabelmapState, syncLegacyLabelmapData } from '../labelmapModel';
+import { triggerSegmentationModified } from '../triggerSegmentationEvents';
+import { guard, segmentationEntry } from '../../../display/targets';
 import { getDynamicLabelmapImageIds } from '../labelmapModel/dynamicLabelmapVolume';
 
 /** The labelmap images of a volume; every dimension group of a 4D labelmap. */
@@ -24,32 +25,32 @@ export async function computeStackLabelmapFromVolume({
   return { imageIds: getStackImageIds(segmentationVolume) };
 }
 
-// Updated original function to call the new separate functions
-export function convertVolumeToStackLabelmap({
+/** Expose every frame on the primary layer without changing other layers. */
+export async function convertVolumeToStackLabelmap({
   segmentationId,
   options,
 }: {
   segmentationId: string;
-  options?: {
-    viewportId: string;
-    newSegmentationId?: string;
-    removeOriginal?: boolean;
-  };
-}): Promise<void> {
+  options?: { removeOriginal?: boolean };
+}): Promise<boolean> {
   const segmentation = getSegmentation(segmentationId);
-
-  if (!segmentation) {
-    return;
+  const entry = segmentationEntry(segmentationId);
+  if (!segmentation || !entry || !guard(entry, true)) return false;
+  const state = ensureLabelmapState(segmentation);
+  const layer = state?.labelmaps[state.primaryLabelmapId];
+  const volume = layer?.volumeId && cache.getVolume(layer.volumeId);
+  if (!volume) return false;
+  const imageIds = getStackImageIds(volume);
+  if (!imageIds?.length) return false;
+  layer.imageIds = imageIds.slice();
+  if (options?.removeOriginal) {
+    const { volumeId } = layer;
+    delete layer.volumeId;
+    layer.storageKind = 'stack';
+    cache.removeVolumeLoadObject(volumeId);
   }
-
-  const { volumeId } = segmentation.representationData
-    .Labelmap as LabelmapSegmentationDataVolume;
-  const segmentationVolume = cache.getVolume(volumeId) as Types.IImageVolume;
-
-  return updateStackSegmentationState({
-    segmentationId,
-    viewportId: options.viewportId,
-    imageIds: getStackImageIds(segmentationVolume),
-    options,
-  });
+  syncLegacyLabelmapData(segmentation);
+  entry.revision++;
+  triggerSegmentationModified(segmentationId);
+  return true;
 }

@@ -1,6 +1,9 @@
 import { SegmentationRepresentations } from '../../enums';
 import { getViewportContourCutsState } from '../../tools/displayTools/Contour/contourCuts';
-import { getSegmentationRepresentation } from './getSegmentationRepresentation';
+import { uniqueViewport } from '../../display/mounted';
+import { segmentationEntry } from '../../display/targets';
+import { scopeContext } from '../../display/scope';
+import { describe } from '../../display/evaluation';
 
 /**
  * Whether the cuts of a contour segmentation are all drawn on a viewport,
@@ -31,19 +34,21 @@ import { getSegmentationRepresentation } from './getSegmentationRepresentation';
  * @returns `'pending'` or `'complete'`.
  */
 function getContourCutsState(
-  viewportId: string,
+  viewportId: string | import('@cornerstonejs/core').Types.IViewport,
   segmentationId: string
 ): 'pending' | 'complete' {
+  const viewport =
+    typeof viewportId === 'string' ? uniqueViewport(viewportId) : viewportId;
+  const entry = segmentationEntry(segmentationId);
+  if (!viewport || !entry) return 'complete';
+  const info = describe(scopeContext(viewport), entry);
   if (
-    !getSegmentationRepresentation(viewportId, {
-      segmentationId,
-      type: SegmentationRepresentations.Contour,
-    })
-  ) {
+    !info.visible ||
+    info.representation !== SegmentationRepresentations.Contour
+  )
     return 'complete';
-  }
 
-  return getViewportContourCutsState(viewportId, segmentationId);
+  return getViewportContourCutsState(viewport, segmentationId);
 }
 
 export { getContourCutsState };

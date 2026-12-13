@@ -18,22 +18,15 @@ import {
  * @returns The actor entry if found, undefined otherwise.
  */
 function getActorEntry(
-  viewportId: string,
+  viewportId: string | Types.IViewport,
   segmentationId: string,
   filterFn: (actor: Types.ActorEntry) => boolean
 ): Types.ActorEntry | undefined {
-  const enabledElement = getEnabledElementByViewportId(viewportId);
-
-  if (!enabledElement) {
-    return;
-  }
-
-  const { renderingEngine, viewport } = enabledElement;
-
-  if (!renderingEngine || !viewport) {
-    return;
-  }
-
+  const viewport =
+    typeof viewportId === 'string'
+      ? getEnabledElementByViewportId(viewportId)?.viewport
+      : viewportId;
+  if (!viewport) return;
   const actors = (viewport as PlanarViewport | VolumeViewport3D).getActors();
   const filteredActors = actors.filter(filterFn);
 
@@ -48,21 +41,14 @@ function getActorEntry(
  * @returns The actor entry if found, undefined otherwise.
  */
 function getActorEntries(
-  viewportId: string,
+  viewportId: string | Types.IViewport,
   filterFn: (actor: Types.ActorEntry) => boolean
 ): Types.ActorEntry[] | undefined {
-  const enabledElement = getEnabledElementByViewportId(viewportId);
-
-  if (!enabledElement) {
-    return;
-  }
-
-  const { renderingEngine, viewport } = enabledElement;
-
-  if (!renderingEngine || !viewport) {
-    return;
-  }
-
+  const viewport =
+    typeof viewportId === 'string'
+      ? getEnabledElementByViewportId(viewportId)?.viewport
+      : viewportId;
+  if (!viewport) return;
   const actors = (viewport as PlanarViewport | VolumeViewport3D).getActors();
   const filteredActors = actors.filter(filterFn);
 
@@ -76,7 +62,7 @@ function getActorEntries(
  * @returns The UID of the labelmap actor if found, undefined otherwise.
  */
 export function getLabelmapActorUID(
-  viewportId: string,
+  viewportId: string | Types.IViewport,
   segmentationId: string
 ): string | undefined {
   const actorEntry = getLabelmapActorEntry(viewportId, segmentationId);
@@ -90,7 +76,7 @@ export function getLabelmapActorUID(
  * @returns The labelmap actor entry if found, undefined otherwise.
  */
 export function getLabelmapActorEntries(
-  viewportId: string,
+  viewportId: string | Types.IViewport,
   segmentationId: string
 ) {
   return getActorEntries(viewportId, (actor) =>
@@ -107,7 +93,7 @@ export function getLabelmapActorEntries(
  * @returns The labelmap actor entry if found, undefined otherwise.
  */
 export function getLabelmapActorEntry(
-  viewportId: string,
+  viewportId: string | Types.IViewport,
   segmentationId: string,
   referencedId?: string
 ) {
@@ -133,7 +119,7 @@ export function getLabelmapActorEntry(
  * @returns The surface actor entry if found, undefined otherwise.
  */
 export function getSurfaceActorEntry(
-  viewportId: string,
+  viewportId: string | Types.IViewport,
   segmentationId: string,
   segmentIndex?: number | string
 ): Types.ActorEntry | undefined {
@@ -141,7 +127,10 @@ export function getSurfaceActorEntry(
     segmentationId,
     segmentIndex
   );
-  const viewport = getEnabledElementByViewportId(viewportId)?.viewport;
+  const viewport =
+    typeof viewportId === 'string'
+      ? getEnabledElementByViewportId(viewportId)?.viewport
+      : viewportId;
 
   if (viewport && showsSurfacesAsSliceProps(viewport)) {
     return getSurfaceSlicePropEntry(viewport, representationUID);

@@ -95,75 +95,27 @@ content.append(instructions);
 
 // ============================= //
 
+function setBoundary(field: 'start' | 'end') {
+  const [uid] = selection.getAnnotationsSelectedByToolName(
+    CircleROIStartEndThresholdTool.toolName
+  );
+  if (!uid) return;
+  const record = annotation.state.getAnnotation(uid);
+  const viewport =
+    record && cornerstoneTools.utilities.getViewportForAnnotation(record);
+  const point = viewport?.getViewReference()?.cameraFocalPoint;
+  if (point)
+    annotation.state.setSliceRange(uid, { [field]: point }, { viewport });
+}
+
 addButtonToToolbar({
   title: 'Set Start Slice',
-  onClick: () => {
-    const selectedAnnotationUIDs = selection.getAnnotationsSelectedByToolName(
-      CircleROIStartEndThresholdTool.toolName
-    ) as Array<string>;
-
-    if (!selectedAnnotationUIDs) {
-      throw new Error('No annotation selected ');
-    }
-
-    const annotationUID = selectedAnnotationUIDs[0];
-    const annotation = cornerstoneTools.annotation.state.getAnnotation(
-      annotationUID
-    ) as cornerstoneTools.Types.ToolSpecificAnnotationTypes.RectangleROIStartEndThresholdAnnotation;
-
-    if (!annotation) {
-      return;
-    }
-
-    const { renderingEngine, viewportId } = annotation.metadata.enabledElement;
-    const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
-
-    // get the current focalpoint
-    const focalPointToStart = viewport
-      .getResolvedView()
-      ?.toICamera().focalPoint;
-    annotation.data.startCoordinate = focalPointToStart;
-
-    // IMPORTANT: invalidate the toolData for the cached stat to get updated
-    // and re-calculate the projection points
-    annotation.invalidated = true;
-    viewport.render();
-  },
+  onClick: () => setBoundary('start'),
 });
 
 addButtonToToolbar({
   title: 'Set End Slice',
-  onClick: () => {
-    const selectedAnnotationUIDs = selection.getAnnotationsSelectedByToolName(
-      CircleROIStartEndThresholdTool.toolName
-    ) as Array<string>;
-
-    if (!selectedAnnotationUIDs) {
-      throw new Error('No annotation selected ');
-    }
-
-    const annotationUID = selectedAnnotationUIDs[0];
-    const annotation = cornerstoneTools.annotation.state.getAnnotation(
-      annotationUID
-    ) as cornerstoneTools.Types.ToolSpecificAnnotationTypes.RectangleROIStartEndThresholdAnnotation;
-
-    if (!annotation) {
-      return;
-    }
-
-    const { renderingEngine, viewportId } = annotation.metadata.enabledElement;
-    const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
-
-    // get the current focalpoint
-    const focalPointToEnd = viewport.getResolvedView()?.toICamera().focalPoint;
-    annotation.data.endCoordinate = focalPointToEnd;
-
-    // IMPORTANT: invalidate the toolData for the cached stat to get updated
-    // and re-calculate the projection points
-    annotation.invalidated = true;
-
-    viewport.render();
-  },
+  onClick: () => setBoundary('end'),
 });
 
 addButtonToToolbar({
@@ -360,16 +312,6 @@ async function run() {
       viewport.setDisplaySetAppearance(displaySetId, ctPresentation());
     })
   );
-
-  viewportIds.map(async (viewportId) => {
-    // Add the segmentation representation to the toolgroup
-    await segmentation.addSegmentationRepresentations(viewportId, [
-      {
-        segmentationId,
-        type: csToolsEnums.SegmentationRepresentations.Labelmap,
-      },
-    ]);
-  });
 
   // Render the image
   renderingEngine.renderViewports([viewportId1, viewportId2, viewportId3]);

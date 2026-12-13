@@ -11,15 +11,16 @@ const onSegmentationDataModified = function (
   evt: SegmentationDataModifiedEventType
 ): void {
   const { segmentationId } = evt.detail;
-  const { representationData } = getSegmentation(segmentationId);
+  const mask = getSegmentation(segmentationId);
+  if (!mask) return;
+  const { representationData } = mask;
 
   if (representationData.Labelmap) {
     onLabelmapSegmentationDataModified(evt);
   }
 
-  if (representationData.Contour) {
+  if (!evt.detail.voxelsUnchanged)
     updateContourCutsOfModifiedSegmentation(segmentationId);
-  }
 
   // Data modifications stream in at brush-stroke frequency; this trigger
   // renders cheap viewports live and defers projection-heavy ones (labelmap

@@ -17,6 +17,7 @@ import {
 } from '../../../../utils/demo/helpers';
 
 // This is for debugging purposes
+const renderingEngineId = 'myRenderingEngine';
 console.debug(
   'Click on index.ts to open source code for this example --------->'
 );
@@ -73,14 +74,9 @@ let viewportId;
 addToggleButtonToToolbar({
   title: 'Hide All Segments',
   onClick: (toggle) => {
-    segmentation.config.visibility.setSegmentationRepresentationVisibility(
-      viewportId,
-      {
-        segmentationId,
-        type: csToolsEnums.SegmentationRepresentations.Contour,
-      },
-      !toggle
-    );
+    cornerstoneTools.display
+      .forViewport({ renderingEngineId, viewportId })
+      .setVisible({ segmentationId }, !toggle);
   },
 });
 
@@ -88,15 +84,9 @@ addToggleButtonToToolbar({
   title: 'Hide Red Segment',
   onClick: (toggle) => {
     const segmentIndex = 1;
-    segmentation.config.visibility.setSegmentIndexVisibility(
-      viewportId,
-      {
-        segmentationId,
-        type: csToolsEnums.SegmentationRepresentations.Contour,
-      },
-      segmentIndex,
-      !toggle
-    );
+    cornerstoneTools.display
+      .forViewport({ renderingEngineId, viewportId })
+      .setVisible({ segmentationId, segmentIndex }, !toggle);
   },
 });
 
@@ -104,15 +94,9 @@ addToggleButtonToToolbar({
   title: 'Hide Green Segment',
   onClick: (toggle) => {
     const segmentIndex = 2;
-    segmentation.config.visibility.setSegmentIndexVisibility(
-      viewportId,
-      {
-        segmentationId,
-        type: csToolsEnums.SegmentationRepresentations.Contour,
-      },
-      segmentIndex,
-      !toggle
-    );
+    cornerstoneTools.display
+      .forViewport({ renderingEngineId, viewportId })
+      .setVisible({ segmentationId, segmentIndex }, !toggle);
   },
 });
 
@@ -121,10 +105,8 @@ addSliderToToolbar({
   range: [0.1, 10],
   defaultValue: 4,
   onSelectedValueChange: (value) => {
-    segmentation.config.style.setStyle(
-      {
-        type: csToolsEnums.SegmentationRepresentations.Contour,
-      },
+    cornerstoneTools.display.setStyle(
+      csToolsEnums.SegmentationRepresentations.Contour,
       {
         outlineWidth: Number(value),
       }
@@ -132,7 +114,7 @@ addSliderToToolbar({
   },
 });
 
-async function addSegmentationsToState() {
+async function addSegmentationsToState(imageIds: string[]) {
   // load the contour data
 
   const geometryIds =
@@ -148,7 +130,8 @@ async function addSegmentationsToState() {
         // The actual segmentation data, in the case of contour geometry
         // this is a reference to the geometry data
         data: {
-          geometryIds: geometryIds,
+          geometryIds,
+          referencedImageIds: imageIds,
         },
       },
     },
@@ -213,10 +196,9 @@ async function run() {
   });
 
   // Add some segmentations based on the source data volume
-  await addSegmentationsToState();
+  await addSegmentationsToState(imageIds);
 
   // Instantiate a rendering engine
-  const renderingEngineId = 'myRenderingEngine';
   const renderingEngine = new RenderingEngine(renderingEngineId);
 
   // Create the viewports
@@ -250,14 +232,6 @@ async function run() {
   await renderingEngine
     .getViewport<PlanarViewport>(viewportId)
     .setDisplaySets({ displaySetId });
-
-  // Add the segmentation representation to the viewport
-  await segmentation.addSegmentationRepresentations(viewportId, [
-    {
-      segmentationId,
-      type: csToolsEnums.SegmentationRepresentations.Contour,
-    },
-  ]);
 
   // Render the image
   renderingEngine.render();

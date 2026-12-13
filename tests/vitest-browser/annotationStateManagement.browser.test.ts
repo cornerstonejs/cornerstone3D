@@ -1,5 +1,5 @@
 // State-based tests pinning the contracts of the `cornerstoneTools.annotation`
-// namespace (state, selection, locking, visibility) plus the annotation event
+// namespace (state and selection) and the public display API plus the annotation event
 // surface and JSON persistence, driven against a BaseViewport (PLANAR)
 // harness viewport. Black box: every assertion goes through the public
 // `@cornerstonejs/tools` / `@cornerstonejs/core` exports, DOM state, and
@@ -22,31 +22,8 @@
 //     dispatches it on the viewport `element` (see
 //     stateManagement/annotation/AnnotationRenderingEngine.ts).
 //
-// Two non-obvious, verified-empirically behaviors that shape several tests
-// below (see the final report for the full writeup):
-//   - Drawing a NEW annotation auto-selects it: mouseDownActivate.ts calls
-//     `setAnnotationSelected(annotation.annotationUID)` (preserveSelected
-//     defaults to false) right after `activeTool.addNewAnnotation(...)`
-//     returns, so the most-recently-drawn annotation is always the sole
-//     selected one, and any handle-drag manipulation re-fires the same
-//     select (see mouseDown.ts `toggleAnnotationSelection`).
-//   - `addAnnotation`'s target manager has a permanently-installed
-//     preprocessing hook (packages/tools/src/stateManagement/annotation/
-//     resetAnnotationManager.ts, wired at module load via
-//     `defaultManager.setPreprocessingFn`) that ACTIVELY OVERWRITES a
-//     just-added annotation's `isLocked`/`isVisible` flags from the current
-//     `locking`/`visibility` UID stores, regardless of what value the
-//     incoming object already carried. `isSelected` has no equivalent hook,
-//     so it is left exactly as the incoming object had it. This asymmetry
-//     is pinned in test 7.
-//
-// `cornerstoneTools.annotation` public surface (verified from
-// packages/tools/src/stateManagement/annotation/index.ts): `state` (spread of
-// annotationState.ts + helpers/state.ts + resetAnnotationManager),
-// `selection` (annotationSelection.ts), `locking` (annotationLocking.ts),
-// `visibility` (annotationVisibility.ts), `config` (style/font helpers, not
-// exercised here). Exact function names used below were read directly off
-// those modules' `export {}` blocks, not guessed.
+// A mouse gesture selects the new or manipulated annotation. Hiding it
+// for the page clears selection. Viewport-local visibility is independent.
 import { afterEach, describe, expect, test } from 'vitest';
 import type { Types } from '@cornerstonejs/core';
 import { eventTarget } from '@cornerstonejs/core';
@@ -59,7 +36,7 @@ import {
   type ToolsContext,
 } from './harness';
 
-const { LengthTool, annotation } = cornerstoneTools;
+const { LengthTool, annotation, display } = cornerstoneTools;
 const { Events: ToolsEvents } = cornerstoneTools.Enums;
 const { filterAnnotationsForDisplay } = cornerstoneTools.utilities.planar;
 
@@ -86,39 +63,8 @@ afterEach(() => {
   active?.cleanup();
   active = null;
 
-  // Selection/locking/visibility are UID-keyed module-level Sets, entirely
-  // separate from the annotation manager that `cleanup()` above resets via
-  // `removeAllAnnotations()` -- they are NOT reset by
-  // `cornerstoneTools.destroy()`/`init()` either. Reset them defensively so
-  // no test's selection/lock/visibility state can leak into the next one
-  // (shared-context hard constraint 8: every test independent).
-  //
-  // Each call is independently try/caught: `annotationVisibility.ts`'s
-  // internal `show()`/`hide()` helpers (unlike `lock()`/`unlock()` in
-  // annotationLocking.ts and `clearSelectionSet()` in
-  // annotationSelection.ts, which all guard with `if (annotation) {...}`)
-  // unconditionally dereference `getAnnotation(annotationUID)` and throw
-  // `TypeError: Cannot set properties of undefined (setting 'isVisible')`
-  // if that UID's annotation was removed (e.g. by test 8, which hides then
-  // removes the same annotation) -- a real, narrow defensive-coding
-  // inconsistency in the source, verified empirically here, not a mistake
-  // in this cleanup. Guarding keeps this afterEach robust regardless.
-  try {
-    annotation.selection.deselectAnnotation();
-  } catch {
-    // See comment above: tolerate a stale/removed UID.
-  }
-  try {
-    annotation.locking.unlockAllAnnotations();
-  } catch {
-    // See comment above: tolerate a stale/removed UID.
-  }
-  try {
-    annotation.visibility.showAllAnnotations();
-  } catch {
-    // See comment above: tolerate a stale/removed UID (the actual trigger
-    // for this guard, per annotationVisibility.ts's missing null check).
-  }
+  expect(annotation.selection.getAnnotationsSelected()).toEqual([]);
+  expect(display.list('measurement').filter((item) => item.locked)).toEqual([]);
 });
 
 async function setup(): Promise<ToolsContext> {
@@ -137,7 +83,7 @@ async function setup(): Promise<ToolsContext> {
  * harness/tools.ts `waitForAnnotationRendered`). Returns the created
  * annotation, which is a live reference into the annotation manager's
  * internal array (new annotations are always appended, see
- * FrameOfReferenceSpecificAnnotationManager.addAnnotation), not a copy.
+ * annotation.state.addAnnotation), not a copy.
  */
 async function drawLength(
   ctx: ToolsContext,
@@ -356,7 +302,7 @@ describe('annotationStateManagement', () => {
   // ==========================================================================
   // 4. Locking contract
   // ==========================================================================
-  test('locking: setAnnotationLocked blocks handle manipulation until unlocked', async () => {
+  test('display.setLocked blocks handle manipulation until unlocked', async () => {
     const ctx = await setup();
     const { viewport, element } = ctx;
 
@@ -367,9 +313,9 @@ describe('annotationStateManagement', () => {
       eventTarget,
       ToolsEvents.ANNOTATION_LOCK_CHANGE
     );
-    annotation.locking.setAnnotationLocked(uid, true);
+    display.setLocked({ annotationUID: uid }, true);
     const lockEvent = await lockChanged;
-    expect(annotation.locking.isAnnotationLocked(uid)).toBe(true);
+    expect(display.inspect({ annotationUID: uid })?.locked).toBe(true);
     expect(lockEvent.detail.added).toEqual([uid]);
 
     const preDragPoints = ann.data.handles.points.map((p: Types.Point3) => [
@@ -427,9 +373,9 @@ describe('annotationStateManagement', () => {
       eventTarget,
       ToolsEvents.ANNOTATION_LOCK_CHANGE
     );
-    annotation.locking.setAnnotationLocked(uid, false);
+    display.setLocked({ annotationUID: uid }, false);
     const unlockEvent = await unlockChanged;
-    expect(annotation.locking.isAnnotationLocked(uid)).toBe(false);
+    expect(display.inspect({ annotationUID: uid })?.locked).toBe(false);
     expect(unlockEvent.detail.removed).toEqual([uid]);
 
     // The SAME drag now moves the handle: unlocked annotations are found by
@@ -451,25 +397,22 @@ describe('annotationStateManagement', () => {
   // ==========================================================================
   // 5. Visibility contract
   // ==========================================================================
-  test('visibility: setAnnotationVisibility toggles both the store and annotation.isVisible', async () => {
+  test('display.setVisible toggles both the store and annotation.isVisible', async () => {
     const ctx = await setup();
     const ann = await drawLength(ctx, [80, 80], [180, 80]);
     const uid = ann.annotationUID;
 
-    expect(annotation.visibility.isAnnotationVisible(uid)).toBe(true);
+    expect(display.inspect({ annotationUID: uid })?.eye).toBe(true);
     expect(ann.isVisible).not.toBe(false);
 
     let changed = waitForToolsEvent(
       eventTarget,
       ToolsEvents.ANNOTATION_VISIBILITY_CHANGE
     );
-    annotation.visibility.setAnnotationVisibility(uid, false);
+    display.setVisible({ annotationUID: uid }, false);
     let evt = await changed;
-    expect(annotation.visibility.isAnnotationVisible(uid)).toBe(false);
-    // Pinned: visibility is BOTH a UID-keyed store (globalHiddenAnnotationUIDsSet
-    // in annotationVisibility.ts) AND mirrored directly onto the annotation
-    // object's `isVisible` flag by the same call -- unlike selection/locking,
-    // which (per test 7) do NOT get repopulated on a naive restore.
+    expect(display.inspect({ annotationUID: uid })?.eye).toBe(false);
+    // A shared eye is mirrored on the annotation for serialization.
     expect(ann.isVisible).toBe(false);
     expect(evt.detail.lastHidden).toEqual([uid]);
     expect(evt.detail.hidden).toEqual([uid]);
@@ -478,9 +421,9 @@ describe('annotationStateManagement', () => {
       eventTarget,
       ToolsEvents.ANNOTATION_VISIBILITY_CHANGE
     );
-    annotation.visibility.setAnnotationVisibility(uid, true);
+    display.setVisible({ annotationUID: uid }, true);
     evt = await changed;
-    expect(annotation.visibility.isAnnotationVisible(uid)).toBe(true);
+    expect(display.inspect({ annotationUID: uid })?.eye).toBe(true);
     expect(ann.isVisible).toBe(true);
     expect(evt.detail.lastVisible).toEqual([uid]);
     expect(evt.detail.hidden).toEqual([]);
@@ -528,10 +471,42 @@ describe('annotationStateManagement', () => {
     ]);
   });
 
+  test('a local eye can show a globally hidden measurement and preserves selection', async () => {
+    const ctx = await setup();
+    const { viewport, element } = ctx;
+    const view = cornerstoneTools.display.forViewport(viewport);
+    const drawn = await drawLength(ctx, [80, 80], [220, 80]);
+    const target = { annotationUID: drawn.annotationUID };
+    const lines = () => element.querySelectorAll('svg line').length;
+    expect(lines()).toBeGreaterThan(0);
+
+    cornerstoneTools.display.setVisible(target, false);
+    await expect.poll(lines).toBe(0);
+    expect(annotation.selection.getAnnotationsSelected()).toEqual([]);
+    view.setVisible(target, true);
+    await expect.poll(lines).toBeGreaterThan(0);
+    expect(view.inspect(target)?.wouldDraw).toBe(true);
+
+    const from = canvasPointOfHandle(ctx, drawn, 0);
+    const to: CanvasPoint = [from[0] + 20, from[1] + 15];
+    const painted = waitForAnnotationRendered(element);
+    mouseDrag(element, from, to);
+    await painted;
+    expectPointCloseTo(canvasPointOfHandle(ctx, drawn, 0), to, 0);
+    expect(annotation.state.getAllAnnotations()).toHaveLength(1);
+
+    view.setVisible(target, null);
+    await expect.poll(lines).toBe(0);
+    expect(view.inspect(target)?.wouldDraw).toBe(false);
+    expect(annotation.selection.getAnnotationsSelected()).toEqual([
+      target.annotationUID,
+    ]);
+  });
+
   // ==========================================================================
   // 7. Full JSON persistence round trip
   // ==========================================================================
-  test('full JSON persistence round trip: counts, world points, stats, and the selection/locking gap', async () => {
+  test('JSON restores world points, cached stats and locks with fresh selection', async () => {
     const ctx = await setup();
     const { viewport, element } = ctx;
 
@@ -543,7 +518,7 @@ describe('annotationStateManagement', () => {
     await viewport.setImageIdIndex(0);
 
     annotation.selection.setAnnotationSelected(a.annotationUID, true);
-    annotation.locking.setAnnotationLocked(b.annotationUID, true);
+    display.setLocked({ annotationUID: b.annotationUID }, true);
     expect(b.isLocked).toBe(true);
 
     // Post-render, cachedStats have been computed and `invalidated` has been
@@ -569,36 +544,20 @@ describe('annotationStateManagement', () => {
     );
 
     const serialized = JSON.parse(
-      JSON.stringify(annotation.state.getAllAnnotations())
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    ) as any[];
-    expect(serialized.length).toBe(3);
-    serialized.forEach((plain) => expect(plain.invalidated).toBe(false));
-    // The serialized clone faithfully captured both flags before anything
-    // else runs.
-    expect(serialized.find((p) => p.annotationUID === a.annotationUID).isSelected).toBe(
-      true
+      JSON.stringify(annotation.state.save({ collectionId: 'default' }))
     );
-    expect(serialized.find((p) => p.annotationUID === b.annotationUID).isLocked).toBe(
-      true
-    );
+    expect(serialized.records).toHaveLength(3);
+    expect(
+      serialized.records.every((record) => record.invalidated === false)
+    ).toBe(true);
 
     annotation.state.removeAllAnnotations();
-    expect(annotation.state.getAllAnnotations().length).toBe(0);
-
-    // Selection/locking are UID-keyed Sets separate from annotation state
-    // (selectedAnnotationUIDs in annotationSelection.ts,
-    // globalLockedAnnotationUIDsSet in annotationLocking.ts) and are NOT
-    // cleared by removeAllAnnotations -- reset them explicitly via the
-    // public API before restoring, exactly as a real persistence layer must.
-    annotation.selection.deselectAnnotation();
-    annotation.locking.unlockAllAnnotations();
+    expect(annotation.state.getAllAnnotations()).toEqual([]);
     expect(annotation.selection.getAnnotationsSelected()).toEqual([]);
-    expect(annotation.locking.getAnnotationsLocked()).toEqual([]);
-
-    for (const plain of serialized) {
-      annotation.state.addAnnotation(plain, element);
-    }
+    expect(display.list('measurement').filter((item) => item.locked)).toEqual(
+      []
+    );
+    expect(annotation.state.restore(serialized)).toBe(true);
 
     const restored = annotation.state.getAnnotations(
       LengthTool.toolName,
@@ -626,50 +585,23 @@ describe('annotationStateManagement', () => {
       (r: { annotationUID: string }) => r.annotationUID === b.annotationUID
     );
 
-    // Pinned persistence-contract finding (report this prominently), and it
-    // is NOT symmetric between selection and locking:
-    //
-    // `isSelected` has no preprocessing hook, so the incoming plain object's
-    // flag is left exactly as the JSON clone had it -- it survives as an
-    // object property...
-    expect(restoredA.isSelected).toBe(true);
-    // ...but the public accessor still reads the SEPARATE UID-keyed
-    // `selectedAnnotationUIDs` store (annotationSelection.ts), which the
-    // restore loop above never repopulated, so it now disagrees with the
-    // object's own flag:
+    // Selection belongs to the current session. The saved user lock
+    // belongs to the measurement, including after a JSON round trip.
+    expect(restoredA.isSelected).toBe(false);
     expect(annotation.selection.isAnnotationSelected(a.annotationUID)).toBe(
       false
     );
-    //
-    // `isLocked` is DIFFERENT and more dangerous: the default annotation
-    // manager has a preprocessing hook wired at module load
-    // (packages/tools/src/stateManagement/annotation/resetAnnotationManager.ts,
-    // `defaultManager.setPreprocessingFn(preprocessingFn)`) that runs on
-    // EVERY `addAnnotation()` call and OVERWRITES `annotation.isLocked` with
-    // `checkAndSetAnnotationLocked(uid)` -- i.e. the CURRENT (here: just
-    // cleared) `locking` store, discarding whatever the incoming object
-    // said. So the restored object's `isLocked` does NOT survive even as a
-    // property, despite the JSON clone itself having carried `true` (see the
-    // `serialized` assertion above) -- it comes back `false`:
-    expect(restoredB.isLocked).toBe(false);
-    expect(annotation.locking.isAnnotationLocked(b.annotationUID)).toBe(
-      false
-    );
-    //
-    // The correct restore procedure is therefore NOT "restore the JSON and
-    // trust the flags" for either store -- it is to separately persist
-    // `selection.getAnnotationsSelected()` / `locking.getAnnotationsLocked()`
-    // and replay them through the public setters (in either order relative
-    // to `addAnnotation`, since `setAnnotationLocked`/`setAnnotationSelected`
-    // both set the object property AND the store together):
-    annotation.selection.setAnnotationSelected(a.annotationUID, true);
-    annotation.locking.setAnnotationLocked(b.annotationUID, true);
-    expect(annotation.selection.isAnnotationSelected(a.annotationUID)).toBe(
+    expect(restoredB.isLocked).toBe(true);
+    expect(display.inspect({ annotationUID: b.annotationUID })?.locked).toBe(
       true
     );
-    expect(annotation.locking.isAnnotationLocked(b.annotationUID)).toBe(true);
-    expect(restoredA.isSelected).toBe(true);
-    expect(restoredB.isLocked).toBe(true);
+    const view = cornerstoneTools.display.forViewport(viewport);
+    expect(
+      view.check('edit', { annotationUID: restoredB.annotationUID })
+    ).toEqual({
+      allowed: false,
+      reason: 'locked',
+    });
 
     // Display filtering still works post-restore.
     const filteredSlice0 = filterAnnotationsForDisplay(viewport, restored);
@@ -692,7 +624,7 @@ describe('annotationStateManagement', () => {
   // ==========================================================================
   // 8. Annotation event sequence golden
   // ==========================================================================
-  test('golden annotation event sequence: draw -> modify -> select -> lock -> hide -> remove', async () => {
+  test('draw, modify, select, lock, hide, unlock and remove publish in order', async () => {
     const ctx = await setup();
     const { element } = ctx;
 
@@ -736,48 +668,22 @@ describe('annotationStateManagement', () => {
       await rendered;
 
       annotation.selection.setAnnotationSelected(uid, true);
-      annotation.locking.setAnnotationLocked(uid, true);
-      // Hiding a SELECTED annotation implicitly deselects it first (see
-      // annotationVisibility.ts `hide()`: `if (isAnnotationSelected(uid))
-      // deselectAnnotation(uid)` runs before the visibility store is
-      // updated), so this single call fires an EXTRA
-      // ANNOTATION_SELECTION_CHANGE (removed=[uid]) before
-      // ANNOTATION_VISIBILITY_CHANGE -- a genuine, non-obvious coupling
-      // between the two stores, verified below.
-      annotation.visibility.setAnnotationVisibility(uid, false);
+      display.setLocked({ annotationUID: uid }, true);
+      cornerstoneTools.display.setVisible({ annotationUID: uid }, false);
       annotation.state.removeAnnotation(uid);
+      expect(annotation.state.getAnnotation(uid)).toBe(drawn);
+      expect(
+        recorded.some((r) => r.type === ToolsEvents.ANNOTATION_REMOVED)
+      ).toBe(false);
+
+      cornerstoneTools.display.setLocked({ annotationUID: uid }, false);
+      annotation.state.removeAnnotation(uid);
+      expect(annotation.state.getAnnotation(uid)).toBeUndefined();
 
       const observed = recorded.map((r) => r.type);
       const collapsed = collapseConsecutive(observed);
 
-      // Golden contract, pinned from an actual run of this file (stable
-      // across repeated runs; the file's own harness cleanup makes each
-      // test independent). Per-step reasoning:
-      //   draw:   mousedown -> ANNOTATION_ADDED; mouseDownActivate.ts
-      //           auto-selects every newly drawn annotation (see file
-      //           header) -> ANNOTATION_SELECTION_CHANGE; each mousemove of
-      //           the 2-step drag -> ANNOTATION_MODIFIED (collapsed to one);
-      //           mouseup -> ANNOTATION_COMPLETED synchronously, then the
-      //           RAF-driven annotation render recomputes cachedStats and
-      //           fires a further ANNOTATION_MODIFIED (ChangeTypes.
-      //           StatsUpdated, collapsed into the same run), then
-      //           ANNOTATION_RENDERED.
-      //   modify: handle-drag hit-testing ALSO re-selects the annotation
-      //           being dragged (mouseDown.ts `toggleAnnotationSelection`
-      //           runs before `handleSelectedCallback`) -> a SECOND
-      //           ANNOTATION_SELECTION_CHANGE (added=[uid], removed=[uid],
-      //           since it was already selected and preserveSelected
-      //           defaults to false); then the drag's mousemove(s) and the
-      //           post-render stats recompute -> ANNOTATION_MODIFIED
-      //           (collapsed), then ANNOTATION_RENDERED.
-      //   select: MY explicit setAnnotationSelected -> a THIRD
-      //           ANNOTATION_SELECTION_CHANGE (added=[uid], removed=[uid],
-      //           same reason: already selected from the drag above).
-      //   lock:   ANNOTATION_LOCK_CHANGE (added=[uid]).
-      //   hide:   a FOURTH ANNOTATION_SELECTION_CHANGE (removed=[uid], the
-      //           implicit deselect above) followed by
-      //           ANNOTATION_VISIBILITY_CHANGE (lastHidden=[uid]).
-      //   remove: ANNOTATION_REMOVED.
+      // Only the successful removal publishes a removal event.
       const golden = [
         ToolsEvents.ANNOTATION_ADDED,
         ToolsEvents.ANNOTATION_SELECTION_CHANGE,
@@ -792,6 +698,7 @@ describe('annotationStateManagement', () => {
         ToolsEvents.ANNOTATION_LOCK_CHANGE,
         ToolsEvents.ANNOTATION_SELECTION_CHANGE,
         ToolsEvents.ANNOTATION_VISIBILITY_CHANGE,
+        ToolsEvents.ANNOTATION_LOCK_CHANGE,
         ToolsEvents.ANNOTATION_REMOVED,
       ];
 

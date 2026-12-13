@@ -226,17 +226,6 @@ async function run() {
         },
       },
     ]);
-
-    // Add the segmentation representation to both viewports
-    const segmentationRepresentation = {
-      segmentationId,
-      type: csToolsEnums.SegmentationRepresentations.Labelmap,
-    };
-
-    await segmentation.addLabelmapRepresentationToViewportMap({
-      [viewportId1]: [segmentationRepresentation],
-      [viewportId2]: [segmentationRepresentation],
-    });
   }, 100);
 }
 

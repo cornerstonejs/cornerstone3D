@@ -35,6 +35,11 @@ export default function mouseDownActivate(
 
   if (activeTool.addNewAnnotation) {
     try {
+      if (
+        activeTool.canStartAnnotation &&
+        !activeTool.canStartAnnotation(evt.detail.element)
+      )
+        return;
       const annotation = activeTool.addNewAnnotation(evt, 'mouse');
       // A tool returns null when it creates no annotation, because it has
       // nothing to measure on this viewport - for example when a configured

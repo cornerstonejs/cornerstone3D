@@ -118,12 +118,9 @@ addButtonToToolbar({
   id: 'add-segmentation-to-stack',
   title: 'Add Segmentation to Stack',
   onClick: async () => {
-    await segmentation.addSegmentationRepresentations(viewportId2, [
-      {
-        segmentationId,
-        type: csToolsEnums.SegmentationRepresentations.Labelmap,
-      },
-    ]);
+    cornerstoneTools.display
+      .forViewport(renderingEngine.getViewport(viewportId2))
+      .setVisible({ segmentationId }, true);
     renderingEngine.render();
   },
 });
@@ -226,15 +223,9 @@ async function run() {
     },
   ]);
 
-  // Add the segmentation representation to the volume viewport
-  const segmentationRepresentation = {
-    segmentationId,
-    type: csToolsEnums.SegmentationRepresentations.Labelmap,
-  };
-
-  await segmentation.addLabelmapRepresentationToViewportMap({
-    [viewportId1]: [segmentationRepresentation],
-  });
+  cornerstoneTools.display
+    .forViewport(renderingEngine.getViewport(viewportId2))
+    .setVisible({ segmentationId }, false);
 }
 
 run();

@@ -15,7 +15,7 @@ export type SegmentationRepresentationDisplay = {
     representation: SegmentationRepresentation
   ) => Promise<void>;
   removeRepresentation: (
-    viewportId: string,
+    viewportId: string | Types.IViewport,
     segmentationId: string,
     renderImmediate?: boolean
   ) => void;

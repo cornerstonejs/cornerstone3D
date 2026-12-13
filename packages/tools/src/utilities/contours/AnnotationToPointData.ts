@@ -1,5 +1,6 @@
 import type { Types } from '@cornerstonejs/core';
 
+import { defaultSegmentColor } from '../../display/colors';
 import RectangleROIStartEndThreshold from './RectangleROIStartEndThreshold';
 
 function validateAnnotation(annotation) {
@@ -7,14 +8,17 @@ function validateAnnotation(annotation) {
     throw new Error('Tool data is empty');
   }
 
-  if (!annotation.metadata || !annotation.metadata.referencedImageId) {
+  if (
+    !annotation.metadata ||
+    (!annotation.metadata.referencedImageId && !annotation.data.contour)
+  ) {
     throw new Error('Tool data is not associated with any imageId');
   }
 }
 
 type ContourSequence = {
   NumberOfContourPoints: number;
-  ContourImageSequence: Types.NormalModule[];
+  ContourImageSequence?: Types.NormalModule[];
   ContourGeometricType: string;
   ContourData: string[];
 };
@@ -53,12 +57,9 @@ class AnnotationToPointData {
       metadataProvider
     );
 
-    // Todo: random rgb color for now, options should be passed in
-    const color = segment.color?.slice(0, 3) || [
-      Math.floor(Math.random() * 255),
-      Math.floor(Math.random() * 255),
-      Math.floor(Math.random() * 255),
-    ];
+    const color = (
+      segment.color ?? defaultSegmentColor(segment.segmentIndex)
+    ).slice(0, 3);
 
     return {
       ReferencedROINumber: segment.segmentIndex,
@@ -74,6 +75,15 @@ class AnnotationToPointData {
   }
 }
 
-AnnotationToPointData.register(RectangleROIStartEndThreshold);
+for (const toolName of [
+  'RectangleROIThreshold',
+  'RectangleROIStartEndThreshold',
+  'CircleROIStartEndThreshold',
+]) {
+  AnnotationToPointData.register({
+    toolName,
+    getContourSequence: RectangleROIStartEndThreshold.getContourSequence,
+  });
+}
 
 export default AnnotationToPointData;

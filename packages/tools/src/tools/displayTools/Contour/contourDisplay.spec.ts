@@ -1,5 +1,4 @@
 import contourDisplay from './contourDisplay';
-import { handleContourSegmentation } from './contourHandler/handleContourSegmentation';
 import { removeContourCuts, updateContourCuts } from './contourCuts';
 
 const mockContourData = {
@@ -26,16 +25,10 @@ jest.mock('../../../stateManagement/segmentation/getSegmentation', () => ({
 
 jest.mock('../../../config', () => ({ getPolySeg: () => null }));
 
-jest.mock('./contourHandler/handleContourSegmentation', () => ({
-  handleContourSegmentation: jest.fn(),
-}));
-
 jest.mock('./contourCuts', () => ({
   updateContourCuts: jest.fn(() => Promise.resolve()),
   removeContourCuts: jest.fn(),
 }));
-
-jest.mock('./removeContourFromElement', () => jest.fn());
 
 jest.mock(
   '../../../utilities/segmentation/computeAndAddRepresentation',
@@ -47,16 +40,13 @@ describe('contourDisplay', () => {
     jest.clearAllMocks();
   });
 
-  it('draws the contour sets first and then asks for the cuts of the plane of the viewport, whatever the status of the viewport', async () => {
+  it('only asks for the cuts when a viewport first draws an imported set', async () => {
     const order = [];
     const viewport = {
       id: 'contourDisplayViewport',
       viewportStatus: 'needsRender',
     };
 
-    (handleContourSegmentation as jest.Mock).mockImplementation(() =>
-      order.push('contour sets')
-    );
     (updateContourCuts as jest.Mock).mockImplementation(() => {
       order.push('cuts');
       return Promise.resolve();
@@ -67,7 +57,8 @@ describe('contourDisplay', () => {
       { segmentationId: 'firstSegmentation' } as never
     );
 
-    expect(order).toEqual(['contour sets', 'cuts']);
+    expect(order).toEqual(['cuts']);
+    expect(mockContourData.annotationUIDsMap.size).toBe(0);
     expect(updateContourCuts).toHaveBeenCalledWith(
       viewport,
       'firstSegmentation'

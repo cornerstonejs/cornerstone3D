@@ -1211,12 +1211,24 @@ The slide opens at the view that fits the canvas. The ECG shows its trace.
 
 ```sh
 rg -n "CrosshairsTool|StackScrollTool|createSlabThicknessSynchronizer|fillAlpha" src
+rg -n "annotation\\.(state|locking|visibility|config)|segmentation\\.|previewSegmentIndex|AnnotationManager" src
 ```
 
-**Change.** The tools work on the next viewports, and most code that adds
-tools to a tool group needs no change.
-[What changes in the tools package](./3-api-map.md#what-changes-in-the-tools-package)
-has the rows. Four need work:
+**Change.** First migrate the controls for measurements and segmentations.
+See [Measurements, segmentations and viewport display](./6-display-layer.md)
+and the [tools API map](./3-api-map.md#display-measurement-and-segmentation-apis).
+
+- Use `display.forViewport(viewport)` for the current panel and
+  `display` for shared settings. Bind again when replacing the viewport.
+- Add each segmentation once. Choose representations, eyes, active
+  segmentation, styles and scope on the view.
+- Replace annotation manager queries with `annotation.state` queries.
+  Decide whether each 5.x lock was a user action or a read-only restriction.
+- Read `view.preview.pending` and call `view.preview.accept()` or
+  `view.preview.reject()`. Remove any reserved preview label.
+
+Most tool group setup can stay as it is. Review
+[the remaining tool changes](./3-api-map.md#what-changes-in-the-tools-package).
 
 - **Crosshairs.** `WorldCrosshairTool` with `SliceIntersectionTool` is the
   crosshair for the next viewports. `CrosshairsTool` still works on a planar
@@ -1237,7 +1249,10 @@ has the rows. Four need work:
 
 **Check.** Draw each annotation tool that the application offers on a stack
 and on a volume, scroll away and back, and compare the measurement with 5.x.
-Paint a labelmap and look at the fill. Use each tool of each tool group once:
+Paint a labelmap and look at the fill. Verify that a rejected preview
+leaves exported pixels unchanged. In a dynamic study, set the left view to
+group 10 and the right to group 20. Scroll the right view to group 10 and
+verify that it now shows the left measurement. Use each tool of each tool group once:
 a tool that is only added to a tool group proves nothing.
 
 **What can go wrong**

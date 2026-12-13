@@ -1,103 +1,63 @@
-import { describe, it, expect } from '@jest/globals';
-import { utilities } from '@cornerstonejs/core';
-import { commitSliceMasksToLabelmapVolume } from '../../../src/utilities/segmentation/commitSliceMasksToLabelmap';
-import { FLOOD_SLICE_FLAG_VISITED } from '../../../src/utilities/segmentation/floodFillSliceLazy';
+import {
+  floodMask,
+  commitRegion,
+} from '../../../src/utilities/segmentation/floodMask';
+import { volumeEdit } from '../../../src/utilities/segmentation/labelmapWrite';
+import { display } from '../../../src/display';
+import {
+  setup,
+  segmentationId,
+  history,
+  target,
+  sibling,
+} from '../../labelmapEditSetup';
 
-const { VoxelManager } = utilities;
-
-const W = 8;
-const H = 8;
-const D = 3;
-
-function makeLabelmap() {
-  const scalarData = new Uint8Array(W * H * D);
-  const voxelManager = VoxelManager.createScalarVolumeVoxelManager({
-    dimensions: [W, H, D],
-    scalarData,
+function fill(points) {
+  const slice = new Uint8Array(8);
+  for (const point of points) slice[point] = 1;
+  return floodMask([4, 2, 1], {
+    sliceMasks: new Map([[0, slice]]),
+    bbox: null,
   });
-  return {
-    labelmapVolume: { voxelManager, dimensions: [W, H, D], imageIds: [] },
-    voxelManager,
-    scalarData,
-  };
 }
 
-function makeMask(points) {
-  const flags = new Uint8Array(W * H);
-  for (const [x, y] of points) {
-    flags[y * W + x] |= FLOOD_SLICE_FLAG_VISITED;
-  }
-  return flags;
-}
+it('isolates region cleanup and accepts a real segment 255 without history', () => {
+  const pixels = new Uint8Array(8);
+  setup(pixels);
+  const mask = fill([1, 2]);
+  mask.pixels.setAtIndex(1, 0);
+  mask.pixels.setAtIndex(3, 1);
+  expect(pixels.every((value) => !value)).toBe(true);
+  const edit = volumeEdit({ segmentationId, segmentIndex: 255 });
+  expect(commitRegion(edit, mask.indices())).toEqual(new Set([2, 3]));
+  expect([...pixels]).toEqual([0, 0, 255, 255, 0, 0, 0, 0]);
+  expect(history.canUndo).toBe(false);
+});
 
-describe('commitSliceMasksToLabelmapVolume history recording', () => {
-  it('paints the labelmap without a history manager (baseline)', () => {
-    const { labelmapVolume, voxelManager } = makeLabelmap();
-    const sliceMasks = new Map([
-      [
-        1,
-        makeMask([
-          [2, 2],
-          [3, 2],
-        ]),
-      ],
-    ]);
+it('restores the actual label of every overwritten segment in one step', () => {
+  const pixels = new Uint8Array([0, 2, 0, 0, 0, 0, 0, 0]);
+  setup(pixels);
+  const edit = volumeEdit(
+    { segmentationId, segmentIndex: 255 },
+    { recordHistory: true }
+  );
+  commitRegion(edit, fill([1, 2, 3]).indices());
+  expect([...pixels]).toEqual([0, 255, 255, 255, 0, 0, 0, 0]);
+  expect(history.undo()).toBe(true);
+  expect([...pixels]).toEqual([0, 2, 0, 0, 0, 0, 0, 0]);
+  expect(history.canUndo).toBe(false);
+});
 
-    const { voxelCount } = commitSliceMasksToLabelmapVolume({
-      labelmapVolume,
-      sliceMasks,
-      width: W,
-      height: H,
-      paintIndex: 255,
-    });
-
-    expect(voxelCount).toBe(2);
-    expect(voxelManager.getAtIJK(2, 2, 1)).toBe(255);
-    expect(voxelManager.getAtIJK(3, 2, 1)).toBe(255);
-  });
-
-  it('records original values through a history voxel manager so undo restores them', () => {
-    const { labelmapVolume, voxelManager } = makeLabelmap();
-    // Pre-existing segment data that the fill will overwrite.
-    voxelManager.setAtIJK(2, 2, 1, 7);
-
-    const historyVoxelManager =
-      VoxelManager.createRLEHistoryVoxelManager(voxelManager);
-
-    const sliceMasks = new Map([
-      [
-        1,
-        makeMask([
-          [2, 2],
-          [3, 2],
-          [4, 2],
-        ]),
-      ],
-    ]);
-    const { voxelCount } = commitSliceMasksToLabelmapVolume({
-      labelmapVolume,
-      sliceMasks,
-      width: W,
-      height: H,
-      paintIndex: 255,
-      historyVoxelManager,
-    });
-
-    // Writes went through to the labelmap...
-    expect(voxelCount).toBe(3);
-    expect(voxelManager.getAtIJK(2, 2, 1)).toBe(255);
-    expect(voxelManager.getAtIJK(3, 2, 1)).toBe(255);
-    expect(voxelManager.getAtIJK(4, 2, 1)).toBe(255);
-    // ...and the history layer knows which slices changed.
-    expect(historyVoxelManager.modifiedSlices.size).toBeGreaterThan(0);
-
-    // Undo = write the recorded original values back (what restoreMemo does).
-    historyVoxelManager.forEach(({ value, pointIJK }) => {
-      voxelManager.setAtIJKPoint(pointIJK, value);
-    });
-
-    expect(voxelManager.getAtIJK(2, 2, 1)).toBe(7); // pre-existing restored
-    expect(voxelManager.getAtIJK(3, 2, 1)).toBe(0);
-    expect(voxelManager.getAtIJK(4, 2, 1)).toBe(0);
-  });
+it('keeps original pixels and protected neighbors intact through a shrink and undo', () => {
+  const values = new Uint8Array([255, 1, 0, 0, 2, 0, 0, 0]);
+  setup(values);
+  display.setReadOnly(sibling, true);
+  display.setReadOnly({ segmentationId, segmentIndex: 255 }, true);
+  const edit = () => volumeEdit(target, { recordHistory: true });
+  const last = commitRegion(edit(), fill([0, 1, 2, 3, 4]).indices());
+  expect([...values]).toEqual([255, 1, 1, 1, 2, 0, 0, 0]);
+  commitRegion(edit(), fill([3]).indices(), last);
+  expect([...values]).toEqual([255, 1, 0, 1, 2, 0, 0, 0]);
+  expect(history.undo()).toBe(true);
+  expect([...values]).toEqual([255, 1, 1, 1, 2, 0, 0, 0]);
 });

@@ -183,6 +183,7 @@ async function addSegmentationToState(imageIds, segId) {
   segmentation.addSegmentations([
     {
       segmentationId: segId,
+      collectionId: segId,
       representation: {
         type: csToolsEnums.SegmentationRepresentations.Labelmap,
         data: {
@@ -301,19 +302,13 @@ async function run() {
   toolGroup.addViewport(viewportId1, renderingEngineId);
   toolGroup.addViewport(viewportId2, renderingEngineId);
 
-  await segmentation.addSegmentationRepresentations(viewportId1, [
-    {
-      segmentationId: segmentationId1,
-      type: csToolsEnums.SegmentationRepresentations.Labelmap,
-    },
-  ]);
+  cornerstoneTools.display
+    .forViewport(renderingEngine.getViewport(viewportId1))
+    .set({ collections: { [segmentationId1]: 'edit' } });
 
-  await segmentation.addSegmentationRepresentations(viewportId2, [
-    {
-      segmentationId: segmentationId2,
-      type: csToolsEnums.SegmentationRepresentations.Labelmap,
-    },
-  ]);
+  cornerstoneTools.display
+    .forViewport(renderingEngine.getViewport(viewportId2))
+    .set({ collections: { [segmentationId2]: 'edit' } });
 
   renderingEngine.renderViewports([viewportId1, viewportId2]);
 }

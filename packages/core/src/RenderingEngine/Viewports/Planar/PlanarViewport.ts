@@ -51,6 +51,7 @@ import imageIdToURI from '../../../utilities/imageIdToURI';
 import { getImageDataMetadata } from '../../../utilities/getImageDataMetadata';
 import { getNormalizedAspectRatio } from '../../../utilities/getNormalizedAspectRatio';
 import { displaySetRegistry } from '@cornerstonejs/metadata';
+import { indexStackDimensionGroups } from '../../../utilities/getViewportDimensionGroup';
 import triggerEvent from '../../../utilities/triggerEvent';
 import eventTarget from '../../../eventTarget';
 import getMinMax from '../../../utilities/getMinMax';
@@ -101,9 +102,11 @@ import {
 import type { SelectedPlanarRenderPath } from './planarRenderPathSelector';
 import { clonePlanarOrientation } from './planarOrientationAndScaling';
 import {
+  getShownVolume,
+  notifyDimensionGroup,
   getOwnDimensionGroupNumber,
   getShownDimensionGroupNumber,
-} from './planarDimensionGroup';
+} from '../volumeDimensionGroup';
 import { resolveSlabThickness } from './planarVolumeSliceBlendMode';
 import {
   getPlanarRotationAfterFlips,
@@ -476,14 +479,6 @@ type PlanarVolumeMove = {
   viewReference?: ViewReference;
 };
 
-/** The fields of an image path rendering that track its image loads. */
-type PlanarStackImageLoads = {
-  loadRequestId?: number;
-  lastRequestedImageIdIndex?: number;
-  failedImageIdIndex?: number;
-  imageLoad?: Promise<void>;
-};
-
 class PlanarViewport extends BaseViewport<
   PlanarViewState,
   PlanarDisplaySetAppearance,
@@ -518,12 +513,8 @@ class PlanarViewport extends BaseViewport<
   private mountCpuDrawHoldRequestId?: number;
   /** Set when a CPU draw was asked for while a mount held it. */
   private cpuDrawHeldByMount = false;
-  /** The image load of a CPU stack that holds the draws of the viewport. */
-  private cpuDrawHoldImageLoad?: Promise<void>;
-  /** The image loads of a CPU stack that have ended and hold no draw. */
-  private readonly endedImageLoads = new WeakSet<Promise<void>>();
-  /** Set when a CPU draw was asked for while an image load held it. */
-  private cpuDrawHeldByImageLoad = false;
+  /** Only the most recent request can release a pending frame. */
+  private heldImageLoad?: Promise<void>;
   /**
    * Set once the viewport warned that the CPU path does not draw the props
    * that the application added to its vtk.js renderer. A draw on the GPU
@@ -768,7 +759,10 @@ class PlanarViewport extends BaseViewport<
             displaySetId,
             previousDefaults
           ),
-        notifySourceImagePlaced: () => this.applyViewStateToVolumeOverlays(),
+        notifySourceImagePlaced: () => {
+          this.setNeedsRender();
+          this.applyViewStateToVolumeOverlays();
+        },
         getViewState: () => this.getViewState(),
         isCurrentDisplaySetId: (displaySetId) =>
           this.getCurrentBinding()?.data.id === displaySetId,
@@ -798,6 +792,7 @@ class PlanarViewport extends BaseViewport<
         markRendered: () => {
           this.drewOutsideEngine = true;
           this.setRendered();
+          return this.viewportStatus;
         },
         activateRenderMode: (renderMode: PlanarEffectiveRenderMode) => {
           this.renderContext.renderPath.renderMode = renderMode;
@@ -1063,6 +1058,12 @@ class PlanarViewport extends BaseViewport<
     }
 
     const onVolumePath = isVolumeRenderMode(selectedPath.renderMode);
+    if (!onVolumePath) {
+      indexStackDimensionGroups(
+        data.imageIds,
+        displaySetRegistry.get(displaySetId)?.imageIds
+      );
+    }
     const previousMount = this.mountedDisplaySets.get(displaySetId);
     const restoreAppearance = this.stageMountedAppearance(
       displaySetId,
@@ -1660,7 +1661,9 @@ class PlanarViewport extends BaseViewport<
       return [];
     }
 
-    return planarData.imageVolume?.imageIds || planarData.imageIds;
+    return planarData.imageVolume
+      ? getShownVolume(planarData.imageVolume, this.viewState).imageIds
+      : planarData.imageIds;
   }
 
   /**
@@ -2083,6 +2086,10 @@ class PlanarViewport extends BaseViewport<
 
     const startsVolumeMove = this.volumeMovePassNeeded;
     const previousDimensionGroup = this.getShownDimensionGroup();
+    const wasPinned = !!getOwnDimensionGroupNumber(
+      this.viewState,
+      previousDimensionGroup?.volume
+    );
 
     if (startsVolumeMove) {
       this.remountRenderHolds += 1;
@@ -2099,7 +2106,12 @@ class PlanarViewport extends BaseViewport<
 
     if (
       this.getShownDimensionGroup()?.dimensionGroupNumber !==
-      previousDimensionGroup?.dimensionGroupNumber
+        previousDimensionGroup?.dimensionGroupNumber ||
+      wasPinned !==
+        !!getOwnDimensionGroupNumber(
+          this.viewState,
+          previousDimensionGroup?.volume
+        )
     ) {
       this.triggerDimensionGroupChangedEvent();
     }
@@ -2151,19 +2163,7 @@ class PlanarViewport extends BaseViewport<
       return;
     }
 
-    const detail: EventTypes.ViewportDimensionGroupChangedEventDetail = {
-      element: this.element,
-      viewportId: this.id,
-      renderingEngineId: this.renderingEngineId,
-      volumeId: shown.volume.volumeId,
-      dimensionGroupNumber: shown.dimensionGroupNumber,
-      numDimensionGroups: shown.volume.numDimensionGroups,
-      followsVolume:
-        getOwnDimensionGroupNumber(this.viewState, shown.volume) === undefined,
-    };
-
-    triggerEvent(this.element, Events.VIEWPORT_DIMENSION_GROUP_CHANGED, detail);
-    triggerEvent(eventTarget, Events.VIEWPORT_DIMENSION_GROUP_CHANGED, detail);
+    notifyDimensionGroup(this, shown.volume, this.viewState);
   }
 
   /**
@@ -2856,7 +2856,6 @@ class PlanarViewport extends BaseViewport<
    * reference can be viewed in the view of the moment the check was made.
    */
   getReferenceViewableCheck(): ReferenceViewableCheck {
-    const contexts = this.getReferenceViewContexts();
     const mode = this.getCurrentMode();
     const isStack = mode === 'stack';
     const currentImageId = isStack ? this.getCurrentImageId() : undefined;
@@ -2890,6 +2889,14 @@ class PlanarViewport extends BaseViewport<
 
       return isPointNearImagePlane(point, imageData, halfSlices);
     };
+
+    const references = this.getReferenceViewContexts();
+    const contexts = isStack
+      ? references.map((reference) => ({
+          ...reference,
+          isPointOnSlice: isNearImageOnDisplay,
+        }))
+      : references;
 
     return (viewRef, options = {}) => {
       if (hasNonFiniteViewReferenceGeometry(viewRef)) {
@@ -2961,13 +2968,16 @@ class PlanarViewport extends BaseViewport<
         !options.asNearbyProjection ||
         !viewRef.cameraFocalPoint ||
         viewRef.referencedImageId ||
-        viewRef.volumeId ||
-        viewRef.FrameOfReferenceUID ||
+        viewRef.referencedImageURI ||
+        viewRef.planeRestriction ||
+        options.withNavigation ||
         !isStack
       ) {
         return isViewable;
       }
 
+      // A display set or frame identifies the source, not a slice. A
+      // contour without a named image still has to lie on the shown plane.
       return isNearImageOnDisplay(viewRef.cameraFocalPoint);
     };
   }
@@ -3016,7 +3026,11 @@ class PlanarViewport extends BaseViewport<
       return Promise.resolve(resolvedImageId);
     }
 
-    const imageLoads = rendering as PlanarStackImageLoads | undefined;
+    const imageLoads =
+      rendering?.renderMode === PlanarRenderModeId.VTK_FRAME ||
+      rendering?.renderMode === PlanarRenderModeId.CANVAS_FRAME
+        ? rendering
+        : undefined;
 
     if (
       this.getCurrentMode() === 'stack' &&
@@ -3026,8 +3040,6 @@ class PlanarViewport extends BaseViewport<
       imageLoads.failedImageIdIndex = undefined;
     }
 
-    const loadRequestId = imageLoads?.loadRequestId;
-
     this.setViewState({
       slice: {
         kind: 'stackIndex',
@@ -3035,7 +3047,11 @@ class PlanarViewport extends BaseViewport<
       },
     });
 
-    if (imageLoads?.imageLoad && imageLoads.loadRequestId !== loadRequestId) {
+    // A second request for the same frame shares its pending load.
+    if (
+      imageLoads?.imageLoad &&
+      imageLoads.lastRequestedImageIdIndex === clampedImageIdIndex
+    ) {
       return imageLoads.imageLoad.then(() => resolvedImageId);
     }
 
@@ -3418,10 +3434,46 @@ class PlanarViewport extends BaseViewport<
   }
 
   /**
-   * No-op called by the rendering engine after completing a frame.
+   * The engine can schedule a frame directly, for example on resize. Keep
+   * the last image until the source catches up with the requested slice.
+   * An overlay draw alone must never signal that the new slice is editable.
    */
-  setRendered(): void {
-    super.setRendered();
+  override setNeedsRender(): void {
+    const rendering = this.getCurrentPlanarRendering();
+    if (
+      (rendering?.renderMode !== PlanarRenderModeId.CANVAS_FRAME &&
+        rendering?.renderMode !== PlanarRenderModeId.VTK_FRAME) ||
+      !rendering.imageLoad ||
+      rendering.lastRequestedImageIdIndex === undefined ||
+      rendering.lastRequestedImageIdIndex === rendering.currentImageIdIndex
+    ) {
+      this.heldImageLoad = undefined;
+      super.setNeedsRender();
+      return;
+    }
+
+    const { imageLoad, lastRequestedImageIdIndex } = rendering;
+    if (lastRequestedImageIdIndex === rendering.failedImageIdIndex) {
+      this.viewportStatus = ViewportStatus.LOAD_FAILED;
+      return;
+    }
+
+    this.viewportStatus = ViewportStatus.LOADING;
+    if (this.heldImageLoad !== imageLoad) {
+      this.heldImageLoad = imageLoad;
+      void imageLoad.then(() => {
+        // Placing the new image releases the hold. If the current load
+        // ended without placing it, redraw once with the previous image.
+        if (
+          this.heldImageLoad === imageLoad &&
+          rendering.imageLoad === imageLoad
+        ) {
+          this.heldImageLoad = undefined;
+          rendering.failedImageIdIndex = lastRequestedImageIdIndex;
+          this.render();
+        }
+      });
+    }
   }
 
   /**
@@ -3584,7 +3636,7 @@ class PlanarViewport extends BaseViewport<
    * mounts: the draws asked for meanwhile wait, and the viewport draws once
    * when the mount ends, so a mount gives one draw and one IMAGE_RENDERED, as
    * the legacy CPU stack viewport drew once in the frame of the rendering
-   * engine. The same holds while a CPU stack loads the image of a scroll: the
+   * engine. The same holds while a stack loads the image of a scroll: the
    * draws wait for the image, so a scroll gives one draw with the new image.
    * A GPU path renders through the rendering engine, which draws once in a
    * frame.
@@ -3599,16 +3651,14 @@ class PlanarViewport extends BaseViewport<
       return;
     }
 
-    if (
-      this.holdsRenderForRemount() ||
-      this.holdsCpuDrawForMount() ||
-      this.holdsCpuDrawForImageLoad()
-    ) {
+    if (this.holdsRenderForRemount() || this.holdsCpuDrawForMount()) {
       return;
     }
 
-    this.cpuDrawHeldByImageLoad = false;
     this.setNeedsRender();
+    if (this.viewportStatus === ViewportStatus.LOADING) {
+      return;
+    }
     this.renderContext.cpu.composition.renderPassId += 1;
     this.drewOutsideEngine = false;
 
@@ -4337,7 +4387,7 @@ class PlanarViewport extends BaseViewport<
    */
   deferRenderWhileHeld(): boolean {
     if (!this.remountRenderHolds) {
-      return false;
+      return this.viewportStatus === ViewportStatus.LOADING;
     }
 
     this.renderHeldByRemount = true;
@@ -4402,61 +4452,6 @@ class PlanarViewport extends BaseViewport<
     }
 
     this.cpuDrawHeldByMount = false;
-    this.render();
-  }
-
-  /**
-   * Whether the CPU stack path of the source waits for the image of a new
-   * slice, as after a scroll. A draw asked for meanwhile would draw the image
-   * shown before; it is marked and done when the load ends. The new image
-   * draws when it comes, and when its load fails the viewport draws once. A
-   * load that has ended holds nothing, whatever it delivered.
-   */
-  private holdsCpuDrawForImageLoad(): boolean {
-    const rendering = this.getCurrentPlanarRendering();
-
-    if (
-      rendering?.renderMode !== PlanarRenderModeId.CANVAS_FRAME ||
-      !rendering.imageLoad ||
-      this.endedImageLoads.has(rendering.imageLoad) ||
-      rendering.lastRequestedImageIdIndex === undefined ||
-      rendering.lastRequestedImageIdIndex === rendering.currentImageIdIndex ||
-      rendering.lastRequestedImageIdIndex === rendering.failedImageIdIndex
-    ) {
-      return false;
-    }
-
-    const { imageLoad } = rendering;
-
-    if (this.cpuDrawHoldImageLoad !== imageLoad) {
-      this.cpuDrawHoldImageLoad = imageLoad;
-      void imageLoad.then(() => this.releaseImageLoadCpuDrawHold(imageLoad));
-    }
-
-    this.cpuDrawHeldByImageLoad = true;
-    this.setNeedsRender();
-
-    return true;
-  }
-
-  /**
-   * Ends the CPU draw hold of an image load. The viewport draws once when a
-   * draw was asked for meanwhile and the image did not draw it.
-   */
-  private releaseImageLoadCpuDrawHold(imageLoad: Promise<void>): void {
-    this.endedImageLoads.add(imageLoad);
-
-    if (this.cpuDrawHoldImageLoad !== imageLoad) {
-      return;
-    }
-
-    this.cpuDrawHoldImageLoad = undefined;
-
-    if (!this.cpuDrawHeldByImageLoad) {
-      return;
-    }
-
-    this.cpuDrawHeldByImageLoad = false;
     this.render();
   }
 

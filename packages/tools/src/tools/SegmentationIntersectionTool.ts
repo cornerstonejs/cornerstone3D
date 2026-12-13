@@ -1,3 +1,4 @@
+import { onSurfaceRemoved } from '../display/mounted';
 import {
   cache,
   eventTarget,
@@ -26,10 +27,7 @@ import type {
   Annotation,
 } from '../types';
 import type { SegmentationRepresentation } from '../types/SegmentationStateTypes';
-import type {
-  SegmentationRenderedEventType,
-  SegmentationRepresentationRemovedEventType,
-} from '../types/EventTypes';
+import type { SegmentationRenderedEventType } from '../types/EventTypes';
 import { Events, ToolModes } from '../enums';
 import AnnotationDisplayTool from './base/AnnotationDisplayTool';
 import { distanceToPoint } from '../utilities/math/point';
@@ -39,8 +37,10 @@ import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
 import SegmentationRepresentations from '../enums/SegmentationRepresentations';
 import { getSegmentationRepresentations } from '../stateManagement/segmentation/getSegmentationRepresentation';
 import { getSegmentation } from '../stateManagement/segmentation/getSegmentation';
-import { getColorLUT } from '../stateManagement/segmentation/getColorLUT';
-import { internalGetHiddenSegmentIndices } from '../stateManagement/segmentation/helpers/internalGetHiddenSegmentIndices';
+import { segmentColor } from '../display/colors';
+import { getEntry } from '../display/targets';
+import { describe } from '../display/evaluation';
+import { scopeContext } from '../display/scope';
 import { getSurfaceRepresentationUID } from '../stateManagement/segmentation/helpers/getSegmentationActor';
 import { createSurfacePolyData } from './displayTools/Surface/surfaceActor';
 
@@ -87,15 +87,6 @@ type CutSurfaceData = {
 };
 
 /**
- * The events after which the lines of the tool can change: a viewport drew a
- * Surface representation, or a representation left a viewport.
- */
-const SURFACE_CHANGE_EVENTS = [
-  Events.SEGMENTATION_RENDERED,
-  Events.SEGMENTATION_REPRESENTATION_REMOVED,
-];
-
-/**
  * The decimals, in mm, of the offset of a plane in the key of its outlines:
  * planes closer than a micrometre share their outlines.
  */
@@ -117,6 +108,7 @@ const cutSurfaceDataByOutlines = new WeakMap<
  * when the surface gets new data.
  */
 class SegmentationIntersectionTool extends AnnotationDisplayTool {
+  static annotationKind = 'toolState' as const;
   static toolName;
 
   constructor(
@@ -152,10 +144,17 @@ class SegmentationIntersectionTool extends AnnotationDisplayTool {
     viewports.forEach(({ element }) => triggerAnnotationRender(element));
   };
 
+  private stopObservingSurfaces?: () => void;
+
   onSetToolEnabled = (): void => {
-    SURFACE_CHANGE_EVENTS.forEach((eventName) =>
-      eventTarget.addEventListener(eventName, this._onSurfaceChanged)
+    eventTarget.addEventListener(
+      Events.SEGMENTATION_RENDERED,
+      this._onSurfaceRendered
     );
+    this.stopObservingSurfaces ??= onSurfaceRemoved(() => {
+      dropOutlinesOfUnshownSurfaces(this.getToolName());
+      this._refreshOutlines();
+    });
     this._init();
   };
 
@@ -166,9 +165,12 @@ class SegmentationIntersectionTool extends AnnotationDisplayTool {
    * (`releaseOutlines`): an enabled tool cuts them again as it draws.
    */
   onSetToolDisabled = (): void => {
-    SURFACE_CHANGE_EVENTS.forEach((eventName) =>
-      eventTarget.removeEventListener(eventName, this._onSurfaceChanged)
+    eventTarget.removeEventListener(
+      Events.SEGMENTATION_RENDERED,
+      this._onSurfaceRendered
     );
+    this.stopObservingSurfaces?.();
+    this.stopObservingSurfaces = undefined;
 
     if (!isEnabledInAToolGroup(this.getToolName())) {
       releaseOutlines(this.getToolName());
@@ -182,11 +184,12 @@ class SegmentationIntersectionTool extends AnnotationDisplayTool {
    * viewport, so that the lines follow the surfaces. A tool that its group
    * no longer holds stops listening.
    */
-  private _onSurfaceChanged = ((
-    evt:
-      | SegmentationRenderedEventType
-      | SegmentationRepresentationRemovedEventType
-  ): void => {
+  private _onSurfaceRendered = ((evt: SegmentationRenderedEventType) => {
+    if (evt.detail.type === SegmentationRepresentations.Surface)
+      this._refreshOutlines();
+  }) as EventListener;
+
+  private _refreshOutlines() {
     const toolGroup = getToolGroup(this.toolGroupId);
 
     if (toolGroup?.getToolInstances()[this.getToolName()] !== this) {
@@ -194,18 +197,10 @@ class SegmentationIntersectionTool extends AnnotationDisplayTool {
       return;
     }
 
-    if (evt.detail.type !== SegmentationRepresentations.Surface) {
-      return;
-    }
-
-    if (evt.type === Events.SEGMENTATION_REPRESENTATION_REMOVED) {
-      dropOutlinesOfUnshownSurfaces(this.getToolName());
-    }
-
     getViewports(toolGroup.viewportsInfo).forEach(({ element }) =>
       triggerAnnotationRender(element)
     );
-  }) as EventListener;
+  }
 
   /**
    * Adds the annotation of the tool in the frame of reference of the viewport
@@ -246,7 +241,10 @@ class SegmentationIntersectionTool extends AnnotationDisplayTool {
     const { FrameOfReferenceUID } = enabledElement;
     const viewport = enabledElement.viewport as PlanarViewport;
 
-    const annotations = getAnnotations(this.getToolName(), FrameOfReferenceUID);
+    const annotations = getAnnotations({
+      toolName: this.getToolName(),
+      FrameOfReferenceUID: FrameOfReferenceUID,
+    });
 
     if (!annotations?.length) {
       return false;
@@ -262,7 +260,7 @@ class SegmentationIntersectionTool extends AnnotationDisplayTool {
     const actorsWorldPointsMap = (<SegmentationIntersectionAnnotation>(
       annotation
     )).data.actorsWorldPointsMap;
-    const shownSurfaces = getShownSurfaces(FrameOfReferenceUID);
+    const shownSurfaces = getShownSurfaces(FrameOfReferenceUID, viewport);
 
     calculateSurfaceSegmentationIntersectionsForViewport(
       actorsWorldPointsMap,
@@ -327,7 +325,12 @@ function addFrameAnnotation(
   toolName: string,
   frameOfReferenceUID: string
 ): void {
-  if (getAnnotations(toolName, frameOfReferenceUID)?.length) {
+  if (
+    getAnnotations({
+      toolName: toolName,
+      FrameOfReferenceUID: frameOfReferenceUID,
+    })?.length
+  ) {
     return;
   }
 
@@ -344,7 +347,7 @@ function addFrameAnnotation(
     },
   };
 
-  addAnnotation(newAnnotation, frameOfReferenceUID);
+  addAnnotation(newAnnotation);
 }
 
 /** Whether a tool group has the tool of this name enabled. */
@@ -407,19 +410,22 @@ function dropOutlinesOfUnshownSurfaces(toolName: string): void {
  * @returns The shown surfaces, with the colour of their segment.
  */
 function getShownSurfaces(
-  frameOfReferenceUID: string
+  frameOfReferenceUID: string,
+  target?: Types.IViewport
 ): Map<string, ShownSurface> {
   const shownSurfaces = new Map<string, ShownSurface>();
 
   getEnabledElements().forEach(({ viewport }) => {
-    getSegmentationRepresentations(viewport.id, {
+    if (viewport.type !== 'volume3d') return;
+    getSegmentationRepresentations(viewport, {
       type: SegmentationRepresentations.Surface,
     }).forEach((representation) => {
       addShownSurfaces(
         shownSurfaces,
         frameOfReferenceUID,
         viewport,
-        representation
+        representation,
+        target
       );
     });
   });
@@ -436,9 +442,10 @@ function addShownSurfaces(
   shownSurfaces: Map<string, ShownSurface>,
   frameOfReferenceUID: string,
   viewport: Types.IViewport,
-  representation: SegmentationRepresentation
+  representation: SegmentationRepresentation,
+  target?: Types.IViewport
 ): void {
-  const { segmentationId, type, visible, colorLUTIndex } = representation;
+  const { segmentationId, type, visible } = representation;
   const geometryIds =
     getSegmentation(segmentationId)?.representationData[
       SegmentationRepresentations.Surface
@@ -448,11 +455,8 @@ function addShownSurfaces(
     return;
   }
 
-  const hiddenSegmentIndices = internalGetHiddenSegmentIndices(viewport.id, {
-    segmentationId,
-    type,
-  });
-  const colorLUT = getColorLUT(colorLUTIndex);
+  const sourceContext = scopeContext(viewport);
+  const targetContext = target && scopeContext(target);
 
   geometryIds.forEach((geometryId) => {
     const surface = cache.getGeometry(geometryId)?.data as
@@ -473,14 +477,22 @@ function addShownSurfaces(
       segmentIndex
     );
 
-    if (
-      shownSurfaces.has(representationUID) ||
-      hiddenSegmentIndices.has(segmentIndex)
-    ) {
-      return;
-    }
+    if (shownSurfaces.has(representationUID)) return;
 
-    const [r, g, b] = colorLUT?.[segmentIndex] ?? surface.color;
+    // Visibility changes take effect synchronously, including before the
+    // next 3D actor reconciliation. Both ends must allow this segment.
+    const segment = getEntry({ segmentationId, segmentIndex });
+    if (
+      !segment ||
+      !describe(sourceContext, segment).visible ||
+      (targetContext && !describe(targetContext, segment).visible)
+    )
+      return;
+    const [r, g, b] = segmentColor(
+      target ?? viewport,
+      segmentationId,
+      segmentIndex
+    );
 
     shownSurfaces.set(representationUID, {
       surface,

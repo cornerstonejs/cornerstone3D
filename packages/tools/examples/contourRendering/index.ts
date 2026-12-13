@@ -139,6 +139,7 @@ async function run() {
         type: csToolsEnums.SegmentationRepresentations.Contour,
         data: {
           geometryIds: geometriesInfo,
+          referencedImageIds: imageIds,
         },
       },
     },
@@ -179,13 +180,6 @@ async function run() {
   await renderingEngine
     .getViewport<PlanarViewport>(viewportId1)
     .setDisplaySets({ displaySetId });
-
-  // // Add the segmentation representation to the viewport
-  await segmentation.addContourRepresentationToViewport(viewportId1, [
-    {
-      segmentationId,
-    },
-  ]);
 
   // Render the image
   renderingEngine.render();

@@ -1,14 +1,9 @@
 import type { ToolModes } from '../../enums';
 import { getToolGroupForViewport } from '../../store/ToolGroupManager';
-import type { EventTypes } from '../../types';
+import getMouseModifier from './getMouseModifier';
+import type { EventTypes, ToolAction } from '../../types';
 
-/**
- * Given the normalized mouse event and a filter of modes,
- * find all the tools on the element that are in one of the specified modes.
- * If the evtButton is specified, only tools with a matching binding will be returned.
- * @param evt - The normalized mouseDown event.
- * @param modesFilter - An array of entries from the `ToolModes` enum.
- */
+/** A plain binding never handles a modified shortcut. */
 export default function getToolsWithModesForKeyboardEvent(
   evt: EventTypes.KeyDownEventType,
   toolModes: ToolModes[]
@@ -22,7 +17,10 @@ export default function getToolsWithModesForKeyboardEvent(
   }
 
   const toolGroupToolNames = Object.keys(toolGroup.toolOptions);
-  const key = evt.detail.key;
+  const { key, ctrlKey, shiftKey, altKey, metaKey, repeat } = evt.detail;
+  if ([ctrlKey, shiftKey, altKey, metaKey].filter(Boolean).length > 2)
+    return toolsWithActions;
+  const modifierKey = getMouseModifier(evt.detail);
 
   for (let j = 0; j < toolGroupToolNames.length; j++) {
     const toolName = toolGroupToolNames[j];
@@ -31,15 +29,20 @@ export default function getToolsWithModesForKeyboardEvent(
     if (!actionsConfig) {
       continue;
     }
-    const actions = Object.values(actionsConfig);
+    const actions = Object.values<ToolAction>(actionsConfig);
 
     if (!actions?.length || !toolModes.includes(tool.mode)) {
       continue;
     }
 
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const action = actions.find((action: any) =>
-      action.bindings?.some((binding) => binding.key === key)
+    const action = actions.find(
+      (action) =>
+        (!repeat || action.repeat) &&
+        action.bindings?.some(
+          (binding) =>
+            binding.key?.toLowerCase() === key.toLowerCase() &&
+            binding.modifierKey === modifierKey
+        )
     );
 
     if (action) {

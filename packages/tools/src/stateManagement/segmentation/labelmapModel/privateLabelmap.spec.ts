@@ -89,27 +89,25 @@ function createSegmentation(): Segmentation {
     segmentationId: 'segmentation',
     label: 'Segmentation',
     cachedStats: {},
+    activeSegmentIndex: 2,
     segments: {
       1: {
         segmentIndex: 1,
         label: 'S1',
         locked: false,
         cachedStats: {},
-        active: false,
       },
       2: {
         segmentIndex: 2,
         label: 'S2',
         locked: false,
         cachedStats: {},
-        active: true,
       },
       3: {
         segmentIndex: 3,
         label: 'S3',
         locked: false,
         cachedStats: {},
-        active: false,
       },
     },
     representationData: {

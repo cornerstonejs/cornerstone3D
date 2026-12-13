@@ -1,3 +1,4 @@
+import { viewportKey as keyForViewport } from '../store/viewportKey';
 import { mat3, vec2, vec3, type mat4 } from 'gl-matrix';
 import vtkMath from '@kitware/vtk.js/Common/Core/Math';
 import vtkMatrixBuilder from '@kitware/vtk.js/Common/Core/MatrixBuilder';
@@ -37,7 +38,7 @@ import {
 } from '../drawingSvg';
 import { state } from '../store/state';
 import { Events, ToolModes } from '../enums';
-import { getViewportIdsWithToolToRender } from '../utilities/viewportFilters';
+import { getViewportsWithToolToRender } from '../utilities/viewportFilters';
 import getViewportICamera from '../utilities/getViewportICamera';
 import {
   resetElementCursor,
@@ -65,7 +66,7 @@ import type {
   SVGDrawingHelper,
 } from '../types';
 import { isAnnotationLocked } from '../stateManagement/annotation/annotationLocking';
-import triggerAnnotationRenderForViewportIds from '../utilities/triggerAnnotationRenderForViewportIds';
+import triggerAnnotationRender from '../utilities/triggerAnnotationRender';
 import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
 
 const cs3dLogger = cornerstoneUtilities.logger.toolsLog.getLogger(
@@ -146,6 +147,7 @@ const OPERATION = {
  *
  */
 class CrosshairsTool extends AnnotationTool {
+  static annotationKind = 'toolState' as const;
   static toolName;
   static minimalModeExamples = new Map<
     string,
@@ -837,13 +839,13 @@ class CrosshairsTool extends AnnotationTool {
     }
 
     const requireSameOrientation = false;
-    const viewportIdsToRender = getViewportIdsWithToolToRender(
+    const viewportsToRender = getViewportsWithToolToRender(
       element,
       this.getToolName(),
       requireSameOrientation
     );
 
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+    triggerAnnotationRender(viewportsToRender);
   };
 
   /**
@@ -2243,13 +2245,13 @@ class CrosshairsTool extends AnnotationTool {
     this.editData = null;
 
     const requireSameOrientation = false;
-    const viewportIdsToRender = getViewportIdsWithToolToRender(
+    const viewportsToRender = getViewportsWithToolToRender(
       element,
       this.getToolName(),
       requireSameOrientation
     );
 
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+    triggerAnnotationRender(viewportsToRender);
   };
 
   _dragCallback = (evt: EventTypes.InteractionEventType) => {
@@ -2597,13 +2599,13 @@ class CrosshairsTool extends AnnotationTool {
     }
 
     const requireSameOrientation = false;
-    const viewportIdsToRender = getViewportIdsWithToolToRender(
+    const viewportsToRender = getViewportsWithToolToRender(
       element,
       this.getToolName(),
       requireSameOrientation
     );
 
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+    triggerAnnotationRender(viewportsToRender);
   };
 
   /**
@@ -3178,10 +3180,6 @@ class CrosshairsTool extends AnnotationTool {
     return data.handles.activeOperation === OPERATION.DRAG ? true : false;
   }
 
-  _toViewportKey = (renderingEngineId: string, viewportId: string): string => {
-    return `${renderingEngineId}::${viewportId}`;
-  };
-
   _isFinitePoint3 = (point: Types.Point3): boolean => {
     if (!point || point.length !== 3) {
       return false;
@@ -3253,7 +3251,7 @@ class CrosshairsTool extends AnnotationTool {
 
     viewportsInfo.forEach((viewportInfo) => {
       const { viewportId, renderingEngineId } = viewportInfo;
-      const viewportKey = this._toViewportKey(renderingEngineId, viewportId);
+      const viewportKey = keyForViewport(viewportInfo);
       activeViewportKeys.add(viewportKey);
 
       const enabledElement = getEnabledElementByIds(

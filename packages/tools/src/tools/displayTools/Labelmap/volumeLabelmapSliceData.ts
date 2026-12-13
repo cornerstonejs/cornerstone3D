@@ -242,7 +242,10 @@ function createSliceImageData(
   }
 
   const axisVectors = getVolumeAxes(volume);
-  const { dimensions, spacing, voxelManager } = volume;
+  const { dimensions, spacing } = volume;
+  const voxelManager = utilities.VoxelManager.forRender(
+    utilities.getViewportVolume(viewport, volume).voxelManager
+  );
   const width = dimensions[state.xAxis];
   const height = dimensions[state.yAxis];
   const SliceDataConstructor = voxelManager.getConstructor();

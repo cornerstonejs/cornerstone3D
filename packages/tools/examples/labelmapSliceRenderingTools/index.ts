@@ -262,19 +262,7 @@ async function run() {
     })
   );
 
-  const segmentationRepresentation = {
-    segmentationId,
-    type: csToolsEnums.SegmentationRepresentations.Labelmap,
-    config: {
-      useSliceRendering: true,
-    },
-  };
-
-  await segmentation.addLabelmapRepresentationToViewportMap({
-    [viewportId1]: [segmentationRepresentation],
-    [viewportId2]: [segmentationRepresentation],
-    [viewportId3]: [segmentationRepresentation],
-  });
+  cornerstoneTools.display.setStyle('Labelmap', { useSliceRendering: true });
 
   renderingEngine.render();
 }

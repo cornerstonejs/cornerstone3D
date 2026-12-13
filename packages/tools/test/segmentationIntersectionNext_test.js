@@ -172,10 +172,10 @@ function enableToolAndWaitForRender(element) {
 /** The annotations of the tool in the frame of reference of a viewport. */
 function getIntersectionAnnotations(viewport) {
   return (
-    annotation.state.getAnnotations(
+    annotation.state.getAnnotations({
       toolName,
-      viewport.getFrameOfReferenceUID()
-    ) || []
+      FrameOfReferenceUID: viewport.getFrameOfReferenceUID(),
+    }) || []
   );
 }
 
@@ -289,9 +289,9 @@ async function showSphereOn3DViewport(renderingEngine, sphereOptions = {}) {
     useEnableElement: true,
   });
   addSphereSegmentation(sphereOptions);
-  segmentation.addSegmentationRepresentations(viewport3DId, [
-    { segmentationId, type: Surface },
-  ]);
+  csTools3d.display
+    .forViewport(renderingEngine.getViewport(viewport3DId))
+    .setRepresentation({ segmentationId }, Surface);
   await waitFor(() => getSurfaceActorEntry(viewport3DId, segmentationId, 1));
 
   return renderingEngine.getViewport(viewport3DId);
@@ -737,11 +737,9 @@ describe('SegmentationIntersectionTool with the surface of a segmentation on a 3
     await showSphereOn3DViewport(renderingEngine);
     await enableToolAndWaitForRender(viewport.element);
 
-    const segmentColor = segmentation.config.color.getSegmentIndexColor(
-      viewport3DId,
-      segmentationId,
-      1
-    );
+    const segmentColor = csTools3d.display
+      .forViewport(renderingEngine.getViewport(viewport3DId))
+      .getSegmentColor({ segmentationId: segmentationId, segmentIndex: 1 });
     const stroke = `rgb(${segmentColor.slice(0, 3).join(', ')})`;
     let cuts = 0;
     let misses = 0;
@@ -822,12 +820,9 @@ describe('SegmentationIntersectionTool with the surface of a segmentation on a 3
       ).toBeLessThan(VOXEL);
     });
 
-    segmentation.config.visibility.setSegmentIndexVisibility(
-      viewport3DId,
-      { segmentationId, type: Surface },
-      1,
-      false
-    );
+    csTools3d.display
+      .forViewport(renderingEngine.getViewport(viewport3DId))
+      .setVisible({ segmentationId, segmentIndex: 1 }, false);
     await renderAnnotationsAndWait(viewport);
 
     expect(drawnPaths(viewport).length).toBe(0);
@@ -888,15 +883,19 @@ describe('SegmentationIntersectionTool with the surface of a segmentation on a 3
       surfaceGeometryId: `${geometryId}SameFrame`,
       radius: RADIUS / 2,
     });
-    segmentation.addSegmentationRepresentations(viewport3DId, [
-      { segmentationId, type: Surface },
-      { segmentationId: sameFrameSegmentationId, type: Surface },
-    ]);
-    await waitFor(
-      () =>
-        getSurfaceActorEntry(viewport3DId, segmentationId, 1) &&
-        getSurfaceActorEntry(viewport3DId, sameFrameSegmentationId, 1)
+    csTools3d.display
+      .forViewport(renderingEngine.getViewport(viewport3DId))
+      .setRepresentation({ segmentationId }, Surface);
+    csTools3d.display
+      .forViewport(renderingEngine.getViewport(viewport3DId))
+      .setRepresentation({ segmentationId: sameFrameSegmentationId }, Surface);
+    await waitFor(() =>
+      getSurfaceActorEntry(viewport3DId, sameFrameSegmentationId, 1)
     );
+    // Scope now excludes the other frame before a 3D actor can be mounted.
+    expect(
+      getSurfaceActorEntry(viewport3DId, segmentationId, 1)
+    ).toBeUndefined();
 
     expect(viewport3D.getFrameOfReferenceUID()).toBe('bothModesFrame');
 
@@ -978,17 +977,28 @@ describe('SegmentationIntersectionTool with the surface of a segmentation on a 3
       orientation: OrientationAxis.AXIAL,
     });
     await showSphereOn3DViewport(renderingEngine);
+    // A 3D viewport is also scoped to its frame, so each frame needs
+    // its own source. Both planar panes belong to the same tool group.
+    const other3DId = viewport3DId + 'Other';
+    testUtils.createViewports(renderingEngine, {
+      viewportType: ViewportType.VOLUME_3D,
+      viewportId: other3DId,
+      orientation: OrientationAxis.CORONAL,
+      width: 300,
+      height: 300,
+      useEnableElement: true,
+    });
     addSphereSegmentation({
       id: otherFrameSegmentationId,
       surfaceGeometryId: `${geometryId}OtherFrame`,
       frameOfReferenceUID: OTHER_FRAME,
       radius: RADIUS / 2,
     });
-    segmentation.addSegmentationRepresentations(viewport3DId, [
-      { segmentationId: otherFrameSegmentationId, type: Surface },
-    ]);
+    csTools3d.display
+      .forViewport(renderingEngine.getViewport(other3DId))
+      .setRepresentation({ segmentationId: otherFrameSegmentationId }, Surface);
     await waitFor(() =>
-      getSurfaceActorEntry(viewport3DId, otherFrameSegmentationId, 1)
+      getSurfaceActorEntry(other3DId, otherFrameSegmentationId, 1)
     );
     await enableToolAndWaitForRender(viewport.element);
     await pathsChangedFrom(otherFrameViewport, '');
@@ -1056,12 +1066,9 @@ describe('SegmentationIntersectionTool with the surface of a segmentation on a 3
 
     const movedPathData = drawnPathData(viewport);
 
-    segmentation.config.visibility.setSegmentIndexVisibility(
-      viewport3DId,
-      { segmentationId, type: Surface },
-      1,
-      false
-    );
+    csTools3d.display
+      .forViewport(renderingEngine.getViewport(viewport3DId))
+      .setVisible({ segmentationId, segmentIndex: 1 }, false);
     await pathsChangedFrom(viewport, movedPathData);
 
     expect(drawnPaths(viewport).length).toBe(0);
@@ -1086,17 +1093,16 @@ describe('SegmentationIntersectionTool with the surface of a segmentation on a 3
 
     expect(drawnPaths(viewport).length).toBe(1);
 
-    segmentation.removeSegmentationRepresentation(viewport3DId, {
-      segmentationId,
-      type: Surface,
-    });
+    csTools3d.display
+      .forViewport(renderingEngine.getViewport(viewport3DId))
+      .setVisible({ segmentationId }, false);
     await pathsChangedFrom(viewport, pathData);
 
     expect(
-      segmentation.state.getSegmentationRepresentations(viewport3DId, {
-        segmentationId,
-      }).length
-    ).toBe(0);
+      csTools3d.display
+        .forViewport(renderingEngine.getViewport(viewport3DId))
+        .inspect({ segmentationId }).visible
+    ).toBe(false);
     expect(getSurfaceActorEntry(viewport3DId, segmentationId, 1)).toBe(
       undefined
     );
@@ -1124,9 +1130,9 @@ describe('SegmentationIntersectionTool with the surface of a segmentation on a 3
       height: 300,
       useEnableElement: true,
     });
-    segmentation.addSegmentationRepresentations(secondViewport3DId, [
-      { segmentationId, type: Surface },
-    ]);
+    csTools3d.display
+      .forViewport(renderingEngine.getViewport(secondViewport3DId))
+      .setRepresentation({ segmentationId }, Surface);
     await waitFor(() =>
       getSurfaceActorEntry(secondViewport3DId, segmentationId, 1)
     );
@@ -1136,19 +1142,17 @@ describe('SegmentationIntersectionTool with the surface of a segmentation on a 3
 
     expect(data.actorsWorldPointsMap.get(representationUID)?.size).toBe(1);
 
-    segmentation.removeSegmentationRepresentation(viewport3DId, {
-      segmentationId,
-      type: Surface,
-    });
+    csTools3d.display
+      .forViewport(renderingEngine.getViewport(viewport3DId))
+      .setVisible({ segmentationId }, false);
     await renderAnnotationsAndWait(viewport);
 
     expect(drawnPaths(viewport).length).toBe(1);
     expect(data.actorsWorldPointsMap.get(representationUID)?.size).toBe(1);
 
-    segmentation.removeSegmentationRepresentation(secondViewport3DId, {
-      segmentationId,
-      type: Surface,
-    });
+    csTools3d.display
+      .forViewport(renderingEngine.getViewport(secondViewport3DId))
+      .setVisible({ segmentationId }, false);
     await renderAnnotationsAndWait(viewport);
 
     expect(drawnPaths(viewport).length).toBe(0);
@@ -1175,10 +1179,9 @@ describe('SegmentationIntersectionTool with the surface of a segmentation on a 3
     expect(data.actorsWorldPointsMap.get(representationUID)?.size).toBe(1);
 
     toolGroup.setToolDisabled(toolName);
-    segmentation.removeSegmentationRepresentation(viewport3DId, {
-      segmentationId,
-      type: Surface,
-    });
+    csTools3d.display
+      .forViewport(renderingEngine.getViewport(viewport3DId))
+      .setVisible({ segmentationId }, false);
     cache.removeGeometryLoadObject(geometryId);
 
     expect(data.actorsWorldPointsMap.has(representationUID)).toBe(false);
@@ -1219,14 +1222,21 @@ describe('SegmentationIntersectionTool with the surface of a segmentation on a 3
     const pathData = drawnPathData(viewport);
 
     expect(
-      cornerstone3D.getEnabledElementByViewportId(viewportId).renderingEngineId
-    ).toBe(renderingEngineId);
+      cornerstone3D.getEnabledElementByViewportId(viewportId)
+    ).toBeUndefined();
+    expect(
+      cornerstone3D.getEnabledElementByIds(viewportId, secondRenderingEngine.id)
+        .viewport
+    ).toBe(viewport);
+    expect(
+      cornerstone3D.getEnabledElementByIds(viewportId, renderingEngineId)
+        .viewport
+    ).toBe(renderingEngine.getViewport(viewportId));
     expect(drawnPaths(viewport).length).toBe(1);
 
-    segmentation.removeSegmentationRepresentation(viewport3DId, {
-      segmentationId,
-      type: Surface,
-    });
+    csTools3d.display
+      .forViewport(secondRenderingEngine.getViewport(viewport3DId))
+      .setVisible({ segmentationId }, false);
     await pathsChangedFrom(viewport, pathData);
 
     expect(drawnPaths(viewport).length).toBe(0);
@@ -1391,7 +1401,7 @@ describe('SegmentationIntersectionTool with the surface that the polySeg add-on 
           type: Labelmap,
           data: { volumeId: labelmapSegmentationId },
         },
-        config: { segments: { 1: {} } },
+        segments: { 1: {} },
       },
     ]);
     testUtils.createViewports(renderingEngine, {
@@ -1402,9 +1412,9 @@ describe('SegmentationIntersectionTool with the surface that the polySeg add-on 
       height: 300,
       useEnableElement: true,
     });
-    segmentation.addSegmentationRepresentations(viewport3DId, [
-      { segmentationId: labelmapSegmentationId, type: Surface },
-    ]);
+    csTools3d.display
+      .forViewport(renderingEngine.getViewport(viewport3DId))
+      .setRepresentation({ segmentationId: labelmapSegmentationId }, Surface);
     await waitFor(
       () => getSurfaceActorEntry(viewport3DId, labelmapSegmentationId, 1),
       FIRST_CONVERSION_TIMEOUT
@@ -1419,11 +1429,12 @@ describe('SegmentationIntersectionTool with the surface that the polySeg add-on 
 
   /** The colour of segment 1 on the 3D viewport, as an SVG colour. */
   function segmentStroke() {
-    const color = segmentation.config.color.getSegmentIndexColor(
-      viewport3DId,
-      labelmapSegmentationId,
-      1
-    );
+    const color = csTools3d.display
+      .forViewport(renderingEngine.getViewport(viewport3DId))
+      .getSegmentColor({
+        segmentationId: labelmapSegmentationId,
+        segmentIndex: 1,
+      });
 
     return `rgb(${color.slice(0, 3).join(', ')})`;
   }

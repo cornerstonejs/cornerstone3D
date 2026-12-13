@@ -78,7 +78,6 @@ viewportGrid.appendChild(element3);
 content.appendChild(viewportGrid);
 let renderingEngine: RenderingEngine;
 let segmentationVolume;
-let segmentationRepresentationUID;
 
 function generateMockMetadata(segmentIndex, color) {
   const RecommendedDisplayCIELabValue = dcmjs.data.Colors.rgb2DICOMLAB(
@@ -110,20 +109,22 @@ addButtonToToolbar({
   title: 'Create SEG',
   onClick: async () => {
     const volume = cache.getVolume(volumeId);
-    const segUID = segmentationRepresentationUID[0];
 
     const images = volume.getCornerstoneImages();
 
-    const labelmapObj =
-      Cornerstone3D.Segmentation.generateLabelMaps2DFrom3D(segmentationVolume);
+    const labelmapObj = {
+      ...Cornerstone3D.Segmentation.generateLabelMaps2DFrom3D(
+        segmentationVolume
+      ),
+      metadata: [],
+    };
 
-    // Generate fake metadata as an example
-    labelmapObj.metadata = [];
+    // Supply the segment metadata used by this export.
     labelmapObj.segmentsOnLabelmap.forEach((segmentIndex) => {
-      const color = segmentation.config.color.getSegmentIndexColor(
-        segUID,
-        segmentIndex
-      );
+      const color = cornerstoneTools.display.getSegmentColor({
+        segmentationId,
+        segmentIndex,
+      });
 
       const segmentMetadata = generateMockMetadata(segmentIndex, color);
       labelmapObj.metadata[segmentIndex] = segmentMetadata;
@@ -296,27 +297,6 @@ async function run() {
         .setDisplaySets({ displaySetId })
     )
   );
-
-  // // Add the segmentation representation to the viewport
-  segmentationRepresentationUID =
-    await segmentation.addSegmentationRepresentations(viewportId1, [
-      {
-        segmentationId,
-        type: csToolsEnums.SegmentationRepresentations.Labelmap,
-      },
-    ]);
-  await segmentation.addSegmentationRepresentations(viewportId2, [
-    {
-      segmentationId,
-      type: csToolsEnums.SegmentationRepresentations.Labelmap,
-    },
-  ]);
-  await segmentation.addSegmentationRepresentations(viewportId3, [
-    {
-      segmentationId,
-      type: csToolsEnums.SegmentationRepresentations.Labelmap,
-    },
-  ]);
 
   // Render the image
   renderingEngine.renderViewports([viewportId1, viewportId2, viewportId3]);

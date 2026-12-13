@@ -1,0 +1,60 @@
+{
+  "cornerstone3d-6-manual": [
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "11",
+        "rule": "annotation.visibility: use display or display.forViewport(viewport). Resolve the member first"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "12",
+        "rule": "segmentation.addSegmentationRepresentations: add the data once with segmentation.addSegmentations. Name its collection and choose representation on the viewport. Convert colorLUTOrIndex to segment colors"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "13",
+        "rule": "segmentation.addLabelmapRepresentationToViewport: add the data once with segmentation.addSegmentations. Name its collection and choose representation on the viewport. Convert colorLUTOrIndex to segment colors"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "3",
+        "rule": "annotation.visibility: use display or display.forViewport(viewport). Resolve the member first"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "5",
+        "rule": "annotation.locking.setAnnotationLocked: use display.setLocked for a user action or display.setReadOnly for application policy"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "7",
+        "rule": "segmentation.segmentLocking.setSegmentIndexLocked: setLocked records a user action. For a policy use setReadOnly instead"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "7",
+        "rule": "segmentation.segmentLocking: use display or display.forViewport(viewport). Resolve the member first"
+      },
+      "count": 1
+    }
+  ]
+}

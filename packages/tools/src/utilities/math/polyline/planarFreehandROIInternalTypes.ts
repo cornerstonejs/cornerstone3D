@@ -25,7 +25,7 @@ type PlanarFreehandROIEditData = {
 
 type PlanarFreehandROICommonData = {
   annotation: PlanarFreehandROIAnnotation;
-  viewportIdsToRender: string[];
+  viewportsToRender: Types.IViewport[];
   spacing: Types.Point2;
   xDir: Types.Point3;
   yDir: Types.Point3;

@@ -6,6 +6,7 @@ import { Events, OrientationAxis, ViewportType } from '../../../enums';
 import type {
   ActorEntry,
   ICamera,
+  IDynamicImageVolume,
   IImageData,
   Point2,
   Point3,
@@ -26,6 +27,12 @@ import type {
   ViewportDataBinding,
 } from '../ViewportArchitectureTypes';
 import BaseViewport from '../BaseViewport';
+import eventTarget from '../../../eventTarget';
+import {
+  getShownVolume,
+  notifyDimensionGroup,
+  getOwnDimensionGroupNumber,
+} from '../volumeDimensionGroup';
 import { isSegmentationOverlayData } from '../renderingFidelity';
 import { getVolumeScalarRange } from '../scalarRange';
 import { viewportProjection } from '../viewportProjection';
@@ -223,6 +230,10 @@ class VolumeViewport3D extends BaseViewport<
       parallelProjection: this.defaultOptions.parallelProjection ?? true,
     } as Volume3DCamera;
     this.turnToOrientationOption();
+    eventTarget.addEventListener(
+      Events.DYNAMIC_VOLUME_DIMENSION_GROUP_CHANGED,
+      this.onVolumeDimensionGroupChanged
+    );
 
     this.element.setAttribute('data-viewport-uid', this.id);
     this.element.setAttribute(
@@ -587,7 +598,9 @@ class VolumeViewport3D extends BaseViewport<
       return [];
     }
 
-    return data.imageIds;
+    return (
+      getShownVolume(data.imageVolume, this.viewState).imageIds ?? data.imageIds
+    );
   }
 
   /**
@@ -670,9 +683,37 @@ class VolumeViewport3D extends BaseViewport<
 
     const previousCamera = this.getCameraForEvent();
 
+    const previous = this.viewState.dimensionGroupNumber;
     applyVolume3DCamera(this.renderContext, viewStatePatch);
     this.viewState = this.getRuntimeCamera();
+    if ('dimensionGroupNumber' in viewStatePatch) {
+      this.viewState.dimensionGroupNumber = viewStatePatch.dimensionGroupNumber;
+    }
     this.modified(previousCamera);
+    if (previous !== this.viewState.dimensionGroupNumber) {
+      this.notifyGroup();
+    }
+  }
+
+  private readonly onVolumeDimensionGroupChanged = (evt: Event) => {
+    const id = (evt as CustomEvent<{ volumeId?: string }>).detail?.volumeId;
+    if (id) this.notifyGroup(id);
+  };
+
+  private notifyGroup(changedVolumeId?: string) {
+    if (this.isDestroyed || this.suppressEvents) return;
+    for (const volumeId of this.getVolumeIds()) {
+      if (changedVolumeId && changedVolumeId !== volumeId) continue;
+      const volume = this.getVolumeRenderingOf(
+        this.getDisplaySetIdForVolumeId(volumeId)
+      )?.imageVolume;
+      if (!volume?.isDynamicVolume?.()) continue;
+      if (changedVolumeId && getOwnDimensionGroupNumber(this.viewState, volume))
+        continue;
+      notifyDimensionGroup(this, volume as IDynamicImageVolume, this.viewState);
+      if (changedVolumeId) this.render();
+      return;
+    }
   }
 
   /**
@@ -777,6 +818,9 @@ class VolumeViewport3D extends BaseViewport<
     const camera = this.getRenderer().getActiveCamera();
 
     return {
+      ...(this.viewState?.dimensionGroupNumber !== undefined && {
+        dimensionGroupNumber: this.viewState.dimensionGroupNumber,
+      }),
       clippingRange: camera.getClippingRange(),
       focalPoint: camera.getFocalPoint(),
       parallelProjection: camera.getParallelProjection(),
@@ -801,9 +845,11 @@ class VolumeViewport3D extends BaseViewport<
   }
 
   getViewReference(
-    _viewRefSpecifier: ViewReferenceSpecifier = {}
+    viewRefSpecifier: ViewReferenceSpecifier = {}
   ): ViewReference {
-    const binding = this.getCurrentBinding();
+    const binding = viewRefSpecifier.volumeId
+      ? this.getVolumeBinding(viewRefSpecifier.volumeId)
+      : this.getCurrentBinding();
     const data = binding ? this.getVolume3DPayload(binding) : undefined;
     const camera = this.getViewState();
     const FrameOfReferenceUID = this.getFrameOfReferenceUID();
@@ -822,7 +868,9 @@ class VolumeViewport3D extends BaseViewport<
       viewReference.volumeId = data.volumeId;
       Object.assign(
         viewReference,
-        getDimensionGroupReferenceContext(data.imageVolume)
+        getDimensionGroupReferenceContext(
+          getShownVolume(data.imageVolume, camera)
+        )
       );
     }
 
@@ -936,7 +984,9 @@ class VolumeViewport3D extends BaseViewport<
     const rendering = binding?.rendering as Volume3DRendering | undefined;
 
     return rendering?.renderMode === 'vtkVolume3d'
-      ? getVolumeScalarRange(rendering.imageVolume)
+      ? getVolumeScalarRange(
+          getShownVolume(rendering.imageVolume, this.viewState)
+        )
       : undefined;
   }
 
@@ -1063,7 +1113,16 @@ class VolumeViewport3D extends BaseViewport<
     });
     setVolume3DPhysicalCamera(this.renderContext, fit.radius, focalPoint);
     this.viewState = this.getViewState();
-    this.render();
+    if (
+      options.resetDimensionGroup !== false &&
+      this.viewState.dimensionGroupNumber !== undefined
+    ) {
+      this.viewState.dimensionGroupNumber = undefined;
+      this.modified();
+      this.notifyGroup();
+    } else {
+      this.render();
+    }
     this.triggerCameraModifiedEvent(previousCamera);
     this.triggerCameraResetEvent();
 
@@ -1093,7 +1152,21 @@ class VolumeViewport3D extends BaseViewport<
 
     const viewStatePatch = getViewReferenceCamera(this.getViewState(), viewRef);
 
-    if (viewStatePatch) {
+    const group = viewRef.dimensionGroupNumber;
+    if (
+      group !== undefined &&
+      this.getVolumeIds().some((volumeId) => {
+        const binding = this.getVolumeBinding(volumeId);
+        const data = binding && this.getVolume3DPayload(binding);
+        return (
+          data?.renderMode === 'vtkVolume3d' &&
+          (!viewRef.volumeId || volumeId === viewRef.volumeId) &&
+          getOwnDimensionGroupNumber(viewRef, data.imageVolume)
+        );
+      })
+    ) {
+      this.setViewState({ ...viewStatePatch, dimensionGroupNumber: group });
+    } else if (viewStatePatch) {
       this.setViewState(viewStatePatch);
     }
   }
@@ -1202,13 +1275,12 @@ class VolumeViewport3D extends BaseViewport<
   }
 
   /**
-   * Resets the 3D view state after resize using the same behavior as
-   * `resetViewState`.
+   * Refit the 3D view on resize while keeping the phase selected by this pane.
    *
    * @returns Always `true` for compatibility with legacy viewport contracts.
    */
   resetViewStateForResize(): boolean {
-    return this.resetViewState();
+    return this.resetViewState({ resetDimensionGroup: false });
   }
 
   /**
@@ -1260,6 +1332,10 @@ class VolumeViewport3D extends BaseViewport<
   }
 
   protected override onDestroy(): void {
+    eventTarget.removeEventListener(
+      Events.DYNAMIC_VOLUME_DIMENSION_GROUP_CHANGED,
+      this.onVolumeDimensionGroupChanged
+    );
     this.primaryDisplaySetId = undefined;
   }
 
@@ -1396,19 +1472,25 @@ class VolumeViewport3D extends BaseViewport<
       const volumeId =
         data?.renderMode === 'vtkVolume3d' ? data.volumeId : undefined;
 
+      const volume =
+        data?.renderMode === 'vtkVolume3d'
+          ? (data.imageVolume as IDynamicImageVolume)
+          : undefined;
+      const shown = volume && getShownVolume(volume, camera);
       contexts.push({
+        getDimensionGroupImageIds:
+          volume?.getDimensionGroupImageIds?.bind(volume),
         displaySetId,
         displaySetIds: [binding.data.id],
         frameOfReferenceUID:
           binding.getFrameOfReferenceUID() ?? this.getFrameOfReferenceUID(),
-        imageIds:
-          data?.renderMode === 'vtkVolume3d' ? data.imageIds : undefined,
+        imageIds: shown?.imageIds,
         volumeId,
         volumeIds: volumeId ? [volumeId] : undefined,
         cameraFocalPoint: camera.focalPoint as Point3 | undefined,
         viewPlaneNormal: camera.viewPlaneNormal as Point3 | undefined,
         ...(data?.renderMode === 'vtkVolume3d'
-          ? getDimensionGroupReferenceContext(data.imageVolume)
+          ? getDimensionGroupReferenceContext(shown)
           : {}),
       });
     }

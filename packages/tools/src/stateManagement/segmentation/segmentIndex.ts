@@ -1,23 +1,10 @@
+import { clearSelection, segmentationEntry } from '../../display/targets';
 import { getToolGroupForViewport } from '../../store/ToolGroupManager';
 import { invalidateBrushCursor } from '../../utilities/segmentation/invalidateBrushCursor';
 import { getSegmentation } from './getSegmentation';
-import { getViewportIdsWithSegmentation } from './getViewportIdsWithSegmentation';
+import { getViewportsWithSegmentation } from './getViewportIdsWithSegmentation';
 import { triggerSegmentationModified } from './triggerSegmentationEvents';
 import { getActiveSegmentIndex } from './getActiveSegmentIndex';
-import { getSegmentationRepresentations } from './getSegmentationRepresentation';
-import {
-  ensureLabelmapState,
-  getSegmentBinding,
-  getLabelmaps,
-  setSegmentBinding,
-  syncLegacyLabelmapData,
-} from './helpers/labelmapSegmentationState';
-import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
-
-const cs3dLogger = cornerstoneUtilities.logger.toolsLog.getLogger(
-  'stateManagement.segmentation.segmentIndex'
-);
-
 /**
  * Set the active segment index for a segmentation Id. It fires a global state
  * modified event. Also it invalidates the brush cursor for all toolGroups that
@@ -34,80 +21,21 @@ function setActiveSegmentIndex(
 ): void {
   const segmentation = getSegmentation(segmentationId);
 
-  if (typeof segmentIndex === 'string') {
-    cs3dLogger.warn('segmentIndex is a string, converting to number');
-    segmentIndex = Number(segmentIndex);
-  }
+  if (!segmentation) throw new Error('Unknown segmentation ' + segmentationId);
+  if (!Number.isSafeInteger(segmentIndex) || segmentIndex < 1)
+    throw new Error('Invalid segment index');
+  if (segmentation.activeSegmentIndex === segmentIndex) return;
 
-  // set all other segments to inactive
-  Object.values(segmentation.segments).forEach((segment) => {
-    segment.active = false;
-  });
-
-  if (!segmentation.segments[segmentIndex]) {
-    segmentation.segments[segmentIndex] = {
-      segmentIndex,
-      label: '',
-      locked: false,
-      cachedStats: {},
-      active: false,
-    };
-
-    if (segmentation.representationData?.Labelmap) {
-      ensureLabelmapState(segmentation);
-      const primaryLayer = getLabelmaps(segmentation)[0];
-      if (primaryLayer) {
-        setSegmentBinding(segmentation, segmentIndex, {
-          labelmapId: primaryLayer.labelmapId,
-          labelValue: segmentIndex,
-        });
-        syncLegacyLabelmapData(segmentation);
-      }
-    }
-  }
-
-  if (
-    segmentation.representationData?.Labelmap &&
-    !getSegmentBinding(segmentation, segmentIndex)
-  ) {
-    ensureLabelmapState(segmentation);
-    const primaryLayer = getLabelmaps(segmentation)[0];
-    if (primaryLayer) {
-      setSegmentBinding(segmentation, segmentIndex, {
-        labelmapId: primaryLayer.labelmapId,
-        labelValue: segmentIndex,
-      });
-      syncLegacyLabelmapData(segmentation);
-    }
-  }
-
-  if (segmentation.segments[segmentIndex].active !== true) {
-    segmentation.segments[segmentIndex].active = true;
-
-    triggerSegmentationModified(segmentationId);
-  }
-
-  // get all toolGroups that has the segmentationId as active
-  // segment and call invalidateBrushCursor on them
-  const viewportIds = getViewportIdsWithSegmentation(segmentationId);
-
-  // check if the viewportId does not have a segment in representations
-  viewportIds.forEach((viewportId) => {
-    const representations = getSegmentationRepresentations(viewportId, {
-      segmentationId,
-    });
-
-    representations.forEach((representation) => {
-      if (!representation.segments[segmentIndex]) {
-        representation.segments[segmentIndex] = {
-          visible: true,
-        };
-      }
-    });
-  });
-
-  viewportIds.forEach((viewportId) => {
-    const toolGroup = getToolGroupForViewport(viewportId);
+  // Selection is presentation state, including on read-only imports.
+  clearSelection(segmentationEntry(segmentationId));
+  segmentation.activeSegmentIndex = segmentIndex;
+  triggerSegmentationModified(segmentationId);
+  const viewports = getViewportsWithSegmentation(segmentationId);
+  viewports.forEach((viewport) => {
+    const toolGroup = getToolGroupForViewport(
+      viewport.id,
+      viewport.renderingEngineId
+    );
     if (!toolGroup) {
       return;
     }

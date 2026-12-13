@@ -161,6 +161,8 @@ addButtonToToolbar({
         { volume: ptVolume, lower: ptLowerThreshold, upper: ptUpperThreshold },
       ],
       {
+        segmentationId,
+        recordHistory: true,
         numSlicesToProject,
         overwrite,
         overlapType,
@@ -407,18 +409,6 @@ async function run() {
       );
     })
   );
-
-  // Add the segmentation representation to the viewports
-  const segmentationRepresentation = {
-    segmentationId,
-    type: csToolsEnums.SegmentationRepresentations.Labelmap,
-  };
-
-  await segmentation.addLabelmapRepresentationToViewportMap({
-    [viewportId1]: [segmentationRepresentation],
-    [viewportId2]: [segmentationRepresentation],
-    [viewportId3]: [segmentationRepresentation],
-  });
 
   // Render the image
   renderingEngine.renderViewports([viewportId1, viewportId2, viewportId3]);

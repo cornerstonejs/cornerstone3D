@@ -1,4 +1,5 @@
 import '@kitware/vtk.js/Rendering/Profiles/Volume';
+import { getViewportVolume } from '../utilities/getViewportDimensionGroup';
 
 import { ImageVolume } from '../cache/classes/ImageVolume';
 import cache from '../cache/cache';
@@ -11,6 +12,7 @@ import { deepClone } from '../utilities/deepClone';
 import uuidv4 from '../utilities/uuidv4';
 import VoxelManager from '../utilities/VoxelManager';
 import type {
+  IViewport,
   Point3,
   Metadata,
   EventTypes,
@@ -38,6 +40,8 @@ interface VolumeLoaderOptions {
 }
 
 interface DerivedVolumeOptions {
+  /** Use the images of the phase displayed by this viewport. */
+  viewport?: IViewport;
   volumeId?: string;
   targetBuffer?: {
     type: PixelDataTypedArrayString;
@@ -201,7 +205,11 @@ export function createAndCacheDerivedVolume(
   referencedVolumeId: string,
   options: DerivedVolumeOptions
 ): IImageVolume {
-  const referencedVolume = cache.getVolume(referencedVolumeId);
+  const source = cache.getVolume(referencedVolumeId);
+  const referencedVolume =
+    source && options.viewport
+      ? getViewportVolume(options.viewport, source)
+      : source;
   if (!referencedVolume) {
     throw new Error(
       `Cannot created derived volume: Referenced volume with id ${referencedVolumeId} does not exist.`
@@ -222,20 +230,6 @@ export function createAndCacheDerivedVolume(
         referencedVolume as StreamingDynamicImageVolume
       ).getCurrentDimensionGroupImageIds()
     : (referencedVolume.imageIds ?? []);
-
-  // Todo: fix later
-  // const byteLength = referencedImageIds.reduce((total, imageId) => {
-  //   const image = cache.getImage(imageId);
-  //   return total + image.sizeInBytes;
-  // }, 0);
-
-  // const isCacheable = cache.isCacheable(byteLength);
-
-  // if (!isCacheable) {
-  //   throw new Error(
-  //     `Cannot created derived volume: Referenced volume with id ${referencedVolumeId} does not exist.`
-  //   );
-  // }
 
   // put the imageIds into the cache synchronously since they are just empty
   // images
@@ -258,7 +252,7 @@ export function createAndCacheDerivedVolume(
     direction,
     referencedVolumeId,
     imageIds: derivedVolumeImageIds,
-    referencedImageIds: referencedVolume.imageIds ?? [],
+    referencedImageIds,
   }) as IImageVolume;
 
   cache.putVolumeSync(volumeId, derivedVolume);

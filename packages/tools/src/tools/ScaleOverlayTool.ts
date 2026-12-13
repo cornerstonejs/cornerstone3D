@@ -31,6 +31,7 @@ const viewportsWithAnnotations = [];
  * @extends Tools.Base.BaseTool
  */
 class ScaleOverlayTool extends AnnotationDisplayTool {
+  static annotationKind = 'toolState' as const;
   static toolName;
 
   _throttledCalculateCachedStats: Function;
@@ -199,6 +200,7 @@ class ScaleOverlayTool extends AnnotationDisplayTool {
     const styleSpecifier: StyleSpecifier = {
       toolGroupId: this.toolGroupId,
       toolName: this.getToolName(),
+      viewport: enabledElement.viewport,
       viewportId: enabledElement.viewport.id,
     };
 

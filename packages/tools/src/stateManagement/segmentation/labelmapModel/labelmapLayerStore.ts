@@ -1,4 +1,10 @@
-import { cache, imageLoader, volumeLoader, Enums } from '@cornerstonejs/core';
+import {
+  cache,
+  imageLoader,
+  volumeLoader,
+  Enums,
+  utilities,
+} from '@cornerstonejs/core';
 import type { Types } from '@cornerstonejs/core';
 import type { Segmentation } from '../../../types/SegmentationStateTypes';
 import type {
@@ -69,6 +75,11 @@ function removeLabelmap(segmentation: Segmentation, labelmapId: string): void {
   delete labelmapState.labelmaps[labelmapId];
 }
 
+// Layer names are local to a segmentation, while the volume cache is global.
+function newGeometryId() {
+  return 'labelmap-geometry:' + utilities.uuidv4();
+}
+
 function getOrCreateLabelmapVolume(
   layer: LabelmapLayer
 ): Types.IImageVolume | undefined {
@@ -94,8 +105,7 @@ function getOrCreateLabelmapVolume(
     return;
   }
 
-  const volumeId =
-    layer.volumeId ?? layer.geometryVolumeId ?? `${layer.labelmapId}-geometry`;
+  const volumeId = layer.volumeId ?? layer.geometryVolumeId ?? newGeometryId();
 
   if (!layer.volumeId) {
     layer.geometryVolumeId = volumeId;
@@ -125,19 +135,17 @@ const staticLabelmapLayers = new WeakSet<LabelmapLayer>();
  * @returns undefined when the primary labelmap is not a 4D labelmap
  */
 function getOrCreateDynamicLabelmapVolume(
-  segmentation: Segmentation
-): Types.IImageVolume | undefined {
-  const layer = getLabelmap(
+  segmentation: Segmentation,
+  layer = getLabelmap(
     segmentation,
     ensureLabelmapState(segmentation)?.primaryLabelmapId
-  );
-
+  )
+): Types.IImageVolume | undefined {
   if (!layer || staticLabelmapLayers.has(layer)) {
     return;
   }
 
-  const volumeId =
-    layer.volumeId ?? layer.geometryVolumeId ?? `${layer.labelmapId}-geometry`;
+  const volumeId = layer.volumeId ?? layer.geometryVolumeId ?? newGeometryId();
   const cachedVolume = cache.getVolume(volumeId) as Types.IImageVolume;
   const volume = cachedVolume
     ? isDynamicLabelmapVolume(cachedVolume)
@@ -155,7 +163,11 @@ function getOrCreateDynamicLabelmapVolume(
   }
 
   layer.geometryVolumeId ??= layer.volumeId ? undefined : volumeId;
-  setDynamicLabelmapVolumeId(segmentation.segmentationId, volumeId);
+  if (
+    layer.labelmapId === ensureLabelmapState(segmentation)?.primaryLabelmapId
+  ) {
+    setDynamicLabelmapVolumeId(segmentation.segmentationId, volumeId);
+  }
 
   return tagLabelmapVolume(volume);
 }
@@ -167,7 +179,7 @@ function getOrCreateMergedStackLabelmapVolume(
     return;
   }
 
-  const volumeId = layer.geometryVolumeId ?? `${layer.labelmapId}-geometry`;
+  const volumeId = layer.geometryVolumeId ?? newGeometryId();
   const cachedVolume = cache.getVolume(volumeId);
 
   if (cachedVolume) {
@@ -294,18 +306,6 @@ function getScalarArrayLengthFromLabelmap(layer: LabelmapLayer): number {
   return firstImage.voxelManager.getScalarDataLength() * layer.imageIds.length;
 }
 
-function getConstructorNameForLabelmap(layer: LabelmapLayer): string {
-  if (layer.volumeId) {
-    return cache.getVolume(layer.volumeId)?.voxelManager?.getConstructor()
-      ?.name;
-  }
-
-  const imageId = layer.imageIds?.[0];
-  return imageId
-    ? cache.getImage(imageId)?.voxelManager?.getConstructor()?.name
-    : undefined;
-}
-
 function getLabelmapForImageId(
   segmentation: Segmentation,
   imageId: string
@@ -326,7 +326,6 @@ function getLabelmapForVolumeId(
 }
 
 export {
-  getConstructorNameForLabelmap,
   getLabelmap,
   getLabelmapDataById,
   getLabelmapForImageId,

@@ -1,3 +1,4 @@
+import { projectedContours } from '../src/display/projectedContours';
 import * as cornerstone3D from '@cornerstonejs/core';
 import * as csTools3d from '../src/index';
 import * as polySeg from '../../polymorphic-segmentation/src/index';
@@ -123,10 +124,13 @@ async function showContours(viewport) {
     viewport.id,
     renderingEngineId
   );
-  await segmentation.addContourRepresentationToViewportMap({
-    [viewport.id]: [{ segmentationId }],
-  });
-  await waitFor(() => contourAnnotations(viewport).length > 0, 8000);
+  csTools3d.display
+    .forViewport(viewport)
+    .setRepresentation({ segmentationId }, 'Contour');
+  await waitFor(
+    () => projectedContours(viewport, contourToolName).length > 0,
+    8000
+  );
   await renderAndWait(viewport);
   await nextFrames();
 }
@@ -144,7 +148,7 @@ function shownContours(viewport) {
   return (
     tool.filterInteractableAnnotationsForElement(
       viewport.element,
-      contourAnnotations(viewport)
+      projectedContours(viewport, contourToolName)
     ) ?? []
   );
 }
@@ -210,7 +214,7 @@ describe('A surface shown as contours on a direct next planar viewport -- ', () 
     addBoxSurfaceSegmentation(1000);
     await showContours(viewport);
 
-    expect(contourAnnotations(viewport).length).toBe(SLICES_OF_THE_BOX.length);
+    expect(contourAnnotations(viewport).length).toBe(0);
     expectTheContourOfTheSliceOnDisplay(viewport);
 
     await scrollOneSlice(viewport);
@@ -235,7 +239,7 @@ describe('A surface shown as contours on a direct next planar viewport -- ', () 
       worldOfVoxel(series, [0, 0, 3])[2],
       3
     );
-    expect(contourAnnotations(viewport).length).toBe(SLICES_OF_THE_BOX.length);
+    expect(contourAnnotations(viewport).length).toBe(0);
     expectTheContourOfTheSliceOnDisplay(viewport);
 
     await scrollOneSlice(viewport);
@@ -269,13 +273,10 @@ describe('A surface shown as contours on a direct next planar viewport -- ', () 
     });
     addBoxSurfaceSegmentation(3000);
 
-    const { annotationUIDsMap } = await polySeg.computeContourData(
-      segmentationId,
-      { viewport }
-    );
+    const cuts = await polySeg.computeContourData(segmentationId, { viewport });
 
     expect(viewport.getCurrentMode()).toBe('volume3d');
-    expect(annotationUIDsMap.size).toBe(0);
+    expect(cuts.size).toBe(0);
     expect(contourAnnotations(viewport).length).toBe(0);
   });
 });

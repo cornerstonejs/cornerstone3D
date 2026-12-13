@@ -1,7 +1,7 @@
 import { CONSTANTS, utilities, type Types } from '@cornerstonejs/core';
 import {
   PlanarFreehandContourSegmentationTool,
-  annotation,
+  type Types as ToolTypes,
 } from '@cornerstonejs/tools';
 import type { RawContourData } from '../contourComputationStrategies';
 import { vec3 } from 'gl-matrix';
@@ -242,7 +242,6 @@ function movePolylineOntoSlice(
   );
 }
 
-const { addAnnotation } = annotation.state;
 /**
  * Creates and adds contour segmentations from a clipped surface.
  *
@@ -255,12 +254,12 @@ const { addAnnotation } = annotation.state;
  * @param viewport - The viewport.
  * @param segmentationId - The segmentation ID.
  */
-export function createAndAddContourSegmentationsFromClippedSurfaces(
+export function createContoursFromClippedSurfaces(
   rawContourData: RawContourData,
   viewport: Types.IViewport,
   segmentationId: string
-) {
-  const annotationUIDsMap = new Map<number, Set<string>>();
+): ToolTypes.Annotation[] {
+  const annotations: ToolTypes.Annotation[] = [];
   if (!viewport) {
     cs3dLogger.warn('Invalid viewport given');
     return;
@@ -343,17 +342,17 @@ export function createAndAddContourSegmentationsFromClippedSurfaces(
           },
         };
 
-        addAnnotation(contourSegmentationAnnotation, viewport.element);
-
-        const currentSet = annotationUIDsMap?.get(segmentIndex) || new Set();
-        currentSet.add(contourSegmentationAnnotation.annotationUID);
-        annotationUIDsMap.set(segmentIndex, currentSet);
+        annotations.push(contourSegmentationAnnotation);
       }
     }
   }
 
-  return annotationUIDsMap;
+  return annotations;
 }
+
+/** @deprecated Use createContoursFromClippedSurfaces. Both functions are pure. */
+export const createAndAddContourSegmentationsFromClippedSurfaces =
+  createContoursFromClippedSurfaces;
 
 const _extractLineSegments = (contourData) => {
   const { numberOfCells, lines } = contourData;

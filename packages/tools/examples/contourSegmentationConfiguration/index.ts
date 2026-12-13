@@ -219,30 +219,12 @@ async function run() {
     ],
   });
 
-  // Add the segmentation representation to the viewport
-  await segmentation.addSegmentationRepresentations(viewportId1, [
-    {
-      segmentationId,
-      type: csToolsEnums.SegmentationRepresentations.Contour,
-    },
-  ]);
-  await segmentation.addSegmentationRepresentations(viewportId2, [
-    {
-      segmentationId,
-      type: csToolsEnums.SegmentationRepresentations.Contour,
-    },
-  ]);
-
-  segmentation.config.style.setStyle(
-    {
-      viewportId: viewportId1,
-      type: csToolsEnums.SegmentationRepresentations.Contour,
-    },
-    {
+  cornerstoneTools.display
+    .forViewport(renderingEngine.getViewport(viewportId1))
+    .setStyle('Contour', {
       outlineWidth: 5,
       outlineDash: '10, 10',
-    }
-  );
+    });
 
   renderingEngine.render();
 }

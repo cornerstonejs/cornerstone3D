@@ -768,7 +768,11 @@ function referenceEdits(reference: Node, name: string, text: string): Edit[] {
 /**
  * Returns the references of an import specifier in the file.
  */
-function importReferences(run: Run, specifier: Node, local: string): Node[] {
+export function importReferences(
+  run: Run,
+  specifier: Node,
+  local: string
+): Node[] {
   return run.rootNode
     .findAll({
       rule: {
@@ -829,6 +833,7 @@ function renamedCoreLocal(
  * reports them.
  */
 function applyImportRule(run: Run, rule: ExportRule, specifier: Node): void {
+  if (run.edits.covers(specifier)) return;
   const packageName = rule.package ?? CORE_PACKAGE;
   const name = rule.name;
   const label = rule.label ?? name;

@@ -57,7 +57,15 @@ function createResampledSliceImageData(
     return;
   }
 
-  const { pixelData } = utilities.sampleVolumeSlice({ volume, geometry });
+  const shown = utilities.getViewportVolume(viewport, volume);
+  const voxelManager = utilities.VoxelManager.forRender(shown.voxelManager);
+  const { pixelData } = utilities.sampleVolumeSlice({
+    volume:
+      voxelManager === shown.voxelManager
+        ? shown
+        : Object.create(shown, { voxelManager: { value: voxelManager } }),
+    geometry,
+  });
   const dataType = vtkDataArray.getDataType(pixelData as never);
   const scalarArray = vtkDataArray.newInstance({
     dataType,

@@ -131,8 +131,8 @@ addDropdownToToolbar({
       ...instance.configuration,
       offSliceDisplay: selectedValue,
     };
-    cornerstoneTools.utilities.triggerAnnotationRenderForViewportIds(
-      viewportIds
+    cornerstoneTools.utilities.triggerAnnotationRender(
+      viewportIds.map((viewportId) => ({ viewportId, renderingEngineId }))
     );
   },
 });

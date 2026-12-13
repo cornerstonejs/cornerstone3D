@@ -398,6 +398,9 @@ describe('Direct next planar viewport events and image loads against the legacy 
       await next.setImageIdIndex(2);
       await settle();
 
+      expect(next.viewportStatus).toBe(Enums.ViewportStatus.LOAD_FAILED);
+      next.render();
+      expect(next.viewportStatus).toBe(Enums.ViewportStatus.LOAD_FAILED);
       const loadsBefore = loads.imageIds.filter(
         (imageId) => imageId === imageIds[2]
       ).length;

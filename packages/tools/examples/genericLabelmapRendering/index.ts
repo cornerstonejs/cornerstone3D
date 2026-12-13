@@ -165,16 +165,6 @@ async function run() {
     },
   ]);
 
-  const segmentationRepresentation = {
-    segmentationId,
-  };
-
-  await segmentation.addLabelmapRepresentationToViewportMap({
-    [viewportIds[0]]: [segmentationRepresentation],
-    [viewportIds[1]]: [segmentationRepresentation],
-    [viewportIds[2]]: [segmentationRepresentation],
-  });
-
   triggerSegmentationDataModified(segmentationId);
 }
 

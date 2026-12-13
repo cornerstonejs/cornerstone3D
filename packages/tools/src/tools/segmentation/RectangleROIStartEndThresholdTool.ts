@@ -1,29 +1,33 @@
+import {
+  sliceAxis,
+  sliceCoordinate,
+  placeRangeHandles,
+  updateThresholdProjections,
+} from '../../utilities/planar/thresholdProjection';
 import { getEnabledElement, utilities as csUtils } from '@cornerstonejs/core';
-import type { Types, PlanarViewport } from '@cornerstonejs/core';
-import { getCalibratedLengthUnitsAndScale } from '../../utilities/getCalibratedUnits';
+import type { Types } from '@cornerstonejs/core';
+import {
+  getCalibratedLengthUnitsAndScale,
+  getCalibratedWorldArea,
+} from '../../utilities/getCalibratedUnits';
 import getViewportICamera from '../../utilities/getViewportICamera';
 import { vec3 } from 'gl-matrix';
-import {
-  addAnnotation,
-  getAnnotations,
-  removeAnnotation,
-} from '../../stateManagement';
+import { addAnnotation, getAnnotations } from '../../stateManagement';
 import { isAnnotationLocked } from '../../stateManagement/annotation/annotationLocking';
 import {
   drawHandles as drawHandlesSvg,
   drawRect as drawRectSvg,
 } from '../../drawingSvg';
-import { getViewportIdsWithToolToRender } from '../../utilities/viewportFilters';
+import { getViewportsWithToolToRender } from '../../utilities/viewportFilters';
 import throttle from '../../utilities/throttle';
 import debounce from '../../utilities/debounce';
 import getWorldWidthAndHeightFromCorners from '../../utilities/planar/getWorldWidthAndHeightFromCorners';
 
-import { isAnnotationVisible } from '../../stateManagement/annotation/annotationVisibility';
 import {
   hideElementCursor,
   resetElementCursor,
 } from '../../cursors/elementCursor';
-import triggerAnnotationRenderForViewportIds from '../../utilities/triggerAnnotationRenderForViewportIds';
+import triggerAnnotationRender from '../../utilities/triggerAnnotationRender';
 import {
   triggerAnnotationCompleted,
   triggerAnnotationModified,
@@ -71,7 +75,7 @@ class RectangleROIStartEndThresholdTool extends RectangleROITool {
   _throttledCalculateCachedStats: Function;
   editData: {
     annotation: Annotation;
-    viewportIdsToRender: string[];
+    viewportsToRender: Types.IViewport[];
     handleIndex?: number;
     newAnnotation?: boolean;
     hasMoved?: boolean;
@@ -111,26 +115,6 @@ class RectangleROIStartEndThresholdTool extends RectangleROITool {
     }
   }
 
-  private _isCoordinateTuple(
-    value: unknown
-  ): value is Types.Point3 | vec3 | Float32Array | Float64Array {
-    return Array.isArray(value) || ArrayBuffer.isView(value);
-  }
-
-  private _resolveViewPlaneCoordinate(
-    coordinate: number | Types.Point3 | vec3 | Float32Array | Float64Array,
-    viewPlaneNormal: Types.Point3
-  ): number {
-    if (this._isCoordinateTuple(coordinate)) {
-      return this._getCoordinateForViewplaneNormal(
-        coordinate as Types.Point3,
-        viewPlaneNormal
-      );
-    }
-
-    return coordinate;
-  }
-
   /**
    * Based on the current position of the mouse and the enabledElement it creates
    * the edit data for the tool.
@@ -149,7 +133,7 @@ class RectangleROIStartEndThresholdTool extends RectangleROITool {
     const worldPos = currentPoints.world;
 
     const enabledElement = getEnabledElement(element);
-    const { viewport, renderingEngine } = enabledElement;
+    const { viewport } = enabledElement;
 
     const camera = getViewportICamera(viewport);
     const { viewPlaneNormal, viewUp } = camera;
@@ -190,13 +174,17 @@ class RectangleROIStartEndThresholdTool extends RectangleROITool {
     );
 
     const FrameOfReferenceUID = viewport.getFrameOfReferenceUID();
+    const { displaySetId, dimensionGroupNumber } = viewport.getViewReference({
+      volumeId,
+    });
 
     const annotation = {
       highlighted: true,
       invalidated: true,
       metadata: {
         viewPlaneNormal: <Types.Point3>[...viewPlaneNormal],
-        enabledElement,
+        displaySetId,
+        dimensionGroupNumber,
         viewUp: <Types.Point3>[...viewUp],
         FrameOfReferenceUID,
         referencedImageId,
@@ -244,27 +232,31 @@ class RectangleROIStartEndThresholdTool extends RectangleROITool {
       imageVolume
     );
 
-    addAnnotation(annotation, element);
+    if (!addAnnotation(annotation, element)) {
+      this.isDrawing = false;
+      return null;
+    }
 
-    const viewportIdsToRender = getViewportIdsWithToolToRender(
+    const viewportsToRender = getViewportsWithToolToRender(
       element,
       this.getToolName()
     );
 
     this.editData = {
       annotation,
-      viewportIdsToRender,
+      viewportsToRender,
       handleIndex: 3,
       newAnnotation: true,
       hasMoved: false,
     };
     this._activateDraw(element);
+    this.beginAnnotation(element, annotation);
 
     hideElementCursor(element);
 
     evt.preventDefault();
 
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+    triggerAnnotationRender(viewportsToRender);
 
     return annotation;
   };
@@ -273,7 +265,7 @@ class RectangleROIStartEndThresholdTool extends RectangleROITool {
     const eventDetail = evt.detail;
     const { element } = eventDetail;
 
-    const { annotation, viewportIdsToRender, newAnnotation, hasMoved } =
+    const { annotation, viewportsToRender, newAnnotation, hasMoved } =
       this.editData;
     const { data } = annotation;
 
@@ -288,20 +280,23 @@ class RectangleROIStartEndThresholdTool extends RectangleROITool {
 
     resetElementCursor(element);
 
-    const { metadata } = annotation;
-    const { enabledElement } = metadata;
+    const enabledElement = getEnabledElement(element);
 
     this.editData = null;
     this.isDrawing = false;
 
-    if (
-      this.isHandleOutsideImage &&
-      this.configuration.preventHandleOutsideImage
-    ) {
-      removeAnnotation(annotation.annotationUID);
-    }
+    if (!this.finishAnnotation(element, annotation, newAnnotation)) return;
 
-    const target = this.getTargetVolume(enabledElement.viewport);
+    const rangeNormal = annotation.metadata.viewPlaneNormal;
+    placeRangeHandles(
+      annotation,
+      sliceCoordinate(
+        data.startCoordinate as number | Types.Point3,
+        rangeNormal
+      ),
+      sliceCoordinate(data.endCoordinate as number | Types.Point3, rangeNormal)
+    );
+    const target = this.getTargetVolume(enabledElement?.viewport, annotation);
 
     if (target) {
       this._computeProjectionPoints(
@@ -316,78 +311,25 @@ class RectangleROIStartEndThresholdTool extends RectangleROITool {
       );
     }
 
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+    triggerAnnotationRender(viewportsToRender);
 
     if (newAnnotation) {
       triggerAnnotationCompleted(annotation);
     } else {
       triggerAnnotationModified(annotation, element);
     }
+    this.doneEditMemo();
   };
 
-  //Now works for axial, sagittal and coronal
+  /**
+   * Computes one projected rectangle for each slice from the start coordinate
+   * to the end coordinate, both included. See `getStartEndProjectionPoints`.
+   */
   _computeProjectionPoints(
     annotation: RectangleROIStartEndThresholdAnnotation,
     imageVolume: Types.IImageVolume
   ): void {
-    const { data, metadata } = annotation;
-    const { viewPlaneNormal, spacingInNormal } = metadata;
-    const { imageData } = imageVolume;
-    const startCoordinate = this._resolveViewPlaneCoordinate(
-      data.startCoordinate as number | Types.Point3,
-      viewPlaneNormal
-    );
-    const endCoordinate = this._resolveViewPlaneCoordinate(
-      data.endCoordinate as number | Types.Point3,
-      viewPlaneNormal
-    );
-    const { points } = data.handles;
-
-    const startIJK = transformWorldToIndex(imageData, points[0]);
-    const endIJK = transformWorldToIndex(imageData, points[0]);
-
-    const startWorld = vec3.create();
-    imageData.indexToWorldVec3(startIJK, startWorld);
-
-    const endWorld = vec3.create();
-    imageData.indexToWorldVec3(endIJK, endWorld);
-
-    const projectionAxisIndex =
-      this._getIndexOfCoordinatesForViewplaneNormal(viewPlaneNormal);
-
-    if (projectionAxisIndex == 2) {
-      startWorld[2] = startCoordinate;
-      endWorld[2] = endCoordinate;
-    } else if (projectionAxisIndex == 0) {
-      startWorld[0] = startCoordinate;
-      endWorld[0] = endCoordinate;
-    } else if (projectionAxisIndex == 1) {
-      startWorld[1] = startCoordinate;
-      endWorld[1] = endCoordinate;
-    }
-
-    // Calculate the explicit direction vector from start to end
-    const direction = vec3.create();
-    vec3.subtract(direction, endWorld, startWorld);
-
-    const distance = vec3.length(direction);
-
-    // Normalize the direction vector to get a unit vector for scaling.
-    vec3.normalize(direction, direction);
-
-    const newProjectionPoints = [];
-
-    for (let dist = 0; dist < distance; dist += spacingInNormal) {
-      newProjectionPoints.push(
-        points.map((point) => {
-          const newPoint = vec3.create();
-          vec3.scaleAndAdd(newPoint, point, direction, dist);
-          return Array.from(newPoint);
-        })
-      );
-    }
-
-    data.cachedStats.projectionPoints = newProjectionPoints;
+    updateThresholdProjections(annotation, imageVolume);
   }
 
   //This function return all the points inside the ROI and calculate statistics for every slices between startCoordinate and endCoordinate
@@ -426,9 +368,11 @@ class RectangleROIStartEndThresholdTool extends RectangleROITool {
       indexCoordinates
     );
 
-    const area =
-      Math.abs(worldWidth * worldHeight) /
-      (measureInfo.scale * measureInfo.scale);
+    const area = getCalibratedWorldArea(
+      image,
+      measureInfo,
+      Math.abs(worldWidth * worldHeight)
+    );
 
     const modalityUnitOptions = {
       isPreScaled: isViewportPreScaled(viewport, targetId),
@@ -470,8 +414,7 @@ class RectangleROIStartEndThresholdTool extends RectangleROITool {
         projectionPoint
       );
 
-      const indexOfProjection =
-        this._getIndexOfCoordinatesForViewplaneNormal(viewPlaneNormal);
+      const indexOfProjection = sliceAxis(viewPlaneNormal);
 
       worldPos1Index[0] = Math.floor(worldPos1Index[0]);
       worldPos1Index[1] = Math.floor(worldPos1Index[1]);
@@ -540,21 +483,10 @@ class RectangleROIStartEndThresholdTool extends RectangleROITool {
     const { viewport } = enabledElement;
 
     const { cachedStats } = data;
-    const target = this.getTargetVolume(viewport);
-
-    if (!target) {
-      // Clear the flag although no statistics were computed. The render
-      // callback calls this method for every invalidated annotation, so a
-      // flag that stays set repeats this work on every frame.
-      annotation.invalidated = false;
-      return cachedStats;
-    }
+    const target = this.getTargetVolume(viewport, annotation);
+    if (!target) return cachedStats;
 
     const { targetId, imageVolume } = target;
-
-    // Todo: this shouldn't be here, this is a performance issue
-    // Since we are extending the RectangleROI class, we need to
-    // bring the logic for handle to some cachedStats calculation
     this._computeProjectionPoints(annotation, imageVolume);
 
     this._computePointsInsideVolume(
@@ -598,6 +530,7 @@ class RectangleROIStartEndThresholdTool extends RectangleROITool {
     const styleSpecifier: StyleSpecifier = {
       toolGroupId: this.toolGroupId,
       toolName: this.getToolName(),
+      viewport: enabledElement.viewport,
       viewportId: enabledElement.viewport.id,
     };
 
@@ -608,7 +541,6 @@ class RectangleROIStartEndThresholdTool extends RectangleROITool {
       const { annotationUID, data, metadata } = annotation;
       const { startCoordinate, endCoordinate } = data;
       const { points, activeHandleIndex } = data.handles;
-      const { enabledElement: annotationEnabledElement } = metadata;
 
       const canvasCoordinates = points.map((p) => viewport.worldToCanvas(p));
 
@@ -620,37 +552,19 @@ class RectangleROIStartEndThresholdTool extends RectangleROITool {
       const focalPoint = camera.focalPoint;
       const viewplaneNormal = camera.viewPlaneNormal;
 
-      let startCoord: number = this._resolveViewPlaneCoordinate(
+      const startCoord = sliceCoordinate(
         startCoordinate as number | Types.Point3,
-        viewplaneNormal
+        metadata.viewPlaneNormal
       );
-      let endCoord: number = this._resolveViewPlaneCoordinate(
+      const endCoord = sliceCoordinate(
         endCoordinate as number | Types.Point3,
-        viewplaneNormal
+        metadata.viewPlaneNormal
       );
-
-      if (this._isCoordinateTuple(startCoordinate)) {
-        const indexOfDirection =
-          this._getIndexOfCoordinatesForViewplaneNormal(viewplaneNormal);
-
-        data.handles.points.forEach((point) => {
-          point[indexOfDirection] = startCoord;
-        });
-
-        data.startCoordinate = startCoord;
-      }
-
-      if (this._isCoordinateTuple(endCoordinate)) {
-        data.endCoordinate = endCoord;
-      }
 
       const roundedStartCoord = csUtils.roundToPrecision(startCoord);
       const roundedEndCoord = csUtils.roundToPrecision(endCoord);
 
-      const coord = this._getCoordinateForViewplaneNormal(
-        focalPoint,
-        viewplaneNormal
-      );
+      const coord = sliceCoordinate(focalPoint, viewplaneNormal);
       const roundedCoord = csUtils.roundToPrecision(coord);
       // if the focalpoint is outside the start/end coordinates, we don't render
       if (
@@ -660,18 +574,8 @@ class RectangleROIStartEndThresholdTool extends RectangleROITool {
         continue;
       }
 
-      // WE HAVE TO CACHE STATS BEFORE FETCHING TEXT
-      const annotationViewport =
-        annotationEnabledElement?.viewport as PlanarViewport;
-
-      if (
-        annotation.invalidated &&
-        annotationViewport?.hasVolumeId?.(metadata.volumeId)
-      ) {
-        this._throttledCalculateCachedStats(
-          annotation,
-          annotationEnabledElement
-        );
+      if (annotation.invalidated) {
+        this._throttledCalculateCachedStats(annotation, enabledElement);
       }
 
       // if it is inside the start/end slice, but not exactly the first or
@@ -691,10 +595,6 @@ class RectangleROIStartEndThresholdTool extends RectangleROITool {
       }
 
       let activeHandleCanvasCoords;
-
-      if (!isAnnotationVisible(annotationUID)) {
-        continue;
-      }
 
       if (
         !isAnnotationLocked(annotationUID) &&
@@ -770,10 +670,7 @@ class RectangleROIStartEndThresholdTool extends RectangleROITool {
     viewPlaneNormal: Types.Point3
   ): number | undefined {
     const startPos = worldPos;
-    const startCoord = this._getCoordinateForViewplaneNormal(
-      startPos,
-      viewPlaneNormal
-    );
+    const startCoord = sliceCoordinate(startPos, viewPlaneNormal);
 
     return startCoord;
   }
@@ -786,8 +683,10 @@ class RectangleROIStartEndThresholdTool extends RectangleROITool {
     const numSlicesToPropagate = this.configuration.numSlicesToPropagate;
 
     // get end position by moving from worldPos in the direction of viewplaneNormal
-    // with amount of numSlicesToPropagate * spacingInNormal
-    const endPos = vec3.create();
+    // with amount of numSlicesToPropagate * spacingInNormal. Use a plain
+    // (double precision) array: a float32 vec3 rounds large coordinates by
+    // more than a small slice spacing.
+    const endPos = [0, 0, 0] as Types.Point3;
     vec3.scaleAndAdd(
       endPos,
       worldPos,
@@ -795,37 +694,9 @@ class RectangleROIStartEndThresholdTool extends RectangleROITool {
       numSlicesToPropagate * spacingInNormal
     );
 
-    const endCoord = this._getCoordinateForViewplaneNormal(
-      endPos,
-      viewPlaneNormal
-    );
+    const endCoord = sliceCoordinate(endPos, viewPlaneNormal);
 
     return endCoord;
-  }
-
-  _getIndexOfCoordinatesForViewplaneNormal(
-    viewPlaneNormal: Types.Point3
-  ): number {
-    const viewplaneNormalAbs = [
-      Math.abs(viewPlaneNormal[0]),
-      Math.abs(viewPlaneNormal[1]),
-      Math.abs(viewPlaneNormal[2]),
-    ];
-    const indexOfDirection = viewplaneNormalAbs.indexOf(
-      Math.max(...viewplaneNormalAbs)
-    );
-
-    return indexOfDirection;
-  }
-
-  _getCoordinateForViewplaneNormal(
-    pos: vec3 | number,
-    viewPlaneNormal: Types.Point3
-  ): number | undefined {
-    const indexOfDirection =
-      this._getIndexOfCoordinatesForViewplaneNormal(viewPlaneNormal);
-
-    return pos[indexOfDirection];
   }
 }
 

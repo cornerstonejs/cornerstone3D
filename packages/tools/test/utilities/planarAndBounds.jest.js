@@ -246,10 +246,10 @@ describe('utilities/planar/filterAnnotationsWithinSlice', () => {
     expect(result).toEqual([]);
   });
 
-  it('derives the normal from FrameOfReferenceUID + handle points lying on the camera plane', () => {
+  it('can place a point on more than one plane without changing its stored reference', () => {
     // No referencedImageId/viewPlaneNormal, but all handle points are
     // coplanar with the focal point w.r.t. the camera normal (dot === 0),
-    // so the annotation is accepted and stamped with the camera's normal.
+    // so this camera accepts it. The next camera evaluates it independently.
     const annotation = makeAnnotation({
       FrameOfReferenceUID: 'for-1',
       points: [[5, 5, 0]],
@@ -262,7 +262,14 @@ describe('utilities/planar/filterAnnotationsWithinSlice', () => {
     );
 
     expect(result).toEqual([annotation]);
-    expect(annotation.metadata.viewPlaneNormal).toEqual(camera.viewPlaneNormal);
+    expect(annotation.metadata.viewPlaneNormal).toBeUndefined();
+    expect(
+      filterAnnotationsWithinSlice(
+        [annotation],
+        { ...camera, viewPlaneNormal: [1, 0, 0], focalPoint: [5, 0, 0] },
+        spacingInNormalDirection
+      )
+    ).toEqual([annotation]);
   });
 
   it('derives the normal from imagePlaneModule metadata when referencedImageId is present', () => {

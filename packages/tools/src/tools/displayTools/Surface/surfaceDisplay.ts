@@ -1,3 +1,5 @@
+import { convertOnce } from '../../../display/conversion';
+import { segmentColor } from '../../../display/colors';
 import type { Types } from '@cornerstonejs/core';
 import { cache, getEnabledElementByViewportId } from '@cornerstonejs/core';
 
@@ -11,23 +13,14 @@ import {
 } from './surfaceSliceProps';
 import { getSurfaceRepresentationUID } from '../../../stateManagement/segmentation/helpers/getSegmentationActor';
 import { getSegmentation } from '../../../stateManagement/segmentation/getSegmentation';
-import { getColorLUT } from '../../../stateManagement/segmentation/getColorLUT';
 import { getPolySeg } from '../../../config';
 import { computeAndAddRepresentation } from '../../../utilities/segmentation/computeAndAddRepresentation';
 import { internalGetHiddenSegmentIndices } from '../../../stateManagement/segmentation/helpers/internalGetHiddenSegmentIndices';
 import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
-import type { SurfaceSegmentationData } from '../../../types/SurfaceTypes';
 
 const cs3dLogger = cornerstoneUtilities.logger.toolsLog.getLogger(
   'tools.displayTools.Surface.surfaceDisplay'
 );
-
-// The in-flight polySeg conversion per segmentationId, so concurrent renders
-// share one conversion instead of each starting their own.
-const polySegConversionBySegmentation = new Map<
-  string,
-  Promise<SurfaceSegmentationData>
->();
 
 /**
  * It removes a segmentation representation from the tool group's viewports and
@@ -40,16 +33,15 @@ const polySegConversionBySegmentation = new Map<
  * immediately after the segmentation representation is removed.
  */
 function removeRepresentation(
-  viewportId: string,
+  viewportId: string | Types.IViewport,
   segmentationId: string,
   renderImmediate = false
 ): void {
-  const enabledElement = getEnabledElementByViewportId(viewportId);
-  if (!enabledElement) {
-    return;
-  }
-
-  const { viewport } = enabledElement;
+  const viewport =
+    typeof viewportId === 'string'
+      ? getEnabledElementByViewportId(viewportId)?.viewport
+      : viewportId;
+  if (!viewport) return;
 
   removeSurfaceFromElement(viewport.element, segmentationId);
 
@@ -88,27 +80,24 @@ async function render(
       Representations.Surface
     )
   ) {
-    // we need to check if we can request polySEG to convert the other
-    // underlying representations to Surface
     const polySeg = getPolySeg();
-
-    let conversion = polySegConversionBySegmentation.get(segmentationId);
-
-    if (!conversion) {
-      conversion = computeAndAddRepresentation(
-        segmentationId,
-        Representations.Surface,
-        () => polySeg.computeSurfaceData(segmentationId, { viewport })
-      ).finally(() => {
-        polySegConversionBySegmentation.delete(segmentationId);
-      }) as Promise<SurfaceSegmentationData>;
-
-      polySegConversionBySegmentation.set(segmentationId, conversion);
-    }
-
-    // The error reaches SegmentationRenderingEngine, which logs it and skips the
-    // default listener for a representation that holds no data.
-    SurfaceData = await conversion;
+    SurfaceData = await convertOnce(
+      segmentationId,
+      Representations.Surface,
+      (current) =>
+        computeAndAddRepresentation(
+          segmentationId,
+          Representations.Surface,
+          () =>
+            polySeg.computeSurfaceData(segmentationId, {
+              viewport,
+              isCurrent: current,
+            }),
+          undefined,
+          current
+        )
+    );
+    if (!SurfaceData || viewport.isDestroyed) return;
   } else if (!SurfaceData && !getPolySeg()) {
     cs3dLogger.debug(
       `No surface data found for segmentationId ${segmentationId} and PolySeg add-on is not configured. Unable to convert from other representations to surface. Please register PolySeg using cornerstoneTools.init({ addons: { polySeg } }) to enable automatic conversion.`
@@ -130,10 +119,6 @@ async function render(
     );
   }
 
-  const { colorLUTIndex } = representation;
-
-  const colorLUT = getColorLUT(colorLUTIndex);
-
   const surfaces = [];
   const surfacesShown: Promise<void>[] = [];
   const shownRepresentationUIDs = new Set<string>();
@@ -148,17 +133,18 @@ async function render(
     }
     const { segmentIndex } = geometry.data as Types.ISurface;
 
-    const hiddenSegments = internalGetHiddenSegmentIndices(viewport.id, {
+    const hiddenSegments = internalGetHiddenSegmentIndices(viewport, {
       segmentationId,
       type,
     });
     const isHidden = hiddenSegments.has(segmentIndex);
 
-    const surface = geometry.data as Types.ISurface;
-
-    const color = colorLUT[segmentIndex];
-    surface.color = color.slice(0, 3) as Types.Point3;
-    surface.visible = !isHidden;
+    const color = segmentColor(viewport, segmentationId, segmentIndex);
+    // The geometry is shared. Appearance belongs to this actor only.
+    const surface = Object.create(geometry.data, {
+      color: { value: color.slice(0, 3) },
+      visible: { value: !isHidden },
+    }) as Types.ISurface;
 
     surfaces.push(surface);
     shownRepresentationUIDs.add(

@@ -16,7 +16,6 @@ import {
   MetadataModules,
   ViewportType,
   Events,
-  ViewportStatus,
 } from '../../../enums';
 import * as metaData from '../../../metaData';
 import { PlanarRenderModeId } from './planarRenderModeIds';
@@ -427,12 +426,12 @@ export class CanvasFrameRenderPath
 
     this.drawImage(mount);
     renderCompatibilityOverlayActors(ctx);
-    ctx.display.markRendered();
+    const viewportStatus = ctx.display.markRendered();
     triggerEvent(ctx.viewport.element, Events.IMAGE_RENDERED, {
       element: ctx.viewport.element,
       viewportId: ctx.viewportId,
       renderingEngineId: ctx.renderingEngineId,
-      viewportStatus: ViewportStatus.RENDERED,
+      viewportStatus,
     });
   }
 

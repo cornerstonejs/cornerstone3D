@@ -1,0 +1,1132 @@
+import { trackInteraction } from '../src/display/interactions';
+import { getEntry } from '../src/display/targets';
+import { convertOnce } from '../src/display/conversion';
+import { computeAndAddRepresentation } from '../src/utilities/segmentation/computeAndAddRepresentation';
+import { addSegment } from '../src/stateManagement/segmentation/addSegment';
+import { clearSegmentValue } from '../src/stateManagement/segmentation/helpers/clearSegmentValue';
+import { removeSegment } from '../src/stateManagement/segmentation/removeSegment';
+import { setActiveSegmentIndex } from '../src/stateManagement/segmentation/segmentIndex';
+import {
+  getSegmentBinding,
+  setSegmentBinding,
+} from '../src/stateManagement/segmentation/labelmapModel';
+import { cache, utilities, eventTarget } from '@cornerstonejs/core';
+import { display, releaseDisplay, resetDisplay } from '../src/display';
+import { advanceMask, prepareMask } from '../src/display/maskPreview';
+import { setPointerHeld } from '../src/eventListeners/pointerState';
+import { installInteractionHistory } from '../src/eventListeners/interactionHistory';
+import {
+  LabelmapDraft,
+  draftFor,
+  renderImage,
+  renderPixels,
+} from '../src/display/draft';
+import { addSegmentations } from '../src/stateManagement/segmentation/addSegmentations';
+import { defaultSegmentationStateManager as masks } from '../src/stateManagement/segmentation/SegmentationStateManager';
+import { Events } from '../src/enums';
+const history = utilities.HistoryMemo.DefaultHistoryMemo;
+const target = { segmentationId: 'mask', segmentIndex: 2 };
+const vessel = { ...target, segmentIndex: 1 };
+const imageId = 'mask-frame';
+let viewport;
+const stubViewport = {
+  id: 'axial',
+  renderingEngineId: 'first',
+  getViewReference: () => ({
+    FrameOfReferenceUID: 'frame',
+    displaySetId: 'image',
+    dimensionGroupNumber: 20,
+    sliceIndex: 4,
+  }),
+  setViewReference: jest.fn(),
+  isReferenceViewable: () => true,
+};
+let image, pixels, draft, original, local, other, modified;
+beforeEach(() => {
+  viewport = { ...stubViewport };
+  original = new Uint8Array([1, 0, 2, 255]);
+  pixels = utilities.VoxelManager.createImageVoxelManager({
+    width: 2,
+    height: 2,
+    scalarData: original,
+    numberOfComponents: 1,
+  });
+  image = {
+    imageId,
+    width: 2,
+    height: 2,
+    voxelManager: pixels,
+    sizeInBytes: 4,
+    getPixelData: () => original,
+  };
+  cache.putImageSync(imageId, image);
+  addSegmentations([
+    {
+      segmentationId: 'mask',
+      activeSegmentIndex: 2,
+      segments: { 1: {}, 2: {}, 255: {} },
+      representation: {
+        type: 'Labelmap',
+        data: { imageIds: [imageId], referencedImageIds: ['image'] },
+      },
+    },
+  ]);
+  local = display.forViewport(viewport);
+  other = display.forViewport({ ...viewport, renderingEngineId: 'second' });
+  draft = draftFor({ viewport, target, imageId, pixels });
+  modified = jest.fn();
+  eventTarget.addEventListener(Events.SEGMENTATION_DATA_MODIFIED, modified);
+});
+
+afterEach(() => {
+  eventTarget.removeEventListener(Events.SEGMENTATION_DATA_MODIFIED, modified);
+  resetDisplay();
+  masks.resetState();
+  cache.purgeCache();
+});
+
+it('composes paint and erase only for rendering and leaves a real 255 untouched', () => {
+  expect(local.preview.pending).toBe(false);
+  draft.memo.voxelManager.setAtIndex(1, 2);
+  draft.memo.voxelManager.setAtIndex(2, 0);
+  expect([...renderImage(image).getPixelData()]).toEqual([1, 2, 0, 255]);
+  expect(renderPixels(pixels).getAtIndex(2)).toBe(0);
+  expect([...cache.getImage(imageId).getPixelData()]).toEqual([1, 0, 2, 255]);
+  expect(modified).not.toHaveBeenCalled();
+  expect(history.canUndo).toBe(false);
+  expect(other.preview.pending).toBe(true);
+  expect(other.preview.reject()).toBe(true);
+  expect(local.preview.pending).toBe(false);
+  expect([...renderImage(image).getPixelData()]).toEqual([1, 0, 2, 255]);
+  expect(history.canUndo).toBe(false);
+});
+
+it('rechecks protection on acceptance, emits once and reopens the exact draft after undo', () => {
+  draft.view.setAtIndex(0, 2);
+  draft.view.setAtIndex(1, 2);
+  display.setReadOnly(target, true);
+  expect(local.preview.accept()).toBe(false);
+  expect(local.preview.pending).toBe(true);
+  display.setReadOnly(target, false);
+  display.setReadOnly(vessel, true);
+  expect(other.preview.accept()).toBe(true);
+  expect([...original]).toEqual([1, 2, 2, 255]);
+  expect(modified).toHaveBeenCalledTimes(1);
+  display.setReadOnly(target, true);
+  expect(history.canUndo).toBe(false);
+  expect(history.undo()).toBe(false);
+  display.setReadOnly(target, false);
+  expect(history.undo()).toBe(true);
+  expect([...original]).toEqual([1, 0, 2, 255]);
+  expect(local.preview.pending).toBe(true);
+  expect([...renderImage(image).getPixelData()]).toEqual([1, 2, 2, 255]);
+  expect(viewport.setViewReference).toHaveBeenCalledWith(
+    viewport.getViewReference()
+  );
+  expect(history.redo()).toBe(true);
+  expect(local.preview.pending).toBe(false);
+  expect([...original]).toEqual([1, 2, 2, 255]);
+  expect(history.undo()).toBe(true);
+  expect(local.preview.reject()).toBe(true);
+  expect(history.redo()).toBe(false);
+});
+
+it('a closed pane cannot report a preview created in a different pane', () => {
+  const closed = { ...viewport, renderingEngineId: 'closed' };
+  const preview = display.forViewport(closed).preview;
+  releaseDisplay(closed);
+  draft.view.setAtIndex(1, 2);
+  expect(preview.pending).toBe(false);
+  expect(preview.accept()).toBe(false);
+  expect(preview.reject()).toBe(false);
+  expect(local.preview.pending).toBe(true);
+});
+
+it('uses the same reach for pending, accept, reject and cancel', () => {
+  other.set({ collections: { default: 'view', B: 'edit' } });
+  draft.view.setAtIndex(2, 0);
+  expect(other.preview.pending).toBe(false);
+  expect(other.preview.reject()).toBe(false);
+  expect(other.preview.accept()).toBe(false);
+  expect(other.cancel({ all: true })).toBe(false);
+  expect(local.preview.pending).toBe(true);
+  expect(local.cancel()).toBe(true);
+  expect(local.preview.pending).toBe(false);
+  expect([...original]).toEqual([1, 0, 2, 255]);
+});
+
+it('accepts a real segment 255 as a paint target', () => {
+  const high = draftFor({
+    viewport,
+    target: { ...target, segmentIndex: 255 },
+    imageId,
+    pixels,
+  });
+  high.view.setAtIndex(1, 255);
+  expect([...original]).toEqual([1, 0, 2, 255]);
+  expect(local.preview.accept()).toBe(true);
+  expect([...original]).toEqual([1, 255, 2, 255]);
+  expect(history.undo()).toBe(true);
+  expect([...original]).toEqual([1, 0, 2, 255]);
+});
+
+it('binds segment 256 to an available byte without wrapping it to background', () => {
+  const segmentIndex = addSegment('mask');
+  expect(segmentIndex).toBe(256);
+  const mask = masks.getSegmentation('mask');
+  const high = { segmentationId: 'mask', segmentIndex };
+  const { labelValue } = getSegmentBinding(mask, segmentIndex);
+  expect(labelValue).toBe(3);
+  const stroke = draftFor({ viewport, target: high, imageId, pixels });
+  stroke.view.setAtIndex(1, labelValue);
+  expect([...renderImage(image).getPixelData()]).toEqual([1, 3, 2, 255]);
+  expect(local.preview.accept()).toBe(true);
+  expect([...original]).toEqual([1, 3, 2, 255]);
+  display.setReadOnly(high, true);
+  expect(history.undo()).toBe(false);
+  display.setReadOnly(high, false);
+  expect(history.undo()).toBe(true);
+  expect([...original]).toEqual([1, 0, 2, 255]);
+  expect(history.redo()).toBe(true);
+  expect([...original]).toEqual([1, 3, 2, 255]);
+});
+
+it('retains identity labels for a 16-bit mask, including values above 255', () => {
+  const values = new Uint16Array([1, 0, 2, 256]);
+  const vm = utilities.VoxelManager.createImageVoxelManager({
+    width: 2,
+    height: 2,
+    scalarData: values,
+    numberOfComponents: 1,
+  });
+  cache.putImageSync('large', {
+    ...image,
+    imageId: 'large',
+    voxelManager: vm,
+    sizeInBytes: values.byteLength,
+    getPixelData: () => values,
+  });
+  addSegmentations([
+    {
+      segmentationId: 'large-mask',
+      segments: { 1: {}, 2: {}, 256: {} },
+      representation: {
+        type: 'Labelmap',
+        data: { imageIds: ['large'], referencedImageIds: ['image'] },
+      },
+    },
+  ]);
+  const mask = masks.getSegmentation('large-mask');
+  expect(getSegmentBinding(mask, 256).labelValue).toBe(256);
+  expect(addSegment('large-mask')).toBe(257);
+  expect(getSegmentBinding(mask, 257).labelValue).toBe(257);
+});
+
+it('fails before publishing a segment when a byte layer has no free value', () => {
+  addSegmentations([
+    {
+      segmentationId: 'full',
+      segments: Object.fromEntries(
+        Array.from({ length: 255 }, (_, i) => [i + 1, {}])
+      ),
+      representation: {
+        type: 'Labelmap',
+        data: { imageIds: [imageId], referencedImageIds: ['image'] },
+      },
+    },
+  ]);
+  const mask = masks.getSegmentation('full');
+  const active = mask.activeSegmentIndex;
+  expect(() => addSegment('full', {}, { recordHistory: true })).toThrow(
+    /label/i
+  );
+  expect(mask.activeSegmentIndex).toBe(active);
+  expect(mask.segments[256]).toBeUndefined();
+  expect(getSegmentBinding(mask, 256)).toBeUndefined();
+  expect(history.canUndo).toBe(false);
+});
+
+it('reject never takes the previous history entry with it', () => {
+  display.setLocked(vessel, true);
+  draft.view.setAtIndex(1, 2);
+  expect(local.preview.reject()).toBe(true);
+  expect(local.inspect(vessel).locked).toBe(true);
+  expect(history.undo()).toBe(true);
+  expect(local.inspect(vessel).locked).toBe(false);
+});
+
+it('drops a draft with a retired target even when the new target has the same name', () => {
+  draft.view.setAtIndex(1, 2);
+  masks.removeSegmentation('mask');
+  addSegmentations([
+    {
+      segmentationId: 'mask',
+      segments: { 2: {} },
+      representation: { type: 'Labelmap', data: { imageIds: [imageId] } },
+    },
+  ]);
+  expect(local.preview.pending).toBe(false);
+  expect(draft.accept()).toBe(false);
+  expect([...original]).toEqual([1, 0, 2, 255]);
+});
+
+it('releases a disabled pane without letting a stale preview callback write through it', () => {
+  const own = { ...viewport, renderingEngineId: 'aux' };
+  const late = draftFor({ viewport: own, target, imageId, pixels });
+  late.view.setAtIndex(1, 2);
+  releaseDisplay(own);
+  late.view.setAtIndex(2, 0);
+  expect(local.preview.pending).toBe(false);
+  expect([...original]).toEqual([1, 0, 2, 255]);
+});
+
+describe('undo order of a preview', () => {
+  let stop;
+  beforeEach(() => {
+    stop = installInteractionHistory();
+  });
+  afterEach(() => stop());
+  const draw = (segment, index, value, owner = viewport) => {
+    const next = draftFor({
+      viewport: owner,
+      target: segment,
+      imageId,
+      pixels,
+    });
+    next.view.setAtIndex(index, value);
+    next.finishStroke();
+    return next;
+  };
+  const view = () => Array.from(renderImage(image).getPixelData());
+  const predict = () =>
+    LabelmapDraft.show(
+      { viewport, target, imageId, pixels },
+      new Map([[1, 2]])
+    );
+  it('cancels an older background fill before a newer stroke and drops the preview on the second Escape', () => {
+    const cancel = jest.fn();
+    trackInteraction({ viewport, entry: getEntry(target), cancel });
+    draw(target, 1, 2);
+    expect(other.cancel()).toBe(true);
+    expect(cancel).toHaveBeenCalledTimes(1);
+    expect(local.preview.pending).toBe(true);
+    expect(other.cancel()).toBe(true);
+    expect(local.preview.pending).toBe(false);
+    expect(other.cancel()).toBe(false);
+  });
+
+  it('undoes strokes independently, redoes the last one, and accepts them as a single change', () => {
+    const events = jest.fn();
+    eventTarget.addEventListener(Events.HISTORY_UNDO, events);
+    try {
+      draw(target, 1, 2);
+      draw(target, 2, 0);
+      expect(view()).toEqual([1, 2, 0, 255]);
+      expect(history.undo()).toBe(true);
+      expect(view()).toEqual([1, 2, 2, 255]);
+      expect(history.undo()).toBe(true);
+      expect(local.preview.pending).toBe(false);
+      expect(history.redo(2)).toBe(true);
+      expect(view()).toEqual([1, 2, 0, 255]);
+      expect(events).not.toHaveBeenCalled();
+      expect(modified).not.toHaveBeenCalled();
+      expect(local.preview.accept()).toBe(true);
+      expect([...original]).toEqual([1, 2, 0, 255]);
+      expect(modified).toHaveBeenCalledTimes(1);
+      expect(history.undo()).toBe(true);
+      expect(events).toHaveBeenCalledTimes(1);
+      expect([...original]).toEqual([1, 0, 2, 255]);
+      expect(view()).toEqual([1, 2, 0, 255]);
+      expect(history.undo()).toBe(true);
+      expect(view()).toEqual([1, 2, 2, 255]);
+      expect(history.redo(2)).toBe(true);
+      expect(local.preview.pending).toBe(false);
+      expect([...original]).toEqual([1, 2, 0, 255]);
+      expect(history.undo(3)).toBe(true);
+      expect(view()).toEqual([1, 0, 2, 255]);
+      expect(history.canUndo).toBe(false);
+    } finally {
+      eventTarget.removeEventListener(Events.HISTORY_UNDO, events);
+    }
+  });
+  it('orders drags on two segments and two panes with unrelated edits and emits once on acceptance', () => {
+    const second = { ...viewport, id: 'right' };
+    draw(target, 1, 2);
+    const restore = jest.fn();
+    history.push({ restoreMemo: restore });
+    draw(vessel, 1, 1, second);
+    draw(target, 2, 0);
+    expect(view()).toEqual([1, 1, 0, 255]);
+    expect(history.undo(2)).toBe(true);
+    expect(restore).not.toHaveBeenCalled();
+    expect(view()).toEqual([1, 2, 2, 255]);
+    expect(history.undo()).toBe(true);
+    expect(restore).toHaveBeenCalledTimes(1);
+    expect(history.redo(3)).toBe(true);
+    expect(view()).toEqual([1, 1, 0, 255]);
+    expect(other.preview.accept()).toBe(true);
+    expect(modified).toHaveBeenCalledTimes(1);
+    expect([...original]).toEqual([1, 1, 0, 255]);
+    expect(history.undo()).toBe(true);
+    expect([...original]).toEqual([1, 0, 2, 255]);
+    expect(history.undo(2)).toBe(true);
+    expect(view()).toEqual([1, 2, 2, 255]);
+    expect(other.cancel()).toBe(true);
+    expect(history.canRedo).toBe(false);
+    expect(history.undo()).toBe(true);
+    expect(restore).toHaveBeenCalledTimes(3);
+  });
+  it('never gives hover a step, and gives a prediction one without ending a committed redo', () => {
+    const restore = jest.fn();
+    history.push({ restoreMemo: restore });
+    const hover = draftFor({ viewport, target, pixels, imageId, hover: true });
+    hover.view.setAtIndex(1, 2);
+    expect(history.undo()).toBe(true);
+    expect(restore).toHaveBeenCalledTimes(1);
+    expect(local.preview.pending).toBe(false);
+    expect(predict()).toBe(true);
+    expect(history.canUndo).toBe(true);
+    expect(history.canRedo).toBe(true);
+    expect(history.redo()).toBe(true);
+    expect(local.preview.pending).toBe(false);
+    expect(local.preview.accept()).toBe(false);
+    expect(restore).toHaveBeenCalledTimes(2);
+    expect(predict()).toBe(true);
+    draw(target, 2, 0);
+    expect(predict()).toBe(false);
+    expect(history.undo()).toBe(true);
+    expect(view()).toEqual([1, 2, 2, 255]);
+    expect(history.undo()).toBe(true);
+    expect(local.preview.pending).toBe(false);
+    expect(restore).toHaveBeenCalledTimes(2);
+  });
+  it('leaves unrecorded edits under a draft untouched and never redoes a rejected stroke', () => {
+    const restore = jest.fn();
+    history.push({ restoreMemo: restore });
+    history.undo();
+    draw(target, 1, 2);
+    expect(history.canRedo).toBe(false);
+    draw(target, 2, 0);
+    history.undo();
+    pixels.setAtIndex(1, 255);
+    expect(view()).toEqual([1, 2, 2, 255]);
+    expect(local.preview.reject()).toBe(true);
+    expect(view()).toEqual([1, 255, 2, 255]);
+    expect(history.canRedo).toBe(false);
+    expect(history.canUndo).toBe(false);
+  });
+  it('keeps every pending step if a lock prevents every write', () => {
+    draw(target, 0, 2);
+    display.setReadOnly(vessel, true);
+    expect(local.preview.accept()).toBe(false);
+    expect(local.preview.pending).toBe(true);
+    expect(history.undo()).toBe(true);
+    expect(local.preview.pending).toBe(false);
+    display.setReadOnly(target, true);
+    expect(history.canRedo).toBe(false);
+    display.setReadOnly(target, false);
+    expect(history.redo()).toBe(true);
+    display.setReadOnly(vessel, false);
+    expect(local.preview.accept()).toBe(true);
+    expect(original[0]).toBe(2);
+  });
+  const source = () => ({
+    draft: draftFor({ viewport, target, pixels, imageId }),
+    segmentationImageData: { worldToIndex: (p) => p },
+  });
+  it('keeps marker inputs with their masks and restores them without a second prediction', () => {
+    const restore = jest.fn();
+    const marker = (key) =>
+      prepareMask(viewport, source, {
+        key,
+        annotations: [{ id: key }],
+        restore,
+      });
+    const a = marker('A');
+    expect(local.preview.pending).toBe(true);
+    expect(a.publish(new Set([0, 1, 2]))).toBe(true);
+    expect(view()).toEqual([1, 2, 2, 255]);
+    const b = marker('AB');
+    expect(a.publish(new Set([3]))).toBe(false);
+    expect(b.publish(new Set([]))).toBe(true);
+    expect(view()).toEqual([1, 0, 2, 255]);
+    expect(history.undo()).toBe(true);
+    expect(restore).toHaveBeenLastCalledWith([{ id: 'A' }], false);
+    expect(view()).toEqual([1, 2, 2, 255]);
+    expect(history.undo()).toBe(true);
+    expect(view()).toEqual([1, 0, 2, 255]);
+    expect(restore).toHaveBeenLastCalledWith([], false);
+    expect(history.redo()).toBe(true);
+    expect(view()).toEqual([1, 2, 2, 255]);
+    expect(local.preview.accept()).toBe(true);
+    expect(restore).toHaveBeenLastCalledWith([], false);
+    expect(history.undo()).toBe(true);
+    expect(restore).toHaveBeenLastCalledWith([{ id: 'A' }], false);
+    expect(history.undo()).toBe(true);
+    expect(local.preview.pending).toBe(false);
+    expect(history.redo(2)).toBe(true);
+    expect([...original]).toEqual([1, 2, 2, 255]);
+    expect(local.preview.pending).toBe(false);
+  });
+  it('does not replace painted voxels when showing, filling holes in or accepting an AI mask', () => {
+    const prediction = prepareMask(viewport, source);
+    expect(prediction.publish(new Set([0, 1, 2, 3]))).toBe(true);
+    expect(view()).toEqual([1, 2, 2, 255]);
+    pixels.setAtIndex(1, 255);
+    expect(view()).toEqual([1, 255, 2, 255]);
+    pixels.setAtIndex(1, 0);
+    expect(view()).toEqual([1, 2, 2, 255]);
+    expect(local.preview.accept()).toBe(true);
+    expect([...original]).toEqual([1, 2, 2, 255]);
+  });
+  it('retries marker work on release, keeps manual fixes above later predictions and cancels late results', () => {
+    const restore = jest.fn(),
+      retry = jest.fn();
+    const marker = (key) =>
+      prepareMask(
+        viewport,
+        source,
+        { key, annotations: [{ id: key }], restore },
+        retry
+      );
+    const a = marker('A');
+    setPointerHeld('mouse', true);
+    try {
+      expect(a.publish(new Set([1]))).toBe(false);
+      expect(prepareMask(viewport, source)).toBeUndefined();
+      expect(retry).not.toHaveBeenCalled();
+    } finally {
+      setPointerHeld('mouse', false);
+    }
+    expect(retry).toHaveBeenCalledTimes(1);
+    expect(marker('A').publish(new Set([1]))).toBe(true);
+    draw(vessel, 1, 1);
+    draw(target, 2, 0);
+    expect(marker('AB').publish(new Set([0, 1, 2, 3]))).toBe(true);
+    expect(view()).toEqual([1, 1, 0, 255]);
+    const stale = marker('ABC');
+    expect(local.preview.reject()).toBe(true);
+    expect(stale.publish(new Set([1]))).toBe(false);
+    expect(view()).toEqual([1, 0, 2, 255]);
+    expect(history.canUndo).toBe(false);
+  });
+  it('advances on N once, reuses its mask and keeps the previous markers and pixels on undo', () => {
+    const first = viewport.getViewReference();
+    const second = { ...first, sliceIndex: 5 };
+    let shown = first;
+    viewport.getViewReference = () => shown;
+    viewport.setViewReference = (ref) => {
+      shown = ref;
+    };
+    viewport.isReferenceViewable = (ref, options) =>
+      !!options?.withNavigation || ref.sliceIndex === shown.sliceIndex;
+    const restore = jest.fn();
+    const originalInput = prepareMask(viewport, source, {
+      key: 'A',
+      annotations: [{ id: 'A' }],
+      restore,
+    });
+    const carry = {};
+    const publish = jest.fn();
+    const move = (show) => {
+      if (!show) return;
+      const next = prepareMask(viewport, source, {
+        key: 'next',
+        annotations: [{ id: 'B' }],
+        restore,
+        carry,
+      });
+      if (next.needsMask) {
+        publish();
+        expect(next.publish(new Set([2]))).toBe(true);
+      }
+    };
+    const refused = jest.fn();
+    eventTarget.addEventListener(Events.CHANGE_REFUSED, refused);
+    try {
+      expect(advanceMask(viewport, second, move)).toBe(false);
+      expect(shown).toBe(first);
+      expect(refused.mock.calls[0][0].detail.reason).toBe('maskPending');
+      expect(originalInput.publish(new Set([1]))).toBe(true);
+      expect(advanceMask(viewport, second, move)).toBe(true);
+      expect(shown).toBe(second);
+      expect(original[1]).toBe(2);
+      expect(local.preview.pending).toBe(true);
+      expect(history.undo()).toBe(true);
+      expect(shown).toBe(first);
+      expect(restore).toHaveBeenLastCalledWith([{ id: 'A' }], false);
+      expect(original[1]).toBe(0);
+      expect(view()[1]).toBe(2);
+      expect(history.redo()).toBe(true);
+      expect(shown).toBe(second);
+      expect(publish).toHaveBeenCalledTimes(1);
+      expect(original[1]).toBe(2);
+      expect(history.undo(2)).toBe(true);
+      expect(shown).toBe(first);
+      expect(local.preview.pending).toBe(false);
+      expect(history.canUndo).toBe(false);
+    } finally {
+      eventTarget.removeEventListener(Events.CHANGE_REFUSED, refused);
+    }
+  });
+  it('restores only the deleted segment’s strokes on undo', () => {
+    draw(target, 1, 2);
+    draw(vessel, 3, 1);
+    removeSegment('mask', 2, { recordHistory: true });
+    expect(view()).toEqual([1, 0, 0, 1]);
+    expect(history.undo()).toBe(true);
+    expect(view()).toEqual([1, 2, 2, 1]);
+    expect(history.redo()).toBe(true);
+    expect(view()).toEqual([1, 0, 0, 1]);
+  });
+});
+
+describe('async preview operations', () => {
+  const run = (compute, apply) =>
+    require('../src/display/runEdit').runEdit(
+      viewport,
+      target,
+      'paint',
+      compute,
+      apply
+    );
+
+  it.each(['undo', 'sign-off', 'replaced', 'cancel', 'disable'])(
+    'ignores a late result after %s, even if access has already reopened',
+    async (cause) => {
+      const apply = jest.fn();
+      let signal;
+      const job = run(async (abort) => {
+        signal = abort;
+        return 42;
+      }, apply);
+      if (cause === 'undo') {
+        display.setLocked(target, true);
+        history.undo();
+      } else if (cause === 'sign-off') {
+        display.setReadOnly({ collectionId: 'default' }, true);
+        display.setReadOnly({ collectionId: 'default' }, false);
+      } else if (cause === 'cancel') {
+        expect(other.cancel({ all: true })).toBe(true);
+        expect(signal.aborted).toBe(true);
+      } else if (cause === 'disable') {
+        releaseDisplay(viewport);
+      } else {
+        masks.removeSegmentation('mask');
+        addSegmentations([
+          {
+            segmentationId: 'mask',
+            segments: { 2: {} },
+            representation: { type: 'Labelmap', data: { imageIds: [imageId] } },
+          },
+        ]);
+      }
+      expect(await job).toBe(false);
+      expect(apply).not.toHaveBeenCalled();
+      expect(other.cancel({ all: true })).toBe(false);
+    }
+  );
+
+  it('applies once and releases its cancellation handle, including on error', async () => {
+    const apply = jest.fn();
+    expect(await run(async () => 42, apply)).toBe(true);
+    expect(apply).toHaveBeenCalledWith(42);
+    expect(apply).toHaveBeenCalledTimes(1);
+    await expect(
+      run(async () => {
+        throw Error('decoder');
+      }, apply)
+    ).rejects.toThrow('decoder');
+    expect(local.cancel()).toBe(false);
+  });
+});
+it('undo can restore pixels after a pane closes without resurrecting a preview', () => {
+  draft.view.setAtIndex(1, 2);
+  expect(local.preview.accept()).toBe(true);
+  releaseDisplay(viewport);
+  expect(history.undo()).toBe(true);
+  expect(other.preview.pending).toBe(false);
+  expect(original[1]).toBe(0);
+  expect(history.redo()).toBe(true);
+  expect(original[1]).toBe(2);
+});
+
+describe('committed strokes', () => {
+  const create = () =>
+    require('../src/utilities/segmentation/createLabelmapMemo').createLabelmapMemo(
+      'mask',
+      pixels
+    );
+  it('holds the entire stroke for a signed-off overwritten segment, including remapped labels', () => {
+    const memo = create();
+    memo.labelToSegmentIndex = { 1: 255 };
+    memo.voxelManager.setAtIndex(0, 2);
+    memo.voxelManager.setAtIndex(1, 2);
+    expect(memo.commitMemo()).toBe(true);
+    history.push(memo);
+    display.setReadOnly(vessel, true);
+    expect(history.canUndo).toBe(true);
+    const neighbor = { segmentationId: 'mask', segmentIndex: 255 };
+    display.setReadOnly(neighbor, true);
+    expect(history.undo()).toBe(false);
+    expect([...original]).toEqual([2, 2, 2, 255]);
+    display.setReadOnly(neighbor, false);
+    expect(history.undo()).toBe(true);
+    expect([...original]).toEqual([1, 0, 2, 255]);
+    display.setReadOnly(target, true);
+    expect(history.redo()).toBe(false);
+    display.setReadOnly(target, false);
+    expect(history.redo()).toBe(true);
+    expect([...original]).toEqual([2, 2, 2, 255]);
+  });
+
+  it.each(['stroke', 'accept', 'clear'])(
+    'keeps later edits out of both directions of a %s',
+    (operation) => {
+      if (operation === 'clear') {
+        pixels.setAtIndex(1, 2);
+        expect(clearSegmentValue('mask', 2, { recordHistory: true })).toBe(
+          true
+        );
+        expect([...original]).toEqual([1, 0, 0, 255]);
+      } else {
+        const memo = operation === 'accept' ? draft.memo : create();
+        memo.voxelManager.setAtIndex(1, 2);
+        memo.voxelManager.setAtIndex(2, 0);
+        if (operation === 'accept') expect(local.preview.accept()).toBe(true);
+        else {
+          expect(memo.commitMemo()).toBe(true);
+          history.push(memo);
+        }
+      }
+      pixels.setAtIndex(1, 255);
+      expect(history.undo()).toBe(true);
+      expect([...original]).toEqual([1, 255, 2, 255]);
+      if (operation === 'accept')
+        expect([...renderImage(image).getPixelData()]).toEqual([
+          1, 255, 0, 255,
+        ]);
+      // Even returning to the old value does not give history this voxel back.
+      const retained = operation === 'clear' ? 2 : 0;
+      pixels.setAtIndex(1, retained);
+      expect(history.redo()).toBe(true);
+      expect([...original]).toEqual([1, retained, 0, 255]);
+      expect(history.undo()).toBe(true);
+      expect([...original]).toEqual([1, retained, 2, 255]);
+    }
+  );
+
+  it('does not commit a stroke that went back to its initial value', () => {
+    const memo = create();
+    memo.voxelManager.setAtIndex(0, 2);
+    memo.voxelManager.setAtIndex(0, 1);
+    expect(memo.commitMemo()).toBe(false);
+    expect(memo.commitMemo()).toBe(false);
+  });
+
+  it('guards a cross-layer erase even if the active layer has no changes', () => {
+    const memo = create();
+    const undo = jest.fn();
+    memo.postSteps = [{ segmentIndex: 1, undo, redo: jest.fn() }];
+    expect(memo.commitMemo()).toBe(true);
+    history.push(memo);
+    display.setReadOnly(vessel, true);
+    expect(history.undo()).toBe(false);
+    expect(undo).not.toHaveBeenCalled();
+    display.setReadOnly(vessel, false);
+    expect(history.undo()).toBe(true);
+    expect(undo).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('overlapping paint', () => {
+  it.each(['sparse', 'rle'])(
+    'checks %s labels by voxel position, independently of insertion order',
+    (kind) => {
+      const {
+        labelRuns,
+        matchesLabelRuns,
+      } = require('../src/stateManagement/segmentation/labelmapModel/segmentPixels');
+      const dimensions = [2, 2, 1];
+      const vm =
+        kind === 'sparse'
+          ? utilities.VoxelManager.createMapVoxelManager({
+              dimension: dimensions,
+            })
+          : utilities.VoxelManager.createRLEVolumeVoxelManager({ dimensions });
+      for (const index of [3, 1, 2]) vm.setAtIndex(index, 255);
+      expect(labelRuns(vm, 255)).toEqual([1, 4]);
+      expect(matchesLabelRuns(vm, 255, [1, 4], true)).toBe(true);
+      vm.setAtIndex(0, 1);
+      expect(matchesLabelRuns(vm, 255, [1, 4])).toBe(true);
+      expect(matchesLabelRuns(vm, 255, [1, 4], true)).toBe(false);
+      vm.setAtIndex(1, 0);
+      expect(matchesLabelRuns(vm, 255, [1, 4])).toBe(false);
+    }
+  );
+  function overlap(test) {
+    const { getConfig, setConfig } = require('../src/config');
+    const { imageLoader } = require('@cornerstonejs/core');
+    const {
+      getLabelmapForSegment,
+    } = require('../src/stateManagement/segmentation/labelmapModel');
+    const prior = getConfig();
+    setConfig({ ...prior, segmentation: { overwriteMode: 'none' } });
+    imageLoader.createAndCacheLocalImage('image', {
+      scalarData: new Uint8Array(4),
+      dimensions: [2, 2],
+      spacing: [1, 1],
+      origin: [0, 0, 0],
+      direction: [1, 0, 0, 0, 1, 0, 0, 0, 1],
+      frameOfReferenceUID: 'frame',
+    });
+    const id = () =>
+      getLabelmapForSegment(masks.getSegmentation('mask'), 2).imageIds[0];
+    try {
+      draft.view.setAtIndex(0, 2);
+      expect(id()).toBe(imageId);
+      expect(local.preview.accept()).toBe(true);
+      expect(id()).not.toBe(imageId);
+      const {
+        getLabelmapImageIdsForImageId,
+      } = require('../src/stateManagement/segmentation/getCurrentLabelmapImageIdForViewport');
+      expect(getLabelmapImageIdsForImageId('image', 'mask', 2)).toEqual([id()]);
+      expect(getLabelmapImageIdsForImageId('image', 'mask', 1)).toEqual([
+        imageId,
+      ]);
+      expect(getLabelmapImageIdsForImageId('image', 'mask', 17)).toEqual([]);
+      expect([...original]).toEqual([1, 0, 0, 255]);
+      expect([...cache.getImage(id()).getPixelData()]).toEqual([1, 0, 1, 0]);
+      test(id, cache.getImage(id()).voxelManager);
+    } finally {
+      setConfig(prior);
+    }
+  }
+  it('moves a segment to a private layer for a reversible preview', () => {
+    overlap((id) => {
+      expect(history.undo()).toBe(true);
+      expect(id()).toBe(imageId);
+      expect([...original]).toEqual([1, 0, 2, 255]);
+      expect(history.redo()).toBe(true);
+      expect([...cache.getImage(id()).getPixelData()]).toEqual([1, 0, 1, 0]);
+    });
+  });
+
+  it.each([
+    'private addition',
+    'private removal',
+    'new occupant',
+    'new label on private layer',
+    'reused label on source',
+  ])('retires the whole move on a %s before undo', (change) => {
+    overlap((id, layer) => {
+      if (change === 'private addition') layer.setAtIndex(1, 1);
+      if (change === 'private removal') layer.setAtIndex(2, 0);
+      if (change === 'new occupant') pixels.setAtIndex(2, 255);
+      if (change === 'new label on private layer') layer.setAtIndex(1, 9);
+      if (change === 'reused label on source') pixels.setAtIndex(1, 2);
+      const before = {
+        id: id(),
+        primary: [...original],
+        private: [...cache.getImage(id()).getPixelData()],
+      };
+      expect(history.undo()).toBe(false);
+      expect({
+        id: id(),
+        primary: [...original],
+        private: [...cache.getImage(id()).getPixelData()],
+      }).toEqual(before);
+      expect(local.preview.pending).toBe(false);
+    });
+  });
+
+  it.each([1, 9])(
+    'never reinstalls a detached layer that acquired label %i',
+    (value) => {
+      overlap((id, layer) => {
+        expect(history.undo()).toBe(true);
+        layer.setAtIndex(1, value);
+        const before = [...original];
+        expect(history.redo()).toBe(false);
+        expect(id()).toBe(imageId);
+        expect([...original]).toEqual(before);
+        expect(layer.getAtIndex(1)).toBe(value);
+      });
+    }
+  );
+
+  it.each(['addition', 'removal'])(
+    'retires a move after a primary %s before redo',
+    (change) => {
+      overlap((id) => {
+        expect(history.undo()).toBe(true);
+        if (change === 'addition') pixels.setAtIndex(1, 2);
+        if (change === 'removal') pixels.setAtIndex(2, 0);
+        const before = [...original];
+        expect(history.redo()).toBe(false);
+        expect(id()).toBe(imageId);
+        expect([...original]).toEqual(before);
+      });
+    }
+  );
+});
+describe('segment lifetime', () => {
+  const options = { recordHistory: true };
+  const mask = () => masks.getSegmentation('mask');
+
+  it('keeps a remapped binding on clear and records only changed pixels', () => {
+    const binding = { ...getSegmentBinding(mask(), 2), labelValue: 9 };
+    setSegmentBinding(mask(), 2, binding);
+    pixels.setAtIndex(2, 9);
+    expect(clearSegmentValue('mask', 2, options)).toBe(true);
+    expect(clearSegmentValue('mask', 2, options)).toBe(false);
+    expect([...original]).toEqual([1, 0, 0, 255]);
+    expect(getSegmentBinding(mask(), 2)).toEqual(binding);
+    display.setReadOnly(target, true);
+    expect(history.undo()).toBe(false);
+    display.setReadOnly(target, false);
+    expect(history.undo()).toBe(true);
+    expect(history.canUndo).toBe(false);
+    expect([...original]).toEqual([1, 0, 9, 255]);
+    expect(history.redo()).toBe(true);
+    expect([...original]).toEqual([1, 0, 0, 255]);
+  });
+
+  it('allocates a free label for the first accepted stroke and never on cancellation', () => {
+    const primary = getSegmentBinding(mask(), 1).labelmapId;
+    setSegmentBinding(mask(), 1, { labelmapId: primary, labelValue: 7 });
+    pixels.setAtIndex(0, 7);
+    const selected = { segmentationId: 'mask', segmentIndex: 7 };
+    setActiveSegmentIndex('mask', 7);
+    expect(display.inspect(selected)).toBeUndefined();
+    expect(local.check('paint', selected)).toEqual({ allowed: true });
+    const start = () => {
+      const active = draftFor({ viewport, target: selected, pixels, imageId });
+      active.view.setAtIndex(1, 1);
+      expect(local.preview.pending).toBe(true);
+      expect(mask().segments[7]).toBeUndefined();
+      expect(getSegmentBinding(mask(), 7)).toBeUndefined();
+      expect([...original]).toEqual([7, 0, 2, 255]);
+    };
+    start();
+    expect(local.preview.reject()).toBe(true);
+    expect(mask().segments[7]).toBeUndefined();
+    expect(history.canUndo).toBe(false);
+    start();
+    setActiveSegmentIndex('mask', 3);
+    expect(local.preview.pending).toBe(false);
+    expect(mask().segments[7]).toBeUndefined();
+    setActiveSegmentIndex('mask', 7);
+    start();
+    expect(local.preview.accept()).toBe(true);
+    expect(getSegmentBinding(mask(), 7)).toEqual({
+      labelmapId: primary,
+      labelValue: 1,
+    });
+    expect(getSegmentBinding(mask(), 1)).toEqual({
+      labelmapId: primary,
+      labelValue: 7,
+    });
+    expect(mask().segments[7].segmentUID).toBeDefined();
+    expect([...original]).toEqual([7, 1, 2, 255]);
+    expect(history.undo()).toBe(true);
+    expect([...original]).toEqual([7, 0, 2, 255]);
+    expect(local.preview.pending).toBe(true);
+    expect(history.redo()).toBe(true);
+    expect([...original]).toEqual([7, 1, 2, 255]);
+  });
+
+  it.each(['skip', 'throw'])(
+    'does not publish a selected row on a failed first stroke (%s)',
+    (mode) => {
+      const BrushStrategy =
+        require('../src/tools/segmentation/strategies/BrushStrategy').default;
+      const { StrategyCallbacks } = require('../src/enums');
+      const {
+        createLabelmapMemo,
+      } = require('../src/utilities/segmentation/createLabelmapMemo');
+      setActiveSegmentIndex('mask', 3);
+      const memo = createLabelmapMemo('mask', pixels);
+      const brush = new BrushStrategy('test', {
+        [StrategyCallbacks.Fill]: (data) => {
+          if (mode === 'throw') {
+            data.memo.voxelManager.setAtIndex(1, 3);
+            throw new Error('Mask computation failed');
+          }
+        },
+      });
+      brush.initialize = () => ({
+        segmentationId: 'mask',
+        segmentIndex: 3,
+        viewport,
+        segmentsLocked: [],
+        segmentationVoxelManager: pixels,
+        memo,
+      });
+      if (mode === 'throw')
+        expect(() => brush.fill({}, {})).toThrow('Mask computation failed');
+      else brush.fill({}, {});
+      expect(mask().segments[3]).toBeUndefined();
+      expect(getSegmentBinding(mask(), 3)).toBeUndefined();
+      expect([...original]).toEqual([1, 0, 2, 255]);
+      expect(modified).not.toHaveBeenCalled();
+      expect(history.canUndo).toBe(false);
+    }
+  );
+
+  it('selects any index on a read-only mask without creating data, a binding or history', () => {
+    display.setReadOnly({ segmentationId: 'mask' }, true);
+    setActiveSegmentIndex('mask', 7);
+    expect(mask().activeSegmentIndex).toBe(7);
+    expect(mask().segments[7]).toBeUndefined();
+    expect(mask().segmentOrder).toEqual([1, 2, 255]);
+    expect(getSegmentBinding(mask(), 7)).toBeUndefined();
+    expect(display.list('segment')).toHaveLength(3);
+    expect(
+      local.check('paint', { segmentationId: 'mask', segmentIndex: 7 })
+    ).toEqual({ allowed: false, reason: 'readOnly' });
+    expect(history.canUndo).toBe(false);
+  });
+
+  it('restores one segment, binding and order as one action, leaving protected neighbors alone', () => {
+    const before = { ...mask().segments[2] };
+    display.setReadOnly(vessel, true);
+    expect(removeSegment('mask', 1, options)).toBe(false);
+    expect(removeSegment('mask', 2, options)).toBe(true);
+    expect(mask().segments[2]).toBeUndefined();
+    expect(mask().activeSegmentIndex).toBe(255);
+    expect([...original]).toEqual([1, 0, 0, 255]);
+    display.setReadOnly({ segmentationId: 'mask' }, true);
+    expect(history.undo()).toBe(false);
+    display.setReadOnly({ segmentationId: 'mask' }, false);
+    expect(history.undo()).toBe(true);
+    expect(mask().segmentOrder).toEqual([1, 2, 255]);
+    expect(mask().segments[2]).toEqual(before);
+    expect(getSegmentBinding(mask(), 2).labelValue).toBe(2);
+    expect([...original]).toEqual([1, 0, 2, 255]);
+    expect(history.canUndo).toBe(false);
+    display.setReadOnly(target, true);
+    expect(history.redo()).toBe(false);
+    display.setReadOnly(target, false);
+    expect(history.redo()).toBe(true);
+    expect([...original]).toEqual([1, 0, 0, 255]);
+  });
+
+  it('keeps a newly added segment if a later tool filled it without a step', () => {
+    addSegment('mask', { segmentIndex: 3 }, options);
+    pixels.setAtIndex(1, 3);
+    expect(history.undo()).toBe(false);
+    expect(mask().segments[3]).toBeDefined();
+    expect(getSegmentBinding(mask(), 3).labelValue).toBe(3);
+  });
+
+  it('keeps a restored segment that acquired more pixels before redo', () => {
+    removeSegment('mask', 2, options);
+    expect(history.undo()).toBe(true);
+    pixels.setAtIndex(1, 2);
+    expect(history.redo()).toBe(false);
+    expect(mask().segments[2]).toBeDefined();
+    expect([...original]).toEqual([1, 2, 2, 255]);
+  });
+
+  it('retires a deletion if another segment acquires the same index', () => {
+    const uid = mask().segments[2].segmentUID;
+    removeSegment('mask', 2, options);
+    addSegment('mask', { segmentIndex: 2 });
+    expect(mask().segments[2].segmentUID).toBeDefined();
+    expect(mask().segments[2].segmentUID).not.toBe(uid);
+    expect(history.undo()).toBe(false);
+    expect([...original]).toEqual([1, 0, 0, 255]);
+  });
+});
+describe('derived representations', () => {
+  function convert(compute) {
+    return convertOnce('mask', 'Surface', (current) =>
+      computeAndAddRepresentation(
+        'mask',
+        'Surface',
+        compute,
+        undefined,
+        current
+      )
+    );
+  }
+  const result = (id) => ({ geometryIds: new Map([[1, id]]) });
+  it('shares one conversion for two panes and retries an empty result', async () => {
+    const compute = jest.fn(async () => ({ geometryIds: new Map() }));
+    const a = convert(compute);
+    const b = convert(compute);
+    expect(await a).toBeUndefined();
+    expect(await b).toBeUndefined();
+    expect(compute).toHaveBeenCalledTimes(1);
+    expect(
+      masks.getSegmentation('mask').representationData.Surface
+    ).toBeUndefined();
+    await convert(async () => result('filled'));
+    expect(masks.getSegmentation('mask').representationData.Surface).toEqual(
+      result('filled')
+    );
+  });
+
+  it('drops the conversion of a retired lifetime even when the replacement has the same ID', async () => {
+    let resolve;
+    const first = convert(
+      () =>
+        new Promise((done) => {
+          resolve = done;
+        })
+    );
+    masks.removeSegmentation('mask');
+    addSegmentations([
+      {
+        segmentationId: 'mask',
+        representation: { type: 'Labelmap', data: { imageIds: [imageId] } },
+      },
+    ]);
+    const next = await convert(async () => result('fresh'));
+    resolve(result('old'));
+    expect(await first).toBeUndefined();
+    expect(next).toEqual(result('fresh'));
+    expect(masks.getSegmentation('mask').representationData.Surface).toEqual(
+      next
+    );
+  });
+
+  it('invalidates an in-flight conversion when committed pixels change', async () => {
+    let resolve;
+    const first = convert(
+      () =>
+        new Promise((done) => {
+          resolve = done;
+        })
+    );
+    clearSegmentValue('mask', 2);
+    resolve(result('old'));
+    expect(await first).toBeUndefined();
+    expect(
+      masks.getSegmentation('mask').representationData.Surface
+    ).toBeUndefined();
+  });
+});
+
+it('drops every job of a removed read without touching the other reads or committing pixels', async () => {
+  draft.view.setAtIndex(1, 2);
+  const apply = jest.fn();
+  const job = require('../src/display/runEdit').runEdit(
+    viewport,
+    target,
+    'paint',
+    async () => 42,
+    apply
+  );
+  expect(display.cancel({ collectionId: 'other' })).toBe(false);
+  expect(local.preview.pending).toBe(true);
+  local.update({ collections: { default: 'view' } });
+  expect(display.cancel({ collectionId: 'default' })).toBe(true);
+  expect(display.cancel({ collectionId: 'default' })).toBe(false);
+  expect(other.preview.pending).toBe(false);
+  expect(await job).toBe(false);
+  expect(apply).not.toHaveBeenCalled();
+  expect([...original]).toEqual([1, 0, 2, 255]);
+  expect(history.canUndo).toBe(false);
+});

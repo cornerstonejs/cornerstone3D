@@ -4,8 +4,8 @@ import { Events } from '../enums';
 import { getEnabledElement, Enums } from '@cornerstonejs/core';
 import type { PlanarViewport, Types } from '@cornerstonejs/core';
 import type { EventTypes, PublicToolProps, ToolProps, IPoints } from '../types';
-import { getViewportIdsWithToolToRender } from '../utilities/viewportFilters';
-import triggerAnnotationRenderForViewportIds from '../utilities/triggerAnnotationRenderForViewportIds';
+import { getViewportsWithToolToRender } from '../utilities/viewportFilters';
+import triggerAnnotationRender from '../utilities/triggerAnnotationRender';
 import { getNativeSourceProperties } from '../utilities/viewportToolHelpers';
 import {
   getWorldHeightPerPixel,
@@ -25,7 +25,7 @@ class MagnifyTool extends BaseTool {
   static toolName;
   editData: {
     referencedImageId: string;
-    viewportIdsToRender: string[];
+    viewportsToRender: Types.IViewport[];
     enabledElement: Types.IEnabledElement;
     renderingEngine: Types.IRenderingEngine;
     currentPoints: IPoints;
@@ -69,7 +69,7 @@ class MagnifyTool extends BaseTool {
       );
     }
 
-    const viewportIdsToRender = getViewportIdsWithToolToRender(
+    const viewportsToRender = getViewportsWithToolToRender(
       element,
       this.getToolName()
     );
@@ -80,7 +80,7 @@ class MagnifyTool extends BaseTool {
 
     this.editData = {
       referencedImageId,
-      viewportIdsToRender,
+      viewportsToRender,
       enabledElement,
       renderingEngine,
       currentPoints,
@@ -94,7 +94,7 @@ class MagnifyTool extends BaseTool {
 
     evt.preventDefault();
 
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+    triggerAnnotationRender(viewportsToRender);
 
     return true;
   };
@@ -146,7 +146,7 @@ class MagnifyTool extends BaseTool {
   _createMagnificationViewport = () => {
     const {
       enabledElement,
-      viewportIdsToRender,
+      viewportsToRender,
       renderingEngine,
       currentPoints,
     } = this.editData;
@@ -207,7 +207,7 @@ class MagnifyTool extends BaseTool {
     });
 
     magnifyToolElement.style.display = 'block';
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+    triggerAnnotationRender(viewportsToRender);
   };
 
   _cancelCallback = (evt: EventTypes.InteractionEventType) => {

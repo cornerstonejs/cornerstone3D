@@ -817,6 +817,11 @@ function locksSwitch37D(): boolean {
 
 const LOCKS37D = locksSwitch37D();
 
+// The archived cases call the two inputs "with" and "without recordHistory".
+// Map them to display.setLocked and display.setReadOnly respectively. Keep
+// the old rules runnable for a comparison, including their negative controls.
+const independentLocks = LOCKS37D && process.env.INDEPENDENT_LOCKS !== '0';
+
 type Page37B = {
   collections: Partial<ReturnType<typeof createDraft33Collections>>;
   pageHistory: InstanceType<typeof HistoryMemo>;
@@ -1206,7 +1211,21 @@ type LockSet37D = LockSet37C & {
  * and its undo and redo do. With LOCKS37D=0 the count is never read, and the
  * set is the set of version 35.
  */
-function createLockSet37D(): LockSet37D {
+function createLockSet37D(): LockSet37D & { user?: Set<string> } {
+  if (independentLocks) {
+    const readOnly = new Set<string>();
+    const user = new Set<string>();
+    return Object.assign(readOnly, {
+      user,
+      holds: readOnly.has.bind(readOnly),
+      has(key: string) {
+        return user.has(key) || this.holds(key);
+      },
+      ownerOf(key: string) {
+        return this.holds(key) ? 'code' : user.has(key) ? 'list' : undefined;
+      },
+    }) as unknown as LockSet37D & { user: Set<string> };
+  }
   const set = createLockSet37C() as LockSet37D;
   const calls = new Map<string, number>();
   const add = set.add;
@@ -1711,6 +1730,33 @@ function createWorld(viewportRecords: Record<string, Record<string, string>> = {
    * otherwise changes nothing, then and from then on.
    */
   function setLock37B(locks: LockSet37C, key: string, locked: boolean, isThere: () => boolean, options: { recordHistory?: boolean } = {}): boolean {
+    if (independentLocks) {
+      const user = (locks as typeof lockedItems).user!;
+      const segment = key.slice(0, key.lastIndexOf(':'));
+      const collectionId = locks === lockedCollections ? key
+        : locks === lockedItems ? annotations.get(key)?.collectionId
+        : segmentations.get(segment)?.collectionId;
+      if (!options.recordHistory) {
+        if (locks.holds(key) === locked) return false;
+        if (locked) locks.add(key);
+        else locks.delete(key);
+        undoStateChanged37();
+        return true;
+      }
+      if (locks.holds(key) || lockedCollections.holds(collectionId) || user.has(key) === locked) {
+        return false;
+      }
+      turnLock37B(user, key, locked);
+      collections.push({
+        collectionId,
+        hold: () => locks.holds(key) ? { reason: 'locked', id: key } : undefined,
+        restoreMemo: (undo = true) => {
+          if (isThere()) turnLock37B(user, key, undo ? !locked : locked);
+          else user.delete(key);
+        },
+      });
+      return true;
+    }
     if (LOCKS37D) {
       return setLock37D(locks as LockSet37D, key, locked, isThere, options);
     }
@@ -24003,6 +24049,13 @@ function aLockInsideAnAppsGroup() {
   };
   const app = signed();
 
+  if (independentLocks) {
+    check('509 a group cannot reopen or paint a read-only segment',
+      [app.voxels[0], app.lockedSegments.holds('seg:1'), canRedo37B(app)],
+      [0, true, false]);
+    return;
+  }
+
   check('509 the same group on a Liver that the app locked with no recordHistory: Ctrl+Z takes it back whole, and the lock that comes back is the app\'s (S20 (b))', [app.voxels.join(','), app.lockedSegments.has('seg:1'), app.lockOwner37C('segment', 'seg:1'), app.refused], ['0,0,0,0', true, 'code', []]);
   check('509 then Ctrl+Y is held with one refusal that names Liver, and canRedo says no: the group\'s stroke is under the app\'s lock, and core checks the group whole before its first memo, so the group\'s own unlock does not count (not decided)', [canRedo37B(app), redo37B(app), app.voxels.join(','), app.refused], [false, false, '0,0,0,0', [{ reason: 'locked', id: 'seg', segmentIndex: 1, collectionId: 'default' }]]);
   app.refused.length = 0;
@@ -24255,6 +24308,14 @@ function ohifsWriteBackKeepsTheUsersLock() {
   before.draw('L1', 'default');
   before.drag('L1', 'dragged');
   clickMeasurementLockAsOhif37D(before, 'L1');
+  if (independentLocks) {
+    check('514 an incorrect write-back can restrict a measurement, but it cannot consume the user lock',
+      [clickMeasurementEyeAsOhif37D(before, 'L1', true), undo37B(before), canUndo37B(before)], [true, false, false]);
+    before.setAnnotationLocked('L1', false);
+    check('514 after reopening, undo releases the original user lock',
+      [before.lockedItems.has('L1'), undo37B(before), before.lockedItems.has('L1')], [true, true, false]);
+    return;
+  }
   check('514 without the fix, as R89 had the eye: after the user\'s Lock, one click on the eye writes the lock back with no recordHistory, a lock call of code that takes the lock over and ends the user\'s lock step; Ctrl+Z on that step changes nothing, and the next is held at the drag with one refusal, canUndo says no', [clickMeasurementEyeAsOhif37D(before, 'L1', true), before.lockOwner37C('item', 'L1'), undo37B(before), before.lockedItems.has('L1'), undo37B(before), before.annotations.get('L1')?.value, before.refused, canUndo37B(before)], [true, 'code', true, true, false, 'dragged', [{ reason: 'locked', id: 'L1', collectionId: 'default' }], false]);
   before.refused.length = 0;
   check('514 and without the fix OHIF has no way on: its Lock unlocks the Length with a step, Ctrl+Z takes that step back first and the code\'s lock returns (S20 (b)), the eye writes it back again, and the next press is held again', [clickMeasurementLockAsOhif37D(before, 'L1'), before.lockedItems.has('L1'), undo37B(before), before.lockOwner37C('item', 'L1'), clickMeasurementEyeAsOhif37D(before, 'L1', true), undo37B(before), before.refused.length], [true, false, true, 'code', false, false, 1]);
@@ -24325,6 +24386,58 @@ type SearchLevel37D = {
   edit: (page: World37D, count: number) => void;
 };
 
+/**
+ * Restate 499, 503 and 508–514 with the two independent inputs. Exercise
+ * the same history, consumers and keyboard handlers as the original cases.
+ */
+function checkIndependentLocks() {
+  for (const level of searchLevels37D()) {
+    const page = createWorld();
+    level.setUp(page);
+    const lock = (value: boolean) => level.lock(page, value, true);
+    const readOnly = (value: boolean) => level.lock(page, value, false);
+    const owner = () => level.owner(page);
+    const expect = (name: string, actual: unknown, expected: unknown) =>
+      check(level.name + ' ' + name, actual, expected);
+
+    lock(true);
+    readOnly(false);
+    expect('499 reopening an editable item leaves the user lock intact', owner(), 'list');
+    expect('499 undo and redo still work', [undo37B(page), owner(), redo37B(page), owner()], [true, undefined, true, 'list']);
+    readOnly(true);
+    expect('508 a user unlock cannot reopen the item', [lock(false), owner()], [false, 'code']);
+    expect('510 sign-off holds a lock step', [canUndo37B(page), undo37B(page), owner()], [false, false, 'code']);
+    readOnly(false);
+    expect('510 the original user lock survives reopening', owner(), 'list');
+    expect('510 the original step is still next', [undo37B(page), owner(), canRedo37B(page)], [true, undefined, true]);
+    readOnly(true);
+    expect('511 redo cannot affect a signed item', [canRedo37B(page), redo37B(page), owner()], [false, false, 'code']);
+    readOnly(false);
+    expect('511 reopening preserves redo', [canRedo37B(page), redo37B(page), owner()], [true, true, 'list']);
+    lock(false);
+    level.edit(page, 1);
+    expect('503 undo first removes the edit and then reinstates the user lock',
+      [undo37B(page), owner(), undo37B(page), owner()], [true, undefined, true, 'list']);
+    readOnly(true);
+    readOnly(false);
+    readOnly(true);
+    expect('512 a fresh restriction holds redo of the unlock', [redo37B(page), owner()], [false, 'code']);
+    readOnly(false);
+    expect('513 reopening releases the original redo of unlock and edit',
+      [redo37B(page), owner(), redo37B(page), canRedo37B(page)], [true, undefined, true, false]);
+  }
+
+  const page = createWorld();
+  page.draw('a', 'reader-a');
+  page.setAnnotationLocked('a', true, { recordHistory: true });
+  page.collections.setLocked('reader-a', true);
+  page.draw('b', 'reader-b');
+  check('510 a newer edit in an independent collection can move', [undo37B(page), page.annotations.has('b')], [true, false]);
+  check('510 read-only on the parent holds the next child lock', [canUndo37B(page), undo37B(page), page.lockedItems.has('a')], [false, false, true]);
+  page.collections.setLocked('reader-a', false);
+  check('510 the child can move again after reopening', [undo37B(page), page.lockedItems.has('a')], [true, false]);
+}
+
 type SearchWatch37D = { lastApp?: 'A+' | 'A-'; userUnlockSinceApp: boolean; held: number; problems: string[] };
 
 /**
@@ -24393,7 +24506,7 @@ function searchLevels37D(): SearchLevel37D[] {
  * was an unlock, or it made none, no lock of code is on.
  */
 function checkSearchState37D(level: SearchLevel37D, page: World37D, watch: SearchWatch37D, where: string): void {
-  if (watch.lastApp === 'A+' && !watch.userUnlockSinceApp && !level.isLocked(page)) {
+  if (watch.lastApp === 'A+' && (independentLocks ? level.owner(page) !== 'code' : !watch.userUnlockSinceApp && !level.isLocked(page))) {
     watch.problems.push(`an app's lock lifted by a press|${where}`);
   }
 
@@ -24569,11 +24682,11 @@ if (UNDO37B) {
   aMeasurementLockIsAStep();
   aCollectionLockIsAStep();
   anAppsLockHoldsTheList();
-  anAppsUnlockUnderAUsersLockStep();
+  if (!independentLocks) anAppsUnlockUnderAUsersLockStep();
   aLockStepThenAnEditElsewhere();
   aLockStepWhoseItemIsGone();
   aLockCallThatChangesNothing();
-  aUsersUnlockUndoneOverAStroke();
+  if (!independentLocks) aUsersUnlockUndoneOverAStroke();
   theUndoCallOf5x();
   removingOneReadEmptiesTheList();
   aRestoreMovesThePaneItsStepNames();
@@ -24581,15 +24694,21 @@ if (UNDO37B) {
 
 if (LOCKS37C) {
   aLockMadeWhileASplineIsDrawn();
-  aUsersUnlockOfAnAppsLockUndone();
   aLockInsideAnAppsGroup();
-  anAppsSignOffTakesTheUsersLockOver();
-  aReopenedSignOffUndone();
+  if (independentLocks) {
+    checkIndependentLocks();
+  } else {
+    aUsersUnlockOfAnAppsLockUndone();
+    anAppsSignOffTakesTheUsersLockOver();
+    aReopenedSignOffUndone();
+  }
 }
 
 if (LOCKS37D) {
-  anAppsNewSignOffAfterAnUndoneReopen();
-  anAppsLiftedLockStaysLifted();
+  if (!independentLocks) {
+    anAppsNewSignOffAfterAnUndoneReopen();
+    anAppsLiftedLockStaysLifted();
+  }
   ohifsWriteBackKeepsTheUsersLock();
   aLockCallOnAMissingItem();
 }

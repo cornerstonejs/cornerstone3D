@@ -16,7 +16,7 @@ import { getToolGroup } from '../store/ToolGroupManager';
 
 import { drawLine as drawLineSvg } from '../drawingSvg';
 import getViewportICamera from '../utilities/getViewportICamera';
-import triggerAnnotationRenderForViewportIds from '../utilities/triggerAnnotationRenderForViewportIds';
+import triggerAnnotationRender from '../utilities/triggerAnnotationRender';
 
 import type {
   PublicToolProps,
@@ -45,6 +45,7 @@ export type OverlayGridAnnotation = Annotation & {
  * @public
  */
 class OverlayGridTool extends AnnotationDisplayTool {
+  static annotationKind = 'toolState' as const;
   static toolName;
 
   _throttledCalculateCachedStats: Function;
@@ -101,7 +102,10 @@ class OverlayGridTool extends AnnotationDisplayTool {
       return;
     }
 
-    const annotations = getAnnotations(this.getToolName(), frameOfReferenceUID);
+    const annotations = getAnnotations({
+      toolName: this.getToolName(),
+      FrameOfReferenceUID: frameOfReferenceUID,
+    });
 
     if (!annotations?.length) {
       const pointSets = sourceImageIds.map((id) => {
@@ -123,12 +127,10 @@ class OverlayGridTool extends AnnotationDisplayTool {
         },
       };
 
-      addAnnotation(newAnnotation, frameOfReferenceUID);
+      addAnnotation(newAnnotation);
     }
 
-    triggerAnnotationRenderForViewportIds(
-      viewportsInfo.map(({ viewportId }) => viewportId)
-    );
+    triggerAnnotationRender(viewportsInfo);
   };
 
   /**
@@ -206,7 +208,10 @@ class OverlayGridTool extends AnnotationDisplayTool {
       return renderStatus;
     }
 
-    const annotations = getAnnotations(this.getToolName(), FrameOfReferenceUID);
+    const annotations = getAnnotations({
+      toolName: this.getToolName(),
+      FrameOfReferenceUID: FrameOfReferenceUID,
+    });
     if (!annotations?.length) {
       return renderStatus;
     }
@@ -218,6 +223,7 @@ class OverlayGridTool extends AnnotationDisplayTool {
     const styleSpecifier: StyleSpecifier = {
       toolGroupId: this.toolGroupId,
       toolName: this.getToolName(),
+      viewport: enabledElement.viewport,
       viewportId: enabledElement.viewport.id,
     };
     const imageIdNormal = <Types.Point3>(

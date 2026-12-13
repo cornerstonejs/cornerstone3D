@@ -254,12 +254,9 @@ async function createPlanelessLabelmapImageIds(name, count) {
 
 function resolveLabelmapImages(viewport) {
   return {
-    current: getCurrentLabelmapImageIdsForViewport(
-      viewport.id,
-      SEGMENTATION_ID
-    ),
+    current: getCurrentLabelmapImageIdsForViewport(viewport, SEGMENTATION_ID),
     reference: updateLabelmapSegmentationImageReferences(
-      viewport.id,
+      viewport,
       SEGMENTATION_ID
     ),
   };
@@ -358,7 +355,7 @@ describe('The labelmap images of the images of a stack', () => {
     };
 
     getCurrentStackLabelmapImages(viewport.id, SEGMENTATION_ID);
-    updateLabelmapSegmentationImageReferences(viewport.id, SEGMENTATION_ID);
+    updateLabelmapSegmentationImageReferences(viewport, SEGMENTATION_ID);
 
     const shown = [];
     const costs = [];
@@ -372,7 +369,7 @@ describe('The labelmap images of the images of a stack', () => {
           ({ imageId }) => imageId
         )
       );
-      updateLabelmapSegmentationImageReferences(viewport.id, SEGMENTATION_ID);
+      updateLabelmapSegmentationImageReferences(viewport, SEGMENTATION_ID);
       costs.push({ metadataReads: counter.calls, checks });
     }
 

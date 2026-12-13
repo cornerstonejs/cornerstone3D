@@ -12,12 +12,12 @@ import { triggerAnnotationCompleted } from '../stateManagement/annotation/helper
 import { drawRect as drawRectSvg } from '../drawingSvg';
 import { state } from '../store/state';
 import { Events } from '../enums';
-import { getViewportIdsWithToolToRender } from '../utilities/viewportFilters';
+import { getViewportsWithToolToRender } from '../utilities/viewportFilters';
 import {
   resetElementCursor,
   hideElementCursor,
 } from '../cursors/elementCursor';
-import triggerAnnotationRenderForViewportIds from '../utilities/triggerAnnotationRenderForViewportIds';
+import triggerAnnotationRender from '../utilities/triggerAnnotationRender';
 
 import type {
   EventTypes,
@@ -45,11 +45,12 @@ const cs3dLogger = cornerstoneUtilities.logger.toolsLog.getLogger(
  */
 
 class WindowLevelRegionTool extends AnnotationTool {
+  static annotationKind = 'toolState' as const;
   static toolName;
 
   editData: {
     annotation: Annotation;
-    viewportIdsToRender: string[];
+    viewportsToRender: Types.IViewport[];
   } | null;
   isDrawing: boolean;
 
@@ -121,14 +122,14 @@ class WindowLevelRegionTool extends AnnotationTool {
 
     addAnnotation(annotation, element);
 
-    const viewportIdsToRender = getViewportIdsWithToolToRender(
+    const viewportsToRender = getViewportsWithToolToRender(
       element,
       this.getToolName()
     );
 
     this.editData = {
       annotation,
-      viewportIdsToRender,
+      viewportsToRender,
     };
     this._activateDraw(element);
 
@@ -136,7 +137,7 @@ class WindowLevelRegionTool extends AnnotationTool {
 
     evt.preventDefault();
 
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+    triggerAnnotationRender(viewportsToRender);
 
     return annotation;
   };
@@ -145,7 +146,7 @@ class WindowLevelRegionTool extends AnnotationTool {
     const eventDetail = evt.detail;
     const { element } = eventDetail;
 
-    const { annotation, viewportIdsToRender } = this.editData;
+    const { annotation, viewportsToRender } = this.editData;
 
     this._deactivateDraw(element);
 
@@ -156,7 +157,7 @@ class WindowLevelRegionTool extends AnnotationTool {
 
     removeAnnotation(annotation.annotationUID);
 
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+    triggerAnnotationRender(viewportsToRender);
 
     triggerAnnotationCompleted(annotation);
 
@@ -169,7 +170,7 @@ class WindowLevelRegionTool extends AnnotationTool {
     const eventDetail = evt.detail;
     const { element } = eventDetail;
 
-    const { annotation, viewportIdsToRender } = this.editData;
+    const { annotation, viewportsToRender } = this.editData;
     const { data } = annotation;
     const { currentPoints } = eventDetail;
     const enabledElement = getEnabledElement(element);
@@ -200,7 +201,7 @@ class WindowLevelRegionTool extends AnnotationTool {
 
     annotation.invalidated = true;
 
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+    triggerAnnotationRender(viewportsToRender);
   };
 
   /**
@@ -269,6 +270,7 @@ class WindowLevelRegionTool extends AnnotationTool {
     const styleSpecifier: StyleSpecifier = {
       toolGroupId: this.toolGroupId,
       toolName: this.getToolName(),
+      viewport: enabledElement.viewport,
       viewportId: enabledElement.viewport.id,
     };
 

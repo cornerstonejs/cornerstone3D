@@ -135,7 +135,9 @@ In the order in which they run:
 7. `@cornerstonejs/cornerstone3d-6-tools`: two moved modules of the tools,
    and the removed names of the tools.
 8. `@cornerstonejs/cornerstone3d-6-api-names`: the names that changed after
-   6.0.0-beta.2. On code that is on a 6.0 beta already, run it alone.
+   6.0.0-beta.2, including [viewport display and editing](./api-names/README.md#measurements-segmentations-and-display).
+   On code already using the 6.0 viewport names, run this step alone. Check
+   the remaining strings with `-viewport-types` if the app used old aliases.
 
 Each package has a README with what it changes and what it reports.
 

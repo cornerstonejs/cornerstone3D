@@ -1,3 +1,4 @@
+import { getEntry, guard, guardMemo } from '../../../display/targets';
 import { utilities } from '@cornerstonejs/core';
 import { getSegmentation } from '../getSegmentation';
 import { triggerSegmentationDataModified } from '../triggerSegmentationEvents';
@@ -8,8 +9,8 @@ const { DefaultHistoryMemo } = utilities.HistoryMemo;
 /**
  * Moves a segment to a new labelmap layer that holds only that segment. After
  * the move, the segment can overlap the other segments of the segmentation.
- * The brush never moves a segment by itself: an application calls this
- * function when the user asks for an overlapping segment.
+ * An app can request this before painting. Brushes also separate layers
+ * when the overwrite policy would otherwise discard existing pixels.
  *
  * @param segmentationId - The unique identifier of the segmentation.
  * @param segmentIndex - The index of the segment to move.
@@ -24,6 +25,8 @@ export function moveSegmentToPrivateLabelmap(
   segmentIndex: number,
   options?: { recordHistory?: boolean }
 ): string | undefined {
+  const entry = getEntry({ segmentationId, segmentIndex });
+  if (entry && !guard(entry)) return;
   const segmentation = getSegmentation(segmentationId);
   if (!segmentation?.representationData.Labelmap) {
     return;
@@ -35,16 +38,24 @@ export function moveSegmentToPrivateLabelmap(
         return;
       }
 
-      DefaultHistoryMemo.push({
-        restoreMemo: (undo) => {
-          if (undo) {
-            step.undo();
-          } else {
-            step.redo();
-          }
-          triggerSegmentationDataModified(segmentationId);
-        },
-      });
+      DefaultHistoryMemo.push(
+        guardMemo(
+          {
+            id: segmentationId,
+            operationType: 'labelmap',
+            canRestore: step.canRestore,
+            restoreMemo: (undo) => {
+              if (undo) {
+                step.undo();
+              } else {
+                step.redo();
+              }
+              triggerSegmentationDataModified(segmentationId);
+            },
+          },
+          entry ? [entry] : []
+        )
+      );
     },
   });
 

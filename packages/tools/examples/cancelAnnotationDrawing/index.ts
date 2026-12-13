@@ -8,7 +8,6 @@ import {
   initDemo,
   createImageIdsAndCacheMetaData,
   setTitleAndDescription,
-  addDropdownToToolbar,
   addToggleButtonToToolbar,
 } from '../../../../utils/demo/helpers';
 import * as cornerstoneTools from '@cornerstonejs/tools';
@@ -39,7 +38,7 @@ const { MouseBindings } = csToolsEnums;
 // ======== Set up page ======== //
 setTitleAndDescription(
   'Annotation Drawing Cancel using Esc',
-  'While drawing an annotation, you can use the Esc key to cancel drawing. Optionally you can use the toggle button to remove the annotation after canceling.'
+  'Click once, move the pointer, then press Escape. Turn on Keep measurement to finish the length at the current position. Otherwise Escape discards it.'
 );
 
 const content = document.getElementById('content');
@@ -62,33 +61,14 @@ content.append(instructions);
 
 const toolGroupId = 'STACK_TOOL_GROUP_ID';
 
-const cancelToolDrawing = (evt) => {
-  const { element, key } = evt.detail;
-  if (key === 'Escape') {
-    cornerstoneTools.cancelActiveManipulations(element);
-  }
-};
-
-const cancelToolDrawingAndRemove = (evt) => {
-  const { element, key } = evt.detail;
-  if (key === 'Escape') {
-    const annotationUID = cornerstoneTools.cancelActiveManipulations(element);
-    cornerstoneTools.annotation.state.removeAnnotation(annotationUID);
-  }
-};
-
-const cancelFn = { fn: cancelToolDrawing };
+let keepAnnotation = false;
 
 addToggleButtonToToolbar({
-  title: 'toggle keep annotation on cancel',
+  title: 'Keep measurement',
   onClick: (toggle) => {
-    if (toggle) {
-      cancelFn.fn = cancelToolDrawing;
-    } else {
-      cancelFn.fn = cancelToolDrawingAndRemove;
-    }
+    keepAnnotation = toggle;
   },
-  defaultToggle: true,
+  defaultToggle: false,
 });
 
 /**
@@ -154,9 +134,20 @@ async function run() {
 
   renderingEngine.enableElement(viewportInput);
 
-  element.addEventListener(csToolsEnums.Events.KEY_DOWN, (evt) => {
-    cancelFn.fn(evt);
-  });
+  // Override the default viewport shortcut only when keeping the measurement.
+  element.addEventListener(
+    csToolsEnums.Events.KEY_DOWN,
+    (evt) => {
+      const { key, repeat } = (
+        evt as cornerstoneTools.Types.EventTypes.KeyDownEventType
+      ).detail;
+      if (keepAnnotation && key === 'Escape' && !repeat) {
+        evt.preventDefault();
+        cornerstoneTools.cancelActiveManipulations(element);
+      }
+    },
+    { capture: true }
+  );
 
   // Set the tool group on the viewport
   toolGroup.addViewport(viewportId, renderingEngineId);

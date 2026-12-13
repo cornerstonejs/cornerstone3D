@@ -17,10 +17,8 @@ import {
 } from './brushThresholdForToolGroup';
 import VolumetricCalculator from './VolumetricCalculator';
 import SegmentStatsCalculator from './SegmentStatsCalculator';
-import thresholdSegmentationByRange from './thresholdSegmentationByRange';
 import contourAndFindLargestBidirectional from './contourAndFindLargestBidirectional';
 import createBidirectionalToolData from './createBidirectionalToolData';
-import segmentContourAction from './segmentContourAction';
 import { invalidateBrushCursor } from './invalidateBrushCursor';
 import { getUniqueSegmentIndices } from './getUniqueSegmentIndices';
 import { getSegmentIndexAtWorldPoint } from './getSegmentIndexAtWorldPoint';
@@ -55,10 +53,8 @@ export {
   setBrushThresholdForToolGroup,
   VolumetricCalculator,
   SegmentStatsCalculator,
-  thresholdSegmentationByRange,
   contourAndFindLargestBidirectional,
   createBidirectionalToolData,
-  segmentContourAction,
   invalidateBrushCursor,
   getUniqueSegmentIndices,
   getSegmentIndexAtWorldPoint,

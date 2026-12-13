@@ -86,12 +86,6 @@ async function mountStackWithLabelmap(renderingEngine, segmentationId, name) {
       },
     },
   ]);
-  segmentation.addSegmentationRepresentations(viewportId, [
-    {
-      segmentationId,
-      type: csToolsEnums.SegmentationRepresentations.Labelmap,
-    },
-  ]);
 
   return { viewport, imageIds, labelmapImages };
 }
@@ -179,12 +173,16 @@ describe('getStatistics of a stack labelmap whose images reference no image -- '
     );
 
     moved.voxelManager.setAtIJK(5, 5, 0, 1);
-    segmentation.state.getSegmentation(
-      segmentationId
-    ).representationData.Labelmap.imageIds = [
-      labelmapImages[0].imageId,
-      moved.imageId,
-    ];
+    segmentation.updateSegmentations([
+      {
+        segmentationId,
+        payload: {
+          representationData: {
+            Labelmap: { imageIds: [labelmapImages[0].imageId, moved.imageId] },
+          },
+        },
+      },
+    ]);
 
     const outcome = await outcomeOf(
       toolsUtilities.segmentation.getStatistics({

@@ -1,4 +1,4 @@
-import { test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import {
   createExampleUrl,
   checkForCanvasSnapshot,
@@ -8,6 +8,10 @@ import {
   screenShotPaths,
   simulateDrawPath,
 } from '../utils/index';
+
+type ToolsWindow = typeof window & {
+  cornerstoneTools: typeof import('@cornerstonejs/tools');
+};
 
 const EXAMPLE = 'genericLabelmapOverlapPlayground';
 const SETTLE_MS = 10000;
@@ -69,23 +73,37 @@ async function paintOverlapOnStack(page) {
   await page.waitForTimeout(1500);
 }
 
-async function disableActivePrimaryTool(page) {
-  await page.evaluate((toolGroupId) => {
-    const toolGroup = (window as typeof window & {
-      cornerstoneTools?: {
-        ToolGroupManager?: {
-          getToolGroup?: (id: string) => {
-            getActivePrimaryMouseButtonTool?: () => string | undefined;
-            setToolDisabled?: (toolName: string) => void;
-          } | null;
-        };
-      };
-    }).cornerstoneTools?.ToolGroupManager?.getToolGroup?.(toolGroupId);
+// Only the outline has the segment's full color. The fill is translucent.
+function secondOutline(page: Page, viewportIndex: number) {
+  return getVisibleViewportCanvas(page, viewportIndex).evaluate(
+    (canvas: HTMLCanvasElement) => {
+      const { cornerstoneTools } = window as ToolsWindow;
+      const [r, g, b] = cornerstoneTools.display.defaultSegmentColor(2);
+      const copy = document.createElement('canvas');
+      copy.width = canvas.width;
+      copy.height = canvas.height;
+      const ctx = copy.getContext('2d');
+      ctx.drawImage(canvas, 0, 0);
+      const { data } = ctx.getImageData(0, 0, copy.width, copy.height);
+      let count = 0;
+      for (let i = 0; i < data.length; i += 4) {
+        if (data[i] === r && data[i + 1] === g && data[i + 2] === b) {
+          count++;
+        }
+      }
+      return count;
+    }
+  );
+}
 
-    const activeToolName = toolGroup?.getActivePrimaryMouseButtonTool?.();
+async function disableActivePrimaryTool(page: Page) {
+  await page.evaluate((toolGroupId) => {
+    const { ToolGroupManager } = (window as ToolsWindow).cornerstoneTools;
+    const toolGroup = ToolGroupManager.getToolGroup(toolGroupId);
+    const activeToolName = toolGroup.getActivePrimaryMouseButtonTool();
 
     if (activeToolName) {
-      toolGroup?.setToolDisabled?.(activeToolName);
+      toolGroup.setToolDisabled(activeToolName);
     }
   }, TOOL_GROUP_ID);
 
@@ -142,19 +160,33 @@ test.describe('Labelmap Overlap Playground - Next', () => {
     await paintOverlapOnStack(page);
     await disableActivePrimaryTool(page);
 
+    // The reference shows both layers at normal width. Move selection
+    // to the empty segment and check that the active outline follows the
+    // segment on both the stack and the axial volume view.
+    const picker = page.getByRole('combobox').nth(1);
+    const panes = [0, 1];
+    const selected = await Promise.all(
+      panes.map((i) => secondOutline(page, i))
+    );
+    await picker.selectOption('3');
+    for (const i of panes) {
+      await expect.poll(() => secondOutline(page, i)).toBeLessThan(selected[i]);
+    }
     await checkForCanvasSnapshot(
       page,
       '',
       screenShotPaths.labelmapOverlapNext.viewport,
       [0, 1, 2, 3]
     );
+    await picker.selectOption('2');
+    for (const i of panes) {
+      await expect.poll(() => secondOutline(page, i)).toBe(selected[i]);
+    }
   });
 });
 
 test.describe('Labelmap Overlap Playground - Next (CPU)', () => {
-  test.beforeEach(
-    navigateToExample({ labelmapImageMapper: '1', cpu: 'true' })
-  );
+  test.beforeEach(navigateToExample({ labelmapImageMapper: '1', cpu: 'true' }));
 
   test('should use PlanarViewport CPU runtime', async ({ page }) => {
     await expectViewportRuntime(page, [

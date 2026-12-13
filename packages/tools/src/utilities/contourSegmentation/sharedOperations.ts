@@ -1,32 +1,26 @@
 import type { Types } from '@cornerstonejs/core';
-import { getEnabledElement, utilities as csUtils } from '@cornerstonejs/core';
+import { utilities as csUtils } from '@cornerstonejs/core';
 import type { ContourSegmentationAnnotation } from '../../types/ContourSegmentationAnnotation';
 import { ContourWindingDirection } from '../../types/ContourAnnotation';
 import * as math from '../math';
 import updateContourPolyline from '../contours/updateContourPolyline';
 import {
-  addAnnotation,
-  removeAnnotation,
   getChildAnnotations,
   addChildAnnotation,
 } from '../../stateManagement/annotation/annotationState';
-import { addContourSegmentationAnnotation } from './addContourSegmentationAnnotation';
-import { removeContourSegmentationAnnotation } from './removeContourSegmentationAnnotation';
-import { triggerAnnotationModified } from '../../stateManagement/annotation/helpers/state';
-import triggerAnnotationRenderForViewportIds from '../triggerAnnotationRenderForViewportIds';
-import { getViewportIdsWithToolToRender } from '../viewportFilters';
+import { annotationEntry } from '../../display/targets';
+import { familyOwner, moveAnnotation } from '../../display/annotationStore';
+import { editableContours } from './editableContours';
+import { replaceContours } from './replaceContours';
+import { notify } from '../../stateManagement/segmentation/utilities/contourEdits';
+import triggerAnnotationRender from '../triggerAnnotationRender';
+import { getViewportsWithToolToRender } from '../viewportFilters';
 import { hasToolByName } from '../../store/addTool';
 import {
   applyBoolean,
   BooleanOp,
   type PolygonWithHoles,
 } from './clipperBooleanOps';
-import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
-
-const cs3dLogger = cornerstoneUtilities.logger.toolsLog.getLogger(
-  'utilities.contourSegmentation.sharedOperations'
-);
-
 const TOLERANCE = 1e-10; // Very small tolerance for floating point comparison
 
 /**
@@ -144,10 +138,18 @@ export function createPolylineHole(
   targetAnnotation: ContourSegmentationAnnotation,
   holeAnnotation: ContourSegmentationAnnotation
 ): void {
-  // Add holeAnnotation as a child to targetAnnotation
+  if (
+    holeAnnotation.parentAnnotationUID ||
+    targetAnnotation.parentAnnotationUID ||
+    !editableContours(viewport, holeAnnotation, [targetAnnotation])
+  )
+    return;
+  const child = annotationEntry(holeAnnotation.annotationUID);
+  const segment = familyOwner(annotationEntry(targetAnnotation.annotationUID));
+  const source = holeAnnotation.data.segmentation;
+  const changedOwner = familyOwner(child) !== segment;
+  if (changedOwner) moveAnnotation(child, segment);
   addChildAnnotation(targetAnnotation, holeAnnotation);
-  // Remove holeAnnotation from the top-level contour segmentation list
-  removeContourSegmentationAnnotation(holeAnnotation);
 
   const { contour: holeContour } = holeAnnotation.data;
   const holePolylineCanvas = convertContourPolylineToCanvasSpace(
@@ -170,7 +172,8 @@ export function createPolylineHole(
     viewport
   );
 
-  const { element } = viewport;
+  if (changedOwner) notify(source);
+  notify(targetAnnotation.data.segmentation);
   updateViewportsForAnnotations(viewport, [targetAnnotation, holeAnnotation]);
 }
 
@@ -187,81 +190,92 @@ export function combinePolylines(
   sourceAnnotation: ContourSegmentationAnnotation,
   sourcePolyline: Types.Point2[]
 ): void {
-  if (!hasToolByName(DEFAULT_CONTOUR_SEG_TOOL_NAME)) {
-    cs3dLogger.warn(
-      `${DEFAULT_CONTOUR_SEG_TOOL_NAME} is not registered in cornerstone. Cannot combine polylines.`
-    );
-    return;
-  }
+  mergeIntersections(viewport, sourceAnnotation, sourcePolyline, [
+    { targetAnnotation, targetPolyline },
+  ]);
+}
 
-  const sourceStartPoint = sourcePolyline[0];
-  const mergePolylines = math.polyline.containsPoint(
-    targetPolyline,
-    sourceStartPoint
-  );
-
-  const contourHolesData = getContourHolesData(viewport, targetAnnotation);
-  const subjects: PolygonWithHoles[] = [
-    {
-      outer: targetPolyline,
-      holes: contourHolesData.length
-        ? contourHolesData.map((h) => h.polyline)
-        : undefined,
-    },
-  ];
-  const clips: PolygonWithHoles[] = [{ outer: sourcePolyline }];
-
-  const resultPolygons = applyBoolean(
-    subjects,
-    clips,
-    mergePolylines ? BooleanOp.Union : BooleanOp.Difference
-  );
-
-  const { element } = viewport;
-
-  // Replace source, target, and all of target's hole annotations with the
-  // freshly computed geometry — hole annotations may differ if source intersected them.
-  const annotationsToRemove: ContourSegmentationAnnotation[] = [
-    sourceAnnotation,
-    targetAnnotation,
-    ...contourHolesData.map((h) => h.annotation),
-  ];
-  annotationsToRemove.forEach((annotation) => {
-    removeAnnotation(annotation.annotationUID);
-    removeContourSegmentationAnnotation(annotation);
-  });
-
-  resultPolygons.forEach((polygon) => {
-    if (polygon.outer.length < 3) {
-      return;
-    }
+/** @internal Common commit for the single-ring and multi-ring entry points. */
+export function annotationsFromPolygons(
+  viewport: Types.IViewport,
+  template: ContourSegmentationAnnotation,
+  polygons: PolygonWithHoles[]
+) {
+  const added: ContourSegmentationAnnotation[] = [];
+  for (const polygon of polygons) {
+    if (polygon.outer.length < 3) continue;
     const parent = createNewAnnotationFromPolyline(
       viewport,
-      targetAnnotation,
-      polygon.outer,
-      ContourWindingDirection.Clockwise
+      template,
+      polygon.outer
     );
-    addAnnotation(parent, element);
-    addContourSegmentationAnnotation(parent);
-    triggerAnnotationModified(parent, element);
-
-    polygon.holes?.forEach((holePolyline) => {
-      if (holePolyline.length < 3) {
-        return;
-      }
+    added.push(parent);
+    for (const points of polygon.holes ?? []) {
+      if (points.length < 3) continue;
       const hole = createNewAnnotationFromPolyline(
         viewport,
-        targetAnnotation,
-        holePolyline,
+        template,
+        points,
         ContourWindingDirection.CounterClockwise
       );
-      addAnnotation(hole, element);
-      addChildAnnotation(parent, hole);
-      triggerAnnotationModified(hole, element);
-    });
-  });
+      hole.parentAnnotationUID = parent.annotationUID;
+      (parent.childAnnotationUIDs ??= []).push(hole.annotationUID);
+      added.push(hole);
+    }
+  }
+  return added;
+}
 
-  updateViewportsForAnnotations(viewport, [targetAnnotation, sourceAnnotation]);
+export function mergeIntersections(
+  viewport: Types.IViewport,
+  source: ContourSegmentationAnnotation,
+  sourcePolyline: Types.Point2[],
+  intersections: {
+    targetAnnotation: ContourSegmentationAnnotation;
+    targetPolyline: Types.Point2[];
+  }[]
+): void {
+  const targets = intersections.map((item) => item.targetAnnotation);
+  if (
+    !hasToolByName(DEFAULT_CONTOUR_SEG_TOOL_NAME) ||
+    !editableContours(viewport, source, targets)
+  )
+    return;
+  const subjects: PolygonWithHoles[] = intersections.map(
+    ({ targetAnnotation, targetPolyline }) => ({
+      outer: targetPolyline,
+      holes: getContourHolesData(viewport, targetAnnotation).map(
+        (h) => h.polyline
+      ),
+    })
+  );
+  const merge = subjects.some(({ outer }) =>
+    math.polyline.containsPoint(outer, sourcePolyline[0])
+  );
+  const polygons = applyBoolean(
+    subjects,
+    [
+      {
+        outer: sourcePolyline,
+        holes: getContourHolesData(viewport, source).map((h) => h.polyline),
+      },
+    ],
+    merge ? BooleanOp.Union : BooleanOp.Difference
+  );
+  const template = targets[0];
+  const added = annotationsFromPolygons(viewport, template, polygons);
+  const removed = [source, ...targets];
+  const target = template.data.segmentation;
+  if (!replaceContours(target, removed, added, {})) return;
+  const seen = new Set([target.segmentationId]);
+  for (const item of removed) {
+    const { segmentation } = item.data;
+    if (!seen.has(segmentation.segmentationId)) {
+      notify(segmentation);
+      seen.add(segmentation.segmentationId);
+    }
+  }
+  updateViewportsForAnnotations(viewport, removed);
 }
 
 /**
@@ -339,11 +353,8 @@ export function updateViewportsForAnnotations(
 
   for (const toolName of updatedToolNames.values()) {
     if (hasToolByName(toolName)) {
-      const viewportIdsToRender = getViewportIdsWithToolToRender(
-        element,
-        toolName
-      );
-      triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+      const viewportsToRender = getViewportsWithToolToRender(element, toolName);
+      triggerAnnotationRender(viewportsToRender);
     }
   }
 }

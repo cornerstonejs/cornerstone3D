@@ -9,10 +9,9 @@ import {
 } from '../../../../utils/demo/helpers';
 import { fillVolumeLabelmapWithMockData } from '../../../../utils/test/testUtils';
 import * as cornerstoneTools from '@cornerstonejs/tools';
-import { removeLabelmapRepresentation } from '../../src/stateManagement/segmentation';
-import { triggerSegmentationDataModified } from '../../src/stateManagement/segmentation/triggerSegmentationEvents';
 
 // This is for debugging purposes
+const renderingEngineId = 'myRenderingEngine';
 console.warn(
   'Click on index.ts to open source code for this example --------->'
 );
@@ -57,39 +56,24 @@ instructions.innerText = `
 content.append(instructions);
 // ============================= //
 
-let segmentationDisplayed = segmentationId1;
 let viewportId;
+let segmentationDisplayed = segmentationId1;
+
+function show(segmentationId: string) {
+  cornerstoneTools.display
+    .forViewport({ viewportId, renderingEngineId })
+    .set({ collections: { [segmentationId]: 'edit' } });
+  segmentationDisplayed = segmentationId;
+}
 
 addButtonToToolbar({
   title: 'Swap Segmentation',
-  onClick: async () => {
-    if (segmentationDisplayed === segmentationId1) {
-      removeLabelmapRepresentation(viewportId, segmentationId1, true);
-
-      // Add segmentation 2
-      await segmentation.addLabelmapRepresentationToViewport(viewportId, [
-        {
-          segmentationId: segmentationId2,
-        },
-      ]);
-
-      triggerSegmentationDataModified(segmentationId2);
-
-      segmentationDisplayed = segmentationId2;
-    } else {
-      removeLabelmapRepresentation(viewportId, segmentationId2, true);
-      // Add segmentation 1
-      await segmentation.addLabelmapRepresentationToViewport(viewportId, [
-        {
-          segmentationId: segmentationId1,
-        },
-      ]);
-
-      triggerSegmentationDataModified(segmentationId1);
-
-      segmentationDisplayed = segmentationId1;
-    }
-  },
+  onClick: () =>
+    show(
+      segmentationDisplayed === segmentationId1
+        ? segmentationId2
+        : segmentationId1
+    ),
 });
 
 // ============================= //
@@ -113,6 +97,7 @@ async function addSegmentationsToState() {
   segmentation.addSegmentations([
     {
       segmentationId: segmentationId1,
+      collectionId: segmentationId1,
       representation: {
         // The type of segmentation
         type: csToolsEnums.SegmentationRepresentations.Labelmap,
@@ -125,6 +110,7 @@ async function addSegmentationsToState() {
     },
     {
       segmentationId: segmentationId2,
+      collectionId: segmentationId2,
       representation: {
         type: csToolsEnums.SegmentationRepresentations.Labelmap,
         data: {
@@ -178,7 +164,6 @@ async function run() {
   await addSegmentationsToState();
 
   // Instantiate a rendering engine
-  const renderingEngineId = 'myRenderingEngine';
   const renderingEngine = new RenderingEngine(renderingEngineId);
 
   // Create the viewports
@@ -211,14 +196,7 @@ async function run() {
 
   await viewport.setDisplaySets({ displaySetId });
 
-  // // Add the first segmentation representation to the viewport
-  await segmentation.addLabelmapRepresentationToViewport(viewportId, [
-    {
-      segmentationId: segmentationId1,
-    },
-  ]);
-
-  triggerSegmentationDataModified(segmentationId1);
+  show(segmentationId1);
 
   // Render the image
   renderingEngine.renderViewports([viewportId]);

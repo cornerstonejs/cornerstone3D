@@ -78,16 +78,12 @@ instructions.innerText = `
 addToggleButtonToToolbar({
   title: 'toggle outline rendering for left viewport',
   onClick: (toggle) => {
-    segmentation.config.style.setStyle(
-      {
-        viewportId: viewportId1,
-        type: csToolsEnums.SegmentationRepresentations.Labelmap,
-      },
-      {
+    cornerstoneTools.display
+      .forViewport({ renderingEngineId, viewportId: viewportId1 })
+      .setStyle('Labelmap', {
         renderOutline: toggle,
         renderOutlineInactive: toggle,
-      }
-    );
+      });
   },
   defaultToggle: true,
 });
@@ -226,30 +222,6 @@ async function run() {
         .setDisplaySets({ displaySetId })
     )
   );
-
-  // // Add the segmentation representations to viewportId1
-  await segmentation.addSegmentationRepresentations(viewportId1, [
-    {
-      segmentationId: segmentationId1,
-      type: csToolsEnums.SegmentationRepresentations.Labelmap,
-    },
-    {
-      segmentationId: segmentationId2,
-      type: csToolsEnums.SegmentationRepresentations.Labelmap,
-    },
-  ]);
-
-  // // Add the segmentation representations to viewportId2
-  await segmentation.addSegmentationRepresentations(viewportId2, [
-    {
-      segmentationId: segmentationId1,
-      type: csToolsEnums.SegmentationRepresentations.Labelmap,
-    },
-    {
-      segmentationId: segmentationId2,
-      type: csToolsEnums.SegmentationRepresentations.Labelmap,
-    },
-  ]);
 
   // Render the image
   renderingEngine.renderViewports([viewportId1, viewportId2]);

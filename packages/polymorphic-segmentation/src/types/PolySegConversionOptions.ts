@@ -4,4 +4,5 @@ export type PolySegConversionOptions = {
   segmentIndices?: number[];
   segmentationId?: string;
   viewport?: Types.IViewport;
+  isCurrent?: () => boolean;
 };

@@ -1,4 +1,5 @@
 import { MetadataModules } from '../enums';
+import { registrations, indexSources, findIds } from './displaySetIndex';
 import {
   clearTypedCacheData,
   getCacheData,
@@ -8,36 +9,15 @@ import type { DisplaySetDescriptor } from './DisplaySetDescriptor';
 
 const DISPLAY_SET = MetadataModules.DISPLAY_SET;
 
-/**
- * The ids that display sets are registered under. The `DISPLAY_SET` module
- * also holds a display set under each of its image ids (the aliases that
- * `registerDisplaySetMetadata` writes); only the ids in this set are display
- * set ids.
- */
-const canonicalIds = new Set<string>();
-
-/** The alias keys that each display set id wrote, so that they go with it. */
-const aliasesById = new Map<string, Set<string>>();
-
-/**
- * The object registered under `displaySetId`, or undefined. An id whose entry
- * was cleared from the metadata cache (`utilities.clearCacheData()`) is
- * forgotten here.
- */
-function readRegistered(displaySetId: string): object | undefined {
-  if (!canonicalIds.has(displaySetId)) {
-    return;
-  }
-
-  const value = getCacheData(DISPLAY_SET, displaySetId);
-
-  if (value === undefined) {
-    canonicalIds.delete(displaySetId);
-    aliasesById.delete(displaySetId);
-    return;
-  }
-
-  return value as object;
+function readRegistered(
+  displaySetId: string
+): DisplaySetDescriptor | undefined {
+  if (!registrations.has(displaySetId)) return;
+  const descriptor = getCacheData(DISPLAY_SET, displaySetId) as
+    | DisplaySetDescriptor
+    | undefined;
+  if (descriptor) indexSources(displaySetId, descriptor);
+  return descriptor;
 }
 
 /**
@@ -50,7 +30,7 @@ function clearAliases(
   displaySet: object | undefined,
   keep: ReadonlySet<string> = new Set()
 ): void {
-  for (const aliasId of aliasesById.get(displaySetId) ?? []) {
+  for (const aliasId of registrations.get(displaySetId)?.aliases ?? []) {
     if (
       !keep.has(aliasId) &&
       displaySet !== undefined &&
@@ -95,24 +75,18 @@ export function writeDisplaySet(
   } else {
     aliases =
       previous === displaySet
-        ? (aliasesById.get(displaySetId) ?? new Set())
+        ? (registrations.get(displaySetId)?.aliases ?? new Set())
         : new Set();
   }
 
   clearAliases(displaySetId, previous, aliases);
   setCacheData(DISPLAY_SET, displaySetId, displaySet);
-  canonicalIds.add(displaySetId);
+  indexSources(displaySetId, displaySet as DisplaySetDescriptor, aliases);
 
   for (const aliasId of aliases) {
     if (getCacheData(DISPLAY_SET, aliasId) !== displaySet) {
       setCacheData(DISPLAY_SET, aliasId, displaySet);
     }
-  }
-
-  if (aliases.size) {
-    aliasesById.set(displaySetId, aliases);
-  } else {
-    aliasesById.delete(displaySetId);
   }
 }
 
@@ -157,8 +131,15 @@ export const displaySetRegistry = {
    * set id: it gives undefined.
    */
   get(displaySetId: string): DisplaySetDescriptor | undefined {
-    return readRegistered(displaySetId) as DisplaySetDescriptor | undefined;
+    return readRegistered(displaySetId);
   },
+
+  /**
+   * All display sets registered with this image, frame alias, or volume.
+   * Uses the sources at registration or last read of the display set.
+   * After replacing frames in place without changing length, call add again.
+   */
+  findIds,
 
   /** Whether a descriptor is registered under the id. */
   has(displaySetId: string): boolean {
@@ -178,8 +159,6 @@ export const displaySetRegistry = {
 
     clearAliases(displaySetId, displaySet);
     clearTypedCacheData(DISPLAY_SET, displaySetId);
-    canonicalIds.delete(displaySetId);
-    aliasesById.delete(displaySetId);
   },
 
   /**
@@ -187,7 +166,7 @@ export const displaySetRegistry = {
    * `DISPLAY_SET` module that were not written through the registry stay.
    */
   clear(): void {
-    for (const displaySetId of [...canonicalIds]) {
+    for (const displaySetId of [...registrations.keys()]) {
       displaySetRegistry.remove(displaySetId);
     }
   },

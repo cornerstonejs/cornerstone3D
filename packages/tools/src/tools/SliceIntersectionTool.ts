@@ -27,7 +27,7 @@ import {
   resetElementCursor,
   hideElementCursor,
 } from '../cursors/elementCursor';
-import triggerAnnotationRenderForViewportIds from '../utilities/triggerAnnotationRenderForViewportIds';
+import triggerAnnotationRender from '../utilities/triggerAnnotationRender';
 import getViewportICamera from '../utilities/getViewportICamera';
 import { navigatePlanarViewportToPoint } from '../utilities/viewportToolHelpers';
 import * as lineSegment from '../utilities/math/line';
@@ -280,6 +280,7 @@ type EditData = {
  * world point, has no shared "center", and does not render in 3D viewports.
  */
 class SliceIntersectionTool extends AnnotationTool {
+  static annotationKind = 'toolState' as const;
   static toolName;
   /** User-facing label for this tool. */
   static toolLabel = 'Slice Intersections';
@@ -472,7 +473,11 @@ class SliceIntersectionTool extends AnnotationTool {
     }
 
     if (viewportIdsToRender.size) {
-      triggerAnnotationRenderForViewportIds([...viewportIdsToRender]);
+      triggerAnnotationRender(
+        this._getViewportsInfo().filter(({ viewportId }) =>
+          viewportIdsToRender.has(viewportId)
+        )
+      );
     }
   };
 
@@ -2052,12 +2057,7 @@ class SliceIntersectionTool extends AnnotationTool {
   }
 
   private _renderToolViewports(): void {
-    const viewportIds = this._getViewportsInfo().map(
-      ({ viewportId }) => viewportId
-    );
-    if (viewportIds.length) {
-      triggerAnnotationRenderForViewportIds(viewportIds);
-    }
+    triggerAnnotationRender(this._getViewportsInfo());
   }
 
   /**

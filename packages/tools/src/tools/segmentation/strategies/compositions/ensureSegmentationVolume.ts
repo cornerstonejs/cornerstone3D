@@ -1,19 +1,24 @@
-import { utilities, cache } from '@cornerstonejs/core';
+import { utilities, cache, type Types } from '@cornerstonejs/core';
+import type { VolumePreparation } from '../BrushStrategy';
 import StrategyCallbacks from '../../../../enums/StrategyCallbacks';
 import getOrCreateSegmentationVolume from '../../../../utilities/segmentation/getOrCreateSegmentationVolume';
 import {
   getDynamicLabelmapDimensionGroup,
   isDynamicLabelmapImageCovered,
   isDynamicLabelmapVolume,
-  syncDynamicLabelmapVolumeToImageId,
 } from '../../../../stateManagement/segmentation/labelmapModel/dynamicLabelmapVolume';
 
 export default {
-  [StrategyCallbacks.EnsureSegmentationVolumeFor3DManipulation]: (data) => {
+  [StrategyCallbacks.EnsureSegmentationVolumeFor3DManipulation]: (
+    data: VolumePreparation
+  ) => {
     const { operationData, viewport } = data;
     const { segmentationId, imageIds: segImageIds } = operationData;
 
-    const segVolume = getOrCreateSegmentationVolume(segmentationId);
+    const segVolume = getOrCreateSegmentationVolume(
+      segmentationId,
+      operationData.segmentIndex
+    );
 
     if (isDynamicLabelmapVolume(segVolume)) {
       // A 4D labelmap: edit the dimension group of the image on display.
@@ -24,10 +29,11 @@ export default {
           operationData.segmentationVoxelManager = undefined;
           return;
         }
-        syncDynamicLabelmapVolumeToImageId(segVolume, imageId);
       }
-      operationData.segmentationVoxelManager =
-        getDynamicLabelmapDimensionGroup(segVolume).voxelManager;
+      operationData.segmentationVoxelManager = getDynamicLabelmapDimensionGroup(
+        segVolume,
+        viewport
+      )?.voxelManager;
       operationData.segmentationImageData = segVolume.imageData;
       return;
     }
@@ -46,7 +52,8 @@ export default {
       return;
     }
 
-    operationData.segmentationVoxelManager = segVolume.voxelManager;
+    operationData.segmentationVoxelManager =
+      segVolume.voxelManager as Types.IVoxelManager<number>;
     operationData.segmentationImageData = segVolume.imageData;
     return;
   },

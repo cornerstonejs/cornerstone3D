@@ -237,12 +237,11 @@ async function run() {
   // expand/shrink step, Ctrl/Cmd+Shift+Z (or Ctrl+Y) redoes it.
   document.addEventListener('keydown', (evt) => {
     if (evt.key === 'Escape') {
-      const toolInstance = toolGroup?.getToolInstance?.(clickToolName) as {
-        cancelActiveOperation?: () => boolean;
-      } | null;
-      if (toolInstance?.cancelActiveOperation?.() === true) {
+      if (
+        !evt.repeat &&
+        cornerstoneTools.display.forViewport(viewport).cancel()
+      ) {
         evt.preventDefault();
-        console.info('[clickSegment] cancel requested (Esc)');
       }
       return;
     }
@@ -364,16 +363,9 @@ async function run() {
   });
   cornerstoneTools.utilities.stackContextPrefetch.enable(element);
 
-  await segmentation.addSegmentationRepresentations(viewportId, [
-    {
-      segmentationId,
-      type: csToolsEnums.SegmentationRepresentations.Labelmap,
-    },
-  ]);
-  segmentation.activeSegmentation.setActiveSegmentation(
-    viewportId,
-    segmentationId
-  );
+  cornerstoneTools.display
+    .forViewport(viewport)
+    .update({ activeSegmentationId: segmentationId });
   segmentation.segmentIndex.setActiveSegmentIndex(segmentationId, 1);
 
   element.addEventListener(csCoreEvents.NEW_IMAGE, updateStackStatusLabel);

@@ -15,6 +15,7 @@ import { triggerSegmentationDataModified } from '../../src/stateManagement/segme
 import { BrushTool, SegmentSelectTool } from '../../src/tools';
 
 // This is for debugging purposes
+const renderingEngineId = 'myRenderingEngine';
 console.warn(
   'Click on index.ts to open source code for this example --------->'
 );
@@ -67,34 +68,24 @@ viewportGrid.appendChild(element2);
 
 content.appendChild(viewportGrid);
 
+function showProjection(visible: boolean) {
+  const mip = cornerstoneTools.display.forViewport({
+    renderingEngineId,
+    viewportId: viewportId2,
+  });
+  mip.setVisible({ segmentationId }, visible);
+}
+
 addButtonToToolbar({
   title: 'Add Labelmap Representation',
-  onClick: () => {
-    segmentation.addLabelmapRepresentationToViewport(viewportId2, [
-      {
-        segmentationId,
-        config: {
-          blendMode: BlendModes.LABELMAP_EDGE_PROJECTION_BLEND,
-        },
-      },
-    ]);
-  },
+  onClick: () => showProjection(true),
 });
 
 addButtonToToolbar({
   title: 'Delete Labelmap Representation',
-  onClick: () => {
-    const representations =
-      segmentation.state.getSegmentationRepresentations(viewportId2);
-
-    if (representations && representations.length > 0) {
-      segmentation.removeSegmentationRepresentation(
-        viewportId2,
-        segmentationId as any
-      );
-    }
-  },
+  onClick: () => showProjection(false),
 });
+
 /**
  * Runs the demo
  */
@@ -135,7 +126,6 @@ async function run() {
   });
 
   // Instantiate a rendering engine
-  const renderingEngineId = 'myRenderingEngine';
   const renderingEngine = new RenderingEngine(renderingEngineId);
 
   const viewportInputArray = [
@@ -219,26 +209,17 @@ async function run() {
     scale: [1, 2, 1],
   });
 
-  segmentation.config.style.setStyle(
-    {
-      type: csToolsEnums.SegmentationRepresentations.Labelmap,
-      viewportId: viewportId1,
-    },
-    {
-      fillAlpha: 0.0,
-      activeSegmentOutlineWidthDelta: 3,
-    }
-  );
+  cornerstoneTools.display.forViewport(viewport1).setStyle('Labelmap', {
+    fillAlpha: 0.0,
+    activeSegmentOutlineWidthDelta: 3,
+  });
 
-  segmentation.config.style.setStyle(
-    {
-      type: csToolsEnums.SegmentationRepresentations.Labelmap,
-      viewportId: viewportId2,
-    },
-    {
+  cornerstoneTools.display
+    .forViewport(viewport2)
+    .setStyle('Labelmap', {
+      blendMode: BlendModes.LABELMAP_EDGE_PROJECTION_BLEND,
       activeSegmentOutlineWidthDelta: 3,
-    }
-  );
+    });
 
   // Add the segmentations to state
   segmentation.addSegmentations([
@@ -253,9 +234,7 @@ async function run() {
     },
   ]);
 
-  await segmentation.addLabelmapRepresentationToViewport(viewportId1, [
-    { segmentationId },
-  ]);
+  showProjection(false);
 
   triggerSegmentationDataModified(segmentationId);
 }

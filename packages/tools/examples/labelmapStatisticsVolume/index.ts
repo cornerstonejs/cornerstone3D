@@ -365,18 +365,6 @@ async function run() {
   // Add some segmentations based on the source data volume
   await addSegmentationsToState();
 
-  // Add the segmentation representation to the viewports
-  const segmentationRepresentation = {
-    segmentationId,
-    type: csToolsEnums.SegmentationRepresentations.Labelmap,
-  };
-
-  await segmentation.addLabelmapRepresentationToViewportMap({
-    [viewportId1]: [segmentationRepresentation],
-    [viewportId2]: [segmentationRepresentation],
-    [viewportId3]: [segmentationRepresentation],
-  });
-
   // Add brush size slider
   addBrushSizeSlider({
     toolGroupId,

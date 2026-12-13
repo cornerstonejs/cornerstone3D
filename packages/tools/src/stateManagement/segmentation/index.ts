@@ -1,31 +1,11 @@
-import {
-  removeContourRepresentation,
-  removeLabelmapRepresentation,
-  removeSegmentationRepresentation,
-  removeSurfaceRepresentation,
-  removeSegmentationRepresentations,
-  removeAllSegmentationRepresentations,
-} from './removeSegmentationRepresentations';
-
-import {
-  addContourRepresentationToViewport,
-  addContourRepresentationToViewportMap,
-  addSurfaceRepresentationToViewport,
-  addSurfaceRepresentationToViewportMap,
-  addLabelmapRepresentationToViewport,
-  addLabelmapRepresentationToViewportMap,
-  addSegmentationRepresentations,
-} from './addSegmentationRepresentationsToViewport';
-
+export { editSegmentMask } from './editSegmentMask';
+export { addSegment } from './addSegment';
+export { updateSegment } from './updateSegment';
 import { addSegmentations } from './addSegmentations';
-import addRepresentationData from './internalAddRepresentationData';
+import { addRepresentationData } from './internalAddRepresentationData';
 import { updateSegmentations } from './updateSegmentations';
-import * as activeSegmentation from './activeSegmentation';
-import * as segmentLocking from './segmentLocking';
 import * as state from './segmentationState';
-import * as config from './config';
 import * as segmentIndex from './segmentIndex';
-import * as triggerSegmentationEvents from './triggerSegmentationEvents';
 import * as utilities from './utilities';
 import { convertStackToVolumeLabelmap } from './helpers/convertStackToVolumeLabelmap';
 import { computeVolumeLabelmapFromStack } from './helpers/computeVolumeLabelmapFromStack';
@@ -44,20 +24,16 @@ import {
   removeAllSegmentations,
   removeSegmentation,
 } from './removeSegmentation';
-import { segmentationStyle } from './SegmentationStyle';
-import { defaultSegmentationStateManager } from './SegmentationStateManager';
-import {
-  getCurrentLabelmapImageIdsForViewport,
-  getLabelmapImageIdsForImageId,
-} from './getCurrentLabelmapImageIdForViewport';
-import { getActiveSegmentation } from './getActiveSegmentation';
 import { getContourCutsState } from './getContourCutsState';
 import {
-  addSegmentationListener,
-  addDefaultSegmentationListener,
-  removeSegmentationListener,
-  removeAllSegmentationListeners,
-} from './segmentationEventManager';
+  triggerSegmentationDataModified,
+  triggerSegmentationModified,
+} from './triggerSegmentationEvents';
+
+const triggerSegmentationEvents = {
+  triggerSegmentationDataModified,
+  triggerSegmentationModified,
+};
 
 const helpers = {
   clearSegmentValue,
@@ -71,46 +47,19 @@ const helpers = {
 };
 
 export {
-  // functions
-  removeSegmentationRepresentation,
-  removeContourRepresentation,
-  removeLabelmapRepresentation,
-  removeSurfaceRepresentation,
-  removeAllSegmentations,
-  removeSegmentation,
-  removeSegmentationRepresentations,
-  addLabelmapRepresentationToViewport,
-  addLabelmapRepresentationToViewportMap,
-  addSegmentationRepresentations,
-  removeAllSegmentationRepresentations,
-  addContourRepresentationToViewport,
-  addContourRepresentationToViewportMap,
-  addSurfaceRepresentationToViewport,
-  addSurfaceRepresentationToViewportMap,
   addSegmentations,
   updateSegmentations,
-  // Listener management
-  addSegmentationListener,
-  addDefaultSegmentationListener,
-  removeSegmentationListener,
-  removeAllSegmentationListeners,
-  // name spaces
+  removeSegmentation,
+  removeAllSegmentations,
+  removeSegment,
+  addRepresentationData,
+  getLabelmapImageIds,
+  getContourCutsState,
   state,
-  activeSegmentation,
-  segmentLocking,
-  config,
   segmentIndex,
   triggerSegmentationEvents,
   utilities,
   helpers,
-  removeSegment,
-  getLabelmapImageIds,
-  addRepresentationData,
   strategies,
-  segmentationStyle,
-  defaultSegmentationStateManager,
-  getCurrentLabelmapImageIdsForViewport,
-  getLabelmapImageIdsForImageId,
-  getActiveSegmentation,
-  getContourCutsState,
 };
+export { copySegment } from './copySegment';

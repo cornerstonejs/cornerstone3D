@@ -106,14 +106,18 @@ function registerStack(displaySetId, imageIds) {
  * Adds a Length annotation on the image on display of a viewport, with the
  * view reference of the viewport, as a tool does, and gives it.
  */
-function addLengthAnnotation(viewport, annotationUID) {
+function addLengthAnnotation(
+  viewport,
+  annotationUID,
+  reference = viewport.getViewReference()
+) {
   const made = {
     annotationUID,
     highlighted: false,
     invalidated: false,
     isLocked: false,
     isVisible: true,
-    metadata: { toolName: 'Length', ...viewport.getViewReference() },
+    metadata: { toolName: 'Length', ...reference },
     data: {
       handles: {
         points: [
@@ -349,6 +353,18 @@ describe('Images without a frame of reference on direct next planar viewports --
 
     expect(stack.getCurrentImageIdIndex()).toBe(4);
     expect(volume.getCurrentImageId()).toBe(imageIds[4]);
+    addLengthAnnotation(stack, 'restored', saved);
+    for (const view of [stack, volume]) {
+      expect(
+        csTools3d.display
+          .forViewport(view)
+          .inspect({ annotationUID: 'restored' }).eligible
+      ).toBe(true);
+      expect(lengthAnnotationsOf(view)).toEqual({
+        found: ['restored'],
+        shown: ['restored'],
+      });
+    }
     expect(answers(volume, saved)).toEqual({
       plain: true,
       withNavigation: true,

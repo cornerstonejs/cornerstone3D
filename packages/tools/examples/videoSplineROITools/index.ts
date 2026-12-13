@@ -95,17 +95,6 @@ addInstruction(
 
 const toolGroupId = 'STACK_TOOL_GROUP_ID';
 
-const cancelToolDrawing = (evt) => {
-  const { element, key } = evt.detail;
-  if (key === 'Escape') {
-    cornerstoneTools.cancelActiveManipulations(element);
-  }
-};
-
-element.addEventListener(csToolsEnums.Events.KEY_DOWN, (evt) => {
-  cancelToolDrawing(evt);
-});
-
 const Splines = {
   CardinalSplineROI: {
     splineType: SplineROITool.SplineTypes.Cardinal,

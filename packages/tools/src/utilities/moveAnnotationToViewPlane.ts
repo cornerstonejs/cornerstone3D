@@ -2,6 +2,12 @@ import type { Annotation } from '../types';
 import { utilities, type Types } from '@cornerstonejs/core';
 import type { PlanarViewport } from '@cornerstonejs/core';
 import * as vec3 from 'gl-matrix/vec3';
+import {
+  canMoveAnnotation,
+  moveRestriction,
+  notifyReferenceChange,
+} from '../stateManagement/annotation/annotationPlane';
+import { annotationEntry } from '../display/targets';
 import getViewportICamera from './getViewportICamera';
 
 /**
@@ -20,38 +26,35 @@ export function moveAnnotationToViewPlane(
   annotation: Annotation,
   viewport: Types.IViewport
 ) {
-  const { data } = annotation;
-  const { points } = data.handles;
-
-  const { focalPoint, viewPlaneNormal } = getViewportICamera(viewport);
-
-  // projected distance from the focal point to the point
-  const projectedDistance = vec3.dot(
+  if (!canMoveAnnotation(annotation, viewport)) return;
+  const points = annotation.data?.handles?.points;
+  if (!points?.length) return;
+  const reference = viewport.getViewReference();
+  const { focalPoint, viewPlaneNormal } = getViewportICamera(
+    viewport,
+    reference
+  );
+  const distance = vec3.dot(
     vec3.sub(vec3.create(), points[0], focalPoint),
     viewPlaneNormal
   );
-
-  // move the point in the direction of the viewPlaneNormal by the projected distance
-  // annotation with all the points
-  points.forEach((point) => {
-    vec3.add(
-      point,
-      point,
-      vec3.scale(
-        vec3.create(),
-        [-viewPlaneNormal[0], -viewPlaneNormal[1], -viewPlaneNormal[2]],
-        projectedDistance
-      )
-    );
-  });
-
-  // we need to modify the metadata for referencedImageId if it is stack viewport
-  // for volume viewport it will get taken care of by the viewport
+  const handles = new Set([
+    ...points,
+    ...(annotation.data.contour?.polyline ?? []),
+  ]);
+  for (const point of handles)
+    vec3.scaleAndAdd(point, point, viewPlaneNormal, -distance);
+  const { metadata } = annotation;
   if (utilities.viewportIsInStackMode(viewport)) {
-    annotation.metadata.referencedImageId = (
+    metadata.referencedImageId = (
       viewport as PlanarViewport
     ).getCurrentImageId();
+    metadata.referencedImageURI = undefined;
   }
-
+  if (reference?.sliceIndex !== undefined)
+    metadata.sliceIndex = reference.sliceIndex;
+  moveRestriction(annotation, reference, points[0]);
+  if (annotationEntry(annotation.annotationUID))
+    notifyReferenceChange(annotation, viewport);
   return annotation;
 }

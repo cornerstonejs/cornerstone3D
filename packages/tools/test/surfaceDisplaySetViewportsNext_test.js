@@ -14,6 +14,7 @@ const {
   cache,
   RenderingEngine,
   getEnabledElementByViewportId,
+  getEnabledElementByIds,
 } = cornerstone3D;
 const { ViewportType, OrientationAxis, GeometryType } = Enums;
 const { segmentation, Enums: csToolsEnums } = csTools3d;
@@ -128,16 +129,13 @@ describe('The surface of a segmentation on several next 3D viewports -- ', () =>
 
     addSphereSegmentation();
     [first, second].forEach((viewport) =>
-      segmentation.addSegmentationRepresentations(viewport.id, [
-        { segmentationId, type: Surface },
-      ])
+      csTools3d.display
+        .forViewport(viewport)
+        .setRepresentation({ segmentationId }, Surface)
     );
     await waitFor(() => showsSurface(first) && showsSurface(second));
 
-    segmentation.removeSegmentationRepresentation(first.id, {
-      segmentationId,
-      type: Surface,
-    });
+    csTools3d.display.forViewport(first).setVisible({ segmentationId }, false);
     await waitFor(() => !showsSurface(first));
 
     expect(showsSurface(second)).toBe(true);
@@ -149,10 +147,7 @@ describe('The surface of a segmentation on several next 3D viewports -- ', () =>
       getSurfaceActorEntry(second.id, segmentationId, 1)?.representationUID
     ).toBe(representationUID);
 
-    segmentation.removeSegmentationRepresentation(second.id, {
-      segmentationId,
-      type: Surface,
-    });
+    csTools3d.display.forViewport(second).setVisible({ segmentationId }, false);
     await waitFor(() => !showsSurface(second));
 
     expect(registrationOfSurface()).toBeUndefined();
@@ -171,13 +166,12 @@ describe('The surface of a segmentation on several next 3D viewports -- ', () =>
       addSphereSegmentation();
 
       const surface = cache.getGeometry(geometryId).data;
-      const foundById = getEnabledElementByViewportId(viewportId).viewport;
-      const inOrder = [
-        foundById,
-        ...viewports.filter((viewport) => viewport !== foundById),
-      ];
-
-      for (const viewport of inOrder) {
+      expect(getEnabledElementByViewportId(viewportId)).toBeUndefined();
+      for (const viewport of viewports) {
+        expect(
+          getEnabledElementByIds(viewportId, viewport.renderingEngineId)
+            .viewport
+        ).toBe(viewport);
         await addOrUpdateSurfaceToElement(
           viewport,
           surface,
@@ -186,7 +180,7 @@ describe('The surface of a segmentation on several next 3D viewports -- ', () =>
         );
       }
 
-      expect(inOrder.map(showsSurface)).toEqual([true, true]);
+      expect(viewports.map(showsSurface)).toEqual([true, true]);
     } finally {
       otherRenderingEngine.destroy();
       elements.forEach((element) => element.remove());

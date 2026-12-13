@@ -82,7 +82,8 @@ function contourSetOf(series) {
   return {
     id: 'contourPlaneOfPointsSet',
     data: [...axial, sagittal, oblique],
-    frameOfReferenceUID: 'bothModesFrame',
+    // The archived contour example relies on the referenced series for its frame.
+    frameOfReferenceUID: undefined,
     segmentIndex: 1,
   };
 }
@@ -174,14 +175,21 @@ describe('The contour annotations of a contour set on direct next planar viewpor
           segmentationId,
           representation: {
             type: SegmentationRepresentations.Contour,
-            data: { geometryIds: [geometryId] },
+            data: {
+              geometryIds: [geometryId],
+              referencedImageIds: series.imageIds,
+            },
           },
         },
       ]);
+      expect(
+        segmentation.state.getSegmentation(segmentationId).segments[1].color
+      ).toBeUndefined();
       order.forEach((name) => {
-        segmentation.addSegmentationRepresentations(panes[name].id, [
-          { segmentationId, type: SegmentationRepresentations.Contour },
-        ]);
+        const view = csTools3d.display.forViewport(panes[name]);
+        expect(view.inspect({ segmentationId }).representation).toBe(
+          SegmentationRepresentations.Contour
+        );
       });
       await settle();
 

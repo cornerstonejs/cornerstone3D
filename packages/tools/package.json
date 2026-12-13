@@ -63,20 +63,20 @@
       "import": "./dist/esm/stateManagement/segmentation/index.js",
       "default": "./dist/esm/stateManagement/segmentation/index.js"
     },
-    "./segmentation/*": {
-      "types": "./dist/esm/stateManagement/segmentation/*.d.ts",
-      "import": "./dist/esm/stateManagement/segmentation/*.js",
-      "default": "./dist/esm/stateManagement/segmentation/*.js"
+    "./segmentation/helpers/getSegmentationActor": {
+      "types": "./dist/esm/stateManagement/segmentation/helpers/getSegmentationActor.d.ts",
+      "import": "./dist/esm/stateManagement/segmentation/helpers/getSegmentationActor.js",
+      "default": "./dist/esm/stateManagement/segmentation/helpers/getSegmentationActor.js"
+    },
+    "./segmentation/labelmapModel/labelmapPrimaryLayerFields": {
+      "types": "./dist/esm/stateManagement/segmentation/labelmapModel/labelmapPrimaryLayerFields.d.ts",
+      "import": "./dist/esm/stateManagement/segmentation/labelmapModel/labelmapPrimaryLayerFields.js",
+      "default": "./dist/esm/stateManagement/segmentation/labelmapModel/labelmapPrimaryLayerFields.js"
     },
     "./annotation": {
       "types": "./dist/esm/stateManagement/annotation/index.d.ts",
       "import": "./dist/esm/stateManagement/annotation/index.js",
       "default": "./dist/esm/stateManagement/annotation/index.js"
-    },
-    "./annotation/*": {
-      "types": "./dist/esm/stateManagement/annotation/*.d.ts",
-      "import": "./dist/esm/stateManagement/annotation/*.js",
-      "default": "./dist/esm/stateManagement/annotation/*.js"
     },
     "./synchronizers": {
       "types": "./dist/esm/synchronizers/index.d.ts",

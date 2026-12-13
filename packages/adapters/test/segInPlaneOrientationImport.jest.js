@@ -26,7 +26,8 @@ jest.mock('@cornerstonejs/core', () => {
   };
 });
 
-const { imageLoader } = require('@cornerstonejs/core');
+const { imageLoader, eventTarget } = require('@cornerstonejs/core');
+const { default: Events } = require('../src/adapters/enums/Events');
 const {
   createFromDicomSegImageId,
 } = require('../src/adapters/Cornerstone3D/Segmentation/generateToolState');
@@ -152,7 +153,13 @@ function buildSeg(segmentationType, segRow, segColumn, referenceBy) {
 
 let schemeCount = 0;
 
-async function importSeg(segmentationType, segRow, segColumn, referenceBy) {
+async function importSeg(
+  segmentationType,
+  segRow,
+  segColumn,
+  referenceBy,
+  uid
+) {
   const stack = makeReferencedStack(SLICE_COUNT, {
     rows: ROWS,
     columns: COLUMNS,
@@ -164,6 +171,7 @@ async function importSeg(segmentationType, segRow, segColumn, referenceBy) {
     referenceBy
   );
 
+  if (uid) multiframe.SOPInstanceUID = uid;
   // A fresh scheme per import keeps frame imageIds out of each other's cache.
   const scheme = `seginplane${++schemeCount}`;
   const segImageId = `${scheme}:seg-instance`;
@@ -200,6 +208,27 @@ async function importSeg(segmentationType, segRow, segColumn, referenceBy) {
       labelmapImagesBySourceId.get(stack.imageIds[sliceIndex]).getPixelData()
     );
 }
+
+it('reports the final progress of both concurrent reads with the right SOP', async () => {
+  const [, row, column] = IN_PLANE_ORIENTATIONS[0];
+  const completed = [];
+  const observed = ({ detail }) => {
+    if (detail.percentComplete === 100) completed.push(detail.SOPInstanceUID);
+  };
+  eventTarget.addEventListener(Events.SEGMENTATION_LOAD_PROGRESS, observed);
+  try {
+    await Promise.all([
+      importSeg('BINARY', row, column, 'sop', '1.21'),
+      importSeg('LABELMAP', row, column, 'sop', '1.22'),
+    ]);
+    expect(completed.sort()).toEqual(['1.21', '1.22']);
+  } finally {
+    eventTarget.removeEventListener(
+      Events.SEGMENTATION_LOAD_PROGRESS,
+      observed
+    );
+  }
+});
 
 describe.each([
   ['LABELMAP', 'sop'],

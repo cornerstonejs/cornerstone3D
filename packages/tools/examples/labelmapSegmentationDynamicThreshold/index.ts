@@ -350,14 +350,6 @@ async function run() {
     })
   );
 
-  const seg = [{ segmentationId }];
-  // Add the segmentation representation to the toolgroup
-  await segmentation.addLabelmapRepresentationToViewportMap({
-    [viewportId1]: seg,
-    [viewportId2]: seg,
-    [viewportId3]: seg,
-  });
-
   // Render the image
   renderingEngine.render();
 }

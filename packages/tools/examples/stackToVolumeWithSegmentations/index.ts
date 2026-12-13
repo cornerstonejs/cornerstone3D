@@ -358,13 +358,6 @@ async function _startFromVolume(
       },
     },
   ]);
-  // Add the segmentation representation to the viewport
-  await segmentation.addSegmentationRepresentations(volumeToolGroupId, [
-    {
-      segmentationId,
-      type: csToolsEnums.SegmentationRepresentations.Labelmap,
-    },
-  ]);
 }
 
 /**
@@ -431,14 +424,6 @@ async function _startFromStack(
           imageIds: segmentationImageIds,
         },
       },
-    },
-  ]);
-
-  // Add the segmentation representation to the viewport
-  await segmentation.addSegmentationRepresentations(viewportId, [
-    {
-      segmentationId,
-      type: csToolsEnums.SegmentationRepresentations.Labelmap,
     },
   ]);
 

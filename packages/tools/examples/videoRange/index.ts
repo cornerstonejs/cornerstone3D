@@ -1,5 +1,6 @@
+import { adjacentAnnotation } from '../../../../utils/demo/helpers/annotationLists';
 import type { Types, VideoViewport } from '@cornerstonejs/core';
-import { RenderingEngine, Enums, eventTarget } from '@cornerstonejs/core';
+import { RenderingEngine, eventTarget } from '@cornerstonejs/core';
 import {
   addButtonToToolbar,
   addToggleButtonToToolbar,
@@ -72,11 +73,6 @@ content.append(instructions);
 
 const renderingEngineId = 'myRenderingEngine';
 const viewportId = 'videoViewportId';
-const baseEventDetail = {
-  viewportId,
-  renderingEngineId,
-};
-
 let viewport: VideoViewport;
 let playing = false;
 
@@ -221,7 +217,7 @@ const selectedAnnotation = {
   annotationUID: '',
 };
 
-const activeGroup = new cornerstoneTools.annotation.AnnotationGroup();
+const activeGroup = new Set<string>();
 
 function updateAnnotationDiv(uid) {
   const annotation = cornerstoneTools.annotation.state.getAnnotation(uid);
@@ -268,15 +264,16 @@ function addAnnotationListeners() {
   );
   eventTarget.addEventListener(toolsEvents.ANNOTATION_ADDED, (evt) => {
     const { detail } = evt;
-    activeGroup.add(detail.annotation?.annotationUID || detail.annotationUID);
+    activeGroup.add(detail.annotation.annotationUID);
+  });
+  eventTarget.addEventListener(toolsEvents.ANNOTATION_REMOVED, ({ detail }) => {
+    activeGroup.delete(detail.annotation.annotationUID);
   });
 }
 
 function selectNextAnnotation(direction) {
   const uid = selectedAnnotation.annotationUID;
-  const nextUid =
-    activeGroup.findNearby(uid, direction) ||
-    activeGroup.findNearby(null, direction);
+  const nextUid = adjacentAnnotation(activeGroup, uid, direction);
   updateAnnotationDiv(nextUid);
   if (!nextUid) {
     return;

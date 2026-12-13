@@ -211,9 +211,9 @@ async function picturesBefore(viewport, visits) {
 /** Shows the Surface representation on the viewport and waits for its prop. */
 async function showSurface(viewport) {
   addSphereSegmentation();
-  segmentation.addSegmentationRepresentations(viewport.id, [
-    { segmentationId, type: Surface },
-  ]);
+  csTools3d.display
+    .forViewport(viewport)
+    .setRepresentation({ segmentationId }, Surface);
   await waitFor(() => surfaceProps(viewport).length === 1);
   await renderAndWait(viewport);
 }
@@ -479,9 +479,9 @@ describe('A Surface representation on a direct next planar viewport -- ', () => 
       MIN_CUT_PIXELS
     );
 
-    segmentation.removeSegmentationRepresentations(viewport.id, {
-      segmentationId,
-    });
+    csTools3d.display
+      .forViewport(viewport)
+      .setVisible({ segmentationId }, false);
     await waitFor(() => surfaceProps(viewport).length === 0);
     await renderAndWait(viewport);
 
@@ -517,12 +517,9 @@ describe('A Surface representation on a direct next planar viewport -- ', () => 
         getSurfaceActorEntry(viewport.id, segmentationId, 2)
       ).toBeUndefined();
 
-      segmentation.config.visibility.setSegmentIndexVisibility(
-        viewport.id,
-        { segmentationId, type: Surface },
-        1,
-        false
-      );
+      csTools3d.display
+        .forViewport(viewport)
+        .setVisible({ segmentationId, segmentIndex: 1 }, false);
       await waitFor(() => !entry.actor.getVisibility());
 
       const hiddenEntry = getSurfaceActorEntry(viewport.id, segmentationId, 1);
@@ -530,9 +527,9 @@ describe('A Surface representation on a direct next planar viewport -- ', () => 
       expect(hiddenEntry.actor).toBe(entry.actor);
       expect(hiddenEntry.actor.getVisibility()).toBe(false);
 
-      segmentation.removeSegmentationRepresentations(viewport.id, {
-        segmentationId,
-      });
+      csTools3d.display
+        .forViewport(viewport)
+        .setVisible({ segmentationId }, false);
       await waitFor(() => surfaceProps(viewport).length === 0);
 
       expect(
@@ -661,12 +658,12 @@ describe('A Surface representation that the polySeg add-on computes from a label
           type: Labelmap,
           data: { volumeId: labelmapSegmentationId },
         },
-        config: { segments: { 1: {}, 2: {} } },
+        segments: { 1: {}, 2: {} },
       },
     ]);
-    segmentation.addSegmentationRepresentations(viewport.id, [
-      { segmentationId: labelmapSegmentationId, type: Surface },
-    ]);
+    csTools3d.display
+      .forViewport(viewport)
+      .setRepresentation({ segmentationId: labelmapSegmentationId }, Surface);
     await waitFor(() => surfaceProps(viewport).length === 2, 5000);
 
     const segmentIndicesOfSurface = () => [
@@ -716,12 +713,12 @@ describe('A Surface representation that the polySeg add-on computes from a label
           type: Labelmap,
           data: { volumeId: labelmapSegmentationId },
         },
-        config: { segments: { 1: {}, 2: {} } },
+        segments: { 1: {}, 2: {} },
       },
     ]);
-    segmentation.addSegmentationRepresentations(viewport.id, [
-      { segmentationId: labelmapSegmentationId, type: Surface },
-    ]);
+    csTools3d.display
+      .forViewport(viewport)
+      .setRepresentation({ segmentationId: labelmapSegmentationId }, Surface);
     await waitFor(() => surfaceProps(viewport).length === 2, 5000);
 
     const geometryMap = () =>
@@ -785,12 +782,12 @@ describe('A Surface representation that the polySeg add-on computes from a label
             type: Labelmap,
             data: { volumeId: labelmapSegmentationId },
           },
-          config: { segments: { 1: {}, 2: {} } },
+          segments: { 1: {}, 2: {} },
         },
       ]);
-      segmentation.addSegmentationRepresentations(viewport.id, [
-        { segmentationId: labelmapSegmentationId, type: Surface },
-      ]);
+      csTools3d.display
+        .forViewport(viewport)
+        .setRepresentation({ segmentationId: labelmapSegmentationId }, Surface);
       await waitFor(() => surfaceProps(viewport).length === 2, 5000);
 
       const geometryMap = () =>
@@ -855,7 +852,7 @@ describe('A Surface representation that the polySeg add-on computes from a label
       });
 
       const { voxelManager } = cache.getVolume(labelmapSegmentationId);
-      const emptyGeometryId = `segmentation_${labelmapSegmentationId}_surface_2`;
+      const allocated = spyOn(cache, 'putGeometrySync').and.callThrough();
 
       fillSegmentBlock(voxelManager, 1, 1);
       segmentation.addSegmentations([
@@ -865,12 +862,12 @@ describe('A Surface representation that the polySeg add-on computes from a label
             type: Labelmap,
             data: { volumeId: labelmapSegmentationId },
           },
-          config: { segments: { 1: {}, 2: {} } },
+          segments: { 1: {}, 2: {} },
         },
       ]);
-      segmentation.addSegmentationRepresentations(viewport.id, [
-        { segmentationId: labelmapSegmentationId, type: Surface },
-      ]);
+      csTools3d.display
+        .forViewport(viewport)
+        .setRepresentation({ segmentationId: labelmapSegmentationId }, Surface);
       await waitFor(() => surfaceProps(viewport).length === 1, 5000).catch(
         () => undefined
       );
@@ -883,7 +880,11 @@ describe('A Surface representation that the polySeg add-on computes from a label
       expect(rejections).toEqual([]);
       expect(surfaceProps(viewport).length).toBe(1);
       expect([...(geometryMap()?.keys() ?? [])]).toEqual([1]);
-      expect(cache.getGeometry(emptyGeometryId)).toBeUndefined();
+      expect(
+        allocated.calls
+          .allArgs()
+          .map(([, geometry]) => geometry.data.segmentIndex)
+      ).toEqual([1]);
       expect(
         getSurfaceActorEntry(viewport.id, labelmapSegmentationId, 2)?.uid
       ).toBeUndefined();
@@ -896,7 +897,7 @@ describe('A Surface representation that the polySeg add-on computes from a label
 
       expect(surfaceProps(viewport).length).toBe(2);
       expect([...geometryMap().keys()].sort()).toEqual([1, 2]);
-      expect(cache.getGeometry(emptyGeometryId)).toBeDefined();
+      expect(cache.getGeometry(geometryMap().get(2)).data.segmentIndex).toBe(2);
       expect(rejections).toEqual([]);
     } finally {
       window.removeEventListener('unhandledrejection', recordRejection);

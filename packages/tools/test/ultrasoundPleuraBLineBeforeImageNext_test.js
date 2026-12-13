@@ -4,7 +4,7 @@ import * as testUtils from '../../../utils/test/testUtils';
 
 const { utilities, metaData, Enums } = cornerstone3D;
 const { UltrasoundPleuraBLineTool } = csTools3d;
-const { triggerAnnotationRenderForViewportIds } = csTools3d.utilities;
+const { triggerAnnotationRender } = csTools3d.utilities;
 
 const renderingEngineId = utilities.uuidv4();
 const toolGroupId = 'usPleuraBLineBeforeImage';
@@ -88,7 +88,7 @@ describe('UltrasoundPleuraBLineTool on a direct next planar viewport before its 
     const tool = toolGroup.getToolInstance(UltrasoundPleuraBLineTool.toolName);
 
     toolGroup.setToolEnabled(UltrasoundPleuraBLineTool.toolName);
-    triggerAnnotationRenderForViewportIds([viewportId]);
+    triggerAnnotationRender(viewport);
     await nextFrames();
 
     expect(viewport.getCurrentImageId()).toBeUndefined();
@@ -99,7 +99,7 @@ describe('UltrasoundPleuraBLineTool on a direct next planar viewport before its 
 
     expect(viewport.getCurrentImageId()).toBeUndefined();
     expect(tool.getFanShapeGeometryParameters(viewport)).toBe(false);
-    triggerAnnotationRenderForViewportIds([viewportId]);
+    triggerAnnotationRender(viewport);
     await mounted;
     await nextFrames();
 

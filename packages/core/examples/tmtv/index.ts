@@ -984,36 +984,6 @@ async function run() {
   // Set crosshairs to passive after all viewports are initialized
   setCrosshairsToPassive();
 
-  Object.values(viewportIds.study1.PT).map(async (viewportId) => {
-    // Add the segmentation representation to the toolgroup
-    await segmentation.addSegmentationRepresentations(viewportId, [
-      {
-        segmentationId,
-        type: csToolsEnums.SegmentationRepresentations.Labelmap,
-      },
-    ]);
-  });
-
-  Object.values(viewportIds.study1.CT).map(async (viewportId) => {
-    // Add the segmentation representation to the toolgroup
-    await segmentation.addSegmentationRepresentations(viewportId, [
-      {
-        segmentationId,
-        type: csToolsEnums.SegmentationRepresentations.Labelmap,
-      },
-    ]);
-  });
-
-  Object.values(viewportIds.study1.FUSION).map(async (viewportId) => {
-    // Add the segmentation representation to the toolgroup
-    await segmentation.addSegmentationRepresentations(viewportId, [
-      {
-        segmentationId,
-        type: csToolsEnums.SegmentationRepresentations.Labelmap,
-      },
-    ]);
-  });
-
   // Render all viewports
   renderingEngine.render();
 }

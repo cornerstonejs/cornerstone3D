@@ -6,7 +6,6 @@ export {
 } from './normalizeLabelmapSegmentationData';
 export type { LabelmapSegmentationWithState } from './normalizeLabelmapSegmentationData';
 export {
-  getConstructorNameForLabelmap,
   getLabelmap,
   getLabelmapDataById,
   getLabelmapForImageId,
@@ -28,6 +27,7 @@ export {
   getLabelmapForSegment,
   getLabelToSegmentIndex,
   getLabelValueForSegment,
+  bindingForEdit,
   getSegmentBinding,
   getSegmentIndexForLabelValue,
   getSegmentsOnLabelmap,

@@ -1,4 +1,5 @@
 jest.mock('@cornerstonejs/core', () => ({
+  ImageVolume: jest.requireActual('@cornerstonejs/core').ImageVolume,
   Enums: {
     BlendModes: {
       LABELMAP_EDGE_PROJECTION_BLEND: 0,
@@ -240,9 +241,8 @@ describe('labelmapRenderPlan', () => {
       viewport,
       'segmentation-id'
     );
-    expect(triggerSegmentationDataModifiedMock).toHaveBeenCalledWith(
-      'segmentation-id'
-    );
+    // Mounting an existing stack is presentation only.
+    expect(triggerSegmentationDataModifiedMock).not.toHaveBeenCalled();
   });
 
   it('owns stale actor cleanup before remounting a stack labelmap', async () => {

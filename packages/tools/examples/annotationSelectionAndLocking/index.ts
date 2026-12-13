@@ -11,8 +11,8 @@ import {
   setTitleAndDescription,
   addButtonToToolbar,
 } from '../../../../utils/demo/helpers';
-import type { Types as CSToolsTypes } from '@cornerstonejs/tools';
 import {
+  display,
   LengthTool,
   HeightTool,
   BidirectionalTool,
@@ -29,12 +29,9 @@ console.warn(
 
 const { MouseBindings } = csToolsEnums;
 
-const { locking, selection } = annotation;
+const { selection } = annotation;
 const { ViewportType } = Enums;
 const displaySetId = 'annotationSelectionAndLockingt';
-
-const defaultFrameOfReferenceSpecificAnnotationManager =
-  annotation.state.getAnnotationManager();
 
 const viewportId = 'CT_STACK';
 
@@ -84,7 +81,7 @@ addButtonToToolbar({
     if (annotationUIDs && annotationUIDs.length) {
       const annotationUID = annotationUIDs[0];
 
-      locking.setAnnotationLocked(annotationUID, true);
+      display.setLocked({ annotationUID }, true);
       selection.deselectAnnotation();
 
       // Render the image to see it was selected
@@ -98,15 +95,12 @@ addButtonToToolbar({
 addButtonToToolbar({
   title: 'Select Random Annotation',
   onClick: () => {
-    // Note this is a deep clone of the state just for random selection
-    const annotationState = <CSToolsTypes.Annotations>(
-      defaultFrameOfReferenceSpecificAnnotationManager.saveAnnotations(
+    const annotationState = annotation.state.getAnnotations({
+      toolName: LengthTool.toolName,
+      FrameOfReferenceUID:
         '1.3.6.1.4.1.14519.5.2.1.7009.2403.490913010608778852675014095313',
-        LengthTool.toolName
-      )
-    );
-
-    if (annotationState === undefined) {
+    });
+    if (!annotationState.length) {
       return;
     }
 

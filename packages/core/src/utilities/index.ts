@@ -123,6 +123,7 @@ import createSubVolume from './createSubVolume';
 import getAcquisitionPlaneOrientation from './getAcquisitionPlaneOrientation';
 import getVolumeDirectionVectors from './getVolumeDirectionVectors';
 import getVolumeViewReferenceId from './getVolumeViewReferenceId';
+export { getTargetDimensionGroup } from './getVolumeViewReferenceId';
 import calculateSpacingBetweenImageIds from './calculateSpacingBetweenImageIds';
 export * as logger from './logger';
 import { calculateNeighborhoodStats } from './calculateNeighborhoodStats';
@@ -333,3 +334,8 @@ export {
   resolveApplicationUrl,
   getPublicUrl,
 };
+export {
+  getImageDimensionGroup,
+  getViewportDimensionGroup,
+  getViewportVolume,
+} from './getViewportDimensionGroup';

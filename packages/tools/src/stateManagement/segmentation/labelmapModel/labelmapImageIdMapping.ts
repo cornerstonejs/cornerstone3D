@@ -1,3 +1,4 @@
+import { cache } from '@cornerstonejs/core';
 import type { LabelmapLayer } from '../../../types/LabelmapTypes';
 
 function getReferencedImageIdForImageIndex(
@@ -5,14 +6,13 @@ function getReferencedImageIdForImageIndex(
   imageIndex: number
 ): string | undefined {
   const imageIds = layer.imageIds ?? [];
-  const referencedImageIds = layer.referencedImageIds ?? imageIds;
-
-  if (!referencedImageIds.length) {
-    return;
+  const referencedImageIds = layer.referencedImageIds;
+  if (!referencedImageIds?.length) {
+    const imageId = imageIds[imageIndex];
+    return imageId && (cache.getImage(imageId)?.referencedImageId ?? imageId);
   }
 
   if (
-    layer.referencedImageIds?.length &&
     imageIds.length > referencedImageIds.length &&
     imageIds.length % referencedImageIds.length === 0
   ) {

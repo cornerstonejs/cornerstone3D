@@ -1,7 +1,6 @@
 import type { Types, PlanarViewport } from '@cornerstonejs/core';
 import type { ViewportLabelmapRenderMode } from '../../../../stateManagement/segmentation/helpers/getViewportLabelmapRenderMode';
 import { getCurrentLabelmapImageIdsForViewport } from '../../../../stateManagement/segmentation/getCurrentLabelmapImageIdForViewport';
-import { triggerSegmentationDataModified } from '../../../../stateManagement/segmentation/triggerSegmentationEvents';
 import {
   getCurrentStackLabelmapImages,
   syncStackLabelmapActors,
@@ -44,7 +43,7 @@ function hasCurrentStackLabelmapImageIds(
   viewport: Types.IViewport,
   segmentationId: string
 ): boolean {
-  return !!getCurrentLabelmapImageIdsForViewport(viewport.id, segmentationId)
+  return !!getCurrentLabelmapImageIdsForViewport(viewport, segmentationId)
     ?.length;
 }
 
@@ -52,7 +51,7 @@ function getExpectedStackLabelmapRepresentationUIDs(
   viewport: Types.IViewport,
   segmentationId: string
 ): string[] {
-  return getCurrentStackLabelmapImages(viewport.id, segmentationId).map(
+  return getCurrentStackLabelmapImages(viewport, segmentationId).map(
     ({ representationUID }) => representationUID
   );
 }
@@ -61,8 +60,7 @@ async function mountStackLabelmapActors(
   viewport: Types.IViewport,
   segmentationId: string
 ): Promise<void> {
-  syncStackLabelmapActors(viewport as PlanarViewport, segmentationId);
-  triggerSegmentationDataModified(segmentationId);
+  await syncStackLabelmapActors(viewport as PlanarViewport, segmentationId);
 }
 
 export { createStackImageLabelmapPlan };

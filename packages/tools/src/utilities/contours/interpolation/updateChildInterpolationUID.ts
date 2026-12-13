@@ -16,8 +16,10 @@ export default function updateChildInterpolationUID(
   const parentAnnotation = annotationState.state.getAnnotation(
     parentAnnotationUID
   ) as InterpolationROIAnnotation;
+  if (!parentAnnotation?.interpolationUID) return;
   const { interpolationUID } = parentAnnotation;
   const index = parentAnnotation.childAnnotationUIDs.indexOf(annotationUID);
+  if (index < 0) return;
   annotation.interpolationUID = `${interpolationUID}-${index}`;
   return annotation.interpolationUID;
 }

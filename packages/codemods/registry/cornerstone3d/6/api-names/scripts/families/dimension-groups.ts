@@ -249,7 +249,11 @@ function reportRemovedMembers(run: Run): void {
     .findAll({ rule: { kind: 'member_expression' } })
     .forEach((member) => {
       const property = member.field('property');
-      const text = property ? REMOVED_MEMBERS[property.text()] : undefined;
+      const text =
+        property &&
+        Object.prototype.hasOwnProperty.call(REMOVED_MEMBERS, property.text())
+          ? REMOVED_MEMBERS[property.text()]
+          : undefined;
 
       if (!property || !text) {
         return;

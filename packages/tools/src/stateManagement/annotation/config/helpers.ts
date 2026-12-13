@@ -1,6 +1,9 @@
 import type { StyleSpecifier } from '../../../types/AnnotationStyle';
 import type { ToolModes, AnnotationStyleStates } from '../../../enums';
-import toolStyle from './ToolStyle';
+import { annotationEntry } from '../../../display/targets';
+import { uniqueViewport } from '../../../display/mounted';
+import { styleFor, toolStyleFor } from '../../../display/settings';
+import { svgColor } from '../../../display/colors';
 
 /**
  * Build a list of hierarchal property names in ascending order of priority
@@ -48,11 +51,28 @@ function getStyleProperty(
   // property will be used. This is done to ensure that the most specific property is used.
   // Thus, we attempt resolving property names in reverse order
   const alternatives = getHierarchalPropertyStyles(property, state, mode);
-  for (let i = alternatives.length - 1; i >= 0; --i) {
-    const style = toolStyle.getStyleProperty(alternatives[i], styleSpecifier);
-    if (style !== undefined) {
-      return style;
+  const entry =
+    styleSpecifier?.annotationUID &&
+    annotationEntry(styleSpecifier.annotationUID);
+  const viewport =
+    styleSpecifier.viewport ?? uniqueViewport(styleSpecifier.viewportId);
+  if (entry) {
+    const style = styleFor(viewport, entry);
+    for (let i = alternatives.length - 1; i >= 0; --i) {
+      const value = style[alternatives[i]];
+      if (value !== undefined)
+        return property === 'color' ? svgColor(value) : value;
     }
+  }
+  const defaults = toolStyleFor(
+    viewport,
+    styleSpecifier.toolName,
+    styleSpecifier.toolGroupId
+  );
+  for (let i = alternatives.length - 1; i >= 0; --i) {
+    const value = defaults[alternatives[i]];
+    if (value !== undefined)
+      return property === 'color' ? svgColor(value) : value;
   }
 }
 

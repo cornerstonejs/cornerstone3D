@@ -1,11 +1,11 @@
-import { getEnabledElementByViewportId } from '@cornerstonejs/core';
+import type { Types } from '@cornerstonejs/core';
 
 import type { SegmentationDataModifiedEventType } from '../../../types/EventTypes';
 import { SegmentationRepresentations } from '../../../enums';
 import { performVolumeLabelmapUpdate } from './performVolumeLabelmapUpdate';
 import { performStackLabelmapUpdate } from './performStackLabelmapUpdate';
 import { getSegmentation } from '../../../stateManagement/segmentation/getSegmentation';
-import { getViewportIdsWithSegmentation } from '../../../stateManagement/segmentation/getViewportIdsWithSegmentation';
+import { getViewportsWithSegmentation } from '../../../stateManagement/segmentation/getViewportIdsWithSegmentation';
 import { getSegmentationRepresentations } from '../../../stateManagement/segmentation/getSegmentationRepresentation';
 import getViewportLabelmapRenderMode from '../../../stateManagement/segmentation/helpers/getViewportLabelmapRenderMode';
 import { triggerSegmentationRender } from '../../../stateManagement/segmentation/SegmentationRenderingEngine';
@@ -13,11 +13,6 @@ import {
   canRenderVolumeViewportLabelmapAsImage,
   shouldUseSliceRendering,
 } from '../../../stateManagement/segmentation/helpers/labelmapImageMapperSupport';
-
-const getViewportByViewportId = (viewportId: string) => {
-  const enabledElement = getEnabledElementByViewportId(viewportId);
-  return enabledElement?.viewport ?? undefined;
-};
 
 /**
  * Segmentations that an edit changed while no volume viewport showed them. The
@@ -36,19 +31,13 @@ const onLabelmapSegmentationDataModified = function (
 
   const { representationData } = getSegmentation(segmentationId);
 
-  const viewportIds = getViewportIdsWithSegmentation(segmentationId);
-  const volumeViewportIds: string[] = [];
-  const stackViewportIds: string[] = [];
-  const imageMapperViewportIds: string[] = [];
+  const viewports = getViewportsWithSegmentation(segmentationId);
+  const volumeViewports: Types.IViewport[] = [];
+  const stackViewports: Types.IViewport[] = [];
+  const imageMapperViewports: Types.IViewport[] = [];
 
-  viewportIds.forEach((viewportId) => {
-    const viewport = getViewportByViewportId(viewportId);
-
-    if (!viewport) {
-      return;
-    }
-
-    const labelmapRepresentation = getSegmentationRepresentations(viewportId, {
+  viewports.forEach((viewport) => {
+    const labelmapRepresentation = getSegmentationRepresentations(viewport, {
       segmentationId,
       type: SegmentationRepresentations.Labelmap,
     })[0] as { config?: { useSliceRendering?: boolean } } | undefined;
@@ -62,7 +51,7 @@ const onLabelmapSegmentationDataModified = function (
     });
 
     if (renderMode === 'volume') {
-      volumeViewportIds.push(viewportId);
+      volumeViewports.push(viewport);
       return;
     }
 
@@ -74,15 +63,15 @@ const onLabelmapSegmentationDataModified = function (
           getSegmentation(segmentationId)
         )
       ) {
-        imageMapperViewportIds.push(viewportId);
+        imageMapperViewports.push(viewport);
       } else {
-        stackViewportIds.push(viewportId);
+        stackViewports.push(viewport);
       }
     }
   });
 
-  const hasVolumeViewport = volumeViewportIds.length > 0;
-  const hasStackViewport = stackViewportIds.length > 0;
+  const hasVolumeViewport = volumeViewports.length > 0;
+  const hasStackViewport = stackViewports.length > 0;
 
   const hasBothStackAndVolume = hasVolumeViewport && hasStackViewport;
 
@@ -109,13 +98,13 @@ const onLabelmapSegmentationDataModified = function (
 
   if (hasStackViewport) {
     performStackLabelmapUpdate({
-      viewportIds: stackViewportIds,
+      viewports: stackViewports,
       segmentationId,
     });
   }
 
-  imageMapperViewportIds.forEach((viewportId) => {
-    triggerSegmentationRender(viewportId);
+  imageMapperViewports.forEach((viewport) => {
+    triggerSegmentationRender(viewport);
   });
 };
 

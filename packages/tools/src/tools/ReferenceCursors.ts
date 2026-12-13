@@ -8,9 +8,8 @@ import {
   addAnnotation,
   getAnnotations,
 } from '../stateManagement/annotation/annotationState';
-import { isAnnotationVisible } from '../stateManagement/annotation/annotationVisibility';
 import { drawLine } from '../drawingSvg';
-import { getViewportIdsWithToolToRender } from '../utilities/viewportFilters';
+import { getViewportsWithToolToRender } from '../utilities/viewportFilters';
 import getViewportICamera from '../utilities/getViewportICamera';
 import type {
   EventTypes,
@@ -22,7 +21,7 @@ import type {
 } from '../types';
 import type { ReferenceCursor } from '../types/ToolSpecificAnnotationTypes';
 
-import triggerAnnotationRenderForViewportIds from '../utilities/triggerAnnotationRenderForViewportIds';
+import triggerAnnotationRender from '../utilities/triggerAnnotationRender';
 import type { StyleSpecifier } from '../types/AnnotationStyle';
 import { vec3 } from 'gl-matrix';
 import AnnotationDisplayTool from './base/AnnotationDisplayTool';
@@ -51,6 +50,7 @@ const cs3dLogger = cornerstoneUtilities.logger.toolsLog.getLogger(
  * Only uses Active and Disabled state
  */
 class ReferenceCursors extends AnnotationDisplayTool {
+  static annotationKind = 'toolState' as const;
   static toolName;
   isDrawing = false;
   isHandleOutsideImage = false;
@@ -210,13 +210,13 @@ class ReferenceCursors extends AnnotationDisplayTool {
       return;
     }
 
-    const viewportIdsToRender = getViewportIdsWithToolToRender(
+    const viewportsToRender = getViewportsWithToolToRender(
       element,
       this.getToolName(),
       false
     );
 
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+    triggerAnnotationRender(viewportsToRender);
   };
 
   getActiveAnnotation(element: HTMLDivElement): null | Annotation {
@@ -245,7 +245,7 @@ class ReferenceCursors extends AnnotationDisplayTool {
     annotation.data.handles.points = [[...worldPos]];
     annotation.invalidated = true;
 
-    const viewportIdsToRender = getViewportIdsWithToolToRender(
+    const viewportsToRender = getViewportsWithToolToRender(
       element,
       this.getToolName(),
       false
@@ -254,7 +254,7 @@ class ReferenceCursors extends AnnotationDisplayTool {
     if (!enabledElement) {
       return;
     }
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+    triggerAnnotationRender(viewportsToRender);
   }
 
   //checks if we need to update the annotation position due to camera changes
@@ -376,6 +376,7 @@ class ReferenceCursors extends AnnotationDisplayTool {
     const styleSpecifier: StyleSpecifier = {
       toolGroupId: this.toolGroupId,
       toolName: this.getToolName(),
+      viewport: enabledElement.viewport,
       viewportId: enabledElement.viewport.id,
     };
 
@@ -412,10 +413,6 @@ class ReferenceCursors extends AnnotationDisplayTool {
       if (!viewport.getRenderingEngine()) {
         cs3dLogger.warn('Rendering Engine has been destroyed');
         return renderStatus;
-      }
-
-      if (!isAnnotationVisible(annotationUID)) {
-        continue;
       }
 
       const crosshairUIDs = {

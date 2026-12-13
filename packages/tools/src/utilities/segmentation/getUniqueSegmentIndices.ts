@@ -7,7 +7,10 @@ import {
   getLabelmaps,
   getOrCreateDynamicLabelmapVolume,
 } from '../../stateManagement/segmentation/labelmapModel/labelmapLayerStore';
-import { isDynamicLabelmapVolume } from '../../stateManagement/segmentation/labelmapModel/dynamicLabelmapVolume';
+import {
+  getDynamicLabelmapDimensionGroup,
+  isDynamicLabelmapVolume,
+} from '../../stateManagement/segmentation/labelmapModel/dynamicLabelmapVolume';
 import type { Segmentation } from '../../types/SegmentationStateTypes';
 import type { LabelmapLayer } from '../../types/LabelmapTypes';
 
@@ -19,17 +22,25 @@ import type { LabelmapLayer } from '../../types/LabelmapTypes';
  * segment. A 4D labelmap gives the segments of the dimension group on display.
  * Each call reads the voxels, so an edit costs nothing more and the answer
  * holds also after a write that fired no SEGMENTATION_DATA_MODIFIED. The
- * answer for contours and surfaces is kept until the next
+ * answer for surfaces is kept until the next
  * SEGMENTATION_DATA_MODIFIED of the segmentation.
  *
  * @param segmentationId - The ID of the segmentation.
+ * @param viewport - Use this pane's dimension group instead of shared playback.
  * @returns An array of unique segment indices.
  * @throws If no geometryIds are found for the segmentationId.
  */
-function getUniqueSegmentIndices(segmentationId) {
+function getUniqueSegmentIndices(
+  segmentationId: string,
+  viewport?: Types.IViewport
+) {
   const segmentation = getSegmentation(segmentationId);
   if (segmentation?.representationData.Labelmap) {
-    return handleLabelmapSegmentation(segmentation);
+    return handleLabelmapSegmentation(segmentation, viewport);
+  }
+
+  if (segmentation?.representationData.Contour) {
+    return handleContourSegmentation(segmentation);
   }
 
   // Attempt to fetch from cache first
@@ -45,9 +56,7 @@ function getUniqueSegmentIndices(segmentationId) {
   }
 
   let indices;
-  if (segmentation.representationData.Contour) {
-    indices = handleContourSegmentation(segmentation);
-  } else if (segmentation.representationData.Surface) {
+  if (segmentation.representationData.Surface) {
     indices = handleSurfaceSegmentation(segmentation);
   } else {
     throw new Error(
@@ -64,14 +73,22 @@ function getUniqueSegmentIndices(segmentationId) {
 /**
  * The segments of a labelmap segmentation that have at least one voxel.
  */
-function handleLabelmapSegmentation(segmentation: Segmentation): number[] {
-  getOrCreateDynamicLabelmapVolume(segmentation);
-
+function handleLabelmapSegmentation(
+  segmentation: Segmentation,
+  viewport?: Types.IViewport
+): number[] {
   const segmentIndices = new Set<number>();
 
   getLabelmaps(segmentation).forEach((layer) => {
     const labelValues = new Set<number>();
-    getLayerVoxelManagers(layer).forEach((voxelManager) =>
+    const dynamic = getOrCreateDynamicLabelmapVolume(segmentation, layer);
+    const group =
+      dynamic && getDynamicLabelmapDimensionGroup(dynamic, viewport);
+    if (dynamic && !group) return;
+    const readers = group
+      ? getImageVoxelManagers(group.imageIds)
+      : getLayerVoxelManagers(layer);
+    readers.forEach((voxelManager) =>
       addLabelValues(voxelManager, labelValues)
     );
     labelValues.forEach((labelValue) =>
@@ -79,19 +96,8 @@ function handleLabelmapSegmentation(segmentation: Segmentation): number[] {
     );
   });
 
-  if (!segmentation.segments?.[PREVIEW_SEGMENT_INDEX]) {
-    segmentIndices.delete(PREVIEW_SEGMENT_INDEX);
-  }
-
   return Array.from(segmentIndices).sort((a, b) => a - b);
 }
-
-/**
- * The value that a labelmap tool writes for its preview (the preview colour of
- * the colour LUT). Its voxels are not a segment unless the segmentation has a
- * segment of that index.
- */
-const PREVIEW_SEGMENT_INDEX = 255;
 
 /**
  * The voxel managers that hold the voxels of one labelmap layer: those of its
@@ -224,22 +230,12 @@ function addArrayLabelValues(
   }
 }
 
-function handleContourSegmentation(segmentation) {
-  const { annotationUIDsMap, geometryIds } =
-    segmentation.representationData.Contour || {};
-  if (!geometryIds) {
-    throw new Error(
-      `No geometryIds found for segmentationId ${segmentation.segmentationId}`
-    );
-  }
-
-  const indices = new Set([...annotationUIDsMap.keys()]);
-  geometryIds.forEach((geometryId) => {
-    const geometry = cache.getGeometry(geometryId);
-    indices.add((geometry.data as Types.IContourSet).segmentIndex);
-  });
-
-  return Array.from(indices).sort((a, b) => a - b);
+function handleContourSegmentation(segmentation: Segmentation): number[] {
+  const map = segmentation.representationData.Contour.annotationUIDsMap;
+  return [...(map?.entries() ?? [])]
+    .filter(([, ids]) => ids.size)
+    .map(([index]) => index)
+    .sort((a, b) => a - b);
 }
 
 function handleSurfaceSegmentation(segmentation) {

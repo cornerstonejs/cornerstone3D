@@ -1,5 +1,20 @@
 import type { Types } from '@cornerstonejs/core';
 
+/** Options shared by the tool hydration helpers. An explicit image wins
+ * over the displayed slice. Otherwise the world points locate the image. */
+export type HydrateOptions<T = unknown> = {
+  annotationUID?: string;
+  toolInstance?: T;
+  referencedImageId?: string;
+  displaySetId?: string;
+  dimensionGroupNumber?: number;
+  viewPlaneNormal?: Types.Point3;
+  viewUp?: Types.Point3;
+  collectionId?: string;
+  readOnly?: boolean;
+  recordHistory?: boolean;
+};
+
 export type AnnotationMetadata = Types.ViewReference & {
   /**
    * The registered name of the tool
@@ -14,11 +29,12 @@ export type AnnotationMetadata = Types.ViewReference & {
    */
   viewUp?: Types.Point3;
 
+  /** Segment-linked measurements follow their segmentation's collection. */
+  segmentationId?: string;
+  segmentIndex?: number;
+
   /** The color of the segmentation - really this is annotation data */
   segmentColor?;
-
-  /** The enable element of the annotation */
-  enabledElement?: Types.IEnabledElement;
 };
 
 export type StatItem = {
@@ -113,6 +129,8 @@ export type AnnotationDataStatsByTargetId = Omit<
  * typescript doesn't properly handle extending interfaces.
  */
 export type Annotation = {
+  /** The owning collection. Set to "default" on insertion when omitted. */
+  collectionId?: string;
   /** A unique identifier for this annotation */
   annotationUID?: string;
   /**
@@ -173,23 +191,15 @@ export type Contour = {
 /** Array of annotations */
 export type Annotations = Array<Annotation>;
 
-export type GroupSpecificAnnotations = {
-  /** Each tool annotations */
-  [toolName: string]: Annotations;
+/** Data selection shared by list, count, remove and measurement snapshots. */
+export type AnnotationQuery = {
+  toolName?: string;
+  collectionId?: string;
+  FrameOfReferenceUID?: string;
 };
-
-/**
- * All frame of reference specific annotations for all tools.
- */
-export type AnnotationState = {
-  /**
-   * A string representing the key that can be used
-   * to retrieve the key-specific annotations. For instance, our default
-   * annotation state key is the FrameOfReferenceUID which is for our default
-   * frameOfReferenceAnnotationManager. You can write your own annotation manager
-   * that works for a different use case and use a different key.
-   */
-  [key: string]: GroupSpecificAnnotations;
+export type MeasurementSnapshot = {
+  selector: AnnotationQuery;
+  records: Annotations;
 };
 
 export type Handles = {

@@ -98,7 +98,7 @@ function addButtonListeners(form: HTMLFormElement): void {
             )
           : viewport.canvasToWorld(coords.topRight);
 
-      LengthTool.hydrate(viewport.id, [worldStart, worldEnd]);
+      LengthTool.hydrate(viewport, [worldStart, worldEnd]);
     });
   });
 }

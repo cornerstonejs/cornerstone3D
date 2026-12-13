@@ -1,6 +1,12 @@
 import { expect, test } from '@playwright/test';
 import { createExampleUrl, screenShotPaths } from '../utils/index';
 
+type VideoWindow = typeof window & {
+  cornerstone: typeof import('@cornerstonejs/core');
+  cornerstoneTools: typeof import('@cornerstonejs/tools');
+};
+type VideoViewport = import('@cornerstonejs/core').VideoViewport;
+
 const EXAMPLE = 'videoSegmentation';
 const SETTLE_MS = 8000;
 
@@ -39,9 +45,9 @@ function readLabelmapLayer(page, point?: number[]) {
   return page.evaluate((at) => {
     const element = document.querySelector('[data-viewport-uid]');
     const layer = element.querySelector('video + canvas') as HTMLCanvasElement;
-    const viewport = window.cornerstone
+    const viewport = (window as VideoWindow).cornerstone
       .getRenderingEngines()[0]
-      .getViewports()[0];
+      .getViewport<VideoViewport>('VIDEO_VIEWPORT');
 
     if (!layer) {
       return { colored: 0, pixel: undefined, frame: viewport.getFrameNumber() };
@@ -75,27 +81,32 @@ function readLabelmapLayer(page, point?: number[]) {
 /** The colour of segment 1 of the segmentation of the example. */
 function segmentOneColor(page) {
   return page.evaluate(() =>
-    window.cornerstoneTools.segmentation.config.color.getSegmentIndexColor(
-      'VIDEO_VIEWPORT',
-      'VIDEO_SEGMENTATION',
-      1
-    )
+    (window as VideoWindow).cornerstoneTools.display
+      .forViewport(
+        (window as VideoWindow).cornerstone
+          .getRenderingEngines()[0]
+          .getViewport('VIDEO_VIEWPORT')
+      )
+      .getSegmentColor({
+        segmentationId: 'VIDEO_SEGMENTATION',
+        segmentIndex: 1,
+      })
   );
 }
 
 /** Shows a frame of the video and waits until the viewport shows it. */
 async function goToFrame(page, frameNumber: number) {
   await page.evaluate((frame) => {
-    window.cornerstone
+    (window as VideoWindow).cornerstone
       .getRenderingEngines()[0]
-      .getViewports()[0]
+      .getViewport<VideoViewport>('VIDEO_VIEWPORT')
       .setFrameNumber(frame);
   }, frameNumber);
   await page.waitForFunction(
     (frame) =>
-      window.cornerstone
+      (window as VideoWindow).cornerstone
         .getRenderingEngines()[0]
-        .getViewports()[0]
+        .getViewport<VideoViewport>('VIDEO_VIEWPORT')
         .getFrameNumber() === frame,
     frameNumber
   );

@@ -264,20 +264,14 @@ async function showVolumeWithLabelmaps(viewports, shapeLists) {
   });
 }
 
-/**
- * Adds the labelmaps to both viewports, one after the other, and lets both
- * draw them.
- */
+/** Both renderers should pick up all compatible labelmaps. */
 async function addLabelmapsAndDraw(renderingEngine, segmentationIds) {
-  for (const segmentationId of segmentationIds) {
-    for (const viewportId of [gpuViewportId, cpuViewportId]) {
-      await segmentation.addSegmentationRepresentations(viewportId, [
-        { segmentationId, type: Labelmap },
-      ]);
+  for (const id of [gpuViewportId, cpuViewportId]) {
+    const view = csTools3d.display.forViewport(renderingEngine.getViewport(id));
+    for (const segmentationId of segmentationIds) {
+      expect(view.inspect({ segmentationId }).representation).toBe(Labelmap);
     }
-    await wait(100);
   }
-
   for (let pass = 0; pass < 3; pass++) {
     renderingEngine.render();
     await wait(300);
@@ -352,7 +346,7 @@ describe('A labelmap on a CPU planar viewport looks as on the GPU:', () => {
 
     renderingEngine = setup.renderingEngine;
     globalLabelmapStyle = {
-      ...segmentation.config.style.getStyle({ type: Labelmap }),
+      ...csTools3d.display.getStyle(Labelmap),
     };
   });
 
@@ -362,11 +356,7 @@ describe('A labelmap on a CPU planar viewport looks as on the GPU:', () => {
       toolGroupIds: [toolGroupId],
       cleanupDOMElements: true,
     });
-    segmentation.config.style.setStyle(
-      { type: Labelmap },
-      globalLabelmapStyle,
-      false
-    );
+    csTools3d.display.setStyle(Labelmap, globalLabelmapStyle);
   });
 
   it('draws the outlines of the labelmaps of a stack as the GPU does', async () => {
@@ -376,7 +366,7 @@ describe('A labelmap on a CPU planar viewport looks as on the GPU:', () => {
       outlineShapes
     );
 
-    segmentation.config.style.setStyle({ type: Labelmap }, outlineStyle);
+    csTools3d.display.setStyle(Labelmap, outlineStyle);
     await addLabelmapsAndDraw(renderingEngine, segmentationIds);
 
     if (!drawsOnBothBackends(...viewports)) {
@@ -393,7 +383,7 @@ describe('A labelmap on a CPU planar viewport looks as on the GPU:', () => {
       outlineShapes
     );
 
-    segmentation.config.style.setStyle({ type: Labelmap }, outlineStyle);
+    csTools3d.display.setStyle(Labelmap, outlineStyle);
     await addLabelmapsAndDraw(renderingEngine, segmentationIds);
 
     if (!drawsOnBothBackends(...viewports)) {
@@ -410,7 +400,7 @@ describe('A labelmap on a CPU planar viewport looks as on the GPU:', () => {
       overlapShapes
     );
 
-    segmentation.config.style.setStyle({ type: Labelmap }, overlapStyle);
+    csTools3d.display.setStyle(Labelmap, overlapStyle);
     await addLabelmapsAndDraw(renderingEngine, segmentationIds);
 
     if (!drawsOnBothBackends(...viewports)) {
@@ -427,7 +417,7 @@ describe('A labelmap on a CPU planar viewport looks as on the GPU:', () => {
       overlapShapes
     );
 
-    segmentation.config.style.setStyle({ type: Labelmap }, overlapStyle);
+    csTools3d.display.setStyle(Labelmap, overlapStyle);
     await addLabelmapsAndDraw(renderingEngine, segmentationIds);
 
     if (!drawsOnBothBackends(...viewports)) {

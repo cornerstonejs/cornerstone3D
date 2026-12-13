@@ -59,10 +59,9 @@ content.appendChild(element);
 addToggleButtonToToolbar({
   title: 'toggle render inactive segmentations',
   onClick: (toggle) => {
-    segmentation.config.style.setRenderInactiveSegmentations(
-      viewportId,
-      toggle
-    );
+    cornerstoneTools.display
+      .forViewport({ renderingEngineId, viewportId })
+      .update({ renderInactiveSegmentations: toggle });
   },
   defaultToggle: true,
 });
@@ -70,10 +69,8 @@ addToggleButtonToToolbar({
 addToggleButtonToToolbar({
   title: 'toggle outline rendering',
   onClick: (toggle) => {
-    segmentation.config.style.setStyle(
-      {
-        type: csToolsEnums.SegmentationRepresentations.Labelmap,
-      },
+    cornerstoneTools.display.setStyle(
+      csToolsEnums.SegmentationRepresentations.Labelmap,
       {
         renderOutline: toggle,
       }
@@ -84,10 +81,8 @@ addToggleButtonToToolbar({
 addToggleButtonToToolbar({
   title: 'toggle fill rendering',
   onClick: (toggle) => {
-    segmentation.config.style.setStyle(
-      {
-        type: csToolsEnums.SegmentationRepresentations.Labelmap,
-      },
+    cornerstoneTools.display.setStyle(
+      csToolsEnums.SegmentationRepresentations.Labelmap,
       {
         renderFill: toggle,
       }
@@ -102,10 +97,8 @@ addSliderToToolbar({
   range: [1, 5],
   defaultValue: 1,
   onSelectedValueChange: (value) => {
-    segmentation.config.style.setStyle(
-      {
-        type: csToolsEnums.SegmentationRepresentations.Labelmap,
-      },
+    cornerstoneTools.display.setStyle(
+      csToolsEnums.SegmentationRepresentations.Labelmap,
       {
         outlineWidth: Number(value),
       }
@@ -119,10 +112,8 @@ addSliderToToolbar({
   range: [0, 100],
   defaultValue: 100,
   onSelectedValueChange: (value) => {
-    segmentation.config.style.setStyle(
-      {
-        type: csToolsEnums.SegmentationRepresentations.Labelmap,
-      },
+    cornerstoneTools.display.setStyle(
+      csToolsEnums.SegmentationRepresentations.Labelmap,
       {
         outlineOpacity: Number(value) / 100,
       }
@@ -135,10 +126,8 @@ addSliderToToolbar({
   range: [1, 5],
   defaultValue: 1,
   onSelectedValueChange: (value) => {
-    segmentation.config.style.setStyle(
-      {
-        type: csToolsEnums.SegmentationRepresentations.Labelmap,
-      },
+    cornerstoneTools.display.setStyle(
+      csToolsEnums.SegmentationRepresentations.Labelmap,
       {
         outlineWidthInactive: Number(value),
       }
@@ -153,10 +142,8 @@ addSliderToToolbar({
   onSelectedValueChange: (value) => {
     const mappedValue = Number(value) / 100.0;
 
-    segmentation.config.style.setStyle(
-      {
-        type: csToolsEnums.SegmentationRepresentations.Labelmap,
-      },
+    cornerstoneTools.display.setStyle(
+      csToolsEnums.SegmentationRepresentations.Labelmap,
       {
         fillAlpha: mappedValue,
       }
@@ -170,10 +157,8 @@ addSliderToToolbar({
   defaultValue: 50,
   onSelectedValueChange: (value) => {
     const mappedValue = Number(value) / 100.0;
-    segmentation.config.style.setStyle(
-      {
-        type: csToolsEnums.SegmentationRepresentations.Labelmap,
-      },
+    cornerstoneTools.display.setStyle(
+      csToolsEnums.SegmentationRepresentations.Labelmap,
       {
         fillAlphaInactive: mappedValue,
       }
@@ -297,18 +282,6 @@ async function run() {
   const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
 
   await viewport.setDisplaySets({ displaySetId });
-
-  // // Add the segmentation representations to the viewport
-  await segmentation.addSegmentationRepresentations(viewportId, [
-    {
-      segmentationId: segmentationId1,
-      type: csToolsEnums.SegmentationRepresentations.Labelmap,
-    },
-    {
-      segmentationId: segmentationId2,
-      type: csToolsEnums.SegmentationRepresentations.Labelmap,
-    },
-  ]);
 
   // Render the image
   renderingEngine.renderViewports([viewportId]);

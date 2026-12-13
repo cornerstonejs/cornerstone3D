@@ -1,3 +1,12 @@
+import { replaceContours } from './replaceContours';
+import { removeRecords } from '../../stateManagement/annotation/removeRecords';
+import { scopeContext, atContourSource } from '../../display/scope';
+import { check } from '../../display/evaluation';
+import { rejectChange } from '../../display/targets';
+import {
+  getAnnotation,
+  isToolState,
+} from '../../stateManagement/annotation/annotationIndex';
 /**
  * Cursor add/remove entry points per SEMANTICS.md §3.1 and §3.2.
  *
@@ -10,9 +19,8 @@
  * Spatial overlap is not pre-filtered; Clipper decides the geometry.
  */
 
-import { utilities as csUtils, type Types } from '@cornerstonejs/core';
+import type { Types } from '@cornerstonejs/core';
 import type { ContourSegmentationAnnotation } from '../../types';
-import { ContourWindingDirection } from '../../types/ContourAnnotation';
 import {
   applyBoolean,
   BooleanOp,
@@ -22,21 +30,12 @@ import {
 import { unifyWeaklyConnectedPolygons } from './bridgeWeaklyConnected';
 import {
   convertContourPolylineToCanvasSpace,
-  createNewAnnotationFromPolyline,
+  annotationsFromPolygons,
   getContourHolesData,
   updateViewportsForAnnotations,
 } from './sharedOperations';
-import {
-  getAllAnnotations,
-  getAnnotation,
-} from '../../stateManagement/annotation/annotationState';
-import {
-  addAnnotation,
-  addChildAnnotation,
-  removeAnnotation,
-} from '../../stateManagement/annotation/annotationState';
-import { addContourSegmentationAnnotation } from './addContourSegmentationAnnotation';
-import { removeContourSegmentationAnnotation } from './removeContourSegmentationAnnotation';
+import { getAllAnnotations } from '../../stateManagement/annotation/annotationState';
+import { removeAnnotation } from '../../stateManagement/annotation/annotationState';
 import { triggerAnnotationModified } from '../../stateManagement/annotation/helpers/state';
 import areSameSegment from './areSameSegment';
 import isContourSegmentationAnnotation from './isContourSegmentationAnnotation';
@@ -48,7 +47,6 @@ const cs3dLogger = cornerstoneUtilities.logger.toolsLog.getLogger(
 );
 
 const DEFAULT_CONTOUR_SEG_TOOL_NAME = 'PlanarFreehandContourSegmentationTool';
-const { DefaultHistoryMemo } = csUtils.HistoryMemo;
 
 /** Add the stroke to the segment (§3.2). Always additive, never removes area. */
 export function addContourStroke(
@@ -71,6 +69,11 @@ function applyStroke(
   sourceAnnotation: ContourSegmentationAnnotation,
   op: BooleanOp
 ): void {
+  if (
+    isToolState(sourceAnnotation.metadata.toolName) ||
+    getAnnotation(sourceAnnotation.annotationUID) !== sourceAnnotation
+  )
+    return;
   if (!hasToolByName(DEFAULT_CONTOUR_SEG_TOOL_NAME)) {
     cs3dLogger.warn(
       `${DEFAULT_CONTOUR_SEG_TOOL_NAME} is not registered. Cannot apply stroke.`
@@ -81,6 +84,14 @@ function applyStroke(
     return;
   }
 
+  const { segmentationId, segmentIndex } = sourceAnnotation.data.segmentation;
+  const target = { segmentationId, segmentIndex };
+  const decision = check(viewport, 'addContour', target);
+  if ('reason' in decision) {
+    rejectChange(decision.reason, target, viewport);
+    removeRecords([sourceAnnotation]);
+    return;
+  }
   const sourcePolyline = convertContourPolylineToCanvasSpace(
     sourceAnnotation.data.contour.polyline,
     viewport
@@ -94,7 +105,6 @@ function applyStroke(
   // §5.0: every same-segment annotation on the same plane participates,
   // overlap-free or not. Pull them without an intersection pre-filter.
   const targets = collectSamePlaneSegmentTargets(viewport, sourceAnnotation);
-
   const subjects: PolygonWithHoles[] = targets.map((t) => {
     const outer = convertContourPolylineToCanvasSpace(
       t.data.contour.polyline,
@@ -124,125 +134,74 @@ function applyStroke(
       ? unifyWeaklyConnectedPolygons(booleanResult)
       : booleanResult;
 
-  // Collect every annotation we're about to discard.
-  const previousAnnotations: ContourSegmentationAnnotation[] = [];
-  for (const t of targets) {
-    previousAnnotations.push(t);
-    for (const h of getContourHolesData(viewport, t)) {
-      previousAnnotations.push(h.annotation);
-    }
+  // A disjoint stroke or an erase on empty space leaves existing rings
+  // intact, including their eyes, locks, handles and interpolation links.
+  const changed = changedContours(targets, subjects, resultPolygons);
+  const added = annotationsFromPolygons(
+    viewport,
+    changed[0] ?? sourceAnnotation,
+    resultPolygons
+  );
+  // The outline is temporary. Only the change to complete families belongs
+  // in history, even when a stroke splits a contour or creates a hole.
+  removeRecords([sourceAnnotation]);
+  if (
+    replaceContours(target, changed, added, { viewport, recordHistory: true })
+  ) {
+    for (const record of added)
+      triggerAnnotationModified(record, viewport.element);
   }
-  const toRemove = [sourceAnnotation, ...previousAnnotations];
-  for (const annotation of toRemove) {
-    removeAnnotationCompletely(annotation);
-  }
+  updateViewportsForAnnotations(viewport, [sourceAnnotation, ...changed]);
+}
 
-  // Rebuild from clipper output.
-  const template = targets[0] ?? sourceAnnotation;
-  const { element } = viewport;
-  const resultAnnotations: ContourSegmentationAnnotation[] = [];
-
-  for (const polygon of resultPolygons) {
-    if (polygon.outer.length < 3) {
-      continue;
+/** Compare only polygons with matching bounds before asking Clipper to
+ * compare their area. A ring may start at a new vertex after a boolean op. */
+function changedContours(
+  targets: ContourSegmentationAnnotation[],
+  subjects: PolygonWithHoles[],
+  result: PolygonWithHoles[]
+) {
+  function bounds({ outer }: PolygonWithHoles) {
+    let left = Infinity,
+      top = Infinity,
+      right = -Infinity,
+      bottom = -Infinity;
+    for (const [x, y] of outer) {
+      left = Math.min(left, x);
+      right = Math.max(right, x);
+      top = Math.min(top, y);
+      bottom = Math.max(bottom, y);
     }
-    const parent = createNewAnnotationFromPolyline(
-      viewport,
-      template,
-      polygon.outer,
-      ContourWindingDirection.Clockwise
-    );
-    addAnnotation(parent, element);
-    addContourSegmentationAnnotation(parent);
-    resultAnnotations.push(parent);
-
-    polygon.holes?.forEach((holePolyline) => {
-      if (holePolyline.length < 3) {
-        return;
+    return [left, top, right, bottom]
+      .map((v) => Math.round(v * 10000))
+      .join(',');
+  }
+  const byBounds = new Map<string, Set<PolygonWithHoles>>();
+  for (const polygon of result) {
+    const key = bounds(polygon);
+    if (!byBounds.has(key)) byBounds.set(key, new Set());
+    byBounds.get(key).add(polygon);
+  }
+  const unchanged = new Set<PolygonWithHoles>();
+  const changes = targets.filter((_, i) => {
+    const subject = subjects[i];
+    const candidates = byBounds.get(bounds(subject));
+    for (const next of candidates ?? []) {
+      if (!applyBoolean([subject], [next], BooleanOp.Xor).length) {
+        candidates.delete(next);
+        unchanged.add(next);
+        return false;
       }
-      const hole = createNewAnnotationFromPolyline(
-        viewport,
-        template,
-        holePolyline,
-        ContourWindingDirection.CounterClockwise
-      );
-      addAnnotation(hole, element);
-      addChildAnnotation(parent, hole);
-      resultAnnotations.push(hole);
-      triggerAnnotationModified(hole, element);
-    });
-
-    // Fire the parent's modified event only after all holes are attached,
-    // so listeners observe the parent with its complete child structure.
-    triggerAnnotationModified(parent, element);
-  }
-
-  replaceContourStrokeHistory(
-    sourceAnnotation,
-    previousAnnotations,
-    resultAnnotations,
-    viewport
-  );
-  updateViewportsForAnnotations(viewport, toRemove);
-}
-
-function replaceContourStrokeHistory(
-  sourceAnnotation: ContourSegmentationAnnotation,
-  previousAnnotations: ContourSegmentationAnnotation[],
-  resultAnnotations: ContourSegmentationAnnotation[],
-  viewport: Types.IViewport
-): void {
-  const memo: Types.Memo = {
-    id: sourceAnnotation.annotationUID,
-    operationType: 'annotation',
-    restoreMemo: (isUndo = true) => {
-      const annotationsToRemove = isUndo
-        ? resultAnnotations
-        : previousAnnotations;
-      const annotationsToAdd = isUndo ? previousAnnotations : resultAnnotations;
-
-      removeStoredAnnotations(annotationsToRemove);
-      addStoredAnnotations(annotationsToAdd, viewport.element);
-      updateViewportsForAnnotations(viewport, [
-        ...annotationsToRemove,
-        ...annotationsToAdd,
-      ]);
-    },
-  };
-
-  DefaultHistoryMemo.replaceCurrentMemo(
-    memo,
-    (currentMemo) =>
-      currentMemo.id === sourceAnnotation.annotationUID &&
-      currentMemo.operationType === 'annotation'
-  );
-}
-
-function removeStoredAnnotations(
-  annotations: ContourSegmentationAnnotation[]
-): void {
-  for (let i = annotations.length - 1; i >= 0; i--) {
-    const annotation = annotations[i];
-
-    if (getAnnotation(annotation.annotationUID)) {
-      removeAnnotation(annotation.annotationUID);
     }
-    removeContourSegmentationAnnotation(annotation);
-  }
-}
-
-function addStoredAnnotations(
-  annotations: ContourSegmentationAnnotation[],
-  element: HTMLDivElement
-): void {
-  for (const annotation of annotations) {
-    if (getAnnotation(annotation.annotationUID)) {
-      continue;
-    }
-
-    addAnnotation(annotation, element);
-    addContourSegmentationAnnotation(annotation);
-  }
+    return true;
+  });
+  if (unchanged.size)
+    result.splice(
+      0,
+      result.length,
+      ...result.filter((item) => !unchanged.has(item))
+    );
+  return changes;
 }
 
 function collectSamePlaneSegmentTargets(
@@ -250,6 +209,7 @@ function collectSamePlaneSegmentTargets(
   sourceAnnotation: ContourSegmentationAnnotation
 ): ContourSegmentationAnnotation[] {
   const sourceUID = sourceAnnotation.annotationUID;
+  const context = scopeContext(viewport);
   return getAllAnnotations().filter((candidate) => {
     if (!candidate.annotationUID || candidate.annotationUID === sourceUID) {
       return false;
@@ -265,7 +225,10 @@ function collectSamePlaneSegmentTargets(
     ) {
       return false;
     }
-    if (!viewport.isReferenceViewable(candidate.metadata)) {
+    if (
+      !atContourSource(context, candidate, sourceAnnotation) ||
+      !viewport.isReferenceViewable(candidate.metadata)
+    ) {
       return false;
     }
     // Skip child (hole) annotations — they're brought in via their parent.
@@ -280,5 +243,4 @@ function removeAnnotationCompletely(
   annotation: ContourSegmentationAnnotation
 ): void {
   removeAnnotation(annotation.annotationUID);
-  removeContourSegmentationAnnotation(annotation);
 }

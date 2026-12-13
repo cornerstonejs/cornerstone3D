@@ -59,17 +59,6 @@ content.append(instructions);
 const toolGroupId = 'STACK_TOOL_GROUP_ID';
 const displaySetId = 'leftClickRightClickTools:stack';
 
-const cancelToolDrawing = (evt) => {
-  const { element, key } = evt.detail;
-  if (key === 'Escape') {
-    cornerstoneTools.cancelActiveManipulations(element);
-  }
-};
-
-element.addEventListener(csToolsEnums.Events.KEY_DOWN, (evt) => {
-  cancelToolDrawing(evt);
-});
-
 async function run() {
   await initDemo();
 

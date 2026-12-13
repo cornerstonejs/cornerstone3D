@@ -1,9 +1,10 @@
-import { cache } from '@cornerstonejs/core';
+import { cache, eventTarget } from '@cornerstonejs/core';
+import { LabelmapBaseTool, Enums } from '@cornerstonejs/tools';
 import ONNXSegmentationController from './ONNXSegmentationController';
 
 jest.mock('onnxruntime-web/webgpu', () => ({
   __esModule: true,
-  default: { env: { wasm: {} } },
+  default: { env: { wasm: {} }, Tensor: class Tensor {} },
 }));
 
 /**
@@ -15,6 +16,7 @@ jest.mock('onnxruntime-web/webgpu', () => ({
 describe('ONNXSegmentationController auto segment mode', () => {
   const viewportWithoutSegmentation = {
     id: 'viewport-without-segmentation',
+    renderingEngineId: 'test-engine',
     element: document.createElement('div'),
     getCurrentImageId: () => 'imageId:2',
     getViewReferenceId: () => undefined,
@@ -116,6 +118,7 @@ describe('ONNXSegmentationController sample image of a volume view', () => {
     getImageIds = jest.fn(() => ['source:0', 'source:1']);
     viewport = {
       id: 'volume-view',
+      renderingEngineId: 'test-engine',
       element: document.createElement('div'),
       getCurrentImageId: () => undefined,
       getViewReferenceId: () =>
@@ -156,6 +159,21 @@ describe('ONNXSegmentationController sample image of a volume view', () => {
     );
   });
 
+  it('uses the pane’s dimension group for the sample image without changing the volume cursor', () => {
+    const volume = {
+      imageIds: volumeImageIds,
+      dimensionGroupNumber: 1,
+      numDimensionGroups: 20,
+      isDynamicVolume: () => true,
+      getDimensionGroupImageIds: (group) => ['group:' + group],
+    };
+    jest.spyOn(cache, 'getVolume').mockReturnValue(volume as never);
+    viewport.getViewState = () => ({ dimensionGroupNumber: 20 });
+    controller.initViewport(viewport);
+    expect(internals.desiredImage.sampleImageId).toBe('group:20');
+    expect(volume.dimensionGroupNumber).toBe(1);
+  });
+
   it('takes the first image id of the viewport when the viewport gives no volume id', () => {
     viewport.getVolumeId = () => undefined;
 
@@ -175,5 +193,143 @@ describe('ONNXSegmentationController sample image of a volume view', () => {
     expect(getImageIds.mock.calls.every((args) => args.length === 0)).toBe(
       true
     );
+  });
+});
+
+describe('decoding a marker change while a previous inference is outstanding', () => {
+  const originalBitmap = globalThis.createImageBitmap;
+  let controller: ONNXSegmentationController;
+  let records;
+  const pane = (id: string) => ({
+    id,
+    renderingEngineId: 'engine',
+    element: document.createElement('div'),
+    getCurrentImageId: () => 'one',
+    getViewReferenceId: () => 'one',
+    render: jest.fn(),
+  });
+  let left: ReturnType<typeof pane>;
+  let release: () => void;
+  let publish: jest.Mock;
+  let decode: jest.Mock;
+  const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+  beforeEach(async () => {
+    left = pane('left');
+    records = [1, 2].map((n) => ({
+      annotationUID: 'M' + n,
+      metadata: { toolName: 'MarkerInclude' },
+      data: { handles: { points: [[n, 0, 0]] } },
+    }));
+    controller = new ONNXSegmentationController({
+      getPromptAnnotations: (view) => (Object.is(view, left) ? records : []),
+    });
+    controller.enabled = true;
+    const mask = {
+      width: 3,
+      height: 1,
+      data: Uint8ClampedArray.from([0, 0, 0, 0, 255, 0, 0, 0, 0, 0, 0, 0]),
+    };
+    const result = { masks: { toImageData: () => mask } };
+    publish = jest.fn().mockReturnValue(true);
+    decode = jest
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            release = () => resolve(result);
+          })
+      )
+      .mockResolvedValue(result);
+    jest.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+      clearRect: jest.fn(),
+      putImageData: jest.fn(),
+      fillRect: jest.fn(),
+      drawImage: jest.fn(),
+    } as never);
+    globalThis.createImageBitmap = jest
+      .fn()
+      .mockResolvedValue({ close: jest.fn() });
+    jest
+      .spyOn(LabelmapBaseTool.prototype, 'prepareMask')
+      .mockImplementation((_view, inputs) => ({
+        target: { segmentationId: 'mask', segmentIndex: 1 },
+        needsMask: !!inputs?.annotations.length,
+        dimensions: [3, 1, 1],
+        worldToIndex: (p) => p,
+        publish: (indices) => publish(inputs?.key, indices),
+      }));
+    jest
+      .spyOn(LabelmapBaseTool.prototype, 'runPreview')
+      .mockImplementation(async (_view, compute, apply) => {
+        apply(await compute(new AbortController().signal));
+        return true;
+      });
+    Object.assign(controller, {
+      imageImageData: mask,
+      islandFillOptions: undefined,
+      getActiveSegmentation: () => ({ segmentationId: 'mask' }),
+      sessions: [
+        {
+          imageId: 'one',
+          decoder: { run: decode },
+          imageEmbeddings: {
+            embeddings: { data: [1], type: 'float32', dims: [1] },
+          },
+          canvasPosition: {
+            origin: [0, 0, 0],
+            rightVector: [1, 0, 0],
+            downVector: [0, 1, 0],
+          },
+        },
+      ],
+    });
+    controller.initViewport(left);
+    await tick();
+    expect(decode).toHaveBeenCalledTimes(1);
+  });
+  afterEach(() => {
+    controller.disconnectViewport(left);
+    globalThis.createImageBitmap = originalBitmap;
+    jest.restoreAllMocks();
+  });
+  it.each(['move', 'remove', 'return'])(
+    'only publishes the current mask after a %s',
+    async (action) => {
+      const annotation = records[1];
+      if (action === 'return') {
+        controller.initViewport(pane('right'));
+        controller.initViewport(left);
+      } else {
+        if (action === 'remove') records.pop();
+        else annotation.data.handles.points[0][0] = 0;
+        const type =
+          action === 'remove'
+            ? Enums.Events.ANNOTATION_REMOVED
+            : Enums.Events.ANNOTATION_MODIFIED;
+        eventTarget.dispatchEvent(
+          new CustomEvent(type, { detail: { annotation } })
+        );
+      }
+      release();
+      await tick();
+      expect(decode).toHaveBeenCalledTimes(2);
+      expect(publish).toHaveBeenCalledTimes(1);
+      const key = JSON.stringify(
+        records.map((a) => [
+          a.annotationUID,
+          a.metadata.toolName,
+          a.data.handles.points,
+        ])
+      );
+      expect(publish).toHaveBeenCalledWith(key, new Set([1]));
+    }
+  );
+  it('does not put back a removed mask or start another job after disconnect', async () => {
+    controller.disconnectViewport(left);
+    release();
+    await tick();
+    expect(decode).toHaveBeenCalledTimes(1);
+    expect(publish).not.toHaveBeenCalled();
   });
 });

@@ -1,7 +1,6 @@
 import { expose } from 'comlink';
 import { utilities } from '@cornerstonejs/core';
 import SegmentStatsCalculator from '../utilities/segmentation/SegmentStatsCalculator';
-import { getSegmentLargestBidirectional } from '../utilities/segmentation';
 import vtkImageMarchingSquares from '@kitware/vtk.js/Filters/General/ImageMarchingSquares';
 import vtkDataArray from '@kitware/vtk.js/Common/Core/DataArray';
 import vtkImageData from '@kitware/vtk.js/Common/DataModel/ImageData';
@@ -124,6 +123,7 @@ const computeWorker = {
 
       return {
         contours,
+        sliceIndex,
         polyData: reducedSet,
       };
     }
@@ -294,28 +294,12 @@ const computeWorker = {
     return stats;
   },
   getSegmentLargestBidirectionalInternal: (args) => {
-    const { segmentationInfo, imageInfo, indices, mode, isStack } = args;
-
-    let segmentation;
-    if (!isStack) {
-      ({ segmentation } = computeWorker.getArgsFromInfo(args));
-    } else {
-      ({ segmentation } = computeWorker.getArgsFromInfo({
-        segmentationInfo: segmentationInfo[0],
-      }));
-    }
-
-    return isStack
-      ? computeWorker.calculateBidirectionalStack({
-          segmentationInfo,
-          indices,
-          mode,
-        })
-      : computeWorker.calculateVolumetricBidirectional({
-          segmentation,
-          indices,
-          mode,
-        });
+    if (args.isStack) return computeWorker.calculateBidirectionalStack(args);
+    const { segmentation } = computeWorker.getArgsFromInfo(args);
+    return computeWorker.calculateVolumetricBidirectional({
+      segmentation,
+      indices: args.indices,
+    });
   },
   findLargestBidirectionalFromContours: (
     contours,
@@ -350,9 +334,8 @@ const computeWorker = {
 
     return null;
   },
-  calculateBidirectionalStack: ({ segmentationInfo, indices, mode }) => {
-    const segments = computeWorker.createSegmentsFromIndices(indices);
-    let bidirectionalResults = [];
+  calculateBidirectionalStack: ({ segmentationInfo, indices }) => {
+    const best = new Map();
 
     // Process each slice in the stack
     for (let i = 0; i < segmentationInfo.length; i++) {
@@ -368,16 +351,7 @@ const computeWorker = {
 
       const pixelsPerSlice = dimensions[0] * dimensions[1];
 
-      // Process each segment index
-      for (let segIndex = 1; segIndex < segments.length; segIndex++) {
-        const segment = segments[segIndex];
-
-        if (!segment) {
-          continue;
-        }
-
-        const segmentIndex = segment.segmentIndex;
-
+      for (const segmentIndex of indices) {
         // Skip empty slices
         if (
           computeWorker.isSliceEmptyForSegmentVolume(
@@ -449,13 +423,20 @@ const computeWorker = {
             segmentIndex
           );
 
-        if (bidirectionalResult) {
-          bidirectionalResults.push(bidirectionalResult);
+        const previous = best.get(segmentIndex);
+        if (
+          bidirectionalResult &&
+          (!previous ||
+            bidirectionalResult.maxMajor > previous.maxMajor ||
+            (bidirectionalResult.maxMajor === previous.maxMajor &&
+              bidirectionalResult.maxMinor > previous.maxMinor))
+        ) {
+          best.set(segmentIndex, bidirectionalResult);
         }
       }
     }
 
-    return bidirectionalResults;
+    return Array.from(best.values());
   },
   calculateVolumetricBidirectional: ({ segmentation, indices, mode }) => {
     const { voxelManager, dimensions, origin, direction, spacing } =
@@ -573,12 +554,10 @@ const computeWorker = {
         try {
           // Modify segData for this specific segment directly
           for (let i = 0; i < pixelsPerSlice; i++) {
-            const value = scalarData[i + frameStart];
-            if (value === segmentIndex) {
-              scalars.setValue(i + frameStart, 1);
-            } else {
-              scalars.setValue(i, 0);
-            }
+            scalars.setValue(
+              i + frameStart,
+              Number(scalarData[i + frameStart] === segmentIndex)
+            );
           }
 
           // Create a copy of image data with segment-specific scalars

@@ -138,6 +138,34 @@ describe('SegmentationRenderingEngine', () => {
     expect(viewport.render).toHaveBeenCalledTimes(1);
   });
 
+  it('recovers the next frame after a synchronous display failure', async () => {
+    const viewport = {
+      id: 'recovery',
+      element: document.createElement('div'),
+      render: jest.fn(),
+    };
+    const render = jest
+      .fn()
+      .mockImplementationOnce(() => {
+        throw Error('failed transfer');
+      })
+      .mockResolvedValue(undefined);
+    getEnabledElementByViewportIdMock.mockReturnValue({ viewport });
+    getSegmentationRepresentationsMock.mockReturnValue([
+      { segmentationId: 'mask', type: 'Labelmap' },
+    ]);
+    getSegmentationMock.mockReturnValue({
+      representationData: { Labelmap: {} },
+    });
+    getSegmentationRepresentationDisplayMock.mockReturnValue({ render });
+    segmentationRenderingEngine._triggerRender('recovery');
+    await flushMacrotask();
+    expect(viewport.render).not.toHaveBeenCalled();
+    segmentationRenderingEngine._triggerRender('recovery');
+    await flushMacrotask();
+    expect(viewport.render).toHaveBeenCalledTimes(1);
+  });
+
   describe('frame scheduling', () => {
     let frames: FrameRequestCallback[];
     let rafSpy: jest.SpyInstance;

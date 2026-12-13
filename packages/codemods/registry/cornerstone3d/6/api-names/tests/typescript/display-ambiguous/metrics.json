@@ -1,0 +1,76 @@
+{
+  "cornerstone3d-6-manual": [
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "10",
+        "rule": "segmentation.addSegmentations: move config fields beside segmentationId. Resolve spreads, unknown fields or duplicate keys first"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "11",
+        "rule": "annotation.locking.setAnnotationLocked: use display.setLocked for a user action or display.setReadOnly for application policy"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "12",
+        "rule": "annotation.visibility.setAnnotationVisibility: use display.setVisible({ annotationUID }, visible)"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "13",
+        "rule": "annotation.visibility.setAnnotationVisibility: use display.setVisible({ annotationUID }, visible)"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "14",
+        "rule": "annotation.visibility.setAnnotationVisibility: use display.setVisible({ annotationUID }, visible)"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "6",
+        "rule": "segmentation.config.visibility.setSegmentIndexVisibility: use display.forViewport(viewport). A viewport ID alone cannot identify its rendering engine"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "7",
+        "rule": "segmentation.addSegmentationRepresentations: add the data once with segmentation.addSegmentations. Name its collection and choose representation on the viewport. Convert colorLUTOrIndex to segment colors"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "8",
+        "rule": "segmentation.addSegmentations: move config fields beside segmentationId. Resolve spreads, unknown fields or duplicate keys first"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "9",
+        "rule": "segmentation.addSegmentations: move config fields beside segmentationId. Resolve spreads, unknown fields or duplicate keys first"
+      },
+      "count": 1
+    }
+  ]
+}

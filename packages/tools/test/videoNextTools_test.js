@@ -262,20 +262,10 @@ describe('Tools on a direct next video viewport -- ', () => {
         representation: {
           type: csToolsEnums.SegmentationRepresentations.Contour,
         },
-        config: { segments: { 1: { label: 'Segment 1' } } },
+        segments: { 1: { label: 'Segment 1' } },
       },
     ]);
     annotation.state.addAnnotation(contourAnnotation, next.element);
-    toolsUtilities.contourSegmentation.addContourSegmentationAnnotation(
-      contourAnnotation
-    );
-
-    await segmentation.addSegmentationRepresentations(next.id, [
-      {
-        segmentationId,
-        type: csToolsEnums.SegmentationRepresentations.Contour,
-      },
-    ]);
 
     const drawnContour = (element) =>
       element.querySelector('svg polyline, svg path, svg polygon');

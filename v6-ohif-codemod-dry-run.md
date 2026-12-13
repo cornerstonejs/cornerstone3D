@@ -1,5 +1,52 @@
 # The 6.0 codemod on OHIF Viewers: the dry run
 
+## 13 December 2026, display and editing
+
+The input is a fresh archive of each specified OHIF commit. Both sides of
+each comparison use the **same** Cornerstone sources. These are counts for
+the automatic migration before editing OHIF by hand.
+
+| OHIF commit | Steps | Changed files | Reported rewrites | Manual sites | Review sites | Type errors before → after |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| `db5a0c3e5395e5869d564e7a6b2f89256d70f238`, 6.0 | `api-names` | 7 | 16 | 282 | 6 | 9,878 → 9,865 |
+| `18b95bc298df30c0e421ecd2f0b3bd37e1120b15`, 5.x | All eight | 39 | 32 | 547 | 59 | 9,716 → 9,561 |
+
+Neither run introduced syntax errors. No rewrite was classified as wrong.
+The comparison counts reported rewrites, which only some steps emit. Each
+count of type errors includes the rest of the OHIF project.
+
+- On the 6.0 branch the step introduced **zero** type errors. Of the 282
+  manual sites, 214 are in tests, including spies on obsolete namespaces.
+  Of the remaining 68, 36 are in `SegmentationService.ts`. Move viewport
+  binding and panel queries there before changing the consumers. In TMTV,
+  the old report helper passed the metadata provider and store after the
+  list of annotations. Use `generateRTSSFromAnnotations(annotations, options)`
+  and select the reading and phase before calling it.
+- On 5.x, the full migration exposed **29 new type diagnostics** in changed
+  files. Eight were on changed lines at sites left for manual work, and
+  another 18 on unchanged lines with a report. These involve calls to
+  legacy viewport methods after the types changed and a comparison of
+  viewport type strings. Complete the backend migration before using the
+  viewer. The three unchanged lines without a report need these checks.
+
+| Where | Action |
+| --- | --- |
+| `ViewportWindowLevel.tsx`, call to `getWindowLevelsData` | Check the viewport family before passing the generic viewport to a helper that needs a planar viewport. |
+| `initCineService.ts`, call to `_getVolumeFromViewport` | Check for a planar viewport and use its source volume. Avoid testing for the retired `getAllVolumeIds` method. |
+| `CornerstoneViewportService.ts`, `DISPLAY_SETS_CHANGED` handler | Use `Types.EventTypes.DisplaySetsChangedEvent` and check `detail.sourceChanged` before starting prefetch. Overlays can also trigger the event. |
+
+Run the following from `packages/codemods`. Replace the checkout path
+with a local OHIF repository that contains both commits.
+
+```sh
+node scripts/measure-registry.mjs --ohif /path/to/Viewers --ohif-ref db5a0c3e5395e5869d564e7a6b2f89256d70f238 --steps api-names
+node scripts/measure-registry.mjs --ohif /path/to/Viewers --ohif-ref 18b95bc298df30c0e421ecd2f0b3bd37e1120b15
+```
+
+For the application decisions, see
+[Measurements, segmentations and viewport display](packages/docs/docs/migration-guides/6x/6-display-layer.md)
+and the [API map](packages/docs/docs/migration-guides/6x/3-api-map.md#display-measurement-and-segmentation-apis).
+
 ## The run of 24 November 2026
 
 All eight packages of the 6.0 workflow (the seven steps from 5.x and

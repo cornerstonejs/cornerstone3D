@@ -1,0 +1,304 @@
+import {
+  cache,
+  Enums,
+  eventTarget,
+  geometryLoader,
+  metaData,
+} from '@cornerstonejs/core';
+import {
+  annotation,
+  display,
+  Enums as ToolsEnums,
+  segmentation,
+} from '@cornerstonejs/tools';
+import dcmjs from 'dcmjs';
+import {
+  generateRTSSFromAnnotations,
+  generateRTSSFromRepresentation,
+} from '../src/adapters/Cornerstone3D/RTStruct/RTSS';
+
+const ids = ['testRT:0', 'testRT:1', 'testRT:2'];
+const frame = '1.2.3';
+const lines = (z) => [
+  [1, 2, z],
+  [5, 2, z],
+  [7, 7, z],
+  [6, 8, z],
+];
+const color = [36, 110, 225];
+
+function provider(type, id) {
+  const z = ids.indexOf(id);
+  if (z < 0) return;
+  if (type === Enums.MetadataModules.GENERAL_SERIES)
+    return { seriesInstanceUID: '2' };
+  if (type === Enums.MetadataModules.SOP_COMMON)
+    return { sopClassUID: '1.2.3.5', sopInstanceUID: '2.3.' + z };
+  if (type === 'imagePlaneModule')
+    return {
+      frameOfReferenceUID: frame,
+      imagePositionPatient: [0, 0, z],
+      rowCosines: [1, 0, 0],
+      columnCosines: [0, 1, 0],
+    };
+  if (type === Enums.MetadataModules.STUDY_DATA)
+    return { StudyInstanceUID: '1', PatientID: 'P1' };
+  if (type === 'ImageSopInstanceReference')
+    return [
+      {
+        ReferencedSOPClassUID: '1.2.3.5',
+        ReferencedSOPInstanceUID: '2.3.' + z,
+      },
+    ];
+}
+
+function create(id, data, frameOfReferenceUID = frame) {
+  geometryLoader.createAndCacheGeometry(id, {
+    type: Enums.GeometryType.CONTOUR,
+    geometryData: {
+      id,
+      frameOfReferenceUID,
+      segmentIndex: 1,
+      color,
+      data: data.map((item) => ({
+        type: Enums.ContourType.CLOSED_PLANAR,
+        segmentIndex: 1,
+        color,
+        ...item,
+      })),
+    },
+  });
+  return {
+    segmentationId: id,
+    collectionId: 'plan',
+    readOnly: true,
+    segments: { 1: { color } },
+    representation: {
+      type: ToolsEnums.SegmentationRepresentations.Contour,
+      data: { geometryIds: [id], referencedImageIds: ids },
+    },
+  };
+}
+
+beforeEach(() => metaData.addProvider(provider, 100000));
+afterEach(() => {
+  metaData.removeProvider(provider);
+  display.unload({ collectionId: 'plan' });
+  for (const id of ['rt', 'invalid', 'second']) {
+    if (cache.getGeometry(id)) cache.removeGeometryLoadObject(id);
+  }
+});
+
+it('imports into a signed-off plan with no viewport and exports explicit and inferred image references', () => {
+  const original = lines(0);
+  const input = create('rt', [
+    { points: original, referencedImageId: ids[1] },
+    { points: lines(2) },
+  ]);
+  const onAdd = jest.fn(() => annotation.state.getAllAnnotations().length);
+  eventTarget.addEventListener(ToolsEnums.Events.SEGMENTATION_ADDED, onAdd);
+  try {
+    expect(segmentation.addSegmentations([input])).toBe(true);
+    expect(onAdd.mock.results[0].value).toBe(2);
+  } finally {
+    eventTarget.removeEventListener(
+      ToolsEnums.Events.SEGMENTATION_ADDED,
+      onAdd
+    );
+  }
+  const mask = segmentation.state.getSegmentation('rt');
+  const items = annotation.state.getAnnotations({ collectionId: 'plan' });
+  expect(items.map((a) => a.metadata.referencedImageId)).toEqual([
+    ids[1],
+    ids[2],
+  ]);
+  expect(items[0].data.contour.polyline).not.toBe(original);
+  expect(items[0].data.contour.polyline[0]).not.toBe(original[0]);
+  expect(items[0].isLocked).toBe(false);
+  annotation.state.removeAnnotation(items[0].annotationUID);
+  expect(annotation.state.getAnnotation(items[0].annotationUID)).toBe(items[0]);
+  const dataset = generateRTSSFromRepresentation(mask);
+  expect(dataset.FrameOfReferenceUID).toBe(frame);
+  expect(dataset.ROIContourSequence[0].ROIDisplayColor).toEqual(color);
+  expect(
+    dataset.ROIContourSequence[0].ContourSequence.map(
+      (item) => item.ContourImageSequence[0].ReferencedSOPInstanceUID
+    )
+  ).toEqual(['2.3.1', '2.3.2']);
+});
+
+it('uses the export provider for the header and contour references without saving the provider', () => {
+  const input = create('rt', [{ points: lines(1), referencedImageId: ids[1] }]);
+  segmentation.addSegmentations([input]);
+  const metadataProvider = {
+    get(type, imageId) {
+      if (type === Enums.MetadataModules.RTSS_CONTOUR)
+        return { source: 'site' };
+      if (type === 'ImageSopInstanceReference')
+        return [{ ReferencedSOPInstanceUID: '1.2.34' }];
+      return metaData.get(type, imageId);
+    },
+  };
+  const dataset = generateRTSSFromRepresentation(
+    segmentation.state.getSegmentation('rt'),
+    { metadataProvider, Manufacturer: 'Site viewer' }
+  );
+  const [contour] = dataset.ROIContourSequence[0].ContourSequence;
+  expect(contour.ContourImageSequence[0].ReferencedSOPInstanceUID).toBe(
+    '1.2.34'
+  );
+  expect(dataset.Manufacturer).toBe('Site viewer');
+  expect(dataset._meta.source).toBe('site');
+  expect(dataset).not.toHaveProperty('metadataProvider');
+});
+
+it('uses the series for the study without inventing an image for an off-plane contour', () => {
+  const input = create('rt', [
+    {
+      points: [
+        [1, 2, 0],
+        [1, 3, 0],
+        [1, 3, 4],
+      ],
+    },
+  ]);
+  segmentation.addSegmentations([input]);
+  const dataset = generateRTSSFromRepresentation(
+    segmentation.state.getSegmentation('rt')
+  );
+  expect(dataset.StudyInstanceUID).toBe('1');
+  expect(dataset.ROIContourSequence[0].ContourSequence[0]).not.toHaveProperty(
+    'ContourImageSequence'
+  );
+});
+
+function threshold(toolName, label, shapes, references) {
+  return {
+    metadata: {
+      toolName,
+      viewPlaneNormal: [0, 0, 1],
+      FrameOfReferenceUID: frame,
+      referencedImageId: references[0],
+    },
+    data: {
+      label,
+      handles: { points: shapes[0] },
+      ...(toolName.includes('StartEnd') && {
+        cachedStats: {
+          projectionPoints: shapes,
+          projectionPointsImageIds: references,
+        },
+      }),
+    },
+  };
+}
+
+it('writes and reads back all three threshold shapes without adding a segmentation', () => {
+  const rectangle = (z) => [
+    [1, 2, z],
+    [5, 2, z],
+    [1, 6, z],
+    [5, 6, z],
+  ];
+  const shapes = [
+    threshold('RectangleROIThreshold', 'One plane', [rectangle(0)], [ids[0]]),
+    threshold(
+      'RectangleROIStartEndThreshold',
+      'Two planes',
+      [rectangle(0), rectangle(1)],
+      ids.slice(0, 2)
+    ),
+    threshold(
+      'CircleROIStartEndThreshold',
+      'Disk',
+      [
+        [
+          [2, 3, 2],
+          [2, 5, 2],
+        ],
+      ],
+      [ids[2]]
+    ),
+  ];
+  const before = JSON.stringify(shapes);
+  const dataset = generateRTSSFromAnnotations(shapes, {
+    StructureSetLabel: 'Thresholds',
+  });
+  const { datasetToBuffer, DicomMessage, DicomMetaDictionary } = dcmjs.data;
+  const data = datasetToBuffer(dataset);
+  const decoded = DicomMessage.readFile(
+    data instanceof ArrayBuffer
+      ? data
+      : data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength)
+  );
+  const report = DicomMetaDictionary.naturalizeDataset(decoded.dict);
+  expect(report.StructureSetLabel).toBe('Thresholds');
+  expect(report.StructureSetROISequence.map((s) => s.ROIName)).toEqual([
+    'One plane',
+    'Two planes',
+    'Disk',
+  ]);
+  expect(
+    report.ROIContourSequence.map((s) => Number(s.ReferencedROINumber))
+  ).toEqual([1, 2, 3]);
+  expect(
+    report.RTROIObservationsSequence.map((s) => Number(s.ReferencedROINumber))
+  ).toEqual([1, 2, 3]);
+  const contours = report.ROIContourSequence.map((row) => row.ContourSequence);
+  expect(
+    contours.map((row) =>
+      row.map((shape) => shape.ContourImageSequence[0].ReferencedSOPInstanceUID)
+    )
+  ).toEqual([['2.3.0'], ['2.3.0', '2.3.1'], ['2.3.2']]);
+  expect(
+    report.ReferencedSeriesSequence[0].ReferencedInstanceSequence.map(
+      (s) => s.ReferencedSOPInstanceUID
+    )
+  ).toEqual(['2.3.0', '2.3.1', '2.3.2']);
+  expect(contours[0][0].ContourData.map(Number)).toEqual([
+    1, 2, 0, 5, 2, 0, 5, 6, 0, 1, 6, 0,
+  ]);
+  const circle = contours[2][0].ContourData.map(Number);
+  expect(circle.length).toBeGreaterThan(30);
+  expect(circle.length).toBe(3 * Number(contours[2][0].NumberOfContourPoints));
+  for (let i = 0; i < circle.length; i += 3) {
+    expect(circle[i + 2]).toBe(2);
+    expect(Math.hypot(circle[i] - 2, circle[i + 1] - 3)).toBeCloseTo(2, 1);
+  }
+  expect(JSON.stringify(shapes)).toBe(before);
+  expect(display.list('segmentation')).toHaveLength(0);
+});
+
+it('refuses to mix frames or accept a contour from a different segmentation', () => {
+  const a = threshold('RectangleROIThreshold', 'Region', [lines(0)], [ids[0]]);
+  const b = { ...a, metadata: { ...a.metadata, FrameOfReferenceUID: 'other' } };
+  expect(() => generateRTSSFromAnnotations([a, b])).toThrow(
+    /frame of reference/i
+  );
+  const contour = {
+    ...a,
+    data: {
+      ...a.data,
+      segmentation: { segmentationId: 'foreign', segmentIndex: 1 },
+    },
+  };
+  expect(() =>
+    generateRTSSFromAnnotations([contour], {
+      segmentation: { segmentationId: 'local', segments: { 1: {} } },
+    })
+  ).toThrow(/different segmentation/i);
+});
+
+it('validates the entire batch before attaching the first contour', () => {
+  const good = create('second', [{ points: lines(0) }]);
+  const bad = create(
+    'invalid',
+    [{ points: lines(0), referencedImageId: ids[0] }],
+    '4.5.6'
+  );
+  expect(() => segmentation.addSegmentations([good, bad])).toThrow(
+    /frame of reference/
+  );
+  expect(annotation.state.getAllAnnotations()).toHaveLength(0);
+  expect(segmentation.state.getSegmentation('second')).toBeUndefined();
+});

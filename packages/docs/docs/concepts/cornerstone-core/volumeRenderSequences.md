@@ -288,7 +288,7 @@ sequenceDiagram
     participant Upd as performVolumeLabelmapUpdate
     participant Tex as labelmap texture
 
-    App->>Seg: addSegmentationRepresentations(viewportId, [labelmap])
+    App->>Seg: addSegmentations([labelmap])
     Seg->>Plan: mountVolumeLabelmap()
     Plan->>Store: getOrCreateLabelmapVolume(layer), tagLabelmapVolume(volume)
     Store->>LV: reductionStatistic = foregroundMajority

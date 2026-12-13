@@ -34,18 +34,18 @@ type GetSegmentation = (segmentationId: string) => Segmentation | undefined;
  */
 function getActiveLayerImageId(
   segmentation: Segmentation | undefined,
-  activeSegmentIndex: string | undefined,
+  activeSegmentIndex: number | undefined,
   labelmapImageIds: string[]
 ): string | undefined {
-  const activeLayerImageIds =
-    segmentation && activeSegmentIndex
-      ? getLabelmapForSegment(segmentation, Number(activeSegmentIndex))
-          ?.imageIds
-      : undefined;
-
-  return activeLayerImageIds
-    ? labelmapImageIds.find((imageId) => activeLayerImageIds.includes(imageId))
-    : undefined;
+  const map = segmentation?.representationData?.Labelmap;
+  const layer =
+    segmentation &&
+    activeSegmentIndex &&
+    (getLabelmapForSegment(segmentation, activeSegmentIndex) ??
+      map?.labelmaps?.[map.primaryLabelmapId]);
+  // Another layer may cover this image even when the selected one does not.
+  if (!layer?.imageIds?.length) return labelmapImageIds[0];
+  return labelmapImageIds.find((imageId) => layer.imageIds.includes(imageId));
 }
 
 class LabelmapImageReferenceResolver {
@@ -182,7 +182,7 @@ class LabelmapImageReferenceResolver {
    * legacy 3D viewport, whose scan found no image.
    */
   updateLabelmapSegmentationImageReferences(
-    viewportId: string,
+    viewportId: string | Types.IViewport,
     segmentationId: string
   ): string | undefined {
     const segmentation = this.getSegmentation(segmentationId);
@@ -199,7 +199,10 @@ class LabelmapImageReferenceResolver {
       return;
     }
 
-    const enabledElement = getEnabledElementByViewportId(viewportId);
+    const enabledElement =
+      typeof viewportId === 'string'
+        ? getEnabledElementByViewportId(viewportId)
+        : { viewport: viewportId };
     if (
       !enabledElement ||
       typeof (enabledElement.viewport as PlanarViewport).getCurrentImageId !==
@@ -329,10 +332,13 @@ class LabelmapImageReferenceResolver {
   }
 
   getCurrentLabelmapImageIdsForViewport(
-    viewportId: string,
+    viewportId: string | Types.IViewport,
     segmentationId: string
   ): string[] | undefined {
-    const enabledElement = getEnabledElementByViewportId(viewportId);
+    const enabledElement =
+      typeof viewportId === 'string'
+        ? getEnabledElementByViewportId(viewportId)
+        : { viewport: viewportId };
 
     if (!enabledElement) {
       return;
@@ -375,9 +381,7 @@ class LabelmapImageReferenceResolver {
       this.stackLabelmapImageIdReferenceMap.set(segmentationId, new Map());
     }
 
-    const activeSegmentIndex = Object.keys(segmentation.segments).find(
-      (segmentIndex) => segmentation.segments[segmentIndex].active
-    );
+    const { activeSegmentIndex } = segmentation;
     const activeImageId = getActiveLayerImageId(
       segmentation,
       activeSegmentIndex,
@@ -392,10 +396,13 @@ class LabelmapImageReferenceResolver {
   }
 
   getCurrentLabelmapImageIdForViewport(
-    viewportId: string,
+    viewportId: string | Types.IViewport,
     segmentationId: string
   ): string | undefined {
-    const enabledElement = getEnabledElementByViewportId(viewportId);
+    const enabledElement =
+      typeof viewportId === 'string'
+        ? getEnabledElementByViewportId(viewportId)
+        : { viewport: viewportId };
 
     if (!enabledElement) {
       return;
@@ -420,22 +427,18 @@ class LabelmapImageReferenceResolver {
     }
 
     const segmentation = this.getSegmentation(segmentationId);
-    const activeSegmentIndex = segmentation
-      ? Object.keys(segmentation.segments).find(
-          (segmentIndex) => segmentation.segments[segmentIndex].active
-        )
-      : undefined;
+    const activeSegmentIndex = segmentation?.activeSegmentIndex;
     const activeImageId = getActiveLayerImageId(
       segmentation,
       activeSegmentIndex,
       currentImageIds
     );
 
-    return activeImageId ?? currentImageIds[0];
+    return activeImageId;
   }
 
   getStackSegmentationImageIdsForViewport(
-    viewportId: string,
+    viewportId: string | Types.IViewport,
     segmentationId: string
   ): string[] {
     const segmentation = this.getSegmentation(segmentationId);
@@ -448,7 +451,10 @@ class LabelmapImageReferenceResolver {
       viewportId,
       segmentationId
     );
-    const enabledElement = getEnabledElementByViewportId(viewportId);
+    const enabledElement =
+      typeof viewportId === 'string'
+        ? getEnabledElementByViewportId(viewportId)
+        : { viewport: viewportId };
     const imageIds =
       (
         enabledElement?.viewport as PlanarViewport | undefined
@@ -506,7 +512,7 @@ class LabelmapImageReferenceResolver {
    * against every labelmap image.
    */
   private updateAllLabelmapSegmentationImageReferences(
-    viewportId: string,
+    viewportId: string | Types.IViewport,
     segmentationId: string
   ): void {
     const segmentation = this.getSegmentation(segmentationId);
@@ -524,7 +530,10 @@ class LabelmapImageReferenceResolver {
     }
 
     const labelmapImageIds = this.getLabelmapImageIds(representationData);
-    const enabledElement = getEnabledElementByViewportId(viewportId);
+    const enabledElement =
+      typeof viewportId === 'string'
+        ? getEnabledElementByViewportId(viewportId)
+        : { viewport: viewportId };
     if (!enabledElement || !labelmapImageIds?.length) {
       return;
     }

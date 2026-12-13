@@ -1,170 +1,69 @@
 ---
 id: config
-title: Config
-summary: Multi-level styling system for segmentation visualizations, with a hierarchy that ranges from global settings to segment-specific properties like color, outline, and fill
+title: Styles and colors
+summary: Configure segmentation styles, colors, visibility and highlights per viewport.
 ---
 
-# Configuration
+# Segmentation styles and colors
 
-In version 2.x, segmentation configurations are managed through a unified style system that can be applied at different levels of specificity using a specifier object.
+Use `display` for all viewports and `display.forViewport` for one viewport.
+Here the shared labelmap opacity is 35%. One lesion is blue and outlined
+more strongly on the comparison pane.
 
-## Style System
+```ts
+import { display } from '@cornerstonejs/tools';
 
-Styles can be applied at multiple levels:
+const view = display.forViewport(viewport);
+const liver = { segmentationId: 'liver' };
+const lesion = { ...liver, segmentIndex: 2 };
 
-- Global styles for all segmentations
-- Type-specific styles (e.g., all Labelmaps)
-- Viewport-specific styles
-- Segmentation-specific styles
-- Segment-specific styles
-
-The style configuration object structure depends on the representation type:
-
-```js
-// Labelmap Style Example
-{
-  renderFill: true,
-  renderOutline: true,
-  outlineWidth: 3,
-  fillAlpha: 0.7,
-  outlineAlpha: 0.9
-}
-
-// Contour Style Example
-{
-  renderFill: true,
-  renderOutline: true,
-  outlineWidth: 2
-}
-
-// Surface Style Example
-{
-  renderFill: true,
-  fillAlpha: 0.7
-}
+display.setStyle('Labelmap', { fillAlpha: 0.35 });
+view.setStyle(lesion, { color: [75, 145, 242] });
+view.setStyle(lesion, { outlineWidth: 3 }, 'Labelmap');
+const labelmapStyle = view.getStyle(lesion, 'Labelmap');
 ```
 
-## Style API
+A representation name sets defaults for a representation. A target
+selects a collection, a segmentation or a single segment. Supply a third
+argument for settings specific to one representation of that target.
 
-The new style API uses a specifier object to target specific configurations:
+## Style hierarchy
 
-```js
-import { segmentation } from '@cornerstonejs/tools';
+Cornerstone starts from the representation defaults. It applies shared
+settings, then viewport settings. At each level it applies representation
+settings first, followed by collection, segmentation and segment settings
+in that order. A target's representation-specific settings override that
+target's general settings for the same property.
 
-// Get style for a specific context
-const style = segmentation.getStyle({
-  viewportId: 'viewport1', // optional
-  segmentationId: 'segmentation1', // optional
-  type: Enums.SegmentationRepresentations.Labelmap, // required
-  segmentIndex: 1, // optional
-});
-
-// Set style for a specific context
-segmentation.setStyle(
-  {
-    viewportId: 'viewport1',
-    segmentationId: 'segmentation1',
-    type: Enums.SegmentationRepresentations.Labelmap,
-  },
-  {
-    renderFill: true,
-    renderOutline: true,
-    outlineWidth: 3,
-  }
-);
-
-// Reset to global style
-segmentation.resetToGlobalStyle();
-
-// Check if a context has custom style
-const hasCustomStyle = segmentation.hasCustomStyle({
-  viewportId: 'viewport1',
-  segmentationId: 'segmentation1',
-  type: Enums.SegmentationRepresentations.Labelmap,
-});
+```ts
+view.setStyle(liver, { renderOutline: true }, 'Contour');
+view.setStyle(lesion, null, 'Labelmap');
+view.setHighlight(lesion, { fillAlpha: 0.9 });
+view.setHighlight(lesion, null);
 ```
 
-### Inactive Segmentations
+Use `null` to remove a style. Use `view.resetStyles()` to reset all local
+styles and keep visibility and scope. Highlights are temporary. They are
+excluded from `getStyle` and presentation snapshots.
 
-The rendering of inactive segmentations is now controlled per viewport:
+## Color management
 
-```js
-// Set whether to render inactive segmentations in a viewport
-segmentation.setRenderInactiveSegmentations('viewport1', true);
+For a persistent color on a segment use `segmentation.updateSegment`.
+The view can override it for comparison. Read `view.getSegmentColor(lesion)`
+for the resolved color and `display.defaultSegmentColor(2)` for the default
+at index 2. When importing a palette, give each segment its color in
+[the segmentation input](./state.md).
 
-// Get whether inactive segmentations are rendered in a viewport
-const renderInactive = segmentation.getRenderInactiveSegmentations('viewport1');
+## Visibility and inactive segmentations
+
+```ts
+view.setVisible(liver, false);
+view.setVisible(liver, null);
+view.update({ renderInactiveSegmentations: false });
 ```
 
-## Color Management
-
-The color API has been updated to be viewport-specific and use more consistent naming:
-
-```js
-import { segmentation } from '@cornerstonejs/tools';
-
-// Add a new color LUT
-const colorLUTIndex = segmentation.addColorLUT(colorLUT);
-
-// Set color LUT for a segmentation in a viewport
-segmentation.setColorLUT('viewport1', 'segmentation1', colorLUTIndex);
-
-// Get color for a specific segment
-const color = segmentation.getSegmentIndexColor(
-  'viewport1',
-  'segmentation1',
-  segmentIndex
-);
-
-// Set color for a specific segment
-segmentation.setSegmentIndexColor(
-  'viewport1',
-  'segmentation1',
-  segmentIndex,
-  [255, 0, 0, 255] // RGBA color
-);
-```
-
-### Style Hierarchy
-
-Styles are applied in the following order of precedence (highest to lowest):
-
-1. Segment-specific style (when segmentIndex is provided)
-2. Viewport-specific style (when viewportId is provided)
-3. Segmentation-specific style (when segmentationId is provided)
-4. Type-specific style (when only type is provided)
-5. Global style
-
-Example:
-
-```js
-// Set global style for all labelmaps
-segmentation.setStyle(
-  { type: Enums.SegmentationRepresentations.Labelmap },
-  { renderOutline: true }
-);
-
-// Override style for a specific viewport
-segmentation.setStyle(
-  {
-    viewportId: 'viewport1',
-    type: Enums.SegmentationRepresentations.Labelmap,
-  },
-  { renderOutline: false }
-);
-
-// Set style for a specific segment
-segmentation.setStyle(
-  {
-    viewportId: 'viewport1',
-    segmentationId: 'segmentation1',
-    type: Enums.SegmentationRepresentations.Labelmap,
-    segmentIndex: 1,
-  },
-  { outlineWidth: 5 }
-);
-```
-
-:::note Tip
-For detailed information about available style options for each representation type, refer to the API documentation.
-:::
+Hiding the parent leaves segment eyes intact. Disabling inactive
+segmentations suppresses inactive labelmaps and contours. Inspect
+`view.list('segment')` for the rows that belong in the panel and
+`view.inspect(lesion)?.reason` to explain a hidden item. See
+[active segmentation](./active.md) and [locking](./locking.md).

@@ -1,116 +1,120 @@
-import { utilities, getWebWorkerManager } from '@cornerstonejs/core';
-import { triggerWorkerProgress } from './utilsForWorker';
+import {
+  utilities,
+  getWebWorkerManager,
+  type Types,
+} from '@cornerstonejs/core';
+import {
+  getSegmentationDataForWorker,
+  prepareVolumeStrategyDataForWorker,
+  triggerWorkerProgress,
+} from './utilsForWorker';
 import { WorkerTypes } from '../../enums';
-import type {
-  LabelmapSegmentationDataStack,
-  NamedStatistics,
-} from '../../types';
 import { registerComputeWorker } from '../registerComputeWorker';
-import createMergedLabelmapForIndex from './createMergedLabelmapForIndex';
-import { getSegmentation } from '../../stateManagement/segmentation/getSegmentation';
-import getOrCreateSegmentationVolume from './getOrCreateSegmentationVolume';
-import { getReferenceVolumeForSegmentation } from './getReferenceVolumeForSegmentation';
+
+type Grid = Pick<
+  Types.IImageVolume,
+  'dimensions' | 'origin' | 'spacing' | 'direction'
+>;
+
+function geometry(imageData: Types.IImageVolume['imageData']): Grid {
+  return {
+    dimensions: imageData.getDimensions(),
+    spacing: imageData.getSpacing(),
+    origin: imageData.getOrigin(),
+    direction: imageData.getDirection(),
+  };
+}
+
+function sameGrid(a: Grid, b: Grid) {
+  return (
+    utilities.isEqual(a.dimensions, b.dimensions) &&
+    utilities.isEqual(a.direction, b.direction) &&
+    utilities.isEqual(a.spacing, b.spacing) &&
+    utilities.isEqual(a.origin, b.origin)
+  );
+}
 
 /**
- * Get the TMTV for a segmentation.
- *
- * @param segmentationIds - The segmentation IDs. If there are multiple, a merged
- * labelmap will get created first for that segmentIndex
- * @param segmentIndex - The segment index to get TMTV for.
- * @returns The TMTV.
+ * Calculate total metabolic tumor volume (mL) and total lesion glycolysis.
+ * Select the label on its own layer in each mask. Count overlaps once.
+ * The optional viewport selects the dimension group for both masks and PET.
  */
-async function computeMetabolicStats({
+export async function computeMetabolicStats({
   segmentationIds,
   segmentIndex,
+  viewport,
 }: {
-  segmentationIds: string[];
+  segmentationIds: readonly string[];
   segmentIndex: number;
-}): Promise<NamedStatistics | { [segmentIndex: number]: NamedStatistics }> {
-  registerComputeWorker();
-
-  triggerWorkerProgress(WorkerTypes.COMPUTE_STATISTICS, 0);
-
-  const segmentation = getSegmentation(segmentationIds[0]);
-  const { imageIds: segImageIds } = segmentation.representationData
-    .Labelmap as LabelmapSegmentationDataStack;
-
-  const isValidVolume = utilities.isValidVolume(segImageIds);
-
-  if (!isValidVolume) {
-    throw new Error('Invalid volume - TMTV cannot be calculated');
-  }
-
-  const stats = await calculateForVolume({
-    segmentationIds,
-    segmentIndex,
-  });
-
-  return stats;
-}
-
-async function calculateForVolume({ segmentationIds, segmentIndex }) {
-  // create volume from segmentationIds
-
-  const labelmapVolumes = segmentationIds.map((id) => {
-    return getOrCreateSegmentationVolume(id);
-  });
-
-  const mergedLabelmap = createMergedLabelmapForIndex(
-    labelmapVolumes,
-    segmentIndex
-  );
-
-  if (!mergedLabelmap) {
-    throw new Error('Invalid volume - TMTV cannot be calculated');
-  }
-
-  const { imageData, dimensions, direction, origin, voxelManager } =
-    mergedLabelmap;
-
-  const spacing = imageData.getSpacing();
-  const segmentationScalarData = voxelManager.getCompleteScalarDataArray();
-
-  const segmentationInfo = {
-    scalarData: segmentationScalarData,
-    dimensions,
-    spacing,
-    origin,
-    direction,
-  };
-
-  const referenceVolume = getReferenceVolumeForSegmentation(segmentationIds[0]);
-
-  const imageInfo = {
-    dimensions: referenceVolume.dimensions,
-    spacing: referenceVolume.spacing,
-    origin: referenceVolume.origin,
-    direction: referenceVolume.direction,
-    scalarData: referenceVolume.voxelManager.getCompleteScalarDataArray(),
-  };
-
+  viewport?: Types.IViewport;
+}): Promise<{ tmtv: number; tlg: number }> {
   if (
-    imageInfo.scalarData.length === 0 ||
-    segmentationInfo.scalarData.length === 0
-  ) {
-    return {
-      [segmentIndex]: {
-        name: 'TMTV',
-        value: 0,
-      },
-    };
-  }
-  const stats = await getWebWorkerManager().executeTask(
-    'compute',
-    'computeMetabolicStats',
-    {
-      segmentationInfo,
-      imageInfo,
+    !segmentationIds.length ||
+    !Number.isSafeInteger(segmentIndex) ||
+    segmentIndex < 1
+  )
+    throw new Error('Expected a segmentation and a positive segment index');
+
+  let union: Uint8Array;
+  let intensities: Types.IImageVolume['voxelManager'];
+  let imageInfo: Grid & { scalarData: ArrayLike<number> };
+  for (const id of new Set(segmentationIds)) {
+    const [task] =
+      getSegmentationDataForWorker(id, segmentIndex, viewport, 'individual') ??
+      [];
+    const data =
+      task?.reconstructableVolume &&
+      prepareVolumeStrategyDataForWorker(task.operationData);
+    if (
+      !data?.segmentationVoxelManager ||
+      !data.imageVoxelManager ||
+      !data.imageData
+    )
+      throw new Error('Missing labelmap or source volume for ' + id);
+    const grid = geometry(data.segmentationImageData);
+    const reference = geometry(data.imageData);
+    if (
+      !sameGrid(grid, reference) ||
+      (imageInfo && !sameGrid(imageInfo, reference))
+    ) {
+      throw new Error(
+        'Metabolic statistics require masks and source images on the same grid'
+      );
     }
-  );
-
-  triggerWorkerProgress(WorkerTypes.COMPUTE_STATISTICS, 100);
-
-  return stats;
+    if (intensities && intensities !== data.imageVoxelManager) {
+      throw new Error(
+        'Metabolic statistics require the same source for every mask'
+      );
+    }
+    if (!imageInfo) {
+      intensities = data.imageVoxelManager;
+      const values = data.imageVoxelManager.getCompleteScalarDataArray();
+      imageInfo = { ...reference, scalarData: values };
+      union = new Uint8Array(values.length);
+    }
+    const selected = task.operationData.selection.volume(
+      data.segmentationVoxelManager.getCompleteScalarDataArray(),
+      data.segmentationImageData
+    );
+    if (!selected?.length || selected.length !== union.length)
+      throw new Error('Incomplete data for ' + id);
+    for (let i = 0; i < union.length; i++)
+      if (selected[i] === segmentIndex) union[i] = 1;
+  }
+  // This is worker input, never a registered volume. Concurrent requests can
+  // use different dimensions or phases without replacing another job's data.
+  registerComputeWorker();
+  triggerWorkerProgress(WorkerTypes.COMPUTE_STATISTICS, 0);
+  try {
+    return await getWebWorkerManager().executeTask(
+      'compute',
+      'computeMetabolicStats',
+      {
+        segmentationInfo: { ...imageInfo, scalarData: union },
+        imageInfo,
+      }
+    );
+  } finally {
+    triggerWorkerProgress(WorkerTypes.COMPUTE_STATISTICS, 100);
+  }
 }
-
-export { computeMetabolicStats };

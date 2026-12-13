@@ -19,8 +19,6 @@ const {
 
 const { Events } = csToolsEnums;
 
-const { addSegmentationRepresentations } = segmentation;
-
 const { fakeMetaDataProvider, compareImages } = testUtils;
 
 const renderingEngineId = 'renderingEngineId-stackSegmentation_test';
@@ -123,13 +121,6 @@ describe('Stack Segmentation Rendering:', () => {
           cornerstone: cornerstone3D,
         });
 
-        addSegmentationRepresentations(viewportId1, [
-          {
-            segmentationId,
-            type: csToolsEnums.SegmentationRepresentations.Labelmap,
-          },
-        ]);
-
         renderingEngine.render();
       });
     } catch (e) {
@@ -225,19 +216,6 @@ describe('Stack Segmentation Rendering:', () => {
                 imageIds: [segImage2.imageId],
               },
             },
-          },
-        ]);
-
-        addSegmentationRepresentations(viewportId1, [
-          {
-            segmentationId,
-            type: csToolsEnums.SegmentationRepresentations.Labelmap,
-          },
-        ]);
-        addSegmentationRepresentations(viewportId1, [
-          {
-            segmentationId: segmentationId2,
-            type: csToolsEnums.SegmentationRepresentations.Labelmap,
           },
         ]);
 
@@ -376,13 +354,6 @@ describe('Stack Segmentation Rendering:', () => {
           segmentationImageIds: [segImage1.imageId],
           cornerstone: cornerstone3D,
         });
-
-        addSegmentationRepresentations(viewportId1, [
-          {
-            segmentationId,
-            type: csToolsEnums.SegmentationRepresentations.Labelmap,
-          },
-        ]);
 
         segmentation.segmentIndex.setActiveSegmentIndex(segmentationId, 2);
 

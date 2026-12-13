@@ -7,7 +7,11 @@ export default defineConfig({
   // imports: Vite would find it only when the worker loads, optimize it then
   // and reload the page, and the worker of a cold run never answered.
   optimizeDeps: {
-    include: ['@kitware/vtk.js/Filters/General/ImageMarchingSquares'],
+    include: [
+      '@kitware/vtk.js/Filters/General/ImageMarchingSquares',
+      'itk-wasm',
+      '@itk-wasm/morphological-contour-interpolation',
+    ],
   },
   resolve: {
     alias: {

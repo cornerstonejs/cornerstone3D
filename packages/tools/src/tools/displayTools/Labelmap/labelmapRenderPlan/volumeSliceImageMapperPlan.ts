@@ -1,7 +1,6 @@
 import type { Types } from '@cornerstonejs/core';
 import type { ViewportLabelmapRenderMode } from '../../../../stateManagement/segmentation/helpers/getViewportLabelmapRenderMode';
 import type { Segmentation } from '../../../../types/SegmentationStateTypes';
-import { triggerSegmentationDataModified } from '../../../../stateManagement/segmentation/triggerSegmentationEvents';
 import {
   addVolumeLabelmapImageMapperActors,
   getVolumeLabelmapImageMapperRepresentationUIDs,
@@ -107,7 +106,6 @@ async function mountVolumeLabelmapImageMapper({
     segmentationId,
     outlineAtImageEdges,
   });
-  triggerSegmentationDataModified(segmentationId);
 }
 
 export { createVolumeSliceImageMapperPlan };

@@ -21,7 +21,12 @@ export default function checkOrientation(
 
   const iopRaw =
     sharedImageOrientationPatient ||
-    PerFrameFunctionalGroups.PlaneOrientationSequence.ImageOrientationPatient;
+    PerFrameFunctionalGroups?.PlaneOrientationSequence?.ImageOrientationPatient;
+
+  // With no orientation, the SEG frames are on the source pixel grid (PS3.3 A.51.5.1).
+  if (!iopRaw) {
+    return 'Planar';
+  }
 
   // ImageOrientationPatient can arrive as DICOM DS strings (e.g. from DICOMweb
   // JSON metadata) while validOrientations are numeric source cosines. isEqual

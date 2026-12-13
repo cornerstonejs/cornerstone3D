@@ -42,9 +42,7 @@ const toolGroupId = 'MY_TOOLGROUP_ID';
 // ======== Set up page ======== //
 setTitleAndDescription(
   'Labelmap Edit With Contour',
-  'Here we demonstrate editing of a labelmap with contour tools.  Start inside the ' +
-    'labelmap area to extend it, and have the contour extend outside.  Then hit e to edit ' +
-    'the labelmap data'
+  'Draw a closed contour and press Enter to apply it. Start inside a segment and cross its border to extend it. Press Escape to cancel.'
 );
 
 const size = '32vw';
@@ -111,19 +109,16 @@ async function run() {
   // Init Cornerstone and related libraries
   await initDemo();
 
-  cornerstoneTools.addTool(
-    cornerstoneTools.PlanarFreehandContourSegmentationTool
-  );
+  cornerstoneTools.addTool(cornerstoneTools.LabelMapEditWithContourTool);
 
-  // Define tool groups to add the segmentation display tool to
   const toolGroup = ToolGroupManager.createToolGroup(toolGroupId);
 
-  toolGroup.addTool(
-    cornerstoneTools.PlanarFreehandContourSegmentationTool.toolName
-  );
+  toolGroup.addTool(cornerstoneTools.LabelMapEditWithContourTool.toolName, {
+    autoFill: false,
+  });
 
   toolGroup.setToolActive(
-    cornerstoneTools.PlanarFreehandContourSegmentationTool.toolName,
+    cornerstoneTools.LabelMapEditWithContourTool.toolName,
     {
       bindings: [
         {
@@ -174,12 +169,6 @@ async function run() {
       },
     },
   ]);
-
-  segmentation.addRepresentationData({
-    segmentationId,
-    type: csToolsEnums.SegmentationRepresentations.Contour,
-    data: {},
-  });
 
   // Instantiate a rendering engine
   const renderingEngineId = 'myRenderingEngine';
@@ -243,43 +232,24 @@ async function run() {
     )
   );
 
-  const segMap = (segmentationId: string) => ({
-    [viewportId1]: [
-      {
-        segmentationId,
-      },
-    ],
-    [viewportId2]: [
-      {
-        segmentationId,
-      },
-    ],
-    [viewportId3]: [
-      {
-        segmentationId,
-      },
-    ],
-  });
-
-  await segmentation.addLabelmapRepresentationToViewportMap(
-    segMap(segmentationId)
-  );
-  await segmentation.addContourRepresentationToViewportMap(
-    segMap(segmentationId)
-  );
-
   // Render the image
   renderingEngine.render();
 
   elements.forEach((element) =>
     element.addEventListener(csToolsEnums.Events.KEY_DOWN, (evt) => {
       const { key, element } = evt.detail;
+      const { viewport } = getEnabledElement(element);
       if (key === 'Escape') {
-        console.warn('Hello reject current bindings');
-        cornerstoneTools.cancelActiveManipulations(element);
+        cornerstoneTools.display.forViewport(viewport).cancel();
       } else if (key === 'Enter') {
-        const { viewport } = getEnabledElement(element);
-        cornerstoneTools.BrushTool.viewportContoursToLabelmap(viewport);
+        cornerstoneTools.BrushTool.viewportContoursToLabelmap(viewport, {
+          annotationFilter: (annotations) =>
+            annotations.filter(
+              (item) =>
+                item.metadata.toolName ===
+                cornerstoneTools.LabelMapEditWithContourTool.toolName
+            ),
+        });
       }
     })
   );

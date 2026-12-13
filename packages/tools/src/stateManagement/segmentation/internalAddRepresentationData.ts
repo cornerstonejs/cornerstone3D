@@ -3,12 +3,7 @@ import type { ContourSegmentationData } from '../../types/ContourTypes';
 import type { SurfaceSegmentationData } from '../../types/SurfaceTypes';
 import { getSegmentation } from './getSegmentation';
 import SegmentationRepresentations from '../../enums/SegmentationRepresentations';
-import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
-
-const cs3dLogger = cornerstoneUtilities.logger.toolsLog.getLogger(
-  'stateManagement.segmentation.internalAddRepresentationData'
-);
-
+import { updateSegmentations } from './updateSegmentations';
 type SegmentationData =
   | LabelmapSegmentationData
   | ContourSegmentationData
@@ -47,34 +42,30 @@ function internalAddRepresentationData({
     throw new Error(`Segmentation ${segmentationId} not found`);
   }
 
-  if (segmentation.representationData[type]) {
-    cs3dLogger.warn(
-      `Representation data of type ${type} already exists for segmentation ${segmentationId}, overwriting it.`
-    );
+  if (!Object.values(SegmentationRepresentations).includes(type))
+    throw new Error('Invalid representation type ' + type);
+  if (data) Object.assign(segmentation.representationData, { [type]: data });
+}
 
-    // update the representation data class
-  }
-
-  switch (type) {
-    case SegmentationRepresentations.Labelmap:
-      if (data) {
-        segmentation.representationData[type] =
-          data as LabelmapSegmentationData;
-      }
-      break;
-    case SegmentationRepresentations.Contour:
-      if (data) {
-        segmentation.representationData[type] = data as ContourSegmentationData;
-      }
-      break;
-    case SegmentationRepresentations.Surface:
-      if (data) {
-        segmentation.representationData[type] = data as SurfaceSegmentationData;
-      }
-      break;
-    default:
-      throw new Error(`Invalid representation type ${type}`);
-  }
+/** A caller replacing data performs an edit. The internal cache fill above
+ * is separate so a viewer can also render a derived surface on read-only data. */
+export function addRepresentationData({
+  segmentationId,
+  type,
+  data,
+}: AddRepresentationData): boolean {
+  if (!Object.values(SegmentationRepresentations).includes(type))
+    throw new Error('Invalid representation type ' + type);
+  const mask = getSegmentation(segmentationId);
+  if (!mask || !data) return false;
+  return updateSegmentations([
+    {
+      segmentationId,
+      payload: {
+        representationData: { ...mask.representationData, [type]: data },
+      },
+    },
+  ]);
 }
 
 export default internalAddRepresentationData;

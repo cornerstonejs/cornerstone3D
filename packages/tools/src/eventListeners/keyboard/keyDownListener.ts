@@ -1,118 +1,93 @@
-import {
-  getEnabledElement,
-  triggerEvent,
-  utilities,
-} from '@cornerstonejs/core';
+import { getEnabledElement, triggerEvent } from '@cornerstonejs/core';
 import Events from '../../enums/Events';
-import type {
+import getMouseModifier from '../../eventDispatchers/shared/getMouseModifier';
+import type { KeyDownEventDetail } from '../../types/EventTypes';
+
+type Press = Pick<
   KeyDownEventDetail,
-  KeyUpEventDetail,
-} from '../../types/EventTypes';
+  'element' | 'renderingEngineId' | 'viewportId'
+> & { consumed: boolean };
+const pressed = new Map<string, Press>();
+let modifierKey: number | undefined;
 
-interface IKeyDownListenerState {
-  renderingEngineId: string;
-  viewportId: string;
-  key: string | null;
-  keyCode: number | null;
-  element: HTMLDivElement;
-}
-
-const defaultState: IKeyDownListenerState = {
-  //
-  renderingEngineId: undefined,
-  viewportId: undefined,
-  //
-  key: undefined,
-  keyCode: undefined,
-  element: null,
-};
-
-let state: IKeyDownListenerState = {
-  //
-  renderingEngineId: undefined,
-  viewportId: undefined,
-  //
-  key: undefined,
-  keyCode: undefined,
-  element: null,
-};
-
-/**
- * Normalizes the keyboard event and triggers KEY_DOWN event from CornerstoneTools3D events
- * @param evt - DOM Keyboard event
- */
-function keyListener(evt: KeyboardEvent): void {
-  state.element = <HTMLDivElement>evt.currentTarget;
-
-  const enabledElement = getEnabledElement(state.element);
-  const { renderingEngineId, viewportId } = enabledElement;
-
-  state.renderingEngineId = renderingEngineId;
-  state.viewportId = viewportId;
-  state.key = evt.key;
-  state.keyCode = evt.keyCode;
-
-  evt.preventDefault();
-  const eventDetail: KeyDownEventDetail = {
-    renderingEngineId: state.renderingEngineId,
-    viewportId: state.viewportId,
-    element: state.element,
-    key: state.key,
-    keyCode: state.keyCode,
-
-    // detail: evt,
-    // Todo: mouse event points can be used later for placing tools with a key
-    // e.g., putting an arrow/probe/etc. on the mouse position. Another use case
-    // hovering and deleting the tool
-    // points: getMouseEventPoints(evt),
+function detail(
+  { element, renderingEngineId, viewportId }: Press,
+  event: KeyboardEvent
+): KeyDownEventDetail {
+  const { key, keyCode, ctrlKey, shiftKey, altKey, metaKey, repeat } = event;
+  return {
+    element,
+    renderingEngineId,
+    viewportId,
+    key,
+    keyCode,
+    ctrlKey,
+    shiftKey,
+    altKey,
+    metaKey,
+    repeat,
   };
-
-  triggerEvent(eventDetail.element, Events.KEY_DOWN, eventDetail);
-
-  document.addEventListener('keyup', _onKeyUp);
-  document.addEventListener('visibilitychange', _onVisibilityChange);
-
-  // Todo: handle combination of keys
-  state.element.removeEventListener('keydown', keyListener);
 }
 
-/**
- * Whenever the visibility (i.e. tab focus) changes such that the tab is NOT the
- * active tab, reset the modifier key.
- */
-function _onVisibilityChange(): void {
-  document.removeEventListener('visibilitychange', _onVisibilityChange);
-  if (document.visibilityState === 'hidden') {
-    resetModifierKey();
+function code(event: KeyboardEvent) {
+  return event.code || event.key.toLowerCase();
+}
+
+/** A second key can arrive while the first one is held. Listen for release
+ * on the document so moving focus cannot leave a modifier stuck. */
+export default function keyListener(event: KeyboardEvent) {
+  const element = event.currentTarget as HTMLDivElement;
+  const enabled = getEnabledElement(element);
+  if (!enabled) return;
+  const { viewportId, renderingEngineId } = enabled;
+  const id = code(event);
+  const press = {
+    element,
+    viewportId,
+    renderingEngineId,
+    consumed: !!(event.repeat && pressed.get(id)?.consumed),
+  };
+  pressed.set(id, press);
+  modifierKey = getMouseModifier(event);
+  document.addEventListener('keyup', release);
+  document.addEventListener('visibilitychange', visibility);
+  window.addEventListener('blur', reset);
+  if (!triggerEvent(element, Events.KEY_DOWN, detail(press, event)))
+    press.consumed = true;
+  if (press.consumed) {
+    event.preventDefault();
+    event.stopPropagation();
   }
 }
 
-function _onKeyUp(evt: KeyboardEvent): void {
-  const eventDetail: KeyUpEventDetail = {
-    renderingEngineId: state.renderingEngineId,
-    viewportId: state.viewportId,
-    element: state.element,
-    key: state.key,
-    keyCode: state.keyCode,
-    // detail: evt,
-  };
-
-  // Remove our temporary handlers
-  document.removeEventListener('keyup', _onKeyUp);
-  document.removeEventListener('visibilitychange', _onVisibilityChange);
-  state.element.addEventListener('keydown', keyListener);
-
-  // Restore `state` to `defaultState`
-  state = utilities.deepClone(defaultState);
-  triggerEvent(eventDetail.element, Events.KEY_UP, eventDetail);
+function release(event: KeyboardEvent) {
+  const id = code(event);
+  const press = pressed.get(id);
+  if (!press) return;
+  pressed.delete(id);
+  modifierKey = getMouseModifier(event);
+  if (!pressed.size) reset();
+  triggerEvent(press.element, Events.KEY_UP, detail(press, event));
 }
 
-export function getModifierKey(): number | undefined {
-  return state.keyCode;
+function visibility() {
+  if (document.visibilityState === 'hidden') reset();
 }
 
-export function resetModifierKey(): void {
-  state.keyCode = undefined;
+function reset() {
+  pressed.clear();
+  modifierKey = undefined;
+  document.removeEventListener('keyup', release);
+  document.removeEventListener('visibilitychange', visibility);
+  window.removeEventListener('blur', reset);
 }
 
-export default keyListener;
+export function clearKeys(element: HTMLDivElement) {
+  for (const [id, press] of pressed)
+    if (press.element === element) pressed.delete(id);
+  if (!pressed.size) reset();
+}
+
+export function getModifierKey() {
+  return modifierKey;
+}

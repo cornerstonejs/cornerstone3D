@@ -18,6 +18,7 @@ import type {
   VolumeStrategyProvider,
   VolumeStrategyProvisionReason,
 } from '../../helpers/volumeRenderStrategy';
+import { getShownVolume } from '../volumeDimensionGroup';
 import * as lifecycle from '../../helpers/volumeStrategyLifecycle';
 import type { VolumeStrategyHooks } from '../../helpers/volumeStrategyLifecycle';
 import {
@@ -113,6 +114,7 @@ export class VtkVolume3DRenderPath
       imageVolume: payload.imageVolume,
       mapper,
       viewportId: ctx.viewportId,
+      renderingEngineId: ctx.renderingEngineId,
       excludeFromFidelity: isSegmentationOverlayData(
         payload as { reference?: { kind?: string } },
         options
@@ -138,6 +140,11 @@ export class VtkVolume3DRenderPath
       },
       applyViewState: (camera) => {
         this.applyViewState(ctx, camera);
+        lifecycle.applyDimensionGroup(
+          rendering,
+          camera as Volume3DCamera,
+          this.hooks
+        );
       },
       getFrameOfReferenceUID: () => {
         return this.getFrameOfReferenceUID(rendering);
@@ -205,7 +212,9 @@ export class VtkVolume3DRenderPath
   private getImageData(
     rendering: Volume3DVolumeRendering
   ): IImageData | undefined {
-    return buildVolumeImageData(rendering.imageVolume);
+    return buildVolumeImageData(
+      getShownVolume(rendering.imageVolume, rendering)
+    );
   }
 
   private render(

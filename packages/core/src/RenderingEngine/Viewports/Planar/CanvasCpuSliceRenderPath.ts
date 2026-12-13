@@ -36,7 +36,7 @@ import {
   resolvePlanarRenderPathProjection,
 } from './planarRenderPathProjection';
 import { PlanarSliceSampler, getPlanarCpuSliceInputs } from './planarCpuSlice';
-import { getDimensionGroupVolume } from './planarDimensionGroup';
+import { getShownVolume, getRenderVolume } from '../volumeDimensionGroup';
 import type { PlanarCpuSlice, PlanarCpuSliceInputs } from './planarCpuSlice';
 import {
   PlanarCpuSliceCanvas,
@@ -167,7 +167,10 @@ export class CanvasCpuSliceRenderPath
     );
     const compatibilityActor = new CanvasActor(
       {
-        getImageData: () => buildPlanarVolumeImageData(payload.imageVolume),
+        getImageData: () =>
+          buildPlanarVolumeImageData(
+            getShownVolume(payload.imageVolume, ctx.viewport.getViewState())
+          ),
       } as unknown as IViewport,
       payload.imageVolume.imageIds?.length
         ? { imageId: payload.imageVolume.imageIds[0] }
@@ -250,7 +253,9 @@ export class CanvasCpuSliceRenderPath
         });
       },
       getImageData: () => {
-        return buildPlanarVolumeImageData(rendering.imageVolume);
+        return buildPlanarVolumeImageData(
+          getShownVolume(rendering.imageVolume, ctx.viewport.getViewState())
+        );
       },
       render: () => {
         this.render(mount);
@@ -724,7 +729,7 @@ function getCanvasSliceOverlayFrames(
  * dimension group that the viewport shows (`getDimensionGroupVolume`).
  */
 function getCanvasSliceVolume(mount: CpuVolumeSliceMount): IImageVolume {
-  return getDimensionGroupVolume(
+  return getRenderVolume(
     mount.rendering.imageVolume,
     mount.ctx.viewport.getViewState()
   );

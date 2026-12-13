@@ -7,7 +7,11 @@ import getReferencedFrameOfReferenceSequence from './utilities/getReferencedFram
 import getReferencedSeriesSequence from './utilities/getReferencedSeriesSequence';
 import getRTROIObservationsSequence from './utilities/getRTROIObservationsSequence';
 import getStructureSetModule from './utilities/getStructureSetModule';
-import { createInstance, getWriterHeader } from '../../../utilities';
+import {
+  createInstance,
+  getWriterHeader,
+  type WriterHeader,
+} from '../../../utilities';
 import '../../../utilities/referencedMetadataProvider';
 import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
 
@@ -17,28 +21,24 @@ const cs3dLogger = cornerstoneUtilities.logger.adaptersLog.getLogger(
 
 type Segmentation = ToolTypes.Segmentation;
 type RtssModule = Types.RtssModule;
-type NormalModule = Types.NormalModule;
 
 const { generateContourSetsFromLabelmap, AnnotationToPointData } =
   utilities.contours;
 const { MetadataModules } = Enums;
 
-/**
- * Convert handles to RTSS report containing the dcmjs dicom dataset.
- *
- * Note: current WIP and using segmentation to contour conversion,
- * routine that is not fully tested
- *
- * @param segmentation - Cornerstone tool segmentations data
- * @param metadataProvider - Metadata provider
- * @param DicomMetadataStore - metadata store instance
- * @param cs - cornerstone instance
- * @param csTools - cornerstone tool instance
- * @returns Report object containing the dataset
- *
- * @deprecated in favour of generateRTSSFromLabelmap which has options
- *    parameter.
- */
+type RTSSOptions = Partial<WriterHeader> & {
+  /** Choose which phase of a dynamic labelmap to export. */
+  viewport?: Types.IViewport;
+  metadataProvider?: Pick<typeof metaData, 'get'>;
+  predecessorImageId?: string;
+  observerName?: string;
+  interpretedType?: string;
+  StructureSetLabel?: string;
+  /** Additional attributes already present in the instance can be replaced. */
+  [attribute: string]: unknown;
+};
+
+/** @deprecated Use generateRTSSFromLabelmap with a metadataProvider option. */
 export function generateRTSSFromSegmentations(
   segmentation: Segmentation,
   metadataProvider,
@@ -50,136 +50,75 @@ export function generateRTSSFromSegmentations(
   });
 }
 
-/**
- * Generates an RTSS instance given a labelmap segmentations object,
- * plus a set of options to apply.
- * This will convert the RTSS to a contour object first, then will
- * continue running to generate the actual RTSS.
- */
+/** Export committed labels on the selected group, preserving each segment's
+ * identity across the structure, contour and observation sequences. */
 export async function generateRTSSFromLabelmap(
-  segmentations: Segmentation,
-  options
+  segmentation: Segmentation,
+  options: RTSSOptions = {}
 ) {
-  const { metadataProvider = metaData } = options;
-
-  // Convert segmentations to ROIContours
-  const roiContours = [];
-
-  const contourSets = await generateContourSetsFromLabelmap({
-    segmentations,
+  const { metadataProvider = metaData, viewport } = options;
+  const sets = await generateContourSetsFromLabelmap({
+    segmentation,
+    viewport,
   });
+  if (!sets.length)
+    throw new Error('No labelled voxels to export in the selected group');
+  if (!sets[0].metadata.referencedImageId)
+    throw new Error('RTSTRUCT export needs an image from the source series.');
+  const dataset = _initializeDataset(segmentation, sets[0].metadata, options);
 
-  contourSets.forEach((contourSet, segIndex) => {
-    // Check contour set isn't undefined
-    if (contourSet) {
-      const contourSequence = [];
-      contourSet.sliceContours.forEach((sliceContour) => {
-        /**
-         * addContour - Adds a new ROI with related contours to ROIContourSequence
-         *
-         * @param newContour - cornerstoneTools `ROIContour` object
-         *
-         * newContour = {
-         *   name: string,
-         *   description: string,
-         *   contourSequence: array[contour]
-         *   color: array[number],
-         *   metadata: {
-         *       referencedImageId: string,
-         *       FrameOfReferenceUID: string
-         *     }
-         * }
-         *
-         * contour = {
-         *   ContourImageSequence: array[
-         *       { ReferencedSOPClassUID: string, ReferencedSOPInstanceUID: string}
-         *     ]
-         *   ContourGeometricType: string,
-         *   NumberOfContourPoints: number,
-         *   ContourData: array[number]
-         * }
-         */
-        // Note: change needed if support non-planar contour representation is needed
-        const ContourImageSequence = metadataProvider.get(
-          'ImageSopInstanceReference',
-          sliceContour.referencedImageId
+  for (const set of sets) {
+    const { segmentIndex } = set;
+    const segment = segmentation.segments[segmentIndex];
+    const contourSequence: RtssModule['ROIContourSequence'][number]['ContourSequence'] =
+      [];
+    for (const slice of set.sliceContours) {
+      const { referencedImageId } = slice;
+      if (!referencedImageId)
+        throw new Error(
+          'Missing source image for contour on plane ' + slice.sliceIndex
         );
-
-        const { points: polyDataPoints } = sliceContour.polyData;
-
-        sliceContour.contours.forEach((contour, index) => {
-          const ContourGeometricType = contour.type;
-          const NumberOfContourPoints = contour.contourPoints.length;
-          const ContourData = [];
-
-          contour.contourPoints.forEach((point) => {
-            const pointData = polyDataPoints[point];
-            ContourData.push(...pointData.map((v) => v.toFixed(2)));
-          });
-
-          contourSequence.push({
-            ContourImageSequence,
-            ContourGeometricType,
-            NumberOfContourPoints,
-            ContourNumber: index + 1,
-            ContourData,
-          });
+      const ContourImageSequence = metadataProvider.get(
+        'ImageSopInstanceReference',
+        referencedImageId
+      );
+      for (const { type, contourPoints } of slice.contours) {
+        contourSequence.push({
+          ContourImageSequence,
+          ContourGeometricType: type,
+          NumberOfContourPoints: contourPoints.length,
+          ContourNumber: contourSequence.length + 1,
+          ContourData: contourPoints.flatMap((i) =>
+            Array.from(slice.polyData.points[i], (value) => value.toFixed(2))
+          ),
         });
-      });
-
-      const segLabel = contourSet.label || `Segment ${segIndex + 1}`;
-
-      const ROIContour = {
-        name: segLabel,
-        description: segLabel,
-        contourSequence,
-        color: contourSet.color.slice(0, 3),
-        metadata: contourSet.metadata,
-      };
-
-      roiContours.push(ROIContour);
+      }
+      dataset.ReferencedSeriesSequence = getReferencedSeriesSequence(
+        dataset.ReferencedSeriesSequence,
+        slice,
+        options
+      );
     }
-  });
-
-  const dataset = _initializeDataset(
-    segmentations,
-    roiContours[0].metadata,
-    options
-  );
-
-  roiContours.forEach((contour, index) => {
-    const roiContour = {
-      ROIDisplayColor: contour.color || [255, 0, 0],
-      ContourSequence: contour.contourSequence,
-      ReferencedROINumber: index + 1,
-    };
-
-    const segment = segmentations.segments[index + 1];
-    dataset.StructureSetROISequence.push(
-      getStructureSetModule(contour, segment)
-    );
+    dataset.StructureSetROISequence.push(getStructureSetModule(set, segment));
     dataset.RTROIObservationsSequence.push(
-      getRTROIObservationsSequence(segment, index, options)
+      getRTROIObservationsSequence(
+        segment,
+        dataset.ROIContourSequence.length,
+        options
+      )
     );
-
-    dataset.ROIContourSequence.push(roiContour);
-
-    // ReferencedSeriesSequence
-    dataset.ReferencedSeriesSequence = getReferencedSeriesSequence(
-      dataset.ReferencedSeriesSequence,
-      contour.metadata,
-      options
-    );
-
-    // ReferencedFrameOfReferenceSequence
+    dataset.ROIContourSequence.push({
+      ROIDisplayColor: set.color.slice(0, 3),
+      ContourSequence: contourSequence,
+      ReferencedROINumber: segmentIndex,
+    });
     dataset.ReferencedFrameOfReferenceSequence =
       getReferencedFrameOfReferenceSequence(
         dataset.ReferencedFrameOfReferenceSequence,
-        contour.metadata,
+        set.metadata,
         options
       );
-  });
-
+  }
   if (dataset.ReferencedFrameOfReferenceSequence?.length === 1) {
     dataset.FrameOfReferenceUID =
       dataset.ReferencedFrameOfReferenceSequence[0].FrameOfReferenceUID;
@@ -188,97 +127,114 @@ export async function generateRTSSFromLabelmap(
   return dataset;
 }
 
-type SegmentAnnotation = {
-  annotations: ToolTypes.Annotation[];
-  segmentationUID: string;
-  segmentIndex: number;
-  roiContourSequence: ReturnType<typeof AnnotationToPointData.convert>;
-  segment;
-  structureSetModule: ReturnType<typeof getStructureSetModule>;
-};
-
-/**
- * Convert handles to RTSSReport report object containing the dcmjs dicom dataset.
- *
- * Note: The tool data needs to be formatted in a specific way, and currently
- * it is limited to the RectangleROIStartEndTool in the Cornerstone.
- *
- * @param annotations - Array of Cornerstone tool annotation data
- * @param metadataProvider -  Metadata provider
- * @returns Report object containing the dataset
- */
+/** Export standalone threshold regions, or group contour annotations by
+ * segment when their source segmentation is supplied. */
 export function generateRTSSFromAnnotations(
-  segmentations,
-  annotations,
-  options
+  annotations: readonly ToolTypes.Annotation[],
+  {
+    segmentation,
+    ...options
+  }: RTSSOptions & { segmentation?: Segmentation } = {}
 ) {
+  if (!Array.isArray(annotations)) {
+    throw new TypeError(
+      'Pass annotations first, then { segmentation } for stored contours.'
+    );
+  }
+  const frames = new Set(
+    annotations.map((a) => a.metadata?.FrameOfReferenceUID).filter(Boolean)
+  );
+  if (frames.size > 1)
+    throw new Error('Export annotations in one frame of reference at a time.');
+  const exemplar = annotations.find((item) => item.metadata?.referencedImageId)
+    ?.metadata ?? {
+    ...annotations[0]?.metadata,
+    referencedImageId:
+      segmentation?.representationData?.Contour?.referencedImageIds?.[0],
+  };
+  if (!exemplar.referencedImageId) {
+    throw new Error(
+      'RTSTRUCT export needs an image from the source series. Supply referencedImageIds when importing contours.'
+    );
+  }
   const dataset = _initializeDataset(
-    segmentations,
-    annotations[0].metadata,
+    segmentation ?? { label: options.StructureSetLabel ?? 'Annotations' },
+    exemplar,
     options
   );
 
-  const segmentsContour = new Map<string, SegmentAnnotation>();
-
-  annotations.forEach((annotation, index) => {
-    const {
-      data: { segmentation },
-    } = annotation;
-    if (!segmentation) {
+  const bySegment = new Map<
+    number,
+    ReturnType<typeof AnnotationToPointData.convert>
+  >();
+  for (const annotation of annotations) {
+    const owner = annotation.data.segmentation as ToolTypes.SegmentTarget;
+    if (segmentation && !owner) {
       cs3dLogger.warn('Annotation is not a segmentation:', annotation);
-      return;
+      continue;
     }
-    const { segmentationId, segmentIndex } = segmentation;
-    const key = `${segmentationId}:${segmentIndex}`;
-    let segmentAnnotation = segmentsContour.get(key);
-    if (!segmentAnnotation) {
-      const segment = segmentations.segments[segmentIndex];
-      const structureSetModule = getStructureSetModule(annotation, segment);
-      dataset.StructureSetROISequence.push(structureSetModule);
-      dataset.RTROIObservationsSequence.push(
-        getRTROIObservationsSequence(segment, index, options)
+    if (
+      owner &&
+      (!segmentation || owner.segmentationId !== segmentation.segmentationId)
+    ) {
+      throw new Error(
+        'Contour belongs to a different segmentation. Supply its source segmentation.'
       );
-      segmentAnnotation = {
-        ...segmentation,
-        annotations: [],
-        structureSetModule,
-        segment,
-        roiContourSequence: null,
-      };
-      segmentsContour.set(key, segmentAnnotation);
     }
-
-    const roiContourSequence = AnnotationToPointData.convert(
+    const segmentIndex = owner?.segmentIndex ?? bySegment.size + 1;
+    const segment = segmentation
+      ? segmentation.segments[segmentIndex]
+      : {
+          segmentIndex,
+          label: annotation.data.label || `ROI ${segmentIndex}`,
+        };
+    if (!segment) throw new Error('Missing source segment ' + segmentIndex);
+    const contour = AnnotationToPointData.convert(
       annotation,
-      segmentAnnotation.segment,
-      metaData
+      segment,
+      options.metadataProvider ?? metaData
     );
-    if (segmentAnnotation.roiContourSequence) {
-      segmentAnnotation.roiContourSequence.ContourSequence.push(
-        ...roiContourSequence.ContourSequence
-      );
+    const previous = bySegment.get(segmentIndex);
+    if (previous) {
+      previous.ContourSequence.push(...contour.ContourSequence);
     } else {
-      dataset.ROIContourSequence.push(
-        roiContourSequence as unknown as NormalModule
+      const { metadata } = annotation;
+      dataset.StructureSetROISequence.push(
+        getStructureSetModule({ metadata }, segment)
       );
-      segmentAnnotation.roiContourSequence = roiContourSequence;
+      dataset.RTROIObservationsSequence.push(
+        getRTROIObservationsSequence(segment, bySegment.size, options)
+      );
+      dataset.ROIContourSequence.push(contour);
+      bySegment.set(segmentIndex, contour);
     }
 
-    // May update the existing referenced series sequence in place
-    dataset.ReferencedSeriesSequence = getReferencedSeriesSequence(
-      dataset.ReferencedSeriesSequence,
-      annotation.metadata,
-      options
-    );
+    // The series can provide a study reference for contours with no image.
+    // A contour without its own image must omit its ContourImageSequence.
+    const reference = annotation.metadata.referencedImageId
+      ? annotation.metadata
+      : exemplar;
+    const projected = annotation.data.cachedStats?.projectionPointsImageIds;
+    const imageIds =
+      Array.isArray(projected) && projected.some(Boolean)
+        ? projected.filter(Boolean)
+        : [reference.referencedImageId];
+    for (const referencedImageId of imageIds) {
+      dataset.ReferencedSeriesSequence = getReferencedSeriesSequence(
+        dataset.ReferencedSeriesSequence,
+        { referencedImageId },
+        options
+      );
+    }
 
     // ReferencedFrameOfReferenceSequence gets updated for each new sop instance
     dataset.ReferencedFrameOfReferenceSequence =
       getReferencedFrameOfReferenceSequence(
         dataset.ReferencedFrameOfReferenceSequence,
-        annotation.metadata,
+        reference,
         options
       );
-  });
+  }
 
   if (dataset.ReferencedFrameOfReferenceSequence?.length === 1) {
     dataset.FrameOfReferenceUID =
@@ -288,7 +244,11 @@ export function generateRTSSFromAnnotations(
   return dataset;
 }
 
-function _initializeDataset(segmentation: Segmentation, imgMetadata, options) {
+function _initializeDataset(
+  segmentation: Pick<Segmentation, 'label'>,
+  imgMetadata,
+  options: RTSSOptions
+) {
   // get the first annotation data
   const { referencedImageId: studyExemplarImageId } = imgMetadata;
   // In the base: options, then the adapters default, win over the instance provider
@@ -302,7 +262,10 @@ function _initializeDataset(segmentation: Segmentation, imgMetadata, options) {
       StructureSetLabel: segmentation.label,
       StructureSetName: segmentation.label,
       SeriesDescription: segmentation.label,
-      _meta: metaData.get(MetadataModules.RTSS_CONTOUR, studyExemplarImageId),
+      _meta: (options.metadataProvider ?? metaData).get(
+        MetadataModules.RTSS_CONTOUR,
+        studyExemplarImageId
+      ),
       ...writerHeader,
     },
     { ...options, ...writerHeader }
@@ -314,7 +277,10 @@ function _initializeDataset(segmentation: Segmentation, imgMetadata, options) {
  * by looking up the annotation UIDS in the annotation state and
  * then converting those to RTSS format.
  */
-export function generateRTSSFromContour(segmentations: Segmentation, options) {
+export function generateRTSSFromContour(
+  segmentations: Segmentation,
+  options: RTSSOptions = {}
+) {
   const { annotationUIDsMap } = segmentations.representationData.Contour;
 
   const annotations = [];
@@ -330,7 +296,10 @@ export function generateRTSSFromContour(segmentations: Segmentation, options) {
     }
   }
 
-  return generateRTSSFromAnnotations(segmentations, annotations, options);
+  return generateRTSSFromAnnotations(annotations, {
+    ...options,
+    segmentation: segmentations,
+  });
 }
 
 /**
@@ -338,8 +307,11 @@ export function generateRTSSFromContour(segmentations: Segmentation, options) {
  */
 export function generateRTSSFromRepresentation(
   segmentations: Segmentation,
-  options = {}
+  options: RTSSOptions = {}
 ) {
+  if (segmentations.sourceRepresentation === 'Contour') {
+    return generateRTSSFromContour(segmentations, options);
+  }
   if (segmentations.representationData.Labelmap) {
     return generateRTSSFromLabelmap(segmentations, options);
   }

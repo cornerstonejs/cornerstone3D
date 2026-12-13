@@ -482,6 +482,69 @@ counts from 1.
 - Left: a key `timePoints` or `timePoint` of anything else, and a local
   function named `getDynamicVolumeInfo`.
 
+### Measurements, segmentations and display
+
+The tools API now has a shared `display` and a viewport binding. The step
+recognizes imported Cornerstone objects, including aliases. For example,
+with `viewport` typed as `Types.IViewport` from core, this 5.x code
+
+```ts
+import { annotation, segmentation } from '@cornerstonejs/tools';
+annotation.visibility.setAnnotationVisibility(uid, false);
+annotation.locking.setAnnotationLocked(uid, true);
+segmentation.activeSegmentation.setActiveSegmentation(viewport.id, maskId);
+```
+
+becomes
+
+```ts
+import { display, annotation, segmentation } from '@cornerstonejs/tools';
+display.setVisible({ annotationUID: uid }, false);
+display.setLocked({ annotationUID: uid }, true);
+display.forViewport(viewport).update({ activeSegmentationId: maskId });
+```
+
+The step can move simple annotation and segment eyes, locks, styles, color,
+active segmentation, representation choices, frame queries and literal
+segmentation inputs. For `generateContourSetsFromLabelmap` the step renames the literal
+`segmentations` field to `segmentation`. Choose a `viewport` when
+two panes show different phases. A single literal active segment moves to
+`activeSegmentIndex`. For interpolation, `configuration.preview` can move
+to the outer options when false or when a viewport is already present.
+
+For RT structure sets, a call such as
+`generateRTSSFromAnnotations(mask, rows, options)` becomes
+`generateRTSSFromAnnotations(rows, { ...options, segmentation: mask })`.
+Two variable arguments are ambiguous. Review whether they are a mask
+and its contours, or an annotation array and options. For threshold ROIs
+pass just the array or the array and its options. Replace any use of
+`annotation.metadata.enabledElement` with the viewport for the current
+operation.
+
+- **Review** rewritten user locks. Choose `display.setReadOnly` for
+  restrictions that undo must respect. A shared eye describes the stored
+  setting. Use `view.inspect(target)?.wouldDraw` for a render decision.
+- **Review** calls that used to attach a representation. All compatible
+  panes can show the same data. Set collections and scope to constrain it.
+- **Manual** entries include unresolved viewport IDs, computed segment
+  maps, ambiguous active rows, custom managers, mutable internal state,
+  and previews without an origin. For a tool-level preview check, use
+  `view.preview.pending`. Replace access to `LabelmapBaseTool.previewData`
+  with `view.preview.accept()` or `view.preview.reject()`. Create a new
+  draft with `segmentation.editSegmentMask` and `preview: true`.
+  For a tool-level Escape handler, use
+  `view.cancel()`. For `createAnnotationMemo` check the edit lifecycle.
+  Use the viewport instance or
+  `{ renderingEngineId, viewportId }`. Move stored measurements to
+  `annotation.state.save(query)` and `annotation.state.restore(snapshot)`.
+- Keep one default collection for a single reader. Decide how your
+  application groups concurrent readings. Test both shared and phase-specific
+  masks, preview accept and reject, and removal followed by reload.
+
+The [display guide](https://www.cornerstonejs.org/docs/migration-guides/6x/viewport-display)
+gives complete examples. The [tools API map](https://www.cornerstonejs.org/docs/migration-guides/6x/api-map#display-measurement-and-segmentation-apis)
+lists removed names, including the old deep imports.
+
 ## Reported
 
 - Manual: each site of a removed name, and each site of a renamed name

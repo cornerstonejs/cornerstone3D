@@ -1,4 +1,5 @@
 import type { Types } from '@cornerstonejs/core';
+import { mountOf, uniqueViewport } from '../../display/mounted';
 import {
   triggerEvent,
   eventTarget,
@@ -37,7 +38,9 @@ const planarContourToolName = PlanarFreehandContourSegmentationTool.toolName;
  *
  */
 class SegmentationRenderingEngine {
-  private _needsRender: Set<string> = new Set();
+  private _needsRender = new Set<string | Types.IViewport>();
+  private _inProgress = new WeakSet<Types.IViewport>();
+  private _again = new WeakSet<Types.IViewport>();
   private _animationFrameSet = false;
   private _animationFrameHandle: number | null = null;
   public hasBeenDestroyed: boolean;
@@ -48,10 +51,16 @@ class SegmentationRenderingEngine {
    *
    * @param viewportId - The ID of the viewport to render the segmentations on. If not provided, segmentations will be rendered on all viewports.
    */
-  public renderSegmentationsForViewport(viewportId?: string): void {
+  public renderSegmentationsForViewport(
+    viewportId?: string | Types.IViewport
+  ): void {
     const viewportIds = viewportId
-      ? [viewportId]
-      : this._getViewportIdsForSegmentation();
+      ? [
+          typeof viewportId === 'string'
+            ? (uniqueViewport(viewportId) ?? viewportId)
+            : viewportId,
+        ]
+      : this._getViewportsForSegmentation();
     this._setViewportsToBeRenderedNextFrame(viewportIds);
   }
 
@@ -61,7 +70,7 @@ class SegmentationRenderingEngine {
    * @param segmentationId - The ID of the segmentation to render.
    */
   public renderSegmentation(segmentationId: string): void {
-    const viewportIds = this._getViewportIdsForSegmentation(segmentationId);
+    const viewportIds = this._getViewportsForSegmentation(segmentationId);
     this._setViewportsToBeRenderedNextFrame(viewportIds);
   }
 
@@ -72,33 +81,11 @@ class SegmentationRenderingEngine {
     );
   };
 
-  _getViewportIdsForSegmentation(segmentationId?: string): string[] {
-    const viewports = this._getAllViewports();
-    const viewportIds = [];
-
-    for (const viewport of viewports) {
-      const viewportId = viewport.id;
-
-      if (segmentationId) {
-        const segmentationRepresentations = getSegmentationRepresentations(
-          viewportId,
-          { segmentationId }
-        );
-
-        if (segmentationRepresentations?.length > 0) {
-          viewportIds.push(viewportId);
-        }
-      } else {
-        const segmentationRepresentations =
-          getSegmentationRepresentations(viewportId);
-
-        if (segmentationRepresentations?.length > 0) {
-          viewportIds.push(viewportId);
-        }
-      }
-    }
-
-    return viewportIds;
+  _getViewportsForSegmentation(segmentationId?: string): Types.IViewport[] {
+    return this._getAllViewports().filter(
+      (viewport) =>
+        getSegmentationRepresentations(viewport, { segmentationId })?.length
+    );
   }
 
   /**
@@ -120,7 +107,9 @@ class SegmentationRenderingEngine {
    * frame after it, because `_renderFlaggedSegmentations` takes and clears the
    * set before it renders.
    */
-  private _setViewportsToBeRenderedNextFrame(viewportIds: string[]) {
+  private _setViewportsToBeRenderedNextFrame(
+    viewportIds: Array<string | Types.IViewport>
+  ) {
     // Add the viewports to the set of flagged viewports
     viewportIds.forEach((viewportId) => {
       this._needsRender.add(viewportId);
@@ -168,76 +157,60 @@ class SegmentationRenderingEngine {
     });
   };
 
-  _triggerRender(viewportId?: string) {
+  _triggerRender(target: string | Types.IViewport) {
+    const viewport =
+      typeof target === 'string'
+        ? getEnabledElementByViewportId(target)?.viewport
+        : target;
+    if (!viewport || viewport.isDestroyed) return;
+    if (this._inProgress.has(viewport)) {
+      this._again.add(viewport);
+      return;
+    }
+    const mount = mountOf(viewport);
+    mount?.reconcile();
     const segmentationRepresentations =
-      getSegmentationRepresentations(viewportId);
-
-    if (!segmentationRepresentations?.length) {
-      return;
-    }
-    const { viewport } = getEnabledElementByViewportId(viewportId) || {};
-
-    if (!viewport) {
-      return;
-    }
+      getSegmentationRepresentations(viewport);
+    if (!segmentationRepresentations?.length) return;
+    this._inProgress.add(viewport);
 
     // Render each segmentationData, in each viewport
     const segmentationRenderList = segmentationRepresentations.map(
-      (representation: SegmentationRepresentation) => {
-        if (representation.type === SegmentationRepresentations.Contour) {
-          // if the representation is contour we need to make sure
-          // that the planarFreeHandTool is added
+      async (representation: SegmentationRepresentation) => {
+        const { segmentationId, type } = representation;
+        const display = getSegmentationRepresentationDisplay(type);
+        const segmentation = getSegmentation(segmentationId);
+        if (!segmentation || !display) return;
+        if (type === SegmentationRepresentations.Contour)
           this._addPlanarFreeHandToolIfAbsent(viewport);
-        }
-
-        const display = getSegmentationRepresentationDisplay(
-          representation.type
-        );
-        const segmentation = getSegmentation(representation.segmentationId);
-        const existingRepresentation =
-          segmentation.representationData[representation.type] !== undefined;
-
-        if (!display) {
-          cs3dLogger.warn(
-            `No display registered for segmentation representation type ${representation.type}.`
-          );
-          return Promise.resolve({
-            segmentationId: representation.segmentationId,
-            type: representation.type,
-          });
-        }
-
-        return display
-          .render(viewport, representation)
-          .then(() => {
-            if (!existingRepresentation) {
-              addDefaultSegmentationListener(
-                viewport,
-                representation.segmentationId,
-                representation.type
-              );
-            }
-
-            return {
-              segmentationId: representation.segmentationId,
-              type: representation.type,
-            };
-          })
-          .catch((error) => {
-            cs3dLogger.error(error);
-
-            return {
-              segmentationId: representation.segmentationId,
-              type: representation.type,
-            };
-          });
+        const exists = !!segmentation.representationData[type];
+        await display.render(viewport, representation);
+        if (
+          viewport.isDestroyed ||
+          mount !== mountOf(viewport) ||
+          !getSegmentation(segmentationId)
+        )
+          return;
+        if (!exists)
+          addDefaultSegmentationListener(viewport, segmentationId, type);
+        return { segmentationId, type };
       }
     );
 
     Promise.allSettled(segmentationRenderList).then((results) => {
-      const segmentationDetails = results
-        .filter((r) => r.status === 'fulfilled')
-        .map((r) => r.value);
+      this._inProgress.delete(viewport);
+      if (viewport.isDestroyed || mount !== mountOf(viewport)) return;
+      if (this._again.delete(viewport)) {
+        this.renderSegmentationsForViewport(viewport);
+      }
+      const segmentationDetails = results.flatMap((result) => {
+        if (result.status === 'rejected') {
+          cs3dLogger.error(result.reason);
+          return [];
+        }
+        return result.value ? [result.value] : [];
+      });
+      if (!segmentationDetails.length) return;
 
       function onSegmentationRender(evt: Types.EventTypes.ImageRenderedEvent) {
         const { element, viewportId } = evt.detail;
@@ -247,9 +220,11 @@ class SegmentationRenderingEngine {
           onSegmentationRender as EventListener
         );
 
+        if (viewport.isDestroyed || mount !== mountOf(viewport)) return;
         segmentationDetails.forEach((detail) => {
           const eventDetail: SegmentationRenderedEventDetail = {
             viewportId,
+            renderingEngineId: viewport.renderingEngineId,
             segmentationId: detail.segmentationId,
             type: detail.type,
           };
@@ -277,7 +252,11 @@ class SegmentationRenderingEngine {
     if (!(planarContourToolName in state.tools)) {
       addTool(PlanarFreehandContourSegmentationTool);
     }
-    const toolGroup = getToolGroupForViewport(viewport.id);
+    const toolGroup = getToolGroupForViewport(
+      viewport.id,
+      viewport.renderingEngineId
+    );
+    if (!toolGroup) return;
 
     // check if toolGroup has this tool
     if (!toolGroup.hasTool(planarContourToolName)) {
@@ -290,8 +269,8 @@ class SegmentationRenderingEngine {
 /**
  * It triggers segmentation render for the given viewportIds
  */
-function triggerSegmentationRender(viewportId?: string): void {
-  segmentationRenderingEngine.renderSegmentationsForViewport(viewportId);
+function triggerSegmentationRender(viewport?: string | Types.IViewport): void {
+  segmentationRenderingEngine.renderSegmentationsForViewport(viewport);
 }
 
 /**
@@ -306,8 +285,8 @@ function triggerSegmentationRenderBySegmentationId(
 // Trailing delay before re-rendering a projection-heavy viewport after a
 // segmentation-data modification (brush edits fire many events per second).
 const DEFERRED_SEGMENTATION_RENDER_DELAY_MS = 240;
-const deferredSegmentationRenderTimers = new Map<
-  string,
+const deferredSegmentationRenderTimers = new WeakMap<
+  Types.IViewport,
   ReturnType<typeof setTimeout>
 >();
 
@@ -361,32 +340,25 @@ function isProjectionHeavySegmentationViewport(
  * the modification stream goes quiet.
  */
 function triggerSegmentationRenderForModified(segmentationId?: string): void {
-  const viewportIds =
-    segmentationRenderingEngine._getViewportIdsForSegmentation(segmentationId);
-
-  viewportIds.forEach((viewportId) => {
-    const { viewport } = getEnabledElementByViewportId(viewportId) || {};
-
-    if (!viewport) {
-      return;
-    }
-
+  const viewports =
+    segmentationRenderingEngine._getViewportsForSegmentation(segmentationId);
+  viewports.forEach((viewport) => {
     if (!isProjectionHeavySegmentationViewport(viewport)) {
-      segmentationRenderingEngine.renderSegmentationsForViewport(viewportId);
+      segmentationRenderingEngine.renderSegmentationsForViewport(viewport);
       return;
     }
 
-    const existingTimer = deferredSegmentationRenderTimers.get(viewportId);
+    const existingTimer = deferredSegmentationRenderTimers.get(viewport);
 
     if (existingTimer !== undefined) {
       clearTimeout(existingTimer);
     }
 
     deferredSegmentationRenderTimers.set(
-      viewportId,
+      viewport,
       setTimeout(() => {
-        deferredSegmentationRenderTimers.delete(viewportId);
-        segmentationRenderingEngine.renderSegmentationsForViewport(viewportId);
+        deferredSegmentationRenderTimers.delete(viewport);
+        segmentationRenderingEngine.renderSegmentationsForViewport(viewport);
       }, DEFERRED_SEGMENTATION_RENDER_DELAY_MS)
     );
   });

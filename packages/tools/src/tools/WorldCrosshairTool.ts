@@ -27,7 +27,7 @@ import {
   resetElementCursor,
   hideElementCursor,
 } from '../cursors/elementCursor';
-import triggerAnnotationRenderForViewportIds from '../utilities/triggerAnnotationRenderForViewportIds';
+import triggerAnnotationRender from '../utilities/triggerAnnotationRender';
 import getViewportICamera from '../utilities/getViewportICamera';
 import { navigatePlanarViewportToPoint } from '../utilities/viewportToolHelpers';
 import {
@@ -247,6 +247,7 @@ function parseCssColorToRGB(color: string): [number, number, number] {
  * touch slab thickness: those belong to the SliceIntersectionTool.
  */
 class WorldCrosshairTool extends AnnotationTool {
+  static annotationKind = 'toolState' as const;
   static toolName;
   /** User-facing label for this tool. */
   static toolLabel = 'Reference Point';
@@ -1279,12 +1280,7 @@ class WorldCrosshairTool extends AnnotationTool {
   }
 
   private _renderLinkedViewports(): void {
-    const viewportIds = this._getLinkedViewports().map(
-      (viewport) => viewport.id
-    );
-    if (viewportIds.length) {
-      triggerAnnotationRenderForViewportIds(viewportIds);
-    }
+    triggerAnnotationRender(this._getLinkedViewports());
   }
 
   /**
@@ -1481,7 +1477,7 @@ class WorldCrosshairTool extends AnnotationTool {
       },
     } as WorldCrosshairAnnotation;
 
-    addAnnotation(annotation, frameOfReferenceUID);
+    addAnnotation(annotation);
     this._annotation = annotation;
   }
 

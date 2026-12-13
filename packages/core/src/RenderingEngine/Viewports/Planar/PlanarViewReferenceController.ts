@@ -1,4 +1,5 @@
 import { vec3 } from 'gl-matrix';
+import { getShownVolume } from '../volumeDimensionGroup';
 import { PlanarRenderModeId } from './planarRenderModeIds';
 import type {
   ICamera,
@@ -422,7 +423,10 @@ class PlanarViewReferenceController {
       view
     );
 
+    const volume = referenceContext.data.imageVolume as IDynamicImageVolume;
     return {
+      getDimensionGroupImageIds:
+        volume?.getDimensionGroupImageIds?.bind(volume),
       displaySetId: referenceContext.displaySetId,
       displaySetIds: [referenceContext.data.id],
       frameOfReferenceUID: referenceContext.frameOfReferenceUID,
@@ -1318,7 +1322,7 @@ class PlanarViewReferenceController {
 
     if (targetPoint) {
       const referencedImageId = getClosestImageId(
-        rendering.imageVolume,
+        getShownVolume(rendering.imageVolume, this.host.getViewState()),
         targetPoint,
         effectiveViewPlaneNormal
       );
@@ -1409,10 +1413,10 @@ class PlanarViewReferenceController {
   private getImageIdsForReferenceContext(
     referenceContext: PlanarReferenceContext
   ): string[] {
-    return (
-      referenceContext.data.imageVolume?.imageIds ||
-      referenceContext.data.imageIds
-    );
+    const { imageVolume, imageIds } = referenceContext.data;
+    return imageVolume
+      ? getShownVolume(imageVolume, this.host.getViewState()).imageIds
+      : imageIds;
   }
 
   private findImageIdIndexByReference(

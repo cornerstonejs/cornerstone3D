@@ -1,0 +1,28 @@
+{
+  "cornerstone3d-6-review": [
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "4",
+        "rule": "annotation.locking.setAnnotationLocked: setLocked records a user action. For a policy use setReadOnly instead"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "6",
+        "rule": "annotation.visibility.isAnnotationVisible: use view.inspect(target)?.wouldDraw for viewport rendering"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "7",
+        "rule": "segmentation.segmentLocking.setSegmentIndexLocked: setLocked records a user action. For a policy use setReadOnly instead"
+      },
+      "count": 1
+    }
+  ]
+}

@@ -119,11 +119,9 @@ function addButtonListeners(form: HTMLFormElement): void {
             )
           : viewport.canvasToWorld(coords.point3);
 
-      SplineROITool.hydrate(
-        viewport.id,
-        [worldPoint1, worldPoint2, worldPoint3],
-        { referencedImageId: imageId }
-      );
+      SplineROITool.hydrate(viewport, [worldPoint1, worldPoint2, worldPoint3], {
+        referencedImageId: imageId,
+      });
     });
   });
 }

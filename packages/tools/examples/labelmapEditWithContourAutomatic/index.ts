@@ -249,28 +249,6 @@ async function run() {
     )
   );
 
-  const segMap = (segmentationId: string) => ({
-    [viewportId1]: [
-      {
-        segmentationId,
-      },
-    ],
-    [viewportId2]: [
-      {
-        segmentationId,
-      },
-    ],
-    [viewportId3]: [
-      {
-        segmentationId,
-      },
-    ],
-  });
-
-  await segmentation.addLabelmapRepresentationToViewportMap(
-    segMap(segmentationId)
-  );
-
   // Render the image
   renderingEngine.render();
 
@@ -284,11 +262,8 @@ async function run() {
     element.addEventListener(csToolsEnums.Events.KEY_DOWN, (evt) => {
       const { key, element } = evt.detail;
       if (key === 'Escape') {
-        console.warn('Hello reject current bindings');
-        cornerstoneTools.cancelActiveManipulations(element);
-      } else if (key === 'Enter') {
         const { viewport } = getEnabledElement(element);
-        cornerstoneTools.BrushTool.viewportContoursToLabelmap(viewport);
+        cornerstoneTools.display.forViewport(viewport).cancel();
       }
     })
   );

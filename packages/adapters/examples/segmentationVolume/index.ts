@@ -174,16 +174,6 @@ async function loadDicom() {
   renderingEngine.render();
 }
 
-function createSegmentationRepresentation() {
-  const segMap = {
-    [state.viewportIds[0]]: [{ segmentationId: state.segmentationId }],
-    [state.viewportIds[1]]: [{ segmentationId: state.segmentationId }],
-    [state.viewportIds[2]]: [{ segmentationId: state.segmentationId }],
-  };
-
-  csToolsSegmentation.addLabelmapRepresentationToViewportMap(segMap);
-}
-
 // ============================= //
 addButtonToToolbar({
   id: 'LOAD_DICOM',
@@ -217,7 +207,6 @@ addButtonToToolbar({
     });
 
     await loadSegmentation(arrayBuffer, state);
-    createSegmentationRepresentation();
     updateSegmentationDropdown();
   },
   container: group1,
@@ -240,7 +229,6 @@ addButtonToToolbar({
     const segmentationId = cornerstone.utilities.uuidv4();
     state.segmentationId = segmentationId;
     await createEmptySegmentation(state);
-    createSegmentationRepresentation();
     updateSegmentationDropdown();
   },
   container: group2,
@@ -258,7 +246,6 @@ addUploadToToolbar({
       await readSegmentation(file, state);
     }
 
-    createSegmentationRepresentation();
     updateSegmentationDropdown();
   },
   container: group2,
@@ -275,10 +262,9 @@ function updateSegmentationDropdown() {
     .getSegmentations()
     .map((seg) => seg.segmentationId);
 
-  state.segmentationId =
-    csToolsSegmentation.activeSegmentation.getActiveSegmentation(
-      state.viewportIds[0]
-    ).segmentationId;
+  state.segmentationId = cornerstoneTools.display.forViewport(
+    state.renderingEngine.getViewport(state.viewportIds[0])
+  ).activeSegmentationId;
 
   // Create a map with objects that can have properties set on them
   const optionsMap = new Map(
@@ -297,10 +283,9 @@ function updateSegmentationDropdown() {
     },
     onSelectedValueChange: (key: string | number) => {
       state.viewportIds.forEach((viewportId) => {
-        csToolsSegmentation.activeSegmentation.setActiveSegmentation(
-          viewportId,
-          key.toString()
-        );
+        cornerstoneTools.display
+          .forViewport(state.renderingEngine.getViewport(viewportId))
+          .update({ activeSegmentationId: key.toString() });
       });
 
       updateSegmentationDropdown();

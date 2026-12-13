@@ -865,8 +865,7 @@ async function run() {
    * image ids, or null for a series with no segmentation
    */
   function prepareSegmentation(series, referenceImageIds) {
-    csToolsSegmentation.removeAllSegmentationRepresentations();
-    csToolsSegmentation.state.removeSegmentation(segmentationId);
+    csToolsSegmentation.removeSegmentation(segmentationId);
 
     if (!series.segSeriesInstanceUID) {
       return { requested: Promise.resolve(), ready: Promise.resolve(null) };
@@ -955,7 +954,6 @@ async function run() {
           label: segment.SegmentLabel ?? `Segment ${segment.SegmentNumber}`,
           locked: false,
           cachedStats: {},
-          active: false,
         },
       ])
     );
@@ -963,7 +961,7 @@ async function run() {
     csToolsSegmentation.addSegmentations([
       {
         segmentationId,
-        config: { segments },
+        segments,
         representation: {
           type: csToolsEnums.SegmentationRepresentations.Labelmap,
           data: {
@@ -987,15 +985,6 @@ async function run() {
   async function showSegmentation(prepared) {
     if (!prepared) {
       return;
-    }
-
-    for (const viewportId of viewportIds.filter((id) => id !== viewportId3D)) {
-      await csToolsSegmentation.addSegmentationRepresentations(viewportId, [
-        {
-          segmentationId,
-          type: csToolsEnums.SegmentationRepresentations.Labelmap,
-        },
-      ]);
     }
 
     renderingEngine.renderViewports(viewportIds);
@@ -1037,11 +1026,9 @@ async function run() {
     const scalarOpacity = [0, 0];
 
     for (const segmentIndex of segmentIndices) {
-      const [r, g, b] = csToolsSegmentation.config.color.getSegmentIndexColor(
-        viewportIds[2],
-        segmentationId,
-        segmentIndex
-      );
+      const [r, g, b] = cornerstoneTools.display
+        .forViewport({ renderingEngineId, viewportId: viewportIds[2] })
+        .getSegmentColor({ segmentationId, segmentIndex });
 
       colorTransfer.push(segmentIndex, r / 255, g / 255, b / 255);
       scalarOpacity.push(segmentIndex, 1);

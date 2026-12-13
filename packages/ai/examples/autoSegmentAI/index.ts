@@ -152,7 +152,6 @@ async function updateViewport() {
 
   if (renderingEngine) {
     // renderingEngine.destroy();
-    segmentation.removeAllSegmentationRepresentations();
     segmentation.removeAllSegmentations();
   }
 
@@ -217,13 +216,6 @@ async function updateViewport() {
       },
     },
   ]);
-
-  const segMap = {
-    [viewport.id]: [{ segmentationId }],
-  };
-
-  // Create a segmentation representation associated to the toolGroupId
-  await segmentation.addLabelmapRepresentationToViewportMap(segMap);
 
   activeViewport = viewport;
 }

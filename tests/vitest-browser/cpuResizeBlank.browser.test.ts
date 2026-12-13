@@ -130,11 +130,9 @@ async function showLabelmap(
   segmentationId: string,
   visible: boolean
 ): Promise<void> {
-  segmentation.config.visibility.setSegmentationRepresentationVisibility(
-    ctx.viewportId,
-    { segmentationId, type: LABELMAP },
-    visible
-  );
+  cornerstoneTools.display
+    .forViewport(ctx.viewport)
+    .setVisible({ segmentationId }, visible);
   await wait(100);
   await renderAndWait(ctx.element, ctx.viewport);
 }
@@ -238,9 +236,6 @@ describe('A planar viewport that draws on the CPU on a device with WebGL is not 
           data: { imageIds: labelmapImages.map(({ imageId }) => imageId) },
         },
       },
-    ]);
-    await segmentation.addSegmentationRepresentations(ctx.viewportId, [
-      { segmentationId, type: LABELMAP },
     ]);
     await wait(300);
     await renderAndWait(ctx.element, ctx.viewport);

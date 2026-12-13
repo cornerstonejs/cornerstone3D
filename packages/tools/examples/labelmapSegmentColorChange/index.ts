@@ -75,7 +75,7 @@ let segRep2;
 
 // ============================= //
 
-const getRandomRGBA = () => [
+const getRandomRGBA = (): Types.Color => [
   Math.floor(Math.random() * 255),
   Math.floor(Math.random() * 255),
   Math.floor(Math.random() * 255),
@@ -85,24 +85,24 @@ const getRandomRGBA = () => [
 addButtonToToolbar({
   title: 'change segment 1 color left viewport',
   onClick: () => {
-    segmentation.config.color.setSegmentIndexColor(
-      viewportId1,
-      segmentationId1,
-      1,
-      getRandomRGBA()
-    );
+    cornerstoneTools.display
+      .forViewport({ renderingEngineId, viewportId: viewportId1 })
+      .setStyle(
+        { segmentationId: segmentationId1, segmentIndex: 1 },
+        { color: getRandomRGBA() }
+      );
   },
 });
 
 addButtonToToolbar({
   title: 'change segment 2 color right viewport',
   onClick: () => {
-    segmentation.config.color.setSegmentIndexColor(
-      viewportId2,
-      segmentationId1,
-      2,
-      getRandomRGBA()
-    );
+    cornerstoneTools.display
+      .forViewport({ renderingEngineId, viewportId: viewportId2 })
+      .setStyle(
+        { segmentationId: segmentationId1, segmentIndex: 2 },
+        { color: getRandomRGBA() }
+      );
   },
 });
 
@@ -217,27 +217,17 @@ async function run() {
     )
   );
 
-  // // Add the segmentation representations to toolgroup1
-  await segmentation.addSegmentationRepresentations(viewportId1, [
-    {
-      segmentationId: segmentationId1,
-      type: csToolsEnums.SegmentationRepresentations.Labelmap,
-      config: {
-        colorLUTOrIndex: [
-          [0, 0, 0, 0],
-          [0, 0, 255, 255],
-          [255, 255, 0, 255],
-        ],
-      },
-    },
-  ]);
-
-  await segmentation.addSegmentationRepresentations(viewportId2, [
-    {
-      segmentationId: segmentationId1,
-      type: csToolsEnums.SegmentationRepresentations.Labelmap,
-    },
-  ]);
+  const left = cornerstoneTools.display.forViewport(
+    renderingEngine.getViewport(viewportId1)
+  );
+  left.setStyle(
+    { segmentationId: segmentationId1, segmentIndex: 1 },
+    { color: [0, 0, 255, 255] }
+  );
+  left.setStyle(
+    { segmentationId: segmentationId1, segmentIndex: 2 },
+    { color: [255, 255, 0, 255] }
+  );
 
   // Render the image
   renderingEngine.renderViewports([viewportId1, viewportId2]);

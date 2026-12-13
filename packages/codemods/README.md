@@ -50,10 +50,11 @@ capability guard.
   `-viewport-types`, `-classes-and-types`, `-events`, `-display-sets`,
   `-viewport-members`, `-tools` and `-api-names` (each under
   `@cornerstonejs/cornerstone3d-6-`). `-api-names` holds the names that
-  changed after 6.0.0-beta.2; on code that is on a 6.0 beta already it runs
-  alone. Each package keeps a copy of `scripts/lib.ts`, because each is
-  published on its own; `yarn validate:registry` checks that the copies are
-  equal.
+  changed after 6.0.0-beta.2, including
+  [measurements, segmentations and display](./registry/cornerstone3d/6/api-names/README.md#measurements-segmentations-and-display).
+  On a 6.0 beta, run `-api-names`. Use `-viewport-types` for any remaining
+  legacy type strings. Each published step keeps its own `scripts/lib.ts`.
+  Run `pnpm run validate:registry` to check those copies.
 
 ## Development
 

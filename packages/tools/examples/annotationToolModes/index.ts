@@ -87,13 +87,9 @@ async function run() {
   // Init Cornerstone and related libraries
   await initDemo();
 
-  const defaultToolStyles =
-    cornerstoneTools.annotation.config.style.getDefaultToolStyles();
-
-  defaultToolStyles.global.pointerStrokeWidth = 2.5;
-
-  cornerstoneTools.annotation.config.style.setDefaultToolStyles(
-    defaultToolStyles
+  cornerstoneTools.display.setStyle(
+    { toolName: '*' },
+    { pointerStrokeWidth: 2.5 }
   );
 
   // Add tools to Cornerstone3D

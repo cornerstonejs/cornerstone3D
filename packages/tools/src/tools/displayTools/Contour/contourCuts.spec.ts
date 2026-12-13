@@ -5,6 +5,7 @@ import {
   updateContourCutsOfModifiedSegmentation,
 } from './contourCuts';
 import { getAddOns, getPolySeg } from '../../../config';
+import { projectedContours } from '../../../display/projectedContours';
 import { removeAnnotation } from '../../../stateManagement/annotation/annotationState';
 import { utilities } from '@cornerstonejs/core';
 
@@ -44,13 +45,16 @@ jest.mock('@cornerstonejs/core', () => ({
         })(),
       },
     },
+    uuidv4: () => 'temporary-cut',
+    getImageDimensionGroup: () => undefined,
     getViewportContentMode: (viewport) => viewport.mode,
   },
 }));
 
 jest.mock('../../../config', () => {
   const polySeg = {
-    computeSurfaceData: jest.fn(),
+    computeContourData: jest.fn(),
+    convertContourToSurface: jest.fn(),
     clipAndCacheSurfacesForViewport: jest.fn(async () => new Map()),
     extractContourData: jest.fn(
       () =>
@@ -58,7 +62,7 @@ jest.mock('../../../config', () => {
           [1, [{ points: [], lines: [], numberOfCells: 1, sliceIndex: 0 }]],
         ])
     ),
-    createAndAddContourSegmentationsFromClippedSurfaces: jest.fn(),
+    createContoursFromClippedSurfaces: jest.fn(),
   };
 
   return {
@@ -72,8 +76,8 @@ jest.mock('../../../stateManagement/annotation/annotationState', () => ({
   removeAnnotation: jest.fn(),
 }));
 
-jest.mock('../../../utilities/triggerAnnotationRenderForViewportIds', () => ({
-  triggerAnnotationRenderForViewportIds: jest.fn(),
+jest.mock('../../../utilities/triggerAnnotationRender', () => ({
+  triggerAnnotationRender: jest.fn(),
 }));
 
 jest.mock('../../../stateManagement/segmentation/getSegmentation', () => ({
@@ -152,19 +156,55 @@ describe('contourCuts', () => {
           [1, [{ points: [], lines: [], numberOfCells: 1, sliceIndex: 0 }]],
         ])
     );
-    (polySeg.computeSurfaceData as jest.Mock).mockImplementation(
-      async (segmentationId, { segmentIndices: [segmentIndex] }) => ({
-        geometryIds: new Map([
-          [segmentIndex, `${segmentationId}-surface-${segmentIndex}`],
-        ]),
-      })
+    (polySeg.convertContourToSurface as jest.Mock).mockImplementation(
+      async ({ annotationUIDsMap }, segmentIndex) => {
+        const [uid] = annotationUIDsMap.get(segmentIndex);
+        const id = uid.split('-')[0];
+        return mockGeometries.get(`${id}-surface-${segmentIndex}`)?.data;
+      }
     );
-    (
-      polySeg.createAndAddContourSegmentationsFromClippedSurfaces as jest.Mock
-    ).mockImplementation(
-      (_contours, viewport) => new Map([[1, new Set([`cut-${viewport.id}`])]])
+    (polySeg.createContoursFromClippedSurfaces as jest.Mock).mockImplementation(
+      (contours, viewport) =>
+        [...contours.keys()].map((segmentIndex) => ({
+          annotationUID: `cut-${viewport.id}-${segmentIndex}`,
+          metadata: { toolName: 'contour' },
+        }))
     );
   });
+
+  it.each(['Labelmap', 'Surface'])(
+    'projects a %s without adding any permanent annotations',
+    async (source) => {
+      const segmentationId = 'derived-' + source;
+      const data = { [source]: {} };
+      mockSegmentations.set(segmentationId, {
+        segmentationId,
+        sourceRepresentation: source,
+        representationData: data,
+        segments: { 1: {} },
+      });
+      const pane = addViewport('view-' + source, AXIAL);
+      let slice = 0;
+      pane.getSliceIndex = () => slice;
+      const compute = polySeg.computeContourData as jest.Mock;
+      compute.mockResolvedValue(
+        new Map([[1, [{ sliceIndex: 0 }, { sliceIndex: 2 }]]])
+      );
+      await updateContourCuts(pane as never, segmentationId);
+      expect(projectedContours(pane as never, 'contour')).toHaveLength(1);
+      slice = 1;
+      await updateContourCuts(pane as never, segmentationId);
+      expect(projectedContours(pane as never, 'contour')).toHaveLength(0);
+      slice = 2;
+      await updateContourCuts(pane as never, segmentationId);
+      expect(projectedContours(pane as never, 'contour')).toHaveLength(1);
+      expect(Object.keys(data)).toEqual([source]);
+      expect(compute).toHaveBeenCalledTimes(1);
+      removeContourCuts(pane as never, segmentationId);
+      expect(projectedContours(pane as never, 'contour')).toHaveLength(0);
+      expect(removeAnnotation).not.toHaveBeenCalled();
+    }
+  );
 
   it('cuts only the segments whose contours do not lie in the plane of the viewport', async () => {
     addSegmentation('planes', { 1: [AXIAL, AXIAL], 2: [SAGITTAL] });
@@ -174,15 +214,15 @@ describe('contourCuts', () => {
       'planes'
     );
 
-    expect(polySeg.computeSurfaceData).toHaveBeenCalledTimes(1);
+    expect(polySeg.convertContourToSurface).toHaveBeenCalledTimes(1);
     expect(
-      (polySeg.computeSurfaceData as jest.Mock).mock.calls[0][1].segmentIndices
-    ).toEqual([1]);
+      (polySeg.convertContourToSurface as jest.Mock).mock.calls[0][1]
+    ).toBe(1);
     expect(
       (polySeg.clipAndCacheSurfacesForViewport as jest.Mock).mock.calls[0][0]
     ).toEqual([
       {
-        id: 'planes-surface-1',
+        id: 'temporary-cut',
         points: [0, 0, 0],
         polys: [1, 0],
         segmentIndex: 1,
@@ -206,7 +246,7 @@ describe('contourCuts', () => {
       'shared'
     );
 
-    expect(polySeg.computeSurfaceData).toHaveBeenCalledTimes(1);
+    expect(polySeg.convertContourToSurface).toHaveBeenCalledTimes(1);
     expect(polySeg.clipAndCacheSurfacesForViewport).toHaveBeenCalledTimes(2);
   });
 
@@ -221,11 +261,16 @@ describe('contourCuts', () => {
       'leave'
     );
 
+    const cuts = (id) => projectedContours(mockViewports.get(id), 'contour');
+    expect(cuts('leaveSagittal1')).toHaveLength(1);
     removeContourCuts('leaveSagittal1', 'leave');
+    expect(cuts('leaveSagittal1')).toHaveLength(0);
+    expect(cuts('leaveSagittal2')).toHaveLength(1);
     expect(removeAnnotation).not.toHaveBeenCalled();
 
     removeContourCuts('leaveSagittal2', 'leave');
-    expect(removeAnnotation).toHaveBeenCalledWith('cut-leaveSagittal1');
+    expect(cuts('leaveSagittal2')).toHaveLength(0);
+    expect(removeAnnotation).not.toHaveBeenCalled();
   });
 
   it('converts again after a change of the contours, and leaves the cut of the old contours', async () => {
@@ -239,8 +284,9 @@ describe('contourCuts', () => {
     });
     await updateContourCuts(viewport as never, 'modified');
 
-    expect(polySeg.computeSurfaceData).toHaveBeenCalledTimes(2);
-    expect(removeAnnotation).toHaveBeenCalledWith('cut-modifiedSagittal');
+    expect(polySeg.convertContourToSurface).toHaveBeenCalledTimes(2);
+    expect(projectedContours(viewport as never, 'contour')).toHaveLength(1);
+    expect(removeAnnotation).not.toHaveBeenCalled();
   });
 
   it('keeps the surfaces when the segmentation state gives a new object for the segmentation, as it does at every change', async () => {
@@ -259,73 +305,78 @@ describe('contourCuts', () => {
       'cloned'
     );
 
-    expect(polySeg.computeSurfaceData).toHaveBeenCalledTimes(1);
+    expect(polySeg.convertContourToSurface).toHaveBeenCalledTimes(1);
     expect(polySeg.clipAndCacheSurfacesForViewport).toHaveBeenCalledTimes(2);
   });
 
-  it('converts a change of the contours after the conversion of the old ones that is still running, and takes the old surface out of the cache', async () => {
+  it('ignores a late conversion after the underlying contour changed', async () => {
     addSegmentation('racing', { 1: [AXIAL] });
     const finishes = [];
-    const started = [];
-
-    (polySeg.computeSurfaceData as jest.Mock).mockImplementation(
-      (segmentationId, { segmentIndices: [segmentIndex] }) => {
-        const geometryId = `${segmentationId}-surface-${segmentIndex}`;
-
-        started.push(geometryId);
-        return new Promise((resolve) =>
-          finishes.push((points) => {
-            if (!mockGeometries.has(geometryId)) {
-              mockGeometries.set(geometryId, {
-                data: { points, polys: [1, 0] },
-              });
-            }
-            resolve({ geometryIds: new Map([[segmentIndex, geometryId]]) });
-          })
-        );
-      }
+    (polySeg.convertContourToSurface as jest.Mock).mockImplementation(
+      () =>
+        new Promise((resolve) =>
+          finishes.push((points) => resolve({ points, polys: [1, 0] }))
+        )
     );
-    mockGeometries.delete('racing-surface-1');
-
     const sagittal = addViewport('racingSagittal', SAGITTAL);
     const oldCut = updateContourCuts(sagittal as never, 'racing');
-
-    await Promise.resolve();
     updateContourCutsOfModifiedSegmentation('racing');
-    const coronal = addViewport('racingCoronal', CORONAL);
-    const newCut = updateContourCuts(coronal as never, 'racing');
-
-    await new Promise((resolve) => setTimeout(resolve));
-    expect(started.length).toBe(1);
-
-    finishes[0]([0, 0, 0]);
-    await oldCut;
-    await new Promise((resolve) => setTimeout(resolve));
-    expect(started.length).toBe(2);
-    expect(mockGeometries.has('racing-surface-1')).toBe(false);
-
+    const newCut = updateContourCuts(sagittal as never, 'racing');
     finishes[1]([2, 2, 2]);
     await newCut;
-
+    finishes[0]([0, 0, 0]);
+    await oldCut;
     const clipped = (polySeg.clipAndCacheSurfacesForViewport as jest.Mock).mock
       .calls;
-    expect(clipped.length).toBe(1);
+    expect(clipped).toHaveLength(1);
     expect(clipped[0][0][0].points).toEqual([2, 2, 2]);
+  });
+
+  it('filters per contour before cutting two phases in equal viewport IDs', async () => {
+    addSegmentation('phases', { 1: [AXIAL, CORONAL] });
+    [10, 20].forEach((group, i) => {
+      const item = mockAnnotations.get('phases-1-' + i);
+      item.metadata.dimensionGroupNumber = group;
+      item.data = {
+        segmentation: { segmentationId: 'phases', segmentIndex: 1 },
+      };
+    });
+    const pane = (group) => ({
+      ...addViewport('same', SAGITTAL),
+      renderingEngineId: 'engine-' + group,
+      getViewReference: () => ({
+        viewPlaneNormal: SAGITTAL,
+        dimensionGroupNumber: group,
+      }),
+    });
+    const a = pane(10);
+    const b = pane(20);
+    await Promise.all([
+      updateContourCuts(a as never, 'phases'),
+      updateContourCuts(b as never, 'phases'),
+    ]);
+    const conversions = (polySeg.convertContourToSurface as jest.Mock).mock
+      .calls;
+    expect(
+      conversions.map(([data]) => [...data.annotationUIDsMap.get(1)])
+    ).toEqual([['phases-1-0'], ['phases-1-1']]);
+    expect(projectedContours(a as never, 'contour')[0].isLocked).toBe(true);
+    removeContourCuts(a as never, 'phases');
+    expect(projectedContours(a as never, 'contour')).toHaveLength(0);
+    expect(projectedContours(b as never, 'contour')).toHaveLength(1);
+    removeContourCuts(b as never, 'phases');
+    expect(removeAnnotation).not.toHaveBeenCalled();
   });
 
   it('cuts each surface as soon as it is made, only the new ones, and adds the contours of its segment to the slice on display without taking the others away', async () => {
     addSegmentation('each', { 1: [AXIAL], 2: [AXIAL] });
     const answers = new Map();
 
-    (polySeg.computeSurfaceData as jest.Mock).mockImplementation(
-      (segmentationId, { segmentIndices: [segmentIndex] }) =>
+    (polySeg.convertContourToSurface as jest.Mock).mockImplementation(
+      (_data, segmentIndex) =>
         new Promise((resolve) =>
           answers.set(segmentIndex, () =>
-            resolve({
-              geometryIds: new Map([
-                [segmentIndex, `${segmentationId}-surface-${segmentIndex}`],
-              ]),
-            })
+            resolve({ points: [0, 0, 0], polys: [1, 0] })
           )
         )
     );
@@ -342,17 +393,6 @@ describe('contourCuts', () => {
           ])
         )
     );
-    (
-      polySeg.createAndAddContourSegmentationsFromClippedSurfaces as jest.Mock
-    ).mockImplementation(
-      (contours, viewport) =>
-        new Map(
-          [...contours.keys()].map((segmentIndex) => [
-            segmentIndex,
-            new Set([`cut-${viewport.id}-${segmentIndex}`]),
-          ])
-        )
-    );
     const settle = () => new Promise((resolve) => setTimeout(resolve));
 
     const cut = updateContourCuts(
@@ -364,8 +404,7 @@ describe('contourCuts', () => {
     await settle();
 
     const clip = polySeg.clipAndCacheSurfacesForViewport as jest.Mock;
-    const add =
-      polySeg.createAndAddContourSegmentationsFromClippedSurfaces as jest.Mock;
+    const add = polySeg.createContoursFromClippedSurfaces as jest.Mock;
 
     expect(
       clip.mock.calls.map(([surfaces]) =>
@@ -442,8 +481,8 @@ describe('contourCuts', () => {
     await updateContourCuts(viewport as never, 'order');
 
     expect(
-      (polySeg.computeSurfaceData as jest.Mock).mock.calls.map(
-        ([, { segmentIndices }]) => segmentIndices[0]
+      (polySeg.convertContourToSurface as jest.Mock).mock.calls.map(
+        ([, segmentIndex]) => segmentIndex
       )
     ).toEqual([3, 2, 1]);
   });
@@ -460,7 +499,7 @@ describe('contourCuts', () => {
       'mixed'
     );
 
-    expect(polySeg.computeSurfaceData).not.toHaveBeenCalled();
+    expect(polySeg.convertContourToSurface).not.toHaveBeenCalled();
     expect(mockLogger.warn).toHaveBeenCalledTimes(1);
     expect(mockLogger.warn.mock.calls[0][0]).toContain('mixed, segment 1');
     expect(mockLogger.warn.mock.calls[0][0]).toContain('not parallel');
@@ -468,9 +507,7 @@ describe('contourCuts', () => {
 
   it('reports a conversion that gives no surface once, by the segmentation and the segment', async () => {
     addSegmentation('empty', { 3: [AXIAL] });
-    (polySeg.computeSurfaceData as jest.Mock).mockResolvedValue({
-      geometryIds: new Map(),
-    });
+    (polySeg.convertContourToSurface as jest.Mock).mockResolvedValue(undefined);
 
     await updateContourCuts(
       addViewport('emptySagittal', SAGITTAL) as never,
@@ -481,7 +518,7 @@ describe('contourCuts', () => {
       'empty'
     );
 
-    expect(polySeg.computeSurfaceData).toHaveBeenCalledTimes(1);
+    expect(polySeg.convertContourToSurface).toHaveBeenCalledTimes(1);
     expect(polySeg.clipAndCacheSurfacesForViewport).not.toHaveBeenCalled();
     expect(mockLogger.warn).toHaveBeenCalledTimes(1);
     expect(mockLogger.warn.mock.calls[0][0]).toContain('empty, segment 3');
@@ -501,7 +538,7 @@ describe('contourCuts', () => {
       'noPolySeg'
     );
 
-    expect(polySeg.computeSurfaceData).not.toHaveBeenCalled();
+    expect(polySeg.convertContourToSurface).not.toHaveBeenCalled();
     expect(mockLogger.warn).toHaveBeenCalledTimes(1);
     expect(mockLogger.warn.mock.calls[0][0]).toContain(
       'init({ addons: { polySeg } })'
@@ -514,7 +551,7 @@ describe('contourCuts', () => {
 
     await updateContourCuts(viewport as never, 'threeD');
 
-    expect(polySeg.computeSurfaceData).not.toHaveBeenCalled();
+    expect(polySeg.convertContourToSurface).not.toHaveBeenCalled();
     expect(viewport.element.addEventListener).not.toHaveBeenCalled();
   });
 

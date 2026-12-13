@@ -1,3 +1,4 @@
+import { viewportKey } from '../../store/viewportKey';
 import { vec3 } from 'gl-matrix';
 import type { Types } from '@cornerstonejs/core';
 import { utilities } from '@cornerstonejs/core';
@@ -11,7 +12,7 @@ const SCALE_TOLERANCE = 1e-6;
 
 /**
  * The viewports of each synchronizer that are in step with its group, by
- * `renderingEngineId:viewportId`: a viewport that drove the group, or that
+ * rendering engine and viewport ID: a viewport that drove the group, or that
  * the group wrote or found in step.
  */
 const viewportsInStep = new WeakMap<Synchronizer, Set<string>>();
@@ -34,13 +35,7 @@ export function isSameScale(scale: number, other: number): boolean {
   );
 }
 
-/** The key of a viewport in the viewports in step of a synchronizer. */
-export function viewportKey({
-  renderingEngineId,
-  viewportId,
-}: Types.IViewportId): string {
-  return `${renderingEngineId}:${viewportId}`;
-}
+export { viewportKey };
 
 /** Records that a viewport is in step with the group of a synchronizer. */
 export function setInStep(

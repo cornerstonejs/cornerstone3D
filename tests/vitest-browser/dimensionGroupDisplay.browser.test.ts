@@ -1,0 +1,1906 @@
+import { afterEach, describe, expect, test } from 'vitest';
+import {
+  RenderingEngine,
+  getEnabledElementByViewportId,
+  cache,
+  eventTarget,
+  metaData,
+  displaySetRegistry,
+  imageLoader,
+  volumeLoader,
+  utilities,
+  Enums as Core,
+  type PlanarViewport,
+  type VolumeViewport3D,
+} from '@cornerstonejs/core';
+import {
+  synchronizers,
+  SynchronizerManager,
+  ToolGroupManager,
+  addTool,
+  PanTool,
+  ZoomTool,
+  WindowLevelTool,
+  RegionSegmentTool,
+  ClickSegmentTool,
+  LabelMapEditWithContourTool,
+  annotation,
+  RectangleROIThresholdTool,
+  RectangleROIStartEndThresholdTool,
+  CircleROIStartEndThresholdTool,
+  PaintFillTool,
+  BrushTool,
+  LengthTool,
+  ProbeTool,
+  LabelTool,
+  SegmentBidirectionalTool,
+  Enums,
+  display,
+  segmentation,
+  utilities as toolUtilities,
+} from '@cornerstonejs/tools';
+import { getConfig, setConfig } from '../../packages/tools/src/config';
+import {
+  mountLoupeSource,
+  syncLoupeWithSource,
+} from '../../packages/tools/src/utilities/magnifyLoupe';
+import { createStudy } from '../../packages/tools/examples/viewportDisplay/createStudy';
+import {
+  mouseDragPath,
+  mouseDrag,
+  renderAndWait,
+  setupTools,
+  type ToolsContext,
+} from './harness';
+
+let ctx: ToolsContext;
+let study: ReturnType<typeof createStudy>;
+let second: HTMLDivElement;
+const target = { segmentationId: 'phases', segmentIndex: 1 };
+
+afterEach(() => {
+  ctx?.cleanup();
+  study?.dispose();
+  second?.remove();
+  ctx = study = second = undefined;
+});
+
+function intensity(pane: PlanarViewport | VolumeViewport3D) {
+  const canvas = pane.canvas;
+  const copy = document.createElement('canvas').getContext('2d');
+  copy.drawImage(
+    canvas,
+    Math.floor(canvas.width / 2),
+    Math.floor(canvas.height / 2),
+    1,
+    1,
+    0,
+    0,
+    1,
+    1
+  );
+  return copy.getImageData(0, 0, 1, 1).data[0];
+}
+
+async function pair(threeD = false, editWithContour = false, fill = false) {
+  const tool = fill
+    ? PaintFillTool
+    : editWithContour
+      ? LabelMapEditWithContourTool
+      : BrushTool;
+  ctx = await setupTools({
+    tools: [tool, SegmentBidirectionalTool],
+    activeTool: tool.toolName,
+    viewport: {
+      skipDisplaySets: true,
+      width: 220,
+      height: 220,
+      orientation: Core.OrientationAxis.AXIAL,
+    },
+  });
+  if (!editWithContour && !fill)
+    toolUtilities.segmentation.setBrushSizeForToolGroup(ctx.toolGroupId, 3);
+  study = createStudy();
+  second = document.createElement('div');
+  second.style.cssText = 'width:220px;height:220px';
+  document.body.appendChild(second);
+  ctx.renderingEngine.enableElement({
+    viewportId: 'second',
+    type: threeD ? Core.ViewportType.VOLUME_3D : Core.ViewportType.PLANAR,
+    element: second,
+    defaultOptions: { orientation: Core.OrientationAxis.AXIAL },
+  });
+  const left = ctx.viewport;
+  const right = ctx.renderingEngine.getViewport<
+    PlanarViewport | VolumeViewport3D
+  >('second');
+  for (const [i, pane] of [left, right].entries()) {
+    const { displaySetId } = study;
+    const voiRange = { lower: 0, upper: 255 };
+    if (pane.type === Core.ViewportType.PLANAR) {
+      await pane.setDisplaySets({
+        displaySetId,
+        options: {
+          role: 'source',
+          orientation: Core.OrientationAxis.AXIAL,
+          renderBackend: Core.RenderBackends.GPU,
+          sliceFirst: false,
+        },
+      });
+      await pane.ensureVolume();
+      pane.setDisplaySetAppearance(displaySetId, { voiRange });
+    } else {
+      await pane.setDisplaySets({ displaySetId, options: { role: 'source' } });
+      pane.setDisplaySetAppearance(displaySetId, {
+        blendMode: Core.BlendModes.MAXIMUM_INTENSITY_BLEND,
+        voiRange,
+      });
+    }
+    pane.setViewState({ dimensionGroupNumber: (i + 1) * 10 });
+    await renderAndWait(pane.element, pane);
+  }
+  return { left, right };
+}
+
+test('keeps original group numbers for a mask covering only groups 10 and 20 of the scan', async () => {
+  const { left, right } = await pair();
+  const references = [
+    ...study.imageIds.slice(45, 50),
+    ...study.imageIds.slice(95),
+  ];
+  const masks = imageLoader.createAndCacheDerivedLabelmapImages(references);
+  const { segmentationId } = target;
+  segmentation.addSegmentations([
+    {
+      segmentationId,
+      segments: { 1: {} },
+      representation: {
+        type: Enums.SegmentationRepresentations.Labelmap,
+        data: {
+          referencedImageIds: references,
+          imageIds: masks.map((m) => m.imageId),
+        },
+      },
+    },
+  ]);
+  const view = display.forViewport(left);
+  const visible = () => view.inspect({ segmentationId }).visible;
+  const labelmap =
+    toolUtilities.segmentation.getOrCreateSegmentationVolume(segmentationId);
+  const frames = (v: typeof right) =>
+    utilities.getViewportVolume(v, labelmap).imageIds;
+  expect(frames(right)).toEqual(masks.slice(5).map((m) => m.imageId));
+  expect(frames(left)).toEqual(masks.slice(0, 5).map((m) => m.imageId));
+  const painted = (from: number) =>
+    masks
+      .slice(from, from + 5)
+      .some((mask) => mask.getPixelData().some(Boolean));
+  const seen = [];
+  const onChange = (e) => seen.push(e.detail.dimensionGroupNumber);
+  eventTarget.addEventListener(
+    Enums.Events.SEGMENTATION_DATA_MODIFIED,
+    onChange
+  );
+  try {
+    const actors = () =>
+      left.getActors().filter((a) => a.representationUID).length;
+    await expect.poll(actors).toBe(1);
+    expect(visible()).toBe(true);
+    expect(view.check('paint', target)).toEqual({ allowed: true });
+    mouseDrag(left.element, [95, 111], [130, 111], { steps: 3 });
+    await expect.poll(() => painted(0)).toBe(true);
+    expect(painted(5)).toBe(false);
+    expect(seen).toContain(10);
+    const contours = () =>
+      toolUtilities.contours.generateContourSetsFromLabelmap({
+        segmentation: segmentation.state.getSegmentation(segmentationId),
+        viewport: left,
+      });
+    const indices = () =>
+      toolUtilities.segmentation.getUniqueSegmentIndices(segmentationId, left);
+    expect(indices()).toEqual([1]);
+    expect(await contours()).toMatchObject([
+      { metadata: { referencedImageId: study.imageIds[47] } },
+    ]);
+    left.setViewState({ dimensionGroupNumber: 1 });
+    expect(visible()).toBe(false);
+    expect(view.check('paint', target).allowed).toBe(false);
+    await expect.poll(actors).toBe(0);
+    expect(indices()).toEqual([]);
+    expect(await contours()).toEqual([]);
+    expect(utilities.getViewportVolume(left, labelmap).imageIds).toEqual([]);
+    seen.length = 0;
+    expect(utilities.HistoryMemo.DefaultHistoryMemo.undo()).toBe(true);
+    expect(painted(0)).toBe(false);
+    expect(seen).toContain(10);
+    expect(utilities.HistoryMemo.DefaultHistoryMemo.redo()).toBe(true);
+    expect(painted(0)).toBe(true);
+    expect(painted(5)).toBe(false);
+    expect(study.volume.dimensionGroupNumber).toBe(1);
+  } finally {
+    eventTarget.removeEventListener(
+      Enums.Events.SEGMENTATION_DATA_MODIFIED,
+      onChange
+    );
+  }
+});
+
+test('compares a dynamic mask at the phase this pane draws and leaves a shared mask ungrouped', async () => {
+  const { left, right } = await pair();
+  const other = createStudy(
+    'second-cine',
+    study.volume.metadata.FrameOfReferenceUID
+  );
+  const remove = display.addScopeKey(
+    'cardiacPhase',
+    ({ displaySetId, dimensionGroupNumber }) => {
+      if (dimensionGroupNumber == null) return;
+      if (displaySetId === study.displaySetId) return 'ED';
+      if (displaySetId === other.displaySetId)
+        return dimensionGroupNumber === 10 ? 'ED' : 'ES';
+    }
+  );
+  try {
+    const views = [left, right].map((viewport) =>
+      display.forViewport(viewport)
+    );
+    const masks = ['allPhases', 'singleMask'];
+    for (const view of views)
+      view.update({ scope: { labelmap: ['cardiacPhase'] } });
+    for (const [n, segmentationId] of masks.entries()) {
+      const referencedImageIds = n
+        ? other.imageIds.slice(45, 50)
+        : other.imageIds;
+      const images =
+        imageLoader.createAndCacheDerivedLabelmapImages(referencedImageIds);
+      segmentation.addSegmentations([
+        {
+          segmentationId,
+          segments: { 1: {} },
+          representation: {
+            type: Enums.SegmentationRepresentations.Labelmap,
+            data: {
+              imageIds: images.map((image) => image.imageId),
+              referencedImageIds,
+              referencedVolumeId: other.volume.volumeId,
+            },
+          },
+        },
+      ]);
+    }
+    const groups = () =>
+      views.map((view) =>
+        masks.map((segmentationId) => view.inspect({ segmentationId }).eligible)
+      );
+    expect(groups()).toEqual([
+      [true, true],
+      [false, true],
+    ]);
+    right.setViewState({ dimensionGroupNumber: 10 });
+    left.setViewState({ dimensionGroupNumber: 20 });
+    expect(groups()).toEqual([
+      [false, true],
+      [true, true],
+    ]);
+    expect(other.volume.dimensionGroupNumber).toBe(1);
+  } finally {
+    remove();
+    other.dispose();
+  }
+});
+
+async function growCutPair() {
+  const { left, right } = await pair();
+  const { segmentationId } = target;
+  const masks = imageLoader.createAndCacheDerivedLabelmapImages(study.imageIds);
+  const index = 22 * 64 + 30;
+  const frame = masks[47].voxelManager;
+  frame.setAtIndex(index - 1, 255);
+  frame.setAtIndex(index + 1, 1);
+  segmentation.addSegmentations([
+    {
+      segmentationId,
+      segments: { 1: {}, 255: {} },
+      representation: {
+        type: Enums.SegmentationRepresentations.Labelmap,
+        data: {
+          imageIds: masks.map((m) => m.imageId),
+          referencedImageIds: study.imageIds,
+          referencedVolumeId: study.volume.volumeId,
+        },
+      },
+    },
+  ]);
+  await expect
+    .poll(() => left.getActors().filter((a) => a.representationUID).length)
+    .toBe(1);
+  segmentation.segmentIndex.setActiveSegmentIndex(segmentationId, 255);
+  display.setLocked(target, true);
+  const history = utilities.HistoryMemo.DefaultHistoryMemo;
+  history.clear();
+  return { left, right, frame, index, history, peer: masks[97].voxelManager };
+}
+
+test('click segment samples the visible group and never treats 255 as scratch space', async () => {
+  const { left, peer, frame, index, history } = await growCutPair();
+  const tool = new ClickSegmentTool();
+  const segmentationData = tool['getLabelmapSegmentationData'](left);
+  expect(segmentationData).toMatchObject({
+    segmentIndex: 255,
+    referencedVolumeId: study.volume.volumeId,
+  });
+  const data = {
+    viewport: left,
+    segmentation: segmentationData,
+    metadata: left.getViewReference(),
+    current: tool['captureTarget'](left, segmentationData),
+  };
+  const fill = () =>
+    tool['fillWithRange'](
+      {
+        ijkStart: [30, 22, 2],
+        min: 249,
+        max: 251,
+        diagnostics: {
+          neighborhoodMean: 250,
+          neighborhoodStdDev: 1,
+          clickedVoxelValue: 250,
+          positiveStdDevMultiplier: 1,
+          neighborhoodRadius: 1,
+        },
+      },
+      data
+    );
+  const owned = await fill();
+  expect(owned?.has(2 * 4096 + index)).toBe(true);
+  expect(owned?.has(2 * 4096 + index - 1)).toBe(false);
+  expect(frame.getAtIndex(index)).toBe(255);
+  expect(frame.getAtIndex(index + 1)).toBe(1);
+  expect(peer.getAtIndex(index)).toBe(0);
+  expect(history.undo()).toBe(true);
+  expect(history.canUndo).toBe(false);
+  expect(frame.getAtIndex(index)).toBe(0);
+  expect(frame.getAtIndex(index - 1)).toBe(255);
+  left.setViewState({ dimensionGroupNumber: 20 });
+  expect(await fill()).toBeUndefined();
+  expect(peer.getAtIndex(index)).toBe(0);
+});
+
+test('grows multiple seeds with WebGPU in the displayed group, preserving protected labels', async ({
+  skip,
+}) => {
+  const gpu = navigator.gpu;
+  if (!(await gpu?.requestAdapter()))
+    return skip('No WebGPU adapter available');
+  const { left, peer, frame, index, history } = await growCutPair();
+  const destination = {
+    segmentationId: target.segmentationId,
+    segmentIndex: 255,
+  };
+  expect(
+    await toolUtilities.segmentation.growCut.run(destination, {
+      viewport: left,
+      recordHistory: true,
+      windowSize: 3,
+    })
+  ).toBe(true);
+  expect(frame.getAtIndex(index - 2)).toBe(255);
+  expect(frame.getAtIndex(index + 1)).toBe(1);
+  expect(frame.getAtIndex(index + 2)).toBe(0);
+  expect(peer.getAtIndex(index - 2)).toBe(0);
+  expect(history.undo()).toBe(true);
+  expect(history.canUndo).toBe(false);
+  expect(frame.getAtIndex(index - 2)).toBe(0);
+  expect(frame.getAtIndex(index - 1)).toBe(255);
+  display.setLocked(target, false);
+  expect(
+    await toolUtilities.segmentation.growCut.run(destination, {
+      viewport: left,
+      recordHistory: true,
+      windowSize: 3,
+    })
+  ).toBe(true);
+  expect(frame.getAtIndex(index + 2)).toBe(1);
+  expect(frame.getAtIndex(index - 2)).toBe(255);
+  expect(history.undo()).toBe(true);
+  expect(frame.getAtIndex(index + 2)).toBe(0);
+  expect(frame.getAtIndex(index - 2)).toBe(0);
+});
+
+test('GrowCut refines only its own result and rejects stale jobs and other tool instances', async () => {
+  const { left, peer, frame, index, history } = await growCutPair();
+  const { volumeId } = study.volume;
+  const output = volumeLoader.createAndCacheDerivedLabelmapVolume(volumeId, {
+    viewport: left,
+  });
+  expect(output.referencedImageIds).toEqual(study.imageIds.slice(45, 50));
+  const crop = utilities.createSubVolume(
+    volumeId,
+    { minX: 29, maxX: 34, minY: 21, maxY: 23, minZ: 1, maxZ: 3 },
+    { viewport: left, targetBuffer: { type: 'Float32Array' } }
+  );
+  expect(crop.voxelManager.getAtIndex(25)).toBe(250);
+  let finish: () => void;
+  let wait = false;
+  // Replace only GPU inference. Use the actual derived geometry and tool path.
+  class Region extends RegionSegmentTool {
+    protected async getGrowCutLabelmap(request) {
+      expect(request.options).toMatchObject({
+        positiveSeedValue: 1,
+        negativeSeedValue: 2,
+      });
+      if (wait)
+        await new Promise<void>((resolve) => {
+          finish = resolve;
+        });
+      return crop;
+    }
+    start() {
+      const data = this.getLabelmapSegmentationData(left);
+      this.growCutData = {
+        viewport: left,
+        metadata: left.getViewReference(),
+        segmentation: data,
+        circleCenterPoint: [30, 22, 2],
+        circleBorderPoint: [32, 22, 2],
+        current: this.captureTarget(left, data),
+      };
+      return this.runGrowCut();
+    }
+  }
+  const tool = new Region();
+  const other = new Region();
+  const voxels = crop.voxelManager;
+  voxels.setCompleteScalarDataArray(new Float32Array(6 * 3 * 3));
+  for (const i of [25, 26, 27]) voxels.setAtIndex(i, 1);
+  voxels.setAtIndex(28, 2);
+  expect(await tool.start()).toBe(true);
+  expect(frame.getAtIndex(index)).toBe(255);
+  expect(frame.getAtIndex(index + 1)).toBe(1);
+  expect(frame.getAtIndex(index + 2)).toBe(255);
+  expect(frame.getAtIndex(index + 3)).toBe(0);
+  expect(frame.getAtIndex(index - 1)).toBe(255);
+  expect(peer.getAtIndex(index)).toBe(0);
+  voxels.setAtIndex(27, 0);
+  other.shrink();
+  await new Promise((r) => requestAnimationFrame(r));
+  expect(frame.getAtIndex(index + 2)).toBe(255);
+  tool.shrink();
+  await expect.poll(() => frame.getAtIndex(index + 2)).toBe(0);
+  expect(frame.getAtIndex(index - 1)).toBe(255);
+  expect(history.undo()).toBe(true);
+  expect(frame.getAtIndex(index + 2)).toBe(255);
+  expect(history.undo()).toBe(true);
+  expect(history.canUndo).toBe(false);
+  wait = true;
+  const job = tool.start();
+  left.setViewState({ dimensionGroupNumber: 20 });
+  finish();
+  expect(await job).toBe(false);
+  expect(frame.getAtIndex(index)).toBe(0);
+  expect(peer.getAtIndex(index)).toBe(0);
+  expect(history.canUndo).toBe(false);
+});
+
+test('interpolates a binary segment on group 10 in a real worker and accepts the preview as one step', async () => {
+  const { interpolate } = await import(
+    '../../packages/labelmap-interpolation/src'
+  );
+  const { left, right } = await pair();
+  const { segmentationId } = target;
+  const masks = imageLoader.createAndCacheDerivedLabelmapImages(study.imageIds);
+  const index = 31 * 64 + 30;
+  for (const frame of [46, 48]) {
+    for (let y = 25; y <= 37; y++)
+      for (let x = 23; x <= 36; x++) {
+        masks[frame].voxelManager.setAtIndex(y * 64 + x, 255);
+      }
+  }
+  masks[47].voxelManager.setAtIndex(index + 1, 1);
+  segmentation.addSegmentations([
+    {
+      segmentationId,
+      segments: { 1: {}, 255: {} },
+      representation: {
+        type: Enums.SegmentationRepresentations.Labelmap,
+        data: {
+          imageIds: masks.map((m) => m.imageId),
+          referencedImageIds: study.imageIds,
+        },
+      },
+    },
+  ]);
+  display.setReadOnly(target, true);
+  const history = utilities.HistoryMemo.DefaultHistoryMemo;
+  history.clear();
+  const view = display.forViewport(left);
+  const edit = { segmentationId, segmentIndex: 255 };
+  expect(view.check('paint', edit)).toEqual({ allowed: true });
+  const configuration = {
+    axis: 2,
+    pipelinesBaseUrl: new URL(
+      '/node_modules/@itk-wasm/morphological-contour-interpolation/dist/pipelines',
+      location.origin
+    ).href,
+  };
+  // A legacy request to preview must never fall through to an immediate edit.
+  const legacy = { ...configuration, preview: true };
+  expect(() =>
+    interpolate({ ...edit, viewport: left, configuration: legacy })
+  ).toThrow(/preview/);
+  expect(masks[47].voxelManager.getAtIndex(index)).toBe(0);
+  expect(
+    await interpolate({ ...edit, viewport: left, preview: true, configuration })
+  ).toBe(true);
+  expect(view.preview.pending).toBe(true);
+  expect(masks[47].voxelManager.getAtIndex(index)).toBe(0);
+  expect(history.canUndo).toBe(true);
+  expect(history.undo()).toBe(true);
+  expect(view.preview.pending).toBe(false);
+  expect(history.redo()).toBe(true);
+  expect(view.preview.accept()).toBe(true);
+  expect(masks[47].voxelManager.getAtIndex(index)).toBe(255);
+  expect(masks[47].voxelManager.getAtIndex(index + 1)).toBe(1);
+  expect(masks[97].voxelManager.getAtIndex(index)).toBe(0);
+  expect(history.undo()).toBe(true);
+  expect(masks[47].voxelManager.getAtIndex(index)).toBe(0);
+  expect(view.preview.pending).toBe(true);
+  expect(view.preview.reject()).toBe(true);
+  expect(history.canRedo).toBe(false);
+  expect(right.getViewReference().dimensionGroupNumber).toBe(20);
+}, 25000);
+
+test('projects only the preview of the phase displayed by the 3D pane', async () => {
+  const { left, right } = await pair(true);
+  const { segmentationId } = target;
+  const references = [
+    ...study.imageIds.slice(45, 50),
+    ...study.imageIds.slice(95),
+  ];
+  const masks = imageLoader.createAndCacheDerivedLabelmapImages(references);
+  const view = display.forViewport(right);
+  view.setStyle('Labelmap', { fillAlpha: 1, outlineWidth: 0 });
+  segmentation.addSegmentations([
+    {
+      segmentationId,
+      segments: { 1: { color: [255, 0, 0] } },
+      representation: {
+        type: Enums.SegmentationRepresentations.Labelmap,
+        data: {
+          referencedImageIds: references,
+          imageIds: masks.map((mask) => mask.imageId),
+        },
+      },
+    },
+  ]);
+  const projected = () => right.getActors().some((a) => a.representationUID);
+  expect(view.inspect({ segmentationId })).toMatchObject({
+    eligible: true,
+    visible: false,
+    reason: 'representation',
+  });
+  await renderAndWait(right.element, right);
+  expect(projected()).toBe(false);
+  view.setRepresentation({ segmentationId }, 'Labelmap');
+  await expect.poll(projected).toBe(true);
+  await renderAndWait(right.element, right);
+  const original = intensity(right);
+  const preview = display.forViewport(left).preview;
+  const edited = await segmentation.editSegmentMask(
+    target,
+    ({ mask }) => mask.fill(1),
+    { viewport: left, preview: true }
+  );
+  expect(edited).toBe(true);
+  expect(preview.pending).toBe(true);
+  const committed = () => masks.some((m) => m.getPixelData().some(Boolean));
+  expect(committed()).toBe(false);
+  await renderAndWait(right.element, right);
+  expect(intensity(right)).toBe(original);
+  right.setViewState({ dimensionGroupNumber: 10 });
+  await renderAndWait(right.element, right);
+  await expect.poll(() => intensity(right)).toBeGreaterThan(180);
+  expect(preview.reject()).toBe(true);
+  await expect.poll(() => intensity(right)).toBeLessThan(120);
+  expect(committed()).toBe(false);
+  expect(study.volume.dimensionGroupNumber).toBe(1);
+  view.setRepresentation({ segmentationId }, null);
+  await expect.poll(projected).toBe(false);
+});
+
+test('preserves an independent MIP phase across a resize', async () => {
+  const { right } = await pair(true);
+  right.resetViewStateForResize();
+  expect(right.getViewReference().dimensionGroupNumber).toBe(20);
+  expect(study.volume.dimensionGroupNumber).toBe(1);
+});
+
+test('thresholds the displayed phase and keeps protected neighbors and the other phase intact', async () => {
+  const { left, right } = await pair();
+  const { segmentationId } = target;
+  const masks = imageLoader.createAndCacheDerivedLabelmapImages(study.imageIds);
+  const pixel = 36 * 64 + 20;
+  const below = masks[47].voxelManager;
+  const above = masks[97].voxelManager;
+  below.setAtIndex(pixel, 2);
+  above.setAtIndex(pixel + 1, 2);
+  segmentation.addSegmentations([
+    {
+      segmentationId,
+      segments: { 1: {}, 2: {} },
+      representation: {
+        type: Enums.SegmentationRepresentations.Labelmap,
+        data: {
+          imageIds: masks.map((m) => m.imageId),
+          referencedImageIds: study.imageIds,
+        },
+      },
+    },
+  ]);
+  const labelmap =
+    toolUtilities.segmentation.getOrCreateSegmentationVolume(segmentationId);
+  const history = utilities.HistoryMemo.DefaultHistoryMemo;
+  const sibling = { segmentationId, segmentIndex: 2 };
+  const run = (overwrite = false, viewport: typeof right = left) =>
+    toolUtilities.segmentation.thresholdVolumeByRange(
+      labelmap,
+      [{ volume: study.volume, lower: 69, upper: 71 }],
+      {
+        segmentationId,
+        viewport,
+        overwrite,
+        recordHistory: true,
+        boundsIJK: [
+          [20, 21],
+          [36, 36],
+          [2, 2],
+        ],
+      }
+    );
+  display.setReadOnly(sibling, true);
+  history.clear();
+  study.volume.dimensionGroupNumber = 3;
+  expect(run(true)).toBe(false);
+  expect(below.getAtIndex(pixel)).toBe(2);
+  expect(history.canUndo).toBe(false);
+  expect(run()).toBe(labelmap);
+  expect(below.getAtIndex(pixel)).toBe(2);
+  expect(below.getAtIndex(pixel + 1)).toBe(1);
+  expect(above.getAtIndex(pixel + 1)).toBe(2);
+  expect(run()).toBe(false);
+  left.setViewState({ dimensionGroupNumber: 20 });
+  expect(history.undo()).toBe(true);
+  expect(below.getAtIndex(pixel + 1)).toBe(0);
+  expect(history.canUndo).toBe(false);
+  expect(history.redo()).toBe(true);
+  expect(below.getAtIndex(pixel + 1)).toBe(1);
+  expect(above.getAtIndex(pixel + 1)).toBe(2);
+  expect(study.volume.dimensionGroupNumber).toBe(3);
+  display.setReadOnly(sibling, false);
+  display.forViewport(right).set({ collections: { default: 'view' } });
+  expect(run(true, right)).toBe(false);
+  expect(above.getAtIndex(pixel + 1)).toBe(2);
+  left.setViewState({ dimensionGroupNumber: 10 });
+  expect(run(true)).toBe(labelmap);
+  expect(below.getAtIndex(pixel)).toBe(1);
+  display.setReadOnly(sibling, true);
+  expect(history.undo()).toBe(false);
+  display.setReadOnly(sibling, false);
+  expect(history.undo()).toBe(true);
+  expect(below.getAtIndex(pixel)).toBe(2);
+});
+
+test('paint fill targets the active phase, refuses a locked segment and commits a single step', async () => {
+  const { left } = await pair(false, false, true);
+  const { segmentationId } = target;
+  const masks = imageLoader.createAndCacheDerivedLabelmapImages(study.imageIds);
+  segmentation.addSegmentations([
+    {
+      segmentationId,
+      representation: {
+        type: Enums.SegmentationRepresentations.Labelmap,
+        data: {
+          imageIds: masks.map((m) => m.imageId),
+          referencedImageIds: study.imageIds,
+        },
+      },
+    },
+  ]);
+  await expect
+    .poll(() => left.getActors().filter((a) => a.representationUID).length)
+    .toBe(1);
+  const history = utilities.HistoryMemo.DefaultHistoryMemo;
+  const hasPaint = (group: number) =>
+    masks
+      .slice((group - 1) * 5, group * 5)
+      .some((m) => m.getPixelData().some(Boolean));
+  const fill = () =>
+    mouseDrag(left.element, [111, 111], [124, 111], { steps: 2 });
+  study.volume.dimensionGroupNumber = 3;
+  display.setLocked(target, true);
+  fill();
+  expect(masks.some((m) => m.getPixelData().some(Boolean))).toBe(false);
+  display.setLocked(target, false);
+  history.clear();
+  fill();
+  expect(hasPaint(10)).toBe(true);
+  expect(hasPaint(20)).toBe(false);
+  expect(hasPaint(3)).toBe(false);
+  expect(hasPaint(1)).toBe(false);
+  left.setViewState({ dimensionGroupNumber: 20 });
+  expect(history.undo()).toBe(true);
+  expect(hasPaint(10)).toBe(false);
+  expect(history.canUndo).toBe(false);
+  expect(history.redo()).toBe(true);
+  expect(hasPaint(10)).toBe(true);
+  expect(hasPaint(20)).toBe(false);
+});
+
+test('undo waits when replaying a measurement would move the pane away from a painted phase', async () => {
+  const { left, right } = await pair();
+  const { segmentationId } = target;
+  const masks = imageLoader.createAndCacheDerivedLabelmapImages(study.imageIds);
+  segmentation.addSegmentations([
+    {
+      segmentationId,
+      segments: { 1: {} },
+      activeSegmentIndex: 1,
+      representation: {
+        type: Enums.SegmentationRepresentations.Labelmap,
+        data: {
+          imageIds: masks.map((m) => m.imageId),
+          referencedImageIds: study.imageIds,
+        },
+      },
+    },
+  ]);
+  const { DefaultHistoryMemo: history } = utilities.HistoryMemo;
+  history.clear();
+  const view = display.forViewport(left);
+  const hasInk = (index: number) => masks[index].getPixelData().some(Boolean);
+  ctx.toolGroup.setToolConfiguration(BrushTool.toolName, {
+    preview: { enabled: true },
+  });
+  await expect
+    .poll(() => left.getActors().filter((a) => a.representationUID).length)
+    .toBe(1);
+  view.update({ scope: { measurement: ['displaySet'] } });
+  const record = LengthTool.hydrate(left, [
+    [28, 32, 2],
+    [33, 32, 2],
+  ]);
+  left.setViewState({ dimensionGroupNumber: 20 });
+  await renderAndWait(left.element, left);
+  mouseDrag(left.element, [80, 110], [130, 110], { steps: 5 });
+  await expect.poll(() => view.preview.pending).toBe(true);
+  expect(record.metadata.referencedImageId).toBe(study.imageIds[47]);
+  expect(
+    left.isReferenceViewable(
+      { ...record.metadata, referencedImageId: study.imageIds[97] },
+      { withNavigation: true, withOrientation: true }
+    )
+  ).toBe(false);
+  expect(record.metadata.dimensionGroupNumber).toBe(10);
+  expect(left.isReferenceViewable(record.metadata)).toBe(false);
+  expect(
+    left.isReferenceViewable(record.metadata, {
+      withNavigation: true,
+      withOrientation: true,
+    })
+  ).toBe(true);
+  expect(
+    annotation.state.removeAnnotation(record.annotationUID, {
+      viewport: left,
+      recordHistory: true,
+    })
+  ).toBe(true);
+  const reasons: string[] = [];
+  const onRefuse = (event: CustomEvent) => reasons.push(event.detail.reason);
+  eventTarget.addEventListener(Enums.Events.CHANGE_REFUSED, onRefuse);
+  try {
+    expect(history.canUndo).toBe(false);
+    expect(history.undo()).toBe(false);
+    expect(reasons).toEqual(['previewShown']);
+    expect(view.preview.pending).toBe(true);
+    expect(hasInk(97)).toBe(false);
+    expect(left.getViewReference().dimensionGroupNumber).toBe(20);
+    expect(view.preview.reject()).toBe(true);
+    expect(history.undo()).toBe(true);
+    expect(annotation.state.getAnnotation(record.annotationUID)).toBe(record);
+    expect(left.getViewReference().dimensionGroupNumber).toBe(10);
+    expect(right.getViewReference().dimensionGroupNumber).toBe(20);
+  } finally {
+    eventTarget.removeEventListener(Enums.Events.CHANGE_REFUSED, onRefuse);
+  }
+});
+
+test('a tool switch keeps a preview, a phase change settles it and undo reopens the original phase', async () => {
+  const { left, right } = await pair();
+  const { segmentationId } = target;
+  const masks = imageLoader.createAndCacheDerivedLabelmapImages(study.imageIds);
+  segmentation.addSegmentations([
+    {
+      segmentationId,
+      segments: { 1: {} },
+      activeSegmentIndex: 1,
+      representation: {
+        type: Enums.SegmentationRepresentations.Labelmap,
+        data: {
+          imageIds: masks.map((m) => m.imageId),
+          referencedImageIds: study.imageIds,
+        },
+      },
+    },
+  ]);
+  const { DefaultHistoryMemo: history } = utilities.HistoryMemo;
+  history.clear();
+  const view = display.forViewport(left);
+  const hasInk = (index: number) => masks[index].getPixelData().some(Boolean);
+  ctx.toolGroup.setToolConfiguration(BrushTool.toolName, {
+    preview: { enabled: true },
+  });
+  await expect
+    .poll(() => left.getActors().filter((a) => a.representationUID).length)
+    .toBe(1);
+  mouseDrag(left.element, [80, 110], [130, 110], { steps: 5 });
+  await expect.poll(() => view.preview.pending).toBe(true);
+  ctx.toolGroup.setToolPassive(BrushTool.toolName);
+  expect(view.preview.pending).toBe(true);
+  expect(hasInk(47)).toBe(false);
+  expect(hasInk(97)).toBe(false);
+  left.setViewState({ dimensionGroupNumber: 20 });
+  await expect.poll(() => view.preview.pending).toBe(false);
+  expect(hasInk(47)).toBe(true);
+  expect(hasInk(97)).toBe(false);
+  expect(history.undo()).toBe(true);
+  expect(hasInk(47)).toBe(false);
+  expect(view.preview.pending).toBe(true);
+  expect(left.getViewReference().dimensionGroupNumber).toBe(10);
+  expect(right.getViewReference().dimensionGroupNumber).toBe(20);
+  expect(history.undo()).toBe(true);
+  expect(view.preview.pending).toBe(false);
+  expect(history.canUndo).toBe(false);
+});
+
+test('moves all phases when a stroke overlaps, and never drops a later edit on the other phase', async () => {
+  const { left, right } = await pair();
+  const { segmentationId } = target;
+  const masks = imageLoader.createAndCacheDerivedLabelmapImages(study.imageIds);
+  const first = masks[47].voxelManager;
+  const second = masks[97].voxelManager;
+  for (let j = 20; j < 44; j++)
+    for (let i = 29; i < 37; i++) first.setAtIndex(j * 64 + i, 1);
+  first.setAtIndex(54, 2);
+  second.setAtIndex(55, 2);
+  const initial = new Uint8Array(masks[47].getPixelData());
+  segmentation.addSegmentations([
+    {
+      segmentationId,
+      segments: { 1: {}, 2: {} },
+      activeSegmentIndex: 2,
+      representation: {
+        type: Enums.SegmentationRepresentations.Labelmap,
+        data: {
+          imageIds: masks.map((m) => m.imageId),
+          referencedImageIds: study.imageIds,
+        },
+      },
+    },
+  ]);
+  const map = () =>
+    segmentation.state.getSegmentation(segmentationId).representationData
+      .Labelmap;
+  const storage = () => map().segmentBindings[2].labelmapId;
+  const primary = storage();
+  const history = utilities.HistoryMemo.DefaultHistoryMemo;
+  history.clear();
+  for (const pane of [left, right]) {
+    await expect
+      .poll(() => pane.getActors().filter((a) => a.representationUID).length)
+      .toBe(1);
+  }
+  const previous = getConfig();
+  try {
+    setConfig({
+      ...previous,
+      segmentation: { ...previous.segmentation, overwriteMode: 'none' },
+    });
+    mouseDrag(left.element, [75, 110], [126, 110], { steps: 8 });
+    await expect.poll(storage).not.toBe(primary);
+    const layerId = storage();
+    const layer = map().labelmaps[layerId];
+    const moved = cache.getImage(layer.imageIds[97]).voxelManager;
+    const painted = new Uint8Array(
+      cache.getImage(layer.imageIds[47]).getPixelData()
+    );
+    expect(painted.filter(Boolean).length).toBeGreaterThan(2);
+    expect(first.getAtIndex(54)).toBe(0);
+    expect(second.getAtIndex(55)).toBe(0);
+    expect(moved.getAtIndex(55)).toBe(1);
+    expect(history.undo()).toBe(true);
+    expect(storage()).toBe(primary);
+    expect(first.getAtIndex(54)).toBe(2);
+    expect(second.getAtIndex(55)).toBe(2);
+    expect(
+      masks[47].getPixelData().every((value, index) => value === initial[index])
+    ).toBe(true);
+    expect(history.redo()).toBe(true);
+    expect(storage()).toBe(layerId);
+    expect(moved.getAtIndex(55)).toBe(1);
+    expect(
+      cache
+        .getImage(layer.imageIds[47])
+        .getPixelData()
+        .every((value, index) => value === painted[index])
+    ).toBe(true);
+    moved.setAtIndex(56, 1);
+    expect(history.undo()).toBe(false);
+    expect(storage()).toBe(layerId);
+    expect(moved.getAtIndex(56)).toBe(1);
+  } finally {
+    setConfig(previous);
+  }
+});
+
+test.each(
+  [
+    RectangleROIThresholdTool,
+    RectangleROIStartEndThresholdTool,
+    CircleROIStartEndThresholdTool,
+  ].map((Tool) => [Tool.toolName, Tool] as const)
+)(
+  'saves and reopens a %s without its original pane',
+  async (toolName, Tool) => {
+    const { left, right } = await pair();
+    const group = ctx.toolGroup;
+    addTool(Tool);
+    group.addViewport(right.id, right.renderingEngineId);
+    group.addTool(toolName, { numSlicesToPropagate: 0, throttleTimeout: 5 });
+    group.setToolPassive(BrushTool.toolName);
+    group.setToolActive(toolName, { bindings: [{ mouseButton: 1 }] });
+    await renderAndWait(left.element, left);
+    // Keep the region in the uniform part of the phantom, away from the hot spot.
+    mouseDrag(left.element, [152, 110], [166, 125], { steps: 4 });
+    const [record] = annotation.state.getAnnotations({ toolName });
+    expect(record).toBeDefined();
+    expect('enabledElement' in record.metadata).toBe(false);
+    expect(record.metadata.displaySetId).toBe(study.displaySetId);
+    expect(record.metadata.dimensionGroupNumber).toBe(10);
+    expect(record.metadata.referencedImageId).toBe(study.imageIds[47]);
+    const target = { annotationUID: record.annotationUID };
+    const view = display.forViewport(right);
+    expect(view.inspect(target)?.eligible).toBe(false);
+    const saved = JSON.parse(
+      JSON.stringify(annotation.state.save({ toolName }))
+    );
+    ctx.renderingEngine.disableElement(left.id);
+    expect(annotation.state.restore(saved)).toBe(true);
+    right.setViewState({ dimensionGroupNumber: 10 });
+    await renderAndWait(right.element, right);
+    expect(view.inspect(target)?.eligible).toBe(true);
+    if (toolName === RectangleROIThresholdTool.toolName) return;
+    const current = annotation.state.getAnnotation(target.annotationUID);
+    expect(current).not.toBe(record);
+    const stats = () =>
+      current.data.cachedStats as unknown as {
+        projectionPointsImageIds: string[];
+        statistics: { mean: number };
+      };
+    const before = [...stats().projectionPointsImageIds];
+    expect(
+      annotation.state.setSliceRange(
+        target.annotationUID,
+        { start: 1, end: 3 },
+        { viewport: right }
+      )
+    ).toBe(true);
+    // An immediate RT export must see the edit, even before the next render.
+    const projectionIds = study.imageIds.slice(46, 49);
+    expect(stats().projectionPointsImageIds).toEqual(projectionIds);
+    expect(utilities.HistoryMemo.DefaultHistoryMemo.undo()).toBe(true);
+    expect(stats().projectionPointsImageIds).toEqual(before);
+    expect(utilities.HistoryMemo.DefaultHistoryMemo.redo()).toBe(true);
+    expect(stats().projectionPointsImageIds).toEqual(projectionIds);
+    right.render();
+    await expect
+      .poll(() => stats().projectionPointsImageIds)
+      .toEqual(projectionIds);
+    await expect.poll(() => stats().statistics.mean).toBeCloseTo(70);
+    expect(study.volume.dimensionGroupNumber).toBe(1);
+  },
+  15000
+);
+
+function pressPane(
+  pane: PlanarViewport | VolumeViewport3D,
+  options: PointerEventInit = {}
+) {
+  pane.canvas.dispatchEvent(
+    new PointerEvent('pointerdown', {
+      bubbles: true,
+      cancelable: true,
+      pointerType: 'mouse',
+      buttons: 1,
+      ...options,
+    })
+  );
+}
+
+test('a pointer pauses only the clip that moves that pane, before a host consumes the press', async () => {
+  const { left, right } = await pair(true);
+  const cine = toolUtilities.cine;
+  const paused: string[] = [];
+  for (const pane of [left, right]) {
+    pane.element.addEventListener(cine.Events.CLIP_STOPPED, () =>
+      paused.push(pane.id)
+    );
+    pane.element.addEventListener('pointerdown', (event) =>
+      event.stopPropagation()
+    );
+    cine.playClip(pane.element, { framesPerSecond: 1 });
+  }
+  try {
+    pressPane(left);
+    pressPane(left);
+    expect(paused).toEqual([left.id]);
+    expect(cine.getToolState(left.element).intervalId).toBeUndefined();
+    expect(cine.getToolState(right.element).intervalId).toBeDefined();
+    pressPane(right, { pointerType: 'touch' });
+    expect(paused).toEqual([left.id, right.id]);
+  } finally {
+    cine.stopClip(left.element);
+    cine.stopClip(right.element);
+  }
+});
+
+test('a following pane pauses the shared cine and an independently pinned pane leaves it running', async () => {
+  const { left, right } = await pair();
+  const cine = toolUtilities.cine;
+  left.setViewState({ dimensionGroupNumber: undefined });
+  cine.playClip(left.element, { framesPerSecond: 1 });
+  try {
+    pressPane(right);
+    expect(cine.getToolState(left.element).intervalId).toBeDefined();
+    right.setViewState({ dimensionGroupNumber: undefined });
+    pressPane(right);
+    expect(cine.getToolState(left.element).intervalId).toBeUndefined();
+  } finally {
+    cine.stopClip(left.element);
+  }
+});
+
+test.each(['axial:read', 'axial'])(
+  'isolates SVG drawings and cyclic links across engines with a second pane named %s',
+  async (viewportId) => {
+    ctx = await setupTools({
+      tools: [ProbeTool],
+      activeTool: ProbeTool.toolName,
+      viewport: {
+        viewportId: 'axial:read',
+        renderingEngineId: 'study',
+        width: 220,
+        height: 220,
+      },
+    });
+    const left = ctx.viewport;
+    const other = new RenderingEngine('read:study');
+    const sync = synchronizers.createImageSliceSynchronizer('cycle');
+    try {
+      second = document.createElement('div');
+      second.style.cssText = 'width:220px;height:220px';
+      document.body.appendChild(second);
+      other.enableElement({
+        viewportId,
+        type: Core.ViewportType.PLANAR,
+        element: second,
+      });
+      const right = other.getViewport<PlanarViewport>(viewportId);
+      await right.setDisplaySets(...left.getDisplaySets());
+      ctx.toolGroup.addViewport(right.id, other.id);
+      expect(ctx.toolGroup.getViewportsInfo()).toHaveLength(2);
+      if (right.id === left.id) {
+        expect(getEnabledElementByViewportId(left.id)).toBeUndefined();
+        expect(
+          ToolGroupManager.getToolGroupForViewport(left.id)
+        ).toBeUndefined();
+      }
+      await renderAndWait(second, right);
+      const probe = ProbeTool.hydrate(left, [left.canvasToWorld([110, 110])]);
+      const target = { annotationUID: probe.annotationUID };
+      const circles = () =>
+        [left, right].map(
+          (pane) => pane.element.querySelectorAll('svg circle').length
+        );
+      await expect.poll(circles).toEqual([1, 1]);
+      display.forViewport(right).setVisible(target, false);
+      await expect.poll(circles).toEqual([1, 0]);
+      const layers = [left, right].map(
+        (pane) => pane.element.querySelector('svg.svg-layer').id
+      );
+      expect(new Set(layers).size).toBe(2);
+      for (const pane of [left, right]) {
+        sync.add({
+          viewportId: pane.id,
+          renderingEngineId: pane.renderingEngineId,
+        });
+      }
+      const cine = toolUtilities.cine;
+      cine.playClip(left.element, { framesPerSecond: 1 });
+      try {
+        pressPane(right);
+        expect(cine.getToolState(left.element).intervalId).toBeUndefined();
+      } finally {
+        cine.stopClip(left.element);
+      }
+      other.disableElement(right.id);
+      display.forViewport(left).setVisible(target, false);
+      await expect.poll(circles).toEqual([0, 0]);
+    } finally {
+      SynchronizerManager.destroySynchronizer(sync.id);
+      other.destroy();
+    }
+  }
+);
+
+test('slice synchronization propagates a pause upstream, leaving appearance synchronization alone', async () => {
+  const { left, right } = await pair();
+  const cine = toolUtilities.cine;
+  const position = synchronizers.createImageSliceSynchronizer('slice-pause');
+  const zoom = synchronizers.createZoomPanSynchronizer('zoom-only');
+  const info = (pane: typeof left | typeof right) => ({
+    viewportId: pane.id,
+    renderingEngineId: pane.renderingEngineId,
+  });
+  for (const sync of [position, zoom]) {
+    sync.addSource(info(left));
+    sync.addTarget(info(right));
+  }
+  try {
+    cine.playClip(left.element, {
+      framesPerSecond: 1,
+      dynamicCineEnabled: false,
+    });
+    position.setEnabled(false);
+    pressPane(right);
+    expect(cine.getToolState(left.element).intervalId).toBeDefined();
+    position.setEnabled(true);
+    pressPane(right);
+    expect(cine.getToolState(left.element).intervalId).toBeUndefined();
+  } finally {
+    cine.stopClip(left.element);
+    SynchronizerManager.destroySynchronizer(position.id);
+    SynchronizerManager.destroySynchronizer(zoom.id);
+  }
+});
+
+test('pan, zoom and window level bindings leave playback running', async () => {
+  const { left } = await pair();
+  const cine = toolUtilities.cine;
+  const group = ToolGroupManager.getToolGroup(ctx.toolGroupId);
+  for (const [i, Tool] of [PanTool, ZoomTool, WindowLevelTool].entries()) {
+    addTool(Tool);
+    group.addTool(Tool.toolName);
+    group.setToolActive(Tool.toolName, {
+      bindings: [{ mouseButton: [2, 4, 8][i] }],
+    });
+  }
+  cine.playClip(left.element, { framesPerSecond: 1 });
+  try {
+    for (const buttons of [2, 4, 8]) {
+      pressPane(left, { buttons });
+      expect(cine.getToolState(left.element).intervalId).toBeDefined();
+    }
+    pressPane(left, { buttons: 2, ctrlKey: true });
+    expect(cine.getToolState(left.element).intervalId).toBeUndefined();
+  } finally {
+    cine.stopClip(left.element);
+  }
+});
+
+test('cine advances the selected phase of one pane without changing the MIP or the volume', async () => {
+  const { left, right } = await pair(true);
+  const shared = study.volume.dimensionGroupNumber;
+  try {
+    toolUtilities.cine.playClip(left.element, { framesPerSecond: 4 });
+    await expect
+      .poll(() => left.getViewReference().dimensionGroupNumber)
+      .toBeGreaterThan(10);
+  } finally {
+    toolUtilities.cine.stopClip(left.element);
+  }
+  expect(right.getViewReference().dimensionGroupNumber).toBe(20);
+  expect(study.volume.dimensionGroupNumber).toBe(shared);
+});
+
+test('reports a 3D point in volume order while sampling a reversed stack in image space', async () => {
+  ctx = await setupTools({
+    tools: [ProbeTool],
+    viewport: { skipDisplaySets: true, stack: { sliceCount: 19 } },
+  });
+  const { viewport, displaySetId, renderingEngine } = ctx;
+  const imageIds = [...ctx.imageIds].reverse();
+  displaySetRegistry.add(displaySetId, { imageIds });
+  await viewport.setDisplaySets({
+    displaySetId,
+    options: { initialImageIdIndex: 13 },
+  });
+  await renderAndWait(viewport.element, viewport);
+  expect(viewport.getCurrentImageId()).toBe(imageIds[13]);
+  const point = [12, 22, 5];
+  const key = viewport.getViewReferenceId();
+  const sample = (referencedImageId?: string) =>
+    new ProbeTool()._calculateCachedStats(
+      {
+        annotationUID: 'point',
+        metadata: { toolName: 'Probe', referencedImageId },
+        data: { handles: { points: [point] }, cachedStats: { [key]: {} } },
+      },
+      renderingEngine,
+      { viewport, renderingEngineId: viewport.renderingEngineId }
+    )[key];
+  expect(sample().index).toEqual([12, 22, 5]);
+  expect(sample().value).toBe(
+    viewport.getImageData().voxelManager.getAtIJK(12, 22, 0)
+  );
+  expect(sample(imageIds[13]).index).toEqual([12, 22, 13]);
+  expect(viewport.getImageIds()).toEqual(imageIds);
+});
+
+describe('shared dynamic volume', () => {
+  test.each([false, true])(
+    'pins actual image data and pixels to 10 and 20 (MIP = %s)',
+    async (threeD) => {
+      const { left, right } = await pair(threeD);
+      const pixel = (v: typeof right) =>
+        v.getImageData()?.voxelManager?.getAtIJK(32, 32, 2);
+      expect(left.getViewReference().dimensionGroupNumber).toBe(10);
+      expect(right.getViewReference().dimensionGroupNumber).toBe(20);
+      expect(left.getCurrentImageId()).toContain(':10:');
+      expect(pixel(left)).toBe(70);
+      expect(pixel(right)).toBe(140);
+      await expect.poll(() => intensity(left)).toBeGreaterThan(0);
+      const initial = intensity(right);
+      right.setViewState({ dimensionGroupNumber: 10 });
+      await renderAndWait(right.element, right);
+      expect(pixel(right)).toBe(70);
+      await expect.poll(() => intensity(right)).toBeLessThan(initial);
+      right.setViewReference({
+        ...right.getViewReference(),
+        dimensionGroupNumber: 20,
+      });
+      study.volume.dimensionGroupNumber = 5;
+      expect(pixel(left)).toBe(70);
+      expect(pixel(right)).toBe(140);
+      right.setViewState({ dimensionGroupNumber: undefined });
+      expect(pixel(right)).toBe(35);
+      expect(right.getViewReference().dimensionGroupNumber).toBe(5);
+      expect(pixel(left)).toBe(70);
+    }
+  );
+
+  test('a loupe follows the source pane group across playback without changing the shared volume', async () => {
+    const { left, right } = await pair();
+    const glass = right as PlanarViewport;
+    const original = study.volume.dimensionGroupNumber;
+    expect(await mountLoupeSource(left, glass)).toBe(true);
+    syncLoupeWithSource(left, glass, left.canvasToWorld([100, 100]), 0.5);
+    expect(glass.getViewReference().dimensionGroupNumber).toBe(10);
+    left.setViewState({ dimensionGroupNumber: 12 });
+    await expect
+      .poll(() => glass.getViewReference().dimensionGroupNumber)
+      .toBe(12);
+    expect(study.volume.dimensionGroupNumber).toBe(original);
+  });
+
+  test('hydrates in the pane that drew it and returns only a committed record', async () => {
+    const { left, right } = await pair();
+    const a = display.forViewport(left),
+      b = display.forViewport(right);
+    a.update({
+      collections: { A: 'edit', B: 'view', default: 'edit' },
+      drawTo: 'A',
+    });
+    b.update({ collections: { A: 'view', default: 'edit' } });
+    const measurement = LengthTool.hydrate(left, [
+      [28, 32, 2],
+      [33, 32, 2],
+    ]);
+    expect(measurement).toBeDefined();
+    expect(measurement.collectionId).toBe('A');
+    expect(measurement.metadata.dimensionGroupNumber).toBe(10);
+    expect(measurement.metadata.displaySetId).toBe(
+      left.getViewReference().displaySetId
+    );
+    const target = { annotationUID: measurement.annotationUID };
+    expect(a.inspect(target)?.eligible).toBe(true);
+    expect(b.inspect(target)?.reason).toBe('scope');
+    expect(
+      LabelTool.hydrate(left, [30, 32, 2], 'other', { collectionId: 'B' })
+    ).toBeUndefined();
+    const point = ProbeTool.hydrate(
+      { viewportId: right.id, renderingEngineId: right.renderingEngineId },
+      [[30, 32, 2]],
+      { readOnly: true }
+    );
+    expect(point.metadata.dimensionGroupNumber).toBe(20);
+    expect(b.check('edit', { annotationUID: point.annotationUID })).toEqual({
+      allowed: false,
+      reason: 'readOnly',
+    });
+    expect(annotation.state.getAllAnnotations()).toHaveLength(2);
+  });
+  test('samples both groups on the actual Probe and never looks up the first viewport by volume alone', async () => {
+    const { left, right } = await pair();
+    const targets = [left.getViewReferenceId(), right.getViewReferenceId()];
+    expect(targets.map(utilities.getTargetDimensionGroup)).toEqual([10, 20]);
+    const tool = new ProbeTool();
+    const annotation = {
+      annotationUID: 'point',
+      metadata: { toolName: 'Probe', ...left.getViewReference() },
+      data: {
+        handles: { points: [[32, 32, 2]] },
+        cachedStats: Object.fromEntries(targets.map((key) => [key, {}])),
+      },
+    };
+    const sample = () =>
+      tool._calculateCachedStats(annotation, ctx.renderingEngine, {
+        viewport: left,
+        renderingEngineId: left.renderingEngineId,
+      });
+    const stats = sample();
+    expect(targets.map((key) => stats[key]?.value)).toEqual([70, 140]);
+    right.setViewState({ dimensionGroupNumber: 10 });
+    await renderAndWait(right.element, right);
+    sample();
+    expect(targets.map((key) => stats[key]?.value)).toEqual([70, 140]);
+  });
+
+  test.each([false, true])(
+    'edits a labelmap by trace with no Contour data or extra undo step (autoFill = %s)',
+    async (autoFill) => {
+      const { left, right } = await pair(false, true);
+      ctx.toolGroup.setToolConfiguration(LabelMapEditWithContourTool.toolName, {
+        autoFill,
+      });
+      const masks = imageLoader.createAndCacheDerivedLabelmapImages(
+        study.imageIds
+      );
+      const hasPaint = (group: number) =>
+        masks
+          .slice((group - 1) * 5, group * 5)
+          .some((frame) => frame.getPixelData().some(Boolean));
+      const mask = () =>
+        segmentation.state.getSegmentation(target.segmentationId);
+      segmentation.addSegmentations([
+        {
+          segmentationId: target.segmentationId,
+          representation: {
+            type: Enums.SegmentationRepresentations.Labelmap,
+            data: {
+              imageIds: masks.map((m) => m.imageId),
+              referencedImageIds: study.imageIds,
+            },
+          },
+        },
+      ]);
+      await expect
+        .poll(() => left.getActors().filter((a) => a.representationUID).length)
+        .toBe(1);
+      const history = utilities.HistoryMemo.DefaultHistoryMemo;
+      history.clear();
+      const trace = () =>
+        mouseDragPath(left.element, [
+          [66, 70],
+          [95, 70],
+          [135, 70],
+          [158, 70],
+          [158, 112],
+          [158, 153],
+          [105, 153],
+          [66, 153],
+          [66, 111],
+          [66, 70],
+        ]);
+      trace();
+      expect(mask().representationData.Contour).toBeUndefined();
+      if (!autoFill) {
+        expect(hasPaint(10)).toBe(false);
+        expect(history.canUndo).toBe(false);
+        expect(annotation.state.getAllAnnotations()).toHaveLength(1);
+        expect(BrushTool.viewportContoursToLabelmap(right)).toBe(false);
+        expect(BrushTool.viewportContoursToLabelmap(left)).toBe(true);
+      }
+      await expect.poll(() => hasPaint(10)).toBe(true);
+      expect(hasPaint(20)).toBe(false);
+      expect(mask().representationData.Contour).toBeUndefined();
+      expect(annotation.state.getAllAnnotations()).toHaveLength(0);
+      expect(history.undo()).toBe(true);
+      expect(history.canUndo).toBe(false);
+      expect(hasPaint(10)).toBe(false);
+      expect(display.forViewport(left).preview.pending).toBe(false);
+      expect(history.redo()).toBe(true);
+      expect(hasPaint(10)).toBe(true);
+    }
+  );
+
+  test('counts committed voxels and samples intensities from each pane independently', async () => {
+    const { left, right } = await pair();
+    const masks = imageLoader.createAndCacheDerivedLabelmapImages(
+      study.imageIds
+    );
+    for (const group of [10, 20]) {
+      const frame = masks[(group - 1) * 5 + 2];
+      for (let i = 0; i < group; i++)
+        frame.voxelManager.setAtIndex(36 * 64 + 20 + i, 1);
+      frame.voxelManager.setAtIndex(36 * 64 + 43, 255);
+    }
+    segmentation.addSegmentations([
+      {
+        segmentationId: target.segmentationId,
+        segments: { 1: {}, 255: {} },
+        representation: {
+          type: Enums.SegmentationRepresentations.Labelmap,
+          data: {
+            imageIds: masks.map((m) => m.imageId),
+            referencedImageIds: study.imageIds,
+          },
+        },
+      },
+    ]);
+    study.volume.dimensionGroupNumber = 3;
+    const sample = (viewport: typeof left | typeof right, segmentIndices = 1) =>
+      toolUtilities.segmentation.getStatistics({
+        segmentationId: target.segmentationId,
+        segmentIndices,
+        viewport,
+      });
+    const [first, second, high] = await Promise.all([
+      sample(left),
+      sample(right),
+      sample(right, 255),
+    ]);
+    expect(first).toMatchObject({ count: { value: 10 }, mean: { value: 70 } });
+    expect(second).toMatchObject({
+      count: { value: 20 },
+      mean: { value: 140 },
+    });
+    expect(high).toMatchObject({ count: { value: 1 }, mean: { value: 140 } });
+    const metabolic = (viewport: typeof left | typeof right) =>
+      toolUtilities.segmentation.computeMetabolicStats({
+        segmentationIds: [target.segmentationId],
+        segmentIndex: 1,
+        viewport,
+      });
+    const [ten, twenty] = await Promise.all([
+      metabolic(left),
+      metabolic(right),
+    ]);
+    expect(ten.tmtv).toBeCloseTo(0.01, 12);
+    expect(ten.tlg).toBeCloseTo(0.7, 12);
+    expect(twenty.tmtv).toBeCloseTo(0.02, 12);
+    expect(twenty.tlg).toBeCloseTo(2.8, 12);
+    expect(study.volume.dimensionGroupNumber).toBe(3);
+  });
+
+  test('samples sparse shared masks on the matching plane of the shown group', async () => {
+    const { right } = await pair();
+    const refs = study.imageIds.slice(1, 3);
+    const masks = imageLoader.createAndCacheDerivedLabelmapImages(refs);
+    for (const m of masks) m.voxelManager.setAtIndex(36 * 64 + 20, 1);
+    // Nonuniform across z so an accidental offset of one slice is visible.
+    cache
+      .getImage(study.imageIds[96])
+      .voxelManager.setAtIndex(36 * 64 + 20, 117);
+    cache
+      .getImage(study.imageIds[97])
+      .voxelManager.setAtIndex(36 * 64 + 20, 179);
+    segmentation.addSegmentations([
+      {
+        segmentationId: target.segmentationId,
+        segments: { 1: {} },
+        source: { displaySetId: study.displaySetId },
+        representation: {
+          type: Enums.SegmentationRepresentations.Labelmap,
+          data: {
+            imageIds: masks.map((m) => m.imageId),
+            referencedImageIds: refs,
+          },
+        },
+      },
+    ]);
+    study.volume.dimensionGroupNumber = 3;
+    const result = await toolUtilities.segmentation.getStatistics({
+      segmentationId: target.segmentationId,
+      segmentIndices: 1,
+      viewport: right,
+    });
+    expect(result).toMatchObject({ mean: { value: 148 }, count: { value: 2 } });
+    expect(study.volume.dimensionGroupNumber).toBe(3);
+  });
+
+  test('refuses to pool the uptake of unrelated sources with identical grids', async () => {
+    const { left } = await pair();
+    const other = createStudy();
+    try {
+      const segmentationIds = [study, other].map(
+        ({ displaySetId, volume, imageIds }, i) => {
+          const segmentationId = 'mask' + i;
+          const refs = imageIds.slice(0, 5);
+          const masks = imageLoader.createAndCacheDerivedLabelmapImages(refs);
+          masks[2].voxelManager.setAtIndex(36 * 64 + 20 + i, 1);
+          segmentation.addSegmentations([
+            {
+              segmentationId,
+              segments: { 1: {} },
+              source: { displaySetId },
+              representation: {
+                type: Enums.SegmentationRepresentations.Labelmap,
+                data: {
+                  imageIds: masks.map((m) => m.imageId),
+                  referencedImageIds: refs,
+                  referencedVolumeId: volume.volumeId,
+                },
+              },
+            },
+          ]);
+          return segmentationId;
+        }
+      );
+      await expect(
+        toolUtilities.segmentation.computeMetabolicStats({
+          segmentationIds,
+          segmentIndex: 1,
+          viewport: left,
+        })
+      ).rejects.toThrow(/same source/);
+    } finally {
+      other.dispose();
+    }
+  });
+
+  test('samples one shared mask against each pane’s own intensity data', async () => {
+    const { left, right } = await pair();
+    // This is how OHIF creates one mask for all time points. The original
+    // references describe geometry, while the pane chooses intensities.
+    const refs = study.imageIds.slice(0, 5);
+    const masks = imageLoader.createAndCacheDerivedLabelmapImages(refs);
+    masks[2].voxelManager.setAtIndex(36 * 64 + 20, 1);
+    segmentation.addSegmentations([
+      {
+        segmentationId: target.segmentationId,
+        segments: { 1: {} },
+        source: { displaySetId: study.displaySetId },
+        representation: {
+          type: Enums.SegmentationRepresentations.Labelmap,
+          data: {
+            imageIds: masks.map((m) => m.imageId),
+            referencedImageIds: refs,
+          },
+        },
+      },
+    ]);
+    study.volume.dimensionGroupNumber = 3;
+    for (const [viewport, value] of [
+      [left, 70],
+      [right, 140],
+    ] as const) {
+      const result = await toolUtilities.segmentation.getStatistics({
+        segmentationId: target.segmentationId,
+        segmentIndices: 1,
+        viewport,
+      });
+      expect(result).toMatchObject({ mean: { value }, count: { value: 1 } });
+      const metabolic = await toolUtilities.segmentation.computeMetabolicStats({
+        segmentationIds: [target.segmentationId],
+        segmentIndex: 1,
+        viewport,
+      });
+      expect(metabolic.tlg).toBeCloseTo(value / 1000, 8);
+    }
+    expect(study.volume.dimensionGroupNumber).toBe(3);
+  });
+
+  test('exports overlapping layers with the original segment IDs and the image of each contour', async () => {
+    const { left, right } = await pair();
+    const { segmentationId } = target;
+    function layer(labelmapId: string, frames: number[]) {
+      const masks = imageLoader.createAndCacheDerivedLabelmapImages(
+        study.imageIds
+      );
+      for (const frame of frames) {
+        for (let y = 22; y < 32; y++)
+          for (let x = 20; x < 30; x++)
+            masks[frame].voxelManager.setAtIndex(y * 64 + x, 1);
+      }
+      return {
+        labelmapId,
+        storageKind: 'stack' as const,
+        imageIds: masks.map((m) => m.imageId),
+        referencedImageIds: study.imageIds,
+      };
+    }
+    segmentation.addSegmentations([
+      {
+        segmentationId,
+        segments: {
+          1: {},
+          3: { label: 'Third', color: [255, 20, 11] },
+          7: { label: 'Seventh', color: [22, 12, 255] },
+        },
+        representation: {
+          type: Enums.SegmentationRepresentations.Labelmap,
+          data: {
+            primaryLabelmapId: 'empty',
+            labelmaps: {
+              empty: layer('empty', []),
+              a: layer('a', [46, 47]),
+              b: layer('b', [47, 98]),
+            },
+            segmentBindings: {
+              1: { labelmapId: 'empty', labelValue: 1 },
+              3: { labelmapId: 'a', labelValue: 1 },
+              7: { labelmapId: 'b', labelValue: 1 },
+            },
+          },
+        },
+      },
+    ]);
+    const series = study.imageIds.map((_, z) => ({
+      SeriesInstanceUID: '1.2.3',
+      ReferencedInstanceSequence: Object.freeze([
+        { ReferencedSOPInstanceUID: '2.3.' + z },
+      ]),
+    }));
+    const provider = (type: string, id: string) => {
+      const z = study.imageIds.indexOf(id);
+      if (z < 0) return;
+      if (type === Core.MetadataModules.REFERENCED_SERIES_REFERENCE)
+        return series[z];
+      if (type === Core.MetadataModules.SOP_COMMON)
+        return { sopClassUID: '1.2.3.5', sopInstanceUID: '2.3.' + z };
+      if (type === Core.MetadataModules.STUDY_DATA)
+        return { StudyInstanceUID: '1', PatientID: 'P1' };
+      if (type === 'ImageSopInstanceReference')
+        return [{ ReferencedSOPInstanceUID: '2.3.' + z }];
+    };
+    metaData.addProvider(provider, 100000);
+    try {
+      const { generateRTSSFromRepresentation } = await import(
+        '../../packages/adapters/src/adapters/Cornerstone3D/RTStruct/RTSS'
+      );
+      const mask = segmentation.state.getSegmentation(segmentationId);
+      study.volume.dimensionGroupNumber = 3;
+      const emit = async (viewport) => {
+        const dataset = await generateRTSSFromRepresentation(mask, {
+          viewport,
+        });
+        return {
+          references: dataset.ReferencedSeriesSequence.map((item) =>
+            item.ReferencedInstanceSequence.map(
+              (i) => i.ReferencedSOPInstanceUID
+            )
+          ),
+          contours: dataset.ROIContourSequence.map((roi) => ({
+            id: roi.ReferencedROINumber,
+            color: roi.ROIDisplayColor,
+            slices: roi.ContourSequence.map(
+              (c) => c.ContourImageSequence[0].ReferencedSOPInstanceUID
+            ),
+          })),
+          rois: dataset.StructureSetROISequence.map((roi) => [
+            roi.ROINumber,
+            roi.ROIName,
+          ]),
+          observations: dataset.RTROIObservationsSequence.map(
+            (obs) => obs.ReferencedROINumber
+          ),
+        };
+      };
+      expect(await emit(left)).toEqual({
+        references: [['2.3.46', '2.3.47']],
+        contours: [
+          { id: 3, color: [255, 20, 11], slices: ['2.3.46', '2.3.47'] },
+          { id: 7, color: [22, 12, 255], slices: ['2.3.47'] },
+        ],
+        rois: [
+          [3, 'Third'],
+          [7, 'Seventh'],
+        ],
+        observations: [3, 7],
+      });
+      expect(await emit(right)).toEqual({
+        references: [['2.3.98']],
+        contours: [{ id: 7, color: [22, 12, 255], slices: ['2.3.98'] }],
+        rois: [[7, 'Seventh']],
+        observations: [7],
+      });
+      const { contourAndFindLargestBidirectional: measure } =
+        toolUtilities.segmentation;
+      expect(
+        await measure(mask, { viewport: right, segmentIndex: 7 })
+      ).toMatchObject({
+        segmentIndex: 7,
+        referencedImageId: study.imageIds[98],
+      });
+      expect(
+        await measure(mask, { viewport: right, segmentIndex: 3 })
+      ).toBeUndefined();
+      expect(await measure(mask, { viewport: left })).toMatchObject({
+        segmentIndex: 3,
+        label: 'Third',
+      });
+      expect(study.volume.dimensionGroupNumber).toBe(3);
+    } finally {
+      metaData.removeProvider(provider);
+    }
+  });
+
+  test('maps overlapping label values per group and counts a union once', async () => {
+    const { left, right } = await pair();
+    function layer(labelmapId: string, offset: number, count: number) {
+      const masks = imageLoader.createAndCacheDerivedLabelmapImages(
+        study.imageIds
+      );
+      const frame = masks[47]; // group 10, third slice
+      for (let i = 0; i < count; i++)
+        frame.voxelManager.setAtIndex(36 * 64 + offset + i, 1);
+      return {
+        labelmapId,
+        storageKind: 'stack' as const,
+        imageIds: masks.map((m) => m.imageId),
+        referencedImageIds: study.imageIds,
+      };
+    }
+    const segmentationId = target.segmentationId;
+    segmentation.addSegmentations([
+      {
+        segmentationId,
+        segments: { 1: {}, 7: {} },
+        representation: {
+          type: Enums.SegmentationRepresentations.Labelmap,
+          data: {
+            primaryLabelmapId: 'a',
+            labelmaps: { a: layer('a', 20, 10), b: layer('b', 25, 7) },
+            segmentBindings: {
+              1: { labelmapId: 'a', labelValue: 1 },
+              7: { labelmapId: 'b', labelValue: 1 },
+            },
+          },
+        },
+      },
+    ]);
+    const sample = { segmentationId, segmentIndices: [1, 7], viewport: left };
+    const individual = await toolUtilities.segmentation.getStatistics({
+      ...sample,
+      mode: 'individual',
+    });
+    expect(individual).toMatchObject({
+      1: { count: { value: 10 } },
+      7: { count: { value: 7 } },
+    });
+    expect(
+      await toolUtilities.segmentation.getStatistics(sample)
+    ).toMatchObject({ count: { value: 12 }, mean: { value: 70 } });
+    expect(
+      toolUtilities.segmentation.getUniqueSegmentIndices(segmentationId, left)
+    ).toEqual([1, 7]);
+    expect(
+      toolUtilities.segmentation.getUniqueSegmentIndices(segmentationId, right)
+    ).toEqual([]);
+    const stats = await toolUtilities.segmentation.computeMetabolicStats({
+      segmentationIds: [segmentationId, segmentationId],
+      segmentIndex: 7,
+      viewport: left,
+    });
+    expect(stats).toMatchObject({ tmtv: 0.007, tlg: 0.49 });
+  });
+
+  test('calculates a combined bidirectional and keeps one measurement per group', async () => {
+    const { left, right } = await pair();
+    const masks = imageLoader.createAndCacheDerivedLabelmapImages(
+      study.imageIds
+    );
+    for (let y = 20; y < 31; y++)
+      for (let x = 18; x < 44; x++) {
+        masks[47].voxelManager.setAtIndex(y * 64 + x, x < 32 ? 1 : 2);
+        if (x < 31) masks[97].voxelManager.setAtIndex(y * 64 + x, 1);
+      }
+    const segmentationId = target.segmentationId;
+    segmentation.addSegmentations([
+      {
+        segmentationId,
+        segments: { 1: {}, 2: {} },
+        representation: {
+          type: Enums.SegmentationRepresentations.Labelmap,
+          data: {
+            imageIds: masks.map((m) => m.imageId),
+            referencedImageIds: study.imageIds,
+          },
+        },
+      },
+    ]);
+    const same = toolUtilities.captureRevision(target, left);
+    const other = toolUtilities.captureRevision(target, right);
+    right.setViewState({ dimensionGroupNumber: 12 });
+    expect(same()).toBe(true);
+    expect(other()).toBe(false);
+    right.setViewState({ dimensionGroupNumber: 20 });
+    const calculate = (viewport: typeof left, segmentIndices = [1]) =>
+      toolUtilities.segmentation.getSegmentLargestBidirectional({
+        viewport,
+        segmentationId,
+        segmentIndices,
+        mode: 'collective',
+      });
+    const [a] = await calculate(left, [1, 2]);
+    const [b] = await calculate(right as typeof left);
+    expect(a.maxMajor).toBeGreaterThan(b.maxMajor + 5);
+    const show = (pane: typeof left, measurement: typeof a) =>
+      SegmentBidirectionalTool.hydrate(
+        pane,
+        [measurement.majorAxis, measurement.minorAxis],
+        target
+      );
+    const first = show(left, a);
+    expect(first.metadata.dimensionGroupNumber).toBe(10);
+    expect(
+      display.forViewport(left).inspect({ annotationUID: first.annotationUID })
+        .visible
+    ).toBe(true);
+    const second = show(right as typeof left, b);
+    expect(second.metadata.dimensionGroupNumber).toBe(20);
+    expect(annotation.state.getAnnotation(first.annotationUID)).toBe(first);
+    expect(
+      display.forViewport(left).inspect({ annotationUID: second.annotationUID })
+        .eligible
+    ).toBe(false);
+    display.setLocked({ annotationUID: first.annotationUID }, true);
+    expect(show(left, a)).toBeUndefined();
+    expect(annotation.state.getAnnotation(first.annotationUID)).toBe(first);
+    expect(annotation.state.getAnnotation(second.annotationUID)).toBe(second);
+    expect(display.list('measurement')).toHaveLength(2);
+  });
+
+  test('paints a specific group, then undoes with the pane and the shared volume elsewhere', async () => {
+    const { left, right } = await pair();
+    const masks = imageLoader.createAndCacheDerivedLabelmapImages(
+      study.imageIds
+    );
+    const hasPaint = (group: number) =>
+      masks
+        .slice((group - 1) * 5, group * 5)
+        .some((frame) => frame.getPixelData().some(Boolean));
+    segmentation.addSegmentations([
+      {
+        segmentationId: target.segmentationId,
+        representation: {
+          type: Enums.SegmentationRepresentations.Labelmap,
+          data: {
+            imageIds: masks.map((m) => m.imageId),
+            referencedImageIds: study.imageIds,
+          },
+        },
+      },
+    ]);
+    for (const pane of [left, right]) {
+      await expect
+        .poll(() => pane.getActors().filter((a) => a.representationUID).length)
+        .toBe(1);
+    }
+    expect(display.forViewport(left).check('paint', target)).toEqual({
+      allowed: true,
+    });
+    mouseDrag(left.element, [95, 111], [130, 111], { steps: 3 });
+    await expect.poll(() => hasPaint(10)).toBe(true);
+    expect(hasPaint(20)).toBe(false);
+    expect(hasPaint(1)).toBe(false);
+    left.setViewState({ dimensionGroupNumber: 20 });
+    study.volume.dimensionGroupNumber = 3;
+    expect(utilities.HistoryMemo.DefaultHistoryMemo.undo()).toBe(true);
+    expect(hasPaint(10)).toBe(false);
+    expect(utilities.HistoryMemo.DefaultHistoryMemo.redo()).toBe(true);
+    expect(hasPaint(10)).toBe(true);
+    expect(hasPaint(3)).toBe(false);
+    expect(hasPaint(20)).toBe(false);
+  });
+});

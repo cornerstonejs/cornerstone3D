@@ -181,6 +181,28 @@ describe('fidelityIndicator attach gates', () => {
       expect(viewport.element.querySelector('.fi-root')).toBeNull();
     });
 
+    it('does not focus the viewport or start a draw from its fidelity label', () => {
+      const viewport = viewportStub({ type: ViewportType.PLANAR });
+      maybeAttachFidelityIndicator(viewport);
+      const root = viewport.element.querySelector('.fi-root');
+      const draw = jest.fn();
+      viewport.element.addEventListener('mousedown', draw);
+      const press = new MouseEvent('mousedown', {
+        bubbles: true,
+        cancelable: true,
+      });
+      root.dispatchEvent(press);
+      expect(press.defaultPrevented).toBe(true);
+      expect(draw).not.toHaveBeenCalled();
+      const wheel = new WheelEvent('wheel', {
+        bubbles: true,
+        cancelable: true,
+      });
+      root.dispatchEvent(wheel);
+      expect(wheel.defaultPrevented).toBe(false);
+      detachFidelityIndicator(viewport);
+    });
+
     it('restores inline position after detach', () => {
       const viewport = viewportStub({ type: ViewportType.PLANAR });
       expect(viewport.element.style.position).toBe('');

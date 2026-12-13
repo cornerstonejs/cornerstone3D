@@ -1,0 +1,72 @@
+import { utilities } from '@cornerstonejs/core';
+import type { Types } from '@cornerstonejs/core';
+import type { DisplayDecision, DisplayTarget } from './types';
+import { rejectChange } from './targets';
+
+const history = utilities.HistoryMemo.DefaultHistoryMemo;
+const steps = new Set<PreviewStep>();
+
+/** The preview owns the pixels and the lifetime of every step. Only its
+ * chronological position is shared with committed history. */
+export class PreviewStep {
+  order = 0;
+  applied = true;
+
+  constructor(
+    private readonly action: {
+      viewport: Types.IViewport;
+      target: DisplayTarget;
+      check(undo: boolean): DisplayDecision;
+      move(undo: boolean): void;
+      cancel(): void;
+    }
+  ) {}
+
+  record(edit = true) {
+    this.order = history.markInteraction(edit);
+    steps.add(this);
+    history.notify();
+  }
+
+  forget() {
+    if (steps.delete(this)) history.notify();
+  }
+
+  cancel() {
+    this.forget();
+    this.action.cancel();
+  }
+
+  choose(undo: boolean) {
+    const { viewport, target, check, move } = this.action;
+    const decision = check(undo);
+    return {
+      allowed: decision.allowed,
+      move: () => {
+        if ('reason' in decision)
+          return rejectChange(decision.reason, target, viewport);
+        this.order = history.markInteraction();
+        this.applied = !undo;
+        move(undo);
+        return true;
+      },
+    };
+  }
+}
+
+export function choosePreviewStep(undo: boolean, order: number) {
+  let candidate: PreviewStep;
+  for (const step of steps) {
+    if (step.applied === undo && step.order > order) {
+      candidate = step;
+      order = step.order;
+    }
+  }
+  return candidate?.choose(undo);
+}
+
+export function clearPreviewSteps(redoOnly = false) {
+  for (const step of [...steps]) {
+    if (!redoOnly || !step.applied) step.cancel();
+  }
+}

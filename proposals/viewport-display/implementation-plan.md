@@ -1,5 +1,7 @@
 # Viewport display: collections and scope — the implementation plan
 
+> **6.0 update** — Read the [current design](design.md) and [implementation and verification plan](verification.md) first. The original draft below is retained for its workflow analysis and test cases. Its public names, lock ownership rules, in-place preview storage and schedule have been superseded.
+
 Cornerstone3D 6.0 and OHIF. Written on 10 December 2026. It replaces the three drafts in `plan/drafts/`: a reader of this plan needs none of them.
 
 - **Read at.** Cornerstone3D `feat/slice-first-step-1` at `ebf87e893` (the main checkout holds one uncommitted edit of yours, `packages/tools/examples/mprFromStack/index.ts`, which no package touches). OHIF `feat/cornerstone3d-6` at `db5a0c3e53`, clean. OHIF's link worktree `~/dev/cornerstone3D-ohif-link` at `323a2a0f7`, with its ten `package.json` set by hand. The model of the lock, undo and scope rules is `undo-model-v36` (`~/cs6-api-backup/overlays/vdp/undo-model-v36`; 326 sequences, 1,287 checks, all passing): `undo-model-v32` with one undo list and the decisions of 11 December on undo and names (D4 to D9, as far as the model holds them; all yours except D8, which follows from your rule R83 and was not asked), and the lock rules of that evening and night (R84, as section 13.3 lists them), behind its switches `LOCKS37C` and `LOCKS37D`. With `LOCKS37D=0` it prints version 35's output (1,260 of 1,260), and with `LOCKS37C=0` too, version 34's (1,212 of 1,212).

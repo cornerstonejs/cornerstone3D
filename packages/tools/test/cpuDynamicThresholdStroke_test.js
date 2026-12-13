@@ -146,6 +146,7 @@ describe('The dynamic threshold brush on a CPU viewport:', () => {
       segmentation.addSegmentations([
         {
           segmentationId,
+          collectionId: viewportId,
           representation: {
             type: Labelmap,
             data: { imageIds: [labelmapImage.imageId] },
@@ -156,10 +157,12 @@ describe('The dynamic threshold brush on a CPU viewport:', () => {
       return { viewportId, segmentationId, labelmapImage };
     });
 
-    for (const { viewportId, segmentationId } of labelmaps) {
-      await segmentation.addSegmentationRepresentations(viewportId, [
-        { segmentationId, type: Labelmap },
-      ]);
+    for (const { viewportId } of labelmaps) {
+      csTools3d.display
+        .forViewport(renderingEngine.getViewport(viewportId))
+        .set({
+          collections: { [viewportId]: 'edit' },
+        });
     }
     renderingEngine.render();
     await wait(500);

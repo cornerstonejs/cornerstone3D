@@ -131,10 +131,6 @@ async function setupLabelmapHistoryTest(): Promise<LabelmapHistoryContext> {
     },
   ]);
 
-  await segmentation.addSegmentationRepresentations(ctx.viewportId, [
-    { segmentationId, type: SegmentationRepresentations.Labelmap },
-  ]);
-
   // Default BrushTool brushSize is a 25mm WORLD-space radius (see
   // circularCursor.ts composition) -- far too large for the 64x64mm
   // synthetic slice to fit multiple disjoint strokes, so shrink it.
@@ -167,16 +163,6 @@ async function setupContourHistoryTest(): Promise<ContourHistoryContext> {
     },
   ]);
 
-  await segmentation.addSegmentationRepresentations(ctx.viewportId, [
-    {
-      segmentationId,
-      type: SegmentationRepresentations.Contour,
-    },
-  ]);
-  segmentation.activeSegmentation.setActiveSegmentation(
-    ctx.viewportId,
-    segmentationId
-  );
   segmentation.segmentIndex.setActiveSegmentIndex(segmentationId, 1);
 
   await renderAndWait(ctx.element, ctx.viewport);
@@ -765,14 +751,22 @@ describe('undoRedoHistory', () => {
       const mergedAnnotationUID = mergedAnnotations[0].annotationUID;
       expect(mergedAnnotationUID).not.toBe(firstAnnotationUID);
 
-      DefaultHistoryMemo.undo();
+      const segment = { segmentationId: ctx.segmentationId, segmentIndex: 1 };
+      cornerstoneTools.display.setReadOnly(segment, true);
+      expect(DefaultHistoryMemo.undo()).toBe(false);
+      expect(annotation.state.getAnnotation(mergedAnnotationUID)).toBeDefined();
+      cornerstoneTools.display.setReadOnly(segment, false);
+      expect(DefaultHistoryMemo.undo()).toBe(true);
 
       const afterUndo =
         annotation.state.getAnnotations(toolName, element) ?? [];
       expect(afterUndo.length).toBe(1);
       expect(afterUndo[0].annotationUID).toBe(firstAnnotationUID);
 
-      DefaultHistoryMemo.redo();
+      cornerstoneTools.display.setReadOnly(segment, true);
+      expect(DefaultHistoryMemo.redo()).toBe(false);
+      cornerstoneTools.display.setReadOnly(segment, false);
+      expect(DefaultHistoryMemo.redo()).toBe(true);
 
       const afterRedo =
         annotation.state.getAnnotations(toolName, element) ?? [];

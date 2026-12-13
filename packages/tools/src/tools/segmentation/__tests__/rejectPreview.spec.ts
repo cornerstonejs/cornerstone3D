@@ -16,7 +16,7 @@ jest.mock('../../../cursors/elementCursor', () => ({
   hideElementCursor: jest.fn(),
 }));
 
-jest.mock('../../../utilities/triggerAnnotationRenderForViewportIds', () => ({
+jest.mock('../../../utilities/triggerAnnotationRender', () => ({
   __esModule: true,
   default: jest.fn(),
 }));
@@ -25,26 +25,8 @@ import BrushTool from '../BrushTool';
 import LabelmapBaseTool from '../LabelmapBaseTool';
 import StrategyCallbacks from '../../../enums/StrategyCallbacks';
 
-/**
- * `LabelmapBaseTool.previewData` is a single static object shared by every labelmap
- * tool instance, and that is deliberate: any tool can then reject the preview that
- * any other tool created, so a tool switch in the middle of a preview still works.
- *
- * The shared object only holds that promise while `preview` stays truthful. A
- * strategy returns its initialized data for every stroke, with a preview or without
- * one, so each paint path stores the result through `_setPreview`, which keeps the
- * result only when `modified` says a preview segment index went onto the labelmap.
- *
- * Both directions of the guard matter:
- *
- * - A `preview` set by a stroke that previewed nothing makes `rejectPreview` run a
- *   strategy for nothing, and the sphere variants throw out of it on a series that
- *   cannot form a volume.
- * - A `preview` cleared while preview voxels are still on the labelmap makes
- *   `rejectPreview` skip the roll back, and no Escape, no tool switch and no
- *   `clear()` can remove those voxels afterwards.
- */
 type MockedTool = {
+  _previewData: { element?: HTMLDivElement; isDrag: boolean; preview: unknown };
   doneEditMemo: jest.Mock;
   getOperationData: jest.Mock;
   applyActiveStrategyCallback: jest.Mock;
@@ -75,37 +57,28 @@ describe.each([
 ])('%s.rejectPreview', (_name, ToolClass) => {
   const element = document.createElement('div');
 
-  beforeEach(() => {
-    LabelmapBaseTool.previewData.preview = null;
-    LabelmapBaseTool.previewData.element = null;
-    LabelmapBaseTool.previewData.isDrag = false;
-  });
-
-  it('leaves the strategy alone when another tool set the shared element', () => {
+  it('leaves history and the strategy alone when no draft exists', () => {
     const tool = buildTool(ToolClass);
 
     // What painting with the circular brush leaves behind: an element, no preview.
-    LabelmapBaseTool.previewData.element = element;
+    tool._previewData.element = element;
 
     tool.rejectPreview();
 
     expect(rejectCallbackCalls(tool)).toHaveLength(0);
-    // The edit memo still has to be closed, preview or not.
-    expect(tool.doneEditMemo).toHaveBeenCalled();
+    expect(tool.doneEditMemo).not.toHaveBeenCalled();
   });
 
-  it('rejects the preview that another tool created', () => {
+  it('does not run a strategy against a stale cursor from another tool', () => {
     const tool = buildTool(ToolClass);
 
-    // The shared preview is the point of the static: the tool that rejects does not
-    // have to be the tool that painted, so a tool switch mid preview still works.
-    LabelmapBaseTool.previewData.element = element;
-    LabelmapBaseTool.previewData.preview = { modified: true };
+    tool._previewData.element = element;
+    tool._previewData.preview = { modified: true };
 
     tool.rejectPreview();
 
-    expect(rejectCallbackCalls(tool)).toHaveLength(1);
-    expect(LabelmapBaseTool.previewData.preview).toBeNull();
+    expect(rejectCallbackCalls(tool)).toHaveLength(0);
+    expect(tool._previewData.preview).toBeNull();
   });
 
   it('does nothing at all when no tool has drawn', () => {
@@ -122,17 +95,13 @@ describe.each([
   ['BrushTool', BrushTool],
   ['LabelmapBaseTool', LabelmapBaseTool],
 ])('%s._setPreview', (_name, ToolClass) => {
-  beforeEach(() => {
-    LabelmapBaseTool.previewData.preview = null;
-  });
-
   it('keeps a result that set a preview up', () => {
     const tool = buildTool(ToolClass);
     const results = { modified: true };
 
     tool._setPreview(results);
 
-    expect(LabelmapBaseTool.previewData.preview).toBe(results);
+    expect(tool._previewData.preview).toBe(results);
   });
 
   it('drops a result from a stroke that previewed nothing', () => {
@@ -143,28 +112,22 @@ describe.each([
     // stroke painted the real segment index, so there is nothing to reject.
     tool._setPreview({ modified: false });
 
-    expect(LabelmapBaseTool.previewData.preview).toBeNull();
+    expect(tool._previewData.preview).toBeNull();
   });
 
   it('clears a stale preview when a later stroke previews nothing', () => {
     const tool = buildTool(ToolClass);
 
-    LabelmapBaseTool.previewData.preview = { modified: true };
+    tool._previewData.preview = { modified: true };
 
     tool._setPreview({ modified: false });
 
-    expect(LabelmapBaseTool.previewData.preview).toBeNull();
+    expect(tool._previewData.preview).toBeNull();
   });
 });
 
 describe('BrushTool lazy stroke', () => {
   const element = document.createElement('div');
-
-  beforeEach(() => {
-    LabelmapBaseTool.previewData.preview = null;
-    LabelmapBaseTool.previewData.element = null;
-    LabelmapBaseTool.previewData.isDrag = false;
-  });
 
   /**
    * The lazy stroke paints the whole path in one call, in `_endCallback`. The drag
@@ -172,18 +135,18 @@ describe('BrushTool lazy stroke', () => {
    * `_endCallback` has to store the result of the paint, or the reject at the end of
    * the stroke finds no preview and leaves the stroke on the labelmap.
    */
-  it('stores the preview it paints, so a later reject rolls the stroke back', () => {
+  it('stores the lazy stroke result and clears the pointer without a strategy undo', () => {
     const tool = new BrushTool({
       configuration: { preview: { enabled: true } },
     }) as BrushTool & MockedTool;
 
-    tool.getOperationData = jest.fn(() => ({ segmentationId: 'segmentation' }));
     tool.applyActiveStrategyCallback = jest.fn();
     tool.doneEditMemo = jest.fn();
 
     Object.assign(tool, {
+      getOperationData: jest.fn(() => ({ segmentationId: 'segmentation' })),
       applyActiveStrategy: jest.fn(() => ({ modified: true })),
-      _hoverData: { viewport: {}, viewportIdsToRender: ['viewport'] },
+      _hoverData: { viewport: {}, viewportsToRender: [{ id: 'viewport' }] },
       _lazyEdit: { getStrokePointsWorld: () => [] },
       _deactivateDraw: jest.fn(),
       _scheduleLazyPreviewCleanup: jest.fn(),
@@ -192,9 +155,9 @@ describe('BrushTool lazy stroke', () => {
 
     // The drag set `isDrag`, and the lazy branch of `_dragCallback` left `preview`
     // null because nothing was painted yet.
-    LabelmapBaseTool.previewData.element = element;
-    LabelmapBaseTool.previewData.isDrag = true;
-    LabelmapBaseTool.previewData.preview = null;
+    tool._previewData.element = element;
+    tool._previewData.isDrag = true;
+    tool._previewData.preview = null;
 
     (tool as unknown as { _endCallback: (evt: unknown) => void })._endCallback({
       detail: {
@@ -204,10 +167,11 @@ describe('BrushTool lazy stroke', () => {
       },
     });
 
-    expect(LabelmapBaseTool.previewData.preview).toEqual({ modified: true });
+    expect(tool._previewData.preview).toEqual({ modified: true });
 
     tool.rejectPreview(element);
+    expect(tool._previewData.preview).toBeNull();
 
-    expect(rejectCallbackCalls(tool)).toHaveLength(1);
+    expect(rejectCallbackCalls(tool)).toHaveLength(0);
   });
 });

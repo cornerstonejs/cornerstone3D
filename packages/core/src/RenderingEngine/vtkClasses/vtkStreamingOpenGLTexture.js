@@ -433,7 +433,12 @@ function vtkStreamingOpenGLTexture(publicAPI, model) {
     publicAPI.createTexture();
     publicAPI.bind();
 
-    if (volume.isDynamicVolume()) {
+    // A grouped volume that exposes one complete group as imageIds uses
+    // dirty-slice uploads. A streaming 4D source holds every phase in imageIds.
+    if (
+      volume.isDynamicVolume() &&
+      volume.imageIds?.length !== volume.dimensions?.[2]
+    ) {
       updateDynamicVolumeTexture();
       return;
     }
@@ -585,7 +590,7 @@ function vtkStreamingOpenGLTexture(publicAPI, model) {
       return null;
     }
 
-    let frame = image?.voxelManager?.getScalarData();
+    let frame = VoxelManager.forRender(image?.voxelManager)?.getScalarData();
 
     // A reduced image of a progressive load holds fewer voxels than the
     // frame. `getSliceData` scales it to the frame, so it can still count.
@@ -675,7 +680,9 @@ function vtkStreamingOpenGLTexture(publicAPI, model) {
       // A slice that the cache has evicted gives nothing, and the caller then
       // computes that one slice. The other slices still read the cache.
       return (slice) =>
-        cache.getImage(imageIds[slice])?.voxelManager?.getScalarData();
+        VoxelManager.forRender(
+          cache.getImage(imageIds[slice])?.voxelManager
+        )?.getScalarData();
     }
 
     const voxels = representation.voxelManager?.getWritableScalarData?.();
@@ -920,16 +927,26 @@ function vtkStreamingOpenGLTexture(publicAPI, model) {
 
   function updateTextureImagesUsingVoxelManager() {
     const volume = cache.getVolume(model.volumeId);
-    const imageIds = volume.imageIds;
+    const imageIds = model.dimensionGroupNumber
+      ? volume.getDimensionGroupImageIds(model.dimensionGroupNumber)
+      : volume.imageIds;
+    // A position change can draw the old overlay once before it unmounts.
+    // An uncovered group has no frames. Clear it instead of showing stale data.
+    const blank = !imageIds.length
+      ? new (getConstructorFromType(volume.dataType, true))(
+          model.width * model.height * (model.components || 1)
+        )
+      : undefined;
     for (let i = 0; i < model.updatedFrames.length; i++) {
       if (model.updatedFrames[i]) {
         // find the updated frames
-        const image = cache.getImage(imageIds[i]);
-        if (!image) {
+        const image = imageIds[i] && cache.getImage(imageIds[i]);
+        if (!image && !blank) {
           continue;
         }
 
-        let data = image.voxelManager.getScalarData();
+        let data =
+          blank ?? VoxelManager.forRender(image.voxelManager).getScalarData();
         const gl = model.context;
 
         // A progressive loader can cache a reduced image, which holds fewer
@@ -1025,7 +1042,7 @@ function vtkStreamingOpenGLTexture(publicAPI, model) {
         constructor = getConstructorFromType(volume.dataType, true);
         data = new constructor(model.width * model.height);
       } else {
-        data = image.voxelManager.getScalarData();
+        data = VoxelManager.forRender(image.voxelManager).getScalarData();
         constructor = data.constructor;
       }
 
@@ -1156,6 +1173,7 @@ function vtkStreamingOpenGLTexture(publicAPI, model) {
     }
 
     model.dimensionGroupNumber = dimensionGroupNumber;
+    publicAPI.markAllFramesUpdated();
     publicAPI.modified();
   };
 

@@ -10,6 +10,7 @@ import { getUniqueSegmentIndices } from './getUniqueSegmentIndices';
 import addSegmentations from '../../stateManagement/segmentation/addSegmentations';
 import { getSegmentation } from '../../stateManagement/segmentation/getSegmentation';
 import { removeAllSegmentations } from '../../stateManagement/segmentation/removeSegmentation';
+import { addSegment } from '../../stateManagement/segmentation/addSegment';
 import { removeSegment } from '../../stateManagement/segmentation/removeSegment';
 import { setActiveSegmentIndex } from '../../stateManagement/segmentation/segmentIndex';
 import { triggerSegmentationDataModified } from '../../stateManagement/segmentation/triggerSegmentationEvents';
@@ -113,8 +114,8 @@ describe('getUniqueSegmentIndices', () => {
     cacheLabelmapImages(ids('lm'), ids('ref'));
     addStackSegmentation('seg-stack', ids('lm'), ids('ref'));
     setActiveSegmentIndex('seg-stack', 1);
-    setActiveSegmentIndex('seg-stack', 2);
-    setActiveSegmentIndex('seg-stack', 3);
+    addSegment('seg-stack', { segmentIndex: 2 });
+    addSegment('seg-stack', { segmentIndex: 3 });
     voxels('lm:0:0').setAtIndex(5, 1);
     voxels('lm:0:2').setAtIndex(FRAME - 1, 2);
     triggerSegmentationDataModified('seg-stack');
@@ -131,7 +132,7 @@ describe('getUniqueSegmentIndices', () => {
     expect(getUniqueSegmentIndices('seg-loaded')).toEqual([7]);
   });
 
-  it('leaves out the voxels of a brush preview, unless 255 is a segment', () => {
+  it('includes a committed 255 even when no metadata row has been created yet', () => {
     cacheLabelmapImages(ids('lm'), ids('ref'));
     addStackSegmentation('seg-preview', ids('lm'), ids('ref'));
     setActiveSegmentIndex('seg-preview', 1);
@@ -139,9 +140,9 @@ describe('getUniqueSegmentIndices', () => {
     voxels('lm:0:1').setAtIndex(3, 255);
     triggerSegmentationDataModified('seg-preview');
 
-    expect(getUniqueSegmentIndices('seg-preview')).toEqual([1]);
+    expect(getUniqueSegmentIndices('seg-preview')).toEqual([1, 255]);
 
-    setActiveSegmentIndex('seg-preview', 255);
+    addSegment('seg-preview', { segmentIndex: 255 });
 
     expect(getUniqueSegmentIndices('seg-preview')).toEqual([1, 255]);
   });
@@ -181,7 +182,8 @@ describe('getUniqueSegmentIndices', () => {
     cacheLabelmapImages(ids('lm'), ids('ref'));
     addStackSegmentation('seg-clear', ids('lm'), ids('ref'));
     [1, 2, 3].forEach((segmentIndex) => {
-      setActiveSegmentIndex('seg-clear', segmentIndex);
+      // This fixture writes directly to the cache, bypassing the labelmap writer.
+      if (segmentIndex !== 1) addSegment('seg-clear', { segmentIndex });
       voxels('lm:0:0').setAtIndex(segmentIndex, segmentIndex);
     });
     triggerSegmentationDataModified('seg-clear');

@@ -1,3 +1,4 @@
+import { clearDisplaySetIndex } from '../../displayset/displaySetIndex';
 import { getAddModuleType, MetadataModules } from '../../enums';
 import {
   addAddProvider,
@@ -90,6 +91,7 @@ export class CacheData {
   }
 
   static clearCacheData() {
+    clearDisplaySetIndex();
     this.mapCacheData.clear();
     this.secondaryTypesByBaseType.clear();
     clear(FRAME_IMAGE_IDS);
@@ -97,6 +99,9 @@ export class CacheData {
   }
 
   static clearTypedCacheData(type: string, query?: string) {
+    if (type === MetadataModules.DISPLAY_SET) {
+      clearDisplaySetIndex(query);
+    }
     const secondaryTypes = this.secondaryTypesByBaseType.get(type);
     const valueMap = this.mapCacheData.get(type);
 

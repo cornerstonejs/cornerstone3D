@@ -1,5 +1,4 @@
 import { getAnnotation } from '../../annotation/annotationState';
-import AnnotationTool from '../../../tools/base/AnnotationTool';
 import {
   getAnnotationsUIDMapFromSegmentation,
   removeCompleteContourAnnotation,
@@ -9,9 +8,7 @@ import type { ContourSegmentationAnnotation } from '../../../types';
 
 /**
  * Clears/removes all contour segment annotations for a given segment index.
- * When options.recordHistory is true, records a memo per annotation via
- * AnnotationTool.createAnnotationMemo. Caller must start group recording
- * before invoking if grouping is desired.
+ * With recordHistory, record one step per family of contours.
  *
  * @param segmentationId - The unique identifier of the segmentation.
  * @param segmentIndex - The index of the segment to clear/remove the annotations from.
@@ -51,11 +48,6 @@ export function removeContourSegmentAnnotations(
     if (annotation.parentAnnotationUID) {
       continue; // Skip child annotations
     }
-    if (options?.recordHistory) {
-      AnnotationTool.createAnnotationMemo(null, annotation, {
-        deleting: true,
-      });
-    }
-    removeCompleteContourAnnotation(annotation);
+    removeCompleteContourAnnotation(annotation, options);
   }
 }

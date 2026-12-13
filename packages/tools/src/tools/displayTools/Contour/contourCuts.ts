@@ -16,16 +16,18 @@ import {
   type SurfaceClipResult,
   type SurfacesInfo,
 } from '../../../config';
-import {
-  getAnnotation,
-  removeAnnotation,
-} from '../../../stateManagement/annotation/annotationState';
+import { getAnnotation } from '../../../stateManagement/annotation/annotationState';
 import { getSegmentation } from '../../../stateManagement/segmentation/getSegmentation';
+import { setProjectedContours } from '../../../display/projectedContours';
+import { matchAnnotation, scopeContext } from '../../../display/scope';
+import { annotationEntry } from '../../../display/targets';
+import { eyesOpen } from '../../../display/settings';
+import type { Annotation } from '../../../types/AnnotationTypes';
 import type { ContourSegmentationAnnotation } from '../../../types/ContourSegmentationAnnotation';
 import type { Segmentation } from '../../../types/SegmentationStateTypes';
 import type { SegmentationContourCutsCompletedEventDetail } from '../../../types/EventTypes';
 import { Events } from '../../../enums';
-import { triggerAnnotationRenderForViewportIds } from '../../../utilities/triggerAnnotationRenderForViewportIds';
+import { triggerAnnotationRender } from '../../../utilities/triggerAnnotationRender';
 
 const cs3dLogger = utilities.logger.toolsLog.getLogger(
   'tools',
@@ -52,8 +54,8 @@ const PLANE_SETTLE_DELAY = 150;
  * that slice.
  */
 type ShownSlice = {
-  annotationUIDs: string[];
-  viewportIds: Set<string>;
+  annotations: Annotation[];
+  viewports: Set<Types.IViewport>;
 };
 
 /**
@@ -64,15 +66,17 @@ type ShownSlice = {
  * slices that the viewports of that plane show. The viewports of one plane
  * share it. It is finished when every segment that needs a cut in the plane
  * is cut (`cutSegmentIndices`) or has failed (`failedSegmentIndices`), and
- * each viewport of the plane is told so once (`announcedViewportIds`).
+ * each viewport of the plane is told so once (`announcedViewports`).
  */
 type PlaneCut = {
   key: string;
+  plane: string;
+  inputs: Map<number, Set<string>>;
   segmentationId: string;
-  viewportIds: Set<string>;
+  viewports: Set<Types.IViewport>;
   slices?: Map<number, Map<number, SurfaceClipResult[]>>;
   shownSlices: Map<number, ShownSlice>;
-  sliceOfViewport: Map<string, number>;
+  sliceOfViewport: Map<Types.IViewport, number>;
   waitingSurfaces: SurfacesInfo[];
   cutting: Promise<void>;
   released: boolean;
@@ -80,7 +84,7 @@ type PlaneCut = {
   finished: boolean;
   cutSegmentIndices: Set<number>;
   failedSegmentIndices: Set<number>;
-  announcedViewportIds: Set<string>;
+  announcedViewports: Set<Types.IViewport>;
 };
 
 /**
@@ -94,8 +98,7 @@ type SegmentationCuts = {
   segmentationId: string;
   version: number;
   removed: boolean;
-  surfaces: Map<number, Promise<SurfacesInfo | undefined>>;
-  convertedGeometryIds: Set<string>;
+  surfaces: Map<string, Promise<SurfacesInfo | undefined>>;
   reported: Set<string>;
   planeCuts: Map<string, PlaneCut>;
 };
@@ -118,15 +121,14 @@ const VIEW_EVENTS = [
 ] as const;
 
 const cutsBySegmentation = new Map<string, SegmentationCuts>();
-const cutsByViewport = new Map<string, ViewportCuts>();
+const cutsByViewport = new Map<Types.IViewport, ViewportCuts>();
 
-/**
- * The last conversion of each segment that is asked or running, by
- * segmentation id and segment index: the conversion of a newer version of the
- * contours of a segment runs after it, as both put their surface in the cache
- * under one geometry id.
- */
-const conversionsInFlight = new Map<string, Promise<unknown>>();
+function resolvePane(pane: string | Types.IViewport) {
+  if (typeof pane !== 'string') return pane;
+  const matches = [...cutsByViewport.keys()].filter((v) => v.id === pane);
+  if (!matches.length) return getEnabledElementByViewportId(pane)?.viewport;
+  return matches.length === 1 ? matches[0] : undefined;
+}
 
 /**
  * Draws the contours of a contour segmentation on a viewport whose plane is
@@ -179,11 +181,15 @@ function updateContourCuts(
  * sharing them, and they go when no other viewport shows them. The viewport
  * stops following its plane when it shows no cut any more.
  *
- * @param viewportId - The id of the viewport.
+ * @param viewport - The viewport.
  * @param segmentationId - The id of the segmentation.
  */
-function removeContourCuts(viewportId: string, segmentationId: string): void {
-  const viewportCuts = cutsByViewport.get(viewportId);
+function removeContourCuts(
+  pane: string | Types.IViewport,
+  segmentationId: string
+): void {
+  const viewport = resolvePane(pane);
+  const viewportCuts = cutsByViewport.get(viewport);
 
   if (!viewportCuts?.planeCuts.has(segmentationId)) {
     return;
@@ -192,12 +198,12 @@ function removeContourCuts(viewportId: string, segmentationId: string): void {
   releasePlaneCut(
     segmentationId,
     viewportCuts.planeCuts.get(segmentationId),
-    viewportId
+    viewport
   );
   viewportCuts.planeCuts.delete(segmentationId);
 
   if (!viewportCuts.planeCuts.size) {
-    releaseViewportCuts(viewportId, viewportCuts);
+    releaseViewportCuts(viewport, viewportCuts);
   }
 }
 
@@ -206,19 +212,19 @@ function removeContourCuts(viewportId: string, segmentationId: string): void {
  * on ELEMENT_DISABLED, so a viewport made again under the same id cuts again
  * and finds no cut of the one before it.
  *
- * @param viewportId - The id of the viewport.
+ * @param viewport - The viewport.
  */
-function removeContourCutsOfViewport(viewportId: string): void {
-  const viewportCuts = cutsByViewport.get(viewportId);
+function removeContourCutsOfViewport(viewport: Types.IViewport): void {
+  const viewportCuts = cutsByViewport.get(viewport);
 
   if (!viewportCuts) {
     return;
   }
 
   [...viewportCuts.planeCuts.keys()].forEach((segmentationId) =>
-    removeContourCuts(viewportId, segmentationId)
+    removeContourCuts(viewport, segmentationId)
   );
-  releaseViewportCuts(viewportId, viewportCuts);
+  releaseViewportCuts(viewport, viewportCuts);
 }
 
 /**
@@ -226,23 +232,23 @@ function removeContourCutsOfViewport(viewportId: string): void {
  * follows the plane of the viewport at each render.
  */
 function getViewportCuts(viewport: Types.IViewport): ViewportCuts {
-  const existing = cutsByViewport.get(viewport.id);
+  const existing = cutsByViewport.get(viewport);
 
   if (existing?.element === viewport.element) {
     return existing;
   }
 
   if (existing) {
-    removeContourCutsOfViewport(viewport.id);
+    removeContourCutsOfViewport(viewport);
   }
 
   const viewportCuts: ViewportCuts = {
     element: viewport.element,
     planeCuts: new Map(),
-    onViewChanged: () => onViewChanged(viewport.id),
+    onViewChanged: () => onViewChanged(viewport),
   };
 
-  cutsByViewport.set(viewport.id, viewportCuts);
+  cutsByViewport.set(viewport, viewportCuts);
   VIEW_EVENTS.forEach((eventName) =>
     viewport.element.addEventListener(eventName, viewportCuts.onViewChanged)
   );
@@ -251,7 +257,7 @@ function getViewportCuts(viewport: Types.IViewport): ViewportCuts {
 }
 
 function releaseViewportCuts(
-  viewportId: string,
+  viewport: Types.IViewport,
   viewportCuts: ViewportCuts
 ): void {
   clearTimeout(viewportCuts.timer);
@@ -262,8 +268,8 @@ function releaseViewportCuts(
     )
   );
 
-  if (cutsByViewport.get(viewportId) === viewportCuts) {
-    cutsByViewport.delete(viewportId);
+  if (cutsByViewport.get(viewport) === viewportCuts) {
+    cutsByViewport.delete(viewport);
   }
 }
 
@@ -273,10 +279,8 @@ function releaseViewportCuts(
  * from the kept cut. On another plane it cuts again once the plane stays the
  * same for `PLANE_SETTLE_DELAY`.
  */
-function onViewChanged(viewportId: string): void {
-  const viewportCuts = cutsByViewport.get(viewportId);
-  const viewport = getEnabledElementByViewportId(viewportId)?.viewport;
-
+function onViewChanged(viewport: Types.IViewport): void {
+  const viewportCuts = cutsByViewport.get(viewport);
   if (!viewportCuts || !viewport) {
     return;
   }
@@ -289,7 +293,7 @@ function onViewChanged(viewportId: string): void {
       return;
     }
 
-    if (planeCut?.key === getPlaneCutKey(segmentationId, planeKey)) {
+    if (planeCut?.plane === getPlaneCutKey(segmentationId, planeKey)) {
       showSliceOfViewport(planeCut, viewport);
     } else {
       outdated = true;
@@ -318,7 +322,7 @@ function updateViewportCut(
   viewport: Types.IViewport,
   segmentationId: string
 ): Promise<void> {
-  const viewportCuts = cutsByViewport.get(viewport.id);
+  const viewportCuts = cutsByViewport.get(viewport);
   const planeKey = getPlaneKey(viewport);
   const segmentationCuts = getSegmentationCuts(segmentationId);
 
@@ -326,7 +330,12 @@ function updateViewportCut(
     return Promise.resolve();
   }
 
-  const key = getPlaneCutKey(segmentationId, planeKey);
+  const plane = getPlaneCutKey(segmentationId, planeKey);
+  const inputs = contourInputs(viewport, segmentationId);
+  const key = JSON.stringify([
+    plane,
+    ...Array.from(inputs, ([index, ids]) => [index, ...ids]),
+  ]);
   const current = viewportCuts.planeCuts.get(segmentationId);
 
   if (current?.key === key) {
@@ -339,8 +348,10 @@ function updateViewportCut(
   if (!planeCut) {
     const newPlaneCut: PlaneCut = {
       key,
+      plane,
+      inputs,
       segmentationId,
-      viewportIds: new Set(),
+      viewports: new Set(),
       shownSlices: new Map(),
       sliceOfViewport: new Map(),
       waitingSurfaces: [],
@@ -350,7 +361,7 @@ function updateViewportCut(
       finished: false,
       cutSegmentIndices: new Set(),
       failedSegmentIndices: new Set(),
-      announcedViewportIds: new Set(),
+      announcedViewports: new Set(),
     };
 
     planeCut = newPlaneCut;
@@ -371,11 +382,11 @@ function updateViewportCut(
 
   const shownPlaneCut = planeCut;
 
-  planeCut.viewportIds.add(viewport.id);
+  planeCut.viewports.add(viewport);
   viewportCuts.planeCuts.set(segmentationId, planeCut);
-  releasePlaneCut(segmentationId, current, viewport.id);
+  releasePlaneCut(segmentationId, current, viewport);
   showSliceOfViewport(planeCut, viewport);
-  planeCut.done.then(() => announceContourCuts(viewport.id, shownPlaneCut));
+  planeCut.done.then(() => announceContourCuts(viewport, shownPlaneCut));
 
   return planeCut.done;
 }
@@ -394,20 +405,19 @@ function updateViewportCut(
  * Whether the viewport shows the representation at all is
  * `segmentation.getContourCutsState`.
  *
- * @param viewportId - The id of the viewport.
+ * @param viewport - The viewport.
  * @param segmentationId - The id of the segmentation.
  */
 function getViewportContourCutsState(
-  viewportId: string,
+  pane: string | Types.IViewport,
   segmentationId: string
 ): 'pending' | 'complete' {
-  const viewport = getEnabledElementByViewportId(viewportId)?.viewport;
+  const viewport = resolvePane(pane);
 
   if (
     !viewport ||
     viewport.type === Enums.ViewportType.VOLUME_3D ||
-    !getSegmentation(segmentationId)?.representationData.Contour?.geometryIds
-      ?.length
+    !canCut(getSegmentation(segmentationId))
   ) {
     return 'complete';
   }
@@ -418,13 +428,11 @@ function getViewportContourCutsState(
     return 'complete';
   }
 
-  const planeCut = cutsByViewport
-    .get(viewportId)
-    ?.planeCuts.get(segmentationId);
+  const planeCut = cutsByViewport.get(viewport)?.planeCuts.get(segmentationId);
 
   return planeCut?.finished &&
     !planeCut.released &&
-    planeCut.key === getPlaneCutKey(segmentationId, planeKey)
+    planeCut.plane === getPlaneCutKey(segmentationId, planeKey)
     ? 'complete'
     : 'pending';
 }
@@ -438,24 +446,28 @@ function getViewportContourCutsState(
  * pending again by then (a change of plane or of the contours): the next cut
  * fires.
  */
-function announceContourCuts(viewportId: string, planeCut: PlaneCut): void {
+function announceContourCuts(
+  viewport: Types.IViewport,
+  planeCut: PlaneCut
+): void {
   window.requestAnimationFrame(() => {
     const { segmentationId } = planeCut;
 
     if (
-      planeCut.announcedViewportIds.has(viewportId) ||
-      cutsByViewport.get(viewportId)?.planeCuts.get(segmentationId) !==
+      planeCut.announcedViewports.has(viewport) ||
+      cutsByViewport.get(viewport)?.planeCuts.get(segmentationId) !==
         planeCut ||
-      getViewportContourCutsState(viewportId, segmentationId) !== 'complete'
+      getViewportContourCutsState(viewport, segmentationId) !== 'complete'
     ) {
       return;
     }
 
-    planeCut.announcedViewportIds.add(viewportId);
+    planeCut.announcedViewports.add(viewport);
 
     const sorted = (indices: Set<number>) => [...indices].sort((a, b) => a - b);
     const detail: SegmentationContourCutsCompletedEventDetail = {
-      viewportId,
+      viewportId: viewport.id,
+      renderingEngineId: viewport.renderingEngineId,
       segmentationId,
       segmentIndices: sorted(planeCut.cutSegmentIndices),
       failedSegmentIndices: sorted(planeCut.failedSegmentIndices),
@@ -483,12 +495,12 @@ function showSliceOfViewport(planeCut: PlaneCut, viewport: Types.IViewport) {
   if (
     !planeCut.slices ||
     planeCut.released ||
-    planeCut.sliceOfViewport.get(viewport.id) === sliceIndex
+    planeCut.sliceOfViewport.get(viewport) === sliceIndex
   ) {
     return;
   }
 
-  hideSliceOfViewport(planeCut, viewport.id);
+  hideSliceOfViewport(planeCut, viewport);
 
   if (sliceIndex === undefined) {
     return;
@@ -498,78 +510,65 @@ function showSliceOfViewport(planeCut: PlaneCut, viewport: Types.IViewport) {
 
   if (!shownSlice) {
     shownSlice = {
-      annotationUIDs: addSliceAnnotations(
+      annotations: sliceAnnotations(
         planeCut.segmentationId,
         planeCut.slices.get(sliceIndex),
         viewport
       ),
-      viewportIds: new Set(),
+      viewports: new Set(),
     };
     planeCut.shownSlices.set(sliceIndex, shownSlice);
   }
 
-  shownSlice.viewportIds.add(viewport.id);
-  planeCut.sliceOfViewport.set(viewport.id, sliceIndex);
-  triggerAnnotationRenderForViewportIds([viewport.id]);
+  setProjectedContours(
+    viewport,
+    planeCut.segmentationId,
+    shownSlice.annotations
+  );
+  shownSlice.viewports.add(viewport);
+  planeCut.sliceOfViewport.set(viewport, sliceIndex);
+  triggerAnnotationRender([viewport]);
 }
 
 /**
  * Lets a viewport leave the slice that it shows; the annotations of the slice
  * go when no viewport of the plane shows it any more.
  */
-function hideSliceOfViewport(planeCut: PlaneCut, viewportId: string): void {
-  const sliceIndex = planeCut.sliceOfViewport.get(viewportId);
+function hideSliceOfViewport(
+  planeCut: PlaneCut,
+  viewport: Types.IViewport
+): void {
+  const sliceIndex = planeCut.sliceOfViewport.get(viewport);
 
   if (sliceIndex === undefined) {
     return;
   }
 
-  planeCut.sliceOfViewport.delete(viewportId);
+  planeCut.sliceOfViewport.delete(viewport);
+  setProjectedContours(viewport, planeCut.segmentationId);
 
   const shownSlice = planeCut.shownSlices.get(sliceIndex);
-  shownSlice?.viewportIds.delete(viewportId);
+  shownSlice?.viewports.delete(viewport);
 
-  if (shownSlice && !shownSlice.viewportIds.size) {
-    shownSlice.annotationUIDs.forEach((annotationUID) =>
-      removeAnnotation(annotationUID)
-    );
+  if (shownSlice && !shownSlice.viewports.size) {
     planeCut.shownSlices.delete(sliceIndex);
   }
 }
 
-/**
- * Adds the contours of one slice of a cut as locked contour annotations with
- * the view reference of that slice, and gives their UIDs.
- */
-function addSliceAnnotations(
+function sliceAnnotations(
   segmentationId: string,
   contours: Map<number, SurfaceClipResult[]> | undefined,
   viewport: Types.IViewport
-): string[] {
-  const annotationUIDs: string[] = [];
-
-  if (!contours?.size) {
-    return annotationUIDs;
-  }
-
-  getPolySeg()
-    .createAndAddContourSegmentationsFromClippedSurfaces(
+): Annotation[] {
+  if (!contours?.size) return [];
+  const cuts =
+    getPolySeg().createContoursFromClippedSurfaces(
       contours,
       viewport,
       segmentationId
-    )
-    ?.forEach((uids) =>
-      uids.forEach((annotationUID) => {
-        const annotation = getAnnotation(annotationUID);
-
-        if (annotation) {
-          annotation.isLocked = true;
-        }
-        annotationUIDs.push(annotationUID);
-      })
-    );
-
-  return annotationUIDs;
+    ) ?? [];
+  for (const cut of cuts) cut.isLocked = true;
+  return cuts;
 }
 
 /**
@@ -579,24 +578,21 @@ function addSliceAnnotations(
 function releasePlaneCut(
   segmentationId: string,
   planeCut: PlaneCut | undefined,
-  viewportId: string
+  viewport: Types.IViewport
 ): void {
   if (!planeCut) {
     return;
   }
 
-  hideSliceOfViewport(planeCut, viewportId);
-  planeCut.viewportIds.delete(viewportId);
-  planeCut.announcedViewportIds.delete(viewportId);
+  hideSliceOfViewport(planeCut, viewport);
+  planeCut.viewports.delete(viewport);
+  planeCut.announcedViewports.delete(viewport);
 
-  if (planeCut.viewportIds.size) {
+  if (planeCut.viewports.size) {
     return;
   }
 
   planeCut.released = true;
-  planeCut.shownSlices.forEach(({ annotationUIDs }) =>
-    annotationUIDs.forEach((annotationUID) => removeAnnotation(annotationUID))
-  );
   planeCut.shownSlices.clear();
   planeCut.sliceOfViewport.clear();
 
@@ -621,6 +617,32 @@ async function cutPlane(
   planeCut: PlaneCut,
   viewport: Types.IViewport
 ): Promise<void> {
+  const mask = getSegmentation(segmentationId);
+  if (mask.sourceRepresentation && mask.sourceRepresentation !== 'Contour') {
+    const indices = Object.keys(mask.segments)
+      .map(Number)
+      .filter((i) => i > 0);
+    const polySeg = getAvailablePolySeg(segmentationCuts, indices);
+    if (!polySeg) {
+      indices.forEach((i) => planeCut.failedSegmentIndices.add(i));
+      return;
+    }
+    const version = segmentationCuts.version;
+    const raw = await polySeg.computeContourData(segmentationId, {
+      viewport,
+      segmentIndices: indices,
+    });
+    if (
+      planeCut.released ||
+      version !== segmentationCuts.version ||
+      segmentationCuts.removed
+    )
+      return;
+    planeCut.slices = groupBySlice(raw);
+    raw.forEach((_, i) => planeCut.cutSegmentIndices.add(i));
+    planeCut.viewports.forEach((v) => showSliceOfViewport(planeCut, v));
+    return;
+  }
   const viewPlaneNormal = viewport.getViewReference().viewPlaneNormal;
   const segmentIndices = getSegmentsToCut(
     segmentationCuts,
@@ -643,9 +665,9 @@ async function cutPlane(
   planeCut.slices = new Map();
 
   await Promise.all(
-    getConversionOrder(segmentationCuts, segmentIndices, viewport).map(
+    getConversionOrder(planeCut.inputs, segmentIndices, viewport).map(
       (segmentIndex) =>
-        getSegmentSurface(segmentationCuts, segmentIndex, viewport)
+        getSegmentSurface(segmentationCuts, segmentIndex, planeCut.inputs)
           .then((surface) => {
             if (!surface) {
               planeCut.failedSegmentIndices.add(segmentIndex);
@@ -696,9 +718,7 @@ async function cutWaitingSurfaces(
   polySeg: ReturnType<typeof getPolySeg>
 ): Promise<void> {
   const surfaces = planeCut.waitingSurfaces.splice(0);
-  const viewport = [...planeCut.viewportIds]
-    .map((viewportId) => getEnabledElementByViewportId(viewportId)?.viewport)
-    .find(Boolean);
+  const viewport = [...planeCut.viewports][0];
 
   if (!surfaces.length || planeCut.released || !viewport) {
     return;
@@ -725,13 +745,11 @@ async function cutWaitingSurfaces(
   });
 
   planeCut.shownSlices.forEach((shownSlice, sliceIndex) => {
-    const shownViewport = [...shownSlice.viewportIds]
-      .map((viewportId) => getEnabledElementByViewportId(viewportId)?.viewport)
-      .find(Boolean);
+    const shownViewport = [...shownSlice.viewports][0];
 
     if (shownViewport) {
-      shownSlice.annotationUIDs.push(
-        ...addSliceAnnotations(
+      shownSlice.annotations.push(
+        ...sliceAnnotations(
           planeCut.segmentationId,
           cutSlices.get(sliceIndex),
           shownViewport
@@ -740,14 +758,10 @@ async function cutWaitingSurfaces(
     }
   });
 
-  planeCut.viewportIds.forEach((viewportId) => {
-    const planeViewport = getEnabledElementByViewportId(viewportId)?.viewport;
-
-    if (planeViewport) {
-      showSliceOfViewport(planeCut, planeViewport);
-    }
-  });
-  triggerAnnotationRenderForViewportIds([...planeCut.viewportIds]);
+  planeCut.viewports.forEach((viewport) =>
+    showSliceOfViewport(planeCut, viewport)
+  );
+  triggerAnnotationRender([...planeCut.viewports]);
 }
 
 /** The contours of a cut by slice, and in each slice by segment. */
@@ -785,8 +799,7 @@ function getSegmentsToCut(
   viewPlaneNormal: Types.Point3,
   planeCut: PlaneCut
 ): number[] {
-  const annotationUIDsMap = getSegmentation(segmentationCuts.segmentationId)
-    ?.representationData.Contour?.annotationUIDsMap;
+  const annotationUIDsMap = planeCut.inputs;
   const segmentIndices: number[] = [];
 
   annotationUIDsMap?.forEach((annotationUIDs, segmentIndex) => {
@@ -828,13 +841,11 @@ function getSegmentsToCut(
  * asked, so the first cuts come soon and where the viewport looks.
  */
 function getConversionOrder(
-  segmentationCuts: SegmentationCuts,
+  annotationUIDsMap: Map<number, Set<string>>,
   segmentIndices: number[],
   viewport: Types.IViewport
 ): number[] {
   const { viewPlaneNormal, cameraFocalPoint } = viewport.getViewReference();
-  const annotationUIDsMap = getSegmentation(segmentationCuts.segmentationId)
-    ?.representationData.Contour?.annotationUIDsMap;
   const depthOfSlice = cameraFocalPoint
     ? vec3.dot(cameraFocalPoint, viewPlaneNormal)
     : undefined;
@@ -905,25 +916,24 @@ function getAvailablePolySeg(
 function getSegmentSurface(
   segmentationCuts: SegmentationCuts,
   segmentIndex: number,
-  viewport: Types.IViewport
+  inputs: Map<number, Set<string>>
 ): Promise<SurfacesInfo | undefined> {
-  const representedSurface = getRepresentedSurface(
-    getSegmentation(segmentationCuts.segmentationId),
-    segmentIndex
-  );
-
-  if (representedSurface) {
-    return Promise.resolve(representedSurface);
+  const mask = getSegmentation(segmentationCuts.segmentationId);
+  const uids = inputs.get(segmentIndex);
+  const all =
+    mask.representationData.Contour.annotationUIDsMap?.get(segmentIndex);
+  // A surface of all phases cannot stand in for a subset of the contours.
+  if (uids.size === all?.size) {
+    const represented = getRepresentedSurface(mask, segmentIndex);
+    if (represented) return Promise.resolve(represented);
   }
-
-  if (!segmentationCuts.surfaces.has(segmentIndex)) {
-    segmentationCuts.surfaces.set(
-      segmentIndex,
-      convertSegment(segmentationCuts, segmentIndex, viewport)
-    );
+  const key = JSON.stringify([segmentIndex, ...uids]);
+  let surface = segmentationCuts.surfaces.get(key);
+  if (!surface) {
+    surface = convertSegment(segmentationCuts, segmentIndex, inputs);
+    segmentationCuts.surfaces.set(key, surface);
   }
-
-  return segmentationCuts.surfaces.get(segmentIndex);
+  return surface;
 }
 
 function getRepresentedSurface(
@@ -948,102 +958,74 @@ function getRepresentedSurface(
   };
 }
 
-/**
- * Converts the contours of a segment to a surface for the version of the
- * contours at the time of the call. The conversion waits for the one of an
- * older version of the segment that is still running; a version that is no
- * longer current by the time its turn comes is not converted, and the surface
- * of one that became old while it ran leaves the cache.
- */
-function convertSegment(
-  segmentationCuts: SegmentationCuts,
+/** Cut surfaces are private to the matching contour set. No partially
+ * converted representation or geometry is published to the segmentation. */
+async function convertSegment(
+  cuts: SegmentationCuts,
   segmentIndex: number,
-  viewport: Types.IViewport
+  annotationUIDsMap: Map<number, Set<string>>
 ): Promise<SurfacesInfo | undefined> {
-  const key = `${segmentationCuts.segmentationId}|${segmentIndex}`;
-  const { version } = segmentationCuts;
-  const conversion = (conversionsInFlight.get(key) ?? Promise.resolve()).then(
-    () => runConversion(segmentationCuts, segmentIndex, version, viewport)
-  );
-
-  conversionsInFlight.set(key, conversion);
-  conversion.then(() => {
-    if (conversionsInFlight.get(key) === conversion) {
-      conversionsInFlight.delete(key);
-    }
-  });
-
-  return conversion;
-}
-
-async function runConversion(
-  segmentationCuts: SegmentationCuts,
-  segmentIndex: number,
-  version: number,
-  viewport: Types.IViewport
-): Promise<SurfacesInfo | undefined> {
-  const { segmentationId } = segmentationCuts;
-  const isOutdated = () =>
-    segmentationCuts.removed || segmentationCuts.version !== version;
-
-  if (isOutdated()) {
-    return;
-  }
-
+  const { version } = cuts;
   try {
-    const { geometryIds } = await getPolySeg().computeSurfaceData(
-      segmentationId,
-      { segmentIndices: [segmentIndex], viewport }
+    const surface = await getPolySeg().convertContourToSurface(
+      { annotationUIDsMap },
+      segmentIndex
     );
-    const geometryId = geometryIds?.get(segmentIndex);
-    const surface = geometryId
-      ? (cache.getGeometry(geometryId)?.data as Types.ISurface)
-      : undefined;
-
-    if (isOutdated()) {
-      removeConvertedGeometry(segmentationId, geometryId);
-      return;
-    }
-
-    if (geometryId) {
-      segmentationCuts.convertedGeometryIds.add(geometryId);
-    }
-
+    if (cuts.removed || cuts.version !== version) return;
     if (!surface?.points?.length) {
-      report(
-        segmentationCuts,
-        segmentIndex,
-        'the conversion of its contours gave no surface'
-      );
+      report(cuts, segmentIndex, 'the conversion gave no surface');
       return;
     }
-
     return {
-      id: geometryId,
+      id: utilities.uuidv4(),
+      segmentIndex,
       points: surface.points,
       polys: surface.polys,
-      segmentIndex,
     };
   } catch (error) {
-    if (!isOutdated()) {
-      report(
-        segmentationCuts,
-        segmentIndex,
-        `the conversion of its contours to a surface failed: ${describe(error)}`
-      );
-    }
+    if (!cuts.removed && cuts.version === version)
+      report(cuts, segmentIndex, describe(error));
   }
 }
 
-/**
- * What the cuts keep of a segmentation, made at the first call. A
- * segmentation that is removed loses it (`removeContourCutsOfSegmentation` on
- * SEGMENTATION_REMOVED), so one added again under the same id starts again.
- */
+/** Compute membership before conversion. A plane may legitimately contain
+ * contours at different positions. The slice is applied after the cut. */
+function contourInputs(viewport: Types.IViewport, segmentationId: string) {
+  const context = scopeContext(viewport);
+  const inputs = new Map<number, Set<string>>();
+  const all =
+    getSegmentation(segmentationId)?.representationData.Contour
+      ?.annotationUIDsMap;
+  all?.forEach((ids, index) => {
+    const included = new Set<string>();
+    for (const id of ids) {
+      const annotation = getAnnotation(id);
+      const entry = annotationEntry(id);
+      if (
+        annotation &&
+        (!entry || eyesOpen(viewport, entry)) &&
+        matchAnnotation(context, annotation).allowed
+      )
+        included.add(id);
+    }
+    if (included.size) inputs.set(index, included);
+  });
+  return inputs;
+}
+
+function canCut(mask?: Segmentation) {
+  return (
+    mask &&
+    (mask.sourceRepresentation === 'Labelmap' ||
+      mask.sourceRepresentation === 'Surface' ||
+      !!mask.representationData.Contour?.geometryIds?.length)
+  );
+}
+
 function getSegmentationCuts(
   segmentationId: string
 ): SegmentationCuts | undefined {
-  if (!getSegmentation(segmentationId)?.representationData.Contour) {
+  if (!canCut(getSegmentation(segmentationId))) {
     return;
   }
 
@@ -1057,7 +1039,6 @@ function getSegmentationCuts(
     version: 0,
     removed: false,
     surfaces: new Map(),
-    convertedGeometryIds: new Set(),
     reported: new Set(),
     planeCuts: new Map(),
   };
@@ -1092,15 +1073,14 @@ function getPlaneKey(viewport: Types.IViewport): string | undefined {
       : imageIds?.length
         ? `${imageIds.length}|${imageIds[0]}|${imageIds[imageIds.length - 1]}`
         : undefined;
-  const viewPlaneNormal = content
-    ? viewport.getViewReference()?.viewPlaneNormal
-    : undefined;
+  const reference = content && viewport.getViewReference();
+  const viewPlaneNormal = reference?.viewPlaneNormal;
 
   if (!viewPlaneNormal) {
     return;
   }
 
-  return `${mode}|${content}|${viewPlaneNormal
+  return `${mode}|${content}|${reference.dimensionGroupNumber ?? ''}|${viewPlaneNormal
     .map((value) => Math.round(value * 1e4) / 1e4 + 0)
     .join(',')}`;
 }
@@ -1154,7 +1134,6 @@ function updateContourCutsOfModifiedSegmentation(segmentationId: string): void {
   segmentationCuts.version++;
   segmentationCuts.surfaces.clear();
   segmentationCuts.reported.clear();
-  removeConvertedGeometries(segmentationCuts);
 }
 
 /**
@@ -1167,9 +1146,9 @@ function updateContourCutsOfModifiedSegmentation(segmentationId: string): void {
 function removeContourCutsOfSegmentation(segmentationId: string): void {
   const segmentationCuts = cutsBySegmentation.get(segmentationId);
 
-  cutsByViewport.forEach((viewportCuts, viewportId) => {
+  cutsByViewport.forEach((viewportCuts, viewport) => {
     if (viewportCuts.planeCuts.has(segmentationId)) {
-      removeContourCuts(viewportId, segmentationId);
+      removeContourCuts(viewport, segmentationId);
     }
   });
 
@@ -1179,41 +1158,10 @@ function removeContourCutsOfSegmentation(segmentationId: string): void {
 
   segmentationCuts.removed = true;
   segmentationCuts.planeCuts.forEach((planeCut) => {
-    planeCut.viewportIds.clear();
+    planeCut.viewports.clear();
     releasePlaneCut(segmentationId, planeCut, undefined);
   });
-  removeConvertedGeometries(segmentationCuts);
   cutsBySegmentation.delete(segmentationId);
-}
-
-/**
- * Takes the surfaces that the cuts made from the contours out of the cache,
- * as the cache keeps a geometry under its id and would give the old surface
- * to the next conversion. A surface of the Surface representation stays.
- */
-function removeConvertedGeometries(segmentationCuts: SegmentationCuts): void {
-  segmentationCuts.convertedGeometryIds.forEach((geometryId) =>
-    removeConvertedGeometry(segmentationCuts.segmentationId, geometryId)
-  );
-  segmentationCuts.convertedGeometryIds.clear();
-}
-
-function removeConvertedGeometry(
-  segmentationId: string,
-  geometryId: string | undefined
-): void {
-  const represented =
-    getSegmentation(
-      segmentationId
-    )?.representationData.Surface?.geometryIds?.values();
-
-  if (
-    geometryId &&
-    cache.getGeometry(geometryId) &&
-    !new Set(represented ?? []).has(geometryId)
-  ) {
-    cache.removeGeometryLoadObject(geometryId);
-  }
 }
 
 export {

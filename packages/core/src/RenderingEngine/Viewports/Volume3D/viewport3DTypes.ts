@@ -152,7 +152,10 @@ export interface Volume3DProperties {
 export type Volume3DDisplaySetAppearance = Volume3DAppearanceProps &
   Volume3DProperties;
 
-export interface Volume3DCamera extends ICamera, ViewportCameraBase<Point3> {}
+export interface Volume3DCamera extends ICamera, ViewportCameraBase<Point3> {
+  /** Pin this pane to a 1-based phase. Undefined follows the shared volume. */
+  dimensionGroupNumber?: number;
+}
 
 /** @internal */
 export interface Volume3DDataProvider extends DataProvider {
@@ -211,7 +214,7 @@ export interface ViewportWidget {
 
 type Volume3DContextBase = Pick<
   Volume3DViewportRenderContext,
-  'display' | 'type' | 'viewport' | 'viewportId' | 'vtk'
+  'display' | 'type' | 'viewport' | 'viewportId' | 'renderingEngineId' | 'vtk'
 >;
 
 /** @internal */

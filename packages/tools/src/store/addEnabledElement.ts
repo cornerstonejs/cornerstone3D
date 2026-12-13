@@ -1,3 +1,5 @@
+import { viewportKey } from './viewportKey';
+import { bindDisplay } from '../display/render';
 import type { Types } from '@cornerstonejs/core';
 import {
   mouseEventListeners,
@@ -57,6 +59,7 @@ export default function addEnabledElement(
   // labelmap
   // State
   state.enabledElements.push(element);
+  bindDisplay(element);
 }
 
 /**
@@ -66,7 +69,12 @@ function _createSvgAnnotationLayer(viewportId: string): SVGElement {
   const svgns = 'http://www.w3.org/2000/svg';
   const svgLayer = document.createElementNS(svgns, 'svg');
 
-  const svgLayerId = `svg-layer-${viewportId}`;
+  const preferred = `svg-layer-${viewportId}`;
+  let svgLayerId = preferred;
+  // Each filter is referenced by its document-wide ID, including across engines.
+  for (let i = 2; document.getElementById(svgLayerId); i++) {
+    svgLayerId = `${preferred}-${i}`;
+  }
   svgLayer.classList.add('svg-layer');
   svgLayer.setAttribute('id', svgLayerId);
   svgLayer.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
@@ -120,7 +128,7 @@ function _createSvgAnnotationLayer(viewportId: string): SVGElement {
 function _setSvgNodeCache(element) {
   const { viewportUid: viewportId, renderingEngineUid: renderingEngineId } =
     element.dataset;
-  const elementHash = `${viewportId}:${renderingEngineId}`;
+  const elementHash = viewportKey({ renderingEngineId, viewportId });
 
   // Create or reset
   // TODO: If... Reset, we should blow out any nodes in DOM

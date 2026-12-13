@@ -465,23 +465,7 @@ async function run() {
     })
   );
 
-  const segmentationRepresentation = {
-    segmentationId,
-    type: csToolsEnums.SegmentationRepresentations.Labelmap,
-    ...(useSliceRendering
-      ? {
-          config: {
-            useSliceRendering: true,
-          },
-        }
-      : {}),
-  };
-
-  await segmentation.addLabelmapRepresentationToViewportMap({
-    CT_AXIAL: [segmentationRepresentation],
-    CT_SAGITTAL: [segmentationRepresentation],
-    CT_CORONAL: [segmentationRepresentation],
-  });
+  cornerstoneTools.display.setStyle('Labelmap', { useSliceRendering });
 
   renderingEngine.render();
 }

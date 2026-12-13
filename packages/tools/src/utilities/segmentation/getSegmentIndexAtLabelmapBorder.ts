@@ -80,7 +80,7 @@ export function getSegmentIndexAtLabelmapBorder(
 
   // stack segmentation case
   const segmentationImageId = getCurrentLabelmapImageIdForViewport(
-    viewport.id,
+    viewport,
     segmentationId
   );
 

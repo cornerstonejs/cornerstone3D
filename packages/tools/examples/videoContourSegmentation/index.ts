@@ -87,14 +87,10 @@ createInfoSection(content, { ordered: true })
   .addInstruction('Change the style for the segmentation')
   .addInstruction('Confirm the style is applied properly');
 
-const contourStyleSpecifier = {
-  segmentationId,
-  type: csToolsEnums.SegmentationRepresentations.Contour,
-} as const;
-
 function updateInputsForCurrentSegmentation() {
-  const contourStyle = segmentation.config.style.getStyle(
-    contourStyleSpecifier
+  const contourStyle = cornerstoneTools.display.getStyle(
+    { segmentationId },
+    'Contour'
   );
 
   (document.getElementById('outlineWidth') as HTMLInputElement).value = String(
@@ -123,22 +119,10 @@ function getSegmentsVisibilityState() {
 }
 
 function updateSegmentationConfig(config: cstTypes.ContourStyle) {
-  segmentation.config.style.setStyle(contourStyleSpecifier, config);
+  cornerstoneTools.display.setStyle({ segmentationId }, config, 'Contour');
 }
 
 // ============================= //
-
-const cancelDrawingEventListener = (evt) => {
-  const { element, key } = evt.detail;
-  if (key === 'Escape') {
-    cornerstoneTools.cancelActiveManipulations(element);
-  }
-};
-
-element.addEventListener(
-  csToolsEnums.Events.KEY_DOWN,
-  cancelDrawingEventListener
-);
 
 addSegmentIndexDropdown(segmentationId);
 
@@ -152,14 +136,9 @@ addToggleButtonToToolbar({
   onClick: function (toggle) {
     const segmentsVisibility = getSegmentsVisibilityState();
 
-    segmentation.config.visibility.setSegmentationRepresentationVisibility(
-      viewportId,
-      {
-        segmentationId,
-        type: csToolsEnums.SegmentationRepresentations.Contour,
-      },
-      !toggle
-    );
+    cornerstoneTools.display
+      .forViewport(viewport)
+      .setVisible({ segmentationId }, !toggle);
 
     segmentsVisibility.fill(!toggle);
   },
@@ -172,15 +151,12 @@ addButtonToToolbar({
     const { segmentIndex: activeSegmentIndex } = addSegmentIndexDropdown;
     const visible = !segmentsVisibility[activeSegmentIndex];
 
-    segmentation.config.visibility.setSegmentIndexVisibility(
-      viewportId,
-      {
-        segmentationId,
-        type: csToolsEnums.SegmentationRepresentations.Contour,
-      },
-      activeSegmentIndex,
-      visible
-    );
+    cornerstoneTools.display
+      .forViewport(viewport)
+      .setVisible(
+        { segmentationId, segmentIndex: activeSegmentIndex },
+        visible
+      );
 
     segmentsVisibility[activeSegmentIndex] = visible;
   },
@@ -281,14 +257,6 @@ async function run() {
       representation: {
         type: csToolsEnums.SegmentationRepresentations.Contour,
       },
-    },
-  ]);
-
-  // Create a segmentation representation associated to the viewportId
-  await segmentation.addSegmentationRepresentations(viewportId, [
-    {
-      segmentationId,
-      type: csToolsEnums.SegmentationRepresentations.Contour,
     },
   ]);
 

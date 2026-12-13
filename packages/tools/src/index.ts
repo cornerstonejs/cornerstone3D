@@ -206,3 +206,4 @@ export {
   // Version
   version,
 };
+export { display } from './display';

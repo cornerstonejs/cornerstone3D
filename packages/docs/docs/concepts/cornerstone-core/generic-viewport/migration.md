@@ -358,33 +358,19 @@ targetViewport.render();
 
 ## Segmentations
 
-Before, volume labelmaps commonly rendered as volume actors. That was useful for
-some workflows, but it could allocate full 3D labelmap textures even for a
-single-slice planar workflow.
+In 5.x, applications attached representations to viewports explicitly.
+In 6.0, add the data once with `segmentation.addSegmentations`.
+Each compatible viewport displays the segmentation. For a planar volume
+slice you can request slice rendering through the view.
 
 ```ts
-await segmentation.addSegmentationRepresentations(viewportId, [
-  {
-    segmentationId,
-    type: SegmentationRepresentations.Labelmap,
-  },
-]);
-```
+import { display } from '@cornerstonejs/tools';
 
-Now, for compatible planar volume-slice workflows, enable slice rendering:
-
-```ts
-await segmentation.addLabelmapRepresentationToViewportMap({
-  [viewportId]: [
-    {
-      segmentationId,
-      type: SegmentationRepresentations.Labelmap,
-      config: {
-        useSliceRendering: true,
-      },
-    },
-  ],
-});
+display.forViewport(viewport).setStyle(
+  { segmentationId },
+  { useSliceRendering: true },
+  'Labelmap'
+);
 ```
 
 With `useSliceRendering`, the labelmap representation is projected through the

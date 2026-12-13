@@ -10,7 +10,7 @@ import {useCurrentSidebarCategory} from '@docusaurus/theme-common';
 
 Here you can find the migration notes for moving from Cornerstone3D 5.x to 6.x.
 
-6.0 is a breaking release about the viewports and how they render.
+6.0 changes how viewports render and how tools decide what to show and edit.
 
 - **Only the next viewports remain** (the Generic viewports that 5.x had as an
   opt-in). The legacy viewport classes,
@@ -20,6 +20,10 @@ Here you can find the migration notes for moving from Cornerstone3D 5.x to 6.x.
 - **Rendering works without device settings.** A planar viewport cuts its slice
   on the CPU and draws a 2D image, and keeps a 3D texture only for slabs and 3D
   ("slice first"). A router picks the path for each layer and tells the reason.
+
+- **A single display API** controls measurements, segmentation overlays,
+  styles and visibility. Existing applications can keep one collection.
+  Two panes can show different phases of the same dynamic volume.
 
 :::note
 
@@ -52,6 +56,7 @@ marks **In the code** are removed when 6.0 is released.
 | [Every legacy call and what replaces it](./3-api-map.md) | One row for each legacy member, property key, option, event, setting, type and helper, with its 6.0 call  |
 | [The upgrade, step by step](./4-upgrade-step-by-step.md) | The ordered steps with their checks, the changes that need a decision by a person, the rules for an agent |
 | [From a 6.0 beta to 6.0](./5-from-a-6-beta.md)           | Every change since 6.0.0-beta.2, the codemod step for code on a beta, and what that step cannot do        |
+| [Measurements, segmentations and viewport display](./6-display-layer.md) | Scope, collections, panel queries, editing, preview and undo |
 
 ## Breaking changes at a glance
 

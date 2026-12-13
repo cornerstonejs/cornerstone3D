@@ -125,6 +125,36 @@ describe('asNearbyProjection on a stack takes a point within half the distance t
     document.body.innerHTML = '';
   });
 
+  it('assigns image-free points and planar shapes to their nearest slice, keeping frame and direction checks', async () => {
+    const viewport = await showStack(
+      createImageIds([0, 4, 8], 'restricted'),
+      1
+    );
+    const { FrameOfReferenceUID } = viewport.getViewReference();
+    const options = { asNearbyProjection: true };
+    const reference = {
+      FrameOfReferenceUID,
+      cameraFocalPoint: [3, 4, 5.7],
+      planeRestriction: { FrameOfReferenceUID, point: [3, 4, 5.7] },
+    };
+    expect(viewport.isReferenceViewable(reference)).toBe(false);
+    expect(viewport.isReferenceViewable(reference, options)).toBe(true);
+    const restricted = (plane) =>
+      viewport.isReferenceViewable(
+        {
+          ...reference,
+          planeRestriction: { ...reference.planeRestriction, ...plane },
+        },
+        options
+      );
+    expect(restricted({ inPlaneVector1: [0, 1, 0] })).toBe(true);
+    expect(restricted({ inPlaneVector1: [0, 0, 1] })).toBe(false);
+    expect(restricted({ FrameOfReferenceUID: 'foreign' })).toBe(false);
+    expect(restricted({ point: [3, 4, 6.1] })).toBe(false);
+    await viewport.setImageIdIndex(2);
+    expect(viewport.isReferenceViewable(reference, options)).toBe(false);
+  });
+
   it('takes a point up to half the distance to each neighbour of an image inside the stack, 1 mm apart', async () => {
     const viewport = await showStack(createImageIds([0, 1, 2, 3], 'even'), 1);
 
@@ -239,6 +269,22 @@ describe('asNearbyProjection on a stack takes a point within half the distance t
     );
 
     expect(nearby(frames, [4.95, 3.05, 5.05])).toEqual([true, true, false]);
+  });
+
+  it('checks the actual plane of a contour that names a display set but no image', async () => {
+    const viewport = await showStack(createImageIds([0, 4, 8], 'contour'), 1);
+    const check = viewport.getReferenceViewableCheck();
+    const viewRef = {
+      FrameOfReferenceUID: viewport.getFrameOfReferenceUID(),
+      displaySetId: 'nearbyStack',
+      viewPlaneNormal: [0, 0, 1],
+    };
+    const visible = (z) =>
+      check(
+        { ...viewRef, cameraFocalPoint: [1, 2, z] },
+        { asNearbyProjection: true }
+      );
+    expect([0, 4, 8].map(visible)).toEqual([false, true, false]);
   });
 
   it('answers the same through one check of the view, made again after a scroll', async () => {

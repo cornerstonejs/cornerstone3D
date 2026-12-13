@@ -48,6 +48,7 @@ function createImageIds(name, positions, size, spacing) {
       xSpacing: spacing,
       ySpacing: spacing,
       ipp: [0, 0, z],
+      frameOfReferenceUID: 'matching-series-frame',
     })
   );
 }
@@ -86,9 +87,7 @@ function addLabelmapAndWaitForRender(viewport) {
     );
   });
 
-  segmentation.addLabelmapRepresentationToViewportMap({
-    [viewport.id]: [{ segmentationId }],
-  });
+  csTools3d.display.forViewport(viewport).setVisible({ segmentationId }, true);
 
   return rendered;
 }
@@ -167,7 +166,7 @@ describe('The labelmap of another series on a pane that draws its images -- ', (
     await settle();
 
     expect(
-      segmentation.state.getSegmentationRepresentations(viewport.id).length
+      csTools3d.display.forViewport(viewport).list('segmentation').length
     ).toBe(1);
     expect(viewport.getCurrentMode()).toBe('stack');
     expect(viewport.getRenderPlan()[0].reslice).toBe('none');

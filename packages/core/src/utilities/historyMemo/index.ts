@@ -1,5 +1,4 @@
 import eventTarget from '../../eventTarget';
-import { asArray } from '../asArray';
 
 // Define Events from tools package
 // Note: We can't directly import from tools package due to circular dependency
@@ -9,6 +8,21 @@ const Events = {
 };
 
 export type Memo = {
+  /**
+   * Called before replay, including for every member of a group. Return false
+   * for a temporary restriction, or 'retired' if the original data is gone.
+   * Group checks run in replay order. A create or delete may record whether
+   * each object will exist in the temporary presence map. Subsequent checks
+   * may consult it. Never mutate application data during a query.
+   */
+  canRestore?: (
+    undo: boolean,
+    presence?: Map<object, boolean>
+  ) => boolean | 'retired';
+
+  /** Called once on an attempted, blocked replay. Never called for a query. */
+  onBlocked?: (undo: boolean) => void;
+
   /**
    * This restores memo state.  It is an undo if undo is true, or a redo if it
    * is false.
@@ -47,246 +61,378 @@ export type Memoable = {
   createMemo: () => Memo;
 };
 
+type Entry = Memo | Memo[];
+
+// Returning undefined passes the request through to committed history.
+type Interaction = {
+  available(undo: boolean): boolean | undefined;
+  move(undo: boolean): boolean | undefined;
+  // A short-lived edit is kept by its owner. Only compare its position here.
+  choose?(
+    undo: boolean,
+    nextOrder: number
+  ): { allowed: boolean; move(): boolean } | undefined;
+  beforeRestore?(undo: boolean): void;
+  onPush?(): void;
+  onClear?(): void;
+};
+
+function resolveMemo(item: Memo | Memoable): Memo | undefined {
+  return item && ('restoreMemo' in item ? item : item.createMemo?.());
+}
+
 /**
- * historyMemo is a set of history of memos of tool state.  That is, it remembers
- * what has been applied to various images.
+ * A bounded chronological list. The cursor is the position between the last
+ * applied entry and the first redo entry. Groups occupy exactly one position.
  */
-
 export class HistoryMemo {
-  public readonly label;
-
-  private _size;
-  private position = -1;
-  private redoAvailable = 0;
-  private undoAvailable = 0;
-  private ring = new Array<Memo | Memo[]>();
-  private isRecordingGrouped = false;
+  public readonly label: string;
+  private _size: number;
+  private entries: Array<{ entry: Entry; order: number }> = [];
+  private order = 0;
+  private groupOrder = 0;
+  private cursor = 0;
+  private depth = 0;
+  private group: Memo[] = [];
+  private phase: 'idle' | 'input' | 'restore' = 'idle';
+  private interaction?: Interaction;
+  private waiting: Array<{ run: () => void; cancel?: () => void }> = [];
 
   constructor(label = 'Tools', size = 50) {
     this.label = label;
     this._size = size;
+    this.validateSize(size);
   }
 
-  /** The number of items that can be stored in the history */
+  private validateSize(size: number) {
+    if (!Number.isSafeInteger(size) || size < 0) {
+      throw new RangeError('History size must be a nonnegative integer');
+    }
+  }
+
   public get size() {
     return this._size;
   }
 
-  /** Sets the size, clearing all history elements */
-  public set size(newSize: number) {
-    this.ring = new Array<Memo>(newSize);
-    this._size = newSize;
-    this.position = -1;
-    this.redoAvailable = 0;
-    this.undoAvailable = 0;
+  /** Changing capacity clears the list, including a pending group. */
+  public set size(size: number) {
+    this.validateSize(size);
+    this._size = size;
+    this.clear();
+  }
+
+  public clear() {
+    this.entries = [];
+    this.cursor = 0;
+    this.depth = 0;
+    this.group = [];
+    this.interaction?.onClear?.();
+    const pending = this.waiting;
+    this.waiting = [];
+    for (const job of pending) job.cancel?.();
+    this.notify();
+  }
+
+  /** @internal Tools use one handler while an interaction owns undo and redo. */
+  public intercept(interaction: Interaction) {
+    this.interaction = interaction;
+    return () => {
+      if (this.interaction === interaction) this.interaction = undefined;
+    };
   }
 
   public get canUndo() {
-    return this.undoAvailable > 0;
+    return this.available(true);
   }
 
   public get canRedo() {
-    return this.redoAvailable > 0;
+    return this.available(false);
   }
 
-  /**
-   * Undoes up to the given number of items off the ring.
-   * If one is a group (array) item it will undo every item inside
-   */
-  public undo(items = 1) {
-    while (items > 0 && this.undoAvailable > 0) {
-      const item = this.ring[this.position];
-
-      for (const subitem of asArray(item).reverse()) {
-        subitem.restoreMemo(true);
-        this.dispatchHistoryEvent({ item: subitem, isUndo: true });
-      }
-
-      items--;
-      this.redoAvailable++;
-      this.undoAvailable--;
-      this.position = (this.position - 1 + this.size) % this.size;
+  private available(undo: boolean) {
+    if (this.depth || this.phase === 'restore') {
+      return false;
     }
+    const available = this.interaction?.available(undo);
+    if (available !== undefined) return available;
+    const next = this.next(undo);
+    const pending = this.interaction?.choose?.(undo, next?.order ?? 0);
+    return pending ? pending.allowed : !!next && !next.blocked;
   }
 
-  /**
-   * Undoes if the condition is met for the current item
-   * @param condition - Function that evaluates if the undo should be performed
-   * @returns True if an undo was performed, false otherwise
-   */
-  public undoIf(condition: (item: Memo | Memo[]) => boolean): boolean {
-    if (this.undoAvailable > 0 && condition(this.ring[this.position])) {
-      this.undo();
-      return true;
-    }
-    return false;
-  }
-
-  /**
-   * If item has an id, dispatches a undo or redo event.
-   * @param args.item memo with id and operation type
-   * @param args.isUndo true if it is for undo and false if it is for redo
-   */
-  private dispatchHistoryEvent({ item, isUndo }) {
-    if (item.id) {
-      eventTarget.dispatchEvent(
-        new CustomEvent(isUndo ? Events.HISTORY_UNDO : Events.HISTORY_REDO, {
-          detail: {
-            isUndo,
-            id: item.id,
-            operationType: item.operationType || 'annotation',
-            memo: item,
-          },
-        })
+  /** Availability checks are read-only. Traversal permanently forgets an
+   * obsolete step, even if an unrecorded write later recreates its value. */
+  private next(undo: boolean, consume = false) {
+    let index = this.cursor - Number(undo);
+    while (index >= 0 && index < this.entries.length) {
+      const { entry, order } = this.entries[index];
+      const steps = Array.isArray(entry) ? entry : [entry];
+      const ordered = undo && steps.length > 1 ? [...steps].reverse() : steps;
+      const presence =
+        steps.length > 1 ? new Map<object, boolean>() : undefined;
+      const states = ordered.map(
+        (step) => step.canRestore?.(undo, presence) ?? true
       );
-    }
-  }
-
-  /**
-   * Redoes up to the given number of items, adding them to the top of the ring.
-   * If one is a group (array) item it will redo every item inside
-   */
-  public redo(items = 1) {
-    while (items > 0 && this.redoAvailable > 0) {
-      const newPosition = (this.position + 1) % this.size;
-      const item = this.ring[newPosition];
-
-      for (const subitem of asArray(item).reverse()) {
-        subitem.restoreMemo(false);
-        this.dispatchHistoryEvent({ item: subitem, isUndo: false });
+      // Never replay only part of an obsolete compound operation.
+      if (!states.includes('retired')) {
+        return {
+          index,
+          entry,
+          order,
+          ordered,
+          blocked: ordered[states.indexOf(false)],
+        };
       }
-
-      items--;
-      this.position = newPosition;
-      this.undoAvailable++;
-      this.redoAvailable--;
+      if (consume) {
+        this.entries.splice(index, 1);
+        if (undo) this.cursor--;
+        index = this.cursor - Number(undo);
+      } else {
+        index += undo ? -1 : 1;
+      }
     }
   }
 
-  /**  initializes an array for the group item */
-  private initializeGroupItem() {
-    this.redoAvailable = 0;
-    if (this.undoAvailable < this._size) {
-      this.undoAvailable++;
-    }
-    this.position = (this.position + 1) % this._size;
-    this.ring[this.position] = [];
+  /** Stop at the first live blocked step. Return whether anything moved. */
+  public undo(items = 1): boolean {
+    return this.move(true, items);
   }
 
-  /**
-   * Starts a group recording, so that with a single undo you can undo multiple actions that are related to each other.
-   * Requires endGroupRecording to be called after the group action is done.
-   */
+  public redo(items = 1): boolean {
+    return this.move(false, items);
+  }
+
+  public undoIf(condition: (item: Entry) => boolean): boolean {
+    return this.move(true, 1, condition);
+  }
+
+  private move(
+    undo: boolean,
+    count: number,
+    condition?: (item: Entry) => boolean
+  ) {
+    if (this.phase !== 'idle' || this.depth || !(count > 0)) {
+      return false;
+    }
+    let moved = false;
+    // clear() replaces this list. A synchronous listener may close the read
+    // from a restore, a prediction cancellation, or a history event.
+    const entries = this.entries;
+    try {
+      while (count-- > 0 && this.entries === entries && !this.depth) {
+        // Each press can finish another point or close a drawing. Flushing
+        // a pending click can itself record a step, but cannot re-enter undo.
+        if (!condition && this.interaction) {
+          this.phase = 'input';
+          const handled = this.interaction.move(undo);
+          if (handled === false) break;
+          if (handled === true) {
+            moved = true;
+            continue;
+          }
+          if (this.entries !== entries || this.depth) break;
+        }
+        this.phase = 'restore';
+        const next = this.next(undo, !condition);
+        const pending =
+          !condition && this.interaction?.choose?.(undo, next?.order ?? 0);
+        if (pending) {
+          if (!pending.move()) break;
+          moved = true;
+          continue;
+        }
+        if (!next || (condition && !condition(next.entry))) {
+          break;
+        }
+        if (next.blocked) {
+          next.blocked.onBlocked?.(undo);
+          break;
+        }
+        this.interaction?.beforeRestore?.(undo);
+        if (this.entries !== entries) break;
+        const { ordered } = next;
+        if (!this.restore(ordered, undo)) {
+          break;
+        }
+        moved = true;
+        if (this.entries !== entries) break;
+        entries[next.index].order = ++this.order;
+        this.cursor = next.index + Number(!undo);
+        // Observers can change permissions. Publish only after every part
+        // succeeded, and inspect permissions again before the next step.
+        for (const memo of ordered) {
+          if (this.entries !== entries) break;
+          if (memo.id) {
+            eventTarget.dispatchEvent(
+              new CustomEvent(
+                undo ? Events.HISTORY_UNDO : Events.HISTORY_REDO,
+                {
+                  detail: {
+                    isUndo: undo,
+                    id: memo.id,
+                    operationType: memo.operationType ?? 'annotation',
+                    memo,
+                  },
+                }
+              )
+            );
+          }
+        }
+      }
+    } finally {
+      this.phase = 'idle';
+      if (moved) this.notify();
+      this.flush();
+    }
+    return moved;
+  }
+
+  private restore(ordered: Memo[], undo: boolean): boolean {
+    const entries = this.entries;
+    const applied: Memo[] = [];
+    let complete = false;
+    try {
+      for (const memo of ordered) {
+        // A prior member may have synchronously changed an application policy.
+        // beforeRestore can publish an event even before the first edit.
+        if ((memo.canRestore?.(undo) ?? true) !== true) {
+          memo.onBlocked?.(undo);
+          return false;
+        }
+        memo.restoreMemo(undo);
+        if (this.entries !== entries) return true;
+        applied.push(memo);
+      }
+      complete = true;
+      return true;
+    } finally {
+      if (!complete && this.entries === entries) {
+        for (const memo of applied.reverse()) {
+          if (this.entries !== entries) break;
+          memo.restoreMemo(!undo);
+        }
+      }
+    }
+  }
+
   public startGroupRecording() {
-    this.isRecordingGrouped = true;
-    this.initializeGroupItem();
+    if (this.phase !== 'restore' && ++this.depth === 1) {
+      this.notify();
+    }
   }
 
-  /** Rolls back an initialized but unused group item (an empty array) */
-  private rollbackUnusedGroupItem() {
-    this.ring[this.position] = undefined;
-    this.position = (this.position - 1) % this._size;
-    this.undoAvailable--;
-  }
-
-  /** Ends a group recording. Must be called after the group action is finished */
   public endGroupRecording() {
-    this.isRecordingGrouped = false;
+    if (this.depth === 0 || --this.depth) {
+      return;
+    }
+    const entry = this.group;
+    this.group = [];
+    if (entry.length) this.append(entry, this.groupOrder);
+    this.notify();
+    this.flush();
+  }
 
-    const lastItem = this.ring[this.position];
-    const lastItemIsEmpty = Array.isArray(lastItem) && lastItem.length === 0;
-
-    if (lastItemIsEmpty) {
-      this.rollbackUnusedGroupItem();
+  /** Finish an asynchronous operation as a separate step after this group. */
+  public afterGroup(callback: () => void, onClear?: () => void) {
+    if (this.depth || this.phase === 'restore') {
+      this.waiting.push({ run: callback, cancel: onClear });
+    } else {
+      callback();
     }
   }
 
-  /** Add grouped items to the ring. If the current item is not a array, it will generate a new array. Otherwise it will push to the current array */
-  private pushGrouped(memo: Memo) {
-    const lastMemo = this.ring[this.position];
-    if (Array.isArray(lastMemo)) {
-      lastMemo.push(memo);
-      return memo;
+  private flush() {
+    while (this.waiting.length && !this.depth && this.phase !== 'restore') {
+      this.waiting.shift().run();
     }
-
-    throw new Error('Last item should be an array for grouped memos.');
   }
 
-  /**
-   * Pushes a new memo onto the ring.  This will remove all redoable items
-   * from the ring if a memo was pushed.  Ignores undefined or null items.
-   */
-  public push(item: Memo | Memoable) {
-    if (!item) {
-      // No-op for not provided items
-      return;
+  /** @internal Give a temporary edit a place in undo order without recording
+   * it in committed history. Only a new user edit invalidates redo. */
+  public markInteraction(edit = false) {
+    if (edit) {
+      this.entries.length = this.cursor;
+      this.interaction?.onPush?.();
     }
-    const memo = (item as Memo).restoreMemo
-      ? (item as Memo)
-      : (item as Memoable).createMemo?.();
-    if (!memo) {
-      return;
-    }
+    return ++this.order;
+  }
 
-    if (this.isRecordingGrouped) {
-      return this.pushGrouped(memo);
-    }
+  private append(entry: Entry, order = this.markInteraction(true)) {
+    this.entries.push({ entry, order });
+    if (this.entries.length > this._size) this.entries.shift();
+    this.cursor = this.entries.length;
+  }
 
-    this.redoAvailable = 0;
-    if (this.undoAvailable < this._size) {
-      this.undoAvailable++;
+  /** Record a change. An empty group never evicts a step or clears redo. */
+  public push(item: Memo | Memoable): Memo | undefined {
+    if (this.phase === 'restore' || !this._size) return;
+    const memo = resolveMemo(item);
+    if (!memo) return;
+    if (this.depth) {
+      if (!this.group.length) this.groupOrder = this.markInteraction(true);
+      this.group.push(memo);
+    } else {
+      this.append(memo);
+      this.notify();
     }
-    this.position = (this.position + 1) % this._size;
-    this.ring[this.position] = memo;
     return memo;
   }
 
-  /**
-   * Replaces a memo in the current undo item while preserving its position in
-   * history. This is useful when an operation starts with a provisional memo
-   * and later replaces the affected state as part of committing that operation.
-   *
-   * @param item - The replacement memo.
-   * @param condition - Identifies the provisional memo to replace.
-   * @returns True when a matching current memo was replaced.
-   */
+  /** Remove a canceled provisional edit without replaying it. */
+  public discard(memo: Memo): boolean {
+    if (this.phase === 'restore' || !memo) return false;
+    const pending = this.group.indexOf(memo);
+    if (pending !== -1) {
+      this.group.splice(pending, 1);
+      return true;
+    }
+    const index = this.entries.findIndex(({ entry }) =>
+      Array.isArray(entry) ? entry.includes(memo) : entry === memo
+    );
+    if (index === -1) return false;
+    const item = this.entries[index].entry;
+    if (Array.isArray(item) && item.length > 1) {
+      item.splice(item.indexOf(memo), 1);
+    } else {
+      this.entries.splice(index, 1);
+      if (index < this.cursor) this.cursor--;
+    }
+    this.notify();
+    return true;
+  }
+
+  /** Replace provisional state while preserving its position in history. */
   public replaceCurrentMemo(
     item: Memo | Memoable,
     condition: (memo: Memo) => boolean
   ): boolean {
-    if (!item || this.undoAvailable === 0) {
-      return false;
-    }
-
-    const currentItem = this.ring[this.position];
-    const currentMemos = asArray(currentItem);
-    const memoIndex = currentMemos.findIndex(condition);
-
-    if (memoIndex === -1) {
-      return false;
-    }
-
-    const memo = (item as Memo).restoreMemo
-      ? (item as Memo)
-      : (item as Memoable).createMemo?.();
-    if (!memo) {
-      return false;
-    }
-
-    if (Array.isArray(currentItem)) {
-      currentItem[memoIndex] = memo;
-    } else {
-      this.ring[this.position] = memo;
-    }
-
+    if (this.phase === 'restore') return false;
+    const current = this.depth
+      ? this.group
+      : this.entries[this.cursor - 1]?.entry;
+    if (!current) return false;
+    const index = Array.isArray(current)
+      ? current.findIndex(condition)
+      : condition(current)
+        ? 0
+        : -1;
+    if (index < 0) return false;
+    const memo = resolveMemo(item);
+    if (!memo) return false;
+    if (Array.isArray(current)) current[index] = memo;
+    else this.entries[this.cursor - 1].entry = memo;
+    this.notify();
     return true;
+  }
+
+  /** Update availability when an external restriction changes. */
+  public notify() {
+    eventTarget.dispatchEvent(
+      new CustomEvent('CORNERSTONE_TOOLS_UNDO_STATE_CHANGED', {
+        detail: { history: this },
+      })
+    );
   }
 }
 
-/**
- * The default HistoryMemo is a shared history state that can be used for
- * any undo/redo memo items.
- */
-const DefaultHistoryMemo = new HistoryMemo();
-
-export { DefaultHistoryMemo };
+export const DefaultHistoryMemo = new HistoryMemo();
