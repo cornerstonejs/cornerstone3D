@@ -23,6 +23,7 @@ function createViewport() {
     viewportProperties: {},
     volumeVOIShapes: new Map(),
     volumeVOICurveApplied: new Map(),
+    voiChangeCounts: new Map(),
     getProperties: () => ({}),
     _getApplicableVolumeActor: () => ({ volumeActor, volumeId: 'volume' }),
     render: jest.fn(),
