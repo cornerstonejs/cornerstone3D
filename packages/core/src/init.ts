@@ -5,6 +5,7 @@ import type { Cornerstone3DConfig } from './types';
 import CentralizedWebWorkerManager from './webWorkerManager/webWorkerManager';
 import { getSupportedTextureFormats } from './utilities/textureSupport';
 import { RenderingEngineModeEnum } from './enums';
+import { version } from './version';
 
 // TODO: change config into a class with methods to better control get/set
 const defaultConfig: Cornerstone3DConfig = {
@@ -121,6 +122,10 @@ function init(configuration = config): boolean {
   if (csRenderInitialized) {
     return csRenderInitialized;
   }
+
+  console.log(
+    `[LOCAL CORNERSTONE] core ${version} initialized from local build`
+  );
 
   canUseNorm16Texture = _hasNorm16TextureSupport();
 

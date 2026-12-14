@@ -1,4 +1,5 @@
 import { eventTarget, Enums } from '@cornerstonejs/core';
+import { version } from './version';
 import { getAnnotationManager } from './stateManagement/annotation/annotationState';
 import { Events as TOOLS_EVENTS } from './enums';
 import { addEnabledElement, removeEnabledElement } from './store';
@@ -32,6 +33,10 @@ export function init(defaultConfiguration = {} as Config): void {
   if (csToolsInitialized) {
     return;
   }
+
+  console.log(
+    `[LOCAL CORNERSTONE] tools ${version} initialized from local build`
+  );
 
   setConfig(defaultConfiguration);
 

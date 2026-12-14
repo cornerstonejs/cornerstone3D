@@ -19,6 +19,10 @@
     "strictNullChecks": false,
 
     "baseUrl": "./",
+    "paths": {
+      "@cornerstonejs/core": ["packages/core/dist/esm/index.d.ts"],
+      "@cornerstonejs/core/*": ["packages/core/dist/esm/*"]
+    },
     "useDefineForClassFields": false,
     "lib": ["ES2022", "dom"],
     "removeComments": true,

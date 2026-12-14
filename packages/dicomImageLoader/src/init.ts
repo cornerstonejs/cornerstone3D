@@ -2,6 +2,7 @@ import { setOptions } from './imageLoader/internal/index';
 import type { LoaderOptions } from './types';
 import registerLoaders from './imageLoader/registerLoaders';
 import { getWebWorkerManager } from '@cornerstonejs/core';
+import { version } from './version';
 
 const workerFn = () => {
   const instance = new Worker(
@@ -12,6 +13,9 @@ const workerFn = () => {
 };
 
 function init(options: LoaderOptions = {}): void {
+  console.log(
+    `[LOCAL CORNERSTONE] dicom-image-loader ${version} initialized from local build`
+  );
   // setting options should happen first, since we use the options in the
   // cornerstone set
   // DO NOT CHANGE THE ORDER OF THESE TWO LINES!
