@@ -3,6 +3,7 @@ import { getValidatedNumericValue } from '../src/adapters/helpers';
 import { utilities } from '@dcmjs-org/dcmjs';
 import { RectangleROI } from '../src/adapters/Cornerstone3D/RectangleROI';
 import CircleROI from '../src/adapters/Cornerstone3D/CircleROI';
+import EllipticalROI from '../src/adapters/Cornerstone3D/EllipticalROI';
 
 describe('getValidatedNumericValue', () => {
   it('keeps a finite number', () => {
@@ -17,10 +18,24 @@ describe('getValidatedNumericValue', () => {
     expect(getValidatedNumericValue(-Infinity)).toBeUndefined();
   });
 
+  it('converts a numeric string, such as a DS value restored from an SR', () => {
+    expect(getValidatedNumericValue('5')).toBe(5);
+    expect(getValidatedNumericValue(' 12.5 ')).toBe(12.5);
+    expect(getValidatedNumericValue('-3e2')).toBe(-300);
+  });
+
+  it('drops a string that is not a finite number', () => {
+    expect(getValidatedNumericValue('')).toBeUndefined();
+    expect(getValidatedNumericValue('  ')).toBeUndefined();
+    expect(getValidatedNumericValue('abc')).toBeUndefined();
+    expect(getValidatedNumericValue('NaN')).toBeUndefined();
+    expect(getValidatedNumericValue('Infinity')).toBeUndefined();
+  });
+
   it('drops an absent or non-numeric value', () => {
     expect(getValidatedNumericValue(undefined)).toBeUndefined();
     expect(getValidatedNumericValue(null)).toBeUndefined();
-    expect(getValidatedNumericValue('5')).toBeUndefined();
+    expect(getValidatedNumericValue(true)).toBeUndefined();
     expect(getValidatedNumericValue({})).toBeUndefined();
   });
 
@@ -45,7 +60,13 @@ describe('getValidatedNumericValue', () => {
     expect(getValidatedNumericValue([10, NaN, 30])).toBeUndefined();
     expect(getValidatedNumericValue([10, Infinity, 30])).toBeUndefined();
     expect(getValidatedNumericValue([10, undefined, 30])).toBeUndefined();
-    expect(getValidatedNumericValue([10, '20', 30])).toBeUndefined();
+    expect(getValidatedNumericValue([10, 'abc', 30])).toBeUndefined();
+    expect(getValidatedNumericValue([10, '', 30])).toBeUndefined();
+  });
+
+  it('converts numeric string entries of an array', () => {
+    expect(getValidatedNumericValue([10, '20', 30])).toEqual([10, 20, 30]);
+    expect(getValidatedNumericValue(['1', '2', '3'])).toEqual([1, 2, 3]);
   });
 
   it('drops an empty array', () => {
@@ -155,6 +176,16 @@ describe('CircleROI.getTID300RepresentationArguments statistics', () => {
     expect(args.area).toBeUndefined();
   });
 
+  it('keeps a cached radius restored from an SR as a string', () => {
+    const args = getArguments({
+      'imageId:1': { radius: '10', radiusUnit: 'mm' },
+    });
+
+    expect(args.radius).toBe(10);
+    expect(args.radiusUnit).toBe('mm');
+    expect(args.perimeter).toBeCloseTo(2 * Math.PI * 10);
+  });
+
   it('exports the SCOORD when no statistics were cached', () => {
     const args = getArguments({});
 
@@ -171,6 +202,72 @@ describe('CircleROI.getTID300RepresentationArguments statistics', () => {
     );
 
     expect(numItems.length).toBeGreaterThan(0);
+    expect(scoordItems.map((item) => item.ValueType)).toContain('SCOORD3D');
+  });
+});
+
+describe('EllipticalROI.getTID300RepresentationArguments statistics', () => {
+  function toolWithStats(cachedStats) {
+    return {
+      metadata: { referencedImageId: '1' },
+      data: {
+        handles: {
+          // top, bottom, left, right: a 10 mm by 6 mm ellipse
+          points: [
+            [0, 5, 0],
+            [0, -5, 0],
+            [-3, 0, 0],
+            [3, 0, 0],
+          ],
+        },
+        cachedStats,
+      },
+    };
+  }
+
+  function getArguments(cachedStats) {
+    // A 3D measurement keeps the points as given, so no image conversion is needed.
+    return EllipticalROI.getTID300RepresentationArguments(
+      toolWithStats(cachedStats),
+      true
+    );
+  }
+
+  it('keeps the cached area when it is finite', () => {
+    const args = getArguments({
+      'imageId:1': { area: 42, areaUnit: 'px²', mean: NaN },
+    });
+
+    expect(args.area).toBe(42);
+    expect(args.areaUnit).toBe('px²');
+    expect(args.mean).toBeUndefined();
+  });
+
+  it('exports the SCOORD when every statistic is null', () => {
+    const args = getArguments({
+      'imageId:1': {
+        Modality: null,
+        area: null,
+        max: null,
+        mean: null,
+        stdDev: null,
+        areaUnit: null,
+      },
+    });
+
+    expect(args.area).toBeCloseTo(Math.PI * 5 * 3);
+    expect(args.areaUnit).toBe('mm²');
+    expect(args.max).toBeUndefined();
+    expect(args.mean).toBeUndefined();
+    expect(args.stdDev).toBeUndefined();
+
+    const contentItems = new utilities.TID300.Ellipse(args).contentItem();
+    const numItems = contentItems.filter((item) => item.ValueType === 'NUM');
+    const scoordItems = numItems.flatMap((item) =>
+      [].concat(item.ContentSequence ?? [])
+    );
+
+    expect(numItems).toHaveLength(1);
     expect(scoordItems.map((item) => item.ValueType)).toContain('SCOORD3D');
   });
 });
