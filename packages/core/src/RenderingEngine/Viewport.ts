@@ -2479,14 +2479,16 @@ class Viewport implements IViewportFidelity {
     // right now if the view presentation requires a flip, it will flicker. The
     // correct way to handle this is to wait for camera and flip together and then
     // do one render
+    // flip() toggles and ignores false, so pass true once we know the state
+    // has to change (otherwise a flip could be turned on but never off)
     if (
       flipHorizontal !== undefined &&
       flipHorizontal !== this.flipHorizontal
     ) {
-      this.flip({ flipHorizontal });
+      this.flip({ flipHorizontal: true });
     }
     if (flipVertical !== undefined && flipVertical !== this.flipVertical) {
-      this.flip({ flipVertical });
+      this.flip({ flipVertical: true });
     }
     if (rotation >= 0) {
       this.setRotation(rotation);
