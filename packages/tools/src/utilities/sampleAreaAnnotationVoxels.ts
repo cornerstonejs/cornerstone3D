@@ -1,6 +1,6 @@
 import { vec3 } from 'gl-matrix';
 import type { Types } from '@cornerstonejs/core';
-import { utilities as csUtils } from '@cornerstonejs/core';
+import { metaData, utilities as csUtils } from '@cornerstonejs/core';
 import { getBoundingBoxAroundShapeIJK } from './boundingBox';
 
 const {
@@ -36,11 +36,13 @@ export type AreaAnnotationVoxel = {
 export interface AreaAnnotationVoxelsOptions {
   /**
    * The annotation. The function reads `metadata.viewPlaneNormal`,
-   * `metadata.planeRestriction`, and nothing else.
+   * `metadata.planeRestriction`, `metadata.referencedImageId`, and nothing
+   * else.
    */
   annotation: {
     metadata?: {
       viewPlaneNormal?: Types.Point3;
+      referencedImageId?: string;
       planeRestriction?: {
         referencePlaneThickness?: number;
         inPlaneVector1?: Types.Point3;
@@ -146,10 +148,7 @@ export default function sampleAreaAnnotationVoxels({
   storePointData,
 }: AreaAnnotationVoxelsOptions): AreaAnnotationVoxel[] {
   // Without a plane there is no voxel set at all.
-  const viewPlaneNormal = resolveAnnotationNormal(
-    annotation?.metadata,
-    image?.direction
-  );
+  const viewPlaneNormal = resolveAnnotationNormal(annotation?.metadata);
 
   if (
     !voxelManager ||
@@ -230,14 +229,14 @@ export default function sampleAreaAnnotationVoxels({
  *
  * A two point annotation from an SR, such as a circle, records only one
  * in-plane direction, which gives no plane. The SR references the image the
- * annotation was drawn on, so the image's own normal, the third row of its
- * direction, is the plane, provided the one direction lies in it.
+ * annotation was drawn on, so the normal of that image, and not of the
+ * statistics target, which can lie in another plane, is the annotation's
+ * plane, provided the one direction lies in it.
  *
  * @returns undefined when no source gives a plane.
  */
 function resolveAnnotationNormal(
-  metadata: AreaAnnotationVoxelsOptions['annotation']['metadata'],
-  direction?: Types.Mat3
+  metadata: AreaAnnotationVoxelsOptions['annotation']['metadata']
 ): Types.Point3 | undefined {
   const recorded = metadata?.viewPlaneNormal;
 
@@ -248,7 +247,10 @@ function resolveAnnotationNormal(
   const { inPlaneVector1, inPlaneVector2 } = metadata?.planeRestriction ?? {};
 
   if (inPlaneVector1 && !inPlaneVector2) {
-    return getImageNormalContaining(inPlaneVector1, direction);
+    return getReferencedImageNormalContaining(
+      inPlaneVector1,
+      metadata.referencedImageId
+    );
   }
 
   if (!inPlaneVector1 || !inPlaneVector2) {
@@ -268,19 +270,37 @@ function resolveAnnotationNormal(
 }
 
 /**
- * The image's normal, when `inPlaneVector` lies in the image plane. An
- * annotation on a reformatted plane has an in-plane direction that leaves the
- * image plane, and then the image says nothing about its plane.
+ * The normal of the referenced image, when `inPlaneVector` lies in the image
+ * plane. An annotation on a reformatted plane has an in-plane direction that
+ * leaves the image plane, and then the image says nothing about its plane.
  */
-function getImageNormalContaining(
+function getReferencedImageNormalContaining(
   inPlaneVector: Types.Point3,
-  direction?: Types.Mat3
+  referencedImageId?: string
 ): Types.Point3 | undefined {
-  if (!direction || !(vec3.squaredLength(inPlaneVector as vec3) > 0)) {
+  const orientation: number[] | undefined = referencedImageId
+    ? metaData.get('imagePlaneModule', referencedImageId)
+        ?.imageOrientationPatient
+    : undefined;
+
+  if (
+    !(orientation?.length >= 6) ||
+    !(vec3.squaredLength(inPlaneVector as vec3) > 0)
+  ) {
     return undefined;
   }
 
-  const normal = asUnitNormal(direction.slice(6, 9) as Types.Point3);
+  const cross = vec3.cross(
+    vec3.create(),
+    orientation.slice(0, 3) as vec3,
+    orientation.slice(3, 6) as vec3
+  );
+
+  if (!(vec3.squaredLength(cross) > 0)) {
+    return undefined;
+  }
+
+  const normal = asUnitNormal(cross as unknown as Types.Point3);
   const inPlane = vec3.normalize(vec3.create(), inPlaneVector as vec3);
 
   return Math.abs(vec3.dot(normal as vec3, inPlane)) < 1e-3

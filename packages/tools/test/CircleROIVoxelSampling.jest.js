@@ -1,3 +1,4 @@
+import { metaData } from '@cornerstonejs/core';
 import CircleROITool from '../src/tools/annotation/CircleROITool';
 import { MINIMUM_AREA_ANNOTATION_DIMENSION } from '../src/utilities/areaAnnotationShapeUtils';
 
@@ -128,46 +129,74 @@ describe('Circle ROI voxel sampling', () => {
     expect(indicesOf(fromTwoHandles)).toEqual(indicesOf(fromAllHandles));
   });
 
-  it('takes the plane of a circle from an SR from its image', () => {
+  describe('a circle from an SR', () => {
     // A circle hydrated from an SR has no recorded normal, and its plane
     // restriction holds one in-plane direction, which gives no plane alone.
-    const fromDrawn = jest.fn();
-    const fromSR = jest.fn();
-    const fromOblique = jest.fn();
-    const srCircle = (inPlaneVector1) => ({
+    // Its referenced image gives the plane.
+    const orientations = {
+      'sr:axial': [1, 0, 0, 0, 1, 0],
+      'sr:sagittal': [0, 1, 0, 0, 0, -1],
+    };
+    const imagePlaneProvider = (type, imageId) =>
+      type === 'imagePlaneModule' && orientations[imageId]
+        ? { imageOrientationPatient: orientations[imageId] }
+        : undefined;
+
+    beforeAll(() => metaData.addProvider(imagePlaneProvider, 10000));
+    afterAll(() => metaData.removeProvider(imagePlaneProvider));
+
+    const srCircle = (inPlaneVector1, referencedImageId) => ({
       ...createAnnotation([
         [20, 20, 0],
         [20, 15, 0],
       ]),
-      metadata: { planeRestriction: { inPlaneVector1, inPlaneVector2: null } },
+      metadata: {
+        referencedImageId,
+        planeRestriction: { inPlaneVector1, inPlaneVector2: null },
+      },
     });
 
-    createTool(fromDrawn)._calculateCachedStats(
-      createAnnotation(),
-      createViewport(),
-      {},
-      {}
-    );
-    createTool(fromSR)._calculateCachedStats(
-      srCircle([0, -1, 0]),
-      createViewport(),
-      {},
-      {}
-    );
-    // A direction that leaves the image plane says the image is not its plane.
-    createTool(fromOblique)._calculateCachedStats(
-      srCircle([0, -1, 1]),
-      createViewport(),
-      {},
-      {}
-    );
+    const sample = (annotation) => {
+      const statsCallback = jest.fn();
+      createTool(statsCallback)._calculateCachedStats(
+        annotation,
+        createViewport(),
+        {},
+        {}
+      );
+      return statsCallback.mock.calls.map(([{ pointIJK }]) =>
+        pointIJK.join(',')
+      );
+    };
 
-    const indicesOf = (mock) =>
-      mock.mock.calls.map(([{ pointIJK }]) => pointIJK.join(','));
+    it('takes its plane from its referenced image', () => {
+      const fromDrawn = sample(createAnnotation());
 
-    expect(indicesOf(fromDrawn).length).toBeGreaterThan(0);
-    expect(indicesOf(fromSR)).toEqual(indicesOf(fromDrawn));
-    expect(fromOblique).not.toHaveBeenCalled();
+      expect(fromDrawn.length).toBeGreaterThan(0);
+      expect(sample(srCircle([0, -1, 0], 'sr:axial'))).toEqual(fromDrawn);
+    });
+
+    it('does not take its plane from the statistics target', () => {
+      // The target is axial, and its normal is perpendicular to the in-plane
+      // direction, but the circle was drawn on a sagittal image. Its disc is
+      // in the plane x = 20, which crosses this one-slice target in a line.
+      const indices = sample(srCircle([0, -1, 0], 'sr:sagittal'));
+
+      expect(indices.length).toBeGreaterThan(0);
+      expect(indices).not.toEqual(sample(createAnnotation()));
+      for (const index of indices) {
+        expect(index.split(',')[0]).toBe('20');
+      }
+    });
+
+    it('reports no voxels without a referenced image plane', () => {
+      expect(sample(srCircle([0, -1, 0]))).toEqual([]);
+      expect(sample(srCircle([0, -1, 0], 'sr:unknown'))).toEqual([]);
+    });
+
+    it('reports no voxels for a direction that leaves the image plane', () => {
+      expect(sample(srCircle([0, -1, 1], 'sr:axial'))).toEqual([]);
+    });
   });
 
   it.each([
