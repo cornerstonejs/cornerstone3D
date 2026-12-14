@@ -953,6 +953,12 @@ class StackViewport extends Viewport {
    * Reset the viewport properties to the default values
    */
   public resetProperties(): void {
+    // The reset reads the VOI of the image. Before an image loads there is
+    // nothing to reset, and the load applies the properties of the image.
+    if (!this.csImage) {
+      return;
+    }
+
     this.cpuRenderingInvalidated = true;
     this.voiUpdatedWithSetProperties = false;
     // Back to the image's own VOI, which includes its VOI LUT Function and its
@@ -1041,6 +1047,11 @@ class StackViewport extends Viewport {
   }
 
   public resetToDefaultProperties(): void {
+    // Same as resetProperties: nothing to reset before an image loads
+    if (!this.csImage) {
+      return;
+    }
+
     this.cpuRenderingInvalidated = true;
     this.viewportStatus = ViewportStatus.PRE_RENDER;
 
