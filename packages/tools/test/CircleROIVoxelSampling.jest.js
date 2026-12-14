@@ -128,6 +128,48 @@ describe('Circle ROI voxel sampling', () => {
     expect(indicesOf(fromTwoHandles)).toEqual(indicesOf(fromAllHandles));
   });
 
+  it('takes the plane of a circle from an SR from its image', () => {
+    // A circle hydrated from an SR has no recorded normal, and its plane
+    // restriction holds one in-plane direction, which gives no plane alone.
+    const fromDrawn = jest.fn();
+    const fromSR = jest.fn();
+    const fromOblique = jest.fn();
+    const srCircle = (inPlaneVector1) => ({
+      ...createAnnotation([
+        [20, 20, 0],
+        [20, 15, 0],
+      ]),
+      metadata: { planeRestriction: { inPlaneVector1, inPlaneVector2: null } },
+    });
+
+    createTool(fromDrawn)._calculateCachedStats(
+      createAnnotation(),
+      createViewport(),
+      {},
+      {}
+    );
+    createTool(fromSR)._calculateCachedStats(
+      srCircle([0, -1, 0]),
+      createViewport(),
+      {},
+      {}
+    );
+    // A direction that leaves the image plane says the image is not its plane.
+    createTool(fromOblique)._calculateCachedStats(
+      srCircle([0, -1, 1]),
+      createViewport(),
+      {},
+      {}
+    );
+
+    const indicesOf = (mock) =>
+      mock.mock.calls.map(([{ pointIJK }]) => pointIJK.join(','));
+
+    expect(indicesOf(fromDrawn).length).toBeGreaterThan(0);
+    expect(indicesOf(fromSR)).toEqual(indicesOf(fromDrawn));
+    expect(fromOblique).not.toHaveBeenCalled();
+  });
+
   it.each([
     ['zero', 0],
     ['below the minimum', MINIMUM_AREA_ANNOTATION_DIMENSION / 2],

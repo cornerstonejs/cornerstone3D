@@ -146,7 +146,10 @@ export default function sampleAreaAnnotationVoxels({
   storePointData,
 }: AreaAnnotationVoxelsOptions): AreaAnnotationVoxel[] {
   // Without a plane there is no voxel set at all.
-  const viewPlaneNormal = resolveAnnotationNormal(annotation?.metadata);
+  const viewPlaneNormal = resolveAnnotationNormal(
+    annotation?.metadata,
+    image?.direction
+  );
 
   if (
     !voxelManager ||
@@ -225,12 +228,16 @@ export default function sampleAreaAnnotationVoxels({
  * Neither source reads a viewport, so the voxel set stays a property of the
  * annotation and the data in both cases.
  *
- * @returns undefined when neither source gives a plane. Two points give one
- * in-plane direction and no plane, so a two point annotation that arrives
- * without a normal, such as a circle from an SR, reports no statistics.
+ * A two point annotation from an SR, such as a circle, records only one
+ * in-plane direction, which gives no plane. The SR references the image the
+ * annotation was drawn on, so the image's own normal, the third row of its
+ * direction, is the plane, provided the one direction lies in it.
+ *
+ * @returns undefined when no source gives a plane.
  */
 function resolveAnnotationNormal(
-  metadata: AreaAnnotationVoxelsOptions['annotation']['metadata']
+  metadata: AreaAnnotationVoxelsOptions['annotation']['metadata'],
+  direction?: Types.Mat3
 ): Types.Point3 | undefined {
   const recorded = metadata?.viewPlaneNormal;
 
@@ -239,6 +246,10 @@ function resolveAnnotationNormal(
   }
 
   const { inPlaneVector1, inPlaneVector2 } = metadata?.planeRestriction ?? {};
+
+  if (inPlaneVector1 && !inPlaneVector2) {
+    return getImageNormalContaining(inPlaneVector1, direction);
+  }
 
   if (!inPlaneVector1 || !inPlaneVector2) {
     return undefined;
@@ -253,6 +264,27 @@ function resolveAnnotationNormal(
   // Two collinear vectors cross to zero, and describe no plane.
   return vec3.squaredLength(normal) > 0
     ? (asUnitNormal(normal as unknown as Types.Point3) as Types.Point3)
+    : undefined;
+}
+
+/**
+ * The image's normal, when `inPlaneVector` lies in the image plane. An
+ * annotation on a reformatted plane has an in-plane direction that leaves the
+ * image plane, and then the image says nothing about its plane.
+ */
+function getImageNormalContaining(
+  inPlaneVector: Types.Point3,
+  direction?: Types.Mat3
+): Types.Point3 | undefined {
+  if (!direction || !(vec3.squaredLength(inPlaneVector as vec3) > 0)) {
+    return undefined;
+  }
+
+  const normal = asUnitNormal(direction.slice(6, 9) as Types.Point3);
+  const inPlane = vec3.normalize(vec3.create(), inPlaneVector as vec3);
+
+  return Math.abs(vec3.dot(normal as vec3, inPlane)) < 1e-3
+    ? (normal as Types.Point3)
     : undefined;
 }
 
