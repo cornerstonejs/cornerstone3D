@@ -394,3 +394,100 @@ describe('start/end threshold ROI projection points on a tilted acquisition', ()
     });
   });
 });
+
+describe('start/end threshold ROI statistics on a view tilted against the volume', () => {
+  // An axis-aligned volume with 2 mm voxels, viewed with a normal 40 degrees
+  // from the z axis. One slice along the normal moves z by 1.53 mm, less
+  // than one voxel, so two projections can round to the same voxel slice.
+  const tilt = (40 * Math.PI) / 180;
+  const viewPlaneNormal = [0, Math.sin(tilt), Math.cos(tilt)];
+  const spacingInNormal = 2;
+  const imageData = {
+    worldToIndex: (point) => point.map((value) => value / 2),
+    indexToWorld: (index) => index.map((value) => value * 2),
+  };
+
+  function measure(tool, points) {
+    const sliceIndexes = [];
+    tool.getTargetImageData = () => ({ imageData, metadata: {} });
+    tool.isSuvScaled = () => false;
+    tool.configuration.statsCalculator = {
+      statsCallback: () => {},
+      getStatistics: () => ({}),
+    };
+    const imageVolume = {
+      dimensions: [100, 100, 100],
+      imageData,
+      metadata: { Modality: 'CT' },
+      voxelManager: {
+        forEach: (_callback, { boundsIJK }) => {
+          sliceIndexes.push(boundsIJK[2][0]);
+          return [];
+        },
+      },
+    };
+    const viewport = {
+      getProperties: () => ({}),
+      getActors: () => [],
+      worldToCanvas: (point) => [point[0], point[1]],
+      canvasToWorld: (canvas) => [canvas[0], canvas[1], 0],
+    };
+    // From z = 100 (voxel slice 50), 10 slices along the normal
+    const projectionPoints = getStartEndProjectionPoints(
+      points,
+      2,
+      100,
+      100 + 20 * Math.cos(tilt),
+      spacingInNormal,
+      viewPlaneNormal
+    );
+    const roundedSliceIndexes = projectionPoints.map((projection) =>
+      Math.round(projection[0][2] / 2)
+    );
+    const annotation = {
+      metadata: {
+        viewPlaneNormal,
+        viewUp: [0, Math.cos(tilt), -Math.sin(tilt)],
+        referencedImageId: 'image',
+      },
+      data: { handles: { points }, cachedStats: { projectionPoints } },
+    };
+    // The circle tool takes the volume before the target id.
+    const args =
+      tool instanceof CircleROIStartEndThresholdTool
+        ? [annotation, imageVolume, 'volumeId:volume', { viewport }]
+        : [annotation, 'volumeId:volume', imageVolume, { viewport }];
+    tool._computePointsInsideVolume(...args);
+    return { sliceIndexes, roundedSliceIndexes };
+  }
+
+  it('measures each voxel slice of a RectangleROIStartEndThreshold annotation once', () => {
+    const { sliceIndexes, roundedSliceIndexes } = measure(
+      new RectangleROIStartEndThresholdTool(),
+      [
+        [10, 10, 100],
+        [20, 10, 100],
+        [10, 20, 100],
+        [20, 20, 100],
+      ]
+    );
+
+    // Two of the 11 projections share a voxel slice with the one before.
+    expect(roundedSliceIndexes).toHaveLength(11);
+    expect(new Set(roundedSliceIndexes).size).toBeLessThan(11);
+    expect(sliceIndexes).toEqual([...new Set(roundedSliceIndexes)]);
+  });
+
+  it('measures each voxel slice of a CircleROIStartEndThreshold annotation once', () => {
+    const { sliceIndexes, roundedSliceIndexes } = measure(
+      new CircleROIStartEndThresholdTool(),
+      [
+        [10, 10, 100],
+        [15, 10, 100],
+      ]
+    );
+
+    expect(new Set(roundedSliceIndexes).size).toBeLessThan(11);
+    expect(sliceIndexes).toEqual([...new Set(roundedSliceIndexes)]);
+  });
+});

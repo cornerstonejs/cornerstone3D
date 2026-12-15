@@ -393,6 +393,10 @@ class RectangleROIStartEndThresholdTool extends RectangleROITool {
     const projectionPoints = data.cachedStats.projectionPoints;
 
     const pointsInsideVolume: Types.Point3[][] = [[]];
+    // On a view that is tilted against the volume axes, the projections are
+    // less than one voxel apart on the projection axis, so two of them can
+    // round to the same slice. Measure each slice once.
+    const measuredSliceIndexes = new Set<number>();
     const image = this.getTargetImageData(targetId);
 
     const worldPos1 = data.handles.points[0];
@@ -479,6 +483,12 @@ class RectangleROIStartEndThresholdTool extends RectangleROITool {
 
       worldPos2Index[indexOfProjection] =
         worldProjectionPointIndex[indexOfProjection];
+
+      const sliceIndex = worldProjectionPointIndex[indexOfProjection];
+      if (measuredSliceIndexes.has(sliceIndex)) {
+        continue;
+      }
+      measuredSliceIndexes.add(sliceIndex);
 
       // Check if one of the indexes are inside the volume, this then gives us
       // Some area to do stats over.
