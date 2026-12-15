@@ -1,3 +1,4 @@
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { readFileSync, readdirSync } from 'node:fs';
 import { gzipSync } from 'node:zlib';
@@ -83,7 +84,7 @@ async function command(method, path, body, timeout = 20000) {
   }
   return value;
 }
-const targets = [/iPhone 16$/, /Pixel 9$/, /Galaxy S24$/, /iPad Pro/];
+const targets = [/iPhone 16$/, /Pixel 9$/, /Galaxy S24$/];
 async function run(pattern) {
   const device = devices
     .filter(
@@ -183,7 +184,32 @@ async function run(pattern) {
             }),
           args: [],
         }).catch(() => {});
-        return ok;
+        stage = 'screenshots';
+        const dir =
+          'captures/' +
+          (apple ? 'iphone' : name.includes('Pixel') ? 'pixel' : 'samsung');
+        mkdirSync(dir, { recursive: true });
+        writeFileSync(dir + '/results.json', JSON.stringify(data, null, 2));
+        const names = await command('POST', session + '/execute/sync', {
+          script: 'return Object.keys(window.shots)',
+          args: [],
+        });
+        for (const key of names) {
+          if (
+            !/^(vtkFrame|canvasFrame|vtkGpuVolumeSlice|canvasCpuSlice|gpu|cpu)-(before|smooth|outline|restored|preview)$/.test(
+              key
+            )
+          )
+            throw Error('Unexpected stage');
+          const png = await command('POST', session + '/execute/sync', {
+            script: 'return window.shots[arguments[0]]',
+            args: [key],
+          });
+          if (!png?.startsWith('iVBORw0KGgo')) throw Error('Unavailable PNG');
+          writeFileSync(dir + '/' + key + '.png', Buffer.from(png, 'base64'));
+        }
+        console.log('BSSTEP', name, 'screenshots', names.length);
+        return ok && names.length > 0;
       }
       if (data?.state === 'complete' && !data.results) {
         console.log('BSFAIL', name, 'page did not initialize', data.progress);

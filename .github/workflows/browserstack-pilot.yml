@@ -32,3 +32,10 @@ jobs:
           BROWSERSTACK_USERNAME: ${{ secrets.BROWSERSTACK_USERNAME }}
           BROWSERSTACK_ACCESS_KEY: ${{ secrets.BROWSERSTACK_ACCESS_KEY }}
         run: node scripts/ci/mobile/devices.mjs
+      - name: Save synthetic viewport screenshots
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: phone-viewport-screenshots
+          path: captures/
+          retention-days: 3
