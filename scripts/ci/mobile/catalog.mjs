@@ -20,5 +20,7 @@ console.log(
   Number(plan.parallel_sessions_max_allowed)
 );
 export const devices = (await get('browsers')).filter((d) =>
-  /iPhone 1[56]$|iPad Pro|Pixel [89]$|Galaxy S2[45]$/.test(d.device)
+  /iPhone 16$|iPad Pro|Pixel 9$|Galaxy S24$|Galaxy [AM]\d|Moto G|Galaxy F[0-9]|OnePlus Nord|Nokia|Galaxy A[0-9]|Redmi|Realme|OnePlus Nord|Pixel [67]a/i.test(
+    d.device
+  )
 );
