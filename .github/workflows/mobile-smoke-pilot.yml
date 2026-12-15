@@ -1,0 +1,47 @@
+name: Mobile smoke pilot
+
+on:
+  push:
+    branches: [mobile-smoke-pilot]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mobile-smoke-pilot-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  mobile:
+    name: ${{ matrix.device }} smoke
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - device: Safari
+            os: macos-26
+          - device: Chrome
+            os: ubuntu-24.04
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6.0.3
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6.1.0
+      - uses: actions/setup-node@v6.4.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: iPhone Safari
+        if: runner.os == 'macOS'
+        id: iphone
+        run: bash scripts/ci/mobile/run.sh iphone
+      - name: iPad Safari
+        if: ${{ !cancelled() && runner.os == 'macOS' && steps.iphone.outcome != 'skipped' }}
+        run: bash scripts/ci/mobile/run.sh ipad
+      - name: Android Chrome
+        if: runner.os == 'Linux'
+        run: bash scripts/ci/mobile/run.sh android
