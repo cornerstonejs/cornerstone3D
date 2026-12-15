@@ -3,7 +3,7 @@ import * as tools from '@cornerstonejs/tools';
 const { Enums, volumeLoader, RenderingEngine, metaData, utilities } = core;
 const { segmentation, BrushTool, ToolGroupManager } = tools;
 const version = LEGACY ? 'v5' : 'v6';
-const result = (window.scan = {
+const result = (window.mobileSmoke = {
   version,
   shots: {},
   errors: [],
@@ -352,7 +352,7 @@ async function run() {
   capture('sagittalCT', left);
 }
 async function upload() {
-  const id = location.hash.slice(1);
+  const id = window.captureId;
   if (!id) return;
   for (const key of Object.keys(shots)) {
     stage('transfer ' + key);

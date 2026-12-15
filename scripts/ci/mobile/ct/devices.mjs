@@ -29,7 +29,7 @@ for (const path of ['ct.bin', 'mask.bin'])
     gzipSync(readFileSync('mobile-dist/' + path), { level: 2 })
   );
 const server = createServer(async (req, res) => {
-  const url = req.url;
+  const url = req.url.split(/[?#]/)[0];
   if (req.method === 'POST') {
     const matched =
       /^\/frame\/([a-f0-9]{32})\/(v[56])\/(ct|plain|fill|reference|outline|smooth|before|preview|accepted|undo|restored|sagittal|sagittalCT)$/.exec(
@@ -58,6 +58,7 @@ const server = createServer(async (req, res) => {
     return;
   }
   const file = files.get(url);
+  if (file) console.log('BSSTEP served', url, file.length);
   if (!file) {
     res.writeHead(404).end();
     return;
@@ -150,20 +151,20 @@ console.log(
   'BSSTEP Android choices',
   [...new Set(candidates.map((d) => d.device))].join(', ')
 );
-const low = cheap.find((re) => candidates.some((d) => re.test(d.device)));
+
 const targets = [
   ['iphone', /iPhone 16$/],
   ['ipad', /iPad Pro/],
   ['pixel', /Pixel 9$/],
   ['samsung', /Galaxy S24$/],
-  ['budget', low],
+  ['m32', /Galaxy M32/],
 ];
 async function run([id, pattern]) {
-  const device = (id === 'budget' ? candidates : devices)
+  const device = (id === 'm32' ? candidates : devices)
     .filter(
       (d) =>
         pattern?.test(d.device) &&
-        (id === 'budget' ||
+        (id === 'm32' ||
           /iPad|iPhone/.test(d.device) ||
           parseFloat(d.os_version) === 16)
     )
@@ -221,24 +222,56 @@ async function run([id, pattern]) {
     let success = true;
     for (const version of ['v6', 'v5']) {
       const since = performance.now();
+      const page = '/' + id + '-' + version + '.html';
+      const html = readFileSync(
+        'mobile-dist/' + version + '/index.html',
+        'utf8'
+      );
+      files.set(
+        page,
+        gzipSync(
+          html.replace(
+            '<!doctype html>',
+            '<!doctype html><script>window.captureId="' +
+              tag +
+              '";window.addEventListener("error",e=>{window.pageError=String(e.message||"module").slice(0,100)},true)</script>'
+          )
+        )
+      );
       stage = version + ' load';
       await command(
         'POST',
         session + '/url',
-        { url: 'http://bs-local.com:39625/' + version + '/index.html#' + tag },
+        { url: 'http://bs-local.com:39625' + page },
         55000
       );
       let complete = false;
-      while (elapsed(since) < 125000) {
+      while (elapsed(since) < 65000) {
         const data = await command(
           'POST',
           session + '/execute/sync',
           {
-            script: 'return window.scan || {stage:document.readyState}',
+            script:
+              'return window.mobileSmoke || {stage:document.readyState,issue:window.pageError||document.title.slice(0,60), page:!!document.getElementById("status")}',
             args: [],
           },
           30000
         );
+        if (
+          data?.stage === 'complete' &&
+          !data.version &&
+          elapsed(since) > 9000
+        ) {
+          console.log(
+            'BSFAIL',
+            name,
+            version,
+            'startup',
+            data.page,
+            data.issue
+          );
+          break;
+        }
         stage = version + ' ' + data?.stage;
         if (data?.done && data.version === version) {
           const info = { name, osVersion, elapsed: elapsed(since), ...data };
