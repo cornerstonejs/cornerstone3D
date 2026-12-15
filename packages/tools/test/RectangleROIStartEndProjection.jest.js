@@ -409,6 +409,7 @@ describe('start/end threshold ROI statistics on a view tilted against the volume
 
   function measure(tool, points) {
     const sliceIndexes = [];
+    const measuredVoxels = [];
     tool.getTargetImageData = () => ({ imageData, metadata: {} });
     tool.isSuvScaled = () => false;
     tool.configuration.statsCalculator = {
@@ -420,8 +421,20 @@ describe('start/end threshold ROI statistics on a view tilted against the volume
       imageData,
       metadata: { Modality: 'CT' },
       voxelManager: {
-        forEach: (_callback, { boundsIJK }) => {
+        // Visits the voxels in the bounds, as the real voxel manager does
+        forEach: (callback, { boundsIJK, isInObject = () => true }) => {
           sliceIndexes.push(boundsIJK[2][0]);
+          const [[iMin, iMax], [jMin, jMax], [kMin, kMax]] = boundsIJK;
+          for (let k = kMin; k <= kMax; k++) {
+            for (let j = jMin; j <= jMax; j++) {
+              for (let i = iMin; i <= iMax; i++) {
+                if (isInObject([2 * i, 2 * j, 2 * k], [i, j, k])) {
+                  measuredVoxels.push(`${i},${j},${k}`);
+                  callback({ pointIJK: [i, j, k] });
+                }
+              }
+            }
+          }
           return [];
         },
       },
@@ -458,7 +471,12 @@ describe('start/end threshold ROI statistics on a view tilted against the volume
         ? [annotation, imageVolume, 'volumeId:volume', { viewport }]
         : [annotation, 'volumeId:volume', imageVolume, { viewport }];
     tool._computePointsInsideVolume(...args);
-    return { sliceIndexes, roundedSliceIndexes };
+    return {
+      sliceIndexes,
+      roundedSliceIndexes,
+      measuredVoxels,
+      projectionPoints,
+    };
   }
 
   it('measures each voxel slice of a RectangleROIStartEndThreshold annotation once', () => {
@@ -478,16 +496,34 @@ describe('start/end threshold ROI statistics on a view tilted against the volume
     expect(sliceIndexes).toEqual([...new Set(roundedSliceIndexes)]);
   });
 
-  it('measures each voxel slice of a CircleROIStartEndThreshold annotation once', () => {
-    const { sliceIndexes, roundedSliceIndexes } = measure(
+  it('measures each voxel of a CircleROIStartEndThreshold annotation once', () => {
+    // A 5 mm circle. Its centre moves in y from one projection to the next,
+    // so two projections on the same voxel slice take in different voxels.
+    const radius = 5;
+    const { roundedSliceIndexes, measuredVoxels, projectionPoints } = measure(
       new CircleROIStartEndThresholdTool(),
       [
-        [10, 10, 100],
-        [15, 10, 100],
+        [20, 20, 100],
+        [20 + radius, 20, 100],
       ]
     );
-
     expect(new Set(roundedSliceIndexes).size).toBeLessThan(11);
-    expect(sliceIndexes).toEqual([...new Set(roundedSliceIndexes)]);
+
+    // Each voxel in the circle of any projection on its slice, as the circle
+    // tool tests it (the circle has no extent along z)
+    const expected = new Set();
+    projectionPoints.forEach(([[x, y]], projection) => {
+      const k = roundedSliceIndexes[projection];
+      for (let j = 0; j < 100; j++) {
+        for (let i = 0; i < 100; i++) {
+          if ((2 * i - x) ** 2 + (2 * j - y) ** 2 <= radius ** 2) {
+            expected.add(`${i},${j},${k}`);
+          }
+        }
+      }
+    });
+
+    expect(measuredVoxels).toHaveLength(new Set(measuredVoxels).size);
+    expect(new Set(measuredVoxels)).toEqual(expected);
   });
 });

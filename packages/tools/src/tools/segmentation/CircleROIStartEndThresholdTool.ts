@@ -606,8 +606,9 @@ class CircleROIStartEndThresholdTool extends CircleROITool {
     const pointsInsideVolume: Types.Point3[][] = [[]];
     // On a view that is tilted against the volume axes, the projections are
     // less than one voxel apart on the projection axis, so two of them can
-    // round to the same slice. Measure each slice once.
-    const measuredSliceIndexes = new Set<number>();
+    // round to the same slice. Their circles are centred at different points,
+    // so each can take in other voxels of that slice. Measure each voxel once.
+    const measuredVoxelIndexes = new Set<number>();
 
     const image = this.getTargetImageData(targetId);
 
@@ -724,12 +725,6 @@ class CircleROIStartEndThresholdTool extends CircleROITool {
       worldPos2Index[indexOfProjection] =
         worldProjectionPointIndex[indexOfProjection];
 
-      const sliceIndex = worldProjectionPointIndex[indexOfProjection];
-      if (measuredSliceIndexes.has(sliceIndex)) {
-        continue;
-      }
-      measuredSliceIndexes.add(sliceIndex);
-
       // Check if one of the indexes are inside the volume, this then gives us
       // Some area to do stats over.
 
@@ -766,7 +761,20 @@ class CircleROIStartEndThresholdTool extends CircleROITool {
         const pointsInShape = voxelManager.forEach(
           this.configuration.statsCalculator.statsCallback,
           {
-            isInObject: (pointLPS) => pointInEllipse(ellipseObj, pointLPS),
+            isInObject: (pointLPS, pointIJK) => {
+              if (!pointInEllipse(ellipseObj, pointLPS)) {
+                return false;
+              }
+              const voxelIndex =
+                pointIJK[0] +
+                pointIJK[1] * dimensions[0] +
+                pointIJK[2] * dimensions[0] * dimensions[1];
+              if (measuredVoxelIndexes.has(voxelIndex)) {
+                return false;
+              }
+              measuredVoxelIndexes.add(voxelIndex);
+              return true;
+            },
             boundsIJK,
             imageData,
             returnPoints: this.configuration.storePointData,
