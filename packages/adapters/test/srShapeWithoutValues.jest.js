@@ -173,21 +173,26 @@ describe.each([
     ];
 
     expect(shapes).toHaveLength(1);
-    // No NaN or empty value is needed to carry the shape
+    // No NaN or empty value is needed to carry the shape. Number('') is 0, so
+    // an empty value is rejected before the conversion.
     for (const num of nums) {
-      const value = toArray(num.MeasuredValueSequence)[0]?.NumericValue;
-      expect(Number.isFinite(Number(toArray(value)[0]))).toBe(true);
+      const value = toArray(
+        toArray(num.MeasuredValueSequence)[0]?.NumericValue
+      )[0];
+      expect(value == null || String(value).trim() === '').toBe(false);
+      expect(Number.isFinite(Number(value))).toBe(true);
     }
   });
 
-  it.each(CASES)('%s loads back', (_name, Adapter, annotation) => {
-    const items = writeGroup(Adapter, annotation, is3D);
-
-    const state = Adapter.getMeasurementData(
+  const load = (Adapter, items) =>
+    Adapter.getMeasurementData(
       { ContentSequence: items },
       { [`${sopInstanceUID}:1`]: referencedImageId },
       metadata
     );
+
+  it.each(CASES)('%s loads back', (_name, Adapter, annotation) => {
+    const state = load(Adapter, writeGroup(Adapter, annotation, is3D));
 
     expect(state.annotation.metadata.referencedImageId).toBe(
       is3D ? undefined : referencedImageId
@@ -206,5 +211,59 @@ describe.each([
         expect.arrayContaining(annotation.data.handles.points)
       );
     }
+  });
+
+  it.each(CASES)(
+    '%s loads with no values, and writes none again',
+    (_name, Adapter, annotation) => {
+      const state = load(Adapter, writeGroup(Adapter, annotation, is3D));
+
+      // A zero would be written back as a measured value
+      for (const stats of Object.values(state.annotation.data.cachedStats)) {
+        for (const key of ['area', 'perimeter', 'radius', 'mean', 'max']) {
+          expect(stats[key]).toBeUndefined();
+        }
+      }
+
+      // Without the text box: LabelData writes its position in 2D when the
+      // annotation has a referencedImageId, and a 3D load reads it as 3D
+      const { handles } = state.annotation.data;
+      const again = writeGroup(
+        Adapter,
+        {
+          ...state.annotation,
+          data: {
+            ...state.annotation.data,
+            handles: { ...handles, textBox: undefined },
+          },
+        },
+        is3D
+      );
+      expect(again.filter((item) => item.ValueType === 'NUM')).toEqual([]);
+      expect(again.filter(isScoord)).toHaveLength(1);
+    }
+  );
+
+  it('restores the area of an ROI only from its Area item', () => {
+    // With the area left out, the first NUM item is the mean
+    const annotation = CASES.find(([name]) => name.startsWith('Elliptical'))[2];
+    const withMean = {
+      ...annotation,
+      data: {
+        ...annotation.data,
+        cachedStats: {
+          [imageKey]: { area: null, mean: 42, modalityUnit: 'HU' },
+        },
+      },
+    };
+
+    const state = load(
+      EllipticalROI,
+      writeGroup(EllipticalROI, withMean, is3D)
+    );
+    const [stats] = Object.values(state.annotation.data.cachedStats);
+
+    expect(stats.area).toBeUndefined();
+    expect(Number(stats.mean)).toBe(42);
   });
 });

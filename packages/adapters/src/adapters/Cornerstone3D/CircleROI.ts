@@ -1,7 +1,7 @@
 import { utilities } from '@dcmjs-org/dcmjs';
 import MeasurementReport from './MeasurementReport';
 import BaseAdapter3D from './BaseAdapter3D';
-import { toScoord, toNumericValue } from '../helpers';
+import { toScoord } from '../helpers';
 import { extractAllNUMGroups, restoreAdditionalMetrics } from './metricHandler';
 import { mapUnitToUCUM } from './unitMapper';
 
@@ -47,16 +47,17 @@ class CircleROI extends BaseAdapter3D {
       // restored radius is shown as is. SRs written before the radius was
       // stored carry only the perimeter, which gives it.
       const radius = metrics.radius ?? (metrics.perimeter ?? 0) / (2 * Math.PI);
+      // A group with no NUM item holds an ROI written without values, and
+      // restores none, so that it is written without values again.
       state.annotation.data.cachedStats = {
-        [statsTargetId]: {
-          area: NUMGroup?.MeasuredValueSequence
-            ? toNumericValue(NUMGroup.MeasuredValueSequence.NumericValue)
-            : 0,
-          perimeter: 0,
-          ...metrics,
-          radius,
-          radiusUnit: metrics.radiusUnit ?? metrics.unit,
-        },
+        [statsTargetId]: NUMGroup?.MeasuredValueSequence
+          ? {
+              perimeter: 0,
+              ...metrics,
+              radius,
+              radiusUnit: metrics.radiusUnit ?? metrics.unit,
+            }
+          : {},
       };
     }
 
