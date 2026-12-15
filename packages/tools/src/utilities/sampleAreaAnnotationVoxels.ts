@@ -227,11 +227,12 @@ export default function sampleAreaAnnotationVoxels({
  * Neither source reads a viewport, so the voxel set stays a property of the
  * annotation and the data in both cases.
  *
- * A two point annotation from an SR, such as a circle, records only one
- * in-plane direction, which gives no plane. The SR references the image the
- * annotation was drawn on, so the normal of that image, and not of the
+ * A 2D annotation from an SR records at most one in-plane direction: a two
+ * point annotation, such as a circle, gives one, and the adapter's SCOORD
+ * output gives none. One direction gives no plane. The SR references the image
+ * the annotation was drawn on, so the normal of that image, and not of the
  * statistics target, which can lie in another plane, is the annotation's
- * plane, provided the one direction lies in it.
+ * plane, provided the one direction, when there is one, lies in it.
  *
  * @returns undefined when no source gives a plane.
  */
@@ -246,15 +247,11 @@ function resolveAnnotationNormal(
 
   const { inPlaneVector1, inPlaneVector2 } = metadata?.planeRestriction ?? {};
 
-  if (inPlaneVector1 && !inPlaneVector2) {
-    return getReferencedImageNormalContaining(
-      inPlaneVector1,
-      metadata.referencedImageId
-    );
-  }
-
   if (!inPlaneVector1 || !inPlaneVector2) {
-    return undefined;
+    return getReferencedImageNormalContaining(
+      metadata?.referencedImageId,
+      inPlaneVector1 ?? inPlaneVector2
+    );
   }
 
   const normal = vec3.cross(
@@ -270,13 +267,14 @@ function resolveAnnotationNormal(
 }
 
 /**
- * The normal of the referenced image, when `inPlaneVector` lies in the image
- * plane. An annotation on a reformatted plane has an in-plane direction that
- * leaves the image plane, and then the image says nothing about its plane.
+ * The normal of the referenced image, when `inPlaneVector`, if given, lies in
+ * the image plane. An annotation on a reformatted plane has an in-plane
+ * direction that leaves the image plane, and then the image says nothing about
+ * its plane.
  */
 function getReferencedImageNormalContaining(
-  inPlaneVector: Types.Point3,
-  referencedImageId?: string
+  referencedImageId?: string,
+  inPlaneVector?: Types.Point3
 ): Types.Point3 | undefined {
   const orientation: number[] | undefined = referencedImageId
     ? metaData.get('imagePlaneModule', referencedImageId)
@@ -285,7 +283,7 @@ function getReferencedImageNormalContaining(
 
   if (
     !(orientation?.length >= 6) ||
-    !(vec3.squaredLength(inPlaneVector as vec3) > 0)
+    (inPlaneVector && !(vec3.squaredLength(inPlaneVector as vec3) > 0))
   ) {
     return undefined;
   }
@@ -301,6 +299,11 @@ function getReferencedImageNormalContaining(
   }
 
   const normal = asUnitNormal(cross as unknown as Types.Point3);
+
+  if (!inPlaneVector) {
+    return normal;
+  }
+
   const inPlane = vec3.normalize(vec3.create(), inPlaneVector as vec3);
 
   return Math.abs(vec3.dot(normal as vec3, inPlane)) < 1e-3

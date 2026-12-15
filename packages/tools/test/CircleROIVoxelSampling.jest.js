@@ -152,7 +152,9 @@ describe('Circle ROI voxel sampling', () => {
       ]),
       metadata: {
         referencedImageId,
-        planeRestriction: { inPlaneVector1, inPlaneVector2: null },
+        ...(inPlaneVector1 && {
+          planeRestriction: { inPlaneVector1, inPlaneVector2: null },
+        }),
       },
     });
 
@@ -174,6 +176,15 @@ describe('Circle ROI voxel sampling', () => {
 
       expect(fromDrawn.length).toBeGreaterThan(0);
       expect(sample(srCircle([0, -1, 0], 'sr:axial'))).toEqual(fromDrawn);
+    });
+
+    it('takes its plane from its referenced image with no plane restriction', () => {
+      // The adapter's SCOORD output carries a referenced image, and no plane
+      // restriction at all.
+      expect(sample(srCircle(undefined, 'sr:axial'))).toEqual(
+        sample(createAnnotation())
+      );
+      expect(sample(srCircle(undefined))).toEqual([]);
     });
 
     it('does not take its plane from the statistics target', () => {
