@@ -16,26 +16,30 @@ cleanup() {
     tail -20 "$tmp/emulator.log"
   elif [[ -n "$device" && "$MOBILE_TARGET" != android ]]; then
     xcrun simctl shutdown "$device" || true
-    xcrun simctl delete "$device" || true
   fi
   echo "$MOBILE_TARGET complete after $((SECONDS-start))s"
 }
 trap cleanup EXIT
 case "$MOBILE_TARGET" in
   iphone|ipad)
-    # Select an installed iOS 26 runtime and create a disposable simulator.
-    runtime=$(xcrun simctl list runtimes -j | node -e '
-      const all = JSON.parse(require("fs").readFileSync(0,"utf8")).runtimes;
-      const ios = all.filter(r => r.isAvailable && r.name.startsWith("iOS 26"));
-      ios.sort((a,b)=>b.version.localeCompare(a.version,"en",{numeric:true}));
-      if(!ios.length) throw Error("No iOS 26 simulator installed");
-      console.log(ios[0].identifier);')
-    model=iPhone-17
-    if [[ "$MOBILE_TARGET" == ipad ]]; then model=iPad-A16; fi
-    echo "Using $model on $runtime"
-    device=$(xcrun simctl create "Render-$MOBILE_TARGET" "com.apple.CoreSimulator.SimDeviceType.$model" "$runtime")
+    # The hosted image already provides these models. Only boot a stopped simulator.
+    device=$(xcrun simctl list devices available -j | node -e '
+      const {devices} = JSON.parse(require("fs").readFileSync(0,"utf8"));
+      const model = process.env.MOBILE_TARGET === "ipad" ? "iPad (A16)" : "iPhone 17";
+      const runtimes = Object.keys(devices)
+        .filter(key => key.includes(".iOS-26-"))
+        .sort((a,b)=>a.localeCompare(b,"en",{numeric:true}));
+      for (const runtime of runtimes) {
+        const found = devices[runtime].find(d => d.name === model && d.state === "Shutdown");
+        if (!found) continue;
+        console.error("Using",model,"on",runtime);
+        console.log(found.udid);
+        process.exit(0);
+      }
+      throw Error("No installed simulator for "+model);')
     xcrun simctl boot "$device"
     xcrun simctl bootstatus "$device"
+    xcrun simctl launch "$device" com.apple.mobilesafari
     ;;
   android)
     export PATH="$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
@@ -45,7 +49,13 @@ case "$MOBILE_TARGET" in
     image='system-images;android-36;google_apis_playstore;x86_64'
     sdkmanager --install "emulator" "$image" > "$tmp/install.log" || { tail -10 "$tmp/install.log"; exit 1; }
     emulator -accel-check
-    echo no | avdmanager create avd -n cs6 -k "$image" -d pixel_7
+    export ANDROID_USER_HOME="$tmp" ANDROID_EMULATOR_HOME="$tmp" ANDROID_AVD_HOME="$tmp/avd"
+    mkdir -p "$ANDROID_AVD_HOME"
+    avdmanager create avd --name cs6 --package "$image" --device pixel_7 --path "$ANDROID_AVD_HOME/cs6.avd" <<< no
+    test -s "$ANDROID_AVD_HOME/cs6.avd/config.ini"
+    # SDK versions can use a different location for the AVD index.
+    printf 'avd.ini.encoding=UTF-8\npath=%s\ntarget=android-36\n' "$ANDROID_AVD_HOME/cs6.avd" > "$ANDROID_AVD_HOME/cs6.ini"
+    emulator -list-avds | grep -Fx cs6
     echo "AVD prepared after $((SECONDS-start))s"
     device=emulator-5554
     adb start-server
