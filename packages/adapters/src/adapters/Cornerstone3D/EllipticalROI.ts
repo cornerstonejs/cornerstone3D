@@ -46,7 +46,7 @@ class EllipticalROI extends BaseAdapter3D {
     state.annotation.data.cachedStats = statsTargetId
       ? {
           [statsTargetId]: {
-            area: NUMGroup
+            area: NUMGroup?.MeasuredValueSequence
               ? toNumericValue(NUMGroup.MeasuredValueSequence.NumericValue)
               : 0,
             ...restoreAdditionalMetrics(measurementNUMGroups),

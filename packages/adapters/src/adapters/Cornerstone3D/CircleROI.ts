@@ -49,7 +49,7 @@ class CircleROI extends BaseAdapter3D {
       const radius = metrics.radius ?? (metrics.perimeter ?? 0) / (2 * Math.PI);
       state.annotation.data.cachedStats = {
         [statsTargetId]: {
-          area: NUMGroup
+          area: NUMGroup?.MeasuredValueSequence
             ? toNumericValue(NUMGroup.MeasuredValueSequence.NumericValue)
             : 0,
           perimeter: 0,

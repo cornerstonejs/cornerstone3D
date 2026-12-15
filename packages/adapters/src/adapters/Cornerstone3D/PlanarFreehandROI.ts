@@ -101,7 +101,7 @@ class PlanarFreehandROI extends BaseAdapter3D {
       const lengthStat = isOpenContour ? 'length' : 'perimeter';
       state.annotation.data.cachedStats = {
         [statsTargetId]: {
-          ...(!isOpenContour && NUMGroup
+          ...(!isOpenContour && NUMGroup?.MeasuredValueSequence
             ? {
                 area: toNumericValue(
                   NUMGroup.MeasuredValueSequence.NumericValue
