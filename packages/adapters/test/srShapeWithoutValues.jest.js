@@ -244,26 +244,50 @@ describe.each([
     }
   );
 
-  it('restores the area of an ROI only from its Area item', () => {
-    // With the area left out, the first NUM item is the mean
-    const annotation = CASES.find(([name]) => name.startsWith('Elliptical'))[2];
-    const withMean = {
-      ...annotation,
-      data: {
-        ...annotation.data,
-        cachedStats: {
-          [imageKey]: { area: null, mean: 42, modalityUnit: 'HU' },
+  it.each(CASES.filter(([name]) => /^(Elliptical|Circle)/.test(name)))(
+    '%s with only a mean restores and writes only the mean',
+    (_name, Adapter, annotation) => {
+      // With the area left out, the first NUM item is the mean
+      const withMean = {
+        ...annotation,
+        data: {
+          ...annotation.data,
+          cachedStats: {
+            [imageKey]: {
+              area: null,
+              radius: NaN,
+              mean: 42,
+              modalityUnit: 'HU',
+            },
+          },
         },
-      },
-    };
+      };
 
-    const state = load(
-      EllipticalROI,
-      writeGroup(EllipticalROI, withMean, is3D)
-    );
-    const [stats] = Object.values(state.annotation.data.cachedStats);
+      const state = load(Adapter, writeGroup(Adapter, withMean, is3D));
+      const [stats] = Object.values(state.annotation.data.cachedStats);
 
-    expect(stats.area).toBeUndefined();
-    expect(Number(stats.mean)).toBe(42);
-  });
+      for (const key of ['area', 'perimeter', 'radius']) {
+        expect(stats[key]).toBeUndefined();
+      }
+      expect(Number(stats.mean)).toBe(42);
+
+      const { handles } = state.annotation.data;
+      const again = writeGroup(
+        Adapter,
+        {
+          ...state.annotation,
+          data: {
+            ...state.annotation.data,
+            handles: { ...handles, textBox: undefined },
+          },
+        },
+        is3D
+      );
+      expect(
+        again
+          .filter((item) => item.ValueType === 'NUM')
+          .map((item) => item.ConceptNameCodeSequence.CodeMeaning)
+      ).toEqual(['Mean']);
+    }
+  );
 });

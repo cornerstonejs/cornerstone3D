@@ -19,18 +19,13 @@ class CircleROI extends BaseAdapter3D {
     sopInstanceUIDToImageIdMap,
     metadata
   ) {
-    const {
-      state,
-      NUMGroup,
-      worldCoords,
-      statsTargetId,
-      ReferencedFrameNumber,
-    } = MeasurementReport.getSetupMeasurementData(
-      MeasurementGroup,
-      sopInstanceUIDToImageIdMap,
-      metadata,
-      this.toolType
-    );
+    const { state, worldCoords, statsTargetId, ReferencedFrameNumber } =
+      MeasurementReport.getSetupMeasurementData(
+        MeasurementGroup,
+        sopInstanceUIDToImageIdMap,
+        metadata,
+        this.toolType
+      );
     const allNUMGroups = extractAllNUMGroups(MeasurementGroup, statsTargetId);
     const measurementNUMGroups = allNUMGroups[statsTargetId] || {};
     state.annotation.data = {
@@ -45,19 +40,22 @@ class CircleROI extends BaseAdapter3D {
       const metrics = restoreAdditionalMetrics(measurementNUMGroups);
       // The tool recomputes its stats only when the units are missing, so a
       // restored radius is shown as is. SRs written before the radius was
-      // stored carry only the perimeter, which gives it.
-      const radius = metrics.radius ?? (metrics.perimeter ?? 0) / (2 * Math.PI);
-      // A group with no NUM item holds an ROI written without values, and
-      // restores none, so that it is written without values again.
+      // stored carry only the perimeter, which gives it. Values the SR does
+      // not hold stay absent, so they are not written back as zeros.
+      const radius =
+        metrics.radius ??
+        (metrics.perimeter === undefined
+          ? undefined
+          : metrics.perimeter / (2 * Math.PI));
       state.annotation.data.cachedStats = {
-        [statsTargetId]: NUMGroup?.MeasuredValueSequence
-          ? {
-              perimeter: 0,
-              ...metrics,
-              radius,
-              radiusUnit: metrics.radiusUnit ?? metrics.unit,
-            }
-          : {},
+        [statsTargetId]:
+          radius === undefined
+            ? metrics
+            : {
+                ...metrics,
+                radius,
+                radiusUnit: metrics.radiusUnit ?? metrics.unit,
+              },
       };
     }
 
