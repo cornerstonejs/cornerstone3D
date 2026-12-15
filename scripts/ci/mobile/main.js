@@ -1,10 +1,12 @@
-import './check-browser.ts';
+import { renderer } from './check-browser.ts';
 import { tests } from './suite.js';
 import '../../../tests/vitest-browser/smoothEdges.browser.test.ts';
 import '../../../tests/vitest-browser/viewportDisplayExample.browser.test.ts';
 const progress = document.getElementById('progress');
 const report = (window.mobileSmoke = {
   dpr: devicePixelRatio,
+  renderer,
+  agent: navigator.userAgent,
   results: [],
   done: false,
 });

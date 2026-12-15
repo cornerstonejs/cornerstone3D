@@ -15,7 +15,11 @@ expect.poll = (read) =>
               expect(read())[matcher](...args);
               return;
             } catch (e) {
-              if (performance.now() - start > 5000) throw e;
+              if (performance.now() - start > 5000) {
+                throw new Error(
+                  'poll ' + String(read).slice(0, 65) + ' ' + e.message
+                );
+              }
             }
             await new Promise((r) => setTimeout(r, 50));
           }

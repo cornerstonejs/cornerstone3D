@@ -14,4 +14,4 @@ if (!gl) throw new Error('WebGL2 unavailable on the runner');
 gl.getExtension('WEBGL_lose_context')?.loseContext();
 if (devicePixelRatio < 2 || navigator.maxTouchPoints < 1)
   throw new Error('Expected a high-density touch device');
-export {};
+export { renderer };

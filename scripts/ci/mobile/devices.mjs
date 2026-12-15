@@ -86,7 +86,11 @@ async function command(method, path, body, timeout = 20000) {
 const targets = [/iPhone 16$/, /Pixel 9$/, /Galaxy S24$/, /iPad Pro/];
 async function run(pattern) {
   const device = devices
-    .filter((d) => pattern.test(d.device))
+    .filter(
+      (d) =>
+        pattern.test(d.device) &&
+        (/iPad|iPhone/.test(d.device) || parseFloat(d.os_version) === 16)
+    )
     .sort((a, b) => parseFloat(b.os_version) - parseFloat(a.os_version))[0];
   if (!device) {
     console.log('BSFAIL missing device', pattern.source);
@@ -148,6 +152,7 @@ async function run(pattern) {
         args: [],
       });
       if (data?.done) {
+        console.log('BSINFO', name, data.renderer, data.agent);
         const passed = data.results.filter((r) => !r.error).length;
         console.log(
           'BSRESULT',
