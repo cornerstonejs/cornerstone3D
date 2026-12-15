@@ -1,3 +1,4 @@
+import { resolve } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { defineBrowserProvider } from '@vitest/browser';
 import { defineConfig } from 'vitest/config';
@@ -83,6 +84,15 @@ const provider = defineBrowserProvider({
 });
 export default defineConfig({
   ...base,
+  // The CI checkout has no dist folders. Resolve all four workspaces from source.
+  resolve: {
+    ...base.resolve,
+    alias: {
+      ...base.resolve.alias,
+      '@cornerstonejs/metadata': resolve('packages/metadata/src'),
+      '@cornerstonejs/utils': resolve('packages/utils/src'),
+    },
+  },
   test: {
     ...base.test,
     include: [

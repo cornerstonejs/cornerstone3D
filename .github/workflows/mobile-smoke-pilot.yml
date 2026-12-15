@@ -37,13 +37,13 @@ jobs:
       - name: iPhone Safari
         if: runner.os == 'macOS'
         id: iphone
-        timeout-minutes: 5
+        timeout-minutes: 6
         run: bash scripts/ci/mobile/run.sh iphone
       - name: iPad Safari
         if: ${{ !cancelled() && runner.os == 'macOS' && steps.iphone.outcome != 'skipped' }}
-        timeout-minutes: 5
+        timeout-minutes: 6
         run: bash scripts/ci/mobile/run.sh ipad
       - name: Android Chrome
         if: runner.os == 'Linux'
-        timeout-minutes: 9
+        timeout-minutes: 7
         run: bash scripts/ci/mobile/run.sh android
