@@ -1,6 +1,5 @@
 import { describe, it, expect } from '@jest/globals';
 import { getValidatedNumericValue } from '../src/adapters/helpers';
-import { utilities } from '@dcmjs-org/dcmjs';
 import { RectangleROI } from '../src/adapters/Cornerstone3D/RectangleROI';
 import CircleROI from '../src/adapters/Cornerstone3D/CircleROI';
 import EllipticalROI from '../src/adapters/Cornerstone3D/EllipticalROI';
@@ -185,25 +184,6 @@ describe('CircleROI.getTID300RepresentationArguments statistics', () => {
     expect(args.radiusUnit).toBe('mm');
     expect(args.perimeter).toBeCloseTo(2 * Math.PI * 10);
   });
-
-  it('exports the SCOORD when no statistics were cached', () => {
-    const args = getArguments({});
-
-    expect(args.radius).toBe(5);
-    expect(args.radiusUnit).toBe('mm');
-    expect(args.perimeter).toBeCloseTo(2 * Math.PI * 5);
-    expect(args.area).toBeUndefined();
-    expect(args.mean).toBeUndefined();
-
-    const contentItems = new utilities.TID300.Circle(args).contentItem();
-    const numItems = contentItems.filter((item) => item.ValueType === 'NUM');
-    const scoordItems = numItems.flatMap((item) =>
-      [].concat(item.ContentSequence ?? [])
-    );
-
-    expect(numItems.length).toBeGreaterThan(0);
-    expect(scoordItems.map((item) => item.ValueType)).toContain('SCOORD3D');
-  });
 });
 
 describe('EllipticalROI.getTID300RepresentationArguments statistics', () => {
@@ -241,33 +221,5 @@ describe('EllipticalROI.getTID300RepresentationArguments statistics', () => {
     expect(args.area).toBe(42);
     expect(args.areaUnit).toBe('px²');
     expect(args.mean).toBeUndefined();
-  });
-
-  it('exports the SCOORD when every statistic is null', () => {
-    const args = getArguments({
-      'imageId:1': {
-        Modality: null,
-        area: null,
-        max: null,
-        mean: null,
-        stdDev: null,
-        areaUnit: null,
-      },
-    });
-
-    expect(args.area).toBeCloseTo(Math.PI * 5 * 3);
-    expect(args.areaUnit).toBe('mm²');
-    expect(args.max).toBeUndefined();
-    expect(args.mean).toBeUndefined();
-    expect(args.stdDev).toBeUndefined();
-
-    const contentItems = new utilities.TID300.Ellipse(args).contentItem();
-    const numItems = contentItems.filter((item) => item.ValueType === 'NUM');
-    const scoordItems = numItems.flatMap((item) =>
-      [].concat(item.ContentSequence ?? [])
-    );
-
-    expect(numItems).toHaveLength(1);
-    expect(scoordItems.map((item) => item.ValueType)).toContain('SCOORD3D');
   });
 });

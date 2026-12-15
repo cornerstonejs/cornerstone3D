@@ -94,32 +94,17 @@ class CircleROI extends BaseAdapter3D {
       radiusUnit,
       areaUnit,
     } = super.getCachedStats(cachedStats, metadata);
-
-    // dcmjs writes the circle's SCOORD inside the first measurement it keeps.
-    // When no radius was cached (for example, calculateStats is disabled),
-    // use the world (mm) distance between the handles so the circle is
-    // still exported.
-    const hasCachedRadius = getValidatedNumericValue(radius) !== undefined;
-    const [centerWorld, endWorld] = handles.points;
-    const exportRadius = hasCachedRadius
-      ? radius
-      : Math.hypot(
-          endWorld[0] - centerWorld[0],
-          endWorld[1] - centerWorld[1],
-          endWorld[2] - centerWorld[2]
-        );
-    const exportRadiusUnit = hasCachedRadius ? radiusUnit : 'mm';
-    const perimeter = 2 * Math.PI * exportRadius;
+    const perimeter = 2 * Math.PI * radius;
 
     return {
       area: getValidatedNumericValue(area),
       areaUnit,
       perimeter: getValidatedNumericValue(perimeter),
       // 2*pi*radius has the radius unit; dcmjs defaults the perimeter to mm
-      unit: exportRadiusUnit,
+      unit: radiusUnit,
       modalityUnit: mapUnitToUCUM(modalityUnit),
-      radiusUnit: exportRadiusUnit,
-      radius: getValidatedNumericValue(exportRadius),
+      radiusUnit,
+      radius: getValidatedNumericValue(radius),
       max: getValidatedNumericValue(max),
       min: getValidatedNumericValue(min),
       stdDev: getValidatedNumericValue(stdDev),

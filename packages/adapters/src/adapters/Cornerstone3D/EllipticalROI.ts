@@ -105,17 +105,11 @@ class EllipticalROI extends BaseAdapter3D {
     const { area, max, min, mean, stdDev, modalityUnit, areaUnit } =
       super.getCachedStats(cachedStats, metadata);
 
-    const hasCachedArea = getValidatedNumericValue(area) !== undefined;
-    const exportArea = hasCachedArea
-      ? area
-      : (Math.PI * topBottomLength * leftRightLength) / 4;
-    const exportAreaUnit = hasCachedArea ? areaUnit : 'mm²';
-
     const convertedPoints = points.map((point) => toScoord(scoordProps, point));
 
     return {
-      area: getValidatedNumericValue(exportArea),
-      areaUnit: exportAreaUnit,
+      area: getValidatedNumericValue(area),
+      areaUnit,
       max: getValidatedNumericValue(max),
       min: getValidatedNumericValue(min),
       mean: getValidatedNumericValue(mean),
