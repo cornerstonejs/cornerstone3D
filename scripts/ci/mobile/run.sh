@@ -42,23 +42,24 @@ case "$MOBILE_TARGET" in
     [[ -c /dev/kvm ]]
     sudo chgrp "$(id -gn)" /dev/kvm
     sudo chmod g+rw /dev/kvm
-    emulator -accel-check
     image='system-images;android-36;google_apis_playstore;x86_64'
-    sdkmanager --install "$image" > "$tmp/install.log" || { tail -10 "$tmp/install.log"; exit 1; }
+    sdkmanager --install "emulator" "$image" > "$tmp/install.log" || { tail -10 "$tmp/install.log"; exit 1; }
+    emulator -accel-check
     echo no | avdmanager create avd -n cs6 -k "$image" -d pixel_7
     echo "AVD prepared after $((SECONDS-start))s"
     device=emulator-5554
     adb start-server
-    emulator -avd cs6 -port 5554 -accel on -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics -gpu swiftshader_indirect -feature -Vulkan >"$tmp/emulator.log" 2>&1 &
+    emulator -avd cs6 -port 5554 -accel on -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics -gpu swiftshader -feature -Vulkan >"$tmp/emulator.log" 2>&1 &
     pid=$!
     until [[ "$(adb -s "$device" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == 1 ]]; do
       kill -0 "$pid"
       if (( SECONDS-start > 420 )); then echo 'Emulator boot timeout'; exit 1; fi
       sleep 2
     done
-    adb -s "$device" shell svc wifi disable
-    adb -s "$device" shell svc data disable
+    adb -s "$device" shell cmd connectivity airplane-mode enable
     adb -s "$device" shell input keyevent 82
+    # Let Playwright pass its launch flags to Chrome on the disposable Play image.
+    adb -s "$device" shell am set-debug-app --persistent com.android.chrome
     adb -s "$device" shell dumpsys package com.android.chrome | grep versionName
     ;;
   *) exit 2 ;;

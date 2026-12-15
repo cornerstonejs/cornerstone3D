@@ -7,13 +7,12 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: mobile-smoke-pilot-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
   mobile:
     name: ${{ matrix.device }} smoke
+    concurrency:
+      group: mobile-smoke-pilot-${{ github.ref }}-${{ matrix.device }}
+      cancel-in-progress: true
     strategy:
       fail-fast: false
       matrix:
@@ -38,10 +37,13 @@ jobs:
       - name: iPhone Safari
         if: runner.os == 'macOS'
         id: iphone
+        timeout-minutes: 5
         run: bash scripts/ci/mobile/run.sh iphone
       - name: iPad Safari
         if: ${{ !cancelled() && runner.os == 'macOS' && steps.iphone.outcome != 'skipped' }}
+        timeout-minutes: 5
         run: bash scripts/ci/mobile/run.sh ipad
       - name: Android Chrome
         if: runner.os == 'Linux'
+        timeout-minutes: 9
         run: bash scripts/ci/mobile/run.sh android
