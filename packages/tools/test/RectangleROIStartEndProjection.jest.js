@@ -2,6 +2,7 @@ import { metaData } from '@cornerstonejs/core';
 import RectangleROIStartEndThresholdTool from '../src/tools/segmentation/RectangleROIStartEndThresholdTool';
 import CircleROIStartEndThresholdTool from '../src/tools/segmentation/CircleROIStartEndThresholdTool';
 import RectangleROIStartEndThreshold from '../src/utilities/contours/RectangleROIStartEndThreshold';
+import getStartEndProjectionPoints from '../src/utilities/planar/getStartEndProjectionPoints';
 import getBoundsIJKFromRectangleAnnotations from '../src/utilities/rectangleROITool/getBoundsIJKFromRectangleAnnotations';
 
 describe('RectangleROIStartEndThresholdTool projection points', () => {
@@ -256,5 +257,140 @@ describe('CircleROIStartEndThresholdTool projection points', () => {
     expect(projectionPoints).toHaveLength(11);
     expect(projectionPoints[0][1][2]).toBeCloseTo(-812.4 - 5 * 2.027, 9);
     expect(projectionPoints[10][0][2]).toBeCloseTo(-812.4 + 5 * 2.027, 9);
+  });
+});
+
+describe('start/end threshold ROI projection points on a tilted acquisition', () => {
+  // A gantry tilt of 15 degrees around the x axis: the slices are 2 mm apart
+  // along the normal, which is closest to the z axis.
+  const tilt = (15 * Math.PI) / 180;
+  const viewPlaneNormal = [0, Math.sin(tilt), Math.cos(tilt)];
+  // A unit vector in the slice plane, perpendicular to x
+  const inPlane = [0, Math.cos(tilt), -Math.sin(tilt)];
+  const spacingInNormal = 2;
+  const click = [10, 10, 100];
+
+  const add = (point, vector, scale) =>
+    point.map((value, axis) => value + vector[axis] * scale);
+
+  // The corners of a rectangle drawn on the start slice
+  const corners = [
+    click,
+    add(click, [1, 0, 0], 10),
+    add(click, inPlane, 10),
+    add(add(click, [1, 0, 0], 10), inPlane, 10),
+  ];
+
+  function expectProjections(projectionPoints, numberOfSlices, direction) {
+    expect(projectionPoints).toHaveLength(numberOfSlices);
+    projectionPoints.forEach((projection, slice) => {
+      projection.forEach((point, index) => {
+        const expected = add(
+          corners[index],
+          viewPlaneNormal,
+          direction * slice * spacingInNormal
+        );
+        point.forEach((value, axis) => {
+          expect(value).toBeCloseTo(expected[axis], 9);
+        });
+      });
+    });
+  }
+
+  function createAnnotation(startCoordinate, endCoordinate, points = corners) {
+    return {
+      metadata: { viewPlaneNormal, spacingInNormal },
+      data: {
+        startCoordinate,
+        endCoordinate,
+        cachedStats: {},
+        handles: { points: points.map((point) => [...point]) },
+      },
+    };
+  }
+
+  it('keeps the end slice and the drawn position of each corner', () => {
+    const tool = new RectangleROIStartEndThresholdTool({
+      configuration: { numSlicesToPropagate: 10 },
+    });
+    const startCoordinate = tool._getStartCoordinate(click, viewPlaneNormal);
+    const endCoordinate = tool._getEndCoordinate(
+      click,
+      spacingInNormal,
+      viewPlaneNormal
+    );
+    // 10 slices of 2 mm along the normal change z by 19.32 mm
+    expect(endCoordinate - startCoordinate).toBeCloseTo(20 * Math.cos(tilt), 9);
+
+    const annotation = createAnnotation(startCoordinate, endCoordinate);
+    tool._computeProjectionPoints(annotation, {
+      imageIds: [],
+      imageData: { worldToIndex: (point) => point },
+      direction: [1, 0, 0, 0, 1, 0, 0, 0, 1],
+    });
+
+    expectProjections(annotation.data.cachedStats.projectionPoints, 11, 1);
+  });
+
+  it('steps against the normal when the end is before the start', () => {
+    const endCoordinate = click[2] - 20 * Math.cos(tilt);
+    const annotation = createAnnotation(click[2], endCoordinate);
+    annotation.data.cachedStats.projectionPoints = getStartEndProjectionPoints(
+      annotation.data.handles.points,
+      2,
+      click[2],
+      endCoordinate,
+      spacingInNormal,
+      viewPlaneNormal
+    );
+
+    expectProjections(annotation.data.cachedStats.projectionPoints, 11, -1);
+  });
+
+  it('starts every projection on the start slice after a corner drag on another slice', () => {
+    // The dragged corner and its two neighbours are on the fourth slice.
+    const points = corners.map((corner, index) =>
+      index === 0 ? corner : add(corner, viewPlaneNormal, 3 * spacingInNormal)
+    );
+    const projectionPoints = getStartEndProjectionPoints(
+      points,
+      2,
+      click[2],
+      click[2] + 4 * Math.cos(tilt),
+      spacingInNormal,
+      viewPlaneNormal
+    );
+
+    expectProjections(projectionPoints, 3, 1);
+  });
+
+  it('keeps the end slice of a CircleROIStartEndThreshold annotation', () => {
+    const tool = new CircleROIStartEndThresholdTool({
+      configuration: { numSlicesToPropagate: 10 },
+    });
+    // The circle range is centred on the slice that the user drew on.
+    const centre = add(click, viewPlaneNormal, 5 * spacingInNormal);
+    const startCoordinate = tool._getStartCoordinate(
+      centre,
+      spacingInNormal,
+      viewPlaneNormal
+    );
+    const endCoordinate = tool._getEndCoordinate(
+      centre,
+      spacingInNormal,
+      viewPlaneNormal
+    );
+    const annotation = createAnnotation(startCoordinate, endCoordinate, [
+      corners[0],
+      corners[1],
+    ]);
+    tool._computeProjectionPoints(annotation);
+
+    const { projectionPoints } = annotation.data.cachedStats;
+    expect(projectionPoints).toHaveLength(11);
+    const last = add(click, viewPlaneNormal, 10 * spacingInNormal);
+    projectionPoints[10][0].forEach((value, axis) => {
+      expect(value).toBeCloseTo(last[axis], 9);
+    });
   });
 });

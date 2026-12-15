@@ -587,7 +587,8 @@ class CircleROIStartEndThresholdTool extends CircleROITool {
       this._getIndexOfCoordinatesForViewplaneNormal(viewPlaneNormal),
       data.startCoordinate,
       data.endCoordinate,
-      spacingInNormal
+      spacingInNormal,
+      viewPlaneNormal
     );
   }
 

@@ -360,7 +360,8 @@ class RectangleROIStartEndThresholdTool extends RectangleROITool {
       this._getIndexOfCoordinatesForViewplaneNormal(viewPlaneNormal),
       startCoordinate,
       endCoordinate,
-      spacingInNormal
+      spacingInNormal,
+      viewPlaneNormal
     );
 
     data.cachedStats.projectionPoints = newProjectionPoints;
