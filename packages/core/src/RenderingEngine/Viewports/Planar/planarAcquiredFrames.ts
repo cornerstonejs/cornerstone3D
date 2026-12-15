@@ -152,7 +152,8 @@ export function withAcquiredFrames(
   };
   // The frame draws the VOI, the invert and the VOI LUT function of the
   // volume slice. Limit: the frame has no colormap opacity table.
-  const frameAppearance = (): PlanarDisplaySetAppearance => ({
+  const frameAppearance = () => ({
+    voiLUT: undefined,
     ...withPlanarVolumeDefaults(volumeRendering),
     voiRange:
       volumeRendering.appearance?.voiRange ?? volumeRendering.defaultVOIRange,

@@ -148,7 +148,7 @@ addDropdownToToolbar({
   },
 });
 
-const calibrationFunctions: Record<string, unknown> = {};
+const calibrationFunctions: Record<string, () => void> = {};
 const originalSpacing = 0.976562;
 
 const calibrations = [

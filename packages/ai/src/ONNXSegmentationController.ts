@@ -598,10 +598,9 @@ export default class ONNXSegmentationController {
    */
   protected getPromptAnnotations = (viewport = this.viewport) => {
     const annotations = [];
-    const { element } = viewport;
     for (const annotationName of this.promptAnnotationTypes) {
       annotations.push(
-        ...annotationState.getAnnotations(annotationName, element)
+        ...annotationState.getAnnotations({ toolName: annotationName })
       );
     }
     const currentAnnotations = filterAnnotationsForDisplay(

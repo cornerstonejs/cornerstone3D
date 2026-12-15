@@ -1,3 +1,4 @@
+import { setReadOnly } from '@cornerstonejs/tools';
 // State-based tests pinning the undo/redo history contract exposed through
 // `@cornerstonejs/core`'s `utilities.HistoryMemo.DefaultHistoryMemo` singleton
 // and the `HISTORY_UNDO`/`HISTORY_REDO` events `@cornerstonejs/tools` fires
@@ -684,10 +685,9 @@ describe('undoRedoHistory', () => {
       mouseDrag(element, p1, p2);
       await rendered;
 
-      const drawnAnnotations = annotation.state.getAnnotations(
-        LengthTool.toolName,
-        element
-      );
+      const drawnAnnotations = annotation.state.getAnnotations({
+        toolName: LengthTool.toolName,
+      });
       expect(drawnAnnotations.length).toBe(1);
 
       const annotationUID = drawnAnnotations[0].annotationUID;
@@ -702,13 +702,15 @@ describe('undoRedoHistory', () => {
       DefaultHistoryMemo.undo();
 
       const afterUndo =
-        annotation.state.getAnnotations(LengthTool.toolName, element) ?? [];
+        annotation.state.getAnnotations({ toolName: LengthTool.toolName }) ??
+        [];
       expect(afterUndo.length).toBe(0);
 
       DefaultHistoryMemo.redo();
 
       const afterRedo =
-        annotation.state.getAnnotations(LengthTool.toolName, element) ?? [];
+        annotation.state.getAnnotations({ toolName: LengthTool.toolName }) ??
+        [];
       expect(afterRedo.length).toBe(1);
       expect(afterRedo[0].annotationUID).toBe(annotationUID);
 
@@ -733,9 +735,12 @@ describe('undoRedoHistory', () => {
       ]);
 
       const firstAnnotations =
-        annotation.state.getAnnotations(toolName, element) ?? [];
+        annotation.state.getAnnotations({ toolName: toolName }) ?? [];
       expect(firstAnnotations.length).toBe(1);
       const firstAnnotationUID = firstAnnotations[0].annotationUID;
+      const firstShape = structuredClone(
+        firstAnnotations[0].data.contour.polyline
+      );
 
       await drawContour(ctx, [
         [180, 160],
@@ -746,32 +751,40 @@ describe('undoRedoHistory', () => {
       ]);
 
       const mergedAnnotations =
-        annotation.state.getAnnotations(toolName, element) ?? [];
+        annotation.state.getAnnotations({ toolName: toolName }) ?? [];
       expect(mergedAnnotations.length).toBe(1);
       const mergedAnnotationUID = mergedAnnotations[0].annotationUID;
-      expect(mergedAnnotationUID).not.toBe(firstAnnotationUID);
+      // A stroke that changes one region into one region keeps its owner.
+      expect(mergedAnnotationUID).toBe(firstAnnotationUID);
+      const mergedShape = structuredClone(
+        mergedAnnotations[0].data.contour.polyline
+      );
+      expect(mergedShape).not.toEqual(firstShape);
 
       const segment = { segmentationId: ctx.segmentationId, segmentIndex: 1 };
-      cornerstoneTools.display.setReadOnly(segment, true);
+      setReadOnly(segment, true);
       expect(DefaultHistoryMemo.undo()).toBe(false);
       expect(annotation.state.getAnnotation(mergedAnnotationUID)).toBeDefined();
-      cornerstoneTools.display.setReadOnly(segment, false);
+      expect(mergedAnnotations[0].data.contour.polyline).toEqual(mergedShape);
+      setReadOnly(segment, false);
       expect(DefaultHistoryMemo.undo()).toBe(true);
 
       const afterUndo =
-        annotation.state.getAnnotations(toolName, element) ?? [];
+        annotation.state.getAnnotations({ toolName: toolName }) ?? [];
       expect(afterUndo.length).toBe(1);
       expect(afterUndo[0].annotationUID).toBe(firstAnnotationUID);
+      expect(afterUndo[0].data.contour.polyline).toEqual(firstShape);
 
-      cornerstoneTools.display.setReadOnly(segment, true);
+      setReadOnly(segment, true);
       expect(DefaultHistoryMemo.redo()).toBe(false);
-      cornerstoneTools.display.setReadOnly(segment, false);
+      setReadOnly(segment, false);
       expect(DefaultHistoryMemo.redo()).toBe(true);
 
       const afterRedo =
-        annotation.state.getAnnotations(toolName, element) ?? [];
+        annotation.state.getAnnotations({ toolName: toolName }) ?? [];
       expect(afterRedo.length).toBe(1);
       expect(afterRedo[0].annotationUID).toBe(mergedAnnotationUID);
+      expect(afterRedo[0].data.contour.polyline).toEqual(mergedShape);
     });
   });
 });

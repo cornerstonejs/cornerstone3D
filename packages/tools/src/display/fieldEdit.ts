@@ -1,5 +1,6 @@
+import { outsideBatch } from '../stateManagement/batch';
 import { utilities } from '@cornerstonejs/core';
-import { guardMemo, type Entry } from './targets';
+import { guardMemo, type Entry } from '../stateManagement/records';
 
 const { deepClone, deepEqual } = utilities;
 
@@ -29,6 +30,7 @@ export function editFields(
   recordHistory: boolean,
   notify: (replay: boolean) => void
 ): boolean {
+  outsideBatch();
   const target = current();
   let changes: Change[] = [];
   for (const key of Object.keys(patch)) {

@@ -1,3 +1,4 @@
+import { setReadOnly } from '@cornerstonejs/tools';
 import * as cornerstone3D from '@cornerstonejs/core';
 import * as csTools3d from '../src/index';
 import * as testUtils from '../../../utils/test/testUtils';
@@ -74,25 +75,25 @@ describe('The contour fill of the brush on a direct next planar viewport -- ', (
     const annotationUID = addSquareContour(viewport);
     const { display } = csTools3d;
     const history = utilities.HistoryMemo.DefaultHistoryMemo;
-    display.setReadOnly({ annotationUID }, true);
+    setReadOnly({ annotationUID }, true);
     history.clear();
     expect(BrushTool.viewportContoursToLabelmap(viewport)).toBe(false);
     expect(voxelManager.getAtIJKPoint(inside)).toBe(0);
     expect(annotation.state.getAnnotation(annotationUID)).toBeDefined();
     expect(history.canUndo).toBe(false);
 
-    display.setReadOnly({ annotationUID }, false);
+    setReadOnly({ annotationUID }, false);
     expect(BrushTool.viewportContoursToLabelmap(viewport)).toBe(true);
     expect(voxelManager.getAtIJKPoint(inside)).toBe(1);
     expect(annotation.state.getAnnotation(annotationUID)).toBeUndefined();
-    display.setReadOnly({ segmentationId }, true);
+    setReadOnly({ segmentationId }, true);
     expect(history.undo()).toBe(false);
     expect(annotation.state.getAnnotation(annotationUID)).toBeUndefined();
-    display.setReadOnly({ segmentationId }, false);
+    setReadOnly({ segmentationId }, false);
     expect(history.undo()).toBe(true);
     expect(annotation.state.getAnnotation(annotationUID)).toBeDefined();
     expect(voxelManager.getAtIJKPoint(inside)).toBe(0);
-    expect(display.forViewport(viewport).preview.pending).toBe(false);
+    expect(!!csTools3d.segmentation.getPreview(viewport)).toBe(false);
     expect(history.redo()).toBe(true);
     expect(voxelManager.getAtIJKPoint(inside)).toBe(1);
     expect(annotation.state.getAnnotation(annotationUID)).toBeUndefined();
@@ -106,7 +107,7 @@ describe('The contour fill of the brush on a direct next planar viewport -- ', (
     );
     const inside = canvasToIndex(viewport, imageData, [200, 200]);
     const annotationUID = addSquareContour(viewport);
-    csTools3d.display.setReadOnly({ annotationUID }, true);
+    setReadOnly({ annotationUID }, true);
     expect(
       BrushTool.viewportContoursToLabelmap(viewport, { removeContours: false })
     ).toBe(true);

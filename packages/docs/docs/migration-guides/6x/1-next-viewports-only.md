@@ -473,7 +473,7 @@ plane, see
   and a display set registered with a `volumeId` and no image ids whose
   volume is not in the cache with
   `[PlanarViewport] The display set "pmap" names the volume "<volumeId>" and no imageIds, and the cache does not hold that volume: create the volume before the mount, or register the imageIds`.
-- `npx codemod @cornerstonejs/cornerstone3d-6-api-names` moves
+- `./node_modules/.bin/cornerstone-migrate --steps api-names src` moves
   `initialImageIdIndex` from a registered literal to the options of every
   planar mount of the display set in the same file, and reports the
   registration as manual when it cannot:
@@ -609,7 +609,7 @@ the page warns once on the console that the option is ignored.
   });
   ```
 
-  `npx codemod @cornerstonejs/cornerstone3d-6-viewport-types` deletes the
+  `./node_modules/.bin/cornerstone-migrate --steps viewport-types src` deletes the
   `orientation` of the options of a 5.x `STACK` viewport input that it can
   read, and reports it for review. It cannot see an orientation that a name
   or a spread brings, nor a pane of 6.0 beta code.
@@ -714,7 +714,7 @@ the page warns once on the console that the option is ignored.
   volume or of a scheme of the application, such as
   `${volumeLoaderSchema}:${displaySetInstanceUID}`, at registration or on
   the mount.
-- `npx codemod @cornerstonejs/cornerstone3d-6-api-names` deletes `mode` from
+- `./node_modules/.bin/cornerstone-migrate --steps api-names src` deletes `mode` from
   the planar mounts of the file (`'stack'`, `'auto'` and `'volume'`) and
   writes nothing in its place. It deletes each statement that only calls
   `ensureVolume()` of a Cornerstone viewport, as earlier runs of the codemod
@@ -852,7 +852,7 @@ viewport.removeDisplaySet('video');
   reference that 6.0.0-beta.2 wrote into an annotation (its `metadata`) or
   into a state that the application saved carries `dataId`; 6.0 reads
   `displaySetId` only. Rename the key when the application loads such data.
-- `npx codemod @cornerstonejs/cornerstone3d-6-api-names` makes these changes
+- `./node_modules/.bin/cornerstone-migrate --steps api-names src` makes these changes
   and reports each site it cannot see, such as a descriptor that is not a
   literal or a `dataId` of an object that the file does not show to be
   Cornerstone's.

@@ -60,6 +60,7 @@ import {
   getViewStateKeptThroughResize,
   type ResizeCanvasSize,
 } from '../viewportResizeCamera';
+import { setVideoTime } from './setVideoTime';
 import { videoLoadError } from './videoLoadError';
 
 /** The RGBA pixels of one video frame, with the frame number they show. */
@@ -366,8 +367,6 @@ class VideoViewport extends BaseViewport<
       this.modified();
     }
 
-    this.trackVideoElement();
-
     try {
       await untilAborted(
         this.primeInitialFrame(
@@ -401,6 +400,9 @@ class VideoViewport extends BaseViewport<
    * was set up or a seek will fire it.
    */
   private showMountedFrame(frameNumber?: number): void {
+    // Safari may need a seek forward and back to decode the first frame.
+    // Only the final frame and subsequent user seeks belong to the viewer.
+    this.trackVideoElement();
     if (typeof frameNumber === 'number') {
       this.setFrameNumber(frameNumber);
     }
@@ -1718,11 +1720,12 @@ class VideoViewport extends BaseViewport<
       await seekVideoElement(
         element,
         targetTimeSeconds + 1 / Math.max(1, videoData.fps),
+        videoData.fps,
         true
       );
     }
 
-    await seekVideoElement(element, targetTimeSeconds, played);
+    await seekVideoElement(element, targetTimeSeconds, videoData.fps, played);
     await new Promise((resolve) => requestAnimationFrame(resolve));
     this.syncCameraCurrentTimeFromElement();
   }
@@ -1822,7 +1825,8 @@ const FRAME_DATA_GRACE_MS = 250;
  * `FRAME_DATA_GRACE_MS`, it plays the video muted to get the frame
  * (`playMutedForFrameData`). Gives whether it played. Rejects with
  * `videoLoadError` when the element has or fires a media error before the
- * frame; `stalled` and `abort` do not end the wait.
+ * frame or finishes loading with zero duration and no data. An isolated
+ * `stalled` or `abort` does not end the wait.
  */
 async function waitForVideoReady(
   element: HTMLVideoElement,
@@ -1853,6 +1857,14 @@ async function waitForVideoReady(
         element.readyState < HTMLMediaElement.HAVE_CURRENT_DATA &&
         element.networkState === HTMLMediaElement.NETWORK_IDLE
       ) {
+        // WebKit can parse a container, then report zero duration without
+        // a MediaError for an unsupported codec. In that state even a muted
+        // play() stays pending. Live and still-loading sources keep waiting.
+        if (element.duration === 0 && element.buffered.length === 0) {
+          cleanup();
+          reject(videoLoadError(displaySetId, element, 'no decodable frame'));
+          return;
+        }
         element.removeEventListener('suspend', onSuspend);
         played = true;
         playMutedForFrameData(element);
@@ -1918,6 +1930,7 @@ function playMutedForFrameData(element: HTMLVideoElement): void {
 async function seekVideoElement(
   element: HTMLVideoElement,
   timeSeconds: number,
+  fps: number,
   always = false
 ): Promise<void> {
   if (
@@ -1936,7 +1949,7 @@ async function seekVideoElement(
 
     element.addEventListener('seeked', onDone);
     element.addEventListener('error', onDone);
-    element.currentTime = timeSeconds;
+    setVideoTime(element, timeSeconds, fps);
   });
 }
 

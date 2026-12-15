@@ -2,8 +2,8 @@ import { utilities } from '@cornerstonejs/core';
 import type { Types } from '@cornerstonejs/core';
 import type { Annotation } from '../../types/AnnotationTypes';
 import type { CollectionTarget, SegmentTarget } from '../../display/types';
-import { annotationEntry } from '../../display/targets';
-import type { Entry } from '../../display/targets';
+import { annotationEntry } from '../records';
+import type { Entry } from '../records';
 import { addAnnotations, getAnnotation } from './annotationState';
 import { annotationPresence } from './annotationPresence';
 
@@ -41,6 +41,7 @@ export function cloneFamilies(
     const clone = utilities.deepClone(source) as Annotation;
     clone.annotationUID = ids.get(source.annotationUID);
     clone.collectionId = collectionId;
+    for (const hole of clone.data.contour?.holes ?? []) delete hole.holeId;
     clone.isLocked = clone.isSelected = clone.highlighted = false;
     clone.isVisible = true;
     delete clone.predecessorImageId;

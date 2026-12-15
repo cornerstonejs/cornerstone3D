@@ -1,3 +1,4 @@
+import { isShortcutEvent } from './shortcutTarget';
 import { getEnabledElement, triggerEvent } from '@cornerstonejs/core';
 import Events from '../../enums/Events';
 import getMouseModifier from '../../eventDispatchers/shared/getMouseModifier';
@@ -36,6 +37,7 @@ function code(event: KeyboardEvent) {
 /** A second key can arrive while the first one is held. Listen for release
  * on the document so moving focus cannot leave a modifier stuck. */
 export default function keyListener(event: KeyboardEvent) {
+  if (!isShortcutEvent(event)) return;
   const element = event.currentTarget as HTMLDivElement;
   const enabled = getEnabledElement(element);
   if (!enabled) return;

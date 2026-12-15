@@ -14,7 +14,7 @@ contours. With one editable collection, tools choose it automatically.
 import { display } from '@cornerstonejs/tools';
 
 const view = display.forViewport(viewport);
-view.update({ collections: { reader: 'edit', prior: 'view' } });
+view.configure({ collections: { reader: 'edit', prior: 'view' } });
 ```
 
 Use an **application list** for bookmarks or a sequence that the user can

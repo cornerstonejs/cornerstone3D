@@ -1,10 +1,12 @@
-import type { Types } from '@cornerstonejs/core';
 import type { PolySegConversionOptions } from '../types';
 import * as cornerstoneTools from '@cornerstonejs/tools';
 
 import { convertContourToSurface } from './convertContourToSurface';
 import { createAndCacheSurfacesFromRaw } from './createAndCacheSurfacesFromRaw';
-import { convertLabelmapToSurfaces } from './convertLabelmapToSurface';
+import {
+  convertLabelmapToSurfaces,
+  type RawSurface,
+} from './convertLabelmapToSurface';
 import type {
   Enums as ToolsEnums,
   Types as ToolsTypes,
@@ -21,7 +23,7 @@ const { SegmentationRepresentations } = cornerstoneTools.Enums;
 
 export type RawSurfacesData = {
   segmentIndex: number;
-  data: Types.SurfaceData;
+  data: RawSurface;
 }[];
 
 /**
@@ -60,8 +62,9 @@ export async function computeSurfaceData(
     rawSurfacesData = await computeSurfaceFromContourSegmentation(
       segmentationId,
       {
-        segmentIndices,
         ...options,
+        segmentIndices,
+        isCurrent: current,
       }
     );
   } else if (
@@ -72,8 +75,9 @@ export async function computeSurfaceData(
     rawSurfacesData = await computeSurfaceFromLabelmapSegmentation(
       segmentation.segmentationId,
       {
-        segmentIndices,
         ...options,
+        segmentIndices,
+        isCurrent: current,
       }
     );
   }
@@ -112,7 +116,7 @@ async function computeSurfaceFromLabelmapSegmentation(
   const segmentIndices =
     options.segmentIndices || getUniqueSegmentIndices(segmentationId);
 
-  let surfaces: (Types.SurfaceData | undefined)[];
+  let surfaces: (RawSurface | undefined)[];
   try {
     surfaces = await convertLabelmapToSurfaces(
       labelmapRepresentationData,
@@ -142,7 +146,9 @@ async function computeSurfaceFromContourSegmentation(
 ): Promise<RawSurfacesData> {
   const segmentation = getSegmentation(segmentationId);
 
-  const contourRepresentationData = segmentation.representationData.Contour;
+  const { annotationUIDsMap } = segmentation.representationData.Contour;
+  // Read the committed membership once, including when every segment is requested.
+  const contourRepresentationData = { annotationUIDsMap };
 
   const segmentIndices =
     options.segmentIndices || getUniqueSegmentIndices(segmentationId);
@@ -150,7 +156,8 @@ async function computeSurfaceFromContourSegmentation(
   const promises = segmentIndices.map(async (index) => {
     const surface = await convertContourToSurface(
       contourRepresentationData as ToolsTypes.ContourSegmentationData,
-      index
+      index,
+      { isCurrent: options.isCurrent }
     );
 
     return { segmentIndex: index, data: surface };

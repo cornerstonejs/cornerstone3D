@@ -114,7 +114,7 @@ describe('Segmentation Controller:', () => {
     expect(green[1] - green[0]).toBeGreaterThan(50);
 
     const changed = nextRender();
-    view.update({ renderInactiveSegmentations: false });
+    view.configure({ renderInactiveSegmentations: false });
     await changed;
     const hidden = pixel(25, 26);
     expect(hidden[0]).toBe(hidden[1]);

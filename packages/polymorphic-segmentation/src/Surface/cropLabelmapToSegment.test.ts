@@ -5,6 +5,66 @@ import {
   getSegmentBlock,
 } from './cropLabelmapToSegment';
 
+it.each([Uint8Array, Uint16Array, Float32Array])(
+  'keeps both row edges and the partial last word in %p frames',
+  async (ArrayType) => {
+    const width = 33;
+    const size = width * 7;
+    const frame = new ArrayType(size + 4);
+    const label = ArrayType === Uint16Array ? 65535 : 255;
+    frame.fill(label, 2 * width - 2, 4 * width + 1);
+    frame.fill(7, size - 1);
+    const bounds = await findSegmentBounds(
+      [width, 7, 1],
+      () => ({ data: frame }),
+      [label, 7]
+    );
+    expect(bounds.get(label)).toEqual({
+      min: [0, 1, 0],
+      max: [width - 1, 4, 0],
+    });
+    expect(bounds.get(7)).toEqual({
+      min: [width - 1, 6, 0],
+      max: [width - 1, 6, 0],
+    });
+  }
+);
+
+it.each([Uint8Array, Uint16Array])(
+  'preserves dense row bounds, offsets and crops in %p',
+  async (ArrayType) => {
+    for (const width of [15, 16, 20, 33]) {
+      for (const offset of [0, 1, 4]) {
+        const dimensions: [number, number, number] = [width, 7, 4];
+        const data = new ArrayType(offset + width * 28 + 8).fill(9);
+        const view = data.subarray(offset, offset + width * 28);
+        view.fill(0);
+        const label = ArrayType === Uint8Array ? 255 : 1024;
+        view.fill(label, 9 * width + 2, 10 * width);
+        view[25 * width + 1] = label;
+        view[16 * width + 7] = 3;
+        const frames = denseFrames(view, dimensions);
+        const found = await findSegmentBounds(dimensions, frames, [
+          label,
+          9,
+          3,
+        ]);
+        expect(found.get(label)).toEqual({
+          min: [1, 2, 1],
+          max: [width - 1, 4, 3],
+        });
+        expect(found.get(3)).toEqual({ min: [7, 2, 2], max: [7, 2, 2] });
+        expect(found.has(9)).toBe(false);
+        const copy = await cropLabelmapToBlock(dimensions, frames, ArrayType, {
+          start: [1, 2, 1],
+          dimensions: [width - 1, 1, 1],
+        });
+        expect(copy).toEqual(view.slice(9 * width + 1, 10 * width));
+      }
+    }
+  }
+);
+
 /** A labelmap of the given size with `segmentIndex` at each listed voxel. */
 function labelmap(dimensions, voxels, segmentIndex = 1) {
   const [width, height] = dimensions;

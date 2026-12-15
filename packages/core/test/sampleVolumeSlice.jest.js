@@ -3,6 +3,7 @@ import vtkImageData from '@kitware/vtk.js/Common/DataModel/ImageData';
 import { SlabTypes } from '@kitware/vtk.js/Rendering/Core/ImageResliceMapper/Constants';
 import { BlendModes, InterpolationType } from '../src/enums';
 import sampleVolumeSlice, {
+  getValueRange,
   getSlabSampleOffsets,
   getVolumeSliceArrayType,
   getVolumeSliceSampleCount,
@@ -1753,5 +1754,109 @@ describe('the slab of the CPU against the general sampler', () => {
         }
       });
     });
+  });
+});
+
+describe('reslice row and layer fast paths', () => {
+  // Keep the reference out of the typed-array row and slab samplers. Both
+  // volumes share geometry, voxel values and the exact same layer offsets.
+  function compareWithReader(volume, geometry, blendMode) {
+    const { voxelManager } = volume;
+    const options = {
+      geometry,
+      keepFractions: true,
+      outsideValue: -3210,
+      interpolationType: InterpolationType.LINEAR,
+      slab: { thickness: 5.5, sampleSpacing: 1, blendMode },
+    };
+    const reader = {
+      getConstructor: () => voxelManager.getConstructor(),
+      getAtIJK: (i, j, k) => voxelManager.getAtIJK(i, j, k),
+    };
+    const actual = sampleVolumeSlice({ ...options, volume });
+    const expected = sampleVolumeSliceByLayers({
+      ...options,
+      volume: { ...volume, voxelManager: reader },
+    });
+    expect(actual.pixelData.constructor).toBe(expected.pixelData.constructor);
+    expect(
+      Buffer.from(actual.pixelData.buffer).equals(
+        Buffer.from(expected.pixelData.buffer)
+      )
+    ).toBe(true);
+    expect(actual.min).toBe(expected.min);
+    expect(actual.max).toBe(expected.max);
+  }
+
+  it.each([Int16Array, Uint16Array])(
+    'matches a voxel reader for reversed and clipped %p slabs',
+    (Type) => {
+      const volume = makeVolumeOf(
+        [256, 11, 13],
+        [1, 1, 1],
+        Type,
+        (i, j, k) => (i * 4157 + j * 6571 + k * 3989) & 65535
+      );
+      const at = (i, j, k) => volume.imageData.indexToWorld([i, j, k]);
+      const axial = straightGeometry(volume, 2, 6);
+      const tilted = {
+        ...axial,
+        origin: at(255, 1, 4),
+        xDirection: [-1, 0, 0],
+        yDirection: [0, 0.8, 0.6],
+        zDirection: [0, 0.6, -0.8],
+      };
+      for (const blendMode of slabBlendModes) {
+        for (const geometry of [
+          axial,
+          straightGeometry(volume, 1, 5),
+          { ...axial, origin: at(0.5, 0.5, 6) },
+          tilted,
+          {
+            ...tilted,
+            origin: at(255.25, -1.25, 3.5),
+            width: 259,
+            spacing: [1.015, 0.8],
+          },
+        ])
+          compareWithReader(volume, geometry, blendMode);
+      }
+    }
+  );
+
+  it('keeps the last partial batch and its extrema when gathering complete layers', () => {
+    const volume = makeVolumeOf(
+      [512, 67, 13],
+      [1, 1, 1],
+      Int16Array,
+      (i, j, k) => (j === 66 ? 32767 : i - j * 200 - k)
+    );
+    const geometry = straightGeometry(volume, 2, 6);
+    const sampled = sampleVolumeSlice({
+      volume,
+      geometry,
+      keepFractions: true,
+      interpolationType: InterpolationType.NEAREST,
+      slab: {
+        thickness: 5,
+        sampleSpacing: 1,
+        blendMode: BlendModes.MAXIMUM_INTENSITY_BLEND,
+      },
+    });
+    expect(sampled.pixelData[512 * 66]).toBe(32767);
+    expect(sampled.max).toBe(32767);
+    expect(sampled.min).toBe(Math.min(...sampled.pixelData));
+  });
+
+  it('keeps range ordering for shared buffers, NaNs and signed zero', () => {
+    const values = new Float32Array(65541).fill(10);
+    const view = values.subarray(3);
+    view[1] = -0;
+    view[2] = 0;
+    view[view.length - 1] = 42;
+    expect(getValueRange(view)).toEqual({ min: -0, max: 42 });
+    view[0] = NaN;
+    view[view.length - 2] = -17;
+    expect(getValueRange(view)).toEqual({ min: -17, max: 42 });
   });
 });

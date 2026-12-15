@@ -3,8 +3,6 @@ import type { Types } from '@cornerstonejs/core';
 import type { LabelmapSegmentationData } from './types/LabelmapTypes';
 import type { SurfaceSegmentationData } from './types/SurfaceTypes';
 import type SegmentationRepresentations from './enums/SegmentationRepresentations';
-import { eventTarget, triggerEvent } from '@cornerstonejs/core';
-import Events from './enums/Events';
 import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
 
 export type SurfacesInfo = {
@@ -59,7 +57,10 @@ type PolySegAddOn = {
   init: () => void;
 
   /** Computes different segmentation representation data */
-  computeContourData: ComputeRepresentationFn<Map<number, SurfaceClipResult[]>>;
+  computeContourCuts: (
+    segmentationId: string,
+    options: PolySegConversionOptions & { viewport: Types.IViewport }
+  ) => Promise<Map<number, SurfaceClipResult[]>>;
   computeLabelmapData: ComputeRepresentationFn<LabelmapSegmentationData>;
   computeSurfaceData: ComputeRepresentationFn<SurfaceSegmentationData>;
 
@@ -80,14 +81,14 @@ type PolySegAddOn = {
   /** The input may contain only the contours of the current phase. */
   convertContourToSurface: (
     data: ContourSegmentationData,
-    segmentIndex: number
-  ) => Promise<Types.SurfaceData>;
+    segmentIndex: number,
+    options?: Pick<PolySegConversionOptions, 'isCurrent'>
+  ) => Promise<Types.SurfaceData | undefined>;
 
   /** Construct temporary cuts without modifying the segmentation. */
-  createContoursFromClippedSurfaces: (
+  createContourAnnotations: (
     rawContourData: Map<number, SurfaceClipResult[]>,
-    viewport: Types.IViewport,
-    segmentationId: string
+    options: { viewport: Types.IViewport; segmentationId: string }
   ) => Annotation[];
 };
 
@@ -123,7 +124,8 @@ type SegmentationConfig = {
  * Configuration type containing add-ons
  */
 export type Config = {
-  addons: AddOns;
+  addons?: AddOns;
+  display?: { scope?: import('./display/types').DisplayScope };
   computeWorker?: ComputeWorkerConfig;
   segmentation?: SegmentationConfig;
 };
@@ -151,7 +153,9 @@ export function getAddOns(): AddOns {
   return config.addons;
 }
 
-let polysegInitialized = false;
+// A new tools session can supply a different add-on. Its worker must be
+// initialized even when a previous implementation has already run.
+const initializedPolySeg = new WeakSet<PolySegAddOn>();
 
 /**
  * Gets the PolySeg add-on, initializing it if needed
@@ -169,9 +173,9 @@ export function getPolySeg() {
   }
 
   const polyseg = config.addons.polySeg;
-  if (!polysegInitialized) {
+  if (!initializedPolySeg.has(polyseg)) {
     polyseg.init();
-    polysegInitialized = true;
+    initializedPolySeg.add(polyseg);
   }
 
   return polyseg;

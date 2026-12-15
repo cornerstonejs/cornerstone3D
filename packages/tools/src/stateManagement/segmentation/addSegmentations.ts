@@ -1,11 +1,12 @@
+import { outsideBatch } from '../batch';
 import {
   prepareContourSets,
   registerContourSets,
 } from './helpers/importContourSets';
 import { triggerSegmentationAdded } from './events/triggerSegmentationAdded';
 import { triggerAnnotationsAdded } from '../annotation/helpers/state';
-import { collection, guard } from '../../display/targets';
-import { validateMask } from '../../display/segmentationStore';
+import { collection, guard } from '../records';
+import { validateMask } from '../segmentationStore';
 import type { SegmentationPublicInput } from '../../types/SegmentationStateTypes';
 import { defaultSegmentationStateManager } from './SegmentationStateManager';
 import { triggerSegmentationModified } from './triggerSegmentationEvents';
@@ -20,6 +21,7 @@ export function addSegmentations(
   segmentationInputArray: SegmentationPublicInput[],
   suppressEvents?: boolean
 ): boolean {
+  outsideBatch();
   const segmentationStateManager = defaultSegmentationStateManager;
 
   const prepared = segmentationInputArray.map(normalizeSegmentationInput);

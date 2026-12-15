@@ -1,3 +1,4 @@
+import { overrideTextureFormats } from '../utils/overrideTextureFormats';
 import { expect, test, type Browser, type Page } from '@playwright/test';
 import { createExampleUrl, waitForRenderSettled } from '../utils/index';
 import {
@@ -16,8 +17,6 @@ const CT_DATA_ID = 'slice-first:ct';
 const PT_DATA_ID = 'slice-first:pt';
 const CT_VOLUME_ID = 'cornerstoneStreamingImageVolume:SLICE_FIRST_CT';
 const PT_VOLUME_ID = 'cornerstoneStreamingImageVolume:SLICE_FIRST_PT';
-const STORAGE_KEY = 'cornerstone3D.renderingCapabilities';
-const PROBE_VERSION = 2;
 const MAX_3D_TEXTURE_SIZE = 0x8073;
 /**
  * The slab of every case: a maximum intensity slab of 20 mm, thicker than
@@ -439,24 +438,9 @@ test.describe('Router: a layer leaves the GPU volume path when its 3D texture ca
       (window as TestWindow).cornerstone.getRenderingCapabilities()
     );
 
-    await page.evaluate(
-      ({ key, value }) => window.localStorage.setItem(key, value),
-      {
-        key: STORAGE_KEY,
-        value: JSON.stringify({
-          probeVersion: PROBE_VERSION,
-          renderer: capabilities.renderer,
-          formats: {
-            norm16: capabilities.norm16,
-            norm16Linear: capabilities.norm16Linear,
-            float: capabilities.float,
-            floatLinear: false,
-            halfFloat: capabilities.halfFloat,
-            halfFloatLinear: capabilities.halfFloatLinear,
-          },
-        }),
-      }
-    );
+    const restore = await overrideTextureFormats(page, capabilities.renderer, {
+      floatLinear: false,
+    });
 
     const ctFloat = !(capabilities.norm16 && capabilities.norm16Linear);
     const ctPlan = ctFloat
@@ -503,10 +487,7 @@ test.describe('Router: a layer leaves the GPU volume path when its 3D texture ca
       await expectStaysDown(page, PT_DATA_ID, ctPlan, ptPlan);
       expect(await getTextureSetCount(page, PT_VOLUME_ID)).toBe(0);
     } finally {
-      await page.evaluate(
-        (key) => window.localStorage.removeItem(key),
-        STORAGE_KEY
-      );
+      await restore();
     }
   });
 
@@ -637,9 +618,9 @@ test.describe('Router: a layer leaves the GPU volume path when its 3D texture ca
         .filter((event) => event.reason === 'textureFailed')
         .map((event) => [event.displaySetId, event.previous?.reslice])
     ).toEqual([[CT_DATA_ID, 'texture3d']]);
-    expect(events.filter((event) => event.displaySetId === PT_DATA_ID).length).toBe(
-      1
-    );
+    expect(
+      events.filter((event) => event.displaySetId === PT_DATA_ID).length
+    ).toBe(1);
     expectHealthyPicture(
       healthy,
       await readCoronal(page),
@@ -702,7 +683,9 @@ test.describe('Router: a layer leaves the GPU volume path when its 3D texture ca
 
     const events = await takePlanEvents(page);
 
-    expect(events.map((event) => [event.displaySetId, event.reason]).sort()).toEqual([
+    expect(
+      events.map((event) => [event.displaySetId, event.reason]).sort()
+    ).toEqual([
       [CT_DATA_ID, 'contextLost'],
       [PT_DATA_ID, 'contextLost'],
     ]);

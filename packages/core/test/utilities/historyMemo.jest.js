@@ -1,3 +1,4 @@
+import { timelineOf } from '../../src/utilities/historyMemo/bridge';
 import { HistoryMemo } from '../../src/utilities/historyMemo';
 
 import { describe, it, expect } from '@jest/globals';
@@ -64,7 +65,7 @@ describe('HistoryMemo', function () {
   it('rechecks an edit if cancelling a prediction changes access just before restore', () => {
     let open = true;
     let changes = 0;
-    historyMemo.intercept({
+    timelineOf(historyMemo).connect({
       available: () => undefined,
       move: () => undefined,
       beforeRestore: () => {
@@ -183,7 +184,7 @@ it('only forgets a stale history entry on actual traversal and never revives it'
 it('gives temporary interactions precedence, including when a direct undo has no committed step', () => {
   const pending = [];
   let held = false;
-  const stop = historyMemo.intercept({
+  const stop = timelineOf(historyMemo).connect({
     available: (undo) => (held ? false : pending.length ? undo : undefined),
     move(undo) {
       if (held) return false;
@@ -219,7 +220,7 @@ it('repeats the interaction check on every press, including after a committed st
       pending = 1;
     },
   });
-  h.intercept({
+  timelineOf(h).connect({
     available: () => undefined,
     move() {
       if (!pending) return;
@@ -239,7 +240,7 @@ it('interleaves pending work with committed groups without consuming their capac
   const h = new HistoryMemo('test', 1);
   const calls = [];
   let pending, reversed;
-  h.intercept({
+  timelineOf(h).connect({
     available: () => undefined,
     move: () => undefined,
     choose(undo, order) {
@@ -250,10 +251,10 @@ it('interleaves pending work with committed groups without consuming their capac
           move() {
             calls.push(undo ? 'draft' : 'put back');
             if (undo) {
-              reversed = h.markInteraction();
+              reversed = timelineOf(h).mark();
               pending = undefined;
             } else {
-              pending = h.markInteraction();
+              pending = timelineOf(h).mark();
               reversed = undefined;
             }
             return true;
@@ -266,7 +267,7 @@ it('interleaves pending work with committed groups without consuming their capac
   });
   h.push({ restoreMemo: (undo) => calls.push(undo ? 'old' : 'new') });
   h.undo();
-  pending = h.markInteraction(); // A suggestion leaves redo intact.
+  pending = timelineOf(h).mark(); // A suggestion leaves redo intact.
   expect(h.canRedo).toBe(true);
   expect(h.canUndo).toBe(true);
   expect(h.redo()).toBe(true);
@@ -274,9 +275,51 @@ it('interleaves pending work with committed groups without consuming their capac
   expect(h.redo(2)).toBe(true);
   expect(calls).toEqual(['old', 'new', 'old', 'draft', 'put back', 'new']);
   h.undo();
-  pending = h.markInteraction(true); // An edit ends redo.
+  pending = timelineOf(h).mark(true); // An edit ends redo.
   expect(h.canRedo).toBe(false);
   expect(h.undo()).toBe(true);
   h.push({ restoreMemo: () => {} });
   expect(reversed).toBeUndefined();
+});
+
+it('keeps an installed handler through a competing registration and stale disposal', () => {
+  const h = new HistoryMemo();
+  const link = timelineOf(h);
+  const handler = { available: () => true, move: () => true };
+  const dispose = link.connect(handler);
+  expect(() =>
+    link.connect({ available: () => false, move: () => false })
+  ).toThrow(/already/);
+  expect(h.canUndo).toBe(true);
+  dispose();
+  const release = link.connect(handler);
+  dispose();
+  expect(h.undo()).toBe(true);
+  release();
+  expect(h.canUndo).toBe(false);
+});
+
+it('retires dependent mixed groups without losing the cursor or independent redo', () => {
+  const history = new HistoryMemo();
+  const calls = [];
+  const record = (id) =>
+    history.push({ id, restoreMemo: (undo) => calls.push([id, undo]) });
+  record('first');
+  history.startGroupRecording();
+  record('close');
+  record('second');
+  history.endGroupRecording();
+  record('last');
+  history.undo();
+  timelineOf(history).retire((memo) => memo.id === 'close');
+  expect(history.canUndo).toBe(true);
+  expect(history.canRedo).toBe(true);
+  history.undo(2);
+  history.redo(3);
+  expect(calls).toEqual([
+    ['last', true],
+    ['first', true],
+    ['first', false],
+    ['last', false],
+  ]);
 });

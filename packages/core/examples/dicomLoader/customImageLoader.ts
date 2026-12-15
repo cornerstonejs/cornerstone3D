@@ -1,6 +1,6 @@
 import type { Types } from '@cornerstonejs/core';
 //import cornerstoneDICOMImageLoader from '@cornerstonejs/dicom-image-loader';
-import cornerstoneDICOMImageLoader from '../../../dicomImageLoader/src';
+import cornerstoneDICOMImageLoader from '@cornerstonejs/dicom-image-loader';
 import dicomParser from 'dicom-parser';
 import type { AddLogFn } from './logArea';
 import { addToCache, dropFromCache, getFromCache } from './metadata';

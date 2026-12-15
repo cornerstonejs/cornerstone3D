@@ -1,0 +1,67 @@
+// Diffusion MR: one display set for each b-value and gradient direction.
+//
+// dwiByBValue gives one display set for each b-value, so a DTI b-value holds
+// all of its directions at each position, and shows as a stack. This rule
+// also groups by DiffusionGradientOrientation (0018,9089), so each direction
+// becomes its own display set of one image at each position. The test series
+// of 33 directions at one b-value gives 34 display sets (b=0 and 33
+// directions). Each extra b-value, and each b-value with images without a
+// direction, gives more display sets. The rule is for tests and for a review
+// of single directions; it is not a default.
+//
+// The rule reads the standard DiffusionGradientOrientation (0018,9089) only.
+// A series without it gives the groups of dwiByBValue. The rule groups by the
+// raw value: b=0 images with a direction split by that direction, and a
+// direction that the server sends as BulkDataURI gives one display set for
+// each image.
+//
+// The description is `<SeriesDescription> b=<DiffusionBValue> #<InstanceNumber>`,
+// with the InstanceNumber of the first image of the display set. A DICOMweb
+// server can send the direction as InlineBinary, so the rule cannot write the
+// direction itself. Images without a direction (b=0, or a trace) group by
+// b-value only.
+//
+// The context, the matches and the sort are those of dwiByBValue. The rule
+// sits before the default `multiFrame` rule, so it comes before dwiByBValue
+// when a deployment loads both. Localizers and multi-frame instances keep
+// their default rules.
+// `$spliceById` needs `spliceById` of @cornerstonejs/metadata, registered with
+// immutability-helper `extend`.
+{
+  // New rules for the registry.
+  "displaySetRules": {
+    "$merge": {
+      "dtiByDirection": {
+        "description": "Diffusion MR: one display set for each b-value and gradient direction.",
+        "context": {
+          "bValue": "isLocalizer ? null : Number(DiffusionBValue)",
+          // Some scanners write DiffusionBValue = 0 into every MR series, so a
+          // series of b=0 images only is not a diffusion series.
+          "isDiffusion": "series.instances.max(bValue) > 0"
+        },
+        "matches": {
+          "Modality": "MR",
+          "isDiffusion": true,
+          "isImage": true,
+          "isMultiFrame": false,
+          "isLocalizer": false,
+          "DiffusionBValue": { "notNull": true }
+        },
+        "groupBy": [
+          "SeriesInstanceUID",
+          "bValue",
+          "DiffusionGradientOrientation"
+        ],
+        "sortBy": ["displaySet.sliceDistance", "InstanceNumber"],
+        "attributes": {
+          "SeriesDescription": {
+            "template": "{SeriesDescription} b={DiffusionBValue} #{InstanceNumber}"
+          }
+        }
+      }
+    }
+  },
+  "displaySetRuleOrder": {
+    "$spliceById": [["multiFrame", 0, "dtiByDirection"]]
+  }
+}

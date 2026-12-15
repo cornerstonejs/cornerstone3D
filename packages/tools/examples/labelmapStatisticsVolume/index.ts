@@ -306,35 +306,36 @@ async function run() {
   // Instantiate a rendering engine
   const renderingEngine = new RenderingEngine('myRenderingEngine');
 
-  const viewportInputArray = [
-    {
-      viewportId: viewportId1,
-      type: ViewportType.PLANAR,
-      element: element1,
-      defaultOptions: {
-        orientation: Enums.OrientationAxis.AXIAL,
-        background: [0, 0, 0],
+  const viewportInputArray: Parameters<typeof renderingEngine.setViewports>[0] =
+    [
+      {
+        viewportId: viewportId1,
+        type: ViewportType.PLANAR,
+        element: element1,
+        defaultOptions: {
+          orientation: Enums.OrientationAxis.AXIAL,
+          background: [0, 0, 0],
+        },
       },
-    },
-    {
-      viewportId: viewportId2,
-      type: ViewportType.PLANAR,
-      element: element2,
-      defaultOptions: {
-        orientation: Enums.OrientationAxis.SAGITTAL,
-        background: [0, 0, 0],
+      {
+        viewportId: viewportId2,
+        type: ViewportType.PLANAR,
+        element: element2,
+        defaultOptions: {
+          orientation: Enums.OrientationAxis.SAGITTAL,
+          background: [0, 0, 0],
+        },
       },
-    },
-    {
-      viewportId: viewportId3,
-      type: ViewportType.PLANAR,
-      element: element3,
-      defaultOptions: {
-        orientation: Enums.OrientationAxis.CORONAL,
-        background: [0, 0, 0],
+      {
+        viewportId: viewportId3,
+        type: ViewportType.PLANAR,
+        element: element3,
+        defaultOptions: {
+          orientation: Enums.OrientationAxis.CORONAL,
+          background: [0, 0, 0],
+        },
       },
-    },
-  ];
+    ];
 
   renderingEngine.setViewports(viewportInputArray);
 

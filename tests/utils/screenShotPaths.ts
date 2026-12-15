@@ -2,14 +2,10 @@
  * Paths to the screenshots of the tests.
  */
 const screenShotPaths = {
-  renderingPipelinesCPU: {
-    cpuRendering: 'stackManipulation-cpuRendering.png',
-  },
   renderingPipelines: {
-    preferSizeOverAccuracy1: 'preferSizeOverAccuracy1.png',
-    preferSizeOverAccuracy2: 'preferSizeOverAccuracy2.png',
-    norm16Texture1: 'norm16Texture1.png',
-    norm16Texture2: 'norm16Texture2.png',
+    axial: 'axial.png',
+    sagittal: 'sagittal.png',
+    cpu: '../stackAPI.spec.ts/resetViewport.png',
   },
   stackBasic: {
     viewport: 'viewport.png',
@@ -77,8 +73,10 @@ const screenShotPaths = {
     centerRightBottom: '../../stackPosition.spec.ts/centerRightBottom.png',
     leftBottom: '../../stackPosition.spec.ts/leftBottom.png',
     rightBottom: '../../stackPosition.spec.ts/rightBottom.png',
-    leftTopHalfWideShort: '../../stackPosition.spec.ts/leftTopHalfWideShort.png',
-    leftTopHalfNarrowTall: '../../stackPosition.spec.ts/leftTopHalfNarrowTall.png',
+    leftTopHalfWideShort:
+      '../../stackPosition.spec.ts/leftTopHalfWideShort.png',
+    leftTopHalfNarrowTall:
+      '../../stackPosition.spec.ts/leftTopHalfNarrowTall.png',
     leftTopHalf: '../../stackPosition.spec.ts/leftTopHalf.png',
     rightTopHalf: '../../stackPosition.spec.ts/rightTopHalf.png',
     leftBottomHalf: '../../stackPosition.spec.ts/leftBottomHalf.png',
@@ -122,6 +120,7 @@ const screenShotPaths = {
     linearSplineROI: 'linearSplineROI.png',
     bsplineROI: 'bsplineROI.png',
     splinesOnSegmentTwo: 'splinesOnSegmentTwo.png',
+    dashedSplines: 'dashedSplines.png',
   },
   surfaceRendering: {
     viewport: 'surfaceRendering.png',
@@ -327,6 +326,7 @@ const screenShotPaths = {
     cpuBrush: 'cpu-brush.png',
   },
   labelmapOverlapNext: {
+    active: 'active.png',
     viewport: 'viewport.png',
   },
   labelmapSliceRenderingNext: {
@@ -341,17 +341,13 @@ const screenShotPaths = {
     setVoi: '../../stackAPI.spec.ts/setVoiRange.png',
     nextImage: '../../stackAPI.spec.ts/nextImage.png',
     flipH: '../../stackAPI.spec.ts/flipH.png',
-    // Next rotation diverges from legacy by ~15% (rotation pivot/origin
-    // differs between PlanarViewport and legacy StackViewport). Skip the
-    // GPU rotate test by routing it at a next-only placeholder baseline.
-    rotate: 'rotate.png',
+    rotate: '../../stackAPI.spec.ts/rotateAbsolute150.png',
     invert: '../../stackAPI.spec.ts/invert.png',
     reset: '../../stackAPI.spec.ts/resetViewport.png',
     cpuSetVoi: '../../stackAPI.spec.ts/setVoiRange.png',
     cpuNextImage: '../../stackAPI.spec.ts/nextImage.png',
     cpuFlipH: '../../stackAPI.spec.ts/flipH.png',
-    // CPU rotation also diverges; the test is skipped at the spec level for
-    // now so this baseline is intentionally unused.
+    // With rotation the canvas sampler rounds edge pixels differently.
     cpuRotate: 'cpu-rotate.png',
     cpuInvert: '../../stackAPI.spec.ts/invert.png',
     cpuReset: '../../stackAPI.spec.ts/resetViewport.png',

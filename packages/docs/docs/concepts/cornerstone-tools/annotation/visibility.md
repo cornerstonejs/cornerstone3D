@@ -25,7 +25,7 @@ individual eyes. To update a list on a change, subscribe to the view.
 
 ```ts
 function refresh() {
-  for (const { target, eye, visible, wouldDraw, reason } of view.list('measurement')) {
+  for (const { target, eye, visible, wouldDraw, reason } of view.list('annotation')) {
     console.log(target.annotationUID, eye, visible, wouldDraw, reason);
   }
 }

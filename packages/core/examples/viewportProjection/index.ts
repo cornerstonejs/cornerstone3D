@@ -2,7 +2,8 @@ import type {
   PlanarViewport,
   ProjectionPosition,
   ProjectionScale,
-  ProjectionSnapshot,
+  ProjectionFraming,
+  ProjectionSnapshot as Snapshot,
   Types,
   VolumeViewport3D,
 } from '@cornerstonejs/core';
@@ -44,6 +45,7 @@ const projectionInfo = new Map<string, HTMLPreElement>();
 let projectionUpdateCount = 0;
 let lastProjectionAction = 'initial load';
 
+type ProjectionSnapshot = Snapshot<unknown, ProjectionFraming<unknown>>;
 type CanvasSizedProjectionSnapshot = ProjectionSnapshot & {
   canvasHeight?: number;
   canvasWidth?: number;
@@ -152,6 +154,12 @@ function formatScale(scale?: ProjectionScale): string {
     return `${scale.kind} (${formatNumber(scale.value)})`;
   }
 
+  if (scale.kind === 'signal') {
+    return (
+      'signal (' + formatNumber(scale.samplesPerCanvasPixel) + ' samples/px)'
+    );
+  }
+
   if (scale.kind === 'physical') {
     return `${scale.kind} (${formatNumber(scale.mmPerCanvasPixel)} mm/px)`;
   }
@@ -169,6 +177,13 @@ function formatPosition(position?: ProjectionPosition): string {
 
   if (position.kind === 'focalPoint') {
     return `${position.kind} ${formatPoint(position.worldPoint)}`;
+  }
+
+  if (position.kind === 'mediaPoint') {
+    return 'media point ' + formatPoint(position.mediaPoint);
+  }
+  if (position.kind === 'signalPoint') {
+    return 'signal sample ' + position.sampleIndex;
   }
 
   if (position.kind === 'imagePoint') {

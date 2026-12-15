@@ -6,6 +6,7 @@ import {
   init,
   utilities,
   type PlanarViewport,
+  type Types,
 } from '@cornerstonejs/core';
 import {
   BrushTool,
@@ -13,7 +14,10 @@ import {
   LengthTool,
   ToolGroupManager,
   addTool,
+  batch,
   display,
+  setReadOnly,
+  hotkeys,
   init as initTools,
   segmentation,
   utilities as toolUtilities,
@@ -24,12 +28,19 @@ const lesion = { segmentationId: 'lesion', segmentIndex: 1 };
 const history = utilities.HistoryMemo.DefaultHistoryMemo;
 
 /** Two independent panes, one source, one labelmap. No server or DICOM data required. */
-export async function mountExample(root: HTMLElement) {
+export async function mountExample(
+  root: HTMLElement,
+  renderBackend?: Types.EffectiveRenderBackend
+) {
   init();
   initTools();
   const study = createStudy();
   const { displaySetId, imageIds } = study;
   const engine = new RenderingEngine('compare');
+  const unbind = hotkeys.bind(root);
+  const unsubscribe: Array<() => void> = [];
+  let active = 'left';
+  const current = () => engine.getViewport<PlanarViewport>(active);
   const tools = ToolGroupManager.createToolGroup('read');
   for (const tool of [LengthTool, BrushTool]) addTool(tool);
   tools.addTool(LengthTool.toolName);
@@ -56,6 +67,11 @@ export async function mountExample(root: HTMLElement) {
 
   async function makePane(id: string, dimensionGroupNumber: number) {
     const element = get<HTMLDivElement>(id);
+    const select = () => {
+      active = id;
+      update();
+    };
+    element.onfocus = element.onmousedown = element.ontouchstart = select;
     engine.enableElement({
       viewportId: id,
       type: Core.ViewportType.PLANAR,
@@ -68,7 +84,7 @@ export async function mountExample(root: HTMLElement) {
       displaySetId,
       options: {
         role: 'source',
-        renderBackend: Core.RenderBackends.GPU,
+        renderBackend,
         orientation: Core.OrientationAxis.AXIAL,
         sliceFirst: false,
       },
@@ -101,7 +117,7 @@ export async function mountExample(root: HTMLElement) {
           .filter((item) => item.target.annotationUID && item.wouldDraw).length
       );
     };
-    view.subscribe(refresh);
+    unsubscribe.push(view.subscribe(refresh));
     refresh();
     return view;
   }
@@ -125,36 +141,46 @@ export async function mountExample(root: HTMLElement) {
 
   const share = get<HTMLInputElement>('share');
   share.onchange = () =>
-    display.update({
-      scope: { measurement: share.checked ? ['displaySet'] : null },
+    batch(() => {
+      const rule = share.checked
+        ? { displaySet: 'same' as const }
+        : { displaySet: 'same' as const, dimensionGroup: 'same' as const };
+      for (const view of [left, right])
+        view.configure({ scope: { annotation: rule } });
     });
   const lock = get('lock');
   const readOnly = get<HTMLInputElement>('read-only');
-  lock.onclick = () => display.setLocked(lesion, !left.inspect(lesion).locked);
-  readOnly.onchange = () => display.setReadOnly(lesion, readOnly.checked);
-  get('accept').onclick = () => left.preview.accept();
-  get('reject').onclick = () => left.preview.reject();
+  lock.onclick = () => {
+    const item = segmentation
+      .get(lesion.segmentationId)
+      ?.segment(lesion.segmentIndex);
+    if (item?.isLocked) item.unlock();
+    else item?.lock();
+  };
+  readOnly.onchange = () => setReadOnly(lesion, readOnly.checked);
+  get('accept').onclick = () => segmentation.getPreview(current())?.accept();
+  get('reject').onclick = () => segmentation.getPreview(current())?.reject();
   get('undo').onclick = () => history.undo();
   get('redo').onclick = () => history.redo();
   function update() {
-    const item = left.inspect(lesion);
+    const item = display.forViewport(current()).inspect(lesion);
     if (!item) return;
     lock.textContent = item.locked ? 'Unlock segment' : 'Lock segment';
     lock.disabled = readOnly.checked = item.readOnly;
     get('undo').disabled = !history.canUndo;
     get('redo').disabled = !history.canRedo;
-    get('accept').disabled =
-      !left.preview.pending || item.readOnly || item.locked;
-    get('reject').disabled = !left.preview.pending;
+    const preview = segmentation.getPreview(current());
+    get('accept').disabled = !preview || item.readOnly || item.locked;
+    get('reject').disabled = !preview;
     get('status').textContent = item.readOnly
       ? 'Segment is read-only'
       : item.locked
         ? 'Segment is locked'
-        : left.preview.pending
+        : !!preview
           ? 'Preview pending'
           : 'Ready';
   }
-  left.subscribe(update);
+  unsubscribe.push(left.subscribe(update), right.subscribe(update));
   eventTarget.addEventListener(Enums.Events.UNDO_STATE_CHANGED, update);
   update();
   const resize = new ResizeObserver(() => engine.resize(true, true));
@@ -162,7 +188,10 @@ export async function mountExample(root: HTMLElement) {
   return {
     left,
     right,
+    rightViewport: engine.getViewport('right'),
     dispose() {
+      unbind();
+      unsubscribe.forEach((stop) => stop());
       resize.disconnect();
       eventTarget.removeEventListener(Enums.Events.UNDO_STATE_CHANGED, update);
       engine.destroy();

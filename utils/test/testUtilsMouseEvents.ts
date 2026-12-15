@@ -109,4 +109,18 @@ function performMouseDownAndUp(
   });
 }
 
-export { createNormalizedMouseEvent, performMouseDownAndUp };
+/** WebKit and Chromium derive opposite legacy deltas from a synthetic wheel. */
+function createWheelEvent(
+  options: WheelEventInit & { deltaY: number }
+): WheelEvent {
+  const event = new WheelEvent('wheel', options);
+  // Include the legacy values that normalizeWheel reads on a physical wheel.
+  const wheelDelta = -options.deltaY * 3;
+  Object.defineProperties(event, {
+    wheelDeltaY: { value: wheelDelta },
+    wheelDelta: { value: wheelDelta },
+  });
+  return event;
+}
+
+export { createNormalizedMouseEvent, createWheelEvent, performMouseDownAndUp };

@@ -1,3 +1,8 @@
+import {
+  getToolCandidates,
+  getToolAnnotations,
+} from '../stateManagement/annotation/toolAnnotations';
+import { allRecords } from '../stateManagement/annotation/annotationIndex';
 import { AnnotationTool } from './base';
 
 import {
@@ -12,8 +17,6 @@ import type { PlanarViewport, Types } from '@cornerstonejs/core';
 
 import {
   addAnnotation,
-  getAllAnnotations,
-  getAnnotations,
   removeAnnotation,
 } from '../stateManagement/annotation/annotationState';
 import { isAnnotationLocked } from '../stateManagement/annotation/annotationLocking';
@@ -319,7 +322,7 @@ class AdvancedMagnifyTool extends AnnotationTool {
     // reset
     this.magnifyViewportManager.dispose();
     // remove the annotations from the state for that toolGroup
-    const annotations = getAllAnnotations();
+    const annotations = allRecords();
     annotations.forEach((annotation) => {
       if (annotation.metadata.toolName === this.getToolName()) {
         removeAnnotation(annotation.annotationUID);
@@ -641,7 +644,7 @@ class AdvancedMagnifyTool extends AnnotationTool {
     const { viewport } = enabledElement;
     const { element } = viewport;
 
-    let annotations = getAnnotations(this.getToolName(), element);
+    let annotations = getToolCandidates(this.getToolName(), element);
 
     if (!annotations?.length) {
       return renderStatus;
@@ -818,7 +821,7 @@ class AdvancedMagnifyTool extends AnnotationTool {
     const canvasPoint = startPoints.canvas;
     const proximity = AdvancedMagnifyTool.TOUCH_PROXIMITY;
 
-    const annotations = (getAnnotations(this.getToolName(), element) ??
+    const annotations = (getToolAnnotations(this.getToolName(), element) ??
       []) as AdvancedMagnifyAnnotation[];
     const annotation = annotations
       .filter(
@@ -899,11 +902,8 @@ class AdvancedMagnifyTool extends AnnotationTool {
     dropdown.addEventListener('blur', () => commit(dropdown.value));
 
     dropdown.addEventListener('keydown', (evt) => {
-      const shouldCancel =
-        (evt.keyCode ?? evt.which === 27) ||
-        evt.key?.toLowerCase() === 'escape';
-
-      if (shouldCancel) {
+      if (!evt.isComposing && (evt.key === 'Escape' || evt.keyCode === 27)) {
+        evt.preventDefault();
         evt.stopPropagation();
         commit();
       }

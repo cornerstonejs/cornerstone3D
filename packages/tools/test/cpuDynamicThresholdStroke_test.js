@@ -160,7 +160,7 @@ describe('The dynamic threshold brush on a CPU viewport:', () => {
     for (const { viewportId } of labelmaps) {
       csTools3d.display
         .forViewport(renderingEngine.getViewport(viewportId))
-        .set({
+        .configure({
           collections: { [viewportId]: 'edit' },
         });
     }

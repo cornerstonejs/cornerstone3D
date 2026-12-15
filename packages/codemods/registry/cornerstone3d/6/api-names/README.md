@@ -7,23 +7,34 @@ opt-in next viewports of 5.x uses them.
 
 ## Usage
 
+[Install the versioned runner](../README.md#usage). Review the report, then
+repeat without `--dry-run` to write the changes.
+
 On code that is on a 6.0 beta already:
 
 ```sh
-npx codemod @cornerstonejs/cornerstone3d-6-api-names
+./node_modules/.bin/cornerstone-migrate --steps api-names --dry-run --json preview.json src
 ```
 
 From 5.x, with or without the opt-in next viewports, run the whole
 migration, which ends with this step:
 
 ```sh
-npx codemod @cornerstonejs/cornerstone3d-6
+./node_modules/.bin/cornerstone-migrate --dry-run --json preview.json src
 ```
 
 ## Changes
 
 The step has one file of rules per family, in `scripts/families`. A family
 that has no entry yet changes nothing.
+
+### PolySeg
+
+The step rewrites imports and re-exports of `@icr/polyseg-wasm`, including
+the `/js` and `/wasm` entry points, to `@cornerstonejs/polyseg-wasm`.
+Update direct dependencies in `package.json` and regenerate the lockfile.
+An application that imports only `@cornerstonejs/polymorphic-segmentation`
+already receives the converter package through that add-on.
 
 ### Generic names
 
@@ -484,9 +495,8 @@ counts from 1.
 
 ### Measurements, segmentations and display
 
-The tools API now has a shared `display` and a viewport binding. The step
-recognizes imported Cornerstone objects, including aliases. For example,
-with `viewport` typed as `Types.IViewport` from core, this 5.x code
+The step recognizes imported Cornerstone objects, including aliases. For
+a viewport typed as `Types.IViewport` the following calls are illustrative.
 
 ```ts
 import { annotation, segmentation } from '@cornerstonejs/tools';
@@ -495,18 +505,27 @@ annotation.locking.setAnnotationLocked(uid, true);
 segmentation.activeSegmentation.setActiveSegmentation(viewport.id, maskId);
 ```
 
-becomes
+After applying the mechanical changes **and** choosing a user lock manually,
+the viewer should use these calls.
 
 ```ts
-import { display, annotation, segmentation } from '@cornerstonejs/tools';
+import { display, annotation } from '@cornerstonejs/tools';
 display.setVisible({ annotationUID: uid }, false);
-display.setLocked({ annotationUID: uid }, true);
-display.forViewport(viewport).update({ activeSegmentationId: maskId });
+annotation.get(uid)?.lock();
+display.forViewport(viewport).configure({ activeSegmentationId: maskId });
 ```
 
-The step can move simple annotation and segment eyes, locks, styles, color,
-active segmentation, representation choices, frame queries and literal
-segmentation inputs. For `generateContourSetsFromLabelmap` the step renames the literal
+The step can move simple annotation eyes, colors, active segmentation,
+representation choices, known frame queries and literal segmentation
+inputs. Review element selectors, inherited visibility, styles that relied on
+replacement and all data protection decisions manually. Use
+`annotation.state.getAnnotations(query).length` to count stored records.
+For a pane-specific panel, start with `display.forViewport(viewport).list()`.
+Migrate legacy contour children with `annotation.state.importLegacyAnnotations`.
+Remove old `computeContourData` and `createAndAddContourSegmentationsFromClippedSurfaces`
+calls. Decide whether to keep just the geometry or explicitly store copies.
+
+For `generateContourSetsFromLabelmap` the step renames the literal
 `segmentations` field to `segmentation`. Choose a `viewport` when
 two panes show different phases. A single literal active segment moves to
 `activeSegmentIndex`. For interpolation, `configuration.preview` can move
@@ -521,17 +540,17 @@ pass just the array or the array and its options. Replace any use of
 `annotation.metadata.enabledElement` with the viewport for the current
 operation.
 
-- **Review** rewritten user locks. Choose `display.setReadOnly` for
-  restrictions that undo must respect. A shared eye describes the stored
-  setting. Use `view.inspect(target)?.wouldDraw` for a render decision.
+- **Manual** lock sites. A user `.lock()` can be undone. Load signed
+  data with `readOnly: true` or use the top-level `setReadOnly`. For a user
+  delete, check the result. For teardown use `unload`. A shared eye describes
+  the stored setting. Use `view.inspect(target)?.wouldDraw` for a render decision.
 - **Review** calls that used to attach a representation. All compatible
   panes can show the same data. Set collections and scope to constrain it.
 - **Manual** entries include unresolved viewport IDs, computed segment
   maps, ambiguous active rows, custom managers, mutable internal state,
-  and previews without an origin. For a tool-level preview check, use
-  `view.preview.pending`. Replace access to `LabelmapBaseTool.previewData`
-  with `view.preview.accept()` or `view.preview.reject()`. Create a new
-  draft with `segmentation.editSegmentMask` and `preview: true`.
+  and previews without an origin. Use `segmentation.getPreview(viewport)`
+  and call `preview.accept()` or `preview.reject()` on the returned preview.
+  Create a draft with `segmentation.editSegmentMask` and `preview: true`.
   For a tool-level Escape handler, use
   `view.cancel()`. For `createAnnotationMemo` check the edit lifecycle.
   Use the viewport instance or
@@ -746,8 +765,8 @@ then let the tool write `expected` and `metrics.json`, and read both:
 
 ```sh
 cd packages/codemods/registry/cornerstone3d/6/api-names
-npx codemod jssg test -l typescript -u --filter <family>-<rule> scripts/api-names.ts tests/typescript
-npx codemod jssg test -l tsx -u --filter <family>-<rule> scripts/api-names.ts tests/tsx
+pnpm exec codemod jssg test -l typescript -u --filter <family>-<rule> scripts/api-names.ts tests/typescript
+pnpm exec codemod jssg test -l tsx -u --filter <family>-<rule> scripts/api-names.ts tests/tsx
 ```
 
 ### 3. Run only your fixtures
@@ -791,5 +810,5 @@ From `packages/codemods`:
 
 ```sh
 node scripts/test-registry-packages.mjs --package 6/api-names
-npx codemod workflow validate -w registry/cornerstone3d/6/api-names
+pnpm --filter @cornerstonejs/codemods exec codemod workflow validate -w registry/cornerstone3d/6/api-names
 ```

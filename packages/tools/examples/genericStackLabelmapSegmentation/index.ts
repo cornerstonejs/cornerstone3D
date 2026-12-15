@@ -243,7 +243,7 @@ addButtonToToolbar({
 
     cornerstoneTools.display
       .forViewport(viewport)
-      .update({ activeSegmentationId: newSegmentationId });
+      .configure({ activeSegmentationId: newSegmentationId });
 
     updateSegmentationDropdownOptions(segmentationIds, newSegmentationId);
   },
@@ -275,7 +275,7 @@ addDropdownToToolbar({
     const name = String(nameAsStringOrNumber);
     cornerstoneTools.display
       .forViewport(viewport)
-      .update({ activeSegmentationId: name });
+      .configure({ activeSegmentationId: name });
     updateSegmentationDropdownOptions(segmentationIds, name);
   },
 });
@@ -516,10 +516,10 @@ async function run() {
 
   cornerstoneTools.display
     .forViewport(viewport)
-    .set({ collections: { ct: 'edit' } });
+    .configure({ collections: { ct: 'edit' } });
   cornerstoneTools.display
     .forViewport({ renderingEngineId, viewportId: viewportId2 })
-    .set({ collections: { mg: 'edit' } });
+    .configure({ collections: { mg: 'edit' } });
 }
 
 run();

@@ -1,6 +1,6 @@
 import { eventTarget, utilities, type Types } from '@cornerstonejs/core';
 import { Events, type SegmentationRepresentations } from '../../enums';
-import { onDetach } from '../../display/targets';
+import { onDetach } from '../records';
 import { triggerSegmentationModified } from './triggerSegmentationEvents';
 import { getSegmentation } from './getSegmentation';
 import { getSegmentationRepresentationDisplay } from './SegmentationRepresentationDisplayRegistry';

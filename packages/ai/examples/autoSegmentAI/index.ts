@@ -46,7 +46,7 @@ addToggleButtonToToolbar({
   onClick: () => {
     const currentToolConfiguration = toolGroup.getToolConfiguration(
       LabelmapSlicePropagationTool.toolName
-    );
+    ) as { enabled?: boolean };
     toolGroup.setToolConfiguration(LabelmapSlicePropagationTool.toolName, {
       ...currentToolConfiguration,
       enabled: !currentToolConfiguration.enabled,
@@ -157,7 +157,7 @@ async function updateViewport() {
 
   renderingEngine = new RenderingEngine(renderingEngineId);
 
-  const viewportInput = {
+  const viewportInput: Parameters<RenderingEngine['enableElement']>[0] = {
     viewportId,
     element: viewportContainer,
     type: ViewportType.PLANAR,

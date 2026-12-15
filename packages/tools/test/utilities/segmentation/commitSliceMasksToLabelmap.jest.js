@@ -1,3 +1,4 @@
+import { setReadOnly } from '../../../src/stateManagement/records';
 import {
   floodMask,
   commitRegion,
@@ -51,8 +52,8 @@ it('restores the actual label of every overwritten segment in one step', () => {
 it('keeps original pixels and protected neighbors intact through a shrink and undo', () => {
   const values = new Uint8Array([255, 1, 0, 0, 2, 0, 0, 0]);
   setup(values);
-  display.setReadOnly(sibling, true);
-  display.setReadOnly({ segmentationId, segmentIndex: 255 }, true);
+  setReadOnly(sibling, true);
+  setReadOnly({ segmentationId, segmentIndex: 255 }, true);
   const edit = () => volumeEdit(target, { recordHistory: true });
   const last = commitRegion(edit(), fill([0, 1, 2, 3, 4]).indices());
   expect([...values]).toEqual([255, 1, 1, 1, 2, 0, 0, 0]);

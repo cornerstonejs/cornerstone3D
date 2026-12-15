@@ -1,6 +1,6 @@
 import type { InitializedOperationData } from '../BrushStrategy';
 import StrategyCallbacks from '../../../../enums/StrategyCallbacks';
-import { previewFor } from '../../../../display/interactions';
+import { getPreview } from '../../../../display/interactions';
 
 /** Hover follows the ordinary brush path with a draft as its only writer. */
 export default {
@@ -15,7 +15,7 @@ export default {
     data.modified = !!data.draft;
   },
   [StrategyCallbacks.AcceptPreview]: (data: InitializedOperationData) =>
-    data && previewFor(data.viewport).accept(),
+    data && getPreview(data.viewport)?.accept(),
   [StrategyCallbacks.RejectPreview]: (data: InitializedOperationData) =>
-    data && previewFor(data.viewport).reject(),
+    data && getPreview(data.viewport)?.reject(),
 };

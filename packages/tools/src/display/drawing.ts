@@ -12,7 +12,7 @@ import {
   onAccessChange,
   onDetach,
   type Entry,
-} from './targets';
+} from '../stateManagement/records';
 import { canContinueEdit, modeFor } from './settings';
 
 const history = utilities.HistoryMemo.DefaultHistoryMemo;
@@ -174,8 +174,8 @@ export function canMoveNode(undo: boolean) {
 }
 
 /** Undefined means the normal history list has the next turn. */
-export function moveNode(undo: boolean) {
-  if (!drawing) return;
+export function moveNode(undo: boolean, viewport?: Types.IViewport) {
+  if (!drawing || (viewport && viewport !== drawing.viewport)) return;
   const { entry, removeNode, redo } = drawing;
   if (undo) {
     if (

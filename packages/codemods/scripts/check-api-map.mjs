@@ -236,7 +236,12 @@ reason. Fails when a name is in neither place.`);
 }
 
 const source = stepSources();
-const names = removedNames(readFileSync(apiMap, 'utf8'));
+const entries = removedNames(readFileSync(apiMap, 'utf8'));
+// One name can occur in the viewport, tools and beta migration tables.
+// Use distinct names for all three totals.
+const names = [
+  ...new Map(entries.map((entry) => [entry.code, entry])).values(),
+];
 const missing = [];
 const listed = new Set();
 let reached = 0;
@@ -248,7 +253,14 @@ for (const { code, line, section } of names) {
       (word) => (word.length > 2 || word === code) && !NOT_NAMES.has(word)
     );
 
-  if (words.some((word) => isNamed(source, word))) {
+  // The state import rule matches an entire path prefix. A mention of
+  // "annotation" in an unrelated rule does not cover a wildcard export.
+  const statePath =
+    /^@cornerstonejs\/tools\/(annotation|segmentation)\/\*$/.exec(code);
+  const covered = statePath
+    ? source.includes(`startsWith(tools + '/${statePath[1]}/')`)
+    : words.some((word) => isNamed(source, word));
+  if (covered) {
     reached += 1;
   } else if (UNREACHABLE[code]) {
     listed.add(code);
@@ -260,7 +272,7 @@ for (const { code, line, section } of names) {
 const stale = Object.keys(UNREACHABLE).filter((code) => !listed.has(code));
 
 console.log(
-  `API map: ${names.length} names of removed or replaced rows; ${reached} named by a step, ${listed.size} listed as unreachable with a reason, ${missing.length} in neither place`
+  `API map covers ${names.length} distinct names in ${entries.length} entries. ${reached} named by a step, ${listed.size} listed as unreachable with a reason, ${missing.length} in neither place.`
 );
 
 if (stale.length) {

@@ -1,3 +1,4 @@
+import { findContourBoundary } from '../../utilities/contours/region';
 import { getEnabledElement, utilities as csUtils } from '@cornerstonejs/core';
 import type { Types } from '@cornerstonejs/core';
 import { vec3 } from 'gl-matrix';
@@ -371,6 +372,15 @@ class PlanarFreehandROITool extends ContourSegmentationBaseTool {
     canvasCoords: Types.Point2,
     proximity: number
   ): boolean => {
+    if (annotation.data.contour?.holes?.length) {
+      return !!findContourBoundary(
+        annotation,
+        getEnabledElement(element).viewport,
+        canvasCoords,
+        proximity
+      );
+    }
+
     const enabledElement = getEnabledElement(element);
     const { viewport } = enabledElement;
 
@@ -690,7 +700,12 @@ class PlanarFreehandROITool extends ContourSegmentationBaseTool {
       );
       // An open contour has no area, so it needs only the calibration.
       const { calibrate: calibratedScale, area } = closed
-        ? this.getCalibratedContourArea(viewport, image, points)
+        ? this.getCalibratedContourArea(
+            viewport,
+            image,
+            points,
+            data.contour.holes
+          )
         : { calibrate: this.getContourCalibration(image, points), area: null };
 
       const statsArgs = {
@@ -752,11 +767,22 @@ class PlanarFreehandROITool extends ContourSegmentationBaseTool {
 
     const indexPoints = points.map((point) => imageData.worldToIndex(point));
 
-    const perimeter = PlanarFreehandROITool.calculateLengthInIndex(
-      calibratedScale,
-      indexPoints,
-      true
-    );
+    const perimeter =
+      PlanarFreehandROITool.calculateLengthInIndex(
+        calibratedScale,
+        indexPoints,
+        true
+      ) +
+      (annotation.data?.contour?.holes ?? []).reduce(
+        (sum, hole) =>
+          sum +
+          PlanarFreehandROITool.calculateLengthInIndex(
+            calibratedScale,
+            hole.polyline.map((p) => imageData.worldToIndex(p)),
+            true
+          ),
+        0
+      );
 
     // Rule M of #2889: a voxel belongs to this annotation when its centre is
     // within (T + T_v) / 2 of the annotation plane along the normal, and its
@@ -850,7 +876,10 @@ class PlanarFreehandROITool extends ContourSegmentationBaseTool {
           volume,
           planePoint,
           viewPlaneNormal,
-          polyline: points as Types.Point3[],
+          polyline: [
+            points,
+            ...(annotation.data?.contour?.holes ?? []).map((h) => h.polyline),
+          ],
         }),
       // Fewer than three points is not a region, and the shape rejects it.
       minimumPoints: 3,

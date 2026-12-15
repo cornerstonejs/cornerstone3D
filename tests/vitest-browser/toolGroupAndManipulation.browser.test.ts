@@ -45,7 +45,11 @@ const {
   annotation,
   cancelActiveManipulations,
 } = cornerstoneTools;
-const { Events: ToolsEvents, MouseBindings, ToolModes } = cornerstoneTools.Enums;
+const {
+  Events: ToolsEvents,
+  MouseBindings,
+  ToolModes,
+} = cornerstoneTools.Enums;
 const { Events: CoreEvents } = Enums;
 
 // ---------------------------------------------------------------------------
@@ -142,10 +146,10 @@ function dispatchMouseUpOnDocument(
   element: HTMLElement,
   canvasPoint: [number, number]
 ): void {
-  const [clientX, clientY] = clientPointFromCanvasPoint(
-    element,
-    [Math.round(canvasPoint[0]), Math.round(canvasPoint[1])]
-  );
+  const [clientX, clientY] = clientPointFromCanvasPoint(element, [
+    Math.round(canvasPoint[0]),
+    Math.round(canvasPoint[1]),
+  ]);
   document.dispatchEvent(
     new MouseEvent('mouseup', {
       bubbles: true,
@@ -175,9 +179,9 @@ interface TwoViewportToolGroupContext {
  * internally (init/addTool BEFORE createPlanarViewport -- see
  * harness/tools.ts's setupTools doc comment for why the ordering matters).
  */
-async function setupTwoViewportToolGroup(
-  toolClass: { toolName: string }
-): Promise<TwoViewportToolGroupContext> {
+async function setupTwoViewportToolGroup(toolClass: {
+  toolName: string;
+}): Promise<TwoViewportToolGroupContext> {
   cornerstoneTools.init();
   cornerstoneTools.addTool(toolClass);
 
@@ -467,19 +471,31 @@ describe('ToolGroupManager state machine', () => {
     const { a, b, toolGroup } = group;
 
     expect(
-      ToolGroupManager.getToolGroupForViewport(a.viewportId, a.renderingEngine.id)
+      ToolGroupManager.getToolGroupForViewport(
+        a.viewportId,
+        a.renderingEngine.id
+      )
     ).toBe(toolGroup);
     expect(
-      ToolGroupManager.getToolGroupForViewport(b.viewportId, b.renderingEngine.id)
+      ToolGroupManager.getToolGroupForViewport(
+        b.viewportId,
+        b.renderingEngine.id
+      )
     ).toBe(toolGroup);
 
     toolGroup.removeViewports(b.renderingEngine.id, b.viewportId);
 
     expect(
-      ToolGroupManager.getToolGroupForViewport(a.viewportId, a.renderingEngine.id)
+      ToolGroupManager.getToolGroupForViewport(
+        a.viewportId,
+        a.renderingEngine.id
+      )
     ).toBe(toolGroup);
     expect(
-      ToolGroupManager.getToolGroupForViewport(b.viewportId, b.renderingEngine.id)
+      ToolGroupManager.getToolGroupForViewport(
+        b.viewportId,
+        b.renderingEngine.id
+      )
     ).toBeUndefined();
   });
 });
@@ -672,18 +688,9 @@ describe('Manipulation tools with exact viewport-state values', () => {
       await events.waitFor(CoreEvents.IMAGE_RENDERED);
     }
 
-    // Empirically verified sign convention for this harness (see report):
-    // negative deltaY advances forward, positive deltaY scrolls backward.
-    // This is the OPPOSITE of a naive reading of
-    // packages/tools/test/StackScrollToolTool_test.js's `deltaY: 12`
-    // forward-scroll fixture, whose direction depends on the browser's
-    // legacy `wheelDelta` emulation (normalizeWheel.ts prefers
-    // `wheelDelta`/`wheelDeltaY` over `deltaY` when present); that legacy
-    // emulation differs between the Karma test's browser and this
-    // Playwright-driven headless Chromium, so the sign was confirmed by
-    // direct observation rather than assumed from the Karma fixture.
-    const FORWARD = -12;
-    const BACKWARD = 12;
+    // Same wheel convention as the StackScrollTool Karma fixture.
+    const FORWARD = 12;
+    const BACKWARD = -12;
 
     await wheelAndWait(FORWARD);
     expect(viewport.getSliceIndex()).toBe(1);
@@ -719,10 +726,9 @@ describe('Manipulation tools with exact viewport-state values', () => {
 
     // Mid-draw: the annotation already exists (LengthTool creates it on
     // mousedown) but has not been completed by a mouseup yet.
-    const midDrawAnnotations = annotation.state.getAnnotations(
-      LengthTool.toolName,
-      element
-    );
+    const midDrawAnnotations = annotation.state.getAnnotations({
+      toolName: LengthTool.toolName,
+    });
     expect(midDrawAnnotations.length).toBe(1);
 
     const canceledUID = cancelActiveManipulations(element);
@@ -735,10 +741,9 @@ describe('Manipulation tools with exact viewport-state values', () => {
     // deleted. It is left in annotation state, completed (ANNOTATION_COMPLETED
     // fires internally for a brand-new annotation), with its handles frozen
     // at their last dragged position -- not reverted to the mousedown point.
-    const afterCancelAnnotations = annotation.state.getAnnotations(
-      LengthTool.toolName,
-      element
-    );
+    const afterCancelAnnotations = annotation.state.getAnnotations({
+      toolName: LengthTool.toolName,
+    });
     expect(afterCancelAnnotations.length).toBe(1);
     expect(afterCancelAnnotations[0].annotationUID).toBe(canceledUID);
 
@@ -763,10 +768,9 @@ describe('Manipulation tools with exact viewport-state values', () => {
     mouseDrag(element, p2a, p2b);
     await rendered;
 
-    const finalAnnotations = annotation.state.getAnnotations(
-      LengthTool.toolName,
-      element
-    );
+    const finalAnnotations = annotation.state.getAnnotations({
+      toolName: LengthTool.toolName,
+    });
     expect(finalAnnotations.length).toBe(2);
 
     const newAnnotation = finalAnnotations.find(

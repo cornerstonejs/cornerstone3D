@@ -1,3 +1,4 @@
+import { bindTimeline, type Interaction } from './bridge';
 import eventTarget from '../../eventTarget';
 
 // Define Events from tools package
@@ -8,6 +9,10 @@ const Events = {
 };
 
 export type Memo = {
+  /** Optional live owners of an application step. Tools retires the entire
+   * group when any of these objects is unloaded. */
+  dependencies?: readonly object[];
+
   /**
    * Called before replay, including for every member of a group. Return false
    * for a temporary restriction, or 'retired' if the original data is gone.
@@ -63,20 +68,6 @@ export type Memoable = {
 
 type Entry = Memo | Memo[];
 
-// Returning undefined passes the request through to committed history.
-type Interaction = {
-  available(undo: boolean): boolean | undefined;
-  move(undo: boolean): boolean | undefined;
-  // A short-lived edit is kept by its owner. Only compare its position here.
-  choose?(
-    undo: boolean,
-    nextOrder: number
-  ): { allowed: boolean; move(): boolean } | undefined;
-  beforeRestore?(undo: boolean): void;
-  onPush?(): void;
-  onClear?(): void;
-};
-
 function resolveMemo(item: Memo | Memoable): Memo | undefined {
   return item && ('restoreMemo' in item ? item : item.createMemo?.());
 }
@@ -94,6 +85,7 @@ export class HistoryMemo {
   private cursor = 0;
   private depth = 0;
   private group: Memo[] = [];
+  private groupRetired = false;
   private phase: 'idle' | 'input' | 'restore' = 'idle';
   private interaction?: Interaction;
   private waiting: Array<{ run: () => void; cancel?: () => void }> = [];
@@ -102,6 +94,11 @@ export class HistoryMemo {
     this.label = label;
     this._size = size;
     this.validateSize(size);
+    bindTimeline(this, {
+      connect: (handler) => this.connect(handler),
+      mark: (edit) => this.markInteraction(edit),
+      retire: (matches) => this.retire(matches),
+    });
   }
 
   private validateSize(size: number) {
@@ -126,6 +123,7 @@ export class HistoryMemo {
     this.cursor = 0;
     this.depth = 0;
     this.group = [];
+    this.groupRetired = false;
     this.interaction?.onClear?.();
     const pending = this.waiting;
     this.waiting = [];
@@ -133,12 +131,40 @@ export class HistoryMemo {
     this.notify();
   }
 
-  /** @internal Tools use one handler while an interaction owns undo and redo. */
-  public intercept(interaction: Interaction) {
+  private connect(interaction: Interaction) {
+    if (this.interaction) {
+      throw new Error('History already has an interaction handler');
+    }
     this.interaction = interaction;
+    let active = true;
     return () => {
-      if (this.interaction === interaction) this.interaction = undefined;
+      if (active && this.interaction === interaction) {
+        this.interaction = undefined;
+      }
+      active = false;
     };
+  }
+
+  /** Remove whole actions and keep the cursor between the same surviving
+   * undo and redo entries. Never run a replay guard to discover dependencies. */
+  private retire(matches: (memo: Memo) => boolean) {
+    let cursor = 0;
+    const kept = this.entries.filter(({ entry }, index) => {
+      if (Array.isArray(entry) ? entry.some(matches) : matches(entry)) {
+        return false;
+      }
+      if (index < this.cursor) cursor++;
+      return true;
+    });
+    if (this.group.some(matches)) {
+      this.group = [];
+      this.groupRetired = true;
+    }
+    if (kept.length !== this.entries.length) {
+      this.entries = kept;
+      this.cursor = cursor;
+      this.notify();
+    }
   }
 
   public get canUndo() {
@@ -327,6 +353,7 @@ export class HistoryMemo {
     }
     const entry = this.group;
     this.group = [];
+    this.groupRetired = false;
     if (entry.length) this.append(entry, this.groupOrder);
     this.notify();
     this.flush();
@@ -349,7 +376,7 @@ export class HistoryMemo {
 
   /** @internal Give a temporary edit a place in undo order without recording
    * it in committed history. Only a new user edit invalidates redo. */
-  public markInteraction(edit = false) {
+  private markInteraction(edit = false) {
     if (edit) {
       this.entries.length = this.cursor;
       this.interaction?.onPush?.();
@@ -365,7 +392,7 @@ export class HistoryMemo {
 
   /** Record a change. An empty group never evicts a step or clears redo. */
   public push(item: Memo | Memoable): Memo | undefined {
-    if (this.phase === 'restore' || !this._size) return;
+    if (this.phase === 'restore' || !this._size || this.groupRetired) return;
     const memo = resolveMemo(item);
     if (!memo) return;
     if (this.depth) {

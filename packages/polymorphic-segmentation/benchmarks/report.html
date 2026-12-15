@@ -1,0 +1,1314 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>PolySeg benchmarks · Cornerstone3D</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: light-dark(#f9fafb, #10191e);
+        --ink: light-dark(#142d39, #e6f2f5);
+        --detail: light-dark(#516575, #a4bec9);
+        --accent: light-dark(#096b71, #74d4c5);
+        --surface: light-dark(#edf3f4, #17272e);
+        --line: light-dark(#dce4e9, #30464e);
+        --alert: light-dark(#a13420, #ffad89);
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--ink);
+        font:
+          15px/1.5 system-ui,
+          sans-serif;
+      }
+      main {
+        max-width: 1240px;
+        margin: auto;
+        padding: clamp(16px, 4vw, 52px);
+      }
+      h1 {
+        margin: 0;
+        font-size: clamp(26px, 5vw, 38px);
+        line-height: 1.2;
+        letter-spacing: -0.03em;
+      }
+      h2 {
+        margin: 24px 0 4px;
+        font-size: 19px;
+      }
+      p {
+        margin: 6px 0 14px;
+        color: var(--detail);
+        max-width: 96ch;
+      }
+      header > span {
+        color: var(--accent);
+        display: block;
+        font-weight: 600;
+        margin-bottom: 8px;
+      }
+      #status {
+        font-weight: 600;
+        color: var(--accent);
+      }
+      #status.error {
+        color: var(--alert);
+      }
+      nav,
+      #controls {
+        display: flex;
+        gap: 8px;
+        flex-wrap: wrap;
+        margin: 20px 0;
+      }
+      button,
+      select,
+      input {
+        font: inherit;
+        color: inherit;
+        border: 1px solid var(--line);
+        border-radius: 7px;
+        background: var(--bg);
+        min-height: 40px;
+        padding: 6px 12px;
+        max-width: 100%;
+      }
+      button,
+      select {
+        cursor: pointer;
+      }
+      button[aria-pressed='true'] {
+        color: var(--bg);
+        background: var(--ink);
+        border-color: var(--ink);
+      }
+      button:hover,
+      button:focus-visible {
+        border-color: var(--accent);
+      }
+      #controls {
+        align-items: end;
+        gap: 14px;
+      }
+      label {
+        color: var(--detail);
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        max-width: 100%;
+        gap: 4px;
+        min-width: 0;
+        font-size: 13px;
+      }
+      input,
+      select {
+        min-width: 0;
+        width: 100%;
+        color: var(--ink);
+        font-size: 15px;
+      }
+      table {
+        border-collapse: collapse;
+        width: 100%;
+        font-size: 14px;
+        font-variant-numeric: tabular-nums;
+      }
+      .scroll {
+        overflow-x: auto;
+      }
+      td,
+      th {
+        text-align: right;
+        white-space: nowrap;
+        padding: 11px 10px;
+        border-bottom: 1px solid var(--line);
+      }
+      th {
+        color: var(--detail);
+        font-size: 13px;
+        font-weight: 500;
+        background: var(--surface);
+      }
+      th:first-child,
+      td:first-child {
+        text-align: left;
+      }
+      td:first-child {
+        font-weight: 500;
+      }
+      tr:hover {
+        background: var(--surface);
+      }
+      td button {
+        padding: 0;
+        background: none;
+        border: none;
+        color: var(--accent);
+        font-weight: 500;
+        min-height: 24px;
+      }
+      td button:hover {
+        text-decoration: underline;
+      }
+      td strong {
+        font-weight: 600;
+      }
+      td[data-share] {
+        background: linear-gradient(
+          to right,
+          color-mix(in srgb, var(--accent) 14%, transparent) var(--share),
+          transparent var(--share)
+        );
+      }
+      .caution,
+      .pair.slower td:nth-child(4) {
+        color: var(--alert);
+      }
+      .pair button {
+        display: block;
+        text-align: left;
+        font-weight: 600;
+        width: 100%;
+        min-height: 44px;
+        color: var(--ink);
+      }
+      .pair button small {
+        display: block;
+        color: var(--detail);
+        font-size: 12px;
+        font-weight: 400;
+        margin-top: 2px;
+      }
+      .pair td:nth-child(2),
+      .pair td:nth-child(3) {
+        width: 18%;
+        min-width: 85px;
+        background: linear-gradient(
+            to right,
+            currentColor var(--width),
+            var(--line) var(--width)
+          )
+          center bottom 9px / calc(100% - 20px) 4px no-repeat;
+        padding-bottom: 20px;
+      }
+      .pair td:nth-child(2) {
+        color: var(--detail);
+      }
+      .pair td:nth-child(3),
+      .pair td:nth-child(4) {
+        font-weight: 600;
+        color: var(--accent);
+      }
+      .pair td:nth-child(4),
+      .pair td:nth-child(5) {
+        width: 14%;
+      }
+      .sample-detail {
+        white-space: normal;
+        background: var(--surface);
+        padding: 16px;
+        overflow-wrap: anywhere;
+        max-width: 300px;
+      }
+      .sample-detail p {
+        max-width: 100%;
+      }
+      .sample-detail td {
+        background: var(--bg);
+      }
+      .sample-detail table {
+        margin: 10px 0;
+      }
+      .key {
+        font-weight: 600;
+        color: var(--ink);
+      }
+      .detail td {
+        white-space: normal;
+        background: var(--surface);
+        padding: 14px 18px;
+      }
+      .detail p {
+        overflow-wrap: anywhere;
+      }
+      .detail th,
+      .detail td {
+        white-space: nowrap;
+        padding: 7px;
+      }
+      .meta {
+        margin-top: 30px;
+        color: var(--detail);
+        font-size: 13px;
+        overflow-wrap: anywhere;
+      }
+      .meta summary {
+        cursor: pointer;
+      }
+      .meta p {
+        margin-bottom: 3px;
+      }
+      @media (max-width: 600px) {
+        td,
+        th {
+          padding: 10px 7px;
+        }
+        td button {
+          white-space: normal;
+          text-align: left;
+          overflow-wrap: anywhere;
+          min-width: 135px;
+          min-height: 42px;
+        }
+        input,
+        select {
+          font-size: 16px;
+        }
+      }
+      @media (max-width: 650px) {
+        .pair td:nth-child(5),
+        .pairs th:nth-child(5) {
+          display: none;
+        }
+        .pair button {
+          min-width: 0;
+        }
+        .pair td:first-child {
+          min-width: 94px;
+          white-space: normal;
+        }
+        .pair td:nth-child(2),
+        .pair td:nth-child(3) {
+          min-width: 0;
+        }
+        .pairs td,
+        .pairs th {
+          font-size: 12px;
+          padding-left: 4px;
+          padding-right: 4px;
+        }
+        .pair td {
+          white-space: normal;
+        }
+        .pairs {
+          table-layout: fixed;
+        }
+        .pairs th:first-child {
+          width: 36%;
+        }
+        .pairs th:nth-child(2),
+        .pairs th:nth-child(3) {
+          width: 22%;
+        }
+        .pairs th:nth-child(4) {
+          width: 20%;
+        }
+        .pair td {
+          overflow-wrap: anywhere;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <span>Cornerstone3D / PolySeg</span>
+        <h1>Conversion benchmarks</h1>
+        <p id="machine"></p>
+        <div id="status" role="status"></div>
+      </header>
+      <nav aria-label="Results"></nav>
+      <section id="controls" aria-label="Timing filters"></section>
+      <section id="view" aria-live="polite"></section>
+      <details class="meta">
+        <summary>Run details</summary>
+        <div id="metadata"></div>
+      </details>
+    </main>
+    <script type="application/json" id="measurements">
+      <!-- POLYSEG_DATA -->
+    </script>
+    <script>
+      const payload = document
+        .querySelector('#measurements')
+        .textContent.trim();
+      if (payload.startsWith('<')) {
+        document.querySelector('#machine').textContent =
+          'This is the benchmark report template. Generate a report from saved results in the polymorphic-segmentation package.';
+        document.querySelector('#view').textContent =
+          'pnpm benchmark:report --input benchmarks/baseline/release.json.gz --output report.html';
+        document.querySelector('.meta').hidden = true;
+      } else {
+        const { run, profile, before, portability } = JSON.parse(payload);
+        const sets = profile ? [run, profile] : [run];
+        const $ = (selector) => document.querySelector(selector);
+        const fmt = (x) =>
+          x == null
+            ? '—'
+            : x.toLocaleString('en-US', { maximumFractionDigits: 3 });
+        const mib = (bytes) => (bytes == null ? '—' : fmt(bytes / 1048576));
+        const view = $('#view');
+        const controls = $('#controls');
+        function node(tag, text, parent) {
+          const e = document.createElement(tag);
+          if (text != null) e.textContent = text;
+          if (parent) parent.append(e);
+          return e;
+        }
+        function table(columns, parent = view) {
+          const holder = node('div', null, parent);
+          holder.className = 'scroll';
+          const t = node('table', null, holder);
+          const head = t.createTHead().insertRow();
+          columns.forEach((name) => {
+            node('th', name, head).scope = 'col';
+          });
+          const body = t.createTBody();
+          return (...values) => {
+            const row = body.insertRow();
+            values.forEach((value) => {
+              const cell = row.insertCell();
+              if (value instanceof Node) cell.append(value);
+              else cell.textContent = value;
+            });
+            return row;
+          };
+        }
+        function menu(name, options) {
+          const label = node('label', name, controls);
+          const select = node('select', null, label);
+          options.forEach((x) => select.add(new Option(x, x)));
+          return select;
+        }
+        function tests(data) {
+          return data.results.flatMap((result) => {
+            const config = data.scenarios.find((s) => s.path === result.path);
+            return result.tests.map((test) => ({
+              test,
+              result,
+              kind: config.kind || 'fixture',
+            }));
+          });
+        }
+        const rows = tests(run);
+        const failures = sets.flatMap((s) =>
+          s.results.flatMap((r) => r.issues.map((x) => r.path + ' · ' + x))
+        );
+        const comparisons = run.comparison?.rows ?? [];
+        const warnings = run.comparison?.warnings ?? [];
+        function duration(time) {
+          const seconds = Math.round(time);
+          return seconds > 59
+            ? Math.floor(seconds / 60) + 'm ' + (seconds % 60) + 's'
+            : fmt(time) + 's';
+        }
+        function browserName(data) {
+          const browser = {
+            chrome: 'Chrome',
+            chromium: 'Chromium',
+            msedge: 'Edge',
+            firefox: 'Firefox',
+            webkit: 'WebKit',
+          };
+          return (
+            (browser[data.channel ?? 'chrome'] ?? data.channel) +
+            ' ' +
+            data.browser
+          );
+        }
+        function inputName(path) {
+          if (path.startsWith('points-'))
+            return fmt(Number(path.slice(7))) + ' points';
+          if (path.startsWith('dense-'))
+            return fmt(Number(path.slice(6))) + ' points, dense rings';
+          if (path.startsWith('volume-')) return path.slice(7) + '³ volume';
+          if (path.startsWith('labels-'))
+            return path.slice(7) + (path === 'labels-1' ? ' label' : ' labels');
+          return path;
+        }
+        $('#machine').textContent = [
+          run.implementation,
+          run.cpu,
+          browserName(run),
+          run.started.slice(0, 10),
+        ].join(' · ');
+        $('#status').textContent = failures.length
+          ? failures.join(' · ')
+          : rows.length +
+            ' cases passed across ' +
+            run.results.length +
+            ' inputs · ' +
+            duration(run.seconds);
+        if (before) {
+          document.title = 'PolySeg before and after · Cornerstone3D';
+          $('h1').textContent = 'PolySeg before and after';
+          const matches = comparisons.filter((c) => c.valid).length;
+          const samples = rows.reduce(
+            (n, r) => n + r.test.samples.length + 1,
+            0
+          );
+          if (!failures.length)
+            $('#status').textContent =
+              matches +
+              ' of ' +
+              comparisons.length +
+              ' outputs match · ' +
+              samples +
+              ' calls over ' +
+              run.results.length +
+              ' inputs · Suite time ' +
+              duration(before.seconds) +
+              ' → ' +
+              duration(run.seconds);
+          if (matches !== comparisons.length) $('#status').className = 'error';
+          node(
+            'p',
+            'Before · ' +
+              before.cpu +
+              ' · ' +
+              browserName(before) +
+              ' · WASM SHA-256 ' +
+              before.wasm,
+            $('#metadata')
+          );
+          node('p', 'Before worker SHA-256 ' + before.worker, $('#metadata'));
+        }
+        if (failures.length) $('#status').className = 'error';
+        for (const data of sets) {
+          const meta = $('#metadata');
+          node(
+            'p',
+            data.implementation +
+              ' · ' +
+              data.started +
+              ' · ' +
+              data.cpu +
+              ' · ' +
+              data.arch +
+              ' · ' +
+              browserName(data),
+            meta
+          );
+          node(
+            'p',
+            'Base ' + data.revision + (data.dirty ? ' with local changes' : ''),
+            meta
+          );
+          node('p', 'WASM SHA-256 ' + data.wasm, meta);
+          node('p', 'Worker SHA-256 ' + data.worker, meta);
+        }
+        node('p', 'Frozen ICR revision ' + run.reference, $('#metadata'));
+        if (run.comparison)
+          node(
+            'p',
+            'Comparison with ' +
+              run.comparison.implementation +
+              ' · ' +
+              run.comparison.started,
+            $('#metadata')
+          );
+
+        function stageTable(stages, parent) {
+          const add = table(
+            ['Stage', 'Median ms', 'First ms', 'MAD ms', 'P95 ms'],
+            parent
+          );
+          for (const [name, stage] of Object.entries(stages))
+            add(
+              name,
+              fmt(stage.median),
+              fmt(stage.first),
+              fmt(stage.mad),
+              fmt(stage.p95)
+            );
+        }
+        function shade(cell, value, max) {
+          if (Number.isFinite(value) && max > 0) {
+            cell.dataset.share = '';
+            cell.style.setProperty('--share', (100 * value) / max + '%');
+          }
+        }
+        function files() {
+          const metric = menu('Time in milliseconds', [
+            'Warm median',
+            'First call',
+            'Warm MAD',
+          ]);
+          const files = run.results.filter((r) => r.path.endsWith('.dat'));
+          const choice =
+            files.length > 1
+              ? menu('Contour file', ['All files', ...files.map((x) => x.path)])
+              : null;
+          if (choice && matchMedia('(max-width: 680px)').matches) {
+            choice.value =
+              files.find((x) => x.path === 'BODY.dat')?.path ?? files[0].path;
+          }
+          const volumes = run.results.filter((r) => r.path.endsWith('.nii.gz'));
+          const names = {
+            convertContourRoiToSurface: 'Contour → surface',
+            convertContourRoiToLabelmap: 'Contour → mask',
+            convertLabelmapToSurface: 'Mask → surface',
+            convertSurfaceToLabelmap: 'Surface → mask',
+            convertContourRoiToRibbon: 'Contour → ribbon',
+            convertRibbonToLabelmap: 'Ribbon → mask',
+            'worker.convertContourToSurface': 'Contour → surface',
+            'worker.convertContourToVolumeLabelmap': 'Contour → mask',
+            'worker.convertLabelmapToSurface': 'Mask → surface',
+            'worker.convertSurfaceToVolumeLabelmap': 'Surface → mask',
+          };
+          function update() {
+            view.replaceChildren();
+            const key = ['median', 'first', 'mad'][metric.selectedIndex];
+            const contours = choice?.selectedIndex
+              ? files.filter((x) => x.path === choice.value)
+              : files;
+            function value(r, name) {
+              return r.tests.find((t) => t.name === name)?.[key];
+            }
+            for (const worker of [false, true]) {
+              if (
+                !contours.length ||
+                (worker && run.implementation === 'profile')
+              )
+                continue;
+              node('h2', worker ? 'Cornerstone worker' : 'Direct WASM', view);
+              if (worker)
+                node(
+                  'p',
+                  'The worker fills contour slices directly in JavaScript. Native contour rasterization builds a surface first. The two masks can differ.',
+                  view
+                );
+              else
+                node(
+                  'p',
+                  contours.length > 1
+                    ? 'Shading compares the files within each row. Each column starts in a fresh browser.'
+                    : 'All values are in milliseconds. Module initialization is timed separately.',
+                  view
+                );
+              const add = table(['Conversion', ...contours.map((r) => r.path)]);
+              for (const [name, label] of Object.entries(names)) {
+                if (name.startsWith('worker.') !== worker) continue;
+                const numbers = contours.map((r) => value(r, name));
+                const row = add(label, ...numbers.map(fmt));
+                if (contours.length > 1)
+                  numbers.forEach((x, i) =>
+                    shade(row.cells[i + 1], x, Math.max(...numbers))
+                  );
+              }
+            }
+            if (volumes.length) {
+              node('h2', 'NIfTI labelmaps to surfaces', view);
+              const includeWorker = run.implementation !== 'profile';
+              const add = table([
+                'Input',
+                'Grid',
+                'Labels',
+                'All selected',
+                'First label',
+                ...(includeWorker ? ['Worker · first label'] : []),
+              ]);
+              for (const r of volumes) {
+                const combined = value(r, 'convertLabelmapToSurface');
+                add(
+                  r.path,
+                  r.dimensions.join(' × '),
+                  r.iso.join(', '),
+                  fmt(combined),
+                  fmt(value(r, 'convertLabelmapToSurface.single') ?? combined),
+                  ...(includeWorker
+                    ? [fmt(value(r, 'worker.convertLabelmapToSurface'))]
+                    : [])
+                );
+              }
+            }
+          }
+          metric.onchange = update;
+          if (choice) choice.onchange = update;
+          update();
+        }
+        function compare() {
+          const baseline = tests(before);
+          const items = rows.map(({ test, result, kind }, i) => {
+            const old = baseline.find(
+              ({ test: t, result: r }) =>
+                r.path === result.path && t.name === test.name
+            );
+            const group = test.name.split('.')[0];
+            const layer =
+              { worker: 'Worker', addon: 'Add-on', probe: 'Transport' }[
+                group
+              ] ?? 'WASM';
+            return {
+              path: result.path,
+              kind,
+              layer,
+              test,
+              old: old.test,
+              valid: comparisons[i].valid,
+            };
+          });
+          const layer = menu('Path', [
+            'All paths',
+            ...new Set(items.map((t) => t.layer)),
+          ]);
+          const filter = menu('Show', [
+            'All operations',
+            'Slower',
+            'Faster',
+            'Different outputs',
+          ]);
+          const metric = menu('Statistic', [
+            'Warm median',
+            'First call',
+            'Warm p95',
+          ]);
+          const sort = menu('Sort by', [
+            'Time saved',
+            'Slowest after',
+            'Speedup',
+            'Input order',
+          ]);
+          const search = node('input', null, node('label', 'Find', controls));
+          search.type = 'search';
+          search.placeholder = 'Input or operation';
+          const labels = {
+            convertContourRoiToSurface: 'Contour → surface',
+            convertContourRoiToRibbon: 'Contour → ribbon',
+            convertContourRoiToLabelmap: 'Contour → labelmap',
+            convertSurfaceToLabelmap: 'Surface → labelmap',
+            convertRibbonToLabelmap: 'Ribbon → labelmap',
+            convertLabelmapToSurface: 'Labelmap → surface',
+            'convertLabelmapToSurface.single': 'One label → surface',
+            'worker.convertContourToSurface': 'Contour → surface',
+            'worker.convertContourToVolumeLabelmap': 'Contour → volume fill',
+            'worker.convertLabelmapToSurface': 'One label → surface',
+            'worker.convertSurfaceToVolumeLabelmap': 'Surface → labelmap',
+            'worker.convertSurfacesToVolumeLabelmap':
+              'Merge surfaces → labelmap',
+            'worker.allLabels': 'All labels → surfaces',
+            'addon.computeSurfaceData': 'Compute and cache surfaces',
+            'addon.editAndCut': 'Edit and cut contours',
+          };
+          const time = (n) =>
+            n >= 1000 ? (n / 1000).toFixed(2) + ' s' : fmt(n) + ' ms';
+          const ratio = (n) =>
+            n == null ? '—' : n.toFixed(n >= 100 ? 1 : 2) + '×';
+          function update() {
+            view.replaceChildren();
+            const key = ['median', 'first', 'p95'][metric.selectedIndex];
+            const query = search.value.toLowerCase().trim();
+            const list = items.flatMap((item) => {
+              const { old, test, valid } = item;
+              const a = old[key],
+                b = test[key];
+              const name = labels[test.name] ?? test.name;
+              if (
+                a == null ||
+                b == null ||
+                (layer.selectedIndex && item.layer !== layer.value) ||
+                ![true, valid && b > a, valid && b < a, !valid][
+                  filter.selectedIndex
+                ] ||
+                ![item.path, inputName(item.path), test.name, name, item.kind]
+                  .join(' ')
+                  .toLowerCase()
+                  .includes(query)
+              )
+                return [];
+              return [
+                {
+                  ...item,
+                  name,
+                  a,
+                  b,
+                  delta: valid ? a - b : null,
+                  speed: valid && b > 0 ? a / b : null,
+                },
+              ];
+            });
+            const order = ['delta', 'b', 'speed'][sort.selectedIndex];
+            if (order)
+              list.sort(
+                (a, b) => (b[order] ?? -Infinity) - (a[order] ?? -Infinity)
+              );
+            node('h2', list.length + ' operations', view);
+            node(
+              'p',
+              [
+                'Each row compares the same input and operation. Bars share a scale within each row.',
+                'The ratio is before divided by after. Open a row to check the samples and variability.',
+                key === 'p95'
+                  ? 'P95 is shown only with 20 or more warm samples.'
+                  : key === 'first'
+                    ? 'Only the first call on a new worker includes its startup.'
+                    : 'First calls are excluded from warm medians.',
+              ].join(' '),
+              view
+            );
+            if (warnings.length)
+              node('p', warnings.join(' · '), view).className = 'caution';
+            if (!list.length) return;
+            const add = table([
+              'Operation',
+              'Before',
+              'After',
+              'Speedup',
+              'Time saved',
+            ]);
+            for (const item of list) {
+              const { a, b, speed, delta, name, valid, old, test, path } = item;
+              const button = node('button', name);
+              button.type = 'button';
+              button.setAttribute('aria-expanded', 'false');
+              node('small', inputName(path) + ' · ' + item.layer, button);
+              const row = add(
+                button,
+                time(a),
+                time(b),
+                valid ? ratio(speed) : 'Mismatch',
+                valid ? (delta < 0 ? '−' : '') + time(Math.abs(delta)) : '—'
+              );
+              row.closest('table').className = 'pairs';
+              row.className = 'pair';
+              if (!valid || b > a) row.classList.add('slower');
+              for (const ix of [1, 2]) {
+                row.cells[ix].style.setProperty(
+                  '--width',
+                  (100 * [a, b][ix - 1]) / Math.max(a, b, 0.001) + '%'
+                );
+              }
+              button.onclick = () => {
+                if (button.getAttribute('aria-expanded') === 'true') {
+                  row.nextElementSibling.remove();
+                  button.setAttribute('aria-expanded', 'false');
+                  return;
+                }
+                const detail = document.createElement('tr');
+                row.after(detail);
+                button.setAttribute('aria-expanded', 'true');
+                const cell = detail.insertCell();
+                cell.colSpan = 5;
+                cell.className = 'sample-detail';
+                node('strong', test.name + ' · ' + path, cell);
+                node(
+                  'p',
+                  valid
+                    ? 'Identical checked outputs'
+                    : 'Output check failed. No speedup reported.',
+                  cell
+                );
+                const sampleTable = table(
+                  ['Run', 'Warm calls', 'Median', 'MAD', 'First', 'P95'],
+                  cell
+                );
+                for (const [label, t] of [
+                  ['Before', old],
+                  ['After', test],
+                ]) {
+                  sampleTable(
+                    label,
+                    t.samples.length,
+                    time(t.median),
+                    time(t.mad),
+                    time(t.first),
+                    t.p95 == null ? '—' : time(t.p95)
+                  );
+                }
+                for (const [label, t] of [
+                  ['Before', old],
+                  ['After', test],
+                ]) {
+                  node(
+                    'p',
+                    label + ' (ms) · ' + t.samples.map(fmt).join(' · '),
+                    cell
+                  );
+                }
+                if (test.stages && old.stages) {
+                  const stages = Object.keys(test.stages).filter(
+                    (k) => old.stages[k]
+                  );
+                  if (stages.length) {
+                    const addStage = table(
+                      ['Stage (warm median)', 'Before', 'After'],
+                      cell
+                    );
+                    for (const k of stages)
+                      addStage(
+                        k,
+                        time(old.stages[k].median),
+                        time(test.stages[k].median)
+                      );
+                  }
+                }
+              };
+            }
+          }
+          for (const selector of [layer, filter, metric, sort])
+            selector.onchange = update;
+          search.oninput = update;
+          update();
+        }
+        function timings() {
+          const group = menu('Workload', [
+            'All',
+            ...new Set(rows.map((x) => x.kind)),
+          ]);
+          const search = node(
+            'input',
+            null,
+            node('label', 'Input or operation', controls)
+          );
+          search.type = 'search';
+          const order = menu('Order', [
+            'Slowest warm',
+            'Slowest first',
+            'Input order',
+          ]);
+          function update() {
+            view.replaceChildren();
+            const list = rows.filter(
+              ({ test, result, kind }) =>
+                (group.value === 'All' || kind === group.value) &&
+                (result.path + ' ' + test.name)
+                  .toLowerCase()
+                  .includes(search.value.trim().toLowerCase())
+            );
+            if (order.selectedIndex < 2) {
+              const key = order.selectedIndex ? 'first' : 'median';
+              list.sort((a, b) => b.test[key] - a.test[key]);
+            }
+            node('h2', list.length + ' operations', view);
+            node(
+              'p',
+              'Open an operation for its warm samples. The first call is separate. Only the first task on each new worker includes startup. MAD is the median absolute deviation. P95 requires at least 20 warm calls.',
+              view
+            );
+            if (comparisons.length)
+              node(
+                'p',
+                'Baseline is the ' +
+                  run.comparison.implementation +
+                  ' run. Ratio is baseline median divided by current median. ' +
+                  warnings.join(' · '),
+                view
+              );
+            if (!list.length) return;
+            const headings = [
+              'Operation',
+              'Input',
+              'Median ms',
+              'First ms',
+              'MAD ms',
+              'P95 ms',
+              'Warm n',
+            ];
+            if (comparisons.length) headings.push('Baseline ms', 'Ratio');
+            const add = table(headings);
+            for (const { test: t, result: r } of list) {
+              const b = node('button', t.name);
+              b.setAttribute('aria-expanded', 'false');
+              const cols = [
+                b,
+                r.path,
+                node('strong', fmt(t.median)),
+                fmt(t.first),
+                fmt(t.mad),
+                fmt(t.p95),
+                t.samples.length,
+              ];
+              const prev = comparisons.find(
+                (x) => x.path === r.path && x.name === t.name
+              );
+              if (comparisons.length)
+                cols.push(
+                  fmt(prev?.before),
+                  prev?.speedup == null ? '—' : fmt(prev.speedup) + '×'
+                );
+              const row = add(...cols);
+              b.onclick = () => {
+                if (b.getAttribute('aria-expanded') === 'true') {
+                  row.nextElementSibling.remove();
+                  b.setAttribute('aria-expanded', 'false');
+                  return;
+                }
+                const details = node('tr');
+                row.after(details);
+                details.className = 'detail';
+                const cell = details.insertCell();
+                cell.colSpan = headings.length;
+                b.setAttribute('aria-expanded', 'true');
+                node(
+                  'p',
+                  'Warm calls in ms · ' + t.samples.map(fmt).join(' · '),
+                  cell
+                );
+                if (r.initMs != null)
+                  node(
+                    'p',
+                    'Direct module initialization for this input · ' +
+                      fmt(r.initMs) +
+                      ' ms',
+                    cell
+                  );
+                if (t.stages) stageTable(t.stages, cell);
+                if (t.name === 'addon.editAndCut')
+                  node(
+                    'p',
+                    'toFirstSlice includes surface and currentSlice. allSlices measures the subsequent complete recut.',
+                    cell
+                  );
+                if (t.name === 'probe.convert') {
+                  const startup = r.probeStartup;
+                  node(
+                    'p',
+                    'Diagnostic worker setup · ' +
+                      fmt(startup.totalMs) +
+                      ' ms including ' +
+                      fmt(startup.importMs) +
+                      ' ms for import and ' +
+                      fmt(startup.initMs) +
+                      ' ms for WASM initialization. The real worker ran first, so the browser cache may be warm.',
+                    cell
+                  );
+                }
+                if (t.expected.hashes)
+                  node(
+                    'p',
+                    'Output SHA-256 · ' + t.expected.hashes.join(' · '),
+                    cell
+                  );
+              };
+            }
+          }
+          group.onchange = order.onchange = search.oninput = update;
+          update();
+        }
+
+        function scaling() {
+          for (const [key, title, copy] of [
+            [
+              'points',
+              'Contour density',
+              'Compare the two 100,000-point inputs. The dense case puts ten times as many points on each ring.',
+            ],
+            [
+              'volume',
+              'Volume padding',
+              'The ellipsoid stays at the same world coordinates as the surrounding volume grows. The raw worker receives the whole volume. The add-on scans it, crops the segment and caches the surface.',
+            ],
+            [
+              'labels',
+              'Label count',
+              'The same 100 objects occupy 12,500 voxels. The native call requests all labels at once. The worker receives a full volume per label. The add-on crops each label first.',
+            ],
+          ]) {
+            const inputs = run.scenarios.filter((s) => s.kind === key);
+            if (!inputs.length) continue;
+            node('h2', title, view);
+            node('p', copy, view);
+            const isProfile = run.implementation === 'profile';
+            const showAddon = key !== 'points' && !isProfile;
+            const add = table([
+              key === 'points' ? 'Points' : 'Input',
+              ...(key === 'points' ? ['Rings', 'Points / ring'] : []),
+              'Native ms',
+              ...(isProfile ? [] : ['Worker ms']),
+              ...(showAddon ? ['Add-on ms'] : []),
+            ]);
+            for (const s of inputs) {
+              const times = rows
+                .filter((x) => x.result.path === s.path)
+                .map((x) => x.test);
+              const id =
+                key === 'points'
+                  ? [fmt(s.slices * s.density), s.slices, fmt(s.density)]
+                  : [s.side ? s.side + '³' : s.labels + ' labels'];
+              add(
+                ...id,
+                fmt(times[0].median),
+                ...(isProfile
+                  ? []
+                  : [
+                      fmt(
+                        times.find((t) => t.name.startsWith('worker.'))?.median
+                      ),
+                    ]),
+                ...(showAddon
+                  ? [
+                      fmt(
+                        times.find((t) => t.name.startsWith('addon.'))?.median
+                      ),
+                    ]
+                  : [])
+              );
+            }
+          }
+        }
+
+        function memory() {
+          node('h2', 'Repeated volume extraction', view);
+          node(
+            'p',
+            'All sizes in MiB. WASM capacity includes free space. Chrome RSS is sampled every 100 ms across the browser processes and can count shared pages twice. The module stays alive during garbage collection.',
+            view
+          );
+          if (before) {
+            const paired = table([
+              'Grid',
+              'WASM before',
+              'WASM after',
+              'Peak RSS before',
+              'Peak RSS after',
+            ]);
+            for (const current of run.results.filter((r) => r.processMemory)) {
+              const old = before.results.find((r) => r.path === current.path);
+              if (old?.processMemory) {
+                const capacity = (r) =>
+                  mib(r.tests[0].memory.after.at(-1).wasmBytes);
+                paired(
+                  current.dimensions[0] + '³',
+                  capacity(old),
+                  capacity(current),
+                  mib(old.processMemory.peakBytes),
+                  mib(current.processMemory.peakBytes)
+                );
+              }
+            }
+            node('h2', 'Current run', view);
+          }
+          const add = table([
+            'Grid',
+            'Input',
+            'WASM first',
+            'WASM last',
+            'RSS before',
+            'RSS peak',
+            'Peak increase',
+            'After GC',
+          ]);
+          for (const r of run.results.filter((x) => x.processMemory)) {
+            const m = r.processMemory;
+            const a = r.tests[0].memory.after;
+            const base = m.samples[0]?.rss;
+            add(
+              r.dimensions[0] + '³',
+              mib(r.inputBytes),
+              mib(a[0].wasmBytes),
+              mib(a.at(-1).wasmBytes),
+              mib(base),
+              mib(m.peakBytes),
+              base ? mib(m.peakBytes - base) : '—',
+              mib(m.samples.at(-1)?.rss)
+            );
+            const d = node('details', null, view);
+            node(
+              'summary',
+              r.path + ' · ' + m.samples.length + ' RSS observations',
+              d
+            );
+            if (m.error) node('p', m.error, d);
+            const point = table(['Phase', 'Elapsed ms', 'RSS MiB'], d);
+            m.samples.forEach((s) => point(s.phase, s.ms, mib(s.rss)));
+          }
+        }
+
+        function geometry() {
+          const checks = run.results.find((r) => r.geometry)?.geometry;
+          if (checks) {
+            node('h2', 'Mesh agreement with frozen ICR', view);
+            node(
+              'p',
+              'Counts use the original vertex IDs. Area is in mm², enclosed volume in mm³ and symmetric vertex-set Hausdorff distance in mm. Open meshes have no reported volume.',
+              view
+            );
+            const add = table([
+              'Input',
+              'Components',
+              'Euler',
+              'Boundary edges',
+              'Zero-area faces',
+              'Area',
+              'Volume',
+              'Distance',
+            ]);
+            for (const [name, g] of Object.entries(checks)) {
+              const x = g.candidate;
+              if (x)
+                add(
+                  name,
+                  x.components,
+                  x.euler,
+                  x.boundaryEdges,
+                  x.degenerateFaces,
+                  fmt(x.area),
+                  fmt(x.volume),
+                  fmt(g.vertexHausdorff)
+                );
+            }
+          }
+          node('h2', 'Mask agreement', view);
+          node(
+            'p',
+            'The stack and volume tests use a known mask with a hole and a separate island. The other rows compare each original label with its reconstruction after smoothing and rasterization.',
+            view
+          );
+          const addMask = table(['Input', 'Dice', 'Source mm³', 'Result mm³']);
+          for (const [k, v] of Object.entries(checks ?? {}))
+            if (v.dice != null)
+              addMask(k, fmt(v.dice), fmt(v.referenceVolume), fmt(v.volume));
+          for (const v of run.results.find((r) => r.roundTrip)?.roundTrip ?? [])
+            addMask(
+              'Round trip · label ' + v.label,
+              fmt(v.dice),
+              fmt(v.referenceVolume),
+              fmt(v.volume)
+            );
+        }
+
+        function native() {
+          const measurements = tests(profile ?? run).filter(
+            (x) => x.test.stages
+          );
+          const operation = menu(
+            'Diagnostic build',
+            measurements.map((x) => x.result.path + ' · ' + x.test.name)
+          );
+          function update() {
+            view.replaceChildren();
+            const t = measurements[operation.selectedIndex].test;
+            node(
+              'h2',
+              fmt(t.median) + ' ms median in the instrumented build',
+              view
+            );
+            node(
+              'p',
+              'Stage medians are independent. Timing includes instrumentation overhead. Native bytes are sampled from the allocator at stage boundaries.',
+              view
+            );
+            const add = table([
+              'Stage',
+              'Median ms',
+              'First ms',
+              'MAD ms',
+              'Max live MiB',
+            ]);
+            const stages = Object.entries(t.stages).sort(
+              (a, b) => b[1].median - a[1].median
+            );
+            for (const [name, s] of stages) {
+              const live = t.memory.after
+                .map((x) => x.allocations?.[name]?.live)
+                .filter(Number.isFinite);
+              const row = add(
+                name,
+                fmt(s.median),
+                fmt(s.first),
+                fmt(s.mad),
+                live.length ? mib(Math.max(...live)) : '—'
+              );
+              shade(row.cells[1], s.median, t.median);
+            }
+          }
+          operation.onchange = update;
+          update();
+        }
+        function platforms() {
+          const select = menu(
+            'Browser for conversion times',
+            portability.map(browserName)
+          );
+          function update() {
+            view.replaceChildren();
+            node(
+              'p',
+              'Each browser ran the same inputs twice. The first run verified that the SIMD kernel loaded. The second deliberately blocked it in both the page and worker. Every reported output matched the original reference.',
+              view
+            );
+            const add = table([
+              'Browser',
+              'SIMD matches',
+              'Fallback matches',
+              'Calls per run',
+            ]);
+            for (const p of portability) {
+              add(
+                browserName(p),
+                fmt(p.check.matches),
+                fmt(p.off.matches),
+                fmt(p.check.calls)
+              );
+            }
+            const p = portability[select.selectedIndex];
+            node('h2', browserName(p) + ' · Labelmap to surface', view);
+            node(
+              'p',
+              'These warm medians cover the entire conversion. Only smoothing uses SIMD. Both runs used the same machine and WASM file. Compare times within each browser.',
+              view
+            );
+            if (p.channel === 'firefox') {
+              node(
+                'p',
+                'Playwright uses a patched Firefox build. Its timings can differ substantially from the desktop browser.',
+                view
+              ).className = 'caution';
+            }
+            const addTiming = table([
+              'Input',
+              'SIMD (ms)',
+              'Fallback (ms)',
+              'SIMD speedup',
+            ]);
+            for (const { name, path, median } of p.check.labels) {
+              const scalar = p.off.labels.find(
+                (r) => r.path === path && r.name === name
+              );
+              const label =
+                inputName(path) +
+                (name.endsWith('.single') ? ' · one label' : '');
+              addTiming(
+                label,
+                fmt(median),
+                fmt(scalar.median),
+                median > 0 ? (scalar.median / median).toFixed(2) + '×' : '—'
+              );
+            }
+          }
+          select.onchange = update;
+          update();
+        }
+
+        const tabs = {};
+        if (before && comparisons.length) tabs['Before and after'] = compare;
+        if (portability) tabs['SIMD and fallback'] = platforms;
+        if (rows.some((x) => x.kind === 'fixture'))
+          tabs['ICR fixtures'] = files;
+        tabs['All times'] = timings;
+        if (rows.some((x) => ['labels', 'volume', 'points'].includes(x.kind)))
+          tabs.Scaling = scaling;
+        if (run.results.some((x) => x.processMemory)) tabs.Memory = memory;
+        if (run.results.some((x) => x.geometry || x.roundTrip))
+          tabs.Geometry = geometry;
+        if (profile || run.implementation === 'profile')
+          tabs['Native stages'] = native;
+        for (const [name, draw] of Object.entries(tabs)) {
+          const button = node('button', name, $('nav'));
+          button.onclick = () => {
+            for (const child of $('nav').children)
+              child.setAttribute('aria-pressed', String(button === child));
+            controls.replaceChildren();
+            view.replaceChildren();
+            draw();
+          };
+        }
+        $('nav button').click();
+      }
+    </script>
+  </body>
+</html>

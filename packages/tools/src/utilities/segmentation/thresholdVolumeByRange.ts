@@ -1,5 +1,5 @@
 import { utilities, type Types } from '@cornerstonejs/core';
-import { rejectChange } from '../../display/targets';
+import { rejectChange } from '../../stateManagement/records';
 import type { ThresholdInformation } from './utilities';
 import { getVoxelOverlap } from './utilities';
 import { volumeEdit } from './labelmapWrite';

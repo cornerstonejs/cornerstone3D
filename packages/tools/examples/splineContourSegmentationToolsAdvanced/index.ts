@@ -169,7 +169,7 @@ function updateActiveSegmentationState() {
   viewportIds.forEach((viewportId) => {
     cornerstoneTools.display
       .forViewport({ renderingEngineId, viewportId })
-      .update({ activeSegmentationId: activeSegmentationId });
+      .configure({ activeSegmentationId: activeSegmentationId });
   });
 
   segmentation.segmentIndex.setActiveSegmentIndex(
@@ -379,7 +379,7 @@ addSliderToToolbar({
   step: 1,
   defaultValue: 0,
   onSelectedValueChange: (value) => {
-    const outlineDash = value === '0' ? undefined : `${value},${value}`;
+    const outlineDash = value === '0' ? '' : `${value},${value}`;
     updateCurrentSegmentationConfig({ outlineDash: outlineDash });
   },
 });
@@ -391,7 +391,7 @@ addSliderToToolbar({
   step: 1,
   defaultValue: 0,
   onSelectedValueChange: (value) => {
-    const outlineDash = value === '0' ? undefined : `${value},${value}`;
+    const outlineDash = value === '0' ? '' : `${value},${value}`;
     updateCurrentSegmentationConfig({ outlineDashInactive: outlineDash });
   },
 });

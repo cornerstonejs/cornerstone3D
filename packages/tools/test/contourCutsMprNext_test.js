@@ -1,3 +1,4 @@
+import { getToolCandidates } from '../src/stateManagement/annotation/toolAnnotations';
 import * as cornerstone3D from '@cornerstonejs/core';
 import * as csTools3d from '../src/index';
 import * as polySeg from '../../polymorphic-segmentation/src/index';
@@ -128,14 +129,18 @@ function addRtStructLikeSegmentation(segmentationId, structures) {
  * Counts the tasks of the PolySeg worker by name from now on, and gives the
  * counts.
  */
-function countWorkerTasks() {
+function countWorkerTasks(duration) {
   const counts = {};
   const workerManager = getWebWorkerManager();
   const executeTask = workerManager.executeTask.bind(workerManager);
 
   spyOn(workerManager, 'executeTask').and.callFake((worker, task, ...rest) => {
     counts[task] = (counts[task] ?? 0) + 1;
-    return executeTask(worker, task, ...rest);
+    if (!duration) return executeTask(worker, task, ...rest);
+    const start = performance.now();
+    return executeTask(worker, task, ...rest).finally(() => {
+      duration[task] = (duration[task] || 0) + performance.now() - start;
+    });
   });
 
   return counts;
@@ -186,7 +191,7 @@ function createBoxSurface(geometryId, [x0, y0, z0], [x1, y1, z1]) {
 
 /** Every contour annotation of the frame of reference of the viewport. */
 function contourAnnotations(viewport) {
-  return annotation.state.getAnnotations(contourToolName, viewport.element);
+  return getToolCandidates(contourToolName, viewport.element);
 }
 
 /** The contour annotations that the contour tool shows on the viewport. */
@@ -255,7 +260,7 @@ async function moveToPoint(viewport, point) {
 async function showContours(segmentationId, viewports) {
   for (const viewport of viewports) {
     const view = display.forViewport(viewport);
-    view.update({
+    view.configure({
       collections: {
         ...view.snapshot('effective').collections,
         [segmentationId]: 'edit',
@@ -296,7 +301,7 @@ const HYDRATED_STRUCTURES = {
  * panes. Gives the new sagittal pane.
  */
 async function hydrate(renderingEngine, series, panes, segmentationId) {
-  display.forViewport(panes.sagittal).set({});
+  display.forViewport(panes.sagittal).restore({});
   renderingEngine.disableElement(panes.sagittal.id);
 
   const sagittal = createNextViewport(renderingEngine, panes.sagittal.id);
@@ -624,7 +629,9 @@ describe('The contours of an RTSTRUCT on the panes of an MPR -- ', () => {
     await waitForShownContours(panes.coronal);
 
     expect(tasks.convertContourToSurface).withContext('conversions').toBe(1);
-    expect(tasks.cutSurfacesIntoPlanes).withContext('cuts').toBe(2);
+    expect(tasks.cutSurfacesIntoPlanes)
+      .withContext('shared cut of both planes')
+      .toBe(1);
 
     segmentation.triggerSegmentationEvents.triggerSegmentationDataModified(
       'cutsOnce'
@@ -712,11 +719,12 @@ describe('The contours of an RTSTRUCT on the panes of an MPR -- ', () => {
     spyOn(workerManager, 'executeTask').and.callFake(
       (worker, task, args, ...rest) => {
         if (task === 'cutSurfacesIntoPlanes') {
-          const normal = args.planesInfo[0].planes[0].normal.map(Math.round);
-
-          args.surfacesInfo.forEach(({ segmentIndex }) =>
-            cutSurfaces.push(`${normal}|${segmentIndex}`)
-          );
+          for (const planes of args.planesByView) {
+            const normal = planes[0].planes[0].normal.map(Math.round);
+            args.surfacesInfo.forEach(({ segmentIndex }) =>
+              cutSurfaces.push(`${normal}|${segmentIndex}`)
+            );
+          }
         }
 
         const points = args?.numPointsArray?.reduce((sum, n) => sum + n, 0);
@@ -1180,7 +1188,7 @@ describe('The contours of a segmentation on a pane that has no contour represent
     expect(await drawnSegments(drawn, B, segmentationId))
       .withContext('B, with its representation')
       .toEqual([1, 2]);
-    display.forViewport(B).update({ collections: { [otherId]: 'edit' } });
+    display.forViewport(B).configure({ collections: { [otherId]: 'edit' } });
     expect(await drawnSegments(drawn, B, segmentationId))
       .withContext('B, after its representation is removed')
       .toEqual([]);
@@ -1381,6 +1389,181 @@ describe('The end of the cuts of a contour segmentation on the panes of an MPR -
     });
     cornerstone3D.displaySetRegistry.clear?.();
   });
+
+  // See proposals/viewport-display/measurements.md. No study data is
+  // downloaded by the normal suite. Use synthetic CT pixels on the
+  // matching 512 × 512 × 262 grid to isolate geometry and rendering.
+  if (globalThis.__karma__?.config?.rtBenchmark) {
+    it('projects the OHIF RTSTRUCT once across three panes during image loading', async function () {
+      const response = await fetch(
+        '/base/node_modules/.cache/cs3d-rtstruct.json'
+      );
+      if (!response.ok) throw new Error('Missing RTSTRUCT benchmark fixture');
+      const [instance] = await response.json();
+      const structures = {};
+      let count = 0;
+      for (const roi of instance['30060039'].Value) {
+        const contours = roi['30060040']?.Value;
+        if (!contours?.length) continue;
+        const index = roi['30060084'].Value[0];
+        structures[index] = contours.map((c) => {
+          const points = c['30060050'].Value;
+          count++;
+          return [
+            Array.from({ length: points.length / 3 }, (_, i) =>
+              points.slice(i * 3, i * 3 + 3)
+            ),
+          ];
+        });
+      }
+      expect(Object.keys(structures).length).toBe(31);
+      expect(count).toBe(2265);
+      const id = 'ohif-rt';
+      const series = await createSeries({
+        id,
+        plane: { ...STRAIGHT_PLANE, origin: [-175, -108, -183] },
+        size: {
+          rows: 512,
+          columns: 512,
+          slices: 262,
+          columnSpacing: 0.68359375,
+          rowSpacing: 0.68359375,
+          sliceSpacing: 1,
+        },
+      });
+      const panes = await createMpr(renderingEngine, series, [0, 67, -52]);
+      const viewports = Object.values(panes);
+      const raw = [];
+      const api = {
+        ...polySeg,
+        extractContourData(maps) {
+          const cuts = polySeg.extractContourData(maps);
+          raw.push(cuts);
+          return cuts;
+        },
+      };
+      setConfig({ ...getConfig(), addons: { polySeg: api } });
+      const warm = !!globalThis.__karma__?.config?.rtWarm;
+      if (warm) {
+        // Load Karma's shared worker bundle before the timer. The first
+        // real conversion still initializes WASM and no geometry is cached.
+        polySeg.init();
+        await getWebWorkerManager().executeTask('polySeg', 'getSurfacesAABBs', {
+          surfacesInfo: [],
+        });
+      }
+      const duration = {};
+      const tasks = countWorkerTasks(duration);
+      const complete = {};
+      const first = {};
+      const progress = {};
+      const start = performance.now();
+      const elapsed = () => Math.round(performance.now() - start);
+      // Record publication on the visible slices separately from completion
+      // of every cut. A completed plane must already have its SVG nodes.
+      const listeners = [panes.sagittal, panes.coronal].map((v) => {
+        const listener = () => {
+          const count = projectedContours(v, contourToolName).length;
+          if (!count) return;
+          if (first[v.id] === undefined && isEveryShownContourDrawn(v))
+            first[v.id] = elapsed();
+          const marks = (progress[v.id] ??= []);
+          if (marks.at(-1)?.[0] !== count) marks.push([count, elapsed()]);
+        };
+        v.element.addEventListener(
+          csToolsEnums.Events.ANNOTATION_RENDERED,
+          listener
+        );
+        return () =>
+          v.element.removeEventListener(
+            csToolsEnums.Events.ANNOTATION_RENDERED,
+            listener
+          );
+      });
+      function onDone({ detail }) {
+        if (detail.segmentationId !== id) return;
+        expect(detail.failedSegmentIndices).toEqual([]);
+        complete[detail.viewportId] = elapsed();
+      }
+      cornerstone3D.eventTarget.addEventListener(CUTS_COMPLETED, onDone);
+      try {
+        addRtStructLikeSegmentation(id, structures);
+        const added = elapsed();
+        await showContours(id, viewports);
+        for (let i = 0; i < 2; i++) {
+          await nextFrames();
+          cornerstone3D.triggerEvent(
+            cornerstone3D.eventTarget,
+            Enums.Events.IMAGE_VOLUME_MODIFIED,
+            {
+              FrameOfReferenceUID: 'bothModesFrame',
+              volumeId: series.volumeId,
+            }
+          );
+          csTools3d.utilities.triggerAnnotationRenderForToolGroupIds([
+            toolGroupId,
+          ]);
+          await renderAndWait(panes.axial);
+        }
+        await waitFor(() => Object.keys(complete).length === 3, 60000);
+        expect(tasks.convertContourToSurface).toBe(31);
+        const shown = viewports.map((v) => shownContours(v).length);
+        expect(shown.every((n) => n > 0)).toBeTrue();
+        expect(viewports.every(isEveryShownContourDrawn)).toBeTrue();
+        expect(first[panes.sagittal.id]).toBeDefined();
+        expect(first[panes.coronal.id]).toBeDefined();
+        // Verify sections away from the three displayed planes too.
+        let sections = 0;
+        for (const cuts of raw)
+          for (const viewport of [panes.sagittal, panes.coronal]) {
+            sections += polySeg.createContourAnnotations(cuts, {
+              viewport,
+              segmentationId: id,
+            }).length;
+          }
+        expect(sections).toBeGreaterThan(count);
+        // A worker may return the segments in a different order. Compare all
+        // coordinates and cell connectivity, including off-screen slices.
+        const parts = [];
+        for (const group of raw)
+          for (const [segment, cuts] of group)
+            for (const cut of cuts)
+              parts.push(
+                JSON.stringify([
+                  segment,
+                  cut.sliceIndex,
+                  cut.numberOfCells,
+                  Array.from(cut.points),
+                  Array.from(cut.lines),
+                ])
+              );
+        const encoded = new TextEncoder().encode(parts.sort().join('\\n'));
+        const digest = Array.from(
+          new Uint8Array(await crypto.subtle.digest('SHA-256', encoded)),
+          (b) => b.toString(16).padStart(2, '0')
+        ).join('');
+        console.log(
+          'RTSTRUCT ' +
+            JSON.stringify({
+              warm,
+              count,
+              added,
+              tasks,
+              duration,
+              first,
+              progress,
+              complete,
+              shown,
+              sections,
+              digest,
+            })
+        );
+      } finally {
+        listeners.forEach((remove) => remove());
+        cornerstone3D.eventTarget.removeEventListener(CUTS_COMPLETED, onDone);
+      }
+    }, 90000);
+  }
 
   it('fires SEGMENTATION_CONTOUR_CUTS_COMPLETED once per pane after the last cut of three structures, not before, and gives the state before, during and after', async function () {
     const series = await createSeries({ id: 'cutsCompleted', size: SIZE });

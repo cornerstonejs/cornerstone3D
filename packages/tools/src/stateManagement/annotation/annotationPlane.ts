@@ -1,7 +1,7 @@
 import { eventTarget, triggerEvent, type Types } from '@cornerstonejs/core';
 import type { Annotation } from '../../types/AnnotationTypes';
 import { check } from '../../display/evaluation';
-import { annotationEntry, rejectChange } from '../../display/targets';
+import { annotationEntry, rejectChange } from '../records';
 import { ChangeTypes, Events } from '../../enums';
 
 /** A caller may prepare detached data before adding it. Never allow a

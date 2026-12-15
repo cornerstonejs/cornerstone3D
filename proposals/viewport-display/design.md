@@ -1,6 +1,10 @@
 # Viewport display for Cornerstone3D 6
 
-This is the current design. The original analysis and the December 11 decision log explain the existing workflows. Where their draft APIs or behavior differ, use this document. Preserve released 5.x capabilities, including OHIF's choices of mask per phase or shared mask. See [verification](verification.md) for implementation evidence.
+This document describes the reviewed implementation at `2e0c94376`.
+For the revised library, use the [agreed display API](display-api.md) and
+[review decisions](review-decisions.md). The examples below retain the
+branch's existing names and behavior. See [verification](verification.md)
+for implementation evidence.
 
 ## The questions a viewport answers
 

@@ -239,7 +239,7 @@ function addColormapEventListener() {
       const {
         volumeId,
         effective: { colormap, opacity = 1 },
-      } = event.detail;
+      } = (event as Types.EventTypes.DisplaySetAppearanceChangedEvent).detail;
       if (volumeId === ptVolumeId) {
         const threshold = colormap?.threshold;
 

@@ -8,7 +8,7 @@ import {
 import dicomImageLoader from '@cornerstonejs/dicom-image-loader';
 import { utilities as metadataUtilities } from '@cornerstonejs/metadata';
 
-import createElement, { configElement } from './createElement';
+import createElement, { type configElement } from './createElement';
 import addButtonToToolbar from './addButtonToToolbar';
 import { renderingEngineId, viewportId } from './constants';
 
@@ -77,7 +77,10 @@ export async function onUpload(files) {
   await Promise.all(
     filesArray.map(async (file, index) => {
       const arrayBuffer = await file.arrayBuffer();
-      await metadataUtilities.addDicomPart10Instance(imageIds[index], arrayBuffer);
+      await metadataUtilities.addDicomPart10Instance(
+        imageIds[index],
+        arrayBuffer
+      );
     })
   );
 
@@ -163,7 +166,10 @@ export async function handleFileSelect(evt) {
   await Promise.all(
     files.map(async (file, index) => {
       const arrayBuffer = await file.arrayBuffer();
-      await metadataUtilities.addDicomPart10Instance(imageIds[index], arrayBuffer);
+      await metadataUtilities.addDicomPart10Instance(
+        imageIds[index],
+        arrayBuffer
+      );
     })
   );
 

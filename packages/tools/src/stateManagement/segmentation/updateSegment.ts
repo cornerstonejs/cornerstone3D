@@ -1,6 +1,6 @@
 import { editFields } from '../../display/fieldEdit';
 import type { Types } from '@cornerstonejs/core';
-import { getEntry, guard, rejectChange } from '../../display/targets';
+import { getEntry, guard, rejectChange } from '../records';
 import type { SegmentTarget } from '../../display/types';
 import type { Segment } from '../../types/SegmentationStateTypes';
 import { triggerSegmentationModified } from './triggerSegmentationEvents';

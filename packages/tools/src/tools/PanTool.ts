@@ -1,3 +1,4 @@
+import armVolume3DInteraction from '../utilities/armVolume3DInteraction';
 import { BaseTool } from './base';
 import { getEnabledElement } from '@cornerstonejs/core';
 import type { Types } from '@cornerstonejs/core';
@@ -44,6 +45,13 @@ class PanTool extends BaseTool {
   ) {
     super(toolProps, defaultToolProps);
   }
+
+  preMouseDownCallback = (evt: EventTypes.InteractionEventType) => {
+    armVolume3DInteraction(evt.detail.element);
+    return false;
+  };
+
+  preTouchStartCallback = this.preMouseDownCallback;
 
   touchDragCallback(evt: EventTypes.InteractionEventType) {
     this._dragCallback(evt);

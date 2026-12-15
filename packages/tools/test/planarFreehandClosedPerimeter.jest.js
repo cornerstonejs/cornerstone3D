@@ -59,3 +59,54 @@ describe('The perimeter of a closed freehand contour', () => {
     expect(cachedStats.target.area).toBe(4);
   });
 });
+
+it('measures the filled region and includes both perimeters with either winding', () => {
+  const tool = new PlanarFreehandROITool();
+  const points = [
+    [0, 0, 0],
+    [10, 0, 0],
+    [10, 10, 0],
+    [0, 10, 0],
+  ];
+  const holes = [{ polyline: SQUARE }];
+  const viewport = {
+    worldToCanvas: ([x, y]) => [x, y],
+    canvasToWorld: ([x, y]) => [x, y, 0],
+  };
+  const { area, calibrate } = tool.getCalibratedContourArea(
+    viewport,
+    createImage(),
+    points,
+    holes
+  );
+  expect(area).toBe(96);
+  const cachedStats = {};
+  const samples = [];
+  tool.configuration.statsCalculator = {
+    statsCallback: (s) => samples.push(s),
+    getStatistics: () => ({ array: [] }),
+  };
+  tool.configuration.storePointData = true;
+  tool.updateClosedCachedStats({
+    points,
+    imageData: createImage(),
+    image: createImage(),
+    metadata: { Modality: 'CT' },
+    voxelManager: { getAtIJKPoint: ([i, j]) => (i === 2 && j === 2 ? 999 : 1) },
+    cachedStats,
+    targetId: 'target',
+    modalityUnit: 'HU',
+    area,
+    calibratedScale: calibrate,
+    annotation: {
+      metadata: { viewPlaneNormal: [0, 0, 1] },
+      data: { contour: { closed: true, polyline: points, holes } },
+    },
+  });
+  expect(cachedStats.target.perimeter).toBe(48);
+  expect(cachedStats.target.pointsInShape).toHaveLength(99);
+  expect(
+    cachedStats.target.pointsInShape.find((p) => p.value === 999)
+  ).toBeUndefined();
+  expect(samples).toHaveLength(99);
+});

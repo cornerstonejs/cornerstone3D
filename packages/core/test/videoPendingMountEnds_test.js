@@ -2,11 +2,12 @@ import * as cornerstone3D from '../src/index';
 import * as testUtils from '../../../utils/test/testUtils';
 import {
   TEST_VIDEO,
+  addPendingVideoMetadata,
   addTestVideoMetadata,
   waitFor,
 } from '../../../utils/test/testUtilsVideo';
 
-const { Enums, utilities, metaData } = cornerstone3D;
+const { Enums, utilities } = cornerstone3D;
 const { ViewportType, Events } = Enums;
 
 const renderingEngineId = utilities.uuidv4();
@@ -15,42 +16,6 @@ const viewportId = 'videoPendingMountEnds';
 /** The image id of a video whose server never answers. */
 const STUCK_IMAGE_ID =
   'wadors:https://stuck.video/studies/1/series/2/instances/4/frames/1';
-
-/**
- * Registers the video metadata of `STUCK_IMAGE_ID` with a rendered URL of a
- * media source that never gets data, so the video element neither fires
- * `loadedmetadata` nor `error`, as with a server that holds the connection
- * open.
- */
-function addStuckVideoMetadata() {
-  const mediaSource = new MediaSource();
-  const url = URL.createObjectURL(mediaSource);
-  const base = STUCK_IMAGE_ID.replace(/\/frames\/\d+$/, '');
-  const modules = {
-    imageUrlModule: { rendered: url },
-    generalSeriesModule: { modality: 'XC', Modality: 'XC' },
-    cineModule: { cineRate: 10, numberOfFrames: 20 },
-    instance: { NumberOfFrames: 20 },
-    imagePlaneModule: {
-      rows: 48,
-      columns: 64,
-      rowCosines: [1, 0, 0],
-      columnCosines: [0, 1, 0],
-      imagePositionPatient: [0, 0, 0],
-    },
-  };
-  const provider = (type, id) => {
-    if (typeof id !== 'string' || !id.startsWith(base)) {
-      return;
-    }
-
-    return modules[type];
-  };
-
-  metaData.addProvider(provider, 20000);
-
-  return { mediaSource, provider };
-}
 
 /** Settles a promise or gives `'pending'` after `ms`. */
 function outcomeOf(promise, ms) {
@@ -66,14 +31,15 @@ function outcomeOf(promise, ms) {
 describe('A video mount that waits for a video whose server never answers -- ', () => {
   let renderingEngine;
   let stuck;
+  let videoUrl;
 
   beforeEach(function () {
     renderingEngine = testUtils.setupTestEnvironment({
       renderingEngineId,
       toolGroupIds: ['default'],
     }).renderingEngine;
-    addTestVideoMetadata();
-    stuck = addStuckVideoMetadata();
+    videoUrl = addTestVideoMetadata();
+    stuck = addPendingVideoMetadata(STUCK_IMAGE_ID);
     testUtils.createViewports(renderingEngine, {
       width: 400,
       height: 300,
@@ -85,7 +51,8 @@ describe('A video mount that waits for a video whose server never answers -- ', 
   });
 
   afterEach(function () {
-    metaData.removeProvider(stuck.provider);
+    stuck?.dispose();
+    URL.revokeObjectURL(videoUrl);
     cornerstone3D.displaySetRegistry.clear();
     testUtils.cleanupTestEnvironment({
       renderingEngineId,

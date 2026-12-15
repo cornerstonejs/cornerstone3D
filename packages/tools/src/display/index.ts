@@ -1,6 +1,8 @@
+import { released } from './lifetime';
+import { refreshOnce, outsideBatch } from '../stateManagement/batch';
 import { Enums, eventTarget, utilities } from '@cornerstonejs/core';
 import type { Types } from '@cornerstonejs/core';
-import { Events } from '../enums';
+import { Events, ChangeTypes } from '../enums';
 import type { Annotation } from '../types/AnnotationTypes';
 import { leaveDrawing } from './drawing';
 import { inputHeld } from '../eventListeners/pointerState';
@@ -8,21 +10,26 @@ import cancelActiveManipulations from '../store/cancelActiveManipulations';
 import { filterByPosition } from '../utilities/planar/filterAnnotationsForDisplay';
 import {
   allEntries,
+  annotationEntry,
   assertId,
   getEntry,
   segmentationEntries,
   resetTargets,
-  setLocked,
-  setReadOnly,
-} from './targets';
-import type { Entry } from './targets';
+} from '../stateManagement/records';
+import type { Entry } from '../stateManagement/records';
 import {
   setHighlight,
+  initializePane,
+  type StyleFields,
   addScopeKey,
   collections,
   configure,
+  editing,
+  restore,
+  setRepresentation,
   destination,
   getStyle,
+  whereFor,
   renderInactive,
   resetStyles,
   releaseSettings,
@@ -33,11 +40,11 @@ import {
 } from './settings';
 import getToolGroupForViewport from '../store/ToolGroupManager/getToolGroupForViewport';
 import { unobserve, mountedViews, mountOf, resolveViewport } from './mounted';
-import { unload } from './unload';
 import { defaultSegmentColor, segmentColor } from './colors';
 import { scopeContext } from './scope';
 import {
   activeSegmentationEntry,
+  membership,
   check,
   checkData,
   describe,
@@ -47,9 +54,7 @@ import { leaveDrafts } from './draft';
 import {
   cancelCollection,
   cancelInteractions,
-  previewFor,
   releaseInteractions,
-  released,
 } from './interactions';
 import type {
   Display,
@@ -62,7 +67,7 @@ import type {
   DisplayRepresentation,
   StyleTarget,
   DisplaySettings,
-  DisplayStyle,
+  DisplaySnapshot,
   DisplayTarget,
   SegmentationTarget,
   SegmentTarget,
@@ -104,7 +109,31 @@ function subscribe(
       )
         return;
     }
-    refresh(event);
+    if (viewport && event.type === Events.ANNOTATION_MODIFIED) {
+      const { annotation, changeType } = (event as CustomEvent).detail ?? {};
+      // Drag and statistics notifications dominate large panels. A reference
+      // change still goes to both the old and the new pane. A record filter
+      // may depend on the changed data, so do not suppress those events.
+      if (
+        annotation &&
+        [
+          ChangeTypes.HandlesUpdated,
+          ChangeTypes.Interaction,
+          ChangeTypes.StatsUpdated,
+        ].includes(changeType)
+      ) {
+        const entry = annotationEntry(annotation.annotationUID);
+        if (
+          entry?.value === annotation &&
+          !whereFor(viewport) &&
+          !membership(scopeContext(viewport), entry).allowed
+        )
+          return;
+      }
+    }
+    refreshOnce(notify, () => {
+      if (disposers.has(dispose)) refresh(event);
+    });
   };
   const dataEvents = [
     Events.TOOLGROUP_VIEWPORT_ADDED,
@@ -147,7 +176,11 @@ function subscribe(
 
 /** A panel and a single-target query use the same decisions. Resolve the
  * camera, reference check and tool group once for the entire panel. */
-function inspectEntries(viewport: Viewport, entries: Iterable<Entry>) {
+function inspectEntries(
+  viewport: Viewport,
+  entries: Iterable<Entry>,
+  eligibleOnly = false
+) {
   const context = scopeContext(viewport);
   const mounted = mountOf(viewport);
   const group =
@@ -156,7 +189,8 @@ function inspectEntries(viewport: Viewport, entries: Iterable<Entry>) {
   const positions = new Map<Annotation, DisplayInspection>();
   for (const entry of entries) {
     if (!entry) continue;
-    const row = describe(context, entry);
+    const row = describe(context, entry, eligibleOnly);
+    if (!row) continue;
     rows.push(row);
     const annotation =
       entry.target.annotationUID && (entry.data() as Annotation);
@@ -200,12 +234,17 @@ function inspectEntries(viewport: Viewport, entries: Iterable<Entry>) {
 
 /** This also powers bulk commands, without changing anything while enumerating. */
 function* findings(kind?: FindingKind) {
+  if (
+    kind !== undefined &&
+    !['annotation', 'contour', 'segmentation', 'segment'].includes(kind)
+  )
+    throw new Error('Unknown display category ' + kind);
   for (const entry of kind === 'segmentation'
     ? segmentationEntries()
     : allEntries()) {
     if (entry.target.collectionId) continue;
     if (kind === 'segment' && !entry.target.segmentIndex) continue;
-    if (kind === 'measurement' || kind === 'contour') {
+    if (kind === 'annotation' || kind === 'contour') {
       if (
         !entry.target.annotationUID ||
         !!(entry.data() as Annotation).data?.segmentation !==
@@ -231,21 +270,17 @@ function settingsFor(viewport?: Viewport) {
     return viewport;
   }
   return {
-    set: (settings: DisplaySettings) => configure(current(), settings, true),
-    update: (patch: DisplaySettings) => configure(current(), patch),
-    snapshot: (mode: 'overrides' | 'effective' = 'overrides') =>
-      snapshot(current(), mode),
     setRepresentation: (
       target: SegmentationTarget,
       representation: DisplayRepresentation | null
-    ) => configure(current(), { overrides: [{ target, representation }] }),
+    ) => setRepresentation(current(), target, representation),
     setVisible: (
       target: DisplayTarget | readonly DisplayTarget[],
       visible: boolean | null
     ) => setVisible(current(), target, visible),
     setStyle: (
       target: StyleTarget,
-      style: DisplayStyle | null,
+      style: StyleFields | null,
       kind?: DisplayRepresentation
     ) => setStyle(current(), target, style, kind),
     getStyle: (target: StyleTarget, kind?: DisplayRepresentation) =>
@@ -259,18 +294,23 @@ function settingsFor(viewport?: Viewport) {
 /** Bind once to a viewport instance. Two engines may use the same viewport ID. */
 function forViewport(selector: ViewportSelector): ViewportDisplay {
   const viewport = resolve(selector);
+  initializePane(viewport);
   const current = () => resolve(viewport);
   function list<K extends FindingKind>(
     kind?: K
   ): DisplayInspection<FindingTarget<K>>[];
   function list(kind?: FindingKind): DisplayInspection[] {
-    return inspectEntries(current(), findings(kind)).filter(
-      (row) => row.eligible
-    );
+    return inspectEntries(current(), findings(kind), true);
   }
   return {
     ...settingsFor(viewport),
-    setHighlight: (target: DisplayTarget, style: DisplayStyle | null) =>
+    configure: (input: DisplaySettings) => configure(current(), input),
+    snapshot: (mode?: 'effective') => snapshot(current(), mode),
+    restore: (input: DisplaySnapshot) => restore(current(), input),
+    get editing() {
+      return editing(current());
+    },
+    setHighlight: (target: DisplayTarget, style: StyleFields | null) =>
       setHighlight(current(), target, style),
     get collections() {
       return { ...collections(current()) };
@@ -292,10 +332,8 @@ function forViewport(selector: ViewportSelector): ViewportDisplay {
       subscribe(current(), listener),
     check: (action: DisplayAction, target?: DisplayTarget) =>
       check(current(), action, target),
-    get preview() {
-      return previewFor(current());
-    },
     cancel(options: { all?: boolean } = {}) {
+      outsideBatch();
       if (!options.all && inputHeld()) return false;
       const element = current().element;
       const cancelled =
@@ -314,13 +352,8 @@ export const display: Display = {
   subscribe: (listener: (event: Event) => void) =>
     subscribe(undefined, listener),
   inspect: (target: DisplayTarget) => inspectTarget(getEntry(target)),
-  get collections() {
-    return { ...collections() };
-  },
-  get renderInactiveSegmentations() {
-    return renderInactive(undefined);
-  },
   cancel({ collectionId }: { collectionId: string }) {
+    outsideBatch();
     assertId(collectionId);
     let changed = false;
     for (const viewport of mountedViews()) {
@@ -335,11 +368,8 @@ export const display: Display = {
     return cancelCollection(collectionId) || changed;
   },
   forViewport,
-  unload,
   defaultSegmentColor,
   addScopeKey,
-  setLocked,
-  setReadOnly,
 };
 
 export function releaseDisplay(viewport: Viewport) {
@@ -354,12 +384,12 @@ export function releaseDisplay(viewport: Viewport) {
 
 export function resetDisplay() {
   for (const viewport of mountedViews()) {
-    leaveDrafts(viewport, true);
     releaseDisplay(viewport);
   }
   for (const disposers of subscriptions.values()) {
     for (const dispose of disposers) dispose();
   }
+  leaveDrafts();
   releaseInteractions();
   resetTargets();
   resetSettings();

@@ -1,15 +1,11 @@
+import { getToolAnnotations } from '../src/stateManagement/annotation/toolAnnotations';
 import * as cornerstone3D from '@cornerstonejs/core';
 import * as csTools3d from '../src/index';
 import * as testUtils from '../../../utils/test/testUtils';
 
 const { utilities, Enums, volumeLoader, viewportProjection } = cornerstone3D;
 const { ViewportType, OrientationAxis } = Enums;
-const {
-  CrosshairsTool,
-  ToolGroupManager,
-  annotation,
-  Enums: csToolsEnums,
-} = csTools3d;
+const { CrosshairsTool, ToolGroupManager, Enums: csToolsEnums } = csTools3d;
 const { Events: csToolsEvents } = csToolsEnums;
 
 const renderingEngineId = utilities.uuidv4();
@@ -173,9 +169,9 @@ function getCrosshairs() {
 
 /** The crosshairs annotation that the tool draws on the axial viewport. */
 function getAxialAnnotation(element) {
-  return annotation.state
-    .getAnnotations(CrosshairsTool.toolName, element)
-    .find(({ data }) => data.viewportId === 'AXIAL');
+  return getToolAnnotations(CrosshairsTool.toolName, element).find(
+    ({ data }) => data.viewportId === 'AXIAL'
+  );
 }
 
 /**
@@ -442,7 +438,36 @@ describe('The handles of CrosshairsTool on direct next planar viewports in volum
     });
   });
 
+  it('keeps a five percent gap around the centre after rotating with mobile handles', async function () {
+    getCrosshairs().setConfiguration({ mobile: { enabled: true } });
+    const elements = await mountViewports(renderingEngine);
+    const { handle } = await dragCoronalRotationHandle(
+      renderingEngine,
+      elements
+    );
+    const axial = renderingEngine.getViewport('AXIAL');
+    const center = axial.worldToCanvas(getCrosshairs().toolCenter);
+
+    expect(handle).toEqual([59, 130]);
+    for (const id of ['SAGITTAL', 'CORONAL']) {
+      expectClose(
+        getCamera(renderingEngine.getViewport(id)).viewPlaneNormal,
+        legacy.afterRotation[id].viewPlaneNormal,
+        1e-5
+      );
+      const lines = getAxialLines(elements[0], id);
+      expect(lines.length).toBe(2);
+      for (const [start] of lines) {
+        expect(
+          Math.hypot(start[0] - center[0], start[1] - center[1])
+        ).toBeCloseTo(canvasSize * 0.05, 3);
+      }
+    }
+  });
+
   it('turn the other two viewports about the centre by the angle of a drag of a rotation handle, as the legacy volume viewport did', async function () {
+    // The legacy mouse coordinates use a fixed 20 px gap.
+    getCrosshairs().setConfiguration({ mobile: { enabled: false } });
     const elements = await mountViewports(renderingEngine);
     const { handle, target } = await dragCoronalRotationHandle(
       renderingEngine,
@@ -483,6 +508,7 @@ describe('The handles of CrosshairsTool on direct next planar viewports in volum
   });
 
   it('draw the lines of the turned viewports where the legacy volume viewport drew them', async function () {
+    getCrosshairs().setConfiguration({ mobile: { enabled: false } });
     const elements = await mountViewports(renderingEngine);
 
     await dragCoronalRotationHandle(renderingEngine, elements);

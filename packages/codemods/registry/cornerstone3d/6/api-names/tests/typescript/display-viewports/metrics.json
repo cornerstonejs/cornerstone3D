@@ -1,0 +1,20 @@
+{
+  "cornerstone3d-6-manual": [
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "5",
+        "rule": "segmentation.config.visibility.setSegmentationRepresentationVisibility: Use display.forViewport(viewport).setVisible(target, visible). Parent and child eyes are independent. To open both, pass [parent, child] or include all children for the entire segmentation."
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "6",
+        "rule": "segmentation.config.visibility.setSegmentIndexVisibility: Use display.forViewport(viewport).setVisible(target, visible). Parent and child eyes are independent. To open both, pass [parent, child] or include all children for the entire segmentation."
+      },
+      "count": 1
+    }
+  ]
+}

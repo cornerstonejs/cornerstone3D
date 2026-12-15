@@ -6,8 +6,11 @@ their place. Step 9 of the
 
 ## Usage
 
+[Install the versioned runner](../README.md#usage). Review the report, then
+repeat without `--dry-run` to write the changes.
+
 ```sh
-npx codemod @cornerstonejs/cornerstone3d-6-events
+./node_modules/.bin/cornerstone-migrate --steps events --dry-run --json preview.json src
 ```
 
 ## Changes
@@ -93,7 +96,7 @@ From `packages/codemods`:
 
 ```sh
 yarn test
-npx codemod workflow validate -w registry/cornerstone3d/6/events
+pnpm --filter @cornerstonejs/codemods exec codemod workflow validate -w registry/cornerstone3d/6/events
 ```
 
 The fixtures of `.ts` files are in `tests/typescript` (parsed as TypeScript),

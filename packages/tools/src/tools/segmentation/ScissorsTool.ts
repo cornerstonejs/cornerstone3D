@@ -9,7 +9,7 @@ import {
   captureRevision,
   editEntry,
   rejectChange,
-} from '../../display/targets';
+} from '../../stateManagement/records';
 import { drawCircle, drawRect } from '../../drawingSvg';
 import { Events } from '../../enums';
 import type { EventTypes, SVGDrawingHelper } from '../../types';

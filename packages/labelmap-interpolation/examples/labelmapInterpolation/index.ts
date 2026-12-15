@@ -303,7 +303,6 @@ async function run() {
   );
 
   const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId1);
-  const { preview } = cornerstoneTools.display.forViewport(viewport);
   addButtonToToolbar({
     title: 'Preview interpolation',
     onClick: async () => {
@@ -323,7 +322,7 @@ async function run() {
   addButtonToToolbar({
     title: 'Accept',
     onClick: () => {
-      if (preview.accept())
+      if (segmentation.getPreview(viewport)?.accept())
         instructions.innerText =
           'Interpolation saved. Undo reopens the preview.';
     },
@@ -331,7 +330,8 @@ async function run() {
   addButtonToToolbar({
     title: 'Reject',
     onClick: () => {
-      if (preview.reject()) instructions.innerText = 'Preview discarded.';
+      if (segmentation.getPreview(viewport)?.reject())
+        instructions.innerText = 'Preview discarded.';
     },
   });
   addButtonToToolbar({

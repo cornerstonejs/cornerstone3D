@@ -168,9 +168,7 @@ addDropdownToToolbar({
     const selectedDisplayArea = displayAreas.get(name);
 
     displayArea = selectedDisplayArea;
-    const { flipHorizontal } = selectedDisplayArea;
-    viewport.setViewState({ displayArea: selectedDisplayArea.displayArea });
-    viewport.setViewState({ flipHorizontal });
+    viewport.setViewState(selectedDisplayArea);
     viewport.render();
   },
 });

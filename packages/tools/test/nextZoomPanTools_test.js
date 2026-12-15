@@ -1,6 +1,7 @@
 import * as cornerstone3D from '@cornerstonejs/core';
 import * as csTools3d from '../src/index';
 import * as testUtils from '../../../utils/test/testUtils';
+import { createWheelEvent } from '../../../utils/test/testUtilsMouseEvents';
 import {
   createNextViewport,
   createSeries,
@@ -15,7 +16,6 @@ const {
   BaseTool,
   PanTool,
   ZoomTool,
-  ToolGroupManager,
   SynchronizerManager,
   synchronizers,
   Enums: csToolsEnums,
@@ -65,10 +65,10 @@ async function wheel(element, canvasPoint, steps, zoomIn = true) {
 
   for (let step = 0; step < steps; step++) {
     element.dispatchEvent(
-      new WheelEvent('wheel', {
+      createWheelEvent({
         clientX: Math.round(rect.left + canvasPoint[0]),
         clientY: Math.round(rect.top + canvasPoint[1]),
-        deltaY: zoomIn ? 100 : -100,
+        deltaY: zoomIn ? -100 : 100,
         bubbles: true,
         cancelable: true,
       })

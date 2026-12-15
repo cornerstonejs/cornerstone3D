@@ -44,26 +44,21 @@ jest.mock('@cornerstonejs/core', () => ({
         })),
       },
     },
-    HistoryMemo: {
-      DefaultHistoryMemo: {
-        startGroupRecording: jest.fn(),
-        endGroupRecording: jest.fn(),
-        push: jest.fn(),
-        clear: jest.fn(),
-      },
-    },
+    HistoryMemo: jest.requireActual('@cornerstonejs/core').utilities
+      .HistoryMemo,
     uuidv4: jest.fn(() => `uuid-${mockUuidCounter++}`),
     deepClone: (value) =>
       value === undefined ? value : JSON.parse(JSON.stringify(value)),
   },
 }));
 
+const { batch } = require('../src/stateManagement/batch');
+const { liveAnnotation } = require('../src/stateManagement/locking');
 const {
   addAnnotation,
   getAnnotation,
   getAnnotations,
   getAllAnnotations,
-  getNumberOfAnnotations,
   removeAnnotation,
   removeAnnotations,
   removeAllAnnotations,
@@ -75,7 +70,7 @@ const {
 } = require('../src/stateManagement/annotation/annotationState');
 
 const { display } = require('../src/display');
-const targets = () => display.list('measurement').map((item) => item.target);
+const targets = () => display.list('annotation').map((item) => item.target);
 
 const {
   setAnnotationSelected,
@@ -91,8 +86,10 @@ const { Events, ChangeTypes } = require('../src/enums');
 const {
   triggerAnnotationModified,
   triggerAnnotationCompleted,
-  triggerContourAnnotationCompleted,
 } = require('../src/stateManagement/annotation/helpers/state');
+const {
+  triggerContourAnnotationCompleted,
+} = require('../src/stateManagement/annotation/helpers/completeContour');
 
 function makeAnnotation({
   annotationUID,
@@ -240,16 +237,16 @@ describe('annotationState', () => {
     });
   });
 
-  describe('getAnnotations / getAllAnnotations / getNumberOfAnnotations', () => {
+  describe('getAnnotations / getAllAnnotations', () => {
     it('returns an empty array for a group/tool with no annotations', () => {
       expect(
         getAnnotations({ toolName: 'ToolA', FrameOfReferenceUID: 'FOR-EMPTY' })
       ).toEqual([]);
       expect(
-        getNumberOfAnnotations({
+        getAnnotations({
           toolName: 'ToolA',
           FrameOfReferenceUID: 'FOR-EMPTY',
-        })
+        }).length
       ).toBe(0);
     });
 
@@ -263,10 +260,10 @@ describe('annotationState', () => {
         getAnnotations({ toolName: 'ToolA', FrameOfReferenceUID: 'FOR-1' })
       ).toEqual([a1, a2]);
       expect(
-        getNumberOfAnnotations({
+        getAnnotations({
           toolName: 'ToolA',
           FrameOfReferenceUID: 'FOR-1',
-        })
+        }).length
       ).toBe(2);
     });
 
@@ -493,7 +490,7 @@ describe('annotationState', () => {
   });
 });
 
-describe('display.setLocked', () => {
+describe('annotation.lock', () => {
   let annotation;
 
   beforeEach(() => {
@@ -503,14 +500,14 @@ describe('display.setLocked', () => {
   });
 
   it('locks an annotation, sets isLocked, and triggers ANNOTATION_LOCK_CHANGE with added/locked payload', () => {
-    display.setLocked({ annotationUID: 'lock-target' }, true);
+    liveAnnotation('lock-target')?.lock();
 
     expect(annotation.isLocked).toBe(true);
     expect(display.inspect({ annotationUID: 'lock-target' })?.locked).toBe(
       true
     );
     expect(
-      display.list('measurement').filter((item) => item.locked).length
+      display.list('annotation').filter((item) => item.locked).length
     ).toBe(1);
     expect(mockTriggerEvent).toHaveBeenCalledWith(
       mockEventTarget,
@@ -519,15 +516,16 @@ describe('display.setLocked', () => {
     );
   });
 
-  it('requires an explicit lock value', () => {
-    expect(() => display.setLocked({ annotationUID: 'lock-target' })).toThrow();
+  it('provides explicit lock and unlock operations for stored items', () => {
+    expect(liveAnnotation('unknown')).toBeUndefined();
+    expect(liveAnnotation('lock-target').isLocked).toBe(false);
   });
 
   it('unlocks a locked annotation and triggers ANNOTATION_LOCK_CHANGE with removed payload', () => {
-    display.setLocked({ annotationUID: 'lock-target' }, true);
+    liveAnnotation('lock-target')?.lock();
     mockTriggerEvent.mockClear();
 
-    display.setLocked({ annotationUID: 'lock-target' }, false);
+    liveAnnotation('lock-target')?.unlock();
 
     expect(annotation.isLocked).toBe(false);
     expect(display.inspect({ annotationUID: 'lock-target' })?.locked).toBe(
@@ -541,39 +539,43 @@ describe('display.setLocked', () => {
   });
 
   it('does not trigger an event when locking an already-locked annotation', () => {
-    display.setLocked({ annotationUID: 'lock-target' }, true);
+    liveAnnotation('lock-target')?.lock();
     mockTriggerEvent.mockClear();
 
-    display.setLocked({ annotationUID: 'lock-target' }, true);
+    liveAnnotation('lock-target')?.lock();
 
     expect(mockTriggerEvent).not.toHaveBeenCalled();
   });
 
   it('does not trigger an event when unlocking an annotation that is not locked', () => {
-    display.setLocked({ annotationUID: 'lock-target' }, false);
+    liveAnnotation('lock-target')?.unlock();
 
     expect(mockTriggerEvent).not.toHaveBeenCalled();
   });
 
   it('rejects an empty UID and has no entry for an unknown UID', () => {
-    expect(() => display.setLocked({ annotationUID: '' }, true)).toThrow();
+    expect(() => liveAnnotation('')?.lock()).toThrow();
     expect(display.inspect({ annotationUID: 'unknown' })).toBeUndefined();
   });
 
   it('a batch unlock clears the locked set and triggers one combined event', () => {
     const other = makeAnnotation({ annotationUID: 'lock-target-2' });
     addAnnotation(other);
-    display.setLocked({ annotationUID: 'lock-target' }, true);
-    display.setLocked({ annotationUID: 'lock-target-2' }, true);
+    liveAnnotation('lock-target')?.lock();
+    liveAnnotation('lock-target-2')?.lock();
     mockTriggerEvent.mockClear();
 
-    display.setLocked(targets(), false);
+    batch(() =>
+      targets().forEach(({ annotationUID }) =>
+        liveAnnotation(annotationUID).unlock()
+      )
+    );
 
-    expect(display.list('measurement').filter((item) => item.locked)).toEqual(
+    expect(display.list('annotation').filter((item) => item.locked)).toEqual(
       []
     );
     expect(
-      display.list('measurement').filter((item) => item.locked).length
+      display.list('annotation').filter((item) => item.locked).length
     ).toBe(0);
     expect(annotation.isLocked).toBe(false);
     expect(other.isLocked).toBe(false);
@@ -584,20 +586,22 @@ describe('display.setLocked', () => {
   });
 
   it('a batch unlock is a no-op when nothing is locked', () => {
-    display.setLocked(targets(), false);
+    batch(() =>
+      targets().forEach(({ annotationUID }) =>
+        liveAnnotation(annotationUID).unlock()
+      )
+    );
     expect(mockTriggerEvent).not.toHaveBeenCalled();
   });
 
   it('refuses to delete a locked annotation until the user unlocks it', () => {
     const orphan = makeAnnotation({ annotationUID: 'orphan-lock' });
     addAnnotation(orphan);
-    display.setLocked({ annotationUID: 'orphan-lock' }, true);
+    liveAnnotation('orphan-lock')?.lock();
     removeAnnotation('orphan-lock');
 
     expect(getAnnotation('orphan-lock')).toBe(orphan);
-    expect(() =>
-      display.setLocked({ annotationUID: 'orphan-lock' }, false)
-    ).not.toThrow();
+    expect(() => liveAnnotation('orphan-lock')?.unlock()).not.toThrow();
     removeAnnotation('orphan-lock');
     expect(getAnnotation('orphan-lock')).toBeUndefined();
     expect(display.inspect({ annotationUID: 'orphan-lock' })).toBeUndefined();
@@ -612,7 +616,7 @@ describe('display.setLocked', () => {
     });
 
     it('reads the current (locked) state without emitting an event', () => {
-      display.setLocked({ annotationUID: 'lock-target' }, true);
+      liveAnnotation('lock-target')?.lock();
       mockTriggerEvent.mockClear();
 
       const result = display.inspect({ annotationUID: 'lock-target' })?.locked;
@@ -816,8 +820,13 @@ describe('display.setVisible', () => {
     expect(mockTriggerEvent).not.toHaveBeenCalled();
   });
 
-  it('does not trigger an event showing an already-visible annotation', () => {
+  it('a single item keeps an explicit true without a visibility change', () => {
     display.setVisible({ annotationUID: 'vis-1' }, true);
+    expect(mockTriggerEvent.mock.calls.map(([, type]) => type)).toEqual([
+      Events.DISPLAY_MODIFIED,
+    ]);
+    mockTriggerEvent.mockClear();
+    display.setVisible(targets(), true);
     expect(mockTriggerEvent).not.toHaveBeenCalled();
   });
 
@@ -864,7 +873,12 @@ describe('display.setVisible', () => {
     expect(detail.hidden).toEqual([]);
   });
 
-  it('a batch show is a no-op when nothing is hidden', () => {
+  it('a batch keeps an explicit true without a visibility change', () => {
+    display.setVisible(targets(), true);
+    expect(mockTriggerEvent.mock.calls.map(([, type]) => type)).toEqual([
+      Events.DISPLAY_MODIFIED,
+    ]);
+    mockTriggerEvent.mockClear();
     display.setVisible(targets(), true);
     expect(mockTriggerEvent).not.toHaveBeenCalled();
   });

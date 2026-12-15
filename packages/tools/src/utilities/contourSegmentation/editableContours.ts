@@ -1,8 +1,8 @@
 import type { Types } from '@cornerstonejs/core';
 import type { ContourSegmentationAnnotation as Contour } from '../../types';
 import { atContourSource, scopeContext } from '../../display/scope';
-import { released } from '../../display/interactions';
-import { annotationEntry, guard } from '../../display/targets';
+import { released } from '../../display/lifetime';
+import { annotationEntry, guard } from '../../stateManagement/records';
 import { contourPlane } from './contourPlanes';
 
 /** Polygon operations consume the source as well as the targets. Check

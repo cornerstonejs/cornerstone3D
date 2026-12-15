@@ -1,11 +1,19 @@
+import {
+  segmentation as lockSegmentations,
+  setReadOnly,
+} from '@cornerstonejs/tools';
 import { afterEach, describe, expect, test } from 'vitest';
 import {
+  Enums as CoreEnums,
+  type PlanarViewport,
   cache,
   imageLoader,
   utilities,
   eventTarget,
 } from '@cornerstonejs/core';
 import {
+  unload,
+  hotkeys,
   LengthTool,
   CircleScissorsTool,
   RectangleScissorsTool,
@@ -18,6 +26,9 @@ import {
   type Types,
 } from '@cornerstonejs/tools';
 import {
+  dispatchMouseDownOnElement,
+  dispatchMouseMoveOnDocument,
+  dispatchMouseUpOnDocument,
   mouseClick,
   mouseDrag,
   mouseMove,
@@ -30,8 +41,8 @@ const history = utilities.HistoryMemo.DefaultHistoryMemo;
 const target = { segmentationId: 'mask', segmentIndex: 255 };
 const missing = () =>
   ctx.viewport.getActors().filter((item) => item.representationUID).length;
-const colors = () => {
-  const actor = ctx.viewport
+const colors = (viewport = ctx.viewport) => {
+  const actor = viewport
     .getActors()
     .find((item) => item.representationUID)?.actor;
   const input = actor?.getMapper().getInputData();
@@ -62,11 +73,12 @@ async function setup(preview = true) {
   return { view, ...(await mountMask()) };
 }
 
-async function mountMask() {
+async function mountMask(segmentationId = 'mask', collectionId = 'default') {
   const images = imageLoader.createAndCacheDerivedLabelmapImages(ctx.imageIds);
   segmentation.addSegmentations([
     {
-      segmentationId: 'mask',
+      segmentationId,
+      collectionId,
       segments: { 255: { color: [0, 200, 150] } },
       representation: {
         type: Enums.SegmentationRepresentations.Labelmap,
@@ -105,11 +117,17 @@ describe('viewport display via the public API', () => {
           click([140, 142]);
           expect(refused).toEqual(['noTarget']);
           const { bytes } = await mountMask();
-          display.setLocked(target, true);
+          lockSegmentations
+            .get(target.segmentationId)
+            ?.segment(target.segmentIndex)
+            ?.lock();
           click([142, 143]);
           expect(refused).toEqual(['noTarget', 'locked']);
           expect(view.cancel()).toBe(false);
-          display.setLocked(target, false);
+          lockSegmentations
+            .get(target.segmentationId)
+            ?.segment(target.segmentIndex)
+            ?.unlock();
           history.clear();
           let previous = false;
           history.push({
@@ -144,8 +162,9 @@ describe('viewport display via the public API', () => {
   test('Escape cancels the open drawing once without also rejecting a preview or reaching a page shortcut', async () => {
     const { view } = await setup();
     const { element } = ctx;
+    const unbind = hotkeys.bind(element);
     mouseDrag(element, [85, 100], [135, 100]);
-    expect(view.preview.pending).toBe(true);
+    expect(!!segmentation.getPreview(ctx.viewport)).toBe(true);
     const tools = ctx.toolGroup as Types.IToolGroup;
     tools.setToolPassive('preview brush');
     tools.setToolActive(LengthTool.toolName, {
@@ -175,19 +194,20 @@ describe('viewport display via the public API', () => {
           new KeyboardEvent('keyup', { key: 'Escape', bubbles: true })
         );
       expect(press()).toBe(false);
-      expect(view.preview.pending).toBe(true);
+      expect(!!segmentation.getPreview(ctx.viewport)).toBe(true);
       expect(pageCalls).toBe(0);
       press(true);
       release();
-      expect(view.preview.pending).toBe(true);
+      expect(!!segmentation.getPreview(ctx.viewport)).toBe(true);
       expect(press()).toBe(false);
       release();
-      expect(view.preview.pending).toBe(false);
+      expect(!!segmentation.getPreview(ctx.viewport)).toBe(false);
       expect(pageCalls).toBe(0);
       expect(press()).toBe(true);
       release();
       expect(pageCalls).toBe(1);
     } finally {
+      unbind();
       document.removeEventListener('keydown', escape);
     }
   });
@@ -204,9 +224,9 @@ describe('viewport display via the public API', () => {
     view.setVisible({ segmentationId: 'mask' }, true);
     await expect.poll(missing).toBe(1);
     expect(view.inspect(target).eye).toBe(false);
-    view.update({ collections: { other: 'edit' } });
+    view.configure({ collections: { other: 'edit' } });
     await expect.poll(missing).toBe(0);
-    view.update({ collections: { default: 'view' } });
+    view.configure({ collections: { default: 'view' } });
     await expect.poll(missing).toBe(1);
     expect(view.inspect(target).eye).toBe(false);
     expect(view.check('paint', target)).toEqual({
@@ -224,12 +244,12 @@ describe('viewport display via the public API', () => {
     const record = (event: Event) => refused.push(event);
     eventTarget.addEventListener(Enums.Events.CHANGE_REFUSED, record);
     try {
-      display.setReadOnly(target, true);
+      setReadOnly(target, true);
       mouseMove(ctx.element, [174, 190]);
       tool.previewCallback();
-      expect(view.preview.pending).toBe(false);
+      expect(!!segmentation.getPreview(ctx.viewport)).toBe(false);
       expect(refused).toEqual([]);
-      display.setReadOnly(target, false);
+      setReadOnly(target, false);
       let undone = false;
       history.push({
         restoreMemo: () => {
@@ -239,14 +259,204 @@ describe('viewport display via the public API', () => {
       mouseMove(ctx.element, [165, 210]);
       tool.previewCallback();
       await expect.poll(hasPaint).toBe(true);
-      expect(view.preview.pending).toBe(true);
+      // Hover is transient feedback. Accept and Reject address completed work.
+      expect(segmentation.getPreview(ctx.viewport)).toBeUndefined();
       expect(history.undo()).toBe(true);
       expect(undone).toBe(true);
-      expect(view.preview.pending).toBe(false);
+      expect(!!segmentation.getPreview(ctx.viewport)).toBe(false);
       expect(bytes().some(Boolean)).toBe(false);
     } finally {
       eventTarget.removeEventListener(Enums.Events.CHANGE_REFUSED, record);
     }
+  });
+
+  for (const preview of [true, false]) {
+    for (const change of ['editing', 'collection', 'locked', 'readOnly']) {
+      test(`restores only the interrupted stroke when ${change} changes (preview = ${preview})`, async () => {
+        const { view, bytes } = await setup(preview);
+        const { element, viewport } = ctx;
+        const segment = segmentation.get('mask').segment(255);
+        const revoke = (blocked: boolean) => {
+          if (change === 'editing') view.configure({ editing: !blocked });
+          if (change === 'collection')
+            view.configure({
+              collections: { default: blocked ? 'view' : 'edit' },
+            });
+          if (change === 'locked') blocked ? segment.lock() : segment.unlock();
+          if (change === 'readOnly') setReadOnly(target, blocked);
+        };
+        history.clear();
+        mouseDrag(element, [70, 80], [108, 80], { steps: 4 });
+        await expect.poll(hasPaint).toBe(true);
+        const committed = bytes().slice();
+        const painted = colors().slice();
+        const recorded = segmentation.getPreview(viewport);
+        expect(!!recorded).toBe(preview);
+        dispatchMouseDownOnElement(element, [108, 80], 1);
+        try {
+          dispatchMouseMoveOnDocument(element, [174, 170], 1);
+          dispatchMouseMoveOnDocument(element, [223, 200], 1);
+          revoke(true);
+          revoke(false);
+          dispatchMouseMoveOnDocument(element, [239, 210], 1);
+        } finally {
+          dispatchMouseUpOnDocument(element, [239, 210]);
+        }
+        expect(bytes()).toEqual(committed);
+        await expect
+          .poll(() => colors().every((v, i) => v === painted[i]))
+          .toBe(true);
+        if (change === 'locked') {
+          expect(history.undo()).toBe(true);
+          expect(segment.isLocked).toBe(true);
+          expect(history.undo()).toBe(true);
+        }
+        expect(history.undo()).toBe(true);
+        expect(history.canUndo).toBe(false);
+        expect(bytes().some(Boolean)).toBe(false);
+        expect(segmentation.getPreview(viewport)).toBeUndefined();
+        mouseDrag(element, [145, 126], [211, 145], { steps: 4 });
+        expect(!!segmentation.getPreview(viewport)).toBe(preview);
+        expect(bytes().some(Boolean)).toBe(!preview);
+        expect(history.canRedo).toBe(false);
+      });
+    }
+  }
+
+  test('a second brush only rejects the selected preview and preserves an independent read', async () => {
+    const { view, bytes } = await setup();
+    const { viewport, element } = ctx;
+    const secondBrush = ctx.toolGroup.getToolInstance(
+      BrushTool.toolName
+    ) as BrushTool;
+    history.clear();
+    const stroke = async () => {
+      mouseDrag(element, [70, 80], [108, 80], { steps: 4 });
+      await expect.poll(hasPaint).toBe(true);
+      expect(segmentation.getPreview(viewport)).toBeDefined();
+    };
+    await stroke();
+    const retained = segmentation.getPreview(viewport);
+    expect(secondBrush.rejectPreview()).toBe(false);
+    expect(segmentation.getPreview(viewport)).toBeDefined();
+    expect(secondBrush.rejectPreview(element)).toBe(true);
+    await expect.poll(hasPaint).toBe(false);
+    expect(segmentation.getPreview(viewport)).toBeUndefined();
+    expect(history.canUndo || history.canRedo).toBe(false);
+    expect(bytes().some(Boolean)).toBe(false);
+    await stroke();
+    expect(retained.accept()).toBe(false);
+    expect(retained.reject()).toBe(false);
+    view.configure({ collections: { B: 'edit' } });
+    const other = await mountMask('other', 'B');
+    await expect.poll(hasPaint).toBe(false);
+    await stroke();
+    expect(segmentation.getPreview(viewport).reject()).toBe(true);
+    await expect.poll(hasPaint).toBe(false);
+    expect(other.bytes().some(Boolean)).toBe(false);
+    view.configure({ collections: { default: 'edit' } });
+    await expect.poll(hasPaint).toBe(true);
+    expect(segmentation.getPreview(viewport).reject()).toBe(true);
+    await expect.poll(hasPaint).toBe(false);
+    expect(history.canUndo || history.canRedo).toBe(false);
+    expect(bytes().some(Boolean)).toBe(false);
+  });
+
+  test('undo, scroll, disable, redo on a peer and reopen after closing the last pane', async () => {
+    const { bytes } = await setup();
+    const { renderingEngine, displaySetId, viewport, element } = ctx;
+    const peerElement = document.createElement('div');
+    peerElement.style.cssText = 'width:400px;height:400px';
+    document.body.appendChild(peerElement);
+    const open = async () => {
+      const viewportId = 'peer';
+      renderingEngine.enableElement({
+        viewportId,
+        element: peerElement,
+        type: CoreEnums.ViewportType.PLANAR,
+      });
+      const peer = renderingEngine.getViewport<PlanarViewport>(viewportId);
+      await peer.setDisplaySets({
+        displaySetId,
+        options: { initialImageIdIndex: 0 },
+      });
+      await expect.poll(() => !!colors(peer)).toBe(true);
+      return peer;
+    };
+    try {
+      history.clear();
+      mouseDrag(element, [135, 135], [201, 201], { steps: 6 });
+      await expect.poll(hasPaint).toBe(true);
+      const paint = colors().slice();
+      expect(segmentation.getPreview(viewport).accept()).toBe(true);
+      expect(bytes()).toEqual(paint);
+      expect(history.undo()).toBe(true);
+      const stale = segmentation.getPreview(viewport);
+      await viewport.setImageIdIndex(1);
+      await expect.poll(hasPaint).toBe(false);
+      expect(bytes().some(Boolean)).toBe(false);
+      expect(segmentation.getPreview(viewport)).toBeDefined();
+      const peer = await open();
+      await expect.poll(() => colors(peer)).toEqual(paint);
+      renderingEngine.disableElement(viewport.id);
+      expect(stale.accept()).toBe(false);
+      expect(stale.reject()).toBe(false);
+      expect(segmentation.getPreview(peer)).toBeDefined();
+      expect(bytes().some(Boolean)).toBe(false);
+      expect(history.redo()).toBe(true);
+      expect(bytes()).toEqual(paint);
+      expect(segmentation.getPreview(peer)).toBeUndefined();
+      expect(history.undo()).toBe(true);
+      expect(segmentation.getPreview(peer)).toBeDefined();
+      renderingEngine.disableElement(peer.id);
+      expect(bytes().some(Boolean)).toBe(false);
+      const reopened = await open();
+      await expect.poll(() => colors(reopened)).toEqual(paint);
+      const pending = segmentation.getPreview(reopened);
+      expect(pending).toBeDefined();
+      expect(unload({ segmentationId: 'mask' })).toBe(true);
+      expect(pending.reject()).toBe(false);
+      expect(segmentation.getPreview(reopened)).toBeUndefined();
+      expect(history.canRedo || history.canUndo).toBe(false);
+      await expect.poll(() => colors(reopened)).toBeUndefined();
+    } finally {
+      peerElement.remove();
+    }
+  });
+
+  test('refine after undoing Accept and keep redo only until a new edit', async () => {
+    const { bytes } = await setup();
+    const { element, viewport } = ctx;
+    const pending = () => segmentation.getPreview(viewport);
+    history.clear();
+    mouseDrag(element, [70, 80], [108, 80], { steps: 4 });
+    await expect.poll(hasPaint).toBe(true);
+    const original = colors().slice();
+    expect(pending().accept()).toBe(true);
+    expect(history.undo()).toBe(true);
+    expect(pending().reject()).toBe(true);
+    await expect.poll(hasPaint).toBe(false);
+    expect(history.redo()).toBe(true);
+    expect(pending()).toBeUndefined();
+    expect(bytes()).toEqual(original);
+    expect(history.undo()).toBe(true);
+    await expect.poll(hasPaint).toBe(true);
+    expect(bytes().some(Boolean)).toBe(false);
+    mouseDrag(element, [260, 280], [305, 280], { steps: 4 });
+    const count = (labels) => labels.filter(Boolean).length;
+    await expect.poll(() => count(colors())).toBeGreaterThan(count(original));
+    expect(history.canRedo).toBe(false);
+    const refined = colors().slice();
+    expect(pending().accept()).toBe(true);
+    expect(bytes()).toEqual(refined);
+    expect(history.undo()).toBe(true);
+    expect(bytes().some(Boolean)).toBe(false);
+    expect(pending().reject()).toBe(true);
+    expect(history.canRedo).toBe(true);
+    const segment = segmentation.get('mask').segment(255);
+    expect(segment.lock()).toBe(true);
+    expect(history.canRedo).toBe(false);
+    expect(bytes().some(Boolean)).toBe(false);
   });
 
   test('a real draft paint appears in the actor only, and remains erasable after undo', async () => {
@@ -259,29 +469,34 @@ describe('viewport display via the public API', () => {
     );
     try {
       mouseDrag(ctx.element, [140, 140], [235, 200], { steps: 5 });
-      await expect.poll(() => view.preview.pending).toBe(true);
+      await expect
+        .poll(() => !!segmentation.getPreview(ctx.viewport))
+        .toBe(true);
       await expect.poll(hasPaint).toBe(true);
       expect(bytes().some(Boolean)).toBe(false);
       expect(events).toEqual([]);
       expect(history.canUndo).toBe(true);
       expect(history.undo()).toBe(true);
-      expect(view.preview.pending).toBe(false);
+      expect(!!segmentation.getPreview(ctx.viewport)).toBe(false);
       await expect.poll(hasPaint).toBe(false);
       expect(history.redo()).toBe(true);
       await expect.poll(hasPaint).toBe(true);
       expect(events).toEqual([]);
-      display.setReadOnly(target, true);
-      expect(view.preview.accept()).toBe(false);
-      display.setReadOnly(target, false);
-      expect(view.preview.accept()).toBe(true);
+      setReadOnly(target, true);
+      expect(segmentation.getPreview(ctx.viewport)?.accept()).toBe(false);
+      setReadOnly(target, false);
+      expect(segmentation.getPreview(ctx.viewport)?.accept()).toBe(true);
       expect(bytes().some((value) => value === 255)).toBe(true);
       expect(events).toEqual(['write']);
       expect(history.undo()).toBe(true);
       expect(bytes().some(Boolean)).toBe(false);
-      expect(view.preview.pending).toBe(true);
+      expect(!!segmentation.getPreview(ctx.viewport)).toBe(true);
       expect(view.cancel()).toBe(true);
       await expect.poll(hasPaint).toBe(false);
-      expect(history.canRedo).toBe(false);
+      expect(history.canRedo).toBe(true);
+      expect(history.redo()).toBe(true);
+      expect(bytes().some((value) => value === 255)).toBe(true);
+      expect(segmentation.getPreview(ctx.viewport)).toBeUndefined();
     } finally {
       eventTarget.removeEventListener(
         Enums.Events.SEGMENTATION_DATA_MODIFIED,

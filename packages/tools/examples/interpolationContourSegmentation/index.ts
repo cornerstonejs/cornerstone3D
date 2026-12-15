@@ -1,3 +1,4 @@
+import { hotkeys } from '@cornerstonejs/tools';
 import type { PlanarViewport, Types } from '@cornerstonejs/core';
 import {
   RenderingEngine,
@@ -51,17 +52,6 @@ const segmentationIds = [segmentationIdStack, segmentationIdVolume];
 let frameOfReferenceUID;
 
 const interpolationTools = new Map<string, any>();
-const actions = {
-  acceptCurrent: {
-    method: acceptCurrent,
-    bindings: [
-      {
-        key: 'Enter',
-      },
-    ],
-  },
-};
-
 const interpolation = {
   enabled: true,
   showInterpolationPolyline: true,
@@ -69,7 +59,6 @@ const interpolation = {
 
 const configuration = {
   interpolation,
-  actions,
 };
 
 interpolationTools.set('SplineInterpolation', {
@@ -115,6 +104,7 @@ setTitleAndDescription(
 
 const size = '800px';
 const content = document.getElementById('content');
+hotkeys.bind(content, { Enter: acceptCurrent });
 const viewportGrid = document.createElement('div');
 
 viewportGrid.style.display = 'flex';
@@ -434,7 +424,7 @@ async function run() {
   for (const [index, segmentationId] of segmentationIds.entries()) {
     cornerstoneTools.display
       .forViewport(renderingEngine.getViewport(viewportIds[index]))
-      .set({ collections: { [segmentationId]: 'edit' } });
+      .configure({ collections: { [segmentationId]: 'edit' } });
     segmentation.addSegmentations([
       {
         segmentationId,

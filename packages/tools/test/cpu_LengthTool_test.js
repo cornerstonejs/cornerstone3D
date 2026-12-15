@@ -128,10 +128,9 @@ describe('Length Tool (CPU):', () => {
 
     const addEventListenerForAnnotationRendered = () => {
       element.addEventListener(csToolsEvents.ANNOTATION_RENDERED, () => {
-        const lengthAnnotations = annotation.state.getAnnotations(
-          LengthTool.toolName,
-          element
-        );
+        const lengthAnnotations = annotation.state.getAnnotations({
+          toolName: LengthTool.toolName,
+        });
         expect(lengthAnnotations).toBeDefined();
         expect(lengthAnnotations.length).toBe(1);
 
@@ -242,10 +241,9 @@ describe('Length Tool (CPU):', () => {
 
     const addEventListenerForAnnotationRendered = () => {
       element.addEventListener(csToolsEvents.ANNOTATION_RENDERED, () => {
-        const lengthAnnotations = annotation.state.getAnnotations(
-          LengthTool.toolName,
-          element
-        );
+        const lengthAnnotations = annotation.state.getAnnotations({
+          toolName: LengthTool.toolName,
+        });
         expect(lengthAnnotations).toBeDefined();
         expect(lengthAnnotations.length).toBe(1);
 

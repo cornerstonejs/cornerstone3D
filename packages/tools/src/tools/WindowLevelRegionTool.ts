@@ -1,13 +1,10 @@
+import { getToolCandidates } from '../stateManagement/annotation/toolAnnotations';
 import { AnnotationTool } from './base';
 import getViewportICamera from '../utilities/getViewportICamera';
 
 import { getEnabledElement, utilities } from '@cornerstonejs/core';
 import type { Types } from '@cornerstonejs/core';
-import {
-  addAnnotation,
-  getAnnotations,
-  removeAnnotation,
-} from '../stateManagement';
+import { addAnnotation, removeAnnotation } from '../stateManagement';
 import { triggerAnnotationCompleted } from '../stateManagement/annotation/helpers/state';
 import { drawRect as drawRectSvg } from '../drawingSvg';
 import { state } from '../store/state';
@@ -252,7 +249,7 @@ class WindowLevelRegionTool extends AnnotationTool {
     const { viewport } = enabledElement;
     const { element } = viewport;
 
-    let annotations = getAnnotations(this.getToolName(), element);
+    let annotations = getToolCandidates(this.getToolName(), element);
 
     if (!annotations?.length) {
       return renderStatus;

@@ -1,3 +1,7 @@
+import {
+  createPlanarRGBTransferFunction,
+  resolveVOILUTSequenceToApply,
+} from '../../helpers/planarImageRendering';
 import vtkColorTransferFunction from '@kitware/vtk.js/Rendering/Core/ColorTransferFunction';
 import type { BlendMode } from '@kitware/vtk.js/Rendering/Core/VolumeMapper/Constants';
 import { VIEWPORT_PRESETS } from '../../../constants';
@@ -139,15 +143,17 @@ function buildTransferFunctions(
   }
 
   if (voiRange) {
-    const transferFunction =
-      props.voiLUTFunction === VOILUTFunctionType.SAMPLED_SIGMOID
-        ? createSigmoidRGBTransferFunction(voiRange)
-        : createLinearRGBTransferFunction(voiRange);
-
-    if (props.invert) {
-      invertRgbTransferFunction(transferFunction);
-    }
-
+    const transferFunction = createPlanarRGBTransferFunction({
+      actor,
+      voiRange,
+      voiLUTFunction: props.voiLUTFunction ?? rendering.defaultVOILUTFunction,
+      voiLUT: resolveVOILUTSequenceToApply({
+        defaultVOILUT: rendering.defaultVOILUT,
+        defaultVOILUTFunction: rendering.defaultVOILUTFunction,
+        props,
+      }),
+      invert: props.invert,
+    });
     property.setRGBTransferFunction(0, transferFunction);
   }
 
@@ -165,6 +171,22 @@ function applyAppearanceChanges(
 ): void {
   const { actor } = rendering;
   const transferFunction = actor.getProperty().getRGBTransferFunction(0);
+
+  // A LUT needs its original nodes on every window change. A preset or
+  // colormap has its own colours and still uses the incremental path.
+  if (
+    (rendering.defaultVOILUT || rendering.defaultVOILUTFunction) &&
+    !props.preset &&
+    !props.colormap?.name &&
+    (previous.preset ||
+      previous.colormap?.name ||
+      props.useVOILUTSequence !== previous.useVOILUTSequence ||
+      props.voiLUTFunction !== previous.voiLUTFunction ||
+      props.voiRange !== previous.voiRange)
+  ) {
+    buildTransferFunctions(rendering, props);
+    return;
+  }
 
   if (Boolean(props.invert) !== Boolean(previous.invert)) {
     invertRgbTransferFunction(transferFunction);

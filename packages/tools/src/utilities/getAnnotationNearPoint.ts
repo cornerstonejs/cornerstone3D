@@ -1,9 +1,9 @@
+import { getToolAnnotations } from '../stateManagement/annotation/toolAnnotations';
 import { getEnabledElement } from '@cornerstonejs/core';
 import type { Types, PlanarViewport } from '@cornerstonejs/core';
 
 import type { AnnotationTool, BaseTool } from '../tools';
 import type { Annotation } from '../types';
-import { getAnnotations } from '../stateManagement/annotation/annotationState';
 import * as ToolGroupManager from '../store/ToolGroupManager';
 
 /**
@@ -100,7 +100,7 @@ function findAnnotationNearPointByTool(
   // the function anywhere.
   const { viewport } = enabledElement;
 
-  const annotations = getAnnotations(
+  const annotations = getToolAnnotations(
     (tool.constructor as typeof BaseTool).toolName,
     viewport?.element
   );

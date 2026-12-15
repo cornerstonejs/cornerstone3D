@@ -107,10 +107,9 @@ describe('Circle Start End Tool: ', () => {
 
     const addEventListenerForAnnotationRendered = () => {
       element.addEventListener(csToolsEvents.ANNOTATION_RENDERED, () => {
-        const circleAnnotations = annotation.state.getAnnotations(
-          CircleROIStartEndThresholdTool.toolName,
-          element
-        );
+        const circleAnnotations = annotation.state.getAnnotations({
+          toolName: CircleROIStartEndThresholdTool.toolName,
+        });
         expect(circleAnnotations).toBeDefined();
         expect(circleAnnotations.length).toBe(1);
 
@@ -235,10 +234,9 @@ describe('Circle Start End Tool: ', () => {
     let focalPoint;
 
     const checkAnnotation = () => {
-      const [circleAnnotation] = annotation.state.getAnnotations(
-        CircleROIStartEndThresholdTool.toolName,
-        element
-      );
+      const [circleAnnotation] = annotation.state.getAnnotations({
+        toolName: CircleROIStartEndThresholdTool.toolName,
+      });
 
       if (finished || !circleAnnotation || circleAnnotation.invalidated) {
         return;

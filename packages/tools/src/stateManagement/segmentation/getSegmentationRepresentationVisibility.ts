@@ -2,7 +2,7 @@ import { getSegmentationRepresentation } from './getSegmentationRepresentation';
 import { uniqueViewport } from '../../display/mounted';
 import { describe } from '../../display/evaluation';
 import { scopeContext } from '../../display/scope';
-import { segmentationEntry } from '../../display/targets';
+import { segmentationEntry } from '../records';
 import type { Types } from '@cornerstonejs/core';
 import type { SegmentationRepresentations } from '../../enums';
 

@@ -1,3 +1,4 @@
+import { getToolCandidates } from '../../stateManagement/annotation/toolAnnotations';
 import type { HydrateOptions } from '../../types/AnnotationTypes';
 import type { ViewportSelector } from '../../display/types';
 import { AnnotationTool, measurementTargetFilters } from '../base';
@@ -558,7 +559,7 @@ class RectangleROITool extends AnnotationTool {
     const { viewport } = enabledElement;
     const { element } = viewport;
 
-    let annotations = getAnnotations(this.getToolName(), element);
+    let annotations = getToolCandidates(this.getToolName(), element);
 
     if (!annotations?.length) {
       return renderStatus;

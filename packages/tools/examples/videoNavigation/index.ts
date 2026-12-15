@@ -142,7 +142,8 @@ rateTitle.style.display = 'inline';
 rateTitle.innerText = 'Playback Rate:';
 toolbar.appendChild(rateTitle);
 addDropdownToToolbar({
-  options: { values: playbackSpeeds, defaultValue: '1', id: 'frameRate' },
+  id: 'frameRate',
+  options: { values: playbackSpeeds, defaultValue: '1' },
   onSelectedValueChange: (newSelectedToolNameAsStringOrNumber) => {
     const newPlaybackSpeed = Number(newSelectedToolNameAsStringOrNumber);
     viewport.setPlaybackRate(newPlaybackSpeed);

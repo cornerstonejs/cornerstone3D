@@ -13,23 +13,24 @@ A lock button changes the user lock. It affects every pane and participates
 in undo. Use `setReadOnly` for a restriction controlled by the application.
 
 ```ts
-import { display } from '@cornerstonejs/tools';
+import { display, segmentation, setReadOnly } from '@cornerstonejs/tools';
 
 const target = { segmentationId, segmentIndex };
 const view = display.forViewport(viewport);
-display.setLocked(target, true);
+const segment = segmentation.get(segmentationId)?.segment(segmentIndex);
+segment?.lock();
 console.log(view.inspect(target)?.locked);
-display.setLocked(target, false);
+segment?.unlock();
 
-display.setReadOnly({ segmentationId }, true);
+setReadOnly({ segmentationId }, true);
 const result = view.check('paint', target);
 if (!result.allowed) console.log(result.reason); // readOnly
-display.setReadOnly({ segmentationId }, false);
+setReadOnly({ segmentationId }, false);
 ```
 
 A protected segmentation protects its segments and their contours.
 Removing a read-only restriction keeps the user's own locks. To prevent
-gestures only in one pane, use `view.update({ collections: { default: 'view' } })`.
+gestures only in one pane, use `view.configure({ editing: false })`.
 See [editing and undo](../../../migration-guides/6x/6-display-layer.md#keep-editing-simple).
 
 ## Locked segments stop the brush

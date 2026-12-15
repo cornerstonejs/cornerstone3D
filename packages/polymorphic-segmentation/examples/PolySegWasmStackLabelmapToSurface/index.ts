@@ -75,8 +75,7 @@ createInfoSection(content, { ordered: true })
     'Toggle between different segmentation tools like Circle Brush and Eraser'
   )
   .addInstruction('Convert the labelmap to a 3D surface representation')
-  .addInstruction('Manipulate the 3D view using the Trackball Rotate Tool')
-  .addInstruction('Toggle the visibility of the 3D anatomy model');
+  .addInstruction('Drag the surface on the right to rotate it.');
 
 // ============================= //
 const toolGroupId = 'ToolGroup_MPR';
@@ -94,7 +93,10 @@ addButtonToToolbar({
   onClick: async () => {
     cornerstoneTools.display
       .forViewport(renderingEngine.getViewport(viewportId2))
-      .set({ representation: 'Surface' });
+      .configure({
+        collections: { default: 'edit' },
+        defaultRepresentation: 'Surface',
+      });
   },
 });
 
@@ -104,7 +106,7 @@ addDropdownToToolbar({
   onSelectedValueChange: (nameAsStringOrNumber) => {
     segmentation.segmentIndex.setActiveSegmentIndex(
       segmentationId,
-      nameAsStringOrNumber as number
+      Number(nameAsStringOrNumber)
     );
   },
 });
@@ -251,7 +253,7 @@ async function run() {
   // Keep the output empty until the user requests a conversion.
   cornerstoneTools.display
     .forViewport(renderingEngine.getViewport(viewportId2))
-    .set({ collections: {} });
+    .configure({ collections: {} });
 
   // Render the image
   renderingEngine.renderViewports([viewportId1, viewportId2]);

@@ -1,8 +1,8 @@
 import * as cs from '@cornerstonejs/tools';
-
+import { locking } from '@cornerstonejs/tools/annotation';
 import { triggerAnnotationRenderForViewportIds as redraw } from '@cornerstonejs/tools/utilities';
 const { removeSegmentation } = cs.segmentation.state;
-cs.display.setLocked({ annotationUID: outer }, user);
+locking.setAnnotationLocked(outer, user);
 redraw(viewportIds);
 cs.utilities.triggerAnnotationRenderForViewportIds([viewportId, other.id]);
 cs.utilities.viewportFilters.getViewportIdsWithToolToRender(element, name);

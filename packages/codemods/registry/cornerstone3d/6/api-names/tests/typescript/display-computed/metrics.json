@@ -36,7 +36,7 @@
       "cardinality": {
         "file": "input.ts",
         "line": "5",
-        "rule": "annotation.locking.setAnnotationLocked: use display.setLocked for a user action or display.setReadOnly for application policy"
+        "rule": "annotation.locking.setAnnotationLocked: Choose an undoable user action (annotation.get(uid)?.lock() or segmentation.get(id)?.segment(index)?.lock(), with unlock() to reverse) or application policy (setReadOnly(target, true) from @cornerstonejs/tools). Use editing: false for a whole pane."
       },
       "count": 1
     },
@@ -44,7 +44,7 @@
       "cardinality": {
         "file": "input.ts",
         "line": "7",
-        "rule": "segmentation.segmentLocking.setSegmentIndexLocked: setLocked records a user action. For a policy use setReadOnly instead"
+        "rule": "segmentation.segmentLocking.setSegmentIndexLocked: Choose an undoable user action (annotation.get(uid)?.lock() or segmentation.get(id)?.segment(index)?.lock(), with unlock() to reverse) or application policy (setReadOnly(target, true) from @cornerstonejs/tools). Use editing: false for a whole pane."
       },
       "count": 1
     },
@@ -52,7 +52,7 @@
       "cardinality": {
         "file": "input.ts",
         "line": "7",
-        "rule": "segmentation.segmentLocking: use display or display.forViewport(viewport). Resolve the member first"
+        "rule": "segmentation.segmentLocking: use annotation.get(uid) or segmentation.get(id)?.segment(index) for user locks and setReadOnly for policy"
       },
       "count": 1
     }

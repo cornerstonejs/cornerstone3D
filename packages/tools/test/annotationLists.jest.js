@@ -55,7 +55,7 @@ it('changing lists only updates membership edges in one viewport', () => {
   expect(shown('a')).toBe(true);
   expect(shown('first')).toBe(true);
   expect(shown('second')).toBe(false);
-  expect(annotation.state.getNumberOfAnnotations()).toBe(4);
+  expect(annotation.state.getAnnotations().length).toBe(4);
 });
 
 it('ignores removed list members so a later import can reuse the UID', () => {

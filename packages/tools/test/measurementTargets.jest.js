@@ -4,7 +4,7 @@ import {
   registerDisplaySetMetadata,
 } from '@cornerstonejs/metadata';
 import { cache, eventTarget, displaySetRegistry } from '@cornerstonejs/core';
-import { getAnnotations } from '../src/stateManagement/annotation/annotationState';
+import { getToolCandidates } from '../src/stateManagement/annotation/toolAnnotations';
 import { Events } from '../src/enums';
 import CircleROITool from '../src/tools/annotation/CircleROITool';
 import RectangleROITool from '../src/tools/annotation/RectangleROITool';
@@ -18,9 +18,9 @@ import measurementTargetFilters from '../src/tools/base/measurementTargetFilters
 
 // Lets renderAnnotation run its stats gate without a rendering engine, and
 // stop before the SVG drawing.
-jest.mock('../src/stateManagement/annotation/annotationState', () => ({
-  ...jest.requireActual('../src/stateManagement/annotation/annotationState'),
-  getAnnotations: jest.fn(),
+jest.mock('../src/stateManagement/annotation/toolAnnotations', () => ({
+  ...jest.requireActual('../src/stateManagement/annotation/toolAnnotations'),
+  getToolCandidates: jest.fn(),
 }));
 jest.mock('../src/drawingSvg', () => ({
   ...jest.requireActual('../src/drawingSvg'),
@@ -131,7 +131,7 @@ function collectModifiedEvents(fn) {
  */
 function renderCircleROI(tool, annotation) {
   const viewport = { ...createViewport(), getRenderingEngine: () => ({}) };
-  getAnnotations.mockReturnValue([annotation]);
+  getToolCandidates.mockReturnValue([annotation]);
   tool.filterInteractableAnnotationsForElement = (_element, list) => list;
   tool.getAnnotationStyle = () => ({});
   tool.renderLinkedTextBoxAnnotation = jest.fn();

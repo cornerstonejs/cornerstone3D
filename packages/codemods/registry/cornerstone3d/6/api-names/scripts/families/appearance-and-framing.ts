@@ -5,6 +5,8 @@ import {
   isStableBinding,
   referencesOf,
   methodCall,
+  isRenderingEngine,
+  viewportFamily,
   staticKeyName,
   topLevelCoreTypes,
   unwrap,
@@ -1518,6 +1520,114 @@ function keepPanAfterSpread(run: Run): void {
  * framing. The names of the framing imported from a subpath of the core
  * and each projection adapter of the application are reported.
  */
+/**
+ * Some 5.x examples pass a viewport through a local function or let
+ * TypeScript infer an array. Only report cases tied to a core type.
+ */
+function reportViewportTypes(run: Run): void {
+  if (!importsCornerstone(run)) return;
+  for (const call of run.rootNode.findAll({
+    rule: { kind: 'call_expression' },
+  })) {
+    const parts = methodCall(call);
+    if (!parts) {
+      const callee = call.field('function');
+      if (callee?.kind() !== 'identifier') continue;
+      const args =
+        call
+          .field('arguments')
+          ?.children()
+          .filter((c) => c.isNamed()) ?? [];
+      args.forEach((arg, i) => {
+        if (arg.kind() !== 'object') return;
+        const scale = entryOf(arg, 'scale');
+        if (!scale) return;
+        const fn = declarationNodeOf(callee)?.parent();
+        const parameter = fn
+          ?.field('parameters')
+          ?.children()
+          .filter((c) => c.isNamed())[i];
+        if (
+          hasTypeOf(
+            parameter?.field('type'),
+            new Set(['ViewFraming', 'ViewPresentation'])
+          )
+        ) {
+          report(
+            run,
+            'manual',
+            'scale requires PlanarViewFraming. Use the planar type for the function parameter and projection helper.',
+            scale.keyNode
+          );
+        }
+      });
+      continue;
+    }
+    const { method, object, property, args } = parts;
+    if (method === 'getViewState' && viewportFamily(object) === 'video') {
+      const parent = call.parent();
+      const access =
+        parent?.kind() === 'variable_declarator'
+          ? parent.field('name')
+          : parent?.field('property');
+      if (access && /\bflip(Horizontal|Vertical)\b/.test(access.text())) {
+        report(
+          run,
+          'manual',
+          'VideoViewState does not expose flips. Use the supported video framing fields for rotation, zoom and pan.',
+          access
+        );
+      }
+    }
+    if (method === 'getProperties' && object.kind() === 'call_expression') {
+      const getter = object.field('function');
+      const fn =
+        getter?.kind() === 'identifier' && declarationNodeOf(getter)?.parent();
+      const values =
+        fn &&
+        fn
+          .field('body')
+          ?.children()
+          .filter((child) => child.kind() === 'return_statement');
+      if (
+        values?.length &&
+        values.every((value) =>
+          isTypedViewport(value.children().find((c) => c.isNamed()))
+        )
+      ) {
+        report(
+          run,
+          'manual',
+          'getProperties on a viewport returned by a helper: read viewport.getDisplaySetAppearance(displaySetId) and select the intended layer.',
+          property
+        );
+      }
+    }
+    if (
+      method === 'setViewports' &&
+      args[0]?.kind() === 'identifier' &&
+      isRenderingEngine(object)
+    ) {
+      const holder = declarationNodeOf(args[0])?.parent();
+      const value = holder?.field('value');
+      if (
+        !holder?.field('type') &&
+        value?.kind() === 'array' &&
+        value.find({
+          rule: { kind: 'pair', has: { field: 'key', regex: '^background$' } },
+        })
+      ) {
+        report(
+          run,
+          'review',
+          'An inferred background array can widen to number[]. Type the RGB tuple explicitly or type the input array with Parameters<RenderingEngine["setViewports"]>[0].',
+          args[0]
+        );
+      }
+    }
+  }
+}
+
 function rewriteFraming(run: Run): void {
   const taken = rewriteModulePaths(run, FRAMING_MODULES, {});
 
@@ -1536,4 +1646,5 @@ function rewriteFraming(run: Run): void {
 export function rewrite(run: Run): void {
   rewriteAppearance(run);
   rewriteFraming(run);
+  reportViewportTypes(run);
 }

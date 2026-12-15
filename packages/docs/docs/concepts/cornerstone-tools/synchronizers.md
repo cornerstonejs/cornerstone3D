@@ -8,7 +8,7 @@ summary: Mechanism for coordinating actions across multiple viewports, enabling 
 
 Synchronizers can be used to link particular actions across viewports (e.g. sync pan/zoom interaction), but they can also be used to tie any callback to a particular event. Synchronizers require:
 
-- An [`Event`](/docs/api/core/namespaces/enums/enumerations/events) to listen for
+- An [`Event`](/docs/api/core/namespaces/Enums/enumerations/Events) to listen for
 - A function to call when that event is raised on a source viewport
 - An array of `source` viewports
 - An array of `target` viewports

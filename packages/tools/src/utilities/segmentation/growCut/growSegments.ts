@@ -1,6 +1,6 @@
 import { cache, utilities } from '@cornerstonejs/core';
 import type { SegmentTarget } from '../../../display/types';
-import { rejectChange } from '../../../display/targets';
+import { rejectChange } from '../../../stateManagement/records';
 import { getReferenceVolumeForSegmentation } from '../getReferenceVolumeForSegmentation';
 import { volumeEdit } from '../labelmapWrite';
 import { runLabelmapJob } from '../labelmapJob';

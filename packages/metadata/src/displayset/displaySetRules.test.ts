@@ -1300,6 +1300,18 @@ describe('names - the compile checks every name', () => {
     ).toEqual(['b']);
   });
 
+  it('rejects a creator that is empty, or that is not on a private hex tag', () => {
+    for (const declaration of [
+      { attribute: 'vendorValue', creator: 'ACME' },
+      { attribute: '00431039', creator: '' },
+      { attribute: '00281050', creator: 'ACME' },
+    ]) {
+      expect(errorOf({ context: { v: declaration } }).path).toBe(
+        "rule 'r'.context.v.creator"
+      );
+    }
+  });
+
   it('rejects a context name that is a keyword, or that does not start in lowercase', () => {
     expectRejected(
       { context: { Modality: "'CT'" } },

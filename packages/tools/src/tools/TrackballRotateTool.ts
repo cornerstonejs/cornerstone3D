@@ -1,3 +1,4 @@
+import armVolume3DInteraction from '../utilities/armVolume3DInteraction';
 import vtkMath from '@kitware/vtk.js/Common/Core/Math';
 import { Events } from '../enums';
 import {
@@ -5,13 +6,8 @@ import {
   eventTarget,
   getEnabledElement,
   getEnabledElementByIds,
-  getLossyDownsampling,
 } from '@cornerstonejs/core';
-import type {
-  PlanarViewport,
-  Types,
-  VolumeViewport3D,
-} from '@cornerstonejs/core';
+import type { PlanarViewport, Types } from '@cornerstonejs/core';
 import { mat4, vec3 } from 'gl-matrix';
 import type { EventTypes, PublicToolProps, ToolProps } from '../types';
 import { BaseTool } from './base';
@@ -37,11 +33,9 @@ class TrackballRotateTool extends BaseTool {
   static toolName;
   touchDragCallback: (evt: EventTypes.InteractionEventType) => void;
   mouseDragCallback: (evt: EventTypes.InteractionEventType) => void;
-  cleanUp: () => void;
   _resizeObservers = new Map();
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   _viewportAddedListener: (evt: any) => void;
-  _hasResolutionChanged = false;
 
   constructor(
     toolProps: PublicToolProps = {},
@@ -59,61 +53,13 @@ class TrackballRotateTool extends BaseTool {
   }
 
   preMouseDownCallback = (evt: EventTypes.InteractionEventType) => {
-    const eventDetail = evt.detail;
-    const { element } = eventDetail;
-    const enabledElement = getEnabledElement(element);
-    const viewport = enabledElement.viewport as VolumeViewport3D;
-    const actor = viewport.getDefaultActor()?.actor as
-      | Types.VolumeActor
-      | undefined;
-    const mapper = actor?.getMapper();
-
-    const hasSampleDistance =
-      !!mapper &&
-      ('getSampleDistance' in mapper || 'getCurrentSampleDistance' in mapper);
-
-    if (!hasSampleDistance) {
-      return true;
-    }
-
-    const originalSampleDistance = mapper.getSampleDistance();
-
-    if (!this._hasResolutionChanged) {
-      // A larger sample distance is an interactive downsampling.
-      const rotateSampleDistanceFactor = getLossyDownsampling().interactive
-        ? this.configuration.rotateSampleDistanceFactor
-        : 1;
-      mapper.setSampleDistance(
-        originalSampleDistance * rotateSampleDistanceFactor
-      );
-      this._hasResolutionChanged = true;
-
-      if (this.cleanUp !== null) {
-        // Clean up previous event listener
-        document.removeEventListener('mouseup', this.cleanUp);
-        document.removeEventListener('touchend', this.cleanUp);
-        document.removeEventListener('touchcancel', this.cleanUp);
-      }
-
-      this.cleanUp = () => {
-        // All listener types are armed below; whichever fires first must
-        // clear the others so no stale once-listener lingers on document.
-        document.removeEventListener('mouseup', this.cleanUp);
-        document.removeEventListener('touchend', this.cleanUp);
-        document.removeEventListener('touchcancel', this.cleanUp);
-        mapper.setSampleDistance(originalSampleDistance);
-        viewport.render();
-        this._hasResolutionChanged = false;
-      };
-
-      document.addEventListener('mouseup', this.cleanUp, { once: true });
-      document.addEventListener('touchend', this.cleanUp, { once: true });
-      // OS-interrupted gestures (incoming call, notification shade) end in
-      // touchcancel, never touchend.
-      document.addEventListener('touchcancel', this.cleanUp, { once: true });
-    }
+    armVolume3DInteraction(evt.detail.element, {
+      sampleDistanceFactor: this.configuration.rotateSampleDistanceFactor,
+    });
     return true;
   };
+
+  preTouchStartCallback = this.preMouseDownCallback;
 
   _getViewportsInfo = () => {
     const viewports = getToolGroup(this.toolGroupId).viewportsInfo;

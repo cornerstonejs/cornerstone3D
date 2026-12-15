@@ -1,3 +1,4 @@
+import { liveAnnotation } from '../src/stateManagement/locking';
 jest.mock('@cornerstonejs/core', () => {
   const actual = jest.requireActual('@cornerstonejs/core');
 
@@ -92,11 +93,11 @@ describe('editing the plane of a stored measurement', () => {
   afterEach(() => state.removeAllAnnotations());
 
   it('refuses context changes on a locked measurement and a stale copy', () => {
-    display.setLocked(target, true);
+    liveAnnotation(target.annotationUID)?.lock();
     expect(AnnotationMultiSlice.setRange(pane, record, 2, 7)).toBe(false);
     expect(moveAnnotationToViewPlane(record, pane)).toBeUndefined();
     expect(record.data.handles.points[0]).toEqual([0, 0, 1]);
-    display.setLocked(target, false);
+    liveAnnotation(target.annotationUID)?.unlock();
     expect(AnnotationMultiSlice.setSingle(pane, { ...record })).toBe(false);
     expect(record.metadata.sliceIndex).toBe(1);
   });

@@ -122,21 +122,19 @@ test.describe('Stack Position display area', () => {
     }
   });
 
-  test.fail(
-    'applies the 90 degree rotation display area preset',
-    async ({ page }) => {
-      await selectDisplayAreaPreset(page, '90 Left Top Half');
-      await expect(page.locator('#content')).toContainText('Rotation: 90');
-    }
-  );
+  test('applies the 90 degree rotation display area preset', async ({
+    page,
+  }) => {
+    await selectDisplayAreaPreset(page, '90 Left Top Half');
+    await expect(page.locator('#content')).toContainText('Rotation: 90');
+  });
 
-  test.fail(
-    'applies the 180 degree rotation display area preset',
-    async ({ page }) => {
-      await selectDisplayAreaPreset(page, '180 Right Top Half');
-      await expect(page.locator('#content')).toContainText('Rotation: 180');
-    }
-  );
+  test('applies the 180 degree rotation display area preset', async ({
+    page,
+  }) => {
+    await selectDisplayAreaPreset(page, '180 Right Top Half');
+    await expect(page.locator('#content')).toContainText('Rotation: 180');
+  });
 });
 
 type StackPositionViewport = {

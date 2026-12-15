@@ -1,3 +1,5 @@
+import { canvasFrameReady } from '../../helpers/canvasRecovery';
+import markImagePreScaled from '../../../utilities/markImagePreScaled';
 import { vec3 } from 'gl-matrix';
 import { buildPlanarActorEntry } from './buildPlanarActorEntry';
 import CanvasActor from '../../CanvasActor';
@@ -8,6 +10,8 @@ import getDefaultViewport from '../../helpers/cpuFallback/rendering/getDefaultVi
 import {
   getDefaultImageInvert,
   getDefaultImageVOIRange,
+  getImageVOILUT,
+  resolveVOILUTSequenceToApply,
 } from '../../helpers/planarImageRendering';
 import fitToWindow from '../../helpers/cpuFallback/rendering/fitToWindow';
 import { resolveCPUFallbackColormap } from '../../helpers/cpuFallback/colors';
@@ -98,7 +102,7 @@ type CpuImageSliceMount = {
   ctx: PlanarCpuImageAdapterContext;
   rendering: PlanarCanvasFrameRendering;
   sampler: PlanarSliceSampler;
-  draw: PlanarCpuSliceCanvas;
+  draw?: PlanarCpuSliceCanvas;
   /**
    * True for an overlay that is an image, which draws itself over the source
    * as on the GPU image path. The labelmap of a segmentation is drawn by its
@@ -149,7 +153,7 @@ export class CanvasFrameRenderPath
     ctx.display.activateRenderMode(PlanarRenderModeId.CANVAS_FRAME);
 
     let rendering: PlanarCanvasFrameRendering;
-    markCpuImagePreScaled(payload.image);
+    markImagePreScaled(payload.image);
     const compatibilityActor = new CanvasActor(
       {
         getImageData: () => this.getImageData(rendering),
@@ -157,6 +161,17 @@ export class CanvasFrameRenderPath
       payload.image
     );
 
+    if (
+      options.role === 'overlay' &&
+      isSegmentationOverlayData(payload, options)
+    ) {
+      const previous = ctx.viewport
+        .getOverlayActors()
+        .find((entry) => entry.displaySetId === data.id)?.actor;
+      if (previous instanceof CanvasActor) {
+        compatibilityActor.reuseLayer(previous);
+      }
+    }
     compatibilityActor.setVisibility(true);
     canvasFrameActors.add(compatibilityActor);
 
@@ -190,6 +205,7 @@ export class CanvasFrameRenderPath
       defaultVOIRange: getDefaultImageVOIRange(payload.image),
       defaultInvert: getDefaultImageInvert(payload.image),
       defaultVOILUTFunction: payload.image.voiLUTFunction,
+      defaultVOILUT: getImageVOILUT(payload.image),
       appearance: undefined,
       fitScale: getCPUFallbackScalarScale(enabledElement.viewport.scale),
       loadRequestId: 0,
@@ -213,12 +229,6 @@ export class CanvasFrameRenderPath
         keepFractions: true,
         maxSliceSize: MAX_CPU_CANVAS_SLICE_SIZE,
       }),
-      draw: new PlanarCpuSliceCanvas(
-        volume,
-        ctx.cpu.canvas.width,
-        ctx.cpu.canvas.height,
-        'image'
-      ),
     };
     const unsubscribeStages = subscribeToBetterImageStages(
       rendering,
@@ -426,6 +436,9 @@ export class CanvasFrameRenderPath
 
     this.drawImage(mount);
     renderCompatibilityOverlayActors(ctx);
+    if (!canvasFrameReady(ctx.cpu.context)) {
+      return;
+    }
     const viewportStatus = ctx.display.markRendered();
     triggerEvent(ctx.viewport.element, Events.IMAGE_RENDERED, {
       element: ctx.viewport.element,
@@ -483,7 +496,7 @@ export class CanvasFrameRenderPath
    * viewport (a labelmap of the stack) draw with.
    */
   private drawImage(mount: CpuImageSliceMount): void {
-    const { ctx, draw, rendering, sampler } = mount;
+    const { ctx, rendering, sampler } = mount;
     const { enabledElement } = rendering;
     const { image } = enabledElement;
 
@@ -495,6 +508,14 @@ export class CanvasFrameRenderPath
       return;
     }
 
+    // A segmentation overlay is drawn by its actor. Allocate the two
+    // slice canvases only for mounts that actually draw an image here.
+    const draw = (mount.draw ??= new PlanarCpuSliceCanvas(
+      mount.volume,
+      ctx.cpu.canvas.width,
+      ctx.cpu.canvas.height,
+      'image'
+    ));
     if (image !== mount.image) {
       mount.image = image;
       mount.volume = createImageSliceVolume(image);
@@ -600,7 +621,7 @@ export class CanvasFrameRenderPath
     mount.cancelRestWork?.();
     mount.cancelRestWork = undefined;
     mount.sampler.release();
-    mount.draw.release();
+    mount.draw?.release();
     mount.shownSlice = undefined;
     mount.sampledFor = undefined;
 
@@ -657,7 +678,14 @@ function applyAppearance(
   rendering: PlanarCanvasFrameRendering,
   props?: PlanarDisplaySetAppearance
 ): void {
-  const { enabledElement, defaultVOIRange } = rendering;
+  const { enabledElement } = rendering;
+  if (enabledElement.image) {
+    rendering.defaultVOIRange = getDefaultImageVOIRange(
+      enabledElement.image,
+      props
+    );
+  }
+  const { defaultVOIRange } = rendering;
   const { viewport } = enabledElement;
   const voiRange = props?.voiRange ?? defaultVOIRange;
 
@@ -666,17 +694,25 @@ function applyAppearance(
     enabledElement.image?.colormap
   );
   viewport.invert = props?.invert ?? rendering.defaultInvert ?? false;
+  const voiLUTFunction =
+    props?.voiLUTFunction ?? rendering.defaultVOILUTFunction;
+  viewport.voiLUT = resolveVOILUTSequenceToApply({
+    defaultVOILUT: rendering.defaultVOILUT,
+    defaultVOILUTFunction: rendering.defaultVOILUTFunction,
+    props,
+  });
 
   if (voiRange) {
     const { windowCenter, windowWidth } = toWindowLevel(
       voiRange.lower,
-      voiRange.upper
+      voiRange.upper,
+      voiLUTFunction
     );
 
     viewport.voi = {
       windowCenter,
       windowWidth,
-      voiLUTFunction: enabledElement.image?.voiLUTFunction,
+      voiLUTFunction,
     };
   }
 
@@ -836,19 +872,6 @@ function worldToCPUImageDrawPoint(
       0.5 -
       sourceY,
   ];
-}
-
-/**
- * Mirror legacy StackViewport._setCSImage: when the cached image's pixel data is
- * already pre-scaled (modality rescale baked in), flag it so the CPUFallback
- * renderer skips the modality LUT. Without this the renderer
- * (generateLut/getDefaultViewport/renderGrayscaleImage all branch on
- * image.isPreScaled) re-applies slope/intercept on top of already-scaled data,
- * shifting every pixel down by the rescale intercept — e.g. a CT renders far too
- * dark, with only the densest bone surviving the window.
- */
-function markCpuImagePreScaled(image: IImage): void {
-  image.isPreScaled = image.preScale?.scaled;
 }
 
 function getCPUFallbackViewportModality(image: IImage): string | undefined {
@@ -1016,7 +1039,7 @@ async function updateRenderedImage(args: {
     rendering,
   } = args;
   const enabledElement = rendering.enabledElement;
-  markCpuImagePreScaled(image);
+  markImagePreScaled(image);
   const camera = ctx.viewport.getViewState();
   const defaultViewport = getDefaultViewport(
     ctx.cpu.canvas,
@@ -1048,7 +1071,11 @@ async function updateRenderedImage(args: {
     voiLUTFunction: rendering.defaultVOILUTFunction,
   };
 
-  rendering.defaultVOIRange = getDefaultImageVOIRange(image);
+  rendering.defaultVOIRange = getDefaultImageVOIRange(
+    image,
+    rendering.appearance
+  );
+  rendering.defaultVOILUT = getImageVOILUT(image);
   rendering.defaultInvert = getDefaultImageInvert(image);
   rendering.defaultVOILUTFunction = image.voiLUTFunction;
   rendering.fitScale = getCPUFallbackScalarScale(defaultViewport.scale);

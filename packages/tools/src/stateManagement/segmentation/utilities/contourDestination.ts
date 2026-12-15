@@ -10,8 +10,8 @@ import {
   protectedBy,
   rejectChange,
   segmentationEntry,
-} from '../../../display/targets';
-import { syncSegments } from '../../../display/segmentationStore';
+} from '../../records';
+import { syncSegments } from '../../segmentationStore';
 import { insertSegment, takeSegment } from '../addSegment';
 import { triggerSegmentationModified } from '../triggerSegmentationEvents';
 import { editable } from './contourEdits';

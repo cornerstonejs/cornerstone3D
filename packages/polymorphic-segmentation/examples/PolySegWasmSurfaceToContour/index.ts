@@ -32,7 +32,7 @@ const {
 
 setTitleAndDescription(
   'Surface to Contour Segmentations',
-  'Wait for the surface to load. This demonstration showcases the usage of our PolySEG converters to compute a contour representation from a surface. After adding the contour, you can edit it'
+  'Wait for the lungs to appear, then select Convert surface to contour. Scroll through the CT to see the outlines.'
 );
 
 const { ViewportType } = Enums;
@@ -51,27 +51,21 @@ const content = document.getElementById('content');
 const viewportGrid = document.createElement('div');
 
 viewportGrid.style.display = 'flex';
-viewportGrid.style.display = 'flex';
 viewportGrid.style.flexDirection = 'row';
 
 const element1 = document.createElement('div');
 const element2 = document.createElement('div');
-const element3 = document.createElement('div');
 element1.style.width = size;
 element1.style.height = size;
 element2.style.width = size;
 element2.style.height = size;
-element3.style.width = size;
-element3.style.height = size;
 
 // Disable right click context menu so we can have right click tools
 element1.oncontextmenu = (e) => e.preventDefault();
 element2.oncontextmenu = (e) => e.preventDefault();
-element3.oncontextmenu = (e) => e.preventDefault();
 
 viewportGrid.appendChild(element1);
 viewportGrid.appendChild(element2);
-viewportGrid.appendChild(element3);
 
 content.appendChild(viewportGrid);
 
@@ -89,7 +83,10 @@ addButtonToToolbar({
   onClick: async () => {
     cornerstoneTools.display
       .forViewport(renderingEngine.getViewport(viewportId2))
-      .set({ representation: 'Contour' });
+      .configure({
+        collections: { default: 'edit' },
+        defaultRepresentation: 'Contour',
+      });
   },
 });
 
@@ -184,7 +181,9 @@ async function run() {
   await viewport2.setDisplaySets({ displaySetId });
   viewport2.setDisplaySetAppearance(displaySetId, ctPresentation());
 
-  const geometryIds = await createAndCacheGeometriesFromSurfaces();
+  const geometryIds = await createAndCacheGeometriesFromSurfaces({
+    frameOfReferenceUID: viewport2.getFrameOfReferenceUID(),
+  });
 
   // Add the segmentations to state
   segmentation.addSegmentations([
@@ -204,11 +203,14 @@ async function run() {
 
   cornerstoneTools.display
     .forViewport(renderingEngine.getViewport(viewportId1))
-    .set({ representation: 'Surface' });
+    .configure({
+      collections: { default: 'edit' },
+      defaultRepresentation: 'Surface',
+    });
   // Keep the output empty until the user requests a conversion.
   cornerstoneTools.display
     .forViewport(renderingEngine.getViewport(viewportId2))
-    .set({ collections: {} });
+    .configure({ collections: {} });
 
   // Render the image
   renderingEngine.renderViewports([viewportId1, viewportId2]);

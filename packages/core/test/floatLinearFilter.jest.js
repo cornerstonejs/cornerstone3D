@@ -24,6 +24,7 @@ import {
 import { getRenderingCapabilities } from '../src/utilities/renderingCapabilities';
 
 jest.mock('../src/utilities/renderingCapabilities', () => ({
+  ...jest.requireActual('../src/utilities/renderingCapabilities'),
   getRenderingCapabilities: jest.fn(),
 }));
 

@@ -1,7 +1,7 @@
 import type { Types } from '@cornerstonejs/core';
 import type { InterpolationROIAnnotation } from '../../../types/ToolSpecificAnnotationTypes';
 import { atContourSource, scopeContext } from '../../../display/scope';
-import { getEntry, type Entry } from '../../../display/targets';
+import { getEntry, type Entry } from '../../../stateManagement/records';
 
 /** Include every slice and both generated and manual contours. A reader can
  * hide a contour without changing the interpolation it belongs to. */

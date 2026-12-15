@@ -354,12 +354,12 @@ async function run() {
 
   cornerstoneTools.display
     .forViewport(viewport3D)
-    .set({ representation: 'Surface' });
+    .configure({ defaultRepresentation: 'Surface' });
 
   for (const id of [viewportIdAxial, viewportIdCoronal, viewportIdSagittal]) {
     cornerstoneTools.display
       .forViewport(renderingEngine.getViewport(id))
-      .set({ representation: 'Contour' });
+      .configure({ defaultRepresentation: 'Contour' });
   }
 
   // Final render

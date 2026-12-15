@@ -1,3 +1,4 @@
+import { setReadOnly } from '../src/stateManagement/records';
 import { display } from '../src/display';
 import { segmentation } from '../src';
 import {
@@ -25,7 +26,7 @@ test('gives the worker just one binary segment, protects other owners and suppor
     mask.set([1, 0, 1, 1]);
     return mask;
   });
-  display.setReadOnly(sibling, true);
+  setReadOnly(sibling, true);
   expect(await job).toBe(true);
   expect([...values]).toEqual([1, 0, 2, 1, 0, 0, 0, 0]);
   expect(modified).toHaveBeenCalledTimes(1);
@@ -109,11 +110,63 @@ test('refused, unchanged and malformed masks write nothing', async () => {
   await expect(
     segmentation.editSegmentMask(target, ({ mask }) => mask.fill(2))
   ).rejects.toThrow();
-  display.setReadOnly(target, true);
+  setReadOnly(target, true);
   const compute = jest.fn();
   expect(await segmentation.editSegmentMask(target, compute)).toBe(false);
   expect(compute).not.toHaveBeenCalled();
   expect(modified).not.toHaveBeenCalled();
   expect(history.canUndo).toBe(false);
   expect(values[0]).toBe(0);
+});
+
+test('builds a transferable input during the read of the original labels', async () => {
+  const values = new Uint8Array([1, 0, 255, 2, 0, 1, 1, 0]);
+  const source = setup(values, [2, 2, 2]);
+  const read = jest.spyOn(source.voxelManager, 'getAtIndex');
+  try {
+    const job = segmentation.editSegmentMask(target, ({ mask }) => {
+      expect([...mask]).toEqual([1, 0, 0, 0, 0, 1, 1, 0]);
+      // The backing arrays supplied the input while fingerprinting.
+      expect(read).not.toHaveBeenCalled();
+      mask.fill(0);
+      return mask;
+    });
+    values[3] = 255; // 2 and 255 are both zero in the worker's input.
+    expect(await job).toBe(false);
+    expect([...values]).toEqual([1, 0, 255, 255, 0, 1, 1, 0]);
+    expect(modified).not.toHaveBeenCalled();
+  } finally {
+    read.mockRestore();
+  }
+});
+
+test('falls back to logical voxel reads when no raw slice is available', async () => {
+  const values = new Uint8Array([1, 0, 2, 0, 0, 255, 1, 0]);
+  const source = setup(values, [2, 2, 2]);
+  source.voxelManager._getWritableSlice = undefined;
+  const job = segmentation.editSegmentMask(target, ({ mask }) => {
+    expect([...mask]).toEqual([1, 0, 0, 0, 0, 0, 1, 0]);
+    mask[0] = 0;
+    return mask;
+  });
+  expect(await job).toBe(true);
+  expect([...values]).toEqual([0, 0, 2, 0, 0, 255, 1, 0]);
+});
+
+test('clearing an open group also cancels an unfinished calculation', async () => {
+  history.startGroupRecording();
+  let finish;
+  let signal;
+  const { job, values } = start((input) => {
+    signal = input.signal;
+    return new Promise((resolve) => {
+      finish = () => resolve(input.mask.fill(1));
+    });
+  });
+  history.clear();
+  expect(signal.aborted).toBe(true);
+  finish();
+  expect(await job).toBe(false);
+  expect(values[0]).toBe(0);
+  expect(modified).not.toHaveBeenCalled();
 });

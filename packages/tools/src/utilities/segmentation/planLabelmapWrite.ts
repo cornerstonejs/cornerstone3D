@@ -14,7 +14,12 @@ import {
   resolveLabelmapLayerEditTarget,
 } from '../../stateManagement/segmentation/labelmapModel';
 import { resolveOverwriteSegmentIndices } from '../../tools/segmentation/strategies/utils/overwritePolicy';
-import { checkWrite, getEntry, type Entry } from '../../display/targets';
+import {
+  checkWrite,
+  getEntry,
+  type Entry,
+} from '../../stateManagement/records';
+import type { MaskDelta } from './maskDelta';
 import { VoxelRuns } from './voxelRuns';
 
 type Pixels = Types.IVoxelManager<number>;
@@ -22,15 +27,16 @@ export type Scan = (visit: (value: number, index: number) => void) => void;
 
 /** Resolve paint and erase against current bindings and protection. Only a
  * real overlap moves the target to a private layer. Record all layers and
- * their owners in the same step. Only a preview needs a sparse map on undo. */
+ * their owners in the same step. Undo also restores the preview. */
 export function planLabelmapWrite({
   entry,
   source,
   scan,
+  delta,
   viewport,
   imageId,
   dimensionGroupNumber,
-  accepted,
+  omitted,
   overwrite = false,
   previewOnly = false,
   growSeeds = false,
@@ -38,10 +44,13 @@ export function planLabelmapWrite({
   entry: Entry;
   source: Pixels;
   scan: Scan;
+  delta?: MaskDelta;
   viewport?: Types.IViewport;
   imageId?: string;
   dimensionGroupNumber?: number;
-  accepted?: Map<number, number>;
+  /** During acceptance the draft already owns its validated changes. Retain
+   * only the exceptions so a later Undo cannot reintroduce them. */
+  omitted?: (index: number, blocked?: boolean) => void;
   overwrite?: boolean;
   previewOnly?: boolean;
   growSeeds?: boolean;
@@ -105,6 +114,30 @@ export function planLabelmapWrite({
   const label = binding?.labelValue ?? segmentIndex;
   if (!fitsLabel(source, label))
     throw new RangeError('Label does not fit the target voxel type');
+  // A prepared mask already contains the exact differences from its verified
+  // input. Only protected siblings can exclude some of those voxels now.
+  if (previewOnly && !segmentsLocked.length) return;
+  if (
+    delta &&
+    delta.label === label &&
+    !lockedLayers.length &&
+    !otherLayers.length &&
+    delta.matches(source)
+  ) {
+    const finish = prepareSelectedSegment(entry);
+    return {
+      affected: [entry],
+      abort: () => finish?.(false),
+      slices: [...delta.slices],
+      moved: false,
+      canRestore: () => true as const,
+      apply(undo: boolean, first = false) {
+        const changed = delta.apply(source, undo, first);
+        if (first) finish?.(changed);
+        return changed;
+      },
+    };
+  }
   const frame = source.dimensions[0] * source.dimensions[1];
   const slices = new Set<number>();
   let writes = new VoxelRuns(source);
@@ -116,27 +149,28 @@ export function planLabelmapWrite({
     const old = source.getAtIndex(index) ?? 0;
     if (growSeeds && (old || !seeds.has(value))) return;
     const after = growSeeds ? value : value ? label : 0;
-    if (old === after && !overwrite) return;
+    if (old === after && !overwrite) return omitted?.(index);
     const occupant = old && (layer?.labelToSegmentIndex?.[old] ?? old);
-    if (occupant && segmentsLocked.includes(occupant)) return;
+    if (occupant && segmentsLocked.includes(occupant))
+      return omitted?.(index, true);
     if (
       value &&
       lockedLayers.some(({ voxelManager, labelValues }) =>
         labelValues.has(voxelManager.getAtIndex(index))
       )
     )
-      return;
+      return omitted?.(index, true);
+    if (previewOnly) return;
     if (old !== after) {
       if (growSeeds && value !== label) changedSegments.add(seeds.get(value));
       if (occupant && occupant !== segmentIndex) {
         occupied.add(occupant);
         if (!overwrite && value && !replace.includes(occupant)) split = true;
       }
-      if (!previewOnly) writes.add(index, old, after);
-      accepted?.set(index, after);
+      writes.add(index, old, after);
       slices.add(Math.floor(index / frame));
     }
-    if (previewOnly || (!value && !overwrite)) return;
+    if (!value && !overwrite) return;
     for (const other of otherLayers) {
       const otherValue = other.voxelManager.getAtIndex(index);
       if (!other.labelValues.has(otherValue)) continue;
@@ -199,9 +233,7 @@ export function planLabelmapWrite({
     },
     apply(undo: boolean, first = false) {
       if (!undo && !first) move?.redo();
-      let changed = writes.apply(undo, first, (index) =>
-        accepted?.delete(index)
-      );
+      let changed = writes.apply(undo, first, omitted);
       for (const other of otherLayers) {
         if (other.writes.apply(undo, first)) changed = true;
       }

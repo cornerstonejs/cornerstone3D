@@ -274,3 +274,35 @@ describe('A planar viewport that draws on the CPU on a device with WebGL is not 
     });
   });
 });
+
+describe('A restored output canvas repaints without user interaction', () => {
+  for (const renderMode of [
+    'canvasFrame',
+    'canvasCpuSlice',
+    'vtkFrame',
+  ] as const) {
+    test(renderMode, async () => {
+      active = await createPlanarViewport({ renderMode });
+      const { viewport, element } = active;
+      await wait(300);
+      await renderAndWait(element, viewport);
+      const canvas = viewport.getCanvas();
+      const read = () =>
+        canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height)
+          .data;
+      const before = read();
+      expect(paintedShare(viewport)).toBe(1);
+
+      // Reset the bitmap as a browser does when it restores a lost 2D
+      // context. A WebGL loss extension alone leaves this bitmap intact.
+      canvas.width = canvas.width;
+      expect(paintedShare(viewport)).toBe(0);
+      canvas.dispatchEvent(new Event('contextrestored'));
+      await nextFrame();
+      await nextFrame();
+      const after = read();
+      expect(after.length).toBe(before.length);
+      expect(after.every((value, index) => value === before[index])).toBe(true);
+    });
+  }
+});

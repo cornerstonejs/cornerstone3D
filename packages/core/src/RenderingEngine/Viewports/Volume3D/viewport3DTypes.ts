@@ -4,6 +4,7 @@ import type vtkVolumeMapper from '@kitware/vtk.js/Rendering/Core/VolumeMapper';
 import type { GeometryOptions } from '../../../loaders/geometryLoader';
 import type {
   ActorEntry,
+  CPUFallbackLUT,
   AppearanceColormap,
   ICamera,
   IGeometry,
@@ -121,6 +122,8 @@ export interface Volume3DAppearanceProps extends BaseAppearanceProps {
    * `VOILUTFunction`.
    */
   voiLUTFunction?: VOILUTFunctionType;
+  /** Opt out of the file's curve, or explicitly prefer it over a selected function. */
+  useVOILUTSequence?: boolean;
   /**
    * A colormap by name, with an opacity mapping or a threshold. A change is
    * merged into the stored colormap one level deep: each field that is given
@@ -228,6 +231,8 @@ export type Volume3DVolumeRendering = MountedRendering<{
   actorEntryUID: string;
   actor: vtkVolume;
   defaultVOIRange?: VOIRange;
+  defaultVOILUTFunction?: VOILUTFunctionType;
+  defaultVOILUT?: CPUFallbackLUT;
   imageVolume: IImageVolume;
   mapper: vtkVolumeMapper;
   removeStreamingSubscriptions?: () => void;

@@ -1,0 +1,213 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import {
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+  METRICS,
+  copyTargets,
+  locatedEntries,
+  migrate,
+  parseMetrics,
+  snapshot,
+  writeBack,
+} from '../scripts/run-registry.mjs';
+
+function sandbox(t) {
+  const dir = mkdtempSync(join(tmpdir(), 'cs3d-migrate-test-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+const read = (path) => readFileSync(path, 'utf8');
+const viewer = (name) =>
+  fileURLToPath(new URL('./viewer/' + name + '.ts', import.meta.url));
+
+test('an empty set of changes needs exactly one completion record per file', () => {
+  const files = new Map([['viewer.ts', 'export {};']]);
+  const start = 'Workflow completed in 1s\nMetrics:\n';
+  const completion = '  cornerstone3d-6-completed:\n    file=viewer.ts: 1\n';
+  assert.deepEqual(parseMetrics(start + completion, files), []);
+  for (const broken of [
+    '',
+    'Workflow completed in 1s',
+    'Metrics:\n' + completion,
+    start,
+    start + completion + completion,
+    start + completion.replace('viewer.ts', 'other.ts'),
+    start + completion + '  ' + METRICS.manual + ':\n',
+    start + completion + '  unknown:\n',
+    start + completion + '    truncated: ',
+    start +
+      completion +
+      '  ' +
+      METRICS.manual +
+      ':\n    file=viewer.ts, line=0, rule=check: 1',
+  ]) {
+    assert.throws(() => parseMetrics(broken, files));
+  }
+});
+
+test('two loose inputs with the same basename remain distinct and overlapping targets are counted once', (t) => {
+  const root = sandbox(t);
+  const sources = ['a', 'b'].map((name) => {
+    const folder = join(root, name);
+    mkdirSync(folder);
+    const file = join(folder, 'entry.ts');
+    writeFileSync(file, name);
+    return file;
+  });
+  const work = join(root, 'work');
+  const copy = copyTargets([...sources, join(root, 'a')], work);
+  assert.equal(copy.files.length, 2);
+  assert.deepEqual([...snapshot(work).values()].sort(), ['a', 'b']);
+  assert.ok(
+    copy.files.every(
+      ({ work }) => work.endsWith('.ts') && !work.includes('entry.ts/entry.ts')
+    )
+  );
+});
+
+test('Markdown diagnostics follow earlier edits and preserve ambiguous step inputs', (t) => {
+  const root = sandbox(t);
+  const doc = join(root, 'readme.md');
+  const work = join(root, 'work');
+  writeFileSync(
+    doc,
+    [
+      '# Test',
+      '~~~ts',
+      'first();',
+      'second();',
+      '~~~',
+      '~~~js',
+      'third();',
+      '~~~',
+    ].join('\n')
+  );
+  const copy = copyTargets([doc], work, { markdown: true });
+  const [first, second] = copy.documents[0].snippetFiles;
+  const before = snapshot(work);
+  const after = new Map(before);
+  after.set(first, 'combined();');
+  const entries = locatedEntries(
+    {
+      inputs: [before],
+      after,
+      results: [
+        {
+          step: 'check',
+          metrics: [
+            { file: first, line: 2 },
+            { file: second, line: 1 },
+          ],
+        },
+      ],
+    },
+    copy
+  );
+  assert.equal(entries[0].location, 'step-input');
+  assert.equal(entries[0].inputFile, first);
+  assert.equal(entries[0].line, 2);
+  assert.equal(entries[0].snippet, 'second();');
+  assert.equal(entries[1].location, 'final');
+  assert.equal(entries[1].line, 6);
+  assert.equal(entries[1].target, doc);
+  assert.equal(entries[1].snippet, 'third();');
+});
+
+test('do not overwrite edits while migrating or let a report replace a source', (t) => {
+  const root = sandbox(t);
+  const files = ['first.ts', 'last.ts'].map((f) => join(root, f));
+  for (const file of files) writeFileSync(file, 'before');
+  const work = join(root, 'copy');
+  const copy = copyTargets(files, work);
+  const before = snapshot(work);
+  const after = new Map([...before].map(([key]) => [key, 'after']));
+  writeFileSync(files[1], 'someone else edited this');
+  assert.throws(() => writeBack(copy, before, after), /Source changed/);
+  const link = join(root, 'report.json');
+  symlinkSync(files[0], link);
+  assert.throws(
+    () => migrate(files, { json: files[0] }),
+    /distinct output paths/
+  );
+  assert.throws(() => migrate(files, { diff: link }), /regular file/);
+  assert.throws(() => migrate(files, { work: root }), /empty work/);
+  assert.throws(
+    () => migrate(files, { steps: 'does-not-exist' }),
+    /Unknown step/
+  );
+  assert.equal(read(files[0]), 'before');
+  assert.equal(read(files[1]), 'someone else edited this');
+});
+
+test('no file is written if a step fails after a successful transform', (t) => {
+  const root = sandbox(t);
+  const input = join(root, 'viewer.ts');
+  copyFileSync(viewer('before'), input);
+  const registry = join(root, 'registry');
+  mkdirSync(registry);
+  const stepPath = fileURLToPath(
+    new URL('../registry/cornerstone3d/6/api-names', import.meta.url)
+  );
+  symlinkSync(stepPath, join(registry, 'api-names'), 'dir');
+  writeFileSync(
+    join(registry, 'workflow.yaml'),
+    "source: '@cornerstonejs/cornerstone3d-6-api-names'\nsource: '@cornerstonejs/cornerstone3d-6-missing'\n"
+  );
+  assert.throws(() => migrate([input], { registry }), /Step missing/);
+  assert.equal(read(input), read(viewer('before')));
+});
+
+test('a dry run predicts the report, edits and line numbers, then applying twice changes nothing more', (t) => {
+  const root = sandbox(t);
+  const file = join(root, 'viewer.ts');
+  copyFileSync(viewer('before'), file);
+  const clean = join(root, 'clean.js');
+  writeFileSync(clean, 'const unrelated = 3;\n');
+  const json = join(root, 'report.json');
+  const diff = join(root, 'review.diff');
+  const options = { json, diff, 'no-files': true };
+  const dry = migrate([file, clean], { ...options, 'dry-run': true });
+  assert.equal(read(file), read(viewer('before')));
+  assert.equal(dry.steps.length, 8);
+  assert.deepEqual(JSON.parse(read(json)).entries, dry.entries);
+  assert.equal(dry.summary.totals.manual, 8);
+  assert.equal(dry.summary.totals.review, 1);
+  assert.equal(dry.summary.totals.rewritten, 3);
+  const patch = read(diff);
+  assert.match(patch, /getAnnotations\(\{ toolName:/);
+  const result = migrate([file, clean], options);
+  assert.deepEqual(result.entries, dry.entries);
+  assert.equal(read(diff), patch);
+  assert.equal(read(file), read(viewer('automatic')));
+  const final = read(file).split('\n');
+  for (const entry of result.entries) {
+    assert.equal(entry.target, file);
+    if (entry.location === 'final')
+      assert.equal(final[entry.line - 1].trim(), entry.snippet);
+  }
+  const lock = result.entries.find(({ snippet }) =>
+    snippet.includes('setAnnotationLocked')
+  );
+  assert.equal(lock.inputLine, 20);
+  assert.equal(lock.line, 16);
+  assert.equal(
+    result.entries.find(({ snippet }) => snippet.includes('config:')).location,
+    'step-input'
+  );
+  const repeat = migrate([file, clean], options);
+  assert.equal(read(diff), '');
+  assert.equal(repeat.summary.totals.filesChanged, 0);
+  assert.equal(read(clean), 'const unrelated = 3;\n');
+});

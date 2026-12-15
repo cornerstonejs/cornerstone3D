@@ -1,0 +1,131 @@
+import { outsideBatch } from '../stateManagement/batch';
+import { assertId, displayChanged } from '../stateManagement/records';
+import type {
+  DisplayScope,
+  RecordConditions,
+  ScopeResolver,
+  SourceComparator,
+  SourceRules,
+} from './types';
+
+export type ResolvedScope = {
+  annotation: SourceRules;
+  segmentation: SourceRules;
+  where?: Record<string, string | boolean | number>;
+};
+export const defaultScope: ResolvedScope = {
+  annotation: { displaySet: 'same', dimensionGroup: 'same' },
+  segmentation: { dimensionGroup: 'same' },
+};
+
+const recordKinds = ['annotation', 'contour', 'segmentation', 'segment'];
+type Definition =
+  | ScopeResolver
+  | SourceComparator<unknown>
+  | RecordConditions<unknown>;
+const registrations = new Map<string, { rule: Definition }>();
+export function clearScopeKeys() {
+  registrations.clear();
+}
+export function scopeResolver(name: string) {
+  return registrations.get(name)?.rule;
+}
+
+function builtin(name: string) {
+  return name === 'displaySet' || name === 'dimensionGroup';
+}
+function checkObject(value: unknown, label: string) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new Error('Expected an object for ' + label);
+  }
+}
+
+export function addScopeKey(name: string, rule: Definition): () => void {
+  outsideBatch();
+  assertId(name);
+  if (builtin(name) || registrations.has(name)) {
+    throw new Error('Invalid or duplicate scope key ' + name);
+  }
+  if (typeof rule !== 'function') {
+    checkObject(rule, name);
+    const fields = Object.keys(rule).filter((key) => key !== 'validate');
+    const supported = 'matches' in rule ? ['matches'] : recordKinds;
+    if (
+      !fields.length ||
+      fields.some((field) => !supported.includes(field)) ||
+      Object.values(rule).some((handler) => typeof handler !== 'function')
+    ) {
+      throw new Error('Invalid scope rule ' + name);
+    }
+  }
+  const registration = {
+    rule: typeof rule === 'function' ? rule : { ...rule },
+  };
+  registrations.set(name, registration);
+  displayChanged();
+  return () => {
+    outsideBatch();
+    if (registrations.get(name) !== registration) return;
+    registrations.delete(name);
+    // Values remain on their panes. An unresolved rule excludes the
+    // affected rows until the app replaces the setting or registers it again.
+    displayChanged();
+  };
+}
+
+function validateSource(rules: SourceRules) {
+  checkObject(rules, 'source rules');
+  for (const [name, value] of Object.entries(rules)) {
+    const rule = scopeResolver(name);
+    if (builtin(name) || typeof rule === 'function') {
+      if (value !== 'same') throw new Error('Expected "same" for ' + name);
+    } else if (rule && 'matches' in rule) {
+      if (value == null || (rule.validate && rule.validate(value) !== true))
+        throw new Error('Invalid scope value for ' + name);
+    } else {
+      throw new Error('Unknown source scope key ' + name);
+    }
+  }
+}
+
+/** Resolve a replacement per source category and a patch per record key. */
+export function resolveScope(
+  current: ResolvedScope,
+  patch: DisplayScope
+): ResolvedScope {
+  checkObject(patch, 'scope');
+  for (const key of Object.keys(patch)) {
+    if (!['annotation', 'segmentation', 'default', 'where'].includes(key))
+      throw new Error('Unknown display scope ' + key);
+    if (key !== 'where') validateSource(patch[key]);
+  }
+  const next: ResolvedScope = {
+    annotation: patch.annotation ?? patch.default ?? current.annotation,
+    segmentation: patch.segmentation ?? patch.default ?? current.segmentation,
+  };
+  if (patch.where === null) return next;
+  const conditions = { ...current.where };
+  if (patch.where !== undefined) {
+    checkObject(patch.where, 'where');
+    for (const [name, value] of Object.entries(patch.where)) {
+      const rule = scopeResolver(name);
+      if (value === null && Object.hasOwn(conditions, name)) {
+        delete conditions[name];
+        continue;
+      }
+      if (!rule || typeof rule === 'function' || 'matches' in rule)
+        throw new Error('Unknown record scope key ' + name);
+      if (value === null) continue;
+      if (
+        (typeof value !== 'string' &&
+          typeof value !== 'number' &&
+          typeof value !== 'boolean') ||
+        (rule.validate && rule.validate(value) !== true)
+      )
+        throw new Error('Invalid scope value for ' + name);
+      conditions[name] = value;
+    }
+  }
+  if (Object.keys(conditions).length) next.where = conditions;
+  return next;
+}

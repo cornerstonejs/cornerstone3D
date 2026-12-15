@@ -8,6 +8,9 @@
  * compiles and how many textures it makes.
  */
 
+// vtk.js checks for WebGL2 before it asks the test canvas for its context.
+globalThis.WebGL2RenderingContext ??= class WebGL2RenderingContext {};
+
 const isConstantName = (name) =>
   typeof name === 'string' && /^[A-Z][A-Z0-9_]*$/.test(name);
 
@@ -76,13 +79,19 @@ export function createWebGL2StandIn(canvas, calls = {}) {
     ],
     getParameter: (parameter) =>
       [
-        gl.VERSION,
-        gl.RENDERER,
-        gl.VENDOR,
-        gl.SHADING_LANGUAGE_VERSION,
+        gl.ALIASED_POINT_SIZE_RANGE,
+        gl.ALIASED_LINE_WIDTH_RANGE,
+        gl.MAX_VIEWPORT_DIMS,
       ].includes(parameter)
-        ? 'WebGL 2.0 stand-in'
-        : 4096,
+        ? [1, 4096]
+        : [
+              gl.VERSION,
+              gl.RENDERER,
+              gl.VENDOR,
+              gl.SHADING_LANGUAGE_VERSION,
+            ].includes(parameter)
+          ? 'WebGL 2.0 stand-in'
+          : 4096,
     getShaderParameter: () => true,
     getProgramParameter: () => true,
     getShaderInfoLog: () => '',

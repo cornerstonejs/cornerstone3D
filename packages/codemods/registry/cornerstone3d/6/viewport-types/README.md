@@ -6,8 +6,11 @@ of the
 
 ## Usage
 
+[Install the versioned runner](../README.md#usage). Review the report, then
+repeat without `--dry-run` to write the changes.
+
 ```sh
-npx codemod @cornerstonejs/cornerstone3d-6-viewport-types
+./node_modules/.bin/cornerstone-migrate --steps viewport-types --dry-run --json preview.json src
 ```
 
 ## Changes
@@ -111,7 +114,7 @@ From `packages/codemods`:
 
 ```sh
 yarn test
-npx codemod workflow validate -w registry/cornerstone3d/6/viewport-types
+pnpm --filter @cornerstonejs/codemods exec codemod workflow validate -w registry/cornerstone3d/6/viewport-types
 ```
 
 The fixtures of `.ts` files are in `tests/typescript` (parsed as TypeScript),

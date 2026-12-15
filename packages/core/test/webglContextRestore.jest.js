@@ -4,6 +4,7 @@ import {
   attachWebGLContextEvents,
   isWebGLContextLost,
   releaseLostContextResources,
+  WEBGL_CONTEXT_RESTORE_WAIT_MS,
 } from '../src/RenderingEngine/helpers/attachWebGLContextEvents';
 import volumeTextureStore from '../src/cache/volumeTextureStore';
 import WebGLContextPool from '../src/RenderingEngine/WebGLContextPool';
@@ -208,6 +209,35 @@ describe('releaseLostContextResources', () => {
 });
 
 describe('attachWebGLContextEvents', () => {
+  it('requests recovery once during the grace period and cancels it on restore or teardown', () => {
+    jest.useFakeTimers();
+    const canvas = document.createElement('canvas');
+    const window = fakeOpenGLRenderWindow({ initialized: false, canvas });
+    window.requestContextRestore = jest.fn();
+    const detach = attachWebGLContextEvents(fakeOffscreen(window), 'test');
+    const half = WEBGL_CONTEXT_RESTORE_WAIT_MS / 2;
+    try {
+      canvas.dispatchEvent(new Event('webglcontextlost'));
+      jest.advanceTimersByTime(half - 1);
+      expect(window.requestContextRestore).not.toHaveBeenCalled();
+      canvas.dispatchEvent(new Event('webglcontextrestored'));
+      jest.advanceTimersByTime(half);
+      expect(window.requestContextRestore).not.toHaveBeenCalled();
+
+      canvas.dispatchEvent(new Event('webglcontextlost'));
+      jest.advanceTimersByTime(half);
+      expect(window.requestContextRestore).toHaveBeenCalledTimes(1);
+      canvas.dispatchEvent(new Event('webglcontextrestored'));
+      canvas.dispatchEvent(new Event('webglcontextlost'));
+      detach();
+      jest.advanceTimersByTime(WEBGL_CONTEXT_RESTORE_WAIT_MS);
+      expect(window.requestContextRestore).toHaveBeenCalledTimes(1);
+    } finally {
+      detach();
+      jest.useRealTimers();
+    }
+  });
+
   it('drops the GL objects, fires the event and asks for a render on every restore', () => {
     const canvas = document.createElement('canvas');
     const openGLRenderWindow = fakeOpenGLRenderWindow({ canvas });

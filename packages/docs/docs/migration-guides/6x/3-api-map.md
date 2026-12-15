@@ -578,7 +578,7 @@ These sections are for code that already runs on a 6.0 beta. They list each
 name of 6.0.0-beta.2 that 6.0 renamed or removed, and each call that kept its
 name and changed what it does. In these tables **Legacy** is the name or the
 behaviour of 6.0.0-beta.2; where the next viewports of 5.x had the same name,
-the row says so. `npx codemod @cornerstonejs/cornerstone3d-6-api-names` makes
+the row says so. `./node_modules/.bin/cornerstone-migrate --steps api-names src` makes
 the changes that need no knowledge of the application and reports the others.
 [From a 6.0 beta to 6.0](./5-from-a-6-beta.md) lists the same changes in the
 order in which an application meets them.
@@ -941,7 +941,7 @@ It is gone; the codemod renames it.
 A dynamic (4D) volume is split into dimension groups, by time or by another
 tag (b-value, echo, cardiac trigger time). 6.0 says "dimension group" in
 every name. A dimension group number counts from 1 where the older index
-counted from 0. `npx codemod @cornerstonejs/cornerstone3d-6-api-names`
+counted from 0. `./node_modules/.bin/cornerstone-migrate --steps api-names src`
 renames the key of `getDynamicVolumeInfo` where it follows the result and
 reports the members, whose receivers it cannot prove (see
 [The dimension group of a dynamic volume](./2-rendering-changes.md#the-dimension-group-of-a-dynamic-volume)).
@@ -965,38 +965,45 @@ reports the members, whose receivers it cannot prove (see
 
 ## Display, measurement and segmentation APIs
 
-See [Display and editing](./6-display-layer.md) for complete examples. In these tables, `view` is `display.forViewport(viewport)` from `@cornerstonejs/tools`. Use `display` instead of `view` for a shared default. A target identifies a measurement or contour by `annotationUID`, a mask by `segmentationId`, and a segment by both `segmentationId` and `segmentIndex`.
+See [display and editing](./6-display-layer.md) and [migrate a viewer](./7-display-migration.md). Here `view` is `display.forViewport(viewport)` from `@cornerstonejs/tools`. Configure access and scope on that pane. Use `display` for shared style and visibility. Identify an annotation or stored contour by `annotationUID`, a segmentation by `segmentationId` and a segment by both `segmentationId` and `segmentIndex`.
+
+The [retained-call checks](./7-display-migration.md#other-retained-calls-to-check)
+also cover segmentation helpers, contour operations, layer conversions
+and the [5.29 VOI APIs](./7-display-migration.md#carry-the-529-voi-apis-forward).
 
 ### Measurements and ordered lists
 
 | Legacy call or type | Access | 6.0 | Replacement and behavior |
 | --- | --- | --- | --- |
-| `annotation.state.resetAnnotationManager`, `annotation.state.setAnnotationManager`, `annotation.state.getAnnotationManager`, `annotation.FrameOfReferenceSpecificAnnotationManager`, `Types.IAnnotationManager` | Public | Replaced | Use `annotation.state` directly. The store owns membership, lookup and edit checks. Register custom display criteria with `display.addScopeKey`. |
-| `Types.AnnotationGroupSelector` | Public | Replaced | Use `Types.AnnotationQuery` to read and `Types.AnnotationOptions` to add. An enabled element remains valid for the tool form. |
-| `Types.GroupSpecificAnnotations`, `Types.AnnotationState` | Public | Replaced | Use `Types.Annotations` for a list and `Types.MeasurementSnapshot` for a saved query and its measurements. |
-| `annotation.state.addAnnotation(record, frameUID)` | Public | Replaced | Put `FrameOfReferenceUID` in `record.metadata` and call `annotation.state.addAnnotation(record)`. Pass `{ viewport }` for a gesture. A refusal returns `undefined`. |
-| `annotation.state.getAnnotations(toolName, frameUID)`, `annotation.state.getNumberOfAnnotations(toolName, frameUID)`, `annotation.state.removeAnnotations(toolName, frameUID)` | Public | Replaced | Pass `{ toolName, FrameOfReferenceUID }`. Add `collectionId` to restrict the operation to one read. Filtering always precedes a bulk removal. |
-| `saveAnnotations`, `restoreAnnotations` | Public | Replaced | `annotation.state.save(query)` records a selector even when nothing matched. `annotation.state.restore(snapshot)` replaces the measurements of that selector. Save segmentations separately. |
-| `annotation.AnnotationGroup` | Public | Replaced | Keep an ordered set of UIDs per list in the app. Change presentation with `view.update({ overrides })` when list membership changes. See the `videoGroup` example. |
+| `annotation.state.resetAnnotationManager`, `annotation.state.setAnnotationManager`, `annotation.state.getAnnotationManager`, `annotation.FrameOfReferenceSpecificAnnotationManager`, `Types.IAnnotationManager` | Public | Replaced | Use `annotation.state` directly. Normalize your own imports before adding them. There is no global pre-insertion hook for tool-created records. |
+| `Types.AnnotationGroupSelector` | Public | Replaced | Use `Types.AnnotationQuery` for stored data and `Types.AnnotationOptions` to add. An enabled element remains valid only for adding. See [query vs panel](./7-display-migration.md#count-and-export-the-stored-records). |
+| `Types.GroupSpecificAnnotations`, `Types.AnnotationState` | Public | Replaced | Use `Types.Annotations` for a list and `Types.AnnotationSnapshot` for a saved selector and standalone records. |
+| `annotation.state.addAnnotation(record, frameUID)` | Public | Replaced | Put `FrameOfReferenceUID` in `record.metadata`. Pass `{ viewport }` for a gesture. A refusal returns `undefined`. A duplicate UID throws. A successful addition publishes [one event](./7-display-migration.md#import-without-duplicate-rows). |
+| `annotation.state.getAnnotations(toolName, frameUID)`, `annotation.state.getNumberOfAnnotations(toolName, frameUID)`, `annotation.state.removeAnnotations(toolName, frameUID)`, `annotation.state.getAnnotations(toolName, element)`, `annotation.state.removeAnnotations(toolName, element)` | Public | Replaced | Use `annotation.state.getAnnotations({ toolName, FrameOfReferenceUID })` for stored records and `.length` for the count. The positional frame and element forms are removed. Add `collectionId` for one reading. `removeAnnotations(query)` refuses the whole deletion if a match is protected. Use `view.list('annotation')` for a panel. |
+| `saveAnnotations`, `restoreAnnotations` | Public | Replaced | `annotation.state.save(query)` retains a selector even with no matches. `annotation.state.restore(snapshot)` replaces its standalone records. Check the boolean result. Save segmentations separately. |
+| `annotation.AnnotationGroup` | Public | Replaced | Keep [ordered UID lists](./7-display-migration.md#keep-ordered-lists-and-shared-palettes-in-the-app) in the app. Set visibility with `view.setVisible(targets, visible)`. Decide whether navigation wraps. |
 | `annotation.state.triggerAnnotationAddedForElement`, `annotation.state.triggerAnnotationAddedForFOR` | Public | Removed | Add the data once. A single import fires `ANNOTATION_ADDED` once. A batch fires `ANNOTATIONS_ADDED` with `annotations` and `collectionIds`. |
 | `annotationManagerUID` | Public | Removed | `ANNOTATION_REMOVED` reports the removed annotation. Use its `collectionId` to identify the owner. |
-| `annotation.state.addChildAnnotation` | Public | Changed | Returns a boolean. A hole and its parent must share a segment and collection. |
+| `annotation.state.addChildAnnotation` | Public | Changed | Returns a boolean for ordinary annotation families. A contour owns its cutouts. [Import legacy families](./7-display-migration.md#convert-a-contour-with-holes) and edit with `annotation.get(uid)?.contour?.addHole(points)`. |
 | `annotation.state.clearParentAnnotation` | Public | Changed | Returns a boolean. A missing parent leaves the child unchanged. |
-| `annotation.state.removeAnnotation` | Public | Changed | Returns a boolean and checks children. Pass `{ recordHistory: true }` for an undoable removal. |
-| `annotation.state.removeAllAnnotations` | Public | Changed | Unloads protected and editable records and clears shared history. For an ordinary delete, use `removeAnnotations(query)`. |
-| `viewplaneNormal` | Public | Replaced | For `hydrate`, spell the option `viewPlaneNormal`. Hydration returns the added UID or `undefined`. |
+| `annotation.state.removeAnnotation` | Public | Changed | Returns a boolean. Check the result, since protection on the record or a child can block removal. Pass `{ viewport, recordHistory: true }` for a user delete with Undo. |
+| `annotation.state.removeAllAnnotations` | Public | Changed | Releases all stored annotations, including protected records. Unrelated history survives. For an ordinary delete, check `removeAnnotations(query)`. |
+| `viewplaneNormal` | Public | Replaced | Spell the option `viewPlaneNormal`. [LengthTool.hydrate](./7-display-migration.md#import-without-duplicate-rows) returns the annotation on success. Read `result?.annotationUID`. Check each tool's declaration. |
+| `annotation.state.addAnnotation(record)` | Public | Changed | Listen for one `ANNOTATION_ADDED` per record and `ANNOTATIONS_ADDED` for a batch. Only an originating pane supplies viewport IDs. Check for duplicate UIDs before adding. |
+| `@cornerstonejs/tools/annotation/*`, `@cornerstonejs/tools/segmentation/*` | Public | Removed | [Use the package entry points](./7-display-migration.md#removed-signatures-and-exports). Only two specific deeper segmentation paths remain. |
 
 ### Drawing and preview
 
 | Legacy call or type | Access | 6.0 | Replacement and behavior |
 | --- | --- | --- | --- |
-| `LabelmapBaseTool.previewData` | Public | Removed | Use `display.forViewport(viewport).preview` for a pending draft. Create one with `segmentation.editSegmentMask` and `preview: true`. No label value is reserved. |
-| `LabelmapBaseTool.hasPreviewData`, `LabelmapBaseTool.shouldResolvePreviewRequests`, `MarkerLabelmapTool.shouldResolvePreviewRequests` | Public | Replaced | `view.preview.pending` checks the drafts this pane can resolve. Use `view.preview.accept()` or `view.preview.reject()`. |
-| `ClickSegmentTool.cancelActiveOperation`, `ClickSegmentTool.cancelInProgress`, `LivewireContourTool.cancelInProgress` | Public | Replaced | Use `view.cancel()` for one Escape or `view.cancel({ all: true })` before replacing contents. |
+| `LabelmapBaseTool.previewData` | Public | Removed | Use `segmentation.getPreview(viewport)` for the shared pending preview. Start one with `segmentation.editSegmentMask` and `preview: true`. No label value is reserved. |
+| `LabelmapBaseTool.hasPreviewData`, `LabelmapBaseTool.shouldResolvePreviewRequests`, `MarkerLabelmapTool.shouldResolvePreviewRequests` | Public | Replaced | Check the result of `segmentation.getPreview(viewport)`. Call `preview.accept()` or `preview.reject()`. Other eligible panes can resolve the same draft. |
+| `ClickSegmentTool.cancelActiveOperation`, `ClickSegmentTool.cancelInProgress`, `LivewireContourTool.cancelInProgress` | Public | Replaced | Use `view.cancel()` for one Escape. Closing a pane leaves the segmentation's shared preview available to other panes. Reject the preview explicitly to discard it. |
 | `AnnotationTool.createAnnotationMemo` | Public | Changed | Returns a pending memo if editing is allowed. For custom tools use `this.createMemo` and `this.doneEditMemo()` after editing. Replace `deleting` with `annotation.state.removeAnnotation(uid, { recordHistory: true })`. |
 | `AnnotationTool.getLinkedTextBoxStyle` | Public | Same name | Inherited from `AnnotationDisplayTool`. An overlay can draw text without implementing editing methods. |
 | `cancelActiveManipulations` | Public | Changed | Preserves simple geometry by default. Use `view.cancel()` to discard a new drawing. |
 | `ToolAction` | Public | Changed | A held key invokes an action once. Set `repeat: true` for repeated steps. |
+| `lastControlPointDeletionKeys`, `handleBackspace`, tool-specific Z and Y for history | Public | Replaced | Use [one keyboard binding](./6-display-layer.md#connect-navigation-and-input) per viewer or call `annotation.removeLastPoint` and shared history from app commands. |
 | `utilities.scroll`, `utilities.jumpToSlice` | Public | Changed | Await these core utilities to wait for the requested stack image. Check `viewportStatus` for a failed load. |
 
 ### Eyes, locks and annotation styles
@@ -1006,26 +1013,26 @@ See [Display and editing](./6-display-layer.md) for complete examples. In these 
 | `annotation.visibility`, `annotation.visibility.setAnnotationVisibility` | Public | Replaced | `display.setVisible({ annotationUID }, visible)` sets a shared eye. `view.setVisible` changes it for one pane. |
 | `annotation.visibility.isAnnotationVisible`, `annotation.visibility.checkAndSetAnnotationVisibility` | Public | Replaced | `display.inspect({ annotationUID })?.eye` reads the shared setting. `view.inspect(target)?.wouldDraw` includes position and presentation. |
 | `annotation.visibility.showAllAnnotations` | Public | Replaced | Pass the desired annotation targets to `display.setVisible(targets, true)`. Clear a local override with `null`. |
-| `annotation.locking`, `annotation.locking.setAnnotationLocked`, `segmentation.segmentLocking`, `segmentation.segmentLocking.setSegmentIndexLocked` | Public | Replaced | `display.setLocked(target, locked)` is undoable. For an application restriction call `display.setReadOnly(target, value)`. |
-| `annotation.locking.isAnnotationLocked`, `annotation.locking.checkAndSetAnnotationLocked`, `segmentation.segmentLocking.isSegmentIndexLocked` | Public | Replaced | `display.inspect(target)?.locked` includes inherited locks. Ask `view.check('edit', target)` before enabling editing controls. |
-| `annotation.locking.getAnnotationsLocked`, `annotation.locking.getAnnotationsLockedCount`, `segmentation.segmentLocking.getLockedSegmentIndices` | Public | Replaced | Filter `display.list('measurement')`, `display.list('contour')` or `display.list('segment')` by `locked`. Count the resulting entries. |
-| `annotation.locking.unlockAllAnnotations` | Public | Replaced | Use `display.setLocked(targets, false)` for a single user action. Unlock the owner of an inherited lock. |
-| `annotation.config.style`, `Types.AnnotationStyle.StyleConfig` | Public | Replaced | Configure `Types.DisplaySettings` with `display.set` or `view.update`. Set individual styles with `setStyle`. |
-| `annotation.config.style.setDefaultToolStyles`, `annotation.config.style.getDefaultToolStyles` | Public | Replaced | Use `display.setStyle({ toolName: '*' }, style)` or `display.getStyle({ toolName })`. |
+| `annotation.locking`, `annotation.locking.setAnnotationLocked`, `segmentation.segmentLocking`, `segmentation.segmentLocking.setSegmentIndexLocked` | Public | Replaced | Call `annotation.get(uid)?.lock()` or `segmentation.get(id)?.segment(index)?.lock()`. Use `.unlock()` to reverse the local lock. Use the top-level `setReadOnly(target, value)` for application protection outside Undo. |
+| `annotation.locking.isAnnotationLocked`, `annotation.locking.checkAndSetAnnotationLocked`, `segmentation.segmentLocking.isSegmentIndexLocked` | Public | Replaced | Read `annotation.get(uid)?.isLocked` or `segmentation.get(id)?.segment(index)?.isLocked`. Use `view.check('edit', target)` before enabling an interactive edit. |
+| `annotation.locking.getAnnotationsLocked`, `annotation.locking.getAnnotationsLockedCount`, `segmentation.segmentLocking.getLockedSegmentIndices` | Public | Replaced | Filter `display.list('annotation')`, `display.list('contour')` or `display.list('segment')` by `locked`. Count the resulting entries. |
+| `annotation.locking.unlockAllAnnotations` | Public | Replaced | Use `batch(() => { for (const uid of ids) annotation.get(uid)?.unlock() })` for one user action. Unlock the owner of an inherited lock. |
+| `annotation.config.style`, `Types.AnnotationStyle.StyleConfig` | Public | Replaced | Call `view.configure(settings)` for pane options. Use `setStyle` for shared or local styles. |
+| `annotation.config.style.setDefaultToolStyles`, `annotation.config.style.getDefaultToolStyles` | Public | Replaced | Use `display.setStyle({ toolName: '*' }, style)` or `display.getStyle({ toolName: '*' })`. The result is flat. Remove the `.global` read. |
 | `annotation.config.style.setViewportToolStyles`, `annotation.config.style.getViewportToolStyles` | Public | Replaced | `view.setStyle({ toolName }, style)` or `view.getStyle({ toolName })`. |
 | `annotation.config.style.setToolGroupToolStyles`, `annotation.config.style.getToolGroupToolStyles` | Public | Replaced | `display.setStyle({ toolName, toolGroupId }, style)` or `display.getStyle({ toolName, toolGroupId })`. |
-| `annotation.config.style.setAnnotationStyles`, `annotation.config.style.getAnnotationToolStyles`, `annotation.config.style.getStyleProperty` | Public | Replaced | Use `view.setStyle({ annotationUID }, style)` or read a field of `view.getStyle({ annotationUID })`. |
+| `annotation.config.style.setAnnotationStyles`, `annotation.config.style.getAnnotationToolStyles`, `annotation.config.style.getStyleProperty` | Public | Replaced | Call `view.setStyle({ annotationUID }, style)` to patch fields. To replace the override, clear with `null` before writing. Read resolved fields with `view.getStyle({ annotationUID })`. |
 
 ### Showing a segmentation
 
 | Legacy call or type | Access | 6.0 | Replacement and behavior |
 | --- | --- | --- | --- |
-| `segmentation.addLabelmapRepresentationToViewport`, `segmentation.addSegmentationRepresentations`, `segmentation.addContourRepresentationToViewport`, `segmentation.addSurfaceRepresentationToViewport` | Public | Replaced | Add the segmentation once. Compatible panes display it. Use `view.setRepresentation({ segmentationId }, 'Labelmap')`, `'Contour'` or `'Surface'` when you need a specific representation. |
-| `segmentation.addLabelmapRepresentationToViewportMap`, `segmentation.addContourRepresentationToViewportMap`, `segmentation.addSurfaceRepresentationToViewportMap` | Public | Replaced | Iterate over the destination viewports and set a representation on each bound view. Choose eligible readers with `collections`. |
+| `segmentation.addLabelmapRepresentationToViewport`, `segmentation.addSegmentationRepresentations`, `segmentation.addContourRepresentationToViewport`, `segmentation.addSurfaceRepresentationToViewport` | Public | Replaced | Add the data once. Compatible panes display it. `view.setRepresentation({ segmentationId }, 'Contour')` switches types. [Only one representation](./6-display-layer.md#add-the-data-once) of a segmentation can appear per pane. |
+| `segmentation.addLabelmapRepresentationToViewportMap`, `segmentation.addContourRepresentationToViewportMap`, `segmentation.addSurfaceRepresentationToViewportMap` | Public | Replaced | Use `view.setRepresentation` for an explicit choice in each destination pane. A different frame of reference prevents display even for a 3D surface. |
 | `segmentation.removeSegmentationRepresentation`, `segmentation.removeContourRepresentation`, `segmentation.removeLabelmapRepresentation`, `segmentation.removeSurfaceRepresentation`, `segmentation.removeSegmentationRepresentations`, `segmentation.state.removeLabelmapRepresentation`, `segmentation.state.removeContourRepresentation`, `segmentation.state.removeSurfaceRepresentation`, `segmentation.state.removeSegmentationRepresentation` | Public | Replaced | `view.setVisible({ segmentationId }, false)` hides the mask in this viewport. `segmentation.removeSegmentation(segmentationId)` deletes the data after protection checks. |
-| `segmentation.removeAllSegmentationRepresentations`, `segmentation.state.removeAllSegmentationRepresentations` | Public | Replaced | To clear one viewport, hide its rows or set `collections: {}`. To unload all segmentations call `segmentation.removeAllSegmentations()`. |
+| `segmentation.removeAllSegmentationRepresentations`, `segmentation.state.removeAllSegmentationRepresentations` | Public | Replaced | To [hide masks only](./7-display-migration.md#hide-masks-and-leave-measurements-alone), call `view.setVisible(view.list('segmentation').map(row => row.target), false)`. Rows stay in the selector. `collections: {}` also excludes annotations. Use `segmentation.removeAllSegmentations()` only for teardown. |
 | `segmentation.activeSegmentation`, `segmentation.activeSegmentation.getActiveSegmentation`, `segmentation.getActiveSegmentation` | Public | Replaced | Read `view.activeSegmentationId`. When it is defined, `segmentation.state.getSegmentation(id)` returns the stored data. |
-| `segmentation.activeSegmentation.setActiveSegmentation` | Public | Replaced | Call `view.update({ activeSegmentationId })`. A closed eye does not redirect painting to another mask. |
+| `segmentation.activeSegmentation.setActiveSegmentation` | Public | Replaced | Call `view.configure({ activeSegmentationId })`. A closed eye does not redirect painting to another mask. |
 | `segmentation.state.getSegmentationRepresentation`, `segmentation.state.getSegmentationRepresentations`, `segmentation.state.getViewportSegmentationRepresentations`, `segmentation.state.getViewportSegmentations`, `segmentation.state.getSegmentationRepresentationsBySegmentationId`, `Types.SegmentationRepresentation` | Public | Replaced | `view.list('segmentation')` returns eligible `Types.DisplayInspection` rows. `view.inspect({ segmentationId })` also explains exclusions. |
 | `segmentation.state.getViewportIdsWithSegmentation`, `segmentation.utilities.getViewportAssociatedToSegmentation` | Public | Replaced | `segmentation.state.getViewportsWithSegmentation(segmentationId)` returns live viewports. Pass the actual source viewport to an edit. |
 | `segmentation.getCurrentLabelmapImageIdsForViewport`, `segmentation.getLabelmapImageIdsForImageId` | Public | Replaced | Use `segmentation.state.getCurrentLabelmapImageIdsForViewport(viewport, segmentationId)` and `segmentation.state.getLabelmapImageIdsForImageId(imageId, segmentationId)`. |
@@ -1039,15 +1046,15 @@ See [Display and editing](./6-display-layer.md) for complete examples. In these 
 
 | Legacy call or type | Access | 6.0 | Replacement and behavior |
 | --- | --- | --- | --- |
-| `segmentation.config`, `segmentation.config.color`, `segmentation.config.visibility`, `segmentation.config.style`, `segmentation.segmentationStyle`, `Types.RepresentationStyle` | Public | Replaced | Use `display` and `view` for settings. A representation style is a `Types.DisplayStyle`. |
-| `segmentation.config.visibility.setSegmentationRepresentationVisibility`, `segmentation.config.visibility.setSegmentIndexVisibility` | Public | Replaced | `view.setVisible(target, visible)`. A segment eye remains independent of its parent. |
-| `segmentation.config.visibility.getSegmentationRepresentationVisibility`, `segmentation.config.visibility.getSegmentIndexVisibility` | Public | Replaced | `view.inspect(target)?.eye` gives the target's own setting. `visible` includes ancestor eyes and scope. |
+| `segmentation.config`, `segmentation.config.color`, `segmentation.config.visibility`, `segmentation.config.style`, `segmentation.segmentationStyle`, `Types.RepresentationStyle` | Public | Replaced | Use `display` and `view` for styles. `Types.StyleByRepresentation['Labelmap']` names the labelmap fields. Annotation styles are checked separately. |
+| `segmentation.config.visibility.setSegmentationRepresentationVisibility`, `segmentation.config.visibility.setSegmentIndexVisibility` | Public | Replaced | Call `view.setVisible(target, visible)`. To show a segment whose parent is hidden, [open both eyes](./7-display-migration.md#hide-masks-and-leave-measurements-alone). |
+| `segmentation.config.visibility.getSegmentationRepresentationVisibility`, `segmentation.config.visibility.getSegmentIndexVisibility` | Public | Replaced | `view.inspect(target)?.eye` gives the target's own switch. `visible` includes scope and ancestors. `wouldDraw` also checks the current image and renderer. |
 | `segmentation.config.visibility.getHiddenSegmentIndices` | Public | Replaced | Filter `view.list('segment')` by `target.segmentationId` and `!eye`. |
 | `segmentation.config.color.getSegmentIndexColor`, `segmentation.config.color.setSegmentIndexColor` | Public | Replaced | `view.getSegmentColor(target)` returns RGBA. Set a local color with `view.setStyle(target, { color })` or store the shared color with `segmentation.updateSegment(target, { color })`. |
-| `segmentation.state.getColorLUT`, `segmentation.state.getNextColorLUTIndex`, `segmentation.state.removeColorLUT`, `segmentation.state.addColorLUT`, `segmentation.config.color.addColorLUT`, `segmentation.config.color.setColorLUT` | Public | Replaced | Read the source palette at import. Put colors on `segments[index].color`. `display.defaultSegmentColor(index)` supplies the built-in fallback. |
+| `segmentation.state.getColorLUT`, `segmentation.state.getNextColorLUTIndex`, `segmentation.state.removeColorLUT`, `segmentation.state.addColorLUT`, `segmentation.config.color.addColorLUT`, `segmentation.config.color.setColorLUT` | Public | Replaced | Import colors into each segment. Keep the [shared palette](./7-display-migration.md#keep-ordered-lists-and-shared-palettes-in-the-app) in your app. Propagate changes with `segmentation.updateSegment`. Use `view.setStyle` for a local override. |
 | `colorLUTOrIndex` | Public | Replaced | Expand the palette into per-segment colors. Store local exceptions with `view.setStyle`. |
 | `segmentation.config.style.getStyle`, `segmentation.config.style.setStyle` | Public | Replaced | `view.getStyle(target, type)` or `view.setStyle(target, style, type)`. Use the representation name as the target for defaults. |
-| `segmentation.config.style.setRenderInactiveSegmentations`, `segmentation.config.style.getRenderInactiveSegmentations` | Public | Replaced | `view.update({ renderInactiveSegmentations: false })` and `view.renderInactiveSegmentations`. |
+| `segmentation.config.style.setRenderInactiveSegmentations`, `segmentation.config.style.getRenderInactiveSegmentations` | Public | Replaced | `view.configure({ renderInactiveSegmentations: false })` and `view.renderInactiveSegmentations`. |
 | `segmentation.config.style.resetToGlobalStyle`, `segmentation.config.style.hasCustomStyle` | Public | Replaced | Use `view.resetStyles()` and read the style overrides from `view.snapshot()`. |
 
 ### Segmentation data and edits
@@ -1057,7 +1064,8 @@ See [Display and editing](./6-display-layer.md) for complete examples. In these 
 | `segmentation.state.getDefaultSegmentationStateManager`, `segmentation.defaultSegmentationStateManager` | Public | Replaced | Read `segmentation.state.getSegmentation(id)` or `getSegmentations()`. Apply changes through public commands. |
 | `segmentation.state.addSegmentations` | Public | Replaced | `segmentation.addSegmentations(inputs)`. Put the fields of `config` beside `segmentationId`. |
 | `segmentation.state.removeSegmentation` | Public | Replaced | `segmentation.removeSegmentation(id)` checks the segmentation and all segments. It returns `false` on refusal. |
-| `segmentation.state.removeAllSegmentations`, `segmentation.state.destroy` | Public | Replaced | `segmentation.removeAllSegmentations()` unloads all segmentations, including protected ones. |
+| `segmentation.state.removeAllSegmentations`, `segmentation.state.destroy` | Public | Replaced | `segmentation.removeAllSegmentations()` unloads all segmentations, including protected ones. Independent history survives. |
+| `segmentation.removeSegmentation`, `segmentation.removeSegment`, `segmentation.helpers.clearSegmentValue` | Public | Changed | Check the returned boolean. A protected target can stop [deletion from code](./7-display-migration.md#delete-restore-or-close-a-study). A user delete must also pass the pane's access check. |
 | `segmentation.addSegmentations` | Public | Changed | `segments`, `label`, `segmentOrder`, `activeSegmentIndex`, `source`, `readOnly` and `collectionId` are top-level fields. |
 | `Segment.active` | Public | Replaced | Keep the selection once on `activeSegmentIndex`. Change it with `segmentation.segmentIndex.setActiveSegmentIndex(id, index)`. |
 | `segmentation.updateSegmentations` | Public | Changed | Each `payload` is a patch. Omitted siblings stay. Change one segment with `segmentation.updateSegment(target, patch)`. |
@@ -1073,6 +1081,7 @@ See [Display and editing](./6-display-layer.md) for complete examples. In these 
 | --- | --- | --- | --- |
 | `utilities.contourSegmentation.addContourSegmentationAnnotation`, `utilities.contourSegmentation.removeContourSegmentationAnnotation` | Public | Replaced | Set `data.segmentation` before adding an annotation. `annotation.state` maintains the segment index on add, changes and removal. |
 | `segmentation.utilities.convertContourHoles` | Public | Changed | Use `{ from: { segmentationId, segmentIndex }, to }`. Omit `to` to keep the segment. |
+| `computeContourData`, `createAndAddContourSegmentationsFromClippedSurfaces` | Public | Removed | [Compute cuts, build annotations and save explicitly](./7-display-migration.md#work-with-projected-contours). Generated MPR cuts are temporary. |
 | `utilities.contours.generateContourSetsFromLabelmap`, `adaptersRT.Cornerstone3D.RTSS.generateContourSetsFromLabelmap` | Public | Changed | Rename the single `segmentations` input to `segmentation`. Optional `viewport` and `segmentIndices` choose the phase and the segments. |
 | `adaptersRT.Cornerstone3D.RTSS.generateRTSSFromAnnotations` | Public | Changed | Use `(annotations, { segmentation, ...options })` for stored contours. For standalone threshold ROIs use `(annotations, options?)`. |
 | `annotation.metadata.enabledElement` | Public | Removed | Use the initiating viewport for edits. Use `utilities.getViewportForAnnotation(annotation)` to find a compatible pane. |

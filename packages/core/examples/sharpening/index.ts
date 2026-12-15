@@ -154,7 +154,8 @@ addSliderToToolbar({
   title: 'Sharpening',
   range: [0, 300],
   defaultValue: 0,
-  onSelectedValueChange: (value: number) => {
+  onSelectedValueChange: (percent) => {
+    const value = Number(percent);
     // Get the rendering engine
     const renderingEngine = getRenderingEngine(renderingEngineId);
 

@@ -141,7 +141,7 @@ function getReliableAnnotationMaxValue(annotation, volume) {
     );
   } catch (e) {
     console.error(
-      `Error during voxelManager.forEach in getReliableAnnotationMaxValue: ${e.message}`
+      `Error during voxelManager.forEach in getReliableAnnotationMaxValue: ${e instanceof Error ? e.message : String(e)}`
     );
     return -Infinity; // Or rethrow if critical
   }

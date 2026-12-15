@@ -1,6 +1,6 @@
 import { getEnabledElement } from '@cornerstonejs/core';
 import type { Annotation } from '../types';
-import { annotationEntry, rejectChange } from './targets';
+import { annotationEntry, rejectChange } from '../stateManagement/records';
 import { check } from './evaluation';
 
 /** Call after the viewport filter. Transient records have no display entry. */

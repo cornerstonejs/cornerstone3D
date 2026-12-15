@@ -1815,8 +1815,8 @@ describe('default VOI of a sampled slice', () => {
   it('takes the window of the metadata of the volume, else the voxel range until the middle image arrives', () => {
     const volume = createVolume();
     const spy = jest
-      .spyOn(setDefaultVolumeVOIModule, 'getVolumeVOIRangeFromMetadata')
-      .mockReturnValue({ lower: 40, upper: 400 });
+      .spyOn(setDefaultVolumeVOIModule, 'getDefaultVolumeVOISync')
+      .mockReturnValue({ voiRange: { lower: 40, upper: 400 } });
 
     expect(getPlanarVolumeDefaults(volume, false)).toMatchObject({
       defaultVOIRange: { lower: 40, upper: 400 },
@@ -1913,8 +1913,8 @@ describe('PlanarViewport with slice first (render path)', () => {
         volumeId,
       }));
     jest
-      .spyOn(setDefaultVolumeVOIModule, 'getVolumeVOIRangeFromMetadata')
-      .mockReturnValue({ lower: -100, upper: 300 });
+      .spyOn(setDefaultVolumeVOIModule, 'getDefaultVolumeVOISync')
+      .mockReturnValue({ voiRange: { lower: -100, upper: 300 } });
     sampleSpy = mockSampler();
   });
 

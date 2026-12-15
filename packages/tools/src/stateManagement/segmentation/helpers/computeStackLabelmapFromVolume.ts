@@ -3,7 +3,7 @@ import { cache } from '@cornerstonejs/core';
 import { getSegmentation } from '../getSegmentation';
 import { ensureLabelmapState, syncLegacyLabelmapData } from '../labelmapModel';
 import { triggerSegmentationModified } from '../triggerSegmentationEvents';
-import { guard, segmentationEntry } from '../../../display/targets';
+import { guard, segmentationEntry } from '../../records';
 import { getDynamicLabelmapImageIds } from '../labelmapModel/dynamicLabelmapVolume';
 
 /** The labelmap images of a volume; every dimension group of a 4D labelmap. */

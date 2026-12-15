@@ -1,5 +1,6 @@
+import { getToolCandidates } from '../../stateManagement/annotation/toolAnnotations';
 import { check } from '../../display/evaluation';
-import { rejectChange } from '../../display/targets';
+import { rejectChange } from '../../stateManagement/records';
 import type { ViewportSelector } from '../../display/types';
 import type { HydrateOptions } from '../../types/AnnotationTypes';
 import { triggerAnnotationModified } from '../../stateManagement/annotation/helpers/state';
@@ -15,7 +16,6 @@ import type { Types } from '@cornerstonejs/core';
 import {
   addAnnotation,
   getAllAnnotations,
-  getAnnotations,
 } from '../../stateManagement/annotation/annotationState';
 import { isAnnotationLocked } from '../../stateManagement/annotation/annotationLocking';
 import {
@@ -267,7 +267,7 @@ class SegmentBidirectionalTool extends BidirectionalTool {
     const { viewport } = enabledElement;
     const { element } = viewport;
     const viewportId = viewport.id;
-    let annotations = getAnnotations(this.getToolName(), element);
+    let annotations = getToolCandidates(this.getToolName(), element);
 
     if (!annotations?.length) {
       return renderStatus;

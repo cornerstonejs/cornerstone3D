@@ -1,6 +1,16 @@
 import { describe, it, expect, jest } from '@jest/globals';
 import { getTransferFunctionsHash } from '@kitware/vtk.js/Rendering/OpenGL/RenderWindow/resourceSharingHelper';
 import { extend } from '../src/RenderingEngine/vtkClasses/vtkStreamingOpenGLVolumeMapper';
+import gridFitsGpuSettings from '../src/RenderingEngine/vtkClasses/gridFitsGpuSettings';
+
+jest.mock('../src/RenderingEngine/vtkClasses/gridFitsGpuSettings', () => ({
+  __esModule: true,
+  default: jest.fn(() => true),
+}));
+jest.mock('../src/init', () => ({
+  ...jest.requireActual('../src/init'),
+  getCanUseNorm16Texture: () => true,
+}));
 
 // The API must do this: a render path binds a strategy texture after the 3D
 // node exists, and the node draws that texture.
@@ -105,5 +115,29 @@ describe('vtkStreamingOpenGLVolumeMapper', () => {
     expect(model.scalarTextures[0]).toBe(reduced);
     expect(reduced.setOpenGLRenderWindow).toHaveBeenCalled();
     expect(reduced.update3DFromRaw).toHaveBeenCalled();
+  });
+});
+
+describe('the gate of a new volume texture', () => {
+  it('counts 16-bit data as float when the context has no norm16 extension', () => {
+    const texture = {
+      ...strategyTexture(),
+      /** No texture yet, so the build allocates one. */
+      getTextureParameters: () => undefined,
+      getVolumeId: () => 'volume',
+    };
+    const { publicAPI, actor } = makeNode(texture, { current: texture });
+
+    gridFitsGpuSettings.mockClear();
+    gridFitsGpuSettings.mockReturnValueOnce(false);
+    publicAPI.buildBufferObjects({}, actor);
+
+    expect(gridFitsGpuSettings).toHaveBeenCalledWith(
+      [256, 256, 1024],
+      'Uint16Array',
+      1,
+      expect.objectContaining({ norm16: false })
+    );
+    expect(texture.deactivate).toHaveBeenCalled();
   });
 });

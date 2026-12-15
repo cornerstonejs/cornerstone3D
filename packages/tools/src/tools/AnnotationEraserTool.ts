@@ -1,12 +1,10 @@
+import { getToolCandidates } from '../stateManagement/annotation/toolAnnotations';
 import { getEnabledElement } from '@cornerstonejs/core';
 import { canEditAnnotation } from '../display/gesture';
 import { isToolState } from '../stateManagement/annotation/annotationIndex';
 import { BaseTool } from './base';
 import type { EventTypes, PublicToolProps, ToolProps } from '../types';
-import {
-  getAnnotations,
-  removeAnnotation,
-} from '../stateManagement/annotation/annotationState';
+import { removeAnnotation } from '../stateManagement/annotation/annotationState';
 import { setAnnotationSelected } from '../stateManagement/annotation/annotationSelection';
 import { getToolGroupForViewport } from '../store/ToolGroupManager';
 
@@ -56,7 +54,7 @@ class AnnotationEraserTool extends BaseTool {
         continue;
       }
 
-      const annotations = getAnnotations(toolName, element);
+      const annotations = getToolCandidates(toolName, element);
 
       const interactableAnnotations =
         toolInstance.filterInteractableAnnotationsForElement(

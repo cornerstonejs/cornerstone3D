@@ -108,7 +108,9 @@ function mouseEventAt(element, type, canvasPoint) {
 async function drawLength(viewport) {
   const { element } = viewport;
   const drawn = () =>
-    (annotations.state.getAnnotations(LengthTool.toolName, element) ?? []).find(
+    (
+      annotations.state.getAnnotations({ toolName: LengthTool.toolName }) ?? []
+    ).find(
       (candidate) => Object.keys(candidate.data.cachedStats ?? {}).length > 0
     );
 

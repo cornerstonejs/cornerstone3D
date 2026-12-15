@@ -75,7 +75,7 @@ export interface CachedStats {
 
 export interface VolumeStats {
   /** Points in volume for projection-based annotations */
-  pointsInVolume: Types.Point3[];
+  pointsInVolume: Types.PointInShape[][];
   /** Projection points for multi-slice annotations */
   projectionPoints: Types.Point3[] | Types.Point3[][];
   /** Image IDs for projection points */
@@ -179,7 +179,21 @@ export type Annotation = {
   predecessorImageId?: string;
 };
 
+/**
+ * A boundary in the coordinate system of its owning contour. holeId is
+ * assigned on insertion. Use interpolationKey for cross-slice correspondence.
+ */
+export type ContourHole = {
+  polyline: Types.Point3[];
+  holeId?: string;
+  interpolationKey?: string;
+  handles?: Handles;
+  spline?: { type: string; resolution?: number };
+};
+
 export type Contour = {
+  /** Inner boundaries of a closed region. Islands have their own annotation. */
+  holes?: ContourHole[];
   /** world location of the polyline in the space */
   polyline?: Types.Point3[];
   /** PointsManager */
@@ -197,7 +211,7 @@ export type AnnotationQuery = {
   collectionId?: string;
   FrameOfReferenceUID?: string;
 };
-export type MeasurementSnapshot = {
+export type AnnotationSnapshot = {
   selector: AnnotationQuery;
   records: Annotations;
 };

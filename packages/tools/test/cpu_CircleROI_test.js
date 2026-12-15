@@ -112,10 +112,9 @@ describe('CircleROITool (CPU):', () => {
 
     const addEventListenerForAnnotationRendered = () => {
       element.addEventListener(csToolsEvents.ANNOTATION_RENDERED, () => {
-        const circleAnnotations = annotation.state.getAnnotations(
-          CircleROITool.toolName,
-          element
-        );
+        const circleAnnotations = annotation.state.getAnnotations({
+          toolName: CircleROITool.toolName,
+        });
         expect(circleAnnotations).toBeDefined();
         expect(circleAnnotations.length).toBe(1);
 
@@ -280,10 +279,9 @@ describe('CircleROITool (CPU):', () => {
       expect(canceledDataUID).toBeDefined();
 
       setTimeout(() => {
-        const circleAnnotations = annotation.state.getAnnotations(
-          CircleROITool.toolName,
-          element
-        );
+        const circleAnnotations = annotation.state.getAnnotations({
+          toolName: CircleROITool.toolName,
+        });
         expect(circleAnnotations).toBeDefined();
         expect(circleAnnotations.length).toBe(1);
 

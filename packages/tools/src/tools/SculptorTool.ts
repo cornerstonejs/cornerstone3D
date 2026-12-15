@@ -1,3 +1,4 @@
+import { getToolCandidates } from '../stateManagement/annotation/toolAnnotations';
 import { editableFinding } from '../display/gesture';
 import { getEnabledElement, utilities } from '@cornerstonejs/core';
 import type { Types } from '@cornerstonejs/core';
@@ -532,7 +533,7 @@ class SculptorTool extends BaseTool {
     const toolInstance = this.getToolInstance(element);
 
     configuration.referencedToolNames.forEach((referencedToolName: string) => {
-      const annotations = getAnnotations(referencedToolName, element);
+      const annotations = getToolCandidates(referencedToolName, element);
       if (annotations) {
         sculptableAnnotations.push(...annotations);
       }

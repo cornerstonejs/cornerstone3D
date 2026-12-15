@@ -1,3 +1,4 @@
+import { hotkeys } from '@cornerstonejs/tools';
 import type { PlanarViewport, Types } from '@cornerstonejs/core';
 import {
   RenderingEngine,
@@ -52,6 +53,7 @@ setTitleAndDescription(
 
 const size = '512px';
 const content = document.getElementById('content');
+hotkeys.bind(content);
 const viewportGrid = document.createElement('div');
 
 viewportGrid.style.display = 'flex';

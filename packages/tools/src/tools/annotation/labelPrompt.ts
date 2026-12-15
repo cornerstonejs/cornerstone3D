@@ -1,3 +1,4 @@
+import { getToolCandidates } from '../../stateManagement/annotation/toolAnnotations';
 import { getEnabledElement, utilities } from '@cornerstonejs/core';
 import type { Annotation, EventTypes } from '../../types';
 import type AnnotationTool from '../base/AnnotationTool';
@@ -6,9 +7,8 @@ import {
   annotationEntry,
   captureRevision,
   isCurrent,
-} from '../../display/targets';
+} from '../../stateManagement/records';
 import { canEditAnnotation } from '../../display/gesture';
-import { getAnnotations } from '../../stateManagement/annotation/annotationState';
 import { removeRecords } from '../../stateManagement/annotation/removeRecords';
 import { pendingAnnotationEdit } from '../../stateManagement/annotation/annotationEdit';
 import { triggerAnnotationCompleted } from '../../stateManagement/annotation/helpers/state';
@@ -83,7 +83,7 @@ export function editLabel(
   const { element, currentPoints } = evt.detail;
   const annotations = tool.filterInteractableAnnotationsForElement(
     element,
-    getAnnotations(tool.getToolName(), element)
+    getToolCandidates(tool.getToolName(), element)
   );
   const record = annotations?.find((a) =>
     tool.isPointNearTool(element, a, currentPoints.canvas, proximity, 'mouse')

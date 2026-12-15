@@ -150,10 +150,6 @@ function renderClosedContour(
   svgDrawingHelper: SVGDrawingHelper,
   annotation: PlanarFreehandROIAnnotation
 ): boolean {
-  if (annotation.parentAnnotationUID) {
-    return false;
-  }
-
   const { viewport } = enabledElement;
   const options = this._getRenderingOptions(enabledElement, annotation);
 
@@ -166,8 +162,8 @@ function renderClosedContour(
     viewport.worldToCanvas(worldPos)
   );
 
-  const childContours = getContourHolesDataCanvas(annotation, viewport);
-  const allContours = [canvasPolyline, ...childContours];
+  const innerContours = getContourHolesDataCanvas(annotation, viewport);
+  const allContours = [canvasPolyline, ...innerContours];
   const polylineUID = '1';
 
   drawPathSvg(
@@ -425,18 +421,11 @@ function renderClosedContourBeingEdited(
     return;
   }
 
-  // Get the polylines from child annotations (holes)
-  const childContours = getContourHolesDataCanvas(annotation, viewport);
+  const innerContours = getContourHolesDataCanvas(annotation, viewport);
 
-  const allContours = [fusedCanvasPoints, ...childContours];
+  const allContours = [fusedCanvasPoints, ...innerContours];
   const options = this._getRenderingOptions(enabledElement, annotation);
   const polylineUIDToRender = 'preview-1';
-
-  // Set `fillOpacity` to zero if it is a child annotation (hole) otherwise
-  // it would "close" the hole when editing it
-  if (annotation.parentAnnotationUID && options.fillOpacity) {
-    options.fillOpacity = 0;
-  }
 
   drawPathSvg(
     svgDrawingHelper,
@@ -488,15 +477,12 @@ function renderPointContourWithMarker(
   svgDrawingHelper: SVGDrawingHelper,
   annotation: PlanarFreehandROIAnnotation
 ): boolean {
-  if (annotation.parentAnnotationUID) {
-    return false;
-  }
   const { viewport } = enabledElement;
   const options = this._getRenderingOptions(enabledElement, annotation);
   const canvasPolyline = annotation.data.contour.polyline.map((worldPos) =>
     viewport.worldToCanvas(worldPos)
   );
-  const childContours = getContourHolesDataCanvas(annotation, viewport);
+  const innerContours = getContourHolesDataCanvas(annotation, viewport);
   const polylineUID = '1';
 
   const center = canvasPolyline[0];
@@ -534,7 +520,7 @@ function renderPointContourWithMarker(
     options
   );
 
-  const allContours = [circlePoints, ...childContours];
+  const allContours = [circlePoints, ...innerContours];
 
   drawPathSvg(
     svgDrawingHelper,

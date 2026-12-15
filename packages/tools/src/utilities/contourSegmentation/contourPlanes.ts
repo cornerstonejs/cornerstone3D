@@ -1,12 +1,13 @@
 import { displaySetRegistry, utilities, type Types } from '@cornerstonejs/core';
 import { vec3 } from 'gl-matrix';
-import type { ContourSegmentationAnnotation as Contour } from '../../types';
+import type { Annotation } from '../../types';
 import getNormal3 from '../math/polyline/getNormal3';
 
 /** A spatial operation runs in millimetres on the original plane. Navigating
  * or zooming a viewport must not move the result onto its current slice. */
-export function contourPlane(annotation: Contour) {
+export function contourPlane(annotation: Annotation) {
   const points = annotation.data.contour.polyline;
+  if (!points?.length) return;
   const reference = annotation.metadata;
   const n = vec3.create();
   vec3.normalize(n, reference.viewPlaneNormal ?? getNormal3(points));
@@ -33,6 +34,8 @@ export function contourPlane(annotation: Contour) {
   ]);
   return {
     key,
+    distanceToPlane: (point: Types.Point3) =>
+      Math.abs(vec3.dot(n, point) - distance),
     project: (point: Types.Point3): Types.Point2 => [
       vec3.dot(point, u),
       vec3.dot(point, v),

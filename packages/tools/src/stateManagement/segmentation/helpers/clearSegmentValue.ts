@@ -1,11 +1,6 @@
 import { createVoxelReplay } from '../../../utilities/segmentation/voxelReplay';
 import { utilities } from '@cornerstonejs/core';
-import {
-  getEntry,
-  guard,
-  guardMemo,
-  rejectChange,
-} from '../../../display/targets';
+import { getEntry, guard, guardMemo, rejectChange } from '../../records';
 import { getSegmentation } from '../getSegmentation';
 import { triggerSegmentationDataModified } from '../triggerSegmentationEvents';
 import {

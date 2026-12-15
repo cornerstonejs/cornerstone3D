@@ -1,3 +1,5 @@
+import { unload } from '@cornerstonejs/tools';
+import { asArray } from '@cornerstonejs/utils';
 import {
   cache,
   Enums,
@@ -11,7 +13,9 @@ import {
   Enums as ToolsEnums,
   segmentation,
 } from '@cornerstonejs/tools';
-import dcmjs from 'dcmjs';
+import { DicomMetaDictionary } from '@dcmjs-org/core';
+import { DicomMessage } from '@dcmjs-org/legacy';
+import { datasetToPart10Buffer } from './helpers/segRoundTrip';
 import {
   generateRTSSFromAnnotations,
   generateRTSSFromRepresentation,
@@ -83,7 +87,7 @@ function create(id, data, frameOfReferenceUID = frame) {
 beforeEach(() => metaData.addProvider(provider, 100000));
 afterEach(() => {
   metaData.removeProvider(provider);
-  display.unload({ collectionId: 'plan' });
+  unload({ collectionId: 'plan' });
   for (const id of ['rt', 'invalid', 'second']) {
     if (cache.getGeometry(id)) cache.removeGeometryLoadObject(id);
   }
@@ -224,13 +228,7 @@ it('writes and reads back all three threshold shapes without adding a segmentati
   const dataset = generateRTSSFromAnnotations(shapes, {
     StructureSetLabel: 'Thresholds',
   });
-  const { datasetToBuffer, DicomMessage, DicomMetaDictionary } = dcmjs.data;
-  const data = datasetToBuffer(dataset);
-  const decoded = DicomMessage.readFile(
-    data instanceof ArrayBuffer
-      ? data
-      : data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength)
-  );
+  const decoded = DicomMessage.readFile(datasetToPart10Buffer(dataset));
   const report = DicomMetaDictionary.naturalizeDataset(decoded.dict);
   expect(report.StructureSetLabel).toBe('Thresholds');
   expect(report.StructureSetROISequence.map((s) => s.ROIName)).toEqual([
@@ -244,14 +242,19 @@ it('writes and reads back all three threshold shapes without adding a segmentati
   expect(
     report.RTROIObservationsSequence.map((s) => Number(s.ReferencedROINumber))
   ).toEqual([1, 2, 3]);
-  const contours = report.ROIContourSequence.map((row) => row.ContourSequence);
+  const contours = report.ROIContourSequence.map((row) =>
+    asArray(row.ContourSequence)
+  );
   expect(
     contours.map((row) =>
-      row.map((shape) => shape.ContourImageSequence[0].ReferencedSOPInstanceUID)
+      row.map(
+        (shape) =>
+          asArray(shape.ContourImageSequence)[0].ReferencedSOPInstanceUID
+      )
     )
   ).toEqual([['2.3.0'], ['2.3.0', '2.3.1'], ['2.3.2']]);
   expect(
-    report.ReferencedSeriesSequence[0].ReferencedInstanceSequence.map(
+    asArray(report.ReferencedSeriesSequence)[0].ReferencedInstanceSequence.map(
       (s) => s.ReferencedSOPInstanceUID
     )
   ).toEqual(['2.3.0', '2.3.1', '2.3.2']);
@@ -301,4 +304,100 @@ it('validates the entire batch before attaching the first contour', () => {
   );
   expect(annotation.state.getAllAnnotations()).toHaveLength(0);
   expect(segmentation.state.getSegmentation('second')).toBeUndefined();
+});
+
+const box = (a, b, z = 0) => [
+  [a, a, z],
+  [a, b, z],
+  [b, b, z],
+  [b, a, z],
+];
+function roundTripRoi(shapes) {
+  expect(segmentation.addSegmentations([create('rt', shapes)])).toBe(true);
+  const dataset = generateRTSSFromRepresentation(
+    segmentation.state.getSegmentation('rt')
+  );
+  const decoded = DicomMessage.readFile(datasetToPart10Buffer(dataset));
+  const report = DicomMetaDictionary.naturalizeDataset(decoded.dict);
+  const rings = asArray(
+    asArray(report.ROIContourSequence)[0].ContourSequence
+  ).map((shape) => {
+    const coords = Array.from(shape.ContourData, Number);
+    return {
+      points: Array.from(
+        { length: Number(shape.NumberOfContourPoints) },
+        (_, i) => coords.slice(3 * i, 3 * i + 3)
+      ),
+      type: shape.ContourGeometricType,
+      referencedImageId:
+        ids[
+          Number(
+            asArray(shape.ContourImageSequence)[0]
+              .ReferencedSOPInstanceUID.split('.')
+              .at(-1)
+          )
+        ],
+    };
+  });
+  expect(segmentation.addSegmentations([create('second', rings)])).toBe(true);
+  return {
+    rings,
+    records: annotation.state
+      .getAllAnnotations()
+      .filter((a) => a.data.segmentation.segmentationId === 'second'),
+  };
+}
+it('round trips nested XOR rings, a filled island and a plain slice through DICOM Part 10', () => {
+  const type = Enums.ContourType.CLOSEDPLANAR_XOR;
+  const { rings, records } = roundTripRoi(
+    [box(2, 8), box(4, 6), box(0, 10), box(1, 5, 1)].map((points) => ({
+      type,
+      points,
+      referencedImageId: ids[points[0][2]],
+    }))
+  );
+  expect(rings.map((r) => r.type)).toEqual([type, type, type, type]);
+  expect(records).toHaveLength(3);
+  const cut = records.find((r) => r.data.contour.holes?.length);
+  expect(cut.metadata.referencedImageId).toBe(ids[0]);
+  expect(cut.data.contour.holes[0].holeId).toBeTruthy();
+  expect(cut.data.contour.holes[0].polyline).toEqual(
+    expect.arrayContaining(box(2, 8))
+  );
+  expect(records.some((a) => a.metadata.referencedImageId === ids[1])).toBe(
+    true
+  );
+});
+it('does not close a 0.001 mm keyhole on a Part 10 round trip', () => {
+  const points = [
+    [0, 0, 0],
+    [5, 0, 0],
+    [5, 3, 0],
+    [3, 3, 0],
+    [3, 7, 0],
+    [7, 7, 0],
+    [7, 3, 0],
+    [5.001, 3, 0],
+    [5.001, 0, 0],
+    [10, 0, 0],
+    [10, 10, 0],
+    [0, 10, 0],
+  ];
+  const { rings, records } = roundTripRoi([
+    { points, referencedImageId: ids[0] },
+  ]);
+  expect(rings[0].type).toBe('CLOSED_PLANAR');
+  expect(records).toHaveLength(1);
+  expect(records[0].data.contour.polyline).toEqual(points);
+});
+it('rejects ambiguous mixed XOR input before registering a segment', () => {
+  const input = create('rt', [
+    { points: box(0, 10) },
+    { type: Enums.ContourType.CLOSEDPLANAR_XOR, points: box(2, 8) },
+  ]);
+  expect(() => segmentation.addSegmentations([input])).toThrow(
+    'CLOSEDPLANAR_XOR'
+  );
+  expect(segmentation.state.getSegmentation('rt')).toBeUndefined();
+  expect(annotation.state.getAllAnnotations()).toHaveLength(0);
 });

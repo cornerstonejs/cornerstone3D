@@ -138,6 +138,20 @@ export default class CanvasActor {
     composeCanvasLabelmapLayer(context, this.layer, context.globalAlpha);
   }
 
+  /**
+   * Move the canvas and pixel storage to the next slice of the same
+   * overlay. Both actors must repaint before composing. In particular a
+   * cancelled mount may leave the previous actor in use.
+   * @internal
+   */
+  public reuseLayer(previous: CanvasActor) {
+    this.layer = previous.layer;
+    this.rasterDirty = true;
+    previous.layer = undefined;
+    previous.canvas = undefined;
+    previous.rasterDirty = true;
+  }
+
   public setMapper(mapper: CanvasMapper) {
     this.mapper = mapper;
   }

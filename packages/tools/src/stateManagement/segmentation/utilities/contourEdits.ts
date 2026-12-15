@@ -6,20 +6,14 @@ import {
   annotationEntry,
   getEntry,
   guard,
-  guardMemo,
   rejectChange,
   type Entry,
-} from '../../../display/targets';
+} from '../../records';
 import type { SegmentTarget, SegmentationTarget } from '../../../display/types';
 import type {
   ContourSegmentationAnnotation as Contour,
   Segmentation,
 } from '../../../types';
-import {
-  contourPlane,
-  ring,
-} from '../../../utilities/contourSegmentation/contourPlanes';
-import findContourHoles from '../../../utilities/contours/findContourHoles';
 import { annotationPresence } from '../../annotation/annotationPresence';
 import { invalidateAnnotation } from '../../annotation/annotationState';
 import { triggerAnnotationModified } from '../../annotation/helpers/state';
@@ -50,7 +44,7 @@ export function editable(
   );
 }
 
-/** Include roots and holes. A pane restricts the operation to its scope,
+/** Each record carries its holes. A pane restricts the operation to its scope,
  * but the operation still spans all slices in that scope. */
 export function contours(target: SegmentTarget, viewport?: Types.IViewport) {
   const result: Contour[] = [];
@@ -71,38 +65,6 @@ export function contours(target: SegmentTarget, viewport?: Types.IViewport) {
   return result;
 }
 
-/** Explicit links take precedence. RTSTRUCT can also encode holes as
- * unlinked rings. Even nesting depths are islands, not holes. */
-export function holes(target: SegmentTarget, viewport?: Types.IViewport) {
-  const planes = new Map<
-    string,
-    { annotation: Contour; points: Types.Point2[] }[]
-  >();
-  const found = new Set<Contour>();
-  for (const annotation of contours(target, viewport)) {
-    if (annotation.parentAnnotationUID) found.add(annotation);
-    const { polyline, closed } = annotation.data.contour;
-    if (closed === false) continue;
-    const plane = contourPlane(annotation);
-    if (!plane) continue;
-    const records = planes.get(plane.key) ?? [];
-    records.push({ annotation, points: ring(polyline.map(plane.project)) });
-    planes.set(plane.key, records);
-  }
-  for (const records of planes.values()) {
-    const depth = new Uint32Array(records.length);
-    for (const { holeIndexes } of findContourHoles(
-      records.map((r) => r.points)
-    )) {
-      for (const i of holeIndexes) depth[i]++;
-    }
-    records.forEach(({ annotation }, i) => {
-      if (depth[i] % 2) found.add(annotation);
-    });
-  }
-  return [...found];
-}
-
 export function notify(target: SegmentTarget, changed: Contour[] = []) {
   for (const annotation of changed) invalidateAnnotation(annotation);
   for (const annotation of changed) triggerAnnotationModified(annotation);
@@ -114,7 +76,7 @@ export function notify(target: SegmentTarget, changed: Contour[] = []) {
 }
 
 /** Preflight the full set before removing the first contour. The presence
- * memo captures child links before removal, including their original order. */
+ * memo includes all of the stored boundaries and controls. */
 export function removeContours(
   target: SegmentTarget,
   records: Contour[],
@@ -137,70 +99,4 @@ export function removeContours(
   if (memo) utilities.HistoryMemo.DefaultHistoryMemo.push(memo);
   notify(target);
   return true;
-}
-
-export function reshape(
-  target: SegmentTarget,
-  options: ContourEditOptions,
-  transform: (annotation: Contour) => Types.Point3[]
-) {
-  if (!editable(target, options.viewport)) return false;
-  const changes = contours(target, options.viewport).flatMap((annotation) => {
-    const before = annotation.data.contour.polyline;
-    const after = transform(annotation);
-    if (!after || after.length < 3 || samePoints(after, before)) return [];
-    return [
-      {
-        annotation,
-        entry: annotationEntry(annotation.annotationUID),
-        before: copy(before),
-        after: copy(after),
-      },
-    ];
-  });
-  if (!changes.length || !changes.every(({ entry }) => guard(entry)))
-    return false;
-  function apply(undo: boolean) {
-    for (const change of changes) {
-      change.annotation.data.contour.polyline = copy(
-        undo ? change.before : change.after
-      );
-    }
-    notify(
-      target,
-      changes.map((change) => change.annotation)
-    );
-  }
-  if (options.recordHistory) {
-    utilities.HistoryMemo.DefaultHistoryMemo.push(
-      guardMemo(
-        {
-          id: getEntry(target).key,
-          operationType: 'annotation',
-          canRestore: (undo) =>
-            changes.every(({ annotation, before, after }) =>
-              samePoints(
-                annotation.data.contour.polyline,
-                undo ? after : before
-              )
-            ) || 'retired',
-          restoreMemo: (undo = true) => apply(undo),
-        },
-        changes.map(({ entry }) => entry)
-      )
-    );
-  }
-  apply(false);
-  return true;
-}
-
-function samePoints(a: Types.Point3[], b: Types.Point3[]) {
-  return (
-    a.length === b.length &&
-    a.every((p, i) => p.every((value, j) => value === b[i][j]))
-  );
-}
-
-function copy(points: Types.Point3[]): Types.Point3[] {
-  return points.map((p) => [p[0], p[1], p[2]]);
 }

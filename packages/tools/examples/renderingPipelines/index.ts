@@ -48,7 +48,6 @@ const content = document.getElementById('content');
 const viewportGrid = document.createElement('div');
 
 viewportGrid.style.display = 'flex';
-viewportGrid.style.display = 'flex';
 viewportGrid.style.flexDirection = 'row';
 
 const element1 = document.createElement('div');
@@ -68,7 +67,7 @@ content.appendChild(viewportGrid);
 
 const instructions = document.createElement('p');
 instructions.innerText =
-  'Left Click to draw length measurements on any viewport.\n Use the mouse wheel to scroll through the stack.';
+  'Drag with the left mouse button to draw an elliptical ROI. Right-drag to zoom.';
 
 content.append(instructions);
 
@@ -103,9 +102,6 @@ toolGroup.setToolActive(ZoomTool.toolName, {
     },
   ],
 });
-
-// As the Stack Scroll mouse wheel is a tool using the `mouseWheelCallback`
-// hook instead of mouse buttons, it does not need to assign any mouse button.
 
 const configToUse = {
   rendering: {

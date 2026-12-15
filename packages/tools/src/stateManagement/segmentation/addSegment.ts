@@ -1,10 +1,8 @@
+import { dependOn } from '../records';
 import { captureSegmentPixels } from './labelmapModel/segmentPixels';
 import { utilities, type Types } from '@cornerstonejs/core';
 import { check } from '../../display/evaluation';
-import {
-  syncSegments,
-  validateSegmentOptions,
-} from '../../display/segmentationStore';
+import { syncSegments, validateSegmentOptions } from '../segmentationStore';
 import {
   attach,
   canReattach,
@@ -17,7 +15,7 @@ import {
   segmentationEntry,
   pendingSegment,
   type Entry,
-} from '../../display/targets';
+} from '../records';
 import type { Segment, Segmentation } from '../../types/SegmentationStateTypes';
 import {
   bindingForEdit,
@@ -127,38 +125,43 @@ export function addSegment(
   const entry = getEntry(target);
   if (options.recordHistory && !record.locked) {
     const empty = captureSegmentPixels(mask, segmentIndex, true);
-    utilities.HistoryMemo.DefaultHistoryMemo.push({
-      id: record.segmentUID,
-      operationType: 'segment',
-      canRestore(undo, presence) {
-        if (
-          undo
-            ? !isCurrent(entry) ||
-              [...entry.children].some(
-                (child) => presence?.get(child) !== false
-              )
-            : !canReattach(entry)
-        )
-          return 'retired';
-        if (undo && !empty(parent.data() as Segmentation)) return 'retired';
-        presence?.set(entry, !undo);
-        return !protectedBy(entry, 'readOnly');
-      },
-      onBlocked: () => rejectChange('readOnly', target),
-      restoreMemo(undo = true) {
-        if (undo) {
-          const current = parent.data() as Segmentation;
-          const active = current.activeSegmentIndex === segmentIndex;
-          takeSegment(current, segmentIndex);
-          detach(entry, true);
-          if (active) current.activeSegmentIndex = previous;
-        } else {
-          add();
-          attach(entry);
-        }
-        notify();
-      },
-    });
+    utilities.HistoryMemo.DefaultHistoryMemo.push(
+      dependOn<Types.Memo>(
+        {
+          id: record.segmentUID,
+          operationType: 'segment',
+          canRestore(undo, presence) {
+            if (
+              undo
+                ? !isCurrent(entry) ||
+                  [...entry.children].some(
+                    (child) => presence?.get(child) !== false
+                  )
+                : !canReattach(entry)
+            )
+              return 'retired';
+            if (undo && !empty(parent.data() as Segmentation)) return 'retired';
+            presence?.set(entry, !undo);
+            return !protectedBy(entry, 'readOnly');
+          },
+          onBlocked: () => rejectChange('readOnly', target),
+          restoreMemo(undo = true) {
+            if (undo) {
+              const current = parent.data() as Segmentation;
+              const active = current.activeSegmentIndex === segmentIndex;
+              takeSegment(current, segmentIndex);
+              detach(entry, true);
+              if (active) current.activeSegmentIndex = previous;
+            } else {
+              add();
+              attach(entry);
+            }
+            notify();
+          },
+        },
+        [entry]
+      )
+    );
   }
   notify();
   return segmentIndex;

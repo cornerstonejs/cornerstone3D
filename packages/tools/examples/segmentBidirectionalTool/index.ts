@@ -1,3 +1,4 @@
+import { hotkeys } from '@cornerstonejs/tools';
 import type { PlanarViewport, Types } from '@cornerstonejs/core';
 import {
   RenderingEngine,
@@ -225,9 +226,8 @@ async function run() {
 
   addManipulationBindings(toolGroup, { enableShiftClickZoom: true });
 
-  toolGroup.addTool(BidirectionalTool.toolName, {
-    actions: { measure: { method: measure, bindings: [{ key: 'c' }] } },
-  });
+  toolGroup.addTool(BidirectionalTool.toolName);
+  hotkeys.bind(viewportGrid, { c: measure });
   toolGroup.addTool(SegmentBidirectionalTool.toolName, {});
 
   // Segmentation Tools

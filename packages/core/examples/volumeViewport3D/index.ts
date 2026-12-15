@@ -151,17 +151,18 @@ async function run() {
 
   // Create the viewports
 
-  const viewportInputArray = [
-    {
-      viewportId: viewportId,
-      type: ViewportType.VOLUME_3D,
-      element: element1,
-      defaultOptions: {
-        orientation: Enums.OrientationAxis.CORONAL,
-        background: CONSTANTS.BACKGROUND_COLORS.slicer3D,
+  const viewportInputArray: Parameters<typeof renderingEngine.setViewports>[0] =
+    [
+      {
+        viewportId: viewportId,
+        type: ViewportType.VOLUME_3D,
+        element: element1,
+        defaultOptions: {
+          orientation: Enums.OrientationAxis.CORONAL,
+          background: CONSTANTS.BACKGROUND_COLORS.slicer3D,
+        },
       },
-    },
-  ];
+    ];
 
   renderingEngine.setViewports(viewportInputArray);
 

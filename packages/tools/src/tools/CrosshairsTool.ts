@@ -1,3 +1,4 @@
+import { getToolAnnotations } from '../stateManagement/annotation/toolAnnotations';
 import { viewportKey as keyForViewport } from '../store/viewportKey';
 import { mat3, vec2, vec3, type mat4 } from 'gl-matrix';
 import vtkMath from '@kitware/vtk.js/Common/Core/Math';
@@ -27,7 +28,6 @@ import {
 
 import {
   addAnnotation,
-  getAnnotations,
   removeAnnotation,
 } from '../stateManagement/annotation/annotationState';
 
@@ -1712,7 +1712,7 @@ class CrosshairsTool extends AnnotationTool {
   _getAnnotations = (enabledElement: Types.IEnabledElement) => {
     const { viewport } = enabledElement;
     const annotations =
-      getAnnotations(this.getToolName(), viewport.element) || [];
+      getToolAnnotations(this.getToolName(), viewport.element) || [];
     const viewportIds = this._getViewportsInfo().map(
       ({ viewportId }) => viewportId
     );

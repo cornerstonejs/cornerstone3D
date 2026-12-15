@@ -197,7 +197,7 @@ export type {
   InterpolationSource,
   AcceptInterpolationSelector,
 } from './InterpolationTypes';
-export type { AnnotationOptions } from '../display/annotationStore';
+export type { AnnotationOptions } from '../stateManagement/annotationStore';
 export type {
   SegmentMaskInput,
   SegmentMaskOptions,

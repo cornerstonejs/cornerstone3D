@@ -1,4 +1,5 @@
-import { clearSelection, segmentationEntry } from '../../display/targets';
+import { outsideBatch } from '../batchScope';
+import { clearSelection, segmentationEntry } from '../records';
 import { getToolGroupForViewport } from '../../store/ToolGroupManager';
 import { invalidateBrushCursor } from '../../utilities/segmentation/invalidateBrushCursor';
 import { getSegmentation } from './getSegmentation';
@@ -19,6 +20,7 @@ function setActiveSegmentIndex(
   segmentationId: string,
   segmentIndex: number
 ): void {
+  outsideBatch();
   const segmentation = getSegmentation(segmentationId);
 
   if (!segmentation) throw new Error('Unknown segmentation ' + segmentationId);

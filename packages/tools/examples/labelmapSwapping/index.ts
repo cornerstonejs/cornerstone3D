@@ -62,7 +62,7 @@ let segmentationDisplayed = segmentationId1;
 function show(segmentationId: string) {
   cornerstoneTools.display
     .forViewport({ viewportId, renderingEngineId })
-    .set({ collections: { [segmentationId]: 'edit' } });
+    .configure({ collections: { [segmentationId]: 'edit' } });
   segmentationDisplayed = segmentationId;
 }
 

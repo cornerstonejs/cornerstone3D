@@ -1,17 +1,21 @@
-import { spawnSync } from 'node:child_process';
+#!/usr/bin/env node
+import { createTwoFilesPatch, diffLines } from 'diff';
+import { runCodemod } from './codemod-cli.mjs';
 import {
   cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  realpathSync,
+  lstatSync,
   readFileSync,
   rmSync,
   statSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, dirname, join, relative, resolve } from 'node:path';
+import { basename, dirname, extname, join, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 
@@ -68,6 +72,9 @@ export function workflowSteps(registry = defaultRegistry) {
 export function selectSteps(value, registry = defaultRegistry) {
   const all = workflowSteps(registry);
 
+  if (!all.length || new Set(all).size !== all.length) {
+    throw new Error('Expected a workflow with distinct migration steps');
+  }
   if (!value || value === 'all') {
     return all;
   }
@@ -78,7 +85,7 @@ export function selectSteps(value, registry = defaultRegistry) {
     .filter(Boolean);
   const unknown = wanted.filter((name) => !all.includes(name));
 
-  if (unknown.length) {
+  if (!wanted.length || unknown.length) {
     throw new Error(
       `Unknown step ${unknown.join(', ')}; the steps are ${all.join(', ')}`
     );
@@ -99,6 +106,7 @@ export function sourceFiles(path, found = [], base = path) {
   for (const entry of readdirSync(path)) {
     const entryPath = join(path, entry);
 
+    if (lstatSync(entryPath).isSymbolicLink()) continue;
     if (statSync(entryPath).isDirectory()) {
       if (!SKIPPED_FOLDERS.has(entry)) {
         sourceFiles(entryPath, found, base);
@@ -124,119 +132,116 @@ export function snapshot(folder) {
   return texts;
 }
 
+const COMPLETED = 'cornerstone3d-6-completed';
+
 /**
- * Parses the metrics that the tool prints at the end of a run: each entry
- * with its metric, file, line, rule and count. The tool prints the fields of
- * an entry in any order.
+ * Parse the pinned CLI format. A per-file receipt distinguishes a clean
+ * result from a truncated run, a missing grammar or a changed CLI format.
  */
-export function parseMetrics(output) {
+export function parseMetrics(output, files) {
+  const lines = output.replaceAll('\r', '').trimEnd().split('\n');
+  const start = lines.findIndex((line) => /^Metrics:\s*$/.test(line));
+  if (
+    start < 0 ||
+    !lines.some((line) => line.startsWith('Workflow completed in '))
+  ) {
+    throw new Error('Incomplete workflow or missing metrics');
+  }
   const entries = [];
-  let metric = '';
-  let inMetrics = false;
+  const pending = new Set(files.keys());
+  let metric;
+  let needsItem = false;
 
-  for (const line of output.split('\n')) {
-    if (/^Metrics:\s*$/.test(line)) {
-      inMetrics = true;
-      continue;
-    }
-
-    const header = inMetrics ? /^ {2}(\S+):$/.exec(line) : null;
-
+  for (const line of lines.slice(start + 1)) {
+    if (!line.trim()) continue;
+    const header = /^ {2}(\S+):$/.exec(line);
     if (header) {
+      if (needsItem) throw new Error(`Missing values for ${metric}`);
+      needsItem = true;
       metric = header[1];
-      continue;
-    }
-
-    const entry = inMetrics && metric ? /^ {4}(.*): (\d+)$/.exec(line) : null;
-
-    if (!entry) {
-      continue;
-    }
-
-    const fields = {};
-
-    for (const part of entry[1].split(/, (?=(?:file|line|rule)=)/)) {
-      const at = part.indexOf('=');
-
-      fields[part.slice(0, at)] = part.slice(at + 1);
-    }
-
-    entries.push({
-      metric,
-      file: fields.file ?? '',
-      line: Number(fields.line ?? 0),
-      rule: fields.rule ?? '',
-      count: Number(entry[2]),
-    });
-  }
-
-  return entries;
-}
-
-/**
- * Returns the numbers of the lines of a new text that differ from an old
- * text, by a diff of their lines.
- */
-export function changedLines(before, after) {
-  const scratch = mkdtempSync(join(tmpdir(), 'codemod-lines-'));
-
-  try {
-    writeFileSync(join(scratch, 'a'), before);
-    writeFileSync(join(scratch, 'b'), after);
-
-    const { stdout } = spawnSync(
-      'diff',
-      ['-U0', join(scratch, 'a'), join(scratch, 'b')],
-      { encoding: 'utf8', maxBuffer: 1 << 28 }
-    );
-    const lines = [];
-
-    for (const match of stdout.matchAll(
-      /^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/gm
-    )) {
-      const start = Number(match[1]);
-      const count = match[2] === undefined ? 1 : Number(match[2]);
-
-      for (let line = start; line < start + count; line += 1) {
-        lines.push(line);
+      if (metric !== COMPLETED && !Object.values(METRICS).includes(metric)) {
+        throw new Error(`Unknown metric ${metric}`);
       }
+      continue;
     }
-
-    return lines;
-  } finally {
-    rmSync(scratch, { recursive: true, force: true });
+    const item = /^ {4}(.*): ([1-9]\d*)$/.exec(line);
+    if (!metric || !item) throw new Error(`Malformed metric ${line}`);
+    needsItem = false;
+    const count = Number(item[2]);
+    if (!Number.isSafeInteger(count))
+      throw new Error(`Invalid count for ${metric}`);
+    const fields = Object.fromEntries(
+      item[1]
+        .split(/, (?=(?:file|line|rule)=)/)
+        .map((part) => [
+          part.slice(0, part.indexOf('=')),
+          part.slice(part.indexOf('=') + 1),
+        ])
+    );
+    const file = fields.file;
+    if (metric === COMPLETED) {
+      if (!pending.delete(file) || count !== 1) {
+        throw new Error(`Unexpected completion record for ${file}`);
+      }
+      continue;
+    }
+    const position = Number(fields.line);
+    if (
+      !fields.rule ||
+      !files.has(file) ||
+      !Number.isSafeInteger(position) ||
+      position < 1
+    ) {
+      throw new Error(`Invalid metric location ${line}`);
+    }
+    entries.push({ metric, file, line: position, rule: fields.rule, count });
   }
+  if (needsItem) throw new Error(`Missing values for ${metric}`);
+  if (pending.size)
+    throw new Error(
+      `No completion record for ${[...pending].slice(0, 5).join(', ')}`
+    );
+  // The CLI processes files concurrently. Keep the report deterministic.
+  return entries.sort(
+    (a, b) =>
+      a.file.localeCompare(b.file) ||
+      a.line - b.line ||
+      a.metric.localeCompare(b.metric) ||
+      a.rule.localeCompare(b.rule)
+  );
 }
 
-/**
- * Returns the unified diff of one file between two texts, with the path in
- * its header.
- */
-export function unifiedDiff(path, before, after) {
-  const scratch = mkdtempSync(join(tmpdir(), 'codemod-diff-'));
-
-  try {
-    writeFileSync(join(scratch, 'a'), before);
-    writeFileSync(join(scratch, 'b'), after);
-
-    const { stdout } = spawnSync(
-      'diff',
-      [
-        '-u',
-        '--label',
-        `a/${path}`,
-        '--label',
-        `b/${path}`,
-        join(scratch, 'a'),
-        join(scratch, 'b'),
-      ],
-      { encoding: 'utf8', maxBuffer: 1 << 28 }
-    );
-
-    return stdout;
-  } finally {
-    rmSync(scratch, { recursive: true, force: true });
+/** Line numbers in the result and an input-to-output map for diagnostics. */
+function lineChanges(before, after) {
+  const added = [];
+  const mapping = new Map();
+  let input = 1;
+  let output = 1;
+  const hunks = diffLines(before, after, { stripTrailingCr: true });
+  for (let i = 0; i < hunks.length; i++) {
+    const { count, removed, added: inserted } = hunks[i];
+    if (removed) {
+      // One replaced line maps exactly. In larger edits we can only
+      // identify the original input, so leave the line unmapped.
+      if (count === 1 && hunks[i + 1]?.added && hunks[i + 1].count === 1) {
+        mapping.set(input, output);
+      }
+      input += count;
+    } else if (inserted) {
+      for (let j = 0; j < count; j++) added.push(output++);
+    } else {
+      for (let j = 0; j < count; j++) mapping.set(input++, output++);
+    }
   }
+  return { added, mapping };
+}
+
+export function changedLines(before, after) {
+  return lineChanges(before, after).added;
+}
+
+export function unifiedDiff(path, before, after) {
+  return createTwoFilesPatch('a/' + path, 'b/' + path, before, after);
 }
 
 /**
@@ -244,13 +249,10 @@ export function unifiedDiff(path, before, after) {
  * rewritten sites turned on, and returns its exit code, its time, its output
  * and its metric entries.
  */
-export function runStep(registry, step, folder) {
+export function runStep(registry, step, folder, files = snapshot(folder)) {
   const start = Date.now();
-  const result = spawnSync(
-    'npx',
+  const result = runCodemod(
     [
-      'codemod',
-      '--disable-analytics',
       'workflow',
       'run',
       '-w',
@@ -261,17 +263,32 @@ export function runStep(registry, step, folder) {
       '--no-interactive',
       '--param',
       `${REWRITTEN_METRIC}=true`,
+      '--param',
+      `${COMPLETED}=true`,
     ],
     { cwd: tmpdir(), encoding: 'utf8', maxBuffer: 1 << 28 }
   );
   const output = `${result.stdout ?? ''}${result.stderr ?? ''}`;
+  if (result.status !== 0) {
+    throw new Error(
+      `Step ${step} failed (${result.status ?? result.signal})\n${output.slice(-4096)}`
+    );
+  }
+  let metrics;
+  try {
+    metrics = parseMetrics(result.stdout, files);
+  } catch (error) {
+    throw new Error(
+      `Step ${step} has no reliable report. ${error.message}\n${output.slice(-800)}`
+    );
+  }
 
   return {
     step,
     status: result.status ?? 1,
     seconds: (Date.now() - start) / 1000,
     output,
-    metrics: parseMetrics(output),
+    metrics,
   };
 }
 
@@ -291,8 +308,15 @@ export function runSteps(registry, steps, folder, log = () => {}) {
   for (const step of steps) {
     inputs.push(current);
 
-    const result = runStep(registry, step, folder);
+    if (!current.size) throw new Error('No source files to migrate');
+    const result = runStep(registry, step, folder, current);
     const after = snapshot(folder);
+    if (
+      after.size !== current.size ||
+      [...after.keys()].some((file) => !current.has(file))
+    ) {
+      throw new Error(`Step ${step} changed the source file list`);
+    }
     const files = {};
 
     for (const [path, text] of after) {
@@ -322,10 +346,12 @@ function targetLabel(target, used) {
   const inside = [process.cwd(), resolve(packageRoot, '../..')]
     .map((base) => relative(base, target))
     .find((path) => path && !path.startsWith('..'));
-  let label = inside ?? basename(target);
+  const original = inside ?? basename(target);
+  let label = original;
+  const extension = extname(original);
 
   for (let index = 2; used.has(label); index += 1) {
-    label = `${basename(target)}-${index}`;
+    label = `${basename(original, extension)}-${index}${extension}`;
   }
 
   used.add(label);
@@ -437,11 +463,17 @@ function snippetPath(path, index, extension) {
  */
 export function copyTargets(targets, work, { markdown = false } = {}) {
   const used = new Set();
+  const sources = new Set();
   const files = [];
   const documents = [];
   let guides = 0;
 
   for (const target of targets) {
+    if (lstatSync(target).isSymbolicLink()) {
+      throw new Error(
+        `Choose the original source instead of a symbolic link: ${target}`
+      );
+    }
     const label = targetLabel(target, used);
     const isFile = statSync(target).isFile();
     const base = isFile ? dirname(target) : target;
@@ -451,10 +483,14 @@ export function copyTargets(targets, work, { markdown = false } = {}) {
 
     for (const path of paths) {
       const from = join(base, path);
+      const key = realpathSync(from);
+      if (sources.has(key)) continue;
+      sources.add(key);
+      const to = isFile ? label : join(label, path);
 
       if (SOURCE_FILE.test(path)) {
-        const to = join(label, path);
-
+        if (existsSync(join(work, to)))
+          throw new Error(`Duplicate work path ${to}`);
         mkdirSync(dirname(join(work, to)), { recursive: true });
         cpSync(from, join(work, to));
         files.push({ work: to, target: from });
@@ -473,19 +509,21 @@ export function copyTargets(targets, work, { markdown = false } = {}) {
       const text = readFileSync(from, 'utf8');
       const snippets = markdownSnippets(text);
       const snippetFiles = snippets.map((snippet, index) =>
-        join(label, snippetPath(path, index, snippet.extension))
+        snippetPath(to, index, snippet.extension)
       );
 
       snippets.forEach((snippet, index) => {
         mkdirSync(dirname(join(work, snippetFiles[index])), {
           recursive: true,
         });
-        writeFileSync(join(work, snippetFiles[index]), snippet.text);
+        writeFileSync(join(work, snippetFiles[index]), snippet.text, {
+          flag: 'wx',
+        });
       });
 
       if (snippets.length) {
         documents.push({
-          work: join(label, path),
+          work: to,
           target: from,
           text,
           snippets,
@@ -511,6 +549,7 @@ function markdownFiles(folder, found = [], base = folder) {
   for (const entry of readdirSync(folder)) {
     const path = join(folder, entry);
 
+    if (lstatSync(path).isSymbolicLink()) continue;
     if (statSync(path).isDirectory()) {
       if (!SKIPPED_FOLDERS.has(entry)) {
         markdownFiles(path, found, base);
@@ -568,7 +607,15 @@ export function writeBack(copy, before, after) {
     ...copy.documents.map((doc) => [doc.work, doc.target]),
   ]);
   let written = 0;
-
+  // Never replace an edit made while the workflow was running.
+  for (const [path, target] of targets) {
+    if (
+      lstatSync(target).isSymbolicLink() ||
+      readFileSync(target, 'utf8') !== before.get(path)
+    ) {
+      throw new Error(`Source changed during migration: ${target}`);
+    }
+  }
   for (const [path, text] of after) {
     if (before.get(path) !== text && targets.has(path)) {
       writeFileSync(targets.get(path), text);
@@ -741,7 +788,7 @@ export function printSummary(summary, { byFile = true } = {}) {
   );
 }
 
-const HELP = `Usage: node scripts/run-registry.mjs [options] <target> [<target> ...]
+const HELP = `Usage: cornerstone-migrate [options] <target> [<target> ...]
 
 Runs the local Cornerstone3D 6.0 registry packages on the targets, step by
 step in the order of registry/cornerstone3d/6/workflow.yaml, and prints what
@@ -761,16 +808,161 @@ Options:
                     and write changed blocks back into the Markdown; the
                     files of a migration-guides folder are left out, as
                     their code shows the old names on purpose
-  --work <dir>      the work folder, kept afterwards (default: a temporary
+  --work <dir>      an empty work folder, kept afterwards (default: a temporary
                     folder, deleted afterwards)
   --diff <file>     write the diff of the run, as the targets read it
   --json <file>     write the counts and every metric entry as JSON
   --no-files        do not print the counts per file
   --help            print this text`;
 
-/**
- * Runs the command line.
- */
+/** Map a diagnostic through later edits. A Markdown snippet uses its host's line numbers. */
+export function locatedEntries(run, copy) {
+  const paths = new Map(
+    copy.files.map(({ work, target }) => [
+      work,
+      { file: work, target, offset: 0 },
+    ])
+  );
+  const originals = new Map();
+  const cache = new Map();
+  for (const doc of copy.documents) {
+    let delta = 0;
+    doc.snippetFiles.forEach((path, i) => {
+      const snippet = doc.snippets[i];
+      paths.set(path, {
+        file: doc.work,
+        target: doc.target,
+        offset: snippet.start + delta,
+      });
+      delta +=
+        run.after.get(path).split('\n').length -
+        snippet.text.split('\n').length;
+    });
+  }
+  return run.results.flatMap(({ step, metrics }, index) =>
+    metrics.map((entry) => {
+      const path = entry.file;
+      const source = run.inputs[index].get(path);
+      const final = run.after.get(path);
+      const { file, target, offset } = paths.get(path);
+      const key = index + ':' + path;
+      if (!originals.has(key)) originals.set(key, source.split('\n'));
+      if (!cache.has(key)) {
+        cache.set(key, {
+          lines: final.split('\n'),
+          mapping: source === final ? null : lineChanges(source, final).mapping,
+        });
+      }
+      const inputLine = entry.line;
+      const input = originals.get(key)[inputLine - 1];
+      if (input === undefined)
+        throw new Error(`Invalid input line ${path}:${inputLine} in ${step}`);
+      const { mapping, lines } = cache.get(key);
+      const at = mapping ? mapping.get(inputLine) : inputLine;
+      const snippet = at ? lines[at - 1] : input;
+      return {
+        ...entry,
+        step,
+        file,
+        target,
+        inputLine,
+        line: at ? at + offset : inputLine,
+        location: at ? 'final' : 'step-input',
+        ...(!at && file !== path ? { inputFile: path } : {}),
+        snippet: snippet.trim().slice(0, 320),
+      };
+    })
+  );
+}
+
+/** A report may be replaced, but must never alias code or another report. */
+function reportPath(path) {
+  const entry = lstatSync(path, { throwIfNoEntry: false });
+  if (entry && (!entry.isFile() || entry.nlink > 1)) {
+    throw new Error(`Expected a regular file for the report: ${path}`);
+  }
+  return entry
+    ? realpathSync(path)
+    : join(realpathSync(dirname(path)), basename(path));
+}
+
+/** Run each step on a disposable copy. No write-back until reporting succeeds. */
+export function migrate(targets, options = {}) {
+  const registry = resolve(options.registry ?? defaultRegistry);
+  const steps = selectSteps(options.steps, registry);
+  const resolved = targets.map((target) => resolve(target));
+  const work = options.work
+    ? resolve(options.work)
+    : mkdtempSync(join(tmpdir(), 'codemod-run-'));
+  try {
+    if (options.work) {
+      if (existsSync(work) && readdirSync(work).length)
+        throw new Error('Choose an empty work folder');
+      mkdirSync(work, { recursive: true });
+    }
+    const copy = copyTargets(resolved, work, { markdown: options.markdown });
+    const sources = new Set(
+      [...copy.files, ...copy.documents].map((file) =>
+        realpathSync(file.target)
+      )
+    );
+    const reports = [options.json, options.diff]
+      .filter(Boolean)
+      .map(reportPath);
+    if (
+      new Set(reports).size !== reports.length ||
+      reports.some((file) => sources.has(file))
+    ) {
+      throw new Error('Choose distinct output paths outside the source files');
+    }
+    console.log(
+      `Migrating ${copy.files.length} source files and ${copy.documents.length} documents in a working copy`
+    );
+    const run = runSteps(registry, steps, work, (line) =>
+      console.log(`  ${line}`)
+    );
+    const before = targetTexts(copy, run.before);
+    const after = targetTexts(copy, run.after);
+    const entries = locatedEntries(run, copy);
+    const summary = summarize(run.results);
+    const report = { registry, steps, targets: resolved, summary, entries };
+    printSummary(summary, { byFile: !options['no-files'] });
+
+    if (options.diff) {
+      const diff = [...after]
+        .filter(([path, text]) => before.get(path) !== text)
+        .map(([path, text]) => unifiedDiff(path, before.get(path) ?? '', text))
+        .join('');
+      writeFileSync(options.diff, diff);
+    }
+    if (options.json) {
+      const result = JSON.stringify(report, null, 2) + '\n';
+      writeFileSync(options.json, result);
+      if (readFileSync(options.json, 'utf8') !== result) {
+        throw new Error('Could not verify the migration report');
+      }
+      console.log(`Report saved to ${options.json}`);
+    } else {
+      for (const entry of entries) {
+        if (entry.metric === METRICS.rewritten) continue;
+        const location =
+          entry.location === 'final' ? '' : ` (${entry.step} input)`;
+        console.log(
+          `${entry.inputFile ?? entry.target}:${entry.line}${location} ${entry.rule}\n  ${entry.snippet}`
+        );
+      }
+    }
+    if (options['dry-run']) {
+      console.log('Dry run completed. Source files are unchanged.');
+    } else {
+      console.log(`Wrote ${writeBack(copy, before, after)} files`);
+    }
+    return report;
+  } finally {
+    if (!options.work) rmSync(work, { recursive: true, force: true });
+  }
+}
+
 function main() {
   const { values: options, positionals: targets } = parseArgs({
     allowPositionals: true,
@@ -786,103 +978,22 @@ function main() {
       help: { type: 'boolean', default: false },
     },
   });
-
   if (options.help || !targets.length) {
     console.log(HELP);
-    process.exit(options.help ? 0 : 1);
+    process.exitCode = options.help ? 0 : 1;
+    return;
   }
-
-  const registry = resolve(options.registry ?? defaultRegistry);
-  const steps = selectSteps(options.steps, registry);
-  const resolved = targets.map((target) => resolve(target));
-  const missing = resolved.filter((target) => !existsSync(target));
-
-  if (missing.length) {
-    console.error(`No such target: ${missing.join(', ')}`);
-    process.exit(1);
-  }
-
-  const work = options.work
-    ? resolve(options.work)
-    : mkdtempSync(join(tmpdir(), 'codemod-run-'));
-
-  rmSync(work, { recursive: true, force: true });
-  mkdirSync(work, { recursive: true });
-
-  const copy = copyTargets(resolved, work, { markdown: options.markdown });
-  const snippets = copy.documents.reduce(
-    (sum, doc) => sum + doc.snippets.length,
-    0
-  );
-
-  console.log(`Registry: ${registry}`);
-  console.log(`Steps: ${steps.join(', ')}`);
-  console.log(
-    `Targets: ${resolved.join(', ')} (${copy.files.length} source files${options.markdown ? `, ${snippets} code blocks of ${copy.documents.length} Markdown files` : ''})`
-  );
-
-  if (copy.guides) {
-    console.log(
-      `Left out: ${copy.guides} Markdown files of migration guides, whose code shows the old names on purpose`
-    );
-  }
-
-  const run = runSteps(registry, steps, work, (line) =>
-    console.log(`  ${line}`)
-  );
-  const before = targetTexts(copy, run.before);
-  const after = targetTexts(copy, run.after);
-  const summary = summarize(run.results);
-
-  printSummary(summary, { byFile: !options['no-files'] });
-
-  if (options['dry-run']) {
-    console.log('Dry run: the targets are as they were');
-  } else {
-    console.log(`Written back: ${writeBack(copy, before, after)} files`);
-  }
-
-  if (options.diff) {
-    const diff = [...after]
-      .filter(([path, text]) => before.get(path) !== text)
-      .map(([path, text]) => unifiedDiff(path, before.get(path) ?? '', text))
-      .join('');
-
-    writeFileSync(options.diff, diff);
-    console.log(`Diff: ${options.diff}`);
-  }
-
-  if (options.json) {
-    writeFileSync(
-      options.json,
-      JSON.stringify(
-        {
-          registry,
-          steps,
-          targets: resolved,
-          summary,
-          entries: run.results.flatMap((result) =>
-            result.metrics.map((entry) => ({ ...entry, step: result.step }))
-          ),
-        },
-        null,
-        2
-      )
-    );
-    console.log(`JSON: ${options.json}`);
-  }
-
-  if (options.work) {
-    console.log(`Work folder kept: ${work}`);
-  } else {
-    rmSync(work, { recursive: true, force: true });
-  }
-
-  if (run.results.some((result) => result.status !== 0)) {
-    process.exit(1);
+  try {
+    migrate(targets, options);
+  } catch (error) {
+    console.error(error.message);
+    process.exitCode = 1;
   }
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
+if (
+  process.argv[1] &&
+  import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href
+) {
   main();
 }

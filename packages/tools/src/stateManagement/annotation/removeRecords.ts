@@ -1,5 +1,5 @@
-import { getAnnotation, forgetAnnotation } from './annotationIndex';
-import { dropAnnotation } from '../../display/annotationStore';
+import { getAnnotation, forgetAnnotation, isGuide } from './annotationIndex';
+import { dropAnnotation } from '../annotationStore';
 import {
   deselectAnnotation,
   isAnnotationSelected,
@@ -40,8 +40,9 @@ export function removeRecords(
       item.isSelected = false;
       deselected.push(id);
     }
-    forgetAnnotation(item);
-    dropAnnotation(item);
+    // The tool class may already have been unregistered during teardown.
+    if (isGuide(item)) forgetAnnotation(item);
+    else dropAnnotation(item);
   }
   // Selection and removal listeners can issue commands synchronously.
   // Do not expose an intermediate, empty selection during a restore.

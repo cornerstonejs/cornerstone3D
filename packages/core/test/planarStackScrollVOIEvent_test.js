@@ -134,7 +134,7 @@ describe('DISPLAY_SET_APPEARANCE_CHANGED of a stack on a planar viewport whose i
   });
 
   for (const [where, options] of CASES) {
-    it(`fires nothing when a scroll shows an image with a window of width 0, whose range has its upper end below its lower end, ${where}`, async function () {
+    it(`reports a threshold when a scroll shows an image with a window of width 0, ${where}`, async function () {
       const series = await createSeries({ id: `scrollNoWindow-${where}` });
       const viewport = createNextViewport(renderingEngine, 'scrollNoWindow');
 
@@ -152,9 +152,9 @@ describe('DISPLAY_SET_APPEARANCE_CHANGED of a stack on a planar viewport whose i
         viewport.getDefaultVOIRange(viewport.getSourceDisplaySetId())
       ).toEqual({
         lower: 0,
-        upper: -1,
+        upper: 0,
       });
-      expect(ranges).toEqual([]);
+      expect(ranges).toEqual([{ lower: 0, upper: 0 }]);
     });
 
     it(`fires for the window of a stack that is drawn over the source with the id and the role of the overlay, apart from the window of the source, ${where}`, async function () {

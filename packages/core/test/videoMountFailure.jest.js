@@ -57,14 +57,14 @@ function outcomeOf(mounted, ms = 500) {
  */
 function stubVideoElement(
   video,
-  { readyState = 1, networkState = 2, onSeek } = {}
+  { readyState = 1, networkState = 2, duration = FRAMES / FPS, onSeek } = {}
 ) {
   const state = { readyState, networkState, error: null, paused: true };
   let currentTime = 0;
 
   Object.defineProperty(video, 'videoWidth', { value: 200 });
   Object.defineProperty(video, 'videoHeight', { value: 100 });
-  Object.defineProperty(video, 'duration', { value: FRAMES / FPS });
+  Object.defineProperty(video, 'duration', { value: duration });
   Object.defineProperty(video, 'readyState', { get: () => state.readyState });
   Object.defineProperty(video, 'networkState', {
     get: () => state.networkState,
@@ -262,6 +262,44 @@ describe('A video mount whose video does not load', () => {
       }),
     ]);
     expect(element.querySelectorAll('video').length).toBe(1);
+    viewport.destroy();
+  });
+
+  it('reports only the requested frame when muted playback needs two startup seeks', async () => {
+    const { viewport, element } = createViewport();
+    const indices = [];
+    element.addEventListener(Enums.Events.NEW_IMAGE, (evt) =>
+      indices.push(evt.detail.sliceIndex)
+    );
+    const mounted = viewport.setDisplaySets({ displaySetId: 'good' });
+    await flush();
+    const video = element.querySelector('video');
+    const state = stubVideoElement(video, { networkState: 1 });
+    video.play = jest.fn(async () => loadFrame(video, state));
+    video.dispatchEvent(new Event('loadedmetadata'));
+
+    expect(await outcomeOf(mounted, 1500)).toBe('mounted');
+    expect(video.play).toHaveBeenCalledTimes(1);
+    expect(indices).toEqual([0]);
+    viewport.destroy();
+  });
+
+  it('rejects an idle, zero-duration video with metadata but no frame or buffered data', async () => {
+    const { viewport, element, events } = createViewport({ bad: HTML_URL });
+    const mounted = viewport.setDisplaySets({ displaySetId: 'bad' });
+    await flush();
+    const video = element.querySelector('video');
+    stubVideoElement(video, { networkState: 1, duration: 0 });
+    video.dispatchEvent(new Event('loadedmetadata'));
+
+    const result = await outcomeOf(mounted, 1500);
+
+    expect(result).toBeInstanceOf(Error);
+    expect(result.message).toContain('no decodable frame');
+    expect(video.play).not.toHaveBeenCalled();
+    expect(events).toEqual([]);
+    expect(viewport.getDisplaySets()).toEqual([]);
+    expect(element.querySelector('video')).toBeNull();
     viewport.destroy();
   });
 

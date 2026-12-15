@@ -1,6 +1,7 @@
 import * as cornerstone3D from '@cornerstonejs/core';
 import * as csTools3d from '../src/index';
 import * as testUtils from '../../../utils/test/testUtils';
+import { createWheelEvent } from '../../../utils/test/testUtilsMouseEvents';
 
 const { utilities, Enums, metaData } = cornerstone3D;
 const { ViewportType } = Enums;
@@ -136,10 +137,10 @@ describe('ZoomTool on a direct next ECG viewport -- ', () => {
 
     for (let wheelStep = 1; wheelStep <= 2; wheelStep++) {
       element.dispatchEvent(
-        new WheelEvent('wheel', {
+        createWheelEvent({
           clientX: Math.round(rect.left + MOUSE[0]),
           clientY: Math.round(rect.top + MOUSE[1]),
-          deltaY: 100,
+          deltaY: -100,
           bubbles: true,
           cancelable: true,
         })

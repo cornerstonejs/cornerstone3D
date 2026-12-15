@@ -1,5 +1,6 @@
 import type { Types } from '@cornerstonejs/core';
 
+import { contourSequence, decimalString } from './rtContour';
 import { defaultSegmentColor } from '../../display/colors';
 import RectangleROIStartEndThreshold from './RectangleROIStartEndThreshold';
 
@@ -31,6 +32,7 @@ type ContourSequenceProvider = {
 };
 
 class AnnotationToPointData {
+  static decimalString = decimalString;
   static TOOL_NAMES: Record<string, ContourSequenceProvider> = {};
 
   constructor() {
@@ -41,7 +43,9 @@ class AnnotationToPointData {
     validateAnnotation(annotation);
 
     const { toolName } = annotation.metadata;
-    const toolClass = AnnotationToPointData.TOOL_NAMES[toolName];
+    const toolClass =
+      AnnotationToPointData.TOOL_NAMES[toolName] ??
+      (annotation.data.contour && { getContourSequence: contourSequence });
 
     if (!toolClass) {
       throw new Error(
@@ -52,10 +56,7 @@ class AnnotationToPointData {
     // Each toolData should become a list of contours, ContourSequence
     // contains a list of contours with their pointData, their geometry
     // type and their length.
-    const contourSequence = toolClass.getContourSequence(
-      annotation,
-      metadataProvider
-    );
+    const sequence = toolClass.getContourSequence(annotation, metadataProvider);
 
     const color = (
       segment.color ?? defaultSegmentColor(segment.segmentIndex)
@@ -64,9 +65,7 @@ class AnnotationToPointData {
     return {
       ReferencedROINumber: segment.segmentIndex,
       ROIDisplayColor: color,
-      ContourSequence: Array.isArray(contourSequence)
-        ? contourSequence
-        : [contourSequence],
+      ContourSequence: Array.isArray(sequence) ? sequence : [sequence],
     };
   }
 

@@ -1,3 +1,4 @@
+import { getToolAnnotations } from '../stateManagement/annotation/toolAnnotations';
 import { mat4, vec2, vec3 } from 'gl-matrix';
 import {
   getEnabledElement,
@@ -16,7 +17,6 @@ import { state } from '../store/state';
 import { Events } from '../enums';
 import {
   addAnnotation,
-  getAnnotations,
   removeAnnotation,
 } from '../stateManagement/annotation/annotationState';
 import {
@@ -430,7 +430,7 @@ class SliceIntersectionTool extends AnnotationTool {
         return;
       }
 
-      const annotations = getAnnotations(
+      const annotations = getToolAnnotations(
         this.getToolName(),
         enabledElement.viewport.element
       );
@@ -2073,7 +2073,7 @@ class SliceIntersectionTool extends AnnotationTool {
       return null;
     }
 
-    const annotations = getAnnotations(this.getToolName(), element);
+    const annotations = getToolAnnotations(this.getToolName(), element);
     const existing = annotations?.find(
       (annotation) =>
         (annotation as SliceIntersectionAnnotation).data.viewportId ===

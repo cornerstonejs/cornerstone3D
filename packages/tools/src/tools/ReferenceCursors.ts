@@ -1,13 +1,14 @@
 import {
+  getToolAnnotations,
+  getToolCandidates,
+} from '../stateManagement/annotation/toolAnnotations';
+import {
   getEnabledElement,
   utilities,
   getEnabledElementByIds,
 } from '@cornerstonejs/core';
 import type { Types } from '@cornerstonejs/core';
-import {
-  addAnnotation,
-  getAnnotations,
-} from '../stateManagement/annotation/annotationState';
+import { addAnnotation } from '../stateManagement/annotation/annotationState';
 import { drawLine } from '../drawingSvg';
 import { getViewportsWithToolToRender } from '../utilities/viewportFilters';
 import getViewportICamera from '../utilities/getViewportICamera';
@@ -199,7 +200,7 @@ class ReferenceCursors extends AnnotationDisplayTool {
       },
     };
 
-    const annotations = getAnnotations(this.getToolName(), element);
+    const annotations = getToolAnnotations(this.getToolName(), element);
 
     if (annotations.length > 0) {
       return null;
@@ -220,7 +221,7 @@ class ReferenceCursors extends AnnotationDisplayTool {
   };
 
   getActiveAnnotation(element: HTMLDivElement): null | Annotation {
-    const annotations = getAnnotations(this.getToolName(), element);
+    const annotations = getToolAnnotations(this.getToolName(), element);
     if (!annotations.length) {
       return null;
     }
@@ -357,7 +358,7 @@ class ReferenceCursors extends AnnotationDisplayTool {
 
     const { element } = viewport;
 
-    let annotations = getAnnotations(this.getToolName(), element);
+    let annotations = getToolCandidates(this.getToolName(), element);
 
     if (!annotations?.length) {
       return renderStatus;

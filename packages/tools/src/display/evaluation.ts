@@ -1,4 +1,5 @@
 import { cache, Enums as CoreEnums, utilities } from '@cornerstonejs/core';
+import { released } from './lifetime';
 import { getAddOns } from '../config';
 import type { Types } from '@cornerstonejs/core';
 import type { Annotation } from '../types/AnnotationTypes';
@@ -6,6 +7,7 @@ import type { Segmentation } from '../types/SegmentationStateTypes';
 import { SegmentationRepresentations as Representation } from '../enums';
 import {
   activeId,
+  editing,
   collections,
   destination,
   eye,
@@ -25,9 +27,14 @@ import {
   editEntry,
   protectedBy,
   refused,
-} from './targets';
-import type { Entry } from './targets';
-import { matchAnnotation, matchSegmentation, scopeContext } from './scope';
+} from '../stateManagement/records';
+import type { Entry } from '../stateManagement/records';
+import {
+  matchAnnotation,
+  matchRecord,
+  matchSegmentation,
+  scopeContext,
+} from './scope';
 import type { ScopeContext } from './scope';
 import type {
   DisplayAction,
@@ -42,7 +49,7 @@ type Viewport = Types.IViewport;
 // One scope context lives for one render or query. All segment rows use the
 // parent's scope and representation, but each keeps its own eye and style.
 type Evaluation = ScopeContext & {
-  masks?: Map<Entry, DisplayDecision>;
+  membership?: Map<Entry, DisplayDecision>;
   active?: Entry;
 };
 
@@ -74,30 +81,46 @@ export function representationFor(
   if (data.Surface) return Representation.Surface;
 }
 
-function membership(
+/** Cache only within this render or query. Every child inherits its owner's
+ * eligibility, even for a contour rendered from a different representation. */
+export function membership(
   context: Evaluation,
   entry: Entry,
-  representation?: Representation
+  _representation?: Representation
 ): DisplayDecision {
-  if (modeFor(context.viewport, entry.collectionId) === 'hidden')
-    return refused('hidden');
-  if (entry.target.annotationUID)
-    return matchAnnotation(context, entry.data() as Annotation);
-  const segmentation = segmentationOf(entry);
-  if (segmentation) {
-    const masks = (context.masks ??= new Map());
-    let result = masks.get(segmentation);
-    if (!result) {
-      result = matchSegmentation(
-        context,
-        segmentation.data() as Segmentation,
-        representation === Representation.Contour
-      );
-      masks.set(segmentation, result);
+  if (!modeFor(context.viewport, entry.collectionId))
+    return refused('collection');
+  if (entry.target.collectionId) return allowed;
+  // Only owner rows need to serve later requests for their children.
+  const cache = entry.target.annotationUID
+    ? undefined
+    : (context.membership ??= new Map());
+  const prior = cache?.get(entry);
+  if (prior) return prior;
+  let result: DisplayDecision =
+    entry.parent && !entry.parent.target.collectionId
+      ? membership(context, entry.parent)
+      : allowed;
+  if (result.allowed) {
+    const value = entry.data();
+    if (entry.target.annotationUID) {
+      const record = value as Annotation;
+      result = matchAnnotation(context, record);
+      if (result.allowed)
+        result = matchRecord(
+          context,
+          record.data?.segmentation ? 'contour' : 'annotation',
+          record
+        );
+    } else if (entry.target.segmentIndex) {
+      result = matchRecord(context, 'segment', value);
+    } else {
+      result = matchSegmentation(context, value as Segmentation);
+      if (result.allowed) result = matchRecord(context, 'segmentation', value);
     }
-    return result;
   }
-  return allowed;
+  cache?.set(entry, result);
+  return result;
 }
 
 /** One editable mask needs no active-ID setup. An explicit choice stays
@@ -207,22 +230,26 @@ export function inspectTarget(
   };
 }
 
-export function describe(context: Evaluation, entry: Entry): DisplayInspection {
+export function describe(
+  context: Evaluation,
+  entry: Entry,
+  eligibleOnly = false
+): DisplayInspection | undefined {
   const { viewport } = context;
+  const membershipResult = membership(context, entry);
+  if (eligibleOnly && !membershipResult.allowed) return;
   const representation = representationFor(viewport, entry);
-  const membershipResult = membership(context, entry, representation);
   const result = membershipResult.allowed
     ? presentation(context, entry, representation)
     : membershipResult;
-  return {
-    ...inspectTarget(entry, viewport),
-    mode: modeFor(viewport, entry.collectionId),
-    eligible: membershipResult.allowed,
-    visible: result.allowed,
-    wouldDraw: result.allowed,
-    ...('reason' in result && { reason: result.reason }),
-    ...(representation && { representation }),
-  };
+  const row = inspectTarget(entry, viewport) as DisplayInspection;
+  row.mode = modeFor(viewport, entry.collectionId);
+  row.eligible = membershipResult.allowed;
+  row.visible = row.wouldDraw = result.allowed;
+  if ('reason' in result) row.reason = result.reason;
+  if ('scopeKey' in result) row.scopeKey = result.scopeKey;
+  if (representation) row.representation = representation;
+  return row;
 }
 
 /** Layer on top of the spatial check shared by render and hit testing. */
@@ -262,8 +289,10 @@ export function checkData(
 ): DisplayDecision {
   const entry = getEntry(target);
   if (!entry) return refused('noTarget');
-  if (action === 'lock')
-    return protectedBy(entry, 'readOnly') ? refused('readOnly') : allowed;
+  if (action === 'lock') {
+    if (protectedBy(entry, 'readOnly')) return refused('readOnly');
+    return protectedBy(entry.parent, 'locked') ? refused('locked') : allowed;
+  }
   return checkWrite(entry, action === 'delete');
 }
 
@@ -272,6 +301,8 @@ export function check(
   action: DisplayAction,
   target?: DisplayTarget
 ): DisplayDecision {
+  if (released(viewport) || !editing(viewport))
+    return refused('editingDisabled');
   if (
     action !== 'delete' &&
     action !== 'lock' &&
@@ -283,7 +314,8 @@ export function check(
   if (action === 'create') {
     const id = target?.collectionId ?? destination(viewport);
     if (!id) return refused('noDestination');
-    if (modeFor(viewport, id) !== 'edit') return refused('view');
+    const mode = modeFor(viewport, id);
+    if (mode !== 'edit') return refused(mode ?? 'collection');
     return checkWrite(collection(id));
   }
   const drawing = action === 'paint' || action === 'addContour';
@@ -293,8 +325,16 @@ export function check(
     return refused('noTarget');
   }
   const mode = modeFor(viewport, entry.collectionId);
-  if (mode !== 'edit') return refused(mode);
-  if (action === 'lock') return checkData(action, target);
+  if (mode !== 'edit') return refused(mode ?? 'collection');
+  if (action === 'lock') {
+    const decision = checkData(action, target);
+    if (!decision.allowed || entry.target.collectionId) return decision;
+    return membership(
+      scopeContext(viewport),
+      entry,
+      representationFor(viewport, entry)
+    );
+  }
   const writable = checkWrite(entry, action === 'delete');
   if (!writable.allowed) return writable;
   const representation = representationFor(viewport, entry);

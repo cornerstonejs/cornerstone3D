@@ -71,7 +71,7 @@ import { createPlanarLoadingUpdates } from './planarLoadingUpdates';
 import { inBackgroundTask } from '../../../utilities/whenIdle';
 import {
   getPlanarVolumeDefaults,
-  settlePlanarVolumeDefaultVOIRange,
+  watchPlanarVolumeDefaults,
   withPlanarVolumeDefaults,
 } from './planarVolumeDefaultAppearance';
 
@@ -188,6 +188,7 @@ export class VtkCpuSliceRenderPath
       defaultVOIRange: defaults.defaultVOIRange,
       defaultInvert: defaults.defaultInvert,
       defaultVOILUTFunction: defaults.defaultVOILUTFunction,
+      defaultVOILUT: defaults.defaultVOILUT,
       appearance: undefined,
       isSegmentationOverlay,
       excludeFromFidelity: isSegmentationOverlay,
@@ -212,17 +213,18 @@ export class VtkCpuSliceRenderPath
       mount,
       payload.volumeId
     );
-    const stopDefaultVOIRange = defaults.settled
-      ? undefined
-      : settlePlanarVolumeDefaultVOIRange({
-          ctx,
-          displaySetId: data.id,
-          volumeId: payload.volumeId,
-          imageVolume,
-          middleImageId: defaults.middleImageId,
-          rendering,
-          reapply: () => this.updateAppearance(mount, rendering.appearance),
-        });
+    const stopDefaultVOIRange =
+      defaults.settled && !defaults.loading
+        ? undefined
+        : watchPlanarVolumeDefaults({
+            ctx,
+            displaySetId: data.id,
+            volumeId: payload.volumeId,
+            imageVolume,
+            defaults,
+            rendering,
+            reapply: () => this.updateAppearance(mount, rendering.appearance),
+          });
 
     rendering.removeStreamingSubscriptions = () => {
       stopDefaultVOIRange?.();
@@ -314,6 +316,14 @@ export class VtkCpuSliceRenderPath
 
       return mount.draw.getSlice() !== undefined;
     }, mount.ctx.display.scheduleBeforeRender);
+    // A preview changes only the render data. Invalidate and resample it
+    // on the next frame without announcing a committed voxel edit.
+    const labelmap = rendering.isSegmentationOverlay
+      ? rendering.imageVolume.imageData.onModified(() => {
+          sampler.invalidate();
+          updates.now();
+        })
+      : undefined;
     const removeVolumeSubscriptions = lifecycle.subscribeToVolumeEvents(
       volumeId,
       (eventType) => {
@@ -370,6 +380,7 @@ export class VtkCpuSliceRenderPath
 
     return () => {
       active = false;
+      labelmap?.unsubscribe();
       updates.cancel();
       removeVolumeSubscriptions();
       eventTarget.removeEventListener(
@@ -469,7 +480,7 @@ export class VtkCpuSliceRenderPath
     mount: CpuSliceMount,
     camera: PlanarResolvedICamera | undefined
   ): boolean {
-    const { draw, rendering, sampler } = mount;
+    const { draw, sampler } = mount;
     const drewSomething = draw.getSlice() !== undefined;
 
     cancelRestWork(mount);

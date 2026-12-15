@@ -21,6 +21,31 @@ export function replicateQualityOf(offset: number): ImageQualityStatus {
     : ((ImageQualityStatus.FAR_REPLICATE + 1 / distance) as ImageQualityStatus);
 }
 
+/**
+ * The distance of a replicate from its source: the inverse of
+ * {@link replicateQualityOf}. A viewer reads the distance of the farthest copy
+ * from `progressive.lowest` of the viewport fidelity state.
+ *
+ * @returns the distance in frames, or undefined for a quality that no
+ *   replicate of {@link replicateQualityOf} holds, for example
+ *   `FAR_REPLICATE` (no data yet) or `FULL_RESOLUTION`.
+ */
+export function replicateDistanceOf(quality: number): number | undefined {
+  if (quality === ImageQualityStatus.ADJACENT_REPLICATE) {
+    return 1;
+  }
+
+  const fraction = quality - ImageQualityStatus.FAR_REPLICATE;
+
+  if (!(fraction > 0 && fraction <= 0.5)) {
+    return undefined;
+  }
+
+  const distance = Math.round(1 / fraction);
+
+  return Math.abs(1 / fraction - distance) < 1e-3 ? distance : undefined;
+}
+
 /** The nearby frames that cover a whole window of `decimate` frames. */
 function nearbyFramesOfDecimation(decimate: number): NearbyFrames[] {
   const frames: NearbyFrames[] = [];

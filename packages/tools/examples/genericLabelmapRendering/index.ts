@@ -59,10 +59,7 @@ viewportGrid.appendChild(element3);
 content.appendChild(viewportGrid);
 
 async function run() {
-  const config = (window as any).IS_TILED
-    ? { core: { renderingEngineMode: 'tiled' } }
-    : {};
-  await initDemo(config);
+  await initDemo();
 
   const toolGroup = ToolGroupManager.createToolGroup(toolGroupId);
 

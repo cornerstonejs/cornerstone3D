@@ -1,8 +1,8 @@
 import type { ContourSegmentationAnnotation as Contour } from '../../types';
-import { annotationEntry, guard } from '../../display/targets';
+import { annotationEntry, guard } from '../../stateManagement/records';
 import {
   forgetAnnotation,
-  storeAnnotation,
+  indexAnnotation,
 } from '../../stateManagement/annotation/annotationIndex';
 import { triggerAnnotationModified } from '../../stateManagement/annotation/helpers/state';
 
@@ -37,7 +37,7 @@ export default function convertContourSegmentationAnnotation(
   };
   data.cachedStats = {};
   annotation.invalidated = true;
-  storeAnnotation(annotation);
+  indexAnnotation(annotation);
   triggerAnnotationModified(annotation);
   return annotation;
 }

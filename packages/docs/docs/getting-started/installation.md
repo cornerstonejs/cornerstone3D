@@ -6,6 +6,11 @@ summary: Instructions for installing Cornerstone3D packages using npm, yarn, or 
 
 # Installation
 
+For segmentation conversion, install `@cornerstonejs/polymorphic-segmentation`
+and register it as a [tools add-on](./vue-angular-react-vite.md#polyseg).
+The add-on includes `@cornerstonejs/polyseg-wasm`. Only install the latter
+directly if your own code calls its low-level converters.
+
 ## NPM
 
 You can install `Cornerstone3D`, `Cornerstone3DTools`, and `StreamingImageVolumeLoader` using [npm](https://www.npmjs.com/).
@@ -17,8 +22,8 @@ npm install @cornerstonejs/tools
 npm install @cornerstonejs/dicom-image-loader
 npm install @cornerstonejs/nifti-volume-loader
 
-# To use the polymorphic segmentation converters you need to install the following packages as well
-npm install @icr/polyseg-wasm
+# Optional segmentation converters, including their WebAssembly runtime
+npm install @cornerstonejs/polymorphic-segmentation
 ```
 
 ## YARN
@@ -31,8 +36,8 @@ yarn add @cornerstonejs/tools
 yarn add @cornerstonejs/dicom-image-loader
 yarn add @cornerstonejs/nifti-volume-loader
 
-# To use the polymorphic segmentation converters you need to install the following packages as well
-yarn add @icr/polyseg-wasm
+# Optional segmentation converters, including their WebAssembly runtime
+yarn add @cornerstonejs/polymorphic-segmentation
 ```
 
 ## PNPM
@@ -51,6 +56,6 @@ pnpm install @cornerstonejs/tools
 pnpm install @cornerstonejs/dicom-image-loader
 pnpm install @cornerstonejs/nifti-volume-loader
 
-# To use the polymorphic segmentation converters you need to install the following packages as well
-pnpm install @icr/polyseg-wasm
+# Optional segmentation converters, including their WebAssembly runtime
+pnpm add @cornerstonejs/polymorphic-segmentation
 ```

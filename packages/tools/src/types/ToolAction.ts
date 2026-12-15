@@ -1,5 +1,5 @@
 import type { Annotation } from './AnnotationTypes';
-import type { InteractionEventType, KeyDownEventType } from './EventTypes';
+import type { InteractionEventType } from './EventTypes';
 import type { IToolBinding } from './ISetToolModeOptions';
 
 /**
@@ -7,7 +7,7 @@ import type { IToolBinding } from './ISetToolModeOptions';
  *
  * Annotations can have actions that run a specific task (ex: showing a dropdown
  * containing a list of all predefined zoom levels - advanced magnifier glass).
- * Each action needs a mouse button or a key and any required modifier,
+ * Each action needs a pointer binding and any required modifier,
  * and an action runs if no other tool is using that binding
  * to draw an annotation because action has lower priority.
  *
@@ -47,15 +47,8 @@ import type { IToolBinding } from './ISetToolModeOptions';
 type ToolAction = {
   method:
     | string
-    | ((evt: InteractionEventType, annotation: Annotation) => void)
-    | ((
-        element: HTMLDivElement,
-        action: ToolAction,
-        event: KeyDownEventType
-      ) => void);
-  bindings: (IToolBinding & { key?: string })[];
-  /** Opt in to repeated keydowns while a key is held. */
-  repeat?: boolean;
+    | ((evt: InteractionEventType, annotation: Annotation) => void);
+  bindings: IToolBinding[];
 };
 
 export type { ToolAction as default };

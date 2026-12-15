@@ -113,10 +113,9 @@ describe('RectangleROITool (CPU):', () => {
 
     const addEventListenerForAnnotationRendered = () => {
       element.addEventListener(csToolsEvents.ANNOTATION_RENDERED, () => {
-        const rectangleAnnotations = annotation.state.getAnnotations(
-          RectangleROITool.toolName,
-          element
-        );
+        const rectangleAnnotations = annotation.state.getAnnotations({
+          toolName: RectangleROITool.toolName,
+        });
         expect(rectangleAnnotations).toBeDefined();
         expect(rectangleAnnotations.length).toBe(1);
 
@@ -228,10 +227,9 @@ describe('RectangleROITool (CPU):', () => {
 
     const addEventListenerForAnnotationRendered = () => {
       element.addEventListener(csToolsEvents.ANNOTATION_RENDERED, () => {
-        const rectangleAnnotations = annotation.state.getAnnotations(
-          RectangleROITool.toolName,
-          element
-        );
+        const rectangleAnnotations = annotation.state.getAnnotations({
+          toolName: RectangleROITool.toolName,
+        });
         expect(rectangleAnnotations).toBeDefined();
         expect(rectangleAnnotations.length).toBe(1);
 
@@ -377,10 +375,9 @@ describe('RectangleROITool (CPU):', () => {
 
     const addEventListenerForAnnotationRendered = () => {
       element.addEventListener(csToolsEvents.ANNOTATION_RENDERED, () => {
-        const rectangleAnnotations = annotation.state.getAnnotations(
-          RectangleROITool.toolName,
-          element
-        );
+        const rectangleAnnotations = annotation.state.getAnnotations({
+          toolName: RectangleROITool.toolName,
+        });
         expect(rectangleAnnotations).toBeDefined();
         expect(rectangleAnnotations.length).toBe(1);
 
@@ -523,10 +520,9 @@ describe('RectangleROITool (CPU):', () => {
 
     const addEventListenerForAnnotationRendered = () => {
       element.addEventListener(csToolsEvents.ANNOTATION_RENDERED, () => {
-        const rectangleAnnotations = annotation.state.getAnnotations(
-          RectangleROITool.toolName,
-          element
-        );
+        const rectangleAnnotations = annotation.state.getAnnotations({
+          toolName: RectangleROITool.toolName,
+        });
         expect(rectangleAnnotations).toBeDefined();
         expect(rectangleAnnotations.length).toBe(1);
 

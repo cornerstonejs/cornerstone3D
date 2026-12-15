@@ -111,7 +111,6 @@ export async function createVolumeActorOfVolume(
   volumeProperty.set({ viewportId: viewportId }, true);
 
   if (getConfiguration().rendering.preferSizeOverAccuracy) {
-    // @ts-expect-error: vtk.js typing is missing this method
     volumeProperty.setPreferSizeOverAccuracy(true);
   }
 

@@ -37,6 +37,12 @@ import triggerEvent from '../src/utilities/triggerEvent';
 import { VtkFrameRenderPath } from '../src/RenderingEngine/Viewports/Planar/VtkFrameRenderPath';
 import { dataKindOf } from '../src/RenderingEngine/helpers/fidelityIndicator/fidelityIndicatorState';
 
+// Exercise a real GPU preset even though jsdom has no GPU.
+jest.mock('../src/utilities/renderingCapabilities', () => ({
+  ...jest.requireActual('../src/utilities/renderingCapabilities'),
+  getRendererClass: () => 'desktop',
+}));
+
 // These tests need final downsampling, which is off by default.
 beforeAll(() => setLossyDownsampling({ final: true }));
 afterAll(() => setLossyDownsampling({ final: false }));

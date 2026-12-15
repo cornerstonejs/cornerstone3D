@@ -121,7 +121,12 @@ afterEach(() => {
 });
 
 /** An image of the stack, of the array type `ArrayType`, other values per index. */
-function createImage(imageId, index, ArrayType, { color = false } = {}) {
+function createImage(
+  imageId,
+  index,
+  ArrayType,
+  { color = false, shiftWindow = false } = {}
+) {
   const numberOfComponents = color ? 3 : 1;
   const scalarData = new ArrayType(COLUMNS * ROWS * numberOfComponents).map(
     (_, i) => 10 + ((i * 7 + index * 31) % 50)
@@ -137,7 +142,7 @@ function createImage(imageId, index, ArrayType, { color = false } = {}) {
     columnPixelSpacing: 1,
     slope: 1,
     intercept: 0,
-    windowCenter: 35,
+    windowCenter: 35 + (shiftWindow ? index : 0),
     windowWidth: 50,
     minPixelValue: 10,
     maxPixelValue: 59,
@@ -369,7 +374,7 @@ describe('A scroll through a stack on the GPU backend', () => {
     ['grey Float32Array', Float32Array, false],
     ['RGB Uint8Array', Uint8Array, true],
   ])(
-    'of plain %s images makes one texture per new image, the colour table of its window, deletes the one before, and makes and uploads no opacity table',
+    'uploads every plain %s image and reuses the texture and tables for the same window',
     async (name, ArrayType, color) => {
       const scroll = await scrollThroughStack(
         name.replace(' ', '-'),
@@ -383,13 +388,31 @@ describe('A scroll through a stack on the GPU backend', () => {
       expect(texturesOf(scroll)).toEqual({
         imageUploads: NEW_IMAGES,
         opacityTables: 0,
-        createdTextures: NEW_IMAGES,
-        deletedTextures: NEW_IMAGES,
+        createdTextures: 0,
+        deletedTextures: 0,
       });
       expect(isFullOpacityTable(scroll.lastMountedOpacityTable)).toBe(true);
       expect(Array.from(opacity.getDataPointer())).toEqual([0, 1, 1, 1]);
     }
   );
+
+  it('replaces only the colour table when every image has a different default window', async () => {
+    const scroll = await scrollThroughStack('different-windows', Int16Array, {
+      image: { shiftWindow: true },
+    });
+    expect(texturesOf(scroll)).toEqual({
+      imageUploads: NEW_IMAGES,
+      opacityTables: 0,
+      createdTextures: NEW_IMAGES,
+      deletedTextures: NEW_IMAGES,
+    });
+    expect(
+      scroll.rendering.actor
+        .getProperty()
+        .getRGBTransferFunction(0)
+        .getMappingRange()
+    ).toEqual([10 + NEW_IMAGES, 59 + NEW_IMAGES]);
+  });
 
   it('with the opacity ramp of a colormap keeps the ramp as the opacity function of the layer, a new one for each new image as before', async () => {
     const scroll = await scrollThroughStack('ramp', Int16Array, {

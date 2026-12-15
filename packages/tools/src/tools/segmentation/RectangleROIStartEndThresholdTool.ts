@@ -1,3 +1,4 @@
+import { getToolAnnotations } from '../../stateManagement/annotation/toolAnnotations';
 import {
   sliceAxis,
   sliceCoordinate,
@@ -345,7 +346,7 @@ class RectangleROIStartEndThresholdTool extends RectangleROITool {
 
     const projectionPoints = data.cachedStats.projectionPoints;
 
-    const pointsInsideVolume: Types.Point3[][] = [[]];
+    const pointsInsideVolume: Types.PointInShape[][] = [];
     const image = this.getTargetImageData(targetId);
 
     const worldPos1 = data.handles.points[0];
@@ -461,7 +462,7 @@ class RectangleROIStartEndThresholdTool extends RectangleROITool {
           }
         );
 
-        pointsInsideVolume.push(pointsInShape);
+        if (pointsInShape) pointsInsideVolume.push(pointsInShape);
       }
     }
     const stats = this.configuration.statsCalculator.getStatistics();
@@ -517,7 +518,7 @@ class RectangleROIStartEndThresholdTool extends RectangleROITool {
   ): boolean => {
     let renderStatus = false;
     const { viewport } = enabledElement;
-    let annotations = getAnnotations(this.getToolName(), viewport.element);
+    let annotations = getToolAnnotations(this.getToolName(), viewport.element);
 
     if (!annotations?.length) {
       return renderStatus;

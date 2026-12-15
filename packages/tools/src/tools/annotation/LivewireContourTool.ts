@@ -1,3 +1,4 @@
+import { findContourBoundary } from '../../utilities/contours/region';
 import { beginDrawing, endDrawing, clearNodeRedo } from '../../display/drawing';
 import { vec3 } from 'gl-matrix';
 import {
@@ -26,10 +27,8 @@ import triggerAnnotationRender from '../../utilities/triggerAnnotationRender';
 import findHandlePolylineIndex from '../../utilities/contours/findHandlePolylineIndex';
 import type { LivewireContourAnnotation } from '../../types/ToolSpecificAnnotationTypes';
 import { ContourWindingDirection } from '../../types/ContourAnnotation';
-import {
-  triggerAnnotationModified,
-  triggerContourAnnotationCompleted,
-} from '../../stateManagement/annotation/helpers/state';
+import { triggerAnnotationModified } from '../../stateManagement/annotation/helpers/state';
+import { triggerContourAnnotationCompleted } from '../../stateManagement/annotation/helpers/completeContour';
 
 import { LivewireScissors } from '../../utilities/livewire/LivewireScissors';
 import { LivewirePath } from '../../utilities/livewire/LiveWirePath';
@@ -373,6 +372,15 @@ class LivewireContourTool extends ContourSegmentationBaseTool {
     canvasCoords: Types.Point2,
     proximity: number
   ): boolean => {
+    if (annotation.data.contour?.holes?.length) {
+      return !!findContourBoundary(
+        annotation,
+        getEnabledElement(element).viewport,
+        canvasCoords,
+        proximity
+      );
+    }
+
     const enabledElement = getEnabledElement(element);
     const { viewport } = enabledElement;
     const proximitySquared = proximity * proximity;
@@ -1105,7 +1113,8 @@ class LivewireContourTool extends ContourSegmentationBaseTool {
       const { calibrate, area } = this.getCalibratedContourArea(
         viewport,
         image,
-        points
+        points,
+        annotation.data.contour.holes
       );
 
       cachedStats[targetId] = {

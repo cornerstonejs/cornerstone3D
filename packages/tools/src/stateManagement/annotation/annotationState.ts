@@ -5,15 +5,19 @@ import {
   getAllAnnotations,
   matches,
   queryRecords,
-  recordsForElement,
-  storeAnnotation,
+  isQueryObject,
   invalidateAnnotation,
 } from './annotationIndex';
-import { ensureContourOwner } from '../../display/segmentationStore';
+import { ensureContourOwner } from '../segmentationStore';
 import { isDrawing } from '../../display/drawing';
 import { navigateOnReplay } from './annotationEdit';
 import { check } from '../../display/evaluation';
-import { rejectChange } from '../../display/targets';
+import { rejectChange, retireActions } from '../records';
+import {
+  validateRegion,
+  initializeHoles,
+} from '../../utilities/contours/region';
+import { outsideBatch } from '../batch';
 import type { Types } from '@cornerstonejs/core';
 import { annotationPresence } from './annotationPresence';
 import { removeRecords } from './removeRecords';
@@ -25,7 +29,7 @@ import {
 import type { Annotations, Annotation } from '../../types/AnnotationTypes';
 import type {
   AnnotationQuery,
-  MeasurementSnapshot,
+  AnnotationSnapshot,
 } from '../../types/AnnotationTypes';
 import {
   triggerAnnotationAddedForElement,
@@ -39,39 +43,25 @@ import {
   moveAnnotation,
   ownerOf,
   registerAnnotation,
-} from '../../display/annotationStore';
-import type { AnnotationOptions } from '../../display/annotationStore';
-import {
-  annotationEntry,
-  assertId,
-  collection,
-  guard,
-} from '../../display/targets';
-import type { Entry } from '../../display/targets';
+} from '../annotationStore';
+import type { AnnotationOptions } from '../annotationStore';
+import { annotationEntry, assertId, collection, guard } from '../records';
+import type { Entry } from '../records';
 import type { SegmentTarget } from '../../display/types';
-import { filterFindings } from '../../display/evaluation';
 import { isAnnotationSelected } from './annotationSelection';
 
-/** Query stored data by fields. The element form is for a drawing tool
- * and applies the same scope and presentation checks as the viewport. */
-function getAnnotations(query?: AnnotationQuery): Annotations;
-function getAnnotations(toolName: string, element: HTMLDivElement): Annotations;
-function getAnnotations(
-  query: AnnotationQuery | string = {},
-  element?: HTMLDivElement
-) {
-  return select(query, element);
-}
-
-function select(query: AnnotationQuery | string, element?: HTMLDivElement) {
-  if (typeof query !== 'string') return queryRecords(query);
-  const { items, viewport } = recordsForElement(query, element);
-  return viewport ? filterFindings(viewport, items) : items;
+/** Return stored annotations, independent of any pane, slice or visibility. */
+function getAnnotations(query: AnnotationQuery = {}): Annotations {
+  if (arguments.length > 1)
+    throw new TypeError(
+      'Use getAnnotations({ toolName, FrameOfReferenceUID }) for stored data'
+    );
+  return queryRecords(query);
 }
 
 /**
  * Removes the association between the annotation passed as parameter and its
- * parent in case it has one (eg: contour holes).
+ * parent in case it has one.
  * @param annotation - Annotation
  */
 function clearParentAnnotation(annotation: Annotation): boolean {
@@ -94,8 +84,8 @@ function clearParentAnnotation(annotation: Annotation): boolean {
 
 /**
  * Creates a parent/child association between annotations.
- * A annotation may have only one parent and multiple children (eg: a contour
- * may have multiple holes in it).
+ * An annotation can have one parent and multiple children. Contours store
+ * cutouts on the region itself. Use its live contour handle to edit holes.
  * @param parentAnnotation - Parent annotation
  * @param childAnnotation - Child annotation
  */
@@ -113,11 +103,16 @@ function addChildAnnotation(
   ) {
     throw new Error('A child measurement must belong to its parent collection');
   }
+  if (parentAnnotation.data?.contour || childAnnotation.data?.contour)
+    throw new Error(
+      'Use annotation.get(uid).contour.addHole for a contour hole'
+    );
   if (childAnnotation.parentAnnotationUID === parentUID) return false;
   const parent = annotationEntry(parentUID);
   const child = annotationEntry(childUID);
-  if (parent && child && familyOwner(parent) !== familyOwner(child)) {
-    throw new Error('A hole must belong to the same segment as its parent');
+  if (!parent || !child) return false;
+  if (familyOwner(parent) !== familyOwner(child)) {
+    throw new Error('A child must belong to the same segment as its parent');
   }
   for (let item = parent; item; item = item.parent) {
     if (item === child) throw new Error('Cyclic annotation family');
@@ -148,7 +143,7 @@ function addChildAnnotation(
 
 /**
  * Returns the parent annotation of a given one since annotations can be
- * associated in a parent/child way (eg: polyline holes)
+ * associated in a parent/child way
  * @param annotation - Annotation
  * @returns Parent annotation
  */
@@ -160,7 +155,7 @@ function getParentAnnotation(annotation: Annotation): Annotation | undefined {
 
 /**
  * Returns all children annotation of a given one since annotations can be
- * associated in a parent/child way (eg: polyline holes)
+ * associated in a parent/child way
  * @param annotation - Annotation
  * @returns Child annotations
  */
@@ -194,6 +189,7 @@ function insert(
   selector: HTMLDivElement | AnnotationOptions | undefined,
   batch: boolean
 ): string[] {
+  outsideBatch();
   const options = annotationOptions(selector);
   const element =
     selector instanceof HTMLDivElement ? selector : options.viewport?.element;
@@ -215,6 +211,7 @@ function insert(
       throw new Error('Duplicate annotation UID ' + id);
     }
     ids.add(id);
+    validateRegion(annotation);
     assertId(annotation.metadata?.toolName);
     if (annotation.metadata?.FrameOfReferenceUID)
       assertId(annotation.metadata.FrameOfReferenceUID);
@@ -248,14 +245,24 @@ function insert(
     const parentId = item.annotation.parentAnnotationUID;
     if (parentId) {
       const parent = preparedById.get(parentId);
-      const current = annotationEntry(parentId);
-      if (current && !guard(current)) return false;
-      const owner = parent?.owner ?? familyOwner(current);
-      if (owner && owner !== item.owner && current !== item.owner) {
-        throw new Error('A hole must keep its parent collection and segment');
-      }
       if (visit(parentId) === false) return false;
+      if (
+        !parent?.annotation.childAnnotationUIDs?.includes(id) ||
+        parent.owner !== item.owner
+      )
+        throw new Error(
+          'Import a complete annotation family under the same owner'
+        );
     }
+    const children = item.annotation.childAnnotationUIDs ?? [];
+    if (
+      new Set(children).size !== children.length ||
+      children.some(
+        (child) =>
+          preparedById.get(child)?.annotation.parentAnnotationUID !== id
+      )
+    )
+      throw new Error('Invalid or missing child annotation');
     pending.delete(id);
     ordered.push(item);
   }
@@ -273,20 +280,24 @@ function insert(
     }
   }
   for (const { annotation, id, owner } of ordered) {
+    initializeHoles(annotation);
     annotation.annotationUID = id;
     if (options.viewport)
       drawingViewport.set(annotation, new WeakRef(options.viewport));
     annotation.isSelected = isAnnotationSelected(id);
     if (owner) annotation.collectionId = owner.collectionId;
     else delete annotation.collectionId;
-    storeAnnotation(annotation);
     registerAnnotation(
       annotation,
       annotationEntry(annotation.parentAnnotationUID) ?? owner,
       options.readOnly
     );
   }
-  if (options.recordHistory && ordered.some((item) => item.owner)) {
+  if (
+    options.recordHistory &&
+    !options.readOnly &&
+    ordered.some((item) => item.owner)
+  ) {
     csUtils.HistoryMemo.DefaultHistoryMemo.push(
       annotationPresence(annotations, true)
     );
@@ -311,7 +322,7 @@ function isMeasurement(a: Annotation) {
 
 /** Keep the selector even for an empty snapshot. Restore must know what
  * to replace after the user creates another measurement. */
-function save(selector: AnnotationQuery = {}): MeasurementSnapshot {
+function save(selector: AnnotationQuery = {}): AnnotationSnapshot {
   const measurements = queryRecords(selector).filter(isMeasurement);
   return {
     selector: { ...selector },
@@ -320,7 +331,8 @@ function save(selector: AnnotationQuery = {}): MeasurementSnapshot {
 }
 
 /** Refuse the whole restore before retiring any item or its history. */
-function restore(snapshot: MeasurementSnapshot): boolean {
+function restore(snapshot: AnnotationSnapshot): boolean {
+  outsideBatch();
   const { selector } = snapshot;
   const current = queryRecords(selector).filter(isMeasurement);
   if (selector.collectionId && !guard(collection(selector.collectionId)))
@@ -350,6 +362,12 @@ function restore(snapshot: MeasurementSnapshot): boolean {
       (getAnnotation(uid) && !replaceable.has(uid))
     )
       return false;
+    try {
+      validateRegion(record);
+    } catch {
+      return false;
+    }
+    initializeHoles(record);
     if (!guard(collection(assertId(record.collectionId)))) return false;
     assertId(uid);
     assertId(record.metadata.toolName);
@@ -393,7 +411,6 @@ function restore(snapshot: MeasurementSnapshot): boolean {
   removeRecords(current, () => {
     for (const record of ordered) {
       record.isSelected = false;
-      storeAnnotation(record);
       registerAnnotation(
         record,
         annotationEntry(record.parentAnnotationUID) ??
@@ -403,18 +420,6 @@ function restore(snapshot: MeasurementSnapshot): boolean {
   });
   triggerAnnotationsAdded(records);
   return true;
-}
-
-function getNumberOfAnnotations(query?: AnnotationQuery): number;
-function getNumberOfAnnotations(
-  toolName: string,
-  element: HTMLDivElement
-): number;
-function getNumberOfAnnotations(
-  query: AnnotationQuery | string = {},
-  element?: HTMLDivElement
-) {
-  return select(query, element).length;
 }
 
 function canRemove(
@@ -438,6 +443,7 @@ function removeAnnotation(
   annotationUID: string,
   options: { recordHistory?: boolean; viewport?: Types.IViewport } = {}
 ): boolean {
+  outsideBatch();
   const record = annotationUID && getAnnotation(annotationUID);
   if (!record || !canRemove(record)) return false;
   const entry = annotationEntry(annotationUID);
@@ -461,19 +467,39 @@ function removeAnnotation(
 
 /** Unload all annotations, including protected data, and release history. */
 function removeAllAnnotations(): void {
-  csUtils.HistoryMemo.DefaultHistoryMemo.clear();
-  removeRecords(getAllAnnotations());
+  outsideBatch();
+  const records = getAllAnnotations();
+  const entries = records.map((item) => annotationEntry(item.annotationUID));
+  removeRecords(records);
+  retireActions(entries, 'annotations');
 }
 
 /** Preflight every matching family. An empty query matches the whole store. */
-function removeAnnotations(query: AnnotationQuery): boolean;
-function removeAnnotations(toolName: string, element: HTMLDivElement): boolean;
 function removeAnnotations(
-  query: AnnotationQuery | string,
-  element?: HTMLDivElement
+  query: AnnotationQuery,
+  options: { viewport?: Types.IViewport } = {}
 ): boolean {
-  const records = select(query, element);
-  if (!records.length || !records.every((a) => canRemove(a))) return false;
+  outsideBatch();
+  if (
+    arguments.length > 2 ||
+    !isQueryObject(options) ||
+    Reflect.ownKeys(options).some(
+      (key) => key !== 'viewport' || !options.viewport
+    )
+  )
+    throw new TypeError('Use removeAnnotations(query, { viewport })');
+  const records = queryRecords(query);
+  if (!records.length) return false;
+  const { viewport } = options;
+  for (const record of records) {
+    if (!canRemove(record)) return false;
+    if (viewport) {
+      const target = { annotationUID: record.annotationUID };
+      const result = check(viewport, 'delete', target);
+      if ('reason' in result)
+        return rejectChange(result.reason, target, viewport);
+    }
+  }
   removeRecords(records);
   return true;
 }
@@ -485,7 +511,6 @@ export {
   getChildAnnotations,
   clearParentAnnotation,
   addChildAnnotation,
-  getNumberOfAnnotations,
   addAnnotation,
   addAnnotations,
   save,

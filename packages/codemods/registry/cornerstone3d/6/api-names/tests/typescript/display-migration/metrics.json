@@ -1,0 +1,150 @@
+{
+  "cornerstone3d-6-manual": [
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "10",
+        "rule": "annotation.state.removeAnnotation: Handle false when a user delete is refused. For deliberate application cleanup use unload({ annotationUID }), unload({ segmentationId }) or unload({ collectionId }). Never infer cleanup from a user delete."
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "12",
+        "rule": "segmentation.removeSegment: Handle false when a user delete is refused. For deliberate application cleanup use unload({ annotationUID }), unload({ segmentationId }) or unload({ collectionId }). Never infer cleanup from a user delete."
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "13",
+        "rule": "segmentation.removeSegmentation: Handle false when a user delete is refused. For deliberate application cleanup use unload({ annotationUID }), unload({ segmentationId }) or unload({ collectionId }). Never infer cleanup from a user delete."
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "15",
+        "rule": "annotation.metadata.enabledElement: keep the viewport where the action started. A compatible viewport may belong to a different pane"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "18",
+        "rule": "annotation.config.style.setAnnotationStyles: display.setStyle({ annotationUID }, style) merges properties. To replace a style, clear the old override with setStyle(target, null) first"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "19",
+        "rule": "computeContourData: For display use view.setRepresentation. For geometry use computeContourCuts(sourceId, { viewport }). To store a copy use createContourAnnotations(cuts, { viewport, segmentationId }) then annotation.state.addAnnotations. A raw map does not contain annotationUIDsMap."
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "20",
+        "rule": "createAndAddContourSegmentationsFromClippedSurfaces: For display use view.setRepresentation. For geometry use computeContourCuts(sourceId, { viewport }). To store a copy use createContourAnnotations(cuts, { viewport, segmentationId }) then annotation.state.addAnnotations. A raw map does not contain annotationUIDsMap."
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "21",
+        "rule": "key: move keyboard shortcuts to the application or hotkeys.bind(viewer, bindings). Use annotation.removeLastPoint(viewport) for point deletion. Keep mouse and touch actions on the tool"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "21",
+        "rule": "lastControlPointDeletionKeys: move keyboard shortcuts to the application or hotkeys.bind(viewer, bindings). Use annotation.removeLastPoint(viewport) for point deletion. Keep mouse and touch actions on the tool"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "22",
+        "rule": "annotation.state.handleBackspace: bind annotation.removeLastPoint(viewport) to a shortcut in the application"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "4",
+        "rule": "segmentation.addSegmentations: replace per-segment active flags with one activeSegmentIndex on the segmentation. Remove active: false as well"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "6",
+        "rule": "segmentation.addSegment: remove active from the segment and pass { select: true } or { select: false } as the third argument"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "7",
+        "rule": "annotation.state.getAnnotations: choose stored records with { toolName, FrameOfReferenceUID } or { toolName, collectionId }. Use view.list(\"annotation\") for eligible rows and wouldDraw for this slice."
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "8",
+        "rule": "annotation.state.getNumberOfAnnotations: choose stored records with { toolName, FrameOfReferenceUID } or { toolName, collectionId }. Use view.list(\"annotation\") for eligible rows and wouldDraw for this slice. Count the selected array with getAnnotations(query).length."
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "9",
+        "rule": "annotation.state.removeAnnotations: Handle false when a user delete is refused. For deliberate application cleanup use unload({ annotationUID }), unload({ segmentationId }) or unload({ collectionId }). Never infer cleanup from a user delete."
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "9",
+        "rule": "annotation.state.removeAnnotations: choose stored records with { toolName, FrameOfReferenceUID } or { toolName, collectionId }. Use view.list(\"annotation\") for eligible rows and wouldDraw for this slice. Keep the selection explicit and pass { viewport } for a pane command. Do not widen a delete."
+      },
+      "count": 1
+    }
+  ],
+  "cornerstone3d-6-review": [
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "16",
+        "rule": "annotation.data.contour.polyline is only the outer boundary. Include contour.holes when processing the region"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "17",
+        "rule": "childAnnotationUIDs: contour holes now belong to data.contour.holes on the owner. Keep unrelated annotation links separate"
+      },
+      "count": 1
+    }
+  ]
+}

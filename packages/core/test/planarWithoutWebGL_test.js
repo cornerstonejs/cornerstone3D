@@ -52,7 +52,8 @@ function removeWebGL() {
 
 /** Runs init() again, so that it finds the WebGL of the browser as it is now. */
 function initAgain() {
-  resetRenderingCapabilities();
+  // A cold start without a GPU differs from temporary blocking of a known GPU.
+  resetRenderingCapabilities({ clearStorage: true });
   resetInitialization();
   init();
 }

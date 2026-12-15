@@ -1,7 +1,7 @@
 import { SegmentationRepresentations } from '../../enums';
 import { getViewportContourCutsState } from '../../tools/displayTools/Contour/contourCuts';
 import { uniqueViewport } from '../../display/mounted';
-import { segmentationEntry } from '../../display/targets';
+import { segmentationEntry } from '../records';
 import { scopeContext } from '../../display/scope';
 import { describe } from '../../display/evaluation';
 

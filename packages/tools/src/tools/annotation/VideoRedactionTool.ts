@@ -1,3 +1,4 @@
+import { getToolCandidates } from '../../stateManagement/annotation/toolAnnotations';
 import { vec3, vec2 } from 'gl-matrix';
 
 import {
@@ -434,7 +435,7 @@ class VideoRedactionTool extends AnnotationTool {
     const { viewport } = enabledElement;
     const { element } = viewport;
 
-    let annotations = getAnnotations(this.getToolName(), element);
+    let annotations = getToolCandidates(this.getToolName(), element);
 
     if (!annotations?.length) {
       return renderStatus;

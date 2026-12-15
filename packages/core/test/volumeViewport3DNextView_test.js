@@ -481,6 +481,8 @@ const LEGACY_CT_CALLBACK = {
     [1, 1, 1],
   ],
   opacities: [1, 1, 1, 1, 1, 1, 1, 1],
+  // The CT window reveals the synthetic volume's repeating intensity ramp.
+  // The previous flat grey reference contained only the color at value 0.
   picture: legacy3D_callback_ct.default,
 };
 

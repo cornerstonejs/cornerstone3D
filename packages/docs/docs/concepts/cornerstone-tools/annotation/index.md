@@ -9,15 +9,17 @@ import {useCurrentSidebarCategory} from '@docusaurus/theme-common';
 
 # Annotations
 
-A measurement records geometry, its source reference and any computed
-statistics. `annotation.state` stores the records, `annotation.selection`
+An annotation is a stored drawing. A measurement is an annotation such
+as a Length with geometry, a source reference and computed statistics.
+A segmentation can also own contour annotations. Use `view.list('annotation')`
+for standalone drawings and `view.list('contour')` for segment contours. `annotation.state` stores the records, `annotation.selection`
 manages selection and `display` decides which ones belong in a viewport.
 
 ```ts
 import { annotation, display } from '@cornerstonejs/tools';
 
 const view = display.forViewport(viewport);
-const rows = view.list('measurement');
+const rows = view.list('annotation');
 for (const { target } of rows) {
   const record = annotation.state.getAnnotation(target.annotationUID);
   console.log(record?.metadata?.toolName);

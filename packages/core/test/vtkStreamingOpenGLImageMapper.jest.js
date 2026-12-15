@@ -1,12 +1,13 @@
+import { newFloatSafeTexture } from '../src/RenderingEngine/vtkClasses/floatLinearFilter';
 import { describe, it, expect } from '@jest/globals';
 import vtkOpenGLTexture from '@kitware/vtk.js/Rendering/OpenGL/Texture';
 import vtkImageMapper from '@kitware/vtk.js/Rendering/Core/ImageMapper';
+import vtkImageResliceMapper from '@kitware/vtk.js/Rendering/Core/ImageResliceMapper';
 import vtkImageSlice from '@kitware/vtk.js/Rendering/Core/ImageSlice';
+import { extend as extendReslice } from '../src/RenderingEngine/vtkClasses/vtkStreamingOpenGLImageResliceMapper';
 import {
   drawsLabelOutlineAtImageEdges,
   extend,
-  getNorm16ShiftAndScale,
-  newNorm16CorrectedTexture,
 } from '../src/RenderingEngine/vtkClasses/vtkStreamingOpenGLImageMapper';
 
 const GL = {
@@ -38,41 +39,12 @@ function textureOf(createTexture, openGLDataType) {
   return texture;
 }
 
-describe('getNorm16ShiftAndScale', () => {
-  it('gives scale 32767 and shift 0 for SHORT', () => {
-    expect(
-      getNorm16ShiftAndScale(GL, GL.SHORT, { shift: -0.5, scale: 32767.5 })
-    ).toEqual({ shift: 0, scale: 32767 });
-  });
-
-  it('gives scale 65535 and shift 0 for UNSIGNED_SHORT', () => {
-    expect(
-      getNorm16ShiftAndScale(GL, GL.UNSIGNED_SHORT, { shift: 0, scale: 65536 })
-    ).toEqual({ shift: 0, scale: 65535 });
-  });
-
-  it('keeps the pair of vtk.js for float, half float and 8-bit textures', () => {
-    [GL.FLOAT, GL.HALF_FLOAT, GL.UNSIGNED_BYTE, GL.BYTE].forEach((type) => {
-      const pair = { shift: 0.25, scale: 3 };
-
-      expect(getNorm16ShiftAndScale(GL, type, pair)).toBe(pair);
-    });
-  });
-
-  it('keeps the pair of vtk.js when the texture has no context or type yet', () => {
-    const pair = { shift: 0, scale: 1 };
-
-    expect(getNorm16ShiftAndScale(null, GL.SHORT, pair)).toBe(pair);
-    expect(getNorm16ShiftAndScale(GL, 0, pair)).toBe(pair);
-  });
-});
-
 describe('norm16 texel back to the data value', () => {
   const int16Values = [-32767, -1024, -1, 0, 1, 1000, 3071, 32767];
   const uint16Values = [0, 1, 1000, 4095, 32768, 65535];
 
-  it('gives every Int16 value back exactly with the corrected pair', () => {
-    const texture = textureOf(newNorm16CorrectedTexture, GL.SHORT);
+  it('gives every Int16 value back exactly with the native pair', () => {
+    const texture = textureOf(newFloatSafeTexture, GL.SHORT);
     const { shift, scale } = texture.getShiftAndScale();
 
     int16Values.forEach((value) => {
@@ -81,14 +53,14 @@ describe('norm16 texel back to the data value', () => {
   });
 
   it('gives -32768 back as -32767, the clamp of R16_SNORM', () => {
-    const texture = textureOf(newNorm16CorrectedTexture, GL.SHORT);
+    const texture = textureOf(newFloatSafeTexture, GL.SHORT);
     const { shift, scale } = texture.getShiftAndScale();
 
     expect(norm16Texel(-32768, true) * scale + shift).toBe(-32767);
   });
 
-  it('gives every Uint16 value back exactly with the corrected pair', () => {
-    const texture = textureOf(newNorm16CorrectedTexture, GL.UNSIGNED_SHORT);
+  it('gives every Uint16 value back exactly with the native pair', () => {
+    const texture = textureOf(newFloatSafeTexture, GL.UNSIGNED_SHORT);
     const { shift, scale } = texture.getShiftAndScale();
 
     uint16Values.forEach((value) => {
@@ -96,26 +68,21 @@ describe('norm16 texel back to the data value', () => {
     });
   });
 
-  it('is off by up to one unit with the stock pair of vtk.js', () => {
-    const signed = textureOf(vtkOpenGLTexture.newInstance, GL.SHORT);
-    const unsigned = textureOf(vtkOpenGLTexture.newInstance, GL.UNSIGNED_SHORT);
-    const signedPair = signed.getShiftAndScale();
-    const unsignedPair = unsigned.getShiftAndScale();
-
-    expect(signedPair).toEqual({ shift: -0.5, scale: 32767.5 });
+  it('uses the native vtk.js 38 shift and scale for both 16-bit formats', () => {
     expect(
-      norm16Texel(-1024, true) * signedPair.scale + signedPair.shift
-    ).toBeCloseTo(-1024.515625, 4);
+      textureOf(vtkOpenGLTexture.newInstance, GL.SHORT).getShiftAndScale()
+    ).toEqual({ shift: 0, scale: 32767 });
     expect(
-      norm16Texel(65535, false) * unsignedPair.scale + unsignedPair.shift
-    ).toBeCloseTo(65536, 6);
+      textureOf(
+        vtkOpenGLTexture.newInstance,
+        GL.UNSIGNED_SHORT
+      ).getShiftAndScale()
+    ).toEqual({ shift: 0, scale: 65535 });
   });
 
   it('gives the same pair as vtk.js for a float or half float texture', () => {
     [GL.FLOAT, GL.HALF_FLOAT, GL.UNSIGNED_BYTE].forEach((type) => {
-      expect(
-        textureOf(newNorm16CorrectedTexture, type).getShiftAndScale()
-      ).toEqual(
+      expect(textureOf(newFloatSafeTexture, type).getShiftAndScale()).toEqual(
         textureOf(vtkOpenGLTexture.newInstance, type).getShiftAndScale()
       );
     });
@@ -123,7 +90,7 @@ describe('norm16 texel back to the data value', () => {
 });
 
 describe('vtkStreamingOpenGLImageMapper', () => {
-  it('draws through a corrected texture', () => {
+  it('draws through a vtk.js texture', () => {
     const publicAPI = {};
     const model = {};
 
@@ -131,9 +98,6 @@ describe('vtkStreamingOpenGLImageMapper', () => {
 
     expect(publicAPI.isA('vtkOpenGLImageMapper')).toBe(true);
     expect(publicAPI.isA('vtkStreamingOpenGLImageMapper')).toBe(true);
-    expect(model.openGLTexture.isA('vtkNorm16CorrectedOpenGLTexture')).toBe(
-      true
-    );
     expect(model.openGLTexture.isA('vtkOpenGLTexture')).toBe(true);
   });
 });
@@ -160,6 +124,66 @@ describe('label outline at the edges of the image', () => {
 
     return shaders.Fragment;
   }
+
+  it('discards label zero before the translucent pass writes its outputs on a slice', () => {
+    const fragment = buildLabelOutlineFragmentShader(
+      vtkImageMapper.newInstance()
+    );
+    expect(fragment).toMatch(/if \(segmentIndex == 0\)\s*\{\s*discard;/);
+  });
+
+  function buildResliceFragment({
+    overlay = true,
+    outline = true,
+    slab = 0,
+  } = {}) {
+    const publicAPI = {};
+    const model = {};
+    extendReslice(publicAPI, model);
+    const actor = vtkImageSlice.newInstance();
+    const mapper = vtkImageResliceMapper.newInstance();
+    actor.setMapper(mapper);
+    mapper.set({ isSegmentationOverlay: overlay }, true);
+    mapper.setSlabThickness(slab);
+    actor.getProperty().setUseLabelOutline(outline);
+    Object.assign(model, {
+      renderable: mapper,
+      currentValidInputs: [{ inputIndex: 0 }],
+      labelOutlineProperties: outline ? [actor.getProperty()] : [],
+      numberOfComponents: 1,
+      scalarTextures: [vtkOpenGLTexture.newInstance()],
+    });
+    const shaders = { Vertex: '', Fragment: '', Geometry: '' };
+    publicAPI.getShaderTemplate(shaders, undefined, actor);
+    publicAPI.replaceShaderValues(shaders, undefined, actor);
+    return shaders.Fragment;
+  }
+
+  it('also discards label zero when sampling a 3D texture', () => {
+    expect(buildResliceFragment()).toMatch(
+      /if \(segmentIndex == 0\)\s*\{\s*discard;/
+    );
+  });
+
+  it('resolves in-plane ties for both kinds of label fill and leaves scalar images and slabs alone', () => {
+    for (const outline of [false, true]) {
+      const fragment = buildResliceFragment({ outline });
+      expect(fragment).toContain('sign(fwidth(fragTexCoord))');
+      expect(fragment).toContain('fragTexCoord += labelOffset;');
+      expect(fragment).toContain(
+        'vec4 tvalue = texture(volumeTexture[0], fragTexCoord);'
+      );
+    }
+    for (const fragment of [
+      buildResliceFragment({ overlay: false, outline: false }),
+      buildResliceFragment({ slab: 5 }),
+    ]) {
+      expect(fragment).not.toContain('fwidth(fragTexCoord)');
+      expect(fragment).toContain(
+        'vec4 tvalue = rawSampleTexture(fragWorldPos);'
+      );
+    }
+  });
 
   it('reads a neighbour outside the image from the edge pixel by default', () => {
     const fragment = buildLabelOutlineFragmentShader(

@@ -1,3 +1,4 @@
+import { queryGuides } from '../stateManagement/annotation/annotationIndex';
 import { vec3 } from 'gl-matrix';
 import {
   metaData,
@@ -7,10 +8,7 @@ import {
 } from '@cornerstonejs/core';
 import type { Types, PlanarViewport } from '@cornerstonejs/core';
 
-import {
-  addAnnotation,
-  getAnnotations,
-} from '../stateManagement/annotation/annotationState';
+import { addAnnotation } from '../stateManagement/annotation/annotationState';
 
 import { getToolGroup } from '../store/ToolGroupManager';
 
@@ -102,7 +100,7 @@ class OverlayGridTool extends AnnotationDisplayTool {
       return;
     }
 
-    const annotations = getAnnotations({
+    const annotations = queryGuides({
       toolName: this.getToolName(),
       FrameOfReferenceUID: frameOfReferenceUID,
     });
@@ -208,7 +206,7 @@ class OverlayGridTool extends AnnotationDisplayTool {
       return renderStatus;
     }
 
-    const annotations = getAnnotations({
+    const annotations = queryGuides({
       toolName: this.getToolName(),
       FrameOfReferenceUID: FrameOfReferenceUID,
     });

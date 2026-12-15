@@ -5,6 +5,7 @@ import triggerEvent from '../../utilities/triggerEvent';
 import type { VtkOffscreenMultiRenderWindow } from '../../types';
 import { coreLog } from '../../utilities/logger';
 import volumeTextureStore from '../../cache/volumeTextureStore';
+import { recheckCanvasCopy } from './copyWebGLCanvasToCanvas';
 import { recordLostContext } from '../../init';
 
 /**
@@ -31,6 +32,7 @@ type OpenGLRenderPass = {
 type OpenGLRenderWindow = OpenGLViewNode & {
   getCanvas?: () => HTMLCanvasElement | undefined;
   getContext?: () => WebGLRenderingContext | WebGL2RenderingContext | null;
+  requestContextRestore?: () => void;
   getInitialized: () => boolean;
   setInitialized: (initialized: boolean) => boolean;
   isDeleted: () => boolean;
@@ -53,19 +55,7 @@ function openGLRenderWindowOf(
     | undefined;
 }
 
-/**
- * Whether the WebGL context of an offscreen render window is lost now. A
- * window that never drew holds no context and is not lost.
- */
-export function isWebGLContextLost(
-  offscreenMultiRenderWindow: VtkOffscreenMultiRenderWindow | undefined
-): boolean {
-  const context = openGLRenderWindowOf(
-    offscreenMultiRenderWindow
-  )?.getContext?.();
-
-  return !!context?.isContextLost?.();
-}
+export { default as isWebGLContextLost } from './isWebGLContextLost';
 
 /**
  * Drops every GL object of an offscreen render window after its WebGL context
@@ -130,11 +120,9 @@ export function releaseLostContextResources(
  * offscreen canvas to the cornerstone eventTarget as WEBGL_CONTEXT_LOST /
  * WEBGL_CONTEXT_RESTORED.
  *
- * Cornerstone never switches render backends on its own: these events exist
- * so applications can detect GPU degradation, prompt the user, and call
- * setRenderBackend('cpu') themselves. vtk.js keeps its own listeners on the
- * same canvas (preventDefault, which allows the browser to restore the
- * context), which these do not disturb.
+ * vtk.js prevents the default on the same canvas to allow restoration.
+ * On iOS, a window can also ask once for a released slot halfway through
+ * the wait. The normal restored event drives resource rebuilding.
  *
  * When the context comes back, the GL objects of the window are dropped
  * (`releaseLostContextResources`) before WEBGL_CONTEXT_RESTORED fires, and
@@ -152,22 +140,29 @@ export function attachWebGLContextEvents(
   contextIndex = 0,
   onContextRestored?: () => void
 ): () => void {
-  const canvas = openGLRenderWindowOf(
-    offscreenMultiRenderWindow
-  )?.getCanvas?.();
+  const renderWindow = openGLRenderWindowOf(offscreenMultiRenderWindow);
+  const canvas = renderWindow?.getCanvas?.();
 
   if (!canvas) {
     return () => undefined;
   }
 
   let restoreTimer: ReturnType<typeof setTimeout> | undefined;
+  let requestTimer: ReturnType<typeof setTimeout> | undefined;
   const stopRestoreTimer = () => {
+    clearTimeout(requestTimer);
     clearTimeout(restoreTimer);
     restoreTimer = undefined;
   };
 
   const onLost = () => {
     stopRestoreTimer();
+    if (renderWindow.requestContextRestore) {
+      requestTimer = setTimeout(
+        renderWindow.requestContextRestore,
+        WEBGL_CONTEXT_RESTORE_WAIT_MS / 2
+      );
+    }
     restoreTimer = setTimeout(() => {
       restoreTimer = undefined;
       recordLostContext();
@@ -184,6 +179,7 @@ export function attachWebGLContextEvents(
   const onRestored = () => {
     stopRestoreTimer();
     releaseLostContextResources(offscreenMultiRenderWindow);
+    recheckCanvasCopy(canvas);
     triggerEvent(eventTarget, Events.WEBGL_CONTEXT_RESTORED, {
       renderingEngineId,
       contextIndex,

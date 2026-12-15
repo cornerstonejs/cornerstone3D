@@ -364,7 +364,10 @@ async function loadSeries(series: SourceSeries) {
   let imageIds: string[];
 
   if (series.isWsi) {
-    const webClient = new api.DICOMwebClient({ url: wadoRsRoot });
+    const webClient = new api.DICOMwebClient({
+      url: wadoRsRoot,
+      singlepart: false,
+    });
     imageIds = await createImageIdsAndCacheMetaData({
       StudyInstanceUID: series.StudyInstanceUID,
       SeriesInstanceUID: series.SeriesInstanceUID,
@@ -372,8 +375,10 @@ async function loadSeries(series: SourceSeries) {
       wadoRsRoot,
       convertMultiframe: false,
     });
-    webClient.getDICOMwebMetadata = (imageId) =>
-      wadors.metaDataManager.get(imageId);
+    Object.assign(webClient, {
+      getDICOMwebMetadata: (imageId: string) =>
+        wadors.metaDataManager.get(imageId),
+    });
     client = webClient;
   } else {
     imageIds = await createImageIdsAndCacheMetaData({

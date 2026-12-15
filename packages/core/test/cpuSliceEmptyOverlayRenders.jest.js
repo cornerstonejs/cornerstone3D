@@ -207,8 +207,8 @@ describe.each(backends)(
           volumeId: volumes[id].volumeId,
         }));
       jest
-        .spyOn(setDefaultVolumeVOIModule, 'getVolumeVOIRangeFromMetadata')
-        .mockReturnValue({ lower: 0, upper: 10 });
+        .spyOn(setDefaultVolumeVOIModule, 'getDefaultVolumeVOISync')
+        .mockReturnValue({ voiRange: { lower: 0, upper: 10 } });
       jest
         .spyOn(sampleVolumeSliceModule, 'sampleVolumeSlice')
         .mockImplementation(({ geometry }) => ({

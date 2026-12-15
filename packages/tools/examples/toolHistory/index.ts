@@ -104,7 +104,7 @@ addDropdownToToolbar({
       csToolsEnums.SegmentationRepresentations.Contour;
     cornerstoneTools.display
       .forViewport({ renderingEngineId, viewportId })
-      .update({
+      .configure({
         activeSegmentationId: isContour
           ? contourSegmentationId
           : labelmapSegmentationId,

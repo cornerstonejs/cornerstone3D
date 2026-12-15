@@ -1,3 +1,4 @@
+import { getToolAnnotations } from '../src/stateManagement/annotation/toolAnnotations';
 import * as cornerstone3D from '@cornerstonejs/core';
 import * as csTools3d from '../src/index';
 import * as testUtils from '../../../utils/test/testUtils';
@@ -168,7 +169,7 @@ describe('Cornerstone Tools: ', () => {
 
       const imageCenterWorld = imageData.indexToWorld(indexMiddle);
 
-      const crosshairAnnotations = annotation.state.getAnnotations(
+      const crosshairAnnotations = getToolAnnotations(
         CrosshairsTool.toolName,
         elements[0]
       );
@@ -265,7 +266,7 @@ describe('Cornerstone Tools: ', () => {
       const vp1 = renderingEngine.getViewport(viewportIds[0]);
       const { imageData } = vp1.getImageData();
 
-      const crosshairAnnotations = annotation.state.getAnnotations(
+      const crosshairAnnotations = getToolAnnotations(
         CrosshairsTool.toolName,
         elements[0]
       );
@@ -337,7 +338,7 @@ describe('Cornerstone Tools: ', () => {
       document.dispatchEvent(evt);
 
       setTimeout(() => {
-        const crosshairAnnotationsAfter = annotation.state.getAnnotations(
+        const crosshairAnnotationsAfter = getToolAnnotations(
           CrosshairsTool.toolName,
           elements[0]
         );

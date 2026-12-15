@@ -419,9 +419,9 @@ function getCurrentSliceIndex(rendering: PlanarRendering): number {
 }
 
 /**
- * The size in CSS pixels of the canvas that a planar rendering shows on: the
- * CPU canvas by the size of its pixels, or the canvas of vtk.js by its size
- * on the page, and by the size of its pixels while it has none.
+ * Use the same fractional CSS coordinates as pointer events on both paths.
+ * clientWidth rounds CSS pixels and the backing store rounds device pixels.
+ * Either rounding can move a brush stroke across a voxel boundary.
  */
 export function getPlanarViewStateCanvasDimensions(args: {
   rendering: PlanarRendering;
@@ -432,31 +432,24 @@ export function getPlanarViewStateCanvasDimensions(args: {
 } {
   const { renderContext, rendering } = args;
 
-  if (
+  const cpu =
     rendering.renderMode === PlanarRenderModeId.CANVAS_FRAME ||
-    rendering.renderMode === PlanarRenderModeId.CANVAS_CPU_SLICE
-  ) {
-    if (!renderContext.cpu) {
-      throw new Error(
-        '[PlanarResolvedView] CPU render paths require a CPU canvas context'
-      );
-    }
+    rendering.renderMode === PlanarRenderModeId.CANVAS_CPU_SLICE;
+  const canvas = (cpu ? renderContext.cpu : renderContext.vtk)?.canvas;
 
-    return getCanvasCssDimensions(renderContext.cpu.canvas);
-  }
-
-  if (!renderContext.vtk) {
+  if (!canvas) {
+    const backend = cpu ? 'CPU' : 'VTK';
     throw new Error(
-      '[PlanarResolvedView] VTK render paths require a VTK canvas context'
+      `[PlanarResolvedView] ${backend} render paths require a ${backend} canvas context`
     );
   }
 
-  const { clientHeight, clientWidth } = renderContext.vtk.canvas;
-  const drawn = getCanvasCssDimensions(renderContext.vtk.canvas);
+  const bounds = canvas.getBoundingClientRect?.();
+  const drawn = getCanvasCssDimensions(canvas);
 
   return {
-    canvasHeight: clientHeight || drawn.canvasHeight,
-    canvasWidth: clientWidth || drawn.canvasWidth,
+    canvasHeight: bounds?.height || canvas.clientHeight || drawn.canvasHeight,
+    canvasWidth: bounds?.width || canvas.clientWidth || drawn.canvasWidth,
   };
 }
 

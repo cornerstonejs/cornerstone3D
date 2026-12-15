@@ -31,13 +31,15 @@ if (probe) {
 
 Use a query for stored annotations, including those on other slices.
 All supplied fields must match. Omitting all fields returns every stored
-annotation, including segmentation contours and tool state.
+annotation, including stored segmentation contours. Tool guides and
+temporary MPR cuts stay outside these results. Omit unused filters.
+A supplied `undefined` field is an error.
 
 ```ts
 const { state } = annotation;
 const query = { toolName: 'Length', collectionId: 'reader-a', FrameOfReferenceUID };
 const lengths = state.getAnnotations(query);
-const count = state.getNumberOfAnnotations(query);
+const count = lengths.length;
 ```
 
 To add a measurement from an enabled pane, pass the viewport. Cornerstone
@@ -62,9 +64,10 @@ const removed = state.removeAnnotation(probeUID, { recordHistory: true });
 Removing a parent also removes its children. `removeAnnotations(query)`
 checks all matching families first. An empty query matches the whole store.
 Reserve `removeAllAnnotations()` for teardown. It releases protected
-annotations too and clears shared undo history.
+annotations too and retires history that depends on them. To close one
+reading, call `unload({ collectionId })`. Independent edits remain undoable.
 
-The tool form `state.getAnnotations(toolName, element)` uses the enabled
-viewport. For a panel that includes hidden or off-slice rows, use
+Positional selectors have been removed. For a panel that includes eligible
+hidden or off-slice rows, use
 [viewport display](./visibility.md). For persistence, see
 [save and restore](./annotationManager.md).

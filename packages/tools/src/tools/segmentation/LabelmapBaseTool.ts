@@ -1,3 +1,4 @@
+import { hasDraft } from '../../display/draft';
 import { segmentColor as getSegmentColor } from '../../display/colors';
 import {
   getEnabledElement,
@@ -27,15 +28,13 @@ import { getCurrentLabelmapImageIdForViewport } from '../../stateManagement/segm
 import { getActiveSegmentIndex } from '../../stateManagement/segmentation/getActiveSegmentIndex';
 import { StrategyCallbacks } from '../../enums';
 import { runEdit } from '../../display/runEdit';
-import { previewFor } from '../../display/interactions';
+import { getPreview } from '../../display/interactions';
 import { getLabelmapReferenceVolume } from '../../utilities/segmentation/getReferenceVolumeForSegmentation';
 import { check } from '../../display/evaluation';
-import { getEntry, rejectChange } from '../../display/targets';
+import { getEntry, rejectChange } from '../../stateManagement/records';
 import * as LabelmapMemo from '../../utilities/segmentation/createLabelmapMemo';
-import {
-  getAllAnnotations,
-  removeAnnotation,
-} from '../../stateManagement/annotation/annotationState';
+import { allRecords } from '../../stateManagement/annotation/annotationIndex';
+import { removeAnnotation } from '../../stateManagement/annotation/annotationState';
 import { filterAnnotationsForDisplay } from '../../utilities/planar';
 import { iterateContourFillVoxels } from './strategies/utils/contourVoxelSlab';
 import type { LabelmapToolOperationData } from '../../types/LabelmapToolOperationData';
@@ -397,7 +396,8 @@ export default class LabelmapBaseTool extends BaseTool {
         return;
       }
     }
-    const previewEnabled = !!this.configuration.preview?.enabled;
+    const previewEnabled =
+      !!this.configuration.preview?.enabled || hasDraft(viewport);
     let previewColor = null;
     if (previewEnabled) {
       previewColor = configColor || lightenColor(...segmentColor);
@@ -509,7 +509,7 @@ export default class LabelmapBaseTool extends BaseTool {
     if (!element) return false;
     const viewport = getEnabledElement(element)?.viewport;
     if (!viewport) return false;
-    const rejected = previewFor(viewport).reject();
+    const rejected = getPreview(viewport)?.reject() ?? false;
     this._previewData.preview = null;
     this._previewData.isDrag = false;
     return rejected;
@@ -519,8 +519,8 @@ export default class LabelmapBaseTool extends BaseTool {
     if (!element) return false;
     const viewport = getEnabledElement(element)?.viewport;
     if (!viewport) return false;
-    const accepted = previewFor(viewport).accept();
-    if (accepted || !previewFor(viewport).pending) {
+    const accepted = getPreview(viewport)?.accept() ?? false;
+    if (accepted || !getPreview(viewport)) {
       this._previewData.preview = null;
       this._previewData.isDrag = false;
     }
@@ -541,7 +541,7 @@ export default class LabelmapBaseTool extends BaseTool {
     const { segmentationId, segmentIndex } = target;
     const candidates = filterAnnotationsForDisplay(
       viewport,
-      getAllAnnotations().filter(
+      allRecords().filter(
         (item) =>
           item.data.contour?.polyline?.length >= 3 &&
           (getEntry({ annotationUID: item.annotationUID }) ||
@@ -633,6 +633,7 @@ export default class LabelmapBaseTool extends BaseTool {
 
       for (const ijk of iterateContourFillVoxels({
         volume,
+        holes: annotation.data.contour.holes?.map((h) => h.polyline),
         polyline,
         viewPlaneNormal,
         imageData,

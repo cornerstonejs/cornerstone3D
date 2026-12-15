@@ -18,11 +18,15 @@ export default function (
   viewport: CPUFallbackViewport,
   invalidated: boolean
 ): Uint8ClampedArray {
+  // Before the cache check, which reads viewport.voi.
+  computeAutoVoi(viewport, image);
+
   // If we have a cached lut and it has the right values, return it immediately
   if (
     image.cachedLut !== undefined &&
     image.cachedLut.windowCenter === viewport.voi.windowCenter &&
     image.cachedLut.windowWidth === viewport.voi.windowWidth &&
+    image.cachedLut.voiLUTFunction === viewport.voi.voiLUTFunction &&
     lutMatches(image.cachedLut.modalityLUT, viewport.modalityLUT) &&
     lutMatches(image.cachedLut.voiLUT, viewport.voiLUT) &&
     image.cachedLut.invert === viewport.invert &&
@@ -31,8 +35,6 @@ export default function (
     return image.cachedLut.lutArray;
   }
 
-  computeAutoVoi(viewport, image);
-
   // Lut is invalid or not present, regenerate it and cache it
   generateLut(
     image,
@@ -40,11 +42,13 @@ export default function (
     viewport.voi.windowCenter,
     viewport.invert,
     viewport.modalityLUT,
-    viewport.voiLUT
+    viewport.voiLUT,
+    viewport.voi.voiLUTFunction
   );
 
   image.cachedLut.windowWidth = viewport.voi.windowWidth;
   image.cachedLut.windowCenter = viewport.voi.windowCenter;
+  image.cachedLut.voiLUTFunction = viewport.voi.voiLUTFunction;
   image.cachedLut.invert = viewport.invert;
   image.cachedLut.voiLUT = viewport.voiLUT;
   image.cachedLut.modalityLUT = viewport.modalityLUT;

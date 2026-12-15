@@ -13,8 +13,8 @@ import {
   addButtonToToolbar,
 } from '../../../../utils/demo/helpers';
 import * as cornerstoneTools from '@cornerstonejs/tools';
-import type { Statistics } from '../../src/types';
-import { Calculator } from '../../src/utilities/math/basic';
+const { BasicStatsCalculator } =
+  cornerstoneTools.utilities.math.BasicStatsCalculator;
 
 // This is for debugging purposes
 console.warn(
@@ -193,35 +193,22 @@ function getTextLinesAngle(data, targetId): string[] {
   return textLines;
 }
 
-//This is an exemple of a custom statistic calculator
-class newStatsCalculator extends Calculator {
-  /**
-   * This callback is used when we verify if the point is in the annotion drawn so we can get every point
-   * in the shape to calculate the statistics
-   * @param value of the point in the shape of the annotation
-   */
-  static statsCallback = ({ value: newValue }): void => {
-    //Do something with the points in the annotation
-  };
-
-  /**
-   * Basic function that calculates statictics for a given array of points.
-   * @param points
-   * @returns An object that contains :
-   * max : The maximum value of the array
-   * mean : mean of the array
-   * stdDev : standard deviation of the array
-   * stdDevWithSumSquare : standard deviation of the array using sum²
-   */
-
-  static getStatistics = (): Statistics[] => {
-    //Here you can calculate your own statistics and send them back
-    return [
-      { name: 'max', value: 900, unit: null },
-      { name: 'mean', value: 999, unit: null },
-      { name: 'stdDev', value: 999, unit: null },
-      { name: 'stdDevWithSumSquare', value: 999, unit: null },
-    ];
+// Extend the built-in calculator and keep the named values used by ROI tools.
+class RangeStatsCalculator extends BasicStatsCalculator {
+  static getStatistics = (
+    options?: Parameters<typeof BasicStatsCalculator.getStatistics>[0]
+  ) => {
+    const stats = BasicStatsCalculator.getStatistics(options);
+    const low = stats.min.value;
+    const high = stats.max.value;
+    if (typeof high === 'number' && typeof low === 'number') {
+      stats.array.push({
+        name: 'range',
+        value: high - low,
+        unit: stats.max.unit,
+      });
+    }
+    return stats;
   };
 }
 
@@ -246,17 +233,17 @@ addButtonToToolbar({
 
     toolgroup.setToolConfiguration(RectangleROITool.toolName, {
       getTextLines: getTextLinesRectangle,
-      statsCalculator: newStatsCalculator,
+      statsCalculator: RangeStatsCalculator,
     });
 
     toolgroup.setToolConfiguration(EllipticalROITool.toolName, {
       getTextLines: getTextLinesRectangle,
-      statsCalculator: newStatsCalculator,
+      statsCalculator: RangeStatsCalculator,
     });
 
     toolgroup.setToolConfiguration(CircleROITool.toolName, {
       getTextLines: getTextLinesRectangle,
-      statsCalculator: newStatsCalculator,
+      statsCalculator: RangeStatsCalculator,
     });
 
     toolgroup.setToolConfiguration(BidirectionalTool.toolName, {
@@ -273,7 +260,7 @@ addButtonToToolbar({
 
     toolgroup.setToolConfiguration(PlanarFreehandROITool.toolName, {
       getTextLines: getTextLinesRectangle,
-      statsCalculator: newStatsCalculator,
+      statsCalculator: RangeStatsCalculator,
     });
   },
 });

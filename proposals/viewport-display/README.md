@@ -1,14 +1,29 @@
 # Viewport display, collections and scope
 
-Start with the [migration guide](../../packages/docs/docs/migration-guides/6x/6-display-layer.md)
-and the [two-pane example](../../packages/tools/examples/viewportDisplay).
-The [current design](design.md) and [verification notes](verification.md)
-describe what changed and how to check the implementation.
+Start with the [Cornerstone3D 6.0 display API](display-api.md).
+Compare the [library defaults](display-api.md#default-scope) with the
+[OHIF PET/CT settings](display-api.md#ohif-petct-comparison).
+The [batch API](batch-api.md) covers changes to several items or panes
+and explains why edit and display calls stay separate.
+The [contour decision](contour-holes.md) shows how one annotation owns
+its holes and how to import drawings that used child annotations.
+The [decision audit](review-decisions.md#decision-audit) summarizes
+the agreed behavior. See the [full log](review-decisions.md#review-findings)
+for the evidence behind each finding.
+
+Use the [migration guide](../../packages/docs/docs/migration-guides/6x/6-display-layer.md)
+and the [two-pane example](../../packages/tools/examples/viewportDisplay)
+to try the current code. For the integrated build, see the
+[performance comparisons](performance-integration.md) and
+[mobile rendering checks](mobile.md). The mobile report includes a
+[CI smoke test proposal](mobile.md#proposed-mobile-ci-smoke-test).
+See [test results](verification.md), [earlier measurements](measurements.md)
+and the [OHIF integration plan](ohif-plan.md).
+The [earlier design](design.md) describes the reviewed commit.
 
 The files below record the original 6.0 proposal against Cornerstone3D
 `ebf87e893` and OHIF `db5a0c3e53`. They preserve the workflow analysis
-and earlier decisions. Use the current design for public names, editing
-rules, preview storage and the implementation status.
+and earlier decisions. The review log takes precedence over those earlier decisions.
 
 ## Design history
 
@@ -41,4 +56,4 @@ The independent lock rules pass 1,273 checks. Run with `INDEPENDENT_LOCKS=0` to 
 - "5.x" means the released line (5.29.5 when this was written). "The 6.0 branch" means this branch. They differ in places, and the documents say which one they mean.
 - The plan cites the proposal by line number in some rows. Those numbers were taken before the proposal's last rewrite, so use the section they name, not the line.
 - Some files name folders of the machine they were written on (`plan/scratch/...`, `~/cs6-api-backup/...`). Those hold working files that are not in this folder.
-- [Final API choices](design.md#public-api-choices) covers the questions at the end of `cut-decisions.md`.
+- [Branch API choices](design.md#public-api-choices) covers the questions at the end of `cut-decisions.md`.

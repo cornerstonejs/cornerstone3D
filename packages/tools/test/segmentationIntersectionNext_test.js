@@ -1,3 +1,4 @@
+import { queryGuides } from '../src/stateManagement/annotation/annotationIndex';
 import * as cornerstone3D from '@cornerstonejs/core';
 import vtkSphereSource from '@kitware/vtk.js/Filters/Sources/SphereSource';
 import * as csTools3d from '../src/index';
@@ -19,7 +20,6 @@ const { ViewportType, OrientationAxis, GeometryType } = Enums;
 const {
   SegmentationIntersectionTool,
   ToolGroupManager,
-  annotation,
   segmentation,
   Enums: csToolsEnums,
 } = csTools3d;
@@ -172,7 +172,7 @@ function enableToolAndWaitForRender(element) {
 /** The annotations of the tool in the frame of reference of a viewport. */
 function getIntersectionAnnotations(viewport) {
   return (
-    annotation.state.getAnnotations({
+    queryGuides({
       toolName,
       FrameOfReferenceUID: viewport.getFrameOfReferenceUID(),
     }) || []

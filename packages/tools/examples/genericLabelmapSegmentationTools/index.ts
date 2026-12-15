@@ -268,13 +268,16 @@ async function run() {
   const overwriteMode = getStringUrlParam('overwriteMode');
 
   await initDemo({
-    tools: overwriteMode
-      ? {
-          segmentation: {
-            overwriteMode,
-          },
-        }
-      : undefined,
+    tools:
+      overwriteMode === 'visible' ||
+      overwriteMode === 'none' ||
+      overwriteMode === 'all'
+        ? {
+            segmentation: {
+              overwriteMode,
+            },
+          }
+        : undefined,
   });
 
   cornerstoneTools.addTool(PanTool);

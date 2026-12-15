@@ -496,7 +496,7 @@ async function run() {
   setUpSynchronizers();
 
   const picker = vtkCellPicker.newInstance({ opacityThreshold: 0.0001 });
-  picker.setPickFromList(1);
+  picker.setPickFromList(true);
   picker.setTolerance(0);
   picker.initializePickList();
   // Render the image

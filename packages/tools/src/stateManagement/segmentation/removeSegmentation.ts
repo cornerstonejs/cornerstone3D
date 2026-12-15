@@ -3,8 +3,14 @@ import {
   getAllAnnotations,
   removeAnnotation,
 } from '../annotation/annotationState';
-import { utilities } from '@cornerstonejs/core';
-import { detach, guard, segmentationEntry } from '../../display/targets';
+import { outsideBatch } from '../batch';
+import { releaseMask } from '../unload';
+import {
+  retireActions,
+  guard,
+  segmentationEntries,
+  segmentationEntry,
+} from '../records';
 
 /**
  * Removes the segmentation from the segmentation state manager and its representations from all viewports
@@ -38,21 +44,8 @@ export function removeSegmentation(segmentationId: string): boolean {
  * @triggers SEGMENTATION_REMOVED for each segmentation
  */
 export function removeAllSegmentations(): void {
-  const segmentationStateManager = defaultSegmentationStateManager;
-  const segmentations = segmentationStateManager.getState().segmentations;
-
-  utilities.HistoryMemo.DefaultHistoryMemo.clear();
-  for (const { segmentationId } of segmentations)
-    detach(segmentationEntry(segmentationId));
-
-  // Remove each segmentation
-  const segmentationIds = segmentations.map(
-    (segmentation) => segmentation.segmentationId
-  );
-  segmentationIds.forEach((segmentationId) => {
-    removeSegmentation(segmentationId);
-  });
-
-  // Clear the state
-  segmentationStateManager.resetState();
+  outsideBatch();
+  const records = Array.from(segmentationEntries());
+  for (const record of records) releaseMask(record);
+  retireActions(records, 'segmentations');
 }

@@ -6,7 +6,7 @@ import type {
 } from '@cornerstonejs/core';
 import { eventTarget, Enums } from '@cornerstonejs/core';
 import { Events } from '../enums';
-import { configure, snapshot } from '../display/settings';
+import { restore, snapshot } from '../display/settings';
 import { mountOf } from '../display/mounted';
 import { vec3 } from 'gl-matrix';
 import { applyViewportFraming, getViewportZoomPan } from './viewportFraming';
@@ -72,7 +72,7 @@ function followSource(source: PlanarViewport, loupe: PlanarViewport) {
         event.detail?.renderingEngineId !== source.renderingEngineId)
     )
       return;
-    configure(loupe, snapshot(source), true);
+    restore(loupe, snapshot(source));
   }
   function copyGroup() {
     if (loupe.getCurrentMode() !== 'volume') return;

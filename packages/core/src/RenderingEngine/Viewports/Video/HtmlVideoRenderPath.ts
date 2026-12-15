@@ -21,6 +21,7 @@ import {
   resolveVideoCanvasMapping,
 } from './videoViewportCamera';
 import { buildWSIColorTransform } from '../WSI/wsiTransformUtils';
+import { setVideoTime } from './setVideoTime';
 import { videoLoadError } from './videoLoadError';
 
 /** @internal */
@@ -44,10 +45,19 @@ export class HtmlVideoRenderPath
     const payload: VideoStreamPayload = videoData;
     const element = document.createElement('video');
 
-    element.src = payload.renderedUrl;
     element.preload = 'auto';
     element.crossOrigin = 'anonymous';
     element.playsInline = true;
+    // iPhone WebKit only opens a local ManagedMediaSource for inline
+    // playback when it has a remote alternative or remote playback is off.
+    if (
+      payload.renderedUrl.startsWith('blob:') &&
+      'ManagedMediaSource' in window &&
+      !('MediaSource' in window)
+    ) {
+      element.disableRemotePlayback = true;
+    }
+    element.src = payload.renderedUrl;
     element.style.position = 'absolute';
     element.style.left = '0';
     element.style.top = '0';
@@ -174,7 +184,7 @@ export class HtmlVideoRenderPath
       Math.abs(element.currentTime - videoCamera.currentTimeSeconds) >
         0.5 / Math.max(1, data.fps)
     ) {
-      element.currentTime = videoCamera.currentTimeSeconds;
+      setVideoTime(element, videoCamera.currentTimeSeconds, data.fps);
     }
   }
 

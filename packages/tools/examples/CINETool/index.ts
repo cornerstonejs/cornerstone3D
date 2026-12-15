@@ -145,7 +145,7 @@ function setActiveElement(element) {
   const { framesPerSecond: fps = defaultFramesPerSecond } =
     csToolsUtilities.cine.getToolState(activeElement) ?? {};
 
-  (<HTMLInputElement>document.querySelector('#fpsSlider')).value = fps;
+  (<HTMLInputElement>document.querySelector('#fpsSlider')).value = String(fps);
 
   (<HTMLElement>document.querySelector('#fpsSlider-label')).innerText =
     ` Frames per second: ${fps}`;

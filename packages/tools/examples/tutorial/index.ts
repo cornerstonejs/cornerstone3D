@@ -1,7 +1,7 @@
 import type { PlanarViewport } from '@cornerstonejs/core';
 import {
   RenderingEngine,
-  Types,
+  type Types,
   Enums,
   volumeLoader,
   displaySetRegistry,

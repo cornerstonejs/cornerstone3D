@@ -21,11 +21,17 @@ export default function removeContourIslands(
   const minimum = (options.threshold ?? 3) * 100;
   const islands = contours(target, options.viewport).filter((annotation) => {
     const { polyline, closed } = annotation.data.contour;
-    if (annotation.parentAnnotationUID || !closed) return false;
+    if (!closed) return false;
     const plane = contourPlane(annotation);
     return (
       plane &&
-      Math.abs(getSignedArea(ring(polyline.map(plane.project)))) < minimum
+      Math.abs(getSignedArea(ring(polyline.map(plane.project)))) -
+        (annotation.data.contour.holes ?? []).reduce(
+          (area, h) =>
+            area + Math.abs(getSignedArea(h.polyline.map(plane.project))),
+          0
+        ) <
+        minimum
     );
   });
   return removeContours(target, islands, options);

@@ -1,7 +1,11 @@
 import type { Types } from '@cornerstonejs/core';
 import { check } from './evaluation';
 import { trackInteraction } from './interactions';
-import { captureRevision, getEntry, rejectChange } from './targets';
+import {
+  captureRevision,
+  getEntry,
+  rejectChange,
+} from '../stateManagement/records';
 import type { DisplayAction, FindingTarget } from './types';
 
 /** Bind an async calculation to the data, access and slice it started on.

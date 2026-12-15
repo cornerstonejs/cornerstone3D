@@ -4,14 +4,13 @@ import {
   eventTarget,
 } from '@cornerstonejs/core';
 import { drawingViewport } from '../annotationIndex';
-import { annotationEntry } from '../../../display/targets';
+import { annotationEntry } from '../../records';
 import { Events, ChangeTypes } from '../../../enums';
 import type { Annotation } from '../../../types/AnnotationTypes';
 import type {
   AnnotationAddedEventDetail,
   AnnotationModifiedEventDetail,
   AnnotationCompletedEventDetail,
-  ContourAnnotationCompletedEventDetail,
   AnnotationRemovedEventDetail,
 } from '../../../types/EventTypes';
 
@@ -98,32 +97,14 @@ function triggerAnnotationCompleted(annotation: Annotation): void {
     annotation,
   };
 
-  _triggerAnnotationCompleted(eventDetail);
-}
-
-/**
- * Triggers an annotation completed event for contours (same annotation completed
- * event but with more specific details).
- */
-function triggerContourAnnotationCompleted(
-  annotation: Annotation,
-  contourHoleProcessingEnabled = false
-): void {
-  const eventDetail: ContourAnnotationCompletedEventDetail = {
-    annotation,
-    contourHoleProcessingEnabled,
-  };
-
-  _triggerAnnotationCompleted(eventDetail);
+  emitCompleted(eventDetail);
 }
 
 /**
  * Triggers an annotation completed event for the `detail` provided
  * @param eventDetail - Event detail
  */
-function _triggerAnnotationCompleted(
-  eventDetail: AnnotationCompletedEventDetail
-) {
+export function emitCompleted(eventDetail: AnnotationCompletedEventDetail) {
   const viewport = drawingViewport.get(eventDetail.annotation)?.deref();
   if (viewport) {
     eventDetail.viewportId = viewport.id;
@@ -139,5 +120,4 @@ export {
   triggerAnnotationRemoved,
   triggerAnnotationModified,
   triggerAnnotationCompleted,
-  triggerContourAnnotationCompleted,
 };

@@ -86,7 +86,7 @@ const { ViewportType, InterpolationType, Events, RequestType } = Enums;
 const volumeLoaderScheme = 'decimatedVolumeLoader'; // Loader id which defines which volume loader to use
 
 // Retrive configuration
-const config = {};
+const config: Types.IRetrieveConfiguration = {};
 
 // Function to generate a unique volume ID each time
 function generateVolumeId(): string {
@@ -276,9 +276,11 @@ content.append(instructions);
 async function run() {
   // Force consistent GPU rendering across different hardware
   await initDemo({
-    rendering: {
-      preferSizeOverAccuracy: false, // Use full precision for consistency
-      strictZSpacingForVolumeViewport: true, // Strict Z spacing calculation
+    core: {
+      rendering: {
+        preferSizeOverAccuracy: false,
+        strictZSpacingForVolumeViewport: true,
+      },
     },
   });
 
@@ -430,7 +432,7 @@ async function run() {
         if (
           vrtViewport &&
           volume.voxelManager &&
-          volume.voxelManager.scalarData
+          volume.voxelManager.getScalarDataLength()
         ) {
           console.log(
             '🔄 Resetting 3D viewport camera after volume load completion'

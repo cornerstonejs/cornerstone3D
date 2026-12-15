@@ -30,13 +30,6 @@ jest.mock('../utilities/clipAndCacheSurfacesForViewport', () => ({
   clipAndCacheSurfacesForViewport: jest.fn(async () => new Map()),
 }));
 
-jest.mock(
-  './utils/createAndAddContourSegmentationsFromClippedSurfaces',
-  () => ({
-    createAndAddContourSegmentationsFromClippedSurfaces: jest.fn(),
-  })
-);
-
 describe('computeContourFromLabelmapSegmentation', () => {
   it('names each surface by its segmentation and its segment index, so two segmentations with the same segment index do not share a surface id', async () => {
     await computeContourFromLabelmapSegmentation('firstSegmentation', {

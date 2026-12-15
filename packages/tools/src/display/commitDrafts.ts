@@ -1,3 +1,4 @@
+import { dependOn } from '../stateManagement/records';
 import { utilities, type Types } from '@cornerstonejs/core';
 import { triggerSegmentationDataModified } from '../stateManagement/segmentation/events/triggerSegmentationDataModified';
 import { planLabelmapWrite } from '../utilities/segmentation/planLabelmapWrite';
@@ -8,7 +9,7 @@ import {
   rejectChange,
   replayStatus,
   type Entry,
-} from './targets';
+} from '../stateManagement/records';
 
 type Pixels = Types.IVoxelManager<number>;
 type Batch = {
@@ -25,20 +26,21 @@ type Batch = {
 export function commitDrafts(
   group: LabelmapDraft[],
   preview: boolean,
-  settling = false
+  initiator?: Types.IViewport
 ) {
   const batches: Batch[] = [];
-  const accepted = new Map<Pixels, Map<number, number>>();
+  const excluded = new Map<Pixels, Set<number>>();
   const drafts = [...group].sort((a, b) => a.order - b.order);
   for (const draft of drafts) {
     const {
       entry,
       pixels,
-      options: { target, viewport },
+      options: { target },
     } = draft;
+    const viewport = initiator ?? draft.options.viewport;
     if (!draft.sameStorage())
       return rejectChange('changedWhileRunning', target, viewport);
-    if (!settling && draft.prompts?.pending)
+    if (draft.prompts?.pending)
       return rejectChange('maskPending', target, viewport);
     const decision = checkWrite(entry);
     if ('reason' in decision)
@@ -48,32 +50,39 @@ export function commitDrafts(
     );
     if (existing) existing.strokes.push(draft);
     else batches.push({ draft, strokes: [draft] });
-    if (preview && !accepted.has(pixels)) accepted.set(pixels, new Map());
   }
 
-  let changed = false;
+  let blocked = false;
   try {
     for (const batch of batches) {
       const {
         entry,
         pixels,
-        options: { viewport, imageId },
+        options: { imageId },
         group: dimensionGroupNumber,
       } = batch.draft;
+      const omit = (index: number, protectedPixel = false) => {
+        if (protectedPixel) blocked = true;
+        let skipped = excluded.get(pixels);
+        if (!skipped) excluded.set(pixels, (skipped = new Set()));
+        skipped.add(index);
+      };
       batch.patch = planLabelmapWrite({
         entry,
         source: pixels,
-        viewport,
+        viewport: initiator ?? batch.draft.options.viewport,
         imageId,
         dimensionGroupNumber,
-        accepted: accepted.get(pixels),
+        omitted: preview ? omit : undefined,
+        delta:
+          preview && batch.strokes.length === 1
+            ? batch.draft.singleMask
+            : undefined,
         scan(visit) {
           for (const stroke of batch.strokes) {
-            for (const [index, value] of stroke.changes) {
-              if (preview && !stroke.owns(index)) continue;
-              if (pixels.getAtIndex(index) !== value) changed = true;
-              visit(value, index);
-            }
+            stroke.changes.forEach((value, index) => {
+              if (!preview || stroke.owns(index, omit)) visit(value, index);
+            });
           }
         },
       });
@@ -86,11 +95,11 @@ export function commitDrafts(
   const edits = batches.filter((b) => b.patch);
   if (!edits.length && !drafts.some((d) => d.prompts)) {
     if (!preview) return false;
-    if (changed)
+    if (blocked)
       return rejectChange(
         'locked',
         drafts[0].options.target,
-        drafts[0].options.viewport
+        initiator ?? drafts[0].options.viewport
       );
     for (const draft of drafts) draft.cancel();
     return false;
@@ -132,17 +141,12 @@ export function commitDrafts(
     }
   }
 
-  const leavesDraft = () =>
-    preview && drafts.some((draft) => draft.wouldLeaveDraft());
   const memo: Types.Memo = {
     id: drafts[0].memo.id,
     operationType: 'labelmap',
     canRestore(undo, presence) {
-      if (preview && !undo && drafts.some((draft) => !draft.canRedo(memo)))
-        return 'retired';
       const status = replayStatus(affected, presence);
       if (status !== true) return status;
-      if (undo && leavesDraft()) return false;
       for (const { draft, patch } of edits) {
         if (!draft.sameStorage(undo && patch.moved)) return 'retired';
         const canRestore = patch.canRestore(undo);
@@ -150,9 +154,9 @@ export function commitDrafts(
       }
       return true;
     },
-    onBlocked: (undo) =>
+    onBlocked: () =>
       rejectChange(
-        undo && leavesDraft() ? 'previewShown' : 'readOnly',
+        'readOnly',
         affected.find((item) => protectedBy(item, 'readOnly'))?.target
       ),
     restoreMemo(undo = true) {
@@ -161,10 +165,10 @@ export function commitDrafts(
       if (undo && preview) {
         for (const draft of drafts) {
           // Drop protected or subsequently replaced voxels from every stroke.
-          const keep = accepted.get(draft.pixels);
-          if (!draft.prompts)
-            for (const index of draft.changes.keys())
-              if (!keep.has(index)) draft.changes.delete(index);
+          const skipped = excluded.get(draft.pixels);
+          if (skipped && !draft.prompts) {
+            for (const index of skipped) draft.changes.delete(index);
+          }
           draft.resume(memo);
         }
       }
@@ -172,6 +176,6 @@ export function commitDrafts(
   };
   if (preview) for (const draft of drafts) draft.suspend();
   write(false, true);
-  utilities.HistoryMemo.DefaultHistoryMemo.push(memo);
+  utilities.HistoryMemo.DefaultHistoryMemo.push(dependOn(memo, affected));
   return true;
 }

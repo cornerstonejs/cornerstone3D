@@ -7,17 +7,9 @@ import { DIRECTION_ALIGNMENT_TOLERANCE } from '../../../stateManagement/segmenta
 
 const PLANAR_OVERLAY_DEPTH_EPSILON = 1e-4;
 
-type AxisMatch = {
-  axis: number;
-  sign: 1 | -1;
-};
-
 type ImageMapperSliceState = {
-  key: string;
   xAxis: number;
-  xSign: 1 | -1;
   yAxis: number;
-  ySign: 1 | -1;
   sliceAxis: number;
   sliceIndex: number;
 };
@@ -73,7 +65,7 @@ function applyPlanarOverlayDepthOffset(
 function matchAxis(
   vector: Types.Point3,
   axes: Types.Point3[]
-): AxisMatch | undefined {
+): number | undefined {
   let bestAxis = -1;
   let bestDot = 0;
 
@@ -93,10 +85,7 @@ function matchAxis(
     return;
   }
 
-  return {
-    axis: bestAxis,
-    sign: bestDot >= 0 ? 1 : -1,
-  };
+  return bestAxis;
 }
 
 type SliceRenderingCamera = Pick<
@@ -193,11 +182,11 @@ function getSliceState(
   const yAxis = matchAxis(yDirection, axes);
   const sliceAxis = matchAxis(viewPlaneNormal, axes);
 
-  if (!xAxis || !yAxis || !sliceAxis) {
+  if (xAxis === undefined || yAxis === undefined || sliceAxis === undefined) {
     return;
   }
 
-  const distinctAxes = new Set([xAxis.axis, yAxis.axis, sliceAxis.axis]);
+  const distinctAxes = new Set([xAxis, yAxis, sliceAxis]);
   if (distinctAxes.size !== 3) {
     return;
   }
@@ -206,28 +195,13 @@ function getSliceState(
     volume.imageData,
     focalPoint
   );
-  const sliceIndex = Math.floor(continuousIndex[sliceAxis.axis] + 0.5 - 1e-6);
+  const sliceIndex = Math.floor(continuousIndex[sliceAxis] + 0.5 - 1e-6);
 
-  if (sliceIndex < 0 || sliceIndex >= volume.dimensions[sliceAxis.axis]) {
+  if (sliceIndex < 0 || sliceIndex >= volume.dimensions[sliceAxis]) {
     return;
   }
 
-  return {
-    key: [
-      sliceAxis.axis,
-      sliceIndex,
-      xAxis.axis,
-      xAxis.sign,
-      yAxis.axis,
-      yAxis.sign,
-    ].join(':'),
-    xAxis: xAxis.axis,
-    xSign: xAxis.sign,
-    yAxis: yAxis.axis,
-    ySign: yAxis.sign,
-    sliceAxis: sliceAxis.axis,
-    sliceIndex,
-  };
+  return { xAxis, yAxis, sliceAxis, sliceIndex };
 }
 
 function createSliceImageData(
@@ -253,16 +227,15 @@ function createSliceImageData(
 
   const ijk: Types.Point3 = [0, 0, 0];
   ijk[state.sliceAxis] = state.sliceIndex;
-  const xStart = state.xSign > 0 ? 0 : width - 1;
-  const xStep = state.xSign > 0 ? 1 : -1;
-  const yStart = state.ySign > 0 ? 0 : height - 1;
-  const yStep = state.ySign > 0 ? 1 : -1;
 
-  for (let y = 0, srcY = yStart; y < height; y++, srcY += yStep) {
-    ijk[state.yAxis] = srcY;
+  // The camera already orients this world-space slice. Preserve increasing
+  // voxel indices along each axis. Reversing a row or column also reverses
+  // which label wins when a screen pixel lies exactly between two voxels.
+  for (let y = 0; y < height; y++) {
+    ijk[state.yAxis] = y;
     const rowOffset = y * width;
-    for (let x = 0, srcX = xStart; x < width; x++, srcX += xStep) {
-      ijk[state.xAxis] = srcX;
+    for (let x = 0; x < width; x++) {
+      ijk[state.xAxis] = x;
       pixelData[rowOffset + x] = Number(
         voxelManager.getAtIJK(ijk[0], ijk[1], ijk[2])
       );
@@ -271,15 +244,9 @@ function createSliceImageData(
 
   const originIndex: Types.Point3 = [0, 0, 0];
   originIndex[state.sliceAxis] = state.sliceIndex;
-  originIndex[state.xAxis] = state.xSign > 0 ? 0 : width - 1;
-  originIndex[state.yAxis] = state.ySign > 0 ? 0 : height - 1;
 
-  const xDirection = axisVectors[state.xAxis].map(
-    (value) => value * state.xSign
-  ) as Types.Point3;
-  const yDirection = axisVectors[state.yAxis].map(
-    (value) => value * state.ySign
-  ) as Types.Point3;
+  const xDirection = axisVectors[state.xAxis];
+  const yDirection = axisVectors[state.yAxis];
   const zDirection = vec3.normalize(
     vec3.create(),
     camera.viewPlaneNormal as unknown as vec3

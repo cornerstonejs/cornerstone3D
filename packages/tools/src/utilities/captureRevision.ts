@@ -1,8 +1,11 @@
 import type { Types } from '@cornerstonejs/core';
-import { released } from '../display/interactions';
+import { released } from '../display/lifetime';
 import { scopeContext } from '../display/scope';
 import type { DisplayTarget } from '../display/types';
-import { editEntry, captureRevision as capture } from '../display/targets';
+import {
+  editEntry,
+  captureRevision as capture,
+} from '../stateManagement/records';
 
 /**
  * Capture a target before an asynchronous calculation. Check the returned

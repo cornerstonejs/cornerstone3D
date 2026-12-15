@@ -1,21 +1,23 @@
-import { cache, utilities, Enums } from '@cornerstonejs/core';
+import { cache, utilities } from '@cornerstonejs/core';
 import type { Types } from '@cornerstonejs/core';
 import type { Segmentation } from '../types/SegmentationStateTypes';
 import { commitDrafts } from './commitDrafts';
 import { PreviewStep } from './previewSteps';
 import type { PromptSteps } from './maskPreview';
-import { inputHeld, afterRelease } from '../eventListeners/pointerState';
-import { modeFor } from './settings';
+import { inputHeld } from '../eventListeners/pointerState';
+import { activeSegmentationEntry } from './evaluation';
+import { scopeContext } from './scope';
 import {
   getLabelmapForSegment,
   bindingForEdit,
 } from '../stateManagement/segmentation/labelmapModel';
+import { MaskDelta } from '../utilities/segmentation/maskDelta';
 import { DraftProjection } from './draftProjection';
 import {
   getDynamicLabelmapDimensionGroup,
   getVoxelManagerDimensionGroup,
 } from '../stateManagement/segmentation/labelmapModel/dynamicLabelmapVolume';
-import { released, trackInteraction } from './interactions';
+import { released } from './lifetime';
 import {
   allowed,
   checkWrite,
@@ -25,8 +27,8 @@ import {
   onAttach,
   onDetach,
   refused,
-} from './targets';
-import type { Entry } from './targets';
+} from '../stateManagement/records';
+import type { Entry } from '../stateManagement/records';
 import type { SegmentTarget } from './types';
 
 type Pixels = Types.IVoxelManager<number>;
@@ -42,7 +44,11 @@ type DraftOptions = {
 };
 const drafts = new Set<LabelmapDraft>();
 const writing = new WeakMap<Pixels, LabelmapDraft>();
-const history = utilities.HistoryMemo.DefaultHistoryMemo;
+// A pending preview is the set of strokes for one live segmentation and
+// dimension group. The set itself is the handle's lifetime token. Removing
+// the last stroke retires it even if Undo later restores the same pixels.
+type Session = Set<LabelmapDraft>;
+const sessions = new WeakMap<Entry, Map<number | undefined, Session>>();
 
 /**
  * An edit stores only differences. The read side overlays them on the live
@@ -53,15 +59,17 @@ export class LabelmapDraft {
   readonly entry: Entry;
   readonly pixels: Pixels;
   readonly view: Pixels;
-  readonly changes = new Map<number, number>();
+  readonly options: DraftOptions;
   readonly memo: ReturnType<typeof createDraftMemo>;
   readonly group?: number;
   readonly reference: Types.ViewReference;
-  private unsubscribe?: () => void;
+  private shown = false;
+  private readonly volume?: Types.IImageVolume;
   private updateQueued = false;
   private reopened?: Types.Memo;
   private step?: PreviewStep;
   private prediction = false;
+  private predictionSlices?: ReadonlySet<number>;
   prompts?: PromptSteps;
   private closed = false;
   private readonly binding?: string;
@@ -69,7 +77,18 @@ export class LabelmapDraft {
   private readonly projection: DraftProjection;
   private readonly storage?: Types.IImage | Types.IImageVolume;
 
-  constructor(readonly options: DraftOptions) {
+  constructor(
+    options: DraftOptions,
+    readonly changes: Map<number, number> | MaskDelta = new Map()
+  ) {
+    // An accepted edit may outlive every pane that showed it.
+    const origin = new WeakRef(options.viewport);
+    this.options = {
+      ...options,
+      get viewport() {
+        return origin.deref();
+      },
+    };
     const { target, pixels, viewport, imageId, volumeId } = options;
     this.entry = editEntry(target);
     if (!this.entry) throw new Error('Cannot preview an unknown segment');
@@ -78,6 +97,7 @@ export class LabelmapDraft {
     const layer = getLabelmapForSegment(mask, target.segmentIndex);
     const id = volumeId ?? layer?.volumeId ?? layer?.geometryVolumeId;
     const volume = id && cache.getVolume(id);
+    this.volume = volume;
     this.group =
       getVoxelManagerDimensionGroup(pixels) ??
       getDynamicLabelmapDimensionGroup(volume, viewport)?.dimensionGroupNumber;
@@ -112,6 +132,7 @@ export class LabelmapDraft {
 
   private write(index: number, value: number) {
     if (
+      this.changes instanceof MaskDelta ||
       this.closed ||
       this.step ||
       released(this.options.viewport) ||
@@ -132,7 +153,7 @@ export class LabelmapDraft {
     // Painting over a previous stroke can mean putting back the committed
     // value. It still belongs to this stroke and must be undoable.
     this.changes.set(index, value);
-    if (!this.unsubscribe) {
+    if (!this.shown) {
       if (!this.options.hover) clearHover(this.options.viewport);
       this.open();
     } else this.projection.changed(index);
@@ -146,12 +167,12 @@ export class LabelmapDraft {
     queueMicrotask(() => {
       this.updateQueued = false;
       this.projection.flush();
-      if (this.unsubscribe) displayChanged(undefined, this.entry.target);
+      if (this.shown) displayChanged(undefined, this.entry.target);
     });
   }
 
   get active() {
-    return !!this.unsubscribe;
+    return !!this.shown;
   }
   get finished() {
     return !!this.step || !!this.prompts;
@@ -159,24 +180,35 @@ export class LabelmapDraft {
   get automatic() {
     return this.prediction || !!this.prompts?.carried;
   }
-  get untouched() {
-    return this.prediction && !this.reopened;
+  matches(viewport: Viewport) {
+    return (
+      this.group === undefined ||
+      getDynamicLabelmapDimensionGroup(this.volume, viewport)
+        ?.dimensionGroupNumber === this.group
+    );
   }
   get order() {
     return this.projection.order;
   }
 
-  owns(index: number) {
-    return (
-      this.projection.owns(index) &&
-      (!this.projection.backgroundOnly || !this.pixels.getAtIndex(index))
-    );
+  get singleMask() {
+    if (this.changes instanceof MaskDelta && this.projection.isSoleWriter())
+      return this.changes;
+  }
+
+  owns(index: number, omit: (index: number) => void) {
+    if (!this.projection.owns(index)) return false;
+    if (this.projection.backgroundOnly && this.pixels.getAtIndex(index)) {
+      omit(index);
+      return false;
+    }
+    return true;
   }
 
   /** The model supplies only foreground indices. Paint underneath an input
    * stays visible, including voxels a later edit fills after inference. */
   showMask(indices: ReadonlySet<number>, automatic = false) {
-    if (released(this.options.viewport) || !this.sameStorage()) return false;
+    if (this.changes instanceof MaskDelta || !this.sameStorage()) return false;
     this.prediction = automatic;
     this.projection.backgroundOnly = true;
     this.projection.close();
@@ -191,7 +223,7 @@ export class LabelmapDraft {
     }
     if (!this.active) this.open();
     else {
-      for (const index of this.changes.keys()) this.projection.changed(index);
+      this.projection.open();
       this.invalidate();
     }
     if (automatic) this.finishStroke();
@@ -203,28 +235,33 @@ export class LabelmapDraft {
   }
 
   private open() {
-    const { viewport } = this.options;
-    if (released(viewport) || this.active) return;
+    if (this.active) return;
     this.closed = false;
+    this.shown = true;
     drafts.add(this);
-    watch(viewport);
+    if (!this.options.hover) {
+      const owner = this.entry.parent;
+      let groups = sessions.get(owner);
+      if (!groups) sessions.set(owner, (groups = new Map()));
+      let session = groups.get(this.group);
+      if (!session) groups.set(this.group, (session = new Set()));
+      session.add(this);
+    }
     if (!this.finished) writing.set(this.pixels, this);
-    for (const index of this.changes.keys()) this.projection.changed(index);
+    this.projection.open(this.predictionSlices);
     this.projection.flush();
-    this.unsubscribe = trackInteraction({
-      viewport,
-      entry: this.entry,
-      draft: this,
-      cancel: () => this.cancel(),
-    });
+    displayChanged(undefined, this.entry.target);
   }
 
   private hide() {
+    if (!this.shown) return;
+    this.shown = false;
     if (writing.get(this.pixels) === this) writing.delete(this.pixels);
+    const groups = sessions.get(this.entry.parent);
+    const session = groups?.get(this.group);
+    if (session?.delete(this) && !session.size) groups.delete(this.group);
     this.projection.close();
-    const dispose = this.unsubscribe;
-    this.unsubscribe = undefined;
-    dispose?.();
+    displayChanged(undefined, this.entry.target);
   }
 
   /** The tool calls this once on release, regardless of the number of
@@ -232,9 +269,9 @@ export class LabelmapDraft {
   finishStroke() {
     if (!this.active || this.step || this.options.hover) return;
     if (writing.get(this.pixels) === this) writing.delete(this.pixels);
-    const { viewport, target } = this.options;
+    const { target } = this.options;
     this.step = new PreviewStep({
-      viewport,
+      viewport: () => this.options.viewport,
       target,
       check: (undo) =>
         !this.sameStorage()
@@ -252,66 +289,32 @@ export class LabelmapDraft {
   }
 
   private showAgain() {
-    const { viewport } = this.options;
-    if (released(viewport) || (!this.changes.size && !this.prompts)) return;
-    if (
-      this.reference &&
-      viewport.isReferenceViewable?.(this.reference, { withNavigation: true })
-    ) {
-      viewport.setViewReference(this.reference);
-    }
-    this.open();
-  }
-
-  private dropRedo() {
-    const memo = this.reopened;
-    this.reopened = undefined;
-    if (memo) history.discard(memo);
+    if (this.changes.size || this.prompts) this.open();
   }
 
   /** Suspend a step as part of an accept or segment delete. Its new owner
-   * keeps its sparse data until replay or retirement of the committed edit. */
+   * keeps its changes until replay or retirement of the committed edit. */
   suspend() {
     this.closed = true;
     drafts.delete(this);
     this.step?.forget();
     this.prompts?.suspend();
     this.hide();
-    unwatchIfIdle(this.options.viewport);
   }
 
   resume(memo?: Types.Memo) {
     this.reopened = memo;
-    if (
-      (!this.changes.size && !this.prompts) ||
-      released(this.options.viewport)
-    )
-      return;
+    if (!this.changes.size && !this.prompts) return;
     this.showAgain();
     this.step?.record(false);
     this.prompts?.resume();
   }
 
-  wouldLeaveDraft() {
-    return wouldLeaveDraft(this.options.viewport, this.reference);
-  }
-
-  canRedo(memo: Types.Memo) {
-    return this.reopened === memo;
-  }
-
   cancel() {
-    this.dropRedo();
     this.suspend();
-    this.changes.clear();
-  }
-
-  rejectFrom(viewport: Viewport) {
-    for (const draft of [...drafts]) {
-      if (modeFor(viewport, draft.entry.collectionId) === 'edit')
-        draft.cancel();
-    }
-    return true;
+    // Reject is not an edit. An accepted stroke restored by Undo may still
+    // be needed for another Redo and Undo, without another model call.
+    if (!this.reopened) this.changes.clear();
   }
 
   sameStorage(moved = false) {
@@ -336,16 +339,23 @@ export class LabelmapDraft {
   }
 
   /** Publish an already validated mask in one render pass. */
-  static show(options: DraftOptions, changes: ReadonlyMap<number, number>) {
+  static show(
+    options: DraftOptions,
+    changes: MaskDelta | Map<number, number>,
+    slices?: ReadonlySet<number>
+  ) {
     const { viewport } = options;
     if (!changes.size || inputHeld() || released(viewport)) return false;
-    const current = visibleIn(viewport);
+    const draft = new LabelmapDraft(options, changes);
+    const current = [
+      ...(sessions.get(draft.entry.parent)?.get(draft.group) ?? []),
+    ];
     if (current.some((d) => d.prompts || (!d.options.hover && !d.automatic)))
       return false;
-    for (const draft of current) draft.cancel();
-    const draft = new LabelmapDraft(options);
+    for (const prior of current) prior.cancel();
+    clearHover(viewport);
     draft.prediction = true;
-    changes.forEach((value, index) => draft.changes.set(index, value));
+    draft.predictionSlices = slices;
     draft.open();
     draft.finishStroke();
     return true;
@@ -354,19 +364,29 @@ export class LabelmapDraft {
   /** Paint fill and flood fill commit directly, without showing a preview. */
   static commit(options: DraftOptions, changes: ReadonlyMap<number, number>) {
     if (!changes.size) return false;
-    const edit = new LabelmapDraft(options);
-    changes.forEach((value, index) => edit.changes.set(index, value));
+    const edit = new LabelmapDraft(options, new Map(changes));
     return commitDrafts([edit], false);
   }
 
-  accept(group: LabelmapDraft[] = [this]) {
+  accept() {
     if (!this.active) return false;
-    return commitDrafts(group, true);
+    return commitDrafts([this], true, this.options.viewport);
+  }
+}
+
+export function sessionFor(viewport: Viewport): Session | undefined {
+  if (released(viewport)) return;
+  const owner = activeSegmentationEntry(scopeContext(viewport));
+  const groups = owner && sessions.get(owner);
+  if (!groups) return;
+  for (const session of groups.values()) {
+    const draft = session.values().next().value;
+    if (draft.matches(viewport)) return session;
   }
 }
 
 export function visibleIn(viewport: Viewport) {
-  return [...drafts].filter((d) => d.active && d.options.viewport === viewport);
+  return [...(sessionFor(viewport) ?? [])];
 }
 
 export function clearHover(viewport?: Viewport) {
@@ -376,89 +396,37 @@ export function clearHover(viewport?: Viewport) {
   }
 }
 
-export function dropUntouchedPredictions() {
-  for (const d of drafts) {
-    if (
-      d.active &&
-      d.untouched &&
-      !visibleIn(d.options.viewport).some((item) => !item.automatic)
-    )
-      d.cancel();
-  }
-}
-
-/** A replay must not silently accept and lose an unrelated pending edit. */
-export function wouldLeaveDraft(
-  viewport: Viewport,
-  reference: Types.ViewReference
-) {
-  return !!(
-    viewport &&
-    reference &&
-    !released(viewport) &&
-    visibleIn(viewport).some((d) => d.finished && !d.automatic) &&
-    viewport.isReferenceViewable?.(reference, {
-      withNavigation: true,
-      withOrientation: true,
-    }) &&
-    !viewport.isReferenceViewable(reference)
-  );
-}
-
 export function hasDraft(viewport: Viewport) {
-  return visibleIn(viewport).some((d) => !d.options.hover);
+  return !!sessionFor(viewport);
 }
 
-/** A regular brush accepts a preview only where the user is painting. */
-export function beforeBrush(viewport: Viewport, previewEnabled: boolean) {
-  clearHover(viewport);
-  const work = visibleIn(viewport);
-  return previewEnabled || !work.length || commitDrafts(work, true);
-}
-
-const watchers = new Map<Viewport, () => void>();
-function watch(viewport: Viewport) {
-  const element = viewport.element;
-  if (!element || watchers.has(viewport)) return;
-  const events = [
-    Enums.Events.NEW_IMAGE,
-    Enums.Events.CAMERA_MODIFIED,
-    Enums.Events.VIEWPORT_DIMENSION_GROUP_CHANGED,
-    Enums.Events.DISPLAY_SETS_CHANGED,
-  ];
-  const moved = () => {
-    if (inputHeld()) {
-      afterRelease(moved);
-      return;
-    }
-    for (const draft of drafts) {
-      if (draft.options.viewport !== viewport || !draft.reference) continue;
-      if (!viewport.isReferenceViewable(draft.reference)) {
-        leaveDrafts(viewport);
-        break;
-      }
-    }
-  };
-  for (const event of events) element.addEventListener(event, moved);
-  watchers.set(viewport, () => {
-    for (const event of events) element.removeEventListener(event, moved);
-  });
-}
-function unwatchIfIdle(viewport: Viewport) {
-  for (const draft of drafts) if (draft.options.viewport === viewport) return;
-  watchers.get(viewport)?.();
-  watchers.delete(viewport);
-}
-
-/** Settle the place the user left. An untouched prediction is disposable.
- * Explicit unload or teardown always cancels work instead. */
-export function leaveDrafts(viewport: Viewport, discard = false) {
-  const here = [...drafts].filter((d) => d.options.viewport === viewport);
-  const edited = here.filter((d) => d.active && d.finished);
-  if (!discard && edited.some((d) => !d.automatic)) {
-    commitDrafts(edited, true, true);
+/** Only transient feedback and a stroke still in progress belong to a pane.
+ * Navigation and tool changes never decide what to do with finished work. */
+export function leaveDrafts(viewport?: Viewport) {
+  for (const draft of drafts) {
+    if (!viewport || (!draft.finished && draft.options.viewport === viewport))
+      draft.cancel();
   }
-  for (const draft of here) if (drafts.has(draft)) draft.cancel();
+}
+
+/** A rejected review also retires its undone corrections. Committed
+ * history retains the accepted result independently of these steps. */
+export function rejectSession(session: Session) {
+  const { entry, group } = session.values().next().value;
+  for (const draft of [...drafts]) {
+    if (draft.entry.parent === entry.parent && draft.group === group)
+      draft.cancel();
+  }
+}
+
+export function cancelDrafts(collectionId: string) {
+  let changed = false;
+  for (const draft of drafts) {
+    if (draft.entry.collectionId !== collectionId) continue;
+    draft.cancel();
+    changed = true;
+  }
+  return changed;
 }
 
 const removed = new WeakMap<Entry, LabelmapDraft[]>();

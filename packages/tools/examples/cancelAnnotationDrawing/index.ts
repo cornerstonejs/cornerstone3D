@@ -134,20 +134,12 @@ async function run() {
 
   renderingEngine.enableElement(viewportInput);
 
-  // Override the default viewport shortcut only when keeping the measurement.
-  element.addEventListener(
-    csToolsEnums.Events.KEY_DOWN,
-    (evt) => {
-      const { key, repeat } = (
-        evt as cornerstoneTools.Types.EventTypes.KeyDownEventType
-      ).detail;
-      if (keepAnnotation && key === 'Escape' && !repeat) {
-        evt.preventDefault();
-        cornerstoneTools.cancelActiveManipulations(element);
-      }
-    },
-    { capture: true }
-  );
+  cornerstoneTools.hotkeys.bind(element, {
+    Escape: ({ viewport }) =>
+      keepAnnotation
+        ? cornerstoneTools.cancelActiveManipulations(element)
+        : cornerstoneTools.display.forViewport(viewport).cancel(),
+  });
 
   // Set the tool group on the viewport
   toolGroup.addViewport(viewportId, renderingEngineId);

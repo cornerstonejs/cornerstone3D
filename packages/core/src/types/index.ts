@@ -1,3 +1,4 @@
+export type { PointInShape } from '../utilities/pointInShapeCallback';
 import type IBaseStreamingImageVolume from './IBaseStreamingImageVolume';
 import type Cornerstone3DConfig from './Cornerstone3DConfig';
 import type { LossyDownsampling } from './Cornerstone3DConfig';
@@ -5,7 +6,7 @@ import type ICamera from './ICamera';
 import type IEnabledElement from './IEnabledElement';
 import type ICache from './ICache';
 import type { IVolume } from './IVolume';
-import type { VOI, VOIRange } from './voi';
+import type { VOI, VOIRange, VOILUTState } from './voi';
 import type DisplayArea from './displayArea';
 import type ImageLoaderFn from './ImageLoaderFn';
 import type IImageVolume from './IImageVolume';
@@ -208,10 +209,12 @@ import type {
   ViewportFidelityCause,
   ViewportFidelityState,
   ViewportFidelityShownState,
+  FidelityIssue,
 } from './ViewportFidelity';
 
 export type * from './MetadataModuleTypes';
 export type * from './InstanceTypes';
+export type * from './GpuMemory';
 
 export type {
   // config
@@ -280,6 +283,7 @@ export type {
   ViewportInputOptions,
   VOIRange,
   VOI,
+  VOILUTState,
   DisplayArea,
   FlipDirection,
   ICachedImage,
@@ -398,4 +402,5 @@ export type {
   ViewportFidelityCause,
   ViewportFidelityState,
   ViewportFidelityShownState,
+  FidelityIssue,
 };

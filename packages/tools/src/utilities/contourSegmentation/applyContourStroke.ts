@@ -1,8 +1,11 @@
+import { utilities } from '@cornerstonejs/core';
+import { matchHoles } from '../contours/interpolation/matchHoles';
+import { contourPlane } from './contourPlanes';
 import { replaceContours } from './replaceContours';
 import { removeRecords } from '../../stateManagement/annotation/removeRecords';
 import { scopeContext, atContourSource } from '../../display/scope';
 import { check } from '../../display/evaluation';
-import { rejectChange } from '../../display/targets';
+import { rejectChange } from '../../stateManagement/records';
 import {
   getAnnotation,
   isToolState,
@@ -142,12 +145,15 @@ function applyStroke(
     changed[0] ?? sourceAnnotation,
     resultPolygons
   );
-  // The outline is temporary. Only the change to complete families belongs
-  // in history, even when a stroke splits a contour or creates a hole.
+  // The stroke is temporary. A cut that leaves one connected region
+  // edits the original record, including its eye and surviving controls.
   removeRecords([sourceAnnotation]);
-  if (
-    replaceContours(target, changed, added, { viewport, recordHistory: true })
-  ) {
+  const options = { viewport, recordHistory: true };
+  if (changed.length === 1 && added.length === 1) {
+    const annotation = changed[0];
+    const contour = editingResult(viewport, annotation, added[0]);
+    replaceContours(target, [], [], options, [{ annotation, contour }]);
+  } else if (replaceContours(target, changed, added, options)) {
     for (const record of added)
       triggerAnnotationModified(record, viewport.element);
   }
@@ -210,6 +216,7 @@ function collectSamePlaneSegmentTargets(
 ): ContourSegmentationAnnotation[] {
   const sourceUID = sourceAnnotation.annotationUID;
   const context = scopeContext(viewport);
+  const plane = contourPlane(sourceAnnotation);
   return getAllAnnotations().filter((candidate) => {
     if (!candidate.annotationUID || candidate.annotationUID === sourceUID) {
       return false;
@@ -226,13 +233,12 @@ function collectSamePlaneSegmentTargets(
       return false;
     }
     if (
+      !plane ||
+      contourPlane(candidate)?.key !== plane.key ||
+      !candidate.data.contour.closed ||
       !atContourSource(context, candidate, sourceAnnotation) ||
       !viewport.isReferenceViewable(candidate.metadata)
     ) {
-      return false;
-    }
-    // Skip child (hole) annotations — they're brought in via their parent.
-    if ((candidate as ContourSegmentationAnnotation).parentAnnotationUID) {
       return false;
     }
     return true;
@@ -243,4 +249,34 @@ function removeAnnotationCompletely(
   annotation: ContourSegmentationAnnotation
 ): void {
   removeAnnotation(annotation.annotationUID);
+}
+
+function editingResult(
+  viewport: Types.IViewport,
+  owner: ContourSegmentationAnnotation,
+  result: ContourSegmentationAnnotation
+) {
+  const before = owner.data.contour;
+  const after = result.data.contour;
+  const project = (polyline: Types.Point3[]) => ({
+    outer: convertContourPolylineToCanvasSpace(polyline, viewport),
+  });
+  const same = (a: Types.Point3[], b: Types.Point3[]) =>
+    !applyBoolean([project(a)], [project(b)], BooleanOp.Xor).length;
+  // Clipper can rotate or reverse a loop or discard a collinear vertex.
+  // Keep original world coordinates and controls for unchanged boundaries.
+  if (same(before.polyline, after.polyline)) {
+    after.polyline = before.polyline;
+    after.windingDirection = before.windingDirection;
+  }
+  const previous = matchHoles(owner, after.holes, false);
+  for (const hole of after.holes ?? []) {
+    const old = previous.get(hole);
+    if (old && same(old.polyline, hole.polyline)) Object.assign(hole, old);
+    else {
+      hole.holeId = old?.holeId ?? utilities.uuidv4();
+      if (old?.interpolationKey) hole.interpolationKey = old.interpolationKey;
+    }
+  }
+  return after;
 }

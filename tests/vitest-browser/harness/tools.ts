@@ -17,6 +17,7 @@
 
 import * as cornerstoneTools from '@cornerstonejs/tools';
 import { utilities } from '@cornerstonejs/core';
+import { createWheelEvent } from '../../../utils/test/testUtilsMouseEvents';
 import {
   createPlanarViewport,
   type CreatePlanarViewportOptions,
@@ -186,7 +187,7 @@ function clientPointFromCanvasPoint(
   return [canvasPoint[0] + rect.left, canvasPoint[1] + rect.top];
 }
 
-function dispatchMouseDownOnElement(
+export function dispatchMouseDownOnElement(
   element: HTMLElement,
   canvasPoint: [number, number],
   buttons: number
@@ -204,7 +205,7 @@ function dispatchMouseDownOnElement(
   );
 }
 
-function dispatchMouseMoveOnDocument(
+export function dispatchMouseMoveOnDocument(
   element: HTMLElement,
   canvasPoint: [number, number],
   buttons: number
@@ -222,7 +223,7 @@ function dispatchMouseMoveOnDocument(
   );
 }
 
-function dispatchMouseUpOnDocument(
+export function dispatchMouseUpOnDocument(
   element: HTMLElement,
   canvasPoint: [number, number]
 ): void {
@@ -377,16 +378,15 @@ export function mouseWheel(
   const point = roundCanvasPoint(canvasPoint);
   const [clientX, clientY] = clientPointFromCanvasPoint(element, point);
 
-  element.dispatchEvent(
-    new WheelEvent('wheel', {
-      bubbles: true,
-      cancelable: true,
-      view: window,
-      deltaY,
-      clientX,
-      clientY,
-    })
-  );
+  const event = createWheelEvent({
+    bubbles: true,
+    cancelable: true,
+    view: window,
+    deltaY,
+    clientX,
+    clientY,
+  });
+  element.dispatchEvent(event);
 }
 
 /**

@@ -1,3 +1,4 @@
+import armVolume3DInteraction from '../utilities/armVolume3DInteraction';
 import { type Types } from '@cornerstonejs/core';
 import { getEnabledElement } from '@cornerstonejs/core';
 import { BaseTool } from './base';
@@ -44,6 +45,13 @@ class ZoomTool extends BaseTool {
     }
     this.mouseDragCallback = this._dragCallback.bind(this);
   }
+
+  preMouseDownCallback = (evt: EventTypes.InteractionEventType) => {
+    armVolume3DInteraction(evt.detail.element);
+    return false;
+  };
+
+  preTouchStartCallback = this.preMouseDownCallback;
 
   mouseWheelCallback(evt: EventTypes.MouseWheelEventType) {
     this._zoom(evt);

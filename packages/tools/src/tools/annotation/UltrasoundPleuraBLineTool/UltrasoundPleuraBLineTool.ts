@@ -1,3 +1,7 @@
+import {
+  getToolAnnotations,
+  getToolCandidates,
+} from '../../../stateManagement/annotation/toolAnnotations';
 import type { HydrateOptions } from '../../../types/AnnotationTypes';
 import type { ViewportSelector } from '../../../display/types';
 import { Events, ChangeTypes } from '../../../enums';
@@ -7,7 +11,6 @@ import type { Types, PlanarViewport } from '@cornerstonejs/core';
 import { AnnotationTool } from '../../base';
 import {
   addAnnotation,
-  getAnnotations,
   removeAnnotation,
 } from '../../../stateManagement/annotation/annotationState';
 import { isAnnotationLocked } from '../../../stateManagement/annotation/annotationLocking';
@@ -204,7 +207,7 @@ class UltrasoundPleuraBLineTool extends AnnotationTool {
     element: HTMLDivElement,
     filterFunction: FilterFunction = () => true
   ): UltrasoundPleuraBLineAnnotation[] {
-    const annotations = getAnnotations(
+    const annotations = getToolAnnotations(
       UltrasoundPleuraBLineTool.toolName,
       element
     );
@@ -229,7 +232,7 @@ class UltrasoundPleuraBLineTool extends AnnotationTool {
     element: HTMLDivElement,
     filterFunction: FilterFunction = () => true
   ) {
-    const annotations = getAnnotations(
+    const annotations = getToolAnnotations(
       UltrasoundPleuraBLineTool.toolName,
       element
     );
@@ -291,7 +294,7 @@ class UltrasoundPleuraBLineTool extends AnnotationTool {
     element: HTMLDivElement,
     filterFunction: FilterFunction = () => false
   ) {
-    const annotations = getAnnotations(
+    const annotations = getToolAnnotations(
       UltrasoundPleuraBLineTool.toolName,
       element
     );
@@ -331,7 +334,7 @@ class UltrasoundPleuraBLineTool extends AnnotationTool {
    */
   public deleteLastAnnotationType(element: HTMLDivElement, type: string) {
     let annotationList;
-    const annotations = getAnnotations(
+    const annotations = getToolAnnotations(
       UltrasoundPleuraBLineTool.toolName,
       element
     );
@@ -1053,7 +1056,7 @@ class UltrasoundPleuraBLineTool extends AnnotationTool {
     const currentImageId = viewport.getCurrentImageId();
 
     // Get all annotations from the annotation state
-    const annotations = getAnnotations(this.getToolName(), element) || [];
+    const annotations = getToolAnnotations(this.getToolName(), element) || [];
 
     // Filter and map pleura annotations
     const pleuraIntervals = annotations
@@ -1233,7 +1236,7 @@ class UltrasoundPleuraBLineTool extends AnnotationTool {
     if (this.configuration.drawDepthGuide) {
       this.drawDepthGuide(svgDrawingHelper, viewport);
     }
-    let annotations = getAnnotations(this.getToolName(), element);
+    let annotations = getToolCandidates(this.getToolName(), element);
 
     // Todo: We don't need this anymore, filtering happens in triggerAnnotationRender
     if (!annotations?.length) {

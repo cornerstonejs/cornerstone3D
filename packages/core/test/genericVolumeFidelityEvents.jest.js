@@ -6,6 +6,7 @@ function mockFakeActor() {
   return {
     getClassName: () => 'vtkImageSlice',
     getMapper: () => ({
+      set: jest.fn(),
       modified: jest.fn(),
       setScalarTexture: jest.fn(),
       getInputData: () => undefined,
@@ -280,6 +281,12 @@ describe.each([
     const { rendering } = attachment;
 
     expect(rendering.excludeFromFidelity).toBe(true);
+    if (RenderPath === VtkGpuVolumeSliceRenderPath) {
+      expect(rendering.mapper.set).toHaveBeenCalledWith(
+        { isSegmentationOverlay: true },
+        true
+      );
+    }
     volume.getGridQuality.mockClear();
     sendVolumeEvent(Events.IMAGE_VOLUME_MODIFIED, volumeId);
     rendering.refreshFidelity();

@@ -1,4 +1,4 @@
-import { getEntry, guard, guardMemo } from '../../../display/targets';
+import { getEntry, guard, guardMemo } from '../../records';
 import { utilities } from '@cornerstonejs/core';
 import { getSegmentation } from '../getSegmentation';
 import { triggerSegmentationDataModified } from '../triggerSegmentationEvents';

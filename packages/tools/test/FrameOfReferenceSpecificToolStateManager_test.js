@@ -101,9 +101,9 @@ describe('annotation state by frame of reference', () => {
     ]) {
       const snapshot = state.save(query);
       expect(state.removeAnnotations(query)).toBe(true);
-      expect(state.getNumberOfAnnotations(query)).toBe(0);
+      expect(state.getAnnotations(query).length).toBe(0);
       expect(state.restore(snapshot)).toBe(true);
-      expect(state.getNumberOfAnnotations({ FrameOfReferenceUID })).toBe(2);
+      expect(state.getAnnotations({ FrameOfReferenceUID }).length).toBe(2);
     }
   });
 
@@ -132,6 +132,6 @@ describe('annotation state by frame of reference', () => {
     expect(
       state.removeAnnotations({ toolName: 'missing', FrameOfReferenceUID })
     ).toBe(false);
-    expect(state.getNumberOfAnnotations({ FrameOfReferenceUID })).toBe(1);
+    expect(state.getAnnotations({ FrameOfReferenceUID }).length).toBe(1);
   });
 });

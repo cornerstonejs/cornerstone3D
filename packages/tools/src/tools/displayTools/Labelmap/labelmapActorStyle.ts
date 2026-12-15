@@ -1,7 +1,7 @@
 import palette from '../../../constants/COLOR_LUT';
 import { segmentColor } from '../../../display/colors';
 import { styleFor, renderInactive } from '../../../display/settings';
-import { getEntry, segmentationEntry } from '../../../display/targets';
+import { getEntry, segmentationEntry } from '../../../stateManagement/records';
 import { uniqueViewport } from '../../../display/mounted';
 import type { Types } from '@cornerstonejs/core';
 import vtkPiecewiseFunction from '@kitware/vtk.js/Common/DataModel/PiecewiseFunction';
@@ -126,21 +126,22 @@ function setLabelmapColorAndOpacity(
   const opacityNodes = [{ x: 0, y: 0, midpoint: 0.5, sharpness: 1.0 }];
 
   labelValueEntries.forEach(({ labelValue, segmentIndex }) => {
-    const color = segmentColor(
-      viewport,
-      segmentationId,
-      segmentIndex,
-      palette[segmentIndex]
-    );
-    if (!color) {
-      return;
-    }
-
     const perSegmentStyle = styleFor(
       viewport,
       getEntry({ segmentationId, segmentIndex }),
       'Labelmap'
     );
+
+    const color = segmentColor(
+      viewport,
+      segmentationId,
+      segmentIndex,
+      palette[segmentIndex],
+      perSegmentStyle
+    );
+    if (!color) {
+      return;
+    }
 
     const {
       fillAlpha,
@@ -206,7 +207,9 @@ function setLabelmapColorAndOpacity(
   // identical signature means re-applying would be a no-op. preLoad consumers
   // run a custom apply path with effects we cannot observe here, so they always
   // rebuild.
+  const smoothEdges = !!labelmapStyle.smoothEdges;
   const styleSignature = JSON.stringify({
+    smoothEdges,
     colorNodes,
     opacityNodes,
     renderOutline,
@@ -250,9 +253,28 @@ function setLabelmapColorAndOpacity(
     imageSlice.getProperty().setUseLookupTableScalarRange(true);
   }
 
+  // Smooth fills and outlines share a single reconstructed label. Only
+  // the slice mapper opts into this path. A 3D volume remains discrete.
+  const property = labelmapActor.getProperty() as ReturnType<
+    vtkImageSlice['getProperty']
+  > & {
+    setSmoothLabelmapEdges?: (enabled: boolean) => void;
+  };
+  property.setSmoothLabelmapEdges?.(smoothEdges);
+  if (useImageSliceProperties) {
+    const mapper = labelmapMapper as typeof labelmapMapper & {
+      set?: (fields: Record<string, unknown>, quiet: boolean) => boolean;
+    };
+    mapper?.set?.({ smoothLabelmapEdges: smoothEdges }, true);
+  }
+  const outlinePass = renderOutline || (smoothEdges && useImageSliceProperties);
+  if (
+    useImageSliceProperties ||
+    renderOutline ||
+    property.setSmoothLabelmapEdges
+  )
+    property.setUseLabelOutline(outlinePass);
   if (renderOutline) {
-    // @ts-ignore - fix type in vtk
-    labelmapActor.getProperty().setUseLabelOutline(renderOutline);
     // @ts-ignore - fix type in vtk
     labelmapActor.getProperty().setLabelOutlineOpacity(outlineOpacity);
     labelmapActor.getProperty().setLabelOutlineThickness(outlineWidths);

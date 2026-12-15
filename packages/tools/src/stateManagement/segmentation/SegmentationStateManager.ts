@@ -5,14 +5,15 @@ import {
   detach,
   guard,
   segmentationEntry,
+  segmentationEntries,
   rejectChange,
-} from '../../display/targets';
+} from '../records';
 import {
   canUpdateMask,
-  registerMask,
+  storeMask,
   syncSegments,
   validateMask,
-} from '../../display/segmentationStore';
+} from '../segmentationStore';
 import type { Types } from '@cornerstonejs/core';
 import { utilities as csUtils, volumeLoader } from '@cornerstonejs/core';
 
@@ -61,7 +62,13 @@ export default class SegmentationStateManager {
   }
 
   getState(): Readonly<SegmentationState> {
-    return this.state;
+    if (this !== defaultSegmentationStateManager) return this.state;
+    return Object.freeze({
+      segmentations: Array.from(
+        segmentationEntries(),
+        (entry) => entry.value as Segmentation
+      ),
+    });
   }
 
   private updateState(updater: (state: SegmentationState) => void): void {
@@ -72,8 +79,7 @@ export default class SegmentationStateManager {
 
   resetState(): void {
     if (this === defaultSegmentationStateManager) {
-      for (const { segmentationId } of this.state.segmentations)
-        detach(segmentationEntry(segmentationId));
+      for (const record of segmentationEntries()) detach(record);
     }
     this.labelmapImageReferenceResolver.reset();
     this.state = Object.freeze(
@@ -87,6 +93,11 @@ export default class SegmentationStateManager {
    * @returns {Segmentation | undefined} The segmentation state object or undefined if not found.
    */
   getSegmentation(segmentationId: string): Segmentation | undefined {
+    if (this === defaultSegmentationStateManager) {
+      return segmentationEntry(segmentationId)?.value as
+        | Segmentation
+        | undefined;
+    }
     return this.state.segmentations.find(
       (segmentation) => segmentation.segmentationId === segmentationId
     );
@@ -146,14 +157,16 @@ export default class SegmentationStateManager {
       planned.set(segmentationId, applySegmentationPatch(current, payload));
     }
     if (!planned.size) return false;
-    this.state = Object.freeze({
-      segmentations: this.state.segmentations.map(
-        (mask) => planned.get(mask.segmentationId) ?? mask
-      ),
-    });
+    if (!managed)
+      this.state = Object.freeze({
+        segmentations: this.state.segmentations.map(
+          (mask) => planned.get(mask.segmentationId) ?? mask
+        ),
+      });
     for (const id of planned.keys()) {
       if (managed) {
         const entry = segmentationEntry(id);
+        entry.value = planned.get(id);
         syncSegments(entry);
         entry.revision++;
       }
@@ -181,29 +194,25 @@ export default class SegmentationStateManager {
       );
     }
 
-    this.updateState((state) => {
-      const newSegmentation = csUtils.deepClone(segmentation) as Segmentation;
-      newSegmentation.collectionId ??= DEFAULT_COLLECTION;
-      if (newSegmentation.representationData?.Labelmap) {
-        ensureLabelmapState(newSegmentation);
-        syncLegacyLabelmapData(newSegmentation);
-      }
-      const labelmapData = newSegmentation.representationData.Labelmap;
-      if (labelmapData?.volumeId && !('imageIds' in labelmapData)) {
-        const imageIds = this.getLabelmapImageIds(
-          newSegmentation.representationData
-        );
-        (
-          newSegmentation.representationData
-            .Labelmap as LabelmapSegmentationDataStack
-        ).imageIds = imageIds;
-      }
-      state.segmentations.push(newSegmentation);
-    });
-
+    const newSegmentation = csUtils.deepClone(segmentation) as Segmentation;
+    newSegmentation.collectionId ??= DEFAULT_COLLECTION;
+    if (newSegmentation.representationData?.Labelmap) {
+      ensureLabelmapState(newSegmentation);
+      syncLegacyLabelmapData(newSegmentation);
+    }
+    const labelmapData = newSegmentation.representationData.Labelmap;
+    if (labelmapData?.volumeId && !('imageIds' in labelmapData)) {
+      const imageIds = this.getLabelmapImageIds(
+        newSegmentation.representationData
+      );
+      (
+        newSegmentation.representationData
+          .Labelmap as LabelmapSegmentationDataStack
+      ).imageIds = imageIds;
+    }
     const { segmentationId } = segmentation;
-    if (managed)
-      registerMask(() => this.getSegmentation(segmentationId), readOnly);
+    if (managed) storeMask(newSegmentation, readOnly);
+    else this.updateState((state) => state.segmentations.push(newSegmentation));
     if (!suppressEvents) triggerSegmentationAdded(segmentationId);
   }
 
@@ -220,21 +229,14 @@ export default class SegmentationStateManager {
     // accumulate across reloads.
     this.labelmapImageReferenceResolver.removeSegmentation(segmentationId);
 
-    this.updateState((state) => {
-      // Use Array.prototype.filter to create a new array instead of reassigning
-      const filteredSegmentations = state.segmentations.filter(
-        (segmentation) => segmentation.segmentationId !== segmentationId
-      );
-
-      // Update the state with the new filtered array
-      state.segmentations.splice(
-        0,
-        state.segmentations.length,
-        ...filteredSegmentations
-      );
-    });
-
     if (entry) detach(entry);
+    else if (this !== defaultSegmentationStateManager) {
+      this.updateState((state) => {
+        state.segmentations = state.segmentations.filter(
+          (mask) => mask.segmentationId !== segmentationId
+        );
+      });
+    }
     triggerSegmentationRemoved(segmentationId);
   }
 

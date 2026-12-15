@@ -1,10 +1,5 @@
 import type { PlanarViewport, Types } from '@cornerstonejs/core';
-import {
-  RenderingEngine,
-  Enums,
-  volumeLoader,
-  getEnabledElement,
-} from '@cornerstonejs/core';
+import { RenderingEngine, Enums, volumeLoader } from '@cornerstonejs/core';
 import {
   initDemo,
   createImageIdsAndCacheMetaData,
@@ -258,15 +253,9 @@ async function run() {
     renderingEngine.getViewport<PlanarViewport>(viewportId1)
   );
 
-  elements.forEach((element) =>
-    element.addEventListener(csToolsEnums.Events.KEY_DOWN, (evt) => {
-      const { key, element } = evt.detail;
-      if (key === 'Escape') {
-        const { viewport } = getEnabledElement(element);
-        cornerstoneTools.display.forViewport(viewport).cancel();
-      }
-    })
-  );
+  cornerstoneTools.hotkeys.bind(content, {
+    ...cornerstoneTools.hotkeys.defaults,
+  });
 }
 
 run();

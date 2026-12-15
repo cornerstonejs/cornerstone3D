@@ -12,6 +12,6 @@ function draw(viewport: Types.IViewport, other: Types.IViewport, segmentationId:
   CircleROITool.hydrate('left', points, { viewPlaneNormal: viewplaneNormal, annotationUID });
   seg.state.getCurrentLabelmapImageIdsForViewport(viewport.id, id);
   seg.state.getLabelmapImageIdsForImageId(imageId, id);
-  seg.removeSegmentation(id);
+  seg.state.removeSegmentation(id);
   seg.removeAllSegmentations();
 }

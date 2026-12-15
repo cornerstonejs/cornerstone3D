@@ -1,13 +1,9 @@
+import { visitTiledExample } from './utils/visitTiledExample';
 import { test } from 'playwright-test-coverage';
-import {
-  visitExample,
-  checkForCanvasSnapshot,
-  screenShotPaths,
-} from './utils/index';
+import { checkForCanvasSnapshot, screenShotPaths } from './utils/index';
 
-test.beforeEach(async ({ page, context }) => {
-  await visitExample(page, 'volumeBasic');
-  await context.addInitScript(() => (window.IS_TILED = true));
+test.beforeEach(async ({ page }) => {
+  await visitTiledExample(page, 'volumeBasic');
 });
 
 test.describe('Basic Volume', async () => {
@@ -17,7 +13,7 @@ test.describe('Basic Volume', async () => {
     // Now take the screenshot
     await checkForCanvasSnapshot(
       page,
-      ".cornerstone-canvas",
+      '.cornerstone-canvas',
       screenShotPaths.volumeBasicTiled.viewport
     );
   });

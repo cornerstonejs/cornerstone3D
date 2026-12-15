@@ -1,5 +1,5 @@
 import { triggerEvent } from '@cornerstonejs/core';
-import { annotationEntry, guard } from '../../../display/targets';
+import { annotationEntry, guard } from '../../../stateManagement/records';
 import { removeRecords } from '../../../stateManagement/annotation/removeRecords';
 import interpolate from '../../contours/interpolation/interpolate';
 import type { InterpolationViewportData } from '../../../types/InterpolationTypes';

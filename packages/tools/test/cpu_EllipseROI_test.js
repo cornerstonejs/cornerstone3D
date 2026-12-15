@@ -110,10 +110,9 @@ describe('EllipticalROITool (CPU):', () => {
 
     const addEventListenerForAnnotationRendered = () => {
       element.addEventListener(csToolsEvents.ANNOTATION_RENDERED, () => {
-        const ellipseAnnotations = annotation.state.getAnnotations(
-          EllipticalROITool.toolName,
-          element
-        );
+        const ellipseAnnotations = annotation.state.getAnnotations({
+          toolName: EllipticalROITool.toolName,
+        });
         expect(ellipseAnnotations).toBeDefined();
         expect(ellipseAnnotations.length).toBe(1);
 
@@ -266,10 +265,9 @@ describe('EllipticalROITool (CPU):', () => {
       expect(canceledDataUID).toBeDefined();
 
       setTimeout(() => {
-        const ellipseAnnotations = annotation.state.getAnnotations(
-          EllipticalROITool.toolName,
-          element
-        );
+        const ellipseAnnotations = annotation.state.getAnnotations({
+          toolName: EllipticalROITool.toolName,
+        });
         expect(ellipseAnnotations).toBeDefined();
         expect(ellipseAnnotations.length).toBe(1);
 

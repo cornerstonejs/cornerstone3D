@@ -1,5 +1,12 @@
+import { deleteNote } from './history.ts';
 import type { Edit } from 'codemod:ast-grep';
-import { bracketKey, importSource, isNameTaken, isShadowedAt } from '../lib.ts';
+import {
+  bracketKey,
+  importSource,
+  isNameTaken,
+  isShadowedAt,
+  staticKeyName,
+} from '../lib.ts';
 import type { Node } from '../lib.ts';
 import { importReferences, noteRewritten, pathOf, report } from '../rules.ts';
 import type { Run, Rules } from '../rules.ts';
@@ -8,6 +15,7 @@ import {
   rewriteSegmentation,
   segmentationChanges,
   liftConfig,
+  checkSegmentOptions,
 } from './segmentations.ts';
 import { rewriteSignature } from './display-signatures.ts';
 import { reportDrawingChange } from './drawing.ts';
@@ -27,6 +35,31 @@ import {
 
 const tools = '@cornerstonejs/tools';
 const adapters = '@cornerstonejs/adapters';
+const polySeg = '@cornerstonejs/polymorphic-segmentation';
+
+const uncheckedDeletes = new Set([
+  'segmentation.removeSegment',
+  'segmentation.state.removeSegmentation',
+  'segmentation.removeSegmentation',
+  'segmentation.helpers.clearSegmentValue',
+  'annotation.state.removeAnnotation',
+  'annotation.state.removeAnnotations',
+  'annotation.state.restore',
+]);
+
+function ignoresResult(call: Node) {
+  let parent = call.parent();
+  while (
+    parent &&
+    ['parenthesized_expression', 'await_expression'].includes(parent.kind())
+  ) {
+    parent = parent.parent();
+  }
+  return (
+    parent?.kind() === 'expression_statement' ||
+    (parent?.kind() === 'unary_expression' && parent.text().startsWith('void'))
+  );
+}
 
 /** The mapping of calls that require a decision, including shapes that we
  * cannot rewrite. A removed name on an unrelated object is none of these. */
@@ -55,7 +88,9 @@ export const rules: Rules = {
     ...Object.fromEntries(
       [...namespaces].map((path) => [
         path,
-        'use display or display.forViewport(viewport). Resolve the member first',
+        /[Ll]ocking$/.test(path)
+          ? 'use annotation.get(uid) or segmentation.get(id)?.segment(index) for user locks and setReadOnly for policy'
+          : 'use display or display.forViewport(viewport). Resolve the member first',
       ])
     ),
   }).flatMap(([path, manual]) => {
@@ -94,6 +129,53 @@ rules.exports.push({
   manual:
     'pass the annotations first and use { segmentation, ...options } for stored contours. Omit segmentation for threshold ROIs',
 });
+for (const name of [
+  'computeContourData',
+  'createAndAddContourSegmentationsFromClippedSurfaces',
+]) {
+  rules.exports.push({
+    package: polySeg,
+    name,
+    manual:
+      'For display use view.setRepresentation. For geometry use computeContourCuts(sourceId, { viewport }). To store a copy use createContourAnnotations(cuts, { viewport, segmentationId }) then annotation.state.addAnnotations. A raw map does not contain annotationUIDsMap.',
+  });
+}
+// These names still resolve. The change is only visible at runtime.
+rules.exports.push({
+  package: tools,
+  namespace: 'Enums.Events',
+  name: 'ANNOTATION_ADDED',
+  value: 'CORNERSTONE_TOOLS_ANNOTATION_ADDED',
+  review:
+    'a single annotation fires once. Origin IDs are optional. Subscribe to ANNOTATIONS_ADDED for bulk import and restore',
+});
+for (const [path, review] of Object.entries({
+  'annotation.state.addChildAnnotation':
+    'only use parent links for ordinary annotations. For cutouts migrate the family with importLegacyAnnotations and use annotation.get(uid)?.contour?.addHole(points)',
+  'annotation.state.clearParentAnnotation':
+    'check the boolean result. To fill a cutout use annotation.get(uid)?.contour?.fillHole(holeId)',
+  'utilities.contourSegmentation.createPolylineHole':
+    'the source outline is consumed by the target. Keep the owner UID and use contour.holes for the cutouts',
+})) {
+  const [root, member, name] = path.split('.');
+  rules.exports.push(
+    {
+      package: tools,
+      namespace: root + '.' + member,
+      name,
+      label: path,
+      review,
+    },
+    {
+      package: tools + '/' + root,
+      namespace: member,
+      name,
+      label: path,
+      review,
+    }
+  );
+}
+
 const presentation =
   'subscribe to display.forViewport(viewport) and read the current rows. Use DISPLAY_MODIFIED for settings changes';
 for (const name of [
@@ -181,6 +263,14 @@ function member(node: Node) {
 const statePaths = new Set([
   'getAnnotations',
   'getNumberOfAnnotations',
+  'getAnnotation',
+  'addSegment',
+  'updateSegment',
+  'removeAnnotation',
+  'removeSegment',
+  'removeSegmentation',
+  'clearSegmentValue',
+  'restore',
   'removeAnnotations',
   'addAnnotation',
 ]);
@@ -261,6 +351,53 @@ function removeUnusedReceivers(run: Run, consumed: Set<number>) {
 function reportStateReferences(run: Run, value: Node) {
   const name = member(value);
   const parent = value.field('object');
+  if (
+    [
+      'enabledElement',
+      'childAnnotationUIDs',
+      'parentAnnotationUID',
+      'polyline',
+    ].includes(name)
+  ) {
+    const owner =
+      (name === 'enabledElement' && member(parent) === 'metadata') ||
+      (name === 'polyline' && member(parent) === 'contour')
+        ? parent.field('object')
+        : parent;
+    const record =
+      name === 'polyline' && member(owner) === 'data'
+        ? owner.field('object')
+        : owner;
+    const get = record?.kind() === 'identifier' ? constValue(record) : record;
+    if (
+      get?.kind() === 'call_expression' &&
+      toolsPath(get.field('function')) === 'annotation.state.getAnnotation'
+    ) {
+      if (name === 'enabledElement') {
+        report(
+          run,
+          'manual',
+          'annotation.metadata.enabledElement: keep the viewport where the action started. A compatible viewport may belong to a different pane',
+          value
+        );
+      } else if (name === 'polyline') {
+        report(
+          run,
+          'review',
+          'annotation.data.contour.polyline is only the outer boundary. Include contour.holes when processing the region',
+          value
+        );
+      } else {
+        report(
+          run,
+          'review',
+          name +
+            ': contour holes now belong to data.contour.holes on the owner. Keep unrelated annotation links separate',
+          value
+        );
+      }
+    }
+  }
   if (name === 'saveAnnotations' || name === 'restoreAnnotations') {
     const receiver =
       parent.kind() === 'identifier' ? constValue(parent) : parent;
@@ -304,10 +441,36 @@ export function rewrite(run: Run) {
     !interpolation &&
     !source.includes(tools) &&
     !source.includes(adapters) &&
+    !source.includes(polySeg) &&
     !source.includes('@cornerstonejs/ai')
   )
     return;
   stateImports(run);
+  if (
+    source.includes(tools) &&
+    /lastControlPointDeletionKeys|bindings/.test(source)
+  ) {
+    for (const property of run.rootNode.findAll({ rule: { kind: 'pair' } })) {
+      const key = staticKeyName(property.field('key'));
+      if (key !== 'key' && key !== 'lastControlPointDeletionKeys') continue;
+      const parents = property
+        .ancestors()
+        .filter((ancestor) => ancestor.kind() === 'pair')
+        .map((ancestor) => staticKeyName(ancestor.field('key')));
+      if (
+        key === 'lastControlPointDeletionKeys' ||
+        (parents.includes('actions') && parents.includes('bindings'))
+      ) {
+        report(
+          run,
+          'manual',
+          key +
+            ': move keyboard shortcuts to the application or hotkeys.bind(viewer, bindings). Use annotation.removeLastPoint(viewport) for point deletion. Keep mouse and touch actions on the tool',
+          property
+        );
+      }
+    }
+  }
   // A namespace followed by a specific property belongs to its leaf rule.
   // Report computed uses, partial destructuring and stored namespaces themselves.
   for (const value of run.rootNode.findAll({
@@ -337,6 +500,31 @@ export function rewrite(run: Run) {
     const fn = call.field('function');
     if (!fn) continue;
     const name = member(fn);
+    if (fn.text() === 'require' || fn.kind() === 'import') {
+      const sourceNode = call
+        .field('arguments')
+        ?.children()
+        .find((arg) => arg.kind() === 'string');
+      const from = sourceNode?.text().slice(1, -1);
+      if (
+        from &&
+        [
+          tools,
+          tools + '/annotation',
+          tools + '/segmentation',
+          polySeg,
+          adapters,
+        ].includes(from)
+      ) {
+        report(
+          run,
+          'manual',
+          from +
+            ': check CommonJS or dynamic bindings manually. Use static imports to migrate aliases, including locks, selectors, segment flags and deletes',
+          call
+        );
+      }
+    }
     const isInterpolation =
       interpolation && pathOf(fn, interpolationPackage) === 'interpolate';
     if (
@@ -375,6 +563,21 @@ export function rewrite(run: Run) {
     if (path === 'utilities.segmentation.growCut.run') {
       checkGrowCut(run, call, args);
       continue;
+    }
+    if (
+      path === 'segmentation.addSegment' ||
+      path === 'segmentation.updateSegment'
+    ) {
+      checkSegmentOptions(run, path, args[1]);
+      continue;
+    }
+    if (uncheckedDeletes.has(path) && ignoresResult(call)) {
+      report(run, 'manual', path + ': ' + deleteNote, call);
+      if (path === 'segmentation.state.removeSegmentation') {
+        const key = fn.field('property') ?? fn.field('index');
+        if (key) run.handled.add(key.range().start.index);
+        continue;
+      }
     }
     const moved = rewriteSignature(run, path, call, fn, args, unsafe);
     if (

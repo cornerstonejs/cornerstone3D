@@ -1,6 +1,7 @@
-import { beforeBrush, clearHover, hasDraft } from '../../display/draft';
+import { check } from '../../display/evaluation';
+import { clearHover, hasDraft } from '../../display/draft';
 import { inputHeld } from '../../eventListeners/pointerState';
-import { rejectChange } from '../../display/targets';
+import { onAccessChange, rejectChange } from '../../stateManagement/records';
 import { getEnabledElement } from '@cornerstonejs/core';
 import type { Types } from '@cornerstonejs/core';
 import { vec3, vec2 } from 'gl-matrix';
@@ -37,6 +38,7 @@ import { shouldUseLazyLabelmapEditing } from './utils/shouldUseLazyLabelmapEditi
  * @public
  */
 class BrushTool extends LabelmapBaseTool {
+  private unsubscribeStroke?: () => void;
   static toolName;
   // Remember the last drag position in both canvas and world space so we can
   // pass a full stroke segment to the strategies instead of a single point.
@@ -210,8 +212,7 @@ class BrushTool extends LabelmapBaseTool {
     this._previewData.preview = null;
     this._previewData.element = element;
     this._addingToDraft = hasDraft(viewport);
-    if (!beforeBrush(viewport, !!this.configuration.preview?.enabled))
-      return false;
+    clearHover(viewport);
     this._editData = this.createEditData(element);
     if (!this._editData)
       return rejectChange('representation', target, viewport);
@@ -258,6 +259,12 @@ class BrushTool extends LabelmapBaseTool {
     // has passed — a `return false` after these would leave the cursor hidden
     // and the drag listeners attached with no draw in progress.
     this._activateDraw(element);
+    // Revoke this gesture immediately. Restoring access before pointer-up
+    // must not let the remaining events resume an interrupted stroke.
+    this.unsubscribeStroke = onAccessChange(() => {
+      if (!check(viewport, 'paint', target).allowed)
+        this._cancelTouchDraw(element);
+    });
     hideElementCursor(element);
     evt.preventDefault();
 
@@ -717,6 +724,8 @@ class BrushTool extends LabelmapBaseTool {
    * Add event handlers for the modify event loop, and prevent default event prapogation.
    */
   private _deactivateDraw = (element: HTMLDivElement): void => {
+    this.unsubscribeStroke?.();
+    this.unsubscribeStroke = undefined;
     element.removeEventListener(
       Events.MOUSE_UP,
       this._endCallback as EventListener

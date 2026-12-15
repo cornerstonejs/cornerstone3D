@@ -7,7 +7,7 @@ import {
 } from '@cornerstonejs/core';
 import { LabelmapDraft } from '../../display/draft';
 import { check } from '../../display/evaluation';
-import { rejectChange } from '../../display/targets';
+import { rejectChange } from '../../stateManagement/records';
 import { getActiveSegmentation } from '../../stateManagement/segmentation/getActiveSegmentation';
 import { getActiveSegmentIndex } from '../../stateManagement/segmentation/getActiveSegmentIndex';
 import { getCurrentLabelmapImageIdForViewport } from '../../stateManagement/segmentation/getCurrentLabelmapImageIdForViewport';

@@ -193,6 +193,10 @@ export interface IVoxelManager<T> {
    * voxel manager has none.
    */
   getWritableScalarData(): PixelDataTypedArray | undefined;
+
+  /** @internal The raw slice of a scalar image volume. Set the modified
+   * bounds through this manager as well when writing a span directly. */
+  _getWritableSlice?(k: number): PixelDataTypedArray | undefined;
   /**
    * Copies an array INTO this voxel manager, in whatever representation this
    * voxel manager uses. Use this method, and not `getScalarData().set(...)`.

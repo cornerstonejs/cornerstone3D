@@ -2,6 +2,7 @@
   "plugins": ["typescript", "import"],
   "ignorePatterns": [
     "utils/**",
+    "packages/polyseg-wasm/src/generated/ICRPolySeg.js",
     "**/examples/**",
     "packages/codemods/registry/**/tests/**/not-analysed-*/**",
     "packages/dicomImageLoader/src/types/codec*"

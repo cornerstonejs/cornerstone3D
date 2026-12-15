@@ -235,29 +235,7 @@ async function run() {
 
   // Esc cancels a long-running fill; Ctrl/Cmd+Z undoes the last click or
   // expand/shrink step, Ctrl/Cmd+Shift+Z (or Ctrl+Y) redoes it.
-  document.addEventListener('keydown', (evt) => {
-    if (evt.key === 'Escape') {
-      if (
-        !evt.repeat &&
-        cornerstoneTools.display.forViewport(viewport).cancel()
-      ) {
-        evt.preventDefault();
-      }
-      return;
-    }
-    const isModifier = evt.ctrlKey || evt.metaKey;
-    if (isModifier && evt.key.toLowerCase() === 'z') {
-      evt.preventDefault();
-      if (evt.shiftKey) {
-        DefaultHistoryMemo.redo();
-      } else {
-        DefaultHistoryMemo.undo();
-      }
-    } else if (isModifier && evt.key.toLowerCase() === 'y') {
-      evt.preventDefault();
-      DefaultHistoryMemo.redo();
-    }
-  });
+  cornerstoneTools.hotkeys.bind(content);
 
   const toolbar = document.getElementById('demo-toolbar');
   appendCursorLegend(toolbar);
@@ -365,7 +343,7 @@ async function run() {
 
   cornerstoneTools.display
     .forViewport(viewport)
-    .update({ activeSegmentationId: segmentationId });
+    .configure({ activeSegmentationId: segmentationId });
   segmentation.segmentIndex.setActiveSegmentIndex(segmentationId, 1);
 
   element.addEventListener(csCoreEvents.NEW_IMAGE, updateStackStatusLabel);

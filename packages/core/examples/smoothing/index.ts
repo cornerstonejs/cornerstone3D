@@ -154,7 +154,8 @@ addSliderToToolbar({
   title: 'Smoothing',
   range: [0, 1000],
   defaultValue: 0,
-  onSelectedValueChange: (value: number) => {
+  onSelectedValueChange: (percent) => {
+    const value = Number(percent);
     // Get the rendering engine
     const renderingEngine = getRenderingEngine(renderingEngineId);
 

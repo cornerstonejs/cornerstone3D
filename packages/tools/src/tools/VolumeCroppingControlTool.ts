@@ -1,3 +1,4 @@
+import { getToolAnnotations } from '../stateManagement/annotation/toolAnnotations';
 import { vec2 } from 'gl-matrix';
 import vtkMath from '@kitware/vtk.js/Common/Core/Math';
 
@@ -21,7 +22,6 @@ import { resetViewportCamera } from '../utilities/setViewportCamera';
 
 import {
   addAnnotation,
-  getAnnotations,
   removeAnnotation,
 } from '../stateManagement/annotation/annotationState';
 
@@ -1126,7 +1126,7 @@ class VolumeCroppingControlTool extends AnnotationTool {
   _getAnnotations = (enabledElement: Types.IEnabledElement) => {
     const { viewport } = enabledElement;
     const annotations =
-      getAnnotations(this.getToolName(), viewport.element) || [];
+      getToolAnnotations(this.getToolName(), viewport.element) || [];
     const viewportIds = this._getViewportsInfo().map(
       ({ viewportId }) => viewportId
     );

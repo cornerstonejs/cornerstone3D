@@ -257,7 +257,7 @@ function getShownSurface(
 function createSurfacePolyData(surface: ISurface): vtkPolyData {
   const polyData = vtkPolyData.newInstance();
 
-  polyData.getPoints().setData(surface.points, 3);
+  polyData.getPoints().setData(Float32Array.from(surface.points), 3);
   polyData.setPolys(
     vtkCellArray.newInstance({
       values: Uint32Array.from(surface.polys),

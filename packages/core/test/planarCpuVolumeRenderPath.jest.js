@@ -253,8 +253,8 @@ describe('CanvasCpuSliceRenderPath', () => {
     jest.useFakeTimers();
     jest.clearAllMocks();
     voiSpy = jest
-      .spyOn(setDefaultVolumeVOIModule, 'getVolumeVOIRangeFromMetadata')
-      .mockReturnValue({ lower: 0, upper: 400 });
+      .spyOn(setDefaultVolumeVOIModule, 'getDefaultVolumeVOISync')
+      .mockReturnValue({ voiRange: { lower: 0, upper: 400 } });
     drawSpy = jest.spyOn(PlanarCpuSliceCanvas.prototype, 'draw');
     putImageDataSpy = jest.spyOn(
       CanvasRenderingContext2D.prototype,
@@ -597,6 +597,42 @@ describe('CanvasCpuSliceRenderPath', () => {
 
     attachment.removeData();
     cpuVolume.volumeModifiedThrottleMs = throttleMs;
+  });
+
+  it('reads a streaming VOI once across samples, then refreshes the curve at completion', async () => {
+    const volume = createTestVolume();
+    volume.loadStatus = { loaded: false, loading: true };
+    const { attachment, rendering } = await mount({ volume });
+    const initialReads = voiSpy.mock.calls.length;
+    expect(initialReads).toBe(1);
+    attachment.render();
+    attachment.render();
+    expect(voiSpy).toHaveBeenCalledTimes(1);
+    const voiLUT = {
+      firstValueMapped: 0,
+      numBitsPerEntry: 8,
+      lut: [0, 64, 255],
+    };
+    voiSpy.mockReturnValue({
+      voiRange: { lower: 0, upper: 2 },
+      voiLUTFunction: 'SIGMOID',
+      voiLUT,
+    });
+    volume.loadStatus = { loaded: true, loading: false };
+    const completed = () =>
+      eventTarget.dispatchEvent(
+        new CustomEvent(Events.IMAGE_VOLUME_LOADING_COMPLETED, {
+          detail: { volumeId: volume.volumeId },
+        })
+      );
+    completed();
+    expect(rendering.defaultVOILUT).toEqual(voiLUT);
+    expect(rendering.defaultVOILUTFunction).toBe('SIGMOID');
+    expect(rendering.defaultVOIRange).toEqual({ lower: 0, upper: 2 });
+    attachment.render();
+    completed();
+    expect(voiSpy).toHaveBeenCalledTimes(2);
+    attachment.removeData();
   });
 
   it('clears the voxel cache again on the deferred loading-completed render', async () => {

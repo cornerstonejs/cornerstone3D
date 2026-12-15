@@ -16,14 +16,16 @@ export type RawContourData = Map<number, SurfaceClipResult[]>;
 /**
  * Computes contour data for a given segmentation.
  * @param segmentationId - The ID of the segmentation.
- * @param options - Optional parameters for the computation.
+ * @param options - The viewport defines the cutting planes. Supply segment indices to limit the cuts.
  * @returns Clipped polylines by segment. They do not enter annotation state.
  * @throws Error if there is not enough data to convert to contour.
  */
-export async function computeContourData(
+export async function computeContourCuts(
   segmentationId: string,
-  options: PolySegConversionOptions = {}
-) {
+  options: PolySegConversionOptions & { viewport: Types.IViewport }
+): Promise<RawContourData> {
+  if (!options?.viewport)
+    throw new TypeError('computeContourCuts requires a viewport');
   const segmentIndices = options.segmentIndices?.length
     ? options.segmentIndices
     : getUniqueSegmentIndices(segmentationId);

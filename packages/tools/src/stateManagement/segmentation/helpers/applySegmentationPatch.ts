@@ -4,7 +4,7 @@ import type {
   Segmentation,
   SegmentationPatch,
 } from '../../../types/SegmentationStateTypes';
-import { validateMask } from '../../../display/segmentationStore';
+import { validateMask } from '../../segmentationStore';
 import { ensureLabelmapState, syncLegacyLabelmapData } from '../labelmapModel';
 
 /** Build the next snapshot without touching any live rows. Validation can
@@ -35,7 +35,9 @@ export function applySegmentationPatch(
         );
       }
       if (fields.locked !== undefined && fields.locked !== existing.locked) {
-        throw new Error('Use display.setLocked to change an existing lock');
+        throw new Error(
+          'Use the segment’s lock() or unlock() to change an existing lock'
+        );
       }
     } else {
       inserted = true;

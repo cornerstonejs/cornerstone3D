@@ -1,13 +1,11 @@
+import { getToolCandidates } from '../../stateManagement/annotation/toolAnnotations';
 import { AnnotationTool } from '../base';
 import getViewportICamera from '../../utilities/getViewportICamera';
 
 import { getEnabledElement } from '@cornerstonejs/core';
 import type { Types } from '@cornerstonejs/core';
 
-import {
-  addAnnotation,
-  getAnnotations,
-} from '../../stateManagement/annotation/annotationState';
+import { addAnnotation } from '../../stateManagement/annotation/annotationState';
 import { triggerAnnotationCompleted } from '../../stateManagement/annotation/helpers/state';
 import { drawCircle as drawCircleSvg, drawLine } from '../../drawingSvg';
 import { state } from '../../store/state';
@@ -488,7 +486,7 @@ class ETDRSGridTool extends AnnotationTool {
     const { viewport } = enabledElement;
     const { element } = viewport;
 
-    let annotations = getAnnotations(this.getToolName(), element);
+    let annotations = getToolCandidates(this.getToolName(), element);
 
     if (!annotations?.length) {
       return renderStatus;

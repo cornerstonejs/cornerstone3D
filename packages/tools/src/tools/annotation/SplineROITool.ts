@@ -1,10 +1,6 @@
-import { inputHeld } from '../../eventListeners/pointerState';
-import {
-  beginDrawing,
-  endDrawing,
-  clearNodeRedo,
-  moveNode,
-} from '../../display/drawing';
+import { completeContour } from '../../stateManagement/annotation/helpers/completeContour';
+import { findContourBoundary } from '../../utilities/contours/region';
+import { beginDrawing, endDrawing, clearNodeRedo } from '../../display/drawing';
 import type { HydrateOptions } from '../../types/AnnotationTypes';
 import type { ViewportSelector } from '../../display/types';
 import {
@@ -16,7 +12,6 @@ import {
 import type { Types } from '@cornerstonejs/core';
 import {
   addAnnotation,
-  getChildAnnotations,
   removeAnnotation,
 } from '../../stateManagement/annotation/annotationState';
 import {
@@ -50,10 +45,7 @@ import type {
   ContourAnnotation,
   SplineROIAnnotation,
 } from '../../types/ToolSpecificAnnotationTypes';
-import type {
-  AnnotationModifiedEventDetail,
-  ContourAnnotationCompletedEventDetail,
-} from '../../types/EventTypes';
+import type { AnnotationModifiedEventDetail } from '../../types/EventTypes';
 import type { ISpline } from '../../types/ISpline';
 import { CardinalSpline } from './splines/CardinalSpline';
 import { LinearSpline } from './splines/LinearSpline';
@@ -193,7 +185,6 @@ class SplineROITool extends ContourSegmentationBaseTool {
            * one, matching the 36px touch proximity used for handle grabs.
            */
           touchCloseCurveDistance: 36,
-          lastControlPointDeletionKeys: ['Backspace', 'Delete'],
         },
         actions: {
           [SplineToolActions.AddControlPoint]: {
@@ -365,6 +356,15 @@ class SplineROITool extends ContourSegmentationBaseTool {
     canvasCoords: Types.Point2,
     proximity: number
   ): boolean => {
+    if (annotation.data.contour?.holes?.length) {
+      return !!findContourBoundary(
+        annotation,
+        getEnabledElement(element).viewport,
+        canvasCoords,
+        proximity
+      );
+    }
+
     const { instance: spline } = annotation.data.spline;
 
     if (!spline) {
@@ -488,31 +488,6 @@ class SplineROITool extends ContourSegmentationBaseTool {
     this.doneEditMemo();
     this.editData = null;
     this.isDrawing = false;
-  };
-
-  private _keyDownCallback = (evt: EventTypes.KeyDownEventType) => {
-    const eventDetail = evt.detail;
-    if (
-      inputHeld() ||
-      eventDetail.repeat ||
-      eventDetail.ctrlKey ||
-      eventDetail.metaKey ||
-      eventDetail.altKey ||
-      evt.defaultPrevented
-    )
-      return;
-    const key = eventDetail.key ?? '';
-    const { lastControlPointDeletionKeys } = this.configuration.spline;
-    const deleteLastPoint = lastControlPointDeletionKeys.includes(key);
-
-    if (!deleteLastPoint) {
-      return;
-    }
-
-    if (moveNode(true)) {
-      evt.preventDefault();
-      evt.stopImmediatePropagation();
-    }
   };
 
   private removeNode = () => {
@@ -750,14 +725,11 @@ class SplineROITool extends ContourSegmentationBaseTool {
     annotation: SplineROIAnnotation,
     contourHoleProcessingEnabled: boolean
   ): void => {
-    const eventType = Events.ANNOTATION_COMPLETED;
-    const eventDetail: ContourAnnotationCompletedEventDetail = {
+    completeContour({
       annotation,
-      changeType: ChangeTypes.Completed,
       contourHoleProcessingEnabled,
-    };
-
-    triggerEvent(eventTarget, eventType, eventDetail);
+      changeType: ChangeTypes.Completed,
+    });
   };
 
   /**
@@ -799,7 +771,6 @@ class SplineROITool extends ContourSegmentationBaseTool {
   private _activateDraw = (element) => {
     state.isInteractingWithTool = true;
 
-    element.addEventListener(Events.KEY_DOWN, this._keyDownCallback);
     element.addEventListener(Events.MOUSE_MOVE, this._mouseMoveCallback);
     element.addEventListener(Events.MOUSE_DOWN, this._mouseDownCallback);
     element.addEventListener(
@@ -821,7 +792,6 @@ class SplineROITool extends ContourSegmentationBaseTool {
   protected _deactivateDraw = (element) => {
     state.isInteractingWithTool = false;
 
-    element.removeEventListener(Events.KEY_DOWN, this._keyDownCallback);
     element.removeEventListener(Events.MOUSE_MOVE, this._mouseMoveCallback);
     element.removeEventListener(Events.MOUSE_DOWN, this._mouseDownCallback);
     element.removeEventListener(
@@ -924,22 +894,8 @@ class SplineROITool extends ContourSegmentationBaseTool {
     const splineConfig = this._getSplineConfig(splineType);
     const spline = annotation.data.spline.instance;
 
-    const childAnnotations = getChildAnnotations(annotation);
-    const missingAnnotation = childAnnotations.findIndex((it) => !it);
-    if (missingAnnotation !== -1) {
-      // Child annotations go AWOL for a variety of reasons, so report is specifically here
-      throw new Error(
-        `Can't find annotation for child ${annotation.childAnnotationUIDs.join()}`
-      );
-    }
-    // Update current and all child annotations/splines
-    const splineAnnotationsGroup = [annotation, ...childAnnotations].filter(
-      (annotation) => this._isSplineROIAnnotation(annotation)
-    ) as SplineROIAnnotation[];
-
-    for (const member of splineAnnotationsGroup)
-      this.updateOutline(member, viewport);
-
+    if (this._isSplineROIAnnotation(annotation))
+      this.updateOutline(annotation, viewport);
     super.renderAnnotationInstance(renderContext);
 
     this.updateCachedStats(annotation, targetId, enabledElement);
@@ -1395,7 +1351,8 @@ class SplineROITool extends ContourSegmentationBaseTool {
       const { calibrate, area } = this.getCalibratedContourArea(
         viewport,
         image,
-        points
+        points,
+        annotation.data.contour.holes
       );
 
       cachedStats[targetId] = {

@@ -1,4 +1,4 @@
-import { annotationEntry } from '../../display/targets';
+import { annotationEntry } from '../../stateManagement/records';
 import { filterFindings } from '../../display/evaluation';
 import type { Types, PlanarViewport } from '@cornerstonejs/core';
 import { utilities as csUtils, displaySetRegistry } from '@cornerstonejs/core';
@@ -31,6 +31,19 @@ export default function filterAnnotationsForDisplay(
   annotations: Annotations,
   filterOptions: Types.ReferenceCompatibleOptions = {}
 ): Annotations {
+  // On an MPR pane most imported contours are on another slice or
+  // plane. Reject those with the same geometric test before resolving
+  // their segment, scope and presentation. Range and stack references
+  // still use the collection and source checks before the viewport check.
+  if (
+    annotations.length &&
+    csUtils.getViewportContentMode(viewport) === 'volume' &&
+    annotations.every(
+      (item) => item.metadata && item.data && !hasSliceRange(item)
+    )
+  ) {
+    return filterFindings(viewport, volumeSlice(viewport, annotations));
+  }
   return filterByPosition(
     viewport,
     filterFindings(viewport, annotations),
@@ -38,7 +51,17 @@ export default function filterAnnotationsForDisplay(
   );
 }
 
-/** Apply slice, range and plane checks after the collection and scope checks. */
+function volumeSlice(viewport: Types.IViewport, annotations: Annotations) {
+  const camera = getViewportICamera(viewport) as Types.ICamera;
+  const { spacingInNormalDirection } =
+    csUtils.getTargetVolumeAndSpacingInNormalDir(
+      viewport as PlanarViewport,
+      camera
+    );
+  return onSlice(annotations, camera, spacingInNormalDirection);
+}
+
+/** Apply slice, range and plane checks. */
 export function filterByPosition(
   viewport: Types.IViewport,
   annotations: Annotations,
@@ -55,23 +78,10 @@ export function filterByPosition(
   // world-space slice proximity still holds, so the geometric path renders it
   // across to MPR exactly as legacy did. (ohifohifnextapi-23b)
   if (csUtils.getViewportContentMode(viewport) === 'volume') {
-    // Native PLANAR viewports do not implement getCamera(); the ICamera
-    // bridge derives the equivalent { viewPlaneNormal, focalPoint, ... } from the
-    // resolved view / view reference.
-    const camera = getViewportICamera(viewport) as Types.ICamera;
-
-    const { spacingInNormalDirection } =
-      csUtils.getTargetVolumeAndSpacingInNormalDir(
-        viewport as PlanarViewport,
-        camera
-      );
-
-    // Get data with same normal and within the same slice
     const annotationsWithinSlice = new Set(
-      onSlice(
-        annotations.filter((annotation) => !hasSliceRange(annotation)),
-        camera,
-        spacingInNormalDirection
+      volumeSlice(
+        viewport,
+        annotations.filter((annotation) => !hasSliceRange(annotation))
       )
     );
     const isRangeViewable = createAnnotationViewableCheck(viewport);

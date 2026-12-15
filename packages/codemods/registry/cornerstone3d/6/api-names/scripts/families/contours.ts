@@ -5,6 +5,8 @@ export const rtCall =
 export const rtAnnotations =
   'adaptersRT.Cornerstone3D.RTSS.generateRTSSFromAnnotations';
 export const contourChanges = {
+  'utilities.contourSegmentation.getContourHolesData':
+    'use the returned holeId and polyline for each inner ring. There is no child annotation. Store references using the region UID and holeId',
   [contourCall]:
     'pass { segmentation, viewport } to export the displayed phase of one mask',
   'segmentation.utilities.convertContourHoles':

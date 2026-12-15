@@ -12,7 +12,6 @@ import {
   addButtonToToolbar,
 } from '../../../../utils/demo/helpers';
 import {
-  display,
   LengthTool,
   HeightTool,
   BidirectionalTool,
@@ -81,7 +80,7 @@ addButtonToToolbar({
     if (annotationUIDs && annotationUIDs.length) {
       const annotationUID = annotationUIDs[0];
 
-      display.setLocked({ annotationUID }, true);
+      annotation.get(annotationUID)?.lock();
       selection.deselectAnnotation();
 
       // Render the image to see it was selected

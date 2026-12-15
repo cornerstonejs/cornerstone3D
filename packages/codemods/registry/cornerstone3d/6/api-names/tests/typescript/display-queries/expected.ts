@@ -4,7 +4,7 @@ import type { Types } from '@cornerstonejs/core';
 declare const viewport: Types.IViewport;
 notes.state.getAnnotations({ toolName, FrameOfReferenceUID: 'frame' });
 notes.state.removeAnnotations({ toolName: 'Length', FrameOfReferenceUID: 'frame' });
-state.getNumberOfAnnotations({ toolName: name, FrameOfReferenceUID: viewport.getFrameOfReferenceUID() });
+state.getAnnotations({ toolName: name, FrameOfReferenceUID: viewport.getFrameOfReferenceUID() }).length;
 notes.state.addAnnotation(item);
 notes.state.addAnnotation(item, viewport.element);
 notes.state.getAnnotations(name, viewport.element);

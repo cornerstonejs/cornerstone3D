@@ -45,9 +45,6 @@ export function removeContourSegmentAnnotations(
   }
 
   for (const annotation of annotations) {
-    if (annotation.parentAnnotationUID) {
-      continue; // Skip child annotations
-    }
     removeCompleteContourAnnotation(annotation, options);
   }
 }

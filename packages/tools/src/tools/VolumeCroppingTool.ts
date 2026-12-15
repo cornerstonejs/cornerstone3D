@@ -1,3 +1,4 @@
+import armVolume3DInteraction from '../utilities/armVolume3DInteraction';
 import vtkPolyData from '@kitware/vtk.js/Common/DataModel/PolyData';
 import { mat3, mat4, vec3 } from 'gl-matrix';
 import vtkMath from '@kitware/vtk.js/Common/Core/Math';
@@ -17,7 +18,6 @@ import {
   Enums,
   triggerEvent,
   eventTarget,
-  getLossyDownsampling,
 } from '@cornerstonejs/core';
 
 import { getToolGroup } from '../store/ToolGroupManager';
@@ -135,7 +135,6 @@ const cs3dLogger = cornerstoneUtilities.logger.toolsLog.getLogger(
  * @property {Function} cleanUp - Cleanup function for resetting tool state after interactions
  * @property {Map} _resizeObservers - Map of ResizeObserver instances for viewport resize handling
  * @property {Function} _viewportAddedListener - Event listener for new viewport additions
- * @property {boolean} _hasResolutionChanged - Flag tracking if rendering resolution has been modified during interaction
  * @property {ClippingPlane[]} originalClippingPlanes - Array of clipping plane objects with origin and normal vectors
  * @property {number|null} draggingSphereIndex - Index of currently dragged sphere, null when not dragging
  * @property {number[]|null} cornerDragOffset - 3D offset vector for corner sphere dragging [dx, dy, dz]
@@ -214,7 +213,6 @@ class VolumeCroppingTool extends BaseTool {
   cleanUp: () => void;
   _resizeObservers = new Map();
   _viewportAddedListener: (evt) => void;
-  _hasResolutionChanged = false;
   originalClippingPlanes: ClippingPlane[] = [];
   draggingSphereIndex: number | null = null;
   rotatePlanesOnDrag: boolean = false; // If true, dragging rotates clipping planes instead of camera
@@ -449,8 +447,6 @@ class VolumeCroppingTool extends BaseTool {
     if (!actor) {
       return false;
     }
-    const mapper = actor.getMapper();
-
     const mouseCanvas: [number, number] = [
       evt.detail.currentPoints.canvas[0],
       evt.detail.currentPoints.canvas[1],
@@ -501,71 +497,53 @@ class VolumeCroppingTool extends BaseTool {
       }
     }
 
-    const hasSampleDistance =
-      'getSampleDistance' in mapper || 'getCurrentSampleDistance' in mapper;
+    armVolume3DInteraction(element, {
+      sampleDistanceFactor: this.configuration.rotateSampleDistanceFactor,
+    });
 
-    if (!hasSampleDistance) {
-      return true;
+    if (this.cleanUp !== null) {
+      // Clean up previous event listener
+      document.removeEventListener('mouseup', this.cleanUp);
+      document.removeEventListener('touchend', this.cleanUp);
+      document.removeEventListener('touchcancel', this.cleanUp);
     }
 
-    const originalSampleDistance = mapper.getSampleDistance();
+    this.cleanUp = () => {
+      // All listener types are armed below; whichever fires first must
+      // clear the others so no stale once-listener lingers on document.
+      document.removeEventListener('mouseup', this.cleanUp);
+      document.removeEventListener('touchend', this.cleanUp);
+      document.removeEventListener('touchcancel', this.cleanUp);
 
-    if (!this._hasResolutionChanged) {
-      // A larger sample distance is an interactive downsampling.
-      const rotateSampleDistanceFactor = getLossyDownsampling().interactive
-        ? this.configuration.rotateSampleDistanceFactor
-        : 1;
-      mapper.setSampleDistance(
-        originalSampleDistance * rotateSampleDistanceFactor
-      );
-      this._hasResolutionChanged = true;
+      // Reset cursor style
+      (evt.target as HTMLElement).style.cursor = '';
+      if (this.draggingSphereIndex !== null) {
+        const sphereState = this.sphereStates[this.draggingSphereIndex];
+        const [viewport3D] = this._getViewportsInfo();
+        const renderingEngine = getRenderingEngine(
+          viewport3D.renderingEngineId
+        );
+        const viewport = renderingEngine.getViewport(viewport3D.viewportId);
 
-      if (this.cleanUp !== null) {
-        // Clean up previous event listener
-        document.removeEventListener('mouseup', this.cleanUp);
-        document.removeEventListener('touchend', this.cleanUp);
-        document.removeEventListener('touchcancel', this.cleanUp);
-      }
-
-      this.cleanUp = () => {
-        // All listener types are armed below; whichever fires first must
-        // clear the others so no stale once-listener lingers on document.
-        document.removeEventListener('mouseup', this.cleanUp);
-        document.removeEventListener('touchend', this.cleanUp);
-        document.removeEventListener('touchcancel', this.cleanUp);
-        mapper.setSampleDistance(originalSampleDistance);
-
-        // Reset cursor style
-        (evt.target as HTMLElement).style.cursor = '';
-        if (this.draggingSphereIndex !== null) {
-          const sphereState = this.sphereStates[this.draggingSphereIndex];
-          const [viewport3D] = this._getViewportsInfo();
-          const renderingEngine = getRenderingEngine(
-            viewport3D.renderingEngineId
-          );
-          const viewport = renderingEngine.getViewport(viewport3D.viewportId);
-
-          if (sphereState.isCorner) {
-            this._updateCornerSpheres();
-            this._updateFaceSpheresFromCorners();
-            this._updateClippingPlanesFromFaceSpheres(viewport);
-          }
+        if (sphereState.isCorner) {
+          this._updateCornerSpheres();
+          this._updateFaceSpheresFromCorners();
+          this._updateClippingPlanesFromFaceSpheres(viewport);
         }
-        this.draggingSphereIndex = null;
-        this.cornerDragOffset = null;
-        this.faceDragOffset = null;
-        this.suppressPlaneRotationForCurrentDrag = false;
+      }
+      this.draggingSphereIndex = null;
+      this.cornerDragOffset = null;
+      this.faceDragOffset = null;
+      this.suppressPlaneRotationForCurrentDrag = false;
 
-        viewport.render();
-        this._hasResolutionChanged = false;
-      };
+      viewport.render();
+    };
 
-      document.addEventListener('mouseup', this.cleanUp, { once: true });
-      document.addEventListener('touchend', this.cleanUp, { once: true });
-      // OS-interrupted gestures (incoming call, notification shade) end in
-      // touchcancel, never touchend.
-      document.addEventListener('touchcancel', this.cleanUp, { once: true });
-    }
+    document.addEventListener('mouseup', this.cleanUp, { once: true });
+    document.addEventListener('touchend', this.cleanUp, { once: true });
+    // OS-interrupted gestures (incoming call, notification shade) end in
+    // touchcancel, never touchend.
+    document.addEventListener('touchcancel', this.cleanUp, { once: true });
 
     return true;
   };

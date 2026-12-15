@@ -1,3 +1,5 @@
+import { refreshOnce } from '../stateManagement/batch';
+import { membership } from './evaluation';
 import { Enums, eventTarget, getEnabledElement } from '@cornerstonejs/core';
 import type { Types } from '@cornerstonejs/core';
 import {
@@ -21,8 +23,8 @@ import { activeSegmentationEntry, describe } from './evaluation';
 import { observe, notifySurfaceRemoved } from './mounted';
 import { scopeContext } from './scope';
 import { eyesOpen, preferredRepresentation, styleFor } from './settings';
-import { segmentationEntries } from './targets';
-import type { Entry } from './targets';
+import { segmentationEntries } from '../stateManagement/records';
+import type { Entry } from '../stateManagement/records';
 
 const viewEvents = [
   Enums.Events.DISPLAY_SETS_CHANGED,
@@ -59,9 +61,11 @@ export function bindDisplay(element: HTMLDivElement) {
           detail.renderingEngineId !== viewport.renderingEngineId))
     )
       return;
-    annotationRenderingEngine.renderViewport(element);
-    if (previous.size || !segmentationEntries().next().done)
-      triggerSegmentationRender(viewport);
+    refreshOnce(refresh, () => {
+      annotationRenderingEngine.renderViewport(element);
+      if (previous.size || !segmentationEntries().next().done)
+        triggerSegmentationRender(viewport);
+    });
   };
   const mount = {
     refresh,
@@ -107,7 +111,11 @@ export function bindDisplay(element: HTMLDivElement) {
           for (const segment of entry.children) {
             const { segmentIndex } = segment.target;
             if (segmentIndex)
-              segments[segmentIndex] = { visible: eyesOpen(viewport, segment) };
+              segments[segmentIndex] = {
+                visible:
+                  membership(context, segment).allowed &&
+                  eyesOpen(viewport, segment),
+              };
           }
           const representation: SegmentationRepresentation = {
             segmentationId,
@@ -117,7 +125,7 @@ export function bindDisplay(element: HTMLDivElement) {
             segments,
             config: {
               blendMode: style.blendMode,
-              useSliceRendering: style.useSliceRendering,
+              useSliceRendering: style.smoothEdges || style.useSliceRendering,
             },
           };
           if (prior?.type !== type) {

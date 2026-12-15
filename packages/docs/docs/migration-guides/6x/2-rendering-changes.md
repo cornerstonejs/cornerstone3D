@@ -1180,7 +1180,7 @@ const opacity =
 
 ### What the codemod does
 
-`npx codemod @cornerstonejs/cornerstone3d-6-api-names` rewrites, in an
+`./node_modules/.bin/cornerstone-migrate --steps api-names src` rewrites, in an
 appearance literal that the file shows to reach `setDisplaySetAppearance`
 (also under its 6.0.0-beta.2 name `setDisplaySetPresentation`), the
 `appearance` of a mount entry, or a value typed `PlanarDisplaySetAppearance`
@@ -2134,15 +2134,10 @@ true })`. The tools draw their annotations without that option, so the
   `undefined` or `planarNext-viewport-<viewportId>` in
   `metadata.FrameOfReferenceUID`, and in `metadata.planeRestriction` when
   it has one. An annotation stored from an earlier build of 6.0 may hold the
-  earlier name of the images, which is not the name of their group either. `annotation.state.addAnnotation(annotation, element)` puts it
-  in the group of the viewport, but its metadata keeps the old name, which
-  `viewport.isReferenceViewable` compares with the frame of reference of
-  the viewport, so the annotation tools can leave it out. The earlier name of
-  6.0 passes that check when the annotation names one of the images of the
-  viewport; the 5.x names do not. Show the images of
-  the annotation (its `metadata.referencedImageId`) on the viewport first,
-  then write the frame of reference of the viewport into both places and
-  add it:
+  earlier name of the same images. Confirm the source image and geometry
+  first. For these synthetic IDs only, use the current viewport's frame in
+  both metadata fields before inserting the record. A real DICOM frame
+  mismatch needs registration. Changing a UID cannot align geometry.
 
   ```ts
   import type { PlanarViewport } from '@cornerstonejs/core';
@@ -2163,7 +2158,8 @@ true })`. The tools draw their annotations without that option, so the
       }
     }
 
-    annotation.state.addAnnotation(stored, viewport.element);
+    const uid = annotation.state.addAnnotation(stored, { viewport });
+    if (!uid) throw new Error('Annotation import refused');
   }
   ```
 
@@ -2401,6 +2397,13 @@ viewport.addDisplaySet('labelmap', { role: 'overlay' });
   its points or its polys change. In 5.x the result held every contour cut
   before, and a box was kept for good, in two of the paths by the segment
   index.
+- **Handle a failed surface cut.** If you call
+  `clipAndCacheSurfacesForViewport` directly, handle a rejected promise
+  when the worker fails. Earlier builds could log the failure and return
+  an empty result. A successful cut can still give an empty collection
+  when the surface misses the slices. Simultaneous requests for the same
+  mesh can share a worker task. Each viewport gets its own cuts, and a
+  failed task rejects each request that shared it so the caller can retry.
 - **A surface is cut by all the slices of a plane in one pass.** The worker
   of polySeg gives each triangle to the planes that it crosses, so cutting
   the 31 structures of an RTSTRUCT (2,265 contours) by the 512 slices of a
@@ -2649,9 +2652,11 @@ segmentation.addSegmentations([
     },
   },
 ]);
-await segmentation.addLabelmapRepresentationToViewport(petViewport.id, [
-  { segmentationId: 'ctSeg' },
-]);
+// With the default segmentation scope the PET pane can display this
+// compatible labelmap. Choose its representation only if needed.
+display
+  .forViewport(petViewport)
+  .setRepresentation({ segmentationId: 'ctSeg' }, 'Labelmap');
 ```
 
 In the 6.0 betas the pane refused it, with the warning `Skipping Labelmap
@@ -2997,10 +3002,17 @@ place.
 
 ## A viewport on the CPU shows the GPU picture
 
-A viewport draws on the CPU when the device has no WebGL2, when a lost context
-does not come back, or when the application pins it there. In 5.x that picture
-differed from the GPU picture. In 6.0 both stack images and volume slices go
-through one CPU draw step that follows the GPU:
+With `renderBackend: 'auto'`, a planar viewport can draw while the browser
+temporarily blocks new WebGL contexts at startup. It uses a 2D canvas,
+then checks the GPU again when the wait ends. An uncommitted brush preview
+stays visible through the switch. Use `viewport.getCanvas()` to read the
+current picture, and `viewport.getRenderPlan()` to see how each layer draws.
+A forced GPU backend and a 3D viewport still require WebGL.
+
+Planar viewports also use the CPU on devices without WebGL2, after a lost
+context fails to recover with slice first on, or when the application selects
+the CPU. In 5.x that picture differed from the GPU picture. In 6.0 both
+stack images and volume slices use the same CPU drawing steps.
 
 - **Same colours and opacity.** It uses the colour tables of the GPU path.
 - **The area around the image has the background colour of the viewport.** It
@@ -3051,9 +3063,19 @@ through one CPU draw step that follows the GPU:
   const { width, height } = viewport.getCanvas();
   ```
 
-- **The VOI lookup table and the modality lookup table of an image are not
-  applied.** The GPU path never applied them, and the CPU path of 5.x did. The
-  window of the image is applied as before.
+- **Use fractional CSS coordinates for interaction.** Pass the pointer position
+  relative to the viewport to `canvasToWorld()`. Both renderers use the
+  measured CSS size, including fractions. Rounding that size or multiplying
+  a pointer position by the device pixel ratio can move a brush stroke to
+  the next voxel. Use `viewport.getCanvas().width` and `.height` only when
+  working with the backing pixels.
+- **Check which VOI curve is active.** Both renderers support a valid VOI LUT
+  Sequence. A named colormap or `useVOILUTSequence: false` disables it.
+  Changing the VOI LUT function from the source default also disables it
+  unless you set `useVOILUTSequence: true`. Read
+  `viewport.getVOILUTState()?.voiLUTSequenceApplied` to check the result.
+  Modality scaling is a separate step. The CPU skips the modality lookup
+  table for pixels that have already been scaled.
 - **A linear image is drawn once more, exactly, when the view rests.**
 - **A mount draws once on the CPU.** The renders that `setDisplaySets` asks
   for while it mounts wait, and the viewport draws once when the mount ends,
@@ -3727,17 +3749,20 @@ viewport.getDisplaySetAppearance();
 - **`canvas`** is a canvas of the size of the viewport. It is a plain field
   that holds no pixels of the frame, and there is no `getCanvas()`. The
   pixels of the frame come from `getImageData()`.
-- **A video opens on its first frame,** or on `options.frameNumber`, and
-  does not play to get there. In 5.x it could open on the second frame.
-  Safari on iOS loads only the metadata of a video that has not played, so
-  when the network of a video stays stopped with no frame for 250 ms the
-  viewport plays the video muted and pauses it at once to get the frame (its
-  element fires one `play` and one `pause` at mount); a video's own `muted`
-  comes back after. The play can show a later frame before the pause, so the
-  viewport then seeks one frame on and back, and the mount ends on the frame
-  it asked for (two `seeked` events at mount). Chrome stops for a moment
-  after the metadata too and then loads the frame by itself: there the video
-  does not play.
+- **A video opens paused on its first frame** or on `options.frameNumber`.
+  A 5.x video could open on the second frame. On iOS, Safari can stop at
+  the metadata until playback starts. If the network stays idle for 250 ms
+  without a frame, the viewport can briefly play the video muted, pause it,
+  restore the mute setting and seek to the requested frame. Listen to
+  `NEW_IMAGE` to follow the frame shown to the reader. Internal seeks during
+  startup can fire native media events without publishing intermediate frames.
+  On devices that provide only `ManagedMediaSource`, the viewport disables
+  remote playback for local `blob:` URLs so WebKit can open the stream.
+- **The browser supplies the video decoder.** Check codec support on the
+  target device. An idle video with zero duration, no buffered data and no
+  decodable frame can cause WebKit to report no media error. In this case the
+  mount rejects with `no decodable frame`. Applications should allow for an
+  absent `MediaError` when handling a rejected mount.
 - **A video that does not load rejects the mount.** When the element of the
   video fires `error` before its first frame (a URL that answers with an HTML
   page or a 404, a file that the browser cannot decode), `setDisplaySets`
@@ -3846,9 +3871,8 @@ viewport.getDisplaySetAppearance();
       },
     },
   ]);
-  segmentation.addSegmentationRepresentations(viewport.id, [
-    { segmentationId, type: csToolsEnums.SegmentationRepresentations.Labelmap },
-  ]);
+  // Registration supplies the data to compatible video viewports.
+  // No second call to install a representation is required.
   ```
 
   The RLE representation keeps a long video small: a frame without labels
@@ -4139,13 +4163,17 @@ viewport.getDisplaySetAppearance();
   on slice 254 for 256. `resetCrosshairs` still puts each view on the centre
   of the slice it draws after its reset, as the legacy volume viewport did.
 
-- **`SEGMENTATION_REPRESENTATION_ADDED` fires.** `addSegmentationRepresentations`
-  and the add functions of each representation type fire it on the
-  `eventTarget` once for each representation that is new to the viewport,
-  with the detail `{ segmentationId, type, viewportId }`, before
-  `SEGMENTATION_REPRESENTATION_MODIFIED`, which still fires for each call. A
-  representation that the viewport already has fires no second one. 5.x
-  declared the event and listened to it, but never fired it.
+- **Respond to presentation and render completion separately.**
+  `SEGMENTATION_REPRESENTATION_ADDED` and
+  `SEGMENTATION_REPRESENTATION_MODIFIED` have been removed. Use
+  `display.forViewport(viewport).subscribe(refresh)` for a panel. Call
+  the returned function when the panel unmounts. `DISPLAY_MODIFIED`
+  on the core `eventTarget` can report an optional `target`,
+  `viewportId` and `renderingEngineId`. It can cover more than one
+  item. `SEGMENTATION_RENDERED` reports `segmentationId`, `viewportId`,
+  `type` and optionally `renderingEngineId` after rendering. A later
+  frame can still add cuts for another plane. See
+  [event handling and projected contours](./7-display-migration.md#work-with-projected-contours).
 - **A contour of a contour set has the plane of its points.** The Contour
   representation makes an annotation for each contour of a contour set
   (`PlanarFreehandContourSegmentationTool`). Its `metadata.viewPlaneNormal`
@@ -4183,12 +4211,10 @@ viewport.getDisplaySetAppearance();
     they fill. A viewport cuts again when its plane changes (a rotation,
     another orientation, another volume, 150 ms after the last change).
     Viewports of one plane share the cut.
-  - A scroll shows the cut of the next slice from that cut, with no new task:
-    the cut of a slice is a set of locked `PlanarFreehandContourSegmentationTool`
-    annotations with the view reference of that slice, which exist while a
-    viewport shows that slice. They are not in the `annotationUIDsMap` of the
-    Contour representation, which holds the contours of the segmentation
-    only.
+  - Scrolling can reuse the projection on the next slice of the same
+    plane. Its cuts live in the renderer. The stored contour
+    `annotationUIDsMap` contains only the segmentation's source contours.
+    A projected cut never becomes a stored annotation automatically.
   - The contours of a segment that lie in the plane of the viewport are drawn
     as they are and not cut, so a pane never draws a cut over them. A 3D
     viewport is not cut.
@@ -4215,46 +4241,14 @@ viewport.getDisplaySetAppearance();
     fires nothing. A viewport in the plane of the contours needs no cut: it
     is complete when the representation has rendered on it, and fires once
     then with no segment index.
-    `segmentation.getContourCutsState(viewportId, segmentationId)` (new)
+    `segmentation.getContourCutsState(viewport, segmentationId)`
     gives `'pending'` or `'complete'` at any time, so a caller that
     subscribes late asks it first. `SEGMENTATION_RENDERED`
     fires before the cuts, as before, and `ANNOTATION_RENDERED` after each
     batch of them, with nothing that marks the last.
 
-  A wait for the cuts of a pane:
-
-  ```ts
-  function waitForContourCuts(viewportId, segmentationId) {
-    if (
-      segmentation.getContourCutsState(viewportId, segmentationId) ===
-      'complete'
-    ) {
-      return Promise.resolve();
-    }
-
-    return new Promise((resolve) => {
-      const onCompleted = (evt) => {
-        const { detail } = evt;
-
-        if (
-          detail.viewportId === viewportId &&
-          detail.segmentationId === segmentationId
-        ) {
-          eventTarget.removeEventListener(
-            Enums.Events.SEGMENTATION_CONTOUR_CUTS_COMPLETED,
-            onCompleted
-          );
-          resolve(detail);
-        }
-      };
-
-      eventTarget.addEventListener(
-        Enums.Events.SEGMENTATION_CONTOUR_CUTS_COMPLETED,
-        onCompleted
-      );
-    });
-  }
-  ```
+  [Observe completion](./7-display-migration.md#work-with-projected-contours)
+  on the actual viewport. When the viewport goes away, unsubscribe.
 
   The contours of an RTSTRUCT of 31 structures (2,265 contours) show their
   first cut in the sagittal and coronal panes about 1.8 s after the
@@ -4262,35 +4256,11 @@ viewport.getDisplaySetAppearance();
   polySeg worker of the default, in Chrome on a recent Mac; before, the cut
   came for every structure at once after 18.6 s.
 
-  In 5.x the cut was tried only when the viewport had status `RENDERED` at the
-  draw of the representation, which a next planar viewport never has at that
-  moment, and the conversion read the contours from annotations that the
-  first viewport to draw the set had not made yet: no cut and no message. On
-  a viewport where it ran, the annotations of the cut of every slice replaced
-  the contours of the segment in `annotationUIDsMap`:
-
-  ```ts
-  // 5.x: after a cut, the set of a segment could hold the cut annotations of a
-  // sagittal pane in place of the contours of the RTSTRUCT
-  const { annotationUIDsMap } = segmentation.representationData.Contour;
-  annotationUIDsMap.get(segmentIndex);
-
-  // 6.0: the set holds the contours of the segment; the cut on a viewport is
-  // its annotations of the segmentation with the view plane normal of the
-  // viewport
-  annotation.state
-    .getAnnotations('PlanarFreehandContourSegmentationTool', viewport.element)
-    .filter(
-      (contour) =>
-        contour.data.segmentation.segmentationId === segmentationId &&
-        Math.abs(
-          vec3.dot(
-            contour.metadata.viewPlaneNormal,
-            viewport.getViewReference().viewPlaneNormal
-          )
-        ) > 0.999
-    );
-  ```
+  In 5.x a generated cut could replace the source UID set for a segment.
+  In 6.0 the stored UID set stays intact. Neither the set nor an annotation
+  query gives the exact cuts on screen. See
+  [explicit conversion](./7-display-migration.md#work-with-projected-contours)
+  to compute new geometry for another use.
 
 - **polySeg converts in one instance of its worker by default, and an
   application can ask for more.** `registerPolySegWorker`, which the polySeg
@@ -4321,7 +4291,24 @@ viewport.getDisplaySetAppearance();
   cornerstoneTools.init({ addons: { polySeg } });
   ```
 
-  `@icr/polyseg-wasm` prints `icrPlanarContourToClosedSurfaceConversion ...
+  **PolySeg package change.** The add-on now depends on
+  `@cornerstonejs/polyseg-wasm`. If you only use the add-on, keep its import
+  and remove any explicit installation of `@icr/polyseg-wasm` that you no
+  longer need. If you call the low-level converters directly, replace the
+  ICR dependency with `@cornerstonejs/polyseg-wasm` at the same version as
+  your other Cornerstone packages. The 6.0 codemod updates literal imports
+  including `/js` and `/wasm`. Update your package manifest, lockfile and
+  bundler configuration separately.
+
+  ```ts
+  import PolySeg from '@cornerstonejs/polyseg-wasm';
+
+  const polySeg = new PolySeg();
+  await polySeg.initialize();
+  const mesh = polySeg.instance.convertContourRoiToSurface(points, counts);
+  ```
+
+  The native converter prints `icrPlanarContourToClosedSurfaceConversion ...
 GetSpacingBetweenLines: Contour spacing is not consistent` for a structure
   whose contours have a gap along their normal: a structure of two parts,
   such as a PTV that holds two targets. It is noise. The surface goes through
@@ -4689,6 +4676,15 @@ is one, see [Functions of the core package](./3-api-map.md#functions-of-the-core
   });
   ```
 
+- **Empty rendering pool slots no longer reserve WebGL contexts.** A slot
+  acquires a context when used. Call `renderingEngine.destroy()` when the
+  engine is no longer needed. It releases its private contexts through
+  `WEBGL_lose_context` where available. Safari on iPhone and iPad can
+  still count a released context and evict a live one. If another window
+  has released a context, Cornerstone requests restoration once during
+  the existing two-second wait. The restored panes redraw their current
+  view. The pool size still limits concurrency.
+
 - **The capability profile measures what only a draw needs at its first
   use.** `init()` opens one WebGL2 context for `getRenderingCapabilities()`
   (WebGL2, the size limits, the renderer string) and releases it. The texture
@@ -4706,10 +4702,8 @@ is one, see [Functions of the core package](./3-api-map.md#functions-of-the-core
   that is made once for the image ids of the stack and of the labelmap, and
   made again when one of them changes (another stack, a labelmap image added
   to or taken from a layer, the segmentation removed); a scroll looks its
-  image up. The display no longer calls
-  `segmentation.state.updateLabelmapSegmentationImageReferences` at each
-  image, and that function, which gives the same answer, finds the labelmap
-  images on the plane of the image without checking the others. With a
+  image up. The renderer maintains this mapping. Remove calls to
+  `segmentation.state.updateLabelmapSegmentationImageReferences`. With a
   labelmap of 300 images, a step of a scroll read the metadata 4,503 times
   and checked 300 references; it reads 18 times and checks one, as with a
   labelmap of 10 images. A scroll of a stack of 300 images of 512 by 512
@@ -4856,10 +4850,9 @@ is one, see [Functions of the core package](./3-api-map.md#functions-of-the-core
   `clearSegmentValue` took its last voxel, a segment came as soon as it was
   made active, and a labelmap added without a segment list gave none. A 5.x
   application that read a segment from this call after an undo now finds it
-  gone; read `segmentation.segments` for the list. The voxels of a brush
-  preview (index 255) are left out unless the segmentation has a segment 255,
-  as in 5.x. Each call reads
-  the voxels, also after a write that fired no `SEGMENTATION_DATA_MODIFIED`:
+  gone. Read `segmentation.segments` for the list. Brush previews are
+  separate from committed voxels. Label 255 is available for a segment.
+  Each call reads the voxels, even after an unannounced write. The cost was
   about 20 ms for a labelmap of 512 x 512 x 300 voxels, where 5.x kept the
   answer until the next `SEGMENTATION_DATA_MODIFIED`. Keep the answer for a
   loop rather than calling it on each step. A brush stroke costs what it

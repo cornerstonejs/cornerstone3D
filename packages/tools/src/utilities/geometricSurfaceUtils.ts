@@ -142,55 +142,31 @@ export function checkStandardBasis(
 }
 
 /**
- * Rotates a single point around a given origin using a rotation matrix
- * @param point - Array of 3 numbers representing a point [x,y,z]
- * @param origin - Array of 3 numbers representing the rotation origin [x,y,z]
- * @param rotationMatrix - Array of 9 numbers representing the rotation matrix
- * @returns Rotated point as an array of 3 numbers
- */
-function rotatePoint(
-  point: number[],
-  origin: number[],
-  rotationMatrix: number[]
-): number[] {
-  const x = point[0] - origin[0];
-  const y = point[1] - origin[1];
-  const z = point[2] - origin[2];
-  return [
-    rotationMatrix[0] * x +
-      rotationMatrix[1] * y +
-      rotationMatrix[2] * z +
-      origin[0],
-    rotationMatrix[3] * x +
-      rotationMatrix[4] * y +
-      rotationMatrix[5] * z +
-      origin[1],
-    rotationMatrix[6] * x +
-      rotationMatrix[7] * y +
-      rotationMatrix[8] * z +
-      origin[2],
-  ];
-}
-
-/**
  * Rotates an array of points around a given origin using a rotation matrix
  * @param rotationMatrix - Array of 9 numbers representing the rotation matrix
  * @param origin - Array of 3 numbers representing the rotation origin [x,y,z]
  * @param points - Array of points in format [x1,y1,z1,x2,y2,z2,...]
  * @returns Array of rotated points in the same format as input
- * @throws {Error} If any input array is invalid
  */
 export function rotatePoints(
   rotationMatrix: number[],
   origin: number[],
-  points: number[]
+  points: ArrayLike<number>
 ): number[] {
-  const rotatedPoints: number[] = [];
-  for (let i = 0; i < points.length; i += 3) {
-    const point = points.slice(i, i + 3);
-    const rotated = rotatePoint(point, origin, rotationMatrix);
-    rotatedPoints.push(...rotated);
+  // PolySeg passes a flat Float32Array. Read triples in place and keep
+  // the transformed coordinates at the original JavaScript precision.
+  const rotated: number[] = [];
+  const [ox, oy, oz] = origin;
+  const [a, b, c, d, e, f, g, h, i] = rotationMatrix;
+  for (let k = 0; k < points.length; k += 3) {
+    const x = points[k] - ox;
+    const y = points[k + 1] - oy;
+    const z = points[k + 2] - oz;
+    rotated.push(
+      a * x + b * y + c * z + ox,
+      d * x + e * y + f * z + oy,
+      g * x + h * y + i * z + oz
+    );
   }
-
-  return rotatedPoints;
+  return rotated;
 }

@@ -175,26 +175,38 @@ function volumeFootprint(
   };
 }
 
+// worldToCanvas returns CSS coordinates. vtk.js fits the same world height
+// to the whole target and centers it, even at fractional pixel ratios.
+function deviceFootprint(rect: Footprint, pixels: Pixels): Footprint {
+  const scale = pixels.height / HEIGHT;
+  const left = (pixels.width - WIDTH * scale) / 2;
+  return {
+    left: rect.left * scale + left,
+    right: rect.right * scale + left,
+    top: rect.top * scale,
+    bottom: rect.bottom * scale,
+  };
+}
+
 /**
- * The pixel rows (and, unless `rowsOnly`, columns) that an edge of the
+ * The CSS pixel rows (and, unless `rowsOnly`, columns) that an edge of the
  * footprint covers in part while their centre lies outside it: the lines that
  * this test is about.
  */
 function partlyCoveredOutsideLines(
   footprint: Footprint,
-  pixels: Pixels,
   rowsOnly = false
 ): string[] {
   const lines: string[] = [];
   const fraction = (value: number) => value - Math.floor(value);
   const edges: Array<[string, number, boolean, number]> = [
-    ['row', footprint.top, true, pixels.height],
-    ['row', footprint.bottom, false, pixels.height],
+    ['row', footprint.top, true, HEIGHT],
+    ['row', footprint.bottom, false, HEIGHT],
     ...(rowsOnly
       ? []
       : ([
-          ['column', footprint.left, true, pixels.width],
-          ['column', footprint.right, false, pixels.width],
+          ['column', footprint.left, true, WIDTH],
+          ['column', footprint.right, false, WIDTH],
         ] as Array<[string, number, boolean, number]>)),
   ];
 
@@ -234,11 +246,12 @@ function isOutside(
  */
 function expectOutsideToShow(
   pixels: Pixels,
-  footprint: Footprint,
+  cssBounds: Footprint,
   expected: (x: number, y: number) => number,
   label: string,
   rowsOnly = false
 ): void {
+  const footprint = deviceFootprint(cssBounds, pixels);
   const differing: string[] = [];
   let count = 0;
 
@@ -274,11 +287,12 @@ function expectOutsideToShow(
  */
 function expectDataInEdgeLines(
   pixels: Pixels,
-  footprint: Footprint,
+  cssBounds: Footprint,
   background: number,
   label: string,
   columns = false
 ): void {
+  const footprint = deviceFootprint(cssBounds, pixels);
   const firstRow = Math.ceil(footprint.top);
   const lastRow = Math.floor(footprint.bottom) - 1;
   const firstColumn = Math.max(0, Math.ceil(footprint.left));
@@ -356,7 +370,7 @@ describe('The GPU volume slice path at the edge of the volume', () => {
       const footprint = volumeFootprint(viewport, volumeIdOf(displaySetId));
 
       expect(
-        partlyCoveredOutsideLines(footprint, pixels, true),
+        partlyCoveredOutsideLines(footprint, true),
         `edge lines of the footprint ${JSON.stringify(footprint)}`
       ).toEqual(['row 77', 'row 223']);
       expectOutsideToShow(pixels, footprint, () => 255, slab.name);
@@ -377,7 +391,7 @@ describe('The GPU volume slice path at the edge of the volume', () => {
     const footprint = volumeFootprint(viewport, volumeIdOf(displaySetId));
 
     expect(
-      partlyCoveredOutsideLines(footprint, pixels),
+      partlyCoveredOutsideLines(footprint),
       `edge lines of the footprint ${JSON.stringify(footprint)}`
     ).toEqual(['column 10', 'column 289']);
     expectOutsideToShow(pixels, footprint, () => 255, 'axial MIP');
@@ -406,7 +420,7 @@ describe('The GPU volume slice path at the edge of the volume', () => {
     const footprint = volumeFootprint(viewport, volumeIdOf(displaySetId));
 
     expect(
-      partlyCoveredOutsideLines(footprint, pixels, true),
+      partlyCoveredOutsideLines(footprint, true),
       `edge lines of the footprint ${JSON.stringify(footprint)}`
     ).toEqual(['row 97', 'row 203']);
     expectOutsideToShow(pixels, footprint, () => 255, 'oblique MIP', true);
@@ -465,7 +479,7 @@ describe('The GPU volume slice path at the edge of the volume', () => {
       `overlay ${JSON.stringify(overlayFootprint)} inside the source ${JSON.stringify(sourceFootprint)}`
     ).toBe(true);
     expect(
-      partlyCoveredOutsideLines(overlayFootprint, withOverlay),
+      partlyCoveredOutsideLines(overlayFootprint),
       `edge lines of the overlay ${JSON.stringify(overlayFootprint)}`
     ).toEqual(['row 124', 'row 223', 'column 192']);
     expectOutsideToShow(

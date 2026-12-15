@@ -1,6 +1,8 @@
+import { allRecords } from './stateManagement/annotation/annotationIndex';
+import { removeRecords } from './stateManagement/annotation/removeRecords';
+import { initializeScope } from './display/settings';
 import { resetDisplay } from './display';
 import { eventTarget, Enums } from '@cornerstonejs/core';
-import { removeAllAnnotations } from './stateManagement/annotation/annotationState';
 import { Events as TOOLS_EVENTS } from './enums';
 import { addEnabledElement, removeEnabledElement } from './store';
 import { resetCornerstoneToolsState } from './store/state';
@@ -37,6 +39,7 @@ export function init(defaultConfiguration = {} as Config): void {
     return;
   }
 
+  initializeScope(defaultConfiguration.display?.scope);
   registerBuiltInSegmentationRepresentationDisplays();
   setConfig(defaultConfiguration);
 
@@ -66,7 +69,7 @@ export function destroy(): void {
   resetCornerstoneToolsState();
 
   // remove all annotation.
-  removeAllAnnotations();
+  removeRecords(allRecords());
   const segmentationStateManager = defaultSegmentationStateManager;
   segmentationStateManager.resetState();
   resetDisplay();

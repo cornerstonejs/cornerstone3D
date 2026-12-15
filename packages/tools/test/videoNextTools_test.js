@@ -1,11 +1,15 @@
 import * as cornerstone3D from '@cornerstonejs/core';
 import * as csTools3d from '../src/index';
 import * as testUtils from '../../../utils/test/testUtils';
-import { performMouseDownAndUp } from '../../../utils/test/testUtilsMouseEvents';
+import {
+  createWheelEvent,
+  performMouseDownAndUp,
+} from '../../../utils/test/testUtilsMouseEvents';
 import {
   TEST_VIDEO,
   addTestVideoMetadata,
   animationFrames,
+  referenceVideoFrame,
   waitFor,
 } from '../../../utils/test/testUtilsVideo';
 
@@ -100,17 +104,16 @@ async function clickProbe(viewport, canvasPoint) {
   await performMouseDownAndUp(element, down, up);
   await waitFor(
     () =>
-      Object.values(probeOf(element)?.data.cachedStats ?? {})[0]?.value !==
-      undefined,
+      Object.values(probeOf()?.data.cachedStats ?? {})[0]?.value !== undefined,
     2000
   ).catch(() => undefined);
 
-  return probeOf(element);
+  return probeOf();
 }
 
-/** The probe annotation of an element. */
-function probeOf(element) {
-  return annotation.state.getAnnotations(ProbeTool.toolName, element)?.[0];
+/** The single probe annotation in this test. */
+function probeOf() {
+  return annotation.state.getAnnotations({ toolName: ProbeTool.toolName })?.[0];
 }
 
 /** The centre of the drawn probe of an element. */
@@ -162,8 +165,15 @@ describe('Tools on a direct next video viewport -- ', () => {
     nextProbe.data.handles.points[0].forEach((value, axis) =>
       expect(value).toBeCloseTo(LEGACY_PROBE_POINT[axis], 0)
     );
-    expect(LEGACY_PROBE_STATS.value).toBeDefined();
-    expect(nextStats.value).toEqual(LEGACY_PROBE_STATS.value);
+    const frame = await referenceVideoFrame(videoUrl, 6);
+    const offset = (world[1] * TEST_VIDEO.width + world[0]) * 4;
+    const rgb = Array.from(frame.slice(offset, offset + 3));
+    expect(nextStats.value).toEqual(rgb);
+    rgb.forEach((value, i) =>
+      expect(Math.abs(value - LEGACY_PROBE_STATS.value[i])).toBeLessThanOrEqual(
+        4
+      )
+    );
     expect(nextStats.index).toEqual(LEGACY_PROBE_STATS.index);
   }, 15000);
 
@@ -395,10 +405,10 @@ describe('ZoomTool on a direct next video viewport -- ', () => {
 
     for (let step = 0; step < steps; step++) {
       element.dispatchEvent(
-        new WheelEvent('wheel', {
+        createWheelEvent({
           clientX: Math.round(rect.left + canvasPoint[0]),
           clientY: Math.round(rect.top + canvasPoint[1]),
-          deltaY: zoomIn ? 100 : -100,
+          deltaY: zoomIn ? -100 : 100,
           bubbles: true,
           cancelable: true,
         })

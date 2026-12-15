@@ -1,7 +1,6 @@
 import { utilities, type Types } from '@cornerstonejs/core';
 import type { ContourSegmentationAnnotation as Contour } from '../../types';
 import type { SegmentTarget } from '../../display/types';
-import { getChildAnnotations } from '../../stateManagement/annotation/annotationState';
 import { contourPlane } from './contourPlanes';
 import {
   applyBoolean,
@@ -21,8 +20,7 @@ type Plane = {
 function groupByPlane(a: Contour[], b: Contour[]) {
   const planes = new Map<string, Plane>();
   const collect = (annotation: Contour, key: 'a' | 'b') => {
-    if (annotation.parentAnnotationUID || !annotation.data.contour.closed)
-      return;
+    if (!annotation.data.contour.closed) return;
     const chart = contourPlane(annotation);
     if (!chart) return;
     let plane = planes.get(chart.key);
@@ -48,8 +46,8 @@ function polygons(
 ): PolygonWithHoles[] {
   return roots.map((annotation) => ({
     outer: annotation.data.contour.polyline.map(project),
-    holes: getChildAnnotations(annotation).map((hole) =>
-      (hole as Contour).data.contour.polyline.map(project)
+    holes: annotation.data.contour.holes?.map((hole) =>
+      hole.polyline.map(project)
     ),
   }));
 }
@@ -58,21 +56,24 @@ function record(
   plane: Plane,
   points: Types.Point2[],
   target: SegmentTarget,
-  parent?: Contour
+  holes?: Types.Point2[][]
 ): Contour {
   const uid = utilities.uuidv4();
-  const windingDirection = parent ? -1 : 1;
+  const windingDirection = 1;
   if (getWindingDirection(points) !== windingDirection)
     points = points.slice().reverse();
-  if (parent) (parent.childAnnotationUIDs ??= []).push(uid);
   return {
     annotationUID: uid,
-    parentAnnotationUID: parent?.annotationUID,
     data: {
       segmentation: { ...target },
       contour: {
         closed: true,
         polyline: points.map(plane.chart.world),
+        ...(holes?.length && {
+          holes: holes.map((points) => ({
+            polyline: points.map(plane.chart.world),
+          })),
+        }),
         windingDirection,
       },
       handles: { points: [] },
@@ -111,10 +112,7 @@ export function combineContours(
       removed.push(...plane[replace]);
     }
     for (const { outer, holes } of result) {
-      const parent = record(plane, outer, target);
-      added.push(parent);
-      for (const hole of holes ?? [])
-        added.push(record(plane, hole, target, parent));
+      added.push(record(plane, outer, target, holes));
     }
   }
   return { removed, added };

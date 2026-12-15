@@ -4,7 +4,11 @@ import type { Annotation } from '../../types';
 import { Events } from '../../enums';
 import { check } from '../../display/evaluation';
 import { trackInteraction } from '../../display/interactions';
-import { getEntry, isCurrent, rejectChange } from '../../display/targets';
+import {
+  getEntry,
+  isCurrent,
+  rejectChange,
+} from '../../stateManagement/records';
 import { getActiveSegmentation } from '../../stateManagement/segmentation/getActiveSegmentation';
 import { getActiveSegmentIndex } from '../../stateManagement/segmentation/getActiveSegmentIndex';
 import { removeAnnotation } from '../../stateManagement/annotation/annotationState';
@@ -69,6 +73,7 @@ export function trackStroke(
   const done = trackInteraction({
     entry,
     viewport,
+    dimensionGroupNumber: group,
     cancel: () => removeAnnotation(annotation.annotationUID),
   });
   eventTarget.addEventListener(Events.ANNOTATION_REMOVED, removed);

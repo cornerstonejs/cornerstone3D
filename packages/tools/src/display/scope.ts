@@ -8,14 +8,17 @@ import type { Types } from '@cornerstonejs/core';
 import type { Annotation } from '../types/AnnotationTypes';
 import type { Segmentation } from '../types/SegmentationStateTypes';
 import { labelmapReferenceGroups } from '../stateManagement/segmentation/labelmapModel/labelmapFrames';
-import { scopeFor, scopeResolver } from './settings';
+import { scopeFor, whereFor } from './settings';
+import { scopeResolver } from './scopeRules';
 import type {
   DisplayDecision,
   ScopeKind,
   ScopePlace,
   ScopeResolver,
+  SourceRules,
+  FindingKind,
 } from './types';
-import { allowed, refused } from './targets';
+import { allowed, refused } from '../stateManagement/records';
 
 type Viewport = Types.IViewport;
 type Place = ScopePlace & { syntheticFrame?: boolean };
@@ -25,7 +28,14 @@ export type ScopeContext = {
   sources: Source[];
   reference: Types.ViewReference;
   group?: number;
-  values: Map<string, ReturnType<ScopeResolver>[]>;
+  values: Map<string, Map<string, ReturnType<ScopeResolver>>>;
+  rules?: Map<SourceRules, [string, unknown][]>;
+  places?: Partial<
+    Record<
+      ScopeKind,
+      Map<string, { place: ScopePlace; result: DisplayDecision }>
+    >
+  >;
 };
 
 function descriptor(id: string) {
@@ -178,15 +188,30 @@ function publicPlace(place: ScopePlace): ScopePlace {
   };
 }
 
+function resolvedValue(
+  context: ScopeContext,
+  key: string,
+  place: ScopePlace,
+  resolve: ScopeResolver
+) {
+  let values = context.values.get(key);
+  if (!values) context.values.set(key, (values = new Map()));
+  const source = publicPlace(place);
+  const id = JSON.stringify(source);
+  if (!values.has(id)) values.set(id, resolve(source));
+  return values.get(id);
+}
+
 function matchesKey(
   context: ScopeContext,
   key: string,
+  setting: unknown,
   item: Place,
   source: Source,
-  same: boolean,
+  same: boolean | undefined,
   group?: number
 ) {
-  if (key === 'displaySet') return same;
+  if (key === 'displaySet') return same !== false;
   if (key === 'dimensionGroup') {
     return (
       item.dimensionGroupNumber == null ||
@@ -194,29 +219,54 @@ function matchesKey(
       item.dimensionGroupNumber === group
     );
   }
-  const resolve = scopeResolver(key);
-  if (!resolve) return false;
-  const value = resolve(publicPlace(item));
-  if (value === undefined) return true;
-  let values = context.values.get(key);
-  if (!values) {
-    values = context.sources.map((s) => resolve(publicPlace(s)));
-    context.values.set(key, values);
+  const rule = scopeResolver(key);
+  if (typeof rule === 'function') {
+    const value = resolvedValue(context, key, item, rule);
+    return value != null && value === resolvedValue(context, key, source, rule);
   }
-  // A static fusion partner cannot stand in for the other series. Only
-  // a pane where no source provides the key leaves the item unrestricted.
   return (
-    values.every((v) => v === undefined) ||
-    value === values[context.sources.indexOf(source)]
+    !!rule &&
+    'matches' in rule &&
+    rule.matches(
+      {
+        reference: publicPlace(item),
+        target: publicPlace(source),
+        sameSource: same,
+      },
+      setting
+    ) === true
   );
+}
+
+function excluded(scopeKey: string): DisplayDecision {
+  return { allowed: false, reason: 'scope', scopeKey };
+}
+
+export function matchRecord(
+  context: ScopeContext,
+  kind: FindingKind,
+  record: unknown
+): DisplayDecision {
+  const conditions = whereFor(context.viewport);
+  if (conditions)
+    for (const [key, value] of Object.entries(conditions)) {
+      const rule = scopeResolver(key);
+      if (!rule || typeof rule === 'function' || 'matches' in rule)
+        return excluded(key);
+      const test = rule[kind] as (record: unknown, value: unknown) => boolean;
+      if (test && (!record || test(record, value) !== true))
+        return excluded(key);
+    }
+  return allowed;
 }
 
 export function matchPlace(
   context: ScopeContext,
   kind: ScopeKind,
   place: ScopePlace,
-  keys = scopeFor(context.viewport, kind),
-  maskGroups?: string[][]
+  rules: SourceRules = scopeFor(context.viewport, kind),
+  maskGroups?: string[][],
+  sharedMask = false
 ): DisplayDecision {
   const { viewport, sources } = context;
   const ids = sourceIds(place);
@@ -225,7 +275,13 @@ export function matchPlace(
       ? undefined
       : imagePlane(place.referencedImageId);
   const candidates = ids.size ? ids : [undefined];
-  let frameMatches = false;
+  const entries = (context.rules ??= new Map());
+  let keys = entries.get(rules);
+  if (!keys) {
+    keys = Object.entries(rules);
+    entries.set(rules, keys);
+  }
+  let failed: string;
   for (const displaySetId of candidates) {
     const set = descriptor(displaySetId);
     const volumeId = place.volumeId ?? set?.volumeId;
@@ -237,7 +293,7 @@ export function matchPlace(
       volume?.metadata?.FrameOfReferenceUID ??
       plane?.frameOfReferenceUID;
     const item = {
-      ...publicPlace(place),
+      referencedImageId: place.referencedImageId,
       displaySetId,
       volumeId,
       FrameOfReferenceUID: frame,
@@ -245,14 +301,18 @@ export function matchPlace(
         viewport.type === 'video'
           ? undefined
           : (place.dimensionGroupNumber ??
-            (kind === 'labelmap'
+            (sharedMask
               ? undefined
               : utilities.getImageDimensionGroup(
                   set?.imageIds,
                   place.referencedImageId
                 ))),
     };
-    const own = sources.find((source) => sameSource(item, source));
+    const single = sources.length === 1;
+    const direct = single && sameSource(item, sources[0]);
+    const own = single
+      ? direct && sources[0]
+      : sources.find((source) => sameSource(item, source));
     // The ungrouped CT in a fusion cannot make every PET group match.
     const group =
       own?.dimensionGroupNumber ??
@@ -267,7 +327,7 @@ export function matchPlace(
       item.referencedImageId = maskGroups[phase - 1]?.[0];
     }
     for (const source of sources) {
-      const same = sameSource(item, source);
+      const same = single && !maskGroups ? direct : sameSource(item, source);
       const synthetic =
         source.syntheticFrame ||
         (plane &&
@@ -281,17 +341,34 @@ export function matchPlace(
         frame !== source.FrameOfReferenceUID
       )
         continue;
-      frameMatches = true;
-      if (maskGroups && !item.referencedImageId) continue;
-      if (
-        keys.every((key) =>
-          matchesKey(context, key, item, source, same !== false, group)
-        )
-      )
-        return allowed;
+      if (maskGroups && !item.referencedImageId) {
+        failed = 'dimensionGroup';
+        continue;
+      }
+      // Each candidate has to satisfy the *whole* rule. For a phase-specific
+      // finding, a static fusion partner cannot stand in for its own series.
+      let mismatch: string;
+      for (const [key, value] of keys) {
+        if (
+          !matchesKey(
+            context,
+            key,
+            value,
+            item,
+            source,
+            same,
+            group ?? source.dimensionGroupNumber
+          )
+        ) {
+          mismatch = key;
+          break;
+        }
+      }
+      if (!mismatch) return allowed;
+      failed ??= mismatch;
     }
   }
-  return refused(frameMatches ? 'scope' : 'frameOfReference');
+  return failed ? excluded(failed) : refused('frameOfReference');
 }
 
 /** A display scope may deliberately show another phase or series.
@@ -327,24 +404,38 @@ export function atContourSource(
     )
       return false;
   }
-  const keys = scopeFor(context.viewport, 'contour');
-  return matchPlace(
-    context,
-    'contour',
-    place,
-    keys.includes('displaySet') && keys.includes('dimensionGroup')
-      ? keys
-      : ['displaySet', 'dimensionGroup', ...keys]
-  ).allowed;
+  const rules = scopeFor(context.viewport, 'segmentation');
+  return matchPlace(context, 'segmentation', place, {
+    ...rules,
+    displaySet: 'same',
+    dimensionGroup: 'same',
+  }).allowed;
 }
 
 export function matchAnnotation(context: ScopeContext, annotation: Annotation) {
   if (annotation.data?.isCanvasAnnotation) return allowed;
-  return matchPlace(
-    context,
-    annotation.data?.segmentation ? 'contour' : 'measurement',
-    annotation.metadata ?? {}
-  );
+  // One pane often displays thousands of annotations anchored to just
+  // a handful of source images. Reuse the source decision for this pass
+  // only. Record filters, the eye and the spatial test remain per drawing.
+  const kind = annotation.data?.segmentation ? 'segmentation' : 'annotation';
+  const place: ScopePlace = annotation.metadata ?? {};
+  const references = (context.places ??= {});
+  const sources = (references[kind] ??= new Map());
+  const key =
+    place.referencedImageId ?? place.volumeId ?? place.displaySetId ?? '';
+  const cached = sources.get(key);
+  if (
+    cached &&
+    cached.place.displaySetId === place.displaySetId &&
+    cached.place.referencedImageId === place.referencedImageId &&
+    cached.place.volumeId === place.volumeId &&
+    cached.place.FrameOfReferenceUID === place.FrameOfReferenceUID &&
+    cached.place.dimensionGroupNumber === place.dimensionGroupNumber
+  )
+    return cached.result;
+  const result = matchPlace(context, kind, place);
+  sources.set(key, { place, result });
+  return result;
 }
 
 export function segmentationPlace(segmentation: Segmentation): ScopePlace {
@@ -379,31 +470,26 @@ export function segmentationPlace(segmentation: Segmentation): ScopePlace {
   };
 }
 
+/** The origin of the data, rather than its current rendering, determines
+ * whether the segmentation belongs to this pane. Static masks have no phase. */
 export function matchSegmentation(
   context: ScopeContext,
-  segmentation: Segmentation,
-  contour = false
+  segmentation: Segmentation
 ) {
   const place = segmentationPlace(segmentation);
-  // A contour collection can receive its first contour at a new phase.
-  // Each individual contour is checked separately with its own reference.
-  if (
-    segmentation.sourceRepresentation
-      ? segmentation.sourceRepresentation !== 'Labelmap'
-      : contour || !segmentation.representationData.Labelmap
-  ) {
-    const frame = place.FrameOfReferenceUID;
-    return !frame ||
-      context.sources.some(
-        (s) => !s.FrameOfReferenceUID || s.FrameOfReferenceUID === frame
-      )
-      ? allowed
-      : refused('frameOfReference');
-  }
-  const keys = scopeFor(context.viewport, 'labelmap');
   const map = segmentation.representationData.Labelmap;
-  const groups = labelmapReferenceGroups(
-    map?.labelmaps?.[map.primaryLabelmapId]
+  const mask = segmentation.sourceRepresentation
+    ? segmentation.sourceRepresentation === 'Labelmap'
+    : !!map;
+  const groups = mask
+    ? labelmapReferenceGroups(map?.labelmaps?.[map.primaryLabelmapId])
+    : undefined;
+  return matchPlace(
+    context,
+    'segmentation',
+    place,
+    scopeFor(context.viewport, 'segmentation'),
+    groups,
+    mask
   );
-  return matchPlace(context, 'labelmap', place, keys, groups);
 }

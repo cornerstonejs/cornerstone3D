@@ -1,5 +1,6 @@
 import { cache, utilities } from '@cornerstonejs/core';
 import type { Types } from '@cornerstonejs/core';
+import { MaskDelta } from '../utilities/segmentation/maskDelta';
 import { getDynamicLabelmapDimensionGroup } from '../stateManagement/segmentation/labelmapModel/dynamicLabelmapVolume';
 
 type Pixels = Types.IVoxelManager<number>;
@@ -13,12 +14,18 @@ let nextOrder = 0;
  * A stack and a volume may address the same pixels at different offsets. */
 class Layer {
   private sources = new Set<Source>();
-  private top = new Map<number, Source>();
+  // Most masks have a single writer. The stroke map already contains
+  // everything the renderer needs until two writers share this sampler.
+  private single?: Source;
+  private top?: Map<number, Source>;
+  // A brush on top of a prediction must not expand millions of mask voxels
+  // into the sparse stroke index. Keep dense sources separate on overlap.
+  private masks?: Set<Source>;
   private dispose: () => void;
 
   constructor(private pixels: Pixels) {
     const read = (index: number) => {
-      const source = this.top.get(index);
+      const source = this.sourceAt(index);
       if (source?.draft.backgroundOnly && pixels.getAtIndex(index))
         return pixels.getAtIndex(index);
       return (
@@ -32,7 +39,30 @@ class Layer {
       _getScalarData: () => {
         const Scalar = pixels.getConstructor();
         const values = new Scalar(pixels.getScalarDataLength());
-        for (let i = 0; i < values.length; i++) values[i] = read(i);
+        const data = pixels.getWritableScalarData?.();
+        if (data) {
+          values.set(data);
+          if (this.single) {
+            const { draft, offset } = this.single;
+            if (draft.changes instanceof MaskDelta && !draft.backgroundOnly) {
+              draft.changes.project(values, offset);
+            } else {
+              this.visit(this.single, (index, value) => {
+                if (!draft.backgroundOnly || !data[index])
+                  values[index] = value;
+              });
+            }
+          } else {
+            this.masks?.forEach((source) =>
+              this.visit(source, (index) => {
+                values[index] = read(index);
+              })
+            );
+            for (const index of this.top.keys()) values[index] = read(index);
+          }
+        } else {
+          for (let i = 0; i < values.length; i++) values[i] = read(i);
+        }
         return values;
       },
     });
@@ -40,30 +70,81 @@ class Layer {
     layers.set(pixels, this);
   }
 
+  /** A volume stroke may also feed many cached slice images. Limit each
+   * slice to its own offset range, even when building the overlap index. */
+  private visit(source: Source, emit: (index: number, value: number) => void) {
+    const {
+      offset,
+      draft: { changes },
+    } = source;
+    const size = this.pixels.getScalarDataLength();
+    if (changes instanceof MaskDelta) {
+      changes.forEach(
+        (value, i) => emit(i - offset, value),
+        offset,
+        offset + size
+      );
+    } else if (size < changes.size) {
+      for (let i = 0; i < size; i++) {
+        const value = changes.get(i + offset);
+        if (value !== undefined) emit(i, value);
+      }
+    } else {
+      for (const [from, value] of changes) {
+        const i = from - offset;
+        if (i >= 0 && i < size) emit(i, value);
+      }
+    }
+  }
+
+  private sourceAt(index: number) {
+    if (this.single) return this.single;
+    let winner = this.top.get(index);
+    if (this.masks) {
+      for (const mask of this.masks) {
+        if (
+          (!winner || mask.draft.above(winner.draft)) &&
+          mask.draft.changes.has(index + mask.offset)
+        )
+          winner = mask;
+      }
+    }
+    return winner;
+  }
+
+  private index(source: Source) {
+    if (source.draft.changes instanceof MaskDelta) {
+      (this.masks ??= new Set()).add(source);
+    } else this.visit(source, (index) => this.changed(source, index));
+  }
+
   add(source: Source) {
     this.sources.add(source);
+    if (this.sources.size === 1) {
+      this.single = source;
+      return;
+    }
+    if (this.single) {
+      this.top = new Map();
+      const first = this.single;
+      this.single = undefined;
+      this.index(first);
+    }
+    this.index(source);
+  }
+
+  isSoleWriter(draft: DraftProjection) {
+    return this.single?.draft === draft;
   }
 
   owns(draft: DraftProjection, index: number) {
-    return this.top.get(index)?.draft === draft;
+    return this.sourceAt(index)?.draft === draft;
   }
 
   changed(source: Source, index: number) {
+    if (this.single) return;
     const prior = this.top.get(index);
-    if (source.draft.changes.has(index + source.offset)) {
-      if (!prior || source.draft.above(prior.draft))
-        this.top.set(index, source);
-    } else if (source === prior) {
-      this.reveal(index);
-    }
-  }
-
-  private reveal(index: number) {
-    this.top.delete(index);
-    for (const source of this.sources) {
-      if (source.draft.changes.has(index + source.offset))
-        this.changed(source, index);
-    }
+    if (!prior || source.draft.above(prior.draft)) this.top.set(index, source);
   }
 
   remove(source: Source) {
@@ -71,11 +152,23 @@ class Layer {
     if (!this.sources.size) {
       this.dispose();
       layers.delete(this.pixels);
+    } else if (this.sources.size === 1) {
+      this.single = this.sources.values().next().value;
+      this.top = undefined;
+      this.masks = undefined;
+    } else if (!this.masks?.delete(source)) {
+      this.visit(source, (index) => {
+        if (this.top.get(index) !== source) return;
+        this.top.delete(index);
+        for (const remaining of this.sources) {
+          if (
+            !(remaining.draft.changes instanceof MaskDelta) &&
+            remaining.draft.changes.has(index + remaining.offset)
+          )
+            this.changed(remaining, index);
+        }
+      });
     }
-  }
-
-  removeIndex(source: Source, index: number) {
-    if (this.sources.size && this.top.get(index) === source) this.reveal(index);
   }
 }
 
@@ -95,6 +188,7 @@ export class DraftProjection {
     { layer: Layer; source: Source }
   >();
   private readonly dirty = new Set<number>();
+  private readonly touched = new Set<number>();
   private readonly imageIds: string[];
   private readonly frameSize: number;
   private readonly frameIndex: number;
@@ -102,7 +196,7 @@ export class DraftProjection {
 
   constructor(
     private readonly pixels: Pixels,
-    readonly changes: ReadonlyMap<number, number>,
+    readonly changes: ReadonlyMap<number, number> | MaskDelta,
     private readonly volume?: Types.IImageVolume,
     imageId?: string,
     group?: number
@@ -118,46 +212,63 @@ export class DraftProjection {
         : -1;
   }
 
+  isSoleWriter() {
+    return layers.get(this.pixels)?.isSoleWriter(this) ?? false;
+  }
+
   owns(index: number) {
     return layers.get(this.pixels)?.owns(this, index) ?? false;
   }
 
-  private update(
-    pixels: Pixels,
-    index: number,
-    offset: number,
-    remove: boolean
-  ) {
+  private bind(pixels: Pixels, offset: number, index?: number) {
     if (!pixels) return;
-    let binding = this.bindings.get(pixels);
-    if (!binding) {
-      if (remove) return;
-      const layer = layers.get(pixels) ?? new Layer(pixels);
-      const source = { draft: this, offset };
-      layer.add(source);
-      binding = { layer, source };
-      this.bindings.set(pixels, binding);
+    const binding = this.bindings.get(pixels);
+    if (binding) {
+      if (index !== undefined)
+        binding.layer.changed(binding.source, index - offset);
+      return;
     }
-    const { layer, source } = binding;
-    if (remove) layer.removeIndex(source, index - offset);
-    else layer.changed(source, index - offset);
+    const layer = layers.get(pixels) ?? new Layer(pixels);
+    const source = { draft: this, offset };
+    layer.add(source);
+    this.bindings.set(pixels, { layer, source });
   }
 
-  changed(index: number, remove = false) {
-    this.update(this.pixels, index, 0, remove);
-    if (!this.volume) return;
-    const z =
-      this.frameIndex === -1
-        ? Math.floor(index / this.frameSize)
-        : this.frameIndex;
+  private slice(z: number, index?: number) {
+    this.touched.add(z);
     this.dirty.add(z);
     if (this.frameIndex !== -1) {
-      this.update(this.volumePixels, index, -z * this.frameSize, remove);
+      this.bind(this.volumePixels, -z * this.frameSize, index);
     } else if (this.imageIds[z]) {
       const frame = cache.getImage(this.imageIds[z])?.voxelManager as Pixels;
-      if (frame !== this.pixels)
-        this.update(frame, index, z * this.frameSize, remove);
+      if (frame !== this.pixels) this.bind(frame, z * this.frameSize, index);
     }
+  }
+
+  /** Attach a validated mask or a stroke reopened by Undo in one pass. */
+  open(slices?: ReadonlySet<number>) {
+    if (!this.changes.size) return;
+    this.bind(this.pixels, 0);
+    if (!this.volume) return;
+    if (this.frameIndex !== -1) this.slice(this.frameIndex);
+    else if (slices) for (const z of slices) this.slice(z);
+    else {
+      this.changes.forEach((_, index) => {
+        const z = Math.floor(index / this.frameSize);
+        if (!this.touched.has(z)) this.slice(z);
+      });
+    }
+  }
+
+  changed(index: number) {
+    this.bind(this.pixels, 0, index);
+    if (this.volume)
+      this.slice(
+        this.frameIndex === -1
+          ? Math.floor(index / this.frameSize)
+          : this.frameIndex,
+        index
+      );
   }
 
   flush() {
@@ -170,7 +281,8 @@ export class DraftProjection {
   close() {
     for (const { layer, source } of this.bindings.values())
       layer.remove(source);
-    for (const index of this.changes.keys()) this.changed(index, true);
+    for (const z of this.touched) this.dirty.add(z);
+    this.touched.clear();
     this.bindings.clear();
     this.flush();
   }

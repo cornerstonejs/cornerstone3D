@@ -91,10 +91,9 @@ describe('Rectangle ROI StartEnd Tool:', () => {
 
     const addEventListenerForAnnotationRendered = () => {
       element.addEventListener(csToolsEvents.ANNOTATION_RENDERED, () => {
-        const rectangleAnnotations = annotation.state.getAnnotations(
-          RectangleROIStartEndThresholdTool.toolName,
-          element
-        );
+        const rectangleAnnotations = annotation.state.getAnnotations({
+          toolName: RectangleROIStartEndThresholdTool.toolName,
+        });
         // Can successfully add rectangleROI to annotationManager
         expect(rectangleAnnotations).toBeDefined();
         expect(rectangleAnnotations.length).toBe(1);

@@ -42,9 +42,10 @@ marks **In the code** are removed when 6.0 is released.
   [For a coding agent](./4-upgrade-step-by-step.md#for-a-coding-agent), and
   looks up each legacy name in
   [Every legacy call and what replaces it](./3-api-map.md).
-- **Both** can first run the codemod `@cornerstonejs/cornerstone3d-6`, which
+- **Both** can first run the codemod `cornerstone-migrate`, which
   does the mechanical renames and rewrites and lists what it leaves. See
   [The codemod](./4-upgrade-step-by-step.md#the-codemod).
+- [Migrate a viewer from 5.x](./7-display-migration.md) covers behavior changes, event listeners, protected data and a worked migration.
 - **An application on a 6.0 beta** reads
   [From a 6.0 beta to 6.0](./5-from-a-6-beta.md): every change since
   6.0.0-beta.2, and the one codemod step that it needs.

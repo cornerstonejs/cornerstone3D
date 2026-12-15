@@ -14,6 +14,7 @@ import {
 import type { Types as ToolsTypes } from '@cornerstonejs/tools';
 import * as cornerstoneTools from '@cornerstonejs/tools';
 import type { PolySegConversionOptions } from '../types';
+import { contourTask } from '../workers/contourData';
 
 const { WorkerTypes } = cornerstoneTools.Enums;
 const { segmentation } = cornerstoneTools;
@@ -62,18 +63,19 @@ export async function convertContourToVolumeLabelmap(
 
   triggerWorkerProgress(eventTarget, 0);
 
+  // The new labelmap is empty. Allocate its output buffer in the worker
+  // instead of materializing and cloning a volume full of zeros.
   const newScalarData = await workerManager.executeTask(
     'polySeg',
     'convertContourToVolumeLabelmap',
-    {
+    contourTask({
       segmentIndices,
       dimensions,
-      scalarData: voxelManager.getCompleteScalarDataArray?.(),
       origin,
       direction,
       spacing,
       annotationUIDsInSegmentMap,
-    },
+    }),
     {
       callbacks: [
         (progress) => {
@@ -189,12 +191,11 @@ export async function convertContourToStackLabelmap(
     // Set origin
     const origin = imagePositionPatient;
 
-    // Store segmentation information
+    // The new images are empty. Only send the geometry.
     segmentationsInfo.set(imageIds[index], {
       direction,
       spacing,
       origin,
-      scalarData: segImage.voxelManager.getScalarData(),
       imageId: segImageId,
       dimensions: [segImage.width, segImage.height, 1],
     });
@@ -205,11 +206,11 @@ export async function convertContourToStackLabelmap(
   const newSegmentationsScalarData = await workerManager.executeTask(
     'polySeg',
     'convertContourToStackLabelmap',
-    {
+    contourTask({
       segmentationsInfo,
       annotationUIDsInSegmentMap,
       segmentIndices,
-    },
+    }),
     {
       callbacks: [
         (progress) => {
@@ -226,13 +227,16 @@ export async function convertContourToStackLabelmap(
     const segmentationInfo = segmentationsInfo.get(referencedImageId);
     const { imageId: segImageId } = segmentationInfo;
 
+    segImageIds.push(segImageId);
+    if (!scalarData) {
+      // No contour referenced this image. Leave its blank storage alone.
+      return;
+    }
     const segImage = cache.getImage(segImageId);
     // Not `getScalarData().set(...)`: a labelmap image is RLE backed, so that
     // array is an expansion the map does not read back.
     segImage.voxelManager.setFromScalarData(scalarData);
     segImage.imageFrame?.pixelData?.set(scalarData);
-
-    segImageIds.push(segImageId);
   });
 
   return {

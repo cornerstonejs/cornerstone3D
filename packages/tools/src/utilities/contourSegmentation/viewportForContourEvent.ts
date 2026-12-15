@@ -1,6 +1,6 @@
 import { getRenderingEngine, type Types } from '@cornerstonejs/core';
 import { drawingViewport } from '../../stateManagement/annotation/annotationIndex';
-import { released } from '../../display/interactions';
+import { released } from '../../display/lifetime';
 import { scopeContext, atContourSource } from '../../display/scope';
 import type { Annotation } from '../../types';
 import getViewportsForAnnotation from '../getViewportsForAnnotation';

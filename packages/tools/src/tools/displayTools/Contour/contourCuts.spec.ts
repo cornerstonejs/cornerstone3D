@@ -53,7 +53,7 @@ jest.mock('@cornerstonejs/core', () => ({
 
 jest.mock('../../../config', () => {
   const polySeg = {
-    computeContourData: jest.fn(),
+    computeContourCuts: jest.fn(),
     convertContourToSurface: jest.fn(),
     clipAndCacheSurfacesForViewport: jest.fn(async () => new Map()),
     extractContourData: jest.fn(
@@ -62,7 +62,7 @@ jest.mock('../../../config', () => {
           [1, [{ points: [], lines: [], numberOfCells: 1, sliceIndex: 0 }]],
         ])
     ),
-    createContoursFromClippedSurfaces: jest.fn(),
+    createContourAnnotations: jest.fn(),
   };
 
   return {
@@ -163,8 +163,8 @@ describe('contourCuts', () => {
         return mockGeometries.get(`${id}-surface-${segmentIndex}`)?.data;
       }
     );
-    (polySeg.createContoursFromClippedSurfaces as jest.Mock).mockImplementation(
-      (contours, viewport) =>
+    (polySeg.createContourAnnotations as jest.Mock).mockImplementation(
+      (contours, { viewport }) =>
         [...contours.keys()].map((segmentIndex) => ({
           annotationUID: `cut-${viewport.id}-${segmentIndex}`,
           metadata: { toolName: 'contour' },
@@ -186,7 +186,7 @@ describe('contourCuts', () => {
       const pane = addViewport('view-' + source, AXIAL);
       let slice = 0;
       pane.getSliceIndex = () => slice;
-      const compute = polySeg.computeContourData as jest.Mock;
+      const compute = polySeg.computeContourCuts as jest.Mock;
       compute.mockResolvedValue(
         new Map([[1, [{ sliceIndex: 0 }, { sliceIndex: 2 }]]])
       );
@@ -205,6 +205,38 @@ describe('contourCuts', () => {
       expect(removeAnnotation).not.toHaveBeenCalled();
     }
   );
+
+  it('reads one membership snapshot per plane and rejects superseded worker requests', async () => {
+    const id = 'snapshots';
+    addSegmentation(
+      id,
+      Object.fromEntries(
+        Array.from({ length: 31 }, (_, i) => [i + 1, [AXIAL, AXIAL]])
+      )
+    );
+    const contour = mockSegmentations.get(id).representationData.Contour;
+    const snapshot = contour.annotationUIDsMap;
+    const read = jest.fn(() => snapshot);
+    Object.defineProperty(contour, 'annotationUIDsMap', { get: read });
+    const pane = addViewport('snapshots', CORONAL);
+    await updateContourCuts(pane as never, id);
+    expect(read).toHaveBeenCalledTimes(1);
+    const convert = polySeg.convertContourToSurface as jest.Mock;
+    expect(convert).toHaveBeenCalledTimes(31);
+    const [, , { isCurrent }] = convert.mock.calls[0];
+    expect(isCurrent()).toBe(true);
+    await updateContourCuts(pane as never, id);
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(convert).toHaveBeenCalledTimes(31);
+    updateContourCutsOfModifiedSegmentation(id);
+    expect(isCurrent()).toBe(false);
+    await updateContourCuts(pane as never, id);
+    expect(read).toHaveBeenCalledTimes(3);
+    expect(convert).toHaveBeenCalledTimes(62);
+    const latest = convert.mock.calls[61][2];
+    expect(latest.isCurrent()).toBe(true);
+    removeContourCuts(pane as never, id);
+  });
 
   it('cuts only the segments whose contours do not lie in the plane of the viewport', async () => {
     addSegmentation('planes', { 1: [AXIAL, AXIAL], 2: [SAGITTAL] });
@@ -404,7 +436,7 @@ describe('contourCuts', () => {
     await settle();
 
     const clip = polySeg.clipAndCacheSurfacesForViewport as jest.Mock;
-    const add = polySeg.createContoursFromClippedSurfaces as jest.Mock;
+    const add = polySeg.createContourAnnotations as jest.Mock;
 
     expect(
       clip.mock.calls.map(([surfaces]) =>

@@ -12,8 +12,6 @@ import {
   addDropdownToToolbar,
 } from '../../../../utils/demo/helpers';
 import * as cornerstoneTools from '@cornerstonejs/tools';
-import { KeyboardBindings } from '../../src/enums';
-import { ScrollOutOfBoundsEvent } from 'core/src/types/EventTypes';
 
 console.warn(
   'Click on index.ts to open source code for this example --------->'
@@ -30,7 +28,7 @@ const {
 } = cornerstoneTools;
 
 const { ViewportType } = Enums;
-const { MouseBindings } = csToolsEnums;
+const { KeyboardBindings, MouseBindings } = csToolsEnums;
 
 const toolGroupId = 'STACK_TOOL_GROUP_ID';
 const displaySetId = 'stack-manipulation-tools-next:primary';
@@ -113,7 +111,7 @@ let eventNumber = 1;
 const { SCROLL_OUT_OF_BOUNDS } = Enums.Events;
 
 eventTarget.addEventListener(SCROLL_OUT_OF_BOUNDS, ((
-  evt: ScrollOutOfBoundsEvent
+  evt: Types.EventTypes.ScrollOutOfBoundsEvent
 ) => {
   updateLastEvents(
     eventNumber,

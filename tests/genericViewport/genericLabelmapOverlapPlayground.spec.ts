@@ -168,6 +168,13 @@ test.describe('Labelmap Overlap Playground - Next', () => {
     const selected = await Promise.all(
       panes.map((i) => secondOutline(page, i))
     );
+    await expect(picker).toHaveValue('2');
+    await checkForCanvasSnapshot(
+      page,
+      '',
+      screenShotPaths.labelmapOverlapNext.active,
+      [0, 1, 2, 3]
+    );
     await picker.selectOption('3');
     for (const i of panes) {
       await expect.poll(() => secondOutline(page, i)).toBeLessThan(selected[i]);

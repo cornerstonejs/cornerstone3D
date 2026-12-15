@@ -71,10 +71,7 @@ content.append(instructions);
  */
 async function run() {
   // Init Cornerstone and related libraries
-  const config = (window as any).IS_TILED
-    ? { core: { renderingEngineMode: 'tiled' } }
-    : {};
-  await initDemo(config);
+  await initDemo();
 
   // Add tools to Cornerstone3D
   cornerstoneTools.addTool(PanTool);

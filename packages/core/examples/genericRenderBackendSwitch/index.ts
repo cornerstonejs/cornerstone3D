@@ -346,7 +346,7 @@ async function addSegmentationOverlays(
     [petViewportId, petSegmentationId],
   ]) {
     const view = cornerstoneTools.display.forViewport(getViewport(viewportId));
-    view.set({ collections: { [collectionId]: 'edit' } });
+    view.configure({ collections: { [collectionId]: 'edit' } });
   }
   cornerstoneTools.display
     .forViewport(getViewport(mprViewportId))

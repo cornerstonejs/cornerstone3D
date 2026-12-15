@@ -765,19 +765,6 @@ abstract class BaseTool {
     (!stats.statsArray && statKeys.some((key) => stats[key] == null));
 
   /**
-   * Undoes an action
-   */
-  public undo() {
-    return DefaultHistoryMemo.undo();
-  }
-  /**
-   * Redo an action (undo the undo)
-   */
-  public redo() {
-    return DefaultHistoryMemo.redo();
-  }
-
-  /**
    * Creates a zoom/pan memo that remembers the original zoom/pan position for
    * the given viewport. A viewport of any family is read and restored
    * through the projection service. A viewport that the projection service

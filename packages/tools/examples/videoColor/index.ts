@@ -172,8 +172,8 @@ addDropdownToToolbar({
   options: {
     values: windowLevelNames,
     defaultValue: windowLevelNames[0],
-    id: 'windowLevel',
   },
+  id: 'windowLevel',
   onSelectedValueChange: (newWLText) => {
     const index = windowLevelNames.indexOf(newWLText) % windowLevels.length;
     const newWL = windowLevels[index];

@@ -1,3 +1,4 @@
+import { outsideBatch } from '../batchScope';
 import { eventTarget, triggerEvent } from '@cornerstonejs/core';
 import { Events } from '../../enums';
 import type { AnnotationSelectionChangeEventDetail } from '../../types/EventTypes';
@@ -49,6 +50,7 @@ function selectAnnotation(
   annotationUID: string,
   preserveSelected = false
 ): void {
+  outsideBatch();
   const detail = makeEventDetail();
   if (!preserveSelected) {
     clearSelectionSet(selectedAnnotationUIDs, detail);
@@ -73,6 +75,7 @@ function selectAnnotation(
 /** Deselect one annotation or a group with a single selection event.
  * Omitting the target clears the selection. */
 function deselectAnnotation(target?: string | readonly string[]): void {
+  outsideBatch();
   const detail = makeEventDetail();
   const ids =
     typeof target === 'string' ? [target] : (target ?? selectedAnnotationUIDs);

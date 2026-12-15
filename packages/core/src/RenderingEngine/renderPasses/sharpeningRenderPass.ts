@@ -1,3 +1,4 @@
+import type vtkRenderPass from '@kitware/vtk.js/Rendering/SceneGraph/RenderPass';
 import vtkConvolution2DPass from '@kitware/vtk.js/Rendering/OpenGL/Convolution2DPass';
 import vtkForwardPass from '@kitware/vtk.js/Rendering/OpenGL/ForwardPass';
 
@@ -12,7 +13,7 @@ import vtkForwardPass from '@kitware/vtk.js/Rendering/OpenGL/ForwardPass';
  * @returns vtkConvolution2DPass configured for edge enhancement
  */
 function createSharpeningRenderPass(intensity: number) {
-  let renderPass = vtkForwardPass.newInstance();
+  let renderPass: vtkRenderPass = vtkForwardPass.newInstance();
 
   if (intensity > 0) {
     const convolutionPass = vtkConvolution2DPass.newInstance();

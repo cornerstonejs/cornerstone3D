@@ -1,6 +1,6 @@
 import type { StyleSpecifier } from '../../../types/AnnotationStyle';
 import type { ToolModes, AnnotationStyleStates } from '../../../enums';
-import { annotationEntry } from '../../../display/targets';
+import { annotationEntry } from '../../records';
 import { uniqueViewport } from '../../../display/mounted';
 import { styleFor, toolStyleFor } from '../../../display/settings';
 import { svgColor } from '../../../display/colors';

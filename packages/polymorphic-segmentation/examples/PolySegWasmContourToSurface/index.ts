@@ -35,7 +35,7 @@ const {
 
 setTitleAndDescription(
   'Contour Segmentation to Closed Surface Segmentation',
-  'This demonstration showcases the usage of PolySEG WASM module to convert a contour segmentation to a closed surface labelmap segmentation. Use the left viewport to draw a contour segmentation and then click on the button to convert it to a volume labelmap segmentation. The right viewport shows the volume labelmap segmentation.'
+  'Draw closed contours on nearby CT slices and convert them to a 3D surface.'
 );
 
 const { MouseBindings } = csToolsEnums;
@@ -77,7 +77,7 @@ content.appendChild(viewportGrid);
 createInfoSection(content, { ordered: true })
   .addInstruction('Draw a contour segmentation on the left viewport')
   .addInstruction(
-    'Click on the button to convert the contour segmentation to a volume labelmap segmentation'
+    'Scroll to a nearby slice and draw another closed contour. Then select Convert contour segmentation to closed surface segmentation.'
   );
 
 // ============================= //
@@ -95,7 +95,10 @@ addButtonToToolbar({
   onClick: async () => {
     cornerstoneTools.display
       .forViewport(renderingEngine.getViewport(viewportId2))
-      .set({ representation: 'Surface' });
+      .configure({
+        collections: { default: 'edit' },
+        defaultRepresentation: 'Surface',
+      });
   },
 });
 
@@ -105,7 +108,7 @@ addDropdownToToolbar({
   onSelectedValueChange: (number) => {
     segmentation.segmentIndex.setActiveSegmentIndex(
       segmentationId,
-      Number(number) as number
+      Number(number)
     );
   },
 });
@@ -270,7 +273,7 @@ async function run() {
   // Keep the output empty until the user requests a conversion.
   cornerstoneTools.display
     .forViewport(renderingEngine.getViewport(viewportId2))
-    .set({ collections: {} });
+    .configure({ collections: {} });
 
   // Render the image
   renderingEngine.renderViewports([viewportId1, viewportId2]);

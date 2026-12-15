@@ -12,15 +12,20 @@ import type { Run } from '../rules.ts';
 import { constValue } from './display-sets.ts';
 import { field, fields, viewOf } from './display-targets.ts';
 import type { Rewrite } from './display-targets.ts';
-import { lockNote } from './history.ts';
+import { lockNote, readNote, deleteNote } from './history.ts';
 
 const paletteKey = 'colorLUTOrIndex';
+const eyes =
+  'Use display.forViewport(viewport).setVisible(target, visible). Parent and child eyes are independent. To open both, pass [parent, child] or include all children for the entire segmentation.';
+const readEye =
+  readNote +
+  ' Use view.inspect(target)?.eye for a local eye or visible for inherited visibility. Neither means the item is on this slice.';
 const attach =
   'add the data once with segmentation.addSegmentations. Name its collection and choose representation on the viewport. Convert ' +
   paletteKey +
   ' to segment colors';
 const remove =
-  'hide the target with view.setVisible(target, false), or remove the data explicitly';
+  "Hide one segmentation with view.setVisible(target, false) or all eligible masks with view.setVisible(view.list('segmentation').map(row => row.target), false). Hiding preserves data and selector rows. Track removed rows separately in your panel";
 const pane =
   'use display.forViewport(viewport). A viewport ID alone cannot identify its rendering engine';
 const rows =
@@ -30,7 +35,8 @@ const palette =
 export const segmentationChanges: Record<string, string> = {
   'Types.SegmentationRepresentation':
     'use Types.DisplayInspection for a row from view.list or view.inspect',
-  'Types.RepresentationStyle': 'use Types.DisplayStyle',
+  'Types.RepresentationStyle':
+    'select Types.StyleByRepresentation for the representation, or type the argument to view.setStyle',
   'segmentation.triggerSegmentationEvents.triggerSegmentationRemoved':
     'removeSegmentation publishes the removal event once. Remove a second notification',
   'segmentation.utilities.getViewportAssociatedToSegmentation':
@@ -44,9 +50,9 @@ export const segmentationChanges: Record<string, string> = {
   'segmentation.state.getDefaultSegmentationStateManager':
     'read the segmentation through segmentation.state and change it with the public commands',
   'segmentation.state.destroy':
-    'unload the data with segmentation.removeAllSegmentations()',
+    'use unload({ segmentationId }) for one mask or segmentation.removeAllSegmentations() for session cleanup. Both release protected data',
   'segmentation.state.removeSegmentation':
-    'use segmentation.removeSegmentation(segmentationId)',
+    'use segmentation.removeSegmentation(segmentationId). ' + deleteNote,
   'segmentation.state.removeAllSegmentations':
     'use segmentation.removeAllSegmentations()',
   'segmentation.state.addSegmentations':
@@ -77,7 +83,7 @@ export const segmentationChanges: Record<string, string> = {
   'segmentation.state.updateLabelmapSegmentationImageReferences':
     'the renderer maintains image references automatically',
   'segmentation.segmentLocking.isSegmentIndexLocked':
-    'use display.inspect({ segmentationId, segmentIndex })?.locked',
+    readNote + ' Read segmentation.get(id)?.segment(index)?.isLocked',
   'segmentation.activeSegmentation.setActiveSegmentation': pane,
   'segmentation.config.style.getStyle': pane,
   'segmentation.config.style.setStyle': pane,
@@ -87,12 +93,12 @@ export const segmentationChanges: Record<string, string> = {
     'reset the appropriate view settings or use view.resetStyles()',
   'segmentation.config.color.setSegmentIndexColor': pane,
   'segmentation.config.color.getSegmentIndexColor': pane,
-  'segmentation.config.visibility.setSegmentIndexVisibility': pane,
-  'segmentation.config.visibility.getSegmentIndexVisibility': pane,
+  'segmentation.config.visibility.setSegmentIndexVisibility': eyes,
+  'segmentation.config.visibility.getSegmentIndexVisibility': readEye,
   'segmentation.config.visibility.setSegmentationRepresentationVisibility':
-    pane,
+    eyes,
   'segmentation.config.visibility.getSegmentationRepresentationVisibility':
-    pane,
+    readEye,
   'segmentation.config.visibility.getHiddenSegmentIndices': rows,
   'segmentation.addSegmentationRepresentations': attach,
   'segmentation.removeSegmentationRepresentation': remove,
@@ -172,6 +178,70 @@ function literal(node?: Node): Node | undefined {
 const activeNote =
   'segmentation.addSegmentations: replace per-segment active flags with one activeSegmentIndex on the segmentation';
 
+function readValue(node?: Node): Node | undefined {
+  if (!node) return;
+  const value = unwrap(node);
+  return value.kind() === 'identifier' ? constValue(value) : value;
+}
+
+/** A separate rows object can be shared. Diagnose the original key and
+ * leave it to the application to choose who owns selection. */
+function checkRows(run: Run, input?: Node) {
+  if (!input) return;
+  const container = readValue(input);
+  if (container?.kind() !== 'object') return;
+  const pair = entryOf(container, 'segments')?.entry;
+  const rows = pair?.field('value') ?? pair;
+  if (!rows) return;
+  const direct = rows.kind() === 'object';
+  const resolved = direct ? rows : readValue(rows);
+  if (resolved?.kind() !== 'object') {
+    report(
+      run,
+      'review',
+      activeNote + '. Check the indirect segment rows, including active: false',
+      rows
+    );
+    return;
+  }
+  for (const row of resolved.children().filter((node) => node.isNamed())) {
+    const info = row.field('value') ?? row;
+    if (direct && (info.kind() === 'object' || row.kind() === 'spread_element'))
+      continue;
+    const source = readValue(info);
+    const flag =
+      source?.kind() === 'object' && entryOf(source, 'active')?.entry;
+    if (flag)
+      report(
+        run,
+        'manual',
+        activeNote + '. Remove active: false as well',
+        flag
+      );
+    else if (!source || source.kind() !== 'object')
+      report(run, 'review', activeNote + '. Check the indirect row', info);
+  }
+}
+
+export function checkSegmentOptions(run: Run, path: string, arg?: Node) {
+  if (!arg) return;
+  const source = readValue(arg);
+  const flag = source?.kind() === 'object' && entryOf(source, 'active')?.entry;
+  const note =
+    path +
+    (path === 'segmentation.addSegment'
+      ? ': remove active from the segment and pass { select: true } or { select: false } as the third argument'
+      : ': remove active from the segment and use activeSegmentIndex on the segmentation');
+  if (flag) report(run, 'manual', note, flag);
+  else if (
+    !source ||
+    source.kind() !== 'object' ||
+    source.children().some((value) => value.kind() === 'spread_element')
+  ) {
+    report(run, 'review', note + ' if present', arg);
+  }
+}
+
 /** Return the literal with obsolete row flags removed. Keep the initial
  * choice on the segmentation. An ambiguous choice requires a decision. */
 function segmentSelection(container: Node) {
@@ -224,6 +294,11 @@ export function liftConfig(run: Run, arg?: Node) {
   for (const input of list
     .children()
     .filter((item) => item.isNamed() && item.kind() !== 'comment')) {
+    const value = readValue(input);
+    if (value?.kind() === 'object') {
+      checkRows(run, value);
+      checkRows(run, entryOf(value, 'config')?.entry.field('value'));
+    }
     const obj = literal(input);
     if (obj?.kind() !== 'object') {
       report(run, 'manual', configNote, input);
@@ -292,34 +367,6 @@ export const rewriteSegmentation: Rewrite = (path, args, display) => {
   if (!path.startsWith('segmentation.')) return;
   const [first, second, third, fourth] = args;
   const length = args.length;
-  if (
-    path === 'segmentation.segmentLocking.setSegmentIndexLocked' &&
-    (length === 2 || length === 3)
-  ) {
-    return {
-      text:
-        display +
-        '.setLocked(' +
-        target(first, second) +
-        ', ' +
-        (third?.text() ?? 'true') +
-        ')',
-      review: lockNote,
-    };
-  }
-  if (
-    path === 'segmentation.segmentLocking.isSegmentIndexLocked' &&
-    length === 2
-  ) {
-    return {
-      text:
-        '(' +
-        display +
-        '.inspect(' +
-        target(first, second) +
-        ')?.locked ?? false)',
-    };
-  }
   const setStyle =
     path === 'segmentation.config.style.setStyle' && length === 2;
   const getStyle =
@@ -365,7 +412,7 @@ export const rewriteSegmentation: Rewrite = (path, args, display) => {
     return {
       text:
         view +
-        '.update({ ' +
+        '.configure({ ' +
         field('renderInactiveSegmentations', second) +
         ' })',
     };
@@ -422,7 +469,8 @@ export const rewriteSegmentation: Rewrite = (path, args, display) => {
     length === 2
   ) {
     return {
-      text: view + '.update({ ' + field('activeSegmentationId', second) + ' })',
+      text:
+        view + '.configure({ ' + field('activeSegmentationId', second) + ' })',
     };
   }
   if (
@@ -444,18 +492,5 @@ export const rewriteSegmentation: Rewrite = (path, args, display) => {
     length === 3
   ) {
     return { text: view + '.getSegmentColor(' + target(second, third) + ')' };
-  }
-  if (path.startsWith('segmentation.config.visibility.')) {
-    const id = fields(second, ['segmentationId'])?.segmentationId;
-    if (!id) return;
-    const segment = path.endsWith('SegmentIndexVisibility');
-    const set = path.includes('.set');
-    if (length !== 2 + Number(segment) + Number(set)) return;
-    const item = target(id, segment ? third : undefined);
-    return {
-      text: set
-        ? view + '.setVisible(' + item + ', ' + args[length - 1].text() + ')'
-        : '(' + view + '.inspect(' + item + ')?.eye ?? false)',
-    };
   }
 };

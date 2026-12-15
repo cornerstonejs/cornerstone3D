@@ -15,9 +15,13 @@ import { beginDrawing, endDrawing } from '../../display/drawing';
 import { removeRecords } from '../../stateManagement/annotation/removeRecords';
 import triggerAnnotationRender from '../../utilities/triggerAnnotationRender';
 import { resetElementCursor } from '../../cursors/elementCursor';
-import { released } from '../../display/interactions';
+import { released } from '../../display/lifetime';
 import { check } from '../../display/evaluation';
-import { annotationEntry, guard, rejectChange } from '../../display/targets';
+import {
+  annotationEntry,
+  guard,
+  rejectChange,
+} from '../../stateManagement/records';
 import { pendingAnnotationEdit } from '../../stateManagement/annotation/annotationEdit';
 
 import AnnotationDisplayTool from './AnnotationDisplayTool';

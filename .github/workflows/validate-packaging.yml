@@ -37,6 +37,17 @@ jobs:
       - name: Build packages
         run: pnpm run build
 
+      - name: Check the public display API, migration guide and examples against the build
+        run: |
+          pnpm run test:display-api
+          pnpm run test:example-types
+
+      - name: Run the six PolySeg converters from the built package
+        run: pnpm --filter @cornerstonejs/polyseg-wasm test
+
+      - name: Compare PolySeg outputs with ICR and check the scalar fallback
+        run: pnpm --filter @cornerstonejs/polymorphic-segmentation run benchmark:test
+
       - name: Archive built ESM output
         run: tar -czf built-esm-packages.tgz packages/*/dist/esm
 

@@ -288,7 +288,7 @@ async function _handleVolumeViewports(volumeImageIds, renderingEngine) {
 
   cornerstoneTools.display
     .forViewport(renderingEngine.getViewport(viewportId2))
-    .set({ collections: { [volumeSegLabelmapId]: 'edit' } });
+    .configure({ collections: { [volumeSegLabelmapId]: 'edit' } });
 
   segmentation.addSegmentations([
     {
@@ -302,7 +302,7 @@ async function _handleVolumeViewports(volumeImageIds, renderingEngine) {
 
   cornerstoneTools.display
     .forViewport(renderingEngine.getViewport(viewportId4))
-    .set({ collections: { [volumeSegContourId]: 'edit' } });
+    .configure({ collections: { [volumeSegContourId]: 'edit' } });
 
   addMockContourSegmentation({
     segmentationId: volumeSegContourId,
@@ -366,7 +366,7 @@ async function _handleStackViewports(stackImageIds: string[]) {
 
   cornerstoneTools.display
     .forViewport(renderingEngine.getViewport(viewportId1))
-    .set({ collections: { [stackSegLabelmapId]: 'edit' } });
+    .configure({ collections: { [stackSegLabelmapId]: 'edit' } });
 
   segmentation.addSegmentations([
     {
@@ -380,7 +380,7 @@ async function _handleStackViewports(stackImageIds: string[]) {
 
   cornerstoneTools.display
     .forViewport(renderingEngine.getViewport(viewportId3))
-    .set({ collections: { [stackSegContourId]: 'edit' } });
+    .configure({ collections: { [stackSegContourId]: 'edit' } });
 
   addMockContourSegmentation({
     segmentationId: stackSegContourId,

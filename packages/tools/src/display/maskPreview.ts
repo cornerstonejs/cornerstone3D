@@ -1,10 +1,11 @@
+import { released } from './lifetime';
 import { utilities, type Types } from '@cornerstonejs/core';
 import type { Annotation } from '../types';
 import { inputHeld, afterRelease } from '../eventListeners/pointerState';
-import { checkWrite, refused, rejectChange } from './targets';
+import { checkWrite, refused, rejectChange } from '../stateManagement/records';
 import { PreviewStep } from './previewSteps';
 import { clearHover, visibleIn, type LabelmapDraft } from './draft';
-import { acceptPreviews, released } from './interactions';
+import { acceptPreviews } from './interactions';
 
 export type Carry = { mask?: ReadonlySet<number> };
 export type Prompts = {
@@ -66,11 +67,11 @@ export class PromptSteps {
 
   capture(prompts: Prompts) {
     const { draft } = this.source;
-    const { viewport, target } = draft.options;
+    const { target } = draft.options;
     this.restore = prompts.restore;
     if (this.current?.key === prompts.key) return this.current;
     const step = new PreviewStep({
-      viewport,
+      viewport: () => draft.options.viewport,
       target,
       check: () =>
         draft.sameStorage()

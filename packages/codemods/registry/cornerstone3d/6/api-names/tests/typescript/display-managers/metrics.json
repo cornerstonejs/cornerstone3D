@@ -92,7 +92,7 @@
       "cardinality": {
         "file": "input.ts",
         "line": "5",
-        "rule": "Types.AnnotationState: use Types.MeasurementSnapshot for saves and Types.Annotations for query results"
+        "rule": "Types.AnnotationState: use Types.AnnotationSnapshot for saves and Types.Annotations for query results"
       },
       "count": 1
     },
@@ -116,7 +116,7 @@
       "cardinality": {
         "file": "input.ts",
         "line": "8",
-        "rule": "annotation.AnnotationGroup: keep ordered annotation UID sets in your app. Change the eyes of members entering or leaving the visible sets with view.update"
+        "rule": "annotation.AnnotationGroup: keep ordered annotation UID sets in your app. Change the eyes of members entering or leaving the visible sets with view.setVisible"
       },
       "count": 1
     },

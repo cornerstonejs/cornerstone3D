@@ -1,4 +1,4 @@
-import { spawnSync } from 'node:child_process';
+import { runCodemod } from './codemod-cli.mjs';
 import {
   copyFileSync,
   existsSync,
@@ -133,19 +133,8 @@ function runTests(directory, script, language, testsPath, label) {
   console.log(`\n${relative(packageRoot, directory)}: ${label}`);
 
   const filter = options.filter ? ['--filter', options.filter] : [];
-  const result = spawnSync(
-    'npx',
-    [
-      'codemod',
-      'jssg',
-      'test',
-      '--disable-analytics',
-      '-l',
-      language,
-      ...filter,
-      script,
-      testsPath,
-    ],
+  const result = runCodemod(
+    ['jssg', 'test', '-l', language, ...filter, script, testsPath],
     { cwd: directory, stdio: 'inherit' }
   );
 

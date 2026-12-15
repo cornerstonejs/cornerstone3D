@@ -11,11 +11,11 @@ import {
   getRenderingCapabilities,
   resetRenderingCapabilities,
 } from '../src/utilities/renderingCapabilities';
-import { getSupportedTextureFormats } from '../src/utilities/textureSupport';
+import { probeRenderingLimits } from '../src/utilities/textureSupport';
 
 jest.mock('../src/utilities/textureSupport', () => ({
   ...jest.requireActual('../src/utilities/textureSupport'),
-  getSupportedTextureFormats: jest.fn(),
+  probeRenderingLimits: jest.fn(),
 }));
 
 /**
@@ -32,9 +32,17 @@ jest.mock('../src/utilities/textureSupport', () => ({
  * change.
  */
 
-const STORAGE_KEY = 'cornerstone3D.renderingCapabilities';
+function storedProfile() {
+  return (
+    Object.values(window.localStorage).find((value) =>
+      value.includes('"formats"')
+    ) ?? null
+  );
+}
 const PROBE_COLOR = [64, 128, 192, 255];
 const ALL_FORMATS = {
+  unorm16: true,
+  unorm16Linear: true,
   norm16: true,
   norm16Linear: true,
   float: true,
@@ -90,8 +98,12 @@ describe('The contexts of the capability probe', () => {
     resetRenderingCapabilities();
     made = { webgl2: [], '2d': [] };
     copied = PROBE_COLOR;
-    getSupportedTextureFormats.mockReset();
-    getSupportedTextureFormats.mockReturnValue({ ...ALL_FORMATS });
+    probeRenderingLimits.mockReset();
+    probeRenderingLimits.mockReturnValue({
+      formats: { ...ALL_FORMATS },
+      max3DTextureSize: 2048,
+      reliableEdge: 2048,
+    });
     getContextSpy = jest
       .spyOn(HTMLCanvasElement.prototype, 'getContext')
       .mockImplementation(function (type, attributes) {
@@ -136,27 +148,27 @@ describe('The contexts of the capability probe', () => {
     expect(made.webgl2).toHaveLength(1);
     expect(gl.lost).toBe(1);
     expect(gl.cleared).toBe(0);
-    expect(getSupportedTextureFormats).not.toHaveBeenCalled();
+    expect(probeRenderingLimits).not.toHaveBeenCalled();
     expect(made['2d']).toHaveLength(0);
     expect(capabilities.webgl).toBe(true);
     expect(capabilities.maxTextureSize).toBe(16384);
     expect(capabilities.max3DTextureSize).toBe(2048);
     expect(capabilities.renderer).toBe('Fake GPU');
     expect(capabilities.softwareRasterizer).toBe(false);
-    expect(getSupportedTextureFormats).not.toHaveBeenCalled();
+    expect(probeRenderingLimits).not.toHaveBeenCalled();
     expect(made.webgl2).toHaveLength(1);
   });
 
   it('runs the texture probes at the first read of a format answer, once, and stores what they found', () => {
     const capabilities = detectRenderingCapabilities();
 
-    expect(window.localStorage.getItem(STORAGE_KEY)).toBeNull();
+    expect(storedProfile()).toBeNull();
     expect(capabilities.floatLinear).toBe(true);
-    expect(getSupportedTextureFormats).toHaveBeenCalledTimes(1);
-    expect(window.localStorage.getItem(STORAGE_KEY)).not.toBeNull();
+    expect(probeRenderingLimits).toHaveBeenCalledTimes(1);
+    expect(storedProfile()).not.toBeNull();
     expect(capabilities).toMatchObject(ALL_FORMATS);
     expect({ ...capabilities }).toMatchObject(ALL_FORMATS);
-    expect(getSupportedTextureFormats).toHaveBeenCalledTimes(1);
+    expect(probeRenderingLimits).toHaveBeenCalledTimes(1);
     expect(made['2d']).toHaveLength(1);
   });
 
@@ -164,12 +176,12 @@ describe('The contexts of the capability probe', () => {
     expect(detectRenderingCapabilities().norm16).toBe(true);
 
     made.webgl2 = [];
-    getSupportedTextureFormats.mockClear();
+    probeRenderingLimits.mockClear();
 
     const capabilities = detectRenderingCapabilities();
 
     expect(capabilities).toMatchObject(ALL_FORMATS);
-    expect(getSupportedTextureFormats).not.toHaveBeenCalled();
+    expect(probeRenderingLimits).not.toHaveBeenCalled();
     expect(made.webgl2).toHaveLength(1);
     expect(made.webgl2[0].gl.lost).toBe(1);
   });
@@ -208,12 +220,12 @@ describe('The contexts of the capability probe', () => {
 
     expect(made.webgl2).toHaveLength(1);
     expect(made['2d']).toHaveLength(0);
-    expect(getSupportedTextureFormats).not.toHaveBeenCalled();
+    expect(probeRenderingLimits).not.toHaveBeenCalled();
     expect(globalThis.requestIdleCallback).toHaveBeenCalledTimes(2);
 
     idleCallbacks.forEach((callback) => callback());
 
-    expect(getSupportedTextureFormats).toHaveBeenCalledTimes(1);
+    expect(probeRenderingLimits).toHaveBeenCalledTimes(1);
     expect(made.webgl2).toHaveLength(2);
     expect(made['2d']).toHaveLength(1);
     expect(capabilities).toMatchObject({
@@ -222,7 +234,7 @@ describe('The contexts of the capability probe', () => {
     });
     expect(getRenderingCapabilities()).toBe(capabilities);
     expect(globalThis.requestIdleCallback).toHaveBeenCalledTimes(2);
-    expect(getSupportedTextureFormats).toHaveBeenCalledTimes(1);
+    expect(probeRenderingLimits).toHaveBeenCalledTimes(1);
     expect(made.webgl2).toHaveLength(2);
   });
 
@@ -238,7 +250,7 @@ describe('The contexts of the capability probe', () => {
 
     idleCallbacks.forEach((callback) => callback());
 
-    expect(getSupportedTextureFormats).not.toHaveBeenCalled();
+    expect(probeRenderingLimits).not.toHaveBeenCalled();
     expect(made.webgl2).toHaveLength(0);
     expect(made['2d']).toHaveLength(0);
   });

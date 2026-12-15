@@ -1,23 +1,36 @@
 import type { Types } from '@cornerstonejs/core';
-import { check } from './evaluation';
+import { release, released } from './lifetime';
+import { activeSegmentationEntry, check, segmentationOf } from './evaluation';
+import { scopeContext } from './scope';
 import { inputHeld } from '../eventListeners/pointerState';
-import type { LabelmapDraft } from './draft';
-import { modeFor } from './settings';
-import { displayChanged, isCurrent, onDetach, rejectChange } from './targets';
-import type { Entry } from './targets';
+import {
+  cancelDrafts,
+  rejectSession,
+  sessionFor,
+  type LabelmapDraft,
+} from './draft';
+import { commitDrafts } from './commitDrafts';
+import { editing, modeFor } from './settings';
+import { outsideBatch } from '../stateManagement/batch';
+import {
+  displayChanged,
+  isCurrent,
+  onDetach,
+  rejectChange,
+  type Entry,
+} from '../stateManagement/records';
 
 type Viewport = Types.IViewport;
 type Interaction = {
-  viewport: Viewport;
+  viewport?: Viewport;
   entry: Entry;
-  draft?: LabelmapDraft;
+  dimensionGroupNumber?: number;
   cancel: () => void;
 };
 
+// Only work in progress belongs to its initiating viewport. Published
+// previews survive release and are resolved through the active segmentation.
 const interactions = new Set<Interaction>();
-const disposed = new WeakSet<Viewport>();
-export const released = (viewport: Viewport) =>
-  disposed.has(viewport) || !!viewport.isDestroyed;
 
 function finish(work: Interaction, cancel: boolean) {
   if (!interactions.delete(work)) return;
@@ -32,70 +45,73 @@ export function trackInteraction(work: Interaction): () => void {
   return () => finish(work, false);
 }
 
-function reachable(viewport: Viewport, draftsOnly = false) {
-  if (released(viewport)) return [];
-  return [...interactions]
-    .reverse()
-    .filter(
-      (work) =>
-        (!draftsOnly || work.draft) &&
-        isCurrent(work.entry) &&
-        modeFor(viewport, work.entry.collectionId) === 'edit'
-    );
-}
-
 export function acceptPreviews(viewport: Viewport, drafts: LabelmapDraft[]) {
   if (inputHeld() || released(viewport) || !drafts.length) return false;
-  for (const {
-    options: { viewport: owner },
-    entry,
-  } of drafts) {
-    const decision = check(owner, 'paint', entry.target);
+  for (const { entry } of drafts) {
+    const decision = check(viewport, 'paint', entry.target);
     if ('reason' in decision)
       return rejectChange(decision.reason, entry.target, viewport);
   }
-  return drafts[0].accept(drafts);
+  return commitDrafts(drafts, true, viewport);
 }
 
-export function previewFor(viewport: Viewport) {
+/** Return the pending work for this pane's selected segmentation and phase.
+ * Each call rechecks that the same pane can still act on this exact preview. */
+export function getPreview(viewport: Viewport):
+  | Readonly<{
+      accept(): boolean;
+      reject(): boolean;
+    }>
+  | undefined {
+  const session = sessionFor(viewport);
+  if (!session) return;
+  function current() {
+    outsideBatch();
+    return !inputHeld() && sessionFor(viewport) === session;
+  }
   return {
-    get pending() {
-      return reachable(viewport, true).length > 0;
-    },
-    accept() {
-      return acceptPreviews(
-        viewport,
-        reachable(viewport, true).map((work) => work.draft)
-      );
-    },
+    accept: () => current() && acceptPreviews(viewport, [...session]),
     reject() {
-      if (inputHeld() || released(viewport)) return false;
-      const work = reachable(viewport, true)[0];
-      return work?.draft.rejectFrom(viewport) ?? false;
+      if (!current()) return false;
+      const { entry } = session.values().next().value;
+      if (!editing(viewport))
+        return rejectChange('editingDisabled', entry.target, viewport);
+      if (modeFor(viewport, entry.collectionId) !== 'edit')
+        return rejectChange('view', entry.target, viewport);
+      rejectSession(session);
+      return true;
     },
   };
 }
 
 export function cancelInteractions(viewport: Viewport, all = false) {
-  const work = reachable(viewport);
-  if (all) {
-    for (const item of work) finish(item, true);
-    return !!work.length;
+  if (released(viewport) || !editing(viewport) || inputHeld()) return false;
+  const active = activeSegmentationEntry(scopeContext(viewport));
+  const group = viewport.getViewReference?.()?.dimensionGroupNumber;
+  let changed = false;
+  for (const work of [...interactions].reverse()) {
+    if (
+      !isCurrent(work.entry) ||
+      modeFor(viewport, work.entry.collectionId) !== 'edit'
+    )
+      continue;
+    const owner = segmentationOf(work.entry);
+    if (owner ? owner !== active : work.viewport !== viewport) continue;
+    if (
+      work.dimensionGroupNumber !== undefined &&
+      work.dimensionGroupNumber !== group
+    )
+      continue;
+    finish(work, true);
+    if (!all) return true;
+    changed = true;
   }
-  // A drawing is cancelled by cancelActiveManipulations before we get here.
-  // Next stop one background operation, even if a stroke started after it.
-  const job = work.find((item) => !item.draft);
-  if (job) {
-    finish(job, true);
-    return true;
-  }
-  return !inputHeld() && !!work[0]?.draft.rejectFrom(viewport);
+  return getPreview(viewport)?.reject() || changed;
 }
 
-/** Removal of a read must reach every draft or worker owned by it, even
- * after its original viewport changed the collections it can edit. */
+/** Explicit removal of a read reaches every draft and job it owns. */
 export function cancelCollection(collectionId: string) {
-  let changed = false;
+  let changed = cancelDrafts(collectionId);
   for (const work of [...interactions]) {
     if (work.entry.collectionId !== collectionId) continue;
     finish(work, true);
@@ -105,7 +121,7 @@ export function cancelCollection(collectionId: string) {
 }
 
 export function releaseInteractions(viewport?: Viewport) {
-  if (viewport) disposed.add(viewport);
+  if (viewport) release(viewport);
   for (const work of [...interactions]) {
     if (!viewport || work.viewport === viewport) finish(work, true);
   }
@@ -113,6 +129,6 @@ export function releaseInteractions(viewport?: Viewport) {
 
 onDetach((entry) => {
   for (const work of [...interactions]) {
-    if (!work.draft && work.entry === entry) finish(work, true);
+    if (work.entry === entry) finish(work, true);
   }
 });

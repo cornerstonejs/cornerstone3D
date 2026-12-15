@@ -1,19 +1,14 @@
-import { display } from '@cornerstonejs/tools';
+import { display, setReadOnly } from '@cornerstonejs/tools';
 
 // Object inference gives each row optional properties for keys found only in
 // other rows. This also has to work in applications without strictNullChecks.
-const overrides = [
-  { target: { segmentationId: 'A' }, visible: false },
-  { target: { segmentationId: 'B', segmentIndex: 3 }, visible: false },
-  { target: { annotationUID: 'length' }, visible: true },
+const targets = [
+  { segmentationId: 'A' },
+  { segmentationId: 'B', segmentIndex: 3 },
+  { annotationUID: 'length' },
 ];
-display.update({ overrides });
-display.setLocked(
-  overrides.map((row) => row.target),
-  true
-);
-
+display.setVisible(targets, false);
 // @ts-expect-error A target cannot name both a segmentation and an annotation.
-display.setLocked({ segmentationId: 'A', annotationUID: 'length' }, true);
+setReadOnly({ segmentationId: 'A', annotationUID: 'length' }, true);
 // @ts-expect-error A segment index requires a segmentation ID.
 display.setVisible({ annotationUID: 'length', segmentIndex: 1 }, true);

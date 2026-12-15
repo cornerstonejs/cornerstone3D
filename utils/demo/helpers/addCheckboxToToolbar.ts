@@ -1,4 +1,4 @@
-import createElement, { configElement } from './createElement';
+import createElement, { type configElement } from './createElement';
 import addLabelToToolbar from './addLabelToToolbar';
 
 interface configCheckbox extends configElement {

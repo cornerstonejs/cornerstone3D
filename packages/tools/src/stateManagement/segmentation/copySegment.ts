@@ -1,9 +1,10 @@
+import { dependOn } from '../records';
 import { labelmapFrameGroup } from './labelmapModel/labelmapFrames';
 import { captureSegmentPixels } from './labelmapModel/segmentPixels';
 import { cache, utilities } from '@cornerstonejs/core';
 import type { Types } from '@cornerstonejs/core';
 import type { SegmentTarget, SegmentationTarget } from '../../display/types';
-import type { Entry } from '../../display/targets';
+import type { Entry } from '../records';
 import {
   attach,
   canReattach,
@@ -15,11 +16,11 @@ import {
   protectedBy,
   rejectChange,
   segmentationEntry,
-} from '../../display/targets';
+} from '../records';
 import { check } from '../../display/evaluation';
 import { segmentColor } from '../../display/colors';
 import { segmentationPlace } from '../../display/scope';
-import { syncSegments } from '../../display/segmentationStore';
+import { syncSegments } from '../segmentationStore';
 import type { Segment, Segmentation } from '../../types/SegmentationStateTypes';
 import type { LabelmapLayer } from '../../types/LabelmapTypes';
 import { createVoxelReplay } from '../../utilities/segmentation/voxelReplay';
@@ -356,34 +357,39 @@ export function copySegment(options: CopySegmentOptions): number | false {
   if (recordHistory) {
     let copied =
       !existing && maps ? captureSegmentPixels(mask, index) : undefined;
-    utilities.HistoryMemo.DefaultHistoryMemo.push({
-      id: entry.key,
-      operationType: 'segment',
-      canRestore(undo) {
-        if (undo || existing ? !isCurrent(entry) : !canReattach(entry))
-          return 'retired';
-        if (protectedBy(entry, 'readOnly')) return false;
-        if (undo && copied && !copied(parent.data() as Segmentation))
-          return 'retired';
-        return changes?.canRestore?.(undo) ?? true;
-      },
-      onBlocked: () => rejectChange('readOnly', target),
-      restoreMemo(undo = true) {
-        const current = parent.data() as Segmentation;
-        if (!undo && !existing) {
-          insertSegment(current, record);
-          if (binding) setSegmentBinding(current, index, binding);
-          attach(entry);
-        }
-        changes?.restoreMemo(undo);
-        if (!undo && copied) copied = captureSegmentPixels(current, index);
-        if (undo && !existing) {
-          takeSegment(current, index);
-          detach(entry, true);
-        }
-        notify();
-      },
-    });
+    utilities.HistoryMemo.DefaultHistoryMemo.push(
+      dependOn<Types.Memo>(
+        {
+          id: entry.key,
+          operationType: 'segment',
+          canRestore(undo) {
+            if (undo || existing ? !isCurrent(entry) : !canReattach(entry))
+              return 'retired';
+            if (protectedBy(entry, 'readOnly')) return false;
+            if (undo && copied && !copied(parent.data() as Segmentation))
+              return 'retired';
+            return changes?.canRestore?.(undo) ?? true;
+          },
+          onBlocked: () => rejectChange('readOnly', target),
+          restoreMemo(undo = true) {
+            const current = parent.data() as Segmentation;
+            if (!undo && !existing) {
+              insertSegment(current, record);
+              if (binding) setSegmentBinding(current, index, binding);
+              attach(entry);
+            }
+            changes?.restoreMemo(undo);
+            if (!undo && copied) copied = captureSegmentPixels(current, index);
+            if (undo && !existing) {
+              takeSegment(current, index);
+              detach(entry, true);
+            }
+            notify();
+          },
+        },
+        [entry]
+      )
+    );
   }
   notify(true);
   return index;

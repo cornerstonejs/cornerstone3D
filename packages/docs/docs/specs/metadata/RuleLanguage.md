@@ -245,6 +245,16 @@ and no release had them:
   after OHIF/Viewers#6394, a boolean in a hanging protocol also equals only
   `'true'` and `'false'`, and not `1` or `0`.
 
+### Changes of 3 December
+
+- `RL-VAL-2` adds the trim of the text of a `{ template }`. Before,
+  `{SeriesDescription} b={DiffusionBValue}` without a description gave
+  `' b=0'`; now it gives `'b=0'`. The trim applies to the `attributes`, the
+  `context` and `compileTemplate`, and the trimmed `context` text is the value
+  of `groupBy`, `matches` and `sortBy`. A template literal of an expression
+  does not change. Reason: a label with a leading space was a defect that the
+  OHIF 3.14 testing found.
+
 ## Definitions
 
 **Subject.** The object that a condition or a value tests or reads. For a split
@@ -442,7 +452,7 @@ compile.
   definition for all rules: an alias of a field of a group.
 - **RL-CTX-3** An entry has one of five forms: a fixed value (a number, a
   boolean, `null` or an array); a string, which is an expression; a
-  declaration `{ "attribute", "vr"?, "vm"? }`; a template `{ "template" }`;
+  declaration `{ "attribute", "creator"?, "vr"?, "vm"? }`; a template `{ "template" }`;
   or a group `{ "function", "args"? }`.
 - **RL-CTX-4** A rule context replaces a global entry with the same name, for
   that rule only. The replacement also applies inside the global entries that
@@ -741,7 +751,10 @@ packages/metadata/src/
   value, for a blank string, and for a value that is not a finite number, and
   reads the first value of a multi-valued attribute.
 - **RL-VAL-2** A template placeholder is a name or a path. A placeholder with
-  no value gives `""`. `\{` and `\}` escape a brace.
+  no value gives `""`. The text of a `{ template }` is trimmed, so a
+  placeholder with no value at the start or the end leaves no space. A
+  template literal of an expression is not trimmed. `\{` and `\}` escape a
+  brace.
 - **RL-VAL-3** `looseEquals` (the `==` of expressions, and `equals`):
   two values with no value are equal only when they are of the same kind
   (absent, `null`, `""`, or an empty array); a value with no value is not
@@ -1273,12 +1286,15 @@ displaySetRuleOrder }`. A host gives it to `createDisplaySetSplitRules` as
 - A site replaces the breast test with `"isBreastImage": { "$set": "..." }`,
   and changes the threshold with
   `"pixelCount": { "greaterThan": { "$set": 2000000 } }`.
-- The private tag of dcmjs 1.0 reads a private block as one value, by the group
-  and the creator. Then a declaration can read the block, and a path can read
-  one element of the block:
-  `"bValuesGroup": { "attribute": "0019:Siemens b values group" }` and
-  `"siemensBValue": "bValuesGroup.0010"`. This syntax can change before dcmjs
-  1.0 is released.
+- A declaration with `creator` reads a private tag by its creator, with
+  `getPrivateTagValue` of `@cornerstonejs/utils`:
+  `{ "attribute": "00191010", "creator": "SIEMENS MR HEADER" }` takes the
+  group `0019` and the element `10` from the hex tag, and finds the block of the
+  creator. It reads the dcmjs 1.0 private block
+  (`"0019:SIEMENS MR HEADER": { "x10": ... }`), also in a copy of the instance,
+  and the 8-digit hex keys of other naturalizers. A declaration with no
+  `creator` reads the hex key only. The compiler rejects an empty `creator`,
+  and a `creator` with an attribute that is not an 8-digit odd-group hex tag.
 
 ### Example 8: the code form
 

@@ -17,6 +17,7 @@ import {
 import cornerstoneDICOMImageLoader from '@cornerstonejs/dicom-image-loader';
 import * as polySeg from '@cornerstonejs/polymorphic-segmentation';
 import {
+  type DemoConfig,
   applyLossyDownsamplingOverride,
   applySliceFirstOverride,
   applyUrlParameterOverridesToDemoConfig,
@@ -42,7 +43,7 @@ window.PUBLIC_URL ||= window.location.pathname.replace(/[^/]*$/, '');
  * states `core.debug.statsOverlay` or `core.debug.fidelityIndicatorDebug` in
  * its config keeps that value, and every other example starts with both off.
  */
-export default async function initDemo(config: any = {}) {
+export default async function initDemo(config: DemoConfig = {}) {
   const urlParams = new URLSearchParams(window.location.search);
   const debugParameter = urlParams.get('debug');
 
@@ -50,6 +51,15 @@ export default async function initDemo(config: any = {}) {
   let demoConfig = applyUrlParameterOverridesToDemoConfig(config);
   demoConfig = applyLossyDownsamplingOverride(demoConfig);
   demoConfig = applySliceFirstOverride(demoConfig);
+  if (window.IS_TILED) {
+    demoConfig = cornerstone.utilities.deepMerge(demoConfig, {
+      core: {
+        rendering: {
+          renderingEngineMode: cornerstone.Enums.RenderingEngineModeEnum.Tiled,
+        },
+      },
+    });
+  }
   const toolsConfig = demoConfig?.tools || {};
   const debugDefaults = demoConfig?.core?.debug || {};
   const statsOverlay =

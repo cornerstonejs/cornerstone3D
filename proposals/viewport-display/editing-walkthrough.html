@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Editing in Cornerstone3D · Historical Proposal B</title>
+<style>
+*{box-sizing:border-box}
+:root{font:16px/1.48 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:#13293b;background:#f5f7f9;--muted:#4b6274;--line:#d6e0e7;--green:#066552;--mono:ui-monospace,"SFMono-Regular",Consolas,monospace}
+body{margin:auto;max-width:1170px;padding:20px clamp(16px,3.7vw,43px) 30px}
+header,footer,.line,.stepbar,.choices,.caption,.hist,.step,.legend{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+header,footer,.line,.caption,.stepbar{justify-content:space-between}
+header{padding-bottom:15px;border-bottom:1px solid var(--line)}
+.brand{display:flex;gap:10px;align-items:center;letter-spacing:-.025em;font-size:17px;font-weight:720}
+.mark{width:26px;height:26px;display:grid;grid-template-columns:1fr 1fr;gap:2px;transform:rotate(-8deg)}
+.mark i{background:#0a7865;border-radius:3px}.mark i:last-child{border:2px solid #0a7865;background:#bce6d9}
+.pill{border:1px solid #ead2ac;background:#fff3da;border-radius:20px;color:#75470d;padding:4px 11px;font:600 12px/1.4 var(--mono)}
+h1,h2,h3,p,pre{margin:0}h1{font-size:clamp(27px,3.4vw,38px);line-height:1.18;letter-spacing:-.044em;margin:20px 0 7px}
+h2{font-size:22px;letter-spacing:-.03em;font-weight:670}h3{font-size:17px;letter-spacing:-.02em}
+p{color:var(--muted)}
+button{font:inherit;font-size:14px;font-weight:575;border:1px solid #c7d4de;border-radius:8px;background:white;color:#1c3649;padding:8px 12px;cursor:pointer}
+button:hover:enabled{border-color:#67998f;background:#edf6f4}
+button:focus-visible,a:focus-visible{outline:3px solid #1a8873;outline-offset:3px}
+button:disabled{opacity:.45;cursor:default}
+.choices{gap:7px;margin:18px 0 22px}
+.choices button[aria-pressed=true],button.next{background:var(--green);color:white;border-color:var(--green)}
+button.next:hover:enabled,.choices button[aria-pressed=true]:hover{background:#084f42}
+.stepbar{margin:14px 0 12px;gap:8px}
+#steps{display:flex;flex-wrap:wrap;gap:6px}
+.step{background:none;border:1px solid transparent;padding:5px 9px 5px 5px;gap:6px;font-weight:500;color:#516779}
+.step i{font:600 12px var(--mono);font-style:normal;color:#334f68;background:#e0e8ef;display:grid;place-items:center;min-width:23px;height:23px;border-radius:20px}
+.step[aria-current=step]{border-color:#9bb8b2;background:#fff;color:#084f42;font-weight:640}
+.step[aria-current=step] i{background:var(--green);color:#fff}
+.buttons{display:flex;gap:6px;align-items:center}.buttons button{min-width:72px}
+#question{max-width:94ch;font-size:15px;margin-top:3px}
+.compare{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.card{border-radius:13px;border:1px solid var(--line);background:white;overflow:hidden;display:flex;flex-direction:column;box-shadow:0 3px 8px #31465407}
+.b{border-color:#a1cdc0}
+.caption{padding:13px 16px 12px}
+.caption small{font:500 12px var(--mono);color:var(--muted)}
+.b .caption{background:#e7f5ee;color:#075f4c}
+.b .caption small{color:#165f51}
+.data{background:#122634;padding:14px 13px;color:#e4f2fa;display:grid;gap:10px;grid-template-columns:repeat(2,minmax(0,1fr))}
+.tile{background:#1c3547;border-radius:8px;padding:11px 12px;min-width:0}
+.tile small{letter-spacing:.03em;font:500 12px var(--mono);color:#c3d8e7}.tile .number{font-size:30px;line-height:1.23;font-weight:650;letter-spacing:-.03em;font-variant-numeric:tabular-nums}
+.tile .number span{color:#c1d4df;font-size:13px;letter-spacing:0;font-weight:450;display:inline-block}
+.tile .desc{font-size:13px;color:#c1d4df;line-height:1.35;margin-top:4px}
+.tile .state{font-size:21px;font-weight:620;line-height:1.2;letter-spacing:-.025em;margin:13px 0 5px}
+.tile .yellow{color:#ffd18b}.tile .mint{color:#79e2c6}
+.grid{display:grid;grid-template-columns:repeat(19,1fr);gap:2px;margin:9px 0 8px}
+.grid i{height:6px;border-radius:1px;background:#3d5565}
+.grid.saved i{background:#58c9af}.grid.pending i{background:#edbb67}
+.hist{padding:12px 16px;border-bottom:1px solid #e3eaf0;color:#18364a;font:500 13px var(--mono);background:#fafcfd}
+.card p{padding:13px 16px 15px;color:#324d60;font-size:15px;flex:1}
+.legend{color:var(--muted);font-size:12px;gap:16px;margin:10px 0 12px}
+.legend span{display:flex;align-items:center;gap:6px}
+.legend i{height:10px;width:10px;border-radius:2px;background:#cc8a1d}.legend .ok{background:#168870}
+.snippet{display:flex;align-items:baseline;gap:14px;background:#e9eff4;color:#203b50;border-radius:9px;padding:12px 14px}
+.snippet small{white-space:nowrap;text-transform:uppercase;letter-spacing:.075em;font-size:11px;font-weight:700;color:#455e71}
+pre{font:13px/1.6 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere;min-width:0}
+#lesson{margin:13px 0;font-size:15px;color:#164837;background:#e4f2ec;padding:13px 15px;border-left:3px solid #138072;border-radius:0 7px 7px 0}
+footer{font-size:12px;color:var(--muted);padding-top:11px;border-top:1px solid var(--line)}
+footer a{color:var(--green);font-weight:600}footer span{display:flex;gap:15px}
+@media(max-width:740px){.compare{grid-template-columns:1fr}.data{padding:10px}.snippet{display:block}pre{margin-top:6px}.stepbar{display:block}.buttons{margin-top:8px}.tile{padding:10px}.choices button{font-size:13px;padding:7px 9px}.tile .number{font-size:26px}.step{font-size:13px}.caption small{font-size:11px}h2{font-size:20px}h3{font-size:16px}.choices{margin:14px 0}.card p{font-size:14px}}
+@media(prefers-reduced-motion:reduce){*{scroll-behavior:auto}}
+</style>
+</head>
+<body>
+<header><div class="brand"><span aria-hidden="true" class="mark"><i></i><i></i><i></i><i></i></span>Cornerstone3D 6.0</div><span class="pill">Design history</span></header>
+<main>
+<h1>What happens to my edit?</h1>
+<p>This simulation compares the reviewed branch with <strong>an earlier proposal</strong>. The <a href="review-decisions.md#preview-ownership">agreed design</a> keeps the preview on the segmentation when a pane closes. Undo after Accept reopens it. See the <a href="lock-api.md">approved lock API</a> for current names.</p>
+<nav class="choices" id="choices" aria-label="Choose a workflow"></nav>
+<section aria-labelledby="title">
+<h2 id="title"></h2>
+<p id="question"></p>
+<div class="stepbar"><div id="steps" role="group" aria-label="Steps"></div><div class="buttons"><button id="back">← Back</button><button id="next" class="next">Next →</button></div></div>
+<div aria-live="polite" aria-atomic="true"><div class="compare" id="compare"></div></div>
+<div class="legend" id="legend"></div>
+<div class="snippet"><small>Earlier example</small><pre id="example"></pre></div>
+<p id="lesson"></p>
+</section></main>
+<footer><div>Illustrative replay of synthetic checks · No live viewer or patient data</div>
+<span><a href="editing-proposal.md">Proposal</a><a href="editing-evidence.md">Test evidence</a><a href="review-decisions.md">Decisions</a></span></footer>
+<noscript>JavaScript is required for this walkthrough. The same examples are in the proposal.</noscript>
+<script>
+const el=id=>document.getElementById(id)
+const row=(a,b,history,note)=>({a,b,history,note})
+const slide=(title,example,now,proposed)=>({title,example,now,proposed:proposed||now})
+const report=(label,value,desc,tone='')=>({label,value,desc,tone})
+const group=(number,type='empty',note='',count=114)=>({
+  label:'Group '+number,value:type==='saved'?count:0,type,count,
+  desc:note||(type==='pending'?'Pending review':type==='saved'?'Committed':'No change')
+})
+const l=(type,note)=>group(10,type,note),r=(type,note)=>group(20,type,note)
+const mask=(a,b,h,n)=>row(l(a),r(b),h,n)
+const stroke=slide('Paint','// Brush with review enabled in the left pane',
+  mask('pending','empty','Undo · left stroke','The mask is unchanged. Both panes report a pending preview even though the stroke belongs to the left.'),
+  mask('pending','empty','Undo · left stroke','Only the left pane owns this review. A preview is excluded from measurements and export.'))
+const accept=slide('Accept','leftDisplay.preview.accept()',
+  mask('saved','empty','Undo · accepted edit','The reader accepts the proposed change. Group 10 now has 114 committed voxels.'))
+const undo=slide('Undo','history.undo()',
+  mask('pending','empty','Redo · available','Undo removes the pixels and reopens the stroke. A user may still see what looks like the accepted mask.'),
+  mask('empty','empty','Redo · available','Undo removes the pixels and ends with no pending review. Only Redo can reapply this edit.'))
+const flows=[
+{name:'Undo and scroll',title:'Does scrolling bring an edit back?',desc:'A reader accepts a stroke, undoes it, then switches the left pane from phase 10 to phase 12. The tiles track the original data.',lesson:'Accept finishes the review. Browsing never writes a change or consumes a committed Redo.',focus:3,steps:[
+ stroke,accept,undo,
+ slide('Change phase','leftViewport.setViewState({ dimensionGroupNumber: 12 })',
+ mask('saved','empty','Redo · lost','Leaving phase 10 accepted the reopened stroke. All 114 voxels came back without the reader pressing Redo.'),
+ mask('empty','empty','Redo · available','The reader sees phase 12. The stored result in phase 10 stays empty and the original edit can still be redone.')),
+ slide('Redo','history.redo()',
+ mask('saved','empty','Redo · unavailable','There is no Redo left. Scrolling already put the stroke back.'),
+ mask('saved','empty','Redo · applied','The same pixels in group 10 are restored by this explicit action. No live preview reappears.'))
+]},
+{name:'Two phases',title:'Which pane am I accepting?',desc:'Left shows group 10. Right shows group 20. They share a collection and use separate phase buffers.',lesson:'Share visibility when appropriate. Only the pane that started the review can accept, discard or cancel it.',focus:2,steps:[
+ stroke,
+ slide('Paint right','// Paint a second review in the right pane',
+ mask('pending','pending','Undo · right stroke','Each group has a separate proposed change. The stored labelmaps still have zero changed voxels.')),
+ slide('Accept left','leftDisplay.preview.accept()',
+ mask('saved','saved','Undo · combined edit','One button committed both masks because both were in collections the left pane could edit.'),
+ mask('saved','pending','Undo · left edit','The left change is committed. The right review stays open so the reader can inspect it independently.')),
+ slide('Discard right','rightDisplay.preview.reject()',
+ mask('saved','saved','No pending review','The right change was already committed. Discard has nothing left to remove.'),
+ mask('saved','empty','Undo · left edit','The right draft is gone. Only the 114 voxels the reader accepted remain in the stored data.'))
+]},
+{name:'View only',title:'What if edit access changes?',desc:'After drawing, the left pane switches to view mode. Both panes still show the same reading. The reader then browses to phase 12.',lesson:'Losing permission must never make a different pane responsible for the draft. The original pane can always offer Discard once the gesture finishes.',focus:1,steps:[
+ stroke,
+ slide('View only',"leftDisplay.configure({ collections: { default: 'view' } })",
+ row(l('pending','Pending button off'),r('empty','Pending button on'),'Other pane · Accept refused','The owner reports no pending work. The empty pane reports a preview but cannot accept it. It can still discard the left stroke.'),
+ row(l('pending','Discard available'),r('empty','No review here'),'Accept · unavailable in view mode','Keep the review in the left pane. Explain why Accept is unavailable. The right pane cannot change this review.')),
+ slide('Change phase','leftViewport.setViewState({ dimensionGroupNumber: 12 })',
+ mask('saved','empty','Undo · unexpected edit','Changing phase wrote the 114 voxels. This path omits the check that prevented explicit acceptance.'),
+ row(l('pending','Anchored in group 10'),r(),'No change to stored data','The review stays with its original data. The user can discard it, or return to phase 10 and finish if access is restored.'))
+]},
+{name:'Close pane',title:'Can a layout change save a preview?',desc:'The reader paints in preview mode. A layout change disables the left viewport before the reader has made a decision.',lesson:'The app can prompt before replacing a layout. Forced teardown cancels unfinished work. A saved edit survives the pane that produced it.',focus:1,steps:[
+ stroke,
+ slide('Close pane','engine.disableElement(leftViewport.id)',
+ mask('saved','empty','Undo · unexpected edit','The left pane closed and the pending stroke became committed data. No Accept command ran.'),
+ mask('empty','empty','No new history step','The left pane is gone. The temporary stroke was released with a cancellation reason. Other panes keep their own work.'))
+]},
+{name:'User lock',title:'What should a lock icon mean?',desc:'The reader locks a segment. Then the application withdraws permission to change the record. Follow the two decisions separately.',lesson:'Keep the user lock undoable. Application access is independent, so restoring permission preserves the reader’s earlier lock.',focus:1,records:true,steps:[
+ slide('Lock',"display.setLocked(lesion, true)",
+ row(report('User lock','On','Prevent edits','yellow'),report('App restriction','Off','Editable reading'),'Undo · unlock','The reader has protected a segment. Their lock is a reversible action.')),
+ slide('Protect',"display.setReadOnly(lesion, true)",
+ row(report('User lock','On','Keep user choice','yellow'),report('App restriction','On','Protected data','yellow'),'Undo · unavailable','Undo cannot step over the protected item. The button only reports that it is disabled.'),
+ row(report('User lock','On','Keep user choice','yellow'),report('App restriction','On','Protected data','yellow'),'Undo · waiting for edit access','Show why the next action is blocked. A user cannot reverse an application restriction by pressing Undo.')),
+ slide('Reopen',"display.setReadOnly(lesion, false)",
+ row(report('User lock','On','Still locked','yellow'),report('App restriction','Off','Access restored'),'Undo · unlock','Restoring permission leaves the user lock in place. The previously held action becomes available.')),
+ slide('Undo','history.undo()',
+ row(report('User lock','Off','Editable again','mint'),report('App restriction','Off','Access restored'),'User lock reversed','The user chose to undo the lock. No segmentation pixels changed.'))
+]},
+{name:'Protected import',title:'Can code change a protected report?',desc:'A viewer opens a report that must stay unchanged. Compare OHIF’s current pane policy with protection at data intake.',lesson:'Apply the restriction when the record enters the store. Loading a protected reference creates no edit that could block earlier work.',focus:1,records:true,steps:[
+ slide('Load reference','annotation.state.addAnnotation(record, { collectionId, readOnly: true })',
+ row(report('Pane','View only','User edits denied'),report('Stored record','Editable','No data restriction','yellow'),'Import · recorded in history','In the OHIF service test the report restriction covered panel and pane commands. The annotation itself was editable.'),
+ row(report('Pane','View only','User edits denied'),report('Stored record','Read only','Protected at intake','mint'),'Import · no history step','Set the data restriction at intake. Previous edit history remains reachable.')),
+ slide('Edit from code',"annotation.state.updateAnnotationData(uid, { label: 'Changed' })",
+ row(report('Pane','View only','User edits denied'),report('Label','Changed','Direct edit succeeded','yellow'),'Stored edit · allowed','An application call bypassed the panel restriction and updated the loaded label. This test did not write a file or send anything to a server.'),
+ row(report('Pane','View only','User edits denied'),report('Label','Original','Direct edit refused','mint'),'Stored edit · read-only','The proposed intake uses an existing data restriction. It refused the direct edit in a separate service test.'))
+]},
+{name:'Close reading',title:'Does closing A erase B’s history?',desc:'Two readers have independent work. One B edit can be undone and another can be redone. The application releases only A.',lesson:'A permanent close retires dependent actions on both sides of the cursor. A temporary restriction holds an action instead.',focus:1,records:true,steps:[
+ slide('Before close','// B has an edit on each side of the history cursor',
+ row(report('Reader A','Open','One annotation'),report('Reader B','Open','Two annotations'),'B · Undo and Redo available','The two readers share one chronological history. Only A is leaving the session.')),
+ slide('Unload A',"unload({ collectionId: 'A' })",
+ row(report('Reader A','Closed','Data removed'),report('Reader B','Open','Both records remain'),'B · Undo and Redo lost','The current collection unload clears the shared history even though the data of B stays in memory.'),
+ row(report('Reader A','Closed','Data removed'),report('Reader B','Open','Both records remain','mint'),'B · Undo and Redo available','Only dependent steps are retired. Independent B actions remain in the same order. A mixed A and B step would be retired as a whole.'))
+]}
+]
+let scenario=0,step=flows[0].focus
+function tile(x){
+ if(!x.type) return '<div class="tile"><small>'+x.label+'</small><div class="state '+x.tone+'">'+x.value+'</div><div class="desc">'+x.desc+'</div></div>'
+ return '<div class="tile"><small>'+x.label+'</small><div class="grid '+x.type+'" aria-hidden="true">'+'<i></i>'.repeat(x.count)+'</div><div class="number">'+x.value+' <span>stored voxels</span></div><div class="desc '+(x.type==='pending'?'yellow':x.type==='saved'?'mint':'')+'">'+x.desc+'</div></div>'
+}
+function card(x,b){
+ const title=b?'Proposal B':'Reviewed branch',subtitle=b?'Earlier proposal':'6.0 · 2e0c94376'
+ return '<article class="card '+(b?'b':'')+'"><div class="caption"><h3>'+title+'</h3><small>'+subtitle+'</small></div><div class="data">'+tile(x.a)+tile(x.b)+'</div><div class="hist">'+x.history+'</div><p>'+x.note+'</p></article>'
+}
+const btn=(host,label,onPress)=>{
+ const b=document.createElement('button');b.type='button';b.textContent=label;b.addEventListener('click',onPress);host.append(b);return b
+}
+function update(){
+ const flow=flows[scenario],current=flow.steps[step]
+ el('title').textContent=flow.title
+ el('question').textContent=flow.desc
+ el('lesson').textContent=flow.lesson
+ el('example').textContent=current.example
+ el('compare').innerHTML=card(current.now,false)+card(current.proposed,true)
+ el('legend').innerHTML=flow.records?'Values illustrate the effect of each action.': '<span><i></i>Draft pixels</span><span><i class="ok"></i>Committed pixels</span><span>Each tile represents 114 sampled voxels.</span>'
+ el('back').disabled=step===0
+ el('next').textContent=step===flow.steps.length-1?'Restart ↺':'Next →'
+ Array.from(el('choices').children).forEach((x,i)=>x.setAttribute('aria-pressed',String(i===scenario)))
+ Array.from(el('steps').children).forEach((x,i)=>x.setAttribute('aria-current',step===i?'step':'false'))
+}
+function choose(index){
+ scenario=index;step=flows[index].focus
+ el('steps').replaceChildren()
+ flows[index].steps.forEach((action,i)=>{
+  const b=btn(el('steps'),action.title,()=>{step=i;update()})
+  const n=document.createElement('i');n.textContent=String(i+1);b.prepend(n);b.className='step'
+ })
+ update()
+}
+flows.forEach((f,i)=>btn(el('choices'),f.name,()=>choose(i)))
+el('back').onclick=()=>{step=Math.max(0,step-1);update()}
+el('next').onclick=()=>{step=(step+1)%flows[scenario].steps.length;update()}
+choose(0)
+</script>
+</body>
+</html>

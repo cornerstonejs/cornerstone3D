@@ -1,3 +1,5 @@
+import { setReadOnly } from '../src/stateManagement/records';
+import { liveSegmentation } from '../src/stateManagement/locking';
 import {
   copyAnnotation,
   convertContourSegmentationAnnotation,
@@ -41,12 +43,7 @@ const {
   removeCompleteContourAnnotation,
   smoothContours,
 } = segmentation.utilities;
-const {
-  addAnnotation,
-  addChildAnnotation,
-  getAnnotation,
-  removeAllAnnotations,
-} = annotation.state;
+const { addAnnotation, getAnnotation, removeAllAnnotations } = annotation.state;
 const history = utilities.HistoryMemo.DefaultHistoryMemo;
 const from = { segmentationId: 'mask', segmentIndex: 1 };
 const other = { segmentationId: 'mask', segmentIndex: 2 };
@@ -103,8 +100,15 @@ function square(
       contour: { closed: true, polyline },
     },
   };
+  if (parent) {
+    const holeId = annotation
+      .get(parent.annotationUID)
+      .contour.addHole(polyline);
+    expect(holeId).toBeTruthy();
+    history.clear();
+    return holeId;
+  }
   expect(addAnnotation(item)).toBe(uid);
-  if (parent) addChildAnnotation(parent, item);
   return item;
 }
 beforeEach(() => {
@@ -140,21 +144,43 @@ it('removes nested outlines only in the same slice, phase and source, including 
   expect(history.redo()).toBe(true);
   expect(getAnnotation('unlinked')).toBeUndefined();
 });
-it('restores the exact parent and sibling order after deleting a hole', () => {
+it('restores the same owner and boundary order after filling a hole', () => {
   const parent = square('parent');
   const a = square('a', 2, 5, { parent });
-  square('b', 15, 5, { parent });
-  expect(removeCompleteContourAnnotation(a, save)).toBe(true);
-  expect(parent.childAnnotationUIDs).toEqual(['b']);
-  display.setReadOnly(from, true);
+  const b = square('b', 15, 5, { parent });
+  const ids = () => parent.data.contour.holes.map((h) => h.holeId);
+  expect(annotation.get('parent').contour.fillHole(a)).toBe(true);
+  expect(ids()).toEqual([b]);
+  setReadOnly(from, true);
   expect(history.undo()).toBe(false);
-  display.setReadOnly(from, false);
+  setReadOnly(from, false);
   expect(history.undo()).toBe(true);
-  expect(getAnnotation('a').parentAnnotationUID).toBe('parent');
-  expect(parent.childAnnotationUIDs).toEqual(['a', 'b']);
+  expect(ids()).toEqual([a, b]);
   expect(roots()).toEqual(['parent']);
   expect(history.redo()).toBe(true);
-  expect(parent.childAnnotationUIDs).toEqual(['b']);
+  expect(ids()).toEqual([b]);
+});
+it('preflights all islands before filling a cut, and restores them on undo', () => {
+  const parent = square('parent');
+  const id = square('cut', 2, 20, { parent });
+  const island = square('island', 5, 3);
+  const otherPhase = square('later', 5, 3, { group: 20 });
+  const live = annotation.get('parent').contour;
+  setReadOnly({ annotationUID: 'island' }, true);
+  expect(live.fillHole(id)).toBe(false);
+  expect(history.canUndo).toBe(false);
+  expect(parent.data.contour.holes[0].holeId).toBe(id);
+  expect(getAnnotation('island')).toBe(island);
+  setReadOnly({ annotationUID: 'island' }, false);
+  expect(live.fillHole(id)).toBe(true);
+  expect(getAnnotation('island')).toBeUndefined();
+  expect(getAnnotation('later')).toBe(otherPhase);
+  expect(parent.data.contour.holes).toBeUndefined();
+  expect(history.undo()).toBe(true);
+  expect(getAnnotation('island')).toBe(island);
+  expect(parent.data.contour.holes[0].holeId).toBe(id);
+  expect(history.redo()).toBe(true);
+  expect(getAnnotation('island')).toBeUndefined();
 });
 it('moves holes and creates the receiving segment as one reversible step', () => {
   const parent = square('parent');
@@ -162,26 +188,29 @@ it('moves holes and creates the receiving segment as one reversible step', () =>
   const b = square('b', 15, 5, { parent });
   const index = convertContourHoles({ from, to: next, viewport, ...save });
   expect(index).toBe(3);
-  expect(roots(3)).toEqual(['a', 'b']);
-  expect(a.data.segmentation).toEqual({ ...next, segmentIndex: index });
-  expect(a.parentAnnotationUID).toBeUndefined();
+  const ids = roots(3);
+  expect(ids).toHaveLength(2);
+  expect(getAnnotation(ids[0]).data.segmentation).toEqual({
+    ...next,
+    segmentIndex: index,
+  });
+  expect(parent.data.contour.holes).toBeUndefined();
   const segmentUID = stored().segments[3].segmentUID;
-  display.setReadOnly(from, true);
+  setReadOnly(from, true);
   expect(history.undo()).toBe(false);
-  display.setReadOnly(from, false);
+  setReadOnly(from, false);
   expect(history.undo()).toBe(true);
   expect(stored().segments[3]).toBeUndefined();
-  expect(parent.childAnnotationUIDs).toEqual(['a', 'b']);
-  expect(b.data.segmentation).toEqual(from);
+  expect(parent.data.contour.holes.map((h) => h.holeId)).toEqual([a, b]);
   expect(history.canUndo).toBe(false);
   expect(history.redo()).toBe(true);
   expect(stored().segments[3].segmentUID).toBe(segmentUID);
-  expect(roots(3)).toEqual(['a', 'b']);
+  expect(roots(3)).toEqual(ids);
 });
 it.each([
   'no hole',
   'locked source',
-  'signed off hole',
+  'signed off owner',
   'locked target',
   'view mode',
 ])(
@@ -192,12 +221,18 @@ it.each([
       square('a', 2, 5, { parent });
       square('b', 15, 5, { parent });
     }
-    if (reason === 'locked source') display.setLocked(from, true);
-    if (reason === 'signed off hole')
-      display.setReadOnly({ annotationUID: 'b' }, true);
-    if (reason === 'locked target') display.setLocked(other, true);
+    if (reason === 'locked source')
+      liveSegmentation(from.segmentationId)?.segment(from.segmentIndex)?.lock();
+    if (reason === 'signed off owner')
+      setReadOnly({ annotationUID: 'parent' }, true);
+    if (reason === 'locked target')
+      liveSegmentation(other.segmentationId)
+        ?.segment(other.segmentIndex)
+        ?.lock();
     if (reason === 'view mode')
-      display.forViewport(viewport).set({ collections: { default: 'view' } });
+      display
+        .forViewport(viewport)
+        .configure({ collections: { default: 'view' } });
     history.clear();
     expect(
       convertContourHoles({
@@ -208,8 +243,8 @@ it.each([
       })
     ).toBe(false);
     expect(stored().segments[3]).toBeUndefined();
-    expect(parent.childAnnotationUIDs ?? []).toEqual(
-      reason === 'no hole' ? [] : ['a', 'b']
+    expect(parent.data.contour.holes ?? []).toHaveLength(
+      reason === 'no hole' ? 0 : 2
     );
     expect(history.canUndo).toBe(false);
   }
@@ -248,11 +283,11 @@ it.each([
   (op) => {
     const parent = square('parent', 1, 10);
     square('hole', 3, 3, { parent });
-    display.setLocked(from, true);
+    liveSegmentation(from.segmentationId)?.segment(from.segmentIndex)?.lock();
     history.clear();
     expect(op('mask', 1, save)).toBe(false);
     expect(parent.data.contour.polyline).toHaveLength(5);
-    expect(getAnnotation('hole')).toBeDefined();
+    expect(parent.data.contour.holes).toHaveLength(1);
     expect(history.canUndo).toBe(false);
   }
 );
@@ -260,8 +295,8 @@ it.each([
 it('creates one combined segment from protected inputs and replays the same hole family and label', () => {
   const a = square('a');
   const b = square('b', 10, 10, { target: other });
-  display.setReadOnly(from, true);
-  display.setLocked(other, true);
+  setReadOnly(from, true);
+  liveSegmentation(other.segmentationId)?.segment(other.segmentIndex)?.lock();
   history.clear();
   const index = subtract(from, other, {
     ...next,
@@ -272,13 +307,14 @@ it('creates one combined segment from protected inputs and replays the same hole
   expect(index).toBe(3);
   const [id] = roots(index);
   const parent = getAnnotation(id);
-  const [hole] = parent.childAnnotationUIDs;
+  const [{ holeId: hole }] = parent.data.contour.holes;
   expect(parent.metadata).toMatchObject({
     displaySetId: 'series',
     dimensionGroupNumber: 10,
   });
   expect(parent.data.contour.polyline.every((p) => p[2] === 5)).toBe(true);
-  expect(getAnnotation(hole).parentAnnotationUID).toBe(id);
+  expect(getAnnotation(hole)).toBeUndefined();
+  expect(getAnnotation(id).data.contour.holes[0].holeId).toBe(hole);
   expect(stored().segments[index]).toMatchObject({
     label: 'Difference',
     color: [42, 82, 99],
@@ -290,7 +326,8 @@ it('creates one combined segment from protected inputs and replays the same hole
   expect(history.canUndo).toBe(false);
   expect(history.redo()).toBe(true);
   expect(roots(index)).toEqual([id]);
-  expect(getAnnotation(hole).parentAnnotationUID).toBe(id);
+  expect(getAnnotation(hole)).toBeUndefined();
+  expect(getAnnotation(id).data.contour.holes[0].holeId).toBe(hole);
   expect(getAnnotation('a')).toBe(a);
   expect(getAnnotation('b')).toBe(b);
 });
@@ -311,9 +348,9 @@ it('limits an in-place boolean operation to the initiating pane and undoes the l
       .sort()
   ).toEqual([20, 20, 40, 40]);
   expect(stored().segments[1].label).toBe('Shared');
-  display.setReadOnly(from, true);
+  setReadOnly(from, true);
   expect(history.undo()).toBe(false);
-  display.setReadOnly(from, false);
+  setReadOnly(from, false);
   expect(history.undo()).toBe(true);
   expect(roots()).toEqual(['a', 'phase20']);
   expect(stored().segments[1].label).toBe(label);
@@ -337,7 +374,7 @@ it('rejects protected writes and records no step for unchanged polygons', () => 
   square('first');
   square('inside', 1, 10, { target: other });
   expect(add(from, other, { ...from, ...save })).toBe(false);
-  display.setReadOnly(from, true);
+  setReadOnly(from, true);
   expect(subtract(from, other, { ...from, ...save, label: 'New' })).toBe(false);
   expect(deleteOperation(from, save)).toBe(false);
   expect(roots()).toEqual(['first']);
@@ -368,7 +405,7 @@ it('interpolates one source, segmentation, segment and group, including hidden m
   generated('reader', {
     target: { segmentationId: 'another', segmentIndex: 1 },
   });
-  display.forViewport(viewport).set({ scope: { contour: [] } });
+  display.forViewport(viewport).configure({ scope: { segmentation: {} } });
   display.forViewport(viewport).setVisible({ annotationUID: 'b' }, false);
   const found = getInterpolationData({
     annotation: a,
@@ -388,7 +425,7 @@ it('interpolates one source, segmentation, segment and group, including hidden m
 it('preflights every selected interpolation before accepting any', () => {
   const a = generated('open');
   const b = generated('sealed', { target: other });
-  display.setReadOnly(other, true);
+  setReadOnly(other, true);
   expect(accept({ FrameOfReferenceUID: 'frame' }, { toolNames })).toBe(false);
   expect(a.autoGenerated).toBe(true);
   expect(b.autoGenerated).toBe(true);
@@ -441,7 +478,7 @@ it('leaves the full generated set alone when one intermediate slice is protected
   start.autoGenerated = false;
   generated('middle1', { index: 1 });
   generated('middle2', { index: 2 });
-  display.setReadOnly({ annotationUID: 'middle2' }, true);
+  setReadOnly({ annotationUID: 'middle2' }, true);
   viewport.getRenderingEngine = () => ({ id: 'engine' });
   deleteRelatedAnnotations(interpolationData(start));
   expect(getAnnotation('middle1')).toBeDefined();
@@ -496,7 +533,7 @@ describe('same-slice contour drawing', () => {
   it('checks every consuming contour utility against both owners before changing any ring', async () => {
     const target = square('target');
     const source = square('source', 20, 40, { target: other });
-    display.setReadOnly(other, true);
+    setReadOnly(other, true);
     expect(convertContourSegmentationAnnotation(source)).toBeUndefined();
     await contourSegmentationOperation(source, target, viewport);
     processMultipleIntersections(viewport, source, points(source), [
@@ -510,8 +547,8 @@ describe('same-slice contour drawing', () => {
     expect(getAnnotation('target')).toBe(target);
     expect(roots()).toEqual(['target']);
     expect(roots(2)).toEqual(['source']);
-    display.setReadOnly(other, false);
-    display.setReadOnly(from, true);
+    setReadOnly(other, false);
+    setReadOnly(from, true);
     await contourSegmentationOperation(source, target, viewport);
     expect(roots(2)).toEqual(['source']);
   });
@@ -520,28 +557,35 @@ describe('same-slice contour drawing', () => {
     const inner = square('inner', 5, 10);
     const phase = square('phase', 6, 10, { group: 20 });
     const points = inner.data.contour.polyline;
-    display.setReadOnly(from, true);
+    setReadOnly(from, true);
     createPolylineHole(viewport, target, inner);
     expect(inner.data.contour.polyline).toBe(points);
     expect(inner.parentAnnotationUID).toBeUndefined();
-    display.setReadOnly(from, false);
+    setReadOnly(from, false);
     await contourSegmentationOperation(phase, target, viewport);
     expect(phase.parentAnnotationUID).toBeUndefined();
     await contourSegmentationOperation(inner, target, viewport);
-    expect(inner.parentAnnotationUID).toBe('target');
+    expect(getAnnotation('inner')).toBeUndefined();
+    expect(target.data.contour.holes[0].polyline).toEqual(points);
   });
-  it('can move a hole between editable segments and convert its parent without dropping links', async () => {
+  it('can consume another segment’s outline and convert the owner without losing its holes', async () => {
     const parent = square('parent');
     const source = square('source', 5, 10, { target: other });
     await contourSegmentationOperation(source, parent, viewport);
     expect(roots(2)).toEqual([]);
-    expect(source.data.segmentation).toEqual(from);
-    expect(source.parentAnnotationUID).toBe('parent');
-    expect(annotation.state.getChildAnnotations(parent)).toEqual([source]);
+    expect(parent.data.contour.holes[0].polyline).toEqual(
+      source.data.contour.polyline
+    );
+    expect(annotation.state.getChildAnnotations(parent)).toEqual([]);
     const result = convertContourSegmentationAnnotation(parent);
     expect(result.annotationUID).toBe('parent');
+    expect(getAnnotation('source')).toBeUndefined();
+    expect(result.data.contour.holes[0].polyline).toEqual(
+      source.data.contour.polyline
+    );
+    expect(history.undo()).toBe(true);
     expect(getAnnotation('source')).toBe(source);
-    expect(annotation.state.getParentAnnotation(source)).toBe(result);
+    expect(parent.data.contour.holes).toBeUndefined();
   });
   it('copies independent coordinates and preserves open polylines', () => {
     const source = square('source');
@@ -557,7 +601,7 @@ describe('same-slice contour drawing', () => {
   it('preserves hidden disjoint rings, including a signed-off island', () => {
     const keep = square('keep');
     display.forViewport(viewport).setVisible({ annotationUID: 'keep' }, false);
-    display.setReadOnly({ annotationUID: 'keep' }, true);
+    setReadOnly({ annotationUID: 'keep' }, true);
     addContourStroke(viewport, square('source', 50, 5));
     expect(roots()).toHaveLength(2);
     expect(getAnnotation('keep')).toBe(keep);
@@ -585,7 +629,8 @@ describe('same-slice contour drawing', () => {
     addContourStroke(viewport, square('source', 25, 40));
     expect(roots()).toHaveLength(2);
     expect(getAnnotation('phase')).toBe(otherPhase);
-    expect(getAnnotation('hidden')).toBeUndefined();
+    expect(getAnnotation('hidden')).toBe(hidden);
+    expect(Math.max(...hidden.data.contour.polyline.map((p) => p[0]))).toBe(65);
     expect(history.undo()).toBe(true);
     expect(getAnnotation('hidden')).toBe(hidden);
     expect(
@@ -593,3 +638,61 @@ describe('same-slice contour drawing', () => {
     ).toBe(false);
   });
 });
+
+const cut = (x, z, interpolationKey, width = 0.75) => ({
+  interpolationKey,
+  polyline: [
+    [x, 3, z],
+    [x + width, 3, z],
+    [x + width, 4, z],
+    [x, 4, z],
+  ],
+});
+it.each([
+  [
+    'keys and reordered boundaries',
+    [cut(2.2, 0, 'left'), cut(4.6, 0, 'right')],
+    [cut(4, 2, 'right'), cut(3, 2, 'left')],
+    2,
+  ],
+  ['one hole vanishing', [cut(2.2, 0), cut(4.6, 0)], [cut(4.5, 2)], 1],
+  [
+    'ambiguous overlap',
+    [cut(2.2, 0), cut(4.6, 0)],
+    [cut(2.3, 2, undefined, 3)],
+    0,
+  ],
+  ['different track names', [cut(2.2, 0, 'first')], [cut(2.2, 2, 'second')], 0],
+])(
+  'interpolates holes by unambiguous correspondence with %s',
+  async (_, left, right, count) => {
+    const start = generated('start', { index: 0, z: 0 });
+    const end = generated('end', { index: 2, z: 2 });
+    start.autoGenerated = end.autoGenerated = false;
+    start.data.contour.holes = left;
+    end.data.contour.holes = right;
+    interpolate(interpolationData(start));
+    await Promise.resolve();
+    const middle = annotation.state
+      .getAllAnnotations()
+      .find((item) => item.autoGenerated);
+    expect(middle).toBeDefined();
+    const holes = middle.data.contour.holes ?? [];
+    expect(holes).toHaveLength(count);
+    for (const hole of holes) {
+      expect(hole.holeId).toBeTruthy();
+      expect(hole.polyline.every((p) => Math.abs(p[2] - 1) < 0.001)).toBe(true);
+    }
+    if (count === 2)
+      expect(
+        Math.min(
+          ...holes
+            .find((h) => h.interpolationKey === 'left')
+            .polyline.map((p) => p[0])
+        )
+      ).toBeCloseTo(2.6);
+    if (count === 1)
+      expect(Math.min(...holes[0].polyline.map((p) => p[0]))).toBeCloseTo(4.55);
+    expect(annotation.state.getAllAnnotations()).toHaveLength(3);
+  }
+);

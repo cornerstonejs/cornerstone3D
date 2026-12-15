@@ -17,7 +17,6 @@ import {
   setTitleAndDescription,
   addButtonToToolbar,
 } from '../../../../utils/demo/helpers';
-import { getAnnotations } from '../../src/stateManagement/annotation/annotationState';
 
 import * as cornerstoneTools from '@cornerstonejs/tools';
 import vtkPolyData from '@kitware/vtk.js/Common/DataModel/PolyData';
@@ -33,6 +32,7 @@ const {
   ToolGroupManager,
   Enums: csToolsEnums,
   annotation,
+  display,
 } = cornerstoneTools;
 
 const { ViewportType } = Enums;
@@ -89,7 +89,10 @@ addButtonToToolbar({
     if (!viewport) {
       return;
     }
-    const annotations = getAnnotations(toolsNames[0], viewport.element) || [];
+    const view = display.forViewport(viewport);
+    const annotations = annotation.state
+      .getAnnotations({ toolName: toolsNames[0] })
+      .filter(({ annotationUID }) => view.inspect({ annotationUID })?.visible);
     if (annotations.length) {
       const lastAnnotation = annotations[annotations.length - 1];
       const contourPolyline = lastAnnotation.data.contour.polyline;

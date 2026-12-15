@@ -304,11 +304,11 @@ async function run() {
 
   cornerstoneTools.display
     .forViewport(renderingEngine.getViewport(viewportId1))
-    .set({ collections: { [segmentationId1]: 'edit' } });
+    .configure({ collections: { [segmentationId1]: 'edit' } });
 
   cornerstoneTools.display
     .forViewport(renderingEngine.getViewport(viewportId2))
-    .set({ collections: { [segmentationId2]: 'edit' } });
+    .configure({ collections: { [segmentationId2]: 'edit' } });
 
   renderingEngine.renderViewports([viewportId1, viewportId2]);
 }

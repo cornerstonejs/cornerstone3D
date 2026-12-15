@@ -1,0 +1,354 @@
+import type { Types } from '@cornerstonejs/core';
+
+type Pixels = Types.IVoxelManager<number>;
+type Values = Types.PixelDataTypedArray;
+type Span = { start: number; end: number; code: number };
+type Row = Span | Uint32Array;
+
+// Store one span for filled rows. A fragmented row uses two bits per voxel,
+// one for each direction. Each set bit describes exactly one changed voxel,
+// including when a label is larger than 255.
+const ERASE = 1;
+const PAINT = 2;
+
+function expand(width: number, start: number, end: number, code: number) {
+  const bits = new Uint32Array(Math.ceil(width / 16));
+  for (let x = start; x < end; x++) bits[x >>> 4] |= code << (2 * (x & 15));
+  return bits;
+}
+
+// Walk set bits in ascending order. The low bit of the position selects
+// paint (odd) or erase (even). Row-local offsets also work on large volumes.
+function visitBits(
+  row: Uint32Array,
+  visit: (x: number, paint: boolean) => void
+) {
+  for (let i = 0; i < row.length; i++) {
+    for (let word = row[i]; word; word &= word - 1) {
+      const bit = 31 - Math.clz32(word & -word);
+      visit(16 * i + (bit >>> 1), (bit & 1) !== 0);
+    }
+  }
+}
+
+/** Differences from a binary segment mask. Brush strokes keep their sparse
+ * maps. A prediction owns its rows, never the array returned by the worker. */
+export class MaskDelta {
+  private readonly rows = new Map<number, Row>();
+  readonly slices = new Set<number>();
+  size = 0;
+  private readonly frame: number;
+
+  constructor(
+    readonly width: number,
+    height: number,
+    readonly label: number
+  ) {
+    if (
+      !Number.isSafeInteger(width) ||
+      !Number.isSafeInteger(height) ||
+      width < 1 ||
+      height < 1
+    )
+      throw new RangeError('Expected a positive mask width and height');
+    this.frame = width * height;
+  }
+
+  // Fast classification of four equal bytes at a time, including the
+  // unchanged background. Any mixed row still takes the validating path.
+  rowBuilder(before: Uint8Array, result: ArrayLike<number>) {
+    if (before.length !== result.length || before.length % this.frame !== 0)
+      throw new RangeError('Result dimensions must match the segment mask');
+    if (
+      !(result instanceof Uint8Array) ||
+      (this.width | before.byteOffset | result.byteOffset) & 3
+    ) {
+      return (base: number) => this.appendRow(before, result, base);
+    }
+
+    const source = new Uint32Array(
+      before.buffer,
+      before.byteOffset,
+      before.length / 4
+    );
+    const target = new Uint32Array(
+      result.buffer,
+      result.byteOffset,
+      result.length / 4
+    );
+    return (base: number) => {
+      const start = base / 4;
+      const end = start + this.width / 4;
+      let i = start;
+      if (source[i] === target[i]) {
+        while (i < end && source[i] === target[i]) i++;
+        if (i === end) return;
+      } else {
+        const from = source[i],
+          to = target[i];
+        if (
+          (from === 0 && to === 0x01010101) ||
+          (from === 0x01010101 && to === 0)
+        ) {
+          while (i < end && source[i] === from && target[i] === to) i++;
+          if (i === end) {
+            this.rows.set(base, {
+              start: 0,
+              end: this.width,
+              code: to ? PAINT : ERASE,
+            });
+            this.slices.add(Math.floor(base / this.frame));
+            this.size += this.width;
+            return;
+          }
+        }
+      }
+      this.appendRow(before, result, base);
+    };
+  }
+
+  private appendRow(
+    before: Uint8Array,
+    result: ArrayLike<number>,
+    base: number
+  ) {
+    const { width } = this;
+    let first = -1;
+    let end = 0;
+    let code = 0;
+    let mixed: Uint32Array;
+    for (let x = 0; x < width; x++) {
+      const value = result[base + x];
+      if (value === before[base + x]) continue;
+      if (value !== 0 && value !== 1)
+        throw new RangeError('Expected a binary segment mask');
+      const next = value ? PAINT : ERASE;
+      if (first < 0) {
+        first = x;
+        code = next;
+      } else if (!mixed && (x !== end || code !== next)) {
+        mixed = expand(width, first, end, code);
+      }
+      if (mixed) mixed[x >>> 4] |= next << (2 * (x & 15));
+      end = x + 1;
+      this.size++;
+    }
+    if (first < 0) return;
+    this.rows.set(base, mixed ?? { start: first, end, code });
+    this.slices.add(Math.floor(base / this.frame));
+  }
+
+  get(index: number) {
+    const x = index % this.width;
+    const row = this.rows.get(index - x);
+    if (!row) return;
+    const code =
+      row instanceof Uint32Array
+        ? (row[x >>> 4] >>> (2 * (x & 15))) & 3
+        : x >= row.start && x < row.end
+          ? row.code
+          : 0;
+    if (code) return code === PAINT ? this.label : 0;
+  }
+
+  has(index: number) {
+    return this.get(index) !== undefined;
+  }
+
+  delete(index: number) {
+    const x = index % this.width;
+    const base = index - x;
+    let row = this.rows.get(base);
+    if (!row) return;
+    if (!(row instanceof Uint32Array)) {
+      if (x < row.start || x >= row.end) return;
+      row = expand(this.width, row.start, row.end, row.code);
+      this.rows.set(base, row);
+    }
+    const mask = 3 << (2 * (x & 15));
+    if (row[x >>> 4] & mask) {
+      row[x >>> 4] &= ~mask;
+      this.size--;
+    }
+  }
+
+  clear() {
+    this.size = 0;
+    this.rows.clear();
+    this.slices.clear();
+  }
+
+  // A request for a single late slice must not walk all earlier changes.
+  private visitRows(
+    from: number,
+    to: number,
+    visit: (base: number, row: Row) => void
+  ) {
+    if (to - from < this.rows.size * this.width) {
+      for (
+        let base = from - (from % this.width);
+        base < to;
+        base += this.width
+      ) {
+        const row = this.rows.get(base);
+        if (row) visit(base, row);
+      }
+      return;
+    }
+    for (const [base, row] of this.rows) {
+      if (base >= to) break;
+      if (base + this.width > from) visit(base, row);
+    }
+  }
+
+  // Overlay a single prediction onto a private copy of the original pixels.
+  // No writes to the source and no per-voxel callback for a contiguous span.
+  project(values: Values, from: number) {
+    this.visitRows(from, from + values.length, (base, row) => {
+      const offset = base - from;
+      if (row instanceof Uint32Array) {
+        visitBits(row, (x, paint) => {
+          const i = offset + x;
+          if (i >= 0 && i < values.length) values[i] = paint ? this.label : 0;
+        });
+      } else {
+        values.fill(
+          row.code === PAINT ? this.label : 0,
+          Math.max(0, offset + row.start),
+          Math.max(0, offset + row.end)
+        );
+      }
+    });
+  }
+
+  forEach(
+    visit: (value: number, index: number) => void,
+    from = 0,
+    to = Infinity
+  ) {
+    this.visitRows(from, to, (base, row) => {
+      if (row instanceof Uint32Array) {
+        visitBits(row, (x, paint) => {
+          const i = base + x;
+          if (i >= from && i < to) visit(paint ? this.label : 0, i);
+        });
+      } else {
+        const value = row.code === PAINT ? this.label : 0;
+        const end = Math.min(row.end, to - base);
+        for (let x = Math.max(row.start, from - base); x < end; x++)
+          visit(value, base + x);
+      }
+    });
+  }
+
+  /** The fast path can represent only zero <-> label. Leave overlapping
+   * labels, protected layers and non-contiguous storage to the normal planner. */
+  matches(pixels: Pixels) {
+    const volume = pixels.getWritableScalarData?.();
+    let data: Values;
+    let slice = -1;
+    for (const [base, row] of this.rows) {
+      const k = Math.floor(base / this.frame);
+      if (slice !== k) {
+        slice = k;
+        data = volume ?? pixels._getWritableSlice?.(k);
+        if (
+          !data ||
+          data.length !== (volume ? pixels.getScalarDataLength() : this.frame)
+        )
+          return false;
+      }
+      const offset = volume ? base : base % this.frame;
+      if (row instanceof Uint32Array) {
+        let matches = true;
+        visitBits(row, (x, paint) => {
+          if (data[offset + x] !== (paint ? 0 : this.label)) matches = false;
+        });
+        if (!matches) return false;
+      } else {
+        const expected = row.code === PAINT ? 0 : this.label;
+        if (!matchesSpan(data, offset, row, expected)) return false;
+      }
+    }
+    return !!this.size;
+  }
+
+  /** A subsequent edit can win individual voxels during replay. Remove those
+   * voxels permanently so neither a reopened preview nor Redo can claim them.
+   * Write both ends through the managers for exact dirty slices and bounds. */
+  apply(pixels: Pixels, undo: boolean, first: boolean) {
+    const volume = pixels.getWritableScalarData?.();
+    const paint = undo ? 0 : this.label;
+    const erase = undo ? this.label : 0;
+    let changed = false;
+    let data: Values;
+    let slice = -1;
+    for (const [base, row] of this.rows) {
+      const k = Math.floor(base / this.frame);
+      if (slice !== k) {
+        slice = k;
+        data = volume ?? pixels._getWritableSlice?.(k);
+        if (
+          data?.length !== (volume ? pixels.getScalarDataLength() : this.frame)
+        )
+          data = undefined;
+      }
+      const offset = volume ? base : base % this.frame;
+      if (data && !(row instanceof Uint32Array)) {
+        const expected = row.code === PAINT ? erase : paint;
+        if (first || matchesSpan(data, offset, row, expected)) {
+          const value = row.code === PAINT ? paint : erase;
+          pixels.setAtIndex(base + row.start, value);
+          if (row.end - row.start > 1)
+            pixels.setAtIndex(base + row.end - 1, value);
+          if (row.end - row.start > 2)
+            data.fill(value, offset + row.start + 1, offset + row.end - 1);
+          changed = true;
+          continue;
+        }
+      }
+      // Unlike the fast span above, a row can have holes or both paint
+      // and erase. Keep the rightmost change pending for the manager.
+      let started = false,
+        last = -1,
+        lastValue = 0;
+      const write = (x: number, adds: boolean) => {
+        const value = adds ? paint : erase;
+        if (!first) {
+          const old = data
+            ? data[offset + x]
+            : (pixels.getAtIndex(base + x) ?? 0);
+          if (old !== (adds ? erase : paint)) {
+            this.delete(base + x);
+            return;
+          }
+        }
+        if (!data || !started) {
+          pixels.setAtIndex(base + x, value);
+          started = true;
+        } else {
+          if (last >= 0) data[offset + last] = lastValue;
+          last = x;
+          lastValue = value;
+        }
+        changed = true;
+      };
+      if (row instanceof Uint32Array) visitBits(row, write);
+      else
+        for (let x = row.start; x < row.end; x++) write(x, row.code === PAINT);
+      if (last >= 0) pixels.setAtIndex(base + last, lastValue);
+    }
+    return changed;
+  }
+}
+
+function matchesSpan(
+  data: Values,
+  offset: number,
+  row: Span,
+  expected: number
+) {
+  for (let i = offset + row.start, end = offset + row.end; i < end; i++)
+    if (data[i] !== expected) return false;
+  return true;
+}

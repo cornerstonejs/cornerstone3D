@@ -17,6 +17,7 @@ import {
   createVTKImageDataFromImage,
   getDefaultImageInvert,
   getDefaultImageVOIRange,
+  getImageVOILUT,
   updateVTKImageDataGeometryFromImage,
 } from '../../helpers/planarImageRendering';
 import type {
@@ -110,6 +111,7 @@ export class VtkFrameRenderPath
       defaultVOIRange: getDefaultImageVOIRange(payload.image),
       defaultInvert: getDefaultImageInvert(payload.image),
       defaultVOILUTFunction: payload.image.voiLUTFunction,
+      defaultVOILUT: getImageVOILUT(payload.image),
       appearance: undefined,
       loadRequestId: 0,
       refreshFidelity: () => {
@@ -182,10 +184,17 @@ export class VtkFrameRenderPath
     const appearance = props as PlanarDisplaySetAppearance | undefined;
 
     rendering.appearance = appearance;
+    if (rendering.currentImage) {
+      rendering.defaultVOIRange = getDefaultImageVOIRange(
+        rendering.currentImage,
+        appearance
+      );
+    }
     applyPlanarImageAppearance({
       actor: rendering.actor,
       defaultVOIRange: rendering.defaultVOIRange,
       defaultVOILUTFunction: rendering.defaultVOILUTFunction,
+      defaultVOILUT: rendering.defaultVOILUT,
       defaultInvert: rendering.defaultInvert,
       props: {
         interpolationType: InterpolationType.LINEAR,
@@ -471,7 +480,11 @@ async function updateRenderedImage(args: {
     voiLUTFunction: rendering.defaultVOILUTFunction,
   };
 
-  rendering.defaultVOIRange = getDefaultImageVOIRange(image);
+  rendering.defaultVOIRange = getDefaultImageVOIRange(
+    image,
+    rendering.appearance
+  );
+  rendering.defaultVOILUT = getImageVOILUT(image);
   rendering.defaultInvert = getDefaultImageInvert(image);
   rendering.defaultVOILUTFunction = image.voiLUTFunction;
   ctx.viewport.invalidateResolvedView();
@@ -484,6 +497,7 @@ async function updateRenderedImage(args: {
     actor,
     defaultVOIRange: rendering.defaultVOIRange,
     defaultVOILUTFunction: rendering.defaultVOILUTFunction,
+    defaultVOILUT: rendering.defaultVOILUT,
     defaultInvert: rendering.defaultInvert,
     props: {
       interpolationType:

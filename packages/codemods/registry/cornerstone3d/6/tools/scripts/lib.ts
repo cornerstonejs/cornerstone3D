@@ -1,5 +1,10 @@
 import type { Codemod, Edit, SgNode, SgRoot } from 'codemod:ast-grep';
 import type TSX from 'codemod:ast-grep/langs/tsx';
+import { useMetricAtom } from 'codemod:metrics';
+
+// The packaged runner checks that the CLI visited every file in every
+// requested step, including files that produced no diagnostic or rewrite.
+const completed = useMetricAtom('cornerstone3d-6-completed');
 
 /**
  * Helpers shared by the Cornerstone3D 6.0 transforms. Each registry package is
@@ -3140,10 +3145,21 @@ export function site(
   rule: string,
   node: Node
 ): Record<string, string> {
+  // TypeScript points at the removed member, even on a chained call
+  // spanning multiple lines. Keep that line in the migration report.
+  const member =
+    node.kind() === 'call_expression'
+      ? node.field('function')?.field('property')
+      : undefined;
+  const anchor =
+    member &&
+    ['setStack', 'setProperties', 'setVolumes'].includes(member.text())
+      ? member
+      : node;
   return {
     rule: rule.replace(/\s+/g, ' '),
     file: root.relativeFilename?.() || root.filename(),
-    line: String(node.range().start.line + 1),
+    line: String(anchor.range().start.line + 1),
   };
 }
 
@@ -3221,6 +3237,12 @@ export function analysed(
       manual.release();
 
       return null;
+    } finally {
+      if (String(options?.params?.['cornerstone3d-6-completed']) === 'true') {
+        completed.increment({
+          file: root.relativeFilename?.() || root.filename(),
+        });
+      }
     }
   };
 }

@@ -764,7 +764,7 @@ function writeDiff(work, before, after) {
  * Measures the codemod on the examples of a commit of this repository.
  */
 function measureExamples(options) {
-  const ref = options.ref ?? 'v5.19.4';
+  const ref = options.ref ?? '7a6af7983';
   const work = workFolder(
     options.work,
     `cs3d-codemod-measure-${ref.replace(/\W/g, '_')}`
@@ -1077,7 +1077,7 @@ order of registry/cornerstone3d/6/workflow.yaml, on real code copied with
 git archive into a folder outside the repository.
 
 The examples (the default): the example files of a commit of this
-repository (--ref, default v5.19.4). Prints the 5.x sites, the rewritten
+repository (--ref, default 7a6af7983, v5.29.5). Prints the 5.x sites, the rewritten
 and left ones by family, the manual and review reports, the syntax errors
 that the run made, the type errors, and the wrong sites.
 

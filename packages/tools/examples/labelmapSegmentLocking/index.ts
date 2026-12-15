@@ -104,10 +104,9 @@ addDropdownToToolbar({
 addToggleButtonToToolbar({
   title: 'Toggle Locked Segment 1',
   onClick: (toggle) => {
-    cornerstoneTools.display.setLocked(
-      { segmentationId, segmentIndex: 1 },
-      toggle
-    );
+    const segment = segmentation.get(segmentationId)?.segment(1);
+    if (toggle) segment?.lock();
+    else segment?.unlock();
   },
   defaultToggle: false,
 });

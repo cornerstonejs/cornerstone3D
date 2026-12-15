@@ -15,12 +15,13 @@ const MEDIA_ERROR_NAMES: Record<number, string> = {
  */
 export function videoLoadError(
   displaySetId: string,
-  element: HTMLVideoElement
+  element: HTMLVideoElement,
+  fallback = 'unknown media error'
 ): Error {
   const mediaError = element.error;
   const name =
     MEDIA_ERROR_NAMES[mediaError?.code] ??
-    (mediaError ? `media error ${mediaError.code}` : 'unknown media error');
+    (mediaError ? `media error ${mediaError.code}` : fallback);
   const detail = mediaError?.message ? ` (${mediaError.message})` : '';
   const url = element.currentSrc || element.src;
   const shownUrl = url.startsWith('data:')

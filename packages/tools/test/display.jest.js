@@ -1,3 +1,11 @@
+import { setReadOnly } from '../src/stateManagement/records';
+import { unload } from '../src/stateManagement/unload';
+import { batch } from '../src/stateManagement/batch';
+import {
+  collections,
+  liveAnnotation,
+  liveSegmentation,
+} from '../src/stateManagement/locking';
 import {
   cache,
   displaySetRegistry,
@@ -123,14 +131,14 @@ it('checks pane and data access for programmatic geometry changes and records ju
       { endCoordinate: point },
       { viewport, recordHistory: true }
     );
-  left.set({ collections: { default: 'view' } });
+  left.configure({ collections: { default: 'view' } });
   expect(edit(first, [1, 2, 3])).toBe(false);
-  left.set({});
+  left.restore({});
   expect(edit(second, [1, 2, 3])).toBe(false);
-  display.setReadOnly(length, true);
+  setReadOnly(length, true);
   expect(edit(first, [1, 2, 3])).toBe(false);
   expect(record.data.endCoordinate).toBeUndefined();
-  display.setReadOnly(length, false);
+  setReadOnly(length, false);
   history.clear();
   const point = [1, 2, 3];
   expect(edit(first, point)).toBe(true);
@@ -235,7 +243,7 @@ it('applies shared, group, pane and finding styles through one API', () => {
   });
   expect(getStyleProperty('color', spec)).toBe('blue');
   expect(getStyleProperty('lineDash', spec)).toBe('3,2');
-  right.set(left.snapshot());
+  right.restore(left.snapshot());
   expect(right.getStyle(group)).toMatchObject({
     color: 'blue',
     lineWidth: '2',
@@ -255,7 +263,7 @@ it('applies shared, group, pane and finding styles through one API', () => {
     expect(() => left.setStyle(tool, { [key]: true })).toThrow();
   }
   expect(() =>
-    left.update({ overrides: [{ target: tool, visible: true }] })
+    left.restore({ overrides: [{ target: tool, visible: true }] })
   ).toThrow();
   expect(() =>
     left.setStyle({ ...tool, ...length }, { color: 'blue' })
@@ -294,11 +302,11 @@ it('chooses a representation for one target and resets just that choice', () => 
 });
 
 it('chooses a sole editable collection and refuses an ambiguous new measurement', () => {
-  left.set({ collections: { A: 'edit', B: 'view' } });
+  left.configure({ collections: { A: 'edit', B: 'view' } });
   expect(left.drawTo).toBe('A');
   annotation.state.addAnnotation(measure(), { viewport: first });
   expect(left.inspect(length).collectionId).toBe('A');
-  left.update({ collections: { A: 'edit', B: 'edit' } });
+  left.configure({ collections: { A: 'edit', B: 'edit' } });
   expect(left.drawTo).toBeUndefined();
   expect(left.check('create')).toEqual({
     allowed: false,
@@ -312,17 +320,24 @@ it('chooses a sole editable collection and refuses an ambiguous new measurement'
   expect(annotation.state.getAnnotation('bad')).toBeUndefined();
   expect(refused.mock.calls[0][0].detail.reason).toBe('noDestination');
   eventTarget.removeEventListener(Events.CHANGE_REFUSED, refused);
-  left.update({ drawTo: 'B' });
+  left.configure({ drawTo: 'B' });
   expect(left.drawTo).toBe('B');
   expect(left.inspect(length).collectionId).toBe('A');
-  left.update({ collections: { A: 'edit', default: 'edit' } });
+  left.configure({ collections: { A: 'edit', default: 'edit' } });
+  expect(left.drawTo).toBeUndefined();
+  expect(left.check('create')).toEqual({
+    allowed: false,
+    reason: 'noDestination',
+  });
+  left.configure({ drawTo: 'default' });
   expect(left.drawTo).toBe('default');
 });
 
 it('keeps eyes and identities distinct across kinds, ancestors, engines and replacements', () => {
   annotation.state.addAnnotation(measure(), readerA);
   mask();
-  display.set({ collections: { A: 'edit' } });
+  for (const pane of [left, right])
+    pane.configure({ collections: { A: 'edit' } });
   left.setVisible([length, liver, vessel, lesion], false);
   left.setVisible([liver, lesion], true);
   expect(
@@ -345,34 +360,37 @@ it('keeps eyes and identities distinct across kinds, ancestors, engines and repl
 it('applies only valid patches and copies settings by value', () => {
   const patch = {
     collections: { A: 'edit' },
-    scope: { measurement: ['displaySet'] },
+    scope: { annotation: { displaySet: 'same' } },
   };
-  left.set(patch);
+  left.configure(patch);
   patch.collections.A = 'hidden';
-  left.update({ scope: { contour: [] } });
+  left.configure({ scope: { segmentation: {} } });
   expect(left.drawTo).toBe('A');
   expect(() =>
-    left.update({ collections: {}, scope: { measurement: ['displaySets'] } })
+    left.configure({
+      collections: {},
+      scope: { annotation: { displaySets: 'same' } },
+    })
   ).toThrow();
-  expect(() => left.update({ collectons: {} })).toThrow();
+  expect(() => left.configure({ collectons: {} })).toThrow();
   expect(() =>
     left.setVisible([{ ...length }, { ...length, ...liver }], false)
   ).toThrow();
   expect(() => display.forViewport('axial')).toThrow();
   expect(left.snapshot()).toEqual({
     collections: { A: 'edit' },
-    scope: { measurement: ['displaySet'], contour: [] },
+    scope: { annotation: { displaySet: 'same' }, segmentation: {} },
   });
   const saved = left.snapshot();
   saved.collections.A = 'view';
   expect(left.drawTo).toBe('A');
-  left.set({});
+  left.restore({});
   expect(left.drawTo).toBe('default');
 });
 
 it('renders highlights locally, never serializes them and preserves style edits made during a flash', () => {
   const { styleFor } = require('../src/display/settings');
-  const { getEntry } = require('../src/display/targets');
+  const { getEntry } = require('../src/stateManagement/records');
   mask();
   const render = (pane) =>
     styleFor(pane, getEntry(lesion), 'Labelmap').fillAlpha;
@@ -392,7 +410,7 @@ it('renders highlights locally, never serializes them and preserves style edits 
 
 it('copies effective choices including inherited styles, independent of access policies', () => {
   mask();
-  display.set({
+  left.configure({
     collections: { A: 'edit' },
     activeSegmentationId: 'liver',
     renderInactiveSegmentations: false,
@@ -400,14 +418,14 @@ it('copies effective choices including inherited styles, independent of access p
   display.setStyle(liver, { fillAlpha: 0.25 });
   left.setStyle(lesion, { color: [14, 15, 16] });
   left.setVisible(vessel, false);
-  right.set(left.snapshot('effective'));
+  right.restore(left.snapshot('effective'));
   left.setVisible(vessel, true);
   expect(right.inspect(vessel).eye).toBe(false);
   expect(right.getStyle(lesion)).toEqual({
     color: [14, 15, 16],
     fillAlpha: 0.25,
   });
-  display.setReadOnly(liver, true);
+  setReadOnly(liver, true);
   expect(right.check('paint', lesion)).toEqual({
     allowed: false,
     reason: 'readOnly',
@@ -420,7 +438,7 @@ it('reads shared eyes and protection without pretending a viewport can draw the 
   annotation.state.addAnnotation(measure());
   display.setVisible(length, false);
   left.setVisible(length, true);
-  display.setReadOnly({ collectionId: 'default' }, true);
+  setReadOnly({ collectionId: 'default' }, true);
   expect(display.inspect(length)).toEqual({
     target: length,
     collectionId: 'default',
@@ -442,7 +460,7 @@ it('expires a worker result when its target changes, even after undo or ID reuse
   const ready = captureRevision(lesion);
   left.setVisible(lesion, false);
   expect(ready()).toBe(true);
-  display.setLocked(liver, true);
+  liveSegmentation(liver.segmentationId)?.lock();
   expect(ready()).toBe(false);
   history.undo();
   expect(ready()).toBe(false);
@@ -456,33 +474,36 @@ it('expires a worker result when its target changes, even after undo or ID reuse
 it('locks a selection as one action or leaves it unchanged if a member is read-only', () => {
   mask('default');
   annotation.state.addAnnotation(measure());
-  const targets = [length, lesion, length];
-  expect(display.setLocked(targets, true)).toBe(true);
+  const targets = [
+    liveAnnotation(length.annotationUID),
+    liveSegmentation(lesion.segmentationId).segment(lesion.segmentIndex),
+    liveAnnotation(length.annotationUID),
+  ];
+  const lockAll = () => batch(() => targets.forEach((item) => item.lock()));
+  expect(lockAll()).toEqual({ ok: true, changed: true });
   expect(display.inspect(length).locked).toBe(true);
   expect(display.inspect(lesion).locked).toBe(true);
-  expect(display.setLocked(targets, true)).toBe(false);
+  expect(lockAll()).toEqual({ ok: true, changed: false });
   expect(history.undo()).toBe(true);
   expect(display.inspect(length).locked).toBe(false);
   expect(display.inspect(lesion).locked).toBe(false);
   expect(history.canUndo).toBe(false);
-  display.setReadOnly(liver, true);
-  expect(display.setLocked(targets, true)).toBe(false);
+  setReadOnly(liver, true);
+  expect(lockAll()).toMatchObject({ ok: false, reason: 'readOnly' });
   expect(display.inspect(length).locked).toBe(false);
-  expect(display.setLocked([length, { annotationUID: 'absent' }], true)).toBe(
-    false
-  );
+  expect(liveAnnotation('absent')).toBeUndefined();
   expect(display.inspect(length).locked).toBe(false);
-  expect(display.setLocked([], true)).toBe(false);
-  display.setReadOnly(liver, false);
+  expect(batch(() => {})).toEqual({ ok: true, changed: false });
+  setReadOnly(liver, false);
   expect(history.redo()).toBe(true);
   expect(display.inspect(length).locked).toBe(true);
 });
 
 it('can unload during a lock notification without replaying against the next read', () => {
   annotation.state.addAnnotation(measure(), { collectionId: 'A' });
-  display.setLocked(length, true);
+  liveAnnotation(length.annotationUID)?.lock();
   const changeRead = () => {
-    display.unload(readerA);
+    unload(readerA);
     annotation.state.addAnnotation(measure(), {
       collectionId: 'B',
       readOnly: true,
@@ -505,29 +526,29 @@ it('can unload during a lock notification without replaying against the next rea
 
 it('keeps a user lock across sign-off and resumes history on reopening', () => {
   annotation.state.addAnnotation(measure());
-  expect(display.setLocked(length, true)).toBe(true);
-  expect(display.setLocked(length, true)).toBe(false);
-  expect(display.setReadOnly({ collectionId: 'default' }, true)).toBe(true);
+  expect(liveAnnotation(length.annotationUID)?.lock()).toBe(true);
+  expect(liveAnnotation(length.annotationUID)?.lock()).toBe(false);
+  expect(setReadOnly({ collectionId: 'default' }, true)).toBe(true);
   expect(history.canUndo).toBe(false);
   expect(history.undo()).toBe(false);
-  expect(display.setLocked(length, false)).toBe(false);
-  display.setReadOnly({ collectionId: 'default' }, false);
+  expect(liveAnnotation(length.annotationUID)?.unlock()).toBe(false);
+  setReadOnly({ collectionId: 'default' }, false);
   expect(left.inspect(length)).toMatchObject({ readOnly: false, locked: true });
   expect(history.undo()).toBe(true);
   expect(left.inspect(length).locked).toBe(false);
   expect(history.canUndo).toBe(false);
-  display.setReadOnly(length, true);
+  setReadOnly(length, true);
   expect(history.redo()).toBe(false);
-  display.setReadOnly(length, false);
+  setReadOnly(length, false);
   expect(history.redo()).toBe(true);
   expect(left.inspect(length).locked).toBe(true);
 });
 
 it('allows paint beside a protected segment, prevents deleting the whole mask', () => {
   mask();
-  left.set({ collections: { A: 'edit' } });
-  right.set({ collections: { A: 'view' } });
-  display.setLocked(vessel, true);
+  left.configure({ collections: { A: 'edit' } });
+  right.configure({ collections: { A: 'view' } });
+  liveSegmentation(vessel.segmentationId)?.segment(vessel.segmentIndex)?.lock();
   expect(left.check('paint', lesion).allowed).toBe(true);
   expect(left.check('paint', vessel)).toEqual({
     allowed: false,
@@ -546,9 +567,9 @@ it('retains the selector when saving an empty read and validates a restore befor
   annotation.state.addAnnotation(measure(), readerA);
   annotation.state.addAnnotation(measure('other'), readerB);
   const old = annotation.state.save(readerA);
-  display.setReadOnly(length, true);
+  setReadOnly(length, true);
   expect(annotation.state.restore(empty)).toBe(false);
-  display.setReadOnly(length, false);
+  setReadOnly(length, false);
   expect(
     annotation.state.restore({
       ...old,
@@ -576,14 +597,14 @@ it('checks all keys on a single source, guards frames and fails closed after dis
     'b',
     (place) => place.displaySetId !== 'CT'
   );
-  fusion.update({ scope: { measurement: ['a', 'b'] } });
+  fusion.configure({ scope: { annotation: { a: 'same', b: 'same' } } });
   expect(fusion.inspect(length).reason).toBe('scope');
-  fusion.update({ scope: { measurement: ['a'] } });
+  fusion.configure({ scope: { annotation: { a: 'same' } } });
   expect(fusion.inspect(length).visible).toBe(true);
   releaseA();
   expect(fusion.inspect(length).reason).toBe('scope');
   releaseB();
-  fusion.update({ scope: { measurement: [] } });
+  fusion.configure({ scope: { annotation: {} } });
   annotation.state.addAnnotation(
     measure('other', { FrameOfReferenceUID: 'other' })
   );
@@ -680,7 +701,7 @@ it('does not use a synthetic frame to show a point from an unrelated real frame'
         displaySetId: undefined,
       })
     );
-    left.update({ scope: { measurement: [] } });
+    left.configure({ scope: { annotation: {} } });
     expect(left.inspect(length).reason).toBe('frameOfReference');
   } finally {
     metaData.removeProvider(noFrame);
@@ -703,18 +724,21 @@ it('keeps a slide without a frame with its images when copied to another pane', 
   expect(display.forViewport(slide).inspect(length).eligible).toBe(true);
 });
 
-it('uses a custom key only on the fusion sources that have a value', () => {
+it('requires known values on both sides of a custom equality rule', () => {
   annotation.state.addAnnotation(measure('liver', { displaySetId: 'MR' }));
   const phase = display.addScopeKey(
     'phase',
     ({ displaySetId }) => ({ PET: 'systole', MR: 'diastole' })[displaySetId]
   );
   const combined = display.forViewport(pane('fusion', 10, ['CT', 'PET']));
-  display.update({ scope: { measurement: ['phase'] } });
+  const plain = display.forViewport(pane('static', 10, ['CT']));
+  for (const view of [combined, plain])
+    view.configure({ scope: { annotation: { phase: 'same' } } });
   expect(combined.inspect(length).reason).toBe('scope');
-  expect(
-    display.forViewport(pane('static', 10, ['CT'])).inspect(length).visible
-  ).toBe(true);
+  expect(plain.inspect(length)).toMatchObject({
+    eligible: false,
+    scopeKey: 'phase',
+  });
   phase();
   expect(combined.inspect(length).reason).toBe('scope');
 });
@@ -722,9 +746,9 @@ it('uses a custom key only on the fusion sources that have a value', () => {
 it('never borrows a static fusion partner to pass the dimension-group check', () => {
   const fusion = display.forViewport(pane('fusion', 20, ['CT', 'PET']));
   annotation.state.addAnnotation(measure());
-  fusion.set({ scope: { measurement: ['dimensionGroup'] } });
+  fusion.configure({ scope: { annotation: { dimensionGroup: 'same' } } });
   expect(fusion.inspect(length).reason).toBe('scope');
-  fusion.update({ scope: { measurement: [] } });
+  fusion.configure({ scope: { annotation: {} } });
   expect(fusion.inspect(length).wouldDraw).toBe(true);
 });
 
@@ -734,7 +758,7 @@ it('does not let an old cleanup remove a new scope registration', () => {
   old();
   const current = display.addScopeKey('visit', visit);
   try {
-    left.set({ scope: { measurement: ['visit'] } });
+    left.configure({ scope: { annotation: { visit: 'same' } } });
     annotation.state.addAnnotation(measure());
     old();
     expect(left.inspect(length).visible).toBe(true);
@@ -752,7 +776,7 @@ it('releases the current panel after the previous panel unsubscribes twice', () 
   try {
     stop();
     releaseDisplay(first);
-    display.update({ renderInactiveSegmentations: false });
+    display.setVisible(length, false);
     expect(refresh).not.toHaveBeenCalled();
   } finally {
     dispose();
@@ -791,8 +815,8 @@ it('resolves a mask once per refresh across its segment rows and its active choi
   const remove = display.addScopeKey('visit', visit);
   try {
     mask('default');
-    left.update({
-      scope: { labelmap: ['visit'] },
+    left.configure({
+      scope: { segmentation: { visit: 'same' } },
       renderInactiveSegmentations: false,
     });
     visit.mockClear();
@@ -818,7 +842,7 @@ it('builds one position check per panel refresh and agrees with individual inspe
   ];
   annotation.state.addAnnotations(examples);
   left.setVisible({ annotationUID: 'last' }, false);
-  const rows = left.list('measurement');
+  const rows = left.list('annotation');
   expect(position).toHaveBeenCalledTimes(1);
   expect(rows.map((row) => row.position)).toEqual([
     'onSlice',
@@ -849,9 +873,9 @@ it('distinguishes a hidden eye from a different slice and releases subscriptions
   expect(refresh).toHaveBeenCalledTimes(1);
   left.subscribe(refresh);
   releaseDisplay(first);
-  display.set({});
+  display.setVisible(length, false);
   expect(refresh).toHaveBeenCalledTimes(1);
-  expect(() => left.set({})).toThrow();
+  expect(() => left.restore({})).toThrow();
 });
 
 describe('field history', () => {
@@ -946,19 +970,19 @@ describe('real edit history', () => {
       { label: 'Second read' },
       { recordHistory: true }
     );
-    display.setReadOnly(length, true);
+    setReadOnly(length, true);
     expect(history.undo()).toBe(false);
     expect(record.data.label).toBe('Second read');
-    display.setReadOnly(length, false);
+    setReadOnly(length, false);
     expect(history.undo()).toBe(true);
     expect(record.data.label).toBe('liver');
     expect(history.redo()).toBe(true);
     left.setVisible(length, false);
     annotation.state.removeAnnotation('liver', { recordHistory: true });
     expect(left.inspect(length)).toBeUndefined();
-    display.setReadOnly({ collectionId: 'default' }, true);
+    setReadOnly({ collectionId: 'default' }, true);
     expect(history.undo()).toBe(false);
-    display.setReadOnly({ collectionId: 'default' }, false);
+    setReadOnly({ collectionId: 'default' }, false);
     expect(history.undo()).toBe(true);
     expect(left.inspect(length).eye).toBe(false);
     expect(right.inspect(length).eye).toBe(true);
@@ -970,7 +994,8 @@ describe('real edit history', () => {
   });
 
   it('retires removed objects even after their replacements also leave', () => {
-    display.setLocked(readerA, true);
+    annotation.state.addAnnotation(measure('reference'), readerA);
+    collections.get(readerA.collectionId).lock();
     const record = measure();
     annotation.state.addAnnotation(record);
     annotation.state.removeAnnotation('liver', { recordHistory: true });
@@ -991,14 +1016,16 @@ describe('real edit history', () => {
         representation: { type: 'Contour', data: { geometryIds: [] } },
       },
     ]);
-    left.set({ collections: { A: 'edit', B: 'edit' }, drawTo: 'A' });
+    left.configure({ collections: { A: 'edit', B: 'edit' }, drawTo: 'A' });
     const contour = measure();
     contour.data.segmentation = lesion;
     expect(annotation.state.addAnnotation(contour, { viewport: first })).toBe(
       'liver'
     );
     expect(left.inspect(length).collectionId).toBe('B');
-    display.setLocked(lesion, true);
+    liveSegmentation(lesion.segmentationId)
+      ?.segment(lesion.segmentIndex)
+      ?.lock();
     expect(display.inspect(length).locked).toBe(true);
     expect(left.check('addContour', lesion).reason).toBe('locked');
     annotation.state.removeAnnotation('liver');
@@ -1006,7 +1033,7 @@ describe('real edit history', () => {
     expect(history.undo()).toBe(true);
     expect(display.inspect(length).locked).toBe(false);
     expect(right.inspect(lesion).eligible).toBe(false);
-    right.set({ collections: { B: 'edit' } });
+    right.configure({ collections: { B: 'edit' } });
     expect(right.inspect(lesion).eligible).toBe(true);
     expect(right.inspect(length).reason).toBe('scope');
   });
@@ -1023,8 +1050,8 @@ describe('real edit history', () => {
 
   it('unloads protected records and their undo without reviving old UIDs', () => {
     annotation.state.addAnnotation(measure());
-    display.setLocked(length, true);
-    display.setReadOnly(length, true);
+    liveAnnotation(length.annotationUID)?.lock();
+    setReadOnly(length, true);
     annotation.state.removeAllAnnotations();
     expect(history.canUndo).toBe(false);
     expect(annotation.state.getAnnotation('liver')).toBeUndefined();
@@ -1047,10 +1074,10 @@ describe('adding a segment', () => {
     expect(add({ label: 'New' })).toBe(3);
     const uid = get().segments[3].segmentUID;
     expect(get().activeSegmentIndex).toBe(3);
-    display.setReadOnly(target, true);
+    setReadOnly(target, true);
     history.undo();
     expect(get().segments[3].segmentUID).toBe(uid);
-    display.setReadOnly(target, false);
+    setReadOnly(target, false);
     history.undo();
     expect(get().segments[3]).toBeUndefined();
     expect(
@@ -1068,9 +1095,9 @@ describe('adding a segment', () => {
 
   it('protects the parent and excludes locked imports from history', () => {
     mask();
-    display.setReadOnly(liver, true);
+    setReadOnly(liver, true);
     expect(add()).toBe(false);
-    display.setReadOnly(liver, false);
+    setReadOnly(liver, false);
     expect(add({ locked: true })).toBe(3);
     expect(history.canUndo).toBe(false);
     expect(left.inspect(target).locked).toBe(true);
@@ -1119,7 +1146,7 @@ describe('reader copies', () => {
     root.childAnnotationUIDs = ['hole'];
     hole.parentAnnotationUID = 'root';
     annotation.state.addAnnotations([root, hole], readerA);
-    display.setReadOnly(readerA, true);
+    setReadOnly(readerA, true);
     const ids = annotation.state.copyAnnotations(['hole', 'root', 'root'], {
       ...readerB,
       recordHistory: true,
@@ -1134,7 +1161,7 @@ describe('reader copies', () => {
     expect(annotation.state.getAnnotations(readerA)).toHaveLength(2);
     expect(history.redo()).toBe(true);
     expect(annotation.state.getAnnotations(readerB)).toHaveLength(2);
-    display.setReadOnly(readerB, true);
+    setReadOnly(readerB, true);
     expect(history.undo()).toBe(false);
   });
 
@@ -1189,12 +1216,16 @@ describe('reader copies', () => {
     expect(view().get(7).size).toBe(2);
     annotation.state.addChildAnnotation(parent, hole);
     expect([...view().get(7)]).toEqual(['parent']);
-    display.setLocked(source, true);
+    liveSegmentation(source.segmentationId)
+      ?.segment(source.segmentIndex)
+      ?.lock();
     expect(display.inspect({ annotationUID: 'hole' }).locked).toBe(true);
     expect(hole.isLocked).toBeFalsy();
     annotation.state.clearParentAnnotation(hole);
     expect([...view().get(7)]).toEqual(['parent']);
-    display.setLocked(source, false);
+    liveSegmentation(source.segmentationId)
+      ?.segment(source.segmentIndex)
+      ?.unlock();
     annotation.state.clearParentAnnotation(hole);
     expect([...view().get(7)]).toEqual(['parent', 'hole']);
     annotation.state.removeAnnotation('parent', { recordHistory: true });
@@ -1223,7 +1254,7 @@ describe('reader copies', () => {
     const kept = measure('kept');
     kept.data.segmentation = target;
     annotation.state.addAnnotations([root, kept]);
-    display.setReadOnly(readerA, true);
+    setReadOnly(readerA, true);
     const index = () =>
       masks
         .getSegmentation('target')
@@ -1346,7 +1377,7 @@ describe('reader copies', () => {
         },
       },
     ]);
-    display.setReadOnly(readerA, true);
+    setReadOnly(readerA, true);
     expect(
       copySegment({ from: source, to: destination, recordHistory: true })
     ).toBe(2);
@@ -1355,9 +1386,9 @@ describe('reader copies', () => {
     expect([...original]).toEqual([1, 1, 0, 1]);
     expect(updateSegment(target, { label: 'Renamed' })).toBe(true);
     expect(masks.getSegmentation('target').segments[1].locked).toBe(true);
-    display.setReadOnly(target, true);
+    setReadOnly(target, true);
     expect(history.undo()).toBe(false);
-    display.setReadOnly(target, false);
+    setReadOnly(target, false);
     expect(history.undo()).toBe(true);
     expect([...pixels]).toEqual([0, 1, 0, 0]);
     expect(history.redo()).toBe(true);
@@ -1386,12 +1417,12 @@ describe('annotation families and unload', () => {
     const { parent, hole } = family();
     const root = { annotationUID: 'parent' };
     const child = { annotationUID: 'hole' };
-    display.setReadOnly(root, true);
+    setReadOnly(root, true);
     annotation.state.clearParentAnnotation(hole);
     annotation.state.removeAnnotation('hole');
     expect(annotation.state.getParentAnnotation(hole)).toBe(parent);
     expect(left.check('edit', child).reason).toBe('readOnly');
-    display.setReadOnly(root, false);
+    setReadOnly(root, false);
     left.setVisible(root, false);
     expect(left.inspect(child).visible).toBe(false);
     annotation.state.removeAnnotation('parent', { recordHistory: true });
@@ -1410,9 +1441,9 @@ describe('annotation families and unload', () => {
     const child = measure('new');
     annotation.state.addAnnotation(child);
     annotation.state.addChildAnnotation(parent, child);
-    display.setReadOnly({ annotationUID: 'new' }, true);
+    setReadOnly({ annotationUID: 'new' }, true);
     expect(history.undo()).toBe(false);
-    display.setReadOnly({ annotationUID: 'new' }, false);
+    setReadOnly({ annotationUID: 'new' }, false);
     expect(history.undo()).toBe(false);
     expect(annotation.state.getChildAnnotations(parent)).toEqual([child]);
     expect(annotation.state.getAnnotation('new')).toBe(child);
@@ -1476,9 +1507,9 @@ describe('annotation families and unload', () => {
       expect(added).not.toHaveBeenCalled();
       annotation.state.addAnnotation(measure('c'), readerB);
       expect(added).toHaveBeenCalledTimes(1);
-      display.setLocked(readerA, true);
-      display.setReadOnly(readerA, true);
-      expect(display.unload(readerA)).toBe(true);
+      collections.get(readerA.collectionId)?.lock();
+      setReadOnly(readerA, true);
+      expect(unload(readerA)).toBe(true);
       expect(removed.mock.calls[0][0].detail).toEqual({
         collectionId: 'A',
         annotationUIDs: ['a', 'b'],
@@ -1487,7 +1518,7 @@ describe('annotation families and unload', () => {
       expect(masks.getSegmentation('liver')).toBeUndefined();
       expect(annotation.state.getAnnotations(readerB)).toHaveLength(1);
       expect(history.canUndo).toBe(false);
-      expect(display.unload({ collectionId: 'default' })).toBe(true);
+      expect(unload({ collectionId: 'default' })).toBe(true);
       expect(left.drawTo).toBe('default');
       expect(annotation.state.addAnnotation(measure('a'), readerA)).toBe('a');
       expect(left.inspect(readerA).readOnly).toBe(false);
@@ -1501,7 +1532,7 @@ describe('annotation families and unload', () => {
 
 it('inherits live defaults by representation, independent of pane and target eyes', () => {
   mask();
-  display.update({ collections: { A: 'edit' } });
+  left.configure({ collections: { A: 'edit' } });
   display.setStyle('Labelmap', { fillAlpha: 0.44 });
   display.setStyle(lesion, { outlineWidth: 6 }, 'Contour');
   left.setStyle('Labelmap', { renderFill: false });
@@ -1524,7 +1555,7 @@ it('inherits live defaults by representation, independent of pane and target eye
     outlineWidth: 6,
     renderFill: true,
   });
-  right.set(left.snapshot('effective'));
+  right.restore(left.snapshot('effective'));
   expect(right.getStyle(lesion, 'Labelmap')).toEqual(
     left.getStyle(lesion, 'Labelmap')
   );
@@ -1545,7 +1576,7 @@ it('inherits live defaults by representation, independent of pane and target eye
 it('allows explicit active and inactive settings to change after binding', () => {
   mask('default');
   expect(left.activeSegmentationId).toBe('liver');
-  left.update({
+  left.configure({
     renderInactiveSegmentations: false,
     collections: { default: 'view' },
   });
@@ -1553,7 +1584,7 @@ it('allows explicit active and inactive settings to change after binding', () =>
   expect(left.drawTo).toBeUndefined();
   expect(right.renderInactiveSegmentations).toBe(true);
   expect(right.drawTo).toBe('default');
-  left.set({});
+  left.restore({});
   expect(left.renderInactiveSegmentations).toBe(true);
 });
 
@@ -1568,7 +1599,7 @@ it('checks a panel operation without needing a matching viewport and records onl
     reason: 'noTarget',
   });
   expect(history.redo()).toBe(true);
-  display.setLocked(length, true);
+  liveAnnotation(length.annotationUID)?.lock();
   expect(display.check('edit', length)).toEqual({
     allowed: false,
     reason: 'locked',
@@ -1582,9 +1613,9 @@ it('checks a panel operation without needing a matching viewport and records onl
   expect(
     annotation.state.removeAnnotation('liver', { recordHistory: true })
   ).toBe(true);
-  display.setReadOnly(readerA, true);
+  setReadOnly(readerA, true);
   expect(history.undo()).toBe(false);
-  display.setReadOnly(readerA, false);
+  setReadOnly(readerA, false);
   expect(history.undo()).toBe(true);
   expect(annotation.state.getAnnotation('liver')).toBe(record);
 });
@@ -1592,16 +1623,16 @@ it('checks a panel operation without needing a matching viewport and records onl
 it('restores a locked reading in one step, including its user locks and sign-off', () => {
   const record = measure();
   annotation.state.addAnnotation(record, readerA);
-  display.setLocked(length, true);
+  liveAnnotation(length.annotationUID)?.lock();
   history.startGroupRecording();
-  display.setLocked(length, false);
+  liveAnnotation(length.annotationUID)?.unlock();
   annotation.state.removeAnnotation('liver', { recordHistory: true });
   history.endGroupRecording();
 
-  display.setReadOnly(readerA, true);
+  setReadOnly(readerA, true);
   expect(history.undo()).toBe(false);
   expect(annotation.state.getAnnotation('liver')).toBeFalsy();
-  display.setReadOnly(readerA, false);
+  setReadOnly(readerA, false);
   expect(history.canUndo).toBe(true);
   expect(history.undo()).toBe(true);
   expect(annotation.state.getAnnotation('liver')).toBe(record);
@@ -1621,7 +1652,7 @@ it('can replay create and lock together without borrowing a replacement', () => 
   const record = measure();
   history.startGroupRecording();
   annotation.state.addAnnotation(record, { recordHistory: true });
-  display.setLocked(length, true);
+  liveAnnotation(length.annotationUID)?.lock();
   history.endGroupRecording();
   expect(history.undo()).toBe(true);
   expect(annotation.state.getAnnotation('liver')).toBeFalsy();
@@ -1683,7 +1714,7 @@ it('creates an imported contour row once and keeps each contour protected by its
       .getSegmentation('liver')
       .representationData.Contour.annotationUIDsMap.get(9)
   ).toEqual(new Set(['first', 'second']));
-  display.setLocked(target, true);
+  liveSegmentation(target.segmentationId)?.segment(target.segmentIndex)?.lock();
   expect(display.inspect({ annotationUID: 'second' }).locked).toBe(true);
   expect(
     annotation.state.addAnnotation({
@@ -1826,15 +1857,32 @@ describe('annotation gestures', () => {
   });
   it('restores a spline and its holes after render reverses its loop and rebuilds its polyline', () => {
     const a = measure();
-    const hole = measure('hole');
     const spline = (a.data.spline = { instance: {} });
     a.data.handles.points.push([2, 0, 0]);
-    a.data.contour = { closed: true, polyline: [[0, 0, 0]] };
-    annotation.state.addAnnotations([a, hole]);
-    annotation.state.addChildAnnotation(a, hole);
+    a.data.contour = {
+      closed: true,
+      polyline: [
+        [0, 0, 0],
+        [10, 0, 0],
+        [10, 10, 0],
+        [0, 10, 0],
+      ],
+      holes: [
+        {
+          polyline: [
+            [1, 1, 0],
+            [8, 1, 0],
+            [1, 8, 0],
+          ],
+          handles: { points: [[1, 1, 0]] },
+        },
+      ],
+    };
+    annotation.state.addAnnotation(a);
+    const hole = () => a.data.contour.holes[0];
     edit(a, (d) => {
       d.handles.points[0][0] = 5;
-      hole.data.handles.points[0][0] = 6;
+      hole().handles.points[0][0] = 6;
     });
     a.data.handles.points.reverse();
     a.data.handles.points.push(a.data.handles.points.shift());
@@ -1842,12 +1890,13 @@ describe('annotation gestures', () => {
     expect(history.undo()).toBe(true);
     expect(a.data.handles.points[0][0]).toBe(0);
     expect(a.data.spline).toBe(spline);
-    expect(hole.data.handles.points[0][0]).toBe(0);
+    expect(hole().handles.points[0][0]).toBe(1);
     expect(history.redo()).toBe(true);
-    expect(hole.data.handles.points[0][0]).toBe(6);
-    annotation.state.clearParentAnnotation(hole);
-    expect(history.undo()).toBe(true);
-    expect(hole.data.handles.points[0][0]).toBe(6);
+    expect(hole().handles.points[0][0]).toBe(6);
+    // A conflicting boundary replacement retires the obsolete edit.
+    hole().handles.points[0][0] = 7;
+    expect(history.undo()).toBe(false);
+    expect(hole().handles.points[0][0]).toBe(7);
   });
   it('keeps the placed text box while the style hides it', () => {
     const a = measure();
@@ -1896,7 +1945,7 @@ describe('threshold ROI slice ranges', () => {
       expect(data.handles.points).toEqual(before);
       expect(history.canUndo).toBe(false);
       expect(history.redo()).toBe(true);
-      display.setReadOnly(length, true);
+      setReadOnly(length, true);
       expect(change(10, 4)).toBe(false);
       expect(data.endCoordinate).toBe(10);
     }

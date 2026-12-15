@@ -1,3 +1,4 @@
+import { dependOn } from '../records';
 import { cancelSegmentDrawing } from '../../display/drawing';
 import { captureSegmentPixels } from './labelmapModel/segmentPixels';
 import { cache, utilities, type Types } from '@cornerstonejs/core';
@@ -10,7 +11,7 @@ import {
   isCurrent,
   protectedBy,
   rejectChange,
-} from '../../display/targets';
+} from '../records';
 import type { Annotation } from '../../types/AnnotationTypes';
 import { annotationPresence } from '../annotation/annotationPresence';
 import { getSegmentation } from './getSegmentation';
@@ -151,6 +152,7 @@ export function removeSegment(
     },
   };
   memo.restoreMemo(false);
-  if (remember) utilities.HistoryMemo.DefaultHistoryMemo.push(memo);
+  if (remember)
+    utilities.HistoryMemo.DefaultHistoryMemo.push(dependOn(memo, [entry]));
   return true;
 }

@@ -158,6 +158,10 @@ export default class VoxelManager<T> implements IVoxelManager<T> {
    * copy, or nothing when it does not hold them together. Read only.
    */
   _getSliceView?: (sliceIndex: number) => PixelDataTypedArray | undefined;
+
+  /** @internal Only the writable backing array of a one-to-one image slice.
+   * A scaled or expanded slice view cannot be used for a bulk edit. */
+  _getWritableSlice?: (sliceIndex: number) => PixelDataTypedArray | undefined;
   /**
    * A reader of the voxels of one k slice, for a caller that reads many
    * voxels of that slice: what holds the slice is found once, here, and each
@@ -1520,6 +1524,13 @@ export default class VoxelManager<T> implements IVoxelManager<T> {
       // The image holds a different number of voxels from the slice of this
       // volume, so scale it rather than copy it.
       return scaleSlice(scalarData as PixelDataTypedArray, scaling);
+    };
+
+    voxelManager._getWritableSlice = (k) => {
+      if (numberOfComponents !== 1) return;
+      const slice = resolveSliceVoxelManager(k);
+      if (!slice || sliceScalings[k]) return;
+      return slice.getWritableScalarData?.();
     };
 
     // The scalar data of the cached image of one k slice, with no copy, or

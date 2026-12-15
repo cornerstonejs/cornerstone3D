@@ -1,3 +1,15 @@
+import {
+  createRowProjector,
+  MAX_VECTOR_WIDTH,
+  MIN_VECTOR_WIDTH,
+  mixFrames,
+} from './sampleVolumeSimd';
+import {
+  SINGLE_ROW,
+  createRowSampler,
+  createFrameSampler,
+  RowSample,
+} from './sampleVolumeRows';
 import { InterpolationType } from '../enums';
 import {
   NEAREST_VOXEL_TIE_EPSILON,
@@ -560,7 +572,8 @@ function fillOutside(
  */
 function sampleStraightCut(
   context: GridSamplingContext,
-  options: SampleVolumeGridOptions
+  options: SampleVolumeGridOptions,
+  rowRanges?: { min: Float64Array; max: Float64Array }
 ): SampledValueRange | undefined {
   const { pixelData, width, height, startIndex, columnStep, rowStep } = options;
 
@@ -629,11 +642,45 @@ function sampleStraightCut(
   );
   const runLength = columnSpan.last - columnSpan.first + 1;
   const coordinates = [0, 0, 0];
-  let min = Infinity;
-  let max = -Infinity;
+  let gridMin = Infinity;
+  let gridMax = -Infinity;
 
-  if (runLength <= 0 || rowSpan.first > rowSpan.last) {
+  if (
+    runLength <= 0 ||
+    rowSpan.first > rowSpan.last ||
+    (rowRanges && (rowSpan.first > 0 || rowSpan.last < height - 1))
+  ) {
     return;
+  }
+
+  if (
+    mix &&
+    !context.round &&
+    !context.limitValues &&
+    !rowRanges &&
+    columnAxis === 0 &&
+    columnStep[0] === 1 &&
+    rowAxis === 1 &&
+    rowStep[1] === 1 &&
+    startIndex[0] === 0 &&
+    width === columns &&
+    rowSpan.first === 0 &&
+    rowSpan.last === height - 1 &&
+    pixelData.length === width * height &&
+    ArrayBuffer.isView(pixelData)
+  ) {
+    const lower = getSliceArray(context, lowerPlane);
+    const upper = getSliceArray(context, upperPlane);
+    if (lower && upper) {
+      const range = mixFrames(
+        lower,
+        upper,
+        startIndex[1] * columns,
+        pixelData,
+        weight
+      );
+      if (range) return range;
+    }
   }
 
   for (let row = 0; row < height; row++) {
@@ -644,6 +691,8 @@ function sampleStraightCut(
       continue;
     }
 
+    let min = Infinity;
+    let max = -Infinity;
     coordinates[fixedAxis] = lowerPlane;
     coordinates[rowAxis] = startIndex[rowAxis] + row * rowStep[rowAxis];
     coordinates[columnAxis] =
@@ -694,37 +743,71 @@ function sampleStraightCut(
 
         pixelIndex += count;
       } else if (!mix && !finish) {
-        for (let index = 0, read = offset; index < count; index++) {
+        // Group strided reads to expose independent loads. Float data keeps
+        // the scalar comparisons, which ignore NaNs and preserve signed zero.
+        let read = offset;
+        let index = 0;
+        if (!floatValues) {
+          for (; index + 3 < count; index += 4) {
+            const a = lowerSlice[read];
+            read += columnOffsetStep;
+            const b = lowerSlice[read];
+            read += columnOffsetStep;
+            const c = lowerSlice[read];
+            read += columnOffsetStep;
+            const d = lowerSlice[read];
+            read += columnOffsetStep;
+            pixelData[pixelIndex++] = a;
+            pixelData[pixelIndex++] = b;
+            pixelData[pixelIndex++] = c;
+            pixelData[pixelIndex++] = d;
+            min = Math.min(min, a, b, c, d);
+            max = Math.max(max, a, b, c, d);
+          }
+        }
+        for (; index < count; index++) {
           const value = lowerSlice[read];
-
           pixelData[pixelIndex++] = value;
-
-          if (value < min) {
-            min = value;
-          }
-
-          if (value > max) {
-            max = value;
-          }
-
+          if (value < min) min = value;
+          if (value > max) max = value;
           read += columnOffsetStep;
         }
       } else if (!finish) {
-        for (let index = 0, read = offset; index < count; index++) {
+        let read = offset;
+        let index = 0;
+        if (!floatValues) {
+          for (; index + 3 < count; index += 4) {
+            const a =
+              lowerSlice[read] * oneMinusWeight +
+              upperSlice[read + mixOffset] * weight;
+            read += columnOffsetStep;
+            const b =
+              lowerSlice[read] * oneMinusWeight +
+              upperSlice[read + mixOffset] * weight;
+            read += columnOffsetStep;
+            const c =
+              lowerSlice[read] * oneMinusWeight +
+              upperSlice[read + mixOffset] * weight;
+            read += columnOffsetStep;
+            const d =
+              lowerSlice[read] * oneMinusWeight +
+              upperSlice[read + mixOffset] * weight;
+            read += columnOffsetStep;
+            pixelData[pixelIndex++] = a;
+            pixelData[pixelIndex++] = b;
+            pixelData[pixelIndex++] = c;
+            pixelData[pixelIndex++] = d;
+            min = Math.min(min, a, b, c, d);
+            max = Math.max(max, a, b, c, d);
+          }
+        }
+        for (; index < count; index++) {
           const value =
             lowerSlice[read] * oneMinusWeight +
             upperSlice[read + mixOffset] * weight;
-
           pixelData[pixelIndex++] = value;
-
-          if (value < min) {
-            min = value;
-          }
-
-          if (value > max) {
-            max = value;
-          }
-
+          if (value < min) min = value;
+          if (value > max) max = value;
           read += columnOffsetStep;
         }
       } else if (!context.limitValues) {
@@ -779,19 +862,24 @@ function sampleStraightCut(
     }
 
     fillOutside(pixelData, pixelIndex, rowStart + width - 1, outsideValue);
+    if (rowRanges && runLength < width) {
+      if (outsideValue < min) min = outsideValue;
+      if (outsideValue > max) max = outsideValue;
+    }
+    if (rowRanges) {
+      rowRanges.min[row] = min;
+      rowRanges.max[row] = max;
+    }
+    if (min < gridMin) gridMin = min;
+    if (max > gridMax) gridMax = max;
   }
 
   if (runLength < width || rowSpan.first > 0 || rowSpan.last < height - 1) {
-    if (outsideValue < min) {
-      min = outsideValue;
-    }
-
-    if (outsideValue > max) {
-      max = outsideValue;
-    }
+    if (outsideValue < gridMin) gridMin = outsideValue;
+    if (outsideValue > gridMax) gridMax = outsideValue;
   }
 
-  return { min, max };
+  return { min: gridMin, max: gridMax };
 }
 
 /**
@@ -1019,8 +1107,8 @@ function createGridSamplingContext(
  * `sampleStraightCut`): a copy of one voxel per grid point, row by row, a
  * `set` of a run where a row of the grid is a run of a frame, or the mix of
  * the two planes of voxels around the cut. Gives the values of
- * `sampleVolumeGrid` for the same options. With `rowRanges`, each row is
- * sampled on its own and its lowest and highest value are written there.
+ * `sampleVolumeGrid` for the same options. With `rowRanges`, also record
+ * the lowest and highest value of each row during the same pass.
  * Returns undefined, with the pixels not all written, for any grid that is
  * not such a cut or that reads a frame held in no array: such a grid needs
  * `sampleVolumeGrid`.
@@ -1033,42 +1121,184 @@ function sampleStraightCutGrid(
     return;
   }
 
-  const context = createGridSamplingContext(options);
+  return sampleStraightCut(
+    createGridSamplingContext(options),
+    options,
+    rowRanges
+  );
+}
 
-  if (!rowRanges) {
-    return sampleStraightCut(context, options);
+// Both sampling loops distinguish rows entirely outside the volume from
+// clipped rows. Entire rows of padding contribute to the range last.
+function hasOuterSpan(
+  span: ColumnSpan,
+  context: GridSamplingContext,
+  i: number,
+  j: number,
+  k: number,
+  step: Point3
+): boolean {
+  const low = -0.5 - SOURCE_SLICE_INDEX_TOLERANCE - SPAN_MARGIN;
+  const high = -0.5 + SOURCE_SLICE_INDEX_TOLERANCE + SPAN_MARGIN;
+  narrowColumnSpan(span, i, step[0], low, context.columns + high);
+  narrowColumnSpan(span, j, step[1], low, context.rows + high);
+  narrowColumnSpan(span, k, step[2], low, context.slices + high);
+  return span.first <= span.last;
+}
+
+/** Resample a linear cut when all rows share the same column weights.
+ * Use only the frames the cut can touch, including the upper neighbour.
+ * The vector path returns the double-precision range before the final copy.
+ */
+function sampleVectorRows(
+  context: GridSamplingContext,
+  options: SampleVolumeGridOptions
+): SampledValueRange | undefined {
+  const { width, height, startIndex, columnStep, rowStep, pixelData, volume } =
+    options;
+  const { outsideValue, slices } = context;
+  if (
+    width < MIN_VECTOR_WIDTH ||
+    width > MAX_VECTOR_WIDTH ||
+    height < 2 ||
+    Math.abs(rowStep[2]) > 1 ||
+    !Number.isFinite(outsideValue) ||
+    Object.is(outsideValue, -0) ||
+    !(pixelData instanceof Float32Array) ||
+    pixelData.length < width * height
+  )
+    return;
+
+  const firstZ = startIndex[2];
+  const lastZ = firstZ + (height - 1) * rowStep[2];
+  const first = Math.max(0, Math.floor(Math.min(firstZ, lastZ)) - 1);
+  const last = Math.min(slices - 1, Math.ceil(Math.max(firstZ, lastZ)) + 1);
+  const frames: PixelDataTypedArray[] = [];
+  for (let k = first; k <= last; k++) {
+    const frame = getSliceArray(context, k);
+    if (!(frame instanceof Int16Array || frame instanceof Uint16Array)) return;
+    frames.push(frame);
   }
 
-  const { width, height, startIndex, rowStep } = options;
-  const pixelData = options.pixelData as PixelDataTypedArray;
+  const projection = createRowProjector(
+    volume.dimensions,
+    width,
+    startIndex[0],
+    columnStep[0],
+    frames,
+    first,
+    SINGLE_ROW
+  );
+  if (!projection) return;
+
+  const { values, range, left, right } = projection;
+  const clipped = left > 0 || right < width;
+  let min = clipped ? outsideValue : Infinity;
+  let max = clipped ? outsideValue : -Infinity;
+  const start = new Float64Array(startIndex);
+  for (let row = 0, index = 0; row < height; row++, index += width) {
+    if (projection.project(start, 1, rowStep)) {
+      if (clipped) {
+        values.fill(outsideValue, 0, left);
+        values.fill(outsideValue, right);
+      }
+      // A contiguous row is projected in source order. Slabs reverse the
+      // destination stride, but a typed-array copy always writes forward.
+      if (projection.stride < 0) values.reverse();
+      pixelData.set(values, index);
+      min = Math.min(min, range[0], range[1]);
+      max = Math.max(max, range[2], range[3]);
+    } else {
+      pixelData.fill(outsideValue, index, index + width);
+      min = Math.min(min, outsideValue);
+      max = Math.max(max, outsideValue);
+      start[1] += rowStep[1];
+      start[2] += rowStep[2];
+    }
+  }
+  return { min, max };
+}
+
+/** Sample rows parallel to the source frames, using one pair of frames per row. */
+function sampleFrameRows(
+  context: GridSamplingContext,
+  options: SampleVolumeGridOptions
+): SampledValueRange | undefined {
+  const { width, height, startIndex, columnStep, rowStep, pixelData, volume } =
+    options;
+  const { outsideValue, useNearest } = context;
+  const frameAt = (k: number) => getSliceArray(context, k);
+  const aligned = columnStep[1] === 0 && rowStep[0] === 0;
+  if (aligned && !useNearest) {
+    const projected = sampleVectorRows(context, options);
+    if (projected) return projected;
+  }
+  // At high magnification adjacent rows share their horizontal interpolation.
+  const reuse = Math.abs(rowStep[1]) + Math.abs(rowStep[2]) < 0.85;
+  const sample = aligned
+    ? createRowSampler(
+        volume.dimensions,
+        width,
+        startIndex[0],
+        columnStep[0],
+        useNearest,
+        outsideValue,
+        frameAt,
+        reuse
+      )
+    : undefined;
+  const rotated = aligned
+    ? undefined
+    : createFrameSampler(
+        volume.dimensions,
+        width,
+        columnStep[0],
+        columnStep[1],
+        useNearest,
+        outsideValue,
+        frameAt
+      );
+  const values = new Float64Array(width);
   let min = Infinity;
   let max = -Infinity;
+  let [i, j, k] = startIndex;
+  let deferred = false;
+  let index = 0;
+  const span = { first: 0, last: width - 1 };
+  for (
+    let row = 0;
+    row < height;
+    row++, i += rowStep[0], j += rowStep[1], k += rowStep[2]
+  ) {
+    const result = sample ? sample(j, k, values) : rotated(i, j, k, values);
+    if (!result) return;
 
-  for (let row = 0; row < height; row++) {
-    const range = sampleStraightCut(context, {
-      ...options,
-      pixelData: pixelData.subarray(
-        row * width,
-        (row + 1) * width
-      ) as PixelDataTypedArray,
-      height: 1,
-      startIndex: [
-        startIndex[0] + row * rowStep[0],
-        startIndex[1] + row * rowStep[1],
-        startIndex[2] + row * rowStep[2],
-      ],
-    });
-
-    if (!range) {
-      return;
+    // The only order-sensitive case is a tie between +0 and -0.
+    if (
+      result !== RowSample.Complete &&
+      outsideValue === 0 &&
+      (min > 0 || max < 0)
+    ) {
+      span.first = 0;
+      span.last = width - 1;
+      if (!hasOuterSpan(span, context, i, j, k, columnStep)) {
+        deferred = true;
+        pixelData.fill(outsideValue, index, index + width);
+        index += width;
+        continue;
+      }
     }
-
-    rowRanges.min[row] = range.min;
-    rowRanges.max[row] = range.max;
-    min = range.min < min ? range.min : min;
-    max = range.max > max ? range.max : max;
+    for (let x = 0; x < width; x++) {
+      const value = values[x];
+      pixelData[index++] = value;
+      if (value < min) min = value;
+      if (value > max) max = value;
+    }
   }
-
+  if (deferred) {
+    if (outsideValue < min) min = outsideValue;
+    if (outsideValue > max) max = outsideValue;
+  }
   return { min, max };
 }
 
@@ -1123,9 +1353,12 @@ function sampleVolumeGrid(options: SampleVolumeGridOptions): SampledValueRange {
     return straightCut;
   }
 
+  if (columnStep[2] === 0 && !finishValues && width > 0 && height > 0) {
+    const sampled = sampleFrameRows(context, options);
+    if (sampled) return sampled;
+  }
+
   const { sliceArrays } = context;
-  const outerLow = -0.5 - SOURCE_SLICE_INDEX_TOLERANCE - SPAN_MARGIN;
-  const outerHighOffset = -0.5 + SOURCE_SLICE_INDEX_TOLERANCE + SPAN_MARGIN;
   const innerLow = useNearest
     ? -0.5 + NEAREST_VOXEL_TIE_EPSILON + SPAN_MARGIN
     : SPAN_MARGIN;
@@ -1148,11 +1381,7 @@ function sampleVolumeGrid(options: SampleVolumeGridOptions): SampledValueRange {
   for (let row = 0; row < height; row++) {
     outer.first = 0;
     outer.last = width - 1;
-    narrowColumnSpan(outer, rowI, stepI, outerLow, columns + outerHighOffset);
-    narrowColumnSpan(outer, rowJ, stepJ, outerLow, rows + outerHighOffset);
-    narrowColumnSpan(outer, rowK, stepK, outerLow, slices + outerHighOffset);
-
-    const hasOuter = outer.first <= outer.last;
+    const hasOuter = hasOuterSpan(outer, context, rowI, rowJ, rowK, columnStep);
     const outerFirst = Math.max(0, outer.first - 1);
     const outerLast = Math.min(width - 1, outer.last + 1);
 

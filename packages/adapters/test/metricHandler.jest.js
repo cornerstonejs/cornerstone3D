@@ -1,5 +1,5 @@
 import { describe, it, expect } from '@jest/globals';
-import { utilities } from 'dcmjs';
+import { addAccessors } from '@dcmjs-org/core';
 import {
   extractAllNUMGroups,
   restoreAdditionalMetrics,
@@ -12,8 +12,6 @@ import {
   UCUM_SQUARE_MILLIMETER,
   UCUM_SUV_BODY_WEIGHT,
 } from '../src/adapters/Cornerstone3D/unitMapper';
-
-const { addAccessors } = utilities;
 
 const sopInstanceUID = '1.2.3.4';
 
@@ -78,6 +76,17 @@ describe('extractAllNUMGroups', () => {
     });
   });
 
+  it('skips a NUM item whose NumericValue is empty (dcmjs 1.x [] from DICOMweb JSON)', () => {
+    const measurementGroup = createMeasurementGroup([
+      createNumItem('Area', [], UCUM_SQUARE_MILLIMETER),
+      createNumItem('Mean', [40], UCUM_HOUNSFIELD_UNIT),
+    ]);
+
+    expect(extractAllNUMGroups(measurementGroup, sopInstanceUID)).toEqual({
+      [sopInstanceUID]: { Mean: { value: 40, unit: UCUM_HOUNSFIELD_UNIT } },
+    });
+  });
+
   it('returns no groups without a referenced SOP Instance UID', () => {
     const measurementGroup = createMeasurementGroup([
       createNumItem('Area', 100, UCUM_SQUARE_MILLIMETER),
@@ -103,6 +112,15 @@ describe('restoreAdditionalMetrics', () => {
       max: 90,
       modalityUnit: DISPLAY_HOUNSFIELD_UNIT,
     });
+  });
+
+  it('restores a one-value NumericValue list (dcmjs 1.x) as a number', () => {
+    const measurementGroup = createMeasurementGroup([
+      createNumItem('Maximum', [50], UCUM_HOUNSFIELD_UNIT),
+    ]);
+    const numGroups = extractAllNUMGroups(measurementGroup, sopInstanceUID);
+
+    expect(restoreAdditionalMetrics(numGroups[sopInstanceUID]).max).toBe(50);
   });
 
   it('restores the body weight SUV code as the SUV display unit', () => {

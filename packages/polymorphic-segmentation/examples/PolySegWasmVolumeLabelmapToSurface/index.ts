@@ -106,7 +106,10 @@ addButtonToToolbar({
   onClick: async () => {
     cornerstoneTools.display
       .forViewport(renderingEngine.getViewport(viewportId3))
-      .set({ representation: 'Surface' });
+      .configure({
+        collections: { default: 'edit' },
+        defaultRepresentation: 'Surface',
+      });
   },
 });
 
@@ -116,7 +119,7 @@ addDropdownToToolbar({
   onSelectedValueChange: (nameAsStringOrNumber) => {
     segmentation.segmentIndex.setActiveSegmentIndex(
       segmentationId,
-      nameAsStringOrNumber as number
+      Number(nameAsStringOrNumber)
     );
   },
 });
@@ -320,7 +323,7 @@ async function run() {
   // Keep the output empty until the user requests a conversion.
   cornerstoneTools.display
     .forViewport(renderingEngine.getViewport(viewportId3))
-    .set({ collections: {} });
+    .configure({ collections: {} });
 
   // Render the image
   renderingEngine.render();

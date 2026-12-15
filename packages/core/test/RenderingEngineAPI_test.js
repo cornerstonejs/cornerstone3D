@@ -229,9 +229,30 @@ describe('RenderingEngineAPI -- ', () => {
       const pool = renderingEngine._implementation.contextPool;
 
       expect(pool.getContextCount()).toBeGreaterThan(1);
+      // A slot exists for every configured context, but only a slot that
+      // draws may allocate one. vtk.js exposes its existing context here.
+      const allocated = pool
+        .getAllContexts()
+        .map((window) => window.getOpenGLRenderWindow().getContext())
+        .filter(Boolean);
+      expect(allocated.length).toBe(1);
       ['planar1', 'planar2', 'planar3', 'planar4'].forEach((viewportId) => {
         expect(pool.getContextIndexForViewport(viewportId)).toBe(0);
       });
+    });
+
+    it('releases the private WebGL context on engine destruction even if the caller keeps a reference', function () {
+      createViewports(renderingEngine, { viewportId: axialViewportId });
+      const pool = renderingEngine._implementation.contextPool;
+      const gl = pool.getAllContexts()[0].getOpenGLRenderWindow().getContext();
+      expect(gl.isContextLost()).toBe(false);
+      const canRelease = gl.getExtension('WEBGL_lose_context');
+
+      renderingEngine.destroy();
+
+      if (canRelease) {
+        expect(gl.isContextLost()).toBe(true);
+      }
     });
 
     it('gives the next ECG viewport for ViewportType.ECG when using enableElement', function () {

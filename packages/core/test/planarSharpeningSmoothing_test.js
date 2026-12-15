@@ -92,7 +92,11 @@ const LEGACY_PLAIN = {
  * What `describeRenderPasses` gave for a legacy viewport with each setting
  * of `CASES`, the same for the stack, the volume and the fusion.
  */
-const LEGACY_RENDER_PASSES = legacyRenderPasses;
+// WebKit and V8 round Math.exp differently in the last bit of a double.
+// Compare every coefficient at the precision passed to WebGL's uniform1fv.
+const LEGACY_RENDER_PASSES = legacyRenderPasses.map((passes) =>
+  passes?.map(([name, size, kernel]) => [name, size, Float32Array.from(kernel)])
+);
 
 /**
  * The largest difference of a colour channel between the picture of the
@@ -347,7 +351,7 @@ function describeRenderPasses(viewport) {
     renderPasses.map((renderPass) => [
       renderPass.getClassName(),
       renderPass.getKernelDimension?.(),
-      Array.from(renderPass.getKernel?.() ?? []),
+      Float32Array.from(renderPass.getKernel?.() ?? []),
     ])
   );
 }

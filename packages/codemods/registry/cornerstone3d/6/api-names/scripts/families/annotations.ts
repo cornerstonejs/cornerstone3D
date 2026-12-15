@@ -1,7 +1,7 @@
 import { field, fields, viewOf } from './display-targets.ts';
 import type { Rewrite } from './display-targets.ts';
 
-import { lockNote } from './history.ts';
+import { lockNote, readNote } from './history.ts';
 
 const manager =
   'use annotation.state to read and write data. Save a query with state.save and replace exactly that selection with state.restore';
@@ -10,21 +10,27 @@ const annotationAdded =
 
 export const annotationChanges = {
   'annotation.AnnotationGroup':
-    'keep ordered annotation UID sets in your app. Change the eyes of members entering or leaving the visible sets with view.update',
+    'keep ordered annotation UID sets in your app. Change the eyes of members entering or leaving the visible sets with view.setVisible',
   'annotation.FrameOfReferenceSpecificAnnotationManager': manager,
   'annotation.state.getAnnotationManager': manager,
+  'annotation.state.handleBackspace':
+    'bind annotation.removeLastPoint(viewport) to a shortcut in the application',
+  'annotation.handleBackspace':
+    'use annotation.removeLastPoint(viewport) from your shortcut handler',
+  'annotation.state.getNumberOfAnnotations':
+    'use annotation.state.getAnnotations(query).length with an explicit selection',
   'annotation.state.resetAnnotationManager': manager,
   'annotation.state.setAnnotationManager': manager,
   'annotation.state.triggerAnnotationAddedForElement': annotationAdded,
   'annotation.state.triggerAnnotationAddedForFOR': annotationAdded,
   'Types.GroupSpecificAnnotations': manager,
   'Types.AnnotationState':
-    'use Types.MeasurementSnapshot for saves and Types.Annotations for query results',
+    'use Types.AnnotationSnapshot for saves and Types.Annotations for query results',
   'Types.AnnotationGroupSelector':
     'use Types.AnnotationQuery for reads and Types.AnnotationOptions for imports',
   'Types.IAnnotationManager': manager,
   'Types.AnnotationStyle.StyleConfig':
-    'use Types.DisplaySettings and tool styles through display.setStyle',
+    'use Types.DisplaySnapshot for stored settings and display.setStyle for tool styles',
   'annotation.config.style.getStyleProperty':
     'read the property from view.getStyle(target) or display.getStyle(target)',
   'annotation.config.style.getDefaultToolStyles':
@@ -36,15 +42,15 @@ export const annotationChanges = {
   'annotation.config.style.getToolGroupToolStyles':
     'read a tool with display.getStyle({ toolName, toolGroupId })',
   'annotation.visibility.isAnnotationVisible':
-    'read display.inspect({ annotationUID })?.eye for a shared eye, or view.inspect(target)?.wouldDraw for a renderer',
+    readNote +
+    ' Use display.inspect({ annotationUID })?.eye for a shared eye or view.inspect(target)?.wouldDraw for rendering',
   'annotation.visibility.setAnnotationVisibility':
     'use display.setVisible({ annotationUID }, visible)',
   'annotation.locking.isAnnotationLocked':
-    'read display.inspect({ annotationUID })?.locked',
-  'annotation.locking.setAnnotationLocked':
-    'use display.setLocked for a user action or display.setReadOnly for application policy',
+    readNote + ' Use annotation.get(uid)?.isLocked for the effective user lock',
+  'annotation.locking.setAnnotationLocked': lockNote,
   'annotation.config.style.setAnnotationStyles':
-    'use display.setStyle({ annotationUID }, style)',
+    'display.setStyle({ annotationUID }, style) merges properties. To replace a style, clear the old override with setStyle(target, null) first',
   'annotation.config.style.getAnnotationToolStyles':
     'use display.getStyle({ annotationUID })',
   'annotation.config.style.setViewportToolStyles':
@@ -62,7 +68,7 @@ export const annotationChanges = {
   'annotation.locking.checkAndSetAnnotationLocked':
     'use display.inspect({ annotationUID })?.locked',
   'annotation.locking.unlockAllAnnotations':
-    'use display.setLocked with the annotation targets you intend to unlock',
+    'use batch to call annotation.get(uid)?.unlock() for each intended annotation',
 };
 
 export const rewriteAnnotation: Rewrite = (path, args, display) => {
@@ -100,29 +106,7 @@ export const rewriteAnnotation: Rewrite = (path, args, display) => {
   }
   const target = '{ ' + field('annotationUID', args[0]) + ' }';
   const value = args[1]?.text() ?? 'true';
-  switch (path) {
-    case 'annotation.visibility.setAnnotationVisibility':
-      return { text: display + '.setVisible(' + target + ', ' + value + ')' };
-    case 'annotation.locking.setAnnotationLocked':
-      return {
-        text: display + '.setLocked(' + target + ', ' + value + ')',
-        review: lockNote,
-      };
-    case 'annotation.visibility.isAnnotationVisible':
-      if (args.length === 1)
-        return {
-          text: display + '.inspect(' + target + ')?.eye',
-          review: 'use view.inspect(target)?.wouldDraw for viewport rendering',
-        };
-      break;
-    case 'annotation.locking.isAnnotationLocked':
-      if (args.length === 1)
-        return {
-          text: '(' + display + '.inspect(' + target + ')?.locked ?? false)',
-        };
-      break;
-    case 'annotation.config.style.setAnnotationStyles':
-      if (args.length === 2)
-        return { text: display + '.setStyle(' + target + ', ' + value + ')' };
+  if (path === 'annotation.visibility.setAnnotationVisibility') {
+    return { text: display + '.setVisible(' + target + ', ' + value + ')' };
   }
 };

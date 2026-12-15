@@ -109,10 +109,9 @@ describe('CobbAngleTool:', () => {
 
     const addEventListenerForAnnotationRendered = () => {
       element.addEventListener(csToolsEvents.ANNOTATION_RENDERED, () => {
-        const cobbAngleAnnotations = annotation.state.getAnnotations(
-          CobbAngleTool.toolName,
-          element
-        );
+        const cobbAngleAnnotations = annotation.state.getAnnotations({
+          toolName: CobbAngleTool.toolName,
+        });
         expect(cobbAngleAnnotations).toBeDefined();
         expect(cobbAngleAnnotations.length).toBe(1);
 
@@ -249,10 +248,9 @@ describe('CobbAngleTool:', () => {
 
     const addEventListenerForAnnotationRendered = () => {
       element.addEventListener(csToolsEvents.ANNOTATION_RENDERED, () => {
-        const cobbAngleAnnotations = annotation.state.getAnnotations(
-          CobbAngleTool.toolName,
-          element
-        );
+        const cobbAngleAnnotations = annotation.state.getAnnotations({
+          toolName: CobbAngleTool.toolName,
+        });
         expect(cobbAngleAnnotations).toBeDefined();
         expect(cobbAngleAnnotations.length).toBe(1);
 
@@ -417,10 +415,9 @@ describe('CobbAngleTool:', () => {
 
     const addEventListenerForAnnotationRendered = () => {
       element.addEventListener(csToolsEvents.ANNOTATION_RENDERED, () => {
-        const cobbAngleAnnotations = annotation.state.getAnnotations(
-          CobbAngleTool.toolName,
-          element
-        );
+        const cobbAngleAnnotations = annotation.state.getAnnotations({
+          toolName: CobbAngleTool.toolName,
+        });
         expect(cobbAngleAnnotations).toBeDefined();
         expect(cobbAngleAnnotations.length).toBe(1);
 
@@ -612,10 +609,9 @@ describe('CobbAngleTool:', () => {
 
     const addEventListenerForAnnotationRendered = () => {
       element.addEventListener(csToolsEvents.ANNOTATION_RENDERED, () => {
-        const cobbAngleAnnotations = annotation.state.getAnnotations(
-          CobbAngleTool.toolName,
-          element
-        );
+        const cobbAngleAnnotations = annotation.state.getAnnotations({
+          toolName: CobbAngleTool.toolName,
+        });
         expect(cobbAngleAnnotations).toBeDefined();
         expect(cobbAngleAnnotations.length).toBe(1);
 

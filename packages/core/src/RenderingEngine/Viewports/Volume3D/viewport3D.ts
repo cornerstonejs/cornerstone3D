@@ -1,3 +1,5 @@
+import { watchCanvas } from '../../helpers/canvasRecovery';
+import { readVOILUTState } from '../../helpers/planarImageRendering';
 import type vtkActor from '@kitware/vtk.js/Rendering/Core/Actor';
 import type vtkImageData from '@kitware/vtk.js/Common/DataModel/ImageData';
 import type vtkVolume from '@kitware/vtk.js/Rendering/Core/Volume';
@@ -5,6 +7,7 @@ import { vec3 } from 'gl-matrix';
 import { Events, OrientationAxis, ViewportType } from '../../../enums';
 import type {
   ActorEntry,
+  VOILUTState,
   ICamera,
   IDynamicImageVolume,
   IImageData,
@@ -129,6 +132,7 @@ class VolumeViewport3D extends BaseViewport<
   readonly type = ViewportType.VOLUME_3D;
   readonly renderingEngineId: string;
   readonly canvas: HTMLCanvasElement;
+  private readonly stopWatchingCanvas: () => void;
   /** The x offset of the viewport in the offscreen canvas of a tiled engine. */
   sx: number;
   /** The y offset of the viewport in the offscreen canvas of a tiled engine. */
@@ -171,6 +175,7 @@ class VolumeViewport3D extends BaseViewport<
     super(args);
     this.renderingEngineId = args.renderingEngineId;
     this.canvas = args.canvas;
+    this.stopWatchingCanvas = watchCanvas(this.canvas, () => this.render());
     // The 3D viewport renders VTK directly to this on-screen canvas (it has no CPU
     // canvas like PlanarViewport). When the same element previously hosted a CPU
     // PlanarViewport, that viewport hid this shared canvas (display:none) in favor of
@@ -1332,6 +1337,7 @@ class VolumeViewport3D extends BaseViewport<
   }
 
   protected override onDestroy(): void {
+    this.stopWatchingCanvas();
     eventTarget.removeEventListener(
       Events.DYNAMIC_VOLUME_DIMENSION_GROUP_CHANGED,
       this.onVolumeDimensionGroupChanged
@@ -1385,13 +1391,30 @@ class VolumeViewport3D extends BaseViewport<
   protected override getDefaultDisplaySetAppearance(
     displaySetId: string
   ): Partial<Volume3DDisplaySetAppearance> {
-    const defaultVOIRange =
-      this.getVolumeRenderingOf(displaySetId)?.defaultVOIRange;
+    const rendering = this.getVolumeRenderingOf(displaySetId);
+    const defaultVOIRange = rendering?.defaultVOIRange;
 
     return {
       ...super.getDefaultDisplaySetAppearance(displaySetId),
       voiRange: defaultVOIRange ? { ...defaultVOIRange } : undefined,
+      voiLUTFunction: rendering?.defaultVOILUTFunction,
     };
+  }
+
+  /** VOI of the current volume or of a mounted display set or volume ID. */
+  getVOILUTState(id?: string): VOILUTState | undefined {
+    const displaySetId =
+      id && this.getBinding(id) ? id : this.getVolumeBinding(id)?.data.id;
+    if (!displaySetId) {
+      return;
+    }
+    const rendering = this.getVolumeRenderingOf(displaySetId);
+    if (!rendering) {
+      return;
+    }
+    const props = this.getDisplaySetAppearance(displaySetId);
+    const state = readVOILUTState(rendering, props);
+    return props?.preset ? { ...state, voiLUTSequenceApplied: false } : state;
   }
 
   /**

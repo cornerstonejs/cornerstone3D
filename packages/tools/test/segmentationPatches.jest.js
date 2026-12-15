@@ -1,3 +1,4 @@
+import { setReadOnly } from '../src/stateManagement/records';
 import { eventTarget } from '@cornerstonejs/core';
 import { display, segmentation, utilities, Enums } from '../src';
 import { resetDisplay } from '../src/display';
@@ -24,7 +25,7 @@ afterEach(() => {
 });
 it('refuses a missing or protected item before changing the first row of a batch', () => {
   for (const id of ['gone', 'b']) {
-    if (id === 'b') display.setReadOnly({ segmentationId: id }, true);
+    if (id === 'b') setReadOnly({ segmentationId: id }, true);
     expect(
       segmentation.updateSegmentations([
         change('a', { label: 'new' }),
@@ -151,14 +152,14 @@ it('rejects duplicate UIDs without partially changing the stored rows', () => {
   expect(get('b').label).toBe('b');
 });
 it('protects replacement data but can still cache a derived surface on a signed-off segmentation', async () => {
-  display.setReadOnly(target, true);
+  setReadOnly(target, true);
   expect(
     segmentation.addRepresentationData({ ...a, type: 'Surface', data })
   ).toBe(false);
   expect(get('a').representationData.Surface).toBeUndefined();
   await computeAndAddRepresentation('a', 'Surface', async () => data);
   expect(get('a').representationData.Surface).toEqual(data);
-  display.setReadOnly(target, false);
+  setReadOnly(target, false);
   const current = utilities.captureRevision(a);
   expect(
     segmentation.addRepresentationData({

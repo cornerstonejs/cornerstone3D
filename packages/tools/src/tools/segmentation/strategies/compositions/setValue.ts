@@ -1,6 +1,6 @@
 import type { InitializedOperationData } from '../BrushStrategy';
 import StrategyCallbacks from '../../../../enums/StrategyCallbacks';
-import { getEntry, checkWrite } from '../../../../display/targets';
+import { getEntry, checkWrite } from '../../../../stateManagement/records';
 
 export default {
   [StrategyCallbacks.INTERNAL_setValue]: (

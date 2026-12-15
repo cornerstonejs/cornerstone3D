@@ -1,6 +1,11 @@
+import {
+  annotation as lockAnnotations,
+  setReadOnly,
+} from '@cornerstonejs/tools';
 import { afterEach, describe, expect, test } from 'vitest';
 import { eventTarget, utilities, type Types } from '@cornerstonejs/core';
 import {
+  hotkeys,
   BidirectionalTool,
   RectangleROITool,
   CircleROITool,
@@ -66,6 +71,34 @@ async function place(point: Types.Point2) {
 }
 
 describe('drawing history', () => {
+  test('a Length released outside the image before the next render leaves no record or undo step', async () => {
+    const { toolGroup, element } = await start(LengthTool);
+    toolGroup.setToolConfiguration(LengthTool.toolName, {
+      preventHandleOutsideImage: true,
+    });
+    let completed = 0;
+    const onComplete = () => completed++;
+    eventTarget.addEventListener(Enums.Events.ANNOTATION_COMPLETED, onComplete);
+    try {
+      mouseDrag(element, node(130, 130), node(442, 180));
+      expect(records()).toHaveLength(0);
+      expect(completed).toBe(0);
+      expect(history.canUndo).toBe(false);
+
+      mouseDrag(element, points[0], points[1]);
+      expect(completed).toBe(1);
+      expect(records()).toHaveLength(1);
+      expect(history.undo()).toBe(true);
+      expect(records()).toHaveLength(0);
+      expect(history.canUndo).toBe(false);
+    } finally {
+      eventTarget.removeEventListener(
+        Enums.Events.ANNOTATION_COMPLETED,
+        onComplete
+      );
+    }
+  });
+
   for (const Tool of [SplineROITool, LivewireContourTool]) {
     test(
       Tool.toolName +
@@ -350,11 +383,14 @@ describe('drawing history', () => {
         }
         const restrict = (value: boolean) => {
           if (restriction === 'collection')
-            display.setReadOnly({ collectionId: 'default' }, value);
+            setReadOnly({ collectionId: 'default' }, value);
           if (restriction === 'pane')
-            view.update({ collections: { default: value ? 'view' : 'edit' } });
+            view.configure({
+              collections: { default: value ? 'view' : 'edit' },
+            });
           if (restriction === 'measurement')
-            display.setLocked({ annotationUID: record.annotationUID }, value);
+            if (value) lockAnnotations.get(record.annotationUID)?.lock();
+            else lockAnnotations.get(record.annotationUID)?.unlock();
         };
         const restored: Types.Point3[][] = [];
         const update = (event: CustomEvent) => {
@@ -388,25 +424,25 @@ describe('drawing history', () => {
       });
     }
     test(`changing ${restriction} access during an unfinished spline releases its listeners`, async () => {
-      const { element, viewport } = await start(SplineROITool);
+      const { viewport } = await start(SplineROITool);
       await place(points[0]);
       await place(points[1]);
       const [record] = records();
       const view = display.forViewport(viewport);
       if (restriction === 'collection')
-        display.setReadOnly({ collectionId: 'default' }, true);
+        setReadOnly({ collectionId: 'default' }, true);
       if (restriction === 'pane')
-        view.update({ collections: { default: 'view' } });
+        view.configure({ collections: { default: 'view' } });
       if (restriction === 'measurement')
-        display.setReadOnly({ annotationUID: record.annotationUID }, true);
+        setReadOnly({ annotationUID: record.annotationUID }, true);
       try {
         expect(records()).toHaveLength(0);
         expect(history.canUndo).toBe(false);
       } finally {
         if (restriction === 'collection')
-          display.setReadOnly({ collectionId: 'default' }, false);
+          setReadOnly({ collectionId: 'default' }, false);
         if (restriction === 'pane')
-          view.update({ collections: { default: 'edit' } });
+          view.configure({ collections: { default: 'edit' } });
       }
       await place(points[2]);
       expect(records()[0].data.handles.points).toHaveLength(1);
@@ -513,23 +549,16 @@ describe('drawing history', () => {
   });
 
   test('matches only the bound modifiers, honors repeat opt-in and leaves browser shortcuts alone', async () => {
-    const { element, toolGroup } = await start(LengthTool);
+    const { element } = await start(LengthTool);
     const fired: string[] = [];
     const calls: KeyboardEventInit[] = [];
     const listen = (evt: Event) =>
       calls.push((evt as CustomEvent<KeyboardEventInit>).detail);
     element.addEventListener(Enums.Events.KEY_DOWN, listen);
-    const bind = (name: string, modifierKey?: number, repeat = false) => ({
-      bindings: [{ key: 'q', modifierKey }],
-      method: () => fired.push(name),
-      repeat,
-    });
-    toolGroup.setToolConfiguration(LengthTool.toolName, {
-      actions: {
-        plain: bind('plain'),
-        copy: bind('ctrl', Enums.KeyboardBindings.Ctrl, true),
-        both: bind('shiftCtrl', Enums.KeyboardBindings.ShiftCtrl),
-      },
+    const unbind = hotkeys.bind(element, {
+      q: () => fired.push('plain'),
+      'Ctrl+q': { run: () => fired.push('ctrl'), repeat: true },
+      'Shift+Ctrl+q': () => fired.push('shiftCtrl'),
     });
     const press = (key: string, options: KeyboardEventInit = {}) =>
       element.dispatchEvent(
@@ -573,6 +602,8 @@ describe('drawing history', () => {
       repeat: true,
     });
     expect(fired).toEqual(['plain', 'ctrl', 'ctrl', 'shiftCtrl']);
+    unbind();
+    expect(press('q')).toBe(true);
   });
 
   test('delivers a second click before a panel command can delete and restore the measurement', async () => {
@@ -646,6 +677,7 @@ describe('drawing history', () => {
 
   test('a held Delete drops one spline node even with Shift held for a hole', async () => {
     const { element } = await start(SplineROITool);
+    const unbind = hotkeys.bind(element);
     for (const point of points.slice(0, 3)) await place(point);
     const [record] = records();
     for (const repeat of [false, true]) {
@@ -674,6 +706,7 @@ describe('drawing history', () => {
     element.dispatchEvent(
       new KeyboardEvent('keyup', { key: 'Delete', bubbles: true })
     );
+    unbind();
     expect(record.data.handles.points).toHaveLength(2);
   });
 
@@ -699,9 +732,9 @@ describe('drawing history', () => {
       expect(history.canUndo).toBe(false);
       expect(history.undo()).toBe(false);
       expect(display.forViewport(viewport).cancel()).toBe(false);
-      expect(annotation.state.handleBackspace()).toBe(true);
+      expect(annotation.removeLastPoint(viewport)).toBe(true);
       document.dispatchEvent(pointer('mouseup', 200, 0));
-      expect(annotation.state.handleBackspace()).toBe(false);
+      expect(annotation.removeLastPoint(viewport)).toBe(false);
     } finally {
       eventTarget.removeEventListener(Enums.Events.UNDO_STATE_CHANGED, refresh);
     }
@@ -813,4 +846,131 @@ describe('labels and deferred replies', () => {
       }
     );
   }
+});
+
+describe('opt-in viewer shortcuts', () => {
+  function press(
+    element: HTMLElement,
+    key: string,
+    options: KeyboardEventInit = {},
+    before?: (e: KeyboardEvent) => void
+  ) {
+    const event = new KeyboardEvent('keydown', {
+      bubbles: true,
+      cancelable: true,
+      key,
+      ...options,
+    });
+    before?.(event);
+    const native = element.dispatchEvent(event);
+    element.dispatchEvent(
+      new KeyboardEvent('keyup', { bubbles: true, key, ...options })
+    );
+    return native;
+  }
+
+  test('two active tools share one undo binding, and a replaced binding has an independent disposer', async () => {
+    const { element, toolGroup } = await start(LengthTool);
+    toolGroup.addToolInstance('another length', LengthTool.toolName);
+    toolGroup.setToolActive('another length', {
+      bindings: [{ mouseButton: Enums.MouseBindings.Secondary }],
+    });
+    const hits: number[] = [];
+    history.push({ restoreMemo: () => hits.push(1) });
+    history.push({ restoreMemo: () => hits.push(2) });
+    const mod = /Mac|iPhone|iPad|iPod/.test(navigator.platform)
+      ? { metaKey: true }
+      : { ctrlKey: true };
+    expect(press(element, 'z', mod)).toBe(true);
+    expect(hits).toEqual([]);
+    const old = hotkeys.bind(element);
+    const unbind = hotkeys.bind(element);
+    old();
+    expect(press(element, 'z', mod)).toBe(false);
+    expect(press(element, 'z', { ...mod, repeat: true })).toBe(false);
+    expect(hits).toEqual([2]);
+    press(element, 'Z', { ...mod, shiftKey: true });
+    expect(hits).toEqual([2, 2]);
+    unbind();
+    expect(press(element, 'z', mod)).toBe(true);
+    expect(hits).toHaveLength(2);
+  });
+
+  test('leaves controls, composed text and handled keys to the application', async () => {
+    const { element } = await start(SplineROITool);
+    let calls = 0;
+    const unbind = hotkeys.bind(element, { Escape: () => calls++ });
+    for (const tag of ['input', 'textarea', 'select', 'button', 'div']) {
+      const node = document.createElement(tag);
+      if (tag === 'div') node.contentEditable = 'true';
+      element.appendChild(node);
+      expect(press(node, 'Escape')).toBe(true);
+      node.remove();
+    }
+    expect(press(element, 'Escape', { isComposing: true })).toBe(true);
+    press(element, 'Escape', {}, (e) => e.preventDefault());
+    expect(calls).toBe(0);
+    expect(press(element, 'Escape')).toBe(false);
+    expect(calls).toBe(1);
+    unbind();
+  });
+
+  for (const tool of [SplineROITool, LivewireContourTool]) {
+    test(`${tool.toolName} keeps point deletion under the focused viewer's map`, async () => {
+      const { element, viewport } = await start(tool);
+      for (const point of points.slice(0, 3)) await place(point);
+      const [record] = records();
+      const count = record.data.handles.points.length;
+      expect(press(element, 'Backspace')).toBe(true);
+      expect(record.data.handles.points).toHaveLength(count);
+      const unbind = hotkeys.bind(element);
+      expect(press(element, 'Backspace')).toBe(false);
+      expect(record.data.handles.points).toHaveLength(count - 1);
+      expect(history.redo()).toBe(true);
+      expect(record.data.handles.points).toHaveLength(count);
+      expect(annotation.removeLastPoint(viewport)).toBe(true);
+      expect(record.data.handles.points).toHaveLength(count - 1);
+      unbind();
+    });
+  }
+});
+
+test('a hole draws in the same path, moves by itself, and replays with its owner', async () => {
+  const { element, viewport } = await start(SplineROITool);
+  for (const point of points) await place(point);
+  await place(points[0]);
+  const [owner] = records();
+  const outer = structuredClone(owner.data.handles.points);
+  const live = annotation.get(owner.annotationUID).contour;
+  const cut = [node(136, 136), node(204, 136), node(204, 204), node(136, 204)];
+  const id = live.addHole(cut.map((p) => viewport.canvasToWorld(p)));
+  expect(id).toBeTruthy();
+  await renderAndWait(element, viewport);
+  await waitForAnnotationRendered(element);
+  const path = Array.from(element.querySelectorAll('path')).find(
+    (p) =>
+      p.getAttribute('fill-rule') === 'evenodd' &&
+      p.getAttribute('d')?.split('M').length === 3
+  );
+  expect(path).toBeDefined();
+  const hit = () =>
+    viewport.worldToCanvas(owner.data.contour.holes[0].polyline[0]);
+  mouseDrag(element, node(170, 136), node(194, 136));
+  await waitForAnnotationRendered(element);
+  expect(records()).toEqual([owner]);
+  expect(hit()[0]).toBeCloseTo(160, 0);
+  expect(owner.data.contour.holes[0].holeId).toBe(id);
+  expect(owner.data.handles.points).toEqual(outer);
+  expect(history.undo()).toBe(true);
+  expect(hit()[0]).toBeCloseTo(136, 0);
+  expect(history.redo()).toBe(true);
+  expect(hit()[0]).toBeCloseTo(160, 0);
+  mouseDrag(element, node(194, 136), node(371, 136));
+  expect(hit()[0]).toBeCloseTo(160, 0);
+  expect(history.undo()).toBe(true);
+  expect(hit()[0]).toBeCloseTo(136, 0);
+  expect(history.undo()).toBe(true);
+  expect(owner.data.contour.holes).toBeUndefined();
+  expect(history.undo()).toBe(true);
+  expect(records()).toHaveLength(0);
 });

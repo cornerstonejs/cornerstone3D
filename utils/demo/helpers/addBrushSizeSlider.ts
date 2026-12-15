@@ -1,6 +1,6 @@
 import { utilities as csUtilities } from '@cornerstonejs/tools';
 
-import { configElement } from './createElement';
+import type { configElement } from './createElement';
 import addSliderToToolbar from './addSliderToToolbar';
 
 interface configBrush extends configElement {

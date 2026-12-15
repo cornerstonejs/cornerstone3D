@@ -1,3 +1,4 @@
+import { annotation as lockAnnotations } from '@cornerstonejs/tools';
 import * as cornerstone3D from '@cornerstonejs/core';
 import * as csTools3d from '../src/index';
 import * as testUtils from '../../../utils/test/testUtils';
@@ -172,10 +173,9 @@ describe('Sculptor Tool:', () => {
 
     const addEventListenerForAnnotationModified = () => {
       element.addEventListener(csToolsEvents.ANNOTATION_MODIFIED, () => {
-        const freehandRoiAnnotations = annotation.state.getAnnotations(
-          PlanarFreehandROITool.toolName,
-          element
-        );
+        const freehandRoiAnnotations = annotation.state.getAnnotations({
+          toolName: PlanarFreehandROITool.toolName,
+        });
 
         expect(freehandRoiAnnotations).toBeDefined();
         expect(freehandRoiAnnotations.length).toBe(1);
@@ -191,10 +191,9 @@ describe('Sculptor Tool:', () => {
 
     const addEventListenerForAnnotationAdded = () => {
       element.addEventListener(csToolsEvents.ANNOTATION_ADDED, () => {
-        const freehandRoiAnnotations = annotation.state.getAnnotations(
-          PlanarFreehandROITool.toolName,
-          element
-        );
+        const freehandRoiAnnotations = annotation.state.getAnnotations({
+          toolName: PlanarFreehandROITool.toolName,
+        });
 
         expect(freehandRoiAnnotations).toBeDefined();
         expect(freehandRoiAnnotations.length).toBe(1);
@@ -349,13 +348,13 @@ describe('Sculptor Tool:', () => {
 
     afterEach(() => {
       // Locks live in a global set that removing the annotation leaves alone.
-      csTools3d.display.setLocked({ annotationUID }, false);
+      lockAnnotations.get(annotationUID)?.unlock();
       annotation.state.removeAnnotation(annotationUID);
     });
 
     it('Should ignore a press on a locked contour without throwing', function (done) {
       setUp(done, ({ element, sculptorTool, mouseDownEvent, drag }) => {
-        csTools3d.display.setLocked({ annotationUID }, true);
+        lockAnnotations.get(annotationUID)?.lock();
         const polylineBefore = structuredClone(getPolyline());
 
         let result;
@@ -371,7 +370,7 @@ describe('Sculptor Tool:', () => {
 
         // Unlocked, the same press and drag must change the contour: that
         // shows the drag above reached it, and was refused only for the lock.
-        csTools3d.display.setLocked({ annotationUID }, false);
+        lockAnnotations.get(annotationUID)?.unlock();
         expect(sculptorTool.preMouseDownCallback(mouseDownEvent)).toBe(true);
         drag();
         triggerEvent(element, csToolsEvents.MOUSE_UP, { element });
@@ -388,7 +387,7 @@ describe('Sculptor Tool:', () => {
         triggerEvent(element, csToolsEvents.MOUSE_UP, { element });
         expect(sculptorTool.isActive).toBe(false);
 
-        csTools3d.display.setLocked({ annotationUID }, true);
+        lockAnnotations.get(annotationUID)?.lock();
         const polylineBefore = structuredClone(getPolyline());
 
         expect(sculptorTool.preMouseDownCallback(mouseDownEvent)).toBeFalsy();

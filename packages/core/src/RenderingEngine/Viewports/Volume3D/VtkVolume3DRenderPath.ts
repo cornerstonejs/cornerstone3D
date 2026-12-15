@@ -1,3 +1,7 @@
+import {
+  getDefaultVolumeVOISync,
+  getVolumeVOIShape,
+} from '../../helpers/setDefaultVolumeVOI';
 import '@kitware/vtk.js/Rendering/Profiles/Volume';
 import type vtkVolumeMapper from '@kitware/vtk.js/Rendering/Core/VolumeMapper';
 import { ViewportType } from '../../../enums';
@@ -99,6 +103,9 @@ export class VtkVolume3DRenderPath
     }
     fitVolume3DClippingRange(ctx);
 
+    // A sigmoid's sampled transfer function extends beyond the DICOM window.
+    const voi = getDefaultVolumeVOISync(payload.imageVolume);
+    const shape = voi ?? getVolumeVOIShape(payload.imageVolume);
     const defaultRange = actor
       .getProperty()
       .getRGBTransferFunction(0)
@@ -108,9 +115,13 @@ export class VtkVolume3DRenderPath
       renderMode: 'vtkVolume3d',
       actorEntryUID: uuidv4(),
       actor,
-      defaultVOIRange: defaultRange
-        ? { lower: defaultRange[0], upper: defaultRange[1] }
-        : undefined,
+      defaultVOILUT: shape.voiLUT,
+      defaultVOILUTFunction: shape.voiLUTFunction,
+      defaultVOIRange:
+        voi?.voiRange ??
+        (defaultRange
+          ? { lower: defaultRange[0], upper: defaultRange[1] }
+          : undefined),
       imageVolume: payload.imageVolume,
       mapper,
       viewportId: ctx.viewportId,

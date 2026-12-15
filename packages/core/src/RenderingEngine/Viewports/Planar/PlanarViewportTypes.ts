@@ -377,6 +377,8 @@ export interface PlanarAppearanceProps extends BaseAppearanceProps {
   colormap?: AppearanceColormap;
   voiRange?: VOIRange;
   voiLUTFunction?: VOILUTFunctionType;
+  /** Use the file's VOI LUT Sequence. Setting a different function normally selects a window instead. */
+  useVOILUTSequence?: boolean;
   invert?: boolean;
 }
 

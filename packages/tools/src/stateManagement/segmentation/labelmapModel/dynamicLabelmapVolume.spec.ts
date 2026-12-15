@@ -1,3 +1,4 @@
+import { getPreview } from '../index';
 import { draftFor, renderImage } from '../../../display/draft';
 import { display, resetDisplay } from '../../../display';
 import {
@@ -184,7 +185,7 @@ describe('dynamic labelmap volume', () => {
     expect(utilities.VoxelManager.forRender(b.voxelManager).getAtIndex(0)).toBe(
       1
     );
-    expect(display.forViewport(right).preview.accept()).toBe(true);
+    expect(getPreview(right)?.accept()).toBe(true);
     expect(pixel('lm:19:0')).toBe(1);
     expect(pixel('lm:9:0')).toBe(7);
     expect(pixel('lm:0:0')).toBe(0);
@@ -194,7 +195,7 @@ describe('dynamic labelmap volume', () => {
     expect(pixel('lm:19:0')).toBe(0);
     expect(pixel('lm:9:0')).toBe(7);
     expect(renderImage(rightFrame).getPixelData()[0]).toBe(1);
-    expect(display.forViewport(right).preview.reject()).toBe(true);
+    expect(getPreview(right)?.reject()).toBe(true);
     expect(renderImage(rightFrame)).toBe(rightFrame);
     expect(volume.imageIds[0]).toBe('lm:4:0');
     resetDisplay();

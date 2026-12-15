@@ -1,5 +1,5 @@
 import { getSegmentation } from '../../stateManagement/segmentation/getSegmentation';
-import { getEntry, protectedBy } from '../../display/targets';
+import { getEntry, protectedBy } from '../records';
 
 /**
  * Get the locked status for a segment index in a segmentation

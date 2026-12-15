@@ -1,3 +1,4 @@
+import { hotkeys } from '@cornerstonejs/tools';
 import type { PlanarViewport, Types } from '@cornerstonejs/core';
 import {
   RenderingEngine,
@@ -44,6 +45,7 @@ setTitleAndDescription(
 );
 
 const content = document.getElementById('content');
+hotkeys.bind(content);
 const element = document.createElement('div');
 
 // Disable right click context menu so we can have right click tools
@@ -97,6 +99,11 @@ addInstruction(
 // ============================= //
 
 const toolGroupId = 'STACK_TOOL_GROUP_ID';
+
+type SplineSettings = {
+  drawPreviewEnabled: boolean;
+  configuration: Record<string, { resolution: number; scale: number }>;
+};
 
 const Splines = {
   CardinalSplineROI: {
@@ -160,7 +167,7 @@ addCheckboxToToolbar({
       const splineConfig = toolGroup.getToolConfiguration(
         splineToolName,
         'spline'
-      );
+      ) as SplineSettings;
       splineConfig.drawPreviewEnabled = drawPreviewEnabled;
       toolGroup.setToolConfiguration(splineToolName, { spline: splineConfig });
     });
@@ -181,7 +188,7 @@ addSliderToToolbar({
       const splineConfig = toolGroup.getToolConfiguration(
         splineToolName,
         'spline'
-      );
+      ) as SplineSettings;
 
       splineConfig.configuration[splineType].resolution = parseInt(value);
       toolGroup.setToolConfiguration(splineToolName, { spline: splineConfig });
@@ -202,7 +209,7 @@ addSliderToToolbar({
     const splineConfig = toolGroup.getToolConfiguration(
       splineToolName,
       'spline'
-    );
+    ) as SplineSettings;
 
     splineConfig.configuration.CARDINAL.scale = parseFloat(value);
     toolGroup.setToolConfiguration(splineToolName, { spline: splineConfig });

@@ -10,6 +10,12 @@ import type ViewportStatus from '../enums/ViewportStatus';
 import type IImageCalibration from './IImageCalibration';
 import type { PlanarDisplaySetAppearance } from '../RenderingEngine/Viewports/Planar/PlanarViewportTypes';
 import type { ViewportFidelityState } from './ViewportFidelity';
+import type {
+  GpuMemoryCalibratedEventDetail,
+  GpuMemoryFailureEventDetail,
+  GpuMemoryLimitChangedEventDetail,
+  WebGLAvailabilityChangedEventDetail,
+} from './GpuMemory';
 
 /**
  * CAMERA_MODIFIED Event's data
@@ -546,6 +552,20 @@ type ImageSpacingCalibratedEvent =
  */
 type DisplaySetsChangedEvent = CustomEventType<DisplaySetsChangedEventDetail>;
 
+/** GPU_MEMORY_FAILURE event type */
+type GpuMemoryFailureEvent = CustomEventType<GpuMemoryFailureEventDetail>;
+
+/** GPU_MEMORY_LIMIT_CHANGED event type */
+type GpuMemoryLimitChangedEvent =
+  CustomEventType<GpuMemoryLimitChangedEventDetail>;
+
+/** GPU_MEMORY_CALIBRATED event type */
+type GpuMemoryCalibratedEvent = CustomEventType<GpuMemoryCalibratedEventDetail>;
+
+/** WEBGL_AVAILABILITY_CHANGED event type */
+type WebGLAvailabilityChangedEvent =
+  CustomEventType<WebGLAvailabilityChangedEventDetail>;
+
 /**
  * SCROLL_OUT_OF_BOUNDS Event type
  */
@@ -600,4 +620,12 @@ export type {
   ScrollOutOfBoundsEventDetail,
   CameraResetEvent,
   CameraResetEventDetail,
+  GpuMemoryFailureEvent,
+  GpuMemoryFailureEventDetail,
+  GpuMemoryLimitChangedEvent,
+  GpuMemoryLimitChangedEventDetail,
+  GpuMemoryCalibratedEvent,
+  GpuMemoryCalibratedEventDetail,
+  WebGLAvailabilityChangedEvent,
+  WebGLAvailabilityChangedEventDetail,
 };

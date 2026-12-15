@@ -35,7 +35,7 @@ const {
 
 setTitleAndDescription(
   'Volume Labelmap to Contour',
-  'This demonstration showcases the usage of PolySEG WASM module to convert a labelmap to an editable contour representation'
+  'Paint a labelmap in the axial view and see its contours in the sagittal view.'
 );
 
 const { MouseBindings } = csToolsEnums;
@@ -55,38 +55,28 @@ const content = document.getElementById('content');
 const viewportGrid = document.createElement('div');
 
 viewportGrid.style.display = 'flex';
-viewportGrid.style.display = 'flex';
 viewportGrid.style.flexDirection = 'row';
 
 const element1 = document.createElement('div');
 const element2 = document.createElement('div');
-const element3 = document.createElement('div');
 element1.style.width = size;
 element1.style.height = size;
 element2.style.width = size;
 element2.style.height = size;
-element3.style.width = size;
-element3.style.height = size;
 
 // Disable right click context menu so we can have right click tools
 element1.oncontextmenu = (e) => e.preventDefault();
 element2.oncontextmenu = (e) => e.preventDefault();
-element3.oncontextmenu = (e) => e.preventDefault();
 
 viewportGrid.appendChild(element1);
 viewportGrid.appendChild(element2);
-viewportGrid.appendChild(element3);
 
 content.appendChild(viewportGrid);
 
 createInfoSection(content, { ordered: true })
-  .addInstruction('Use the Brush tool to draw on the image')
-  .addInstruction(
-    'Use the Convert labelmap to contour button to convert the labelmap to a contour representation'
-  )
-  .addInstruction(
-    'You can modify the contour representation by dragging the points'
-  );
+  .addInstruction('Brush across the center of the left image.')
+  .addInstruction('Select Convert labelmap to contour.')
+  .addInstruction('Scroll through the right viewport to inspect the contours.');
 
 // ============================= //
 const toolGroupId = 'ToolGroup_MPR';
@@ -102,7 +92,10 @@ addButtonToToolbar({
   onClick: async () => {
     cornerstoneTools.display
       .forViewport(renderingEngine.getViewport(viewportId2))
-      .set({ representation: 'Contour' });
+      .configure({
+        collections: { default: 'edit' },
+        defaultRepresentation: 'Contour',
+      });
   },
 });
 
@@ -257,7 +250,7 @@ async function run() {
   // Keep the output empty until the user requests a conversion.
   cornerstoneTools.display
     .forViewport(renderingEngine.getViewport(viewportId2))
-    .set({ collections: {} });
+    .configure({ collections: {} });
 
   // Render the image
   renderingEngine.renderViewports([viewportId1, viewportId2]);

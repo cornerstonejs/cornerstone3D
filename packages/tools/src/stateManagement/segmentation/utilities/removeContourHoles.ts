@@ -1,19 +1,11 @@
-import {
-  editable,
-  holes,
-  removeContours,
-  type ContourEditOptions,
-} from './contourEdits';
+import type { ContourEditOptions } from './contourEdits';
+import { fillRegions } from './contourHoles';
 
-/** Fill holes on each plane of the segment. */
+/** Fill holes on each plane of the segment, including contained islands. */
 export default function removeContourHoles(
   segmentationId: string,
   segmentIndex: number,
   options: ContourEditOptions = {}
 ) {
-  const target = { segmentationId, segmentIndex };
-  return (
-    editable(target, options.viewport) &&
-    removeContours(target, holes(target, options.viewport), options)
-  );
+  return !!fillRegions({ segmentationId, segmentIndex }, options);
 }

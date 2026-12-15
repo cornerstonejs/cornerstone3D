@@ -1,10 +1,18 @@
 {
-  "cornerstone3d-6-review": [
+  "cornerstone3d-6-manual": [
     {
       "cardinality": {
         "file": "input.ts",
         "line": "4",
-        "rule": "annotation.locking.setAnnotationLocked: setLocked records a user action. For a policy use setReadOnly instead"
+        "rule": "annotation.locking.setAnnotationLocked: Choose an undoable user action (annotation.get(uid)?.lock() or segmentation.get(id)?.segment(index)?.lock(), with unlock() to reverse) or application policy (setReadOnly(target, true) from @cornerstonejs/tools). Use editing: false for a whole pane."
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "5",
+        "rule": "annotation.locking.isAnnotationLocked: Guard empty or optional IDs before lookup and choose a fallback for missing records. Use annotation.get(uid)?.isLocked for the effective user lock"
       },
       "count": 1
     },
@@ -12,7 +20,7 @@
       "cardinality": {
         "file": "input.ts",
         "line": "6",
-        "rule": "annotation.visibility.isAnnotationVisible: use view.inspect(target)?.wouldDraw for viewport rendering"
+        "rule": "annotation.visibility.isAnnotationVisible: Guard empty or optional IDs before lookup and choose a fallback for missing records. Use display.inspect({ annotationUID })?.eye for a shared eye or view.inspect(target)?.wouldDraw for rendering"
       },
       "count": 1
     },
@@ -20,7 +28,15 @@
       "cardinality": {
         "file": "input.ts",
         "line": "7",
-        "rule": "segmentation.segmentLocking.setSegmentIndexLocked: setLocked records a user action. For a policy use setReadOnly instead"
+        "rule": "segmentation.segmentLocking.setSegmentIndexLocked: Choose an undoable user action (annotation.get(uid)?.lock() or segmentation.get(id)?.segment(index)?.lock(), with unlock() to reverse) or application policy (setReadOnly(target, true) from @cornerstonejs/tools). Use editing: false for a whole pane."
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "8",
+        "rule": "segmentation.segmentLocking.isSegmentIndexLocked: Guard empty or optional IDs before lookup and choose a fallback for missing records. Read segmentation.get(id)?.segment(index)?.isLocked"
       },
       "count": 1
     }

@@ -10,9 +10,9 @@ import { vec3 } from 'gl-matrix';
 import type { Annotation } from '../../../types/AnnotationTypes';
 import type { Segmentation } from '../../../types/SegmentationStateTypes';
 import getNormal3 from '../../../utilities/math/polyline/getNormal3';
-import { storeAnnotation } from '../../annotation/annotationIndex';
-import { registerAnnotation } from '../../../display/annotationStore';
-import { getEntry } from '../../../display/targets';
+import { createContourRegions } from '../../../utilities/contours/createContourRegions';
+import { registerAnnotation } from '../../annotationStore';
+import { getEntry } from '../../records';
 
 type Plane = {
   frameOfReferenceUID?: string;
@@ -101,6 +101,8 @@ export function prepareContourSets(mask: Segmentation): Annotation[] {
   }
 
   const records: Annotation[] = [];
+  const encodings = new Map<number, boolean>();
+  const xor = new Map<number, Annotation[]>();
   for (const set of sets) {
     const { segmentIndex } = set;
     const segment = mask.segments[segmentIndex];
@@ -120,11 +122,22 @@ export function prepareContourSets(mask: Segmentation): Annotation[] {
           data.referencedImageIds,
           referencedImageId
         );
-      records.push({
+      const parity = item.type === Enums.ContourType.CLOSEDPLANAR_XOR;
+      if (encodings.has(segmentIndex) && encodings.get(segmentIndex) !== parity)
+        throw new Error(
+          'Cannot mix CLOSEDPLANAR_XOR with other contour types in the same ROI'
+        );
+      encodings.set(segmentIndex, parity);
+      if (parity && !xor.has(segmentIndex)) xor.set(segmentIndex, []);
+      const output = parity ? xor.get(segmentIndex) : records;
+      output.push({
         annotationUID: utilities.uuidv4(),
         collectionId: mask.collectionId,
         data: {
-          contour: { closed: true, polyline: points },
+          contour: {
+            closed: item.type !== Enums.ContourType.OPEN_PLANAR,
+            polyline: points,
+          },
           segmentation: { segmentationId: mask.segmentationId, segmentIndex },
           handles: {},
         },
@@ -142,6 +155,8 @@ export function prepareContourSets(mask: Segmentation): Annotation[] {
       });
     }
   }
+  for (const rings of xor.values())
+    records.push(...createContourRegions(rings));
   return records;
 }
 
@@ -151,7 +166,6 @@ export function registerContourSets(records: Annotation[]) {
     const owner = getEntry(
       item.data.segmentation as { segmentationId: string; segmentIndex: number }
     );
-    storeAnnotation(item);
     registerAnnotation(item, owner);
   }
 }

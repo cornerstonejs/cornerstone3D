@@ -1,4 +1,4 @@
-import type { Types } from '@cornerstonejs/tools';
+import { batch, type Types } from '@cornerstonejs/tools';
 
 /** Lists belong to the application. One annotation can occur in several
  * lists, in a different position in each one. */
@@ -24,12 +24,12 @@ export function showLists(
     new Set(lists.flatMap((list) => Array.from(list)));
   const before = union(previous);
   const after = union(next);
-  const overrides: Types.TargetSettings[] = [];
-  for (const annotationUID of new Set([...before, ...after])) {
-    const visible = after.has(annotationUID);
-    if (before.has(annotationUID) === visible) continue;
-    const target = { annotationUID };
-    if (view.inspect(target)) overrides.push({ target, visible });
-  }
-  if (overrides.length) view.update({ overrides });
+  batch(() => {
+    for (const annotationUID of new Set([...before, ...after])) {
+      const visible = after.has(annotationUID);
+      if (before.has(annotationUID) === visible) continue;
+      const target = { annotationUID };
+      if (view.inspect(target)) view.setVisible(target, visible);
+    }
+  });
 }

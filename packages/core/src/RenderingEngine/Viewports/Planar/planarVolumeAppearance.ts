@@ -1,3 +1,4 @@
+import type { CPUFallbackLUT } from '../../../types';
 import type vtkImageMapper from '@kitware/vtk.js/Rendering/Core/ImageMapper';
 import type vtkImageResliceMapper from '@kitware/vtk.js/Rendering/Core/ImageResliceMapper';
 import type vtkImageSlice from '@kitware/vtk.js/Rendering/Core/ImageSlice';
@@ -28,7 +29,7 @@ export function applyPlanarVolumeAppearance(args: {
   actor: vtkImageSlice;
   mapper: vtkImageResliceMapper | vtkImageMapper;
   defaultVOIRange?: VOIRange;
-  props?: PlanarDisplaySetAppearance;
+  props?: PlanarDisplaySetAppearance & { voiLUT?: CPUFallbackLUT };
 }): void {
   const { actor, defaultVOIRange, mapper, props } = args;
   const property = actor.getProperty();
@@ -63,10 +64,12 @@ export function applyPlanarVolumeAppearance(args: {
   }
 
   const transferFunction = createPlanarRGBTransferFunction({
+    actor,
     colormap: props?.colormap,
     invert: props?.invert,
     voiRange,
     voiLUTFunction: props?.voiLUTFunction,
+    voiLUT: props?.voiLUT,
   });
 
   property.setUseLookupTableScalarRange(true);

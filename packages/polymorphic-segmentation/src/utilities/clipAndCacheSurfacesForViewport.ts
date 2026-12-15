@@ -11,10 +11,6 @@ import { registerPolySegWorker } from '../registerPolySegWorker';
 import { runPolySegTask } from './runPolySegTask';
 import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
 
-const cs3dLogger = cornerstoneUtilities.logger.polySegLog.getLogger(
-  'utilities.clipAndCacheSurfacesForViewport'
-);
-
 const workerManager = getWebWorkerManager();
 
 const { WorkerTypes } = ToolsEnums;
@@ -68,6 +64,84 @@ function getSlicesClippingPlanes(viewport: Types.IViewport) {
   return cornerstoneUtilities.getSlicesClippingPlanes(viewport);
 }
 
+type Planes = NonNullable<ReturnType<typeof getSlicesClippingPlanes>>;
+type TransferredCut = Omit<SurfaceClipResult, 'lines'> & { lines: Uint32Array };
+type SliceResults = Map<number, Map<number, TransferredCut>>;
+type ClipBatch = {
+  surfaces: SurfacesInfo[];
+  planesByView: Planes[];
+  result: Promise<SliceResults[]>;
+};
+
+// Views waiting on the same conversion receive the very same arrays. Join
+// only requests from this turn. A later view can have a new plane or mesh.
+const pending = new WeakMap<SurfacesInfo['points'], ClipBatch>();
+
+function clipTogether(surfaces: SurfacesInfo[], planes: Planes) {
+  const key = surfaces[0].points;
+  let batch = pending.get(key);
+  if (
+    !batch ||
+    batch.surfaces.length !== surfaces.length ||
+    !batch.surfaces.every(({ points, polys, id, segmentIndex }, index) => {
+      const other = surfaces[index];
+      return (
+        points === other.points &&
+        polys === other.polys &&
+        id === other.id &&
+        segmentIndex === other.segmentIndex
+      );
+    })
+  ) {
+    const planesByView: Planes[] = [];
+    const result = Promise.resolve().then(() => {
+      if (pending.get(key)?.planesByView === planesByView) pending.delete(key);
+      return cutSurfaces(surfaces, planesByView);
+    });
+    batch = { surfaces, planesByView, result };
+    pending.set(key, batch);
+  }
+  const index = batch.planesByView.push(planes) - 1;
+  return batch.result.then((cuts) => cuts[index]);
+}
+
+async function cutSurfaces(
+  surfacesInfo: SurfacesInfo[],
+  planesByView: Planes[]
+) {
+  const surfacesAABB = new Map();
+  for (const { points, id } of surfacesInfo) {
+    const bounds = surfacesAABBCache.get(points);
+    if (bounds) surfacesAABB.set(id, bounds);
+  }
+
+  // Compute missing bounds on the mesh already sent for cutting. Receive
+  // every slice with the worker result, avoiding a proxy call per slice.
+  const result = await runPolySegTask(
+    () =>
+      workerManager.executeTask<{
+        cuts: SliceResults[];
+        surfacesAABB: Map<string, unknown>;
+      }>(
+        'polySeg',
+        'cutSurfacesIntoPlanes',
+        { surfacesInfo, planesByView, surfacesAABB },
+        {
+          callbacks: [
+            ({ progress }) => triggerWorkerProgress(eventTarget, progress),
+          ],
+        }
+      ),
+    true
+  );
+
+  for (const { points, id } of surfacesInfo) {
+    const bounds = result.surfacesAABB.get(id);
+    if (bounds) surfacesAABBCache.set(points, bounds);
+  }
+  return result.cuts;
+}
+
 /**
  * Clips and caches surfaces for a specific viewport. Its tasks go to the
  * polySeg worker before the conversions that wait (`runPolySegTask`).
@@ -81,157 +155,63 @@ function getSlicesClippingPlanes(viewport: Types.IViewport) {
  * calls, by the array of its points: the module keeps no contour. Undefined
  * for a viewport without slices, as a 3D viewport: there is nothing to cut,
  * and the contour conversion gives no contour, as on the legacy 3D viewport.
+ * @throws The promise rejects if the worker fails. An empty cut is a successful
+ * result. Requests sharing a failed worker task each receive its error.
  */
 export async function clipAndCacheSurfacesForViewport(
   surfacesInfo: SurfacesInfo[],
   viewport: Types.IViewport
 ) {
   registerPolySegWorker();
-  // All planes is an array of planes pairs for each slice, so we should loop over them and
-  // add the planes to the clipping filter and cache the results for that slice
-
   const planesInfo = getSlicesClippingPlanes(viewport);
-
   if (!planesInfo?.length) {
-    // this means it is probably the stack viewport not being ready
-    // in terms of planes which we should wait for the first render to
-    // get the planes
     return;
   }
 
-  // @ts-ignore
-  const currentSliceIndex = viewport.getSliceIndex();
-
-  // Reorder planesInfo based on proximity to currentSliceIndex
-  planesInfo.sort((a, b) => {
-    const diffA = Math.abs(a.sliceIndex - currentSliceIndex);
-    const diffB = Math.abs(b.sliceIndex - currentSliceIndex);
-    return diffA - diffB;
-  });
-
-  triggerWorkerProgress(eventTarget, 0);
-
-  // check which surfaces don't have a cached AABB
-  // make a list of the surfaces that don't have a cached AABB
-  await updateSurfacesAABBCache(surfacesInfo);
-
-  const surfacesAABB = new Map();
-  surfacesInfo.forEach((surface) => {
-    surfacesAABB.set(surface.id, surfacesAABBCache.get(surface.points));
-  });
+  const contoursBySegmentIndex: PolyDataClipCacheType = new Map();
+  for (const { segmentIndex } of surfacesInfo) {
+    contoursBySegmentIndex.set(Number(segmentIndex), new Map());
+  }
+  if (!surfacesInfo.length) return contoursBySegmentIndex;
 
   const { viewPlaneNormal } = viewport.getViewReference();
-  const contoursBySegmentIndex = new Map() as PolyDataClipCacheType;
-
-  surfacesInfo.forEach(({ segmentIndex }) => {
-    contoursBySegmentIndex.set(
-      Number(segmentIndex),
-      new Map<string, SurfaceClipResult>()
+  const prefix = cachePrefix(viewport, viewPlaneNormal);
+  // Preserve the representative normal for almost parallel planes and
+  // the original tie order for coincident slices. Never reorder a shared list.
+  const current =
+    (
+      viewport as Types.IViewport & { getSliceIndex?(): number }
+    ).getSliceIndex?.() ?? 0;
+  const ordered = planesInfo
+    .slice()
+    .sort(
+      (a, b) =>
+        Math.abs(a.sliceIndex - current) - Math.abs(b.sliceIndex - current)
     );
-  });
-
-  await runPolySegTask(
-    () =>
-      workerManager.executeTask(
-        'polySeg',
-        'cutSurfacesIntoPlanes',
-        {
-          surfacesInfo,
-          planesInfo,
-          surfacesAABB,
-        },
-        {
-          callbacks: [
-            // progress callback
-            ({ progress }) => {
-              triggerWorkerProgress(eventTarget, progress);
-            },
-            // update cache callback
-            ({ sliceIndex, polyDataResults }) => {
-              polyDataResults.forEach((polyDataResult, segmentIndex) => {
-                const surfaceCache = contoursBySegmentIndex.get(
-                  Number(segmentIndex)
-                );
-
-                if (!surfaceCache) {
-                  return;
-                }
-
-                const cacheId = generateCacheId(
-                  viewport,
-                  viewPlaneNormal,
-                  sliceIndex
-                );
-                updatePolyDataCache(surfaceCache, cacheId, {
-                  ...polyDataResult,
-                  sliceIndex,
-                });
-              });
-            },
-          ],
-        }
-      ),
-    true
-  ).catch((error) => {
-    cs3dLogger.error(error);
-  });
-
-  triggerWorkerProgress(eventTarget, 100);
-
+  triggerWorkerProgress(eventTarget, 0);
+  try {
+    const slices = await clipTogether(surfacesInfo, ordered);
+    for (const [sliceIndex, results] of slices) {
+      const cacheId = prefix + sliceIndex;
+      for (const [segmentIndex, result] of results) {
+        const cache = contoursBySegmentIndex.get(Number(segmentIndex));
+        if (cache)
+          updatePolyDataCache(cache, cacheId, { ...result, sliceIndex });
+      }
+    }
+  } finally {
+    // Let the caller distinguish a failed worker from an empty cross-section.
+    triggerWorkerProgress(eventTarget, 100);
+  }
   return contoursBySegmentIndex;
 }
 
-/**
- * Updates the surfaces AABB cache with the AABB information for the given surfaces.
- * The AABB of a surface is kept while the surface keeps its points, and
- * computed again when they change.
- * @param surfacesInfo - An array of surfaces information.
- * @returns A Promise that resolves when the surfaces AABB cache has been updated.
- */
-async function updateSurfacesAABBCache(surfacesInfo: SurfacesInfo[]) {
-  const surfacesWithoutAABB = surfacesInfo.filter(
-    (surface) => !surfacesAABBCache.has(surface.points)
-  );
-
-  if (!surfacesWithoutAABB.length) {
-    return;
-  }
-
-  const surfacesAABB = await runPolySegTask(
-    () =>
-      workerManager.executeTask(
-        'polySeg',
-        'getSurfacesAABBs',
-        {
-          surfacesInfo: surfacesWithoutAABB,
-        },
-        {
-          callbacks: [
-            // progress callback
-            ({ progress }) => {
-              triggerWorkerProgress(eventTarget, progress);
-            },
-          ],
-        }
-      ),
-    true
-  );
-
-  // update the surfacesAABBCache with the new surfacesAABB
-  surfacesAABB.forEach((aabb, id) => {
-    const surface = surfacesWithoutAABB.find(
-      (candidate) => candidate.id === id
-    );
-
-    if (surface) {
-      surfacesAABBCache.set(surface.points, aabb);
-    }
-  });
+function cachePrefix(viewport, viewPlaneNormal) {
+  return `${viewport.id}-${pointToString(viewPlaneNormal)}-`;
 }
 
-// Helper function to generate a cache ID
 export function generateCacheId(viewport, viewPlaneNormal, sliceIndex) {
-  return `${viewport.id}-${pointToString(viewPlaneNormal)}-${sliceIndex}`;
+  return cachePrefix(viewport, viewPlaneNormal) + sliceIndex;
 }
 
 /**
@@ -241,9 +221,21 @@ export function generateCacheId(viewport, viewPlaneNormal, sliceIndex) {
 export function updatePolyDataCache(
   surfaceCache: Map<string, SurfaceClipResult>,
   cacheId: string,
-  polyDataResult: SurfaceClipResult
+  polyDataResult: SurfaceClipResult | TransferredCut
 ) {
   const { points, lines, numberOfCells, sliceIndex } = polyDataResult;
-
-  surfaceCache.set(cacheId, { points, lines, numberOfCells, sliceIndex });
+  // Connectivity travels as a transferable buffer. Keep the existing
+  // public cache shape for callers that consume or modify a number array.
+  const connectivity = Array.isArray(lines)
+    ? lines
+    : new Array<number>(lines.length);
+  if (!Array.isArray(lines)) {
+    for (let i = 0; i < lines.length; i++) connectivity[i] = lines[i];
+  }
+  surfaceCache.set(cacheId, {
+    points,
+    lines: connectivity,
+    numberOfCells,
+    sliceIndex,
+  });
 }

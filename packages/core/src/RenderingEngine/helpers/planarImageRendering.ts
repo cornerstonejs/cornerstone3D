@@ -1,6 +1,7 @@
 import vtkDataArray from '@kitware/vtk.js/Common/Core/DataArray';
 import vtkImageData from '@kitware/vtk.js/Common/DataModel/ImageData';
 import vtkPiecewiseFunction from '@kitware/vtk.js/Common/DataModel/PiecewiseFunction';
+import type vtkVolume from '@kitware/vtk.js/Rendering/Core/Volume';
 import type vtkImageSlice from '@kitware/vtk.js/Rendering/Core/ImageSlice';
 import vtkColorTransferFunction from '@kitware/vtk.js/Rendering/Core/ColorTransferFunction';
 import type vtkRenderer from '@kitware/vtk.js/Rendering/Core/Renderer';
@@ -10,9 +11,21 @@ import {
   VOILUTFunctionType,
 } from '../../enums';
 import * as metaData from '../../metaData';
-import type { AppearanceColormap, IImage, Point3, VOIRange } from '../../types';
+import type {
+  CPUFallbackLUT,
+  AppearanceColormap,
+  IImage,
+  Point3,
+  VOILUTState,
+  VOIRange,
+} from '../../types';
 import createLinearRGBTransferFunction from '../../utilities/createLinearRGBTransferFunction';
 import createSigmoidRGBTransferFunction from '../../utilities/createSigmoidRGBTransferFunction';
+import createVOILUTSequenceTransferFunction, {
+  getVOILUTSequenceRange,
+  isRenderableVOILUT,
+} from '../../utilities/createVOILUTSequenceTransferFunction';
+import { getValidVOILUTFunction } from '../../utilities/voiLUTFunction';
 import getVOIRangeFromWindowLevel from '../../utilities/getVOIRangeFromWindowLevel';
 import isPTPrescaledWithSUV from '../../utilities/isPTPrescaledWithSUV';
 import { getImageDataMetadata } from '../../utilities/getImageDataMetadata';
@@ -39,6 +52,7 @@ export interface PlanarImageAppearance {
   colormap?: AppearanceColormap;
   voiRange?: VOIRange;
   voiLUTFunction?: VOILUTFunctionType;
+  useVOILUTSequence?: boolean;
   invert?: boolean;
 }
 
@@ -135,13 +149,41 @@ export function updateVTKImageDataGeometryFromImage(
   imageData.setSpacing(spacing);
 }
 
-export function getDefaultImageVOIRange(image: IImage): VOIRange | undefined {
+export function getImageVOILUT(image?: IImage): CPUFallbackLUT | undefined {
+  return image && !isPTPrescaledWithSUV(image) ? image.voiLUT : undefined;
+}
+
+/**
+ * The default VOI range of an image. The range of the VOI LUT Sequence applies
+ * only when the presentation draws the sequence (resolveVOILUTSequenceToApply),
+ * else the window of the file applies, as on StackViewport.
+ */
+export function getDefaultImageVOIRange(
+  image: IImage,
+  props?: Pick<PlanarImageAppearance, 'voiLUTFunction' | 'useVOILUTSequence'>
+): VOIRange | undefined {
   // Mirror legacy StackViewport._getInitialVOIRange: a prescaled PT (SUV) image
   // defaults to a 0-5 VOI range rather than its raw DICOM window center/width,
   // which is too wide for PET and skews the display. Keyed off the loader-set
   // preScale fields (not image.isPreScaled, which the native path never sets).
   if (isPTPrescaledWithSUV(image)) {
     return { lower: 0, upper: 5 };
+  }
+
+  // A VOI LUT Sequence defines the range it is mapped over, and it takes
+  // precedence over a window the file may also carry
+  const voiLUT = resolveVOILUTSequenceToApply({
+    defaultVOILUT: image.voiLUT,
+    defaultVOILUTFunction: image.voiLUTFunction,
+    // A colormap replaces the curve but still maps the domain of the LUT.
+    props: {
+      voiLUTFunction: props?.voiLUTFunction,
+      useVOILUTSequence: props?.useVOILUTSequence,
+    },
+  });
+
+  if (isRenderableVOILUT(voiLUT)) {
+    return getVOILUTSequenceRange(voiLUT);
   }
 
   return (
@@ -205,12 +247,29 @@ export function getPlanarCameraState(renderer: vtkRenderer): PlanarCameraState {
   };
 }
 
+// vtk.js builds a texture for each new transfer function. Reuse a grey
+// ramp when a slice or an unrelated appearance property changes. An
+// application may also replace the curve or modify its points directly.
+const greyRamps = new WeakMap<
+  vtkImageSlice,
+  {
+    lower: number;
+    upper: number;
+    invert: boolean;
+    kind: VOILUTFunctionType;
+    lut?: CPUFallbackLUT;
+    curve: vtkColorTransferFunction;
+    modified: number;
+  }
+>();
+
 export function applyPlanarImageAppearance(args: {
   actor: vtkImageSlice;
   defaultVOIRange?: VOIRange;
   defaultVOILUTFunction?: VOILUTFunctionType;
   defaultInvert?: boolean;
-  props?: PlanarImageAppearance;
+  defaultVOILUT?: CPUFallbackLUT;
+  props?: PlanarImageAppearance & { voiLUT?: CPUFallbackLUT };
 }): void {
   const {
     actor,
@@ -237,15 +296,51 @@ export function applyPlanarImageAppearance(args: {
   }
 
   if (voiRange) {
-    const transferFunction = createPlanarRGBTransferFunction({
-      colormap: props?.colormap,
-      invert: props?.invert ?? defaultInvert,
-      voiRange,
-      voiLUTFunction: props?.voiLUTFunction ?? defaultVOILUTFunction,
-    });
-
+    const { lower, upper } = voiRange;
+    const invert = props?.invert ?? defaultInvert ?? false;
+    const kind = getValidVOILUTFunction(
+      props?.voiLUTFunction ?? defaultVOILUTFunction
+    );
+    // An acquired frame uses the volume's resolved LUT even when the
+    // corresponding image stores its own curve.
+    const lut =
+      props && 'voiLUT' in props
+        ? props.voiLUT
+        : resolveVOILUTSequenceToApply(args);
+    const previous = greyRamps.get(actor);
     property.setUseLookupTableScalarRange(true);
-    property.setRGBTransferFunction(0, transferFunction);
+    if (
+      props?.colormap?.name !== undefined ||
+      !previous ||
+      previous.lower !== lower ||
+      previous.upper !== upper ||
+      previous.invert !== invert ||
+      previous.kind !== kind ||
+      previous.lut !== lut ||
+      previous.curve !== property.getRGBTransferFunction(0) ||
+      previous.modified !== previous.curve.getMTime()
+    ) {
+      const curve = createPlanarRGBTransferFunction({
+        actor,
+        colormap: props?.colormap,
+        invert,
+        voiRange,
+        voiLUTFunction: kind,
+        voiLUT: lut,
+      });
+      property.setRGBTransferFunction(0, curve);
+      if (props?.colormap?.name !== undefined) greyRamps.delete(actor);
+      else
+        greyRamps.set(actor, {
+          lower,
+          upper,
+          invert,
+          kind,
+          lut,
+          curve,
+          modified: curve.getMTime(),
+        });
+    }
     applyPlanarOpacityRamp(actor, props?.colormap);
   }
 
@@ -369,25 +464,134 @@ export function getActorScalarRange(
   return range ? { lower: range[0], upper: range[1] } : undefined;
 }
 
+export type VOILUTDefaults = {
+  defaultVOILUT?: CPUFallbackLUT;
+  defaultVOILUTFunction?: VOILUTFunctionType;
+};
+
+type VOILUTOptions = Pick<
+  PlanarImageAppearance,
+  'voiLUTFunction' | 'useVOILUTSequence' | 'colormap'
+>;
+
+// A consumer can replace the RGB transfer function on a VTK actor.
+// Keep the identity of the sequence curve we installed on that actor. As in
+// 5.x, changing individual nodes in place does not constitute a replacement.
+// CPU renderings without an actor use the resolved appearance directly.
+type ImageActor = vtkImageSlice | vtkVolume;
+const sequenceCurves = new WeakMap<ImageActor, vtkColorTransferFunction>();
+
+/** The renderer and callers must agree about which transfer function is active. */
+export function readVOILUTState(
+  defaults: VOILUTDefaults & { actor?: ImageActor },
+  props?: VOILUTOptions
+): VOILUTState {
+  const { defaultVOILUT, defaultVOILUTFunction, actor } = defaults;
+  const sequence = actor && sequenceCurves.get(actor);
+  const replaced =
+    sequence && sequence !== actor.getProperty().getRGBTransferFunction(0);
+  return {
+    VOILUTFunction: getValidVOILUTFunction(
+      props?.voiLUTFunction ?? defaultVOILUTFunction
+    ),
+    voiLUTSequenceApplied:
+      !replaced &&
+      !!resolveVOILUTSequenceToApply({
+        defaultVOILUT,
+        defaultVOILUTFunction,
+        props,
+      }),
+  };
+}
+
+export function resolveVOILUTSequenceToApply(
+  args: VOILUTDefaults & {
+    props?: VOILUTOptions;
+  }
+): CPUFallbackLUT | undefined {
+  const { defaultVOILUT, defaultVOILUTFunction, props } = args;
+
+  if (
+    props?.colormap?.name ||
+    props?.useVOILUTSequence === false ||
+    !isRenderableVOILUT(defaultVOILUT)
+  ) {
+    return undefined;
+  }
+
+  const functionIsDifferent =
+    props?.voiLUTFunction !== undefined &&
+    getValidVOILUTFunction(props.voiLUTFunction) !==
+      getValidVOILUTFunction(defaultVOILUTFunction);
+
+  if (props?.useVOILUTSequence !== true && functionIsDifferent) {
+    return undefined;
+  }
+
+  return defaultVOILUT;
+}
+
 export function createPlanarRGBTransferFunction(args: {
+  actor: ImageActor;
   colormap?: AppearanceColormap;
   invert?: boolean;
   voiRange: VOIRange;
   voiLUTFunction?: VOILUTFunctionType;
+  /**
+   * VOI LUT Sequence (0028,3010). When present it defines the whole VOI
+   * transformation and takes precedence over the window and the VOI LUT
+   * Function (C.11.2.1) - a colormap still wins, since that is an explicit
+   * display choice rather than file metadata.
+   */
+  voiLUT?: CPUFallbackLUT;
 }): vtkColorTransferFunction {
-  const { colormap, invert, voiRange, voiLUTFunction } = args;
-  const transferFunction =
-    colormap?.name !== undefined
-      ? createColormapTransferFunction(colormap, voiRange)
-      : voiLUTFunction === VOILUTFunctionType.SAMPLED_SIGMOID
-        ? createSigmoidRGBTransferFunction(voiRange)
-        : createLinearRGBTransferFunction(voiRange);
+  const { actor, colormap, invert, voiRange, voiLUTFunction, voiLUT } = args;
+  const transferFunction = createVOITransferFunction({
+    colormap,
+    voiRange,
+    voiLUTFunction,
+    voiLUT,
+  });
 
+  if (voiLUT && !colormap?.name) sequenceCurves.set(actor, transferFunction);
+  else sequenceCurves.delete(actor);
   if (invert) {
     invertRgbTransferFunction(transferFunction);
   }
 
   return transferFunction;
+}
+
+function createVOITransferFunction(args: {
+  colormap?: AppearanceColormap;
+  voiRange: VOIRange;
+  voiLUTFunction?: VOILUTFunctionType;
+  voiLUT?: CPUFallbackLUT;
+}): vtkColorTransferFunction {
+  const { colormap, voiRange, voiLUTFunction, voiLUT } = args;
+
+  if (colormap?.name !== undefined) {
+    return createColormapTransferFunction(colormap, voiRange);
+  }
+
+  if (voiLUT) {
+    // Stretched over voiRange so window level reshapes the file's curve rather
+    // than replacing it
+    const voiLUTSequenceTransferFunction = createVOILUTSequenceTransferFunction(
+      voiLUT,
+      { voiRange }
+    );
+
+    if (voiLUTSequenceTransferFunction) {
+      return voiLUTSequenceTransferFunction;
+    }
+  }
+
+  if (voiLUTFunction === VOILUTFunctionType.SAMPLED_SIGMOID) {
+    return createSigmoidRGBTransferFunction(voiRange);
+  }
+
+  return createLinearRGBTransferFunction(voiRange);
 }
 
 function createColormapTransferFunction(

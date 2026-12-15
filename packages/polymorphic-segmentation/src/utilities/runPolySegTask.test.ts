@@ -67,6 +67,28 @@ describe('runPolySegTask', () => {
     mockInstances.length = 1;
   });
 
+  it('skips obsolete work at the worker boundary and continues to the current request', async () => {
+    let revision = 0;
+    const submit = () => {
+      const captured = revision;
+      return convertContourToSurface(contours, 1, {
+        isCurrent: () => captured === revision,
+      });
+    };
+    const first = submit();
+    await nextTask();
+    expect(mockSent).toHaveLength(1);
+    const stale = Array.from({ length: 3 }, () => submit());
+    revision++;
+    const latest = submit();
+    await answer(0);
+    expect(await Promise.all(stale)).toEqual([undefined, undefined, undefined]);
+    await nextTask();
+    expect(mockSent).toHaveLength(2);
+    await answer(1);
+    await Promise.all([first, latest]);
+  });
+
   it('sends one conversion per instance of the worker at a time, in the order asked', async () => {
     const conversions = [1, 2, 3].map((segmentIndex) =>
       convertContourToSurface(contours, segmentIndex)

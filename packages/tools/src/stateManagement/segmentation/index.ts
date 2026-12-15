@@ -1,3 +1,4 @@
+export { getPreview } from '../../display/interactions';
 export { editSegmentMask } from './editSegmentMask';
 export { addSegment } from './addSegment';
 export { updateSegment } from './updateSegment';
@@ -63,3 +64,5 @@ export {
   strategies,
 };
 export { copySegment } from './copySegment';
+
+export { liveSegmentation as get } from '../locking';

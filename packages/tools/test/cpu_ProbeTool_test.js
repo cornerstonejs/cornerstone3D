@@ -114,10 +114,9 @@ describe('ProbeTool (CPU):', () => {
 
     const addEventListenerForAnnotationRendered = () => {
       element.addEventListener(csToolsEvents.ANNOTATION_RENDERED, () => {
-        const probeAnnotations = annotation.state.getAnnotations(
-          ProbeTool.toolName,
-          element
-        );
+        const probeAnnotations = annotation.state.getAnnotations({
+          toolName: ProbeTool.toolName,
+        });
         expect(probeAnnotations).toBeDefined();
         expect(probeAnnotations.length).toBe(1);
 
@@ -272,10 +271,9 @@ describe('ProbeTool (CPU):', () => {
       expect(canceledDataUID).toBeDefined();
 
       setTimeout(() => {
-        const probeAnnotations = annotation.state.getAnnotations(
-          ProbeTool.toolName,
-          element
-        );
+        const probeAnnotations = annotation.state.getAnnotations({
+          toolName: ProbeTool.toolName,
+        });
         expect(probeAnnotations).toBeDefined();
         expect(probeAnnotations.length).toBe(1);
 

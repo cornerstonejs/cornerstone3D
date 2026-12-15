@@ -1,6 +1,7 @@
 import type { Types } from '@cornerstonejs/core';
 import interpolateSegmentPoints from '../../../utilities/planarFreehandROITool/interpolation/interpolateSegmentPoints';
-import { reshape, type ContourEditOptions } from './contourEdits';
+import type { ContourEditOptions } from './contourEdits';
+import { reshape } from './reshape';
 
 /** Smooth the stored outlines with a percentage of their vertices as knots. */
 export default function smoothContours(

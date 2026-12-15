@@ -8,6 +8,7 @@ type Pixels = Types.IVoxelManager<number>;
 export class VoxelRuns {
   private readonly runs: number[] = [];
   private readonly replay = createVoxelReplay();
+  private conflicted = false;
 
   constructor(private readonly pixels: Pixels) {}
 
@@ -42,17 +43,70 @@ export class VoxelRuns {
   }
 
   apply(undo: boolean, first = false, onConflict?: (index: number) => void) {
-    const { pixels, replay } = this;
+    const { pixels, replay, runs } = this;
     let changed = false;
-    this.forEach((index, before, after) => {
-      if (first) {
-        pixels.setAtIndex(index, after);
-      } else if (!replay(pixels, index, before, after, undo)) {
-        onConflict?.(index);
-        return;
+    for (let n = 0; n < runs.length; n += 4) {
+      let index = runs[n];
+      const end = runs[n + 1],
+        before = runs[n + 2],
+        after = runs[n + 3];
+      // Once a later edit has won a voxel we must keep respecting the
+      // permanent exclusions held by replay, even on subsequent Redo.
+      if (!this.conflicted && end - index >= 32) {
+        const next = fillRows(
+          pixels,
+          index,
+          end,
+          undo ? after : before,
+          undo ? before : after
+        );
+        if (next !== index) changed = true;
+        index = next;
       }
-      changed = true;
-    });
+      for (; index < end; index++) {
+        if (first) pixels.setAtIndex(index, after);
+        else if (!replay(pixels, index, before, after, undo)) {
+          this.conflicted = true;
+          onConflict?.(index);
+          continue;
+        }
+        changed = true;
+      }
+    }
     return changed;
   }
+}
+
+/** Fill only complete, conflict-free spans. Return the first index which
+ * needs the normal voxel path (sparse storage, scaling or a later edit).
+ * Recording both endpoints of each row updates the exact bounds and dirty
+ * slices on both the volume manager and the corresponding image manager. */
+function fillRows(
+  pixels: Pixels,
+  index: number,
+  end: number,
+  expected: number,
+  value: number
+) {
+  const [width, height] = pixels.dimensions;
+  const size = width * height;
+  const volume = pixels.getWritableScalarData?.();
+  while (index < end) {
+    const k = Math.floor(index / size);
+    const data = volume ?? pixels._getWritableSlice?.(k);
+    const offset = volume ? 0 : k * size;
+    const stop = Math.min(end, (k + 1) * size);
+    if (!data || data.length < stop - offset) break;
+    for (let i = index; i < stop; i++) {
+      if (data[i - offset] !== expected) return index;
+    }
+    while (index < stop) {
+      const last = Math.min(index + width - (index % width), stop) - 1;
+      pixels.setAtIndex(index, value);
+      if (last > index) pixels.setAtIndex(last, value);
+      if (last > index + 1) data.fill(value, index - offset + 1, last - offset);
+      index = last + 1;
+    }
+  }
+  return index;
 }

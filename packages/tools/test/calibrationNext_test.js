@@ -39,7 +39,9 @@ function lengthInMillimetres({ size }, [start, end]) {
 }
 
 function getLengthAnnotations(element) {
-  return annotation.state.getAnnotations(LengthTool.toolName, element) ?? [];
+  return (
+    annotation.state.getAnnotations({ toolName: LengthTool.toolName }) ?? []
+  );
 }
 
 /** The length that the length tool worked out for an annotation. */

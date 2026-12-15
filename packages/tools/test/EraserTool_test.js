@@ -90,10 +90,9 @@ describe('EraserTool:', () => {
       const vp = renderingEngine.getViewport(viewportId);
 
       eventTarget.addEventListener(csToolsEvents.ANNOTATION_REMOVED, () => {
-        const lengthAnnotations = annotation.state.getAnnotations(
-          LengthTool.toolName,
-          element
-        );
+        const lengthAnnotations = annotation.state.getAnnotations({
+          toolName: LengthTool.toolName,
+        });
         expect(lengthAnnotations).toBeDefined();
         expect(lengthAnnotations.length).toBe(0);
         done();

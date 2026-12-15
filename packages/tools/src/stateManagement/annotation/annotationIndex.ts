@@ -6,7 +6,13 @@ import {
 } from '@cornerstonejs/core';
 import type { Annotation, AnnotationQuery } from '../../types/AnnotationTypes';
 import { state } from '../../store/state';
-import { assertId } from '../../display/targets';
+import {
+  allEntries,
+  annotationEntry,
+  assertId,
+  onAttach,
+  onDetach,
+} from '../records';
 import {
   checkAndDefineCachedStatsProperty,
   checkAndDefineTextBoxProperty,
@@ -30,11 +36,14 @@ function viewportLocal(toolName: string) {
 
 /** One source of annotations, with a tool index for the rendering loop.
  * The public state functions validate ownership before changing either map. */
-const byUID = new Map<string, Annotation>();
+const guides = new Map<string, Annotation>();
 const byTool = new Map<string, Set<Annotation>>();
 
 export function getAnnotation(annotationUID: string): Annotation | undefined {
-  return byUID.get(annotationUID);
+  return (
+    (annotationEntry(annotationUID)?.value as Annotation | undefined) ??
+    guides.get(annotationUID)
+  );
 }
 
 /** Mark the annotation and its parents for recalculation after editing a hole. */
@@ -48,24 +57,38 @@ export function invalidateAnnotation(annotation: Annotation): void {
 }
 
 export function getAllAnnotations() {
-  return Array.from(byUID.values());
+  const items: Annotation[] = [];
+  for (const entry of allEntries()) {
+    if (entry.target.annotationUID) items.push(entry.value as Annotation);
+  }
+  return items;
 }
 
-export function storeAnnotation(annotation: Annotation) {
+export function allRecords() {
+  return [...getAllAnnotations(), ...guides.values()];
+}
+
+/** Secondary tool index and transient guides only. */
+export function indexAnnotation(annotation: Annotation) {
   const {
     annotationUID,
     metadata: { toolName },
   } = annotation;
-  if (byUID.has(annotationUID))
+  if (
+    getAnnotation(annotationUID) &&
+    getAnnotation(annotationUID) !== annotation
+  )
     throw new Error('Duplicate annotation UID ' + annotationUID);
   checkAndDefineTextBoxProperty(annotation);
   checkAndDefineCachedStatsProperty(annotation);
-  annotation.isLocked = !!annotation.isLocked;
-  annotation.isVisible = annotation.isVisible !== false;
+  if (isToolState(toolName)) {
+    annotation.isLocked ??= false;
+    annotation.isVisible ??= true;
+    guides.set(annotationUID, annotation);
+  }
   const group = byTool.get(toolName) ?? new Set();
   group.add(annotation);
   byTool.set(toolName, group);
-  byUID.set(annotationUID, annotation);
 }
 
 export function forgetAnnotation(annotation: Annotation) {
@@ -73,12 +96,19 @@ export function forgetAnnotation(annotation: Annotation) {
     annotationUID,
     metadata: { toolName },
   } = annotation;
-  if (byUID.get(annotationUID) !== annotation) return;
-  byUID.delete(annotationUID);
+  if (guides.get(annotationUID) === annotation) guides.delete(annotationUID);
   const group = byTool.get(toolName);
+  if (!group) return;
   group.delete(annotation);
   if (!group.size) byTool.delete(toolName);
 }
+
+onAttach((entry) => {
+  if (entry.target.annotationUID) indexAnnotation(entry.value as Annotation);
+});
+onDetach((entry) => {
+  if (entry.target.annotationUID) forgetAnnotation(entry.value as Annotation);
+});
 
 export function matches(annotation: Annotation, query: AnnotationQuery) {
   return (
@@ -91,19 +121,42 @@ export function matches(annotation: Annotation, query: AnnotationQuery) {
   );
 }
 
+/** Tools may keep transient guides outside the findings store. */
+export function isGuide(item: Annotation) {
+  return guides.get(item.annotationUID) === item;
+}
+
+export function queryGuides(query: AnnotationQuery) {
+  return Array.from(guides.values()).filter((item) => matches(item, query));
+}
+
+// An empty object explicitly selects all records. A DOM element, Map or
+// other legacy selector must never look like that empty query in JavaScript.
+export function isQueryObject(value: unknown): boolean {
+  if (!value || typeof value !== 'object') return false;
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === null || prototype === Object.prototype;
+}
+
 export function queryRecords(query: AnnotationQuery) {
-  if (!query || typeof query !== 'object' || Array.isArray(query)) {
+  if (!isQueryObject(query))
     throw new TypeError('Expected an annotation query');
-  }
-  for (const [key, value] of Object.entries(query)) {
-    if (!['toolName', 'collectionId', 'FrameOfReferenceUID'].includes(key))
-      throw new Error('Unknown annotation query key ' + key);
-    if (value !== undefined) assertId(value);
+  for (const key of Reflect.ownKeys(query)) {
+    if (
+      key !== 'toolName' &&
+      key !== 'collectionId' &&
+      key !== 'FrameOfReferenceUID'
+    )
+      throw new Error('Unknown annotation query key ' + String(key));
+    // Omit an unused filter. An explicitly missing ID could widen a delete.
+    assertId(query[key]);
   }
   const records = query.toolName
     ? (byTool.get(query.toolName) ?? [])
-    : byUID.values();
-  return Array.from(records).filter((record) => matches(record, query));
+    : getAllAnnotations();
+  return Array.from(records).filter(
+    (record) => !isGuide(record) && matches(record, query)
+  );
 }
 
 /** Include image-based findings without a frame only in a pane that has
@@ -141,9 +194,12 @@ eventTarget.addEventListener(
   Enums.Events.IMAGE_VOLUME_MODIFIED,
   (event: Types.EventTypes.ImageVolumeModifiedEvent) => {
     const frame = event.detail.FrameOfReferenceUID;
-    for (const record of byUID.values()) {
+    for (const record of allRecords()) {
       if (
         record.metadata.FrameOfReferenceUID === frame &&
+        // Loading more intensities can invalidate measurements. It cannot
+        // change a segmentation boundary or its derived mesh.
+        !(record.data?.segmentation && record.data.contour) &&
         record.invalidated !== undefined
       )
         record.invalidated = true;

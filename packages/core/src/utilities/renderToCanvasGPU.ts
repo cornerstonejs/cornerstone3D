@@ -166,7 +166,14 @@ export default function renderToCanvasGPU(
       // disable might have not finished resizing yet and it will cause weird
       // copy to on screen from an incorrect location in the offscreen renderer.
       setTimeout(() => {
-        renderingEngine.disableElement(viewportId);
+        // A caller may destroy the thumbnail engine or reuse its viewport
+        // ID between the render event and this deferred cleanup.
+        if (
+          !renderingEngine.hasBeenDestroyed &&
+          renderingEngine.getViewport(viewportId) === viewport
+        ) {
+          renderingEngine.disableElement(viewportId);
+        }
         displaySetRegistry.remove(volumeDisplaySetId);
 
         // remove all the elements that has the same id

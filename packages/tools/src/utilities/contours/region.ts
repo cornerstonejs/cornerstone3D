@@ -1,0 +1,203 @@
+import { utilities, type Types } from '@cornerstonejs/core';
+import type { Annotation, Contour, ContourHole } from '../../types';
+import { contourPlane } from '../contourSegmentation/contourPlanes';
+import containsPoint from '../math/polyline/containsPoint';
+import getSignedArea from '../math/polyline/getSignedArea';
+import areLineSegmentsIntersecting from '../math/polyline/areLineSegmentsIntersecting';
+import distanceToPointSquared from '../math/line/distanceToPointSquared';
+
+type Edge = {
+  ring: number;
+  a: Types.Point2;
+  b: Types.Point2;
+  left: number;
+  right: number;
+};
+
+/** Adjacent edges share one endpoint. Reject backtracking at that vertex. */
+function crosses({ a, b }: Edge, { a: c, b: d }: Edge) {
+  if (a === d || b === c) {
+    const [p, q, r] = b === c ? [a, b, d] : [c, d, b];
+    const x = p[0] - q[0],
+      y = p[1] - q[1],
+      u = r[0] - q[0],
+      v = r[1] - q[1];
+    return Math.abs(x * v - y * u) < 1e-10 && x * u + y * v > 0;
+  }
+  if (
+    Math.max(a[1], b[1]) < Math.min(c[1], d[1]) ||
+    Math.max(c[1], d[1]) < Math.min(a[1], b[1])
+  )
+    return false;
+  return areLineSegmentsIntersecting(a, b, c, d);
+}
+
+// Boundaries from a mesh may meet at a single shared vertex. Use a
+// midpoint away from that contact to distinguish disjoint interiors.
+function midpoint([a, b]: Types.Point2[]): Types.Point2 {
+  return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+}
+
+function sharedVertex(one: Edge, two: Edge) {
+  for (const a of [one.a, one.b])
+    for (const b of [two.a, two.b])
+      if (a[0] === b[0] && a[1] === b[1]) return a;
+}
+
+/** Test the full boundary (including concavities), in the owner's plane.
+ * Do not round to image pixels. Narrow channels can be intentional. */
+export function validRegion(
+  annotation: Annotation,
+  contour: Contour = annotation.data.contour,
+  addedHole?: ContourHole
+): boolean {
+  const holes = contour?.holes ?? [];
+  if (!Array.isArray(holes)) return false;
+  if (!holes.length) return true;
+  if (!contour.closed || !(contour.polyline?.length >= 3)) return false;
+  const plane = contourPlane({ ...annotation, data: { contour } });
+  if (!plane) return false;
+  const edges: Edge[] = [];
+  const rings: Types.Point2[][] = [];
+  for (const points of [contour.polyline, ...holes.map((h) => h?.polyline)]) {
+    if (
+      !Array.isArray(points) ||
+      points.length < 3 ||
+      points.some(
+        (p) =>
+          p?.length !== 3 ||
+          !p.every(Number.isFinite) ||
+          plane.distanceToPlane(p) > 0.001
+      )
+    )
+      return false;
+    const ring = points.map(plane.project);
+    const first = ring[0],
+      last = ring.at(-1);
+    if (first[0] === last[0] && first[1] === last[1]) ring.pop();
+    if (ring.length < 3 || !(Math.abs(getSignedArea(ring)) > 1e-10))
+      return false;
+    for (let i = 0; i < ring.length; i++) {
+      const a = ring[i],
+        b = ring[(i + 1) % ring.length];
+      if (a[0] === b[0] && a[1] === b[1]) return false;
+      edges.push({
+        ring: rings.length,
+        a,
+        b,
+        left: Math.min(a[0], b[0]),
+        right: Math.max(a[0], b[0]),
+      });
+    }
+    if (
+      rings.length &&
+      !containsPoint(rings[0], midpoint(ring), { closed: false })
+    )
+      return false;
+    for (let i = 1; i < rings.length; i++)
+      if (
+        containsPoint(rings[i], midpoint(ring), { closed: false }) ||
+        containsPoint(ring, midpoint(rings[i]), { closed: false })
+      )
+        return false;
+    rings.push(ring);
+  }
+  // Compare only edges with overlapping bounding boxes.
+  edges.sort((a, b) => a.left - b.left);
+  const contacts = new Map<string, Types.Point2>();
+  for (let i = 0; i < edges.length; i++) {
+    const one = edges[i];
+    for (let j = i + 1; j < edges.length && edges[j].left <= one.right; j++) {
+      const two = edges[j];
+      if (!crosses(one, two)) continue;
+      if (one.ring === two.ring) return false;
+      // Direct hole insertion requires a gap on every side. Preserve an
+      // existing tangency between other rings when editing this region.
+      if (
+        addedHole &&
+        (holes[one.ring - 1] === addedHole || holes[two.ring - 1] === addedHole)
+      )
+        return false;
+      const point = sharedVertex(one, two);
+      if (!point) return false;
+      const key =
+        one.ring < two.ring
+          ? one.ring + ':' + two.ring
+          : two.ring + ':' + one.ring;
+      const previous = contacts.get(key);
+      if (previous && (point[0] !== previous[0] || point[1] !== previous[1]))
+        return false;
+      contacts.set(key, point);
+    }
+  }
+  return true;
+}
+
+export function validateRegion(record: Annotation) {
+  if (!record.data?.contour) return;
+  if (record.parentAnnotationUID || record.childAnnotationUIDs?.length)
+    throw new Error(
+      'Use data.contour.holes or annotation.state.importLegacyAnnotations for linked contours'
+    );
+  if (!validRegion(record))
+    throw new Error(
+      'Expected simple, non-overlapping holes inside a closed contour on the same plane'
+    );
+}
+
+/** Local handles expire when a record is replaced, even with the same UID. */
+export function initializeHoles(record: Annotation) {
+  const contour = record.data?.contour;
+  if (contour?.holes?.length) {
+    contour.holes = contour.holes.map((h) => ({
+      ...h,
+      holeId: utilities.uuidv4(),
+    }));
+  }
+}
+
+export function holeFromAnnotation({ data }: Annotation): ContourHole {
+  const spline = data.spline as ContourHole['spline'];
+  return utilities.deepClone({
+    polyline: data.contour.polyline,
+    ...(data.handles && { handles: data.handles }),
+    ...(spline && {
+      spline: { type: spline.type, resolution: spline.resolution },
+    }),
+  });
+}
+
+export type ContourBoundaryHit = { annotationUID: string; holeId?: string };
+
+/** Return the closest boundary within the supplied canvas-pixel tolerance.
+ * The empty interior of a hole is never a boundary hit. */
+export function findContourBoundary(
+  annotation: Annotation,
+  viewport: Types.IViewport,
+  point: Types.Point2,
+  proximity: number
+): ContourBoundaryHit | undefined {
+  const contour = annotation.data.contour;
+  if (!contour?.polyline?.length) return;
+  let hit: ContourBoundaryHit;
+  let min = proximity * proximity;
+  function visit(points: Types.Point3[], closed: boolean, holeId?: string) {
+    if (!points.length) return;
+    let prev = viewport.worldToCanvas(closed ? points.at(-1) : points[0]);
+    for (let i = closed ? 0 : 1; i < points.length; i++) {
+      const current = viewport.worldToCanvas(points[i]);
+      const distance = distanceToPointSquared(prev, current, point);
+      if (distance <= min) {
+        min = distance;
+        hit = holeId
+          ? { annotationUID: annotation.annotationUID, holeId }
+          : { annotationUID: annotation.annotationUID };
+      }
+      prev = current;
+    }
+  }
+  visit(contour.polyline, contour.closed);
+  for (const hole of contour.holes ?? [])
+    visit(hole.polyline, true, hole.holeId);
+  return hit;
+}

@@ -1,3 +1,5 @@
+import { setReadOnly } from '../src/stateManagement/records';
+import { liveAnnotation } from '../src/stateManagement/locking';
 import { eventTarget, triggerEvent, Enums } from '@cornerstonejs/core';
 import { annotation, display, Enums as ToolEnums } from '../src';
 const { state } = annotation;
@@ -25,16 +27,16 @@ function populate() {
 
 afterEach(() => {
   state.removeAllAnnotations();
-  display.setReadOnly(reader, false);
+  setReadOnly(reader, false);
 });
 
 it('shares one selector across listing, counting, removal and snapshots', () => {
   populate();
   const { toolName, FrameOfReferenceUID } = liver;
-  expect(state.getNumberOfAnnotations({ FrameOfReferenceUID })).toBe(3);
-  expect(state.getNumberOfAnnotations({ toolName })).toBe(3);
-  expect(state.getNumberOfAnnotations(reader)).toBe(3);
-  expect(state.getNumberOfAnnotations(liver)).toBe(1);
+  expect(state.getAnnotations({ FrameOfReferenceUID }).length).toBe(3);
+  expect(state.getAnnotations({ toolName }).length).toBe(3);
+  expect(state.getAnnotations(reader).length).toBe(3);
+  expect(state.getAnnotations(liver).length).toBe(1);
   const rows = state.getAnnotations(liver);
   rows.length = 0;
   expect(state.getAnnotations(liver).map((a) => a.annotationUID)).toEqual([
@@ -48,7 +50,28 @@ it('shares one selector across listing, counting, removal and snapshots', () => 
   expect(state.restore(saved)).toBe(true);
   expect(state.getAnnotation('other')).toBe(other);
   expect(state.getAnnotation('new')).toBeUndefined();
-  expect(state.getNumberOfAnnotations()).toBe(4);
+  expect(state.getAnnotations().length).toBe(4);
+});
+
+it('never widens an invalid selector or a missing ID to the whole store', () => {
+  populate();
+  for (const query of [
+    document.createElement('div'),
+    new Map(),
+    Object.create({ toolName: 'Length' }),
+    { [Symbol('tool')]: 'Length' },
+    { collectionId: undefined },
+    { toolName: 'Length', FrameOfReferenceUID: undefined },
+  ]) {
+    expect(() => state.getAnnotations(query)).toThrow();
+    expect(() => state.removeAnnotations(query)).toThrow();
+    expect(() => state.restore({ selector: query, records: [] })).toThrow();
+  }
+  expect(() => state.removeAnnotations({}, { viewport: undefined })).toThrow();
+  expect(state.getAnnotations({})).toHaveLength(4);
+  expect(
+    state.getAnnotations(Object.assign(Object.create(null), reader))
+  ).toHaveLength(3);
 });
 
 it('can restore every measurement, including a saved empty selection', () => {
@@ -67,7 +90,7 @@ it('preflights every collection including one with no current records', () => {
   const all = state.save();
   state.removeAllAnnotations();
   state.addAnnotation(data('keep'));
-  display.setReadOnly(reader, true);
+  setReadOnly(reader, true);
   expect(state.restore(all)).toBe(false);
   expect(state.getAllAnnotations().map((a) => a.annotationUID)).toEqual([
     'keep',
@@ -76,11 +99,11 @@ it('preflights every collection including one with no current records', () => {
 
 it('refuses the entire removal when one member cannot change', () => {
   populate();
-  display.setLocked({ annotationUID: 'c' }, true);
+  liveAnnotation('c')?.lock();
   expect(state.removeAnnotations(reader)).toBe(false);
-  expect(state.getNumberOfAnnotations()).toBe(4);
+  expect(state.getAnnotations().length).toBe(4);
   expect(state.removeAnnotations(liver)).toBe(true);
-  expect(state.getNumberOfAnnotations()).toBe(3);
+  expect(state.getAnnotations().length).toBe(3);
 });
 
 it('rejects a malformed replacement before removing any records', () => {
@@ -88,9 +111,9 @@ it('rejects a malformed replacement before removing any records', () => {
   const snapshot = state.save(liver);
   snapshot.records[0].metadata.toolName = 'Probe';
   expect(state.restore(snapshot)).toBe(false);
-  expect(state.getNumberOfAnnotations(liver)).toBe(1);
+  expect(state.getAnnotations(liver).length).toBe(1);
   expect(() => state.removeAnnotations({ typo: true })).toThrow();
-  expect(state.getNumberOfAnnotations()).toBe(4);
+  expect(state.getAnnotations().length).toBe(4);
 });
 
 it('routes volume invalidation by frame, including independent collections', () => {
@@ -126,8 +149,7 @@ it('publishes a restored selection only after replacing every measurement, even 
       content: state.getAnnotations(reader).map((a) => a.data.label),
       selected: selection.getAnnotationsSelected(),
     });
-    if (event.type === events.ANNOTATION_REMOVED)
-      display.setReadOnly(reader, true);
+    if (event.type === events.ANNOTATION_REMOVED) setReadOnly(reader, true);
   }
   const watched = [
     events.ANNOTATION_SELECTION_CHANGE,
@@ -159,7 +181,7 @@ it('does not widen an unknown tool or frame into a delete-all, or retain empty t
   populate();
   expect(state.removeAnnotations({ toolName: 'Missing' })).toBe(false);
   expect(
-    state.getNumberOfAnnotations({ FrameOfReferenceUID: 'other-frame' })
+    state.getAnnotations({ FrameOfReferenceUID: 'other-frame' }).length
   ).toBe(0);
   expect(() => state.removeAnnotations({ groupKey: 'body' })).toThrow();
   expect(() => state.removeAnnotations({ toolName: '__proto__' })).toThrow();
@@ -181,6 +203,6 @@ it('restores children before their parent in the input and keeps protection inhe
   const saved = state.save(reader);
   saved.records.reverse();
   expect(state.restore(saved)).toBe(true);
-  display.setLocked({ annotationUID: 'outer' }, true);
+  liveAnnotation('outer')?.lock();
   expect(display.inspect({ annotationUID: 'inner' }).locked).toBe(true);
 });

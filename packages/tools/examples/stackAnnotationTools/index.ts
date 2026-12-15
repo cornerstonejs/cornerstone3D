@@ -208,10 +208,7 @@ addButtonToToolbar({
  */
 async function run() {
   // Init Cornerstone and related libraries
-  const config = (window as any).IS_TILED
-    ? { core: { renderingEngineMode: 'tiled' } }
-    : {};
-  await initDemo(config);
+  await initDemo();
 
   cornerstoneTools.display.setStyle(
     { toolName: '*' },

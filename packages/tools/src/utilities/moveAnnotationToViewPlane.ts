@@ -7,7 +7,7 @@ import {
   moveRestriction,
   notifyReferenceChange,
 } from '../stateManagement/annotation/annotationPlane';
-import { annotationEntry } from '../display/targets';
+import { annotationEntry } from '../stateManagement/records';
 import getViewportICamera from './getViewportICamera';
 
 /**

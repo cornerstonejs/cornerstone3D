@@ -20,7 +20,7 @@
       "cardinality": {
         "file": "input.ts",
         "line": "15",
-        "rule": "hasPreviewData: use display.forViewport(viewport).preview.pending to check for a draft"
+        "rule": "hasPreviewData: use segmentation.getPreview(viewport) to check for a draft"
       },
       "count": 1
     },
@@ -36,7 +36,7 @@
       "cardinality": {
         "file": "input.ts",
         "line": "20",
-        "rule": "previewData: use display.forViewport(viewport).preview to check, accept or reject a draft. Use segmentation.editSegmentMask for custom previews"
+        "rule": "previewData: use segmentation.getPreview(viewport) to check, accept or reject a draft. Use segmentation.editSegmentMask for custom previews"
       },
       "count": 1
     },
@@ -44,7 +44,7 @@
       "cardinality": {
         "file": "input.ts",
         "line": "21",
-        "rule": "previewData: use display.forViewport(viewport).preview to check, accept or reject a draft. Use segmentation.editSegmentMask for custom previews"
+        "rule": "previewData: use segmentation.getPreview(viewport) to check, accept or reject a draft. Use segmentation.editSegmentMask for custom previews"
       },
       "count": 1
     },
@@ -52,7 +52,7 @@
       "cardinality": {
         "file": "input.ts",
         "line": "22",
-        "rule": "previewData: use display.forViewport(viewport).preview to check, accept or reject a draft. Use segmentation.editSegmentMask for custom previews"
+        "rule": "previewData: use segmentation.getPreview(viewport) to check, accept or reject a draft. Use segmentation.editSegmentMask for custom previews"
       },
       "count": 1
     },
@@ -60,7 +60,7 @@
       "cardinality": {
         "file": "input.ts",
         "line": "5",
-        "rule": "hasPreviewData: use display.forViewport(viewport).preview.pending to check for a draft"
+        "rule": "hasPreviewData: use segmentation.getPreview(viewport) to check for a draft"
       },
       "count": 1
     },
@@ -68,7 +68,7 @@
       "cardinality": {
         "file": "input.ts",
         "line": "6",
-        "rule": "shouldResolvePreviewRequests: use display.forViewport(viewport).preview.pending to check for a draft"
+        "rule": "shouldResolvePreviewRequests: use segmentation.getPreview(viewport) to check for a draft"
       },
       "count": 1
     },

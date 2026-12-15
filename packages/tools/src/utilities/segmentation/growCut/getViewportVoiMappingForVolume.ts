@@ -1,9 +1,10 @@
-import { utilities as csUtils } from '@cornerstonejs/core';
+import { cache, utilities as csUtils } from '@cornerstonejs/core';
 import type { PlanarViewport, Types } from '@cornerstonejs/core';
 
 export type ViewportVoiMappingForTool = {
   voiRange: { lower: number; upper: number };
   VOILUTFunction?: string;
+  voiLUT?: Types.CPUFallbackLUT;
   /** Viewport invert flag (e.g. PET AC). Needed so display luma inverse-maps to the right raw end. */
   invert?: boolean;
 };
@@ -31,7 +32,10 @@ export function getViewportVoiMappingForVolume(
   }
 
   const planarViewport = viewport as typeof viewport &
-    Pick<PlanarViewport, 'getDisplaySetIdForVolumeId'>;
+    Pick<
+      PlanarViewport,
+      'getDisplaySetIdForVolumeId' | 'getVOILUTState' | 'getCurrentMode'
+    >;
   const displaySetId =
     (volumeId && planarViewport.getDisplaySetIdForVolumeId(volumeId)) ||
     viewport.getSourceDisplaySetId();
@@ -52,9 +56,18 @@ export function getViewportVoiMappingForVolume(
     return null;
   }
 
+  // Use the actual render decision. A stack has one LUT per image. As in
+  // 5.x a volume uses its window instead of applying one slice's LUT to all.
+  const state = planarViewport.getVOILUTState?.(displaySetId);
+  const imageId =
+    state?.voiLUTSequenceApplied && planarViewport.getCurrentMode() === 'stack'
+      ? viewport.getCurrentImageId()
+      : undefined;
+
   return {
+    voiLUT: imageId ? cache.getImage(imageId)?.voiLUT : undefined,
     voiRange: { lower: voiRange.lower, upper: voiRange.upper },
-    VOILUTFunction: appearance?.voiLUTFunction,
+    VOILUTFunction: state?.VOILUTFunction ?? appearance?.voiLUTFunction,
     invert: appearance?.invert === true,
   };
 }

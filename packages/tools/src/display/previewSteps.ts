@@ -1,7 +1,8 @@
+import { timelineOf } from '@cornerstonejs/core/utilities/historyMemo/bridge';
 import { utilities } from '@cornerstonejs/core';
 import type { Types } from '@cornerstonejs/core';
 import type { DisplayDecision, DisplayTarget } from './types';
-import { rejectChange } from './targets';
+import { rejectChange } from '../stateManagement/records';
 
 const history = utilities.HistoryMemo.DefaultHistoryMemo;
 const steps = new Set<PreviewStep>();
@@ -14,7 +15,7 @@ export class PreviewStep {
 
   constructor(
     private readonly action: {
-      viewport: Types.IViewport;
+      viewport: () => Types.IViewport;
       target: DisplayTarget;
       check(undo: boolean): DisplayDecision;
       move(undo: boolean): void;
@@ -23,7 +24,7 @@ export class PreviewStep {
   ) {}
 
   record(edit = true) {
-    this.order = history.markInteraction(edit);
+    this.order = timelineOf(history).mark(edit);
     steps.add(this);
     history.notify();
   }
@@ -44,8 +45,8 @@ export class PreviewStep {
       allowed: decision.allowed,
       move: () => {
         if ('reason' in decision)
-          return rejectChange(decision.reason, target, viewport);
-        this.order = history.markInteraction();
+          return rejectChange(decision.reason, target, viewport());
+        this.order = timelineOf(history).mark();
         this.applied = !undo;
         move(undo);
         return true;

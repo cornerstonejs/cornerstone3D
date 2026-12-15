@@ -1,3 +1,4 @@
+import { getToolCandidates } from '../../stateManagement/annotation/toolAnnotations';
 import type { HydrateOptions } from '../../types/AnnotationTypes';
 import type { ViewportSelector } from '../../display/types';
 import { Events, ChangeTypes, MeasurementType } from '../../enums';
@@ -11,10 +12,7 @@ import type { Types } from '@cornerstonejs/core';
 import { getCalibratedLengthUnitsAndScale } from '../../utilities/getCalibratedUnits';
 import { AnnotationTool } from '../base';
 import throttle from '../../utilities/throttle';
-import {
-  addAnnotation,
-  getAnnotations,
-} from '../../stateManagement/annotation/annotationState';
+import { addAnnotation } from '../../stateManagement/annotation/annotationState';
 import { isAnnotationLocked } from '../../stateManagement/annotation/annotationLocking';
 import {
   triggerAnnotationCompleted,
@@ -338,6 +336,23 @@ class LengthTool extends AnnotationTool {
     this._deactivateDraw(element);
     resetElementCursor(element);
 
+    // A quick release can precede the next draw. Validate the final handles
+    // against this pane's target, independent of the last stats calculation.
+    if (this.configuration.preventHandleOutsideImage) {
+      const { viewport } = getEnabledElement(element);
+      const target = this.getTargetId(viewport, data);
+      const image = target && this.getTargetImageData(target);
+      this.isHandleOutsideImage = Boolean(
+        image &&
+          !LengthTool.isInsideVolume(
+            image.dimensions,
+            data.handles.points.map((point) =>
+              image.imageData.worldToIndex(point)
+            )
+          )
+      );
+    }
+
     if (!this.finishAnnotation(element, annotation, newAnnotation)) return;
 
     triggerAnnotationRender(viewportsToRender);
@@ -559,7 +574,7 @@ class LengthTool extends AnnotationTool {
     const { viewport } = enabledElement;
     const { element } = viewport;
 
-    let annotations = getAnnotations(this.getToolName(), element);
+    let annotations = getToolCandidates(this.getToolName(), element);
 
     // Todo: We don't need this anymore, filtering happens in triggerAnnotationRender
     if (!annotations?.length) {
@@ -720,7 +735,7 @@ class LengthTool extends AnnotationTool {
         continue;
       }
 
-      const { imageData, dimensions } = image;
+      const { imageData } = image;
 
       const handles = data.handles.points.map((point) =>
         imageData.worldToIndex(point)
@@ -729,11 +744,6 @@ class LengthTool extends AnnotationTool {
       const { unit } = calibrate;
 
       const length = LengthTool.calculateLengthInIndex(calibrate, handles);
-
-      this.isHandleOutsideImage = !LengthTool.isInsideVolume(
-        dimensions,
-        handles
-      );
 
       const namedLength: Statistics = {
         name: 'length',

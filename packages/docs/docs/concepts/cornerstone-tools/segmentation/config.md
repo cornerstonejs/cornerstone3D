@@ -59,7 +59,7 @@ at index 2. When importing a palette, give each segment its color in
 ```ts
 view.setVisible(liver, false);
 view.setVisible(liver, null);
-view.update({ renderInactiveSegmentations: false });
+view.configure({ renderInactiveSegmentations: false });
 ```
 
 Hiding the parent leaves segment eyes intact. Disabling inactive

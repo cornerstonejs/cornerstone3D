@@ -1,3 +1,4 @@
+import { getToolAnnotations } from '../src/stateManagement/annotation/toolAnnotations';
 import * as cornerstone3D from '@cornerstonejs/core';
 import * as csTools3d from '../src/index';
 import * as testUtils from '../../../utils/test/testUtils';
@@ -44,7 +45,7 @@ function addLengthAnnotation(viewport, annotationUID) {
 
 /** The Length annotations that a viewport shows. */
 function shownLengthAnnotations(viewport) {
-  const found = annotation.state.getAnnotations('Length', viewport.element);
+  const found = getToolAnnotations('Length', viewport.element);
 
   return toolsUtilities.planar
     .filterAnnotationsForDisplay(viewport, found || [])

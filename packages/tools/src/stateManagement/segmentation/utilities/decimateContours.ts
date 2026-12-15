@@ -1,6 +1,7 @@
 import decimate from '../../../utilities/math/polyline/decimate';
 import { contourPlane } from '../../../utilities/contourSegmentation/contourPlanes';
-import { reshape, type ContourEditOptions } from './contourEdits';
+import type { ContourEditOptions } from './contourEdits';
+import { reshape } from './reshape';
 
 /** Simplify outlines on their own planes. Epsilon is a distance in millimetres. */
 export default function decimateContours(

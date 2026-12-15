@@ -218,7 +218,7 @@ addSliderToToolbar({
   step: 1,
   defaultValue: 0,
   onSelectedValueChange: (value) => {
-    const outlineDash = value === '0' ? undefined : `${value},${value}`;
+    const outlineDash = value === '0' ? '' : `${value},${value}`;
     updateSegmentationConfig({ outlineDash: outlineDash });
   },
 });
@@ -343,7 +343,7 @@ async function run() {
   // Make the segmentation created as the active one
   cornerstoneTools.display
     .forViewport({ renderingEngineId, viewportId })
-    .update({ activeSegmentationId: segmentationId });
+    .configure({ activeSegmentationId: segmentationId });
 
   updateActiveSegmentIndex(1);
 }

@@ -1,6 +1,6 @@
 import { getEnabledElement } from '@cornerstonejs/core';
 import { cancelDrawing, isDrawing } from '../display/drawing';
-import { annotationEntry } from '../display/targets';
+import { annotationEntry } from '../stateManagement/records';
 import { ToolModes } from '../enums';
 import getToolsWithModesForElement from '../utilities/getToolsWithModesForElement';
 import filterToolsWithAnnotationsForElement from './filterToolsWithAnnotationsForElement';

@@ -203,14 +203,21 @@ yarn add @cornerstonejs/polymorphic-segmentation
 import * as polySeg from '@cornerstonejs/polymorphic-segmentation';
 import { init } from '@cornerstonejs/tools';
 
-initialize({
+await init({
   addons: {
     polySeg,
   },
 });
 ```
 
-Next, you'll need to edit the Vite configuration to include the following. Keep in mind that we're including the WASM files in the build and excluding them from dependency optimization. There is an ongoing issue in vite with `import.meta.url` ([check their GitHub issue](https://github.com/vitejs/vite/issues/8427)), which force us to exclude the wasm files from optimization of dependencies.
+The add-on brings in `@cornerstonejs/polyseg-wasm`. The worker loads it on
+the first native conversion. Keep both packages out of Vite dependency
+prebundling so the module URL stays relative to its WebAssembly asset.
+
+PolySeg ships one WASM file. When converting a labelmap to a surface, it
+tries SIMD for mesh smoothing. If the browser or CPU cannot run that code,
+PolySeg automatically uses the same smoothing algorithm without SIMD.
+This needs no configuration, extra download or cross-origin isolation.
 
 ```js
 export default defineConfig({
@@ -225,6 +232,7 @@ export default defineConfig({
     exclude: [
       '@cornerstonejs/dicom-image-loader',
       '@cornerstonejs/polymorphic-segmentation',
+      '@cornerstonejs/polyseg-wasm',
     ],
     include: ['dicom-parser'],
   },
@@ -261,6 +269,7 @@ export default defineConfig({
     exclude: [
       '@cornerstonejs/dicom-image-loader',
       '@cornerstonejs/polymorphic-segmentation',
+      '@cornerstonejs/polyseg-wasm',
       '@cornerstonejs/labelmap-interpolation',
     ],
     include: ['dicom-parser'],
@@ -303,19 +312,12 @@ You might need to add
 
 ## Troubleshooting
 
-### 1. Rollup Options
+### 1. PolySeg worker assets
 
-By default, we don't include the `@icr/polyseg-wasm`, `itk-wasm`, and `@itk-wasm/morphological-contour-interpolation` libraries in our bundle to keep the size pretty small.
-Rollup **might** complain about these libraries, so you can add the following to the rollupOptions:
-
-```js
-worker: {
-    format: "es",
-    rollupOptions: {
-      external: ["@icr/polyseg-wasm"],
-    },
-  },
-```
+Remove any old `@icr/polyseg-wasm` entries from `worker.rollupOptions.external`.
+Let the bundler include the new worker dependency. When the worker fetches
+a separate `.wasm` asset, serve that file as `application/wasm` under the
+same deployment base path as the other build assets.
 
 ### 2. Path Resolution Issues with @cornerstonejs/core
 

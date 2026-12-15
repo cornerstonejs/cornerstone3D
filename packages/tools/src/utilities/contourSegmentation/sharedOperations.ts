@@ -4,15 +4,9 @@ import type { ContourSegmentationAnnotation } from '../../types/ContourSegmentat
 import { ContourWindingDirection } from '../../types/ContourAnnotation';
 import * as math from '../math';
 import updateContourPolyline from '../contours/updateContourPolyline';
-import {
-  getChildAnnotations,
-  addChildAnnotation,
-} from '../../stateManagement/annotation/annotationState';
-import { annotationEntry } from '../../display/targets';
-import { familyOwner, moveAnnotation } from '../../display/annotationStore';
+import { holeFromAnnotation, validRegion } from '../contours/region';
 import { editableContours } from './editableContours';
 import { replaceContours } from './replaceContours';
-import { notify } from '../../stateManagement/segmentation/utilities/contourEdits';
 import triggerAnnotationRender from '../triggerAnnotationRender';
 import { getViewportsWithToolToRender } from '../viewportFilters';
 import { hasToolByName } from '../../store/addTool';
@@ -109,72 +103,44 @@ export function checkIntersection(
   return { hasIntersection, isContourHole, isTargetInsideSource };
 }
 
-/**
- * Retrieves data for all holes (child annotations) of a given contour segmentation.
- */
 export function getContourHolesData(
   viewport: Types.IViewport,
   annotation: ContourSegmentationAnnotation
-): Array<{
-  annotation: ContourSegmentationAnnotation;
-  polyline: Types.Point2[];
-}> {
-  return getChildAnnotations(annotation).map((holeAnnotation) => {
-    const contourHoleAnnotation =
-      holeAnnotation as ContourSegmentationAnnotation;
-    const polyline = convertContourPolylineToCanvasSpace(
-      contourHoleAnnotation.data.contour.polyline,
-      viewport
-    );
-    return { annotation: contourHoleAnnotation, polyline };
-  });
+) {
+  return (annotation.data.contour.holes ?? []).map(({ holeId, polyline }) => ({
+    holeId,
+    polyline: convertContourPolylineToCanvasSpace(polyline, viewport),
+  }));
 }
 
-/**
- * Configures `holeAnnotation` to act as a hole within `targetAnnotation`.
- */
+/** Consume an explicitly selected outline. The new boundary belongs to
+ * the target. A cut with islands requires a full Boolean subtraction. */
 export function createPolylineHole(
   viewport: Types.IViewport,
-  targetAnnotation: ContourSegmentationAnnotation,
-  holeAnnotation: ContourSegmentationAnnotation
+  target: ContourSegmentationAnnotation,
+  source: ContourSegmentationAnnotation
 ): void {
   if (
-    holeAnnotation.parentAnnotationUID ||
-    targetAnnotation.parentAnnotationUID ||
-    !editableContours(viewport, holeAnnotation, [targetAnnotation])
+    !editableContours(viewport, source, [target]) ||
+    !source.data.contour.closed ||
+    source.data.contour.holes?.length
   )
     return;
-  const child = annotationEntry(holeAnnotation.annotationUID);
-  const segment = familyOwner(annotationEntry(targetAnnotation.annotationUID));
-  const source = holeAnnotation.data.segmentation;
-  const changedOwner = familyOwner(child) !== segment;
-  if (changedOwner) moveAnnotation(child, segment);
-  addChildAnnotation(targetAnnotation, holeAnnotation);
-
-  const { contour: holeContour } = holeAnnotation.data;
-  const holePolylineCanvas = convertContourPolylineToCanvasSpace(
-    holeContour.polyline,
-    viewport
-  );
-
-  // Update the hole's polyline and winding direction
-  updateContourPolyline(
-    holeAnnotation,
-    {
-      points: holePolylineCanvas,
-      closed: holeContour.closed,
-      targetWindingDirection:
-        targetAnnotation.data.contour.windingDirection ===
-        ContourWindingDirection.Clockwise
-          ? ContourWindingDirection.CounterClockwise
-          : ContourWindingDirection.Clockwise,
-    },
-    viewport
-  );
-
-  if (changedOwner) notify(source);
-  notify(targetAnnotation.data.segmentation);
-  updateViewportsForAnnotations(viewport, [targetAnnotation, holeAnnotation]);
+  const hole = holeFromAnnotation(source);
+  hole.holeId = csUtils.uuidv4();
+  const current = target.data.contour;
+  const contour = { ...current, holes: [...(current.holes ?? []), hole] };
+  if (!validRegion(target, contour)) return;
+  if (
+    replaceContours(
+      target.data.segmentation,
+      [source],
+      [],
+      { viewport, recordHistory: true },
+      [{ annotation: target, contour }]
+    )
+  )
+    updateViewportsForAnnotations(viewport, [target, source]);
 }
 
 /**
@@ -209,19 +175,12 @@ export function annotationsFromPolygons(
       template,
       polygon.outer
     );
+    const holes = polygon.holes?.filter((h) => h.length >= 3);
+    if (holes?.length)
+      parent.data.contour.holes = holes.map((points) => ({
+        polyline: convertContourPolylineToWorld(points, viewport),
+      }));
     added.push(parent);
-    for (const points of polygon.holes ?? []) {
-      if (points.length < 3) continue;
-      const hole = createNewAnnotationFromPolyline(
-        viewport,
-        template,
-        points,
-        ContourWindingDirection.CounterClockwise
-      );
-      hole.parentAnnotationUID = parent.annotationUID;
-      (parent.childAnnotationUIDs ??= []).push(hole.annotationUID);
-      added.push(hole);
-    }
   }
   return added;
 }
@@ -267,14 +226,6 @@ export function mergeIntersections(
   const removed = [source, ...targets];
   const target = template.data.segmentation;
   if (!replaceContours(target, removed, added, {})) return;
-  const seen = new Set([target.segmentationId]);
-  for (const item of removed) {
-    const { segmentation } = item.data;
-    if (!seen.has(segmentation.segmentationId)) {
-      notify(segmentation);
-      seen.add(segmentation.segmentationId);
-    }
-  }
   updateViewportsForAnnotations(viewport, removed);
 }
 
@@ -302,7 +253,7 @@ export function createNewAnnotationFromPolyline(
       cachedStats: {},
       handles: {
         points: [startPointWorld, endPointWorld],
-        textBox: templateAnnotation.data.handles.textBox
+        textBox: templateAnnotation.data.handles?.textBox
           ? { ...templateAnnotation.data.handles.textBox }
           : undefined,
       },
@@ -310,7 +261,6 @@ export function createNewAnnotationFromPolyline(
         polyline: [],
         closed: true,
       },
-      spline: templateAnnotation.data.spline,
       segmentation: {
         ...templateAnnotation.data.segmentation,
       },

@@ -133,9 +133,7 @@ function describeViewport(spec: ViewportSpec): string {
     return `${spec.viewportId}: not mounted`;
   }
 
-  return `${spec.viewportId}: requested=${spec.renderBackend} actual=${viewport.getDisplaySetRenderMode(
-    spec.displaySetId
-  )} slice=${viewport.getCurrentImageIdIndex()}`;
+  return `${spec.viewportId}: requested=${spec.renderBackend} actual=${viewport._debug.renderModes[spec.displaySetId]} slice=${viewport.getCurrentImageIdIndex()}`;
 }
 
 function updateStatusPanel(): void {
@@ -226,8 +224,6 @@ async function run() {
         displaySetId: spec.displaySetId,
         options: {
           renderBackend: spec.renderBackend,
-          mode:
-            spec.displaySetId === petVolumeDisplaySetId ? 'volume' : 'stack',
           initialImageIdIndex: Math.floor(petImageIds.length / 2),
           ...(spec.orientation ? { orientation: spec.orientation } : {}),
         },

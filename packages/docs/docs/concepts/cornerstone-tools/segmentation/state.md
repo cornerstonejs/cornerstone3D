@@ -86,6 +86,8 @@ if (!row?.visible) console.log(row?.reason);
 
 Use `view.setRepresentation(target, null)` to resume the inherited choice.
 `view.setVisible(target, false)` hides the overlay in one pane.
-`segmentation.removeSegmentation('liver')` removes the data from the store.
+Check `segmentation.removeSegmentation('liver')` before dropping a row.
+Protection on a segment can block the deletion. For teardown, use
+`unload({ segmentationId: 'liver' })` to release it from all panes.
 See [styles and colors](./config.md) and
 [display scopes](../../../migration-guides/6x/6-display-layer.md).

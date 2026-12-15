@@ -1,6 +1,9 @@
-import { utilities } from '@cornerstonejs/core';
+import { isShortcutEvent } from './keyboard/shortcutTarget';
+import { released } from '../display/lifetime';
+import { timelineOf } from '@cornerstonejs/core/utilities/historyMemo/bridge';
+import { utilities, type Types } from '@cornerstonejs/core';
 import { choosePreviewStep, clearPreviewSteps } from '../display/previewSteps';
-import { clearHover, dropUntouchedPredictions } from '../display/draft';
+import { clearHover } from '../display/draft';
 import { canMoveNode, clearNodeRedo, moveNode } from '../display/drawing';
 import { pauseOnPointer } from '../utilities/cine/pauseOnPointer';
 import { inputHeld } from './pointerState';
@@ -25,14 +28,14 @@ export function flushInput() {
   flushTouchTap();
 }
 
-/** Handle Backspace or Delete before removing selected annotations.
- * Returns true when a held drag consumes the key or a drawing handles it.
- * Returns false when the application can delete its selection.
- */
-export function handleBackspace(): boolean {
+/** Remove one point or cancel an unfinished drawing in this pane. A held
+ * gesture consumes the operation. False lets the application act on its
+ * completed selection instead. */
+export function removeLastPoint(viewport: Types.IViewport): boolean {
+  if (released(viewport)) return false;
   if (inputHeld()) return true;
   flushInput();
-  return moveNode(true) ?? false;
+  return moveNode(true, viewport) ?? false;
 }
 
 const modifiers = new Set([
@@ -53,7 +56,8 @@ const modifiers = new Set([
 ]);
 
 function beforeKey(event: KeyboardEvent) {
-  if (!event.repeat && !modifiers.has(event.key)) flushInput();
+  if (isShortcutEvent(event) && !event.repeat && !modifiers.has(event.key))
+    flushInput();
 }
 
 // A second press in another pane or on a panel cannot be the second click
@@ -76,7 +80,7 @@ function lostPointer(event: PointerEvent) {
 const lostFocus = () => finishInput();
 
 export function installInteractionHistory() {
-  const dispose = history.intercept({
+  const dispose = timelineOf(history).connect({
     available: (undo) => (inputHeld() ? false : canMoveNode(undo)),
     move(undo) {
       if (inputHeld()) return false;
@@ -85,9 +89,6 @@ export function installInteractionHistory() {
       return moveNode(undo);
     },
     choose: choosePreviewStep,
-    beforeRestore(undo) {
-      if (!undo) dropUntouchedPredictions();
-    },
     onPush() {
       clearNodeRedo();
       clearPreviewSteps(true);

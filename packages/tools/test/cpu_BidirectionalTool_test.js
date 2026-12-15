@@ -116,10 +116,9 @@ describe('Bidirectional Tool (CPU): ', () => {
 
     const addEventListenerForAnnotationRendered = () => {
       element.addEventListener(csToolsEvents.ANNOTATION_RENDERED, () => {
-        const bidirectionalAnnotations = annotation.state.getAnnotations(
-          BidirectionalTool.toolName,
-          element
-        );
+        const bidirectionalAnnotations = annotation.state.getAnnotations({
+          toolName: BidirectionalTool.toolName,
+        });
         // Can successfully add Length tool to annotationManager
         expect(bidirectionalAnnotations).toBeDefined();
         expect(bidirectionalAnnotations.length).toBe(1);
@@ -234,10 +233,9 @@ describe('Bidirectional Tool (CPU): ', () => {
 
     const addEventListenerForAnnotationRendered = () => {
       element.addEventListener(csToolsEvents.ANNOTATION_RENDERED, () => {
-        const bidirectionalAnnotations = annotation.state.getAnnotations(
-          BidirectionalTool.toolName,
-          element
-        );
+        const bidirectionalAnnotations = annotation.state.getAnnotations({
+          toolName: BidirectionalTool.toolName,
+        });
         // Can successfully add Length tool to annotationManager
         expect(bidirectionalAnnotations).toBeDefined();
         expect(bidirectionalAnnotations.length).toBe(1);
@@ -388,10 +386,9 @@ describe('Bidirectional Tool (CPU): ', () => {
 
     const addEventListenerForAnnotationRendered = () => {
       element.addEventListener(csToolsEvents.ANNOTATION_RENDERED, () => {
-        const bidirectionalAnnotations = annotation.state.getAnnotations(
-          BidirectionalTool.toolName,
-          element
-        );
+        const bidirectionalAnnotations = annotation.state.getAnnotations({
+          toolName: BidirectionalTool.toolName,
+        });
         // Can successfully add Length tool to annotationManager
         expect(bidirectionalAnnotations).toBeDefined();
         expect(bidirectionalAnnotations.length).toBe(1);
@@ -537,10 +534,9 @@ describe('Bidirectional Tool (CPU): ', () => {
 
     const addEventListenerForAnnotationRendered = () => {
       element.addEventListener(csToolsEvents.ANNOTATION_RENDERED, () => {
-        const bidirectionalAnnotations = annotation.state.getAnnotations(
-          BidirectionalTool.toolName,
-          element
-        );
+        const bidirectionalAnnotations = annotation.state.getAnnotations({
+          toolName: BidirectionalTool.toolName,
+        });
         // Can successfully add Length tool to annotationManager
         expect(bidirectionalAnnotations).toBeDefined();
         expect(bidirectionalAnnotations.length).toBe(1);
@@ -806,10 +802,9 @@ describe('Bidirectional Tool (CPU): ', () => {
       expect(canceledDataUID).toBeDefined();
 
       setTimeout(() => {
-        const bidirectionalAnnotations = annotation.state.getAnnotations(
-          BidirectionalTool.toolName,
-          element
-        );
+        const bidirectionalAnnotations = annotation.state.getAnnotations({
+          toolName: BidirectionalTool.toolName,
+        });
         // Can successfully add Length tool to annotationManager
         expect(bidirectionalAnnotations).toBeDefined();
         expect(bidirectionalAnnotations.length).toBe(1);

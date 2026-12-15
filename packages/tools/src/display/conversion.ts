@@ -1,5 +1,5 @@
-import { segmentationEntry, isCurrent } from './targets';
-import type { Entry } from './targets';
+import { segmentationEntry, isCurrent } from '../stateManagement/records';
+import type { Entry } from '../stateManagement/records';
 import type { SegmentationRepresentations } from '../enums';
 
 type Conversion = {

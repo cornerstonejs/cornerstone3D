@@ -39,10 +39,15 @@ function vtkOffscreenMultiRenderWindow(publicAPI, model) {
   model.openGLRenderWindow = vtkStreamingOpenGLRenderWindow.newInstance();
   model.renderWindow.addView(model.openGLRenderWindow);
 
-  // Interactor
-  model.interactor = vtkRenderWindowInteractor.newInstance();
+  // vtk.js renders during initialize(). An unused pool slot would claim a
+  // WebGL context and can evict another engine on devices with a low limit.
+  // Let the first resize of a mounted viewport create the context instead.
+  model.interactor = vtkRenderWindowInteractor.newInstance({
+    enableRender: false,
+  });
   model.interactor.setView(model.openGLRenderWindow);
   model.interactor.initialize();
+  model.interactor.setEnableRender(true);
 
   publicAPI.addRenderer = ({ viewport, id, background }) => {
     const renderer = vtkRenderer.newInstance({
@@ -101,7 +106,6 @@ function vtkOffscreenMultiRenderWindow(publicAPI, model) {
     model.openGLRenderWindow.setContainer(model.container);
   };
 
-  // Properly release GL context
   publicAPI.delete = macro.chain(
     publicAPI.setContainer,
     publicAPI.destroy,

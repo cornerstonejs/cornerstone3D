@@ -14,10 +14,8 @@ import {
 } from '../../../utilities/planarFreehandROITool/smoothPoints';
 import getMouseModifierKey from '../../../eventDispatchers/shared/getMouseModifier';
 import triggerAnnotationRender from '../../../utilities/triggerAnnotationRender';
-import {
-  triggerAnnotationModified,
-  triggerContourAnnotationCompleted,
-} from '../../../stateManagement/annotation/helpers/state';
+import { triggerAnnotationModified } from '../../../stateManagement/annotation/helpers/state';
+import { triggerContourAnnotationCompleted } from '../../../stateManagement/annotation/helpers/completeContour';
 import type { PlanarFreehandROIAnnotation } from '../../../types/ToolSpecificAnnotationTypes';
 import { resolveVectorToPeak } from './findOpenUShapedContourVectorToPeak';
 import { polyline } from '../../../utilities/math';

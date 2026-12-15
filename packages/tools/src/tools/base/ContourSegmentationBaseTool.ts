@@ -1,5 +1,5 @@
 import { check } from '../../display/evaluation';
-import { rejectChange } from '../../display/targets';
+import { rejectChange } from '../../stateManagement/records';
 import { getEnabledElement, utilities } from '@cornerstonejs/core';
 import type { Types } from '@cornerstonejs/core';
 import { distanceToPoint } from '../../utilities/math/point';

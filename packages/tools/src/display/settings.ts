@@ -1,3 +1,13 @@
+import { color as parseColor } from 'd3-color';
+import { stage, outsideBatch, type Prepared } from '../stateManagement/batch';
+import { released } from './lifetime';
+import {
+  defaultScope,
+  resolveScope,
+  clearScopeKeys,
+  type ResolvedScope,
+} from './scopeRules';
+export { addScopeKey } from './scopeRules';
 import { mountOf } from './mounted';
 import { defaultToolStyle } from './defaultToolStyle';
 import type { Types } from '@cornerstonejs/core';
@@ -17,53 +27,79 @@ import {
   onAttach,
   onDetach,
   targetKey,
-} from './targets';
-import type { Entry } from './targets';
+} from '../stateManagement/records';
+import type { Entry } from '../stateManagement/records';
 import type {
   ToolStyleTarget,
   CollectionMode,
   DisplaySettings,
-  DisplayStyle,
+  AnnotationDisplayStyle,
+  StyleByRepresentation,
   DisplayTarget,
   ScopeKind,
-  ScopeResolver,
-  TargetSettings,
+  DisplaySnapshot,
+  DisplayScope,
+  SegmentationTarget,
   DisplayRepresentation,
-  RepresentationStyles,
   StyleTarget,
 } from './types';
 
 type Viewport = Types.IViewport;
-type Settings = Omit<DisplaySettings, 'overrides'> & {
+// Internal patches are heterogeneous. Validate each target and renderer
+// before storing it. Public setters and snapshots use their specific types.
+export type StyleFields = AnnotationDisplayStyle &
+  StyleByRepresentation['Labelmap'] &
+  StyleByRepresentation['Contour'];
+type RepresentationStyles = Partial<
+  Record<DisplayRepresentation, StyleFields | null>
+>;
+type TargetSettings = {
+  target: DisplayTarget | ToolStyleTarget;
+  visible?: boolean | null;
+  style?: StyleFields | null;
+  styles?: RepresentationStyles | null;
+  representation?: DisplayRepresentation | null;
+};
+type Patch = DisplaySettings & {
+  styles?: RepresentationStyles;
+  overrides?: readonly TargetSettings[];
+};
+type Settings = Omit<DisplaySettings, 'scope'> & {
+  scope?: ResolvedScope;
+  styles?: RepresentationStyles;
   overrides: Map<string, TargetSettings>;
 };
+let initialScope = defaultScope;
+const initialCollections = { [DEFAULT_COLLECTION]: 'edit' } as const;
 const fresh = (): Settings => ({ overrides: new Map() });
-const initial = {
-  collections: { [DEFAULT_COLLECTION]: 'edit' as const },
-  scope: {
-    measurement: ['displaySet', 'dimensionGroup'],
-    contour: ['dimensionGroup'],
-    labelmap: ['dimensionGroup'],
-  },
-  renderInactiveSegmentations: true,
-};
+
+/** Initialization is the only point at which an app chooses starting rules. */
+export function initializeScope(scope?: DisplayScope) {
+  initialScope =
+    scope === undefined
+      ? defaultScope
+      : resolveScope(defaultScope, copy(scope));
+}
+
 let shared = fresh();
-const highlights = new WeakMap<Entry, WeakMap<Viewport, DisplayStyle>>();
+const highlights = new WeakMap<Entry, WeakMap<Viewport, StyleFields>>();
 
 /** Animation frames are local to the renderer. They never change a saved
  * presentation, another viewport, or the style a panel is editing. */
 export function setHighlight(
   viewport: Viewport,
   target: DisplayTarget,
-  style: DisplayStyle | null
+  style: StyleFields | null
 ) {
+  outsideBatch();
   const entry = getEntry(target);
   if (!entry) return false;
   let panes = highlights.get(entry);
   if (style === null) {
     if (!panes?.delete(viewport)) return false;
   } else {
-    checkStyle(style);
+    if (target.segmentIndex !== undefined) checkSegmentStyle(style);
+    checkStyle(style, undefined, target);
     if (!panes) highlights.set(entry, (panes = new WeakMap()));
     panes.set(viewport, copy(style));
   }
@@ -72,42 +108,19 @@ export function setHighlight(
 }
 let locals = new WeakMap<Viewport, Settings>();
 const live = new Set<WeakRef<Settings>>();
-const keys = new Map<string, { resolver: ScopeResolver }>();
-
-export function addScopeKey(name: string, resolver: ScopeResolver): () => void {
-  assertId(name);
-  if (
-    name === 'displaySet' ||
-    name === 'dimensionGroup' ||
-    keys.has(name) ||
-    typeof resolver !== 'function'
-  ) {
-    throw new Error('Invalid or duplicate scope key ' + name);
-  }
-  const registration = { resolver };
-  keys.set(name, registration);
-  displayChanged();
-  return () => {
-    if (keys.get(name) === registration) {
-      keys.delete(name);
-      displayChanged();
-    }
-  };
-}
-
-export function scopeResolver(key: string) {
-  return keys.get(key)?.resolver;
-}
-
 function settings(viewport?: Viewport): Settings {
   if (!viewport) return shared;
   let store = locals.get(viewport);
   if (!store) {
-    store = fresh();
+    store = { ...fresh(), scope: copy(initialScope) };
     locals.set(viewport, store);
     live.add(new WeakRef(store));
   }
   return store;
+}
+
+export function initializePane(viewport: Viewport) {
+  settings(viewport);
 }
 
 function eachStore(fn: (store: Settings) => void) {
@@ -164,37 +177,44 @@ export function releaseSettings(viewport: Viewport) {
 export function resetSettings() {
   shared = fresh();
   locals = new WeakMap();
-  keys.clear();
+  clearScopeKeys();
+  initialScope = defaultScope;
   live.clear();
 }
 
 export function collections(
   viewport?: Viewport
 ): Readonly<Record<string, CollectionMode>> {
-  return (
-    locals.get(viewport)?.collections ??
-    shared.collections ??
-    initial.collections
-  );
+  return locals.get(viewport)?.collections ?? initialCollections;
 }
 
-export function modeFor(viewport: Viewport, id: string): CollectionMode {
+export function modeFor(
+  viewport: Viewport,
+  id: string
+): CollectionMode | undefined {
   const map = collections(viewport);
-  return Object.hasOwn(map, id) ? map[id] : (map['*'] ?? 'hidden');
+  return Object.hasOwn(map, id) ? map[id] : map['*'];
+}
+
+export function editing(viewport: Viewport) {
+  return locals.get(viewport)?.editing ?? true;
 }
 
 /** Recheck access without depending on a transient render or an eye change. */
 export function canContinueEdit(viewport: Viewport | undefined, entry: Entry) {
   return (
-    (!viewport || modeFor(viewport, entry.collectionId) === 'edit') &&
+    (!viewport ||
+      (editing(viewport) &&
+        modeFor(viewport, entry.collectionId) === 'edit')) &&
     checkWrite(entry).allowed
   );
 }
 
 export function destination(viewport?: Viewport): string | undefined {
   const map = collections(viewport);
-  const explicit = locals.get(viewport)?.drawTo ?? shared.drawTo;
-  if (explicit && modeFor(viewport, explicit) === 'edit') return explicit;
+  const explicit = locals.get(viewport)?.drawTo;
+  if (explicit)
+    return modeFor(viewport, explicit) === 'edit' ? explicit : undefined;
   if (modeFor(viewport, DEFAULT_COLLECTION) === 'edit')
     return DEFAULT_COLLECTION;
   const editable = Object.keys(map).filter(
@@ -203,48 +223,38 @@ export function destination(viewport?: Viewport): string | undefined {
   return editable.length === 1 && map['*'] !== 'edit' ? editable[0] : undefined;
 }
 
-export function scopeFor(
-  viewport: Viewport,
-  kind: ScopeKind
-): readonly string[] {
-  return (
-    locals.get(viewport)?.scope?.[kind] ??
-    shared.scope?.[kind] ??
-    initial.scope[kind]
-  );
+export function scopeFor(viewport: Viewport, kind: ScopeKind) {
+  return (locals.get(viewport)?.scope ?? initialScope)[kind];
 }
-
+export function whereFor(viewport: Viewport) {
+  return (locals.get(viewport)?.scope ?? initialScope).where;
+}
 export function activeId(viewport?: Viewport) {
-  return (
-    locals.get(viewport)?.activeSegmentationId ?? shared.activeSegmentationId
-  );
+  return locals.get(viewport)?.activeSegmentationId;
 }
-
 export function renderInactive(viewport: Viewport) {
-  return (
-    locals.get(viewport)?.renderInactiveSegmentations ??
-    shared.renderInactiveSegmentations ??
-    initial.renderInactiveSegmentations
-  );
+  return locals.get(viewport)?.renderInactiveSegmentations ?? true;
 }
 
 export function preferredRepresentation(viewport: Viewport, entry?: Entry) {
   const local = locals.get(viewport);
   return (local?.overrides.get(entry?.key)?.representation ??
-    local?.representation ??
-    shared.overrides.get(entry?.key)?.representation ??
-    shared.representation) as SegmentationRepresentations;
+    local?.defaultRepresentation ??
+    shared.overrides.get(entry?.key)
+      ?.representation) as SegmentationRepresentations;
 }
 
 /** Seed a legacy import once. Presentation lives only in the override map. */
 export function initialEye(entry: Entry, visible: boolean) {
-  if (visible !== false || shared.overrides.get(entry.key)?.visible != null)
+  if (visible == null || shared.overrides.get(entry.key)?.visible != null)
     return;
-  patchOverride(shared, { target: entry.target, visible: false });
+  patchOverride(shared, { target: entry.target, visible });
 }
 
-const eyeListeners = new Set<() => void>();
-export function onSharedEyesChanged(listener: () => void) {
+const eyeListeners = new Set<(entries: Iterable<Entry>) => void>();
+export function onSharedEyesChanged(
+  listener: (entries: Iterable<Entry>) => void
+) {
   eyeListeners.add(listener);
 }
 
@@ -263,7 +273,7 @@ export function eyesOpen(viewport: Viewport, entry: Entry) {
   return true;
 }
 
-function defaultStyle(kind: DisplayRepresentation): DisplayStyle {
+function defaultStyle(kind: DisplayRepresentation): StyleFields {
   if (kind === 'Labelmap') return getDefaultLabelmapConfig();
   if (kind === 'Contour') return getDefaultContourConfig();
   return {};
@@ -276,8 +286,26 @@ export function styleFor(
   entry?: Entry,
   kind?: DisplayRepresentation,
   rendering = true
-): DisplayStyle {
-  const result: DisplayStyle = { ...defaultStyle(kind) };
+): StyleFields {
+  const result: StyleFields = { ...defaultStyle(kind) };
+  function inherit(style?: StyleFields) {
+    if (!style) return;
+    // A collection can set a shared color, an SR dash pattern and labelmap
+    // opacity at the same time. Do not pass a sibling renderer's settings on.
+    for (const field of Object.keys(style)) {
+      if (kind) {
+        if (!supported[kind].includes(field)) continue;
+      } else if (entry?.target.annotationUID) {
+        if (field !== 'color' && segmentationFields.has(field)) continue;
+      } else if (
+        entry?.target.segmentationId &&
+        !segmentationFields.has(field)
+      ) {
+        continue;
+      }
+      result[field] = style[field];
+    }
+  }
   const chain = entry ? lineage(entry).reverse() : [];
   for (const store of [shared, locals.get(viewport)]) {
     if (!store) continue;
@@ -286,12 +314,12 @@ export function styleFor(
     for (const { key } of chain) {
       const override = store.overrides.get(key);
       if (!override) continue;
-      Object.assign(result, override.style, kind && override.styles?.[kind]);
+      inherit(override.style);
+      if (kind) Object.assign(result, override.styles?.[kind]);
     }
   }
   if (rendering)
-    for (const item of chain)
-      Object.assign(result, highlights.get(item)?.get(viewport));
+    for (const item of chain) inherit(highlights.get(item)?.get(viewport));
   return result;
 }
 
@@ -330,6 +358,12 @@ function copy<T>(value: T): T {
       if (
         typeof v === 'function' ||
         typeof v === 'symbol' ||
+        // JSON.stringify silently turns a Map or Set into an empty object.
+        // In a source scope that would accidentally remove all constraints.
+        (v !== null &&
+          typeof v === 'object' &&
+          !Array.isArray(v) &&
+          Object.prototype.toString.call(v) !== '[object Object]') ||
         (typeof v === 'number' && !Number.isFinite(v))
       ) {
         throw new Error('Display settings must be JSON data');
@@ -339,20 +373,109 @@ function copy<T>(value: T): T {
   );
 }
 
-function checkStyle(style: DisplayStyle) {
-  if (
-    style != null &&
-    (typeof style !== 'object' ||
-      Array.isArray(style) ||
-      Object.keys(style).some(
-        (key) =>
-          /^(?:visibility|locked|readOnly)(?:$|[A-Z])/.test(key) ||
-          ['__proto__', 'prototype', 'constructor'].includes(key)
-      ))
-  ) {
-    throw new Error(
-      'Expected a display style without visibility or access settings'
-    );
+const commonFields = [
+  'color',
+  'renderOutline',
+  'outlineWidth',
+  'outlineOpacity',
+  'renderFill',
+  'fillAlpha',
+  'renderOutlineInactive',
+  'outlineWidthInactive',
+  'outlineOpacityInactive',
+  'renderFillInactive',
+  'fillAlphaInactive',
+  'activeSegmentOutlineWidthDelta',
+];
+const labelmapFields = [
+  ...commonFields,
+  'blendMode',
+  'useSliceRendering',
+  'smoothEdges',
+];
+const contourFields = [
+  ...commonFields,
+  'outlineDash',
+  'outlineDashInactive',
+  'outlineWidthAutoGenerated',
+  'outlineDashAutoGenerated',
+  'fillAlphaAutoGenerated',
+];
+const segmentationFields = new Set([...labelmapFields, ...contourFields]);
+const supported = {
+  Labelmap: labelmapFields,
+  Contour: contourFields,
+  Surface: ['color'],
+};
+
+function checkSegmentStyle(style?: StyleFields | null) {
+  if (!style) return;
+  for (const key of ['smoothEdges', 'blendMode', 'useSliceRendering']) {
+    if (style[key] !== undefined)
+      throw new Error('Set ' + key + ' on the whole labelmap');
+  }
+}
+
+function checkStyle(
+  style: StyleFields,
+  kind?: DisplayRepresentation,
+  target?: DisplayTarget | ToolStyleTarget
+) {
+  if (style == null) return;
+  if (typeof style !== 'object' || Array.isArray(style))
+    throw new Error('Expected a display style');
+  for (const [key, value] of Object.entries(style)) {
+    assertId(key);
+    if (/^(?:visibility|locked|readOnly)(?:$|[A-Z])/.test(key))
+      throw new Error(
+        'Expected a display style without visibility or access settings'
+      );
+    const annotation =
+      target &&
+      ('toolName' in target ||
+        !!target.annotationUID ||
+        (!!target.collectionId && !segmentationFields.has(key)));
+    // Custom annotation tools may add fields. Renderer-specific fields
+    // always require a matching segmentation or representation.
+    if (annotation && key !== 'color' && segmentationFields.has(key))
+      throw new Error('Invalid annotation style ' + key);
+    if (
+      kind
+        ? !supported[kind].includes(key)
+        : !annotation && !segmentationFields.has(key)
+    )
+      throw new Error('Invalid ' + (kind ?? 'segmentation') + ' style ' + key);
+    if (key === 'color') {
+      if (
+        !(
+          typeof value === 'string' &&
+          ((annotation && !target.collectionId) || parseColor(value))
+        ) &&
+        !(
+          Array.isArray(value) &&
+          [3, 4].includes(value.length) &&
+          value.every(
+            (channel) =>
+              Number.isFinite(channel) && channel >= 0 && channel <= 255
+          )
+        )
+      )
+        throw new Error('Expected CSS color or RGB(A) values');
+    } else if (!annotation) {
+      if (
+        key.startsWith('render') ||
+        key === 'useSliceRendering' ||
+        key === 'smoothEdges'
+      ) {
+        if (typeof value !== 'boolean')
+          throw new Error('Expected a boolean for ' + key);
+      } else if (key.startsWith('outlineDash')) {
+        if (typeof value !== 'string')
+          throw new Error('Expected a dash pattern');
+      } else if (typeof value !== 'number' || !Number.isFinite(value)) {
+        throw new Error('Expected a finite number for ' + key);
+      }
+    }
   }
 }
 
@@ -365,7 +488,7 @@ function mergeStyles(
   checkFields(patch, Object.values(SegmentationRepresentations));
   const styles = { ...previous };
   for (const [kind, style] of Object.entries(patch)) {
-    checkStyle(style);
+    checkStyle(style, kind as DisplayRepresentation);
     if (style == null) delete styles[kind];
     else styles[kind] = { ...styles[kind], ...style };
   }
@@ -388,8 +511,8 @@ export function toolStyleFor(
   viewport: Viewport,
   name = '*',
   group?: string
-): DisplayStyle {
-  const result: DisplayStyle = { ...defaultToolStyle };
+): StyleFields {
+  const result: StyleFields = { ...defaultToolStyle };
   for (const store of [shared, locals.get(viewport)]) {
     if (!store?.overrides.size) continue;
     const apply = (tool: string, id?: string) => {
@@ -432,12 +555,18 @@ function patchOverride(store: Settings, patch: TargetSettings) {
   checkBoolean(patch.visible);
   checkRepresentation(representation);
   if (
-    representation &&
+    representation !== undefined &&
     (!target.segmentationId || target.segmentIndex !== undefined)
   ) {
     throw new Error('Choose a representation on a segmentation');
   }
-  checkStyle(style);
+  if (target.annotationUID && patch.styles != null)
+    throw new Error('An annotation style does not select a representation');
+  if (target.segmentIndex !== undefined) {
+    checkSegmentStyle(style);
+    checkSegmentStyle(patch.styles?.Labelmap);
+  }
+  checkStyle(style, undefined, target);
   const previous = store.overrides.get(key);
   const next = { ...previous, ...patch };
   if (style) next.style = { ...previous?.style, ...style };
@@ -475,119 +604,197 @@ function sameValue(a: unknown, b: unknown): boolean {
   );
 }
 
-function sameSettings(current: Settings, next: Settings) {
-  if (current.overrides.size !== next.overrides.size) return false;
-  for (const [id, value] of next.overrides) {
-    if (!sameValue(value, current.overrides.get(id))) return false;
-  }
-  return fields.every(
-    (key) => key === 'overrides' || sameValue(current[key], next[key])
-  );
-}
-
-const fields = [
-  'styles',
+const options = [
+  'editing',
+  'scope',
   'collections',
   'drawTo',
-  'scope',
-  'representation',
+  'defaultRepresentation',
   'activeSegmentationId',
   'renderInactiveSegmentations',
-  'overrides',
 ];
+const fields = [...options, 'styles', 'overrides'];
 
-export function configure(
-  viewport: Viewport,
-  input: DisplaySettings,
-  replace = false
-) {
-  checkFields(input, fields);
+type Command = {
+  viewport?: Viewport;
+  action: 'configure' | 'restore' | 'items' | 'resetStyles';
+  input: Patch;
+};
+
+function applyOptions(next: Settings, input: DisplaySettings) {
   const {
     collections: map,
     drawTo,
+    activeSegmentationId,
+    defaultRepresentation,
+    renderInactiveSegmentations,
+    editing,
     scope,
-    styles,
-    overrides,
-    ...rest
-  } = copy(input);
-  const store = settings(viewport);
-  const next = replace
-    ? fresh()
-    : { ...store, overrides: new Map(store.overrides) };
-  if (styles !== undefined) next.styles = mergeStyles(next.styles, styles);
-  if (map != null) {
-    if (typeof map !== 'object' || Array.isArray(map))
+  } = input;
+  if (map !== undefined) {
+    if (!map || typeof map !== 'object' || Array.isArray(map))
       throw new Error('Expected a collection map');
     for (const [id, mode] of Object.entries(map)) {
       if (id !== '*') assertId(id);
-      if (!['view', 'edit', 'hidden'].includes(mode))
+      if (mode !== 'edit' && mode !== 'view')
         throw new Error('Unknown collection mode ' + mode);
     }
+    next.collections = map;
   }
-  if (map !== undefined) next.collections = map;
-  if (drawTo != null) assertId(drawTo);
-  if (drawTo !== undefined) next.drawTo = drawTo;
-  if (scope === null) delete next.scope;
-  if (scope != null) {
-    checkFields(scope, Object.keys(initial.scope));
-    next.scope = { ...next.scope };
-    for (const [kind, list] of Object.entries(scope)) {
-      if (list === null) {
-        delete next.scope[kind];
-        continue;
+  if (scope !== undefined)
+    next.scope = resolveScope(next.scope ?? initialScope, scope);
+  if (drawTo !== undefined) next.drawTo = assertId(drawTo);
+  if (activeSegmentationId !== undefined)
+    next.activeSegmentationId = assertId(activeSegmentationId);
+  if (defaultRepresentation !== undefined) {
+    if (defaultRepresentation === null)
+      throw new Error('Expected a representation');
+    checkRepresentation(defaultRepresentation);
+    next.defaultRepresentation = defaultRepresentation;
+  }
+  if (editing !== undefined) {
+    if (typeof editing !== 'boolean') throw new Error('Expected a boolean');
+    next.editing = editing;
+  }
+  if (renderInactiveSegmentations !== undefined) {
+    if (typeof renderInactiveSegmentations !== 'boolean')
+      throw new Error('Expected a boolean');
+    next.renderInactiveSegmentations = renderInactiveSegmentations;
+  }
+}
+
+// A plan stores changed rows only. A single eye change on a large reading
+// must not copy or compare every other override in the map.
+function planSettings(viewport: Viewport, commands: readonly Command[]) {
+  const store = settings(viewport);
+  let next: Settings = { ...store, overrides: new Map() };
+  const touched = new Set<string>();
+  function patch(change: TargetSettings) {
+    const { target } = change;
+    const key =
+      'toolName' in target
+        ? toolKey(target.toolName, target.toolGroupId)
+        : targetKey(target);
+    if (!touched.has(key)) {
+      touched.add(key);
+      const previous = store.overrides.get(key);
+      if (previous) next.overrides.set(key, previous);
+    }
+    patchOverride(next, change);
+  }
+  for (const { action, input } of commands) {
+    if (action === 'restore') {
+      next = { ...fresh(), scope: copy(initialScope) };
+      for (const key of store.overrides.keys()) touched.add(key);
+    }
+    if (action === 'resetStyles') {
+      delete next.styles;
+      const keys = new Set([
+        ...store.overrides.keys(),
+        ...next.overrides.keys(),
+      ]);
+      for (const key of keys) {
+        const row = (touched.has(key) ? next : store).overrides.get(key);
+        if (row?.style || row?.styles)
+          patch({ target: row.target, style: null, styles: null });
       }
-      if (!Array.isArray(list))
-        throw new Error('Expected a list of scope keys for ' + kind);
-      for (const key of list) {
-        if (
-          key !== 'displaySet' &&
-          key !== 'dimensionGroup' &&
-          !keys.has(key)
-        ) {
-          throw new Error('Unknown scope key ' + key);
-        }
-      }
-      next.scope[kind] = [...new Set(list)];
+      continue;
+    }
+    if (action !== 'items') {
+      checkFields(input, action === 'restore' ? fields : options);
+      applyOptions(next, input);
+    }
+    if (input.styles !== undefined)
+      next.styles = mergeStyles(next.styles, input.styles);
+    if (input.overrides !== undefined) {
+      if (!Array.isArray(input.overrides))
+        throw new Error('Expected a list of target settings');
+      for (const change of input.overrides) patch(change);
     }
   }
-  if (rest.activeSegmentationId != null) assertId(rest.activeSegmentationId);
-  checkBoolean(rest.renderInactiveSegmentations);
-  checkRepresentation(rest.representation);
-  Object.assign(next, rest);
-  if (overrides === null) next.overrides.clear();
-  if (overrides != null) {
-    if (!Array.isArray(overrides))
-      throw new Error('Expected a list of target settings');
-    for (const patch of overrides) patchOverride(next, patch);
+  const changes = [...touched].filter(
+    (key) => !sameValue(store.overrides.get(key), next.overrides.get(key))
+  );
+  const fieldsChanged = fields.filter(
+    (field) => field !== 'overrides' && !sameValue(store[field], next[field])
+  );
+  if (!changes.length && !fieldsChanged.length) return;
+  return {
+    viewport,
+    access: fieldsChanged.some((key) =>
+      ['collections', 'editing', 'scope', 'activeSegmentationId'].includes(key)
+    ),
+    apply(eyes: Set<Entry>) {
+      for (const key of fieldsChanged) {
+        if (next[key] === undefined) delete store[key];
+        else store[key] = next[key];
+      }
+      if (fieldsChanged.includes('collections')) {
+        for (const id of Object.keys(next.collections ?? {}))
+          if (id !== '*') collection(id);
+      }
+      for (const key of changes) {
+        const row = next.overrides.get(key);
+        const old = store.overrides.get(key);
+        if (!viewport && old?.visible !== row?.visible) {
+          const entry = getEntry((row ?? old).target as DisplayTarget);
+          if (entry?.target.annotationUID) eyes.add(entry);
+        }
+        if (row) store.overrides.set(key, row);
+        else store.overrides.delete(key);
+      }
+    },
+  };
+}
+
+function prepareSettings(commands: readonly Command[]): Prepared {
+  const byViewport = new Map<Viewport, Command[]>();
+  for (const command of commands) {
+    const { viewport } = command;
+    if (viewport && released(viewport)) return { ok: false, reason: 'view' };
+    const list = byViewport.get(viewport) ?? [];
+    list.push(command);
+    byViewport.set(viewport, list);
   }
-  for (const key of fields) {
-    if (next[key] == null) delete next[key];
-  }
-  if (sameSettings(store, next)) return;
-  // Commit only after validating the entire patch.
-  for (const id of Object.keys(map ?? {})) {
-    if (id !== '*') collection(id);
-  }
-  const access = !sameValue(store.collections, next.collections);
-  for (const key of fields) delete store[key];
-  Object.assign(store, next);
-  if (access) accessChanged();
-  if (!viewport && (replace || overrides !== undefined)) {
-    for (const listener of eyeListeners) listener();
-  }
-  displayChanged(viewport);
+  const plans = Array.from(byViewport, ([viewport, list]) =>
+    planSettings(viewport, list)
+  ).filter(Boolean);
+  return {
+    ok: true,
+    commit() {
+      if (!plans.length) return false;
+      const eyes = new Set<Entry>();
+      for (const plan of plans) plan.apply(eyes);
+      if (plans.some((plan) => plan.access)) accessChanged();
+      if (eyes.size) for (const listener of eyeListeners) listener(eyes);
+      if (plans.some((plan) => !plan.viewport)) displayChanged();
+      else for (const { viewport } of plans) displayChanged(viewport);
+      return true;
+    },
+  };
+}
+
+function change(viewport: Viewport, action: Command['action'], input: Patch) {
+  return stage(prepareSettings, { viewport, action, input: copy(input) });
+}
+export function configure(viewport: Viewport, input: DisplaySettings) {
+  return change(viewport, 'configure', input);
+}
+export function restore(viewport: Viewport, input: DisplaySnapshot) {
+  return change(viewport, 'restore', input);
 }
 
 export function snapshot(
   viewport: Viewport,
-  mode: 'overrides' | 'effective' = 'overrides'
-): DisplaySettings {
+  mode?: 'effective'
+): DisplaySnapshot {
   const { overrides, ...own } = settings(viewport);
-  if (mode === 'overrides') {
+  if (mode === undefined) {
     return copy(
       overrides.size ? { ...own, overrides: [...overrides.values()] } : own
-    );
+    ) as DisplaySnapshot;
   }
+  if (mode !== 'effective') throw new Error('Unknown display snapshot mode');
   const effective = new Map<string, TargetSettings>();
   for (const [key, value] of shared.overrides) effective.set(key, value);
   for (const [key, value] of overrides) {
@@ -609,20 +816,17 @@ export function snapshot(
       visible: eye(viewport, entry),
     });
   }
-  return copy({
+  return copy<Patch>({
     styles: mergeStyles(shared.styles, own.styles),
     collections: collections(viewport),
-    drawTo: destination(viewport),
-    scope: {
-      measurement: scopeFor(viewport, 'measurement'),
-      contour: scopeFor(viewport, 'contour'),
-      labelmap: scopeFor(viewport, 'labelmap'),
-    },
-    representation: preferredRepresentation(viewport),
+    drawTo: own.drawTo,
+    scope: own.scope,
+    editing: editing(viewport),
+    defaultRepresentation: own.defaultRepresentation,
     activeSegmentationId: activeId(viewport),
     renderInactiveSegmentations: renderInactive(viewport),
     overrides: [...effective.values()],
-  });
+  }) as DisplaySnapshot;
 }
 
 export function setVisible(
@@ -631,17 +835,8 @@ export function setVisible(
   visible: boolean | null
 ) {
   const list = Array.isArray(targets) ? targets : [targets];
-  const store = viewport ? locals.get(viewport) : shared;
-  if (
-    list.every((target) => {
-      const local = store?.overrides.get(targetKey(target))?.visible;
-      return visible == null
-        ? local == null
-        : (local ?? (viewport ? undefined : true)) === visible;
-    })
-  )
-    return;
-  configure(viewport, {
+  if (visible === undefined) throw new Error('Expected a visibility choice');
+  return change(viewport, 'items', {
     overrides: list.map((target) => ({ target, visible })),
   });
 }
@@ -649,16 +844,20 @@ export function setVisible(
 export function setStyle(
   viewport: Viewport,
   target: StyleTarget,
-  style: DisplayStyle | null,
+  style: StyleFields | null,
   kind?: DisplayRepresentation
 ) {
+  if (style === undefined) throw new Error('Expected a style');
   if (typeof target === 'string') {
-    configure(viewport, { styles: { [target]: style } });
+    checkRepresentation(target);
+    if (kind !== undefined)
+      throw new Error('Specify a representation only once');
+    return change(viewport, 'items', { styles: { [target]: style } });
   } else {
     const patch = kind
       ? { target, styles: { [kind]: style } }
       : { target, style };
-    configure(viewport, { overrides: [patch] });
+    return change(viewport, 'items', { overrides: [patch] });
   }
 }
 
@@ -677,13 +876,20 @@ export function getStyle(
     if (kind) throw new Error('A tool style does not select a representation');
     return copy(toolStyleFor(viewport, target.toolName, target.toolGroupId));
   }
+  if (kind && target.annotationUID)
+    throw new Error('An annotation style does not select a representation');
   return copy(styleFor(viewport, getEntry(target), kind, false));
 }
 
 export function resetStyles(viewport: Viewport) {
-  const store = settings(viewport);
-  const overrides = Array.from(store.overrides.values())
-    .filter((item) => item.style || item.styles)
-    .map(({ target }) => ({ target, style: null, styles: null }));
-  configure(viewport, { styles: null, overrides });
+  return change(viewport, 'resetStyles', {});
+}
+export function setRepresentation(
+  viewport: Viewport,
+  target: SegmentationTarget,
+  representation: DisplayRepresentation | null
+) {
+  if (representation === undefined)
+    throw new Error('Expected a representation');
+  return change(viewport, 'items', { overrides: [{ target, representation }] });
 }

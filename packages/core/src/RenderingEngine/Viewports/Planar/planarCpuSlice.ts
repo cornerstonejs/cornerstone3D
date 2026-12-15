@@ -720,30 +720,31 @@ export class PlanarSliceSampler {
   ): PlanarCpuSlice | undefined {
     const { current, fine } = this;
 
-    if (!camera?.viewPlaneNormal) {
-      return;
-    }
-
-    const inputs = resolveSlabStep(
-      volume,
-      camera.viewPlaneNormal as Point3,
-      requestedInputs
-    );
-
     if (
+      !camera?.viewPlaneNormal ||
       !current ||
       !screen ||
       current.generation !== this.generation ||
+      !isSameCutPlane(current.geometry, screen)
+    ) {
+      return;
+    }
+
+    // Match getSliceRequest exactly. A Float32 camera normal can differ
+    // slightly from the normalized cut, which changes the slab spacing.
+    const normal = current.geometry.zDirection;
+    const inputs = resolveSlabStep(volume, normal, requestedInputs);
+
+    if (
       !isSameInputs(current.slice.sampledFor, inputs) ||
       !needsScreenGridSample(
         volume,
-        camera.viewPlaneNormal,
+        normal,
         inputs,
         this.enlargesColours,
         current.slice,
         this.canFilterFloatTextures
-      ) ||
-      !isSameCutPlane(current.geometry, screen)
+      )
     ) {
       return;
     }
@@ -829,26 +830,25 @@ export class PlanarSliceSampler {
       return false;
     }
 
-    const inputs = resolveSlabStep(
-      volume,
-      camera.viewPlaneNormal as Point3,
-      requestedInputs
-    );
-
-    if (!isSameInputs(current.slice.sampledFor, inputs)) {
-      return false;
-    }
-
     const geometry = getSliceGeometry(
       volume,
       camera,
-      inputs,
+      requestedInputs,
       this.maxSliceSize
     );
 
+    if (!geometry || !isSameDirections(current.geometry, geometry)) {
+      return false;
+    }
+
+    const inputs = resolveSlabStep(
+      volume,
+      geometry.zDirection,
+      requestedInputs
+    );
+
     if (
-      !geometry ||
-      !isSameDirections(current.geometry, geometry) ||
+      !isSameInputs(current.slice.sampledFor, inputs) ||
       this.find(geometry, inputs) ||
       getSampleCount(volume, geometry, inputs) > MAX_PREFETCH_SLICE_SAMPLES ||
       !this.hasArrivedFrame(volume, geometry, inputs)

@@ -62,9 +62,6 @@ const viewportGrid = document.createElement('div');
 viewportGrid.style.display = 'flex';
 viewportGrid.style.flexDirection = 'row';
 
-viewportGrid.addEventListener('dragover', handleDragOver, false);
-viewportGrid.addEventListener('drop', handleFileSelect, false);
-
 const element1 = document.createElement('div');
 element1.style.width = size;
 element1.style.height = size;
@@ -194,6 +191,8 @@ addButtonToToolbar({
       studyInstanceUID: configSeg.StudyInstanceUID,
       seriesInstanceUID: configSeg.SeriesInstanceUID,
       sopInstanceUID: configSeg.SOPInstanceUID,
+      mediaTypes: undefined,
+      request: undefined,
     });
 
     await loadSegmentation(arrayBuffer, state);

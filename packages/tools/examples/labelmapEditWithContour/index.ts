@@ -1,10 +1,5 @@
 import type { PlanarViewport, Types } from '@cornerstonejs/core';
-import {
-  RenderingEngine,
-  Enums,
-  volumeLoader,
-  getEnabledElement,
-} from '@cornerstonejs/core';
+import { RenderingEngine, Enums, volumeLoader } from '@cornerstonejs/core';
 import {
   initDemo,
   createImageIdsAndCacheMetaData,
@@ -235,24 +230,18 @@ async function run() {
   // Render the image
   renderingEngine.render();
 
-  elements.forEach((element) =>
-    element.addEventListener(csToolsEnums.Events.KEY_DOWN, (evt) => {
-      const { key, element } = evt.detail;
-      const { viewport } = getEnabledElement(element);
-      if (key === 'Escape') {
-        cornerstoneTools.display.forViewport(viewport).cancel();
-      } else if (key === 'Enter') {
-        cornerstoneTools.BrushTool.viewportContoursToLabelmap(viewport, {
-          annotationFilter: (annotations) =>
-            annotations.filter(
-              (item) =>
-                item.metadata.toolName ===
-                cornerstoneTools.LabelMapEditWithContourTool.toolName
-            ),
-        });
-      }
-    })
-  );
+  cornerstoneTools.hotkeys.bind(content, {
+    ...cornerstoneTools.hotkeys.defaults,
+    Enter: ({ viewport }) =>
+      cornerstoneTools.BrushTool.viewportContoursToLabelmap(viewport, {
+        annotationFilter: (annotations) =>
+          annotations.filter(
+            (item) =>
+              item.metadata.toolName ===
+              cornerstoneTools.LabelMapEditWithContourTool.toolName
+          ),
+      }),
+  });
 }
 
 run();

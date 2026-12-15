@@ -1,0 +1,417 @@
+---
+id: display-migration
+title: Migrate a viewer from 5.x
+summary: Check imports, counts, panel actions, protected data, contour holes, keyboard shortcuts and exports.
+---
+
+# Migrate a viewer from 5.x
+
+Start with the [upgrade steps](./4-upgrade-step-by-step.md#the-codemod).
+Run the viewer with a study that has two related series, an imported report
+and an editable segmentation. Compare the result with 5.x before accepting
+the migration. A successful build can still leave a panel empty or an
+export incomplete.
+
+## Same name, changed behavior
+
+Each check below can be run in that viewer. The
+[example migration](#try-the-example-viewer) exercises several of these
+changes together.
+
+| API | 5.x | 6.0 | Migration and check |
+| --- | --- | --- | --- |
+| `annotation.state.addAnnotation` | Adding by frame could fire one event per matching tool-group viewport. The default manager could append the same UID twice. | One `ANNOTATION_ADDED` per addition. A duplicate UID throws before insertion. | [Subscribe to both events](#import-without-duplicate-rows). Open a second pane, add once and expect one row. Retry the UID and expect the original record to remain. |
+| `LengthTool.hydrate` | Callers often used the event and ignored the return value. | Read `result?.annotationUID` on the returned annotation. Other tools have their own signatures. | [Hydrate in a live viewport](#import-without-duplicate-rows). Compare the ID with the event and check both origin IDs. |
+| `annotation.state.getAllAnnotations` | An annotation could represent one hole. Tool guides could appear in state. | One region includes its holes. Temporary guides and projected cuts do not count as stored findings. | [Import a region with two holes](#convert-a-contour-with-holes). Expect one row and two inner boundaries. |
+| `annotation.state.removeAnnotation`, `segmentation.removeSegment`, `removeSegmentation`, `segmentation.helpers.clearSegmentValue` | Code could delete locked data. | A protected record or affected child can block the operation. | [Check the result](#delete-restore-or-close-a-study). Lock a segment and try to delete the segmentation. Expect `false` and the original data. |
+| `annotation.state.removeAllAnnotations`, `segmentation.removeAllSegmentations` | Bulk cleanup could remove locked entries. | These release data, including protected data, and retire history that depends on it. | Use only for teardown. Make an independent edit in the other store first. Its Undo must still work. |
+| `segmentation.addSegmentations` | An application installed each representation on each pane. | Registering data makes it available to compatible panes. Each pane chooses one representation per segmentation. | Switch one pane to `'Contour'`. The other pane keeps its labelmap. To compare them use [two panes](./6-display-layer.md#add-the-data-once). |
+| `annotation.state.getAnnotation` | A contour's child UIDs could point to cutouts. | Lookup uses the region owner. A legacy hole UID is absent. | Keep the import mapping if a report references old child UIDs. [Inspect every ring](#convert-a-contour-with-holes) in the export. |
+| `ToolGroup.setToolActive` | Some tools supplied their own Z and Y actions. | Activating a tool supplies no application-wide undo shortcuts. | [Bind once per viewer](./6-display-layer.md#connect-navigation-and-input) or keep the application's commands. Activate two tools and verify one keystroke consumes one edit. |
+
+**Other differences to check.** A 5.x volume pane could show a CT Length
+on a PET-only pane in the same frame. [The default scope](./6-display-layer.md#choose-what-travels-between-panes)
+now checks the annotation source and dimension group. For a 3D surface,
+a different frame of reference also prevents display. Transform the
+geometry into the displayed frame before registering it. Never fix a
+coordinate mismatch by changing the frame UID alone.
+
+### Other retained calls to check
+
+| 5.x pattern | 6.0 behavior and check |
+| --- | --- |
+| Read a missing annotation or parent and immediately use its fields | Guard `getAnnotation` and `getParentAnnotation`. Both can return `undefined`. Verify a saved link after closing a reading. |
+| Use `annotation.selection.deselectAnnotation` with one UID | One UID still works. You can also pass an array. Check that other selected rows stay selected. |
+| Ignore `segmentation.addSegmentations`, `updateSegmentations` or `addRepresentationData` results | Check the returned boolean before updating a panel. Attempt a protected edit and verify the old data remains. A duplicate segmentation ID throws. |
+| Start a stack/volume labelmap conversion and assume success | Await `segmentation.helpers.convertStackToVolumeLabelmap` or `convertVolumeToStackLabelmap` and check its boolean result before replacing the row. |
+| Treat `utilities.contourSegmentation.getContourHolesData` as a list of annotation links | Each cutout has a `holeId` and canvas `polyline`. The owner supplies the annotation. [Convert old links](#convert-a-contour-with-holes) and check the ring count. |
+| Assume all contour, threshold and label edits succeed | Check `false` from `utilities.setAnnotationLabel`, the `AnnotationMultiSlice` range setters, `segmentation.utilities.smoothContours`, `decimateContours`, `removeContourHoles`, `removeContourIslands`, `removeCompleteContourAnnotation` and the threshold helpers. Verify a locked edit leaves geometry unchanged. |
+| Ignore the destination of a contour operation | `copyContourSegment`, `convertContourSegmentationAnnotation`, `intersect`, `subtract`, `xor` and `segmentation.utilities.convertContourHoles` return the segment index or `false`. Check the returned index before selecting it. |
+| Read pixels from a segmentation without a pane | Pass the viewport to volume lookup, thresholds, statistics and `getUniqueSegmentIndices` when a pane can show a different phase. Check groups 10 and 20 separately. `getLabelmapImageIds` returns an array or `undefined`. |
+
+### Carry the 5.29 VOI APIs forward
+
+Use `getVOILUTState()` on a planar or volume 3D viewport for the current
+source. Supply a display set ID or volume ID to inspect one layer of a
+fusion. A missing layer returns `undefined`. The optional second argument
+on a planar viewport evaluates a proposed appearance against the image's
+defaults. It leaves the live transfer function unchanged. The result uses
+the legacy field `VOILUTFunction`. The appearance uses `voiLUTFunction`.
+
+```ts
+import { utilities, type PlanarViewport, type Types } from '@cornerstonejs/core';
+
+function checkVoi(viewport: PlanarViewport, sourceId: string, image: Types.IImage) {
+  const current = viewport.getVOILUTState(sourceId);
+  const proposed = viewport.getVOILUTState(sourceId, { useVOILUTSequence: false });
+  const { data, width, height } = utilities.renderToImageDataCPU(image);
+  return { current, proposed, data, width, height };
+}
+```
+
+The CPU utility renders the image to RGBA bytes without a canvas. It does
+not capture overlays or a viewport's camera. Check a LUT sequence, a
+zero-width window, a fractional rescale and a PET image against your 5.x
+reference. Align direct vtk.js imports with [the core dependency](./4-upgrade-step-by-step.md#direct-rendering-and-adapter-dependencies). Review imports of `dcmjs` in applications
+that work with the scoped `@dcmjs-org` packages in adapters.
+
+## Removed signatures and exports
+
+- Replace `getAnnotations(toolName, element)` and `removeAnnotations(toolName, element)`
+  with [object queries](#count-and-export-the-stored-records). Use `.length`
+  in place of `getNumberOfAnnotations`. Passing an element to **add** an
+  annotation is still supported.
+- Use the root package, `@cornerstonejs/tools/annotation` or
+  `@cornerstonejs/tools/segmentation`. Deep imports such as
+  `@cornerstonejs/tools/annotation/annotationState` and
+  `@cornerstonejs/tools/segmentation/getSegmentation` fail with
+  `ERR_PACKAGE_PATH_NOT_EXPORTED`, including in dynamic imports and re-exports.
+  Only two deeper segmentation entry points remain explicit exports,
+  `segmentation/helpers/getSegmentationActor` and
+  `segmentation/labelmapModel/labelmapPrimaryLayerFields`.
+- Replace `createAndAddContourSegmentationsFromClippedSurfaces` and
+  `computeContourData` with [explicit contour conversion](#work-with-projected-contours).
+- For the remaining replacements see [the API map](./3-api-map.md).
+  In particular, use display events for changes to presentation and
+  rendered events for completion.
+
+## Import without duplicate rows
+
+Use the UID as the row key. A batch import through `addAnnotations`,
+a snapshot restore or a segmentation contour import publishes one
+`ANNOTATIONS_ADDED` for a nonempty batch. Subscribe before importing.
+Handle removals when replacing an earlier set of records.
+
+```ts
+import { eventTarget } from '@cornerstonejs/core';
+import {
+  annotation, display, Enums, LengthTool, segmentation,
+  unload, type Types as ToolTypes,
+} from '@cornerstonejs/tools';
+
+function observeRows(upsert: (record: ToolTypes.Annotation) => void) {
+  const { ANNOTATION_ADDED, ANNOTATIONS_ADDED } = Enums.Events;
+  function single(event: Event) {
+    const { detail } = event as ToolTypes.EventTypes.AnnotationAddedEventType;
+    // A detached import can omit both origin IDs.
+    console.log(detail.viewportId, detail.renderingEngineId);
+    upsert(detail.annotation);
+  }
+  function many(event: Event) {
+    const { detail } = event as ToolTypes.EventTypes.AnnotationsAddedEventType;
+    console.log(detail.collectionIds);
+    detail.annotations.forEach(upsert);
+  }
+  eventTarget.addEventListener(ANNOTATION_ADDED, single);
+  eventTarget.addEventListener(ANNOTATIONS_ADDED, many);
+  return () => {
+    eventTarget.removeEventListener(ANNOTATION_ADDED, single);
+    eventTarget.removeEventListener(ANNOTATIONS_ADDED, many);
+  };
+}
+
+function importLength(viewport: Types.IViewport, points: Types.Point3[]) {
+  const result = LengthTool.hydrate(viewport, points, { readOnly: true });
+  return result?.annotationUID;
+}
+```
+
+There is one annotation store. Normalize your application's records
+before calling `annotation.state.addAnnotations`. Keep stable UIDs and
+validate the source metadata. A scope rule controls presentation. It
+cannot preprocess or reject every tool-created record before insertion.
+There is no replacement hook for a custom 5.x annotation manager.
+
+## Count and export the stored records
+
+Choose the extent of an export explicitly. This query includes hidden
+findings across the whole frame, even on another series or slice. Add
+`collectionId` to restrict the export to one reading. Omit unused keys.
+An explicitly missing value such as `{ collectionId: undefined }` is
+rejected to avoid widening a delete. Use `view.list` for
+a panel that follows a pane's collection and scope.
+
+```ts
+function lengths(viewport: Types.IViewport) {
+  const FrameOfReferenceUID = viewport.getFrameOfReferenceUID();
+  if (!FrameOfReferenceUID) return [];
+  const records = annotation.state.getAnnotations({
+    toolName: 'Length', FrameOfReferenceUID,
+  });
+  console.log(records.length);
+  return records;
+}
+```
+
+Draw a Length on each of two series in one frame, then a third Length
+and close its eye. A frame export should contain all three. A panel may
+show fewer. A disabled viewport or missing frame should never turn an
+intended frame export into an unrestricted query.
+
+## Hide masks and leave measurements alone
+
+A pane with `collections: {}` excludes **all** collections. It also
+excludes annotations. For a "hide masks" command, close the eyes of
+just the eligible segmentations. They remain in the panel and in state.
+
+```ts
+function masks(viewport: Types.IViewport) {
+  const view = display.forViewport(viewport);
+  return {
+    hide() {
+      view.setVisible(view.list('segmentation').map(row => row.target), false);
+    },
+    showOne(segmentationId: string, segmentIndex: number) {
+      view.setVisible([{ segmentationId }, { segmentationId, segmentIndex }], true);
+    },
+    showAll(segmentationId: string) {
+      const indices = Object.keys(
+        segmentation.state.getSegmentation(segmentationId)?.segments ?? {}
+      );
+      view.setVisible({ segmentationId }, true);
+      view.setVisible(indices.map(index => ({
+        segmentationId, segmentIndex: Number(index),
+      })), true);
+    },
+    inspect(annotationUID?: string) {
+      return annotationUID ? view.inspect({ annotationUID }) : undefined;
+    },
+  };
+}
+```
+
+Pass a valid ID before using optional chaining. An invalid target can
+throw before the call returns. `eye` is the item's own visibility switch.
+`visible` includes its parent and the pane's filters. `wouldDraw` also
+accounts for the current image and renderer. Showing one segment opens
+its parent's eye and leaves sibling eyes unchanged. Siblings whose eyes
+were already open can therefore reappear. Keep one sibling explicitly
+hidden to test this.
+
+**Style replacement.** Read `display.getStyle({ toolName: '*' })` directly.
+There is no nested `.global`. `setStyle` patches existing fields. To replace
+an override, pass `null` for that target first, then write its new fields.
+
+## Delete, restore or close a study
+
+Save and restore standalone annotations. Save the segmentation separately
+for any contours it owns. Use a user delete for an edit. A locked child can block deletion of its
+whole family. A protected match can block the entire query. Restore can
+also fail if it would replace protected data. Keep the panel in sync with
+the result and listen for `CHANGE_REFUSED` for the reason.
+
+```ts
+function deleteLength(viewport: Types.IViewport, annotationUID: string) {
+  return annotation.state.removeAnnotation(annotationUID, {
+    viewport, recordHistory: true,
+  });
+}
+
+function clearLengths(collectionId: string) {
+  const query = { collectionId, toolName: 'Length' };
+  const snapshot = annotation.state.save(query);
+  if (!annotation.state.removeAnnotations(query)) return false;
+  // The application owns this saved copy. Bulk deletion has no Undo step.
+  return () => {
+    if (!annotation.state.restore(snapshot)) {
+      console.warn('The reading could not be restored.');
+    }
+  };
+}
+
+function closeReading(collectionId: string) {
+  return unload({ collectionId });
+}
+```
+
+Use `unload` when the data's lifetime ends. It removes that reading from
+all panes, including protected data. It also retires dependent history.
+An unrelated reading keeps its Undo and Redo. Use `view.setVisible` to
+hide a drawing in one pane. Never use unload as a fallback for a refused
+user edit.
+
+## Convert a contour with holes
+
+In 5.x a hole could be a child annotation. Import the old family together
+and translate any saved references. In 6.0 the region owns the outer ring
+and every cutout. An island inside a hole is another region. Load it
+separately. Resolve missing links, independent labels or protection and
+incompatible source planes before converting.
+
+```ts
+function convert(records: ToolTypes.Annotations, oldChildUID: string) {
+  const { annotationUIDs, holes } = annotation.state.importLegacyAnnotations(records);
+  const link = holes.get(oldChildUID);
+  if (!link) return;
+  const { annotationUID, holeId } = link;
+  const region = annotation.state.getAnnotation(annotationUID)?.data.contour;
+  console.log(annotationUIDs.length, region?.holes?.length);
+  // Keep the owner UID and resolve the live handle when the user edits.
+  return {
+    cut(points: Types.Point3[]) {
+      const contour = annotation.get(annotationUID)?.contour;
+      return contour?.closed && contour.addHole(points);
+    },
+    fill() {
+      return annotation.get(annotationUID)?.contour?.fillHole(holeId);
+    },
+  };
+}
+```
+
+`addHole` takes world points and returns the new local hole ID or
+`false`. A hole has no separate row, lock, collection or eye. Export the
+outer `polyline` **and** every entry of `holes`. With an outer ring and
+two cutouts, expect one stored region, two holes and no child records.
+Delete it with `recordHistory: true` and undo once. Verify both cutouts
+in the restored region and the exported geometry. When exporting RT
+Structure Sets follow the [DICOM contour rules](https://dicom.nema.org/medical/dicom/current/output/chtml/part03/sect_C.8.8.6.html).
+The RT adapter preserves boundaries for supported contour sets.
+
+## Keep ordered lists and shared palettes in the app
+
+The same UID can appear in several app-owned lists. Decide whether Next
+stops at the last record or wraps to the first. Resolve saved UIDs against
+the store again after an unload.
+
+```ts
+function nextInList(ids: string[], current: string, wrap = false) {
+  const index = ids.indexOf(current);
+  if (index < 0) return;
+  return ids[index + 1] ?? (wrap ? ids[0] : undefined);
+}
+
+const colors = new Map<number, Types.RGB>([[1, [225, 98, 60]]]);
+
+function applyColors(segmentationIds: string[]) {
+  for (const segmentationId of segmentationIds) {
+    for (const [segmentIndex, color] of colors) {
+      segmentation.updateSegment({ segmentationId, segmentIndex }, { color });
+    }
+  }
+}
+```
+
+A segmentation stores its own colors. Changing `colors` has no effect
+until you call `applyColors` again for the editable segmentations. Use
+`view.setStyle({ segmentationId, segmentIndex }, { color })` for a pane
+override. Clear it with `null` to follow the stored color.
+
+## Work with projected contours
+
+MPR cuts are temporary. `segmentation.getContourCutsState(viewport, segmentationId)`
+reports `'pending'` or `'complete'`. A completed job may have skipped
+segments or produced no cuts on this slice. Check `detail.failedSegmentIndices`
+on the completion event to identify segments without a usable result.
+Subscribe before requesting cuts if you need those indices. The status
+query alone reports completion. Generated cuts stay out of `getAnnotations`
+and the source UID map.
+
+Use a display subscription to update a panel. Use a separate callback for
+the render event if you need the segmentation and representation type for
+a rendered frame. For projected contours, listen for completion on this
+engine and viewport, and check for an already completed result. This example
+observes subsequent completions too. Dispose it on viewport replacement.
+
+```ts
+function watchContours(viewport: Types.IViewport, segmentationId: string,
+  refresh: () => void, completed: (failedSegmentIndices?: number[]) => void) {
+  const { SEGMENTATION_RENDERED, SEGMENTATION_CONTOUR_CUTS_COMPLETED } = Enums.Events;
+  const stop = display.forViewport(viewport).subscribe(refresh);
+  function samePane(detail: ToolTypes.EventTypes.SegmentationRenderedEventDetail |
+    ToolTypes.EventTypes.SegmentationContourCutsCompletedEventDetail) {
+    return detail.viewportId === viewport.id &&
+      detail.renderingEngineId === viewport.renderingEngineId &&
+      detail.segmentationId === segmentationId;
+  }
+  function rendered(event: Event) {
+    const { detail } = event as ToolTypes.EventTypes.SegmentationRenderedEventType;
+    if (samePane(detail)) console.log(detail.type);
+  }
+  function ready(event: Event) {
+    const { detail } = event as ToolTypes.EventTypes.SegmentationContourCutsCompletedEventType;
+    if (samePane(detail)) completed(detail.failedSegmentIndices);
+  }
+  eventTarget.addEventListener(SEGMENTATION_RENDERED, rendered);
+  eventTarget.addEventListener(SEGMENTATION_CONTOUR_CUTS_COMPLETED, ready);
+  if (segmentation.getContourCutsState(viewport, segmentationId) === 'complete') {
+    completed();
+  }
+  return () => {
+    stop();
+    eventTarget.removeEventListener(SEGMENTATION_RENDERED, rendered);
+    eventTarget.removeEventListener(SEGMENTATION_CONTOUR_CUTS_COMPLETED, ready);
+  };
+}
+```
+
+To derive geometry separately, use `polySeg.computeContourCuts` on a
+supported source and `polySeg.createContourAnnotations` to build records.
+Only add them with `annotation.state.addAnnotations` if you want stored
+copies. A derived copy has its own lifetime and can become stale.
+
+Here `sourceId` identifies a surface or labelmap. `targetId` identifies a
+separate writable contour segmentation. The viewport supplies the cutting
+planes. Each closed region is one annotation with any holes on
+`data.contour.holes`. An open cut stays open.
+
+```ts
+import * as polySeg from '@cornerstonejs/polymorphic-segmentation';
+
+async function saveSections(
+  sourceId: string, targetId: string, viewport: Types.IViewport
+) {
+  const cuts = await polySeg.computeContourCuts(sourceId, { viewport });
+  const contours = polySeg.createContourAnnotations(cuts, {
+    viewport,
+    segmentationId: targetId,
+  });
+  return annotation.state.addAnnotations(contours);
+}
+```
+
+A viewport with no cutting planes gives an empty map. The builder returns
+an empty array when there are no matching cuts. The source and its current
+representation stay unchanged.
+
+## Try the example viewer
+
+In the Cornerstone3D checkout, `packages/codemods/test/viewer` contains
+the same small viewer at three stages. `before.ts` uses the 5.x public
+API. `automatic.ts` records the output of the pinned CLI. `after.ts`
+includes the manual choices above. Run these checks after building the
+packages.
+
+```sh
+node --test packages/codemods/test/runner.test.mjs
+pnpm run test:display-api
+```
+
+Run `tests/vitest-browser/migrateViewer.browser.test.ts` with the browser
+suite. It opens a signed Length and an editable two-segment mask. Verify
+that hiding masks leaves the Length alone, one segment can be reopened
+without revealing a hidden sibling, a hidden Length remains in the export,
+and the protected import survives Undo and a user delete. Closing that
+import explicitly releases it. A 5.x lock alone allowed code to delete
+the prior record. The migrated viewer makes that lifetime choice explicit.
+

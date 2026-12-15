@@ -1,185 +1,29 @@
 ---
 id: viewport-display
-title: Measurements, segmentations and viewport display
-summary: Set scope, choose a collection, compare two phases of one volume and move 5.x panels and tools to display.
+title: Annotations, segmentations and viewport display
+summary: Choose which findings appear, keep two phases independent and edit a segmentation from more than one pane.
 ---
 
-# Measurements, segmentations and viewport display
+# Annotations, segmentations and viewport display
 
-A length drawn in phase 10 should follow you to another pane showing phase 10.
-A second pane showing phase 20 should stay clear. You can get that behavior
-by setting the phase **on each viewport**. You do not have to copy the volume,
-register overlays in both panes or handle scroll events to hide the length.
+A typical viewer needs no collection or scope setup. Register data once.
+Cornerstone chooses compatible viewports as their contents change.
 
 ```ts
-import { display, annotation, segmentation, Enums } from '@cornerstonejs/tools';
-
-leftViewport.setViewState({ dimensionGroupNumber: 10 });
-rightViewport.setViewState({ dimensionGroupNumber: 20 });
-leftViewport.render();
-rightViewport.render();
+import {
+  annotation, batch, collections, display, Enums, hotkeys,
+  init as initTools, segmentation, setReadOnly, unload,
+} from '@cornerstonejs/tools';
+import { utilities } from '@cornerstonejs/core';
 
 const left = display.forViewport(leftViewport);
 const right = display.forViewport(rightViewport);
-```
-
-Use a loaded dynamic volume that has at least 20 groups. Group numbers start
-at 1. A pane with no choice follows the volume. Setting the volume's group
-is still useful for synchronized panes. A fixed planar or 3D view can show
-a different group. The displayed group determines sampling, painting and
-statistics. Undo follows the original pixels even if you scroll away.
-
-When the rendering engine and viewport IDs are all you have, use
-`display.forViewport({ renderingEngineId, viewportId })`. Two engines can
-have the same viewport ID. Obtain a new binding after a viewport is disabled
-and recreated. A lookup by viewport ID alone returns `undefined` if two engines
-have that ID. Pass both IDs to `getEnabledElementByIds(viewportId, renderingEngineId)`
-and `ToolGroupManager.getToolGroupForViewport(viewportId, renderingEngineId)`.
-A single tool group can include panes with the same ID in different engines.
-
-## Choose what travels between panes
-
-Start with the defaults. To let the right pane compare measurements from
-other phases of the same series, change one line.
-
-```ts
-right.update({ scope: { measurement: ['displaySet'] } });
-```
-
-| Kind | Default scope keys | Result |
-| --- | --- | --- |
-| `measurement` | `['displaySet', 'dimensionGroup']` | Follow the source display set and phase. |
-| `contour` | `['dimensionGroup']` | Check each segmentation contour at its own phase. |
-| `labelmap` | `['dimensionGroup']` | Show a phase-specific mask at its phase. A shared mask can be shown across phases. |
-
-All configured keys have to match the same source in a fusion. A static
-source does not supply a phase. The frame of reference and spatial checks
-still apply when the list is empty. A length on a different slice can
-belong in the panel while it is outside the image. A contour used for a
-measurement follows `measurement`. A contour that belongs to a segment
-follows `contour`.
-
-```ts
-// Require the same source for a segmentation as well.
-left.update({
-  scope: {
-    labelmap: ['displaySet', 'dimensionGroup'],
-    contour: ['displaySet', 'dimensionGroup'],
-  },
-});
-
-// Give the right pane the inherited measurement scope again.
-right.update({ scope: { measurement: null } });
-```
-
-On import, keep the image reference and frame of reference. When a loader
-changes, two image IDs with the same underlying URI still match. An old
-display set ID alone cannot identify a series after the registry is cleared.
-The registry indexes the frames when the viewport reads the display set.
-If you replace IDs in place without changing the length of the array,
-register the display set again with `displaySetRegistry.add`.
-A point with only a frame of reference can appear on any series in that
-frame. Images without a real frame of reference match by source, even if
-the viewport gives them a different local ID.
-Supply `metadata.displaySetId` and `metadata.dimensionGroupNumber` on
-a measurement or contour when known. A mask for one phase can declare
-`source: { displaySetId, dimensionGroupNumber: 10 }`. Leave out the
-group for a static mask shared across phases. A dynamic labelmap can
-hold separate pixels for each group it covers. For a mask that covers
-groups 10 and 20 of a registered 20-group study, keep the original
-references. The mask is absent on group 11. Selecting 20 reads that
-group's pixels, even if this is only the second group in the mask.
-
-Widening a scope changes which findings you see. It does not duplicate or resample their data.
-
-### Add an application key
-
-For example, let a measurement follow the study visit across registered
-series. Supply a stable value for each known display set. A resolver sees
-source identifiers on both the finding and the viewport.
-
-```ts
-const visits = new Map([['ct-a', 'baseline'], ['pet-a', 'baseline'], ['ct-b', 'week-6']]);
-const removeVisit = display.addScopeKey('visit', ({ displaySetId }) =>
-  displaySetId ? visits.get(displaySetId) : undefined
-);
-right.update({ scope: { measurement: ['visit', 'dimensionGroup'] } });
-
-// When closing this comparison, release the key after its last use.
-right.update({ scope: { measurement: null } });
-removeVisit();
-```
-
-`undefined` means that the key supplies no constraint on the finding,
-or that no source in the pane has this information. In a fusion with
-known values, a source missing the value cannot match a known finding
-by itself. If unknown data must stay apart, return explicit IDs for it.
-An unregistered key in a new setting throws. Removing a key still in use
-makes the affected match fail.
-
-For a custom key that compares cardiac phases across two series,
-use `displaySetId` and `dimensionGroupNumber` together. Group 10 on one
-cine and group 12 on another can both mean end systole. For a dynamic
-labelmap the callback receives the group that the pane will draw.
-A mask shared across the entire cine has no group.
-
-## One collection is enough for most applications
-
-Every finding has a collection. New work goes into `default` automatically.
-No collection setup or `drawTo` is needed for a single reader.
-For independent readings you can choose who can edit in each pane.
-
-```ts
-left.set({ collections: { alice: 'edit', bob: 'view' } });
-right.set({ collections: { alice: 'view', bob: 'edit' } });
-
-const uid = annotation.state.addAnnotation(lengthRecord, { viewport: leftViewport });
-if (uid) {
-  console.log(left.inspect({ annotationUID: uid })?.collectionId); // alice
-}
-```
-
-- `edit` allows changes from this pane. `view` shows the findings but refuses
-  edits here. `hidden` excludes them. Unlisted collections are hidden unless
-  you supply a fallback such as `'*': 'view'`. Include `default` in the map
-  to keep showing earlier work.
-- A collection map replaces the previous map. With several editable
-  destinations, set `drawTo`. An editable `default` takes precedence when
-  there is no usable preference. With no unambiguous destination,
-  `view.drawTo` is `undefined` and `view.check('create')` explains why.
-- Existing findings keep their owner. New contours on an existing segment
-  belong to its segmentation. A display scope and the drawing destination
-  serve separate purposes.
-- For a detached import use `{ collectionId: 'alice' }`. For user gestures
-  pass the viewport so the pane's rules apply. Tool state such as a
-  crosshair does not belong to a reader.
-
-```ts
-left.update({ collections: { alice: 'edit', bob: 'edit' }, drawTo: 'bob' });
-if (left.check('create').allowed) {
-  console.log(left.drawTo); // bob
-}
-```
-
-## Add the data once
-
-In 5.x applications commonly added a segmentation and attached a
-representation to each viewport. In 6.0, register the data once. Each
-compatible 2D viewport displays its chosen representation automatically.
-A 3D pane displays surface data by default. Select `'Surface'` to convert
-a static labelmap or contours with the add-on, or `'Labelmap'` to draw a
-volume texture. A mask with a separate layer per phase needs `'Labelmap'`.
-A 3D pane has no slice on which to draw contour lines.
-
-This example uses derived labelmap images for the referenced source images.
-
-```ts
 const liver = { segmentationId: 'liver' };
 const lesion = { ...liver, segmentIndex: 2 };
 
+// The labelmap images have already been derived from the source images.
 segmentation.addSegmentations([{
   ...liver,
-  collectionId: 'alice',
   segments: { 2: { label: 'Lesion', color: [38, 219, 180] } },
   activeSegmentIndex: 2,
   representation: {
@@ -188,35 +32,274 @@ segmentation.addSegmentations([{
   },
 }]);
 
-left.update({ activeSegmentationId: 'liver' });
-left.setStyle('Labelmap', { fillAlpha: 0.35 });
-left.setStyle(lesion, { color: [225, 98, 60] });
 right.setVisible(lesion, false);
+left.setStyle('Labelmap', { fillAlpha: 0.35 });
 ```
 
-Use `segmentation.addSegment` to create a row, `segmentation.updateSegment`
-for a label or a stored color, and
-`segmentation.segmentIndex.setActiveSegmentIndex(id, index)` to select a
-segment. A selected index need not have pixels yet. Do not use the segment
-index as a voxel value. Overlapping segments may use different labelmaps
-and label values.
+The stored data still includes segment 2. Its eye is closed on the right.
+The left pane uses a translucent fill. The next examples use these same
+two live viewports. Each example shows a separate choice an app can make.
+
+| Task | Start here |
+| --- | --- |
+| Count or export all stored annotations that match a query | `annotation.state.getAnnotations(query)` |
+| Offer an action on the active viewport | `display.forViewport(viewport)` |
+| Set a shared eye, style or representation | `display` |
+| Lock or edit the data | `annotation.get(uid)` or `segmentation.get(id)` for locks, the state and segmentation functions for data edits |
+| Upgrade from 5.x | [Changed behavior and replacement calls](./7-display-migration.md) |
+
+## Choose what travels between panes
+
+**A change from 5.x affects PET/CT.** A volume viewport in 5.x could
+draw a CT Length on a PET slice in the same frame of reference. By default,
+6.0 shows that Length on the CT and on a fusion pane that includes the CT.
+It excludes the PET-only pane when the sources are distinct. A compatible
+segmentation can still cross series.
+
+| Source category | Built-in rule | Applies to |
+| --- | --- | --- |
+| `annotation` | `{ displaySet: 'same', dimensionGroup: 'same' }` | Length, ROI, text and other standalone annotations |
+| `segmentation` | `{ dimensionGroup: 'same' }` | Labelmaps, segmentation contours and surfaces with available source information |
+
+A frame mismatch prevents display. Source rules can narrow this set. A
+source rule alone cannot align different frames, transform an image or put
+an off-slice drawing onto the current slice. All configured source rules
+must match **one** layer in a fusion pane.
+
+Use the PET pane to compare measurements across display sets while
+retaining the phase check.
 
 ```ts
-segmentation.updateSegment(lesion, { label: 'Lesion A' }, {
-  viewport: leftViewport, recordHistory: true,
+right.configure({
+  scope: { annotation: { dimensionGroup: 'same' } },
 });
+```
+
+To start an entire application this way, supply the default once during
+tools initialization, before creating viewports. This is an alternative
+to configuring each pane.
+
+```ts
+function initializePetCtViewer() {
+  initTools({
+    display: { scope: { default: { dimensionGroup: 'same' } } },
+  });
+}
+```
+
+`default` supplies the rule for both categories. A category in the same
+call takes precedence and **replaces** that rule. Omitted categories keep
+their previous choices when `default` is absent. To compare across phases
+on the same series for annotations only, use
+`{ scope: { annotation: { displaySet: 'same' } } }`. To apply only the
+frame and spatial checks for both, use `{ scope: { default: {} } }`.
+Collection access, record filters and eyes still apply.
+
+Keep the frame, image reference, display set and phase when importing
+data. An item with only a frame has no known source to exclude.
+The built-in source and phase rules allow missing evidence, including a
+static series without a phase. Two image IDs for the same underlying URI
+may match even after a change of loader. A custom key can require known
+values. A surface from another frame needs alignment into the displayed
+frame before it can be shown. Changing the UID alone does not align points.
+
+### Keep phases 10 and 20 independent
+
+Use a loaded dynamic volume with at least 20 groups. Group numbers start
+at 1. Both panes can show the same volume.
+
+```ts
+leftViewport.setViewState({ dimensionGroupNumber: 10 });
+rightViewport.setViewState({ dimensionGroupNumber: 20 });
+leftViewport.render();
+rightViewport.render();
+```
+
+A pane with no fixed group follows the volume. A phase-specific item
+follows its phase. A shared labelmap can appear across phases. Sampling,
+painting and statistics follow the pane's displayed group. Undo targets
+the pixels of the original edit even if the viewer has moved on.
+
+### Add application rules
+
+Use a **source** rule to compare an item's reference with a displayed
+source. Use `where` to test a stored record. An item can pass a study
+rule and also have a particular reviewer without being copied into a
+new collection. These declarations give TypeScript the setting type for
+each key.
+
+```ts
+declare module '@cornerstonejs/tools' {
+  interface SourceScopeKeys {
+    study: 'same';
+    compatibleView: number;
+  }
+  interface RecordScopeKeys {
+    reviewer: string;
+  }
+}
+
+type SourceInfo = {
+  studyUID: string;
+  localizer: boolean;
+  widthMm: number;
+};
+const sources = new Map<string, SourceInfo>();
+// Populate this from your own source metadata when registering a display set.
+function source(id?: string) {
+  return id ? sources.get(id) : undefined;
+}
+
+const removeStudy = display.addScopeKey('study', ({ displaySetId }) =>
+  source(displaySetId)?.studyUID
+);
+
+const removeViewRule = display.addScopeKey('compatibleView', {
+  validate: value => typeof value === 'number' && value > 0 && value <= 1,
+  matches({ reference, target, sameSource }, minimum: number) {
+    if (sameSource) return true;
+    const a = source(reference.displaySetId);
+    const b = source(target.displaySetId);
+    if (!a || !b || a.localizer || b.localizer) return false;
+    const ratio = Math.min(a.widthMm, b.widthMm) / Math.max(a.widthMm, b.widthMm);
+    return ratio >= minimum;
+  },
+});
+
+const removeReviewer = display.addScopeKey('reviewer', {
+  annotation: (item, name: string) => !!item.metadata &&
+    'reviewer' in item.metadata && item.metadata.reviewer === name,
+});
+
+right.configure({
+  scope: {
+    segmentation: { study: 'same', compatibleView: 0.8, dimensionGroup: 'same' },
+    where: { reviewer: 'alice' },
+  },
+});
+```
+
+For `study: 'same'`, Cornerstone runs the resolver on each side and
+compares two defined results. For `compatibleView`, the app implements
+the comparison and chooses the threshold. This example rejects a
+cross-series localizer explicitly. Pixel dimensions alone cannot
+distinguish a scout from an axial CT. A low-resolution PET image can
+cover the same physical width as a CT. Use your series classification
+and geometry. Supply an image or volume lookup as well if your data
+does not carry display set IDs.
+
+A `where` rule can implement `annotation`, `segmentation`, `segment`
+and `contour`. Each receives its record and the setting. An omitted
+handler leaves that kind alone. A child still needs its parent to pass.
+The example filters standalone annotations only. A blocked row reports
+`reason: 'scope'` and `scopeKey`. Use `where: { reviewer: null }` to
+clear that condition or `where: null` to clear all record conditions.
+Register keys before using or restoring their settings. Keep resolvers
+synchronous and free of side effects. The returned functions unregister
+the keys when the app no longer uses them.
+
+## One collection is enough for most applications
+
+Every stored finding belongs to one collection. A new pane starts with
+`{ default: 'edit' }`. Use `editing: false` to make **the entire pane**
+view-only, including its annotations, contours and masks.
+
+```ts
+right.configure({ editing: false });
+right.configure({ editing: true });
+```
+
+Introduce named collections when work has independent owners or lifetimes.
+Here the left pane edits Alice's reading and compares it with Bob's.
+The right pane shows Bob's reading alone.
+
+```ts
+left.configure({ collections: { alice: 'edit', bob: 'view' } });
+right.configure({ collections: { bob: 'edit' } });
+
+const uid = annotation.state.addAnnotation(lengthRecord, { viewport: leftViewport });
+if (uid) console.log(left.inspect({ annotationUID: uid })?.collectionId); // alice
+
+// Two editable readings require a destination.
+left.configure({ collections: { alice: 'edit', bob: 'edit' }, drawTo: 'alice' });
+```
+
+- A collection map replaces the previous map. Add `default` if you want
+  to include earlier work. An omitted collection has no row. An empty
+  map excludes all. `'*': 'view'` supplies a fallback for unnamed entries.
+  To exclude a specific collection, supply an explicit list without a wildcard.
+- `view` allows display and navigation. `edit` allows interaction subject
+  to pane editing and the data locks. There is no global collection map.
+- `drawTo` chooses where to create a new standalone drawing. Without a
+  preference, an editable `default` wins, then a single explicit editable
+  collection. Check `view.drawTo` and `view.check('create')` when the
+  choice is ambiguous. A segment's new contours belong to its segmentation.
+- For a detached import, use `{ collectionId: 'alice' }`. Pass
+  `{ viewport }` for an action from a pane. Editing an existing item never
+  changes its collection. Restore the pane's earlier snapshot to return
+  to the previous layout.
+
+## Add the data once
+
+A compatible planar viewport automatically considers registered
+segmentations. The active segmentation belongs to the pane. Its active
+segment belongs to the segmentation, so another pane selecting the same
+segmentation also sees segment 2 selected.
+
+```ts
+left.configure({ activeSegmentationId: 'liver' });
+segmentation.segmentIndex.setActiveSegmentIndex('liver', 2);
 left.setRepresentation(liver, 'Labelmap');
+left.setStyle(lesion, { color: [225, 98, 60] });
 left.setStyle({ toolName: 'Length' }, { color: 'cyan', lineWidth: 2 });
+display.setStyle({ collectionId: 'alice' }, { lineDash: '4,4' });
 left.setHighlight(lesion, { fillAlpha: 0.8 });
 left.setHighlight(lesion, null);
 ```
 
-`setRepresentation` picks the representation for a segmentation. It must
-be available or computable by the installed add-on. Edit the source
-representation. A derived view, such as a surface made from a labelmap,
-cannot be painted. A single active segmentation is selected per pane.
-Use `renderInactiveSegmentations: false` when a pane should draw only the
+A collection can contain annotations and segmentations. Each member
+inherits only the fields its renderer uses. Here `lineDash` styles
+Alice's drawings. A collection `color` can style both families. Use
+a CSS color name, hex, RGB or HSL string, or a numeric RGB or RGBA
+array with channels from 0 to 255. Use `left.getSegmentColor(lesion)`
+for a panel swatch that follows the current representation.
+
+**One representation per segmentation per viewport.** In 5.x you could
+attach a labelmap and a contour of the same segmentation to one pane.
+`setRepresentation(liver, 'Contour')` switches from the mask to the
+contour in that pane. Use labelmap fill and outline for a filled mask
+with a border, or two panes to compare distinct representations.
+The data must be available or computable by the installed conversion
+add-on. Edit the source representation. A derived surface cannot be painted.
+
+A 3D pane shows surface data by default. Select `'Surface'` to convert
+a static labelmap or contours with the add-on, or `'Labelmap'` for a
+volume texture. A mask with a layer per phase needs `'Labelmap'`.
+A 3D pane has no slice on which to draw contour lines. Use
+`renderInactiveSegmentations: false` for a pane that draws only the
 active labelmap or contour.
+
+```ts
+left.setStyle('Labelmap', {
+  renderFill: true,
+  renderOutline: true,
+  smoothEdges: true,
+});
+```
+
+`smoothEdges` changes the rendered boundary only. The default is off.
+Like `useSliceRendering` and `blendMode`, it applies to a whole
+labelmap layer. Use `Types.DisplayStyle<'Labelmap'>` for a reusable
+typed patch. Use `Types.DisplayStyle<Types.AnnotationTarget>` for
+annotation overrides. The planar renderer uses a
+slice for this option. The stored labels, exported mask and statistics
+remain unchanged.
+
+Use `segmentation.addSegment` for a row and `segmentation.updateSegment`
+for the stored label or color. A selected index need not have pixels yet.
+Overlapping segments may use different labelmaps and label values.
+Pass the public segment index to data operations.
+
 
 ### Measure and export the selected phase
 
@@ -271,8 +354,8 @@ uses rectangles from one reading in the right pane. It includes regions
 on other slices of that reading. A closed eye only hides a region on screen.
 
 ```ts
-const regions = right.list('measurement')
-  .filter(row => row.collectionId === 'alice')
+const regions = right.list('annotation')
+  .filter(row => row.collectionId === 'bob')
   .map(row => annotation.state.getAnnotation(row.target.annotationUID))
   .filter((region): region is NonNullable<typeof region> =>
     region?.metadata?.toolName === 'RectangleROIStartEndThreshold'
@@ -291,137 +374,299 @@ Each contour must belong to that mask. The old positional form
 
 ## Build a panel from the same decisions as the renderer
 
+A stored record, a panel row and a mark on the current image answer
+different questions.
+
 ```ts
+const frame = leftViewport.getFrameOfReferenceUID();
+const lengths = annotation.state.getAnnotations({
+  toolName: 'Length', FrameOfReferenceUID: frame,
+});
+console.log(lengths.length); // Includes other collections and closed eyes.
+
 function refresh() {
-  for (const row of right.list('measurement')) {
-    const record = annotation.state.getAnnotation(row.target.annotationUID);
-    console.log(record?.metadata?.toolName, row.eye, row.wouldDraw, row.reason);
+  for (const row of right.list('annotation')) {
+    console.log(row.target.annotationUID, row.eye, row.visible, row.wouldDraw);
   }
 }
-
-refresh();
 const unsubscribe = right.subscribe(refresh);
-// On unmount
-unsubscribe();
+refresh();
+// Call unsubscribe() on unmount.
 ```
 
-| Question | Call or field |
-| --- | --- |
-| What is stored, even in other collections? | `display.list()` or `annotation.state.getAnnotations({ collectionId: 'alice' })` |
-| What belongs in this pane? | `right.list('measurement')`, `right.list('contour')`, `right.list('segmentation')` or `right.list('segment')` |
-| Why is a stored item absent? | `right.inspect(target)` gives `eligible` and `reason`, or `undefined` for a missing target. |
-| Is the item's own eye open? | `eye`. Closing a parent's eye leaves each child's choice intact. |
-| Do the presentation rules show it? | `visible` includes ancestor eyes, inactive settings and representation checks. |
-| Is a measurement on the current slice with a tool that can draw it? | `wouldDraw`, `position` and `reason` |
-| Can the user paint here? | `left.check('paint', lesion)` |
+`list` returns eligible rows for `'annotation'`, `'segmentation'`,
+`'segment'` or `'contour'`. A segmentation contour belongs to the last
+kind. A standalone freehand ROI belongs to the first. `inspect` also
+explains why a known record was excluded. Guard an optional ID **before**
+calling it. A well-formed target with no stored record returns `undefined`.
+An invalid target can throw.
+
+| Situation | `eligible` | `eye` | `visible` | `wouldDraw` | Typical `reason` |
+| --- | --- | --- | --- | --- | --- |
+| Length on the current slice | true | true | true | true | none |
+| Length on a different slice | true | true | true | false | `position` |
+| Its own eye is closed | true | false | false | false | `hidden` |
+| A parent eye is closed | true | true | false | false | `hidden` |
+| Collection omitted from this pane | false | true | false | false | `collection` |
+| Wrong phase | false | true | false | false | `scope` |
+
+Each row assumes the other conditions pass. `wouldDraw` is a display
+decision. Wait for a render event when you need completed pixels.
+Use the selected target and the actual action for button states.
 
 ```ts
-const result = left.check('paint', lesion);
-if (!result.allowed) {
-  console.log(result.reason);
+function canJumpHere(annotationUID?: string) {
+  if (!annotationUID) return false;
+  const item = annotation.state.getAnnotation(annotationUID);
+  return !!item?.metadata && left.inspect({ annotationUID })?.eligible === true &&
+    leftViewport.isReferenceViewable(item.metadata, {
+      withNavigation: true, withOrientation: false,
+    });
 }
+
+const paint = left.check('paint', lesion);
+if (!paint.allowed) console.log(paint.reason);
 ```
 
-A panel can use `check` to disable a command. Each edit checks again,
-including when a worker finishes. `display.check` checks the stored target
-without a viewport. Use `view.check` for decisions in a pane.
+Navigation to a hidden Length can leave its eye closed. Revealing it is
+a separate action. An app still chooses which pane to use and whether it
+may change the image source or orientation.
+
+- Use `display.check('edit', target)` for data access independent of a pane.
+- Use `view.check('create')`, `view.check('edit', target)`,
+  `view.check('delete', target)` or `view.check('lock', target)` for that
+  pane. Interactive editing checks presentation. Deleting a hidden item
+  still requires membership and permission.
+- Use `view.check('paint', segment)` or `view.check('addContour', segment)`
+  on the actual segment. An editable segmentation can have a locked child.
+- A rename dialog can stay valid after a scroll or a change of eye. Check
+  `view.editing`, the row's `eligible` and `mode === 'edit'`, and
+  `display.check('edit', target)`. Recheck the original pane, record and
+  revision before saving. A reused ID alone cannot identify the original item.
 
 ## Set defaults, save a layout and reset a pane
 
-Use `display` for shared settings and `display.forViewport(viewport)` for
-local settings. `set` replaces settings at that level. `update` patches
-the fields you supply. `null` resumes inheritance. An empty key list
-removes scope keys, and an empty collection map hides all collections.
+Use `display` for shared presentation and a viewport binding for local
+changes. `configure` applies the options supplied in one call. Use the
+named setters for appearance. A style patch keeps the other fields.
+A local `null` in these setters clears that override. For example,
+`setVisible(lesion, true)` explicitly opens the local eye and
+`setVisible(lesion, null)` follows the shared eye again.
 
 ```ts
 display.setStyle({ toolName: '*' }, { lineWidth: 2 });
 display.setVisible(lesion, true);
 right.setVisible(lesion, null);
+right.setStyle(liver, { fillAlpha: 0.4 }, 'Labelmap');
+
+// A single action can update several panes.
+batch(() => {
+  left.setVisible(lesion, false);
+  right.setVisible(lesion, true);
+  right.setStyle('Labelmap', { fillAlpha: 0.2 });
+});
+
 const layout = right.snapshot();
-right.set({});
-right.set(layout);
+right.restore({});     // Reset this pane.
+right.restore(layout); // Replace its local choices.
 ```
 
-`snapshot()` saves local overrides. `snapshot('effective')` includes inherited
-settings. They exclude data, highlights, drafts and access restrictions.
-To persist measurements, use `annotation.state.save({ collectionId: 'alice' })`
-and `annotation.state.restore(snapshot)`. Restore replaces the measurements
-matching the saved query. Segmentation data, including its contours, has
-its own import and export path. An ordered or overlapping application list
-can store annotation UIDs and use `view.setVisible(targets, visible)`.
+`snapshot()` saves local presentation and the resolved scope.
+`snapshot('effective')` also includes shared presentation values.
+Use the latter to freeze a look for comparison. Neither stores the
+image data, findings, user locks, application protection, highlights or
+pending previews. Apply current permissions after restoring a layout.
+
+A binding belongs to one enabled viewport instance. After disabling and
+recreating it, obtain a fresh binding and restore only the settings that
+should travel with the layout. If you have IDs, use
+`display.forViewport({ renderingEngineId, viewportId })`. Two engines
+can each have a pane with the same viewport ID. Pass both IDs to
+`getEnabledElementByIds` and `ToolGroupManager.getToolGroupForViewport`.
 
 ## Keep editing simple
 
-```ts
-// A user clicks the lock button. This action participates in undo.
-display.setLocked(lesion, true);
-display.setLocked(lesion, false);
+For a user's lock button, get a live handle. The stored object returned
+by a state query is the data. The handle exposes the actions for that
+object's lifetime, even if a future import reuses the ID.
 
-// The application opens a signed report.
-display.setReadOnly(liver, true);
-// When the application allows editing again
-display.setReadOnly(liver, false);
+```ts
+const liverHandle = segmentation.get(liver.segmentationId);
+const lesionHandle = liverHandle?.segment(2);
+if (lesionHandle && left.check('lock', lesion).allowed) {
+  if (lesionHandle.isLocked) lesionHandle.unlock();
+  else lesionHandle.lock();
+}
+if (uid) annotation.get(uid)?.lock();
+collections.get('alice')?.lock();
 ```
 
-Either restriction protects the target and its children. An application
-can mark a whole reading read-only with `{ collectionId: 'alice' }`.
-Opening it for editing preserves the user's locks. An undo or redo that
-would change read-only data waits at that step. Once editing reopens, the
-same history can continue. Showing a collection in `view` mode in one pane
-does not block other panes. Enforce permissions in your own application
-and storage layer.
-
-Use `utilities.HistoryMemo.DefaultHistoryMemo` from core for the shared
-timeline. `undo(3)` and `redo(3)` apply up to three presses, including
-points in an unfinished drawing. Each returns `true` if anything moved
-and stops on the first refusal. Check `canUndo` and `canRedo` for the
-button states. Pair every `startGroupRecording()` with `endGroupRecording()`
-in a `finally` block. The group becomes one undo step when its outermost
-call ends. Undo and redo wait while the group is open.
-
-## Preview without changing stored pixels
-
-A preview is a separate draft. A draft can erase and can paint a real
-segment numbered 255. Export, statistics and conversion see committed
-pixels. To run an operation on a single segment, edit a binary mask. A
-worker can take ownership of the supplied copy.
+A parent lock protects its children. Unlocking the parent preserves a
+child's own lock. Users cannot override inherited locks on the child.
+Each changed lock operation makes one history step. Use a synchronous
+`batch` for a selection and check its result.
 
 ```ts
-await segmentation.editSegmentMask(
-  lesion,
-  ({ mask, dimensions, signal }) => smoothMask(mask, dimensions, signal),
-  { viewport: leftViewport, preview: true }
-);
-
-if (left.preview.pending) {
-  if (accepted) {
-    left.preview.accept();
-  } else {
-    left.preview.reject();
-  }
+function lockSelection(uids: string[]) {
+  const result = batch(() => {
+    for (const id of uids) {
+      const item = annotation.get(id);
+      if (!item) throw new Error('The selection changed');
+      item.lock();
+    }
+  }, { viewport: leftViewport });
+  if (!result.ok) console.log(result.reason, result.target);
+  else console.log(result.changed);
 }
 ```
 
-Return a mask of the same length with values 0 and 1, or `undefined` to
-cancel. A preview needs a viewport. Accept rechecks access, ownership and
-the target and makes one undoable edit. Reject discards the draft.
-For a direct edit, omit `preview` and set `recordHistory: true` if the user
-should be able to undo it.
+All choices are checked before the first write. The callback sees the
+starting state. A failed preflight leaves it unchanged. Put presentation
+changes in a separate batch. A presentation batch refreshes each affected
+display once and leaves undo history alone. Mixing domains, nesting,
+unsupported writes and async callbacks are errors. Do the async work first.
 
-For cleanup, give `utilities.segmentation.IslandRemoval` a separate
-binary mask of the prediction. This keeps earlier brush strokes out of
-the operation. The low-level helper writes to its input. Its default
-fill uses the requested `segmentIndex` and skips occupied voxels.
-No label needs to be reserved for a draft.
+### Protect an import or close it
 
-Use `left.cancel()` for Escape. Before replacing pane contents, call
-`left.cancel({ all: true })`. To cancel work on one reading across panes
-use `display.cancel({ collectionId: 'alice' })`. Only at the end of its
-lifetime, `display.unload({ collectionId: 'alice' })` removes all of that
-reading, including protected data, and clears the shared undo history.
-The viewport's collection configuration survives a reload.
+A **user lock** is undoable. **Application protection** can cover a
+signed report across every viewport and blocks changes from code.
+It is outside undo history. A pane's `editing: false` affects only that
+pane. Keep authorization checks in the application and storage service.
+
+```ts
+setReadOnly(liver, true);
+const removed = segmentation.removeSegmentation(liver.segmentationId);
+if (!removed) console.log('Kept the protected segmentation');
+setReadOnly(liver, false); // The original user locks still apply.
+```
+
+Handle a `false` result from user deletes. This applies to
+`annotation.state.removeAnnotation`, `removeAnnotations`,
+`segmentation.removeSegment`, `removeSegmentation` and
+`clearSegmentValue`. A protected child can block the whole operation.
+Listen for `Enums.Events.CHANGE_REFUSED` for the refusal reason.
+
+| Intent | Operation | Other panes and history |
+| --- | --- | --- |
+| Hide the drawings in one pane | `left.setVisible(liver, false)` | The row stays available. The data and history remain. |
+| Edit or delete | Use the data API with `{ viewport, recordHistory: true }` where supported | Checks locks and pane access. An undoable edit follows the data. |
+| End the lifetime of a loaded dataset | `unload({ segmentationId: 'liver' })` | Removes this segmentation, its owned data and related work everywhere, including protected data. |
+
+`unload` is an explicit application operation. Use it for a standalone
+annotation, a segmentation or a collection. It requires no unlock and
+cannot be undone. A segment or a child annotation is an edit of its owner.
+Closing a pane alone should never unload its data.
+
+```ts
+function closeReading(collectionId: string) {
+  return unload({ collectionId });
+}
+```
+
+One history timeline spans the viewer. Unloading one collection retires
+dependent undo and redo steps. An atomic step affecting two collections
+retires as a whole. Independent steps keep their order. Application memos
+that refer to stored items can declare those dependencies using live handles.
+A read-only restriction holds a step until access returns. Changing the
+layout leaves the timeline intact.
+
+```ts
+const history = utilities.HistoryMemo.DefaultHistoryMemo;
+function undoOnce() {
+  return history.undo();
+}
+```
+
+Use `canUndo` and `canRedo` for toolbar state. `undo(3)` and `redo(3)`
+apply up to three presses, including points of an unfinished drawing.
+They return true if anything moved and stop at a refusal.
+
+## Preview without changing stored pixels
+
+The segmentation owns the preview for a phase. A matching reconstruction
+can show it even when the original pane is closed. The selected segmentation
+and phase of the supplied viewport determine which preview you address.
+Stored pixels, measurements, exports and conversions see committed content.
+A preview can erase or paint a real segment numbered 255.
+
+```ts
+async function previewSmoothing() {
+  const ready = await segmentation.editSegmentMask(
+    lesion,
+    ({ mask, dimensions, signal }) => smoothMask(mask, dimensions, signal),
+    { viewport: leftViewport, preview: true }
+  );
+  return ready && !!segmentation.getPreview(leftViewport);
+}
+
+function finishPreview(accept: boolean) {
+  const preview = segmentation.getPreview(leftViewport);
+  if (!preview) return false;
+  return accept ? preview.accept() : preview.reject();
+}
+```
+
+The callback gets a private binary mask. A worker can take ownership of
+it. Return the same number of elements with values 0 and 1, or `undefined`
+to cancel. For a direct edit omit `preview` and set `recordHistory: true`
+to record the edit. Discard stale results when the operation returns false.
+The library rechecks data and access before publishing.
+
+| Action | Committed data | Pending work |
+| --- | --- | --- |
+| Show or refine | Unchanged | Visible in eligible panes for the phase |
+| Accept | One undoable edit | Closed |
+| Undo Accept | Previous pixels | The editable preview returns |
+| Reject the restored preview | Previous pixels | Closed. Redo is still available |
+| Redo without a new edit | Accepted pixels | Closed |
+
+An editable pane can reject pending work even if the data was locked
+after previewing. Accept needs a writable target. A view-only pane can do
+neither. Use `left.cancel()` for Escape. Use `display.cancel({ collectionId })`
+only to explicitly cancel that collection's work across panes. To preserve
+finished previews on a layout change, release the old viewport normally.
+
+For low-level cleanup, give `utilities.segmentation.IslandRemoval` from
+the **tools** package a separate binary prediction. It modifies its input.
+This keeps earlier brush strokes outside the operation. Large previews can
+still block the main thread. Measure your own mask sizes before enabling
+interactive updates on each slider tick.
 
 ## Connect navigation and input
+
+Choose one shortcut owner per viewer. A standalone viewer can opt in to
+the built-in bindings. Bind once on the viewer container and dispose the
+binding on unmount.
+
+```ts
+function attachShortcuts(viewer: HTMLElement) {
+  return hotkeys.bind(viewer);
+}
+
+function attachCustomShortcuts(viewer: HTMLElement) {
+  return hotkeys.bind(viewer, {
+    ...hotkeys.defaults,
+    'Mod+Shift+U': 'redo',
+    r: ({ viewport }) => viewport.render(),
+  });
+}
+```
+
+The defaults include undo, redo, Enter to accept, Escape to cancel one
+interaction and Backspace or Delete for the unfinished drawing. An app
+with an existing shortcut manager calls these operations directly. Let a
+focused editor or dialog consume its keys first. Offer Delete to the
+drawing before deleting a selected annotation. Ignore repeat keydowns
+for single actions.
+
+```ts
+function deleteSelected(event: KeyboardEvent, annotationUID: string) {
+  if (event.repeat || annotation.removeLastPoint(leftViewport)) return;
+  if (!annotation.state.removeAnnotation(annotationUID, {
+    viewport: leftViewport, recordHistory: true,
+  })) console.log('Annotation was kept');
+}
+```
 
 Wait for `utilities.jumpToSlice` or `utilities.scroll` from
 `@cornerstonejs/core` when loading another stack image. The requested
@@ -438,23 +683,6 @@ Pan, zoom and window level keep playing. When you write a synchronizer
 that changes slice position, set `synchronizesPosition: true` in its options.
 Listen for `utilities.cine.Events.CLIP_STOPPED` from the tools package on
 the playing viewport's element to update your play button.
-
-For a custom key binding, give a drawing first use of Backspace or Delete.
-This keeps the key from deleting a selected finding during a drag.
-A tool action receives the first keydown by default. Set `repeat: true`
-for an action such as moving one slice at a time.
-
-```ts
-function deleteSelected(event: KeyboardEvent, annotationUID: string) {
-  if (event.repeat || annotation.state.handleBackspace()) {
-    return;
-  }
-  annotation.state.removeAnnotation(annotationUID, {
-    viewport: leftViewport,
-    recordHistory: true,
-  });
-}
-```
 
 Use `annotation.state.setSliceRange(uid, { start, end }, { viewport })`
 on a rectangle or circle threshold ROI. Pass either boundary or both
@@ -489,22 +717,3 @@ or `undefined`.
   Use `static viewportLocal = true` for guides tied to one pane.
   The AI package exports `MarkerIncludeTool`, `MarkerExcludeTool` and
   `BoxPromptTool` for that purpose. Prompts belong to their pending mask.
-
-## Run the migration and verify it
-
-Run [the codemod](./4-upgrade-step-by-step.md#the-codemod) and inspect
-the [API map](./3-api-map.md#display-measurement-and-segmentation-apis).
-The step rewrites recognized literal calls and reports cases it cannot
-resolve. Review these decisions even when the code compiles.
-
-1. Bind a panel to a live viewport. Replace viewport-ID-only calls and
-   lists of attached representations. Verify the view after a layout change.
-2. Decide whether each old lock was a user action or an application rule.
-   Check undo after closing and reopening a report.
-3. Move old annotation manager saves to measurement snapshots. Check a
-   restore with two readers in the same frame of reference.
-4. Move preview accept and reject to the originating view. Export before
-   and after accepting and confirm that only committed pixels are saved.
-5. Run `pnpm run example viewportDisplay` from the repository. Draw a length
-   on the left at 10, move the right pane from 20 to 10, then back to 20.
-   Check eyes, painting, undo and the cross-phase measurement control.

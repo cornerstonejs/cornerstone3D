@@ -1,3 +1,4 @@
+import { getToolAnnotations } from '../src/stateManagement/annotation/toolAnnotations';
 import * as cornerstone3D from '@cornerstonejs/core';
 import * as csTools3d from '../src/index';
 import * as testUtils from '../../../utils/test/testUtils';
@@ -122,10 +123,7 @@ async function waitForGlass(renderingEngine, glassId) {
 
 /** The annotation of the magnifying glass that was added to a viewport. */
 function getGlassAnnotation(viewport) {
-  return csTools3d.annotation.state.getAnnotations(
-    AdvancedMagnifyTool.toolName,
-    viewport.element
-  )[0];
+  return getToolAnnotations(AdvancedMagnifyTool.toolName, viewport.element)[0];
 }
 
 /**

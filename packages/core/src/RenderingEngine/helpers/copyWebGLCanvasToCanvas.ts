@@ -1,3 +1,4 @@
+import { isCanvasContextLost } from './canvasRecovery';
 import { getRenderingCapabilities } from '../../utilities/renderingCapabilities';
 
 type WebGLContext = WebGLRenderingContext | WebGL2RenderingContext;
@@ -12,7 +13,45 @@ type CopyScratch = {
 const BYTES_PER_PIXEL = 4;
 const OPAQUE = 255;
 
-const scratch: CopyScratch = {};
+let scratch: CopyScratch = {};
+
+// The browser can restore a WebGL surface whose pixels are readable but
+// whose drawImage copies stay empty. A new probe context can still pass.
+// Check the first frame of that specific surface, once per restoration.
+const restored = new WeakMap<HTMLCanvasElement, 'check' | 'readback'>();
+
+export function recheckCanvasCopy(canvas: HTMLCanvasElement): void {
+  // Android can leave the old 2D staging surface readable but unable to
+  // transfer any new pixels, without dispatching its own contextlost event.
+  scratch = {};
+  restored.set(canvas, 'check');
+}
+
+function checkRestoredCanvas(
+  source: HTMLCanvasElement,
+  sx: number,
+  sy: number,
+  width: number,
+  height: number
+): void {
+  const probe = document.createElement('canvas');
+  probe.width = probe.height = 1;
+  const context = probe.getContext('2d');
+  if (context && !isCanvasContextLost(context)) {
+    // A fully transparent first frame is inconclusive. Prefer a correct
+    // readback on this surface over silently losing subsequent frames.
+    try {
+      context.drawImage(source, sx, sy, width, height, 0, 0, 1, 1);
+      if (context.getImageData(0, 0, 1, 1).data[3]) {
+        restored.delete(source);
+        return;
+      }
+    } catch {
+      // A context can be lost again between drawImage and getImageData.
+    }
+  }
+  restored.set(source, 'readback');
+}
 
 /**
  * Returns the WebGL context that a canvas already has. Asking a canvas for
@@ -34,7 +73,12 @@ function getWebGLContextOfCanvas(
  * given size. They are kept between copies and replaced when the size changes.
  */
 function getScratch(width: number, height: number): Required<CopyScratch> {
-  if (!scratch.canvas || !scratch.context) {
+  if (
+    !scratch.canvas ||
+    !scratch.context ||
+    isCanvasContextLost(scratch.context)
+  ) {
+    scratch.imageData = undefined;
     scratch.canvas = document.createElement('canvas');
     scratch.context = scratch.canvas.getContext('2d');
   }
@@ -181,7 +225,12 @@ export default function copyWebGLCanvasToCanvas(
   dHeight: number
 ): void {
   const capabilities = getRenderingCapabilities();
-  const needsReadPixels = capabilities.webgl && !capabilities.webglCanvasCopy;
+  if (restored.get(source) === 'check' && capabilities.webglCanvasCopy) {
+    checkRestoredCanvas(source, sx, sy, sWidth, sHeight);
+  }
+  const needsReadPixels =
+    capabilities.webgl &&
+    (!capabilities.webglCanvasCopy || restored.has(source));
 
   if (
     needsReadPixels &&

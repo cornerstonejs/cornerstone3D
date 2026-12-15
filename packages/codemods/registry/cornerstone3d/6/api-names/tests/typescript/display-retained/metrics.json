@@ -1,0 +1,62 @@
+{
+  "cornerstone3d-6-manual": [
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "11",
+        "rule": "utilities.contourSegmentation.getContourHolesData: use the returned holeId and polyline for each inner ring. There is no child annotation. Store references using the region UID and holeId"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "5",
+        "rule": "acceptPreview: resolve segmentation.getPreview(viewport) and call preview.accept(). Undo restores the editable preview"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "6",
+        "rule": "rejectPreview: resolve segmentation.getPreview(viewport) and call preview.reject() to remove it from all eligible panes"
+      },
+      "count": 1
+    }
+  ],
+  "cornerstone3d-6-review": [
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "10",
+        "rule": "utilities.contourSegmentation.createPolylineHole: the source outline is consumed by the target. Keep the owner UID and use contour.holes for the cutouts"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "7",
+        "rule": "Events.ANNOTATION_ADDED: a single annotation fires once. Origin IDs are optional. Subscribe to ANNOTATIONS_ADDED for bulk import and restore"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "8",
+        "rule": "annotation.state.addChildAnnotation: only use parent links for ordinary annotations. For cutouts migrate the family with importLegacyAnnotations and use annotation.get(uid)?.contour?.addHole(points)"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "9",
+        "rule": "annotation.state.clearParentAnnotation: check the boolean result. To fill a cutout use annotation.get(uid)?.contour?.fillHole(holeId)"
+      },
+      "count": 1
+    }
+  ]
+}

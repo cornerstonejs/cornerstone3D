@@ -1,13 +1,9 @@
+import { visitTiledExample } from './utils/visitTiledExample';
 import { test } from 'playwright-test-coverage';
-import {
-  visitExample,
-  checkForCanvasSnapshot,
-  screenShotPaths,
-} from './utils/index';
+import { checkForCanvasSnapshot, screenShotPaths } from './utils/index';
 
-test.beforeEach(async ({ page, context }) => {
-  await visitExample(page, 'stackBasic');
-  await context.addInitScript(() => (window.IS_TILED = true));
+test.beforeEach(async ({ page }) => {
+  await visitTiledExample(page, 'stackBasic');
 });
 
 test.describe('Basic Stack', async () => {
@@ -16,7 +12,7 @@ test.describe('Basic Stack', async () => {
   }) => {
     await checkForCanvasSnapshot(
       page,
-      ".cornerstone-canvas",
+      '.cornerstone-canvas',
       screenShotPaths.stackBasicTiled.viewport
     );
   });

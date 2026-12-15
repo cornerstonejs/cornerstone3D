@@ -18,7 +18,7 @@ import {
   setSegmentBinding,
 } from './labelmapSegmentBindings';
 import { syncLegacyLabelmapData } from './labelmapPrimaryLayerFields';
-import { segmentationEntry } from '../../../display/targets';
+import { segmentationEntry } from '../../records';
 import {
   pixelSources,
   forEachIndex,

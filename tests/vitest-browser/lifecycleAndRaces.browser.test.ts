@@ -23,8 +23,13 @@ import {
   type PlanarViewportContext,
 } from './harness';
 
-const { Events, OrientationAxis, RenderBackends, ViewportStatus, ViewportType } =
-  Enums;
+const {
+  Events,
+  OrientationAxis,
+  RenderBackends,
+  ViewportStatus,
+  ViewportType,
+} = Enums;
 
 // ----------------------------------------------------------------------------
 // Global error trap (shared-context / plan-04 requirement): any async error
@@ -133,7 +138,8 @@ test('enable -> disable -> re-enable the same element yields a live, distinct vi
     },
   });
 
-  const secondViewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
+  const secondViewport =
+    renderingEngine.getViewport<PlanarViewport>(viewportId);
 
   expect(secondViewport).toBeTruthy();
   expect(secondViewport).not.toBe(firstViewport);
@@ -520,8 +526,8 @@ test('resize keeps the world point at the canvas centre of a panned view and the
   await renderAndWait(element, viewport);
 
   const canvasBefore = viewport.getCanvas();
-  const widthBefore = canvasBefore.width;
-  const heightBefore = canvasBefore.height;
+  const widthBefore = canvasBefore.clientWidth;
+  const heightBefore = canvasBefore.clientHeight;
   const centerWorldBefore = viewport.canvasToWorld([
     widthBefore / 2,
     heightBefore / 2,
@@ -538,13 +544,14 @@ test('resize keeps the world point at the canvas centre of a panned view and the
   await renderAndWait(element, viewport);
 
   const canvasAfter = viewport.getCanvas();
-  const widthAfter = canvasAfter.width;
-  const heightAfter = canvasAfter.height;
+  const widthAfter = canvasAfter.clientWidth;
+  const heightAfter = canvasAfter.clientHeight;
 
   expect(widthAfter).not.toBe(widthBefore);
   expect(heightAfter).not.toBe(heightBefore);
-  // deviceScaleFactor is pinned to 1 in vitest.browser.config.ts, so the
-  // on-screen canvas backing size should match the new CSS size exactly.
+  // Camera transforms take CSS coordinates. The backing store uses device pixels.
+  expect(canvasAfter.width).toBe(Math.ceil(600 * window.devicePixelRatio));
+  expect(canvasAfter.height).toBe(Math.ceil(300 * window.devicePixelRatio));
   expect(widthAfter).toBe(600);
   expect(heightAfter).toBe(300);
 
@@ -615,7 +622,6 @@ test('a 2x2 grid of viewports on one engine renders independently; disabling one
     for (const element of elements) {
       element.parentNode?.removeChild(element);
     }
-
   };
 
   activeCleanups.push(cleanupGrid);

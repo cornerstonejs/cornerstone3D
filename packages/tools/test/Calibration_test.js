@@ -98,10 +98,9 @@ describe('Calibration ', () => {
 
     const secondCallback = () => {
       setTimeout(() => {
-        const lengthAnnotations = annotation.state.getAnnotations(
-          LengthTool.toolName,
-          element
-        );
+        const lengthAnnotations = annotation.state.getAnnotations({
+          toolName: LengthTool.toolName,
+        });
         expect(lengthAnnotations).toBeDefined();
         expect(lengthAnnotations.length).toBe(1);
 

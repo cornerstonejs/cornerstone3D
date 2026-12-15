@@ -21,7 +21,7 @@ Geometry loaders are used to load and cache geometry data from a file or URL in 
 
 ## Register Mesh Loader
 
-You can use [`registerGeometryLoader`](/docs/api/core/namespaces/geometryloader/functions/registerGeometryLoader) to make an external mesh loader available to the cornerstone library. This function accept a `scheme` which the mesh loader function (second argument) should act on.
+You can use [`registerGeometryLoader`](/docs/api/core/namespaces/geometryLoader/functions/registerGeometryLoader) to make an external mesh loader available to the cornerstone library. This function accept a `scheme` which the mesh loader function (second argument) should act on.
 
 ```js
 import {

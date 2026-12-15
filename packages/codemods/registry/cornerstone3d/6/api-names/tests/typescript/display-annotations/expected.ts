@@ -1,8 +1,8 @@
 import { display, annotation as mark, segmentation as masks } from '@cornerstonejs/tools';
 
 display.setVisible({ annotationUID: lineId }, false);
-display.setLocked({ annotationUID: lineId }, true);
-const wasLocked = (display.inspect({ annotationUID: lineId })?.locked ?? false);
-const visible = display.inspect({ annotationUID: lineId })?.eye;
-display.setLocked({ segmentationId: maskId, segmentIndex: index }, value);
-const held = (display.inspect({ segmentationId: maskId, segmentIndex: index })?.locked ?? false);
+mark.locking.setAnnotationLocked(lineId);
+const wasLocked = mark.locking.isAnnotationLocked(lineId);
+const visible = mark.visibility.isAnnotationVisible(lineId);
+masks.segmentLocking.setSegmentIndexLocked(maskId, index, value);
+const held = masks.segmentLocking.isSegmentIndexLocked(maskId, index);

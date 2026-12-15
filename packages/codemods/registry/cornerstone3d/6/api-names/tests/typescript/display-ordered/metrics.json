@@ -3,18 +3,16 @@
     {
       "cardinality": {
         "file": "input.ts",
-        "line": "5",
-        "rule": "annotation.visibility.isAnnotationVisible: read display.inspect({ annotationUID })?.eye for a shared eye, or view.inspect(target)?.wouldDraw for a renderer"
+        "line": "3",
+        "rule": "annotation.locking.setAnnotationLocked: Choose an undoable user action (annotation.get(uid)?.lock() or segmentation.get(id)?.segment(index)?.lock(), with unlock() to reverse) or application policy (setReadOnly(target, true) from @cornerstonejs/tools). Use editing: false for a whole pane."
       },
       "count": 1
-    }
-  ],
-  "cornerstone3d-6-review": [
+    },
     {
       "cardinality": {
         "file": "input.ts",
-        "line": "3",
-        "rule": "annotation.locking.setAnnotationLocked: setLocked records a user action. For a policy use setReadOnly instead"
+        "line": "5",
+        "rule": "annotation.visibility.isAnnotationVisible: Guard empty or optional IDs before lookup and choose a fallback for missing records. Use display.inspect({ annotationUID })?.eye for a shared eye or view.inspect(target)?.wouldDraw for rendering"
       },
       "count": 1
     }

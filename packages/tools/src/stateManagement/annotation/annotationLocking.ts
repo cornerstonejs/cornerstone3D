@@ -1,4 +1,4 @@
-import { annotationEntry, protectedBy } from '../../display/targets';
+import { annotationEntry, protectedBy } from '../records';
 import { getAnnotation } from './annotationState';
 
 /** Tools can also own transient records without a display entry. */

@@ -1,3 +1,8 @@
+import {
+  annotation as lockAnnotations,
+  segmentation as lockSegmentations,
+  setReadOnly,
+} from '@cornerstonejs/tools';
 import { afterEach, describe, expect, test } from 'vitest';
 import {
   RenderingEngine,
@@ -225,28 +230,31 @@ test('keeps original group numbers for a mask covering only groups 10 and 20 of 
   }
 });
 
-test('compares a dynamic mask at the phase this pane draws and leaves a shared mask ungrouped', async () => {
+test('requires known phase for custom equality and permits static masks by explicit comparison', async () => {
   const { left, right } = await pair();
   const other = createStudy(
     'second-cine',
     study.volume.metadata.FrameOfReferenceUID
   );
-  const remove = display.addScopeKey(
-    'cardiacPhase',
-    ({ displaySetId, dimensionGroupNumber }) => {
-      if (dimensionGroupNumber == null) return;
-      if (displaySetId === study.displaySetId) return 'ED';
-      if (displaySetId === other.displaySetId)
-        return dimensionGroupNumber === 10 ? 'ED' : 'ES';
-    }
-  );
+  const phase = ({ displaySetId, dimensionGroupNumber }) => {
+    if (dimensionGroupNumber == null) return;
+    if (displaySetId === study.displaySetId) return 'ED';
+    if (displaySetId === other.displaySetId)
+      return dimensionGroupNumber === 10 ? 'ED' : 'ES';
+  };
+  const remove = display.addScopeKey('cardiacPhase', phase);
+  const removeShared = display.addScopeKey('cardiacOrStatic', {
+    matches: ({ reference, target }) =>
+      reference.dimensionGroupNumber == null ||
+      (phase(reference) != null && phase(reference) === phase(target)),
+  });
   try {
     const views = [left, right].map((viewport) =>
       display.forViewport(viewport)
     );
     const masks = ['allPhases', 'singleMask'];
     for (const view of views)
-      view.update({ scope: { labelmap: ['cardiacPhase'] } });
+      view.configure({ scope: { segmentation: { cardiacPhase: 'same' } } });
     for (const [n, segmentationId] of masks.entries()) {
       const referencedImageIds = n
         ? other.imageIds.slice(45, 50)
@@ -273,6 +281,12 @@ test('compares a dynamic mask at the phase this pane draws and leaves a shared m
         masks.map((segmentationId) => view.inspect({ segmentationId }).eligible)
       );
     expect(groups()).toEqual([
+      [true, false],
+      [false, false],
+    ]);
+    for (const view of views)
+      view.configure({ scope: { segmentation: { cardiacOrStatic: true } } });
+    expect(groups()).toEqual([
       [true, true],
       [false, true],
     ]);
@@ -284,6 +298,7 @@ test('compares a dynamic mask at the phase this pane draws and leaves a shared m
     ]);
     expect(other.volume.dimensionGroupNumber).toBe(1);
   } finally {
+    removeShared();
     remove();
     other.dispose();
   }
@@ -315,7 +330,10 @@ async function growCutPair() {
     .poll(() => left.getActors().filter((a) => a.representationUID).length)
     .toBe(1);
   segmentation.segmentIndex.setActiveSegmentIndex(segmentationId, 255);
-  display.setLocked(target, true);
+  lockSegmentations
+    .get(target.segmentationId)
+    ?.segment(target.segmentIndex)
+    ?.lock();
   const history = utilities.HistoryMemo.DefaultHistoryMemo;
   history.clear();
   return { left, right, frame, index, history, peer: masks[97].voxelManager };
@@ -392,7 +410,10 @@ test('grows multiple seeds with WebGPU in the displayed group, preserving protec
   expect(history.canUndo).toBe(false);
   expect(frame.getAtIndex(index - 2)).toBe(0);
   expect(frame.getAtIndex(index - 1)).toBe(255);
-  display.setLocked(target, false);
+  lockSegmentations
+    .get(target.segmentationId)
+    ?.segment(target.segmentIndex)
+    ?.unlock();
   expect(
     await toolUtilities.segmentation.growCut.run(destination, {
       viewport: left,
@@ -510,7 +531,7 @@ test('interpolates a binary segment on group 10 in a real worker and accepts the
       },
     },
   ]);
-  display.setReadOnly(target, true);
+  setReadOnly(target, true);
   const history = utilities.HistoryMemo.DefaultHistoryMemo;
   history.clear();
   const view = display.forViewport(left);
@@ -532,21 +553,24 @@ test('interpolates a binary segment on group 10 in a real worker and accepts the
   expect(
     await interpolate({ ...edit, viewport: left, preview: true, configuration })
   ).toBe(true);
-  expect(view.preview.pending).toBe(true);
+  expect(!!segmentation.getPreview(left)).toBe(true);
   expect(masks[47].voxelManager.getAtIndex(index)).toBe(0);
   expect(history.canUndo).toBe(true);
   expect(history.undo()).toBe(true);
-  expect(view.preview.pending).toBe(false);
+  expect(!!segmentation.getPreview(left)).toBe(false);
   expect(history.redo()).toBe(true);
-  expect(view.preview.accept()).toBe(true);
+  expect(segmentation.getPreview(left)?.accept()).toBe(true);
   expect(masks[47].voxelManager.getAtIndex(index)).toBe(255);
   expect(masks[47].voxelManager.getAtIndex(index + 1)).toBe(1);
   expect(masks[97].voxelManager.getAtIndex(index)).toBe(0);
   expect(history.undo()).toBe(true);
   expect(masks[47].voxelManager.getAtIndex(index)).toBe(0);
-  expect(view.preview.pending).toBe(true);
-  expect(view.preview.reject()).toBe(true);
-  expect(history.canRedo).toBe(false);
+  expect(!!segmentation.getPreview(left)).toBe(true);
+  expect(segmentation.getPreview(left)?.reject()).toBe(true);
+  expect(history.canRedo).toBe(true);
+  expect(history.redo()).toBe(true);
+  expect(masks[47].voxelManager.getAtIndex(index)).toBe(255);
+  expect(segmentation.getPreview(left)).toBeUndefined();
   expect(right.getViewReference().dimensionGroupNumber).toBe(20);
 }, 25000);
 
@@ -585,14 +609,14 @@ test('projects only the preview of the phase displayed by the 3D pane', async ()
   await expect.poll(projected).toBe(true);
   await renderAndWait(right.element, right);
   const original = intensity(right);
-  const preview = display.forViewport(left).preview;
   const edited = await segmentation.editSegmentMask(
     target,
     ({ mask }) => mask.fill(1),
     { viewport: left, preview: true }
   );
   expect(edited).toBe(true);
-  expect(preview.pending).toBe(true);
+  const preview = segmentation.getPreview(left);
+  expect(preview).toBeDefined();
   const committed = () => masks.some((m) => m.getPixelData().some(Boolean));
   expect(committed()).toBe(false);
   await renderAndWait(right.element, right);
@@ -657,7 +681,7 @@ test('thresholds the displayed phase and keeps protected neighbors and the other
         ],
       }
     );
-  display.setReadOnly(sibling, true);
+  setReadOnly(sibling, true);
   history.clear();
   study.volume.dimensionGroupNumber = 3;
   expect(run(true)).toBe(false);
@@ -676,16 +700,16 @@ test('thresholds the displayed phase and keeps protected neighbors and the other
   expect(below.getAtIndex(pixel + 1)).toBe(1);
   expect(above.getAtIndex(pixel + 1)).toBe(2);
   expect(study.volume.dimensionGroupNumber).toBe(3);
-  display.setReadOnly(sibling, false);
-  display.forViewport(right).set({ collections: { default: 'view' } });
+  setReadOnly(sibling, false);
+  display.forViewport(right).configure({ collections: { default: 'view' } });
   expect(run(true, right)).toBe(false);
   expect(above.getAtIndex(pixel + 1)).toBe(2);
   left.setViewState({ dimensionGroupNumber: 10 });
   expect(run(true)).toBe(labelmap);
   expect(below.getAtIndex(pixel)).toBe(1);
-  display.setReadOnly(sibling, true);
+  setReadOnly(sibling, true);
   expect(history.undo()).toBe(false);
-  display.setReadOnly(sibling, false);
+  setReadOnly(sibling, false);
   expect(history.undo()).toBe(true);
   expect(below.getAtIndex(pixel)).toBe(2);
 });
@@ -717,10 +741,16 @@ test('paint fill targets the active phase, refuses a locked segment and commits 
   const fill = () =>
     mouseDrag(left.element, [111, 111], [124, 111], { steps: 2 });
   study.volume.dimensionGroupNumber = 3;
-  display.setLocked(target, true);
+  lockSegmentations
+    .get(target.segmentationId)
+    ?.segment(target.segmentIndex)
+    ?.lock();
   fill();
   expect(masks.some((m) => m.getPixelData().some(Boolean))).toBe(false);
-  display.setLocked(target, false);
+  lockSegmentations
+    .get(target.segmentationId)
+    ?.segment(target.segmentIndex)
+    ?.unlock();
   history.clear();
   fill();
   expect(hasPaint(10)).toBe(true);
@@ -736,7 +766,7 @@ test('paint fill targets the active phase, refuses a locked segment and commits 
   expect(hasPaint(20)).toBe(false);
 });
 
-test('undo waits when replaying a measurement would move the pane away from a painted phase', async () => {
+test('measurement undo navigates without committing or dismissing the other phase preview', async () => {
   const { left, right } = await pair();
   const { segmentationId } = target;
   const masks = imageLoader.createAndCacheDerivedLabelmapImages(study.imageIds);
@@ -764,7 +794,7 @@ test('undo waits when replaying a measurement would move the pane away from a pa
   await expect
     .poll(() => left.getActors().filter((a) => a.representationUID).length)
     .toBe(1);
-  view.update({ scope: { measurement: ['displaySet'] } });
+  view.configure({ scope: { annotation: { displaySet: 'same' } } });
   const record = LengthTool.hydrate(left, [
     [28, 32, 2],
     [33, 32, 2],
@@ -772,7 +802,7 @@ test('undo waits when replaying a measurement would move the pane away from a pa
   left.setViewState({ dimensionGroupNumber: 20 });
   await renderAndWait(left.element, left);
   mouseDrag(left.element, [80, 110], [130, 110], { steps: 5 });
-  await expect.poll(() => view.preview.pending).toBe(true);
+  await expect.poll(() => !!segmentation.getPreview(left)).toBe(true);
   expect(record.metadata.referencedImageId).toBe(study.imageIds[47]);
   expect(
     left.isReferenceViewable(
@@ -798,14 +828,13 @@ test('undo waits when replaying a measurement would move the pane away from a pa
   const onRefuse = (event: CustomEvent) => reasons.push(event.detail.reason);
   eventTarget.addEventListener(Enums.Events.CHANGE_REFUSED, onRefuse);
   try {
-    expect(history.canUndo).toBe(false);
-    expect(history.undo()).toBe(false);
-    expect(reasons).toEqual(['previewShown']);
-    expect(view.preview.pending).toBe(true);
-    expect(hasInk(97)).toBe(false);
-    expect(left.getViewReference().dimensionGroupNumber).toBe(20);
-    expect(view.preview.reject()).toBe(true);
+    expect(history.canUndo).toBe(true);
     expect(history.undo()).toBe(true);
+    expect(reasons).toEqual([]);
+    expect(hasInk(97)).toBe(false);
+    expect(segmentation.getPreview(left)).toBeUndefined();
+    expect(segmentation.getPreview(right)).toBeDefined();
+    expect(segmentation.getPreview(right).reject()).toBe(true);
     expect(annotation.state.getAnnotation(record.annotationUID)).toBe(record);
     expect(left.getViewReference().dimensionGroupNumber).toBe(10);
     expect(right.getViewReference().dimensionGroupNumber).toBe(20);
@@ -814,7 +843,58 @@ test('undo waits when replaying a measurement would move the pane away from a pa
   }
 });
 
-test('a tool switch keeps a preview, a phase change settles it and undo reopens the original phase', async () => {
+test('two previews on one segmentation keep distinct matching panes, undo and handles', async () => {
+  const { left, right } = await pair();
+  const masks = imageLoader.createAndCacheDerivedLabelmapImages(study.imageIds);
+  segmentation.addSegmentations([
+    {
+      segmentationId: target.segmentationId,
+      segments: { 1: {} },
+      activeSegmentIndex: 1,
+      representation: {
+        type: Enums.SegmentationRepresentations.Labelmap,
+        data: {
+          imageIds: masks.map((m) => m.imageId),
+          referencedImageIds: study.imageIds,
+        },
+      },
+    },
+  ]);
+  const history = utilities.HistoryMemo.DefaultHistoryMemo;
+  history.clear();
+  const show = (viewport) =>
+    segmentation.editSegmentMask(target, ({ mask }) => mask.fill(1), {
+      viewport,
+      preview: true,
+    });
+  expect(await show(left)).toBe(true);
+  const ten = segmentation.getPreview(left);
+  expect(ten).toBeDefined();
+  expect(segmentation.getPreview(right)).toBeUndefined();
+  expect(await show(right)).toBe(true);
+  const twenty = segmentation.getPreview(right);
+  expect(twenty).toBeDefined();
+  left.setViewState({ dimensionGroupNumber: 20 });
+  expect(ten.accept()).toBe(false);
+  expect(ten.reject()).toBe(false);
+  right.setViewState({ dimensionGroupNumber: 10 });
+  expect(twenty.accept()).toBe(false);
+  expect(segmentation.getPreview(right).accept()).toBe(true);
+  expect(masks[47].getPixelData().every((v) => v === 1)).toBe(true);
+  expect(masks[97].getPixelData().some(Boolean)).toBe(false);
+  expect(segmentation.getPreview(left)).toBeDefined();
+  expect(history.undo()).toBe(true);
+  expect(masks[47].getPixelData().some(Boolean)).toBe(false);
+  expect(segmentation.getPreview(left)).toBeDefined();
+  expect(segmentation.getPreview(right).reject()).toBe(true);
+  expect(history.redo()).toBe(true);
+  expect(masks[47].getPixelData().every((v) => v === 1)).toBe(true);
+  expect(segmentation.getPreview(right)).toBeUndefined();
+  expect(segmentation.getPreview(left).reject()).toBe(true);
+  expect(masks[97].getPixelData().some(Boolean)).toBe(false);
+}, 20000);
+
+test('a tool switch and a phase change preserve the pending mask until explicit acceptance on a peer', async () => {
   const { left, right } = await pair();
   const { segmentationId } = target;
   const masks = imageLoader.createAndCacheDerivedLabelmapImages(study.imageIds);
@@ -834,7 +914,6 @@ test('a tool switch keeps a preview, a phase change settles it and undo reopens 
   ]);
   const { DefaultHistoryMemo: history } = utilities.HistoryMemo;
   history.clear();
-  const view = display.forViewport(left);
   const hasInk = (index: number) => masks[index].getPixelData().some(Boolean);
   ctx.toolGroup.setToolConfiguration(BrushTool.toolName, {
     preview: { enabled: true },
@@ -843,22 +922,28 @@ test('a tool switch keeps a preview, a phase change settles it and undo reopens 
     .poll(() => left.getActors().filter((a) => a.representationUID).length)
     .toBe(1);
   mouseDrag(left.element, [80, 110], [130, 110], { steps: 5 });
-  await expect.poll(() => view.preview.pending).toBe(true);
+  await expect.poll(() => !!segmentation.getPreview(left)).toBe(true);
   ctx.toolGroup.setToolPassive(BrushTool.toolName);
-  expect(view.preview.pending).toBe(true);
+  expect(!!segmentation.getPreview(left)).toBe(true);
   expect(hasInk(47)).toBe(false);
   expect(hasInk(97)).toBe(false);
   left.setViewState({ dimensionGroupNumber: 20 });
-  await expect.poll(() => view.preview.pending).toBe(false);
+  await expect.poll(() => !!segmentation.getPreview(left)).toBe(false);
+  expect(hasInk(47)).toBe(false);
+  expect(hasInk(97)).toBe(false);
+  right.setViewState({ dimensionGroupNumber: 10 });
+  await expect.poll(() => segmentation.getPreview(right)).toBeDefined();
+  expect(segmentation.getPreview(right).accept()).toBe(true);
   expect(hasInk(47)).toBe(true);
   expect(hasInk(97)).toBe(false);
   expect(history.undo()).toBe(true);
   expect(hasInk(47)).toBe(false);
-  expect(view.preview.pending).toBe(true);
-  expect(left.getViewReference().dimensionGroupNumber).toBe(10);
-  expect(right.getViewReference().dimensionGroupNumber).toBe(20);
+  expect(segmentation.getPreview(right)).toBeDefined();
+  expect(segmentation.getPreview(left)).toBeUndefined();
+  expect(left.getViewReference().dimensionGroupNumber).toBe(20);
+  expect(right.getViewReference().dimensionGroupNumber).toBe(10);
   expect(history.undo()).toBe(true);
-  expect(view.preview.pending).toBe(false);
+  expect(segmentation.getPreview(right)).toBeUndefined();
   expect(history.canUndo).toBe(false);
 });
 
@@ -1296,11 +1381,11 @@ describe('shared dynamic volume', () => {
     const { left, right } = await pair();
     const a = display.forViewport(left),
       b = display.forViewport(right);
-    a.update({
+    a.configure({
       collections: { A: 'edit', B: 'view', default: 'edit' },
       drawTo: 'A',
     });
-    b.update({ collections: { A: 'view', default: 'edit' } });
+    b.configure({ collections: { A: 'view', default: 'edit' } });
     const measurement = LengthTool.hydrate(left, [
       [28, 32, 2],
       [33, 32, 2],
@@ -1406,7 +1491,8 @@ describe('shared dynamic volume', () => {
       if (!autoFill) {
         expect(hasPaint(10)).toBe(false);
         expect(history.canUndo).toBe(false);
-        expect(annotation.state.getAllAnnotations()).toHaveLength(1);
+        // The unfinished fill is a tool guide, excluded from exports.
+        expect(annotation.state.getAllAnnotations()).toHaveLength(0);
         expect(BrushTool.viewportContoursToLabelmap(right)).toBe(false);
         expect(BrushTool.viewportContoursToLabelmap(left)).toBe(true);
       }
@@ -1417,7 +1503,7 @@ describe('shared dynamic volume', () => {
       expect(history.undo()).toBe(true);
       expect(history.canUndo).toBe(false);
       expect(hasPaint(10)).toBe(false);
-      expect(display.forViewport(left).preview.pending).toBe(false);
+      expect(!!segmentation.getPreview(left)).toBe(false);
       expect(history.redo()).toBe(true);
       expect(hasPaint(10)).toBe(true);
     }
@@ -1854,11 +1940,11 @@ describe('shared dynamic volume', () => {
       display.forViewport(left).inspect({ annotationUID: second.annotationUID })
         .eligible
     ).toBe(false);
-    display.setLocked({ annotationUID: first.annotationUID }, true);
+    lockAnnotations.get(first.annotationUID)?.lock();
     expect(show(left, a)).toBeUndefined();
     expect(annotation.state.getAnnotation(first.annotationUID)).toBe(first);
     expect(annotation.state.getAnnotation(second.annotationUID)).toBe(second);
-    expect(display.list('measurement')).toHaveLength(2);
+    expect(display.list('annotation')).toHaveLength(2);
   });
 
   test('paints a specific group, then undoes with the pane and the shared volume elsewhere', async () => {

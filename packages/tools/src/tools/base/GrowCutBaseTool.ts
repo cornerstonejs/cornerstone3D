@@ -11,7 +11,7 @@ import type { PlanarViewport } from '@cornerstonejs/core';
 import { BaseTool } from '../base';
 import getViewportICamera from '../../utilities/getViewportICamera';
 import { check } from '../../display/evaluation';
-import { rejectChange } from '../../display/targets';
+import { rejectChange } from '../../stateManagement/records';
 import { captureRevision } from '../../utilities/captureRevision';
 import { volumeEdit } from '../../utilities/segmentation/labelmapWrite';
 import { getReferenceVolumeForSegmentation } from '../../utilities/segmentation/getReferenceVolumeForSegmentation';
@@ -203,7 +203,7 @@ class GrowCutBaseTool extends BaseTool {
             this.lastGrowCutCommand = run;
             return true;
           },
-          controller
+          { controller }
         );
       } finally {
         if (this.running === controller) this.running = undefined;

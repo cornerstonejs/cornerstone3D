@@ -89,7 +89,10 @@ export async function generateRTSSFromLabelmap(
           NumberOfContourPoints: contourPoints.length,
           ContourNumber: contourSequence.length + 1,
           ContourData: contourPoints.flatMap((i) =>
-            Array.from(slice.polyData.points[i], (value) => value.toFixed(2))
+            Array.from(
+              slice.polyData.points[i],
+              AnnotationToPointData.decimalString
+            )
           ),
         });
       }
@@ -124,6 +127,7 @@ export async function generateRTSSFromLabelmap(
       dataset.ReferencedFrameOfReferenceSequence[0].FrameOfReferenceUID;
   }
 
+  normalizeContourTypes(dataset);
   return dataset;
 }
 
@@ -241,6 +245,7 @@ export function generateRTSSFromAnnotations(
       dataset.ReferencedFrameOfReferenceSequence[0].FrameOfReferenceUID;
   }
 
+  normalizeContourTypes(dataset);
   return dataset;
 }
 
@@ -323,4 +328,22 @@ export function generateRTSSFromRepresentation(
       segmentations.representationData
     )}`
   );
+}
+
+// PS3.3 C.8.8.6: XOR applies to the entire ROI, including disjoint islands
+// and slices without a hole. Open lines cannot participate in a planar XOR.
+function normalizeContourTypes(dataset: RtssModule) {
+  for (const { ContourSequence: items } of dataset.ROIContourSequence) {
+    if (!items.some((c) => c.ContourGeometricType === 'CLOSEDPLANAR_XOR'))
+      continue;
+    for (const c of items) {
+      if (
+        !['CLOSED_PLANAR', 'CLOSEDPLANAR_XOR'].includes(c.ContourGeometricType)
+      )
+        throw new Error(
+          'Cannot export open lines and XOR contours in the same ROI'
+        );
+      c.ContourGeometricType = 'CLOSEDPLANAR_XOR';
+    }
+  }
 }

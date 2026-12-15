@@ -167,9 +167,31 @@ async function waitForViewportStatuses(
           ? viewports
           : viewports.slice(0, expectedCount);
 
-      const allRendered = trackedViewports.every(
-        (viewport) => viewport?.viewportStatus === 'rendered'
-      );
+      // A render of the empty stack or the preceding frame can arrive while
+      // the requested image is still loading. A planar viewport can switch
+      // between stack and volume mode without changing its type.
+      const allRendered = trackedViewports.every((viewport) => {
+        if (viewport?.viewportStatus !== 'rendered') {
+          return false;
+        }
+        if (viewport.getCurrentMode?.() !== 'stack') {
+          return true;
+        }
+
+        const id = viewport.getCurrentImageId();
+        if (!id) {
+          return false;
+        }
+        const imageData = viewport.getImageData();
+        if (!imageData) {
+          return false;
+        }
+        const wanted = cornerstone.cache?.getImage?.(id);
+        return (
+          !wanted?.voxelManager ||
+          wanted.voxelManager === imageData.voxelManager
+        );
+      });
 
       if (!allRendered) {
         return false;
@@ -184,16 +206,12 @@ async function waitForViewportStatuses(
         return true;
       }
 
-      const actorEntries = trackedViewports.flatMap((viewport) =>
-        viewport?.getActors ? viewport.getActors() : []
+      const volumeIds = trackedViewports.flatMap(
+        (viewport) =>
+          viewport.getVolumeIds?.({ includeSegmentations: true }) ?? []
       );
 
-      for (const actorEntry of actorEntries) {
-        const id = actorEntry?.referencedId || actorEntry?.uid;
-        if (!id) {
-          continue;
-        }
-
+      for (const id of volumeIds) {
         let volume: any;
         try {
           volume = cache.getVolume(id);
@@ -285,6 +303,7 @@ export async function waitForViewportsRendered(
       { timeout }
     );
 
+    await waitForViewportStatuses(page, expectedCount, timeout, waitVolumeLoad);
     await waitForRenderEventQuiet(page, {
       expectedCount,
       quietMs,

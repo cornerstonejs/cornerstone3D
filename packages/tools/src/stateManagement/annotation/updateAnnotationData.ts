@@ -1,11 +1,8 @@
+import { outsideBatch } from '../batch';
 import { editFields } from '../../display/fieldEdit';
 import type { Types } from '@cornerstonejs/core';
 import { check } from '../../display/evaluation';
-import {
-  annotationEntry,
-  checkWrite,
-  rejectChange,
-} from '../../display/targets';
+import { annotationEntry, checkWrite, rejectChange } from '../records';
 import { ChangeTypes } from '../../enums';
 import type { Annotation, AnnotationData } from '../../types/AnnotationTypes';
 import { invalidateAnnotation } from './annotationState';
@@ -19,6 +16,7 @@ export function updateAnnotationData(
   patch: Partial<AnnotationData>,
   options: { viewport?: Types.IViewport; recordHistory?: boolean } = {}
 ): boolean {
+  outsideBatch();
   const { viewport, recordHistory } = options;
   const entry = annotationEntry(annotationUID);
   const target = { annotationUID };

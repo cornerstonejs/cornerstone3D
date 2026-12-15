@@ -4,6 +4,8 @@ import {
   TEST_VIDEO,
   addTestVideoMetadata,
   animationFrames,
+  referenceVideoFrame,
+  useH264TestVideo,
   waitFor,
 } from '../../../utils/test/testUtilsVideo';
 import { readStoredPicture } from './utils/storedPicture';
@@ -299,6 +301,32 @@ describe('Direct next video viewport -- ', () => {
     ).toBe(false);
   });
 
+  for (const loop of [true, false]) {
+    it(`steps back from the last frame once, with the right pixels, with loop ${loop}`, async function () {
+      const element = nextVideoElement(next);
+      next.setDisplaySetAppearance(TEST_VIDEO.imageId, { loop });
+      next.setFrameNumber(TEST_VIDEO.numberOfFrames);
+      await waitFor(() => !element.seeking);
+      await animationFrames(3);
+      expect(next.getFrameNumber()).toBe(TEST_VIDEO.numberOfFrames);
+
+      const events = recordNewImageEvents(next.element);
+      next.setFrameNumber(2);
+      await waitFor(() => !element.seeking);
+      await animationFrames(3);
+
+      expect(next.getFrameNumber()).toBe(2);
+      expect(next.getCurrentTime()).toBeCloseTo(1 / TEST_VIDEO.fps, 5);
+      expect(next.isPlaying()).toBe(false);
+      expect(element.loop).toBe(loop);
+      const expected = await referenceVideoFrame(videoUrl, 2);
+      expect(Array.from(next.getImageData().scalarData)).toEqual(
+        Array.from(expected)
+      );
+      expect(events.newImage.map(({ sliceIndex }) => sliceIndex)).toEqual([1]);
+    }, 15000);
+  }
+
   it('fires IMAGE_RENDERED while it plays, not more often than the legacy viewport', async function () {
     const nextRendered = countImageRendered(next.element);
 
@@ -321,8 +349,21 @@ describe('Direct next video viewport -- ', () => {
     await animationFrames(3);
 
     const legacyData = LEGACY_FRAME_6;
-    const legacyPixels = (await readStoredPicture(legacyData.picture)).data;
+    const reference = await referenceVideoFrame(videoUrl, 6);
     const nextData = next.getImageData();
+
+    // Android's VP9 converter differs from the stored software decode by
+    // up to four levels. Also require exact equality with the native frame
+    // below, across every pixel, for both VP9 and the H.264 fixture.
+    if (!useH264TestVideo()) {
+      const { data } = await readStoredPicture(legacyData.picture);
+      expect(reference.length).toBe(data.length);
+      const maxDelta = reference.reduce(
+        (max, value, i) => Math.max(max, Math.abs(value - data[i])),
+        0
+      );
+      expect(maxDelta).toBeLessThanOrEqual(4);
+    }
 
     expect(nextData.dimensions).toEqual(legacyData.dimensions);
     expect(nextData.spacing).toEqual(legacyData.spacing);
@@ -334,7 +375,7 @@ describe('Direct next video viewport -- ', () => {
     expect(nextData.scalarData.length).toBe(
       TEST_VIDEO.width * TEST_VIDEO.height * 4
     );
-    expect(Array.from(nextData.scalarData)).toEqual(Array.from(legacyPixels));
+    expect(Array.from(nextData.scalarData)).toEqual(Array.from(reference));
     [
       [0, 0, 0],
       [10, 20, 0],
@@ -344,7 +385,7 @@ describe('Direct next video viewport -- ', () => {
 
       expect(nextData.imageData.worldToIndex(point)).toEqual(point);
       expect(nextData.voxelManager.getAtIJKPoint(point)).toEqual(
-        Array.from(legacyPixels.slice(offset, offset + 3))
+        Array.from(reference.slice(offset, offset + 3))
       );
     });
     expect(nextData.metadata.Modality).toBe(legacyData.modality);

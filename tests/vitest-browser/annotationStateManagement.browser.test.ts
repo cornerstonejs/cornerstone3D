@@ -1,3 +1,4 @@
+import { annotation as lockAnnotations } from '@cornerstonejs/tools';
 // State-based tests pinning the contracts of the `cornerstoneTools.annotation`
 // namespace (state and selection) and the public display API plus the annotation event
 // surface and JSON persistence, driven against a BaseViewport (PLANAR)
@@ -64,7 +65,7 @@ afterEach(() => {
   active = null;
 
   expect(annotation.selection.getAnnotationsSelected()).toEqual([]);
-  expect(display.list('measurement').filter((item) => item.locked)).toEqual([]);
+  expect(display.list('annotation').filter((item) => item.locked)).toEqual([]);
 });
 
 async function setup(): Promise<ToolsContext> {
@@ -96,7 +97,9 @@ async function drawLength(
   mouseDrag(element, p1, p2);
   await rendered;
 
-  const anns = annotation.state.getAnnotations(LengthTool.toolName, element);
+  const anns = annotation.state.getAnnotations({
+    toolName: LengthTool.toolName,
+  });
   return anns[anns.length - 1];
 }
 
@@ -147,14 +150,14 @@ describe('annotationStateManagement', () => {
     const a = await drawLength(ctx, [60, 60], [160, 60]);
     const b = await drawLength(ctx, [60, 240], [160, 240]);
 
-    const all = annotation.state.getAnnotations(LengthTool.toolName, element);
+    const all = annotation.state.getAnnotations({
+      toolName: LengthTool.toolName,
+    });
     expect(all.length).toBe(2);
 
     const uids = all.map((x: { annotationUID: string }) => x.annotationUID);
     expect(new Set(uids).size).toBe(2);
-    expect([...uids].sort()).toEqual(
-      [a.annotationUID, b.annotationUID].sort()
-    );
+    expect([...uids].sort()).toEqual([a.annotationUID, b.annotationUID].sort());
 
     // getAnnotation returns the SAME object reference, not a copy.
     expect(annotation.state.getAnnotation(a.annotationUID)).toBe(a);
@@ -168,16 +171,15 @@ describe('annotationStateManagement', () => {
     const removedEvent = await removedPromise;
     expect(removedEvent.detail.annotation.annotationUID).toBe(a.annotationUID);
 
-    const afterRemove = annotation.state.getAnnotations(
-      LengthTool.toolName,
-      element
-    );
+    const afterRemove = annotation.state.getAnnotations({
+      toolName: LengthTool.toolName,
+    });
     expect(afterRemove.length).toBe(1);
     expect(afterRemove[0].annotationUID).toBe(b.annotationUID);
 
     annotation.state.removeAllAnnotations();
     expect(
-      annotation.state.getAnnotations(LengthTool.toolName, element).length
+      annotation.state.getAnnotations({ toolName: LengthTool.toolName }).length
     ).toBe(0);
   });
 
@@ -190,24 +192,23 @@ describe('annotationStateManagement', () => {
 
     const drawn = await drawLength(ctx, [70, 90], [210, 90]);
     const uid = drawn.annotationUID;
-    const originalPoints = drawn.data.handles.points.map(
-      (p: Types.Point3) => [...p]
-    );
+    const originalPoints = drawn.data.handles.points.map((p: Types.Point3) => [
+      ...p,
+    ]);
 
     const clone = structuredClone(drawn);
 
     annotation.state.removeAllAnnotations();
     expect(
-      annotation.state.getAnnotations(LengthTool.toolName, element).length
+      annotation.state.getAnnotations({ toolName: LengthTool.toolName }).length
     ).toBe(0);
 
     const returnedUid = annotation.state.addAnnotation(clone, element);
     expect(returnedUid).toBe(uid);
 
-    const restoredList = annotation.state.getAnnotations(
-      LengthTool.toolName,
-      element
-    );
+    const restoredList = annotation.state.getAnnotations({
+      toolName: LengthTool.toolName,
+    });
     expect(restoredList.length).toBe(1);
 
     const restored = restoredList[0];
@@ -220,9 +221,9 @@ describe('annotationStateManagement', () => {
     // persistence primitive: a restored annotation behaves identically to a
     // freshly drawn one.
     const filtered = filterAnnotationsForDisplay(viewport, restoredList);
-    expect(filtered.map((a: { annotationUID: string }) => a.annotationUID)).toEqual([
-      uid,
-    ]);
+    expect(
+      filtered.map((a: { annotationUID: string }) => a.annotationUID)
+    ).toEqual([uid]);
   });
 
   // ==========================================================================
@@ -302,7 +303,7 @@ describe('annotationStateManagement', () => {
   // ==========================================================================
   // 4. Locking contract
   // ==========================================================================
-  test('display.setLocked blocks handle manipulation until unlocked', async () => {
+  test('annotation.lock blocks handle manipulation until unlocked', async () => {
     const ctx = await setup();
     const { viewport, element } = ctx;
 
@@ -313,7 +314,7 @@ describe('annotationStateManagement', () => {
       eventTarget,
       ToolsEvents.ANNOTATION_LOCK_CHANGE
     );
-    display.setLocked({ annotationUID: uid }, true);
+    lockAnnotations.get(uid)?.lock();
     const lockEvent = await lockChanged;
     expect(display.inspect({ annotationUID: uid })?.locked).toBe(true);
     expect(lockEvent.detail.added).toEqual([uid]);
@@ -342,10 +343,9 @@ describe('annotationStateManagement', () => {
     // compatibility finding, not a test bug (see final report). Verify the
     // ORIGINAL annotation's points are untouched, then remove the stray one
     // before continuing so the unlock step below is unambiguous.
-    const afterLockedDrag = annotation.state.getAnnotations(
-      LengthTool.toolName,
-      element
-    );
+    const afterLockedDrag = annotation.state.getAnnotations({
+      toolName: LengthTool.toolName,
+    });
     expect(afterLockedDrag.length).toBe(2);
 
     const stillOriginal = annotation.state.getAnnotation(uid);
@@ -361,19 +361,18 @@ describe('annotationStateManagement', () => {
     );
 
     const stray = afterLockedDrag.find(
-      (candidate: { annotationUID: string }) =>
-        candidate.annotationUID !== uid
+      (candidate: { annotationUID: string }) => candidate.annotationUID !== uid
     );
     annotation.state.removeAnnotation(stray.annotationUID);
     expect(
-      annotation.state.getAnnotations(LengthTool.toolName, element).length
+      annotation.state.getAnnotations({ toolName: LengthTool.toolName }).length
     ).toBe(1);
 
     const unlockChanged = waitForToolsEvent(
       eventTarget,
       ToolsEvents.ANNOTATION_LOCK_CHANGE
     );
-    display.setLocked({ annotationUID: uid }, false);
+    lockAnnotations.get(uid)?.unlock();
     const unlockEvent = await unlockChanged;
     expect(display.inspect({ annotationUID: uid })?.locked).toBe(false);
     expect(unlockEvent.detail.removed).toEqual([uid]);
@@ -443,32 +442,32 @@ describe('annotationStateManagement', () => {
     expect(viewport.getCurrentImageIdIndex()).toBe(2);
     const annSlice2 = await drawLength(ctx, [60, 200], [160, 200]);
 
-    const all = annotation.state.getAnnotations(LengthTool.toolName, element);
+    const all = annotation.state.getAnnotations({
+      toolName: LengthTool.toolName,
+    });
     expect(all.length).toBe(2);
     expect(
       all.map((a: { annotationUID: string }) => a.annotationUID).sort()
-    ).toEqual(
-      [annSlice0.annotationUID, annSlice2.annotationUID].sort()
-    );
+    ).toEqual([annSlice0.annotationUID, annSlice2.annotationUID].sort());
 
     expect(annSlice0.metadata.referencedImageId).toBe(imageIds[0]);
     expect(annSlice2.metadata.referencedImageId).toBe(imageIds[2]);
 
     // Still on slice 2: only the slice-2 annotation is displayable here.
     let filtered = filterAnnotationsForDisplay(viewport, all);
-    expect(filtered.map((a: { annotationUID: string }) => a.annotationUID)).toEqual([
-      annSlice2.annotationUID,
-    ]);
+    expect(
+      filtered.map((a: { annotationUID: string }) => a.annotationUID)
+    ).toEqual([annSlice2.annotationUID]);
 
     await viewport.setImageIdIndex(0);
     expect(viewport.getCurrentImageIdIndex()).toBe(0);
     filtered = filterAnnotationsForDisplay(
       viewport,
-      annotation.state.getAnnotations(LengthTool.toolName, element)
+      annotation.state.getAnnotations({ toolName: LengthTool.toolName })
     );
-    expect(filtered.map((a: { annotationUID: string }) => a.annotationUID)).toEqual([
-      annSlice0.annotationUID,
-    ]);
+    expect(
+      filtered.map((a: { annotationUID: string }) => a.annotationUID)
+    ).toEqual([annSlice0.annotationUID]);
   });
 
   test('a local eye can show a globally hidden measurement and preserves selection', async () => {
@@ -518,7 +517,7 @@ describe('annotationStateManagement', () => {
     await viewport.setImageIdIndex(0);
 
     annotation.selection.setAnnotationSelected(a.annotationUID, true);
-    display.setLocked({ annotationUID: b.annotationUID }, true);
+    lockAnnotations.get(b.annotationUID)?.lock();
     expect(b.isLocked).toBe(true);
 
     // Post-render, cachedStats have been computed and `invalidated` has been
@@ -554,15 +553,14 @@ describe('annotationStateManagement', () => {
     annotation.state.removeAllAnnotations();
     expect(annotation.state.getAllAnnotations()).toEqual([]);
     expect(annotation.selection.getAnnotationsSelected()).toEqual([]);
-    expect(display.list('measurement').filter((item) => item.locked)).toEqual(
+    expect(display.list('annotation').filter((item) => item.locked)).toEqual(
       []
     );
     expect(annotation.state.restore(serialized)).toBe(true);
 
-    const restored = annotation.state.getAnnotations(
-      LengthTool.toolName,
-      element
-    );
+    const restored = annotation.state.getAnnotations({
+      toolName: LengthTool.toolName,
+    });
     expect(restored.length).toBe(3);
 
     for (const ann of restored) {
@@ -614,7 +612,7 @@ describe('annotationStateManagement', () => {
     await viewport.setImageIdIndex(2);
     const filteredSlice2 = filterAnnotationsForDisplay(
       viewport,
-      annotation.state.getAnnotations(LengthTool.toolName, element)
+      annotation.state.getAnnotations({ toolName: LengthTool.toolName })
     );
     expect(
       filteredSlice2.map((r: { annotationUID: string }) => r.annotationUID)
@@ -668,7 +666,7 @@ describe('annotationStateManagement', () => {
       await rendered;
 
       annotation.selection.setAnnotationSelected(uid, true);
-      display.setLocked({ annotationUID: uid }, true);
+      lockAnnotations.get(uid)?.lock();
       cornerstoneTools.display.setVisible({ annotationUID: uid }, false);
       annotation.state.removeAnnotation(uid);
       expect(annotation.state.getAnnotation(uid)).toBe(drawn);
@@ -676,7 +674,7 @@ describe('annotationStateManagement', () => {
         recorded.some((r) => r.type === ToolsEvents.ANNOTATION_REMOVED)
       ).toBe(false);
 
-      cornerstoneTools.display.setLocked({ annotationUID: uid }, false);
+      lockAnnotations.get(uid)?.unlock();
       annotation.state.removeAnnotation(uid);
       expect(annotation.state.getAnnotation(uid)).toBeUndefined();
 
@@ -714,25 +712,17 @@ describe('annotationStateManagement', () => {
       );
       expect(selectionChanges.length).toBe(4);
       expect(
-        (selectionChanges[0].detail as { added: string[]; removed: string[] })
-      ).toEqual(
-        expect.objectContaining({ added: [uid], removed: [] })
-      );
+        selectionChanges[0].detail as { added: string[]; removed: string[] }
+      ).toEqual(expect.objectContaining({ added: [uid], removed: [] }));
       expect(
-        (selectionChanges[1].detail as { added: string[]; removed: string[] })
-      ).toEqual(
-        expect.objectContaining({ added: [uid], removed: [uid] })
-      );
+        selectionChanges[1].detail as { added: string[]; removed: string[] }
+      ).toEqual(expect.objectContaining({ added: [uid], removed: [uid] }));
       expect(
-        (selectionChanges[2].detail as { added: string[]; removed: string[] })
-      ).toEqual(
-        expect.objectContaining({ added: [uid], removed: [uid] })
-      );
+        selectionChanges[2].detail as { added: string[]; removed: string[] }
+      ).toEqual(expect.objectContaining({ added: [uid], removed: [uid] }));
       expect(
-        (selectionChanges[3].detail as { added: string[]; removed: string[] })
-      ).toEqual(
-        expect.objectContaining({ added: [], removed: [uid] })
-      );
+        selectionChanges[3].detail as { added: string[]; removed: string[] }
+      ).toEqual(expect.objectContaining({ added: [], removed: [uid] }));
 
       const removedEvent = recorded.find(
         (r) => r.type === ToolsEvents.ANNOTATION_REMOVED

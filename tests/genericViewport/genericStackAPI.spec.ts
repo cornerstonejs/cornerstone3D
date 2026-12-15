@@ -82,11 +82,25 @@ function createStackAPITests(
     await checkForCanvasSnapshot(page, '', paths.flipH, 0);
   });
 
-  // Rotation pivot/origin differs between PlanarViewport and legacy
-  // StackViewport, producing a ~15-20% pixel diff against the shared legacy
-  // baseline. Skip until parity is achieved on the next side.
-  test.skip(`should rotate absolute 150 (${mode})`, async ({ page }) => {
+  test(`should rotate absolute 150 (${mode})`, async ({ page }) => {
+    const readCenter = () =>
+      page.evaluate(() => {
+        const viewport = window.cornerstone
+          .getRenderingEngine('myRenderingEngine')
+          .getViewport('CT_STACK_GENERIC');
+        const { clientWidth, clientHeight } = viewport.element;
+        return {
+          rotation: viewport.getViewState().rotation,
+          world: viewport.canvasToWorld([clientWidth / 2, clientHeight / 2]),
+        };
+      });
+    const before = await readCenter();
     await page.getByRole('button', { name: 'Rotate Absolute 150' }).click();
+    const after = await readCenter();
+    expect(after.rotation).toBe(150);
+    after.world.forEach((value, axis) => {
+      expect(value).toBeCloseTo(before.world[axis], 5);
+    });
     await checkForCanvasSnapshot(page, '', paths.rotate, 0);
   });
 

@@ -1344,7 +1344,7 @@ abstract class BaseViewport<
   protected async addLoadedData(
     displaySetId: DisplaySetId,
     data: LoadedData,
-    options: DataAddOptions,
+    { deferRender, ...options }: DataAddOptions & { deferRender?: boolean },
     shouldIgnore?: () => boolean,
     signal?: AbortSignal
   ): Promise<boolean> {
@@ -1432,7 +1432,7 @@ abstract class BaseViewport<
     binding.applyViewState(this.viewState);
     this._debug.renderModes[displaySetId] = attachment.rendering.renderMode;
     this.viewportStatus = ViewportStatus.PRE_RENDER;
-    this.render();
+    if (!deferRender) this.render();
 
     return true;
   }

@@ -1,6 +1,10 @@
 import { createVoxelReplay } from './voxelReplay';
 import type { Segmentation } from '../../types/SegmentationStateTypes';
-import { getEntry, guardMemo, segmentationEntry } from '../../display/targets';
+import {
+  getEntry,
+  guardMemo,
+  segmentationEntry,
+} from '../../stateManagement/records';
 import { utilities } from '@cornerstonejs/core';
 import { triggerSegmentationDataModified } from '../../stateManagement/segmentation/triggerSegmentationEvents';
 import type { Types } from '@cornerstonejs/core';

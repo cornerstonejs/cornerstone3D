@@ -721,7 +721,7 @@ async function addLabelmap(viewport, volumeId, segmentationId) {
 
   csTools3d.display
     .forViewport(viewport)
-    .set({ collections: { reader: 'edit' } });
+    .configure({ collections: { reader: 'edit' } });
   const rendered = waitForSegmentationRender(viewport);
   segmentation.addSegmentations([
     {
@@ -1132,7 +1132,7 @@ describe('The glass of AdvancedMagnifyTool on a next planar viewport -- ', () =>
     original.setVisible(target, false);
     expect(view.inspect(target).visible).toBe(false);
     original.setVisible(target, true);
-    original.update({ collections: { reader: 'view' } });
+    original.configure({ collections: { reader: 'view' } });
     expect(view.inspect(target).visible).toBe(true);
     expect(view.check('paint', { ...target, segmentIndex: 1 }).allowed).toBe(
       false

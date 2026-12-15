@@ -193,28 +193,28 @@ const results = await workerManager.executeTask(
 );
 ```
 
-Above as you can see we pass a function to the worker as a callback. The function is passed as the NEXT argument to the worker after the args.
-
-In the worker we have
+The worker receives the callback immediately after the task arguments.
+This example initializes one module and assigns progress to the current
+synchronous conversion.
 
 ```js
 import { expose } from 'comlink';
+import PolySeg from '@cornerstonejs/polyseg-wasm';
 
-const obj = {
-  async convertContourToSurface(args, ...callbacks) {
-    const { polylines, numPointsArray } = args;
-    const [progressCallback] = callbacks;
-    await this.initializePolySeg(progressCallback);
-    const results = await this.polySeg.instance.convertContourRoiToSurface(
-      polylines,
-      numPointsArray
-    );
+const polySeg = new PolySeg();
+await polySeg.initialize();
 
-    return results;
+expose({
+  convertContourToSurface({ polylines, numPointsArray }, progressCallback) {
+    const module = polySeg.instance;
+    module.updateProgress = progressCallback;
+    try {
+      return module.convertContourRoiToSurface(polylines, numPointsArray);
+    } finally {
+      module.updateProgress = undefined;
+    }
   },
-};
-
-expose(obj);
+});
 ```
 
 ### `terminate`

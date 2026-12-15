@@ -55,12 +55,6 @@ info.appendChild(zoomInfo);
 const panInfo = document.createElement('div');
 info.appendChild(panInfo);
 
-const flipHorizontalInfo = document.createElement('div');
-info.appendChild(flipHorizontalInfo);
-
-const flipVerticalInfo = document.createElement('div');
-info.appendChild(flipVerticalInfo);
-
 element.addEventListener(Events.CAMERA_MODIFIED, () => {
   const renderingEngine = getRenderingEngine(renderingEngineId);
   const viewport = renderingEngine.getViewport<VideoViewport>(viewportId);
@@ -69,8 +63,6 @@ element.addEventListener(Events.CAMERA_MODIFIED, () => {
     return;
   }
 
-  const { flipHorizontal = false, flipVertical = false } =
-    viewport.getViewState();
   const { rotation, zoom } =
     viewportProjection.getFraming<Types.ViewFraming>(viewport) || {};
   const currentPan = viewport.getPan();
@@ -78,8 +70,6 @@ element.addEventListener(Events.CAMERA_MODIFIED, () => {
   rotationInfo.innerText = `Rotation: ${Math.round(rotation || 0)}`;
   zoomInfo.innerText = `Zoom: ${(zoom ?? viewport.getZoom()).toFixed(2)}`;
   panInfo.innerText = `Pan: [${Math.round(currentPan[0])}, ${Math.round(currentPan[1])}]`;
-  flipHorizontalInfo.innerText = `Flip horizontal: ${flipHorizontal}`;
-  flipVerticalInfo.innerText = `Flip vertical: ${flipVertical}`;
 });
 
 addButtonToToolbar({

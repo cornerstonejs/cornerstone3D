@@ -1,6 +1,6 @@
 import { resolveViewport } from '../display/mounted';
 import { annotationRenderingEngine } from '../stateManagement/annotation/AnnotationRenderingEngine';
-import { released } from '../display/interactions';
+import { released } from '../display/lifetime';
 import type { ViewportSelector } from '../display/types';
 
 /** Request an SVG redraw. Keep the engine with each viewport when two

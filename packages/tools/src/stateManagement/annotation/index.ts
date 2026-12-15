@@ -1,6 +1,7 @@
-import { handleBackspace } from '../../eventListeners/interactionHistory';
+export { removeLastPoint } from '../../eventListeners/interactionHistory';
 import { setSliceRange } from './setSliceRange';
 import { updateAnnotationData } from './updateAnnotationData';
+import { importLegacyAnnotations } from './importLegacyAnnotations';
 import { copyAnnotations } from './copyAnnotations';
 import * as config from './config';
 import * as selection from './annotationSelection';
@@ -9,12 +10,12 @@ import {
   triggerAnnotationCompleted,
   triggerAnnotationModified,
   triggerAnnotationRemoved,
-  triggerContourAnnotationCompleted,
 } from './helpers/state';
+import { triggerContourAnnotationCompleted } from './helpers/completeContour';
 
 const state = {
   copyAnnotations,
-  handleBackspace,
+  importLegacyAnnotations,
   setSliceRange,
   updateAnnotationData,
   ...annotationState,
@@ -25,3 +26,5 @@ const state = {
 };
 
 export { config, selection, state };
+
+export { liveAnnotation as get } from '../locking';

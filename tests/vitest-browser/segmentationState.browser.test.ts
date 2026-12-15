@@ -76,7 +76,8 @@ type IImage = CoreTypes.IImage;
 
 const { BrushTool, segmentation } = cornerstoneTools;
 const { Events: ToolsEvents, MouseBindings } = cornerstoneTools.Enums;
-const { Labelmap: LABELMAP } = cornerstoneTools.Enums.SegmentationRepresentations;
+const { Labelmap: LABELMAP } =
+  cornerstoneTools.Enums.SegmentationRepresentations;
 const segmentationUtils = cornerstoneTools.utilities.segmentation;
 
 const BRUSH_INSTANCE = 'VitestCircularBrush';
@@ -138,7 +139,8 @@ function activateBrushInstance(
   instanceName: typeof BRUSH_INSTANCE | typeof ERASER_INSTANCE
 ): void {
   const toolGroup = ctx.toolGroup as ToolsTypes.IToolGroup;
-  const other = instanceName === BRUSH_INSTANCE ? ERASER_INSTANCE : BRUSH_INSTANCE;
+  const other =
+    instanceName === BRUSH_INSTANCE ? ERASER_INSTANCE : BRUSH_INSTANCE;
 
   toolGroup.setToolDisabled(other);
   toolGroup.setToolActive(instanceName, {
@@ -299,7 +301,11 @@ function centroidOfVoxelsMatching(
 // (column I, row J) on slice k sits at world [I, J, k] -- the same closed-form
 // relationship already relied on by toolMeasurements.browser.test.ts for the
 // same harness stack.
-function voxelIJToWorld(i: number, j: number, sliceIndex: number): CoreTypes.Point3 {
+function voxelIJToWorld(
+  i: number,
+  j: number,
+  sliceIndex: number
+): CoreTypes.Point3 {
   return [i, j, sliceIndex];
 }
 
@@ -343,7 +349,10 @@ function waitForSegmentationDataModified(
       );
     }, timeoutMs);
 
-    eventTarget.addEventListener(ToolsEvents.SEGMENTATION_DATA_MODIFIED, onEvent);
+    eventTarget.addEventListener(
+      ToolsEvents.SEGMENTATION_DATA_MODIFIED,
+      onEvent
+    );
   });
 }
 
@@ -370,19 +379,20 @@ describe('segmentationState', () => {
     const ctx = await setupSegmentationHarness();
     active = ctx;
 
-    const { segmentationId, labelmapImageIds } = await createLabelmapSegmentation(
-      ctx,
-      'vitest-seg-paint'
-    );
+    const { segmentationId, labelmapImageIds } =
+      await createLabelmapSegmentation(ctx, 'vitest-seg-paint');
 
     activateBrushInstance(ctx, BRUSH_INSTANCE);
     setBrushRadius(ctx, PRIMARY_PAINT_RADIUS_MM);
 
-    await paintAndWaitForDataModified(ctx, PRIMARY_PAINT_CANVAS, segmentationId);
-
-    const activeSegmentIndex = segmentation.segmentIndex.getActiveSegmentIndex(
+    await paintAndWaitForDataModified(
+      ctx,
+      PRIMARY_PAINT_CANVAS,
       segmentationId
     );
+
+    const activeSegmentIndex =
+      segmentation.segmentIndex.getActiveSegmentIndex(segmentationId);
     expect(activeSegmentIndex).toBe(1);
 
     const slice0Image = getLabelmapImage(labelmapImageIds[0]);
@@ -408,7 +418,8 @@ describe('segmentationState', () => {
 
     // Loose disc-area sanity bound: [0.6, 1.4] x (pi * r^2) for the
     // configured brush radius (1mm voxel spacing => 1 voxel per mm^2).
-    const expectedArea = Math.PI * PRIMARY_PAINT_RADIUS_MM * PRIMARY_PAINT_RADIUS_MM;
+    const expectedArea =
+      Math.PI * PRIMARY_PAINT_RADIUS_MM * PRIMARY_PAINT_RADIUS_MM;
     expect(nonZero.count).toBeGreaterThanOrEqual(expectedArea * 0.6);
     expect(nonZero.count).toBeLessThanOrEqual(expectedArea * 1.4);
 
@@ -427,17 +438,19 @@ describe('segmentationState', () => {
     const ctx = await setupSegmentationHarness();
     active = ctx;
 
-    const { segmentationId, labelmapImageIds } = await createLabelmapSegmentation(
-      ctx,
-      'vitest-seg-slice-isolation'
-    );
+    const { segmentationId, labelmapImageIds } =
+      await createLabelmapSegmentation(ctx, 'vitest-seg-slice-isolation');
 
     activateBrushInstance(ctx, BRUSH_INSTANCE);
     setBrushRadius(ctx, PRIMARY_PAINT_RADIUS_MM);
 
     expect(ctx.viewport.getCurrentImageIdIndex()).toBe(0);
 
-    await paintAndWaitForDataModified(ctx, PRIMARY_PAINT_CANVAS, segmentationId);
+    await paintAndWaitForDataModified(
+      ctx,
+      PRIMARY_PAINT_CANVAS,
+      segmentationId
+    );
 
     const slice0Image = getLabelmapImage(labelmapImageIds[0]);
     const slice0NonZero = countVoxelsMatching(slice0Image, (v) => v !== 0);
@@ -452,18 +465,23 @@ describe('segmentationState', () => {
     const ctx = await setupSegmentationHarness();
     active = ctx;
 
-    const { segmentationId, labelmapImageIds } = await createLabelmapSegmentation(
-      ctx,
-      'vitest-seg-index-switch'
-    );
+    const { segmentationId, labelmapImageIds } =
+      await createLabelmapSegmentation(ctx, 'vitest-seg-index-switch');
 
     activateBrushInstance(ctx, BRUSH_INSTANCE);
     setBrushRadius(ctx, PRIMARY_PAINT_RADIUS_MM);
 
-    await paintAndWaitForDataModified(ctx, PRIMARY_PAINT_CANVAS, segmentationId);
+    await paintAndWaitForDataModified(
+      ctx,
+      PRIMARY_PAINT_CANVAS,
+      segmentationId
+    );
 
     const slice0Image = getLabelmapImage(labelmapImageIds[0]);
-    const segment1CountBefore = countVoxelsMatching(slice0Image, (v) => v === 1);
+    const segment1CountBefore = countVoxelsMatching(
+      slice0Image,
+      (v) => v === 1
+    );
     expect(segment1CountBefore).toBeGreaterThan(0);
 
     segmentation.segmentIndex.setActiveSegmentIndex(segmentationId, 2);
@@ -500,9 +518,8 @@ describe('segmentationState', () => {
     expect(segment1CountAfter).toBe(segment1CountBefore);
     expect(segment2Count).toBeGreaterThan(0);
 
-    const uniqueIndices = segmentationUtils.getUniqueSegmentIndices(
-      segmentationId
-    );
+    const uniqueIndices =
+      segmentationUtils.getUniqueSegmentIndices(segmentationId);
     expect(uniqueIndices).toEqual([1, 2]);
   });
 
@@ -510,16 +527,18 @@ describe('segmentationState', () => {
     const ctx = await setupSegmentationHarness();
     active = ctx;
 
-    const { segmentationId, labelmapImageIds } = await createLabelmapSegmentation(
-      ctx,
-      'vitest-seg-eraser'
-    );
+    const { segmentationId, labelmapImageIds } =
+      await createLabelmapSegmentation(ctx, 'vitest-seg-eraser');
 
     activateBrushInstance(ctx, BRUSH_INSTANCE);
     setBrushRadius(ctx, PRIMARY_PAINT_RADIUS_MM);
 
     // Segment 1 at the primary paint point.
-    await paintAndWaitForDataModified(ctx, PRIMARY_PAINT_CANVAS, segmentationId);
+    await paintAndWaitForDataModified(
+      ctx,
+      PRIMARY_PAINT_CANVAS,
+      segmentationId
+    );
 
     segmentation.segmentIndex.setActiveSegmentIndex(segmentationId, 2);
 
@@ -550,7 +569,11 @@ describe('segmentationState', () => {
     activateBrushInstance(ctx, ERASER_INSTANCE);
     setBrushRadius(ctx, PRIMARY_PAINT_RADIUS_MM);
 
-    await paintAndWaitForDataModified(ctx, PRIMARY_PAINT_CANVAS, segmentationId);
+    await paintAndWaitForDataModified(
+      ctx,
+      PRIMARY_PAINT_CANVAS,
+      segmentationId
+    );
 
     const segment1CountAfterErase = countVoxelsMatching(
       slice0Image,
@@ -582,7 +605,7 @@ describe('segmentationState', () => {
     // Flip active to segmentation 1 and paint: must land in seg1's labelmap.
     cornerstoneTools.display
       .forViewport(ctx.viewport)
-      .update({ activeSegmentationId: seg1.segmentationId });
+      .configure({ activeSegmentationId: seg1.segmentationId });
     expect(view.activeSegmentationId).toBe(seg1.segmentationId);
 
     await paintAndWaitForDataModified(
@@ -601,7 +624,7 @@ describe('segmentationState', () => {
     // seg2's labelmap, leaving seg1 untouched.
     cornerstoneTools.display
       .forViewport(ctx.viewport)
-      .update({ activeSegmentationId: seg2.segmentationId });
+      .configure({ activeSegmentationId: seg2.segmentationId });
     expect(view.activeSegmentationId).toBe(seg2.segmentationId);
 
     const seg2WorldTarget: CoreTypes.Point3 = [50, 15, 0];
@@ -664,7 +687,9 @@ describe('segmentationState', () => {
       ToolsEvents.SEGMENTATION_REMOVED,
     ];
     const onTracked = (evt: Event) => order.push(evt.type);
-    trackedTypes.forEach((type) => eventTarget.addEventListener(type, onTracked));
+    trackedTypes.forEach((type) =>
+      eventTarget.addEventListener(type, onTracked)
+    );
 
     try {
       const seg1 = await createLabelmapSegmentation(ctx, seg1Id);
@@ -679,9 +704,9 @@ describe('segmentationState', () => {
       expect(addedIndex).toBeGreaterThanOrEqual(0);
       expect(modifiedIndex).toBeGreaterThan(addedIndex);
 
-      expect(order.filter((t) => t === ToolsEvents.SEGMENTATION_ADDED).length).toBe(
-        2
-      );
+      expect(
+        order.filter((t) => t === ToolsEvents.SEGMENTATION_ADDED).length
+      ).toBe(2);
 
       // One paint stroke fires at least one DATA_MODIFIED whose detail
       // carries the segmentationId. Adding segmentation 2 after segmentation
@@ -691,7 +716,7 @@ describe('segmentationState', () => {
       // segmentation 2 and this wait would time out.
       cornerstoneTools.display
         .forViewport(ctx.viewport)
-        .update({ activeSegmentationId: seg1.segmentationId });
+        .configure({ activeSegmentationId: seg1.segmentationId });
       activateBrushInstance(ctx, BRUSH_INSTANCE);
       setBrushRadius(ctx, PRIMARY_PAINT_RADIUS_MM);
 
@@ -994,10 +1019,8 @@ describe('segmentationState', () => {
     const ctx = await setupSegmentationHarness();
     active = ctx;
 
-    const { segmentationId, labelmapImageIds } = await createLabelmapSegmentation(
-      ctx,
-      'vitest-seg-statistics'
-    );
+    const { segmentationId, labelmapImageIds } =
+      await createLabelmapSegmentation(ctx, 'vitest-seg-statistics');
 
     activateBrushInstance(ctx, BRUSH_INSTANCE);
     // Small brush, fully inside the bar (world x in [20, 25); center 22.5,
@@ -1016,9 +1039,8 @@ describe('segmentationState', () => {
     await paintAndWaitForDataModified(ctx, statsCanvasPoint, segmentationId);
 
     const slice0Image = getLabelmapImage(labelmapImageIds[0]);
-    const activeSegmentIndex = segmentation.segmentIndex.getActiveSegmentIndex(
-      segmentationId
-    );
+    const activeSegmentIndex =
+      segmentation.segmentIndex.getActiveSegmentIndex(segmentationId);
     const expectedVoxelCount = countVoxelsMatching(
       slice0Image,
       (v) => v === activeSegmentIndex
@@ -1042,7 +1064,10 @@ describe('segmentationState', () => {
         }),
         new Promise<never>((_, reject) =>
           setTimeout(
-            () => reject(new Error('getStatistics timed out (worker did not resolve)')),
+            () =>
+              reject(
+                new Error('getStatistics timed out (worker did not resolve)')
+              ),
             TIMEOUT_MS
           )
         ),

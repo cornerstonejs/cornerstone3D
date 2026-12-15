@@ -85,6 +85,7 @@ export default function drawPath(
     d: pointsAttribute,
     stroke: color,
     fill: fillColor,
+    'fill-rule': pointsArrays.length > 1 ? 'evenodd' : 'nonzero',
     'fill-opacity': fillOpacity,
     'stroke-opacity': strokeOpacity,
     'stroke-width': strokeWidth,

@@ -3,7 +3,12 @@ let csRenderInitialized = false;
 import deepMerge from './utilities/deepMerge';
 import type { Cornerstone3DConfig, LossyDownsampling } from './types';
 import CentralizedWebWorkerManager from './webWorkerManager/webWorkerManager';
-import { getRenderingCapabilities } from './utilities/renderingCapabilities';
+import {
+  getRenderingCapabilities,
+  setMaxTextureEdgeReader,
+} from './utilities/renderingCapabilities';
+import isIOS from './utilities/isIOS';
+import { whenWebGLAvailable } from './utilities/webglAvailability';
 import triggerEvent from './utilities/triggerEvent';
 import eventTarget from './eventTarget';
 import {
@@ -95,7 +100,7 @@ const defaultConfig: Cornerstone3DConfig = {
    * This may just fallback to the default import, but many packaging
    * systems don't deal with peer imports properly.
    */
-  peerImport: (moduleId) => null,
+  peerImport: (_moduleId) => null,
 };
 
 let config: Cornerstone3DConfig = {
@@ -104,26 +109,21 @@ let config: Cornerstone3DConfig = {
   segmentation: { ...defaultConfig.segmentation },
 };
 
+setMaxTextureEdgeReader(
+  () => config.rendering?.autoGpuSettings?.maxTextureEdge
+);
+
 let webWorkerManager: CentralizedWebWorkerManager | null = null;
 
 /** Set by init() when the device has no WebGL. */
 let webGLUnavailable = false;
 
+/** Only a page that starts during a block needs a temporary drawing path. */
+let initialWebGLWait: Promise<void> | undefined;
+
 function _hasNorm16TextureSupport() {
   const capabilities = getRenderingCapabilities();
   return capabilities.norm16 && capabilities.norm16Linear;
-}
-
-function isIOS() {
-  if (/iPad|iPhone|iPod/.test(navigator.platform)) {
-    return true;
-  } else {
-    return (
-      navigator.maxTouchPoints &&
-      navigator.maxTouchPoints > 2 &&
-      navigator.platform.includes('MacIntel')
-    );
-  }
 }
 
 /**
@@ -163,6 +163,29 @@ function init(configuration = config): boolean {
   }
 
   const capabilities = getRenderingCapabilities();
+
+  // A blocked device still has a GPU profile. Draw auto planar layers now
+  // and reconsider them when the browser allows new contexts again.
+  if (capabilities.webglBlocked) {
+    const wait = whenWebGLAvailable();
+    initialWebGLWait = wait;
+    wait.then(() => {
+      if (wait !== initialWebGLWait) {
+        return;
+      }
+      initialWebGLWait = undefined;
+      if (!getRenderingCapabilities().webgl) {
+        log.info(
+          'CornerstoneRender: no GPU after the wait for WebGL, using CPU rendering'
+        );
+        webGLUnavailable = true;
+        setRenderBackend(RenderBackends.CPU);
+      } else {
+        _updateRenderingPipelinesForAllViewports(isPlanarViewport);
+      }
+    });
+  }
+
   webGLUnavailable = !capabilities.webgl;
   if (webGLUnavailable) {
     log.info('CornerstoneRender: GPU not detected, using CPU rendering');
@@ -217,14 +240,16 @@ function isWebGLUnavailable(): boolean {
 }
 
 /**
- * Resolves the 'auto' backend: CPU when init() found no WebGL on the device
- * or a WebGL context was lost (`recordLostContext`), and GPU otherwise.
+ * Resolves the 'auto' backend. Planar views use CPU when WebGL is absent,
+ * during a startup wait for WebGL, or after a lost context (`recordLostContext`).
  * Exposed for per-display-set `renderBackend: 'auto'` overrides, which
  * resolve against this regardless of the configured global pin.
  * @category Initialization
  */
 function resolveAutoRenderBackend(): EffectiveRenderBackend {
-  return isWebGLUnavailable() || drawsOnCpuAfterLostContext()
+  return isWebGLUnavailable() ||
+    initialWebGLWait ||
+    drawsOnCpuAfterLostContext()
     ? RenderBackends.CPU
     : RenderBackends.GPU;
 }
@@ -505,6 +530,7 @@ function isCornerstoneInitialized(): boolean {
 }
 
 function resetInitialization(): void {
+  initialWebGLWait = undefined;
   csRenderInitialized = false;
 }
 

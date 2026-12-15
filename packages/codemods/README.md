@@ -1,31 +1,40 @@
 # Cornerstone3D Codemods
 
-Codemod registry packages for Cornerstone3D migrations. These are published to
-the Codemod registry so users run them with `npx codemod`.
+## Upgrade from 5.x to 6.0
 
-## Usage
-
-Run the full Cornerstone3D v5 migration:
-
-```sh
-npx codemod @cornerstonejs/cornerstone3d-5
-```
-
-Run only the Generic Viewport migration:
+Use the executable shipped with `@cornerstonejs/codemods`. Its eight
+local steps and `codemod@1.18.7` dependency are pinned together. Start
+from a clean working tree. From a Cornerstone3D checkout before publication,
+run `npm pack ./packages/codemods` and install that archive in the
+application with `npm install --save-dev --save-exact /path/to/archive.tgz`.
+After publication, install the matching 6.x release and keep the lockfile.
 
 ```sh
-npx codemod @cornerstonejs/cornerstone3d-5-generic-viewport
+# In the application
+./node_modules/.bin/cornerstone-migrate --dry-run --json preview.json --diff preview.patch src
+# Check review and manual entries before applying
+./node_modules/.bin/cornerstone-migrate --json applied.json --diff applied.patch src
 ```
 
-Run the full Cornerstone3D 6.0 migration, from the latest 5.x:
+Reports should live outside the source directory. Each JSON `entries` row
+contains a rule, step, metric, snippet and location. For `location: 'final'`,
+look at `target` and `line` in the proposed output. For `'step-input'`, use
+the snippet and `inputLine` in the input to that step. Earlier edits can shift
+lines. Save `--work` in an empty directory when troubleshooting. If analysis
+is missing or unreadable, the runner fails before writing sources.
+
+See [the rules](registry/cornerstone3d/6/README.md) and
+[the viewer fixture](test/viewer). Compare `before.ts`, `automatic.ts` and
+`after.ts`. Applications make the choices in the final file. Run your type
+checker and verify visibility, editing, Undo and export in a real viewer.
+
+For earlier 5.x upgrades, the separate registry packages below remain
+available. Run those with an installed Codemod CLI.
 
 ```sh
-npx codemod @cornerstonejs/cornerstone3d-6
+codemod @cornerstonejs/cornerstone3d-5
+codemod @cornerstonejs/cornerstone3d-5-generic-viewport
 ```
-
-It prints the sites that it leaves to you as the metrics
-`cornerstone3d-6-manual` and `cornerstone3d-6-review`. See
-[registry/cornerstone3d/6/README.md](registry/cornerstone3d/6/README.md).
 
 ## Registry Packages
 
@@ -62,21 +71,21 @@ Validate all registry packages and run fixture tests:
 
 ```sh
 cd packages/codemods
-yarn validate
+pnpm run validate
 ```
 
 Validate only registry workflow metadata:
 
 ```sh
 cd packages/codemods
-yarn validate:registry
+pnpm run validate:registry
 ```
 
 Check the API map against the steps (`validate` runs it too):
 
 ```sh
 cd packages/codemods
-yarn validate:api-map
+pnpm run validate:api-map
 ```
 
 `scripts/check-api-map.mjs` reads the code of the Legacy cell of each
@@ -93,10 +102,10 @@ Run only the JSSG fixture tests:
 
 ```sh
 cd packages/codemods
-yarn test
+pnpm run test
 ```
 
-`yarn test` runs the fixtures of every registry package. A 6.0 package keeps
+`pnpm run test` runs the fixtures of every registry package. A 6.0 package keeps
 the fixtures of `.ts` files in `tests/typescript`, parsed as TypeScript, and
 the others in `tests/tsx`; each `metrics.json` holds the sites that a fixture
 reports. A package with `scripts/self-test.ts` also runs the fixtures of
@@ -121,12 +130,10 @@ node scripts/test-registry-packages.mjs --package 6/api-names --filter display-s
 
 ## Running the local packages on code
 
-The aggregate workflows take their steps from the Codemod registry, so a
-rule that is not published yet runs only from its local package.
-`scripts/run-registry.mjs` runs the local 6.0 packages on files, step by
-step in the order of `registry/cornerstone3d/6/workflow.yaml`, each with
-`npx codemod --disable-analytics workflow run -w <package> -t <copy>
---allow-dirty --no-interactive`:
+`scripts/run-registry.mjs` is the source of `cornerstone-migrate`. It
+reads the local steps from `registry/cornerstone3d/6/workflow.yaml` and
+runs each on a disposable copy with the installed CLI. Packaged rules can
+therefore be tested before registry publication.
 
 ```sh
 cd packages/codemods
@@ -161,10 +168,10 @@ outside the repository (by default in the temporary folder of the system):
 
 ```sh
 cd packages/codemods
-# the example files of a commit of this repository, v5.19.4 by default
-node scripts/measure-registry.mjs --ref v5.19.4
+# the example files of a commit of this repository, released 5.29.5 by default
+node scripts/measure-registry.mjs --ref 7a6af7983
 # a commit of an OHIF checkout, which is only read
-node scripts/measure-registry.mjs --ohif ~/dev/Viewers-base --ohif-ref 6fe59945a0
+node scripts/measure-registry.mjs --ohif ~/dev/Viewers-base --ohif-ref 18b95bc298
 ```
 
 The numbers, as they are counted:
@@ -211,72 +218,9 @@ type error and every report entry), `diff.patch` and the logs of the type
 checks (`before.tsc.log`, `after.tsc.log`) into the measure folder
 (`--work`). `--skip-typecheck` leaves the type checks out.
 
-The numbers of 25 November 2026, at `f87fc2c46` with the work of task FX2
-(every step, `-api-names` with its six families). Type errors: of the
-output, and in brackets of the input; new on changed lines (all at a site
-left and reported); new off changed lines (in brackets: on a line with a
-report).
-
-| Input                                                       | Files      | Sites | Rewritten   | Manual           | Review         | Type errors   | New, changed lines | New, off changed lines | Wrong |
-| ----------------------------------------------------------- | ---------- | ----- | ----------- | ---------------- | -------------- | ------------- | ------------------ | ---------------------- | ----- |
-| Examples of `58914567b` (the input of the earlier measures) | 251        | 1,335 | 900 (67.4%) | 463 in 170 files | 67 in 38 files | 713 (1,395)   | 5                  | 184 (178)              | 0     |
-| Examples of `v5.19.4`                                       | 249        | 1,334 | 899 (67.4%) | 459 in 169 files | 65 in 37 files | 710 (1,385)   | 5                  | 184 (178)              | 0     |
-| OHIF `6fe59945a0` (master, 5.x)                             | 32 changed |       | 158         | 221 in 42 files  | 53 in 20 files | 8,823 (8,962) | 8                  | 23 (20)                | 0     |
-
-`-api-names` alone, on code that is on a 6.0 beta (the rewritten sites from
-its metric):
-
-| Input                                                                                                             | Files                    | Rewritten | Manual           | Review         | Type errors   | New, changed lines | New, off changed lines | Wrong |
-| ----------------------------------------------------------------------------------------------------------------- | ------------------------ | --------- | ---------------- | -------------- | ------------- | ------------------ | ---------------------- | ----- |
-| OHIF `78432e76cb` (`feat/cornerstone3d-6`)                                                                        | 16 changed, 39 lines     | 39        | 66 in 15 files   | 16 in 8 files  | 9,068 (9,098) | 0                  | 1 (0)                  | 0     |
-| Examples of 6.0.0-beta.2 (`1b3b2247e`)                                                                            | 207 changed              |           | 38 in 17 files   | 30 in 20 files | 379 (1,001)   | 2                  | 4 (4)                  | 0     |
-| Examples, tests, `utils` and docs code blocks of 6.0.0-beta.2 (`1b3b2247e`): 834 files and 332 blocks of 67 pages | 275 changed, 1,418 lines | 1,463     | 401 in 120 files | 78 in 48 files |               |                    |                        |       |
-
-None of these runs makes a new type error in a file that it did not
-change. On the examples, the 5 new errors on changed lines are each at a
-site left and reported: 3 `setStack` on a line whose cast was rewritten,
-and 2 `event.detail` of a listener whose `colormap.opacity` read is
-reported. On OHIF master, 8: 7 a `setProperties`, `setVolumes` or
-`getCamera` left and reported on a line whose cast was rewritten, and 1 the
-`VOLUME_3D` test that two operands of one `||` are now, listed for review.
-
-The new errors off changed lines are mostly a cast that the run rewrote to
-a 6.0 class on one line and a 5.x member that the run left with a report
-on a later line (`viewport.setProperties(...)` after
-`getViewport<PlanarViewport>(...)`): 178 of 184 on the examples sit on a
-line with a report. Of the others, 2 are reported on the line where their
-call starts (`volumeAPI`, `axisBasedImageStretching`), and 4 were errors of
-the examples in 5.x already, which showed only because the types of the
-input do not resolve against 6.0: a video view state read for
-`flipHorizontal` and `flipVertical`, which 5.x did not have, a `scale` in a
-`Types.ViewPresentation`, which 5.x did not have, and `background:
-number[]` where 5.x asked for `RGB`. On OHIF master, 20 of 23 sit on a
-reported line; 2 are OHIF passing an `IViewport` where it typed
-`IVolumeViewport`, an error in 5.x too, and 1 is an untyped listener of the
-renamed `DISPLAY_SETS_CHANGED` (`evt => evt.detail`) whose review entry is on
-the line of `addEventListener`, above it; the same listener is the one new
-error of the OHIF branch. The measure found three misses of a rule, fixed
-with fixtures (row 208 of `v6-open-issues.md`): `setZoom(zoom, true)` and
-`setPan(pan, true)`, a 5.x member read without a call (`if
-(!viewport.getAllVolumeIds)`), and a parameter typed `BaseVolumeViewport`
-that the file passes a 3D viewport.
-
-The output of 6.0.0-beta.2 type checks against this tree with 502 errors
-where its input had 1,150 (the tests import the sources of the packages, which changed by
-hand); 2 are on changed lines, both left and reported. Compared file by file
-with this tree's own examples and tests (the right answer), the step changed
-nothing that the tree kept, and every other difference is a reported site,
-a local name the tree renamed (the step keeps local names), or a hand edit
-that a lane listed (text, comments, tests that import `../src`, Playwright
-page code).
-
-A second run on this repository's examples, tests, `utils` and docs changes
-nothing: the display sets family writes `mode: 'volume'` only for a
-registration on the beta registry (row 199 of `v6-open-issues.md`).
-
-At `1b3b2247e`, with `-api-names` empty, the examples of `58914567b` gave 860
-rewritten, 466 manual and 25 review, and OHIF 157 rewritten, 138 manual and
-25 review.
+See [the 5.29.5 and OHIF checks](../docs/docs/migration-guides/6x/4-upgrade-step-by-step.md#what-to-expect-from-an-automated-run)
+for the exact inputs, commands and downstream diagnostics. An error count
+cannot detect a change in runtime behavior.
 
 ## Registry Publishing
 

@@ -10,16 +10,23 @@ import type { Run } from '../rules.ts';
 import { constValue } from './display-sets.ts';
 
 const toolPackages = ['@cornerstonejs/tools', '@cornerstonejs/ai'];
-const preview =
-  'use display.forViewport(viewport).preview.pending to check for a draft';
+const preview = 'use segmentation.getPreview(viewport) to check for a draft';
 const cancel =
   'use display.forViewport(viewport).cancel() to cancel one interaction';
 const guidance = new Map([
   [
     'previewData',
-    'use display.forViewport(viewport).preview to check, accept or reject a draft. Use segmentation.editSegmentMask for custom previews',
+    'use segmentation.getPreview(viewport) to check, accept or reject a draft. Use segmentation.editSegmentMask for custom previews',
   ],
   ['hasPreviewData', preview],
+  [
+    'acceptPreview',
+    'resolve segmentation.getPreview(viewport) and call preview.accept(). Undo restores the editable preview',
+  ],
+  [
+    'rejectPreview',
+    'resolve segmentation.getPreview(viewport) and call preview.reject() to remove it from all eligible panes',
+  ],
   ['shouldResolvePreviewRequests', preview],
   ['cancelActiveOperation', cancel],
   ['cancelInProgress', cancel],

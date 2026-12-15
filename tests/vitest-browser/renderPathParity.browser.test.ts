@@ -1,5 +1,5 @@
-import { afterEach, describe, expect, test } from 'vitest';
-import { Enums } from '@cornerstonejs/core';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { Enums, resetRenderingCapabilities } from '@cornerstonejs/core';
 import {
   captureViewportState,
   createPlanarViewport,
@@ -327,6 +327,29 @@ describe('renderPathParity', () => {
   describe('vtkGpuVolumeSliceFrames (acquired frames of a reduced volume)', () => {
     const stack = { rows: 512, columns: 512, barStart: 256, barWidth: 1 };
 
+    // Software rasterizers ignore GPU memory presets. Exercise the same
+    // reduction as a desktop GPU while keeping all texture and pixel reads real.
+    beforeEach(() => {
+      const prototype = WebGL2RenderingContext.prototype;
+      const original = prototype.getParameter;
+      const spy = vi
+        .spyOn(prototype, 'getParameter')
+        .mockImplementation(function (
+          this: WebGL2RenderingContext,
+          parameter: number
+        ) {
+          if (parameter === 0x9246 || parameter === this.RENDERER) {
+            return 'ANGLE (Vitest, emulated desktop GPU)';
+          }
+          return original.call(this, parameter);
+        });
+      resetRenderingCapabilities();
+      return () => {
+        spy.mockRestore();
+        resetRenderingCapabilities();
+      };
+    });
+
     const setupFrames = async (mode: HarnessRenderMode) => {
       const ctx = await createPlanarViewport({
         renderMode: mode,
@@ -335,6 +358,12 @@ describe('renderPathParity', () => {
         height: 512,
       });
       activeCleanups.push(ctx.cleanup);
+      // The synthetic stack and volume have different default windows.
+      // Compare the acquisition paths with identical grayscale mapping.
+      ctx.viewport.setDisplaySetAppearance(ctx.displaySetId, {
+        voiRange: { lower: 0, upper: 255 },
+      });
+      await renderAndWait(ctx.element, ctx.viewport);
       return ctx;
     };
 
@@ -368,7 +397,8 @@ describe('renderPathParity', () => {
       expect(ctx.viewport.getCurrentMode()).toBe('volume');
       expect(ctx.viewport.getDefaultActor().referencedId).toBeDefined();
       expect(ctx.viewport.getFidelityState().lossy).toBe(false);
-      expect(Math.max(...centerRow(ctx))).toBe(Math.max(...stackRow));
+      expect(Math.max(...stackRow)).toBeGreaterThan(150);
+      expect(centerRow(ctx)).toEqual(stackRow);
       teardown(ctx);
     });
 

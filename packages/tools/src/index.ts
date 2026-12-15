@@ -207,3 +207,20 @@ export {
   version,
 };
 export { display } from './display';
+
+export { batch, type BatchResult } from './stateManagement/batch';
+export { setReadOnly } from './stateManagement/records';
+export {
+  collections,
+  type Lockable,
+  type LiveSegmentation,
+  type LiveAnnotation,
+} from './stateManagement/locking';
+export { unload } from './stateManagement/unload';
+
+/** Augment these interfaces with your application rules and their parameter types. */
+export interface SourceScopeKeys {}
+export interface RecordScopeKeys {}
+export interface CustomToolStyles {}
+
+export { hotkeys } from './hotkeys';

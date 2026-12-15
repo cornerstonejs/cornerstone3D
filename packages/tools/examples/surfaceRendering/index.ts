@@ -249,7 +249,7 @@ async function run() {
 
   cornerstoneTools.display
     .forViewport(renderingEngine.getViewport(viewportId2))
-    .set({ representation: 'Surface' });
+    .configure({ defaultRepresentation: 'Surface' });
 
   toolGroup.setToolEnabled(SegmentationIntersectionTool.toolName);
 

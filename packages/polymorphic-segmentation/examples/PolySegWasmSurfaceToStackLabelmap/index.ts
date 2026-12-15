@@ -12,7 +12,6 @@ import {
   setTitleAndDescription,
   addButtonToToolbar,
   createInfoSection,
-  downloadSurfacesData,
   addManipulationBindings,
   addLabelToToolbar,
   createAndCacheGeometriesFromSurfaces,
@@ -33,7 +32,7 @@ const {
 
 setTitleAndDescription(
   'Surface to Stack Labelmap',
-  'This demonstration showcases the usage of PolySEG WASM module to convert a surface to a labelmap. '
+  'Convert the five lung surfaces into a labelmap on the CT stack.'
 );
 
 const { ViewportType } = Enums;
@@ -49,38 +48,28 @@ const content = document.getElementById('content');
 const viewportGrid = document.createElement('div');
 
 viewportGrid.style.display = 'flex';
-viewportGrid.style.display = 'flex';
 viewportGrid.style.flexDirection = 'row';
 
 const element1 = document.createElement('div');
 const element2 = document.createElement('div');
-const element3 = document.createElement('div');
 element1.style.width = size;
 element1.style.height = size;
 element2.style.width = size;
 element2.style.height = size;
-element3.style.width = size;
-element3.style.height = size;
 
 // Disable right click context menu so we can have right click tools
 element1.oncontextmenu = (e) => e.preventDefault();
 element2.oncontextmenu = (e) => e.preventDefault();
-element3.oncontextmenu = (e) => e.preventDefault();
 
 viewportGrid.appendChild(element1);
 viewportGrid.appendChild(element2);
-viewportGrid.appendChild(element3);
 
 content.appendChild(viewportGrid);
 
 createInfoSection(content, { ordered: true })
-  .addInstruction('Use the Brush Tool for segmentation in MPR viewports')
-  .addInstruction(
-    'Toggle between different segmentation tools like Sphere Brush and Eraser'
-  )
-  .addInstruction('Convert the labelmap to a 3D surface representation')
-  .addInstruction('Manipulate the 3D view using the Trackball Rotate Tool')
-  .addInstruction('Toggle the visibility of the 3D anatomy model');
+  .addInstruction('Wait for the lung surfaces to appear on the left.')
+  .addInstruction('Select Convert surface to labelmap.')
+  .addInstruction('Scroll through the CT on the right to inspect the labels.');
 
 // ============================= //
 const toolGroupId = 'ToolGroup_MPR';
@@ -96,7 +85,10 @@ addButtonToToolbar({
   onClick: async () => {
     cornerstoneTools.display
       .forViewport(renderingEngine.getViewport(viewportId2))
-      .set({ representation: 'Labelmap' });
+      .configure({
+        collections: { default: 'edit' },
+        defaultRepresentation: 'Labelmap',
+      });
   },
 });
 
@@ -180,9 +172,9 @@ async function run() {
 
   cornerstoneTools.utilities.stackContextPrefetch.enable(stackViewport.element);
 
-  const surfaces = await downloadSurfacesData();
-
-  const geometriesInfo = await createAndCacheGeometriesFromSurfaces(surfaces);
+  const geometriesInfo = await createAndCacheGeometriesFromSurfaces({
+    frameOfReferenceUID: stackViewport.getFrameOfReferenceUID(),
+  });
 
   // Add the segmentations to state
   segmentation.addSegmentations([
@@ -202,11 +194,14 @@ async function run() {
 
   cornerstoneTools.display
     .forViewport(renderingEngine.getViewport(viewportId1))
-    .set({ representation: 'Surface' });
+    .configure({
+      collections: { default: 'edit' },
+      defaultRepresentation: 'Surface',
+    });
   // Keep the output empty until the user requests a conversion.
   cornerstoneTools.display
     .forViewport(renderingEngine.getViewport(viewportId2))
-    .set({ collections: {} });
+    .configure({ collections: {} });
 
   // Render the image
   renderingEngine.renderViewports([viewportId1, viewportId2]);

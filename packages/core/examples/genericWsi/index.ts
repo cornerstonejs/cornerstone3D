@@ -79,7 +79,7 @@ async function run() {
 
   const wadoRsRoot =
     getLocalUrl() || 'https://d14fa38qiwhyfd.cloudfront.net/dicomweb';
-  const client = new api.DICOMwebClient({ url: wadoRsRoot });
+  const client = new api.DICOMwebClient({ url: wadoRsRoot, singlepart: false });
   const imageIds = await createImageIdsAndCacheMetaData({
     StudyInstanceUID: '2.25.269859997690759739055099378767846712697',
     SeriesInstanceUID: '2.25.274641717059635090989922952756233538416',
@@ -101,7 +101,10 @@ async function run() {
 
   const viewport = renderingEngine.getViewport<WSIViewport>(viewportId);
 
-  client.getDICOMwebMetadata = (imageId) => wadors.metaDataManager.get(imageId);
+  Object.assign(client, {
+    getDICOMwebMetadata: (imageId: string) =>
+      wadors.metaDataManager.get(imageId),
+  });
 
   displaySetRegistry.add(wsiDisplaySetId, {
     imageIds,

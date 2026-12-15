@@ -8,8 +8,7 @@ import { vec3 } from 'gl-matrix';
 // poly data
 import * as sphere_default_sagittal from './groundTruth/sphere_default_sagittal.png';
 
-const { imageLoader, Enums, volumeLoader, utilities, CONSTANTS, cache } =
-  cornerstone3D;
+const { Enums, volumeLoader, utilities, CONSTANTS, cache } = cornerstone3D;
 
 const { ViewportType, Events, InterpolationType } = Enums;
 
@@ -125,35 +124,29 @@ function readPicture(viewport) {
 }
 
 /**
- * The picture of a viewport on the offscreen canvas of the rendering engine,
- * as a data URL. The engine draws the viewport at the bottom left of that
- * canvas and copies it from there to the canvas of the viewport.
+ * Read the lower-left viewport from WebGL directly. A second drawImage
+ * can itself be blank on Android, even when the viewport copy is correct.
  */
-function offscreenPicture(renderingEngine, viewport) {
-  const offscreenCanvas = renderingEngine
+function offscreenColorAt(renderingEngine, viewport) {
+  const canvas = renderingEngine
     .getOffscreenMultiRenderWindow(viewport.id)
     .getOpenGLRenderWindow()
     .getCanvas();
+  const gl = canvas.getContext('webgl2') ?? canvas.getContext('webgl');
   const { width, height } = viewport.getCanvas();
-  const picture = document.createElement('canvas');
+  const pixels = new Uint8Array(width * height * 4);
+  const previous = gl.getParameter(gl.FRAMEBUFFER_BINDING);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  try {
+    gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+  } finally {
+    gl.bindFramebuffer(gl.FRAMEBUFFER, previous);
+  }
 
-  picture.width = width;
-  picture.height = height;
-  picture
-    .getContext('2d')
-    .drawImage(
-      offscreenCanvas,
-      0,
-      offscreenCanvas.height - height,
-      width,
-      height,
-      0,
-      0,
-      width,
-      height
-    );
-
-  return picture.toDataURL('image/png');
+  return (x, y) => {
+    const offset = ((height - 1 - y) * width + x) * 4;
+    return pixels.subarray(offset, offset + 4);
+  };
 }
 
 /** The background colour of the test viewports: magenta. */
@@ -886,10 +879,8 @@ describe('Volume Viewport GPU -- ', () => {
       const vp = renderingEngine.getViewport(viewportId);
 
       element.addEventListener(Events.IMAGE_RENDERED, () => {
-        const canvas = vp.getCanvas();
-        const image = canvas.toDataURL('image/png');
-        const offScreen = offscreenPicture(renderingEngine, vp);
-        expect(offScreen).toEqual(image);
+        const expected = offscreenColorAt(renderingEngine, vp);
+        expect(pixelsOff(readPicture(vp), expected)).toEqual([]);
         done();
       });
 

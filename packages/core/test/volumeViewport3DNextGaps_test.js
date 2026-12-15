@@ -998,6 +998,12 @@ describe('Direct next 3D viewport, volume members -- ', () => {
   });
 });
 
+// WebKit and V8 can round Math.exp one double apart. Compare every
+// coefficient exactly as vtkConvolution2DPass uploads it with uniform1fv.
+function kernelUniforms(passes) {
+  return passes.map(([name, kernel]) => [name, Float32Array.from(kernel)]);
+}
+
 /** The class names and the kernels of the render passes of a viewport. */
 function renderPassesOf(viewport) {
   const renderPasses = viewport.getRenderPasses();
@@ -1006,10 +1012,12 @@ function renderPassesOf(viewport) {
     return null;
   }
 
-  return renderPasses.map((renderPass) => [
-    renderPass.getClassName(),
-    Array.from(renderPass.getKernel?.() ?? []),
-  ]);
+  return kernelUniforms(
+    renderPasses.map((renderPass) => [
+      renderPass.getClassName(),
+      renderPass.getKernel?.() ?? [],
+    ])
+  );
 }
 
 describe('Direct next 3D viewport, sharpening and smoothing -- ', () => {
@@ -1045,12 +1053,14 @@ describe('Direct next 3D viewport, sharpening and smoothing -- ', () => {
 
     expect(renderPassesOf(next).length).toBe(2);
     expect(renderPassesOf(next)).toEqual(
-      LEGACY_RENDER_PASSES.sharpeningAndSmoothing
+      kernelUniforms(LEGACY_RENDER_PASSES.sharpeningAndSmoothing)
     );
     expect(next.getDisplaySetAppearance(displaySetId).sharpening).toBe(0.5);
 
     next.setDisplaySetAppearance(displaySetId, { smoothing: 0 });
 
-    expect(renderPassesOf(next)).toEqual(LEGACY_RENDER_PASSES.sharpening);
+    expect(renderPassesOf(next)).toEqual(
+      kernelUniforms(LEGACY_RENDER_PASSES.sharpening)
+    );
   });
 });

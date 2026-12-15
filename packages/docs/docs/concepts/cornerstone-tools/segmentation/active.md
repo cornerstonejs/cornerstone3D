@@ -14,9 +14,10 @@ several, select it explicitly.
 import { display, segmentation } from '@cornerstonejs/tools';
 
 const left = display.forViewport(leftViewport);
+const initial = left.snapshot();
 const right = display.forViewport(rightViewport);
-left.update({ activeSegmentationId: 'liver' });
-right.update({ activeSegmentationId: 'kidney' });
+left.configure({ activeSegmentationId: 'liver' });
+right.configure({ activeSegmentationId: 'kidney' });
 
 const id = left.activeSegmentationId;
 const record = id && segmentation.state.getSegmentation(id);
@@ -25,8 +26,7 @@ const record = id && segmentation.state.getSegmentation(id);
 When the requested segmentation is unavailable the pane looks for an
 eligible visible segmentation. The result can be `undefined`. Closing the
 eye of the explicitly selected segmentation keeps the selection so a stroke
-cannot silently edit a different mask. Use
-`left.update({ activeSegmentationId: null })` to clear the local preference.
+cannot silently edit a different mask. Use `left.restore(initial)` to return the pane to its previous settings, including the original choice.
 
 The [segment index](./segmentIndex.md) belongs to the segmentation. Two
 panes can edit the same selected segment at different dimension groups.

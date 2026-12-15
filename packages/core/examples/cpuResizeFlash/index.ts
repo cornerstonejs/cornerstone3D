@@ -194,7 +194,6 @@ async function run() {
   await viewport.setDisplaySets({
     displaySetId,
     options: {
-      mode: showsVolume ? 'volume' : 'stack',
       orientation: OrientationAxis.AXIAL,
       initialImageIdIndex: Math.floor(imageIds.length / 2),
       renderBackend: RenderBackends.CPU,

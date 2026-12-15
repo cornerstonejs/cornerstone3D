@@ -30,6 +30,32 @@ gone. The viewport types have their plain names, see
 - All `@cornerstonejs` packages carry one version number. Upgrade them
   together.
 
+### Direct rendering and adapter dependencies
+
+Core uses `@kitware/vtk.js` 38.2.20. Align any direct imports, plugins and
+bundler aliases with the version installed by core. Verify a single copy
+in the viewer bundle. If you implement a mapper or access vtk objects,
+check the [vtk.js changes from 36 to 38](https://github.com/Kitware/vtk-js/blob/master/BREAKING_CHANGES.md#from-37x-to-38).
+
+- A camera model transform uses the column-major convention of gl-matrix.
+  Remove earlier transposes that compensated for row-major input. Test a
+  rotation combined with a translation.
+- Replace `Point` from vtk types with `Vector3`. Include `ES2020.BigInt`
+  in older TypeScript library lists. Check setter results and nullable
+  getters against the new declarations.
+- Use `getColorBuffers()[0]` on an OpenGL framebuffer, `setIpScalarRange`
+  for intensity projections and `vtk.js` for a UMD script. A custom vertex
+  buffer that needs one attribute per vertex must preserve flattened
+  geometry. Check labelmap outlines, oblique reslices and 3D ray casts.
+
+The adapters use the scoped `@dcmjs-org/core`, `@dcmjs-org/dcmjs` and
+`@dcmjs-org/legacy` packages at 1.1.0. Follow their declared peer ranges.
+Per-frame metadata can inherit shared values. Read the properties you
+need directly. Spreading a frame copies only its own properties. Test a
+multi-frame image and round-trip a SEG with a source frame number.
+During SEG export the adapter removes private elements from copied shared
+functional groups. This is only one part of handling private data.
+
 ### What to read
 
 1. [Next viewports only](./1-next-viewports-only.md): the model of a next
@@ -96,21 +122,39 @@ smallest to start with.
 
 ### The codemod
 
-The codemod `@cornerstonejs/cornerstone3d-6` does the mechanical part of the
-steps below: the renames, and the rewrites that need no knowledge of the
-application. Run it from the latest 5.x, on a clean branch, before step 1:
+Install the **versioned** `@cornerstonejs/codemods` package that matches the
+6.0 migration. Its `cornerstone-migrate` command includes the rules and
+pins the Codemod CLI. Keep the package lock with the migration. From a
+source checkout before publication, pack it and install that local
+archive in the application.
 
 ```sh
-npx codemod @cornerstonejs/cornerstone3d-6 --dry-run
-npx codemod @cornerstonejs/cornerstone3d-6
+# From the Cornerstone3D root
+archive="$(npm pack ./packages/codemods --silent)"
+echo "$PWD/$archive"
 ```
-
-Code that is on a 6.0 beta already needs only its last step, the names that
-changed after 6.0.0-beta.2:
 
 ```sh
-npx codemod @cornerstonejs/cornerstone3d-6-api-names
+# From the application root, substitute the absolute path printed above
+npm install --save-dev --save-exact /path/to/cornerstonejs-codemods-version.tgz
 ```
+
+Once a 6.x version has been published, you can instead install with
+`npm install --save-dev --save-exact @cornerstonejs/codemods@6`.
+Start from a clean working tree. Use the **same installed executable**
+for preview and apply. Replace `src` with your source roots, and save
+reports outside them.
+
+```sh
+./node_modules/.bin/cornerstone-migrate --dry-run --diff preview.patch --json preview.json src
+# Review the patch and unresolved decisions, then apply
+./node_modules/.bin/cornerstone-migrate --diff applied.patch --json applied.json src
+```
+
+To migrate a 6.0 beta use the [shorter sequence](./5-from-a-6-beta.md).
+A 5.x application needs the full sequence. Use `--steps api-names` only
+to run that individual step. For a worked example, see
+[migrate a viewer](./7-display-migration.md).
 
 It reads `.ts`, `.tsx` and JavaScript files. It changes code only where the
 file shows that it is Cornerstone's: a name bound to an import of
@@ -142,23 +186,28 @@ named in brackets are left to you, in the list. It changes:
 - the events that have one event in their place (step 9), the settings
   (step 12) and two moved modules of the tools (step 11).
 
-It writes no comment into the code. At the end it prints two lists. Each
-entry names a rule, a file and a line.
+### Read the report
 
-- `cornerstone3d-6-manual`: what it left to you, such as a `setVolumes` with a
-  `callback`, `getCamera`, a `setProperties` with `slabThickness`, or
-  `PERSPECTIVE`. The steps below say what to write.
-- `cornerstone3d-6-review`: what it rewrote at a
-  [decision by a person](#changes-that-need-a-decision-by-a-person): the
-  `AXIAL` orientation it wrote, a `STACK_NEW_IMAGE` listener that now hears
-  `NEW_IMAGE` for the slices of a volume too, a `setUseCPURendering` call.
+The command prints totals. Keep the JSON for the individual sites.
+Each `entries` row names a `step`, `metric`, `rule`, source `file` and
+`snippet`. Check `location` before using `line`. `final` means the
+resulting source. `step-input` means the line could not be mapped
+unambiguously. Locate it in that step's input using `inputLine` and
+the snippet. An earlier rewrite may have shifted the original line.
 
-A JavaScript file with JSX is read as a `.jsx` file is, whatever its
-extension. The codemod never stops on a file: a file that it cannot analyse
-(the tool cannot read it, or a name it looks up is declared twice in one
-scope) stays as it is and has one entry in `cornerstone3d-6-manual` at line
-1, with a rule that starts with `the file was not analysed:`. Fix the file
-and run the codemod again, or do the steps of this page on it by hand.
+- `cornerstone3d-6-manual` covers a decision or call the step left for you,
+  such as a `setVolumes` callback, a user lock versus a read-only import,
+  or a `getAnnotations` call with an element.
+- `cornerstone3d-6-review` asks you to check a change, such as an
+  [orientation decision](#changes-that-need-a-decision-by-a-person) or
+  a listener that now runs for a volume as well as a stack.
+- A rule starting with `the file was not analysed:` means the step left
+  that file alone. Resolve the cause and rerun. A missing or malformed
+  analysis report stops the run before source files are written.
+
+Check both manual and review items even when TypeScript passes. The
+runner cannot infer behavior from computed property names or follow all
+values through an application's wrappers.
 
 Two review entries are about a rewrite that is right name by name and still
 changes what the code says:
@@ -192,29 +241,41 @@ of its own (`viewport as MyViewport`, `MyViewport = Types.IViewport & { ... }`)
 is left with a report, because that type declares the members: rename them
 there and at each use.
 
-What it did on real code, measured on 25 November 2026 (Cornerstone3D
-`f87fc2c46` with the codemod of task FX2):
+### What to expect from an automated run
 
-| Input                                                             | Rewritten   | Left with a report    | Wrong |
-| ----------------------------------------------------------------- | ----------- | --------------------- | ----- |
-| The 5.x examples of this repository, 1,335 uses of a removed name | 900 (67.4%) | 463 manual, 67 review | 0     |
-| OHIF Viewers `master` on 5.x, 32 files changed                    | 158         | 221 manual, 53 review | 0     |
-| OHIF on 6.0.0-beta.1, `-api-names` alone, 16 files changed        | 39          | 66 manual, 16 review  | 0     |
-| The examples, tests and docs of 6.0.0-beta.2, `-api-names` alone  | 1,463       | 401 manual, 78 review | 0     |
+The following checks used `codemod@1.18.7` and the eight steps bundled
+with this guide. The runner checked archived inputs and outputs against
+the same 6.0 sources. The diagnostics include unresolved dependencies
+and pre-existing issues. They measure migration work, not the build
+status of either application.
 
-Wrong means a rewritten line that no longer compiles and is not at a site
-that the codemod reported. A rewrite can also make another line fail to
-compile: a cast rewritten to a 6.0 class gives the lines that use the
-viewport its members, and a renamed event gives an untyped listener
-(`evt => evt.detail`) the type of its event. The measure counts those too:
-on the 5.x examples 178 of 184 are on a line that the codemod reported, the
-others were errors of the examples in 5.x already or are reported on the
-line where their call starts, and on OHIF `master` 20 of 23, the others an
-`IViewport` that OHIF passed where it typed `IVolumeViewport` and the
-listener above. Type the parameter of such a listener
-(`(evt: Types.EventTypes.DisplaySetsChangedEvent) => ...`). The codemod's
-[README](https://github.com/cornerstonejs/cornerstone3D/blob/main/packages/codemods/registry/cornerstone3d/6/README.md)
-lists each package with what it changes and what it reports.
+| Input | Files changed | Manual / review sites | Syntax errors introduced | Type errors before → after | New diagnostics in changed files | New diagnostics with no report on that line |
+| --- | --- | --- | --- | --- | --- | --- |
+| 252 example files from Cornerstone3D 5.29.5 (`7a6af7983`) | 217 | 688 / 123 | 0 | 1,381 → 672 | 203 | 0 |
+| OHIF on 5.x (`18b95bc298`) | 37 | 561 / 55 | 0 | 9,656 → 9,507 | 29 | 3 |
+
+In the examples, 913 of 1,363 matches for six families of removed
+names disappeared (67%). This counts changes to source patterns. It cannot confirm that a
+feature works. On changed lines, five new example diagnostics and eight OHIF
+diagnostics corresponded to sites left for review. Changes also affected
+other lines. In OHIF, two calls needed a narrowed viewport type and one
+listener needed a typed event. Narrow with `instanceof PlanarViewport`
+where planar behavior is required. Read the detail of a display-set
+change from `Types.EventTypes.DisplaySetsChangedEvent`. Do not assume
+that a warning at a declaration will find every caller.
+
+To reproduce the checks, install this repository's dependencies and
+the OHIF checkout's dependencies, then run from `packages/codemods`.
+
+```sh
+node scripts/measure-registry.mjs --ref 7a6af7983
+node scripts/measure-registry.mjs --ohif /path/to/Viewers --ohif-ref 18b95bc298
+```
+
+Use the output diff and type logs to trace each remaining diagnostic.
+Then run your application's tests and [compare viewer behavior](./7-display-migration.md).
+A codemod cannot decide whether a disappearing measurement is expected
+in a PET/CT layout.
 
 ## Step 1. The viewport types
 
@@ -1224,8 +1285,10 @@ and the [tools API map](./3-api-map.md#display-measurement-and-segmentation-apis
   segmentation, styles and scope on the view.
 - Replace annotation manager queries with `annotation.state` queries.
   Decide whether each 5.x lock was a user action or a read-only restriction.
-- Read `view.preview.pending` and call `view.preview.accept()` or
-  `view.preview.reject()`. Remove any reserved preview label.
+- Resolve `segmentation.getPreview(viewport)`. On a pending preview call
+  `preview.accept()` or `preview.reject()`. Remove reserved preview labels.
+  [Undo after acceptance](./6-display-layer.md#preview-without-changing-stored-pixels)
+  restores the draft and the prior committed pixels.
 
 Most tool group setup can stay as it is. Review
 [the remaining tool changes](./3-api-map.md#what-changes-in-the-tools-package).
@@ -1349,7 +1412,7 @@ decides. A coding agent stops here and asks.
 | Image defaults                                      | A MONOCHROME1 image starts inverted. An image without a window starts at its pixel range, not at 0 to 255                                                                                                                                 | Whether the application sets its own window or invert on top. See [Image defaults](./2-rendering-changes.md#image-defaults)                             |
 | A display area of `type: 'SCALE'`                   | A scale of 1 is the fit of the picture. On a legacy viewport 1 meant one image pixel on one screen pixel                                                                                                                                  | The scale that gives the size the application wants                                                                                                     |
 | Listeners of a new image and of `CAMERA_MODIFIED`   | `NEW_IMAGE` replaces `STACK_NEW_IMAGE` and `VOLUME_NEW_IMAGE` and has no `image` for a volume. `CAMERA_MODIFIED` fires on each new image of a stack                                                                                       | Whether one listener serves stacks and volumes, and what each listener does in each mode                                                                |
-| A viewport on the CPU                               | The VOI lookup table and the modality lookup table of an image are not applied, as on the GPU. The area around the image has the background colour                                                                                        | Whether the application relied on the lookup tables on the CPU. See [the section](./2-rendering-changes.md#a-viewport-on-the-cpu-shows-the-gpu-picture) |
+| A viewport on the CPU                               | CPU and GPU support VOI LUT Sequences. The area around the image has the viewport background colour. | Check `getVOILUTState()` and the [rendering changes](./2-rendering-changes.md#a-viewport-on-the-cpu-shows-the-gpu-picture). |
 | The crosshair                                       | `CrosshairsTool` sets no blend mode for its slab                                                                                                                                                                                          | Set `blendMode` in the appearance. Or use `WorldCrosshairTool` with `SliceIntersectionTool`                                                             |
 | `ViewportType.PERSPECTIVE`                          | The legacy type drew a thin slab of the volume. A 3D viewport with `parallelProjection: false` draws the volume in 3D                                                                                                                     | What the screen shows                                                                                                                                   |
 | The zoom and the pan of a video and an ECG viewport | `getPan()` gives canvas pixels from the fit. The legacy viewport gave world units, and the legacy video viewport did not zoom                                                                                                             | What code that stores a pan does with stored values                                                                                                     |

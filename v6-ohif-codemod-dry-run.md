@@ -1,51 +1,52 @@
-# The 6.0 codemod on OHIF Viewers: the dry run
+# Cornerstone3D 6.0 migration checks on OHIF Viewers
 
-## 13 December 2026, display and editing
+## 15 December 2026
 
-The input is a fresh archive of each specified OHIF commit. Both sides of
-each comparison use the **same** Cornerstone sources. These are counts for
-the automatic migration before editing OHIF by hand.
+These checks used the local Cornerstone build and `codemod@1.18.7`.
+Each run used an unmodified archive of the OHIF commit shown below.
+The diagnostic count compares the input and the automatic output with
+**the same Cornerstone types**. It includes pre-existing project errors,
+including errors outside the files changed by the migration. Some steps
+do not report individual rewrites.
 
-| OHIF commit | Steps | Changed files | Reported rewrites | Manual sites | Review sites | Type errors before → after |
+| OHIF input | Steps | Changed files | Reported rewrites | Manual sites | Review sites | Type errors before → after |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| `db5a0c3e5395e5869d564e7a6b2f89256d70f238`, 6.0 | `api-names` | 7 | 16 | 282 | 6 | 9,878 → 9,865 |
-| `18b95bc298df30c0e421ecd2f0b3bd37e1120b15`, 5.x | All eight | 39 | 32 | 547 | 59 | 9,716 → 9,561 |
+| `db5a0c3e5`, generic viewports | `api-names` | 4 | 7 | 296 across 26 files | 2 across 2 files | 9,845 → 9,838 |
+| `18b95bc298`, released 5.x | All eight | 37 | 23 | 561 across 67 files | 55 across 23 files | 9,656 → 9,507 |
 
-Neither run introduced syntax errors. No rewrite was classified as wrong.
-The comparison counts reported rewrites, which only some steps emit. Each
-count of type errors includes the rest of the OHIF project.
+Neither pass introduced a syntax error. The diagnostic classifier found
+no incorrect automatic rewrite. It cannot verify rendering, access rules
+or data retention. The [current OHIF integration plan](proposals/viewport-display/ohif-plan.md)
+uses a different revision, `93198eedf`.
 
-- On the 6.0 branch the step introduced **zero** type errors. Of the 282
-  manual sites, 214 are in tests, including spies on obsolete namespaces.
-  Of the remaining 68, 36 are in `SegmentationService.ts`. Move viewport
-  binding and panel queries there before changing the consumers. In TMTV,
-  the old report helper passed the metadata provider and store after the
-  list of annotations. Use `generateRTSSFromAnnotations(annotations, options)`
-  and select the reading and phase before calling it.
-- On 5.x, the full migration exposed **29 new type diagnostics** in changed
-  files. Eight were on changed lines at sites left for manual work, and
-  another 18 on unchanged lines with a report. These involve calls to
-  legacy viewport methods after the types changed and a comparison of
-  viewport type strings. Complete the backend migration before using the
-  viewer. The three unchanged lines without a report need these checks.
+- On `db5a0c3e5` the step introduced no new type diagnostics.
+  Tests accounted for 216 of the 296 manual sites. The viewer's
+  `SegmentationService.ts` accounted for 42. Move panel queries to
+  `display.forViewport(viewport).list('segmentation')` and move
+  selection and visibility to the same viewport before migrating
+  the consumers. In TMTV, select the reading and dimension group before
+  `generateRTSSFromAnnotations(annotations, options)`.
+- On `18b95bc298` the full migration exposed 29 new diagnostics in changed
+  files. Eight were on changed lines left for manual work. Another 18
+  were on unchanged lines that had reports. Three remained on unchanged
+  lines with no report.
 
-| Where | Action |
+| Location on the migrated 5.x input | Action |
 | --- | --- |
-| `ViewportWindowLevel.tsx`, call to `getWindowLevelsData` | Check the viewport family before passing the generic viewport to a helper that needs a planar viewport. |
-| `initCineService.ts`, call to `_getVolumeFromViewport` | Check for a planar viewport and use its source volume. Avoid testing for the retired `getAllVolumeIds` method. |
-| `CornerstoneViewportService.ts`, `DISPLAY_SETS_CHANGED` handler | Use `Types.EventTypes.DisplaySetsChangedEvent` and check `detail.sourceChanged` before starting prefetch. Overlays can also trigger the event. |
+| `ViewportWindowLevel.tsx:93` | Narrow to a planar viewport before calling `getWindowLevelsData`. |
+| `initCineService.ts:37` | Check for a planar viewport and read its source volume in `_getVolumeFromViewport`. The retired `getAllVolumeIds` method cannot identify it. |
+| `CornerstoneViewportService.ts:985` | Type the event as `Types.EventTypes.DisplaySetsChangedEvent`. Check `detail.sourceChanged` before starting prefetch. Overlays can also trigger the event. |
 
-Run the following from `packages/codemods`. Replace the checkout path
-with a local OHIF repository that contains both commits.
+Run from `packages/codemods` with dependencies installed in both repositories.
 
 ```sh
 node scripts/measure-registry.mjs --ohif /path/to/Viewers --ohif-ref db5a0c3e5395e5869d564e7a6b2f89256d70f238 --steps api-names
 node scripts/measure-registry.mjs --ohif /path/to/Viewers --ohif-ref 18b95bc298df30c0e421ecd2f0b3bd37e1120b15
 ```
 
-For the application decisions, see
-[Measurements, segmentations and viewport display](packages/docs/docs/migration-guides/6x/6-display-layer.md)
-and the [API map](packages/docs/docs/migration-guides/6x/3-api-map.md#display-measurement-and-segmentation-apis).
+See [the migration guide](packages/docs/docs/migration-guides/6x/7-display-migration.md)
+and [the sample viewer](packages/codemods/test/viewer). The November
+results below describe earlier versions of the migration.
 
 ## The run of 24 November 2026
 

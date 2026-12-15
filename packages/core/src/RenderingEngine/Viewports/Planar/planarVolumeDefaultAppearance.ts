@@ -1,14 +1,15 @@
+import { resolveVOILUTSequenceToApply } from '../../helpers/planarImageRendering';
 import { utilities as metadataUtilities } from '@cornerstonejs/metadata';
 import { Events, MetadataModules } from '../../../enums';
 import type { VOILUTFunctionType } from '../../../enums';
 import * as metaData from '../../../metaData';
-import type { IImageVolume, VOIRange } from '../../../types';
+import type { CPUFallbackLUT, IImageVolume, VOIRange } from '../../../types';
 import { coreLog } from '../../../utilities/logger';
 import sortImageIdsAndGetSpacing from '../../../utilities/sortImageIdsAndGetSpacing';
 import {
   getDeliveredVolumeImageVOIRange,
   getVolumeImageVOIRange,
-  getVolumeVOIRangeFromMetadata,
+  getDefaultVolumeVOISync,
 } from '../../helpers/setDefaultVolumeVOI';
 import { subscribeToVolumeEvents } from '../../helpers/volumeStrategyLifecycle';
 import type {
@@ -32,6 +33,7 @@ export type PlanarVolumeDefaults = {
   defaultInvert?: boolean;
   /** The VOI LUT function of the metadata of the canonical middle image. */
   defaultVOILUTFunction?: VOILUTFunctionType;
+  defaultVOILUT?: CPUFallbackLUT;
 };
 
 /**
@@ -43,9 +45,11 @@ export type PlanarVolumeMountDefaults = PlanarVolumeDefaults & {
   /**
    * True when the window is the one of the canonical middle image; false
    * when it is provisional until that image arrives
-   * (`settlePlanarVolumeDefaultVOIRange`).
+   * (`watchPlanarVolumeDefaults`).
    */
   settled: boolean;
+  /** The streaming loader may not have delivered the VOI module at mount. */
+  loading?: boolean;
 };
 
 /** The canonical middle image of each volume, found once. */
@@ -128,11 +132,9 @@ export function getPlanarVolumeDefaults(
   const imagePixelModule = middleImageId
     ? metaData.get(MetadataModules.IMAGE_PIXEL, middleImageId)
     : undefined;
-  const voiLutModule = middleImageId
-    ? metaData.get(MetadataModules.VOI_LUT, middleImageId)
-    : undefined;
+  const voi = getDefaultVolumeVOISync(imageVolume, middleImageId);
   const settledRange =
-    getUsableRange(getVolumeVOIRangeFromMetadata(imageVolume, middleImageId)) ??
+    getUsableRange(voi?.voiRange) ??
     (middleImageId
       ? getUsableRange(
           getDeliveredVolumeImageVOIRange(imageVolume, middleImageId)
@@ -144,8 +146,10 @@ export function getPlanarVolumeDefaults(
     defaultVOIRange: settledRange ?? getVolumeVoxelRange(imageVolume),
     defaultInvert:
       imagePixelModule?.photometricInterpretation === 'MONOCHROME1',
-    defaultVOILUTFunction: voiLutModule?.voiLUTFunction,
+    defaultVOILUTFunction: voi?.voiLUTFunction,
+    defaultVOILUT: voi?.voiLUT,
     settled: Boolean(settledRange) || !middleImageId,
+    loading: imageVolume.loadStatus?.loaded === false,
   };
 }
 
@@ -168,21 +172,63 @@ export function getPlanarVolumeDefaults(
  * @param args.reapply - Draws the display set with its appearance again.
  * @returns The function that stops it, for the removal of the display set.
  */
-export function settlePlanarVolumeDefaultVOIRange(args: {
+export function watchPlanarVolumeDefaults(args: {
+  defaults: PlanarVolumeMountDefaults;
   ctx: Pick<PlanarViewportRenderContext, 'viewport' | 'display'>;
   displaySetId: string;
   volumeId: string;
   imageVolume: IImageVolume;
-  middleImageId: string;
   rendering: PlanarVolumeDefaults;
   reapply: () => void;
 }): () => void {
-  const { ctx, displaySetId, imageVolume, middleImageId, rendering, reapply } =
-    args;
+  const {
+    ctx,
+    displaySetId,
+    imageVolume,
+    defaults: { middleImageId, settled, loading },
+    rendering,
+    reapply,
+  } = args;
   let active = true;
+  // Resolve the shape only at mount and at the end of streaming. Scrolling
+  // and resampling must never query metadata. A late sequence can change the
+  // curve even when the numeric range did not change.
+  let rangeResolved = settled;
+  let awaitingLoad = loading;
   const removeVolumeSubscriptions = subscribeToVolumeEvents(
     args.volumeId,
     (eventType) => {
+      if (awaitingLoad && eventType === Events.IMAGE_VOLUME_LOADING_COMPLETED) {
+        awaitingLoad = false;
+        const finalVOI = getDefaultVolumeVOISync(imageVolume, middleImageId);
+        const range = getUsableRange(finalVOI?.voiRange);
+        if (range) rangeResolved = true;
+        if (rangeResolved) removeVolumeSubscriptions();
+        if (
+          finalVOI &&
+          ((range &&
+            (range.lower !== rendering.defaultVOIRange?.lower ||
+              range.upper !== rendering.defaultVOIRange?.upper)) ||
+            finalVOI.voiLUTFunction !== rendering.defaultVOILUTFunction ||
+            finalVOI.voiLUT !== rendering.defaultVOILUT)
+        ) {
+          const previousDefaults = {
+            voiRange: rendering.defaultVOIRange,
+            invert: rendering.defaultInvert,
+            voiLUTFunction: rendering.defaultVOILUTFunction,
+          };
+          if (range) rendering.defaultVOIRange = range;
+          rendering.defaultVOILUTFunction = finalVOI.voiLUTFunction;
+          rendering.defaultVOILUT = finalVOI.voiLUT;
+          reapply();
+          ctx.viewport.notifyDefaultAppearanceOfNewImage?.(
+            displaySetId,
+            previousDefaults
+          );
+          ctx.display.requestRender();
+        }
+        return;
+      }
       if (
         eventType === Events.VOLUME_TEXTURE_LIMITS_CHANGED ||
         rendering.defaultVOIRange
@@ -200,9 +246,9 @@ export function settlePlanarVolumeDefaultVOIRange(args: {
   const settle = (range: VOIRange | undefined) => {
     const usableRange = getUsableRange(range);
 
-    removeVolumeSubscriptions();
+    if (!awaitingLoad) removeVolumeSubscriptions();
 
-    if (!active || !usableRange) {
+    if (rangeResolved || !active || !usableRange) {
       return;
     }
 
@@ -215,6 +261,7 @@ export function settlePlanarVolumeDefaultVOIRange(args: {
       voiLUTFunction: rendering.defaultVOILUTFunction,
     };
 
+    rangeResolved = true;
     rendering.defaultVOIRange = {
       lower: usableRange.lower,
       upper: usableRange.upper,
@@ -228,13 +275,15 @@ export function settlePlanarVolumeDefaultVOIRange(args: {
   };
   const start = () => {
     getVolumeImageVOIRange(imageVolume, middleImageId).then(settle, (error) => {
-      removeVolumeSubscriptions();
+      if (!awaitingLoad) removeVolumeSubscriptions();
       log.debug('The canonical middle image gave no window', error);
     });
   };
-  const cancelStart = ctx.display.scheduleBeforeRender
-    ? ctx.display.scheduleBeforeRender(start)
-    : (start(), undefined);
+  const cancelStart = settled
+    ? undefined
+    : ctx.display.scheduleBeforeRender
+      ? ctx.display.scheduleBeforeRender(start)
+      : (start(), undefined);
 
   return () => {
     active = false;
@@ -250,10 +299,14 @@ export function settlePlanarVolumeDefaultVOIRange(args: {
  */
 export function withPlanarVolumeDefaults(
   rendering: PlanarVolumeDefaults & { appearance?: PlanarDisplaySetAppearance }
-): PlanarDisplaySetAppearance | undefined {
+): (PlanarDisplaySetAppearance & { voiLUT?: CPUFallbackLUT }) | undefined {
   const { appearance, defaultInvert, defaultVOILUTFunction } = rendering;
 
-  if (defaultInvert === undefined && defaultVOILUTFunction === undefined) {
+  if (
+    !rendering.defaultVOILUT &&
+    defaultInvert === undefined &&
+    defaultVOILUTFunction === undefined
+  ) {
     return appearance;
   }
 
@@ -261,6 +314,15 @@ export function withPlanarVolumeDefaults(
     ...appearance,
     invert: appearance?.invert ?? defaultInvert,
     voiLUTFunction: appearance?.voiLUTFunction ?? defaultVOILUTFunction,
+    ...(rendering.defaultVOILUT
+      ? {
+          voiLUT: resolveVOILUTSequenceToApply({
+            defaultVOILUT: rendering.defaultVOILUT,
+            defaultVOILUTFunction,
+            props: appearance,
+          }),
+        }
+      : {}),
   };
 }
 

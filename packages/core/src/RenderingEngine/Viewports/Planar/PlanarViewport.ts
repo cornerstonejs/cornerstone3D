@@ -1,3 +1,9 @@
+import { watchCanvas } from '../../helpers/canvasRecovery';
+import type { VOILUTState } from '../../../types';
+import {
+  readVOILUTState,
+  type VOILUTDefaults,
+} from '../../helpers/planarImageRendering';
 import { vec3 } from 'gl-matrix';
 import vtkRenderer from '@kitware/vtk.js/Rendering/Core/Renderer';
 import { getEffectiveRenderBackend, isWebGLUnavailable } from '../../../init';
@@ -503,6 +509,7 @@ class PlanarViewport extends BaseViewport<
    * patch.
    */
   private initialDisplayArea?: PlanarDisplayArea;
+  private readonly stopWatchingCanvases: () => void;
   /** Set when a render path draws in `render()` instead of the engine. */
   private drewOutsideEngine = false;
   /**
@@ -813,6 +820,20 @@ class PlanarViewport extends BaseViewport<
         canvas: vtkCanvas,
       },
     };
+    const stopCpu = watchCanvas(cpuCanvas, () => {
+      if (this.getCanvas() === cpuCanvas) {
+        this.render();
+      }
+    });
+    const stopVtk = watchCanvas(vtkCanvas, () => {
+      if (this.getCanvas() === vtkCanvas) {
+        this.render();
+      }
+    });
+    this.stopWatchingCanvases = () => {
+      stopCpu();
+      stopVtk();
+    };
     const { displayArea } = this.defaultOptions;
 
     this.initialDisplayArea = displayArea?.storeAsInitialCamera
@@ -1034,7 +1055,8 @@ class PlanarViewport extends BaseViewport<
     displaySetId: string,
     options: PlanarMountOptions = {},
     loaded?: PlanarDataLoad,
-    shouldIgnore?: () => boolean
+    shouldIgnore?: () => boolean,
+    deferRender = false
   ): Promise<boolean> {
     warnOfMountMode(options);
 
@@ -1092,6 +1114,7 @@ class PlanarViewport extends BaseViewport<
         {
           renderMode: selectedPath.renderMode,
           role,
+          deferRender,
         },
         shouldIgnore
       );
@@ -1611,7 +1634,10 @@ class PlanarViewport extends BaseViewport<
           displaySetId,
           { role: 'overlay' },
           undefined,
-          () => this.overlayImageRequests.get(displaySetId) !== request
+          () => this.overlayImageRequests.get(displaySetId) !== request,
+          // The labelmap callback styles the replacement before the final
+          // draw. Avoid showing an intermediate unstyled segmentation.
+          reference?.kind === 'segmentation'
         );
 
         this.clearResolvedViewCache();
@@ -1906,6 +1932,42 @@ class PlanarViewport extends BaseViewport<
       invert: this.getDefaultInvert(displaySetId) ?? false,
       voiLUTFunction: this.mountedData.getDefaultVOILUTFunction(displaySetId),
     };
+  }
+
+  /**
+   * Returns the VOI function and whether a sequence is applied to the source
+   * or a specific mounted display set. A volume ID is also accepted for 5.x callers.
+   * Pass an appearance to evaluate it against the source defaults, independent
+   * of the current appearance and any custom transfer function on the actor.
+   */
+  getVOILUTState(
+    id?: string,
+    appearance?: Partial<PlanarDisplaySetAppearance>
+  ): VOILUTState | undefined {
+    const displaySetId =
+      id === undefined
+        ? this.getSourceDisplaySetId()
+        : this.getBinding(id)
+          ? id
+          : this.getDisplaySetIdForVolumeId(id);
+    if (!displaySetId) {
+      return;
+    }
+    const rendering = this.getBinding(displaySetId)?.rendering as
+      | VOILUTDefaults
+      | undefined;
+    if (!rendering) return;
+    if (appearance) {
+      const { defaultVOILUT, defaultVOILUTFunction } = rendering;
+      return readVOILUTState(
+        { defaultVOILUT, defaultVOILUTFunction },
+        appearance
+      );
+    }
+    return readVOILUTState(
+      rendering,
+      this.getDisplaySetAppearance(displaySetId)
+    );
   }
 
   getDefaultVOIRange(displaySetId?: string): VOIRange | undefined {
@@ -3664,6 +3726,12 @@ class PlanarViewport extends BaseViewport<
 
     const drawnByBindings = this.renderBindings();
 
+    // A CPU draw emits IMAGE_RENDERED synchronously. Its listener can
+    // disable this viewport and release the renderer before the draw returns.
+    if (this.isDestroyed) {
+      return;
+    }
+
     this.answerForRendererContent();
 
     if (!drawnByBindings) {
@@ -3790,6 +3858,7 @@ class PlanarViewport extends BaseViewport<
   }
 
   protected override onDestroy(): void {
+    this.stopWatchingCanvases();
     eventTarget.removeEventListener(
       Events.DYNAMIC_VOLUME_DIMENSION_GROUP_CHANGED,
       this.onVolumeDimensionGroupChanged

@@ -107,10 +107,9 @@ describe('Cornerstone Tools: ', () => {
 
     const addEventListenerForAnnotationRendered = () => {
       element.addEventListener(csToolsEvents.ANNOTATION_RENDERED, () => {
-        const bidirectionalAnnotations = annotation.state.getAnnotations(
-          BidirectionalTool.toolName,
-          element
-        );
+        const bidirectionalAnnotations = annotation.state.getAnnotations({
+          toolName: BidirectionalTool.toolName,
+        });
         expect(bidirectionalAnnotations).toBeDefined();
         expect(bidirectionalAnnotations.length).toBe(1);
 
@@ -221,10 +220,9 @@ describe('Cornerstone Tools: ', () => {
 
     const addEventListenerForAnnotationRendered = () => {
       element.addEventListener(csToolsEvents.ANNOTATION_RENDERED, () => {
-        const bidirectionalAnnotations = annotation.state.getAnnotations(
-          BidirectionalTool.toolName,
-          element
-        );
+        const bidirectionalAnnotations = annotation.state.getAnnotations({
+          toolName: BidirectionalTool.toolName,
+        });
         expect(bidirectionalAnnotations).toBeDefined();
         expect(bidirectionalAnnotations.length).toBe(1);
 
@@ -349,10 +347,9 @@ describe('Cornerstone Tools: ', () => {
 
     const addEventListenerForAnnotationRendered = () => {
       element.addEventListener(csToolsEvents.ANNOTATION_RENDERED, () => {
-        const bidirectionalAnnotations = annotation.state.getAnnotations(
-          BidirectionalTool.toolName,
-          element
-        );
+        const bidirectionalAnnotations = annotation.state.getAnnotations({
+          toolName: BidirectionalTool.toolName,
+        });
         expect(bidirectionalAnnotations).toBeDefined();
         expect(bidirectionalAnnotations.length).toBe(1);
 
@@ -518,10 +515,9 @@ describe('Cornerstone Tools: ', () => {
 
     const addEventListenerForAnnotationRendered = () => {
       element.addEventListener(csToolsEvents.ANNOTATION_RENDERED, () => {
-        const bidirectionalAnnotations = annotation.state.getAnnotations(
-          BidirectionalTool.toolName,
-          element
-        );
+        const bidirectionalAnnotations = annotation.state.getAnnotations({
+          toolName: BidirectionalTool.toolName,
+        });
         expect(bidirectionalAnnotations).toBeDefined();
         expect(bidirectionalAnnotations.length).toBe(1);
 
@@ -682,10 +678,9 @@ describe('Cornerstone Tools: ', () => {
 
     const addEventListenerForAnnotationRendered = () => {
       element.addEventListener(csToolsEvents.ANNOTATION_RENDERED, () => {
-        const bidirectionalAnnotations = annotation.state.getAnnotations(
-          BidirectionalTool.toolName,
-          element
-        );
+        const bidirectionalAnnotations = annotation.state.getAnnotations({
+          toolName: BidirectionalTool.toolName,
+        });
         expect(bidirectionalAnnotations).toBeDefined();
         expect(bidirectionalAnnotations.length).toBe(1);
 
@@ -959,10 +954,9 @@ describe('Cornerstone Tools: ', () => {
       expect(canceledDataUID).toBeDefined();
 
       setTimeout(() => {
-        const bidirectionalAnnotations = annotation.state.getAnnotations(
-          BidirectionalTool.toolName,
-          element
-        );
+        const bidirectionalAnnotations = annotation.state.getAnnotations({
+          toolName: BidirectionalTool.toolName,
+        });
         expect(bidirectionalAnnotations).toBeDefined();
         expect(bidirectionalAnnotations.length).toBe(1);
 

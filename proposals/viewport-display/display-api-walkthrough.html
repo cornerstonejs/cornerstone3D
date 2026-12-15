@@ -1,0 +1,302 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Cornerstone3D 6.0 · Display API walkthrough</title>
+<style>
+*{box-sizing:border-box}
+:root{--ink:#16283a;--muted:#526679;--edge:#d9e2e9;--teal:#086957;--soft:#e2f4ee;--mono:ui-monospace,SFMono-Regular,Consolas,"Liberation Mono",monospace;color:var(--ink);background:#f4f7fa;font:15px/1.5 system-ui,sans-serif}
+body{max-width:1280px;margin:auto;padding:22px clamp(16px,3.2vw,46px) 42px}
+header,.bar,.tabs,.actions,.legend,.meta,.step,.phead{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+header,.bar,.step,.phead{justify-content:space-between}
+header{font-size:13px;padding:0 0 18px;border-bottom:1px solid var(--edge)}
+.brand{display:flex;align-items:center;gap:10px;font-weight:720;letter-spacing:-.03em;font-size:17px}
+.brand svg{color:var(--teal)}
+.kicker{font:600 12px var(--mono);color:var(--teal);letter-spacing:.04em}
+.state{background:#fef0d7;color:#76500c;border:1px solid #f6dba7;padding:4px 10px;border-radius:6px;font-size:12px;font-weight:600}
+h1{font-size:clamp(25px,3vw,36px);line-height:1.16;letter-spacing:-.045em;margin:21px 0 8px;font-weight:670}
+p{margin:0;color:var(--muted)}.intro{max-width:94ch}
+.tabs{margin:22px 0 16px;gap:6px}
+button,select{font:inherit;font-size:14px;font-weight:550;cursor:pointer;color:var(--ink);background:white;border:1px solid #cbd7e0;border-radius:8px;padding:8px 12px;line-height:1.32}
+button:hover,select:hover{background:#ecf5f2;border-color:#7caea0}
+button:focus-visible,select:focus-visible,summary:focus-visible,input:focus-visible{outline:3px solid #228777;outline-offset:3px}
+button[aria-pressed=true],button.primary{color:white;background:var(--teal);border-color:var(--teal)}
+button.primary:hover{background:#095747}
+.tabs span{font-family:var(--mono);font-size:12px;opacity:.78;margin-right:7px}
+main{display:grid;grid-template-columns:1fr minmax(400px,1fr);gap:16px;align-items:stretch}
+.card{border:1px solid var(--edge);border-radius:14px;box-shadow:0 3px 9px #18314406;background:white;overflow:hidden;min-width:0}
+.card>div:first-child{padding:16px 19px 12px}
+h2{margin:0;font-weight:650;font-size:19px;letter-spacing:-.025em}
+h3{margin:0;font-size:14px}
+.desc{font-size:14px;min-height:42px;margin:5px 0 1px}
+.stage{margin:0 16px;display:flex;justify-content:center;gap:2px;border-radius:9px;overflow:hidden;background:#243747}
+.pane{background:radial-gradient(ellipse at center,#182a3b,#0b1623 80%);color:#e6f2ff;flex:1;min-width:0}
+.phead{margin:12px 14px 0;flex-wrap:nowrap;gap:6px;font:500 12px var(--mono)}
+.phead b{font-weight:600}.dg{background:#22384b;border-radius:5px;color:#def2ff;padding:3px 6px}
+.pane svg{width:100%;height:clamp(155px,27vh,245px);display:block}
+.legend{justify-content:center;gap:14px;padding:3px 10px 14px;font-size:12px;min-height:35px;color:#b6c7d9}
+.legend span{display:inline-flex;align-items:center;gap:5px}
+.dot{display:inline-block;width:8px;height:8px;border-radius:3px}
+.actions{padding:16px;gap:12px}
+label{display:flex;align-items:center;gap:7px;font-size:14px;font-weight:550}
+input[type=checkbox]{width:17px;height:17px;accent-color:var(--teal);margin:0 2px 0 0}
+.readout{font-size:14px;background:var(--soft);color:#124e41;padding:12px 14px;margin:0 16px 16px;border-radius:8px;min-height:46px}
+.listing{background:#112030;border-color:#182c3e;color:#d6e1ef;display:flex;flex-direction:column}
+.listing .bar{border-bottom:1px solid #2c4154;padding:12px 17px!important}
+.bar small{font:12px var(--mono);color:#9db4c7}
+#copy{background:#1e3449;color:#d8ebfc;border-color:#3e566c;font-size:12px;padding:6px 12px}
+#copy:hover{background:#294862}
+pre{margin:0;padding:20px 18px;white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.65 var(--mono);flex:1;tab-size:2}
+pre .keyword{color:#cbaafe}pre .literal{color:#97ebcc}pre .comment{color:#93aabe}pre .call{color:#8ccfff}
+.apiNote{border-top:1px solid #2c4154;font-size:13px;color:#bfcedd;padding:12px 18px}
+.step{padding:14px 0 18px}.step p{font-size:13px}.step button{font-size:13px;padding:6px 12px}
+.step .meta{gap:6px}
+details{background:white;border:1px solid var(--edge);border-radius:12px;padding:13px 18px;margin-top:7px}
+summary{font-weight:620;cursor:pointer}details p{font-size:14px;margin:10px 0 5px}
+table{width:100%;border-collapse:collapse;text-align:left;font-size:13px;margin:10px 0}
+th{font-size:12px;color:var(--muted);font-weight:600}td,th{border-bottom:1px solid var(--edge);padding:9px 12px 9px 0;vertical-align:top;overflow-wrap:anywhere}
+td:first-child{width:22%;font-weight:550}
+code{font: .94em var(--mono);color:#114f46;background:#ecf5f2;padding:1px 3px;border-radius:4px;overflow-wrap:anywhere}
+footer{color:var(--muted);font-size:12px;margin:13px 1px}
+@media(max-width:920px){main{grid-template-columns:1fr}.pane svg{height:196px}.desc{min-height:0}.tabs{margin:16px 0 12px}.intro{font-size:14px}}
+@media(max-width:530px){body{padding:16px 12px 28px}header{padding-bottom:12px}h1{margin-top:16px}.tabs button{font-size:13px;padding:7px 9px}.tabs span{margin-right:3px}.pane svg{height:auto;max-height:220px}.phead{font-size:10px;margin:9px 7px 0}.legend{font-size:11px;gap:6px;padding:4px 0 9px}.stage,.readout{margin-inline:10px}.actions{padding:12px}.actions label{font-size:13px;gap:5px}select{padding:7px}pre{font-size:12px;padding:14px}details{padding:12px}table{table-layout:fixed;font-size:12px}.step p{width:100%}.step .meta{justify-content:space-between;width:100%}.kicker{font-size:11px}}
+@media(max-width:640px){
+table,tbody,tr,td{display:block;width:100%}
+thead{display:none}td,th{border:none;padding:2px 0}
+tr{padding:10px 0;border-bottom:1px solid var(--edge)}
+td:first-child{width:100%;font-size:14px;margin-bottom:4px}
+td:nth-child(2)::before,td:nth-child(3)::before{display:block;font:600 11px/1.6 system-ui;color:var(--muted)}
+td:nth-child(2)::before{content:"Reviewed branch"}td:nth-child(3)::before{content:"Option D"}
+td[colspan]::before{content:"Both versions"}
+}
+</style>
+</head>
+<body>
+<header><div class="brand"><svg viewBox="0 0 32 32" width="26" height="26" aria-hidden="true"><path d="m3 10 13-7 13 7-13 7Z" fill="currentColor"/><path d="m3 16 13 7 13-7M3 22l13 7 13-7" stroke="currentColor" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" fill="none"/></svg>Cornerstone3D <span class="kicker">6.0 / API-03</span></div><span class="state">Option D · Agreed design</span></header>
+<h1>One study, two independent displays</h1>
+<p class="intro">The viewport selects the image and phase. The <a href="display-api.md">agreed configuration</a> controls which findings are eligible. The <a href="batch-api.md">batch API</a> keeps data edits and display changes separate. Try the agreed <a href="display-api.md#display-actions">display actions</a> and <a href="display-api.md#save-and-restore">restore</a> behavior with simulated data. Implementation is pending.</p>
+<nav id="tabs" class="tabs" aria-label="Examples"></nav>
+<main>
+<section class="card">
+<div><h2 id="title"></h2><p class="desc" id="desc"></p></div>
+<div id="stage" class="stage"></div>
+<div id="controls" class="actions"></div>
+<div class="readout" id="result" role="status"></div>
+</section>
+<section class="card listing">
+<div class="bar"><h3>App code &nbsp; <small>TypeScript</small></h3><button id="copy">Copy example</button></div>
+<pre id="snippet" tabindex="0"></pre>
+<div class="apiNote" id="note"></div>
+</section>
+</main>
+<div class="step"><p>Illustrative data · Each example starts fresh · No patient data</p><div class="meta"><button id="reset">Reset example</button><button class="primary" id="next">Next example →</button></div></div>
+<details open><summary>Reviewed branch and agreed 6.0 API</summary>
+<table><thead><tr><th>Action</th><th>Reviewed branch</th><th>Option D</th></tr></thead><tbody>
+<tr><td>Get the controls</td><td colspan="2"><code>const leftDisplay = display.forViewport(leftViewport)</code> stays the same.</td></tr>
+<tr><td>Hide one drawing</td><td colspan="2"><code>leftDisplay.setVisible(target, false)</code> stays the same.</td></tr>
+<tr><td>Choose a default</td><td><code>leftDisplay.update({ representation: 'Labelmap' })</code></td><td><code>leftDisplay.configure({ defaultRepresentation: 'Labelmap' })</code></td></tr>
+<tr><td>Change one mask</td><td colspan="2"><code>leftDisplay.setRepresentation(liver, 'Contour')</code> stays the same. Contours must be available or computable.</td></tr>
+<tr><td>Set mask opacity</td><td colspan="2"><code>leftDisplay.setStyle('Labelmap', { fillAlpha: 0.3 })</code> stays the same.</td></tr>
+<tr><td>Apply several display changes</td><td><code>leftDisplay.update({ overrides: [...] })</code></td><td><a href="batch-api.md"><code>batch(() =&gt; { ... })</code></a></td></tr>
+<tr><td>Restore settings</td><td><code>leftDisplay.set(saved)</code></td><td><code>leftDisplay.restore(saved)</code></td></tr>
+</tbody></table>
+<p><code>configure</code> changes the supplied pane options. A supplied collection map replaces that map. Direct actions use typed setters. <code>restore</code> deliberately replaces the display settings at this level.</p>
+</details>
+<details><summary>What is assumed in these examples?</summary>
+<p>The app has initialized Core and Tools, enabled its planar viewports, loaded a dynamic study with at least 20 dimension groups and enabled the relevant tools. The two comparison panes share one volume and the built-in default collection. They are on the same slice. The annotation IDs are illustrative.</p>
+<p>The reviewer example uses an application field on each annotation. The example registers the rule once at startup. Production apps should register their rules before restoring saved settings and dispose of registrations when no longer used.</p>
+<p>Core handles phase, image reference and framing. Both snapshot forms capture the pane's resolved scope. Local snapshots can follow later shared style and eye choices. An effective snapshot includes those values at capture time. When OHIF restores a layout, its current constraints and permissions take precedence.</p>
+</details>
+<footer>Illustrative simulation with synthetic data. The simulation illustrates the display API. Run the viewportDisplay example to try the library.</footer>
+<script>
+
+const el=id=>document.getElementById(id)
+const scenes=[
+ ['One viewport','Hide one drawing','A regular viewer uses the default collection. The eye on a row changes only that drawing in this pane.'],
+ ['Side by side','Compare two phases','Both panes use the same volume. Match the phases and hide a drawing on the left to see how local visibility works.'],
+ ['Reviewers','Filter within each phase','The app has tagged every Length with its reviewer. Pick a reviewer in either pane. The selected phase stays in place.'],
+ ['Segments','Show one segment by itself','A reader opens a hidden segmentation to see only its lesion. The other two segments should stay hidden.'],
+ ['Restore','Bring back a saved display','The reader saved both drawings, then hid one and recolored the other. Restore their display without moving the image.']
+]
+const imports=usesBatch=>`import { ${usesBatch?'batch, ':''}display } from '@cornerstonejs/tools'\n\n`
+const both="const leftDisplay = display.forViewport(leftViewport)\nconst rightDisplay = display.forViewport(rightViewport)"
+const one="const axialDisplay = display.forViewport(axialViewport)"
+const members=['alice','bob']
+const colors=['#65efc8','#ffcc78','#96bafd']
+const cap=s=>s[0].toUpperCase()+s.slice(1)
+let step=0,state,code=''
+function go(n) {
+ step=n
+ state={show:true,group:20,selected:['alice','bob'],mask:'hidden',restored:false}
+ const scene=scenes[n]
+ el('title').textContent=scene[1]
+ el('desc').textContent=scene[2]
+ el('next').textContent=n===4?'Start again ↻':'Next example →'
+ Array.from(el('tabs').children).forEach((b,i)=>b.setAttribute('aria-pressed',i===n))
+ const opt=(v,t)=>'<option value="'+v+'">'+t+'</option>'
+ const selector=(id,name)=>'<label>'+name+'<select id="'+id+'">'+opt('all','Both')+opt('alice','Alice')+opt('bob','Bob')+'</select></label>'
+ const eye='<label><input type="checkbox" id="eye" checked>Show Alice'+(step===1?' on left':'')+'</label>'
+ el('controls').innerHTML=[
+ eye+'<button id="inherit">Use shared visibility</button>',
+ '<label>Right phase<select id="group">'+opt('20','DG 20')+opt('10','DG 10')+'</select></label>'+eye,
+ selector('left','Left')+selector('right','Right'),
+ '<button id="isolate" class="primary">Isolate lesion</button><button id="all">Show all</button><button id="hide">Hide mask</button>',
+ '<button id="restore" class="primary">Restore saved display</button><button id="edit">Apply changes</button>'
+ ][n]
+ if(el('eye'))el('eye').onchange=e=>{state.show=e.target.checked;state.inherited=false;state.touched=true;paint()}
+ if(el('inherit'))el('inherit').onclick=()=>{el('eye').checked=true;state.show=true;state.inherited=true;paint()}
+ if(el('group'))el('group').onchange=e=>{state.group=Number(e.target.value);paint()}
+ if(step===2)['left','right'].forEach((id,i)=>{el(id).value=state.selected[i];el(id).onchange=e=>{state.selected[i]=e.target.value;paint()}})
+ if(step===3)for(const [id,key] of [['isolate','solo'],['all','all'],['hide','hidden']])el(id).onclick=()=>{state.mask=key;paint()}
+ if(step===4)for(const id of ['restore','edit'])el(id).onclick=()=>{state.restored=id==='restore';paint()}
+ paint()
+}
+function diagram(id,dg,reviewers,mask='',edited=false) {
+ const x=dg===10?113:155
+ const mx=dg===10?119:146
+ const labels=[]
+ const label=(text,color)=>labels.push('<span><i class="dot" style="background:'+color+'"></i>'+text+'</span>')
+ let overlay=''
+ const lengths=dg===10?[12,18]:[14,16]
+ if(!mask) {
+  for(let i=0;i<2;i++){
+   if(!reviewers.includes(members[i]))continue
+   const col=edited?'#eea1fd':colors[i]
+   const cx=i===0?mx:118,cy=i===0?83:147,half=lengths[i]*2.9
+   label(cap(members[i]),col)
+   overlay+=`<g stroke="${col}" stroke-linecap="round" stroke-width="2.25" fill="#10202e"><path d="M${cx-half} ${cy+5} L${cx+half} ${cy-5}"/><circle cx="${cx-half}" cy="${cy+5}" r="3"/><circle cx="${cx+half}" cy="${cy-5}" r="3"/></g>
+   <g transform="translate(${cx} ${cy+(i===0?-22:24)})"><rect fill="#0b1928" opacity=".94" x="-31" y="-12" rx="5" width="62" height="23"/><text fill="${col}" text-anchor="middle" y="5" font-weight="600" font-size="14">${lengths[i]} mm</text></g>`
+  }
+ }else{
+  const shapes=['M52 126 Q29 84 71 64 Q89 60 79 94 Q91 134 52 126Z','M93 90 Q88 67 111 62 Q144 59 143 87 Q137 110 115 108 Q96 108 93 90Z','M129 136 Q174 110 183 135 Q191 156 157 177 Q120 182 129 136Z']
+  for(let i=0;i<3;i++)if(mask==='all'||(mask==='solo'&&i===1)){
+   label(['S1','Lesion 2','S3'][i],colors[i])
+   overlay+=`<path d="${shapes[i]}" stroke="${colors[i]}" stroke-width="2" fill="${colors[i]}" fill-opacity=".45"/><text x="${[58,117,155][i]}" y="${[100,90,155][i]}" font-size="16" font-weight="700" text-anchor="middle" fill="#fff">${i+1}</text>`
+  }
+ }
+ return `<div class="pane"><div class="phead"><b>${id}</b><span class="dg">DG ${dg}</span></div>
+ <svg role="img" aria-label="${id} diagram, dimension group ${dg}" viewBox="0 0 240 220">
+ <defs><radialGradient id="disc${id}" cx=".42" cy=".4" r=".66"><stop offset="0" stop-color="#687c89"/><stop offset="1" stop-color="#314454"/></radialGradient></defs>
+ <circle cx="120" cy="110" r="99" fill="#122535" stroke="#6e8392" stroke-width="1.5"/>
+ <circle cx="120" cy="110" r="94" fill="url(#disc${id})" stroke="#81929b" stroke-width="1"/>
+ <circle cx="${x}" cy="84" r="26" fill="#b9c8cf" opacity=".42"/>
+ <ellipse cx="118" cy="147" rx="58" ry="19" fill="#637988" opacity=".65" transform="rotate(-6 118 147)"/>
+ <path stroke="#b6c7d4" stroke-width="1" opacity=".7" d="M120 6v9M120 205v9M16 110h9M215 110h9"/>${overlay}</svg>
+ <div class="legend">${labels.join('')||(mask?'Mask hidden':'No drawings')}</div></div>`
+}
+const escapeHTML=s=>s.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')
+function highlight(s){
+ return escapeHTML(s).replace(/\/\/[^\n]*|'[^'\n]*'|\b(?:import|from|const|function|if|true|false|null|return)\b|\b\d+\b|\b\w+(?=\()/g,t=>'<span class="'+(t.startsWith('//')?'comment':t.startsWith("'")||/^\d/.test(t)?'literal':/^(import|from|const|function|if|true|false|null|return)$/.test(t)?'keyword':'call')+'">'+t+'</span>')
+}
+function paint(){
+ let board,body,result,note
+ const shown=state.show?members:['bob']
+ if(step===0){
+   board=diagram('Axial',10,shown)
+   body=one+`
+const length = { annotationUID: 'a10' }
+
+// The app calls this when the reader clicks an eye.
+function onVisibilityChange(checked: boolean) {
+  axialDisplay.setVisible(length, checked)
+}`+(state.inherited?'\n\n// Follow the shared setting again.\naxialDisplay.setVisible(length, null)':state.touched?'\n\nonVisibilityChange('+state.show+')':'')
+   result=(state.inherited?'The eye follows the shared default. ':state.show?'Both drawings are visible. ':'Alice’s drawing is hidden. ')+'Both Lengths remain stored.'
+   note='The drawing tool works before any display call. Passing null clears this pane’s choice. A checked eye is still subject to scope and other display rules.'
+ }
+ if(step===1){
+   board=diagram('Left',10,shown)+diagram('Right',state.group,members)
+   body=`// Core selects the phase for each loaded viewport.
+leftViewport.setViewState({ dimensionGroupNumber: 10 })
+rightViewport.setViewState({ dimensionGroupNumber: ${state.group} })
+leftViewport.render()
+rightViewport.render()
+
+// Tools controls the drawings in each pane.
+${both}
+
+// Optional eye action on the left.
+const length = { annotationUID: 'a10' }
+${state.touched?'':'// '}leftDisplay.setVisible(length, ${state.touched?state.show:false})`
+   result=(state.group===10?'Both panes now share the same two records. ':'Each pane shows its own phase. ')+(state.show?'Uncheck the left eye to compare.':'Only the left pane hides Alice’s group 10 Length.')
+   note='Choosing a phase only needs Core. Get the display controls when you want to change the overlays. The default scope already respects the selected dimension group.'
+ }
+ if(step===2){
+  const [l,r]=state.selected
+  const match=v=>v==='all'?members:[v]
+  const val=v=>v==='all'?'null':"'"+v+"'"
+  board=diagram('Left',10,match(l))+diagram('Right',20,match(r))
+  body=`// Once at startup. The field belongs to this app.
+display.addScopeKey('reviewer', {
+  annotation: (item, name) => item.data.reviewer === name,
+})
+
+${both}
+
+// The app already selected phases 10 and 20.
+leftDisplay.configure({
+  scope: { where: { reviewer: ${val(l)} } },
+})
+rightDisplay.configure({
+  scope: { where: { reviewer: ${val(r)} } },
+})`
+  result=`Left shows ${match(l).length} of 2 drawings in group 10. Right shows ${match(r).length} of 2 in group 20. All four remain stored.`
+  note='Choose “Both” to remove just this pane’s reviewer condition with null. Its phase and other filters stay in place.'
+ }
+ if(step===3){
+  board=diagram('Axial',10,[],state.mask)
+  body=one+`
+const liver = { segmentationId: 'liver' }
+const lesion = { ...liver, segmentIndex: 2 }
+const siblings = [1, 3].map(segmentIndex => ({
+  ...liver, segmentIndex,
+}))
+
+`+(state.mask==='solo'?`// Reopen the parent and show only segment 2.
+batch(() => {
+  axialDisplay.setVisible([liver, lesion], true)
+  axialDisplay.setVisible(siblings, false)
+})`:state.mask==='all'?`// One value can apply to several targets.
+axialDisplay.setVisible([liver, lesion, ...siblings], true)`:`// Close the parent eye.
+axialDisplay.setVisible(liver, false)`)
+  result={hidden:'Closing the parent hides every segment and preserves the individual eyes.',all:'The parent and all three segment eyes are open.',solo:'One change opens the parent and lesion, and closes the other two eyes.'}[state.mask]
+  note='Use one setter for identical values. A display batch applies both changes together and refreshes the pane once. If either fails, every eye keeps its previous value. Lock changes belong in a separate batch.'
+ }
+ if(step===4){
+  board=diagram('Axial',10,state.restored?members:['bob'],'',!state.restored)
+  body=one+`
+const alice = { annotationUID: 'a10' }
+const bob = { annotationUID: 'b10' }
+
+const saved = axialDisplay.snapshot()
+
+axialDisplay.setVisible(alice, false)
+axialDisplay.setStyle(bob, { color: '#eea1fd' })
+
+`+(state.restored?'axialDisplay.restore(saved)':'// Click Restore saved display to revert both changes.')
+  result=state.restored?'Both eyes and the original line colors are back. The image stays on group 10.':'Alice is hidden. Bob’s line is now purple. Both drawings are still in the study.'
+  note="Use snapshot() for local settings. For a separate capture pane, snapshot('effective') also includes inherited choices. Register custom rules before restoring."
+ }
+ code=imports(step===3 && state.mask==='solo')+body
+ el('stage').innerHTML=board
+ el('snippet').innerHTML=highlight(code)
+ el('result').textContent=result
+ el('note').textContent=note
+ el('copy').textContent='Copy example'
+}
+scenes.forEach((s,i)=>{
+ const btn=document.createElement('button')
+ btn.innerHTML='<span>0'+(i+1)+'</span>'+s[0]
+ btn.onclick=()=>go(i)
+ el('tabs').appendChild(btn)
+})
+el('copy').onclick=async()=>{
+ try{await navigator.clipboard.writeText(code);el('copy').textContent='Copied'}
+ catch{const range=document.createRange();range.selectNodeContents(el('snippet'));getSelection().removeAllRanges();getSelection().addRange(range);el('copy').textContent='Code selected'}
+}
+el('next').onclick=()=>go((step+1)%scenes.length)
+el('reset').onclick=()=>go(step)
+go(0)
+</script>
+</body>
+</html>

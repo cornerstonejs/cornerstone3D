@@ -1,7 +1,7 @@
 import { editFields } from '../display/fieldEdit';
 import type { Annotation } from '../types/AnnotationTypes';
 import { triggerAnnotationModified } from '../stateManagement/annotation/helpers/state';
-import { annotationEntry, guard } from '../display/targets';
+import { annotationEntry, guard } from '../stateManagement/records';
 import { ChangeTypes } from '../enums';
 
 /** Change a label on the live annotation. A delayed dialog for a removed

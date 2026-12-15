@@ -117,7 +117,7 @@ addDropDownToToolbar({
   },
   labelText: 'Slab Thickness',
   onSelectedValueChange: (value) => {
-    targetSlabThickness = value as number;
+    targetSlabThickness = Number(value);
   },
 });
 

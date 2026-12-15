@@ -1,6 +1,6 @@
 import { triggerEvent, eventTarget } from '@cornerstonejs/core';
 
-import { segmentationEntry } from '../../../display/targets';
+import { segmentationEntry } from '../../records';
 import { Events } from '../../../enums';
 import type { SegmentationDataModifiedEventDetail } from '../../../types/EventTypes';
 import { setSegmentationDirty } from '../../../utilities/segmentation/utilities';

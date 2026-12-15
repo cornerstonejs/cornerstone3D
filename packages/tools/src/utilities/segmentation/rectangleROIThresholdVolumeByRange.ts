@@ -3,7 +3,7 @@ import { state } from '../../stateManagement/annotation';
 import RectangleROIStartEndThresholdTool from '../../tools/segmentation/RectangleROIStartEndThresholdTool';
 import RectangleROIThresholdTool from '../../tools/segmentation/RectangleROIThresholdTool';
 
-import { rejectChange } from '../../display/targets';
+import { rejectChange } from '../../stateManagement/records';
 import thresholdVolumeByRange, {
   type ThresholdRangeOptions,
 } from './thresholdVolumeByRange';

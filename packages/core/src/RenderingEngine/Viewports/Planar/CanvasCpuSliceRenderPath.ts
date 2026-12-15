@@ -1,3 +1,4 @@
+import { canvasFrameReady } from '../../helpers/canvasRecovery';
 import { buildPlanarActorEntry } from './buildPlanarActorEntry';
 import CanvasActor from '../../CanvasActor';
 import {
@@ -69,7 +70,7 @@ import { resolveSlabThickness } from './planarVolumeSliceBlendMode';
 import { isGpuVolumePathClosed } from './PlanarRenderPathDecisionService';
 import {
   getPlanarVolumeDefaults,
-  settlePlanarVolumeDefaultVOIRange,
+  watchPlanarVolumeDefaults,
   withPlanarVolumeDefaults,
 } from './planarVolumeDefaultAppearance';
 
@@ -195,6 +196,7 @@ export class CanvasCpuSliceRenderPath
       defaultVOIRange: defaults.defaultVOIRange,
       defaultInvert: defaults.defaultInvert,
       defaultVOILUTFunction: defaults.defaultVOILUTFunction,
+      defaultVOILUT: defaults.defaultVOILUT,
       renderingInvalidated: true,
       compositeActor,
       getSliceCacheStatistics: () => sampler.getStatistics(),
@@ -214,17 +216,18 @@ export class CanvasCpuSliceRenderPath
       mount,
       payload.volumeId
     );
-    const stopDefaultVOIRange = defaults.settled
-      ? undefined
-      : settlePlanarVolumeDefaultVOIRange({
-          ctx,
-          displaySetId: data.id,
-          volumeId: payload.volumeId,
-          imageVolume: payload.imageVolume,
-          middleImageId: defaults.middleImageId,
-          rendering,
-          reapply: () => this.updateAppearance(mount, rendering.appearance),
-        });
+    const stopDefaultVOIRange =
+      defaults.settled && !defaults.loading
+        ? undefined
+        : watchPlanarVolumeDefaults({
+            ctx,
+            displaySetId: data.id,
+            volumeId: payload.volumeId,
+            imageVolume: payload.imageVolume,
+            defaults,
+            rendering,
+            reapply: () => this.updateAppearance(mount, rendering.appearance),
+          });
 
     rendering.removeStreamingSubscriptions = () => {
       stopDefaultVOIRange?.();
@@ -299,13 +302,22 @@ export class CanvasCpuSliceRenderPath
     let deliveryFrameId: number | undefined;
     let throttleTimeoutId: number | undefined;
     let lastThrottledRenderTime = -Infinity;
-    const invalidate = () => {
-      voxelManager?.invalidateCache?.();
+    const invalidateSlice = () => {
       sampler.invalidate();
       mount.sampledFor = undefined;
       rendering.pendingVolumeLoadCallback = false;
       rendering.renderingInvalidated = true;
     };
+    const invalidate = () => {
+      voxelManager?.invalidateCache?.();
+      invalidateSlice();
+    };
+    // A draft updates the labelmap's render data without changing stored
+    // pixels or emitting IMAGE_VOLUME_MODIFIED. Discard the sampled image
+    // before the next draw, including when the last preview disappears.
+    const labelmap = rendering.compositeActor
+      ? rendering.imageVolume.imageData.onModified(invalidateSlice)
+      : undefined;
     const renderThrottled = () => {
       lastThrottledRenderTime = performance.now();
       ctx.display.renderNow();
@@ -440,6 +452,7 @@ export class CanvasCpuSliceRenderPath
 
     return () => {
       isActive = false;
+      labelmap?.unsubscribe();
       rendering.pendingVolumeLoadCallback = false;
       clearThrottle();
 
@@ -629,6 +642,9 @@ export class CanvasCpuSliceRenderPath
       image.maxPixelValue ?? 1
     );
     rendering.renderingInvalidated = false;
+    if (!canvasFrameReady(ctx.cpu.context)) {
+      return;
+    }
     ctx.display.markRendered();
     triggerEvent(ctx.viewport.element, Events.IMAGE_RENDERED, {
       element: ctx.viewport.element,

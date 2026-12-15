@@ -189,7 +189,7 @@ module.exports = function (config) {
           path: require.resolve('path-browserify'),
         },
         alias: {
-          '@cornerstonejs/core': path.resolve('packages/core/src/index'),
+          '@cornerstonejs/core': path.resolve('packages/core/src'),
           '@cornerstonejs/tools': path.resolve('packages/tools/src/index'),
           '@cornerstonejs/dicomImageLoader': path.resolve(
             'packages/dicomImageLoader/src/imageLoader/index'

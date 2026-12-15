@@ -310,7 +310,9 @@ export async function syncStackLabelmapActors(
     triggerSegmentationRender(viewport);
   }
 
-  if (shouldRenderViewport) {
+  // Planar addImages renders its styled replacements before resolving.
+  // In-place updates and removals still need a draw of their own.
+  if (shouldRenderViewport && (isVideo || !mounts.length)) {
     viewport.render();
   }
 }

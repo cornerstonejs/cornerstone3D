@@ -1,3 +1,4 @@
+import { startHoleGesture } from '../../stateManagement/annotation/holeGesture';
 import { watchHandle } from '../../stateManagement/annotation/annotationEdit';
 import { canEditAnnotation } from '../../display/gesture';
 import { state } from '../../store/state';
@@ -135,6 +136,7 @@ export default function mouseDown(evt: EventTypes.MouseDownEventType) {
 
     toggleAnnotationSelection(annotation.annotationUID, isMultiSelect);
     if (!canEditAnnotation(element, annotation)) return;
+    if (startHoleGesture(evt, annotation, false)) return;
     watchHandle(element, annotation, tool);
     tool.toolSelectedCallback(evt, annotation, 'Mouse', canvasCoords);
 

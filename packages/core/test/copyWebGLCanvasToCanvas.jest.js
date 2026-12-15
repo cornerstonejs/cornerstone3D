@@ -6,16 +6,18 @@ import {
   beforeEach,
   afterEach,
 } from '@jest/globals';
-import copyWebGLCanvasToCanvas from '../src/RenderingEngine/helpers/copyWebGLCanvasToCanvas';
+import copyWebGLCanvasToCanvas, {
+  recheckCanvasCopy,
+} from '../src/RenderingEngine/helpers/copyWebGLCanvasToCanvas';
 import {
   detectRenderingCapabilities,
   getRenderingCapabilities,
   resetRenderingCapabilities,
 } from '../src/utilities/renderingCapabilities';
-import { getSupportedTextureFormats } from '../src/utilities/textureSupport';
+import { probeRenderingLimits } from '../src/utilities/textureSupport';
 
 jest.mock('../src/utilities/textureSupport', () => ({
-  getSupportedTextureFormats: jest.fn(),
+  probeRenderingLimits: jest.fn(),
 }));
 
 const FRAMEBUFFER_BINDING = 0x8ca6;
@@ -110,8 +112,11 @@ describe('copyWebGLCanvasToCanvas', () => {
 
   beforeEach(() => {
     window.localStorage.clear();
-    getSupportedTextureFormats.mockReset();
-    getSupportedTextureFormats.mockReturnValue({});
+    probeRenderingLimits.mockReset();
+    probeRenderingLimits.mockReturnValue({
+      formats: {},
+      max3DTextureSize: 2048,
+    });
     scratchContext.putImageData.mockClear();
   });
 
@@ -162,6 +167,67 @@ describe('copyWebGLCanvasToCanvas', () => {
       8
     );
     expect(source.getContext).not.toHaveBeenCalled();
+  });
+
+  it('checks the restored surface once and limits readback to the broken surface', () => {
+    setCapabilities(true, true);
+    const gl = createFakeGL({
+      rowsFromBottom: [PROBE_COLOR],
+      drawingBufferHeight: 1,
+    });
+    const source = { getContext: () => gl };
+    const other = { getContext: jest.fn() };
+    const target = createFake2DContext();
+    const copy = (canvas) =>
+      copyWebGLCanvasToCanvas(target, canvas, 0, 0, 1, 1, 0, 0, 1, 1);
+    const probe = {
+      drawImage: jest.fn(),
+      getImageData: jest.fn().mockReturnValue({ data: [0, 0, 0, 0] }),
+    };
+
+    recheckCanvasCopy(source);
+    getContextSpy.mockReturnValueOnce(probe);
+    copy(source);
+    copy(source);
+    copy(other);
+    expect(probe.getImageData).toHaveBeenCalledTimes(1);
+    expect(gl.readPixels).toHaveBeenCalledTimes(2);
+    expect(other.getContext).not.toHaveBeenCalled();
+    expect(getRenderingCapabilities().webglCanvasCopy).toBe(true);
+
+    // A later restore can repair the same canvas.
+    recheckCanvasCopy(source);
+    probe.getImageData.mockReturnValue({ data: PROBE_COLOR });
+    getContextSpy.mockReturnValueOnce(probe);
+    copy(source);
+    copy(source);
+    expect(probe.getImageData).toHaveBeenCalledTimes(2);
+    expect(gl.readPixels).toHaveBeenCalledTimes(2);
+    expect(target.drawImage.mock.calls.at(-1)[0]).toBe(source);
+  });
+
+  it('replaces a stale readback canvas after a GPU restart even if the 2D context reports no loss', () => {
+    setCapabilities(true, false);
+    const gl = createFakeGL({
+      rowsFromBottom: [PROBE_COLOR],
+      drawingBufferHeight: 1,
+    });
+    const source = { getContext: () => gl };
+    const target = createFake2DContext();
+    const draw = () =>
+      copyWebGLCanvasToCanvas(target, source, 0, 0, 1, 1, 0, 0, 1, 1);
+
+    draw();
+    draw();
+    recheckCanvasCopy(source);
+    draw();
+    draw();
+
+    const [first, second, third, fourth] = target.drawImage.mock.calls;
+    expect(first[0]).toBe(second[0]);
+    expect(third[0]).not.toBe(second[0]);
+    expect(fourth[0]).toBe(third[0]);
+    expect(gl.readPixels).toHaveBeenCalledTimes(4);
   });
 
   it('uses drawImage when there is no WebGL at all', () => {

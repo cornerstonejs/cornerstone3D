@@ -63,6 +63,6 @@
   "peerDependencies": {
     "@cornerstonejs/core": "5.19.4",
     "@cornerstonejs/tools": "5.19.4",
-    "@kitware/vtk.js": "36.4.1"
+    "@kitware/vtk.js": "38.2.20"
   }
 }

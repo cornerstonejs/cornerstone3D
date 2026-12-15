@@ -1,11 +1,7 @@
 import { utilities, type Types } from '@cornerstonejs/core';
 import type { Annotation } from '../../types/AnnotationTypes';
 import { check } from '../../display/evaluation';
-import {
-  annotationEntry,
-  checkWrite,
-  rejectChange,
-} from '../../display/targets';
+import { annotationEntry, checkWrite, rejectChange } from '../records';
 import { pendingAnnotationEdit } from './annotationEdit';
 import { invalidateAnnotation } from './annotationState';
 import { triggerAnnotationModified } from './helpers/state';

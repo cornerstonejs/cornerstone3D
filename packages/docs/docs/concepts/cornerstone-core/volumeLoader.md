@@ -16,11 +16,11 @@ of the 2D images (`imageIds`) into a 3D volume and it is the default volume load
 
 ## Register Volume Loaders
 
-You can use [`registerVolumeLoader`](/docs/api/core/namespaces/volumeloader/functions/registervolumeloader) to define a volume loader which should be called on a particular `scheme`.
+You can use [`registerVolumeLoader`](/docs/api/core/namespaces/volumeLoader/functions/registerVolumeLoader) to define a volume loader which should be called on a particular `scheme`.
 Below you can see a simplified code for our `cornerstoneStreamingImageVolumeLoader` in which:
 
 1. Based on a set of imageIds, we compute volume metadata such as: spacing, origin, direction, etc.
-2. Instantiate a new [`StreamingImageVolume`](/docs/api/core/classes/streamingimagevolume/)
+2. Instantiate a new [`StreamingImageVolume`](/docs/api/core/classes/StreamingImageVolume/)
    - `StreamingImageVolume` implements methods for loading (`.load`)
    - It implements load via using `imageLoadPoolManager`
    - Each loaded frame (imageId) is put at the correct slice in the 3D volume

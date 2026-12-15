@@ -1,3 +1,5 @@
+import { queryGuides } from '../stateManagement/annotation/annotationIndex';
+import { allRecords } from '../stateManagement/annotation/annotationIndex';
 import { onSurfaceRemoved } from '../display/mounted';
 import {
   cache,
@@ -11,11 +13,7 @@ import vtkPlane from '@kitware/vtk.js/Common/DataModel/Plane';
 import vtkCutter from '@kitware/vtk.js/Filters/Core/Cutter';
 import vtkContourLoopExtraction from '@kitware/vtk.js/Filters/General/ContourLoopExtraction';
 
-import {
-  addAnnotation,
-  getAllAnnotations,
-  getAnnotations,
-} from '../stateManagement/annotation/annotationState';
+import { addAnnotation } from '../stateManagement/annotation/annotationState';
 import { drawPath } from '../drawingSvg';
 import _getHash from '../drawingSvg/_getHash';
 import { getAllToolGroups, getToolGroup } from '../store/ToolGroupManager';
@@ -38,7 +36,7 @@ import SegmentationRepresentations from '../enums/SegmentationRepresentations';
 import { getSegmentationRepresentations } from '../stateManagement/segmentation/getSegmentationRepresentation';
 import { getSegmentation } from '../stateManagement/segmentation/getSegmentation';
 import { segmentColor } from '../display/colors';
-import { getEntry } from '../display/targets';
+import { getEntry } from '../stateManagement/records';
 import { describe } from '../display/evaluation';
 import { scopeContext } from '../display/scope';
 import { getSurfaceRepresentationUID } from '../stateManagement/segmentation/helpers/getSegmentationActor';
@@ -241,7 +239,7 @@ class SegmentationIntersectionTool extends AnnotationDisplayTool {
     const { FrameOfReferenceUID } = enabledElement;
     const viewport = enabledElement.viewport as PlanarViewport;
 
-    const annotations = getAnnotations({
+    const annotations = queryGuides({
       toolName: this.getToolName(),
       FrameOfReferenceUID: FrameOfReferenceUID,
     });
@@ -326,7 +324,7 @@ function addFrameAnnotation(
   frameOfReferenceUID: string
 ): void {
   if (
-    getAnnotations({
+    queryGuides({
       toolName: toolName,
       FrameOfReferenceUID: frameOfReferenceUID,
     })?.length
@@ -363,7 +361,7 @@ function isEnabledInAToolGroup(toolName: string): boolean {
  * the surface data that they were cut from (`cutSurfaceDataByOutlines`).
  */
 function releaseOutlines(toolName: string): void {
-  getAllAnnotations()
+  allRecords()
     .filter(({ metadata }) => metadata?.toolName === toolName)
     .forEach((annotation) =>
       (
@@ -380,7 +378,7 @@ function releaseOutlines(toolName: string): void {
  * shown again is cut again.
  */
 function dropOutlinesOfUnshownSurfaces(toolName: string): void {
-  getAllAnnotations()
+  allRecords()
     .filter(({ metadata }) => metadata?.toolName === toolName)
     .forEach((annotation) => {
       const { actorsWorldPointsMap } = (

@@ -1,3 +1,5 @@
+import { beginCanvasFrame, canDrawLayer } from '../../helpers/canvasRecovery';
+import type { CPUFallbackLUT } from '../../../types';
 import { InterpolationType, VOILUTFunctionType } from '../../../enums';
 import type {
   CPUFallbackEnabledElement,
@@ -188,6 +190,7 @@ export class PlanarCpuSliceCanvas {
   private sequence = 0;
   private appearanceActor?: PlanarCpuSliceActor;
   private appearanceKey?: string;
+  private appliedLut?: CPUFallbackLUT;
   private colourTables?: PlanarSliceColourTables;
   private clipPlanes?: PlanarSliceClipPlane[];
   private sliceImageData?: ImageData;
@@ -204,6 +207,11 @@ export class PlanarCpuSliceCanvas {
   ) {
     this.layerCanvas = createCanvas(null, width, height);
     this.sliceCanvas = createCanvas(null, 1, 1);
+    this.sliceCanvas.addEventListener('contextrestored', () => {
+      // The sampler's values survived, but the browser discarded the raster.
+      this.colouredSlice = undefined;
+      this.enabledElement = undefined;
+    });
   }
 
   /**
@@ -291,6 +299,9 @@ export class PlanarCpuSliceCanvas {
       return;
     }
 
+    if (!canDrawLayer(this.sliceCanvas.getContext('2d'), target.canvas)) {
+      return;
+    }
     resizeCanvas(this.layerCanvas, target.canvas.width, target.canvas.height);
 
     const enabledElement = this.updateEnabledElement(
@@ -299,11 +310,26 @@ export class PlanarCpuSliceCanvas {
       args.defaultVOIRange
     );
 
+    // RGB volumes use the CPU fallback's additional cached colour canvas.
+    const previous = enabledElement.renderingTools.renderCanvasContext;
     drawImageSync(enabledElement, args.invalidated);
+    const colour = enabledElement.renderingTools.renderCanvasContext;
+    if (colour && colour !== previous) {
+      colour.canvas.addEventListener(
+        'contextrestored',
+        () => {
+          this.enabledElement = undefined;
+        },
+        { once: true }
+      );
+    }
+    if (colour && !canDrawLayer(colour, target.canvas)) {
+      return;
+    }
 
     const layerContext = this.layerCanvas.getContext('2d');
 
-    if (!layerContext) {
+    if (!layerContext || !canDrawLayer(layerContext, target.canvas)) {
       return;
     }
 
@@ -343,6 +369,7 @@ export class PlanarCpuSliceCanvas {
     this.roundedPixelData = undefined;
     this.appearanceActor = undefined;
     this.appearanceKey = undefined;
+    this.appliedLut = undefined;
     this.colourTables = undefined;
     this.sliceImageData = undefined;
     this.colouredSlice = undefined;
@@ -368,7 +395,11 @@ export class PlanarCpuSliceCanvas {
     const tables = this.getColourTables(args.appearance, args.defaultVOIRange);
     const sliceContext = this.sliceCanvas.getContext('2d');
 
-    if (!sliceContext || tables.opacity <= 0) {
+    if (
+      !sliceContext ||
+      tables.opacity <= 0 ||
+      !canDrawLayer(sliceContext, target.canvas)
+    ) {
       return;
     }
 
@@ -466,12 +497,21 @@ export class PlanarCpuSliceCanvas {
    * `VtkFrameRenderPath` applies it to its own.
    */
   private getColourTables(
-    appearance: PlanarDisplaySetAppearance | undefined,
+    appearance:
+      | (PlanarDisplaySetAppearance & { voiLUT?: CPUFallbackLUT })
+      | undefined,
     defaultVOIRange: VOIRange | undefined
   ): PlanarSliceColourTables {
-    const key = JSON.stringify([appearance ?? null, defaultVOIRange ?? null]);
+    // An image's LUT can contain 65,536 entries. Compare the loaded table
+    // by identity so panning never serializes all those values.
+    const { voiLUT, ...options } = appearance ?? {};
+    const key = JSON.stringify([options, defaultVOIRange ?? null]);
 
-    if (this.colourTables && key === this.appearanceKey) {
+    if (
+      this.colourTables &&
+      key === this.appearanceKey &&
+      this.appliedLut === voiLUT
+    ) {
       return this.colourTables;
     }
 
@@ -489,6 +529,7 @@ export class PlanarCpuSliceCanvas {
       this.appearanceActor.applyAppearance(appearance, defaultVOIRange);
     }
 
+    this.appliedLut = voiLUT;
     this.appearanceKey = key;
     this.colourTables = getColourTables(
       this.appearanceActor,
@@ -506,7 +547,9 @@ export class PlanarCpuSliceCanvas {
    */
   private updateEnabledElement(
     image: IImage,
-    appearance: PlanarDisplaySetAppearance | undefined,
+    appearance:
+      | (PlanarDisplaySetAppearance & { voiLUT?: CPUFallbackLUT })
+      | undefined,
     defaultVOIRange: VOIRange | undefined
   ): CPUFallbackEnabledElement {
     const modality = this.volume.metadata?.Modality;
@@ -761,6 +804,7 @@ export function beginPlanarCanvasPass(target: PlanarCanvasTarget): void {
   context.clearRect(0, 0, canvas.width, canvas.height);
   context.fillStyle = getBackgroundFillStyle(target);
   context.fillRect(0, 0, canvas.width, canvas.height);
+  beginCanvasFrame(canvas);
   resetCanvasLabelmapComposition(canvas);
   composition.clearedRenderPassId = composition.renderPassId;
 }

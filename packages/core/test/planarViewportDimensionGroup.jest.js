@@ -281,8 +281,8 @@ describe.each(backends)(
       displaySetRegistry.add(displaySetId, { imageIds, volumeId });
       volume = createDynamicVolume();
       jest
-        .spyOn(setDefaultVolumeVOIModule, 'getVolumeVOIRangeFromMetadata')
-        .mockReturnValue({ lower: 0, upper: 2100 });
+        .spyOn(setDefaultVolumeVOIModule, 'getDefaultVolumeVOISync')
+        .mockReturnValue({ voiRange: { lower: 0, upper: 2100 } });
 
       const sample = PlanarSliceSampler.prototype.sample;
 

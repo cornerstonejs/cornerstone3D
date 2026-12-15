@@ -51,7 +51,7 @@ import {
 import { applyPlanarVolumeAppearance } from './planarVolumeAppearance';
 import {
   getPlanarVolumeDefaults,
-  settlePlanarVolumeDefaultVOIRange,
+  watchPlanarVolumeDefaults,
   withPlanarVolumeDefaults,
 } from './planarVolumeDefaultAppearance';
 import {
@@ -191,6 +191,11 @@ export class VtkGpuVolumeSliceRenderPath
       ctx.viewportId
     );
     const mapper = actor.getMapper() as vtkImageResliceMapper;
+    if (isSegmentationOverlay) {
+      // The OpenGL mapper also needs to identify fill-only masks, which
+      // have no outline property to distinguish them from scalar images.
+      mapper.set({ isSegmentationOverlay: true }, true);
+    }
 
     ctx.display.activateRenderMode(PlanarRenderModeId.VTK_GPU_VOLUME_SLICE);
     ctx.vtk.renderer.addActor(actor);
@@ -213,6 +218,7 @@ export class VtkGpuVolumeSliceRenderPath
       defaultVOIRange: defaults.defaultVOIRange,
       defaultInvert: defaults.defaultInvert,
       defaultVOILUTFunction: defaults.defaultVOILUTFunction,
+      defaultVOILUT: defaults.defaultVOILUT,
       appearance: undefined,
       isSegmentationOverlay,
       viewportId: ctx.viewportId,
@@ -344,14 +350,14 @@ export class VtkGpuVolumeSliceRenderPath
       ? attachment
       : withAcquiredFrames(ctx, data as LoadedData<PlanarPayload>, attachment);
 
-    if (!defaults.settled) {
+    if (!defaults.settled || defaults.loading) {
       const removeSubscriptions = rendering.removeStreamingSubscriptions;
-      const stopDefaultVOIRange = settlePlanarVolumeDefaultVOIRange({
+      const stopDefaultVOIRange = watchPlanarVolumeDefaults({
         ctx,
         displaySetId: data.id,
         volumeId: payload.volumeId,
         imageVolume,
-        middleImageId: defaults.middleImageId,
+        defaults,
         rendering,
         reapply: () => mounted.updateAppearance(rendering.appearance),
       });

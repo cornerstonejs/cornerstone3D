@@ -60,9 +60,6 @@ const viewportGrid = document.createElement('div');
 viewportGrid.style.display = 'flex';
 viewportGrid.style.flexDirection = 'row';
 
-viewportGrid.addEventListener('dragover', handleDragOver, false);
-viewportGrid.addEventListener('drop', handleFileSelect, false);
-
 const element1 = document.createElement('div');
 element1.style.width = size;
 element1.style.height = size;
@@ -182,7 +179,7 @@ addButtonToToolbar({
     state.referenceImageIds = await createImageIdsAndCacheMetaData(
       state.devConfig.fetchDicom
     );
-    await loadDicom(state.referenceImageIds, state);
+    await loadDicom();
   },
   container: group1,
 });
@@ -199,11 +196,14 @@ addButtonToToolbar({
     const configSeg = state.devConfig.fetchSegmentation;
     const client = new api.DICOMwebClient({
       url: configSeg.wadoRsRoot,
+      singlepart: false,
     });
     const arrayBuffer = await client.retrieveInstance({
       studyInstanceUID: configSeg.StudyInstanceUID,
       seriesInstanceUID: configSeg.SeriesInstanceUID,
       sopInstanceUID: configSeg.SOPInstanceUID,
+      mediaTypes: undefined,
+      request: undefined,
     });
 
     await loadSegmentation(arrayBuffer, state);
@@ -285,7 +285,7 @@ function updateSegmentationDropdown() {
       state.viewportIds.forEach((viewportId) => {
         cornerstoneTools.display
           .forViewport(state.renderingEngine.getViewport(viewportId))
-          .update({ activeSegmentationId: key.toString() });
+          .configure({ activeSegmentationId: key.toString() });
       });
 
       updateSegmentationDropdown();

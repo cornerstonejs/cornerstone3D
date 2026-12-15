@@ -12,7 +12,7 @@
       "cardinality": {
         "file": "input.ts",
         "line": "11",
-        "rule": "annotation.locking.setAnnotationLocked: use display.setLocked for a user action or display.setReadOnly for application policy"
+        "rule": "annotation.locking.setAnnotationLocked: Choose an undoable user action (annotation.get(uid)?.lock() or segmentation.get(id)?.segment(index)?.lock(), with unlock() to reverse) or application policy (setReadOnly(target, true) from @cornerstonejs/tools). Use editing: false for a whole pane."
       },
       "count": 1
     },
@@ -44,7 +44,7 @@
       "cardinality": {
         "file": "input.ts",
         "line": "6",
-        "rule": "segmentation.config.visibility.setSegmentIndexVisibility: use display.forViewport(viewport). A viewport ID alone cannot identify its rendering engine"
+        "rule": "segmentation.config.visibility.setSegmentIndexVisibility: Use display.forViewport(viewport).setVisible(target, visible). Parent and child eyes are independent. To open both, pass [parent, child] or include all children for the entire segmentation."
       },
       "count": 1
     },

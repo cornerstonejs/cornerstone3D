@@ -1,4 +1,5 @@
 import type { Types } from '@cornerstonejs/core';
+import { transfer } from 'comlink';
 import {
   Enums,
   eventTarget,
@@ -31,17 +32,59 @@ const triggerWorkerProgress = (eventTarget, progress, id) => {
  *
  * @param contourRepresentationData - The contour segmentation data.
  * @param segmentIndex - The index of the segment to convert.
- * @returns A promise that resolves to the surface data.
+ * @param options - Check for a changed input before dispatching queued work.
+ * @returns Surface geometry or undefined for empty or superseded input.
  */
 export async function convertContourToSurface(
   contourRepresentationData: ToolsTypes.ContourSegmentationData,
+  segmentIndex: number,
+  options: { isCurrent?: () => boolean } = {}
+): Promise<Types.SurfaceData | undefined> {
+  if (options.isCurrent && !options.isCurrent()) return;
+  // Unguarded, standalone calls take their coordinate snapshot now. A plan
+  // with a revision guard can defer allocation until its worker becomes free.
+  const snapshot = options.isCurrent
+    ? undefined
+    : packContours(contourRepresentationData, segmentIndex);
+  if (!snapshot && !options.isCurrent) return;
+  const results = await runPolySegTask(async () => {
+    if (options.isCurrent && !options.isCurrent()) return;
+    const request =
+      snapshot ?? packContours(contourRepresentationData, segmentIndex);
+    if (!request) return;
+    const { polylines, numPointsArray } = request;
+    triggerWorkerProgress(eventTarget, 0, segmentIndex);
+
+    return workerManager.executeTask(
+      'polySeg',
+      'convertContourToSurface',
+      transfer({ polylines, numPointsArray }, [
+        polylines.buffer,
+        numPointsArray.buffer,
+      ]),
+      {
+        callbacks: [
+          (progress) => {
+            triggerWorkerProgress(eventTarget, progress, segmentIndex);
+          },
+        ],
+      }
+    );
+  });
+
+  if (results) triggerWorkerProgress(eventTarget, 100, segmentIndex);
+
+  return results;
+}
+
+function packContours(
+  contourRepresentationData: ToolsTypes.ContourSegmentationData,
   segmentIndex: number
-): Promise<Types.SurfaceData> {
+) {
   const { annotationUIDsMap } = contourRepresentationData;
 
-  // loop over all annotations in the segment and flatten their polylines
-  const polylines = [];
-  const numPointsArray = [];
+  const rings: Types.Point3[][] = [];
+  let count = 0;
   const annotationUIDs = annotationUIDsMap.get(segmentIndex);
   if (!annotationUIDs) {
     return;
@@ -57,35 +100,32 @@ export async function convertContourToSurface(
       continue;
     }
 
-    numPointsArray.push(contour.polyline.length);
-    contour.polyline.forEach((point) => polylines.push(...point));
+    rings.push(contour.polyline);
+    count += contour.polyline.length;
+    for (const hole of contour.holes ?? []) {
+      rings.push(hole.polyline);
+      count += hole.polyline.length;
+    }
   }
 
-  if (!numPointsArray.length) {
+  if (!count) {
     return;
   }
 
-  const results = await runPolySegTask(() => {
-    triggerWorkerProgress(eventTarget, 0, segmentIndex);
+  // Match the native input precision and transfer only this call's snapshot.
+  // The annotation store keeps its original coordinate buffers.
+  const polylines = new Float32Array(3 * count);
+  const numPointsArray = new Int32Array(rings.length);
+  let offset = 0;
+  for (let i = 0; i < rings.length; i++) {
+    const ring = rings[i];
+    numPointsArray[i] = ring.length;
+    for (const point of ring) {
+      polylines[offset++] = point[0];
+      polylines[offset++] = point[1];
+      polylines[offset++] = point[2];
+    }
+  }
 
-    return workerManager.executeTask(
-      'polySeg',
-      'convertContourToSurface',
-      {
-        polylines,
-        numPointsArray,
-      },
-      {
-        callbacks: [
-          (progress) => {
-            triggerWorkerProgress(eventTarget, progress, segmentIndex);
-          },
-        ],
-      }
-    );
-  });
-
-  triggerWorkerProgress(eventTarget, 100, segmentIndex);
-
-  return results;
+  return { polylines, numPointsArray };
 }

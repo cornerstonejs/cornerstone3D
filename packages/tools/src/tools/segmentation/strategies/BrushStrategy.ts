@@ -2,7 +2,7 @@ import { draftFor } from '../../../display/draft';
 import type { LabelmapDraft } from '../../../display/draft';
 import { check } from '../../../display/evaluation';
 import { prepareSelectedSegment } from '../../../stateManagement/segmentation/addSegment';
-import { editEntry, rejectChange } from '../../../display/targets';
+import { editEntry, rejectChange } from '../../../stateManagement/records';
 import {
   bindingForEdit,
   getLabelToSegmentIndex,

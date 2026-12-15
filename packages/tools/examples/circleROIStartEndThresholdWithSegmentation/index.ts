@@ -1,6 +1,5 @@
 import type { PlanarViewport, Types } from '@cornerstonejs/core';
 import {
-  cache,
   RenderingEngine,
   Enums,
   volumeLoader,
@@ -120,29 +119,26 @@ addButtonToToolbar({
 
 addButtonToToolbar({
   title: 'Run Segmentation',
-  onClick: () => {
+  onClick: async () => {
     const annotations = cornerstoneTools.annotation.state.getAllAnnotations();
-    const labelmapVolume = cache.getVolume(segmentationId);
-
-    annotations.map((annotation, i) => {
-      // @ts-ignore
-      const pointsInVolume = annotation.data.cachedStats.pointsInVolume;
-      for (let i = 0; i < pointsInVolume.length; i++) {
-        for (let j = 0; j < pointsInVolume[i].length; j++) {
-          if (pointsInVolume[i][j].value > 2) {
-            labelmapVolume.voxelManager.setAtIndex(
-              pointsInVolume[i][j].index,
-              1
-            );
+    await segmentation.editSegmentMask(
+      { segmentationId, segmentIndex: 1 },
+      ({ mask }) => {
+        for (const { metadata, data } of annotations) {
+          // Cached indices address only the grid on which the ROI was measured.
+          if (metadata.volumeId !== volumeId) continue;
+          const slices = data.cachedStats?.pointsInVolume;
+          if (!Array.isArray(slices)) continue;
+          for (const slice of slices) {
+            for (const { value, index } of slice) {
+              if (value > 2) mask[index] = 1;
+            }
           }
         }
-      }
-    });
-
-    cornerstoneTools.segmentation.triggerSegmentationEvents.triggerSegmentationDataModified(
-      labelmapVolume.volumeId
+        return mask;
+      },
+      { recordHistory: true }
     );
-    labelmapVolume.modified();
   },
 });
 
@@ -156,6 +152,7 @@ async function addSegmentationsToState() {
   segmentation.addSegmentations([
     {
       segmentationId,
+      segments: { 1: { label: 'Threshold' } },
       representation: {
         // The type of segmentation
         type: csToolsEnums.SegmentationRepresentations.Labelmap,

@@ -1,3 +1,4 @@
+import { outsideBatch } from '../../stateManagement/batchScope';
 import { cache, utilities, type Types } from '@cornerstonejs/core';
 import { LabelmapDraft } from '../../display/draft';
 import { check } from '../../display/evaluation';
@@ -7,7 +8,7 @@ import {
   guardMemo,
   checkWrite,
   rejectChange,
-} from '../../display/targets';
+} from '../../stateManagement/records';
 import {
   getLabelValueForSegment,
   bindingForEdit,
@@ -23,6 +24,8 @@ import { captureRevision } from '../captureRevision';
 import getOrCreateSegmentationVolume from './getOrCreateSegmentationVolume';
 import { planLabelmapWrite, type Scan } from './planLabelmapWrite';
 
+import type { MaskDelta } from './maskDelta';
+
 type Options = {
   viewport?: Types.IViewport;
   recordHistory?: boolean;
@@ -34,6 +37,7 @@ type Options = {
 /** Resolve the actual layer and phase once. A worker can keep the return
  * value across an await. It must publish through commit, which checks again. */
 export function volumeEdit(target: SegmentTarget, options: Options = {}) {
+  outsideBatch();
   const { segmentationId, segmentIndex } = target;
   const {
     viewport,
@@ -101,7 +105,7 @@ export function volumeEdit(target: SegmentTarget, options: Options = {}) {
       bindingForEdit(latest, segmentIndex)?.labelmapId === layerId
     );
   };
-  function commit(scan: Scan, growSeeds = false) {
+  function writable() {
     if (
       !current() ||
       !matches() ||
@@ -110,30 +114,36 @@ export function volumeEdit(target: SegmentTarget, options: Options = {}) {
     ) {
       return rejectChange('changedWhileRunning', target, viewport);
     }
-    if (!allowed()) return false;
-    if (preview) {
-      const accepted = new Map<number, number>();
-      planLabelmapWrite({
-        entry,
-        source: pixels,
-        scan,
+    return allowed();
+  }
+
+  function show(changes: MaskDelta) {
+    if (!preview || !writable()) return false;
+    planLabelmapWrite({
+      entry,
+      source: pixels,
+      scan: (visit) => changes.forEach((value, index) => visit(value, index)),
+      omitted: (index) => changes.delete(index),
+      viewport,
+      imageId,
+      dimensionGroupNumber,
+      previewOnly: true,
+    });
+    return LabelmapDraft.show(
+      {
+        target,
+        pixels,
         viewport,
+        volumeId: image ? undefined : volume.volumeId,
         imageId,
-        dimensionGroupNumber,
-        accepted,
-        previewOnly: true,
-      });
-      return LabelmapDraft.show(
-        {
-          target,
-          pixels,
-          viewport,
-          volumeId: image ? undefined : volume.volumeId,
-          imageId,
-        },
-        accepted
-      );
-    }
+      },
+      changes,
+      changes.slices
+    );
+  }
+
+  function commit(scan: Scan, growSeeds = false) {
+    if (preview || !writable()) return false;
     const patch = planLabelmapWrite({
       entry,
       source: pixels,
@@ -181,6 +191,7 @@ export function volumeEdit(target: SegmentTarget, options: Options = {}) {
     entry,
     viewport,
     current,
+    show,
     commit,
     dimensionGroupNumber,
   };

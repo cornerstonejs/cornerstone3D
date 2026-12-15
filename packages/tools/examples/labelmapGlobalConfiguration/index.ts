@@ -61,7 +61,7 @@ addToggleButtonToToolbar({
   onClick: (toggle) => {
     cornerstoneTools.display
       .forViewport({ renderingEngineId, viewportId })
-      .update({ renderInactiveSegmentations: toggle });
+      .configure({ renderInactiveSegmentations: toggle });
   },
   defaultToggle: true,
 });

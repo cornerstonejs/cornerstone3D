@@ -1,3 +1,4 @@
+import type { CPUFallbackLUT } from '../../../types';
 /**
  * planarRuntimeTypes -- Internal rendering state types for each planar
  * render path.
@@ -67,6 +68,7 @@ export type PlanarVtkFrameRendering = MountedRendering<{
   defaultInvert?: boolean;
   /** The VOI LUT function of the image shown, from its metadata. */
   defaultVOILUTFunction?: VOILUTFunctionType;
+  defaultVOILUT?: CPUFallbackLUT;
   appearance?: PlanarDisplaySetAppearance;
   loadRequestId: number;
   // Target index of the most recent applyViewState request. Used by the
@@ -101,6 +103,7 @@ export type PlanarCanvasFrameRendering = MountedRendering<{
   defaultInvert?: boolean;
   /** The VOI LUT function of the image shown, from its metadata. */
   defaultVOILUTFunction?: VOILUTFunctionType;
+  defaultVOILUT?: CPUFallbackLUT;
   appearance?: PlanarDisplaySetAppearance;
   fitScale: number;
   loadRequestId: number;
@@ -143,6 +146,7 @@ export type PlanarCanvasCpuSliceRendering = MountedRendering<{
   defaultInvert?: boolean;
   /** The VOI LUT function of the metadata of the canonical middle image. */
   defaultVOILUTFunction?: VOILUTFunctionType;
+  defaultVOILUT?: CPUFallbackLUT;
   renderingInvalidated: boolean;
   appearance?: PlanarDisplaySetAppearance;
   compositeActor?: boolean;
@@ -187,6 +191,7 @@ export type PlanarVtkGpuVolumeSliceRendering = MountedRendering<{
   defaultInvert?: boolean;
   /** The VOI LUT function of the metadata of the canonical middle image. */
   defaultVOILUTFunction?: VOILUTFunctionType;
+  defaultVOILUT?: CPUFallbackLUT;
   appearance?: PlanarDisplaySetAppearance;
   isSegmentationOverlay?: boolean;
   removeStreamingSubscriptions?: () => void;
@@ -230,6 +235,7 @@ export type PlanarVtkCpuSliceRendering = MountedRendering<{
   defaultInvert?: boolean;
   /** The VOI LUT function of the metadata of the canonical middle image. */
   defaultVOILUTFunction?: VOILUTFunctionType;
+  defaultVOILUT?: CPUFallbackLUT;
   appearance?: PlanarDisplaySetAppearance;
   isSegmentationOverlay?: boolean;
   removeStreamingSubscriptions?: () => void;

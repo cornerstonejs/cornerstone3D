@@ -8,6 +8,7 @@ import type CanvasActor from '.';
  */
 export type CanvasLabelOutline = {
   use: boolean;
+  smoothEdges?: boolean;
   thickness: number[];
   opacity: number | number[];
 };
@@ -84,6 +85,14 @@ export default class CanvasProperties {
 
   public setInterpolationTypeToNearest() {
     // No-op
+  }
+
+  /** Reconstruct the same categorical boundaries as the WebGL slice mapper. */
+  public setSmoothLabelmapEdges(enabled: boolean) {
+    const outline = getCanvasLabelOutline(this);
+    if (!!outline.smoothEdges === enabled) return;
+    outline.smoothEdges = enabled;
+    this.actor.modified();
   }
 
   /** Turns the outline of the labels on or off. */

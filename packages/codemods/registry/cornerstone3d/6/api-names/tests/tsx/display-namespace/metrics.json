@@ -1,0 +1,12 @@
+{
+  "cornerstone3d-6-manual": [
+    {
+      "cardinality": {
+        "file": "input.tsx",
+        "line": "7",
+        "rule": "annotation.locking.isAnnotationLocked: Guard empty or optional IDs before lookup and choose a fallback for missing records. Use annotation.get(uid)?.isLocked for the effective user lock"
+      },
+      "count": 1
+    }
+  ]
+}

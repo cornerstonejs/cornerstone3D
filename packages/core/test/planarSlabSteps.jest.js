@@ -17,6 +17,7 @@ import {
   MAX_SLAB_SAMPLES_AT_ONCE,
   PlanarSliceSampler,
   getOutsideValue,
+  getScreenSliceGeometry,
 } from '../src/RenderingEngine/Viewports/Planar/planarCpuSlice';
 import {
   VtkCpuSliceRenderPath,
@@ -149,6 +150,55 @@ describe('a slab sampled in steps', () => {
       );
     });
     expect(gather.mock.results.some(({ value }) => value)).toBe(true);
+  });
+
+  it('refines and prefetches a voxel-stepped slab with a Float32 camera normal', () => {
+    const volume = createVolume();
+    volume.spacing = [0.976562, 0.976562, 3.27];
+    volume.imageData.setSpacing(...volume.spacing);
+
+    const angle = (25 * Math.PI) / 180;
+    const sin = Math.fround(Math.sin(angle));
+    const cos = Math.fround(Math.cos(angle));
+    const camera = {
+      focalPoint: [62, 47, 98],
+      viewPlaneNormal: [0, sin, -cos],
+      viewUp: [0, -cos, -sin],
+      parallelScale: 55,
+    };
+    const inputs = {
+      ...slabInputs(
+        BlendModes.MAXIMUM_INTENSITY_BLEND,
+        InterpolationType.LINEAR,
+        10
+      ),
+      stepSlabByVoxels: true,
+    };
+    const screen = getScreenSliceGeometry({
+      camera,
+      canvasWidth: 390,
+      canvasHeight: 390,
+    });
+    const sampler = new PlanarSliceSampler({ sampleSlabsInSteps: true });
+    const first = sampler.sample(volume, camera, inputs, screen);
+
+    sampler.sampleFiner(volume, camera, inputs, screen);
+    expect(sampler.hasPendingSteps()).toBe(true);
+    const { slice } = finishSteps(sampler, volume);
+    expect([slice.width, slice.height]).toEqual([390, 390]);
+    expect(slice.sampledFor.slabSampleSpacing).toBe(
+      first.sampledFor.slabSampleSpacing
+    );
+    expect(sampler.sample(volume, camera, inputs, screen)).toBe(slice);
+
+    const next = { ...camera, focalPoint: [62, 47, 101] };
+    expect(sampler.prefetch(volume, next, inputs)).toBe(true);
+    sampler.sample(volume, next, inputs);
+    expect(sampler.getStatistics()).toMatchObject({
+      refined: 1,
+      hits: 1,
+      prefetched: 1,
+    });
   });
 
   const cases = [];

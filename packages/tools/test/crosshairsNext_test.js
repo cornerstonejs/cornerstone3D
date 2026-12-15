@@ -1,15 +1,12 @@
+import { queryGuides } from '../src/stateManagement/annotation/annotationIndex';
+import { getToolAnnotations } from '../src/stateManagement/annotation/toolAnnotations';
 import * as cornerstone3D from '@cornerstonejs/core';
 import * as csTools3d from '../src/index';
 import * as testUtils from '../../../utils/test/testUtils';
 
 const { utilities, Enums, volumeLoader, cache } = cornerstone3D;
 const { ViewportType, OrientationAxis } = Enums;
-const {
-  CrosshairsTool,
-  ToolGroupManager,
-  annotation,
-  Enums: csToolsEnums,
-} = csTools3d;
+const { CrosshairsTool, ToolGroupManager, Enums: csToolsEnums } = csTools3d;
 const { Events: csToolsEvents } = csToolsEnums;
 
 const renderingEngineId = utilities.uuidv4();
@@ -98,9 +95,7 @@ function waitForAnnotationsRendered(elements) {
 
 /** The crosshairs annotations of the frame of reference of an element. */
 function getCrosshairsAnnotations(element) {
-  return (
-    annotation.state.getAnnotations(CrosshairsTool.toolName, element) || []
-  );
+  return getToolAnnotations(CrosshairsTool.toolName, element) || [];
 }
 
 describe('CrosshairsTool on a direct next planar viewport -- ', () => {
@@ -207,7 +202,7 @@ describe('CrosshairsTool on a direct next planar viewport -- ', () => {
     const frameOfReferenceUID = viewports[0].getFrameOfReferenceUID();
 
     expect(
-      annotation.state.getAnnotations({
+      queryGuides({
         toolName: CrosshairsTool.toolName,
         FrameOfReferenceUID: frameOfReferenceUID,
       }).length
@@ -222,7 +217,7 @@ describe('CrosshairsTool on a direct next planar viewport -- ', () => {
     ToolGroupManager.destroyToolGroup(toolGroupId);
 
     expect(
-      annotation.state.getAnnotations({
+      queryGuides({
         toolName: CrosshairsTool.toolName,
         FrameOfReferenceUID: frameOfReferenceUID,
       })?.length ?? 0

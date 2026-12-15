@@ -1,6 +1,6 @@
 import { interpolationContours } from './interpolationContours';
 import { captureRevision } from '../../captureRevision';
-import { annotationEntry, guard } from '../../../display/targets';
+import { annotationEntry, guard } from '../../../stateManagement/records';
 import { eventTarget, triggerEvent, utilities } from '@cornerstonejs/core';
 import type { Types } from '@cornerstonejs/core';
 import { vec3 } from 'gl-matrix';
@@ -13,8 +13,11 @@ import type { AnnotationInterpolationCompletedEventDetail } from '../../../types
 import EventTypes from '../../../enums/Events';
 import * as annotationState from '../../../stateManagement/annotation';
 import selectHandles from './selectHandles';
-import updateChildInterpolationUID from './updateChildInterpolationUID';
-import { createPolylineHole } from '../../contourSegmentation';
+import { matchHoles } from './matchHoles';
+import { validRegion } from '../region';
+import type { ContourHole } from '../../../types';
+import { contourPlane } from '../../contourSegmentation/contourPlanes';
+import getSignedArea from '../../math/polyline/getSignedArea';
 import { modeFor } from '../../../display/settings';
 const { PointsManager } = utilities;
 
@@ -89,7 +92,7 @@ function interpolate(viewportData: InterpolationViewportData) {
  */
 function startInterpolation(viewportData: InterpolationViewportData) {
   const { annotation: toolData } = viewportData;
-  if (!updateChildInterpolationUID(toolData)) return;
+  if (!toolData.interpolationUID) return;
   viewportData.interpolationUID = toolData.interpolationUID;
   const { interpolationData, interpolationList } =
     findAnnotationsForInterpolation(toolData, viewportData) || {};
@@ -104,15 +107,6 @@ function startInterpolation(viewportData: InterpolationViewportData) {
       const existing = interpolationData.get(index)?.[0];
       if (existing && !guard(annotationEntry(existing.annotationUID), true))
         return;
-      const source = interpolationData.get(pair.pair[0])[0];
-      if (source.parentAnnotationUID && !existing) {
-        const parent = _findExistingAnnotation(
-          annotationState.state.getAnnotation(source.parentAnnotationUID),
-          index,
-          viewportData
-        );
-        if (!parent || !guard(annotationEntry(parent.annotationUID))) return;
-      }
     }
   }
   const eventData = {
@@ -180,6 +174,28 @@ function _linearlyInterpolateBetween(
   c1Interp.kIndex = annotationPair[0];
   c2Interp.kIndex = annotationPair[1];
 
+  const pairs = matchHoles(annotation0, annotation1.data.contour.holes);
+  const cutouts = Array.from(pairs, ([right, left]) => {
+    const { project } = contourPlane(annotation0);
+    const reverse =
+      getSignedArea(left.polyline.map(project)) *
+        getSignedArea(right.polyline.map(project)) <
+      0;
+    const a = _generateClosedContour(left.polyline);
+    const b = _generateClosedContour(
+      reverse ? right.polyline.slice().reverse() : right.polyline
+    );
+    const pair = _generateInterpolationContourPair(a, b);
+    return (fraction: number): ContourHole => ({
+      interpolationKey: left.interpolationKey,
+      polyline: _generateInterpolatedOpenContour(
+        pair.c1Interp,
+        pair.c2Interp,
+        fraction,
+        a.x.length > b.x.length
+      ).points,
+    });
+  });
   // Using the newly constructed contours, interpolate each ROI.
   indices.forEach(function (index) {
     _linearlyInterpolateContour(
@@ -189,6 +205,7 @@ function _linearlyInterpolateBetween(
       annotationPair,
       interpolationData,
       c1.x.length > c2.x.length,
+      cutouts,
       eventData
     );
   });
@@ -215,6 +232,7 @@ function _linearlyInterpolateContour(
   annotationPair,
   interpolationData,
   c1HasMoreNodes,
+  cutouts: ((fraction: number) => ContourHole)[],
   eventData
 ) {
   const [startIndex, endIndex] = annotationPair;
@@ -235,12 +253,22 @@ function _linearlyInterpolateContour(
     isOpenUShapeContour,
   });
 
+  const holes = cutouts.map((generate) => generate(zInterp));
+  if (
+    !validRegion(nearestAnnotation, {
+      closed: true,
+      polyline: interpolated3DPoints.points,
+      holes,
+    })
+  )
+    return;
   if (interpolationData.has(sliceIndex)) {
     _editInterpolatedContour(
       interpolated3DPoints,
       handlePoints,
       sliceIndex,
       nearestAnnotation,
+      holes,
       eventData
     );
   } else {
@@ -249,6 +277,7 @@ function _linearlyInterpolateContour(
       handlePoints,
       sliceIndex,
       nearestAnnotation,
+      holes,
       eventData
     );
   }
@@ -269,6 +298,7 @@ function _addInterpolatedContour(
   handlePoints: PointsArray3,
   sliceIndex: number,
   referencedToolData,
+  holes: ContourHole[],
   eventData
 ) {
   const points = interpolated3DPoints.points;
@@ -277,7 +307,8 @@ function _addInterpolatedContour(
   const interpolatedAnnotation = createPolylineToolData(
     points,
     handlePoints,
-    referencedToolData
+    referencedToolData,
+    holes
   );
 
   const viewRef = viewport.getViewReference({ sliceIndex });
@@ -285,24 +316,10 @@ function _addInterpolatedContour(
     throw new Error(`Can't find slice ${sliceIndex}`);
   }
   Object.assign(interpolatedAnnotation.metadata, viewRef, { sliceIndex });
-  const { parentAnnotationUID } = referencedToolData;
-  const parent =
-    parentAnnotationUID &&
-    _findExistingAnnotation(
-      annotationState.state.getAnnotation(parentAnnotationUID),
-      sliceIndex,
-      eventData
-    );
-  if (
-    parentAnnotationUID &&
-    (!parent || !guard(annotationEntry(parent.annotationUID)))
-  )
-    return;
   if (
     !annotationState.state.addAnnotation(interpolatedAnnotation, { viewport })
   )
     return;
-  if (parent) createPolylineHole(viewport, parent, interpolatedAnnotation);
   referencedToolData.onInterpolationComplete?.(
     interpolatedAnnotation,
     referencedToolData
@@ -338,6 +355,7 @@ function _editInterpolatedContour(
   handlePoints: PointsArray3,
   sliceIndex,
   referencedToolData,
+  holes: ContourHole[],
   eventData
 ) {
   const oldAnnotationData = _findExistingAnnotation(
@@ -355,9 +373,12 @@ function _editInterpolatedContour(
   const interpolatedAnnotation = createPolylineToolData(
     points,
     handlePoints,
-    oldAnnotationData
+    oldAnnotationData,
+    holes
   );
-  // Does a real update here instead of an add/remove, which caused delete issues in child annotations
+  const previous = matchHoles(oldAnnotationData, holes);
+  for (const hole of holes)
+    hole.holeId = previous.get(hole)?.holeId ?? utilities.uuidv4();
   Object.assign(oldAnnotationData, {
     metadata: interpolatedAnnotation.metadata,
     data: interpolatedAnnotation.data,

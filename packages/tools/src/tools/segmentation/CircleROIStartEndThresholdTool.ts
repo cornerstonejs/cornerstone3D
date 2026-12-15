@@ -1,3 +1,4 @@
+import { getToolAnnotations } from '../../stateManagement/annotation/toolAnnotations';
 import {
   sliceAxis,
   sliceCoordinate,
@@ -12,10 +13,7 @@ import {
 } from '@cornerstonejs/core';
 
 import { vec3 } from 'gl-matrix';
-import {
-  addAnnotation,
-  getAnnotations,
-} from '../../stateManagement/annotation/annotationState';
+import { addAnnotation } from '../../stateManagement/annotation/annotationState';
 import { isAnnotationLocked } from '../../stateManagement/annotation/annotationLocking';
 import {
   drawCircle as drawCircleSvg,
@@ -358,7 +356,7 @@ class CircleROIStartEndThresholdTool extends CircleROITool {
   ): boolean => {
     let renderStatus = false;
     const { viewport } = enabledElement;
-    let annotations = getAnnotations(this.getToolName(), viewport.element);
+    let annotations = getToolAnnotations(this.getToolName(), viewport.element);
 
     if (!annotations?.length) {
       return renderStatus;
@@ -560,7 +558,7 @@ class CircleROIStartEndThresholdTool extends CircleROITool {
     const { viewport } = enabledElement;
     const projectionPoints = data.cachedStats.projectionPoints;
 
-    const pointsInsideVolume: Types.Point3[][] = [[]];
+    const pointsInsideVolume: Types.PointInShape[][] = [];
 
     const image = this.getTargetImageData(targetId);
 
@@ -718,7 +716,7 @@ class CircleROIStartEndThresholdTool extends CircleROITool {
             returnPoints: this.configuration.storePointData,
           }
         );
-        pointsInsideVolume.push(pointsInShape);
+        if (pointsInShape) pointsInsideVolume.push(pointsInShape);
       }
     }
     const stats = this.configuration.statsCalculator.getStatistics();

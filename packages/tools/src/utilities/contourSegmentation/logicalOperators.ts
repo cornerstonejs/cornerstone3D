@@ -2,7 +2,7 @@ import {
   getEntry,
   rejectChange,
   segmentationEntry,
-} from '../../display/targets';
+} from '../../stateManagement/records';
 import { describe } from '../../display/evaluation';
 import { scopeContext, segmentationPlace } from '../../display/scope';
 import type { SegmentTarget, SegmentationTarget } from '../../display/types';
@@ -123,12 +123,6 @@ export function deleteOperation(
 ) {
   return (
     editable(target, options.viewport) &&
-    removeContours(
-      target,
-      contours(target, options.viewport).filter(
-        (item) => !item.parentAnnotationUID
-      ),
-      options
-    )
+    removeContours(target, contours(target, options.viewport), options)
   );
 }
