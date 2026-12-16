@@ -845,13 +845,14 @@ function vtkStreamingOpenGLTexture(publicAPI, model) {
    * the first render: a volume of 512 x 512 x 1232 took about 17 seconds.
    */
   function updateTextureFromComposite(volume) {
+    const dataType = model.inputDataType ?? volume.dataType;
     const { grid } = model;
     const [width, height, depth] = grid.dimensions;
-    // The slab must hold the type that the volume declares, because the upload
+    // The slab must hold the type that the texture declares, because the upload
     // below states that type to GL. `isVolumeBuffer` would widen an Int16Array
     // to a Float32Array, and the upload would then read the bytes of one type
     // as another.
-    const Constructor = getConstructorFromType(volume.dataType, false);
+    const Constructor = getConstructorFromType(dataType, false);
     const frameLength = width * height;
     const composite = volume.compositeVoxelManager;
     const gl = model.context;
@@ -939,13 +940,11 @@ function vtkStreamingOpenGLTexture(publicAPI, model) {
         continue;
       }
 
-      if (volume.dataType !== data.constructor.name) {
-        data = convertDataType(data, volume.dataType);
+      if (dataType !== data.constructor.name) {
+        data = convertDataType(data, dataType);
       }
 
-      const [pixData] = publicAPI.updateArrayDataTypeForGL(volume.dataType, [
-        data,
-      ]);
+      const [pixData] = publicAPI.updateArrayDataTypeForGL(dataType, [data]);
 
       publicAPI.bind();
 
@@ -1027,13 +1026,14 @@ function vtkStreamingOpenGLTexture(publicAPI, model) {
 
   function updateTextureImagesUsingVoxelManager() {
     const volume = cache.getVolume(model.volumeId);
+    const dataType = model.inputDataType ?? volume.dataType;
     const imageIds = model.dimensionGroupNumber
       ? volume.getDimensionGroupImageIds(model.dimensionGroupNumber)
       : volume.imageIds;
     // A position change can draw the old overlay once before it unmounts.
     // An uncovered group has no frames. Clear it instead of showing stale data.
     const blank = !imageIds.length
-      ? new (getConstructorFromType(volume.dataType, true))(
+      ? new (getConstructorFromType(dataType, true))(
           model.width * model.height * (model.components || 1)
         )
       : undefined;
@@ -1071,13 +1071,11 @@ function vtkStreamingOpenGLTexture(publicAPI, model) {
           }
         }
 
-        if (volume.dataType !== data.constructor.name) {
-          data = convertDataType(data, volume.dataType);
+        if (dataType !== data.constructor.name) {
+          data = convertDataType(data, dataType);
         }
 
-        const [pixData] = publicAPI.updateArrayDataTypeForGL(volume.dataType, [
-          data,
-        ]);
+        const [pixData] = publicAPI.updateArrayDataTypeForGL(dataType, [data]);
 
         // Bind the texture
         publicAPI.bind();
@@ -1118,6 +1116,7 @@ function vtkStreamingOpenGLTexture(publicAPI, model) {
 
   function updateDynamicVolumeTexture() {
     const volume = cache.getVolume(model.volumeId);
+    const dataType = model.inputDataType ?? volume.dataType;
 
     // loop over imageIds of the dimension group of this texture and update it
     const imageIds = model.dimensionGroupNumber
@@ -1140,7 +1139,7 @@ function vtkStreamingOpenGLTexture(publicAPI, model) {
       }
       if (!image) {
         // if there is no data we should set zero
-        constructor = getConstructorFromType(volume.dataType, true);
+        constructor = getConstructorFromType(dataType, true);
         data = new constructor(model.width * model.height);
       } else {
         data = VoxelManager.forRender(image.voxelManager, true).getScalarData();
@@ -1149,13 +1148,11 @@ function vtkStreamingOpenGLTexture(publicAPI, model) {
 
       const gl = model.context;
 
-      if (volume.dataType !== data.constructor.name) {
-        data = convertDataType(data, volume.dataType);
+      if (dataType !== data.constructor.name) {
+        data = convertDataType(data, dataType);
       }
 
-      const [pixData] = publicAPI.updateArrayDataTypeForGL(volume.dataType, [
-        data,
-      ]);
+      const [pixData] = publicAPI.updateArrayDataTypeForGL(dataType, [data]);
 
       // Bind the texture
       publicAPI.bind();

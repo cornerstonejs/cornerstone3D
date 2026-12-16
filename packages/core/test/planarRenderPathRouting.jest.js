@@ -1,6 +1,14 @@
 import vtkImageData from '@kitware/vtk.js/Common/DataModel/ImageData';
 import vtkCamera from '@kitware/vtk.js/Rendering/Core/Camera';
-import { BlendModes, MetadataModules, OrientationAxis } from '../src/enums';
+import {
+  BlendModes,
+  Events,
+  MetadataModules,
+  OrientationAxis,
+} from '../src/enums';
+import eventTarget from '../src/eventTarget';
+import triggerEvent from '../src/utilities/triggerEvent';
+import * as capabilities from '../src/utilities/renderingCapabilities';
 import { PlanarRenderModeId } from '../src/RenderingEngine/Viewports/Planar/planarRenderModeIds';
 import * as metaData from '../src/metaData';
 import cache from '../src/cache/cache';
@@ -494,6 +502,39 @@ describe('PlanarViewport remount after presentation changes', () => {
     }
   }
 
+  it('reconsiders a float-filter fallback once a completed CT can use a compact texture', async () => {
+    jest.spyOn(capabilities, 'getRenderingCapabilities').mockReturnValue({
+      ...capabilities.getRenderingCapabilities(),
+      webgl: true,
+      floatLinear: false,
+      norm16: true,
+      norm16Linear: true,
+    });
+    volume.dataType = 'Float32Array';
+    volume.voxelManager.getConstructor = () => Float32Array;
+    volume.imageData.set({ dataType: 'Float32Array' }, true);
+    await viewport.setDisplaySets({
+      displaySetId,
+      options: { orientation: OrientationAxis.CORONAL, textureMode: '3d' },
+    });
+    expect(viewport.getRenderPlan()[0].reason).toBe('floatFilter');
+    volume.imageData.set({ dataType: 'Int16Array' }, true);
+    triggerEvent(eventTarget, Events.IMAGE_VOLUME_LOADING_COMPLETED, {
+      volumeId: 'another-volume',
+    });
+    await flush();
+    expect(binding().rendering.renderMode).toBe(
+      PlanarRenderModeId.VTK_CPU_SLICE
+    );
+    triggerEvent(eventTarget, Events.IMAGE_VOLUME_LOADING_COMPLETED, {
+      volumeId,
+    });
+    await flush();
+    expect(binding().rendering.renderMode).toBe(
+      PlanarRenderModeId.VTK_GPU_VOLUME_SLICE
+    );
+  });
+
   it('re-evaluates the cost of the screen refinement after a resize', async () => {
     volume = createVolume({
       dimensions: [512, 512, 200],
@@ -502,7 +543,8 @@ describe('PlanarViewport remount after presentation changes', () => {
     const canvas = viewport.getCanvas();
     const box = canvas.parentElement ?? viewport.element;
     const resize = async (size) => {
-      canvas.width = canvas.height = size;
+      // The context pool copies into the VTK canvas after routing the frame.
+      // On the CPU path that canvas can retain its initial dimensions.
       box.getBoundingClientRect = () => ({ width: size, height: size });
       viewport.resize();
       await flush();
@@ -569,6 +611,43 @@ describe('PlanarViewport remount after presentation changes', () => {
       PlanarRenderModeId.VTK_CPU_SLICE
     );
   });
+
+  it.each([false, true])(
+    'shares a pending slab remount across tilts and respects the final view (reverse %s)',
+    async (reverse) => {
+      volume = createVolume({
+        dimensions: [512, 512, 200],
+        spacing: [0.7, 0.7, 0.3],
+      });
+      await viewport.setDisplaySets({
+        displaySetId,
+        options: {
+          orientation: OrientationAxis.AXIAL,
+          textureMode: 'auto',
+          appearance: {
+            slabThickness: 10,
+            blendMode: BlendModes.MAXIMUM_INTENSITY_BLEND,
+          },
+        },
+      });
+      await flush();
+      deferLoads = true;
+      for (const x of [0.5, 0.51, 0.52, 0.53]) {
+        viewport.setOrientation({
+          viewPlaneNormal: [x, 0, Math.sqrt(1 - x * x)],
+          viewUp: [0, 1, 0],
+        });
+      }
+      expect(pendingLoads).toHaveLength(1);
+      if (reverse) viewport.setOrientation(OrientationAxis.AXIAL);
+      await resolvePendingLoads();
+      expect(binding().rendering.renderMode).toBe(
+        reverse
+          ? PlanarRenderModeId.VTK_CPU_SLICE
+          : PlanarRenderModeId.VTK_GPU_VOLUME_SLICE
+      );
+    }
+  );
 
   it('ends on the render mode of the final presentation when a slab comes and goes during a remount', async () => {
     await viewport.setDisplaySets({

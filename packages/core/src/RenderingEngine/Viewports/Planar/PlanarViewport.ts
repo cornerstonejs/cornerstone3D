@@ -487,6 +487,8 @@ function overlayDescriptor(
  * What `loadPlanarData` takes beside the options of the mount.
  */
 type PlanarDataLoadContext = {
+  /** Decisions already made by this remount, including loads still in flight. */
+  pendingModes?: Map<string, PlanarEffectiveRenderMode>;
   /**
    * What this gave for the display set before `setDisplaySets` removed the
    * shown display sets.
@@ -599,7 +601,10 @@ class PlanarViewport extends BaseViewport<
    */
   private mountCommit?: Promise<void>;
   private renderPipelineSwapId = 0;
-  private pendingRenderPipelineUpdate?: Promise<void>;
+  private pendingRenderPipelineUpdate?: {
+    update: Promise<void>;
+    modes: Map<string, PlanarEffectiveRenderMode>;
+  };
   // Last reported render-path error message per display set; a successful
   // render clears the entry so a genuine repeat failure after recovery is
   // reported again.
@@ -891,6 +896,10 @@ class PlanarViewport extends BaseViewport<
     eventTarget.addEventListener(
       Events.DYNAMIC_VOLUME_DIMENSION_GROUP_CHANGED,
       this.onVolumeDimensionGroupChanged
+    );
+    eventTarget.addEventListener(
+      Events.IMAGE_VOLUME_LOADING_COMPLETED,
+      this.onVolumeLoaded
     );
     this.resize();
   }
@@ -2254,7 +2263,7 @@ class PlanarViewport extends BaseViewport<
       this.startRequestedVolumeMoves();
       this.releaseRemountRenderHold();
     } else if (planeChanged) {
-      this.refreshSlabRouting();
+      this.refreshVolumeRouting();
     }
 
     if (
@@ -2521,26 +2530,43 @@ class PlanarViewport extends BaseViewport<
     }
   }
 
-  /** The same thickness can cross the work budget after a tilt or resize.
-   * Reuse the in-place switch used for appearance changes. A later view
-   * must also supersede a pending switch back to the current render mode. */
-  private refreshSlabRouting(): void {
+  private readonly onVolumeLoaded = (event: Event): void => {
+    const volumeId = (event as CustomEvent<{ volumeId?: string }>).detail
+      ?.volumeId;
+    if (volumeId && !this.isDestroyed) this.refreshVolumeRouting(volumeId);
+  };
+
+  /** A tilt or resize can change the cost of a slab. A completed CT can
+   * also lift the original filtering or texture memory constraint. */
+  private refreshVolumeRouting(completedVolumeId?: string): void {
     for (const [id, binding] of this.bindings) {
+      if (!this.mountedDisplaySets.get(id)?.onVolumePath) continue;
       const props = this.getAppearanceState(id);
-      if (
-        !props?.slabThickness ||
-        !this.mountedDisplaySets.get(id)?.onVolumePath
-      )
+      if (completedVolumeId) {
+        const reason = this.renderPlanReasonByDisplaySetId.get(id);
+        if (
+          (reason !== 'floatFilter' && reason !== 'textureReduced') ||
+          this.getAppearanceEventVolumeId(id) !== completedVolumeId
+        )
+          continue;
+      } else if (!props?.slabThickness) {
         continue;
+      }
+      // A pass decides each layer just before loading it. A layer not yet
+      // reached will read the latest view. For one already loading, restart
+      // only if the new view actually changes its destination.
+      const pending = this.pendingRenderPipelineUpdate;
+      const mode = pending
+        ? pending.modes.get(id)
+        : binding.rendering.renderMode;
+      if (mode === undefined) continue;
       const decision = this.selectRenderModeForAppearance(id, props);
-      if (
-        decision &&
-        (decision.renderMode !== binding.rendering.renderMode ||
-          this.pendingRenderPipelineUpdate)
-      ) {
+      if (decision && decision.renderMode !== mode) {
         this.startRenderingPipelineUpdate();
         return;
       }
+      if (completedVolumeId && !pending && decision)
+        this.updateRenderPlan(id, decision);
     }
   }
 
@@ -3327,7 +3353,7 @@ class PlanarViewport extends BaseViewport<
     this.startRequestedVolumeMoves();
 
     while (this.pendingRenderPipelineUpdate) {
-      await this.pendingRenderPipelineUpdate.catch(() => undefined);
+      await this.pendingRenderPipelineUpdate.update.catch(() => undefined);
     }
 
     return (
@@ -3700,7 +3726,7 @@ class PlanarViewport extends BaseViewport<
     this.resizeBindingsWithActiveFirst();
 
     if (cpuCanvasCleared && targetWidth > 0 && targetHeight > 0) {
-      this.refreshSlabRouting();
+      this.refreshVolumeRouting();
     }
 
     if (previousCamera) {
@@ -3991,6 +4017,10 @@ class PlanarViewport extends BaseViewport<
       Events.DYNAMIC_VOLUME_DIMENSION_GROUP_CHANGED,
       this.onVolumeDimensionGroupChanged
     );
+    eventTarget.removeEventListener(
+      Events.IMAGE_VOLUME_LOADING_COMPLETED,
+      this.onVolumeLoaded
+    );
     [...this.gpuSlabHolds.keys()].forEach((displaySetId) =>
       this.endGpuSlabHold(displaySetId)
     );
@@ -4107,11 +4137,12 @@ class PlanarViewport extends BaseViewport<
    * stale and decides again for the final appearance.
    */
   private startRenderingPipelineUpdate(): void {
-    const update = this.applyRenderingPipelineUpdate();
+    const modes = new Map<string, PlanarEffectiveRenderMode>();
+    const update = this.applyRenderingPipelineUpdate(modes);
 
-    this.pendingRenderPipelineUpdate = update;
+    this.pendingRenderPipelineUpdate = { update, modes };
     void update.finally(() => {
-      if (this.pendingRenderPipelineUpdate === update) {
+      if (this.pendingRenderPipelineUpdate?.update === update) {
         this.pendingRenderPipelineUpdate = undefined;
       }
     });
@@ -4136,7 +4167,9 @@ class PlanarViewport extends BaseViewport<
    * that started with such a request and mounted the source again fires
    * `CAMERA_MODIFIED` once when the view changed, after its one render.
    */
-  private async applyRenderingPipelineUpdate(): Promise<void> {
+  private async applyRenderingPipelineUpdate(
+    pendingModes: Map<string, PlanarEffectiveRenderMode>
+  ): Promise<void> {
     if (this.isDestroyed) {
       return;
     }
@@ -4151,7 +4184,7 @@ class PlanarViewport extends BaseViewport<
     this.remountRenderHolds += 1;
 
     try {
-      changed = await this.remountBindings(swapId);
+      changed = await this.remountBindings(swapId, pendingModes);
 
       if (changed) {
         this.finishRemount();
@@ -4197,7 +4230,10 @@ class PlanarViewport extends BaseViewport<
    * fails keeps the frame path and puts back the orientation that the
    * request replaced.
    */
-  private async remountBindings(swapId: number): Promise<boolean> {
+  private async remountBindings(
+    swapId: number,
+    pendingModes: Map<string, PlanarEffectiveRenderMode>
+  ): Promise<boolean> {
     const isStale = () =>
       swapId !== this.renderPipelineSwapId || this.isDestroyed;
     let changed = false;
@@ -4257,6 +4293,7 @@ class PlanarViewport extends BaseViewport<
                 : (options.renderBackend ?? sourceRenderBackend),
           },
           {
+            pendingModes,
             descriptor: mounted.descriptor,
             preferVolumePath: mounted.onVolumePath || movesToVolumePath,
             keepsFramePath: !mounted.onVolumePath && !movesToVolumePath,
@@ -4715,7 +4752,9 @@ class PlanarViewport extends BaseViewport<
     orientation: PlanarViewState['orientation'],
     appearance = this.getAppearanceState(displaySetId)
   ): PlanarRenderPathDecisionOptions {
-    const canvas = this.renderContext.vtk.canvas;
+    // resize() sizes the CPU canvas in device pixels for both backends.
+    // The context pool sizes the VTK canvas only when it copies a frame.
+    const canvas = this.renderContext.cpu.canvas;
     return {
       orientation,
       screenPixels: canvas ? canvas.width * canvas.height : undefined,
@@ -5173,6 +5212,7 @@ class PlanarViewport extends BaseViewport<
             ? { ...decisionOptions, preferVolumePath: true }
             : decisionOptions
         );
+    context.pendingModes?.set(displaySetId, selectedPath.renderMode);
     const data =
       loaded &&
       isVolumeRenderMode(selectedPath.renderMode) === loadedOnVolumePath
@@ -5194,6 +5234,7 @@ class PlanarViewport extends BaseViewport<
         )
       : selectedPath;
 
+    context.pendingModes?.set(displaySetId, renderMode);
     if (renderMode === selectedPath.renderMode) {
       return {
         dataSet,
@@ -5789,7 +5830,7 @@ class PlanarViewport extends BaseViewport<
     this.viewState = this.normalizeViewState(nextCamera);
     this.modified(previousCamera);
     if (!deepEqual(previousOrientation, this.viewState.orientation)) {
-      this.refreshSlabRouting();
+      this.refreshVolumeRouting();
     }
   }
 

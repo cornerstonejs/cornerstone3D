@@ -352,8 +352,9 @@ left.setDefaultStyle('Labelmap', {
 ```
 
 `smoothEdges` smooths the boundary of a 2D labelmap slice. The default
-is off. When a slab uses a 3D texture, labels keep their discrete
-boundaries and `renderOutline` controls whether to draw outlines.
+is off. Any labelmap drawn from a 3D texture keeps discrete boundaries,
+including a single slice with `textureMode: '3d'`. Use `renderOutline`
+to control outlines independently.
 The library chooses how to render the whole layer automatically.
 Remove `useSliceRendering` from old configuration and styles. Use
 `viewport.getRenderPlan()` to diagnose the selected renderer.
@@ -604,18 +605,25 @@ Use the latter to freeze a look for comparison. Neither stores the
 image data, findings, user locks, application protection, highlights or
 pending previews. Apply current permissions after restoring a layout.
 
-Snapshots track each item referenced by an override, exclusion or edit
-target. If an item has been unloaded or replaced, even with the same ID,
+Snapshots track each loaded item referenced by an override, exclusion or
+edit target. An exclusion for an ID that has yet to load can be saved and
+restored while that ID is still pending. If a captured item has been
+unloaded or replaced, even with the same ID,
 `restore()` returns `false` and leaves the entire pane unchanged. It emits
 one `CHANGE_REFUSED` event with reason `noTarget`, the first affected
 target and the viewport and rendering engine IDs. Inside `batch()`, the
 whole batch is refused. Restoring an unchanged layout also returns
 `false`, without a refusal event.
 
-Serializing a snapshot preserves these checks. After reloading a study,
-configure the new items explicitly. When switching layouts, keep the
-original items loaded. Capture the snapshot before disabling the
-viewport or synchronously in the `ELEMENT_DISABLED` listener.
+An effective snapshot captures the eyes of all loaded items, so removing
+any of them can invalidate that snapshot. Use `snapshot()` when you only
+need local changes. Serialization preserves the `identities` checks.
+Handwritten settings without `identities` refer to items by ID alone.
+Keep the tokens on saved snapshots to prevent accidental reuse of IDs.
+After reloading a study, configure the new items explicitly.
+When switching layouts, keep the original items loaded. Capture the
+snapshot before disabling the viewport or synchronously in the
+`ELEMENT_DISABLED` listener.
 
 A binding belongs to one enabled viewport instance. After disabling and
 recreating it, obtain a fresh binding and restore only the settings that

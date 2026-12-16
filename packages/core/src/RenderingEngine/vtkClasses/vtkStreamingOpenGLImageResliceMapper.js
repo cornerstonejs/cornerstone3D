@@ -1,6 +1,6 @@
 import { installPlanarCropShader } from './planarCropShader';
 import macro from '@kitware/vtk.js/macros';
-import { physicalSlabShader } from './physicalSlabShader';
+import { resliceShader } from './physicalSlabShader';
 import labelmapFragmentShader from './labelmapFragmentShader';
 import vtkCellArray from '@kitware/vtk.js/Common/Core/CellArray';
 import vtkDataArray from '@kitware/vtk.js/Common/Core/DataArray';
@@ -195,15 +195,14 @@ function vtkStreamingOpenGLImageResliceMapper(publicAPI, model) {
   const replaceShaderValues = publicAPI.replaceShaderValues;
   publicAPI.replaceShaderValues = (shaders, ren, actor) => {
     replaceShaderValues(shaders, ren, actor);
-    if (model.renderable.getSlabThickness() > 0) {
-      shaders.Fragment = physicalSlabShader(shaders.Fragment);
-    }
-    shaders.Fragment = labelmapFragmentShader(shaders.Fragment);
-    if (
-      model.renderable.getReferenceByName('isSegmentationOverlay') &&
-      !model.multiTexturePerVolumeEnabled &&
-      !model.renderable.getSlabThickness()
-    ) {
+    const isOverlay = model.renderable.getReferenceByName(
+      'isSegmentationOverlay'
+    );
+    const thickness = model.renderable.getSlabThickness();
+    shaders.Fragment = labelmapFragmentShader(
+      resliceShader(shaders.Fragment, thickness, isOverlay)
+    );
+    if (isOverlay && !model.multiTexturePerVolumeEnabled && !thickness) {
       // Round an in-plane tie to the same voxel as the 2D labelmap.
       // At fractional pixel ratios, interpolating the world position can
       // put a whole edge one Float32 epsilon below a texel boundary.
@@ -225,7 +224,7 @@ function vtkStreamingOpenGLImageResliceMapper(publicAPI, model) {
   publicAPI.setPropertyShaderParameters = (cellBO, ren, actor) => {
     setPropertyShaderParameters(cellBO, ren, actor);
     const program = cellBO.getProgram();
-    if (program.isUniformUsed('slabNearestMask')) {
+    if (program.isUniformUsed('nearestInputMask')) {
       let nearest = 0;
       for (let i = 0; i < model.currentValidInputs.length; i++) {
         const property = actor.getProperty(
@@ -234,7 +233,7 @@ function vtkStreamingOpenGLImageResliceMapper(publicAPI, model) {
         if (property?.getInterpolationType() === InterpolationType.NEAREST)
           nearest |= 1 << i;
       }
-      program.setUniformi('slabNearestMask', nearest);
+      program.setUniformi('nearestInputMask', nearest);
     }
     if (program.isUniformUsed('slabValueOffset')) {
       const shifts = [0, 0, 0, 0];

@@ -101,6 +101,54 @@ it('selects only the requested lifetime, independently in each viewport, even wi
   expect(right.activeSegmentationId).toBeUndefined();
 });
 
+it.each([undefined, 'effective'])(
+  'restores a pending exclusion alongside a live edit target (%s)',
+  (mode) => {
+    add();
+    const pending = { segmentationId: 'not-loaded-yet' };
+    left.configure({
+      activeSegmentationId: 'organs',
+      scope: { exclude: [pending] },
+    });
+    const snap = JSON.parse(JSON.stringify(left.snapshot(mode)));
+    left.configure({ editing: false, scope: { exclude: [] } });
+    expect(left.restore(snap)).toBe(true);
+    expect(left.editing).toBe(true);
+    expect(left.activeSegmentationId).toBe('organs');
+    expect(left.snapshot(mode)).toEqual(snap);
+    add(pending.segmentationId);
+    expect(left.inspect(pending).eligible).toBe(false);
+    expect(right.inspect(pending).eligible).toBe(true);
+  }
+);
+
+it('refuses a snapshot of an exclusion that has since been unloaded, even before ID reuse', () => {
+  add();
+  left.configure({ scope: { exclude: [mask] } });
+  const saved = left.snapshot();
+  unload(mask);
+  right.configure({ editing: false });
+  expect(right.restore(saved)).toBe(false);
+  expect(right.editing).toBe(false);
+});
+
+it.each([
+  [{ identities: {}, overrides: [null] }, /settings object|override/i],
+  [{ identities: {}, overrides: [{ target: null }] }, /target/i],
+  [{ identities: {}, overrides: {} }, /list of target settings/],
+  [{ identities: {}, scope: { exclude: {} } }, /list of finding targets/],
+  [{ identities: null }, /identit/i],
+  [{ identities: { 's:organs': 123 } }, /identit/i],
+])(
+  'validates malformed snapshots before checking lifetimes (%j)',
+  (invalid, message) => {
+    left.configure({ editing: false });
+    const before = left.snapshot();
+    expect(() => left.restore(invalid)).toThrow(message);
+    expect(left.snapshot()).toEqual(before);
+  }
+);
+
 it.each(['selection', 'exclusion', 'override'])(
   'refuses the whole serialized snapshot when a saved %s refers to a replacement',
   (choice) => {

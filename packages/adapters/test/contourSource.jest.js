@@ -459,6 +459,50 @@ it.each([true, false])(
   }
 );
 
+it.each(Array.from({ length: 20 }, (_, i) => i))(
+  'retains the hole of an oblique XOR pair rounded to 0.01 mm (offset %i)',
+  (trial) => {
+    const a = (20 * Math.PI) / 180;
+    const b = (15 * Math.PI) / 180;
+    const u = [Math.cos(a), 0, Math.sin(a)];
+    const v = [
+      -Math.sin(a) * Math.sin(b),
+      Math.cos(b),
+      Math.cos(a) * Math.sin(b),
+    ];
+    const origin = [0.137, 0.291, 0.413].map((step) => step * trial);
+    const ring = (radius, count) => ({
+      type: Enums.ContourType.CLOSEDPLANAR_XOR,
+      points: Array.from({ length: count }, (_, i) => {
+        const angle = (2 * Math.PI * i) / count + trial * 0.17;
+        const x = radius * Math.cos(angle);
+        const y = radius * Math.sin(angle);
+        return origin.map(
+          (offset, k) => Math.round(100 * (offset + x * u[k] + y * v[k])) / 100
+        );
+      }),
+    });
+    const input = create('rt', [ring(50, 32), ring(10, 20)]);
+    input.representation.data.referencedImageIds = [];
+    expect(segmentation.addSegmentations([input])).toBe(true);
+    const records = annotation.state.getAllAnnotations();
+    expect(records).toHaveLength(1);
+    expect(records[0].data.contour.holes).toHaveLength(1);
+    expect(records[0].data.contour.holes[0].polyline).toHaveLength(20);
+  }
+);
+
+it('keeps two distinct XOR planes separate even at a 0.015 mm spacing', () => {
+  const type = Enums.ContourType.CLOSEDPLANAR_XOR;
+  const input = create('rt', [
+    { type, points: box(0, 100) },
+    { type, points: box(15, 85).map(([x, y]) => [x, y, 0.015]) },
+  ]);
+  input.representation.data.referencedImageIds = [];
+  expect(segmentation.addSegmentations([input])).toBe(true);
+  expect(annotation.state.getAllAnnotations()).toHaveLength(2);
+});
+
 function covers(records, x, y, z) {
   const inside = (points) =>
     points.reduce((v, [a, b], i) => {

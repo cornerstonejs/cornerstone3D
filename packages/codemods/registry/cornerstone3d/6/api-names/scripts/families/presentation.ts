@@ -430,9 +430,11 @@ function rewriteViewRead(run: Run, method: string, result: Node) {
   }
 }
 
+type PendingEdits = Map<number, { property: Node; apply: () => void }>;
+
 // A wrapper returning the old view can hide appearance calls in another
 // file. Change the receiver and its controls only if all uses can migrate.
-function planView(run: Run, call: Node, pending: Map<number, () => void>) {
+function planView(run: Run, call: Node, pending: PendingEdits) {
   const changes: Array<() => void> = [];
   for (const ref of usesOfResult(call)) {
     if (run.edits.covers(ref)) continue;
@@ -469,7 +471,10 @@ function planView(run: Run, call: Node, pending: Map<number, () => void>) {
     if (run.edits.covers(property)) continue;
     const edit = pending.get(property.id());
     if (edit) {
-      changes.push(edit);
+      changes.push(() => {
+        edit.apply();
+        pending.delete(property.id());
+      });
       continue;
     }
     if (methods.has(method) || ['set', 'update', 'preview'].includes(method)) {
@@ -494,7 +499,7 @@ export function rewritePresentation(
 ) {
   const consumed = new Set<number>();
   const views: Node[] = [];
-  const pending = new Map<number, () => void>();
+  const pending: PendingEdits = new Map();
   rewritePreview(run, imports, consumed);
   for (const call of calls) {
     if (run.edits.covers(call)) continue;
@@ -531,7 +536,8 @@ export function rewritePresentation(
         pathOf(local.call.field('function'), tools) !== 'display.forViewport'
       )
         return apply();
-      pending.set(fn.field('property').id(), apply);
+      const property = fn.field('property');
+      pending.set(property.id(), { property, apply });
     };
     if (viewControls.has(method)) {
       rewriteControl(run, call, method, shared, schedule);
@@ -585,6 +591,19 @@ export function rewritePresentation(
       noteRewritten(run, 'display.forViewport', fn);
       edits.forEach((apply) => apply());
     }
+  }
+  // One unsafe use can keep a captured view on the old API. Report every
+  // dependent call, including those after the use that stopped planning.
+  for (const { property } of pending.values()) {
+    if (!run.edits.covers(property))
+      report(
+        run,
+        'manual',
+        property.text() +
+          ': Migrate this call together with the saved view. ' +
+          contextNote,
+        property
+      );
   }
   // Keep the import when policy, scope or an unconverted call still needs it.
   for (const spec of run.rootNode.findAll({

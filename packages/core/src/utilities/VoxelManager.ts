@@ -1610,8 +1610,8 @@ export default class VoxelManager<T> implements IVoxelManager<T> {
 
     voxelManager.clear = () => {
       for (const imageId of imageIds) {
-        const image = cache.getImage(imageId);
-        image.voxelManager.clear();
+        // An image can be evicted before its parent volume is destroyed.
+        cache.getImage(imageId)?.voxelManager.clear();
       }
     };
 

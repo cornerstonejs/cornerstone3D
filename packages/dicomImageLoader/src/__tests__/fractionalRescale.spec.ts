@@ -67,6 +67,54 @@ describe('5.29 fractional rescale in the worker', () => {
   });
 });
 
+describe('streamed 16-bit CT', () => {
+  const options = {
+    additionalDetails: { volumeId: 'ct' },
+    targetBuffer: { type: 'Float32Array' },
+    preScale: {
+      enabled: true,
+      scalingParameters: {
+        modality: 'CT',
+        rescaleSlope: 1,
+        rescaleIntercept: -1024,
+      },
+    },
+  };
+  it.each([false, true])(
+    'stores only frames that fit in two bytes per sample (signed %s)',
+    async (signed) => {
+      const frame = await decode(options, [0, 1023, 4095], signed);
+      expect(frame.pixelData).toBeInstanceOf(Int16Array);
+      expect(Array.from(frame.pixelData)).toEqual([-1024, -1, 3071]);
+      const extreme = signed ? -32768 : 65535;
+      const last = await decode(options, [0, extreme], signed);
+      expect(last.pixelData).toBeInstanceOf(Float32Array);
+      expect(Array.from(last.pixelData)).toEqual([-1024, extreme - 1024]);
+    }
+  );
+
+  it('honors caller storage, standalone and fractional float requests', async () => {
+    const out = new Float32Array(stored.length);
+    const supplied = await decode({
+      ...options,
+      targetBuffer: { ...options.targetBuffer, arrayBuffer: out.buffer },
+    });
+    expect(supplied.pixelData.buffer).toBe(out.buffer);
+    expect(Array.from(out)).toEqual(stored.map((v) => v - 1024));
+    const standalone = await decode({
+      ...options,
+      additionalDetails: undefined,
+    });
+    expect(standalone.pixelData).toBeInstanceOf(Float32Array);
+    const fractional = await decode({
+      additionalDetails: options.additionalDetails,
+      targetBuffer: options.targetBuffer,
+    });
+    expect(fractional.pixelData).toBeInstanceOf(Float32Array);
+    expect(fractional.pixelData[1]).toBe(-1.5);
+  });
+});
+
 describe('negative slopes and valid destination ranges', () => {
   it.each([
     [-1, 0, [0, -1, -4095]],

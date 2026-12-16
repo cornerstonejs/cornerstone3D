@@ -105,8 +105,27 @@ export function postProcessDecodedPixels(
       ? Float64Array
       : Float32Array
     : getPixelDataTypeFromMinMax(lower, upper);
+  // A streaming volume requests a type wide enough for *any* future frame.
+  // Its cache holds each frame separately. Keep a measured CT frame compact
+  // when that loses no values, without changing caller-owned buffers.
+  const compactFrame =
+    compatible &&
+    requested === Float32Array &&
+    options.additionalDetails?.volumeId &&
+    targetBuffer.arrayBuffer == null &&
+    targetBuffer.length == null &&
+    targetBuffer.offset == null &&
+    imageFrame.bitsAllocated === 16 &&
+    params?.modality === 'CT' &&
+    scale &&
+    !needsFloat &&
+    validatePixelDataType(lower, upper, Int16Array);
   const pixels = compatible
-    ? targetView(targetBuffer, requested, source.length)
+    ? targetView(
+        targetBuffer,
+        compactFrame ? Int16Array : requested,
+        source.length
+      )
     : new Type(source.length);
   if (scale) {
     // A negative slope can map large unsigned stored inputs to small signed

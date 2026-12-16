@@ -18,6 +18,7 @@ import type {
 } from '../../types';
 import { boundsOfFrame } from '../../utilities/voxelGrid';
 import cache from '../cache';
+import { decodedCTFitsInt16 } from '../volumeDataType';
 import ProgressiveIterator from '../../utilities/ProgressiveIterator';
 import imageRetrieveMetadataProvider from '../../utilities/imageRetrieveMetadataProvider';
 import { getScalingMode } from '../../utilities/getScalingMode';
@@ -158,6 +159,20 @@ export class BaseStreamingImageVolume
     const { FrameOfReferenceUID } = metadata;
 
     if (framesProcessed === totalNumFrames) {
+      // Only now can all frames (including later dimension groups) prove
+      // a narrower texture safe. Never reinterpret an existing allocation
+      // or change the public volume/voxel manager type under a consumer.
+      if (
+        this.framesLoaded === totalNumFrames &&
+        this.dataType === 'Float32Array' &&
+        metadata.Modality === 'CT' &&
+        metadata.BitsAllocated === 16 &&
+        this.imageData &&
+        !this.textureSets.length &&
+        decodedCTFitsInt16(this.imageIds)
+      ) {
+        this.imageData.set({ dataType: 'Int16Array' }, true);
+      }
       this.flushVolumeModified();
       loadStatus.callbacks.forEach((callback) => callback(evt));
 

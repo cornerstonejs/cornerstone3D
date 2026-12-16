@@ -48,6 +48,13 @@ See [the render plan](#the-render-plan).
   A planar viewport can sample fractional PET values in memory when
   the device cannot filter a floating-point 3D texture. This fallback
   also applies to an explicit 3D texture request.
+- **Streaming CT frames can use less memory.** A 16-bit CT can declare a
+  range wider than signed 16-bit values after rescaling. The DICOM loader
+  can cache each integer frame that fits in `Int16Array` while the volume
+  keeps its original `Float32Array` type for reads across frames. Once
+  every frame in every dimension group is decoded and the values fit, a
+  new texture can use 16-bit data. Existing textures keep their format.
+  The GPU memory saving depends on support for normalized 16-bit textures.
 
 ### Choose a texture mode
 
@@ -482,9 +489,10 @@ const [layer] = viewport.getRenderPlan();
   plane the fastest moving index advances at most one eighth of a voxel
   between samples. This keeps thin bright structures in the projection
   even with anisotropic spacing or tilt. Keep a sub-voxel slab on the
-  central plane. With nearest interpolation, an exact tie between two
-  voxel centres goes to the lower index. A sample outside the volume does
-  not shift the remaining positions. The step used for scrolling is a
+  central plane. For both a plain image slice and a slab, nearest
+  interpolation chooses the lower voxel index at an exact tie on the CPU
+  and GPU. Labelmap sampling is unchanged. A sample outside the volume
+  does not shift the remaining positions. The step used for scrolling is a
   separate setting.
 - **Check saved widths.** Negative, infinite and NaN thicknesses raise
   `RangeError`. The endpoints represent half the requested thickness

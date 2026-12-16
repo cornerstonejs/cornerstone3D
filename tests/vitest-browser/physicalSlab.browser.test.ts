@@ -2,11 +2,14 @@ import { afterEach, expect, test } from 'vitest';
 import {
   displaySetRegistry,
   Enums,
+  imageLoader,
+  metaData,
   volumeLoader,
   type Types,
 } from '@cornerstonejs/core';
 import {
   createPlanarViewport,
+  FAKE_VOLUME_LOADER_SCHEME,
   renderAndWait,
   type PlanarViewportContext,
 } from './harness';
@@ -124,6 +127,115 @@ test('the bright voxel plane survives the slab path switch, reverse switch and h
   }
 });
 
+test('resizing an oblique slab routes the current device pixels in both directions', async () => {
+  const v = await prepare();
+  register('ct', [41, 41, 41], [0.3, 0.3, 0.3], (_i, _j, k) =>
+    k === 20 ? 400 : 40
+  );
+  const resize = (pixels: number) => {
+    ctx.element.style.width = ctx.element.style.height =
+      pixels / devicePixelRatio + 'px';
+    ctx.renderingEngine.resize(true, true);
+  };
+  resize(200);
+  await v.setDisplaySets({
+    displaySetId: 'ct',
+    options: {
+      orientation: {
+        viewPlaneNormal: [0.5, 0, Math.sqrt(0.75)],
+        viewUp: [0, -1, 0],
+      },
+      appearance: { slabThickness: 10, blendMode: max },
+    },
+  });
+  // 233 samples per ray put 200² below the 25M limit and 400² above.
+  await waitForPath(false);
+  await center();
+  resize(400);
+  await waitForPath(true);
+  expect(v.getRenderPlan()[0].reason).toBe('slabWork');
+  await center();
+  resize(200);
+  await waitForPath(false);
+});
+
+test.each([false, true])(
+  'an initially uncached CT projects the decoded values on the GPU (late outlier %s)',
+  async (outlier) => {
+    ctx = await createPlanarViewport({
+      skipDisplaySets: true,
+      renderMode: 'vtkGpuVolumeSlice',
+      stack: { rows: 33, columns: 33, sliceCount: 13 },
+      width: 257,
+      height: 257,
+    });
+    const { imageIds, viewport } = ctx;
+    const volumeId = FAKE_VOLUME_LOADER_SCHEME + ':streamedCT';
+    const scalingParameters = {
+      modality: 'CT',
+      rescaleSlope: 1,
+      rescaleIntercept: -1024,
+    };
+    const provider = (type: string, id: string) => {
+      if (!imageIds.includes(id)) return;
+      if (type === 'generalSeriesModule') return { modality: 'CT' };
+      if (type === 'modalityLutModule') return scalingParameters;
+      if (type === 'imagePixelModule')
+        return {
+          bitsAllocated: 16,
+          bitsStored: 16,
+          pixelRepresentation: 0,
+          highBit: 15,
+          samplesPerPixel: 1,
+          photometricInterpretation: 'MONOCHROME2',
+        };
+    };
+    metaData.addProvider(provider, 20000);
+    try {
+      const volume = await volumeLoader.createAndCacheVolume(volumeId, {
+        imageIds,
+      });
+      expect(volume.dataType).toBe('Float32Array');
+      const peak = outlier ? 64511 : 400;
+      imageIds.forEach((id, k) => {
+        const wide = outlier && k === imageIds.length - 1;
+        const pixels = new (wide ? Float32Array : Int16Array)(33 * 33).fill(
+          k === imageIds.length - 1 ? peak : -1024
+        );
+        const frame = imageLoader.createAndCacheLocalImage(id, {
+          dimensions: [33, 33],
+          spacing: [1, 1],
+          origin: [0, 0, k],
+          scalarData: pixels,
+          targetBuffer: { type: wide ? 'Float32Array' : 'Int16Array' },
+        });
+        frame.preScale = { enabled: true, scaled: true, scalingParameters };
+      });
+      await new Promise<void>((resolve) => volume.load(() => resolve()));
+      expect(volume.imageData.get('dataType')).toMatchObject({
+        dataType: outlier ? 'Float32Array' : 'Int16Array',
+      });
+      displaySetRegistry.add('ct', { volumeId });
+      await viewport.setDisplaySets({
+        displaySetId: 'ct',
+        options: {
+          textureMode: '3d',
+          initialImageIdIndex: 6,
+          appearance: {
+            slabThickness: 14,
+            blendMode: max,
+            voiRange: { lower: 0, upper: peak * 1.25 },
+          },
+        },
+      });
+      await waitForPath(true);
+      expect(Math.abs((await center()) - 204)).toBeLessThanOrEqual(2);
+    } finally {
+      metaData.removeProvider(provider);
+    }
+  }
+);
+
 test('clearing a projected maximum restores the actual mapper to the mean', async () => {
   const v = await prepare();
   register('ct', [25, 25, 41], [1, 1, 1], (_i, _j, k) => (k === 23 ? 400 : 40));
@@ -232,7 +344,7 @@ test.each(['auto', '2d', '3d'] as const)(
 );
 
 test.each(['auto', '2d', '3d'] as const)(
-  'nearest slab uses the actual focal point on both sides of a half voxel (texture mode %s)',
+  'nearest slices and slabs agree at a half voxel and on both sides (texture mode %s)',
   async (textureMode) => {
     const v = await prepare();
     register('ct', [33, 33, 41], [1, 1, 1], (_i, _j, k) => k * 20);
@@ -240,7 +352,7 @@ test.each(['auto', '2d', '3d'] as const)(
       displaySetId: 'ct',
       options: { textureMode, initialImageIdIndex: 20 },
     });
-    for (const thickness of [2, 3]) {
+    for (const thickness of [0, 2, 3, 0]) {
       v.setDisplaySetAppearance('ct', {
         slabThickness: thickness,
         blendMode: max,

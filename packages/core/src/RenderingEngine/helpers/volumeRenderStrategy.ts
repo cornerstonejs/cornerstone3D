@@ -11,6 +11,7 @@ import {
 } from '../../utilities/gpuSettingsPresets';
 import { getGpuMemoryTotal } from '../../utilities/gpuMemoryLedger';
 import { volumeTextureStore } from '../../cache/volumeTextureStore';
+import { getVolumeTextureDataType } from '../../cache/volumeDataType';
 import cache from '../../cache/cache';
 import { getLossyDownsampling } from '../../init';
 import { FULL_RESOLUTION_TEXTURE_SET } from '../../cache/classes/ImageVolume';
@@ -287,7 +288,10 @@ function componentsOf(volume: IImageVolume): number {
  * format that vtk.js uploads (see `gpuTextureBytesPerVoxel`).
  */
 function bytesPerVoxelOf(volume: IImageVolume): number {
-  return gpuTextureBytesPerVoxel(volume.dataType, componentsOf(volume));
+  return gpuTextureBytesPerVoxel(
+    getVolumeTextureDataType(volume),
+    componentsOf(volume)
+  );
 }
 
 /**

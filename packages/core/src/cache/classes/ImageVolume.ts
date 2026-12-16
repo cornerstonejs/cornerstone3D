@@ -3,6 +3,7 @@ import imageIdToURI from '../../utilities/imageIdToURI';
 import VoxelManager from '../../utilities/VoxelManager';
 import CompositeVoxelManager from '../../utilities/CompositeVoxelManager';
 import volumeTextureStore from '../volumeTextureStore';
+import { getVolumeTextureDataType } from '../volumeDataType';
 import { boundsOfFrame } from '../../utilities/voxelGrid';
 import { vtkStreamingOpenGLTexture } from '../../RenderingEngine/vtkClasses';
 import type {
@@ -520,7 +521,7 @@ export class ImageVolume {
     return volumeTextureStore.provision<vtkStreamingOpenGLTexture>({
       volumeId: this.volumeId,
       volumeGrid: this.voxelGrid,
-      dataType: this.dataType,
+      dataType: getVolumeTextureDataType(this),
       numberOfComponents: this._numberOfComponents,
       createTexture: ({ grid, statistic }) => {
         const texture = vtkStreamingOpenGLTexture.newInstance();

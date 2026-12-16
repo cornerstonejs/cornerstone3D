@@ -11,7 +11,6 @@ import type { Annotation } from '../../../types/AnnotationTypes';
 import type { Segmentation } from '../../../types/SegmentationStateTypes';
 import getNormal3 from '../../../utilities/math/polyline/getNormal3';
 import { combineCoplanarContours } from './combineCoplanarContours';
-import { contourPlane } from '../../../utilities/contourSegmentation/contourPlanes';
 import { registerAnnotation } from '../../annotationStore';
 import { getEntry } from '../../records';
 
@@ -185,7 +184,8 @@ function xorPlanes(rings: Annotation[]) {
   const result: Annotation[][] = [];
   for (const source of bySource.values()) {
     const planes: {
-      plane: ReturnType<typeof contourPlane>;
+      normal: Types.Point3;
+      offset: number;
       rings: Annotation[];
     }[] = [];
     const ordered = source
@@ -200,29 +200,35 @@ function xorPlanes(rings: Annotation[]) {
       .sort((a, b) => b.extent - a.extent);
     for (const { ring, points } of ordered) {
       const normal = ring.metadata.viewPlaneNormal;
-      const fits = (plane: ReturnType<typeof contourPlane>) =>
-        points.every((p) => plane.distanceToPlane(p) <= RT_PLANE_TOLERANCE_MM);
-      const match =
-        normal &&
-        planes.find(
-          ({ plane, rings }) =>
-            Math.abs(vec3.dot(normal, rings[0].metadata.viewPlaneNormal)) >
-              0.9999 && fits(plane)
+      if (!normal) throw new Error('Expected coplanar contour points');
+      const fits = (n: Types.Point3, offset: number) =>
+        points.every(
+          (p) => Math.abs(vec3.dot(n, p) - offset) <= RT_PLANE_TOLERANCE_MM
         );
+      const match = planes.find(
+        (plane) =>
+          Math.abs(vec3.dot(normal, plane.normal)) > 0.9999 &&
+          fits(plane.normal, plane.offset)
+      );
       if (match) {
         match.rings.push(ring);
         continue;
       }
-      const plane = contourPlane(ring);
-      if (!plane || !fits(plane))
+      // A rounded vertex can be off the true plane in all three axes.
+      // Average the projections to anchor the plane at the ring centroid
+      // without widening the tolerance between distinct slices.
+      const offset =
+        points.reduce((sum, p) => sum + vec3.dot(normal, p), 0) / points.length;
+      if (!fits(normal, offset))
         throw new Error('Expected coplanar contour points');
-      if (points.some((p) => plane.distanceToPlane(p) > 0.001)) {
-        ring.data.contour.polyline = points.map((p) =>
-          plane.world(plane.project(p))
-        );
+      if (points.some((p) => Math.abs(vec3.dot(normal, p) - offset) > 0.001)) {
+        // These are the import's copies of the vertices, not the geometry.
+        for (const p of points) {
+          vec3.scaleAndAdd(p, p, normal, offset - vec3.dot(normal, p));
+        }
       }
       const group = [ring];
-      planes.push({ plane, rings: group });
+      planes.push({ normal, offset, rings: group });
       result.push(group);
     }
   }

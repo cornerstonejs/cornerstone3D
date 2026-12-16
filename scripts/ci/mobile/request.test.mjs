@@ -35,6 +35,16 @@ test('an authorized PR comment pins the head for the requested device suite', ()
   );
 });
 
+test('a comment selects the latest head at lookup and pins it through approval', () => {
+  const request = { ...command(), sha };
+  const { sha: pinned } = resolveRequest(request, github({ head: newer }));
+  assert.equal(pinned, newer);
+  assert.throws(
+    () => resolveRequest({ ...request, pinned }, github({ head: sha })),
+    /head changed/
+  );
+});
+
 test('require an explicit suite separated by a space', () => {
   for (const body of [
     '/run mobile',

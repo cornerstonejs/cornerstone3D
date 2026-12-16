@@ -222,8 +222,8 @@ function setLabelmapColorAndOpacity(
   // run a custom apply path with effects we cannot observe here, so they always
   // rebuild.
   const labelmapMapper = labelmapActor.getMapper();
-  // A slab projects discrete labels along the ray. The 2D smoothing pass
-  // cannot reconstruct it and would enable outlines on a fill-only mask.
+  // The 2D smoothing pass cannot reconstruct a 3D texture, even for one
+  // slice. Enabling it would add outlines to a fill-only mask.
   const smoothEdges =
     !!labelmapStyle.smoothEdges &&
     !labelmapMapper?.isA?.('vtkImageResliceMapper');

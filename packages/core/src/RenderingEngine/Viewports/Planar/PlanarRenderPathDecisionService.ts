@@ -1,5 +1,6 @@
 import { vec3 } from 'gl-matrix';
 import cache from '../../../cache/cache';
+import { getVolumeTextureDataType } from '../../../cache/volumeDataType';
 import { BlendModes, OrientationAxis, RenderBackends } from '../../../enums';
 import { PlanarRenderModeId } from './planarRenderModeIds';
 import type { RenderBackendValue } from '../../../enums';
@@ -378,7 +379,8 @@ function holdsFloatTexture(
  */
 function getLayerFacts(volume: IImageVolume): PlanarLayerFacts {
   const arrayType =
-    volume.voxelManager?.getConstructor?.()?.name ?? volume.dataType;
+    getVolumeTextureDataType(volume) ??
+    volume.voxelManager?.getConstructor?.()?.name;
   const grid = volume.voxelGrid;
 
   if (!grid) {

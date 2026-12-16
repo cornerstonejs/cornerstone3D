@@ -1,10 +1,25 @@
-import type { Metadata, PixelDataTypedArrayString } from '../types';
+import type {
+  IImageVolume,
+  Metadata,
+  PixelDataTypedArrayString,
+} from '../types';
 import { ImageQualityStatus } from '../enums';
 import cache from './cache';
 import getScalingParameters from '../utilities/getScalingParameters';
 import { getScalingMode } from '../utilities/getScalingMode';
 import { hasFloatScalingParameters } from '../utilities/hasFloatScalingParameters';
 import { canRenderFloatTextures } from '../init';
+
+/** The VTK mappers allocate from imageData. A completed stream can use a
+ * narrower upload type than the stable type of its CPU volume reads. */
+export function getVolumeTextureDataType(
+  volume: IImageVolume
+): PixelDataTypedArrayString {
+  const upload = volume.imageData?.get?.('dataType') as
+    | { dataType?: PixelDataTypedArrayString }
+    | undefined;
+  return upload?.dataType ?? volume.dataType;
+}
 
 /**
  * Choose a type that covers the scaled range of every frame. For an
@@ -41,11 +56,7 @@ export function getVolumeDataType(
       }
       // A CT may advertise 16 stored bits yet use far less of that range.
       // Only narrow once every frame has a final, measured scaled range.
-      if (
-        BitsAllocated === 16 &&
-        imageIds.length &&
-        imageIds.every(fitsDecodedInt16)
-      ) {
+      if (BitsAllocated === 16 && decodedCTFitsInt16(imageIds)) {
         return 'Int16Array';
       }
       return 'Float32Array';
@@ -67,6 +78,12 @@ export function getVolumeDataType(
   }
 }
 
+/** Validate the pixels against the scaling used at decode time. Metadata
+ * alone cannot prove that a previously requested float stream now fits. */
+export function decodedCTFitsInt16(imageIds: string[]): boolean {
+  return imageIds.length > 0 && imageIds.every(fitsDecodedInt16);
+}
+
 function fitsDecodedInt16(imageId: string): boolean {
   const image = cache.getImage(imageId, ImageQualityStatus.FULL_RESOLUTION);
   if (
@@ -83,6 +100,7 @@ function fitsDecodedInt16(imageId: string): boolean {
   const params = getScalingParameters(imageId);
   return (
     params.modality === 'CT' &&
+    !hasFloatScalingParameters(params) &&
     applied?.rescaleSlope === params.rescaleSlope &&
     applied?.rescaleIntercept === params.rescaleIntercept &&
     (dataType === 'Int16Array' ||

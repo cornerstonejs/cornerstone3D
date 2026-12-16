@@ -731,13 +731,18 @@ function lifetime(entry: Entry) {
 }
 
 /** Save and validate the same item references. Tool defaults have no lifetime. */
-function* snapshotTargets(data: Patch): Iterable<DisplayTarget> {
-  yield* data.scope?.exclude ?? [];
+function* snapshotTargets(data: Patch): Iterable<{
+  target: DisplayTarget;
+  exclusion?: boolean;
+}> {
+  for (const target of data.scope?.exclude ?? []) {
+    yield { target, exclusion: true };
+  }
   if (data.activeSegmentationId) {
-    yield { segmentationId: data.activeSegmentationId };
+    yield { target: { segmentationId: data.activeSegmentationId } };
   }
   for (const { target } of data.overrides ?? []) {
-    if (!('toolName' in target)) yield target;
+    if (!('toolName' in target)) yield { target };
   }
 }
 
@@ -799,7 +804,9 @@ function planSettings(viewport: Viewport, commands: readonly Command[]) {
   let next: Settings = { ...store, overrides: new Map() };
   const touched = new Set<string>();
   function patch(change: TargetSettings) {
-    const { target } = change;
+    const target = change?.target;
+    if (!target || typeof target !== 'object' || Array.isArray(target))
+      throw new Error('Expected an override with a target');
     const key =
       'toolName' in target ? toolKey(target.toolName) : targetKey(target);
     if (!touched.has(key)) {
@@ -959,17 +966,6 @@ function prepareSettings(commands: readonly Command[]): Prepared {
     if (command.action === 'configure' && id && !segmentationEntry(id))
       return { ok: false, reason: 'noTarget', target: { segmentationId: id } };
     if (viewport && released(viewport)) return { ok: false, reason: 'view' };
-    // Refuse before planning any pane. A partial restore could silently
-    // replace the current presentation while losing its edit target.
-    if (command.action === 'restore' && input.identities) {
-      for (const target of snapshotTargets(input)) {
-        const entry = getEntry(target);
-        const expected = entry && input.identities[entry.key];
-        if (!expected || lifetimes.get(entry) !== expected) {
-          return { ok: false, reason: 'noTarget', target, viewport };
-        }
-      }
-    }
     const list = byViewport.get(viewport) ?? [];
     list.push(command);
     byViewport.set(viewport, list);
@@ -977,6 +973,29 @@ function prepareSettings(commands: readonly Command[]): Prepared {
   const plans = Array.from(byViewport, ([viewport, list]) =>
     planSettings(viewport, list)
   ).filter(Boolean);
+  // Planning validates the JSON shape. Check lifetimes before applying any
+  // plan so a stale reference refuses the entire batch.
+  for (const { action, input, viewport } of commands) {
+    if (action !== 'restore' || input.identities === undefined) continue;
+    const { identities } = input;
+    if (
+      !identities ||
+      typeof identities !== 'object' ||
+      Array.isArray(identities) ||
+      Object.values(identities).some((id) => typeof id !== 'string' || !id)
+    )
+      throw new Error('Expected a map of snapshot identities');
+    for (const { target, exclusion } of snapshotTargets(input)) {
+      const entry = getEntry(target);
+      const expected = identities[entry?.key ?? targetKey(target)];
+      // A pending exclusion has no item to bind at capture or restore time.
+      // A previously loaded item, even if now absent, has a saved token.
+      if (exclusion && !entry && expected === undefined) continue;
+      if (!entry || !expected || lifetimes.get(entry) !== expected) {
+        return { ok: false, reason: 'noTarget', target, viewport };
+      }
+    }
+  }
   return {
     ok: true,
     commit() {
@@ -1004,6 +1023,7 @@ function change(
   input: Patch,
   owner?: Entry
 ) {
+  if (!input) throw new Error('Expected a settings object');
   return stage(prepareSettings, {
     viewport,
     action,
@@ -1028,7 +1048,7 @@ export function snapshot(
   const { overrides, ...own } = settings(viewport);
   function save(data: Patch): DisplaySnapshot {
     const identities: Record<string, string> = {};
-    for (const target of snapshotTargets(data)) {
+    for (const { target } of snapshotTargets(data)) {
       const entry = getEntry(target);
       if (entry) identities[entry.key] = lifetime(entry);
     }

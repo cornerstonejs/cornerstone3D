@@ -1,4 +1,4 @@
-import { physicalSlabShader } from '../src/RenderingEngine/vtkClasses/physicalSlabShader';
+import { resliceShader } from '../src/RenderingEngine/vtkClasses/physicalSlabShader';
 
 // The browser test renders the one-texture path. A multi-input vtk mapper
 // instead generates a separate read for each component of the same pixel.
@@ -16,17 +16,24 @@ const fragment = `
   }
 `;
 
-it('preserves the interpolation choice for each texture of a slab', () => {
-  const shader = physicalSlabShader(fragment);
-  for (let i = 0; i < 3; i++) {
-    expect(shader).toContain(
-      `rawSample[${i}] = slabSample(volumeTexture[${i}], tc${i}, ${1 << i})[0];`
-    );
+it.each([0, 2])(
+  'preserves interpolation per input at thickness %d',
+  (thickness) => {
+    const shader = resliceShader(fragment, thickness, false);
+    for (let i = 0; i < 3; i++) {
+      expect(shader).toContain(
+        `rawSample[${i}] = sampleImage(volumeTexture[${i}], tc${i}, ${1 << i})[0];`
+      );
+    }
   }
+);
+
+it('leaves the single-slice labelmap sampler intact', () => {
+  expect(resliceShader(fragment, 0, true)).toBe(fragment);
 });
 
 it('detects a change to the vtk texture read hook', () => {
   expect(() =>
-    physicalSlabShader(fragment.replaceAll('texture(', 'other('))
+    resliceShader(fragment.replaceAll('texture(', 'other('), 1, false)
   ).toThrow('missing texture read');
 });

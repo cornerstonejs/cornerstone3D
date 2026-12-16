@@ -81,12 +81,17 @@ comment. Edits and inline review comments do not start runs.
   rendering on those phones and on iPad Pro, Galaxy M32 and Pixel 6.
   This is also the weekly suite.
 
+Both comments request the latest PR head when the revision job reads it.
+A push between the comment and that lookup can therefore change which
+commit the job builds. For a specific reviewed revision, use **Run workflow**
+on the default branch with the PR number and full SHA. The manual phone
+run refuses a SHA that no longer matches the PR head.
+
 Open **Actions → Physical mobile rendering** and find the PR number.
 Check the pinned commit in the job name before approving the device job.
 The job verifies the commenter's access and the open PR head again after
 approval. If the head changed, review the new commit and post a new
-command. To request the phone suite for a specific reviewed commit, use
-**Run workflow** on the default branch with the PR number and full SHA.
+command.
 
 The PR builds in a separate job without device credentials. The trusted
 device job serves static assets and uses one session at a time. A third
