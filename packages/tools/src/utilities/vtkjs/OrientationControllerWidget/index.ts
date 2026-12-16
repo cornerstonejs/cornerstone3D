@@ -15,10 +15,6 @@ const cs3dLogger = cornerstoneUtilities.logger.toolsLog.getLogger(
   'utilities.vtkjs.OrientationControllerWidget.index'
 );
 
-/** The engine finds the overlays of a viewport by the id `viewportId::suffix`. */
-const getOverlayRendererId = (viewportId: string) =>
-  `${viewportId}::orientation-controller`;
-
 export interface OrientationControllerConfig {
   faceColors: {
     topBottom: number[];
@@ -62,6 +58,8 @@ export interface MouseHandlersCallbacks {
 }
 
 export class vtkOrientationControllerWidget {
+  /** Unique, because two widgets can share a viewport. */
+  private overlaySuffix = `orientation-controller-${cornerstoneUtilities.uuidv4()}`;
   private actors = new Map<string, vtkActor[]>();
   private pickers = new Map<string, vtkCellPicker>();
   private overlayRenderers = new Map<string, vtkRenderer>();
@@ -228,7 +226,7 @@ export class vtkOrientationControllerWidget {
     if (renderWindow.getNumberOfLayers() < 2) {
       renderWindow.setNumberOfLayers(2);
     }
-    const overlayRendererId = getOverlayRendererId(viewportId);
+    const overlayRendererId = this.getOverlayRendererId(viewportId);
     multiRenderWindow.addRenderer({ id: overlayRendererId, viewport: vp });
     const overlayRenderer = multiRenderWindow.getRenderer(overlayRendererId);
     overlayRenderer.setLayer(1);
@@ -245,18 +243,17 @@ export class vtkOrientationControllerWidget {
     this.multiRenderWindows.set(viewportId, multiRenderWindow);
   }
 
-  private removeOverlayRenderer(viewportId: string): void {
-    const overlayRenderer = this.overlayRenderers.get(viewportId);
-    const multiRenderWindow = this.multiRenderWindows.get(viewportId);
-    const id = getOverlayRendererId(viewportId);
+  /** The engine finds the overlays of a viewport by the id `viewportId::suffix`. */
+  private getOverlayRendererId(viewportId: string): string {
+    return `${viewportId}::${this.overlaySuffix}`;
+  }
 
-    // The engine can be destroyed, or the id reused, before this cleanup runs.
-    if (
-      overlayRenderer &&
-      !multiRenderWindow.isDeleted() &&
-      multiRenderWindow.getRenderer(id) === overlayRenderer
-    ) {
-      multiRenderWindow.removeRenderer(id);
+  private removeOverlayRenderer(viewportId: string): void {
+    const multiRenderWindow = this.multiRenderWindows.get(viewportId);
+
+    // The engine can be destroyed before this cleanup runs.
+    if (multiRenderWindow && !multiRenderWindow.isDeleted()) {
+      multiRenderWindow.removeRenderer(this.getOverlayRendererId(viewportId));
     }
 
     this.overlayRenderers.delete(viewportId);
