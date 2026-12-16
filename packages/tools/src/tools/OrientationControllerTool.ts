@@ -275,7 +275,7 @@ class OrientationControllerTool extends BaseTool {
 
     if (enabledElement) {
       const { viewport } = enabledElement;
-      if ((viewport as Types.IViewport).isOrientationChangeable()) {
+      if ((viewport as Types.IViewport).isOrientationChangeable?.()) {
         this.widget.removeActorsFromViewport(
           viewportId,
           viewport as Types.IVolumeViewport
@@ -311,7 +311,7 @@ class OrientationControllerTool extends BaseTool {
 
       if (enabledElement) {
         const { viewport } = enabledElement;
-        if ((viewport as Types.IViewport).isOrientationChangeable()) {
+        if ((viewport as Types.IViewport).isOrientationChangeable?.()) {
           this.widget.removeActorsFromViewport(
             viewportId,
             viewport as Types.IVolumeViewport
@@ -359,7 +359,7 @@ class OrientationControllerTool extends BaseTool {
 
       const { viewport } = enabledElement;
 
-      if (!(viewport as Types.IViewport).isOrientationChangeable()) {
+      if (!(viewport as Types.IViewport).isOrientationChangeable?.()) {
         return;
       }
 
@@ -413,10 +413,7 @@ class OrientationControllerTool extends BaseTool {
 
     const { viewport } = enabledElement;
 
-    if (!(viewport as Types.IViewport).isOrientationChangeable()) {
-      cs3dLogger.warn(
-        'OrientationControllerTool: Viewport does not support orientation changes'
-      );
+    if (!(viewport as Types.IViewport).isOrientationChangeable?.()) {
       return;
     }
 
@@ -539,7 +536,7 @@ class OrientationControllerTool extends BaseTool {
     }
 
     const { viewport } = enabledElement;
-    if (!(viewport as Types.IViewport).isOrientationChangeable()) {
+    if (!(viewport as Types.IViewport).isOrientationChangeable?.()) {
       return;
     }
 
@@ -573,7 +570,7 @@ class OrientationControllerTool extends BaseTool {
     }
 
     const { viewport } = enabledElement;
-    if (!(viewport as Types.IViewport).isOrientationChangeable()) {
+    if (!(viewport as Types.IViewport).isOrientationChangeable?.()) {
       return;
     }
 
