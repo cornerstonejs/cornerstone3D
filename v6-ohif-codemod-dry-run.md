@@ -1,52 +1,51 @@
 # Cornerstone3D 6.0 migration checks on OHIF Viewers
 
-## 15 December 2026
+## 16 December 2026
 
-These checks used the local Cornerstone build and `codemod@1.18.7`.
-Each run used an unmodified archive of the OHIF commit shown below.
-The diagnostic count compares the input and the automatic output with
-**the same Cornerstone types**. It includes pre-existing project errors,
-including errors outside the files changed by the migration. Some steps
-do not report individual rewrites.
+Each run used a clean archive and checked the input and output against
+the same local Cornerstone types. The OHIF checkout stayed unchanged.
+No run introduced a syntax error. The checker classified no rewrite as
+incorrect on changed lines. It cannot check rendering, data retention
+or application policy.
 
-| OHIF input | Steps | Changed files | Reported rewrites | Manual sites | Review sites | Type errors before → after |
-| --- | --- | ---: | ---: | ---: | ---: | ---: |
-| `db5a0c3e5`, generic viewports | `api-names` | 4 | 7 | 296 across 26 files | 2 across 2 files | 9,845 → 9,838 |
-| `18b95bc298`, released 5.x | All eight | 37 | 23 | 561 across 67 files | 55 across 23 files | 9,656 → 9,507 |
+- **OHIF `93198eedf`, viewport display preview.** The two beta steps
+  reported 42 rewrites in 17 changed files, 47 manual sites and 10 review
+  sites. Type diagnostics went from 9,821 to 9,823. All 34 new diagnostics
+  in changed files were on untouched lines. Updating a service's return type
+  exposes old callers. Look for `getViewportDisplay` and similar wrappers,
+  then migrate visibility and style calls to `item.display.forViewport(viewport)`.
+  Use `context.forViewport` for scope, selection, queries and defaults.
+- **OHIF `db5a0c3e5`, generic viewports.** The two beta steps reported
+  three rewrites in two changed files, 300 manual sites and three review
+  sites. Diagnostics went from 9,846 to 9,843. There were no new
+  diagnostics in changed files.
+- **OHIF `18b95bc29`, released 5.x.** All eight steps reported 18
+  rewrites in 35 changed files, 567 manual sites and 56 review sites.
+  Diagnostics went from 9,657 to 9,512. Of 29 new diagnostics in changed
+  files, eight were on lines marked for manual work and 21 on untouched
+  lines.
+- **Cornerstone examples `7a6af7983`, version 5.29.5.** All eight steps
+  removed 897 of 1,363 measured legacy usages across 217 changed files.
+  The other 466 need attention. Diagnostics went from 1,381 to 692.
+  Five of the 219 new diagnostics in changed files were on changed lines,
+  all marked for manual work.
 
-Neither pass introduced a syntax error. The diagnostic classifier found
-no incorrect automatic rewrite. It cannot verify rendering, access rules
-or data retention. The [current OHIF integration plan](proposals/viewport-display/ohif-plan.md)
-uses a different revision, `93198eedf`.
+Some steps count names and others report individual rewrites. Diagnostics
+include existing project errors. The net change can conceal new failures.
+Check the full diff, follow wrappers across modules and test the result.
 
-- On `db5a0c3e5` the step introduced no new type diagnostics.
-  Tests accounted for 216 of the 296 manual sites. The viewer's
-  `SegmentationService.ts` accounted for 42. Move panel queries to
-  `display.forViewport(viewport).list('segmentation')` and move
-  selection and visibility to the same viewport before migrating
-  the consumers. In TMTV, select the reading and dimension group before
-  `generateRTSSFromAnnotations(annotations, options)`.
-- On `18b95bc298` the full migration exposed 29 new diagnostics in changed
-  files. Eight were on changed lines left for manual work. Another 18
-  were on unchanged lines that had reports. Three remained on unchanged
-  lines with no report.
-
-| Location on the migrated 5.x input | Action |
-| --- | --- |
-| `ViewportWindowLevel.tsx:93` | Narrow to a planar viewport before calling `getWindowLevelsData`. |
-| `initCineService.ts:37` | Check for a planar viewport and read its source volume in `_getVolumeFromViewport`. The retired `getAllVolumeIds` method cannot identify it. |
-| `CornerstoneViewportService.ts:985` | Type the event as `Types.EventTypes.DisplaySetsChangedEvent`. Check `detail.sourceChanged` before starting prefetch. Overlays can also trigger the event. |
-
-Run from `packages/codemods` with dependencies installed in both repositories.
+Run from `packages/codemods` with both projects' dependencies installed.
 
 ```sh
-node scripts/measure-registry.mjs --ohif /path/to/Viewers --ohif-ref db5a0c3e5395e5869d564e7a6b2f89256d70f238 --steps api-names
-node scripts/measure-registry.mjs --ohif /path/to/Viewers --ohif-ref 18b95bc298df30c0e421ecd2f0b3bd37e1120b15
+node scripts/measure-registry.mjs --ohif /path/to/Viewers --ohif-ref 93198eedf --steps settings,api-names
+node scripts/measure-registry.mjs --ohif /path/to/Viewers --ohif-ref db5a0c3e5 --steps settings,api-names
+node scripts/measure-registry.mjs --ohif /path/to/Viewers --ohif-ref 18b95bc29
+node scripts/measure-registry.mjs --ref 7a6af7983
 ```
 
-See [the migration guide](packages/docs/docs/migration-guides/6x/7-display-migration.md)
-and [the sample viewer](packages/codemods/test/viewer). The November
-results below describe earlier versions of the migration.
+See the [migration guide](packages/docs/docs/migration-guides/6x/7-display-migration.md)
+and [sample viewer](packages/codemods/test/viewer). The November results
+below refer to earlier versions of the migration.
 
 ## The run of 24 November 2026
 

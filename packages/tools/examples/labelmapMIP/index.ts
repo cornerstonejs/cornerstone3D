@@ -3,7 +3,7 @@ import { RenderingEngine, Enums, volumeLoader } from '@cornerstonejs/core';
 import * as cornerstone from '@cornerstonejs/core';
 import {
   initDemo,
-  createImageIdsAndCacheMetaData,
+  loadDemoSeries,
   setTitleAndDescription,
   addButtonToToolbar,
 } from '../../../../utils/demo/helpers';
@@ -69,11 +69,17 @@ viewportGrid.appendChild(element2);
 content.appendChild(viewportGrid);
 
 function showProjection(visible: boolean) {
-  const mip = cornerstoneTools.display.forViewport({
+  const mip = cornerstoneTools.context.forViewport({
     renderingEngineId,
     viewportId: viewportId2,
   });
-  mip.setVisible({ segmentationId }, visible);
+  cornerstoneTools.segmentation
+    .get(segmentationId)
+    .display.forViewport({
+      renderingEngineId,
+      viewportId: viewportId2,
+    })
+    .setVisible(visible);
 }
 
 addButtonToToolbar({
@@ -112,12 +118,11 @@ async function run() {
   });
 
   // Get Cornerstone imageIds for the source data and fetch metadata into RAM
-  const imageIds = await createImageIdsAndCacheMetaData({
+  const imageIds = await loadDemoSeries({
     StudyInstanceUID:
       '1.3.6.1.4.1.14519.5.2.1.7009.2403.334240657131972136850343327463',
     SeriesInstanceUID:
       '1.3.6.1.4.1.14519.5.2.1.7009.2403.879445243400782656317561081015',
-    wadoRsRoot: 'https://d33do7qe4w26qo.cloudfront.net/dicomweb',
   });
 
   // Define a volume in memory
@@ -209,17 +214,15 @@ async function run() {
     scale: [1, 2, 1],
   });
 
-  cornerstoneTools.display.forViewport(viewport1).setStyle('Labelmap', {
+  cornerstoneTools.context.forViewport(viewport1).setDefaultStyle('Labelmap', {
     fillAlpha: 0.0,
     activeSegmentOutlineWidthDelta: 3,
   });
 
-  cornerstoneTools.display
-    .forViewport(viewport2)
-    .setStyle('Labelmap', {
-      blendMode: BlendModes.LABELMAP_EDGE_PROJECTION_BLEND,
-      activeSegmentOutlineWidthDelta: 3,
-    });
+  cornerstoneTools.context.forViewport(viewport2).setDefaultStyle('Labelmap', {
+    blendMode: BlendModes.LABELMAP_EDGE_PROJECTION_BLEND,
+    activeSegmentOutlineWidthDelta: 3,
+  });
 
   // Add the segmentations to state
   segmentation.addSegmentations([
@@ -234,6 +237,11 @@ async function run() {
     },
   ]);
 
+  for (const viewport of renderingEngine.getViewports()) {
+    cornerstoneTools.context
+      .forViewport(viewport)
+      .configure({ activeSegmentationId: segmentationId });
+  }
   showProjection(false);
 
   triggerSegmentationDataModified(segmentationId);

@@ -235,7 +235,7 @@ function performLogicalOperation(operation: csToolTypes.LogicalOperation) {
   const viewport = getRenderingEngine(renderingEngineId).getViewport(
     viewportIds[0]
   );
-  const view = cornerstoneTools.display.forViewport(viewport);
+  const view = cornerstoneTools.context.forViewport(viewport);
   const segmentationId = view.activeSegmentationId;
   if (!segmentationId) return;
 
@@ -378,6 +378,11 @@ async function run() {
     },
   ]);
 
+  for (const viewport of renderingEngine.getViewports()) {
+    cornerstoneTools.context
+      .forViewport(viewport)
+      .configure({ activeSegmentationId: segmentationId });
+  }
   segmentation.segmentIndex.setActiveSegmentIndex(segmentationId, 1);
 }
 

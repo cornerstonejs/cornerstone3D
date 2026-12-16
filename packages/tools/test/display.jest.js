@@ -1,3 +1,4 @@
+import { segmentation, context } from '../src';
 import { setReadOnly } from '../src/stateManagement/records';
 import { unload } from '../src/stateManagement/unload';
 import { batch } from '../src/stateManagement/batch';
@@ -92,8 +93,8 @@ beforeEach(() => {
     displaySetRegistry.add(name, { imageIds: [name + '-1'] });
   first = pane('first');
   second = pane('second', 20);
-  left = display.forViewport(first);
-  right = display.forViewport(second);
+  left = context.forViewport(first);
+  right = context.forViewport(second);
 });
 
 afterEach(() => {
@@ -169,26 +170,45 @@ it('refuses annotation data patches that would silently transfer ownership', () 
 });
 
 it('publishes a committed placement once to the correct engine and leaves invalid and repeated writes silent', () => {
+  mask('default');
   const placements = [];
   const other = jest.fn();
   const stop = left.subscribe(() =>
     placements.push(left.inspect(liver)?.representation)
   );
   const stopOther = right.subscribe(other);
-  left.setRepresentation(liver, 'Contour');
-  left.setRepresentation({ ...liver }, 'Contour');
-  expect(() => left.setRepresentation(lesion, 'Surface')).toThrow();
-  expect(placements).toStrictEqual([undefined]);
+  segmentation
+    .get(liver.segmentationId)
+    .display.forViewport(first)
+    .setRepresentation('Contour');
+  segmentation
+    .get(liver.segmentationId)
+    .display.forViewport(first)
+    .setRepresentation('Contour');
+  expect(() =>
+    segmentation
+      .get(lesion.segmentationId)
+      .segment(lesion.segmentIndex)
+      .display.forViewport(first)
+      .setRepresentation('Surface')
+  ).toThrow();
+  expect(placements).toStrictEqual(['Contour']);
   expect(other).not.toHaveBeenCalled();
 
-  mask('default');
   expect(placements.at(-1)).toBe('Contour');
+  segmentation
+    .get('liver')
+    .display.forViewport(second)
+    .setRepresentation('Labelmap');
   expect(right.inspect(liver).representation).toBe('Labelmap');
   expect(other).toHaveBeenCalled();
   stopOther();
   stop();
   const count = placements.length;
-  left.setRepresentation(liver, null);
+  segmentation
+    .get(liver.segmentationId)
+    .display.forViewport(first)
+    .resetRepresentation();
   expect(placements).toHaveLength(count);
 });
 
@@ -218,25 +238,27 @@ it('starts with a real default collection and needs no pen configuration', () =>
   expect(right.list()).toHaveLength(0);
 });
 
-it('applies shared, group, pane and finding styles through one API', () => {
+it('applies tool, pane and object styles independently of ToolGroup membership', () => {
   annotation.state.addAnnotation(measure());
   const all = { toolName: '*' };
   const tool = { toolName: 'Length' };
   const group = { ...tool, toolGroupId: 'reading' };
   const spec = { ...group, viewport: first, annotationUID: 'liver' };
-  const original = display.getStyle(tool);
+  const original = annotation.getDefaultStyle(tool.toolName);
   expect(original.color).toBe('rgb(255, 255, 0)');
-  display.setStyle(all, { lineWidth: '2' });
-  display.setStyle(tool, { color: 'cyan' });
-  display.setStyle(group, { color: 'yellow' });
-  expect(left.getStyle(group)).toMatchObject({
-    color: 'yellow',
+  annotation.setDefaultStyle(all.toolName, { lineWidth: '2' });
+  annotation.setDefaultStyle(tool.toolName, { color: 'cyan' });
+  expect(() => left.setDefaultStyle(group, { color: 'yellow' })).toThrow(
+    /toolGroupId/
+  );
+  expect(left.getDefaultStyle(tool)).toMatchObject({
+    color: 'cyan',
     lineWidth: '2',
   });
-  expect(getStyleProperty('color', spec)).toBe('yellow');
-  left.setStyle(all, { color: 'blue' });
-  left.setStyle(tool, { lineDash: '3,2' });
-  expect(right.getStyle(tool)).toMatchObject({
+  expect(getStyleProperty('color', spec)).toBe('cyan');
+  left.setDefaultStyle(all, { color: 'blue' });
+  left.setDefaultStyle(tool, { lineDash: '3,2' });
+  expect(right.getDefaultStyle(tool)).toMatchObject({
     color: 'cyan',
     lineWidth: '2',
     lineDash: '',
@@ -244,14 +266,14 @@ it('applies shared, group, pane and finding styles through one API', () => {
   expect(getStyleProperty('color', spec)).toBe('blue');
   expect(getStyleProperty('lineDash', spec)).toBe('3,2');
   right.restore(left.snapshot());
-  expect(right.getStyle(group)).toMatchObject({
+  expect(right.getDefaultStyle(tool)).toMatchObject({
     color: 'blue',
     lineWidth: '2',
     lineDash: '3,2',
   });
   left.resetStyles();
-  expect(getStyleProperty('color', spec)).toBe('yellow');
-  display.setStyle(length, { color: 'magenta' });
+  expect(getStyleProperty('color', spec)).toBe('cyan');
+  annotation.get(length.annotationUID).display.setStyle({ color: 'magenta' });
   expect(getStyleProperty('color', spec)).toBe('magenta');
   for (const key of [
     'locked',
@@ -260,41 +282,54 @@ it('applies shared, group, pane and finding styles through one API', () => {
     'visibilityPassive',
     'readOnly',
   ]) {
-    expect(() => left.setStyle(tool, { [key]: true })).toThrow();
+    expect(() => left.setDefaultStyle(tool, { [key]: true })).toThrow();
   }
   expect(() =>
     left.restore({ overrides: [{ target: tool, visible: true }] })
   ).toThrow();
   expect(() =>
-    left.setStyle({ ...tool, ...length }, { color: 'blue' })
+    left.setDefaultStyle({ ...tool, ...length }, { color: 'blue' })
   ).toThrow();
   expect(() =>
-    left.setStyle({ toolName: '__proto__' }, { color: 'pink' })
+    left.setDefaultStyle({ toolName: '__proto__' }, { color: 'pink' })
   ).toThrow();
   display.resetStyles();
   right.resetStyles();
-  expect(right.getStyle(tool)).toEqual(original);
+  expect(right.getDefaultStyle(tool)).toEqual(original);
 });
 
 it('chooses a representation for one target and resets just that choice', () => {
   mask('default');
-  display.setRepresentation(liver, 'Contour');
-  left.setVisible(liver, false);
-  left.setRepresentation(liver, 'Labelmap');
+  segmentation.get(liver.segmentationId).display.setRepresentation('Contour');
+  segmentation
+    .get(liver.segmentationId)
+    .display.forViewport(first)
+    .setVisible(false);
+  segmentation
+    .get(liver.segmentationId)
+    .display.forViewport(first)
+    .setRepresentation('Labelmap');
   expect(left.inspect(liver)).toMatchObject({
     representation: 'Labelmap',
     eye: false,
   });
   expect(right.inspect(liver).representation).toBe('Contour');
-  left.setRepresentation(liver, null);
+  segmentation
+    .get(liver.segmentationId)
+    .display.forViewport(first)
+    .resetRepresentation();
   expect(left.inspect(liver)).toMatchObject({
     representation: 'Contour',
     eye: false,
   });
-  expect(() => left.setRepresentation(lesion, 'Contour')).toThrow(
-    /segmentation/
-  );
-  display.setRepresentation(liver, null);
+  expect(() =>
+    segmentation
+      .get(lesion.segmentationId)
+      .segment(lesion.segmentIndex)
+      .display.forViewport(first)
+      .setRepresentation('Contour')
+  ).toThrow(/setRepresentation/);
+  segmentation.get(liver.segmentationId).display.resetRepresentation();
   expect(left.inspect(liver)).toMatchObject({
     representation: 'Labelmap',
     eye: false,
@@ -338,8 +373,20 @@ it('keeps eyes and identities distinct across kinds, ancestors, engines and repl
   mask();
   for (const pane of [left, right])
     pane.configure({ collections: { A: 'edit' } });
-  left.setVisible([length, liver, vessel, lesion], false);
-  left.setVisible([liver, lesion], true);
+  batch(() =>
+    [
+      annotation.get(length.annotationUID),
+      segmentation.get(liver.segmentationId),
+      segmentation.get(vessel.segmentationId).segment(vessel.segmentIndex),
+      segmentation.get(lesion.segmentationId).segment(lesion.segmentIndex),
+    ].forEach((item) => item.display.forViewport(first).setVisible(false))
+  );
+  batch(() =>
+    [
+      segmentation.get(liver.segmentationId),
+      segmentation.get(lesion.segmentationId).segment(lesion.segmentIndex),
+    ].forEach((item) => item.display.forViewport(first).setVisible(true))
+  );
   expect(
     [length, liver, vessel, lesion].map((t) => left.inspect(t).eye)
   ).toEqual([false, true, false, true]);
@@ -349,7 +396,10 @@ it('keeps eyes and identities distinct across kinds, ancestors, engines and repl
     eligible: true,
     wouldDraw: false,
   });
-  left.setVisible(liver, false);
+  segmentation
+    .get(liver.segmentationId)
+    .display.forViewport(first)
+    .setVisible(false);
   expect(left.inspect(lesion)).toMatchObject({ eye: true, visible: false });
   annotation.state.removeAnnotation('liver');
   annotation.state.addAnnotation(measure(), readerA);
@@ -374,9 +424,14 @@ it('applies only valid patches and copies settings by value', () => {
   ).toThrow();
   expect(() => left.configure({ collectons: {} })).toThrow();
   expect(() =>
-    left.setVisible([{ ...length }, { ...length, ...liver }], false)
+    left.restore({
+      overrides: [
+        { target: length, visible: false },
+        { target: { ...length, ...liver }, visible: false },
+      ],
+    })
   ).toThrow();
-  expect(() => display.forViewport('axial')).toThrow();
+  expect(() => context.forViewport('axial')).toThrow();
   expect(left.snapshot()).toEqual({
     collections: { A: 'edit' },
     scope: { annotation: { displaySet: 'same' }, segmentation: {} },
@@ -394,16 +449,39 @@ it('renders highlights locally, never serializes them and preserves style edits 
   mask();
   const render = (pane) =>
     styleFor(pane, getEntry(lesion), 'Labelmap').fillAlpha;
-  display.setStyle(lesion, { fillAlpha: 0.3 }, 'Labelmap');
+  segmentation
+    .get(lesion.segmentationId)
+    .segment(lesion.segmentIndex)
+    .display.setStyle({ fillAlpha: 0.3 }, 'Labelmap');
   const saved = left.snapshot('effective');
-  expect(left.setHighlight(lesion, { fillAlpha: 0.8 })).toBe(true);
+  expect(
+    segmentation
+      .get(lesion.segmentationId)
+      .segment(lesion.segmentIndex)
+      .display.forViewport(first)
+      .setHighlight({ fillAlpha: 0.8 })
+  ).toBe(true);
   expect(render(first)).toBe(0.8);
   expect(render(second)).toBe(0.3);
   expect(left.snapshot('effective')).toEqual(saved);
-  expect(left.getStyle(lesion, 'Labelmap').fillAlpha).toBe(0.3);
-  left.setStyle(lesion, { fillAlpha: 0.5 }, 'Labelmap');
+  expect(
+    segmentation
+      .get(lesion.segmentationId)
+      .segment(lesion.segmentIndex)
+      .display.forViewport(first)
+      .getStyle('Labelmap').fillAlpha
+  ).toBe(0.3);
+  segmentation
+    .get(lesion.segmentationId)
+    .segment(lesion.segmentIndex)
+    .display.forViewport(first)
+    .setStyle({ fillAlpha: 0.5 }, 'Labelmap');
   expect(render(first)).toBe(0.8);
-  left.setHighlight(lesion, null);
+  segmentation
+    .get(lesion.segmentationId)
+    .segment(lesion.segmentIndex)
+    .display.forViewport(first)
+    .setHighlight(null);
   expect(render(first)).toBe(0.5);
   expect(render(second)).toBe(0.3);
 });
@@ -415,13 +493,31 @@ it('copies effective choices including inherited styles, independent of access p
     activeSegmentationId: 'liver',
     renderInactiveSegmentations: false,
   });
-  display.setStyle(liver, { fillAlpha: 0.25 });
-  left.setStyle(lesion, { color: [14, 15, 16] });
-  left.setVisible(vessel, false);
+  segmentation.get(liver.segmentationId).display.setStyle({ fillAlpha: 0.25 });
+  segmentation
+    .get(lesion.segmentationId)
+    .segment(lesion.segmentIndex)
+    .display.forViewport(first)
+    .setStyle({ color: [14, 15, 16] });
+  segmentation
+    .get(vessel.segmentationId)
+    .segment(vessel.segmentIndex)
+    .display.forViewport(first)
+    .setVisible(false);
   right.restore(left.snapshot('effective'));
-  left.setVisible(vessel, true);
+  segmentation
+    .get(vessel.segmentationId)
+    .segment(vessel.segmentIndex)
+    .display.forViewport(first)
+    .setVisible(true);
   expect(right.inspect(vessel).eye).toBe(false);
-  expect(right.getStyle(lesion)).toEqual({
+  expect(
+    segmentation
+      .get(lesion.segmentationId)
+      .segment(lesion.segmentIndex)
+      .display.forViewport(second)
+      .getStyle()
+  ).toEqual({
     color: [14, 15, 16],
     fillAlpha: 0.25,
   });
@@ -436,8 +532,11 @@ it('copies effective choices including inherited styles, independent of access p
 it('reads shared eyes and protection without pretending a viewport can draw the item', () => {
   expect(display.inspect(length)).toBeUndefined();
   annotation.state.addAnnotation(measure());
-  display.setVisible(length, false);
-  left.setVisible(length, true);
+  annotation.get(length.annotationUID).display.setVisible(false);
+  annotation
+    .get(length.annotationUID)
+    .display.forViewport(first)
+    .setVisible(true);
   setReadOnly({ collectionId: 'default' }, true);
   expect(display.inspect(length)).toEqual({
     target: length,
@@ -458,7 +557,11 @@ it('expires a worker result when its target changes, even after undo or ID reuse
   mask('default');
   expect(absent()).toBe(false);
   const ready = captureRevision(lesion);
-  left.setVisible(lesion, false);
+  segmentation
+    .get(lesion.segmentationId)
+    .segment(lesion.segmentIndex)
+    .display.forViewport(first)
+    .setVisible(false);
   expect(ready()).toBe(true);
   liveSegmentation(liver.segmentationId)?.lock();
   expect(ready()).toBe(false);
@@ -587,7 +690,7 @@ it('retains the selector when saving an empty read and validates a restore befor
 });
 
 it('checks all keys on a single source, guards frames and fails closed after disposal', () => {
-  const fusion = display.forViewport(pane('fusion', 10, ['CT', 'PET']));
+  const fusion = context.forViewport(pane('fusion', 10, ['CT', 'PET']));
   annotation.state.addAnnotation(measure('liver', { displaySetId: 'MR' }));
   const releaseA = display.addScopeKey(
     'a',
@@ -633,7 +736,7 @@ it('keeps a hydrated report in scope after scrolling a stack populated at mount'
     wouldDraw: false,
     position: 'otherSlice',
   });
-  const other = display.forViewport(pane('other', 10, ['CT']));
+  const other = context.forViewport(pane('other', 10, ['CT']));
   expect(other.inspect(length).reason).toBe('scope');
 });
 
@@ -647,7 +750,7 @@ it('resolves a restored measurement by its frame even when the loader changed', 
     })
   );
   expect(left.inspect(length).eligible).toBe(true);
-  const ct = display.forViewport(pane('ct', 10, ['CT']));
+  const ct = context.forViewport(pane('ct', 10, ['CT']));
   expect(ct.inspect(length).reason).toBe('scope');
 });
 
@@ -721,7 +824,7 @@ it('keeps a slide without a frame with its images when copied to another pane', 
       FrameOfReferenceUID: 'local-1',
     })
   );
-  expect(display.forViewport(slide).inspect(length).eligible).toBe(true);
+  expect(context.forViewport(slide).inspect(length).eligible).toBe(true);
 });
 
 it('requires known values on both sides of a custom equality rule', () => {
@@ -730,8 +833,8 @@ it('requires known values on both sides of a custom equality rule', () => {
     'phase',
     ({ displaySetId }) => ({ PET: 'systole', MR: 'diastole' })[displaySetId]
   );
-  const combined = display.forViewport(pane('fusion', 10, ['CT', 'PET']));
-  const plain = display.forViewport(pane('static', 10, ['CT']));
+  const combined = context.forViewport(pane('fusion', 10, ['CT', 'PET']));
+  const plain = context.forViewport(pane('static', 10, ['CT']));
   for (const view of [combined, plain])
     view.configure({ scope: { annotation: { phase: 'same' } } });
   expect(combined.inspect(length).reason).toBe('scope');
@@ -744,7 +847,7 @@ it('requires known values on both sides of a custom equality rule', () => {
 });
 
 it('never borrows a static fusion partner to pass the dimension-group check', () => {
-  const fusion = display.forViewport(pane('fusion', 20, ['CT', 'PET']));
+  const fusion = context.forViewport(pane('fusion', 20, ['CT', 'PET']));
   annotation.state.addAnnotation(measure());
   fusion.configure({ scope: { annotation: { dimensionGroup: 'same' } } });
   expect(fusion.inspect(length).reason).toBe('scope');
@@ -769,6 +872,7 @@ it('does not let an old cleanup remove a new scope registration', () => {
 });
 
 it('releases the current panel after the previous panel unsubscribes twice', () => {
+  annotation.state.addAnnotation(measure());
   const stop = left.subscribe(jest.fn());
   stop();
   const refresh = jest.fn();
@@ -776,7 +880,7 @@ it('releases the current panel after the previous panel unsubscribes twice', () 
   try {
     stop();
     releaseDisplay(first);
-    display.setVisible(length, false);
+    annotation.get(length.annotationUID).display.setVisible(false);
     expect(refresh).not.toHaveBeenCalled();
   } finally {
     dispose();
@@ -784,11 +888,15 @@ it('releases the current panel after the previous panel unsubscribes twice', () 
 });
 
 it('refreshes shared readers for new data from another engine and keeps local eyes local', () => {
+  annotation.state.addAnnotation(measure());
   const page = jest.fn();
   const other = jest.fn();
   const stop = display.subscribe(page);
   const stopOther = right.subscribe(other);
-  left.setVisible(length, false);
+  annotation
+    .get(length.annotationUID)
+    .display.forViewport(first)
+    .setVisible(false);
   expect(other).not.toHaveBeenCalled();
   expect(page).not.toHaveBeenCalled();
   utilities.triggerEvent(eventTarget, Events.ANNOTATION_MODIFIED, {
@@ -804,7 +912,7 @@ it('refreshes shared readers for new data from another engine and keeps local ey
   });
   expect(page.mock.calls[0][0]).toBe(other.mock.calls[0][0]);
   stop();
-  display.setStyle(length, { color: 'green' });
+  annotation.get(length.annotationUID).display.setStyle({ color: 'green' });
   expect(other).toHaveBeenCalledTimes(2);
   expect(page).toHaveBeenCalledTimes(1);
   stopOther();
@@ -816,6 +924,7 @@ it('resolves a mask once per refresh across its segment rows and its active choi
   try {
     mask('default');
     left.configure({
+      activeSegmentationId: 'liver',
       scope: { segmentation: { visit: 'same' } },
       renderInactiveSegmentations: false,
     });
@@ -841,7 +950,7 @@ it('builds one position check per panel refresh and agrees with individual inspe
     measure('last', { sliceIndex: 9 }),
   ];
   annotation.state.addAnnotations(examples);
-  left.setVisible({ annotationUID: 'last' }, false);
+  annotation.get('last').display.forViewport(first).setVisible(false);
   const rows = left.list('annotation');
   expect(position).toHaveBeenCalledTimes(1);
   expect(rows.map((row) => row.position)).toEqual([
@@ -858,7 +967,10 @@ it('distinguishes a hidden eye from a different slice and releases subscriptions
   annotation.state.addAnnotation(measure('liver', { sliceIndex: 1 }));
   const refresh = jest.fn();
   const unsubscribe = left.subscribe(refresh);
-  right.setVisible(length, false);
+  annotation
+    .get(length.annotationUID)
+    .display.forViewport(second)
+    .setVisible(false);
   expect(refresh).not.toHaveBeenCalled();
   expect(left.inspect(length)).toMatchObject({
     eligible: true,
@@ -866,14 +978,20 @@ it('distinguishes a hidden eye from a different slice and releases subscriptions
     wouldDraw: false,
     position: 'otherSlice',
   });
-  left.setVisible(length, false);
+  annotation
+    .get(length.annotationUID)
+    .display.forViewport(first)
+    .setVisible(false);
   expect(refresh).toHaveBeenCalledTimes(1);
   unsubscribe();
-  left.setVisible(length, true);
+  annotation
+    .get(length.annotationUID)
+    .display.forViewport(first)
+    .setVisible(true);
   expect(refresh).toHaveBeenCalledTimes(1);
   left.subscribe(refresh);
   releaseDisplay(first);
-  display.setVisible(length, false);
+  annotation.get(length.annotationUID).display.setVisible(false);
   expect(refresh).toHaveBeenCalledTimes(1);
   expect(() => left.restore({})).toThrow();
 });
@@ -977,7 +1095,10 @@ describe('real edit history', () => {
     expect(history.undo()).toBe(true);
     expect(record.data.label).toBe('liver');
     expect(history.redo()).toBe(true);
-    left.setVisible(length, false);
+    annotation
+      .get(length.annotationUID)
+      .display.forViewport(first)
+      .setVisible(false);
     annotation.state.removeAnnotation('liver', { recordHistory: true });
     expect(left.inspect(length)).toBeUndefined();
     setReadOnly({ collectionId: 'default' }, true);
@@ -1423,7 +1544,10 @@ describe('annotation families and unload', () => {
     expect(annotation.state.getParentAnnotation(hole)).toBe(parent);
     expect(left.check('edit', child).reason).toBe('readOnly');
     setReadOnly(root, false);
-    left.setVisible(root, false);
+    annotation
+      .get(root.annotationUID)
+      .display.forViewport(first)
+      .setVisible(false);
     expect(left.inspect(child).visible).toBe(false);
     annotation.state.removeAnnotation('parent', { recordHistory: true });
     expect(annotation.state.getAllAnnotations()).toHaveLength(0);
@@ -1533,48 +1657,112 @@ describe('annotation families and unload', () => {
 it('inherits live defaults by representation, independent of pane and target eyes', () => {
   mask();
   left.configure({ collections: { A: 'edit' } });
-  display.setStyle('Labelmap', { fillAlpha: 0.44 });
-  display.setStyle(lesion, { outlineWidth: 6 }, 'Contour');
-  left.setStyle('Labelmap', { renderFill: false });
-  left.setStyle(liver, { outlineWidth: 10 }, 'Labelmap');
-  left.setStyle(lesion, { outlineOpacity: 0.25 }, 'Labelmap');
-  display.setStyle('Labelmap', { fillAlpha: 0.65 });
-  expect(left.getStyle(lesion, 'Labelmap')).toMatchObject({
+  segmentation.setDefaultStyle('Labelmap', { fillAlpha: 0.44 });
+  segmentation
+    .get(lesion.segmentationId)
+    .segment(lesion.segmentIndex)
+    .display.setStyle({ outlineWidth: 6 }, 'Contour');
+  left.setDefaultStyle('Labelmap', { renderFill: false });
+  segmentation
+    .get(liver.segmentationId)
+    .display.forViewport(first)
+    .setStyle({ outlineWidth: 10 }, 'Labelmap');
+  segmentation
+    .get(lesion.segmentationId)
+    .segment(lesion.segmentIndex)
+    .display.forViewport(first)
+    .setStyle({ outlineOpacity: 0.25 }, 'Labelmap');
+  segmentation.setDefaultStyle('Labelmap', { fillAlpha: 0.65 });
+  expect(
+    segmentation
+      .get(lesion.segmentationId)
+      .segment(lesion.segmentIndex)
+      .display.forViewport(first)
+      .getStyle('Labelmap')
+  ).toMatchObject({
     fillAlpha: 0.65,
     outlineWidth: 10,
     renderFill: false,
     outlineOpacity: 0.25,
   });
-  expect(right.getStyle(lesion, 'Labelmap')).toMatchObject({
+  expect(
+    segmentation
+      .get(lesion.segmentationId)
+      .segment(lesion.segmentIndex)
+      .display.forViewport(second)
+      .getStyle('Labelmap')
+  ).toMatchObject({
     fillAlpha: 0.65,
     outlineWidth: 3,
     renderFill: true,
     outlineOpacity: 1,
   });
-  expect(left.getStyle(lesion, 'Contour')).toMatchObject({
+  expect(
+    segmentation
+      .get(lesion.segmentationId)
+      .segment(lesion.segmentIndex)
+      .display.forViewport(first)
+      .getStyle('Contour')
+  ).toMatchObject({
     outlineWidth: 6,
     renderFill: true,
   });
   right.restore(left.snapshot('effective'));
-  expect(right.getStyle(lesion, 'Labelmap')).toEqual(
-    left.getStyle(lesion, 'Labelmap')
+  expect(
+    segmentation
+      .get(lesion.segmentationId)
+      .segment(lesion.segmentIndex)
+      .display.forViewport(second)
+      .getStyle('Labelmap')
+  ).toEqual(
+    segmentation
+      .get(lesion.segmentationId)
+      .segment(lesion.segmentIndex)
+      .display.forViewport(first)
+      .getStyle('Labelmap')
   );
-  left.setStyle(lesion, null, 'Labelmap');
-  expect(left.getStyle(lesion, 'Labelmap').outlineOpacity).toBe(1);
-  left.setVisible(lesion, false);
+  segmentation
+    .get(lesion.segmentationId)
+    .segment(lesion.segmentIndex)
+    .display.forViewport(first)
+    .resetStyle(undefined, 'Labelmap');
+  expect(
+    segmentation
+      .get(lesion.segmentationId)
+      .segment(lesion.segmentIndex)
+      .display.forViewport(first)
+      .getStyle('Labelmap').outlineOpacity
+  ).toBe(1);
+  segmentation
+    .get(lesion.segmentationId)
+    .segment(lesion.segmentIndex)
+    .display.forViewport(first)
+    .setVisible(false);
   left.resetStyles();
-  expect(left.getStyle(lesion, 'Labelmap')).toEqual(
-    display.getStyle('Labelmap')
-  );
+  expect(
+    segmentation
+      .get(lesion.segmentationId)
+      .segment(lesion.segmentIndex)
+      .display.forViewport(first)
+      .getStyle('Labelmap')
+  ).toEqual(segmentation.getDefaultStyle('Labelmap'));
   expect(left.inspect(lesion).eye).toBe(false);
   expect(left.collections).toEqual({ A: 'edit' });
-  expect(right.getStyle(lesion, 'Labelmap').outlineOpacity).toBe(0.25);
-  expect(() => right.setStyle('Contour', { readOnly: true })).toThrow();
-  expect(() => right.setStyle('Unknown', {})).toThrow();
+  expect(
+    segmentation
+      .get(lesion.segmentationId)
+      .segment(lesion.segmentIndex)
+      .display.forViewport(second)
+      .getStyle('Labelmap').outlineOpacity
+  ).toBe(0.25);
+  expect(() => right.setDefaultStyle('Contour', { readOnly: true })).toThrow();
+  expect(() => right.setDefaultStyle('Unknown', {})).toThrow();
 });
 
 it('allows explicit active and inactive settings to change after binding', () => {
   mask('default');
+  expect(left.activeSegmentationId).toBeUndefined();
+  left.configure({ activeSegmentationId: 'liver' });
   expect(left.activeSegmentationId).toBe('liver');
   left.configure({
     renderInactiveSegmentations: false,
@@ -1732,17 +1920,26 @@ it('reports a changed representation once per pane and ignores a repeated choice
   const offA = left.subscribe(a),
     offB = right.subscribe(b);
   try {
-    left.setRepresentation(liver, 'Contour');
+    segmentation
+      .get(liver.segmentationId)
+      .display.forViewport(first)
+      .setRepresentation('Contour');
     expect(a).toHaveBeenCalledTimes(1);
     expect(b).not.toHaveBeenCalled();
-    left.setRepresentation(liver, 'Contour');
+    segmentation
+      .get(liver.segmentationId)
+      .display.forViewport(first)
+      .setRepresentation('Contour');
     expect(a).toHaveBeenCalledTimes(1);
-    right.setRepresentation(liver, 'Contour');
+    segmentation
+      .get(liver.segmentationId)
+      .display.forViewport(second)
+      .setRepresentation('Contour');
     expect(a).toHaveBeenCalledTimes(1);
     expect(b).toHaveBeenCalledTimes(1);
     expect(left.inspect({ segmentationId: 'missing' })).toBeUndefined();
     expect(() =>
-      display.forViewport({ renderingEngineId: 'absent', viewportId: 'absent' })
+      context.forViewport({ renderingEngineId: 'absent', viewportId: 'absent' })
     ).toThrow();
     expect(a).toHaveBeenCalledTimes(1);
   } finally {
@@ -1939,6 +2136,25 @@ describe('threshold ROI slice ranges', () => {
         shape === 'Circle' ? [9, 1] : [8, 8]
       );
       expect(change(8, 10)).toBe(false);
+      for (const mutate of [
+        () => change(7, 11),
+        () => history.undo(),
+        () => history.clear(),
+      ]) {
+        expect(() =>
+          batch(() => {
+            liveAnnotation('liver').lock();
+            try {
+              mutate();
+            } catch {
+              /* must still abort this batch */
+            }
+          })
+        ).toThrow(/batch/);
+        expect(liveAnnotation('liver').isLocked).toBe(false);
+        expect(data.endCoordinate).toBe(10);
+        expect(history.canUndo).toBe(true);
+      }
       expect(history.undo()).toBe(true);
       expect(data.startCoordinate).toBe(2);
       expect(data.endCoordinate).toBe(6);

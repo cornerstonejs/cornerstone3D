@@ -7,6 +7,14 @@ import {
 import { liveContour, type LiveContour } from './annotation/liveContour';
 import { check, checkData } from '../display/evaluation';
 import { released } from '../display/lifetime';
+import { itemDisplay } from '../display/itemDisplay';
+import type {
+  ItemDisplay,
+  AnnotationTarget,
+  SegmentationTarget,
+  SegmentTarget,
+  CollectionTarget,
+} from '../display/types';
 import { Events } from '../enums';
 import { stage, publish, type Prepared } from './batch';
 import {
@@ -33,11 +41,19 @@ export interface Lockable {
   lock(): boolean;
   unlock(): boolean;
 }
+export interface LiveCollection extends Lockable {
+  readonly display: ItemDisplay<CollectionTarget>;
+}
 export interface LiveAnnotation extends Lockable {
+  readonly display: ItemDisplay<AnnotationTarget>;
   readonly contour?: LiveContour;
 }
+export interface LiveSegment extends Lockable {
+  readonly display: ItemDisplay<SegmentTarget>;
+}
 export interface LiveSegmentation extends Lockable {
-  segment(index: number): Lockable | undefined;
+  readonly display: ItemDisplay<SegmentationTarget>;
+  segment(index: number): LiveSegment | undefined;
 }
 
 type Change = { entry: Entry; locked: boolean };
@@ -118,11 +134,13 @@ function prepareLocks(
         throw new Error('Conflicting locks on parent and child');
       covered = true;
     }
-    if (covered) continue;
+    // Locking a parent covers its children without creating extra direct
+    // locks. An explicit unlock must also clear each named direct lock.
+    if (covered && locked) continue;
     const { target } = entry;
     const result = viewport
-      ? check(viewport, 'lock', target)
-      : checkData('lock', target);
+      ? check(viewport, 'lock', target, choices)
+      : checkData('lock', target, choices);
     if ('reason' in result) return { ok: false, reason: result.reason, target };
     if (entry.locked !== locked) changes.push({ entry, locked });
   }
@@ -160,29 +178,39 @@ function live(entry?: Entry): Lockable | undefined {
     lock: () => stage(prepareLocks, { entry, locked: true }),
     unlock: () => stage(prepareLocks, { entry, locked: false }),
   };
+  // Most callers only ask for locks. Do not allocate a display until first use.
+  let display: ReturnType<typeof itemDisplay>;
+  Object.defineProperty(handle, 'display', {
+    get: () => (display ??= itemDisplay(entry)),
+  });
   if (entry.target.annotationUID)
     Object.defineProperty(handle, 'contour', {
       get: () => (isCurrent(entry) ? liveContour(entry) : undefined),
     });
   const { segmentationId, segmentIndex } = entry.target;
   if (segmentationId && !segmentIndex) {
-    (handle as LiveSegmentation).segment = (index) =>
-      isCurrent(entry) && index !== undefined
-        ? live(getEntry({ segmentationId, segmentIndex: index }))
+    (handle as LiveSegmentation).segment = (index) => {
+      if (!Number.isSafeInteger(index) || index < 1)
+        throw new RangeError('Segment index must be a positive integer');
+      return isCurrent(entry)
+        ? (live(getEntry({ segmentationId, segmentIndex: index })) as
+            | LiveSegment
+            | undefined)
         : undefined;
+    };
   }
   handles.set(entry, dependOn(Object.freeze(handle), [entry]));
   return handle;
 }
 
 export function liveAnnotation(uid: string): LiveAnnotation | undefined {
-  return live(annotationEntry(assertId(uid)));
+  return live(annotationEntry(assertId(uid))) as LiveAnnotation | undefined;
 }
 export function liveSegmentation(id: string): LiveSegmentation | undefined {
   return live(segmentationEntry(assertId(id))) as LiveSegmentation | undefined;
 }
 export const collections = {
-  get(collectionId: string): Lockable | undefined {
-    return live(getEntry({ collectionId }));
+  get(collectionId: string): LiveCollection | undefined {
+    return live(getEntry({ collectionId })) as LiveCollection | undefined;
   },
 };

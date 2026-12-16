@@ -378,7 +378,7 @@ test.describe('WebGL context loss', () => {
     page,
   }) => {
     await openExample(page, VOLUME_EXAMPLE, VOLUME_VIEWPORT_IDS, 'cpu-gpu', {
-      sliceFirst: '1',
+      textureMode: 'auto',
     });
 
     await expectPictureBackAfterContextLoss(
@@ -396,7 +396,7 @@ test.describe('WebGL context loss', () => {
       VOLUME_EXAMPLE,
       VOLUME_VIEWPORT_IDS,
       'gpuVolume-gpu',
-      { sliceFirst: '0' }
+      { textureMode: '3d' }
     );
 
     await expectPictureBackAfterContextLoss(

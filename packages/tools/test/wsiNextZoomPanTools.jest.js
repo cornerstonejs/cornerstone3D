@@ -180,7 +180,9 @@ describe('Zoom and pan tools on a direct next whole slide viewport', () => {
     tool.touchDragCallback({
       detail: {
         element,
-        currentPointsList: [{}, {}],
+        lastPointsList: [{ canvas: [160, 150] }, { canvas: [240, 150] }],
+        lastPoints: { canvas: start },
+        currentPointsList: [{ canvas: [167, 146] }, { canvas: [253, 146] }],
         currentPoints: { world },
         deltaDistance: { canvas: 6 },
         deltaPoints: { world: [1, 1, 0], canvas: [10, -4] },
@@ -188,10 +190,7 @@ describe('Zoom and pan tools on a direct next whole slide viewport', () => {
       },
     });
 
-    expect(zoomPanOf(viewport).zoom).toBeCloseTo(
-      zoomAfterDrag / (1 - (6 * 5) / HEIGHT),
-      6
-    );
+    expect(zoomPanOf(viewport).zoom).toBeCloseTo(zoomAfterDrag * (86 / 80), 6);
     expectClose(viewport.worldToCanvas(world), [start[0] + 10, start[1] - 4]);
   });
 

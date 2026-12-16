@@ -97,11 +97,9 @@ function getSegmentsVisibilityState() {
 }
 
 function updateSegmentationConfig(config) {
-  cornerstoneTools.display.setStyle(
-    { segmentationId },
-    config,
-    csToolsEnums.SegmentationRepresentations.Contour
-  );
+  cornerstoneTools.segmentation
+    .get(segmentationId)
+    .display.setStyle(config, csToolsEnums.SegmentationRepresentations.Contour);
 }
 
 // ============================= //
@@ -153,9 +151,10 @@ addToggleButtonToToolbar({
   onClick: function (toggle) {
     const segmentsVisibility = getSegmentsVisibilityState();
 
-    cornerstoneTools.display
-      .forViewport({ renderingEngineId, viewportId })
-      .setVisible({ segmentationId }, !toggle);
+    cornerstoneTools.segmentation
+      .get(segmentationId)
+      .display.forViewport({ renderingEngineId, viewportId })
+      .setVisible(!toggle);
 
     segmentsVisibility.fill(!toggle);
   },
@@ -167,12 +166,11 @@ addButtonToToolbar({
     const segmentsVisibility = getSegmentsVisibilityState();
     const visible = !segmentsVisibility[activeSegmentIndex];
 
-    cornerstoneTools.display
-      .forViewport({ renderingEngineId, viewportId })
-      .setVisible(
-        { segmentationId, segmentIndex: activeSegmentIndex },
-        visible
-      );
+    cornerstoneTools.segmentation
+      .get(segmentationId)
+      .segment(activeSegmentIndex)
+      .display.forViewport({ renderingEngineId, viewportId })
+      .setVisible(visible);
 
     segmentsVisibility[activeSegmentIndex] = visible;
   },
@@ -341,7 +339,7 @@ async function run() {
   // Store the segmentation representation that was just created
 
   // Make the segmentation created as the active one
-  cornerstoneTools.display
+  cornerstoneTools.context
     .forViewport({ renderingEngineId, viewportId })
     .configure({ activeSegmentationId: segmentationId });
 

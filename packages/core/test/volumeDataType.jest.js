@@ -38,7 +38,10 @@ jest.mock('../src/utilities/makeVolumeMetadata', () => ({
 }));
 jest.mock('../src/utilities/getScalingParameters', () => ({
   __esModule: true,
-  default: () => ({ modality: 'CT', ...mockRescale }),
+  default: (id) => ({
+    modality: 'CT',
+    ...(typeof mockRescale === 'function' ? mockRescale(id) : mockRescale),
+  }),
 }));
 
 import { describe, it, expect } from '@jest/globals';
@@ -63,11 +66,33 @@ function dataType(
 describe('volume data type from the scaled stored range', () => {
   it('keeps the 16-bit types of common CT and MR', () => {
     expect(dataType(16, 12, 0, 1, -1024)).toBe('Int16Array');
-    expect(dataType(16, 16, 1, 1, -1024)).toBe('Int16Array');
+    expect(dataType(16, 16, 1, 1, 0)).toBe('Int16Array');
+    expect(dataType(16, 16, 1, 1, -1024)).toBe('Float32Array');
+    expect(dataType(16, 16, 0, -1, 65535)).toBe('Uint16Array');
     expect(dataType(16, 12, 0, 1, 0)).toBe('Uint16Array');
     expect(dataType(8, 8, 0, 1, 0)).toBe('Uint8Array');
   });
 
+  it.each([0, 1, 2, 3, 4, 5, 6])(
+    'retains the fractional values of frame %i regardless of its position',
+    (selected) => {
+      mockHeader = {
+        BitsAllocated: 16,
+        BitsStored: 12,
+        PixelRepresentation: 0,
+      };
+      mockRescale = (id) => ({
+        rescaleSlope: Number(id) === selected ? 0.25 : 1,
+        rescaleIntercept: 0,
+      });
+      expect(
+        generateVolumePropsFromImageIds(
+          ['0', '1', '2', '3', '4', '5', '6'],
+          'test'
+        ).dataType
+      ).toBe('Float32Array');
+    }
+  );
   it('does not wrap a slope above 1', () => {
     expect(dataType(16, 12, 0, 10, -1024)).toBe('Float32Array');
     expect(dataType(16, 12, 0, 20, 0)).toBe('Float32Array');

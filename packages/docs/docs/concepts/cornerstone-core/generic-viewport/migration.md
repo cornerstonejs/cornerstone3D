@@ -359,23 +359,25 @@ targetViewport.render();
 ## Segmentations
 
 In 5.x, applications attached representations to viewports explicitly.
-In 6.0, add the data once with `segmentation.addSegmentations`.
-Each compatible viewport displays the segmentation. For a planar volume
-slice you can request slice rendering through the view.
+In 6.0, add the data once with `segmentation.addSegmentations`. Each
+eligible pane displays it according to scope. To change one pane, get
+the object's display for that viewport.
 
 ```ts
-import { display } from '@cornerstonejs/tools';
+import { context, segmentation } from '@cornerstonejs/tools';
 
-display.forViewport(viewport).setStyle(
-  { segmentationId },
-  { useSliceRendering: true },
-  'Labelmap'
-);
+const mask = segmentation.get(segmentationId);
+if (!mask) throw new Error('Unknown segmentation');
+const local = mask.display.forViewport(viewport);
+local.setRepresentation('Labelmap');
+local.setStyle({ fillAlpha: 0.3 }, 'Labelmap');
+context.forViewport(viewport).configure({ activeSegmentationId: segmentationId });
 ```
 
-With `useSliceRendering`, the labelmap representation is projected through the
-image/slice overlay path. It follows the source view state as an overlay
-binding, instead of requiring a separate volume-rendering overlay path.
+Remove any `useSliceRendering` setting. Cornerstone chooses the overlay
+rendering path. Hide with `local.setVisible(false)` and return to the
+shared eye with `local.resetVisibility()`. To remove an item from a
+presentation, use [scope exclusions](../../../migration-guides/6x/6-display-layer.md).
 
 ## Recommended Migration Order
 
@@ -388,5 +390,5 @@ binding, instead of requiring a separate volume-rendering overlay path.
    `setDisplaySetAppearance(displaySetId, ...)`.
 5. Replace clean-code camera patches with view state, viewport projection, pan,
    zoom, and view reference APIs.
-6. Enable `useSliceRendering` for labelmap segmentation overlays that should
-   render through the slice path.
+6. Add the segmentation once. Set the active segmentation in each pane
+   where you want to edit it.

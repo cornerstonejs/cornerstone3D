@@ -145,14 +145,11 @@ async function run() {
     ],
   });
 
-  // Get Cornerstone imageIds and fetch metadata into RAM
-
   // Instantiate a rendering engine
   const renderingEngineId = 'myRenderingEngine';
   renderingEngine = new RenderingEngine(renderingEngineId);
 
-  // Create a stack viewport
-  const viewportId = 'CT_STACK';
+  const viewportId = 'DICOM_IMAGE';
   const viewportInput = {
     viewportId,
     type: ViewportType.PLANAR,
@@ -161,14 +158,15 @@ async function run() {
 
   renderingEngine.enableElement(viewportInput);
 
-  // Get the stack viewport that was created
   viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
 
   toolGroup.addViewport(viewportId, renderingEngineId);
+  const selector = document.querySelector<HTMLSelectElement>('#imageSelector');
+  selector.addEventListener('change', handleImageSelection);
+  selector.disabled = false;
 }
 
 async function loadAndViewImage(imageId) {
-  // Set the stack on the viewport
   const start = new Date().getTime();
   const requestId = ++loadRequestId;
 
@@ -184,9 +182,6 @@ async function loadAndViewImage(imageId) {
         return;
       }
 
-      // Set the VOI of the stack
-      // viewport.setDisplaySetAppearance(displaySetId, { voiRange: ctVoiRange });
-      // Render the image
       viewport.render();
 
       const currentImageId = viewport.getCurrentImageId();
@@ -352,10 +347,5 @@ function handleImageSelection(event) {
     downloadAndView(url);
   }
 }
-
-document.addEventListener('DOMContentLoaded', function () {
-  const imageSelector = document.getElementById('imageSelector');
-  imageSelector.addEventListener('change', handleImageSelection);
-});
 
 run();

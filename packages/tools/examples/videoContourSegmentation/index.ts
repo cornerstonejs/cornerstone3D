@@ -88,10 +88,9 @@ createInfoSection(content, { ordered: true })
   .addInstruction('Confirm the style is applied properly');
 
 function updateInputsForCurrentSegmentation() {
-  const contourStyle = cornerstoneTools.display.getStyle(
-    { segmentationId },
-    'Contour'
-  );
+  const contourStyle = cornerstoneTools.segmentation
+    .get(segmentationId)
+    .display.getStyle('Contour');
 
   (document.getElementById('outlineWidth') as HTMLInputElement).value = String(
     contourStyle.outlineWidth ?? DEFAULT_SEGMENTATION_CONFIG.outlineWidth
@@ -119,7 +118,9 @@ function getSegmentsVisibilityState() {
 }
 
 function updateSegmentationConfig(config: cstTypes.ContourStyle) {
-  cornerstoneTools.display.setStyle({ segmentationId }, config, 'Contour');
+  cornerstoneTools.segmentation
+    .get(segmentationId)
+    .display.setStyle(config, 'Contour');
 }
 
 // ============================= //
@@ -136,9 +137,10 @@ addToggleButtonToToolbar({
   onClick: function (toggle) {
     const segmentsVisibility = getSegmentsVisibilityState();
 
-    cornerstoneTools.display
-      .forViewport(viewport)
-      .setVisible({ segmentationId }, !toggle);
+    cornerstoneTools.segmentation
+      .get(segmentationId)
+      .display.forViewport(viewport)
+      .setVisible(!toggle);
 
     segmentsVisibility.fill(!toggle);
   },
@@ -151,12 +153,11 @@ addButtonToToolbar({
     const { segmentIndex: activeSegmentIndex } = addSegmentIndexDropdown;
     const visible = !segmentsVisibility[activeSegmentIndex];
 
-    cornerstoneTools.display
-      .forViewport(viewport)
-      .setVisible(
-        { segmentationId, segmentIndex: activeSegmentIndex },
-        visible
-      );
+    cornerstoneTools.segmentation
+      .get(segmentationId)
+      .segment(activeSegmentIndex)
+      .display.forViewport(viewport)
+      .setVisible(visible);
 
     segmentsVisibility[activeSegmentIndex] = visible;
   },
@@ -261,6 +262,9 @@ async function run() {
   ]);
 
   updateInputsForCurrentSegmentation();
+  cornerstoneTools.context
+    .forViewport(viewport)
+    .configure({ activeSegmentationId: segmentationId });
 }
 
 run();

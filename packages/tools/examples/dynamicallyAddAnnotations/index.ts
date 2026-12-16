@@ -84,10 +84,8 @@ const viewportsInfo = [
 ];
 // ======== Set up page ======== //
 setTitleAndDescription(
-  'Dynamically Add Annotations',
-  'Enter the image coords or world coords and press Enter to add an annotation. (Left) Stack Viewport, (Right) Volume Viewport.' +
-    'These example provide canvas and image coordinates for the tools. Which internally convert to world coordinates. If you have the world' +
-    'coordinates, you can use them directly to add an annotation using each annotation static method.'
+  'Add annotations from coordinates',
+  'Enter image or world coordinates and press Enter. Compare the annotation on the source image and its reconstruction.'
 );
 
 const content = document.getElementById('content');

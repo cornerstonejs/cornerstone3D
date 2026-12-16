@@ -36,7 +36,7 @@
       "cardinality": {
         "file": "input.ts",
         "line": "18",
-        "rule": "annotation.config.style.setAnnotationStyles: display.setStyle({ annotationUID }, style) merges properties. To replace a style, clear the old override with setStyle(target, null) first"
+        "rule": "annotation.config.style.setAnnotationStyles: item.display.setStyle(style) merges properties. For replacement use batch(() => { item.display.resetStyle(); item.display.setStyle(style) }) on the live annotation"
       },
       "count": 1
     },
@@ -44,7 +44,7 @@
       "cardinality": {
         "file": "input.ts",
         "line": "19",
-        "rule": "computeContourData: For display use view.setRepresentation. For geometry use computeContourCuts(sourceId, { viewport }). To store a copy use createContourAnnotations(cuts, { viewport, segmentationId }) then annotation.state.addAnnotations. A raw map does not contain annotationUIDsMap."
+        "rule": "computeContourData: For display use mask.display.forViewport(viewport).setRepresentation. For geometry use computeContourCuts(sourceId, { viewport }). To store a copy use createContourAnnotations(cuts, { viewport, segmentationId }) then annotation.state.addAnnotations. A raw map does not contain annotationUIDsMap."
       },
       "count": 1
     },
@@ -52,7 +52,7 @@
       "cardinality": {
         "file": "input.ts",
         "line": "20",
-        "rule": "createAndAddContourSegmentationsFromClippedSurfaces: For display use view.setRepresentation. For geometry use computeContourCuts(sourceId, { viewport }). To store a copy use createContourAnnotations(cuts, { viewport, segmentationId }) then annotation.state.addAnnotations. A raw map does not contain annotationUIDsMap."
+        "rule": "createAndAddContourSegmentationsFromClippedSurfaces: For display use mask.display.forViewport(viewport).setRepresentation. For geometry use computeContourCuts(sourceId, { viewport }). To store a copy use createContourAnnotations(cuts, { viewport, segmentationId }) then annotation.state.addAnnotations. A raw map does not contain annotationUIDsMap."
       },
       "count": 1
     },

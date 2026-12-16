@@ -7,8 +7,8 @@ import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
 
 export type SurfacesInfo = {
   id: string;
-  points: number[];
-  polys: number[];
+  points: Types.SurfaceData['points'];
+  polys: Types.SurfaceData['polys'];
   segmentIndex: number;
 };
 
@@ -23,6 +23,10 @@ export type PolySegConversionOptions = {
   segmentationId?: string;
   /** Viewport to use for conversion */
   viewport?: Types.IViewport;
+  /** Choose one loaded reference for rasterizing a contour or surface. */
+  reference?:
+    | { volumeId: string; imageIds?: never }
+    | { imageIds: string[]; volumeId?: never };
   /** Ignore a conversion whose input was replaced while the worker ran. */
   isCurrent?: () => boolean;
 };

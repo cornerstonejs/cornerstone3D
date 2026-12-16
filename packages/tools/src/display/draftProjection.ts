@@ -10,6 +10,10 @@ type Source = { draft: DraftProjection; offset: number };
 const layers = new WeakMap<Pixels, Layer>();
 let nextOrder = 0;
 
+export function draftPixels(pixels: Pixels) {
+  return layers.get(pixels)?.logical ?? pixels;
+}
+
 /** One render buffer per sampler, shared by all brush strokes and predictions.
  * A stack and a volume may address the same pixels at different offsets. */
 class Layer {
@@ -23,33 +27,71 @@ class Layer {
   private masks?: Set<Source>;
   private dispose: () => void;
 
+  readonly logical: Pixels;
+
   constructor(private pixels: Pixels) {
+    this.logical = this.createView(false);
+    this.dispose = VoxelManager.setRenderOverlay(
+      pixels,
+      this.createView(true),
+      this.logical
+    );
+    layers.set(pixels, this);
+  }
+
+  private createView(render: boolean) {
+    const { pixels } = this;
+    const scalarType = () => {
+      const Scalar = pixels.getConstructor();
+      if (render) {
+        for (const { draft } of this.sources) {
+          const key = draft.color?.key;
+          if (key > 65535 || (key > 32767 && Scalar === Int16Array))
+            return Float32Array;
+          if (key > 127 && Scalar === Int8Array) return Int16Array;
+          if (
+            key > 255 &&
+            (Scalar === Uint8Array || Scalar === Uint8ClampedArray)
+          )
+            return Uint16Array;
+        }
+      }
+      return Scalar;
+    };
     const read = (index: number) => {
       const source = this.sourceAt(index);
       if (source?.draft.backgroundOnly && pixels.getAtIndex(index))
         return pixels.getAtIndex(index);
-      return (
-        source?.draft.changes.get(index + source.offset) ??
-        pixels.getAtIndex(index)
-      );
+      const value = source?.draft.changes.get(index + source.offset);
+      if (value === undefined) return pixels.getAtIndex(index);
+      return render && value === source.draft.color?.label
+        ? source.draft.color.key
+        : value;
     };
-    const view = new VoxelManager<number>(pixels.dimensions, {
+    return new VoxelManager<number>(pixels.dimensions, {
       _get: read,
-      _getConstructor: () => pixels.getConstructor(),
+      _getConstructor: scalarType,
       _getScalarData: () => {
-        const Scalar = pixels.getConstructor();
+        const Scalar = scalarType();
         const values = new Scalar(pixels.getScalarDataLength());
         const data = pixels.getWritableScalarData?.();
         if (data) {
           values.set(data);
           if (this.single) {
             const { draft, offset } = this.single;
-            if (draft.changes instanceof MaskDelta && !draft.backgroundOnly) {
+            if (
+              draft.changes instanceof MaskDelta &&
+              !draft.backgroundOnly &&
+              !(render && draft.color)
+            ) {
               draft.changes.project(values, offset);
             } else {
               this.visit(this.single, (index, value) => {
                 if (!draft.backgroundOnly || !data[index])
-                  values[index] = value;
+                  values[index] =
+                    render && value === draft.color?.label
+                      ? draft.color.key
+                      : value;
               });
             }
           } else {
@@ -66,8 +108,6 @@ class Layer {
         return values;
       },
     });
-    this.dispose = VoxelManager.setRenderOverlay(pixels, view);
-    layers.set(pixels, this);
   }
 
   /** A volume stroke may also feed many cached slice images. Limit each
@@ -176,6 +216,7 @@ class Layer {
  * and readers used for measurements and export all keep the original pixels. */
 export class DraftProjection {
   readonly order = ++nextOrder;
+  color?: { key: number; label: number };
   backgroundOnly = false;
 
   above(other: DraftProjection) {

@@ -8,47 +8,63 @@ import {useCurrentSidebarCategory} from '@docusaurus/theme-common';
 
 # 6.0 Migration Guides
 
-Here you can find the migration notes for moving from Cornerstone3D 5.x to 6.x.
+Use `PlanarViewport` for both the images a scanner acquired and any
+reconstructed plane. Register a display set once. Pan, zoom, change planes
+and switch slices on the same viewport. The default `textureMode: 'auto'`
+chooses how to render each image layer.
 
-6.0 changes how viewports render and how tools decide what to show and edit.
-
-- **Only the next viewports remain** (the Generic viewports that 5.x had as an
-  opt-in). The legacy viewport classes,
-  the compatibility adapters, the legacy viewport API and
-  `rendering.useGenericViewport` are removed. There is no setting that brings
-  them back. An application that needs them stays on 5.x.
-- **Rendering works without device settings.** A planar viewport cuts its slice
-  on the CPU and draws a 2D image, and keeps a 3D texture only for slabs and 3D
-  ("slice first"). A router picks the path for each layer and tells the reason.
-
-- **A single display API** controls measurements, segmentation overlays,
-  styles and visibility. Existing applications can keep one collection.
-  Two panes can show different phases of the same dynamic volume.
+Add an annotation or segmentation once. Its scope determines which
+viewports can show it. Use `item.display` for shared appearance and
+`item.display.forViewport(viewport)` for one pane. The viewport's
+`context.forViewport(viewport)` controls editing and selection. Select a
+segmentation explicitly before painting, even if the viewer shows one mask.
 
 :::note
 
-6.0 is in development. Every change on these pages is in the code: the
-legacy classes, the adapters, the legacy types and the legacy settings are
-deleted, and the viewport types and classes have their plain names. The
-marks **In the code** are removed when 6.0 is released.
+6.0 is in development. The legacy viewport classes and the
+`rendering.useGenericViewport` switch have been removed.
 
 :::
 
 ## Where to start
 
-- **A person** reads [Next viewports only](./1-next-viewports-only.md) first,
-  and then follows [The upgrade, step by step](./4-upgrade-step-by-step.md).
-- **A coding agent** starts from
-  [For a coding agent](./4-upgrade-step-by-step.md#for-a-coding-agent), and
-  looks up each legacy name in
-  [Every legacy call and what replaces it](./3-api-map.md).
-- **Both** can first run the codemod `cornerstone-migrate`, which
-  does the mechanical renames and rewrites and lists what it leaves. See
-  [The codemod](./4-upgrade-step-by-step.md#the-codemod).
-- [Migrate a viewer from 5.x](./7-display-migration.md) covers behavior changes, event listeners, protected data and a worked migration.
-- **An application on a 6.0 beta** reads
-  [From a 6.0 beta to 6.0](./5-from-a-6-beta.md): every change since
-  6.0.0-beta.2, and the one codemod step that it needs.
+- **Upgrading from 5.x** — [Create a viewport](./1-next-viewports-only.md),
+  [preview the codemod changes](./4-upgrade-step-by-step.md#the-codemod)
+  and [check the behavior of your viewer](./7-display-migration.md).
+- **Upgrading from a 6.0 beta** — Use the
+  [shorter migration sequence](./5-from-a-6-beta.md).
+- **Looking up a removed call** — Search the [API map](./3-api-map.md).
+  The [migration checklist for coding agents](./4-upgrade-step-by-step.md#for-a-coding-agent)
+  includes checks for changes that still compile.
+- **Building a new viewer** — Start with
+  [Basic Planar Viewport](pathname:///live-examples/basicPlanar.html) and
+  [viewport display](./6-display-layer.md). The default collection is
+  ready to use.
+
+## Find a familiar example
+
+The example catalog groups tasks by what you want to do. Published links
+using the earlier names still open the corresponding page.
+
+- `stackBasic`, `volumeBasic` and `stacktovolume` now share
+  [Basic Planar Viewport](pathname:///live-examples/basicPlanar.html).
+  Start with an image, load the series, scroll and change planes in place.
+- `multiVolumeAPI` and `changeColormap` are now part of
+  [PET/CT fusion](pathname:///live-examples/genericMultiVolumeAPI.html).
+  Adjust the PET palette and opacity independently of the CT window.
+- `dynamicVolume` is now part of
+  [dynamic PET](pathname:///live-examples/genericDynamicVolume.html).
+  For independent phases in two panes, try
+  [viewport display](pathname:///live-examples/viewportDisplay.html).
+- The dedicated slice-rendering pages now share
+  [mask rendering](pathname:///live-examples/genericLabelmapRendering.html)
+  and [brush tools](pathname:///live-examples/genericLabelmapSegmentationTools.html).
+  Single planes and projections automatically choose their mask rendering path.
+- Use [basic 3D rendering](pathname:///live-examples/volumeViewport3D.html)
+  to choose a preset. Use [interactive quality and MPR](pathname:///live-examples/volumeViewport3DAdvanced.html)
+  for four panes, adaptive sampling and a target frame rate.
+
+## Reference guides
 
 | Page                                                     | What it holds                                                                                             |
 | -------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
@@ -60,6 +76,18 @@ marks **In the code** are removed when 6.0 is released.
 | [Measurements, segmentations and viewport display](./6-display-layer.md) | Scope, collections, panel queries, editing, preview and undo |
 
 ## Breaking changes at a glance
+
+- A [5.x measurement](./6-display-layer.md#choose-what-travels-between-panes)
+  on a CT volume could also appear on PET in the same frame. Check the
+  new display set and dimension group defaults before comparing studies.
+- [Queries of stored records](./7-display-migration.md#count-and-export-the-stored-records)
+  and [viewport lists](./6-display-layer.md#build-a-panel-from-the-same-decisions-as-the-renderer)
+  answer different questions. An eye change must never affect export.
+- [Locks](./6-display-layer.md#protect-an-import-or-close-it) can prevent
+  programmatic deletion. Closing a study has a separate operation.
+- [Previews](./6-display-layer.md#preview-without-changing-stored-pixels)
+  belong to the segmentation. Undo after accepting a preview restores it.
+
 
 | Change                                                                                                                                                                                                         | Page                                                                                                             | State       |
 | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- | ----------- |
@@ -73,7 +101,7 @@ marks **In the code** are removed when 6.0 is released.
 | Zoom and pan of a 3D viewport through `viewportProjection`, a surface as a display set, the frame range of a video as a view state key                                                                         | [Rendering changes](./2-rendering-changes.md#3d-viewports)                                                       | In the code |
 | Scroll options (`loop` wraps a volume), the orientation input, and no `PRE_STACK_NEW_IMAGE`, `STACK_VIEWPORT_SCROLL` and `IMAGE_LOAD_ERROR` from a planar viewport                                             | [Rendering changes](./2-rendering-changes.md#slabs-and-scrolling)                                                | In the code |
 | Members that left the 3D, the video, the whole slide and the ECG viewport: zoom and pan members, actor members, `setFrameRange`, `scroll` of a slide, `getNumberOfSlices` of an ECG                            | [The map](./3-api-map.md#the-3d-viewport)                                                                        | In the code |
-| Slice first is on by default for planar viewports                                                                                                                                                              | [Rendering changes](./2-rendering-changes.md)                                                                    | In the code |
+| Planar viewports choose a texture mode automatically                                                                                                                                                              | [Rendering changes](./2-rendering-changes.md)                                                                    | In the code |
 | A viewport that draws on the CPU shows the GPU picture                                                                                                                                                         | [Rendering changes](./2-rendering-changes.md)                                                                    | In the code |
 | A labelmap fill is drawn with the configured alpha                                                                                                                                                             | [Rendering changes](./2-rendering-changes.md)                                                                    | In the code |
 | A volume slice sits on a slice centre                                                                                                                                                                          | [Rendering changes](./2-rendering-changes.md)                                                                    | In the code |

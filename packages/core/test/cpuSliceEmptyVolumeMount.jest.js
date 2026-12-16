@@ -12,7 +12,7 @@ import cache from '../src/cache/cache';
 import eventTarget from '../src/eventTarget';
 import triggerEvent from '../src/utilities/triggerEvent';
 import VoxelManager from '../src/utilities/VoxelManager';
-import { setSliceFirst } from '../src/init';
+import { setTextureMode } from '../src/init';
 import * as setDefaultVolumeVOIModule from '../src/RenderingEngine/helpers/setDefaultVolumeVOI';
 import PlanarViewport from '../src/RenderingEngine/Viewports/Planar/PlanarViewport';
 import renderingEngineCache from '../src/RenderingEngine/renderingEngineCache';
@@ -57,7 +57,7 @@ afterEach(() => {
       cache.removeImageLoadObject(imageId);
     }
   });
-  setSliceFirst(false);
+  setTextureMode('3d');
   displaySetRegistry.clear();
   jest.restoreAllMocks();
 });
@@ -268,7 +268,7 @@ describe('The mount of a volume with no frame on the sampled slice path of the G
   async function mount(viewport, displaySetId, orientation) {
     await viewport.setDisplaySets({
       displaySetId,
-      options: { orientation, sliceFirst: true },
+      options: { orientation, textureMode: 'auto' },
     });
     await flush();
   }

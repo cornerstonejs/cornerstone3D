@@ -9,9 +9,6 @@ import {
 } from '@cornerstonejs/core';
 import type { Types, PlanarViewport } from '@cornerstonejs/core';
 import { vec3 } from 'gl-matrix';
-import vtkPlane from '@kitware/vtk.js/Common/DataModel/Plane';
-import vtkCutter from '@kitware/vtk.js/Filters/Core/Cutter';
-import vtkContourLoopExtraction from '@kitware/vtk.js/Filters/General/ContourLoopExtraction';
 
 import { addAnnotation } from '../stateManagement/annotation/annotationState';
 import { drawPath } from '../drawingSvg';
@@ -40,7 +37,7 @@ import { getEntry } from '../stateManagement/records';
 import { describe } from '../display/evaluation';
 import { scopeContext } from '../display/scope';
 import { getSurfaceRepresentationUID } from '../stateManagement/segmentation/helpers/getSegmentationActor';
-import { createSurfacePolyData } from './displayTools/Surface/surfaceActor';
+import { surfaceCut } from './displayTools/Surface/surfaceCut';
 
 const cs3dLogger = cornerstoneUtilities.logger.toolsLog.getLogger(
   'tools.SegmentationIntersectionTool'
@@ -78,8 +75,8 @@ type ShownSurface = {
  */
 type CutSurfaceData = {
   surface: Types.ISurface;
-  points: number[];
-  polys: number[];
+  points: Types.SurfaceData['points'];
+  polys: Types.SurfaceData['polys'];
   pointsLength: number;
   polysLength: number;
 };
@@ -572,9 +569,7 @@ function isCutFrom(
 }
 
 /**
- * The closed polylines where a surface cuts a plane, in world coordinates:
- * the loops of the vtk.js cutter, as the polySeg add-on cuts a surface into
- * the contours of a slice. None when the plane misses the surface.
+ * The intersection lines as world coordinates. A closed polyline omits its repeated end point.
  *
  * @param surface - The surface.
  * @param origin - A point of the plane.
@@ -586,30 +581,7 @@ function cutSurface(
   origin: Types.Point3,
   normal: Types.Point3
 ): Types.Point3[][] {
-  const cutter = vtkCutter.newInstance();
-
-  cutter.setCutFunction(
-    vtkPlane.newInstance({ origin: [...origin], normal: [...normal] })
-  );
-  cutter.setInputData(createSurfacePolyData(surface));
-  cutter.update();
-
-  const cut = cutter.getOutputData();
-
-  if (!cut?.getPoints().getNumberOfPoints()) {
-    return [];
-  }
-
-  cut.buildLinks();
-
-  const loopExtraction = vtkContourLoopExtraction.newInstance();
-
-  loopExtraction.setInputData(cut);
-  loopExtraction.update();
-
-  const loops = loopExtraction.getOutputData();
-  const points = loops.getPoints().getData();
-  const lines = loops.getLines().getData();
+  const { points, lines } = surfaceCut(surface, origin, normal);
   const polylines: Types.Point3[][] = [];
 
   for (let index = 0; index < lines.length; index += lines[index] + 1) {

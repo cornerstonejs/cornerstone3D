@@ -31,8 +31,8 @@ const displaySetId = 'stackManipulationToolsTouch:ct';
 
 // ======== Set up page ======== //
 setTitleAndDescription(
-  'Basic Stack Manipulation',
-  'Manipulation tools for a stack viewport'
+  'Touch navigation',
+  'Pan, zoom, adjust the window and scroll through the series using touch gestures.'
 );
 
 document.body.style.overflow = 'hidden';

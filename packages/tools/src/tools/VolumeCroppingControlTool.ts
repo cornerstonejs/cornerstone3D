@@ -4,8 +4,9 @@ import vtkMath from '@kitware/vtk.js/Common/Core/Math';
 
 import { AnnotationTool } from './base';
 
-import type { Types, PlanarViewport } from '@cornerstonejs/core';
 import {
+  type Types,
+  PlanarViewport,
   getRenderingEngine,
   getEnabledElementByIds,
   getEnabledElement,
@@ -60,8 +61,6 @@ import {
   getOrientationFromNormal,
   computePlanePlaneIntersection,
   findLineBoundsIntersection,
-  getViewCropPlanes,
-  setCropClippingPlanes,
 } from '../utilities/volumeCropping';
 import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
 
@@ -573,67 +572,14 @@ class VolumeCroppingControlTool extends AnnotationTool {
     triggerAnnotationRender(viewportsInfo);
   }
 
-  /**
-   * Shows the other actors inside the crop rectangle and the segmentation
-   * actors (the actors with a `representationUID`) outside it, or restores
-   * both. A slice outside the crop box depth shows only the segmentation.
-   * The crop planes go after the two slab planes of the volume mappers.
-   *
-   * The depth test uses the slice centre (the focal point). For a crop box that
-   * crosses an oblique slice, an exact split needs 2 slab and 6 crop planes,
-   * more than the vtk.js limit of 6.
-   */
+  /** The viewport projects the box into each new plane and render path. */
   _updateDisjointSegmentation(viewport: Types.IViewport, enabled: boolean) {
-    if (
-      (!enabled && !this.disjointSegmentation) ||
-      viewport.type !== Enums.ViewportType.PLANAR ||
-      this.clippingPlanes.length < NUM_CLIPPING_PLANES
-    ) {
-      return;
+    if (!(viewport instanceof PlanarViewport)) return;
+    if (enabled && this.clippingPlanes.length === NUM_CLIPPING_PLANES) {
+      viewport.setDisjointCrop(this.clippingPlanes);
+    } else if (this.disjointSegmentation) {
+      viewport.setDisjointCrop();
     }
-    const { viewPlaneNormal, focalPoint } = getViewportICamera(viewport);
-    const { inPlane, depth } = getViewCropPlanes(
-      this.clippingPlanes,
-      viewPlaneNormal
-    );
-    const excludingPlane = depth.find(
-      ({ origin, normal }) =>
-        vtkMath.dot(vtkMath.subtract(focalPoint, origin, [0, 0, 0]), normal) < 0
-    );
-    (viewport as PlanarViewport)
-      .getActors()
-      .forEach(({ actor, representationUID }) => {
-        let planes = null;
-        // The combined image and labelmap actor of edge projection stays unsplit.
-        const mapper = actor.getMapper() as { getBlendMode?: () => number };
-        if (
-          mapper?.getBlendMode?.() ===
-          Enums.BlendModes.LABELMAP_EDGE_PROJECTION_BLEND
-        ) {
-          setCropClippingPlanes(actor, null, { keepCount: 2 });
-          return;
-        }
-        if (enabled && representationUID) {
-          planes = excludingPlane ? null : inPlane;
-        } else if (enabled) {
-          // No image on this slice: the plane, moved far along its normal, clips the whole slab.
-          planes = excludingPlane
-            ? [
-                {
-                  origin: excludingPlane.origin.map(
-                    (value, i) => value + excludingPlane.normal[i] * 1e6
-                  ) as Types.Point3,
-                  normal: excludingPlane.normal,
-                },
-              ]
-            : inPlane;
-        }
-        setCropClippingPlanes(actor, planes, {
-          keepCount: 2,
-          invert: !!representationUID,
-        });
-      });
-    viewport.render();
   }
 
   onCameraModified = (evt) => {

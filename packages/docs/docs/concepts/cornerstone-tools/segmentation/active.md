@@ -7,15 +7,15 @@ summary: Choose the segmentation for a pane and the segment for a segmentation.
 # Active segmentation
 
 The active segmentation determines which data receives an edit from this
-pane. If you have one editable segmentation you can start painting. With
-several, select it explicitly.
+pane. Every pane starts with no target. Select one explicitly, even when
+there is only one editable segmentation.
 
 ```ts
-import { display, segmentation } from '@cornerstonejs/tools';
+import { context, segmentation } from '@cornerstonejs/tools';
 
-const left = display.forViewport(leftViewport);
+const left = context.forViewport(leftViewport);
 const initial = left.snapshot();
-const right = display.forViewport(rightViewport);
+const right = context.forViewport(rightViewport);
 left.configure({ activeSegmentationId: 'liver' });
 right.configure({ activeSegmentationId: 'kidney' });
 
@@ -23,10 +23,11 @@ const id = left.activeSegmentationId;
 const record = id && segmentation.state.getSegmentation(id);
 ```
 
-When the requested segmentation is unavailable the pane looks for an
-eligible visible segmentation. The result can be `undefined`. Closing the
-eye of the explicitly selected segmentation keeps the selection so a stroke
-cannot silently edit a different mask. Use `left.restore(initial)` to return the pane to its previous settings, including the original choice.
+A missing or ineligible target leaves the pane without a usable selection.
+There is no fallback to another segmentation. Closing the selected mask's
+eye keeps the selection and blocks painting. Removing the mask through
+`scope.exclude` clears it. Use `left.configure({ activeSegmentationId: undefined })`
+to clear it explicitly. Use `left.restore(initial)` to restore an earlier layout.
 
 The [segment index](./segmentIndex.md) belongs to the segmentation. Two
 panes can edit the same selected segment at different dimension groups.

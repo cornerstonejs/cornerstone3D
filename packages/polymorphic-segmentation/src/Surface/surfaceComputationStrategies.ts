@@ -43,10 +43,13 @@ export async function computeSurfaceData(
 ) {
   const current =
     options.isCurrent ??
-    cornerstoneTools.utilities.captureRevision({ segmentationId });
+    cornerstoneTools.utilities.captureRevision(
+      { segmentationId },
+      options.viewport
+    );
   const segmentIndices = options.segmentIndices?.length
     ? options.segmentIndices
-    : getUniqueSegmentIndices(segmentationId);
+    : getUniqueSegmentIndices(segmentationId, options.viewport);
 
   let rawSurfacesData: RawSurfacesData;
   let source: ToolsEnums.SegmentationRepresentations;
@@ -114,13 +117,15 @@ async function computeSurfaceFromLabelmapSegmentation(
   const labelmapRepresentationData = segmentation.representationData.Labelmap;
 
   const segmentIndices =
-    options.segmentIndices || getUniqueSegmentIndices(segmentationId);
+    options.segmentIndices ||
+    getUniqueSegmentIndices(segmentationId, options.viewport);
 
   let surfaces: (RawSurface | undefined)[];
   try {
     surfaces = await convertLabelmapToSurfaces(
       labelmapRepresentationData,
-      segmentIndices
+      segmentIndices,
+      options.viewport
     );
   } catch (error) {
     cs3dLogger.error(error);
@@ -151,7 +156,8 @@ async function computeSurfaceFromContourSegmentation(
   const contourRepresentationData = { annotationUIDsMap };
 
   const segmentIndices =
-    options.segmentIndices || getUniqueSegmentIndices(segmentationId);
+    options.segmentIndices ||
+    getUniqueSegmentIndices(segmentationId, options.viewport);
 
   const promises = segmentIndices.map(async (index) => {
     const surface = await convertContourToSurface(
@@ -163,9 +169,17 @@ async function computeSurfaceFromContourSegmentation(
     return { segmentIndex: index, data: surface };
   });
 
-  const surfaces = await Promise.all(promises);
-  const availableSurfaces = surfaces.filter((surface) => surface?.data);
-  return availableSurfaces;
+  // Each rejected conversion already reported its ID through worker progress.
+  const surfaces = await Promise.allSettled(promises);
+  const available: RawSurfacesData = [];
+  for (const result of surfaces) {
+    if (result.status === 'fulfilled' && result.value.data) {
+      available.push(result.value);
+    }
+  }
+  const failure = surfaces.find((entry) => entry.status === 'rejected');
+  if (!available.length && failure?.status === 'rejected') throw failure.reason;
+  return available;
 }
 
 export {

@@ -1,3 +1,5 @@
+import { utilities } from '@cornerstonejs/core';
+import { timelineOf } from '@cornerstonejs/core/utilities/historyMemo/bridge';
 import type { Types } from '@cornerstonejs/core';
 import type { DisplayReason, DisplayTarget } from '../display/types';
 type Refusal = { ok: false; reason: DisplayReason; target?: DisplayTarget };
@@ -49,7 +51,10 @@ export function collect(callback: () => unknown): Context {
   const context: Context = { commands: [] };
   collecting = context;
   try {
-    const value = callback();
+    const value = timelineOf(utilities.HistoryMemo.DefaultHistoryMemo).guard(
+      outsideBatch,
+      callback
+    );
     if (typeof (value as PromiseLike<unknown>)?.then === 'function') {
       invalid('A batch callback must be synchronous');
     }

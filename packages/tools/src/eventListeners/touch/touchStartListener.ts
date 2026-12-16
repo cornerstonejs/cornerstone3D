@@ -165,17 +165,21 @@ function triggerEventCallback(ele, name, eventDetail) {
  * @private
  */
 function touchStartListener(evt: TouchEvent) {
-  // if a user adds an extra finger when a touch/multi touch has already started
-  // don't trigger another touch.
+  if (state.isTouchStart) {
+    // The second finger often arrives in its own event. Save its position
+    // before the first pinch movement, without activating a drawing twice.
+    if (evt.currentTarget === state.element) {
+      state.lastPointsList = getTouchEventPoints(evt, state.element);
+      state.lastEvent = evt;
+      clearTimeout(state.pressTimeout);
+    }
+    return;
+  }
   state.element = <HTMLDivElement>evt.currentTarget;
   const enabledElement = getEnabledElement(state.element);
   const { renderingEngineId, viewportId } = enabledElement;
   state.renderingEngineId = renderingEngineId;
   state.viewportId = viewportId;
-  // this prevents multiple start firing
-  if (state.isTouchStart) {
-    return;
-  }
   // this will clear on touchstart and touchend
   clearTimeout(state.pressTimeout);
   state.pressTimeout = setTimeout(() => _onTouchPress(evt), state.pressDelay);

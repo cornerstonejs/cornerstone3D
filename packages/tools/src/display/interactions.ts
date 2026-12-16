@@ -25,6 +25,8 @@ type Interaction = {
   viewport?: Viewport;
   entry: Entry;
   dimensionGroupNumber?: number;
+  /** Unfinished gestures belong to the initiating pane. */
+  gesture?: boolean;
   cancel: () => void;
 };
 
@@ -34,14 +36,27 @@ const interactions = new Set<Interaction>();
 
 function finish(work: Interaction, cancel: boolean) {
   if (!interactions.delete(work)) return;
-  if (cancel) work.cancel();
+  if (cancel) {
+    try {
+      work.cancel();
+    } catch (error) {
+      console.error('Failed to cancel interaction', error);
+    }
+  }
   displayChanged(undefined, work.entry.target);
 }
 
 /** The disposer is also the completion signal for an async job. */
 export function trackInteraction(work: Interaction): () => void {
+  if (!isCurrent(work.entry))
+    throw new Error('An interaction requires a live edit target');
   interactions.add(work);
-  displayChanged(undefined, work.entry.target);
+  try {
+    displayChanged(undefined, work.entry.target);
+  } catch (error) {
+    interactions.delete(work);
+    throw error;
+  }
   return () => finish(work, false);
 }
 
@@ -91,6 +106,7 @@ export function cancelInteractions(viewport: Viewport, all = false) {
   let changed = false;
   for (const work of [...interactions].reverse()) {
     if (
+      (work.gesture && work.viewport !== viewport) ||
       !isCurrent(work.entry) ||
       modeFor(viewport, work.entry.collectionId) !== 'edit'
     )

@@ -420,9 +420,7 @@ async function run() {
     })
   );
 
-  cornerstoneTools.display.setStyle('Labelmap', { useSliceRendering: true });
-
-  cornerstoneTools.display.setStyle(
+  cornerstoneTools.segmentation.setDefaultStyle(
     csToolsEnums.SegmentationRepresentations.Labelmap,
     {
       fillAlpha: 0.45,
@@ -435,6 +433,11 @@ async function run() {
     }
   );
 
+  for (const viewport of renderingEngine.getViewports()) {
+    cornerstoneTools.context
+      .forViewport(viewport)
+      .configure({ activeSegmentationId: segmentationId });
+  }
   segmentation.segmentIndex.setActiveSegmentIndex(segmentationId, 1);
   renderingEngine.render();
 }

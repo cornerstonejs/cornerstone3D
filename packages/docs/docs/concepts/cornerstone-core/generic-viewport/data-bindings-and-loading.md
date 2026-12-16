@@ -74,33 +74,21 @@ bindings render with their own appearance settings.
 
 ## Segmentation Bindings
 
-Labelmap segmentations use the same binding model. The segmentation display
-tool creates or resolves labelmap data, registers it as planar data, and mounts
-it as an overlay binding. When `useSliceRendering` is enabled, compatible
-volume labelmaps render through the slice/image overlay path. Otherwise a
-volume labelmap is an overlay display set that the volume path draws.
+The segmentation display tool resolves each layer's labelmap data and
+mounts a compatible overlay for the source view. Cornerstone selects
+the rendering path. The segmentation owns the mask and preview. Each
+viewport owns its binding and can draw the same data with a different
+orientation or style.
 
 ```ts
-import { display } from '@cornerstonejs/tools';
+import { segmentation } from '@cornerstonejs/tools';
 
-display.forViewport(viewport).setStyle(
-  { segmentationId },
-  { useSliceRendering: true },
-  'Labelmap'
-);
+const mask = segmentation.get(segmentationId);
+mask?.display.forViewport(viewport).setVisible(false);
 ```
 
-Internally, that representation maps to overlay data:
-
-```ts
-await viewport.addDisplaySet(labelmapDisplaySetId, {
-  orientation: viewport.getViewState().orientation,
-  role: 'overlay',
-});
-```
-
-The segmentation remains owned by the tools segmentation state. The viewport
-only owns the mounted overlay binding used to render it.
+Hiding an overlay leaves the data and other viewports intact. See
+[segmentation state](../../cornerstone-tools/segmentation/state.md).
 
 ## Loading Flow
 

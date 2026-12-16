@@ -103,13 +103,15 @@ const segmentIndexes = [1, 2, 3, 4, 5];
 
 addButtonToToolbar({
   title: 'Convert labelmap to surface',
-  onClick: async () => {
-    cornerstoneTools.display
-      .forViewport(renderingEngine.getViewport(viewportId3))
-      .configure({
-        collections: { default: 'edit' },
-        defaultRepresentation: 'Surface',
-      });
+  onClick: () => {
+    const item = segmentation.get(segmentationId);
+    if (!item) return;
+
+    const output = renderingEngine.getViewport(viewportId3);
+    item.display.forViewport(output).setRepresentation('Surface');
+    cornerstoneTools.context.forViewport(output).configure({
+      scope: { exclude: [] },
+    });
   },
 });
 
@@ -320,10 +322,16 @@ async function run() {
     },
   ]);
 
+  for (const viewportId of [viewportId1, viewportId2]) {
+    cornerstoneTools.context
+      .forViewport(renderingEngine.getViewport(viewportId))
+      .configure({ activeSegmentationId: segmentationId });
+  }
+
   // Keep the output empty until the user requests a conversion.
-  cornerstoneTools.display
+  cornerstoneTools.context
     .forViewport(renderingEngine.getViewport(viewportId3))
-    .configure({ collections: {} });
+    .configure({ scope: { exclude: [{ segmentationId }] } });
 
   // Render the image
   renderingEngine.render();

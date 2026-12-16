@@ -154,8 +154,8 @@ const seriesOptions = {
 
 // ======== Set up page ======== //
 setTitleAndDescription(
-  'Progressive Load for Volume Viewport',
-  'Here we demonstrate progressive loading of volumes.'
+  'Progressive volume loading',
+  'Watch a CT reconstruction update as its source images arrive.'
 );
 
 const size = '512px';
@@ -1071,9 +1071,11 @@ async function run() {
     const scalarOpacity = [0, 0];
 
     for (const segmentIndex of segmentIndices) {
-      const [r, g, b] = cornerstoneTools.display
-        .forViewport({ renderingEngineId, viewportId: viewportIds[2] })
-        .getSegmentColor({ segmentationId, segmentIndex });
+      const [r, g, b] = cornerstoneTools.segmentation
+        .get(segmentationId)
+        .segment(segmentIndex)
+        .display.forViewport({ renderingEngineId, viewportId: viewportIds[2] })
+        .getColor();
 
       colorTransfer.push(segmentIndex, r / 255, g / 255, b / 255);
       scalarOpacity.push(segmentIndex, 1);

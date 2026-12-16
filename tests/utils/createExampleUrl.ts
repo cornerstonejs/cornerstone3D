@@ -4,30 +4,16 @@ function normalizeBaseURL(baseURL: string): string {
   return baseURL.endsWith('/') ? baseURL : `${baseURL}/`;
 }
 
-/**
- * What the test process asks about slice first for every example it opens:
- * `PLAYWRIGHT_SLICE_FIRST=0` or `false` turns it off, `1` or `true` turns it
- * on, and anything else leaves the default of the library, which is on.
- */
-export function getForcedSliceFirst(): boolean | undefined {
-  const value = process.env.PLAYWRIGHT_SLICE_FIRST;
-
-  if (value === '1' || value === 'true') {
-    return true;
-  }
-
-  if (value === '0' || value === 'false') {
-    return false;
-  }
+export function getForcedTextureMode(): 'auto' | '2d' | '3d' | undefined {
+  const value = process.env.PLAYWRIGHT_TEXTURE_MODE;
+  return value === 'auto' || value === '2d' || value === '3d'
+    ? value
+    : undefined;
 }
 
-/** Adds the slice first parameter that the test process asks for, if any. */
-export function setForcedSliceFirst(url: URL): void {
-  const sliceFirst = getForcedSliceFirst();
-
-  if (sliceFirst !== undefined) {
-    url.searchParams.set('sliceFirst', sliceFirst ? '1' : '0');
-  }
+export function setForcedTextureMode(url: URL): void {
+  const mode = getForcedTextureMode();
+  if (mode) url.searchParams.set('textureMode', mode);
 }
 
 export function createExampleUrl(path: string): URL {
@@ -40,7 +26,7 @@ export function createExampleUrl(path: string): URL {
     )
   );
 
-  setForcedSliceFirst(url);
+  setForcedTextureMode(url);
 
   return url;
 }

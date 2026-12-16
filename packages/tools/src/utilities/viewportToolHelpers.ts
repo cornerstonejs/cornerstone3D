@@ -6,40 +6,14 @@ import { getViewportFraming } from './viewportFraming';
  * The full depth in mm that a viewport's slab shows, or undefined when the
  * viewport shows no slab of its own.
  *
- * A next planar viewport keeps the slab in the appearance of its source
- * display set. A `slabThickness` of `T` shows the slices within about `T` of
- * the plane on each side, as the legacy `setSlabThickness(T)` did, so the
- * depth is twice the value, as the legacy helper gave twice
- * `getSlabThickness()`. A stack has no slab, and a viewport without display
- * set appearances gives undefined. A stack gives undefined also with a
- * `slabThickness` in its appearance, which it does not draw, as the core
- * reference controller does: the slab is read only for volume content.
- *
- * A caller that needs a depth, such as a brush fill, must use this function
- * and not the raw value. See
- * `docs/docs/concepts/cornerstone-tools/annotation/voxel-statistics.md`.
+ * Read the reference of the displayed plane. This keeps editing and
+ * annotation statistics on the same physical interval as rendering.
  */
 export function getViewSlabDepthOfViewport(
   viewport: Types.IViewport
 ): number | undefined {
-  if (
-    csUtils.viewportIsInVolumeMode(viewport) &&
-    csUtils.viewportSupportsDisplaySetAppearance(viewport)
-  ) {
-    const sourceDisplaySetId = viewport.getSourceDisplaySetId();
-    const appearance = sourceDisplaySetId
-      ? (viewport.getDisplaySetAppearance(sourceDisplaySetId) as
-          | { slabThickness?: number }
-          | undefined)
-      : undefined;
-    const slabThickness = appearance?.slabThickness;
-
-    return typeof slabThickness === 'number'
-      ? csUtils.getViewSlabDepth(slabThickness * 2)
-      : undefined;
-  }
-
-  return undefined;
+  return viewport.getViewReference?.()?.planeRestriction
+    ?.referencePlaneThickness;
 }
 
 /**

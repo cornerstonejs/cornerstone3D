@@ -1,6 +1,6 @@
 import { resolveVOILUTSequenceToApply } from '../../helpers/planarImageRendering';
 import { utilities as metadataUtilities } from '@cornerstonejs/metadata';
-import { Events, MetadataModules } from '../../../enums';
+import { Events, ImageQualityStatus, MetadataModules } from '../../../enums';
 import type { VOILUTFunctionType } from '../../../enums';
 import * as metaData from '../../../metaData';
 import type { CPUFallbackLUT, IImageVolume, VOIRange } from '../../../types';
@@ -42,6 +42,8 @@ export type PlanarVolumeDefaults = {
  */
 export type PlanarVolumeMountDefaults = PlanarVolumeDefaults & {
   middleImageId?: string;
+  /** Only an automatic pixel range can change when a better frame arrives. */
+  watchPixelRange?: boolean;
   /**
    * True when the window is the one of the canonical middle image; false
    * when it is provisional until that image arrives
@@ -143,6 +145,7 @@ export function getPlanarVolumeDefaults(
 
   return {
     middleImageId,
+    watchPixelRange: !!middleImageId && !getUsableRange(voi?.voiRange),
     defaultVOIRange: settledRange ?? getVolumeVoxelRange(imageVolume),
     defaultInvert:
       imagePixelModule?.photometricInterpretation === 'MONOCHROME1',
@@ -195,83 +198,88 @@ export function watchPlanarVolumeDefaults(args: {
   // curve even when the numeric range did not change.
   let rangeResolved = settled;
   let awaitingLoad = loading;
-  const removeVolumeSubscriptions = subscribeToVolumeEvents(
-    args.volumeId,
-    (eventType) => {
-      if (awaitingLoad && eventType === Events.IMAGE_VOLUME_LOADING_COMPLETED) {
-        awaitingLoad = false;
-        const finalVOI = getDefaultVolumeVOISync(imageVolume, middleImageId);
-        const range = getUsableRange(finalVOI?.voiRange);
-        if (range) rangeResolved = true;
-        if (rangeResolved) removeVolumeSubscriptions();
-        if (
-          finalVOI &&
-          ((range &&
-            (range.lower !== rendering.defaultVOIRange?.lower ||
-              range.upper !== rendering.defaultVOIRange?.upper)) ||
-            finalVOI.voiLUTFunction !== rendering.defaultVOILUTFunction ||
-            finalVOI.voiLUT !== rendering.defaultVOILUT)
-        ) {
-          const previousDefaults = {
-            voiRange: rendering.defaultVOIRange,
-            invert: rendering.defaultInvert,
-            voiLUTFunction: rendering.defaultVOILUTFunction,
-          };
-          if (range) rendering.defaultVOIRange = range;
-          rendering.defaultVOILUTFunction = finalVOI.voiLUTFunction;
-          rendering.defaultVOILUT = finalVOI.voiLUT;
-          reapply();
-          ctx.viewport.notifyDefaultAppearanceOfNewImage?.(
-            displaySetId,
-            previousDefaults
-          );
-          ctx.display.requestRender();
-        }
-        return;
-      }
-      if (
-        eventType === Events.VOLUME_TEXTURE_LIMITS_CHANGED ||
-        rendering.defaultVOIRange
-      ) {
-        return;
-      }
+  const middleIndex = args.defaults.watchPixelRange
+    ? imageVolume.imageIds.indexOf(middleImageId)
+    : -1;
+  let quality =
+    middleIndex >= 0 ? imageVolume.getImageQuality?.(middleIndex) : undefined;
 
-      rendering.defaultVOIRange = getVolumeVoxelRange(imageVolume);
-
-      if (rendering.defaultVOIRange) {
-        reapply();
-      }
-    }
-  );
-  const settle = (range: VOIRange | undefined) => {
-    const usableRange = getUsableRange(range);
-
-    if (!awaitingLoad) removeVolumeSubscriptions();
-
-    if (rangeResolved || !active || !usableRange) {
-      return;
-    }
-
-    const previousDefaults: Pick<
-      PlanarDisplaySetAppearance,
-      'voiRange' | 'invert' | 'voiLUTFunction'
-    > = {
+  function applyDefaults(
+    range: VOIRange | undefined,
+    voi?: ReturnType<typeof getDefaultVolumeVOISync>
+  ) {
+    if (!active) return;
+    if (range) rangeResolved = true;
+    const rangeChanged =
+      range &&
+      (range.lower !== rendering.defaultVOIRange?.lower ||
+        range.upper !== rendering.defaultVOIRange?.upper);
+    const shapeChanged =
+      voi &&
+      (voi.voiLUTFunction !== rendering.defaultVOILUTFunction ||
+        voi.voiLUT !== rendering.defaultVOILUT);
+    if (!rangeChanged && !shapeChanged) return;
+    const previousDefaults = {
       voiRange: rendering.defaultVOIRange,
       invert: rendering.defaultInvert,
       voiLUTFunction: rendering.defaultVOILUTFunction,
     };
-
-    rangeResolved = true;
-    rendering.defaultVOIRange = {
-      lower: usableRange.lower,
-      upper: usableRange.upper,
-    };
+    if (range) rendering.defaultVOIRange = { ...range };
+    if (voi) {
+      rendering.defaultVOILUTFunction = voi.voiLUTFunction;
+      rendering.defaultVOILUT = voi.voiLUT;
+    }
     reapply();
     ctx.viewport.notifyDefaultAppearanceOfNewImage?.(
       displaySetId,
       previousDefaults
     );
     ctx.display.requestRender();
+  }
+
+  function deliveredRange() {
+    return middleIndex >= 0
+      ? getUsableRange(
+          getDeliveredVolumeImageVOIRange(imageVolume, middleImageId)
+        )
+      : undefined;
+  }
+
+  const removeVolumeSubscriptions = subscribeToVolumeEvents(
+    args.volumeId,
+    (eventType) => {
+      if (!active || eventType === Events.VOLUME_TEXTURE_LIMITS_CHANGED) return;
+      if (awaitingLoad && eventType === Events.IMAGE_VOLUME_LOADING_COMPLETED) {
+        awaitingLoad = false;
+        const finalVOI = getDefaultVolumeVOISync(imageVolume, middleImageId);
+        applyDefaults(
+          getUsableRange(finalVOI?.voiRange) ?? deliveredRange(),
+          finalVOI
+        );
+        removeVolumeSubscriptions();
+        return;
+      }
+      // Check one quality flag per delivery, without rereading metadata or
+      // scanning pixel data for unrelated slices.
+      if (middleIndex >= 0 && awaitingLoad) {
+        const next = imageVolume.getImageQuality?.(middleIndex);
+        if (
+          next >= ImageQualityStatus.SUBRESOLUTION &&
+          next > (quality ?? -1)
+        ) {
+          quality = next;
+          applyDefaults(deliveredRange());
+        }
+      }
+      if (!rendering.defaultVOIRange) {
+        rendering.defaultVOIRange = getVolumeVoxelRange(imageVolume);
+        if (rendering.defaultVOIRange) reapply();
+      }
+    }
+  );
+  const settle = (range: VOIRange | undefined) => {
+    if (!awaitingLoad) removeVolumeSubscriptions();
+    if (!rangeResolved) applyDefaults(getUsableRange(range));
   };
   const start = () => {
     getVolumeImageVOIRange(imageVolume, middleImageId).then(settle, (error) => {

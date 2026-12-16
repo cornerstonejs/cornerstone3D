@@ -1,8 +1,8 @@
 import { beginCanvasFrame, canDrawLayer } from '../../helpers/canvasRecovery';
 import type { CPUFallbackLUT } from '../../../types';
+import { toWindowLevel } from '../../../utilities/windowLevel';
 import { InterpolationType, VOILUTFunctionType } from '../../../enums';
 import type {
-  CPUFallbackEnabledElement,
   ICanvasActor,
   IImage,
   IImageVolume,
@@ -17,9 +17,7 @@ import { sampleVolumeGrid } from '../../../utilities/sampleVolumeGrid';
 import { transformWorldToIndexContinuous } from '../../../utilities/transformWorldToIndex';
 import { getExactSliceAxis } from '../../../utilities/volumeSliceGeometry';
 import { createCanvas } from '../../helpers/getOrCreateCanvas';
-import drawImageSync from '../../helpers/cpuFallback/drawImageSync';
-import { resolveCPUFallbackColormap } from '../../helpers/cpuFallback/colors';
-import getDefaultViewport from '../../helpers/cpuFallback/rendering/getDefaultViewport';
+import { drawWithPlanarCrop, getPlanarCrop, insideCrop } from './planarCrop';
 import { applyPlanarImageAppearance } from '../../helpers/planarImageRendering';
 import { worldToCanvasPlanarViewState } from './planarAdapterCoordinateTransforms';
 import type {
@@ -152,8 +150,7 @@ export type PlanarSliceCanvasTransform = [
  * knows the canvas drawing, the counterpart of `PlanarCpuSliceActor` on
  * the vtk.js path.
  *
- * A slice of one value per pixel is coloured as the GPU draw step colours
- * it, so that both draw steps give the same picture: the appearance is
+ * Scalar and RGB slices use the same transfer functions as the GPU. The appearance is
  * applied with `PlanarCpuSliceActor.applyAppearance` to an actor that
  * is never drawn, and its colour and opacity functions become the tables of
  * the vtk.js image mapper (`getColourTables`), read the way its shader reads
@@ -167,26 +164,18 @@ export type PlanarSliceCanvasTransform = [
  * its alpha before any rounding (`blendSlice`).
  *
  * A labelmap is drawn by its `CanvasActor` on the canvas of the viewport, in
- * canvas pixels with its outline, as the GPU draws a labelmap slice. A slice
- * of a colour volume becomes an `IImage` that the CPU fallback pipeline
- * (`drawImageSync`) turns into colours one to one. That picture is drawn on
- * the layer canvas of the display set and composed on the canvas of the
- * viewport with the opacity of the appearance.
+ * canvas pixels with its outline, as the GPU draws a labelmap slice.
  *
- * Either picture is placed with the transform from the slice to the canvas
+ * Each slice is placed with the transform from the slice to the canvas
  * (`getSliceCanvasTransform`), so any pan, zoom, rotation and flip of the
  * camera places it. A slice of voxel size is enlarged by the canvas, with
  * image smoothing unless the appearance asks for NEAREST. A slice of the
  * screen grid maps to the canvas one to one and is copied unchanged.
  */
 export class PlanarCpuSliceCanvas {
-  /** The canvas of this display set, of the size of the viewport canvas. */
-  readonly layerCanvas: HTMLCanvasElement;
   private readonly sliceCanvas: HTMLCanvasElement;
-  private enabledElement?: CPUFallbackEnabledElement;
   private slice?: PlanarCpuSlice;
   private image?: IImage;
-  private roundedPixelData?: Int32Array;
   private sequence = 0;
   private appearanceActor?: PlanarCpuSliceActor;
   private appearanceKey?: string;
@@ -201,16 +190,12 @@ export class PlanarCpuSliceCanvas {
 
   constructor(
     private volume: IImageVolume,
-    width: number,
-    height: number,
     private readonly appearanceOf: PlanarSliceCanvasAppearance = 'volume'
   ) {
-    this.layerCanvas = createCanvas(null, width, height);
     this.sliceCanvas = createCanvas(null, 1, 1);
     this.sliceCanvas.addEventListener('contextrestored', () => {
       // The sampler's values survived, but the browser discarded the raster.
       this.colouredSlice = undefined;
-      this.enabledElement = undefined;
     });
   }
 
@@ -250,11 +235,8 @@ export class PlanarCpuSliceCanvas {
   }
 
   /**
-   * Draws the slice set last. A labelmap is drawn by its actor
-   * (`drawWithCanvasActor`); a slice of one value per pixel is drawn over the
-   * canvas of the viewport with the colours of the GPU draw step
-   * (`drawWithTransferFunctions`); a colour slice is drawn on the layer
-   * canvas, which is composed on the canvas of the viewport.
+   * Draws a labelmap with its Canvas actor and an image with the same
+   * transfer functions used by the GPU.
    *
    * @param args.target - The canvas of the viewport.
    * @param args.camera - The camera of the view, which places the slice.
@@ -272,6 +254,12 @@ export class PlanarCpuSliceCanvas {
     invalidated: boolean;
     canvasActor?: ICanvasActor;
   }): void {
+    drawWithPlanarCrop(args.target.context, !!args.canvasActor, () =>
+      this.drawSlice(args)
+    );
+  }
+
+  private drawSlice(args: Parameters<PlanarCpuSliceCanvas['draw']>[0]) {
     const { target, camera, appearance, canvasActor } = args;
     const { slice, image } = this;
 
@@ -291,82 +279,13 @@ export class PlanarCpuSliceCanvas {
 
     resizeCanvas(this.sliceCanvas, slice.width, slice.height);
 
-    if (
-      (slice.numberOfComponents ?? 1) === 1 ||
-      this.appearanceOf === 'image'
-    ) {
-      this.drawWithTransferFunctions(args);
-      return;
-    }
-
-    if (!canDrawLayer(this.sliceCanvas.getContext('2d'), target.canvas)) {
-      return;
-    }
-    resizeCanvas(this.layerCanvas, target.canvas.width, target.canvas.height);
-
-    const enabledElement = this.updateEnabledElement(
-      image,
-      appearance,
-      args.defaultVOIRange
-    );
-
-    // RGB volumes use the CPU fallback's additional cached colour canvas.
-    const previous = enabledElement.renderingTools.renderCanvasContext;
-    drawImageSync(enabledElement, args.invalidated);
-    const colour = enabledElement.renderingTools.renderCanvasContext;
-    if (colour && colour !== previous) {
-      colour.canvas.addEventListener(
-        'contextrestored',
-        () => {
-          this.enabledElement = undefined;
-        },
-        { once: true }
-      );
-    }
-    if (colour && !canDrawLayer(colour, target.canvas)) {
-      return;
-    }
-
-    const layerContext = this.layerCanvas.getContext('2d');
-
-    if (!layerContext || !canDrawLayer(layerContext, target.canvas)) {
-      return;
-    }
-
-    layerContext.setTransform(1, 0, 0, 1, 0, 0);
-    layerContext.clearRect(
-      0,
-      0,
-      this.layerCanvas.width,
-      this.layerCanvas.height
-    );
-
-    if (!enabledElement.viewport.colormap) {
-      layerContext.fillStyle = 'black';
-      layerContext.fillRect(
-        0,
-        0,
-        this.layerCanvas.width,
-        this.layerCanvas.height
-      );
-    }
-
-    layerContext.imageSmoothingEnabled =
-      !enabledElement.viewport.pixelReplication;
-    layerContext.setTransform(
-      ...getSliceCanvasTransform(slice, camera, this.layerCanvas)
-    );
-    layerContext.drawImage(this.sliceCanvas, 0, 0);
-    layerContext.setTransform(1, 0, 0, 1, 0, 0);
-    composeLayer(target, this.layerCanvas, appearance?.opacity ?? 1);
+    this.drawWithTransferFunctions(args);
   }
 
   /** Drops the slice and its image. */
   release(): void {
     this.slice = undefined;
     this.image = undefined;
-    this.enabledElement = undefined;
-    this.roundedPixelData = undefined;
     this.appearanceActor = undefined;
     this.appearanceKey = undefined;
     this.appliedLut = undefined;
@@ -540,56 +459,6 @@ export class PlanarCpuSliceCanvas {
   }
 
   /**
-   * Points the CPU fallback element at the slice canvas and sets its viewport
-   * so that the image maps to that canvas one to one: an explicit scale of 1
-   * along both axes, no pan, rotation or flip. The VOI, colormap, invert and
-   * interpolation come from the appearance, as for a stack image.
-   */
-  private updateEnabledElement(
-    image: IImage,
-    appearance:
-      | (PlanarDisplaySetAppearance & { voiLUT?: CPUFallbackLUT })
-      | undefined,
-    defaultVOIRange: VOIRange | undefined
-  ): CPUFallbackEnabledElement {
-    const modality = this.volume.metadata?.Modality;
-    const resolvedVOI = getResolvedVOIRange(
-      appearance?.voiRange ?? defaultVOIRange,
-      image.minPixelValue ?? 0,
-      image.maxPixelValue ?? 1
-    );
-    const viewport = getDefaultViewport(this.sliceCanvas, image, modality);
-
-    (viewport as { scale?: number | Point2 }).scale = [1, 1];
-    viewport.colormap = resolveCPUFallbackColormap(
-      appearance?.colormap,
-      image.colormap,
-      { voiRange: resolvedVOI }
-    );
-    viewport.invert = appearance?.invert ?? false;
-    viewport.pixelReplication =
-      appearance?.interpolationType === InterpolationType.NEAREST;
-    viewport.voi = {
-      windowCenter: (resolvedVOI.lower + resolvedVOI.upper) / 2,
-      windowWidth: Math.max(resolvedVOI.upper - resolvedVOI.lower, 1),
-      voiLUTFunction: VOILUTFunctionType.LINEAR,
-    };
-
-    this.enabledElement ||= {
-      canvas: this.sliceCanvas,
-      image,
-      options: { transparentBackground: true },
-      renderingTools: {},
-      viewport,
-    } as CPUFallbackEnabledElement;
-    this.enabledElement.canvas = this.sliceCanvas;
-    this.enabledElement.image = image;
-    this.enabledElement.viewport = viewport;
-
-    return this.enabledElement;
-  }
-
-  /**
    * Draws the slice of a labelmap with its actor on the canvas of the
    * viewport, placed with the transform from the slice to the canvas, with
    * the opacity of the appearance. The actor draws in canvas pixels, with
@@ -619,46 +488,24 @@ export class PlanarCpuSliceCanvas {
     target.context.restore();
   }
 
-  /**
-   * Makes the image of a slice for the CPU fallback pipeline. Its LUT reads
-   * whole stored values, so the samples of a float volume are rounded into an
-   * Int32Array, apart from a PT volume, whose float SUV values the pipeline
-   * maps with a function in place of a LUT. The lowest and highest values of
-   * the image are whole numbers for the same reason.
-   *
-   * A slice of a colour volume (3 or 4 components per pixel) is a colour
-   * image, RGB or RGBA, which the pipeline draws with its colour LUT, as the
-   * CPU volume path drew colour volumes before it used the shared sampler.
-   */
+  /** Preserve the samples through the VOI and color transforms. */
   private createSliceImage(slice: PlanarCpuSlice): IImage {
     const { volume } = this;
     const numberOfComponents = slice.numberOfComponents ?? 1;
     const color = numberOfComponents > 1;
-    const keepFloats =
-      volume.metadata?.Modality === 'PT' || !isFloatArray(slice.pixelData);
-    const pixelData = keepFloats
-      ? slice.pixelData
-      : this.roundPixelData(slice.pixelData);
-    const lowest = Number.isFinite(slice.min) ? slice.min : 0;
-    const highest = Number.isFinite(slice.max) ? slice.max : lowest;
-    const minPixelValue =
-      keepFloats && isFloatArray(pixelData) ? lowest : Math.floor(lowest);
-    let maxPixelValue =
-      keepFloats && isFloatArray(pixelData) ? highest : Math.ceil(highest);
-
-    if (!(maxPixelValue > minPixelValue)) {
-      maxPixelValue = minPixelValue + 1;
-    }
+    const pixelData = slice.pixelData;
+    const minPixelValue = Number.isFinite(slice.min) ? slice.min : 0;
+    const maxPixelValue = Number.isFinite(slice.max)
+      ? slice.max
+      : minPixelValue;
 
     const { width, height } = slice;
     const imageId = `cpuVolumeSlice:${volume.volumeId}:${++this.sequence}`;
-    const windowWidth = Math.max(1, maxPixelValue - minPixelValue);
 
     return {
       imageId,
       intercept: 0,
-      windowCenter: (minPixelValue + maxPixelValue) / 2,
-      windowWidth,
+      ...toWindowLevel(minPixelValue, maxPixelValue),
       voiLUTFunction: VOILUTFunctionType.LINEAR,
       isPreScaled: volume.isPreScaled,
       scaling: volume.scaling,
@@ -689,22 +536,6 @@ export class PlanarCpuSliceCanvas {
       }),
       sizeInBytes: pixelData.byteLength,
     } as IImage;
-  }
-
-  /** Rounds float samples into an Int32Array that is reused for each slice. */
-  private roundPixelData(pixelData: PixelDataTypedArray): Int32Array {
-    const rounded =
-      this.roundedPixelData?.length === pixelData.length
-        ? this.roundedPixelData
-        : new Int32Array(pixelData.length);
-
-    for (let index = 0; index < pixelData.length; index++) {
-      rounded[index] = Math.round(pixelData[index]);
-    }
-
-    this.roundedPixelData = rounded;
-
-    return rounded;
   }
 }
 
@@ -822,7 +653,7 @@ export function getResolvedVOIRange(
     voiRange &&
     Number.isFinite(voiRange.lower) &&
     Number.isFinite(voiRange.upper) &&
-    voiRange.upper > voiRange.lower
+    voiRange.upper >= voiRange.lower
   ) {
     return voiRange;
   }
@@ -1527,9 +1358,19 @@ function blendSlice(
 
   const below = context.getImageData(0, 0, canvas.width, canvas.height);
   const blended = below.data;
+  const crop = getPlanarCrop(canvas);
 
   for (let y = 0; y < canvas.height; y++) {
     for (let x = 0; x < canvas.width; x++) {
+      if (
+        crop &&
+        !insideCrop(
+          crop.equations,
+          (x + 0.5) / canvas.width,
+          (y + 0.5) / canvas.height
+        )
+      )
+        continue;
       const dx = x + 0.5 - e;
       const dy = y + 0.5 - f;
       const column = Math.floor((d * dx - c * dy) / determinant);
@@ -1560,21 +1401,6 @@ function blendSlice(
   context.putImageData(below, 0, 0);
 }
 
-function composeLayer(
-  target: PlanarCanvasTarget,
-  layerCanvas: HTMLCanvasElement,
-  opacity: number
-): void {
-  if (opacity <= 0) {
-    return;
-  }
-
-  target.context.save();
-  target.context.globalAlpha = opacity;
-  target.context.drawImage(layerCanvas, 0, 0);
-  target.context.restore();
-}
-
 function resizeCanvas(
   canvas: HTMLCanvasElement,
   width: number,
@@ -1587,8 +1413,4 @@ function resizeCanvas(
   if (canvas.height !== height) {
     canvas.height = height;
   }
-}
-
-function isFloatArray(pixelData: PixelDataTypedArray): boolean {
-  return pixelData instanceof Float32Array || pixelData instanceof Float64Array;
 }

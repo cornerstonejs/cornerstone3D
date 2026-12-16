@@ -1,3 +1,4 @@
+import { fidelityIssuesOfVolume } from '../../helpers/fidelityIndicator/fidelityIssues';
 import { buildPlanarActorEntry } from './buildPlanarActorEntry';
 import uuidv4 from '../../../utilities/uuidv4';
 import { Events, ViewportType } from '../../../enums';
@@ -49,10 +50,8 @@ import {
   PlanarCpuSliceActor,
   drawLayersWithoutSlice,
 } from './planarCpuSliceActor';
-import {
-  buildPlanarVolumeImageData,
-  getSliceActorDepthOrder,
-} from './VtkGpuVolumeSliceRenderPath';
+import { buildPlanarVolumeImageData } from './VtkGpuVolumeSliceRenderPath';
+import { getSliceActorDepthOrder } from './planarSliceDepth';
 import {
   isSegmentationOverlayData,
   isVolumeLoading,
@@ -66,7 +65,6 @@ import {
 } from './planarOverlayFrames';
 import type { PlanarOverlayFrameState } from './planarOverlayFrames';
 import { resolveSlabThickness } from './planarVolumeSliceBlendMode';
-import { stepsCpuSlabByVoxels } from './PlanarRenderPathDecisionService';
 import { createPlanarLoadingUpdates } from './planarLoadingUpdates';
 import { inBackgroundTask } from '../../../utilities/whenIdle';
 import {
@@ -708,12 +706,7 @@ function getCpuSliceVolume(mount: CpuSliceMount): IImageVolume {
 
 /**
  * The sample inputs of a mount: those of its appearance, on the nearest
- * frame while that frame alone holds data of its own position. The slab of
- * a layer that the GPU volume path cannot draw at all, and a slab within
- * `rendering.planar.cpuSlab`, have no GPU picture to match
- * (`stepsCpuSlabByVoxels`), so they step by the voxels along the normal
- * (`PlanarCpuSliceInputs.stepSlabByVoxels`); any other slab keeps the sample
- * positions of the GPU volume path.
+ * frame while that frame alone holds data of its own position.
  */
 function getCpuSliceMountInputs(mount: CpuSliceMount): PlanarCpuSliceInputs {
   const { rendering } = mount;
@@ -721,15 +714,9 @@ function getCpuSliceMountInputs(mount: CpuSliceMount): PlanarCpuSliceInputs {
     getCpuSliceVolume(mount),
     rendering.appearance
   );
-  const stepped =
-    inputs.slab &&
-    stepsCpuSlabByVoxels(rendering.imageVolume, inputs.slab.thickness)
-      ? { ...inputs, stepSlabByVoxels: true }
-      : inputs;
-
   return mount.overlayFrames === 'nearest'
-    ? { ...stepped, snapToSlice: true }
-    : stepped;
+    ? { ...inputs, snapToSlice: true }
+    : inputs;
 }
 
 /**
@@ -842,11 +829,16 @@ export function getCpuSliceMaxSize(): number {
 export function refreshCpuSliceFidelity(
   rendering: Pick<
     PlanarVtkCpuSliceRendering,
-    'imageVolume' | 'voxelQuality' | 'qualityPending' | 'fullGrid'
+    | 'imageVolume'
+    | 'voxelQuality'
+    | 'qualityPending'
+    | 'fullGrid'
+    | 'fidelityIssues'
   >,
   sampler: PlanarSliceSampler
 ): void {
   rendering.voxelQuality = rendering.imageVolume.getVoxelQuality?.();
+  rendering.fidelityIssues = fidelityIssuesOfVolume(rendering.imageVolume);
   rendering.qualityPending =
     isVolumeLoading(rendering.imageVolume) ||
     sampler.hasPendingSteps() ||

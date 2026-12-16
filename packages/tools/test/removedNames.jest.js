@@ -1,4 +1,11 @@
-import { annotation, segmentation, utilities, Enums, display } from '../src';
+import {
+  annotation,
+  segmentation,
+  utilities,
+  Enums,
+  display,
+  context,
+} from '../src';
 
 /** Keep the migration map honest. Import from the same entry as a caller. */
 const removed = [
@@ -107,7 +114,15 @@ const removed = [
 ];
 
 it('exposes a single public display API and no unchecked managers', () => {
-  expect(typeof display.forViewport).toBe('function');
+  expect(typeof context.forViewport).toBe('function');
+  for (const key of [
+    'forViewport',
+    'setVisible',
+    'setStyle',
+    'setRepresentation',
+    'getSegmentColor',
+  ])
+    expect(display).not.toHaveProperty(key);
   const api = { annotation, segmentation, utilities, Enums };
   expect(
     removed.filter(

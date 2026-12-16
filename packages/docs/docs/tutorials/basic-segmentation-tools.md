@@ -122,8 +122,7 @@ segmentation.addSegmentations([
     representation: {
       // The type of segmentation
       type: csToolsEnums.SegmentationRepresentations.Labelmap,
-      // The actual segmentation data, in the case of labelmap this is a
-      // reference to the source volume of the segmentation.
+      // This ID identifies the derived mask, separate from the CT.
       data: {
         volumeId: segmentationId,
       },
@@ -133,8 +132,9 @@ segmentation.addSegmentations([
 ```
 
 This segmentation uses the `default` collection. Any compatible viewport
-showing this CT can display the labelmap. The brush selects the only
-editable segmentation automatically.
+showing this CT can display the labelmap. For editing, select the segmentation
+explicitly in each pane after mounting the CT. A pane can display the mask
+without having a brush target.
 
 Let's create a rendering engine and add viewports, and let the ToolGroup know about the viewports it is acting on:
 
@@ -182,7 +182,8 @@ toolGroup.addViewport(viewportId2, renderingEngineId);
 toolGroup.addViewport(viewportId3, renderingEngineId);
 ```
 
-Let's set the volume to load and set it on the viewports
+Load the volume, mount it in the three panes, then choose the brush target
+with `context.forViewport(viewport)` from `@cornerstonejs/tools`.
 
 ```js
 // Set the volume to load
@@ -201,6 +202,7 @@ await Promise.all(
     const viewport = renderingEngine.getViewport(viewportId);
 
     await viewport.setDisplaySets({ displaySetId });
+    context.forViewport(viewport).configure({ activeSegmentationId: segmentationId });
     viewport.setDisplaySetAppearance(displaySetId, {
       voiRange: { lower: -180, upper: 220 },
     });
@@ -236,6 +238,7 @@ import {
   Enums as csToolsEnums,
   addTool,
   BrushTool,
+  context,
   segmentation,
 } from '@cornerstonejs/tools';
 import { createImageIdsAndCacheMetaData } from '../../../../utils/demo/helpers';
@@ -322,8 +325,7 @@ async function run() {
       representation: {
         // The type of segmentation
         type: csToolsEnums.SegmentationRepresentations.Labelmap,
-        // The actual segmentation data, in the case of labelmap this is a
-        // reference to the source volume of the segmentation.
+        // This ID identifies the derived mask, separate from the CT.
         data: {
           volumeId: segmentationId,
         },
@@ -387,6 +389,9 @@ async function run() {
 
       await viewport.setDisplaySets({
         displaySetId,
+      });
+      context.forViewport(viewport).configure({
+        activeSegmentationId: segmentationId,
       });
       viewport.setDisplaySetAppearance(displaySetId, {
         voiRange: { lower: -180, upper: 220 },

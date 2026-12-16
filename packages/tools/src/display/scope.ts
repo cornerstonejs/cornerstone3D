@@ -1,3 +1,4 @@
+import { segmentationPlace } from '../stateManagement/segmentation/helpers/segmentationPlace';
 import {
   cache,
   displaySetRegistry,
@@ -9,7 +10,7 @@ import type { Annotation } from '../types/AnnotationTypes';
 import type { Segmentation } from '../types/SegmentationStateTypes';
 import { labelmapReferenceGroups } from '../stateManagement/segmentation/labelmapModel/labelmapFrames';
 import { scopeFor, whereFor } from './settings';
-import { scopeResolver } from './scopeRules';
+import { reportScopeError, scopeResolver } from './scopeRules';
 import type {
   DisplayDecision,
   ScopeKind,
@@ -83,7 +84,7 @@ export function scopeContext(viewport: Viewport): ScopeContext {
     viewport.type === 'volume3d' && viewport.getCurrentMode?.() === 'empty'
       ? undefined
       : (viewport.getFrameOfReferenceUID?.() ?? reference.FrameOfReferenceUID);
-  const sets = viewport.getDisplaySets?.() ?? [];
+  const sets = viewport.getDisplaySets?.({ includeSegmentations: false }) ?? [];
   const sources: Source[] = [];
   const localFrame =
     viewport.type === 'ecg' ||
@@ -220,22 +221,29 @@ function matchesKey(
     );
   }
   const rule = scopeResolver(key);
-  if (typeof rule === 'function') {
-    const value = resolvedValue(context, key, item, rule);
-    return value != null && value === resolvedValue(context, key, source, rule);
+  try {
+    if (typeof rule === 'function') {
+      const value = resolvedValue(context, key, item, rule);
+      return (
+        value != null && value === resolvedValue(context, key, source, rule)
+      );
+    }
+    return (
+      !!rule &&
+      'matches' in rule &&
+      rule.matches(
+        {
+          reference: publicPlace(item),
+          target: publicPlace(source),
+          sameSource: same,
+        },
+        setting
+      ) === true
+    );
+  } catch (error) {
+    reportScopeError(key, error);
+    return false;
   }
-  return (
-    !!rule &&
-    'matches' in rule &&
-    rule.matches(
-      {
-        reference: publicPlace(item),
-        target: publicPlace(source),
-        sameSource: same,
-      },
-      setting
-    ) === true
-  );
 }
 
 function excluded(scopeKey: string): DisplayDecision {
@@ -254,8 +262,13 @@ export function matchRecord(
       if (!rule || typeof rule === 'function' || 'matches' in rule)
         return excluded(key);
       const test = rule[kind] as (record: unknown, value: unknown) => boolean;
-      if (test && (!record || test(record, value) !== true))
+      try {
+        if (test && (!record || test(record, value) !== true))
+          return excluded(key);
+      } catch (error) {
+        reportScopeError(key, error);
         return excluded(key);
+      }
     }
   return allowed;
 }
@@ -438,37 +451,7 @@ export function matchAnnotation(context: ScopeContext, annotation: Annotation) {
   return result;
 }
 
-export function segmentationPlace(segmentation: Segmentation): ScopePlace {
-  const {
-    Labelmap: map,
-    Contour: contour,
-    Surface: surface,
-  } = segmentation.representationData;
-  const layer =
-    map?.labelmaps?.[map.primaryLabelmapId] ??
-    Object.values(map?.labelmaps ?? {})[0];
-  const volume = volumeFor(layer?.volumeId ?? map?.volumeId);
-  const imageId = layer?.imageIds?.[0] ?? map?.imageIds?.[0];
-  const referencedImageId =
-    layer?.referencedImageIds?.[0] ??
-    map?.referencedImageIds?.[0] ??
-    volume?.referencedImageIds?.[0] ??
-    (imageId && cache.getImage(imageId)?.referencedImageId);
-  const geometryId =
-    contour?.geometryIds?.[0] ?? surface?.geometryIds?.values().next().value;
-  const geometry = geometryId && cache.getGeometry(geometryId)?.data;
-  return {
-    volumeId:
-      layer?.referencedVolumeId ??
-      map?.referencedVolumeId ??
-      volume?.referencedVolumeId,
-    referencedImageId,
-    FrameOfReferenceUID:
-      volume?.metadata?.FrameOfReferenceUID ??
-      (geometry as { frameOfReferenceUID?: string })?.frameOfReferenceUID,
-    ...segmentation.source,
-  };
-}
+export { segmentationPlace };
 
 /** The origin of the data, rather than its current rendering, determines
  * whether the segmentation belongs to this pane. Static masks have no phase. */

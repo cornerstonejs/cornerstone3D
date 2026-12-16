@@ -21,28 +21,22 @@ import type { LabelmapRenderPlan } from './types';
  * does, so that a move between the two plans does not change the picture.
  */
 function createVolumeSliceImageMapperPlan({
-  isVolumeImageMapper,
   outlineAtImageEdges,
   renderMode,
   segmentation,
   segmentationId,
-  useSliceRendering,
   viewport,
 }: {
-  isVolumeImageMapper: boolean;
   outlineAtImageEdges: boolean;
   renderMode: ViewportLabelmapRenderMode;
   segmentation: Segmentation;
   segmentationId: string;
-  useSliceRendering: boolean;
   viewport: Types.IViewport;
 }): LabelmapRenderPlan {
   return createLabelmapRenderPlan({
-    isVolumeImageMapper,
     kind: 'volume-slice-image-mapper',
     renderMode,
     segmentationId,
-    useSliceRendering,
     viewport,
     getExpectedRepresentationUIDs: () =>
       getVolumeLabelmapImageMapperRepresentationUIDs(

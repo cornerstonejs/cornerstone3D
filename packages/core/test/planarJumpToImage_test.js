@@ -54,7 +54,7 @@ const VOLUMES = [
 /** The draw paths of a volume on a direct next planar viewport. */
 const VOLUME_PATHS = [
   ['on the sampled slice path', {}, 'cpu-gpu'],
-  ['on the volume slice path', { sliceFirst: false }, 'gpuVolume-gpu'],
+  ['on the volume slice path', { textureMode: '3d' }, 'gpuVolume-gpu'],
   ['on the CPU', { renderBackend: 'cpu' }, 'cpu-cpu'],
 ];
 
@@ -236,6 +236,7 @@ describe('A jump to an image by a view reference on a direct next planar viewpor
 
   beforeEach(function () {
     renderingEngine = testUtils.setupTestEnvironment({
+      renderBackend: 'auto',
       renderingEngineId,
       toolGroupIds: ['default'],
     }).renderingEngine;

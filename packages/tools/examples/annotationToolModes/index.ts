@@ -87,10 +87,7 @@ async function run() {
   // Init Cornerstone and related libraries
   await initDemo();
 
-  cornerstoneTools.display.setStyle(
-    { toolName: '*' },
-    { pointerStrokeWidth: 2.5 }
-  );
+  cornerstoneTools.annotation.setDefaultStyle({ pointerStrokeWidth: 2.5 });
 
   // Add tools to Cornerstone3D
   cornerstoneTools.addTool(LengthTool);

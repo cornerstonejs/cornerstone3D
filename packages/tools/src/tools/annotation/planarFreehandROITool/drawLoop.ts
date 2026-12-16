@@ -122,7 +122,7 @@ function mouseDragDrawCallback(evt: EventTypes.InteractionEventType): void {
   const { annotation, viewportsToRender, xDir, yDir, spacing, movingTextBox } =
     this.commonData;
   const { polylineIndex, canvasPoints, newAnnotation } = this.drawData;
-  this.createMemo(element, annotation, { newAnnotation });
+  if (!this.createMemo(element, annotation, { newAnnotation })) return;
 
   const lastCanvasPoint = canvasPoints[canvasPoints.length - 1];
   const lastWorldPoint = viewport.canvasToWorld(lastCanvasPoint);

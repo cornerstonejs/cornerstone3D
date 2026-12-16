@@ -18,6 +18,9 @@ jest.mock('@cornerstonejs/polyseg-wasm', () => ({
       // surface before requesting the next one.
       mask: new Uint8Array(64),
       convertSurfaceToLabelmap(points) {
+        if (!points) throw new Error('bad triangle');
+        if (!points.length)
+          return { data: new Uint8Array(), dimensions: [0, 0, 0] };
         this.mask.fill(0);
         for (const index of points) this.mask[index] = 1;
         return { ...grid, data: this.mask };
@@ -31,6 +34,7 @@ jest.mock('@cornerstonejs/polyseg-wasm', () => ({
         [label]
       ) {
         this.updateProgress(15);
+        if (label === 9) return { points: undefined, polys: undefined };
         if (label === 2) {
           throw new Error('aborted');
         }
@@ -252,8 +256,13 @@ it('retains double precision after rotating a native mesh about its image origin
     },
     () => {}
   );
-  expect(result.points).toEqual([ox - (1 - oy), oy + (3 - ox), oz + (2 - oz)]);
-  expect(transfer).toHaveBeenLastCalledWith(result, [result.polys.buffer]);
+  expect(result.points).toEqual(
+    new Float64Array([ox - (1 - oy), oy + (3 - ox), oz + (2 - oz)])
+  );
+  expect(transfer).toHaveBeenLastCalledWith(result, [
+    result.points.buffer,
+    result.polys.buffer,
+  ]);
 });
 
 it('transfers one private buffer and fills the same holes on stacks and volumes', async () => {
@@ -281,4 +290,160 @@ it('transfers one private buffer and fills the same holes on stacks and volumes'
     segmentationsInfo: new Map([['axial', { ...grid }]]),
   });
   expect(stack.get('axial').scalarData).toEqual(expected);
+});
+
+it('keeps empty oblique labelmaps transferable without rotating missing points', async () => {
+  const result = await worker.convertLabelmapToSurface(
+    {
+      ...grid,
+      direction: new Float32Array([0, 1, 0, -1, 0, 0, 0, 0, 1]),
+      scalarData: new Uint8Array(64),
+      segmentIndex: 9,
+    },
+    () => {}
+  );
+  expect(result.points).toEqual(new Float32Array());
+  expect(result.polys).toEqual(new Uint32Array());
+});
+
+it('keeps successful masks around a failed or empty surface and reports the failed ID', async () => {
+  const progress = jest.fn();
+  const result = await worker.convertSurfacesToVolumeLabelmap(
+    {
+      ...grid,
+      segmentsInfo: new Map([
+        [5, { points: [3] }],
+        [7, { points: [] }],
+        [6, {}],
+        [8, { points: [1, 2] }],
+      ]),
+    },
+    progress
+  );
+  expect(progress).toHaveBeenCalledWith(
+    100,
+    6,
+    expect.stringContaining('bad triangle')
+  );
+  expect(Array.from(result.slice(0, 5))).toEqual([0, 8, 8, 5, 0]);
+  await expect(
+    worker.convertSurfacesToVolumeLabelmap(
+      {
+        ...grid,
+        segmentsInfo: new Map([[6, {}]]),
+      },
+      progress
+    )
+  ).rejects.toThrow('bad triangle');
+});
+
+it('reports a malformed surface without dropping a successful cut in the same plane', async () => {
+  const progress = jest.fn();
+  const source = {
+    points: [0, 0, -1, 1, 0, 1, 1, 1, 1],
+    polys: [3, 0, 1, 2],
+    id: 'ok',
+    segmentIndex: 3,
+  };
+  const opts = {
+    planesInfo: [
+      { sliceIndex: 0, planes: [{ normal: [0, 0, 1], origin: [0, 0, 0] }] },
+    ],
+    surfacesInfo: [
+      source,
+      { ...source, id: 'bad', segmentIndex: 5, polys: [3, 0, 1, 10] },
+    ],
+  };
+  const result = await worker.cutSurfacesIntoPlanes(opts, progress);
+  expect(result.cuts[0].get(0).get(3)).toBeDefined();
+  expect(result.cuts[0].get(0).has(5)).toBe(false);
+  expect(progress).toHaveBeenCalledWith(
+    expect.objectContaining({ segmentIndex: 5, error: expect.any(String) })
+  );
+  await expect(
+    worker.cutSurfacesIntoPlanes(
+      { ...opts, surfacesInfo: [opts.surfacesInfo[1]] },
+      progress
+    )
+  ).rejects.toThrow(/point index/);
+});
+
+it('reports failed cache writes and accepts an empty intersection', async () => {
+  const opts = {
+    planesInfo: [
+      { sliceIndex: 0, planes: [{ normal: [0, 0, 1], origin: [0, 0, 0] }] },
+    ],
+    surfacesInfo: [
+      {
+        points: [0, 0, -1, 1, 0, 1, 1, 1, 1],
+        polys: [3, 0, 1, 2],
+        id: 'ok',
+        segmentIndex: 3,
+      },
+    ],
+  };
+  await expect(
+    worker.cutSurfacesIntoPlanes(
+      opts,
+      () => {},
+      async () => {
+        throw new Error('cache write failed');
+      }
+    )
+  ).rejects.toThrow('cache write failed');
+  const result = await worker.cutSurfacesIntoPlanes({
+    ...opts,
+    surfacesInfo: [],
+  });
+  expect(result.cuts[0].size).toBe(0);
+});
+
+it('projects a native surface onto two different image grids without a temporary volume', async () => {
+  const a = { ...grid };
+  const b = { ...grid, origin: [1, 0, 0] };
+  const result = await worker.convertSurfacesToVolumeLabelmap({
+    segmentationsInfo: new Map([
+      ['a', a],
+      ['b', b],
+    ]),
+    segmentsInfo: new Map([[7, { points: [1, 2] }]]),
+  });
+  const first = result.get('a').scalarData;
+  const second = result.get('b').scalarData;
+  expect(Array.from(first.slice(0, 4))).toEqual([0, 7, 7, 0]);
+  expect(Array.from(second.slice(0, 4))).toEqual([7, 7, 0, 0]);
+  expect(transfer).toHaveBeenLastCalledWith(result, [
+    first.buffer,
+    second.buffer,
+  ]);
+});
+
+it('preserves label 256 on regular and irregular grids for both conversion paths', async () => {
+  const segmentsInfo = new Map([[256, { points: [2], polys: [3, 0, 1, 2] }]]);
+  const outline = {
+    segmentIndices: [256],
+    annotationUIDsInSegmentMap: new Map([[256, [contour]]]),
+  };
+  const volume = await worker.convertContourToVolumeLabelmap({
+    ...grid,
+    ...outline,
+  });
+  const frames = await worker.convertContourToStackLabelmap({
+    segmentationsInfo: new Map([['axial', { ...grid }]]),
+    ...outline,
+  });
+  for (const pixels of [volume, frames.get('axial').scalarData]) {
+    expect(pixels).toBeInstanceOf(Uint16Array);
+    expect(pixels).toContain(256);
+  }
+  const surface = await worker.convertSurfacesToVolumeLabelmap({
+    ...grid,
+    segmentsInfo,
+  });
+  const slices = await worker.convertSurfacesToVolumeLabelmap({
+    segmentationsInfo: new Map([['axial', { ...grid }]]),
+    segmentsInfo,
+  });
+  expect(surface[2]).toBe(256);
+  expect(slices.get('axial').scalarData[2]).toBe(256);
 });

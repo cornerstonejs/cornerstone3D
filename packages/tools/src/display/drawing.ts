@@ -13,7 +13,7 @@ import {
   onDetach,
   type Entry,
 } from '../stateManagement/records';
-import { canContinueEdit, modeFor } from './settings';
+import { canContinueEdit, editing, modeFor } from './settings';
 
 const history = utilities.HistoryMemo.DefaultHistoryMemo;
 
@@ -138,12 +138,15 @@ export function cancelDrawing(
 ) {
   if (!drawing) return;
   const { entry, tool, viewport: owner } = drawing;
-  if (
-    collectionId !== undefined
-      ? entry.collectionId !== collectionId
-      : viewport && modeFor(viewport, entry.collectionId) !== 'edit'
-  )
+  if (viewport && viewport !== owner) return;
+  if (collectionId !== undefined) {
+    if (entry.collectionId !== collectionId) return;
+  } else if (
+    viewport &&
+    (!editing(viewport) || modeFor(viewport, entry.collectionId) !== 'edit')
+  ) {
     return;
+  }
   finishDrawing();
   tool.cancel(owner.element, { keepAnnotation });
   return entry.target.annotationUID ?? entry.target.segmentationId;

@@ -146,9 +146,10 @@ function addSurfaceSegmentation() {
 /** Shows the Surface representation of the segmentation on each viewport. */
 async function showSurfaces(viewports) {
   for (const viewport of viewports) {
-    csTools3d.display
-      .forViewport(viewport)
-      .setRepresentation({ segmentationId }, Surface);
+    csTools3d.segmentation
+      .get(segmentationId)
+      .display.forViewport(viewport)
+      .setRepresentation(Surface);
   }
 
   await waitFor(() =>
@@ -276,9 +277,11 @@ describe('A Surface representation on a direct next 3D viewport -- ', () => {
     await showVolume(next);
     addSurfaceSegmentation();
     await showSurfaces([next]);
-    csTools3d.display
-      .forViewport(next)
-      .setVisible({ segmentationId, segmentIndex: 2 }, false);
+    csTools3d.segmentation
+      .get(segmentationId)
+      .segment(2)
+      .display.forViewport(next)
+      .setVisible(false);
     await waitFor(() => !surfaceActorOf(next, 2).getVisibility());
 
     expect(displaySetIdsOf(next)).toEqual([
@@ -287,7 +290,13 @@ describe('A Surface representation on a direct next 3D viewport -- ', () => {
       geometryIdOf(2),
     ]);
     expect(next.getCurrentMode()).toBe('volume3d');
-    expect(registeredDisplaySetOf(geometryIdOf(1)).reference).toEqual({
+    expect(registeredDisplaySetOf(geometryIdOf(1))).toBeUndefined();
+    expect(
+      next
+        .getDisplaySets({ includeSegmentations: false })
+        .map((entry) => entry.displaySetId)
+    ).toEqual(['next3DVolume']);
+    expect(next.getDisplaySets()[1].options.segmentationOverlay).toEqual({
       kind: 'segmentation',
       segmentationId,
       representationUID: `${segmentationId}-Surface-1`,
@@ -318,12 +327,11 @@ describe('A Surface representation on a direct next 3D viewport -- ', () => {
     const actor = surfaceActorOf(next, 1);
     const otherColor = [...surfaceActorOf(next, 2).getProperty().getColor()];
 
-    csTools3d.display
-      .forViewport(next)
-      .setStyle(
-        { segmentationId, segmentIndex: 1 },
-        { color: [0, 255, 0, 255] }
-      );
+    csTools3d.segmentation
+      .get(segmentationId)
+      .segment(1)
+      .display.forViewport(next)
+      .setStyle({ color: [0, 255, 0, 255] });
     await waitFor(() => actor.getProperty().getColor()[1] === 1);
 
     expect(surfaceActorOf(next, 1)).toBe(actor);
@@ -341,9 +349,11 @@ describe('A Surface representation on a direct next 3D viewport -- ', () => {
     await showSurfaces([next]);
 
     const setVisible = (visible) =>
-      csTools3d.display
-        .forViewport(next)
-        .setVisible({ segmentationId, segmentIndex: 1 }, visible);
+      csTools3d.segmentation
+        .get(segmentationId)
+        .segment(1)
+        .display.forViewport(next)
+        .setVisible(visible);
     const isShown = (viewport) => surfaceActorOf(viewport, 1).getVisibility();
 
     setVisible(false);
@@ -394,7 +404,10 @@ describe('A Surface representation on a direct next 3D viewport -- ', () => {
       surfaceActorOf(next, segmentIndex)
     );
 
-    csTools3d.display.forViewport(next).setVisible({ segmentationId }, false);
+    csTools3d.segmentation
+      .get(segmentationId)
+      .display.forViewport(next)
+      .setVisible(false);
     await waitFor(() => surfaceEntriesOf(next).length === 0);
 
     expect(surfaceEntriesOf(next).length).toBe(0);
@@ -430,9 +443,11 @@ describe('A Surface representation on a direct next 3D viewport -- ', () => {
     });
     expect(getSurfaceActorEntry(next.id, segmentationId, 3)).toBeUndefined();
 
-    csTools3d.display
-      .forViewport(next)
-      .setVisible({ segmentationId, segmentIndex: 2 }, false);
+    csTools3d.segmentation
+      .get(segmentationId)
+      .segment(2)
+      .display.forViewport(next)
+      .setVisible(false);
     await waitFor(() => !surfaceActorOf(next, 2).getVisibility());
 
     const hiddenEntry = getSurfaceActorEntry(next.id, segmentationId, 2);
@@ -440,7 +455,10 @@ describe('A Surface representation on a direct next 3D viewport -- ', () => {
     expect(hiddenEntry.actor).toBe(surfaceActorOf(next, 2));
     expect(hiddenEntry.actor.getVisibility()).toBe(false);
 
-    csTools3d.display.forViewport(next).setVisible({ segmentationId }, false);
+    csTools3d.segmentation
+      .get(segmentationId)
+      .display.forViewport(next)
+      .setVisible(false);
     await waitFor(() => surfaceEntriesOf(next).length === 0);
 
     LEGACY_SURFACE_ENTRY_SEGMENTS.forEach((segmentIndex) =>

@@ -53,8 +53,8 @@ const displaySetId = 'calibrationTools:stack';
 
 // ======== Set up page ======== //
 setTitleAndDescription(
-  'Calibration Tools Stack',
-  'Calibration tools for a stack viewport (aspect ratio changes only supported initially)'
+  'Calibration tools',
+  'Calibrate the displayed image. Set any aspect ratio change at initialization.'
 );
 
 const content = document.getElementById('content');

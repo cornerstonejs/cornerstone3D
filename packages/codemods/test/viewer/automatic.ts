@@ -1,5 +1,5 @@
 import type { Types, PlanarViewport } from '@cornerstonejs/core';
-import { display, annotation, Enums, LengthTool, segmentation } from '@cornerstonejs/tools';
+import { annotation, Enums, LengthTool, segmentation } from '@cornerstonejs/tools';
 
 export function viewer(viewport: PlanarViewport) {
   const segmentationId = 'liver';
@@ -11,7 +11,7 @@ export function viewer(viewport: PlanarViewport) {
         }, label: 'Liver',
           activeSegmentIndex: 1, segments: { 1: { label: 'Rim' }, 2: { label: 'Core' } } }
       ]);
-      await display.forViewport(viewport).setRepresentation({ segmentationId }, Enums.SegmentationRepresentations.Labelmap);
+      await segmentation.get(segmentationId)?.display.forViewport(viewport).setRepresentation(Enums.SegmentationRepresentations.Labelmap);
       LengthTool.hydrate(viewport.id, points, { annotationUID: 'prior' });
       annotation.locking.setAnnotationLocked('prior', true);
     },

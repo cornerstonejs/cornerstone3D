@@ -43,8 +43,8 @@ document.documentElement.style.userSelect = 'none';
 
 // ======== Set up page ======== //
 setTitleAndDescription(
-  'Double Click With Stack Annotation Tools',
-  'Double click detection before/during/after using annotation tools on a stack viewport.'
+  'Double-click with annotation tools',
+  'Detect a double click before, during or after drawing an annotation.'
 );
 
 const content = document.getElementById('content');

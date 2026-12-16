@@ -22,6 +22,7 @@ export class DefaultVolume3DDataProvider implements Volume3DDataProvider {
     options?: {
       renderMode: 'vtkVolume3d' | 'vtkGeometry3d';
       volumeId?: string;
+      descriptor?: Volume3DDisplaySetDescriptor;
     }
   ): Promise<LoadedData<Volume3DVolumePayload | Volume3DGeometryPayload>> {
     if (!options) {
@@ -30,7 +31,7 @@ export class DefaultVolume3DDataProvider implements Volume3DDataProvider {
       );
     }
 
-    const dataSet = this.getDataSet(displaySetId);
+    const dataSet = options.descriptor ?? this.getDataSet(displaySetId);
 
     if (options.renderMode === 'vtkVolume3d') {
       const imageIds = dataSet?.imageIds;

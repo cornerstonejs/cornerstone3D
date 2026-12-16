@@ -114,6 +114,9 @@ describe('Stack Segmentation Rendering:', () => {
             },
           },
         ]);
+        csTools3d.context
+          .forViewport(vp)
+          .configure({ activeSegmentationId: segmentationId });
 
         testUtils.fillStackSegmentationWithMockData({
           imageIds: [imageId1],
@@ -218,6 +221,9 @@ describe('Stack Segmentation Rendering:', () => {
             },
           },
         ]);
+        csTools3d.context
+          .forViewport(vp)
+          .configure({ activeSegmentationId: segmentationId2 });
 
         renderingEngine.render();
       });
@@ -348,6 +354,9 @@ describe('Stack Segmentation Rendering:', () => {
             },
           },
         ]);
+        csTools3d.context
+          .forViewport(vp)
+          .configure({ activeSegmentationId: segmentationId });
 
         testUtils.fillStackSegmentationWithMockData({
           imageIds: [imageId1],

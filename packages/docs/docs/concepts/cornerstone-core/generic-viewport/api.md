@@ -14,8 +14,7 @@ each display set independently.
 
 Use `ViewportType.PLANAR` for stack-like and volume-slice 2D workflows.
 The viewport infers the render path from the registered dataset shape,
-requested orientation, rendering configuration, WebGL support, and segmentation
-slice-rendering configuration.
+requested orientation, rendering configuration and WebGL support.
 
 ```ts
 import {
@@ -37,7 +36,7 @@ renderingEngine.enableElement({
   },
 });
 
-const viewport = renderingEngine.getViewport('CT_AXIAL') as PlanarViewport;
+const viewport = renderingEngine.getViewport<PlanarViewport>('CT_AXIAL');
 ```
 
 Planar render-path selection is internal. Stack-like image-id data uses an
@@ -266,60 +265,34 @@ interpolation, and visibility.
 
 ## Labelmap Segmentations
 
-Segmentations are still added through `@cornerstonejs/tools`. For planar
-volume-slice viewports, labelmaps can use slice rendering by setting
-`useSliceRendering` on the view.
+Register a labelmap once. In this example, `maskVolumeId` is an existing
+labelmap volume. Compatible panes can display the same data. Selecting a
+segmentation for editing is an explicit step.
 
 ```ts
-import * as cornerstoneTools from '@cornerstonejs/tools';
+import { context, segmentation, Enums as ToolEnums } from '@cornerstonejs/tools';
 
-const { segmentation, Enums: csToolsEnums } = cornerstoneTools;
-const { SegmentationRepresentations } = csToolsEnums;
-
-const segmentationId = 'segmentation-volume-id';
-
+const segmentationId = 'liver';
 segmentation.addSegmentations([
   {
     segmentationId,
     representation: {
-      type: SegmentationRepresentations.Labelmap,
-      data: {
-        volumeId: segmentationId,
-      },
+      type: ToolEnums.SegmentationRepresentations.Labelmap,
+      data: { volumeId: maskVolumeId },
     },
   },
 ]);
 
-cornerstoneTools.display.forViewport(viewport).setStyle(
-  { segmentationId },
-  { useSliceRendering: true },
-  'Labelmap'
-);
+const liver = segmentation.get(segmentationId);
+if (!liver) throw new Error('Could not register mask');
+liver.display.forViewport(viewport).setStyle({ fillAlpha: 0.3 }, 'Labelmap');
+context.forViewport(viewport).configure({ activeSegmentationId: segmentationId });
 ```
 
-With `useSliceRendering`, a compatible volume labelmap is rendered through an
-image/slice path instead of allocating and drawing it as a full 3D labelmap
-volume. This is useful for planar slice workflows, especially when the source
-viewport is using a volume slice path.
-
-The segmentation display tool registers each labelmap layer as overlay data in
-the viewport:
-
-```ts
-await viewport.addDisplaySet(labelmapDisplaySetId, {
-  orientation: viewport.getViewState().orientation,
-  role: 'overlay',
-});
-
-viewport.setDisplaySetAppearance(labelmapDisplaySetId, {
-  blendMode: Enums.BlendModes.COMPOSITE,
-  visible: true,
-});
-```
-
-Application code usually does not need to call this lower-level overlay path
-directly for segmentations; it is shown here to explain how segmentations map
-onto the viewport binding model.
+Tools chooses how to draw the mask for the current view. The brush maps
+the pointer to world coordinates and edits the mask on its own grid.
+Changing the image texture, orientation or slab depth preserves the edit
+target. See [segmentation display and editing](../../../migration-guides/6x/6-display-layer.md).
 
 ## View References
 

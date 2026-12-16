@@ -66,7 +66,10 @@ type SliceScaling = {
  * a subclass of this class.
  */
 export default class VoxelManager<T> implements IVoxelManager<T> {
-  private static readonly renderOverlays = new WeakMap<object, object>();
+  private static readonly renderOverlays = new WeakMap<
+    object,
+    { overlay: object; native: object }
+  >();
 
   /**
    * @internal Rendering reads a temporary view. Analysis, editing, workers
@@ -75,19 +78,30 @@ export default class VoxelManager<T> implements IVoxelManager<T> {
    */
   static setRenderOverlay<T>(
     source: IVoxelManager<T>,
-    overlay: IVoxelManager<T>
+    overlay: IVoxelManager<T>,
+    native: IVoxelManager<T> = overlay
   ) {
-    VoxelManager.renderOverlays.set(source, overlay);
+    VoxelManager.renderOverlays.set(source, { overlay, native });
     return () => {
-      if (VoxelManager.renderOverlays.get(source) === overlay) {
+      if (VoxelManager.renderOverlays.get(source)?.overlay === overlay) {
         VoxelManager.renderOverlays.delete(source);
       }
     };
   }
 
   /** @internal Only for consumers that draw pixels. */
-  static forRender<T extends object>(source: T): T {
-    return (VoxelManager.renderOverlays.get(source) as T) ?? source;
+  static forRender<T extends object>(source: T, fixedFormat = false): T {
+    const projection = VoxelManager.renderOverlays.get(source);
+    if (!projection) return source;
+    const rendered = projection.overlay as IVoxelManager<number>;
+    // A live texture allocation cannot change its scalar type mid-upload.
+    if (
+      fixedFormat &&
+      rendered.getConstructor?.() !==
+        (source as IVoxelManager<number>).getConstructor?.()
+    )
+      return projection.native as T;
+    return projection.overlay as T;
   }
 
   public modifiedSlices = new Set<number>();

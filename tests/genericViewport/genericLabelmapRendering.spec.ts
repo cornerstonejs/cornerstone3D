@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 import {
   createExampleUrl,
+  getSegmentationActorClassNames,
   checkForCanvasSnapshot,
   expectViewportRuntime,
   getPlainVolumeSliceRenderMode,
@@ -30,18 +31,20 @@ function navigateToExample(params?: Record<string, string>) {
 
 async function expectMountedLabelmapActors(page) {
   const actorState = await page.evaluate(() => {
-    const engine = (window as typeof window & {
-      cornerstone?: {
-        getRenderingEngine?: (id: string) => {
-          getViewport?: (viewportId: string) => {
-            getActors?: () => Array<{
-              representationUID?: string;
-              uid?: string;
-            }>;
+    const engine = (
+      window as typeof window & {
+        cornerstone?: {
+          getRenderingEngine?: (id: string) => {
+            getViewport?: (viewportId: string) => {
+              getActors?: () => Array<{
+                representationUID?: string;
+                uid?: string;
+              }>;
+            } | null;
           } | null;
-        } | null;
-      };
-    }).cornerstone?.getRenderingEngine?.('myRenderingEngine');
+        };
+      }
+    ).cornerstone?.getRenderingEngine?.('myRenderingEngine');
 
     return ['CT_AXIAL', 'CT_SAGITTAL', 'CT_CORONAL'].map((viewportId) => {
       const actors = engine?.getViewport?.(viewportId)?.getActors?.() ?? [];
@@ -99,6 +102,11 @@ test.describe('Labelmap Rendering - Next (GPU)', () => {
       },
     ]);
     await expectMountedLabelmapActors(page);
+    const classes = await getSegmentationActorClassNames(
+      page,
+      'MY_SEGMENTATION_ID'
+    );
+    expect(classes).toEqual(['vtkImageSlice']);
   });
 
   test('should render labelmap in all orientations (next GPU)', async ({

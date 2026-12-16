@@ -342,7 +342,7 @@ class ArrowAnnotateTool extends AnnotationTool {
       movingTextBox,
       newAnnotation,
     } = this.editData;
-    if (!newAnnotation) this.createMemo(element, annotation);
+    if (!newAnnotation && !this.createMemo(element, annotation)) return;
 
     const { data } = annotation;
 

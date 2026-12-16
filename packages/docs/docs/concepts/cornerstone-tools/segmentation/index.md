@@ -18,14 +18,14 @@ surface. Each viewport can choose its own representation.
 ## API
 
 Add the data once through [segmentation state](./state.md).
-Use `display.forViewport` to select the active segmentation, hide a
-segment or change its style. Each viewport applies its own collection
-map, scope and presentation.
+Use `context.forViewport` to list eligible data and select a segmentation
+for editing. Use the segmentation or segment's `display` to control its
+visibility, style and appearance in a specific viewport.
 
 ```ts
-import { display, segmentation } from '@cornerstonejs/tools';
+import { context, segmentation } from '@cornerstonejs/tools';
 
-const view = display.forViewport(viewport);
+const view = context.forViewport(viewport);
 const rows = view.list('segmentation');
 for (const { target, representation } of rows) {
   const data = segmentation.state.getSegmentation(target.segmentationId);

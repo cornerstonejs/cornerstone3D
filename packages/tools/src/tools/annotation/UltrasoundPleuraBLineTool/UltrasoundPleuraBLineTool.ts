@@ -698,7 +698,7 @@ class UltrasoundPleuraBLineTool extends AnnotationTool {
     } = this.editData;
     const { data } = annotation;
 
-    this.createMemo(element, annotation, { newAnnotation });
+    if (!this.createMemo(element, annotation, { newAnnotation })) return;
 
     if (movingTextBox) {
       // Drag mode - moving text box

@@ -1,3 +1,4 @@
+#include <cstdlib>
 #include <emscripten.h>
 #include <emscripten/bind.h>
 #include <emscripten/val.h>
@@ -61,6 +62,8 @@ void updateProgressInternal(std::string message, int percentageFinished)
 template <typename T>
 ems::val dataPointerToTypedArray(T dataPointer, vtkIdType dataSize, std::string viewType)
 {
+    if (dataSize < 0 || (dataSize && !dataPointer))
+        std::abort();
     // Create a typed array view of the source data
     ems::val srcView{ems::typed_memory_view(dataSize, dataPointer)};
     // Create a new typed array to store the output
@@ -136,23 +139,16 @@ ICRPolyData convertContourRoiToSurface(ems::val const &flatPointsArray, ems::val
 {
     ICRPolyData icrPolyData;
 
-    try
-    {
-        POLYSEG_STAGE("JS to WASM");
-        std::vector<float> inputPoints = ems::convertJSArrayToNumberVector<float>(flatPointsArray);
-        std::vector<int> inputNumPoints = ems::convertJSArrayToNumberVector<int>(numPointsArray);
+    POLYSEG_STAGE("JS to WASM");
+    std::vector<float> inputPoints = ems::convertJSArrayToNumberVector<float>(flatPointsArray);
+    std::vector<int> inputNumPoints = ems::convertJSArrayToNumberVector<int>(numPointsArray);
 
-        POLYSEG_STAGE("");
-        Converters converters = Converters();
-        vtkSmartPointer<vtkPolyData> closedSurface =
-            converters.convertContourRoiToSurface(inputPoints, inputNumPoints, updateProgressInternal);
+    POLYSEG_STAGE("");
+    Converters converters = Converters();
+    vtkSmartPointer<vtkPolyData> closedSurface =
+        converters.convertContourRoiToSurface(inputPoints, inputNumPoints, updateProgressInternal);
 
-        icrPolyData = exportMesh(closedSurface);
-    }
-    catch (const std::exception &e)
-    {
-        // std::cerr << e.what() << '\n';
-    }
+    icrPolyData = exportMesh(closedSurface);
 
     return icrPolyData;
 }
@@ -161,23 +157,16 @@ ICRPolyData convertContourRoiToRibbon(ems::val const &flatPointsArray, ems::val 
 {
     ICRPolyData icrPolyData;
 
-    try
-    {
-        POLYSEG_STAGE("JS to WASM");
-        std::vector<float> inputPoints = ems::convertJSArrayToNumberVector<float>(flatPointsArray);
-        std::vector<int> inputNumPoints = ems::convertJSArrayToNumberVector<int>(numPointsArray);
+    POLYSEG_STAGE("JS to WASM");
+    std::vector<float> inputPoints = ems::convertJSArrayToNumberVector<float>(flatPointsArray);
+    std::vector<int> inputNumPoints = ems::convertJSArrayToNumberVector<int>(numPointsArray);
 
-        POLYSEG_STAGE("");
-        Converters converters = Converters();
-        vtkSmartPointer<vtkPolyData> ribbonPolyData =
-            converters.convertContourRoiToRibbon(inputPoints, inputNumPoints, updateProgressInternal);
+    POLYSEG_STAGE("");
+    Converters converters = Converters();
+    vtkSmartPointer<vtkPolyData> ribbonPolyData =
+        converters.convertContourRoiToRibbon(inputPoints, inputNumPoints, updateProgressInternal);
 
-        icrPolyData = exportMesh(ribbonPolyData);
-    }
-    catch (const std::exception &e)
-    {
-        // std::cerr << e.what() << '\n';
-    }
+    icrPolyData = exportMesh(ribbonPolyData);
 
     return icrPolyData;
 }
@@ -186,24 +175,17 @@ ICRImageData convertRibbonToLabelmap(ems::val const &points, ems::val const &pol
 {
     ICRImageData icrImageData;
 
-    try
-    {
-        POLYSEG_STAGE("JS to WASM");
-        std::vector<float> inputPoints = ems::convertJSArrayToNumberVector<float>(points);
-        std::vector<int> inputPolys = ems::convertJSArrayToNumberVector<int>(polys);
+    POLYSEG_STAGE("JS to WASM");
+    std::vector<float> inputPoints = ems::convertJSArrayToNumberVector<float>(points);
+    std::vector<int> inputPolys = ems::convertJSArrayToNumberVector<int>(polys);
 
-        // The original ABI accepts a grid but derives its own output geometry.
-        POLYSEG_STAGE("");
-        Converters converters = Converters();
-        vtkSmartPointer<vtkOrientedImageData> labelMap =
-            converters.convertRibbonInfoToLabelmap(inputPoints, inputPolys, updateProgressInternal);
+    // The original ABI accepts a grid but derives its own output geometry.
+    POLYSEG_STAGE("");
+    Converters converters = Converters();
+    vtkSmartPointer<vtkOrientedImageData> labelMap =
+        converters.convertRibbonInfoToLabelmap(inputPoints, inputPolys, updateProgressInternal);
 
-        icrImageData = exportLabelmap(labelMap);
-    }
-    catch (const std::exception &e)
-    {
-        // std::cerr << e.what() << '\n';
-    }
+    icrImageData = exportLabelmap(labelMap);
 
     return icrImageData;
 }
@@ -212,23 +194,16 @@ ICRImageData convertContourRoiToLabelmap(ems::val const &flatPointsArray, ems::v
 {
     ICRImageData icrImageData;
 
-    try
-    {
-        POLYSEG_STAGE("JS to WASM");
-        std::vector<float> inputPoints = ems::convertJSArrayToNumberVector<float>(flatPointsArray);
-        std::vector<int> inputNumPoints = ems::convertJSArrayToNumberVector<int>(numPointsArray);
+    POLYSEG_STAGE("JS to WASM");
+    std::vector<float> inputPoints = ems::convertJSArrayToNumberVector<float>(flatPointsArray);
+    std::vector<int> inputNumPoints = ems::convertJSArrayToNumberVector<int>(numPointsArray);
 
-        POLYSEG_STAGE("");
-        Converters converters = Converters();
-        vtkSmartPointer<vtkOrientedImageData> labelMap =
-            converters.convertContourRoiToLabelmap(inputPoints, inputNumPoints, updateProgressInternal);
+    POLYSEG_STAGE("");
+    Converters converters = Converters();
+    vtkSmartPointer<vtkOrientedImageData> labelMap =
+        converters.convertContourRoiToLabelmap(inputPoints, inputNumPoints, updateProgressInternal);
 
-        icrImageData = exportLabelmap(labelMap);
-    }
-    catch (const std::exception &e)
-    {
-        // std::cerr << e.what() << '\n';
-    }
+    icrImageData = exportLabelmap(labelMap);
 
     return icrImageData;
 }
@@ -237,24 +212,17 @@ ICRImageData convertSurfaceToLabelmap(ems::val const &points, ems::val const &po
 {
     ICRImageData icrImageData;
 
-    try
-    {
-        POLYSEG_STAGE("JS to WASM");
-        std::vector<float> inputPoints = ems::convertJSArrayToNumberVector<float>(points);
-        std::vector<int> inputPolys = ems::convertJSArrayToNumberVector<int>(polys);
+    POLYSEG_STAGE("JS to WASM");
+    std::vector<float> inputPoints = ems::convertJSArrayToNumberVector<float>(points);
+    std::vector<int> inputPolys = ems::convertJSArrayToNumberVector<int>(polys);
 
-        // The original ABI accepts a grid but derives its own output geometry.
-        POLYSEG_STAGE("");
-        Converters converters = Converters();
-        vtkSmartPointer<vtkOrientedImageData> labelMap =
-            converters.convertSurfaceInfoToLabelmap(inputPoints, inputPolys, updateProgressInternal);
+    // The original ABI accepts a grid but derives its own output geometry.
+    POLYSEG_STAGE("");
+    Converters converters = Converters();
+    vtkSmartPointer<vtkOrientedImageData> labelMap =
+        converters.convertSurfaceInfoToLabelmap(inputPoints, inputPolys, updateProgressInternal);
 
-        icrImageData = exportLabelmap(labelMap);
-    }
-    catch (const std::exception &e)
-    {
-        // std::cerr << e.what() << '\n';
-    }
+    icrImageData = exportLabelmap(labelMap);
 
     return icrImageData;
 }
@@ -276,103 +244,99 @@ ICRPolyData convertLabelmapToSurface(ems::val const &data, ems::val const &dimen
     ICRPolyData icrPolyData;
     updateProgressInternal("Create vtkPolyData object from points", 5);
 
-    try
-    {
-        POLYSEG_STAGE("JS to WASM");
-        std::vector<int> imageDataDimensions = ems::convertJSArrayToNumberVector<int>(dimensions);
-        std::vector<float> imageDataSpacing = ems::convertJSArrayToNumberVector<float>(spacing);
-        std::vector<float> imageDataOrigin = ems::convertJSArrayToNumberVector<float>(origin);
-        std::vector<int> isoValues = ems::convertJSArrayToNumberVector<int>(isovalues);
+    POLYSEG_STAGE("JS to WASM");
+    std::vector<int> imageDataDimensions = ems::convertJSArrayToNumberVector<int>(dimensions);
+    std::vector<float> imageDataSpacing = ems::convertJSArrayToNumberVector<float>(spacing);
+    std::vector<float> imageDataOrigin = ems::convertJSArrayToNumberVector<float>(origin);
+    std::vector<int> isoValues = ems::convertJSArrayToNumberVector<int>(isovalues);
 
-        if (imageDataDimensions.size() < 3 || imageDataOrigin.size() < 3 || imageDataSpacing.size() < 3 ||
-            imageDataDimensions[0] < 1 || imageDataDimensions[1] < 1 || imageDataDimensions[2] < 1)
+    if (imageDataDimensions.size() < 3 || imageDataOrigin.size() < 3 || imageDataSpacing.size() < 3 ||
+        imageDataDimensions[0] < 1 || imageDataDimensions[1] < 1 || imageDataDimensions[2] < 1)
+        return icrPolyData;
+    // Validate products before handing extents to 32-bit VTK. Avoid
+    // accepting a truncated buffer after a dimension product wraps.
+    size_t count = 1;
+    for (int d = 0; d < 3; ++d)
+    {
+        if (count > INT_MAX / imageDataDimensions[d])
             return icrPolyData;
-        // Validate products before handing extents to 32-bit VTK. Avoid
-        // accepting a truncated buffer after a dimension product wraps.
-        size_t count = 1;
-        for (int d = 0; d < 3; ++d)
-        {
-            if (count > INT_MAX / imageDataDimensions[d])
-                return icrPolyData;
-            count *= imageDataDimensions[d];
-        }
-        POLYSEG_STAGE("allocate VTK image");
-        updateProgressInternal("", 2);
-        vtkNew<vtkImageData> imageData;
-        imageData->SetExtent(0, imageDataDimensions[0] - 1, 0, imageDataDimensions[1] - 1, 0, imageDataDimensions[2] - 1);
-        imageData->SetOrigin(imageDataOrigin[0], imageDataOrigin[1], imageDataOrigin[2]);
-        imageData->SetSpacing(imageDataSpacing[0], imageDataSpacing[1], imageDataSpacing[2]);
-        const size_t length = data["length"].as<size_t>();
-        if (length < count)
+        count *= imageDataDimensions[d];
+    }
+    POLYSEG_STAGE("allocate VTK image");
+    updateProgressInternal("", 2);
+    vtkNew<vtkImageData> imageData;
+    imageData->SetExtent(0, imageDataDimensions[0] - 1, 0, imageDataDimensions[1] - 1, 0, imageDataDimensions[2] - 1);
+    imageData->SetOrigin(imageDataOrigin[0], imageDataOrigin[1], imageDataOrigin[2]);
+    imageData->SetSpacing(imageDataSpacing[0], imageDataSpacing[1], imageDataSpacing[2]);
+    const size_t length = data["length"].as<size_t>();
+    if (length < count)
+        return icrPolyData;
+    // The original converter consumes exactly the first dimensions' worth
+    // of voxels, including when a caller supplies a larger backing array.
+    const auto samples = length == count ? data :
+        data["subarray"].typeOf().as<std::string>() == "function" ? data.call<ems::val>("subarray", 0, count) :
+        ems::val::global("Array")["prototype"]["slice"].call<ems::val>("call", data, 0, count);
+    vtkSmartPointer<vtkPolyData> processingResult;
+    POLYSEG_STAGE("flying edges");
+    updateProgressInternal("", 5);
+    // The ICR ABI first casts samples to Int32. Uint8 and Uint16 inputs
+    // can be read directly. Other typed arrays use the same cast on each
+    // slab. Compare the original requested integers without narrowing.
+    const auto range = std::minmax_element(isoValues.begin(), isoValues.end());
+    if (!isoValues.empty() && *range.first >= 0 && *range.second <= 65535 &&
+        samples["subarray"].typeOf().as<std::string>() == "function")
+    {
+        if (samples.instanceof(ems::val::global("Uint8Array")) ||
+            samples.instanceof(ems::val::global("Uint8ClampedArray")))
+            processingResult = extractLabels<unsigned char>(imageData, isoValues, samples);
+        else if (samples.instanceof(ems::val::global("Uint16Array")))
+            processingResult = extractLabels<unsigned short>(imageData, isoValues, samples);
+        else
+            processingResult = extractLabels<int>(imageData, isoValues, samples);
+    }
+
+    if (!processingResult)
+    {
+        // Keep the general VTK path for array-like inputs, uncommon label
+        // ranges, degenerate dimensions and extremely fragmented masks.
+        POLYSEG_STAGE("copy to VTK");
+        if (count > SIZE_MAX / sizeof(int))
             return icrPolyData;
-        // The original converter consumes exactly the first dimensions' worth
-        // of voxels, including when a caller supplies a larger backing array.
-        const auto samples = length == count ? data :
-            data["subarray"].typeOf().as<std::string>() == "function" ? data.call<ems::val>("subarray", 0, count) :
-            ems::val::global("Array")["prototype"]["slice"].call<ems::val>("call", data, 0, count);
-        vtkSmartPointer<vtkPolyData> processingResult;
+        imageData->AllocateScalars(VTK_INT, 1);
+        auto* buffer = static_cast<int*>(imageData->GetScalarPointer());
+        if (!buffer)
+            std::abort();
+        ems::val(ems::typed_memory_view(count, buffer)).call<void>("set", samples);
         POLYSEG_STAGE("flying edges");
-        updateProgressInternal("", 5);
-        // The ICR ABI first casts samples to Int32. Uint8 and Uint16 inputs
-        // can be read directly. Other typed arrays use the same cast on each
-        // slab. Compare the original requested integers without narrowing.
-        const auto range = std::minmax_element(isoValues.begin(), isoValues.end());
-        if (!isoValues.empty() && *range.first >= 0 && *range.second <= 65535 &&
-            samples["subarray"].typeOf().as<std::string>() == "function")
-        {
-            if (samples.instanceof(ems::val::global("Uint8Array")) ||
-                samples.instanceof(ems::val::global("Uint8ClampedArray")))
-                processingResult = extractLabels<unsigned char>(imageData, isoValues, samples);
-            else if (samples.instanceof(ems::val::global("Uint16Array")))
-                processingResult = extractLabels<unsigned short>(imageData, isoValues, samples);
-            else
-                processingResult = extractLabels<int>(imageData, isoValues, samples);
-        }
-
-        if (!processingResult)
-        {
-            // Keep the general VTK path for array-like inputs, uncommon label
-            // ranges, degenerate dimensions and extremely fragmented masks.
-            POLYSEG_STAGE("copy to VTK");
-            if (count > SIZE_MAX / sizeof(int))
-                return icrPolyData;
-            imageData->AllocateScalars(VTK_INT, 1);
-            auto* buffer = static_cast<int*>(imageData->GetScalarPointer());
-            ems::val(ems::typed_memory_view(count, buffer)).call<void>("set", samples);
-            POLYSEG_STAGE("flying edges");
-            processingResult = labelmap::extract(imageData, isoValues);
-        }
-        POLYSEG_STAGE("");
-        if (processingResult->GetNumberOfPolys() == 0)
-        {
-            return icrPolyData;
-        }
-        updateProgressInternal("", 10);
-
-        POLYSEG_STAGE("smooth mesh");
-        if (!sinc::smooth(processingResult))
-        {
-            // The general VTK path remains available for uncommon topology.
-            vtkSmartPointer<vtkWindowedSincPolyDataFilter> smoother = vtkSmartPointer<vtkWindowedSincPolyDataFilter>::New();
-            smoother->SetInputData(processingResult);
-            smoother->SetNumberOfIterations(sinc::iterations);
-            smoother->SetPassBand(sinc::passBand);
-            smoother->BoundarySmoothingOff();
-            smoother->FeatureEdgeSmoothingOff();
-            smoother->NonManifoldSmoothingOn();
-            smoother->NormalizeCoordinatesOn();
-            smoother->Update();
-            processingResult = smoother->GetOutput();
-        }
-        POLYSEG_STAGE("");
-
-        icrPolyData = exportMesh(processingResult);
+        processingResult = labelmap::extract(imageData, isoValues);
     }
-
-    catch (const std::exception &e)
+    POLYSEG_STAGE("");
+    if (!processingResult)
+        std::abort();
+    if (processingResult->GetNumberOfPolys() == 0)
     {
-        // std::cerr << e.what() << '\n';
+        return icrPolyData;
     }
+    updateProgressInternal("", 10);
+
+    POLYSEG_STAGE("smooth mesh");
+    if (!sinc::smooth(processingResult))
+    {
+        // The general VTK path remains available for uncommon topology.
+        vtkSmartPointer<vtkWindowedSincPolyDataFilter> smoother = vtkSmartPointer<vtkWindowedSincPolyDataFilter>::New();
+        smoother->SetInputData(processingResult);
+        smoother->SetNumberOfIterations(sinc::iterations);
+        smoother->SetPassBand(sinc::passBand);
+        smoother->BoundarySmoothingOff();
+        smoother->FeatureEdgeSmoothingOff();
+        smoother->NonManifoldSmoothingOn();
+        smoother->NormalizeCoordinatesOn();
+        smoother->Update();
+        processingResult = smoother->GetOutput();
+    }
+    POLYSEG_STAGE("");
+
+    icrPolyData = exportMesh(processingResult);
     return icrPolyData;
 }
 

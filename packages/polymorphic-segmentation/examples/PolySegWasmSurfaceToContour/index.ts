@@ -80,13 +80,15 @@ const viewportId2 = 'CT';
 
 addButtonToToolbar({
   title: 'Convert surface to contour',
-  onClick: async () => {
-    cornerstoneTools.display
-      .forViewport(renderingEngine.getViewport(viewportId2))
-      .configure({
-        collections: { default: 'edit' },
-        defaultRepresentation: 'Contour',
-      });
+  onClick: () => {
+    const item = segmentation.get(segmentationId);
+    if (!item) return;
+
+    const output = renderingEngine.getViewport(viewportId2);
+    item.display.forViewport(output).setRepresentation('Contour');
+    cornerstoneTools.context.forViewport(output).configure({
+      scope: { exclude: [] },
+    });
   },
 });
 
@@ -201,16 +203,15 @@ async function run() {
     },
   ]);
 
-  cornerstoneTools.display
-    .forViewport(renderingEngine.getViewport(viewportId1))
-    .configure({
-      collections: { default: 'edit' },
-      defaultRepresentation: 'Surface',
-    });
+  const input = renderingEngine.getViewport(viewportId1);
+  segmentation
+    .get(segmentationId)
+    .display.forViewport(input)
+    .setRepresentation('Surface');
   // Keep the output empty until the user requests a conversion.
-  cornerstoneTools.display
+  cornerstoneTools.context
     .forViewport(renderingEngine.getViewport(viewportId2))
-    .configure({ collections: {} });
+    .configure({ scope: { exclude: [{ segmentationId }] } });
 
   // Render the image
   renderingEngine.renderViewports([viewportId1, viewportId2]);

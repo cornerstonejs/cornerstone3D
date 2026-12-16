@@ -143,7 +143,7 @@ export function membersOfTheClasses() {
     orientation,
     initialImageIdIndex: 3,
     renderBackend: Enums.RenderBackends.CPU,
-    sliceFirst: true,
+    textureMode: 'auto',
     volumeId: 'cornerstoneStreamingImageVolume:ct',
     appearance: { voiRange: { lower: 0, upper: 100 }, slabThickness: 10 },
   };

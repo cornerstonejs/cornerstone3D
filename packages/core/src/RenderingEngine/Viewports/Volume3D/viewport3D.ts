@@ -46,6 +46,7 @@ import {
 } from '../viewReferenceCompatibility';
 import {
   getVolumeOrImageDisplaySet,
+  labelmapDescriptor,
   isImageDisplaySet,
 } from '../displaySetAccess';
 import { DefaultVolume3DDataProvider } from './DefaultVolume3DDataProvider';
@@ -80,6 +81,25 @@ import type {
 } from './viewport3DTypes';
 
 const log = coreLog.getLogger('RenderingEngine', 'VolumeViewport3D');
+
+/** Keep the segmentation identity with its binding even across a round trip
+ * through getDisplaySets(). Other viewports can use the same id independently.
+ */
+function overlayDescriptor(
+  displaySetId: string,
+  options: Volume3DMountOptions
+): Volume3DDisplaySetDescriptor | undefined {
+  const overlay = options.segmentationOverlay;
+  if (!overlay) return;
+  if (options.role !== 'overlay') {
+    throw new Error(
+      'A segmentation overlay cannot replace the source display set'
+    );
+  }
+  return options.volumeId
+    ? labelmapDescriptor(options.volumeId, overlay)
+    : { geometryId: displaySetId, reference: { ...overlay } };
+}
 
 /**
  * What `setDisplaySets` loaded for one display set before it removed the
@@ -316,8 +336,10 @@ class VolumeViewport3D extends BaseViewport<
     const staged: Volume3DStagedLoad[] = [];
 
     for (const { displaySetId, options = {} } of entries) {
-      const renderMode = this.resolveRenderMode(displaySetId);
+      const descriptor = overlayDescriptor(displaySetId, options);
+      const renderMode = this.resolveRenderMode(displaySetId, descriptor);
       const data = await this.dataProvider.load(displaySetId, {
+        ...(descriptor && { descriptor }),
         renderMode,
         volumeId: options.volumeId,
       });
@@ -413,7 +435,13 @@ class VolumeViewport3D extends BaseViewport<
     displaySetId: string,
     options: Volume3DMountOptions = {}
   ): Promise<void> {
-    return this.queueAddDisplaySet(async (isSuperseded) => {
+    const descriptor = overlayDescriptor(displaySetId, options);
+    return this.queueAddDisplaySet(displaySetId, async (isSuperseded) => {
+      if (descriptor && this.bindings.get(displaySetId)?.role === 'source') {
+        throw new Error(
+          'A segmentation overlay cannot replace the source display set'
+        );
+      }
       const shownCamera = this.getShownCamera();
       const mounted = await this.mountDisplaySet(
         displaySetId,
@@ -422,7 +450,8 @@ class VolumeViewport3D extends BaseViewport<
           role: this.resolveAddRole(displaySetId, options.role),
         },
         undefined,
-        isSuperseded
+        isSuperseded,
+        descriptor
       );
 
       if (mounted) {
@@ -480,23 +509,27 @@ class VolumeViewport3D extends BaseViewport<
    * viewport therefore shows the same layers of the same data, and loads no
    * volume a second time.
    */
-  override getDisplaySets(): Array<{
+  override getDisplaySets(options?: { includeSegmentations?: boolean }): Array<{
     displaySetId: string;
     options: Volume3DMountOptions;
   }> {
-    return Array.from(this.bindings.entries()).map(
-      ([displaySetId, binding]) => {
-        const volumeId =
-          this.getVolumeRenderingOf(displaySetId)?.imageVolume.volumeId;
+    return this.displaySetBindings(options).map(([displaySetId, binding]) => {
+      const volumeId =
+        this.getVolumeRenderingOf(displaySetId)?.imageVolume.volumeId;
 
-        return {
-          displaySetId,
-          options: volumeId
-            ? { role: binding.role, volumeId }
-            : { role: binding.role },
-        };
-      }
-    );
+      const { reference } = binding.data;
+      return {
+        displaySetId,
+        options: {
+          role: binding.role,
+          ...(volumeId && { volumeId }),
+          ...(binding.role === 'overlay' &&
+            reference?.kind === 'segmentation' && {
+              segmentationOverlay: { ...reference },
+            }),
+        },
+      };
+    });
   }
 
   /**
@@ -509,14 +542,15 @@ class VolumeViewport3D extends BaseViewport<
     displaySetId: string,
     volumeOptions: Volume3DMountOptions,
     staged?: Volume3DStagedLoad,
-    isSuperseded?: () => boolean
+    isSuperseded?: () => boolean,
+    descriptor?: Volume3DDisplaySetDescriptor
   ): Promise<boolean> {
     if (this.isDestroyed) {
       throw new Error('Viewport has been destroyed');
     }
 
     const renderMode =
-      staged?.renderMode ?? this.resolveRenderMode(displaySetId);
+      staged?.renderMode ?? this.resolveRenderMode(displaySetId, descriptor);
 
     const showedNothing = !this.bindings.size;
 
@@ -535,7 +569,9 @@ class VolumeViewport3D extends BaseViewport<
       : await this.dataProvider.load(displaySetId, {
           ...dataOptions,
           volumeId: volumeOptions.volumeId,
+          ...(descriptor ? { descriptor } : {}),
         });
+    if (isSuperseded?.() || this.isDestroyed) return false;
     const restoreAppearance = this.stageMountedAppearance(
       displaySetId,
       { visible: true, opacity: 1 },
@@ -1530,10 +1566,11 @@ class VolumeViewport3D extends BaseViewport<
   }
 
   private resolveRenderMode(
-    displaySetId: string
+    displaySetId: string,
+    dataSet: Volume3DDisplaySetDescriptor | undefined = this.getDataSet(
+      displaySetId
+    )
   ): 'vtkVolume3d' | 'vtkGeometry3d' {
-    const dataSet = this.getDataSet(displaySetId);
-
     if (dataSet?.imageIds?.length) {
       return 'vtkVolume3d';
     }

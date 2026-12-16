@@ -84,9 +84,8 @@ export interface RenderToImageDataCPUResult {
  *
  * A custom image.render function is not used.
  *
- * Known limit, the same as renderToCanvasCPU: a pre-scaled non-PT image with
- * fractional pixel values (for example a Float32Array with 0.5) renders the
- * fractional pixels black, because the LUT has integer indices.
+ * Floating-point samples use the continuous VOI mapping before the
+ * result is converted to 8-bit display values.
  *
  * As the viewports and loadImageToCanvas do, the function sets
  * image.isPreScaled from image.preScale.scaled. It also caches the LUT in

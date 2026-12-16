@@ -1,25 +1,38 @@
+import type { Types } from '@cornerstonejs/core';
 import { getAnnotation } from '../../stateManagement';
 import { getSegmentation } from '../../stateManagement/segmentation/segmentationState';
+import { findContourBoundary } from '../contours/region';
+import filterAnnotationsForDisplay from '../planar/filterAnnotationsForDisplay';
 
-/**
- * Retrieves the index of the hovered contour segmentation annotation for a given segmentation ID.
- *
- * @param segmentationId - The ID of the segmentation.
- * @returns The index of the hovered contour segmentation annotation, or undefined if none is found.
- */
-export function getHoveredContourSegmentationAnnotation(segmentationId) {
-  const segmentation = getSegmentation(segmentationId);
-  const { annotationUIDsMap } = segmentation.representationData.Contour;
-
-  for (const [segmentIndex, annotationUIDs] of annotationUIDsMap.entries()) {
-    const highlightedAnnotationUID = Array.from(annotationUIDs).find(
-      (annotationUID) => getAnnotation(annotationUID).highlighted
-    );
-
-    if (highlightedAnnotationUID) {
-      return segmentIndex;
-    }
+/** With a pointer, hit-test the boundaries visible in the originating pane.
+ * The legacy one-argument query reports the shared highlighted annotation. */
+export function getHoveredContourSegmentationAnnotation(
+  segmentationId: string,
+  pointer?: {
+    viewport: Types.IViewport;
+    worldPoint: Types.Point3;
+    searchRadius: number;
   }
-
-  return undefined;
+): number | undefined {
+  const contours = getSegmentation(segmentationId)?.representationData.Contour;
+  if (!contours?.annotationUIDsMap) return;
+  const point = pointer?.viewport.worldToCanvas(pointer.worldPoint);
+  for (const [segmentIndex, ids] of contours.annotationUIDsMap) {
+    const annotations = Array.from(ids)
+      .map((id) => getAnnotation(id))
+      .filter(Boolean);
+    if (!pointer) {
+      if (annotations.some((annotation) => annotation.highlighted))
+        return segmentIndex;
+      continue;
+    }
+    const { viewport, searchRadius } = pointer;
+    const rows = filterAnnotationsForDisplay(viewport, annotations);
+    if (
+      rows.some((row) =>
+        findContourBoundary(row, viewport, point, searchRadius)
+      )
+    )
+      return segmentIndex;
+  }
 }

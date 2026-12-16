@@ -28,15 +28,23 @@ export function getImageDimensionGroup(
   return index.size ? index.get(imageIdToURI(imageId)) : undefined;
 }
 
-/** The registry and the mounted stack keep distinct copies of one list of images. */
+/** The registry, the mount snapshot and the loaded frames can own different
+ * copies of the same list. Share the phase index only across matching lists.
+ * Registrations can be replaced while the provider is loading. */
 export function indexStackDimensionGroups(
   mounted: string[],
-  registered: string[]
+  snapshot: string[],
+  registered?: string[]
 ) {
   if (!mounted?.length) return;
-  const ids = registered?.length === mounted.length ? registered : mounted;
-  getImageDimensionGroup(ids, ids[0]);
-  indices.set(mounted, indices.get(ids));
+  const matches = (ids?: string[]) =>
+    ids === mounted ||
+    (ids?.length === mounted.length && ids.every((id, i) => id === mounted[i]));
+  const source = matches(registered) ? registered : mounted;
+  getImageDimensionGroup(source, source[0]);
+  const index = indices.get(source);
+  indices.set(mounted, index);
+  if (matches(snapshot)) indices.set(snapshot, index);
 }
 
 /**
@@ -50,12 +58,12 @@ export function getViewportDimensionGroup(
 ): number | undefined {
   if (viewport?.type === 'video') return;
   if (!volume) return viewport?.getViewReference?.()?.dimensionGroupNumber;
+  if (!volume.isDynamicVolume?.()) return;
   const state = viewport?.getViewState?.() as { dimensionGroupNumber?: number };
   if (viewport?.getCurrentMode?.() === 'stack') {
     const reference = viewport.getViewReference();
     if (
       reference?.dimensionGroupNumber &&
-      volume.isDynamicVolume?.() &&
       (volume as IDynamicImageVolume).numDimensionGroups >=
         reference.dimensionGroupNumber
     ) {

@@ -51,7 +51,8 @@ export type InitializedOperationData = LabelmapToolOperationDataAny & {
    */
   brushVoxelSlabFill?: BrushVoxelSlabFill;
   viewport: Types.IViewport;
-  imageVoxelManager:
+  imageData?: vtkImageData;
+  imageVoxelManager?:
     | Types.IVoxelManager<number>
     | Types.IVoxelManager<Types.RGB>;
   segmentationVoxelManager: Types.IVoxelManager<number>;
@@ -144,6 +145,10 @@ export type Composition = CompositionFunction | CompositionInstance;
  */
 
 export default class BrushStrategy {
+  public ensureSegmentationVolumeFor3DManipulation?: (
+    data: VolumePreparation
+  ) => void;
+  public ensureImageVolumeFor3DManipulation?: (data: VolumePreparation) => void;
   /**
    * Provide some default initializers for various situations, mostly for
    * external use to allow defining new brushes
@@ -338,9 +343,7 @@ export default class BrushStrategy {
     initializedData: InitializedOperationData,
     firstStroke: boolean
   ): number[] | undefined {
-    const isLazyLabelmapEditing = shouldUseLazyLabelmapEditing(
-      initializedData.viewport
-    );
+    const isLazyLabelmapEditing = shouldUseLazyLabelmapEditing();
     const shouldPrepareOverlap =
       !isLazyLabelmapEditing || !initializedData.previewOnHover;
     const originalSegmentationVoxelManager =
@@ -438,7 +441,6 @@ export default class BrushStrategy {
 
     if (
       !data ||
-      !data.imageVoxelManager ||
       !data.segmentationVoxelManager ||
       !data.segmentationImageData
     ) {
@@ -478,13 +480,8 @@ export default class BrushStrategy {
             viewport,
             target,
             pixels: segmentationVoxelManager,
-            imageId:
-              'imageId' in operationData &&
-              typeof operationData.imageId === 'string'
-                ? operationData.imageId
-                : undefined,
-            volumeId:
-              'volumeId' in operationData ? operationData.volumeId : undefined,
+            imageId: data.imageId,
+            volumeId: data.volumeId,
             color: operationData.previewColor,
             hover: operationData.previewOnHover,
           })
@@ -497,9 +494,12 @@ export default class BrushStrategy {
     const initializedData: InitializedOperationData = {
       operationName,
       ...operationData,
+      imageId: data.imageId,
+      volumeId: data.volumeId,
       segmentIndex: operationData.segmentIndex,
       enabledElement,
       imageVoxelManager,
+      imageData: data.imageData,
       segmentationVoxelManager: draft?.view ?? segmentationVoxelManager,
       draft,
       labelValue: binding?.labelValue ?? operationData.labelValue,
@@ -650,6 +650,7 @@ function addListMethod(name: string, createInitialized?: string) {
             operationData,
             name
           );
+          if (!initializedData) return;
           let returnValue;
           brushStrategy[listName].forEach((func) => {
             const value = func.call(brushStrategy, initializedData, ...args);

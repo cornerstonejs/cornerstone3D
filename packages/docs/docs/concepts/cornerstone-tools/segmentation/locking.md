@@ -13,10 +13,10 @@ A lock button changes the user lock. It affects every pane and participates
 in undo. Use `setReadOnly` for a restriction controlled by the application.
 
 ```ts
-import { display, segmentation, setReadOnly } from '@cornerstonejs/tools';
+import { context, segmentation, setReadOnly } from '@cornerstonejs/tools';
 
 const target = { segmentationId, segmentIndex };
-const view = display.forViewport(viewport);
+const view = context.forViewport(viewport);
 const segment = segmentation.get(segmentationId)?.segment(segmentIndex);
 segment?.lock();
 console.log(view.inspect(target)?.locked);

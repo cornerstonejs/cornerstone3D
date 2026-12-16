@@ -715,7 +715,7 @@ async function loadCt(): Promise<void> {
             })
           : renderingEngine.getViewport<PlanarViewport>(id).setDisplaySets({
               displaySetId: volumeId,
-              options: { sliceFirst: false },
+              options: { textureMode: '3d' },
             })
       )
     );

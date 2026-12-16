@@ -338,9 +338,12 @@ class ETDRSGridTool extends AnnotationTool {
 
     //////
     const { annotation, viewportsToRender } = this.editData;
-    this.createMemo(element, annotation, {
-      newAnnotation: this.editData.newAnnotation,
-    });
+    if (
+      !this.createMemo(element, annotation, {
+        newAnnotation: this.editData.newAnnotation,
+      })
+    )
+      return;
     const { data } = annotation;
 
     data.handles.points = [
@@ -361,9 +364,12 @@ class ETDRSGridTool extends AnnotationTool {
     const { element } = eventDetail;
 
     const { annotation, viewportsToRender } = this.editData;
-    this.createMemo(element, annotation, {
-      newAnnotation: this.editData.newAnnotation,
-    });
+    if (
+      !this.createMemo(element, annotation, {
+        newAnnotation: this.editData.newAnnotation,
+      })
+    )
+      return;
     const { data } = annotation;
 
     // Moving tool
@@ -392,9 +398,12 @@ class ETDRSGridTool extends AnnotationTool {
     const { canvasToWorld, worldToCanvas } = enabledElement.viewport;
 
     const { annotation } = this.editData;
-    this.createMemo(element, annotation, {
-      newAnnotation: this.editData.newAnnotation,
-    });
+    if (
+      !this.createMemo(element, annotation, {
+        newAnnotation: this.editData.newAnnotation,
+      })
+    )
+      return;
     const { data } = annotation;
     const { points } = data.handles;
 

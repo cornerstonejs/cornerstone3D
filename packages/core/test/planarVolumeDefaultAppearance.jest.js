@@ -9,6 +9,7 @@ import {
 import {
   cache,
   displaySetRegistry,
+  eventTarget,
   imageLoader,
   init,
   metaData,
@@ -20,7 +21,11 @@ import {
 import StreamingDynamicImageVolume from '../src/cache/classes/StreamingDynamicImageVolume';
 import VoxelManager from '../src/utilities/VoxelManager';
 import { PlanarCpuSliceCanvas } from '../src/RenderingEngine/Viewports/Planar/planarCpuSliceCanvas';
-import { getCanonicalMiddleImageId } from '../src/RenderingEngine/Viewports/Planar/planarVolumeDefaultAppearance';
+import {
+  getCanonicalMiddleImageId,
+  getPlanarVolumeDefaults,
+  watchPlanarVolumeDefaults,
+} from '../src/RenderingEngine/Viewports/Planar/planarVolumeDefaultAppearance';
 import { createPlanarViewportOnStandInEngine } from './utils/planarViewportOnStandInEngine';
 
 /**
@@ -157,7 +162,7 @@ function windowRuleMetaData(type, imageId) {
     case 'modalityLutModule':
       return { rescaleSlope: 1, rescaleIntercept: 0 };
     case 'scalingModule':
-      return info.suv ? { suvbw: 1 } : undefined;
+      return info.suv ? { suvbw: 1 } : info.scaling;
     case 'TemporalPositionIdentifier':
       return info.groups > 1 ? group : undefined;
     default:
@@ -349,6 +354,75 @@ describe('One rule for the window of a planar viewport (#96)', () => {
       ...options,
     });
   }
+
+  it('keeps unknown VOI function warnings in both the image and the reconstructed plane', async () => {
+    createViewport('unknownVOI');
+    const ids = registerSeries('unknownVOI', {
+      count: 5,
+      windowOf: () => windowOfWidth(200),
+      voiLUTFunction: 'OTHER',
+    });
+    await mount('unknownVOI', ids);
+    function warnings() {
+      viewport.render();
+      return viewport
+        .collectFidelityLines()
+        .flatMap((line) => line.issues ?? [])
+        .map((i) => i.code);
+    }
+    expect(warnings()).toContain('unknownVOILUTFunction');
+    await viewport.ensureVolume();
+    expect(warnings()).toContain('unknownVOILUTFunction');
+  });
+
+  it.each([
+    Events.IMAGE_VOLUME_MODIFIED,
+    Events.IMAGE_VOLUME_LOADING_COMPLETED,
+  ])(
+    'revises a provisional middle frame window on %s without starting another load',
+    async (type) => {
+      createViewport('progressive');
+      const ids = registerSeries('progressive', { count: 3 });
+      const volumeId = 'cornerstoneStreamingImageVolume:progressive';
+      const volume = await volumeLoader.createAndCacheVolume(volumeId, {
+        imageIds: ids,
+      });
+      const image = await imageLoader.loadAndCacheImage(ids[1]);
+      const quality = jest
+        .spyOn(volume, 'getImageQuality')
+        .mockReturnValue(Enums.ImageQualityStatus.SUBRESOLUTION);
+      const range = jest
+        .spyOn(image.voxelManager, 'getMinMax')
+        .mockReturnValue({ min: 1, max: 50 });
+      const defaults = getPlanarVolumeDefaults(volume, false);
+      expect(defaults.defaultVOIRange).toEqual({ lower: 1, upper: 50 });
+      const rendering = { ...defaults };
+      const reapply = jest.fn();
+      const stop = watchPlanarVolumeDefaults({
+        defaults,
+        rendering,
+        volumeId,
+        imageVolume: volume,
+        displaySetId: 'progressive',
+        ctx: { viewport: {}, display: { requestRender: jest.fn() } },
+        reapply,
+      });
+      try {
+        const send = (kind) =>
+          utilities.triggerEvent(eventTarget, kind, { volumeId });
+        send(Events.IMAGE_VOLUME_MODIFIED);
+        expect(reapply).not.toHaveBeenCalled();
+        range.mockReturnValue({ min: 0, max: 800 });
+        quality.mockReturnValue(Enums.ImageQualityStatus.FULL_RESOLUTION);
+        send(type);
+        expect(rendering.defaultVOIRange).toEqual({ lower: 0, upper: 800 });
+        send(Events.IMAGE_VOLUME_LOADING_COMPLETED);
+        expect(reapply).toHaveBeenCalledTimes(1);
+      } finally {
+        stop();
+      }
+    }
+  );
 
   describe('the 30-image MR with a window per image', () => {
     it('shows the window of each image on its images, and the window of the middle image on all images after ensureVolume(), with no override', async () => {
@@ -750,6 +824,32 @@ describe('One rule for the window of a planar viewport (#96)', () => {
 
       return volume;
     }
+
+    it('does not label a rescaled dynamic PT with an invalid factor as SUV', async () => {
+      const name = 'invalidSUV';
+      createViewport(name);
+      const imageIds = registerSeries(name, {
+        count: 3,
+        groups: 2,
+        modality: 'PT',
+      });
+      series.get(name).scaling = { suvbw: NaN };
+      const volume = await createDynamicVolume(name, imageIds, {
+        groups: 2,
+        count: 3,
+        pt: true,
+      });
+      volume.scaling = undefined;
+      volume.getLoaderImageOptions(imageIds[0]);
+      displaySetRegistry.add(name, { imageIds, volumeId: volume.volumeId });
+      await viewport.setDisplaySets({ displaySetId: name });
+      expect(utilities.getScalingDescriptor(viewport, volume.volumeId)).toEqual(
+        { modality: 'PT', isPreScaled: false }
+      );
+      series.get(name).scaling = { suvbw: 0.02 };
+      volume.getLoaderImageOptions(imageIds[1]);
+      expect(volume.scaling.PT.suvbw).toBe(0.02);
+    });
 
     [
       ['a DCE MR of 4 dimension groups', 4, 5, false],

@@ -146,27 +146,41 @@ export function checkStandardBasis(
  * @param rotationMatrix - Array of 9 numbers representing the rotation matrix
  * @param origin - Array of 3 numbers representing the rotation origin [x,y,z]
  * @param points - Array of points in format [x1,y1,z1,x2,y2,z2,...]
- * @returns Array of rotated points in the same format as input
+ * @param output - Optional transfer buffer for double-precision coordinates
+ * @returns Rotated points in the requested storage
  */
 export function rotatePoints(
   rotationMatrix: number[],
   origin: number[],
   points: ArrayLike<number>
-): number[] {
+): number[];
+export function rotatePoints(
+  rotationMatrix: number[],
+  origin: number[],
+  points: ArrayLike<number>,
+  output: Float64Array
+): Float64Array;
+export function rotatePoints(
+  rotationMatrix: number[],
+  origin: number[],
+  points: ArrayLike<number>,
+  output?: Float64Array
+): number[] | Float64Array {
   // PolySeg passes a flat Float32Array. Read triples in place and keep
   // the transformed coordinates at the original JavaScript precision.
-  const rotated: number[] = [];
+  const rotated = output ?? new Array<number>(points.length);
+  if (rotated.length !== points.length || points.length % 3) {
+    throw new RangeError('Expected one XYZ output triple per point');
+  }
   const [ox, oy, oz] = origin;
   const [a, b, c, d, e, f, g, h, i] = rotationMatrix;
   for (let k = 0; k < points.length; k += 3) {
     const x = points[k] - ox;
     const y = points[k + 1] - oy;
     const z = points[k + 2] - oz;
-    rotated.push(
-      a * x + b * y + c * z + ox,
-      d * x + e * y + f * z + oy,
-      g * x + h * y + i * z + oz
-    );
+    rotated[k] = a * x + b * y + c * z + ox;
+    rotated[k + 1] = d * x + e * y + f * z + oy;
+    rotated[k + 2] = g * x + h * y + i * z + oz;
   }
   return rotated;
 }

@@ -64,6 +64,7 @@ import * as cornerstoneTools from '@cornerstonejs/tools';
 import type { Types as ToolsTypes } from '@cornerstonejs/tools';
 import {
   mouseClick,
+  mouseDrag,
   setupTools,
   waitForToolsEvent,
   type ToolsContext,
@@ -381,6 +382,9 @@ describe('segmentationState', () => {
 
     const { segmentationId, labelmapImageIds } =
       await createLabelmapSegmentation(ctx, 'vitest-seg-paint');
+    cornerstoneTools.context
+      .forViewport(ctx.viewport)
+      .configure({ activeSegmentationId: segmentationId });
 
     activateBrushInstance(ctx, BRUSH_INSTANCE);
     setBrushRadius(ctx, PRIMARY_PAINT_RADIUS_MM);
@@ -440,6 +444,9 @@ describe('segmentationState', () => {
 
     const { segmentationId, labelmapImageIds } =
       await createLabelmapSegmentation(ctx, 'vitest-seg-slice-isolation');
+    cornerstoneTools.context
+      .forViewport(ctx.viewport)
+      .configure({ activeSegmentationId: segmentationId });
 
     activateBrushInstance(ctx, BRUSH_INSTANCE);
     setBrushRadius(ctx, PRIMARY_PAINT_RADIUS_MM);
@@ -467,6 +474,9 @@ describe('segmentationState', () => {
 
     const { segmentationId, labelmapImageIds } =
       await createLabelmapSegmentation(ctx, 'vitest-seg-index-switch');
+    cornerstoneTools.context
+      .forViewport(ctx.viewport)
+      .configure({ activeSegmentationId: segmentationId });
 
     activateBrushInstance(ctx, BRUSH_INSTANCE);
     setBrushRadius(ctx, PRIMARY_PAINT_RADIUS_MM);
@@ -529,6 +539,9 @@ describe('segmentationState', () => {
 
     const { segmentationId, labelmapImageIds } =
       await createLabelmapSegmentation(ctx, 'vitest-seg-eraser');
+    cornerstoneTools.context
+      .forViewport(ctx.viewport)
+      .configure({ activeSegmentationId: segmentationId });
 
     activateBrushInstance(ctx, BRUSH_INSTANCE);
     setBrushRadius(ctx, PRIMARY_PAINT_RADIUS_MM);
@@ -588,22 +601,27 @@ describe('segmentationState', () => {
     expect(segment2CountAfterErase).toBe(segment2CountBeforeErase);
   });
 
-  test('active segmentation bookkeeping: getActiveSegmentation/setActiveSegmentation route paints', async () => {
+  test('a brush needs an explicit target and never redirects a stroke to another mask', async () => {
     const ctx = await setupSegmentationHarness();
     active = ctx;
 
     const seg1 = await createLabelmapSegmentation(ctx, 'vitest-seg-active-1');
     const seg2 = await createLabelmapSegmentation(ctx, 'vitest-seg-active-2');
 
-    // Without an explicit choice, paint the most recent eligible labelmap.
-    const view = cornerstoneTools.display.forViewport(ctx.viewport);
-    expect(view.activeSegmentationId).toBe(seg2.segmentationId);
+    const view = cornerstoneTools.context.forViewport(ctx.viewport);
+    expect(view.activeSegmentationId).toBeUndefined();
 
     activateBrushInstance(ctx, BRUSH_INSTANCE);
     setBrushRadius(ctx, PRIMARY_PAINT_RADIUS_MM);
 
-    // Flip active to segmentation 1 and paint: must land in seg1's labelmap.
-    cornerstoneTools.display
+    mouseDrag(ctx.element, PRIMARY_PAINT_CANVAS, [100, 100], { steps: 4 });
+    await new Promise(requestAnimationFrame);
+    for (const mask of [seg1, seg2]) {
+      const image = getLabelmapImage(mask.labelmapImageIds[0]);
+      expect(countVoxelsMatching(image, (v) => v !== 0)).toBe(0);
+    }
+    // Choose the first mask before painting.
+    cornerstoneTools.context
       .forViewport(ctx.viewport)
       .configure({ activeSegmentationId: seg1.segmentationId });
     expect(view.activeSegmentationId).toBe(seg1.segmentationId);
@@ -622,7 +640,7 @@ describe('segmentationState', () => {
 
     // Flip active back to segmentation 2 and paint elsewhere: must land in
     // seg2's labelmap, leaving seg1 untouched.
-    cornerstoneTools.display
+    cornerstoneTools.context
       .forViewport(ctx.viewport)
       .configure({ activeSegmentationId: seg2.segmentationId });
     expect(view.activeSegmentationId).toBe(seg2.segmentationId);
@@ -660,12 +678,18 @@ describe('segmentationState', () => {
       'vitest-seg-visibility'
     );
 
-    const view = cornerstoneTools.display.forViewport(ctx.viewport);
+    const view = cornerstoneTools.context.forViewport(ctx.viewport);
     const target = { segmentationId };
     expect(view.inspect(target).visible).toBe(true);
-    view.setVisible(target, false);
+    cornerstoneTools.segmentation
+      .get(target.segmentationId)
+      .display.forViewport(ctx.viewport)
+      .setVisible(false);
     expect(view.inspect(target).visible).toBe(false);
-    view.setVisible(target, true);
+    cornerstoneTools.segmentation
+      .get(target.segmentationId)
+      .display.forViewport(ctx.viewport)
+      .setVisible(true);
     expect(view.inspect(target).visible).toBe(true);
   });
 
@@ -714,7 +738,7 @@ describe('segmentationState', () => {
       // bookkeeping test's finding), so segmentation 1 is explicitly
       // reactivated here -- otherwise the brush would paint into
       // segmentation 2 and this wait would time out.
-      cornerstoneTools.display
+      cornerstoneTools.context
         .forViewport(ctx.viewport)
         .configure({ activeSegmentationId: seg1.segmentationId });
       activateBrushInstance(ctx, BRUSH_INSTANCE);
@@ -744,7 +768,7 @@ describe('segmentationState', () => {
         segmentation.state.getSegmentation(seg2.segmentationId)
       ).toBeDefined();
       expect(
-        cornerstoneTools.display
+        cornerstoneTools.context
           .forViewport(ctx.viewport)
           .inspect({ segmentationId: seg2.segmentationId }).representation
       ).toBe(LABELMAP);
@@ -785,7 +809,10 @@ describe('segmentationState', () => {
         ctx,
         'cold-frame'
       );
-      const view = cornerstoneTools.display.forViewport(viewport);
+      cornerstoneTools.context
+        .forViewport(viewport)
+        .configure({ activeSegmentationId: segmentationId });
+      const view = cornerstoneTools.context.forViewport(viewport);
       const target = { segmentationId, segmentIndex: 1 };
       expect(view.check('paint', target)).toEqual({ allowed: true });
 
@@ -874,6 +901,9 @@ describe('segmentationState', () => {
         },
       ]);
       segmentation.segmentIndex.setActiveSegmentIndex(segmentationId, 7);
+      cornerstoneTools.context
+        .forViewport(ctx.viewport)
+        .configure({ activeSegmentationId: segmentationId });
       await waitForFirstSegmentationRender(ctx, segmentationId);
       activateBrushInstance(ctx, BRUSH_INSTANCE);
       setBrushRadius(ctx, 2);
@@ -1021,6 +1051,9 @@ describe('segmentationState', () => {
 
     const { segmentationId, labelmapImageIds } =
       await createLabelmapSegmentation(ctx, 'vitest-seg-statistics');
+    cornerstoneTools.context
+      .forViewport(ctx.viewport)
+      .configure({ activeSegmentationId: segmentationId });
 
     activateBrushInstance(ctx, BRUSH_INSTANCE);
     // Small brush, fully inside the bar (world x in [20, 25); center 22.5,

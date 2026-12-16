@@ -22,7 +22,7 @@ export default function getOrCreateSegmentationVolume(
   if (dynamic) return dynamic;
   const id = layer.volumeId ?? layer.geometryVolumeId;
   if (id && cache.getVolume(id)) return getOrCreateLabelmapVolume(layer);
-  if (!layer.imageIds?.length || !utilities.isValidVolume(layer.imageIds))
+  if (!layer.imageIds?.length || !utilities.isRegularVolumeGrid(layer.imageIds))
     return;
   return getOrCreateLabelmapVolume(layer);
 }

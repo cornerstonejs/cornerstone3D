@@ -90,9 +90,13 @@ export class CacheData {
     return this.mapCacheData.get(type)?.has(query) === true;
   }
 
-  static clearCacheData() {
-    clearDisplaySetIndex();
+  static clearCacheData(preserveDisplaySets = false) {
+    const registrations =
+      preserveDisplaySets && this.mapCacheData.get(MetadataModules.DISPLAY_SET);
+    if (!registrations) clearDisplaySetIndex();
     this.mapCacheData.clear();
+    if (registrations)
+      this.mapCacheData.set(MetadataModules.DISPLAY_SET, registrations);
     this.secondaryTypesByBaseType.clear();
     clear(FRAME_IMAGE_IDS);
     clear(BASE_IMAGE_ID);
@@ -267,8 +271,9 @@ export function createTypeWritableCacheProvider(type: string) {
   };
 }
 
-export function clearCacheData() {
-  CacheData.clearCacheData();
+/** Loader reinitialization can retain application-owned display sets and aliases. */
+export function clearCacheData(options?: { preserveDisplaySets?: boolean }) {
+  CacheData.clearCacheData(options?.preserveDisplaySets);
 }
 
 export function clearTypedCacheData(type: string, query?: string) {

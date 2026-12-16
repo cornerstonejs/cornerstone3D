@@ -15,11 +15,12 @@ const { getAnnotation } = cornerstoneTools.annotation.state;
 
 const workerManager = getWebWorkerManager();
 
-const triggerWorkerProgress = (eventTarget, progress, id) => {
+const triggerWorkerProgress = (eventTarget, progress, id, error?: string) => {
   triggerEvent(eventTarget, Enums.Events.WEB_WORKER_PROGRESS, {
     progress,
     type: WorkerTypes.POLYSEG_CONTOUR_TO_SURFACE,
     id,
+    ...(error && { error }),
   });
 };
 
@@ -70,6 +71,9 @@ export async function convertContourToSurface(
         ],
       }
     );
+  }).catch((error) => {
+    triggerWorkerProgress(eventTarget, 100, segmentIndex, String(error));
+    throw error;
   });
 
   if (results) triggerWorkerProgress(eventTarget, 100, segmentIndex);

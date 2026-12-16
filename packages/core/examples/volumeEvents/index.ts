@@ -35,8 +35,8 @@ const volumeId = `${volumeLoaderScheme}:${volumeName}`; // VolumeId with loader 
 
 // ======== Set up page ======== //
 setTitleAndDescription(
-  'Volume Events',
-  'Shows events emitted by Cornerstone Volume Viewports.'
+  'Events during reconstruction',
+  'Inspect events while navigating a reconstructed CT series.'
 );
 
 const content = document.getElementById('content');
@@ -157,16 +157,11 @@ addButtonToToolbar({
 addButtonToToolbar({
   title: 'Reset Viewport',
   onClick: () => {
-    // Get the rendering engine
-    const renderingEngine = getRenderingEngine(renderingEngineId);
-
-    // Get the volume viewport
-    const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
-
-    // Resets the viewport's camera
-    viewport.resetViewState();
-    // TODO reset the viewport properties, we don't have API for this.
-
+    const viewport =
+      getRenderingEngine(renderingEngineId).getViewport<PlanarViewport>(
+        viewportId
+      );
+    viewport.reset();
     viewport.render();
   },
 });

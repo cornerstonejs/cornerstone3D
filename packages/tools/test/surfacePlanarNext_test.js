@@ -47,10 +47,7 @@ const MOVE_X = 10;
 const CHANNEL_THRESHOLD = 40;
 
 /**
- * The least number of pixels that the cut of the sphere shows on a slice
- * that cuts it. The cut is the strip of the surface between two clipping
- * planes 0.05 mm on each side of the slice, as on the legacy volume
- * viewport, so it is a thin and broken outline.
+ * The least number of line pixels expected for an intersecting plane.
  */
 const MIN_CUT_PIXELS = 20;
 
@@ -209,11 +206,17 @@ async function picturesBefore(viewport, visits) {
 }
 
 /** Shows the Surface representation on the viewport and waits for its prop. */
-async function showSurface(viewport) {
+async function showSurface(viewport, full = false) {
   addSphereSegmentation();
-  csTools3d.display
-    .forViewport(viewport)
-    .setRepresentation({ segmentationId }, Surface);
+  if (full)
+    csTools3d.segmentation
+      .get(segmentationId)
+      .display.forViewport(viewport)
+      .setStyle({ renderFullSurface: true }, 'Surface');
+  csTools3d.segmentation
+    .get(segmentationId)
+    .display.forViewport(viewport)
+    .setRepresentation(Surface);
   await waitFor(() => surfaceProps(viewport).length === 1);
   await renderAndWait(viewport);
 }
@@ -236,6 +239,7 @@ describe('A Surface representation on a direct next planar viewport -- ', () => 
 
   beforeEach(function () {
     renderingEngine = testUtils.setupTestEnvironment({
+      renderBackend: 'auto',
       renderingEngineId,
     }).renderingEngine;
     config = getConfig();
@@ -251,59 +255,72 @@ describe('A Surface representation on a direct next planar viewport -- ', () => 
     cornerstone3D.displaySetRegistry.clear?.();
   });
 
-  it('draws the cut of the surface on a slice that cuts it and nothing on a slice that does not, at each scroll, in volume mode', async function () {
-    const series = await createSeries({
-      id: 'surfacePlanarVolume',
-      size: SIZE,
+  for (const [mode, show] of [
+    ['volume', showVolume],
+    ['stack', showStack],
+  ]) {
+    it(`draws only the physical cross-section on intersecting planes during scroll with ${mode} data`, async function () {
+      const series = await createSeries({
+        id: 'surfacePlanarVolume',
+        size: SIZE,
+      });
+      const viewport = createNextViewport(renderingEngine, 'surfaceVolume');
+
+      await show(viewport, series, 10);
+
+      const visits = VISITS[mode];
+      const before = await picturesBefore(viewport, visits);
+      let cuts = 0;
+      let misses = 0;
+
+      await showSurface(viewport);
+
+      expect(viewport.getCurrentMode()).toBe(mode);
+
+      for (const imageIdIndex of visits) {
+        await moveTo(viewport, imageIdIndex);
+
+        const height = heightOfCenter(viewport);
+        const { points } = changedPixels(viewport, before[imageIdIndex]);
+        const geometry = surfaceProps(viewport)[0].getMapper().getInputData();
+        const coordinates = geometry.getPoints().getData();
+        const z = viewport.getViewReference().cameraFocalPoint[2];
+        expect(
+          coordinates.every((v, i) => i % 3 !== 2 || Math.abs(v - z) < 1e-4)
+        ).toBe(true);
+
+        if (Math.abs(height) > RADIUS + 0.5) {
+          misses += 1;
+          expect(points.length).toBe(0);
+          continue;
+        }
+
+        if (Math.abs(height) > RADIUS - 0.5) {
+          continue;
+        }
+
+        cuts += 1;
+
+        const cutRadius = Math.sqrt(RADIUS * RADIUS - height * height);
+        const millimetre = pixelsPerMillimetre(viewport, series);
+        const [cx, cy] = viewport.worldToCanvas(CENTER);
+        const radii = points.map(
+          ([x, y]) => Math.hypot(x - cx, y - cy) / millimetre
+        );
+
+        expect(points.length)
+          .withContext('pixels on image ' + imageIdIndex + ' height ' + height)
+          .toBeGreaterThan(MIN_CUT_PIXELS);
+        expect(Math.min(...radii)).toBeGreaterThan(cutRadius - 1.5);
+        expect(Math.max(...radii)).toBeLessThan(cutRadius + 1);
+      }
+
+      expect(cuts).toBeGreaterThanOrEqual(3);
+      expect(misses).toBeGreaterThanOrEqual(2);
     });
-    const viewport = createNextViewport(renderingEngine, 'surfaceVolume');
+  }
 
-    await showVolume(viewport, series, 10);
-
-    const visits = VISITS.volume;
-    const before = await picturesBefore(viewport, visits);
-    let cuts = 0;
-    let misses = 0;
-
-    await showSurface(viewport);
-
-    expect(viewport.getCurrentMode()).toBe('volume');
-
-    for (const imageIdIndex of visits) {
-      await moveTo(viewport, imageIdIndex);
-
-      const height = heightOfCenter(viewport);
-      const { points } = changedPixels(viewport, before[imageIdIndex]);
-
-      if (Math.abs(height) > RADIUS + 0.5) {
-        misses += 1;
-        expect(points.length).toBe(0);
-        continue;
-      }
-
-      if (Math.abs(height) > RADIUS - 0.5) {
-        continue;
-      }
-
-      cuts += 1;
-
-      const cutRadius = Math.sqrt(RADIUS * RADIUS - height * height);
-      const millimetre = pixelsPerMillimetre(viewport, series);
-      const [cx, cy] = viewport.worldToCanvas(CENTER);
-      const radii = points.map(
-        ([x, y]) => Math.hypot(x - cx, y - cy) / millimetre
-      );
-
-      expect(points.length).toBeGreaterThan(MIN_CUT_PIXELS);
-      expect(Math.min(...radii)).toBeGreaterThan(cutRadius - 1.5);
-      expect(Math.max(...radii)).toBeLessThan(cutRadius + 1);
-    }
-
-    expect(cuts).toBeGreaterThanOrEqual(3);
-    expect(misses).toBeGreaterThanOrEqual(2);
-  });
-
-  it('draws the whole surface where it stands toward the viewer and hides it behind the image, at each scroll, in stack mode', async function () {
+  it('draws the whole surface when explicitly requested and hides it behind the image during scroll', async function () {
     const series = await createSeries({ id: 'surfacePlanarStack', size: SIZE });
     const viewport = createNextViewport(renderingEngine, 'surfaceStack');
 
@@ -314,7 +331,7 @@ describe('A Surface representation on a direct next planar viewport -- ', () => 
     let shown = 0;
     let hidden = 0;
 
-    await showSurface(viewport);
+    await showSurface(viewport, true);
 
     expect(viewport.getCurrentMode()).toBe('stack');
 
@@ -410,7 +427,7 @@ describe('A Surface representation on a direct next planar viewport -- ', () => 
     const viewport = createNextViewport(renderingEngine, 'surfaceAppended');
 
     await showStack(viewport, series, 10);
-    await showSurface(viewport);
+    await showSurface(viewport, true);
 
     const before = pictureOf(viewport);
     const surface = cache.getGeometry(geometryId).data;
@@ -479,9 +496,10 @@ describe('A Surface representation on a direct next planar viewport -- ', () => 
       MIN_CUT_PIXELS
     );
 
-    csTools3d.display
-      .forViewport(viewport)
-      .setVisible({ segmentationId }, false);
+    csTools3d.segmentation
+      .get(segmentationId)
+      .display.forViewport(viewport)
+      .setVisible(false);
     await waitFor(() => surfaceProps(viewport).length === 0);
     await renderAndWait(viewport);
 
@@ -517,9 +535,11 @@ describe('A Surface representation on a direct next planar viewport -- ', () => 
         getSurfaceActorEntry(viewport.id, segmentationId, 2)
       ).toBeUndefined();
 
-      csTools3d.display
-        .forViewport(viewport)
-        .setVisible({ segmentationId, segmentIndex: 1 }, false);
+      csTools3d.segmentation
+        .get(segmentationId)
+        .segment(1)
+        .display.forViewport(viewport)
+        .setVisible(false);
       await waitFor(() => !entry.actor.getVisibility());
 
       const hiddenEntry = getSurfaceActorEntry(viewport.id, segmentationId, 1);
@@ -527,9 +547,10 @@ describe('A Surface representation on a direct next planar viewport -- ', () => 
       expect(hiddenEntry.actor).toBe(entry.actor);
       expect(hiddenEntry.actor.getVisibility()).toBe(false);
 
-      csTools3d.display
-        .forViewport(viewport)
-        .setVisible({ segmentationId }, false);
+      csTools3d.segmentation
+        .get(segmentationId)
+        .display.forViewport(viewport)
+        .setVisible(false);
       await waitFor(() => surfaceProps(viewport).length === 0);
 
       expect(
@@ -661,9 +682,10 @@ describe('A Surface representation that the polySeg add-on computes from a label
         segments: { 1: {}, 2: {} },
       },
     ]);
-    csTools3d.display
-      .forViewport(viewport)
-      .setRepresentation({ segmentationId: labelmapSegmentationId }, Surface);
+    csTools3d.segmentation
+      .get(labelmapSegmentationId)
+      .display.forViewport(viewport)
+      .setRepresentation(Surface);
     await waitFor(() => surfaceProps(viewport).length === 2, 5000);
 
     const segmentIndicesOfSurface = () => [
@@ -716,9 +738,10 @@ describe('A Surface representation that the polySeg add-on computes from a label
         segments: { 1: {}, 2: {} },
       },
     ]);
-    csTools3d.display
-      .forViewport(viewport)
-      .setRepresentation({ segmentationId: labelmapSegmentationId }, Surface);
+    csTools3d.segmentation
+      .get(labelmapSegmentationId)
+      .display.forViewport(viewport)
+      .setRepresentation(Surface);
     await waitFor(() => surfaceProps(viewport).length === 2, 5000);
 
     const geometryMap = () =>
@@ -785,9 +808,10 @@ describe('A Surface representation that the polySeg add-on computes from a label
           segments: { 1: {}, 2: {} },
         },
       ]);
-      csTools3d.display
-        .forViewport(viewport)
-        .setRepresentation({ segmentationId: labelmapSegmentationId }, Surface);
+      csTools3d.segmentation
+        .get(labelmapSegmentationId)
+        .display.forViewport(viewport)
+        .setRepresentation(Surface);
       await waitFor(() => surfaceProps(viewport).length === 2, 5000);
 
       const geometryMap = () =>
@@ -865,9 +889,10 @@ describe('A Surface representation that the polySeg add-on computes from a label
           segments: { 1: {}, 2: {} },
         },
       ]);
-      csTools3d.display
-        .forViewport(viewport)
-        .setRepresentation({ segmentationId: labelmapSegmentationId }, Surface);
+      csTools3d.segmentation
+        .get(labelmapSegmentationId)
+        .display.forViewport(viewport)
+        .setRepresentation(Surface);
       await waitFor(() => surfaceProps(viewport).length === 1, 5000).catch(
         () => undefined
       );

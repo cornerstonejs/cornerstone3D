@@ -1,3 +1,4 @@
+import { context } from '@cornerstonejs/tools';
 import {
   segmentation as lockSegmentations,
   setReadOnly,
@@ -50,36 +51,60 @@ const colors = (viewport = ctx.viewport) => {
     input?.getPointData?.().getScalars().getData() ?? input?.getScalarData?.()
   );
 };
-const hasPaint = () => colors()?.some((value) => value === 255) ?? false;
+// The projected color can use a renderer-only lookup key. The committed
+// brush label must be exactly 255 for every painted voxel.
+const hasPaint = () => colors()?.some(Boolean) ?? false;
+const committedPaint = (paint: ArrayLike<number>) =>
+  Uint8Array.from(paint, (value) => (value ? 255 : 0));
 
 afterEach(() => {
   ctx?.cleanup();
   ctx = undefined;
 });
 
-async function setup(preview = true) {
-  ctx = await setupTools({ tools: [BrushTool, LengthTool] });
-  const view = display.forViewport(ctx.viewport);
+async function setup(
+  preview = true,
+  renderMode: 'vtkFrame' | 'canvasFrame' = 'vtkFrame',
+  previewColors?: Record<number, number[]>,
+  fullPalette = false
+) {
+  ctx = await setupTools({
+    tools: [BrushTool, LengthTool],
+    viewport: { renderMode },
+  });
+  const view = context.forViewport(ctx.viewport);
   const instance = 'preview brush';
   const tools = ctx.toolGroup as Types.IToolGroup;
   tools.addToolInstance(instance, BrushTool.toolName, {
     activeStrategy: 'FILL_INSIDE_CIRCLE',
-    preview: { enabled: preview },
+    preview: { enabled: preview, previewColors },
   });
   tools.setToolActive(instance, {
     bindings: [{ mouseButton: Enums.MouseBindings.Primary }],
   });
   toolUtilities.segmentation.setBrushSizeForToolGroup(ctx.toolGroupId, 3);
-  return { view, ...(await mountMask()) };
+  return { view, ...(await mountMask('mask', 'default', fullPalette)) };
 }
 
-async function mountMask(segmentationId = 'mask', collectionId = 'default') {
+async function mountMask(
+  segmentationId = 'mask',
+  collectionId = 'default',
+  fullPalette = false
+) {
   const images = imageLoader.createAndCacheDerivedLabelmapImages(ctx.imageIds);
   segmentation.addSegmentations([
     {
       segmentationId,
       collectionId,
-      segments: { 255: { color: [0, 200, 150] } },
+      activeSegmentIndex: 255,
+      segments: {
+        ...(fullPalette
+          ? Object.fromEntries(
+              Array.from({ length: 254 }, (_, i) => [i + 1, {}])
+            )
+          : {}),
+        255: { color: [0, 200, 150] },
+      },
       representation: {
         type: Enums.SegmentationRepresentations.Labelmap,
         data: { imageIds: images.map((item) => item.imageId) },
@@ -87,6 +112,9 @@ async function mountMask(segmentationId = 'mask', collectionId = 'default') {
     },
   ]);
   await expect.poll(missing).toBe(1);
+  context
+    .forViewport(ctx.viewport)
+    .configure({ activeSegmentationId: segmentationId });
   return { bytes: () => cache.getImage(images[0].imageId).getPixelData() };
 }
 
@@ -102,7 +130,7 @@ describe('viewport display via the public API', () => {
       async () => {
         ctx = await setupTools({ tools: [Tool], activeTool: Tool.toolName });
         const { element, viewport } = ctx;
-        const view = display.forViewport(viewport);
+        const view = context.forViewport(viewport);
         const click = (point: [number, number]) => {
           mouseClick(element, point);
           // Flush double-click detection before inspecting the result of a single click.
@@ -158,6 +186,64 @@ describe('viewport display via the public API', () => {
       }
     );
   }
+
+  test('respects controls, literal plus, physical and logical bindings and declined actions', async () => {
+    await setup(false);
+    const { element } = ctx;
+    const calls: string[] = [];
+    const unbind = hotkeys.bind(element, {
+      'Mod++': () => calls.push('+'),
+      'Ctrl+Z': () => {
+        calls.push('z');
+        return false;
+      },
+      'Alt+R': () => calls.push('r'),
+      'Ctrl+KeyS': () => calls.push('save'),
+    });
+    const press = (
+      key: string,
+      code: string,
+      modifiers: KeyboardEventInit,
+      node: HTMLElement = element
+    ) => {
+      const event = new KeyboardEvent('keydown', {
+        key,
+        code,
+        cancelable: true,
+        bubbles: true,
+        ...modifiers,
+      });
+      node.dispatchEvent(event);
+      node.dispatchEvent(
+        new KeyboardEvent('keyup', { key, code, bubbles: true })
+      );
+      return event.defaultPrevented;
+    };
+    try {
+      const mod = /Mac|iPhone|iPad|iPod/.test(navigator.platform)
+        ? { metaKey: true }
+        : { ctrlKey: true };
+      expect(press('+', 'Equal', { shiftKey: true, ...mod })).toBe(true);
+      expect(press('я', 'KeyZ', { ctrlKey: true })).toBe(false);
+      expect(press('®', 'KeyR', { altKey: true })).toBe(true);
+      expect(press('ы', 'KeyS', { ctrlKey: true })).toBe(true);
+      const control = document.createElement('div');
+      element.appendChild(control);
+      for (const role of [
+        'checkbox',
+        'radio',
+        'button',
+        'switch',
+        'menuitemcheckbox',
+      ]) {
+        control.setAttribute('role', role);
+        expect(press('z', 'KeyZ', { ctrlKey: true }, control)).toBe(false);
+      }
+      expect(calls).toEqual(['+', 'z', 'r', 'save']);
+    } finally {
+      unbind();
+    }
+  });
 
   test('Escape cancels the open drawing once without also rejecting a preview or reaching a page shortcut', async () => {
     const { view } = await setup();
@@ -217,11 +303,15 @@ describe('viewport display via the public API', () => {
     expect(view.drawTo).toBe('default');
     expect(view.activeSegmentationId).toBe('mask');
     expect(view.check('paint', target).allowed).toBe(true);
-    view.setVisible(target, false);
+    const mask = segmentation.get(target.segmentationId);
+    mask
+      .segment(target.segmentIndex)
+      .display.forViewport(ctx.viewport)
+      .setVisible(false);
     expect(view.inspect(target).visible).toBe(false);
-    view.setVisible({ segmentationId: 'mask' }, false);
+    mask.display.forViewport(ctx.viewport).setVisible(false);
     await expect.poll(missing).toBe(0);
-    view.setVisible({ segmentationId: 'mask' }, true);
+    mask.display.forViewport(ctx.viewport).setVisible(true);
     await expect.poll(missing).toBe(1);
     expect(view.inspect(target).eye).toBe(false);
     view.configure({ collections: { other: 'edit' } });
@@ -354,7 +444,10 @@ describe('viewport display via the public API', () => {
     expect(segmentation.getPreview(viewport).reject()).toBe(true);
     await expect.poll(hasPaint).toBe(false);
     expect(other.bytes().some(Boolean)).toBe(false);
-    view.configure({ collections: { default: 'edit' } });
+    view.configure({
+      collections: { default: 'edit' },
+      activeSegmentationId: 'mask',
+    });
     await expect.poll(hasPaint).toBe(true);
     expect(segmentation.getPreview(viewport).reject()).toBe(true);
     await expect.poll(hasPaint).toBe(false);
@@ -381,6 +474,7 @@ describe('viewport display via the public API', () => {
         options: { initialImageIdIndex: 0 },
       });
       await expect.poll(() => !!colors(peer)).toBe(true);
+      context.forViewport(peer).configure({ activeSegmentationId: 'mask' });
       return peer;
     };
     try {
@@ -389,7 +483,7 @@ describe('viewport display via the public API', () => {
       await expect.poll(hasPaint).toBe(true);
       const paint = colors().slice();
       expect(segmentation.getPreview(viewport).accept()).toBe(true);
-      expect(bytes()).toEqual(paint);
+      expect(bytes()).toEqual(committedPaint(paint));
       expect(history.undo()).toBe(true);
       const stale = segmentation.getPreview(viewport);
       await viewport.setImageIdIndex(1);
@@ -404,7 +498,7 @@ describe('viewport display via the public API', () => {
       expect(segmentation.getPreview(peer)).toBeDefined();
       expect(bytes().some(Boolean)).toBe(false);
       expect(history.redo()).toBe(true);
-      expect(bytes()).toEqual(paint);
+      expect(bytes()).toEqual(committedPaint(paint));
       expect(segmentation.getPreview(peer)).toBeUndefined();
       expect(history.undo()).toBe(true);
       expect(segmentation.getPreview(peer)).toBeDefined();
@@ -438,7 +532,7 @@ describe('viewport display via the public API', () => {
     await expect.poll(hasPaint).toBe(false);
     expect(history.redo()).toBe(true);
     expect(pending()).toBeUndefined();
-    expect(bytes()).toEqual(original);
+    expect(bytes()).toEqual(committedPaint(original));
     expect(history.undo()).toBe(true);
     await expect.poll(hasPaint).toBe(true);
     expect(bytes().some(Boolean)).toBe(false);
@@ -448,7 +542,7 @@ describe('viewport display via the public API', () => {
     expect(history.canRedo).toBe(false);
     const refined = colors().slice();
     expect(pending().accept()).toBe(true);
-    expect(bytes()).toEqual(refined);
+    expect(bytes()).toEqual(committedPaint(refined));
     expect(history.undo()).toBe(true);
     expect(bytes().some(Boolean)).toBe(false);
     expect(pending().reject()).toBe(true);
@@ -458,6 +552,62 @@ describe('viewport display via the public API', () => {
     expect(history.canRedo).toBe(false);
     expect(bytes().some(Boolean)).toBe(false);
   });
+
+  for (const [mode, fullPalette] of [
+    ['vtkFrame', false],
+    ['canvasFrame', false],
+    ['vtkFrame', true],
+    ['canvasFrame', true],
+  ] as const) {
+    test(`preview colors affect only new paint, including on Undo in ${mode} (full palette: ${fullPalette})`, async () => {
+      const { bytes } = await setup(
+        true,
+        mode,
+        { 255: [255, 0, 255, 255] },
+        fullPalette
+      );
+      const { element, viewport } = ctx;
+      const mask = segmentation.get('mask');
+      mask.display.setStyle(
+        { renderFill: true, fillAlpha: 1, renderOutline: false },
+        'Labelmap'
+      );
+      const sample = () => {
+        const c = viewport.getCanvas();
+        const data = c
+          .getContext('2d')
+          .getImageData(0, 0, c.width, c.height).data;
+        let pending = 0,
+          stored = 0;
+        for (let i = 0; i < data.length; i += 4) {
+          const r = data[i],
+            g = data[i + 1],
+            b = data[i + 2];
+          if (r > g + 50 && b > g + 50) pending++;
+          if (g > r + 50 && b > r + 40) stored++;
+        }
+        return { pending: pending > 10, stored: stored > 10 };
+      };
+      const pending = () => segmentation.getPreview(viewport);
+      mouseDrag(element, [70, 80], [120, 80], { steps: 5 });
+      await expect.poll(sample).toEqual({ pending: true, stored: false });
+      expect(bytes().some(Boolean)).toBe(false);
+      expect(pending().accept()).toBe(true);
+      await expect.poll(sample).toEqual({ pending: false, stored: true });
+      const prior = bytes().slice();
+      mouseDrag(element, [258, 260], [311, 260], { steps: 5 });
+      await expect.poll(sample).toEqual({ pending: true, stored: true });
+      expect(bytes()).toEqual(prior);
+      expect(pending().accept()).toBe(true);
+      await expect.poll(sample).toEqual({ pending: false, stored: true });
+      expect([...new Set(bytes())].sort()).toEqual([0, 255]);
+      expect(history.undo()).toBe(true);
+      await expect.poll(sample).toEqual({ pending: true, stored: true });
+      expect(bytes()).toEqual(prior);
+      expect(pending().reject()).toBe(true);
+      await expect.poll(sample).toEqual({ pending: false, stored: true });
+    });
+  }
 
   test('a real draft paint appears in the actor only, and remains erasable after undo', async () => {
     const { view, bytes } = await setup();

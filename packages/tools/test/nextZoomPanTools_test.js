@@ -179,6 +179,7 @@ function zoomPanOf(viewport) {
 /** Sets up the tool group with the zoom and the pan tool. */
 function setupTools(zoomConfiguration = {}) {
   const setup = testUtils.setupTestEnvironment({
+    renderBackend: 'auto',
     renderingEngineId,
     toolGroupIds: [toolGroupId],
     tools: [ZoomTool, PanTool],

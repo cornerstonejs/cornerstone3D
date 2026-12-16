@@ -47,8 +47,8 @@ const displaySetId = 'stackAnnotationTools:ct';
 
 // ======== Set up page ======== //
 setTitleAndDescription(
-  'Annotation Tools Stack',
-  'Annotation tools for a stack viewport'
+  'Annotation tools',
+  'Draw measurements on the acquired images and scroll to other slices.'
 );
 
 const content = document.getElementById('content');
@@ -210,10 +210,10 @@ async function run() {
   // Init Cornerstone and related libraries
   await initDemo();
 
-  cornerstoneTools.display.setStyle(
-    { toolName: '*' },
-    { showHandlesAlways: true, showGrabCursor: true }
-  );
+  cornerstoneTools.annotation.setDefaultStyle({
+    showHandlesAlways: true,
+    showGrabCursor: true,
+  });
 
   // Add tools to Cornerstone3D
   cornerstoneTools.addTool(LengthTool);

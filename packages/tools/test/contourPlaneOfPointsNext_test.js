@@ -186,7 +186,7 @@ describe('The contour annotations of a contour set on direct next planar viewpor
         segmentation.state.getSegmentation(segmentationId).segments[1].color
       ).toBeUndefined();
       order.forEach((name) => {
-        const view = csTools3d.display.forViewport(panes[name]);
+        const view = csTools3d.context.forViewport(panes[name]);
         expect(view.inspect({ segmentationId }).representation).toBe(
           SegmentationRepresentations.Contour
         );

@@ -11,7 +11,7 @@ import { segmentation } from '@cornerstonejs/tools';
 export function propagationPoints(
   viewport: Pick<
     PlanarViewport,
-    'getImageIds' | 'getCurrentImageIdIndex' | 'getCurrentMode'
+    'getViewReference' | 'getCurrentImageIdIndex' | 'getNumberOfSlices'
   >,
   mask: ReturnType<typeof segmentation.state.getSegmentation>,
   breadth: number,
@@ -25,23 +25,20 @@ export function propagationPoints(
     mask,
     segmentIndex
   );
-  const imageIds = viewport.getImageIds();
+  // Camera order can be reversed, and a phase can contain only a subset
+  // of the registered images. Ask the viewport for each actual destination.
   const center = viewport.getCurrentImageIdIndex();
-  const group =
-    viewport.getCurrentMode?.() === 'stack'
-      ? utilities.getImageDimensionGroup(imageIds, imageIds[center])
-      : undefined;
+  const group = viewport.getViewReference().dimensionGroupNumber;
+  const length = viewport.getNumberOfSlices();
   const points: Types.Point3[] = [];
   let seen = 0;
   for (const direction of [-1, 1]) {
     for (let offset = 1; offset <= breadth; offset++) {
-      const imageId = imageIds[center + direction * offset];
-      if (!imageId) break;
-      if (
-        group &&
-        group !== utilities.getImageDimensionGroup(imageIds, imageId)
-      )
-        continue;
+      const sliceIndex = center + direction * offset;
+      if (sliceIndex < 0 || sliceIndex >= length) break;
+      const next = viewport.getViewReference({ sliceIndex });
+      const imageId = next?.referencedImageId;
+      if (!imageId || group !== next.dimensionGroupNumber) continue;
       const ids = segmentation.state.getLabelmapImageIdsForImageId(
         imageId,
         mask.segmentationId,

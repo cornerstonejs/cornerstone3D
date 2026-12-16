@@ -28,7 +28,7 @@ export async function computeContourCuts(
     throw new TypeError('computeContourCuts requires a viewport');
   const segmentIndices = options.segmentIndices?.length
     ? options.segmentIndices
-    : getUniqueSegmentIndices(segmentationId);
+    : getUniqueSegmentIndices(segmentationId, options.viewport);
 
   const mask = getSegmentation(segmentationId);
   const source =
@@ -105,7 +105,7 @@ async function computeContourFromSurfaceSegmentation(
 
   const segmentIndices = options.segmentIndices?.length
     ? options.segmentIndices
-    : getUniqueSegmentIndices(segmentationId);
+    : getUniqueSegmentIndices(segmentationId, options.viewport);
 
   const segmentation = getSegmentation(segmentationId);
   const representationData = segmentation.representationData.Surface;

@@ -7,8 +7,8 @@ const targets = [
   { segmentationId: 'B', segmentIndex: 3 },
   { annotationUID: 'length' },
 ];
-display.setVisible(targets, false);
+targets.forEach((target) => display.inspect(target));
 // @ts-expect-error A target cannot name both a segmentation and an annotation.
 setReadOnly({ segmentationId: 'A', annotationUID: 'length' }, true);
 // @ts-expect-error A segment index requires a segmentation ID.
-display.setVisible({ annotationUID: 'length', segmentIndex: 1 }, true);
+display.inspect({ annotationUID: 'length', segmentIndex: 1 });

@@ -47,8 +47,8 @@ const displaySetId = 'stackViewportsWithSegmentationSync:ct';
 
 // ======== Set up page ======== //
 setTitleAndDescription(
-  'Stack Viewports with Segmentation Sync',
-  'This example demonstrates two stack viewports where one has segmentation and one does not. Both viewports are synchronized using the image slice synchronizer, and the scroll tool is active on both. You can draw segmentation on the left viewport and scroll through both viewports which will stay in sync.'
+  'Synchronized views with and without a mask',
+  'Paint on the left and compare with the original CT on the right. Scroll either view to move both together.'
 );
 
 const size = '512px';
@@ -76,17 +76,17 @@ content.appendChild(viewportGrid);
 
 const instructions = document.createElement('p');
 instructions.innerText = `
-Left Viewport: Stack with Segmentation
+Left Viewport: CT with Segmentation
 - Left Click: Brush tool for segmentation
 - Middle Click: Pan
 - Right Click: Zoom
-- Mouse Wheel: Scroll through stack
+- Mouse Wheel: Scroll through the series
 
-Right Viewport: Stack without Segmentation
+Right Viewport: CT without Segmentation
 - Left Click: Window/Level
 - Middle Click: Pan
 - Right Click: Zoom
-- Mouse Wheel: Scroll through stack
+- Mouse Wheel: Scroll through the series
 
 Both viewports are synchronized - scrolling in one will update the other.
 `;
@@ -243,7 +243,7 @@ async function run() {
     await imageLoader.createAndCacheDerivedLabelmapImages(imageIds);
 
   // Add the segmentation to the state
-  segmentation.addSegmentations([
+  await segmentation.addSegmentations([
     {
       segmentationId,
       representation: {
@@ -262,6 +262,11 @@ async function run() {
     synchronizer.add({ renderingEngineId, viewportId: viewportIds[0] });
     synchronizer.add({ renderingEngineId, viewportId: viewportIds[1] });
   }
+  const [left, right] = stackViewports;
+  cornerstoneTools.context
+    .forViewport(left)
+    .configure({ activeSegmentationId: segmentationId });
+  segmentation.get(segmentationId).display.forViewport(right).setVisible(false);
 }
 
 run();

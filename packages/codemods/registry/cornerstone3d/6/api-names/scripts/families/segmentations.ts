@@ -5,38 +5,51 @@ import {
   removeProperty,
   staticKeyName,
   unwrap,
-  isPure,
 } from '../lib.ts';
 import { entryOf, noteRewritten, report } from '../rules.ts';
 import type { Run } from '../rules.ts';
 import { constValue } from './display-sets.ts';
-import { field, fields, viewOf } from './display-targets.ts';
+import {
+  field,
+  fields,
+  controls,
+  viewportText,
+  item,
+  simple,
+  styleText,
+  rendererNote,
+} from './display-targets.ts';
 import type { Rewrite } from './display-targets.ts';
 import { lockNote, readNote, deleteNote } from './history.ts';
 
 const paletteKey = 'colorLUTOrIndex';
 const eyes =
-  'Use display.forViewport(viewport).setVisible(target, visible). Parent and child eyes are independent. To open both, pass [parent, child] or include all children for the entire segmentation.';
+  'Use item.display.forViewport(viewport).setVisible(visible). Parent and child eyes are independent. In a batch set each intended eye, including the parent when needed.';
 const readEye =
   readNote +
   ' Use view.inspect(target)?.eye for a local eye or visible for inherited visibility. Neither means the item is on this slice.';
 const attach =
-  'add the data once with segmentation.addSegmentations. Name its collection and choose representation on the viewport. Convert ' +
+  'add data once with segmentation.addSegmentations. Select the edit target manually. For one representation use mask.display.forViewport(viewport).setRepresentation(type). Convert ' +
   paletteKey +
-  ' to segment colors';
+  ' to segment colors. Rendering is automatic';
 const remove =
-  "Hide one segmentation with view.setVisible(target, false) or all eligible masks with view.setVisible(view.list('segmentation').map(row => row.target), false). Hiding preserves data and selector rows. Track removed rows separately in your panel";
+  'To remove a row, remember exclusions for this presentation and use context.forViewport(viewport).configure({ scope: { exclude: [{ segmentationId }] } }). To keep the row use mask.display.forViewport(viewport).setVisible(false). Neither deletes data';
 const pane =
-  'use display.forViewport(viewport). A viewport ID alone cannot identify its rendering engine';
+  'use context.forViewport(viewport). A viewport ID alone cannot identify its rendering engine';
+const style =
+  'use item.display.forViewport(viewport) or item.display for a loaded mask or segment. For defaults use segmentation.setDefaultStyle(type, style) or context.forViewport(viewport).setDefaultStyle(type, style)';
+const dataColor =
+  'A display color leaves SEG export unchanged. For a stored edit use segmentation.updateSegment({ segmentationId, segmentIndex }, { color }, { recordHistory: true })';
 const rows =
   "use view.list('segmentation') for eligible rows and wouldDraw for rendered rows";
 const palette =
-  'supply colors on segments or use view.setStyle({ segmentationId, segmentIndex }, { color })';
+  'Keep the palette in the application. Supply stored colors on segments or set segment.display.setStyle({ color }). ' +
+  dataColor;
 export const segmentationChanges: Record<string, string> = {
   'Types.SegmentationRepresentation':
     'use Types.DisplayInspection for a row from view.list or view.inspect',
   'Types.RepresentationStyle':
-    'select Types.StyleByRepresentation for the representation, or type the argument to view.setStyle',
+    'select Types.StyleByRepresentation for the representation, or type the argument to item.display.setStyle',
   'segmentation.triggerSegmentationEvents.triggerSegmentationRemoved':
     'removeSegmentation publishes the removal event once. Remove a second notification',
   'segmentation.utilities.getViewportAssociatedToSegmentation':
@@ -58,9 +71,9 @@ export const segmentationChanges: Record<string, string> = {
   'segmentation.state.addSegmentations':
     'use segmentation.addSegmentations(inputs) and move config fields to the input',
   'segmentation.triggerSegmentationEvents.triggerSegmentationRepresentationModified':
-    'use display.forViewport(viewport) to change presentation. The view publishes its own changes',
+    'use item.display.forViewport(viewport) to change presentation. The view publishes its own changes',
   'segmentation.triggerSegmentationEvents.triggerSegmentationRepresentationRemoved':
-    'change presentation with display.forViewport(viewport).setVisible(target, false)',
+    'hide with item.display.forViewport(viewport).setVisible(false) or remove through scope.exclude',
   'utilities.segmentation.thresholdSegmentationByRange':
     'use utilities.segmentation.thresholdVolumeByRange with explicit bounds and options',
   'utilities.segmentation.segmentContourAction':
@@ -85,14 +98,15 @@ export const segmentationChanges: Record<string, string> = {
   'segmentation.segmentLocking.isSegmentIndexLocked':
     readNote + ' Read segmentation.get(id)?.segment(index)?.isLocked',
   'segmentation.activeSegmentation.setActiveSegmentation': pane,
-  'segmentation.config.style.getStyle': pane,
-  'segmentation.config.style.setStyle': pane,
+  'segmentation.config.style.getStyle': style,
+  'segmentation.config.style.setStyle': style,
   'segmentation.config.style.setRenderInactiveSegmentations': pane,
   'segmentation.config.style.getRenderInactiveSegmentations': pane,
   'segmentation.config.style.resetToGlobalStyle':
     'reset the appropriate view settings or use view.resetStyles()',
-  'segmentation.config.color.setSegmentIndexColor': pane,
-  'segmentation.config.color.getSegmentIndexColor': pane,
+  'segmentation.config.color.setSegmentIndexColor': pane + '. ' + dataColor,
+  'segmentation.config.color.getSegmentIndexColor':
+    'read segment.display.forViewport(viewport).getColor() for the effective color',
   'segmentation.config.visibility.setSegmentIndexVisibility': eyes,
   'segmentation.config.visibility.getSegmentIndexVisibility': readEye,
   'segmentation.config.visibility.setSegmentationRepresentationVisibility':
@@ -354,64 +368,69 @@ export function liftConfig(run: Run, arg?: Node) {
   }
 }
 
-function target(id: Node, index?: Node) {
-  return (
-    '{ ' +
-    field('segmentationId', id) +
-    (index ? ', ' + field('segmentIndex', index) : '') +
-    ' }'
-  );
-}
-
-export const rewriteSegmentation: Rewrite = (path, args, display) => {
+export const rewriteSegmentation: Rewrite = (path, args, use) => {
   if (!path.startsWith('segmentation.')) return;
   const [first, second, third, fourth] = args;
   const length = args.length;
-  const setStyle =
-    path === 'segmentation.config.style.setStyle' && length === 2;
-  const getStyle =
-    path === 'segmentation.config.style.getStyle' && length === 1;
-  if (setStyle || getStyle) {
-    const items = fields(first, [
+  const write = path === 'segmentation.config.style.setStyle' && length === 2;
+  if (
+    write ||
+    (path === 'segmentation.config.style.getStyle' && length === 1)
+  ) {
+    const options = fields(first, [
       'viewportId',
       'segmentationId',
       'segmentIndex',
       'type',
     ]);
-    if (!items) return;
-    const { viewportId, segmentationId, segmentIndex, type } = items;
-    const view = viewportId ? viewOf(display, viewportId) : display;
-    // Preserve evaluation order. Never move a getter or a function call.
+    if (!options) return;
+    const { viewportId, segmentationId, segmentIndex, type } = options;
+    const viewport = viewportText(viewportId);
+    const patch = write && styleText(second);
     if (
-      !view ||
+      (viewportId && !viewport) ||
       (!segmentationId && (!type || segmentIndex)) ||
-      Object.values(items).some(
-        (value) =>
-          value !== viewportId &&
-          value.kind() !== 'shorthand_property_identifier' &&
-          !isPure(value)
-      )
+      Object.values(options).some(
+        (value) => value !== viewportId && !simple(value)
+      ) ||
+      (write && (!patch || !simple(second)))
     )
       return;
-    const recipient = segmentationId
-      ? target(segmentationId, segmentIndex)
-      : type.text();
-    const kind = segmentationId && type ? ', ' + type.text() : '';
+    let text: string;
+    if (segmentationId) {
+      const target = item(use, segmentationId, segmentIndex, viewport);
+      const kind = type?.text() ?? '';
+      text = write
+        ? target + '.setStyle(' + patch + (kind ? ', ' + kind : '') + ')'
+        : target + '.getStyle(' + kind + ')';
+    } else {
+      const defaults = controls(use, viewport) ?? use('segmentation');
+      text =
+        defaults +
+        (write ? '.setDefaultStyle(' : '.getDefaultStyle(') +
+        type.text() +
+        (write ? ', ' + patch : '') +
+        ')';
+    }
     return {
-      text: getStyle
-        ? view + '.getStyle(' + recipient + kind + ')'
-        : view + '.setStyle(' + recipient + ', ' + second.text() + kind + ')',
+      text,
+      review:
+        write && patch !== second.text()
+          ? rendererNote
+          : write && segmentationId
+            ? 'Apply item styles after registration. For future masks use setDefaultStyle or initialize appearance on import'
+            : undefined,
     };
   }
-  const view = viewOf(display, first);
-  if (!view) return;
+  const viewport = viewportText(first);
+  if (!viewport) return;
   if (
     path === 'segmentation.config.style.setRenderInactiveSegmentations' &&
     length === 2
   ) {
     return {
       text:
-        view +
+        controls(use, viewport) +
         '.configure({ ' +
         field('renderInactiveSegmentations', second) +
         ' })',
@@ -421,7 +440,7 @@ export const rewriteSegmentation: Rewrite = (path, args, display) => {
     path === 'segmentation.config.style.getRenderInactiveSegmentations' &&
     length === 1
   ) {
-    return { text: view + '.renderInactiveSegmentations' };
+    return { text: controls(use, viewport) + '.renderInactiveSegmentations' };
   }
   const explicit = path.match(
     /^segmentation\.add(Labelmap|Contour|Surface)RepresentationToViewport$/
@@ -435,33 +454,29 @@ export const rewriteSegmentation: Rewrite = (path, args, display) => {
     const owner =
       statement?.kind() === 'await_expression' ? statement.parent() : statement;
     if (owner?.kind() !== 'expression_statement') return;
-    const entries = second.children().filter((item) => item.isNamed());
+    const entries = second.children().filter((node) => node.isNamed());
     if (entries.length !== 1) return;
-    const item = fields(
+    const entry = fields(
       entries[0],
       explicit ? ['segmentationId'] : ['segmentationId', 'type']
     );
     if (
-      !item?.segmentationId ||
-      !(explicit || item.type) ||
-      (item.type &&
-        !isPure(item.type) &&
-        item.type.kind() !== 'shorthand_property_identifier')
+      !entry?.segmentationId ||
+      !(explicit || entry.type) ||
+      !Object.values(entry).every(simple)
     )
       return;
     const representation = explicit
       ? "'" + explicit[1] + "'"
-      : item.type.text();
+      : entry.type.text();
     return {
       text:
-        view +
+        item(use, entry.segmentationId, undefined, viewport) +
         '.setRepresentation(' +
-        target(item.segmentationId) +
-        ', ' +
         representation +
         ')',
       review:
-        'other compatible panes can also draw this segmentation. Set collections or scope to restrict it',
+        'Register the data first. Other compatible panes can also draw this segmentation. Use scope to restrict it and select the active segmentation explicitly',
     };
   }
   if (
@@ -470,27 +485,30 @@ export const rewriteSegmentation: Rewrite = (path, args, display) => {
   ) {
     return {
       text:
-        view + '.configure({ ' + field('activeSegmentationId', second) + ' })',
+        controls(use, viewport) +
+        '.configure({ ' +
+        field('activeSegmentationId', second) +
+        ' })',
     };
   }
+  if (!args.slice(1).every(simple)) return;
   if (
     path === 'segmentation.config.color.setSegmentIndexColor' &&
     length === 4
   ) {
     return {
       text:
-        view +
-        '.setStyle(' +
-        target(second, third) +
-        ', { ' +
+        item(use, second, third, viewport) +
+        '.setStyle({ ' +
         field('color', fourth) +
         ' })',
+      review: dataColor,
     };
   }
   if (
     path === 'segmentation.config.color.getSegmentIndexColor' &&
     length === 3
   ) {
-    return { text: view + '.getSegmentColor(' + target(second, third) + ')' };
+    return { text: item(use, second, third, viewport) + '.getColor()' };
   }
 };

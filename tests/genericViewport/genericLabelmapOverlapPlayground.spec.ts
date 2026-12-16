@@ -34,7 +34,7 @@ function navigateToExample(params?: Record<string, string>) {
   };
 }
 
-async function paintOverlapOnStack(page) {
+async function paintOverlapOnSource(page) {
   const canvas = getVisibleViewportCanvas(page, 0);
 
   await simulateDrawPath(
@@ -154,15 +154,15 @@ test.describe('Labelmap Overlap Playground - Next', () => {
     ]);
   });
 
-  test('should render overlapping labelmaps on stack and orthographic views', async ({
+  test('shows overlapping segments on the acquired images and the reformats', async ({
     page,
   }) => {
-    await paintOverlapOnStack(page);
+    await paintOverlapOnSource(page);
     await disableActivePrimaryTool(page);
 
     // The reference shows both layers at normal width. Move selection
     // to the empty segment and check that the active outline follows the
-    // segment on both the stack and the axial volume view.
+    // segment on both the acquisition plane and the axial reformat.
     const picker = page.getByRole('combobox').nth(1);
     const panes = [0, 1];
     const selected = await Promise.all(

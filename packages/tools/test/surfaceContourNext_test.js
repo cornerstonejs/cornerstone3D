@@ -136,9 +136,10 @@ async function showContours(viewport) {
     viewport.id,
     renderingEngineId
   );
-  csTools3d.display
-    .forViewport(viewport)
-    .setRepresentation({ segmentationId }, 'Contour');
+  csTools3d.segmentation
+    .get(segmentationId)
+    .display.forViewport(viewport)
+    .setRepresentation('Contour');
   await waitFor(
     () => projectedContours(viewport, contourToolName).length > 0,
     8000
@@ -224,10 +225,13 @@ describe('A surface shown as contours on a direct next planar viewport -- ', () 
     await showStack(viewport, series, 3);
     addBoxSurfaceSegmentation(4000, true);
     await showContours(viewport);
-    const view = csTools3d.display.forViewport(viewport);
+    const view = csTools3d.context.forViewport(viewport);
     expect(shownContours(viewport).length).toBe(1);
     expect(shownContours(viewport)[0].data.contour.holes.length).toBe(1);
-    view.setRepresentation({ segmentationId }, 'Contour');
+    csTools3d.segmentation
+      .get(segmentationId)
+      .display.forViewport(viewport)
+      .setRepresentation('Contour');
     await renderAndWait(viewport);
     const cuts = await polySeg.computeContourCuts(segmentationId, { viewport });
     const target = 'savedContours';

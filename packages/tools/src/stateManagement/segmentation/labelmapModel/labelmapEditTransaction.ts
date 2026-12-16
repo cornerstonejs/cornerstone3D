@@ -92,6 +92,7 @@ type LabelmapLayerEditTarget = {
 };
 
 type EraseLabelmapEditTransactionOptions = {
+  sourceLayer?: LabelmapLayer;
   preferVolume?: boolean;
   viewport: Types.IViewport;
   referenceImageData: vtkImageData;
@@ -311,16 +312,6 @@ function getLockedVoxelsOnOtherLayers(
     labelValuesByLayer.get(binding.labelmapId).add(binding.labelValue);
   }
 
-  // A stack layer can list the referenced images in another order than the
-  // edited layer, so its image is found by the referenced image, not by index.
-  const { sourceLayer: editedLayer, imageId: editedImageId } = targetOptions;
-  const editedImageIndex = editedLayer?.imageIds?.indexOf(editedImageId) ?? -1;
-  const referencedImageId =
-    editedLayer?.referencedImageIds && editedImageIndex >= 0
-      ? getReferencedImageIdForImageIndex(editedLayer, editedImageIndex)
-      : undefined;
-  const isVolumeEdit = targetOptions.preferVolume;
-
   const lockedVoxels: LockedLabelmapVoxels[] = [];
   labelValuesByLayer.forEach((labelValues, lockedLabelmapId) => {
     const layer = getLabelmap(segmentation, lockedLabelmapId);
@@ -328,38 +319,24 @@ function getLockedVoxelsOnOtherLayers(
       return;
     }
 
-    let layerTargetOptions = targetOptions;
-    if (
-      !isVolumeEdit &&
-      !layer.volumeId &&
-      referencedImageId &&
-      layer.referencedImageIds
-    ) {
-      const [lockedImageId] = getLabelmapImageIdsForReferencedImageId(
+    // A sparse sibling can contain no image on this slice. If several
+    // images share the reference, respect protection on every one.
+    const images =
+      targetOptions.preferVolume || layer.volumeId
+        ? [undefined]
+        : matchingFrames(layer, targetOptions);
+    for (const imageId of images) {
+      const { voxelManager } = resolveLabelmapLayerEditTarget(
         layer,
-        referencedImageId
+        imageId ? { ...targetOptions, imageId } : targetOptions
       );
-      if (!lockedImageId) {
-        // The layer has no image for this slice, so nothing is locked here.
-        return;
+      if (voxelManager) {
+        lockedVoxels.push({
+          voxelManager,
+          labelValues,
+          segmentByValue: layer.labelToSegmentIndex,
+        });
       }
-      layerTargetOptions = {
-        ...targetOptions,
-        imageId: lockedImageId,
-        sourceLayer: layer,
-      };
-    }
-
-    const { voxelManager } = resolveLabelmapLayerEditTarget(
-      layer,
-      layerTargetOptions
-    );
-    if (voxelManager) {
-      lockedVoxels.push({
-        voxelManager,
-        labelValues,
-        segmentByValue: layer.labelToSegmentIndex,
-      });
     }
   });
 
@@ -382,51 +359,49 @@ function getCurrentViewportImageId(viewport?: Types.IViewport): string {
     : undefined;
 }
 
-function getLayerImageIndex(
+function matchingFrames(
   layer: LabelmapLayer,
   options: ResolveLabelmapLayerEditTargetOptions
-): number {
-  const currentImageId =
+): string[] {
+  const current =
     options.imageId ?? getCurrentViewportImageId(options.viewport);
+  const images = layer.imageIds;
+  if (!current || !images?.length) return [];
+  if (images.includes(current)) return [current];
 
-  if (!currentImageId) {
-    return -1;
-  }
+  const source = options.sourceLayer;
+  const index = source?.imageIds?.indexOf(current) ?? -1;
+  const reference =
+    index < 0 ? current : getReferencedImageIdForImageIndex(source, index);
+  if (!reference) return [];
+  const matches = getLabelmapImageIdsForReferencedImageId(layer, reference);
+  if (matches.length || layer.referencedImageIds?.length) return matches;
 
-  const sourceImageIndex =
-    options.sourceLayer?.imageIds?.indexOf(currentImageId) ?? -1;
-  if (sourceImageIndex >= 0) {
-    return sourceImageIndex;
-  }
-
-  const layerImageIndex = layer.imageIds?.indexOf(currentImageId) ?? -1;
-  if (layerImageIndex >= 0) {
-    return layerImageIndex;
-  }
-
-  return getViewportImageIds(options.viewport).indexOf(currentImageId);
+  // Unreferenced, one-to-one frame lists predate explicit references.
+  // Never apply this positional convention to a sparse or referenced mask.
+  const paired =
+    index >= 0 ? source.imageIds : getViewportImageIds(options.viewport);
+  if (paired.length !== images.length) return [];
+  const peer = images[paired.indexOf(current)];
+  return peer && !cache.getImage(peer)?.referencedImageId ? [peer] : [];
 }
 
 function getLabelmapLayerImageId(
   layer: LabelmapLayer,
   options: ResolveLabelmapLayerEditTargetOptions = {}
 ): string | undefined {
-  const targetIndex = getLayerImageIndex(layer, options);
-
-  return targetIndex >= 0 ? layer.imageIds?.[targetIndex] : layer.imageIds?.[0];
+  const matches = matchingFrames(layer, options);
+  return matches.length === 1 ? matches[0] : undefined;
 }
 
 function resolveLabelmapLayerEditTarget(
   layer: LabelmapLayer,
   options: ResolveLabelmapLayerEditTargetOptions = {}
 ): LabelmapLayerEditTarget {
-  const imageId = getLabelmapLayerImageId(layer, options);
-
   if (options.preferVolume || layer.volumeId) {
     const volume = getOrCreateLabelmapVolume(layer);
 
     return {
-      imageId,
       imageData: volume?.imageData as vtkImageData,
       voxelManager: getLabelmapPixels(
         volume,
@@ -436,6 +411,7 @@ function resolveLabelmapLayerEditTarget(
     };
   }
 
+  const imageId = getLabelmapLayerImageId(layer, options);
   const image = imageId ? cache.getImage(imageId) : undefined;
 
   return {
@@ -504,12 +480,10 @@ function eraseStackLayer(
   modifiedSlices: Set<number>
 ): void {
   const stackViewport = options.viewport as PlanarViewport;
-  const currentImageId =
-    getCurrentViewportImageId(options.viewport) ?? options.imageId;
-  const { image, voxelManager } = resolveLabelmapLayerEditTarget(layer, {
-    viewport: options.viewport,
-    imageId: currentImageId,
-  });
+  const { image, voxelManager } = resolveLabelmapLayerEditTarget(
+    layer,
+    options
+  );
 
   if (!image || !voxelManager) {
     return;
@@ -577,7 +551,12 @@ function eraseLabelmapEditTransactionOverwrites(
       return;
     }
 
-    eraseStackLayer(layer, binding, options, modifiedSlices);
+    eraseStackLayer(
+      layer,
+      binding,
+      { ...options, sourceLayer: transaction.activeLayer },
+      modifiedSlices
+    );
   });
 
   return Array.from(modifiedSlices);

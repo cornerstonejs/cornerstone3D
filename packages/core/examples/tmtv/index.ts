@@ -982,6 +982,11 @@ async function run() {
   setCrosshairsToPassive();
 
   // Render all viewports
+  for (const viewport of renderingEngine.getViewports()) {
+    cornerstoneTools.context
+      .forViewport(viewport)
+      .configure({ activeSegmentationId: segmentationId });
+  }
   renderingEngine.render();
 }
 

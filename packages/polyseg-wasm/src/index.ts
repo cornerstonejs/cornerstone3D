@@ -1,4 +1,5 @@
 import createModule from './generated/ICRPolySeg.js';
+import { checkedConversions } from './conversions';
 import type { PolySegModule, PolySegOptions } from './types.js';
 
 export type {
@@ -22,7 +23,7 @@ export default class PolySeg {
   }
 
   async initialize(options: PolySegOptions = {}): Promise<void> {
-    this.module = await createModule({
+    const module = await createModule({
       locateFile(file, prefix) {
         return file.endsWith('.wasm')
           ? new URL('./generated/ICRPolySeg.wasm', import.meta.url).href
@@ -30,5 +31,6 @@ export default class PolySeg {
       },
       ...options,
     });
+    this.module = checkedConversions(module);
   }
 }

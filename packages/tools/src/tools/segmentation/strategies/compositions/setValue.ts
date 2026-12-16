@@ -1,6 +1,38 @@
 import type { InitializedOperationData } from '../BrushStrategy';
 import StrategyCallbacks from '../../../../enums/StrategyCallbacks';
-import { getEntry, checkWrite } from '../../../../stateManagement/records';
+import {
+  getEntry,
+  checkWrite,
+  isCurrent,
+  type Entry,
+} from '../../../../stateManagement/records';
+
+// A single stroke can visit the same segment thousands of times. Reuse
+// its identity, never the lock decision. Reloading a segmentation or
+// reusing a segment index must resolve the new owner.
+const owners = new WeakMap<InitializedOperationData, Map<number, Entry>>();
+function occupiedSegment(data: InitializedOperationData, segmentIndex: number) {
+  let entries = owners.get(data);
+  const owner = entries?.get(segmentIndex);
+  if (
+    owner &&
+    owner.target.segmentationId === data.segmentationId &&
+    isCurrent(owner)
+  )
+    return owner;
+  const current = getEntry({
+    segmentationId: data.segmentationId,
+    segmentIndex,
+  });
+  if (current) {
+    if (!entries) {
+      entries = new Map();
+      owners.set(data, entries);
+    }
+    entries.set(segmentIndex, current);
+  }
+  return current;
+}
 
 export default {
   [StrategyCallbacks.INTERNAL_setValue]: (
@@ -15,7 +47,6 @@ export default {
       segmentIndex,
       labelValue,
       labelToSegmentIndex,
-      segmentationId,
       labelmapEditTransaction,
     } = data;
     const existing = segmentationVoxelManager.getAtIndex(index);
@@ -28,8 +59,7 @@ export default {
     // label just because it happened to be under the center of the brush.
     if (active && (value === 0 ? existing !== active : value !== active))
       return;
-    const owner =
-      occupant > 0 && getEntry({ segmentationId, segmentIndex: occupant });
+    const owner = occupant > 0 && occupiedSegment(data, occupant);
     if (owner && !checkWrite(owner).allowed) return;
     if (
       value &&

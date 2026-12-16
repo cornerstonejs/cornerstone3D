@@ -39,6 +39,11 @@ export async function createEmptySegmentation(state) {
       },
     },
   ]);
+  for (const viewport of state.renderingEngine.getViewports()) {
+    cornerstoneTools.context
+      .forViewport(viewport)
+      .configure({ activeSegmentationId: segmentationId });
+  }
 }
 
 export async function createSegmentation({ state, labelMapImages }) {
@@ -57,6 +62,11 @@ export async function createSegmentation({ state, labelMapImages }) {
       },
     },
   ]);
+  for (const viewport of state.renderingEngine.getViewports()) {
+    cornerstoneTools.context
+      .forViewport(viewport)
+      .configure({ activeSegmentationId: segmentationId });
+  }
 }
 
 export async function readSegmentation(file: File, state) {
@@ -177,10 +187,10 @@ export async function exportSegmentation(state) {
   };
 
   labelmap3D.segmentsOnLabelmap.forEach((segmentIndex) => {
-    const color = cornerstoneTools.display.getSegmentColor({
-      segmentationId,
-      segmentIndex,
-    });
+    const color =
+      cornerstoneTools.segmentation.state.getSegmentation(segmentationId)
+        ?.segments[segmentIndex]?.color ??
+      cornerstoneTools.display.defaultSegmentColor(segmentIndex);
     const RecommendedDisplayCIELabValue = dcmjs.data.Colors.rgb2DICOMLAB(
       color.slice(0, 3).map((value) => value / 255)
     ).map((value) => Math.round(value));

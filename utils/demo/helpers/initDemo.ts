@@ -19,7 +19,7 @@ import * as polySeg from '@cornerstonejs/polymorphic-segmentation';
 import {
   type DemoConfig,
   applyLossyDownsamplingOverride,
-  applySliceFirstOverride,
+  applyTextureModeOverride,
   applyUrlParameterOverridesToDemoConfig,
 } from './exampleParameters';
 
@@ -50,7 +50,7 @@ export default async function initDemo(config: DemoConfig = {}) {
   // Apply URL parameter overrides (cpu thresholds, etc.)
   let demoConfig = applyUrlParameterOverridesToDemoConfig(config);
   demoConfig = applyLossyDownsamplingOverride(demoConfig);
-  demoConfig = applySliceFirstOverride(demoConfig);
+  demoConfig = applyTextureModeOverride(demoConfig);
   if (window.IS_TILED) {
     demoConfig = cornerstone.utilities.deepMerge(demoConfig, {
       core: {

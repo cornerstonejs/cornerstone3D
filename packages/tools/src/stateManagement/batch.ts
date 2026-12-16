@@ -50,11 +50,20 @@ export function publish<T>(callback: () => T): T {
     return callback();
   } finally {
     pending = undefined;
-    for (const notify of queue.values()) notify();
+    for (const notify of queue.values()) notifySafely(notify);
+  }
+}
+
+/** A consumer error after commit cannot roll back data or starve other views. */
+function notifySafely(callback: () => void) {
+  try {
+    callback();
+  } catch (error) {
+    console.error('Cornerstone change listener failed', error);
   }
 }
 
 export function refreshOnce(owner: object, callback: () => void) {
   if (pending) pending.set(owner, callback);
-  else callback();
+  else notifySafely(callback);
 }

@@ -132,7 +132,7 @@ describe('Rectangle ROI Tool:', () => {
       });
     };
 
-    element.addEventListener(Events.IMAGE_RENDERED, () => {
+    testUtils.onNextImageRendered(element, () => {
       const index1 = [11, 5, 0];
       const index2 = [14, 10, 0];
 
@@ -228,7 +228,7 @@ describe('Rectangle ROI Tool:', () => {
       });
     };
 
-    element.addEventListener(Events.IMAGE_RENDERED, () => {
+    testUtils.onNextImageRendered(element, () => {
       // Inside the strip which is from 25-50 in slice 1, the middle slice of
       // 4 in view order (normal [0, 0, -1])
       // volumeURI_100_100_4_1_1_1_0
@@ -343,7 +343,7 @@ describe('Rectangle ROI Tool:', () => {
       });
     };
 
-    element.addEventListener(Events.IMAGE_RENDERED, () => {
+    testUtils.onNextImageRendered(element, () => {
       const index1 = [11, 5, 0];
       const index2 = [14, 10, 0];
       const index3 = [11, 30, 0];
@@ -488,7 +488,7 @@ describe('Rectangle ROI Tool:', () => {
       });
     };
 
-    element.addEventListener(Events.IMAGE_RENDERED, () => {
+    testUtils.onNextImageRendered(element, () => {
       const index1 = [11, 5, 0];
       const index2 = [14, 30, 0];
 

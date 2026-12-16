@@ -1,4 +1,6 @@
 import { convertOnce } from '../../../display/conversion';
+import { getEntry } from '../../../stateManagement/records';
+import { styleFor } from '../../../display/settings';
 import { segmentColor } from '../../../display/colors';
 import type { Types } from '@cornerstonejs/core';
 import { cache, getEnabledElementByViewportId } from '@cornerstonejs/core';
@@ -139,7 +141,18 @@ async function render(
     });
     const isHidden = hiddenSegments.has(segmentIndex);
 
-    const color = segmentColor(viewport, segmentationId, segmentIndex);
+    const style = styleFor(
+      viewport,
+      getEntry({ segmentationId, segmentIndex }),
+      'Surface'
+    );
+    const color = segmentColor(
+      viewport,
+      segmentationId,
+      segmentIndex,
+      undefined,
+      style
+    );
     // The geometry is shared. Appearance belongs to this actor only.
     const surface = Object.create(geometry.data, {
       color: { value: color.slice(0, 3) },
@@ -155,7 +168,8 @@ async function render(
         viewport as Types.IViewport,
         surface as Types.ISurface,
         segmentationId,
-        geometryId
+        geometryId,
+        style.renderFullSurface
       )
     );
   });

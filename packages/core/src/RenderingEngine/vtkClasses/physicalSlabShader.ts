@@ -1,0 +1,69 @@
+import {
+  OBLIQUE_SAMPLES_PER_VOXEL,
+  RAY_AXIS_TOLERANCE,
+  SLAB_ENDPOINT_TOLERANCE,
+} from '../../utilities/slabSampling';
+
+/**
+ * vtk.js 38 uses the count of valid samples as its next ray offset. A ray
+ * with data on both sides then steps twice as far as intended. Replace just
+ * that loop in our reslice mapper. Check the hook on vtk.js upgrades so a
+ * changed shader cannot silently restore the old sampling rule.
+ */
+export function physicalSlabShader(fragment: string): string {
+  const start = fragment.indexOf('int numSlices = 1;');
+  const finish = fragment.indexOf('tvalue = tvalue / float(numSlices);', start);
+  const end = fragment.indexOf('}', finish);
+  if (start < 0 || finish < 0 || end < 0) {
+    throw new Error(
+      'Unsupported vtk.js reslice shader: missing slab sampling loop'
+    );
+  }
+  const declarations = fragment
+    .slice(0, start)
+    .replace(
+      'uniform float slabThickness;',
+      'uniform float slabThickness;\nuniform vec4 slabValueOffset;'
+    );
+  return (
+    declarations +
+    `
+    vec3 slabNormal = normalize(normalWCVSOutput);
+    vec3 ray = slabNormal * vboScaling;
+    // Convert one millimetre along the world ray to voxel index space.
+    vec3 dims = vec3(textureSize(volumeTexture[0], 0));
+    vec3 deltaTC = (WCTCMatrix0 * vec4(ray, 0.0)).xyz;
+    vec3 stepIJK = abs(deltaTC * dims);
+    float fastest = max(stepIJK.x, max(stepIJK.y, stepIJK.z));
+    float other = stepIJK.x + stepIJK.y + stepIJK.z - fastest;
+    float samplesPerVoxel = other > fastest * ${RAY_AXIS_TOLERANCE}
+      ? ${OBLIQUE_SAMPLES_PER_VOXEL.toFixed(1)} : 1.0;
+    float scaling = 1.0 / (fastest * samplesPerVoxel);
+    float halfDepth = slabThickness * 0.5;
+    int numSlices = 1;
+    int maxSteps = int(max(dims.x, max(dims.y,dims.z)) * samplesPerVoxel) + 1;
+    for (int layer = 1; layer <= maxSteps; layer++) {
+      if (slabThickness <= min(spacing.x,min(spacing.y,spacing.z))) break;
+      float d = float(layer) * scaling;
+      bool last = d >= halfDepth - scaling * ${SLAB_ENDPOINT_TOLERANCE};
+      if (last) { d = halfDepth; }
+      bool inside = false;
+      for (int side = -1; side <= 1; side += 2) {
+        float offset = float(side) * d;
+        vec3 tc = fragTexCoord + offset * deltaTC;
+        if (any(lessThan(tc,vec3(0.0))) || any(greaterThan(tc,vec3(1.0)))) continue;
+        inside = true;
+        vec4 value = rawSampleTexture(fragWorldPos + ray * offset);
+        tvalue = compositeValue(tvalue, value, 0);
+        numSlices++;
+      }
+      if (last || !inside) break;
+    }
+    if (slabType == 2) tvalue /= float(numSlices);
+    // Correct for normalized textures before the transfer function. Its
+    // shift is applied once, but a sum has one shift per sample.
+    if (slabType == 3) tvalue += float(numSlices - 1) * slabValueOffset;
+  ` +
+    fragment.slice(end + 1)
+  );
+}

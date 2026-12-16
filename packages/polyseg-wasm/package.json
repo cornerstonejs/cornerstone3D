@@ -38,8 +38,9 @@
     "build": "pnpm run build:esm",
     "build:wasm": "sh scripts/build-wasm.sh && pnpm run build:esm",
     "build:profile": "sh scripts/build-wasm.sh --profile",
-    "build:esm": "node ../../scripts/generate-version.js ./ && tsc --project tsconfig.json && node scripts/copy-wasm.mjs && node ../../scripts/write-dist-esm-package-json.js ./",
-    "build:esm:watch": "tsc --project tsconfig.json --watch",
+    "verify:wasm": "sh scripts/build-wasm.sh --verify",
+    "build:esm": "node ../../scripts/generate-version.js ./ && tsc --project tsconfig.json && node scripts/copy-wasm.mjs && tsc-alias -p ./tsconfig.json --resolve-full-paths && node ../../scripts/write-dist-esm-package-json.js ./",
+    "build:esm:watch": "sh -c 'node scripts/copy-wasm.mjs && node ../../scripts/write-dist-esm-package-json.js ./ || exit 1; tsc-alias -p ./tsconfig.json --resolve-full-paths --watch & alias_pid=$!; trap \"kill $alias_pid\" EXIT; tsc --project ./tsconfig.json --watch'",
     "test": "node --test test/*.test.mjs",
     "prepublishOnly": "pnpm run clean && pnpm run build"
   },

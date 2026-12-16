@@ -1,10 +1,12 @@
 import { deleteNote } from './history.ts';
-import type { Edit } from 'codemod:ast-grep';
+import { rewritePresentation } from './presentation.ts';
+import { rendererNote, styleText } from './display-targets.ts';
 import {
   bracketKey,
   importSource,
-  isNameTaken,
-  isShadowedAt,
+  PackageImports,
+  removeProperty,
+  unwrap,
   staticKeyName,
 } from '../lib.ts';
 import type { Node } from '../lib.ts';
@@ -90,7 +92,7 @@ export const rules: Rules = {
         path,
         /[Ll]ocking$/.test(path)
           ? 'use annotation.get(uid) or segmentation.get(id)?.segment(index) for user locks and setReadOnly for policy'
-          : 'use display or display.forViewport(viewport). Resolve the member first',
+          : 'use live item.display for appearance and context.forViewport(viewport) for controls. Resolve the member first',
       ])
     ),
   }).flatMap(([path, manual]) => {
@@ -137,7 +139,7 @@ for (const name of [
     package: polySeg,
     name,
     manual:
-      'For display use view.setRepresentation. For geometry use computeContourCuts(sourceId, { viewport }). To store a copy use createContourAnnotations(cuts, { viewport, segmentationId }) then annotation.state.addAnnotations. A raw map does not contain annotationUIDsMap.',
+      'For display use mask.display.forViewport(viewport).setRepresentation. For geometry use computeContourCuts(sourceId, { viewport }). To store a copy use createContourAnnotations(cuts, { viewport, segmentationId }) then annotation.state.addAnnotations. A raw map does not contain annotationUIDsMap.',
   });
 }
 // These names still resolve. The change is only visible at runtime.
@@ -177,7 +179,7 @@ for (const [path, review] of Object.entries({
 }
 
 const presentation =
-  'subscribe to display.forViewport(viewport) and read the current rows. Use DISPLAY_MODIFIED for settings changes';
+  'subscribe to context.forViewport(viewport) and read the current rows. Use DISPLAY_MODIFIED for settings changes';
 for (const name of [
   'SEGMENTATION_REPRESENTATION_ADDED',
   'SEGMENTATION_REPRESENTATION_MODIFIED',
@@ -205,56 +207,6 @@ for (const name of [
   });
 }
 const names = new Set(rules.exports.map((rule) => rule.name));
-
-/** The same tools import can supply the new name. Avoid a shadowing local
- * and never introduce a value import in a file with only type imports. */
-function displayImport(
-  run: Run,
-  at: Node
-): { value: string; edit?: Edit } | undefined {
-  const { rootNode } = run;
-  const imports = rootNode
-    .children()
-    .filter(
-      (node) =>
-        node.kind() === 'import_statement' &&
-        importSource(node) === tools &&
-        !/^import\s+type\b/.test(node.text())
-    );
-  let named: Node | undefined;
-  for (const statement of imports) {
-    const namespace = statement.find({ rule: { kind: 'namespace_import' } });
-    const namespaceName = namespace
-      ?.find({ rule: { kind: 'identifier' } })
-      ?.text();
-    if (namespaceName && !isShadowedAt(rootNode, namespaceName, at)) {
-      return { value: namespaceName + '.display' };
-    }
-    const specifiers = statement.findAll({
-      rule: { kind: 'import_specifier' },
-    });
-    for (const specifier of specifiers) {
-      if (/^type\s/.test(specifier.text())) continue;
-      named ??= specifier;
-      if (specifier.field('name')?.text() === 'display') {
-        const local = specifier.field('alias')?.text() ?? 'display';
-        if (!isShadowedAt(rootNode, local, at)) return { value: local };
-      }
-    }
-  }
-  if (!named) return;
-  let value = 'display';
-  if (isNameTaken(rootNode, value)) {
-    value = 'cornerstoneDisplay';
-    let suffix = 2;
-    while (isNameTaken(rootNode, value))
-      value = 'cornerstoneDisplay' + suffix++;
-  }
-  const startPos = named.range().start.index;
-  const insertedText =
-    (value === 'display' ? value : 'display as ' + value) + ', ';
-  return { value, edit: { startPos, endPos: startPos, insertedText } };
-}
 
 function member(node: Node) {
   return node?.field('property')?.text() ?? (node && bracketKey(node));
@@ -348,9 +300,51 @@ function removeUnusedReceivers(run: Run, consumed: Set<number>) {
 
 /** A caller may save through the result of getAnnotationManager. Other
  * application managers can use the same verbs without using Cornerstone. */
+function sourceOf(node?: Node): Node | undefined {
+  if (!node) return;
+  const part = unwrap(node);
+  return part.kind() === 'identifier' ? constValue(part) : part;
+}
+
+/** Only stored Cornerstone records have these read-only accessors. */
+function checkAssignment(run: Run, value: Node, name: string, owner: Node) {
+  if (!['isLocked', 'isVisible', 'locked'].includes(name)) return;
+  const assignment = value.parent();
+  if (assignment?.field('left')?.id() !== value.id()) return;
+  let record = sourceOf(owner);
+  if (name === 'locked') {
+    const list = sourceOf(record?.field('object'));
+    if (!list || member(list) !== 'segments') return;
+    record = sourceOf(list.field('object'));
+  }
+  if (
+    record?.kind() !== 'call_expression' ||
+    toolsPath(record.field('function')) !==
+      (name === 'locked'
+        ? 'segmentation.state.getSegmentation'
+        : 'annotation.state.getAnnotation')
+  )
+    return;
+  const advice =
+    name === 'isVisible'
+      ? 'Choose item.display.setVisible(value) or item.display.forViewport(viewport).setVisible(value). Pass visible on import for new items'
+      : 'Use lock() or unlock() on the live ' +
+        (name === 'locked' ? 'segment' : 'annotation') +
+        ', or setReadOnly for application policy';
+  report(
+    run,
+    'manual',
+    name +
+      ': stored fields are read-only and assignment throws in strict mode. ' +
+      advice,
+    value
+  );
+}
+
 function reportStateReferences(run: Run, value: Node) {
   const name = member(value);
   const parent = value.field('object');
+  checkAssignment(run, value, name, parent);
   if (
     [
       'enabledElement',
@@ -434,6 +428,75 @@ function toolsPath(fn: Node) {
   }
 }
 
+/** Never install a second handler or replace application shortcuts. */
+function checkKeyboard(run: Run, calls: Node[]) {
+  if (!/keydown|keyup|Escape/.test(run.rootNode.text())) return;
+  const bound = calls.some(
+    (call) => toolsPath(call.field('function')) === 'hotkeys.bind'
+  );
+  for (const call of calls) {
+    const fn = call.field('function');
+    const path = toolsPath(fn);
+    if (
+      path !== 'cancelActiveManipulations' &&
+      path !== 'utilities.cancelActiveManipulations'
+    )
+      continue;
+    report(
+      run,
+      'review',
+      'Keyboard cancellation: ' +
+        (bound
+          ? 'hotkeys.bind already owns shortcuts in this file. Check for duplicate Escape handlers'
+          : 'Keep application shortcuts and call context.forViewport(viewport).cancel() on Escape, or bind hotkeys once on the viewer and dispose on teardown'),
+      call
+    );
+  }
+}
+
+function checkMaskRendering(run: Run, calls: Node[]) {
+  if (!run.rootNode.text().includes('useSliceRendering')) return;
+  for (const call of calls) {
+    if (run.edits.covers(call) || !call.text().includes('useSliceRendering'))
+      continue;
+    const fn = call.field('function');
+    const path = toolsPath(fn);
+    if (
+      !/^(segmentation\.(config\.style\.setStyle|setDefaultStyle|add\w*Representation\w*)|display\.setStyle)$/.test(
+        path ?? ''
+      )
+    )
+      continue;
+    for (const property of call.findAll({ rule: { kind: 'pair' } })) {
+      if (
+        staticKeyName(property.field('key')) !== 'useSliceRendering' ||
+        property
+          .ancestors()
+          .find((node) => node.kind() === 'call_expression')
+          ?.id() !== call.id()
+      )
+        continue;
+      const literal = property.parent();
+      const container = literal?.parent();
+      const supported =
+        container?.kind() === 'arguments' ||
+        (container?.kind() === 'pair' &&
+          ['config', 'options', 'Labelmap'].includes(
+            staticKeyName(container.field('key'))
+          ));
+      if (
+        supported &&
+        styleText(literal) &&
+        !literal.find({ rule: { kind: 'comment' } }) &&
+        run.edits.add(removeProperty(property))
+      ) {
+        noteRewritten(run, 'useSliceRendering', property);
+        report(run, 'review', rendererNote, property);
+      } else report(run, 'manual', rendererNote, property);
+    }
+  }
+}
+
 export function rewrite(run: Run) {
   const source = run.rootNode.text();
   const interpolation = source.includes(interpolationPackage);
@@ -494,8 +557,9 @@ export function rewrite(run: Run) {
   }
   const calls = run.rootNode.findAll({ rule: { kind: 'call_expression' } });
   const consumed = new Set<number>();
-  let binding: ReturnType<typeof displayImport>;
-  let insert: ReturnType<typeof displayImport>;
+  const imports = new PackageImports(run.rootNode, tools);
+  rewritePresentation(run, calls, imports);
+  checkKeyboard(run, calls);
   for (const call of calls.reverse()) {
     const fn = call.field('function');
     if (!fn) continue;
@@ -585,26 +649,38 @@ export function rewrite(run: Run) {
       path === 'segmentation.state.addSegmentations'
     ) {
       liftConfig(run, args[0]);
+      // Displaying data alone never makes it the target of a brush.
+      if (
+        /BrushTool|PaintFillTool|LabelmapBaseTool|ContourSegmentationTool/.test(
+          source
+        ) &&
+        !/activeSegmentationId|setActiveSegmentation\b/.test(source)
+      ) {
+        report(
+          run,
+          'review',
+          path +
+            ': explicitly select the edit target with context.forViewport(viewport).configure({ activeSegmentationId }) when the user chooses a segmentation. Adding data never selects it',
+          call
+        );
+      }
       continue;
     }
     if (moved || unsafe || !Object.prototype.hasOwnProperty.call(changes, path))
       continue;
-    binding = displayImport(run, call);
-    const value = binding?.value;
+    const use = (name: string) => imports.ensure(name, { at: call });
     const result =
-      value &&
-      (rewriteAnnotation(path, args, value) ??
-        rewriteSegmentation(path, args, value));
+      rewriteAnnotation(path, args, use) ??
+      rewriteSegmentation(path, args, use);
     if (!result || !run.edits.add(call.replace(result.text))) continue;
     const key = fn.field('property') ?? fn.field('index');
     if (key) run.handled.add(key.range().start.index);
     consumed.add(fn.range().start.index);
-    if (binding?.edit) insert = binding;
     noteRewritten(run, path, call);
     if (result.review) report(run, 'review', path + ': ' + result.review, call);
   }
+  checkMaskRendering(run, calls);
   removeUnusedReceivers(run, consumed);
-  if (insert?.edit && !run.edits.add(insert.edit)) {
-    throw new Error('cannot insert the display import');
-  }
+  if (!run.edits.add(...imports.edits()))
+    throw new Error('cannot migrate overlapping tools imports');
 }

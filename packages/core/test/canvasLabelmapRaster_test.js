@@ -74,6 +74,12 @@ describe('The canvas labelmap raster', () => {
         [0.8, 0, 0, 0.82, -3.2, -3.1],
         [1.5, 0.3, -0.3, 1.5, -4.25, -6],
         [0, 1, -1, 0, 23, 0],
+        // Quarter turns with a fully interior crop exercise both swapped
+        // strides, the smooth edge cache and fractional sample coordinates.
+        [0, -2.25, 1.75, 0, -6.5, 60.25],
+        [0, 1.45, -1.9, 0, 42, -5.5],
+        [0, 2.5, 1.75, 0, -6.625, -8],
+        [1e-10, -1, 1, 1e-10, -3, 32],
       ]) {
         const transform = new DOMMatrix(matrix);
         for (const thickness of [[0], [1], [3, 1, 0], [1, 3, 1]]) {

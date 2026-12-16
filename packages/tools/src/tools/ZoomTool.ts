@@ -1,13 +1,33 @@
 import armVolume3DInteraction from '../utilities/armVolume3DInteraction';
-import { type Types } from '@cornerstonejs/core';
-import { getEnabledElement } from '@cornerstonejs/core';
+import { getEnabledElement, type Types } from '@cornerstonejs/core';
+import Events from '../enums/Events';
 import { BaseTool } from './base';
-import type { EventTypes, PublicToolProps, ToolProps } from '../types';
+import type {
+  EventTypes,
+  ITouchPoints,
+  PublicToolProps,
+  ToolProps,
+} from '../types';
 import {
   getViewportZoomPan,
   panViewportByCanvasDelta,
   zoomViewportAtCanvasPoint,
 } from '../utilities/viewportFraming';
+
+/** Mean span for the configured contacts. A two-finger pinch has one pair. */
+function span(points: ITouchPoints[]): number {
+  let sum = 0;
+  let count = 0;
+  for (let i = 0; i < points.length; i++) {
+    const [x, y] = points[i].canvas;
+    for (let j = 0; j < i; j++) {
+      const [u, v] = points[j].canvas;
+      sum += Math.hypot(x - u, y - v);
+      count++;
+    }
+  }
+  return count ? sum / count : 0;
+}
 
 /**
  * ZoomTool tool manipulates the camera zoom applied to a viewport. It
@@ -16,8 +36,17 @@ import {
  */
 class ZoomTool extends BaseTool {
   static toolName;
-  touchDragCallback: (evt: EventTypes.InteractionEventType) => void;
+  touchDragCallback: (evt: EventTypes.TouchDragEventType) => void;
   mouseDragCallback: (evt: EventTypes.InteractionEventType) => void;
+
+  private readonly pinchStarts = new WeakMap<
+    HTMLDivElement,
+    {
+      span: number;
+      zoom: number;
+      anchor: Types.Point2;
+    }
+  >();
 
   constructor(
     toolProps: PublicToolProps = {},
@@ -57,22 +86,61 @@ class ZoomTool extends BaseTool {
     this._zoom(evt);
   }
 
-  _pinchCallback(evt: EventTypes.InteractionEventType) {
-    const pointsList = (evt as EventTypes.TouchStartEventType).detail
-      .currentPointsList;
-
-    if (pointsList.length > 1) {
-      const { element } = evt.detail;
-      const { viewport } = getEnabledElement(element);
-
-      if (this._dragViewportZoom(evt, viewport, true)) {
-        viewport.render();
+  _pinchCallback(evt: EventTypes.TouchDragEventType) {
+    const {
+      element,
+      currentPointsList,
+      lastPointsList,
+      lastPoints,
+      deltaPoints,
+    } = evt.detail;
+    const { viewport } = getEnabledElement(element);
+    const { pan, zoomToCenter, invert } = this.configuration;
+    const current = span(currentPointsList);
+    let changed = false;
+    if (current > 0) {
+      let start = this.pinchStarts.get(element);
+      if (!start) {
+        const initialSpan = span(lastPointsList);
+        const zoom = getViewportZoomPan(viewport)?.zoom;
+        if (initialSpan > 0 && zoom !== undefined) {
+          start = { span: initialSpan, zoom, anchor: lastPoints.canvas };
+          this.pinchStarts.set(element, start);
+          // Also dispatched on interruption, including touchcancel and blur.
+          element.addEventListener(
+            Events.TOUCH_END,
+            () => {
+              this.pinchStarts.delete(element);
+            },
+            { once: true }
+          );
+        }
+      }
+      if (start) {
+        const factor = invert ? start.span / current : current / start.span;
+        // Scale around the previous midpoint, then translate that point by
+        // the motion of the fingers. With pan off, keep the initial anchor.
+        const anchor = zoomToCenter
+          ? undefined
+          : pan
+            ? lastPoints.canvas
+            : start.anchor;
+        changed = zoomViewportAtCanvasPoint(
+          viewport,
+          this.clampZoom(start.zoom * factor),
+          anchor
+        );
       }
     }
-
-    if (this.configuration.pan) {
-      this._panCallback(evt);
+    const [x, y] = deltaPoints.canvas;
+    if (
+      pan &&
+      (x || y) &&
+      panViewportByCanvasDelta(viewport, deltaPoints.canvas)
+    ) {
+      changed = true;
     }
+    if (changed) viewport.render();
   }
 
   // Takes ICornerstoneEvent, Mouse or Touch
@@ -105,34 +173,15 @@ class ZoomTool extends BaseTool {
     }
   }
 
-  _panCallback(evt: EventTypes.InteractionEventType) {
-    const { element, deltaPoints } = evt.detail;
-    const { viewport } = getEnabledElement(element);
-
-    if (panViewportByCanvasDelta(viewport, deltaPoints.canvas)) {
-      viewport.render();
-    }
-  }
-
-  /**
-   * Zooms a viewport of any family through the projection service. A drag
-   * zooms by its vertical movement. A pinch zooms by the change of the
-   * distance between the two fingers.
-   *
-   * @returns False when the viewport has no zoom in the projection service.
-   */
   _dragViewportZoom(
     evt: EventTypes.InteractionEventType,
-    viewport: Types.IViewport,
-    pinch = false
+    viewport: Types.IViewport
   ): boolean {
     const { element, deltaPoints, startPoints } = evt.detail;
     const canvasPoint = this.configuration.zoomToCenter
       ? undefined
       : startPoints?.canvas;
-    const deltaY = pinch
-      ? (evt as EventTypes.TouchDragEventType).detail.deltaDistance.canvas
-      : deltaPoints.canvas[1];
+    const deltaY = deltaPoints.canvas[1];
 
     return this._applyViewportZoomDelta(viewport, element, deltaY, canvasPoint);
   }
@@ -160,13 +209,18 @@ class ZoomTool extends BaseTool {
     const zoomScale = 5 / Math.max(element.clientHeight, 1);
     const k = deltaY * zoomScale * (this.configuration.invert ? -1 : 1);
     const denominator = Math.max(1 - k, 0.01);
-    const unclampedZoom = currentZoom / denominator;
-    const zoom = Math.min(
-      Math.max(unclampedZoom, this.configuration.minZoomScale),
+    return zoomViewportAtCanvasPoint(
+      viewport,
+      this.clampZoom(currentZoom / denominator),
+      canvasPoint
+    );
+  }
+
+  private clampZoom(zoom: number): number {
+    return Math.min(
+      Math.max(zoom, this.configuration.minZoomScale),
       this.configuration.maxZoomScale
     );
-
-    return zoomViewportAtCanvasPoint(viewport, zoom, canvasPoint);
   }
 }
 

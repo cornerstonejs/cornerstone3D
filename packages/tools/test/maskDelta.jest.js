@@ -1,7 +1,7 @@
 import { cache, utilities } from '@cornerstonejs/core';
 import { MaskDelta } from '../src/utilities/segmentation/maskDelta';
 import { DraftProjection } from '../src/display/draftProjection';
-import { segmentation } from '../src';
+import { context, segmentation } from '../src';
 import { setReadOnly } from '../src/stateManagement/records';
 import { history, setup, sibling, target, volume } from './labelmapEditSetup';
 
@@ -132,8 +132,15 @@ const viewport = {
   isReferenceViewable: () => true,
   setViewReference: jest.fn(),
 };
-const preview = (compute) =>
-  segmentation.editSegmentMask(target, compute, { viewport, preview: true });
+const preview = (compute) => {
+  context
+    .forViewport(viewport)
+    .configure({ activeSegmentationId: target.segmentationId });
+  return segmentation.editSegmentMask(target, compute, {
+    viewport,
+    preview: true,
+  });
+};
 
 test('accepts fresh views of the same pixel storage and detects changes to their bytes', async () => {
   const values = new Uint8Array(128);

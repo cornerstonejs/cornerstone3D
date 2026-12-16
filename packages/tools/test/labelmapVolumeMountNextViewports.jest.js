@@ -224,7 +224,7 @@ describe('The volume labelmap mount on the next viewports', () => {
       );
 
       expect(renderPlan.renderMode).toBe('volume');
-      expect(renderPlan.isVolumeImageMapper).toBe(false);
+      expect(renderPlan.kind).toBe('legacy-volume');
       expect(addLabelmapToPlanarVolumeViewport).toHaveBeenCalledTimes(1);
       expect(addLabelmapToPlanarVolumeViewport.mock.calls[0][0].viewport).toBe(
         viewport
@@ -274,7 +274,7 @@ describe('The volume labelmap mount on the next viewports', () => {
       );
 
       expect(renderPlan.renderMode).toBe('volume');
-      expect(renderPlan.isVolumeImageMapper).toBe(false);
+      expect(renderPlan.kind).toBe('legacy-volume');
       expect(addLabelmapToVolume3DViewport).toHaveBeenCalledTimes(1);
       expect(addLabelmapToVolume3DViewport.mock.calls[0][0].viewport).toBe(
         viewport

@@ -1,17 +1,21 @@
 import type { Node } from '../lib.ts';
+import { pathOf } from '../rules.ts';
 import { constValue } from './display-sets.ts';
 import {
   staticKeyName,
+  isPlainValue,
+  removeProperty,
   viewportEvidence,
   unwrap,
   declarationNodeOf,
 } from '../lib.ts';
 
-type Replacement = { text: string; review?: string };
+export type Use = (name: 'annotation' | 'segmentation' | 'context') => string;
+export type Replacement = { text: string; review?: string };
 export type Rewrite = (
   path: string,
   args: Node[],
-  display: string
+  use: Use
 ) => Replacement | undefined;
 
 export function field(key: string, node: Node) {
@@ -35,9 +39,64 @@ export function fields(object: Node, allowed?: string[]) {
 
 /** A string ID cannot identify the owner. A reference proven to be a
  * Cornerstone viewport lets us drop the .id without reading it twice. */
-export function viewOf(display: string, id: Node) {
-  const viewport = viewportText(id);
-  return viewport && display + '.forViewport(' + viewport + ')';
+export function controls(use: Use, viewport?: string) {
+  return viewport
+    ? use('context') + '.forViewport(' + viewport + ')'
+    : undefined;
+}
+
+/** Do not move getters, function calls or conditional side effects behind a lookup. */
+export function simple(node: Node) {
+  if (node?.kind() === 'member_expression') {
+    return /^Enums\.SegmentationRepresentations\.(Labelmap|Contour|Surface)$/.test(
+      pathOf(node, '@cornerstonejs/tools') ?? ''
+    );
+  }
+  if (node?.kind() === 'object') {
+    const values = fields(node);
+    return !!values && Object.values(values).every(simple);
+  }
+  return (
+    !!node &&
+    (node.kind() === 'shorthand_property_identifier' || isPlainValue(node))
+  );
+}
+
+export function item(
+  use: Use,
+  id: Node,
+  index?: Node,
+  viewport?: string,
+  annotation = false
+) {
+  const source = use(annotation ? 'annotation' : 'segmentation');
+  const instance =
+    source +
+    '.get(' +
+    id.text() +
+    ')' +
+    (index ? '?.segment(' + index.text() + ')' : '');
+  return (
+    instance + '?.display' + (viewport ? '.forViewport(' + viewport + ')' : '')
+  );
+}
+
+export const rendererNote =
+  'useSliceRendering: mask rendering is automatic. Keep smoothEdges and remove only the renderer flag';
+
+/** Replace an exact literal. A spread or an effectful value requires review. */
+export function styleText(style: Node): string | undefined {
+  if (style.kind() !== 'object' || !style.text().includes('useSliceRendering'))
+    return style.text();
+  const options = fields(style);
+  const value = options?.useSliceRendering;
+  if (!options || !value || !['true', 'false'].includes(value.kind())) return;
+  const edit = removeProperty(value.parent());
+  const offset = style.range().start.index;
+  return (
+    style.text().slice(0, Math.max(0, edit.startPos - offset)) +
+    style.text().slice(edit.endPos - offset)
+  );
 }
 
 export function viewportText(id: Node) {

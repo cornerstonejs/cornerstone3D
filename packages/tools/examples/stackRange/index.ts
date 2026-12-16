@@ -43,8 +43,8 @@ const toolGroupId = 'STACK_GROUP_ID';
 
 // ======== Set up page ======== //
 setTitleAndDescription(
-  'Stack Range and Key Images Examples',
-  'Show a planar viewport, as a stack or as a volume, with controls to allow it to specify ranges and key images'
+  'Slice ranges and key images',
+  'Select a slice range or a key image in the original series or a reconstruction.'
 );
 
 const content = document.getElementById('content');

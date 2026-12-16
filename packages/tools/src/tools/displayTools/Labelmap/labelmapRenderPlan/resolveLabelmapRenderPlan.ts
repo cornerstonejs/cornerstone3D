@@ -1,11 +1,7 @@
 import type { Types } from '@cornerstonejs/core';
 import type { Segmentation } from '../../../../types/SegmentationStateTypes';
 import getViewportLabelmapRenderMode from '../../../../stateManagement/segmentation/helpers/getViewportLabelmapRenderMode';
-import {
-  canRenderVolumeViewportLabelmapAsImage,
-  getVolumeViewportLabelmapImageMapperState,
-  shouldUseSliceRendering,
-} from '../../../../stateManagement/segmentation/helpers/labelmapImageMapperSupport';
+import { canRenderVolumeViewportLabelmapAsImage } from '../../../../stateManagement/segmentation/helpers/labelmapImageMapperSupport';
 import { createLabelmapRenderPlan } from './createLabelmapRenderPlan';
 import { createVolumeLabelmapPlan } from './volumeLabelmapPlan';
 import { createStackImageLabelmapPlan } from './stackImagePlan';
@@ -25,40 +21,22 @@ function resolveLabelmapRenderPlan({
   representation: LabelmapRenderPlanRepresentation;
 }): LabelmapRenderPlan {
   const { segmentationId, config } = representation;
-  const useSliceRendering = shouldUseSliceRendering(
-    segmentation,
-    config,
-    viewport
-  );
-  const renderMode = getViewportLabelmapRenderMode(viewport, {
-    useSliceRendering,
-  });
-  const isVolumeImageMapper =
-    useSliceRendering &&
-    canRenderVolumeViewportLabelmapAsImage(viewport, segmentation);
-
-  if (renderMode === 'unsupported') {
-    return createLabelmapRenderPlan({
-      isVolumeImageMapper,
-      kind: 'unsupported',
-      renderMode,
+  if (canRenderVolumeViewportLabelmapAsImage(viewport, segmentation)) {
+    return createVolumeSliceImageMapperPlan({
+      outlineAtImageEdges: true,
+      renderMode: 'image',
+      segmentation,
       segmentationId,
-      unsupportedStateKey: useSliceRendering
-        ? getVolumeViewportLabelmapImageMapperState(viewport, segmentation).key
-        : undefined,
-      useSliceRendering,
       viewport,
     });
   }
 
-  if (isVolumeImageMapper) {
-    return createVolumeSliceImageMapperPlan({
-      isVolumeImageMapper,
-      outlineAtImageEdges: !shouldUseSliceRendering(segmentation, config),
+  const renderMode = getViewportLabelmapRenderMode(viewport);
+  if (renderMode === 'unsupported') {
+    return createLabelmapRenderPlan({
+      kind: 'unsupported',
       renderMode,
-      segmentation,
       segmentationId,
-      useSliceRendering,
       viewport,
     });
   }
@@ -66,20 +44,16 @@ function resolveLabelmapRenderPlan({
   if (renderMode === 'volume') {
     return createVolumeLabelmapPlan({
       config,
-      isVolumeImageMapper,
       renderMode,
       segmentation,
       segmentationId,
-      useSliceRendering,
       viewport,
     });
   }
 
   return createStackImageLabelmapPlan({
-    isVolumeImageMapper,
     renderMode,
     segmentationId,
-    useSliceRendering,
     viewport,
   });
 }

@@ -15,15 +15,8 @@ import {
   addSliderToToolbar,
   ctVoiRange,
 } from '../../../../utils/demo/helpers';
-import {
-  getBooleanUrlParam,
-  getStringUrlParam,
-} from '../../../../utils/demo/helpers/exampleParameters';
+import { getStringUrlParam } from '../../../../utils/demo/helpers/exampleParameters';
 import * as cornerstoneTools from '@cornerstonejs/tools';
-
-console.warn(
-  'Click on index.ts to open source code for this example --------->'
-);
 
 const {
   ToolGroupManager,
@@ -60,14 +53,10 @@ const toolGroupId = 'MY_TOOLGROUP_ID';
 const volumeLoaderScheme = 'cornerstoneStreamingImageVolume';
 const volumeId = `${volumeLoaderScheme}:${volumeName}`;
 const displaySetId = 'labelmap-segmentation-tools-next:source';
-const useSliceRendering =
-  getBooleanUrlParam('useSliceRendering') ||
-  getBooleanUrlParam('sliceRendering');
-const segmentationRenderingMode = useSliceRendering ? 'slice' : 'volume';
 
 setTitleAndDescription(
-  'Basic manual labelmap Segmentation tools',
-  'Here we demonstrate manual segmentation tools with selectable volume and slice labelmap rendering.'
+  'Paint a labelmap in three planes',
+  'Select a brush or eraser and edit one shared mask in the axial, sagittal and coronal views. Use the wheel to scroll.'
 );
 
 const size = '512px';
@@ -106,7 +95,7 @@ instructions.innerText = `
   Left Click: Use selected Segmentation Tool.
   Middle Click: Pan
   Right Click: Zoom
-  Mouse wheel: Scroll Stack
+  Use the wheel or Alt + left drag to scroll through slices.
   `;
 
 content.append(instructions);
@@ -147,7 +136,10 @@ const optionsValues = [
 ];
 
 addDropdownToToolbar({
-  options: { values: optionsValues, defaultValue: BrushTool.toolName },
+  options: {
+    values: optionsValues,
+    defaultValue: brushInstanceNames.CircularBrush,
+  },
   onSelectedValueChange: (nameAsStringOrNumber) => {
     const name = String(nameAsStringOrNumber);
     const toolGroup = ToolGroupManager.getToolGroup(toolGroupId);
@@ -160,34 +152,6 @@ addDropdownToToolbar({
     toolGroup.setToolActive(name, {
       bindings: [{ mouseButton: MouseBindings.Primary }],
     });
-  },
-});
-
-addDropdownToToolbar({
-  id: 'segmentation-rendering-mode',
-  labelText: 'Segmentation Rendering',
-  options: {
-    values: ['volume', 'slice'],
-    labels: ['VTK volume slice', '2D slice rendering'],
-    defaultValue: segmentationRenderingMode,
-  },
-  onSelectedValueChange: (modeAsStringOrNumber) => {
-    const mode = String(modeAsStringOrNumber);
-
-    if (mode === segmentationRenderingMode) {
-      return;
-    }
-
-    const url = new URL(window.location.href);
-
-    if (mode === 'slice') {
-      url.searchParams.set('useSliceRendering', 'true');
-    } else {
-      url.searchParams.delete('useSliceRendering');
-      url.searchParams.delete('sliceRendering');
-    }
-
-    window.location.href = url.toString();
   },
 });
 
@@ -334,6 +298,7 @@ async function run() {
 
   toolGroup.setToolActive(StackScrollTool.toolName, {
     bindings: [
+      { mouseButton: MouseBindings.Wheel },
       {
         mouseButton: MouseBindings.Primary,
         modifierKey: KeyboardBindings.Alt,
@@ -451,12 +416,10 @@ async function run() {
 
   await Promise.all(
     viewportInputs.map(async ({ viewportId, orientation }) => {
-      const viewport = renderingEngine.getViewport(
-        viewportId
-      ) as PlanarViewport;
+      const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
 
       await viewport.setDisplaySets({
-        displaySetId: displaySetId,
+        displaySetId,
         options: {
           orientation,
           initialImageIdIndex: Math.floor(imageIds.length / 2),
@@ -468,7 +431,12 @@ async function run() {
     })
   );
 
-  cornerstoneTools.display.setStyle('Labelmap', { useSliceRendering });
+  for (const { viewportId } of viewportInputs) {
+    const viewport = renderingEngine.getViewport(viewportId);
+    cornerstoneTools.context
+      .forViewport(viewport)
+      .configure({ activeSegmentationId: segmentationId });
+  }
 
   renderingEngine.render();
 }

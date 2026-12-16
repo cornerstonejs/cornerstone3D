@@ -1,13 +1,52 @@
 import { displaySetRegistry, Enums, metaData } from '@cornerstonejs/metadata';
+import uuidv4 from '../../utilities/uuidv4';
 import cache from '../../cache/cache';
 import toCacheVolumeId from '../helpers/toCacheVolumeId';
 import type { DisplaySetDescriptor } from '../../types/DisplaySetDescriptor';
 import type { WSIClientLike } from '../../utilities/WSIUtilities';
+import type { ViewportDataReference } from './ViewportArchitectureTypes';
 import type { WSIDisplaySetDescriptor } from './WSI/WSIViewportTypes';
 
 /** A display set descriptor with the image ids that a viewport loads. */
 export interface ImageDisplaySetDescriptor extends DisplaySetDescriptor {
   imageIds: string[];
+}
+
+/** A tool-created labelmap is a cached volume scoped to this mount. */
+export function labelmapDescriptor(
+  volumeId: string,
+  reference: Extract<ViewportDataReference, { kind: 'segmentation' }>
+) {
+  const volume = volumeId && cache.getVolume(volumeId);
+  if (!volume)
+    throw new Error('The labelmap volume is no longer cached: ' + volumeId);
+  return {
+    volumeId,
+    imageIds: [...volume.imageIds],
+    reference: { ...reference },
+  };
+}
+
+/** Only the owner of a temporary image or thumbnail may remove it. */
+export function registerTemporaryDisplaySet(
+  baseId: string,
+  descriptor: DisplaySetDescriptor
+) {
+  let id = baseId;
+  while (
+    displaySetRegistry.has(id) ||
+    metaData.get(Enums.MetadataModules.DISPLAY_SET, id)
+  ) {
+    id = baseId + ':' + uuidv4();
+  }
+  displaySetRegistry.add(id, descriptor);
+  return {
+    id,
+    release() {
+      if (displaySetRegistry.get(id) === descriptor)
+        displaySetRegistry.remove(id);
+    },
+  };
 }
 
 /** The descriptor that `displaySetRegistry` holds under `displaySetId`. */

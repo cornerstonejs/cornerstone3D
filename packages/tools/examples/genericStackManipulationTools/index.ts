@@ -41,8 +41,8 @@ const defaultLeftClickTool = leftClickTools[0];
 let currentLeftClickTool = leftClickTools[0];
 
 setTitleAndDescription(
-  'Basic Stack Manipulation',
-  'Manipulation tools for a stack viewport'
+  'Navigate a planar viewport',
+  'Pan, zoom, adjust the window and scroll through acquired images.'
 );
 
 const content = document.getElementById('content');

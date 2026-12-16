@@ -25,7 +25,7 @@ type Plane = {
  * Each contour gets its own reference, independently of the first viewport. */
 export function prepareContourSets(mask: Segmentation): Annotation[] {
   const data = mask.representationData.Contour;
-  if (!data?.geometryIds?.length || data.annotationUIDsMap?.size) return [];
+  if (!data || data.annotationUIDsMap?.size) return [];
 
   const planes = new Map<string, Plane>();
   function getPlane(id: string) {
@@ -33,7 +33,7 @@ export function prepareContourSets(mask: Segmentation): Annotation[] {
     if (!planes.has(id)) planes.set(id, metaData.get('imagePlaneModule', id));
     return planes.get(id);
   }
-  const sets = data.geometryIds.map((id) => {
+  const sets = (data.geometryIds ?? []).map((id) => {
     const geometry = cache.getGeometry(id);
     if (!geometry?.data || geometry.type !== Enums.GeometryType.CONTOUR) {
       throw new Error('Unknown contour geometry ' + id);
@@ -41,13 +41,15 @@ export function prepareContourSets(mask: Segmentation): Annotation[] {
     return geometry.data as Types.IContourSet;
   });
 
-  let frame = mask.source?.FrameOfReferenceUID ?? data.FrameOfReferenceUID;
+  let frame = mask.source?.FrameOfReferenceUID;
   function includeFrame(next?: string) {
     if (!next) return;
     if (frame && frame !== next)
       throw new Error('Contours must share one frame of reference');
     frame = next;
   }
+  includeFrame(data.FrameOfReferenceUID);
+  includeFrame(getPlane(mask.source?.referencedImageId)?.frameOfReferenceUID);
   for (const imageId of data.referencedImageIds ?? []) {
     includeFrame(getPlane(imageId)?.frameOfReferenceUID);
   }
@@ -56,6 +58,7 @@ export function prepareContourSets(mask: Segmentation): Annotation[] {
     for (const item of set.contours)
       includeFrame(getPlane(item.referencedImageId)?.frameOfReferenceUID);
   }
+  if (!frame && !sets.length) return [];
   if (!frame)
     throw new Error(
       'A contour set or its referenced images must identify a frame of reference'
@@ -63,6 +66,7 @@ export function prepareContourSets(mask: Segmentation): Annotation[] {
   data.FrameOfReferenceUID = frame;
   mask.source = { ...mask.source, FrameOfReferenceUID: frame };
 
+  if (!sets.length) return [];
   // Build the list once. A named image always takes precedence over proximity.
   const candidates = (data.referencedImageIds ?? [])
     .map((id) => {
@@ -183,6 +187,7 @@ function contourNormal(points: Types.Point3[]): Types.Point3 | undefined {
       Math.abs(vec3.dot(a, normal)) > Math.abs(vec3.dot(b, normal)) ? a : b
     );
   const dot = vec3.dot(nearest, normal);
-  if (Math.abs(dot) > 1 - CONSTANTS.EPSILON) return [...nearest];
+  // Choose a consistent sign for rendering, but keep the measured plane.
+  // A small angular error can put distant vertices outside the region tolerance.
   return dot < 0 ? [-x, -y, -z] : normal;
 }

@@ -45,13 +45,8 @@ const displaySetIds = {
 
 // ======== Set up page ======== //
 setTitleAndDescription(
-  'Reference Lines',
-  'Here we demonstrate the usage of reference lines tool. \
-   Below, you will see 5 viewports, representing a prostate MRI scan. \
-   The viewports contain Stack Viewports in purple backGround, and a volume \
-   viewport in red background. By default the first viewport (sagittal) is \
-    selected. You can use the dropdown to select the other viewports. \
-    '
+  'Reference lines',
+  'Choose a reference plane from the five prostate MRI views. The other views show where it intersects their images. The sagittal view is selected initially.'
 );
 
 const size = '512px';

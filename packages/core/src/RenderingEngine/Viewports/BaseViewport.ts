@@ -246,6 +246,7 @@ abstract class BaseViewport<
   protected viewState!: TViewState;
   private destroyed = false;
   private setDisplaySetsCallId = 0;
+  private readonly queuedAdds = new Set<{ displaySetId: DisplaySetId }>();
   /**
    * The abort of the newest `setDisplaySets` call: a newer call aborts it,
    * so that a mount that waits for its data stops at once. `destroy` aborts
@@ -360,21 +361,24 @@ abstract class BaseViewport<
     displaySetId: DisplaySetId,
     options: DataAddOptions
   ): Promise<void> {
-    return this.queueAddDisplaySet(async (isSuperseded, signal) => {
-      const bound = await this.bindDisplaySet(
-        displaySetId,
-        {
-          ...options,
-          role: this.resolveAddRole(displaySetId, options?.role),
-        },
-        isSuperseded,
-        signal
-      );
+    return this.queueAddDisplaySet(
+      displaySetId,
+      async (isSuperseded, signal) => {
+        const bound = await this.bindDisplaySet(
+          displaySetId,
+          {
+            ...options,
+            role: this.resolveAddRole(displaySetId, options?.role),
+          },
+          isSuperseded,
+          signal
+        );
 
-      if (bound) {
-        this.triggerDisplaySetsChanged([displaySetId]);
+        if (bound) {
+          this.triggerDisplaySetsChanged([displaySetId]);
+        }
       }
-    });
+    );
   }
 
   /**
@@ -388,17 +392,23 @@ abstract class BaseViewport<
    * the check of that end and its signal, which aborts at that moment.
    */
   protected queueAddDisplaySet(
+    displaySetId: DisplaySetId,
     add: (isSuperseded: () => boolean, signal: AbortSignal) => Promise<void>
   ): Promise<void> {
     const callId = this.setDisplaySetsCallId;
     const { signal } = this.setDisplaySetsAbort;
-    const isSuperseded = () => callId !== this.setDisplaySetsCallId;
+    const request = { displaySetId };
+    this.queuedAdds.add(request);
+    const isSuperseded = () =>
+      callId !== this.setDisplaySetsCallId || !this.queuedAdds.has(request);
     const earlierCalls = this.pendingSetDisplaySets
       ? Promise.all([this.pendingSetDisplaySets, this.pendingAddDisplaySet])
       : this.pendingAddDisplaySet;
-    const run = settledOrAborted(earlierCalls, signal).then(() =>
-      isSuperseded() ? undefined : add(isSuperseded, signal)
-    );
+    const run = settledOrAborted(earlierCalls, signal)
+      .then(() => (isSuperseded() ? undefined : add(isSuperseded, signal)))
+      .finally(() => {
+        this.queuedAdds.delete(request);
+      });
 
     this.pendingAddDisplaySet = run.catch(() => undefined);
 
@@ -499,13 +509,23 @@ abstract class BaseViewport<
    * it always reflects what is actually rendered - including overlays and any
    * `removeDisplaySet` calls. The per-entry `options` carry the binding `role`.
    */
-  getDisplaySets(): Array<{ displaySetId: DisplaySetId; options?: unknown }> {
-    return Array.from(this.bindings.entries()).map(
-      ([displaySetId, binding]) => ({
-        displaySetId,
-        options: { role: binding.role },
-      })
-    );
+  getDisplaySets(options?: {
+    includeSegmentations?: boolean;
+  }): Array<{ displaySetId: DisplaySetId; options?: unknown }> {
+    return this.displaySetBindings(options).map(([displaySetId, binding]) => ({
+      displaySetId,
+      options: { role: binding.role },
+    }));
+  }
+
+  /** Use the live reference, including representations mounted without a registry entry. */
+  protected displaySetBindings(options?: { includeSegmentations?: boolean }) {
+    const bindings = Array.from(this.bindings.entries());
+    return options?.includeSegmentations === false
+      ? bindings.filter(
+          ([, binding]) => binding.data?.reference?.kind !== 'segmentation'
+        )
+      : bindings;
   }
 
   /**
@@ -540,6 +560,11 @@ abstract class BaseViewport<
    * (`sourceChanged: true`); the removal of an overlay changes no role.
    */
   removeDisplaySet(displaySetId: DisplaySetId): void {
+    // Invalidate an unfinished add even if it has not installed a binding yet.
+    for (const request of this.queuedAdds) {
+      if (request.displaySetId === displaySetId)
+        this.queuedAdds.delete(request);
+    }
     const mounted = this.bindings.has(displaySetId);
 
     this.removeDisplaySetBinding(displaySetId);
@@ -839,6 +864,7 @@ abstract class BaseViewport<
           interactiveReduction: rendering.interactiveReduction,
           imageQualityStatus: rendering.imageQualityStatus,
           qualityPending: rendering.qualityPending,
+          issues: rendering.fidelityIssues,
           reductionCause: rendering.reductionCause,
           skip: rendering.excludeFromFidelity,
         });
@@ -1203,6 +1229,7 @@ abstract class BaseViewport<
     }
 
     this.destroyed = true;
+    this.queuedAdds.clear();
     this.setDisplaySetsCallId++;
     this.setDisplaySetsAbort.abort();
     this.destroyBindings();
@@ -1295,6 +1322,25 @@ abstract class BaseViewport<
     this.resizeBindings();
     this.modified();
     this.applyPendingViewFraming(pending);
+  }
+
+  /**
+   * Restores this viewport's framing and the default appearance of all
+   * mounted image layers. Keeps the current slice and any findings. A
+   * planar viewport resumes following its volume's dimension group.
+   * Use resetViewState or resetDisplaySetAppearance for a partial reset.
+   */
+  reset(): void {
+    if (this.isDestroyed) {
+      return;
+    }
+
+    for (const [id] of this.displaySetBindings({
+      includeSegmentations: false,
+    })) {
+      this.resetDisplaySetAppearance(id);
+    }
+    this.resetViewState();
   }
 
   /**
@@ -2024,7 +2070,9 @@ abstract class BaseViewport<
     const resolvedView = this.getResolvedView();
     const camera = resolvedView?.toICamera();
 
-    for (const [displaySetId, binding] of this.bindings.entries()) {
+    for (const [displaySetId, binding] of this.displaySetBindings({
+      includeSegmentations: false,
+    })) {
       contexts.push({
         displaySetId,
         displaySetIds: [binding.data.id],

@@ -52,7 +52,7 @@ describe('scroll on a generic viewport', () => {
     expect(viewport.setImageIdIndex.mock.calls).toEqual([[0], [2], [2], [2]]);
   });
 
-  it('moves a planar viewport with nothing mounted by its own setImageIdIndex, not by a scroll that calls back', () => {
+  it('ignores gestures until a source is mounted, then scrolls without calling back', async () => {
     const viewport = {
       ...createViewport('empty'),
       type: 'planar',
@@ -60,8 +60,14 @@ describe('scroll on a generic viewport', () => {
       getImageIds: () => [],
     };
 
-    scroll(viewport, { delta: 1 });
+    await expect(scroll(viewport, { delta: 1 })).resolves.toBeUndefined();
+    expect(viewport.setImageIdIndex).not.toHaveBeenCalled();
+    expect(viewport.scroll).not.toHaveBeenCalled();
 
+    viewport.getCurrentMode = () => 'stack';
+    viewport.getNumberOfSlices = () => 3;
+    viewport.getImageIds = () => ['a', 'b', 'c'];
+    await scroll(viewport, { delta: 1 });
     expect(viewport.setImageIdIndex.mock.calls).toEqual([[2]]);
     expect(viewport.scroll).not.toHaveBeenCalled();
   });

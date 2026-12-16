@@ -1,12 +1,12 @@
-import { display, segmentation as masks, Enums } from '@cornerstonejs/tools';
+import { segmentation as masks, Enums, context } from '@cornerstonejs/tools';
 import type { Types } from '@cornerstonejs/core';
 
 function setup(viewport: Types.IViewport, id: string) {
   const pane = viewport.id;
-  display.forViewport(viewport).setRepresentation({ segmentationId: id }, Enums.SegmentationRepresentations.Labelmap);
-  display.forViewport(viewport).setRepresentation({ segmentationId: id }, 'Contour');
-  display.forViewport(viewport).configure({ renderInactiveSegmentations: false });
-  const inactive = display.forViewport(viewport).renderInactiveSegmentations;
-  display.setStyle(Enums.SegmentationRepresentations.Contour, {outlineWidth: 4});
-  const contour = display.getStyle({ segmentationId: id }, Enums.SegmentationRepresentations.Contour);
+  masks.get(id)?.display.forViewport(viewport).setRepresentation(Enums.SegmentationRepresentations.Labelmap);
+  masks.get(id)?.display.forViewport(viewport).setRepresentation('Contour');
+  context.forViewport(viewport).configure({ renderInactiveSegmentations: false });
+  const inactive = context.forViewport(viewport).renderInactiveSegmentations;
+  masks.setDefaultStyle(Enums.SegmentationRepresentations.Contour, {outlineWidth: 4});
+  const contour = masks.get(id)?.display.getStyle(Enums.SegmentationRepresentations.Contour);
 }

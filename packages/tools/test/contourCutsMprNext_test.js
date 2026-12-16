@@ -1,3 +1,4 @@
+import { context } from '../src';
 import { getToolCandidates } from '../src/stateManagement/annotation/toolAnnotations';
 import * as cornerstone3D from '@cornerstonejs/core';
 import * as csTools3d from '../src/index';
@@ -259,7 +260,7 @@ async function moveToPoint(viewport, point) {
  */
 async function showContours(segmentationId, viewports) {
   for (const viewport of viewports) {
-    const view = display.forViewport(viewport);
+    const view = context.forViewport(viewport);
     view.configure({
       collections: {
         ...view.snapshot('effective').collections,
@@ -301,7 +302,7 @@ const HYDRATED_STRUCTURES = {
  * panes. Gives the new sagittal pane.
  */
 async function hydrate(renderingEngine, series, panes, segmentationId) {
-  display.forViewport(panes.sagittal).restore({});
+  context.forViewport(panes.sagittal).restore({});
   renderingEngine.disableElement(panes.sagittal.id);
 
   const sagittal = createNextViewport(renderingEngine, panes.sagittal.id);
@@ -1188,14 +1189,16 @@ describe('The contours of a segmentation on a pane that has no contour represent
     expect(await drawnSegments(drawn, B, segmentationId))
       .withContext('B, with its representation')
       .toEqual([1, 2]);
-    display.forViewport(B).configure({ collections: { [otherId]: 'edit' } });
+    context.forViewport(B).configure({ collections: { [otherId]: 'edit' } });
     expect(await drawnSegments(drawn, B, segmentationId))
       .withContext('B, after its representation is removed')
       .toEqual([]);
 
-    display
-      .forViewport(A)
-      .setVisible({ segmentationId, segmentIndex: 2 }, false);
+    segmentation
+      .get(segmentationId)
+      .segment(2)
+      .display.forViewport(A)
+      .setVisible(false);
     expect(await drawnSegments(drawn, A, segmentationId))
       .withContext('A, segment 2 hidden')
       .toEqual([1]);
@@ -1203,7 +1206,7 @@ describe('The contours of a segmentation on a pane that has no contour represent
       .withContext('B, segment 2 hidden on A')
       .toEqual([]);
 
-    display.forViewport(A).setVisible({ segmentationId }, false);
+    segmentation.get(segmentationId).display.forViewport(A).setVisible(false);
     expect(await drawnSegments(drawn, A, segmentationId))
       .withContext('A, representation hidden')
       .toEqual([]);
@@ -1390,7 +1393,7 @@ describe('The end of the cuts of a contour segmentation on the panes of an MPR -
     cornerstone3D.displaySetRegistry.clear?.();
   });
 
-  // See proposals/viewport-display/measurements.md. No study data is
+  // See docs/contribute/karma-tests.md for the fixture. No study data is
   // downloaded by the normal suite. Use synthetic CT pixels on the
   // matching 512 × 512 × 262 grid to isolate geometry and rendering.
   if (globalThis.__karma__?.config?.rtBenchmark) {

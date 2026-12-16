@@ -289,12 +289,13 @@ async function showLabelmap(volumeId, viewport) {
       },
     },
   ]);
-  csTools3d.display
+  csTools3d.context
     .forViewport(viewport)
-    .setRepresentation(
-      { segmentationId: 'labelmap3D' },
-      csToolsEnums.SegmentationRepresentations.Labelmap
-    );
+    .configure({ activeSegmentationId: 'labelmap3D' });
+  csTools3d.segmentation
+    .get('labelmap3D')
+    .display.forViewport(viewport)
+    .setRepresentation(csToolsEnums.SegmentationRepresentations.Labelmap);
   await waitFor(() => labelmapActorsOf(viewport).length > 0);
 }
 
@@ -552,9 +553,10 @@ describe('Tools on a direct next 3D viewport -- ', () => {
       LEGACY_LABELMAP_BLEND_MODE
     );
 
-    csTools3d.display
-      .forViewport(next)
-      .setVisible({ segmentationId: 'labelmap3D' }, false);
+    csTools3d.segmentation
+      .get('labelmap3D')
+      .display.forViewport(next)
+      .setVisible(false);
     await waitFor(() => !labelmapActorsOf(next).length);
 
     expect(labelmapActorsOf(next).length).toBe(0);
@@ -585,15 +587,19 @@ describe('Tools on a direct next 3D viewport -- ', () => {
         },
       },
     ]);
-    csTools3d.display
+    csTools3d.context
       .forViewport(next)
-      .setRepresentation({ segmentationId: 'labelmap3D' }, Labelmap);
+      .configure({ activeSegmentationId: 'labelmap3D' });
+    csTools3d.segmentation
+      .get('labelmap3D')
+      .display.forViewport(next)
+      .setRepresentation(Labelmap);
     await waitFor(() => labelmapActorsOf(next).length > 0);
 
     expect(next.getCurrentMode()).toBe('volume3d');
     expect(next.getImageIds()).toEqual(ct.imageIds);
     expect(
-      csTools3d.display
+      csTools3d.context
         .forViewport(next)
         .inspect({ segmentationId: 'labelmap3D' }).representation
     ).toBe(Labelmap);

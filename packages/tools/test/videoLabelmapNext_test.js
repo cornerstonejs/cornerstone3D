@@ -117,6 +117,9 @@ async function addVideoLabelmap(next, { segments, voxelRepresentation } = {}) {
       segments,
     },
   ]);
+  csTools3d.context
+    .forViewport(next)
+    .configure({ activeSegmentationId: segmentationId });
 
   const rendered = new Promise((resolve) => {
     const onRendered = (evt) => {
@@ -178,12 +181,12 @@ function layerPixelAt(next, [x, y]) {
 
 /** The fill colour of a segment over the video, as the layer holds it. */
 function fillColorOf(next, segmentIndex) {
-  const [r, g, b] = csTools3d.display
-    .forViewport(next)
-    .getSegmentColor({
-      segmentationId: segmentationId,
-      segmentIndex: segmentIndex,
-    });
+  const [r, g, b] =
+    csTools3d.segmentation
+      .get(segmentationId)
+      .segment(segmentIndex)
+      ?.display.forViewport(next)
+      .getColor() ?? csTools3d.display.defaultSegmentColor(segmentIndex);
 
   return [r, g, b, FILL_ALPHA_BYTE];
 }
@@ -490,7 +493,10 @@ describe('A labelmap over a direct next video viewport -- ', () => {
     });
     await waitForLayerColor(next, INSIDE_FRAME_6[0], fillColorOf(next, 1));
 
-    csTools3d.display.forViewport(next).setVisible({ segmentationId }, false);
+    csTools3d.segmentation
+      .get(segmentationId)
+      .display.forViewport(next)
+      .setVisible(false);
     await waitForLayerClear(next, INSIDE_FRAME_6[0]);
 
     expectLayer(next, { clear: INSIDE_FRAME_6 });
@@ -500,7 +506,10 @@ describe('A labelmap over a direct next video viewport -- ', () => {
 
     expectLayer(next, { clear: [...INSIDE_FRAME_6, ...INSIDE_FRAME_12] });
 
-    csTools3d.display.forViewport(next).setVisible({ segmentationId }, true);
+    csTools3d.segmentation
+      .get(segmentationId)
+      .display.forViewport(next)
+      .setVisible(true);
     await waitForLayerColor(next, INSIDE_FRAME_12[0], fillColorOf(next, 2));
 
     expectLayer(next, {
@@ -781,7 +790,10 @@ describe('A labelmap over a direct next video viewport -- ', () => {
 
   it('says that the statistics of a labelmap over a video need a video viewport that shows it', async function () {
     await addVideoLabelmap(next);
-    csTools3d.display.forViewport(next).setVisible({ segmentationId }, false);
+    csTools3d.segmentation
+      .get(segmentationId)
+      .display.forViewport(next)
+      .setVisible(false);
 
     await expectAsync(
       toolsUtilities.segmentation.getStatistics({

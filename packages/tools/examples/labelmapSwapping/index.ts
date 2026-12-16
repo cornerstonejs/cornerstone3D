@@ -35,8 +35,8 @@ const toolGroupId = 'MY_ TOOL_GROUP_ID';
 
 // ======== Set up page ======== //
 setTitleAndDescription(
-  'Swapping labelmap segmentations on a viewport',
-  'Here we demonstrate how to display labelmaps on a volume viewport, and swap which labelmap is being displayed'
+  'Swap labelmaps',
+  'Choose which segmentation to display in the current view.'
 );
 
 const size = '512px';
@@ -60,9 +60,12 @@ let viewportId;
 let segmentationDisplayed = segmentationId1;
 
 function show(segmentationId: string) {
-  cornerstoneTools.display
+  cornerstoneTools.context
     .forViewport({ viewportId, renderingEngineId })
-    .configure({ collections: { [segmentationId]: 'edit' } });
+    .configure({
+      collections: { [segmentationId]: 'edit' },
+      activeSegmentationId: segmentationId,
+    });
   segmentationDisplayed = segmentationId;
 }
 

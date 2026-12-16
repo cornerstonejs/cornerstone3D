@@ -211,3 +211,87 @@ test('a dry run predicts the report, edits and line numbers, then applying twice
   assert.equal(repeat.summary.totals.filesChanged, 0);
   assert.equal(read(clean), 'const unrelated = 3;\n');
 });
+
+test('generated stack mounts isolate shared first frames and release only owned registrations', async (t) => {
+  // Run the fixture that jssg compares with the real transform. Only the
+  // renderer is replaced, so this test needs no DOM or GPU.
+  const root = sandbox(t);
+  const directory = join(root, 'node_modules', '@cornerstonejs', 'core');
+  mkdirSync(directory, { recursive: true });
+  writeFileSync(
+    join(directory, 'package.json'),
+    JSON.stringify({ type: 'module', exports: './index.js' })
+  );
+  writeFileSync(
+    join(directory, 'index.js'),
+    `
+    import { randomUUID } from 'node:crypto';
+    export const utilities = { uuidv4: randomUUID };
+    export const Enums = { ViewportType: { PLANAR: 'planar' } };
+    export const displaySetRegistry = {
+      add(id, descriptor) { this.records.set(id,descriptor); },
+      get(id) { return this.records.get(id); },
+      remove(id) { this.records.delete(id); },
+      records: new Map(),
+    };
+    export class RenderingEngine {
+      enableElement({element}) { this.viewport = element; }
+      getViewport() { return this.viewport; }
+    }
+  `
+  );
+  copyFileSync(
+    new URL(
+      '../registry/cornerstone3d/6/display-sets/tests/tsx/positive-javascript/expected.js',
+      import.meta.url
+    ),
+    join(root, 'mount.mjs')
+  );
+  const { default: mount } = await import(join(root, 'mount.mjs'));
+  const { displaySetRegistry: registry } = await import(
+    join(directory, 'index.js')
+  );
+  const ids = [];
+  const pane = {
+    setDisplaySets({ displaySetId }) {
+      ids.push(displaySetId);
+    },
+  };
+  await Promise.all([mount(pane, ['first', 'a']), mount(pane, ['first', 'b'])]);
+  assert.notEqual(ids[0], ids[1]);
+  assert.equal(registry.get(ids[0]).imageIds[1], 'a');
+  assert.equal(registry.get(ids[1]).imageIds[1], 'b');
+  for (const id of ids) registry.remove(id);
+  for (let index = 0; index < 40; index++) {
+    await mount(pane, ['first', String(index)]);
+    const id = ids.at(-1);
+    assert.equal(registry.records.size, 1);
+    registry.remove(id);
+  }
+  await assert.rejects(
+    mount(
+      {
+        async setDisplaySets() {
+          throw new Error('failed');
+        },
+      },
+      ['bad']
+    ),
+    /failed/
+  );
+  assert.equal(registry.records.size, 0);
+  const other = { imageIds: ['other'] };
+  await assert.rejects(
+    mount(
+      {
+        setDisplaySets({ displaySetId }) {
+          registry.add(displaySetId, other);
+          throw new Error('superseded');
+        },
+      },
+      ['bad']
+    ),
+    /superseded/
+  );
+  assert.deepEqual([...registry.records.values()], [other]);
+});

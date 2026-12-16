@@ -31,6 +31,7 @@ describe('The canvas named cornerstone-canvas of a direct next planar viewport -
 
   beforeEach(function () {
     renderingEngine = testUtils.setupTestEnvironment({
+      renderBackend: 'auto',
       renderingEngineId,
       toolGroupIds: ['default'],
     }).renderingEngine;

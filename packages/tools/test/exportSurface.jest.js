@@ -43,7 +43,11 @@ it('keeps the published package indexes and display entry points deliberate', ()
     if (name !== '@cornerstonejs/tools') continue;
     for (const member of members) {
       const key = member.getName();
-      if (!['display', 'annotation', 'segmentation', 'Types'].includes(key))
+      if (
+        !['display', 'context', 'annotation', 'segmentation', 'Types'].includes(
+          key
+        )
+      )
         continue;
       const symbol =
         member.flags & ts.SymbolFlags.Alias
@@ -60,10 +64,10 @@ it('keeps the published package indexes and display entry points deliberate', ()
         surface[key + '.state'] = sorted(
           checker.getTypeOfSymbolAtLocation(state, source).getProperties()
         );
-      if (key === 'display') {
+      if (key === 'context') {
         const factory = api.getProperty('forViewport');
         const method = checker.getTypeOfSymbolAtLocation(factory, source);
-        surface['display.forViewport()'] = sorted(
+        surface['context.forViewport()'] = sorted(
           method.getCallSignatures()[0].getReturnType().getProperties()
         );
       }

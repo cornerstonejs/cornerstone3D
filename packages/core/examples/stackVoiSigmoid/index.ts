@@ -34,8 +34,8 @@ const viewportId = 'STACK_VP';
 
 // ======== Set up page ======== //
 setTitleAndDescription(
-  'Sigmoid VOI Stack',
-  'This example shows how to set a Sigmoid VOI on a Stack viewport.'
+  'Sigmoid VOI on acquired images',
+  'Apply a sigmoid window to a source image.'
 );
 
 const content = document.getElementById('content');

@@ -1,5 +1,7 @@
+import { installPlanarCropShader } from './planarCropShader';
 import macro from '@kitware/vtk.js/macros';
-import discardLabelmapBackground from './discardLabelmapBackground';
+import { physicalSlabShader } from './physicalSlabShader';
+import labelmapFragmentShader from './labelmapFragmentShader';
 import vtkCellArray from '@kitware/vtk.js/Common/Core/CellArray';
 import vtkDataArray from '@kitware/vtk.js/Common/Core/DataArray';
 import { VtkDataTypes } from '@kitware/vtk.js/Common/Core/DataArray/Constants';
@@ -192,7 +194,10 @@ function vtkStreamingOpenGLImageResliceMapper(publicAPI, model) {
   const replaceShaderValues = publicAPI.replaceShaderValues;
   publicAPI.replaceShaderValues = (shaders, ren, actor) => {
     replaceShaderValues(shaders, ren, actor);
-    shaders.Fragment = discardLabelmapBackground(shaders.Fragment);
+    if (model.renderable.getSlabThickness() > 0) {
+      shaders.Fragment = physicalSlabShader(shaders.Fragment);
+    }
+    shaders.Fragment = labelmapFragmentShader(shaders.Fragment);
     if (
       model.renderable.getReferenceByName('isSegmentationOverlay') &&
       !model.multiTexturePerVolumeEnabled &&
@@ -212,6 +217,22 @@ function vtkStreamingOpenGLImageResliceMapper(publicAPI, model) {
         `fragTexCoord += labelOffset;
         vec4 tvalue = texture(volumeTexture[0], fragTexCoord);`
       );
+    }
+  };
+
+  const setPropertyShaderParameters = publicAPI.setPropertyShaderParameters;
+  publicAPI.setPropertyShaderParameters = (cellBO, ren, actor) => {
+    setPropertyShaderParameters(cellBO, ren, actor);
+    const program = cellBO.getProgram();
+    if (program.isUniformUsed('slabValueOffset')) {
+      const shifts = [0, 0, 0, 0];
+      for (let c = 0; c < model.numberOfComponents; ++c) {
+        const multiple = model.multiTexturePerVolumeEnabled;
+        const info = model.scalarTextures[multiple ? c : 0].getVolumeInfo();
+        const i = multiple ? 0 : c;
+        shifts[c] = info.scale[i] ? info.offset[i] / info.scale[i] : 0;
+      }
+      program.setUniform4fv('slabValueOffset', shifts);
     }
   };
 
@@ -790,6 +811,7 @@ export function extend(publicAPI, model, initialValues = {}) {
   model._scalarTexturesCore = [];
 
   vtkStreamingOpenGLImageResliceMapper(publicAPI, model);
+  installPlanarCropShader(publicAPI, model);
 }
 
 export const newInstance = macro.newInstance(

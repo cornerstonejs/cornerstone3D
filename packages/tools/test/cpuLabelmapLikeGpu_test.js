@@ -194,7 +194,9 @@ async function showStackWithLabelmaps(viewports, shapeLists) {
     sliceIndex: 0,
   });
 
-  await testUtils.setStackOnNextViewport(viewports[0], [imageId], 0);
+  await testUtils.setStackOnNextViewport(viewports[0], [imageId], 0, {
+    renderBackend: 'gpu',
+  });
   await testUtils.setStackOnNextViewport(viewports[1], [imageId], 0, {
     renderBackend: 'cpu',
   });
@@ -238,7 +240,9 @@ async function showVolumeWithLabelmaps(viewports, shapeLists) {
   });
 
   await volumeLoader.createAndCacheVolume(volumeId, { imageIds: [] });
-  await testUtils.setVolumesOnNextViewport(viewports[0], [volumeId]);
+  await testUtils.setVolumesOnNextViewport(viewports[0], [volumeId], {
+    renderBackend: 'gpu',
+  });
   await testUtils.setVolumesOnNextViewport(viewports[1], [volumeId], {
     renderBackend: 'cpu',
   });
@@ -267,7 +271,7 @@ async function showVolumeWithLabelmaps(viewports, shapeLists) {
 /** Both renderers should pick up all compatible labelmaps. */
 async function addLabelmapsAndDraw(renderingEngine, segmentationIds) {
   for (const id of [gpuViewportId, cpuViewportId]) {
-    const view = csTools3d.display.forViewport(renderingEngine.getViewport(id));
+    const view = csTools3d.context.forViewport(renderingEngine.getViewport(id));
     for (const segmentationId of segmentationIds) {
       expect(view.inspect({ segmentationId }).representation).toBe(Labelmap);
     }
@@ -278,18 +282,16 @@ async function addLabelmapsAndDraw(renderingEngine, segmentationIds) {
   }
 }
 
-/**
- * True when the GPU viewport draws on the GPU and the CPU viewport on the
- * CPU. A karma run that draws every viewport on the CPU has no GPU picture.
- */
-function drawsOnBothBackends(gpuViewport, cpuViewport) {
+/** Both paths must actually draw for the comparison to be meaningful. */
+function expectBothBackends(gpuViewport, cpuViewport) {
   const gpuLayers = gpuViewport.getRenderPlan();
   const cpuLayers = cpuViewport.getRenderPlan();
 
   expect(cpuLayers.length).toBeGreaterThan(1);
   cpuLayers.forEach((layer) => expect(layer.draw).toBe('canvas'));
 
-  return gpuLayers.every((layer) => layer.draw === 'webgl');
+  expect(gpuLayers.length).toBeGreaterThan(1);
+  gpuLayers.forEach((layer) => expect(layer.draw).toBe('webgl'));
 }
 
 const outlineStyle = {
@@ -346,7 +348,7 @@ describe('A labelmap on a CPU planar viewport looks as on the GPU:', () => {
 
     renderingEngine = setup.renderingEngine;
     globalLabelmapStyle = {
-      ...csTools3d.display.getStyle(Labelmap),
+      ...csTools3d.segmentation.getDefaultStyle(Labelmap),
     };
   });
 
@@ -356,7 +358,7 @@ describe('A labelmap on a CPU planar viewport looks as on the GPU:', () => {
       toolGroupIds: [toolGroupId],
       cleanupDOMElements: true,
     });
-    csTools3d.display.setStyle(Labelmap, globalLabelmapStyle);
+    csTools3d.segmentation.setDefaultStyle(Labelmap, globalLabelmapStyle);
   });
 
   it('draws the outlines of the labelmaps of a stack as the GPU does', async () => {
@@ -366,12 +368,10 @@ describe('A labelmap on a CPU planar viewport looks as on the GPU:', () => {
       outlineShapes
     );
 
-    csTools3d.display.setStyle(Labelmap, outlineStyle);
+    csTools3d.segmentation.setDefaultStyle(Labelmap, outlineStyle);
     await addLabelmapsAndDraw(renderingEngine, segmentationIds);
 
-    if (!drawsOnBothBackends(...viewports)) {
-      pending('this karma run draws every viewport on the CPU');
-    }
+    expectBothBackends(...viewports);
 
     expectCpuPictureLikeGpu(...viewports);
   });
@@ -383,12 +383,10 @@ describe('A labelmap on a CPU planar viewport looks as on the GPU:', () => {
       outlineShapes
     );
 
-    csTools3d.display.setStyle(Labelmap, outlineStyle);
+    csTools3d.segmentation.setDefaultStyle(Labelmap, outlineStyle);
     await addLabelmapsAndDraw(renderingEngine, segmentationIds);
 
-    if (!drawsOnBothBackends(...viewports)) {
-      pending('this karma run draws every viewport on the CPU');
-    }
+    expectBothBackends(...viewports);
 
     expectCpuPictureLikeGpu(...viewports);
   });
@@ -400,12 +398,10 @@ describe('A labelmap on a CPU planar viewport looks as on the GPU:', () => {
       overlapShapes
     );
 
-    csTools3d.display.setStyle(Labelmap, overlapStyle);
+    csTools3d.segmentation.setDefaultStyle(Labelmap, overlapStyle);
     await addLabelmapsAndDraw(renderingEngine, segmentationIds);
 
-    if (!drawsOnBothBackends(...viewports)) {
-      pending('this karma run draws every viewport on the CPU');
-    }
+    expectBothBackends(...viewports);
 
     expectCpuPictureLikeGpu(...viewports);
   });
@@ -417,12 +413,10 @@ describe('A labelmap on a CPU planar viewport looks as on the GPU:', () => {
       overlapShapes
     );
 
-    csTools3d.display.setStyle(Labelmap, overlapStyle);
+    csTools3d.segmentation.setDefaultStyle(Labelmap, overlapStyle);
     await addLabelmapsAndDraw(renderingEngine, segmentationIds);
 
-    if (!drawsOnBothBackends(...viewports)) {
-      pending('this karma run draws every viewport on the CPU');
-    }
+    expectBothBackends(...viewports);
 
     expectCpuPictureLikeGpu(...viewports);
   });

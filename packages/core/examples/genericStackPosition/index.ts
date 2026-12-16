@@ -199,14 +199,11 @@ addButtonToToolbar({
 addButtonToToolbar({
   title: 'Reset Viewport',
   onClick: () => {
-    const renderingEngine = getRenderingEngine(renderingEngineId);
-    const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
-
-    viewport.resetViewState();
-    viewport.setDisplaySetAppearance(stackDisplaySetId, {
-      colormap: undefined,
-      invert: false,
-    });
+    const viewport =
+      getRenderingEngine(renderingEngineId).getViewport<PlanarViewport>(
+        viewportId
+      );
+    viewport.reset();
     viewport.render();
   },
 });

@@ -43,14 +43,16 @@ function createTestVolume({
   modality = 'CT',
   offset = 0,
   dynamic = false,
+  side = 4,
 } = {}) {
-  const dimensions = [4, 4, 4];
-  const scalarData = new ArrayType(64);
+  const dimensions = [side, side, 4];
+  const scalarData = new ArrayType(side * side * 4);
   const fill = (add) => {
     for (let k = 0; k < 4; k++) {
-      for (let j = 0; j < 4; j++) {
-        for (let i = 0; i < 4; i++) {
-          scalarData[i + j * 4 + k * 16] = voxelValue(i, j, k) + add;
+      for (let j = 0; j < side; j++) {
+        for (let i = 0; i < side; i++) {
+          scalarData[i + j * side + k * side * side] =
+            voxelValue(i % 4, j % 4, k) + add;
         }
       }
     }
@@ -284,7 +286,7 @@ describe('CanvasCpuSliceRenderPath', () => {
     expect(rendering.renderingInvalidated).toBe(false);
   });
 
-  it('emits IMAGE_RENDERED for each render, also from the kept slice', async () => {
+  it('reports each draw, including a cached slice, and leaves IMAGE_RENDERED to the viewport', async () => {
     const { attachment, ctx } = await mount();
     const listener = jest.fn();
 
@@ -292,7 +294,7 @@ describe('CanvasCpuSliceRenderPath', () => {
     attachment.render();
     attachment.render();
 
-    expect(listener).toHaveBeenCalledTimes(2);
+    expect(listener).not.toHaveBeenCalled();
     expect(ctx.display.markRendered).toHaveBeenCalledTimes(2);
   });
 
@@ -325,7 +327,7 @@ describe('CanvasCpuSliceRenderPath', () => {
 
     expect(rendering.getSliceCacheStatistics().refined).toBe(1);
     expect(lastDrawnImage().width).toBe(1);
-    expect(lastDrawnPixels()).toEqual([167]);
+    expect(lastDrawnPixels()).toEqual([166.5]);
   });
 
   it('samples a linear plane through the half-voxel boundary of the volume', async () => {
@@ -336,7 +338,7 @@ describe('CanvasCpuSliceRenderPath', () => {
     attachment.render();
     jest.advanceTimersByTime(CPU_SLICE_REST_DELAY_MS);
 
-    expect(lastDrawnPixels()).toEqual([152]);
+    expect(lastDrawnPixels()).toEqual([151.5]);
   });
 
   it('draws nothing for a plane outside the volume', async () => {
@@ -493,9 +495,12 @@ describe('CanvasCpuSliceRenderPath', () => {
    * at rest the slab.
    */
   async function drawsCoarseSlabThenStepsAtRest() {
+    // Four actual planes must exceed the budget, independent of how
+    // far beyond the data the slab extends.
     const { attachment, rendering } = await mount({
+      volume: createTestVolume({ side: 512 }),
       canvas: createCanvas(8, 8),
-      camera: axialCamera(1),
+      camera: { ...axialCamera(1, 256), focalPoint: [255.5, 255.5, 1] },
       appearance: {
         interpolationType: InterpolationType.NEAREST,
         slabThickness: 2e5,
@@ -820,30 +825,26 @@ describe('PlanarCpuSliceCanvas', () => {
     ...overrides,
   });
 
-  it('rounds the float samples of a CT slice for the LUT and keeps those of a PT slice', () => {
+  it('keeps fractional CT and PT samples until display mapping', () => {
     const ct = new PlanarCpuSliceCanvas(
-      createTestVolume({ ArrayType: Float32Array }),
-      4,
-      4
+      createTestVolume({ ArrayType: Float32Array })
     );
     const pt = new PlanarCpuSliceCanvas(
-      createTestVolume({ ArrayType: Float32Array, modality: 'PT' }),
-      4,
-      4
+      createTestVolume({ ArrayType: Float32Array, modality: 'PT' })
     );
     const samples = new Float32Array([1.4, 2.6]);
     const ctImage = ct.setSlice(slice(samples)).image;
     const ptImage = pt.setSlice(slice(samples)).image;
 
-    expect(Array.from(ctImage.getPixelData())).toEqual([1, 3]);
-    expect(ctImage.minPixelValue).toBe(1);
-    expect(ctImage.maxPixelValue).toBe(3);
+    expect(ctImage.getPixelData()).toBe(samples);
+    expect(ctImage.minPixelValue).toBeCloseTo(1.4);
+    expect(ctImage.maxPixelValue).toBeCloseTo(2.6);
     expect(ptImage.getPixelData()).toBe(samples);
     expect(ptImage.minPixelValue).toBeCloseTo(1.4);
   });
 
   it('makes an RGBA image of a slice with 4 components', () => {
-    const canvas = new PlanarCpuSliceCanvas(createColourVolume(4), 4, 4);
+    const canvas = new PlanarCpuSliceCanvas(createColourVolume(4));
     const pixels = new Uint8Array([1, 2, 3, 255, 4, 5, 6, 255]);
     const image = canvas.setSlice(
       slice(pixels, { numberOfComponents: 4 })
@@ -862,7 +863,7 @@ describe('PlanarCpuSliceCanvas', () => {
    * drawn with.
    */
   const drawSlice = (volume, sliceToDraw, appearance) => {
-    const canvas = new PlanarCpuSliceCanvas(volume, 4, 4);
+    const canvas = new PlanarCpuSliceCanvas(volume);
     const target = createCanvas(4, 4);
     const context = target.getContext('2d');
     const putImageData = jest.spyOn(
@@ -986,7 +987,7 @@ describe('PlanarCpuSliceCanvas', () => {
     values[0] = 255;
     values[1] = 1;
 
-    const canvas = new PlanarCpuSliceCanvas(createTestVolume(), 4, 4);
+    const canvas = new PlanarCpuSliceCanvas(createTestVolume());
     const target = createCanvas(4, 4);
     const context = target.getContext('2d');
     const below = context.createImageData(4, 4);
@@ -1033,7 +1034,7 @@ describe('PlanarCpuSliceCanvas', () => {
   });
 
   it('makes the image again only for another slice', () => {
-    const canvas = new PlanarCpuSliceCanvas(createTestVolume(), 4, 4);
+    const canvas = new PlanarCpuSliceCanvas(createTestVolume());
     const first = slice(new Int16Array([1, 2]));
 
     expect(canvas.setSlice(first).changed).toBe(true);

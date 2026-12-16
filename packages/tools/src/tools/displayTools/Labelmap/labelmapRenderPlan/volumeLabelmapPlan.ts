@@ -25,6 +25,7 @@ import {
 } from '../../../../stateManagement/segmentation/helpers/labelmapSegmentationState';
 import { tagLabelmapVolume } from '../../../../stateManagement/segmentation/labelmapModel/labelmapLayerStore';
 import { createLabelmapRepresentationUID } from '../labelmapRepresentationUID';
+import { sourceSlabThickness } from '../../../../stateManagement/segmentation/helpers/labelmapImageMapperSupport';
 import { createLabelmapRenderPlan } from './createLabelmapRenderPlan';
 import {
   getRenderPlanLayer,
@@ -57,27 +58,21 @@ const { uuidv4 } = utilities;
  */
 function createVolumeLabelmapPlan({
   config,
-  isVolumeImageMapper,
   renderMode,
   segmentation,
   segmentationId,
-  useSliceRendering,
   viewport,
 }: {
   config: LabelmapRenderingConfig;
-  isVolumeImageMapper: boolean;
   renderMode: ViewportLabelmapRenderMode;
   segmentation: Segmentation;
   segmentationId: string;
-  useSliceRendering: boolean;
   viewport: Types.IViewport;
 }): LabelmapRenderPlan {
   return createLabelmapRenderPlan({
-    isVolumeImageMapper,
     kind: 'legacy-volume',
     renderMode,
     segmentationId,
-    useSliceRendering,
     viewport,
     getExpectedRepresentationUIDs: () =>
       getExpectedVolumeLabelmapRepresentationUIDs(segmentation, segmentationId),
@@ -87,6 +82,19 @@ function createVolumeLabelmapPlan({
     // volume path.
     isActorEntryCompatible: (actorEntry) =>
       !isImageMountedActorEntry(viewport, actorEntry),
+    update: ({ actorEntries }) => {
+      if (!isPlanarVolumeViewport(viewport)) {
+        return;
+      }
+      const slabThickness = sourceSlabThickness(viewport, segmentation);
+      for (const { displaySetId } of actorEntries) {
+        if (!displaySetId) continue;
+        const current = viewport.getDisplaySetAppearance?.(displaySetId);
+        if (current && (current.slabThickness ?? 0) !== slabThickness) {
+          viewport.setDisplaySetAppearance(displaySetId, { slabThickness });
+        }
+      }
+    },
     mount: ({ labelMapData }) =>
       mountVolumeLabelmap({
         config,
@@ -227,6 +235,7 @@ async function mountVolumeLabelmap({
   if (isPlanarVolumeViewport(viewport)) {
     return addLabelmapToPlanarVolumeViewport({
       blendMode,
+      slabThickness: sourceSlabThickness(viewport, segmentation),
       labelmapLayers,
       segmentationId,
       viewport,

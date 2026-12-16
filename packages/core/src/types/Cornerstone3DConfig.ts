@@ -8,6 +8,9 @@ interface LossyDownsampling {
   interleavedLoading?: boolean;
 }
 
+/** Planar texture storage. The render backend is selected independently. */
+export type TextureMode = 'auto' | '2d' | '3d';
+
 interface Cornerstone3DConfig {
   /**
    * Whether the device is mobile or not.
@@ -102,53 +105,30 @@ interface Cornerstone3DConfig {
        */
       renderBackend?: RenderBackendValue;
       /**
-       * Slice first: a volume-backed display set of a planar viewport cuts the
-       * visible slice on the CPU and draws it as a 2D image, so no 3D texture
-       * is made for it. It applies only on the 'gpu' backend, to a cached
-       * volume with one value per voxel, and while the slab is thin enough
-       * for the CPU. The per-display-set `sliceFirst` option wins over this
-       * value. Default true. Use setSliceFirst() to change it at runtime.
-       * @experimental
+       * Preferred texture storage for planar images. 'auto' samples the
+       * current plane into a 2D texture and may use a 3D texture for slabs.
+       * Hardware and accuracy limits still apply to explicit requests.
+       * Defaults to 'auto'. Override per display set or call setTextureMode().
        */
-      sliceFirst?: boolean;
+      textureMode?: TextureMode;
       /**
-       * The slabs that slice first computes on the CPU and draws as a 2D
-       * image, so that no 3D texture is made for them. A slab, from the
-       * slab handles of Crosshairs or from any other caller, is computed on
-       * the CPU while both bounds hold; a thicker or larger slab mounts the 3D
-       * texture of the volume, as every slab did before. A slab that the
-       * 3D texture cannot draw exactly on this device (a volume larger than
-       * the largest 3D texture, a texture that failed, a texture the GPU
-       * settings would reduce, float data on a device that cannot filter
-       * float textures) stays on the CPU at any size, and these bounds do not
-       * apply with slice first off or with no WebGL.
-       *
-       * What they trade: a slab on the CPU holds no 3D texture (135 MB for a
-       * 512 x 512 x 135 CT, 600 MB for 512 x 512 x 600) and shows its first
-       * frame sooner, but on a device with a GPU each frame of it costs more
-       * than a frame of the 3D texture (a few ms against about 1.5 ms).
-       * Without a GPU (a software rasterizer) the CPU slab is the faster
-       * path.
+       * In textureMode 'auto', use a 2D texture for a slab within both
+       * bounds. Larger slabs prefer a 3D texture when WebGL can allocate
+       * one and preserve pixel values. During a drag a 3D texture can stay
+       * mounted briefly to avoid repeated allocation at the threshold.
+       * These preferences do not limit the physical depth of a projection.
        */
       cpuSlab?: {
         /**
-         * The thickest slab computed on the CPU, in mm. Default 10. A slab
-         * thicker than this mounts the 3D texture. 0 sends every slab to
-         * the 3D texture, as before this setting existed.
+         * Maximum full thickness in mm. Default 10. Use zero to prefer a
+         * 3D texture for every slab. Single planes still use 2D textures.
          */
         maxThicknessMm?: number;
         /**
-         * The most work of one slab computed on the CPU, in voxel samples:
-         * the pixels of a slice times the samples through the slab, for the
-         * plane of the voxel grid that takes the most (the slab of a thin
-         * slice series along its slices takes about three times the samples
-         * of the same slab across them). A slab under the thickness bound
-         * but over this one mounts the 3D texture. Default 25 000 000,
-         * measured: the 10 mm slab of a 512 x 512 x 600 CT of 0.3 mm slices
-         * (17 million samples along its slices, 24 to 36 ms of sampling in
-         * Chromium on an Apple M2 Ultra; 6.5 million across them, 9 to 13
-         * ms) stays on the CPU, and the 10 mm slab of a 1024 x 1024 matrix
-         * of 0.5 mm voxels (about 41 million) mounts the 3D texture.
+         * Maximum estimated work per slab in voxel samples. Default 25 million.
+         * For each principal plane, multiply its pixel count by the number
+         * of samples through the slab. The largest estimate sets the route
+         * so rotating the camera does not reallocate the texture.
          */
         maxVoxelSamples?: number;
       };

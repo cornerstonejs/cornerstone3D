@@ -71,7 +71,7 @@ const content = document.getElementById('content');
 
 setTitleAndDescription(
   'Labelmap Overlap Playground',
-  'Minimal overlap demo with a stack viewport on top and axial, sagittal, and coronal orthographic viewports below. Paint with segments 1-3 and toggle Allow Overlap to switch between overwrite-all and overlap editing.'
+  'Paint on the acquired CT images above or the axial, sagittal and coronal planes below. Choose segments 1–3 and toggle Allow Overlap to compare overlapping and overwriting.'
 );
 
 const instructions = document.createElement('p');
@@ -415,9 +415,7 @@ async function run() {
     })
   );
 
-  cornerstoneTools.display.setStyle('Labelmap', { useSliceRendering: true });
-
-  cornerstoneTools.display.setStyle(
+  cornerstoneTools.segmentation.setDefaultStyle(
     csToolsEnums.SegmentationRepresentations.Labelmap,
     {
       fillAlpha: 0.45,
@@ -430,6 +428,11 @@ async function run() {
     }
   );
 
+  for (const viewport of renderingEngine.getViewports()) {
+    cornerstoneTools.context
+      .forViewport(viewport)
+      .configure({ activeSegmentationId: segmentationId });
+  }
   segmentation.segmentIndex.setActiveSegmentIndex(segmentationId, 1);
   renderingEngine.render();
 }

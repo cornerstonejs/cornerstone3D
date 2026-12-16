@@ -26,6 +26,13 @@ core namespace.
   `planar: { renderBackend: 'cpu' }`, `false` is removed, another value `x`
   becomes `planar: { renderBackend: x ? 'cpu' : 'auto' }`.
 - `rendering.planar.cpuVolume.useViewportSamplingForLinear` is removed.
+- In `rendering.planar` and recognized planar mount options, `sliceFirst: true`
+  becomes `textureMode: 'auto'` and `sliceFirst: false` becomes
+  `textureMode: '3d'`. The runtime setter becomes `setTextureMode(mode)`.
+  A per-source choice overrides the default. Omit the key to inherit.
+  Choose `'2d'` only when explicitly requesting a 2D texture. The library
+  can fall back to another path when a device or projection requires it.
+  Check computed mount values, mixed settings and spreads manually.
 - A shorthand key, such as `rendering: { useCPURendering }`, is a key whose
   value is the name it reads: `useCPURendering` becomes
   `planar: { renderBackend: useCPURendering ? 'cpu' : 'auto' }`, and the

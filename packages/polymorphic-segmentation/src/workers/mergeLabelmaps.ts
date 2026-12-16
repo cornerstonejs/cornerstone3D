@@ -29,7 +29,7 @@ function projectedOffsets(axes: Axis[], source, dimensions: Int32Array) {
 }
 
 function projectAligned(
-  output: Uint8Array,
+  output: Uint8Array | Uint16Array,
   source: Source,
   [x, y, z]: Int32Array[]
 ) {
@@ -71,7 +71,7 @@ function nearest(value: number) {
 // dimension. Only skip a block if all eight corners miss on the same side.
 // Retain the exact per-voxel conversion for every remaining sample.
 function projectVolume(
-  output: Uint8Array,
+  output: Uint8Array | Uint16Array,
   target,
   source: Source,
   volume,
@@ -164,17 +164,24 @@ function projectVolume(
 
 // Convert and consume one mask at a time. A native surface generates a
 // private grid, which can be far larger than the destination volume.
-export function mergeLabelmaps<T>(
+export function createLabelmapMerger(
   grid,
-  sources: T[],
-  convert: (source: T) => Source
+  ArrayType: Uint8ArrayConstructor | Uint16ArrayConstructor = Uint8Array
 ) {
   const target = createGrid(grid);
   const axes = getAxes(target);
   const [width, height, depth] = grid.dimensions;
-  const output = new Uint8Array(width * height * depth);
+  const output = new ArrayType(width * height * depth);
   let position: ReturnType<typeof createPositionCallback>;
   function project(source: Source) {
+    if (!source?.data || !source.dimensions) {
+      throw new Error('Surface conversion returned an incomplete labelmap');
+    }
+    if (!source.data.length && source.dimensions.every((n) => n === 0)) return;
+    const [x, y, z] = source.dimensions;
+    if (!source.data.length || source.data.length !== x * y * z) {
+      throw new RangeError('Surface labelmap length does not match its grid');
+    }
     const volume = createGrid(source);
     const { dimensions, direction } = source;
     const aligned = direction.every((v, i) => v === (i % 4 === 0 ? 1 : 0));
@@ -190,6 +197,15 @@ export function mergeLabelmaps<T>(
     position ??= createPositionCallback(target);
     projectVolume(output, grid, source, volume, position, aligned);
   }
+  return { output, project };
+}
+
+export function mergeLabelmaps<T>(
+  grid,
+  sources: T[],
+  convert: (source: T) => Source
+) {
+  const { output, project } = createLabelmapMerger(grid);
   // First segment wins overlaps, even if its label is zero.
   for (let n = sources.length - 1; n >= 0; n--) {
     project(convert(sources[n]));

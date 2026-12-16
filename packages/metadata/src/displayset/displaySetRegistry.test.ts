@@ -35,6 +35,19 @@ describe('displaySetRegistry', () => {
     clearCacheData();
   });
 
+  it('can clear loader data without dropping names, aliases or reverse lookups', () => {
+    const entry = createDisplaySet('ct', ['ct-img']);
+    registerDisplaySetMetadata(['ct-img'], entry);
+    setCacheData(MetadataModules.IMAGE_PLANE, 'ct-img', { rows: 100 });
+    clearCacheData({ preserveDisplaySets: true });
+    expect(registered('ct')).toBe(entry);
+    expect(getCacheData(DISPLAY_SET, 'ct-img')).toBe(entry);
+    expect(displaySetRegistry.findIds('ct-img')).toContain('ct');
+    expect(getCacheData(MetadataModules.IMAGE_PLANE, 'ct-img')).toBeUndefined();
+    clearCacheData();
+    expect(registered('ct')).toBeUndefined();
+  });
+
   it('indexes the same frame under different loaders and forgets replaced sources', () => {
     const uri = 'https://example.test/frames/1';
     const alternate = 'dicomweb:' + uri;

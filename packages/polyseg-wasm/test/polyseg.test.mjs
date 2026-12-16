@@ -117,3 +117,80 @@ test('matches ICR 0.4.0 on all six conversions of Trans.dat', async (t) => {
   assert.ok(progress.length > 0);
   assert.ok(progress.every(Number.isFinite));
 });
+
+test('the public wrapper returns transferable empty results on each valid empty conversion', async () => {
+  const polySeg = new PolySeg();
+  await polySeg.initialize({ wasmBinary });
+  const api = polySeg.instance;
+  const grid = [
+    [2, 2, 2],
+    [1, 1, 1],
+    [0, 1, 0, -1, 0, 0, 0, 0, 1],
+    [0, 0, 0],
+  ];
+  for (const mesh of [
+    api.convertLabelmapToSurface(new Uint8Array(8), ...grid, [1]),
+    api.convertContourRoiToSurface([], []),
+    api.convertContourRoiToRibbon([], []),
+  ]) {
+    assert.deepEqual(mesh.points, new Float32Array());
+    assert.deepEqual(mesh.polys, new Uint32Array());
+    structuredClone(mesh, {
+      transfer: [mesh.points.buffer, mesh.polys.buffer],
+    });
+  }
+  for (const image of [
+    api.convertContourRoiToLabelmap([], []),
+    api.convertSurfaceToLabelmap([], [], ...grid),
+    api.convertRibbonToLabelmap([], [], ...grid),
+  ]) {
+    assert.deepEqual(image.data, new Uint8Array());
+    assert.deepEqual(image.dimensions, new Int32Array(3));
+    assert.deepEqual(image.spacing, new Float32Array([1, 1, 1]));
+    assert.deepEqual(
+      image.direction,
+      new Float32Array([1, 0, 0, 0, 1, 0, 0, 0, 1])
+    );
+    assert.deepEqual(image.origin, new Float32Array(3));
+  }
+});
+
+test('invalid input is distinct from an empty result and leaves the module usable', async () => {
+  const polySeg = new PolySeg();
+  await polySeg.initialize({ wasmBinary });
+  const api = polySeg.instance;
+  const grid = [
+    [3, 3, 3],
+    [1, 1, 1],
+    [1, 0, 0, 0, 1, 0, 0, 0, 1],
+    [0, 0, 0],
+  ];
+  for (const method of [
+    'convertContourRoiToRibbon',
+    'convertContourRoiToSurface',
+    'convertContourRoiToLabelmap',
+  ]) {
+    assert.throws(() => api[method]([1, 2, 3], [7]), /point count/i);
+    assert.throws(() => api[method]([1, 2, NaN], [1]), /coordinate/i);
+  }
+  for (const method of [
+    'convertRibbonToLabelmap',
+    'convertSurfaceToLabelmap',
+  ]) {
+    assert.throws(
+      () => api[method]([0, 0, 0], [3, 0, 2, 4], ...grid),
+      /triangle/i
+    );
+    assert.throws(
+      () => api[method]([0, 0, 0], [2, 0, 0], ...grid),
+      /triangle/i
+    );
+  }
+  assert.throws(
+    () => api.convertLabelmapToSurface([], ...grid, [1]),
+    /dimensions/
+  );
+  const samples = new Uint8Array(27);
+  samples[13] = 1;
+  assert.ok(api.convertLabelmapToSurface(samples, ...grid, [1]).polys.length);
+});

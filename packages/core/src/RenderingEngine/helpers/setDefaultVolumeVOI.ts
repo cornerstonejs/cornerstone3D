@@ -12,6 +12,7 @@ import type vtkColorTransferFunctionType from '@kitware/vtk.js/Rendering/Core/Co
 import vtkColorTransferFunction from '@kitware/vtk.js/Rendering/Core/ColorTransferFunction';
 import { loadAndCacheImage } from '../../loaders/imageLoader';
 import * as metaData from '../../metaData';
+import { ensureNonZeroVOIRange } from '../../utilities/voiRangeGuards';
 import * as windowLevel from '../../utilities/windowLevel';
 import { asArrayFirst } from '../../utilities/asArray';
 import {
@@ -122,10 +123,8 @@ function applyVolumeVOI(
     return;
   }
 
-  ensureRGBTransferFunction(volumeActor).setMappingRange(
-    voiRange.lower,
-    voiRange.upper
-  );
+  const { lower, upper } = ensureNonZeroVOIRange(voiRange);
+  ensureRGBTransferFunction(volumeActor).setMappingRange(lower, upper);
 }
 
 /**

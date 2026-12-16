@@ -2,41 +2,15 @@ import {
   type Types,
   Enums,
   cache,
-  displaySetRegistry,
+  type VolumeViewport3D,
 } from '@cornerstonejs/core';
 import { createLabelmapRepresentationUID } from '../labelmapRepresentationUID';
 import type { LabelmapRenderPlanMountResult } from './types';
 
-type Volume3DViewport = Types.IViewport & {
-  addDisplaySet: (
-    displaySetId: string,
-    options: {
-      role: 'source' | 'overlay';
-    }
-  ) => Promise<void>;
-  getActors: () => Types.ActorEntry[];
-  render: () => void;
-  setDisplaySetAppearance: (
-    displaySetId: string,
-    props: {
-      blendMode?: Enums.BlendModes;
-      visible?: boolean;
-    }
-  ) => void;
-  type: string;
-};
-
-/** Whether the viewport is a next 3D viewport, direct or through its adapter. */
 function isVolume3DViewport(
   viewport: Types.IViewport
-): viewport is Volume3DViewport {
-  const nextViewport = viewport as Partial<Volume3DViewport>;
-
-  return (
-    nextViewport.type === Enums.ViewportType.VOLUME_3D &&
-    typeof nextViewport.addDisplaySet === 'function' &&
-    typeof nextViewport.setDisplaySetAppearance === 'function'
-  );
+): viewport is VolumeViewport3D {
+  return viewport.type === Enums.ViewportType.VOLUME_3D;
 }
 
 /**
@@ -53,7 +27,7 @@ async function addLabelmapToVolume3DViewport(args: {
     volumeId?: string;
   }>;
   segmentationId: string;
-  viewport: Volume3DViewport;
+  viewport: VolumeViewport3D;
   visibility: boolean;
 }): Promise<LabelmapRenderPlanMountResult> {
   const { blendMode, labelmapLayers, segmentationId, viewport, visibility } =
@@ -72,22 +46,16 @@ async function addLabelmapToVolume3DViewport(args: {
       referencedId: layer.labelmapId,
     });
 
-    displaySetRegistry.add(representationUID, {
-      imageIds: volume.imageIds,
+    await viewport.addDisplaySet(representationUID, {
+      role: 'overlay',
       volumeId: volume.volumeId,
-      reference: {
+      segmentationOverlay: {
         kind: 'segmentation',
         segmentationId,
         representationUID,
         labelmapId: layer.labelmapId,
       },
-    });
-    await viewport.addDisplaySet(representationUID, {
-      role: 'overlay',
-    });
-    viewport.setDisplaySetAppearance(representationUID, {
-      blendMode,
-      visible: visibility,
+      appearance: { blendMode, visible: visibility },
     });
 
     firstActorEntry ||= viewport

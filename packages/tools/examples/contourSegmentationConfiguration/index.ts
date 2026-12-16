@@ -219,13 +219,18 @@ async function run() {
     ],
   });
 
-  cornerstoneTools.display
+  cornerstoneTools.context
     .forViewport(renderingEngine.getViewport(viewportId1))
-    .setStyle('Contour', {
+    .setDefaultStyle('Contour', {
       outlineWidth: 5,
       outlineDash: '10, 10',
     });
 
+  for (const viewport of renderingEngine.getViewports()) {
+    cornerstoneTools.context
+      .forViewport(viewport)
+      .configure({ activeSegmentationId: segmentationId });
+  }
   renderingEngine.render();
 }
 

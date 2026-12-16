@@ -1,9 +1,4 @@
-import {
-  displaySetRegistry,
-  Enums,
-  getEnabledElements,
-  type Types,
-} from '@cornerstonejs/core';
+import { Enums, type Types } from '@cornerstonejs/core';
 import type { VolumeViewport3D } from '@cornerstonejs/core';
 import SegmentationRepresentations from '../../../enums/SegmentationRepresentations';
 import { getSurfaceRepresentationUID } from '../../../stateManagement/segmentation/helpers/getSegmentationActor';
@@ -24,7 +19,7 @@ function showsSurfacesAsDisplaySets(
  * display set, under the id of its geometry. The colour and the visibility of
  * the surface are the appearance of the display set. The first call on a
  * viewport, whose actors have no entry of the surface, mounts the display
- * set, registered with its segmentation so that its actor entry carries the
+ * set with a local segmentation reference so that its actor entry carries the
  * representation UID, and fits the camera, as the legacy viewport does for a
  * new surface. A later call sets the appearance only: the display set draws
  * the points and the polys of its geometry at each render.
@@ -45,52 +40,31 @@ async function addOrUpdateSurfaceDisplaySet(
     surface.segmentIndex
   );
 
-  viewport.setDisplaySetAppearance(geometryId, {
+  const appearance = {
     color: surface.color,
     visible: surface.visible !== false,
-  });
-
+  };
   if (
     viewport
       .getActors()
       .some((entry) => entry.representationUID === representationUID)
   ) {
+    viewport.setDisplaySetAppearance(geometryId, appearance);
     return;
   }
-
-  displaySetRegistry.add(geometryId, {
-    geometryId,
-    reference: {
+  await viewport.addDisplaySet(geometryId, {
+    role: 'overlay',
+    segmentationOverlay: {
       kind: 'segmentation',
       segmentationId,
       representationUID,
     },
-  });
-  await viewport.addDisplaySet(geometryId, {
-    role: 'overlay',
+    appearance,
   });
   resetViewportCamera(viewport);
 }
 
-/**
- * Whether a viewport of any rendering engine shows the display set of an id.
- */
-function isShownOnAViewport(displaySetId: string): boolean {
-  return getEnabledElements().some(({ viewport }) =>
-    (viewport as Partial<VolumeViewport3D>)
-      .getActors?.()
-      .some(({ referencedId }) => referencedId === displaySetId)
-  );
-}
-
-/**
- * Takes the surfaces of a segmentation off a next 3D viewport: every geometry
- * display set whose actor entry carries a Surface representation UID of the
- * segmentation, with its registration when no other viewport shows it.
- *
- * @param viewport - The next 3D viewport.
- * @param segmentationId - The id of the segmentation.
- */
+/** Remove just this viewport's surface bindings. */
 function removeSurfaceDisplaySets(
   viewport: VolumeViewport3D,
   segmentationId: string
@@ -107,10 +81,6 @@ function removeSurfaceDisplaySets(
     }
 
     viewport.removeDisplaySet(referencedId);
-
-    if (!isShownOnAViewport(referencedId)) {
-      displaySetRegistry.remove(referencedId);
-    }
   });
 }
 

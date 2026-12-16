@@ -18,7 +18,7 @@ import * as metaData from '../src/metaData';
 import cache from '../src/cache/cache';
 import eventTarget from '../src/eventTarget';
 import triggerEvent from '../src/utilities/triggerEvent';
-import { setSliceFirst } from '../src/init';
+import { setTextureMode } from '../src/init';
 import * as sampleVolumeSliceModule from '../src/utilities/sampleVolumeSlice';
 import * as setDefaultVolumeVOIModule from '../src/RenderingEngine/helpers/setDefaultVolumeVOI';
 import { PLANAR_LOADING_UPDATE_MS } from '../src/RenderingEngine/Viewports/Planar/planarLoadingUpdates';
@@ -219,7 +219,7 @@ describe.each(backends)(
     afterEach(() => {
       viewport.destroy();
       renderingEngineCache.delete(engineId);
-      setSliceFirst(false);
+      setTextureMode('3d');
       metaData.removeProvider(provider);
       displaySetRegistry.clear();
       jest.restoreAllMocks();
@@ -236,7 +236,7 @@ describe.each(backends)(
         displaySetId,
         options: {
           orientation: OrientationAxis.AXIAL,
-          sliceFirst: true,
+          textureMode: 'auto',
           ...backendOptions,
         },
       });

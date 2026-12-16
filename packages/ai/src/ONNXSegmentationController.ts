@@ -570,10 +570,20 @@ export default class ONNXSegmentationController {
       ? records
       : (this.cachedPrompts.get(viewport) ?? []);
     if (!next || !prompts.length) return this.tool.advanceMask(viewport, next);
-    const imageId = utilities.viewportIsInStackMode(viewport)
-      ? viewport.getImageIds()[index]
-      : undefined;
-    const moved = projectPrompts(prompts, next, imageId);
+    // Crossing a phase boundary can still advance the view. Never seed the
+    // other phase with the previous group's prompts.
+    if (
+      next.dimensionGroupNumber !==
+        viewport.getViewReference().dimensionGroupNumber ||
+      prompts.some(
+        ({ metadata }) =>
+          metadata.dimensionGroupNumber !== undefined &&
+          metadata.dimensionGroupNumber !== next.dimensionGroupNumber
+      )
+    ) {
+      return this.tool.advanceMask(viewport, next);
+    }
+    const moved = projectPrompts(prompts, next, next.referencedImageId);
     if (!moved.length) return false;
     const carry = { key: promptKey(moved) };
     return this.tool.advanceMask(viewport, next, (show) => {
@@ -624,7 +634,7 @@ export default class ONNXSegmentationController {
       return;
     }
     const { activeSegmentationId } =
-      cornerstoneTools.display.forViewport(viewport);
+      cornerstoneTools.context.forViewport(viewport);
     return (
       activeSegmentationId &&
       cornerstoneTools.segmentation.state.getSegmentation(activeSegmentationId)

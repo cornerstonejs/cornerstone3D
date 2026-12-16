@@ -1,4 +1,5 @@
 import type { Types } from '@cornerstonejs/core';
+import { runPolySegTask } from '../utilities/runPolySegTask';
 import { transfer } from 'comlink';
 import {
   cache,
@@ -41,11 +42,11 @@ const MAX_BATCH_BLOCKS = 16;
 /**
  * The largest block, in MiB at four bytes per voxel, that goes to the
  * worker. It starts at the 2 GiB heap of the worker, and it drops to the size
- * of each block of at least `MIN_LIMIT_MIB` that fails, so a block of that size
+ * of a block of at least `MIN_LIMIT_MIB` that exhausts memory, so a block of that size
  * or more is not tried again.
  */
 let maxBlockMiB = 2048;
-/** A smaller block cannot fill the 2 GiB heap, so its failure is not about size. */
+/** Do not restrict later small jobs after a transient memory failure. */
 const MIN_LIMIT_MIB = 256;
 
 const triggerWorkerProgress = (
@@ -71,18 +72,22 @@ const reportFailure = (segmentIndex: number, error: string) => {
 };
 
 async function getLabelmapVolume(
-  labelmapRepresentationData: ToolsTypes.LabelmapSegmentationData
+  layer: ToolsTypes.LabelmapSegmentationData & { geometryVolumeId?: string },
+  viewport?: Types.IViewport
 ): Promise<Types.IImageVolume> {
-  let { volumeId } =
-    labelmapRepresentationData as ToolsTypes.LabelmapSegmentationDataVolume;
-
-  if (!volumeId) {
-    const { imageIds } =
-      labelmapRepresentationData as ToolsTypes.LabelmapSegmentationDataStack;
-    ({ volumeId } = await computeVolumeLabelmapFromStack({ imageIds }));
+  let volume = layer.volumeId
+    ? cache.getVolume(layer.volumeId)
+    : layer.geometryVolumeId && cache.getVolume(layer.geometryVolumeId);
+  if (!volume && layer.imageIds?.length) {
+    const { volumeId } = await computeVolumeLabelmapFromStack({
+      imageIds: layer.imageIds,
+    });
+    volume = cache.getVolume(volumeId);
   }
-
-  return cache.getVolume(volumeId);
+  if (!volume) throw new Error('The labelmap data is no longer loaded');
+  return viewport && volume.isDynamicVolume?.()
+    ? utilities.getViewportVolume(viewport, volume)
+    : volume;
 }
 
 /**
@@ -142,7 +147,12 @@ type BlockRequest = {
   segmentIndex: number;
 };
 
-type Job = { index: number; blockMiB: number; request: BlockRequest };
+type Job = {
+  index: number;
+  segmentIndex: number;
+  blockMiB: number;
+  request: BlockRequest;
+};
 type Reply = { surface?: RawSurface; progress?: number[]; error?: string };
 
 // Transfer only private, cropped arrays. A single large request streams
@@ -160,7 +170,7 @@ async function dispatch(jobs: Job[]): Promise<Reply[]> {
       transfer(block, buffers),
       {
         callbacks: [
-          (progress) => triggerWorkerProgress(progress, block.segmentIndex),
+          (progress) => triggerWorkerProgress(progress, jobs[0].segmentIndex),
         ],
       }
     );
@@ -174,20 +184,21 @@ async function dispatch(jobs: Job[]): Promise<Reply[]> {
 }
 
 async function sendJobs(jobs: Job[], results: (RawSurface | undefined)[]) {
-  for (const { request } of jobs) {
-    triggerWorkerProgress(0, request.segmentIndex);
+  for (const { segmentIndex } of jobs) {
+    triggerWorkerProgress(0, segmentIndex);
   }
   let replies: Reply[];
   try {
-    replies = await dispatch(jobs);
+    replies = await runPolySegTask(() => dispatch(jobs));
   } catch (error) {
     // A worker-level failure affects the message. A conversion failure
     // inside a live worker is reported separately for that segment.
     replies = jobs.map(() => ({ error: String(error) }));
   }
-  for (const [i, { index, blockMiB, request }] of jobs.entries()) {
-    const { segmentIndex } = request;
-    const { surface, progress, error } = replies[i];
+  for (const [i, { index, blockMiB, segmentIndex }] of jobs.entries()) {
+    const { surface, progress, error } = replies[i] ?? {
+      error: 'The worker did not return a result for this block',
+    };
     progress?.forEach((value) => triggerWorkerProgress(value, segmentIndex));
     if (!error) {
       results[index] = surface;
@@ -196,7 +207,12 @@ async function sendJobs(jobs: Job[], results: (RawSurface | undefined)[]) {
     }
     cs3dLogger.warn(error);
     let message = `The 3D surface of segment ${segmentIndex} failed (${Math.ceil(blockMiB)} MiB).`;
-    if (blockMiB >= MIN_LIMIT_MIB) {
+    if (
+      blockMiB >= MIN_LIMIT_MIB &&
+      /out of memory|memory allocation|cannot enlarge memory|bad_alloc|\boom\b/i.test(
+        error
+      )
+    ) {
       maxBlockMiB = Math.min(maxBlockMiB, blockMiB);
       message += ' Segments of this size or more are not converted now.';
     }
@@ -214,8 +230,8 @@ async function sendJobs(jobs: Job[], results: (RawSurface | undefined)[]) {
  * for it. A segment gets no surface (`undefined`), so the caller keeps its last
  * surface, when:
  * - its block is at least the block limit (`maxBlockMiB`),
- * - the worker fails for it (a block of `MIN_LIMIT_MIB` or more then lowers the
- *   limit to its size), or
+ * - the worker fails for it (only confirmed memory failures on large blocks
+ *   lower the size limit), or
  * - the volume is destroyed during the conversion.
  *
  * For the first two, a WEB_WORKER_PROGRESS event with progress 100 and an
@@ -227,20 +243,56 @@ async function sendJobs(jobs: Job[], results: (RawSurface | undefined)[]) {
  */
 export async function convertLabelmapToSurfaces(
   labelmapRepresentationData: ToolsTypes.LabelmapSegmentationData,
-  segmentIndices: number[]
+  segmentIndices: number[],
+  viewport?: Types.IViewport
 ): Promise<(RawSurface | undefined)[]> {
-  const volume = await getLabelmapVolume(labelmapRepresentationData);
-  const { dimensions, spacing, direction, voxelManager } = volume;
-  const getFrame = getLabelmapFrames(volume);
-  const boundsBySegment = await findSegmentBounds(
-    dimensions,
-    getFrame,
-    segmentIndices
-  );
-
+  const data = labelmapRepresentationData;
   const surfaces = new Array<RawSurface | undefined>(
     segmentIndices.length
   ).fill(undefined);
+  const groups = new Map<string, LayerSegment[]>();
+  // A public segment number can differ from its stored label. Two layers can
+  // both store the same value for entirely different segments.
+  for (const [index, segmentIndex] of segmentIndices.entries()) {
+    const binding = data.segmentBindings?.[segmentIndex];
+    const id = binding?.labelmapId ?? data.primaryLabelmapId;
+    if (!groups.has(id)) groups.set(id, []);
+    groups.get(id).push({
+      index,
+      segmentIndex,
+      label: binding?.labelValue ?? segmentIndex,
+    });
+  }
+  for (const [id, segments] of groups) {
+    const layer =
+      data.labelmaps?.[id] ??
+      (!id || id === data.primaryLabelmapId ? data : undefined);
+    try {
+      if (!layer) throw new Error('Missing labelmap layer ' + id);
+      const volume = await getLabelmapVolume(layer, viewport);
+      await convertLayer(volume, segments, surfaces);
+    } catch (error) {
+      for (const { index, segmentIndex } of segments) {
+        if (!surfaces[index]) reportFailure(segmentIndex, String(error));
+      }
+    }
+  }
+  return surfaces;
+}
+
+type LayerSegment = { index: number; segmentIndex: number; label: number };
+async function convertLayer(
+  volume: Types.IImageVolume,
+  segments: LayerSegment[],
+  surfaces: (RawSurface | undefined)[]
+) {
+  const { dimensions, spacing, direction, voxelManager } = volume;
+  const getFrame = getLabelmapFrames(volume);
+  const boundsByLabel = await findSegmentBounds(
+    dimensions,
+    getFrame,
+    segments.map(({ label }) => label)
+  );
   // While one small batch runs, crop and dispatch the next. Keep at most
   // two batches in flight. Large allocations run alone so a failure can
   // lower the limit before we try the next one.
@@ -249,12 +301,12 @@ export async function convertLabelmapToSurfaces(
   let pendingMiB = 0;
 
   try {
-    for (const [index, segmentIndex] of segmentIndices.entries()) {
+    for (const { index, segmentIndex, label } of segments) {
       // The scans yield, so the volume can be destroyed (imageData null) meanwhile.
       if (!volume.imageData) {
         continue;
       }
-      const bounds = boundsBySegment.get(segmentIndex);
+      const bounds = boundsByLabel.get(label);
       if (!bounds) {
         surfaces[index] = { points: [], polys: [] };
         continue;
@@ -301,6 +353,7 @@ export async function convertLabelmapToSurfaces(
 
       const job: Job = {
         index,
+        segmentIndex,
         blockMiB,
         request: {
           scalarData,
@@ -308,7 +361,7 @@ export async function convertLabelmapToSurfaces(
           spacing,
           origin: volume.imageData.indexToWorld(block.start),
           direction,
-          segmentIndex,
+          segmentIndex: label,
         },
       };
       if (blockMiB <= MAX_BATCH_MIB) {
@@ -322,5 +375,4 @@ export async function convertLabelmapToSurfaces(
   } finally {
     await previous;
   }
-  return surfaces;
 }

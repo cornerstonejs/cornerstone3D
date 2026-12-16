@@ -15,11 +15,11 @@ import eventTarget from '../src/eventTarget';
 import {
   getConfiguration,
   hasLostContext,
-  recordLostContext,
+  getEffectiveRenderBackend,
   recordVolumeTextureFailure,
   retryGpu,
   setLossyDownsampling,
-  setSliceFirst,
+  setTextureMode,
 } from '../src/init';
 import {
   resetGpuSettingsPreset,
@@ -233,16 +233,20 @@ describe('the reason of each decision', () => {
     return [renderMode, reason];
   }
 
-  it('says slice first off and slab, and nothing for a plain slice', () => {
-    expect(decide(ct, { sliceFirst: false, ...mip20 })).toEqual([
+  it('reports explicit texture requests, automatic slabs and automatic planes', () => {
+    expect(decide(ct, { textureMode: '3d', ...mip20 })).toEqual([
       PlanarRenderModeId.VTK_GPU_VOLUME_SLICE,
-      'sliceFirstOff',
+      'texture3d',
     ]);
-    expect(decide(ct, { sliceFirst: true })).toEqual([
+    expect(decide(ct, { textureMode: '2d', ...mip20 })).toEqual([
+      PlanarRenderModeId.VTK_CPU_SLICE,
+      'texture2d',
+    ]);
+    expect(decide(ct, { textureMode: 'auto' })).toEqual([
       PlanarRenderModeId.VTK_CPU_SLICE,
       undefined,
     ]);
-    expect(decide(ct, { sliceFirst: true, ...mip20 })).toEqual([
+    expect(decide(ct, { textureMode: 'auto', ...mip20 })).toEqual([
       PlanarRenderModeId.VTK_GPU_VOLUME_SLICE,
       'slab',
     ]);
@@ -251,11 +255,11 @@ describe('the reason of each decision', () => {
   it('moves only the float layer on a device that cannot filter float textures', () => {
     setProfile(PHONE);
 
-    expect(decide(pt, { sliceFirst: true, ...mip20 })).toEqual([
+    expect(decide(pt, { textureMode: 'auto', ...mip20 })).toEqual([
       PlanarRenderModeId.VTK_CPU_SLICE,
       'floatFilter',
     ]);
-    expect(decide(ct, { sliceFirst: true, ...mip20 })).toEqual([
+    expect(decide(ct, { textureMode: 'auto', ...mip20 })).toEqual([
       PlanarRenderModeId.VTK_GPU_VOLUME_SLICE,
       'slab',
     ]);
@@ -264,42 +268,42 @@ describe('the reason of each decision', () => {
   it('samples the slab of a volume larger than the largest 3D texture', () => {
     setProfile({ ...DESKTOP, max3DTextureSize: 256 });
 
-    expect(decide(big, { sliceFirst: true, ...mip20 })).toEqual([
+    expect(decide(big, { textureMode: 'auto', ...mip20 })).toEqual([
       PlanarRenderModeId.VTK_CPU_SLICE,
       'textureSize',
     ]);
-    expect(decide(ct, { sliceFirst: true, ...mip20 })).toEqual([
+    expect(decide(ct, { textureMode: 'auto', ...mip20 })).toEqual([
       PlanarRenderModeId.VTK_GPU_VOLUME_SLICE,
       'slab',
     ]);
-    expect(decide(big, { sliceFirst: false, ...mip20 })).toEqual([
-      PlanarRenderModeId.VTK_GPU_VOLUME_SLICE,
-      'sliceFirstOff',
+    expect(decide(big, { textureMode: '3d', ...mip20 })).toEqual([
+      PlanarRenderModeId.VTK_CPU_SLICE,
+      'textureSize',
     ]);
   });
 
   it('samples the slab of a volume that the GPU settings would reduce, unless the application asked for reduced textures', () => {
     setGpuSettingsPreset('low');
 
-    expect(decide(big, { sliceFirst: true, ...mip20 })).toEqual([
+    expect(decide(big, { textureMode: 'auto', ...mip20 })).toEqual([
       PlanarRenderModeId.VTK_CPU_SLICE,
       'textureReduced',
     ]);
-    expect(decide(ct, { sliceFirst: true, ...mip20 })).toEqual([
+    expect(decide(ct, { textureMode: 'auto', ...mip20 })).toEqual([
       PlanarRenderModeId.VTK_GPU_VOLUME_SLICE,
       'slab',
     ]);
 
     setLossyDownsampling({ final: true });
 
-    expect(decide(big, { sliceFirst: true, ...mip20 })).toEqual([
+    expect(decide(big, { textureMode: 'auto', ...mip20 })).toEqual([
       PlanarRenderModeId.VTK_GPU_VOLUME_SLICE,
       'slab',
     ]);
 
     setProfile({ ...DESKTOP, max3DTextureSize: 128 });
 
-    expect(decide(big, { sliceFirst: true, ...mip20 })).toEqual([
+    expect(decide(big, { textureMode: 'auto', ...mip20 })).toEqual([
       PlanarRenderModeId.VTK_CPU_SLICE,
       'textureSize',
     ]);
@@ -308,32 +312,32 @@ describe('the reason of each decision', () => {
   it('samples the slab of a volume whose 3D texture failed until retryGpu', () => {
     recordVolumeTextureFailure('ct-volume');
 
-    expect(decide(ct, { sliceFirst: true, ...mip20 })).toEqual([
+    expect(decide(ct, { textureMode: 'auto', ...mip20 })).toEqual([
       PlanarRenderModeId.VTK_CPU_SLICE,
       'textureFailed',
     ]);
-    expect(decide(pt, { sliceFirst: true, ...mip20 })).toEqual([
+    expect(decide(pt, { textureMode: 'auto', ...mip20 })).toEqual([
       PlanarRenderModeId.VTK_GPU_VOLUME_SLICE,
       'slab',
     ]);
 
     retryGpu();
 
-    expect(decide(ct, { sliceFirst: true, ...mip20 })).toEqual([
+    expect(decide(ct, { textureMode: 'auto', ...mip20 })).toEqual([
       PlanarRenderModeId.VTK_GPU_VOLUME_SLICE,
       'slab',
     ]);
   });
 
   it('says why a backend that draws on the CPU was chosen', () => {
-    expect(decide(ct, { sliceFirst: true, renderBackend: 'cpu' })).toEqual([
+    expect(decide(ct, { textureMode: 'auto', renderBackend: 'cpu' })).toEqual([
       PlanarRenderModeId.CANVAS_CPU_SLICE,
       'pinned',
     ]);
 
     setProfile({ ...DESKTOP, webgl: false });
 
-    expect(decide(ct, { sliceFirst: true, renderBackend: 'cpu' })).toEqual([
+    expect(decide(ct, { textureMode: 'auto', renderBackend: 'cpu' })).toEqual([
       PlanarRenderModeId.CANVAS_CPU_SLICE,
       'noWebGL',
     ]);
@@ -342,7 +346,7 @@ describe('the reason of each decision', () => {
   it('says nothing for the acquired frames of an image stack', () => {
     const { renderMode, reason } = service.select(
       { imageIds: ['stack:0', 'stack:1'] },
-      { orientation: OrientationAxis.ACQUISITION, sliceFirst: true }
+      { orientation: OrientationAxis.ACQUISITION, textureMode: 'auto' }
     );
 
     expect([renderMode, reason]).toEqual([
@@ -481,7 +485,7 @@ describe('PlanarViewport render plan', () => {
     eventTarget.removeEventListener(Events.RENDER_PLAN_CHANGED, onPlanChanged);
     viewport.destroy();
     renderingEngineCache.delete(engineId);
-    setSliceFirst(false);
+    setTextureMode('3d');
     retryGpu();
     displaySetRegistry.clear();
     jest.restoreAllMocks();
@@ -492,11 +496,11 @@ describe('PlanarViewport render plan', () => {
     await viewport.setDisplaySets(
       {
         displaySetId: ctId,
-        options: { orientation: OrientationAxis.CORONAL, sliceFirst: true },
+        options: { orientation: OrientationAxis.CORONAL, textureMode: 'auto' },
       },
       {
         displaySetId: ptId,
-        options: { orientation: OrientationAxis.CORONAL, sliceFirst: true },
+        options: { orientation: OrientationAxis.CORONAL, textureMode: 'auto' },
       }
     );
     await flush();
@@ -1149,7 +1153,7 @@ describe('a WebGL context that is lost', () => {
   afterEach(() => {
     detach();
     retryGpu();
-    setSliceFirst(false);
+    setTextureMode('3d');
     jest.useRealTimers();
     jest.restoreAllMocks();
     getRenderingCapabilities.mockReset();
@@ -1165,7 +1169,7 @@ describe('a WebGL context that is lost', () => {
   };
 
   it('changes nothing when it comes back in time', () => {
-    setSliceFirst(true);
+    setTextureMode('auto');
     canvas.dispatchEvent(new Event('webglcontextlost'));
     jest.advanceTimersByTime(WEBGL_CONTEXT_RESTORE_WAIT_MS - 1);
     canvas.dispatchEvent(new Event('webglcontextrestored'));
@@ -1175,8 +1179,8 @@ describe('a WebGL context that is lost', () => {
     expect(decide()).toEqual([PlanarRenderModeId.VTK_CPU_SLICE, undefined]);
   });
 
-  it('makes auto draw on the CPU with slice first on when it does not come back, until retryGpu', () => {
-    setSliceFirst(true);
+  it('draws on the CPU during extended loss and allows a manual retry', () => {
+    setTextureMode('auto');
     canvas.dispatchEvent(new Event('webglcontextlost'));
     jest.advanceTimersByTime(WEBGL_CONTEXT_RESTORE_WAIT_MS);
 
@@ -1191,13 +1195,64 @@ describe('a WebGL context that is lost', () => {
     expect(decide()).toEqual([PlanarRenderModeId.VTK_CPU_SLICE, undefined]);
   });
 
-  it('changes nothing with slice first off', () => {
-    recordLostContext();
-
+  it('recovers a late restore and isolates the lost engine even with 3D textures', () => {
+    setTextureMode('3d');
+    canvas.dispatchEvent(new Event('webglcontextlost'));
+    jest.advanceTimersByTime(WEBGL_CONTEXT_RESTORE_WAIT_MS);
+    expect(getEffectiveRenderBackend('auto', 'lost-engine')).toBe('cpu');
+    expect(getEffectiveRenderBackend('auto', 'other-engine')).toBe('gpu');
+    expect(getEffectiveRenderBackend('gpu', 'lost-engine')).toBe('gpu');
+    canvas.dispatchEvent(new Event('webglcontextrestored'));
     expect(hasLostContext()).toBe(false);
     expect(decide()).toEqual([
       PlanarRenderModeId.VTK_GPU_VOLUME_SLICE,
-      'sliceFirstOff',
+      'texture3d',
     ]);
+    expect(getEffectiveRenderBackend('cpu', 'lost-engine')).toBe('cpu');
+  });
+
+  it('does not count time spent in the background against the restore budget', () => {
+    const visibility = jest
+      .spyOn(document, 'visibilityState', 'get')
+      .mockReturnValue('hidden');
+    canvas.dispatchEvent(new Event('webglcontextlost'));
+    jest.advanceTimersByTime(WEBGL_CONTEXT_RESTORE_WAIT_MS * 5);
+    expect(hasLostContext()).toBe(false);
+    visibility.mockReturnValue('visible');
+    document.dispatchEvent(new Event('visibilitychange'));
+    jest.advanceTimersByTime(WEBGL_CONTEXT_RESTORE_WAIT_MS);
+    expect(hasLostContext()).toBe(true);
+    visibility.mockReturnValue('hidden');
+    document.dispatchEvent(new Event('visibilitychange'));
+    canvas.dispatchEvent(new Event('webglcontextrestored'));
+    expect(hasLostContext()).toBe(true);
+    visibility.mockReturnValue('visible');
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(hasLostContext()).toBe(false);
+  });
+
+  it('keeps the engine on Canvas until the last timed-out context returns or is detached', () => {
+    const other = document.createElement('canvas');
+    const release = attachWebGLContextEvents(
+      {
+        getOpenGLRenderWindow: () => ({
+          getCanvas: () => other,
+          isDeleted: () => false,
+          getInitialized: () => false,
+        }),
+      },
+      'lost-engine',
+      1
+    );
+    try {
+      canvas.dispatchEvent(new Event('webglcontextlost'));
+      other.dispatchEvent(new Event('webglcontextlost'));
+      jest.advanceTimersByTime(WEBGL_CONTEXT_RESTORE_WAIT_MS);
+      canvas.dispatchEvent(new Event('webglcontextrestored'));
+      expect(hasLostContext()).toBe(true);
+    } finally {
+      release();
+    }
+    expect(hasLostContext()).toBe(false);
   });
 });

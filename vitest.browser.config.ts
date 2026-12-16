@@ -9,6 +9,7 @@ export default defineConfig({
   optimizeDeps: {
     include: [
       '@kitware/vtk.js/Filters/General/ImageMarchingSquares',
+      '@kitware/vtk.js/Rendering/OpenGL/OrderIndependentTranslucentPass',
       'itk-wasm',
       '@itk-wasm/morphological-contour-interpolation',
     ],

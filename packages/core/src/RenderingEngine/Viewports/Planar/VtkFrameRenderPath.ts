@@ -1,5 +1,9 @@
 import vtkImageMapper from '@kitware/vtk.js/Rendering/Core/ImageMapper';
 import vtkImageSlice from '@kitware/vtk.js/Rendering/Core/ImageSlice';
+import {
+  getSliceActorDepthOrder,
+  updateSliceActorDepthOffset,
+} from './planarSliceDepth';
 import { buildPlanarActorEntry } from './buildPlanarActorEntry';
 import uuidv4 from '../../../utilities/uuidv4';
 import {
@@ -53,6 +57,7 @@ import {
   resolvePlanarRenderPathCurrentImageIdIndex,
   resolvePlanarRenderPathProjection,
 } from './planarRenderPathProjection';
+import { fidelityIssuesOfImage } from '../../helpers/fidelityIndicator/fidelityIssues';
 import { imageQualityStatusOf } from '../../helpers/fidelityIndicator/collectFidelityLines';
 import { isSegmentationOverlayData } from '../renderingFidelity';
 import { loadPlanarStackImage } from './planarStackImageLoad';
@@ -102,6 +107,7 @@ export class VtkFrameRenderPath
       actor,
       currentImage: payload.image,
       imageQualityStatus: imageQualityStatusOf(payload.image),
+      fidelityIssues: fidelityIssuesOfImage(payload.image),
       excludeFromFidelity: isSegmentationOverlayData(payload, options),
       mapper,
       imageData,
@@ -234,6 +240,7 @@ export class VtkFrameRenderPath
     if (projection) {
       applyPlanarImageActorTransforms(
         ctx,
+        displaySetId,
         rendering,
         projection.resolvedICamera
       );
@@ -368,6 +375,7 @@ export class VtkFrameRenderPath
     if (projection) {
       applyPlanarImageActorTransforms(
         ctx,
+        displaySetId,
         rendering,
         projection.resolvedICamera
       );
@@ -470,6 +478,7 @@ async function updateRenderedImage(args: {
 
   rendering.currentImage = image;
   rendering.imageQualityStatus = imageQualityStatusOf(image);
+  rendering.fidelityIssues = fidelityIssuesOfImage(image);
   rendering.imageData = imageData;
   rendering.newImageData = newImageData;
   rendering.currentImageIdIndex = imageIdIndex;
@@ -514,7 +523,12 @@ async function updateRenderedImage(args: {
   });
 
   if (projection) {
-    applyPlanarImageActorTransforms(ctx, rendering, projection.resolvedICamera);
+    applyPlanarImageActorTransforms(
+      ctx,
+      displaySetId,
+      rendering,
+      projection.resolvedICamera
+    );
 
     if (projection.isSourceBinding) {
       applyPlanarICameraToRenderer({
@@ -589,6 +603,7 @@ function canReuseImageDataForImage(
 
 function applyPlanarImageActorTransforms(
   ctx: PlanarVtkImageAdapterContext,
+  displaySetId: string,
   rendering: PlanarVtkFrameRendering,
   activeSourceICamera: PlanarResolvedICamera
 ): void {
@@ -596,4 +611,13 @@ function applyPlanarImageActorTransforms(
     actor: rendering.actor,
     activeSourceICamera,
   });
+  // A mask drawn from an acquired image needs the same depth ordering as
+  // a resliced mask. Otherwise a PET layer in front of the CT hides it.
+  if (!ctx.viewport.isCurrentDisplaySetId(displaySetId)) {
+    updateSliceActorDepthOffset(
+      rendering.actor,
+      activeSourceICamera,
+      getSliceActorDepthOrder(ctx, displaySetId, rendering.actor)
+    );
+  }
 }

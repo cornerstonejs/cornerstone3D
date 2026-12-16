@@ -6,7 +6,7 @@ import getToolsWithModesForElement from '../utilities/getToolsWithModesForElemen
 import filterToolsWithAnnotationsForElement from './filterToolsWithAnnotationsForElement';
 
 /** Stop the current gesture. For simple measurements the default preserves
- * the last geometry, as in 5.x. Use display.forViewport(viewport).cancel()
+ * the last geometry, as in 5.x. Use context.forViewport(viewport).cancel()
  * for Escape or pass keepAnnotation: false to discard a drawing. */
 export default function cancelActiveManipulations(
   element: HTMLDivElement,

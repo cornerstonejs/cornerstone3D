@@ -2,75 +2,22 @@ import {
   type Types,
   Enums,
   cache,
-  displaySetRegistry,
+  type PlanarViewport,
 } from '@cornerstonejs/core';
 import { createLabelmapRepresentationUID } from '../labelmapRepresentationUID';
 import type { LabelmapRenderPlanMountResult } from './types';
 
-type PlanarVolumeViewport = Types.IViewport<
-  { orientation?: unknown },
-  { blendMode?: Enums.BlendModes; slabThickness?: number }
-> & {
-  getCurrentImageIdIndex?: () => number;
-  getVolumeId: () => string | undefined;
-  getViewReference: (
-    specifier?: Types.ViewReferenceSpecifier
-  ) => Types.ViewReference;
-  getViewState: () => {
-    orientation?: unknown;
-  };
-  getActors?: () => Types.ActorEntry[];
-  render?: () => void;
-  addDisplaySet: (
-    displaySetId: string,
-    options: {
-      orientation?: unknown;
-      role?: 'source' | 'overlay';
-      initialImageIdIndex?: number;
-      appearance?: {
-        blendMode?: Enums.BlendModes;
-        slabThickness?: number;
-        visible?: boolean;
-      };
-    }
-  ) => Promise<void>;
-  getSourceDisplaySetId?: () => string | undefined;
-  getDisplaySetAppearance?: (displaySetId: string) =>
-    | {
-        blendMode?: Enums.BlendModes;
-        slabThickness?: number;
-      }
-    | undefined;
-  setDisplaySetAppearance: (
-    displaySetId: string,
-    props: {
-      blendMode?: Enums.BlendModes;
-      slabThickness?: number;
-      visible?: boolean;
-    }
-  ) => void;
-  setViewReference: (viewReference: Types.ViewReference) => void;
-  type: string;
-};
+type PlanarVolumeViewport = PlanarViewport;
 
 function isPlanarVolumeViewport(
   viewport: Types.IViewport
-): viewport is PlanarVolumeViewport {
-  const candidate = viewport as Partial<PlanarVolumeViewport>;
-
-  return (
-    candidate.type === Enums.ViewportType.PLANAR &&
-    typeof candidate.getVolumeId === 'function' &&
-    typeof candidate.getViewReference === 'function' &&
-    typeof candidate.getViewState === 'function' &&
-    typeof candidate.addDisplaySet === 'function' &&
-    typeof candidate.setDisplaySetAppearance === 'function' &&
-    typeof candidate.setViewReference === 'function'
-  );
+): viewport is PlanarViewport {
+  return viewport.type === Enums.ViewportType.PLANAR;
 }
 
 async function addLabelmapToPlanarVolumeViewport(args: {
   blendMode: Enums.BlendModes;
+  slabThickness: number;
   labelmapLayers: Array<{
     imageIds?: string[];
     labelmapId: string;
@@ -86,18 +33,11 @@ async function addLabelmapToPlanarVolumeViewport(args: {
     return;
   }
 
-  const sourceVolumeId = viewport.getVolumeId();
-  const sourceViewReference = sourceVolumeId
-    ? viewport.getViewReference({ volumeId: sourceVolumeId })
-    : viewport.getViewReference();
   const requestedOrientation = viewport.getViewState().orientation;
   // A slab-projected source (e.g. MIP) shows structures from the whole slab, so
   // the labelmap must project across the same slab or its labels will only
   // reflect the current slice and misalign with what the user sees.
-  const sourceDisplaySetId = viewport.getSourceDisplaySetId?.();
-  const sourceSlabThickness = sourceDisplaySetId
-    ? viewport.getDisplaySetAppearance?.(sourceDisplaySetId)?.slabThickness
-    : undefined;
+  const { slabThickness } = args;
   const currentImageIdIndex = Math.max(
     0,
     viewport.getCurrentImageIdIndex?.() ?? 0
@@ -121,20 +61,14 @@ async function addLabelmapToPlanarVolumeViewport(args: {
       segmentationId,
       referencedId: layer.labelmapId,
     });
-    const displaySetId = representationUID;
-
-    displaySetRegistry.add(displaySetId, {
-      imageIds: volume.imageIds,
-      reference: {
+    await viewport.addDisplaySet(representationUID, {
+      volumeId: layer.volumeId,
+      segmentationOverlay: {
         kind: 'segmentation',
         segmentationId,
         representationUID,
         labelmapId: layer.labelmapId,
       },
-      volumeId: layer.volumeId,
-    });
-
-    await viewport.addDisplaySet(displaySetId, {
       orientation: requestedOrientation,
       role: 'overlay',
       initialImageIdIndex: Math.min(
@@ -144,9 +78,7 @@ async function addLabelmapToPlanarVolumeViewport(args: {
       appearance: {
         blendMode,
         visible: visibility,
-        ...(sourceSlabThickness !== undefined
-          ? { slabThickness: sourceSlabThickness }
-          : {}),
+        ...(slabThickness > 0 ? { slabThickness } : {}),
       },
     });
 
@@ -155,7 +87,6 @@ async function addLabelmapToPlanarVolumeViewport(args: {
       .find((actorEntry) => actorEntry.representationUID === representationUID);
   }
 
-  viewport.setViewReference(sourceViewReference);
   viewport.render?.();
 
   if (firstActorEntry) {

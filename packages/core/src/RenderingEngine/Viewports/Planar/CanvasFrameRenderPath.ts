@@ -19,12 +19,10 @@ import {
   InterpolationType,
   MetadataModules,
   ViewportType,
-  Events,
 } from '../../../enums';
 import * as metaData from '../../../metaData';
 import { PlanarRenderModeId } from './planarRenderModeIds';
 import { getImageDataMetadata } from '../../../utilities/getImageDataMetadata';
-import triggerEvent from '../../../utilities/triggerEvent';
 import uuidv4 from '../../../utilities/uuidv4';
 import { toWindowLevel } from '../../../utilities/windowLevel';
 import type {
@@ -86,6 +84,8 @@ import {
   isSameGeometry,
 } from './CanvasCpuSliceRenderPath';
 import { buildPlanarImageData } from './planarImageData';
+import { fidelityIssuesOfImage } from '../../helpers/fidelityIndicator/fidelityIssues';
+import { drawWithPlanarCrop } from './planarCrop';
 import { imageQualityStatusOf } from '../../helpers/fidelityIndicator/collectFidelityLines';
 import { isSegmentationOverlayData } from '../renderingFidelity';
 import { loadPlanarStackImage } from './planarStackImageLoad';
@@ -199,6 +199,7 @@ export class CanvasFrameRenderPath
       actorEntryUID: uuidv4(),
       excludeFromFidelity: isSegmentationOverlayData(payload, options),
       imageQualityStatus: imageQualityStatusOf(payload.image),
+      fidelityIssues: fidelityIssuesOfImage(payload.image),
       enabledElement,
       compatibilityActor,
       currentImageIdIndex: payload.initialImageIdIndex ?? 0,
@@ -435,17 +436,15 @@ export class CanvasFrameRenderPath
     }
 
     this.drawImage(mount);
-    renderCompatibilityOverlayActors(ctx);
+    drawWithPlanarCrop(ctx.cpu.context, true, () =>
+      renderCompatibilityOverlayActors(ctx, () =>
+        this.getImageData(mount.rendering)
+      )
+    );
     if (!canvasFrameReady(ctx.cpu.context)) {
       return;
     }
-    const viewportStatus = ctx.display.markRendered();
-    triggerEvent(ctx.viewport.element, Events.IMAGE_RENDERED, {
-      element: ctx.viewport.element,
-      viewportId: ctx.viewportId,
-      renderingEngineId: ctx.renderingEngineId,
-      viewportStatus,
-    });
+    ctx.display.markRendered();
   }
 
   private resize(
@@ -508,12 +507,9 @@ export class CanvasFrameRenderPath
       return;
     }
 
-    // A segmentation overlay is drawn by its actor. Allocate the two
-    // slice canvases only for mounts that actually draw an image here.
+    // Segmentation overlays use their Canvas actors directly.
     const draw = (mount.draw ??= new PlanarCpuSliceCanvas(
       mount.volume,
-      ctx.cpu.canvas.width,
-      ctx.cpu.canvas.height,
       'image'
     ));
     if (image !== mount.image) {
@@ -953,8 +949,14 @@ function getImagePlaneCamera(
 
   return {
     ...camera,
+    // Match the WebGL frame grid without rounding the shared world camera.
+    // Use image-relative distances so a large patient origin retains detail.
     focalPoint: [0, 1, 2].map(
-      (axis) => camera.focalPoint[axis] - normal[axis] * distance
+      (axis) =>
+        origin[axis] +
+        Math.fround(
+          camera.focalPoint[axis] - origin[axis] - normal[axis] * distance
+        )
     ) as Point3,
   };
 }
@@ -1000,22 +1002,23 @@ function getImageSliceAppearance(
  * image draws itself (`CpuImageSliceMount.overlayImage`).
  */
 function renderCompatibilityOverlayActors(
-  ctx: PlanarCpuImageAdapterContext
+  ctx: PlanarCpuImageAdapterContext,
+  source: () => CPUIImageData
 ): void {
   const overlayActors = ctx.viewport.getOverlayActors();
 
   for (const actorEntry of overlayActors) {
     if (
       !canvasFrameActors.has(actorEntry.actor) ||
-      (actorEntry.reference as { kind?: string } | undefined)?.kind !==
-        'segmentation'
+      actorEntry.reference?.kind !== 'segmentation'
     ) {
       continue;
     }
 
     (actorEntry.actor as CanvasActor).render(
       undefined as never,
-      ctx.cpu.context
+      ctx.cpu.context,
+      source
     );
   }
 }
@@ -1052,6 +1055,7 @@ async function updateRenderedImage(args: {
 
   enabledElement.image = image;
   rendering.imageQualityStatus = imageQualityStatusOf(image);
+  rendering.fidelityIssues = fidelityIssuesOfImage(image);
   enabledElement.viewport = {
     ...defaultViewport,
     hflip: previousViewport?.hflip ?? defaultViewport.hflip,

@@ -508,7 +508,7 @@ const NEXT_SCENES = [
     (renderingEngine) =>
       showNextVolume(renderingEngine, false, {
         renderBackend: 'gpu',
-        sliceFirst: true,
+        textureMode: 'auto',
       }),
     'cpu-gpu',
     true,
@@ -519,7 +519,7 @@ const NEXT_SCENES = [
     (renderingEngine) =>
       showNextVolume(renderingEngine, false, {
         renderBackend: 'gpu',
-        sliceFirst: false,
+        textureMode: '3d',
       }),
     'gpuVolume-gpu',
     true,

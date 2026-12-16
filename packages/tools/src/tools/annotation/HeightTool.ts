@@ -341,7 +341,7 @@ class HeightTool extends AnnotationTool {
       newAnnotation,
     } = this.editData;
     const { data } = annotation;
-    this.createMemo(element, annotation, { newAnnotation });
+    if (!this.createMemo(element, annotation, { newAnnotation })) return;
     if (movingTextBox) {
       // Drag mode - moving text box
       const { deltaPoints } = eventDetail as EventTypes.MouseDragEventDetail;

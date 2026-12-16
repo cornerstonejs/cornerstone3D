@@ -574,8 +574,10 @@ interface IViewport<
    * waveform and rejects a second one.
    */
   addDisplaySet(displaySetId: string, options: unknown): Promise<void>;
-  /** The mounted display sets, the source first. */
-  getDisplaySets(): Array<{ displaySetId: string; options?: unknown }>;
+  /** Mounted sources and overlays, source first. Pass false to omit segmentation representations. */
+  getDisplaySets(options?: {
+    includeSegmentations?: boolean;
+  }): Array<{ displaySetId: string; options?: unknown }>;
   /** Removes a display set and its appearance, and draws again. */
   removeDisplaySet(displaySetId: string): void;
   /** Changes the appearance of the source display set. */
@@ -625,6 +627,8 @@ interface IViewport<
       | Partial<TViewState>
       | ((viewState: TViewState) => Partial<TViewState> | void)
   ): void;
+  /** Resets the view and all image appearances. Keeps the slice and findings. */
+  reset(): void;
   /** Resets the navigation. False when the family has nothing to reset. */
   resetViewState(options?: unknown): boolean;
   /**

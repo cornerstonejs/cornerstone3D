@@ -71,16 +71,6 @@ function reducedTextureFillBudget() {
  */
 const MAX_DRAINED_GL_ERRORS = 8;
 
-/**
- * Whether the allocation of a 3D texture is checked for a failure
- * (`allocationFailed`): only with slice first on, because only the router of
- * the planar next viewports acts on a failure. With slice first off the
- * allocation runs exactly as before.
- */
-function watchesAllocation() {
-  return getConfiguration()?.rendering?.planar?.sliceFirst !== false;
-}
-
 /** Reads and drops the GL errors that are pending on a context. */
 function drainGLErrors(gl) {
   if (typeof gl?.getError !== 'function') {
@@ -264,18 +254,12 @@ function vtkStreamingOpenGLTexture(publicAPI, model) {
 
     const sizes = sizesOf(options);
     const shape = noteAllocation(options);
-    const watch = watchesAllocation();
-    if (watch) {
-      drainGLErrors(model.context);
-    }
+    drainGLErrors(model.context);
     let created;
     try {
       created = superCreate3DFromRaw(options);
-    } catch (error) {
+    } catch {
       cancelTextureAllocation(publicAPI);
-      if (!watch) {
-        throw error;
-      }
       recordVolumeTextureFailure(model.volumeId);
       return false;
     }
@@ -290,7 +274,7 @@ function vtkStreamingOpenGLTexture(publicAPI, model) {
       created = false;
     }
 
-    if (watch && allocationFailed(model.context, created)) {
+    if (allocationFailed(model.context, created)) {
       recordVolumeTextureFailure(model.volumeId);
     }
 
@@ -702,7 +686,10 @@ function vtkStreamingOpenGLTexture(publicAPI, model) {
       return null;
     }
 
-    let frame = VoxelManager.forRender(image?.voxelManager)?.getScalarData();
+    let frame = VoxelManager.forRender(
+      image?.voxelManager,
+      true
+    )?.getScalarData();
 
     // A reduced image of a progressive load holds fewer voxels than the
     // frame. `getSliceData` scales it to the frame, so it can still count.
@@ -793,7 +780,8 @@ function vtkStreamingOpenGLTexture(publicAPI, model) {
       // computes that one slice. The other slices still read the cache.
       return (slice) =>
         VoxelManager.forRender(
-          cache.getImage(imageIds[slice])?.voxelManager
+          cache.getImage(imageIds[slice])?.voxelManager,
+          true
         )?.getScalarData();
     }
 
@@ -1058,7 +1046,8 @@ function vtkStreamingOpenGLTexture(publicAPI, model) {
         }
 
         let data =
-          blank ?? VoxelManager.forRender(image.voxelManager).getScalarData();
+          blank ??
+          VoxelManager.forRender(image.voxelManager, true).getScalarData();
         const gl = model.context;
 
         // A progressive loader can cache a reduced image, which holds fewer
@@ -1154,7 +1143,7 @@ function vtkStreamingOpenGLTexture(publicAPI, model) {
         constructor = getConstructorFromType(volume.dataType, true);
         data = new constructor(model.width * model.height);
       } else {
-        data = VoxelManager.forRender(image.voxelManager).getScalarData();
+        data = VoxelManager.forRender(image.voxelManager, true).getScalarData();
         constructor = data.constructor;
       }
 

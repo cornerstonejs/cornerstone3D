@@ -19,7 +19,7 @@ import cache from '../src/cache/cache';
 import eventTarget from '../src/eventTarget';
 import triggerEvent from '../src/utilities/triggerEvent';
 import VoxelManager from '../src/utilities/VoxelManager';
-import { init, resetInitialization, setSliceFirst } from '../src/init';
+import { init, resetInitialization, setTextureMode } from '../src/init';
 import * as setDefaultVolumeVOIModule from '../src/RenderingEngine/helpers/setDefaultVolumeVOI';
 import ContextPoolRenderingEngine from '../src/RenderingEngine/ContextPoolRenderingEngine';
 import { displaySetRegistry } from '@cornerstonejs/metadata';
@@ -148,7 +148,7 @@ afterEach(() => {
     }
   });
   volumes = [];
-  setSliceFirst(false);
+  setTextureMode('3d');
   displaySetRegistry.clear();
   document.body.innerHTML = '';
   jest.restoreAllMocks();
@@ -363,7 +363,7 @@ async function mount(pane, entries, orientation) {
   await pane.viewport.setDisplaySets(
     ...entries.map(({ displaySetId, options = {} }) => ({
       displaySetId,
-      options: { orientation, sliceFirst: true, ...options },
+      options: { orientation, textureMode: 'auto', ...options },
     }))
   );
   await pane.viewport.ensureVolume();

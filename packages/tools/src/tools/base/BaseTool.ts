@@ -488,15 +488,11 @@ abstract class BaseTool {
       );
     }
 
-    // No filter configured - use the viewport's default method
+    // An enabled viewport may have no source yet, including during an
+    // asynchronous replacement. A missing reference means no targets,
+    // just like a configured filter returning an empty list.
     const defaultTargetId = viewport.getViewReferenceId?.();
-    if (defaultTargetId) {
-      return [defaultTargetId];
-    }
-
-    throw new Error(
-      'getMeasurementTargets: viewport must have a getViewReferenceId method'
-    );
+    return defaultTargetId ? [defaultTargetId] : [];
   }
 
   /**

@@ -17,6 +17,8 @@ export type Interaction = {
 /** Internal link between Core's timeline and Tools' input handling. */
 type Access = {
   connect(handler: Interaction): () => void;
+  /** Disable timeline writes while a caller stages an atomic change. */
+  guard<T>(beforeWrite: () => void, callback: () => T): T;
   mark(edit?: boolean): number;
   retire(matches: (memo: Memo) => boolean): void;
 };

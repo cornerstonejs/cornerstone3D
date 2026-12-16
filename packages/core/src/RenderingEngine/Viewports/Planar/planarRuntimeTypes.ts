@@ -124,9 +124,9 @@ export type PlanarCanvasFrameRendering = MountedRendering<{
  *
  * Cuts the slice of the view plane out of the volume on the CPU with
  * `PlanarSliceSampler`, the sample step of the sampled slice path, and draws
- * it on the 2D canvas with `PlanarCpuSliceCanvas`, which uses the CPU
- * fallback pipeline for VOI, colormap and invert, and `CanvasActor` for a
- * labelmap. The sampler keeps the slice on screen and its neighbours, so a
+ * it on the 2D canvas with `PlanarCpuSliceCanvas`. Scalar and RGB images
+ * use the same transfer functions as WebGL. A labelmap uses `CanvasActor`.
+ * The sampler keeps the slice on screen and its neighbours, so a
  * change of the appearance, a pan or a zoom does not sample again.
  */
 export type PlanarCanvasCpuSliceRendering = MountedRendering<{

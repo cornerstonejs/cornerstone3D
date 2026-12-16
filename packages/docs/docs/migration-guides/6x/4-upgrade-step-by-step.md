@@ -81,7 +81,7 @@ next viewports side by side.
 | `utilities.getSlicesClippingPlanes()`, `utilities.isInAcquisitionPlane()`, `utilities.navigatePlanarViewportToPoint()` of the tools                | Not there              | Work    |
 | `utilities.getCurrentVolumeViewportSlice()` for a stack on a next viewport                                                                         | Not there              | Works   |
 | The appearance keys `sharpening` and `smoothing`                                                                                                   | Not on a next viewport | Work    |
-| Slice first, `setSliceFirst()`, `retryGpu()`, `RENDER_PLAN_CHANGED`                                                                                | Not there              | Work    |
+| Texture mode, `setTextureMode()`, `retryGpu()`, `RENDER_PLAN_CHANGED`                                                                                | Not there              | Work    |
 | Zoom and pan of a 3D viewport through `viewportProjection`, and a zoom of a planar viewport about a canvas point with `anchorCanvas`               | Not there              | Work    |
 | The view state key `frameRange` of a video viewport, and `loop` of `utilities.scroll` on a next planar viewport                                    | Not there              | Work    |
 | The event `DISPLAY_SETS_CHANGED` (`VIEWPORT_NEW_IMAGE_SET` and `VOLUME_VIEWPORT_NEW_VOLUME` of 5.x)                                                | Do not fire            | Fire    |
@@ -479,24 +479,17 @@ rg -n "setVolumesForViewports|addVolumesToViewports|convertStackToVolumeViewport
 **Change.** Register each series once as a display set, under an id that the
 application chooses. Then show it by its id.
 
-The id names the data, such as the series instance UID. Give another series
-another id: when the new source of a viewport has the id of the source it
-shows and the same mode (stack or volume), `setDisplaySets` keeps the
-segmentation overlays of that source. The
-registration is global, so an application with two rendering engines whose
-viewports share ids puts the engine in the id too, in a form that keeps the
-parts apart: joined with `:`, engine `a:b` with viewport `c` and engine `a`
-with viewport `b:c` give one id, and the second registration replaces the
-first. The codemod registers a stack under the JSON of the three parts, one
-registration for each engine, viewport and series:
+Choose a stable ID per logical display set. A single series may yield
+multiple sets. Two sets can start with the same frame. The first image,
+viewport and engine IDs cannot uniquely identify a series or its phases.
 
-```ts
-const displaySetId = JSON.stringify([
-  viewport.renderingEngineId,
-  viewport.id,
-  imageIds[0],
-]);
-```
+For a simple awaited `setStack` call the codemod generates a fresh
+`utilities.uuidv4()` and cleans up its registration if mounting fails.
+Before shipping, move successful registrations into the application's
+loading lifecycle. Share each ID across consumers and call
+`displaySetRegistry.remove(displaySetId)` after the last one closes.
+Registering a fresh ID on every scroll or layout change would retain
+old descriptors and break presentation identity.
 
 [A display set is registered once](./1-next-viewports-only.md#a-display-set-is-registered-once)
 says what each family registers, and how a fusion is shown.
@@ -1279,10 +1272,12 @@ rg -n "annotation\\.(state|locking|visibility|config)|segmentation\\.|previewSeg
 See [Measurements, segmentations and viewport display](./6-display-layer.md)
 and the [tools API map](./3-api-map.md#display-measurement-and-segmentation-apis).
 
-- Use `display.forViewport(viewport)` for the current panel and
-  `display` for shared settings. Bind again when replacing the viewport.
-- Add each segmentation once. Choose representations, eyes, active
-  segmentation, styles and scope on the view.
+- Use `context.forViewport(viewport)` for scope, access, panel lists and
+  manual selection. Obtain a new binding after replacing a viewport.
+- Register each segmentation once. Set a shared style or eye on
+  `item.display` and a local override on `item.display.forViewport(viewport)`.
+  An eligible mask can display without being selected. Select the target
+  explicitly with `view.configure({ activeSegmentationId })`.
 - Replace annotation manager queries with `annotation.state` queries.
   Decide whether each 5.x lock was a user action or a read-only restriction.
 - Resolve `segmentation.getPreview(viewport)`. On a pending preview call
@@ -1374,9 +1369,9 @@ once more, with the list of
 
 **What can go wrong**
 
-- Slice first is on by default in 6.0. See
-  [Slice first is on by default](./2-rendering-changes.md#slice-first-is-on-by-default)
-  for what it changes, and `setSliceFirst(false)` turns it off.
+- Leave [texture selection](./2-rendering-changes.md#automatic-texture-selection)
+  at `'auto'` unless you need to request a specific texture. Verify the
+  resulting path with `viewport.getRenderPlan()`.
 - A next viewport of 5.x and one of 6.0 differ. A screen that was checked on
   5.x is checked again.
 - `setUseCPURendering()` marked the library as initialized, and

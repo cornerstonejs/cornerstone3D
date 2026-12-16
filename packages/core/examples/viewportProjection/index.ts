@@ -60,8 +60,8 @@ type Volume3DProjectionPatch = {
 };
 
 setTitleAndDescription(
-  'Viewport Projection Service',
-  'Shows how Planar Next and Volume 3D Next viewports expose projection snapshots and write compatible presentation changes through the shared projection service.'
+  'Viewport projection',
+  'Read a projection snapshot from a planar or 3D view and apply compatible framing changes.'
 );
 
 const content = document.getElementById('content');

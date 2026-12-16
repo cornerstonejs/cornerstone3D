@@ -8,6 +8,8 @@ import {
   isQueryObject,
   invalidateAnnotation,
 } from './annotationIndex';
+import { segmentationOf } from '../../display/evaluation';
+import type { Segmentation } from '../../types/SegmentationStateTypes';
 import { ensureContourOwner } from '../segmentationStore';
 import { isDrawing } from '../../display/drawing';
 import { navigateOnReplay } from './annotationEdit';
@@ -205,6 +207,9 @@ function insert(
 
   const ids = new Set<string>();
   const prepared: { annotation: Annotation; id: string; owner?: Entry }[] = [];
+  // The first real contour binds a source-free mask. Stage that choice so a
+  // later invalid item cannot change an empty mask during a failed import.
+  const frames = new Map<Segmentation, string>();
   for (const annotation of annotations) {
     const id = assertId(annotation.annotationUID ?? csUtils.uuidv4());
     if (ids.has(id) || annotationEntry(id) || getAnnotation(id)) {
@@ -232,6 +237,21 @@ function insert(
       metadata.FrameOfReferenceUID = enabled.FrameOfReferenceUID;
     const owner = ownerOf(annotation, options);
     if (owner === false) return [];
+    const frame = metadata.FrameOfReferenceUID;
+    if (frame && annotation.data?.segmentation && owner) {
+      const mask = segmentationOf(owner)?.data() as Segmentation;
+      if (mask) {
+        const contour = mask.representationData.Contour;
+        const bound =
+          frames.get(mask) ??
+          mask.source?.FrameOfReferenceUID ??
+          contour?.FrameOfReferenceUID;
+        if (bound && bound !== frame)
+          throw new Error('Contours must share one frame of reference');
+        if (!bound && mask.sourceRepresentation === 'Contour')
+          frames.set(mask, frame);
+      }
+    }
     prepared.push({ annotation, id, owner });
   }
   const pending = new Map(prepared.map((item) => [item.id, item]));
@@ -279,6 +299,11 @@ function insert(
       item.owner = ensureContourOwner(item.owner, segment.segmentIndex);
     }
   }
+  for (const [mask, frame] of frames) {
+    mask.source = { ...mask.source, FrameOfReferenceUID: frame };
+    if (mask.representationData.Contour)
+      mask.representationData.Contour.FrameOfReferenceUID = frame;
+  }
   for (const { annotation, id, owner } of ordered) {
     initializeHoles(annotation);
     annotation.annotationUID = id;
@@ -290,7 +315,8 @@ function insert(
     registerAnnotation(
       annotation,
       annotationEntry(annotation.parentAnnotationUID) ?? owner,
-      options.readOnly
+      options.readOnly,
+      options.visible
     );
   }
   if (
@@ -462,6 +488,7 @@ function removeAnnotation(
       : undefined;
   removeRecords([record]);
   if (memo) csUtils.HistoryMemo.DefaultHistoryMemo.push(memo);
+  else if (entry) retireActions([entry]);
   return true;
 }
 
@@ -500,7 +527,11 @@ function removeAnnotations(
         return rejectChange(result.reason, target, viewport);
     }
   }
+  const entries = records
+    .map((item) => annotationEntry(item.annotationUID))
+    .filter(Boolean);
   removeRecords(records);
+  retireActions(entries);
   return true;
 }
 

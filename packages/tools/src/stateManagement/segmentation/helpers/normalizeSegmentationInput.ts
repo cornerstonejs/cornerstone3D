@@ -58,7 +58,7 @@ function normalizeSegmentationInput(
     segmentationId,
     sourceRepresentation: type,
     collectionId: segmentationInput.collectionId ?? 'default',
-    source: segmentationInput.source,
+    source: segmentationInput.source && { ...segmentationInput.source },
     label: segmentationInput.label ?? null,
     fallbackLabel: segmentationInput.fallbackLabel ?? null,
     // No label from the creator means no name that a user chose.

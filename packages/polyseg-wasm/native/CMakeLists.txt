@@ -38,6 +38,8 @@ list(APPEND emscripten_link_options
   "-g0"
   "SHELL:-s EXPORT_NAME=ICRPolySegApp"
   "SHELL:-s ALLOW_MEMORY_GROWTH=1"
+  # A failed allocation must unwind to the worker. Never return address 0 to VTK.
+  "SHELL:-s ABORTING_MALLOC=1"
   "SHELL:-s MODULARIZE=1"
   "SHELL:-s USE_PTHREADS=0"
   "SHELL:-s WASM=1"
@@ -157,6 +159,11 @@ if(OPTIMIZE STREQUAL "BEST")
 endif()
 
 target_link_options(ICRPolySeg PUBLIC ${emscripten_link_options})
+
+# Re-link the same objects with a small heap for the allocation failure test.
+if(POLYSEG_LIMITED_HEAP)
+  target_link_options(ICRPolySeg PRIVATE "SHELL:-s MAXIMUM_MEMORY=33554432")
+endif()
 
 # -----------------------------------------------------------------------------
 # VTK modules initialization

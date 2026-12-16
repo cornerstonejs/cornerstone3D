@@ -171,7 +171,10 @@ export function generateRTSSFromAnnotations(
     number,
     ReturnType<typeof AnnotationToPointData.convert>
   >();
-  for (const annotation of annotations) {
+  const contours = segmentation
+    ? AnnotationToPointData.prepareContours(annotations)
+    : annotations;
+  for (const annotation of contours) {
     const owner = annotation.data.segmentation as ToolTypes.SegmentTarget;
     if (segmentation && !owner) {
       cs3dLogger.warn('Annotation is not a segmentation:', annotation);

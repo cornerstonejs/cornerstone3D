@@ -7,6 +7,7 @@
 #include <vtkPoints.h>
 #include <vtkPolyData.h>
 #include <cstring>
+#include <climits>
 
 // Polydata converters
 #include "vtkSegmentation.h"
@@ -36,8 +37,13 @@ vtkSmartPointer<vtkPolyData> createPlanarContoursPolyDataFromPoints(std::vector<
             return nullptr;
         pointId += count;
     }
+    if (static_cast<size_t>(pointId) * 3 != flatPoints.size() || numPoints.size() > INT_MAX - pointId)
+        return nullptr;
     roiContourPoints->SetNumberOfPoints(pointId);
-    std::memcpy(roiContourPoints->GetVoidPointer(0), flatPoints.data(), 3 * pointId * sizeof(float));
+    auto* coordinates = roiContourPoints->GetVoidPointer(0);
+    if (!coordinates)
+        return nullptr;
+    std::memcpy(coordinates, flatPoints.data(), flatPoints.size() * sizeof(float));
     roiContourCells->Use32BitStorage();
     if (!roiContourCells->ResizeExact(numPoints.size(), pointId + numPoints.size()))
         return nullptr;
@@ -80,9 +86,13 @@ vtkSmartPointer<vtkPolyData> createSurfaceFromPointsAndPolys(std::vector<float> 
     vtkSmartPointer<vtkPoints> surfacePoints = vtkSmartPointer<vtkPoints>::New();
     vtkSmartPointer<vtkCellArray> triangles = vtkSmartPointer<vtkCellArray>::New();
 
+    if (points.empty() || polys.empty() || points.size() % 3 || polys.size() % 4)
+        return nullptr;
     surfacePoints->SetNumberOfPoints(points.size() / 3);
-    if (!points.empty())
-        std::memcpy(surfacePoints->GetVoidPointer(0), points.data(), (points.size() / 3) * 3 * sizeof(float));
+    auto* coordinates = surfacePoints->GetVoidPointer(0);
+    if (!coordinates)
+        return nullptr;
+    std::memcpy(coordinates, points.data(), points.size() * sizeof(float));
 
     const vtkIdType size = polys.size() / 4;
     triangles->Use32BitStorage();
@@ -93,6 +103,8 @@ vtkSmartPointer<vtkPolyData> createSurfaceFromPointsAndPolys(std::vector<float> 
     const vtkIdType pointCount = surfacePoints->GetNumberOfPoints();
     for (vtkIdType t = 0; t < size; ++t)
     {
+        if (polys[4 * t] != 3)
+            return nullptr;
         offsets[t] = 3 * t;
         for (int k = 0; k < 3; ++k)
         {
@@ -123,7 +135,8 @@ static vtkSmartPointer<Target> convertSegment(vtkPolyData* source)
     vtkNew<Rule> rule;
     vtkNew<vtkSegment> segment;
     segment->AddRepresentation(rule->GetSourceRepresentationName(), source);
-    rule->Convert(segment);
+    if (!rule->Convert(segment))
+        return nullptr;
     return Target::SafeDownCast(segment->GetRepresentation(rule->GetTargetRepresentationName()));
 }
 

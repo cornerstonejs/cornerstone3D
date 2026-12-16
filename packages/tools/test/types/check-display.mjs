@@ -7,8 +7,28 @@ import ts from 'typescript';
 const files = new Map();
 let examples = 0;
 
-for (const name of ['6-display-layer.md', '7-display-migration.md']) {
-  const path = resolve('packages/docs/docs/migration-guides/6x', name);
+const guides = ['6-display-layer.md', '7-display-migration.md'];
+const concepts = [
+  'stateManagement',
+  'annotation/index',
+  'annotation/annotationGroups',
+  'annotation/annotationManager',
+  'annotation/config',
+  'annotation/locking',
+  'annotation/state',
+  'annotation/visibility',
+  'segmentation/index',
+  'segmentation/active',
+  'segmentation/config',
+  'segmentation/contour',
+  'segmentation/locking',
+  'segmentation/state',
+];
+
+for (const name of [...guides, ...concepts]) {
+  const path = guides.includes(name)
+    ? resolve('packages/docs/docs/migration-guides/6x', name)
+    : resolve('packages/docs/docs/concepts/cornerstone-tools', name + '.md');
   let inExample = false;
   const start = examples;
   const code = readFileSync(path, 'utf8')
@@ -32,6 +52,24 @@ for (const name of ['6-display-layer.md', '7-display-migration.md']) {
   declare const accepted: boolean;
   declare function smoothMask(mask: Uint8Array, dimensions: Types.Point3, signal: AbortSignal): Promise<Uint8Array>;
 `);
+  }
+  if (concepts.includes(name)) {
+    // Supply only the data and viewport instances assumed by these examples.
+    code.push(`
+  import type { Types } from '@cornerstonejs/core';
+  import type { Types as ToolTypes } from '@cornerstonejs/tools';
+  declare const viewport: Types.IViewport, volumeViewport3D: Types.IViewport;
+  declare const leftViewport: Types.IViewport, rightViewport: Types.IViewport;
+  declare const uid1: string, uid2: string, uid3: string, annotationUID: string;
+  declare const probeUID: string, FrameOfReferenceUID: string, sourceVolumeId: string;
+  declare const segmentationId: string, segmentIndex: number;
+  declare const contourSets: Types.ContourSetData[];
+`);
+    if (name === 'annotation/state') {
+      code.push(
+        'declare const record: ToolTypes.Annotation, records: ToolTypes.Annotation[];'
+      );
+    }
   }
   files.set(path + '.ts', code.join('\n'));
 }

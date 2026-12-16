@@ -28,7 +28,7 @@
       "cardinality": {
         "file": "input.ts",
         "line": "19",
-        "rule": "cancelInProgress: use display.forViewport(viewport).cancel() to cancel one interaction"
+        "rule": "cancelInProgress: use context.forViewport(viewport).cancel() to cancel one interaction"
       },
       "count": 1
     },
@@ -76,7 +76,7 @@
       "cardinality": {
         "file": "input.ts",
         "line": "8",
-        "rule": "cancelActiveOperation: use display.forViewport(viewport).cancel() to cancel one interaction"
+        "rule": "cancelActiveOperation: use context.forViewport(viewport).cancel() to cancel one interaction"
       },
       "count": 1
     },
@@ -84,7 +84,7 @@
       "cardinality": {
         "file": "input.ts",
         "line": "9",
-        "rule": "cancelInProgress: use display.forViewport(viewport).cancel() to cancel one interaction"
+        "rule": "cancelInProgress: use context.forViewport(viewport).cancel() to cancel one interaction"
       },
       "count": 1
     }

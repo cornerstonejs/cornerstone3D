@@ -359,9 +359,8 @@ describe('renderingEngine.resize(immediate, keepCamera) -- ', () => {
         expect(presentation.pan[0]).toBeCloseTo(0, 6);
         expect(presentation.pan[1]).toBeCloseTo(0, 6);
         expect(viewport.getCurrentImageId()).toBe(series.imageIds[3]);
-        expect([viewport.canvas.width, viewport.canvas.height]).toEqual([
-          250, 300,
-        ]);
+        const canvas = viewport.getCanvas();
+        expect([canvas.width, canvas.height]).toEqual([250, 300]);
       });
     });
   });

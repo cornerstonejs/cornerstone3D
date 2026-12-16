@@ -505,22 +505,68 @@ annotation.locking.setAnnotationLocked(uid, true);
 segmentation.activeSegmentation.setActiveSegmentation(viewport.id, maskId);
 ```
 
-After applying the mechanical changes **and** choosing a user lock manually,
-the viewer should use these calls.
+The active segmentation moves to the viewport controls. Choose the meaning
+of a lock and when the annotation first becomes visible. For an existing
+record and an undoable user lock the result is
 
 ```ts
-import { display, annotation } from '@cornerstonejs/tools';
-display.setVisible({ annotationUID: uid }, false);
-annotation.get(uid)?.lock();
-display.forViewport(viewport).configure({ activeSegmentationId: maskId });
+import { annotation, context } from '@cornerstonejs/tools';
+
+const length = annotation.get(uid);
+if (length) {
+  length.display.setVisible(false);
+  length.lock();
+}
+context.forViewport(viewport).configure({ activeSegmentationId: maskId });
 ```
 
-The step can move simple annotation eyes, colors, active segmentation,
-representation choices, known frame queries and literal segmentation
-inputs. Review element selectors, inherited visibility, styles that relied on
-replacement and all data protection decisions manually. Use
-`annotation.state.getAnnotations(query).length` to count stored records.
-For a pane-specific panel, start with `display.forViewport(viewport).list()`.
+For a choice made **before** import, pass `{ visible: false }` to
+`annotation.state.addAnnotation(record, options)`. Do not skip that choice
+when a live lookup returns `undefined`. Assignment to a stored eye or lock
+throws in strict mode. The migration reports these assignments.
+
+The step recognizes simple 5.x default styles, colors, active segmentation,
+representation choices, frame queries and literal segmentation inputs.
+Review element selectors, inherited visibility, replacement styles and data
+protection choices. Use `annotation.state.getAnnotations(query).length` to
+count stored records. For a viewport list use
+`context.forViewport(viewport).list('annotation')` and check `wouldDraw`
+for rendering.
+
+For an earlier 6.x beta, the step moves the tools export
+`display.forViewport(viewport)` to `context.forViewport(viewport)`.
+It preserves namespace and named imports, local aliases and other uses of
+`display`. It leaves an item's `display.forViewport(viewport)` alone.
+Simple literal targets move onto the live record. A local reset becomes
+`resetVisibility()`, `resetStyle()` or `resetRepresentation()`. A style patch
+merges fields. To replace an individual style, call `resetStyle()` and
+`setStyle(patch)` in the same `batch`. Use a batch over live objects for
+arrays, then inspect the batch result.
+
+For the earlier beta, `view.update` with compatible literal options becomes
+`view.configure`. A replacement with `view.set` becomes `view.restore` for
+compatible options and snapshots. A snapshot includes the identities of its
+items. Preserve those identities when editing the snapshot before restore.
+Review collection maps, scope, nullable resets and application wrappers
+manually. A call to `list('measurement')` becomes `list('annotation')`.
+Preview actions use `segmentation.getPreview(viewport)` and return false
+when the selected segmentation has no pending preview in that phase.
+Use a live viewport here. A pair of IDs is insufficient.
+
+- Use `annotation.setDefaultStyle` and `segmentation.setDefaultStyle` for
+  defaults. ToolGroup and collection style inheritance need a manual choice.
+- A segment display color changes rendering. To change the color in SEG
+  export, use `segmentation.updateSegment` with a stored color. Review
+  legacy palette writes and keep shared palettes in the application.
+- Set the eye to keep a row. To remove a row from the current presentation,
+  keep the complete exclusion list in the application and apply
+  `view.configure({ scope: { exclude } })`. Reapply the right list, including
+  an empty list, when the source changes.
+- Literal `useSliceRendering` flags are removed in recognized mask options.
+  Keep `smoothEdges`. A computed value, a spread or a side effect needs review.
+- Keep custom keyboard shortcuts. If the application handles Escape, call
+  `view.cancel()` there. Otherwise use one `hotkeys.bind` per viewer.
+
 Migrate legacy contour children with `annotation.state.importLegacyAnnotations`.
 Remove old `computeContourData` and `createAndAddContourSegmentationsFromClippedSurfaces`
 calls. Decide whether to keep just the geometry or explicitly store copies.

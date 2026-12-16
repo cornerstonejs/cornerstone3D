@@ -1,16 +1,8 @@
 import { Enums, type Types } from '@cornerstonejs/core';
-import {
-  canRenderVolumeViewportLabelmapAsImage,
-  isSliceRenderingEnabled,
-} from './labelmapImageMapperSupport';
-
 export type ViewportLabelmapRenderMode = 'image' | 'volume' | 'unsupported';
 
 export default function getViewportLabelmapRenderMode(
-  viewport: Types.IViewport,
-  options?: {
-    useSliceRendering?: boolean;
-  }
+  viewport: Types.IViewport
 ): ViewportLabelmapRenderMode {
   const compatibilityViewport = viewport as Types.IViewport & {
     getCurrentImageId?: () => string;
@@ -18,12 +10,6 @@ export default function getViewportLabelmapRenderMode(
     getVolumeId?: () => string | undefined;
     type?: string;
   };
-  const useSliceRendering = isSliceRenderingEnabled(options);
-
-  if (useSliceRendering && canRenderVolumeViewportLabelmapAsImage(viewport)) {
-    return 'image';
-  }
-
   const contentMode = viewport.getCurrentMode?.();
 
   if (contentMode === 'volume') {

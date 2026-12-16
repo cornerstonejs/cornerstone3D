@@ -78,6 +78,7 @@ export interface BaseAppearanceProps {
 export type LoadedData<TData extends object = object> = {
   id: DisplaySetId;
   type: LogicalDataType;
+  reference?: ViewportDataReference;
 } & TData;
 
 /**
@@ -250,7 +251,9 @@ export interface ViewportController<
    * `Viewport.getDisplaySets()` shape so code can read mounted display sets
    * uniformly across the viewport families.
    */
-  getDisplaySets(): Array<{ displaySetId: DisplaySetId; options?: unknown }>;
+  getDisplaySets(options?: {
+    includeSegmentations?: boolean;
+  }): Array<{ displaySetId: DisplaySetId; options?: unknown }>;
   removeDisplaySet(displaySetId: DisplaySetId): void;
 
   setViewState(viewState: Partial<TViewState>): void;

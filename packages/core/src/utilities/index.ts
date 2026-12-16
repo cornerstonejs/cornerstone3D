@@ -65,7 +65,7 @@ import isPTPrescaledWithSUV from './isPTPrescaledWithSUV';
 import sortImageIdsAndGetSpacing from './sortImageIdsAndGetSpacing';
 import makeVolumeMetadata from './makeVolumeMetadata';
 import genericMetadataProvider from './genericMetadataProvider';
-import { isValidVolume } from './isValidVolume';
+import { isValidVolume, isRegularVolumeGrid } from './isValidVolume';
 import { updateVTKImageDataWithCornerstoneImage } from './updateVTKImageDataWithCornerstoneImage';
 import ProgressiveIterator from './ProgressiveIterator';
 import decimate from './decimate';
@@ -310,6 +310,7 @@ export {
   sortImageIdsAndGetSpacing,
   makeVolumeMetadata,
   isValidVolume,
+  isRegularVolumeGrid,
   genericMetadataProvider,
   isVideoTransferSyntax,
   HistoryMemo,

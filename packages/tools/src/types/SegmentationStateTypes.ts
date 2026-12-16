@@ -101,7 +101,6 @@ export type LabelmapRenderingConfig = {
   ofun?: vtkPiecewiseFunction;
   // segmentation blend mode if desired
   blendMode?: coreEnums.BlendModes;
-  useSliceRendering?: boolean;
 };
 
 export type ContourRenderingConfig = {};
@@ -163,6 +162,8 @@ type SegmentationOptions = {
 };
 
 export type SegmentationPublicInput = SegmentationOptions & {
+  /** Initial shared eye. Not a property on the stored segmentation. */
+  visible?: boolean;
   segmentationId: string;
   representation: {
     type: Enums.SegmentationRepresentations;

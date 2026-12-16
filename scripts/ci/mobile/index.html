@@ -1,0 +1,32 @@
+<!doctype html>
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Cornerstone mobile smoke</title>
+<style>
+  body {
+    margin: 0;
+  }
+  #progress {
+    position: fixed;
+    bottom: 0;
+    z-index: 9999;
+    pointer-events: none;
+    color: white;
+    background: black;
+    font: 12px monospace;
+  }
+</style>
+<output id="progress">Loading</output>
+<script>
+  addEventListener(
+    'error',
+    (event) => {
+      const progress = document.getElementById('progress');
+      if (!window.mobileSmoke)
+        progress.textContent = String(
+          event.message || 'module load error'
+        ).slice(0, 60);
+    },
+    true
+  );
+</script>
+<script type="module" src="./main.js"></script>

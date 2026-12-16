@@ -218,6 +218,9 @@ async function updateViewport() {
   ]);
 
   activeViewport = viewport;
+  cornerstoneTools.context
+    .forViewport(viewport)
+    .configure({ activeSegmentationId: segmentationId });
 }
 
 async function createAndLoadData() {

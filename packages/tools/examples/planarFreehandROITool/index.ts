@@ -107,16 +107,16 @@ createInfoSection(content, { title: 'Editing' })
   .closeNestedSection();
 
 createInfoSection(content, {
-  title:
-    'Setting an open annotation to join the endpoints and draw the longest line from the midpoint to the contour (for horseshoe shaped contours, e.g. in Cardiac workflows) (In the future this should likely be pulled out to its own tool)',
+  title: 'U-Shape Mode for open contours',
 })
-  .addInstruction('Draw an open contour as a horseshow shape.')
+  .addInstruction('Draw an open U-shaped contour and select it.')
   .addInstruction(
-    'With the open contour selected, click the "Render selected open contour with joined ends and midpoint line" button.'
+    'In U-Shape Mode, choose lineSegment to connect the endpoints with a dotted line.'
   )
   .addInstruction(
-    'The two open ends will be drawn with a dotted line, and the midpoint of the line to the tip of the horseshoe shall be calculated and displayed.'
-  );
+    'Choose farthestT to draw from the midpoint to the farthest point on the contour, or orthogonalT for a perpendicular line.'
+  )
+  .addInstruction('Choose none to hide the guide lines.');
 
 addUShapeModeDropdownToToolbar({
   toolGroupId,

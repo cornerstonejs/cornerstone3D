@@ -28,7 +28,7 @@ import {
   scheduleCpuSliceRestWork,
 } from '../src/RenderingEngine/Viewports/Planar/planarCpuSliceRest';
 
-const DIMENSIONS = [128, 96, 60];
+const DIMENSIONS = [192, 96, 80];
 
 /** A volume of real voxels with values that change from voxel to voxel. */
 function createVolume(ArrayType = Int16Array) {
@@ -172,7 +172,6 @@ describe('a slab sampled in steps', () => {
         InterpolationType.LINEAR,
         10
       ),
-      stepSlabByVoxels: true,
     };
     const screen = getScreenSliceGeometry({
       camera,
@@ -374,12 +373,16 @@ describe('a slab sampled in steps', () => {
 
   it('says a slab is too large and shows a coarse slab of it within the limit, never the plain slice', () => {
     const volume = createVolume();
-    const sampler = new PlanarSliceSampler({ sampleSlabsInSteps: true });
+    const sampler = new PlanarSliceSampler({
+      sampleSlabsInSteps: true,
+      maxSlabSamples: 1_200_000,
+    });
     const inputs = slabInputs(
       BlendModes.MAXIMUM_INTENSITY_BLEND,
       InterpolationType.NEAREST,
       20000
     );
+
     const first = sampler.sample(volume, CAMERAS.axial, inputs);
 
     expect(first.sampledFor.slab).toEqual(inputs.slab);

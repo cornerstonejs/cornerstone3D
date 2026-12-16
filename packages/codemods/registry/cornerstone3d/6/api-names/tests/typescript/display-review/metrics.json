@@ -28,7 +28,7 @@
       "cardinality": {
         "file": "input.ts",
         "line": "13",
-        "rule": "Events.SEGMENTATION_REPRESENTATION_MODIFIED: subscribe to display.forViewport(viewport) and read the current rows. Use DISPLAY_MODIFIED for settings changes"
+        "rule": "Events.SEGMENTATION_REPRESENTATION_MODIFIED: subscribe to context.forViewport(viewport) and read the current rows. Use DISPLAY_MODIFIED for settings changes"
       },
       "count": 1
     },

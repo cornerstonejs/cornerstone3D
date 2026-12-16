@@ -143,6 +143,10 @@ jobs:
             mode: next
             run_args: '--next --project=chromium'
             collect_coverage: false
+          - node-version: 24.22.2
+            mode: cpu-smoke
+            run_args: '--cpu --project=chromium --grep=\b(basicPlanar|volumeVoiSigmoid|labelmapsegmentationtools)[.]spec[.]ts'
+            collect_coverage: false
     name: Playwright (${{ matrix.mode }})
     steps:
       # Actions are pinned to a commit SHA, not a tag: this job runs on a

@@ -30,8 +30,8 @@ const toolGroupId = 'toolGroup';
 
 // ======== Set up page ======== //
 setTitleAndDescription(
-  'Web Color Images',
-  'Demonstrates how to render a web color image in JPG or PNG format in a StackViewport'
+  'Web color images',
+  'Display color images from JPEG or PNG files.'
 );
 
 const content = document.getElementById('content');
@@ -42,7 +42,7 @@ element1.style.width = '512px';
 element1.style.height = '512px';
 
 const paraElement = document.createElement('p');
-const paraText = document.createTextNode('volume viewport');
+const paraText = document.createTextNode('Reconstructed views');
 paraElement.appendChild(paraText);
 
 const rowElement = document.createElement('div');

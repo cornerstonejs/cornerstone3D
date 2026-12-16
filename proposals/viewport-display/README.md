@@ -1,29 +1,17 @@
 # Viewport display, collections and scope
 
-Start with the [Cornerstone3D 6.0 display API](display-api.md).
-Compare the [library defaults](display-api.md#default-scope) with the
-[OHIF PET/CT settings](display-api.md#ohif-petct-comparison).
-The [batch API](batch-api.md) covers changes to several items or panes
-and explains why edit and display calls stay separate.
-The [contour decision](contour-holes.md) shows how one annotation owns
-its holes and how to import drawings that used child annotations.
-The [decision audit](review-decisions.md#decision-audit) summarizes
-the agreed behavior. See the [full log](review-decisions.md#review-findings)
-for the evidence behind each finding.
+For the current API, start with the [6.0 display guide](../../packages/docs/docs/migration-guides/6x/6-display-layer.md).
+For a 5.x application, use the [migration guide](../../packages/docs/docs/migration-guides/6x/7-display-migration.md)
+and [codemods](../../packages/codemods/README.md). The
+[two-pane example](../../packages/tools/examples/viewportDisplay) shows how to
+choose distinct phases of the same data.
 
-Use the [migration guide](../../packages/docs/docs/migration-guides/6x/6-display-layer.md)
-and the [two-pane example](../../packages/tools/examples/viewportDisplay)
-to try the current code. For the integrated build, see the
-[performance comparisons](performance-integration.md) and
-[mobile rendering checks](mobile.md). The mobile report includes a
-[CI smoke test proposal](mobile.md#proposed-mobile-ci-smoke-test).
-See [test results](verification.md), [earlier measurements](measurements.md)
-and the [OHIF integration plan](ohif-plan.md).
-The [earlier design](design.md) describes the reviewed commit.
+The [decision record](review-decisions.md) explains changes in the
+[test inventory](../../v6-test-parity.tsv) and maps
+[released 5.x fixes](review-decisions.md#reg-01-decision) to their 6.0 checks.
 
-The files below record the original 6.0 proposal against Cornerstone3D
-`ebf87e893` and OHIF `db5a0c3e53`. They preserve the workflow analysis
-and earlier decisions. The review log takes precedence over those earlier decisions.
+The original proposal below describes the design at `ebf87e893` and OHIF
+`db5a0c3e5`. Its APIs and work plan are historical.
 
 ## Design history
 
@@ -48,12 +36,6 @@ cd undo-model-v36
 node --experimental-strip-types --no-warnings run.ts
 ```
 
-The independent lock rules pass 1,273 checks. Run with `INDEPENDENT_LOCKS=0` to replay the original 1,287. The model retains historical function names. The public API and the executable migration examples live in the library.
-
-## What to know before reading
-
-- Section 8 of the proposal describes the status when it was written.
-- "5.x" means the released line (5.29.5 when this was written). "The 6.0 branch" means this branch. They differ in places, and the documents say which one they mean.
-- The plan cites the proposal by line number in some rows. Those numbers were taken before the proposal's last rewrite, so use the section they name, not the line.
-- Some files name folders of the machine they were written on (`plan/scratch/...`, `~/cs6-api-backup/...`). Those hold working files that are not in this folder.
-- [Branch API choices](design.md#public-api-choices) covers the questions at the end of `cut-decisions.md`.
+The independent lock rules exercise 1,273 checks. Use `INDEPENDENT_LOCKS=0`
+to replay the original 1,287 checks. This model tests the design. The
+[tools tests](../../packages/tools/test) exercise the implementation.

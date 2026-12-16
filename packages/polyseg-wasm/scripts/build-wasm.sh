@@ -7,14 +7,15 @@ image=kitware/vtk-wasm@sha256:384971be5bef2f224d259b40eb32433e94003cc360940bbffb
 case "${1:-}" in
   "") output=src/generated; profile=OFF ;;
   --profile) output=build/profile; profile=ON ;;
-  *) echo 'Usage: build-wasm.sh [--profile]' >&2; exit 2 ;;
+  --verify) output=build/verify; profile=OFF ;;
+  *) echo 'Usage: build-wasm.sh [--profile|--verify]' >&2; exit 2 ;;
 esac
 mkdir -p "$output"
 
 docker run --rm --platform linux/amd64 --network none \
   --mount "type=bind,src=$PWD/native,dst=/polyseg/src,readonly" \
   --mount "type=bind,src=$PWD/$output,dst=/out" \
-  -e "POLYSEG_PROFILE=$profile" \
+  -e "POLYSEG_PROFILE=$profile" -e "POLYSEG_MODE=${1:-}" \
   "$image" sh -ec '
     cmake -G Ninja -S /polyseg/src -B /polyseg/build \
       -DCMAKE_TOOLCHAIN_FILE="$CMAKE_TOOLCHAIN_FILE" \
@@ -23,5 +24,16 @@ docker run --rm --platform linux/amd64 --network none \
       -DPOLYSEG_PROFILE="$POLYSEG_PROFILE"
     cmake --build /polyseg/build --parallel 4
     cp /polyseg/build/ICRPolySeg.js /polyseg/build/ICRPolySeg.wasm /out/
+    if [ "$POLYSEG_MODE" = "--verify" ]; then
+      cmake -S /polyseg/src -B /polyseg/build -DPOLYSEG_LIMITED_HEAP=ON
+      cmake --build /polyseg/build --parallel 4
+      cp /polyseg/build/ICRPolySeg.js /out/limited.mjs
+      cp /polyseg/build/ICRPolySeg.wasm /out/limited.wasm
+    fi
     chmod 644 /out/ICRPolySeg.js /out/ICRPolySeg.wasm
   '
+if [ "${1:-}" = "--verify" ]; then
+  cmp src/generated/ICRPolySeg.js "$output/ICRPolySeg.js"
+  cmp src/generated/ICRPolySeg.wasm "$output/ICRPolySeg.wasm"
+  node scripts/test-memory-limit.mjs
+fi

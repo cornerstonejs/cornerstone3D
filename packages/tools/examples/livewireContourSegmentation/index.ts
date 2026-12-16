@@ -101,10 +101,10 @@ const stackViewportElement = createViewportElement('axial-element');
 const volumeCoronalViewportElement = createViewportElement('coronal-element');
 const volumeSagittalViewportElement = createViewportElement('sagittal-element');
 
+cornerstoneTools.hotkeys.bind(content);
+
 createInfoSection(content)
-  .addInstruction(
-    'Viewports: Axial (Stack), Coronal (Volume), Sagittal (Volume)'
-  )
+  .addInstruction('Axial, coronal and sagittal views')
   .addInstruction('Left click to use the livewire tool')
   .addInstruction('Middle click to use the pan tool')
   .addInstruction('Right click to use the zoom tool')
@@ -125,15 +125,18 @@ addToggleButtonToToolbar({
   onClick: function (toggle) {
     const segmentsVisibility = getSegmentsVisibilityState();
 
-    cornerstoneTools.display
-      .forViewport({ renderingEngineId, viewportId: viewportIds[0] })
-      .setVisible({ segmentationId }, !toggle);
-    cornerstoneTools.display
-      .forViewport({ renderingEngineId, viewportId: viewportIds[1] })
-      .setVisible({ segmentationId }, !toggle);
-    cornerstoneTools.display
-      .forViewport({ renderingEngineId, viewportId: viewportIds[2] })
-      .setVisible({ segmentationId }, !toggle);
+    cornerstoneTools.segmentation
+      .get(segmentationId)
+      .display.forViewport({ renderingEngineId, viewportId: viewportIds[0] })
+      .setVisible(!toggle);
+    cornerstoneTools.segmentation
+      .get(segmentationId)
+      .display.forViewport({ renderingEngineId, viewportId: viewportIds[1] })
+      .setVisible(!toggle);
+    cornerstoneTools.segmentation
+      .get(segmentationId)
+      .display.forViewport({ renderingEngineId, viewportId: viewportIds[2] })
+      .setVisible(!toggle);
 
     segmentsVisibility.fill(!toggle);
   },
@@ -145,24 +148,21 @@ addButtonToToolbar({
     const segmentsVisibility = getSegmentsVisibilityState();
     const visible = !segmentsVisibility[activeSegmentIndex];
 
-    cornerstoneTools.display
-      .forViewport({ renderingEngineId, viewportId: viewportIds[0] })
-      .setVisible(
-        { segmentationId, segmentIndex: activeSegmentIndex },
-        visible
-      );
-    cornerstoneTools.display
-      .forViewport({ renderingEngineId, viewportId: viewportIds[1] })
-      .setVisible(
-        { segmentationId, segmentIndex: activeSegmentIndex },
-        visible
-      );
-    cornerstoneTools.display
-      .forViewport({ renderingEngineId, viewportId: viewportIds[2] })
-      .setVisible(
-        { segmentationId, segmentIndex: activeSegmentIndex },
-        visible
-      );
+    cornerstoneTools.segmentation
+      .get(segmentationId)
+      .segment(activeSegmentIndex)
+      .display.forViewport({ renderingEngineId, viewportId: viewportIds[0] })
+      .setVisible(visible);
+    cornerstoneTools.segmentation
+      .get(segmentationId)
+      .segment(activeSegmentIndex)
+      .display.forViewport({ renderingEngineId, viewportId: viewportIds[1] })
+      .setVisible(visible);
+    cornerstoneTools.segmentation
+      .get(segmentationId)
+      .segment(activeSegmentIndex)
+      .display.forViewport({ renderingEngineId, viewportId: viewportIds[2] })
+      .setVisible(visible);
 
     segmentsVisibility[activeSegmentIndex] = visible;
   },
@@ -234,18 +234,18 @@ function getSegmentsVisibilityState() {
 }
 
 function updateSegmentationConfig(config) {
-  const style = cornerstoneTools.display.getStyle(
-    { segmentationId },
-    csToolsEnums.SegmentationRepresentations.Contour
-  );
+  const style = cornerstoneTools.segmentation
+    .get(segmentationId)
+    .display.getStyle(csToolsEnums.SegmentationRepresentations.Contour);
 
   const mergedConfig = { ...style, ...config };
 
-  cornerstoneTools.display.setStyle(
-    { segmentationId },
-    mergedConfig,
-    csToolsEnums.SegmentationRepresentations.Contour
-  );
+  cornerstoneTools.segmentation
+    .get(segmentationId)
+    .display.setStyle(
+      mergedConfig,
+      csToolsEnums.SegmentationRepresentations.Contour
+    );
 }
 
 /**
@@ -422,6 +422,11 @@ async function run() {
   ]);
 
   updateActiveSegmentIndex(1);
+  for (const viewport of renderingEngine.getViewports()) {
+    cornerstoneTools.context
+      .forViewport(viewport)
+      .configure({ activeSegmentationId: segmentationId });
+  }
 }
 
 run();

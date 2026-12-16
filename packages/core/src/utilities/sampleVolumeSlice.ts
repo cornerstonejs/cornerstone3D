@@ -19,7 +19,11 @@ import {
   NEAREST_VOXEL_TIE_EPSILON,
   SOURCE_SLICE_INDEX_TOLERANCE,
 } from '../RenderingEngine/Viewports/Planar/planarCPUVolumeSamplingUtils';
-import { mapBlendModeToSlabType } from '../RenderingEngine/Viewports/Planar/planarVolumeSliceBlendMode';
+import { getSlabSampleOffsets, getSlabStep } from './slabSampling';
+import {
+  mapBlendModeToSlabType,
+  resolveSlabThickness,
+} from '../RenderingEngine/Viewports/Planar/planarVolumeSliceBlendMode';
 import type { IImageVolume, PixelDataTypedArray, Point3 } from '../types';
 import sampleVolumeGrid, {
   getFrameArray,
@@ -37,15 +41,7 @@ type VolumeSliceSlab = {
   thickness: number;
   /** MAXIMUM_INTENSITY_BLEND, MINIMUM_INTENSITY_BLEND or AVERAGE_INTENSITY_BLEND. */
   blendMode: BlendModes;
-  /**
-   * The distance in mm between two samples along the normal. When it is set,
-   * the samples lie evenly at 0, +-sampleSpacing, +-2 sampleSpacing and so on,
-   * as far from the plane as the samples of the GPU volume path reach (about
-   * the thickness on each side), and the samples that lie outside the volume
-   * for every pixel are not taken (`getEvenSlabOffsets`). When it is not set,
-   * the samples lie where the vtk.js image reslice mapper takes them, so that
-   * the picture is that of the GPU volume path (`getSlabSampleOffsets`).
-   */
+  /** Optional finer spacing in mm. The index transform bounds the step. */
   sampleSpacing?: number;
 };
 
@@ -259,54 +255,22 @@ function getSliceGrid(
   const columnStep = snapToWholeIndex(indexStep(xDirection, spacing[0]));
   const rowStep = snapToWholeIndex(indexStep(yDirection, spacing[1]));
 
+  const normalStep = snapToWholeIndex(indexStep(zDirection, 1));
+  const axis = getStepAxis(normalStep);
+  if (
+    axis >= 0 &&
+    Math.abs(Math.abs(normalStep[axis]) * volume.spacing[axis] - 1) < 1e-7
+  ) {
+    // Undo Float32 storage noise of a cardinal inverse transform before
+    // evaluating a fractional endpoint. Preserve non-orthogonal transforms.
+    normalStep[axis] = Math.sign(normalStep[axis]) / volume.spacing[axis];
+  }
   return {
     startIndex: snapStraightCutToSlice(startIndex, columnStep, rowStep),
     columnStep,
     rowStep,
-    normalStep: indexStep(zDirection, 1),
+    normalStep,
   };
-}
-
-/**
- * Returns the distances from the slice plane, along the normal, at which the
- * vtk.js image reslice mapper samples a slab, for a pixel whose samples all
- * lie in the volume. The list starts with 0, the sample on the plane.
- *
- * The mapper steps by half the smallest voxel spacing. Its step counter grows
- * by one for each sample it takes, two per step, so the samples lie at odd
- * multiples of the step (1, 3, 5, ...) while the distance it counts grows by
- * one step only. When that distance passes half the thickness it takes a last
- * pair of samples at exactly half the thickness and stops. These are the
- * positions of vtk.js 36, reproduced here so that both paths show the same
- * picture. A slab no thicker than the smallest voxel spacing gives only the
- * sample on the plane.
- */
-function getSlabSampleOffsets(
-  volume: IImageVolume,
-  thickness: number
-): number[] {
-  const offsets = [0];
-  const halfThickness = thickness / 2;
-  const step = Math.min(...volume.spacing) / 2;
-
-  if (!(halfThickness > step) || !(step > 0)) {
-    return offsets;
-  }
-
-  let sampleCount = 1;
-  let distance = step;
-
-  while (distance < halfThickness) {
-    distance += step;
-
-    const offset =
-      distance > halfThickness ? halfThickness : sampleCount * step;
-
-    offsets.push(-offset, offset);
-    sampleCount += 2;
-  }
-
-  return offsets;
 }
 
 /**
@@ -336,82 +300,6 @@ function getStraightSlabAxis(
     Math.abs(rowStep[axis]) * Math.max(0, height - 1);
 
   return drift <= STRAIGHT_SLAB_EPSILON ? axis : -1;
-}
-
-/**
- * Returns the slab offsets of a straight cut (see getStraightSlabAxis), as
- * the shader of the vtk.js image reslice mapper (vtk.js 36,
- * getSlabSampleLoopLines) takes them for a pixel inside the volume. Every
- * such pixel takes the same samples, so one pass along the normal gives them.
- *
- * The shader starts with the sample on the plane and a counter of 1, and
- * steps by half the smallest voxel spacing. Each turn of its loop adds one
- * step to the distance it counts and tests a pair of positions, the counter
- * times the step on the negative side of the normal first, then on the
- * positive side, both with the counter of the start of the turn. A position
- * inside the volume is sampled and adds 1 to the counter; a position outside
- * is left out and adds nothing, so near a face of the volume the later
- * samples lie closer together than deep inside. When the counted distance
- * passes half the thickness, the last pair lies at exactly half the
- * thickness. The loop stops there, or once a position outside the volume has
- * been seen on both sides before that last pair. A position is inside when
- * its texture coordinate lies from 0 to 1, that is a voxel index from -0.5
- * to the size minus 0.5, both included, up to WHOLE_INDEX_EPSILON for the
- * rounding of the index.
- *
- * For a slab that stays inside the volume these are the offsets of
- * getSlabSampleOffsets, in the same order.
- */
-function getStraightCutSlabOffsets(
-  volume: IImageVolume,
-  grid: SliceGrid,
-  axis: number,
-  thickness: number
-): number[] {
-  const offsets = [0];
-  const halfThickness = thickness / 2;
-  const step = Math.min(...volume.spacing) / 2;
-
-  if (!(halfThickness > step) || !(step > 0)) {
-    return offsets;
-  }
-
-  const start = grid.startIndex[axis];
-  const indexPerMillimetre = grid.normalStep[axis];
-  const lowest = -0.5 - WHOLE_INDEX_EPSILON;
-  const highest = volume.dimensions[axis] - 0.5 + WHOLE_INDEX_EPSILON;
-  const isInside = (offset: number) => {
-    const coordinate = start + offset * indexPerMillimetre;
-
-    return coordinate >= lowest && coordinate <= highest;
-  };
-  let sampleCount = 1;
-  let distance = step;
-  let negativeExited = false;
-  let positiveExited = false;
-
-  while (distance < halfThickness && !(negativeExited && positiveExited)) {
-    distance += step;
-
-    const atBoundary = distance > halfThickness;
-    const offset = atBoundary ? halfThickness : sampleCount * step;
-
-    if (isInside(-offset)) {
-      offsets.push(-offset);
-      sampleCount++;
-    } else if (!atBoundary) {
-      negativeExited = true;
-    }
-
-    if (isInside(offset)) {
-      offsets.push(offset);
-      sampleCount++;
-    } else if (!atBoundary) {
-      positiveExited = true;
-    }
-  }
-
-  return offsets;
 }
 
 /**
@@ -460,43 +348,7 @@ function getLayerReach(
   return { low, high };
 }
 
-/**
- * Returns the slab offsets of an oblique cut: those of getSlabSampleOffsets,
- * without the layers that cannot reach the volume for any pixel (see
- * getLayerReach), which would give no sample. So a slab far thicker than the
- * volume costs the layers that cut the volume only. Half the thickness is
- * first limited to the farthest reach plus two steps, so the list is never
- * made in proportion to an absurd thickness: up to there the list is that of
- * the full thickness, and the offsets that the limit changes or drops all lie
- * beyond the reach.
- */
-function getObliqueSlabOffsets(
-  volume: IImageVolume,
-  grid: SliceGrid,
-  thickness: number
-): number[] {
-  const reach = getLayerReach(volume, grid);
-
-  if (!reach) {
-    return getSlabSampleOffsets(volume, thickness);
-  }
-
-  const step = Math.min(...volume.spacing) / 2;
-  const farthest = Math.max(-reach.low, reach.high, 0);
-  const halfThickness = Math.min(thickness / 2, farthest + 2 * step);
-
-  return getSlabSampleOffsets(volume, 2 * halfThickness).filter(
-    (offset, index) =>
-      index === 0 || (offset >= reach.low && offset <= reach.high)
-  );
-}
-
-/**
- * Returns the range of layer offsets of a straight cut (see
- * getStraightSlabAxis) whose layer lies inside the volume, by the rule of
- * getStraightCutSlabOffsets: a voxel index on the slab axis from -0.5 to the
- * size minus 0.5, both included, up to WHOLE_INDEX_EPSILON.
- */
+/** Range in mm which has a valid voxel along an axis-aligned ray. */
 function getStraightLayerReach(
   volume: IImageVolume,
   grid: SliceGrid,
@@ -515,181 +367,6 @@ function getStraightLayerReach(
   };
 }
 
-/** The most reaches that getEvenSlabReach keeps. */
-const MAX_KEPT_SLAB_REACHES = 32;
-
-/** The reaches of getEvenSlabReach, by smallest voxel spacing and thickness. */
-const slabReaches = new Map<string, number>();
-
-/**
- * The farthest distance from the plane that a slab with an even sample
- * spacing reaches: as far as the samples of the vtk.js image reslice mapper
- * reach for this volume and thickness (getSlabSampleOffsets), about the
- * thickness on each side, so the slab covers the slab of the GPU volume path.
- * The walk of the mapper takes the thickness divided by the smallest spacing
- * steps, so each reach is kept for the next band of a slab sampled in steps.
- */
-function getEvenSlabReach(volume: IImageVolume, thickness: number): number {
-  const key = `${Math.min(...volume.spacing)}:${thickness}`;
-  const kept = slabReaches.get(key);
-
-  if (kept !== undefined) {
-    return kept;
-  }
-
-  const reach = getSlabSampleOffsets(volume, thickness).reduce(
-    (farthest, offset) => Math.max(farthest, Math.abs(offset)),
-    0
-  );
-
-  if (slabReaches.size >= MAX_KEPT_SLAB_REACHES) {
-    slabReaches.clear();
-  }
-
-  slabReaches.set(key, reach);
-
-  return reach;
-}
-
-/**
- * The distances from the plane of the even samples of a slab on one side,
- * before the volume leaves any out: the whole multiples of the spacing below
- * the reach of the mapper (getEvenSlabReach), then the reach itself, where
- * the mapper takes its farthest sample. A slab whose reach is 0 has none.
- */
-function getEvenSlabDistances(
-  volume: IImageVolume,
-  thickness: number,
-  sampleSpacing: number
-): number[] {
-  const reach = getEvenSlabReach(volume, thickness);
-
-  if (!(sampleSpacing > 0) || !(reach > 0)) {
-    return [];
-  }
-
-  const distances = [];
-
-  for (
-    let step = 1;
-    step * sampleSpacing < reach - WHOLE_INDEX_EPSILON;
-    step++
-  ) {
-    distances.push(step * sampleSpacing);
-  }
-
-  distances.push(reach);
-
-  return distances;
-}
-
-/**
- * Returns the number of samples along the normal of a slab with an even
- * sample spacing in a volume deeper than the slab (getEvenSlabOffsets
- * without the layers that miss the volume): the sample on the plane and a
- * pair for each distance of getEvenSlabDistances.
- */
-function getEvenSlabSampleCount(
-  volume: IImageVolume,
-  thickness: number,
-  sampleSpacing: number
-): number {
-  return 1 + 2 * getEvenSlabDistances(volume, thickness, sampleSpacing).length;
-}
-
-/**
- * The sample spacing along the normal of a slab that steps by the voxels
- * (`VolumeSliceSlab.sampleSpacing`): the voxel spacing along the normal
- * (`spacingAlongNormal`), when its even samples are fewer than the samples of
- * the vtk.js image reslice mapper (`getSlabSampleOffsets`), else undefined,
- * for the positions of the mapper. The even samples reach as far as the
- * mapper's. A slab of a plane of the voxel grid then reads the voxels
- * themselves: the samples lie on voxel centres, one per voxel along the
- * normal, apart from the farthest pair. That holds also where the spacing
- * along the normal is the smallest spacing, where the mapper would take every
- * sample halfway between two voxels.
- */
-function getVoxelStepSlabSpacing(
-  volume: IImageVolume,
-  thickness: number,
-  spacingAlongNormal: number
-): number | undefined {
-  if (!(spacingAlongNormal > 0)) {
-    return;
-  }
-
-  return getEvenSlabSampleCount(volume, thickness, spacingAlongNormal) <
-    getSlabSampleOffsets(volume, thickness).length
-    ? spacingAlongNormal
-    : undefined;
-}
-
-/**
- * Returns the offsets of a slab whose samples lie evenly along the normal
- * (`VolumeSliceSlab.sampleSpacing`): 0, then the pairs -k and +k times the
- * spacing below the reach of the samples of the vtk.js mapper, then the pair
- * at that reach (getEvenSlabDistances). The mapper takes its samples half the
- * smallest voxel spacing apart at odd multiples, the smallest spacing apart
- * on each side, so with the voxel spacing along the normal these are fewer
- * by the ratio of the two spacings. A plane of a planar volume view sits on a
- * slice centre, so along an axis of the volume the multiples lie on voxel
- * centres, and the last pair takes the part of the next layer that the
- * mapper's farthest sample takes. A sample of the mapper between two voxel
- * centres lies between their values, so a nearest maximum or minimum of these
- * samples is the one of the mapper, and a linear maximum keeps each voxel
- * peak that the mapper misses by up to the share of its neighbour (a minimum
- * the other way round). A layer that lies outside the volume for
- * every pixel is left out, as sampleVolumeSlice leaves out a sample outside
- * the volume (straight cut: getStraightLayerReach; any other cut:
- * getLayerReach), so a slab thicker than the volume costs only the layers
- * that cut it.
- */
-function getEvenSlabOffsets(
-  volume: IImageVolume,
-  grid: SliceGrid,
-  axis: number,
-  thickness: number,
-  sampleSpacing: number
-): number[] {
-  const offsets = [0];
-  const distances = getEvenSlabDistances(volume, thickness, sampleSpacing);
-
-  if (!distances.length) {
-    return offsets;
-  }
-
-  const layerReach =
-    axis >= 0
-      ? getStraightLayerReach(volume, grid, axis)
-      : getLayerReach(volume, grid);
-  const low = layerReach?.low ?? -Infinity;
-  const high = layerReach?.high ?? Infinity;
-
-  for (const distance of distances) {
-    if (-distance < low && distance > high) {
-      break;
-    }
-
-    if (-distance >= low) {
-      offsets.push(-distance);
-    }
-
-    if (distance <= high) {
-      offsets.push(distance);
-    }
-  }
-
-  return offsets;
-}
-
-/**
- * Returns the offsets of the slab layers of a grid that are sampled: evenly
- * spaced ones for a slab with a sample spacing (getEvenSlabOffsets);
- * otherwise those of the reslice shader for a straight cut
- * (getStraightCutSlabOffsets), and the fixed offsets of a pixel deep inside
- * for any other cut, without the layers that miss the volume
- * (getObliqueSlabOffsets).
- */
 function getSlabLayerOffsets(
   volume: IImageVolume,
   geometry: VolumeSliceGeometry,
@@ -697,22 +374,17 @@ function getSlabLayerOffsets(
   slab: VolumeSliceSlab
 ): number[] {
   const axis = getStraightSlabAxis(grid, geometry.width, geometry.height);
-
-  if (slab.sampleSpacing !== undefined) {
-    return getEvenSlabOffsets(
-      volume,
-      grid,
-      axis,
-      slab.thickness,
-      slab.sampleSpacing
-    );
-  }
-
-  if (axis >= 0) {
-    return getStraightCutSlabOffsets(volume, grid, axis, slab.thickness);
-  }
-
-  return getObliqueSlabOffsets(volume, grid, slab.thickness);
+  const reach =
+    axis >= 0
+      ? getStraightLayerReach(volume, grid, axis)
+      : getLayerReach(volume, grid);
+  const step = getSlabStep(grid.normalStep);
+  return getSlabSampleOffsets(
+    volume,
+    slab.thickness,
+    Math.min(slab.sampleSpacing ?? step, step),
+    reach
+  );
 }
 
 /**
@@ -740,7 +412,7 @@ function planVolumeSlice(options: SampleVolumeSliceOptions): SlicePlan {
   const VolumeArrayType = volume.voxelManager.getConstructor();
   const grid = getSliceGrid(volume, geometry);
   const slabType =
-    slab && slab.thickness > 0
+    slab && resolveSlabThickness(slab.thickness) > 0
       ? mapBlendModeToSlabType(slab.blendMode)
       : undefined;
   const offsets =
@@ -759,7 +431,10 @@ function planVolumeSlice(options: SampleVolumeSliceOptions): SlicePlan {
     grid,
     slabType,
     offsets,
-    ArrayType: fractions ? Float32Array : VolumeArrayType,
+    ArrayType:
+      fractions || (isSlab && slabType === SlabTypes.SUM)
+        ? Float32Array
+        : VolumeArrayType,
     round: integers && !fractions && (isSlab || linear),
   };
 }
@@ -2846,7 +2521,5 @@ export {
   getNumberOfComponents,
   getVolumeSliceArrayType,
   getVolumeSliceSampleCount,
-  getEvenSlabSampleCount,
-  getVoxelStepSlabSpacing,
 };
 export type { SampleVolumeSliceOptions, SampledVolumeSlice, VolumeSliceSlab };

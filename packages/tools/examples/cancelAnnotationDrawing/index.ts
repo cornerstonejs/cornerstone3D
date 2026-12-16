@@ -138,7 +138,7 @@ async function run() {
     Escape: ({ viewport }) =>
       keepAnnotation
         ? cornerstoneTools.cancelActiveManipulations(element)
-        : cornerstoneTools.display.forViewport(viewport).cancel(),
+        : cornerstoneTools.context.forViewport(viewport).cancel(),
   });
 
   // Set the tool group on the viewport

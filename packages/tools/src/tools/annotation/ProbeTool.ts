@@ -349,7 +349,7 @@ class ProbeTool extends AnnotationTool {
     resetElementCursor(element);
 
     if (newAnnotation) {
-      this.createMemo(element, annotation, { newAnnotation });
+      if (!this.createMemo(element, annotation, { newAnnotation })) return;
     }
 
     this.editData = null;
@@ -381,7 +381,7 @@ class ProbeTool extends AnnotationTool {
     const { annotation, viewportsToRender, newAnnotation } = this.editData;
     const { data } = annotation;
 
-    this.createMemo(element, annotation, { newAnnotation });
+    if (!this.createMemo(element, annotation, { newAnnotation })) return;
 
     data.handles.points[0] = [...worldPos] as Types.Point3;
     annotation.invalidated = true;

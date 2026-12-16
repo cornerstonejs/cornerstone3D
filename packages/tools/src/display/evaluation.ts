@@ -7,8 +7,8 @@ import type { Segmentation } from '../types/SegmentationStateTypes';
 import { SegmentationRepresentations as Representation } from '../enums';
 import {
   activeId,
+  isExcluded,
   editing,
-  collections,
   destination,
   eye,
   eyesOpen,
@@ -18,11 +18,9 @@ import {
 } from './settings';
 import {
   allowed,
-  segmentationEntries,
   segmentationEntry,
   annotationEntry,
   checkWrite,
-  collection,
   getEntry,
   editEntry,
   protectedBy,
@@ -91,6 +89,8 @@ export function membership(
   if (!modeFor(context.viewport, entry.collectionId))
     return refused('collection');
   if (entry.target.collectionId) return allowed;
+  if (isExcluded(context.viewport, entry))
+    return { allowed: false, reason: 'scope', scopeKey: 'exclude' };
   // Only owner rows need to serve later requests for their children.
   const cache = entry.target.annotationUID
     ? undefined
@@ -123,29 +123,16 @@ export function membership(
   return result;
 }
 
-/** One editable mask needs no active-ID setup. An explicit choice stays
- * selected while its eye is closed, so a stroke cannot fall through to a sibling. */
+/** Only a deliberate choice can select a mask. Hiding it or changing
+ * collections must never send the next stroke to a sibling. */
 export function activeSegmentationEntry(
   context: Evaluation
 ): Entry | undefined {
   if ('active' in context) return context.active;
-  const { viewport } = context;
-  const hasEditable = Object.values(collections(viewport)).includes('edit');
-  const allowedMode = hasEditable ? 'edit' : 'view';
-  const eligible = (entry: Entry) =>
-    entry &&
-    modeFor(viewport, entry.collectionId) === allowedMode &&
-    membership(context, entry, representationFor(viewport, entry)).allowed;
-  const requested = activeId(viewport);
-  const picked = requested && segmentationEntry(requested);
-  if (eligible(picked)) {
-    context.active = picked;
-  } else {
-    context.active = undefined;
-    for (const entry of segmentationEntries()) {
-      if (eligible(entry) && eyesOpen(viewport, entry)) context.active = entry;
-    }
-  }
+  const id = activeId(context.viewport);
+  const entry = id && segmentationEntry(id);
+  context.active =
+    entry && membership(context, entry).allowed ? entry : undefined;
   return context.active;
 }
 
@@ -285,21 +272,28 @@ export function filterFindings(viewport: Viewport, annotations: Annotation[]) {
 /** Programmatic operations have no pane-local scope or presentation. */
 export function checkData(
   action: 'edit' | 'delete' | 'lock',
-  target: DisplayTarget
+  target: DisplayTarget,
+  stagedLocks?: ReadonlyMap<Entry, boolean>
 ): DisplayDecision {
   const entry = getEntry(target);
   if (!entry) return refused('noTarget');
   if (action === 'lock') {
     if (protectedBy(entry, 'readOnly')) return refused('readOnly');
-    return protectedBy(entry.parent, 'locked') ? refused('locked') : allowed;
+    for (let owner = entry.parent; owner; owner = owner.parent)
+      if (stagedLocks?.get(owner) ?? owner.locked) return refused('locked');
+    return allowed;
   }
-  return checkWrite(entry, action === 'delete');
+  return checkWrite(
+    entry,
+    action === 'delete' || (action === 'edit' && !!entry.target.annotationUID)
+  );
 }
 
 export function check(
   viewport: Viewport,
   action: DisplayAction,
-  target?: DisplayTarget
+  target?: DisplayTarget,
+  stagedLocks?: ReadonlyMap<Entry, boolean>
 ): DisplayDecision {
   if (released(viewport) || !editing(viewport))
     return refused('editingDisabled');
@@ -316,7 +310,8 @@ export function check(
     if (!id) return refused('noDestination');
     const mode = modeFor(viewport, id);
     if (mode !== 'edit') return refused(mode ?? 'collection');
-    return checkWrite(collection(id));
+    const owner = getEntry({ collectionId: id });
+    return owner ? checkWrite(owner) : allowed;
   }
   const drawing = action === 'paint' || action === 'addContour';
   const entry = target && (drawing ? editEntry(target) : getEntry(target));
@@ -327,7 +322,7 @@ export function check(
   const mode = modeFor(viewport, entry.collectionId);
   if (mode !== 'edit') return refused(mode ?? 'collection');
   if (action === 'lock') {
-    const decision = checkData(action, target);
+    const decision = checkData('lock', target, stagedLocks);
     if (!decision.allowed || entry.target.collectionId) return decision;
     return membership(
       scopeContext(viewport),
@@ -335,7 +330,10 @@ export function check(
       representationFor(viewport, entry)
     );
   }
-  const writable = checkWrite(entry, action === 'delete');
+  const writable = checkWrite(
+    entry,
+    action === 'delete' || (action === 'edit' && !!entry.target.annotationUID)
+  );
   if (!writable.allowed) return writable;
   const representation = representationFor(viewport, entry);
   const context = scopeContext(viewport);

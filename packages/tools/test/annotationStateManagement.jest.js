@@ -785,7 +785,7 @@ describe('display.setVisible', () => {
   });
 
   it('hides an annotation and triggers ANNOTATION_VISIBILITY_CHANGE with lastHidden/hidden payload', () => {
-    display.setVisible({ annotationUID: 'vis-1' }, false);
+    liveAnnotation('vis-1').display.setVisible(false);
 
     expect(annotation.isVisible).toBe(false);
     expect(display.inspect({ annotationUID: 'vis-1' })?.eye).toBe(false);
@@ -797,10 +797,10 @@ describe('display.setVisible', () => {
   });
 
   it('shows a hidden annotation and triggers ANNOTATION_VISIBILITY_CHANGE with lastVisible payload', () => {
-    display.setVisible({ annotationUID: 'vis-1' }, false);
+    liveAnnotation('vis-1').display.setVisible(false);
     mockTriggerEvent.mockClear();
 
-    display.setVisible({ annotationUID: 'vis-1' }, true);
+    liveAnnotation('vis-1').display.setVisible(true);
 
     expect(annotation.isVisible).toBe(true);
     expect(display.inspect({ annotationUID: 'vis-1' })?.eye).toBe(true);
@@ -812,21 +812,25 @@ describe('display.setVisible', () => {
   });
 
   it('does not trigger an event hiding an already-hidden annotation', () => {
-    display.setVisible({ annotationUID: 'vis-1' }, false);
+    liveAnnotation('vis-1').display.setVisible(false);
     mockTriggerEvent.mockClear();
 
-    display.setVisible({ annotationUID: 'vis-1' }, false);
+    liveAnnotation('vis-1').display.setVisible(false);
 
     expect(mockTriggerEvent).not.toHaveBeenCalled();
   });
 
   it('a single item keeps an explicit true without a visibility change', () => {
-    display.setVisible({ annotationUID: 'vis-1' }, true);
+    liveAnnotation('vis-1').display.setVisible(true);
     expect(mockTriggerEvent.mock.calls.map(([, type]) => type)).toEqual([
       Events.DISPLAY_MODIFIED,
     ]);
     mockTriggerEvent.mockClear();
-    display.setVisible(targets(), true);
+    batch(() =>
+      targets().forEach(({ annotationUID }) =>
+        liveAnnotation(annotationUID).display.setVisible(true)
+      )
+    );
     expect(mockTriggerEvent).not.toHaveBeenCalled();
   });
 
@@ -834,7 +838,7 @@ describe('display.setVisible', () => {
     setAnnotationSelected('vis-1', true);
     mockTriggerEvent.mockClear();
 
-    display.setVisible({ annotationUID: 'vis-1' }, false);
+    liveAnnotation('vis-1').display.setVisible(false);
 
     expect(isAnnotationSelected('vis-1')).toBe(false);
     // Two events: one for the selection-change side effect, one for visibility.
@@ -853,11 +857,15 @@ describe('display.setVisible', () => {
   it('a batch show clears every hidden annotation with a single combined event', () => {
     const other = makeAnnotation({ annotationUID: 'vis-2' });
     addAnnotation(other);
-    display.setVisible({ annotationUID: 'vis-1' }, false);
-    display.setVisible({ annotationUID: 'vis-2' }, false);
+    liveAnnotation('vis-1').display.setVisible(false);
+    liveAnnotation('vis-2').display.setVisible(false);
     mockTriggerEvent.mockClear();
 
-    display.setVisible(targets(), true);
+    batch(() =>
+      targets().forEach(({ annotationUID }) =>
+        liveAnnotation(annotationUID).display.setVisible(true)
+      )
+    );
 
     expect(display.inspect({ annotationUID: 'vis-1' })?.eye).toBe(true);
     expect(display.inspect({ annotationUID: 'vis-2' })?.eye).toBe(true);
@@ -874,12 +882,20 @@ describe('display.setVisible', () => {
   });
 
   it('a batch keeps an explicit true without a visibility change', () => {
-    display.setVisible(targets(), true);
+    batch(() =>
+      targets().forEach(({ annotationUID }) =>
+        liveAnnotation(annotationUID).display.setVisible(true)
+      )
+    );
     expect(mockTriggerEvent.mock.calls.map(([, type]) => type)).toEqual([
       Events.DISPLAY_MODIFIED,
     ]);
     mockTriggerEvent.mockClear();
-    display.setVisible(targets(), true);
+    batch(() =>
+      targets().forEach(({ annotationUID }) =>
+        liveAnnotation(annotationUID).display.setVisible(true)
+      )
+    );
     expect(mockTriggerEvent).not.toHaveBeenCalled();
   });
 
@@ -890,7 +906,7 @@ describe('display.setVisible', () => {
     });
 
     it('reads the current (hidden) state', () => {
-      display.setVisible({ annotationUID: 'vis-1' }, false);
+      liveAnnotation('vis-1').display.setVisible(false);
       mockTriggerEvent.mockClear();
 
       const result = display.inspect({ annotationUID: 'vis-1' })?.eye;
@@ -904,11 +920,11 @@ describe('display.setVisible', () => {
     it('clears the eye and allows a fresh annotation to reuse the same id', () => {
       const orphan = makeAnnotation({ annotationUID: 'orphan-vis' });
       addAnnotation(orphan);
-      display.setVisible({ annotationUID: 'orphan-vis' }, false);
+      liveAnnotation('orphan-vis').display.setVisible(false);
       removeAnnotation('orphan-vis');
 
       expect(() =>
-        display.setVisible({ annotationUID: 'orphan-vis' }, true)
+        liveAnnotation('orphan-vis')?.display.setVisible(true)
       ).not.toThrow();
       addAnnotation(makeAnnotation({ annotationUID: 'orphan-vis' }));
       expect(display.inspect({ annotationUID: 'orphan-vis' })?.eye).toBe(true);
@@ -917,10 +933,16 @@ describe('display.setVisible', () => {
     it('a batch show skips removed records', () => {
       const orphan = makeAnnotation({ annotationUID: 'orphan-vis-2' });
       addAnnotation(orphan);
-      display.setVisible({ annotationUID: 'orphan-vis-2' }, false);
+      liveAnnotation('orphan-vis-2').display.setVisible(false);
       removeAnnotation('orphan-vis-2');
 
-      expect(() => display.setVisible(targets(), true)).not.toThrow();
+      expect(() =>
+        batch(() =>
+          targets().forEach(({ annotationUID }) =>
+            liveAnnotation(annotationUID).display.setVisible(true)
+          )
+        )
+      ).not.toThrow();
     });
   });
 });

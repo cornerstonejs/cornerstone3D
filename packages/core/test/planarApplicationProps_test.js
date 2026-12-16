@@ -144,6 +144,7 @@ describe('A vtk.js prop of the application in a direct next planar viewport -- '
 
   beforeEach(function () {
     renderingEngine = testUtils.setupTestEnvironment({
+      renderBackend: 'auto',
       renderingEngineId,
     }).renderingEngine;
   });

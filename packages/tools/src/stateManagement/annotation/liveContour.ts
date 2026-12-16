@@ -1,4 +1,6 @@
-import { utilities, type Types } from '@cornerstonejs/core';
+import { utilities, getEnabledElements, type Types } from '@cornerstonejs/core';
+import { replaceContours } from '../../utilities/contourSegmentation/replaceContours';
+import triggerAnnotationRender from '../../utilities/triggerAnnotationRender';
 import { check } from '../../display/evaluation';
 import { contourPlane } from '../../utilities/contourSegmentation/contourPlanes';
 import { drawingViewport, queryRecords } from './annotationIndex';
@@ -39,12 +41,39 @@ export function liveContour(entry: Entry): LiveContour {
       !validRegion(record, { ...shape(), holes }, addedHole)
     )
       return false;
+    if (record.data.segmentation) {
+      const annotation = record as ContourSegmentationAnnotation;
+      return !!replaceContours(
+        annotation.data.segmentation,
+        [],
+        [],
+        { recordHistory: true },
+        [{ annotation, contour: { ...annotation.data.contour, holes } }]
+      );
+    }
+    const repaint = () =>
+      triggerAnnotationRender(
+        getEnabledElements()
+          .filter(
+            ({ FrameOfReferenceUID }) =>
+              !record.metadata.FrameOfReferenceUID ||
+              FrameOfReferenceUID === record.metadata.FrameOfReferenceUID
+          )
+          .map(({ viewport }) => viewport)
+      );
     const memo = pendingAnnotationEdit(entry);
     if (holes.length) shape().holes = holes;
     else delete shape().holes;
     invalidateAnnotation(record);
-    if (memo.commitMemo()) utilities.HistoryMemo.DefaultHistoryMemo.push(memo);
+    if (!memo.commitMemo()) return false;
+    const restore = memo.restoreMemo;
+    memo.restoreMemo = (undo) => {
+      restore(undo);
+      repaint();
+    };
+    utilities.HistoryMemo.DefaultHistoryMemo.push(memo);
     triggerAnnotationModified(record);
+    repaint();
     return true;
   }
   return Object.freeze({

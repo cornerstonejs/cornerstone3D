@@ -53,8 +53,8 @@ const currentPTColormapName = 'Grayscale';
 
 // ======== Set up page ======== //
 setTitleAndDescription(
-  'Colorbar',
-  'Interactive colorbar that can be used to manipulate the VOI on a stack viewport'
+  'Interactive color bar',
+  'Drag the color bar to adjust the window level of the displayed image.'
 );
 
 const content = document.getElementById('content');

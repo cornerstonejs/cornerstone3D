@@ -81,16 +81,15 @@ function readLabelmapLayer(page, point?: number[]) {
 /** The colour of segment 1 of the segmentation of the example. */
 function segmentOneColor(page) {
   return page.evaluate(() =>
-    (window as VideoWindow).cornerstoneTools.display
-      .forViewport(
+    (window as VideoWindow).cornerstoneTools.segmentation
+      .get('VIDEO_SEGMENTATION')
+      .segment(1)
+      .display.forViewport(
         (window as VideoWindow).cornerstone
           .getRenderingEngines()[0]
           .getViewport('VIDEO_VIEWPORT')
       )
-      .getSegmentColor({
-        segmentationId: 'VIDEO_SEGMENTATION',
-        segmentIndex: 1,
-      })
+      .getColor()
   );
 }
 

@@ -22,7 +22,6 @@ export {
   waitForRenderSettled,
 } from './waitForViewportsRendered';
 export {
-  CPU_DYNAMIC_THRESHOLD_STROKE_ISSUE,
   isCompatibilityMode,
   validateCompatibilityRuntime,
 } from './compatibilityMode';

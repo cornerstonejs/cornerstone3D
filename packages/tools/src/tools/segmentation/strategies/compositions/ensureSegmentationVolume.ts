@@ -1,4 +1,4 @@
-import { utilities, cache, type Types } from '@cornerstonejs/core';
+import { type Types } from '@cornerstonejs/core';
 import type { VolumePreparation } from '../BrushStrategy';
 import StrategyCallbacks from '../../../../enums/StrategyCallbacks';
 import getOrCreateSegmentationVolume from '../../../../utilities/segmentation/getOrCreateSegmentationVolume';
@@ -13,7 +13,7 @@ export default {
     data: VolumePreparation
   ) => {
     const { operationData, viewport } = data;
-    const { segmentationId, imageIds: segImageIds } = operationData;
+    const { segmentationId } = operationData;
 
     const segVolume = getOrCreateSegmentationVolume(
       segmentationId,
@@ -36,16 +36,6 @@ export default {
       )?.voxelManager;
       operationData.segmentationImageData = segVolume.imageData;
       return;
-    }
-
-    // Get referenced image IDs from viewport or from segmentation image IDs
-    const referencedImageIds = viewport
-      ? viewport.getImageIds()
-      : segImageIds.map((imageId) => cache.getImage(imageId).referencedImageId);
-
-    const isValidVolumeForSphere = utilities.isValidVolume(referencedImageIds);
-    if (!isValidVolumeForSphere) {
-      throw new Error('Volume is not reconstructable for sphere manipulation');
     }
 
     if (!segVolume) {

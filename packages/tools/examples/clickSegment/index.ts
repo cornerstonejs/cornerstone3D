@@ -341,7 +341,7 @@ async function run() {
   });
   cornerstoneTools.utilities.stackContextPrefetch.enable(element);
 
-  cornerstoneTools.display
+  cornerstoneTools.context
     .forViewport(viewport)
     .configure({ activeSegmentationId: segmentationId });
   segmentation.segmentIndex.setActiveSegmentIndex(segmentationId, 1);

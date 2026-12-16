@@ -48,12 +48,17 @@ Returned arrays own their storage. A worker can transfer the buffers
 without detaching the module's memory or affecting another result.
 
 - Pass flat XYZ triples and one point count per contour. The counts must
-  cover every point in order. Polygons use VTK cell arrays with a vertex
-  count before the point indices of each cell.
-- `convertLabelmapToSurface` accepts several label values. Its `points` and
-  `polys` fields are undefined if no surface exists. The native routine
-  uses spacing and origin. The Cornerstone worker also handles nonstandard
-  direction matrices.
+  cover every point in order. Supply triangulated VTK cells in the form
+  `[3, a, b, c]`, where each index refers to a point in the input.
+- `convertLabelmapToSurface` accepts several label values. If none are
+  present, `points` and `polys` are empty typed arrays. Check
+  `mesh.points.length` before computing bounds. The native routine uses
+  spacing and origin. The Cornerstone worker handles nonstandard
+  direction matrices and preserves double precision when rotating points.
+- Empty contour or mesh inputs return empty typed arrays. An empty mask
+  has zero dimensions. Malformed input and failed native conversions
+  throw. Catch the error before publishing a new representation.
+  After a native abort, initialize a fresh instance.
 - The two rasterizers require all six arguments for compatibility. The
   native implementation computes the output grid. Use the dimensions,
   origin, spacing and direction returned with the mask.
@@ -65,7 +70,9 @@ without detaching the module's memory or affecting another result.
 
 Replace `@icr/polyseg-wasm` with `@cornerstonejs/polyseg-wasm`. The constructor,
 `initialize()`, `instance` and the six conversion signatures are preserved.
-The `/js` subpath exports the Emscripten launcher. The `/wasm` subpath
+The `/js` subpath exports the raw Emscripten launcher. Its native
+interface can still omit fields on an empty result. Use the package's
+default export for validation and typed empty results. The `/wasm` subpath
 resolves to the binary for applications with their own asset loader.
 
 The default loader resolves the binary next to the module with
@@ -126,8 +133,12 @@ The normal build copies the checked-in Emscripten outputs from
 
 ```sh
 pnpm --filter @cornerstonejs/polyseg-wasm run build:wasm
+pnpm --filter @cornerstonejs/polyseg-wasm run verify:wasm
 pnpm --filter @cornerstonejs/polyseg-wasm test
 ```
+
+`verify:wasm` builds into `build/verify`, checks the shipped files
+and tests recovery from a controlled allocation failure.
 
 The script pins the original linux/amd64 Kitware VTK image by digest and
 runs CMake and Emscripten 3.1.28 in an isolated container. Commit the

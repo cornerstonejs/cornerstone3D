@@ -290,6 +290,15 @@ export async function syncStackLabelmapActors(
 
     if (segmentationImageData.setDerivedImage) {
       segmentationImageData.setDerivedImage(derivedImage);
+    } else if (
+      segmentationImageData.getPointData().getScalars().getData()
+        .constructor !== derivedImage.voxelManager.getConstructor()
+    ) {
+      const data = derivedImage.voxelManager.getScalarData();
+      segmentationImageData
+        .getPointData()
+        .getScalars()
+        .setData(data.slice(), 1);
     } else {
       utilities.updateVTKImageDataWithCornerstoneImage(
         segmentationImageData,

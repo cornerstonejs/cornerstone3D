@@ -4,7 +4,7 @@
       "cardinality": {
         "file": "input.ts",
         "line": "11",
-        "rule": "annotation.visibility: use display or display.forViewport(viewport). Resolve the member first"
+        "rule": "annotation.visibility: use live item.display for appearance and context.forViewport(viewport) for controls. Resolve the member first"
       },
       "count": 1
     },
@@ -12,7 +12,7 @@
       "cardinality": {
         "file": "input.ts",
         "line": "12",
-        "rule": "segmentation.addSegmentationRepresentations: add the data once with segmentation.addSegmentations. Name its collection and choose representation on the viewport. Convert colorLUTOrIndex to segment colors"
+        "rule": "segmentation.addSegmentationRepresentations: add data once with segmentation.addSegmentations. Select the edit target manually. For one representation use mask.display.forViewport(viewport).setRepresentation(type). Convert colorLUTOrIndex to segment colors. Rendering is automatic"
       },
       "count": 1
     },
@@ -20,7 +20,7 @@
       "cardinality": {
         "file": "input.ts",
         "line": "13",
-        "rule": "segmentation.addLabelmapRepresentationToViewport: add the data once with segmentation.addSegmentations. Name its collection and choose representation on the viewport. Convert colorLUTOrIndex to segment colors"
+        "rule": "segmentation.addLabelmapRepresentationToViewport: add data once with segmentation.addSegmentations. Select the edit target manually. For one representation use mask.display.forViewport(viewport).setRepresentation(type). Convert colorLUTOrIndex to segment colors. Rendering is automatic"
       },
       "count": 1
     },
@@ -28,7 +28,7 @@
       "cardinality": {
         "file": "input.ts",
         "line": "3",
-        "rule": "annotation.visibility: use display or display.forViewport(viewport). Resolve the member first"
+        "rule": "annotation.visibility: use live item.display for appearance and context.forViewport(viewport) for controls. Resolve the member first"
       },
       "count": 1
     },

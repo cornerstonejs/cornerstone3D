@@ -1,5 +1,5 @@
-import type { PolySegModule, PolySegOptions } from '../types.js';
+import type { NativePolySegModule, PolySegOptions } from '../types.js';
 
 export default function createModule(
   options?: PolySegOptions
-): Promise<PolySegModule>;
+): Promise<NativePolySegModule>;

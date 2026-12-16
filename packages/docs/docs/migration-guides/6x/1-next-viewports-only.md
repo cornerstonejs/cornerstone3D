@@ -260,6 +260,30 @@ decide how its data is loaded. What each family reads:
   `has(displaySetId)`, `remove(displaySetId)` and `clear()` read and drop
   entries.
 
+**Give the application ownership of registration.** Initialize metadata
+and loaders before registering display sets. Register each logical image
+list once and give a different list its own ID even if the first image is
+identical. Share one ID between consumers of the same data. A cache purge
+or closing one viewport is insufficient to establish the end of a reading.
+When the last consumer closes, the owner can release its descriptor.
+
+```ts
+function registerSeries(displaySetId: string, imageIds: string[]) {
+  if (displaySetRegistry.has(displaySetId)) throw new Error('ID already in use');
+  const descriptor = { imageIds };
+  displaySetRegistry.add(displaySetId, descriptor);
+  return () => {
+    if (displaySetRegistry.get(displaySetId) === descriptor) {
+      displaySetRegistry.remove(displaySetId);
+    }
+  };
+}
+```
+
+Keep the returned function with the reading. The identity check protects
+a newer registration with a reused ID. Avoid clearing the whole registry
+when another reading is active.
+
 The first entry of `setDisplaySets` is the source. The others are overlays:
 
 ```ts
@@ -292,7 +316,7 @@ differs after the renames. The renames are in
 
 What is true of the data is registered once, in `displaySetRegistry`: its
 image ids, its volume id. What one viewport wants of it is said on the mount:
-`role`, `orientation`, `renderBackend`, `sliceFirst`, `volumeId`,
+`role`, `orientation`, `renderBackend`, `textureMode`, `volumeId`,
 `initialImageIdIndex`, `initialViewReference` and `appearance`
 (`PlanarMountOptions`;
 `Volume3DMountOptions` takes `role`, `volumeId` and `appearance`). So one

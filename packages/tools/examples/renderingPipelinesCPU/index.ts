@@ -37,8 +37,8 @@ const displaySetId = 'renderingPipelinesCPU:ct';
 
 // ======== Set up page ======== //
 setTitleAndDescription(
-  'Basic Stack Manipulation with CPU/GPU Toggle',
-  'Stack viewport with option to switch between CPU and GPU rendering'
+  'Compare Canvas and WebGL',
+  'Switch rendering backends while viewing the same series.'
 );
 
 const content = document.getElementById('content');

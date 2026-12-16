@@ -6,7 +6,7 @@ import {
   eventTarget,
   getConfiguration,
   getRenderingEngine,
-  setSliceFirst,
+  setTextureMode,
   volumeLoader,
   displaySetRegistry,
 } from '@cornerstonejs/core';
@@ -18,7 +18,6 @@ import {
   addButtonToToolbar,
   addDropdownToToolbar,
   addSliderToToolbar,
-  addToggleButtonToToolbar,
   ctVoiRange,
 } from '../../../../utils/demo/helpers';
 
@@ -135,14 +134,12 @@ const debugModalShown =
 const narrowWindowWidth = 700;
 
 setTitleAndDescription(
-  'Slice first',
-  'Slice first cuts the slice you see out of the volume on the CPU and draws it as a flat 2D image. ' +
-    'Volume texture puts the whole volume on the GPU as a 3D texture and cuts the slice there. ' +
-    'Press the Rendering button and watch, in the debug panel, the MODE of each binding and the GPU memory line. ' +
-    'A coronal slab always uses the volume texture, so that viewport shows vtkGpuVolumeSlice and a 3D texture. ' +
-    'Touch: one finger scrolls, two fingers zoom and move. ' +
-    'Mouse: wheel scrolls, left drag sets window level, right drag zooms, middle drag moves. ' +
-    'Add ?sliceFirst=0 to start with the volume texture, and ?debug=false to hide the debug panel.'
+  'Planar texture modes',
+  'Auto samples the current plane into a 2D texture and can switch to a 3D texture for a thick slab. ' +
+    'Choose a texture preference and compare the actual mode and GPU memory in the debug panel. ' +
+    'The device can fall back to 2D to preserve accuracy. ' +
+    'Scroll with one finger or the wheel. Pinch to zoom or drag with two fingers to pan. ' +
+    'Add ?textureMode=3d to request a 3D texture or ?debug=false to hide the debug panel.'
 );
 
 const style = document.createElement('style');
@@ -471,10 +468,11 @@ function getSliceTextureTotal(): number {
 function buildReport(): string {
   deviceLines ??= readDeviceLines();
 
-  const sliceFirst = getConfiguration().rendering?.planar?.sliceFirst ?? false;
+  const textureMode =
+    getConfiguration().rendering?.planar?.textureMode ?? 'auto';
 
   return [
-    `Slice first: ${sliceFirst ? 'on' : 'off'}`,
+    `Texture preference: ${textureMode}`,
     `Coronal slab: ${slabState.blendMode} ${slabState.thickness} mm`,
     ...viewportSpecs.flatMap(describeViewport),
     `GPU memory: 3D volume textures ${formatMegabytes(ImageVolume.textureBytesUsed)}, ` +
@@ -815,23 +813,21 @@ function setupTools(): void {
   );
 }
 
-/** The title of the rendering button for slice first on or off. */
-function getRenderingTitle(sliceFirst: boolean): string {
-  return sliceFirst ? 'Rendering: slice first' : 'Rendering: volume texture';
-}
-
-/** Adds the controls, after init so that the slice first button shows the starting value. */
+/** Reflect configuration and URL overrides after initialization. */
 function setupControls(): void {
-  const sliceFirstOn =
-    getConfiguration().rendering?.planar?.sliceFirst ?? false;
-  const sliceFirstButton = addToggleButtonToToolbar({
-    id: 'slice-first-toggle',
-    title: getRenderingTitle(sliceFirstOn),
-    defaultToggle: sliceFirstOn,
-    onClick: (enabled) => {
-      setSliceFirst(enabled);
-      sliceFirstButton.innerHTML = getRenderingTitle(enabled);
-      scheduleCaptions();
+  addDropdownToToolbar({
+    id: 'texture-mode',
+    labelText: 'Texture',
+    options: {
+      values: ['auto', '2d', '3d'],
+      labels: ['Auto', '2D', '3D'],
+      defaultValue: getConfiguration().rendering?.planar?.textureMode ?? 'auto',
+    },
+    onSelectedValueChange: (value) => {
+      if (value === 'auto' || value === '2d' || value === '3d') {
+        setTextureMode(value);
+        scheduleCaptions();
+      }
     },
   });
 
@@ -917,15 +913,10 @@ async function mountViewport(
   }
 }
 
-/**
- * Starts the example: slice first and the debug modal are on unless the
- * address says `sliceFirst=0` or `debug=false`, which initDemo applies over
- * this config.
- */
 async function run() {
   await initDemo({
     core: {
-      rendering: { planar: { sliceFirst: true } },
+      rendering: { planar: { textureMode: 'auto' } },
       debug: { statsOverlay: true },
     },
   });

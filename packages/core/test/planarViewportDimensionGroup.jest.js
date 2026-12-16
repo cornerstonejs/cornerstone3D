@@ -19,7 +19,7 @@ import StreamingDynamicImageVolume from '../src/cache/classes/StreamingDynamicIm
 import eventTarget from '../src/eventTarget';
 import { createAndCacheLocalImage } from '../src/loaders/imageLoader';
 import VoxelManager from '../src/utilities/VoxelManager';
-import { setSliceFirst } from '../src/init';
+import { setTextureMode } from '../src/init';
 import * as setDefaultVolumeVOIModule from '../src/RenderingEngine/helpers/setDefaultVolumeVOI';
 import { PLANAR_LOADING_UPDATE_MS } from '../src/RenderingEngine/Viewports/Planar/planarLoadingUpdates';
 import { PlanarSliceSampler } from '../src/RenderingEngine/Viewports/Planar/planarCpuSlice';
@@ -227,7 +227,7 @@ describe.each(backends)(
         displaySetId,
         options: {
           orientation: OrientationAxis.AXIAL,
-          sliceFirst: true,
+          textureMode: 'auto',
           ...backendOptions,
           ...options,
         },
@@ -300,7 +300,7 @@ describe.each(backends)(
     afterEach(() => {
       viewports.forEach((viewport) => viewport.destroy());
       renderingEngineCache.delete(engineId);
-      setSliceFirst(false);
+      setTextureMode('3d');
       metaData.removeProvider(imagePlaneProvider);
       displaySetRegistry.clear();
       cache.purgeCache();
@@ -502,6 +502,20 @@ describe.each(backends)(
 
       expect(viewport.getViewState().dimensionGroupNumber).toBeUndefined();
       expect(viewport.getViewReference().dimensionGroupNumber).toBe(1);
+    });
+
+    it('resets one pane to the volume group, leaving a peer on group 20', async () => {
+      const left = createViewport('dimension-group-reset-left');
+      const right = createViewport('dimension-group-reset-right');
+      await mount(left);
+      await mount(right);
+      left.setViewReference({ dimensionGroupNumber: 10 });
+      right.setViewReference({ dimensionGroupNumber: 20 });
+      expect(await drawnDimensionGroup(left)).toBe(10);
+      left.reset();
+      expect(left.getViewState().dimensionGroupNumber).toBeUndefined();
+      expect(await drawnDimensionGroup(left)).toBe(volume.dimensionGroupNumber);
+      expect(await drawnDimensionGroup(right)).toBe(20);
     });
 
     it('mounts at the dimension group of its initialViewReference', async () => {

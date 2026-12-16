@@ -4,7 +4,7 @@
       "cardinality": {
         "file": "input.ts",
         "line": "6",
-        "rule": "segmentation.addSegmentationRepresentations: other compatible panes can also draw this segmentation. Set collections or scope to restrict it"
+        "rule": "segmentation.addSegmentationRepresentations: Register the data first. Other compatible panes can also draw this segmentation. Use scope to restrict it and select the active segmentation explicitly"
       },
       "count": 1
     },
@@ -12,7 +12,7 @@
       "cardinality": {
         "file": "input.ts",
         "line": "7",
-        "rule": "segmentation.addContourRepresentationToViewport: other compatible panes can also draw this segmentation. Set collections or scope to restrict it"
+        "rule": "segmentation.addContourRepresentationToViewport: Register the data first. Other compatible panes can also draw this segmentation. Use scope to restrict it and select the active segmentation explicitly"
       },
       "count": 1
     }

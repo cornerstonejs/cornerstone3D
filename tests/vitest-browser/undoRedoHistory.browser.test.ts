@@ -1,4 +1,4 @@
-import { setReadOnly } from '@cornerstonejs/tools';
+import { context, setReadOnly } from '@cornerstonejs/tools';
 // State-based tests pinning the undo/redo history contract exposed through
 // `@cornerstonejs/core`'s `utilities.HistoryMemo.DefaultHistoryMemo` singleton
 // and the `HISTORY_UNDO`/`HISTORY_REDO` events `@cornerstonejs/tools` fires
@@ -131,6 +131,9 @@ async function setupLabelmapHistoryTest(): Promise<LabelmapHistoryContext> {
       },
     },
   ]);
+  context
+    .forViewport(ctx.viewport)
+    .configure({ activeSegmentationId: segmentationId });
 
   // Default BrushTool brushSize is a 25mm WORLD-space radius (see
   // circularCursor.ts composition) -- far too large for the 64x64mm
@@ -163,6 +166,9 @@ async function setupContourHistoryTest(): Promise<ContourHistoryContext> {
       },
     },
   ]);
+  context
+    .forViewport(ctx.viewport)
+    .configure({ activeSegmentationId: segmentationId });
 
   segmentation.segmentIndex.setActiveSegmentIndex(segmentationId, 1);
 

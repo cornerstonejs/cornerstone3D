@@ -14,7 +14,7 @@ export function isShortcutEvent(event: KeyboardEvent) {
         node instanceof HTMLElement &&
         (node.isContentEditable ||
           node.matches(
-            'input,textarea,select,option,button,a[href],summary,[role="textbox"],[role="combobox"],[role="listbox"],[role="menu"],[role="menuitem"],[role="slider"],[role="spinbutton"]'
+            'input,textarea,select,option,button,a[href],summary,[role="textbox"],[role="combobox"],[role="listbox"],[role="menu"],[role="menuitem"],[role="slider"],[role="spinbutton"],[role="checkbox"],[role="switch"],[role="button"],[role="radio"],[role="tab"],[role="tree"],[role="grid"],[role="link"],[role="searchbox"],[role="dialog"],[role="menuitemcheckbox"],[role="menuitemradio"]'
           ))
     );
 }

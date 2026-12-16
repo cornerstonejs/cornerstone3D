@@ -12,7 +12,7 @@ import { constValue } from './display-sets.ts';
 const toolPackages = ['@cornerstonejs/tools', '@cornerstonejs/ai'];
 const preview = 'use segmentation.getPreview(viewport) to check for a draft';
 const cancel =
-  'use display.forViewport(viewport).cancel() to cancel one interaction';
+  'use context.forViewport(viewport).cancel() to cancel one interaction';
 const guidance = new Map([
   [
     'previewData',

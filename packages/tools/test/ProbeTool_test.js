@@ -130,7 +130,7 @@ describe('Probe Tool:', () => {
       });
     };
 
-    element.addEventListener(Events.IMAGE_RENDERED, () => {
+    testUtils.onNextImageRendered(element, () => {
       const index1 = [11, 20, 0];
 
       const { imageData } = vp.getImageData();
@@ -220,7 +220,7 @@ describe('Probe Tool:', () => {
       });
     };
 
-    element.addEventListener(Events.IMAGE_RENDERED, () => {
+    testUtils.onNextImageRendered(element, () => {
       const index1 = [11, 20, 0];
 
       const { imageData } = vp.getImageData();
@@ -305,7 +305,7 @@ describe('Probe Tool:', () => {
       });
     };
 
-    element.addEventListener(Events.IMAGE_RENDERED, () => {
+    testUtils.onNextImageRendered(element, () => {
       const index1 = [11, 20, 0];
 
       const { imageData } = vp.getImageData();
@@ -409,7 +409,7 @@ describe('Probe Tool:', () => {
       });
     };
 
-    element.addEventListener(Events.IMAGE_RENDERED, async () => {
+    testUtils.onNextImageRendered(element, async () => {
       const index1 = [11, 20, 0]; // 255
       const index2 = [20, 20, 0]; // 0
 
@@ -524,7 +524,7 @@ describe('Probe Tool:', () => {
       });
     };
 
-    element.addEventListener(Events.IMAGE_RENDERED, () => {
+    testUtils.onNextImageRendered(element, () => {
       const index1 = [150, 100, 0]; // 255
 
       const { imageData } = vp.getImageData();
@@ -615,7 +615,7 @@ describe('Probe Tool:', () => {
       });
     };
 
-    element.addEventListener(Events.IMAGE_RENDERED, () => {
+    testUtils.onNextImageRendered(element, () => {
       const index1 = [35, 35, 0]; // 0
 
       const { imageData } = vp.getImageData();
@@ -693,7 +693,7 @@ describe('Probe Tool:', () => {
       });
     };
 
-    element.addEventListener(Events.IMAGE_RENDERED, () => {
+    testUtils.onNextImageRendered(element, () => {
       const index1 = [45, 50, 4];
 
       const { imageData } = vp.getImageData();
@@ -792,7 +792,7 @@ describe('Probe Tool:', () => {
       });
     };
 
-    element.addEventListener(Events.IMAGE_RENDERED, async () => {
+    testUtils.onNextImageRendered(element, async () => {
       const index1 = [11, 20, 0]; // 255
       const index2 = [40, 40, 0]; // 0
 

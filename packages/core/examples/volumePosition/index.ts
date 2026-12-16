@@ -42,8 +42,8 @@ let viewport: PlanarViewport;
 let displayArea: unknown = 'none';
 
 setTitleAndDescription(
-  'Volume Position',
-  'Demonstrates how to use the display area with a sagittal CT volume viewport.'
+  'Position a sagittal CT slice',
+  'Use the display area to position the sagittal reconstruction.'
 );
 
 const content = document.getElementById('content');
@@ -218,12 +218,11 @@ addButtonToToolbar({
 addButtonToToolbar({
   title: 'Reset Viewport',
   onClick: () => {
-    const renderingEngine = getRenderingEngine(renderingEngineId);
-    const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
-
-    viewport.resetViewState();
-    viewport.resetDisplaySetAppearance(displaySetId);
-    viewport.setOrientation(Enums.OrientationAxis.SAGITTAL);
+    const viewport =
+      getRenderingEngine(renderingEngineId).getViewport<PlanarViewport>(
+        viewportId
+      );
+    viewport.reset();
     viewport.render();
   },
 });

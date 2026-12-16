@@ -13,6 +13,7 @@ import {
 } from '../../packages/core/src/utilities/webglAvailability';
 import { controls } from '../../packages/tools/examples/viewportDisplay/controls';
 import { mountExample } from '../../packages/tools/examples/viewportDisplay/example';
+import { recordFrame } from './harness/recordFrame';
 import { mouseDrag } from './harness';
 
 function addExampleRoot() {
@@ -102,7 +103,11 @@ describe('offline display example', () => {
         expect(paintedPixels()).toBe(0);
         mouseDrag(right, [112, 185], [168, 200]);
         await expect.poll(() => control('accept').disabled).toBe(false);
-        await expect.poll(paintedPixels).toBeGreaterThan(0);
+        try {
+          await expect.poll(paintedPixels).toBeGreaterThan(0);
+        } finally {
+          recordFrame(backend + '-preview', example.rightViewport);
+        }
         const painted = paintedPixels();
         control('read-only').click();
         expect(control('accept').disabled).toBe(true);

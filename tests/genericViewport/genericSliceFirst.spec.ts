@@ -64,7 +64,7 @@ type TestWindow = typeof window & {
     getRenderingEngine: (id: string) => {
       getViewport: (viewportId: string) => TestViewport | undefined;
     };
-    setSliceFirst: (enabled: boolean) => void;
+    setTextureMode: (mode: 'auto' | '3d') => void;
     cache: {
       getVolume: (
         volumeId: string
@@ -76,14 +76,14 @@ type TestWindow = typeof window & {
 };
 
 /**
- * Opens the example with slice first set by the URL, whatever
- * PLAYWRIGHT_SLICE_FIRST says, and waits until the volume has loaded and the
+ * Opens the example with automatic texture selection set by the URL, whatever
+ * PLAYWRIGHT_TEXTURE_MODE says, and waits until the volume has loaded and the
  * viewports have rendered.
  */
-async function openExample(page: Page, sliceFirst: boolean): Promise<void> {
+async function openExample(page: Page, mode: 'auto' | '3d'): Promise<void> {
   const url = createExampleUrl(EXAMPLE + '.html');
 
-  url.searchParams.set('sliceFirst', sliceFirst ? '1' : '0');
+  url.searchParams.set('textureMode', mode);
 
   await page.goto(url.toString());
   await page.waitForSelector('div#content', { timeout: 30000 });
@@ -97,7 +97,7 @@ async function openExample(page: Page, sliceFirst: boolean): Promise<void> {
   );
   await expectSourceRenderModes(
     page,
-    sliceFirst ? SAMPLED_MODE : GPU_VOLUME_MODE
+    mode === 'auto' ? SAMPLED_MODE : GPU_VOLUME_MODE
   );
   await waitForRenderSettled(page, { quietMs: 500, timeout: 30000 });
 }
@@ -138,12 +138,18 @@ async function expectSourceRenderModes(
     .toEqual(VIEWPORT_IDS.map(() => renderMode));
 }
 
-/** Switches slice first in the running page and waits for the new draw path. */
-async function switchSliceFirst(page: Page, enabled: boolean): Promise<void> {
+/** Switches automatic texture selection in the running page and waits for the new draw path. */
+async function switchTextureMode(
+  page: Page,
+  mode: 'auto' | '3d'
+): Promise<void> {
   await page.evaluate((value) => {
-    (window as TestWindow).cornerstone.setSliceFirst(value);
-  }, enabled);
-  await expectSourceRenderModes(page, enabled ? SAMPLED_MODE : GPU_VOLUME_MODE);
+    (window as TestWindow).cornerstone.setTextureMode(value);
+  }, mode);
+  await expectSourceRenderModes(
+    page,
+    mode === 'auto' ? SAMPLED_MODE : GPU_VOLUME_MODE
+  );
   await waitForRenderSettled(page, { quietMs: 500 });
 }
 
@@ -174,7 +180,7 @@ function expectContent(pictures: ViewportPixels[], label: string): void {
 }
 
 /**
- * Reads the GPU volume picture, switches slice first on and checks that the
+ * Reads the GPU volume picture, switches automatic texture selection and checks that the
  * sampled picture is within MAX_GREY_DIFFERENCE of it, after checking that
  * both show content (`expectContent`), then switches back and
  * checks that the GPU volume picture is exactly the first one again.
@@ -187,7 +193,7 @@ async function expectSamePictureOnBothPaths(
 
   expectContent(gpuPictures, `${label}, GPU volume path`);
 
-  await switchSliceFirst(page, true);
+  await switchTextureMode(page, 'auto');
 
   const sampledPictures = await readAlignedViewports(page);
 
@@ -204,7 +210,7 @@ async function expectSamePictureOnBothPaths(
     ).toBeLessThanOrEqual(MAX_GREY_DIFFERENCE);
   });
 
-  await switchSliceFirst(page, false);
+  await switchTextureMode(page, '3d');
 
   const gpuPicturesAgain = await readAlignedViewports(page);
 
@@ -318,7 +324,7 @@ const GPU_MEMORY_PATTERN =
   /3D volumes ([\d.]+) MB, 2D slices (?:about )?([\d.]+) MB/;
 
 /**
- * Opens the slice first example with the given extra address parameters and
+ * Opens the automatic texture selection example with the given extra address parameters and
  * waits until both volumes have loaded.
  */
 async function openDebugExample(
@@ -348,7 +354,7 @@ async function openDebugExample(
   await waitForRenderSettled(page, { quietMs: 500, timeout: 30000 });
 }
 
-/** Returns the draw paths of every actor of every viewport of the slice first example. */
+/** Returns the draw paths of every actor of every viewport of the automatic texture selection example. */
 function getDebugExampleRenderModes(page: Page): Promise<string[][]> {
   return page.evaluate(
     ({ engineId, viewportIds }) => {
@@ -389,11 +395,11 @@ async function readGpuMemoryTotals(
     : undefined;
 }
 
-test.describe('Slice first', () => {
+test.describe('Automatic texture selection', () => {
   test.setTimeout(240000);
 
   test('draws the same picture as the GPU volume path', async ({ page }) => {
-    await openExample(page, false);
+    await openExample(page, '3d');
 
     await expectSamePictureOnBothPaths(page, 'initial view');
 
@@ -407,11 +413,11 @@ test.describe('Slice first', () => {
   test('makes no 3D texture for a scalar volume without a slab', async ({
     page,
   }) => {
-    await openExample(page, true);
+    await openExample(page, 'auto');
 
     expect(await getTextureBytesUsed(page)).toBe(0);
 
-    await switchSliceFirst(page, false);
+    await switchTextureMode(page, '3d');
 
     await expect
       .poll(() => getTextureBytesUsed(page), { timeout: SWITCH_TIMEOUT_MS })
@@ -423,7 +429,7 @@ test.describe('Slice first', () => {
   }) => {
     const viewportId = VIEWPORT_IDS[0];
 
-    await openExample(page, true);
+    await openExample(page, 'auto');
 
     await setSlab(page, viewportId, 50000, 'MAXIMUM_INTENSITY_BLEND');
     await expect

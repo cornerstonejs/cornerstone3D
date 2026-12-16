@@ -179,9 +179,10 @@ describe('SegmentationIntersectionTool with the surface that polySeg converts fr
       height: 300,
       useEnableElement: true,
     });
-    csTools3d.display
-      .forViewport(renderingEngine.getViewport(viewport3DId))
-      .setRepresentation({ segmentationId }, Surface);
+    csTools3d.segmentation
+      .get(segmentationId)
+      .display.forViewport(renderingEngine.getViewport(viewport3DId))
+      .setRepresentation(Surface);
     await waitFor(
       () => getSurfaceActorEntry(viewport3DId, segmentationId, 1),
       FIRST_CONVERSION_TIMEOUT

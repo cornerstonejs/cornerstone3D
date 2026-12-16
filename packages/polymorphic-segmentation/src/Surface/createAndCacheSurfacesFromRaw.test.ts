@@ -73,7 +73,7 @@ jest.mock('@cornerstonejs/tools', () => ({
       getSegmentation: () => mockSegmentation,
     },
   },
-  display: { getSegmentColor: () => mockSharedColor },
+  display: { defaultSegmentColor: () => [0, 0, 0, 255] },
   annotation: {
     state: { getAnnotation: (annotationUID) => mockAnnotations[annotationUID] },
   },
@@ -117,7 +117,11 @@ async function frameOfReferenceOfConvertedSurface(
   representationData,
   source = Object.keys(representationData)[0]
 ) {
-  mockSegmentation = { segmentationId: 'seg', representationData };
+  mockSegmentation = {
+    segmentationId: 'seg',
+    representationData,
+    segments: { 1: { color: mockSharedColor } },
+  };
 
   await createAndCacheSurfacesFromRaw(
     'seg',
@@ -143,7 +147,7 @@ describe('createAndCacheSurfacesFromRaw', () => {
     mockSharedColor = [10, 20, 30, 255];
   });
 
-  it('caches the shared segment color independently of the viewport used for conversion', async () => {
+  it('caches the stored segment color independently of the viewport used for conversion', async () => {
     await frameOfReferenceOfConvertedSurface({
       Contour: { annotationUIDsMap: new Map([[1, new Set(['contour'])]]) },
     });

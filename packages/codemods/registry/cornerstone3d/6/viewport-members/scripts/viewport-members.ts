@@ -975,6 +975,15 @@ function rewriteCall(run: Run, call: Node): void {
 
       return;
 
+    case 'resetProperties':
+    case 'resetToDefaultProperties':
+      reportSite(
+        run,
+        method +
+          ': choose reset() for framing and all sources or resetDisplaySetAppearance(displaySetId) for one source',
+        call
+      );
+      return;
     case 'setFrameRange':
       if (args.length === 1) {
         run.edits.add(

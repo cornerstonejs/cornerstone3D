@@ -177,6 +177,9 @@ describe('Segmentation Index Controller:', () => {
                   },
                 },
               ]);
+              csTools3d.context
+                .forViewport(vp1)
+                .configure({ activeSegmentationId: segmentationId });
             });
         });
       });

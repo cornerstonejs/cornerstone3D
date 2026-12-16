@@ -165,25 +165,27 @@ class WindowLevelTool extends BaseTool {
       const { voxelManager } = viewport.getImageData();
 
       const middleSlicePixelData = voxelManager.getMiddleSliceData();
-      const calculatedDynamicRange: [number, number] =
-        middleSlicePixelData.reduce(
-          (acc, pixel) => {
-            return [Math.min(acc[0], pixel), Math.max(acc[1], pixel)];
-          },
-          [Infinity, -Infinity]
-        );
+      let minimum = Infinity;
+      let maximum = -Infinity;
+      for (const value of middleSlicePixelData) {
+        minimum = Math.min(minimum, value);
+        maximum = Math.max(maximum, value);
+      }
 
       const BitsStored = imageVolume?.metadata?.BitsStored;
       const metadataDynamicRange = BitsStored ? 2 ** BitsStored : Infinity;
-      const calculatedRange =
-        calculatedDynamicRange[1] - calculatedDynamicRange[0];
+      const calculatedRange = maximum - minimum;
       // Burned in Pixels often use pixel values above the BitsStored.
       // This results in a multiplier which is way higher than what you would
       // want in practice. Thus we take the min between the metadata dynamic
       // range upper value and actual middle slice dynamic range.
       imageDynamicRange = !Number.isFinite(calculatedRange)
         ? metadataDynamicRange
-        : Math.min(calculatedRange, metadataDynamicRange);
+        : imageVolume?.metadata?.Modality === PT
+          ? // PET counts after rescale can be orders of magnitude larger
+            // than the stored integer range. SUV uses its own drag scale.
+            calculatedRange
+          : Math.min(calculatedRange, metadataDynamicRange);
     } else {
       imageDynamicRange = this._getImageDynamicRangeFromViewport(viewport);
     }

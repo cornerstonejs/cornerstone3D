@@ -22,7 +22,10 @@ import {
   acquiredFrameIndexOfVolumePoint,
   withAcquiredFrames,
 } from '../src/RenderingEngine/Viewports/Planar/planarAcquiredFrames';
-import { getImageSliceOverlayOrder } from '../src/RenderingEngine/Viewports/Planar/VtkGpuVolumeSliceRenderPath';
+import {
+  getImageSliceOverlayOrder,
+  getSliceActorDepthOrder,
+} from '../src/RenderingEngine/Viewports/Planar/planarSliceDepth';
 import { triggerPlanarVolumeNewImageOfPlacedSlice } from '../src/RenderingEngine/Viewports/Planar/planarImageEvents';
 import { resolvePlanarRenderPathProjection } from '../src/RenderingEngine/Viewports/Planar/planarRenderPathProjection';
 import renderingEngineCache from '../src/RenderingEngine/renderingEngineCache';
@@ -76,6 +79,37 @@ function createVolume({ volumeId, dimensions, spacing, imageIds }) {
     metadata: { FrameOfReferenceUID: 'planar-test-frame' },
   };
 }
+
+it('keeps segmentation slices above every image layer in either mount order', () => {
+  const slice = () => ({ getClassName: () => 'vtkImageSlice' });
+  const [source, firstMask, pet, secondMask, other] = Array.from(
+    { length: 5 },
+    slice
+  );
+  const image = (actor) => ({ actor, reference: { kind: 'image' } });
+  const mask = (actor) => ({ actor, reference: { kind: 'segmentation' } });
+  const overlays = [
+    mask(firstMask),
+    image(pet),
+    mask(secondMask),
+    image(other),
+  ];
+  const renderer = {
+    getActors: () => [source, ...overlays.map(({ actor }) => actor)],
+  };
+  const ctx = {
+    vtk: { renderer },
+    viewport: {
+      isCurrentDisplaySetId: (id) => id === 'CT',
+      getOverlayActors: () => overlays,
+    },
+  };
+  expect(getSliceActorDepthOrder(ctx, 'CT', source)).toBe(0);
+  const order = (actor) => getSliceActorDepthOrder(ctx, 'overlay', actor);
+  expect([pet, other, firstMask, secondMask].map(order)).toEqual([1, 2, 3, 4]);
+  overlays.reverse();
+  expect([other, pet, secondMask, firstMask].map(order)).toEqual([1, 2, 3, 4]);
+});
 
 describe('PlanarRenderPathDecisionService acquired frames (API)', () => {
   const imageIds = Array.from({ length: 2464 }, (_, i) => `ct:${i}`);

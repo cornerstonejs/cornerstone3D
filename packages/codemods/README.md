@@ -61,9 +61,16 @@ capability guard.
   `@cornerstonejs/cornerstone3d-6-`). `-api-names` holds the names that
   changed after 6.0.0-beta.2, including
   [measurements, segmentations and display](./registry/cornerstone3d/6/api-names/README.md#measurements-segmentations-and-display).
-  On a 6.0 beta, run `-api-names`. Use `-viewport-types` for any remaining
-  legacy type strings. Each published step keeps its own `scripts/lib.ts`.
+  On a 6.0 beta, run `--steps settings,api-names`. Include `viewport-types`
+  between them for any remaining legacy type strings. Each published step keeps its own `scripts/lib.ts`.
   Run `pnpm run validate:registry` to check those copies.
+
+When a service returns the result of `context.forViewport(viewport)`,
+type-check every consumer after migration. A renamed helper can leave
+calls to `view.setVisible` or `view.setStyle` in other files. Move those
+calls to `item.display.forViewport(viewport)`. The
+[OHIF dry run](../../v6-ohif-codemod-dry-run.md) shows how to measure
+the remaining work on a disposable checkout.
 
 ## Development
 

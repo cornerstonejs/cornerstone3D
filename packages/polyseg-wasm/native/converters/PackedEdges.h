@@ -154,6 +154,7 @@ public:
     vtkNew<vtkPoints> points;
     points->SetNumberOfPoints(count);
     float* out = static_cast<float*>(points->GetVoidPointer(0));
+    if (!out) return nullptr;
     vtkNew<vtkCellArray> cells;
     Faces faces(count);
     std::vector<Ids> previous(nx * ny), current(nx * ny);

@@ -262,7 +262,7 @@ function updateSegmentationDropdown() {
     .getSegmentations()
     .map((seg) => seg.segmentationId);
 
-  state.segmentationId = cornerstoneTools.display.forViewport(
+  state.segmentationId = cornerstoneTools.context.forViewport(
     state.renderingEngine.getViewport(state.viewportIds[0])
   ).activeSegmentationId;
 
@@ -283,7 +283,7 @@ function updateSegmentationDropdown() {
     },
     onSelectedValueChange: (key: string | number) => {
       state.viewportIds.forEach((viewportId) => {
-        cornerstoneTools.display
+        cornerstoneTools.context
           .forViewport(state.renderingEngine.getViewport(viewportId))
           .configure({ activeSegmentationId: key.toString() });
       });

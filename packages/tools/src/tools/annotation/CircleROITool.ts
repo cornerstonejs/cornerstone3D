@@ -439,7 +439,7 @@ class CircleROITool extends AnnotationTool {
     const { canvasToWorld } = viewport;
 
     const { annotation, viewportsToRender, newAnnotation } = this.editData;
-    this.createMemo(element, annotation, { newAnnotation });
+    if (!this.createMemo(element, annotation, { newAnnotation })) return;
     const { data } = annotation;
     const centerWorld = data.handles.points[0];
     const centerCanvas = viewport.worldToCanvas(centerWorld as Types.Point3);
@@ -490,7 +490,7 @@ class CircleROITool extends AnnotationTool {
       movingTextBox,
       newAnnotation,
     } = this.editData;
-    this.createMemo(element, annotation, { newAnnotation });
+    if (!this.createMemo(element, annotation, { newAnnotation })) return;
     const { data } = annotation;
 
     if (movingTextBox) {

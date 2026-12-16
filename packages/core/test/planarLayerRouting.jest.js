@@ -10,7 +10,7 @@ import vtkImageData from '@kitware/vtk.js/Common/DataModel/ImageData';
 import { BlendModes, OrientationAxis } from '../src/enums';
 import { PlanarRenderModeId } from '../src/RenderingEngine/Viewports/Planar/planarRenderModeIds';
 import cache from '../src/cache/cache';
-import { canRenderFloatTextures, setSliceFirst } from '../src/init';
+import { canRenderFloatTextures, setTextureMode } from '../src/init';
 import { getRenderingCapabilities } from '../src/utilities/renderingCapabilities';
 import {
   PlanarRenderPathDecisionService,
@@ -141,7 +141,7 @@ describe('slab routing of each layer of a fusion viewport', () => {
 
     blendModes.forEach((blendMode) => {
       [10, 40, 300].forEach((slabThickness) => {
-        const options = { sliceFirst: true, blendMode, slabThickness };
+        const options = { textureMode: 'auto', blendMode, slabThickness };
 
         expect(modeOf(ptDataSet, options)).toBe(
           PlanarRenderModeId.VTK_CPU_SLICE
@@ -159,7 +159,7 @@ describe('slab routing of each layer of a fusion viewport', () => {
     setProfile(PHONE);
 
     [ctDataSet, ptDataSet].forEach((dataSet) => {
-      expect(modeOf(dataSet, { sliceFirst: true, slabThickness: 0 })).toBe(
+      expect(modeOf(dataSet, { textureMode: 'auto', slabThickness: 0 })).toBe(
         PlanarRenderModeId.VTK_CPU_SLICE
       );
     });
@@ -171,14 +171,14 @@ describe('slab routing of each layer of a fusion viewport', () => {
     [ctDataSet, ptDataSet].forEach((dataSet) => {
       expect(
         modeOf(dataSet, {
-          sliceFirst: true,
+          textureMode: 'auto',
           blendMode: BlendModes.MAXIMUM_INTENSITY_BLEND,
           slabThickness: 20,
         })
       ).toBe(PlanarRenderModeId.VTK_GPU_VOLUME_SLICE);
       expect(
         modeOf(dataSet, {
-          sliceFirst: true,
+          textureMode: 'auto',
           blendMode: BlendModes.MAXIMUM_INTENSITY_BLEND,
           slabThickness: 10,
         })
@@ -186,20 +186,35 @@ describe('slab routing of each layer of a fusion viewport', () => {
     });
   });
 
-  it('does not change anything with slice first off', () => {
+  it('honors 3d when supported and falls back for fractional PT data on a phone', () => {
     setProfile(PHONE);
+    for (const slabThickness of [0, 10]) {
+      const options = {
+        textureMode: '3d',
+        blendMode: BlendModes.MAXIMUM_INTENSITY_BLEND,
+        slabThickness,
+      };
+      expect(modeOf(ctDataSet, options)).toBe(
+        PlanarRenderModeId.VTK_GPU_VOLUME_SLICE
+      );
+      expect(modeOf(ptDataSet, options)).toBe(PlanarRenderModeId.VTK_CPU_SLICE);
+    }
+  });
 
-    [ctDataSet, ptDataSet].forEach((dataSet) => {
-      [0, 10].forEach((slabThickness) => {
-        expect(
-          modeOf(dataSet, {
-            sliceFirst: false,
-            blendMode: BlendModes.MAXIMUM_INTENSITY_BLEND,
-            slabThickness,
-          })
-        ).toBe(PlanarRenderModeId.VTK_GPU_VOLUME_SLICE);
-      });
-    });
+  it('keeps a thick slab on 2d when requested, including during a GPU hold', () => {
+    setProfile(DESKTOP);
+    expect(
+      modeOf(ctDataSet, {
+        textureMode: '2d',
+        slabThickness: 20,
+        holdsGpuSlab: true,
+      })
+    ).toBe(PlanarRenderModeId.VTK_CPU_SLICE);
+  });
+
+  it('rejects invalid texture mode names', () => {
+    expect(() => setTextureMode(true)).toThrow(/textureMode/);
+    expect(() => setTextureMode('2D')).toThrow(/textureMode/);
   });
 
   it('does not change the CPU backend', () => {
@@ -208,7 +223,7 @@ describe('slab routing of each layer of a fusion viewport', () => {
     expect(
       modeOf(ptDataSet, {
         renderBackend: 'cpu',
-        sliceFirst: true,
+        textureMode: 'auto',
         blendMode: BlendModes.MAXIMUM_INTENSITY_BLEND,
         slabThickness: 10,
       })
@@ -218,25 +233,25 @@ describe('slab routing of each layer of a fusion viewport', () => {
 
 describe('canRenderFloatTextures', () => {
   afterEach(() => {
-    setSliceFirst(false);
+    setTextureMode('3d');
     getRenderingCapabilities.mockReset();
   });
 
-  it('is true on a device that filters float textures, whatever slice first is', () => {
+  it('is true on a device that filters float textures, in any texture mode', () => {
     setProfile(DESKTOP);
 
     expect(canRenderFloatTextures()).toBe(true);
-    setSliceFirst(true);
+    setTextureMode('auto');
     expect(canRenderFloatTextures()).toBe(true);
   });
 
-  it('follows slice first on a device that cannot filter float textures', () => {
+  it('keeps floats on a device without 3D float filtering in any mode', () => {
     setProfile(PHONE);
 
-    expect(canRenderFloatTextures()).toBe(false);
-    setSliceFirst(true);
     expect(canRenderFloatTextures()).toBe(true);
-    setSliceFirst(false);
-    expect(canRenderFloatTextures()).toBe(false);
+    setTextureMode('auto');
+    expect(canRenderFloatTextures()).toBe(true);
+    setTextureMode('3d');
+    expect(canRenderFloatTextures()).toBe(true);
   });
 });

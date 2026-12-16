@@ -390,7 +390,8 @@ const ROLE_STYLES: Record<
 /** The reasons of a render plan (`RenderPlanReason`), in a few words each. */
 const REASON_TEXT: Record<string, string> = {
   slab: 'slab',
-  sliceFirstOff: 'slice first off',
+  texture2d: '2D texture requested',
+  texture3d: '3D texture requested',
   notSampled: 'not sampled on the CPU',
   floatFilter: 'no float 3D filtering',
   textureSize: '3D texture too large',

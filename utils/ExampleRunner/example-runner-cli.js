@@ -142,7 +142,8 @@ const configuration = {
 };
 
 if (configuration.examples) {
-  var filterExamples = [].concat(program.args).filter((i) => !!i);
+  const { exampleName: resolveExample } = require('./example-aliases');
+  var filterExamples = program.args.filter(Boolean).map(resolveExample);
 
   var buildExample = filterExamples.length === 1;
   var exampleCount = 0;

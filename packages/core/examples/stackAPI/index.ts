@@ -29,8 +29,8 @@ const viewportId = 'CT_STACK';
 
 // ======== Set up page ======== //
 setTitleAndDescription(
-  'Stack Viewport API',
-  'Demonstrates how to interact with a Stack viewport.'
+  'Source image controls',
+  'Scroll through the series, set the window, flip, rotate, invert, pan, zoom and reset.'
 );
 
 const content = document.getElementById('content');
@@ -306,17 +306,11 @@ addButtonToToolbar({
 addButtonToToolbar({
   title: 'Reset Viewport',
   onClick: () => {
-    // Get the rendering engine
-    const renderingEngine = getRenderingEngine(renderingEngineId);
-
-    // Get the stack viewport
-    const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
-
-    // Resets the viewport's camera
-    viewport.resetViewState();
-    // Resets the viewport's properties
-    viewport.resetDisplaySetAppearance(displaySetId);
-
+    const viewport =
+      getRenderingEngine(renderingEngineId).getViewport<PlanarViewport>(
+        viewportId
+      );
+    viewport.reset();
     viewport.render();
   },
 });

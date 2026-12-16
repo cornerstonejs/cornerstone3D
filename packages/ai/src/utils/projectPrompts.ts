@@ -2,8 +2,8 @@ import { metaData, type Types } from '@cornerstonejs/core';
 import type { Types as ToolTypes } from '@cornerstonejs/tools';
 import { vec3 } from 'gl-matrix';
 
-/** Project onto the destination plane before navigating. For a stack the
- * destination image can have a different orientation from the current one. */
+/** Project onto the destination plane before navigating. A referenced
+ * image can have a different orientation from the current image. */
 export function projectPrompts(
   prompts: ToolTypes.Annotation[],
   reference: Types.ViewReference,
@@ -20,6 +20,11 @@ export function projectPrompts(
   const records = structuredClone(prompts);
   for (const record of records) {
     Object.assign(record.metadata, reference, {
+      referencedImageId: reference.referencedImageId,
+      referencedImageURI: reference.referencedImageURI,
+      displaySetId: reference.displaySetId,
+      dimensionGroupNumber: reference.dimensionGroupNumber,
+      volumeId: reference.volumeId,
       viewPlaneNormal: Array.from(unit),
       cameraFocalPoint: Array.from(origin),
     });

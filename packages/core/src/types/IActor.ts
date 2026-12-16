@@ -3,6 +3,7 @@ import type vtkImageSlice from '@kitware/vtk.js/Rendering/Core/ImageSlice';
 import type vtkVolume from '@kitware/vtk.js/Rendering/Core/Volume';
 import type CanvasActor from '../RenderingEngine/CanvasActor';
 import type { BlendModes } from '../enums';
+import type { ViewportDataReference } from '../RenderingEngine/Viewports/ViewportArchitectureTypes';
 
 export type Actor = vtkActor;
 export type VolumeActor = vtkVolume;
@@ -27,6 +28,10 @@ export interface ActorEntry {
    * the actor is drawn.
    */
   displaySetId?: string;
+  /** The data drawn by the actor, including the owning segmentation for a mask. */
+  reference?: ViewportDataReference;
+  /** Identifier of this overlay within a segmentation. */
+  representationUID?: string;
   /** the id of the referenced object (e.g., volume) from which this actor is derived or created*/
   referencedId?: string;
   /** slab thickness for the actor */

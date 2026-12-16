@@ -26,7 +26,7 @@ const DRAW_PATHS = [
   ['frame-gpu', showStack, {}],
   ['frame-cpu', showStack, { renderBackend: 'cpu' }],
   ['cpu-gpu', showVolume, {}],
-  ['gpuVolume-gpu', showVolume, { sliceFirst: false }],
+  ['gpuVolume-gpu', showVolume, { textureMode: '3d' }],
   ['cpu-cpu', showVolume, { renderBackend: 'cpu' }],
 ];
 
@@ -97,6 +97,7 @@ describe('The volume ids and the scalar range of direct next planar viewports, f
   beforeEach(function () {
     csTools3d.init();
     renderingEngine = testUtils.setupTestEnvironment({
+      renderBackend: 'auto',
       renderingEngineId,
       toolGroupIds: ['default'],
     }).renderingEngine;
@@ -110,13 +111,32 @@ describe('The volume ids and the scalar range of direct next planar viewports, f
     cornerstone3D.displaySetRegistry.clear();
   });
 
-  it('gives the image volume of a volume with a hydrated labelmap on the GPU volume slice path, and the labelmap too with includeSegmentations', async function () {
+  it('draws a single mask plane independently of the 3D source texture', async function () {
+    const viewport = createNextPlanarViewport(
+      renderingEngine,
+      'singlePlaneLabelmap'
+    );
+    const volumeId = await showVolumeWithHydratedLabelmap(viewport, {
+      textureMode: '3d',
+    });
+    expect(drawPathOf(viewport)).toBe('gpuVolume-gpu');
+    expect(viewport.getDisplaySets().length).toBe(2);
+    expect(viewport.getVolumeIds({ includeSegmentations: true })).toEqual([
+      volumeId,
+    ]);
+    expect(
+      viewport.getRenderPlan().find((layer) => layer.role === 'overlay').reslice
+    ).not.toBe('texture3d');
+  });
+
+  it('includes the mounted mask volume in a projection when includeSegmentations is requested', async function () {
     const viewport = createNextPlanarViewport(
       renderingEngine,
       'volumeWithLabelmap'
     );
     const volumeId = await showVolumeWithHydratedLabelmap(viewport, {
-      sliceFirst: false,
+      textureMode: '3d',
+      appearance: { slabThickness: 4 },
     });
     const labelmapDisplaySetId = viewport
       .getDisplaySets()

@@ -231,6 +231,7 @@ describe('An overlay of a volume that streams with the interleaved stages -- ', 
 
   beforeEach(function () {
     renderingEngine = testUtils.setupTestEnvironment({
+      renderBackend: 'auto',
       renderingEngineId,
       toolGroupIds: ['default'],
     }).renderingEngine;
@@ -388,7 +389,7 @@ describe('An overlay of a volume that streams with the interleaved stages -- ', 
     const { fused } = await streamOverlay(
       renderingEngine,
       'overlayStreamGpu',
-      { sliceFirst: false },
+      { textureMode: '3d' },
       ({ fused, ownFrame }) =>
         shown.push({
           ownFrame,

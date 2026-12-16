@@ -2,26 +2,17 @@ import {
   createPlanarRGBTransferFunction,
   resolveVOILUTSequenceToApply,
 } from '../../helpers/planarImageRendering';
-import vtkColorTransferFunction from '@kitware/vtk.js/Rendering/Core/ColorTransferFunction';
+import { ensureNonZeroVOIRange } from '../../../utilities/voiRangeGuards';
 import type { BlendMode } from '@kitware/vtk.js/Rendering/Core/VolumeMapper/Constants';
 import { VIEWPORT_PRESETS } from '../../../constants';
 import { BlendModes, VOILUTFunctionType } from '../../../enums';
-import type {
-  AppearanceColormap,
-  VOIRange,
-  ViewportPreset,
-  VolumeActor,
-} from '../../../types';
+import type { VOIRange, ViewportPreset, VolumeActor } from '../../../types';
 import applyPreset from '../../../utilities/applyPreset';
 import {
-  resolveColormap,
   updateOpacity,
   updateOpacityMapping,
   updateThreshold,
 } from '../../../utilities/colormap';
-import createLinearRGBTransferFunction from '../../../utilities/createLinearRGBTransferFunction';
-import createSigmoidRGBTransferFunction from '../../../utilities/createSigmoidRGBTransferFunction';
-import getVoiFromSigmoidRGBTransferFunction from '../../../utilities/getVoiFromSigmoidRGBTransferFunction';
 import invertRgbTransferFunction from '../../../utilities/invertRgbTransferFunction';
 import {
   idleSampleDistanceMultiplierOf,
@@ -50,16 +41,9 @@ interface Volume3DLook {
 const mountedLooks = new WeakMap<VolumeActor, Volume3DLook>();
 
 /**
- * Applies an appearance to the volume of a 3D rendering, as the legacy
- * `setProperties` applies it. The first appearance, and the first after a
- * reset (`appliedAppearance` undefined), builds the transfer functions: a
- * grey ramp over the VOI range (or the default VOI range), inverted when
- * asked, a flat opacity, then the colormap and the preset. A later
- * appearance changes only what differs from the one before, the way the
- * legacy viewport does: a VOI range rescales the colour function that is
- * there, invert inverts it, and an opacity scales the opacity function. So
- * a preset or a colormap keeps its colours. The interpolation type, the
- * sample distance and the blend mode are applied with or without a VOI range.
+ * Apply the complete colour transform whenever the selected curve changes.
+ * Rescale existing linear ramps in place so presets installed directly on
+ * the actor also survive a window adjustment. Opacity is independent.
  */
 export function applyVolume3DAppearance(
   rendering: Volume3DVolumeRendering,
@@ -119,9 +103,8 @@ function buildTransferFunctions(
   rendering: Volume3DVolumeRendering,
   props: Volume3DDisplaySetAppearance
 ): void {
-  const { actor, defaultVOIRange } = rendering;
+  const { actor } = rendering;
   const property = actor.getProperty();
-  const voiRange = props.voiRange ?? defaultVOIRange;
   const mountedLook = mountedLooks.get(actor);
 
   if (mountedLook) {
@@ -142,169 +125,83 @@ function buildTransferFunctions(
     });
   }
 
-  if (voiRange) {
-    const transferFunction = createPlanarRGBTransferFunction({
-      actor,
-      voiRange,
-      voiLUTFunction: props.voiLUTFunction ?? rendering.defaultVOILUTFunction,
-      voiLUT: resolveVOILUTSequenceToApply({
-        defaultVOILUT: rendering.defaultVOILUT,
-        defaultVOILUTFunction: rendering.defaultVOILUTFunction,
-        props,
-      }),
-      invert: props.invert,
-    });
-    property.setRGBTransferFunction(0, transferFunction);
-  }
-
   updateOpacityMapping(actor, undefined, props.opacity ?? 1);
   updateThreshold(actor, null);
-  applyColormap(actor, props.colormap, undefined);
-  applyPresetOf(actor, props.preset);
+  applyAppearanceChanges(rendering, props);
 }
 
-/** A later appearance: only what differs from the one before. */
 function applyAppearanceChanges(
   rendering: Volume3DVolumeRendering,
   props: Volume3DDisplaySetAppearance,
-  previous: Volume3DDisplaySetAppearance
+  previous?: Volume3DDisplaySetAppearance
 ): void {
-  const { actor } = rendering;
-  const transferFunction = actor.getProperty().getRGBTransferFunction(0);
+  const { actor, defaultVOIRange, defaultVOILUTFunction, defaultVOILUT } =
+    rendering;
+  const property = actor.getProperty();
+  const colormap = props.colormap;
+  const presetChanged = props.preset !== previous?.preset;
+  const voiRange = props.voiRange ?? defaultVOIRange;
+  const voiLUTFunction = props.voiLUTFunction ?? defaultVOILUTFunction;
+  const rangeChanged =
+    props.voiRange?.lower !== previous?.voiRange?.lower ||
+    props.voiRange?.upper !== previous?.voiRange?.upper;
+  const curveChanged =
+    !previous ||
+    presetChanged ||
+    props.voiLUTFunction !== previous.voiLUTFunction ||
+    props.useVOILUTSequence !== previous.useVOILUTSequence ||
+    colormap?.name !== previous.colormap?.name;
 
-  // A LUT needs its original nodes on every window change. A preset or
-  // colormap has its own colours and still uses the incremental path.
-  if (
-    (rendering.defaultVOILUT || rendering.defaultVOILUTFunction) &&
-    !props.preset &&
-    !props.colormap?.name &&
-    (previous.preset ||
-      previous.colormap?.name ||
-      props.useVOILUTSequence !== previous.useVOILUTSequence ||
-      props.voiLUTFunction !== previous.voiLUTFunction ||
-      props.voiRange !== previous.voiRange)
-  ) {
-    buildTransferFunctions(rendering, props);
-    return;
-  }
-
-  if (Boolean(props.invert) !== Boolean(previous.invert)) {
-    invertRgbTransferFunction(transferFunction);
-  }
-
-  applyColormap(actor, props.colormap, previous.colormap);
-
-  if (
-    props.voiRange !== previous.voiRange ||
-    props.voiLUTFunction !== previous.voiLUTFunction
-  ) {
-    applyVOIRange(
-      actor,
-      props.voiRange ?? currentVOIRange(transferFunction, previous),
-      props.voiLUTFunction,
-      props.voiLUTFunction !== previous.voiLUTFunction
-    );
-  }
-
-  if (props.preset !== previous.preset) {
+  if (presetChanged) {
     applyPresetOf(actor, props.preset);
   }
-
-  if (props.opacity !== undefined && props.opacity !== previous.opacity) {
-    updateOpacity(actor, props.opacity);
-  }
-}
-
-/**
- * Sets the VOI range as the legacy `setVOI`: a sigmoid function for
- * SAMPLED_SIGMOID, else the colour function that is there rescaled to the
- * range. A change of the function to LINEAR builds a grey ramp.
- */
-function applyVOIRange(
-  actor: VolumeActor,
-  voiRange: VOIRange | undefined,
-  voiLUTFunction: VOILUTFunctionType | undefined,
-  functionChanged: boolean
-): void {
-  if (!voiRange || [voiRange.lower, voiRange.upper].some(isInvalidNumber)) {
-    return;
-  }
-
-  const property = actor.getProperty();
-
-  if (voiLUTFunction === VOILUTFunctionType.SAMPLED_SIGMOID) {
-    property.setRGBTransferFunction(
-      0,
-      createSigmoidRGBTransferFunction(voiRange)
-    );
-
-    return;
-  }
-
-  if (functionChanged) {
-    property.setRGBTransferFunction(
-      0,
-      createLinearRGBTransferFunction(voiRange)
-    );
-
-    return;
-  }
-
-  property
-    .getRGBTransferFunction(0)
-    .setMappingRange(voiRange.lower, voiRange.upper);
-}
-
-/** The VOI range that the colour function shows now. */
-function currentVOIRange(
-  transferFunction: vtkColorTransferFunction,
-  previous: Volume3DDisplaySetAppearance
-): VOIRange {
-  const [lower, upper] =
-    previous.voiLUTFunction === VOILUTFunctionType.SAMPLED_SIGMOID
-      ? getVoiFromSigmoidRGBTransferFunction(transferFunction)
-      : transferFunction.getRange();
-
-  return { lower, upper };
-}
-
-/**
- * Applies the fields of a colormap that differ from the colormap before, as
- * the legacy `setColormap` and `setThreshold` apply them: the name, the
- * opacity mapping, which the opacity of the appearance scales, and the
- * threshold, which null clears.
- */
-function applyColormap(
-  actor: VolumeActor,
-  colormap: AppearanceColormap | undefined,
-  previous: AppearanceColormap | undefined
-): void {
-  if (!colormap || colormap === previous) {
-    return;
-  }
-
-  if (colormap.name && colormap.name !== previous?.name) {
-    const registration = resolveColormap(colormap.name);
-
-    if (!registration) {
-      throw new Error(`Colormap ${colormap.name} not found`);
+  if (curveChanged || rangeChanged) {
+    const preset = resolveVolume3DPreset(props.preset);
+    const rebuild =
+      !preset &&
+      (curveChanged ||
+        defaultVOILUT ||
+        colormap?.name ||
+        voiLUTFunction === VOILUTFunctionType.SAMPLED_SIGMOID);
+    const range = preset ? props.voiRange : voiRange;
+    if (rebuild && (range || colormap?.name)) {
+      const [lower, upper] = property.getRGBTransferFunction(0).getRange();
+      const transferFunction = createPlanarRGBTransferFunction({
+        actor,
+        colormap,
+        voiRange: range ?? { lower, upper },
+        voiLUTFunction,
+        voiLUT: resolveVOILUTSequenceToApply({
+          defaultVOILUT,
+          defaultVOILUTFunction,
+          props,
+        }),
+        invert: props.invert,
+      });
+      property.setRGBTransferFunction(0, transferFunction);
+    } else {
+      if (range && ![range.lower, range.upper].some(isInvalidNumber)) {
+        const { lower, upper } = ensureNonZeroVOIRange(range);
+        property.getRGBTransferFunction(0).setMappingRange(lower, upper);
+      }
+      if (
+        Boolean(props.invert) !== Boolean(!presetChanged && previous?.invert)
+      ) {
+        invertRgbTransferFunction(property.getRGBTransferFunction(0));
+      }
     }
-
-    const property = actor.getProperty();
-    const range = property.getRGBTransferFunction(0).getRange();
-    const transferFunction = vtkColorTransferFunction.newInstance();
-
-    transferFunction.applyColorMap(registration);
-    transferFunction.setMappingRange(range[0], range[1]);
-    property.setRGBTransferFunction(0, transferFunction);
+  } else if (Boolean(props.invert) !== Boolean(previous?.invert)) {
+    invertRgbTransferFunction(property.getRGBTransferFunction(0));
   }
 
-  if (colormap.opacityMapping !== previous?.opacityMapping) {
-    updateOpacityMapping(actor, colormap.opacityMapping);
+  if (colormap?.opacityMapping !== previous?.colormap?.opacityMapping) {
+    updateOpacityMapping(actor, colormap?.opacityMapping);
   }
-
-  if (colormap.threshold !== previous?.threshold) {
-    updateThreshold(actor, colormap.threshold ?? null);
+  if (colormap?.threshold !== previous?.colormap?.threshold) {
+    updateThreshold(actor, colormap?.threshold ?? null);
+  }
+  if (previous && props.opacity !== previous.opacity) {
+    updateOpacity(actor, props.opacity ?? 1);
   }
 }
 

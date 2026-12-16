@@ -39,7 +39,9 @@ function addLabelmapAndWaitForRender(viewport, segmentationId) {
     );
   });
 
-  csTools3d.display.forViewport(viewport).setVisible({ segmentationId }, true);
+  csTools3d.context
+    .forViewport(viewport)
+    .configure({ activeSegmentationId: segmentationId });
 
   return rendered;
 }

@@ -180,7 +180,7 @@ export default class WSIViewport extends BaseViewport<
     displaySetId: string,
     options: WSIMountOptions = {}
   ): Promise<void> {
-    return this.queueAddDisplaySet(async (isSuperseded) => {
+    return this.queueAddDisplaySet(displaySetId, async (isSuperseded) => {
       this.syncCameraFromView();
 
       const bound = await this.mountSlide(

@@ -1,6 +1,6 @@
 # Viewport display: collections and scope
 
-> **6.0 update** — Read the [current design](design.md) and [implementation and verification plan](verification.md) first. The original draft below is retained for its workflow analysis and test cases. Its public names, lock ownership rules, in-place preview storage and schedule have been superseded.
+> **Historical design.** For the implemented API and migration guidance, see the [viewport display decisions](review-decisions.md).
 
 **Proposal for Cornerstone3D 6.0 · 11 December 2026 · for the OHIF core team**
 

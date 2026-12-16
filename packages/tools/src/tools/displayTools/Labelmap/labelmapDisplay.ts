@@ -1,10 +1,6 @@
 import { convertOnce } from '../../../display/conversion';
 import type { Types } from '@cornerstonejs/core';
-import {
-  Enums as CoreEnums,
-  eventTarget,
-  getEnabledElementByViewportId,
-} from '@cornerstonejs/core';
+import { getEnabledElementByViewportId } from '@cornerstonejs/core';
 
 import type { LabelmapRepresentation } from '../../../types/SegmentationStateTypes';
 
@@ -29,7 +25,6 @@ const cs3dLogger = cornerstoneUtilities.logger.toolsLog.getLogger(
 );
 
 export { MAX_NUMBER_COLORS };
-const unsupportedImageMapperStates = new Map<string, string>();
 
 /**
  * For each viewport, and for each segmentation, set the segmentation for the viewport's enabled element
@@ -44,10 +39,6 @@ function removeRepresentation(
   segmentationId: string,
   renderImmediate = false
 ): void {
-  clearUnsupportedImageMapperError(
-    typeof viewportId === 'string' ? viewportId : viewportId.id,
-    segmentationId
-  );
   const viewport =
     typeof viewportId === 'string'
       ? getEnabledElementByViewportId(viewportId)?.viewport
@@ -127,18 +118,8 @@ async function render(
       renderPlan.remove();
     }
 
-    if (renderPlan.unsupportedStateKey) {
-      reportUnsupportedImageMapperError(
-        viewport.id,
-        segmentationId,
-        renderPlan.unsupportedStateKey
-      );
-    }
-
     return;
   }
-
-  clearUnsupportedImageMapperError(viewport.id, segmentationId);
 
   labelmapActorEntries = await renderPlan.reconcile({
     actorEntries: labelmapActorEntries,
@@ -165,51 +146,6 @@ function getUpdateFunction(
   _viewport: Types.IViewport
 ): (segmentationId: string) => Promise<void> | null {
   return;
-}
-
-function getUnsupportedImageMapperStateKey(
-  viewportId: string,
-  segmentationId: string
-): string {
-  return `${viewportId}:${segmentationId}`;
-}
-
-function clearUnsupportedImageMapperError(
-  viewportId: string,
-  segmentationId: string
-): void {
-  unsupportedImageMapperStates.delete(
-    getUnsupportedImageMapperStateKey(viewportId, segmentationId)
-  );
-}
-
-function reportUnsupportedImageMapperError(
-  viewportId: string,
-  segmentationId: string,
-  stateKey: string
-): void {
-  const cacheKey = getUnsupportedImageMapperStateKey(
-    viewportId,
-    segmentationId
-  );
-  const previousStateKey = unsupportedImageMapperStates.get(cacheKey);
-
-  if (previousStateKey === stateKey) {
-    return;
-  }
-
-  unsupportedImageMapperStates.set(cacheKey, stateKey);
-
-  eventTarget.dispatchEvent(
-    new CustomEvent(CoreEnums.Events.ERROR_EVENT, {
-      detail: {
-        type: 'Segmentation',
-        message:
-          'Labelmap image-mapper rendering is only supported on legacy orthographic single-slice volume viewports.',
-      },
-      cancelable: true,
-    })
-  );
 }
 
 export default {

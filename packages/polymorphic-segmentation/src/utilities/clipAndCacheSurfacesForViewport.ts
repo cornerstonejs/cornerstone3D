@@ -21,8 +21,8 @@ const { pointToString } = utilities;
  */
 export type SurfacesInfo = {
   id: string;
-  points: number[];
-  polys: number[];
+  points: Types.SurfaceData['points'];
+  polys: Types.SurfaceData['polys'];
   segmentIndex: number;
 };
 
@@ -45,12 +45,18 @@ export type PolyDataClipCacheType = Map<number, Map<string, SurfaceClipResult>>;
  * the surface, gets a new box. The key is weak: the cache keeps no array of a
  * surface that is gone.
  */
-const surfacesAABBCache = new WeakMap<number[], unknown>();
+const surfacesAABBCache = new WeakMap<SurfacesInfo['points'], unknown>();
 
-const triggerWorkerProgress = (eventTarget, progress) => {
+const triggerWorkerProgress = (
+  eventTarget,
+  progress,
+  id?: number,
+  error?: string
+) => {
   triggerEvent(eventTarget, Enums.Events.WEB_WORKER_PROGRESS, {
     progress,
     type: WorkerTypes.SURFACE_CLIPPING,
+    ...(error && { id, error }),
   });
 };
 
@@ -128,7 +134,8 @@ async function cutSurfaces(
         { surfacesInfo, planesByView, surfacesAABB },
         {
           callbacks: [
-            ({ progress }) => triggerWorkerProgress(eventTarget, progress),
+            ({ progress, segmentIndex, error }) =>
+              triggerWorkerProgress(eventTarget, progress, segmentIndex, error),
           ],
         }
       ),

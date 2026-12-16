@@ -1,3 +1,4 @@
+import { context } from '../src';
 import { Enums, eventTarget, volumeLoader } from '@cornerstonejs/core';
 import * as testUtils from '../../../utils/test/testUtils';
 import { display, segmentation, Enums as toolsEnums } from '../src/index';
@@ -79,7 +80,7 @@ describe('Segmentation State:', () => {
     expect(state.activeSegmentIndex).toBe(1);
 
     await rendered;
-    const entries = display.forViewport(viewport).list('segmentation');
+    const entries = context.forViewport(viewport).list('segmentation');
     expect(entries.length).toBe(1);
     expect(entries[0].target.segmentationId).toBe('mask');
     expect(entries[0].representation).toBe(Labelmap);
@@ -87,6 +88,6 @@ describe('Segmentation State:', () => {
   });
 
   it('provides the default global labelmap style before loading any mask', () => {
-    expect(display.getStyle(Labelmap).fillAlpha).toBe(0.5);
+    expect(segmentation.getDefaultStyle(Labelmap).fillAlpha).toBe(0.5);
   });
 });

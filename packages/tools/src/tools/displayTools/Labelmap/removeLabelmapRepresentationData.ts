@@ -1,4 +1,4 @@
-import { displaySetRegistry, type Types } from '@cornerstonejs/core';
+import type { Types } from '@cornerstonejs/core';
 import { isLabelmapRepresentationUID } from './labelmapRepresentationUID';
 
 type ViewportWithDataRemoval = Types.IViewport & {
@@ -22,7 +22,6 @@ function removeLabelmapRepresentationData(
     return false;
   }
 
-  displaySetRegistry.remove(representationUID);
   dataViewport.removeDisplaySet(representationUID);
 
   return true;

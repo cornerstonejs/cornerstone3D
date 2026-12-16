@@ -1,5 +1,4 @@
 import {
-  cache,
   getEnabledElement,
   utilities,
   type Types,
@@ -10,14 +9,11 @@ import { check } from '../../display/evaluation';
 import { rejectChange } from '../../stateManagement/records';
 import { getActiveSegmentation } from '../../stateManagement/segmentation/getActiveSegmentation';
 import { getActiveSegmentIndex } from '../../stateManagement/segmentation/getActiveSegmentIndex';
-import { getCurrentLabelmapImageIdForViewport } from '../../stateManagement/segmentation/getCurrentLabelmapImageIdForViewport';
-import getViewportLabelmapRenderMode from '../../stateManagement/segmentation/helpers/getViewportLabelmapRenderMode';
+import { resolveLabelmapGrid } from '../../stateManagement/segmentation/labelmapModel/labelmapGrid';
 import {
-  getOrCreateLabelmapVolume,
   getLabelValueForSegment,
   resolveLabelmapForSegment,
 } from '../../stateManagement/segmentation/labelmapModel';
-import { getLabelmapPixels } from '../../stateManagement/segmentation/labelmapModel/dynamicLabelmapVolume';
 import { BaseTool } from '../base';
 import type { PublicToolProps, ToolProps, EventTypes } from '../../types';
 import floodFill from '../../utilities/segmentation/floodFill';
@@ -54,20 +50,9 @@ class PaintFillTool extends BaseTool {
 
     const layer = resolveLabelmapForSegment(mask, segmentIndex);
     if (!layer) return rejectChange('noTarget', target, viewport);
-    const volumeMode = getViewportLabelmapRenderMode(viewport) === 'volume';
-    const volume = volumeMode ? getOrCreateLabelmapVolume(layer) : undefined;
-    const imageId = volumeMode
-      ? undefined
-      : getCurrentLabelmapImageIdForViewport(viewport, segmentationId);
-    const image =
-      imageId && layer.imageIds?.includes(imageId)
-        ? cache.getImage(imageId)
-        : undefined;
-    const pixels = volume
-      ? getLabelmapPixels(volume, viewport)
-      : (image?.voxelManager as Types.IVoxelManager<number>);
-    if (!pixels) return rejectChange('noTarget', target, viewport);
-    const imageData = volume?.imageData ?? viewport.getImageData().imageData;
+    const grid = resolveLabelmapGrid(mask, layer, viewport);
+    if (!grid) return rejectChange('noTarget', target, viewport);
+    const { imageData, voxelManager: pixels, imageId, volume } = grid;
     const seed = utilities.transformWorldToIndex(
       imageData,
       currentPoints.world

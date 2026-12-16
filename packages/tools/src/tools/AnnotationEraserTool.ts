@@ -68,14 +68,14 @@ class AnnotationEraserTool extends BaseTool {
 
       for (const annotation of interactableAnnotations) {
         if (
-          canEditAnnotation(element, annotation) &&
           toolInstance.isPointNearTool(
             element,
             annotation,
             currentPoints.canvas,
             10,
             interactionType
-          )
+          ) &&
+          canEditAnnotation(element, annotation)
         ) {
           annotationsToRemove.push(annotation.annotationUID);
         }

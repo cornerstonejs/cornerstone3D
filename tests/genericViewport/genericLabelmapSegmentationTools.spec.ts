@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 import {
   createExampleUrl,
+  getSegmentationActorClassNames,
   checkForCanvasSnapshot,
   expectViewportRuntime,
   getPlainVolumeSliceRenderMode,
@@ -82,16 +83,18 @@ async function selectSphereBrushAndPaint(page) {
 
 async function disableActivePrimaryTool(page) {
   await page.evaluate(() => {
-    const toolGroup = (window as typeof window & {
-      cornerstoneTools?: {
-        ToolGroupManager?: {
-          getToolGroup?: (toolGroupId: string) => {
-            getActivePrimaryMouseButtonTool?: () => string | undefined;
-            setToolDisabled?: (toolName: string) => void;
-          } | null;
+    const toolGroup = (
+      window as typeof window & {
+        cornerstoneTools?: {
+          ToolGroupManager?: {
+            getToolGroup?: (toolGroupId: string) => {
+              getActivePrimaryMouseButtonTool?: () => string | undefined;
+              setToolDisabled?: (toolName: string) => void;
+            } | null;
+          };
         };
-      };
-    }).cornerstoneTools?.ToolGroupManager?.getToolGroup?.('MY_TOOLGROUP_ID');
+      }
+    ).cornerstoneTools?.ToolGroupManager?.getToolGroup?.('MY_TOOLGROUP_ID');
 
     const activeToolName = toolGroup?.getActivePrimaryMouseButtonTool?.();
 
@@ -169,17 +172,19 @@ async function waitForRedBrushRendering(page) {
 
 async function expectPaintedSegmentation(page) {
   const stats = await page.evaluate((segmentationId) => {
-    const volume = (window as typeof window & {
-      cornerstone?: {
-        cache?: {
-          getVolume?: (id: string) => {
-            voxelManager?: {
-              getCompleteScalarDataArray?: () => ArrayLike<number>;
-            };
-          } | null;
+    const volume = (
+      window as typeof window & {
+        cornerstone?: {
+          cache?: {
+            getVolume?: (id: string) => {
+              voxelManager?: {
+                getCompleteScalarDataArray?: () => ArrayLike<number>;
+              };
+            } | null;
+          };
         };
-      };
-    }).cornerstone?.cache?.getVolume?.(segmentationId);
+      }
+    ).cornerstone?.cache?.getVolume?.(segmentationId);
 
     const scalarData = volume?.voxelManager?.getCompleteScalarDataArray?.();
 
@@ -201,55 +206,14 @@ async function expectPaintedSegmentation(page) {
     };
   }, SEGMENTATION_ID);
 
-  expect(stats, 'segmentation volume should be available after painting').not.toBeNull();
-  expect(stats?.nonZero ?? 0, 'sphere brush should paint at least one voxel').toBeGreaterThan(0);
-}
-
-async function getSegmentationActorRenderModes(page) {
-  return page.evaluate((segmentationId) => {
-    const enabledElements =
-      (window as typeof window & {
-        cornerstone?: {
-          getEnabledElements?: () => Array<{
-            viewport?: {
-              getActors?: () => Array<{
-                displaySetId?: string;
-                representationUID?: string;
-                uid?: string;
-              }>;
-              getRenderPlan?: () => Array<{
-                displaySetId: string;
-                reslice: string;
-                draw: string;
-              }>;
-              getCurrentMode?: (displaySetId?: string) => string;
-            };
-          }>;
-        };
-      }).cornerstone?.getEnabledElements?.() ?? [];
-
-    const viewport = enabledElements[0]?.viewport;
-    const actors = viewport?.getActors?.() ?? [];
-    const plan = viewport?.getRenderPlan?.() ?? [];
-
-    return actors
-      .filter(
-        (actor) =>
-          actor.representationUID?.startsWith?.(`${segmentationId}-`) ||
-          actor.uid?.startsWith?.(`${segmentationId}-`)
-      )
-      .map((actor) => {
-        const layer = plan.find(
-          (planLayer) => planLayer.displaySetId === actor.displaySetId
-        );
-
-        return (
-          layer &&
-          `${viewport.getCurrentMode?.(layer.displaySetId) === 'stack' ? 'frame' : layer.reslice === 'texture3d' ? 'gpuVolume' : 'cpu'}-${layer.draw === 'canvas' ? 'cpu' : 'gpu'}`
-        );
-      })
-      .filter(Boolean);
-  }, SEGMENTATION_ID);
+  expect(
+    stats,
+    'segmentation volume should be available after painting'
+  ).not.toBeNull();
+  expect(
+    stats?.nonZero ?? 0,
+    'sphere brush should paint at least one voxel'
+  ).toBeGreaterThan(0);
 }
 
 test.describe('Labelmap Segmentation Tools - Next (GPU)', () => {
@@ -304,23 +268,22 @@ test.describe('Labelmap Segmentation Tools - Next (GPU)', () => {
   });
 });
 
-test.describe('Labelmap Segmentation Tools - Next (2D Slice Rendering)', () => {
-  test.beforeEach(navigateToExample({ useSliceRendering: 'true' }));
-
-  test('should draw the segmentation actors as frames on the GPU when useSliceRendering is enabled', async ({
-    page,
-  }) => {
-    await expect(page.locator('#segmentation-rendering-mode')).toHaveValue(
-      'slice'
-    );
-
-    const renderModes = await getSegmentationActorRenderModes(page);
-
-    expect(renderModes.length).toBeGreaterThan(0);
-    for (const renderMode of renderModes) {
-      expect(renderMode).toBe('frame-gpu');
-    }
-  });
+test('single planes use automatic 2D mask textures without a renderer selector', async ({
+  page,
+}) => {
+  await navigateToExample()({ page });
+  await expect(page.locator('#segmentation-rendering-mode')).toHaveCount(0);
+  const classes = await getSegmentationActorClassNames(page, SEGMENTATION_ID);
+  expect(classes).toEqual(['vtkImageSlice']);
+  const masks = await page.evaluate(() =>
+    window.cornerstone.getEnabledElements().map(({ viewport }) => {
+      const layer = viewport
+        .getRenderPlan()
+        .find((item) => item.role === 'overlay');
+      return [layer?.draw, layer?.reslice, layer?.slab];
+    })
+  );
+  expect(masks).toEqual(Array(3).fill(['webgl', 'none', 0]));
 });
 
 test.describe('Labelmap Segmentation Tools - Next (CPU)', () => {

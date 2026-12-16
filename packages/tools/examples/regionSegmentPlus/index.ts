@@ -46,8 +46,8 @@ let viewport1: PlanarViewport;
 let viewport2: PlanarViewport;
 
 setTitleAndDescription(
-  'Region Segment Plus Tool with Stack Viewport',
-  'Demonstrates how to create a segmentation with a single click and running grow cut algorithm in the gpu using a stack viewport with PT data'
+  'Region Segment Plus',
+  'Click a PET image to start a region segmentation with the GrowCut algorithm.'
 );
 
 const content = document.getElementById('content');
@@ -302,13 +302,19 @@ async function run() {
   toolGroup.addViewport(viewportId1, renderingEngineId);
   toolGroup.addViewport(viewportId2, renderingEngineId);
 
-  cornerstoneTools.display
+  cornerstoneTools.context
     .forViewport(renderingEngine.getViewport(viewportId1))
-    .configure({ collections: { [segmentationId1]: 'edit' } });
+    .configure({
+      collections: { [segmentationId1]: 'edit' },
+      activeSegmentationId: segmentationId1,
+    });
 
-  cornerstoneTools.display
+  cornerstoneTools.context
     .forViewport(renderingEngine.getViewport(viewportId2))
-    .configure({ collections: { [segmentationId2]: 'edit' } });
+    .configure({
+      collections: { [segmentationId2]: 'edit' },
+      activeSegmentationId: segmentationId2,
+    });
 
   renderingEngine.renderViewports([viewportId1, viewportId2]);
 }

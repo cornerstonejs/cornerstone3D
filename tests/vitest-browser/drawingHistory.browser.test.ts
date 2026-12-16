@@ -1,3 +1,4 @@
+import { context } from '@cornerstonejs/tools';
 import {
   annotation as lockAnnotations,
   setReadOnly,
@@ -181,7 +182,7 @@ describe('drawing history', () => {
         expect(history.canUndo).toBe(false);
         await place(points[1]);
         expect(records()[0].data.handles.points).toHaveLength(1);
-        expect(display.forViewport(viewport).cancel()).toBe(true);
+        expect(context.forViewport(viewport).cancel()).toBe(true);
         expect(records()).toHaveLength(0);
         await place(points[0]);
         (toolGroup as { setToolDisabled(name: string): void }).setToolDisabled(
@@ -238,7 +239,7 @@ describe('drawing history', () => {
         ' takes back a first click without completing a new annotation',
       async () => {
         const { element, viewport } = await start(Tool);
-        const view = display.forViewport(viewport);
+        const view = context.forViewport(viewport);
         let previous = 0,
           completed = 0;
         history.push({ restoreMemo: () => previous++ });
@@ -368,7 +369,7 @@ describe('drawing history', () => {
         await waitForAnnotationRendered(element);
         const [record] = records();
         const before = structuredClone(record.data.handles.points);
-        const view = display.forViewport(viewport);
+        const view = context.forViewport(viewport);
         history.clear();
         const started = new Promise<void>((resolve) =>
           element.addEventListener(Enums.Events.MOUSE_DOWN, () => resolve(), {
@@ -428,7 +429,7 @@ describe('drawing history', () => {
       await place(points[0]);
       await place(points[1]);
       const [record] = records();
-      const view = display.forViewport(viewport);
+      const view = context.forViewport(viewport);
       if (restriction === 'collection')
         setReadOnly({ collectionId: 'default' }, true);
       if (restriction === 'pane')
@@ -731,7 +732,7 @@ describe('drawing history', () => {
       document.dispatchEvent(pointer('mousemove', 200, 1));
       expect(history.canUndo).toBe(false);
       expect(history.undo()).toBe(false);
-      expect(display.forViewport(viewport).cancel()).toBe(false);
+      expect(context.forViewport(viewport).cancel()).toBe(false);
       expect(annotation.removeLastPoint(viewport)).toBe(true);
       document.dispatchEvent(pointer('mouseup', 200, 0));
       expect(annotation.removeLastPoint(viewport)).toBe(false);
@@ -767,6 +768,9 @@ test('deleting a segment forgets its half drawing, even if the delete is undone'
       representation: { type: Enums.SegmentationRepresentations.Contour },
     },
   ]);
+  context
+    .forViewport(ctx.viewport)
+    .configure({ activeSegmentationId: segmentationId });
   segmentation.segmentIndex.setActiveSegmentIndex(segmentationId, 1);
   await renderAndWait(ctx.element, ctx.viewport);
   await place(points[0]);
@@ -943,10 +947,10 @@ test('a hole draws in the same path, moves by itself, and replays with its owner
   const outer = structuredClone(owner.data.handles.points);
   const live = annotation.get(owner.annotationUID).contour;
   const cut = [node(136, 136), node(204, 136), node(204, 204), node(136, 204)];
+  const painted = waitForAnnotationRendered(element);
   const id = live.addHole(cut.map((p) => viewport.canvasToWorld(p)));
   expect(id).toBeTruthy();
-  await renderAndWait(element, viewport);
-  await waitForAnnotationRendered(element);
+  await painted;
   const path = Array.from(element.querySelectorAll('path')).find(
     (p) =>
       p.getAttribute('fill-rule') === 'evenodd' &&

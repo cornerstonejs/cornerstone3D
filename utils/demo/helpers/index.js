@@ -18,6 +18,7 @@ import contourSegmentationToolBindings from './contourSegmentationToolBindings';
 import contourTools from './contourTools';
 import createElement from './createElement';
 import createImageIdsAndCacheMetaData from './createImageIdsAndCacheMetaData';
+export { demoDicomWebRoot, loadDemoSeries } from './loadDemoSeries';
 export {
   splitDisplaySetsFromImageIds,
   createDisplaySets,

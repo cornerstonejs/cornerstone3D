@@ -65,7 +65,7 @@ function setupTestEnvironment({
   toolConfigurations = {},
   toolActivations = {},
   viewportIds = [],
-  options = {},
+  renderBackend,
 } = {}) {
   // Initialize csTools3d and add specified tools
   window.devicePixelRatio = 1;
@@ -79,11 +79,13 @@ function setupTestEnvironment({
     renderingEngine.destroy();
   });
 
-  if (getForcedCpuRenderingFromKarma()) {
-    cpuRenderingConfigurationStack.push(getRenderBackend());
-    setRenderBackend('cpu');
-  } else {
-    cpuRenderingConfigurationStack.push(undefined);
+  // Matrix tests exercise a specific backend or compare the same scene on
+  // several backends. The command-line default applies to other fixtures.
+  const backend =
+    renderBackend ?? (getForcedCpuRenderingFromKarma() ? 'cpu' : undefined);
+  cpuRenderingConfigurationStack.push(backend ? getRenderBackend() : undefined);
+  if (backend) {
+    setRenderBackend(backend);
   }
 
   // Clear cache and reset metadata
@@ -218,6 +220,16 @@ function cleanupTestEnvironment(options = {}) {
       }
     });
   }
+}
+
+/**
+ * Start a test gesture or compare one picture exactly once. Canvas may
+ * render a second, refined image before the first callback completes.
+ */
+export function onNextImageRendered(element, callback) {
+  element.addEventListener(Enums.Events.IMAGE_RENDERED, callback, {
+    once: true,
+  });
 }
 
 function createViewports(renderingEngine, options = {}, count = 1) {
@@ -429,13 +441,25 @@ function compareImages(
 
   const compatMode = getCompatModeString();
 
-  if (compatMode) {
-    return compareWithCompatBaseline(
-      imageDataURL,
-      outputName,
-      compatMode,
-      testName
-    );
+  if (compatMode && getRenderBackend() === 'cpu') {
+    const path =
+      '/base/karma-baselines/' + compatMode + '/' + outputName + '.png';
+    if (window.__karma__?.files?.[path]) {
+      return compareWithCompatBaseline(
+        imageDataURL,
+        outputName,
+        path,
+        testName
+      );
+    }
+    if (window.__karma__?.config?.createCpuBaselines) {
+      console.log(
+        '[KARMA_BASELINE_CREATE]' +
+          JSON.stringify({ mode: compatMode, outputName, image: imageDataURL })
+      );
+      return Promise.resolve();
+    }
+    // No CPU-specific override. Compare with the existing reference.
   }
 
   return runResembleComparison(
@@ -466,52 +490,17 @@ function compareImagesToImage(imageDataURL, expectedDataURL, outputName) {
   );
 }
 
-function compareWithCompatBaseline(imageDataURL, outputName, mode, testName) {
-  const baselineUrl = '/karma-baselines/' + mode + '/' + outputName + '.png';
-
-  return fetch(baselineUrl)
-    .then(function (response) {
-      if (!response.ok) {
-        throw new Error('not found');
-      }
-      return response.blob();
-    })
-    .then(function (blob) {
-      return blobToDataUrl(blob);
-    })
-    .then(function (baselineDataUrl) {
-      return runResembleComparison(
-        imageDataURL,
-        baselineDataUrl,
-        outputName,
-        testName
-      );
-    })
-    .catch(function () {
-      // No compat baseline exists yet - save the actual as the new baseline
-      console.log(
-        '[KARMA_BASELINE_CREATE]' +
-          JSON.stringify({
-            mode: mode,
-            outputName: outputName,
-            image: imageDataURL,
-          })
-      );
-      console.log(
-        '[KARMA_IMAGE_ARTIFACT]' +
-          JSON.stringify({
-            actual: imageDataURL,
-            diff: '',
-            expected: '',
-            mismatch: 0,
-            mismatchExact: '0',
-            outputName: outputName,
-            status: 'new',
-            testName: testName,
-          })
-      );
-      // Pass the test - baseline will be created after the run
-    });
+async function compareWithCompatBaseline(
+  imageDataURL,
+  outputName,
+  path,
+  testName
+) {
+  const response = await fetch(path);
+  if (!response.ok)
+    throw new Error(`Cannot read ${path} (HTTP ${response.status})`);
+  const expected = await blobToDataUrl(await response.blob());
+  return runResembleComparison(imageDataURL, expected, outputName, testName);
 }
 
 // 15% mismatch tolerance for karma image diffs. The segmentation

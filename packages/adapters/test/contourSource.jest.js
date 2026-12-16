@@ -312,8 +312,11 @@ const box = (a, b, z = 0) => [
   [b, b, z],
   [b, a, z],
 ];
-function roundTripRoi(shapes) {
-  expect(segmentation.addSegmentations([create('rt', shapes)])).toBe(true);
+function roundTripRoi(shapes, edit) {
+  const mask = create('rt', shapes);
+  if (edit) mask.readOnly = false;
+  expect(segmentation.addSegmentations([mask])).toBe(true);
+  edit?.(annotation.state.getAllAnnotations());
   const dataset = generateRTSSFromRepresentation(
     segmentation.state.getSegmentation('rt')
   );
@@ -400,4 +403,83 @@ it('rejects ambiguous mixed XOR input before registering a segment', () => {
   );
   expect(segmentation.state.getSegmentation('rt')).toBeUndefined();
   expect(annotation.state.getAllAnnotations()).toHaveLength(0);
+});
+
+it('preserves a tilted XOR plane and rejects a ring that is not planar', () => {
+  const tilt = ([x, y]) => [x, y, Math.tan((0.1 * Math.PI) / 180) * x];
+  const type = Enums.ContourType.CLOSEDPLANAR_XOR;
+  const rings = [box(0, 100), box(15, 85)].map((r) => ({
+    type,
+    points: r.map(tilt),
+    referencedImageId: ids[0],
+  }));
+  expect(segmentation.addSegmentations([create('tilt', rings)])).toBe(true);
+  const [owner] = annotation.state.getAllAnnotations();
+  expect(Math.abs(owner.metadata.viewPlaneNormal[0])).toBeCloseTo(
+    Math.sin((0.1 * Math.PI) / 180),
+    6
+  );
+  expect(owner.data.contour.holes).toHaveLength(1);
+  rings[0].points[2][2] += 1;
+  expect(() => segmentation.addSegmentations([create('bent', rings)])).toThrow(
+    /coplanar/
+  );
+  expect(segmentation.get('bent')).toBeUndefined();
+});
+
+function covers(records, x, y, z) {
+  const inside = (points) =>
+    points.reduce((v, [a, b], i) => {
+      const [c, d] = points[(i + 1) % points.length];
+      return b > y !== d > y && x < ((c - a) * (y - b)) / (d - b) + a ? !v : v;
+    }, false);
+  return records.some(
+    ({ data: { contour } }) =>
+      Math.abs(contour.polyline[0][2] - z) < 0.001 &&
+      inside(contour.polyline) &&
+      !contour.holes?.some((h) => inside(h.polyline))
+  );
+}
+it('round trips a union of solid outlines when a different plane requires XOR', () => {
+  const shapes = [
+    box(0, 6),
+    box(4, 10).reverse(),
+    box(3, 7),
+    box(0, 10, 1),
+  ].map((points) => ({ points, referencedImageId: ids[points[0][2]] }));
+  const { rings, records } = roundTripRoi(shapes, (items) => {
+    const owner = items.find(
+      (item) => item.metadata.referencedImageId === ids[1]
+    );
+    expect(
+      annotation.get(owner.annotationUID).contour.addHole(box(2, 8, 1))
+    ).toBeTruthy();
+  });
+  expect(
+    rings.every((r) => r.type === Enums.ContourType.CLOSEDPLANAR_XOR)
+  ).toBe(true);
+  for (const x of [1, 3.5, 5, 6.5, 9])
+    expect(covers(records, x, x, 0)).toBe(true);
+  expect(covers(records, 5, 5, 1)).toBe(false);
+  expect(covers(records, 1, 1, 1)).toBe(true);
+  expect(
+    annotation.state
+      .getAllAnnotations()
+      .filter((item) => item.data.segmentation.segmentationId === 'rt')
+  ).toHaveLength(4);
+});
+it('uses the union of independently edited regions including partially covered holes', () => {
+  const shapes = [box(0, 10), box(4, 9)].map((points) => ({
+    points,
+    referencedImageId: ids[0],
+  }));
+  const { records } = roundTripRoi(shapes, (items) => {
+    expect(
+      annotation.get(items[0].annotationUID).contour.addHole(box(2, 8))
+    ).toBeTruthy();
+  });
+  expect(covers(records, 1, 1, 0)).toBe(true);
+  expect(covers(records, 3, 3, 0)).toBe(false);
+  expect(covers(records, 5, 5, 0)).toBe(true);
+  expect(covers(records, 8.5, 8.5, 0)).toBe(true);
 });

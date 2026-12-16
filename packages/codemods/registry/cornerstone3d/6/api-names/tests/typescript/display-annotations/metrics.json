@@ -3,6 +3,14 @@
     {
       "cardinality": {
         "file": "input.ts",
+        "line": "3",
+        "rule": "annotation.visibility.setAnnotationVisibility: after import use annotation.get(uid)?.display.setVisible(visible). Before import pass { visible } in the annotation options. Choose shared or per-viewport visibility explicitly"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
         "line": "4",
         "rule": "annotation.locking.setAnnotationLocked: Choose an undoable user action (annotation.get(uid)?.lock() or segmentation.get(id)?.segment(index)?.lock(), with unlock() to reverse) or application policy (setReadOnly(target, true) from @cornerstonejs/tools). Use editing: false for a whole pane."
       },
@@ -20,7 +28,7 @@
       "cardinality": {
         "file": "input.ts",
         "line": "6",
-        "rule": "annotation.visibility.isAnnotationVisible: Guard empty or optional IDs before lookup and choose a fallback for missing records. Use display.inspect({ annotationUID })?.eye for a shared eye or view.inspect(target)?.wouldDraw for rendering"
+        "rule": "annotation.visibility.isAnnotationVisible: Guard empty or optional IDs before lookup and choose a fallback for missing records. Use annotation.get(uid)?.display.visible for a shared eye or view.inspect(target)?.wouldDraw for rendering"
       },
       "count": 1
     },

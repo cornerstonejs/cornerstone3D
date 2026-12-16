@@ -43,7 +43,7 @@ const FRAME_TOLERANCE = 8;
 const MAX_PATH_EDGE_FRACTION = 0.01;
 const STOPS = [10, 40, 300, 10];
 /**
- * The thickest slab, in mm, that slice first computes on the CPU
+ * The thickest slab, in mm, that automatic texture selection computes on the CPU
  * (`rendering.planar.cpuSlab.maxThicknessMm`, default 10). A thicker slab
  * takes the GPU volume path.
  */
@@ -104,7 +104,7 @@ type TestWindow = typeof window & {
     getRenderingEngine: (id: string) => {
       getViewport: (viewportId: string) => TestViewport | undefined;
     };
-    setSliceFirst: (enabled: boolean) => void;
+    setTextureMode: (mode: 'auto' | '3d') => void;
     cache: {
       getVolume: (
         volumeId: string
@@ -113,17 +113,17 @@ type TestWindow = typeof window & {
     ImageVolume: { textureBytesUsed: number };
     Enums: { BlendModes: Record<string, number> };
   };
-  sliceFirstSlabRecorder?: FrameRecorder;
+  slabRecorder?: FrameRecorder;
 };
 
 /**
- * Opens the example with slice first set by the URL and waits until both
+ * Opens the example with automatic texture selection set by the URL and waits until both
  * volumes have loaded and the coronal viewport draws the CT and the PT.
  */
-async function openExample(page: Page, sliceFirst: boolean): Promise<void> {
+async function openExample(page: Page, mode: 'auto' | '3d'): Promise<void> {
   const url = createExampleUrl(EXAMPLE + '.html');
 
-  url.searchParams.set('sliceFirst', sliceFirst ? '1' : '0');
+  url.searchParams.set('textureMode', mode);
 
   await page.goto(url.toString());
   await page.waitForSelector('.slice-first-viewport canvas', {
@@ -151,7 +151,10 @@ async function openExample(page: Page, sliceFirst: boolean): Promise<void> {
     },
     { timeout: LOAD_TIMEOUT_MS }
   );
-  await expectCoronalModes(page, sliceFirst ? SAMPLED_MODE : GPU_VOLUME_MODE);
+  await expectCoronalModes(
+    page,
+    mode === 'auto' ? SAMPLED_MODE : GPU_VOLUME_MODE
+  );
   await waitForRenderSettled(page, { quietMs: 800, timeout: 30000 });
 }
 
@@ -252,15 +255,15 @@ async function setSlabOff(page: Page, renderMode: string): Promise<void> {
   await waitForRenderSettled(page, { quietMs: 800, timeout: 30000 });
 }
 
-/** Switches slice first and waits for the render mode of the coronal viewport. */
-async function switchSliceFirst(
+/** Switches automatic texture selection and waits for the render mode of the coronal viewport. */
+async function switchTextureMode(
   page: Page,
-  enabled: boolean,
+  mode: 'auto' | '3d',
   renderMode: string
 ): Promise<void> {
   await page.evaluate((value) => {
-    (window as TestWindow).cornerstone.setSliceFirst(value);
-  }, enabled);
+    (window as TestWindow).cornerstone.setTextureMode(value);
+  }, mode);
   await expectCoronalModes(page, renderMode);
   await waitForRenderSettled(page, { quietMs: 800, timeout: 30000 });
 }
@@ -376,7 +379,7 @@ async function startFrameRecorder(page: Page): Promise<void> {
       requestAnimationFrame(tick);
     };
 
-    testWindow.sliceFirstSlabRecorder = recorder;
+    testWindow.slabRecorder = recorder;
     recorder.frames.push(read());
     requestAnimationFrame(tick);
   }, CORONAL_VIEWPORT_INDEX);
@@ -385,7 +388,7 @@ async function startFrameRecorder(page: Page): Promise<void> {
 /** Marks the last kept frame as the picture of a stop. */
 async function markStop(page: Page): Promise<void> {
   await page.evaluate(() => {
-    const recorder = (window as TestWindow).sliceFirstSlabRecorder;
+    const recorder = (window as TestWindow).slabRecorder;
 
     recorder.marks.push(recorder.frames.length - 1);
   });
@@ -409,7 +412,7 @@ async function stopFrameRecorder(
 ): Promise<Array<{ step: number; frames: number; intermediate: string[] }>> {
   return page.evaluate(
     ({ pixelTolerance, tolerance, stepTolerances }) => {
-      const recorder = (window as TestWindow).sliceFirstSlabRecorder;
+      const recorder = (window as TestWindow).slabRecorder;
 
       recorder.running = false;
 
@@ -505,13 +508,13 @@ function expectSameSlab(
   );
 }
 
-test.describe('Slice first with a slab', () => {
+test.describe('Automatic texture selection with a slab', () => {
   test.setTimeout(420000);
 
   test('computes a slab of up to 10 mm on the CPU with no 3D texture, in agreement with the slab of the 3D texture, draws a thicker one on the GPU volume path with the CT visible, and frees the 3D texture when the slab is off', async ({
     page,
   }) => {
-    await openExample(page, false);
+    await openExample(page, '3d');
 
     const gpuPictures = new Map<number, ViewportPixels>();
 
@@ -531,7 +534,7 @@ test.describe('Slice first with a slab', () => {
     const gpuAverage = await readCoronal(page);
 
     await setSlabOff(page, GPU_VOLUME_MODE);
-    await switchSliceFirst(page, true, SAMPLED_MODE);
+    await switchTextureMode(page, 'auto', SAMPLED_MODE);
 
     await expect
       .poll(() => getTextureBytesUsed(page), { timeout: SWITCH_TIMEOUT_MS })
@@ -553,7 +556,7 @@ test.describe('Slice first with a slab', () => {
 
     for (const [index, thickness] of STOPS.entries()) {
       const onCpu = thickness <= CPU_SLAB_MAX_THICKNESS_MM;
-      const label = `MIP ${thickness} mm with slice first`;
+      const label = `MIP ${thickness} mm with automatic texture selection`;
 
       await setMip(page, thickness, onCpu ? SAMPLED_MODE : GPU_VOLUME_MODE);
       await markStop(page);
@@ -569,7 +572,7 @@ test.describe('Slice first with a slab', () => {
         expectSameSlab(
           gpuPictures.get(thickness),
           picture,
-          `${label}, on the CPU, against the 3D texture with slice first off`
+          `${label}, on the CPU, against the 3D texture with a 3D texture request`
         );
         await expect
           .poll(() => getTextureBytesUsed(page), {
@@ -586,7 +589,7 @@ test.describe('Slice first with a slab', () => {
         expectSamePicture(
           gpuPictures.get(thickness),
           picture,
-          `${label} against slice first off`
+          `${label} against a 3D texture request`
         );
         expect(
           await getTextureBytesUsed(page),
@@ -628,7 +631,7 @@ test.describe('Slice first with a slab', () => {
     expectSameSlab(
       gpuAverage,
       await readCoronal(page),
-      'average 10 mm, on the CPU, against the 3D texture with slice first off'
+      'average 10 mm, on the CPU, against the 3D texture with a 3D texture request'
     );
     expect(await getTextureBytesUsed(page)).toBe(0);
   });
@@ -636,17 +639,17 @@ test.describe('Slice first with a slab', () => {
   test('keeps the CT visible when only the CT moves to the GPU volume path', async ({
     page,
   }) => {
-    await openExample(page, false);
+    await openExample(page, '3d');
 
     await setCoronalSlab(page, 40, 'MAXIMUM_INTENSITY_BLEND', [CT_DATA_ID]);
     await waitForRenderSettled(page, { quietMs: 800, timeout: 30000 });
 
     const gpuPicture = await readCoronal(page);
 
-    expectContent(gpuPicture, 'CT MIP 40 mm with slice first off');
+    expectContent(gpuPicture, 'CT MIP 40 mm with a 3D texture request');
 
     await setCoronalSlab(page, 0, 'COMPOSITE', [CT_DATA_ID]);
-    await switchSliceFirst(page, true, SAMPLED_MODE);
+    await switchTextureMode(page, 'auto', SAMPLED_MODE);
     await setCoronalSlab(page, 40, 'MAXIMUM_INTENSITY_BLEND', [CT_DATA_ID]);
     await expectCoronalModes(page, GPU_VOLUME_MODE, SAMPLED_MODE);
     await waitForRenderSettled(page, { quietMs: 800, timeout: 30000 });
@@ -661,25 +664,25 @@ test.describe('Slice first with a slab', () => {
     expect(
       differingPixels,
       'CT MIP 40 mm on the GPU volume path under a sampled PT: pixels that differ by more than ' +
-        `${FRAME_TOLERANCE} grey levels from the picture with slice first off`
+        `${FRAME_TOLERANCE} grey levels from the picture with a 3D texture request`
     ).toBeLessThanOrEqual(
       picture.width * picture.height * MAX_PATH_EDGE_FRACTION
     );
   });
 
-  test('switches slice first with no intermediate picture', async ({
+  test('switches automatic texture selection with no intermediate picture', async ({
     page,
   }) => {
-    await openExample(page, true);
+    await openExample(page, 'auto');
 
     await startFrameRecorder(page);
     await markStop(page);
 
-    for (const enabled of [false, true, false, true]) {
-      await switchSliceFirst(
+    for (const mode of ['3d', 'auto', '3d', 'auto'] as const) {
+      await switchTextureMode(
         page,
-        enabled,
-        enabled ? SAMPLED_MODE : GPU_VOLUME_MODE
+        mode,
+        mode === 'auto' ? SAMPLED_MODE : GPU_VOLUME_MODE
       );
       await markStop(page);
     }

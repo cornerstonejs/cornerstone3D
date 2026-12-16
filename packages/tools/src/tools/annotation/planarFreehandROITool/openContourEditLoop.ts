@@ -149,7 +149,7 @@ function mouseDragOpenContourEditCallback(
 
   const worldPosDiff = vec3.create();
 
-  this.createMemo(element, this.commonData.annotation);
+  if (!this.createMemo(element, this.commonData.annotation)) return;
 
   vec3.subtract(worldPosDiff, worldPos, lastWorldPoint);
 

@@ -163,7 +163,7 @@ async function run() {
   renderingEngine = new RenderingEngine(renderingEngineId);
 
   addToggleButtonToToolbar({
-    title: 'Toggle volume viewport',
+    title: 'Show axial reconstruction',
     defaultToggle: false,
     container: toolbar,
     onClick: (toggle) => {

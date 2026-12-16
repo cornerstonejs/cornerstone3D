@@ -68,8 +68,9 @@ class LabelMapEditWithContourTool extends PlanarFreehandROITool {
       ?.filter((item) => matchesStroke(item, viewport));
   }
 
-  protected createMemo(): void {
-    // The one undoable edit is the fill, never the temporary trace.
+  protected createMemo(): boolean {
+    // The owning stroke tracks cancellation. Only the final fill enters history.
+    return true;
   }
 }
 

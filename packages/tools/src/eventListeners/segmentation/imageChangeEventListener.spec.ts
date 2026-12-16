@@ -2,6 +2,7 @@ jest.mock('@cornerstonejs/core', () => {
   return {
     Enums: {
       Events: {
+        RENDER_PLAN_CHANGED: 'CORNERSTONE_RENDER_PLAN_CHANGED',
         CAMERA_MODIFIED: 'CORNERSTONE_CAMERA_MODIFIED',
         IMAGE_RENDERED: 'CORNERSTONE_IMAGE_RENDERED',
       },
@@ -36,7 +37,6 @@ jest.mock(
     getVolumeViewportLabelmapImageMapperState: jest.fn(() => ({
       key: 'supported',
     })),
-    shouldUseSliceRendering: jest.fn(() => true),
   })
 );
 
@@ -70,26 +70,30 @@ import {
 import { SegmentationRepresentations } from '../../enums';
 import imageChangeEventListener from './imageChangeEventListener';
 import { getSegmentationRepresentations } from '../../stateManagement/segmentation/getSegmentationRepresentation';
-import { canRenderVolumeViewportLabelmapAsImage } from '../../stateManagement/segmentation/helpers/labelmapImageMapperSupport';
 import { triggerSegmentationRender } from '../../stateManagement/segmentation/SegmentationRenderingEngine';
 import getViewportLabelmapRenderMode from '../../stateManagement/segmentation/helpers/getViewportLabelmapRenderMode';
 
 const viewportId = 'viewport';
 const renderingEngineId = 'rendering-engine';
 
-const mockedCanRender =
-  canRenderVolumeViewportLabelmapAsImage as unknown as jest.Mock;
 const mockedRepresentations = getSegmentationRepresentations as jest.Mock;
 const mockedTriggerRender = triggerSegmentationRender as jest.Mock;
 const mockedRenderMode = getViewportLabelmapRenderMode as unknown as jest.Mock;
 
-/**
- * Fires IMAGE_RENDERED on the element the way a viewport render does.
- */
-function fireImageRendered(element: HTMLDivElement): void {
+function changeDepth(
+  element: HTMLDivElement,
+  from: number,
+  to: number,
+  role = 'source'
+) {
   element.dispatchEvent(
-    new CustomEvent(Enums.Events.IMAGE_RENDERED, {
-      detail: { viewportId, renderingEngineId },
+    new CustomEvent(Enums.Events.RENDER_PLAN_CHANGED, {
+      detail: {
+        viewportId,
+        renderingEngineId,
+        previous: { role, slab: from },
+        current: { role, slab: to },
+      },
     })
   );
 }
@@ -115,7 +119,6 @@ describe('segmentation imageChangeEventListener on a slab change of a planar vie
         type: SegmentationRepresentations.Labelmap,
       },
     ]);
-    mockedCanRender.mockReturnValue(true);
     imageChangeEventListener.enable(element);
   });
 
@@ -124,39 +127,22 @@ describe('segmentation imageChangeEventListener on a slab change of a planar vie
   });
 
   it('chooses the labelmap plan again when a slab starts and when it ends', () => {
-    fireImageRendered(element);
-    fireImageRendered(element);
-
-    expect(mockedTriggerRender).not.toHaveBeenCalled();
-
-    mockedCanRender.mockReturnValue(false);
-    fireImageRendered(element);
-    fireImageRendered(element);
-
-    expect(mockedTriggerRender).toHaveBeenCalledTimes(1);
-    expect(mockedTriggerRender).toHaveBeenCalledWith(viewportId);
-
-    mockedCanRender.mockReturnValue(true);
-    fireImageRendered(element);
-
-    expect(mockedTriggerRender).toHaveBeenCalledTimes(2);
+    changeDepth(element, 0, 4);
+    changeDepth(element, 4, 20);
+    changeDepth(element, 20, 0);
+    expect(mockedTriggerRender).toHaveBeenCalledTimes(3);
+    expect(mockedTriggerRender).toHaveBeenCalledWith(
+      getEnabledElement(element).viewport
+    );
   });
 
-  it('renders nothing when the viewport has no labelmap', () => {
-    mockedRepresentations.mockReturnValue([]);
-    fireImageRendered(element);
-    mockedCanRender.mockReturnValue(false);
-    fireImageRendered(element);
-
-    expect(mockedTriggerRender).not.toHaveBeenCalled();
-  });
-
-  it('stops listening when the element is disabled', () => {
-    fireImageRendered(element);
+  it('ignores its own updates, in-plane movement, missing masks and disabled elements', () => {
+    changeDepth(element, 0, 4, 'overlay');
+    changeDepth(element, 4, 4);
+    mockedRepresentations.mockReturnValueOnce([]);
+    changeDepth(element, 0, 20);
     imageChangeEventListener.disable(element);
-    mockedCanRender.mockReturnValue(false);
-    fireImageRendered(element);
-
+    changeDepth(element, 20, 0);
     expect(mockedTriggerRender).not.toHaveBeenCalled();
   });
 });

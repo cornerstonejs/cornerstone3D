@@ -9,10 +9,12 @@ import { activeSegmentationEntry } from './evaluation';
 import { scopeContext } from './scope';
 import {
   getLabelmapForSegment,
+  getLabelmap,
   bindingForEdit,
 } from '../stateManagement/segmentation/labelmapModel';
 import { MaskDelta } from '../utilities/segmentation/maskDelta';
-import { DraftProjection } from './draftProjection';
+import { addPreviewColor, removePreviewColor } from './previewColors';
+import { DraftProjection, draftPixels } from './draftProjection';
 import {
   getDynamicLabelmapDimensionGroup,
   getVoxelManagerDimensionGroup,
@@ -75,6 +77,8 @@ export class LabelmapDraft {
   private readonly binding?: string;
   private readonly labelValue?: number;
   private readonly projection: DraftProjection;
+  private readonly layer: ReturnType<typeof getLabelmap>;
+  private swatch?: ReturnType<typeof addPreviewColor>;
   private readonly storage?: Types.IImage | Types.IImageVolume;
 
   constructor(
@@ -113,11 +117,12 @@ export class LabelmapDraft {
     );
     this.binding = binding?.labelmapId;
     this.labelValue = binding?.labelValue ?? target.segmentIndex;
+    this.layer = layer ?? (binding && getLabelmap(mask, binding.labelmapId));
     this.view = new utilities.VoxelManager<number>(pixels.dimensions, {
-      _get: (i) => renderPixels(pixels).getAtIndex(i),
+      _get: (i) => draftPixels(pixels).getAtIndex(i),
       _set: (i, value) => this.write(i, value),
       _getConstructor: () => pixels.getConstructor(),
-      _getScalarData: () => renderPixels(pixels).getScalarData(),
+      _getScalarData: () => draftPixels(pixels).getScalarData(),
       _id: 'draft-' + utilities.uuidv4(),
     });
     this.projection = new DraftProjection(
@@ -248,6 +253,14 @@ export class LabelmapDraft {
       session.add(this);
     }
     if (!this.finished) writing.set(this.pixels, this);
+    const { color, target } = this.options;
+    this.swatch = addPreviewColor(
+      this.layer,
+      target.segmentIndex,
+      this.labelValue,
+      color
+    );
+    this.projection.color = this.swatch;
     this.projection.open(this.predictionSlices);
     this.projection.flush();
     displayChanged(undefined, this.entry.target);
@@ -261,6 +274,9 @@ export class LabelmapDraft {
     const session = groups?.get(this.group);
     if (session?.delete(this) && !session.size) groups.delete(this.group);
     this.projection.close();
+    removePreviewColor(this.layer, this.swatch);
+    this.swatch = undefined;
+    this.projection.color = undefined;
     displayChanged(undefined, this.entry.target);
   }
 

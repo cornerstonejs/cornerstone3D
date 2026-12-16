@@ -6,13 +6,9 @@ import { performVolumeLabelmapUpdate } from './performVolumeLabelmapUpdate';
 import { performStackLabelmapUpdate } from './performStackLabelmapUpdate';
 import { getSegmentation } from '../../../stateManagement/segmentation/getSegmentation';
 import { getViewportsWithSegmentation } from '../../../stateManagement/segmentation/getViewportIdsWithSegmentation';
-import { getSegmentationRepresentations } from '../../../stateManagement/segmentation/getSegmentationRepresentation';
 import getViewportLabelmapRenderMode from '../../../stateManagement/segmentation/helpers/getViewportLabelmapRenderMode';
 import { triggerSegmentationRender } from '../../../stateManagement/segmentation/SegmentationRenderingEngine';
-import {
-  canRenderVolumeViewportLabelmapAsImage,
-  shouldUseSliceRendering,
-} from '../../../stateManagement/segmentation/helpers/labelmapImageMapperSupport';
+import { canRenderVolumeViewportLabelmapAsImage } from '../../../stateManagement/segmentation/helpers/labelmapImageMapperSupport';
 
 /**
  * Segmentations that an edit changed while no volume viewport showed them. The
@@ -29,7 +25,8 @@ const onLabelmapSegmentationDataModified = function (
 ): void {
   const { segmentationId, modifiedSlicesToUse, voxelsUnchanged } = evt.detail;
 
-  const { representationData } = getSegmentation(segmentationId);
+  const segmentation = getSegmentation(segmentationId);
+  const { representationData } = segmentation;
 
   const viewports = getViewportsWithSegmentation(segmentationId);
   const volumeViewports: Types.IViewport[] = [];
@@ -37,36 +34,16 @@ const onLabelmapSegmentationDataModified = function (
   const imageMapperViewports: Types.IViewport[] = [];
 
   viewports.forEach((viewport) => {
-    const labelmapRepresentation = getSegmentationRepresentations(viewport, {
-      segmentationId,
-      type: SegmentationRepresentations.Labelmap,
-    })[0] as { config?: { useSliceRendering?: boolean } } | undefined;
-    const useSliceRendering = shouldUseSliceRendering(
-      getSegmentation(segmentationId),
-      labelmapRepresentation?.config,
-      viewport
-    );
-    const renderMode = getViewportLabelmapRenderMode(viewport, {
-      useSliceRendering,
-    });
-
-    if (renderMode === 'volume') {
-      volumeViewports.push(viewport);
+    if (canRenderVolumeViewportLabelmapAsImage(viewport, segmentation)) {
+      imageMapperViewports.push(viewport);
       return;
     }
 
-    if (renderMode === 'image') {
-      if (
-        useSliceRendering &&
-        canRenderVolumeViewportLabelmapAsImage(
-          viewport,
-          getSegmentation(segmentationId)
-        )
-      ) {
-        imageMapperViewports.push(viewport);
-      } else {
-        stackViewports.push(viewport);
-      }
+    const renderMode = getViewportLabelmapRenderMode(viewport);
+    if (renderMode === 'volume') {
+      volumeViewports.push(viewport);
+    } else if (renderMode === 'image') {
+      stackViewports.push(viewport);
     }
   });
 

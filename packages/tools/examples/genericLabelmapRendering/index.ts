@@ -8,14 +8,12 @@ import {
 } from '../../../../utils/demo/helpers';
 import * as cornerstoneTools from '@cornerstonejs/tools';
 import { fillVolumeLabelmapWithMockData } from '../../../../utils/test/testUtils';
-import { SegmentationRepresentations } from '../../src/enums';
-import { triggerSegmentationDataModified } from '../../src/stateManagement/segmentation/triggerSegmentationEvents';
-
-console.warn(
-  'Click on index.ts to open source code for this example --------->'
-);
-
-const { ToolGroupManager, segmentation } = cornerstoneTools;
+const {
+  ToolGroupManager,
+  context,
+  segmentation,
+  Enums: toolEnums,
+} = cornerstoneTools;
 
 const { ViewportType } = Enums;
 
@@ -28,7 +26,7 @@ const displaySetId = 'labelmap-rendering-next:source';
 
 setTitleAndDescription(
   'Labelmap Rendering over source data',
-  'Here we demonstrate rendering of a mock ellipsoid labelmap over source data'
+  'One CT segmentation is selected in the axial, sagittal and coronal views. The same voxels supply all three masks.'
 );
 
 const size = '512px';
@@ -154,7 +152,7 @@ async function run() {
     {
       segmentationId,
       representation: {
-        type: SegmentationRepresentations.Labelmap,
+        type: toolEnums.SegmentationRepresentations.Labelmap,
         data: {
           volumeId: segmentationId,
         },
@@ -162,7 +160,13 @@ async function run() {
     },
   ]);
 
-  triggerSegmentationDataModified(segmentationId);
+  // Explicitly select the sample mask so its active fill and outline appear
+  // in all three views. Other masks can be shown without selecting them.
+  for (const viewport of renderingEngine.getViewports()) {
+    context
+      .forViewport(viewport)
+      .configure({ activeSegmentationId: segmentationId });
+  }
 }
 
 run();

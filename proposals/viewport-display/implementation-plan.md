@@ -1,6 +1,6 @@
 # Viewport display: collections and scope — the implementation plan
 
-> **6.0 update** — Read the [current design](design.md) and [implementation and verification plan](verification.md) first. The original draft below is retained for its workflow analysis and test cases. Its public names, lock ownership rules, in-place preview storage and schedule have been superseded.
+> **Historical design.** For the implemented API and migration guidance, see the [viewport display decisions](review-decisions.md).
 
 Cornerstone3D 6.0 and OHIF. Written on 10 December 2026. It replaces the three drafts in `plan/drafts/`: a reader of this plan needs none of them.
 

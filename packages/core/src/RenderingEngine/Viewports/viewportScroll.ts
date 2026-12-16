@@ -438,6 +438,11 @@ export default function scrollViewport(
   options: ScrollOptions
 ): Promise<string | undefined> {
   const mode = getViewportContentMode(viewport);
+  // A pane can be enabled before the user chooses its first image.
+  if (mode === 'empty') {
+    return Promise.resolve(undefined);
+  }
+
   const outcome =
     mode === 'stack' ||
     mode === 'volume' ||

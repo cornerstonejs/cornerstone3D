@@ -188,7 +188,7 @@ const FUSION_CASES: ParityCase[] = [
 
 /**
  * The cases of a slab, which the GPU draws from its 3D texture: they run with
- * `rendering.planar.cpuSlab.maxThicknessMm` 0, since slice first computes a
+ * `rendering.planar.cpuSlab.maxThicknessMm` 0, since automatic texture selection computes a
  * slab of up to 10 mm on the CPU and draws it as a 2D texture.
  */
 const SLAB_CASES: ParityCase[] = [
@@ -336,13 +336,13 @@ type TestWindow = typeof window & {
 };
 
 /**
- * Opens the example with slice first on and waits until both volumes have
+ * Opens the example with automatic texture selection and waits until both volumes have
  * loaded and the viewports have rendered.
  */
 async function openExample(page: Page): Promise<void> {
   const url = createExampleUrl(EXAMPLE + '.html');
 
-  url.searchParams.set('sliceFirst', '1');
+  url.searchParams.set('textureMode', 'auto');
   url.searchParams.set('debug', 'false');
 
   await page.goto(url.toString());
@@ -689,42 +689,67 @@ test.describe('Draw parity: the CPU draw step draws the picture of the GPU draw 
   describeCases('slabs', SLAB_CASES);
   describeCases('a changed view', VIEW_CASES);
 
-  test('a slab of the full thickness, too large for the CPU, is reported and not drawn as another picture silently', async ({
+  test('a full slab clips to each volume and only flags a cut that exceeds the CPU sample budget', async ({
     page,
   }) => {
     await openExample(page);
-    await page.evaluate(
-      (pinned) => (window as TestWindow).cornerstone.setRenderBackend(pinned),
-      'cpu'
-    );
-    await applyCase(page, {
-      name: 'fusion, maximum of the full thickness',
-      viewportId: 'FUSION_CORONAL',
-      tolerance: EXACT,
-      slab: { thickness: 1000, blendMode: 'MAXIMUM_INTENSITY_BLEND' },
-    });
-    await expect
-      .poll(
-        () =>
-          page.evaluate((engineId) => {
-            const viewport = (window as TestWindow).cornerstone
-              .getRenderingEngine(engineId)
-              .getViewport('FUSION_CORONAL');
+    await pinBackend(page, 'FUSION_CORONAL', 'cpu');
+    const project = (viewportId: string, thickness: number) =>
+      applyCase(page, {
+        name: 'maximum of the full thickness',
+        viewportId,
+        tolerance: EXACT,
+        slab: { thickness, blendMode: 'MAXIMUM_INTENSITY_BLEND' },
+      });
+    const plan = (viewportId: string) =>
+      page.evaluate(
+        ({ engineId, viewportId }) => {
+          const viewport = (window as TestWindow).cornerstone
+            .getRenderingEngine(engineId)
+            .getViewport(viewportId);
+          const bindings = viewport.getDebugBindings();
+          return viewport
+            .getRenderPlan()
+            .map(({ reslice, slab, draw, reason }, index) => {
+              const { rendering } = bindings[index];
+              rendering.refreshFidelity?.();
+              return [reslice, slab, draw, reason, !!rendering.qualityPending];
+            });
+        },
+        { engineId: ENGINE_ID, viewportId }
+      );
+    const exact = async (viewportId: string, thickness: number) => {
+      await project(viewportId, thickness);
+      await pinBackend(page, viewportId, 'cpu');
+      return plan(viewportId);
+    };
 
-            return viewport
-              .getRenderPlan()
-              .map(({ reslice, slab, draw, reason }) => [
-                reslice,
-                slab,
-                draw,
-                reason,
-              ]);
-          }, ENGINE_ID),
-        { timeout: SWITCH_TIMEOUT_MS }
-      )
-      .toEqual([
-        ['gather', 1000, 'canvas', 'slabTooLarge'],
-        ['gather', 1000, 'canvas', 'slabTooLarge'],
-      ]);
+    // The part outside these two volumes costs no samples. A still larger
+    // request must produce exactly the same pixels, without coarsening either.
+    const id = 'FUSION_CORONAL';
+    const read = () => readViewportPixels(page, VIEWPORT_IDS.indexOf(id));
+    expect(await exact(id, 1000)).toEqual([
+      ['gather', 1000, 'canvas', 'pinned', false],
+      ['gather', 1000, 'canvas', 'pinned', false],
+    ]);
+    const full = await read();
+    expect(countContentPixels(full)).toBeGreaterThan(
+      full.width * full.height * MIN_CONTENT_FRACTION
+    );
+    expect(await exact(id, 1e8)).toEqual([
+      ['gather', 1e8, 'canvas', 'pinned', false],
+      ['gather', 1e8, 'canvas', 'pinned', false],
+    ]);
+    expect(countPixelsDifferingBy(full, await read(), 0)).toBe(0);
+
+    // The oblique cut traverses the fine axes at subvoxel steps. Its
+    // in-bounds work alone exceeds the budget even after clipping.
+    await project('CT_OBLIQUE', 1000);
+    await expect
+      .poll(() => plan('CT_OBLIQUE'), { timeout: 15000 })
+      .toEqual([['resample', 1000, 'canvas', 'slabTooLarge', true]]);
+    expect(await exact('CT_OBLIQUE', 5)).toEqual([
+      ['resample', 5, 'canvas', 'pinned', false],
+    ]);
   });
 });

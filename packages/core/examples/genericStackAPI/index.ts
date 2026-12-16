@@ -38,8 +38,8 @@ function parseStackReadyDelayMs(): number {
 }
 
 setTitleAndDescription(
-  'Stack PlanarViewport API',
-  'Demonstrates the clean PlanarViewport API for stack-like workflows.'
+  'Planar image controls',
+  'Control the image sequence with the planar viewport API.'
 );
 
 const content = document.getElementById('content');
@@ -239,13 +239,12 @@ addToolbarButton({
 addToolbarButton({
   title: 'Reset Viewport',
   onClick: () => {
-    const renderingEngine = getRenderingEngine(renderingEngineId);
-    const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
-
-    viewport.resetViewState();
+    const viewport =
+      getRenderingEngine(renderingEngineId).getViewport<PlanarViewport>(
+        viewportId
+      );
+    viewport.reset();
     viewport.setDisplaySetAppearance(stackDisplaySetId, {
-      colormap: undefined,
-      invert: false,
       voiRange: ctVoiRange,
     });
     viewport.render();

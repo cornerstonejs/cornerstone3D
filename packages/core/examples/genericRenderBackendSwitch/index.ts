@@ -98,9 +98,8 @@ const fakeBidirectionalSpecs: FakeBidirectionalSpec[] = [
 ];
 
 setTitleAndDescription(
-  'Viewport Render Backend Switch',
-  'Live-switches the render backend (gpu | cpu | auto) of the viewports without a page reload. ' +
-    'The CT stack, CT MPR, and PET stack viewports follow the global setRenderBackend() value while keeping their slice, zoom/pan, and VOI.'
+  'Switch rendering backends',
+  'Choose GPU, CPU or automatic rendering. The original CT, reconstructed CT and PET views keep the selected slice, pan, zoom and window.'
 );
 
 const content = document.getElementById('content');
@@ -345,14 +344,14 @@ async function addSegmentationOverlays(
     [mprViewportId, mprSegmentationId],
     [petViewportId, petSegmentationId],
   ]) {
-    const view = cornerstoneTools.display.forViewport(getViewport(viewportId));
-    view.configure({ collections: { [collectionId]: 'edit' } });
+    const view = cornerstoneTools.context.forViewport(getViewport(viewportId));
+    view.configure({
+      collections: { [collectionId]: 'edit' },
+      activeSegmentationId: collectionId,
+    });
   }
-  cornerstoneTools.display
-    .forViewport(getViewport(mprViewportId))
-    .setStyle('Labelmap', { useSliceRendering: true });
 
-  cornerstoneTools.display.setStyle(
+  cornerstoneTools.segmentation.setDefaultStyle(
     csToolsEnums.SegmentationRepresentations.Labelmap,
     {
       fillAlpha: 0.45,

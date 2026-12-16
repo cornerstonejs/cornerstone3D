@@ -1,3 +1,4 @@
+import { getPlanarCrop, insideCrop } from '../Viewports/Planar/planarCrop';
 import { canDrawLayer } from '../helpers/canvasRecovery';
 import { createSmoothLabelSampler } from './sampleSmoothLabel';
 import type { CanvasLabelOutline } from './CanvasProperties';
@@ -293,8 +294,8 @@ function sampleCoordinate(axis: SampleAxis, distance: number): number {
 }
 
 /**
- * With no rotation or shear each column has the same source x in every
- * row. Evaluate each centre directly, as in the general path, to avoid
+ * For axis-aligned images each column has one source coordinate for every
+ * row. A quarter turn exchanges the axes and their strides. Evaluate each centre directly, as in the general path, to avoid
  * drift at voxel boundaries on displays with a fractional pixel ratio.
  */
 function sampleAligned(
@@ -305,9 +306,18 @@ function sampleAligned(
   yAxis: SampleAxis,
   columns: number,
   rows: number,
-  smooth: ReturnType<typeof createSmoothLabelSampler> | false | undefined
+  smooth: ReturnType<typeof createSmoothLabelSampler> | false | undefined,
+  swapped = false
 ): boolean {
-  const { labels, width, height } = source;
+  const { labels } = source;
+  const width = swapped ? source.height : source.width;
+  const height = swapped ? source.width : source.height;
+  const rowStride = swapped ? 1 : source.width;
+  const columnStride = swapped ? source.width : 1;
+  if (swapped && smooth) {
+    const sample = smooth;
+    smooth = (x, y) => sample(y, x);
+  }
   const startX = left + 0.5 - xAxis.offset;
   const firstY = sampleCoordinate(yAxis, top + 0.5 - yAxis.offset);
   const lastY = sampleCoordinate(yAxis, top + rows - 0.5 - yAxis.offset);
@@ -327,10 +337,10 @@ function sampleAligned(
     if (i < 0 || i >= width) {
       return false;
     }
-    nearest[x] = i;
+    nearest[x] = i * columnStride;
     if (smooth) {
       const other = u - i < 0.5 ? i - 1 : i + 1;
-      adjacent[x] = Math.max(0, Math.min(width - 1, other));
+      adjacent[x] = Math.max(0, Math.min(width - 1, other)) * columnStride;
       coords[x] = u;
     }
   }
@@ -342,7 +352,7 @@ function sampleAligned(
   for (let y = 0; y < rows; y++) {
     const v = sampleCoordinate(yAxis, top + y + 0.5 - yAxis.offset);
     const j = Math.floor(v);
-    const row = j * width;
+    const row = j * rowStride;
     const start = y * columns;
 
     if (!smooth) {
@@ -360,7 +370,7 @@ function sampleAligned(
     // The sampler returns the centre label if the nearest four agree.
     // Only run the weighted reconstruction at a possible boundary.
     const other = v - j < 0.5 ? j - 1 : j + 1;
-    const next = Math.max(0, Math.min(height - 1, other)) * width;
+    const next = Math.max(0, Math.min(height - 1, other)) * rowStride;
     // At magnification several screen rows use the same two source
     // rows. The four labels at each column still agree or disagree,
     // even if the nearer row changed. Only edge weights need resampling.
@@ -434,6 +444,24 @@ function sampleLabels(
 
   const ib = -b / det;
   const ic = -c / det;
+  // Exact quarter turns have a diagonal inverse after swapping source
+  // axes. Keep the same inverse coefficients and edge decisions as below.
+  if (
+    a === 0 &&
+    d === 0 &&
+    sampleAligned(
+      source,
+      left,
+      top,
+      sampleAxis(e, ib, height),
+      sampleAxis(f, ic, width),
+      columns,
+      rows,
+      smooth,
+      true
+    )
+  )
+    return;
   const x = left + 0.5 - xAxis.offset;
   for (let row = 0; row < rows; row++) {
     const y = top + row + 0.5 - yAxis.offset;
@@ -825,12 +853,22 @@ export function composeCanvasLabelmapLayer(
   const sums = composition.sumsReady
     ? composition.sums
     : startSums(composition, canvasWidth * canvas.height);
+  const crop = getPlanarCrop(canvas);
   const region = context.getImageData(x, y, width, height);
   const target = region.data;
   const pixels = layer.imageData.data;
 
   for (let row = 0; row < height; row++) {
     for (let column = 0; column < width; column++) {
+      if (
+        crop &&
+        insideCrop(
+          crop.equations,
+          (x + column + 0.5) / canvasWidth,
+          (y + row + 0.5) / canvas.height
+        )
+      )
+        continue;
       const pixel = (y + row) * canvasWidth + x + column;
       const layerAlpha = (pixels[pixel * 4 + 3] / 255) * alpha;
 

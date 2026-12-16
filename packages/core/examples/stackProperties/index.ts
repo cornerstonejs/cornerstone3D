@@ -53,8 +53,8 @@ function showDefaultPresentation(viewport: PlanarViewport) {
 
 // ======== Set up page ======== //
 setTitleAndDescription(
-  'Stack Viewport Properties',
-  'Demonstrates how to interact with a Stack viewport properties'
+  'Default image appearance',
+  'Set a different default appearance for individual images in a series.'
 );
 
 const content = document.getElementById('content');

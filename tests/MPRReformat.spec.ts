@@ -7,7 +7,7 @@ import {
 } from './utils/index';
 
 test.beforeEach(async ({ page }) => {
-  await visitExample(page, 'mprReformat', 2000);
+  await visitExample(page, 'mprReformat', { delay: 2000 });
 });
 
 test.describe('MPR Reformat Visual Tests', () => {

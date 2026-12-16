@@ -8,6 +8,7 @@ import type {
   Point3,
 } from '../types';
 import getScalingParameters from './getScalingParameters';
+import { getScalingMode } from './getScalingMode';
 import { hasFloatScalingParameters } from './hasFloatScalingParameters';
 import { canRenderFloatTextures } from '../init';
 import * as metaData from '../metaData';
@@ -104,8 +105,7 @@ function generateVolumePropsFromImageIds(
 /**
  * The array type of a volume: the type that holds every value that the
  * series can hold, read from its metadata (bits allocated, bits stored,
- * pixel representation, and the modality LUT and the scaling of the first,
- * the middle and the last image), and never from the values of the images.
+ * pixel representation, and the scaling of every frame).
  * An image that a stack loaded before has the smallest type that holds its
  * own values (a 12 bit image whose values are all below 256 is a
  * `Uint8Array`), so its type says nothing of the other images of the series.
@@ -120,46 +120,12 @@ function _determineDataType(
   imageIds: string[],
   volumeMetadata
 ): PixelDataTypedArrayString {
-  const { BitsAllocated, PixelRepresentation } = volumeMetadata;
-  const signed = PixelRepresentation === 1;
-
-  // Check scaling parameters for first, middle, and last images
-  const [firstIndex, middleIndex, lastIndex] = [
-    0,
-    Math.floor(imageIds.length / 2),
-    imageIds.length - 1,
-  ];
-
-  const scalingParameters = [firstIndex, middleIndex, lastIndex].map((index) =>
-    getScalingParameters(imageIds[index])
-  );
-
-  // Check if any image has negative rescale values
-  const hasNegativeRescale = scalingParameters.some(
-    (params) => params.rescaleIntercept < 0 || params.rescaleSlope < 0
-  );
-
-  // Check if any image has float scaling parameters
-  const floatAfterScale = scalingParameters.some((params) =>
-    hasFloatScalingParameters(params)
-  );
-
-  const canRenderFloat = canRenderFloatTextures();
-
+  const { BitsAllocated } = volumeMetadata;
   switch (BitsAllocated) {
     case 8:
     case 16: {
-      // Non-integer scaling needs Float32. See #2706.
-      if (canRenderFloat && floatAfterScale) {
-        return 'Float32Array';
-      }
-      // A typed array wraps a value out of its range, so the type must hold
-      // the scaled range of every stored value, not only the sign.
-      // Without float textures the loader does not apply a non-integer rescale.
-      const { min, max } = _getScaledStoredRange(
-        volumeMetadata,
-        floatAfterScale ? [{}] : scalingParameters
-      );
+      const { min, max, fractional } = getSeriesRange(volumeMetadata, imageIds);
+      if (fractional) return 'Float32Array';
       if (
         (volumeMetadata.BitsStored ?? BitsAllocated) <= 8 &&
         min >= 0 &&
@@ -173,16 +139,9 @@ function _determineDataType(
       if (min >= -32768 && max <= 32767) {
         return 'Int16Array';
       }
-      const expands = scalingParameters.some(
-        (params) => Math.abs(params.rescaleSlope) > 1
-      );
-      if (canRenderFloat && expands) {
-        return 'Float32Array';
-      }
-      // shortcut: an offset alone on 16-bit stored data keeps a 16-bit type,
-      // because real data rarely uses the full stored range, and Float32 doubles
-      // the memory of many CT series. Upgrade when the loader knows the real range.
-      return signed || hasNegativeRescale ? 'Int16Array' : 'Uint16Array';
+      // Even an intercept alone can take a 16-bit stored value out of
+      // range. Narrowing it at volume assembly would wrap the pixel.
+      return 'Float32Array';
     }
 
     case 24:
@@ -202,28 +161,43 @@ function _determineDataType(
 }
 
 /**
- * The range of the modality values for all stored values that Bits Stored and
- * Pixel Representation allow, with the rescale of each sampled image.
+ * Check every frame's metadata once. A single non-integral slope or
+ * reversed range anywhere in the series can widen the whole volume.
  */
-function _getScaledStoredRange(
-  volumeMetadata,
-  scalingParameters: { rescaleSlope?: number; rescaleIntercept?: number }[]
-): { min: number; max: number } {
-  const { BitsAllocated, BitsStored, PixelRepresentation } = volumeMetadata;
+function getSeriesRange(
+  { BitsAllocated, BitsStored, PixelRepresentation },
+  imageIds: string[]
+) {
   const bits = BitsStored || BitsAllocated;
-  const storedMin = PixelRepresentation === 1 ? -(2 ** (bits - 1)) : 0;
-  const storedMax =
-    PixelRepresentation === 1 ? 2 ** (bits - 1) - 1 : 2 ** bits - 1;
-
+  const signed = PixelRepresentation === 1;
+  const storedMin = signed ? -(2 ** (bits - 1)) : 0;
+  const storedMax = storedMin + 2 ** bits - 1;
   let min = Infinity;
   let max = -Infinity;
-  for (const { rescaleSlope = 1, rescaleIntercept = 0 } of scalingParameters) {
-    const a = storedMin * rescaleSlope + rescaleIntercept;
-    const b = storedMax * rescaleSlope + rescaleIntercept;
+  const allowFloat = canRenderFloatTextures();
+  for (const imageId of imageIds) {
+    const params = getScalingParameters(imageId);
+    if (hasFloatScalingParameters(params)) {
+      if (allowFloat) return { fractional: true, min, max };
+      // The worker returns this frame unscaled without float rendering.
+      min = Math.min(min, storedMin);
+      max = Math.max(max, storedMax);
+      continue;
+    }
+    const mode = getScalingMode(params);
+    const factor = mode === 'PT_SUV' ? params.suvbw : 1;
+    const slope =
+      mode === 'RTDOSE'
+        ? params.doseGridScaling
+        : (params.rescaleSlope ?? 1) * factor;
+    const intercept =
+      mode === 'RTDOSE' ? 0 : (params.rescaleIntercept ?? 0) * factor;
+    const a = storedMin * slope + intercept;
+    const b = storedMax * slope + intercept;
     min = Math.min(min, a, b);
     max = Math.max(max, a, b);
   }
-  return { min, max };
+  return { min, max, fractional: false };
 }
 
 export { generateVolumePropsFromImageIds, getVolumeGeometryFromImageIds };

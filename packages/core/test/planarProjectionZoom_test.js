@@ -63,6 +63,7 @@ describe('The anchor of a zoom in the planar projection -- ', () => {
 
   beforeEach(async function () {
     renderingEngine = testUtils.setupTestEnvironment({
+      renderBackend: 'auto',
       renderingEngineId,
       toolGroupIds: ['default'],
     }).renderingEngine;
@@ -232,6 +233,7 @@ describe('A zoom of the planar projection on a stretched view -- ', () => {
 
   beforeEach(async function () {
     renderingEngine = testUtils.setupTestEnvironment({
+      renderBackend: 'auto',
       renderingEngineId,
       toolGroupIds: ['default'],
     }).renderingEngine;

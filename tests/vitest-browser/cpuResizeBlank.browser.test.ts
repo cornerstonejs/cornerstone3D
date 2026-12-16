@@ -105,8 +105,7 @@ async function resizeAndRead(
 }
 
 /**
- * The number of IMAGE_RENDERED events that a call fires on the element in
- * its task: one per layer for one draw of the view.
+ * IMAGE_RENDERED fires once for the composed frame, after the last layer.
  */
 function countRendered(element: HTMLElement, call: () => void): number {
   let count = 0;
@@ -130,9 +129,10 @@ async function showLabelmap(
   segmentationId: string,
   visible: boolean
 ): Promise<void> {
-  cornerstoneTools.display
-    .forViewport(ctx.viewport)
-    .setVisible({ segmentationId }, visible);
+  cornerstoneTools.segmentation
+    .get(segmentationId)
+    .display.forViewport(ctx.viewport)
+    .setVisible(visible);
   await wait(100);
   await renderAndWait(ctx.element, ctx.viewport);
 }
@@ -201,7 +201,7 @@ describe('A planar viewport that draws on the CPU on a device with WebGL is not 
 
     ctx.element.style.width = '350px';
 
-    expect(oneDraw).toBe(2);
+    expect(oneDraw).toBe(1);
     expect(
       countRendered(ctx.element, () => ctx.renderingEngine.resize(true, true))
     ).toBe(oneDraw);
@@ -257,7 +257,7 @@ describe('A planar viewport that draws on the CPU on a device with WebGL is not 
 
     ctx.element.style.width = '350px';
 
-    expect(oneDraw).toBeGreaterThan(0);
+    expect(oneDraw).toBe(1);
     expect(
       countRendered(ctx.element, () => ctx.renderingEngine.resize(true, true))
     ).toBe(oneDraw);

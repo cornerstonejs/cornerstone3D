@@ -64,6 +64,11 @@ export interface Volume3DDisplaySetDescriptor extends DisplaySetDescriptor {
  * gives a surface.
  */
 export interface Volume3DMountOptions {
+  /** @internal A cached segmentation representation supplied by tools to addDisplaySet. */
+  segmentationOverlay?: Extract<
+    ViewportDataReference,
+    { kind: 'segmentation' }
+  >;
   role?: BindingRole;
   /**
    * The volume that the display set shows, in place of the `volumeId` of
@@ -167,6 +172,7 @@ export interface Volume3DDataProvider extends DataProvider {
     options?: {
       renderMode: Volume3DRenderMode;
       volumeId?: string;
+      descriptor?: Volume3DDisplaySetDescriptor;
     }
   ): Promise<LoadedData<Volume3DPayload>>;
 }

@@ -1,3 +1,4 @@
+import { ensureNonZeroVOIRange } from '../../utilities/voiRangeGuards';
 import vtkDataArray from '@kitware/vtk.js/Common/Core/DataArray';
 import vtkImageData from '@kitware/vtk.js/Common/DataModel/ImageData';
 import vtkPiecewiseFunction from '@kitware/vtk.js/Common/DataModel/PiecewiseFunction';
@@ -610,7 +611,8 @@ function createColormapTransferFunction(
   const transferFunction = vtkColorTransferFunction.newInstance();
 
   transferFunction.applyColorMap(colormapDefinition);
-  transferFunction.setMappingRange(voiRange.lower, voiRange.upper);
+  const { lower, upper } = ensureNonZeroVOIRange(voiRange);
+  transferFunction.setMappingRange(lower, upper);
 
   return transferFunction;
 }

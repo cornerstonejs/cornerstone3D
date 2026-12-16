@@ -6,7 +6,6 @@ import type {
   OrientationAxis,
   RenderBackendValue,
   VOILUTFunctionType,
-  ViewportStatus,
 } from '../../../enums';
 import type {
   ActorEntry,
@@ -60,8 +59,8 @@ export type PlanarEffectiveRenderMode = PlanarRenderModeId | (string & {});
  * - `slabWork`: the view is a slab read from the 3D texture of the volume,
  *   because its work on the CPU is over
  *   `rendering.planar.cpuSlab.maxVoxelSamples`.
- * - `sliceFirstOff`: slice first is off for this layer.
- * - `notSampled`: slice first is on, but the CPU sampler does not take this
+ * - `texture2d` or `texture3d`: the requested texture was used.
+ * - `notSampled`: the CPU sampler does not take this
  *   layer (a segmentation overlay, colour data, or a volume not loaded yet).
  * - `floatFilter`: the device cannot filter the 3D texture of this layer.
  * - `textureSize`: the 3D texture is larger than the device allows.
@@ -78,7 +77,8 @@ export type PlanarEffectiveRenderMode = PlanarRenderModeId | (string & {});
 export type RenderPlanReason =
   | 'slab'
   | 'slabWork'
-  | 'sliceFirstOff'
+  | 'texture2d'
+  | 'texture3d'
   | 'notSampled'
   | 'floatFilter'
   | 'textureSize'
@@ -234,6 +234,11 @@ export interface PlanarDisplaySetDescriptor extends DisplaySetDescriptor {
  * a volume draws. The application has nothing to call for it.
  */
 export interface PlanarMountOptions {
+  /** @internal A cached segmentation representation supplied by tools to addDisplaySet. */
+  segmentationOverlay?: Extract<
+    ViewportDataReference,
+    { kind: 'segmentation' }
+  >;
   /**
    * The orientation of the mount. `ACQUISITION`, the default, draws the
    * images; any other orientation draws a cut of the volume of the images.
@@ -290,12 +295,11 @@ export interface PlanarMountOptions {
   renderBackend?: RenderBackendValue;
   role?: BindingRole;
   /**
-   * Slice first for this display set: cut the visible slice on the CPU and
-   * draw it as a 2D image in place of a 3D texture, where the render path
-   * decision allows it. Wins over the global `rendering.planar.sliceFirst`.
-   * @experimental
+   * Preferred texture storage for this planar image. Omit to inherit
+   * rendering.planar.textureMode. Use 'auto' to let the device decide
+   * even if the application has set a global preference.
    */
-  sliceFirst?: boolean;
+  textureMode?: import('../../../types').TextureMode;
 }
 
 /**
@@ -561,7 +565,8 @@ export interface PlanarViewportRenderContext extends BaseViewportRenderContext {
     drawWithoutShowing?(): boolean;
     renderNow(): void;
     setNeedsRender(): void;
-    markRendered(): ViewportStatus;
+    /** Mark a completed Canvas layer. The viewport announces the finished composite. */
+    markRendered(): void;
     activateRenderMode(renderMode: PlanarEffectiveRenderMode): void;
   };
   cpu: {

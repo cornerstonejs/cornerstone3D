@@ -11,7 +11,7 @@ jest.mock('comlink', () => ({
  * says whether it was terminated.
  */
 function createWorker(created) {
-  const worker = {
+  const worker = Object.assign(new EventTarget(), {
     terminated: false,
     terminate: jest.fn(() => {
       worker.terminated = true;
@@ -21,7 +21,7 @@ function createWorker(created) {
       run: ({ delay }) =>
         new Promise((resolve) => setTimeout(() => resolve(delay), delay)),
     },
-  };
+  });
 
   created.push(worker);
 
@@ -31,6 +31,67 @@ function createWorker(created) {
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
+
+describe('Worker failures', () => {
+  it.each(['messageerror', 'error'])(
+    'rejects all pending calls on %s once and frees the slot for the next task',
+    async (type) => {
+      const manager = new CentralizedWorkerManager();
+      const workers = [];
+      manager.registerWorker('compute', () => createWorker(workers));
+      const results = Promise.allSettled([
+        manager.executeTask('compute', 'run', { delay: 300 }),
+        manager.executeTask('compute', 'run', { delay: 300 }),
+      ]);
+      await sleep(2);
+      expect(manager.workerRegistry.compute.loadCounters).toEqual([2]);
+      const failed = workers[0];
+      failed.dispatchEvent(new Event(type));
+      const next = manager.executeTask('compute', 'run', { delay: 10 });
+      failed.dispatchEvent(new Event('error'));
+      const errors = await results;
+      expect(errors.map((x) => x.status)).toEqual(['rejected', 'rejected']);
+      expect(failed.terminate).toHaveBeenCalledTimes(1);
+      expect(failed.api.releaseProxy).toHaveBeenCalledTimes(1);
+      await expect(next).resolves.toBe(10);
+      expect(workers).toHaveLength(2);
+      expect(manager.workerRegistry.compute.loadCounters).toEqual([0]);
+      expect(manager.workerRegistry.compute.processing).toBe(false);
+    }
+  );
+  it('rejects startup failures and an unknown registration without stranding a request', async () => {
+    const manager = new CentralizedWorkerManager();
+    await expect(manager.executeTask('missing', 'run')).rejects.toThrow(
+      'missing'
+    );
+    const workers = [];
+    let starts = 0;
+    manager.registerWorker('compute', () => {
+      if (++starts === 1) throw new Error('failed to start');
+      return createWorker(workers);
+    });
+    await expect(manager.executeTask('compute', 'run')).rejects.toThrow(
+      'failed to start'
+    );
+    await expect(
+      manager.executeTask('compute', 'run', { delay: 1 })
+    ).resolves.toBe(1);
+  });
+  it('settles a running task on explicit replacement without touching the new worker', async () => {
+    const manager = new CentralizedWorkerManager();
+    const workers = [];
+    manager.registerWorker('compute', () => createWorker(workers));
+    const first = manager.executeTask('compute', 'run', { delay: 50 });
+    await sleep(1);
+    manager.registerWorker('compute', () => createWorker(workers), {
+      overwrite: true,
+    });
+    const next = manager.executeTask('compute', 'run', { delay: 4 });
+    await expect(first).rejects.toThrow(/terminated/i);
+    await expect(next).resolves.toBe(4);
+    expect(manager.workerRegistry.compute.loadCounters).toEqual([0]);
+  });
+});
 
 describe('The web worker manager with several instances of a worker', () => {
   it('does not terminate an instance on idle while its first task runs', async () => {

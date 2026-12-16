@@ -3,6 +3,7 @@ import {
   RenderingEngine,
   volumeLoader,
   displaySetRegistry,
+  utilities,
 } from '@cornerstonejs/core';
 
 async function run(imageIds: string[]) {
@@ -10,11 +11,15 @@ async function run(imageIds: string[]) {
   const viewport = renderingEngine.getViewport<PlanarViewport>('CT_STACK');
   const stack = [imageIds[0]];
 
-  const displaySetId = JSON.stringify([viewport.renderingEngineId, viewport.id, stack[0]]);
-  displaySetRegistry.add(displaySetId, {
-    imageIds: stack,
-  });
-  await viewport.setDisplaySets({ displaySetId });
+  const displaySetId = utilities.uuidv4();
+  const descriptor = { imageIds: stack };
+  displaySetRegistry.add(displaySetId, descriptor);
+  try {
+    await viewport.setDisplaySets({ displaySetId });
+  } catch (error) {
+    if (displaySetRegistry.get(displaySetId) === descriptor) displaySetRegistry.remove(displaySetId);
+    throw error;
+  }
   viewport.render();
 
   const secondViewport =

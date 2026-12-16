@@ -150,18 +150,16 @@ export function wadoURICreateImageIds() {
   return imageIds;
 }
 
-const ctImageIds = [
-  'wadouri:https://ohif-assets-new.s3.us-east-1.amazonaws.com/ACRIN-Regular/CT+CT+IMAGES/CT000000.dcm',
-  'wadouri:https://ohif-assets-new.s3.us-east-1.amazonaws.com/ACRIN-Regular/CT+CT+IMAGES/CT000001.dcm',
-  'wadouri:https://ohif-assets-new.s3.us-east-1.amazonaws.com/ACRIN-Regular/CT+CT+IMAGES/CT000002.dcm',
-  'wadouri:https://ohif-assets-new.s3.us-east-1.amazonaws.com/ACRIN-Regular/CT+CT+IMAGES/CT000003.dcm',
-  'wadouri:https://ohif-assets-new.s3.us-east-1.amazonaws.com/ACRIN-Regular/CT+CT+IMAGES/CT000004.dcm',
-  'wadouri:https://ohif-assets-new.s3.us-east-1.amazonaws.com/ACRIN-Regular/CT+CT+IMAGES/CT000005.dcm',
-  'wadouri:https://ohif-assets-new.s3.us-east-1.amazonaws.com/ACRIN-Regular/CT+CT+IMAGES/CT000006.dcm',
-  'wadouri:https://ohif-assets-new.s3.us-east-1.amazonaws.com/ACRIN-Regular/CT+CT+IMAGES/CT000007.dcm',
-  'wadouri:https://ohif-assets-new.s3.us-east-1.amazonaws.com/ACRIN-Regular/CT+CT+IMAGES/CT000008.dcm',
-  'wadouri:https://ohif-assets-new.s3.us-east-1.amazonaws.com/ACRIN-Regular/CT+CT+IMAGES/CT000009.dcm',
-];
+// CT000000 through CT000134 are contiguous slices from one series.
+export const ctSeriesImageIds = Array.from(
+  { length: 135 },
+  (_, index) =>
+    'wadouri:https://ohif-assets-new.s3.us-east-1.amazonaws.com/ACRIN-Regular/CT+CT+IMAGES/CT' +
+    String(index).padStart(6, '0') +
+    '.dcm'
+);
+// The paired CT and PT file-loading example uses just ten images of each.
+const ctImageIds = ctSeriesImageIds.slice(0, 10);
 
 const ptImageIds = [
   'wadouri:https://ohif-assets-new.s3.us-east-1.amazonaws.com/ACRIN-Regular/PT+PET+AC/PT000000.dcm',

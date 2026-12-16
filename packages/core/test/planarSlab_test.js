@@ -247,28 +247,28 @@ describe('Planar slab thickness against the legacy volume viewport -- ', () => {
     expect(rows.length).toBe(thicknesses.length * 2);
   }, 240000);
 
-  it('reaches as far on a direct next viewport as on the legacy viewport for the same number', async function () {
-    for (const slabThickness of [6, 8]) {
-      const blendMode = BlendModes.MAXIMUM_INTENSITY_BLEND;
-      const shows = [
-        LEGACY_MIDDLE_PIXELS[blendMode][slabThickness],
-        await drawNextSlab(next, displaySetId, blendMode, slabThickness),
-      ].map((value) => value > 64);
-
-      expect(shows).toEqual(shows.map(() => slabThickness > PLANE_DISTANCE));
-    }
-
-    for (const slabThickness of [10, 20]) {
-      const blendMode = BlendModes.AVERAGE_INTENSITY_BLEND;
-      const legacyValue = LEGACY_MIDDLE_PIXELS[blendMode][slabThickness];
-      const nextValue = await drawNextSlab(
-        next,
-        displaySetId,
-        blendMode,
-        slabThickness
-      );
-
-      expect(Math.abs(nextValue - legacyValue)).toBeLessThanOrEqual(2);
+  it('uses full thickness in mm, centered on the chosen slice', async function () {
+    // The legacy mapper treated thickness as a radius. The plane 7 mm
+    // from the center first contributes fully at 14 mm, on either path.
+    for (const slabThickness of [6, 8, 10, 12, 14, 16, 20]) {
+      const inside = slabThickness / 2 >= PLANE_DISTANCE;
+      for (const blendMode of [
+        BlendModes.MAXIMUM_INTENSITY_BLEND,
+        BlendModes.AVERAGE_INTENSITY_BLEND,
+      ]) {
+        const value = await drawNextSlab(
+          next,
+          displaySetId,
+          blendMode,
+          slabThickness
+        );
+        const count =
+          blendMode === BlendModes.AVERAGE_INTENSITY_BLEND
+            ? slabThickness + 1
+            : 1;
+        const expected = inside ? 255 / count : 0;
+        expect(Math.abs(value - expected)).toBeLessThanOrEqual(1);
+      }
     }
   }, 60000);
 

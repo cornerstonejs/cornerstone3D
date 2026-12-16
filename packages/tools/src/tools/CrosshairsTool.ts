@@ -1229,7 +1229,7 @@ class CrosshairsTool extends AnnotationTool {
         matrix
       );
 
-      const slabThicknessValue = this._getSlabThickness(otherViewport);
+      const slabThicknessValue = this._getSlabHandleDistance(otherViewport);
       const worldOrthoVectorFromCenter: Types.Point3 = [
         ...worldUnitOrthoVectorFromCenter,
       ];
@@ -1617,7 +1617,7 @@ class CrosshairsTool extends AnnotationTool {
             }
           );
         }
-        const slabThicknessValue = this._getSlabThickness(otherViewport);
+        const slabThicknessValue = this._getSlabHandleDistance(otherViewport);
         if (slabThicknessValue > 0.5 && viewportSlabThicknessControlsOn) {
           // draw slab thickness reference lines
           lineUID = `${lineIndex}STOne`;
@@ -2537,7 +2537,7 @@ class CrosshairsTool extends AnnotationTool {
             ];
             vec3.normalize(normalizedProjectedDelta, normalizedProjectedDelta);
 
-            let slabThicknessValue = this._getSlabThickness(otherViewport);
+            let slabThicknessValue = this._getSlabHandleDistance(otherViewport);
             if (
               csUtils.isOpposite(
                 normalizedProjectedDirection,
@@ -2584,7 +2584,7 @@ class CrosshairsTool extends AnnotationTool {
             );
             crosshairsInstance.setSlabThickness(
               otherViewport,
-              slabThicknessValue
+              2 * slabThicknessValue
             );
 
             viewportsIds.push(otherViewport.id);
@@ -2609,12 +2609,8 @@ class CrosshairsTool extends AnnotationTool {
   };
 
   /**
-   * Sets the slab of the viewport of a line, as the slab handles do: each
-   * display set of `_getSlabDisplaySetIds` gets the value as the slab
-   * thickness of its appearance. A next planar viewport draws a slab
-   * thickness as far from the plane as the legacy volume viewport drew the
-   * same number, and the slab lines are drawn at that distance. The blend
-   * mode is not changed.
+   * Sets the full depth of the display sets controlled by this line.
+   * The handles lie at half that distance on either side of the plane.
    *
    * @param viewport - The viewport of the line.
    * @param slabThickness - The slab thickness, in mm.
@@ -2632,14 +2628,9 @@ class CrosshairsTool extends AnnotationTool {
   }
 
   /**
-   * The slab thickness of a viewport, in mm, which is the distance of its slab
-   * lines from its line: the largest slab of the display sets of
-   * `_getSlabDisplaySetIds`, and the minimum slab thickness when there is no
-   * slab, as the legacy volume viewport gave it.
-   *
-   * @param viewport - The viewport of the line.
+   * Distance in mm from the centre line to the outermost slab boundary.
    */
-  private _getSlabThickness(viewport: Types.IViewport): number {
+  private _getSlabHandleDistance(viewport: Types.IViewport): number {
     if (!csUtils.viewportSupportsDisplaySetAppearance(viewport)) {
       return RENDERING_DEFAULTS.MINIMUM_SLAB_THICKNESS;
     }
@@ -2652,8 +2643,8 @@ class CrosshairsTool extends AnnotationTool {
         const appearanceSlabThickness = appearance?.slabThickness;
 
         return Number.isFinite(appearanceSlabThickness) &&
-          appearanceSlabThickness > slabThickness
-          ? appearanceSlabThickness
+          appearanceSlabThickness / 2 > slabThickness
+          ? appearanceSlabThickness / 2
           : slabThickness;
       },
       RENDERING_DEFAULTS.MINIMUM_SLAB_THICKNESS

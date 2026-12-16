@@ -50,8 +50,8 @@ const viewportIds = [
 
 // ======== Set up page ======== //
 setTitleAndDescription(
-  'Image Slice Synchronization of Stack and  Volume Viewports',
-  'This example demonstrates how to synchronize the image slice of a stack viewport (first two) with the image slice of a volume viewport (right most) or another stack viewport. When you scroll through the stack, the other viewports will scroll to the same image slice. Each viewport can be source or target of the synchronization.'
+  'Synchronize slices',
+  'Scroll any of the three views to move the others to the matching slice.'
 );
 
 const size = '512px';

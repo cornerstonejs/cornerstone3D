@@ -43,6 +43,8 @@ export type AnnotationOptions = {
   collectionId?: string;
   viewport?: Types.IViewport;
   readOnly?: boolean;
+  /** Initial shared eye, taking precedence over a legacy isVisible field. */
+  visible?: boolean;
   /** Record an explicit import as a single undoable operation. */
   recordHistory?: boolean;
 };
@@ -55,6 +57,8 @@ export function annotationOptions(
     throw new TypeError('Put FrameOfReferenceUID on annotation.metadata');
   if (selector instanceof HTMLDivElement)
     return { viewport: getEnabledElement(selector)?.viewport };
+  if (selector.visible !== undefined && typeof selector.visible !== 'boolean')
+    throw new TypeError('Expected a boolean for visible');
   return selector;
 }
 
@@ -104,7 +108,8 @@ export function ownerOf(
 export function registerAnnotation(
   annotation: Annotation,
   owner?: Entry,
-  readOnly = false
+  readOnly = false,
+  visible?: boolean
 ) {
   if (!owner) return indexAnnotation(annotation);
   const { annotationUID } = annotation;
@@ -115,7 +120,7 @@ export function registerAnnotation(
     !!annotation.isLocked,
     readOnly
   );
-  initialEye(entry, annotation.isVisible);
+  initialEye(entry, visible ?? annotation.isVisible);
   Object.defineProperties(annotation, {
     isVisible: {
       enumerable: true,

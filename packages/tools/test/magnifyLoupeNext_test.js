@@ -719,7 +719,7 @@ async function addLabelmap(viewport, volumeId, segmentationId) {
     }
   }
 
-  csTools3d.display
+  csTools3d.context
     .forViewport(viewport)
     .configure({ collections: { reader: 'edit' } });
   const rendered = waitForSegmentationRender(viewport);
@@ -1120,7 +1120,7 @@ describe('The glass of AdvancedMagnifyTool on a next planar viewport -- ', () =>
     await waitForSegmentationRender(glass);
 
     expectNextPlanarLoupe(glass);
-    const view = csTools3d.display.forViewport(glass);
+    const view = csTools3d.context.forViewport(glass);
     const target = { segmentationId: 'advancedLoupeSeg' };
     expect(
       view
@@ -1128,10 +1128,16 @@ describe('The glass of AdvancedMagnifyTool on a next planar viewport -- ', () =>
         .map((item) => [item.target.segmentationId, item.representation])
     ).toEqual([['advancedLoupeSeg', SegmentationRepresentations.Labelmap]]);
     expectColoursOfSource(glass, source);
-    const original = csTools3d.display.forViewport(source);
-    original.setVisible(target, false);
+    const original = csTools3d.context.forViewport(source);
+    csTools3d.segmentation
+      .get(target.segmentationId)
+      .display.forViewport(source)
+      .setVisible(false);
     expect(view.inspect(target).visible).toBe(false);
-    original.setVisible(target, true);
+    csTools3d.segmentation
+      .get(target.segmentationId)
+      .display.forViewport(source)
+      .setVisible(true);
     original.configure({ collections: { reader: 'view' } });
     expect(view.inspect(target).visible).toBe(true);
     expect(view.check('paint', { ...target, segmentIndex: 1 }).allowed).toBe(

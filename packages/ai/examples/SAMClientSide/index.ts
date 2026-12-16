@@ -134,14 +134,11 @@ for (const [toolName, color] of [
   [MarkerIncludeToolName, 'rgb(0, 255, 0)'],
   [MarkerExcludeToolName, 'rgb(255, 0, 0)'],
 ]) {
-  cornerstoneTools.display.setStyle(
-    { toolName, toolGroupId },
-    {
-      color,
-      colorHighlighted: color,
-      colorSelected: color,
-    }
-  );
+  cornerstoneTools.annotation.setDefaultStyle(toolName, {
+    color,
+    colorHighlighted: color,
+    colorSelected: color,
+  });
 }
 
 // BoxPrompt - a rectangle ROI variant with Ctrl+click
@@ -304,6 +301,9 @@ async function updateViewport() {
 
   activeViewport = viewport;
   await ai.initModel();
+  cornerstoneTools.context
+    .forViewport(viewport)
+    .configure({ activeSegmentationId: segmentationId });
   ai.initViewport(viewport);
 
   viewport.element.addEventListener(Events.KEY_DOWN, (evt) => {

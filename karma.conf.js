@@ -164,6 +164,7 @@ module.exports = function (config) {
     reporters: ['junit', 'coverage', 'spec'],
     client: {
       forceCpuRendering,
+      createCpuBaselines: process.env.CREATE_CPU_BASELINES === 'true',
       rtBenchmark: process.env.CS3D_RT_BENCH === '1',
       rtWarm: process.env.CS3D_RT_WARM === '1',
       args: grepPattern ? ['--grep', grepPattern] : [],

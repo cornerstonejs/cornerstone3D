@@ -1,3 +1,7 @@
+import {
+  renderAndWait,
+  renderLinearVolumeAtRest,
+} from './utils/planarSeriesBothModes';
 import * as cornerstone3D from '../src/index';
 import * as testUtils from '../../../utils/test/testUtils';
 import vtkActor from '@kitware/vtk.js/Rendering/Core/Actor';
@@ -10,7 +14,7 @@ import * as sphere_default_sagittal from './groundTruth/sphere_default_sagittal.
 
 const { Enums, volumeLoader, utilities, CONSTANTS, cache } = cornerstone3D;
 
-const { ViewportType, Events, InterpolationType } = Enums;
+const { ViewportType, InterpolationType } = Enums;
 
 const renderingEngineId = utilities.uuidv4();
 const viewportId = 'VIEWPORT';
@@ -327,7 +331,7 @@ describe('Volume Viewport GPU -- ', () => {
 
       const vp = renderingEngine.getViewport(viewportId);
 
-      element.addEventListener(Events.IMAGE_RENDERED, () => {
+      testUtils.onNextImageRendered(element, () => {
         const canvas = vp.getCanvas();
         const image = canvas.toDataURL('image/png');
 
@@ -371,8 +375,8 @@ describe('Volume Viewport GPU -- ', () => {
   });
 
   describe('Volume Viewport Axial Nearest Neighbor and Linear Interpolation --- ', function () {
-    it('should successfully load a volume: nearest', function (done) {
-      const element = testUtils.createViewports(renderingEngine, {
+    it('should successfully load a volume: nearest', async function () {
+      testUtils.createViewports(renderingEngine, {
         viewportId,
         orientation: Enums.OrientationAxis.AXIAL,
         viewportType: ViewportType.PLANAR,
@@ -393,43 +397,24 @@ describe('Volume Viewport GPU -- ', () => {
       });
       const vp = renderingEngine.getViewport(viewportId);
 
-      element.addEventListener(
-        Events.IMAGE_RENDERED,
-        () => {
-          const picture = readPicture(vp);
+      await volumeLoader.createAndCacheVolume(volumeId, { imageIds: [] });
+      await testUtils.setVolumesOnNextViewport(vp, [volumeId]);
+      vp.setDisplaySetAppearance({
+        interpolationType: InterpolationType.NEAREST,
+      });
+      await renderAndWait(vp);
+      const picture = readPicture(vp);
 
-          expect(
-            pixelsOff(
-              picture,
-              axialBarColorOf(picture.width, slices, InterpolationType.NEAREST)
-            )
-          ).toEqual([]);
-          done();
-        },
-        { once: true }
-      );
-
-      try {
-        volumeLoader
-          .createAndCacheVolume(volumeId, { imageIds: [] })
-          .then(() => {
-            testUtils.setVolumesOnNextViewport(vp, [volumeId]).then(() => {
-              vp.setDisplaySetAppearance({
-                interpolationType: InterpolationType.NEAREST,
-              });
-              vp.render();
-            });
-          })
-          .catch((e) => {
-            done(e);
-          });
-      } catch (e) {
-        done.fail(e);
-      }
+      expect(
+        pixelsOff(
+          picture,
+          axialBarColorOf(picture.width, slices, InterpolationType.NEAREST)
+        )
+      ).toEqual([]);
     });
 
-    it('should successfully load a volume: linear', function (done) {
-      const element = testUtils.createViewports(renderingEngine, {
+    it('should successfully load a volume: linear', async function () {
+      testUtils.createViewports(renderingEngine, {
         viewportId,
         orientation: Enums.OrientationAxis.AXIAL,
         viewportType: ViewportType.PLANAR,
@@ -448,39 +433,24 @@ describe('Volume Viewport GPU -- ', () => {
       });
       const vp = renderingEngine.getViewport(viewportId);
 
-      element.addEventListener(
-        Events.IMAGE_RENDERED,
-        () => {
-          const picture = readPicture(vp);
+      await volumeLoader.createAndCacheVolume(volumeId, { imageIds: [] });
+      await testUtils.setVolumesOnNextViewport(vp, [volumeId]);
+      await renderAndWait(vp);
+      const picture = readPicture(vp);
 
-          expect(
-            pixelsOff(
-              picture,
-              axialBarColorOf(picture.width, slices, InterpolationType.LINEAR),
-              LINEAR_ROUNDING_LEVELS
-            )
-          ).toEqual([]);
-          done();
-        },
-        { once: true }
-      );
-
-      try {
-        volumeLoader
-          .createAndCacheVolume(volumeId, { imageIds: [] })
-          .then(() => {
-            testUtils.setVolumesOnNextViewport(vp, [volumeId]);
-            vp.render();
-          });
-      } catch (e) {
-        done.fail(e);
-      }
+      expect(
+        pixelsOff(
+          picture,
+          axialBarColorOf(picture.width, slices, InterpolationType.LINEAR),
+          LINEAR_ROUNDING_LEVELS
+        )
+      ).toEqual([]);
     });
   }, 2000);
 
   describe('Volume Viewport Sagittal Nearest Neighbor and Linear Interpolation --- ', function () {
-    it('should successfully load a volume: nearest', function (done) {
-      const element = testUtils.createViewports(renderingEngine, {
+    it('should successfully load a volume: nearest', async function () {
+      testUtils.createViewports(renderingEngine, {
         viewportId,
         orientation: Enums.OrientationAxis.SAGITTAL,
         viewportType: ViewportType.PLANAR,
@@ -498,36 +468,17 @@ describe('Volume Viewport GPU -- ', () => {
       });
       const vp = renderingEngine.getViewport(viewportId);
 
-      element.addEventListener(
-        Events.IMAGE_RENDERED,
-        () => {
-          expectVolumePicture(vp, volumeId, InterpolationType.NEAREST);
-          done();
-        },
-        { once: true }
-      );
-
-      try {
-        volumeLoader
-          .createAndCacheVolume(volumeId, { imageIds: [] })
-          .then(() => {
-            testUtils.setVolumesOnNextViewport(vp, [volumeId]).then(() => {
-              vp.setDisplaySetAppearance({
-                interpolationType: InterpolationType.NEAREST,
-              });
-              vp.render();
-            });
-          })
-          .catch((e) => {
-            done(e);
-          });
-      } catch (e) {
-        done.fail(e);
-      }
+      await volumeLoader.createAndCacheVolume(volumeId, { imageIds: [] });
+      await testUtils.setVolumesOnNextViewport(vp, [volumeId]);
+      vp.setDisplaySetAppearance({
+        interpolationType: InterpolationType.NEAREST,
+      });
+      await renderAndWait(vp);
+      expectVolumePicture(vp, volumeId, InterpolationType.NEAREST);
     });
 
-    it('should successfully load a volume: linear', function (done) {
-      const element = testUtils.createViewports(renderingEngine, {
+    it('should successfully load a volume: linear', async function () {
+      testUtils.createViewports(renderingEngine, {
         viewportId,
         orientation: Enums.OrientationAxis.SAGITTAL,
         viewportType: ViewportType.PLANAR,
@@ -545,34 +496,16 @@ describe('Volume Viewport GPU -- ', () => {
       });
       const vp = renderingEngine.getViewport(viewportId);
 
-      element.addEventListener(
-        Events.IMAGE_RENDERED,
-        () => {
-          expectVolumePicture(vp, volumeId, InterpolationType.LINEAR);
-          done();
-        },
-        { once: true }
-      );
-
-      try {
-        volumeLoader
-          .createAndCacheVolume(volumeId, { imageIds: [] })
-          .then(() => {
-            testUtils.setVolumesOnNextViewport(vp, [volumeId]);
-            vp.render();
-          })
-          .catch((e) => {
-            done(e);
-          });
-      } catch (e) {
-        done.fail(e);
-      }
+      await volumeLoader.createAndCacheVolume(volumeId, { imageIds: [] });
+      await testUtils.setVolumesOnNextViewport(vp, [volumeId]);
+      await renderAndWait(vp);
+      expectVolumePicture(vp, volumeId, InterpolationType.LINEAR);
     });
   });
 
   describe('Volume Viewport Sagittal Coronal Neighbor and Linear Interpolation --- ', function () {
-    it('should successfully load a volume: nearest', function (done) {
-      const element = testUtils.createViewports(renderingEngine, {
+    it('should successfully load a volume: nearest', async function () {
+      testUtils.createViewports(renderingEngine, {
         viewportId,
         orientation: Enums.OrientationAxis.CORONAL,
         viewportType: ViewportType.PLANAR,
@@ -590,38 +523,17 @@ describe('Volume Viewport GPU -- ', () => {
       });
       const vp = renderingEngine.getViewport(viewportId);
 
-      element.addEventListener(
-        Events.IMAGE_RENDERED,
-        () => {
-          expectVolumePicture(vp, volumeId, InterpolationType.NEAREST);
-          done();
-        },
-        { once: true }
-      );
-
-      try {
-        // we don't set imageIds as we are mocking the imageVolume to
-        // return the volume immediately
-        volumeLoader
-          .createAndCacheVolume(volumeId, { imageIds: [] })
-          .then(() => {
-            testUtils.setVolumesOnNextViewport(vp, [volumeId]).then(() => {
-              vp.setDisplaySetAppearance({
-                interpolationType: InterpolationType.NEAREST,
-              });
-              vp.render();
-            });
-          })
-          .catch((e) => {
-            done(e);
-          });
-      } catch (e) {
-        done.fail(e);
-      }
+      await volumeLoader.createAndCacheVolume(volumeId, { imageIds: [] });
+      await testUtils.setVolumesOnNextViewport(vp, [volumeId]);
+      vp.setDisplaySetAppearance({
+        interpolationType: InterpolationType.NEAREST,
+      });
+      await renderAndWait(vp);
+      expectVolumePicture(vp, volumeId, InterpolationType.NEAREST);
     });
 
-    it('should successfully load a volume: linear', function (done) {
-      const element = testUtils.createViewports(renderingEngine, {
+    it('should successfully load a volume: linear', async function () {
+      testUtils.createViewports(renderingEngine, {
         viewportId,
         orientation: Enums.OrientationAxis.CORONAL,
         viewportType: ViewportType.PLANAR,
@@ -639,34 +551,16 @@ describe('Volume Viewport GPU -- ', () => {
       });
       const vp = renderingEngine.getViewport(viewportId);
 
-      element.addEventListener(
-        Events.IMAGE_RENDERED,
-        () => {
-          expectVolumePicture(vp, volumeId, InterpolationType.LINEAR);
-          done();
-        },
-        { once: true }
-      );
-
-      try {
-        volumeLoader
-          .createAndCacheVolume(volumeId, { imageIds: [] })
-          .then(() => {
-            testUtils.setVolumesOnNextViewport(vp, [volumeId]);
-            vp.render();
-          })
-          .catch((e) => {
-            done(e);
-          });
-      } catch (e) {
-        done.fail(e);
-      }
+      await volumeLoader.createAndCacheVolume(volumeId, { imageIds: [] });
+      await testUtils.setVolumesOnNextViewport(vp, [volumeId]);
+      await renderAndWait(vp);
+      expectVolumePicture(vp, volumeId, InterpolationType.LINEAR);
     });
   });
 
   describe('Rendering API', function () {
-    it('should successfully use setVolumesForViewports API to load image', function (done) {
-      const element = testUtils.createViewports(renderingEngine, {
+    it('should successfully use setVolumesForViewports API to load image', async function () {
+      testUtils.createViewports(renderingEngine, {
         viewportId,
         orientation: Enums.OrientationAxis.CORONAL,
         viewportType: ViewportType.PLANAR,
@@ -684,87 +578,59 @@ describe('Volume Viewport GPU -- ', () => {
       });
       const vp = renderingEngine.getViewport(viewportId);
 
-      element.addEventListener(
-        Events.IMAGE_RENDERED,
-        () => {
-          expectVolumePicture(vp, volumeId, InterpolationType.NEAREST);
-          done();
-        },
-        { once: true }
+      await volumeLoader.createAndCacheVolume(volumeId, { imageIds: [] });
+      await testUtils.setVolumesOnNextViewports(
+        renderingEngine,
+        [volumeId],
+        [viewportId]
+      );
+      vp.setDisplaySetAppearance({
+        interpolationType: InterpolationType.NEAREST,
+      });
+      await renderAndWait(vp);
+      expectVolumePicture(vp, volumeId, InterpolationType.NEAREST);
+    });
+
+    it('Should be able to filter viewports based on volumeId', async function () {
+      const element = testUtils.createViewports(renderingEngine, {
+        viewportId,
+        orientation: Enums.OrientationAxis.CORONAL,
+        viewportType: ViewportType.PLANAR,
+      });
+
+      const volumeId = testUtils.encodeVolumeIdInfo({
+        loader: 'fakeVolumeLoader',
+        name: 'volumeURI',
+        rows: 100,
+        columns: 100,
+        slices: 10,
+        xSpacing: 1,
+        ySpacing: 1,
+        zSpacing: 1,
+      });
+
+      const vp = renderingEngine.getViewport(viewportId);
+
+      await volumeLoader.createAndCacheVolume(volumeId, { imageIds: [] });
+      await testUtils.setVolumesOnNextViewport(vp, [volumeId]);
+      vp.setDisplaySetAppearance({
+        interpolationType: InterpolationType.NEAREST,
+      });
+      await new Promise((resolve) => {
+        testUtils.onNextImageRendered(element, resolve);
+        renderingEngine.render();
+      });
+      const viewport = renderingEngine.getViewport(viewportId);
+      const viewports = utilities.getViewportsWithVolumeId(
+        volumeId,
+        renderingEngine.id
       );
 
-      try {
-        volumeLoader
-          .createAndCacheVolume(volumeId, { imageIds: [] })
-          .then(() => {
-            testUtils.setVolumesOnNextViewport(vp, [volumeId]).then(() => {
-              vp.setDisplaySetAppearance({
-                interpolationType: InterpolationType.NEAREST,
-              });
-              vp.render();
-            });
-          })
-          .catch((e) => {
-            done(e);
-          });
-      } catch (e) {
-        done.fail(e);
-      }
+      expect(viewports.length).toBe(1);
+      expect(viewports[0]).toBe(viewport);
     });
 
-    it('Should be able to filter viewports based on volumeId', function (done) {
-      const element = testUtils.createViewports(renderingEngine, {
-        viewportId,
-        orientation: Enums.OrientationAxis.CORONAL,
-        viewportType: ViewportType.PLANAR,
-      });
-
-      const volumeId = testUtils.encodeVolumeIdInfo({
-        loader: 'fakeVolumeLoader',
-        name: 'volumeURI',
-        rows: 100,
-        columns: 100,
-        slices: 10,
-        xSpacing: 1,
-        ySpacing: 1,
-        zSpacing: 1,
-      });
-
-      const vp = renderingEngine.getViewport(viewportId);
-
-      element.addEventListener(Events.IMAGE_RENDERED, () => {
-        const viewport = renderingEngine.getViewport(viewportId);
-        const viewports = utilities.getViewportsWithVolumeId(
-          volumeId,
-          renderingEngine.id
-        );
-
-        expect(viewports.length).toBe(1);
-        expect(viewports[0]).toBe(viewport);
-
-        done();
-      });
-
-      try {
-        volumeLoader
-          .createAndCacheVolume(volumeId, { imageIds: [] })
-          .then(() => {
-            testUtils.setVolumesOnNextViewport(vp, [volumeId]).then(() => {
-              vp.setDisplaySetAppearance({
-                interpolationType: InterpolationType.NEAREST,
-              });
-            });
-            renderingEngine.render();
-          })
-          .catch((e) => {
-            done(e);
-          });
-      } catch (e) {
-        done.fail(e);
-      }
-    });
-
-    it('should successfully use renderViewports API to load image', function (done) {
+    it('should successfully use renderViewports API to load image', async function () {
       const element = testUtils.createViewports(renderingEngine, {
         viewportId,
         orientation: Enums.OrientationAxis.CORONAL,
@@ -784,35 +650,19 @@ describe('Volume Viewport GPU -- ', () => {
         zSpacing: 1,
       });
 
-      element.addEventListener(
-        Events.IMAGE_RENDERED,
-        () => {
-          expectVolumePicture(vp, volumeId, InterpolationType.NEAREST);
-          done();
-        },
-        { once: true }
-      );
-
-      try {
-        volumeLoader
-          .createAndCacheVolume(volumeId, { imageIds: [] })
-          .then(() => {
-            testUtils.setVolumesOnNextViewport(vp, [volumeId]).then(() => {
-              vp.setDisplaySetAppearance({
-                interpolationType: InterpolationType.NEAREST,
-              });
-              vp.render();
-            });
-          })
-          .catch((e) => {
-            done(e);
-          });
-      } catch (e) {
-        done.fail(e);
-      }
+      await volumeLoader.createAndCacheVolume(volumeId, { imageIds: [] });
+      await testUtils.setVolumesOnNextViewport(vp, [volumeId]);
+      vp.setDisplaySetAppearance({
+        interpolationType: InterpolationType.NEAREST,
+      });
+      await new Promise((resolve) => {
+        testUtils.onNextImageRendered(element, resolve);
+        renderingEngine.renderViewports([viewportId]);
+      });
+      expectVolumePicture(vp, volumeId, InterpolationType.NEAREST);
     });
 
-    it('should successfully use renderViewport API to load image', function (done) {
+    it('should successfully use renderViewport API to load image', async function () {
       const element = testUtils.createViewports(renderingEngine, {
         viewportId,
         orientation: Enums.OrientationAxis.CORONAL,
@@ -831,35 +681,50 @@ describe('Volume Viewport GPU -- ', () => {
       });
       const vp = renderingEngine.getViewport(viewportId);
 
-      element.addEventListener(
-        Events.IMAGE_RENDERED,
-        () => {
-          expectVolumePicture(vp, volumeId, InterpolationType.NEAREST);
-          done();
-        },
-        { once: true }
-      );
-
-      try {
-        volumeLoader
-          .createAndCacheVolume(volumeId, { imageIds: [] })
-          .then(() => {
-            testUtils.setVolumesOnNextViewport(vp, [volumeId]).then(() => {
-              vp.setDisplaySetAppearance({
-                interpolationType: InterpolationType.NEAREST,
-              });
-              vp.render();
-            });
-          })
-          .catch((e) => {
-            done(e);
-          });
-      } catch (e) {
-        done.fail(e);
-      }
+      await volumeLoader.createAndCacheVolume(volumeId, { imageIds: [] });
+      await testUtils.setVolumesOnNextViewport(vp, [volumeId]);
+      vp.setDisplaySetAppearance({
+        interpolationType: InterpolationType.NEAREST,
+      });
+      await new Promise((resolve) => {
+        testUtils.onNextImageRendered(element, resolve);
+        renderingEngine.renderViewport(viewportId);
+      });
+      expectVolumePicture(vp, volumeId, InterpolationType.NEAREST);
     });
 
-    it('should successfully debug the offscreen canvas', function (done) {
+    it('should successfully debug the offscreen canvas', async function () {
+      testUtils.createViewports(renderingEngine, {
+        viewportId,
+        orientation: Enums.OrientationAxis.CORONAL,
+        viewportType: ViewportType.PLANAR,
+      });
+
+      const volumeId = testUtils.encodeVolumeIdInfo({
+        loader: 'fakeVolumeLoader',
+        name: 'volumeURI',
+        rows: 100,
+        columns: 100,
+        slices: 10,
+        xSpacing: 1,
+        ySpacing: 1,
+        zSpacing: 1,
+      });
+      const vp = renderingEngine.getViewport(viewportId);
+
+      await volumeLoader.createAndCacheVolume(volumeId, { imageIds: [] });
+      await testUtils.setVolumesOnNextViewport(vp, [volumeId], {
+        renderBackend: 'gpu',
+      });
+      vp.setDisplaySetAppearance({
+        interpolationType: InterpolationType.NEAREST,
+      });
+      await renderAndWait(vp);
+      const expected = offscreenColorAt(renderingEngine, vp);
+      expect(pixelsOff(readPicture(vp), expected)).toEqual([]);
+    });
+
+    it('should successfully render frameOfReference', async function () {
       const element = testUtils.createViewports(renderingEngine, {
         viewportId,
         orientation: Enums.OrientationAxis.CORONAL,
@@ -878,92 +743,31 @@ describe('Volume Viewport GPU -- ', () => {
       });
       const vp = renderingEngine.getViewport(viewportId);
 
-      element.addEventListener(Events.IMAGE_RENDERED, () => {
-        const expected = offscreenColorAt(renderingEngine, vp);
-        expect(pixelsOff(readPicture(vp), expected)).toEqual([]);
-        done();
+      await volumeLoader.createAndCacheVolume(volumeId, { imageIds: [] });
+      await testUtils.setVolumesOnNextViewport(vp, [volumeId]);
+      vp.setDisplaySetAppearance({
+        interpolationType: InterpolationType.NEAREST,
       });
+      const viewportIds = renderingEngine
+        .getViewports()
+        .filter(
+          (viewport) =>
+            viewport.getFrameOfReferenceUID() === VOLUME_FRAME_OF_REFERENCE
+        )
+        .map((viewport) => viewport.id);
 
-      try {
-        volumeLoader
-          .createAndCacheVolume(volumeId, { imageIds: [] })
-          .then(() => {
-            testUtils.setVolumesOnNextViewport(vp, [volumeId]).then(() => {
-              vp.setDisplaySetAppearance({
-                interpolationType: InterpolationType.NEAREST,
-              });
-            });
-            vp.render();
-          })
-          .catch((e) => {
-            done(e);
-          });
-      } catch (e) {
-        done.fail(e);
-      }
-    });
-
-    it('should successfully render frameOfReference', function (done) {
-      const element = testUtils.createViewports(renderingEngine, {
-        viewportId,
-        orientation: Enums.OrientationAxis.CORONAL,
-        viewportType: ViewportType.PLANAR,
+      expect(viewportIds).toEqual([viewportId]);
+      await new Promise((resolve) => {
+        testUtils.onNextImageRendered(element, resolve);
+        renderingEngine.renderViewports(viewportIds);
       });
-
-      const volumeId = testUtils.encodeVolumeIdInfo({
-        loader: 'fakeVolumeLoader',
-        name: 'volumeURI',
-        rows: 100,
-        columns: 100,
-        slices: 10,
-        xSpacing: 1,
-        ySpacing: 1,
-        zSpacing: 1,
-      });
-      const vp = renderingEngine.getViewport(viewportId);
-
-      element.addEventListener(
-        Events.IMAGE_RENDERED,
-        () => {
-          expectVolumePicture(vp, volumeId, InterpolationType.NEAREST);
-          done();
-        },
-        { once: true }
-      );
-
-      try {
-        volumeLoader
-          .createAndCacheVolume(volumeId, { imageIds: [] })
-          .then(() => {
-            testUtils.setVolumesOnNextViewport(vp, [volumeId]).then(() => {
-              vp.setDisplaySetAppearance({
-                interpolationType: InterpolationType.NEAREST,
-              });
-              const viewportIds = renderingEngine
-                .getViewports()
-                .filter(
-                  (viewport) =>
-                    viewport.getFrameOfReferenceUID() ===
-                    VOLUME_FRAME_OF_REFERENCE
-                )
-                .map((viewport) => viewport.id);
-
-              expect(viewportIds).toEqual([viewportId]);
-              renderingEngine.renderViewports(viewportIds);
-            });
-          })
-          .catch((e) => {
-            done(e);
-          });
-      } catch (e) {
-        done.fail(e);
-      }
+      expectVolumePicture(vp, volumeId, InterpolationType.NEAREST);
     });
   });
 
   describe('Volume Viewport Color images Neighbor and Linear Interpolation --- ', function () {
-    it('should successfully load a color volume: nearest', function (done) {
-      const element = testUtils.createViewports(renderingEngine, {
+    it('should successfully load a color volume: nearest', async function () {
+      testUtils.createViewports(renderingEngine, {
         viewportId,
         orientation: Enums.OrientationAxis.CORONAL,
         viewportType: ViewportType.PLANAR,
@@ -982,36 +786,17 @@ describe('Volume Viewport GPU -- ', () => {
       });
       const vp = renderingEngine.getViewport(viewportId);
 
-      element.addEventListener(
-        Events.IMAGE_RENDERED,
-        () => {
-          expectVolumePicture(vp, volumeId, InterpolationType.NEAREST);
-          done();
-        },
-        { once: true }
-      );
-
-      try {
-        volumeLoader
-          .createAndCacheVolume(volumeId, { imageIds: [] })
-          .then(() => {
-            testUtils.setVolumesOnNextViewport(vp, [volumeId]).then(() => {
-              vp.setDisplaySetAppearance({
-                interpolationType: InterpolationType.NEAREST,
-              });
-              vp.render();
-            });
-          })
-          .catch((e) => {
-            done(e);
-          });
-      } catch (e) {
-        done.fail(e);
-      }
+      await volumeLoader.createAndCacheVolume(volumeId, { imageIds: [] });
+      await testUtils.setVolumesOnNextViewport(vp, [volumeId]);
+      vp.setDisplaySetAppearance({
+        interpolationType: InterpolationType.NEAREST,
+      });
+      await renderAndWait(vp);
+      expectVolumePicture(vp, volumeId, InterpolationType.NEAREST);
     });
 
-    it('should successfully load a volume: linear', function (done) {
-      const element = testUtils.createViewports(renderingEngine, {
+    it('should successfully load a volume: linear', async function () {
+      testUtils.createViewports(renderingEngine, {
         viewportId,
         orientation: Enums.OrientationAxis.CORONAL,
         viewportType: ViewportType.PLANAR,
@@ -1029,36 +814,17 @@ describe('Volume Viewport GPU -- ', () => {
         rgb: 1,
       });
       const vp = renderingEngine.getViewport(viewportId);
-      element.addEventListener(
-        Events.IMAGE_RENDERED,
-        () => {
-          expectVolumePicture(vp, volumeId, InterpolationType.LINEAR);
-          done();
-        },
-        { once: true }
-      );
-
-      try {
-        volumeLoader
-          .createAndCacheVolume(volumeId, { imageIds: [] })
-          .then(() => {
-            testUtils.setVolumesOnNextViewport(vp, [volumeId]).then(() => {
-              vp.setDisplaySetAppearance({
-                interpolationType: InterpolationType.LINEAR,
-              });
-              vp.render();
-            });
-          })
-          .catch((e) => {
-            done(e);
-          });
-      } catch (e) {
-        done.fail(e);
-      }
+      await volumeLoader.createAndCacheVolume(volumeId, { imageIds: [] });
+      await testUtils.setVolumesOnNextViewport(vp, [volumeId]);
+      vp.setDisplaySetAppearance({
+        interpolationType: InterpolationType.LINEAR,
+      });
+      await renderLinearVolumeAtRest(vp);
+      expectVolumePicture(vp, volumeId, InterpolationType.LINEAR);
     });
 
-    it('should successfully load a volume: linear', function (done) {
-      const element = testUtils.createViewports(renderingEngine, {
+    it('should successfully load a volume: linear', async function () {
+      testUtils.createViewports(renderingEngine, {
         viewportId,
         orientation: Enums.OrientationAxis.AXIAL,
         viewportType: ViewportType.PLANAR,
@@ -1076,37 +842,15 @@ describe('Volume Viewport GPU -- ', () => {
         rgb: 1,
       });
       const vp = renderingEngine.getViewport(viewportId);
-      element.addEventListener(
-        Events.IMAGE_RENDERED,
-        () => {
-          expect(
-            pixelsOff(
-              readPicture(vp),
-              () => testUtils.colors[middleSliceOf(10)]
-            )
-          ).toEqual([]);
-          done();
-        },
-        { once: true }
-      );
-
-      try {
-        volumeLoader
-          .createAndCacheVolume(volumeId, { imageIds: [] })
-          .then(() => {
-            testUtils.setVolumesOnNextViewport(vp, [volumeId]).then(() => {
-              vp.setDisplaySetAppearance({
-                interpolationType: InterpolationType.LINEAR,
-              });
-            });
-            vp.render();
-          })
-          .catch((e) => {
-            done(e);
-          });
-      } catch (e) {
-        done.fail(e);
-      }
+      await volumeLoader.createAndCacheVolume(volumeId, { imageIds: [] });
+      await testUtils.setVolumesOnNextViewport(vp, [volumeId]);
+      vp.setDisplaySetAppearance({
+        interpolationType: InterpolationType.LINEAR,
+      });
+      await renderLinearVolumeAtRest(vp);
+      expect(
+        pixelsOff(readPicture(vp), () => testUtils.colors[middleSliceOf(10)])
+      ).toEqual([]);
     });
   });
 });

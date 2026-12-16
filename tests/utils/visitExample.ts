@@ -4,7 +4,7 @@ import {
   failOnPageErrors,
   validateCompatibilityRuntime,
 } from './compatibilityMode';
-import { getForcedSliceFirst, setForcedSliceFirst } from './createExampleUrl';
+import { getForcedTextureMode, setForcedTextureMode } from './createExampleUrl';
 import { waitForViewportsRendered } from './waitForViewportsRendered';
 
 function shouldForceCpuRendering() {
@@ -42,15 +42,23 @@ async function waitForExamplePage(
 export const visitExample = async (
   page: Page,
   title: string,
-  delay = 0,
-  waitForNetwork = true,
-  waitForDom = true
+  {
+    delay = 0,
+    waitForNetwork = true,
+    waitForDom = true,
+    readySelector,
+  }: {
+    delay?: number;
+    waitForNetwork?: boolean;
+    waitForDom?: boolean;
+    /** For examples that start empty and render only after user input. */
+    readySelector?: string;
+  } = {}
 ) => {
   // Size to a constant size to prevent scroll into view changes
   // which can trigger renderingEngine.resize() and move the image on capture.
   const currentViewport = page.viewportSize();
-  const isLikelyDesktop =
-    !currentViewport || currentViewport.width >= 800;
+  const isLikelyDesktop = !currentViewport || currentViewport.width >= 800;
 
   if (isLikelyDesktop) {
     await page.setViewportSize({ width: 1280, height: 720 });
@@ -107,41 +115,46 @@ export const visitExample = async (
       exampleUrl.searchParams.set('cpu', '1');
     }
 
-    setForcedSliceFirst(exampleUrl);
+    setForcedTextureMode(exampleUrl);
 
     await page.goto(exampleUrl.toString());
   } else {
     const link = page.locator(`a:has-text("${title}")`).first();
     await link.click();
 
-    if (shouldForceCpuRendering() || getForcedSliceFirst() !== undefined) {
+    if (shouldForceCpuRendering() || getForcedTextureMode() !== undefined) {
       const exampleUrl = new URL(page.url());
 
       if (shouldForceCpuRendering()) {
         exampleUrl.searchParams.set('cpu', '1');
       }
 
-      setForcedSliceFirst(exampleUrl);
+      setForcedTextureMode(exampleUrl);
 
       await page.goto(exampleUrl.toString());
     }
   }
 
   await waitForExamplePage(page, waitForNetwork, waitForDom);
+  if (readySelector) {
+    await page.waitForSelector(readySelector, { timeout: 30000 });
+  }
   await validateCompatibilityRuntime(page, title);
 
   // Wait for the example's own initialization to finish rendering before a test
-  // interacts. Examples set up asynchronously (e.g. `await setStack(...)` then
-  // `setProperties({ voiRange })` + render); the DOM-ready signals above fire
+  // interacts. Examples set up asynchronously (e.g. setDisplaySets and
+  // setDisplaySetAppearance before render). the DOM-ready signals above fire
   // well before that, so on slow/self-hosted runners a test could act before
   // the example's setup completed and the late setup would clobber it (seen as
   // the VOI reverting to the image's stored window). Best-effort: a timeout
   // just falls through to the prior behavior rather than failing setup.
-  try {
-    await waitForViewportsRendered(page, { timeout: 15000, quietMs: 500 });
-  } catch {
-    // Non-cornerstone example or a viewport that never reports rendered —
-    // proceed without blocking test setup.
+  if (!readySelector) {
+    try {
+      await waitForViewportsRendered(page, { timeout: 15000, quietMs: 500 });
+    } catch {
+      // Non-cornerstone example or a viewport that never reports rendered —
+      // proceed without blocking test setup.
+    }
   }
 
   await expectPlanarLayersDrawOnCpu(page, title);

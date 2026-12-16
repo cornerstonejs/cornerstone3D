@@ -120,6 +120,7 @@ describe('A planar viewport that draws images moves to the volume of those image
 
   beforeEach(function () {
     const testEnv = testUtils.setupTestEnvironment({
+      renderBackend: 'auto',
       renderingEngineId,
       toolGroupIds: ['default'],
     });

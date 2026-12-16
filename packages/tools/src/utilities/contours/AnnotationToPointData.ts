@@ -1,3 +1,5 @@
+import type { Annotation, SegmentTarget } from '../../types';
+import { createContourRegions } from './createContourRegions';
 import type { Types } from '@cornerstonejs/core';
 
 import { contourSequence, decimalString } from './rtContour';
@@ -37,6 +39,38 @@ class AnnotationToPointData {
 
   constructor() {
     // empty
+  }
+
+  /** @internal A single hole makes the entire ROI use XOR. Union the
+   * independent filled regions on every affected plane before emitting
+   * boundaries, or an overlap would become a second, unintended hole.
+   * The export must never modify the original annotations. */
+  static prepareContours(
+    annotations: readonly Annotation[]
+  ): readonly Annotation[] {
+    if (!annotations.some((item) => item.data.contour?.holes?.length))
+      return annotations;
+    const bySegment = new Map<string, Annotation[]>();
+    const others: Annotation[] = [];
+    for (const item of annotations) {
+      const owner = item.data.segmentation as SegmentTarget | undefined;
+      if (!owner || !item.data.contour || item.data.contour.closed === false) {
+        others.push(item);
+        continue;
+      }
+      const key = JSON.stringify([owner.segmentationId, owner.segmentIndex]);
+      if (!bySegment.has(key)) bySegment.set(key, []);
+      bySegment.get(key).push(item);
+    }
+    for (const records of bySegment.values()) {
+      const combine =
+        records.length > 1 &&
+        records.some((item) => item.data.contour.holes?.length);
+      others.push(
+        ...(combine ? createContourRegions(records, 'union') : records)
+      );
+    }
+    return others;
   }
 
   static convert(annotation, segment, metadataProvider) {

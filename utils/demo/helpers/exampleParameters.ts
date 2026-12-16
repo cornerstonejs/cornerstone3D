@@ -67,25 +67,13 @@ export function applyLossyDownsamplingOverride(
   });
 }
 
-/**
- * Reads `?sliceFirst=1|true|0|false`, which turns slice first on or off for
- * planar next viewports. Without the parameter, the example keeps its own
- * value, and an example that states none keeps the Cornerstone3D default,
- * which is off.
- */
-export function applySliceFirstOverride(config: DemoConfig = {}): DemoConfig {
-  const value = getUrlParam('sliceFirst');
-
-  if (value === null) {
+/** Override texture storage independently of backend selection. */
+export function applyTextureModeOverride(config: DemoConfig = {}): DemoConfig {
+  const textureMode = getUrlParam('textureMode');
+  if (textureMode !== 'auto' && textureMode !== '2d' && textureMode !== '3d')
     return config;
-  }
-
   return utilities.deepMerge(config, {
-    core: {
-      rendering: {
-        planar: { sliceFirst: value === 'true' || value === '1' },
-      },
-    },
+    core: { rendering: { planar: { textureMode } } },
   });
 }
 

@@ -655,7 +655,7 @@ class SplineROITool extends ContourSegmentationBaseTool {
     } = this.editData;
     const { data } = annotation;
 
-    this.createMemo(element, annotation, { newAnnotation });
+    if (!this.createMemo(element, annotation, { newAnnotation })) return;
 
     if (movingTextBox) {
       // Drag mode - moving text box
@@ -1136,7 +1136,7 @@ class SplineROITool extends ContourSegmentationBaseTool {
     }
 
     // Add a point at the `u` position from Parameter Space
-    this.createMemo(element, annotation);
+    if (!this.createMemo(element, annotation)) return;
     if (!this.memo) return;
     const { index, point: canvasPoint } = spline.addControlPointAtU(
       closestPointInfo.uValue
@@ -1175,7 +1175,7 @@ class SplineROITool extends ContourSegmentationBaseTool {
         recordHistory: true,
       });
     } else {
-      this.createMemo(element, annotation);
+      if (!this.createMemo(element, annotation)) return;
       if (!this.memo) return;
       controlPoints.splice(controlPointIndex, 1);
       this.updateOutline(annotation, enabledElement.viewport);

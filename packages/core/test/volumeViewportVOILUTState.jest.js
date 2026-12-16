@@ -165,3 +165,56 @@ describe('3D renderer and the reported VOI state', () => {
     expect(curve().getSize()).toBeGreaterThan(2);
   });
 });
+
+describe('3D appearance changes preserve the complete colour transform', () => {
+  const voiRange = { lower: 0, upper: 1000 };
+  const sample = (actor, x) => {
+    const tf = actor.getProperty().getRGBTransferFunction(0);
+    return [tf.getRedValue(x), tf.getGreenValue(x), tf.getBlueValue(x)];
+  };
+
+  it('keeps inversion when replacing the VOI curve in either direction', () => {
+    const rendering = makeRendering('ct', { defaultVOIRange: voiRange });
+    applyVolume3DAppearance(rendering);
+    for (const voiLUTFunction of ['SIGMOID', 'LINEAR']) {
+      const props = { voiRange, invert: true, voiLUTFunction };
+      applyVolume3DAppearance(rendering, props);
+      const fresh = makeRendering('fresh');
+      applyVolume3DAppearance(fresh, props);
+      expect(sample(rendering.actor, 0)[0]).toBeGreaterThan(0.8);
+      expect(sample(rendering.actor, 1000)[0]).toBeLessThan(0.2);
+      expect(sample(rendering.actor, 250)).toEqual(sample(fresh.actor, 250));
+    }
+  });
+  it('keeps the selected colormap through a VOI change, including invert', () => {
+    const rendering = makeRendering('ct', { defaultVOIRange: voiRange });
+    const props = {
+      voiRange,
+      colormap: { name: 'hsv' },
+      voiLUTFunction: 'LINEAR',
+    };
+    applyVolume3DAppearance(rendering, props);
+    const before = sample(rendering.actor, 250);
+    expect(Math.max(...before) - Math.min(...before)).toBeGreaterThan(0.9);
+    applyVolume3DAppearance(rendering, { ...props, voiLUTFunction: 'SIGMOID' });
+    expect(sample(rendering.actor, 250)).toEqual(before);
+    applyVolume3DAppearance(rendering, { ...props, invert: true });
+    sample(rendering.actor, 250).forEach((v, i) =>
+      expect(v).toBeCloseTo(1 - before[i])
+    );
+  });
+  it('maps a threshold to distinct colors without changing the public range', () => {
+    const rendering = makeRendering('ct');
+    const props = {
+      voiRange: { lower: 100, upper: 100 },
+      colormap: { name: 'Grayscale' },
+    };
+    applyVolume3DAppearance(rendering, props);
+    expect(sample(rendering.actor, 90)).toEqual([0, 0, 0]);
+    expect(sample(rendering.actor, 110)).toEqual([1, 1, 1]);
+    expect(rendering.appliedAppearance.voiRange).toEqual({
+      lower: 100,
+      upper: 100,
+    });
+  });
+});

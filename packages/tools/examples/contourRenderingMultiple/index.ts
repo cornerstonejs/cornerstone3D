@@ -42,8 +42,8 @@ const displaySetId = 'contourRenderingMultiple:ct';
 
 // ======== Set up page ======== //
 setTitleAndDescription(
-  'Contour Segmentation Representation for Volume Viewports',
-  'Here we demonstrate how you can add a contour as a segmentation to a volume viewport. Please note that the contour in this example (for segmentation), is different our annotation tools (including freehandROI). Here, the contour is represented in the 3d space, while our annotation tools are represented via SVG in the 2d space. So you can render the contour segmentation in the 3d viewport (as seen below) but you cannot render e.g,., freehandROI tool contour in the 3d viewport. This example downloads the contour data from the server'
+  'Contour segmentations in 3D',
+  'View the downloaded segmentation contours in 3D. Each contour belongs to a segment.'
 );
 
 const size = '512px';
@@ -232,13 +232,15 @@ async function run() {
       // Get the rendering engine
       const renderingEngine = getRenderingEngine(renderingEngineId);
 
-      cornerstoneTools.display
-        .forViewport(renderingEngine.getViewport(viewportId2))
-        .setVisible({ segmentationId }, true);
+      cornerstoneTools.segmentation
+        .get(segmentationId)
+        .display.forViewport(renderingEngine.getViewport(viewportId2))
+        .setVisible(true);
 
-      cornerstoneTools.display
-        .forViewport(renderingEngine.getViewport(viewportId3))
-        .setVisible({ segmentationId }, true);
+      cornerstoneTools.segmentation
+        .get(segmentationId)
+        .display.forViewport(renderingEngine.getViewport(viewportId3))
+        .setVisible(true);
 
       // Render to update the viewports
       renderingEngine.render();
@@ -246,9 +248,10 @@ async function run() {
   });
 
   for (const id of [viewportId2, viewportId3]) {
-    cornerstoneTools.display
-      .forViewport(renderingEngine.getViewport(id))
-      .setVisible({ segmentationId }, false);
+    cornerstoneTools.segmentation
+      .get(segmentationId)
+      .display.forViewport(renderingEngine.getViewport(id))
+      .setVisible(false);
   }
 
   // Render the image

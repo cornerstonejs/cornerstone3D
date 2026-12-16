@@ -1,17 +1,11 @@
 import { canvasFrameReady } from '../../helpers/canvasRecovery';
 import { buildPlanarActorEntry } from './buildPlanarActorEntry';
 import CanvasActor from '../../CanvasActor';
-import {
-  Events,
-  InterpolationType,
-  ViewportStatus,
-  ViewportType,
-} from '../../../enums';
+import { Events, InterpolationType, ViewportType } from '../../../enums';
 import eventTarget from '../../../eventTarget';
 import { PlanarRenderModeId } from './planarRenderModeIds';
 import type { IImageVolume } from '../../../types';
 import type { IViewport } from '../../../types/IViewport';
-import triggerEvent from '../../../utilities/triggerEvent';
 import * as lifecycle from '../../helpers/volumeStrategyLifecycle';
 import { getConfiguration } from '../../../init';
 import uuidv4 from '../../../utilities/uuidv4';
@@ -67,7 +61,6 @@ import {
 } from './planarOverlayFrames';
 import type { PlanarOverlayFrameState } from './planarOverlayFrames';
 import { resolveSlabThickness } from './planarVolumeSliceBlendMode';
-import { isGpuVolumePathClosed } from './PlanarRenderPathDecisionService';
 import {
   getPlanarVolumeDefaults,
   watchPlanarVolumeDefaults,
@@ -161,11 +154,7 @@ export class CanvasCpuSliceRenderPath
       sampleSlabsInSteps: true,
       outsideValue: compositeActor ? 0 : undefined,
     });
-    const draw = new PlanarCpuSliceCanvas(
-      payload.imageVolume,
-      ctx.cpu.canvas.width,
-      ctx.cpu.canvas.height
-    );
+    const draw = new PlanarCpuSliceCanvas(payload.imageVolume);
     const compatibilityActor = new CanvasActor(
       {
         getImageData: () =>
@@ -646,12 +635,6 @@ export class CanvasCpuSliceRenderPath
       return;
     }
     ctx.display.markRendered();
-    triggerEvent(ctx.viewport.element, Events.IMAGE_RENDERED, {
-      element: ctx.viewport.element,
-      viewportId: ctx.viewportId,
-      renderingEngineId: ctx.renderingEngineId,
-      viewportStatus: ViewportStatus.RENDERED,
-    });
   }
 
   /**
@@ -770,23 +753,13 @@ function getCanvasSliceMountInputs(
 
 /**
  * The sampling inputs of a layer of the CPU backend: those of its appearance,
- * NEAREST for a labelmap. The slab of a layer that the GPU volume path cannot
- * draw at all (`isGpuVolumePathClosed`) has no GPU picture to match, so it
- * steps by the voxels along the normal (`PlanarCpuSliceInputs.stepSlabByVoxels`);
- * any other slab keeps the picture of the GPU volume path.
+ * NEAREST for a labelmap.
  */
 function getCpuSliceInputs(
   rendering: PlanarCanvasCpuSliceRendering,
   volume: IImageVolume
 ): PlanarCpuSliceInputs {
-  const appearanceInputs = getPlanarCpuSliceInputs(
-    volume,
-    rendering.appearance
-  );
-  const inputs =
-    appearanceInputs.slab && isGpuVolumePathClosed(rendering.imageVolume)
-      ? { ...appearanceInputs, stepSlabByVoxels: true }
-      : appearanceInputs;
+  const inputs = getPlanarCpuSliceInputs(volume, rendering.appearance);
 
   return rendering.compositeActor
     ? { ...inputs, interpolationType: InterpolationType.NEAREST }

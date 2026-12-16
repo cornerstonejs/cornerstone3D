@@ -186,6 +186,20 @@ export function waitFor(check, timeout = 4000) {
   });
 }
 
+/**
+ * A small LINEAR volume fixture first shows the interactive Canvas picture.
+ * Wait for the screen-grid sample, so comparisons test interpolation before
+ * color mapping. There is no rest pass to wait for on WebGL.
+ */
+export async function renderLinearVolumeAtRest(viewport) {
+  await renderAndWait(viewport);
+  for (const { displaySetId, draw } of viewport.getRenderPlan()) {
+    if (draw !== 'canvas') continue;
+    const { rendering } = viewport.getBinding(displaySetId);
+    await waitFor(() => rendering.getSliceCacheStatistics().refined > 0);
+  }
+}
+
 /** Renders the viewport and resolves at its next IMAGE_RENDERED event. */
 export function renderAndWait(viewport) {
   return new Promise((resolve) => {

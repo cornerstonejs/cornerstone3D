@@ -749,8 +749,11 @@ describe('pixelMath', () => {
       expect(validatePixelDataType(0, 255, Uint8Array as any)).toBe(true);
     });
 
-    it('validatePixelDataType returns false for a non-matching type', () => {
-      expect(validatePixelDataType(0, 255, Uint16Array as any)).toBe(false);
+    it('accepts wider targets and rejects truncating or wrapping targets', () => {
+      expect(validatePixelDataType(0, 255, Uint16Array)).toBe(true);
+      expect(validatePixelDataType(-1, 255, Uint16Array)).toBe(false);
+      expect(validatePixelDataType(0, 256, Uint8Array)).toBe(false);
+      expect(validatePixelDataType(-1.5, 10, Int16Array)).toBe(false);
     });
   });
 

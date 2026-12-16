@@ -120,8 +120,11 @@ properties, the actor members, `getSliceViewInfo`,
 for a missing image, where `getImageIds().indexOf(imageId)` gives -1), writes
 of a
 renamed property, the properties `requestedType`, `scaling` and
-the others of the map (`options`, `setOptions` and `reset` are reported by
-the `api-names` step, with the text of the guide), and the removed helpers of the core
+the others of the map (`options`, `setOptions` and resets with arguments
+are reported by `api-names`). Use `viewport.reset()` to reset framing and
+all mounted sources. Use `resetViewState()` or
+`resetDisplaySetAppearance(displaySetId)` for a partial reset.
+The step also reports removed helpers of the core
 (`viewportSupportsStackCompatibility`, `getImageLegacy`, `scrollVolume`,
 `getVolumeViewportScrollInfo` and the others), also in an
 `export { ... } from '@cornerstonejs/core'`, and

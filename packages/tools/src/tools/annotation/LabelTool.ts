@@ -272,7 +272,7 @@ class LabelTool extends AnnotationTool {
     resetElementCursor(element);
 
     if (newAnnotation) {
-      this.createMemo(element, annotation, { newAnnotation });
+      if (!this.createMemo(element, annotation, { newAnnotation })) return;
     }
 
     this.editData = null;
@@ -295,7 +295,7 @@ class LabelTool extends AnnotationTool {
 
     const { annotation, viewportsToRender, offset } = this.editData;
     this.isDrawing = true;
-    this.createMemo(element, annotation);
+    if (!this.createMemo(element, annotation)) return;
 
     if (offset) {
       // without offset the move/drag will have a sudden weird jump

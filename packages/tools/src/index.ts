@@ -9,7 +9,6 @@ import {
 } from './store';
 import { state } from './store/state';
 import * as store from './store';
-import * as CONSTANTS from './constants';
 import { version } from './version';
 
 // Name spaces
@@ -184,7 +183,6 @@ export {
   // Enums
   Enums,
   // Constants
-  CONSTANTS,
   // Drawing API
   drawing,
   // Annotation
@@ -206,13 +204,15 @@ export {
   // Version
   version,
 };
-export { display } from './display';
+export { display, context } from './display';
 
 export { batch, type BatchResult } from './stateManagement/batch';
 export { setReadOnly } from './stateManagement/records';
 export {
   collections,
   type Lockable,
+  type LiveCollection,
+  type LiveSegment,
   type LiveSegmentation,
   type LiveAnnotation,
 } from './stateManagement/locking';

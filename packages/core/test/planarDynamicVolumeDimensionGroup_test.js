@@ -231,8 +231,8 @@ describe('A planar viewport in volume mode on a dynamic volume -- ', () => {
     expect(viewport.getViewReference().dimensionGroupNumber).toBe(3);
   });
 
-  [false, true].forEach((sliceFirst) => {
-    it(`draws the dimension group of each viewport, and the volume moves only a viewport that has none of its own (slice first ${sliceFirst})`, async function () {
+  ['3d', 'auto'].forEach((textureMode) => {
+    it(`draws the dimension group of each viewport, and the volume moves only a viewport that has none of its own (texture mode ${textureMode})`, async function () {
       const first = createNextViewport(renderingEngine, 'dimensionGroupOwn1');
       const second = createNextViewport(renderingEngine, 'dimensionGroupOwn2');
       const third = createNextViewport(renderingEngine, 'dimensionGroupOwn3');
@@ -247,7 +247,7 @@ describe('A planar viewport in volume mode on a dynamic volume -- ', () => {
       for (const viewport of viewports) {
         await viewport.setDisplaySets({
           displaySetId: 'dynamic',
-          options: { orientation: OrientationAxis.AXIAL, sliceFirst },
+          options: { orientation: OrientationAxis.AXIAL, textureMode },
         });
       }
       await waitFor(() => volume.loadStatus.loaded);
@@ -260,7 +260,12 @@ describe('A planar viewport in volume mode on a dynamic volume -- ', () => {
         viewports.map(
           (viewport) => viewport.getRenderPlan()[0].reslice === 'texture3d'
         )
-      ).toEqual(Array(3).fill(!sliceFirst));
+      ).toEqual(
+        Array(3).fill(
+          textureMode === '3d' &&
+            cornerstone3D.getEffectiveRenderBackend() !== 'cpu'
+        )
+      );
       expect(volume.dimensionGroupNumber).toBe(1);
       expect(showsBarOf(first, 1)).toBe(true);
       expect(showsBarOf(first, 3)).toBe(false);

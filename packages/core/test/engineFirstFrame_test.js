@@ -122,6 +122,7 @@ ENGINES.forEach(({ name: engineName, Engine }) => {
 
     beforeEach(function () {
       testUtils.setupTestEnvironment({
+        renderBackend: 'auto',
         renderingEngineId: environmentEngineId,
         toolGroupIds: [],
       });

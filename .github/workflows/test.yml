@@ -44,6 +44,12 @@ jobs:
           JUNIT_REPORT_PATH: ./junit/
           JUNIT_REPORT_NAME: test-results.xml
 
+      - name: Install Chromium for browser unit tests
+        run: pnpm exec playwright install --with-deps --only-shell chromium
+
+      - name: Run Vitest in Chromium
+        run: pnpm run test:vitest:browser
+
       - name: Upload test results
         uses: actions/upload-artifact@v7.0.1
         if: always() # Upload even if the test step fails

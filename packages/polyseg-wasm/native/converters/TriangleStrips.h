@@ -277,7 +277,7 @@ public:
     split(mesh->GetPoints(), points, std::cos(vtkMath::RadiansFromDegrees(angle)));
     vtkNew<vtkCellArray> strips;
     strips->Use32BitStorage();
-    strips->AllocateExact(faces.size(), 3 * faces.size());
+    if (!strips->AllocateExact(faces.size(), 3 * faces.size())) return false;
     emit(strips, maxLength);
     result->SetPoints(points);
     result->SetStrips(strips);

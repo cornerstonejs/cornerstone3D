@@ -1,3 +1,4 @@
+import { SlabTypes } from '@kitware/vtk.js/Rendering/Core/ImageResliceMapper/Constants';
 import type { CPUFallbackLUT } from '../../../types';
 import type vtkImageMapper from '@kitware/vtk.js/Rendering/Core/ImageMapper';
 import type vtkImageResliceMapper from '@kitware/vtk.js/Rendering/Core/ImageResliceMapper';
@@ -46,14 +47,10 @@ export function applyPlanarVolumeAppearance(args: {
   }
 
   if (isResliceMapper(mapper)) {
-    if (props?.blendMode !== undefined) {
-      const slabType = mapBlendModeToSlabType(props.blendMode);
-
-      if (slabType !== undefined) {
-        mapper.setSlabType(slabType);
-      }
-    }
-
+    // A cleared mode must reset an already mounted mapper too.
+    mapper.setSlabType(
+      mapBlendModeToSlabType(props?.blendMode) ?? SlabTypes.MEAN
+    );
     mapper.setSlabThickness(resolveSlabThickness(props?.slabThickness));
   }
 

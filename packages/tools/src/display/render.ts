@@ -125,7 +125,6 @@ export function bindDisplay(element: HTMLDivElement) {
             segments,
             config: {
               blendMode: style.blendMode,
-              useSliceRendering: style.smoothEdges || style.useSliceRendering,
             },
           };
           if (prior?.type !== type) {

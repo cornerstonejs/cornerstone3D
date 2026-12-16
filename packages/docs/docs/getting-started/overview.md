@@ -13,7 +13,7 @@ Using `@cornerstonejs/core` and its accompanying libraries such as `@cornerstone
 
 <br/>
 
-<Link target={"_blank"} to="/live-examples/petCT.html">
+<Link target={"_blank"} to="/live-examples/petCt.html">
     <button id="open-ptct-button">
         Open PT/CT Demo
     </button>

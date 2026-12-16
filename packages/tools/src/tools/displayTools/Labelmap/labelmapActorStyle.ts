@@ -1,4 +1,5 @@
 import palette from '../../../constants/COLOR_LUT';
+import { previewColors } from '../../../display/previewColors';
 import { segmentColor } from '../../../display/colors';
 import { styleFor, renderInactive } from '../../../display/settings';
 import { getEntry, segmentationEntry } from '../../../stateManagement/records';
@@ -80,7 +81,9 @@ function setLabelmapColorAndOpacity(
     .filter(
       (entry) => !layer || entry.binding?.labelmapId === layer.labelmapId
     );
+  const colors = previewColors(layer);
   const maxLabelValue = Math.max(
+    ...(colors?.keys() ?? []),
     1,
     ...layerBindings.map(
       (entry) => entry.binding?.labelValue ?? entry.segmentIndex
@@ -91,12 +94,20 @@ function setLabelmapColorAndOpacity(
     { length: numColors - 1 },
     (_, index) => {
       const labelValue = index + 1;
+      const preview =
+        layer?.labelToSegmentIndex?.[labelValue] == null
+          ? colors?.get(labelValue)
+          : undefined;
       const segmentIndex =
-        layer?.labelToSegmentIndex?.[labelValue] ?? labelValue;
+        layer?.labelToSegmentIndex?.[labelValue] ??
+        preview?.segmentIndex ??
+        labelValue;
 
       return {
         labelValue,
         segmentIndex,
+        previewColor:
+          preview?.segmentIndex === segmentIndex ? preview.color : undefined,
       };
     }
   );
@@ -125,20 +136,22 @@ function setLabelmapColorAndOpacity(
   ];
   const opacityNodes = [{ x: 0, y: 0, midpoint: 0.5, sharpness: 1.0 }];
 
-  labelValueEntries.forEach(({ labelValue, segmentIndex }) => {
+  labelValueEntries.forEach(({ labelValue, segmentIndex, previewColor }) => {
     const perSegmentStyle = styleFor(
       viewport,
       getEntry({ segmentationId, segmentIndex }),
       'Labelmap'
     );
 
-    const color = segmentColor(
-      viewport,
-      segmentationId,
-      segmentIndex,
-      palette[segmentIndex],
-      perSegmentStyle
-    );
+    const color =
+      previewColor ??
+      segmentColor(
+        viewport,
+        segmentationId,
+        segmentIndex,
+        palette[segmentIndex],
+        perSegmentStyle
+      );
     if (!color) {
       return;
     }

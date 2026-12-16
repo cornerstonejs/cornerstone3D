@@ -806,7 +806,7 @@ abstract class AnnotationTool extends AnnotationDisplayTool {
     annotation: Annotation,
     options?: { newAnnotation?: boolean; interrupt?: () => void }
   ) {
-    if (this.memo) return;
+    if (this.memo) return true;
     const interrupt = () => {
       this.memo = null;
       if (options?.interrupt) options.interrupt();
@@ -818,6 +818,7 @@ abstract class AnnotationTool extends AnnotationDisplayTool {
       !!options?.newAnnotation,
       interrupt
     );
+    return !!this.memo;
   }
 
   protected interruptEdit(element: HTMLDivElement) {

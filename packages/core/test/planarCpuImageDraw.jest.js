@@ -137,7 +137,7 @@ describe('colourWholeNumbers', () => {
     pixelData[5] = 400;
 
     const volume = createImageSliceVolume(createImage('lying-range'));
-    const canvas = new PlanarCpuSliceCanvas(volume, 4, 4, 'image');
+    const canvas = new PlanarCpuSliceCanvas(volume, 'image');
     const target = document.createElement('canvas');
     const appearance = PRESENTATIONS['wide window'];
 

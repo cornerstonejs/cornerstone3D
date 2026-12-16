@@ -52,8 +52,8 @@ const ctDisplaySetId = 'stack-labelmap-segmentation-next:ct';
 const mgDisplaySetId = 'stack-labelmap-segmentation-next:mg';
 
 setTitleAndDescription(
-  'Segmentation in StackViewport',
-  'Here we demonstrate how to render a segmentation in StackViewport with a mammography image.'
+  'Mammography labelmap',
+  'Edit a mask on a mammography image.'
 );
 
 const size = '512px';
@@ -241,7 +241,7 @@ addButtonToToolbar({
       },
     ]);
 
-    cornerstoneTools.display
+    cornerstoneTools.context
       .forViewport(viewport)
       .configure({ activeSegmentationId: newSegmentationId });
 
@@ -273,7 +273,7 @@ addDropdownToToolbar({
   options: { values: segmentationIds, defaultValue: '' },
   onSelectedValueChange: (nameAsStringOrNumber) => {
     const name = String(nameAsStringOrNumber);
-    cornerstoneTools.display
+    cornerstoneTools.context
       .forViewport(viewport)
       .configure({ activeSegmentationId: name });
     updateSegmentationDropdownOptions(segmentationIds, name);
@@ -514,12 +514,16 @@ async function run() {
     },
   ]);
 
-  cornerstoneTools.display
-    .forViewport(viewport)
-    .configure({ collections: { ct: 'edit' } });
-  cornerstoneTools.display
+  cornerstoneTools.context.forViewport(viewport).configure({
+    collections: { ct: 'edit' },
+    activeSegmentationId: segmentationIds[0],
+  });
+  cornerstoneTools.context
     .forViewport({ renderingEngineId, viewportId: viewportId2 })
-    .configure({ collections: { mg: 'edit' } });
+    .configure({
+      collections: { mg: 'edit' },
+      activeSegmentationId: segmentationIds[1],
+    });
 }
 
 run();

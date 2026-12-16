@@ -48,8 +48,8 @@ const axialDisplaySetId = 'surfaceRendering:ct:axial';
 
 // ======== Set up page ======== //
 setTitleAndDescription(
-  'Surface Segmentation Representation for Volume Viewports',
-  'This example first downloads the surface data. In this demonstration, we will show you how to render surfaces. On the left side there is an axial viewport, and on the right side a 3D viewport that shows the surfaces. On the axial viewport, the SegmentationIntersectionTool draws the lines where the surfaces cut the slice on display, and the lines follow when you scroll. The lines of a slice are calculated on its first visit and kept for the next ones.'
+  'Surface segmentation',
+  'Compare an axial slice with a 3D surface rendering.'
 );
 
 const size = '512px';
@@ -247,7 +247,7 @@ async function run() {
 
   viewport3d.render();
 
-  cornerstoneTools.display
+  cornerstoneTools.context
     .forViewport(renderingEngine.getViewport(viewportId2))
     .configure({ defaultRepresentation: 'Surface' });
 

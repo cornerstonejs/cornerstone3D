@@ -289,9 +289,10 @@ async function showSphereOn3DViewport(renderingEngine, sphereOptions = {}) {
     useEnableElement: true,
   });
   addSphereSegmentation(sphereOptions);
-  csTools3d.display
-    .forViewport(renderingEngine.getViewport(viewport3DId))
-    .setRepresentation({ segmentationId }, Surface);
+  csTools3d.segmentation
+    .get(segmentationId)
+    .display.forViewport(renderingEngine.getViewport(viewport3DId))
+    .setRepresentation(Surface);
   await waitFor(() => getSurfaceActorEntry(viewport3DId, segmentationId, 1));
 
   return renderingEngine.getViewport(viewport3DId);
@@ -737,9 +738,11 @@ describe('SegmentationIntersectionTool with the surface of a segmentation on a 3
     await showSphereOn3DViewport(renderingEngine);
     await enableToolAndWaitForRender(viewport.element);
 
-    const segmentColor = csTools3d.display
-      .forViewport(renderingEngine.getViewport(viewport3DId))
-      .getSegmentColor({ segmentationId: segmentationId, segmentIndex: 1 });
+    const segmentColor = csTools3d.segmentation
+      .get(segmentationId)
+      .segment(1)
+      .display.forViewport(renderingEngine.getViewport(viewport3DId))
+      .getColor();
     const stroke = `rgb(${segmentColor.slice(0, 3).join(', ')})`;
     let cuts = 0;
     let misses = 0;
@@ -820,9 +823,11 @@ describe('SegmentationIntersectionTool with the surface of a segmentation on a 3
       ).toBeLessThan(VOXEL);
     });
 
-    csTools3d.display
-      .forViewport(renderingEngine.getViewport(viewport3DId))
-      .setVisible({ segmentationId, segmentIndex: 1 }, false);
+    csTools3d.segmentation
+      .get(segmentationId)
+      .segment(1)
+      .display.forViewport(renderingEngine.getViewport(viewport3DId))
+      .setVisible(false);
     await renderAnnotationsAndWait(viewport);
 
     expect(drawnPaths(viewport).length).toBe(0);
@@ -883,12 +888,14 @@ describe('SegmentationIntersectionTool with the surface of a segmentation on a 3
       surfaceGeometryId: `${geometryId}SameFrame`,
       radius: RADIUS / 2,
     });
-    csTools3d.display
-      .forViewport(renderingEngine.getViewport(viewport3DId))
-      .setRepresentation({ segmentationId }, Surface);
-    csTools3d.display
-      .forViewport(renderingEngine.getViewport(viewport3DId))
-      .setRepresentation({ segmentationId: sameFrameSegmentationId }, Surface);
+    csTools3d.segmentation
+      .get(segmentationId)
+      .display.forViewport(renderingEngine.getViewport(viewport3DId))
+      .setRepresentation(Surface);
+    csTools3d.segmentation
+      .get(sameFrameSegmentationId)
+      .display.forViewport(renderingEngine.getViewport(viewport3DId))
+      .setRepresentation(Surface);
     await waitFor(() =>
       getSurfaceActorEntry(viewport3DId, sameFrameSegmentationId, 1)
     );
@@ -994,9 +1001,10 @@ describe('SegmentationIntersectionTool with the surface of a segmentation on a 3
       frameOfReferenceUID: OTHER_FRAME,
       radius: RADIUS / 2,
     });
-    csTools3d.display
-      .forViewport(renderingEngine.getViewport(other3DId))
-      .setRepresentation({ segmentationId: otherFrameSegmentationId }, Surface);
+    csTools3d.segmentation
+      .get(otherFrameSegmentationId)
+      .display.forViewport(renderingEngine.getViewport(other3DId))
+      .setRepresentation(Surface);
     await waitFor(() =>
       getSurfaceActorEntry(other3DId, otherFrameSegmentationId, 1)
     );
@@ -1066,9 +1074,11 @@ describe('SegmentationIntersectionTool with the surface of a segmentation on a 3
 
     const movedPathData = drawnPathData(viewport);
 
-    csTools3d.display
-      .forViewport(renderingEngine.getViewport(viewport3DId))
-      .setVisible({ segmentationId, segmentIndex: 1 }, false);
+    csTools3d.segmentation
+      .get(segmentationId)
+      .segment(1)
+      .display.forViewport(renderingEngine.getViewport(viewport3DId))
+      .setVisible(false);
     await pathsChangedFrom(viewport, movedPathData);
 
     expect(drawnPaths(viewport).length).toBe(0);
@@ -1093,13 +1103,14 @@ describe('SegmentationIntersectionTool with the surface of a segmentation on a 3
 
     expect(drawnPaths(viewport).length).toBe(1);
 
-    csTools3d.display
-      .forViewport(renderingEngine.getViewport(viewport3DId))
-      .setVisible({ segmentationId }, false);
+    csTools3d.segmentation
+      .get(segmentationId)
+      .display.forViewport(renderingEngine.getViewport(viewport3DId))
+      .setVisible(false);
     await pathsChangedFrom(viewport, pathData);
 
     expect(
-      csTools3d.display
+      csTools3d.context
         .forViewport(renderingEngine.getViewport(viewport3DId))
         .inspect({ segmentationId }).visible
     ).toBe(false);
@@ -1130,9 +1141,10 @@ describe('SegmentationIntersectionTool with the surface of a segmentation on a 3
       height: 300,
       useEnableElement: true,
     });
-    csTools3d.display
-      .forViewport(renderingEngine.getViewport(secondViewport3DId))
-      .setRepresentation({ segmentationId }, Surface);
+    csTools3d.segmentation
+      .get(segmentationId)
+      .display.forViewport(renderingEngine.getViewport(secondViewport3DId))
+      .setRepresentation(Surface);
     await waitFor(() =>
       getSurfaceActorEntry(secondViewport3DId, segmentationId, 1)
     );
@@ -1142,17 +1154,19 @@ describe('SegmentationIntersectionTool with the surface of a segmentation on a 3
 
     expect(data.actorsWorldPointsMap.get(representationUID)?.size).toBe(1);
 
-    csTools3d.display
-      .forViewport(renderingEngine.getViewport(viewport3DId))
-      .setVisible({ segmentationId }, false);
+    csTools3d.segmentation
+      .get(segmentationId)
+      .display.forViewport(renderingEngine.getViewport(viewport3DId))
+      .setVisible(false);
     await renderAnnotationsAndWait(viewport);
 
     expect(drawnPaths(viewport).length).toBe(1);
     expect(data.actorsWorldPointsMap.get(representationUID)?.size).toBe(1);
 
-    csTools3d.display
-      .forViewport(renderingEngine.getViewport(secondViewport3DId))
-      .setVisible({ segmentationId }, false);
+    csTools3d.segmentation
+      .get(segmentationId)
+      .display.forViewport(renderingEngine.getViewport(secondViewport3DId))
+      .setVisible(false);
     await renderAnnotationsAndWait(viewport);
 
     expect(drawnPaths(viewport).length).toBe(0);
@@ -1179,9 +1193,10 @@ describe('SegmentationIntersectionTool with the surface of a segmentation on a 3
     expect(data.actorsWorldPointsMap.get(representationUID)?.size).toBe(1);
 
     toolGroup.setToolDisabled(toolName);
-    csTools3d.display
-      .forViewport(renderingEngine.getViewport(viewport3DId))
-      .setVisible({ segmentationId }, false);
+    csTools3d.segmentation
+      .get(segmentationId)
+      .display.forViewport(renderingEngine.getViewport(viewport3DId))
+      .setVisible(false);
     cache.removeGeometryLoadObject(geometryId);
 
     expect(data.actorsWorldPointsMap.has(representationUID)).toBe(false);
@@ -1234,9 +1249,10 @@ describe('SegmentationIntersectionTool with the surface of a segmentation on a 3
     ).toBe(renderingEngine.getViewport(viewportId));
     expect(drawnPaths(viewport).length).toBe(1);
 
-    csTools3d.display
-      .forViewport(secondRenderingEngine.getViewport(viewport3DId))
-      .setVisible({ segmentationId }, false);
+    csTools3d.segmentation
+      .get(segmentationId)
+      .display.forViewport(secondRenderingEngine.getViewport(viewport3DId))
+      .setVisible(false);
     await pathsChangedFrom(viewport, pathData);
 
     expect(drawnPaths(viewport).length).toBe(0);
@@ -1412,9 +1428,10 @@ describe('SegmentationIntersectionTool with the surface that the polySeg add-on 
       height: 300,
       useEnableElement: true,
     });
-    csTools3d.display
-      .forViewport(renderingEngine.getViewport(viewport3DId))
-      .setRepresentation({ segmentationId: labelmapSegmentationId }, Surface);
+    csTools3d.segmentation
+      .get(labelmapSegmentationId)
+      .display.forViewport(renderingEngine.getViewport(viewport3DId))
+      .setRepresentation(Surface);
     await waitFor(
       () => getSurfaceActorEntry(viewport3DId, labelmapSegmentationId, 1),
       FIRST_CONVERSION_TIMEOUT
@@ -1429,12 +1446,11 @@ describe('SegmentationIntersectionTool with the surface that the polySeg add-on 
 
   /** The colour of segment 1 on the 3D viewport, as an SVG colour. */
   function segmentStroke() {
-    const color = csTools3d.display
-      .forViewport(renderingEngine.getViewport(viewport3DId))
-      .getSegmentColor({
-        segmentationId: labelmapSegmentationId,
-        segmentIndex: 1,
-      });
+    const color = csTools3d.segmentation
+      .get(labelmapSegmentationId)
+      .segment(1)
+      .display.forViewport(renderingEngine.getViewport(viewport3DId))
+      .getColor();
 
     return `rgb(${color.slice(0, 3).join(', ')})`;
   }

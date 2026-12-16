@@ -113,6 +113,7 @@ describe('The orientation marker on a direct next planar viewport -- ', () => {
 
   beforeEach(function () {
     renderingEngine = testUtils.setupTestEnvironment({
+      renderBackend: 'auto',
       renderingEngineId,
       toolGroupIds: [toolGroupId],
       tools: [OrientationMarkerTool],

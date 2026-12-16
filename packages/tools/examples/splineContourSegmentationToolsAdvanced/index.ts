@@ -63,10 +63,8 @@ let activeSegmentIndex = 1;
 // ======== Set up page ======== //
 
 setTitleAndDescription(
-  'Spline Segmentation ROI Tool (Advanced)',
-  'Here we demonstrate how to use spline segmentation ROI tools on multiple ' +
-    'viewports (stack and volume), segmentations and different styles for ' +
-    'active and inactive states'
+  'Advanced spline segmentation',
+  'Draw spline contours in several views. Compare the styles of active and inactive segmentations.'
 );
 
 const size = '512px';
@@ -167,7 +165,7 @@ function updateActiveSegmentationState() {
   const index = segmentationIds.indexOf(activeSegmentationId);
 
   viewportIds.forEach((viewportId) => {
-    cornerstoneTools.display
+    cornerstoneTools.context
       .forViewport({ renderingEngineId, viewportId })
       .configure({ activeSegmentationId: activeSegmentationId });
   });
@@ -192,18 +190,18 @@ function getSegmentsVisibilityState(activeSegmentationId: string) {
 // ============================= //
 
 function updateCurrentSegmentationConfig(config) {
-  const style = cornerstoneTools.display.getStyle(
-    { segmentationId: activeSegmentationId },
-    csToolsEnums.SegmentationRepresentations.Contour
-  );
+  const style = cornerstoneTools.segmentation
+    .get(activeSegmentationId)
+    .display.getStyle(csToolsEnums.SegmentationRepresentations.Contour);
 
   const mergedConfig = { ...style, ...config };
 
-  cornerstoneTools.display.setStyle(
-    { segmentationId: activeSegmentationId },
-    mergedConfig,
-    csToolsEnums.SegmentationRepresentations.Contour
-  );
+  cornerstoneTools.segmentation
+    .get(activeSegmentationId)
+    .display.setStyle(
+      mergedConfig,
+      csToolsEnums.SegmentationRepresentations.Contour
+    );
 }
 const Splines = {
   CatmullRomSplineROI: {
@@ -275,9 +273,10 @@ addToggleButtonToToolbar({
     const segmentsVisibility = getSegmentsVisibilityState(activeSegmentationId);
 
     viewportIds.forEach((viewportId) => {
-      cornerstoneTools.display
-        .forViewport({ renderingEngineId, viewportId })
-        .setVisible({ segmentationId: activeSegmentationId }, !toggle);
+      cornerstoneTools.segmentation
+        .get(activeSegmentationId)
+        .display.forViewport({ renderingEngineId, viewportId })
+        .setVisible(!toggle);
     });
 
     segmentsVisibility.fill(!toggle);
@@ -291,15 +290,11 @@ addButtonToToolbar({
     const visible = !segmentsVisibility[activeSegmentIndex];
 
     viewportIds.forEach((viewportId) => {
-      cornerstoneTools.display
-        .forViewport({ renderingEngineId, viewportId })
-        .setVisible(
-          {
-            segmentationId: activeSegmentationId,
-            segmentIndex: activeSegmentIndex,
-          },
-          visible
-        );
+      cornerstoneTools.segmentation
+        .get(activeSegmentationId)
+        .segment(activeSegmentIndex)
+        .display.forViewport({ renderingEngineId, viewportId })
+        .setVisible(visible);
     });
 
     segmentsVisibility[activeSegmentIndex] = visible;

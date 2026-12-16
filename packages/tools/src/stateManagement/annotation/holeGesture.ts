@@ -104,7 +104,7 @@ export function startHoleGesture(
   element.addEventListener(up, finish);
   if (!touch) element.addEventListener(Events.MOUSE_CLICK, finish);
   if (inputHeld()) unwatch = afterRelease(cancel);
-  dispose = trackInteraction({ entry, viewport, cancel });
+  dispose = trackInteraction({ entry, viewport, gesture: true, cancel });
   if (stopped) dispose();
   return true;
 }

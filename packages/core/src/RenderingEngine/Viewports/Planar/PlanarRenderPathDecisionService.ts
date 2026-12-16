@@ -36,11 +36,7 @@ import {
 } from '../../../utilities/isValidVolume';
 import { getRenderingCapabilities } from '../../../utilities/renderingCapabilities';
 import type { RenderingCapabilities } from '../../../utilities/renderingCapabilities';
-import {
-  getEvenSlabSampleCount,
-  getSlabSampleOffsets,
-  getVoxelStepSlabSpacing,
-} from '../../../utilities/sampleVolumeSlice';
+import { getSlabSampleCount } from '../../../utilities/slabSampling';
 import { isAcquisitionPlaneNormal } from '../../../utilities/isAcquisitionPlaneNormal';
 import { getOrientationFromScanAxisNormal } from '../../helpers/getCameraVectors';
 import { resolveSlabThickness } from './planarVolumeSliceBlendMode';
@@ -81,7 +77,6 @@ export interface PlanarRenderPathDecisionOptions {
   preferVolumePath?: boolean;
   /** The volume id of the mount options (see `PlanarMountOptions.volumeId`). */
   volumeId?: string;
-  useSliceRendering?: boolean;
   /**
    * Per-mount render backend override. 'cpu' and 'gpu' pin this dataset to
    * that backend; 'auto' resolves from the capability detection regardless of
@@ -101,11 +96,10 @@ export interface PlanarRenderPathDecisionOptions {
   slabThickness?: number;
   /** The blend mode of the data. */
   blendMode?: BlendModes;
-  /**
-   * Slice first for this data set (see `PlanarMountOptions.sliceFirst`).
-   * When omitted, the global `rendering.planar.sliceFirst` decides.
-   */
-  sliceFirst?: boolean;
+  /** Omit to inherit the global planar texture mode. */
+  textureMode?: import('../../../types').TextureMode;
+  /** Only the engine whose context timed out needs a temporary fallback. */
+  renderingEngineId?: string;
   /** The role of the data set; a segmentation overlay never samples on the CPU. */
   role?: BindingRole;
   /**
@@ -127,27 +121,13 @@ export interface PlanarRenderPathDecisionOptions {
 export const MAX_CPU_SLICE_SAMPLES = 5_000_000;
 
 /**
- * The default of `rendering.planar.cpuSlab.maxThicknessMm`: the thickest
- * slab, in mm, that slice first computes on the CPU.
+ * Automatic routing prefers 2D textures for slabs within both bounds.
+ * The limits describe the physical depth in mm and the estimated work
+ * in voxel samples across the largest principal projection.
  */
 export const DEFAULT_CPU_SLAB_MAX_THICKNESS_MM = 10;
-
-/**
- * The default of `rendering.planar.cpuSlab.maxVoxelSamples`: the most work,
- * in voxel samples, of a slab that slice first computes on the CPU
- * (`getCpuSlabWork`). Measured in Chromium on an Apple M2 Ultra: a slab of a
- * plane of the voxel grid samples at 1.4 to 2.1 ns per sample, so the 10 mm
- * slab of a 512 x 512 x 600 CT of 0.3 mm slices (17 million samples along
- * its slices, 24 to 36 ms) stays on the CPU, and the 10 mm slab of a
- * 1024 x 1024 matrix of 0.5 mm voxels (about 41 million) does not.
- */
 export const DEFAULT_CPU_SLAB_MAX_VOXEL_SAMPLES = 25_000_000;
 
-/**
- * The bounds of the slabs that slice first computes on the CPU
- * (`rendering.planar.cpuSlab`), with the defaults for those the
- * configuration does not give.
- */
 export function getCpuSlabBounds(): {
   maxThicknessMm: number;
   maxVoxelSamples: number;
@@ -163,16 +143,10 @@ export function getCpuSlabBounds(): {
 }
 
 /**
- * The work of a slab sampled on the CPU, in voxel samples, whatever the view:
- * for each of the three planes of the voxel grid, the pixels of its slice
- * (the size of the volume across that axis) times the samples through the
- * slab that the CPU takes along its normal, one per voxel along the normal
- * where that is fewer than the samples of the GPU volume path
- * (`getVoxelStepSlabSpacing`); the largest of the three. The decision runs
- * again only when the slab changes, not when the view turns, so it does not
- * depend on the view. A slab of a thin slice series along its slices takes
- * the most: about three times the samples of the same slab across them on a
- * series of 0.3 mm slices and 1 mm pixels.
+ * Estimate each principal projection using the same sampling interval and
+ * endpoint convention as the CPU sampler. Choosing the maximum keeps the
+ * routing decision stable as the camera rotates. The sampler independently
+ * bounds the cost of the actual projection, including oblique rays.
  */
 export function getCpuSlabWork(
   volume: Pick<IImageVolume, 'dimensions' | 'spacing'>,
@@ -184,15 +158,12 @@ export function getCpuSlabWork(
   let work = 0;
 
   for (let axis = 0; axis < 3; axis++) {
-    const step = getVoxelStepSlabSpacing(
-      volume as IImageVolume,
+    const samples = getSlabSampleCount(
+      volume,
       thickness,
-      volume.spacing[axis]
+      volume.spacing[axis],
+      axis
     );
-    const samples =
-      step === undefined
-        ? getSlabSampleOffsets(volume as IImageVolume, thickness).length
-        : getEvenSlabSampleCount(volume as IImageVolume, thickness, step);
 
     work = Math.max(work, sliceAreas[axis] * samples);
   }
@@ -201,12 +172,9 @@ export function getCpuSlabWork(
 }
 
 /**
- * Why slice first does not compute a slab of a volume on the CPU, or
- * undefined when it does: `slab` for a slab thicker than
- * `rendering.planar.cpuSlab.maxThicknessMm`, `slabWork` for a slab whose work
- * (`getCpuSlabWork`) is over `rendering.planar.cpuSlab.maxVoxelSamples`. A
- * thickness of one sample along the normal is no slab and is not asked about
- * (`hasSlab`).
+ * Return the first automatic routing limit exceeded by this slab. A single
+ * plane bypasses both limits. Hardware constraints can still require CPU
+ * sampling when the estimate favors a 3D texture.
  */
 export function getCpuSlabLimit(
   volume: Pick<IImageVolume, 'dimensions' | 'spacing'>,
@@ -223,22 +191,12 @@ export function getCpuSlabLimit(
     : undefined;
 }
 
-/**
- * Whether a slab thickness gives a slab: more than one sample along the view
- * plane normal (`getSlabSampleOffsets`), whatever the blend mode. The GPU
- * volume path draws its default average slab for a thickness with a blend
- * mode that has no slab type, so the blend mode does not count.
- */
+/** A thickness up to the smallest spacing keeps the single-plane convention. */
 export function hasSlab(
   volume: Pick<IImageVolume, 'spacing'>,
   slabThickness?: number
 ): boolean {
-  return (
-    getSlabSampleOffsets(
-      volume as IImageVolume,
-      resolveSlabThickness(slabThickness)
-    ).length > 1
-  );
+  return resolveSlabThickness(slabThickness) > Math.min(...volume.spacing);
 }
 
 /**
@@ -326,10 +284,7 @@ export function getGpuVolumePathLimit(
  * Whether the GPU volume path cannot draw a layer at all on this device: its
  * 3D texture failed on this page, or is larger than the largest 3D texture
  * of the device (`getGpuVolumePathLimit` gives `textureFailed` or
- * `textureSize`). The slab of such a layer is sampled on the CPU with no GPU
- * picture to match (`PlanarCpuSliceInputs.stepSlabByVoxels`). A layer that
- * the GPU path can draw, even with other pixels (`textureReduced`,
- * `floatFilter`), is not closed.
+ * `textureSize`).
  */
 export function isGpuVolumePathClosed(volume: IImageVolume): boolean {
   const limit = getGpuVolumePathLimit(
@@ -338,24 +293,6 @@ export function isGpuVolumePathClosed(volume: IImageVolume): boolean {
   );
 
   return limit === 'textureFailed' || limit === 'textureSize';
-}
-
-/**
- * Whether the CPU slab of a layer has no GPU picture to match, so that it
- * steps by the voxels along the normal
- * (`PlanarCpuSliceInputs.stepSlabByVoxels`): the GPU volume path cannot draw
- * the layer at all (`isGpuVolumePathClosed`), or the slab is within the
- * bounds of `rendering.planar.cpuSlab` (`getCpuSlabLimit`), which slice first
- * computes on the CPU and no 3D texture draws.
- */
-export function stepsCpuSlabByVoxels(
-  volume: IImageVolume,
-  slabThickness?: number
-): boolean {
-  return (
-    isGpuVolumePathClosed(volume) ||
-    getCpuSlabLimit(volume, slabThickness) === undefined
-  );
 }
 
 /**
@@ -444,7 +381,8 @@ function getVolumeRenderModeOrThrow(
  * application pinned it. Any other backend is pinned by the application.
  */
 function getBackendReason(
-  backend: EffectiveRenderBackend
+  backend: EffectiveRenderBackend,
+  renderingEngineId?: string
 ): RenderPlanReason | undefined {
   if (backend === RenderBackends.GPU) {
     return undefined;
@@ -458,7 +396,7 @@ function getBackendReason(
     return 'noWebGL';
   }
 
-  return hasLostContext() ? 'contextLost' : 'pinned';
+  return hasLostContext(renderingEngineId) ? 'contextLost' : 'pinned';
 }
 
 type PlanarPathInputs = {
@@ -739,7 +677,7 @@ export class PlanarRenderPathDecisionService {
 
     return {
       renderMode: getRenderModeForBackend(backend, 'frame'),
-      reason: getBackendReason(backend),
+      reason: getBackendReason(backend, options.renderingEngineId),
     };
   }
 
@@ -762,7 +700,7 @@ export class PlanarRenderPathDecisionService {
   /**
    * The volume render mode of one data set and its reason: the `cpu` mode of
    * the resolved backend when `decideSliceOnCpu` samples, its `gpuVolume`
-   * mode otherwise. So with slice first on and the 'gpu' backend, a plain
+   * mode otherwise. In automatic mode and the 'gpu' backend, a plain
    * slice and a slab within `rendering.planar.cpuSlab` are cut on the CPU,
    * and a thicker or larger slab is drawn by the GPU volume path, except the
    * slab of a layer that this device cannot draw there exactly
@@ -779,13 +717,13 @@ export class PlanarRenderPathDecisionService {
     const backend = this.resolveBackend(options);
     const cpuRenderMode = getRenderModeForBackend(backend, 'cpu');
     const gpuVolumeRenderMode = getRenderModeForBackend(backend, 'gpuVolume');
-    const backendReason = getBackendReason(backend);
+    const backendReason = getBackendReason(backend, options.renderingEngineId);
 
     if (!cpuRenderMode || !gpuVolumeRenderMode) {
       return {
         renderMode:
           cpuRenderMode ?? getVolumeRenderModeOrThrow(backend, 'gpuVolume'),
-        reason: backendReason ?? 'sliceFirstOff',
+        reason: backendReason ?? 'notSampled',
       };
     }
 
@@ -798,36 +736,18 @@ export class PlanarRenderPathDecisionService {
   }
 
   /**
-   * Whether a volume data set draws its slice sampled on the CPU (slice
-   * first), and why; a plain slice sampled on the CPU has no reason. It
-   * samples when all of these hold: slice first is on
-   * for the data set (its own option, else the global configuration); the
-   * volume is in the cache, under the id that the data provider gives it
-   * (`getVolumeId`), and holds one value per voxel (a colour
-   * volume keeps the GPU volume path); the data set is not a segmentation
-   * overlay; and the view has no slab (`hasSlab`), or the GPU volume path
-   * cannot draw this layer exactly on this device (`getGpuVolumePathLimit`
-   * with the capability profile), so its slab is sampled on the CPU whatever
-   * its thickness, or the slab is within the bounds of
-   * `rendering.planar.cpuSlab` (`getCpuSlabLimit`) and the viewport does not
-   * hold the 3D texture of a thicker slab drawn a moment ago
-   * (`holdsGpuSlab`). A slab with no reason to sample on the CPU takes the
-   * GPU volume path with the reason `slab` or `slabWork`. The caller checks
-   * that the data set takes the volume path and that the backend has a `cpu`
-   * mode.
+   * Texture preferences apply to scalar image data. Segmentation rendering
+   * makes its own decision. Check GPU limits before using any 3D texture,
+   * including an explicit request, so a fallback preserves the image.
    */
   private decideSliceOnCpu(
     dataSet: PlanarDisplaySetDescriptor,
     options: PlanarRenderPathDecisionOptions
   ): { sampled: boolean; reason?: RenderPlanReason } {
-    const sliceFirst =
-      options.sliceFirst ??
-      getConfiguration().rendering?.planar?.sliceFirst ??
-      true;
-
-    if (!sliceFirst) {
-      return { sampled: false, reason: 'sliceFirstOff' };
-    }
+    const textureMode =
+      options.textureMode ??
+      getConfiguration().rendering?.planar?.textureMode ??
+      'auto';
 
     if (
       isSegmentationOverlayData(dataSet, {
@@ -848,7 +768,10 @@ export class PlanarRenderPathDecisionService {
       return { sampled: false, reason: 'notSampled' };
     }
 
-    if (!hasSlab(volume, options.slabThickness)) {
+    if (textureMode === '2d') {
+      return { sampled: true, reason: 'texture2d' };
+    }
+    if (textureMode === 'auto' && !hasSlab(volume, options.slabThickness)) {
       return { sampled: true };
     }
 
@@ -861,6 +784,9 @@ export class PlanarRenderPathDecisionService {
       return { sampled: true, reason: limit };
     }
 
+    if (textureMode === '3d') {
+      return { sampled: false, reason: 'texture3d' };
+    }
     const cpuSlabLimit = getCpuSlabLimit(volume, options.slabThickness);
 
     if (cpuSlabLimit || options.holdsGpuSlab) {
@@ -881,7 +807,10 @@ export class PlanarRenderPathDecisionService {
   private resolveBackend(
     options: PlanarRenderPathDecisionOptions
   ): EffectiveRenderBackend {
-    return getEffectiveRenderBackend(options.renderBackend);
+    return getEffectiveRenderBackend(
+      options.renderBackend,
+      options.renderingEngineId
+    );
   }
 }
 

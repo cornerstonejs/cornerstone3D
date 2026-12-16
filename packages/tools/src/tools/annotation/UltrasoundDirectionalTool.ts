@@ -312,9 +312,12 @@ class UltrasoundDirectionalTool extends AnnotationTool {
 
     const { annotation, viewportsToRender, handleIndex, movingTextBox } =
       this.editData;
-    this.createMemo(element, annotation, {
-      newAnnotation: this.editData.newAnnotation,
-    });
+    if (
+      !this.createMemo(element, annotation, {
+        newAnnotation: this.editData.newAnnotation,
+      })
+    )
+      return;
     const { data } = annotation;
 
     if (movingTextBox) {

@@ -153,12 +153,10 @@ export async function createAndCacheSurfacesFromRaw(
     for (const rawSurfaceData of rawSurfacesData) {
       const { segmentIndex } = rawSurfaceData;
       // Geometry is shared. A pane can override its color at render time.
-      const color = cornerstoneTools.display
-        .getSegmentColor({
-          segmentationId,
-          segmentIndex,
-        })
-        .slice(0, 3) as Types.Point3;
+      const color = (
+        segmentation.segments?.[segmentIndex]?.color ??
+        cornerstoneTools.display.defaultSegmentColor(segmentIndex)
+      ).slice(0, 3) as Types.Point3;
 
       if (!rawSurfaceData.data?.points) {
         throw new Error('No points found for surface');
@@ -181,7 +179,7 @@ export async function createAndCacheSurfacesFromRaw(
       const geometryId = closedSurface.id;
       geometryLoader.createAndCacheGeometry(geometryId, {
         type: Enums.GeometryType.SURFACE,
-        geometryData: closedSurface as unknown as Types.PublicSurfaceData,
+        geometryData: closedSurface,
       });
       geometryIds.set(segmentIndex, geometryId);
     }

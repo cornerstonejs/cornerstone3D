@@ -126,6 +126,7 @@ describe('A direct next planar viewport in stack mode and in volume mode -- ', (
 
   beforeEach(function () {
     const testEnv = testUtils.setupTestEnvironment({
+      renderBackend: 'auto',
       renderingEngineId,
       toolGroupIds: ['default'],
     });

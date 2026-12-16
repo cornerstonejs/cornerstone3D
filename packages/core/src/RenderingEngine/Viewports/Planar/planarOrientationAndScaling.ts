@@ -93,7 +93,11 @@ export function getPlanarImageScaling(imageId: string | undefined): Scaling {
   )?.modality;
   const scalingFactor = metaData.get(MetadataModules.SCALING, imageId);
 
-  if (modality !== 'PT' || !scalingFactor) {
+  if (
+    modality !== 'PT' ||
+    !Number.isFinite(scalingFactor?.suvbw) ||
+    scalingFactor.suvbw <= 0
+  ) {
     return scaling;
   }
 

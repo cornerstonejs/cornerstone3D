@@ -56,9 +56,8 @@ const SEGMENT_SLICE_SEPARATION = 10;
 
 // ======== Set up page ======== //
 setTitleAndDescription(
-  'Segment Label Tool in Both Stack and Volume Viewport',
-  'Here, we demonstrate how you can use the Segment Label Tool in both stack and volume viewports to hover and visualize the label of the segment that is below it. It works after some deliberate delay. ' +
-    `The bottom-right (volume contour) viewport seeds Segment 1 and Segment 2 ${SEGMENT_SLICE_SEPARATION} slices apart: hovering empty space on Segment 1’s slice must NOT show Segment 2’s name. Scroll ${SEGMENT_SLICE_SEPARATION} slices to reach Segment 2’s slice to see its name appear.`
+  'Show segment labels',
+  'Hover over a segment to read its label in the original images and in sagittal views.'
 );
 
 const size = '512px';
@@ -221,14 +220,14 @@ async function run() {
   _handleVolumeViewports(volumeImageIds, renderingEngine);
 
   // set the fillAlpha for the labelmap to 0
-  cornerstoneTools.display.setStyle(
+  cornerstoneTools.segmentation.setDefaultStyle(
     csToolsEnums.SegmentationRepresentations.Labelmap,
     {
       fillAlpha: 0.05,
       activeSegmentOutlineWidthDelta: 3,
     }
   );
-  cornerstoneTools.display.setStyle(
+  cornerstoneTools.segmentation.setDefaultStyle(
     csToolsEnums.SegmentationRepresentations.Contour,
     {
       fillAlpha: 0,
@@ -294,9 +293,12 @@ async function _handleVolumeViewports(volumeImageIds, renderingEngine) {
     },
   ]);
 
-  cornerstoneTools.display
+  cornerstoneTools.context
     .forViewport(renderingEngine.getViewport(viewportId2))
-    .configure({ collections: { [volumeSegLabelmapId]: 'edit' } });
+    .configure({
+      collections: { [volumeSegLabelmapId]: 'edit' },
+      activeSegmentationId: volumeSegLabelmapId,
+    });
 
   segmentation.addSegmentations([
     {
@@ -312,9 +314,12 @@ async function _handleVolumeViewports(volumeImageIds, renderingEngine) {
     },
   ]);
 
-  cornerstoneTools.display
+  cornerstoneTools.context
     .forViewport(renderingEngine.getViewport(viewportId4))
-    .configure({ collections: { [volumeSegContourId]: 'edit' } });
+    .configure({
+      collections: { [volumeSegContourId]: 'edit' },
+      activeSegmentationId: volumeSegContourId,
+    });
 
   // Place segment 1 and segment 2 SEGMENT_SLICE_SEPARATION slices apart (i.e.
   // NON-adjacent) to demonstrate that the hovered label is scoped to the
@@ -392,7 +397,7 @@ async function scrollUntilSliceChanges(
   }
 
   console.warn(
-    'segmentLabel example: volume viewport never became scrollable; ' +
+    'segmentLabel example: the sagittal view never became scrollable, ' +
       'segment 2 may have been seeded on the same slice as segment 1.'
   );
 }
@@ -440,9 +445,12 @@ async function _handleStackViewports(stackImageIds: string[]) {
     },
   ]);
 
-  cornerstoneTools.display
+  cornerstoneTools.context
     .forViewport(renderingEngine.getViewport(viewportId1))
-    .configure({ collections: { [stackSegLabelmapId]: 'edit' } });
+    .configure({
+      collections: { [stackSegLabelmapId]: 'edit' },
+      activeSegmentationId: stackSegLabelmapId,
+    });
 
   segmentation.addSegmentations([
     {
@@ -454,9 +462,12 @@ async function _handleStackViewports(stackImageIds: string[]) {
     },
   ]);
 
-  cornerstoneTools.display
+  cornerstoneTools.context
     .forViewport(renderingEngine.getViewport(viewportId3))
-    .configure({ collections: { [stackSegContourId]: 'edit' } });
+    .configure({
+      collections: { [stackSegContourId]: 'edit' },
+      activeSegmentationId: stackSegContourId,
+    });
 
   addMockContourSegmentation({
     segmentationId: stackSegContourId,

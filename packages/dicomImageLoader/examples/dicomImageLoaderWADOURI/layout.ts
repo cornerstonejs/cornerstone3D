@@ -2,7 +2,7 @@ const html = `
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@4.3.1/dist/css/bootstrap.min.css" integrity="sha384-ggOyR0iXCbMQv3Xipma34MD+dH/1fQ784/j6cY/iJTQUOhcWr7x9JvoRxT2MZw1T" crossorigin="anonymous">
 
 <div class="container mt-4">
-   <select id="imageSelector">
+   <select id="imageSelector" disabled>
     <option value="" selected>Select an image</option>
     <optgroup label="CharLS">
         <option>CTImage.dcm_JPEGLSLosslessTransferSyntax_1.2.840.10008.1.2.4.80.dcm</option>

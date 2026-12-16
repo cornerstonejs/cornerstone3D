@@ -893,6 +893,9 @@ importers:
       comlink:
         specifier: 4.4.2
         version: 4.4.2
+      gl-matrix:
+        specifier: 3.4.3
+        version: 3.4.3
     devDependencies:
       '@cornerstonejs/core':
         specifier: 5.19.4

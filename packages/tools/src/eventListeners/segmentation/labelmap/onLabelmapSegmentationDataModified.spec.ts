@@ -45,7 +45,6 @@ jest.mock(
   '../../../stateManagement/segmentation/helpers/labelmapImageMapperSupport',
   () => ({
     canRenderVolumeViewportLabelmapAsImage: jest.fn(() => false),
-    shouldUseSliceRendering: jest.fn(() => false),
   })
 );
 

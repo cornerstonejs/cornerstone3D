@@ -7,7 +7,7 @@ const voiRange = { lower: 0, upper: 2 };
 describe('getViewportVoiMappingForVolume', () => {
   afterEach(() => jest.restoreAllMocks());
 
-  it('uses the current stack image only while its sequence is displayed', () => {
+  it('uses the referenced image whenever the display set has an applied sequence', () => {
     const read = jest.spyOn(cache, 'getImage').mockReturnValue({ voiLUT });
     const viewport = {
       setDisplaySets() {},
@@ -16,7 +16,7 @@ describe('getViewportVoiMappingForVolume', () => {
       getDefaultVOIRange: () => voiRange,
       getEffectiveDisplaySetAppearance: () => ({ voiRange }),
       getSourceDisplaySetId: () => 'ct',
-      getCurrentMode: () => 'stack',
+
       getCurrentImageId: () => 'image',
       getVOILUTState: jest.fn(() => ({
         VOILUTFunction: 'LINEAR',
@@ -27,9 +27,9 @@ describe('getViewportVoiMappingForVolume', () => {
     expect(mapping().voiLUT).toBe(voiLUT);
     expect(viewport.getVOILUTState).toHaveBeenCalledWith('ct');
     expect(read).toHaveBeenCalledWith('image');
-    viewport.getCurrentMode = () => 'volume';
+    viewport.getCurrentImageId = () => undefined;
     expect(mapping().voiLUT).toBeUndefined();
-    viewport.getCurrentMode = () => 'stack';
+    viewport.getCurrentImageId = () => 'image';
     viewport.getVOILUTState.mockReturnValue({
       VOILUTFunction: 'SIGMOID',
       voiLUTSequenceApplied: false,

@@ -5,7 +5,8 @@ import {
 } from './helpers/importContourSets';
 import { triggerSegmentationAdded } from './events/triggerSegmentationAdded';
 import { triggerAnnotationsAdded } from '../annotation/helpers/state';
-import { collection, guard } from '../records';
+import { initialEye } from '../../display/settings';
+import { collection, guard, segmentationEntry } from '../records';
 import { validateMask } from '../segmentationStore';
 import type { SegmentationPublicInput } from '../../types/SegmentationStateTypes';
 import { defaultSegmentationStateManager } from './SegmentationStateManager';
@@ -24,6 +25,9 @@ export function addSegmentations(
   outsideBatch();
   const segmentationStateManager = defaultSegmentationStateManager;
 
+  for (const { visible } of segmentationInputArray)
+    if (visible !== undefined && typeof visible !== 'boolean')
+      throw new TypeError('Expected a boolean for visible');
   const prepared = segmentationInputArray.map(normalizeSegmentationInput);
   const seen = new Set<string>();
   for (const segmentation of prepared) {
@@ -46,6 +50,8 @@ export function addSegmentations(
       input.readOnly,
       true
     );
+    if (input.visible !== undefined)
+      initialEye(segmentationEntry(input.segmentationId), input.visible);
     registerContourSets(contours[i]);
   });
   if (!suppressEvents) {

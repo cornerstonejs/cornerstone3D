@@ -90,7 +90,10 @@ function addLabelmapAndWaitForRender(viewport) {
     );
   });
 
-  csTools3d.display.forViewport(viewport).setVisible({ segmentationId }, true);
+  csTools3d.segmentation
+    .get(segmentationId)
+    .display.forViewport(viewport)
+    .setVisible(true);
 
   return rendered;
 }
@@ -205,9 +208,10 @@ describe('The labelmap of a stack on a direct next planar viewport, while the st
           .toBe(index + 1 === LABELLED_SLICE);
       });
 
-      csTools3d.display
-        .forViewport(viewport)
-        .setVisible({ segmentationId }, false);
+      csTools3d.segmentation
+        .get(segmentationId)
+        .display.forViewport(viewport)
+        .setVisible(false);
       await settle();
 
       expect(events.map(({ added, removed }) => ({ added, removed }))).toEqual([

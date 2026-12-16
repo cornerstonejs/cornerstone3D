@@ -27,4 +27,8 @@ const state = {
 
 export { config, selection, state };
 
+export {
+  setAnnotationDefaultStyle as setDefaultStyle,
+  getAnnotationDefaultStyle as getDefaultStyle,
+} from '../../display/settings';
 export { liveAnnotation as get } from '../locking';

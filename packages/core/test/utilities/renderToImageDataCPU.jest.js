@@ -332,3 +332,55 @@ describe('5.29.5 grayscale pixel outputs', () => {
     );
   });
 });
+
+describe('fractional CPU rendering', () => {
+  it('renders every half step in a pre-scaled MR ramp', async () => {
+    const pixels = new Float32Array(rows * columns);
+    for (let i = 0; i < pixels.length; i++) pixels[i] = (i % 9) * 0.5 - 2;
+    const image = withPixelData(pixels, {
+      minPixelValue: -2,
+      maxPixelValue: 2,
+      windowCenter: 0.5,
+      windowWidth: 5,
+      isPreScaled: true,
+    });
+    const { data } = renderToImageDataCPU(image);
+    expect(Array.from(data.filter((_, i) => i % 4 === 0).slice(0, 9))).toEqual([
+      0, 32, 64, 96, 128, 159, 191, 223, 255,
+    ]);
+    expect(await renderCanvasData(image, 'MR')).toEqual(Array.from(data));
+  });
+  it('uses a nonzero first modality LUT input and clamps beyond both ends', () => {
+    const pixels = new Uint16Array(rows * columns);
+    pixels.set([99, 100, 101, 102, 103]);
+    const image = withPixelData(pixels, {
+      minPixelValue: 99,
+      maxPixelValue: 103,
+      windowCenter: 50.5,
+      windowWidth: 101,
+      modalityLUT: {
+        firstValueMapped: 100,
+        numBitsPerEntry: 8,
+        lut: [0, 50, 100],
+      },
+    });
+    const { data } = renderToImageDataCPU(image);
+    expect(Array.from(data.filter((_, i) => i % 4 === 0).slice(0, 5))).toEqual([
+      0, 0, 128, 255, 255,
+    ]);
+  });
+  it('preserves a width-one color threshold at 100', () => {
+    const pixels = new Float32Array(rows * columns * 3);
+    pixels.set([99.5, 100, 100.5]);
+    const image = withPixelData(pixels, {
+      color: true,
+      numberOfComponents: 3,
+      minPixelValue: 0,
+      maxPixelValue: 101,
+      windowCenter: 100.5,
+      windowWidth: 1,
+    });
+    const { data } = renderToImageDataCPU(image);
+    expect(Array.from(data.slice(0, 4))).toEqual([0, 0, 255, 255]);
+  });
+});

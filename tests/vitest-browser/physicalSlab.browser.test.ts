@@ -1,0 +1,289 @@
+import { afterEach, expect, test } from 'vitest';
+import {
+  displaySetRegistry,
+  Enums,
+  volumeLoader,
+  type Types,
+} from '@cornerstonejs/core';
+import {
+  createPlanarViewport,
+  renderAndWait,
+  type PlanarViewportContext,
+} from './harness';
+
+const { BlendModes, InterpolationType, OrientationAxis } = Enums;
+const max = BlendModes.MAXIMUM_INTENSITY_BLEND;
+let ctx: PlanarViewportContext;
+afterEach(() => ctx?.cleanup());
+
+function register(
+  name: string,
+  dims: Types.Point3,
+  spacing: Types.Point3,
+  sample: (i: number, j: number, k: number) => number
+) {
+  const [nx, ny, nz] = dims;
+  const volumeId = 'local:' + name;
+  volumeLoader.createLocalVolume(volumeId, {
+    scalarData: Int16Array.from({ length: nx * ny * nz }, (_, i) =>
+      sample(i % nx, Math.floor(i / nx) % ny, Math.floor(i / (nx * ny)))
+    ),
+    dimensions: dims,
+    spacing,
+    origin: dims.map(
+      (size, axis) => (-(size - 1) * spacing[axis]) / 2
+    ) as Types.Point3,
+    direction: [1, 0, 0, 0, 1, 0, 0, 0, 1],
+    metadata: {
+      Modality: 'CT',
+      FrameOfReferenceUID: 'slab-frame',
+      PhotometricInterpretation: 'MONOCHROME2',
+      BitsAllocated: 16,
+      BitsStored: 16,
+      PixelRepresentation: 1,
+      SamplesPerPixel: 1,
+      voiLut: [{ windowWidth: 500, windowCenter: 250 }],
+    },
+  });
+  displaySetRegistry.add(name, { volumeId });
+}
+
+async function prepare() {
+  ctx = await createPlanarViewport({
+    skipDisplaySets: true,
+    orientation: OrientationAxis.AXIAL,
+    width: 257,
+    height: 257,
+  });
+  return ctx.viewport;
+}
+
+async function center() {
+  await renderAndWait(ctx.element, ctx.viewport);
+  const canvas = ctx.viewport.getCanvas();
+  return canvas
+    .getContext('2d')
+    .getImageData(
+      Math.floor(canvas.width / 2),
+      Math.floor(canvas.height / 2),
+      1,
+      1
+    ).data[0];
+}
+
+const waitForPath = async (texture: boolean) => {
+  await expect
+    .poll(() => ctx.viewport.getRenderPlan()[0]?.reslice === 'texture3d', {
+      timeout: 3500,
+    })
+    .toBe(texture);
+};
+
+test('the bright voxel plane survives the slab path switch, reverse switch and hold expiry', async () => {
+  const v = await prepare();
+  register('ct', [33, 33, 41], [0.7, 0.7, 0.7], (_i, _j, k) =>
+    k === 23 ? 400 : 40
+  );
+  await v.setDisplaySets({
+    displaySetId: 'ct',
+    options: { initialImageIdIndex: 20 },
+  });
+  for (const thickness of [9.9, 10, 10.1, 12, 8]) {
+    v.setDisplaySetAppearance('ct', {
+      slabThickness: thickness,
+      blendMode: max,
+      interpolationType: InterpolationType.LINEAR,
+      voiRange: { lower: 0, upper: 500 },
+    });
+    if (thickness !== 8) await waitForPath(thickness > 10);
+    expect(
+      Math.abs((await center()) - 204),
+      'MIP ' + thickness
+    ).toBeLessThanOrEqual(2);
+  }
+  await waitForPath(false);
+  expect(Math.abs((await center()) - 204)).toBeLessThanOrEqual(2);
+  const before = v.getDisplaySetAppearance('ct');
+  for (const thickness of [Infinity, NaN, -1]) {
+    expect(() =>
+      v.setDisplaySetAppearance('ct', { slabThickness: thickness })
+    ).toThrow(RangeError);
+    expect(v.getDisplaySetAppearance('ct')).toEqual(before);
+    await expect(
+      v.setDisplaySets({
+        displaySetId: 'ct',
+        options: { appearance: { slabThickness: thickness } },
+      })
+    ).rejects.toThrow(RangeError);
+  }
+});
+
+test('clearing a projected maximum restores the actual mapper to the mean', async () => {
+  const v = await prepare();
+  register('ct', [25, 25, 41], [1, 1, 1], (_i, _j, k) => (k === 23 ? 400 : 40));
+  await v.setDisplaySets({
+    displaySetId: 'ct',
+    options: {
+      initialImageIdIndex: 20,
+      appearance: {
+        slabThickness: 12,
+        blendMode: max,
+        voiRange: { lower: 0, upper: 500 },
+      },
+    },
+  });
+  await waitForPath(true);
+  expect(await center()).toBeGreaterThan(200);
+  v.setDisplaySetAppearance('ct', { blendMode: undefined });
+  const reset = await center();
+  v.setDisplaySetAppearance('ct', {
+    blendMode: BlendModes.AVERAGE_INTENSITY_BLEND,
+  });
+  expect(await center()).toBe(reset);
+  expect(
+    Math.abs(reset - (((400 + 40 * 12) / 13) * 255) / 500)
+  ).toBeLessThanOrEqual(2);
+});
+
+test('an oblique cut of anisotropic data has no missing stripes on either side of the slab threshold', async () => {
+  const v = await prepare();
+  register('thin', [41, 33, 21], [0.7, 0.7, 5], (i) => (i === 20 ? 1000 : 40));
+  await v.setDisplaySets({ displaySetId: 'thin' });
+  v.setOrientation({
+    viewPlaneNormal: [0.5, 0, Math.sqrt(3) / 2],
+    viewUp: [0, -1, 0],
+  });
+  for (const thickness of [10, 10.1]) {
+    v.setDisplaySetAppearance('thin', {
+      slabThickness: thickness,
+      blendMode: max,
+      interpolationType: InterpolationType.LINEAR,
+      voiRange: { lower: 0, upper: 1000 },
+    });
+    await waitForPath(thickness > 10);
+    const read = async () => {
+      await center();
+      const canvas = v.getCanvas();
+      const line = canvas.getContext('2d').getImageData(0, 128, 257, 1).data;
+      return Array.from({ length: 257 }, (_, x) => x)
+        .filter((x) => Math.abs(v.canvasToWorld([x + 0.5, 128.5])[0]) < 1.85)
+        .map((x) => line[4 * x]);
+    };
+    await expect
+      .poll(async () => Math.min(...(await read())), { timeout: 3000 })
+      .toBeGreaterThan(230);
+    expect((await read()).length).toBeGreaterThan(6);
+  }
+});
+
+test.each(['auto', '2d', '3d'] as const)(
+  'projects two fused grids over the same physical interval (texture mode %s)',
+  async (textureMode) => {
+    const v = await prepare();
+    const datasets = [
+      ['ct', 0.3],
+      ['pet', 4],
+    ] as const;
+    for (const [name, step] of datasets) {
+      register(
+        name,
+        [25, 25, 101],
+        [1, 1, step],
+        (_i, _j, k) => 300 + Math.round((k - 50) * step * 20)
+      );
+    }
+    await v.setDisplaySets(
+      ...datasets.map(([displaySetId]) => ({
+        displaySetId,
+        options: { textureMode, initialImageIdIndex: 50 },
+      }))
+    );
+    for (const [name, step] of datasets) {
+      v.setDisplaySetAppearance('pet', { visible: name === 'pet' });
+      const count = 1 + 2 * Math.ceil(5 / step);
+      for (const [blendMode, expected] of [
+        [max, 400],
+        [BlendModes.MINIMUM_INTENSITY_BLEND, 200],
+        [BlendModes.AVERAGE_INTENSITY_BLEND, 300],
+        [BlendModes.ADDITIVE_INTENSITY_BLEND, 300 * count],
+      ] as const) {
+        const upper =
+          blendMode === BlendModes.ADDITIVE_INTENSITY_BLEND ? 400 * count : 500;
+        v.setDisplaySetAppearance(name, {
+          slabThickness: 10,
+          blendMode,
+          interpolationType: InterpolationType.LINEAR,
+          voiRange: { lower: 0, upper },
+        });
+        const value = await center();
+        expect(
+          Math.abs(value - (expected * 255) / upper),
+          name + ' mode ' + blendMode + ' grey ' + value
+        ).toBeLessThanOrEqual(2);
+      }
+    }
+  }
+);
+
+test.each(['auto', '2d', '3d'] as const)(
+  'nearest slab uses the actual focal point on both sides of a half voxel (texture mode %s)',
+  async (textureMode) => {
+    const v = await prepare();
+    register('ct', [33, 33, 41], [1, 1, 1], (_i, _j, k) => k * 20);
+    await v.setDisplaySets({
+      displaySetId: 'ct',
+      options: { textureMode, initialImageIdIndex: 20 },
+    });
+    for (const thickness of [2, 3]) {
+      v.setDisplaySetAppearance('ct', {
+        slabThickness: thickness,
+        blendMode: max,
+        interpolationType: InterpolationType.NEAREST,
+        voiRange: { lower: 300, upper: 550 },
+      });
+      for (const z of [0.2, 0.49, 0.51, 0.9]) {
+        v.setViewState({
+          slice: { kind: 'volumePoint', sliceWorldPoint: [0, 0, z] },
+        });
+        const value = await center();
+        const expected = Math.round(20 + z + thickness / 2) * 20;
+        expect(
+          Math.abs(value - ((expected - 300) * 255) / 250),
+          'z=' + z + ' mm=' + thickness + ' grey=' + value
+        ).toBeLessThanOrEqual(2);
+      }
+    }
+  }
+);
+
+test.each(['auto', '2d', '3d'] as const)(
+  'a zero-width named palette is a threshold, textureMode %s',
+  async (textureMode) => {
+    const v = await prepare();
+    register('threshold', [33, 33, 33], [1, 1, 1], (i) => (i < 16 ? 90 : 110));
+    await v.setDisplaySets({
+      displaySetId: 'threshold',
+      options: { textureMode },
+    });
+    v.setDisplaySetAppearance('threshold', {
+      voiRange: { lower: 100, upper: 100 },
+      colormap: { name: 'Grayscale' },
+      interpolationType: InterpolationType.NEAREST,
+    });
+    await waitForPath(textureMode === '3d');
+    await renderAndWait(ctx.element, v);
+    const canvas = v.getCanvas();
+    const pixels = canvas
+      .getContext('2d')
+      .getImageData(0, Math.floor(canvas.height / 2), canvas.width, 1).data;
+    const pair = [0.3, 0.7]
+      .map((x) => pixels[4 * Math.floor(canvas.width * x)])
+      .sort((a, b) => a - b);
+    expect(pair[0]).toBeLessThan(3);
+    expect(pair[1]).toBeGreaterThan(252);
+    expect(v.getDisplaySetAppearance('threshold').voiRange).toEqual({
+      lower: 100,
+      upper: 100,
+    });
+  }
+);

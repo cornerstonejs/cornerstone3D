@@ -25,10 +25,9 @@ import {
 
 const { Events, OrientationAxis, RenderBackends, ViewportType } = Enums;
 
-// vtkCpuSlice is the default path of a plain volume slice: slice first
-// is on, the CPU cuts the slice and the GPU draws it. vtkGpuVolumeSlice turns
-// slice first off for its display set, so the slice comes from the volume
-// texture. vtkGpuVolumeSliceFrames is vtkGpuVolumeSlice with final downsampling on
+// vtkCpuSlice lets the CPU sample the plane and WebGL draw its 2D texture.
+// vtkGpuVolumeSlice requests a 3D texture for the same display set.
+// vtkGpuVolumeSliceFrames adds final downsampling
 // and the `low` preset, so the reduced volume draws the acquired frames in
 // the acquisition plane. It needs a stack larger than the edge of `low` (256).
 export type HarnessRenderMode =
@@ -231,7 +230,7 @@ export async function createPlanarViewport(
         orientation,
         renderBackend: isCpu ? RenderBackends.CPU : RenderBackends.GPU,
         ...(isVolumeBacked && !isCpu
-          ? { sliceFirst: !drawsVolumeTexture }
+          ? { textureMode: drawsVolumeTexture ? '3d' : 'auto' }
           : {}),
       },
     });

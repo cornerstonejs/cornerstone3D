@@ -23,7 +23,9 @@ export function createSurface(
     id: geometryId,
     type: GeometryType.SURFACE,
     data: surface,
-    sizeInBytes: surface.sizeInBytes,
+    get sizeInBytes() {
+      return surface.sizeInBytes;
+    },
   };
 
   return geometry;

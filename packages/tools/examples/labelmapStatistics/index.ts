@@ -335,6 +335,9 @@ async function run() {
   );
 
   // Render the image
+  cornerstoneTools.context
+    .forViewport(viewport)
+    .configure({ activeSegmentationId: 'SEGMENTATION_ID' });
   renderingEngine.render();
 }
 

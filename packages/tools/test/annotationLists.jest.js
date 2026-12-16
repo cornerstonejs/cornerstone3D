@@ -1,3 +1,4 @@
+import { context } from '../src';
 import {
   adjacentAnnotation,
   showLists,
@@ -32,7 +33,7 @@ it('changing lists only updates membership edges in one viewport', () => {
     getFrameOfReferenceUID: () => 'frm',
     getViewReference: () => ({ FrameOfReferenceUID: 'frm' }),
   };
-  const view = display.forViewport(viewport);
+  const view = context.forViewport(viewport);
   for (const annotationUID of new Set([...a, ...b])) {
     annotation.state.addAnnotation({
       annotationUID,
@@ -41,17 +42,17 @@ it('changing lists only updates membership edges in one viewport', () => {
     });
   }
   const shown = (annotationUID) => view.inspect({ annotationUID }).visible;
-  view.setVisible({ annotationUID: 'b' }, false);
-  showLists(view, [a, b], [b]);
+  annotation.get('b').display.forViewport(viewport).setVisible(false);
+  showLists(viewport, [a, b], [b]);
   expect(shown('a')).toBe(true);
   expect(shown('b')).toBe(false);
   expect(shown('first')).toBe(false);
   expect(shown('second')).toBe(true);
   expect(display.inspect({ annotationUID: 'first' }).eye).toBe(true);
-  showLists(view, [b], []);
+  showLists(viewport, [b], []);
   expect(shown('a')).toBe(false);
   expect(shown('second')).toBe(false);
-  showLists(view, [], [a]);
+  showLists(viewport, [], [a]);
   expect(shown('a')).toBe(true);
   expect(shown('first')).toBe(true);
   expect(shown('second')).toBe(false);
@@ -67,7 +68,7 @@ it('ignores removed list members so a later import can reuse the UID', () => {
     getFrameOfReferenceUID: () => 'frm',
     getViewReference: () => ({ FrameOfReferenceUID: 'frm' }),
   };
-  const view = display.forViewport(viewport);
+  const view = context.forViewport(viewport);
   const record = {
     annotationUID: 'missing',
     metadata: { toolName: 'Length', FrameOfReferenceUID: 'frm' },
@@ -77,7 +78,7 @@ it('ignores removed list members so a later import can reuse the UID', () => {
   annotation.state.removeAnnotation('missing');
   const callback = jest.fn();
   const stop = view.subscribe(callback);
-  showLists(view, [new Set(['missing'])], []);
+  showLists(viewport, [new Set(['missing'])], []);
   expect(callback).not.toHaveBeenCalled();
   stop();
   annotation.state.addAnnotation({ ...record });

@@ -29,8 +29,8 @@ const { ViewportType, ImageQualityStatus } = Enums;
 
 // ======== Set up page ======== //
 setTitleAndDescription(
-  'HTJ2K Basic Display - Stack',
-  'Displays a single DICOM image in a Stack viewport after clicking the load button.'
+  'HTJ2K image loading',
+  'Click Load to display one HTJ2K DICOM image.'
 );
 
 const content = document.getElementById('content');

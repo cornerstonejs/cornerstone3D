@@ -194,7 +194,7 @@ describe('Synchronizer Manager:', () => {
     const [pageX2, pageY2] = [16, 100];
 
     const addEventListenerForVOI = () => {
-      element2.addEventListener(Events.IMAGE_RENDERED, () => {
+      testUtils.onNextImageRendered(element2, () => {
         const vp2 = renderingEngine.getViewport(viewportId2);
         const canvas2 = vp2.getCanvas();
         const image2 = canvas2.toDataURL('image/png');

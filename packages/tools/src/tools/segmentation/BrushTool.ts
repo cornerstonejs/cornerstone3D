@@ -144,10 +144,6 @@ class BrushTool extends LabelmapBaseTool {
     }
   }
 
-  private _isLazyLabelmapEditingEnabled(viewport?: Types.IViewport): boolean {
-    return shouldUseLazyLabelmapEditing(viewport ?? this._hoverData?.viewport);
-  }
-
   private _resetLazyEditState(): void {
     this._lazyEdit.reset();
   }
@@ -190,7 +186,7 @@ class BrushTool extends LabelmapBaseTool {
   }
 
   private _captureLazyPreviewCircle(): void {
-    if (!this._isLazyLabelmapEditingEnabled() || !this._hoverData) {
+    if (!shouldUseLazyLabelmapEditing() || !this._hoverData) {
       return;
     }
 
@@ -243,7 +239,7 @@ class BrushTool extends LabelmapBaseTool {
     BrushTool.activeCursorTool = this;
     this._resetLazyEditState();
 
-    if (this._isLazyLabelmapEditingEnabled(this._hoverData.viewport)) {
+    if (shouldUseLazyLabelmapEditing()) {
       this._lazyEdit.appendStrokePoint(worldPoint);
       this._captureLazyPreviewCircle();
     }
@@ -469,7 +465,7 @@ class BrushTool extends LabelmapBaseTool {
 
     this._calculateCursor(element, currentCanvas);
 
-    if (this._isLazyLabelmapEditingEnabled(this._hoverData.viewport)) {
+    if (shouldUseLazyLabelmapEditing()) {
       this._lazyEdit.appendStrokePoint(currentWorld);
       // `capturePreviewCircle` only accumulates the cursor points, so the drag
       // writes no voxels. The lazy stroke paints the whole path once, in
@@ -581,9 +577,7 @@ class BrushTool extends LabelmapBaseTool {
       this._cancelTouchDraw(element);
       return;
     }
-    const isLazyLabelmapEditing = this._isLazyLabelmapEditingEnabled(
-      this._hoverData?.viewport
-    );
+    const isLazyLabelmapEditing = shouldUseLazyLabelmapEditing();
 
     if (isLazyLabelmapEditing && this._previewData.isDrag) {
       operationData.strokePointsWorld = this._lazyEdit

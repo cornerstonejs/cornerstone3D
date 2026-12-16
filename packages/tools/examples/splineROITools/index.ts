@@ -38,10 +38,8 @@ const displaySetId = 'splineROITools:ct';
 
 // ======== Set up page ======== //
 setTitleAndDescription(
-  'Spline Tools Stack',
-  'Spline tools for a stack viewport with some settings that can be changed such ' +
-    'as resolution, scale (Cardinal Splines only) and it is also possible to ' +
-    'enable/disable the preview when adding a control point to a spline'
+  'Spline tools',
+  'Change resolution, adjust the scale of a cardinal spline or toggle the preview while adding points.'
 );
 
 const content = document.getElementById('content');

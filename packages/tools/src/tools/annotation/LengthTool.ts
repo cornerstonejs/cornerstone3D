@@ -158,9 +158,11 @@ class LengthTool extends AnnotationTool {
    */
   addNewAnnotation = (
     evt: EventTypes.InteractionEventType
-  ): LengthAnnotation => {
+  ): LengthAnnotation | null => {
     const eventDetail = evt.detail;
     const { currentPoints, element } = eventDetail;
+    const viewport = getEnabledElement(element)?.viewport;
+    if (!viewport || !this.getTargetId(viewport)) return null;
     const worldPos = currentPoints.world;
 
     hideElementCursor(element);
@@ -380,7 +382,7 @@ class LengthTool extends AnnotationTool {
     } = this.editData;
     const { data } = annotation;
 
-    this.createMemo(element, annotation, { newAnnotation });
+    if (!this.createMemo(element, annotation, { newAnnotation })) return;
 
     if (movingTextBox) {
       // Drag mode - moving text box
@@ -591,6 +593,7 @@ class LengthTool extends AnnotationTool {
     }
 
     const targetId = this.getTargetId(viewport);
+    if (!targetId) return renderStatus;
     const renderingEngine = viewport.getRenderingEngine();
 
     const styleSpecifier: StyleSpecifier = {

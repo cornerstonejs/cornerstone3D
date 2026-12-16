@@ -57,11 +57,19 @@ type WebWorkerProperties = {
   autoTerminateOnIdle: boolean;
   idleCheckIntervalId: NodeJS.Timeout | null;
   idleTimeThreshold: number;
-  processing?: boolean; // Indicates if the worker is currently processing a task
+  readonly processing: boolean;
 };
 
 class CentralizedWorkerManager {
-  workerRegistry: Record<string, WebWorkerProperties> = {};
+  workerRegistry: Record<string, WebWorkerProperties> = Object.create(null);
+  // A dead worker never answers a Comlink request. Settle only its own pending calls.
+  private readonly pending = new WeakMap<
+    Worker,
+    {
+      rejectors: Set<(reason: Error) => void>;
+      onFailure: (event: Event) => void;
+    }
+  >();
   workerPoolManager = new RequestPoolManager('webworker');
 
   /**
@@ -102,12 +110,18 @@ class CentralizedWorkerManager {
       return;
     }
 
-    if (overwrite && this.workerRegistry[workerName]?.idleCheckIntervalId) {
-      clearInterval(this.workerRegistry[workerName].idleCheckIntervalId);
+    if (!Number.isSafeInteger(maxWorkerInstances) || maxWorkerInstances < 1) {
+      throw new RangeError('maxWorkerInstances must be a positive integer');
+    }
+    if (overwrite && this.workerRegistry[workerName]) {
+      this.terminate(workerName);
     }
 
     const workerProperties: WebWorkerProperties = {
-      workerFn: null,
+      workerFn,
+      get processing() {
+        return this.loadCounters.some((count: number) => count > 0);
+      },
       instances: [],
       loadCounters: [],
       lastActiveTime: [],
@@ -123,7 +137,6 @@ class CentralizedWorkerManager {
     workerProperties.lastActiveTime = Array(maxWorkerInstances).fill(null);
     workerProperties.instances = Array(maxWorkerInstances).fill(null);
     workerProperties.nativeWorkers = Array(maxWorkerInstances).fill(null);
-    workerProperties.workerFn = workerFn;
 
     this.workerRegistry[workerName] = workerProperties;
 
@@ -132,7 +145,12 @@ class CentralizedWorkerManager {
     } else if (createInstances === 'whenIdle') {
       whenIdle(() => {
         if (this.workerRegistry[workerName] === workerProperties) {
-          this.createMissingInstances(workerProperties);
+          try {
+            this.createMissingInstances(workerProperties);
+          } catch (error) {
+            // This is speculative startup. A real request can retry the factory.
+            registrationLog.warn('Could not prewarm worker', error);
+          }
         }
       });
     }
@@ -151,8 +169,26 @@ class CentralizedWorkerManager {
   private createInstance(workerProperties: WebWorkerProperties, index: number) {
     const worker = workerProperties.workerFn();
 
-    workerProperties.instances[index] = Comlink.wrap(worker);
-    workerProperties.nativeWorkers[index] = worker;
+    const onFailure = (event: Event) => {
+      if (workerProperties.nativeWorkers[index] !== worker) return;
+      const message =
+        (event as ErrorEvent).message || `Worker failed (${event.type})`;
+      event.preventDefault();
+      if (!workerProperties.loadCounters[index]) registrationLog.error(message);
+      this.dispose(workerProperties, index, new Error(message));
+    };
+    try {
+      workerProperties.instances[index] = Comlink.wrap(worker);
+      workerProperties.nativeWorkers[index] = worker;
+      this.pending.set(worker, { rejectors: new Set(), onFailure });
+      worker.addEventListener('error', onFailure);
+      worker.addEventListener('messageerror', onFailure);
+    } catch (error) {
+      if (workerProperties.nativeWorkers[index])
+        this.dispose(workerProperties, index);
+      else worker.terminate();
+      throw error;
+    }
   }
 
   /**
@@ -230,66 +266,60 @@ class CentralizedWorkerManager {
     } = {}
   ) {
     return new Promise<WorkerFnReturnType>((resolve, reject) => {
+      const pool = this.workerRegistry[workerName];
       const requestFn = async () => {
-        const { api, index } = this.getNextWorkerAPI(workerName);
-        if (!api) {
-          const error = new Error(
-            `No available worker instance for '${workerName}'`
-          );
-          registrationLog.error(error);
-          reject(error);
-          return;
-        }
-
         try {
-          // fix if any of the args keys are a function then we need to proxy it
-          // for the worker to be able to call it
-          let finalCallbacks = [];
-          if (callbacks.length) {
-            finalCallbacks = callbacks.map((cb) => {
-              return Comlink.proxy(cb);
-            });
+          if (!pool || this.workerRegistry[workerName] !== pool) {
+            throw new Error(
+              `Worker '${workerName}' is not registered or was replaced`
+            );
           }
-          const workerProperties = this.workerRegistry[workerName];
-
-          workerProperties.processing = true;
-
-          const results = await api[methodName](args, ...finalCallbacks);
-
-          workerProperties.processing = false;
-          workerProperties.lastActiveTime[index] = Date.now();
-
-          // If auto termination is enabled and the interval is not set, set it.
-          if (
-            workerProperties.autoTerminateOnIdle &&
-            !workerProperties.idleCheckIntervalId &&
-            workerProperties.idleTimeThreshold
-          ) {
-            workerProperties.idleCheckIntervalId = setInterval(() => {
-              this.terminateIdleWorkers(
-                workerName,
-                workerProperties.idleTimeThreshold
-              );
-            }, workerProperties.idleTimeThreshold);
+          const { api, index } = this.getNextWorkerAPI(workerName);
+          const worker = pool.nativeWorkers[index];
+          const { rejectors } = this.pending.get(worker);
+          let fail: (reason: Error) => void;
+          try {
+            const result = await new Promise<WorkerFnReturnType>(
+              (done, failed) => {
+                fail = failed;
+                rejectors.add(failed);
+                const argsForCallbacks = callbacks.map((cb) =>
+                  Comlink.proxy(cb)
+                );
+                // Forward completion explicitly. Resolving with the RPC promise
+                // itself would prevent a later worker error from rejecting it.
+                Promise.resolve(
+                  api[methodName](args, ...argsForCallbacks)
+                ).then(done, failed);
+              }
+            );
+            resolve(result);
+          } finally {
+            rejectors.delete(fail);
+            // A crash can already have replaced this instance at the same index.
+            if (pool.nativeWorkers[index] === worker) {
+              pool.loadCounters[index]--;
+              pool.lastActiveTime[index] = Date.now();
+              if (
+                pool.autoTerminateOnIdle &&
+                !pool.idleCheckIntervalId &&
+                pool.idleTimeThreshold
+              ) {
+                pool.idleCheckIntervalId = setInterval(() => {
+                  this.terminateIdleWorkers(workerName, pool.idleTimeThreshold);
+                }, pool.idleTimeThreshold);
+              }
+            }
           }
-
-          resolve(results);
-        } catch (err) {
+        } catch (error) {
           registrationLog.error(
-            `Error executing method '${methodName}' on worker '${workerName}':`,
-            err
+            `Error executing '${methodName}' on '${workerName}'`,
+            error
           );
-          reject(err);
-        } finally {
-          this.workerRegistry[workerName].loadCounters[index]--;
+          reject(error);
         }
       };
 
-      // I believe there is a bug right now, where if there are two workers
-      // and one wants to run a compute job 6 times and the limit is just 5, then
-      // the other worker will never get a chance to run its compute job.
-      // we should probably have a separate limit for compute jobs per worker
-      // context as there is another layer of parallelism there.
       this.workerPoolManager.addRequest(
         requestFn,
         requestType,
@@ -302,7 +332,7 @@ class CentralizedWorkerManager {
   terminateIdleWorkers(workerName: string, idleTimeThreshold: number) {
     const workerProperties = this.workerRegistry[workerName];
 
-    if (workerProperties.processing) {
+    if (!workerProperties) {
       return;
     }
 
@@ -331,18 +361,35 @@ class CentralizedWorkerManager {
     });
   }
 
-  // New method to handle individual worker termination
-  terminateWorkerInstance(workerName, index) {
-    const workerProperties = this.workerRegistry[workerName];
-    const workerInstance = workerProperties.instances[index];
+  terminateWorkerInstance(workerName: string, index: number) {
+    const pool = this.workerRegistry[workerName];
+    if (pool) this.dispose(pool, index);
+  }
 
-    if (workerInstance !== null) {
-      workerInstance[Comlink.releaseProxy]();
-      workerProperties.nativeWorkers[index].terminate();
-
-      // Set the worker instance to null after termination
-      workerProperties.instances[index] = null;
-      workerProperties.lastActiveTime[index] = null;
+  private dispose(
+    pool: WebWorkerProperties,
+    index: number,
+    error = new Error('Worker terminated')
+  ) {
+    const worker = pool.nativeWorkers[index];
+    if (!worker) return;
+    const api = pool.instances[index];
+    pool.instances[index] = pool.nativeWorkers[index] = null;
+    pool.lastActiveTime[index] = null;
+    pool.loadCounters[index] = 0;
+    if (pool.idleCheckIntervalId && !pool.instances.some(Boolean)) {
+      clearInterval(pool.idleCheckIntervalId);
+      pool.idleCheckIntervalId = null;
+    }
+    const { rejectors, onFailure } = this.pending.get(worker);
+    this.pending.delete(worker);
+    worker.removeEventListener('error', onFailure);
+    worker.removeEventListener('messageerror', onFailure);
+    for (const reject of rejectors) reject(error);
+    try {
+      api[Comlink.releaseProxy]();
+    } finally {
+      worker.terminate();
     }
   }
 }

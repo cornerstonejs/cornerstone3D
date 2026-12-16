@@ -35,8 +35,8 @@ const volumeDisplaySetId = 'CINETool:volume';
 
 // ======== Set up page ======== //
 setTitleAndDescription(
-  'CINE Tool',
-  'Show the usage of the CINE Tool to play stack and volume viewports.'
+  'Cine playback',
+  'Play a sequence of acquired images or reconstructed slices.'
 );
 
 const size = '512px';

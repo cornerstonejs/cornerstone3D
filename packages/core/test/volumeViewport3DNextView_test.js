@@ -395,8 +395,14 @@ describe('The actor of one display set on the direct next viewports -- ', () => 
     const secondVolumeId = await createVolume('second');
 
     await planar.setDisplaySets(
-      { displaySetId: addVolumeDisplaySet('firstSet', firstVolumeId) },
-      { displaySetId: addVolumeDisplaySet('secondSet', secondVolumeId) }
+      {
+        displaySetId: addVolumeDisplaySet('firstSet', firstVolumeId),
+        options: { renderBackend: 'gpu' },
+      },
+      {
+        displaySetId: addVolumeDisplaySet('secondSet', secondVolumeId),
+        options: { renderBackend: 'gpu' },
+      }
     );
 
     const secondActor = planar.getImageActor('secondSet');

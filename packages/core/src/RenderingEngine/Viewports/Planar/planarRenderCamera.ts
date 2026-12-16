@@ -20,7 +20,7 @@
  * `updatePlanarVolumeClippingPlanes`) are co-located here because they depend
  * on the resolved camera's focalPoint and viewPlaneNormal.
  */
-import { mat4, vec2, vec3 } from 'gl-matrix';
+import { mat4, vec3 } from 'gl-matrix';
 import type vtkPlane from '@kitware/vtk.js/Common/DataModel/Plane';
 import vtkPlaneFactory from '@kitware/vtk.js/Common/DataModel/Plane';
 import type vtkRenderer from '@kitware/vtk.js/Rendering/Core/Renderer';
@@ -238,15 +238,17 @@ export function projectAnchorWorldToCurrentPlane(
   planeNormal: Point3
 ): Point3 {
   const normalizedPlaneNormal = normalizePoint3(planeNormal, [0, 0, 1]);
+  // Preserve subpixel offsets. gl-matrix's default Float32Array rounds the
+  // world anchor before the camera can project it back to canvas pixels.
   const delta = vec3.subtract(
-    vec3.create(),
+    [0, 0, 0],
     anchorWorld as unknown as vec3,
     planePoint as unknown as vec3
   );
   const distance = vec3.dot(delta, normalizedPlaneNormal as unknown as vec3);
 
   return vec3.scaleAndAdd(
-    vec3.create(),
+    [0, 0, 0],
     anchorWorld as unknown as vec3,
     normalizedPlaneNormal as unknown as vec3,
     -distance
@@ -282,9 +284,9 @@ export function derivePlanarFraming(args: {
   const { sliceBasis, camera, canvasHeight, canvasWidth } = args;
   const scale = resolveViewStateScale(args);
   const rotation = normalizePlanarRotation(camera?.rotation ?? 0);
-  const anchorCanvas = vec2.clone(
-    (camera?.anchorCanvas ?? [0.5, 0.5]) as unknown as vec2
-  ) as Point2;
+  // Keep the original double precision. Rounding this fraction to float32
+  // makes a framing read followed by a write move the image on resize.
+  const anchorCanvas = camera?.anchorCanvas ?? [0.5, 0.5];
   const safeCanvasWidth = getSafeCanvasDimension(canvasWidth);
   const safeCanvasHeight = getSafeCanvasDimension(canvasHeight);
   const viewPlaneNormal = normalizePoint3(
@@ -347,7 +349,7 @@ export function derivePlanarFraming(args: {
   // Pan contribution from the anchor point being offset from sliceCenterWorld.
   // This converts the world-space displacement into canvas-pixel displacement.
   const deltaWorld = vec3.subtract(
-    vec3.create(),
+    [0, 0, 0],
     sliceBasis.sliceCenterWorld as unknown as vec3,
     effectiveAnchorWorld as unknown as vec3
   );
@@ -446,7 +448,7 @@ function getResolvedPanOffset(args: {
   const worldHeight = parallelScale * 2;
   const worldWidth = worldHeight * (safeCanvasWidth / safeCanvasHeight);
   const effectiveWorldWidth = worldWidth * (scaleY / scaleX);
-  const deltaWorld = vec3.create();
+  const deltaWorld: Point3 = [0, 0, 0];
 
   vec3.scaleAndAdd(
     deltaWorld,
@@ -516,7 +518,7 @@ export function resolvePlanarICamera(args: {
       scale: framing.scale,
     });
   const focalPoint = vec3.subtract(
-    vec3.create(),
+    [0, 0, 0],
     sliceBasis.sliceCenterWorld as unknown as vec3,
     deltaWorld as unknown as vec3
   ) as Point3;
@@ -531,7 +533,7 @@ export function resolvePlanarICamera(args: {
       ? 'fit'
       : normalizePlanarScaleMode(camera?.scaleMode),
     position: vec3.scaleAndAdd(
-      vec3.create(),
+      [0, 0, 0],
       focalPoint as unknown as vec3,
       viewPlaneNormal as unknown as vec3,
       sliceBasis.cameraDistance

@@ -494,7 +494,7 @@ class BidirectionalTool extends AnnotationTool {
     const { worldToCanvas } = viewport;
     const { annotation, viewportsToRender, handleIndex, newAnnotation } =
       this.editData;
-    this.createMemo(element, annotation, { newAnnotation });
+    if (!this.createMemo(element, annotation, { newAnnotation })) return;
 
     const { data } = annotation;
 
@@ -584,7 +584,7 @@ class BidirectionalTool extends AnnotationTool {
       movingTextBox,
       newAnnotation,
     } = this.editData;
-    this.createMemo(element, annotation, { newAnnotation });
+    if (!this.createMemo(element, annotation, { newAnnotation })) return;
 
     const { data } = annotation;
     if (movingTextBox) {

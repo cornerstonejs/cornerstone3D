@@ -1,4 +1,5 @@
-import { batch, type Types } from '@cornerstonejs/tools';
+import { batch, annotation } from '@cornerstonejs/tools';
+import type { Types } from '@cornerstonejs/core';
 
 /** Lists belong to the application. One annotation can occur in several
  * lists, in a different position in each one. */
@@ -16,7 +17,7 @@ export function adjacentAnnotation(
 
 /** Compare the two unions. Shared members keep their eyes. */
 export function showLists(
-  view: Types.ViewportDisplay,
+  viewport: Types.IViewport,
   previous: ReadonlySet<string>[],
   next: ReadonlySet<string>[]
 ) {
@@ -28,8 +29,10 @@ export function showLists(
     for (const annotationUID of new Set([...before, ...after])) {
       const visible = after.has(annotationUID);
       if (before.has(annotationUID) === visible) continue;
-      const target = { annotationUID };
-      if (view.inspect(target)) view.setVisible(target, visible);
+      annotation
+        .get(annotationUID)
+        ?.display.forViewport(viewport)
+        .setVisible(visible);
     }
   });
 }

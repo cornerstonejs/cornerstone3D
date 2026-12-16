@@ -20,6 +20,7 @@ import { boundsOfFrame } from '../../utilities/voxelGrid';
 import cache from '../cache';
 import ProgressiveIterator from '../../utilities/ProgressiveIterator';
 import imageRetrieveMetadataProvider from '../../utilities/imageRetrieveMetadataProvider';
+import { getScalingMode } from '../../utilities/getScalingMode';
 import { hasFloatScalingParameters } from '../../utilities/hasFloatScalingParameters';
 import autoLoad from '../../utilities/autoLoad';
 import triggerEvent from '../../utilities/triggerEvent';
@@ -634,8 +635,12 @@ export class BaseStreamingImageVolume
       const scalingFactor = metaData.get(MetadataModules.SCALING, imageId);
 
       if (scalingFactor) {
-        this._addScalingToVolume(scalingFactor);
         Object.assign(scalingParameters, scalingFactor);
+        // An empty PT scaling object would tell tools to use SUV units even
+        // when the decoder applied only rescale slope and intercept.
+        if (getScalingMode(scalingParameters) === 'PT_SUV') {
+          this._addScalingToVolume(scalingParameters);
+        }
       }
     }
 
@@ -852,7 +857,7 @@ export class BaseStreamingImageVolume
     });
   }
 
-  private _addScalingToVolume(suvFactor) {
+  private _addScalingToVolume(suvFactor: ScalingParameters) {
     // Todo: handle case where suvFactors are not the same for all frames
     if (this.scaling) {
       return;

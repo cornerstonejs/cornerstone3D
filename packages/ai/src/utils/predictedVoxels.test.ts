@@ -79,7 +79,21 @@ it('projects onto the next stack image’s plane, without moving the original or
       [4, 9, 3],
     ]);
     expect(stack.metadata.referencedImageId).toBe('next');
-    const [volume] = projectPrompts([record as never], reference as never);
+    const [volume] = projectPrompts(
+      [
+        {
+          ...record,
+          metadata: {
+            ...record.metadata,
+            referencedImageId: 'old',
+            referencedImageURI: 'old',
+          },
+        } as never,
+      ],
+      reference as never
+    );
+    expect(volume.metadata.referencedImageId).toBeUndefined();
+    expect(volume.metadata.referencedImageURI).toBeUndefined();
     expect(volume.data.handles.points).toEqual([
       [1, 2, 7],
       [4, 5, 7],

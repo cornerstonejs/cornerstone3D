@@ -29,7 +29,6 @@ const {
   ToolGroupManager,
   Enums: csToolsEnums,
   segmentation,
-  BrushTool,
 } = cornerstoneTools;
 
 setTitleAndDescription(
@@ -87,13 +86,15 @@ const viewportId2 = 'CT';
 
 addButtonToToolbar({
   title: 'Convert surface to labelmap',
-  onClick: async () => {
-    cornerstoneTools.display
-      .forViewport(renderingEngine.getViewport(viewportId2))
-      .configure({
-        collections: { default: 'edit' },
-        defaultRepresentation: 'Labelmap',
-      });
+  onClick: () => {
+    const item = segmentation.get(segmentationId);
+    if (!item) return;
+
+    const output = renderingEngine.getViewport(viewportId2);
+    item.display.forViewport(output).setRepresentation('Labelmap');
+    cornerstoneTools.context.forViewport(output).configure({
+      scope: { exclude: [] },
+    });
   },
 });
 
@@ -120,7 +121,6 @@ async function run() {
   await initDemo();
 
   // Add tools to Cornerstone3D
-  cornerstoneTools.addTool(BrushTool);
 
   // Define tool groups to add the segmentation display tool to
   toolGroup1 = ToolGroupManager.createToolGroup(toolGroupId);
@@ -204,16 +204,15 @@ async function run() {
     },
   ]);
 
-  cornerstoneTools.display
-    .forViewport(renderingEngine.getViewport(viewportId1))
-    .configure({
-      collections: { default: 'edit' },
-      defaultRepresentation: 'Surface',
-    });
+  const input = renderingEngine.getViewport(viewportId1);
+  segmentation
+    .get(segmentationId)
+    .display.forViewport(input)
+    .setRepresentation('Surface');
   // Keep the output empty until the user requests a conversion.
-  cornerstoneTools.display
+  cornerstoneTools.context
     .forViewport(renderingEngine.getViewport(viewportId2))
-    .configure({ collections: {} });
+    .configure({ scope: { exclude: [{ segmentationId }] } });
 
   // Render the image
   renderingEngine.render();

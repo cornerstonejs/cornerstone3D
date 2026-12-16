@@ -69,7 +69,8 @@ export let loadImageListener = (_viewportInfo) => {
 
 export async function onUpload(files) {
   const filesArray = [...files];
-  imageIds = filesArray.map((file) =>
+  if (!filesArray.length) return;
+  const uploaded = filesArray.map((file) =>
     dicomImageLoader.wadouri.fileManager.add(file)
   );
 
@@ -78,13 +79,13 @@ export async function onUpload(files) {
     filesArray.map(async (file, index) => {
       const arrayBuffer = await file.arrayBuffer();
       await metadataUtilities.addDicomPart10Instance(
-        imageIds[index],
+        uploaded[index],
         arrayBuffer
       );
     })
   );
 
-  loadAndViewImages(imageIds);
+  return loadAndViewImages(uploaded);
 }
 
 export function setImageIds(newImageIds: string[]) {
@@ -112,7 +113,7 @@ export function loadAndViewImages(imageIdsBase, viewportInfo?) {
     return loadAndViewImagesSingle(imageIdsBase, viewportInfo);
   }
   const promise = Promise.all(imageLoader.loadAndCacheImages(imageIdsBase));
-  promise.then((datasets) => {
+  return promise.then(() => {
     const result = new Array<string>();
     for (const imageId of imageIdsBase) {
       const instance = metaData.get('instance', imageId);
@@ -125,7 +126,7 @@ export function loadAndViewImages(imageIdsBase, viewportInfo?) {
         result.push(imageId);
       }
     }
-    loadAndViewImagesSingle(result, viewportInfo);
+    return loadAndViewImagesSingle(result, viewportInfo);
   });
 }
 
@@ -140,7 +141,7 @@ export function loadAndViewImagesSingle(imageIds, viewportInfo?) {
     imageIds,
   });
 
-  viewport.setDisplaySets({ displaySetId }).then(() => {
+  return viewport.setDisplaySets({ displaySetId }).then(() => {
     // Set the VOI of the stack
     // viewport.setDisplaySetAppearance(displaySetId, { voiRange: ctVoiRange });
     // Render the image
@@ -155,25 +156,7 @@ export async function handleFileSelect(evt) {
   evt.stopPropagation();
   evt.preventDefault();
 
-  // Get the FileList object that contains the list of files that were dropped
-  const files = [...evt.dataTransfer.files];
-
-  imageIds = files.map((file) =>
-    dicomImageLoader.wadouri.fileManager.add(file)
-  );
-
-  // Parse binary DICOM and cache metadata in NATURAL
-  await Promise.all(
-    files.map(async (file, index) => {
-      const arrayBuffer = await file.arrayBuffer();
-      await metadataUtilities.addDicomPart10Instance(
-        imageIds[index],
-        arrayBuffer
-      );
-    })
-  );
-
-  loadAndViewImages(imageIds);
+  return onUpload(evt.dataTransfer.files);
 }
 
 export default addUploadToToolbar;

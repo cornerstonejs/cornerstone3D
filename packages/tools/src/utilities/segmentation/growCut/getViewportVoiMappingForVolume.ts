@@ -34,7 +34,7 @@ export function getViewportVoiMappingForVolume(
   const planarViewport = viewport as typeof viewport &
     Pick<
       PlanarViewport,
-      'getDisplaySetIdForVolumeId' | 'getVOILUTState' | 'getCurrentMode'
+      'getDisplaySetIdForVolumeId' | 'getVOILUTState' | 'getCurrentImageId'
     >;
   const displaySetId =
     (volumeId && planarViewport.getDisplaySetIdForVolumeId(volumeId)) ||
@@ -56,13 +56,11 @@ export function getViewportVoiMappingForVolume(
     return null;
   }
 
-  // Use the actual render decision. A stack has one LUT per image. As in
-  // 5.x a volume uses its window instead of applying one slice's LUT to all.
+  // Only a sequence in the display set's effective VOI state affects the tool.
   const state = planarViewport.getVOILUTState?.(displaySetId);
-  const imageId =
-    state?.voiLUTSequenceApplied && planarViewport.getCurrentMode() === 'stack'
-      ? viewport.getCurrentImageId()
-      : undefined;
+  const imageId = state?.voiLUTSequenceApplied
+    ? planarViewport.getCurrentImageId?.({ volumeId })
+    : undefined;
 
   return {
     voiLUT: imageId ? cache.getImage(imageId)?.voiLUT : undefined,

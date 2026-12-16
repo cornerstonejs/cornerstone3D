@@ -116,7 +116,7 @@
       "cardinality": {
         "file": "input.ts",
         "line": "8",
-        "rule": "annotation.AnnotationGroup: keep ordered annotation UID sets in your app. Change the eyes of members entering or leaving the visible sets with view.setVisible"
+        "rule": "annotation.AnnotationGroup: keep ordered annotation UID sets in your app. Change the eyes of members entering or leaving the visible sets in a batch with item.display.setVisible"
       },
       "count": 1
     },

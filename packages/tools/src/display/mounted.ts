@@ -1,4 +1,5 @@
 import { getEnabledElementByIds, type Types } from '@cornerstonejs/core';
+import { released } from './lifetime';
 import type { ViewportSelector } from './types';
 import type { SegmentationRepresentation } from '../types/SegmentationStateTypes';
 
@@ -56,6 +57,15 @@ export function uniqueViewport(
   }
   return match;
 }
+export function requireViewport(selector: ViewportSelector) {
+  if (!selector || typeof selector !== 'object' || !selector.renderingEngineId)
+    throw new Error('Use a viewport or its viewportId and renderingEngineId');
+  const viewport = resolveViewport(selector);
+  if (!viewport?.id || released(viewport))
+    throw new Error('Viewport is not enabled');
+  return viewport;
+}
+
 export function resolveViewport(
   selector: ViewportSelector
 ): Types.IViewport | undefined {

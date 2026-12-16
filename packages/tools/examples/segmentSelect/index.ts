@@ -47,8 +47,8 @@ const volumeDisplaySetId = 'segmentSelect:volume';
 
 // ======== Set up page ======== //
 setTitleAndDescription(
-  'Segment Select Tool in Both Stack and Volume Viewport',
-  'Here, we demonstrate how you can use the Segment Select Tool in both stack and volume viewports to hover and select the active segment based on the mouse position. It works after some deliberate delay. In the first row, you can use the brushes to select the active segment on the labelmap data. And for the second row viewports, you can use annotation tools and contour segmentation to select the active segment on the volume data.'
+  'Select a segment',
+  'Hold the pointer over a visible segment to select it. Use the top row for labelmaps and the bottom row for contours.'
 );
 
 const size = '512px';
@@ -213,14 +213,14 @@ async function run() {
   _handleVolumeViewports(volumeImageIds, renderingEngine);
 
   // set the fillAlpha for the labelmap to 0
-  cornerstoneTools.display.setStyle(
+  cornerstoneTools.segmentation.setDefaultStyle(
     csToolsEnums.SegmentationRepresentations.Labelmap,
     {
       fillAlpha: 0.05,
       activeSegmentOutlineWidthDelta: 3,
     }
   );
-  cornerstoneTools.display.setStyle(
+  cornerstoneTools.segmentation.setDefaultStyle(
     csToolsEnums.SegmentationRepresentations.Contour,
     {
       fillAlpha: 0,
@@ -286,9 +286,12 @@ async function _handleVolumeViewports(volumeImageIds, renderingEngine) {
     },
   ]);
 
-  cornerstoneTools.display
+  cornerstoneTools.context
     .forViewport(renderingEngine.getViewport(viewportId2))
-    .configure({ collections: { [volumeSegLabelmapId]: 'edit' } });
+    .configure({
+      collections: { [volumeSegLabelmapId]: 'edit' },
+      activeSegmentationId: volumeSegLabelmapId,
+    });
 
   segmentation.addSegmentations([
     {
@@ -300,9 +303,12 @@ async function _handleVolumeViewports(volumeImageIds, renderingEngine) {
     },
   ]);
 
-  cornerstoneTools.display
+  cornerstoneTools.context
     .forViewport(renderingEngine.getViewport(viewportId4))
-    .configure({ collections: { [volumeSegContourId]: 'edit' } });
+    .configure({
+      collections: { [volumeSegContourId]: 'edit' },
+      activeSegmentationId: volumeSegContourId,
+    });
 
   addMockContourSegmentation({
     segmentationId: volumeSegContourId,
@@ -364,9 +370,12 @@ async function _handleStackViewports(stackImageIds: string[]) {
     },
   ]);
 
-  cornerstoneTools.display
+  cornerstoneTools.context
     .forViewport(renderingEngine.getViewport(viewportId1))
-    .configure({ collections: { [stackSegLabelmapId]: 'edit' } });
+    .configure({
+      collections: { [stackSegLabelmapId]: 'edit' },
+      activeSegmentationId: stackSegLabelmapId,
+    });
 
   segmentation.addSegmentations([
     {
@@ -378,9 +387,12 @@ async function _handleStackViewports(stackImageIds: string[]) {
     },
   ]);
 
-  cornerstoneTools.display
+  cornerstoneTools.context
     .forViewport(renderingEngine.getViewport(viewportId3))
-    .configure({ collections: { [stackSegContourId]: 'edit' } });
+    .configure({
+      collections: { [stackSegContourId]: 'edit' },
+      activeSegmentationId: stackSegContourId,
+    });
 
   addMockContourSegmentation({
     segmentationId: stackSegContourId,

@@ -883,7 +883,7 @@ class LivewireContourTool extends ContourSegmentationBaseTool {
       handleIndex,
       newAnnotation,
     } = this.editData;
-    this.createMemo(element, annotation, { newAnnotation });
+    if (!this.createMemo(element, annotation, { newAnnotation })) return;
     const { data } = annotation;
 
     if (movingTextBox) {

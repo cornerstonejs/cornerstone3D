@@ -1,4 +1,4 @@
-import vtkForwardPass from '@kitware/vtk.js/Rendering/OpenGL/ForwardPass';
+import { createForwardPass } from '../vtkClasses/createForwardPass';
 import eventTarget from '../../eventTarget';
 import { Events } from '../../enums';
 import triggerEvent from '../../utilities/triggerEvent';
@@ -6,12 +6,11 @@ import type { VtkOffscreenMultiRenderWindow } from '../../types';
 import { coreLog } from '../../utilities/logger';
 import volumeTextureStore from '../../cache/volumeTextureStore';
 import { recheckCanvasCopy } from './copyWebGLCanvasToCanvas';
-import { recordLostContext } from '../../init';
+import { clearLostContext, recordLostContext } from '../../init';
 
 /**
- * How long a lost WebGL context may take to come back: 2 seconds. A context
- * that is not back by then counts as gone (`recordLostContext`), and with
- * slice first on the 'auto' render backend draws on the CPU.
+ * Wait for recovery while the document is visible. Afterwards automatic
+ * planar viewports on this engine use Canvas until WebGL is restored.
  */
 export const WEBGL_CONTEXT_RESTORE_WAIT_MS = 2000;
 
@@ -108,9 +107,7 @@ export function releaseLostContextResources(
   openGLRenderWindow.setRenderPasses(
     openGLRenderWindow
       .getRenderPasses()
-      .map((pass) =>
-        pass.isA('vtkForwardPass') ? vtkForwardPass.newInstance() : pass
-      )
+      .map((pass) => (pass.isA('vtkForwardPass') ? createForwardPass() : pass))
   );
   openGLRenderWindow.setInitialized(false);
 }
@@ -127,10 +124,8 @@ export function releaseLostContextResources(
  * When the context comes back, the GL objects of the window are dropped
  * (`releaseLostContextResources`) before WEBGL_CONTEXT_RESTORED fires, and
  * then `onContextRestored` runs, so the engine can render again the viewports
- * that draw through this context. A context that is not back within
- * WEBGL_CONTEXT_RESTORE_WAIT_MS is recorded as gone (`recordLostContext`).
- * With slice first off that changes nothing; with it on the 'auto' render
- * backend then draws on the CPU.
+ * that draw through this context. A late restore clears the temporary
+ * fallback once all affected contexts in this engine are back.
  *
  * @returns a function that removes the listeners
  */
@@ -147,6 +142,11 @@ export function attachWebGLContextEvents(
     return () => undefined;
   }
 
+  const token = Symbol('WebGL context');
+  const owner = canvas.ownerDocument ?? globalThis.document;
+  let state: 'ready' | 'lost' | 'fallback' | 'restoring' = 'ready';
+  let requested = false;
+  const hidden = () => owner?.visibilityState === 'hidden';
   let restoreTimer: ReturnType<typeof setTimeout> | undefined;
   let requestTimer: ReturnType<typeof setTimeout> | undefined;
   const stopRestoreTimer = () => {
@@ -155,18 +155,28 @@ export function attachWebGLContextEvents(
     restoreTimer = undefined;
   };
 
-  const onLost = () => {
-    stopRestoreTimer();
-    if (renderWindow.requestContextRestore) {
-      requestTimer = setTimeout(
-        renderWindow.requestContextRestore,
-        WEBGL_CONTEXT_RESTORE_WAIT_MS / 2
-      );
+  const waitForRestore = () => {
+    if (state !== 'lost' || hidden() || restoreTimer !== undefined) return;
+    if (renderWindow.requestContextRestore && !requested) {
+      requestTimer = setTimeout(() => {
+        if (hidden()) return;
+        requested = true;
+        renderWindow.requestContextRestore();
+      }, WEBGL_CONTEXT_RESTORE_WAIT_MS / 2);
     }
     restoreTimer = setTimeout(() => {
       restoreTimer = undefined;
-      recordLostContext();
+      if (hidden()) return;
+      state = 'fallback';
+      recordLostContext(renderingEngineId, token);
     }, WEBGL_CONTEXT_RESTORE_WAIT_MS);
+  };
+
+  const onLost = () => {
+    if (state === 'lost' || state === 'fallback') return;
+    state = 'lost';
+    requested = false;
+    waitForRestore();
     log.warn(
       `CornerstoneRender: WebGL context lost (renderingEngine=${renderingEngineId}, context=${contextIndex})`
     );
@@ -177,9 +187,20 @@ export function attachWebGLContextEvents(
   };
 
   const onRestored = () => {
+    if (
+      renderWindow.isDeleted() ||
+      renderWindow.getContext?.()?.isContextLost?.()
+    )
+      return;
     stopRestoreTimer();
+    if (hidden()) {
+      state = 'restoring';
+      return;
+    }
     releaseLostContextResources(offscreenMultiRenderWindow);
     recheckCanvasCopy(canvas);
+    state = 'ready';
+    clearLostContext(renderingEngineId, token);
     triggerEvent(eventTarget, Events.WEBGL_CONTEXT_RESTORED, {
       renderingEngineId,
       contextIndex,
@@ -187,11 +208,19 @@ export function attachWebGLContextEvents(
     onContextRestored?.();
   };
 
+  const onVisibilityChange = () => {
+    if (hidden()) stopRestoreTimer();
+    else if (state === 'restoring') onRestored();
+    else waitForRestore();
+  };
+  owner?.addEventListener('visibilitychange', onVisibilityChange);
   canvas.addEventListener('webglcontextlost', onLost);
   canvas.addEventListener('webglcontextrestored', onRestored);
 
   return () => {
     stopRestoreTimer();
+    owner?.removeEventListener('visibilitychange', onVisibilityChange);
+    clearLostContext(renderingEngineId, token);
     canvas.removeEventListener('webglcontextlost', onLost);
     canvas.removeEventListener('webglcontextrestored', onRestored);
   };

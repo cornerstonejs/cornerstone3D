@@ -112,7 +112,7 @@ const PLANAR_PATHS = [
   {
     name: 'the GPU volume slice',
     mode: 'volume',
-    options: { sliceFirst: false },
+    options: { textureMode: '3d' },
     drawPath: 'gpuVolume-gpu',
   },
   {
@@ -265,6 +265,7 @@ function largestLevelDifference(alphas, expected) {
 
 function setupEngine() {
   return testUtils.setupTestEnvironment({
+    renderBackend: 'auto',
     renderingEngineId,
     toolGroupIds: ['default'],
   }).renderingEngine;

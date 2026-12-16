@@ -73,6 +73,73 @@ describe('The appearance of a display set of a planar viewport -- ', () => {
     cornerstone3D.displaySetRegistry.clear?.();
   });
 
+  it('resets the view and both fusion layers without changing the slice or a peer', async function () {
+    const pane = createNextViewport(renderingEngine, 'reset-fusion');
+    const peer = createNextViewport(renderingEngine, 'reset-peer');
+    for (const id of ['ct', 'pt']) {
+      const { imageIds, volumeId } = await createSeries({ id: 'reset-' + id });
+      cornerstone3D.displaySetRegistry.add(id, { imageIds, volumeId });
+    }
+    const layers = [{ displaySetId: 'ct' }, { displaySetId: 'pt' }];
+    await pane.setDisplaySets(...layers);
+    await peer.setDisplaySets(...layers);
+    await pane.setImageIdIndex(2);
+    const slice = pane.getCurrentImageIdIndex();
+    const defaults = layers.map(({ displaySetId }) =>
+      pane.getEffectiveDisplaySetAppearance(displaySetId)
+    );
+    peer.setDisplaySetAppearance('pt', { opacity: 0.6 });
+    peer.setViewState({ flipVertical: true });
+
+    pane.setDisplaySetAppearance('ct', { invert: true });
+    pane.setDisplaySetAppearance('pt', { opacity: 0.25 });
+    pane.setViewState({ flipVertical: true });
+    pane.resetDisplaySetAppearance('pt');
+    expect(pane.getDisplaySetAppearance('ct').invert).toBe(true);
+    expect(pane.getViewState().flipVertical).toBe(true);
+    pane.resetViewState();
+    expect(pane.getDisplaySetAppearance('ct').invert).toBe(true);
+    expect(pane.getViewState().flipVertical).toBe(false);
+
+    pane.setDisplaySetAppearance('pt', { opacity: 0.3 });
+    pane.setViewState({
+      flipVertical: true,
+      flipHorizontal: true,
+      rotation: 90,
+      scale: [2, 2],
+      anchorCanvas: [0.2, 0.3],
+    });
+    const details = recordAppearanceEvents(pane);
+    pane.reset();
+    await renderAndWait(pane);
+    expect(pane.getCurrentImageIdIndex()).toBe(slice);
+    expect(pane.getViewState()).toEqual(
+      jasmine.objectContaining({
+        flipVertical: false,
+        flipHorizontal: false,
+        rotation: 0,
+        scale: [1, 1],
+        anchorCanvas: [0.5, 0.5],
+      })
+    );
+    expect(
+      pane.getDisplaySets().map(({ displaySetId }) => displaySetId)
+    ).toEqual(['ct', 'pt']);
+    expect(
+      layers.map(({ displaySetId }) =>
+        pane.getEffectiveDisplaySetAppearance(displaySetId)
+      )
+    ).toEqual(defaults);
+    expect(
+      details.map(({ displaySetId, cause }) => [displaySetId, cause])
+    ).toEqual([
+      ['ct', 'reset'],
+      ['pt', 'reset'],
+    ]);
+    expect(peer.getDisplaySetAppearance('pt').opacity).toBe(0.6);
+    expect(peer.getViewState().flipVertical).toBe(true);
+  });
+
   for (const [where, show, options] of CASES) {
     it(`fires once at the mount with cause mount, the default window as an effective value and no override, of ${where}`, async function () {
       const series = await createSeries({ id: `appearanceMount-${where}` });

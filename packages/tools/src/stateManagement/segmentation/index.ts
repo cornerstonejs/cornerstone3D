@@ -65,4 +65,8 @@ export {
 };
 export { copySegment } from './copySegment';
 
+export {
+  setSegmentationDefaultStyle as setDefaultStyle,
+  getSegmentationDefaultStyle as getDefaultStyle,
+} from '../../display/settings';
 export { liveSegmentation as get } from '../locking';

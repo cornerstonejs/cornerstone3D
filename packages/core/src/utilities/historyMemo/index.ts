@@ -1,12 +1,7 @@
 import { bindTimeline, type Interaction } from './bridge';
 import eventTarget from '../../eventTarget';
 
-// Define Events from tools package
-// Note: We can't directly import from tools package due to circular dependency
-const Events = {
-  HISTORY_UNDO: 'CORNERSTONE_TOOLS_HISTORY_UNDO',
-  HISTORY_REDO: 'CORNERSTONE_TOOLS_HISTORY_REDO',
-};
+import Events from '../../enums/Events';
 
 export type Memo = {
   /** Optional live owners of an application step. Tools retires the entire
@@ -88,6 +83,7 @@ export class HistoryMemo {
   private groupRetired = false;
   private phase: 'idle' | 'input' | 'restore' = 'idle';
   private interaction?: Interaction;
+  private beforeWrite?: () => void;
   private waiting: Array<{ run: () => void; cancel?: () => void }> = [];
 
   constructor(label = 'Tools', size = 50) {
@@ -96,6 +92,15 @@ export class HistoryMemo {
     this.validateSize(size);
     bindTimeline(this, {
       connect: (handler) => this.connect(handler),
+      guard: (beforeWrite, callback) => {
+        const previous = this.beforeWrite;
+        this.beforeWrite = beforeWrite;
+        try {
+          return callback();
+        } finally {
+          this.beforeWrite = previous;
+        }
+      },
       mark: (edit) => this.markInteraction(edit),
       retire: (matches) => this.retire(matches),
     });
@@ -113,12 +118,14 @@ export class HistoryMemo {
 
   /** Changing capacity clears the list, including a pending group. */
   public set size(size: number) {
+    this.beforeWrite?.();
     this.validateSize(size);
     this._size = size;
     this.clear();
   }
 
   public clear() {
+    this.beforeWrite?.();
     this.entries = [];
     this.cursor = 0;
     this.depth = 0;
@@ -237,6 +244,7 @@ export class HistoryMemo {
     count: number,
     condition?: (item: Entry) => boolean
   ) {
+    this.beforeWrite?.();
     if (this.phase !== 'idle' || this.depth || !(count > 0)) {
       return false;
     }
@@ -277,8 +285,21 @@ export class HistoryMemo {
         this.interaction?.beforeRestore?.(undo);
         if (this.entries !== entries) break;
         const { ordered } = next;
-        if (!this.restore(ordered, undo)) {
-          break;
+        try {
+          if (!this.restore(ordered, undo)) break;
+        } catch (error) {
+          // restore rolls back completed members. Quarantine the entire
+          // failed step so that the next command can reach independent work.
+          // An observer can replace the timeline while the callback runs.
+          if (
+            this.entries === entries &&
+            entries[next.index]?.entry === next.entry
+          ) {
+            entries.splice(next.index, 1);
+            if (undo) this.cursor--;
+            this.notify();
+          }
+          throw error;
         }
         moved = true;
         if (this.entries !== entries) break;
@@ -342,12 +363,14 @@ export class HistoryMemo {
   }
 
   public startGroupRecording() {
+    this.beforeWrite?.();
     if (this.phase !== 'restore' && ++this.depth === 1) {
       this.notify();
     }
   }
 
   public endGroupRecording() {
+    this.beforeWrite?.();
     if (this.depth === 0 || --this.depth) {
       return;
     }
@@ -392,6 +415,7 @@ export class HistoryMemo {
 
   /** Record a change. An empty group never evicts a step or clears redo. */
   public push(item: Memo | Memoable): Memo | undefined {
+    this.beforeWrite?.();
     if (this.phase === 'restore' || !this._size || this.groupRetired) return;
     const memo = resolveMemo(item);
     if (!memo) return;
@@ -407,6 +431,7 @@ export class HistoryMemo {
 
   /** Remove a canceled provisional edit without replaying it. */
   public discard(memo: Memo): boolean {
+    this.beforeWrite?.();
     if (this.phase === 'restore' || !memo) return false;
     const pending = this.group.indexOf(memo);
     if (pending !== -1) {
@@ -433,6 +458,7 @@ export class HistoryMemo {
     item: Memo | Memoable,
     condition: (memo: Memo) => boolean
   ): boolean {
+    this.beforeWrite?.();
     if (this.phase === 'restore') return false;
     const current = this.depth
       ? this.group
@@ -455,7 +481,7 @@ export class HistoryMemo {
   /** Update availability when an external restriction changes. */
   public notify() {
     eventTarget.dispatchEvent(
-      new CustomEvent('CORNERSTONE_TOOLS_UNDO_STATE_CHANGED', {
+      new CustomEvent(Events.UNDO_STATE_CHANGED, {
         detail: { history: this },
       })
     );

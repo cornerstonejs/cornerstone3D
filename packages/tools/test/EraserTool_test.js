@@ -98,7 +98,7 @@ describe('EraserTool:', () => {
         done();
       });
 
-      element.addEventListener(Events.IMAGE_RENDERED, () => {
+      testUtils.onNextImageRendered(element, () => {
         const index1 = [32, 32, 0];
         const index2 = [10, 1, 0];
 

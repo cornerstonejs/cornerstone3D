@@ -1,3 +1,4 @@
+import { recordFrame } from './harness/recordFrame';
 import { expect, test } from 'vitest';
 import {
   Enums as CoreEnums,
@@ -5,7 +6,7 @@ import {
   utilities,
   type PlanarViewport,
 } from '@cornerstonejs/core';
-import { display, Enums, segmentation } from '@cornerstonejs/tools';
+import { context, Enums, segmentation } from '@cornerstonejs/tools';
 import { setupTools, renderAndWait, type HarnessRenderMode } from './harness';
 
 const side = 32;
@@ -72,7 +73,7 @@ for (const renderMode of modes)
         },
       });
       const { element, viewport, imageIds } = ctx;
-      const pane = display.forViewport(viewport);
+      const pane = context.forViewport(viewport);
       try {
         const images =
           imageLoader.createAndCacheDerivedLabelmapImages(imageIds);
@@ -83,7 +84,10 @@ for (const renderMode of modes)
             image.voxelManager.setAtIndex(i, value)
           );
         const saved = images.map((i) => Array.from(i.getPixelData()));
-        pane.setStyle('Labelmap', { renderOutline: false, fillAlpha: 1 });
+        pane.setDefaultStyle('Labelmap', {
+          renderOutline: false,
+          fillAlpha: 1,
+        });
         segmentation.addSegmentations([
           {
             ...mask,
@@ -97,17 +101,19 @@ for (const renderMode of modes)
             },
           },
         ]);
+        pane.configure({ activeSegmentationId: mask.segmentationId });
         await expect
           .poll(() =>
             viewport.getActors().some((item) => !!item.representationUID)
           )
           .toBe(true);
-        async function draw() {
+        async function draw(step: string) {
           await new Promise(requestAnimationFrame);
           await renderAndWait(element, viewport);
+          recordFrame(renderMode + '-' + step, viewport);
           return capture(viewport);
         }
-        const before = await draw();
+        const before = await draw('before');
         expect(before.includes(1) && before.includes(2)).toBe(true);
         const source = renderMode.endsWith('Frame') ? 'stack' : 'volume';
         compareBackends(source + 'Base', before);
@@ -121,8 +127,11 @@ for (const renderMode of modes)
         expect(before[(y0 - 1) * width + x0]).toBe(0);
         const history = utilities.HistoryMemo.DefaultHistoryMemo;
         history.clear();
-        pane.setStyle(mask, { smoothEdges: true }, 'Labelmap');
-        const smooth = await draw();
+        segmentation
+          .get(mask.segmentationId)
+          .display.forViewport(viewport)
+          .setStyle({ smoothEdges: true }, 'Labelmap');
+        const smooth = await draw('smooth');
         const xPixel = (x: number) => Math.floor(((x + 0.5) * width) / 384);
         const yPixel = (y: number) => Math.floor(((y + 0.5) * height) / 384);
         const at = (x: number, y: number) => smooth[y * width + x];
@@ -139,23 +148,36 @@ for (const renderMode of modes)
         for (let y = yPixel(144); y < yPixel(234); y++)
           for (let x = xPixel(144); x < xPixel(234); x++)
             if (!at(x, y)) throw new Error('Gap between segments at ' + [x, y]);
-        pane.setStyle(
-          mask,
-          {
-            renderOutline: true,
-            outlineWidth: 1,
-            outlineOpacity: 1,
-            fillAlpha: 0,
-          },
-          'Labelmap'
-        );
-        const outline = await draw();
-        compareBackends(source + 'Outline', outline);
-        const ink = outline.reduce((n, value) => n + Number(value !== 0), 0);
-        expect(ink).toBeGreaterThan(80);
-        expect(ink).toBeLessThan(0.1 * outline.length);
-        pane.setStyle(mask, null, 'Labelmap');
-        const restored = await draw();
+        const local = segmentation
+          .get(mask.segmentationId)
+          .display.forViewport(viewport);
+        for (const smoothEdges of [true, false]) {
+          let prior = 0;
+          for (const outlineWidth of [1, 2]) {
+            const name = (smoothEdges ? 'smooth-' : 'straight-') + outlineWidth;
+            local.setStyle(
+              {
+                renderOutline: true,
+                smoothEdges,
+                outlineWidth,
+                outlineOpacity: 1,
+                fillAlpha: 0,
+              },
+              'Labelmap'
+            );
+            const outline = await draw(name);
+            compareBackends(source + name, outline);
+            const ink = outline.reduce(
+              (n, value) => n + Number(value !== 0),
+              0
+            );
+            expect(ink).toBeGreaterThan(Math.max(80, prior));
+            expect(ink).toBeLessThan(0.1 * outline.length);
+            prior = ink;
+          }
+        }
+        local.resetStyle(undefined, 'Labelmap');
+        const restored = await draw('restored');
         expect(restored.every((value, i) => value === before[i])).toBe(true);
         expect(images.map((i) => Array.from(i.getPixelData()))).toEqual(saved);
         expect(history.canUndo).toBe(false);
@@ -257,6 +279,10 @@ if (import.meta.env.VITE_SMOOTH_BENCH === '1') {
                 },
               },
             ]);
+            for (const pane of panes)
+              context
+                .forViewport(pane)
+                .configure({ activeSegmentationId: mask.segmentationId });
             await expect
               .poll(() =>
                 panes.every((v) =>
@@ -267,7 +293,7 @@ if (import.meta.env.VITE_SMOOTH_BENCH === '1') {
             let z = 0;
             for (const smoothEdges of [false, true]) {
               for (const pane of panes)
-                display.forViewport(pane).setStyle('Labelmap', {
+                context.forViewport(pane).setDefaultStyle('Labelmap', {
                   smoothEdges,
                   renderOutline: true,
                   outlineWidth: 1,

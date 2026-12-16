@@ -64,8 +64,8 @@ function applyPlanarProjectionPresentation(
 }
 
 setTitleAndDescription(
-  'Viewport Scale',
-  'Shows scalar and two-axis scale on PlanarViewport stack and volume-slice viewports.'
+  'Viewport scale',
+  'Compare uniform and two-axis scaling on acquired and reconstructed images.'
 );
 
 const content = document.getElementById('content');

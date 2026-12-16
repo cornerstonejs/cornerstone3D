@@ -142,7 +142,7 @@ addButtonToToolbar({
     const viewport: PlanarViewport =
       renderingEngine.getViewport(activeViewportId);
 
-    viewport.resetDisplaySetAppearance(displaySetId);
+    viewport.reset();
     viewport.render();
   },
 });

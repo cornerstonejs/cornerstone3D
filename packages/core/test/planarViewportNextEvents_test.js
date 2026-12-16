@@ -374,6 +374,7 @@ describe('Direct next planar viewport events against the legacy viewports -- ', 
 
   beforeEach(function () {
     const testEnv = testUtils.setupTestEnvironment({
+      renderBackend: 'auto',
       renderingEngineId,
       toolGroupIds: ['default'],
       tools: [CrosshairsTool],
@@ -1157,7 +1158,7 @@ describe('Direct next planar viewport events against the legacy viewports -- ', 
 
     for (const [path, options, drawPath] of [
       ['on the sampled slice path', {}, 'cpu-gpu'],
-      ['on the volume slice path', { sliceFirst: false }, 'gpuVolume-gpu'],
+      ['on the volume slice path', { textureMode: '3d' }, 'gpuVolume-gpu'],
       ['on the CPU', { renderBackend: 'cpu' }, 'cpu-cpu'],
     ]) {
       it(`names the image on display in NEW_IMAGE in volume mode ${path}, at the mount and after a scroll, where the slice index runs against the order of the images`, async function () {

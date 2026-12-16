@@ -21,11 +21,14 @@ A Contour includes the information about the points that make up the contour. Ea
 ## Loading Contour as Segmentation Representation
 
 ```ts
-// load each contour set and cache the geometry
+import { Enums as CoreEnums, geometryLoader } from '@cornerstonejs/core';
+import { Enums as csToolsEnums, segmentation } from '@cornerstonejs/tools';
+
+// Each input has the shape of Types.ContourSetData from @cornerstonejs/core.
 const promises = contourSets.map((contourSet) => {
   return geometryLoader.createAndCacheGeometry(contourSet.id, {
-    type: GeometryType.CONTOUR,
-    geometryData: contourSet as Types.PublicContourSetData,
+    type: CoreEnums.GeometryType.CONTOUR,
+    geometryData: contourSet,
   });
 });
 
@@ -49,10 +52,10 @@ segmentation.addSegmentations([
 
 // A contour source displays automatically. Set a preference only when
 // switching this pane from another representation.
-display.forViewport(viewport).setRepresentation({ segmentationId }, 'Contour');
+segmentation.get(segmentationId)?.display.forViewport(viewport).setRepresentation('Contour');
 ```
 
-Each segmentation contour has a view reference. The contour scope checks
+Each segmentation contour has a view reference. The segmentation scope checks
 its phase independently so contours can be added to the same segment
 on different phases. See [scopes](../../../migration-guides/6x/6-display-layer.md#choose-what-travels-between-panes).
 

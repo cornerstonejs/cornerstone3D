@@ -88,6 +88,7 @@ describe('The opacity function of 1 of a layer of the stack path on the GPU -- '
 
   beforeEach(function () {
     renderingEngine = testUtils.setupTestEnvironment({
+      renderBackend: 'auto',
       renderingEngineId,
       toolGroupIds: [],
     }).renderingEngine;

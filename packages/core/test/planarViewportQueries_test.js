@@ -28,7 +28,7 @@ const STACK_PATHS = [
 /** The draw paths of a volume, with the options of the display set. */
 const VOLUME_PATHS = [
   ['cpu-gpu', {}],
-  ['gpuVolume-gpu', { sliceFirst: false }],
+  ['gpuVolume-gpu', { textureMode: '3d' }],
   ['cpu-cpu', { renderBackend: 'cpu' }],
 ];
 
@@ -145,6 +145,7 @@ describe('The queries of a direct planar and 3D viewport -- ', () => {
 
   beforeEach(function () {
     renderingEngine = testUtils.setupTestEnvironment({
+      renderBackend: 'auto',
       renderingEngineId,
       toolGroupIds: ['default'],
     }).renderingEngine;

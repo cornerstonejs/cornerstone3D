@@ -408,7 +408,7 @@ test.describe('GPU memory limits and failures', () => {
 
     // Exercise four users of the same volume texture. Slice-first planar
     // views can display a 2D image without acquiring that texture.
-    await openExample(page, '?sliceFirst=0');
+    await openExample(page, '?textureMode=3d');
     await clickLinear(page);
     await waitForLinearLoad(page);
 

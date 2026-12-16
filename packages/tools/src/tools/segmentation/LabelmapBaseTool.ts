@@ -1,11 +1,7 @@
 import { hasDraft } from '../../display/draft';
 import { segmentColor as getSegmentColor } from '../../display/colors';
-import {
-  getEnabledElement,
-  cache,
-  utilities as csUtils,
-} from '@cornerstonejs/core';
-import type { Types, PlanarViewport } from '@cornerstonejs/core';
+import { getEnabledElement, utilities as csUtils } from '@cornerstonejs/core';
+import type { Types } from '@cornerstonejs/core';
 
 import { BaseTool } from '../base';
 import {
@@ -15,16 +11,13 @@ import {
 } from '../../display/maskPreview';
 import { LabelmapDraft } from '../../display/draft';
 import { matchesStroke, strokeTarget } from './labelmapContourStroke';
-import {
-  bindingForEdit,
-  resolveLabelmapLayerEditTarget,
-} from '../../stateManagement/segmentation/labelmapModel';
+import { bindingForEdit } from '../../stateManagement/segmentation/labelmapModel';
 import type vtkImageData from '@kitware/vtk.js/Common/DataModel/ImageData';
 import { getActiveSegmentation } from '../../stateManagement/segmentation/getActiveSegmentation';
 import { getLockedSegmentIndices } from '../../stateManagement/segmentation/segmentLocking';
 
 import { getSegmentation } from '../../stateManagement/segmentation/getSegmentation';
-import { getCurrentLabelmapImageIdForViewport } from '../../stateManagement/segmentation/getCurrentLabelmapImageIdForViewport';
+import { resolveLabelmapGrid } from '../../stateManagement/segmentation/labelmapModel/labelmapGrid';
 import { getActiveSegmentIndex } from '../../stateManagement/segmentation/getActiveSegmentIndex';
 import { StrategyCallbacks } from '../../enums';
 import { runEdit } from '../../display/runEdit';
@@ -38,12 +31,7 @@ import { removeAnnotation } from '../../stateManagement/annotation/annotationSta
 import { filterAnnotationsForDisplay } from '../../utilities/planar';
 import { iterateContourFillVoxels } from './strategies/utils/contourVoxelSlab';
 import type { LabelmapToolOperationData } from '../../types/LabelmapToolOperationData';
-import getViewportLabelmapRenderMode from '../../stateManagement/segmentation/helpers/getViewportLabelmapRenderMode';
-import { isPlanarCpuSliceViewport } from '../../stateManagement/segmentation/helpers/labelmapImageMapperSupport';
-import {
-  getOrCreateLabelmapVolume,
-  resolveLabelmapForSegment,
-} from '../../stateManagement/segmentation/helpers/labelmapSegmentationState';
+import { resolveLabelmapForSegment } from '../../stateManagement/segmentation/helpers/labelmapSegmentationState';
 import getViewportICamera from '../../utilities/getViewportICamera';
 import type { Annotations } from '../../types';
 const { asUnitNormal } = csUtils.voxelSlab;
@@ -77,11 +65,12 @@ export type PreviewData = {
 type EditDataReturnType =
   | {
       volumeId: string;
-      referencedVolumeId: string;
+      referencedVolumeId?: string;
       segmentsLocked: number[];
     }
   | {
       imageId: string;
+      referencedVolumeId?: string;
       segmentsLocked: number[];
       override?: {
         voxelManager:
@@ -216,68 +205,19 @@ export default class LabelmapBaseTool extends BaseTool {
     if (!active) return;
     const { segmentationId } = active;
     const segmentsLocked = getLockedSegmentIndices(segmentationId);
-    const viewportRenderMode = getViewportLabelmapRenderMode(viewport);
     const activeSegmentIndex = getActiveSegmentIndex(segmentationId);
-    const segmentation = getSegmentation(segmentationId);
-    const layerForEdit = activeSegmentIndex
-      ? resolveLabelmapForSegment(segmentation, activeSegmentIndex)
-      : undefined;
-
-    if (viewportRenderMode === 'volume') {
-      const segmentationVolume = layerForEdit
-        ? getOrCreateLabelmapVolume(layerForEdit)
-        : undefined;
-      const volumeId = layerForEdit?.volumeId ?? segmentationVolume?.volumeId;
-
-      if (!segmentationVolume || !volumeId) {
-        return;
-      }
-
-      const actors = (viewport as PlanarViewport).getActors();
-
-      // we used to take the first actor here but we should take the one that is
-      // probably the same size as the segmentation volume
-      const volumes = actors
-        .filter((actorEntry) => actorEntry.referencedId)
-        .map((actorEntry) => cache.getVolume(actorEntry.referencedId))
-        .filter((volume): volume is Types.IImageVolume => !!volume);
-
-      const referencedVolumeIdToThreshold =
-        volumes.find((volume) =>
-          csUtils.isEqual(volume.dimensions, segmentationVolume.dimensions)
-        )?.volumeId || volumes[0]?.volumeId;
-
-      return {
-        volumeId,
-        referencedVolumeId:
-          this.configuration.threshold?.volumeId ??
-          getLabelmapReferenceVolume(viewport, segmentation, layerForEdit)
-            ?.volumeId ??
-          segmentationVolume.referencedVolumeId ??
-          referencedVolumeIdToThreshold,
-        segmentsLocked,
-      };
-    }
-
-    if (viewportRenderMode === 'image') {
-      const segmentationImageId = getCurrentLabelmapImageIdForViewport(
-        viewport,
-        segmentationId
-      );
-
-      if (!segmentationImageId) {
-        // if there is no stack segmentation slice for the current image
-        // we should not allow the user to perform any operation
-        return;
-      }
-
-      return {
-        imageId: segmentationImageId,
-        segmentsLocked,
-      };
-    }
-
-    return null;
+    const layer =
+      activeSegmentIndex &&
+      resolveLabelmapForSegment(active, activeSegmentIndex);
+    const grid = layer && resolveLabelmapGrid(active, layer, viewport);
+    if (!grid) return;
+    const referencedVolumeId =
+      this.configuration.threshold?.volumeId ??
+      getLabelmapReferenceVolume(viewport, active, layer)?.volumeId ??
+      grid.volume?.referencedVolumeId;
+    return grid.volume
+      ? { volumeId: grid.volume.volumeId, referencedVolumeId, segmentsLocked }
+      : { imageId: grid.imageId, referencedVolumeId, segmentsLocked };
   }
 
   protected createHoverData(element, centerCanvas?) {
@@ -565,24 +505,9 @@ export default class LabelmapBaseTool extends BaseTool {
     const mask = getSegmentation(segmentationId);
     const layer = resolveLabelmapForSegment(mask, segmentIndex);
     if (!layer) return false;
-    const imageMode = getViewportLabelmapRenderMode(viewport) === 'image';
-    const imageId =
-      imageMode &&
-      getCurrentLabelmapImageIdForViewport(viewport, segmentationId);
-    if (imageMode && !imageId) return false;
-    const resolved = resolveLabelmapLayerEditTarget(layer, {
-      viewport,
-      sourceLayer: layer,
-      imageId: imageId || undefined,
-      preferVolume: !imageMode,
-    });
-    const pixels = resolved.voxelManager;
-    if (!pixels) return false;
-
-    const imageData = resolved.imageData ?? getContourFillImageData(viewport);
-
-    // The geometry that the voxel slab iterator walks. The labelmap is derived
-    // from this image data, so the two share every index.
+    const resolved = resolveLabelmapGrid(mask, layer, viewport);
+    if (!resolved) return false;
+    const { imageData, voxelManager: pixels } = resolved;
     const volume = {
       dimensions: imageData.getDimensions(),
       direction: imageData.getDirection(),
@@ -678,22 +603,6 @@ export default class LabelmapBaseTool extends BaseTool {
       history.endGroupRecording();
     }
   }
-}
-
-/** The current image supplies stack geometry when a volume is absent. */
-function getContourFillImageData(viewport: Types.IViewport) {
-  if (isPlanarCpuSliceViewport(viewport)) {
-    return (
-      viewport as unknown as {
-        getDefaultImageData: () => vtkImageData;
-      }
-    ).getDefaultImageData();
-  }
-
-  return (viewport as PlanarViewport)
-    .getDefaultActor()
-    .actor.getMapper()
-    .getInputData();
 }
 
 function lightenColor(r, g, b, a, factor = 0.4) {

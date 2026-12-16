@@ -1,4 +1,5 @@
-import { dependOn } from '../records';
+import { outsideBatch } from '../batchScope';
+import { dependOn, retireActions } from '../records';
 import { cancelSegmentDrawing } from '../../display/drawing';
 import { captureSegmentPixels } from './labelmapModel/segmentPixels';
 import { cache, utilities, type Types } from '@cornerstonejs/core';
@@ -34,6 +35,7 @@ export function removeSegment(
   segmentIndex: number,
   options: { setNextSegmentAsActive?: boolean; recordHistory?: boolean } = {}
 ): boolean {
+  outsideBatch();
   const target = { segmentationId, segmentIndex };
   const entry = getEntry(target);
   if (!guard(entry, true)) return false;
@@ -154,5 +156,6 @@ export function removeSegment(
   memo.restoreMemo(false);
   if (remember)
     utilities.HistoryMemo.DefaultHistoryMemo.push(dependOn(memo, [entry]));
+  else retireActions([entry]);
   return true;
 }

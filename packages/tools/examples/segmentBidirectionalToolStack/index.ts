@@ -339,6 +339,11 @@ async function run() {
   cornerstoneTools.utilities.stackContextPrefetch.enable(element1);
 
   // Render the image
+  for (const viewport of renderingEngine.getViewports()) {
+    cornerstoneTools.context
+      .forViewport(viewport)
+      .configure({ activeSegmentationId: segmentationId });
+  }
   renderingEngine.render();
 }
 

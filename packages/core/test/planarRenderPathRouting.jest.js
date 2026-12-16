@@ -7,11 +7,8 @@ import cache from '../src/cache/cache';
 import ImageVolume from '../src/cache/classes/ImageVolume';
 import volumeTextureStore from '../src/cache/volumeTextureStore';
 import VoxelManager from '../src/utilities/VoxelManager';
-import { setSliceFirst } from '../src/init';
-import {
-  getEvenSlabSampleCount,
-  getSlabSampleOffsets,
-} from '../src/utilities/sampleVolumeSlice';
+import { setTextureMode } from '../src/init';
+import { getSlabSampleOffsets } from '../src/utilities/sampleVolumeSlice';
 import {
   defaultVolumeStrategyProvider,
   selectFirstReadyStrategy,
@@ -75,14 +72,14 @@ function createVolume({
   };
 }
 
-describe('slab routing of the slice first decision', () => {
+describe('automatic texture selection for slabs', () => {
   const dataSet = {
     imageIds: Array.from({ length: 135 }, (_, i) => `ct:${i}`),
     volumeId: 'ct-volume',
   };
   const ctSpacing = [0.98, 0.98, 3.27];
   const mip = {
-    sliceFirst: true,
+    textureMode: 'auto',
     slabThickness: 20,
     blendMode: BlendModes.MAXIMUM_INTENSITY_BLEND,
   };
@@ -105,13 +102,13 @@ describe('slab routing of the slice first decision', () => {
     const ct = { dimensions: [512, 512, 135], spacing: ctSpacing };
     const thin = { dimensions: [512, 512, 600], spacing: [1.01, 1.01, 0.3] };
     const samplesAlong = (volume, axis, thickness) =>
-      getEvenSlabSampleCount(volume, thickness, volume.spacing[axis]);
+      getSlabSampleOffsets(volume, thickness, volume.spacing[axis]).length;
 
-    expect(samplesAlong(ct, 0, 10)).toBe(19);
-    expect(samplesAlong(ct, 2, 10)).toBe(7);
-    expect(getSlabSampleOffsets(ct, 10).length).toBe(21);
+    expect(samplesAlong(ct, 0, 10)).toBe(13);
+    expect(samplesAlong(ct, 2, 10)).toBe(5);
+    expect(getSlabSampleOffsets(ct, 10).length).toBe(13);
     expect(getCpuSlabWork(ct, 10)).toBe(
-      Math.max(512 * 135 * 19, 512 * 512 * 7)
+      Math.max(512 * 135 * 13, 512 * 512 * 5)
     );
     expect(getCpuSlabWork(thin, 10)).toBe(
       Math.max(
@@ -156,19 +153,29 @@ describe('slab routing of the slice first decision', () => {
       .renderMode;
   }
 
-  it('computes a slab of any blend mode on the CPU up to 10 mm and draws a thicker one on the GPU volume path, with slice first on', () => {
+  it('computes a slab of any blend mode on the CPU up to 10 mm and draws a thicker one on the GPU volume path in automatic mode', () => {
     blendModes.forEach((blendMode) => {
       [2, 5, 10].forEach((slabThickness) => {
         orientations.forEach((orientation) => {
           expect(
-            modeOf({ sliceFirst: true, blendMode, slabThickness, orientation })
+            modeOf({
+              textureMode: 'auto',
+              blendMode,
+              slabThickness,
+              orientation,
+            })
           ).toBe(PlanarRenderModeId.VTK_CPU_SLICE);
         });
       });
       [10.5, 40, 300].forEach((slabThickness) => {
         orientations.forEach((orientation) => {
           expect(
-            modeOf({ sliceFirst: true, blendMode, slabThickness, orientation })
+            modeOf({
+              textureMode: 'auto',
+              blendMode,
+              slabThickness,
+              orientation,
+            })
           ).toBe(PlanarRenderModeId.VTK_GPU_VOLUME_SLICE);
         });
       });
@@ -183,13 +190,18 @@ describe('slab routing of the slice first decision', () => {
       [undefined, 0, 0.9].forEach((slabThickness) => {
         orientations.forEach((orientation) => {
           expect(
-            modeOf({ sliceFirst: true, blendMode, slabThickness, orientation })
+            modeOf({
+              textureMode: 'auto',
+              blendMode,
+              slabThickness,
+              orientation,
+            })
           ).toBe(PlanarRenderModeId.VTK_CPU_SLICE);
         });
       });
       expect(
         modeOf({
-          sliceFirst: true,
+          textureMode: 'auto',
           blendMode,
           slabThickness: 1,
           orientation: OrientationAxis.CORONAL,
@@ -210,14 +222,14 @@ describe('slab routing of the slice first decision', () => {
     ).toBe(PlanarRenderModeId.VTK_CPU_SLICE);
   });
 
-  it('follows the global slice first setting when the data set has none', () => {
+  it('follows the global texture mode when the data set has none', () => {
     const options = { orientation: OrientationAxis.CORONAL };
 
-    setSliceFirst(false);
+    setTextureMode('3d');
 
     expect(modeOf(options)).toBe(PlanarRenderModeId.VTK_GPU_VOLUME_SLICE);
 
-    setSliceFirst(true);
+    setTextureMode('auto');
 
     try {
       expect(modeOf(options)).toBe(PlanarRenderModeId.VTK_CPU_SLICE);
@@ -228,20 +240,20 @@ describe('slab routing of the slice first decision', () => {
           blendMode: BlendModes.MAXIMUM_INTENSITY_BLEND,
         })
       ).toBe(PlanarRenderModeId.VTK_GPU_VOLUME_SLICE);
-      expect(modeOf({ ...options, sliceFirst: false })).toBe(
+      expect(modeOf({ ...options, textureMode: '3d' })).toBe(
         PlanarRenderModeId.VTK_GPU_VOLUME_SLICE
       );
     } finally {
-      setSliceFirst(false);
+      setTextureMode('3d');
     }
   });
 
-  it('does not change the GPU volume path with slice first off', () => {
+  it('does not change the GPU volume path with a 3D texture request', () => {
     blendModes.forEach((blendMode) => {
       [undefined, 0, 10, 300].forEach((slabThickness) => {
         orientations.forEach((orientation) => {
           expect(
-            modeOf({ sliceFirst: false, blendMode, slabThickness, orientation })
+            modeOf({ textureMode: '3d', blendMode, slabThickness, orientation })
           ).toBe(PlanarRenderModeId.VTK_GPU_VOLUME_SLICE);
         });
       });
@@ -251,11 +263,11 @@ describe('slab routing of the slice first decision', () => {
   it('does not change the CPU backend', () => {
     blendModes.forEach((blendMode) => {
       [undefined, 0, 10, 300].forEach((slabThickness) => {
-        [true, false].forEach((sliceFirst) => {
+        ['auto', '3d'].forEach((textureMode) => {
           expect(
             modeOf({
               renderBackend: 'cpu',
-              sliceFirst,
+              textureMode,
               blendMode,
               slabThickness,
               orientation: OrientationAxis.CORONAL,
@@ -422,7 +434,7 @@ describe('PlanarViewport remount after presentation changes', () => {
   afterEach(() => {
     viewport.destroy();
     renderingEngineCache.delete(engineId);
-    setSliceFirst(false);
+    setTextureMode('3d');
     metaData.removeProvider(provider);
     displaySetRegistry.clear();
     jest.restoreAllMocks();
@@ -440,7 +452,7 @@ describe('PlanarViewport remount after presentation changes', () => {
       displaySetId: displaySetId,
       options: {
         orientation: OrientationAxis.AXIAL,
-        sliceFirst: true,
+        textureMode: 'auto',
       },
     });
     await flush();
@@ -472,7 +484,7 @@ describe('PlanarViewport remount after presentation changes', () => {
       displaySetId: displaySetId,
       options: {
         orientation: OrientationAxis.AXIAL,
-        sliceFirst: true,
+        textureMode: 'auto',
       },
     });
     await flush();
@@ -516,7 +528,7 @@ describe('PlanarViewport remount after presentation changes', () => {
   };
 
   it('keeps a remounted source actor in front of the overlays in the draw order', async () => {
-    await mountSourceAndOverlay({ sliceFirst: true });
+    await mountSourceAndOverlay({ textureMode: 'auto' });
 
     expect(props.map((actor) => actor.displaySetId)).toEqual([
       displaySetId,
@@ -556,7 +568,7 @@ describe('PlanarViewport remount after presentation changes', () => {
     const labelmap = { displaySetId: 'labelmap' };
 
     renderer.addViewProp(labelmap);
-    setSliceFirst(true);
+    setTextureMode('auto');
     await flush();
 
     expect(
@@ -572,7 +584,7 @@ describe('PlanarViewport remount after presentation changes', () => {
     await mountSourceAndOverlay();
 
     deferAdds = true;
-    setSliceFirst(true);
+    setTextureMode('auto');
     await flush();
 
     const rendersBefore = renderViewport.mock.calls.length;
@@ -601,7 +613,7 @@ describe('PlanarViewport remount after presentation changes', () => {
   });
 
   it('holds the renders that a slab change asks for until its remount ends', async () => {
-    await mountSourceAndOverlay({ sliceFirst: true });
+    await mountSourceAndOverlay({ textureMode: 'auto' });
 
     const rendersBefore = renderViewport.mock.calls.length;
 
@@ -625,7 +637,7 @@ describe('PlanarViewport remount after presentation changes', () => {
   });
 
   it('keeps the draw order when the remount goes stale', async () => {
-    await mountSourceAndOverlay({ sliceFirst: true });
+    await mountSourceAndOverlay({ textureMode: 'auto' });
 
     const propsBefore = [...props];
 
@@ -645,7 +657,7 @@ describe('PlanarViewport remount after presentation changes', () => {
       displaySetId: displaySetId,
       options: {
         orientation: OrientationAxis.AXIAL,
-        sliceFirst: true,
+        textureMode: 'auto',
       },
     });
     await flush();
@@ -694,7 +706,7 @@ describe('PlanarViewport remount after presentation changes', () => {
       displaySetId: displaySetId,
       options: {
         orientation: OrientationAxis.AXIAL,
-        sliceFirst: true,
+        textureMode: 'auto',
       },
     });
     await flush();
@@ -720,7 +732,7 @@ describe('PlanarViewport remount after presentation changes', () => {
     expect(binding()).toBe(mounted);
   });
 
-  it('gives the whole presentation at once with slice first off', async () => {
+  it('gives the whole presentation at once with a 3D texture request', async () => {
     await viewport.setDisplaySets({
       displaySetId: displaySetId,
       options: { orientation: OrientationAxis.AXIAL },
@@ -808,7 +820,7 @@ describe('order of the view props after a remount', () => {
   });
 });
 
-describe('GPU volume textures after a switch to slice first', () => {
+describe('GPU volume texture lifetime', () => {
   const volumeId = 'texture-volume';
   let volume;
 
@@ -873,11 +885,11 @@ describe('GPU volume textures after a switch to slice first', () => {
   });
 
   afterEach(() => {
-    setSliceFirst(false);
+    setTextureMode('3d');
     volumeTextureStore.clear();
   });
 
-  it('frees the sets of a volume when the last GPU volume rendering leaves while slice first is on', () => {
+  it('frees the sets of a volume when the last GPU volume rendering leaves in automatic mode', () => {
     const first = mountRendering('viewport-1');
     const second = mountRendering('viewport-2');
     const [set] = volume.textureSets;
@@ -885,7 +897,7 @@ describe('GPU volume textures after a switch to slice first', () => {
     expect(volume.textureSets.length).toBe(1);
     expect(set.references).toBe(2);
 
-    setSliceFirst(true);
+    setTextureMode('auto');
     removeRendering(first);
 
     expect(volume.textureSets).toEqual([set]);
@@ -897,15 +909,16 @@ describe('GPU volume textures after a switch to slice first', () => {
     expect(ImageVolume.textureBytesUsed).toBe(0);
   });
 
-  it('keeps the sets while slice first is off', () => {
+  it('also frees the last unheld set with a 3D preference', () => {
+    setTextureMode('3d');
     const first = mountRendering('viewport-1');
     const second = mountRendering('viewport-2');
 
     removeRendering(first);
     removeRendering(second);
 
-    expect(volume.textureSets.length).toBe(1);
-    expect(volume.textureSets[0].references).toBe(0);
+    expect(volume.textureSets).toEqual([]);
+    expect(ImageVolume.textureBytesUsed).toBe(0);
   });
 
   it('keeps a set that another consumer still holds', () => {
@@ -913,7 +926,7 @@ describe('GPU volume textures after a switch to slice first', () => {
     const [set] = volume.textureSets;
 
     volume.claimTextureSet(set.name);
-    setSliceFirst(true);
+    setTextureMode('auto');
     removeRendering(rendering);
 
     expect(volume.textureSets).toEqual([set]);

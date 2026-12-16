@@ -1,3 +1,4 @@
+import { context } from '@cornerstonejs/tools';
 import {
   annotation as lockAnnotations,
   segmentation as lockSegmentations,
@@ -129,7 +130,7 @@ async function pair(threeD = false, editWithContour = false, fill = false) {
           role: 'source',
           orientation: Core.OrientationAxis.AXIAL,
           renderBackend: Core.RenderBackends.GPU,
-          sliceFirst: false,
+          textureMode: '3d',
         },
       });
       await pane.ensureVolume();
@@ -168,7 +169,12 @@ test('keeps original group numbers for a mask covering only groups 10 and 20 of 
       },
     },
   ]);
-  const view = display.forViewport(left);
+  for (const pane of [left, right]) {
+    context
+      .forViewport(pane)
+      .configure({ activeSegmentationId: target.segmentationId });
+  }
+  const view = context.forViewport(left);
   const visible = () => view.inspect({ segmentationId }).visible;
   const labelmap =
     toolUtilities.segmentation.getOrCreateSegmentationVolume(segmentationId);
@@ -250,7 +256,7 @@ test('requires known phase for custom equality and permits static masks by expli
   });
   try {
     const views = [left, right].map((viewport) =>
-      display.forViewport(viewport)
+      context.forViewport(viewport)
     );
     const masks = ['allPhases', 'singleMask'];
     for (const view of views)
@@ -326,6 +332,11 @@ async function growCutPair() {
       },
     },
   ]);
+  for (const pane of [left, right]) {
+    context
+      .forViewport(pane)
+      .configure({ activeSegmentationId: target.segmentationId });
+  }
   await expect
     .poll(() => left.getActors().filter((a) => a.representationUID).length)
     .toBe(1);
@@ -531,10 +542,15 @@ test('interpolates a binary segment on group 10 in a real worker and accepts the
       },
     },
   ]);
+  for (const pane of [left, right]) {
+    context
+      .forViewport(pane)
+      .configure({ activeSegmentationId: target.segmentationId });
+  }
   setReadOnly(target, true);
   const history = utilities.HistoryMemo.DefaultHistoryMemo;
   history.clear();
-  const view = display.forViewport(left);
+  const view = context.forViewport(left);
   const edit = { segmentationId, segmentIndex: 255 };
   expect(view.check('paint', edit)).toEqual({ allowed: true });
   const configuration = {
@@ -582,8 +598,8 @@ test('projects only the preview of the phase displayed by the 3D pane', async ()
     ...study.imageIds.slice(95),
   ];
   const masks = imageLoader.createAndCacheDerivedLabelmapImages(references);
-  const view = display.forViewport(right);
-  view.setStyle('Labelmap', { fillAlpha: 1, outlineWidth: 0 });
+  const view = context.forViewport(right);
+  view.setDefaultStyle('Labelmap', { fillAlpha: 1, outlineWidth: 0 });
   segmentation.addSegmentations([
     {
       segmentationId,
@@ -597,6 +613,11 @@ test('projects only the preview of the phase displayed by the 3D pane', async ()
       },
     },
   ]);
+  for (const pane of [left, right]) {
+    context
+      .forViewport(pane)
+      .configure({ activeSegmentationId: target.segmentationId });
+  }
   const projected = () => right.getActors().some((a) => a.representationUID);
   expect(view.inspect({ segmentationId })).toMatchObject({
     eligible: true,
@@ -605,7 +626,10 @@ test('projects only the preview of the phase displayed by the 3D pane', async ()
   });
   await renderAndWait(right.element, right);
   expect(projected()).toBe(false);
-  view.setRepresentation({ segmentationId }, 'Labelmap');
+  segmentation
+    .get(segmentationId)
+    .display.forViewport(right)
+    .setRepresentation('Labelmap');
   await expect.poll(projected).toBe(true);
   await renderAndWait(right.element, right);
   const original = intensity(right);
@@ -628,7 +652,10 @@ test('projects only the preview of the phase displayed by the 3D pane', async ()
   await expect.poll(() => intensity(right)).toBeLessThan(120);
   expect(committed()).toBe(false);
   expect(study.volume.dimensionGroupNumber).toBe(1);
-  view.setRepresentation({ segmentationId }, null);
+  segmentation
+    .get(segmentationId)
+    .display.forViewport(right)
+    .resetRepresentation();
   await expect.poll(projected).toBe(false);
 });
 
@@ -661,6 +688,11 @@ test('thresholds the displayed phase and keeps protected neighbors and the other
       },
     },
   ]);
+  for (const pane of [left, right]) {
+    context
+      .forViewport(pane)
+      .configure({ activeSegmentationId: target.segmentationId });
+  }
   const labelmap =
     toolUtilities.segmentation.getOrCreateSegmentationVolume(segmentationId);
   const history = utilities.HistoryMemo.DefaultHistoryMemo;
@@ -701,7 +733,7 @@ test('thresholds the displayed phase and keeps protected neighbors and the other
   expect(above.getAtIndex(pixel + 1)).toBe(2);
   expect(study.volume.dimensionGroupNumber).toBe(3);
   setReadOnly(sibling, false);
-  display.forViewport(right).configure({ collections: { default: 'view' } });
+  context.forViewport(right).configure({ collections: { default: 'view' } });
   expect(run(true, right)).toBe(false);
   expect(above.getAtIndex(pixel + 1)).toBe(2);
   left.setViewState({ dimensionGroupNumber: 10 });
@@ -712,6 +744,52 @@ test('thresholds the displayed phase and keeps protected neighbors and the other
   setReadOnly(sibling, false);
   expect(history.undo()).toBe(true);
   expect(below.getAtIndex(pixel)).toBe(2);
+});
+
+test('picks points and borders only in the phase selected by that viewport', async () => {
+  const { left, right } = await pair();
+  const masks = imageLoader.createAndCacheDerivedLabelmapImages(study.imageIds);
+  const { segmentationId } = target;
+  segmentation.addSegmentations([
+    {
+      segmentationId,
+      segments: { 1: {} },
+      representation: {
+        type: Enums.SegmentationRepresentations.Labelmap,
+        data: {
+          imageIds: masks.map((m) => m.imageId),
+          referencedImageIds: study.imageIds,
+        },
+      },
+    },
+  ]);
+  for (const pane of [left, right])
+    context
+      .forViewport(pane)
+      .configure({ activeSegmentationId: segmentationId });
+  const grid =
+    toolUtilities.segmentation.getOrCreateSegmentationVolume(segmentationId);
+  const world = left.canvasToWorld([110, 110]);
+  const [x, y, z] = utilities.transformWorldToIndex(grid.imageData, world);
+  const pixels = utilities.getViewportVolume(left, grid).voxelManager;
+  pixels.setAtIJK(x, y, z, 1);
+  for (const viewport of [left, right]) {
+    const expected = viewport === left ? 1 : undefined;
+    expect(
+      toolUtilities.segmentation.getSegmentIndexAtWorldPoint(
+        segmentationId,
+        world,
+        { viewport }
+      )
+    ).toBe(expected);
+    expect(
+      toolUtilities.segmentation.getSegmentIndexAtLabelmapBorder(
+        segmentationId,
+        world,
+        { viewport, searchRadius: 5 }
+      )
+    ).toBe(expected);
+  }
 });
 
 test('paint fill targets the active phase, refuses a locked segment and commits a single step', async () => {
@@ -730,6 +808,9 @@ test('paint fill targets the active phase, refuses a locked segment and commits 
       },
     },
   ]);
+  context
+    .forViewport(left)
+    .configure({ activeSegmentationId: target.segmentationId });
   await expect
     .poll(() => left.getActors().filter((a) => a.representationUID).length)
     .toBe(1);
@@ -784,9 +865,14 @@ test('measurement undo navigates without committing or dismissing the other phas
       },
     },
   ]);
+  for (const pane of [left, right]) {
+    context
+      .forViewport(pane)
+      .configure({ activeSegmentationId: target.segmentationId });
+  }
   const { DefaultHistoryMemo: history } = utilities.HistoryMemo;
   history.clear();
-  const view = display.forViewport(left);
+  const view = context.forViewport(left);
   const hasInk = (index: number) => masks[index].getPixelData().some(Boolean);
   ctx.toolGroup.setToolConfiguration(BrushTool.toolName, {
     preview: { enabled: true },
@@ -860,6 +946,11 @@ test('two previews on one segmentation keep distinct matching panes, undo and ha
       },
     },
   ]);
+  for (const pane of [left, right]) {
+    context
+      .forViewport(pane)
+      .configure({ activeSegmentationId: target.segmentationId });
+  }
   const history = utilities.HistoryMemo.DefaultHistoryMemo;
   history.clear();
   const show = (viewport) =>
@@ -912,6 +1003,11 @@ test('a tool switch and a phase change preserve the pending mask until explicit 
       },
     },
   ]);
+  for (const pane of [left, right]) {
+    context
+      .forViewport(pane)
+      .configure({ activeSegmentationId: target.segmentationId });
+  }
   const { DefaultHistoryMemo: history } = utilities.HistoryMemo;
   history.clear();
   const hasInk = (index: number) => masks[index].getPixelData().some(Boolean);
@@ -972,6 +1068,11 @@ test('moves all phases when a stroke overlaps, and never drops a later edit on t
       },
     },
   ]);
+  for (const pane of [left, right]) {
+    context
+      .forViewport(pane)
+      .configure({ activeSegmentationId: target.segmentationId });
+  }
   const map = () =>
     segmentation.state.getSegmentation(segmentationId).representationData
       .Labelmap;
@@ -1053,7 +1154,7 @@ test.each(
     expect(record.metadata.dimensionGroupNumber).toBe(10);
     expect(record.metadata.referencedImageId).toBe(study.imageIds[47]);
     const target = { annotationUID: record.annotationUID };
-    const view = display.forViewport(right);
+    const view = context.forViewport(right);
     expect(view.inspect(target)?.eligible).toBe(false);
     const saved = JSON.parse(
       JSON.stringify(annotation.state.save({ toolName }))
@@ -1197,7 +1298,10 @@ test.each(['axial:read', 'axial'])(
           (pane) => pane.element.querySelectorAll('svg circle').length
         );
       await expect.poll(circles).toEqual([1, 1]);
-      display.forViewport(right).setVisible(target, false);
+      annotation
+        .get(target.annotationUID)
+        .display.forViewport(right)
+        .setVisible(false);
       await expect.poll(circles).toEqual([1, 0]);
       const layers = [left, right].map(
         (pane) => pane.element.querySelector('svg.svg-layer').id
@@ -1218,7 +1322,10 @@ test.each(['axial:read', 'axial'])(
         cine.stopClip(left.element);
       }
       other.disableElement(right.id);
-      display.forViewport(left).setVisible(target, false);
+      annotation
+        .get(target.annotationUID)
+        .display.forViewport(left)
+        .setVisible(false);
       await expect.poll(circles).toEqual([0, 0]);
     } finally {
       SynchronizerManager.destroySynchronizer(sync.id);
@@ -1379,8 +1486,8 @@ describe('shared dynamic volume', () => {
 
   test('hydrates in the pane that drew it and returns only a committed record', async () => {
     const { left, right } = await pair();
-    const a = display.forViewport(left),
-      b = display.forViewport(right);
+    const a = context.forViewport(left),
+      b = context.forViewport(right);
     a.configure({
       collections: { A: 'edit', B: 'view', default: 'edit' },
       drawTo: 'A',
@@ -1468,6 +1575,11 @@ describe('shared dynamic volume', () => {
           },
         },
       ]);
+      for (const pane of [left, right]) {
+        context
+          .forViewport(pane)
+          .configure({ activeSegmentationId: target.segmentationId });
+      }
       await expect
         .poll(() => left.getActors().filter((a) => a.representationUID).length)
         .toBe(1);
@@ -1930,14 +2042,14 @@ describe('shared dynamic volume', () => {
     const first = show(left, a);
     expect(first.metadata.dimensionGroupNumber).toBe(10);
     expect(
-      display.forViewport(left).inspect({ annotationUID: first.annotationUID })
+      context.forViewport(left).inspect({ annotationUID: first.annotationUID })
         .visible
     ).toBe(true);
     const second = show(right as typeof left, b);
     expect(second.metadata.dimensionGroupNumber).toBe(20);
     expect(annotation.state.getAnnotation(first.annotationUID)).toBe(first);
     expect(
-      display.forViewport(left).inspect({ annotationUID: second.annotationUID })
+      context.forViewport(left).inspect({ annotationUID: second.annotationUID })
         .eligible
     ).toBe(false);
     lockAnnotations.get(first.annotationUID)?.lock();
@@ -1969,11 +2081,16 @@ describe('shared dynamic volume', () => {
       },
     ]);
     for (const pane of [left, right]) {
+      context
+        .forViewport(pane)
+        .configure({ activeSegmentationId: target.segmentationId });
+    }
+    for (const pane of [left, right]) {
       await expect
         .poll(() => pane.getActors().filter((a) => a.representationUID).length)
         .toBe(1);
     }
-    expect(display.forViewport(left).check('paint', target)).toEqual({
+    expect(context.forViewport(left).check('paint', target)).toEqual({
       allowed: true,
     });
     mouseDrag(left.element, [95, 111], [130, 111], { steps: 3 });

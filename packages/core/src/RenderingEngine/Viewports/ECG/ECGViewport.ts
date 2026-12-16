@@ -221,7 +221,7 @@ class ECGViewport extends BaseViewport<
     displaySetId: string,
     options: ECGMountOptions = {}
   ): Promise<void> {
-    return this.queueAddDisplaySet(async (isSuperseded) => {
+    return this.queueAddDisplaySet(displaySetId, async (isSuperseded) => {
       const displaySetIds = [
         ...Array.from(this.bindings.keys()).filter(
           (mountedId) => mountedId !== displaySetId

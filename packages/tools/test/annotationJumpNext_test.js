@@ -157,6 +157,7 @@ describe('A jump to an annotation on a direct next planar viewport -- ', () => {
 
   beforeEach(function () {
     const testEnv = testUtils.setupTestEnvironment({
+      renderBackend: 'auto',
       renderingEngineId,
       toolGroupIds: [toolGroupId],
       tools: [LengthTool, ProbeTool],

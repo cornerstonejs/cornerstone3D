@@ -12,7 +12,7 @@ has no handle. A stale handle cannot change another annotation that reused
 its UID.
 
 ```ts
-import { annotation, display, setReadOnly } from '@cornerstonejs/tools';
+import { annotation, context, setReadOnly } from '@cornerstonejs/tools';
 
 const item = annotation.get(annotationUID);
 item?.lock();
@@ -27,7 +27,7 @@ Removing the restriction preserves user locks.
 ```ts
 const target = { annotationUID };
 setReadOnly(target, true);
-const result = display.forViewport(viewport).check('edit', target);
+const result = context.forViewport(viewport).check('edit', target);
 if (!result.allowed) console.log(result.reason);
 ```
 

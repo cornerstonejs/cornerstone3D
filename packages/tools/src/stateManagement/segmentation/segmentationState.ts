@@ -1,4 +1,4 @@
-/** Queries on the data. Use display.forViewport(viewport) for presentation. */
+/** Queries on the data. Use context.forViewport(viewport) for presentation. */
 export { getSegmentation } from './getSegmentation';
 export { getSegmentations } from './getSegmentations';
 export {

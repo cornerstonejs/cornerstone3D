@@ -457,7 +457,7 @@ class EllipticalROITool extends AnnotationTool {
     //////
     const { annotation, viewportsToRender, centerWorld, newAnnotation } =
       this.editData;
-    this.createMemo(element, annotation, { newAnnotation });
+    if (!this.createMemo(element, annotation, { newAnnotation })) return;
 
     const centerCanvas = viewport.worldToCanvas(centerWorld as Types.Point3);
     const { data } = annotation;
@@ -498,7 +498,7 @@ class EllipticalROITool extends AnnotationTool {
       movingTextBox,
       newAnnotation,
     } = this.editData;
-    this.createMemo(element, annotation, { newAnnotation });
+    if (!this.createMemo(element, annotation, { newAnnotation })) return;
     const { data } = annotation;
 
     if (movingTextBox) {

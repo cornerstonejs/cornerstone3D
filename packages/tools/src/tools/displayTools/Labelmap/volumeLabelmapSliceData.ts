@@ -42,6 +42,8 @@ function applyPlanarOverlayDepthOffset(
   camera: Pick<Types.ICamera, 'focalPoint' | 'viewPlaneNormal'>,
   overlayOrder: number
 ): void {
+  // The canvas composites its projected slices in draw order.
+  if (typeof actor.setPosition !== 'function') return;
   const { focalPoint, viewPlaneNormal } = camera;
   const normalLength = Math.hypot(
     viewPlaneNormal[0],

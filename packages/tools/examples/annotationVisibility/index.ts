@@ -1,3 +1,4 @@
+import { batch } from '@cornerstonejs/tools';
 import type { PlanarViewport, Types } from '@cornerstonejs/core';
 import {
   RenderingEngine,
@@ -82,7 +83,7 @@ addButtonToToolbar({
     if (annotationUIDs && annotationUIDs.length) {
       const annotationUID = annotationUIDs[0];
 
-      display.setVisible({ annotationUID }, false);
+      annotation.get(annotationUID).display.setVisible(false);
 
       // Render the image to see it was hidden
       const renderingEngine = getRenderingEngine(renderingEngineId);
@@ -95,7 +96,11 @@ function showAll(visible: boolean) {
   const targets = annotation.state
     .getAllAnnotations()
     .map(({ annotationUID }) => ({ annotationUID }));
-  display.setVisible(targets, visible);
+  batch(() =>
+    targets.forEach(({ annotationUID }) =>
+      annotation.get(annotationUID).display.setVisible(visible)
+    )
+  );
 }
 
 addButtonToToolbar({

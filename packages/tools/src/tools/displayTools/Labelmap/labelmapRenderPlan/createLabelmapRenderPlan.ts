@@ -4,13 +4,10 @@ import { removeLabelmapRepresentationFromViewport } from './removeLabelmapRepres
 import type { CreateLabelmapRenderPlanArgs, LabelmapRenderPlan } from './types';
 
 function createLabelmapRenderPlan({
-  isVolumeImageMapper,
   kind,
   renderMode,
   segmentationId,
-  unsupportedStateKey,
   updateAfterMount = true,
-  useSliceRendering,
   viewport,
   canRenderCurrentViewport = () => kind !== 'unsupported',
   getExpectedRepresentationUIDs = () => [],
@@ -29,9 +26,6 @@ function createLabelmapRenderPlan({
   return {
     kind,
     renderMode,
-    useSliceRendering,
-    isVolumeImageMapper,
-    unsupportedStateKey,
     getExpectedRepresentationUIDs,
     mount,
     needsRemount,

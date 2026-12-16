@@ -1,5 +1,6 @@
 import { smoothLabelmapShader } from './smoothLabelmapShader';
-import discardLabelmapBackground from './discardLabelmapBackground';
+import labelmapFragmentShader from './labelmapFragmentShader';
+import { installPlanarCropShader } from './planarCropShader';
 import macro from '@kitware/vtk.js/macros';
 import vtkOpenGLImageMapper from '@kitware/vtk.js/Rendering/OpenGL/ImageMapper';
 import { Filter } from '@kitware/vtk.js/Rendering/OpenGL/Texture/Constants';
@@ -371,18 +372,23 @@ function vtkStreamingOpenGLImageMapper(publicAPI, model) {
 
   publicAPI.replaceShaderValues = (shaders, ren, actor) => {
     superReplaceShaderValues(shaders, ren, actor);
-    shaders.Fragment = discardLabelmapBackground(shaders.Fragment);
+    shaders.Fragment = labelmapFragmentShader(shaders.Fragment);
 
     // At a texel boundary WebKit can interpolate the UV on opposite sides
     // in the two triangles of a quad. Break nearest-neighbor ties toward
     // the higher index with one Float32 epsilon in normalized coordinates.
-    // Leave linear interpolation and the dedicated outline samples alone.
+    // The outline pass computes the UV from the screen pixel instead of
+    // the interpolated UV. Use the same rule there for the center and
+    // every neighbor. At DPR 2.625 a whole row can land on the boundary.
     if (
       actor.getProperty().getInterpolationType() === InterpolationType.NEAREST
     ) {
       shaders.Fragment = shaders.Fragment.replace(
         /texture2D\(texture1, tcoordVCVSOutput(?:\.st)?\)/g,
         'texture2D(texture1, tcoordVCVSOutput + vec2(1.1920929e-7))'
+      ).replace(
+        'return (index + vec3(0.5)) / vec3(imageDimensions);',
+        'return (index + vec3(0.5)) / vec3(imageDimensions) + vec3(1.1920929e-7);'
       );
     }
 
@@ -407,6 +413,7 @@ export function extend(publicAPI, model, initialValues = {}) {
   model.openGLTexture = newFloatSafeTexture({ resizable: true });
 
   vtkStreamingOpenGLImageMapper(publicAPI, model);
+  installPlanarCropShader(publicAPI, model);
 }
 
 export const newInstance = macro.newInstance(

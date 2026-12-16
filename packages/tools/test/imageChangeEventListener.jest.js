@@ -36,7 +36,6 @@ jest.mock(
     canRenderVolumeViewportLabelmapAsImage: jest.fn(() => false),
     cutsLabelmapOfOtherImages: jest.fn(() => false),
     getVolumeViewportLabelmapImageMapperState: jest.fn(),
-    shouldUseSliceRendering: jest.fn(() => false),
   })
 );
 
@@ -74,7 +73,6 @@ import {
   canRenderVolumeViewportLabelmapAsImage,
   cutsLabelmapOfOtherImages,
   getVolumeViewportLabelmapImageMapperState,
-  shouldUseSliceRendering,
 } from '../src/stateManagement/segmentation/helpers/labelmapImageMapperSupport';
 import { triggerSegmentationRender } from '../src/stateManagement/segmentation/SegmentationRenderingEngine';
 import { syncStackLabelmapActors } from '../src/tools/displayTools/Labelmap/syncStackLabelmapActors';
@@ -182,7 +180,6 @@ describe('segmentation imageChangeEventListener on a planar viewport with slice-
       },
     ]);
     canRenderVolumeViewportLabelmapAsImage.mockReturnValue(true);
-    shouldUseSliceRendering.mockReturnValue(true);
     getVolumeViewportLabelmapImageMapperState.mockReturnValue({
       key: 'supported:0,0,1:10',
     });
@@ -192,7 +189,6 @@ describe('segmentation imageChangeEventListener on a planar viewport with slice-
   afterEach(() => {
     imageChangeEventListener.disable(element);
     canRenderVolumeViewportLabelmapAsImage.mockReturnValue(false);
-    shouldUseSliceRendering.mockReturnValue(false);
   });
 
   it('puts the labelmap slices back on the view plane on each camera change', () => {
@@ -269,9 +265,6 @@ describe('segmentation imageChangeEventListener on a planar viewport that draws 
 
     canRenderVolumeViewportLabelmapAsImage.mockImplementation(cuts);
     cutsLabelmapOfOtherImages.mockImplementation(cuts);
-    shouldUseSliceRendering.mockImplementation(
-      (segmentation) => segmentation?.segmentationId === 'other'
-    );
     getVolumeViewportLabelmapImageMapperState.mockReturnValue({
       key: 'supported:images:0,0,1:10',
     });
@@ -284,8 +277,6 @@ describe('segmentation imageChangeEventListener on a planar viewport that draws 
     canRenderVolumeViewportLabelmapAsImage.mockReturnValue(false);
     cutsLabelmapOfOtherImages.mockReset();
     cutsLabelmapOfOtherImages.mockReturnValue(false);
-    shouldUseSliceRendering.mockReset();
-    shouldUseSliceRendering.mockReturnValue(false);
   });
 
   it('cuts the labelmap again at the NEW_IMAGE of an image on another plane, and syncs only the labelmap made on its images at a scroll', () => {

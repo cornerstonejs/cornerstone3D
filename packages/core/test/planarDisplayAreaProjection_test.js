@@ -139,6 +139,7 @@ describe('The projection service on a planar view with a display area -- ', () =
 
   beforeEach(async function () {
     renderingEngine = testUtils.setupTestEnvironment({
+      renderBackend: 'auto',
       renderingEngineId,
       toolGroupIds: ['default'],
     }).renderingEngine;

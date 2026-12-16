@@ -45,7 +45,7 @@ export interface RenderBackendRenderModes {
   /**
    * The CPU cuts the slice out of the volume and the mode draws it as a 2D
    * image (no 3D texture). The planar render path decision selects it for a
-   * volume-backed mount when slice first is on and the view allows it, and
+   * volume-backed mount when the texture preference and device allow it, and
    * always when the backend has no `gpuVolume` mode. Omit it when the backend
    * cannot draw such a slice.
    */

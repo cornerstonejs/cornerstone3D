@@ -1,3 +1,4 @@
+import { context } from '../src';
 import { segmentation } from '../src';
 import { setReadOnly } from '../src/stateManagement/records';
 import { liveSegmentation } from '../src/stateManagement/locking';
@@ -74,9 +75,11 @@ beforeEach(() => {
       },
     },
   ]);
-  local = display.forViewport(viewport);
+  local = context.forViewport(viewport);
   peer = { ...viewport, renderingEngineId: 'second' };
-  other = display.forViewport(peer);
+  other = context.forViewport(peer);
+  for (const view of [local, other])
+    view.configure({ activeSegmentationId: 'mask' });
   draft = draftFor({ viewport, target, imageId, pixels });
   modified = jest.fn();
   eventTarget.addEventListener(Events.SEGMENTATION_DATA_MODIFIED, modified);
@@ -139,7 +142,7 @@ it('rechecks protection on acceptance, emits once and reopens the exact draft af
 
 it('a closed pane cannot report a preview created in a different pane', () => {
   const closed = { ...viewport, renderingEngineId: 'closed' };
-  display.forViewport(closed);
+  context.forViewport(closed).configure({ activeSegmentationId: 'mask' });
   draft.view.setAtIndex(1, 2);
   const preview = segmentation.getPreview(closed);
   releaseDisplay(closed);
@@ -150,7 +153,7 @@ it('a closed pane cannot report a preview created in a different pane', () => {
 });
 
 it('uses the same reach for pending, accept, reject and cancel', () => {
-  other.configure({ collections: { default: 'view', B: 'edit' } });
+  other.configure({ collections: { B: 'edit' } });
   draft.view.setAtIndex(2, 0);
   expect(!!segmentation.getPreview(peer)).toBe(false);
   expect(segmentation.getPreview(peer)).toBeUndefined();
@@ -1123,6 +1126,44 @@ describe('derived representations', () => {
   });
 });
 
+it('runs the first preview on a selected index without registering a phantom row', async () => {
+  const { runEdit } = require('../src/display/runEdit');
+  const pending = { ...target, segmentIndex: 5 };
+  setActiveSegmentIndex('mask', 5);
+  const apply = jest.fn();
+  expect(local.check('paint', pending)).toEqual({ allowed: true });
+  expect(await runEdit(viewport, pending, 'paint', async () => 32, apply)).toBe(
+    true
+  );
+  expect(apply).toHaveBeenCalledWith(32);
+  expect(getEntry(pending)).toBeUndefined();
+  const job = runEdit(viewport, pending, 'paint', async () => 33, apply);
+  expect(display.cancel({ collectionId: 'default' })).toBe(true);
+  expect(await job).toBe(false);
+  expect(display.cancel({ collectionId: 'default' })).toBe(false);
+  expect(apply).toHaveBeenCalledTimes(1);
+  releaseDisplay(viewport);
+});
+
+it('only cancels a live gesture in its own pane, even if an id is reused', () => {
+  const { beginSegmentDrawing } = require('../src/display/drawing');
+  const tool = { cancel: jest.fn() };
+  viewport.element = document.createElement('div');
+  peer.element = document.createElement('div');
+  const end = beginSegmentDrawing(tool, viewport, getEntry(target));
+  try {
+    other.configure({ editing: false });
+    expect(other.cancel()).toBe(false);
+    other.configure({ editing: true });
+    expect(other.cancel()).toBe(false);
+    expect(tool.cancel).not.toHaveBeenCalled();
+    expect(local.cancel()).toBe(true);
+    expect(tool.cancel).toHaveBeenCalledTimes(1);
+  } finally {
+    end();
+  }
+});
+
 it('drops every job of a removed read without touching the other reads or committing pixels', async () => {
   draft.view.setAtIndex(1, 2);
   const apply = jest.fn();
@@ -1221,4 +1262,28 @@ it('retains all finished strokes when a preview is reopened after its pane is go
   expect(history.undo()).toBe(true);
   expect(segmentation.getPreview(peer).accept()).toBe(true);
   expect(original[1]).toBe(2);
+});
+
+it('keeps display colors out of draft reads, edits, siblings, and stored data', () => {
+  const colored = new LabelmapDraft({
+    viewport,
+    target,
+    imageId,
+    pixels,
+    color: [225, 0, 225, 255],
+  });
+  colored.view.setAtIndex(1, 2);
+  const key = renderPixels(pixels).getAtIndex(1);
+  expect([0, 1, 2, 255]).not.toContain(key);
+  expect(renderImage(image).getPixelData()[1]).toBe(key);
+  expect(colored.view.getAtIndex(1)).toBe(2);
+  expect([...draft.view.getScalarData()]).toEqual([1, 2, 2, 255]);
+  expect([...original]).toEqual([1, 0, 2, 255]);
+  const data = masks.getSegmentation('mask');
+  const { labelmapId } = getSegmentBinding(data, 2);
+  expect(getSegmentBinding(data, key)).toBeUndefined();
+  setSegmentBinding(data, 3, { labelmapId, labelValue: key });
+  expect(renderImage(image).getPixelData()[1]).toBe(2);
+  colored.cancel();
+  expect(renderImage(image)).toBe(image);
 });

@@ -424,13 +424,14 @@ function formatSpecifier(
 }
 
 /**
- * The imports of `@cornerstonejs/core` in one file. A transform asks it for the
+ * The imports of one package in a file. A transform asks it for the
  * local name of a core name, asks it to bring a name in, to rename one or to
  * drop one, and takes its edits at the end. It edits each import statement
  * once, so other edits must not touch the import statements. It also gives
  * out the fresh names of a run, so that no two of them collide.
  */
-export class CoreImports {
+export class PackageImports {
+  private readonly packageName: string;
   private readonly named: NamedImport[] = [];
   private readonly additions: ImportAddition[] = [];
   private readonly reserved = new Set<string>();
@@ -441,8 +442,9 @@ export class CoreImports {
   readonly namespace: string | undefined;
   readonly typeNamespace: string | undefined;
 
-  constructor(rootNode: Node) {
+  constructor(rootNode: Node, packageName: string) {
     this.rootNode = rootNode;
+    this.packageName = packageName;
 
     const statements = rootNode
       .children()
@@ -466,7 +468,7 @@ export class CoreImports {
       );
 
     for (const statement of statements) {
-      if (importSource(statement) !== CORE_PACKAGE) {
+      if (importSource(statement) !== packageName) {
         continue;
       }
 
@@ -504,7 +506,7 @@ export class CoreImports {
       }
 
       const sourceText =
-        statement.field('source')?.text() ?? `'${CORE_PACKAGE}'`;
+        statement.field('source')?.text() ?? `'${packageName}'`;
       const specifiers = namedImports
         .children()
         .filter((child) => child.kind() === 'import_specifier')
@@ -636,7 +638,9 @@ export class CoreImports {
     const local =
       !this.reserved.has(name) && !isNameTaken(this.rootNode, name)
         ? name
-        : this.fresh(`core${name[0].toUpperCase()}${name.slice(1)}`);
+        : this.fresh(
+            `${this.packageName === CORE_PACKAGE ? 'core' : 'cornerstone'}${name[0].toUpperCase()}${name.slice(1)}`
+          );
 
     this.reserved.add(local);
     this.additions.push({ name, local, isType: Boolean(options.type) });
@@ -786,7 +790,9 @@ export class CoreImports {
         valueTarget.specifiers.push(...valueAdditions);
         valueTarget.changed = true;
       } else {
-        newStatements.push(formatImport(false, valueAdditions, false, "'"));
+        newStatements.push(
+          formatImport(this.packageName, false, valueAdditions, false, "'")
+        );
       }
     }
 
@@ -804,7 +810,9 @@ export class CoreImports {
         );
         typeTarget.changed = true;
       } else {
-        newStatements.push(formatImport(true, typeAdditions, false, "'"));
+        newStatements.push(
+          formatImport(this.packageName, true, typeAdditions, false, "'")
+        );
       }
     }
 
@@ -845,6 +853,7 @@ export class CoreImports {
 
       const statement = entry.changed
         ? formatImport(
+            this.packageName,
             entry.typeOnly,
             entry.specifiers,
             entry.multiline,
@@ -897,10 +906,15 @@ export class CoreImports {
   }
 }
 
-/**
- * Formats an import statement of the core package in the style of prettier.
- */
+export class CoreImports extends PackageImports {
+  constructor(rootNode: Node) {
+    super(rootNode, CORE_PACKAGE);
+  }
+}
+
+/** Formats an import statement in the style of prettier. */
 function formatImport(
+  packageName: string,
   typeOnly: boolean,
   specifiers: ImportSpecifierInfo[],
   multiline: boolean,
@@ -910,7 +924,7 @@ function formatImport(
     formatSpecifier(specifier, typeOnly)
   );
   const head = typeOnly ? 'import type ' : 'import ';
-  const source = `${quote}${CORE_PACKAGE}${quote}`;
+  const source = `${quote}${packageName}${quote}`;
   const oneLine = `${head}{ ${parts.join(', ')} } from ${source};`;
 
   if (!multiline && oneLine.length <= IMPORT_LINE_LENGTH) {

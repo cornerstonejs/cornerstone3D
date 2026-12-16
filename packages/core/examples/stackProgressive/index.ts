@@ -31,8 +31,8 @@ const ctDisplaySetId = 'stackProgressive:ct';
 
 // ======== Set up page ======== //
 setTitleAndDescription(
-  'Progressive Stack',
-  'Displays a single DICOM image in a Stack viewport after clicking the load button.'
+  'Progressive image loading',
+  'Load a DICOM image and see it refine as more data arrives.'
 );
 
 const content = document.getElementById('content');

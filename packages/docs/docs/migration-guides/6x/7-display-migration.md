@@ -12,6 +12,18 @@ and an editable segmentation. Compare the result with 5.x before accepting
 the migration. A successful build can still leave a panel empty or an
 export incomplete.
 
+## Before you compare screenshots
+
+Use the same plane, group, window and effective image quality. The default
+[oblique navigation step](./2-rendering-changes.md#the-slice-grid-of-a-volume-view)
+changed to `'l1'`. This affects slice counts. Sampling inside a slab is
+a separate calculation. Check [how the progressive loader rounds the
+middle index](./2-rendering-changes.md#the-default-window-of-a-streaming-volume)
+and wait for the final image quality before comparing the default VOI.
+Use `viewport.reset()` for framing and all mounted sources,
+`viewport.resetViewState()` for framing, and
+`viewport.resetDisplaySetAppearance(displaySetId)` for one layer.
+
 ## Same name, changed behavior
 
 Each check below can be run in that viewer. The
@@ -25,7 +37,7 @@ changes together.
 | `annotation.state.getAllAnnotations` | An annotation could represent one hole. Tool guides could appear in state. | One region includes its holes. Temporary guides and projected cuts do not count as stored findings. | [Import a region with two holes](#convert-a-contour-with-holes). Expect one row and two inner boundaries. |
 | `annotation.state.removeAnnotation`, `segmentation.removeSegment`, `removeSegmentation`, `segmentation.helpers.clearSegmentValue` | Code could delete locked data. | A protected record or affected child can block the operation. | [Check the result](#delete-restore-or-close-a-study). Lock a segment and try to delete the segmentation. Expect `false` and the original data. |
 | `annotation.state.removeAllAnnotations`, `segmentation.removeAllSegmentations` | Bulk cleanup could remove locked entries. | These release data, including protected data, and retire history that depends on it. | Use only for teardown. Make an independent edit in the other store first. Its Undo must still work. |
-| `segmentation.addSegmentations` | An application installed each representation on each pane. | Registering data makes it available to compatible panes. Each pane chooses one representation per segmentation. | Switch one pane to `'Contour'`. The other pane keeps its labelmap. To compare them use [two panes](./6-display-layer.md#add-the-data-once). |
+| `segmentation.addSegmentations` | An application installed each representation on each pane. | Registration displays compatible data. It never selects a brush target, even for a single mask. Choose the target with `context.forViewport(viewport).configure({ activeSegmentationId: id })`. Each viewport chooses one representation per segmentation. | Switch one pane to `'Contour'`. The other pane keeps its labelmap. To compare them use [two panes](./6-display-layer.md#add-the-data-once). |
 | `annotation.state.getAnnotation` | A contour's child UIDs could point to cutouts. | Lookup uses the region owner. A legacy hole UID is absent. | Keep the import mapping if a report references old child UIDs. [Inspect every ring](#convert-a-contour-with-holes) in the export. |
 | `ToolGroup.setToolActive` | Some tools supplied their own Z and Y actions. | Activating a tool supplies no application-wide undo shortcuts. | [Bind once per viewer](./6-display-layer.md#connect-navigation-and-input) or keep the application's commands. Activate two tools and verify one keystroke consumes one edit. |
 
@@ -69,6 +81,32 @@ function checkVoi(viewport: PlanarViewport, sourceId: string, image: Types.IImag
 }
 ```
 
+### Read VOI for the source that changed
+
+On `DISPLAY_SET_APPEARANCE_CHANGED` read `detail.effective.voiRange` for
+the window. The old `detail.VOILUTFunction` and
+`detail.voiLUTSequenceApplied` described the transfer function in use.
+Call `getVOILUTState(detail.displaySetId)` on the affected viewport. A
+window and a function alone cannot describe an applied sequence. For the
+old `invertStateChanged` check `changedKeys` and the cause. A mount reports
+every effective key.
+
+```ts
+function readTransfer(viewport: PlanarViewport, event: Types.EventTypes.DisplaySetAppearanceChangedEvent) {
+  const { detail } = event;
+  if (detail.viewportId !== viewport.id ||
+      detail.renderingEngineId !== viewport.renderingEngineId) return;
+  const state = viewport.getVOILUTState(detail.displaySetId);
+  if (!state) return;
+  return {
+    range: detail.effective.voiRange,
+    fn: state.VOILUTFunction,
+    sequence: state.voiLUTSequenceApplied,
+    invertChanged: detail.cause !== 'mount' && detail.changedKeys.includes('invert'),
+  };
+}
+```
+
 The CPU utility renders the image to RGBA bytes without a canvas. It does
 not capture overlays or a viewport's camera. Check a LUT sequence, a
 zero-width window, a fractional rescale and a PET image against your 5.x
@@ -105,7 +143,7 @@ Handle removals when replacing an earlier set of records.
 ```ts
 import { eventTarget } from '@cornerstonejs/core';
 import {
-  annotation, display, Enums, LengthTool, segmentation,
+  annotation, batch, context, Enums, LengthTool, segmentation,
   unload, type Types as ToolTypes,
 } from '@cornerstonejs/tools';
 
@@ -176,22 +214,36 @@ just the eligible segmentations. They remain in the panel and in state.
 
 ```ts
 function masks(viewport: Types.IViewport) {
-  const view = display.forViewport(viewport);
+  const view = context.forViewport(viewport);
   return {
     hide() {
-      view.setVisible(view.list('segmentation').map(row => row.target), false);
+      return batch(() => {
+        for (const { target } of view.list('segmentation')) {
+          segmentation.get(target.segmentationId)?.display.forViewport(viewport).setVisible(false);
+        }
+      }).ok;
     },
     showOne(segmentationId: string, segmentIndex: number) {
-      view.setVisible([{ segmentationId }, { segmentationId, segmentIndex }], true);
+      const mask = segmentation.get(segmentationId);
+      const segment = mask?.segment(segmentIndex);
+      if (!mask || !segment) return false;
+      return batch(() => {
+        mask.display.forViewport(viewport).setVisible(true);
+        segment.display.forViewport(viewport).setVisible(true);
+      }).ok;
     },
     showAll(segmentationId: string) {
+      const mask = segmentation.get(segmentationId);
+      if (!mask) return false;
       const indices = Object.keys(
         segmentation.state.getSegmentation(segmentationId)?.segments ?? {}
       );
-      view.setVisible({ segmentationId }, true);
-      view.setVisible(indices.map(index => ({
-        segmentationId, segmentIndex: Number(index),
-      })), true);
+      return batch(() => {
+        mask.display.forViewport(viewport).setVisible(true);
+        for (const index of indices) {
+          mask.segment(Number(index))?.display.forViewport(viewport).setVisible(true);
+        }
+      }).ok;
     },
     inspect(annotationUID?: string) {
       return annotationUID ? view.inspect({ annotationUID }) : undefined;
@@ -208,9 +260,42 @@ its parent's eye and leaves sibling eyes unchanged. Siblings whose eyes
 were already open can therefore reappear. Keep one sibling explicitly
 hidden to test this.
 
-**Style replacement.** Read `display.getStyle({ toolName: '*' })` directly.
-There is no nested `.global`. `setStyle` patches existing fields. To replace
-an override, pass `null` for that target first, then write its new fields.
+For the old **Remove from viewport** action, exclude the row through
+`scope.exclude`. Reapply the presentation's list on every source change.
+See [two CT panes and a replacement PET](./6-display-layer.md#hide-a-row-or-remove-it-from-one-presentation).
+Changing the eye or excluding a target leaves the data intact.
+
+### Replace a style or initialize an eye
+
+Choose the level explicitly. Use `annotation.getDefaultStyle()` for
+the application default. Set tool and representation defaults with
+`annotation.setDefaultStyle('Length', style)` or
+`segmentation.setDefaultStyle('Labelmap', style)`. For one viewport use
+`view.setDefaultStyle({ toolName: 'Length' }, style)`. ToolGroup styles
+and collection colors no longer cascade.
+
+```ts
+function importHidden(record: ToolTypes.Annotation) {
+  return annotation.state.addAnnotation(record, { visible: false });
+}
+
+function replaceStroke(uid: string) {
+  const item = annotation.get(uid);
+  if (!item) return false;
+  return batch(() => {
+    item.display.resetStyle();
+    item.display.setStyle({ color: 'gold' });
+  }).ok;
+}
+```
+
+For an additive patch, omit the reset. Direct writes to stored
+`annotation.isVisible`, `annotation.isLocked` or `segment.locked` throw
+in strict mode. Use the live handle's `lock()` or `unlock()`. Use
+`item.display.setVisible(false)` for all inheriting panes or
+`item.display.forViewport(viewport).setVisible(false)` for one.
+A local `resetVisibility()` resumes the latest shared choice.
+An optional lookup before import would silently miss the change.
 
 ## Delete, restore or close a study
 
@@ -246,7 +331,7 @@ function closeReading(collectionId: string) {
 
 Use `unload` when the data's lifetime ends. It removes that reading from
 all panes, including protected data. It also retires dependent history.
-An unrelated reading keeps its Undo and Redo. Use `view.setVisible` to
+An unrelated reading keeps its Undo and Redo. Use `item.display.forViewport(viewport).setVisible(false)` to
 hide a drawing in one pane. Never use unload as a fallback for a refused
 user edit.
 
@@ -306,16 +391,20 @@ const colors = new Map<number, Types.RGB>([[1, [225, 98, 60]]]);
 function applyColors(segmentationIds: string[]) {
   for (const segmentationId of segmentationIds) {
     for (const [segmentIndex, color] of colors) {
-      segmentation.updateSegment({ segmentationId, segmentIndex }, { color });
+      segmentation.updateSegment({ segmentationId, segmentIndex }, { color }, { recordHistory: true });
     }
   }
 }
 ```
 
-A segmentation stores its own colors. Changing `colors` has no effect
-until you call `applyColors` again for the editable segmentations. Use
-`view.setStyle({ segmentationId, segmentIndex }, { color })` for a pane
-override. Clear it with `null` to follow the stored color.
+An application owns its palette. Applying it to the data changes the
+stored color and can be recorded in history. SEG export reads the stored
+color, with a palette fallback, independently of viewport and selection.
+For a screen-only override, get the segment with
+`segmentation.get(id)?.segment(index)`, then call
+`segment.display.forViewport(viewport).setStyle({ color })`.
+Use `resetStyle('color')` at the same level to inherit again.
+A temporary `setHighlight` does not affect the stored or exported color.
 
 ## Work with projected contours
 
@@ -337,7 +426,7 @@ observes subsequent completions too. Dispose it on viewport replacement.
 function watchContours(viewport: Types.IViewport, segmentationId: string,
   refresh: () => void, completed: (failedSegmentIndices?: number[]) => void) {
   const { SEGMENTATION_RENDERED, SEGMENTATION_CONTOUR_CUTS_COMPLETED } = Enums.Events;
-  const stop = display.forViewport(viewport).subscribe(refresh);
+  const stop = context.forViewport(viewport).subscribe(refresh);
   function samePane(detail: ToolTypes.EventTypes.SegmentationRenderedEventDetail |
     ToolTypes.EventTypes.SegmentationContourCutsCompletedEventDetail) {
     return detail.viewportId === viewport.id &&
@@ -394,6 +483,37 @@ A viewport with no cutting planes gives an empty map. The builder returns
 an empty array when there are no matching cuts. The source and its current
 representation stay unchanged.
 
+## Choose a mask grid for conversion
+
+A conversion can use the segmentation's source geometry even when another
+series is the primary image in a fusion. Use `{ viewport }` to resolve
+the current dimension group. To create a mask on a particular reference,
+supply a loaded volume or the ordered frames explicitly. Use the same
+`polySeg` import as in the previous example.
+
+```ts
+async function rasterizeOnCT(segmentationId: string, volumeId: string) {
+  const mask = await polySeg.computeLabelmapData(segmentationId, {
+    reference: { volumeId },
+  });
+  if (!mask) return; // The source changed during conversion.
+  return mask;
+}
+```
+
+For irregular acquisitions use `reference: { imageIds }`. The result refers
+to cached mask data. Display choices stay independent of this calculation.
+Use the segment ID from the conversion event to identify a failed segment.
+Check `detail.error` on `WEB_WORKER_PROGRESS` and handle a rejected promise
+even when earlier segments succeeded. A missing label produces empty geometry.
+
+## Read surface coordinates without copying
+
+`Types.SurfaceData.points` accepts a plain array, `Float32Array` or
+`Float64Array`. Connectivity in `polys` can also be a `Uint32Array`.
+When iterating, accept `ArrayLike<number>` in your helper. If your code
+needs to push or splice, make a private copy with `Array.from` first.
+
 ## Try the example viewer
 
 In the Cornerstone3D checkout, `packages/codemods/test/viewer` contains
@@ -414,4 +534,3 @@ without revealing a hidden sibling, a hidden Length remains in the export,
 and the protected import survives Undo and a user delete. Closing that
 import explicitly releases it. A 5.x lock alone allowed code to delete
 the prior record. The migrated viewer makes that lifetime choice explicit.
-

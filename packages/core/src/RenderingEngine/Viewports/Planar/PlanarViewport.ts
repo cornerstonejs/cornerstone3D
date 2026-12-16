@@ -1,3 +1,4 @@
+import { type CropPlane, updatePlanarCrop } from './planarCrop';
 import { watchCanvas } from '../../helpers/canvasRecovery';
 import type { VOILUTState } from '../../../types';
 import {
@@ -6,7 +7,11 @@ import {
 } from '../../helpers/planarImageRendering';
 import { vec3 } from 'gl-matrix';
 import vtkRenderer from '@kitware/vtk.js/Rendering/Core/Renderer';
-import { getEffectiveRenderBackend, isWebGLUnavailable } from '../../../init';
+import {
+  getEffectiveRenderBackend,
+  isWebGLUnavailable,
+  validateTextureMode,
+} from '../../../init';
 import {
   Events,
   MetadataModules,
@@ -56,7 +61,6 @@ import { deepEqual } from '../../../utilities/deepEqual';
 import imageIdToURI from '../../../utilities/imageIdToURI';
 import { getImageDataMetadata } from '../../../utilities/getImageDataMetadata';
 import { getNormalizedAspectRatio } from '../../../utilities/getNormalizedAspectRatio';
-import { displaySetRegistry } from '@cornerstonejs/metadata';
 import { indexStackDimensionGroups } from '../../../utilities/getViewportDimensionGroup';
 import triggerEvent from '../../../utilities/triggerEvent';
 import eventTarget from '../../../eventTarget';
@@ -89,6 +93,8 @@ import {
 } from '../viewReferenceCompatibility';
 import {
   displaySetShapeError,
+  labelmapDescriptor,
+  registerTemporaryDisplaySet,
   getVolumeOrImageDisplaySet,
   isImageDisplaySet,
 } from '../displaySetAccess';
@@ -448,6 +454,29 @@ function hasSameMountInputs(
   );
 }
 
+// A derived slice may have no registry entry or cached image. Carry its
+// mount through getDisplaySets without serializing pixels or vtk objects.
+const localImage = Symbol('localImage');
+type OverlayOptions = PlanarMountOptions & {
+  [localImage]?: { id: string; descriptor: PlanarDisplaySetDescriptor };
+};
+
+function overlayDescriptor(displaySetId: string, options: OverlayOptions) {
+  const image = options[localImage];
+  if (!image && !options.segmentationOverlay) return;
+  if (options.role !== 'overlay') {
+    throw new Error(
+      'A segmentation overlay cannot replace the source display set'
+    );
+  }
+  if (image) {
+    if (image.id !== displaySetId)
+      throw new Error('A derived image belongs to a different display set');
+    return image.descriptor;
+  }
+  return labelmapDescriptor(options.volumeId, options.segmentationOverlay);
+}
+
 /**
  * What `loadPlanarData` takes beside the options of the mount.
  */
@@ -542,7 +571,7 @@ class PlanarViewport extends BaseViewport<
   /** True while `applyInitialViewReference` runs. */
   private stagesInitialViewReference = false;
   private cpuCanvas?: HTMLCanvasElement;
-  private renderImageObjectDisplaySetId?: string;
+  private temporaryImage?: ReturnType<typeof registerTemporaryDisplaySet>;
   private resolvedViewCache?: ResolvedViewCache;
   private resolvedViewCacheRevision = 0;
   // Canvas CSS dimensions, cached to avoid a forced layout reflow on every
@@ -587,7 +616,7 @@ class PlanarViewport extends BaseViewport<
    * `addImages` mounted, so an older replacement that loads after a newer
    * one binds nothing.
    */
-  private readonly overlayImageRequests = new Map<string, number>();
+  private readonly overlayImageRequests = new Map<string, symbol>();
   /**
    * The slab that a mounted binding draws while its display set waits for a
    * remount to the render mode of a new slab (`setAppearanceState`).
@@ -798,8 +827,6 @@ class PlanarViewport extends BaseViewport<
         },
         markRendered: () => {
           this.drewOutsideEngine = true;
-          this.setRendered();
-          return this.viewportStatus;
         },
         activateRenderMode: (renderMode: PlanarEffectiveRenderMode) => {
           this.renderContext.renderPath.renderMode = renderMode;
@@ -877,6 +904,10 @@ class PlanarViewport extends BaseViewport<
   async setDisplaySets(
     ...entries: Array<{ displaySetId: string; options?: PlanarMountOptions }>
   ): Promise<void> {
+    for (const { options } of entries) {
+      validateTextureMode(options?.textureMode);
+      resolveSlabThickness(options?.appearance?.slabThickness);
+    }
     await this.mountDisplaySets(entries);
   }
 
@@ -937,7 +968,12 @@ class PlanarViewport extends BaseViewport<
 
       for (const index of getSourceFirstOrder(mounts.length, sourceIndex)) {
         const { displaySetId, options } = mounts[index];
-        const load = await this.loadPlanarData(displaySetId, options);
+        const load = await this.loadPlanarData(displaySetId, options, {
+          descriptor: overlayDescriptor(
+            displaySetId,
+            entries[index].options ?? options
+          ),
+        });
 
         if (isStale()) {
           return;
@@ -1015,7 +1051,14 @@ class PlanarViewport extends BaseViewport<
     displaySetId: string,
     options: PlanarMountOptions = {}
   ): Promise<void> {
-    return this.queueAddDisplaySet(async (isSuperseded) => {
+    validateTextureMode(options.textureMode);
+    const descriptor = overlayDescriptor(displaySetId, options);
+    return this.queueAddDisplaySet(displaySetId, async (isSuperseded) => {
+      if (descriptor && this.bindings.get(displaySetId)?.role === 'source') {
+        throw new Error(
+          'A segmentation overlay cannot replace the source display set'
+        );
+      }
       const added = await this.addDisplaySetInternal(
         displaySetId,
         {
@@ -1023,7 +1066,9 @@ class PlanarViewport extends BaseViewport<
           role: this.resolveAddRole(displaySetId, options.role),
         },
         undefined,
-        isSuperseded
+        isSuperseded,
+        false,
+        descriptor
       );
 
       this.clearResolvedViewCache();
@@ -1056,7 +1101,8 @@ class PlanarViewport extends BaseViewport<
     options: PlanarMountOptions = {},
     loaded?: PlanarDataLoad,
     shouldIgnore?: () => boolean,
-    deferRender = false
+    deferRender = false,
+    descriptor?: PlanarDisplaySetDescriptor
   ): Promise<boolean> {
     warnOfMountMode(options);
 
@@ -1068,8 +1114,9 @@ class PlanarViewport extends BaseViewport<
     const planarLoad = await this.loadPlanarData(
       displaySetId,
       resolvedOptions,
-      { loaded }
+      { loaded, descriptor }
     );
+    if (shouldIgnore?.() || this.isDestroyed) return false;
     const { dataSet, data, resolvedOrientation, selectedPath } = loaded
       ? withBestCachedImage(planarLoad)
       : planarLoad;
@@ -1083,7 +1130,8 @@ class PlanarViewport extends BaseViewport<
     if (!onVolumePath) {
       indexStackDimensionGroups(
         data.imageIds,
-        displaySetRegistry.get(displaySetId)?.imageIds
+        dataSet.imageIds,
+        getVolumeOrImageDisplaySet(displaySetId)?.imageIds
       );
     }
     const previousMount = this.mountedDisplaySets.get(displaySetId);
@@ -1094,12 +1142,13 @@ class PlanarViewport extends BaseViewport<
     );
     let added = false;
 
-    this.mountedDisplaySets.set(displaySetId, {
+    const candidate = {
       descriptor: dataSet,
       onVolumePath,
       requestedVolumeId: resolvedOptions.volumeId,
       options: getMountedOptions(resolvedOptions, onVolumePath, data.volumeId),
-    });
+    };
+    this.mountedDisplaySets.set(displaySetId, candidate);
     this.volumeMoves.delete(displaySetId);
     this.warnedOfNoVolume.delete(displaySetId);
     this.pendingInitialViewReference =
@@ -1121,7 +1170,11 @@ class PlanarViewport extends BaseViewport<
     } finally {
       this.pendingInitialViewReference = undefined;
 
-      if (!added) {
+      if (
+        !added &&
+        this.mountedDisplaySets.get(displaySetId) === candidate &&
+        !this.isDestroyed
+      ) {
         restoreAppearance();
         this.restoreMountedDisplaySet(displaySetId, previousMount);
       }
@@ -1158,6 +1211,18 @@ class PlanarViewport extends BaseViewport<
    * first draw and its first NEW_IMAGE are of that view.
    */
   protected override beforeFirstViewState(displaySetId: string): void {
+    // An image added after a segmentation takes a position beneath it. Update
+    // the depth of existing masks before drawing the new combination.
+    if (
+      this.getDisplaySetRole(displaySetId) === 'overlay' &&
+      !this.isSegmentationOverlayBinding(displaySetId)
+    ) {
+      for (const [id, binding] of this.bindings) {
+        if (this.isSegmentationOverlayBinding(id)) {
+          binding.applyViewState(this.viewState);
+        }
+      }
+    }
     const pending = this.pendingInitialViewReference;
 
     if (pending?.displaySetId !== displaySetId) {
@@ -1218,19 +1283,33 @@ class PlanarViewport extends BaseViewport<
    * images to the volume after its mount: `getRenderPlan()` says how each is
    * drawn now. A copy shows the same picture either way.
    */
-  override getDisplaySets(): Array<{
+  override getDisplaySets(options?: { includeSegmentations?: boolean }): Array<{
     displaySetId: string;
     options: PlanarMountOptions;
   }> {
-    return Array.from(this.bindings.entries()).map(
-      ([displaySetId, binding]) => ({
-        displaySetId,
-        options: {
-          ...(this.mountedDisplaySets.get(displaySetId)?.options ?? {}),
-          role: binding.role,
-        },
-      })
-    );
+    return this.displaySetBindings(options).map(([displaySetId, binding]) => {
+      const mounted = this.mountedDisplaySets.get(displaySetId);
+      const snapshot: OverlayOptions = {
+        ...mounted?.options,
+        role: binding.role,
+      };
+      const descriptor = mounted?.descriptor;
+      if (binding.role === 'overlay' && descriptor) {
+        if (descriptor.image) {
+          // A scroll changes the current image, not the identity or public
+          // options of its display set. Keep live data out of comparisons.
+          Object.defineProperty(snapshot, localImage, {
+            value: { id: displaySetId, descriptor },
+          });
+        } else if (
+          descriptor.reference?.kind === 'segmentation' &&
+          snapshot.volumeId
+        ) {
+          snapshot.segmentationOverlay = { ...descriptor.reference };
+        }
+      }
+      return { displaySetId, options: snapshot };
+    });
   }
 
   /**
@@ -1356,7 +1435,6 @@ class PlanarViewport extends BaseViewport<
     this.mountedDisplaySets.delete(displaySetId);
     this.volumeMoves.delete(displaySetId);
     this.warnedOfNoVolume.delete(displaySetId);
-    this.overlayImageRequests.delete(displaySetId);
     this.lastRenderPathErrorByDisplaySetId.delete(displaySetId);
     this.renderPlanReasonByDisplaySetId.delete(displaySetId);
     this.renderPlanByDisplaySetId.delete(displaySetId);
@@ -1464,26 +1542,19 @@ class PlanarViewport extends BaseViewport<
    * Renders a single image object by setting it as a one-image stack.
    */
   renderImageObject(image: IImage): Promise<void> {
-    const displaySetId = `image-object:${this.id}:${imageIdToURI(image.imageId)}`;
-
-    if (
-      this.renderImageObjectDisplaySetId &&
-      this.renderImageObjectDisplaySetId !== displaySetId
-    ) {
-      displaySetRegistry.remove(this.renderImageObjectDisplaySetId);
-    }
-
-    this.renderImageObjectDisplaySetId = displaySetId;
-    displaySetRegistry.add(displaySetId, {
-      image,
-      imageIds: [image.imageId],
-    });
-
+    this.temporaryImage?.release();
+    const registration = registerTemporaryDisplaySet(
+      `image-object:${this.id}:${imageIdToURI(image.imageId)}`,
+      { image, imageIds: [image.imageId] }
+    );
+    this.temporaryImage = registration;
     return this.setDisplaySets({
-      displaySetId,
-      options: {
-        orientation: this.resolveRequestedOrientation(),
-      },
+      displaySetId: registration.id,
+      options: { orientation: this.resolveRequestedOrientation() },
+    }).catch((error) => {
+      registration.release();
+      if (this.temporaryImage === registration) this.temporaryImage = undefined;
+      throw error;
     });
   }
 
@@ -1601,67 +1672,65 @@ class PlanarViewport extends BaseViewport<
       return;
     }
 
-    for (const stackInput of stackInputs) {
-      const image = this.resolveStackInputImage(stackInput);
-
-      if (!image) {
-        continue;
-      }
-
-      const reference = this.resolveOverlayReference(stackInput, image);
-      const displaySetId = this.resolveOverlayDisplaySetId(
-        stackInput,
-        image,
-        reference
-      );
-      const replacesImage = this.bindings.has(displaySetId);
-
-      displaySetRegistry.add(displaySetId, {
-        image,
-        imageData: stackInput.imageData,
-        imageIds: [stackInput.imageId],
-        reference,
-        useWorldCoordinateImageData:
-          stackInput.useWorldCoordinateImageData === true,
-      });
-
-      if (replacesImage) {
-        const request = (this.overlayImageRequests.get(displaySetId) ?? 0) + 1;
-
-        this.overlayImageRequests.set(displaySetId, request);
-
-        const replaced = await this.addDisplaySetInternal(
-          displaySetId,
-          { role: 'overlay' },
-          undefined,
-          () => this.overlayImageRequests.get(displaySetId) !== request,
-          // The labelmap callback styles the replacement before the final
-          // draw. Avoid showing an intermediate unstyled segmentation.
-          reference?.kind === 'segmentation'
+    // Capture the descriptors before queueing. A representation UID can
+    // legitimately refer to different slices in two viewports.
+    await Promise.all(
+      stackInputs.map((stackInput) => {
+        const image = this.resolveStackInputImage(stackInput);
+        if (!image) return;
+        const reference = {
+          ...this.resolveOverlayReference(stackInput, image),
+        };
+        const displaySetId = this.resolveOverlayDisplaySetId(
+          stackInput,
+          image,
+          reference
         );
-
-        this.clearResolvedViewCache();
-
-        if (!replaced) {
-          continue;
-        }
-      } else {
-        await this.addDisplaySet(displaySetId, {
-          role: 'overlay',
+        const { imageId, callback } = stackInput;
+        const descriptor: PlanarDisplaySetDescriptor = {
+          image,
+          imageData:
+            stackInput.imageData as PlanarDisplaySetDescriptor['imageData'],
+          imageIds: [imageId],
+          reference,
+          useWorldCoordinateImageData:
+            stackInput.useWorldCoordinateImageData === true,
+        };
+        const request = Symbol();
+        this.overlayImageRequests.set(displaySetId, request);
+        return this.queueAddDisplaySet(displaySetId, async (superseded) => {
+          const stale = () =>
+            superseded() ||
+            this.overlayImageRequests.get(displaySetId) !== request;
+          if (stale()) return;
+          const existing = this.bindings.get(displaySetId);
+          if (existing?.role === 'source')
+            throw new Error(
+              'An image overlay cannot replace the source display set'
+            );
+          const added = await this.addDisplaySetInternal(
+            displaySetId,
+            { role: 'overlay' },
+            undefined,
+            stale,
+            // The callback styles a replacement before its first draw.
+            !!existing && reference.kind === 'segmentation',
+            descriptor
+          );
+          if (!added || stale()) return;
+          const actorEntry =
+            this.mountedData.getActorForDisplaySetId(displaySetId);
+          if (callback && actorEntry)
+            callback({ imageActor: actorEntry.actor as never, imageId });
+          if (!existing && !stale())
+            this.triggerDisplaySetsChanged([displaySetId]);
+        }).finally(() => {
+          if (this.overlayImageRequests.get(displaySetId) === request)
+            this.overlayImageRequests.delete(displaySetId);
         });
-      }
-
-      const actorEntry = this.mountedData.getActorForDisplaySetId(displaySetId);
-
-      if (stackInput.callback && actorEntry) {
-        stackInput.callback({
-          imageActor: actorEntry.actor as never,
-          imageId: stackInput.imageId,
-        });
-      }
-    }
-
-    this.render();
+      })
+    );
+    if (!this.isDestroyed) this.render();
   }
 
   /**
@@ -2157,9 +2226,17 @@ class PlanarViewport extends BaseViewport<
       this.remountRenderHolds += 1;
     }
 
+    const normalized = this.normalizeViewState(next);
+    // A restore may reapply identical coordinates. Still update the bindings
+    // and draw, but avoid a second navigation event or a synchronizer loop.
+    const changed =
+      startsVolumeMove ||
+      Object.keys(viewStatePatch).some(
+        (key) => !deepEqual(this.viewState[key], normalized[key])
+      );
     this.clearResolvedViewCache();
-    this.viewState = this.normalizeViewState(next);
-    this.modified(previousCamera);
+    this.viewState = normalized;
+    this.modified(changed ? previousCamera : undefined);
 
     if (startsVolumeMove) {
       this.startRequestedVolumeMoves();
@@ -2259,6 +2336,12 @@ class PlanarViewport extends BaseViewport<
     displaySetIdOrProps: string | Partial<PlanarDisplaySetAppearance>,
     maybeProps?: Partial<PlanarDisplaySetAppearance>
   ): void {
+    resolveSlabThickness(
+      (typeof displaySetIdOrProps === 'string'
+        ? maybeProps
+        : displaySetIdOrProps
+      )?.slabThickness
+    );
     this.clearResolvedViewCache();
 
     if (typeof displaySetIdOrProps === 'string') {
@@ -3726,8 +3809,7 @@ class PlanarViewport extends BaseViewport<
 
     const drawnByBindings = this.renderBindings();
 
-    // A CPU draw emits IMAGE_RENDERED synchronously. Its listener can
-    // disable this viewport and release the renderer before the draw returns.
+    // A render path can disable this viewport in a synchronous listener.
     if (this.isDestroyed) {
       return;
     }
@@ -3738,13 +3820,21 @@ class PlanarViewport extends BaseViewport<
       this.requestRenderingEngineRender();
     }
 
-    // A CPU path draws here and fires IMAGE_RENDERED itself; the engine does
-    // not draw this frame, so the viewport reports the fidelity
-    // (FIDELITY-EVENT-7). A VTK path draws in the engine, which reports.
+    // The CPU draws synchronously. IMAGE_RENDERED listeners must see the
+    // finished frame, including overlays and postprocessing, once per draw.
     if (this.drewOutsideEngine) {
       this.drewOutsideEngine = false;
       this.applyCpuSharpeningSmoothing();
-      this.notifyFidelityStateChanged();
+      this.setRendered();
+      triggerEvent(this.element, Events.IMAGE_RENDERED, {
+        element: this.element,
+        viewportId: this.id,
+        renderingEngineId: this.renderingEngineId,
+        viewportStatus: this.viewportStatus,
+      });
+      if (!this.isDestroyed) {
+        this.notifyFidelityStateChanged();
+      }
     }
   }
 
@@ -3867,11 +3957,9 @@ class PlanarViewport extends BaseViewport<
       this.endGpuSlabHold(displaySetId)
     );
     this.clearResolvedViewCache();
-    if (this.renderImageObjectDisplaySetId) {
-      displaySetRegistry.remove(this.renderImageObjectDisplaySetId);
-      this.renderImageObjectDisplaySetId = undefined;
-    }
-
+    this.overlayImageRequests.clear();
+    this.temporaryImage?.release();
+    this.temporaryImage = undefined;
     this.cpuCanvas?.remove();
     this.cpuCanvas = undefined;
     this.renderContext.vtk.canvas.classList.add(CANVAS_CSS_CLASS);
@@ -3892,11 +3980,35 @@ class PlanarViewport extends BaseViewport<
     }
   }
 
+  private disjointCrop?: readonly CropPlane[];
+
+  /** @internal Show the source inside a world box and labelmaps outside it. */
+  setDisjointCrop(planes?: readonly CropPlane[]): void {
+    if (planes && planes.length !== 6)
+      throw new RangeError('A crop box needs six planes');
+    this.disjointCrop = planes;
+    if (!planes)
+      updatePlanarCrop(
+        this,
+        this.renderContext.cpu.canvas,
+        this.getCurrentCanvasDimensions()
+      );
+    this.render();
+  }
+
   protected override renderBindings(): boolean {
     if (this.isDestroyed) {
       return false;
     }
 
+    if (this.disjointCrop) {
+      updatePlanarCrop(
+        this,
+        this.renderContext.cpu.canvas,
+        this.getCurrentCanvasDimensions(),
+        this.disjointCrop
+      );
+    }
     let renderedByAdapter = false;
     const sourceBinding = this.getCurrentBinding();
     const renderBinding = (
@@ -4576,7 +4688,8 @@ class PlanarViewport extends BaseViewport<
       preferAcquiredFrames: options.role === 'source',
       slabThickness: appearance?.slabThickness,
       blendMode: appearance?.blendMode,
-      sliceFirst: options.sliceFirst,
+      textureMode: options.textureMode,
+      renderingEngineId: this.renderingEngineId,
       role: options.role,
       holdsGpuSlab: this.gpuSlabHolds.has(displaySetId),
     };
@@ -4935,12 +5048,9 @@ class PlanarViewport extends BaseViewport<
   }
 
   /**
-   * Decides the render path of a display set and loads its data. On the
-   * volume path the choice between the volume modes runs once more after the
-   * load: the data provider may create and cache the volume during the load,
-   * and slice first needs the cached volume to accept a data set. Both volume
-   * modes take the same payload, so only its render mode changes. With slice
-   * first off that second choice ends at the configuration check.
+   * Choose a render path and load the data. A provider can create the
+   * cached volume during loading. Check its pixel type and dimensions
+   * again before selecting the texture. Both renderers use the same data.
    *
    * With `context.loaded`, what this gave for the display set before
    * `setDisplaySets` removed the shown display sets, it gives that again
@@ -4997,7 +5107,8 @@ class PlanarViewport extends BaseViewport<
     };
 
     const renderBackend = getEffectiveRenderBackend(
-      decisionOptions.renderBackend
+      decisionOptions.renderBackend,
+      this.renderingEngineId
     );
 
     if (
@@ -5322,7 +5433,7 @@ class PlanarViewport extends BaseViewport<
     stackInput: IStackInput,
     image: IImage
   ): ViewportDataReference {
-    const reference = stackInput.reference as ViewportDataReference | undefined;
+    const reference = stackInput.reference;
 
     if (reference && typeof reference.kind === 'string') {
       return reference;
@@ -5916,6 +6027,7 @@ function getMountedOptions(
   const mounted: PlanarMountOptions = { ...options };
 
   delete mounted.appearance;
+  delete mounted.segmentationOverlay;
   delete mounted.volumeId;
 
   if (onVolumePath && volumeId) {

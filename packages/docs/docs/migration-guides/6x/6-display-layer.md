@@ -11,13 +11,13 @@ Cornerstone chooses compatible viewports as their contents change.
 
 ```ts
 import {
-  annotation, batch, collections, display, Enums, hotkeys,
+  annotation, batch, collections, context, display, Enums, hotkeys,
   init as initTools, segmentation, setReadOnly, unload,
 } from '@cornerstonejs/tools';
-import { utilities } from '@cornerstonejs/core';
+import { utilities, type Types as CoreTypes } from '@cornerstonejs/core';
 
-const left = display.forViewport(leftViewport);
-const right = display.forViewport(rightViewport);
+const left = context.forViewport(leftViewport);
+const right = context.forViewport(rightViewport);
 const liver = { segmentationId: 'liver' };
 const lesion = { ...liver, segmentIndex: 2 };
 
@@ -32,8 +32,12 @@ segmentation.addSegmentations([{
   },
 }]);
 
-right.setVisible(lesion, false);
-left.setStyle('Labelmap', { fillAlpha: 0.35 });
+const liverHandle = segmentation.get(liver.segmentationId);
+const lesionHandle = liverHandle?.segment(2);
+if (!liverHandle || !lesionHandle) throw new Error('Mask import failed');
+
+lesionHandle.display.forViewport(rightViewport).setVisible(false);
+left.setDefaultStyle('Labelmap', { fillAlpha: 0.35 });
 ```
 
 The stored data still includes segment 2. Its eye is closed on the right.
@@ -43,8 +47,10 @@ two live viewports. Each example shows a separate choice an app can make.
 | Task | Start here |
 | --- | --- |
 | Count or export all stored annotations that match a query | `annotation.state.getAnnotations(query)` |
-| Offer an action on the active viewport | `display.forViewport(viewport)` |
-| Set a shared eye, style or representation | `display` |
+| Offer an action on the active viewport | `context.forViewport(viewport)` |
+| Set a shared eye, style or representation | `item.display` |
+| Change this item in one viewport | `item.display.forViewport(viewport)` |
+| Register a scope key or inspect a record without a viewport | `display` |
 | Lock or edit the data | `annotation.get(uid)` or `segmentation.get(id)` for locks, the state and segmentation functions for data edits |
 | Upgrade from 5.x | [Changed behavior and replacement calls](./7-display-migration.md) |
 
@@ -198,6 +204,40 @@ Register keys before using or restoring their settings. Keep resolvers
 synchronous and free of side effects. The returned functions unregister
 the keys when the app no longer uses them.
 
+### Hide a row or remove it from one presentation
+
+A hidden item stays in the list with a closed eye. Removing it from a
+presentation also excludes it from drawing, picking and editing.
+For example, two viewports can show the same CT. The reader can remove a
+mask on the left and keep it on the right.
+
+```ts
+// These keys identify saved layouts in this app. The two CTs have distinct keys.
+const removals = new Map<string, Set<string>>();
+
+function applyRemovals(viewport: CoreTypes.IViewport, presentation: string) {
+  const exclude = Array.from(removals.get(presentation) ?? [],
+    segmentationId => ({ segmentationId }));
+  context.forViewport(viewport).configure({ scope: { exclude } });
+}
+
+removals.set('left-ct', new Set(['liver']));
+applyRemovals(leftViewport, 'left-ct');
+applyRemovals(rightViewport, 'right-ct');
+
+// When PET replaces the left CT, apply PET's list, even when it is empty.
+applyRemovals(leftViewport, 'left-pet');
+```
+
+`exclude` replaces the list. Pass `[]` to clear it. Other scope rules still
+apply. A target can specify an annotation, a segmentation or a segment.
+Removing a segmentation excludes its segments and their contours.
+The setting belongs to this live viewport until the app replaces it or
+restores a snapshot. A new CT viewport starts with the normal rules.
+Removing the selected segmentation clears the brush target. Allowing
+it back does not select it. A closed eye alone preserves the selection
+and blocks painting while hidden.
+
 ## One collection is enough for most applications
 
 Every stored finding belongs to one collection. A new pane starts with
@@ -241,34 +281,44 @@ left.configure({ collections: { alice: 'edit', bob: 'edit' }, drawTo: 'alice' })
 
 ## Add the data once
 
-A compatible planar viewport automatically considers registered
-segmentations. The active segmentation belongs to the pane. Its active
-segment belongs to the segmentation, so another pane selecting the same
-segmentation also sees segment 2 selected.
+A compatible viewport shows registered segmentations automatically.
+**Select an edit target explicitly**, even when only one segmentation is
+available. The active segmentation belongs to the viewport. The segment
+index belongs to the segmentation. Two viewports editing the same mask
+share that index. To clear the target, pass
+`{ activeSegmentationId: undefined }`. Omitting the key keeps the choice.
+An unavailable target never redirects a brush stroke to another mask.
 
 ```ts
 left.configure({ activeSegmentationId: 'liver' });
 segmentation.segmentIndex.setActiveSegmentIndex('liver', 2);
-left.setRepresentation(liver, 'Labelmap');
-left.setStyle(lesion, { color: [225, 98, 60] });
-left.setStyle({ toolName: 'Length' }, { color: 'cyan', lineWidth: 2 });
-display.setStyle({ collectionId: 'alice' }, { lineDash: '4,4' });
-left.setHighlight(lesion, { fillAlpha: 0.8 });
-left.setHighlight(lesion, null);
+const leftMask = liverHandle.display.forViewport(leftViewport);
+const leftLesion = lesionHandle.display.forViewport(leftViewport);
+leftMask.setRepresentation('Labelmap');
+leftLesion.setStyle({ color: [225, 98, 60] });
+left.setDefaultStyle({ toolName: 'Length' }, { color: 'cyan', lineWidth: 2 });
+leftLesion.setHighlight({ fillAlpha: 0.8 });
+leftLesion.setHighlight(null);
 ```
 
-A collection can contain annotations and segmentations. Each member
-inherits only the fields its renderer uses. Here `lineDash` styles
-Alice's drawings. A collection `color` can style both families. Use
-a CSS color name, hex, RGB or HSL string, or a numeric RGB or RGBA
-array with channels from 0 to 255. Use `left.getSegmentColor(lesion)`
-for a panel swatch that follows the current representation.
+A brush edits its selected segmentation in world coordinates. The tools
+check the phase, edit permissions, target grid and affected segments.
+The renderer can reslice those pixels in another plane. A change of
+texture mode, slab depth or rendering backend does not change the edit
+target. A segment picker uses visible candidates in the originating
+viewport. The brush still respects locks on the data it would overwrite.
+
+Use a CSS color name, hex, RGB or HSL string, or a numeric RGB or RGBA
+array with channels from 0 to 255. Use `leftLesion.getColor()` for a
+panel swatch that follows the representation. A temporary highlight
+changes only rendering. Clear it with `setHighlight(null)`.
 
 **One representation per segmentation per viewport.** In 5.x you could
 attach a labelmap and a contour of the same segmentation to one pane.
-`setRepresentation(liver, 'Contour')` switches from the mask to the
+`leftMask.setRepresentation('Contour')` switches from the mask to the
 contour in that pane. Use labelmap fill and outline for a filled mask
 with a border, or two panes to compare distinct representations.
+Use `leftMask.resetRepresentation()` to follow the shared choice again.
 The data must be available or computable by the installed conversion
 add-on. Edit the source representation. A derived surface cannot be painted.
 
@@ -280,7 +330,7 @@ A 3D pane has no slice on which to draw contour lines. Use
 active labelmap or contour.
 
 ```ts
-left.setStyle('Labelmap', {
+left.setDefaultStyle('Labelmap', {
   renderFill: true,
   renderOutline: true,
   smoothEdges: true,
@@ -288,12 +338,13 @@ left.setStyle('Labelmap', {
 ```
 
 `smoothEdges` changes the rendered boundary only. The default is off.
-Like `useSliceRendering` and `blendMode`, it applies to a whole
-labelmap layer. Use `Types.DisplayStyle<'Labelmap'>` for a reusable
-typed patch. Use `Types.DisplayStyle<Types.AnnotationTarget>` for
-annotation overrides. The planar renderer uses a
-slice for this option. The stored labels, exported mask and statistics
-remain unchanged.
+The library chooses how to render the whole layer automatically.
+Remove `useSliceRendering` from old configuration and styles. Use
+`viewport.getRenderPlan()` to diagnose the selected renderer.
+`smoothEdges` and `blendMode` apply to the whole labelmap. Use
+`Types.DisplayStyle<'Labelmap'>` and `Types.DisplayStyle<Types.AnnotationTarget>`
+from the **tools** package for typed patches. The stored labels, exported
+mask and statistics remain unchanged.
 
 Use `segmentation.addSegment` for a row and `segmentation.updateSegment`
 for the stored label or color. A selected index need not have pixels yet.
@@ -446,30 +497,42 @@ may change the image source or orientation.
 
 ## Set defaults, save a layout and reset a pane
 
-Use `display` for shared presentation and a viewport binding for local
-changes. `configure` applies the options supplied in one call. Use the
-named setters for appearance. A style patch keeps the other fields.
-A local `null` in these setters clears that override. For example,
-`setVisible(lesion, true)` explicitly opens the local eye and
-`setVisible(lesion, null)` follows the shared eye again.
+Use defaults for present and future items. Tool groups manage
+interaction. Collections manage membership and access. Neither owns a
+color palette. Apply a particular item's eye, style or representation
+on its live handle.
 
 ```ts
-display.setStyle({ toolName: '*' }, { lineWidth: 2 });
-display.setVisible(lesion, true);
-right.setVisible(lesion, null);
-right.setStyle(liver, { fillAlpha: 0.4 }, 'Labelmap');
+annotation.setDefaultStyle({ lineWidth: 2 });
+annotation.setDefaultStyle('Length', { color: 'gold' });
+segmentation.setDefaultStyle('Labelmap', { fillAlpha: 0.3 });
 
-// A single action can update several panes.
-batch(() => {
-  left.setVisible(lesion, false);
-  right.setVisible(lesion, true);
-  right.setStyle('Labelmap', { fillAlpha: 0.2 });
+lesionHandle.display.setVisible(true);
+const rightLesion = lesionHandle.display.forViewport(rightViewport);
+rightLesion.resetVisibility();
+rightLesion.setStyle({ fillAlpha: 0.4 }, 'Labelmap');
+rightLesion.resetStyle('fillAlpha', 'Labelmap');
+
+// One presentation batch can change several viewports.
+const changed = batch(() => {
+  leftLesion.setVisible(false);
+  rightLesion.setVisible(true);
+  right.setDefaultStyle('Labelmap', { fillAlpha: 0.2 });
 });
+if (!changed.ok) console.warn(changed);
 
 const layout = right.snapshot();
 right.restore({});     // Reset this pane.
 right.restore(layout); // Replace its local choices.
 ```
+
+Each property resolves independently. A local item value wins over
+that item's shared value. A segment's stored color wins over broader
+segmentation and viewport defaults. A patch to opacity keeps color
+inheritance live. For annotations, `color` also supplies the text and
+interaction colors unless explicitly customized. Use `resetStyle()` to
+clear the item's overrides at this level, or name a field to clear just
+that field. An open child eye cannot bypass a closed parent or scope.
 
 `snapshot()` saves local presentation and the resolved scope.
 `snapshot('effective')` also includes shared presentation values.
@@ -480,7 +543,7 @@ pending previews. Apply current permissions after restoring a layout.
 A binding belongs to one enabled viewport instance. After disabling and
 recreating it, obtain a fresh binding and restore only the settings that
 should travel with the layout. If you have IDs, use
-`display.forViewport({ renderingEngineId, viewportId })`. Two engines
+`context.forViewport({ renderingEngineId, viewportId })`. Two engines
 can each have a pane with the same viewport ID. Pass both IDs to
 `getEnabledElementByIds` and `ToolGroupManager.getToolGroupForViewport`.
 
@@ -491,9 +554,7 @@ by a state query is the data. The handle exposes the actions for that
 object's lifetime, even if a future import reuses the ID.
 
 ```ts
-const liverHandle = segmentation.get(liver.segmentationId);
-const lesionHandle = liverHandle?.segment(2);
-if (lesionHandle && left.check('lock', lesion).allowed) {
+if (left.check('lock', lesion).allowed) {
   if (lesionHandle.isLocked) lesionHandle.unlock();
   else lesionHandle.lock();
 }
@@ -548,7 +609,7 @@ Listen for `Enums.Events.CHANGE_REFUSED` for the refusal reason.
 
 | Intent | Operation | Other panes and history |
 | --- | --- | --- |
-| Hide the drawings in one pane | `left.setVisible(liver, false)` | The row stays available. The data and history remain. |
+| Hide the drawings in one pane | `leftMask.setVisible(false)` | The row stays available. The data and history remain. |
 | Edit or delete | Use the data API with `{ viewport, recordHistory: true }` where supported | Checks locks and pane access. An undoable edit follows the data. |
 | End the lifetime of a loaded dataset | `unload({ segmentationId: 'liver' })` | Removes this segmentation, its owned data and related work everywhere, including protected data. |
 
@@ -584,7 +645,8 @@ They return true if anything moved and stop at a refusal.
 ## Preview without changing stored pixels
 
 The segmentation owns the preview for a phase. A matching reconstruction
-can show it even when the original pane is closed. The selected segmentation
+can show it even when the original pane is closed. A preview has separate
+rendering colors and never adds a synthetic segment to stored data. The selected segmentation
 and phase of the supplied viewport determine which preview you address.
 Stored pixels, measurements, exports and conversions see committed content.
 A preview can erase or paint a real segment numbered 255.

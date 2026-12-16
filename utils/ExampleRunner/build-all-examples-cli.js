@@ -143,7 +143,11 @@ if (options.fromRoot === true) {
 }
 
 if (configuration.examples) {
-  var filterExamples = [].concat(program.args).filter((i) => !!i);
+  const {
+    exampleName: resolveExample,
+    writeRedirects,
+  } = require('./example-aliases');
+  var filterExamples = program.args.filter(Boolean).map(resolveExample);
   var exampleCount = 0;
   var currentExamples;
 
@@ -211,6 +215,8 @@ if (configuration.examples) {
     validPath(rootPath)
   );
   shell.ShellString(exampleIndexHTML).to(path.join(distDir, 'index.html'));
+
+  writeRedirects(distDir, exampleNames);
 
   const exampleIndexMarkdown = buildExampleMarkdown(
     exampleNames,

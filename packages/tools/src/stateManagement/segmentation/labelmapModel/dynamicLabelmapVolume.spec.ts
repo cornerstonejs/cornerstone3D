@@ -1,6 +1,6 @@
 import { getPreview } from '../index';
 import { draftFor, renderImage } from '../../../display/draft';
-import { display, resetDisplay } from '../../../display';
+import { context, resetDisplay } from '../../../display';
 import {
   cache,
   displaySetRegistry,
@@ -154,6 +154,9 @@ describe('dynamic labelmap volume', () => {
       }) as unknown as Types.IViewport;
     const left = pane(10);
     const right = pane(20);
+    context
+      .forViewport(right)
+      .configure({ activeSegmentationId: segmentationId });
     const stack = {
       getCurrentImageId: () => 'ref:19:0',
     } as unknown as Types.IViewport;

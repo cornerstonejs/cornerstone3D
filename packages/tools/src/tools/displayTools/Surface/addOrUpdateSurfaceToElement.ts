@@ -13,8 +13,7 @@ import {
  * Shows a surface of a segmentation on a viewport, or updates the one that
  * the viewport shows. On a next 3D viewport the surface is a geometry display
  * set, and the promise resolves when it is mounted. On a next planar viewport
- * it is a prop of the vtk.js renderer of the viewport, clipped to the slice in
- * volume mode. Any other viewport shows no surface.
+ * it is a prop of the renderer, clipped to the current plane by default.
  *
  * @param viewport - The viewport.
  * @param surface - The surface, with its colour and its visibility.
@@ -26,7 +25,8 @@ async function addOrUpdateSurfaceToElement(
   viewport: Types.IViewport,
   surface: Types.ISurface,
   segmentationId: string,
-  geometryId: string = surface.id
+  geometryId: string = surface.id,
+  renderFullSurface = false
 ): Promise<void> {
   if (showsSurfacesAsDisplaySets(viewport)) {
     return addOrUpdateSurfaceDisplaySet(
@@ -41,7 +41,8 @@ async function addOrUpdateSurfaceToElement(
     addOrUpdateSurfaceSliceProp(
       viewport,
       surface,
-      getSurfaceRepresentationUID(segmentationId, surface.segmentIndex)
+      getSurfaceRepresentationUID(segmentationId, surface.segmentIndex),
+      renderFullSurface
     );
   }
 }

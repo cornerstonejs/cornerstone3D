@@ -1,3 +1,4 @@
+import { context } from '../src';
 import {
   displaySetRegistry,
   eventTarget,
@@ -49,8 +50,8 @@ it.each([false, true])(
 
     const first = pane('left', 10),
       second = pane('right', 20);
-    const left = display.forViewport(first),
-      right = display.forViewport(second);
+    const left = context.forViewport(first),
+      right = context.forViewport(second);
     const records = Array.from({ length: N }, (_, i) => {
       const set = i < 500 ? 0 : (i % 9) + 1;
       return {
@@ -121,11 +122,17 @@ it.each([false, true])(
     }, 5);
     const eye = measure(() => {
       on = !on;
-      display.setVisible(targets, on);
+      batch(() =>
+        targets.forEach(({ annotationUID }) =>
+          annotation.get(annotationUID).display.setVisible(on)
+        )
+      );
     }, 5);
     const loopEye = measure(() => {
       on = !on;
-      targets.forEach((t) => display.setVisible(t, on));
+      targets.forEach((t) =>
+        annotation.get(t.annotationUID).display.setVisible(on)
+      );
     }, 3);
     if (benchmark)
       console.log(

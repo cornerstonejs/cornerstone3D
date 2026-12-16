@@ -248,6 +248,11 @@ describe('Segmentation Tools:', () => {
                   },
                 },
               ]);
+              for (const pane of renderingEngine.getViewports()) {
+                csTools3d.context
+                  .forViewport(pane)
+                  .configure({ activeSegmentationId: segmentationId });
+              }
             });
         });
       });

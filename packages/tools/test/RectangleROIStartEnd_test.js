@@ -115,7 +115,7 @@ describe('Rectangle ROI StartEnd Tool:', () => {
       });
     };
 
-    element.addEventListener(Events.IMAGE_RENDERED, () => {
+    testUtils.onNextImageRendered(element, () => {
       // Inside the strip which is from 25-50 in slice 1, the middle slice of
       // 4 in view order (normal [0, 0, -1])
       // volumeURI_100_100_4_1_1_1_0

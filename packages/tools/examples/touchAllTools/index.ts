@@ -87,13 +87,8 @@ const volumeDisplaySetId = 'touchAllTools:volume';
 const stackDisplaySetId = 'touchAllTools:stack';
 
 setTitleAndDescription(
-  'Touch: All Tools',
-  'One page to exercise the touch interaction surface on a phone or tablet: ' +
-    'manipulation, all measurement tools, labelmap brushing/scissors/fill, ' +
-    'contour labelmap editing and AdvancedMagnify, on a sagittal volume ' +
-    'viewport (top) and a stack viewport (bottom). Magnify runs on the ' +
-    'stack viewport only. No app-level touch-action is set here - the ' +
-    'rendering engine now applies it to viewport elements itself.'
+  'Touch tools',
+  'Test navigation, measurements, editing and magnification on a phone or tablet. The upper pane shows a sagittal reconstruction. The lower pane shows the acquired images. This example enables Magnify in the lower pane.'
 );
 
 // Two rows: sagittal volume viewport on top, stack viewport below, each
@@ -888,6 +883,11 @@ async function run() {
     },
   ]);
 
+  for (const viewport of renderingEngine.getViewports()) {
+    cornerstoneTools.context
+      .forViewport(viewport)
+      .configure({ activeSegmentationId: segmentationId });
+  }
   renderingEngine.render();
 }
 

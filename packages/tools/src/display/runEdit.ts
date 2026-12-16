@@ -4,6 +4,7 @@ import { trackInteraction } from './interactions';
 import {
   captureRevision,
   getEntry,
+  editEntry,
   rejectChange,
 } from '../stateManagement/records';
 import type { DisplayAction, FindingTarget } from './types';
@@ -18,12 +19,17 @@ export async function runEdit<T>(
   apply: (result: T) => void,
   stillSelected: () => boolean = () => true
 ): Promise<boolean> {
-  const entry = getEntry(target);
+  const entry =
+    action === 'paint' || action === 'addContour'
+      ? editEntry(target)
+      : getEntry(target);
+  if (!entry) return rejectChange('noTarget', target, viewport);
   const initial = check(viewport, action, target);
   if ('reason' in initial)
     return rejectChange(initial.reason, target, viewport);
 
   const current = captureRevision(entry);
+  if (!current()) return rejectChange('changedWhileRunning', target, viewport);
   const place = () => {
     const ref = viewport.getViewReference?.();
     return JSON.stringify([

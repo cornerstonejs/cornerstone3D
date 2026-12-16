@@ -4,6 +4,7 @@ import vtkPiecewiseFunction from '@kitware/vtk.js/Common/DataModel/PiecewiseFunc
 
 import type { AppearanceColormap, ColormapRegistration } from '../types';
 import type { OpacityMapping } from '../types/Colormap';
+import { ensureNonZeroVOIRange } from './voiRangeGuards';
 import isEqual from './isEqual';
 import { actorIsA } from './actorCheck';
 import { getOpacityRampPoints } from './opacityRamp';
@@ -217,7 +218,11 @@ export function setColorMapTransferFunctionForVolumeActor(volumeInfo) {
   const cfun = vtkColorTransferFunction.newInstance();
   const presetToUse = preset || vtkColorMaps.getPresetByName('hsv');
   cfun.applyColorMap(presetToUse);
-  cfun.setMappingRange(colorRange[0], colorRange[1]);
+  const { lower, upper } = ensureNonZeroVOIRange({
+    lower: colorRange[0],
+    upper: colorRange[1],
+  });
+  cfun.setMappingRange(lower, upper);
   volumeActor.getProperty().setRGBTransferFunction(0, cfun);
 
   // Set up opacity function with threshold

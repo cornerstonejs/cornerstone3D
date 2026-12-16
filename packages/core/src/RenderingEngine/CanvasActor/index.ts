@@ -1,3 +1,4 @@
+import type { CPUIImageData, Point3 } from '../../types';
 import type { IViewport } from '../../types/IViewport';
 
 import VoxelManager from '../../utilities/VoxelManager';
@@ -8,6 +9,7 @@ import {
   drawCanvasLabelmapLayer,
   findLabelBounds,
   hasOutlineAtImageEdges,
+  setOutlineAtImageEdges,
 } from './canvasLabelmapLayer';
 import type {
   CanvasLabelBounds,
@@ -161,8 +163,46 @@ export default class CanvasActor {
    * of the context from the pixels of the image to the pixels of the canvas,
    * with the opacity of the context.
    */
-  public render(viewport: IViewport, context: CanvasRenderingContext2D): void {
+  public render(
+    viewport: IViewport,
+    context: CanvasRenderingContext2D,
+    source?: () => CPUIImageData
+  ): void {
     if (!this.visibility) {
+      return;
+    }
+    const slice = this.mapper.getProjectedSlice();
+    if (slice) {
+      const worldToIndex = source?.()?.imageData.worldToIndex;
+      if (!worldToIndex) return;
+      // Map mask cell corners through patient space to the source image.
+      // The current context already includes pan, zoom, flip and rotation.
+      const toImage = (i: number, j: number) =>
+        worldToIndex(slice.indexToWorld([i - 0.5, j - 0.5, 0]) as Point3);
+      const a = toImage(0, 0),
+        b = toImage(1, 0),
+        c = toImage(0, 1);
+      const [width, height] = slice.getDimensions();
+      context.save();
+      try {
+        context.transform(
+          b[0] - a[0],
+          b[1] - a[1],
+          c[0] - a[0],
+          c[1] - a[1],
+          a[0] + 0.5,
+          a[1] + 0.5
+        );
+        setOutlineAtImageEdges(this, true);
+        this.drawLabels(
+          context,
+          slice.getPointData().getScalars().getData(),
+          width,
+          height
+        );
+      } finally {
+        context.restore();
+      }
       return;
     }
     const image = this.image || this.getImage();

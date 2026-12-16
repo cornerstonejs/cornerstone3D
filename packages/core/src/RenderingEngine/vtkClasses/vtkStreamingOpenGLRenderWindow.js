@@ -1,5 +1,6 @@
 import { applyNorm16ExtensionGate } from './norm16ExtensionGate';
 import { applyFloatLinearExtensionGate } from './floatLinearFilter';
+import { createForwardPass } from './createForwardPass';
 import macro from '@kitware/vtk.js/macros';
 import vtkOpenGLRenderWindow from '@kitware/vtk.js/Rendering/OpenGL/RenderWindow';
 import vtkStreamingOpenGLViewNodeFactory, {
@@ -236,6 +237,7 @@ export function extend(publicAPI, model, initialValues = {}) {
   vtkOpenGLRenderWindow.extend(publicAPI, model, initialValues);
 
   model.myFactory = vtkStreamingOpenGLViewNodeFactory.newInstance();
+  model.renderPasses[0] = createForwardPass();
 
   registerOverride('vtkRenderWindow', newInstance);
 

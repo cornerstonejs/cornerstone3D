@@ -1,5 +1,5 @@
 import { getEnabledElement, utilities, type Types } from '@cornerstonejs/core';
-import { display } from './display';
+import { context } from './display';
 import { released } from './display/lifetime';
 import { getPreview } from './display/interactions';
 import {
@@ -32,7 +32,7 @@ const actions: Record<Action, Callback> = {
   redo: () => history.redo(),
   cancel: ({ viewport }) => {
     const pending = getPreview(viewport);
-    return display.forViewport(viewport).cancel() || !!pending;
+    return context.forViewport(viewport).cancel() || !!pending;
   },
   accept: ({ viewport }) => {
     const pending = getPreview(viewport);
@@ -53,7 +53,15 @@ function compile(bindings: Bindings) {
   const mod = /Mac|iPhone|iPad|iPod/.test(navigator.platform) ? 'meta' : 'ctrl';
   const map = new Map<string, { run: Callback; repeat?: boolean }>();
   for (const [chord, action] of Object.entries(bindings)) {
-    const parts = chord.toLowerCase().split('+');
+    const name = chord.toLowerCase();
+    // A plus is a key in its own right. The last two characters in
+    // "Mod++" are the separator followed by the literal key.
+    const parts =
+      name === '+'
+        ? ['+']
+        : name.endsWith('++')
+          ? [...name.slice(0, -2).split('+'), '+']
+          : name.split('+');
     const key = parts.pop();
     const modifiers = parts.map((m) => (m === 'mod' ? mod : m));
     const command =
@@ -96,7 +104,26 @@ function bind(viewer: HTMLElement, bindings: Bindings = defaults): () => void {
     if (event.altKey) modifiers.push('alt');
     if (event.shiftKey) modifiers.push('shift');
     if (event.metaKey) modifiers.push('meta');
-    const action = commands.get(shortcut(event.key, modifiers));
+    // Explicit physical bindings win. Then prefer the logical key. For a
+    // non-Latin layout or Option-generated symbol, keep letter shortcuts
+    // reachable by their physical position without stealing a named key.
+    const code = event.code ?? '';
+    const action =
+      (code && commands.get(shortcut(code, modifiers))) ||
+      commands.get(shortcut(event.key, modifiers)) ||
+      (event.key === '+' && event.shiftKey
+        ? commands.get(
+            shortcut(
+              '+',
+              modifiers.filter((m) => m !== 'shift')
+            )
+          )
+        : undefined) ||
+      (/^Key[A-Z]$/.test(code) &&
+      event.key.length === 1 &&
+      !/^[a-z]$/i.test(event.key)
+        ? commands.get(shortcut(code.slice(3), modifiers))
+        : undefined);
     if (!action) return;
     for (const node of event.composedPath()) {
       if (node instanceof HTMLDivElement && node.dataset.viewportUid) {
@@ -106,13 +133,7 @@ function bind(viewer: HTMLElement, bindings: Bindings = defaults): () => void {
         // A refused or held edit cannot fall through to a page command.
         if (!inputHeld() && (!event.repeat || action.repeat)) {
           const used = action.run({ viewport, event });
-          if (
-            used === false &&
-            (action.run === actions.cancel ||
-              action.run === actions.accept ||
-              action.run === actions.removeLastPoint)
-          )
-            return;
+          if (used === false) return;
         }
         event.preventDefault();
         event.stopPropagation();

@@ -153,7 +153,7 @@ function mouseDragClosedContourEditCallback(
   const { editIndex, editCanvasPoints, startCrossingIndex, annotation } =
     this.editData;
 
-  this.createMemo(element, annotation);
+  if (!this.createMemo(element, annotation)) return;
 
   const lastCanvasPoint = editCanvasPoints[editCanvasPoints.length - 1];
   const lastWorldPoint = viewport.canvasToWorld(lastCanvasPoint);

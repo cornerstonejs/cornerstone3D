@@ -41,8 +41,8 @@ const initialDisableCursor = false;
 
 // ======== Set up page ======== //
 setTitleAndDescription(
-  'Cursor crosshair syncing example',
-  'This example shows how to sync the crosshair cursors between 3 viewports (2 Stack viewports and 1 Volume viewport with a slightly different orientation). To disable other cursors, set disableCursor to on and then disable and reactivate the tool.'
+  'Synchronize reference cursors',
+  'Follow a point in two source views and an oblique reconstruction. To hide other cursors, switch on disableCursor, disable the tool and activate it again.'
 );
 
 const size = '512px';

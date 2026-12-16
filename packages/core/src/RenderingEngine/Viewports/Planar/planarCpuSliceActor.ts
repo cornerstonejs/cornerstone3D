@@ -13,7 +13,7 @@ import type { PlanarCpuSlice, PlanarSliceClipPlane } from './planarCpuSlice';
 import { applyPlanarICameraToActor } from './planarRenderCamera';
 import { applyPlanarVolumeAppearance } from './planarVolumeAppearance';
 import { ensureFullOpacityFunction } from '../../helpers/planarImageRendering';
-import { updateVolumeSliceActorDepthOffset } from './VtkGpuVolumeSliceRenderPath';
+import { updateSliceActorDepthOffset } from './planarSliceDepth';
 import { requestImageTextureRows } from '../../vtkClasses/vtkStreamingOpenGLImageMapper';
 
 /** Returns an empty vector that holds double precision numbers. */
@@ -289,7 +289,7 @@ export class PlanarCpuSliceActor {
       actor: this.actor,
       activeSourceICamera: camera,
     });
-    updateVolumeSliceActorDepthOffset(
+    updateSliceActorDepthOffset(
       this.actor,
       camera,
       overlayOrder,

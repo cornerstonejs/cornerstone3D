@@ -132,8 +132,8 @@ const viewportsInfo = [
 
 // ======== Set up page ======== //
 setTitleAndDescription(
-  'Advanced Colorbar',
-  'Interactive colorbar that can be used to manipulate the VOI on stack and volume viewports with PT/CT series'
+  'PET/CT color bars',
+  'Use independent color bars to adjust the PET and CT windows.'
 );
 
 const content = document.getElementById('content');
@@ -164,7 +164,7 @@ const addInstruction = (instruction) => {
 };
 
 addInstruction(
-  'Viewports: Stack/Axial (left) | Volume/Sagittal (middle) | Volume/Coronal (right)'
+  'Axial on the left, sagittal in the middle and coronal on the right'
 );
 addInstruction('- Select different colormaps');
 addInstruction('- Click and drag on the viewport to change VOI');

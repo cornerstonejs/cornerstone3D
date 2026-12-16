@@ -71,6 +71,7 @@ export function trackStroke(
     done();
   };
   const done = trackInteraction({
+    gesture: true,
     entry,
     viewport,
     dimensionGroupNumber: group,

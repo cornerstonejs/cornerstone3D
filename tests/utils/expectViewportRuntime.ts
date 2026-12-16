@@ -1,5 +1,5 @@
 import { expect, type Page } from '@playwright/test';
-import { getForcedSliceFirst } from './createExampleUrl';
+import { getForcedTextureMode } from './createExampleUrl';
 
 type RuntimeExpectation = {
   renderingEngineId: string;
@@ -15,19 +15,21 @@ export async function expectViewportRuntime(
 ): Promise<void> {
   const results = await page.evaluate((items) => {
     return items.map((item) => {
-      const engine = (window as typeof window & {
-        cornerstone?: {
-          getRenderingEngine?: (id: string) => {
-            getViewport?: (viewportId: string) => {
-              constructor?: { name?: string };
-              type?: string;
-              getDisplaySetRenderMode?: (
-                displaySetId: string
-              ) => string | undefined;
+      const engine = (
+        window as typeof window & {
+          cornerstone?: {
+            getRenderingEngine?: (id: string) => {
+              getViewport?: (viewportId: string) => {
+                constructor?: { name?: string };
+                type?: string;
+                getDisplaySetRenderMode?: (
+                  displaySetId: string
+                ) => string | undefined;
+              } | null;
             } | null;
-          } | null;
-        };
-      }).cornerstone?.getRenderingEngine?.(item.renderingEngineId);
+          };
+        }
+      ).cornerstone?.getRenderingEngine?.(item.renderingEngineId);
 
       const viewport = engine?.getViewport?.(item.viewportId);
 
@@ -72,15 +74,7 @@ export async function expectViewportRuntime(
   });
 }
 
-/**
- * The render mode of a plain slice of a scalar volume on a next planar
- * viewport with the GPU backend: `vtkCpuSlice`, since slice first is on by
- * default, and `vtkGpuVolumeSlice` when the run turns slice first off for every
- * example (`PLAYWRIGHT_SLICE_FIRST=0`). A test that is about the 3D texture
- * itself pins its mode.
- */
+/** Default mode of a scalar plane on a device supporting both textures. */
 export function getPlainVolumeSliceRenderMode(): string {
-  return getForcedSliceFirst() === false
-    ? 'vtkGpuVolumeSlice'
-    : 'vtkCpuSlice';
+  return getForcedTextureMode() === '3d' ? 'vtkGpuVolumeSlice' : 'vtkCpuSlice';
 }

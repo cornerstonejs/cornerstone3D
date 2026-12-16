@@ -1,0 +1,12 @@
+{
+  "cornerstone3d-6-review": [
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "2",
+        "rule": "segmentation.addSegmentations: explicitly select the edit target with context.forViewport(viewport).configure({ activeSegmentationId }) when the user chooses a segmentation. Adding data never selects it"
+      },
+      "count": 1
+    }
+  ]
+}

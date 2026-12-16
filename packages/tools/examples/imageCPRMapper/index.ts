@@ -52,7 +52,10 @@ let cprActor: vtkImageSlice;
 const viewportIds = ['CT_VOLUME_SAGITTAL', 'CT_STACK'];
 
 // ======== Set up page ======== //
-setTitleAndDescription('Image CPR Mapper Tool', '');
+setTitleAndDescription(
+  'Curved planar reformation',
+  'Draw a spline on the sagittal image, double-click to finish, then choose CPR Mapper. Draw another spline to replace the reconstruction.'
+);
 
 const size = '500px';
 const content = document.getElementById('content');
@@ -73,7 +76,7 @@ sagittalElement.style.height = size;
 cprElement.oncontextmenu = (e) => e.preventDefault();
 sagittalElement.oncontextmenu = (e) => e.preventDefault();
 
-// Append in the order we want them displayed: volume on the left, stack on the right
+// Sagittal source on the left and curved reformation on the right.
 viewportGrid.appendChild(sagittalElement);
 viewportGrid.appendChild(cprElement);
 
@@ -89,30 +92,25 @@ addButtonToToolbar({
     if (!viewport) {
       return;
     }
-    const view = display.forViewport(viewport);
+    const view = cornerstoneTools.context.forViewport(viewport);
     const annotations = annotation.state
       .getAnnotations({ toolName: toolsNames[0] })
       .filter(({ annotationUID }) => view.inspect({ annotationUID })?.visible);
     if (annotations.length) {
       const lastAnnotation = annotations[annotations.length - 1];
-      const contourPolyline = lastAnnotation.data.contour.polyline;
-      // Ensure polyline is ordered top-to-bottom along Z-axis.
-      // The CPRMapper requires consistent orientation regardless
-      // of drawing direction (top-to-bottom vs bottom-to-top)
-      if (contourPolyline[0][2] > contourPolyline.at(-1)[2]) {
-        contourPolyline.reverse();
-      }
-
-      // Convert 2D array of [x, y, z] points into a flat 1D array for VTK
-      // VTK expects coordinates as [x1, y1, z1, x2, y2, z2, ...]
-      const polylineFlat = contourPolyline.flat();
+      const points = lastAnnotation.data.contour?.polyline;
+      if (!points || points.length < 2) return;
+      // Always trace from low to high Z, leaving the stored spline intact.
+      const ordered =
+        points[0][2] > points.at(-1)[2] ? [...points].reverse() : points;
+      const polylineFlat = new Float32Array(ordered.flat());
 
       centerline = vtkPolyData.newInstance();
       const nPoints = polylineFlat.length / 3;
       centerline.getPoints().setData(polylineFlat, 3);
 
       // Define connectivity for the centerline polyline in VTK format:
-      const centerlineLines = new Uint16Array(1 + nPoints);
+      const centerlineLines = new Uint32Array(1 + nPoints);
       centerlineLines[0] = nPoints;
       for (let i = 0; i < nPoints; ++i) {
         centerlineLines[i + 1] = i;
@@ -152,7 +150,7 @@ addButtonToToolbar({
   },
 });
 
-const toolGroupId = 'STACK_TOOL_GROUP_ID';
+const toolGroupId = 'CPR_TOOL_GROUP_ID';
 const Splines = {
   CatmullRomSplineROI: {
     splineType: SplineROITool.SplineTypes.CatmullRom,

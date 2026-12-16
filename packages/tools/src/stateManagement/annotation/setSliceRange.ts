@@ -1,5 +1,6 @@
 import { utilities, type Types } from '@cornerstonejs/core';
 import type { Annotation } from '../../types/AnnotationTypes';
+import { outsideBatch } from '../batchScope';
 import { check } from '../../display/evaluation';
 import { annotationEntry, checkWrite, rejectChange } from '../records';
 import { pendingAnnotationEdit } from './annotationEdit';
@@ -24,6 +25,7 @@ export function setSliceRange(
     recordHistory = true,
   }: { viewport?: Types.IViewport; recordHistory?: boolean } = {}
 ): boolean {
+  outsideBatch();
   const entry = annotationEntry(annotationUID);
   const target = { annotationUID };
   const result = viewport ? check(viewport, 'edit', target) : checkWrite(entry);

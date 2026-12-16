@@ -138,22 +138,22 @@ function createViewportPanel(
 }
 
 const acqElement = createViewportPanel(
-  'Acquisition (PlanarViewport stack)',
+  'Acquired image',
   acqViewportId,
   'rgb(10, 10, 20)'
 );
 const axialElement = createViewportPanel(
-  'MPR Axial (PlanarViewport volume)',
+  'Axial reconstruction',
   axialViewportId,
   'rgb(20, 0, 0)'
 );
 const sagittalElement = createViewportPanel(
-  'MPR Sagittal (PlanarViewport volume)',
+  'Sagittal reconstruction',
   sagittalViewportId,
   'rgb(20, 20, 0)'
 );
 const coronalElement = createViewportPanel(
-  'MPR Coronal (PlanarViewport volume)',
+  'Coronal reconstruction',
   coronalViewportId,
   'rgb(0, 20, 0)'
 );

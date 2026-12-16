@@ -20,7 +20,7 @@
       "cardinality": {
         "file": "input.ts",
         "line": "12",
-        "rule": "annotation.visibility.setAnnotationVisibility: use display.setVisible({ annotationUID }, visible)"
+        "rule": "annotation.visibility.setAnnotationVisibility: after import use annotation.get(uid)?.display.setVisible(visible). Before import pass { visible } in the annotation options. Choose shared or per-viewport visibility explicitly"
       },
       "count": 1
     },
@@ -28,7 +28,7 @@
       "cardinality": {
         "file": "input.ts",
         "line": "13",
-        "rule": "annotation.visibility.setAnnotationVisibility: use display.setVisible({ annotationUID }, visible)"
+        "rule": "annotation.visibility.setAnnotationVisibility: after import use annotation.get(uid)?.display.setVisible(visible). Before import pass { visible } in the annotation options. Choose shared or per-viewport visibility explicitly"
       },
       "count": 1
     },
@@ -36,7 +36,7 @@
       "cardinality": {
         "file": "input.ts",
         "line": "14",
-        "rule": "annotation.visibility.setAnnotationVisibility: use display.setVisible({ annotationUID }, visible)"
+        "rule": "annotation.visibility.setAnnotationVisibility: after import use annotation.get(uid)?.display.setVisible(visible). Before import pass { visible } in the annotation options. Choose shared or per-viewport visibility explicitly"
       },
       "count": 1
     },
@@ -44,7 +44,7 @@
       "cardinality": {
         "file": "input.ts",
         "line": "6",
-        "rule": "segmentation.config.visibility.setSegmentIndexVisibility: Use display.forViewport(viewport).setVisible(target, visible). Parent and child eyes are independent. To open both, pass [parent, child] or include all children for the entire segmentation."
+        "rule": "segmentation.config.visibility.setSegmentIndexVisibility: Use item.display.forViewport(viewport).setVisible(visible). Parent and child eyes are independent. In a batch set each intended eye, including the parent when needed."
       },
       "count": 1
     },
@@ -52,7 +52,7 @@
       "cardinality": {
         "file": "input.ts",
         "line": "7",
-        "rule": "segmentation.addSegmentationRepresentations: add the data once with segmentation.addSegmentations. Name its collection and choose representation on the viewport. Convert colorLUTOrIndex to segment colors"
+        "rule": "segmentation.addSegmentationRepresentations: add data once with segmentation.addSegmentations. Select the edit target manually. For one representation use mask.display.forViewport(viewport).setRepresentation(type). Convert colorLUTOrIndex to segment colors. Rendering is automatic"
       },
       "count": 1
     },

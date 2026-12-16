@@ -88,24 +88,30 @@ describe('guarded history', () => {
     expect(history.canRedo).toBe(false);
   });
 
-  it('rolls back earlier members if a later member throws and preserves order on retry', () => {
-    let fail = true;
-    history.startGroupRecording();
-    history.push({
-      restoreMemo(undo) {
-        if (fail) throw new Error('failed before write');
-        calls.push(undo ? '-a' : '+a');
-      },
-    });
-    history.push(step('b'));
-    history.endGroupRecording();
-    expect(() => history.undo()).toThrow('failed before write');
-    expect(calls).toEqual(['-b', '+b']);
-    fail = false;
-    history.undo();
-    history.redo();
-    expect(calls).toEqual(['-b', '+b', '-b', '-a', '+a', '+b']);
-  });
+  it.each([true, false])(
+    'rolls back a throwing action and keeps independent history available (grouped: %s)',
+    (grouped) => {
+      history.push(step('x'));
+      if (grouped) history.startGroupRecording();
+      history.push({
+        restoreMemo() {
+          throw new Error('failed before write');
+        },
+      });
+      if (grouped) {
+        history.push(step('b'));
+        history.endGroupRecording();
+      }
+      expect(() => history.undo()).toThrow('failed before write');
+      const rollback = grouped ? ['-b', '+b'] : [];
+      expect(calls).toEqual(rollback);
+      expect(history.canRedo).toBe(false);
+      expect(history.undo()).toBe(true);
+      expect(history.redo()).toBe(true);
+      expect(calls).toEqual([...rollback, '-x', '+x']);
+      expect(history.canRedo).toBe(false);
+    }
+  );
 
   it('rolls back if an earlier callback protects a remaining target', () => {
     let ready = true;

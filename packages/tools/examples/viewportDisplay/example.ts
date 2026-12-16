@@ -1,3 +1,4 @@
+import { context } from '@cornerstonejs/tools';
 import {
   Enums as Core,
   RenderingEngine,
@@ -86,7 +87,7 @@ export async function mountExample(
         role: 'source',
         renderBackend,
         orientation: Core.OrientationAxis.AXIAL,
-        sliceFirst: false,
+        textureMode: '3d',
       },
     });
     viewport.setDisplaySetAppearance(displaySetId, {
@@ -95,7 +96,7 @@ export async function mountExample(
     viewport.setViewState({ dimensionGroupNumber });
     viewport.render();
 
-    const view = display.forViewport(viewport);
+    const view = context.forViewport(viewport);
     const input = get<HTMLInputElement>(id + '-group');
     const output = get<HTMLOutputElement>(id + '-value');
     const eye = get(id + '-eye');
@@ -104,7 +105,12 @@ export async function mountExample(
       viewport.setViewState({ dimensionGroupNumber: input.valueAsNumber });
       viewport.render();
     };
-    eye.onclick = () => view.setVisible(lesion, !view.inspect(lesion)?.eye);
+    eye.onclick = () =>
+      segmentation
+        .get(lesion.segmentationId)
+        .segment(lesion.segmentIndex)
+        .display.forViewport(viewport)
+        .setVisible(!view.inspect(lesion)?.eye);
     const refresh = () => {
       const group = String(viewport.getViewReference().dimensionGroupNumber);
       input.value = group;
@@ -139,6 +145,10 @@ export async function mountExample(
     },
   ]);
 
+  for (const view of [left, right]) {
+    view.configure({ activeSegmentationId: lesion.segmentationId });
+  }
+
   const share = get<HTMLInputElement>('share');
   share.onchange = () =>
     batch(() => {
@@ -163,7 +173,7 @@ export async function mountExample(
   get('undo').onclick = () => history.undo();
   get('redo').onclick = () => history.redo();
   function update() {
-    const item = display.forViewport(current()).inspect(lesion);
+    const item = context.forViewport(current()).inspect(lesion);
     if (!item) return;
     lock.textContent = item.locked ? 'Unlock segment' : 'Lock segment';
     lock.disabled = readOnly.checked = item.readOnly;

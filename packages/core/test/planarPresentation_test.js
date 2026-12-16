@@ -31,7 +31,7 @@ const NEXT_PATHS = [
   { viewportId: 'nextSampled', options: {}, drawPath: 'cpu-gpu' },
   {
     viewportId: 'nextVolume',
-    options: { sliceFirst: false },
+    options: { textureMode: '3d' },
     drawPath: 'gpuVolume-gpu',
   },
   {
@@ -197,6 +197,7 @@ function middleRow(picture) {
 
 function setupEngine() {
   return testUtils.setupTestEnvironment({
+    renderBackend: 'auto',
     renderingEngineId,
     toolGroupIds: ['default'],
   }).renderingEngine;

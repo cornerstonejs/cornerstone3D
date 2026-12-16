@@ -27,7 +27,8 @@ export function segmentColor(
       styleFor(
         viewport,
         entry,
-        viewport && representationFor(viewport, entry)
+        viewport && representationFor(viewport, entry),
+        false
       ));
   const color = style?.color ?? (entry?.data() as Segment)?.color ?? fallback;
   if (Array.isArray(color))

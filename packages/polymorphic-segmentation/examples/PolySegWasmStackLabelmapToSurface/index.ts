@@ -70,7 +70,7 @@ viewportGrid.appendChild(element2);
 content.appendChild(viewportGrid);
 
 createInfoSection(content, { ordered: true })
-  .addInstruction('Use the Brush Tool for segmentation in Stack viewports')
+  .addInstruction('Paint on the left image with the brush')
   .addInstruction(
     'Toggle between different segmentation tools like Circle Brush and Eraser'
   )
@@ -90,13 +90,15 @@ const segmentIndexes = [1, 2, 3, 4, 5];
 
 addButtonToToolbar({
   title: 'Convert labelmap to surface',
-  onClick: async () => {
-    cornerstoneTools.display
-      .forViewport(renderingEngine.getViewport(viewportId2))
-      .configure({
-        collections: { default: 'edit' },
-        defaultRepresentation: 'Surface',
-      });
+  onClick: () => {
+    const item = segmentation.get(segmentationId);
+    if (!item) return;
+
+    const output = renderingEngine.getViewport(viewportId2);
+    item.display.forViewport(output).setRepresentation('Surface');
+    cornerstoneTools.context.forViewport(output).configure({
+      scope: { exclude: [] },
+    });
   },
 });
 
@@ -250,10 +252,14 @@ async function run() {
     },
   ]);
 
+  cornerstoneTools.context
+    .forViewport(renderingEngine.getViewport(viewportId1))
+    .configure({ activeSegmentationId: segmentationId });
+
   // Keep the output empty until the user requests a conversion.
-  cornerstoneTools.display
+  cornerstoneTools.context
     .forViewport(renderingEngine.getViewport(viewportId2))
-    .configure({ collections: {} });
+    .configure({ scope: { exclude: [{ segmentationId }] } });
 
   // Render the image
   renderingEngine.renderViewports([viewportId1, viewportId2]);

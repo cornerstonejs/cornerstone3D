@@ -54,7 +54,7 @@ function getDisplaySetIdOfVolume(
   }
 
   return viewport
-    .getDisplaySets()
+    .getDisplaySets({ includeSegmentations: false })
     .map(({ displaySetId }) => displaySetId)
     .find((displaySetId) =>
       viewport.isReferenceViewable({ displaySetId, volumeId })
@@ -75,7 +75,7 @@ function getTargetDisplaySetId(
 ): string | undefined {
   const { displaySetId, volumeId, role } = detail;
   const mounted = viewport
-    .getDisplaySets()
+    .getDisplaySets({ includeSegmentations: false })
     .some((entry) => entry.displaySetId === displaySetId);
 
   if (mounted) {

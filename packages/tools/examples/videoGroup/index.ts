@@ -149,11 +149,7 @@ const groupButton = addButtonToToolbar({
     const previous = activeGroup;
     activeGroup = activeGroup === group1 ? group2 : group1;
     groupButton.innerText = activeGroup === group1 ? 'Group 1' : 'Group 2';
-    showLists(
-      cornerstoneTools.display.forViewport(viewport),
-      [previous],
-      [activeGroup]
-    );
+    showLists(viewport, [previous], [activeGroup]);
   },
 });
 
@@ -248,7 +244,7 @@ function updateAnnotationDiv(uid) {
   selectionDiv.innerHTML = `
     <b>${toolName} Annotation UID:</b>${uid} <b>Label:</b>${
       data.label || data.text
-    } ${cornerstoneTools.display.forViewport(viewport).inspect({ annotationUID: uid })?.visible ? 'visible' : 'not visible'}<br />
+    } ${cornerstoneTools.context.forViewport(viewport).inspect({ annotationUID: uid })?.visible ? 'visible' : 'not visible'}<br />
     <b>Range:</b> ${rangeArr.join('-')} Time ${rangeArr
       .map((it) => Math.round((it * 10) / fps) / 10)
       .join('-')} Groups: ${group1.has(uid) ? '1' : ''} ${

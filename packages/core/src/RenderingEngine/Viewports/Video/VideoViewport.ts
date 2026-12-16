@@ -258,26 +258,29 @@ class VideoViewport extends BaseViewport<
     displaySetId: string,
     options: VideoMountOptions = {}
   ): Promise<void> {
-    return this.queueAddDisplaySet(async (isSuperseded, signal) => {
-      const opensView = Array.from(this.bindings.keys()).every(
-        (mountedId) => mountedId === displaySetId
-      );
-      const mounted = await this.mountVideo(
-        displaySetId,
-        options,
-        this.resolveAddRole(displaySetId, options.role),
-        opensView,
-        isSuperseded,
-        signal
-      );
+    return this.queueAddDisplaySet(
+      displaySetId,
+      async (isSuperseded, signal) => {
+        const opensView = Array.from(this.bindings.keys()).every(
+          (mountedId) => mountedId === displaySetId
+        );
+        const mounted = await this.mountVideo(
+          displaySetId,
+          options,
+          this.resolveAddRole(displaySetId, options.role),
+          opensView,
+          isSuperseded,
+          signal
+        );
 
-      if (!mounted) {
-        return;
+        if (!mounted) {
+          return;
+        }
+
+        this.showMountedFrame(opensView ? options.frameNumber : undefined);
+        this.triggerDisplaySetsChanged([displaySetId]);
       }
-
-      this.showMountedFrame(opensView ? options.frameNumber : undefined);
-      this.triggerDisplaySetsChanged([displaySetId]);
-    });
+    );
   }
 
   /**
@@ -684,7 +687,7 @@ class VideoViewport extends BaseViewport<
       );
       const uid =
         stackInput.displaySetId ??
-        (stackInput.representationUID as string | undefined) ??
+        stackInput.representationUID ??
         stackInput.imageId;
 
       actor.setVisibility(stackInput.visibility !== false);

@@ -23,31 +23,38 @@ parameter that the file never writes) that holds one of these. A name such
 as `viewport` alone, a `let`, a `var` and a container type such as
 `History<Types.IViewport>` are reported.
 
-- `viewport.setStack(imageIds, index)` as a statement, on a viewport that is
-  a name or a member chain, becomes:
+- An awaited `viewport.setStack(imageIds, index)` statement on a
+  recognized viewport becomes a registration and a mount.
 
   ```ts
-  const displaySetId = JSON.stringify([
-    viewport.renderingEngineId,
-    viewport.id,
-    imageIds[0],
-  ]);
-  displaySetRegistry.add(displaySetId, {
-    imageIds,
-  });
-  await viewport.setDisplaySets({
-    displaySetId,
-    options: { initialImageIdIndex: index },
-  });
+  const displaySetId = utilities.uuidv4();
+  const descriptor = { imageIds };
+  displaySetRegistry.add(displaySetId, descriptor);
+  try {
+    await viewport.setDisplaySets({
+      displaySetId,
+      options: { initialImageIdIndex: index },
+    });
+  } catch (error) {
+    if (displaySetRegistry.get(displaySetId) === descriptor) {
+      displaySetRegistry.remove(displaySetId);
+    }
+    throw error;
+  }
   ```
 
-  The id is the JSON of the rendering engine id, the viewport id and the
-  first image id: another series gets another id, so the viewport drops the
-  segmentation overlays of the series before, and two engines with a
-  viewport of one id never share a registration. JSON keeps the three parts
-  apart, so engine `'a:b'` with viewport `'c'` and engine `'a'` with viewport
-  `'b:c'` get two ids. The index is a mount option: a call without it mounts with no options, and
-  a stack shows its first image, as in 5.x. A
+  **Choose an owner before shipping.** The generated ID keeps two image
+  lists distinct even if they start with the same image. The generated
+  handler cleans up a failed mount if it still owns the registration.
+  For successful mounts, use one stable ID per logical display set. Register
+  once, share that ID across viewports, and call
+  `displaySetRegistry.remove(displaySetId)` when the last consumer releases
+  it. If a newer registration can reuse the ID, check descriptor identity
+  as in the handler. The manual report calls out this step. A new ID on
+  every refresh with no cleanup would retain descriptors.
+
+  A call without an index mounts without options and shows the first
+  image. A
   viewport that is a member chain (`holder.viewport`, `this.viewport`, the
   `viewport` of an enabled element), which can be a getter, is read once
   into a fresh `const` first, and so is a name that a write can change (a

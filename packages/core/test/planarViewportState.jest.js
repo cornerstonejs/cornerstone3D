@@ -1062,11 +1062,10 @@ describe('PlanarViewport fidelity events', () => {
     addPlanarImageMetadata([image.imageId]);
     const { binding, rendering } = mountStackBinding(viewport, [image]);
     let quality = ImageQualityStatus.LOSSY;
-    // A CPU path draws in `render()`, marks the frame and fires IMAGE_RENDERED.
+    // A CPU path marks its draw. The viewport emits one event for the frame.
     binding.render = jest.fn(() => {
       rendering.imageQualityStatus = quality;
       viewport.renderContext.display.markRendered();
-      element.dispatchEvent(new CustomEvent(Events.IMAGE_RENDERED));
     });
     const states = [];
     element.addEventListener(Events.VIEWPORT_FIDELITY_CHANGED, (evt) =>
@@ -1092,7 +1091,6 @@ describe('PlanarViewport fidelity events', () => {
     binding.render = () => {
       rendering.imageQualityStatus = ImageQualityStatus.LOSSY;
       viewport.renderContext.display.markRendered();
-      element.dispatchEvent(new CustomEvent(Events.IMAGE_RENDERED));
     };
     const order = [];
     element.addEventListener(Events.IMAGE_RENDERED, () =>
@@ -1105,6 +1103,35 @@ describe('PlanarViewport fidelity events', () => {
     viewport.render();
 
     expect(order).toEqual(['rendered', 'fidelity']);
+  });
+
+  it('announces the composed Canvas frame once after drawing the last overlay', () => {
+    context = createViewport();
+    const { viewport, element } = context;
+    const image = createPlanarImage('cpu:composite');
+    addPlanarImageMetadata([image.imageId]);
+    const { binding } = mountStackBinding(viewport, [image]);
+    const order = [];
+    binding.render = () => {
+      order.push('image');
+      viewport.renderContext.display.markRendered();
+    };
+    viewport.bindings.set('overlay', {
+      ...binding,
+      data: { ...binding.data, id: 'overlay' },
+      role: 'overlay',
+      render: () => {
+        order.push('mask');
+        viewport.renderContext.display.markRendered();
+      },
+    });
+    element.addEventListener(Events.IMAGE_RENDERED, ({ detail }) => {
+      expect(detail.viewportId).toBe(viewport.id);
+      expect(detail.element).toBe(element);
+      order.push('rendered');
+    });
+    viewport.render();
+    expect(order).toEqual(['image', 'mask', 'rendered']);
   });
 
   it('leaves the event to the engine for a render path that the engine draws', () => {

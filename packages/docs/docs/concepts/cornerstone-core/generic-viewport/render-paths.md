@@ -59,10 +59,10 @@ view. In planar rendering, only the source binding writes
 `ctx.view.activeSourceICamera`; overlays read it only to align sampling or
 actors to the source.
 
-This is also how segmentation slice rendering works. The source volume slice
-defines the active view. The labelmap representation is mounted as an overlay
-binding and rendered through the slice path when `useSliceRendering` is enabled.
-It follows source navigation without becoming the source view.
+Labelmap overlays follow source navigation. The renderer automatically
+chooses how to sample the labelmap for the plane or slab. Editing maps
+world coordinates into the labelmap's grid, independently of the source
+binding's render path.
 
 ## Adding A Render Path
 

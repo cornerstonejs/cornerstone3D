@@ -228,6 +228,11 @@ async function run() {
   );
 
   // Render the image
+  for (const viewport of renderingEngine.getViewports()) {
+    cornerstoneTools.context
+      .forViewport(viewport)
+      .configure({ activeSegmentationId: segmentationId });
+  }
   renderingEngine.render();
 
   cornerstoneTools.hotkeys.bind(content, {

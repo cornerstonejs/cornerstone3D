@@ -44,7 +44,7 @@ export type PolySegModule = {
   convertContourRoiToLabelmap: FromContours<Labelmap>;
   convertSurfaceToLabelmap: Rasterize;
   convertRibbonToLabelmap: Rasterize;
-  /** The native module returns undefined fields when no isosurface exists. */
+  /** A label with no isosurface returns a pair of empty typed arrays. */
   convertLabelmapToSurface(
     data: Values,
     dimensions: Values,
@@ -52,5 +52,15 @@ export type PolySegModule = {
     direction: Values,
     origin: Values,
     isoValues: Values
-  ): PolyData | { points: undefined; polys: undefined };
+  ): PolyData;
+};
+
+// The low-level /js launcher preserves the original ICR ABI. Failed native
+// conversions and absent isosurfaces can leave output fields unset.
+export type NativePolySegModule = {
+  [K in keyof PolySegModule]: PolySegModule[K] extends (
+    ...args: infer P
+  ) => infer R
+    ? (...args: P) => Partial<R>
+    : PolySegModule[K];
 };

@@ -30,8 +30,8 @@ const displaySetId = 'magnifyTool:ct';
 
 // ======== Set up page ======== //
 setTitleAndDescription(
-  'Magnify Tool',
-  'Magnify Tool to zoom in in part of the viewport (StackViewport only as of now)'
+  'Magnify tool',
+  'Magnify a region of the acquired image.'
 );
 
 const content = document.getElementById('content');

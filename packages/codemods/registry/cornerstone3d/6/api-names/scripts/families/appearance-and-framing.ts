@@ -75,11 +75,23 @@ const DETAIL_KEYS: Record<string, string | null> = {
   viewportId: 'viewportId',
   volumeId: 'volumeId',
   range: 'effective.voiRange',
-  VOILUTFunction: 'effective.voiLUTFunction',
+  VOILUTFunction: null,
+  voiLUTSequenceApplied: null,
   invert: 'effective.invert',
   colormap: 'effective.colormap',
   invertStateChanged: null,
 };
+
+function missingDetail(event: string, key: string) {
+  if (key === 'VOILUTFunction' || key === 'voiLUTSequenceApplied')
+    return (
+      event +
+      ': read viewport.getVOILUTState(detail.displaySetId)?.' +
+      key +
+      ' for the affected source'
+    );
+  return `${event}: the detail has no ${key}; test detail.changedKeys`;
+}
 
 /** The text of a read of the overrides that shows or compares them. */
 const SHOWN_OVERRIDES =
@@ -254,7 +266,7 @@ const DISPLAY_AREA_TEXTS = {
   setOptions:
     'a viewport has no setOptions: set a display area with viewport.setViewState({ displayArea }); the other options are set once, in defaultOptions at enableElement',
   reset:
-    'a viewport has no reset: viewport.resetViewState() goes back to the display area of defaultOptions or of setViewState given with storeAsInitialCamera: true',
+    'viewport.reset() takes no arguments and restores framing and appearance of all mounted sources. For a partial reset choose resetViewState() or resetDisplaySetAppearance(displaySetId)',
   options:
     'a viewport has no options: read viewport.defaultOptions (the options of enableElement) or viewport.getViewState().displayArea',
   event:
@@ -791,12 +803,7 @@ function rewriteDetailPattern(run: Run, pattern: Node, event: string): void {
     }
 
     if (place === null) {
-      report(
-        run,
-        'manual',
-        `${event}: the detail has no ${key}; test detail.changedKeys`,
-        entry
-      );
+      report(run, 'manual', missingDetail(event, key), entry);
       continue;
     }
 
@@ -870,7 +877,7 @@ function rewriteListenerDetail(run: Run, fn: Node, event: string): void {
           run,
           'manual',
           place === null
-            ? `${event}: the detail has no ${key}; test detail.changedKeys`
+            ? missingDetail(event, key)
             : `${event}: a part of the detail that the step cannot follow; ${APPEARANCE_EVENT_REVIEW}`,
           holder
         );
@@ -1644,6 +1651,24 @@ function rewriteFraming(run: Run): void {
  * (`run.handled`), and the tables leave it.
  */
 export function rewrite(run: Run): void {
+  // The new no-argument reset is valid and must be stable on a second run.
+  if (run.rootNode.text().includes('reset')) {
+    for (const call of run.rootNode.findAll({
+      rule: { kind: 'call_expression' },
+    })) {
+      const fn = call.field('function');
+      const property = fn?.field('property');
+      if (
+        property?.text() === 'reset' &&
+        !call
+          .field('arguments')
+          ?.children()
+          .some((arg) => arg.isNamed() && arg.kind() !== 'comment')
+      ) {
+        run.handled.add(property.range().start.index);
+      }
+    }
+  }
   rewriteAppearance(run);
   rewriteFraming(run);
   reportViewportTypes(run);

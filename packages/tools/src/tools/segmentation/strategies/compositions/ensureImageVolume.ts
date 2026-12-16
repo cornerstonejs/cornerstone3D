@@ -16,8 +16,7 @@ export default {
         segmentIndex,
       }) ?? getOrCreateImageVolume(viewport?.getImageIds?.());
 
-    if (!reference)
-      throw new Error('Volume is not reconstructable for sphere manipulation');
+    if (!reference) return;
     const image = utilities.getViewportVolume(viewport, reference);
     operationData.imageVoxelManager = image.voxelManager;
     operationData.imageData = image.imageData;

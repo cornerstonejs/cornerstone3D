@@ -7,13 +7,6 @@ const screenShotPaths = {
     sagittal: 'sagittal.png',
     cpu: '../stackAPI.spec.ts/resetViewport.png',
   },
-  stackBasic: {
-    viewport: 'viewport.png',
-  },
-  stackBasicTiled: {
-    viewport: 'viewport.png',
-  },
-
   stackAPI: {
     initial: 'initial.png',
     flipBoth: 'flipBoth.png',
@@ -96,12 +89,6 @@ const screenShotPaths = {
     propertiesAreSameForPreviousImage: 'propertiesAreSameForPreviousImage.png',
     resetToDefaultViewportProperties: 'resetToDefaultViewportProperties.png',
     resetMetadata: 'resetMetadata.png',
-  },
-  volumeBasic: {
-    viewport: 'viewport.png',
-  },
-  volumeBasicTiled: {
-    viewport: 'viewport.png',
   },
   ultrasoundColors: {
     slice1: 'slice1.png',
@@ -328,14 +315,6 @@ const screenShotPaths = {
   labelmapOverlapNext: {
     active: 'active.png',
     viewport: 'viewport.png',
-  },
-  labelmapSliceRenderingNext: {
-    axial: 'axial.png',
-    coronal: 'coronal.png',
-    sagittal: 'sagittal.png',
-  },
-  labelmapSliceRenderingToolsNext: {
-    sphereBrush: 'sphereBrush.png',
   },
   stackAPINext: {
     setVoi: '../../stackAPI.spec.ts/setVoiRange.png',

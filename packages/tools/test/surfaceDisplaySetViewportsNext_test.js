@@ -123,23 +123,29 @@ describe('The surface of a segmentation on several next 3D viewports -- ', () =>
     cornerstone3D.displaySetRegistry.clear();
   });
 
-  it('keeps the registration of the surface while another 3D viewport shows it, so that a mount of the display sets there keeps the segmentation of the surface', async function () {
+  it('remounts the local surface on the second viewport after removal on the first without touching an application registration', async function () {
+    const other = { imageIds: ['unrelated-image'] };
+    cornerstone3D.displaySetRegistry.add(geometryId, other);
     const first = create3DViewport(renderingEngine, 'surfaceFirst');
     const second = create3DViewport(renderingEngine, 'surfaceSecond');
 
     addSphereSegmentation();
     [first, second].forEach((viewport) =>
-      csTools3d.display
-        .forViewport(viewport)
-        .setRepresentation({ segmentationId }, Surface)
+      csTools3d.segmentation
+        .get(segmentationId)
+        .display.forViewport(viewport)
+        .setRepresentation(Surface)
     );
     await waitFor(() => showsSurface(first) && showsSurface(second));
 
-    csTools3d.display.forViewport(first).setVisible({ segmentationId }, false);
+    csTools3d.segmentation
+      .get(segmentationId)
+      .display.forViewport(first)
+      .setVisible(false);
     await waitFor(() => !showsSurface(first));
 
     expect(showsSurface(second)).toBe(true);
-    expect(registrationOfSurface()).toBeDefined();
+    expect(registrationOfSurface()).toBe(other);
 
     await second.setDisplaySets(...second.getDisplaySets());
 
@@ -147,10 +153,13 @@ describe('The surface of a segmentation on several next 3D viewports -- ', () =>
       getSurfaceActorEntry(second.id, segmentationId, 1)?.representationUID
     ).toBe(representationUID);
 
-    csTools3d.display.forViewport(second).setVisible({ segmentationId }, false);
+    csTools3d.segmentation
+      .get(segmentationId)
+      .display.forViewport(second)
+      .setVisible(false);
     await waitFor(() => !showsSurface(second));
 
-    expect(registrationOfSurface()).toBeUndefined();
+    expect(registrationOfSurface()).toBe(other);
   });
 
   it('shows the surface on a 3D viewport whose id a 3D viewport of another rendering engine has, which shows the surface already', async function () {

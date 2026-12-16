@@ -122,7 +122,9 @@ describe('The crosshairs over a pane that draws images and two reformat panes --
     await renderAll(panes);
 
     expect(images.getRenderPlan()[0].reslice).toBe('none');
-    expect(images.getRenderPlan()[0].draw).toBe('webgl');
+    expect(images.getRenderPlan()[0].draw).toBe(
+      cornerstone3D.getEffectiveRenderBackend() === 'cpu' ? 'canvas' : 'webgl'
+    );
     expect(images.getCurrentImageId()).toBe(series.imageIds[0]);
 
     const centre = worldOfVoxel(series, [16, 12, 5]);

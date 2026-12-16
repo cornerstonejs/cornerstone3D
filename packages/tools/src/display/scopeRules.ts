@@ -1,5 +1,9 @@
 import { outsideBatch } from '../stateManagement/batch';
-import { assertId, displayChanged } from '../stateManagement/records';
+import {
+  assertId,
+  displayChanged,
+  targetKey,
+} from '../stateManagement/records';
 import type {
   DisplayScope,
   RecordConditions,
@@ -12,6 +16,7 @@ export type ResolvedScope = {
   annotation: SourceRules;
   segmentation: SourceRules;
   where?: Record<string, string | boolean | number>;
+  exclude?: DisplayScope['exclude'];
 };
 export const defaultScope: ResolvedScope = {
   annotation: { displaySet: 'same', dimensionGroup: 'same' },
@@ -23,7 +28,19 @@ type Definition =
   | ScopeResolver
   | SourceComparator<unknown>
   | RecordConditions<unknown>;
-const registrations = new Map<string, { rule: Definition }>();
+const registrations = new Map<
+  string,
+  { rule: Definition; reported?: boolean }
+>();
+
+// Avoid logging the same broken callback for every record of every frame.
+// A repaired rule is still evaluated on the next query.
+export function reportScopeError(key: string, error: unknown) {
+  const registration = registrations.get(key);
+  if (!registration || registration.reported) return;
+  registration.reported = true;
+  console.error('Cornerstone scope rule failed: ' + key, error);
+}
 export function clearScopeKeys() {
   registrations.clear();
 }
@@ -95,14 +112,38 @@ export function resolveScope(
 ): ResolvedScope {
   checkObject(patch, 'scope');
   for (const key of Object.keys(patch)) {
-    if (!['annotation', 'segmentation', 'default', 'where'].includes(key))
+    if (
+      !['annotation', 'segmentation', 'default', 'where', 'exclude'].includes(
+        key
+      )
+    )
       throw new Error('Unknown display scope ' + key);
-    if (key !== 'where') validateSource(patch[key]);
+    if (key !== 'where' && key !== 'exclude') validateSource(patch[key]);
   }
   const next: ResolvedScope = {
     annotation: patch.annotation ?? patch.default ?? current.annotation,
     segmentation: patch.segmentation ?? patch.default ?? current.segmentation,
   };
+  if (patch.exclude !== undefined) {
+    if (!Array.isArray(patch.exclude))
+      throw new TypeError('Expected a list of finding targets for exclude');
+    const unique = new Map<string, DisplayScope['exclude'][number]>();
+    for (const target of patch.exclude) {
+      checkObject(target, 'excluded finding');
+      if (
+        Object.keys(target).some(
+          (key) =>
+            !['annotationUID', 'segmentationId', 'segmentIndex'].includes(key)
+        )
+      ) {
+        throw new Error(
+          'Expected an annotation, segmentation or segment target'
+        );
+      }
+      unique.set(targetKey(target), target);
+    }
+    if (unique.size) next.exclude = Array.from(unique.values());
+  } else if (current.exclude) next.exclude = current.exclude;
   if (patch.where === null) return next;
   const conditions = { ...current.where };
   if (patch.where !== undefined) {

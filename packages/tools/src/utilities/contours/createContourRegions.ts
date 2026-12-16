@@ -68,10 +68,31 @@ function separateContacts({
   return regions;
 }
 
-/** Apply even-odd parity to closed rings of a segment on each plane.
- * Used for cuts through a mesh and for PS3.3 C.8.8.6.3 CLOSEDPLANAR_XOR.
- * An island inside an excluded region gets an independent record. */
-export function createContourRegions(records: Annotation[]): Annotation[] {
+// Each input to Clipper uses even-odd fill. Combine disjoint sets in
+// pairs so overlaps never cancel within one input. Preserve the holes
+// belonging to each solid until its union with the other solid.
+function unionSolids(polygons: PolygonWithHoles[]): PolygonWithHoles[] {
+  let sets = polygons.map((polygon) => [polygon]);
+  while (sets.length > 1) {
+    const merged: PolygonWithHoles[][] = [];
+    for (let i = 0; i < sets.length; i += 2) {
+      merged.push(
+        i + 1 < sets.length
+          ? applyBoolean(sets[i], sets[i + 1], BooleanOp.Union, 8)
+          : sets[i]
+      );
+    }
+    sets = merged;
+  }
+  return sets[0] ?? [];
+}
+
+/** Build regions on each original patient plane. Mesh and RT XOR rings
+ * have parity semantics. Independent stored regions are additive. */
+export function createContourRegions(
+  records: Annotation[],
+  operation: 'xor' | 'union' = 'xor'
+): Annotation[] {
   const planes = new Map<string, Annotation[]>();
   for (const item of records) {
     const plane = contourPlane(item);
@@ -96,13 +117,12 @@ export function createContourRegions(records: Annotation[]): Annotation[] {
     const plane = contourPlane(template);
     const polygons = group.map((item) => ({
       outer: item.data.contour.polyline.map(plane.project),
+      holes: item.data.contour.holes?.map((h) => h.polyline.map(plane.project)),
     }));
-    const combined = applyBoolean(
-      polygons.slice(1),
-      [polygons[0]],
-      BooleanOp.Xor,
-      8
-    );
+    const combined =
+      operation === 'union'
+        ? unionSolids(polygons)
+        : applyBoolean(polygons.slice(1), [polygons[0]], BooleanOp.Xor, 8);
     for (const { outer, holes } of combined.flatMap(separateContacts)) {
       const item = utilities.deepClone(template);
       item.annotationUID = utilities.uuidv4();

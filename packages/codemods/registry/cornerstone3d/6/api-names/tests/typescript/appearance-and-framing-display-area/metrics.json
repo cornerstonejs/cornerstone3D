@@ -12,7 +12,7 @@
       "cardinality": {
         "file": "input.ts",
         "line": "29",
-        "rule": "reset: a viewport has no reset: viewport.resetViewState() goes back to the display area of defaultOptions or of setViewState given with storeAsInitialCamera: true"
+        "rule": "reset: viewport.reset() takes no arguments and restores framing and appearance of all mounted sources. For a partial reset choose resetViewState() or resetDisplaySetAppearance(displaySetId)"
       },
       "count": 1
     },

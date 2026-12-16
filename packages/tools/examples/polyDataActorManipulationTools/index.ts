@@ -36,8 +36,8 @@ const viewportIds = [viewportId1, viewportId2];
 
 // ======== Set up page ======== //
 setTitleAndDescription(
-  'Manipulation Tools with Poly Data in a Volume Viewport API',
-  'Demonstrates how to interact with a Volume viewport (Pan, Zoom, Rotate) by mouse events.'
+  'Interact with a 3D mesh',
+  'Pan, zoom and rotate polygonal data with the mouse.'
 );
 
 const size = '750px';

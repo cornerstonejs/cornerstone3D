@@ -53,8 +53,8 @@ const viewportIds = [
 
 // ======== Set up page ======== //
 setTitleAndDescription(
-  'Synchronization of Volume Viewport Properties',
-  'Here we demonstrate camera and window/level synchronization across viewports.'
+  'Synchronize camera and window level',
+  'Share camera changes and window levels across planar views.'
 );
 
 const size = '512px';

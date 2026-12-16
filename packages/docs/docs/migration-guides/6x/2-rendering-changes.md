@@ -1,7 +1,7 @@
 ---
 id: rendering-changes
 title: Rendering changes
-summary: What a 6.0 viewport draws and answers differently from 5.x - slice first, the render plan, the CPU picture, orientation, slabs, appearance, events, labelmap fill, image defaults, and the whole slide, ECG, 3D and video viewports
+summary: What a 6.0 viewport draws and answers differently from 5.x - texture selection, the render plan, the CPU picture, orientation, slabs, appearance, events, labelmap fill, image defaults, and the whole slide, ECG, 3D and video viewports
 ---
 
 # Rendering changes
@@ -21,28 +21,21 @@ listener as `((evt: Types.EventTypes.NewImageEvent) => { ... }) as EventListener
 as the examples of this repository do: the DOM types the parameter of a
 listener as `Event`.
 
-## Slice first is on by default
+## Automatic texture selection
 
-A planar viewport that shows one slice of a volume no longer puts the whole
-volume in a 3D texture. The CPU cuts the slice out of the frames it already
-holds, and the GPU draws that 2D image. A slab of up to 10 mm (a thin MIP of
-the crosshairs, for example) is computed on the CPU too. The 3D texture is
-made only when a layer asks for a thicker slab or for 3D (see
-[A slab of up to 10 mm is computed on the CPU](#a-slab-of-up-to-10-mm-is-computed-on-the-cpu)).
+In `'auto'` mode a single planar image usually needs a 2D texture.
+A reconstructed plane is sampled in memory. WebGL draws the result,
+or the CPU draws on a canvas when WebGL is unavailable. A slab can use
+a 3D texture depending on [its depth and work estimate](#slab-texture-selection).
 
-What changes for an application:
+Use `viewport.getRenderPlan()` to inspect the result for each layer.
+`reslice` is `'none'` for a source image, `'gather'` for a cut along
+a voxel axis, `'resample'` for a different plane and `'texture3d'` when
+the GPU samples the volume. Use `draw` to distinguish WebGL and Canvas.
+See [the render plan](#the-render-plan).
 
-- **GPU memory is much smaller** for plain slices, and a volume that is too
-  large for a 3D texture on the device still shows.
-- **A plain volume slice is a CPU slice drawn on the GPU.** Its layer in
-  `viewport.getRenderPlan()` has `reslice: 'none'` (the plane of the
-  images), `'gather'` (another plane of the voxel grid) or `'resample'` (an
-  oblique plane), and `draw: 'webgl'`; a slab of up to 10 mm has
-  `reslice: 'gather'` or `'resample'` and its `slab` in mm, a thicker slab
-  `reslice: 'texture3d'`. The render plan is the one public way to ask how
-  a layer is drawn: the render mode names (`ActorRenderMode`, the
-  `actorMapper` of an actor entry) are gone, see
-  [The render plan](#the-render-plan).
+- **A single plane uses less GPU memory.** Even a volume larger than the
+  device's 3D texture limit can still display a slice.
 - **The edge pixels of a slice can differ between the two GPU paths.** The
   GPU volume path leaves an edge pixel whose centre lies outside the volume
   with the background, and shows a pixel that the slice covers in part with
@@ -52,12 +45,35 @@ What changes for an application:
   4 samples of a 4x multisampled GPU picture, so a GPU without multisampling
   can differ from it there by one pixel).
 - **Float data stays float on devices that cannot filter float textures.**
-  `canRenderFloatTextures()` returns true while slice first is on, so a PET
-  volume keeps its float values there. Where such a layer does go to a float
-  3D texture (a slab, or 3D), it is drawn with nearest filtering.
+  A planar viewport can sample fractional PET values in memory when
+  the device cannot filter a floating-point 3D texture. This fallback
+  also applies to an explicit 3D texture request.
 
-`rendering.planar.sliceFirst: false`, or `setSliceFirst(false)` at run time,
-turns it off. The `sliceFirst` option of one display set wins over both.
+### Choose a texture mode
+
+Leave `rendering.planar.textureMode` at `'auto'` for the usual viewer.
+The device, available memory and the requested projection determine
+the rendering path. `'2d'` requests a resliced texture and `'3d'` requests
+a 3D texture. Both remain subject to device support and safe fallback.
+The per-display-set option takes precedence. A CPU canvas requires no
+WebGL texture. The texture mode and rendering backend control different
+parts of the drawing process. Neither selects the brush's data.
+
+```ts
+import { setTextureMode } from '@cornerstonejs/core';
+
+setTextureMode('auto');
+await viewport.setDisplaySets({
+  displaySetId,
+  options: { textureMode: '3d' },
+});
+```
+
+For beta callers, `setSliceFirst(true)` becomes `setTextureMode('auto')`
+and `setSliceFirst(false)` becomes `setTextureMode('3d')`. Apply the same
+mapping to the former `sliceFirst` setting and mount option. Omit a mount
+option to inherit the global preference. Check `viewport.getRenderPlan()`
+for the actual choice.
 
 ### How the CPU cuts the slice of a volume
 
@@ -406,14 +422,13 @@ give no orientation.
 
 ## Slabs and scrolling
 
-### A slab of up to 10 mm is computed on the CPU
+### Slab texture selection
 
-A planar pane on the default path (slice first on, the `'gpu'` backend)
-computes a slab of up to 10 mm on the CPU and draws it as a 2D image, as it
-draws a plain slice: no 3D texture is made for it. A thicker slab mounts the
-3D texture of the volume, as every slab did before. The rule holds for a slab
-from the slab handles of Crosshairs and for a slab that an application sets,
-for the maximum, the minimum and the average.
+With `textureMode: 'auto'`, a projection up to 10 mm deep uses CPU
+sampling when its estimated work fits the budget. A deeper or more
+expensive projection can use a 3D texture. Both paths use the requested
+physical depth. The same rule applies when a reader drags the Crosshairs
+handles or an application changes the slab.
 
 ```ts
 viewport.setDisplaySetAppearance(displaySetId, {
@@ -428,15 +443,14 @@ const [layer] = viewport.getRenderPlan();
 //   grid ('resample' on an oblique plane), no reason, and no 3D texture.
 ```
 
-- **The bounds are settings.** `rendering.planar.cpuSlab.maxThicknessMm`
-  (default 10) is the thickest slab computed on the CPU, and
-  `rendering.planar.cpuSlab.maxVoxelSamples` (default 25 000 000) bounds the
-  work of one slab: the pixels of a slice times the samples through the slab,
-  for the plane of the voxel grid that takes the most. The same 10 mm is 4.4
-  times the work on a CT of 0.3 mm slices as on one of 3 mm slices, so a slab
-  of a large thin-slice volume can mount the 3D texture under 10 mm; its
-  layer then says `reason: 'slabWork'`. `maxThicknessMm: 0` sends every slab
-  to the 3D texture, as before:
+- **Configure the two limits together.** `rendering.planar.cpuSlab` has
+  `maxThicknessMm` (default 10) and `maxVoxelSamples` (default 25 million).
+  Estimate work for each principal plane by multiplying its pixel count
+  by the number of samples through the slab. Use the largest estimate
+  so rotating a view does not force a texture change. Above this budget
+  the render plan can report `reason: 'slabWork'`. To prefer a 3D
+  texture for every projection and a 2D texture for single planes, set
+  `maxThicknessMm` to zero.
 
   ```ts
   init({ rendering: { planar: { cpuSlab: { maxThicknessMm: 0 } } } });
@@ -460,17 +474,20 @@ const [layer] = viewport.getRenderPlan();
   of a coloured layer, a maximum or minimum slab with linear interpolation is
   sampled once more on the screen grid 100 ms after the view rests, one
   sample per screen pixel as the 3D texture takes them.
-- **The samples are the voxels.** A slab computed on the CPU takes one sample
-  per voxel along the view normal, on the voxel centres, as far as the slab of
-  the 3D texture reaches (about the thickness on each side); the 3D texture
-  samples half the smallest voxel spacing apart. On a plane of the voxel grid
-  each sample is then a voxel, apart from the farthest pair, and a maximum
-  keeps the value of the brightest voxel, where the 3D texture can show a thin
-  peak mixed with a neighbour. The two pictures of the same slab differ in a
-  few pixels: on a CT and PT fusion, 1.2 % of the pixels of a 10 mm maximum
-  and 1.7 % of a 10 mm average differ by more than 16 grey levels, at thin
-  bright structures and in the steep colours of the PT. A slab handle dragged
-  past `maxThicknessMm` shows that change.
+- **CPU and WebGL share one sampling rule.** Sample the central plane
+  and symmetric pairs out to the two physical faces. Use the volume's
+  world-to-index transform to choose a step along the ray. On an oblique
+  plane the fastest moving index advances at most one eighth of a voxel
+  between samples. This keeps thin bright structures in the projection
+  even with anisotropic spacing or tilt. Keep a sub-voxel slab on the
+  central plane. Clip work to the data. A sample outside the volume does
+  not shift the remaining positions. The step used for scrolling is a
+  separate setting.
+- **Check saved widths.** Negative, infinite and NaN thicknesses raise
+  `RangeError`. The endpoints represent half the requested thickness
+  on each side. Large finite requests stay bounded by available data.
+  Changing paths at the work or thickness limit preserves the sample
+  positions. Releasing the larger texture at rest uses the same rule.
 - **The render plan says how the slab is read.** A slab on the CPU has
   `reslice: 'gather'` on a plane of the voxel grid, also in the plane of the
   images, where it read `'none'` in the betas when the CPU made it, and
@@ -485,19 +502,17 @@ const [layer] = viewport.getRenderPlan();
   it. A slab turned off leaves the 3D texture at once. So dragging a slab
   handle from 2 mm to 20 mm and back draws every step, mounts the 3D texture
   once, and frees it when the drag ends under the threshold.
-- **Unchanged:** a pane on the GPU volume path (slice first off, for the
-  pane or globally) draws every slab from the 3D texture; with no WebGL (the
-  `'cpu'` backend) every slab is computed on the CPU and drawn on a canvas; a
-  layer that the 3D texture cannot draw exactly on the device (too large, a
-  failed texture, a texture the GPU settings would reduce, float data on a
-  device without float filtering) computes every slab on the CPU, whatever
-  the bounds.
+- With `textureMode: '3d'` the renderer can use the 3D texture even for
+  a thin slab. With `textureMode: '2d'` it computes the projection before
+  upload. Without WebGL, or where the 3D path would lose precision or
+  exceed the device limit, the layer can use CPU sampling.
 - **A 4D volume:** the slab is of the dimension group that the viewport
   shows.
 
-- **A slab thickness draws the same slab as on a legacy volume viewport.**
-  Measured with a maximum intensity and an average slab: the same number
-  reaches as far on both.
+- **Projection modes.** Use `MAXIMUM_INTENSITY_BLEND`,
+  `MINIMUM_INTENSITY_BLEND`, `AVERAGE_INTENSITY_BLEND` or
+  `ADDITIVE_INTENSITY_BLEND` for maximum, minimum, average or sum.
+  Clearing a previous maximum or minimum restores the average.
 - **A slab with the composite blend mode draws as an average.** The legacy
   volume viewport casts rays through the slab, so voxels in front hide what
   lies behind them.
@@ -515,14 +530,14 @@ const [layer] = viewport.getRenderPlan();
   `DISPLAY_SET_APPEARANCE_CHANGED` with `slabThickness` in `changedKeys`, and
   no `CAMERA_MODIFIED`, where the legacy member fired `CAMERA_MODIFIED`. No
   appearance change fires a camera event.
-- **A brush and a new annotation take the depth of the slab shown.** A
-  `slabThickness` of `T` shows the slices within about `T` of the plane, so
-  the depth is `2T`, as on the legacy volume viewport.
-  `utilities.getViewSlabDepthOfViewport` of the tools gives it, a circle brush
-  fills that depth, and the view reference records it as
-  `planeRestriction.referencePlaneThickness`, so the statistics of a new area
-  annotation cover it. In 5.x a next viewport gave `T`, and its annotations
-  recorded no thickness and measured one slice.
+- **Slab thickness is the full distance in millimetres.** A 10 mm slab
+  extends 5 mm on either side of its plane in both WebGL and Canvas.
+  The crosshair handles mark these boundaries. Brushes and new area
+  annotations read the same depth from `planeRestriction.referencePlaneThickness`.
+  Use `utilities.getViewSlabDepthOfViewport(viewport)` from tools to
+  read it. A 5.x application that stored a distance from the centre to
+  one face must double that distance when migrating saved settings.
+  Keep values that already express the full width.
 - **A slab is the step of `getTargetVolumeAndSpacingInNormalDir`.** With a
   `volumeId` and `useSlabThickness`, the step that
   `utilities.getTargetVolumeAndSpacingInNormalDir` gives is the
@@ -1041,11 +1056,14 @@ detail.changedKeys; the window is detail.effective.voiRange, the colormap
 detail.effective.colormap, what a caller set detail.overrides". In a
 listener that `addEventListener` gets as a function of the file, it rewrites
 the reads of the detail: `range` becomes `effective.voiRange`,
-`VOILUTFunction` `effective.voiLUTFunction`, `invert` `effective.invert`,
+`invert` becomes `effective.invert` and
 `colormap` `effective.colormap`, also in a destructuring pattern;
 `viewportId` and `volumeId` stay. It reports a listener that is not a
 function of the file, a detail that goes on as a whole, and
-`invertStateChanged`, which has no place. It reports for review a read of
+`invertStateChanged`. It also flags `VOILUTFunction` and
+`voiLUTSequenceApplied`. [Read the actual VOI state of the affected
+source](./7-display-migration.md#read-voi-for-the-source-that-changed).
+It reports for review a read of
 `getDisplaySetAppearance` whose value is shown or compared (a comparison, a
 `!`, a template string, JSX), with the text "it gives the overrides only,
 what a caller set, and here the value is shown or compared: use
@@ -1211,7 +1229,7 @@ into a colormap whose type has an `opacity`, and each read of
   `viewport.getViewState().displayArea` reads it, and
   `viewport.setViewState({ displayArea: undefined })` clears it. A planar
   viewport has no `setDisplayArea()`, `getDisplayArea()`, `options`,
-  `setOptions()` or `reset()` any more, and `Events.DISPLAY_AREA_MODIFIED` is
+  or `setOptions()` any more. `Events.DISPLAY_AREA_MODIFIED` is
   gone: a change of the display area fires `CAMERA_MODIFIED` when the picture
   moves, and a listener reads `viewport.getViewState().displayArea`. The
   codemod rewrites the two calls.
@@ -1597,6 +1615,10 @@ remove();
 
 ## Events and image loading of a planar viewport
 
+- **Canvas emits `IMAGE_RENDERED` once per completed frame.** Earlier 6.0
+  builds also fired it while drawing each layer. A listener can now read the
+  composited image, including visible labelmaps, when the event arrives.
+  Remove any code that waits for one event per layer.
 - **One event for new data: `DISPLAY_SETS_CHANGED`.** It replaces
   `VIEWPORT_NEW_IMAGE_SET` and `VOLUME_VIEWPORT_NEW_VOLUME`, which are gone
   from `Enums.Events`. Every viewport family fires it on its element: a
@@ -1717,7 +1739,8 @@ remove();
   listener that waited for the second event of a mount, or that counted
   events, changes.
 - **`CAMERA_MODIFIED` fires on each change of the view state,** a scroll
-  included, and once after the source mounts. `CAMERA_RESET` fires from
+  included, and once after the source mounts. Restoring the same planar
+  state twice does not fire a second camera event. `CAMERA_RESET` fires from
   `resetViewState()` only, also in stack mode, where the legacy viewport
   never fired it.
 - **No `PRE_STACK_NEW_IMAGE` and no `STACK_VIEWPORT_SCROLL`.** Both are gone
@@ -2626,8 +2649,8 @@ await viewport.setDisplaySets(
   (an axial PT over an axial CT), `'gather'` across them and `'resample'`
   for any other plane, never `'texture3d'` without a slab. The picture is
   that of the volume either way.
-- With slice first off (`sliceFirst: false`) the layer takes the GPU volume
-  path, as on a pane drawn from its volume.
+- With `textureMode: '3d'` a compatible source can use a 3D texture.
+  The mask can still use a separate 2D texture.
 
 ### A segmentation of another series on a pane drawn from its images
 
@@ -2654,9 +2677,8 @@ segmentation.addSegmentations([
 ]);
 // With the default segmentation scope the PET pane can display this
 // compatible labelmap. Choose its representation only if needed.
-display
-  .forViewport(petViewport)
-  .setRepresentation({ segmentationId: 'ctSeg' }, 'Labelmap');
+segmentation.get('ctSeg')?.display.forViewport(petViewport)
+  .setRepresentation('Labelmap');
 ```
 
 In the 6.0 betas the pane refused it, with the warning `Skipping Labelmap
@@ -2757,7 +2779,7 @@ planes with `'gather'` or `'resample'`. `draw` is `'webgl'` or `'canvas'` (a
 layer, as `setRenderBackend()`, the `renderBackend` mount option and
 `registerRenderBackend()` name it: `'gpu'`, `'cpu'` or the id of an extension
 backend, never `'auto'`. `reason` says why the layer is drawn this way:
-`slab`, `sliceFirstOff`, `notSampled`, `floatFilter`, `textureSize`,
+`slab`, `slabWork`, `texture2d`, `texture3d`, `notSampled`, `floatFilter`, `textureSize`,
 `textureReduced`, `textureFailed`, `slabTooLarge`, `pinned`, `noWebGL` or
 `contextLost`. A layer drawn the plain way, its images or a plane of its
 volume read on the CPU and drawn by WebGL, has no `reason`.
@@ -3007,12 +3029,22 @@ temporarily blocks new WebGL contexts at startup. It uses a 2D canvas,
 then checks the GPU again when the wait ends. An uncommitted brush preview
 stays visible through the switch. Use `viewport.getCanvas()` to read the
 current picture, and `viewport.getRenderPlan()` to see how each layer draws.
-A forced GPU backend and a 3D viewport still require WebGL.
+A forced GPU backend and a 3D viewport require WebGL2. A WebGL1-only
+browser can use planar Canvas rendering. Disable 3D actions there.
 
-Planar viewports also use the CPU on devices without WebGL2, after a lost
-context fails to recover with slice first on, or when the application selects
-the CPU. In 5.x that picture differed from the GPU picture. In 6.0 both
-stack images and volume slices use the same CPU drawing steps.
+When a browser backgrounds a tab, the WebGL recovery clock pauses
+while the document is hidden. A visible loss that persists for two seconds
+can switch affected planar layers to Canvas. A restored, usable context
+allows the engine to draw with WebGL again. Other engines remain independent.
+An explicit CPU preference still applies. Use `retryGpu()` to request a
+fresh attempt after correcting a device or memory problem.
+
+Read `getGpuMemoryStatus()` from `@cornerstonejs/core` for a status display.
+`webglBlocked`, `webglBlockReason` and `webglBlockedUntil` describe a
+temporary block. Use `whenWebGLAvailable()` to wait for the next retry.
+`pageBytes` estimates the GPU resources owned by this page. When `applies`
+is true, `limitBytes` gives the active GPU budget. Account for worker
+memory and CPU image data separately.
 
 - **Same colours and opacity.** It uses the colour tables of the GPU path.
 - **The area around the image has the background colour of the viewport.** It
@@ -4166,7 +4198,7 @@ viewport.getDisplaySetAppearance();
 - **Respond to presentation and render completion separately.**
   `SEGMENTATION_REPRESENTATION_ADDED` and
   `SEGMENTATION_REPRESENTATION_MODIFIED` have been removed. Use
-  `display.forViewport(viewport).subscribe(refresh)` for a panel. Call
+  `context.forViewport(viewport).subscribe(refresh)` for a panel. Call
   the returned function when the panel unmounts. `DISPLAY_MODIFIED`
   on the core `eventTarget` can report an optional `target`,
   `viewportId` and `renderingEngineId`. It can cover more than one
@@ -4266,9 +4298,11 @@ viewport.getDisplaySetAppearance();
   application can ask for more.** `registerPolySegWorker`, which the polySeg
   add-on calls at its first use, registers one instance, as in 5.x, and
   takes `maxWorkerInstances` from `init` of the add-on. An instance is made
-  at the first task that needs it and ends after 2 s without a task; each
-  loads the 5.6 MB wasm of the conversions with its first task and holds
-  about 400 MB more at the peak of a large RTSTRUCT. polySeg sends one task
+  at the first task that needs it and ends after 2 s without a task.
+  Each instance loads the 4.55 MB WebAssembly binary on its first native
+  conversion. JavaScript contour filling can run without that download.
+  The measurements below used about 400 MB more per worker at peak.
+  PolySeg sends one task
   to each instance at a time, and the cut of a surface goes before the
   conversions that wait. Measured on the RTSTRUCT above, from the moment the
   representation is added:
@@ -4450,21 +4484,16 @@ GetSpacingBetweenLines: Contour spacing is not consistent` for a structure
   legacy volume viewport did not keep an orientation on that reset anyway.
   `resetCroppingSpheres(element)` takes the element of a viewport that it
   leaves; without one it resets every view, as before.
-- **A brush on a stretched view fills a shape that looks round on the
-  screen,** in stack mode and in volume mode. The brush strategies read the
-  scale pair of the view state.
-- **A dynamic threshold brush on a CPU viewport takes its range over the
-  whole stroke.** On the CPU (and with `segmentation.overwriteMode` set) the
-  brush fills a stroke in one call at mouse up. The range of the dynamic
-  threshold is now the one a stroke on the GPU reaches at its end: the values
-  around the first drag point, within `dynamicRadius`, and the value under
-  every later point. In 5.x, on the legacy CPU stack viewport as on a next
-  viewport, it was the range around the last point only, so a stroke that
-  crossed into tissue of other values filled less on the CPU than on the GPU
-  (6,848 pixels in place of 15,323 for the stroke of the stack labelmap
-  example). The GPU fills each step of the stroke with the range reached at
-  that step, so early steps can leave holes that the CPU fills: the same
-  stroke now fills 16,004 pixels on the CPU.
+- **A brush edits a segmentation in world coordinates.** Choose the edit
+  target explicitly with `context.forViewport(viewport).configure({
+  activeSegmentationId })`. The selected segment belongs to that mask.
+  On a stretched image the brush uses the view scale to keep a round
+  cursor. It maps positions into the target grid and samples threshold
+  values in the reference data, including for different voxel grids.
+  A dynamic threshold stroke follows the same sampling logic on Canvas
+  and WebGL. Changing the image renderer cannot choose an edit target.
+  A missing or ambiguous frame prevents the edit. Use the same physical
+  position, phase and radius when comparing stored results across renderers.
 - **`utilities.AnnotationMultiSlice` of the tools** sets a range of images
   of a stack, a range of slices of a volume in its acquisition orientation
   or in another orientation, and a range of frames of a video, on the next
@@ -4745,13 +4774,17 @@ is one, see [Functions of the core package](./3-api-map.md#functions-of-the-core
   `viewport.type` with the string `'planarNext'`, or stores it and reads it
   back, changes to `'planar'`: 6.0 takes no 5.x type string. The `viewportType` of a projection snapshot is the same plain
   string. See [Viewport types](./3-api-map.md#viewport-types).
-- **No `setOptions()` and no `reset()`** on the 3D, video, whole slide and ECG
-  viewports. The options that a viewport was made with are in
-  `defaultOptions`, and they do not change. Change the view through the view
-  state, and the look through the appearance. A planar viewport has none of
-  them either: `viewport.setViewState({ displayArea })` sets a display area,
-  and `resetViewState()` goes back to the one given with
-  `storeAsInitialCamera: true`.
+- **Reset the whole viewport or just one part.** `viewport.reset()`
+  restores the view and the appearance of every mounted image source.
+  It leaves the data, other viewports and tool presentation intact.
+  With fused CT and PET use `resetDisplaySetAppearance(ptId)` to reset
+  PET alone. Use `resetViewState()` to restore framing, including pan,
+  zoom, orientation and flips on a planar viewport. The planar reset keeps
+  the current slice and resets the dimension group override by default.
+  Pass `{ resetDimensionGroup: false }` to `resetViewState` to keep it.
+  A viewport reset leaves the crosshair tool's center alone. Reset that
+  tool separately if the application wants both actions. Creation options
+  remain available in `defaultOptions`. There is no `setOptions()`.
 - **`isDestroyed` in place of `isDisabled`.** `viewport.isDestroyed` is true
   after `disableElement`, on every family, and it is read only. A next
   viewport has no `isDisabled`.

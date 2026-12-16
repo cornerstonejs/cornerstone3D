@@ -49,8 +49,8 @@ const toolGroupId = 'TOOL_GROUP_ID';
 
 // ======== Set up page ======== //
 setTitleAndDescription(
-  'Segmentation in StackViewport',
-  'Here we demonstrate how to render a segmentation in StackViewport with a mammography image.'
+  'Edit a labelmap on a mammogram',
+  'Create and edit a mask on one mammography image.'
 );
 
 const size = '512px';
@@ -251,7 +251,7 @@ addButtonToToolbar({
       },
     ]);
 
-    cornerstoneTools.display
+    cornerstoneTools.context
       .forViewport(viewport)
       .configure({ activeSegmentationId: newSegmentationId });
 
@@ -284,7 +284,7 @@ addDropdownToToolbar({
   options: { values: segmentationIds, defaultValue: '' },
   onSelectedValueChange: (nameAsStringOrNumber) => {
     const name = String(nameAsStringOrNumber);
-    cornerstoneTools.display
+    cornerstoneTools.context
       .forViewport(viewport)
       .configure({ activeSegmentationId: name });
 
@@ -544,12 +544,16 @@ async function run() {
     },
   ]);
 
-  cornerstoneTools.display
-    .forViewport(viewport)
-    .configure({ collections: { ct: 'edit' } });
-  cornerstoneTools.display
+  cornerstoneTools.context.forViewport(viewport).configure({
+    collections: { ct: 'edit' },
+    activeSegmentationId: segmentationIds[0],
+  });
+  cornerstoneTools.context
     .forViewport({ renderingEngineId, viewportId: viewportId2 })
-    .configure({ collections: { mg: 'edit' } });
+    .configure({
+      collections: { mg: 'edit' },
+      activeSegmentationId: segmentationIds[1],
+    });
 }
 
 run();

@@ -45,8 +45,8 @@ const displaySetId = 'stackAnnotationToolsSpecificConfiguration:ct';
 
 // ======== Set up page ======== //
 setTitleAndDescription(
-  'Annotation Tools Stack',
-  'Annotation tools for a stack viewport with custom text and statistics calculator if wanted'
+  'Custom annotation labels and statistics',
+  'Change the label text and statistics calculation for an annotation tool.'
 );
 
 const content = document.getElementById('content');

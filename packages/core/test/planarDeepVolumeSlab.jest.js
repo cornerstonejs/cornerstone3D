@@ -85,11 +85,10 @@ function sagittalCamera(i, volume) {
   };
 }
 
-function mipInputs(thickness, stepSlabByVoxels) {
+function mipInputs(thickness) {
   return {
     interpolationType: InterpolationType.LINEAR,
     slab: { thickness, blendMode: BlendModes.MAXIMUM_INTENSITY_BLEND },
-    stepSlabByVoxels,
   };
 }
 
@@ -139,7 +138,7 @@ describe('the slab of a volume too deep for a 3D texture', () => {
     const volume = createDeepVolume();
     const camera = sagittalCamera(32, volume);
     const sampler = new PlanarSliceSampler({ sampleSlabsInSteps: true });
-    const first = sampler.sample(volume, camera, mipInputs(30, true));
+    const first = sampler.sample(volume, camera, mipInputs(30));
 
     expect(first.coarse).toBeUndefined();
     expect(sampler.hasPendingSteps()).toBe(false);
@@ -175,7 +174,7 @@ describe('the slab of a volume too deep for a 3D texture', () => {
       const thin = new PlanarSliceSampler().sample(volume, camera, {
         interpolationType: InterpolationType.LINEAR,
       });
-      const first = sampler.sample(volume, camera, mipInputs(thickness, true));
+      const first = sampler.sample(volume, camera, mipInputs(thickness));
 
       expect(first.sampledFor.slab).toEqual(mipInputs(thickness).slab);
       expect(first.coarse).toBe(true);
@@ -196,7 +195,8 @@ describe('the slab of a volume too deep for a 3D texture', () => {
       columns: 128,
       rows: 64,
       slices: 1600,
-      bright: [70, 32, 800],
+      bright: null,
+      value: (index) => (index % 128 === 70 ? BRIGHT : BACKGROUND),
     });
 
     volume.spacing = [1, 1, 0.025];
@@ -207,17 +207,23 @@ describe('the slab of a volume too deep for a 3D texture', () => {
       viewPlaneNormal: [1, 0, 0],
       viewUp: [0, 0, 1],
     };
-    const inputs = mipInputs(200, false);
+    const inputs = mipInputs(200);
+    const limit = 7_000_000;
+    planar.cpuSlab = { ...cpuSlab, maxVoxelSamples: 0 };
     const exact = sampleVolumeSliceModule.getVolumeSliceSampleCount({
       volume,
       geometry: { ...getGeometry(volume, camera), sliceIndex: 0 },
       slab: inputs.slab,
     });
     const spy = jest.spyOn(sampleVolumeSliceModule, 'sampleVolumeSlice');
-    const sampler = new PlanarSliceSampler({ sampleSlabsInSteps: true });
+    const sampler = new PlanarSliceSampler({
+      sampleSlabsInSteps: true,
+      maxSlabSamples: limit,
+    });
     const first = sampler.sample(volume, camera, inputs);
 
-    expect(exact).toBeGreaterThan(MAX_CPU_SLAB_SAMPLES);
+    expect(exact).toBeLessThan(MAX_CPU_SLAB_SAMPLES);
+    expect(exact).toBeGreaterThan(limit);
     expect(first.coarse).toBe(true);
     expect(first.sampledFor.slab).toEqual(inputs.slab);
     expect(countSamples(spy)).toBeLessThanOrEqual(MAX_PREVIEW_SLAB_SAMPLES);
@@ -229,7 +235,7 @@ describe('the slab of a volume too deep for a 3D texture', () => {
 
     expect(slab.coarse).toBe(true);
     expect(slab.sampledFor.slab).toEqual(inputs.slab);
-    expect(countSamples(spy)).toBeLessThanOrEqual(MAX_CPU_SLAB_SAMPLES);
+    expect(countSamples(spy)).toBeLessThanOrEqual(limit);
     expect(maxOf(slab.pixelData)).toBe(BRIGHT);
     expect(sampler.isSlabTooLarge()).toBe(true);
     expect(sampler.sample(volume, camera, inputs)).toBe(slab);
@@ -247,7 +253,7 @@ describe('the slab of a volume too deep for a 3D texture', () => {
     [InterpolationType.NEAREST, BlendModes.MAXIMUM_INTENSITY_BLEND],
     [InterpolationType.NEAREST, BlendModes.MINIMUM_INTENSITY_BLEND],
   ])(
-    'with one sample per voxel along an axis gives the maximum and the minimum of the GPU sample positions for nearest samples, and keeps the voxel peaks they miss between two voxels for linear ones (interpolation %s, blend %s)',
+    'matches explicit voxel-centred positions for nearest and linear samples (interpolation %s, blend %s)',
     (interpolationType, blendMode) => {
       let seed = 11;
       const volume = createDeepVolume({
@@ -280,49 +286,22 @@ describe('the slab of a volume too deep for a 3D texture', () => {
           slab: { ...slab, sampleSpacing: SPACING[0] },
         });
 
-        const sign = blendMode === BlendModes.MAXIMUM_INTENSITY_BLEND ? 1 : -1;
-
-        if (interpolationType === InterpolationType.NEAREST) {
-          expect(Array.from(byVoxels.pixelData)).toEqual(
-            Array.from(mapper.pixelData)
-          );
-        } else {
-          expect(
-            Array.from(byVoxels.pixelData).every(
-              (value, index) => sign * (value - mapper.pixelData[index]) >= 0
-            )
-          ).toBe(true);
-          expect(
-            Array.from(byVoxels.pixelData).some(
-              (value, index) => value !== mapper.pixelData[index]
-            )
-          ).toBe(true);
-        }
+        expect(Array.from(byVoxels.pixelData)).toEqual(
+          Array.from(mapper.pixelData)
+        );
       });
     }
   );
 
-  it('takes fewer samples by the spacing ratio for a 20 mm sagittal slab', () => {
+  it('samples a 20 mm sagittal slab on its 21 voxel centres independent of the thinner acquisition slices', () => {
     const volume = createDeepVolume({ bright: null });
     const camera = sagittalCamera(32, volume);
-    const spy = jest.spyOn(sampleVolumeSliceModule, 'sampleVolumeSlice');
-    const gather = jest.spyOn(sampleVolumeSliceModule, 'gatherVolumeSlice');
-    const count = (stepSlabByVoxels) => {
-      spy.mockClear();
-      gather.mockClear();
-      new PlanarSliceSampler().sample(
-        volume,
-        camera,
-        mipInputs(20, stepSlabByVoxels)
-      );
-
-      return countSamples(spy, gather);
-    };
-    const mapper = count(false);
-    const byVoxels = count(true);
-    const spacingRatio = SPACING[0] / SPACING[2];
-
-    expect(mapper / byVoxels).toBeGreaterThan(0.9 * spacingRatio);
-    expect(mapper / byVoxels).toBeLessThan(1.1 * spacingRatio);
+    const geometry = getGeometry(volume, camera);
+    const samples = sampleVolumeSliceModule.getVolumeSliceSampleCount({
+      volume,
+      geometry,
+      slab: mipInputs(20).slab,
+    });
+    expect(samples).toBe(21 * geometry.width * geometry.height);
   });
 });

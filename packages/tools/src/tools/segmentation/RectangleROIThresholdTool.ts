@@ -1,5 +1,5 @@
 import { getToolCandidates } from '../../stateManagement/annotation/toolAnnotations';
-import { getEnabledElement, utilities as csUtils } from '@cornerstonejs/core';
+import { getEnabledElement } from '@cornerstonejs/core';
 import type { Types } from '@cornerstonejs/core';
 
 import { addAnnotation, getAnnotations } from '../../stateManagement';
@@ -82,10 +82,6 @@ class RectangleROIThresholdTool extends RectangleROITool {
 
     const { viewPlaneNormal, viewUp } = getViewportICamera(viewport);
 
-    const targetId = this.getTargetId(viewport);
-    const volumeId = csUtils.viewportIsInVolumeMode(viewport)
-      ? csUtils.getVolumeId(targetId)
-      : undefined;
     const referencedImageId = this.getReferencedImageId(
       viewport,
       worldPos,
@@ -94,9 +90,8 @@ class RectangleROIThresholdTool extends RectangleROITool {
     );
 
     const FrameOfReferenceUID = viewport.getFrameOfReferenceUID();
-    const { displaySetId, dimensionGroupNumber } = viewport.getViewReference({
-      volumeId,
-    });
+    const { displaySetId, dimensionGroupNumber, volumeId } =
+      viewport.getViewReference();
     const annotation = {
       highlighted: true,
       invalidated: true,

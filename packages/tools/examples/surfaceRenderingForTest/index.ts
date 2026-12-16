@@ -41,8 +41,8 @@ const displaySetId = 'surfaceRenderingForTest:ct';
 
 // ======== Set up page ======== //
 setTitleAndDescription(
-  'Surface Segmentation Representation for Volume Viewports',
-  'This example first downloads the surface data. In this demonstration, we will show you how to render surfaces. There is a 3D viewport. When you interact with the images, the intersection between the surfaces and the underlying volume is calculated. Please note that this calculation may be slow during the initial visit, but we have implemented caching to significantly improve speed in subsequent visits. In the future, we plan to enhance the user experience by introducing off-thread pre-calculation of all surfaces.'
+  'Surface segmentation in 3D',
+  'Rotate the 3D model after the surface data loads.'
 );
 
 const size = '512px';
@@ -185,7 +185,7 @@ async function run() {
 
   viewport3d.render();
 
-  cornerstoneTools.display
+  cornerstoneTools.context
     .forViewport(renderingEngine.getViewport(viewportId2))
     .configure({ defaultRepresentation: 'Surface' });
 

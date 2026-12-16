@@ -38,8 +38,8 @@ const toolGroupId = 'myToolGroup';
 
 // ======== Set up page ======== //
 setTitleAndDescription(
-  'Image Smoothing',
-  'Demonstrates image smoothing using Gaussian blur kernel for Stack & Volume Viewports.'
+  'Image smoothing',
+  'Compare Gaussian blur on acquired images and a reconstruction.'
 );
 
 const content = document.getElementById('content');
@@ -94,25 +94,25 @@ viewportsContainer.appendChild(volumeElement);
 
 // Add labels
 const stackLabel = document.createElement('div');
-stackLabel.innerText = 'Stack Viewport 1';
+stackLabel.innerText = 'Image 1';
 stackLabel.style.textAlign = 'center';
 stackLabel.style.marginTop = '10px';
 stackElement.appendChild(stackLabel);
 
 const stackLabel2 = document.createElement('div');
-stackLabel2.innerText = 'Stack Viewport 2';
+stackLabel2.innerText = 'Image 2';
 stackLabel2.style.textAlign = 'center';
 stackLabel2.style.marginTop = '10px';
 stackElement2.appendChild(stackLabel2);
 
 const stackLabel3 = document.createElement('div');
-stackLabel3.innerText = 'Stack Viewport 3';
+stackLabel3.innerText = 'Image 3';
 stackLabel3.style.textAlign = 'center';
 stackLabel3.style.marginTop = '10px';
 stackElement3.appendChild(stackLabel3);
 
 const volumeLabel = document.createElement('div');
-volumeLabel.innerText = 'Volume Viewport';
+volumeLabel.innerText = 'Reconstruction';
 volumeLabel.style.textAlign = 'center';
 volumeLabel.style.marginTop = '10px';
 volumeElement.appendChild(volumeLabel);

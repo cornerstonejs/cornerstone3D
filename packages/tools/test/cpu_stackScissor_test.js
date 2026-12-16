@@ -155,6 +155,9 @@ describe('Stack segmentation scissors on the CPU:', () => {
             },
           },
         ]);
+        csTools3d.context
+          .forViewport(vp)
+          .configure({ activeSegmentationId: segmentationId });
         renderingEngine.render();
       })
       .catch(done.fail);

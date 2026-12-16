@@ -2,6 +2,12 @@
  * Cornerstone Core events
  */
 enum Events {
+  /** A memo was restored. These wire names also serve existing Tools clients. */
+  HISTORY_UNDO = 'CORNERSTONE_TOOLS_HISTORY_UNDO',
+  HISTORY_REDO = 'CORNERSTONE_TOOLS_HISTORY_REDO',
+  /** Availability changed, including a changed edit restriction. */
+  UNDO_STATE_CHANGED = 'CORNERSTONE_TOOLS_UNDO_STATE_CHANGED',
+
   /**
    * ERROR CODES
    */

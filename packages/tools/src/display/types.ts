@@ -88,6 +88,8 @@ export type DisplayScope = {
   annotation?: SourceRules;
   segmentation?: SourceRules;
   where?: WhereConditions | null;
+  /** Complete set of findings omitted by this presentation. Pass [] to clear. */
+  exclude?: readonly FindingTarget[];
 };
 type DisplayColor = string | Types.RGB | [number, number, number, number];
 export type AnnotationDisplayStyle = Omit<AnnotationStyle, 'color'> & {
@@ -98,7 +100,6 @@ export type StyleByRepresentation = {
   Labelmap: LabelmapStyle &
     MaskStyle & {
       blendMode?: CoreEnums.BlendModes;
-      useSliceRendering?: boolean;
     };
   Contour: ContourStyle & MaskStyle;
   Surface: SurfaceStyle & MaskStyle;
@@ -107,7 +108,6 @@ export type DisplayRepresentation = `${SegmentationRepresentations}`;
 /** The wildcard applies to every annotation tool. */
 export type ToolStyleTarget = Readonly<{
   toolName: string;
-  toolGroupId?: string;
   annotationUID?: undefined;
   segmentationId?: undefined;
   segmentIndex?: undefined;
@@ -121,7 +121,8 @@ export type StyleTarget =
  * Tools can declare their own properties through CustomToolStyles. */
 type MaskTarget = SegmentationTarget | SegmentTarget | CollectionTarget;
 type MaskDisplayStyle = StyleByRepresentation['Labelmap'] &
-  StyleByRepresentation['Contour'];
+  StyleByRepresentation['Contour'] &
+  StyleByRepresentation['Surface'];
 type StyleInput<S> = S &
   Partial<
     Record<
@@ -132,10 +133,19 @@ type StyleInput<S> = S &
 type DrawingStyle = StyleInput<AnnotationDisplayStyle>;
 // Collections can contain drawings and segmentations. A member only inherits
 // fields belonging to its own family and representation.
-type CollectionDisplayStyle = AnnotationDisplayStyle & MaskDisplayStyle;
-type LayerStyle<T, S> = T extends SegmentTarget
-  ? Omit<S, 'smoothEdges' | 'blendMode' | 'useSliceRendering'>
-  : S;
+type WithoutColors<S> = {
+  [K in keyof S]: K extends `color${string}` | `${string}Color${string}`
+    ? never
+    : S[K];
+};
+type CollectionDisplayStyle = WithoutColors<
+  AnnotationDisplayStyle & MaskDisplayStyle
+>;
+type LayerStyle<T, S> = T extends CollectionTarget
+  ? WithoutColors<S>
+  : T extends SegmentTarget
+    ? Omit<S, 'smoothEdges' | 'blendMode'>
+    : S;
 
 /** A style patch for a specific target, for example DisplayStyle<'Labelmap'>. */
 export type DisplayStyle<T extends StyleTarget> =
@@ -188,12 +198,15 @@ export type DisplaySettings = {
   drawTo?: string;
   scope?: DisplayScope;
   defaultRepresentation?: DisplayRepresentation;
-  activeSegmentationId?: string;
+  /** Pass undefined explicitly to clear the edit target. Omission preserves it. */
+  activeSegmentationId?: string | undefined;
   renderInactiveSegmentations?: boolean;
 };
 
 /** JSON presentation for restoring or capturing a viewport. */
 export type DisplaySnapshot = DisplaySettings & {
+  /** Opaque lifetime tokens. A replacement with the same UID is a different item. */
+  identities?: Readonly<Record<string, string>>;
   styles?: RepresentationStyles;
   overrides?: readonly TargetSettings[];
 };
@@ -254,53 +267,81 @@ export type ViewportSelector =
   | Types.IViewport
   | Readonly<{ viewportId: string; renderingEngineId: string }>;
 
-/** Available on the shared display and on a single viewport. */
+type ItemActions<T extends DisplayTarget> = {
+  /** This item's own eye, before ancestry, scope and geometry checks. */
+  readonly visible: boolean;
+  setVisible(visible: boolean): boolean;
+  resetVisibility(): boolean;
+  setStyle(style: DisplayStyle<T>): boolean;
+  /** Without a representation, read the inherited base patch. */
+  getStyle(): T extends AnnotationTarget
+    ? AnnotationDisplayStyle
+    : T extends CollectionTarget
+      ? CollectionDisplayStyle
+      : LayerStyle<T, MaskDisplayStyle>;
+  /** Clear one field or all of this object's style choices at this level. */
+  resetStyle(
+    field?: keyof DisplayStyle<T>,
+    representation?: T extends MaskTarget ? DisplayRepresentation : never
+  ): boolean;
+} & (T extends MaskTarget
+  ? {
+      setStyle<R extends DisplayRepresentation>(
+        style: StyleInput<LayerStyle<T, StyleByRepresentation[NoInfer<R>]>>,
+        representation: R
+      ): boolean;
+      getStyle<R extends DisplayRepresentation>(
+        representation: R
+      ): LayerStyle<T, StyleByRepresentation[R]>;
+    }
+  : {}) &
+  (T extends SegmentationTarget
+    ? {
+        setRepresentation(representation: DisplayRepresentation): boolean;
+        resetRepresentation(): boolean;
+      }
+    : {}) &
+  (T extends SegmentTarget
+    ? {
+        /** Effective RGBA for a panel, excluding temporary highlights. */
+        getColor(): Types.Color;
+      }
+    : {});
+
+export type LocalDisplay<T extends DisplayTarget> = ItemActions<T> & {
+  setHighlight(style: DisplayStyle<T> | null): boolean;
+};
+export type ItemDisplay<T extends DisplayTarget> = ItemActions<T> & {
+  forViewport(viewport: ViewportSelector): LocalDisplay<T>;
+};
+
+export interface AnnotationDefaults {
+  (style: DrawingStyle): boolean;
+  (toolName: string, style: DrawingStyle): boolean;
+}
+export type SegmentationDefaults = <R extends DisplayRepresentation>(
+  representation: R,
+  style: DisplayStyle<NoInfer<R>>
+) => boolean;
+
+/** Bulk style reset leaves eyes, selection and data alone. */
 interface PresentationControls {
-  setRepresentation(
-    target: SegmentationTarget,
-    representation: DisplayRepresentation | null
-  ): boolean;
-  setVisible(
-    targets: DisplayTarget | readonly DisplayTarget[],
-    visible: boolean | null
-  ): boolean;
-  setStyle(
-    target: AnnotationTarget | ToolStyleTarget,
-    style: DrawingStyle | null
-  ): boolean;
-  setStyle<R extends DisplayRepresentation>(
-    target: R,
-    style: StyleInput<StyleByRepresentation[NoInfer<R>]> | null
-  ): boolean;
-  setStyle<T extends MaskTarget, R extends DisplayRepresentation>(
-    target: T,
-    style: StyleInput<
-      LayerStyle<NoInfer<T>, StyleByRepresentation[NoInfer<R>]>
-    > | null,
-    representation: R
-  ): boolean;
-  setStyle<T extends MaskTarget>(
-    target: T,
-    style: DisplayStyle<NoInfer<T>> | null
-  ): boolean;
-  getStyle(target: AnnotationTarget | ToolStyleTarget): AnnotationDisplayStyle;
-  getStyle<R extends DisplayRepresentation>(
-    target: R
-  ): StyleByRepresentation[R];
-  getStyle<R extends DisplayRepresentation>(
-    target: MaskTarget,
-    representation: R
-  ): StyleByRepresentation[R];
-  getStyle(target: CollectionTarget): CollectionDisplayStyle;
-  getStyle(target: MaskTarget): MaskDisplayStyle;
   resetStyles(): boolean;
-  getSegmentColor(target: SegmentTarget): Types.Color;
   /** Observe the original change event. Call the returned function to stop listening. */
   subscribe(listener: (event: Event) => void): () => void;
 }
 
 /** Display settings and decisions for one live viewport. */
 export interface ViewportDisplay extends PresentationControls {
+  setDefaultStyle(target: ToolStyleTarget, style: DrawingStyle): boolean;
+  setDefaultStyle<R extends DisplayRepresentation>(
+    target: R,
+    style: DisplayStyle<NoInfer<R>>
+  ): boolean;
+  getDefaultStyle(target: ToolStyleTarget): AnnotationDisplayStyle;
+  getDefaultStyle<R extends DisplayRepresentation>(
+    target: R
+  ): StyleByRepresentation[R];
   configure(settings: DisplaySettings): boolean;
   snapshot(mode?: 'effective'): DisplaySnapshot;
   restore(snapshot: DisplaySnapshot): boolean;
@@ -321,18 +362,12 @@ export interface ViewportDisplay extends PresentationControls {
     action: 'edit' | 'delete' | 'lock',
     target: DisplayTarget
   ): DisplayDecision;
-  setHighlight(target: AnnotationTarget, style: DrawingStyle | null): boolean;
-  setHighlight<T extends MaskTarget>(
-    target: T,
-    style: DisplayStyle<NoInfer<T>> | null
-  ): boolean;
   /** Cancel the latest interaction, or all reachable work before replacing content. */
   cancel(options?: { all?: boolean }): boolean;
 }
 
 /** Shared presentation and access to stored data. */
 export interface Display extends PresentationControls {
-  forViewport(selector: ViewportSelector): ViewportDisplay;
   addScopeKey<K extends keyof SourceScopeKeys & string>(
     name: K,
     rule:

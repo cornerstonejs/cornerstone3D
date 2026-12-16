@@ -20,7 +20,7 @@ const PT_VOLUME_ID = 'cornerstoneStreamingImageVolume:SLICE_FIRST_PT';
 const MAX_3D_TEXTURE_SIZE = 0x8073;
 /**
  * The slab of every case: a maximum intensity slab of 20 mm, thicker than
- * the 10 mm that slice first computes on the CPU, so a layer that the GPU
+ * the 10 mm that automatic texture selection computes on the CPU, so a layer that the GPU
  * can draw takes the GPU volume path.
  */
 const SLAB_THICKNESS = 20;
@@ -98,14 +98,14 @@ type TestWindow = typeof window & {
 };
 
 /**
- * Opens the example with slice first on and waits until both volumes have
+ * Opens the example with automatic texture selection and waits until both volumes have
  * loaded, the coronal viewport draws the CT and the PT, and the render plan
  * changes of that viewport are recorded.
  */
 async function openExample(page: Page): Promise<void> {
   const url = createExampleUrl(EXAMPLE + '.html');
 
-  url.searchParams.set('sliceFirst', '1');
+  url.searchParams.set('textureMode', 'auto');
   url.searchParams.set('debug', 'false');
 
   await page.goto(url.toString());
@@ -714,7 +714,7 @@ test.describe('Router: a layer leaves the GPU volume path when its 3D texture ca
       ).map((layer) => [layer.displaySetId, layer.reslice, layer.draw]);
     const url = createExampleUrl('genericStackAPI.html');
 
-    url.searchParams.set('sliceFirst', '1');
+    url.searchParams.set('textureMode', 'auto');
     await recordWebGLContexts(page);
     await page.goto(url.toString());
     await page.waitForFunction(

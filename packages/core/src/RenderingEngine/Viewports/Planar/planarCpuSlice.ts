@@ -18,17 +18,14 @@ import {
   gatherVolumeSlice,
   getFrameOfVolumeSlice,
   getNumberOfComponents,
-  getSlabSampleOffsets,
+  getVolumeSliceSampleCount,
   getValueRange,
   getVolumeSliceArrayType,
   getVolumeSliceFrameRows,
   getVolumeSliceFrameSpan,
-  getEvenSlabSampleCount,
-  getVoxelStepSlabSpacing,
   sampleVolumeSlice,
 } from '../../../utilities/sampleVolumeSlice';
 import { getFrameArray } from '../../../utilities/sampleVolumeGrid';
-import getSpacingInNormalDirection from '../../../utilities/getSpacingInNormalDirection';
 import type {
   SampleVolumeSliceOptions,
   SampledVolumeSlice,
@@ -174,30 +171,9 @@ export type PlanarCpuSliceInputs = {
    * position (`getPlanarOverlayFrameState`).
    */
   snapToSlice?: boolean;
-  /**
-   * True for a layer whose slab has no GPU picture to match: a layer that the
-   * GPU volume path cannot draw at all (`isGpuVolumePathClosed`), or a slab
-   * within the bounds of `rendering.planar.cpuSlab`, which no 3D texture
-   * draws (`stepsCpuSlabByVoxels`). Its slab then takes one sample per voxel along the normal
-   * of the view (`getSpacingInNormalDirection`), on the voxel centres, as far
-   * as the slab of the GPU volume path reaches, whenever that takes fewer
-   * samples than the positions of the vtk.js image reslice mapper (half the
-   * smallest voxel spacing, whatever the direction; see `resolveSlabStep`).
-   * False or missing: the positions of the mapper.
-   */
-  stepSlabByVoxels?: boolean;
 };
 
-/**
- * The inputs that a slice was sampled with: the inputs of the request, and
- * the even sample spacing along the normal that the sampler chose for its
- * slab (`VolumeSliceSlab.sampleSpacing`), undefined for the positions of the
- * vtk.js image reslice mapper. Two requests sample the same pixels only when
- * these match (`isSameInputs`).
- */
-type SampledInputs = PlanarCpuSliceInputs & {
-  slabSampleSpacing?: number;
-};
+type SampledInputs = PlanarCpuSliceInputs;
 
 /**
  * What a request samples once the sampler has chosen the slab: the geometry
@@ -377,6 +353,8 @@ export type PlanarSliceSamplerOptions = {
    * volume axis always has the size of the volume across that axis.
    */
   maxSliceSize?: number;
+  /** Optional lower work limit for the final in-plane slab grid. */
+  maxSlabSamples?: number;
   /**
    * Whether the draw step filters 32-bit float textures linearly. When it
    * does not, a float slice whose values do not fit a half float texture is
@@ -555,6 +533,7 @@ export class PlanarSliceSampler {
   private readonly enlargesColours: boolean;
   private readonly keepFractions: boolean;
   private readonly maxSliceSize: number;
+  private readonly maxSlabSamples: number;
   private readonly canFilterFloatTextures: () => boolean;
   private readonly sampleSlabsInSteps: boolean;
   private readonly outsideValue?: number;
@@ -588,6 +567,13 @@ export class PlanarSliceSampler {
     this.enlargesColours = options.enlargesColours ?? false;
     this.keepFractions = options.keepFractions ?? false;
     this.maxSliceSize = options.maxSliceSize ?? MAX_SCREEN_SLICE_SIZE;
+    this.maxSlabSamples = Math.max(
+      MAX_PREVIEW_SLAB_SAMPLES,
+      Math.min(
+        options.maxSlabSamples ?? MAX_CPU_SLAB_SAMPLES,
+        MAX_CPU_SLAB_SAMPLES
+      )
+    );
     this.canFilterFloatTextures =
       options.canFilterFloatTextures ?? filtersFloatTextures;
     this.sampleSlabsInSteps = options.sampleSlabsInSteps ?? false;
@@ -730,10 +716,8 @@ export class PlanarSliceSampler {
       return;
     }
 
-    // Match getSliceRequest exactly. A Float32 camera normal can differ
-    // slightly from the normalized cut, which changes the slab spacing.
     const normal = current.geometry.zDirection;
-    const inputs = resolveSlabStep(volume, normal, requestedInputs);
+    const inputs = requestedInputs;
 
     if (
       !isSameInputs(current.slice.sampledFor, inputs) ||
@@ -765,7 +749,7 @@ export class PlanarSliceSampler {
     const sampleCount = getSampleCount(volume, geometry, inputs);
 
     if (this.sampleSlabsInSteps && inputs.slab) {
-      this.slabTooLarge = sampleCount > MAX_CPU_SLAB_SAMPLES;
+      this.slabTooLarge = sampleCount > this.maxSlabSamples;
 
       if (this.slabTooLarge) {
         return;
@@ -841,11 +825,7 @@ export class PlanarSliceSampler {
       return false;
     }
 
-    const inputs = resolveSlabStep(
-      volume,
-      geometry.zDirection,
-      requestedInputs
-    );
+    const inputs = requestedInputs;
 
     if (
       !isSameInputs(current.slice.sampledFor, inputs) ||
@@ -1261,8 +1241,7 @@ export class PlanarSliceSampler {
   }
 
   /**
-   * What a request of the view samples (`SliceRequest`). The slab takes the
-   * step of `resolveSlabStep`. For a sampler that samples slabs in steps, a
+   * What a request of the view samples. For a sampler that samples slabs in steps, a
    * slab of more than MAX_CPU_SLAB_SAMPLES voxel samples is made coarser
    * until it is within that limit (`coarsenSlab`), and is too large
    * (`isSlabTooLarge`). Any other request samples the geometry of the view.
@@ -1272,19 +1251,18 @@ export class PlanarSliceSampler {
     geometry: VolumeSliceGeometry,
     inputs: SampledInputs
   ): SliceRequest {
-    const resolved = resolveSlabStep(volume, geometry.zDirection, inputs);
-    const request = { geometry, inputs: resolved, tooLarge: false };
+    const request = { geometry, inputs, tooLarge: false };
 
     if (
       !this.sampleSlabsInSteps ||
-      !resolved.slab ||
-      getSampleCount(volume, geometry, resolved) <= MAX_CPU_SLAB_SAMPLES
+      !inputs.slab ||
+      getSampleCount(volume, geometry, inputs) <= this.maxSlabSamples
     ) {
       return request;
     }
 
     return {
-      ...coarsenSlab(volume, request, MAX_CPU_SLAB_SAMPLES),
+      ...coarsenSlab(volume, request, this.maxSlabSamples),
       tooLarge: true,
     };
   }
@@ -1294,8 +1272,8 @@ export class PlanarSliceSampler {
    * hold and that is too much work for one request: more than
    * MAX_SLAB_SAMPLES_AT_ONCE voxel samples, or, for a slab of a plane of the
    * voxel grid, which a gather reads (`gatherVolumeSlice`), more than the work
-   * bound of `rendering.planar.cpuSlab` (`maxVoxelSamples`). So a slab that
-   * slice first computes on the CPU along the voxel grid is always the full
+   * bound of `rendering.planar.cpuSlab` (`maxVoxelSamples`). A grid-aligned
+   * gather within the automatic CPU budget always draws the full
    * slab of the frame. For any other slab it shows a coarse slab of the plane
    * at once, of at most MAX_PREVIEW_SLAB_SAMPLES voxel samples
    * (`coarsenSlab`), and starts the steps of the slab, unless the steps of
@@ -1588,7 +1566,7 @@ export class PlanarSliceSampler {
           ? InterpolationType.NEAREST
           : InterpolationType.LINEAR,
       outsideValue: this.outsideValue ?? getOutsideValue(volume),
-      slab: getSampleSlab(inputs),
+      slab: inputs.slab,
       keepFractions: this.keepFractions,
     };
   }
@@ -1834,7 +1812,8 @@ function getSliceGeometry(
 ): VolumeSliceGeometry | undefined {
   return getVolumeSliceGeometry(volume, camera, {
     snapToSlice:
-      inputs.interpolationType === InterpolationType.NEAREST ||
+      (!inputs.slab &&
+        inputs.interpolationType === InterpolationType.NEAREST) ||
       inputs.snapToSlice === true,
     maxSize,
   });
@@ -2002,124 +1981,32 @@ function getRowBand(
   };
 }
 
-/**
- * The number of voxel samples that sampling a slice takes, at most: the
- * pixels times the samples along the normal of a slab inside a volume deeper
- * than the slab, by the positions of the mapper (`getSlabSampleOffsets`) or
- * the even samples (`getEvenSlabSampleCount`).
- */
+/** Count the actual layers intersecting this cut before budgeting in-plane work. */
 function getSampleCount(
   volume: IImageVolume,
   geometry: VolumeSliceGeometry,
   inputs: SampledInputs
 ): number {
-  let slabSamples = 1;
-
-  if (inputs.slab && inputs.slabSampleSpacing !== undefined) {
-    slabSamples = getEvenSlabSampleCount(
-      volume,
-      inputs.slab.thickness,
-      inputs.slabSampleSpacing
-    );
-  } else if (inputs.slab) {
-    slabSamples = getSlabSampleOffsets(volume, inputs.slab.thickness).length;
-  }
-
-  return geometry.width * geometry.height * slabSamples;
-}
-
-/** The slab of `sampleVolumeSlice` for sampled inputs, with its spacing. */
-function getSampleSlab(inputs: SampledInputs): VolumeSliceSlab | undefined {
-  if (!inputs.slab || inputs.slabSampleSpacing === undefined) {
-    return inputs.slab;
-  }
-
-  return { ...inputs.slab, sampleSpacing: inputs.slabSampleSpacing };
+  return inputs.slab
+    ? getVolumeSliceSampleCount({ volume, geometry, slab: inputs.slab })
+    : geometry.width * geometry.height;
 }
 
 /**
- * The sampled inputs of a request for a view of a given normal. A slab of
- * inputs with `stepSlabByVoxels` takes even samples one voxel spacing along
- * the normal apart (`getSpacingInNormalDirection`, `sampleSpacing`), when
- * that is fewer samples than the positions of the vtk.js image reslice
- * mapper (`getVoxelStepSlabSpacing`). Any other request keeps the positions
- * of the mapper.
- *
- * The rule: a slab of a layer that no GPU picture has to match. The mapper
- * steps by half the smallest voxel spacing in every direction and takes its
- * samples at odd multiples of that step, two per step of the distance it
- * counts, so on each side they lie the smallest spacing apart and reach about
- * the thickness. The even samples reach as far, one voxel apart: a sagittal
- * slab of a CT with 0.3 mm slices and 1 mm pixels takes about three times
- * fewer samples, the ratio of the two spacings, and a slab along the
- * smallest spacing one pair fewer. The plane of a planar volume view sits on
- * a slice centre, so they lie on voxel centres, where the mapper's walk with
- * a step of half the voxel spacing would put every sample halfway between two
- * voxels: a maximum keeps the value of a voxel, and the slab of a plane of
- * the voxel grid is a maximum, minimum or mean of gathered planes
- * (`gatherVolumeSlice`).
- */
-function resolveSlabStep(
-  volume: IImageVolume,
-  viewPlaneNormal: Point3,
-  inputs: PlanarCpuSliceInputs
-): SampledInputs {
-  if (!inputs.slab || !inputs.stepSlabByVoxels || !volume.direction) {
-    return inputs;
-  }
-
-  const slabSampleSpacing = getVoxelStepSlabSpacing(
-    volume,
-    inputs.slab.thickness,
-    getSpacingInNormalDirection(volume, viewPlaneNormal)
-  );
-
-  return slabSampleSpacing === undefined
-    ? inputs
-    : { ...inputs, slabSampleSpacing };
-}
-
-/**
- * A request for a slab of at most `maxSamples` voxel samples that stands for
- * the slab of a request that needs more. First the samples along the normal
- * thin out to the even samples of one per voxel along the normal
- * (`getSpacingInNormalDirection`), so every layer of voxels is still read;
- * a slab that steps by the voxels (`resolveSlabStep`) has them already.
- * Then the grid of pixels gets coarser over the same part of the plane
- * (`coarsenGeometry`), the finer side first until the pixels are square, then
- * both sides alike. A maximum of a thin bright structure along the normal
- * keeps its voxels that way, which leaving layers out would lose; a coarser
- * grid only blurs it within the plane. A request within the limit is
- * returned as it is.
+ * A preview may use a coarser in-plane grid. Keep the ray and slab faces
+ * fixed so a preview cannot skip layers while the full cut is sampled.
  */
 function coarsenSlab(
   volume: IImageVolume,
   request: Pick<SliceRequest, 'geometry' | 'inputs'>,
   maxSamples: number
 ): Pick<SliceRequest, 'geometry' | 'inputs'> {
-  const { geometry } = request;
-  let { inputs } = request;
-
-  if (!inputs.slab || getSampleCount(volume, geometry, inputs) <= maxSamples) {
-    return request;
-  }
-
-  const voxelSpacing = Math.max(
-    volume.direction
-      ? getSpacingInNormalDirection(volume, geometry.zDirection)
-      : 0,
-    Math.min(...volume.spacing)
-  );
-  const step = inputs.slabSampleSpacing ?? Math.min(...volume.spacing) / 2;
-
-  if (voxelSpacing > step) {
-    inputs = { ...inputs, slabSampleSpacing: voxelSpacing };
-  }
-
+  const { geometry, inputs } = request;
+  if (!inputs.slab) return request;
   let samples = getSampleCount(volume, geometry, inputs);
 
   if (samples <= maxSamples) {
-    return { geometry, inputs };
+    return request;
   }
 
   let reduction = samples / maxSamples;
@@ -2414,6 +2301,6 @@ function isSameInputs(previous: SampledInputs, next: SampledInputs): boolean {
     !!previous.snapToSlice === !!next.snapToSlice &&
     previous.slab?.thickness === next.slab?.thickness &&
     previous.slab?.blendMode === next.slab?.blendMode &&
-    previous.slabSampleSpacing === next.slabSampleSpacing
+    previous.slab?.sampleSpacing === next.slab?.sampleSpacing
   );
 }

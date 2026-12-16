@@ -147,18 +147,20 @@ function getSegmentsVisibilityState() {
 }
 
 function updateSegmentationConfig(config) {
-  const currentConfig = cornerstoneTools.display.getStyle(
-    { segmentationId, segmentIndex: activeSegmentIndex },
-    csToolsEnums.SegmentationRepresentations.Contour
-  );
+  const currentConfig = cornerstoneTools.segmentation
+    .get(segmentationId)
+    .segment(activeSegmentIndex)
+    .display.getStyle(csToolsEnums.SegmentationRepresentations.Contour);
 
   const mergedConfig = { ...currentConfig, ...config };
 
-  cornerstoneTools.display.setStyle(
-    { segmentationId, segmentIndex: activeSegmentIndex },
-    mergedConfig,
-    csToolsEnums.SegmentationRepresentations.Contour
-  );
+  cornerstoneTools.segmentation
+    .get(segmentationId)
+    .segment(activeSegmentIndex)
+    .display.setStyle(
+      mergedConfig,
+      csToolsEnums.SegmentationRepresentations.Contour
+    );
 }
 
 const toolbar = document.getElementById('demo-toolbar');
@@ -187,34 +189,21 @@ addButtonToToolbar({
   },
 });
 
-document.addEventListener('keydown', (evt) => {
-  const isModifier = evt.ctrlKey || evt.metaKey;
-  const key = evt.key.toLowerCase();
-
-  if (!isModifier || (key !== 'z' && key !== 'y')) {
-    return;
-  }
-
-  evt.preventDefault();
-
-  if (key === 'y' || evt.shiftKey) {
-    DefaultHistoryMemo.redo();
-  } else {
-    DefaultHistoryMemo.undo();
-  }
-});
+cornerstoneTools.hotkeys.bind(content);
 
 addToggleButtonToToolbar({
   title: 'Show/Hide All Segments',
   onClick: function (toggle) {
     const segmentsVisibility = getSegmentsVisibilityState();
 
-    cornerstoneTools.display
-      .forViewport(renderingEngine.getViewport(viewportIds[0]))
-      .setVisible({ segmentationId }, !toggle);
-    cornerstoneTools.display
-      .forViewport(renderingEngine.getViewport(viewportIds[1]))
-      .setVisible({ segmentationId }, !toggle);
+    cornerstoneTools.segmentation
+      .get(segmentationId)
+      .display.forViewport(renderingEngine.getViewport(viewportIds[0]))
+      .setVisible(!toggle);
+    cornerstoneTools.segmentation
+      .get(segmentationId)
+      .display.forViewport(renderingEngine.getViewport(viewportIds[1]))
+      .setVisible(!toggle);
 
     segmentsVisibility.fill(!toggle);
 
@@ -228,18 +217,16 @@ addButtonToToolbar({
     const segmentsVisibility = getSegmentsVisibilityState();
     const visible = !segmentsVisibility[activeSegmentIndex];
 
-    cornerstoneTools.display
-      .forViewport(renderingEngine.getViewport(viewportIds[0]))
-      .setVisible(
-        { segmentationId, segmentIndex: activeSegmentIndex },
-        visible
-      );
-    cornerstoneTools.display
-      .forViewport(renderingEngine.getViewport(viewportIds[1]))
-      .setVisible(
-        { segmentationId, segmentIndex: activeSegmentIndex },
-        visible
-      );
+    cornerstoneTools.segmentation
+      .get(segmentationId)
+      .segment(activeSegmentIndex)
+      .display.forViewport(renderingEngine.getViewport(viewportIds[0]))
+      .setVisible(visible);
+    cornerstoneTools.segmentation
+      .get(segmentationId)
+      .segment(activeSegmentIndex)
+      .display.forViewport(renderingEngine.getViewport(viewportIds[1]))
+      .setVisible(visible);
 
     segmentsVisibility[activeSegmentIndex] = visible;
     renderingEngine.render();
@@ -487,6 +474,11 @@ async function run() {
   segmentation.segmentIndex.setActiveSegmentIndex(segmentationId, 1);
 
   updateActiveSegmentIndex(1);
+  for (const viewport of renderingEngine.getViewports()) {
+    cornerstoneTools.context
+      .forViewport(viewport)
+      .configure({ activeSegmentationId: segmentationId });
+  }
 }
 
 run();

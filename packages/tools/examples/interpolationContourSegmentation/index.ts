@@ -422,9 +422,6 @@ async function run() {
 
   // Add a segmentation that will contains the contour annotations
   for (const [index, segmentationId] of segmentationIds.entries()) {
-    cornerstoneTools.display
-      .forViewport(renderingEngine.getViewport(viewportIds[index]))
-      .configure({ collections: { [segmentationId]: 'edit' } });
     segmentation.addSegmentations([
       {
         segmentationId,
@@ -434,6 +431,12 @@ async function run() {
         },
       },
     ]);
+    cornerstoneTools.context
+      .forViewport(renderingEngine.getViewport(viewportIds[index]))
+      .configure({
+        collections: { [segmentationId]: 'edit' },
+        activeSegmentationId: segmentationId,
+      });
   }
 
   frameOfReferenceUID = volumeViewport.getFrameOfReferenceUID();

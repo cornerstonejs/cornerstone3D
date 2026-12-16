@@ -1,44 +1,42 @@
 ---
 id: config
 title: Annotation styles
-summary: Set annotation styles for one measurement, a tool, a tool group or a viewport.
+summary: Set annotation styles for one annotation, a tool or a viewport.
 ---
 
 # Annotation styles
 
-Use `display.setStyle` for shared settings or `view.setStyle` for a local
-choice. For example, draw lengths in cyan everywhere, use a dashed line on
-the comparison pane and mark a particular finding in orange.
+Set a default for all annotations or one tool. Use the viewport controls
+to change a tool default locally. For an individual annotation, use its
+live handle.
 
 ```ts
-import { display } from '@cornerstonejs/tools';
+import { annotation, context } from '@cornerstonejs/tools';
 
-const view = display.forViewport(viewport);
-const length = { toolName: 'Length' };
-display.setStyle(length, { color: 'cyan' });
-view.setStyle(length, { lineDash: '3,2' });
-view.setStyle({ annotationUID }, { color: 'orange' });
+annotation.setDefaultStyle({ lineWidth: 2 });
+annotation.setDefaultStyle('Length', { color: 'cyan' });
+const view = context.forViewport(viewport);
+view.setDefaultStyle({ toolName: 'Length' }, { lineDash: '3,2' });
+
+const mark = annotation.get(annotationUID);
+mark?.display.setStyle({ color: 'orange' });
+const local = mark?.display.forViewport(viewport);
+local?.setStyle({ color: 'gold' });
+local?.resetStyle('color'); // Resumes orange.
 ```
 
 ## Style hierarchy
 
-A property on the finding or its collection takes precedence over a
-tool default. Tool settings can target all tools (`'*'`), one tool, or
-either of those in one tool group. Within each level a local setting
-overrides a shared setting. A setting changes only the supplied properties.
+Each field resolves separately. A local item style takes priority over
+the same item's shared style. Item choices take priority over tool
+defaults. A later default still affects fields the item inherits.
+Use `view.getDefaultStyle({ toolName: 'Length' })` for the tool and
+`local?.getStyle()` for the item. Tool groups control interaction.
+Collections group readings. Neither provides a color hierarchy.
 
-```ts
-display.setStyle({ toolName: '*' }, { lineWidth: 2 });
-display.setStyle({ toolName: '*', toolGroupId }, { textBoxFontSize: '16px' });
-view.setStyle({ toolName: 'Length', toolGroupId }, { colorSelected: 'gold' });
-
-const style = view.getStyle({ toolName: 'Length', toolGroupId });
-view.setStyle({ annotationUID }, null);
-view.resetStyles();
-```
-
-Use `null` to remove the target's style at this level. `resetStyles()`
-clears this level's styles, leaving scope and eyes intact.
+A single `color` also supplies text and feedback colors unless you
+customize them. `resetStyle()` clears the item's style at this level.
+`view.resetStyles()` clears all local styles and preserves scope and eyes.
 
 ## Configurable styles
 

@@ -1,3 +1,4 @@
+import { context } from '@cornerstonejs/tools';
 import { expect, test } from 'vitest';
 import {
   imageLoader,
@@ -28,7 +29,7 @@ test('a migrated 5.x viewer keeps import protection, selection, and presentation
   const mask = { segmentationId: 'liver' };
   const first = { ...mask, segmentIndex: 1 };
   const second = { ...mask, segmentIndex: 2 };
-  const view = display.forViewport(viewport);
+  const view = context.forViewport(viewport);
   const app = viewer(viewport);
   try {
     const images = imageLoader.createAndCacheDerivedLabelmapImages(
@@ -52,19 +53,29 @@ test('a migrated 5.x viewer keeps import protection, selection, and presentation
       segmentation.state.getSegmentation('liver')?.activeSegmentIndex
     ).toBe(1);
 
-    display.setVisible(prior, false);
+    annotation.get(prior.annotationUID).display.setVisible(false);
     expect(app.count()).toBe(1);
     expect(app.exportLengths().map((a) => a.annotationUID)).toEqual(['prior']);
     expect(app.isVisible('prior')).toBe(false);
-    display.setVisible(prior, true);
-    const old = display.getStyle(prior).lineDash;
-    display.setStyle(prior, { lineDash: '7,1' });
-    expect(display.getStyle(prior).lineDash).toBe('7,1');
+    annotation.get(prior.annotationUID).display.setVisible(true);
+    const old = annotation.get(prior.annotationUID).display.getStyle().lineDash;
+    annotation.get(prior.annotationUID).display.setStyle({ lineDash: '7,1' });
+    expect(
+      annotation.get(prior.annotationUID).display.getStyle().lineDash
+    ).toBe('7,1');
     app.recolor('prior');
-    expect(display.getStyle(prior).lineDash).toBe(old);
-    expect(display.getStyle(prior).color).toBe('gold');
+    expect(
+      annotation.get(prior.annotationUID).display.getStyle().lineDash
+    ).toBe(old);
+    expect(annotation.get(prior.annotationUID).display.getStyle().color).toBe(
+      'gold'
+    );
 
-    view.setVisible(second, false);
+    segmentation
+      .get(second.segmentationId)
+      .segment(second.segmentIndex)
+      .display.forViewport(viewport)
+      .setVisible(false);
     app.hideMasks();
     expect(view.inspect(mask)?.visible).toBe(false);
     expect(view.inspect(prior)?.visible).toBe(true);
@@ -169,7 +180,7 @@ test('adding a second pane never multiplies imported rows or completion events',
       ['default'],
     ]);
     for (const pane of [viewport, peer]) {
-      expect(display.forViewport(pane).list('annotation')).toHaveLength(4);
+      expect(context.forViewport(pane).list('annotation')).toHaveLength(4);
     }
   } finally {
     eventTarget.removeEventListener(ANNOTATION_ADDED, onSingle);

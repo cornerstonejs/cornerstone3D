@@ -1,4 +1,5 @@
 import * as cornerstone3D from '../src/index';
+import { renderLinearVolumeAtRest } from './utils/planarSeriesBothModes';
 import * as testUtils from '../../../utils/test/testUtils';
 import {
   ctPresentation,
@@ -6,7 +7,7 @@ import {
 } from '../../../utils/demo/helpers/volumePresentationRecipes';
 
 const { Enums, volumeLoader, utilities } = cornerstone3D;
-const { ViewportType, OrientationAxis, Events } = Enums;
+const { ViewportType, OrientationAxis } = Enums;
 
 const renderingEngineId = utilities.uuidv4();
 
@@ -199,15 +200,6 @@ function readPetColumn(viewport) {
   });
 }
 
-function renderAndWait(viewport) {
-  return new Promise((resolve) => {
-    viewport.element.addEventListener(Events.IMAGE_RENDERED, resolve, {
-      once: true,
-    });
-    viewport.render();
-  });
-}
-
 describe('Planar presentation, the PET colormap recipe on a fusion -- ', () => {
   let renderingEngine;
 
@@ -261,7 +253,7 @@ describe('Planar presentation, the PET colormap recipe on a fusion -- ', () => {
         'fusion-pt',
         petColorMapPresentation(undefined, Number(exponent))
       );
-      await renderAndWait(viewport);
+      await renderLinearVolumeAtRest(viewport);
 
       const column = readPetColumn(viewport);
 

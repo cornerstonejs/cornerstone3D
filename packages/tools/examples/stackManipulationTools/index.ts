@@ -43,8 +43,8 @@ let currentLeftClickTool = leftClickTools[0];
 
 // ======== Set up page ======== //
 setTitleAndDescription(
-  'Basic Stack Manipulation',
-  'Manipulation tools for a stack viewport'
+  'Image navigation',
+  'Pan, zoom, adjust the window and scroll through the series.'
 );
 
 const content = document.getElementById('content');

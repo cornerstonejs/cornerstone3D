@@ -18,7 +18,7 @@ the cached pixels.
 
 ```ts
 import { volumeLoader } from '@cornerstonejs/core';
-import { display, segmentation, Enums } from '@cornerstonejs/tools';
+import { context, segmentation, Enums } from '@cornerstonejs/tools';
 
 const labelmap = volumeLoader.createAndCacheDerivedLabelmapVolume(sourceVolumeId, {
   volumeId: 'liver-pixels',
@@ -77,15 +77,16 @@ is available. For example, in a 3D viewport with surface data or PolySeg
 installed, request a surface.
 
 ```ts
-const view = display.forViewport(volumeViewport3D);
+const view = context.forViewport(volumeViewport3D);
 const target = { segmentationId: 'liver' };
-view.setRepresentation(target, 'Surface');
+const surface = segmentation.get(target.segmentationId)?.display.forViewport(volumeViewport3D);
+surface?.setRepresentation('Surface');
 const row = view.inspect(target);
 if (!row?.visible) console.log(row?.reason);
 ```
 
-Use `view.setRepresentation(target, null)` to resume the inherited choice.
-`view.setVisible(target, false)` hides the overlay in one pane.
+Use `surface?.resetRepresentation()` to resume the inherited choice.
+`surface?.setVisible(false)` hides the overlay in one pane.
 Check `segmentation.removeSegmentation('liver')` before dropping a row.
 Protection on a segment can block the deletion. For teardown, use
 `unload({ segmentationId: 'liver' })` to release it from all panes.

@@ -36,16 +36,7 @@ export function getWorldHeightPerPixel(viewport: {
 function getMagnifiedDisplaySets(
   viewport: PlanarViewport
 ): Array<{ displaySetId: string; options: PlanarMountOptions }> {
-  const labelmapIds = new Set(
-    viewport
-      .getActors()
-      .map(({ representationUID }) => representationUID)
-      .filter(Boolean)
-  );
-
-  return viewport
-    .getDisplaySets()
-    .filter(({ displaySetId }) => !labelmapIds.has(displaySetId));
+  return viewport.getDisplaySets({ includeSegmentations: false });
 }
 
 /**

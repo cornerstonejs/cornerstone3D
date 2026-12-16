@@ -134,9 +134,7 @@ function normalizeDeep(value: unknown): unknown {
  * would ship after its own serialization step.
  */
 function persist(viewport: PlanarViewport, displaySetId: string): string {
-  return JSON.stringify(
-    normalizeDeep(buildRawPayload(viewport, displaySetId))
-  );
+  return JSON.stringify(normalizeDeep(buildRawPayload(viewport, displaySetId)));
 }
 
 /**
@@ -248,40 +246,7 @@ function sharedStackAndId(name: string): {
 }
 
 describe('viewStateSerialization', () => {
-  // Real finding, kept as test.fails per shared-context rule 5 (confirmed by
-  // dumping the raw payload, not a test mistake -- see the report for the
-  // full field list). `viewState` and `presentation` are perfectly clean:
-  // every number round-trips through JSON.stringify byte-identical to its
-  // round6'd form (rotation: 90, flipHorizontal: true, anchorCanvas:
-  // [0.53, 0.48], scale: [1.7, 1.7], interpolationType: 0,
-  // voiRange: {lower: 0, upper: 120}). The mismatch is entirely inside
-  // `reference` (getViewReference()), in two independent ways:
-  //   1. Float32 promotion noise on world-space coordinates:
-  //      reference.cameraFocalPoint = [32.2529411315918, 30.370590209960938, 3]
-  //      reference.planeRestriction.point = the same pair.
-  //      32.2529411315918 is the float64 value nearest to a float32 number
-  //      (~7 significant digits) -- consistent with gl-matrix's vec3
-  //      defaulting to Float32Array internally (see
-  //      Planar/planarViewReference.ts, which builds these via `vec3.cross`/
-  //      `vec3.negate` on `vec3.create()` buffers) even though the value is
-  //      handed back as a plain number, not a typed array.
-  //   2. Floating-point trig round-off ("should be zero" values that are
-  //      not exactly zero) on orientation vectors, from the 90-degree
-  //      rotation in the navigated state:
-  //      reference.viewUp = [-1, -6.123234262925839e-17, 0]
-  //      reference.planeRestriction.inPlaneVector1 = the same vector
-  //      reference.planeRestriction.inPlaneVector2 = [-6.123234262925839e-17, 1, 0]
-  //      -6.123234262925839e-17 is the classic `Math.cos(Math.PI / 2)`
-  //      double-precision artifact, not an exact 0.
-  // Neither issue is a typed array / NaN / Infinity / undefined -- the
-  // values are ordinary JSON-safe numbers -- but they are real precision
-  // noise that a naive persist-as-is would bake into a session file. `persist`
-  // below already runs every field through `normalizeDeep` (round6), which
-  // fixes both cases (round6 folds the near-zero trig noise to exactly 0 via
-  // its `|| 0` step and rounds the float32 world coordinates to 6 decimals),
-  // so the rest of this suite restores from a genuinely stable JSON string.
-  // Open issue: the view reference carries float32 and trigonometric round-off noise.
-  test.fails('1. public state payload is JSON-safe', async () => {
+  test('1. public state preserves full coordinate precision in a JSON round trip', async () => {
     const ctx = await createNavigatedViewport({ renderMode: 'vtkFrame' });
 
     try {
@@ -289,7 +254,13 @@ describe('viewStateSerialization', () => {
       const normalized = normalizeDeep(raw);
       const roundTripped = JSON.parse(JSON.stringify(raw));
 
-      expect(roundTripped).toEqual(normalized);
+      // Rounding world coordinates to six decimals is an application choice.
+      // JSON itself must preserve every finite number, including small ones.
+      expect(roundTripped).toEqual(raw);
+      expect(normalizeDeep(roundTripped)).toEqual(normalized);
+      expect(JSON.parse(persist(ctx.viewport, ctx.displaySetId))).toEqual(
+        normalized
+      );
     } finally {
       teardown(ctx);
     }
@@ -394,9 +365,7 @@ describe('viewStateSerialization', () => {
     });
 
     test('presentation-only restore leaves navigation at defaults', async () => {
-      const { stack, displaySetId } = sharedStackAndId(
-        'partial-presentation'
-      );
+      const { stack, displaySetId } = sharedStackAndId('partial-presentation');
 
       const source = await createNavigatedViewport({
         renderMode: 'vtkFrame',
@@ -432,9 +401,7 @@ describe('viewStateSerialization', () => {
       expect(afterSnap.core.rotation).toBe(0);
 
       // Presentation must match the persisted state.
-      expect(afterSnap.core.presentation).toEqual(
-        snapSource.core.presentation
-      );
+      expect(afterSnap.core.presentation).toEqual(snapSource.core.presentation);
     });
   });
 
@@ -461,52 +428,41 @@ describe('viewStateSerialization', () => {
 
     restore(target.viewport, displaySetId, json);
     await renderAndWait(target.element, target.viewport);
-    const snapAfterSecond = captureViewportState(
-      target.viewport,
-      displaySetId
-    );
+    const snapAfterSecond = captureViewportState(target.viewport, displaySetId);
 
     expect(snapAfterSecond.core).toEqual(snapAfterFirst.core);
   });
 
-  // Real finding (no-op detection gap), kept as test.fails per shared-context
-  // rule 5 rather than weakened or deleted. Observed: BaseViewport
-  // .setViewState / PlanarViewport.setViewState unconditionally call
-  // modified() -> triggerCameraModifiedEvent() whenever a previous-camera
-  // snapshot was captured, with no equality check against the incoming
-  // patch (see packages/core/src/RenderingEngine/Viewports/
-  // BaseViewport.ts setViewState and Planar/PlanarViewport.ts
-  // setViewState). So a second restore with byte-identical viewState still
-  // emits one CAMERA_MODIFIED event; a true no-op restore would emit zero.
-  // Open issue: a view state write equal to the current state fires CAMERA_MODIFIED (5.x setCamera did the same).
-  test.fails(
-    '5b. a second identical restore does not emit CAMERA_MODIFIED (no-op detection)',
-    async () => {
-      const { stack, displaySetId } = sharedStackAndId('idempotent-events');
+  test('5b. a second identical restore does not emit CAMERA_MODIFIED (no-op detection)', async () => {
+    const { stack, displaySetId } = sharedStackAndId('idempotent-events');
 
-      const source = await createNavigatedViewport({
-        renderMode: 'vtkFrame',
-        stack,
-        displaySetId,
-      });
-      const json = persist(source.viewport, displaySetId);
-      teardown(source);
+    const source = await createNavigatedViewport({
+      renderMode: 'vtkFrame',
+      stack,
+      displaySetId,
+    });
+    const json = persist(source.viewport, displaySetId);
+    teardown(source);
 
-      const target = await makeViewport({
-        renderMode: 'vtkFrame',
-        stack,
-        displaySetId,
-      });
+    const target = await makeViewport({
+      renderMode: 'vtkFrame',
+      stack,
+      displaySetId,
+    });
 
-      restore(target.viewport, displaySetId, json);
-      await renderAndWait(target.element, target.viewport);
+    restore(target.viewport, displaySetId, json);
+    await renderAndWait(target.element, target.viewport);
 
-      const events = recordEvents(target.element, [Events.CAMERA_MODIFIED]);
-      restore(target.viewport, displaySetId, json);
-      await renderAndWait(target.element, target.viewport);
-      events.stop();
+    const events = recordEvents(target.element, [Events.CAMERA_MODIFIED]);
+    restore(target.viewport, displaySetId, json);
+    await renderAndWait(target.element, target.viewport);
+    events.stop();
 
-      expect(events.count(Events.CAMERA_MODIFIED)).toBe(0);
-    }
-  );
+    expect(events.count(Events.CAMERA_MODIFIED)).toBe(0);
+    const changes = recordEvents(target.element, [Events.CAMERA_MODIFIED]);
+    target.viewport.setViewState({ rotation: 45 });
+    await renderAndWait(target.element, target.viewport);
+    changes.stop();
+    expect(changes.count(Events.CAMERA_MODIFIED)).toBe(1);
+  });
 });

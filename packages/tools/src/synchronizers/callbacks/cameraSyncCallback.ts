@@ -249,13 +249,10 @@ function getFramingTowards(
   sameFrame: boolean
 ): Partial<PlanarViewState> | undefined {
   const normal = camera.viewPlaneNormal;
-  const offset = vec3.sub(
-    vec3.create(),
-    fromCamera.focalPoint,
-    camera.focalPoint
-  );
+  // Keep the centre in double precision when crossing viewports.
+  const offset = vec3.sub([0, 0, 0], fromCamera.focalPoint, camera.focalPoint);
   const inPlane = vec3.scaleAndAdd(
-    vec3.create(),
+    [0, 0, 0],
     offset,
     normal,
     -vec3.dot(offset, normal)
@@ -272,7 +269,7 @@ function getFramingTowards(
   const ratio = camera.parallelScale / fromCamera.parallelScale;
   const [scaleX, scaleY] = viewport.getScale();
   const centre = movesCentre
-    ? vec3.add(vec3.create(), camera.focalPoint, inPlane)
+    ? vec3.add([0, 0, 0], camera.focalPoint, inPlane)
     : camera.focalPoint;
 
   return {

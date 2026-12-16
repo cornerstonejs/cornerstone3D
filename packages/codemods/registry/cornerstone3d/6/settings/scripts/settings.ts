@@ -14,6 +14,11 @@ import {
   isCoreExport,
   isCoreNamespace,
   isPure,
+  isOptionalCall,
+  methodCall,
+  staticKeyName,
+  topLevelCoreTypes,
+  viewportEvidence,
   objectEntries,
   referencesOf,
   site,
@@ -28,6 +33,7 @@ const review = new HeldMetric(useMetricAtom('cornerstone3d-6-review'));
 
 /** The removed functions of the CPU switch and of the generic switch. */
 const SETTING_FUNCTIONS = new Set([
+  'setSliceFirst',
   'setUseCPURendering',
   'resetUseCPURendering',
   'getShouldUseCPURendering',
@@ -515,6 +521,23 @@ function rewriteCall(
     return false;
   }
 
+  if (name === 'setSliceFirst') {
+    if (
+      args.length !== 1 ||
+      isOptionalCall(call) ||
+      call.find({ rule: { kind: 'comment' } })
+    ) {
+      manual.increment(site(run.root, textureAdvice, call));
+      return false;
+    }
+    const ref = functionRef(run, call, callee, 'setTextureMode');
+    if (!ref) {
+      manual.increment(site(run.root, textureAdvice, call));
+      return false;
+    }
+    return run.edits.add(call.replace(ref + '(' + textureMode(args[0]) + ')'));
+  }
+
   const newName =
     name === 'getShouldUseCPURendering'
       ? 'getEffectiveRenderBackend'
@@ -646,6 +669,83 @@ function rewriteFunctions(run: Run): void {
   }
 }
 
+const textureAdvice =
+  "sliceFirst: migrate true to textureMode: 'auto' and false to '3d'. Use '2d' only for an explicit preference";
+
+function textureMode(value: Node) {
+  if (value.text() === 'true') return "'auto'";
+  if (value.text() === 'false') return "'3d'";
+  return '(' + value.text() + ") === false ? '3d' : 'auto'";
+}
+
+function reachesMount(object: Node, depth = 0): boolean {
+  if (depth > 5) return false;
+  const parent = object.parent();
+  if (parent?.kind() === 'variable_declarator') {
+    const annotation = parent
+      .children()
+      .find((child) => child.kind() === 'type_annotation');
+    if (topLevelCoreTypes(annotation).includes('PlanarMountOptions'))
+      return true;
+    const name = parent.field('name');
+    return (
+      name?.kind() === 'identifier' &&
+      referencesOf(name).some((ref) => reachesMount(ref, depth + 1))
+    );
+  }
+  const option = parent?.kind() === 'pair' && keyOf(parent) === 'options';
+  const entry = option ? parent.parent() : object;
+  const call = entry?.parent()?.parent();
+  const parts = call && methodCall(call);
+  return (
+    !!parts &&
+    viewportEvidence(parts.object) === 'core' &&
+    (option
+      ? parts.method === 'setDisplaySets' &&
+        parts.args.some((arg) => arg.id() === entry.id())
+      : parts.method === 'addDisplaySet' && parts.args[1]?.id() === object.id())
+  );
+}
+
+/** A true legacy switch allowed automatic fallback. It did not force a 2D texture. */
+function rewriteTextureMode(run: Run) {
+  if (!run.rootNode.text().includes('sliceFirst')) return;
+  for (const property of run.rootNode.findAll({
+    rule: {
+      any: [{ kind: 'pair' }, { kind: 'shorthand_property_identifier' }],
+    },
+  })) {
+    const shorthand = property.kind() === 'shorthand_property_identifier';
+    const key = shorthand
+      ? property.text()
+      : staticKeyName(property.field('key'));
+    if (key !== 'sliceFirst') continue;
+    const object = property.parent();
+    const global = holderPair(property, 'planar');
+    if (
+      !(
+        global &&
+        holderPair(global, 'rendering') &&
+        reachesConfigurationCall(configurationOf(property))
+      ) &&
+      !reachesMount(object)
+    )
+      continue;
+    const { keys, hasSpread } = objectEntries(object);
+    const value = shorthand ? property : property.field('value');
+    if (
+      hasSpread ||
+      keys.includes('textureMode') ||
+      keys.filter((key) => key === 'sliceFirst').length !== 1 ||
+      property.find({ rule: { kind: 'comment' } }) ||
+      !['true', 'false'].includes(value.kind()) ||
+      !run.edits.add(property.replace('textureMode: ' + textureMode(value)))
+    ) {
+      manual.increment(site(run.root, textureAdvice, property));
+    }
+  }
+}
+
 /**
  * Rewrites the settings that Cornerstone3D 6.0 removes:
  * `rendering.useGenericViewport` and `useViewportSamplingForLinear` go,
@@ -664,6 +764,7 @@ const codemod: Codemod<TSX> = (root) => {
 
   rewriteConfiguration(run);
   rewriteFunctions(run);
+  rewriteTextureMode(run);
 
   const importEdits = run.imports.edits();
 

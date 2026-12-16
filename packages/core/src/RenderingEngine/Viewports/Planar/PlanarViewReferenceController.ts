@@ -161,11 +161,7 @@ class PlanarViewReferenceController {
   }
 
   /**
-   * The depth in mm that a new annotation of the view takes as its
-   * `referencePlaneThickness`: twice the `slabThickness` of the appearance
-   * of the display set of the reference, because a slab of `T` shows the
-   * slices within about `T` of the plane, as the legacy volume viewport
-   * doubled its slab. Undefined in stack mode and without a slab.
+   * The same full depth in mm used by the renderer, brushes and statistics.
    */
   private getReferenceSlabDepth(
     referenceContext: PlanarReferenceContext | undefined
@@ -182,7 +178,7 @@ class PlanarViewReferenceController {
     )?.slabThickness;
 
     return typeof slabThickness === 'number'
-      ? getViewSlabDepth(slabThickness * 2)
+      ? getViewSlabDepth(slabThickness)
       : undefined;
   }
 
@@ -330,9 +326,11 @@ class PlanarViewReferenceController {
       return fallbackContexts;
     }
 
-    return referenceContexts.map((referenceContext) =>
-      this.toViewReferenceContext(referenceContext)
-    );
+    // A derived slice shares the source frame of reference but can have
+    // no phase of its own. It cannot make another phase navigable.
+    return referenceContexts
+      .filter(({ data }) => data.reference?.kind !== 'segmentation')
+      .map((context) => this.toViewReferenceContext(context));
   }
 
   getPlanarReferenceContext(

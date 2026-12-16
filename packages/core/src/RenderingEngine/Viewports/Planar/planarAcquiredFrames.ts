@@ -18,16 +18,11 @@ import type {
 } from './planarRuntimeTypes';
 import { applyPlanarICameraToActor } from './planarRenderCamera';
 import { getPlanarRenderPathActiveSourceICamera } from './planarRenderPathProjection';
+import { acquiredFrameActors } from './planarSliceDepth';
 import { VtkFrameRenderPath } from './VtkFrameRenderPath';
 import { withPlanarVolumeDefaults } from './planarVolumeDefaultAppearance';
 
 const log = coreLog.getLogger('RenderingEngine', 'planarAcquiredFrames');
-
-/**
- * The actors that draw acquired frames. The overlay order of a volume slice
- * skips them, so a frame actor sits at the depth of its source.
- */
-export const acquiredFrameActors = new WeakSet<object>();
 
 /** The volume index of a world point, with k rounded to the nearest voxel slice. */
 function nearestSliceIndex(

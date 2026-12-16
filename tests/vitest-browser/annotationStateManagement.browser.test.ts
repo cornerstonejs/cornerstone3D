@@ -104,13 +104,13 @@ async function drawLength(
 }
 
 /** Current canvas position of a handle, for driving a follow-up mouseDrag. */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
 function canvasPointOfHandle(
   ctx: ToolsContext,
-  ann: any,
+  ann: cornerstoneTools.Types.Annotation,
   index: number
 ): CanvasPoint {
-  const world = ann.data.handles.points[index];
+  const world = ann.data.handles?.points[index];
+  if (!world) throw new Error(`Missing measurement handle ${index}`);
   const canvas = ctx.viewport.worldToCanvas(world);
   return [canvas[0], canvas[1]];
 }
@@ -408,7 +408,7 @@ describe('annotationStateManagement', () => {
       eventTarget,
       ToolsEvents.ANNOTATION_VISIBILITY_CHANGE
     );
-    display.setVisible({ annotationUID: uid }, false);
+    lockAnnotations.get(uid).display.setVisible(false);
     let evt = await changed;
     expect(display.inspect({ annotationUID: uid })?.eye).toBe(false);
     // A shared eye is mirrored on the annotation for serialization.
@@ -420,7 +420,7 @@ describe('annotationStateManagement', () => {
       eventTarget,
       ToolsEvents.ANNOTATION_VISIBILITY_CHANGE
     );
-    display.setVisible({ annotationUID: uid }, true);
+    lockAnnotations.get(uid).display.setVisible(true);
     evt = await changed;
     expect(display.inspect({ annotationUID: uid })?.eye).toBe(true);
     expect(ann.isVisible).toBe(true);
@@ -473,16 +473,21 @@ describe('annotationStateManagement', () => {
   test('a local eye can show a globally hidden measurement and preserves selection', async () => {
     const ctx = await setup();
     const { viewport, element } = ctx;
-    const view = cornerstoneTools.display.forViewport(viewport);
+    const view = cornerstoneTools.context.forViewport(viewport);
     const drawn = await drawLength(ctx, [80, 80], [220, 80]);
     const target = { annotationUID: drawn.annotationUID };
     const lines = () => element.querySelectorAll('svg line').length;
     expect(lines()).toBeGreaterThan(0);
 
-    cornerstoneTools.display.setVisible(target, false);
+    cornerstoneTools.annotation
+      .get(target.annotationUID)
+      .display.setVisible(false);
     await expect.poll(lines).toBe(0);
     expect(annotation.selection.getAnnotationsSelected()).toEqual([]);
-    view.setVisible(target, true);
+    cornerstoneTools.annotation
+      .get(target.annotationUID)
+      .display.forViewport(viewport)
+      .setVisible(true);
     await expect.poll(lines).toBeGreaterThan(0);
     expect(view.inspect(target)?.wouldDraw).toBe(true);
 
@@ -494,7 +499,10 @@ describe('annotationStateManagement', () => {
     expectPointCloseTo(canvasPointOfHandle(ctx, drawn, 0), to, 0);
     expect(annotation.state.getAllAnnotations()).toHaveLength(1);
 
-    view.setVisible(target, null);
+    cornerstoneTools.annotation
+      .get(target.annotationUID)
+      .display.forViewport(viewport)
+      .resetVisibility();
     await expect.poll(lines).toBe(0);
     expect(view.inspect(target)?.wouldDraw).toBe(false);
     expect(annotation.selection.getAnnotationsSelected()).toEqual([
@@ -593,7 +601,7 @@ describe('annotationStateManagement', () => {
     expect(display.inspect({ annotationUID: b.annotationUID })?.locked).toBe(
       true
     );
-    const view = cornerstoneTools.display.forViewport(viewport);
+    const view = cornerstoneTools.context.forViewport(viewport);
     expect(
       view.check('edit', { annotationUID: restoredB.annotationUID })
     ).toEqual({
@@ -667,7 +675,7 @@ describe('annotationStateManagement', () => {
 
       annotation.selection.setAnnotationSelected(uid, true);
       lockAnnotations.get(uid)?.lock();
-      cornerstoneTools.display.setVisible({ annotationUID: uid }, false);
+      cornerstoneTools.annotation.get(uid).display.setVisible(false);
       annotation.state.removeAnnotation(uid);
       expect(annotation.state.getAnnotation(uid)).toBe(drawn);
       expect(

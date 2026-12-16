@@ -1,3 +1,4 @@
+import { annotation } from '@cornerstonejs/tools';
 import { getEnabledElementByViewportId, type Types } from '@cornerstonejs/core';
 import {
   LabelmapBaseTool,
@@ -126,14 +127,11 @@ class MarkerLabelmapTool extends LabelmapBaseTool {
       [MarkerIncludeToolName, 'rgb(0, 255, 0)'],
       [MarkerExcludeToolName, 'rgb(255, 0, 0)'],
     ]) {
-      display.setStyle(
-        { toolName, toolGroupId: toolGroup.id },
-        {
-          color,
-          colorHighlighted: color,
-          colorSelected: color,
-        }
-      );
+      annotation.setDefaultStyle(toolName, {
+        color,
+        colorHighlighted: color,
+        colorSelected: color,
+      });
     }
 
     this._toolsAdded = true;

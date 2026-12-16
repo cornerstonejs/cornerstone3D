@@ -357,7 +357,7 @@ describe('Images without a frame of reference on direct next planar viewports --
     addLengthAnnotation(stack, 'restored', saved);
     for (const view of [stack, volume]) {
       expect(
-        csTools3d.display
+        csTools3d.context
           .forViewport(view)
           .inspect({ annotationUID: 'restored' }).eligible
       ).toBe(true);

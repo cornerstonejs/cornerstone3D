@@ -1,12 +1,12 @@
-import { display as frame, segmentation } from '@cornerstonejs/tools';
+import { display as frame, segmentation, context } from '@cornerstonejs/tools';
 import type { Types } from '@cornerstonejs/core';
 
 function setup(viewport: Types.IViewport, segmentationId: string, i: number) {
   segmentation.config.visibility.setSegmentationRepresentationVisibility(viewport.id, { segmentationId }, false);
   segmentation.config.visibility.setSegmentIndexVisibility(viewport.id, { segmentationId }, i, true);
-  frame.forViewport(viewport).setStyle({ segmentationId, segmentIndex: i }, { color: [20,30,40,255] });
-  const color = frame.forViewport(viewport).getSegmentColor({ segmentationId, segmentIndex: i });
-  frame.forViewport(viewport).configure({ activeSegmentationId: segmentationId });
-  frame.forViewport(viewport).setStyle({ segmentationId }, { fillAlpha: 0.6 });
+  segmentation.get(segmentationId)?.segment(i)?.display.forViewport(viewport).setStyle({ color: [20,30,40,255] });
+  const color = segmentation.get(segmentationId)?.segment(i)?.display.forViewport(viewport).getColor();
+  context.forViewport(viewport).configure({ activeSegmentationId: segmentationId });
+  segmentation.get(segmentationId)?.display.forViewport(viewport).setStyle({ fillAlpha: 0.6 });
   return color;
 }

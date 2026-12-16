@@ -54,16 +54,17 @@ import {
   watchPlanarVolumeDefaults,
   withPlanarVolumeDefaults,
 } from './planarVolumeDefaultAppearance';
+import { withAcquiredFrames } from './planarAcquiredFrames';
 import {
-  acquiredFrameActors,
-  withAcquiredFrames,
-} from './planarAcquiredFrames';
+  getImageSliceOverlayOrder,
+  getSliceActorDepthOrder,
+  updateSliceActorDepthOffset,
+} from './planarSliceDepth';
 import {
   isSegmentationOverlayData,
   isVolumeLoading,
 } from '../renderingFidelity';
 import { gridWorldToIndex } from '../../../utilities/voxelGrid';
-import { getConfiguration } from '../../../init';
 import volumeTextureStore from '../../../cache/volumeTextureStore';
 import {
   getPlanarDeliveryUpdate,
@@ -73,8 +74,6 @@ import {
 import { resolveSlabThickness } from './planarVolumeSliceBlendMode';
 import { createPlanarLoadingUpdates } from './planarLoadingUpdates';
 import { getShownVolume } from '../volumeDimensionGroup';
-
-const SLICE_OVERLAY_DEPTH_EPSILON = 1e-4;
 
 /**
  * Renders for a delivery of a volume that loads, by the rule of the sampled
@@ -403,7 +402,7 @@ export class VtkGpuVolumeSliceRenderPath
       displaySetId,
       rendering.actor
     );
-    updateVolumeSliceActorDepthOffset(
+    updateSliceActorDepthOffset(
       rendering.actor,
       activeSourceICamera,
       rendering.overlayOrder
@@ -473,7 +472,7 @@ export class VtkGpuVolumeSliceRenderPath
       displaySetId,
       rendering.actor
     );
-    updateVolumeSliceActorDepthOffset(
+    updateSliceActorDepthOffset(
       rendering.actor,
       projection.activeSourceICamera,
       rendering.overlayOrder
@@ -570,15 +569,7 @@ export class VtkGpuVolumeSliceRenderPath
     ctx.display.requestRender();
   }
 
-  /**
-   * Removes the actor and gives back the texture set that it drew. While slice
-   * first is on (the global `rendering.planar.sliceFirst`), the texture sets
-   * of the volume that no consumer holds any more are evicted as well: a
-   * display set that leaves this path for the sampled slice path needs no 3D
-   * texture, and a device that is short of GPU memory gets it back at once.
-   * A set that another viewport, render path or legacy actor still holds
-   * stays. With slice first off the store keeps its sets for a later mount.
-   */
+  /** Drop unused textures when the last consumer switches away from 3D. */
   private removeData(
     ctx: PlanarVtkVolumeAdapterContext,
     rendering: PlanarVtkGpuVolumeSliceRendering
@@ -587,11 +578,7 @@ export class VtkGpuVolumeSliceRenderPath
     rendering.removeStreamingSubscriptions?.();
     ctx.vtk.renderer.removeActor(rendering.actor);
 
-    if (getConfiguration().rendering?.planar?.sliceFirst !== false) {
-      volumeTextureStore.evictUnheldSetsOfVolume(
-        rendering.imageVolume.volumeId
-      );
-    }
+    volumeTextureStore.evictUnheldSetsOfVolume(rendering.imageVolume.volumeId);
   }
 
   private provisionStrategies(
@@ -678,87 +665,6 @@ function updateVolumeSlicePlane(
   const slicePlane = ensureSlicePlane(mapper);
   slicePlane.setOrigin(...activeSourceICamera.focalPoint);
   slicePlane.setNormal(...activeSourceICamera.viewPlaneNormal);
-}
-
-/** @internal The depth order of a slice actor; acquired frame actors do not count. */
-export function getImageSliceOverlayOrder(
-  renderer: PlanarVtkVolumeAdapterContext['vtk']['renderer'],
-  actor: PlanarVtkGpuVolumeSliceRendering['actor']
-): number {
-  const imageSliceActors = renderer
-    .getActors()
-    .filter(
-      (currentActor) =>
-        currentActor?.getClassName?.() === 'vtkImageSlice' &&
-        !acquiredFrameActors.has(currentActor)
-    );
-
-  return Math.max(0, imageSliceActors.indexOf(actor));
-}
-
-/**
- * @internal The depth order of a slice actor at a camera sync. The source is
- * 0. An overlay is 1 plus its place among the slice actors of the overlays,
- * in the order of the renderer, so it lies in front of the source whatever
- * the place of the source actor. A remount in place puts the new actor in the
- * place of the old one in the renderer, and a labelmap or another actor may be
- * added at any time, so the order is read again at each sync and never kept
- * from `addData`. An actor that is not yet an overlay of the
- * viewport takes its place among all slice actors, at least 1.
- */
-export function getSliceActorDepthOrder(
-  ctx: Pick<PlanarVtkVolumeAdapterContext, 'viewport' | 'vtk'>,
-  displaySetId: string,
-  actor: PlanarVtkGpuVolumeSliceRendering['actor']
-): number {
-  if (ctx.viewport.isCurrentDisplaySetId(displaySetId)) {
-    return 0;
-  }
-
-  const overlayActors = new Set<unknown>(
-    ctx.viewport.getOverlayActors().map((entry) => entry.actor)
-  );
-  const overlaySliceActors = ctx.vtk.renderer
-    .getActors()
-    .filter(
-      (currentActor) =>
-        currentActor?.getClassName?.() === 'vtkImageSlice' &&
-        !acquiredFrameActors.has(currentActor) &&
-        overlayActors.has(currentActor)
-    );
-  const index = overlaySliceActors.indexOf(actor);
-
-  return index >= 0
-    ? index + 1
-    : Math.max(1, getImageSliceOverlayOrder(ctx.vtk.renderer, actor));
-}
-
-/**
- * @internal Moves a slice actor along the view normal by its overlay order.
- * `planeOffset` adds a move in world units, which a render path whose slice
- * does not lie on the view plane uses to bring it onto that plane.
- */
-export function updateVolumeSliceActorDepthOffset(
-  actor: PlanarVtkGpuVolumeSliceRendering['actor'],
-  activeSourceICamera?: Pick<PlanarResolvedICamera, 'viewPlaneNormal'>,
-  overlayOrder = 0,
-  planeOffset = 0
-): void {
-  if (
-    !activeSourceICamera?.viewPlaneNormal ||
-    (overlayOrder <= 0 && planeOffset === 0)
-  ) {
-    actor.setPosition(0, 0, 0);
-    return;
-  }
-
-  const [x, y, z] = activeSourceICamera.viewPlaneNormal;
-  const offset =
-    Math.max(0, overlayOrder) * SLICE_OVERLAY_DEPTH_EPSILON + planeOffset;
-
-  // Keep later slice actors microscopically closer to the camera to avoid
-  // depth-buffer ties between coplanar fusion overlays.
-  actor.setPosition(x * offset, y * offset, z * offset);
 }
 
 /** @internal The image data of a volume, as a volume render path returns it. */

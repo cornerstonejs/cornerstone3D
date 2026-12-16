@@ -87,7 +87,10 @@ function addLabelmapAndWaitForRender(viewport) {
     );
   });
 
-  csTools3d.display.forViewport(viewport).setVisible({ segmentationId }, true);
+  csTools3d.segmentation
+    .get(segmentationId)
+    .display.forViewport(viewport)
+    .setVisible(true);
 
   return rendered;
 }
@@ -166,16 +169,17 @@ describe('The labelmap of another series on a pane that draws its images -- ', (
     await settle();
 
     expect(
-      csTools3d.display.forViewport(viewport).list('segmentation').length
+      csTools3d.context.forViewport(viewport).list('segmentation').length
     ).toBe(1);
     expect(viewport.getCurrentMode()).toBe('stack');
     expect(viewport.getRenderPlan()[0].reslice).toBe('none');
     expect(labelmapActors(viewport).length).toBe(1);
-    expect(
-      labelmapActors(viewport).map(({ actor }) =>
-        actor.getMapper().getClassName()
-      )
-    ).toEqual(['vtkImageMapper']);
+    const [{ actor }] = labelmapActors(viewport);
+    if (cornerstone3D.getEffectiveRenderBackend() === 'cpu') {
+      expect(actor.getClassName()).toBe('CanvasActor');
+    } else {
+      expect(actor.getMapper().getClassName()).toBe('vtkImageMapper');
+    }
     expect(isLabelled(colourAtSquare(viewport))).toBe(true);
 
     for (const index of [labelledIndex - 1, labelledIndex + 1]) {

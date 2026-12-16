@@ -4,7 +4,7 @@ import { Enums, eventTarget, utilities } from '@cornerstonejs/core';
 import type { Types } from '@cornerstonejs/core';
 import { Events, ChangeTypes } from '../enums';
 import type { Annotation } from '../types/AnnotationTypes';
-import { leaveDrawing } from './drawing';
+import { cancelDrawing, leaveDrawing } from './drawing';
 import { inputHeld } from '../eventListeners/pointerState';
 import cancelActiveManipulations from '../store/cancelActiveManipulations';
 import { filterByPosition } from '../utilities/planar/filterAnnotationsForDisplay';
@@ -18,15 +18,12 @@ import {
 } from '../stateManagement/records';
 import type { Entry } from '../stateManagement/records';
 import {
-  setHighlight,
   initializePane,
-  type StyleFields,
   addScopeKey,
   collections,
   configure,
   editing,
   restore,
-  setRepresentation,
   destination,
   getStyle,
   whereFor,
@@ -35,12 +32,16 @@ import {
   releaseSettings,
   resetSettings,
   setStyle,
-  setVisible,
   snapshot,
 } from './settings';
 import getToolGroupForViewport from '../store/ToolGroupManager/getToolGroupForViewport';
-import { unobserve, mountedViews, mountOf, resolveViewport } from './mounted';
-import { defaultSegmentColor, segmentColor } from './colors';
+import {
+  unobserve,
+  mountedViews,
+  mountOf,
+  requireViewport as resolve,
+} from './mounted';
+import { defaultSegmentColor } from './colors';
 import { scopeContext } from './scope';
 import {
   activeSegmentationEntry,
@@ -64,32 +65,14 @@ import type {
   TargetInspection,
   DisplayAction,
   DisplayInspection,
-  DisplayRepresentation,
-  StyleTarget,
   DisplaySettings,
   DisplaySnapshot,
   DisplayTarget,
-  SegmentationTarget,
-  SegmentTarget,
   ViewportSelector,
 } from './types';
 
 type Viewport = Types.IViewport;
 const subscriptions = new Map<Viewport | undefined, Set<() => void>>();
-
-function resolve(selector: ViewportSelector) {
-  if (
-    !selector ||
-    typeof selector !== 'object' ||
-    !selector.renderingEngineId
-  ) {
-    throw new Error('Use a viewport or its viewportId and renderingEngineId');
-  }
-  const viewport = resolveViewport(selector);
-  if (!viewport?.id || released(viewport))
-    throw new Error('Viewport is not enabled');
-  return viewport;
-}
 
 function subscribe(
   viewport: Viewport | undefined,
@@ -263,34 +246,6 @@ function listShared(kind?: FindingKind): TargetInspection[] {
   return Array.from(findings(kind), (entry) => inspectTarget(entry));
 }
 
-function settingsFor(viewport?: Viewport) {
-  function current() {
-    if (viewport && released(viewport))
-      throw new Error('Viewport has been disabled');
-    return viewport;
-  }
-  return {
-    setRepresentation: (
-      target: SegmentationTarget,
-      representation: DisplayRepresentation | null
-    ) => setRepresentation(current(), target, representation),
-    setVisible: (
-      target: DisplayTarget | readonly DisplayTarget[],
-      visible: boolean | null
-    ) => setVisible(current(), target, visible),
-    setStyle: (
-      target: StyleTarget,
-      style: StyleFields | null,
-      kind?: DisplayRepresentation
-    ) => setStyle(current(), target, style, kind),
-    getStyle: (target: StyleTarget, kind?: DisplayRepresentation) =>
-      getStyle(current(), target, kind),
-    resetStyles: () => resetStyles(current()),
-    getSegmentColor: ({ segmentationId, segmentIndex }: SegmentTarget) =>
-      segmentColor(current(), segmentationId, segmentIndex),
-  };
-}
-
 /** Bind once to a viewport instance. Two engines may use the same viewport ID. */
 function forViewport(selector: ViewportSelector): ViewportDisplay {
   const viewport = resolve(selector);
@@ -303,15 +258,15 @@ function forViewport(selector: ViewportSelector): ViewportDisplay {
     return inspectEntries(current(), findings(kind), true);
   }
   return {
-    ...settingsFor(viewport),
+    resetStyles: () => resetStyles(current()),
+    setDefaultStyle: (target, style) => setStyle(current(), target, style),
+    getDefaultStyle: (target) => getStyle(current(), target),
     configure: (input: DisplaySettings) => configure(current(), input),
     snapshot: (mode?: 'effective') => snapshot(current(), mode),
     restore: (input: DisplaySnapshot) => restore(current(), input),
     get editing() {
       return editing(current());
     },
-    setHighlight: (target: DisplayTarget, style: StyleFields | null) =>
-      setHighlight(current(), target, style),
     get collections() {
       return { ...collections(current()) };
     },
@@ -335,18 +290,24 @@ function forViewport(selector: ViewportSelector): ViewportDisplay {
     cancel(options: { all?: boolean } = {}) {
       outsideBatch();
       if (!options.all && inputHeld()) return false;
-      const element = current().element;
+      if (!editing(current())) return false;
+      const element = viewport.element;
       const cancelled =
-        element &&
-        !!cancelActiveManipulations(element, { keepAnnotation: false });
+        !!cancelDrawing(viewport) ||
+        (element &&
+          !!cancelActiveManipulations(element, { keepAnnotation: false }));
       if (cancelled && !options.all) return true;
       return cancelInteractions(viewport, options.all) || !!cancelled;
     },
   };
 }
 
+/** Presentation policy and inspection belong to the live viewport instance. */
+export const context: { readonly forViewport: typeof forViewport } =
+  Object.freeze({ forViewport });
+
 export const display: Display = {
-  ...settingsFor(),
+  resetStyles: () => resetStyles(undefined),
   check: checkData,
   list: listShared,
   subscribe: (listener: (event: Event) => void) =>
@@ -367,7 +328,6 @@ export const display: Display = {
     }
     return cancelCollection(collectionId) || changed;
   },
-  forViewport,
   defaultSegmentColor,
   addScopeKey,
 };

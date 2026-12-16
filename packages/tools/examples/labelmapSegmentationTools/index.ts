@@ -1,3 +1,4 @@
+import { addSlabControls } from './slab';
 import type { PlanarViewport, Types } from '@cornerstonejs/core';
 import type { Types as csToolsTypes } from '@cornerstonejs/tools';
 import {
@@ -25,11 +26,6 @@ import { ctPresentation } from '../../../../utils/demo/helpers/volumePresentatio
 import type { ObliqueAngleController } from '../../../../utils/demo/helpers/camera/createObliqueAngleController';
 import { getStringUrlParam } from '../../../../utils/demo/helpers/exampleParameters';
 import * as cornerstoneTools from '@cornerstonejs/tools';
-
-// This is for debugging purposes
-console.warn(
-  'Click on index.ts to open source code for this example --------->'
-);
 
 const {
   ToolGroupManager,
@@ -71,31 +67,15 @@ const viewportId1 = 'CT_AXIAL';
 const viewportId2 = 'CT_SAGITTAL';
 const viewportId3 = 'CT_CORONAL';
 const viewportIds = [viewportId1, viewportId2, viewportId3];
-// const volumeId = encodeVolumeIdInfo({
-//   loader: 'fakeVolumeLoader',
-//   name: 'volumeURI',
-//   rows: 100,
-//   columns: 100,
-//   slices: 10,
-//   xSpacing: 1,
-//   ySpacing: 1,
-//   zSpacing: 1,
-// });
-
-// ======== Set up page ======== //
 setTitleAndDescription(
-  'Basic manual labelmap Segmentation tools',
-  'Here we demonstrate manual segmentation tools. The crosshairs rotate the ' +
-    'planes, and the "Axial Oblique Angle" slider tilts the axial plane by an ' +
-    'exact angle. Use the crosshairs or the slider to make a plane oblique, ' +
-    'then paint on that plane to test the shape of the brush on a rotated image.'
+  'Advanced labelmap editing',
+  'Rotate a plane with the crosshairs or tilt it by an exact angle. Paint a stroke, then vary the axial slab from 0 to 4 to 20 mm and back. The readout shows how the image and mask are drawn. The mask, other planes and undo history stay in place.'
 );
 
 const size = '512px';
 const content = document.getElementById('content');
 const viewportGrid = document.createElement('div');
 
-viewportGrid.style.display = 'flex';
 viewportGrid.style.display = 'flex';
 viewportGrid.style.flexDirection = 'row';
 viewportGrid.style.flexWrap = 'wrap';
@@ -177,7 +157,10 @@ const optionsValues = [
 
 // ============================= //
 addDropdownToToolbar({
-  options: { values: optionsValues, defaultValue: BrushTool.toolName },
+  options: {
+    values: optionsValues,
+    defaultValue: brushInstanceNames.CircularBrush,
+  },
   onSelectedValueChange: (nameAsStringOrNumber) => {
     const name = String(nameAsStringOrNumber);
     const toolGroup = ToolGroupManager.getToolGroup(toolGroupId);
@@ -189,17 +172,9 @@ addDropdownToToolbar({
       toolGroup.setToolDisabled(toolName);
     }
 
-    if (brushValues.includes(name)) {
-      toolGroup.setToolActive(name, {
-        bindings: [{ mouseButton: MouseBindings.Primary }],
-      });
-    } else {
-      const toolName = name;
-
-      toolGroup.setToolActive(toolName, {
-        bindings: [{ mouseButton: MouseBindings.Primary }],
-      });
-    }
+    toolGroup.setToolActive(name, {
+      bindings: [{ mouseButton: MouseBindings.Primary }],
+    });
   },
 });
 
@@ -712,7 +687,20 @@ async function run() {
     renderingEngine.getViewport<PlanarViewport>(viewportId1)
   );
 
-  // Render the image
+  addSlabControls(
+    renderingEngine.getViewport<PlanarViewport>(viewportId1),
+    displaySetId,
+    segmentationId
+  );
+  const history = utilities.HistoryMemo.DefaultHistoryMemo;
+  addButtonToToolbar({ title: 'Undo', onClick: () => history.undo() });
+  addButtonToToolbar({ title: 'Redo', onClick: () => history.redo() });
+
+  for (const viewport of renderingEngine.getViewports()) {
+    cornerstoneTools.context
+      .forViewport(viewport)
+      .configure({ activeSegmentationId: segmentationId });
+  }
   renderingEngine.render();
 }
 

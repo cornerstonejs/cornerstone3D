@@ -126,7 +126,7 @@ describe('LengthTool:', () => {
       });
     };
 
-    element.addEventListener(Events.IMAGE_RENDERED, () => {
+    testUtils.onNextImageRendered(element, () => {
       setTimeout(() => {
         const index1 = [32, 32, 4];
         const index2 = [10, 1, 4];
@@ -239,7 +239,7 @@ describe('LengthTool:', () => {
         done();
       });
     };
-    element.addEventListener(Events.IMAGE_RENDERED, () => {
+    testUtils.onNextImageRendered(element, () => {
       setTimeout(() => {
         const index1 = [50, 50, 0];
         const index2 = [5, 5, 0];
@@ -387,7 +387,7 @@ describe('LengthTool:', () => {
       });
     };
 
-    element.addEventListener(Events.IMAGE_RENDERED, () => {
+    testUtils.onNextImageRendered(element, () => {
       setTimeout(() => {
         const index1 = [20, 20, 0];
         const index2 = [20, 30, 0];
@@ -566,7 +566,7 @@ describe('LengthTool:', () => {
       });
     };
 
-    element.addEventListener(Events.IMAGE_RENDERED, () => {
+    testUtils.onNextImageRendered(element, () => {
       setTimeout(() => {
         const index1 = [20, 20, 0];
         const index2 = [20, 30, 0];
@@ -734,7 +734,7 @@ describe('LengthTool:', () => {
       });
     };
 
-    element.addEventListener(Events.IMAGE_RENDERED, () => {
+    testUtils.onNextImageRendered(element, () => {
       setTimeout(() => {
         const index1 = [32, 32, 0];
         const index2 = [10, 1, 0];
@@ -928,7 +928,7 @@ describe('LengthTool:', () => {
       }, 1);
     });
 
-    element.addEventListener(Events.IMAGE_RENDERED, () => {
+    testUtils.onNextImageRendered(element, () => {
       setTimeout(() => {
         if (finished) return;
         try {

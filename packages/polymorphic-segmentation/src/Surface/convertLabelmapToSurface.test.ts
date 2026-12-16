@@ -2,11 +2,15 @@ import { cache, eventTarget, Enums } from '@cornerstonejs/core';
 import { convertLabelmapToSurfaces } from './convertLabelmapToSurface';
 
 const mockExecuteTask = jest.fn();
+let mockInstanceCount = 1;
 
 jest.mock('@cornerstonejs/core', () => ({
   ...jest.requireActual('@cornerstonejs/core'),
   getWebWorkerManager: () => ({
     executeTask: (...args) => mockExecuteTask(...args),
+    get workerRegistry() {
+      return { polySeg: { instances: Array(mockInstanceCount) } };
+    },
   }),
 }));
 
@@ -14,6 +18,69 @@ describe('convertLabelmapToSurfaces', () => {
   afterEach(() => {
     jest.restoreAllMocks();
     mockExecuteTask.mockReset();
+    mockInstanceCount = 1;
+  });
+
+  it('reads physical labels from each layer and reports the public segment IDs in request order', async () => {
+    const makeVolume = (offset: number) => ({
+      dimensions: [2, 2, 2],
+      spacing: [1, 1, 1],
+      direction: [1, 0, 0, 0, 1, 0, 0, 0, 1],
+      voxelManager: {
+        getWritableScalarData: () => Uint8Array.of(1, 0, 0, 0, 0, 0, 0, 0),
+        getConstructor: () => Uint8Array,
+      },
+      imageData: { indexToWorld: ([x, y, z]) => [x + offset, y, z] },
+    });
+    const volumes = { a: makeVolume(10), b: makeVolume(27) };
+    jest.spyOn(cache, 'getVolume').mockImplementation((id) => volumes[id]);
+    mockExecuteTask.mockImplementation(
+      async (_worker, _method, { origin, segmentIndex }) => ({
+        points: [origin[0], segmentIndex],
+        polys: [],
+      })
+    );
+    const events = [];
+    const listen = ({ detail }) => events.push(detail.id);
+    eventTarget.addEventListener(
+      Enums.Events.WEB_WORKER_PROGRESS,
+      listen as EventListener
+    );
+    try {
+      const surfaces = await convertLabelmapToSurfaces(
+        {
+          volumeId: 'a',
+          primaryLabelmapId: 'first',
+          labelmaps: {
+            first: {
+              labelmapId: 'first',
+              volumeId: 'a',
+              storageKind: 'volume',
+            },
+            second: {
+              labelmapId: 'second',
+              volumeId: 'b',
+              storageKind: 'volume',
+            },
+          },
+          segmentBindings: {
+            900: { labelmapId: 'first', labelValue: 1 },
+            3: { labelmapId: 'second', labelValue: 1 },
+          },
+        },
+        [3, 900]
+      );
+      expect(surfaces.map((s) => s.points)).toEqual([
+        [27, 1],
+        [10, 1],
+      ]);
+      expect(events).toEqual([3, 3, 900, 900]);
+    } finally {
+      eventTarget.removeEventListener(
+        Enums.Events.WEB_WORKER_PROGRESS,
+        listen as EventListener
+      );
+    }
   });
 
   it('gives no surface for a failed segment, reports it, and still converts the rest', async () => {
@@ -99,36 +166,40 @@ describe('convertLabelmapToSurfaces', () => {
     expect(out.map((s) => s.points[0] ?? 0)).toEqual(indices);
   });
 
-  it('keeps at most two batches in flight and preserves segment order', async () => {
-    const data = Uint8Array.from({ length: 80 }, (_, i) => i + 1);
-    jest.spyOn(cache, 'getVolume').mockReturnValue({
-      dimensions: [5, 4, 4],
-      spacing: [1, 1, 1],
-      direction: [1, 0, 0, 0, 1, 0, 0, 0, 1],
-      voxelManager: {
-        getWritableScalarData: () => data,
-        getConstructor: () => Uint8Array,
-      },
-      imageData: { indexToWorld: (p) => p },
-    } as never);
-    let active = 0,
-      peak = 0;
-    mockExecuteTask.mockImplementation(async (_, method, { blocks }) => {
-      peak = Math.max(peak, ++active);
-      await new Promise((resolve) => setTimeout(resolve, 0));
-      active--;
-      return blocks.map(({ segmentIndex }) => ({
-        surface: { points: [segmentIndex], polys: [] },
-      }));
-    });
-    const out = await convertLabelmapToSurfaces(
-      { volumeId: 'v' },
-      Array.from(data)
-    );
-    expect(peak).toBe(2);
-    expect(active).toBe(0);
-    expect(out.map((s) => s.points[0])).toEqual(Array.from(data));
-  });
+  it.each([1, 2, 4])(
+    'uses available workers up to two batches and preserves order with %i workers',
+    async (count) => {
+      mockInstanceCount = count;
+      const data = Uint8Array.from({ length: 80 }, (_, i) => i + 1);
+      jest.spyOn(cache, 'getVolume').mockReturnValue({
+        dimensions: [5, 4, 4],
+        spacing: [1, 1, 1],
+        direction: [1, 0, 0, 0, 1, 0, 0, 0, 1],
+        voxelManager: {
+          getWritableScalarData: () => data,
+          getConstructor: () => Uint8Array,
+        },
+        imageData: { indexToWorld: (p) => p },
+      } as never);
+      let active = 0,
+        peak = 0;
+      mockExecuteTask.mockImplementation(async (_, method, { blocks }) => {
+        peak = Math.max(peak, ++active);
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        active--;
+        return blocks.map(({ segmentIndex }) => ({
+          surface: { points: [segmentIndex], polys: [] },
+        }));
+      });
+      const out = await convertLabelmapToSurfaces(
+        { volumeId: 'v' },
+        Array.from(data)
+      );
+      expect(peak).toBe(Math.min(count, 2));
+      expect(active).toBe(0);
+      expect(out.map((s) => s.points[0])).toEqual(Array.from(data));
+    }
+  );
 
   it('isolates a rejected single request and never transfers the source volume', async () => {
     const data = new Uint8Array(27).fill(1);

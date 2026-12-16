@@ -70,8 +70,8 @@ const viewportsInfo = [
 
 // ======== Set up page ======== //
 setTitleAndDescription(
-  'Window Level Region Tool',
-  'Window Level Region Tool works on stack and volume viewports'
+  'Window level by region',
+  'Drag a rectangle in either axial view to adjust its window to the selected region.'
 );
 
 const content = document.getElementById('content');
@@ -95,7 +95,9 @@ const addInstruction = (instruction) => {
   info.appendChild(node);
 };
 
-addInstruction('Viewports: Stack/Axial (left) | Volume/Axial (right)');
+addInstruction(
+  'Acquired CT images on the left and an axial reconstruction on the right'
+);
 
 // ============================= //
 

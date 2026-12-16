@@ -47,8 +47,8 @@ const volumeId = `${volumeLoaderScheme}:${volumeName}`; // VolumeId with loader 
 
 // ======== Set up page ======== //
 setTitleAndDescription(
-  'Volume Viewport API',
-  'Demonstrates how to interact with a Volume viewport.'
+  'Reconstructed slice controls',
+  'Change orientation and slab thickness, set the window, flip, rotate, pan, zoom and reset.'
 );
 
 const content = document.getElementById('content');
@@ -202,13 +202,11 @@ addButtonToToolbar({
 addButtonToToolbar({
   title: 'Reset Viewport',
   onClick: () => {
-    // Get the rendering engine
-    const renderingEngine = getRenderingEngine(renderingEngineId);
-
-    // Get the volume viewport
-    const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
-
-    viewport.resetDisplaySetAppearance(displaySetId);
+    const viewport =
+      getRenderingEngine(renderingEngineId).getViewport<PlanarViewport>(
+        viewportId
+      );
+    viewport.reset();
     viewport.render();
   },
 });

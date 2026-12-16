@@ -9,25 +9,19 @@ import { createLabelmapRenderPlan } from './createLabelmapRenderPlan';
 import type { LabelmapRenderPlan } from './types';
 
 function createStackImageLabelmapPlan({
-  isVolumeImageMapper,
   renderMode,
   segmentationId,
-  useSliceRendering,
   viewport,
 }: {
-  isVolumeImageMapper: boolean;
   renderMode: ViewportLabelmapRenderMode;
   segmentationId: string;
-  useSliceRendering: boolean;
   viewport: Types.IViewport;
 }): LabelmapRenderPlan {
   return createLabelmapRenderPlan({
-    isVolumeImageMapper,
     kind: 'legacy-stack-image',
     renderMode,
     segmentationId,
     updateAfterMount: false,
-    useSliceRendering,
     viewport,
     canRenderCurrentViewport: () =>
       hasCurrentStackLabelmapImageIds(viewport, segmentationId),

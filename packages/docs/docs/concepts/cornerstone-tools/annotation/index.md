@@ -13,12 +13,12 @@ An annotation is a stored drawing. A measurement is an annotation such
 as a Length with geometry, a source reference and computed statistics.
 A segmentation can also own contour annotations. Use `view.list('annotation')`
 for standalone drawings and `view.list('contour')` for segment contours. `annotation.state` stores the records, `annotation.selection`
-manages selection and `display` decides which ones belong in a viewport.
+manages selection and the viewport context determines which records belong in it.
 
 ```ts
-import { annotation, display } from '@cornerstonejs/tools';
+import { annotation, context } from '@cornerstonejs/tools';
 
-const view = display.forViewport(viewport);
+const view = context.forViewport(viewport);
 const rows = view.list('annotation');
 for (const { target } of rows) {
   const record = annotation.state.getAnnotation(target.annotationUID);

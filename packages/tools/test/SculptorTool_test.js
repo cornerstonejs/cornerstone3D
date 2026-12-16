@@ -209,7 +209,7 @@ describe('Sculptor Tool:', () => {
       });
     };
 
-    element.addEventListener(Events.IMAGE_RENDERED, () => {
+    testUtils.onNextImageRendered(element, () => {
       addEventListenerForAnnotationAdded();
       annotation.state.addAnnotation(freehandAnnotation, element);
       triggerEvent(element, csToolsEnums.Events.ANNOTATION_ADDED);
@@ -292,7 +292,7 @@ describe('Sculptor Tool:', () => {
       });
       const vp = renderingEngine.getViewport(viewportId);
 
-      element.addEventListener(Events.IMAGE_RENDERED, () => {
+      testUtils.onNextImageRendered(element, () => {
         try {
           annotation.state.addAnnotation(createContourAnnotation(), element);
 

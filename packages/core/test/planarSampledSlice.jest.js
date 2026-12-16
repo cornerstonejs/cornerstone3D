@@ -25,14 +25,10 @@ import {
   retryGpu,
   setConfiguration,
   setRenderBackend,
-  setSliceFirst,
+  setTextureMode,
 } from '../src/init';
 import * as sampleVolumeSliceModule from '../src/utilities/sampleVolumeSlice';
-import {
-  getEvenSlabSampleCount,
-  getSlabSampleOffsets,
-  getVoxelStepSlabSpacing,
-} from '../src/utilities/sampleVolumeSlice';
+import { getSlabSampleOffsets } from '../src/utilities/sampleVolumeSlice';
 import * as setDefaultVolumeVOIModule from '../src/RenderingEngine/helpers/setDefaultVolumeVOI';
 import {
   __resetRenderBackendRegistry,
@@ -226,7 +222,7 @@ describe('render backend registry: cpu slot', () => {
   });
 });
 
-describe('slice first decision', () => {
+describe('planar texture selection', () => {
   const dataSet = {
     imageIds: Array.from({ length: 10 }, (_, i) => `ct:${i}`),
     volumeId: 'ct-volume',
@@ -244,7 +240,7 @@ describe('slice first decision', () => {
   });
 
   afterEach(() => {
-    setSliceFirst(false);
+    setTextureMode('3d');
     setRenderBackend(RenderBackends.Auto);
     __resetRenderBackendRegistry();
     jest.restoreAllMocks();
@@ -254,8 +250,8 @@ describe('slice first decision', () => {
     jest.isolateModules(() => {
       const freshInit = require('../src/init');
 
-      expect(freshInit.getConfiguration().rendering.planar.sliceFirst).toBe(
-        true
+      expect(freshInit.getConfiguration().rendering.planar.textureMode).toBe(
+        'auto'
       );
     });
   });
@@ -277,17 +273,17 @@ describe('slice first decision', () => {
     }
   });
 
-  it('keeps the GPU volume path while slice first is off', () => {
-    setSliceFirst(false);
+  it('keeps the GPU volume path with a 3D texture preference', () => {
+    setTextureMode('3d');
 
-    expect(getConfiguration().rendering.planar.sliceFirst).toBe(false);
+    expect(getConfiguration().rendering.planar.textureMode).toBe('3d');
     expect(service.select(dataSet, VOLUME_MODE).renderMode).toBe(
       PlanarRenderModeId.VTK_GPU_VOLUME_SLICE
     );
   });
 
-  it('samples on the CPU when slice first is on globally', () => {
-    setSliceFirst(true);
+  it('samples on the CPU in automatic texture mode', () => {
+    setTextureMode('auto');
 
     expect(service.select(dataSet, VOLUME_MODE).renderMode).toBe(
       PlanarRenderModeId.VTK_CPU_SLICE
@@ -296,14 +292,14 @@ describe('slice first decision', () => {
 
   it('lets the option of the display set win over the global value', () => {
     expect(
-      service.select(dataSet, { preferVolumePath: true, sliceFirst: true })
+      service.select(dataSet, { preferVolumePath: true, textureMode: 'auto' })
         .renderMode
     ).toBe(PlanarRenderModeId.VTK_CPU_SLICE);
 
-    setSliceFirst(true);
+    setTextureMode('auto');
 
     expect(
-      service.select(dataSet, { preferVolumePath: true, sliceFirst: false })
+      service.select(dataSet, { preferVolumePath: true, textureMode: '3d' })
         .renderMode
     ).toBe(PlanarRenderModeId.VTK_GPU_VOLUME_SLICE);
   });
@@ -320,14 +316,14 @@ describe('slice first decision', () => {
     expect(
       service.select(dataSet, {
         preferVolumePath: true,
-        sliceFirst: true,
+        textureMode: 'auto',
         renderBackend: 'cpu',
       }).renderMode
     ).toBe(PlanarRenderModeId.CANVAS_CPU_SLICE);
     expect(
       service.select(dataSet, {
         preferVolumePath: true,
-        sliceFirst: true,
+        textureMode: 'auto',
         renderBackend: 'test:plain',
       }).renderMode
     ).toBe('test:plainVolume');
@@ -335,7 +331,8 @@ describe('slice first decision', () => {
 
   it('keeps the stack path for a stack data set', () => {
     expect(
-      service.select({ imageIds: ['plain:1'] }, { sliceFirst: true }).renderMode
+      service.select({ imageIds: ['plain:1'] }, { textureMode: 'auto' })
+        .renderMode
     ).toBe(PlanarRenderModeId.VTK_FRAME);
   });
 
@@ -347,14 +344,14 @@ describe('slice first decision', () => {
     expect(
       service.select(
         { imageIds: dataSet.imageIds, volumeId: 'not-cached' },
-        { preferVolumePath: true, sliceFirst: true }
+        { preferVolumePath: true, textureMode: 'auto' }
       ).renderMode
     ).toBe(PlanarRenderModeId.VTK_GPU_VOLUME_SLICE);
 
     volume = createVolume({ numberOfComponents: 3 });
 
     expect(
-      service.select(dataSet, { preferVolumePath: true, sliceFirst: true })
+      service.select(dataSet, { preferVolumePath: true, textureMode: 'auto' })
         .renderMode
     ).toBe(PlanarRenderModeId.VTK_GPU_VOLUME_SLICE);
   });
@@ -368,18 +365,20 @@ describe('slice first decision', () => {
     expect(
       service.select(segmentation, {
         preferVolumePath: true,
-        sliceFirst: true,
+        textureMode: 'auto',
         role: 'overlay',
       }).renderMode
     ).toBe(PlanarRenderModeId.VTK_GPU_VOLUME_SLICE);
     expect(
-      service.select(segmentation, { preferVolumePath: true, sliceFirst: true })
-        .renderMode
+      service.select(segmentation, {
+        preferVolumePath: true,
+        textureMode: 'auto',
+      }).renderMode
     ).toBe(PlanarRenderModeId.VTK_GPU_VOLUME_SLICE);
     expect(
       service.select(segmentation, {
         preferVolumePath: true,
-        sliceFirst: true,
+        textureMode: 'auto',
         role: 'source',
       }).renderMode
     ).toBe(PlanarRenderModeId.VTK_CPU_SLICE);
@@ -394,7 +393,7 @@ describe('slice first decision', () => {
     const decide = (slabThickness, blendMode) =>
       service.select(dataSet, {
         preferVolumePath: true,
-        sliceFirst: true,
+        textureMode: 'auto',
         slabThickness,
         blendMode,
       });
@@ -432,7 +431,7 @@ describe('slice first decision', () => {
     const modeOf = (slabThickness) =>
       service.select(dataSet, {
         preferVolumePath: true,
-        sliceFirst: true,
+        textureMode: 'auto',
         slabThickness,
         blendMode: BlendModes.MAXIMUM_INTENSITY_BLEND,
       }).renderMode;
@@ -449,18 +448,18 @@ describe('slice first decision', () => {
       expect(modeOf(0.5)).toBe(PlanarRenderModeId.VTK_CPU_SLICE);
       expect(modeOf(0)).toBe(PlanarRenderModeId.VTK_CPU_SLICE);
 
-      withCpuSlab({ maxVoxelSamples: 512 * 512 * 19 });
+      withCpuSlab({ maxVoxelSamples: 512 * 512 * 11 });
       expect(getCpuSlabBounds()).toEqual({
         maxThicknessMm: 10,
-        maxVoxelSamples: 512 * 512 * 19,
+        maxVoxelSamples: 512 * 512 * 11,
       });
       expect(modeOf(10)).toBe(PlanarRenderModeId.VTK_CPU_SLICE);
 
-      withCpuSlab({ maxVoxelSamples: 512 * 512 * 19 - 1 });
+      withCpuSlab({ maxVoxelSamples: 512 * 512 * 11 - 1 });
       expect(
         service.select(dataSet, {
           preferVolumePath: true,
-          sliceFirst: true,
+          textureMode: 'auto',
           slabThickness: 10,
           blendMode: BlendModes.MAXIMUM_INTENSITY_BLEND,
         })
@@ -497,7 +496,7 @@ describe('slice first decision', () => {
         expect(
           service.select(dataSet, {
             preferVolumePath: true,
-            sliceFirst: true,
+            textureMode: 'auto',
             slabThickness,
             blendMode: BlendModes.MAXIMUM_INTENSITY_BLEND,
           })
@@ -516,7 +515,7 @@ describe('slice first decision', () => {
 
     const options = {
       preferVolumePath: true,
-      sliceFirst: true,
+      textureMode: 'auto',
       slabThickness: 5,
       blendMode: BlendModes.MAXIMUM_INTENSITY_BLEND,
     };
@@ -543,13 +542,10 @@ describe('slice first decision', () => {
     const ct = { dimensions: [512, 512, 300], spacing: [0.7, 0.7, 1.25] };
 
     [0.5, 1, 1.3, 2.9, 5.1, 6.6, 7, 8.4, 10, 20].forEach((thickness) => {
-      const samplesAlong = (axis) => {
-        const step = getVoxelStepSlabSpacing(ct, thickness, ct.spacing[axis]);
-
-        return step === undefined
-          ? getSlabSampleOffsets(ct, thickness).length
-          : getEvenSlabSampleCount(ct, thickness, step);
-      };
+      const samplesAlong = (axis) =>
+        thickness <= Math.min(...ct.spacing)
+          ? 1
+          : 1 + 2 * Math.ceil(thickness / (2 * ct.spacing[axis]) - 1e-5);
 
       expect(getCpuSlabWork(ct, thickness)).toBe(
         Math.max(
@@ -560,34 +556,34 @@ describe('slice first decision', () => {
       );
     });
     expect(getCpuSlabWork(ct, 0)).toBe(512 * 512);
-    expect(getVoxelStepSlabSpacing(ct, 10, 0.7)).toBe(0.7);
-    expect(getEvenSlabSampleCount(ct, 10, 0.7)).toBeLessThan(
-      getSlabSampleOffsets(ct, 10).length
-    );
+    expect(getSlabSampleOffsets(ct, 10, 0.7)).toHaveLength(17);
   });
 
   it('does not change whether a data set can render', () => {
     expect(
-      service.canRender(dataSet, { preferVolumePath: true, sliceFirst: true })
+      service.canRender(dataSet, {
+        preferVolumePath: true,
+        textureMode: 'auto',
+      })
     ).toBe(true);
     expect(
       service.canRender(dataSet, {
         preferVolumePath: true,
-        sliceFirst: true,
+        textureMode: 'auto',
         slabThickness: 1000,
       })
     ).toBe(true);
   });
 
-  it('setSliceFirst does not mark the library initialized', () => {
+  it('setTextureMode does not mark the library initialized', () => {
     resetInitialization();
-    setSliceFirst(true);
+    setTextureMode('auto');
 
     expect(isCornerstoneInitialized()).toBe(false);
-    expect(getConfiguration().rendering.planar.sliceFirst).toBe(true);
+    expect(getConfiguration().rendering.planar.textureMode).toBe('auto');
   });
 
-  it('setSliceFirst updates planar next viewports only, setRenderBackend all of them', () => {
+  it('setTextureMode updates planar next viewports only, setRenderBackend all of them', () => {
     const engineId = 'slice-first-fan-out-engine';
     const video = {
       type: ViewportType.VIDEO,
@@ -608,7 +604,7 @@ describe('slice first decision', () => {
     });
 
     try {
-      setSliceFirst(true);
+      setTextureMode('auto');
 
       expect(planar.updateRenderingPipeline).toHaveBeenCalledTimes(1);
       expect(video.updateRenderingPipeline).not.toHaveBeenCalled();
@@ -1832,7 +1828,7 @@ describe('default VOI of a sampled slice', () => {
   });
 });
 
-describe('PlanarViewport with slice first (render path)', () => {
+describe('PlanarViewport with automatic texture selection', () => {
   const displaySetId = 'ct-display-set';
   const volumeId = 'ct-volume';
   const engineId = 'sampled-slice-engine';
@@ -1922,7 +1918,7 @@ describe('PlanarViewport with slice first (render path)', () => {
     viewport.destroy();
     jest.useRealTimers();
     renderingEngineCache.delete(engineId);
-    setSliceFirst(false);
+    setTextureMode('3d');
     metaData.removeProvider(provider);
     displaySetRegistry.clear();
     jest.restoreAllMocks();
@@ -1949,7 +1945,7 @@ describe('PlanarViewport with slice first (render path)', () => {
       displaySetId: displaySetId,
       options: {
         orientation: OrientationAxis.AXIAL,
-        sliceFirst: true,
+        textureMode: 'auto',
         ...options,
       },
     });
@@ -2076,7 +2072,7 @@ describe('PlanarViewport with slice first (render path)', () => {
     expect(sampleSpy).not.toHaveBeenCalled();
   });
 
-  it('remounts a mounted volume in place when setSliceFirst turns slice first on', async () => {
+  it('updates a mounted volume in place when setTextureMode restores automatic selection', async () => {
     const realResolver = viewport.renderPathResolver;
     const gpuAttachment = createFakeVolumeSliceAttachment(
       PlanarRenderModeId.VTK_GPU_VOLUME_SLICE
@@ -2088,13 +2084,13 @@ describe('PlanarViewport with slice first (render path)', () => {
           ? { createRenderPath: () => ({ addData: async () => gpuAttachment }) }
           : realResolver.resolve(type, data, options),
     };
-    await mount({ sliceFirst: undefined });
+    await mount({ textureMode: undefined });
 
     expect(binding().rendering.renderMode).toBe(
       PlanarRenderModeId.VTK_GPU_VOLUME_SLICE
     );
 
-    setSliceFirst(true);
+    setTextureMode('auto');
     await flush();
 
     const rendering = binding().rendering;
@@ -2189,7 +2185,10 @@ describe('PlanarViewport with slice first (render path)', () => {
     };
     await viewport.setDisplaySets({
       displaySetId: stackId,
-      options: { orientation: OrientationAxis.ACQUISITION, sliceFirst: true },
+      options: {
+        orientation: OrientationAxis.ACQUISITION,
+        textureMode: 'auto',
+      },
     });
     await flush();
 
@@ -2197,7 +2196,7 @@ describe('PlanarViewport with slice first (render path)', () => {
     expect(decide).toHaveBeenCalledTimes(1);
   });
 
-  it('keeps the GPU volume decision when slice first is off', async () => {
+  it('keeps the GPU volume decision when a 3D texture is requested', async () => {
     const remount = jest.spyOn(viewport, 'applyRenderingPipelineUpdate');
 
     viewport.renderPathResolver = {
@@ -2208,7 +2207,7 @@ describe('PlanarViewport with slice first (render path)', () => {
         }),
       }),
     };
-    await mount({ sliceFirst: undefined });
+    await mount({ textureMode: undefined });
 
     expect(binding().rendering.renderMode).toBe(
       PlanarRenderModeId.VTK_GPU_VOLUME_SLICE
@@ -2471,7 +2470,7 @@ describe('PlanarViewport with slice first (render path)', () => {
           : realResolver.resolve(type, data, options),
     };
 
-    setSliceFirst(true);
+    setTextureMode('auto');
     await viewport.setDisplaySets(
       {
         displaySetId: displaySetId,
@@ -2481,7 +2480,7 @@ describe('PlanarViewport with slice first (render path)', () => {
         displaySetId: overlayId,
         options: {
           orientation: OrientationAxis.AXIAL,
-          sliceFirst: false,
+          textureMode: '3d',
         },
       }
     );
@@ -2494,7 +2493,7 @@ describe('PlanarViewport with slice first (render path)', () => {
       PlanarRenderModeId.VTK_GPU_VOLUME_SLICE
     );
 
-    setSliceFirst(false);
+    setTextureMode('3d');
     await flush();
 
     const source = binding().rendering;

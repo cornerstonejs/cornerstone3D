@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import { imageLoader, utilities } from '@cornerstonejs/core';
-import { Enums, segmentation } from '@cornerstonejs/tools';
+import { context, Enums, segmentation } from '@cornerstonejs/tools';
 import { setupTools, renderAndWait } from './harness';
 
 // The default case is a small correctness test. Set VITE_PREVIEW_BENCH=1
@@ -63,6 +63,9 @@ for (const [shape, size, step] of cases) {
             },
           },
         ]);
+        context
+          .forViewport(viewport)
+          .configure({ activeSegmentationId: target.segmentationId });
         const ink = () => {
           const actor = viewport
             .getActors()
@@ -255,6 +258,9 @@ for (const count of large ? [1, 2, 4] : [2]) {
             },
           },
         ]);
+        context
+          .forViewport(viewport)
+          .configure({ activeSegmentationId: target.segmentationId });
         const before: number[] = [],
           after: number[] = [];
         for (let run = 0; run < (large ? 9 : 1); run++) {

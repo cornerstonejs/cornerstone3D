@@ -3,14 +3,13 @@ import {
   RenderingEngine,
   Enums,
   volumeLoader,
-  getRenderingEngine,
   eventTarget,
   displaySetRegistry,
 } from '@cornerstonejs/core';
 import * as cornerstoneTools from '@cornerstonejs/tools';
+import { loadDemoSeries } from '../../../../utils/demo/helpers/loadDemoSeries';
 import {
   initDemo,
-  createImageIdsAndCacheMetaData,
   get4DVolumeImageIds,
   setTitleAndDescription,
   addButtonToToolbar,
@@ -20,6 +19,7 @@ import {
 
 const {
   PanTool,
+  WindowLevelTool,
   ZoomTool,
   StackScrollTool,
   ToolGroupManager,
@@ -27,16 +27,11 @@ const {
 } = cornerstoneTools;
 const { MouseBindings } = csToolsEnums;
 
-// This is for debugging purposes
-console.warn(
-  'Click on index.ts to open source code for this example --------->'
-);
-
 const { ViewportType } = Enums;
 const renderingEngineId = 'myRenderingEngine';
 const viewportId = 'PT_4D_VOLUME_GENERIC';
 const toolGroupId = 'myToolGroupGeneric4D';
-const displaySetId = 'dynamic-volume-next:pt';
+const displaySetId = 'dynamic-pet';
 const dimensionGroupSliderId = 'dimension-group-slider';
 
 // Registering the display set with a volumeId that carries the dynamic
@@ -46,15 +41,15 @@ const volumeLoaderScheme = 'cornerstoneStreamingDynamicImageVolume';
 const volumeName = 'PT_4D_VOLUME_GENERIC_ID';
 const volumeId = `${volumeLoaderScheme}:${volumeName}`;
 
-let volume: Types.IDynamicImageVolume;
-let cineIntervalId: ReturnType<typeof setInterval> | null = null;
+// The first group has an empty central slice. These defaults are specific to
+// this dataset, which has no useful DICOM window. Apply them only once.
+const initialGroup = 15;
+const voiRange = { lower: 0, upper: 2000000 };
 
-const description = [
-  'Displays a 4D DICOM series (dimension groups) in a PlanarViewport.',
-  'DataSet: PET 255 x 255 images / 40 dimension groups / 235 images each / 9,400 images total',
-].join('\n');
-
-setTitleAndDescription('Volume 4D PlanarViewport', description);
+setTitleAndDescription(
+  'Dynamic PET',
+  '40 dimension groups of 235 images (112 × 112 pixels). Choose a group or play the sequence. Scroll or drag to change slice, Shift-drag to adjust the window, middle-drag to pan and right-drag to zoom.'
+);
 
 const content = document.getElementById('content');
 const element = document.createElement('div');
@@ -64,151 +59,91 @@ element.style.height = '512px';
 
 content.appendChild(element);
 
-const eventDetailsElement = document.createElement('div');
-eventDetailsElement.id = 'event-details';
-eventDetailsElement.style.margin = '10px';
-eventDetailsElement.style.padding = '10px';
-eventDetailsElement.style.border = '1px solid #ccc';
-eventDetailsElement.style.backgroundColor = '#f8f8f8';
-eventDetailsElement.style.fontFamily = 'monospace';
-eventDetailsElement.innerText =
-  'Dimension group change events will appear here';
-
-content.appendChild(eventDetailsElement);
-// ============================= //
-
-function getViewport(): PlanarViewport | undefined {
-  return getRenderingEngine(renderingEngineId)?.getViewport<PlanarViewport>(
-    viewportId
-  );
-}
-
-function setDimensionGroup(dimensionGroupNumber: number) {
-  // Setting dimensionGroupNumber swaps the active scalar data on the volume,
-  // invalidates its shared GPU texture and re-renders every viewport that
-  // holds this volume - including the viewports.
-  volume.dimensionGroupNumber = dimensionGroupNumber;
-}
-
-function stopCine() {
-  if (cineIntervalId !== null) {
-    clearInterval(cineIntervalId);
-    cineIntervalId = null;
-  }
-}
-
-addDropdownToToolbar({
-  options: {
-    values: [
-      Enums.OrientationAxis.ACQUISITION,
-      Enums.OrientationAxis.AXIAL,
-      Enums.OrientationAxis.SAGITTAL,
-      Enums.OrientationAxis.CORONAL,
-    ],
-    defaultValue: Enums.OrientationAxis.ACQUISITION,
-  },
-  onSelectedValueChange: (selectedValue) => {
-    const viewport = getViewport();
-    if (!viewport) {
-      return;
-    }
-
-    viewport.setOrientation(selectedValue as Enums.OrientationAxis);
-    viewport.render();
-  },
-});
-
-addButtonToToolbar({
-  title: 'Play / Stop',
-  onClick: () => {
-    if (!volume) {
-      return;
-    }
-
-    if (cineIntervalId !== null) {
-      stopCine();
-      return;
-    }
-
-    cineIntervalId = setInterval(() => {
-      // scroll(1) advances the dimension group and wraps around at the end
-      volume.scroll(1);
-    }, 200);
-  },
-});
-
-function addDimensionGroupSlider() {
-  addSliderToToolbar({
-    id: dimensionGroupSliderId,
-    title: 'Dimension Group Number',
-    range: [1, volume.numDimensionGroups],
-    defaultValue: 1,
-    onSelectedValueChange: (value) => {
-      stopCine();
-      setDimensionGroup(Number(value));
+function addControls(
+  viewport: PlanarViewport,
+  volume: Types.IDynamicImageVolume
+) {
+  let timer: ReturnType<typeof setInterval> | undefined;
+  const stop = () => {
+    clearInterval(timer);
+    timer = undefined;
+    play.textContent = 'Play';
+  };
+  const play = addButtonToToolbar({
+    title: 'Play',
+    onClick: () => {
+      if (timer !== undefined) {
+        stop();
+        return;
+      }
+      timer = setInterval(() => volume.scroll(1), 200);
+      play.textContent = 'Stop';
     },
   });
-}
+  addDropdownToToolbar({
+    id: 'plane',
+    labelText: 'Plane',
+    options: {
+      values: [
+        Enums.OrientationAxis.ACQUISITION,
+        Enums.OrientationAxis.AXIAL,
+        Enums.OrientationAxis.SAGITTAL,
+        Enums.OrientationAxis.CORONAL,
+      ],
+      defaultValue: Enums.OrientationAxis.ACQUISITION,
+    },
+    onSelectedValueChange: (value) =>
+      viewport.setOrientation(value as Enums.OrientationAxis),
+  });
+  addSliderToToolbar({
+    id: dimensionGroupSliderId,
+    title: 'Dimension group',
+    range: [1, volume.numDimensionGroups],
+    step: 1,
+    defaultValue: volume.dimensionGroupNumber,
+    onSelectedValueChange: (value) => {
+      stop();
+      volume.dimensionGroupNumber = Number(value);
+    },
+  });
 
-function addDimensionGroupEventListener() {
+  const slider = document.getElementById(
+    dimensionGroupSliderId
+  ) as HTMLInputElement;
+  const group = document.createElement('output');
+  group.id = 'event-details';
+  slider.after(group);
+  function update() {
+    slider.value = String(volume.dimensionGroupNumber);
+    group.value = `${slider.value} / ${volume.numDimensionGroups}`;
+  }
+  update();
   eventTarget.addEventListener(
     Enums.Events.DYNAMIC_VOLUME_DIMENSION_GROUP_CHANGED,
-    (event) => {
-      const { dimensionGroupNumber, numDimensionGroups } = (
-        event as CustomEvent<{
-          dimensionGroupNumber: number;
-          numDimensionGroups: number;
-        }>
-      ).detail;
-
-      eventDetailsElement.innerText = JSON.stringify(
-        {
-          type: 'Dimension Group Changed',
-          volumeId,
-          dimensionGroupNumber,
-          numDimensionGroups,
-        },
-        null,
-        2
-      );
-
-      // Keep the slider in sync while CINE is playing
-      const slider = document.getElementById(
-        dimensionGroupSliderId
-      ) as HTMLInputElement;
-
-      if (slider) {
-        slider.value = String(dimensionGroupNumber);
-      }
-    }
+    update
   );
+  window.addEventListener('pagehide', stop);
 }
 
-/**
- * Runs the demo
- */
 async function run() {
   // Init Cornerstone and related libraries
   await initDemo();
 
   // Get Cornerstone imageIds and fetch metadata into RAM
-  const seriesImageIds = await createImageIdsAndCacheMetaData({
+  const seriesImageIds = await loadDemoSeries({
     StudyInstanceUID: '2.25.79767489559005369769092179787138169587',
     SeriesInstanceUID: '2.25.87977716979310885152986847054790859463',
-    wadoRsRoot: 'https://d14fa38qiwhyfd.cloudfront.net/dicomweb',
   });
   const imageIds = get4DVolumeImageIds(seriesImageIds);
 
   // Create the dynamic (4D) volume up front so the toolbar can be built from
   // its dimension group count and so the display set mounts against it.
-  volume = (await volumeLoader.createAndCacheVolume(volumeId, {
+  const volume = (await volumeLoader.createAndCacheVolume(volumeId, {
     imageIds,
   })) as Types.IDynamicImageVolume;
 
+  volume.dimensionGroupNumber = initialGroup;
   volume.load();
-
-  addDimensionGroupSlider();
-  addDimensionGroupEventListener();
 
   // Instantiate a rendering engine and create a PlanarViewport
   const renderingEngine = new RenderingEngine(renderingEngineId);
@@ -228,6 +163,7 @@ async function run() {
   cornerstoneTools.addTool(StackScrollTool);
   cornerstoneTools.addTool(PanTool);
   cornerstoneTools.addTool(ZoomTool);
+  cornerstoneTools.addTool(WindowLevelTool);
 
   const toolGroup = ToolGroupManager.createToolGroup(toolGroupId);
   toolGroup.addViewport(viewportId, renderingEngineId);
@@ -235,6 +171,15 @@ async function run() {
   toolGroup.addTool(StackScrollTool.toolName);
   toolGroup.addTool(PanTool.toolName);
   toolGroup.addTool(ZoomTool.toolName);
+  toolGroup.addTool(WindowLevelTool.toolName);
+  toolGroup.setToolActive(WindowLevelTool.toolName, {
+    bindings: [
+      {
+        mouseButton: MouseBindings.Primary,
+        modifierKey: csToolsEnums.KeyboardBindings.Shift,
+      },
+    ],
+  });
 
   toolGroup.setToolActive(StackScrollTool.toolName, {
     bindings: [
@@ -260,12 +205,14 @@ async function run() {
   });
 
   await viewport.setDisplaySets({
-    displaySetId: displaySetId,
+    displaySetId,
     options: {
       orientation: Enums.OrientationAxis.ACQUISITION,
     },
   });
 
+  viewport.setDisplaySetAppearance(displaySetId, { voiRange });
+  addControls(viewport, volume);
   viewport.render();
 }
 

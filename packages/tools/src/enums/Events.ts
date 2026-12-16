@@ -1,3 +1,5 @@
+import CoreEvents from '@cornerstonejs/core/enums/Events';
+
 /**
  *  The events for cornerstoneTools3D Tools. Native Mouse and Keyboard events are
  *  captured, normalized, and re-triggered with a `CORNERSTONE_TOOLS` prefix. This
@@ -247,17 +249,17 @@ enum Events {
    * Event detail includes information about the operation type, memo ID, and
    * whether it was an undo or redo operation.
    */
-  HISTORY_UNDO = 'CORNERSTONE_TOOLS_HISTORY_UNDO',
+  HISTORY_UNDO = CoreEvents.HISTORY_UNDO,
 
   /**
    * Triggers on the eventTarget when a history redo operation is performed.
    * Event detail includes information about the operation type, memo ID, and
    * whether it was an undo or redo operation.
    */
-  HISTORY_REDO = 'CORNERSTONE_TOOLS_HISTORY_REDO',
+  HISTORY_REDO = CoreEvents.HISTORY_REDO,
 
   /** Undo/redo availability changed, including an application restriction. */
-  UNDO_STATE_CHANGED = 'CORNERSTONE_TOOLS_UNDO_STATE_CHANGED',
+  UNDO_STATE_CHANGED = CoreEvents.UNDO_STATE_CHANGED,
 
   /** A write or history step was blocked. */
   CHANGE_REFUSED = 'CORNERSTONE_TOOLS_CHANGE_REFUSED',

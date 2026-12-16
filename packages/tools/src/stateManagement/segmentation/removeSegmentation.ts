@@ -20,6 +20,7 @@ import {
  * @param segmentationId - The id of the segmentation
  */
 export function removeSegmentation(segmentationId: string): boolean {
+  outsideBatch();
   const segmentationStateManager = defaultSegmentationStateManager;
 
   const entry = segmentationEntry(segmentationId);
@@ -35,6 +36,7 @@ export function removeSegmentation(segmentationId: string): boolean {
     }
   }
   segmentationStateManager.removeSegmentation(segmentationId);
+  if (entry) retireActions([entry]);
   return true;
 }
 

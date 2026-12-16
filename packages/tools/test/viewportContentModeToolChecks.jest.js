@@ -253,7 +253,7 @@ describe('createLabelmapVolumeForViewport', () => {
     ).toHaveBeenCalledWith('ct', { volumeId: 'seg' });
   });
 
-  it('still rejects a planar viewport in stack mode', async () => {
+  it('refuses a viewport without a source grid or explicit geometry', async () => {
     getEnabledElementByIds.mockReturnValue({ viewport: makePlanar('stack') });
 
     await expect(
@@ -261,7 +261,9 @@ describe('createLabelmapVolumeForViewport', () => {
         viewportId: 'vp',
         renderingEngineId: 're',
       })
-    ).rejects.toThrow('Segmentation only supports VolumeViewport');
+    ).rejects.toThrow(
+      'A labelmap needs source images on a regular grid or explicit geometry'
+    );
   });
 });
 

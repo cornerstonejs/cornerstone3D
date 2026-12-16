@@ -245,6 +245,11 @@ async function run() {
   );
 
   // Render the image
+  for (const viewport of renderingEngine.getViewports()) {
+    cornerstoneTools.context
+      .forViewport(viewport)
+      .configure({ activeSegmentationId: segmentationId });
+  }
   renderingEngine.render();
 
   // The controller captures this camera, so create it after the volume sets

@@ -67,12 +67,7 @@ jest.mock(
   '../../../stateManagement/segmentation/helpers/labelmapImageMapperSupport',
   () => ({
     canRenderVolumeViewportLabelmapAsImage: jest.fn(),
-    getVolumeViewportLabelmapImageMapperState: jest.fn(() => ({
-      key: 'unsupported:test',
-      sliceIndex: NaN,
-      supported: false,
-    })),
-    shouldUseSliceRendering: jest.fn(),
+    sourceSlabThickness: jest.fn(() => 0),
   })
 );
 
@@ -117,10 +112,7 @@ import {
 } from '@cornerstonejs/core';
 import { getLabelmapActorEntries } from '../../../stateManagement/segmentation/helpers/getSegmentationActor';
 import getViewportLabelmapRenderMode from '../../../stateManagement/segmentation/helpers/getViewportLabelmapRenderMode';
-import {
-  canRenderVolumeViewportLabelmapAsImage,
-  shouldUseSliceRendering,
-} from '../../../stateManagement/segmentation/helpers/labelmapImageMapperSupport';
+import { canRenderVolumeViewportLabelmapAsImage } from '../../../stateManagement/segmentation/helpers/labelmapImageMapperSupport';
 import {
   getLabelmaps,
   getOrCreateLabelmapVolume,
@@ -147,7 +139,6 @@ const canRenderVolumeViewportLabelmapAsImageMock =
   canRenderVolumeViewportLabelmapAsImage as unknown as jest.Mock;
 const getLabelmapsMock = getLabelmaps as jest.Mock;
 const getOrCreateLabelmapVolumeMock = getOrCreateLabelmapVolume as jest.Mock;
-const shouldUseSliceRenderingMock = shouldUseSliceRendering as jest.Mock;
 const removeLabelmapRepresentationDataMock =
   removeLabelmapRepresentationData as jest.Mock;
 const syncStackLabelmapActorsMock = syncStackLabelmapActors as jest.Mock;
@@ -203,7 +194,6 @@ describe('labelmapRenderPlan', () => {
     getLabelmapActorEntriesMock.mockReturnValue([]);
     getViewportLabelmapRenderModeMock.mockReturnValue('image');
     removeLabelmapRepresentationDataMock.mockReturnValue(false);
-    shouldUseSliceRenderingMock.mockReturnValue(false);
   });
 
   it('owns stack labelmap mount and expected actor UID behavior', async () => {
@@ -365,6 +355,11 @@ describe('labelmapRenderPlan', () => {
       {
         orientation: 'axial',
         role: 'overlay',
+        volumeId: 'stack-layer-geometry-volume',
+        segmentationOverlay: expect.objectContaining({
+          segmentationId: 'segmentation-id',
+          labelmapId: 'stack-layer-id',
+        }),
         initialImageIdIndex: 1,
         appearance: {
           blendMode: 1,
@@ -372,6 +367,7 @@ describe('labelmapRenderPlan', () => {
         },
       }
     );
+    expect(viewport.setViewReference).not.toHaveBeenCalled();
     expect(viewport.setDisplaySetAppearance).not.toHaveBeenCalled();
   });
 
@@ -510,9 +506,6 @@ describe('labelmapRenderPlan', () => {
     };
     const config = {};
 
-    shouldUseSliceRenderingMock.mockImplementation(
-      (_segmentation, _config, renderViewport) => renderViewport === viewport
-    );
     canRenderVolumeViewportLabelmapAsImageMock.mockReturnValue(true);
     (
       getVolumeLabelmapImageMapperRepresentationUIDs as jest.Mock
@@ -530,11 +523,6 @@ describe('labelmapRenderPlan', () => {
       },
     });
 
-    expect(shouldUseSliceRenderingMock).toHaveBeenCalledWith(
-      segmentation,
-      config,
-      viewport
-    );
     expect(renderPlan.kind).toBe('volume-slice-image-mapper');
 
     await renderPlan.reconcile({
@@ -555,7 +543,7 @@ describe('labelmapRenderPlan', () => {
     });
   });
 
-  it('keeps the slice image outline when slice images were asked for on a sampled slice source', async () => {
+  it('renders outlines at the image edge for every sampled slice', async () => {
     const viewport = {
       id: 'viewport-id',
       type: 'planar',
@@ -564,9 +552,8 @@ describe('labelmapRenderPlan', () => {
       segmentationId: 'segmentation-id',
       representationData: { Labelmap: {} },
     };
-    const config = { useSliceRendering: true };
+    const config = {};
 
-    shouldUseSliceRenderingMock.mockReturnValue(true);
     canRenderVolumeViewportLabelmapAsImageMock.mockReturnValue(true);
     (
       getVolumeLabelmapImageMapperRepresentationUIDs as jest.Mock
@@ -591,7 +578,7 @@ describe('labelmapRenderPlan', () => {
       viewport,
       segmentation,
       segmentationId: 'segmentation-id',
-      outlineAtImageEdges: false,
+      outlineAtImageEdges: true,
     });
   });
 
@@ -626,7 +613,6 @@ describe('labelmapRenderPlan', () => {
       ]),
     };
 
-    shouldUseSliceRenderingMock.mockReturnValue(true);
     canRenderVolumeViewportLabelmapAsImageMock.mockReturnValue(true);
     (
       getVolumeLabelmapImageMapperRepresentationUIDs as jest.Mock

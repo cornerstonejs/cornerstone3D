@@ -69,10 +69,10 @@ const stackViewportElement = createViewportElement('axial-element');
 const volumeCoronalViewportElement = createViewportElement('coronal-element');
 const volumeSagittalViewportElement = createViewportElement('sagittal-element');
 
+cornerstoneTools.hotkeys.bind(content);
+
 createInfoSection(content)
-  .addInstruction(
-    'Viewports: Axial (Stack), Coronal (Volume), Sagittal (Volume)'
-  )
+  .addInstruction('Axial, coronal and sagittal views')
   .addInstruction('Left click to use the livewire tool')
   .addInstruction('Middle click to use the pan tool')
   .addInstruction('Right click to use the zoom tool')

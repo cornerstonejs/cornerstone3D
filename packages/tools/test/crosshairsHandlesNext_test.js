@@ -552,7 +552,7 @@ describe('The handles of CrosshairsTool on direct next planar viewports in volum
     });
   });
 
-  it('set the slab of the viewport of a line with a drag of its slab handle, as the legacy volume viewport did, and draw the slab lines there', async function () {
+  it('keep the slab handle positions and store the full distance between them', async function () {
     const elements = await mountViewports(renderingEngine);
 
     expect(getAxialCoronalSlabLineRows(elements[0])).toEqual(
@@ -572,7 +572,7 @@ describe('The handles of CrosshairsTool on direct next planar viewports in volum
     );
 
     expect(coronal.slabThickness).toBeCloseTo(
-      legacy.afterSlabDrag.coronalSlabThickness,
+      2 * legacy.afterSlabDrag.coronalSlabThickness,
       4
     );
     expect(coronal.blendMode).toBeUndefined();
@@ -596,7 +596,7 @@ describe('The handles of CrosshairsTool on direct next planar viewports in volum
     expect(
       getSourcePresentation(renderingEngine.getViewport('CORONAL'))
         .slabThickness
-    ).toBeCloseTo(legacy.afterSlabDrag.coronalSlabThickness, 4);
+    ).toBeCloseTo(2 * legacy.afterSlabDrag.coronalSlabThickness, 4);
 
     const annotationsRendered = waitForAnnotationsRendered(elements);
     getCrosshairs().resetCrosshairs();

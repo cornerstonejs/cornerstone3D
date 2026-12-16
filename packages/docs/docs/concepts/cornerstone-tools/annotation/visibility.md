@@ -10,13 +10,17 @@ Set an eye in one viewport, or set the shared eye for every viewport
 that inherits it. A local choice wins until it is reset.
 
 ```ts
-import { display } from '@cornerstonejs/tools';
+import { annotation, context } from '@cornerstonejs/tools';
 
 const target = { annotationUID };
-const view = display.forViewport(viewport);
-display.setVisible(target, false);
-view.setVisible(target, true);
-view.setVisible(target, null);
+const view = context.forViewport(viewport);
+const item = annotation.get(annotationUID);
+if (item) {
+  item.display.setVisible(false);
+  const local = item.display.forViewport(viewport);
+  local.setVisible(true);
+  local.resetVisibility(); // Follow the shared eye again.
+}
 ```
 
 An eye does not override collection membership, scope or the current

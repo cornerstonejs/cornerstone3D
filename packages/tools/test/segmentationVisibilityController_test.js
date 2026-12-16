@@ -1,3 +1,4 @@
+import { context as csContext } from '../src';
 import { Enums, eventTarget, volumeLoader } from '@cornerstonejs/core';
 import * as testUtils from '../../../utils/test/testUtils';
 import { display, segmentation, Enums as toolsEnums } from '../src/index';
@@ -87,7 +88,7 @@ describe('Segmentation Controller:', () => {
     };
     const a = await loadVolume('a', { ...region, startRow: 20, endRow: 60 });
     const b = await loadVolume('b', { ...region, startRow: 35, endRow: 80 });
-    const view = display.forViewport(viewport);
+    const view = csContext.forViewport(viewport);
     const rendered = nextRender();
     segmentation.addSegmentations(
       [a, b].map(({ volumeId }) => ({
@@ -95,14 +96,18 @@ describe('Segmentation Controller:', () => {
         representation: { type: Labelmap, data: { volumeId } },
       }))
     );
-    view.setStyle(
-      { segmentationId: a.volumeId, segmentIndex: 1 },
-      { color: [255, 0, 0, 255] }
-    );
-    view.setStyle(
-      { segmentationId: b.volumeId, segmentIndex: 1 },
-      { color: [0, 255, 0, 255] }
-    );
+    expect(view.activeSegmentationId).toBeUndefined();
+    view.configure({ activeSegmentationId: b.volumeId });
+    segmentation
+      .get(a.volumeId)
+      .segment(1)
+      .display.forViewport(viewport)
+      .setStyle({ color: [255, 0, 0, 255] });
+    segmentation
+      .get(b.volumeId)
+      .segment(1)
+      .display.forViewport(viewport)
+      .setStyle({ color: [0, 255, 0, 255] });
     await rendered;
     expect(
       view.list('segmentation').map((item) => item.target.segmentationId)

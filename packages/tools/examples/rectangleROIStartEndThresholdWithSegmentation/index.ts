@@ -580,6 +580,11 @@ async function run() {
   // Start on the PT only view.  `setViewMode` sets the volumes of the
   // viewports and adds the segmentation representation to each of them.
   await setViewMode(PT_ONLY_VIEW);
+  for (const viewport of renderingEngine.getViewports()) {
+    cornerstoneTools.context
+      .forViewport(viewport)
+      .configure({ activeSegmentationId: segmentationId });
+  }
 }
 
 run();

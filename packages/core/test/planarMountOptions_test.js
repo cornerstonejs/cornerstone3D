@@ -99,6 +99,7 @@ describe('The mount options of a direct next planar viewport -- ', () => {
 
   beforeEach(function () {
     renderingEngine = testUtils.setupTestEnvironment({
+      renderBackend: 'auto',
       renderingEngineId,
       toolGroupIds: ['default'],
     }).renderingEngine;
@@ -244,7 +245,7 @@ describe('The mount options of a direct next planar viewport -- ', () => {
       expect(viewport.getDisplaySets()[0].options.mode).toBeUndefined();
     });
 
-    it('takes the slab of the mount for the first render path of a volume with slice first on, with no remount', async function () {
+    it('uses the initial slab to choose the automatic texture mode without remounting', async function () {
       const series = await createSeries({ id: 'appearanceSlabSliceFirst' });
       const viewport = createNextViewport(
         renderingEngine,
@@ -255,12 +256,12 @@ describe('The mount options of a direct next planar viewport -- ', () => {
       const plainId = register('appearanceNoSlab', series);
       const plainRecord = await mountAndRecord(plain, plainId, {
         orientation: OrientationAxis.AXIAL,
-        sliceFirst: true,
+        textureMode: 'auto',
         renderBackend: 'gpu',
       });
       const record = await mountAndRecord(viewport, displaySetId, {
         orientation: OrientationAxis.AXIAL,
-        sliceFirst: true,
+        textureMode: 'auto',
         renderBackend: 'gpu',
         appearance: { slabThickness: 20 },
       });

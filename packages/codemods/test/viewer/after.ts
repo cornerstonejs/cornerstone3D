@@ -1,6 +1,8 @@
 import type { PlanarViewport, Types } from '@cornerstonejs/core';
 import {
   annotation,
+  batch,
+  context,
   display,
   Enums,
   LengthTool,
@@ -10,7 +12,7 @@ import {
 
 /** The viewer's choices after reviewing the report for before.ts. */
 export function viewer(viewport: PlanarViewport) {
-  const view = display.forViewport(viewport);
+  const view = context.forViewport(viewport);
   const segmentationId = 'liver';
   const query = () => ({
     toolName: 'Length',
@@ -31,7 +33,8 @@ export function viewer(viewport: PlanarViewport) {
           },
         },
       ]);
-      // The mask uses the default representation on eligible viewports.
+      // Display is automatic. Select explicitly for editing.
+      view.configure({ activeSegmentationId: segmentationId });
       // A signed import must remain protected through Undo.
       return LengthTool.hydrate(viewport, points, {
         annotationUID: 'prior',
@@ -45,24 +48,35 @@ export function viewer(viewport: PlanarViewport) {
       return annotation.state.getAnnotations(query());
     },
     showOne(segmentIndex: number) {
-      return view.setVisible(
-        [{ segmentationId }, { segmentationId, segmentIndex }],
-        true
-      );
+      const mask = segmentation.get(segmentationId);
+      const segment = mask?.segment(segmentIndex);
+      if (!mask || !segment) return false;
+      return batch(() => {
+        mask.display.forViewport(viewport).setVisible(true);
+        segment.display.forViewport(viewport).setVisible(true);
+      }).ok;
     },
     hideMasks() {
-      // Keep the rows available in the viewer's panel.
-      return view.setVisible(
-        view.list('segmentation').map((row) => row.target),
-        false
-      );
+      const rows = view.list('segmentation');
+      return batch(() => {
+        for (const { target } of rows) {
+          segmentation
+            .get(target.segmentationId)
+            ?.display.forViewport(viewport)
+            .setVisible(false);
+        }
+      }).ok;
     },
     isVisible(annotationUID?: string) {
       return !!annotationUID && !!display.inspect({ annotationUID })?.eye;
     },
     recolor(annotationUID: string) {
-      display.setStyle({ annotationUID }, null);
-      display.setStyle({ annotationUID }, { color: 'gold' });
+      const length = annotation.get(annotationUID);
+      if (!length) return;
+      batch(() => {
+        length.display.resetStyle();
+        length.display.setStyle({ color: 'gold' });
+      });
     },
     userDelete() {
       return (

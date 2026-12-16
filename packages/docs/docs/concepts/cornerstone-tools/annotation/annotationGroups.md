@@ -11,9 +11,9 @@ report. A collection can include measurements, segmentations and their
 contours. With one editable collection, tools choose it automatically.
 
 ```ts
-import { display } from '@cornerstonejs/tools';
+import { annotation, batch, context } from '@cornerstonejs/tools';
 
-const view = display.forViewport(viewport);
+const view = context.forViewport(viewport);
 view.configure({ collections: { reader: 'edit', prior: 'view' } });
 ```
 
@@ -28,10 +28,11 @@ const teaching = new Set([uid2, uid3]);
 const managed = new Set([...bookmarks, ...teaching]);
 
 function showList(chosen: Set<string>) {
-  for (const annotationUID of managed) {
-    const target = { annotationUID };
-    if (view.inspect(target)) view.setVisible(target, chosen.has(annotationUID));
-  }
+  return batch(() => {
+    for (const uid of managed) {
+      annotation.get(uid)?.display.forViewport(viewport).setVisible(chosen.has(uid));
+    }
+  }).ok;
 }
 
 showList(teaching);
@@ -39,7 +40,7 @@ showList(teaching);
 
 A `Set` preserves insertion order. Find the next entry by that order and
 skip UIDs that are no longer stored. Release each local visibility override
-with `view.setVisible(target, null)` when the control is removed.
+with `item.display.forViewport(viewport).resetVisibility()` when the control is removed.
 
 The [display guide](../../../migration-guides/6x/6-display-layer.md) covers
 multiple editable collections, `drawTo` and filtering by phase.
