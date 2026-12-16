@@ -15,23 +15,19 @@ export async function expectViewportRuntime(
 ): Promise<void> {
   const results = await page.evaluate((items) => {
     return items.map((item) => {
-      const engine = (
-        window as typeof window & {
-          cornerstone?: {
-            getRenderingEngine?: (id: string) => {
-              getViewport?: (viewportId: string) => {
-                constructor?: { name?: string };
-                type?: string;
-                getDisplaySetRenderMode?: (
-                  displaySetId: string
-                ) => string | undefined;
-              } | null;
-            } | null;
-          };
-        }
-      ).cornerstone?.getRenderingEngine?.(item.renderingEngineId);
-
-      const viewport = engine?.getViewport?.(item.viewportId);
+      const engine = window.cornerstone?.getRenderingEngine?.(
+        item.renderingEngineId
+      );
+      // This test checks the internal backend chosen for each binding.
+      // Applications use the public render plan for this information.
+      const viewport:
+        | {
+            type: string;
+            getDisplaySetRenderMode?: (
+              displaySetId: string
+            ) => string | undefined;
+          }
+        | undefined = engine?.getViewport(item.viewportId);
 
       if (!viewport) {
         return {

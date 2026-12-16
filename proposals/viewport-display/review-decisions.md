@@ -27,8 +27,10 @@ different coordinate frame needs alignment before display.
 ## API-03
 
 `context.forViewport(viewport)` controls scope, collection access, editing,
-the destination for new data and the active segmentation. The application
-chooses that segmentation explicitly. The active segment belongs to it.
+the destination for new data and the active segmentation. A pane selects
+its sole eligible segmentation initially. The application chooses among
+multiple candidates. Hiding a mask never transfers the target. The active
+segment belongs to the segmentation.
 
 `annotation.get(uid)` and `segmentation.get(id)` give live objects.
 Use `item.display` to change the shared presentation and
@@ -76,7 +78,8 @@ See [hole conversion](../../packages/docs/docs/migration-guides/6x/7-display-mig
 A retained function name can still change behavior. Compare the
 [5.x contracts](../../packages/docs/docs/migration-guides/6x/7-display-migration.md#same-name-changed-behavior)
 and run the migrated workflow. Restoring data restores its user locks.
-A new viewport starts with a fresh selection. Explicitly choose its edit target.
+A new viewport selects a single eligible segmentation. Choose the edit
+target explicitly if several arrive together.
 
 ## MIG-02
 
@@ -127,10 +130,14 @@ provides the same option without WebGL. Smoothing changes display only.
 ## REG-01 decision
 
 The 6.0 line forked at 5.19.4. Preserve each applicable released workflow
-through 5.29.5, including `getVOILUTState` and `renderToImageDataCPU`.
+through 5.29.6, including `getVOILUTState` and `renderToImageDataCPU`.
+Signed 16-bit CT with a negative intercept can exceed the Int16 range.
+Keep the full scaled range even if that needs Float32 and avoid widening
+compact frames until a write requires it.
 The [API map](../../packages/docs/docs/migration-guides/6x/3-api-map.md)
 covers the changes required by generic viewports. The inventory below
-connects each of the 36 intervening changes to the corresponding check.
+connects each of the 36 changes through 5.29.5 and the 5.29.6 interaction fix
+to the corresponding check.
 
 | First release | 5.x change | Behavior or dependency to check in 6.0 | 6.0 implementation and check |
 | --- | --- | --- | --- |
@@ -170,3 +177,4 @@ connects each of the 36 intervening changes to the corresponding check.
 | 5.29.4 | [#2935](https://github.com/cornerstonejs/cornerstone3D/pull/2935) | Keep MONOCHROME1 images inverted after reset. | A reset restores the default inversion. See the MONOCHROME1 cases in [`stackViewport_cpu_render_test.js`](../../packages/core/test/stackViewport_cpu_render_test.js) and [`stackViewport_gpu_render_test.js`](../../packages/core/test/stackViewport_gpu_render_test.js). |
 | 5.29.5 | [#3084](https://github.com/cornerstonejs/cornerstone3D/pull/3084) | Include the end slice in threshold ROI projection points. | Circle and rectangle projections share the inclusive range. See [`RectangleROIStartEndProjection.jest.js`](../../packages/tools/test/RectangleROIStartEndProjection.jest.js) and [`rectangleROIThresholdStatisticsMIM.spec.ts`](../../tests/rectangleROIThresholdStatisticsMIM.spec.ts). |
 | 5.29.5 | [#3249](https://github.com/cornerstonejs/cornerstone3D/pull/3249) | Update the libjxl and libjpeg-turbo 8-bit codecs. | The loader pins libjxl 1.2.0 and libjpeg-turbo-8bit 1.2.8. See [`decoders_test.ts`](../../packages/dicomImageLoader/test/decoders_test.ts) and [`dicomImageLoaderWADOURI.spec.ts`](../../tests/dicomImageLoaderWADOURI.spec.ts). |
+| 5.29.6 | [#3261](https://github.com/cornerstonejs/cornerstone3D/pull/3261) | Start 3D interaction quality adjustment for a crop handle and restore quality on quick release. | [Mouse, touch, click, drag and teardown tests](../../packages/tools/test/utilities/armVolume3DInteraction.jest.js). |

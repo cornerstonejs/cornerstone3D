@@ -128,6 +128,80 @@ test('keeps a later unrecorded edit out of both undo and redo', () => {
   expect(values[2]).toBe(2);
 });
 
+function adjacentFloat(value, step) {
+  const data = Float32Array.of(value);
+  new Uint32Array(data.buffer)[0] += value < 0 ? -step : step;
+  return data[0];
+}
+
+test.each([
+  [0.1, 0.3],
+  [-0.3, -0.1],
+  [0.3, 0.3],
+])(
+  'uses Float32 precision at inclusive [%f, %f] for both direct and brush reads',
+  (lower, upper) => {
+    const points = Float32Array.of(
+      adjacentFloat(lower, -1),
+      lower,
+      upper,
+      adjacentFloat(upper, 1)
+    );
+    const size = [points.length, 1, 1];
+    const values = new Uint8Array(points.length);
+    const mask = setup(values, size);
+    const scan = volume('scan', points, size);
+    const brush = threshold[StrategyCallbacks.CreateIsInThreshold]({
+      segmentIndex: target.segmentIndex,
+      configuration: { threshold: { range: [lower, upper] } },
+      imageData: scan.imageData,
+      imageVoxelManager: scan.voxelManager,
+      segmentationImageData: mask.imageData,
+    });
+    thresholdVolumeByRange(mask, [{ volume: scan, lower, upper }], options);
+    expect([...values]).toEqual([0, 1, 1, 0]);
+    expect(Array.from(points, (_, i) => Number(brush(i)))).toEqual([
+      0, 1, 1, 0,
+    ]);
+  }
+);
+test('does not round an integer source threshold to Float32', () => {
+  const values = new Uint8Array(2);
+  const mask = setup(values, [2, 1, 1]);
+  const scan = volume('scan', Uint16Array.of(1, 2), [2, 1, 1]);
+  thresholdVolumeByRange(
+    mask,
+    [{ volume: scan, lower: 1.00000001, upper: 2 }],
+    options
+  );
+  expect([...values]).toEqual([0, 1]);
+});
+test.each([0, 1])(
+  'uses exact Float32 neighbors on a finer grid with overlapType %i',
+  (overlapType) => {
+    const values = new Uint8Array(1);
+    const mask = setup(values, [1, 1, 1]);
+    const run = (a, b) => {
+      const scan = volume(
+        'scan-' + a + '-' + b,
+        Float32Array.of(a, b),
+        [2, 1, 1],
+        [0.5, 1, 1],
+        [-0.25, 0, 0]
+      );
+      thresholdVolumeByRange(
+        mask,
+        [{ volume: scan, lower: -0.3, upper: 0.3 }],
+        { ...options, overwrite: true, overlapType }
+      );
+      return values[0];
+    };
+    expect(run(-0.3, 0.3)).toBe(1);
+    expect(run(adjacentFloat(-0.3, -1), adjacentFloat(0.3, 1))).toBe(0);
+    expect(run(-0.3, adjacentFloat(0.3, 1))).toBe(overlapType === 0 ? 1 : 0);
+  }
+);
+
 const samples = [99, 100, 101, 299, 300, 301];
 test.each([
   [100, 300, [0, 1, 1, 1, 1, 0]],

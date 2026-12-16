@@ -182,6 +182,13 @@ export function score(frame, ct, labels, report, { pilot = false } = {}) {
         ),
         k + ' renderer'
       );
+      // The mask in this fixture is a stack of axial frames. The CT's
+      // texture choice does not change how the mask's plane is prepared.
+      check(
+        plan.find((x) => x.role === 'overlay')?.reslice ===
+          (k === 'sagittal' ? 'gather' : 'none'),
+        k + ' mask reslice'
+      );
     }
     check(
       report.accepted && report.undone && report.rejected,

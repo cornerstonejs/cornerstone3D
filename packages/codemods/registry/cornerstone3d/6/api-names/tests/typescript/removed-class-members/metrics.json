@@ -1,0 +1,70 @@
+{
+  "cornerstone3d-6-manual": [
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "11",
+        "rule": "editData: Use tool interaction events. Scissors manage their own edit state"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "13",
+        "rule": "worldToCanvasTiled: Use viewport.canvasToWorld, viewport.worldToCanvas or viewport.getRenderer(). Leave engine-specific VTK conversions to the renderer"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "5",
+        "rule": "undoAvailable: Use canUndo and canRedo for availability, observe Enums.Events.UNDO_STATE_CHANGED, and use batch for supported edits. Do not call history internals"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "6",
+        "rule": "utilities.HistoryMemo.DefaultHistoryMemo.pushGrouped: Use canUndo and canRedo for availability, observe Enums.Events.UNDO_STATE_CHANGED, and use batch for supported edits. Do not call history internals"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "7",
+        "rule": "VideoViewport.frameRangeExtractor: Read frame references from the video viewport and manage the playback range there"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "8",
+        "rule": "LabelMapEditWithContourTool.annotationsToViewportMap: Use context.forViewport(viewport).list('annotation') to query a pane"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "9",
+        "rule": "SplineROITool.PreviewSegmentIndex: Use segmentation.getPreview(viewport) for a pending labelmap edit. No segment number is reserved"
+      },
+      "count": 1
+    }
+  ],
+  "cornerstone3d-6-review": [
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "16",
+        "rule": "registerWorker: overwrite terminates the previous worker. Await running tasks before replacement or handle their rejection"
+      },
+      "count": 1
+    }
+  ]
+}

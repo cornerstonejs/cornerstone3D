@@ -5,7 +5,8 @@ import type {
   ImageVolumeProps,
   IStreamingVolumeProperties,
 } from '../../types';
-import { triggerEvent } from '../../utilities';
+import triggerEvent from '../../utilities/triggerEvent';
+import validateDimensionGroup from '../../utilities/validateDimensionGroup';
 import BaseStreamingImageVolume from './BaseStreamingImageVolume';
 
 /**
@@ -85,9 +86,10 @@ export default class StreamingDynamicImageVolume
       return;
     }
 
-    this._dimensionGroupNumber = dimensionGroupNumber;
+    validateDimensionGroup(dimensionGroupNumber, this.numDimensionGroups);
     // @ts-expect-error
     this.voxelManager.setDimensionGroupNumber(dimensionGroupNumber);
+    this._dimensionGroupNumber = dimensionGroupNumber;
 
     this.invalidateVolume(true);
 

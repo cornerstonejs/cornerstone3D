@@ -68,6 +68,36 @@ function makeImageData(
 
 type Visited = { pointIJK: Types.Point3; pointLPS: Types.Point3 };
 
+it.each([-1, 1])(
+  'selects the higher slice in the tilted mask at a tie (normal %i)',
+  (sign) => {
+    const dimensions: Types.Point3 = [15, 15, 5];
+    const imageData = makeImageData(dimensions, {
+      direction: [1, 0, 0, 0, 0.8, 0.6, 0, -0.6, 0.8],
+      spacing: [1, 1, 4],
+      origin: [11, -8, 30],
+    });
+    for (const k of [0.4999, 0.5, 0.5001, 1.5]) {
+      const centerWorld = Array.from(
+        imageData.indexToWorld([7, 7, k])
+      ) as Types.Point3;
+      const fill = createCircleBrushFill({
+        segmentationImageData: imageData,
+        viewPlaneNormal: [0, -sign * 0.6, sign * 0.8],
+        viewUp: [0, 0.8, 0.6],
+        centerWorld,
+        xRadius: 2.2,
+        yRadius: 2.2,
+      });
+      const visited = collect(fill, dimensions);
+      expect(new Set(visited.map(({ pointIJK }) => pointIJK[2]))).toEqual(
+        new Set([Math.round(k)])
+      );
+      expect(visited).toHaveLength(13);
+    }
+  }
+);
+
 /** Every voxel a fill paints, in visit order. */
 function collect(
   fill: ReturnType<typeof createCircleBrushFill>,

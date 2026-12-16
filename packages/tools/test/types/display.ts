@@ -87,6 +87,10 @@ part.setStyle({ color: [22, 137, 141] });
 local.setRepresentation('Labelmap');
 view.setDefaultStyle('Labelmap', { fillAlpha: 0.5 });
 annotation.resetDefaultStyle('Length', 'lineDash');
+annotation.resetDefaultStyle('Length');
+annotation.resetDefaultStyle('*');
+// @ts-expect-error A reset must name a tool or the general annotation default.
+annotation.resetDefaultStyle();
 segmentation.resetDefaultStyle('Labelmap', 'fillAlpha');
 view.resetDefaultStyle({ toolName: 'Length' }, 'lineWidth');
 view.resetDefaultStyle('Labelmap', 'fillAlpha');

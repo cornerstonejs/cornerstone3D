@@ -1,0 +1,100 @@
+{
+  "cornerstone3d-6-manual": [
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "10",
+        "rule": "display.renderInactiveSegmentations: Read or configure renderInactiveSegmentations on context.forViewport(viewport)"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "11",
+        "rule": "display.forViewport: Use context.forViewport(viewport) for controls. Keep item.display.forViewport(viewport) for appearance"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "12",
+        "rule": "display.setVisible: Choose an existing annotation, segmentation or segment. Use its display for shared changes or display.forViewport(viewport) for local changes. For bulk changes use batch. Initialize visibility on import for future records"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "13",
+        "rule": "display.setStyle: Choose an existing annotation, segmentation or segment. Use its display for shared changes or display.forViewport(viewport) for local changes. For bulk changes use batch. Initialize visibility on import for future records"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "14",
+        "rule": "DisplayStyle: supply the target type, for example Types.DisplayStyle<'Labelmap'>. Keep annotation and segmentation styles separate"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "16",
+        "rule": "Types.ScrollOptions: Use Types.ScrollOptions from @cornerstonejs/core for scrolling. Pass the viewport separately"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "4",
+        "rule": "annotation.state.getAnnotations: choose stored records with { toolName, FrameOfReferenceUID } or { toolName, collectionId }. Use view.list(\"annotation\") for eligible rows and wouldDraw for this slice."
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "5",
+        "rule": "display.unload: Import unload from @cornerstonejs/tools for deliberate application cleanup of a collection, standalone annotation or segmentation. Do not infer a user delete"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "6",
+        "rule": "display.setLocked: Choose an undoable user action (annotation.get(uid)?.lock() or segmentation.get(id)?.segment(index)?.lock(), with unlock() to reverse) or application policy (setReadOnly(target, true) from @cornerstonejs/tools). Use editing: false for a whole pane."
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "7",
+        "rule": "display.setReadOnly: Import setReadOnly from @cornerstonejs/tools for application policy. Pass one target and a boolean"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "8",
+        "rule": "display.setReadOnly: Import setReadOnly from @cornerstonejs/tools for application policy. Pass one target and a boolean"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "9",
+        "rule": "display.collections: Keep the application collection policy in the application. Read or configure collections on context.forViewport(viewport)"
+      },
+      "count": 1
+    }
+  ]
+}

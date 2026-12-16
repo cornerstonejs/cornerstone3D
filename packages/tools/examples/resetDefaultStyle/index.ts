@@ -21,7 +21,7 @@ import {
 
 setTitleAndDescription(
   'Reset style defaults',
-  'Reset the dash or fill on the left, then change the application defaults. The right pane always inherits them. Reset the whole Length tool to restore its width too.'
+  'Change the application defaults and compare the two panes. Reset the general width to affect Angle. Length keeps its own width until you reset Length. Local overrides on the left take priority.'
 );
 
 async function run() {
@@ -50,6 +50,7 @@ async function run() {
 
   const length = { toolName: LengthTool.toolName };
   const view = left.view;
+  annotation.setDefaultStyle({ lineWidth: 4 });
   annotation.setDefaultStyle('Length', { lineWidth: 2, lineDash: '6,4' });
   segmentation.setDefaultStyle('Labelmap', { fillAlpha: 0.35 });
   view.setDefaultStyle({ toolName: 'Angle' }, { color: 'orange' });
@@ -72,7 +73,8 @@ async function run() {
     for (const pane of [left, right]) {
       const { lineDash, lineWidth } = pane.view.getDefaultStyle(length);
       const { fillAlpha } = pane.view.getDefaultStyle('Labelmap');
-      pane.caption.textContent = `${pane === left ? 'Left' : 'Right'} · Dash ${lineDash || 'solid'} · Width ${lineWidth} · Fill ${Math.round(100 * fillAlpha)}%`;
+      const angle = pane.view.getDefaultStyle({ toolName: 'Angle' });
+      pane.caption.textContent = `${pane === left ? 'Left' : 'Right'} · Length ${lineWidth} · Dash ${lineDash || 'solid'} · Angle ${angle.lineWidth} · Fill ${Math.round(100 * fillAlpha)}%`;
     }
   }
   function button(title: string, action: () => void) {
@@ -91,14 +93,20 @@ async function run() {
   button('Reset left Length', () => view.resetDefaultStyle(length));
   button('Change app defaults', () => {
     const alternate = annotation.getDefaultStyle('Length').lineDash !== '16,6';
+    annotation.setDefaultStyle({ lineWidth: alternate ? 6 : 4 });
     annotation.setDefaultStyle('Length', {
+      lineWidth: 2,
       lineDash: alternate ? '16,6' : '6,4',
     });
     segmentation.setDefaultStyle('Labelmap', {
       fillAlpha: alternate ? 0.65 : 0.35,
     });
   });
-  button('Reset app defaults', () => {
+  button('Reset general annotation style', () =>
+    annotation.resetDefaultStyle('*')
+  );
+  button('Reset app Length', () => annotation.resetDefaultStyle('Length'));
+  button('Reset app dash and fill', () => {
     annotation.resetDefaultStyle('Length', 'lineDash');
     segmentation.resetDefaultStyle('Labelmap', 'fillAlpha');
   });

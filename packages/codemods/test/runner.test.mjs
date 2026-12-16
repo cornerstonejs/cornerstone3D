@@ -212,6 +212,51 @@ test('a dry run predicts the report, edits and line numbers, then applying twice
   assert.equal(read(clean), 'const unrelated = 3;\n');
 });
 
+test('beta display moves report ambiguous uses and migrate nested calls in one run', (t) => {
+  const root = sandbox(t);
+  const names = [
+    'display-data-moves',
+    'display-data-ambiguous',
+    'display-typed-controls',
+    'display-overlap',
+  ];
+  const fixture = (name, file) =>
+    new URL(
+      '../registry/cornerstone3d/6/api-names/tests/typescript/' +
+        name +
+        '/' +
+        file +
+        '.ts',
+      import.meta.url
+    );
+  const inputs = names.map((name) => {
+    const file = join(root, name + '.ts');
+    copyFileSync(fixture(name, 'input'), file);
+    return file;
+  });
+  const options = { steps: 'settings,api-names', 'no-files': true };
+  const dry = migrate(inputs, { ...options, 'dry-run': true });
+  inputs.forEach((f, i) =>
+    assert.equal(read(f), read(fixture(names[i], 'input')))
+  );
+  const applied = migrate(inputs, options);
+  assert.deepEqual(applied.entries, dry.entries);
+  inputs.forEach((f, i) =>
+    assert.equal(read(f), read(fixture(names[i], 'expected')))
+  );
+  const manual = applied.entries.filter((e) => e.metric.endsWith('-manual'));
+  const lines = (i) =>
+    manual
+      .filter((e) => e.target === inputs[i])
+      .map((e) => e.line)
+      .sort((a, b) => a - b);
+  assert.deepEqual(lines(0), []);
+  assert.deepEqual(lines(1), [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 16]);
+  assert.deepEqual(lines(2), [10, 11, 12, 13, 19, 23, 24, 25, 26, 27, 28]);
+  assert.deepEqual(lines(3), []);
+  assert.equal(migrate(inputs, options).summary.totals.filesChanged, 0);
+});
+
 test('generated stack mounts isolate shared first frames and release only owned registrations', async (t) => {
   // Run the fixture that jssg compares with the real transform. Only the
   // renderer is replaced, so this test needs no DOM or GPU.

@@ -8,6 +8,7 @@ import * as genericNames from './families/generic-names.ts';
 import * as hiddenDrawPath from './families/hidden-draw-path.ts';
 import * as polySeg from './families/polyseg.ts';
 import * as renderModes from './families/render-modes.ts';
+import * as removedMembers from './families/removed-members.ts';
 import * as synchronizerNames from './families/synchronizer-names.ts';
 import * as viewportMembers from './families/viewport-members.ts';
 
@@ -23,6 +24,7 @@ export default familiesCodemod([
   appearanceAndFraming,
   events,
   renderModes,
+  removedMembers,
   viewportMembers,
   synchronizerNames,
   dimensionGroups,

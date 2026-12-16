@@ -116,14 +116,22 @@ function createPlanarSliceImageData(
       ? createSliceImageData(volume, viewport, camera)
       : undefined;
 
-  if (alignedSlice) {
-    return {
-      imageData: alignedSlice.imageData,
-      sliceIndex: alignedSlice.state.sliceIndex,
-    };
-  }
+  const slice = alignedSlice
+    ? {
+        imageData: alignedSlice.imageData,
+        sliceIndex: alignedSlice.state.sliceIndex,
+      }
+    : createResampledSliceImageData(volume, viewport, camera);
 
-  return createResampledSliceImageData(volume, viewport, camera);
+  // A ready frame can still be a reconstruction. Pass just the source grid
+  // to the render plan without retaining a reference to the volume's pixels.
+  slice?.imageData.set(
+    {
+      sliceSourceGrid: { direction: volume.direction, spacing: volume.spacing },
+    },
+    true
+  );
+  return slice;
 }
 
 /**

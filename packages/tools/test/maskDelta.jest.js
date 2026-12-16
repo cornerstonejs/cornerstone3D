@@ -91,6 +91,27 @@ test('rejects invalid binary values on aligned and fallback inputs', () => {
   }
 });
 
+test('closing a preview after volume disposal releases its layer without requesting another render', () => {
+  const pixels = image(new Uint8Array(4), 2);
+  const imageData = { isDeleted: jest.fn(() => false), modified: jest.fn() };
+  const volume = {
+    imageIds: [],
+    voxelManager: pixels,
+    imageData,
+    markFrameTexturesDirty: jest.fn(),
+  };
+  const projection = new DraftProjection(pixels, new Map([[0, 1]]), volume);
+  projection.open();
+  projection.flush();
+  expect(VoxelManager.forRender(pixels).getAtIndex(0)).toBe(1);
+  expect(volume.markFrameTexturesDirty).toHaveBeenCalledWith(0);
+  imageData.isDeleted.mockReturnValue(true);
+  projection.close();
+  expect(VoxelManager.forRender(pixels)).toBe(pixels);
+  expect(imageData.modified).toHaveBeenCalledTimes(1);
+  expect(volume.markFrameTexturesDirty).toHaveBeenCalledTimes(1);
+});
+
 test('brush and mask share a render layer, independently of binding and removal order', () => {
   const pixels = image(new Uint8Array(64), 32);
   const changes = build(

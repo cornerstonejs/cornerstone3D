@@ -597,6 +597,69 @@ describe('viewport display via the public API', () => {
     }
   });
 
+  for (const source of ['brush', 'prediction'] as const) {
+    test.each(['click', 'drag'])(
+      `commits a normal %s independently of a ${source} preview`,
+      async (gesture) => {
+        const { bytes, view } = await setup(true, 'vtkFrame', undefined, true);
+        const { element, viewport, toolGroup } = ctx;
+        const pending = () => segmentation.getPreview(viewport);
+        history.clear();
+        if (source === 'brush') {
+          mouseDrag(element, [120, 200], [270, 200], { steps: 10 });
+        } else {
+          expect(
+            await segmentation.editSegmentMask(
+              target,
+              ({ mask }) => mask.fill(1),
+              { viewport, preview: true }
+            )
+          ).toBe(true);
+        }
+        await expect.poll(hasPaint).toBe(true);
+        expect(pending()).toBeDefined();
+        expect(bytes().some(Boolean)).toBe(false);
+        toolGroup.addToolInstance('plain', BrushTool.toolName, {
+          activeStrategy: 'FILL_INSIDE_CIRCLE',
+          preview: { enabled: false },
+        });
+        toolGroup.setToolActive('plain', {
+          bindings: [{ mouseButton: Enums.MouseBindings.Secondary }],
+        });
+        toolUtilities.segmentation.setBrushSizeForToolGroup(ctx.toolGroupId, 3);
+        segmentation.segmentIndex.setActiveSegmentIndex('mask', 2);
+        const options = { button: Enums.MouseBindings.Secondary };
+        if (gesture === 'click') mouseClick(element, [200, 200], options);
+        else
+          mouseDrag(element, [200, 160], [200, 240], { ...options, steps: 8 });
+        await expect.poll(() => bytes().some((v) => v === 2)).toBe(true);
+        const written = Uint8Array.from(bytes());
+        const center = Math.floor(Math.sqrt(written.length) / 2);
+        const index = center * Math.sqrt(written.length) + center;
+        expect(written[index]).toBe(2);
+        expect(written.includes(255)).toBe(false);
+        await expect.poll(() => colors()[index]).toBe(2);
+        expect(pending().accept()).toBe(true);
+        expect(bytes().some((v) => v === 255)).toBe(true);
+        expect(bytes()[index]).toBe(2);
+        expect(history.undo()).toBe(true);
+        expect(bytes()).toEqual(written);
+        await expect.poll(() => colors()[index]).toBe(2);
+        expect(pending()).toBeDefined();
+        expect(gesture === 'click' ? pending().reject() : view.cancel()).toBe(
+          true
+        );
+        expect(pending()).toBeUndefined();
+        expect(bytes()).toEqual(written);
+        expect(history.undo()).toBe(true);
+        expect(bytes().some(Boolean)).toBe(false);
+        expect(history.redo()).toBe(true);
+        expect(bytes()).toEqual(written);
+        expect(pending()).toBeUndefined();
+      }
+    );
+  }
+
   test('refine after undoing Accept and keep redo only until a new edit', async () => {
     const { bytes } = await setup();
     const { element, viewport } = ctx;

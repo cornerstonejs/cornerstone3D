@@ -13,7 +13,10 @@ import {
   getOrCreateDynamicLabelmapVolume,
   getOrCreateLabelmapVolume,
 } from './labelmapLayerStore';
-import { getLabelmapImageIdsForReferencedImageId } from './labelmapImageIdMapping';
+import {
+  getLabelmapImageIdsForReferencedImageId,
+  hasMultipleLabelmapImagesPerReferencedImageId,
+} from './labelmapImageIdMapping';
 import { getLabelmapPixels } from './dynamicLabelmapVolume';
 
 /** A grid owns its geometry and its pixels. No actor is needed to read or edit it. */
@@ -25,6 +28,7 @@ export type LabelmapGrid = {
 };
 
 const frames = new WeakMap<Types.IImage, vtkImageData>();
+const spatialLayers = new WeakMap<LabelmapLayer, string[]>();
 
 /** Build just the coordinate transform. Never decode RLE or copy the pixels. */
 export function frameGeometry(image: Types.IImage): vtkImageData {
@@ -54,9 +58,10 @@ export function volumeGrid(
 }
 
 /**
- * Prefer an explicit spatial mask. A stack of masks can be edited one frame
- * at a time on the referenced plane. For a different plane or a 3D operation
- * it must define a regular grid. Do not substitute the first available frame.
+ * Use the mask's whole grid whenever it has one. Resolving a single referenced
+ * frame first would discard the slice spacing and the adjacent voxels, even
+ * when the cursor is between slice centers. Video and independent 2D images
+ * can still be edited one frame at a time on the referenced plane.
  */
 export function resolveLabelmapGrid(
   segmentation: Segmentation,
@@ -80,6 +85,19 @@ export function resolveLabelmapGrid(
   if (!layer.imageIds?.length) return;
   const imageId = (viewport as PlanarViewport)?.getCurrentImageId?.();
   const video = viewport?.type === Enums.ViewportType.VIDEO;
+  if (
+    !video &&
+    layer.imageIds.length > 1 &&
+    (spatialLayers.get(layer) === layer.imageIds ||
+      (utilities.isRegularVolumeGrid(layer.imageIds) &&
+        !hasMultipleLabelmapImagesPerReferencedImageId(layer)))
+  ) {
+    const spatial = getOrCreateLabelmapVolume(layer);
+    if (spatial) {
+      spatialLayers.set(layer, layer.imageIds);
+      return volumeGrid(spatial, viewport);
+    }
+  }
   if (!needsVolume && (imageId || video)) {
     const matches = video
       ? (getCurrentLabelmapImageIdsForViewport(
@@ -111,14 +129,6 @@ export function resolveLabelmapGrid(
       }
     }
   }
-  if (
-    video ||
-    layer.imageIds.length < 2 ||
-    !utilities.isRegularVolumeGrid(layer.imageIds)
-  )
-    return;
-  const spatial = getOrCreateLabelmapVolume(layer);
-  return spatial && volumeGrid(spatial, viewport);
 }
 
 /** Test all axes. An x index past the edge must not wrap into the next row. */
@@ -126,6 +136,8 @@ export function labelAt(
   grid: LabelmapGrid,
   world: Types.Point3
 ): number | undefined {
+  // At an exact midpoint, pick the higher mask index regardless of view direction.
+  // 3D Slicer's picker does the same on zero-based grids (k = 0.5 picks slice 1).
   const index = utilities.transformWorldToIndex(grid.imageData, world);
   const size = grid.imageData.getDimensions();
   if (index.every((v, i) => v >= 0 && v < size[i]))

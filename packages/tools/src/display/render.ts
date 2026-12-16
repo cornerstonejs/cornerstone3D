@@ -22,7 +22,12 @@ import {
 import { activeSegmentationEntry, describe } from './evaluation';
 import { observe, notifySurfaceRemoved } from './mounted';
 import { scopeContext } from './scope';
-import { eyesOpen, preferredRepresentation, styleFor } from './settings';
+import {
+  eyesOpen,
+  initializePane,
+  preferredRepresentation,
+  styleFor,
+} from './settings';
 import { segmentationEntries } from '../stateManagement/records';
 import type { Entry } from '../stateManagement/records';
 
@@ -62,6 +67,8 @@ export function bindDisplay(element: HTMLDivElement) {
     )
       return;
     refreshOnce(refresh, () => {
+      // A queued 3D mount can outlive the request while the renderer is busy.
+      mount.pending.forEach((check) => check());
       annotationRenderingEngine.renderViewport(element);
       if (previous.size || !segmentationEntries().next().done)
         triggerSegmentationRender(viewport);
@@ -71,6 +78,7 @@ export function bindDisplay(element: HTMLDivElement) {
     refresh,
     current: [] as SegmentationRepresentation[],
     cleanup: new Set<() => void>(),
+    pending: new Set<() => void>(),
     reconcile() {
       const next = new Map<Entry, SegmentationRepresentation>();
       const mode = viewport.getCurrentMode?.();
@@ -170,7 +178,27 @@ export function bindDisplay(element: HTMLDivElement) {
       mount.current = [];
     },
   };
+  initializePane(viewport);
   observe(viewport, mount);
+  if (viewport.type === Enums.ViewportType.VOLUME_3D) {
+    // Geometry-only 3D views have no dynamic image volume to emit
+    // VIEWPORT_DIMENSION_GROUP_CHANGED. A view-state change can still select
+    // a different phase of the mask. Ignore ordinary camera movement.
+    const group = () =>
+      (viewport.getViewState() as { dimensionGroupNumber?: number })
+        .dimensionGroupNumber;
+    let previousGroup = group();
+    const onCamera = () => {
+      const next = group();
+      if (previousGroup === next) return;
+      previousGroup = next;
+      refresh();
+    };
+    element.addEventListener(Enums.Events.CAMERA_MODIFIED, onCamera);
+    mount.cleanup.add(() =>
+      element.removeEventListener(Enums.Events.CAMERA_MODIFIED, onCamera)
+    );
+  }
   for (const event of viewEvents) element.addEventListener(event, refresh);
   for (const event of globalEvents)
     eventTarget.addEventListener(event, refresh);

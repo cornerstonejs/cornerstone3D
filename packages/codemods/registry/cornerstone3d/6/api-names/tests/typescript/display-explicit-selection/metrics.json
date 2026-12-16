@@ -4,7 +4,7 @@
       "cardinality": {
         "file": "input.ts",
         "line": "2",
-        "rule": "segmentation.addSegmentations: explicitly select the edit target with context.forViewport(viewport).configure({ activeSegmentationId }) when the user chooses a segmentation. Adding data never selects it"
+        "rule": "segmentation.addSegmentations: a single eligible segmentation is selected initially. Use context.forViewport(viewport).configure({ activeSegmentationId }) for an explicit choice. Hiding a mask never selects another"
       },
       "count": 1
     }

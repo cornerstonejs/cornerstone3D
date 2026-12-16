@@ -1,3 +1,4 @@
+import { wheelOverCanvas } from './utils/wheelOverCanvas';
 import { expect, test } from '@playwright/test';
 import type { PlanarViewport } from '@cornerstonejs/core';
 import {
@@ -69,7 +70,7 @@ test('switches planes in place and returns to the selected source image', async 
   await page.getByRole('button', { name: 'Load full series' }).click();
   await expect(page.locator('output')).toHaveText('Slice 1 of 135');
   await getVisibleViewportCanvas(page).hover();
-  await page.mouse.wheel(0, 180);
+  await wheelOverCanvas(getVisibleViewportCanvas(page), 180);
   await expect(page.locator('output')).toHaveText('Slice 2 of 135');
   const image = await original.evaluate(async (pane) => {
     await pane.setImageIdIndex(43);

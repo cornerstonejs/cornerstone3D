@@ -5,6 +5,7 @@ import {
 } from './helpers/importContourSets';
 import { triggerSegmentationAdded } from './events/triggerSegmentationAdded';
 import { triggerAnnotationsAdded } from '../annotation/helpers/state';
+import { selectInitialSegmentations } from '../../display/evaluation';
 import { initialEye } from '../../display/settings';
 import { collection, guard, segmentationEntry } from '../records';
 import { validateMask } from '../segmentationStore';
@@ -54,6 +55,7 @@ export function addSegmentations(
       initialEye(segmentationEntry(input.segmentationId), input.visible);
     registerContourSets(contours[i]);
   });
+  if (prepared.length) selectInitialSegmentations();
   if (!suppressEvents) {
     for (const { segmentationId } of prepared) {
       triggerSegmentationAdded(segmentationId);

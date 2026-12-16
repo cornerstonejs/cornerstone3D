@@ -2,7 +2,7 @@ import {
   displaySetRegistry,
   Enums,
   RenderingEngine,
-  volumeLoader,
+  cache,
   type PlanarViewport,
   type StreamingDynamicImageVolume,
 } from '@cornerstonejs/core';
@@ -40,7 +40,7 @@ setTitleAndDescription(
   'Compare cardiac MR phases and their masks in the original short axis and a perpendicular reconstruction. Scroll a column to change its slice in both rows.'
 );
 
-async function loadCine() {
+async function registerCine() {
   const imageIds = await loadDemoSeries({
     StudyInstanceUID: studyInstanceUID,
     SeriesInstanceUID: '2.25.39064897388109234498359872213285997187',
@@ -58,16 +58,19 @@ async function loadCine() {
         ? metaData.get('naturalized', id)?.TemporalPositionIdentifier
         : undefined)
   );
-  const volume = (await volumeLoader.createAndCacheVolume(volumeId, {
-    imageIds,
-  })) as StreamingDynamicImageVolume;
+  displaySetRegistry.add(displaySetId, { imageIds, volumeId });
+}
+
+// Mounting the views starts streaming. Wait for the entire cycle only for
+// gap-free playback and for the SEG references, never to select a phase.
+async function waitForCycle() {
+  const volume = cache.getVolume(volumeId) as StreamingDynamicImageVolume;
+  const { imageIds } = volume;
 
   if (volume.numDimensionGroups !== 30 || volume.dimensions[2] !== 11) {
     throw new Error('Expected 30 dimension groups of 11 slices each.');
   }
 
-  // Cache the complete cycle before starting playback.
-  content.textContent = `Loading ${imageIds.length} images…`;
   await new Promise<void>((resolve, reject) => {
     volume.load((result) => {
       const { framesLoaded } = result as { framesLoaded: number };
@@ -80,7 +83,6 @@ async function loadCine() {
       }
     });
   });
-  displaySetRegistry.add(displaySetId, { imageIds, volumeId });
   return volume;
 }
 
@@ -330,7 +332,7 @@ function addControls(
 
 async function run() {
   await initDemo({ dicomImageLoader: { maxWebWorkers: 4 } });
-  const volume = await loadCine();
+  await registerCine();
   const engine = new RenderingEngine('cine-comparison');
   content.textContent = '';
   content.style.display = 'grid';
@@ -358,14 +360,18 @@ async function run() {
     views.map(async (viewport, i) => {
       const orientation = initialPlanes[i % 2];
       await viewport.setDisplaySets({ displaySetId, options: { orientation } });
+      viewport.setViewState({
+        dimensionGroupNumber: initialGroups[Math.floor(i / 2)],
+      });
       // Use the same window across all slices and cardiac phases.
       viewport.setDisplaySetAppearance(displaySetId, {
         voiRange: { lower: -50, upper: 534 },
       });
     })
   );
-  addControls(views, volume);
   window.addEventListener('resize', () => engine.resize(true, true));
+  const volume = await waitForCycle();
+  addControls(views, volume);
   const credit = document.createElement('p');
   credit.innerHTML =
     'Contains data from <a href="https://doi.org/10.25740/xt223hz2438">Human MRI Data to Quantify Cardiac Performance</a> (Cardiac Magnetic Research Group). Modified data and automatic TotalSegmentator masks under <a href="https://opendatacommons.org/licenses/odbl/1-0/">ODbL 1.0</a>. Unreviewed masks for demonstration only.';

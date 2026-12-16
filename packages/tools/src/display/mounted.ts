@@ -8,6 +8,7 @@ import type { SegmentationRepresentation } from '../types/SegmentationStateTypes
 type Mount = {
   current: SegmentationRepresentation[];
   cleanup: Set<() => void>;
+  pending?: Set<() => void>;
   refresh?: () => void;
   reconcile: () => void;
   dispose: () => void;

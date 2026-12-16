@@ -1,5 +1,6 @@
 import { vec3 } from 'gl-matrix';
 import cache from '../../../cache/cache';
+import { DYNAMIC_VOLUME_LOADER_SCHEME } from '../../../loaders/cornerstoneStreamingDynamicImageVolumeLoader';
 import { getVolumeTextureDataType } from '../../../cache/volumeDataType';
 import { BlendModes, OrientationAxis, RenderBackends } from '../../../enums';
 import { PlanarRenderModeId } from './planarRenderModeIds';
@@ -1038,7 +1039,7 @@ function supportsVolumeRendering(
  * - the appearance asks for a slab (`slabThickness`), which only a volume
  *   draws;
  * - its volume (the volume id of the mount, else of the descriptor) is a
- *   dynamic (4D) volume of the cache: on the frame path it would show the
+ *   dynamic (4D) volume or names the dynamic loader: on the frame path it would show the
  *   images of every dimension group one after the other, where an
  *   application that mounts a 4D display set wants the dimension group of a
  *   volume, as 5.x `setVolumes` showed it;
@@ -1069,8 +1070,8 @@ function isVolumeBackedDataSet(
 }
 
 /**
- * Whether the volume that the volume id of the mount options, else of the
- * data set, names is a dynamic (4D) volume of the cache.
+ * A cold mount must make the same choice as a second pane that finds
+ * the dynamic data in cache. A plain list of images stays a list.
  */
 function hasDynamicVolume(
   dataSet: PlanarDisplaySetDescriptor,
@@ -1078,7 +1079,9 @@ function hasDynamicVolume(
 ): boolean {
   const volumeId = options.volumeId || dataSet.volumeId;
 
-  return Boolean(
-    volumeId && cache.getVolume(toCacheVolumeId(volumeId))?.isDynamicVolume?.()
-  );
+  if (!volumeId) return false;
+  const volume = cache.getVolume(toCacheVolumeId(volumeId));
+  return volume
+    ? !!volume.isDynamicVolume?.()
+    : volumeId.startsWith(DYNAMIC_VOLUME_LOADER_SCHEME + ':');
 }

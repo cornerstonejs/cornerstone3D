@@ -1,4 +1,5 @@
 import { vec3 } from 'gl-matrix';
+import VoxelStatistics from '../enums/VoxelStatistics';
 import type { ICamera, IImageVolume, Point2, Point3 } from '../types';
 import getEffectiveSpacingAlongDirection from './getEffectiveSpacingAlongDirection';
 import transformIndexToWorld from './transformIndexToWorld';
@@ -230,7 +231,7 @@ function getPlaneVolumeIntersectionPoints(
  * slice. The view may be rotated in its own plane, the slice does not follow.
  */
 function getAxisSliceGeometry(
-  volume: SliceVolume,
+  volume: IImageVolume,
   focalPoint: Point3,
   viewPlaneNormal: Point3,
   sliceAxis: number,
@@ -242,9 +243,13 @@ function getAxisSliceGeometry(
     imageData,
     focalPoint
   );
-  const sliceIndex = Math.floor(
-    continuousIndex[sliceAxis] + 0.5 - SLICE_INDEX_EPSILON
-  );
+  // Labelmaps resolve a midpoint in grid order just like the picker. Keep
+  // the nearest-neighbor convention for image intensities and slab samples.
+  const sliceIndex =
+    snapToSlice &&
+    volume.reductionStatistic === VoxelStatistics.ForegroundMajority
+      ? Math.round(continuousIndex[sliceAxis])
+      : Math.floor(continuousIndex[sliceAxis] + 0.5 - SLICE_INDEX_EPSILON);
 
   if (sliceIndex < 0 || sliceIndex >= dimensions[sliceAxis]) {
     return;

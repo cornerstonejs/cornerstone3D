@@ -3,7 +3,11 @@ import type { VolumeViewport3D } from '@cornerstonejs/core';
 import SegmentationRepresentations from '../../../enums/SegmentationRepresentations';
 import { getSurfaceRepresentationUID } from '../../../stateManagement/segmentation/helpers/getSegmentationActor';
 import { resetViewportCamera } from '../../../utilities/setViewportCamera';
-import { generatedSurfaceGroup } from '../../../stateManagement/segmentation/generatedSurfaces';
+import { mountOf } from '../../../display/mounted';
+import { describe } from '../../../display/evaluation';
+import { scopeContext } from '../../../display/scope';
+import { segmentationEntry } from '../../../stateManagement/records';
+import { generatedSurfaceMount } from '../../../stateManagement/segmentation/generatedSurfaces';
 
 // An intersection follows the mesh mounted on the 3D actor until its
 // replacement is ready. Retiring the conversion must not erase the outline
@@ -71,16 +75,52 @@ async function addOrUpdateSurfaceDisplaySet(
   }
   // Mount the replacement before retiring the old actor. An empty 3D
   // viewport would fit the camera to the next mesh, losing the user's view.
-  await viewport.addDisplaySet(geometryId, {
-    role: 'overlay',
-    segmentationOverlay: {
-      kind: 'segmentation',
-      segmentationId,
-      representationUID,
-    },
-    appearance,
-  });
-  if (viewport.isDestroyed) return;
+  // Removing the display set also cancels its queued add, even before
+  // the data provider has started. Keep the previous actor until success.
+  const mount = mountOf(viewport);
+  const owner = segmentationEntry(segmentationId);
+  const request = generatedSurfaceMount(segmentationId, geometryId);
+  let cancelled = false;
+  const cancel = () => {
+    if (cancelled) return;
+    cancelled = true;
+    if (!viewport.isDestroyed) viewport.removeDisplaySet(geometryId);
+  };
+  const check = () => {
+    if (cancelled || !owner || !mount || viewport.isDestroyed) return;
+    const live =
+      owner === segmentationEntry(segmentationId) && mount === mountOf(viewport)
+        ? describe(scopeContext(viewport), owner)
+        : undefined;
+    if (
+      !live?.visible ||
+      live.representation !== SegmentationRepresentations.Surface ||
+      (request && !request.matchesPhase(viewport))
+    )
+      cancel();
+  };
+  request?.signal.addEventListener('abort', cancel);
+  mount?.pending?.add(check);
+  mount?.cleanup.add(cancel);
+  try {
+    check();
+    if (cancelled) return;
+    await viewport.addDisplaySet(geometryId, {
+      role: 'overlay',
+      segmentationOverlay: {
+        kind: 'segmentation',
+        segmentationId,
+        representationUID,
+      },
+      appearance,
+    });
+    check();
+  } finally {
+    request?.signal.removeEventListener('abort', cancel);
+    mount?.pending?.delete(check);
+    mount?.cleanup.delete(cancel);
+  }
+  if (viewport.isDestroyed || cancelled) return;
   const entry = viewport
     .getActors()
     .find((item) => item.referencedId === geometryId);
@@ -88,10 +128,10 @@ async function addOrUpdateSurfaceDisplaySet(
   mounted.set(entry.actor, {
     segmentationId,
     surface,
-    group: generatedSurfaceGroup(segmentationId, geometryId),
+    group: request?.group,
   });
   if (previous?.referencedId) viewport.removeDisplaySet(previous.referencedId);
-  else resetViewportCamera(viewport);
+  else resetViewportCamera(viewport, { resetDimensionGroup: false });
 }
 
 /** Remove just this viewport's surface bindings. */

@@ -19,6 +19,7 @@ import { display, releaseDisplay, resetDisplay } from '../src/display';
 import { advanceMask, prepareMask } from '../src/display/maskPreview';
 import { setPointerHeld } from '../src/eventListeners/pointerState';
 import { installInteractionHistory } from '../src/eventListeners/interactionHistory';
+import { createLabelmapMemo as createPaintMemo } from '../src/utilities/segmentation/createLabelmapMemo';
 import {
   LabelmapDraft,
   draftFor,
@@ -312,6 +313,28 @@ describe('undo order of a preview', () => {
       { viewport, target, imageId, pixels },
       new Map([[1, 2]])
     );
+  it('preserves a later manual change across a shared preview, acceptance and replay', () => {
+    draw(target, 1, 2);
+    draw(target, 2, 0);
+    const manual = createPaintMemo('mask', pixels);
+    manual.voxelManager.setAtIndex(1, 1);
+    expect(manual.commitMemo()).toBe(true);
+    history.push(manual);
+    expect(view()).toEqual([1, 1, 0, 255]);
+    expect(history.undo()).toBe(true);
+    expect(view()).toEqual([1, 2, 0, 255]);
+    expect(history.redo()).toBe(true);
+    expect(view()).toEqual([1, 1, 0, 255]);
+    expect(segmentation.getPreview(peer).accept()).toBe(true);
+    expect([...original]).toEqual([1, 1, 0, 255]);
+    expect(history.undo()).toBe(true);
+    expect([...original]).toEqual([1, 1, 2, 255]);
+    expect(view()).toEqual([1, 1, 0, 255]);
+    expect(segmentation.getPreview(viewport).reject()).toBe(true);
+    expect(history.undo()).toBe(true);
+    expect([...original]).toEqual([1, 0, 2, 255]);
+  });
+
   it('cancels an older background fill before a newer stroke and drops the preview on the second Escape', () => {
     const cancel = jest.fn();
     trackInteraction({ viewport, entry: getEntry(target), cancel });

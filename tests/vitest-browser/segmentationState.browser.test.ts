@@ -382,9 +382,9 @@ describe('segmentationState', () => {
 
     const { segmentationId, labelmapImageIds } =
       await createLabelmapSegmentation(ctx, 'vitest-seg-paint');
-    cornerstoneTools.context
-      .forViewport(ctx.viewport)
-      .configure({ activeSegmentationId: segmentationId });
+    expect(
+      cornerstoneTools.context.forViewport(ctx.viewport).activeSegmentationId
+    ).toBe(segmentationId);
 
     activateBrushInstance(ctx, BRUSH_INSTANCE);
     setBrushRadius(ctx, PRIMARY_PAINT_RADIUS_MM);
@@ -601,7 +601,7 @@ describe('segmentationState', () => {
     expect(segment2CountAfterErase).toBe(segment2CountBeforeErase);
   });
 
-  test('a brush needs an explicit target and never redirects a stroke to another mask', async () => {
+  test('a brush starts on the only eligible segmentation and never redirects a stroke', async () => {
     const ctx = await setupSegmentationHarness();
     active = ctx;
 
@@ -609,6 +609,8 @@ describe('segmentationState', () => {
     const seg2 = await createLabelmapSegmentation(ctx, 'vitest-seg-active-2');
 
     const view = cornerstoneTools.context.forViewport(ctx.viewport);
+    expect(view.activeSegmentationId).toBe(seg1.segmentationId);
+    view.configure({ activeSegmentationId: undefined });
     expect(view.activeSegmentationId).toBeUndefined();
 
     activateBrushInstance(ctx, BRUSH_INSTANCE);
@@ -620,7 +622,7 @@ describe('segmentationState', () => {
       const image = getLabelmapImage(mask.labelmapImageIds[0]);
       expect(countVoxelsMatching(image, (v) => v !== 0)).toBe(0);
     }
-    // Choose the first mask before painting.
+    // Only an explicit selection can resume painting after a clear.
     cornerstoneTools.context
       .forViewport(ctx.viewport)
       .configure({ activeSegmentationId: seg1.segmentationId });

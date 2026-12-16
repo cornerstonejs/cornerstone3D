@@ -111,6 +111,14 @@ export class VtkFrameRenderPath
       excludeFromFidelity: isSegmentationOverlayData(payload, options),
       mapper,
       imageData,
+      sliceSourceGrid: payload.useWorldCoordinateImageData
+        ? (
+            imageData.get('sliceSourceGrid') as Pick<
+              PlanarVtkFrameRendering,
+              'sliceSourceGrid'
+            >
+          )?.sliceSourceGrid
+        : undefined,
       newImageData: true,
       useWorldCoordinateImageData: payload.useWorldCoordinateImageData,
       currentImageIdIndex: payload.initialImageIdIndex ?? 0,

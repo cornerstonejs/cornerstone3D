@@ -101,17 +101,22 @@ function allocationFailed(gl, created) {
   return typeof gl.getError === 'function' && gl.getError() !== gl.NO_ERROR;
 }
 
-/**
- * Converts the input data array to the specified data type
- * @param {TypedArray} data - The source data array
- * @param {string} targetDataType - The target data type to convert to
- * @returns {TypedArray} The converted data array
- */
-function convertDataType(data, targetDataType) {
-  const Constructor = getConstructorFromType(targetDataType);
-  const convertedData = new Constructor(data.length);
-  convertedData.set(data);
-  return convertedData;
+// WebGL consumes texSubImage3D's input before it returns. Reuse one slice
+// for a fill, even when every decoded CT frame needs widening. Nothing is
+// retained on the texture or shared between render calls.
+function sliceConverter(dataType) {
+  let buffer;
+  return (data) => {
+    if (data.constructor.name === dataType) {
+      return data;
+    }
+    if (buffer?.length !== data.length) {
+      const Constructor = getConstructorFromType(dataType, false);
+      buffer = new Constructor(data.length);
+    }
+    buffer.set(data);
+    return buffer;
+  };
 }
 
 /**
@@ -846,6 +851,7 @@ function vtkStreamingOpenGLTexture(publicAPI, model) {
    */
   function updateTextureFromComposite(volume) {
     const dataType = model.inputDataType ?? volume.dataType;
+    const uploadSlice = sliceConverter(dataType);
     const { grid } = model;
     const [width, height, depth] = grid.dimensions;
     // The slab must hold the type that the texture declares, because the upload
@@ -940,11 +946,9 @@ function vtkStreamingOpenGLTexture(publicAPI, model) {
         continue;
       }
 
-      if (dataType !== data.constructor.name) {
-        data = convertDataType(data, dataType);
-      }
-
-      const [pixData] = publicAPI.updateArrayDataTypeForGL(dataType, [data]);
+      const [pixData] = publicAPI.updateArrayDataTypeForGL(dataType, [
+        uploadSlice(data),
+      ]);
 
       publicAPI.bind();
 
@@ -1027,6 +1031,7 @@ function vtkStreamingOpenGLTexture(publicAPI, model) {
   function updateTextureImagesUsingVoxelManager() {
     const volume = cache.getVolume(model.volumeId);
     const dataType = model.inputDataType ?? volume.dataType;
+    const uploadSlice = sliceConverter(dataType);
     const imageIds = model.dimensionGroupNumber
       ? volume.getDimensionGroupImageIds(model.dimensionGroupNumber)
       : volume.imageIds;
@@ -1071,11 +1076,9 @@ function vtkStreamingOpenGLTexture(publicAPI, model) {
           }
         }
 
-        if (dataType !== data.constructor.name) {
-          data = convertDataType(data, dataType);
-        }
-
-        const [pixData] = publicAPI.updateArrayDataTypeForGL(dataType, [data]);
+        const [pixData] = publicAPI.updateArrayDataTypeForGL(dataType, [
+          uploadSlice(data),
+        ]);
 
         // Bind the texture
         publicAPI.bind();
@@ -1117,6 +1120,7 @@ function vtkStreamingOpenGLTexture(publicAPI, model) {
   function updateDynamicVolumeTexture() {
     const volume = cache.getVolume(model.volumeId);
     const dataType = model.inputDataType ?? volume.dataType;
+    const uploadSlice = sliceConverter(dataType);
 
     // loop over imageIds of the dimension group of this texture and update it
     const imageIds = model.dimensionGroupNumber
@@ -1148,11 +1152,9 @@ function vtkStreamingOpenGLTexture(publicAPI, model) {
 
       const gl = model.context;
 
-      if (dataType !== data.constructor.name) {
-        data = convertDataType(data, dataType);
-      }
-
-      const [pixData] = publicAPI.updateArrayDataTypeForGL(dataType, [data]);
+      const [pixData] = publicAPI.updateArrayDataTypeForGL(dataType, [
+        uploadSlice(data),
+      ]);
 
       // Bind the texture
       publicAPI.bind();
@@ -1289,7 +1291,7 @@ function vtkStreamingOpenGLTexture(publicAPI, model) {
     model.height ??= height;
     model.depth ??= depth;
     model.inputNumComps ??= numberOfComponents;
-    model.inputDataType ??= dataType;
+    model.inputDataType = dataType;
   };
 
   publicAPI.getTextureParameters = () => ({

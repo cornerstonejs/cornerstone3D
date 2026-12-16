@@ -14,6 +14,25 @@ export function draftPixels(pixels: Pixels) {
   return layers.get(pixels)?.logical ?? pixels;
 }
 
+/** A later committed stroke takes precedence over pending paint and erase.
+ * Save only the intersections with existing previews, never a copy of the
+ * pending mask. A rejected draft can be collected even while this edit
+ * stays in history. Undo only re-exposes the strokes that were pending then. */
+export function coverPendingVoxels(pixels: Pixels, writes: Pixels) {
+  return layers.get(pixels)?.cover(writes);
+}
+
+function coverageStep(
+  covered: { draft: WeakRef<DraftProjection>; indices: number[] }[]
+) {
+  const set = (cover: boolean) => {
+    for (const { draft, indices } of covered)
+      draft.deref()?.cover(indices, cover);
+  };
+  set(true);
+  return { undo: () => set(false), redo: () => set(true) };
+}
+
 /** One render buffer per sampler, shared by all brush strokes and predictions.
  * A stack and a volume may address the same pixels at different offsets. */
 class Layer {
@@ -81,13 +100,17 @@ class Layer {
             const { draft, offset } = this.single;
             if (
               draft.changes instanceof MaskDelta &&
+              !draft.hasCover &&
               !draft.backgroundOnly &&
               !(render && draft.color)
             ) {
               draft.changes.project(values, offset);
             } else {
               this.visit(this.single, (index, value) => {
-                if (!draft.backgroundOnly || !data[index])
+                if (
+                  !draft.covered(index + offset) &&
+                  (!draft.backgroundOnly || !data[index])
+                )
                   values[index] =
                     render && value === draft.color?.label
                       ? draft.color.key
@@ -138,7 +161,10 @@ class Layer {
   }
 
   private sourceAt(index: number) {
-    if (this.single) return this.single;
+    if (this.single) {
+      const { draft, offset } = this.single;
+      return draft.covered(index + offset) ? undefined : this.single;
+    }
     let winner = this.top.get(index);
     if (this.masks) {
       for (const mask of this.masks) {
@@ -149,7 +175,20 @@ class Layer {
           winner = mask;
       }
     }
-    return winner;
+    if (winner && !winner.draft.covered(index + winner.offset)) return winner;
+  }
+
+  cover(writes: Pixels) {
+    const covered = [];
+    for (const { draft, offset } of this.sources) {
+      const indices: number[] = [];
+      writes.forEach(({ index }) => {
+        const i = index + offset;
+        if (draft.changes.has(i) && !draft.covered(i)) indices.push(i);
+      });
+      if (indices.length) covered.push({ draft: new WeakRef(draft), indices });
+    }
+    if (covered.length) return coverageStep(covered);
   }
 
   private index(source: Source) {
@@ -218,6 +257,23 @@ export class DraftProjection {
   readonly order = ++nextOrder;
   color?: { key: number; label: number };
   backgroundOnly = false;
+  private manual?: Set<number>;
+
+  get hasCover() {
+    return !!this.manual?.size;
+  }
+
+  covered(index: number) {
+    return this.manual?.has(index);
+  }
+
+  cover(indices: number[], cover: boolean) {
+    this.manual ??= new Set();
+    for (const i of indices) {
+      if (cover) this.manual.add(i);
+      else this.manual.delete(i);
+    }
+  }
 
   above(other: DraftProjection) {
     if (this.backgroundOnly !== other.backgroundOnly)
@@ -254,7 +310,7 @@ export class DraftProjection {
   }
 
   isSoleWriter() {
-    return layers.get(this.pixels)?.isSoleWriter(this) ?? false;
+    return !this.hasCover && !!layers.get(this.pixels)?.isSoleWriter(this);
   }
 
   owns(index: number) {
@@ -313,9 +369,13 @@ export class DraftProjection {
   }
 
   flush() {
-    if (!this.dirty.size || !this.volume?.imageData) return;
-    for (const z of this.dirty) this.volume.markFrameTexturesDirty(z);
-    this.volume.imageData.modified();
+    if (!this.dirty.size) return;
+    // The volume can be evicted before the segmentation releases its draft.
+    const imageData = this.volume?.imageData;
+    if (imageData && !imageData.isDeleted?.()) {
+      for (const z of this.dirty) this.volume.markFrameTexturesDirty(z);
+      imageData.modified();
+    }
     this.dirty.clear();
   }
 

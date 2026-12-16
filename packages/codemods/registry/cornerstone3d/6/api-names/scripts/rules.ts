@@ -591,7 +591,7 @@ export function pathOf(
  * Returns the path of the module of a nested type in a package: `Types` for
  * `Types.X`, `Types.EventTypes` for `cs.Types.EventTypes.X`, or undefined.
  */
-function typeModulePath(
+export function typeModulePath(
   module: Node | null | undefined,
   packageName: string
 ): string | undefined {
@@ -1215,7 +1215,11 @@ function reportUnboundAccess(
   const path = unboundPath(node.field('object'));
   const rule = path ? ruleAt(rules, path, name) : undefined;
 
-  if (!rule || !path) {
+  if (
+    !rule ||
+    !path ||
+    (rule.namespace === 'display' && rule.package === '@cornerstonejs/tools')
+  ) {
     return;
   }
 

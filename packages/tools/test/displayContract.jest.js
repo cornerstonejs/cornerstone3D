@@ -827,6 +827,81 @@ it('retains independent segment history through bulk annotation release, and vic
 });
 
 it.each([true, false])(
+  'keeps every direct lock in one undo step, parent first %s',
+  (parentFirst) => {
+    addMask();
+    const parent = segmentation.get('liver');
+    const child = parent.segment(2);
+    const both = parentFirst ? [parent, child] : [child, parent];
+    const lock = () =>
+      batch(() => both.forEach((item) => item.lock()), { viewport: axial });
+    history.clear();
+    setReadOnly(area, true);
+    expect(lock()).toMatchObject({ ok: false, reason: 'readOnly' });
+    expect(parent.isLocked).toBe(false);
+    expect(history.canUndo).toBe(false);
+    setReadOnly(area, false);
+    expect(lock()).toEqual({ ok: true, changed: true });
+    expect(history.undo()).toBe(true);
+    expect(child.isLocked).toBe(false);
+    expect(parent.isLocked).toBe(false);
+    expect(history.canUndo).toBe(false);
+    expect(history.redo()).toBe(true);
+    expect(parent.isLocked).toBe(true);
+    expect(parent.unlock()).toBe(true);
+    expect(child.isLocked).toBe(true);
+    expect(parent.segment(1).isLocked).toBe(false);
+    expect(left.check('paint', area)).toMatchObject({ reason: 'locked' });
+  }
+);
+
+it('honors an explicit annotation lock while leaving siblings inherited', () => {
+  store.addAnnotation(record('a'));
+  store.addAnnotation(record('b'));
+  const parent = collections.get('default'),
+    item = annotation.get('a');
+  expect(() =>
+    batch(() => {
+      parent.lock();
+      item.unlock();
+    })
+  ).toThrow(/Conflicting/);
+  expect(parent.isLocked).toBe(false);
+  batch(() => {
+    parent.lock();
+    item.lock();
+  });
+  expect(annotation.get('b').isLocked).toBe(true);
+  parent.unlock();
+  expect(item.isLocked).toBe(true);
+  expect(annotation.get('b').isLocked).toBe(false);
+});
+
+it('rejects asynchronous batches but cannot recall work scheduled outside them', async () => {
+  store.addAnnotation(record('a'));
+  const item = annotation.get('a');
+  const work = jest.fn();
+  expect(() =>
+    batch(async () => {
+      work();
+    })
+  ).toThrow(/synchronous/);
+  expect(work).not.toHaveBeenCalled();
+  let later;
+  expect(() =>
+    batch(() => {
+      item.lock();
+      later = Promise.resolve().then(() => item.display.setVisible(false));
+      return later;
+    })
+  ).toThrow(/synchronous/);
+  expect(item.isLocked).toBe(false);
+  expect(item.display.visible).toBe(true);
+  await later;
+  expect(item.display.visible).toBe(false);
+});
+
+it.each([true, false])(
   'checks every explicit unlock against staged parent access, parent first %s',
   (parentFirst) => {
     addMask();

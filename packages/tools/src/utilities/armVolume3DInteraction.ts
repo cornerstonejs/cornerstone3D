@@ -1,4 +1,5 @@
 import { getEnabledElement, utilities } from '@cornerstonejs/core';
+import { Events } from '../enums';
 
 const { beginVolume3DInteraction, endVolume3DInteraction } = utilities;
 
@@ -25,11 +26,17 @@ export default function armVolume3DInteraction(
     document.removeEventListener('mouseup', cleanup);
     document.removeEventListener('touchend', cleanup);
     document.removeEventListener('touchcancel', cleanup);
+    element.removeEventListener(Events.MOUSE_UP, cleanup);
+    element.removeEventListener(Events.MOUSE_CLICK, cleanup);
     if (endVolume3DInteraction(viewport) && !viewport.isDestroyed) {
       viewport.render();
     }
   };
 
+  // Double-click detection can deliver MOUSE_DOWN after native mouseup.
+  // The matching tool event still ends that interaction on this element.
+  element.addEventListener(Events.MOUSE_UP, cleanup, { once: true });
+  element.addEventListener(Events.MOUSE_CLICK, cleanup, { once: true });
   document.addEventListener('mouseup', cleanup, { once: true });
   document.addEventListener('touchend', cleanup, { once: true });
   document.addEventListener('touchcancel', cleanup, { once: true });

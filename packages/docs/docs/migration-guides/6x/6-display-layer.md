@@ -72,8 +72,11 @@ source rule alone cannot align different frames, transform an image or put
 an off-slice drawing onto the current slice. All configured source rules
 must match **one** layer in a fusion pane.
 
-Use the PET pane to compare measurements across display sets while
-retaining the phase check.
+To compare CT measurements on a PET pane, remove the display set rule
+on that pane and retain the phase check. If a measurement identifies its
+plane in world coordinates, the receiving pane checks that plane against
+its current slice. The two grids may have different spacing or slice
+order. An image-only reference still has to match its image.
 
 ```ts
 right.configure({
@@ -111,8 +114,9 @@ frame before it can be shown. Changing the UID alone does not align points.
 
 ### Keep phases 10 and 20 independent
 
-Use a loaded dynamic volume with at least 20 groups. Group numbers start
-at 1. Both panes can show the same volume.
+Open the same dynamic volume with at least 20 groups in both panes.
+Use the [dynamic volume scheme](./2-rendering-changes.md#the-dimension-group-of-a-dynamic-volume)
+to group the frames on the first mount. Group numbers start at 1.
 
 ```ts
 leftViewport.setViewState({ dimensionGroupNumber: 10 });
@@ -285,15 +289,23 @@ left.configure({ collections: { alice: 'edit', bob: 'edit' }, drawTo: 'alice' })
 ## Add the data once
 
 A compatible viewport shows registered segmentations automatically.
-**Select an edit target explicitly**, even when only one segmentation is
-available. The active segmentation belongs to the viewport. The segment
-index belongs to the segmentation. Two viewports editing the same mask
-share that index. To clear the target, pass
-`{ activeSegmentationId: undefined }`. Omitting the key keeps the choice.
-An unavailable target never redirects a brush stroke to another mask.
-When migrating a brush tool, choose the target in **each editable pane**
-after adding the segmentation. The codemod cannot infer that choice.
-Listen for `CHANGE_REFUSED` to explain a missing target to the user.
+A pane initially selects its **only eligible segmentation**, even if it
+has several segments. The active segment index belongs to the segmentation.
+Two viewports editing the same mask share that index.
+
+- Add A, then B. A remains selected.
+- Add A and B together. Choose the brush target in each editable pane.
+  Closing an eye leaves both candidates in the list.
+- Hide the selected A. A stays selected and painting is blocked.
+  Showing A makes it available again if editing is allowed.
+
+To clear the target, pass `{ activeSegmentationId: undefined }`.
+Omitting the key in `configure` keeps the choice. A saved layout preserves
+an explicit clear, even after JSON serialization. A layout saved before
+the first mask arrives still allows the initial selection.
+An unavailable target never redirects
+a stroke to another mask. Listen for `CHANGE_REFUSED` to explain a
+missing target to the user.
 
 ```ts
 left.configure({ activeSegmentationId: 'liver' });
@@ -312,7 +324,11 @@ check the phase, edit permissions, target grid and affected segments.
 The renderer can reslice those pixels in another plane. A change of
 texture mode, slab depth or rendering backend does not change the edit
 target. A segment picker uses visible candidates in the originating
-viewport. The brush still respects locks on the data it would overwrite.
+viewport. If the first hit is hidden, the picker continues through the
+overlapping layers of that segmentation. A visible locked hit can be
+identified. When no visible segment matches, the selection stays put.
+A data lookup without a viewport ignores the eyes. A brush still respects
+locks on the data it would overwrite.
 
 Use a CSS color name, hex, RGB or HSL string, or a numeric RGB or RGBA
 array with channels from 0 to 255. Use `leftLesion.getColor()` for a
@@ -339,9 +355,12 @@ After a mask edit, preview acceptance, undo or redo, Cornerstone rebuilds
 the affected mesh the next time a viewport needs it. You can close the
 last 3D pane, keep editing and reopen it with the same
 `setRepresentation('Surface')` call. Viewports showing the same group
-share the conversion. Hiding a segment, changing its color or rejecting
-a preview keeps the existing mesh. Surfaces you supplied independently
-and stored contours remain yours to update.
+share the conversion. Switching from group 10 to 20 and back can reuse
+both meshes. Painting on group 10 invalidates its mesh alone. For a
+contour segmentation the contours remain the source even when a derived
+labelmap exists. Hiding a segment, changing its color or rejecting a
+preview keeps the existing mesh. You remain responsible for updating
+independently supplied surfaces.
 
 ```ts
 left.setDefaultStyle('Labelmap', {
@@ -382,6 +401,9 @@ arguments can select more voxels than in 5.x. For source values 99, 100,
 101, 299, 300 and 301, a range of 100–300 used to select only 101 and 299.
 It now selects 100, 101, 299 and 300. Use 100–100 to select only 100.
 
+The limits are compared at the precision of the source pixels. In a
+Float32 image, a range of 0.1–0.3 includes the stored Float32 values for
+both endpoints. The adjacent values outside this range remain excluded.
 Threshold brushes and previews use the same inclusive comparison. The
 brush still reads the nearest source voxel. On different grids, volume
 and rectangle thresholds still test any overlapping voxel by default or
@@ -579,6 +601,8 @@ that field. An open child eye cannot bypass a closed parent or scope.
 Use `resetDefaultStyle` to remove a default for **one tool or representation**.
 The viewport inherits the application value again, including future changes.
 Omit the field to remove every default for that target at that level.
+For the application, `'*'` addresses the general annotation defaults.
+Each named tool keeps its own settings until you reset it by name.
 
 ```ts
 left.setDefaultStyle({ toolName: 'Length' }, { lineWidth: 5, lineDash: '2,5' });
@@ -590,6 +614,10 @@ left.resetDefaultStyle({ toolName: 'Length' }); // Also inherit width.
 
 // Remove application defaults for these fields in every inheriting pane.
 annotation.resetDefaultStyle('Length', 'lineDash');
+annotation.setDefaultStyle({ lineWidth: 2 });
+annotation.setDefaultStyle('Length', { lineWidth: 5 });
+annotation.resetDefaultStyle('*'); // Length still has width 5.
+annotation.resetDefaultStyle('Length'); // Length now inherits again.
 segmentation.resetDefaultStyle('Labelmap', 'fillAlpha');
 ```
 
@@ -649,8 +677,11 @@ collections.get('alice')?.lock();
 
 A parent lock protects its children. Unlocking the parent preserves a
 child's own lock. Users cannot override inherited locks on the child.
-Each changed lock operation makes one history step. Use a synchronous
-`batch` for a selection and check its result.
+A batch that explicitly locks both a segmentation and one segment records
+both choices in one undo step, in either order. Later, unlocking just
+the segmentation leaves that segment locked. A conflict or a protected
+target prevents the entire batch. Use a synchronous `batch` for a
+selection and check its result.
 
 ```ts
 function lockSelection(uids: string[]) {
@@ -670,7 +701,19 @@ All choices are checked before the first write. The callback sees the
 starting state. A failed preflight leaves it unchanged. Put presentation
 changes in a separate batch. A presentation batch refreshes each affected
 display once and leaves undo history alone. Mixing domains, nesting,
-unsupported writes and async callbacks are errors. Do the async work first.
+unsupported writes and async callbacks are errors.
+
+Resolve inputs **before** entering the batch. A native async callback is
+refused before it starts. A regular function can schedule work and then
+return a promise. The batch rejects that return value, but a timer or a
+promise continuation can still write later, outside the batch.
+
+```ts
+async function lockAfterLoad(loadIds: () => Promise<string[]>) {
+  const ids = await loadIds();
+  lockSelection(ids); // The whole batch runs synchronously here.
+}
+```
 
 ### Protect an import or close it
 
@@ -735,6 +778,13 @@ rendering colors and never adds a synthetic segment to stored data. The selected
 and phase of the supplied viewport determine which preview you address.
 Stored pixels, measurements, exports and conversions see committed content.
 A preview can erase or paint a real segment numbered 255.
+
+The brush setting controls whether a stroke edits the preview. With
+preview disabled the stroke commits immediately, even with an AI result
+pending in the same phase. Reject or Escape keeps the committed stroke.
+Accept preserves the newer stroke where they overlap. Undo Accept restores
+the pending preview and leaves the stroke in place. The stroke has its
+own undo step. Enable brush preview to correct the pending result instead.
 
 ```ts
 async function previewSmoothing() {

@@ -1,4 +1,5 @@
 import { createVoxelReplay } from './voxelReplay';
+import { coverPendingVoxels } from '../../display/draftProjection';
 import type { Segmentation } from '../../types/SegmentationStateTypes';
 import {
   getEntry,
@@ -203,7 +204,7 @@ function commitMemo() {
     undoVoxelManager.modifiedSlices.add(key);
   }
   this.undoVoxelManager = undoVoxelManager;
-  const redoVoxelManager = VoxelManager.createRLEVolumeVoxelManager({
+  const redoVoxelManager = VoxelManager.createRLEVolumeVoxelManager<number>({
     dimensions: this.segmentationVoxelManager.dimensions,
   });
   this.redoVoxelManager = redoVoxelManager;
@@ -220,6 +221,8 @@ function commitMemo() {
     }
   });
   if (!indices.size && !hasSteps) return false;
+  const cover = coverPendingVoxels(segmentationVoxelManager, redoVoxelManager);
+  if (cover) (this.postSteps ??= []).push(cover);
   return finish(this, indices);
 }
 

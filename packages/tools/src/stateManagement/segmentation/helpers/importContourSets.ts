@@ -118,15 +118,18 @@ export function prepareContourSets(mask: Segmentation): Annotation[] {
       const points = item.points.map((p) => [...p] as Types.Point3);
       if (!points.length) continue;
       const viewPlaneNormal = contourNormal(points);
+      const parity = item.type === Enums.ContourType.CLOSEDPLANAR_XOR;
+      // The explicit reference on a coplanar outer ring is more reliable
+      // than a nearest-image guess for a small (possibly rounded) hole.
       const referencedImageId =
-        item.referencedImageId ?? closest(points[0], viewPlaneNormal);
+        item.referencedImageId ??
+        (parity ? undefined : closest(points[0], viewPlaneNormal));
       const dimensionGroupNumber =
         mask.source.dimensionGroupNumber ??
         utilities.getImageDimensionGroup(
           data.referencedImageIds,
           referencedImageId
         );
-      const parity = item.type === Enums.ContourType.CLOSEDPLANAR_XOR;
       if (encodings.has(segmentIndex) && encodings.get(segmentIndex) !== parity)
         throw new Error(
           'Cannot mix CLOSEDPLANAR_XOR with other contour types in the same ROI'
@@ -160,11 +163,56 @@ export function prepareContourSets(mask: Segmentation): Annotation[] {
     }
   }
   for (const rings of xor.values()) {
-    for (const group of xorPlanes(rings)) {
-      records.push(...combineCoplanarContours(group, 'xor'));
+    // The usual fully referenced import needs no geometric search across
+    // slices or phases. Still check plane membership within each image.
+    if (rings.every((ring) => ring.metadata.referencedImageId)) {
+      for (const frame of byReference(rings).values()) {
+        for (const plane of xorPlanes(frame)) {
+          records.push(...combineCoplanarContours(plane, 'xor'));
+        }
+      }
+      continue;
+    }
+    for (const plane of xorPlanes(rings)) {
+      const byImage = byReference(plane);
+      const unnamed = byImage.get(undefined);
+      if (unnamed && byImage.size <= 2) {
+        // Only infer a common source if there is at most one explicit
+        // reference. Coincident phases can have identical world geometry.
+        byImage.delete(undefined);
+        const first = plane[0];
+        const id =
+          byImage.keys().next().value ??
+          closest(
+            first.data.contour.polyline[0],
+            first.metadata.viewPlaneNormal
+          );
+        const group =
+          mask.source.dimensionGroupNumber ??
+          utilities.getImageDimensionGroup(data.referencedImageIds, id);
+        for (const item of unnamed) {
+          item.metadata.referencedImageId = id;
+          item.metadata.dimensionGroupNumber = group;
+        }
+        // Preserve largest-first order for the plane used in clipping.
+        byImage.set(id, plane);
+      }
+      for (const group of byImage.values()) {
+        records.push(...combineCoplanarContours(group, 'xor'));
+      }
     }
   }
   return records;
+}
+
+function byReference(rings: Annotation[]) {
+  const groups = new Map<string | undefined, Annotation[]>();
+  for (const ring of rings) {
+    const id = ring.metadata.referencedImageId;
+    if (!groups.has(id)) groups.set(id, []);
+    groups.get(id).push(ring);
+  }
+  return groups;
 }
 
 // RT coordinates rounded to hundredths of a millimetre give a small ring a
@@ -174,63 +222,54 @@ export function prepareContourSets(mask: Segmentation): Annotation[] {
 const RT_PLANE_TOLERANCE_MM = 0.01;
 
 function xorPlanes(rings: Annotation[]) {
-  const bySource = new Map<string, Annotation[]>();
-  for (const ring of rings) {
-    const { referencedImageId, dimensionGroupNumber } = ring.metadata;
-    const key = JSON.stringify([referencedImageId, dimensionGroupNumber]);
-    if (!bySource.has(key)) bySource.set(key, []);
-    bySource.get(key).push(ring);
-  }
   const result: Annotation[][] = [];
-  for (const source of bySource.values()) {
-    const planes: {
-      normal: Types.Point3;
-      offset: number;
-      rings: Annotation[];
-    }[] = [];
-    const ordered = source
-      .map((ring) => {
-        const points = ring.data.contour.polyline;
-        const extent = points.reduce(
-          (max, p) => Math.max(max, vec3.squaredDistance(points[0], p)),
-          0
-        );
-        return { ring, points, extent };
-      })
-      .sort((a, b) => b.extent - a.extent);
-    for (const { ring, points } of ordered) {
-      const normal = ring.metadata.viewPlaneNormal;
-      if (!normal) throw new Error('Expected coplanar contour points');
-      const fits = (n: Types.Point3, offset: number) =>
-        points.every(
-          (p) => Math.abs(vec3.dot(n, p) - offset) <= RT_PLANE_TOLERANCE_MM
-        );
-      const match = planes.find(
-        (plane) =>
-          Math.abs(vec3.dot(normal, plane.normal)) > 0.9999 &&
-          fits(plane.normal, plane.offset)
+  const planes: {
+    normal: Types.Point3;
+    offset: number;
+    rings: Annotation[];
+  }[] = [];
+  const ordered = rings
+    .map((ring) => {
+      const points = ring.data.contour.polyline;
+      const extent = points.reduce(
+        (max, p) => Math.max(max, vec3.squaredDistance(points[0], p)),
+        0
       );
-      if (match) {
-        match.rings.push(ring);
-        continue;
-      }
-      // A rounded vertex can be off the true plane in all three axes.
-      // Average the projections to anchor the plane at the ring centroid
-      // without widening the tolerance between distinct slices.
-      const offset =
-        points.reduce((sum, p) => sum + vec3.dot(normal, p), 0) / points.length;
-      if (!fits(normal, offset))
-        throw new Error('Expected coplanar contour points');
-      if (points.some((p) => Math.abs(vec3.dot(normal, p) - offset) > 0.001)) {
-        // These are the import's copies of the vertices, not the geometry.
-        for (const p of points) {
-          vec3.scaleAndAdd(p, p, normal, offset - vec3.dot(normal, p));
-        }
-      }
-      const group = [ring];
-      planes.push({ normal, offset, rings: group });
-      result.push(group);
+      return { ring, points, extent };
+    })
+    .sort((a, b) => b.extent - a.extent);
+  for (const { ring, points } of ordered) {
+    const normal = ring.metadata.viewPlaneNormal;
+    if (!normal) throw new Error('Expected coplanar contour points');
+    const fits = (n: Types.Point3, offset: number) =>
+      points.every(
+        (p) => Math.abs(vec3.dot(n, p) - offset) <= RT_PLANE_TOLERANCE_MM
+      );
+    const match = planes.find(
+      (plane) =>
+        Math.abs(vec3.dot(normal, plane.normal)) > 0.9999 &&
+        fits(plane.normal, plane.offset)
+    );
+    if (match) {
+      match.rings.push(ring);
+      continue;
     }
+    // A rounded vertex can be off the true plane in all three axes.
+    // Average the projections to anchor the plane at the ring centroid
+    // without widening the tolerance between distinct slices.
+    const offset =
+      points.reduce((sum, p) => sum + vec3.dot(normal, p), 0) / points.length;
+    if (!fits(normal, offset))
+      throw new Error('Expected coplanar contour points');
+    if (points.some((p) => Math.abs(vec3.dot(normal, p) - offset) > 0.001)) {
+      // These are the import's copies of the vertices, not the geometry.
+      for (const p of points) {
+        vec3.scaleAndAdd(p, p, normal, offset - vec3.dot(normal, p));
+      }
+    }
+    const group = [ring];
+    planes.push({ normal, offset, rings: group });
+    result.push(group);
   }
   return result;
 }

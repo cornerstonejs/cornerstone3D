@@ -54,14 +54,21 @@ export default {
     const threshold = configuration?.threshold;
     if (!threshold || !segmentIndex) return;
     const read = sourceAt(operationData);
+    const float32 =
+      operationData.imageVoxelManager?.getConstructor?.() === Float32Array;
     return (index: number) => {
       const value = read?.(index);
       if (value === undefined) return false;
       if (!threshold.range?.length) return !threshold.isDynamic;
-      const gray = Array.isArray(value)
-        ? vec3.length(value as Types.Point3)
-        : value;
-      return threshold.range[0] <= gray && gray <= threshold.range[1];
+      const [lower, upper] = threshold.range;
+      if (Array.isArray(value)) {
+        const gray = vec3.length(value as Types.Point3);
+        return lower <= gray && gray <= upper;
+      }
+      // A dynamic brush can update the limits between reads.
+      return float32
+        ? Math.fround(lower) <= value && value <= Math.fround(upper)
+        : lower <= value && value <= upper;
     };
   },
 };

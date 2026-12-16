@@ -20,13 +20,10 @@ export type {
 } from './PlanarRenderPathDecisionService';
 
 /**
- * The orientation that the view state of a new mount keeps. No orientation
- * is the acquisition. The name of the axis of the acquisition becomes
- * ACQUISITION when both show the same view: for a stack, which shows its
- * images in their own plane (no `imageVolume`), and for a volume whose
- * acquisition camera is the camera of the name. For a volume whose images
- * face another way the name stays, as the legacy volume viewport showed the
- * camera of the name whichever way the images faced.
+ * Orientation for computing the opening slice and the slice grid. Matching
+ * cameras may use acquired frames and honor an initial image index. Keep
+ * the requested orientation separately in view state so that a patient
+ * axis remains fixed when reused with a differently acquired series.
  */
 export function normalizePlanarOrientation(
   orientation: PlanarOrientation | undefined,

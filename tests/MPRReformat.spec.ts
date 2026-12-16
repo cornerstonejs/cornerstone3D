@@ -1,9 +1,11 @@
+import type { PlanarViewport } from '@cornerstonejs/core';
+import { expect } from '@playwright/test';
 import { test } from 'playwright-test-coverage';
 import {
   visitExample,
   checkForCanvasSnapshot,
   screenShotPaths,
-  simulateClicksOnElement,
+  getVisibleViewportCanvas,
 } from './utils/index';
 
 test.beforeEach(async ({ page }) => {
@@ -36,7 +38,7 @@ test.describe('MPR Reformat Visual Tests', () => {
   });
 
   test('should match screenshot after interaction', async ({ page }) => {
-    const firstCanvas = page.locator('.cornerstone-canvas').nth(0);
+    const firstCanvas = getVisibleViewportCanvas(page, 0);
 
     // Click the reformat button
     await page.click('button:has-text("Set orientation reformat")');
@@ -52,32 +54,27 @@ test.describe('MPR Reformat Visual Tests', () => {
       [0, 1, 2]
     );
 
-    // Perform some interaction (e.g., pan) - try to click on canvas
-    // Skip interaction on mobile browsers where canvas clicking is problematic
-    const userAgent = await page.evaluate(() => navigator.userAgent);
-    const isMobile = /Mobile|Android|iPhone|iPad/.test(userAgent);
-
-    if (!isMobile) {
-      try {
-        await simulateClicksOnElement({
-          locator: firstCanvas,
-          points: [
-            { x: 100, y: 100 },
-            { x: 200, y: 200 },
-          ],
-        });
-
-        // Wait for interaction to complete
-        await page.waitForTimeout(1000);
-      } catch (error) {
-        // If canvas interaction fails, just wait and continue
-        console.log('Canvas interaction failed, continuing with test');
-        await page.waitForTimeout(1000);
-      }
-    } else {
-      // On mobile, just wait without interaction
-      console.log('Skipping canvas interaction on mobile browser');
-      await page.waitForTimeout(1000);
+    // A crosshair move in the axial pane must change both linked planes.
+    // Click the canvas coordinates directly, even when an SVG line overlays it.
+    const linkedSlices = () =>
+      page.evaluate(() => {
+        const engine =
+          window.cornerstone.getRenderingEngine('myRenderingEngine');
+        return ['CT_SAGITTAL', 'CT_CORONAL'].map((id) =>
+          engine.getViewport<PlanarViewport>(id).getCurrentImageIdIndex()
+        );
+      });
+    await firstCanvas.scrollIntoViewIfNeeded();
+    const box = await firstCanvas.boundingBox();
+    if (!box) throw new Error('Axial canvas is not visible');
+    for (const offset of [100, 200]) {
+      const before = await linkedSlices();
+      await page.mouse.click(box.x + offset, box.y + offset);
+      await expect
+        .poll(async () =>
+          (await linkedSlices()).every((value, i) => value !== before[i])
+        )
+        .toBe(true);
     }
 
     // Verify the reformat is maintained after interaction

@@ -251,18 +251,20 @@ status of either application.
 
 | Input | Files changed | Manual / review sites | Syntax errors introduced | Type errors before → after | New diagnostics in changed files | New diagnostics with no report on that line |
 | --- | --- | --- | --- | --- | --- | --- |
-| 252 example files from Cornerstone3D 5.29.5 (`7a6af7983`) | 217 | 688 / 123 | 0 | 1,381 → 672 | 203 | 0 |
-| OHIF on 5.x (`18b95bc298`) | 37 | 561 / 55 | 0 | 9,656 → 9,507 | 29 | 3 |
+| 252 example files from Cornerstone3D 5.29.5 (`7a6af7983`) | 217 | 739 / 204 | 0 | 1,381 → 692 | 219 | 0 |
+| OHIF on 5.x (`18b95bc298`) | 35 | 573 / 59 | 0 | 9,654 → 9,509 | 29 | 0 |
 
-In the examples, 913 of 1,363 matches for six families of removed
-names disappeared (67%). This counts changes to source patterns. It cannot confirm that a
-feature works. On changed lines, five new example diagnostics and eight OHIF
-diagnostics corresponded to sites left for review. Changes also affected
-other lines. In OHIF, two calls needed a narrowed viewport type and one
-listener needed a typed event. Narrow with `instanceof PlanarViewport`
-where planar behavior is required. Read the detail of a display-set
-change from `Types.EventTypes.DisplaySetsChangedEvent`. Do not assume
-that a warning at a declaration will find every caller.
+In the examples, 897 of 1,363 matches for six families of removed
+names disappeared (65.8%). This count tracks source patterns. Test migrated
+features separately. All new type diagnostics in these two inputs had
+a migration report on the affected line. Five example diagnostics and
+eight OHIF diagnostics were on lines the runner changed. The rest
+appeared on other lines, including two calls to OHIF helpers that now
+need a narrower viewport type and a DOM listener that needs a typed
+event. Check for `instanceof PlanarViewport` before calling a planar
+helper. Read the detail of a display-set change from
+`Types.EventTypes.DisplaySetsChangedEvent`. Run the type checker in
+your application too. Imported helpers can have different requirements.
 
 To reproduce the checks, install this repository's dependencies and
 the OHIF checkout's dependencies, then run from `packages/codemods`.
@@ -1273,7 +1275,8 @@ See [Measurements, segmentations and viewport display](./6-display-layer.md)
 and the [tools API map](./3-api-map.md#display-measurement-and-segmentation-apis).
 
 - Use `context.forViewport(viewport)` for scope, access, panel lists and
-  manual selection. Obtain a new binding after replacing a viewport.
+  selection. A new pane selects a single eligible segmentation. Choose the
+  target when several arrive together. Obtain a new binding after replacing a viewport.
 - Register each segmentation once. Set a shared style or eye on
   `item.display` and a local override on `item.display.forViewport(viewport)`.
   An eligible mask can display without being selected. Select the target

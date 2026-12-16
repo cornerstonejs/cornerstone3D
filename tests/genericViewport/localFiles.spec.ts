@@ -1,3 +1,4 @@
+import { wheelOverCanvas } from '../utils/wheelOverCanvas';
 import { expect, test } from '@playwright/test';
 import { createExampleUrl, getVisibleViewportCanvas } from '../utils/index';
 import {
@@ -16,7 +17,7 @@ for (const example of ['local', 'localAdvanced', 'localCPU']) {
       await page.goto(createExampleUrl(example + '.html').href);
       const canvas = getVisibleViewportCanvas(page);
       await canvas.hover();
-      await page.mouse.wheel(0, 120);
+      await wheelOverCanvas(canvas, 120);
       const advanced = example === 'localAdvanced';
       await expect(page.locator('#selectFile')).toHaveCount(advanced ? 0 : 1);
       if (method === 'drop') {

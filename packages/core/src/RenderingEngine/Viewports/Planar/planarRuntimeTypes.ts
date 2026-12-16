@@ -54,6 +54,8 @@ export type PlanarVtkFrameRendering = MountedRendering<{
   currentImage: IImage;
   mapper: vtkImageMapper;
   imageData: vtkImageData;
+  /** Original sampling grid when the overlay supplies a prepared slice. */
+  sliceSourceGrid?: Pick<IImageVolume, 'direction' | 'spacing'>;
   /**
    * True when the image shown last got a new vtkImageData, because it is the
    * first image or its size, data type or number of components differs from

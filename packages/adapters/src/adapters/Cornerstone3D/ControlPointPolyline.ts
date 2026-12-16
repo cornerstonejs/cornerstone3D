@@ -1,5 +1,10 @@
 import { utilities, sr } from '@dcmjs-org/dcmjs';
-import { CONTROL_POINTS_CODE, SPLINE_TYPE_CODE } from './constants';
+import { toArray } from '../helpers';
+import {
+  CONTOUR_RINGS_CODE,
+  CONTROL_POINTS_CODE,
+  SPLINE_TYPE_CODE,
+} from './constants';
 const { valueTypes } = sr;
 const { Polyline: TID300Polyline } = utilities.TID300;
 
@@ -11,6 +16,7 @@ interface TID300PolylineInstance {
     ReferencedSOPSequence?: unknown;
     ReferencedFrameOfReferenceUID?: string;
     splineType?: string;
+    contourRings?: string;
   };
   flattenPoints: (opts: {
     points: number[];
@@ -30,6 +36,35 @@ export default class ControlPointPolyline extends TID300Polyline {
       use3DSpatialCoordinates: is3DMeasurement,
     } = self.props;
 
+    // Keep ring ownership on this measurement, even for freehand ROIs
+    // that have no control points. Never infer ownership from proximity.
+    if (self.props.contourRings) {
+      const firstNumeric = contentEntries.findIndex(
+        (item) => item.ValueType === 'NUM'
+      );
+      if (is3DMeasurement && firstNumeric >= 0) {
+        // The TID300 polyline builder emits POLYLINE for both dimensions.
+        // The corresponding closed 3D graphic is a POLYGON (PS3.3 C.18.9).
+        const graphic = toArray(
+          contentEntries[firstNumeric].ContentSequence
+        ).find((item) => item.ValueType === 'SCOORD3D');
+        if (graphic) graphic.GraphicType = 'POLYGON';
+      }
+      contentEntries.splice(
+        firstNumeric < 0 ? contentEntries.length : firstNumeric,
+        0,
+        {
+          RelationshipType: valueTypes.RelationshipTypes.HAS_OBS_CONTEXT,
+          ValueType: 'TEXT',
+          ConceptNameCodeSequence: {
+            CodeValue: CONTOUR_RINGS_CODE.value,
+            CodingSchemeDesignator: CONTOUR_RINGS_CODE.schemeDesignator,
+            CodeMeaning: CONTOUR_RINGS_CODE.meaning,
+          },
+          TextValue: self.props.contourRings,
+        }
+      );
+    }
     if (!controlPoints?.length) {
       return contentEntries;
     }

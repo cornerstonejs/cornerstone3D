@@ -189,6 +189,10 @@ for (const [renderBackend, textureMode, fusion = false] of [
         if (renderBackend === 'gpu' && slabThickness === 0)
           expect(overlay?.reslice).not.toBe('texture3d');
         if (textureMode === '3d' && slabThickness === 20) {
+          expect(overlay).toMatchObject({
+            draw: 'webgl',
+            reslice: 'texture3d',
+          });
           const overlayActor = v
             .getActors()
             .find((item) => item.representationUID);

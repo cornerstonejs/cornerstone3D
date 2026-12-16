@@ -127,16 +127,12 @@ function prepareLocks(
   if (viewport && released(viewport)) return { ok: false, reason: 'view' };
   const changes: Change[] = [];
   for (const [entry, locked] of choices) {
-    let covered = false;
     for (let parent = entry.parent; parent; parent = parent.parent) {
       if (!choices.has(parent)) continue;
       if (choices.get(parent) !== locked)
         throw new Error('Conflicting locks on parent and child');
-      covered = true;
     }
-    // Locking a parent covers its children without creating extra direct
-    // locks. An explicit unlock must also clear each named direct lock.
-    if (covered && locked) continue;
+    // Every named target keeps its own lock after a parent is unlocked.
     const { target } = entry;
     const result = viewport
       ? check(viewport, 'lock', target, choices)

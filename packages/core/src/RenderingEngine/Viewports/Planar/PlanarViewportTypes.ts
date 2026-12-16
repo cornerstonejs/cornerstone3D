@@ -10,6 +10,7 @@ import type {
 import type {
   ActorEntry,
   AppearanceColormap,
+  CPUIImageData,
   IImage,
   IImageVolume,
   OrientationVectors,
@@ -444,8 +445,8 @@ export interface PlanarViewState {
   /**
    * The dimension group that the viewport shows of a dynamic (4D) volume,
    * from 1. Undefined: the viewport shows the dimension group of the volume
-   * (`volume.dimensionGroupNumber`) and follows its changes. A number that
-   * the volume does not have shows the dimension group of the volume too.
+   * (`volume.dimensionGroupNumber`) and follows its changes. An explicit
+   * group must be an integer in range. An invalid choice throws RangeError.
    */
   dimensionGroupNumber?: number;
 }
@@ -571,6 +572,8 @@ export interface PlanarViewportRenderContext extends BaseViewportRenderContext {
   };
   cpu: {
     canvas: HTMLCanvasElement;
+    /** Maps projected labelmaps into the source frame, even after a fusion layer. */
+    getSourceFrameData?(): CPUIImageData | undefined;
     composition: {
       clearedRenderPassId: number;
       renderPassId: number;

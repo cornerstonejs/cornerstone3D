@@ -16,8 +16,9 @@ chooses how to render each image layer.
 Add an annotation or segmentation once. Its scope determines which
 viewports can show it. Use `item.display` for shared appearance and
 `item.display.forViewport(viewport)` for one pane. The viewport's
-`context.forViewport(viewport)` controls editing and selection. Select a
-segmentation explicitly before painting, even if the viewer shows one mask.
+`context.forViewport(viewport)` controls editing and selection. A new pane
+selects its sole eligible segmentation. When several arrive together, choose
+the edit target explicitly. Hiding a mask never changes that choice.
 
 :::note
 

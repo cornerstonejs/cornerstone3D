@@ -37,7 +37,7 @@ changes together.
 | `annotation.state.getAllAnnotations` | An annotation could represent one hole. Tool guides could appear in state. | One region includes its holes. Temporary guides and projected cuts do not count as stored findings. | [Import a region with two holes](#convert-a-contour-with-holes). Expect one row and two inner boundaries. |
 | `annotation.state.removeAnnotation`, `segmentation.removeSegment`, `removeSegmentation`, `segmentation.helpers.clearSegmentValue` | Code could delete locked data. | A protected record or affected child can block the operation. | [Check the result](#delete-restore-or-close-a-study). Lock a segment and try to delete the segmentation. Expect `false` and the original data. |
 | `annotation.state.removeAllAnnotations`, `segmentation.removeAllSegmentations` | Bulk cleanup could remove locked entries. | These release data, including protected data, and retire history that depends on it. | Use only for teardown. Make an independent edit in the other store first. Its Undo must still work. |
-| `segmentation.addSegmentations` | An application installed each representation on each pane. | Registration displays compatible data. It never selects a brush target, even for a single mask. Choose the target with `context.forViewport(viewport).configure({ activeSegmentationId: id })`. Each viewport chooses one representation per segmentation. | Switch one pane to `'Contour'`. The other pane keeps its labelmap. To compare them use [two panes](./6-display-layer.md#add-the-data-once). |
+| `segmentation.addSegmentations` | An application installed each representation on each pane. | Registration displays compatible data. The sole eligible segmentation becomes the initial target. With multiple candidates, choose the target with `context.forViewport(viewport).configure({ activeSegmentationId: id })`. Each viewport chooses one representation per segmentation. | Switch one pane to `'Contour'`. The other pane keeps its labelmap. To compare them use [two panes](./6-display-layer.md#add-the-data-once). |
 | `annotation.state.getAnnotation` | A contour's child UIDs could point to cutouts. | Lookup uses the region owner. A legacy hole UID is absent. | Keep the import mapping if a report references old child UIDs. [Inspect every ring](#convert-a-contour-with-holes) in the export. |
 | `ToolGroup.setToolActive` | Some tools supplied their own Z and Y actions. | Activating a tool supplies no application-wide undo shortcuts. | [Bind once per viewer](./6-display-layer.md#connect-navigation-and-input) or keep the application's commands. Activate two tools and verify one keystroke consumes one edit. |
 
@@ -60,6 +60,14 @@ coordinate mismatch by changing the frame UID alone.
 | Assume all contour, threshold and label edits succeed | Check `false` from `utilities.setAnnotationLabel`, the `AnnotationMultiSlice` range setters, `segmentation.utilities.smoothContours`, `decimateContours`, `removeContourHoles`, `removeContourIslands`, `removeCompleteContourAnnotation` and the threshold helpers. Verify a locked edit leaves geometry unchanged. |
 | Ignore the destination of a contour operation | `copyContourSegment`, `convertContourSegmentationAnnotation`, `intersect`, `subtract`, `xor` and `segmentation.utilities.convertContourHoles` return the segment index or `false`. Check the returned index before selecting it. |
 | Read pixels from a segmentation without a pane | Pass the viewport to volume lookup, thresholds, statistics and `getUniqueSegmentIndices` when a pane can show a different phase. Check groups 10 and 20 separately. `getLabelmapImageIds` returns an array or `undefined`. |
+
+### Replace a worker only after handling its tasks
+
+In 5.x a replacement could leave the previous worker running. In 6.0,
+`registerWorker(name, createWorker, { overwrite: true })` terminates the
+previous worker and rejects its running tasks. Await their results first
+if you need them. Otherwise handle the rejected promises. An ordinary
+registration without `overwrite` keeps the existing worker.
 
 ### Carry the 5.29 VOI APIs forward
 
@@ -115,6 +123,9 @@ that work with the scoped `@dcmjs-org` packages in adapters.
 
 ## Removed signatures and exports
 
+- The tools package no longer exports `CONSTANTS` at its root. Use
+  `display.defaultSegmentColor(index)` for a single default or import
+  `COLOR_LUT` from `@cornerstonejs/tools/constants` for the palette.
 - Replace `getAnnotations(toolName, element)` and `removeAnnotations(toolName, element)`
   with [object queries](#count-and-export-the-stored-records). Use `.length`
   in place of `getNumberOfAnnotations`. Passing an element to **add** an
@@ -371,7 +382,31 @@ two cutouts, expect one stored region, two holes and no child records.
 Delete it with `recordHistory: true` and undo once. Verify both cutouts
 in the restored region and the exported geometry. When exporting RT
 Structure Sets follow the [DICOM contour rules](https://dicom.nema.org/medical/dicom/current/output/chtml/part03/sect_C.8.8.6.html).
-The RT adapter preserves boundaries for supported contour sets.
+Keep the referenced image and phase of each ring when available. A
+missing reference may be inferred when there is one unambiguous source
+on the plane. Validate cutouts and contours that touch the image border
+separately when generating contours from a labelmap. That conversion can
+lose boundaries.
+
+### Recalculate and exchange ROI measurements
+
+Compared with 5.x, Freehand, Spline and Livewire ROIs subtract inner ring
+areas. Freehand also includes the inner edges in its perimeter and excludes
+the cutout pixels from its intensity statistics. For a 10 × 10 mm region
+with a 2 × 2 mm cutout, expect 96 mm² and a Freehand perimeter of 48 mm.
+Spline and Livewire supply area. Do not assume they populate the Freehand
+intensity or perimeter fields. Recompute old cached measurements when
+comparing the results.
+
+For DICOM SR, the Cornerstone adapters encode a closed path with each
+cutout traversed in the opposite direction. Each connecting edge is
+retraced so it contributes no area. A `99CS3D` text item records ring
+lengths and traversal directions for editing after import. This item is
+a Cornerstone convention. Readers that ignore it may interpret or edit
+the shape differently. Check your receiving system with a known cutout.
+Separate legacy measurements stay separate even if one encloses another.
+See the DICOM definitions of [2D graphics](https://dicom.nema.org/medical/dicom/current/output/chtml/part03/sect_C.18.6.html)
+and [3D graphics](https://dicom.nema.org/medical/dicom/current/output/chtml/part03/sect_C.18.9.html).
 
 ## Keep ordered lists and shared palettes in the app
 
@@ -503,9 +538,12 @@ async function rasterizeOnCT(segmentationId: string, volumeId: string) {
 
 For irregular acquisitions use `reference: { imageIds }`. The result refers
 to cached mask data. Display choices stay independent of this calculation.
-Use the segment ID from the conversion event to identify a failed segment.
-Check `detail.error` on `WEB_WORKER_PROGRESS` and handle a rejected promise
-even when earlier segments succeeded. A missing label produces empty geometry.
+On a contour conversion failure, check `detail.error` on
+`WEB_WORKER_PROGRESS` and handle the rejected promise. The event describes
+the failed task and may have no segment ID. A failure on one contour can
+reject the entire conversion. Keep the source data until the operation
+succeeds. Verify oblique contours and pixels on contour boundaries. A
+missing label produces empty geometry.
 
 ## Read surface coordinates without copying
 

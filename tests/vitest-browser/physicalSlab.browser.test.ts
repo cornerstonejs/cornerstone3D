@@ -127,6 +127,88 @@ test('the bright voxel plane survives the slab path switch, reverse switch and h
   }
 });
 
+test('rotating a slab through a cardinal plane retains the texture until motion stops', async () => {
+  const v = await prepare();
+  register('rotating', [65, 65, 65], [0.3, 0.3, 0.3], (_i, _j, k) =>
+    k === 32 ? 400 : 40
+  );
+  ctx.element.style.width = ctx.element.style.height =
+    401 / devicePixelRatio + 'px';
+  ctx.renderingEngine.resize(true, true);
+  await v.setDisplaySets({
+    displaySetId: 'rotating',
+    options: {
+      initialImageIdIndex: 32,
+      orientation: OrientationAxis.AXIAL,
+      appearance: {
+        slabThickness: 10,
+        blendMode: max,
+        voiRange: { lower: 0, upper: 500 },
+      },
+    },
+  });
+  await waitForPath(false);
+  for (let turn = 0; turn < 2; turn++) {
+    v.setOrientation({
+      viewPlaneNormal: [0.5, 0, Math.sqrt(0.75)],
+      viewUp: [0, -1, 0],
+    });
+    await waitForPath(true);
+    await center();
+    v.setOrientation(OrientationAxis.AXIAL);
+    expect(Math.abs((await center()) - 204)).toBeLessThanOrEqual(2);
+    expect(v.getRenderPlan()[0].reslice).toBe('texture3d');
+  }
+  await waitForPath(false);
+  expect(Math.abs((await center()) - 204)).toBeLessThanOrEqual(2);
+});
+
+test.each(['2d', '3d'] as const)(
+  'a centered thin structure keeps its oblique MIP peak after settling (%s)',
+  async (textureMode) => {
+    ctx = await createPlanarViewport({
+      skipDisplaySets: true,
+      orientation: OrientationAxis.AXIAL,
+      width: 201 / devicePixelRatio,
+      height: 201 / devicePixelRatio,
+    });
+    const v = ctx.viewport;
+    register('turn', [129, 129, 129], [0.3, 0.3, 0.3], (_i, _j, k) =>
+      k === 64 ? 400 : 40
+    );
+    await v.setDisplaySets({
+      displaySetId: 'turn',
+      options: {
+        initialImageIdIndex: 64,
+        orientation: OrientationAxis.AXIAL,
+        textureMode,
+        appearance: {
+          slabThickness: 10,
+          blendMode: max,
+          voiRange: { lower: 0, upper: 500 },
+        },
+      },
+    });
+    v.setAnchorWorld([0, 0, 0]);
+    await waitForPath(textureMode === '3d');
+    for (const angle of [2, 30]) {
+      const radians = (angle * Math.PI) / 180;
+      v.setOrientation({
+        viewPlaneNormal: [Math.sin(radians), 0, Math.cos(radians)],
+        viewUp: [0, -1, 0],
+      });
+      // While rotating, a voxel-sized sample can land up to 1/16 of a
+      // voxel from the peak. At rest the centre pixel crosses the peak.
+      expect(Math.abs((await center()) - 204)).toBeLessThanOrEqual(12);
+      await expect
+        .poll(async () => Math.abs((await center()) - 204), {
+          timeout: 3000,
+        })
+        .toBeLessThanOrEqual(2);
+    }
+  }
+);
+
 test('resizing an oblique slab routes the current device pixels in both directions', async () => {
   const v = await prepare();
   register('ct', [41, 41, 41], [0.3, 0.3, 0.3], (_i, _j, k) =>

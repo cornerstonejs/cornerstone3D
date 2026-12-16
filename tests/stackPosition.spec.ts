@@ -9,11 +9,6 @@ import {
 const STACK_POSITION_ELEMENT = '#cornerstone-element';
 const DISPLAY_AREA_DROPDOWN = '#demo-toolbar select';
 
-test.skip(
-  ({ browserName, isMobile }) => browserName !== 'chromium' || isMobile,
-  'Stack position screenshot baselines are authored for desktop chromium only.'
-);
-
 const screenshotCases = [
   {
     name: 'Center Full',

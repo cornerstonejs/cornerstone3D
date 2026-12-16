@@ -207,7 +207,8 @@ class BrushTool extends LabelmapBaseTool {
     this.clearHoverTimer();
     this._previewData.preview = null;
     this._previewData.element = element;
-    this._addingToDraft = hasDraft(viewport);
+    this._addingToDraft =
+      !!this.configuration.preview?.enabled && hasDraft(viewport);
     clearHover(viewport);
     this._editData = this.createEditData(element);
     if (!this._editData)
@@ -629,8 +630,8 @@ class BrushTool extends LabelmapBaseTool {
 
     const draft = this._previewData.preview?.draft;
     if (draft?.active) {
-      // A plain click confirms its own fill. When a preview already exists
-      // the click is another stroke in it, just like a drag.
+      // Only a preview-enabled brush reaches this path. Its first click
+      // confirms its own fill. Subsequent corrections stay in the session.
       if (!this._previewData.isDrag && !this._addingToDraft) draft.accept();
       else draft.finishStroke();
     }

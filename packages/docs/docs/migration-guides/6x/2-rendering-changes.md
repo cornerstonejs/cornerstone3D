@@ -357,10 +357,11 @@ give no orientation.
   against the patient axis, slices in the other direction), as the legacy
   volume viewport does. The next viewport of 5.x gave the acquisition camera
   when the axis was the axis of the acquisition, so such a series showed
-  mirrored or turned. Where the two cameras are the same,
-  `getViewState().orientation` is `acquisition` after the mount, as in 5.x;
-  otherwise it keeps the name. A stack shows its images in their own plane
-  whatever the name, as the legacy stack viewport does.
+  mirrored or turned. `getViewState().orientation` keeps the requested
+  name even when the planes coincide. For example, save an axial CT view
+  and reuse its orientation on a sagittally acquired MR. `AXIAL` still
+  opens an axial plane. `ACQUISITION` opens a sagittal plane. Setting the
+  orientation on mount and setting it later have the same result.
 - **A planar viewport without an orientation opens a volume in its
   acquisition plane.** A legacy `ORTHOGRAPHIC` viewport without options opened
   in `AXIAL`. Pass the orientation in `defaultOptions` or in the options of
@@ -507,10 +508,10 @@ const [layer] = viewport.getRenderPlan();
   `'slabWork'`). One `RENDER_PLAN_CHANGED` fires when a slab crosses
   `maxThicknessMm`.
 - **A slab handle dragged over the threshold mounts the 3D texture once.**
-  Once a pane draws a slab from the 3D texture, a change of its slab keeps
-  the 3D texture until the slab has rested for a second
-  (`reason: 'slab'` while it waits); a slab that the CPU computes then frees
-  it. A slab turned off leaves the 3D texture at once. So dragging a slab
+  Once a pane draws a slab from the 3D texture, changing the plane,
+  thickness or blend keeps the texture for one second after the last
+  change. Rotating through a cardinal axis therefore avoids repeated
+  uploads. After that second, a slab that the CPU can compute frees it. A slab turned off leaves the 3D texture at once. So dragging a slab
   handle from 2 mm to 20 mm and back draws every step, mounts the 3D texture
   once, and frees it when the drag ends under the threshold.
 - With `textureMode: '3d'` the renderer can use the 3D texture even for
@@ -1497,6 +1498,13 @@ tag such as the b-value, the echo or the cardiac trigger time. 6.0 says
 "dimension group" in every name, numbered from 1, and the older names are
 gone (see [Dimension group names](./3-api-map.md#dimension-group-names)).
 
+To open a 4D series directly, give the display set a volume ID with the
+`cornerstoneStreamingDynamicImageVolume:` prefix and the complete image
+list. The built-in loader groups the frames on the first mount, including
+an acquisition view. You can still register your own loader for the same
+scheme. A plain list of images carries no request to group the frames.
+See [Open a dynamic volume](pathname:///live-examples/genericDynamicVolume.html).
+
 5.19.0 put the dimension group of a dynamic volume into the view reference of
 the legacy volume viewport. A planar viewport that shows a dynamic volume
 does the same, and in 6.0 each planar viewport has a dimension group of its
@@ -1512,9 +1520,10 @@ own:
   display, for example the PET overlay of a fusion; the reference must be in
   the frame of reference of the viewport (or name none) and its number one
   of the volume (1 to `numDimensionGroups`), else nothing changes.
-  `setViewState({ dimensionGroupNumber })` does the same without the checks;
-  a number that the volume does not have draws the dimension group of the
-  volume.
+  `setViewState({ dimensionGroupNumber })` and the shared volume setter
+  require an integer between 1 and `numDimensionGroups`. An invalid value
+  throws `RangeError` and leaves the previous phase intact. A bad view
+  reference still leaves the current view unchanged.
 - **A viewport that has no dimension group of its own follows the
   volume.** `volume.dimensionGroupNumber = n` and `volume.scroll(delta)` stay
   the shared default: they move every viewport of the volume that never set
@@ -2687,8 +2696,17 @@ on a pane drawn from its images.
 
 ## A stack labelmap image is matched by reference, then by plane
 
-On a planar viewport that draws a stack, the labelmap image of each image on
-display is, for each labelmap layer:
+A derived labelmap keeps the origin, orientation, dimensions and spacing
+of its source at creation. A stroke maps from world coordinates into
+that grid. Scrolling between mask slices or reconstructing the image
+in another pane leaves the grid fixed. Exactly halfway between two valid
+mask slices, drawing, picking, single-slice painting, erasing and preview
+choose the higher mask index. At `k = 0.5`, that is slice 1 even when
+looking from the other direction. Image intensities, multi-slice brushes
+and slabs keep their own sampling rules.
+
+For individual frames without a regular grid, each labelmap layer tries
+the following matches in order.
 
 1. the labelmap images that reference the image: the image at the same
    place in the `referencedImageIds` of the layer, else the
@@ -2765,12 +2783,15 @@ processor that runs it:
 - `'texture3d'`: cut by the GPU out of a 3D texture of the volume (the
   `vtkImageResliceMapper` path). Only this value holds a 3D texture.
 
-`slab` is the thickness of the slab in mm, and 0 without a slab (a
-thickness of one sample along the view normal is no slab). A slab combines
-many planes, each read as `reslice` says: every slab drawn by WebGL is read
-from the 3D texture (`reslice: 'texture3d'`), and a slab that the CPU makes,
-on a device without WebGL or for a volume that the GPU cannot take, reads its
-planes with `'gather'` or `'resample'`. `draw` is `'webgl'` or `'canvas'` (a
+A labelmap layer reports the work needed to prepare its plane. A sagittal
+cut across an axial mask can report `reslice: 'gather'` and `draw: 'webgl'`
+together. The CPU gathered the plane, then WebGL drew it. The mask grid
+can differ from the image grid. Check each layer in `getRenderPlan()` and
+`RENDER_PLAN_CHANGED`.
+
+`slab` is the slab thickness in mm, or 0 for one sample. Either backend
+can draw a slab made on the CPU. Only `'texture3d'` means the shader
+sampled the volume. `draw` is `'webgl'` or `'canvas'` (a
 2D canvas, drawn on the CPU). `backend` is the render backend that draws the
 layer, as `setRenderBackend()`, the `renderBackend` mount option and
 `registerRenderBackend()` name it: `'gpu'`, `'cpu'` or the id of an extension
@@ -3171,8 +3192,10 @@ levels of 255.
 ## Image defaults
 
 - **A MONOCHROME1 image starts inverted.** The photometric interpretation of
-  the metadata decides, and each image of a mixed stack follows its own until
-  the application sets `invert`.
+  the metadata determines the default. When that field is missing, a custom
+  loader can supply `image.invert`. In 5.x, a conflicting loader flag could
+  cause the CPU and GPU to disagree. Each image follows its own metadata
+  until the application sets `invert` in the display set appearance.
 - **An image without a window starts at its pixel range.** It was 0 to 255.
 - **A volume without window metadata** starts at the range of the values of
   its canonical middle image; until that image arrives, at the range of the
@@ -3257,11 +3280,21 @@ viewport.getDisplaySetAppearance();
 
 - **A volume takes the array type that its series can hold.** The type is
   read from the metadata of the series: the bits allocated, the bits stored,
-  the pixel representation, and the modality LUT and the scaling of the
-  first, the middle and the last image. A 12 bit MR is a `Uint16Array`
-  volume, a 16 bit series with 8 bits stored and a modality LUT that keeps
-  it below 256 is a `Uint8Array` volume, and an 8 bit series stays a
-  `Uint8Array` volume, so a series that truly is 8 bits costs no more memory.
+  the pixel representation and the scaled range across **every frame**,
+  including all dimension groups. An unsigned 12-bit MR with identity
+  scaling uses `Uint16Array`. A series with up to 8 stored bits and integer
+  values in 0–255 can use `Uint8Array`. Fractional scaling requires
+  `Float32Array`.
+
+  A streaming CT may declare a wider range than its decoded pixels need.
+  A subset in cache cannot prove the whole series fits in `Int16Array`.
+  The public volume type stays stable as frames arrive. A Float32 volume
+  can hold compact integer frames and use a smaller texture once all full
+  resolution frames fit. A write through the volume voxel manager widens
+  compact storage when needed to preserve a fractional or out-of-range
+  value. Reacquire pixel arrays after an edit and notify the volume with
+  `volume.modified()` before rendering.
+
   In 5.x and in 6.0.0-beta.2 a volume made while its first, middle and last
   images were in the cache took the array of those images, and the image
   loader gives an image of a stack the smallest array that holds its own

@@ -1,3 +1,4 @@
+import { wheelOverCanvas } from './utils/wheelOverCanvas';
 import { expect, test, type Page } from '@playwright/test';
 import type { PlanarViewport } from '@cornerstonejs/core';
 import { getVisibleViewportCanvas, visitExample } from './utils';
@@ -33,10 +34,10 @@ test('shares measurements on the same slice with independent viewport styles', a
   const left = await lines(0).count();
   await expect(lines(1)).toHaveCount(left);
   await getVisibleViewportCanvas(page, 0).hover();
-  await page.mouse.wheel(0, 180);
+  await wheelOverCanvas(getVisibleViewportCanvas(page, 0), 180);
   await expect(lines(0)).toHaveCount(0);
   await expect(lines(1)).toHaveCount(left);
-  await page.mouse.wheel(0, -180);
+  await wheelOverCanvas(getVisibleViewportCanvas(page, 0), -180);
   await expect(lines(0)).toHaveCount(left);
 });
 
@@ -210,13 +211,18 @@ test('the unmarked CT stays in sync with the editable viewport', async ({
       window.cornerstone
         .getRenderingEngines()[0]
         .getViewports()
-        .map((view) => view.getCurrentImageIdIndex())
+        .map((view) => {
+          if (!(view instanceof window.cornerstone.PlanarViewport)) {
+            throw new Error('Expected a planar viewport');
+          }
+          return view.getCurrentImageIdIndex();
+        })
     );
   await getVisibleViewportCanvas(page, 0).hover();
-  await page.mouse.wheel(0, 180);
+  await wheelOverCanvas(getVisibleViewportCanvas(page, 0), 180);
   await expect.poll(slices).toEqual([1, 1]);
   await getVisibleViewportCanvas(page, 1).hover();
-  await page.mouse.wheel(0, -180);
+  await wheelOverCanvas(getVisibleViewportCanvas(page, 1), -180);
   await expect.poll(slices).toEqual([0, 0]);
   // Compositing a remounted, translucent WebGL mask can round a channel
   // by one level. The unmarked CT must be byte-identical.

@@ -1,37 +1,82 @@
-import {
-  findUnpublished,
-  getPublishablePackages,
-} from './workspace-packages.mjs';
+import { appendFile, readFile } from 'node:fs/promises';
+import { execa } from 'execa';
+import semver from 'semver';
+import { findUnpublished, isPublishable } from './workspace-packages.mjs';
 
-// Writes `recover` or `release` to stdout.
-//
-// `release` takes a new version. `recover` publishes the version that main
-// carries already, and it takes no new version.
-//
-// A release that failed at the publish leaves a version on main that npm does
-// not hold. A new version on top of that one would leave the first version as a
-// tag that npm never receives, and the next merge would do the same again, so a
-// week of broken credentials would leave a week of such tags. This check stops
-// that after the first one: while npm lacks the version that main carries, the
-// only thing to do is to publish that version.
-
-async function run() {
-  const packages = await getPublishablePackages();
-  const missing = await findUnpublished(packages);
-
-  if (missing.length) {
-    console.error(
-      `npm lacks ${missing.length} of ${packages.length} packages of the ` +
-        `version that main carries: ${missing.join(', ')}`
-    );
-    console.log('recover');
-    return;
-  }
-
-  console.log('release');
+async function git(...args) {
+  const { stdout } = await execa('git', args);
+  return stdout;
 }
 
-run().catch((err) => {
-  console.error('Error encountered while choosing the release mode:', err);
-  process.exit(1);
-});
+// The tag was pushed atomically with its version commit before npm was
+// contacted. Only that tree tells us which packages npm should already hold.
+// A package can have been added, renamed or removed since the release.
+export async function releasePlan(
+  version,
+  readGit = git,
+  missing = findUnpublished
+) {
+  if (!version || semver.valid(version) !== version) {
+    throw new Error('Invalid core release version');
+  }
+  const tag = `refs/tags/v${version}`;
+  const commit = await readGit('rev-parse', '--verify', `${tag}^{commit}`);
+  await readGit('merge-base', '--is-ancestor', commit, 'HEAD');
+  const tree = await readGit(
+    'ls-tree',
+    '-rz',
+    '--name-only',
+    commit,
+    '--',
+    'packages'
+  );
+  const packages = [];
+  for (const path of tree.split('\0')) {
+    if (!/^packages\/[^/]+\/package\.json$/.test(path)) continue;
+    const manifest = JSON.parse(await readGit('show', `${commit}:${path}`));
+    const entry = { name: manifest.name, manifest };
+    if (!isPublishable(entry)) continue;
+    if (!entry.name || manifest.version !== version) {
+      throw new Error(`Invalid release manifest at ${tag}:${path}`);
+    }
+    packages.push(entry);
+  }
+  if (!packages.some((pkg) => pkg.name === '@cornerstonejs/core')) {
+    throw new Error(`Missing published core manifest at ${tag}`);
+  }
+
+  // Re-running the tagged commit should retry the publish and GitHub
+  // release, even if npm has already accepted every package.
+  if ((await readGit('rev-parse', 'HEAD')) === commit) {
+    return { mode: 'recover', commit, directory: '.' };
+  }
+  const absent = await missing(packages);
+  if (absent.length) {
+    return { mode: 'recover', commit, directory: 'recovery', absent };
+  }
+  return { mode: 'release', commit, directory: '.' };
+}
+
+async function run() {
+  const { version } = JSON.parse(
+    await readFile('packages/core/package.json', 'utf8')
+  );
+  const { mode, commit, directory, absent } = await releasePlan(version);
+  if (absent) {
+    console.error(`Incomplete v${version} on npm: ${absent.join(', ')}`);
+  }
+  if (process.env.GITHUB_OUTPUT) {
+    await appendFile(
+      process.env.GITHUB_OUTPUT,
+      `mode=${mode}\ncommit=${commit}\ndirectory=${directory}\n`
+    );
+  }
+  console.log(mode);
+}
+
+if (import.meta.main) {
+  run().catch((err) => {
+    console.error('Error encountered while choosing the release mode:', err);
+    process.exitCode = 1;
+  });
+}

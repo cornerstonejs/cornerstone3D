@@ -1,13 +1,7 @@
 import type { Types } from '@cornerstonejs/core';
 import { getSegmentation } from '../../stateManagement/segmentation/getSegmentation';
-import {
-  getLabelmaps,
-  getSegmentIndexForLabelValue,
-} from '../../stateManagement/segmentation/labelmapModel';
-import {
-  labelAt,
-  resolveLabelmapGrid,
-} from '../../stateManagement/segmentation/labelmapModel/labelmapGrid';
+import { labelAt } from '../../stateManagement/segmentation/labelmapModel/labelmapGrid';
+import { labelmapHits } from './labelmapHits';
 
 type Options = { viewport?: Types.IViewport; searchRadius?: number };
 
@@ -22,16 +16,16 @@ export function getSegmentIndexAtLabelmapBorder(
     return;
   const radius = Math.floor(searchRadius);
   const [x, y] = viewport.worldToCanvas(worldPoint);
-  for (const layer of getLabelmaps(mask)) {
-    const grid = resolveLabelmapGrid(mask, layer, viewport);
-    const value = grid && labelAt(grid, worldPoint);
-    if (!value) continue;
+  for (const { grid, value, segmentIndex } of labelmapHits(
+    mask,
+    worldPoint,
+    viewport
+  )) {
     for (let i = -radius; i <= radius; i++) {
       for (let j = -radius; j <= radius; j++) {
         if (!i && !j) continue;
         const neighbor = viewport.canvasToWorld([x + i, y + j]);
-        if (labelAt(grid, neighbor) !== value)
-          return getSegmentIndexForLabelValue(mask, layer.labelmapId, value);
+        if (labelAt(grid, neighbor) !== value) return segmentIndex;
       }
     }
   }

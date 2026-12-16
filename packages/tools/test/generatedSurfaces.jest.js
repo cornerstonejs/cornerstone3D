@@ -1,7 +1,7 @@
 import { cache, geometryLoader, Enums } from '@cornerstonejs/core';
 import { getConfig, setConfig } from '../src/config';
 import {
-  surfaceForLabelmap,
+  generatedSurfaceFor,
   usesGeneratedSurface,
 } from '../src/stateManagement/segmentation/generatedSurfaces';
 import { getSegmentation } from '../src/stateManagement/segmentation/getSegmentation';
@@ -14,7 +14,7 @@ import { segmentationId, setup, volume } from './labelmapEditSetup';
 
 const original = getConfig();
 const mask = () => getSegmentation(segmentationId);
-const read = () => surfaceForLabelmap(mask(), {});
+const read = () => generatedSurfaceFor(mask(), {});
 const stored = () => mask().representationData.Surface;
 const replace = (type, data) =>
   addRepresentationData({ segmentationId, type, data });
@@ -104,7 +104,7 @@ test('an uncached geometry is discarded and retried on demand', async () => {
 test('a second viewport never mounts a shared result after it closes', async () => {
   const pane = { isDestroyed: false };
   const first = read();
-  const second = surfaceForLabelmap(mask(), pane);
+  const second = generatedSurfaceFor(mask(), pane);
   pane.isDestroyed = true;
   expect(await first).toBe(stored());
   expect(await second).toBeUndefined();
@@ -113,7 +113,7 @@ test('a second viewport never mounts a shared result after it closes', async () 
 
 test('retries for a remaining viewport when the original viewport closes mid-conversion', async () => {
   const pane = { isDestroyed: false };
-  const first = surfaceForLabelmap(mask(), pane);
+  const first = generatedSurfaceFor(mask(), pane);
   const second = read();
   pane.isDestroyed = true;
   expect(await first).toBeUndefined();

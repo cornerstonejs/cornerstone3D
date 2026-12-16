@@ -1,7 +1,7 @@
 import { convertOnce } from '../../../display/conversion';
 import { mountOf } from '../../../display/mounted';
 import {
-  surfaceForLabelmap,
+  generatedSurfaceFor,
   usesGeneratedSurface,
 } from '../../../stateManagement/segmentation/generatedSurfaces';
 import { getEntry } from '../../../stateManagement/records';
@@ -84,7 +84,7 @@ async function render(
   if (usesGeneratedSurface(segmentation)) {
     const mount = mountOf(viewport);
     const owner = getEntry({ segmentationId });
-    SurfaceData = await surfaceForLabelmap(segmentation, viewport);
+    SurfaceData = await generatedSurfaceFor(segmentation, viewport);
     if (
       !SurfaceData ||
       viewport.isDestroyed ||

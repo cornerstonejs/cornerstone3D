@@ -11,15 +11,14 @@ type Listener = { owners: Owners; dispose: () => void };
 const listeners = new Map<string, Map<string, Listener>>();
 const log = utilities.logger.toolsLog.getLogger('segmentationEventManager');
 
-/** Labelmap surfaces are owned by the segmentation. A viewport listener
- * would overwrite a supplied surface or rebuild the wrong dimension group. */
+/** Surface conversions follow the committed source and its phase. A second
+ * viewport listener could overwrite a supplied mesh with a stale labelmap. */
 export function addDefaultSegmentationListener(
   viewport: Types.IViewport,
   id: string,
   type: SegmentationRepresentations
 ) {
-  if (type === 'Surface' && getSegmentation(id)?.representationData.Labelmap)
-    return;
+  if (type === 'Surface') return;
   const update =
     getSegmentationRepresentationDisplay(type)?.getUpdateFunction?.(viewport);
   if (update) addSegmentationListener(id, type, update, viewport);

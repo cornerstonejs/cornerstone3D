@@ -71,7 +71,7 @@ content.appendChild(viewportGrid);
 
 const instructions = document.createElement('p');
 instructions.innerText =
-  'Left Click to draw length measurements on any viewport.\n Use the mouse wheel to scroll through the stack.';
+  'Drag with the left button to measure, the middle button to pan and the right button to zoom. Use the wheel to scroll through slices.';
 
 content.append(instructions);
 

@@ -2,7 +2,7 @@ import type { PlanarViewport, Types } from '@cornerstonejs/core';
 import {
   RenderingEngine,
   Enums,
-  volumeLoader,
+  cache,
   eventTarget,
   displaySetRegistry,
 } from '@cornerstonejs/core';
@@ -136,15 +136,6 @@ async function run() {
   });
   const imageIds = get4DVolumeImageIds(seriesImageIds);
 
-  // Create the dynamic (4D) volume up front so the toolbar can be built from
-  // its dimension group count and so the display set mounts against it.
-  const volume = (await volumeLoader.createAndCacheVolume(volumeId, {
-    imageIds,
-  })) as Types.IDynamicImageVolume;
-
-  volume.dimensionGroupNumber = initialGroup;
-  volume.load();
-
   // Instantiate a rendering engine and create a PlanarViewport
   const renderingEngine = new RenderingEngine(renderingEngineId);
 
@@ -196,9 +187,7 @@ async function run() {
 
   element.addEventListener('contextmenu', (e) => e.preventDefault());
 
-  // Register the display set. The volumeId ties the display set to the
-  // dynamic volume created above; the PlanarViewport resolves it through
-  // the volume render path.
+  // The dynamic scheme groups the frames on the first mount.
   displaySetRegistry.add(displaySetId, {
     imageIds,
     volumeId,
@@ -211,6 +200,10 @@ async function run() {
     },
   });
 
+  // This demo scrolls the shared volume. For independent views, set
+  // viewport.setViewState({ dimensionGroupNumber }) on each one instead.
+  const volume = cache.getVolume(volumeId) as Types.IDynamicImageVolume;
+  volume.dimensionGroupNumber = initialGroup;
   viewport.setDisplaySetAppearance(displaySetId, { voiRange });
   addControls(viewport, volume);
   viewport.render();

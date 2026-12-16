@@ -674,6 +674,10 @@ class Cache {
   public getCachedImageBasedOnImageURI(
     imageId: string
   ): ICachedImage | undefined {
+    const exact = this._imageCache.get(imageId);
+    if (exact) {
+      return exact;
+    }
     const imageURIToUse = imageIdToURI(imageId);
 
     const cachedImageIds = Array.from(this._imageCache.keys());

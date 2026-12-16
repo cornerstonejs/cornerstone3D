@@ -71,7 +71,11 @@ import { getEnabledElementByViewportId } from '@cornerstonejs/core';
 import { getSegmentation } from './getSegmentation';
 import { getSegmentationRepresentations } from './getSegmentationRepresentation';
 import { getSegmentationRepresentationDisplay } from './SegmentationRepresentationDisplayRegistry';
-import { segmentationRenderingEngine } from './SegmentationRenderingEngine';
+import {
+  segmentationRenderingEngine,
+  triggerSegmentationRenderForModified,
+} from './SegmentationRenderingEngine';
+import { observe, unobserve } from '../../display/mounted';
 
 const getEnabledElementByViewportIdMock =
   getEnabledElementByViewportId as jest.Mock;
@@ -193,6 +197,50 @@ describe('SegmentationRenderingEngine', () => {
       }
       rafSpy.mockRestore();
       triggerRenderSpy.mockRestore();
+    });
+
+    it('coalesces surface edits and heavy slabs without delaying another mask in the same view', () => {
+      jest.useFakeTimers({ doNotFake: ['requestAnimationFrame'] });
+      let slabThickness = 0;
+      const viewport = {
+        id: 'layers',
+        getSourceDisplaySetId: () => 'source',
+        getDisplaySetAppearance: () => ({ slabThickness }),
+      } as never;
+      const views = jest
+        .spyOn(segmentationRenderingEngine, '_getViewportsForSegmentation')
+        .mockReturnValue([viewport]);
+      observe(viewport, {
+        current: [
+          { segmentationId: 'mesh', type: 'Surface' },
+          { segmentationId: 'other', type: 'Labelmap' },
+        ] as never,
+        cleanup: new Set(),
+        reconcile: jest.fn(),
+        dispose: jest.fn(),
+      });
+      try {
+        triggerSegmentationRenderForModified('mesh');
+        jest.advanceTimersByTime(150);
+        triggerSegmentationRenderForModified('mesh');
+        jest.advanceTimersByTime(150);
+        expect(frames).toHaveLength(0);
+        triggerSegmentationRenderForModified('other');
+        expect(frames).toHaveLength(1);
+        runNextFrame();
+        jest.advanceTimersByTime(90);
+        expect(frames).toHaveLength(1);
+        runNextFrame();
+        slabThickness = 30;
+        triggerSegmentationRenderForModified('other');
+        expect(frames).toHaveLength(0);
+        jest.advanceTimersByTime(240);
+        expect(frames).toHaveLength(1);
+      } finally {
+        views.mockRestore();
+        unobserve(viewport);
+        jest.useRealTimers();
+      }
     });
 
     it('renders each viewport once for many requests before a frame', () => {

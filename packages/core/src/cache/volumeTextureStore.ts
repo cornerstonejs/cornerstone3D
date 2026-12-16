@@ -531,5 +531,25 @@ eventTarget.addEventListener(Events.VOLUME_TEXTURE_LIMITS_CHANGED, () => {
   });
 });
 
+/** Only the store changes the cost of a provisioned slot. A compact CT can
+ * switch back to Float32 on its first non-integer write. Keep existing claims
+ * and texture identities, and charge the new size for every level of detail. */
+export function refreshTextureCosts(
+  volumeId: string,
+  dataType: PixelDataTypedArrayString,
+  numberOfComponents: number
+) {
+  for (const set of volumeTextureStore.setsOfVolume(volumeId)) {
+    const slots: { grid: VoxelGrid; bytes: number }[] = set.members();
+    for (const slot of slots) {
+      slot.bytes = volumeTextureStore.costOf(
+        slot.grid,
+        dataType,
+        numberOfComponents
+      );
+    }
+  }
+}
+
 export { VolumeTextureStore, volumeTextureStore };
 export default volumeTextureStore;

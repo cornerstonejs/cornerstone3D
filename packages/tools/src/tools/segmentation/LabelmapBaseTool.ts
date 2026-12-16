@@ -1,4 +1,3 @@
-import { hasDraft } from '../../display/draft';
 import { segmentColor as getSegmentColor } from '../../display/colors';
 import { getEnabledElement, utilities as csUtils } from '@cornerstonejs/core';
 import type { Types } from '@cornerstonejs/core';
@@ -336,8 +335,9 @@ export default class LabelmapBaseTool extends BaseTool {
         return;
       }
     }
-    const previewEnabled =
-      !!this.configuration.preview?.enabled || hasDraft(viewport);
+    // A pending mask is shared by eligible panes, but a normal brush always
+    // commits its own stroke independently of that pending work.
+    const previewEnabled = !!this.configuration.preview?.enabled;
     let previewColor = null;
     if (previewEnabled) {
       previewColor = configColor || lightenColor(...segmentColor);

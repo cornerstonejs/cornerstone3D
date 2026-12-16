@@ -49,20 +49,23 @@ import { afterEach, describe, it, expect } from '@jest/globals';
 import { generateVolumePropsFromImageIds } from '../src/utilities/generateVolumePropsFromImageIds';
 import { cornerstoneStreamingDynamicImageVolumeLoader as loadDynamic } from '../src/loaders/cornerstoneStreamingDynamicImageVolumeLoader';
 
-jest.mock('../src/cache', () => ({
-  StreamingDynamicImageVolume: class {
+jest.mock('../src/cache/classes/StreamingDynamicImageVolume', () => ({
+  __esModule: true,
+  default: class {
     constructor(options) {
       Object.assign(this, options);
     }
   },
 }));
-jest.mock('../src/utilities', () => ({
-  ...jest.requireActual('../src/utilities/generateVolumePropsFromImageIds'),
-  sortImageIdsAndGetSpacing: (ids) => ({ sortedImageIds: ids }),
-  splitImageIdsBy4DTags: (ids) => ({
+jest.mock('../src/utilities/splitImageIdsBy4DTags', () => ({
+  __esModule: true,
+  default: (ids) => ({
     imageIdGroups: [[ids[0]], [ids[1]], [ids[2]]],
   }),
-  VoxelManager: { createScalarDynamicVolumeVoxelManager: (options) => options },
+}));
+jest.mock('../src/utilities/VoxelManager', () => ({
+  __esModule: true,
+  default: { createScalarDynamicVolumeVoxelManager: (options) => options },
 }));
 
 function dataType(

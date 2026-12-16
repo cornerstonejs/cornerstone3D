@@ -197,7 +197,8 @@ function getSliceState(
     volume.imageData,
     focalPoint
   );
-  const sliceIndex = Math.floor(continuousIndex[sliceAxis] + 0.5 - 1e-6);
+  // Match label picking and the thin brush in mask index space.
+  const sliceIndex = Math.round(continuousIndex[sliceAxis]);
 
   if (sliceIndex < 0 || sliceIndex >= volume.dimensions[sliceAxis]) {
     return;

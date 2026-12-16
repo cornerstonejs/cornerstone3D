@@ -1,13 +1,15 @@
 import { execa } from 'execa';
 import fs from 'fs/promises';
-import { getAllPackages, isPublishable } from './scripts/workspace-packages.mjs';
+import {
+  getAllPackages,
+  isPublishable,
+} from './scripts/workspace-packages.mjs';
 
 // Sets every package to the version that version.mjs computed, then commits and
 // tags that change locally.
 //
-// The push is deliberately not here. The publish workflow pushes the commit and
-// the tag only after npm accepts the packages, so a failed publish leaves no tag
-// for a version that npm does not hold.
+// The workflow pushes the version commit and tag together before publication.
+// Recovery can then rebuild the exact release even after the branch advances.
 
 // No command below asks a question. execa connects stdin to a pipe and never
 // closes that pipe, so a child that reads stdin waits for an answer that never
@@ -18,7 +20,8 @@ function runCommand(file, args, options) {
   return execa(file, args, { ...options, stdin: 'ignore' });
 }
 
-async function run() {
+// Release checks can prepare an isolated copy without creating a commit or tag.
+export async function prepareVersion() {
   const nextVersion = (await fs.readFile('./version.txt', 'utf-8')).trim();
 
   if (!nextVersion) {
@@ -83,7 +86,11 @@ async function run() {
   for (const entry of allPackages) {
     await runCommand('node', ['./scripts/generate-version.js', entry.dir]);
   }
+  return nextVersion;
+}
 
+async function run() {
+  const nextVersion = await prepareVersion();
   await runCommand('git', ['add', '-A']);
   // The workflow sets HUSKY=0, so the pre-commit hook does not run here. That
   // hook runs `pnpm run lint-staged`, and pnpm verifies the dependencies of the
@@ -106,7 +113,9 @@ async function run() {
   console.log(`Committed and tagged v${nextVersion}`);
 }
 
-run().catch((err) => {
-  console.error('Error encountered during version bump:', err);
-  process.exit(1);
-});
+if (import.meta.main) {
+  run().catch((err) => {
+    console.error('Error encountered during version bump:', err);
+    process.exit(1);
+  });
+}

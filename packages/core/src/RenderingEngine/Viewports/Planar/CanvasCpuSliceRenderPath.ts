@@ -1,4 +1,3 @@
-import { canvasFrameReady } from '../../helpers/canvasRecovery';
 import { buildPlanarActorEntry } from './buildPlanarActorEntry';
 import CanvasActor from '../../CanvasActor';
 import { Events, InterpolationType, ViewportType } from '../../../enums';
@@ -301,12 +300,13 @@ export class CanvasCpuSliceRenderPath
       voxelManager?.invalidateCache?.();
       invalidateSlice();
     };
-    // A draft updates the labelmap's render data without changing stored
-    // pixels or emitting IMAGE_VOLUME_MODIFIED. Discard the sampled image
-    // before the next draw, including when the last preview disappears.
-    const labelmap = rendering.compositeActor
-      ? rendering.imageVolume.imageData.onModified(invalidateSlice)
-      : undefined;
+    // Both volume.modified() and draft changes can replace the pixels
+    // without a delivery event. Streaming has its own throttled updates.
+    const pixels = rendering.imageVolume.imageData?.onModified?.(() => {
+      if (rendering.compositeActor || !isVolumeLoading(rendering.imageVolume)) {
+        invalidateSlice();
+      }
+    });
     const renderThrottled = () => {
       lastThrottledRenderTime = performance.now();
       ctx.display.renderNow();
@@ -441,7 +441,7 @@ export class CanvasCpuSliceRenderPath
 
     return () => {
       isActive = false;
-      labelmap?.unsubscribe();
+      pixels?.unsubscribe();
       rendering.pendingVolumeLoadCallback = false;
       clearThrottle();
 
@@ -631,9 +631,6 @@ export class CanvasCpuSliceRenderPath
       image.maxPixelValue ?? 1
     );
     rendering.renderingInvalidated = false;
-    if (!canvasFrameReady(ctx.cpu.context)) {
-      return;
-    }
     ctx.display.markRendered();
   }
 

@@ -7,7 +7,11 @@ import ts from 'typescript';
 const files = new Map();
 let examples = 0;
 
-const guides = ['6-display-layer.md', '7-display-migration.md'];
+const guides = [
+  '5-from-a-6-beta.md',
+  '6-display-layer.md',
+  '7-display-migration.md',
+];
 const concepts = [
   'stateManagement',
   'annotation/index',
@@ -42,6 +46,12 @@ for (const name of [...guides, ...concepts]) {
       return inExample ? line : '';
     });
   if (examples === start) throw new Error('No TypeScript examples in ' + path);
+  if (name === '5-from-a-6-beta.md') {
+    code.push(`
+  import type { Types } from '@cornerstonejs/core';
+  declare const leftViewport: Types.IViewport, rightViewport: Types.IViewport;
+`);
+  }
   if (name === '6-display-layer.md') {
     code.push(`
   import type { Types } from '@cornerstonejs/core';
@@ -89,6 +99,13 @@ const program = ts.createProgram(
   [
     resolve('packages/tools/test/types/display.ts'),
     resolve('packages/codemods/test/viewer/after.ts'),
+    ...['display-data-moves', 'display-overlap'].map((name) =>
+      resolve(
+        'packages/codemods/registry/cornerstone3d/6/api-names/tests/typescript',
+        name,
+        'expected.ts'
+      )
+    ),
     resolve('packages/tools/test/types/stateImports.ts'),
     targets,
     ...files.keys(),

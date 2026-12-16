@@ -897,6 +897,36 @@ function renameDetailEntry(
  * with or without a default.
  */
 function rewriteDetailKeys(run: Run): void {
+  // A DOM addEventListener callback can infer Event after the rename.
+  // Report the actual untyped detail access as well as the registration.
+  for (const node of run.rootNode.findAll({
+    rule: {
+      kind: 'member_expression',
+      has: { field: 'property', regex: '^detail$' },
+    },
+  })) {
+    const event = node.field('object');
+    if (
+      event?.kind() !== 'identifier' ||
+      declarationNodeOf(event)?.parent()?.field('type')
+    )
+      continue;
+    const events = eventsOfExpression(event);
+    if (
+      events?.every(
+        (name) => RENAMED_EVENTS[name]?.name === 'DISPLAY_SETS_CHANGED'
+      )
+    ) {
+      review.increment(
+        site(
+          run.root,
+          'DISPLAY_SETS_CHANGED: if the DOM listener infers Event, narrow to Types.EventTypes.DisplaySetsChangedEvent before reading detail',
+          node
+        )
+      );
+    }
+  }
+
   const keys = OLD_DETAIL_KEYS.join('|');
 
   for (const node of run.rootNode.findAll({

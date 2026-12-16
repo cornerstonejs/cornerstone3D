@@ -22,7 +22,7 @@ For example, showing the same organs in two panes can use one shared
 color and a closed eye on the right.
 
 ```ts
-import { context, segmentation } from '@cornerstonejs/tools';
+import { context, display, segmentation, setReadOnly, unload } from '@cornerstonejs/tools';
 
 const organs = segmentation.get('organs');
 const kidney = organs?.segment(1);
@@ -59,7 +59,134 @@ The step cannot follow these application-specific wrappers across files.
 Use `view.list('annotation')` for annotations. For a pending mask edit,
 `segmentation.getPreview(viewport)?.accept() ?? false` commits the
 selected segmentation's preview in the current phase. Pass the live
-viewport. Keep its editing selection explicit.
+viewport. A pane initially selects its sole eligible segmentation. When
+several arrive together, let the user choose. Closing an eye never changes
+the target.
+
+### Choose the collections for a pane
+
+In the preview you could patch a shared map and give one collection the
+mode `hidden`.
+
+```js
+display.update({ collections: { default: 'edit', review: 'view' } });
+pane.update({ collections: { default: 'edit', review: 'hidden' } });
+```
+
+Choose the membership of each pane. Omitting `collections` from a patch
+keeps the current map. Supplying a map replaces it. Omit a collection from
+an explicit list to exclude it. An empty map includes nothing.
+
+```ts
+const left = context.forViewport(leftViewport);
+const rightPane = context.forViewport(rightViewport);
+left.configure({ collections: { default: 'edit' } });
+rightPane.configure({ collections: { default: 'edit', review: 'view' } });
+rightPane.configure({ editing: false }); // Both collections stay listed.
+```
+
+The codemod flags the shared map and `hidden` for review. It cannot
+choose which panes should show a collection. To hide a mask while keeping
+its row, use the eye on that mask instead.
+
+### Clear a setting
+
+Some preview applications sent `null` for every unused option.
+
+```js
+pane.update({ collections: null, drawTo: null, activeSegmentationId: null });
+```
+
+The codemod reports these resets. Decide which choices to keep. To return
+to the usual single collection, supply its map. To clear a brush target,
+pass `undefined` explicitly. To remove a preferred drawing destination
+while keeping the rest of the presentation, omit it from a full restore.
+
+```ts
+left.configure({ collections: { default: 'edit' } });
+left.configure({ activeSegmentationId: undefined });
+const { drawTo, ...withoutDestination } = left.snapshot();
+left.restore(withoutDestination);
+```
+
+A patch with no `drawTo` leaves the preference alone. After the restore,
+an editable `default` wins, followed by a single explicit editable
+collection. Use `left.restore({})` only to reset **all** local choices.
+
+### Set a default or change one mask
+
+The preview combined a pane default and per-item settings in one object.
+
+```js
+pane.set({
+  representation: 'Labelmap',
+  overrides: [{ target: { segmentationId: 'organs' }, visible: false,
+    style: { fillAlpha: 0.3 } }],
+});
+```
+
+Move the pane default to `defaultRepresentation`. For one mask, use
+its display handle. Specify the representation that owns the style.
+The codemod flags settings objects that mix these actions.
+
+```ts
+left.configure({ defaultRepresentation: 'Labelmap' });
+if (organs) {
+  const mask = organs.display.forViewport(leftViewport);
+  mask.setStyle({ fillAlpha: 0.3 }, 'Labelmap');
+  mask.setVisible(false);
+  // To show this segmentation as a contour on the right only:
+  organs.display.forViewport(rightViewport).setRepresentation('Contour');
+}
+```
+
+### List annotations and restore a saved layout
+
+```js
+const rows = pane.list('measurement');
+const saved = pane.snapshot();
+pane.set(saved);
+```
+
+The codemod renames direct list calls and recognizes a snapshot from a
+known viewport control. Check stored layouts and results returned by
+application services manually.
+
+```ts
+const rows = left.list('annotation');
+const allRows = display.list('annotation');
+const saved = left.snapshot();
+left.configure({ editing: false });
+const changed = left.restore(saved);
+```
+
+Keep the snapshot's `identities`. If an item was unloaded and its ID
+reused, restore refuses the entire change, returns `false` and emits
+`CHANGE_REFUSED`. Restoring an identical layout also returns `false`
+and emits no refusal.
+
+### Protect or unload data
+
+```js
+display.setReadOnly({ collectionId: 'review' }, true);
+display.unload({ collectionId: 'review' });
+```
+
+The codemod can move these direct calls to the tools package. Review
+indirect calls. Protection applies to the data in every pane. A pane
+in `view` mode only restricts editing through that pane.
+
+```ts
+setReadOnly({ collectionId: 'review' }, true);
+// Only when the application closes this dataset in every pane:
+function closeReport() {
+  return unload({ collectionId: 'review' });
+}
+```
+
+For a user lock such as `display.setLocked({ segmentationId: 'organs' }, true)`,
+use `organs?.lock()` and `organs?.unlock()`. The codemod reports lock
+changes that require choosing a live object.
 
 ## Run the codemod steps
 

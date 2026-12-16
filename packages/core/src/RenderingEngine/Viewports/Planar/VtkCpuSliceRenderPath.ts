@@ -314,14 +314,17 @@ export class VtkCpuSliceRenderPath
 
       return mount.draw.getSlice() !== undefined;
     }, mount.ctx.display.scheduleBeforeRender);
-    // A preview changes only the render data. Invalidate and resample it
-    // on the next frame without announcing a committed voxel edit.
-    const labelmap = rendering.isSegmentationOverlay
-      ? rendering.imageVolume.imageData.onModified(() => {
-          sampler.invalidate();
-          updates.now();
-        })
-      : undefined;
+    // volume.modified() and preview changes can both replace sampled pixels
+    // without a delivery event. Keep the frame-level updates while streaming.
+    const pixels = rendering.imageVolume.imageData?.onModified?.(() => {
+      if (
+        rendering.isSegmentationOverlay ||
+        !isVolumeLoading(rendering.imageVolume)
+      ) {
+        sampler.invalidate();
+        updates.now();
+      }
+    });
     const removeVolumeSubscriptions = lifecycle.subscribeToVolumeEvents(
       volumeId,
       (eventType) => {
@@ -378,7 +381,7 @@ export class VtkCpuSliceRenderPath
 
     return () => {
       active = false;
-      labelmap?.unsubscribe();
+      pixels?.unsubscribe();
       updates.cancel();
       removeVolumeSubscriptions();
       eventTarget.removeEventListener(

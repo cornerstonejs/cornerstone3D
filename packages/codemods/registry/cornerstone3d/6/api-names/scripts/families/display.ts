@@ -1,5 +1,5 @@
 import { deleteNote } from './history.ts';
-import { rewritePresentation } from './presentation.ts';
+import { legacyDisplay, rewritePresentation } from './presentation.ts';
 import { rendererNote, styleText } from './display-targets.ts';
 import {
   bracketKey,
@@ -116,6 +116,22 @@ export const rules: Rules = {
     ];
   }),
 };
+for (const [name, manual] of Object.entries(legacyDisplay)) {
+  rules.exports.push({
+    package: tools,
+    namespace: 'display',
+    name,
+    label: 'display.' + name,
+    manual,
+  });
+}
+rules.exports.push({
+  package: tools,
+  namespace: 'Types',
+  name: 'ScrollOptions',
+  manual:
+    'Use Types.ScrollOptions from @cornerstonejs/core for scrolling. Pass the viewport separately',
+});
 rules.exports.push({
   package: adapters,
   namespace: 'adaptersRT.Cornerstone3D.RTSS',
@@ -316,7 +332,14 @@ function sourceOf(node?: Node): Node | undefined {
 function checkAssignment(run: Run, value: Node, name: string, owner: Node) {
   if (!['isLocked', 'isVisible', 'locked'].includes(name)) return;
   const assignment = value.parent();
-  if (assignment?.field('left')?.id() !== value.id()) return;
+  // The left side of a comparison or a nullish fallback is still a read.
+  if (
+    !['assignment_expression', 'augmented_assignment_expression'].includes(
+      assignment?.kind()
+    ) ||
+    assignment.field('left')?.id() !== value.id()
+  )
+    return;
   let record = sourceOf(owner);
   if (name === 'locked') {
     const list = sourceOf(record?.field('object'));
@@ -569,7 +592,11 @@ export function rewrite(run: Run) {
   for (const call of calls.reverse()) {
     const fn = call.field('function');
     if (!fn) continue;
-    const name = member(fn);
+    const name =
+      member(fn) ??
+      (fn.kind() === 'identifier'
+        ? toolsPath(fn)?.split('.').pop()
+        : undefined);
     if (fn.text() === 'require' || fn.kind() === 'import') {
       const sourceNode = call
         .field('arguments')
@@ -655,7 +682,8 @@ export function rewrite(run: Run) {
       path === 'segmentation.state.addSegmentations'
     ) {
       liftConfig(run, args[0]);
-      // Displaying data alone never makes it the target of a brush.
+      // A sole eligible mask can become the initial target. Never choose
+      // a replacement on behalf of a reader who has made a selection.
       if (
         /BrushTool|PaintFillTool|LabelmapBaseTool|ContourSegmentationTool/.test(
           source
@@ -666,7 +694,7 @@ export function rewrite(run: Run) {
           run,
           'review',
           path +
-            ': explicitly select the edit target with context.forViewport(viewport).configure({ activeSegmentationId }) when the user chooses a segmentation. Adding data never selects it',
+            ': a single eligible segmentation is selected initially. Use context.forViewport(viewport).configure({ activeSegmentationId }) for an explicit choice. Hiding a mask never selects another',
           call
         );
       }

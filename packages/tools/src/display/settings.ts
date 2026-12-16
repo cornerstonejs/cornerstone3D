@@ -115,14 +115,14 @@ export function setHighlight(
   return true;
 }
 let locals = new WeakMap<Viewport, Settings>();
-const live = new Set<WeakRef<Settings>>();
+const live = new Set<WeakRef<Viewport>>();
 function settings(viewport?: Viewport): Settings {
   if (!viewport) return shared;
   let store = locals.get(viewport);
   if (!store) {
     store = { ...fresh(), scope: copy(initialScope) };
     locals.set(viewport, store);
-    live.add(new WeakRef(store));
+    live.add(new WeakRef(viewport));
   }
   return store;
 }
@@ -131,13 +131,36 @@ export function initializePane(viewport: Viewport) {
   settings(viewport);
 }
 
-function eachStore(fn: (store: Settings) => void) {
+function eachStore(fn: (store: Settings, viewport?: Viewport) => void) {
   fn(shared);
   for (const ref of live) {
-    const store = ref.deref();
-    if (store) fn(store);
+    const viewport = ref.deref();
+    const store = viewport && locals.get(viewport);
+    if (store) fn(store, viewport);
     else live.delete(ref);
   }
+}
+
+// An absent key allows an initial choice. An explicit clear or removal
+// leaves an own key with value undefined so a stroke cannot be redirected.
+export function needsInitialSelection(viewport: Viewport) {
+  return !Object.hasOwn(settings(viewport), 'activeSegmentationId');
+}
+
+export function rememberInitialSelection(viewport: Viewport, id: string) {
+  if (needsInitialSelection(viewport))
+    settings(viewport).activeSegmentationId = id;
+}
+
+export function forUnselectedPanes(select: (viewport: Viewport) => void) {
+  eachStore((store, viewport) => {
+    if (
+      viewport &&
+      !released(viewport) &&
+      !Object.hasOwn(store, 'activeSegmentationId')
+    )
+      select(viewport);
+  });
 }
 
 // Undo can bring back the original item and its eyes. A new object reusing
@@ -198,7 +221,7 @@ onDetach((entry, remember) => {
       target.segmentIndex === undefined &&
       store.activeSegmentationId === target.segmentationId
     ) {
-      delete store.activeSegmentationId;
+      store.activeSegmentationId = undefined;
     }
   });
 });
@@ -208,7 +231,7 @@ export function releaseSettings(viewport: Viewport) {
   locals.delete(viewport);
   if (value) {
     for (const ref of live) {
-      if (!ref.deref() || ref.deref() === value) live.delete(ref);
+      if (!ref.deref() || ref.deref() === viewport) live.delete(ref);
     }
   }
 }
@@ -842,6 +865,9 @@ function planSettings(viewport: Viewport, commands: readonly Command[]) {
       applyOptions(next, input);
       if (
         clearSelection ||
+        (action === 'restore' &&
+          input.identities?.selection === 'cleared' &&
+          !input.activeSegmentationId) ||
         // A removed row cannot keep a dormant brush target. Opening the
         // eye or restoring a single child is independent of this choice.
         (next.activeSegmentationId &&
@@ -851,7 +877,7 @@ function planSettings(viewport: Viewport, commands: readonly Command[]) {
               target.segmentIndex === undefined
           ))
       ) {
-        delete next.activeSegmentationId;
+        next.activeSegmentationId = undefined;
       }
     }
     if (reset) {
@@ -925,7 +951,11 @@ function planSettings(viewport: Viewport, commands: readonly Command[]) {
     (key) => !sameValue(store.overrides.get(key), next.overrides.get(key))
   );
   const fieldsChanged = fields.filter(
-    (field) => field !== 'overrides' && !sameValue(store[field], next[field])
+    (field) =>
+      field !== 'overrides' &&
+      (!sameValue(store[field], next[field]) ||
+        (field === 'activeSegmentationId' &&
+          Object.hasOwn(store, field) !== Object.hasOwn(next, field)))
   );
   if (!changes.length && !fieldsChanged.length) return;
   return {
@@ -935,7 +965,7 @@ function planSettings(viewport: Viewport, commands: readonly Command[]) {
     ),
     apply(eyes: Set<Entry>) {
       for (const key of fieldsChanged) {
-        if (next[key] === undefined) delete store[key];
+        if (!Object.hasOwn(next, key)) delete store[key];
         else store[key] = next[key];
       }
       if (fieldsChanged.includes('collections')) {
@@ -1048,6 +1078,11 @@ export function snapshot(
   const { overrides, ...own } = settings(viewport);
   function save(data: Patch): DisplaySnapshot {
     const identities: Record<string, string> = {};
+    // JSON omits undefined. Preserve a deliberately empty selection without
+    // treating a layout saved before its masks loaded as a request to clear.
+    // Item keys always have a kind prefix and cannot collide with this token.
+    if (Object.hasOwn(own, 'activeSegmentationId') && !own.activeSegmentationId)
+      identities.selection = 'cleared';
     for (const { target } of snapshotTargets(data)) {
       const entry = getEntry(target);
       if (entry) identities[entry.key] = lifetime(entry);

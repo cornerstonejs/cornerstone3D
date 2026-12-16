@@ -451,6 +451,11 @@ class VolumeCroppingTool extends BaseTool {
       evt.detail.currentPoints.canvas[0],
       evt.detail.currentPoints.canvas[1],
     ];
+    // Both handle drags and rotations use interactive quality.
+    armVolume3DInteraction(element, {
+      sampleDistanceFactor: this.configuration.rotateSampleDistanceFactor,
+    });
+
     // Find the sphere under the mouse
     this.draggingSphereIndex = null;
     this.cornerDragOffset = null;
@@ -496,10 +501,6 @@ class VolumeCroppingTool extends BaseTool {
         return true;
       }
     }
-
-    armVolume3DInteraction(element, {
-      sampleDistanceFactor: this.configuration.rotateSampleDistanceFactor,
-    });
 
     if (this.cleanUp !== null) {
       // Clean up previous event listener

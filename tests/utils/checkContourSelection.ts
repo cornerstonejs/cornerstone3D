@@ -7,10 +7,10 @@ export async function checkContourSelection(
 ) {
   const checkbox = page.getByRole('checkbox', { name: 'Select segmentation' });
   const canvas = 'canvas.cornerstone-canvas';
-  await expect(checkbox).not.toBeChecked();
-  await checkForCanvasSnapshot(page, canvas, 'inactive.png');
-  await checkbox.check();
+  await expect(checkbox).toBeChecked();
   await checkForCanvasSnapshot(page, canvas, selectedSnapshot);
   await checkbox.uncheck();
   await checkForCanvasSnapshot(page, canvas, 'inactive.png');
+  await checkbox.check();
+  await checkForCanvasSnapshot(page, canvas, selectedSnapshot);
 }

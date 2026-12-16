@@ -2,6 +2,7 @@ import { describe, it, expect, jest, beforeEach } from '@jest/globals';
 
 const mockConfig = { rendering: {} };
 const mockVolumes = new Map();
+const mockImages = new Map();
 
 jest.mock('../src/init', () => ({
   getConfiguration: () => mockConfig,
@@ -38,7 +39,7 @@ jest.mock('../src/cache/cache', () => ({
   __esModule: true,
   default: {
     getVolume: (volumeId) => mockVolumes.get(volumeId),
-    getImage: () => undefined,
+    getImage: (id) => mockImages.get(id),
   },
 }));
 
@@ -111,6 +112,46 @@ function emptyVolume() {
 
   return volume;
 }
+
+it('widens compact CT uploads in one scratch slice per fill, with each value copied before reuse', () => {
+  const imageIds = ['ct:0', 'ct:1', 'ct:2'];
+  const volume = {
+    dataType: 'Float32Array',
+    isDynamicVolume: () => false,
+    imageIds,
+  };
+  const { texture, model } = reducedTexture(volume);
+  Object.assign(model, {
+    width: 4,
+    height: 4,
+    depth: 3,
+    components: 1,
+    inputDataType: 'Float32Array',
+  });
+  const copies = [];
+  const buffers = new Set();
+  model.context.texSubImage3D.mockImplementation((...args) => {
+    const data = args.at(-1);
+    buffers.add(data);
+    copies.push(data[0]);
+  });
+  imageIds.forEach((id, i) => {
+    const frame = new Int16Array(16).fill(i * 2000 - 1024);
+    mockImages.set(id, { voxelManager: { getScalarData: () => frame } });
+  });
+  try {
+    texture.update3DFromRaw();
+    expect(copies).toEqual([-1024, 976, 2976]);
+    expect(buffers.size).toBe(1);
+    expect([...buffers][0]).toBeInstanceOf(Float32Array);
+    texture.markAllFramesUpdated();
+    texture.update3DFromRaw();
+    expect(copies.slice(3)).toEqual(copies.slice(0, 3));
+    expect(buffers.size).toBe(2);
+  } finally {
+    mockImages.clear();
+  }
+});
 
 describe('vtkStreamingOpenGLTexture budgeted fill of a reduced texture', () => {
   // An unreachable time budget makes the slice budget the only limit, so the

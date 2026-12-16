@@ -9,14 +9,7 @@ import type {
 import { getAnnotation } from '../../stateManagement';
 import { isPointInsidePolyline3D } from '../math/polyline';
 import filterAnnotationsForDisplay from '../planar/filterAnnotationsForDisplay';
-import {
-  labelAt,
-  resolveLabelmapGrid,
-} from '../../stateManagement/segmentation/labelmapModel/labelmapGrid';
-import {
-  getLabelmaps,
-  getSegmentIndexForLabelValue,
-} from '../../stateManagement/segmentation/helpers/labelmapSegmentationState';
+import { labelmapHits } from './labelmapHits';
 
 type Options = {
   representationType?: SegmentationRepresentations;
@@ -81,16 +74,8 @@ export function getSegmentIndexAtWorldForLabelmap(
   worldPoint: Types.Point3,
   { viewport }: Options
 ): number | undefined {
-  for (const layer of getLabelmaps(segmentation)) {
-    const grid = resolveLabelmapGrid(segmentation, layer, viewport);
-    const value = grid && labelAt(grid, worldPoint);
-    if (value)
-      return getSegmentIndexForLabelValue(
-        segmentation,
-        layer.labelmapId,
-        value
-      );
-  }
+  for (const hit of labelmapHits(segmentation, worldPoint, viewport))
+    return hit.segmentIndex;
 }
 
 /**

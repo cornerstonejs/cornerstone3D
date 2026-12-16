@@ -45,9 +45,15 @@ export function triggerSegmentationDataModified(
     ...(dimensionGroupNumber ? { dimensionGroupNumber } : {}),
   };
 
-  // set it to dirty to force the next call to getUniqueSegmentIndices to
-  // recalculate the segment indices
-  setSegmentationDirty(segmentationId);
+  notifySegmentationDataModified(eventDetail);
+}
+
+/** @internal Playback changes what the labelmap shows without editing a phase.
+ * Preserve the existing event and refresh the statistics for the new group. */
+export function notifySegmentationDataModified(
+  eventDetail: SegmentationDataModifiedEventDetail
+) {
+  setSegmentationDirty(eventDetail.segmentationId);
 
   triggerEvent(eventTarget, Events.SEGMENTATION_DATA_MODIFIED, eventDetail);
 }

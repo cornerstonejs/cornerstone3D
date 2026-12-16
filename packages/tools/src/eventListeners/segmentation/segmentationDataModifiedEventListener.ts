@@ -1,5 +1,8 @@
 import type { SegmentationDataModifiedEventType } from '../../types/EventTypes';
-import { triggerSegmentationRenderForModified } from '../../stateManagement/segmentation/SegmentationRenderingEngine';
+import {
+  triggerSegmentationRenderBySegmentationId,
+  triggerSegmentationRenderForModified,
+} from '../../stateManagement/segmentation/SegmentationRenderingEngine';
 import onLabelmapSegmentationDataModified from './labelmap/onLabelmapSegmentationDataModified';
 import { getSegmentation } from '../../stateManagement/segmentation/getSegmentation';
 import { updateContourCutsOfModifiedSegmentation } from '../../tools/displayTools/Contour/contourCuts';
@@ -22,6 +25,14 @@ const onSegmentationDataModified = function (
   if (!evt.detail.voxelsUnchanged)
     updateContourCutsOfModifiedSegmentation(segmentationId);
 
+  // A whole phase switch must repaint on the next frame. Waiting for
+  // playback to go quiet would freeze the overlay for the entire cine.
+  const { dimensionGroupNumber, segmentIndex, modifiedSlicesToUse } =
+    evt.detail;
+  if (dimensionGroupNumber && !segmentIndex && !modifiedSlicesToUse) {
+    triggerSegmentationRenderBySegmentationId(segmentationId);
+    return;
+  }
   // Data modifications stream in at brush-stroke frequency; this trigger
   // renders cheap viewports live and defers projection-heavy ones (labelmap
   // over MIP) until the stream goes quiet.

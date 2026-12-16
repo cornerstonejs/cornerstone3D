@@ -156,7 +156,8 @@ async function collectBaselineAndTargetSnapshots(
 /**
  * The core state of a snapshot without the fields of the volume content mode:
  * the mode name, the slice indices counted along the view direction, the
- * slice of the view state, and the volume id of the view reference.
+ * slice of the view state, and the volume id of the view reference. The
+ * harness requests different orientations, which we check separately.
  */
 function withoutVolumeContentMode(
   core: ViewportStateSnapshot['core']
@@ -169,10 +170,11 @@ function withoutVolumeContentMode(
     viewReference,
     ...rest
   } = core;
-  const { slice: _slice, ...viewStateRest } = viewState as Record<
-    string,
-    unknown
-  >;
+  const {
+    slice: _slice,
+    orientation: _orientation,
+    ...viewStateRest
+  } = viewState as Record<string, unknown>;
   const {
     volumeId: _volumeId,
     sliceIndex: _referenceSliceIndex,
@@ -370,8 +372,12 @@ describe('renderPathParity', () => {
     const frameEntry = (ctx: PlanarViewportContext) =>
       ctx.viewport.getActors().find((entry) => !entry.referencedId);
 
-    const showsFrame = (ctx: PlanarViewportContext) =>
-      frameEntry(ctx)?.actor.getVisibility() === true;
+    const showsFrame = (ctx: PlanarViewportContext) => {
+      const actor = frameEntry(ctx)?.actor;
+      return (
+        !!actor && 'getVisibility' in actor && actor.getVisibility() === true
+      );
+    };
 
     const centerRow = (ctx: PlanarViewportContext) => {
       const canvas = ctx.viewport.getCanvas();
@@ -462,6 +468,14 @@ describe('renderPathParity', () => {
           expect(reference.sliceIndex, label).toBe(sliceAlongView);
           expect(reference.volumeId, label).toBeDefined();
           expect(slice.kind, label).toBe('volumePoint');
+          // These two requests coincide on this dataset but must survive
+          // replay on a series acquired in a different plane.
+          expect(base.viewState, label).toMatchObject({
+            orientation: Enums.OrientationAxis.ACQUISITION,
+          });
+          expect(core.viewState, label).toMatchObject({
+            orientation: Enums.OrientationAxis.AXIAL,
+          });
           expect(withoutVolumeContentMode(core), label).toEqual(
             withoutVolumeContentMode(base)
           );

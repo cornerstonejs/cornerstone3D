@@ -31,6 +31,10 @@ import {
 import { generateVolumePropsFromImageIds } from '../utilities/generateVolumePropsFromImageIds';
 import type { StreamingDynamicImageVolume } from '../cache';
 import { cornerstoneStreamingImageVolumeLoader } from './cornerstoneStreamingImageVolumeLoader';
+import {
+  DYNAMIC_VOLUME_LOADER_SCHEME,
+  cornerstoneStreamingDynamicImageVolumeLoader,
+} from './cornerstoneStreamingDynamicImageVolumeLoader';
 import VoxelStatistics from '../enums/VoxelStatistics';
 
 interface VolumeLoaderOptions {
@@ -69,7 +73,11 @@ export interface LocalVolumeOptions {
  * This module deals with VolumeLoaders and loading volumes
  */
 
-const volumeLoaders = {};
+// Install the default once. registerVolumeLoader can override it before
+// initialization, and a later init() must not replace the application's choice.
+const volumeLoaders = {
+  [DYNAMIC_VOLUME_LOADER_SCHEME]: cornerstoneStreamingDynamicImageVolumeLoader,
+};
 
 let unknownVolumeLoader =
   cornerstoneStreamingImageVolumeLoader as unknown as VolumeLoaderFn;

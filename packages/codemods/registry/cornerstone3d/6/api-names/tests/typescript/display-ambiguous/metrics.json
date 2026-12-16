@@ -52,7 +52,7 @@
       "cardinality": {
         "file": "input.ts",
         "line": "7",
-        "rule": "segmentation.addSegmentationRepresentations: add data once with segmentation.addSegmentations. Select the edit target manually. For one representation use mask.display.forViewport(viewport).setRepresentation(type). Convert colorLUTOrIndex to segment colors. Rendering is automatic"
+        "rule": "segmentation.addSegmentationRepresentations: add data once with segmentation.addSegmentations. Choose a target when multiple masks arrive together. For one representation use mask.display.forViewport(viewport).setRepresentation(type). Convert colorLUTOrIndex to segment colors. Rendering is automatic"
       },
       "count": 1
     },

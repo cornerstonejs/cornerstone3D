@@ -170,7 +170,10 @@ export default class SegmentationStateManager {
         const prior = entry.data() as Segmentation;
         entry.value = planned.get(id);
         if (
-          replaced.has(id) ||
+          (prior.sourceRepresentation === 'Contour'
+            ? prior.representationData.Contour !==
+              entry.value.representationData.Contour
+            : replaced.has(id)) ||
           entry.value.representationData.Surface !==
             prior.representationData.Surface ||
           entry.value.sourceRepresentation !== prior.sourceRepresentation

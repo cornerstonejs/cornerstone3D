@@ -30,6 +30,7 @@ import {
 } from '../src/RenderingEngine/Viewports/Planar/PlanarRenderPathDecisionService';
 import { VtkGpuVolumeSliceRenderPath } from '../src/RenderingEngine/Viewports/Planar/VtkGpuVolumeSliceRenderPath';
 import PlanarViewport, {
+  CPU_SLAB_RETURN_DELAY_MS,
   getRemountedViewPropOrder,
 } from '../src/RenderingEngine/Viewports/Planar/PlanarViewport';
 import renderingEngineCache from '../src/RenderingEngine/renderingEngineCache';
@@ -577,7 +578,7 @@ describe('PlanarViewport remount after presentation changes', () => {
     );
   });
 
-  it('re-evaluates a mounted slab when the view tilts and when it returns to the acquired plane', async () => {
+  it('keeps the 3D texture during rotation and releases it once the acquired plane settles', async () => {
     volume = createVolume({
       dimensions: [512, 512, 200],
       spacing: [0.7, 0.7, 0.3],
@@ -605,11 +606,22 @@ describe('PlanarViewport remount after presentation changes', () => {
     expect(binding().rendering.renderMode).toBe(
       PlanarRenderModeId.VTK_GPU_VOLUME_SLICE
     );
-    viewport.setOrientation(OrientationAxis.AXIAL);
-    await flush();
-    expect(binding().rendering.renderMode).toBe(
-      PlanarRenderModeId.VTK_CPU_SLICE
-    );
+    jest.useFakeTimers();
+    try {
+      viewport.setOrientation(OrientationAxis.AXIAL);
+      jest.advanceTimersByTime(CPU_SLAB_RETURN_DELAY_MS - 1);
+      await flush();
+      expect(binding().rendering.renderMode).toBe(
+        PlanarRenderModeId.VTK_GPU_VOLUME_SLICE
+      );
+      jest.advanceTimersByTime(1);
+      await flush();
+      expect(binding().rendering.renderMode).toBe(
+        PlanarRenderModeId.VTK_CPU_SLICE
+      );
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it.each([false, true])(

@@ -7,8 +7,10 @@ summary: Choose the segmentation for a pane and the segment for a segmentation.
 # Active segmentation
 
 The active segmentation determines which data receives an edit from this
-pane. Every pane starts with no target. Select one explicitly, even when
-there is only one editable segmentation.
+pane. A new pane selects its sole eligible segmentation. When more than
+one arrives together, choose the target explicitly. Visibility and locks
+do not change the candidate count. Adding a second mask preserves the
+first selection.
 
 ```ts
 import { context, segmentation } from '@cornerstonejs/tools';

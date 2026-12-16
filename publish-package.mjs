@@ -11,11 +11,13 @@ import {
 // publishing needs npm 11.5.1 or later.
 
 async function run() {
-  const { stdout: branchName } = await execa('git', [
-    'rev-parse',
-    '--abbrev-ref',
-    'HEAD',
-  ]);
+  // A recovery build runs in a detached checkout of the tag. Read the
+  // publishing branch from the original checkout containing this script.
+  const { stdout: branchName } = await execa(
+    'git',
+    ['rev-parse', '--abbrev-ref', 'HEAD'],
+    { cwd: import.meta.dirname }
+  );
   // The publish workflow runs for main and for beta. A version from beta is a
   // pre-release, and it goes under the `beta` tag so that `latest` stays on
   // the last release of main.
@@ -50,7 +52,10 @@ async function run() {
     } catch (error) {
       // Every package is reported, so one broken package does not hide the
       // state of the others.
-      console.error(`Failed to publish ${name}@${version}:`, error.shortMessage ?? error);
+      console.error(
+        `Failed to publish ${name}@${version}:`,
+        error.shortMessage ?? error
+      );
       failures.push(`${name}@${version}`);
     }
   }
@@ -59,16 +64,9 @@ async function run() {
   console.log(`Skipped: ${skipped.length ? skipped.join(', ') : 'none'}`);
 
   if (failures.length) {
-    // The workflow pushes no tag after this, so the version that npm holds for
-    // the published packages names no commit. A re-run publishes what is
-    // missing and then pushes the tag, because the packages above are skipped
-    // and the version is the same. That holds only while main carries no new
-    // change: a merge gives the next run another version, and it leaves this
-    // version without a tag.
     console.error(
-      `::error::The publish stopped after ${published.length} of ` +
-        `${packages.length} packages, and the workflow pushes no tag. ` +
-        `Re-run this workflow before another change lands on main.`
+      `::error::${failures.length} packages failed to publish. ` +
+        'Re-run the workflow to recover the missing packages from the release tag.'
     );
     throw new Error(`Failed to publish: ${failures.join(', ')}`);
   }

@@ -8,12 +8,7 @@ import {
 } from '../../../../utils/demo/helpers';
 import * as cornerstoneTools from '@cornerstonejs/tools';
 import { fillVolumeLabelmapWithMockData } from '../../../../utils/test/testUtils';
-const {
-  ToolGroupManager,
-  context,
-  segmentation,
-  Enums: toolEnums,
-} = cornerstoneTools;
+const { ToolGroupManager, segmentation, Enums: toolEnums } = cornerstoneTools;
 
 const { ViewportType } = Enums;
 
@@ -26,7 +21,7 @@ const displaySetId = 'labelmap-rendering-next:source';
 
 setTitleAndDescription(
   'Labelmap Rendering over source data',
-  'One CT segmentation is selected in the axial, sagittal and coronal views. The same voxels supply all three masks.'
+  'Each view selects the only eligible segmentation automatically. The same voxels supply all three masks.'
 );
 
 const size = '512px';
@@ -159,14 +154,6 @@ async function run() {
       },
     },
   ]);
-
-  // Explicitly select the sample mask so its active fill and outline appear
-  // in all three views. Other masks can be shown without selecting them.
-  for (const viewport of renderingEngine.getViewports()) {
-    context
-      .forViewport(viewport)
-      .configure({ activeSegmentationId: segmentationId });
-  }
 }
 
 run();

@@ -47,28 +47,16 @@ export async function expectPlanarLayersDrawOnCpu(
   }
 
   const layersNotOnCpu = await page.evaluate(() => {
-    type RenderPlanLayer = {
-      displaySetId: string;
-      draw: string;
-      reason?: string;
-    };
-    type PlanViewport = {
-      id: string;
-      getRenderPlan?: () => RenderPlanLayer[];
-    };
-    const cornerstone = (
-      window as typeof window & {
-        cornerstone?: {
-          getRenderingEngines?: () => { getViewports(): PlanViewport[] }[];
-        };
-      }
-    ).cornerstone;
+    const { cornerstone } = window;
     const viewports = (cornerstone?.getRenderingEngines?.() ?? []).flatMap(
       (renderingEngine) => renderingEngine.getViewports()
     );
 
     return viewports.flatMap((viewport) =>
-      (viewport.getRenderPlan?.() ?? [])
+      (viewport instanceof cornerstone.PlanarViewport
+        ? viewport.getRenderPlan()
+        : []
+      )
         .filter((layer) => layer.draw !== 'canvas')
         .map(
           (layer) =>

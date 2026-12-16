@@ -1,5 +1,7 @@
 import { getPlanarCrop, insideCrop } from '../Viewports/Planar/planarCrop';
-import { canDrawLayer } from '../helpers/canvasRecovery';
+import { canDrawLayer, isCanvasContextLost } from '../helpers/canvasRecovery';
+import { createCanvas } from '../helpers/getOrCreateCanvas';
+import type { PlanarSliceCanvasTransform } from '../Viewports/Planar/planarCpuSliceCanvas';
 import { createSmoothLabelSampler } from './sampleSmoothLabel';
 import type { CanvasLabelOutline } from './CanvasProperties';
 
@@ -56,6 +58,7 @@ export type CanvasLabelmapSource = {
 /** The labelmap layers drawn on one canvas in the render pass on screen. */
 type CanvasLabelmapComposition = {
   layerCount: number;
+  image?: TranslucentImage;
   firstLayer?: CanvasLabelmapLayer;
   firstAlpha: number;
   /**
@@ -65,6 +68,14 @@ type CanvasLabelmapComposition = {
    */
   sums?: Float32Array;
   sumsReady: boolean;
+};
+
+/** The image immediately below the masks, before it was blended into the view. */
+type TranslucentImage = {
+  canvas: HTMLCanvasElement;
+  pixels: ImageData;
+  transform: PlanarSliceCanvasTransform;
+  nearest: boolean;
 };
 
 /** The pixels whose outline is checked beyond the canvas: at most 255. */
@@ -109,6 +120,7 @@ export function resetCanvasLabelmapComposition(canvas: object): void {
   }
 
   composition.layerCount = 0;
+  composition.image = undefined;
   composition.firstLayer = undefined;
   composition.sumsReady = false;
 }
@@ -747,6 +759,64 @@ function getComposition(canvas: object): CanvasLabelmapComposition {
 }
 
 /**
+ * WebGL blends a translucent fusion image and the masks above it together.
+ * Keep the image's existing raster until the first mask needs it. An opaque
+ * image is already the background and contributes no translucent colour.
+ */
+export function setCanvasFusionImage(
+  canvas: HTMLCanvasElement,
+  image: TranslucentImage | undefined
+): void {
+  const composition = image ? getComposition(canvas) : compositions.get(canvas);
+  if (composition) composition.image = image;
+}
+
+let imageScratch: HTMLCanvasElement | undefined;
+
+/** Read just the mask bounds when the coloured slice is on a different grid. */
+function fusionPixels(image: TranslucentImage, bounds: CanvasPixelBounds) {
+  const [a, b, c, d, e, f] = image.transform;
+  const { x, y, width, height } = bounds;
+  if (
+    a === 1 &&
+    d === 1 &&
+    !b &&
+    !c &&
+    !e &&
+    !f &&
+    x + width <= image.pixels.width &&
+    y + height <= image.pixels.height
+  ) {
+    return {
+      data: image.pixels.data,
+      stride: image.pixels.width,
+      start: y * image.pixels.width + x,
+    };
+  }
+
+  // Use the same interpolation and pixel placement as the image draw.
+  const scratch = (imageScratch ??= createCanvas(null, width, height));
+  if (scratch.width < width) scratch.width = width;
+  if (scratch.height < height) scratch.height = height;
+  const ctx = scratch.getContext('2d', { willReadFrequently: true });
+  if (!ctx || isCanvasContextLost(ctx)) {
+    // The image is already on the viewport. Keep drawing masks over it
+    // even if the browser cannot provide an intermediate canvas.
+    imageScratch = undefined;
+    return;
+  }
+  ctx.globalCompositeOperation = 'copy';
+  ctx.imageSmoothingEnabled = !image.nearest;
+  ctx.setTransform(a, b, c, d, e - x, f - y);
+  ctx.drawImage(image.canvas, 0, 0);
+  return {
+    data: ctx.getImageData(0, 0, width, height).data,
+    stride: width,
+    start: 0,
+  };
+}
+
+/**
  * Starts the sums of the composition from its first layer: alpha weighted
  * colour, alpha and one minus alpha where it drew, nothing elsewhere.
  */
@@ -833,7 +903,13 @@ export function composeCanvasLabelmapLayer(
     resetCanvasLabelmapComposition(canvas);
   }
 
-  if (composition.layerCount === 0) {
+  const crop = getPlanarCrop(canvas);
+  // A disjoint crop clips images and masks to opposite sides of the box.
+  const image =
+    !crop && composition.image
+      ? fusionPixels(composition.image, bounds)
+      : undefined;
+  if (composition.layerCount === 0 && !image) {
     if (!canDrawLayer(layer.canvas.getContext('2d'), canvas)) {
       return;
     }
@@ -850,10 +926,13 @@ export function composeCanvasLabelmapLayer(
   }
 
   const canvasWidth = canvas.width;
-  const sums = composition.sumsReady
-    ? composition.sums
-    : startSums(composition, canvasWidth * canvas.height);
-  const crop = getPlanarCrop(canvas);
+  // Only multiple masks need the full canvas of accumulated mask values.
+  let sums: Float32Array | undefined;
+  if (composition.layerCount) {
+    sums = composition.sumsReady
+      ? composition.sums
+      : startSums(composition, canvasWidth * canvas.height);
+  }
   const region = context.getImageData(x, y, width, height);
   const target = region.data;
   const pixels = layer.imageData.data;
@@ -877,30 +956,46 @@ export function composeCanvasLabelmapLayer(
       }
 
       const sum = pixel * 5;
-      const alphaSum = sums[sum + 3];
-      const reveal = sums[sum + 4];
+      // The viewport already includes the fusion image. Count it once in
+      // the weighted mean, keeping the running sums exclusive to masks.
+      const imageOffset = image
+        ? (image.start + row * image.stride + column) * 4
+        : 0;
+      const imageAlpha = image ? image.data[imageOffset + 3] / 255 : 0;
+      const maskAlpha = sums?.[sum + 3] ?? 0;
+      const maskReveal = sums?.[sum + 4] ?? 1;
+      const alphaSum = maskAlpha + imageAlpha;
+      const reveal = maskReveal * (1 - imageAlpha);
       const nextAlphaSum = alphaSum + layerAlpha;
       const nextReveal = reveal * (1 - layerAlpha);
       const offset = (row * width + column) * 4;
 
       for (let channel = 0; channel < 3; channel++) {
-        const colourSum = sums[sum + channel];
+        const maskColour = sums?.[sum + channel] ?? 0;
+        const colourSum =
+          maskColour +
+          (image ? image.data[imageOffset + channel] * imageAlpha : 0);
         const mean = alphaSum > 0 ? colourSum / alphaSum : 0;
         const below = target[offset + channel] - mean * (1 - reveal);
-        const nextColourSum =
-          colourSum + pixels[pixel * 4 + channel] * layerAlpha;
+        const added = pixels[pixel * 4 + channel] * layerAlpha;
 
         target[offset + channel] =
           below * (1 - layerAlpha) +
-          (nextColourSum / nextAlphaSum) * (1 - nextReveal);
-        sums[sum + channel] = nextColourSum;
+          ((colourSum + added) / nextAlphaSum) * (1 - nextReveal);
+        if (sums) sums[sum + channel] = maskColour + added;
       }
 
-      sums[sum + 3] = nextAlphaSum;
-      sums[sum + 4] = nextReveal;
+      if (sums) {
+        sums[sum + 3] = maskAlpha + layerAlpha;
+        sums[sum + 4] = maskReveal * (1 - layerAlpha);
+      }
     }
   }
 
   context.putImageData(region, x, y);
+  if (composition.layerCount === 0) {
+    composition.firstLayer = layer;
+    composition.firstAlpha = alpha;
+  }
   composition.layerCount += 1;
 }

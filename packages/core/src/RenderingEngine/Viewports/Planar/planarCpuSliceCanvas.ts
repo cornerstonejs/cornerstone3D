@@ -34,6 +34,7 @@ import type {
 import { PlanarCpuSliceActor } from './planarCpuSliceActor';
 import {
   resetCanvasLabelmapComposition,
+  setCanvasFusionImage,
   setOutlineAtImageEdges,
 } from '../../CanvasActor/canvasLabelmapLayer';
 
@@ -381,6 +382,17 @@ export class PlanarCpuSliceCanvas {
         : undefined;
     }
 
+    setCanvasFusionImage(
+      target.canvas,
+      tables.opacity < 1
+        ? {
+            canvas: this.sliceCanvas,
+            pixels: this.sliceImageData,
+            transform,
+            nearest: tables.nearest,
+          }
+        : undefined
+    );
     if (
       this.colouredAlphas &&
       (tables.nearest || isIdentityTransform(transform))

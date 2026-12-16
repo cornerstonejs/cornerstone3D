@@ -1,4 +1,10 @@
 import cache from '../cache/cache';
+import {
+  fitsCompactFrame,
+  markFrameRangeDirty,
+  refreshFrameRange,
+  widenFrame,
+} from '../cache/compactFrame';
 import { InterpolationType } from '../enums';
 import { mat3, vec3 } from 'gl-matrix';
 import type {
@@ -1214,6 +1220,7 @@ export default class VoxelManager<T> implements IVoxelManager<T> {
   }): IVolumeVoxelManager<number> | IVolumeVoxelManager<RGB> {
     const [width, height, depth] = dimensions;
     const pixelsPerSlice = width * height;
+    const floatVolume = dataType === 'Float32Array' && numberOfComponents === 1;
     // Typed as the class, because `setCompleteScalarDataArray` reads the
     // private `scalarData` of a slice voxel manager.
     const sliceVoxelManagers = new Array<
@@ -1439,10 +1446,22 @@ export default class VoxelManager<T> implements IVoxelManager<T> {
       );
 
       const currentValue = imageVoxelManager.getAtIndex(pixelIndex);
-      const isChanged = !isEqual(v, currentValue);
-
-      if (!isChanged) {
-        return isChanged;
+      if (floatVolume) {
+        v = Math.fround(v);
+        if (v === currentValue) {
+          return false;
+        }
+        const pixels = imageVoxelManager.scalarData;
+        if (pixels && !fitsCompactFrame(pixels, v)) {
+          widenFrame(
+            imageIds[sliceIndex],
+            imageVoxelManager as IVoxelManager<number>,
+            pixels
+          );
+        }
+        markFrameRangeDirty(imageVoxelManager);
+      } else if (isEqual(v, currentValue)) {
+        return false;
       }
       imageVoxelManager.setAtIndex(pixelIndex, v as number);
       sliceScaledViews[sliceIndex] = undefined;
@@ -1611,7 +1630,7 @@ export default class VoxelManager<T> implements IVoxelManager<T> {
     voxelManager.clear = () => {
       for (const imageId of imageIds) {
         // An image can be evicted before its parent volume is destroyed.
-        cache.getImage(imageId)?.voxelManager.clear();
+        cache.getImage(imageId)?.voxelManager?.clear();
       }
     };
 
@@ -1628,8 +1647,7 @@ export default class VoxelManager<T> implements IVoxelManager<T> {
           continue;
         }
 
-        // min and max pixel value is correct, //todo this is not true
-        // for dynamically changing data such as labelmaps in segmentation
+        refreshFrameRange(image);
         if (image.minPixelValue < minValue) {
           minValue = image.minPixelValue;
         }
@@ -1704,10 +1722,7 @@ export default class VoxelManager<T> implements IVoxelManager<T> {
     voxelManager.setCompleteScalarDataArray = (scalarData) => {
       const sliceSize = dimensions[0] * dimensions[1] * numberOfComponents;
       const SliceDataConstructor = voxelManager._getConstructor();
-
-      // Track min/max values across all slices
-      let minValue = Infinity;
-      let maxValue = -Infinity;
+      let scratch: PixelDataTypedArray;
 
       for (let sliceIndex = 0; sliceIndex < dimensions[2]; sliceIndex++) {
         const imageVoxelManager = resolveSliceVoxelManager(sliceIndex);
@@ -1715,14 +1730,44 @@ export default class VoxelManager<T> implements IVoxelManager<T> {
         if (imageVoxelManager && SliceDataConstructor) {
           const sliceStart = sliceIndex * sliceSize;
           const sliceEnd = sliceStart + sliceSize;
-          // @ts-ignore
-          const sliceData = new SliceDataConstructor(sliceSize);
-          // @ts-ignore
-          sliceData.set(scalarData.subarray(sliceStart, sliceEnd));
+          // Read a matching typed slice directly. For other ArrayLike inputs
+          // convert into volume precision before choosing the frame storage.
+          let sliceData: PixelDataTypedArray;
+          if (
+            scalarData instanceof SliceDataConstructor &&
+            sliceEnd <= scalarData.length
+          ) {
+            sliceData = scalarData.subarray(sliceStart, sliceEnd);
+          } else {
+            scratch ??= new SliceDataConstructor(sliceSize);
+            const n = Math.max(
+              0,
+              Math.min(sliceSize, scalarData.length - sliceStart)
+            );
+            for (let i = 0; i < n; i++) scratch[i] = scalarData[sliceStart + i];
+            if (n < sliceSize) scratch.fill(0, n);
+            sliceData = scratch;
+          }
 
-          // Instead of directly assigning scalarData, use TypedArray's set method
-          // previously here we were using imageVoxelManager.scalarData = sliceData
-          // which had some weird side effects
+          let minValue = Infinity;
+          let maxValue = -Infinity;
+          const pixels = imageVoxelManager.scalarData;
+          let compact =
+            floatVolume && pixels && !(pixels instanceof Float32Array);
+          for (let i = 0; i < sliceData.length; i++) {
+            const value = sliceData[i];
+            minValue = Math.min(minValue, value);
+            maxValue = Math.max(maxValue, value);
+            if (compact && !fitsCompactFrame(pixels, value)) {
+              widenFrame(
+                imageIds[sliceIndex],
+                imageVoxelManager as IVoxelManager<number>,
+                pixels
+              );
+              compact = false;
+            }
+          }
+          sliceScaledViews[sliceIndex] = undefined;
           if (
             imageVoxelManager.scalarData &&
             imageVoxelManager.scalarData.length >= sliceSize
@@ -1737,13 +1782,6 @@ export default class VoxelManager<T> implements IVoxelManager<T> {
             for (let i = 0; i < sliceSize; i++) {
               voxelManager.setAtIndex(sliceStart + i, sliceData[i]);
             }
-          }
-
-          // Update min/max values for this slice
-          for (let i = 0; i < sliceData.length; i++) {
-            const value = sliceData[i];
-            minValue = Math.min(minValue, value);
-            maxValue = Math.max(maxValue, value);
           }
 
           // Update the image's min/max pixel values
@@ -2062,14 +2100,16 @@ export default class VoxelManager<T> implements IVoxelManager<T> {
     id?: string;
   }): IVoxelManager<number> {
     const voxels = new VoxelManager<number>(dimensions, {
-      _get: (index) => scalarData[index],
+      _get: (index) => voxels.scalarData[index],
       _set: (index, v) => {
-        const isChanged = scalarData[index] !== v;
-        scalarData[index] = v;
+        const isChanged = voxels.scalarData[index] !== v;
+        voxels.scalarData[index] = v;
         return isChanged;
       },
       _getConstructor: () =>
-        scalarData.constructor as new (length: number) => PixelDataTypedArray,
+        voxels.scalarData.constructor as new (
+          length: number
+        ) => PixelDataTypedArray,
       _id: id || '_createNumberVolumeVoxelManager',
     });
     voxels.scalarData = scalarData;

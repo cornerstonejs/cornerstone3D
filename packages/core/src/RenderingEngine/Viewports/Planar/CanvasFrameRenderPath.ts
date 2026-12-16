@@ -1,4 +1,3 @@
-import { canvasFrameReady } from '../../helpers/canvasRecovery';
 import markImagePreScaled from '../../../utilities/markImagePreScaled';
 import { vec3 } from 'gl-matrix';
 import { buildPlanarActorEntry } from './buildPlanarActorEntry';
@@ -28,6 +27,7 @@ import { toWindowLevel } from '../../../utilities/windowLevel';
 import type {
   CPUIImageData,
   CPUFallbackEnabledElement,
+  CPUFallbackLUT,
   IImage,
   IImageVolume,
   Point2,
@@ -90,25 +90,12 @@ import { imageQualityStatusOf } from '../../helpers/fidelityIndicator/collectFid
 import { isSegmentationOverlayData } from '../renderingFidelity';
 import { loadPlanarStackImage } from './planarStackImageLoad';
 
-/**
- * The actors of the images that this path draws. A labelmap overlay drawn by
- * this path is drawn by its actor in the pass of the source
- * (`renderCompatibilityOverlayActors`).
- */
-const canvasFrameActors = new WeakSet<object>();
-
 /** The parts of one mounted CPU image. */
 type CpuImageSliceMount = {
   ctx: PlanarCpuImageAdapterContext;
   rendering: PlanarCanvasFrameRendering;
   sampler: PlanarSliceSampler;
   draw?: PlanarCpuSliceCanvas;
-  /**
-   * True for an overlay that is an image, which draws itself over the source
-   * as on the GPU image path. The labelmap of a segmentation is drawn by its
-   * actor in the pass of the source (`renderCompatibilityOverlayActors`).
-   */
-  overlayImage: boolean;
   /** The image drawn last and that image as a volume of one slice. */
   image?: IImage;
   volume?: IImageVolume;
@@ -161,10 +148,8 @@ export class CanvasFrameRenderPath
       payload.image
     );
 
-    if (
-      options.role === 'overlay' &&
-      isSegmentationOverlayData(payload, options)
-    ) {
+    const isLabelmap = isSegmentationOverlayData(payload, options);
+    if (isLabelmap) {
       const previous = ctx.viewport
         .getOverlayActors()
         .find((entry) => entry.displaySetId === data.id)?.actor;
@@ -173,7 +158,6 @@ export class CanvasFrameRenderPath
       }
     }
     compatibilityActor.setVisibility(true);
-    canvasFrameActors.add(compatibilityActor);
 
     const defaultViewport = getDefaultViewport(
       ctx.cpu.canvas,
@@ -197,7 +181,7 @@ export class CanvasFrameRenderPath
     rendering = {
       renderMode: PlanarRenderModeId.CANVAS_FRAME,
       actorEntryUID: uuidv4(),
-      excludeFromFidelity: isSegmentationOverlayData(payload, options),
+      excludeFromFidelity: isLabelmap,
       imageQualityStatus: imageQualityStatusOf(payload.image),
       fidelityIssues: fidelityIssuesOfImage(payload.image),
       enabledElement,
@@ -222,9 +206,6 @@ export class CanvasFrameRenderPath
       rendering,
       image: payload.image,
       volume,
-      overlayImage:
-        options.role === 'overlay' &&
-        !isSegmentationOverlayData(payload, options),
       sampler: new PlanarSliceSampler({
         enlargesColours: true,
         keepFractions: true,
@@ -277,6 +258,16 @@ export class CanvasFrameRenderPath
         return this.getImageData(rendering);
       },
       render: () => {
+        if (isLabelmap) {
+          drawWithPlanarCrop(ctx.cpu.context, true, () =>
+            compatibilityActor.render(
+              undefined as never,
+              ctx.cpu.context,
+              ctx.cpu.getSourceFrameData
+            )
+          );
+          return;
+        }
         this.render(mount, data.id);
       },
       resize: () => {
@@ -427,24 +418,11 @@ export class CanvasFrameRenderPath
   private render(mount: CpuImageSliceMount, displaySetId: string): void {
     const { ctx } = mount;
 
-    if (!ctx.viewport.isCurrentDisplaySetId(displaySetId)) {
-      if (mount.overlayImage) {
-        this.drawImage(mount);
-      }
-
-      return;
+    const isSource = ctx.viewport.isCurrentDisplaySetId(displaySetId);
+    this.drawImage(mount, isSource);
+    if (isSource) {
+      ctx.display.markRendered();
     }
-
-    this.drawImage(mount);
-    drawWithPlanarCrop(ctx.cpu.context, true, () =>
-      renderCompatibilityOverlayActors(ctx, () =>
-        this.getImageData(mount.rendering)
-      )
-    );
-    if (!canvasFrameReady(ctx.cpu.context)) {
-      return;
-    }
-    ctx.display.markRendered();
   }
 
   private resize(
@@ -490,11 +468,10 @@ export class CanvasFrameRenderPath
    * Draws the image over the background of the viewport. The slice comes
    * from the sampler, which copies the image for a new image, plane or input
    * and keeps it otherwise; a slice of the screen grid sampled at rest is
-   * kept for the same view. The canvas is left with the transform from the
-   * pixels of the image to the canvas, which the overlay actors of the
-   * viewport (a labelmap of the stack) draw with.
+   * kept for the same view. Only the source sets the transform for labelmaps.
+   * An image overlay can have a different grid, spacing or origin.
    */
-  private drawImage(mount: CpuImageSliceMount): void {
+  private drawImage(mount: CpuImageSliceMount, isSource: boolean): void {
     const { ctx, rendering, sampler } = mount;
     const { enabledElement } = rendering;
     const { image } = enabledElement;
@@ -570,6 +547,9 @@ export class CanvasFrameRenderPath
     }
 
     rendering.renderingInvalidated = false;
+    if (!isSource) {
+      return;
+    }
     ctx.cpu.context.setTransform(
       ...getSliceCanvasTransform(
         getImageSliceGeometry(mount.volume),
@@ -984,43 +964,19 @@ function getImageSliceInputs(
  */
 function getImageSliceAppearance(
   rendering: PlanarCanvasFrameRendering
-): PlanarDisplaySetAppearance {
+): PlanarDisplaySetAppearance & { voiLUT?: CPUFallbackLUT } {
   const { appearance } = rendering;
 
   return {
     interpolationType: InterpolationType.LINEAR,
     ...appearance,
+    // The CPU viewport already resolved the current image's sequence,
+    // including user overrides. Send the same table to the slice painter.
+    voiLUT: rendering.enabledElement.viewport.voiLUT,
     voiLUTFunction:
       appearance?.voiLUTFunction ?? rendering.defaultVOILUTFunction,
     invert: appearance?.invert ?? rendering.defaultInvert,
   };
-}
-
-/**
- * Draws the labelmap overlays of segmentations with their actors, in the
- * pixel space of the source image that the canvas transform gives. An overlay
- * image draws itself (`CpuImageSliceMount.overlayImage`).
- */
-function renderCompatibilityOverlayActors(
-  ctx: PlanarCpuImageAdapterContext,
-  source: () => CPUIImageData
-): void {
-  const overlayActors = ctx.viewport.getOverlayActors();
-
-  for (const actorEntry of overlayActors) {
-    if (
-      !canvasFrameActors.has(actorEntry.actor) ||
-      actorEntry.reference?.kind !== 'segmentation'
-    ) {
-      continue;
-    }
-
-    (actorEntry.actor as CanvasActor).render(
-      undefined as never,
-      ctx.cpu.context,
-      source
-    );
-  }
 }
 
 async function updateRenderedImage(args: {

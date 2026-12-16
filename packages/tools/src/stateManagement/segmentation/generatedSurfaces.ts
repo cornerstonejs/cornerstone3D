@@ -18,6 +18,7 @@ type Conversion = {
   inputs: unknown[];
   pending?: Promise<Surface | undefined>;
   requesterChanged?: boolean;
+  mounting?: AbortController;
   data?: Surface;
   geometries?: Map<string, symbol>;
 };
@@ -26,11 +27,22 @@ type Conversion = {
 // is the revision token. An edit retires it even if no viewport is mounted.
 const conversions = new WeakMap<Entry, Map<number | undefined, Conversion>>();
 
-export function generatedSurfaceGroup(id: string, geometryId: string) {
-  const slots = conversions.get(segmentationEntry(id));
+export function generatedSurfaceMount(id: string, geometryId: string) {
+  const entry = segmentationEntry(id);
+  const slots = conversions.get(entry);
   if (!slots) return;
   for (const [group, slot] of slots) {
-    if (slot.geometries?.has(geometryId)) return group;
+    if (slot.geometries?.has(geometryId)) {
+      slot.mounting ??= new AbortController();
+      return {
+        group,
+        signal: slot.mounting.signal,
+        matchesPhase: (viewport: Types.IViewport) =>
+          group === undefined ||
+          inputsFor(entry.data() as Segmentation, viewport, true)?.group ===
+            group,
+      };
+    }
   }
 }
 
@@ -59,9 +71,15 @@ function inputsFor(
   const inputs: unknown[] = [
     identity(addon),
     identity(addon?.computeSurfaceData),
-    identity(map),
-    map.primaryLabelmapId,
+    mask.sourceRepresentation,
   ];
+  // Contour edits retire the slot through SEGMENTATION_DATA_MODIFIED.
+  // A cached rasterization is never evidence about the source boundaries.
+  if (mask.sourceRepresentation === 'Contour') {
+    inputs.push(identity(mask.representationData.Contour));
+    return { inputs, group: undefined };
+  }
+  inputs.push(map.primaryLabelmapId);
   let group: number | undefined;
   for (const layer of getLabelmaps(mask)) {
     // Checking a late reply must never bring an evicted source back.
@@ -93,6 +111,13 @@ function inputsFor(
     );
   }
   for (const [index, binding] of Object.entries(map.segmentBindings ?? {})) {
+    // The converter falls back to (primary layer, segment index) when
+    // there is no binding. Making that default explicit changes no voxels.
+    if (
+      binding.labelmapId === map.primaryLabelmapId &&
+      binding.labelValue === Number(index)
+    )
+      continue;
     inputs.push(index, binding.labelmapId, binding.labelValue);
   }
   return { group, inputs };
@@ -122,6 +147,8 @@ export function invalidateGeneratedSurfaces(owner: Entry, group?: number) {
     if (group !== undefined && number !== undefined && number !== group)
       continue;
     slots.delete(number);
+    // Retire queued adds before the 3D provider can read evicted geometry.
+    slot.mounting?.abort();
     if (!slot.data) continue;
     if (representations.Surface === slot.data) delete representations.Surface;
     dispose(slot.geometries, representations.Surface);
@@ -133,8 +160,12 @@ onDetach((entry) => invalidateGeneratedSurfaces(entry));
 
 /** Independently supplied surfaces always belong to the application. */
 export function usesGeneratedSurface(mask: Segmentation) {
-  const { Surface, Labelmap } = mask.representationData;
-  if (!Labelmap || mask.sourceRepresentation !== 'Labelmap') return false;
+  const { Surface, Labelmap, Contour } = mask.representationData;
+  if (
+    !(Contour && mask.sourceRepresentation === 'Contour') &&
+    !(Labelmap && mask.sourceRepresentation === 'Labelmap')
+  )
+    return false;
   return (
     !Surface ||
     conversions.get(segmentationEntry(mask.segmentationId))?.get(undefined)
@@ -142,7 +173,7 @@ export function usesGeneratedSurface(mask: Segmentation) {
   );
 }
 
-export async function surfaceForLabelmap(
+export async function generatedSurfaceFor(
   mask: Segmentation,
   viewport: Types.IViewport
 ): Promise<Surface | undefined> {
@@ -174,7 +205,7 @@ export async function surfaceForLabelmap(
       const data = await previous.pending;
       if (!matches()) return;
       if (previous.requesterChanged) {
-        return surfaceForLabelmap(owner.data() as Segmentation, viewport);
+        return generatedSurfaceFor(owner.data() as Segmentation, viewport);
       }
       return conversions.get(owner)?.get(group) === previous ? data : undefined;
     }

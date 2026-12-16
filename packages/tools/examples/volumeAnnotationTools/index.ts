@@ -19,6 +19,7 @@ console.warn(
 
 const {
   LengthTool,
+  PanTool,
   ToolGroupManager,
   StackScrollTool,
   ZoomTool,
@@ -74,7 +75,7 @@ content.appendChild(viewportGrid);
 
 const instructions = document.createElement('p');
 instructions.innerText =
-  'Left Click to draw length measurements on any viewport.\n Use the mouse wheel to scroll through the stack.';
+  'Drag with the left button to measure, the middle button to pan and the right button to zoom. Use the wheel to scroll through slices.';
 
 content.append(instructions);
 // ============================= //
@@ -90,6 +91,7 @@ async function run() {
 
   // Add tools to Cornerstone3D
   cornerstoneTools.addTool(LengthTool);
+  cornerstoneTools.addTool(PanTool);
   cornerstoneTools.addTool(ZoomTool);
   cornerstoneTools.addTool(StackScrollTool);
 
@@ -99,6 +101,7 @@ async function run() {
 
   // Add the tools to the tool group and specify which volume they are pointing at
   toolGroup.addTool(LengthTool.toolName, { volumeId });
+  toolGroup.addTool(PanTool.toolName);
   toolGroup.addTool(ZoomTool.toolName, { volumeId });
   toolGroup.addTool(StackScrollTool.toolName);
 
@@ -118,6 +121,10 @@ async function run() {
         mouseButton: MouseBindings.Secondary, // Right Click
       },
     ],
+  });
+
+  toolGroup.setToolActive(PanTool.toolName, {
+    bindings: [{ mouseButton: MouseBindings.Auxiliary }],
   });
 
   toolGroup.setToolActive(StackScrollTool.toolName, {

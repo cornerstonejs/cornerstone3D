@@ -1,6 +1,7 @@
 import { type CropPlane, updatePlanarCrop } from './planarCrop';
-import { watchCanvas } from '../../helpers/canvasRecovery';
+import { canvasFrameReady, watchCanvas } from '../../helpers/canvasRecovery';
 import type { VOILUTState } from '../../../types';
+import validateDimensionGroup from '../../../utilities/validateDimensionGroup';
 import {
   readVOILUTState,
   type VOILUTDefaults,
@@ -846,6 +847,7 @@ class PlanarViewport extends BaseViewport<
       },
       cpu: {
         canvas: cpuCanvas,
+        getSourceFrameData: () => this.getImageData() as CPUIImageData,
         composition: {
           clearedRenderPassId: -1,
           renderPassId: 0,
@@ -1383,8 +1385,10 @@ class PlanarViewport extends BaseViewport<
         renderMode: PlanarEffectiveRenderMode;
         slabTooLarge?: boolean;
         imageVolume?: IImageVolume;
+        sliceSourceGrid?: Pick<IImageVolume, 'direction' | 'spacing'>;
       };
     };
+    const grid = rendering.imageVolume ?? rendering.sliceSourceGrid;
     const drawnSlab =
       this.withheldSlabByBinding.get(binding) ??
       this.getAppliedAppearance(displaySetId);
@@ -1396,8 +1400,9 @@ class PlanarViewport extends BaseViewport<
       rendering.slabTooLarge
         ? 'slabTooLarge'
         : this.renderPlanReasonByDisplaySetId.get(displaySetId),
-      rendering.imageVolume && {
-        volume: rendering.imageVolume,
+      grid && {
+        volume: grid,
+        preparedFrame: !!rendering.sliceSourceGrid,
         slabThickness: drawnSlab?.slabThickness,
         viewPlaneNormal: (
           this.renderContext.view.activeSourceICamera ??
@@ -2211,6 +2216,16 @@ class PlanarViewport extends BaseViewport<
       return;
     }
 
+    const previousDimensionGroup = this.getShownDimensionGroup();
+    if (
+      previousDimensionGroup &&
+      viewStatePatch.dimensionGroupNumber !== undefined
+    ) {
+      validateDimensionGroup(
+        viewStatePatch.dimensionGroupNumber,
+        previousDimensionGroup.volume.numDimensionGroups
+      );
+    }
     const previousCamera = this.getResolvedCameraForEvent();
 
     if (viewStatePatch.displayArea?.storeAsInitialCamera) {
@@ -2233,7 +2248,6 @@ class PlanarViewport extends BaseViewport<
     }
 
     const startsVolumeMove = this.volumeMovePassNeeded;
-    const previousDimensionGroup = this.getShownDimensionGroup();
     const wasPinned = !!getOwnDimensionGroupNumber(
       this.viewState,
       previousDimensionGroup?.volume
@@ -2263,7 +2277,7 @@ class PlanarViewport extends BaseViewport<
       this.startRequestedVolumeMoves();
       this.releaseRemountRenderHold();
     } else if (planeChanged) {
-      this.refreshVolumeRouting();
+      this.refreshVolumeRouting({ planeChanged: true });
     }
 
     if (
@@ -2397,7 +2411,12 @@ class PlanarViewport extends BaseViewport<
     const previousProps = this.getAppearanceState(displaySetId);
     const binding = this.bindings.get(displaySetId);
 
-    this.updateGpuSlabHold(displaySetId, previousProps, props);
+    if (
+      previousProps?.slabThickness !== props?.slabThickness ||
+      previousProps?.blendMode !== props?.blendMode
+    ) {
+      this.updateGpuSlabHold(displaySetId, props);
+    }
 
     const decision = this.getRenderModeForAppearance(
       displaySetId,
@@ -2533,12 +2552,25 @@ class PlanarViewport extends BaseViewport<
   private readonly onVolumeLoaded = (event: Event): void => {
     const volumeId = (event as CustomEvent<{ volumeId?: string }>).detail
       ?.volumeId;
-    if (volumeId && !this.isDestroyed) this.refreshVolumeRouting(volumeId);
+    if (volumeId && !this.isDestroyed)
+      this.refreshVolumeRouting({ completedVolumeId: volumeId });
   };
 
   /** A tilt or resize can change the cost of a slab. A completed CT can
    * also lift the original filtering or texture memory constraint. */
-  private refreshVolumeRouting(completedVolumeId?: string): void {
+  private refreshVolumeRouting({
+    completedVolumeId,
+    planeChanged,
+  }: { completedVolumeId?: string; planeChanged?: boolean } = {}): void {
+    if (planeChanged) {
+      // A cardinal axis briefly costs less than either neighbouring oblique
+      // plane. Keep the active GPU path through that crossing. Arm all
+      // layers before a remount of the first one can return from this pass.
+      for (const id of this.bindings.keys()) {
+        const props = this.getAppearanceState(id);
+        if (props?.slabThickness) this.updateGpuSlabHold(id, props);
+      }
+    }
     for (const [id, binding] of this.bindings) {
       if (!this.mountedDisplaySets.get(id)?.onVolumePath) continue;
       const props = this.getAppearanceState(id);
@@ -2572,7 +2604,7 @@ class PlanarViewport extends BaseViewport<
 
   /**
    * Keeps the 3D texture of a display set while its slab changes: when the
-   * slab thickness or the blend mode of a display set that draws a slab from
+   * plane, slab thickness or blend mode of a display set that draws a slab from
    * the 3D texture (render plan reason `slab` or `slabWork`) changes to
    * another slab, the render path decision holds the 3D texture
    * (`PlanarRenderPathDecisionOptions.holdsGpuSlab`), also for a slab that
@@ -2584,16 +2616,8 @@ class PlanarViewport extends BaseViewport<
    */
   private updateGpuSlabHold(
     displaySetId: string,
-    previousProps: PlanarDisplaySetAppearance | undefined,
     props: PlanarDisplaySetAppearance | undefined
   ): void {
-    if (
-      previousProps?.slabThickness === props?.slabThickness &&
-      previousProps?.blendMode === props?.blendMode
-    ) {
-      return;
-    }
-
     const binding = this.bindings.get(displaySetId);
     const reason = this.renderPlanReasonByDisplaySetId.get(displaySetId);
     const holds =
@@ -3886,7 +3910,10 @@ class PlanarViewport extends BaseViewport<
 
     // The CPU draws synchronously. IMAGE_RENDERED listeners must see the
     // finished frame, including overlays and postprocessing, once per draw.
-    if (this.drewOutsideEngine) {
+    if (
+      this.drewOutsideEngine &&
+      canvasFrameReady(this.renderContext.cpu.context)
+    ) {
       this.drewOutsideEngine = false;
       this.applyCpuSharpeningSmoothing();
       this.setRendered();
@@ -4097,15 +4124,20 @@ class PlanarViewport extends BaseViewport<
       }
     };
 
-    for (const [displaySetId, binding] of this.bindings.entries()) {
-      if (binding === sourceBinding) {
-        renderBinding(binding, displaySetId);
-      }
+    if (sourceBinding) {
+      renderBinding(sourceBinding, sourceBinding.data.id);
     }
 
-    for (const [displaySetId, binding] of this.bindings.entries()) {
-      if (binding !== sourceBinding) {
-        renderBinding(binding, displaySetId);
+    // Canvas draws immediately. Match the WebGL depth order without changing
+    // mount order or the relative order of layers within either group.
+    for (const masks of [false, true]) {
+      for (const [displaySetId, binding] of this.bindings) {
+        if (
+          binding !== sourceBinding &&
+          this.isSegmentationOverlayBinding(displaySetId) === masks
+        ) {
+          renderBinding(binding, displaySetId);
+        }
       }
     }
 
@@ -5283,7 +5315,9 @@ class PlanarViewport extends BaseViewport<
     selectedPath: SelectedPlanarRenderPath
   ): void {
     const isVolumePath = isVolumeRenderMode(selectedPath.renderMode);
-    const orientation = normalizePlanarOrientation(
+    // Matching the acquisition affects the opening slice, but must never
+    // erase the requested patient axis in a saved or reused view state.
+    const openingOrientation = normalizePlanarOrientation(
       resolvedOrientation,
       selectedPath.acquisitionOrientation,
       isVolumePath ? planarData.imageVolume : undefined
@@ -5292,7 +5326,7 @@ class PlanarViewport extends BaseViewport<
       ? this.createInitialVolumeSliceState(
           planarData,
           selectedPath.renderMode,
-          orientation
+          openingOrientation
         )
       : {
           kind: 'stackIndex' as const,
@@ -5304,7 +5338,7 @@ class PlanarViewport extends BaseViewport<
     this.viewState = this.normalizeViewState({
       ...this.viewState,
       slice,
-      orientation,
+      orientation: resolvedOrientation,
     });
   }
 
@@ -5830,7 +5864,7 @@ class PlanarViewport extends BaseViewport<
     this.viewState = this.normalizeViewState(nextCamera);
     this.modified(previousCamera);
     if (!deepEqual(previousOrientation, this.viewState.orientation)) {
-      this.refreshVolumeRouting();
+      this.refreshVolumeRouting({ planeChanged: true });
     }
   }
 

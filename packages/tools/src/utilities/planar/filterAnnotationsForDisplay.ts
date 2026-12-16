@@ -1,7 +1,11 @@
 import { annotationEntry } from '../../stateManagement/records';
 import { filterFindings } from '../../display/evaluation';
 import type { Types, PlanarViewport } from '@cornerstonejs/core';
-import { utilities as csUtils, displaySetRegistry } from '@cornerstonejs/core';
+import {
+  Enums,
+  utilities as csUtils,
+  displaySetRegistry,
+} from '@cornerstonejs/core';
 
 import { onSlice } from './filterAnnotationsWithinSlice';
 import getViewportICamera from '../getViewportICamera';
@@ -141,32 +145,52 @@ function createAnnotationViewableCheck(
       return isReferenceViewable(metadata, options);
     }
 
-    // Scope already established series, phase and frame. An imported contour
-    // or a 3D report point can have coordinates without an image reference.
-    // Use the distances to the two adjacent images, including on irregular stacks.
-    if (!metadata.referencedImageId && points?.length) {
+    localSets ??= new Set(
+      viewport.getDisplaySets?.().map(({ displaySetId }) => displaySetId)
+    );
+    const imageSets = metadata.referencedImageId
+      ? displaySetRegistry?.findIds?.(metadata.referencedImageId)
+      : undefined;
+    // Keep local image identity, including different time frames on one plane.
+    if (imageSets?.some((id) => localSets.has(id))) {
+      return isReferenceViewable(metadata, options);
+    }
+
+    const {
+      FrameOfReferenceUID,
+      displaySetId,
+      dimensionGroupNumber,
+      viewPlaneNormal,
+      planeRestriction,
+    } = metadata;
+    const otherSeries = displaySetId
+      ? !localSets.has(displaySetId)
+      : Boolean(imageSets?.length);
+    // Scope has already admitted this series. A CT image ID and slice index
+    // have no meaning on PET. Project only a known world plane or point,
+    // using the actual distance to each adjacent image on irregular grids.
+    const sharedPlane =
+      otherSeries &&
+      viewport.type === Enums.ViewportType.PLANAR &&
+      FrameOfReferenceUID &&
+      !data.segmentation &&
+      (viewPlaneNormal || planeRestriction || points?.length === 1);
+    if (points?.length && (sharedPlane || !metadata.referencedImageId)) {
+      const reference = sharedPlane
+        ? {
+            FrameOfReferenceUID,
+            viewPlaneNormal,
+            planeRestriction,
+            dimensionGroupNumber,
+          }
+        : metadata;
       return isReferenceViewable(
         {
-          ...metadata,
-          cameraFocalPoint: metadata.planeRestriction?.point ?? points[0],
+          ...reference,
+          cameraFocalPoint: planeRestriction?.point ?? points[0],
         },
         { ...options, asNearbyProjection: true }
       );
-    }
-    // The viewport already knows the position of its own images. Looking
-    // up overlay geometry for every other slice is expensive and can make
-    // a non-current time frame appear on a coincident plane.
-    if (metadata.referencedImageId) {
-      localSets ??= new Set(
-        viewport.getDisplaySets?.().map(({ displaySetId }) => displaySetId)
-      );
-      if (
-        displaySetRegistry
-          ?.findIds?.(metadata.referencedImageId)
-          ?.some((id) => localSets.has(id))
-      ) {
-        return isReferenceViewable(metadata, options);
-      }
     }
     return isReferenceViewable(metadata, { ...options, asOverlay: true });
   };

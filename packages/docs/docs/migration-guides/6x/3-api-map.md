@@ -971,6 +971,49 @@ The [retained-call checks](./7-display-migration.md#other-retained-calls-to-chec
 also cover segmentation helpers, contour operations, layer conversions
 and the [5.29 VOI APIs](./7-display-migration.md#carry-the-529-voi-apis-forward).
 
+### Additional 5.x names to check
+
+The following names were reachable through 5.x exports or declarations.
+Several were renderer or tool implementation details. Check subclasses
+and direct imports as well as application code.
+
+- The **tools** root no longer exports `CONSTANTS`. Use
+  `display.defaultSegmentColor(index)` for a color. For a full palette
+  import `COLOR_LUT` from `@cornerstonejs/tools/constants`.
+- For `utilities.HistoryMemo.DefaultHistoryMemo`, use `canUndo` and
+  `canRedo` for availability instead of `undoAvailable` and `redoAvailable`.
+  Observe `Enums.Events.UNDO_STATE_CHANGED` from core. Leave
+  `dispatchHistoryEvent`, `initializeGroupItem`, `isRecordingGrouped`,
+  `pushGrouped` and `rollbackUnusedGroupItem` to the history implementation.
+  Use [batch](./6-display-layer.md#keep-editing-simple) for supported
+  edits and `push` for an application memo.
+- Replace `Types.EventTypes.StackScrollOutOfBoundsEventDetail` with
+  `Types.EventTypes.ScrollOutOfBoundsEventDetail` and check the event type
+  at the same time.
+- On a 3D viewport use `canvasToWorld`, `worldToCanvas` and `getRenderer`.
+  Remove calls to `canvasToWorldContextPool`, `canvasToWorldTiled`,
+  `worldToCanvasContextPool`, `worldToCanvasTiled`, `getRendererContextPool`
+  and `getRendererTiled`. The renderer handles `getVtkDisplayCoordsContextPool`
+  and `getVtkDisplayCoordsTiled` internally. There is no public replacement
+  for a renderer-specific conversion to VTK display coordinates.
+- For 3D, ECG, video and whole slide viewports, remove dependencies on
+  `boundsRadius` and `triggerCameraModifiedEventIfNecessary`. Use the
+  view state APIs and listen for camera changes. Remove video code that
+  accesses `canvasContext`, `frameRangeExtractor` or
+  `useCustomRenderingPipeline`. Read the canvas through `getCanvas()`.
+  For whole slide images, observe rendering events instead of calling
+  `postrender`.
+- Scissors tools manage `editData` and `isHandleOutsideImage` internally.
+  Remove overrides of `RegionSegmentPlusTool.onMouseStable` and
+  `fireChangeOnUpdate` on Spline ROI and Spline Contour tools. Use tool
+  events to observe changes.
+- For `LabelMapEditWithContourTool`, remove direct use of
+  `annotationsToViewportMap`, `annotationCompleted`, `annotationModified`,
+  `onSetToolActive` and `onSetToolEnabled`. Use tool group activation
+  and annotation events. Remove `PreviewSegmentIndex` from Freehand,
+  Livewire, Spline and contour editing code. A [segmentation preview](./6-display-layer.md#preview-without-changing-stored-pixels)
+  no longer reserves a segment number.
+
 ### Measurements and ordered lists
 
 | Legacy call or type | Access | 6.0 | Replacement and behavior |
@@ -1002,7 +1045,7 @@ and the [5.29 VOI APIs](./7-display-migration.md#carry-the-529-voi-apis-forward)
 | `AnnotationTool.createAnnotationMemo` | Public | Changed | Returns a pending memo if editing is allowed. For custom tools use `this.createMemo` and `this.doneEditMemo()` after editing. Replace `deleting` with `annotation.state.removeAnnotation(uid, { recordHistory: true })`. |
 | `AnnotationTool.getLinkedTextBoxStyle` | Public | Same name | Inherited from `AnnotationDisplayTool`. An overlay can draw text without implementing editing methods. |
 | `cancelActiveManipulations` | Public | Changed | Preserves simple geometry by default. Use `view.cancel()` to discard a new drawing. |
-| `ToolAction` | Public | Changed | A held key invokes an action once. Set `repeat: true` for repeated steps. |
+| `ToolAction` | Public | Changed | Keep pointer bindings on the tool. Move keyboard actions to [hotkeys.bind](./6-display-layer.md#connect-navigation-and-input) or the application shortcut handler. Remove `repeat` from the action. Check `event.repeat` in an application key handler. |
 | `lastControlPointDeletionKeys`, `handleBackspace`, tool-specific Z and Y for history | Public | Replaced | Use [one keyboard binding](./6-display-layer.md#connect-navigation-and-input) per viewer or call `annotation.removeLastPoint` and shared history from app commands. |
 | `utilities.scroll`, `utilities.jumpToSlice` | Public | Changed | Await these core utilities to wait for the requested stack image. Check `viewportStatus` for a failed load. |
 
@@ -1032,7 +1075,7 @@ and the [5.29 VOI APIs](./7-display-migration.md#carry-the-529-voi-apis-forward)
 | `segmentation.removeSegmentationRepresentation`, `segmentation.removeContourRepresentation`, `segmentation.removeLabelmapRepresentation`, `segmentation.removeSurfaceRepresentation`, `segmentation.removeSegmentationRepresentations`, `segmentation.state.removeLabelmapRepresentation`, `segmentation.state.removeContourRepresentation`, `segmentation.state.removeSurfaceRepresentation`, `segmentation.state.removeSegmentationRepresentation` | Public | Replaced | Use `view.configure({ scope: { exclude } })` to exclude rows from this presentation. To hide a row without removing it use `mask.display.forViewport(viewport).setVisible(false)`. [Restore the right list on source change](./6-display-layer.md#hide-a-row-or-remove-it-from-one-presentation). |
 | `segmentation.removeAllSegmentationRepresentations`, `segmentation.state.removeAllSegmentationRepresentations` | Public | Replaced | Accumulate the targets from `view.list('segmentation')` in the presentation’s exclusion list. To [hide masks and keep rows](./7-display-migration.md#hide-masks-and-leave-measurements-alone), batch local eye changes. |
 | `segmentation.activeSegmentation`, `segmentation.activeSegmentation.getActiveSegmentation`, `segmentation.getActiveSegmentation` | Public | Replaced | Read `view.activeSegmentationId`. When defined, read the stored record with `segmentation.state.getSegmentation(id)`. Initially no item is active. |
-| `segmentation.activeSegmentation.setActiveSegmentation` | Public | Replaced | Call `view.configure({ activeSegmentationId })`. Pass `undefined` explicitly to clear. Registering or displaying a mask never selects it. |
+| `segmentation.activeSegmentation.setActiveSegmentation` | Public | Replaced | Call `view.configure({ activeSegmentationId })`. Pass `undefined` explicitly to clear. A pane initially selects its sole eligible segmentation. Hiding one of several masks never selects another. |
 | `segmentation.state.getSegmentationRepresentation`, `segmentation.state.getSegmentationRepresentations`, `segmentation.state.getViewportSegmentationRepresentations`, `segmentation.state.getViewportSegmentations`, `segmentation.state.getSegmentationRepresentationsBySegmentationId`, `Types.SegmentationRepresentation` | Public | Replaced | `view.list('segmentation')` returns eligible `Types.DisplayInspection` rows. `view.inspect({ segmentationId })` also explains exclusions. |
 | `segmentation.state.getViewportIdsWithSegmentation`, `segmentation.utilities.getViewportAssociatedToSegmentation` | Public | Replaced | `segmentation.state.getViewportsWithSegmentation(segmentationId)` returns live viewports. Pass the actual source viewport to an edit. |
 | `segmentation.getCurrentLabelmapImageIdsForViewport`, `segmentation.getLabelmapImageIdsForImageId` | Public | Replaced | Use `segmentation.state.getCurrentLabelmapImageIdsForViewport(viewport, segmentationId)` and `segmentation.state.getLabelmapImageIdsForImageId(imageId, segmentationId)`. |

@@ -9,6 +9,7 @@ import {
 import { entryOf, noteRewritten, report } from '../rules.ts';
 import type { Run } from '../rules.ts';
 import { constValue } from './display-sets.ts';
+import { typedSegmentationInput } from './display-types.ts';
 import {
   field,
   fields,
@@ -29,7 +30,7 @@ const readEye =
   readNote +
   ' Use view.inspect(target)?.eye for a local eye or visible for inherited visibility. Neither means the item is on this slice.';
 const attach =
-  'add data once with segmentation.addSegmentations. Select the edit target manually. For one representation use mask.display.forViewport(viewport).setRepresentation(type). Convert ' +
+  'add data once with segmentation.addSegmentations. Choose a target when multiple masks arrive together. For one representation use mask.display.forViewport(viewport).setRepresentation(type). Convert ' +
   paletteKey +
   ' to segment colors. Rendering is automatic';
 const remove =
@@ -299,15 +300,56 @@ function segmentSelection(container: Node) {
   } as const;
 }
 
+// A spread of a known ID literal is common in 6.x. Check the source
+// without editing shared objects. Unknown spreads can still hide config.
+function hasFlatFields(value: Node, seen = new Set<number>()): boolean {
+  const object = readValue(value);
+  if (object?.kind() !== 'object' || seen.has(object.id())) return false;
+  seen.add(object.id());
+  for (const pair of object.children().filter((n) => n.isNamed())) {
+    if (pair.kind() === 'comment') continue;
+    if (pair.kind() === 'spread_element') {
+      const spread = pair.children().find((n) => n.isNamed());
+      if (!spread || !hasFlatFields(spread, seen)) return false;
+      continue;
+    }
+    const key =
+      pair.kind() === 'pair'
+        ? staticKeyName(pair.field('key'))
+        : pair.kind() === 'shorthand_property_identifier' && pair.text();
+    if (!key || key === 'config') return false;
+  }
+  return true;
+}
+
+function mappedInput(list?: Node) {
+  if (
+    list?.kind() !== 'call_expression' ||
+    list.field('function')?.field('property')?.text() !== 'map'
+  )
+    return;
+  const callback = list
+    .field('arguments')
+    ?.children()
+    .find((n) => n.isNamed());
+  if (callback?.kind() !== 'arrow_function') return;
+  const body = unwrap(callback.field('body'));
+  if (body.kind() === 'object') return body;
+}
+
 export function liftConfig(run: Run, arg?: Node) {
   const list = literal(arg);
-  if (!list || list.kind() !== 'array') {
+  const mapped = mappedInput(list);
+  if (!mapped && (!list || list.kind() !== 'array')) {
     if (arg) report(run, 'manual', configNote, arg);
     return;
   }
-  for (const input of list
-    .children()
-    .filter((item) => item.isNamed() && item.kind() !== 'comment')) {
+  const inputs = mapped
+    ? [mapped]
+    : list
+        .children()
+        .filter((item) => item.isNamed() && item.kind() !== 'comment');
+  for (const input of inputs) {
     const value = readValue(input);
     if (value?.kind() === 'object') {
       checkRows(run, value);
@@ -315,7 +357,9 @@ export function liftConfig(run: Run, arg?: Node) {
     }
     const obj = literal(input);
     if (obj?.kind() !== 'object') {
-      report(run, 'manual', configNote, input);
+      if (!hasFlatFields(input) && !typedSegmentationInput(input)) {
+        report(run, 'manual', configNote, input);
+      }
       continue;
     }
     const property = entryOf(obj, 'config')?.entry;
@@ -323,7 +367,7 @@ export function liftConfig(run: Run, arg?: Node) {
     const config = property?.field('value');
     const inner = fields(config, options);
     if (
-      !top ||
+      (!top && (property || !hasFlatFields(obj))) ||
       (property &&
         (!inner ||
           Object.keys(inner).some((key) => key in top) ||
@@ -340,7 +384,10 @@ export function liftConfig(run: Run, arg?: Node) {
     const choice = segmentSelection(nested ? config : obj);
     if (
       choice &&
-      (choice.manual || top.activeSegmentIndex || inner?.activeSegmentIndex)
+      (choice.manual ||
+        !top ||
+        top.activeSegmentIndex ||
+        inner?.activeSegmentIndex)
     ) {
       report(run, 'manual', activeNote, property ?? obj);
       continue;

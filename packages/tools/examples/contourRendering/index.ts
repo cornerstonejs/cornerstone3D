@@ -41,7 +41,7 @@ const displaySetId = 'contourRendering:ct';
 // ======== Set up page ======== //
 setTitleAndDescription(
   'Display a contour segmentation',
-  'Scroll through the CT to see the imported contour. Select the segmentation to compare its active and inactive fill. The contour stays visible in both states.'
+  'Scroll through the CT to see the imported contour. The only segmentation starts selected. Clear and restore its selection to compare the two fills. The contour stays visible in both states.'
 );
 
 const size = '512px';
@@ -173,12 +173,12 @@ async function run() {
   const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId1);
   await viewport.setDisplaySets({ displaySetId });
 
-  // Scope controls display. Selecting a segmentation is a separate user action.
+  // The viewport selects the only eligible segmentation automatically.
   const pane = cornerstoneTools.context.forViewport(viewport);
   addCheckboxToToolbar({
     id: 'select-contour',
     title: 'Select segmentation',
-    checked: false,
+    checked: pane.activeSegmentationId === segmentationId,
     onChange(selected) {
       pane.configure({
         activeSegmentationId: selected ? segmentationId : undefined,

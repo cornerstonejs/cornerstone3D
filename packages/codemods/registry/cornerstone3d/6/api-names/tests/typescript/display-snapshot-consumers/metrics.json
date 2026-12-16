@@ -4,7 +4,23 @@
       "cardinality": {
         "file": "input.ts",
         "line": "11",
+        "rule": "display.forViewport: Use context.forViewport(viewport) for controls. Keep item.display.forViewport(viewport) for appearance"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "11",
         "rule": "set: Use configure for pane options and restore for a snapshot. Review null resets, collection access, scope, styles and overrides. Select the edit target explicitly"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "9",
+        "rule": "display.forViewport: Use context.forViewport(viewport) for controls. Keep item.display.forViewport(viewport) for appearance"
       },
       "count": 1
     },

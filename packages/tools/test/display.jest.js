@@ -1761,7 +1761,7 @@ it('inherits live defaults by representation, independent of pane and target eye
 
 it('allows explicit active and inactive settings to change after binding', () => {
   mask('default');
-  expect(left.activeSegmentationId).toBeUndefined();
+  expect(left.activeSegmentationId).toBe('liver');
   left.configure({ activeSegmentationId: 'liver' });
   expect(left.activeSegmentationId).toBe('liver');
   left.configure({

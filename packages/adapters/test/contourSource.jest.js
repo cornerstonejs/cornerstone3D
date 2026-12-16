@@ -405,6 +405,64 @@ it('rejects ambiguous mixed XOR input before registering a segment', () => {
   expect(annotation.state.getAllAnnotations()).toHaveLength(0);
 });
 
+it.each([ids, [], ['missing:0'], [ids[1]]].map((references) => [references]))(
+  'keeps a hole without an image reference on its one explicitly referenced plane (%j)',
+  (references) => {
+    const type = Enums.ContourType.CLOSEDPLANAR_XOR;
+    const input = create('rt', [
+      { type, points: box(2, 8) },
+      { type, points: box(0, 10), referencedImageId: ids[0] },
+      { type, points: box(3, 7, 1), referencedImageId: ids[1] },
+    ]);
+    input.representation.data.referencedImageIds = references;
+    expect(segmentation.addSegmentations([input])).toBe(true);
+    const regions = annotation.state.getAllAnnotations();
+    expect(regions).toHaveLength(2);
+    const owner = regions.find((a) => a.metadata.referencedImageId === ids[0]);
+    expect(owner.data.contour.holes).toHaveLength(1);
+  }
+);
+it('keeps conflicting coplanar references and their unresolved ring separate', () => {
+  const type = Enums.ContourType.CLOSEDPLANAR_XOR;
+  const input = create('rt', [
+    { type, points: box(0, 10), referencedImageId: ids[0] },
+    { type, points: box(1, 9), referencedImageId: ids[1] },
+    { type, points: box(2, 8) },
+  ]);
+  expect(segmentation.addSegmentations([input])).toBe(true);
+  const regions = annotation.state.getAllAnnotations();
+  expect(regions.map((a) => a.metadata.referencedImageId)).toEqual(
+    expect.arrayContaining([ids[0], ids[1], undefined])
+  );
+  for (const item of regions)
+    expect(item.data.contour.holes ?? []).toHaveLength(0);
+});
+it('keeps XOR rings in different phases of the same slice separate', () => {
+  const type = Enums.ContourType.CLOSEDPLANAR_XOR;
+  const images = ['dyn:1:0', 'dyn:1:1', 'dyn:2:0', 'dyn:2:1'];
+  const phases = (key, id) => {
+    if (!images.includes(id)) return;
+    if (key === 'imagePlaneModule')
+      return provider(key, ids[Number(id.at(-1))]);
+    if (key === 'TemporalPositionIdentifier') return Number(id.split(':')[1]);
+  };
+  metaData.addProvider(phases, 200000);
+  try {
+    const input = create('rt', [
+      { type, points: box(0, 10), referencedImageId: images[2] },
+      { type, points: box(2, 8), referencedImageId: images[0] },
+    ]);
+    input.representation.data.referencedImageIds = images;
+    expect(segmentation.addSegmentations([input])).toBe(true);
+    const regions = annotation.state.getAllAnnotations();
+    expect(regions.map((a) => a.metadata.dimensionGroupNumber).sort()).toEqual([
+      1, 2,
+    ]);
+  } finally {
+    metaData.removeProvider(phases);
+  }
+});
+
 it('preserves a tilted XOR plane and rejects a ring that is not planar', () => {
   const tilt = ([x, y]) => [x, y, Math.tan((0.1 * Math.PI) / 180) * x];
   const type = Enums.ContourType.CLOSEDPLANAR_XOR;

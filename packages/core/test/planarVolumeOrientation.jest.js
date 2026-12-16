@@ -211,7 +211,7 @@ describe('orientation of a volume on a direct next planar viewport', () => {
     expect(Math.abs(dot)).toBeCloseTo(1, 6);
   });
 
-  it('keeps the acquisition plane for AXIAL on a volume that is not tilted', async () => {
+  it('preserves an explicit AXIAL orientation even on an axial acquisition', async () => {
     let viewport;
 
     ({ renderingEngine, viewport } = createViewport({
@@ -219,9 +219,7 @@ describe('orientation of a volume on a direct next planar viewport', () => {
     }));
     await showVolume(viewport, createVolume('straight', 0));
 
-    expect(viewport.getViewState().orientation).toBe(
-      OrientationAxis.ACQUISITION
-    );
+    expect(viewport.getViewState().orientation).toBe(OrientationAxis.AXIAL);
     expectSameDirection(
       viewport.getCameraForEvent().viewPlaneNormal,
       MPR_CAMERA_VALUES.axial.viewPlaneNormal

@@ -1,3 +1,4 @@
+import { wheelOverCanvas } from './utils/wheelOverCanvas';
 import { expect, test, type Page } from '@playwright/test';
 import type { PlanarViewport, VolumeViewport3D } from '@cornerstonejs/core';
 import { createExampleUrl } from './utils/createExampleUrl';
@@ -47,14 +48,14 @@ test('scrolling either reformat links slices but keeps phase and zoom local', as
   expect(before[1]).toBeCloseTo(1.5);
   const canvases = page.locator('#content canvas.cornerstone-canvas');
   await canvases.nth(0).hover();
-  await page.mouse.wheel(0, 120);
+  await wheelOverCanvas(canvases.nth(0), 120);
   await expect(captions).not.toHaveText(initial);
   const left = await captions.first().textContent();
   await expect(captions.last()).toHaveText(
     left.replace('Group 10', 'Group 20')
   );
   await canvases.nth(1).hover();
-  await page.mouse.wheel(0, -120);
+  await wheelOverCanvas(canvases.nth(1), -120);
   await expect(captions).toHaveText(initial);
   expect(await zoom()).toEqual(before);
   await page.getByRole('combobox').selectOption({ label: 'Axial' });
@@ -66,7 +67,9 @@ test('resetting a tool and a representation inherits future application changes'
 }) => {
   await openExample(page, 'resetDefaultStyle');
   const captions = page.locator('#content p');
-  await expect(captions.first()).toContainText('Width 5 · Fill 90%');
+  await expect(captions.first()).toContainText(
+    'Length 5 · Dash 2,5 · Angle 4 · Fill 90%'
+  );
   for (const name of [
     'Reset left dash',
     'Reset left fill',
@@ -75,11 +78,21 @@ test('resetting a tool and a representation inherits future application changes'
     await page.getByRole('button', { name }).click();
   }
   await expect(captions).toHaveText([
-    'Left · Dash 16,6 · Width 5 · Fill 65%',
-    'Right · Dash 16,6 · Width 2 · Fill 65%',
+    'Left · Length 5 · Dash 16,6 · Angle 6 · Fill 65%',
+    'Right · Length 2 · Dash 16,6 · Angle 6 · Fill 65%',
   ]);
   await page.getByRole('button', { name: 'Reset left Length' }).click();
-  await expect(captions.first()).toContainText('Width 2');
+  await expect(captions.first()).toContainText('Length 2');
+  await page
+    .getByRole('button', { name: 'Reset general annotation style' })
+    .click();
+  await expect(captions).toHaveText([
+    'Left · Length 2 · Dash 16,6 · Angle 1 · Fill 65%',
+    'Right · Length 2 · Dash 16,6 · Angle 1 · Fill 65%',
+  ]);
+  await page.getByRole('button', { name: 'Reset app Length' }).click();
+  await expect(captions.first()).toContainText('Length 1');
+  await expect(captions.last()).toContainText('Length 1');
 });
 
 test('an equal-endpoint threshold changes the mesh when reopened and undo restores its extent', async ({

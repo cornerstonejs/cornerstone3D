@@ -1,12 +1,13 @@
 import type { vec3 } from 'gl-matrix';
-import { StreamingDynamicImageVolume } from '../cache';
+import StreamingDynamicImageVolume from '../cache/classes/StreamingDynamicImageVolume';
 import { getVolumeDataType } from '../cache/volumeDataType';
-import {
-  generateVolumePropsFromImageIds,
-  sortImageIdsAndGetSpacing,
-  splitImageIdsBy4DTags,
-  VoxelManager,
-} from '../utilities';
+import { generateVolumePropsFromImageIds } from '../utilities/generateVolumePropsFromImageIds';
+import sortImageIdsAndGetSpacing from '../utilities/sortImageIdsAndGetSpacing';
+import splitImageIdsBy4DTags from '../utilities/splitImageIdsBy4DTags';
+import VoxelManager from '../utilities/VoxelManager';
+
+export const DYNAMIC_VOLUME_LOADER_SCHEME =
+  'cornerstoneStreamingDynamicImageVolume';
 
 interface IVolumeLoader {
   promise: Promise<StreamingDynamicImageVolume>;
@@ -16,7 +17,7 @@ interface IVolumeLoader {
 
 /**
  * It handles loading of a image by streaming in its imageIds. It will be the
- * volume loader if the schema for the volumeID is `cornerstoneStreamingImageVolume`.
+ * volume loader for the `cornerstoneStreamingDynamicImageVolume:` scheme.
  * This function returns a promise that resolves to the StreamingDynamicImageVolume instance.
  *
  * In order to use the cornerstoneStreamingDynamicImageVolumeLoader you should use

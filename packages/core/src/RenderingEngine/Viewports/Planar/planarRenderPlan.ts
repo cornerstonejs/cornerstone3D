@@ -24,13 +24,15 @@ import type {
  */
 export type RenderPlanVolumeView = {
   volume: Pick<IImageVolume, 'direction' | 'spacing'>;
+  preparedFrame?: boolean;
   slabThickness?: number;
   viewPlaneNormal?: Point3;
 };
 
 /**
  * The entry of one layer of a render plan. `reslice` follows the slot of
- * `registerRenderBackend()` that holds the render mode: `frame` is `'none'`,
+ * `registerRenderBackend()` that holds the render mode: `frame` is `'none'`
+ * unless a prepared frame carries the grid it was cut from,
  * `gpuVolume` is `'texture3d'`, and `cpu` is read from the view plane normal
  * against the voxel grid of the volume and from the slab (`getCpuReslice`). `slab` is the
  * thickness of the slab of a layer drawn from a volume, 0 when the thickness
@@ -69,7 +71,9 @@ function getReslice(
   hasSlab: boolean
 ): RenderPlanReslice {
   if (slot === 'frame') {
-    return 'none';
+    return volumeView?.preparedFrame
+      ? getCpuReslice(volumeView, false)
+      : 'none';
   }
 
   if (slot === 'gpuVolume') {

@@ -1,3 +1,4 @@
+import { wheelOverCanvas } from '../utils/wheelOverCanvas';
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
 import { createExampleUrl, getVisibleViewportCanvas } from '../utils/index';
@@ -37,7 +38,7 @@ function recordReadbacks() {
     if (type === '2d' && !options.has(this)) {
       options.set(this, !!attributes?.willReadFrequently);
     }
-    return getContext.call(this, type, attributes);
+    return Reflect.apply(getContext, this, [type, attributes]);
   } as typeof getContext;
 
   if (offscreenGetContext) {
@@ -45,7 +46,7 @@ function recordReadbacks() {
       if (type === '2d' && !options.has(this)) {
         options.set(this, !!attributes?.willReadFrequently);
       }
-      return offscreenGetContext.call(this, type, attributes);
+      return Reflect.apply(offscreenGetContext, this, [type, attributes]);
     } as typeof offscreenGetContext;
   }
 
@@ -112,7 +113,7 @@ async function scrollAndDrag(page: Page, button: 'left' | 'middle') {
   await page.mouse.move(x, y);
 
   for (let tick = 0; tick < 6; tick++) {
-    await page.mouse.wheel(0, 100);
+    await wheelOverCanvas(canvas, 100);
     await page.waitForTimeout(150);
   }
 
@@ -154,7 +155,8 @@ function useWindowLevelAndScroll() {
   tools.addTool(StackScrollTool);
 
   for (const toolGroup of ToolGroupManager.getAllToolGroups()) {
-    for (const [toolName, options] of Object.entries(toolGroup.toolOptions)) {
+    for (const toolName of Object.keys(toolGroup.toolOptions)) {
+      const options = toolGroup.getToolOptions(toolName);
       const onPrimary = options.bindings?.some(
         (binding) =>
           binding.mouseButton === Enums.MouseBindings.Primary &&

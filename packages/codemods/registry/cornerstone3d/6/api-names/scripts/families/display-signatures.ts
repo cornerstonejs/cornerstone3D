@@ -59,6 +59,10 @@ function moveQuery(
       call
     );
   const objectQuery = first && unwrap(first).kind() === 'object';
+  if (count && !fn.field('object')) {
+    note();
+    return;
+  }
   if (!second) {
     if (add) return;
     if (count && !unsafe && (objectQuery || !first)) {
@@ -178,7 +182,10 @@ export function rewriteSignature(
   args: Node[],
   unsafe: boolean
 ) {
-  const key = fn.field('property') ?? fn.field('index');
+  const key =
+    fn.field('property') ??
+    fn.field('index') ??
+    (fn.kind() === 'identifier' ? fn : undefined);
   if (!key) return false;
   const done = () => {
     run.handled.add(key.range().start.index);

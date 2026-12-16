@@ -49,7 +49,7 @@ export async function computeSurfaceData(
     );
   const segmentIndices = options.segmentIndices?.length
     ? options.segmentIndices
-    : getUniqueSegmentIndices(segmentationId, options.viewport);
+    : undefined;
 
   let rawSurfacesData: RawSurfacesData;
   let source: ToolsEnums.SegmentationRepresentations;
@@ -155,9 +155,14 @@ async function computeSurfaceFromContourSegmentation(
   // Read the committed membership once, including when every segment is requested.
   const contourRepresentationData = { annotationUIDsMap };
 
+  // A derived labelmap can still be empty or describe an earlier edit.
+  // Read the segment indices from the same committed rings we convert.
   const segmentIndices =
-    options.segmentIndices ||
-    getUniqueSegmentIndices(segmentationId, options.viewport);
+    options.segmentIndices ??
+    Array.from(annotationUIDsMap.entries())
+      .filter(([, ids]) => ids.size)
+      .map(([index]) => index)
+      .sort((a, b) => a - b);
 
   const promises = segmentIndices.map(async (index) => {
     const surface = await convertContourToSurface(

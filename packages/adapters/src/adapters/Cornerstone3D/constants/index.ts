@@ -14,6 +14,12 @@ export const CONTROL_POINTS_CODE = {
   value: 'ControlPoints',
 };
 
+export const CONTOUR_RINGS_CODE = {
+  schemeDesignator: CS3D_DESIGNATOR,
+  meaning: 'Contour Ring Vertex Counts',
+  value: 'ContourRings',
+};
+
 export const SPLINE_TYPE_CODE = {
   schemeDesignator: CS3D_DESIGNATOR,
   meaning: 'Spline Type',

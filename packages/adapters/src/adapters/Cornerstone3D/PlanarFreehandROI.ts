@@ -1,12 +1,12 @@
 import MeasurementReport from './MeasurementReport';
-import { utilities } from '@dcmjs-org/dcmjs';
+import { joinContourRings, splitContourRings } from './contourRings';
 import { vec3 } from 'gl-matrix';
 import BaseAdapter3D from './BaseAdapter3D';
 import { extractAllNUMGroups, restoreAdditionalMetrics } from './metricHandler';
 import { mapUnitToUCUM } from './unitMapper';
 import { toScoords, toArray, toNumericValue } from '../helpers';
 import ControlPointPolyline from './ControlPointPolyline';
-import { SPLINE_TYPE_CODE } from './constants';
+import { CONTOUR_RINGS_CODE, SPLINE_TYPE_CODE } from './constants';
 
 /** Contour/polyline SR logic is shared by LivewireContour, registered as a subtype. */
 class PlanarFreehandROI extends BaseAdapter3D {
@@ -50,8 +50,6 @@ class PlanarFreehandROI extends BaseAdapter3D {
 
     // If the contour is closed, this should have been encoded as exactly the same point, so check for a very small difference.
     if (distanceBetweenFirstAndLastPoint < this.closedContourThreshold) {
-      worldCoords.pop(); // Remove the last element which is duplicated.
-
       isOpenContour = false;
     }
 
@@ -73,6 +71,17 @@ class PlanarFreehandROI extends BaseAdapter3D {
     const mgContentSeq = toArray(
       (MeasurementGroup as Record<string, unknown>).ContentSequence
     );
+    const ringItem = mgContentSeq.find((item) =>
+      MeasurementReport.codeValueMatch(item, {
+        CodeValue: CONTOUR_RINGS_CODE.value,
+        CodingSchemeDesignator: CONTOUR_RINGS_CODE.schemeDesignator,
+      })
+    );
+    const region =
+      !isOpenContour && splitContourRings(worldCoords, ringItem?.TextValue);
+    if (!isOpenContour && !region) {
+      worldCoords.pop(); // Remove the repeated closing point of a single boundary.
+    }
     const splineTypeItem =
       numSeq.find((item) =>
         MeasurementReport.codeValueMatch(item, SPLINE_TYPE)
@@ -83,7 +92,7 @@ class PlanarFreehandROI extends BaseAdapter3D {
 
     state.annotation.data = {
       ...state.annotation.data,
-      contour: { polyline: worldCoords, closed: !isOpenContour },
+      contour: region || { polyline: worldCoords, closed: !isOpenContour },
       handles: {
         ...state.annotation.data.handles,
         points,
@@ -130,9 +139,13 @@ class PlanarFreehandROI extends BaseAdapter3D {
       referencedImageId,
     };
 
-    const points = toScoords(scoordProps, polyline);
+    const rings =
+      !isOpenContour && data.contour.holes?.length
+        ? joinContourRings(polyline, data.contour.holes)
+        : undefined;
+    const points = toScoords(scoordProps, rings?.path ?? polyline);
 
-    if (!isOpenContour) {
+    if (!isOpenContour && !rings) {
       // Need to repeat the first point at the end of to have an explicitly closed contour.
       const firstPoint = points[0];
       points.push(firstPoint);
@@ -157,6 +170,7 @@ class PlanarFreehandROI extends BaseAdapter3D {
       /** From cachedStats */
       points,
       controlPoints,
+      ...(rings && { contourRings: rings.contourRings }),
       area,
       areaUnit,
       perimeter: perimeter ?? length,

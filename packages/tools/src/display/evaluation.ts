@@ -7,6 +7,9 @@ import type { Segmentation } from '../types/SegmentationStateTypes';
 import { SegmentationRepresentations as Representation } from '../enums';
 import {
   activeId,
+  needsInitialSelection,
+  rememberInitialSelection,
+  forUnselectedPanes,
   isExcluded,
   editing,
   destination,
@@ -19,6 +22,7 @@ import {
 import {
   allowed,
   segmentationEntry,
+  segmentationEntries,
   annotationEntry,
   checkWrite,
   getEntry,
@@ -123,17 +127,36 @@ export function membership(
   return result;
 }
 
-/** Only a deliberate choice can select a mask. Hiding it or changing
- * collections must never send the next stroke to a sibling. */
+/** An eye controls presentation only. Count eligible masks before checking
+ * eyes and permissions. Never guess between two masks. */
 export function activeSegmentationEntry(
   context: Evaluation
 ): Entry | undefined {
   if ('active' in context) return context.active;
-  const id = activeId(context.viewport);
-  const entry = id && segmentationEntry(id);
-  context.active =
-    entry && membership(context, entry).allowed ? entry : undefined;
-  return context.active;
+  const { viewport } = context;
+  const entry = segmentationEntry(activeId(viewport));
+  if (entry || !needsInitialSelection(viewport)) {
+    context.active =
+      entry && membership(context, entry).allowed ? entry : undefined;
+    return context.active;
+  }
+  let sole: Entry | undefined;
+  for (const mask of segmentationEntries()) {
+    if (!membership(context, mask).allowed) continue;
+    if (sole) return (context.active = undefined);
+    sole = mask;
+  }
+  if (sole) rememberInitialSelection(viewport, sole.target.segmentationId);
+  return (context.active = sole);
+}
+
+/** Run once after the entire registration, before observers can add another
+ * segmentation or start a stroke. */
+export function selectInitialSegmentations() {
+  forUnselectedPanes((viewport) => {
+    if (viewport.getCurrentMode?.() !== 'empty')
+      activeSegmentationEntry(scopeContext(viewport));
+  });
 }
 
 function presentation(
@@ -277,8 +300,10 @@ export function checkData(
   if (!entry) return refused('noTarget');
   if (action === 'lock') {
     if (protectedBy(entry, 'readOnly')) return refused('readOnly');
+    // A parent named in this batch is checked separately. The planner
+    // rejects conflicting choices before committing either direct lock.
     for (let owner = entry.parent; owner; owner = owner.parent)
-      if (stagedLocks?.get(owner) ?? owner.locked) return refused('locked');
+      if (owner.locked && !stagedLocks?.has(owner)) return refused('locked');
     return allowed;
   }
   return checkWrite(

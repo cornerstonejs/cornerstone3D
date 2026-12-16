@@ -256,28 +256,26 @@ const screenShotPaths = {
     afterReformat: 'mpr-reformat-after.png',
     afterInteraction: 'mpr-reformat-after-interaction.png',
   },
+  // Both examples use an oblique third plane. Keep the historical PNG names.
   volumeAnnotation: {
     lengthTool: 'lengthTool.png',
     axialManip: 'axial-manip.png',
     sagittalManip: 'sagittal-manip.png',
-    coronalManip: 'coronal-manip.png',
+    obliqueManip: 'coronal-manip.png',
   },
   volumeAnnotationNext: {
     length: 'length.png',
     sagittal: 'sagittal.png',
-    // Manipulation outputs diverge from legacy by 25% (GPU) / 81% (CPU)
-    // because legacy ORTHOGRAPHIC and next PLANAR viewports map the
-    // same scroll/zoom/pan inputs to different camera/slice deltas. Legacy
-    // baselines still exist under volumeAnnotation.spec.ts/*-manip.png for
-    // standalone coverage; revisit sharing once next reaches input parity.
+    // Both examples apply the same gestures to all three planes. Each test
+    // keeps its own snapshots so either example can regress independently.
     axialManip: 'axial-manip.png',
     sagittalManip: 'sagittal-manip.png',
-    coronalManip: 'coronal-manip.png',
+    obliqueManip: 'coronal-manip.png',
     cpuLength: 'cpu-length.png',
     cpuSagittal: 'cpu-sagittal.png',
     cpuAxialManip: 'cpu-axial-manip.png',
     cpuSagittalManip: 'cpu-sagittal-manip.png',
-    cpuCoronalManip: 'cpu-coronal-manip.png',
+    cpuObliqueManip: 'cpu-coronal-manip.png',
   },
   wsiNext: {
     viewport: 'viewport.png',

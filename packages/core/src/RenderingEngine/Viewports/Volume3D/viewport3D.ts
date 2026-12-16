@@ -554,7 +554,9 @@ class VolumeViewport3D extends BaseViewport<
 
     const showedNothing = !this.bindings.size;
 
-    if (showedNothing) {
+    // A segmentation may be the first geometry in a 3D pane. Its mesh
+    // was selected for the pane's phase. Mounting it must keep that phase.
+    if (showedNothing && !volumeOptions.segmentationOverlay) {
       this.viewState = {
         parallelProjection: this.viewState.parallelProjection,
       } as Volume3DCamera;

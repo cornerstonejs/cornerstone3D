@@ -1,7 +1,12 @@
 import SegmentSelectTool from '../src/tools/segmentation/SegmentSelectTool';
 import * as border from '../src/utilities/segmentation/getSegmentIndexAtLabelmapBorder';
 import * as inside from '../src/utilities/segmentation/getSegmentIndexAtWorldPoint';
-import { eventTarget, utilities } from '@cornerstonejs/core';
+import {
+  cache,
+  volumeLoader,
+  eventTarget,
+  utilities,
+} from '@cornerstonejs/core';
 import {
   Enums,
   annotation,
@@ -75,14 +80,16 @@ beforeEach(() => {
 });
 afterEach(() => resetDisplay());
 
-it('selects only the requested lifetime, independently in each viewport, even with one mask', () => {
+it('selects the single eligible segmentation in each viewport and keeps its lifetime', () => {
   const first = add();
   expect(left.list('segmentation')).toHaveLength(1);
-  expect(left.activeSegmentationId).toBeUndefined();
-  expect(getActiveSegmentation(a)).toBeUndefined();
+  expect(left.activeSegmentationId).toBe('organs');
+  expect(getActiveSegmentation(a).segmentationId).toBe('organs');
   add('other');
-  left.configure({ activeSegmentationId: 'organs' });
-  expect(right.activeSegmentationId).toBeUndefined();
+  expect(left.activeSegmentationId).toBe('organs');
+  expect(right.activeSegmentationId).toBe('organs');
+  right.configure({ activeSegmentationId: 'other' });
+  expect(right.activeSegmentationId).toBe('other');
   first.display.setVisible(false);
   expect(left.activeSegmentationId).toBe('organs');
   expect(left.check('paint', liver)).toMatchObject({
@@ -97,8 +104,72 @@ it('selects only the requested lifetime, independently in each viewport, even wi
   unload(mask);
   add();
   expect(left.activeSegmentationId).toBeUndefined();
+  expect(right.restore(saved)).toBe(false);
+  expect(right.activeSegmentationId).toBe('other');
+});
+
+it('counts eligible segmentations before visibility, independently of arrival order', () => {
+  const rows = ['first', 'second'].map((segmentationId, i) => ({
+    segmentationId,
+    collectionId: i ? 'reader' : 'default',
+    visible: i === 0,
+    source: { FrameOfReferenceUID: 'frame', displaySetId: 'ct' },
+    representation: { type: 'Labelmap', data: { imageIds: [] } },
+  }));
+  left.configure({ collections: { '*': 'edit' } });
+  segmentation.addSegmentations(rows);
+  expect(left.activeSegmentationId).toBeUndefined();
+  const late = context.forViewport(pane('late'));
+  expect(late.activeSegmentationId).toBe('first');
+  expect(right.activeSegmentationId).toBe('first');
+  segmentation.get('second').display.setVisible(true);
+  segmentation.get('first').display.setVisible(false);
+  expect(left.activeSegmentationId).toBeUndefined();
+  expect(right.activeSegmentationId).toBe('first');
+  left.configure({ collections: { reader: 'view' } });
+  expect(left.activeSegmentationId).toBe('second');
+  expect(
+    left.check('paint', { segmentationId: 'second', segmentIndex: 1 })
+  ).toMatchObject({ allowed: false });
+});
+
+it.each([undefined, 'effective'])(
+  'distinguishes a layout saved before loading masks from an explicit clear (%s)',
+  (mode) => {
+    const save = () => JSON.parse(JSON.stringify(left.snapshot(mode)));
+    const initial = save();
+    left.configure({ activeSegmentationId: undefined });
+    const cleared = save();
+    left.restore(initial);
+    right.restore(cleared);
+    add();
+    expect(left.activeSegmentationId).toBe('organs');
+    expect(right.activeSegmentationId).toBeUndefined();
+    left.restore(cleared);
+    right.restore(initial);
+    expect(left.activeSegmentationId).toBeUndefined();
+    expect(right.activeSegmentationId).toBe('organs');
+  }
+);
+
+it('preserves an explicit clear, exclusion and removal without redirecting the brush', () => {
+  left.configure({ activeSegmentationId: undefined });
+  add();
+  expect(left.activeSegmentationId).toBeUndefined();
+  expect(right.activeSegmentationId).toBe('organs');
+  right.configure({ activeSegmentationId: undefined });
+  const saved = JSON.parse(JSON.stringify(right.snapshot()));
+  right.configure({ activeSegmentationId: 'organs' });
   right.restore(saved);
   expect(right.activeSegmentationId).toBeUndefined();
+  left.configure({ activeSegmentationId: 'organs' });
+  right.configure({ activeSegmentationId: 'organs' });
+  add('other');
+  left.configure({ scope: { exclude: [mask] } });
+  expect(left.activeSegmentationId).toBeUndefined();
+  unload(mask);
+  expect(right.activeSegmentationId).toBeUndefined();
+  expect(left.activeSegmentationId).toBeUndefined();
 });
 
 it.each([undefined, 'effective'])(
@@ -162,6 +233,8 @@ it.each(['selection', 'exclusion', 'override'])(
     } else if (choice === 'exclusion') {
       left.configure({ scope: { exclude: [mask] } });
     } else {
+      // Isolate the stale override from the automatically selected parent.
+      left.configure({ activeSegmentationId: undefined });
       organs.segment(1).display.forViewport(a).setVisible(false);
     }
     const saved = JSON.parse(JSON.stringify(left.snapshot()));
@@ -240,6 +313,82 @@ it('restores local exclusions on Undo only for the same item and presentation', 
 });
 
 it.each(['Inside', 'Border'])(
+  'picks the next visible overlapping layer in each viewport (%s)',
+  (mode) => {
+    const layers = {};
+    const ids = ['organs-one', 'organs-two'];
+    try {
+      for (const id of ids) {
+        const vol = volumeLoader.createLocalVolume(id, {
+          dimensions: [3, 3, 1],
+          spacing: [1, 1, 1],
+          origin: [0, 0, 0],
+          direction: [1, 0, 0, 0, 1, 0, 0, 0, 1],
+          scalarData: Uint8Array.of(0, 0, 0, 0, 1, 0, 0, 0, 0),
+          metadata: { Modality: 'CT', FrameOfReferenceUID: 'frame' },
+        });
+        layers[id] = {
+          labelmapId: id,
+          volumeId: vol.volumeId,
+          storageKind: 'volume',
+        };
+      }
+      const organs = add('organs', {
+        segments: { 1: {}, 2: {}, 3: {} },
+        representation: {
+          type: 'Labelmap',
+          data: {
+            primaryLabelmapId: ids[0],
+            labelmaps: layers,
+            segmentBindings: {
+              1: { labelmapId: ids[0], labelValue: 1 },
+              2: { labelmapId: ids[1], labelValue: 1 },
+            },
+          },
+        },
+      });
+      for (const v of [a, b]) {
+        v.worldToCanvas = ([x, y]) => [x, y];
+        v.canvasToWorld = ([x, y]) => [x, y, 0];
+        v.getRenderingEngine = () => ({ getViewports: () => [] });
+        context.forViewport(v).configure({ activeSegmentationId: 'organs' });
+      }
+      const point = [1, 1, 0];
+      const picker =
+        mode === 'Inside'
+          ? inside.getSegmentIndexAtWorldPoint
+          : border.getSegmentIndexAtLabelmapBorder;
+      const pick = (viewport) =>
+        picker('organs', point, { viewport, searchRadius: 1 });
+      const tool = new SegmentSelectTool({
+        configuration: { mode, searchRadius: 1 },
+      });
+      tool.mode = 'Active';
+      const target = segmentation.state.getSegmentation('organs');
+      segmentation.segmentIndex.setActiveSegmentIndex('organs', 3);
+      organs.segment(1).display.forViewport(a).setVisible(false);
+      expect(pick(a)).toBe(2);
+      expect(pick(b)).toBe(1);
+      expect(inside.getSegmentIndexAtWorldPoint('organs', point)).toBe(1);
+      organs.segment(2).lock();
+      expect(pick(a)).toBe(2);
+      tool._setActiveSegmentForType(target, point, a);
+      expect(target.activeSegmentIndex).toBe(3);
+      organs.segment(2).unlock();
+      organs.segment(2).display.forViewport(a).setVisible(false);
+      expect(pick(a)).toBeUndefined();
+      tool._setActiveSegmentForType(target, point, a);
+      expect(target.activeSegmentIndex).toBe(3);
+      organs.segment(2).display.forViewport(a).setVisible(true);
+      tool._setActiveSegmentForType(target, point, a);
+      expect(target.activeSegmentIndex).toBe(2);
+    } finally {
+      cache.purgeCache();
+    }
+  }
+);
+
+it.each(['Inside', 'Border'])(
   'only selects a visible, editable segment in the originating viewport (%s)',
   (mode) => {
     const mask = add();
@@ -260,6 +409,7 @@ it.each(['Inside', 'Border'])(
     });
     try {
       segmentation.segmentIndex.setActiveSegmentIndex('organs', 2);
+      left.configure({ activeSegmentationId: undefined });
       hover(a);
       expect(target.activeSegmentIndex).toBe(2);
       left.configure({ activeSegmentationId: 'organs' });
@@ -320,7 +470,7 @@ it('inherits per field across panes and preserves the parent eye, initial choice
   local.resetVisibility();
   expect(left.inspect(liver).eye).toBe(false);
   expect(right.inspect(liver).visible).toBe(false);
-  expect(left.activeSegmentationId).toBeUndefined();
+  expect(left.activeSegmentationId).toBe('organs');
   expect(history.canUndo).toBe(false);
 });
 

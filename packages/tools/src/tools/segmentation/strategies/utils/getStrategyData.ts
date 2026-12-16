@@ -18,6 +18,7 @@ import {
   type LabelmapGrid,
 } from '../../../../stateManagement/segmentation/labelmapModel/labelmapGrid';
 import { getReferenceVolumeForSegmentationVolume } from '../../../../utilities/segmentation/getReferenceVolumeForSegmentationVolume';
+import { getReferenceVolumeForSegmentation } from '../../../../utilities/segmentation/getReferenceVolumeForSegmentation';
 
 /**
  * Data that brush / labelmap strategies need from the cache for one edit.
@@ -121,7 +122,15 @@ export function getStrategyData({
   const reference = sourceId
     ? cache.getVolume(sourceId)
     : mask.volume &&
-      getReferenceVolumeForSegmentationVolume(mask.volume.volumeId);
+      (getReferenceVolumeForSegmentationVolume(mask.volume.volumeId) ??
+        // A grid derived from individual frames may be the first volume
+        // created. Only an intensity-dependent edit needs the source grid.
+        (data.configuration?.threshold && data.segmentationId
+          ? getReferenceVolumeForSegmentation(data.segmentationId, {
+              viewport,
+              segmentIndex: data.segmentIndex,
+            })
+          : undefined));
   const source = reference && utilities.getViewportVolume(viewport, reference);
   let imageVoxelManager =
     source?.voxelManager as StrategyData['imageVoxelManager'];

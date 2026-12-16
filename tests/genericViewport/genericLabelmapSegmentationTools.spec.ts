@@ -277,13 +277,21 @@ test('single planes use automatic 2D mask textures without a renderer selector',
   expect(classes).toEqual(['vtkImageSlice']);
   const masks = await page.evaluate(() =>
     window.cornerstone.getEnabledElements().map(({ viewport }) => {
+      if (!(viewport instanceof window.cornerstone.PlanarViewport)) {
+        throw new Error('Expected a planar mask in ' + viewport.id);
+      }
       const layer = viewport
         .getRenderPlan()
         .find((item) => item.role === 'overlay');
-      return [layer?.draw, layer?.reslice, layer?.slab];
+      return [viewport.id, layer?.draw, layer?.reslice, layer?.slab];
     })
   );
-  expect(masks).toEqual(Array(3).fill(['webgl', 'none', 0]));
+  // The sagittal and coronal cuts gather mask voxels before the 2D upload.
+  expect(masks.sort()).toEqual([
+    ['CT_AXIAL', 'webgl', 'none', 0],
+    ['CT_CORONAL', 'webgl', 'gather', 0],
+    ['CT_SAGITTAL', 'webgl', 'gather', 0],
+  ]);
 });
 
 test.describe('Labelmap Segmentation Tools - Next (CPU)', () => {

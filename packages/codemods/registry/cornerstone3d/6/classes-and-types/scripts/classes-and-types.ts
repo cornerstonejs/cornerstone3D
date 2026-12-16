@@ -172,6 +172,82 @@ interface Run {
 }
 
 /**
+ * The viewport service returns a general viewport. A helper accepting a
+ * stack or volume can become planar here or in a relative import. Report
+ * calls that pass the unrefined result. Only the app knows whether to
+ * narrow the argument or to support other viewport kinds in the helper.
+ */
+function reviewViewportArguments(run: Run) {
+  if (
+    !run.edits
+      .all()
+      .some((edit) => edit.insertedText.includes('PlanarViewport'))
+  )
+    return;
+  for (const node of run.rootNode.findAll({
+    rule: { kind: 'variable_declarator' },
+  })) {
+    const name = node.field('name');
+    const value = node.field('value');
+    if (
+      name?.kind() !== 'identifier' ||
+      !value ||
+      node.field('type') ||
+      value.kind() !== 'call_expression' ||
+      value.field('type_arguments') ||
+      methodCall(value)?.method !== 'getCornerstoneViewport' ||
+      !isStableBinding(name)
+    )
+      continue;
+    for (const arg of declarationReferences(name)) {
+      const args = arg.parent();
+      if (args?.kind() !== 'arguments') continue;
+      const call = args.parent();
+      const fn = call?.field('function');
+      if (fn?.kind() !== 'identifier') continue;
+      // An adapter capability check can itself be the narrowing step.
+      const member = call.parent();
+      const predicate = /^(?:is|has|can|supports|assert)[A-Z]/;
+      if (
+        predicate.test(fn.text()) ||
+        (member?.kind() === 'member_expression' &&
+          predicate.test(member.field('property')?.text() ?? ''))
+      )
+        continue;
+      const decl = declarationNodeOf(fn);
+      const statement = decl
+        ?.ancestors()
+        .find((n) => n.kind() === 'import_statement');
+      const imported = statement && importSource(statement)?.startsWith('.');
+      const i = args
+        .children()
+        .filter((n) => n.isNamed() && n.kind() !== 'comment')
+        .findIndex((n) => n.id() === arg.id());
+      const parameter = decl
+        ?.parent()
+        ?.field('parameters')
+        ?.children()
+        .filter((n) => n.isNamed() && n.kind() !== 'comment')[i];
+      if (
+        !imported &&
+        !parameter
+          ?.field('type')
+          ?.text()
+          .match(/\bI(?:Stack|BaseVolume|Volume)Viewport\b/)
+      )
+        continue;
+      review.increment(
+        site(
+          run.root,
+          `${fn.text()}: check the viewport parameter. If it became PlanarViewport, narrow ${name.text()} with instanceof PlanarViewport or handle the other viewport kinds in the helper`,
+          arg
+        )
+      );
+    }
+  }
+}
+
+/**
  * Tells whether a node lies inside an import statement.
  */
 function inImport(node: Node): boolean {
@@ -1508,6 +1584,7 @@ const codemod: Codemod<TSX> = (root) => {
   reportBracketClasses(run);
   reportTypesSubpath(run);
   reportMergedOperands(run);
+  reviewViewportArguments(run);
 
   const importEdits = run.imports.edits();
 

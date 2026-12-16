@@ -1,0 +1,253 @@
+import { DicomMetaDictionary } from '@dcmjs-org/core';
+import { DicomMessage, DicomDict } from '@dcmjs-org/legacy';
+import { cache, metaData } from '@cornerstonejs/core';
+import { adaptersSR, version } from '../src';
+
+const { MeasurementReport } = adaptersSR.Cornerstone3D;
+const imageId = 'sr:observation';
+const frameOfReferenceUID = '1.2.3.4.5';
+const sopInstanceUID = '1.2.3.4';
+const sopClassUID = '1.2.840.10008.5.1.4.1.1.2';
+const target = 'imageId:' + imageId;
+const origin = [-12.5, 30.25, -94.25];
+function metadata(type, id) {
+  if (id !== imageId) return;
+  if (type === 'imagePlaneModule')
+    return {
+      frameOfReferenceUID,
+      rows: 10,
+      columns: 13,
+      imageOrientationPatient: [1, 0, 0, 0, 1, 0],
+      rowCosines: [1, 0, 0],
+      columnCosines: [0, 1, 0],
+      imagePositionPatient: origin,
+      pixelSpacing: [0.7, 0.9],
+      rowPixelSpacing: 0.7,
+      columnPixelSpacing: 0.9,
+    };
+  if (type === 'sopCommonModule') return { sopInstanceUID, sopClassUID };
+  if (type === 'instance')
+    return {
+      SOPClassUID: sopClassUID,
+      SOPInstanceUID: sopInstanceUID,
+      SeriesInstanceUID: '1.2.3',
+      StudyInstanceUID: '1.2',
+      FrameOfReferenceUID: frameOfReferenceUID,
+      Modality: 'CT',
+      Rows: 10,
+      Columns: 13,
+      PatientID: 'region-test',
+      StudyDate: '20260101',
+      StudyTime: '000000',
+      AccessionNumber: '1',
+      StudyID: '1',
+      SeriesNumber: 7,
+      InstanceNumber: 1,
+    };
+}
+beforeAll(() => metaData.addProvider(metadata, 10000));
+afterAll(() => metaData.removeProvider(metadata));
+
+function writeAndRead(dataset) {
+  const meta = {
+    FileMetaInformationVersion: new Uint8Array([0, 1]).buffer,
+    MediaStorageSOPClassUID: dataset.SOPClassUID,
+    MediaStorageSOPInstanceUID: dataset.SOPInstanceUID,
+    TransferSyntaxUID: '1.2.840.10008.1.2.1',
+    ImplementationClassUID: DicomMetaDictionary.uid(),
+  };
+  const dict = new DicomDict(DicomMetaDictionary.denaturalizeDataset(meta));
+  const { _meta, _vrMap, ...content } = dataset;
+  dict.dict = DicomMetaDictionary.denaturalizeDataset(content);
+  return DicomMetaDictionary.naturalizeDataset(
+    DicomMessage.readFile(dict.write()).dict
+  );
+}
+const rect = (left, top, right, bottom) =>
+  [
+    [left, top],
+    [right, top],
+    [right, bottom],
+    [left, bottom],
+  ].map(([i, j]) => [origin[0] + i * 0.9, origin[1] + j * 0.7, origin[2]]);
+const outer = rect(0.5, 0.5, 11.5, 8.5);
+const cutouts = [rect(1.5, 1.5, 3.5, 3.5), rect(6.5, 4.5, 9.5, 7.5).reverse()];
+const shoelace = (points) =>
+  points.reduce((sum, [x, y], i) => {
+    const [u, v] = points[(i + 1) % points.length];
+    return sum + (x * v - u * y) / 2;
+  }, 0);
+function calculate({ polyline, holes = [] }) {
+  const rings = [polyline, ...holes.map((h) => h.polyline)];
+  let perimeter = 0;
+  let count = 0,
+    sum = 0;
+  for (const ring of rings) {
+    ring.forEach(([x, y], i) => {
+      const [u, v] = ring[(i + 1) % ring.length];
+      perimeter += Math.hypot(x - u, y - v);
+    });
+  }
+  // Independent even-odd test. Pixel centers in the cutouts are bright.
+  const inside = (ring, x, y) =>
+    ring.reduce((odd, [u, v], i) => {
+      const [a, b] = ring[(i + 1) % ring.length];
+      return v > y !== b > y && x < ((a - u) * (y - v)) / (b - v) + u
+        ? !odd
+        : odd;
+    }, false);
+  for (let j = 0; j < 10; j++)
+    for (let i = 0; i < 13; i++) {
+      const x = origin[0] + i * 0.9,
+        y = origin[1] + j * 0.7;
+      if (rings.filter((ring) => inside(ring, x, y)).length % 2 === 0) continue;
+      count++;
+      sum += cutouts.some((ring) => inside(ring, x, y)) ? 100 : 10;
+    }
+  return {
+    area:
+      Math.abs(shoelace(polyline)) -
+      holes.reduce((total, h) => total + Math.abs(shoelace(h.polyline)), 0),
+    perimeter,
+    count,
+    mean: sum / count,
+  };
+}
+function region(toolName, polyline, holes = []) {
+  const contour = {
+    polyline,
+    closed: true,
+    holes: holes.map((ring, index) => ({
+      holeId: 'cutout-' + index,
+      polyline: ring,
+    })),
+  };
+  return {
+    metadata: {
+      toolName,
+      referencedImageId: imageId,
+      FrameOfReferenceUID: frameOfReferenceUID,
+      viewPlaneNormal: [0, 0, 1],
+    },
+    data: {
+      contour,
+      handles: {
+        points: toolName === 'PlanarFreehandROI' ? [] : polyline,
+        textBox: {},
+      },
+      ...(toolName === 'SplineROI' ? { spline: { type: 'LINEAR' } } : {}),
+      cachedStats: {
+        [target]: {
+          ...calculate(contour),
+          areaUnit: 'mm²',
+          unit: 'mm',
+          modalityUnit: 'HU',
+        },
+      },
+    },
+  };
+}
+function* contents(item) {
+  yield item;
+  for (const child of [item.ContentSequence ?? []].flat())
+    yield* contents(child);
+}
+function reload(name, data, source = imageId) {
+  const { dataset } = MeasurementReport.generateReport(
+    { [source]: { [name]: { data } } },
+    metaData,
+    {}
+  );
+  const file = writeAndRead(dataset);
+  expect(file.SoftwareVersions).toEqual([version]);
+  // A reader which only understands the primary polygon must still see
+  // a cutout. Compute its signed area without using the ring-count extension.
+  const graphics = Array.from(contents(file)).filter(
+    (item) => item.GraphicType && item.GraphicType !== 'MULTIPOINT'
+  );
+  expect(graphics).toHaveLength(data.length);
+  const step = source === imageId ? 2 : 3;
+  const path = graphics[0].GraphicData;
+  const vertices = Array.from({ length: path.length / step }, (_, i) => [
+    path[i * step],
+    path[i * step + 1],
+  ]);
+  expect(vertices[0]).toEqual(vertices.at(-1));
+  const area = Math.abs(shoelace(vertices)) * (step === 2 ? 0.63 : 1);
+  expect(area).toBeCloseTo(calculate(data[0].data.contour).area, 3);
+  if (source === 'none') expect(graphics[0].GraphicType).toBe('POLYGON');
+  const state = MeasurementReport.generateToolState(
+    file,
+    { [sopInstanceUID + ':1']: imageId },
+    metaData
+  );
+  return state[name].map((item) => item.annotation.data);
+}
+const closeToRing = (points, reference) => {
+  expect(points).toHaveLength(reference.length);
+  points.forEach((p, i) =>
+    p.forEach((v, j) => expect(v).toBeCloseTo(reference[i][j], 4))
+  );
+};
+describe.each(['PlanarFreehandROI', 'LivewireContour', 'SplineROI'])(
+  '%s SR',
+  (name) => {
+    it.each([0, 1, 2])(
+      'preserves one region with %i cutouts and an unrelated solid ROI',
+      (count) => {
+        const holes = cutouts.slice(0, count);
+        const original = region(name, outer, holes);
+        const solid = region(name, rect(0.5, 0.5, 3.5, 3.5));
+        const restored = reload(name, [original, solid]);
+        expect(restored).toHaveLength(2);
+        const [first, second] = restored;
+        expect(second.contour.holes ?? []).toHaveLength(0);
+        closeToRing(second.contour.polyline, solid.data.contour.polyline);
+        expect(first.contour.closed).toBe(true);
+        closeToRing(first.contour.polyline, outer);
+        expect(first.contour.holes ?? []).toHaveLength(count);
+        holes.forEach((ring, i) =>
+          closeToRing(first.contour.holes[i].polyline, ring)
+        );
+        if (name !== 'PlanarFreehandROI')
+          closeToRing(first.handles.points, outer);
+        if (name === 'SplineROI') expect(first.spline.type).toBe('LINEAR');
+        const stats = calculate(first.contour);
+        const area = [55.44, 52.92, 47.25][count];
+        expect(first.cachedStats[target].area).toBeCloseTo(area, 4);
+        expect(stats.area).toBeCloseTo(area, 4);
+        expect(stats.count).toBe([88, 84, 75][count]);
+        expect(stats.mean).toBeCloseTo(original.data.cachedStats[target].mean);
+        expect(stats.perimeter).toBeCloseTo([31, 37.4, 47][count], 4);
+      }
+    );
+  }
+);
+it('keeps the two holes of a world-coordinate SCOORD3D region', () => {
+  const name = 'PlanarFreehandROI';
+  const item = region(name, outer, cutouts);
+  item.metadata.volumeId = 'volume';
+  delete item.metadata.referencedImageId;
+  item.data.cachedStats = {
+    ['frameOfReference:' + frameOfReferenceUID]: item.data.cachedStats[target],
+  };
+  const getVolume = jest
+    .spyOn(cache, 'getVolume')
+    .mockReturnValue({ imageIds: [imageId] });
+  try {
+    const [restored] = reload(name, [item], 'none');
+    expect(restored.contour.holes).toHaveLength(2);
+    expect(calculate(restored.contour).area).toBeCloseTo(47.25, 4);
+  } finally {
+    getVolume.mockRestore();
+  }
+});
+it('keeps independent legacy boundaries separate even when one encloses another', () => {
+  const name = 'PlanarFreehandROI';
+  const regions = reload(
+    name,
+    [outer, ...cutouts].map((polyline) => region(name, polyline))
+  );
+  expect(regions).toHaveLength(3);
+  for (const item of regions) expect(item.contour.holes ?? []).toHaveLength(0);
+});

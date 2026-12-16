@@ -198,7 +198,8 @@ export type DisplaySettings = {
   drawTo?: string;
   scope?: DisplayScope;
   defaultRepresentation?: DisplayRepresentation;
-  /** Pass undefined explicitly to clear the edit target. Omission preserves it. */
+  /** A single eligible segmentation is selected initially. Pass undefined
+   * explicitly to clear the edit target. Omission preserves the choice. */
   activeSegmentationId?: string | undefined;
   renderInactiveSegmentations?: boolean;
 };

@@ -49,6 +49,9 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Verify new package and partial release handling
+        run: node --test scripts/release-mode.test.mjs
+
       - name: Build packages
         run: pnpm run build
 

@@ -24,9 +24,13 @@ function rangeTest(
   range: ThresholdInformation,
   options: ThresholdRangeOptions
 ) {
-  const { lower, upper } = range;
   const volume = utilities.getViewportVolume(options.viewport, range.volume);
   const pixels = volume.voxelManager as Types.IVoxelManager<number>;
+  // Compare endpoints at the precision of the source samples. An epsilon
+  // would admit adjacent representable values beyond an inclusive bound.
+  const float32 = pixels.getConstructor?.() === Float32Array;
+  const lower = float32 ? Math.fround(range.lower) : range.lower;
+  const upper = float32 ? Math.fround(range.upper) : range.upper;
   if (
     utilities.isEqual(destination.dimensions, volume.dimensions) &&
     utilities.isEqual(destination.spacing, volume.spacing) &&
