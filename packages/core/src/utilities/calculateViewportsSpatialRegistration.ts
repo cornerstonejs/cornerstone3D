@@ -62,34 +62,25 @@ function getImageOrientation(
   }
 }
 
-/**
- * It calculates the registration matrix between two viewports (currently only
- * translation is supported)
- * It uses the image plane of the image on display of each viewport
- * (`getCurrentImageId()`), which it takes as the same place in both, to
- * calculate the translation between the two viewports and adds it to the
- * spatialRegistrationModule
- * metadata provider, for the viewport ids and the rendering engine ids of the
- * two viewports. A lookup with other rendering engine ids does not find it; a
- * lookup with the viewport ids alone does, as in 5.x
- *
- * The orientation of an image is its `imageOrientationPatient`, else its
- * `rowCosines` and `columnCosines`. An image without an orientation or a
- * position gives no registration. The registration is for the frames of
- * reference that the viewports show now: once one of them shows another
- * frame of reference, the provider no longer gives it, so the next
- * synchronization works it out again.
- *
- * The current images are the reference, so the user can scroll both viewports
- * to matching anatomy before the registration is calculated.
- *
- * @param viewport1 - The first stack viewport
- * @param viewport2 - The second stack viewport
- */
-function calculateViewportsSpatialRegistration(
+/** The displayed planes may be reconstructions with no acquired image ID.
+ * Preserve the metadata fallback for callers without a resolved view. */
+function displayedTranslation(
   viewport1: PlanarViewport,
   viewport2: PlanarViewport
-): void {
+) {
+  const first = viewport1.getResolvedView?.()?.getSliceBasis?.();
+  const second = viewport2.getResolvedView?.()?.getSliceBasis?.();
+  if (first && second) {
+    if (
+      Math.abs(vec3.dot(first.viewPlaneNormal, second.viewPlaneNormal)) <= 0.9
+    )
+      return;
+    return vec3.subtract(
+      vec3.create(),
+      first.sliceCenterWorld,
+      second.sliceCenterWorld
+    );
+  }
   const imageId1 = viewport1.getCurrentImageId();
   const imageId2 = viewport2.getCurrentImageId();
 
@@ -131,11 +122,24 @@ function calculateViewportsSpatialRegistration(
     return;
   }
 
-  const translation = vec3.subtract(
+  return vec3.subtract(
     vec3.create(),
     imagePositionPatient1 as unknown as vec3,
     imagePositionPatient2 as unknown as vec3
   );
+}
+
+/**
+ * Record a translation between two slices the reader has aligned.
+ * It belongs to these viewport instances and their current frames of
+ * reference. The registration provider discards it when either changes.
+ */
+function calculateViewportsSpatialRegistration(
+  viewport1: PlanarViewport,
+  viewport2: PlanarViewport
+): void {
+  const translation = displayedTranslation(viewport1, viewport2);
+  if (!translation) return;
 
   addCalculatedRegistration(
     [viewport1, viewport2].map((viewport) => ({

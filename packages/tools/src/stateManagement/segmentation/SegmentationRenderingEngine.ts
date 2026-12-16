@@ -343,7 +343,12 @@ function triggerSegmentationRenderForModified(segmentationId?: string): void {
   const viewports =
     segmentationRenderingEngine._getViewportsForSegmentation(segmentationId);
   viewports.forEach((viewport) => {
-    if (!isProjectionHeavySegmentationViewport(viewport)) {
+    const surface = mountOf(viewport)?.current.some(
+      (item) =>
+        item.type === SegmentationRepresentations.Surface &&
+        (!segmentationId || item.segmentationId === segmentationId)
+    );
+    if (!surface && !isProjectionHeavySegmentationViewport(viewport)) {
       segmentationRenderingEngine.renderSegmentationsForViewport(viewport);
       return;
     }

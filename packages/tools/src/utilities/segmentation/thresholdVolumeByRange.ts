@@ -17,8 +17,8 @@ export type ThresholdRangeOptions = {
   recordHistory?: boolean;
 };
 
-/** Same-grid thresholds use an open interval, as in 5.x. For fused images
- * on another grid, test the overlapping source voxels in world space. */
+/** Both limits are inclusive. On a different grid, test the overlapping
+ * source voxels in world space with the requested any/all rule. */
 function rangeTest(
   destination: Types.IImageVolume,
   range: ThresholdInformation,
@@ -35,7 +35,7 @@ function rangeTest(
   ) {
     return (index: number) => {
       const value = pixels.getAtIndex(index);
-      return value > lower && value < upper;
+      return value >= lower && value <= upper;
     };
   }
   const all = options.overlapType === 1;

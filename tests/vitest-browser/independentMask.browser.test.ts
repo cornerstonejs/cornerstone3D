@@ -40,7 +40,8 @@ async function start(
     | typeof SphereScissorsTool,
   strategy = 'FILL_INSIDE_CIRCLE',
   renderMode: 'vtkFrame' | 'canvasFrame' = 'vtkFrame',
-  threshold: Record<string, unknown> = { isDynamic: true, dynamicRadius: 3 }
+  threshold: Record<string, unknown> = { isDynamic: true, dynamicRadius: 3 },
+  preview = false
 ) {
   ctx = await setupTools({
     tools: [Tool],
@@ -50,7 +51,7 @@ async function start(
   if (Tool === BrushTool) {
     ctx.toolGroup.addToolInstance(instance, BrushTool.toolName, {
       activeStrategy: strategy,
-      preview: { enabled: false },
+      preview: { enabled: preview },
       ...(strategy === 'THRESHOLD_INSIDE_CIRCLE' ? { threshold } : {}),
     });
   }
@@ -75,6 +76,12 @@ function mask() {
       SamplesPerPixel: 1,
       BitsAllocated: 8,
       BitsStored: 8,
+      HighBit: 7,
+      ImageOrientationPatient: [1, 0, 0, 0, 1, 0],
+      PixelSpacing: [0.5, 0.5],
+      Columns: 128,
+      Rows: 128,
+      VOILUTFunction: 'LINEAR',
       PixelRepresentation: 0,
       voiLut: [{ windowCenter: 128, windowWidth: 256 }],
     },
@@ -132,7 +139,9 @@ for (const dynamic of [true, false]) {
       });
       const [x, y] = viewport.worldToCanvas([32, 32, 0]);
       mouseDrag(ctx.element, [x, y], [x, y + 8], { steps: 3 });
-      const pixels = volume.voxelManager.getCompleteScalarDataArray();
+      const pixels = Uint8Array.from(
+        volume.voxelManager.getCompleteScalarDataArray()
+      );
       expect(pixels.some(Boolean)).toBe(true);
       const columns = new Set<number>();
       pixels.forEach((value, index) => {
@@ -143,12 +152,65 @@ for (const dynamic of [true, false]) {
   );
 }
 
+test.each([
+  [300, [0, 1, 1, 1, 1, 0]],
+  [100, [0, 1, 0, 0, 0, 0]],
+] as const)(
+  'a threshold preview includes both limits of [100, %i] at the nearest sample',
+  async (upper, expected) => {
+    const volumeId = 'preview-source';
+    const viewport = await start(
+      BrushTool,
+      'THRESHOLD_INSIDE_CIRCLE',
+      'vtkFrame',
+      { volumeId, range: [100, upper] },
+      true
+    );
+    const volume = mask();
+    const samples = [99, 100, 101, 299, 300, 301];
+    volumeLoader.createLocalVolume(volumeId, {
+      scalarData: Uint16Array.from(
+        { length: 64 * 64 * 5 },
+        (_, index) => samples[(index % 64) - 29] ?? 0
+      ),
+      dimensions: [64, 64, 5],
+      spacing: [1, 1, 1],
+      origin: [0, 0, -2],
+      direction: [1, 0, 0, 0, 1, 0, 0, 0, 1],
+      metadata: {
+        ...volume.metadata,
+        Modality: 'CT',
+        BitsAllocated: 16,
+        BitsStored: 16,
+        HighBit: 15,
+      },
+    });
+    const [x, y] = viewport.worldToCanvas([32, 32, 0]);
+    const read = () =>
+      samples.map((_, i) => volume.voxelManager.getAtIJK(2 * (29 + i), 64, 4));
+    const draw = () =>
+      mouseDrag(ctx.element, [x, y - 8], [x, y + 8], { steps: 4 });
+    const empty = samples.map(() => 0);
+    draw();
+    expect(read()).toEqual(empty);
+    expect(segmentation.getPreview(viewport).reject()).toBe(true);
+    expect(read()).toEqual(empty);
+    draw();
+    expect(segmentation.getPreview(viewport).accept()).toBe(true);
+    expect(read()).toEqual(expected);
+    expect(history.undo()).toBe(true);
+    expect(read()).toEqual(empty);
+    expect(history.redo()).toBe(true);
+    expect(read()).toEqual(expected);
+  }
+);
+
 test('picks in the mask grid without an overlay actor, rejects points outside its bounds', async () => {
   const viewport = await start(BrushTool);
   const volume = mask();
   const pos = viewport.canvasToWorld([128, 128]);
   const ijk = utilities.transformWorldToIndex(volume.imageData, pos);
-  volume.voxelManager.setAtIJK(...ijk, 1);
+  volume.voxelManager.setAtIJK(ijk[0], ijk[1], ijk[2], 1);
   expect(api.getSegmentIndexAtWorldPoint(id, pos, { viewport })).toBe(1);
   expect(
     api.getSegmentIndexAtLabelmapBorder(id, pos, { viewport, searchRadius: 4 })

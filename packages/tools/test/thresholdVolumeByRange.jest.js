@@ -1,6 +1,9 @@
 import { setReadOnly } from '../src/stateManagement/records';
 import thresholdVolumeByRange from '../src/utilities/segmentation/thresholdVolumeByRange';
-import { display } from '../src/display';
+import { state } from '../src/stateManagement/annotation';
+import rectangleROIThresholdVolumeByRange from '../src/utilities/segmentation/rectangleROIThresholdVolumeByRange';
+import threshold from '../src/tools/segmentation/strategies/compositions/threshold';
+import StrategyCallbacks from '../src/enums/StrategyCallbacks';
 import {
   segmentationId,
   history,
@@ -16,19 +19,19 @@ const initial = () => new Uint8Array([0, 0, 2, 255, 0, 0, 0, 1]);
 const source = () => volume('scan', new Uint8Array([1, 2, 3, 4, 0, 5, 0, 0]));
 const options = { ...target, recordHistory: true, overwrite: false };
 
-test('uses actual segment bindings, excludes range endpoints and protects overwritten siblings during replay', () => {
+test('uses actual segment bindings, includes range endpoints and protects overwritten siblings during replay', () => {
   const values = initial();
   const mask = setup(values);
   const inputs = ranges(source());
   const run = () => thresholdVolumeByRange(mask, inputs, options);
   setReadOnly(sibling, true);
   expect(run()).toBe(mask);
-  expect([...values]).toEqual([0, 1, 2, 255, 0, 0, 0, 1]);
+  expect([...values]).toEqual([1, 1, 2, 1, 0, 0, 0, 1]);
   expect(history.undo()).toBe(true);
   expect(values).toEqual(initial());
   setReadOnly(sibling, false);
   expect(run()).toBe(mask);
-  expect([...values]).toEqual([0, 1, 1, 255, 0, 0, 0, 1]);
+  expect([...values]).toEqual([1, 1, 1, 1, 0, 0, 0, 1]);
   expect(run()).toBe(false);
   setReadOnly(sibling, true);
   expect(history.undo()).toBe(false);
@@ -55,7 +58,7 @@ test('validates all sources and segment owners before an overwrite can erase any
   expect(history.canUndo).toBe(false);
   setReadOnly({ segmentationId, segmentIndex: 255 }, false);
   expect(run()).toBe(mask);
-  expect([...values]).toEqual([0, 1, 1, 0, 0, 0, 0, 0]);
+  expect([...values]).toEqual([1, 1, 1, 1, 0, 0, 0, 0]);
   expect(history.undo()).toBe(true);
   expect(values).toEqual(initial());
   expect(history.canUndo).toBe(false);
@@ -69,19 +72,26 @@ test('thresholds a private layer and restores both layers in one step', () => {
   const mask = setup(values, undefined, true);
   const inputs = ranges(source());
   setReadOnly(sibling, true);
+  const upperEndpoint = { segmentationId, segmentIndex: 255 };
+  setReadOnly(upperEndpoint, true);
   expect(thresholdVolumeByRange(mask, inputs, options)).toBe(privateMask);
-  expect([...other]).toEqual([0, 1, 0, 0, 0, 0, 0, 0]);
+  expect([...other]).toEqual([1, 1, 0, 0, 0, 0, 0, 0]);
   expect(values[2]).toBe(2);
+  expect(values[3]).toBe(255);
   setReadOnly(sibling, false);
+  setReadOnly(upperEndpoint, false);
   expect(
     thresholdVolumeByRange(mask, inputs, { ...options, overwrite: true })
   ).toBe(privateMask);
-  expect([...other]).toEqual([0, 1, 1, 0, 0, 0, 0, 0]);
+  expect([...other]).toEqual([1, 1, 1, 1, 0, 0, 0, 0]);
   expect(values.every((v) => v === 0)).toBe(true);
   expect(history.undo()).toBe(true);
   expect(values[2]).toBe(2);
   expect(values[3]).toBe(255);
-  expect([...other]).toEqual([0, 1, 0, 0, 0, 0, 0, 0]);
+  expect([...other]).toEqual([1, 1, 0, 0, 0, 0, 0, 0]);
+  expect(history.redo()).toBe(true);
+  expect([...other]).toEqual([1, 1, 1, 1, 0, 0, 0, 0]);
+  expect(values.every((v) => v === 0)).toBe(true);
 });
 
 test('rejects a volume from a different segmentation and ignores bounds outside the grid', () => {
@@ -117,3 +127,84 @@ test('keeps a later unrecorded edit out of both undo and redo', () => {
   expect(values[1]).toBe(1);
   expect(values[2]).toBe(2);
 });
+
+const samples = [99, 100, 101, 299, 300, 301];
+test.each([
+  [100, 300, [0, 1, 1, 1, 1, 0]],
+  [100, 100, [0, 1, 0, 0, 0, 0]],
+])(
+  'volume, rectangle and brush agree on [%i, %i]',
+  (lower, upper, expected) => {
+    const values = new Uint8Array(samples.length);
+    const size = [samples.length, 1, 1];
+    const mask = setup(values, size);
+    const scan = volume('scan', Uint16Array.from(samples), size);
+    const inputs = [{ volume: scan, lower, upper }];
+    const brush = threshold[StrategyCallbacks.CreateIsInThreshold]({
+      segmentIndex: target.segmentIndex,
+      configuration: { threshold: { range: [lower, upper] } },
+      imageData: scan.imageData,
+      imageVoxelManager: scan.voxelManager,
+      segmentationImageData: mask.imageData,
+    });
+    expect(samples.map((_, i) => Number(brush(i)))).toEqual(expected);
+    expect(thresholdVolumeByRange(mask, inputs, options)).toBe(mask);
+    expect([...values]).toEqual(expected);
+    expect(history.undo()).toBe(true);
+    expect(values).toEqual(new Uint8Array(samples.length));
+    expect(history.redo()).toBe(true);
+    expect([...values]).toEqual(expected);
+    expect(history.undo()).toBe(true);
+    const uid = state.addAnnotation({
+      annotationUID: 'threshold-rect',
+      metadata: {
+        toolName: 'RectangleROIThreshold',
+        FrameOfReferenceUID: 'roi',
+      },
+      data: {
+        handles: {
+          points: [
+            [0, 0, 0],
+            [5, 0, 0],
+          ],
+        },
+      },
+    });
+    try {
+      expect(
+        rectangleROIThresholdVolumeByRange([uid], mask, inputs, options)
+      ).toBe(mask);
+      expect([...values]).toEqual(expected);
+    } finally {
+      state.removeAnnotation(uid);
+    }
+  }
+);
+
+test.each([0, 1])(
+  'includes the same endpoints on a shifted grid with overlapType %i',
+  (overlapType) => {
+    const values = new Uint8Array(1);
+    const mask = setup(values, [1, 1, 1]);
+    const run = (a, b, upper = 300) => {
+      const scan = volume(
+        'scan-' + a + '-' + b + '-' + upper,
+        Uint16Array.of(a, b),
+        [2, 1, 1],
+        [0.5, 1, 1],
+        [-0.25, 0, 0]
+      );
+      thresholdVolumeByRange(mask, [{ volume: scan, lower: 100, upper }], {
+        ...options,
+        overwrite: true,
+        overlapType,
+      });
+      return values[0];
+    };
+    expect(samples.map((v) => run(v, v))).toEqual([0, 1, 1, 1, 1, 0]);
+    expect(samples.map((v) => run(v, v, 100))).toEqual([0, 1, 0, 0, 0, 0]);
+    // Both source voxels overlap this mask voxel. Only one is inside the range.
+    expect(run(99, 100)).toBe(overlapType === 0 ? 1 : 0);
+    expect(run(300, 301)).toBe(overlapType === 0 ? 1 : 0);
+  }
+);

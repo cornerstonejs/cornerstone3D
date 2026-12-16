@@ -3,6 +3,29 @@ import type { VolumeViewport3D } from '@cornerstonejs/core';
 import SegmentationRepresentations from '../../../enums/SegmentationRepresentations';
 import { getSurfaceRepresentationUID } from '../../../stateManagement/segmentation/helpers/getSegmentationActor';
 import { resetViewportCamera } from '../../../utilities/setViewportCamera';
+import { generatedSurfaceGroup } from '../../../stateManagement/segmentation/generatedSurfaces';
+
+// An intersection follows the mesh mounted on the 3D actor until its
+// replacement is ready. Retiring the conversion must not erase the outline
+// between frames, or keep the actor alive after unmount.
+const mounted = new WeakMap<
+  object,
+  {
+    segmentationId: string;
+    surface: Types.ISurface;
+    group?: number;
+  }
+>();
+
+export function mountedSurfaces(
+  viewport: VolumeViewport3D,
+  segmentationId: string
+) {
+  return viewport
+    .getActors()
+    .map(({ actor }) => mounted.get(actor))
+    .filter((item) => item?.segmentationId === segmentationId);
+}
 
 /**
  * Whether a surface goes on the viewport as a geometry display set: a next
@@ -15,14 +38,9 @@ function showsSurfacesAsDisplaySets(
 }
 
 /**
- * Shows a surface of a segmentation on a next 3D viewport as a geometry
- * display set, under the id of its geometry. The colour and the visibility of
- * the surface are the appearance of the display set. The first call on a
- * viewport, whose actors have no entry of the surface, mounts the display
- * set with a local segmentation reference so that its actor entry carries the
- * representation UID, and fits the camera, as the legacy viewport does for a
- * new surface. A later call sets the appearance only: the display set draws
- * the points and the polys of its geometry at each render.
+ * Mount a segment as a 3D geometry display set. Fit the camera on the
+ * first mount only. A new mesh replaces the actor for the same segment,
+ * while appearance changes update the existing actor in place.
  *
  * @param viewport - The next 3D viewport.
  * @param geometryId - The id of the cached geometry of the surface.
@@ -44,14 +62,15 @@ async function addOrUpdateSurfaceDisplaySet(
     color: surface.color,
     visible: surface.visible !== false,
   };
-  if (
-    viewport
-      .getActors()
-      .some((entry) => entry.representationUID === representationUID)
-  ) {
+  const previous = viewport
+    .getActors()
+    .find((entry) => entry.representationUID === representationUID);
+  if (previous?.referencedId === geometryId) {
     viewport.setDisplaySetAppearance(geometryId, appearance);
     return;
   }
+  // Mount the replacement before retiring the old actor. An empty 3D
+  // viewport would fit the camera to the next mesh, losing the user's view.
   await viewport.addDisplaySet(geometryId, {
     role: 'overlay',
     segmentationOverlay: {
@@ -61,13 +80,25 @@ async function addOrUpdateSurfaceDisplaySet(
     },
     appearance,
   });
-  resetViewportCamera(viewport);
+  if (viewport.isDestroyed) return;
+  const entry = viewport
+    .getActors()
+    .find((item) => item.referencedId === geometryId);
+  if (!entry) return;
+  mounted.set(entry.actor, {
+    segmentationId,
+    surface,
+    group: generatedSurfaceGroup(segmentationId, geometryId),
+  });
+  if (previous?.referencedId) viewport.removeDisplaySet(previous.referencedId);
+  else resetViewportCamera(viewport);
 }
 
 /** Remove just this viewport's surface bindings. */
 function removeSurfaceDisplaySets(
   viewport: VolumeViewport3D,
-  segmentationId: string
+  segmentationId: string,
+  keep?: Set<string>
 ): void {
   const prefix = `${segmentationId}-${SegmentationRepresentations.Surface}-`;
 
@@ -75,7 +106,8 @@ function removeSurfaceDisplaySets(
     if (
       !referencedId ||
       typeof representationUID !== 'string' ||
-      !representationUID.startsWith(prefix)
+      !representationUID.startsWith(prefix) ||
+      keep?.has(representationUID)
     ) {
       return;
     }

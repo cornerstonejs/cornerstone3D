@@ -1,4 +1,5 @@
 import { applySegmentationPatch } from './helpers/applySegmentationPatch';
+import { invalidateGeneratedSurfaces } from './generatedSurfaces';
 import {
   collection,
   DEFAULT_COLLECTION,
@@ -166,7 +167,15 @@ export default class SegmentationStateManager {
     for (const id of planned.keys()) {
       if (managed) {
         const entry = segmentationEntry(id);
+        const prior = entry.data() as Segmentation;
         entry.value = planned.get(id);
+        if (
+          replaced.has(id) ||
+          entry.value.representationData.Surface !==
+            prior.representationData.Surface ||
+          entry.value.sourceRepresentation !== prior.sourceRepresentation
+        )
+          invalidateGeneratedSurfaces(entry);
         syncSegments(entry);
         entry.revision++;
       }

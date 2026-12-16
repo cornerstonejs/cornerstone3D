@@ -86,6 +86,20 @@ view.configure({ scope: { segmentation: {} } });
 part.setStyle({ color: [22, 137, 141] });
 local.setRepresentation('Labelmap');
 view.setDefaultStyle('Labelmap', { fillAlpha: 0.5 });
+annotation.resetDefaultStyle('Length', 'lineDash');
+segmentation.resetDefaultStyle('Labelmap', 'fillAlpha');
+view.resetDefaultStyle({ toolName: 'Length' }, 'lineWidth');
+view.resetDefaultStyle('Labelmap', 'fillAlpha');
+view.resetDefaultStyle({ toolName: 'Angle' });
+view.resetDefaultStyle('Surface');
+// @ts-expect-error A drawing tool does not inherit labelmap opacity.
+annotation.resetDefaultStyle('Length', 'fillAlpha');
+// @ts-expect-error A surface cannot inherit labelmap opacity.
+segmentation.resetDefaultStyle('Surface', 'fillAlpha');
+// @ts-expect-error A labelmap cannot inherit contour dashes.
+view.resetDefaultStyle('Labelmap', 'outlineDash');
+// @ts-expect-error A drawing tool cannot inherit labelmap smoothing.
+view.resetDefaultStyle({ toolName: 'Length' }, 'smoothEdges');
 // @ts-expect-error Await work before collecting synchronous changes.
 batch(async () => drawing.setVisible(false));
 batch(

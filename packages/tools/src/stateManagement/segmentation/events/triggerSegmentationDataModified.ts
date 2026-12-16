@@ -1,6 +1,7 @@
 import { triggerEvent, eventTarget } from '@cornerstonejs/core';
 
 import { segmentationEntry } from '../../records';
+import { invalidateGeneratedSurfaces } from '../generatedSurfaces';
 import { Events } from '../../../enums';
 import type { SegmentationDataModifiedEventDetail } from '../../../types/EventTypes';
 import { setSegmentationDirty } from '../../../utilities/segmentation/utilities';
@@ -31,7 +32,10 @@ export function triggerSegmentationDataModified(
   } = {}
 ): void {
   const entry = segmentationEntry(segmentationId);
-  if (entry && !voxelsUnchanged) entry.revision++;
+  if (entry && !voxelsUnchanged) {
+    entry.revision++;
+    invalidateGeneratedSurfaces(entry, dimensionGroupNumber);
+  }
   const eventDetail: SegmentationDataModifiedEventDetail = {
     segmentationId,
     modifiedSlicesToUse,

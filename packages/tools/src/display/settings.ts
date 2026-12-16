@@ -612,6 +612,13 @@ export function getAnnotationDefaultStyle(
   return getStyle(undefined, { toolName });
 }
 
+export function resetAnnotationDefaultStyle(
+  toolName: string,
+  field?: keyof AnnotationDisplayStyle
+) {
+  return resetDefaultStyle(undefined, { toolName }, field);
+}
+
 export const setSegmentationDefaultStyle: SegmentationDefaults = (
   kind,
   style
@@ -620,6 +627,13 @@ export function getSegmentationDefaultStyle<R extends DisplayRepresentation>(
   kind: R
 ): StyleByRepresentation[R] {
   return getStyle(undefined, kind);
+}
+
+export function resetSegmentationDefaultStyle<R extends DisplayRepresentation>(
+  kind: R,
+  field?: keyof StyleByRepresentation[NoInfer<R>] & string
+) {
+  return resetDefaultStyle(undefined, kind, field);
 }
 
 function patchOverride(store: Settings, patch: TargetSettings) {
@@ -732,7 +746,7 @@ type Command = {
   action: 'configure' | 'restore' | 'items' | 'resetStyles';
   input: Patch & Pick<DisplaySnapshot, 'identities'>;
   owner?: Entry;
-  reset?: { field?: string; kind?: DisplayRepresentation };
+  reset?: { target: StyleTarget; field?: string; kind?: DisplayRepresentation };
   clearSelection?: boolean;
 };
 
@@ -795,7 +809,7 @@ function planSettings(viewport: Viewport, commands: readonly Command[]) {
     }
     patchOverride(next, change);
   }
-  for (const { action, input, reset, owner, clearSelection } of commands) {
+  for (const { action, input, reset, clearSelection } of commands) {
     if (action === 'restore') {
       next = { ...fresh(), scope: copy(initialScope) };
       for (const key of store.overrides.keys()) touched.add(key);
@@ -834,8 +848,32 @@ function planSettings(viewport: Viewport, commands: readonly Command[]) {
       }
     }
     if (reset) {
-      const { field, kind } = reset;
-      const { key, target } = owner;
+      const { target, field, kind } = reset;
+      if (field !== undefined) assertId(field);
+      // Work on the overrides staged so far, never on resolved styles.
+      // Inherited values must continue to follow changes at the parent level.
+      if (typeof target === 'string') {
+        checkRepresentation(target);
+        if (field !== undefined && !supported[target].includes(field))
+          throw new Error('Invalid ' + target + ' style ' + field);
+        const current = next.styles?.[target];
+        if (!current) continue;
+        const styles = { ...next.styles };
+        if (field === undefined) {
+          delete styles[target];
+        } else {
+          const rest = { ...current };
+          delete rest[field];
+          if (Object.keys(rest).length) styles[target] = rest;
+          else delete styles[target];
+        }
+        next.styles = Object.keys(styles).length ? styles : undefined;
+        continue;
+      }
+      if ('toolName' in target) {
+        if (field !== 'color' && segmentationFields.has(field))
+          throw new Error('Invalid annotation style ' + field);
+      }
       if (kind) checkRepresentation(kind);
       if (kind && target.annotationUID)
         throw new Error('An annotation style does not select a representation');
@@ -846,7 +884,8 @@ function planSettings(viewport: Viewport, commands: readonly Command[]) {
             : { target, style: null, styles: null }
         );
       } else {
-        assertId(field);
+        const key =
+          'toolName' in target ? toolKey(target.toolName) : targetKey(target);
         const row = (touched.has(key) ? next : store).overrides.get(key);
         const current = kind ? row?.styles?.[kind] : row?.style;
         if (current && Object.hasOwn(current, field)) {
@@ -1107,7 +1146,21 @@ export function resetItemStyle(
     owner,
     action: 'items',
     input: {},
-    reset: { field, kind },
+    reset: { target: owner.target, field, kind },
+  });
+}
+
+export function resetDefaultStyle(
+  viewport: Viewport,
+  target: ToolStyleTarget | DisplayRepresentation,
+  field?: string
+) {
+  if (typeof target !== 'string') checkTool(target);
+  return stage(prepareSettings, {
+    viewport,
+    action: 'items',
+    input: {},
+    reset: { target: copy(target), field },
   });
 }
 

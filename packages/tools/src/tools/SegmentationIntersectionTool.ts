@@ -2,7 +2,6 @@ import { queryGuides } from '../stateManagement/annotation/annotationIndex';
 import { allRecords } from '../stateManagement/annotation/annotationIndex';
 import { onSurfaceRemoved } from '../display/mounted';
 import {
-  cache,
   eventTarget,
   getEnabledElements,
   getRenderingEngine,
@@ -31,7 +30,10 @@ import { polyDataUtils } from '../utilities';
 import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
 import SegmentationRepresentations from '../enums/SegmentationRepresentations';
 import { getSegmentationRepresentations } from '../stateManagement/segmentation/getSegmentationRepresentation';
-import { getSegmentation } from '../stateManagement/segmentation/getSegmentation';
+import {
+  mountedSurfaces,
+  showsSurfacesAsDisplaySets,
+} from './displayTools/Surface/surfaceDisplaySet';
 import { segmentColor } from '../display/colors';
 import { getEntry } from '../stateManagement/records';
 import { describe } from '../display/evaluation';
@@ -440,25 +442,19 @@ function addShownSurfaces(
   representation: SegmentationRepresentation,
   target?: Types.IViewport
 ): void {
-  const { segmentationId, type, visible } = representation;
-  const geometryIds =
-    getSegmentation(segmentationId)?.representationData[
-      SegmentationRepresentations.Surface
-    ]?.geometryIds;
-
-  if (!visible || !geometryIds) {
+  const { segmentationId, visible } = representation;
+  if (!visible || !showsSurfacesAsDisplaySets(viewport)) {
     return;
   }
 
   const sourceContext = scopeContext(viewport);
   const targetContext = target && scopeContext(target);
 
-  geometryIds.forEach((geometryId) => {
-    const surface = cache.getGeometry(geometryId)?.data as
-      | Types.ISurface
-      | undefined;
-
+  mountedSurfaces(viewport, segmentationId).forEach(({ surface, group }) => {
     if (
+      (group !== undefined &&
+        targetContext?.group !== undefined &&
+        group !== targetContext.group) ||
       !surface?.points?.length ||
       (surface.frameOfReferenceUID || viewport.getFrameOfReferenceUID()) !==
         frameOfReferenceUID

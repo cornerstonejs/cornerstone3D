@@ -9,9 +9,14 @@ import {
 } from '@cornerstonejs/core';
 
 /** An offline cine with a moving bright disk. Both panes share this one volume. */
-export function createStudy(id = utilities.uuidv4(), frame = 'frame-' + id) {
+export function createStudy(
+  id = utilities.uuidv4(),
+  frame = 'frame-' + id,
+  depth = 5
+) {
   const width = 64;
-  const depth = 5;
+  // In the deeper reformat demo, center the moving spot on the coronal plane.
+  const spotY = depth > 5 ? 32 : 22;
   const series = 'phases-' + id;
   const volumeId = 'cornerstoneStreamingDynamicImageVolume:' + id;
   const dimensions: Types.Point3 = [width, width, depth];
@@ -35,12 +40,13 @@ export function createStudy(id = utilities.uuidv4(), frame = 'frame-' + id) {
       const phase = n + 1;
       phases.set(imageId, phase);
       const scalarData = new Uint8Array(width * width).fill(phase * 7);
+      const dz = z - Math.floor(depth / 2);
       for (let y = 0; y < width; y++) {
         for (let x = 0; x < width; x++) {
-          const r = Math.hypot(x - 32, y - 32);
+          const r = Math.hypot(x - 32, y - 32, depth > 5 ? dz : 0);
           if (r > 30) scalarData[y * width + x] = 0;
           else if (r > 28) scalarData[y * width + x] = 205;
-          else if (Math.hypot(x - 12 - n * 2, y - 22, (z - 2) * 2) < 7)
+          else if (Math.hypot(x - 12 - n * 2, y - spotY, dz * 2) < 7)
             scalarData[y * width + x] = 250;
         }
       }

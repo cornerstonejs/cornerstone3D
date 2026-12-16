@@ -29,6 +29,7 @@ export { config, selection, state };
 
 export {
   setAnnotationDefaultStyle as setDefaultStyle,
+  resetAnnotationDefaultStyle as resetDefaultStyle,
   getAnnotationDefaultStyle as getDefaultStyle,
 } from '../../display/settings';
 export { liveAnnotation as get } from '../locking';

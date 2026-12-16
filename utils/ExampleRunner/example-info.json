@@ -256,6 +256,14 @@
         "name": "Compare two phases of one volume",
         "description": "Display measurements, masks and brush previews in independent dimension groups using a local synthetic study."
       },
+      "linkedReformats": {
+        "name": "Link reconstructed slices",
+        "description": "Scroll groups 10 and 20 together while panning and zooming each viewport independently."
+      },
+      "resetDefaultStyle": {
+        "name": "Reset style defaults",
+        "description": "Reset one tool or labelmap setting in a viewport and watch it follow later application changes."
+      },
       "volumeAnnotationTools": {
         "name": "Measure Reconstructed Slices",
         "description": "Draw lengths in axial, sagittal and oblique views."
@@ -410,6 +418,10 @@
       "surfaceRendering": {
         "name": "Surface Segmentation Representation",
         "description": "Demonstrates how to use the Surface Segmentation Representation"
+      },
+      "thresholdToSurface": {
+        "name": "Threshold a mask and update its surface",
+        "description": "Compare inclusive intensity ranges. Hide the 3D surface, edit the mask, then show it again or undo."
       },
       "labelmapSwapping": {
         "name": "Swap labelmaps",

@@ -338,6 +338,15 @@ export interface ViewportDisplay extends PresentationControls {
     target: R,
     style: DisplayStyle<NoInfer<R>>
   ): boolean;
+  /** Inherit one field or all defaults for this tool or representation. */
+  resetDefaultStyle(
+    target: ToolStyleTarget,
+    field?: keyof AnnotationDisplayStyle
+  ): boolean;
+  resetDefaultStyle<R extends DisplayRepresentation>(
+    target: R,
+    field?: keyof StyleByRepresentation[NoInfer<R>] & string
+  ): boolean;
   getDefaultStyle(target: ToolStyleTarget): AnnotationDisplayStyle;
   getDefaultStyle<R extends DisplayRepresentation>(
     target: R

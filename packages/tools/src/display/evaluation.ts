@@ -173,18 +173,16 @@ function presentation(
       }
     }
     if (
-      representation &&
-      mask.sourceRepresentation &&
-      mask.sourceRepresentation !== representation
+      representation === Representation.Contour &&
+      mask.sourceRepresentation === Representation.Labelmap
     ) {
       const map = mask.representationData.Labelmap;
       if (
-        mask.sourceRepresentation === Representation.Labelmap &&
-        ((map.volumeId && cache.getVolume(map.volumeId)?.isDynamicVolume?.()) ||
-          utilities.getImageDimensionGroup(
-            map.referencedImageIds,
-            map.referencedImageIds?.[0]
-          ))
+        (map.volumeId && cache.getVolume(map.volumeId)?.isDynamicVolume?.()) ||
+        utilities.getImageDimensionGroup(
+          map.referencedImageIds,
+          map.referencedImageIds?.[0]
+        )
       ) {
         return refused('representation');
       }

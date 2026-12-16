@@ -1,6 +1,11 @@
 import { convertOnce } from '../../../display/conversion';
+import { mountOf } from '../../../display/mounted';
+import {
+  surfaceForLabelmap,
+  usesGeneratedSurface,
+} from '../../../stateManagement/segmentation/generatedSurfaces';
 import { getEntry } from '../../../stateManagement/records';
-import { styleFor } from '../../../display/settings';
+import { preferredRepresentation, styleFor } from '../../../display/settings';
 import { segmentColor } from '../../../display/colors';
 import type { Types } from '@cornerstonejs/core';
 import { cache, getEnabledElementByViewportId } from '@cornerstonejs/core';
@@ -8,6 +13,10 @@ import { cache, getEnabledElementByViewportId } from '@cornerstonejs/core';
 import Representations from '../../../enums/SegmentationRepresentations';
 import type { SegmentationRepresentation } from '../../../types/SegmentationStateTypes';
 import removeSurfaceFromElement from './removeSurfaceFromElement';
+import {
+  removeSurfaceDisplaySets,
+  showsSurfacesAsDisplaySets,
+} from './surfaceDisplaySet';
 import addOrUpdateSurfaceToElement from './addOrUpdateSurfaceToElement';
 import {
   removeSurfaceSliceProps,
@@ -55,11 +64,8 @@ function removeRepresentation(
 }
 
 /**
- * It renders the Surface  for the given segmentation. On a planar viewport,
- * the props of the segments that the geometry map no longer has go.
- * @param viewport - The viewport object
- * @param representation - SegmentationRepresentation
- * @param toolGroupConfig - This is the configuration object for the tool group
+ * Render the current surface and retire actors for any segments that
+ * no longer have geometry on this viewport.
  */
 async function render(
   viewport: Types.IViewport,
@@ -75,7 +81,25 @@ async function render(
 
   let SurfaceData = segmentation.representationData[Representations.Surface];
 
-  if (
+  if (usesGeneratedSurface(segmentation)) {
+    const mount = mountOf(viewport);
+    const owner = getEntry({ segmentationId });
+    SurfaceData = await surfaceForLabelmap(segmentation, viewport);
+    if (
+      !SurfaceData ||
+      viewport.isDestroyed ||
+      !owner ||
+      owner !== getEntry({ segmentationId }) ||
+      mount !== mountOf(viewport) ||
+      (mount &&
+        (preferredRepresentation(viewport, owner) !== type ||
+          !mount.current.some(
+            (item) =>
+              item.segmentationId === segmentationId && item.type === type
+          )))
+    )
+      return;
+  } else if (
     !SurfaceData &&
     getPolySeg()?.canComputeRequestedRepresentation(
       segmentationId,
@@ -115,13 +139,8 @@ async function render(
 
   const { geometryIds } = SurfaceData;
 
-  if (!geometryIds?.size) {
-    cs3dLogger.warn(
-      `No Surfaces found for segmentationId ${segmentationId}. Skipping render.`
-    );
-  }
+  // An empty mask has no geometry. Still retire any actors on the pane.
 
-  const surfaces = [];
   const surfacesShown: Promise<void>[] = [];
   const shownRepresentationUIDs = new Set<string>();
   geometryIds.forEach((geometryId) => {
@@ -159,7 +178,6 @@ async function render(
       visible: { value: !isHidden },
     }) as Types.ISurface;
 
-    surfaces.push(surface);
     shownRepresentationUIDs.add(
       getSurfaceRepresentationUID(segmentationId, segmentIndex)
     );
@@ -174,7 +192,9 @@ async function render(
     );
   });
 
-  if (showsSurfacesAsSliceProps(viewport)) {
+  if (showsSurfacesAsDisplaySets(viewport)) {
+    removeSurfaceDisplaySets(viewport, segmentationId, shownRepresentationUIDs);
+  } else if (showsSurfacesAsSliceProps(viewport)) {
     removeSurfaceSliceProps(
       viewport,
       getSurfaceRepresentationUID(segmentationId, ''),
@@ -183,7 +203,7 @@ async function render(
   }
 
   await Promise.all(surfacesShown);
-  viewport.render();
+  if (!viewport.isDestroyed) viewport.render();
 }
 
 /**

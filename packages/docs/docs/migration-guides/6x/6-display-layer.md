@@ -329,11 +329,19 @@ The data must be available or computable by the installed conversion
 add-on. Edit the source representation. A derived surface cannot be painted.
 
 A 3D pane shows surface data by default. Select `'Surface'` to convert
-a static labelmap or contours with the add-on, or `'Labelmap'` for a
-volume texture. A mask with a layer per phase needs `'Labelmap'`.
+a labelmap or contours with the add-on, or `'Labelmap'` for a volume texture.
+For a 4D labelmap, each dimension group has its own generated surface.
 A 3D pane has no slice on which to draw contour lines. Use
 `renderInactiveSegmentations: false` for a pane that draws only the
 active labelmap or contour.
+
+After a mask edit, preview acceptance, undo or redo, Cornerstone rebuilds
+the affected mesh the next time a viewport needs it. You can close the
+last 3D pane, keep editing and reopen it with the same
+`setRepresentation('Surface')` call. Viewports showing the same group
+share the conversion. Hiding a segment, changing its color or rejecting
+a preview keeps the existing mesh. Surfaces you supplied independently
+and stored contours remain yours to update.
 
 ```ts
 left.setDefaultStyle('Labelmap', {
@@ -365,6 +373,19 @@ for the stored label or color. A selected index need not have pixels yet.
 Overlapping segments may use different labelmaps and label values.
 Pass the public segment index to data operations.
 
+### Check threshold boundaries when upgrading from 5.x
+
+On matching grids, `thresholdVolumeByRange` and
+`rectangleROIThresholdVolumeByRange` now **include both limits**. The same
+arguments can select more voxels than in 5.x. For source values 99, 100,
+101, 299, 300 and 301, a range of 100–300 used to select only 101 and 299.
+It now selects 100, 101, 299 and 300. Use 100–100 to select only 100.
+
+Threshold brushes and previews use the same inclusive comparison. The
+brush still reads the nearest source voxel. On different grids, volume
+and rectangle thresholds still test any overlapping voxel by default or
+all overlapping voxels with `overlapType: 1`.
+Try [Threshold a mask and update its surface](pathname:///live-examples/thresholdToSurface.html).
 
 ### Measure and export the selected phase
 
@@ -554,6 +575,29 @@ interaction colors unless explicitly customized. Use `resetStyle()` to
 clear the item's overrides at this level, or name a field to clear just
 that field. An open child eye cannot bypass a closed parent or scope.
 
+Use `resetDefaultStyle` to remove a default for **one tool or representation**.
+The viewport inherits the application value again, including future changes.
+Omit the field to remove every default for that target at that level.
+
+```ts
+left.setDefaultStyle({ toolName: 'Length' }, { lineWidth: 5, lineDash: '2,5' });
+left.resetDefaultStyle({ toolName: 'Length' }, 'lineDash');
+annotation.setDefaultStyle('Length', { lineDash: '6,4' });
+// The left pane now uses dash 6,4 and keeps its width of 5.
+left.resetDefaultStyle('Labelmap', 'fillAlpha');
+left.resetDefaultStyle({ toolName: 'Length' }); // Also inherit width.
+
+// Remove application defaults for these fields in every inheriting pane.
+annotation.resetDefaultStyle('Length', 'lineDash');
+segmentation.resetDefaultStyle('Labelmap', 'fillAlpha');
+```
+
+For a single annotation, segmentation or segment, use its display handle's
+`resetStyle`. To clear all defaults **and individual style overrides** at one
+level, use `left.resetStyles()` for one viewport or `display.resetStyles()`
+for the application. These resets leave visibility and representation choices
+alone. Try [Reset style defaults](pathname:///live-examples/resetDefaultStyle.html).
+
 `snapshot()` saves local presentation and the resolved scope.
 `snapshot('effective')` also includes shared presentation values.
 Use the latter to freeze a look for comparison. Neither stores the
@@ -728,6 +772,13 @@ still block the main thread. Measure your own mask sizes before enabling
 interactive updates on each slider tick.
 
 ## Connect navigation and input
+
+`synchronizers.createImageSliceSynchronizer(name)` links compatible
+displayed planes, including reconstructions without acquired image IDs.
+It maps the slice center through the registration and chooses the nearest
+target plane. Each viewport keeps its own pan, zoom, orientation,
+dimension group and edit target. Panning or zooming alone leaves the
+linked slice in place. Try [Link reconstructed slices](pathname:///live-examples/linkedReformats.html).
 
 Choose one shortcut owner per viewer. A standalone viewer can opt in to
 the built-in bindings. Bind once on the viewer container and dispose the

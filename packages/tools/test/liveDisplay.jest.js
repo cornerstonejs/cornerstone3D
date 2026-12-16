@@ -339,6 +339,88 @@ it('sets the stroke, text and interaction feedback once, with explicit per-state
   expect(annotation.state.getAnnotation(uid)).not.toHaveProperty('display');
 });
 
+it('removes only the chosen tool default and keeps following the parent style', () => {
+  const tool = { toolName: 'Length' };
+  const angle = { toolName: 'Angle' };
+  const item = length().display.forViewport(a);
+  item.setVisible(false);
+  item.setStyle({ color: 'red' });
+  annotation.setDefaultStyle({ lineDash: '1,1' });
+  annotation.setDefaultStyle('Length', { lineDash: '2,2', lineWidth: 3 });
+  left.setDefaultStyle(tool, { lineDash: '4,4', lineWidth: 5 });
+  left.setDefaultStyle(angle, { color: 'orange' });
+  right.setDefaultStyle(tool, { lineDash: '9,9' });
+  expect(left.resetDefaultStyle(tool, 'lineDash')).toBe(true);
+  expect(left.resetDefaultStyle(tool, 'lineDash')).toBe(false);
+  expect(left.getDefaultStyle(tool)).toMatchObject({
+    lineDash: '2,2',
+    lineWidth: 5,
+  });
+  annotation.setDefaultStyle('Length', { lineDash: '6,3' });
+  expect(left.getDefaultStyle(tool).lineDash).toBe('6,3');
+  expect(right.getDefaultStyle(tool).lineDash).toBe('9,9');
+  expect(annotation.resetDefaultStyle('Length', 'lineDash')).toBe(true);
+  expect(annotation.resetDefaultStyle('Length', 'lineDash')).toBe(false);
+  expect(left.getDefaultStyle(tool)).toMatchObject({
+    lineDash: '1,1',
+    lineWidth: 5,
+  });
+  expect(left.resetDefaultStyle(tool)).toBe(true);
+  expect(left.resetDefaultStyle(tool)).toBe(false);
+  expect(left.getDefaultStyle(tool).lineWidth).toBe(3);
+  expect(annotation.resetDefaultStyle('Length')).toBe(true);
+  expect(annotation.resetDefaultStyle('Length')).toBe(false);
+  expect(annotation.resetDefaultStyle('*')).toBe(true);
+  expect(left.getDefaultStyle(tool).lineDash).toBe('');
+  expect(left.getDefaultStyle(angle).color).toBe('orange');
+  expect(item.visible).toBe(false);
+  expect(item.getStyle().color).toBe('red');
+});
+
+it('resets one renderer in a batch without flattening inherited fields', () => {
+  const item = add().display.forViewport(a);
+  item.setStyle({ outlineWidth: 8 }, 'Labelmap');
+  item.setVisible(false);
+  const initial = segmentation.getDefaultStyle('Labelmap');
+  segmentation.setDefaultStyle('Contour', { outlineWidth: 7 });
+  segmentation.setDefaultStyle('Labelmap', { fillAlpha: 0.4, outlineWidth: 6 });
+  left.setDefaultStyle('Surface', { renderFullSurface: true });
+  right.setDefaultStyle('Labelmap', { fillAlpha: 0.75 });
+  const refresh = jest.fn();
+  const stop = left.subscribe(refresh);
+  expect(
+    batch(() => {
+      left.setDefaultStyle('Labelmap', { fillAlpha: 0.8, outlineWidth: 5 });
+      left.resetDefaultStyle('Labelmap', 'fillAlpha');
+    })
+  ).toEqual({ ok: true, changed: true });
+  expect(refresh).toHaveBeenCalledTimes(1);
+  stop();
+  expect(left.getDefaultStyle('Labelmap')).toMatchObject({
+    fillAlpha: 0.4,
+    outlineWidth: 5,
+  });
+  segmentation.setDefaultStyle('Labelmap', { fillAlpha: 0.25 });
+  expect(left.getDefaultStyle('Labelmap').fillAlpha).toBe(0.25);
+  expect(right.getDefaultStyle('Labelmap').fillAlpha).toBe(0.75);
+  expect(segmentation.resetDefaultStyle('Labelmap', 'fillAlpha')).toBe(true);
+  expect(segmentation.resetDefaultStyle('Labelmap', 'fillAlpha')).toBe(false);
+  expect(left.getDefaultStyle('Labelmap').fillAlpha).toBe(initial.fillAlpha);
+  expect(left.resetDefaultStyle('Labelmap')).toBe(true);
+  expect(left.resetDefaultStyle('Labelmap')).toBe(false);
+  expect(left.getDefaultStyle('Labelmap').outlineWidth).toBe(6);
+  expect(segmentation.resetDefaultStyle('Labelmap')).toBe(true);
+  expect(segmentation.resetDefaultStyle('Labelmap')).toBe(false);
+  expect(left.getDefaultStyle('Labelmap')).toEqual(initial);
+  expect(left.getDefaultStyle('Surface').renderFullSurface).toBe(true);
+  expect(segmentation.getDefaultStyle('Contour').outlineWidth).toBe(7);
+  expect(item.visible).toBe(false);
+  expect(item.getStyle('Labelmap').outlineWidth).toBe(8);
+  expect(left.snapshot().styles).toEqual({
+    Surface: { renderFullSurface: true },
+  });
+});
+
 it('resets a representation without changing the style or the other pane', () => {
   const organs = add();
   const local = organs.display.forViewport(a);

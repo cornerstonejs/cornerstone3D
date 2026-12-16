@@ -25,9 +25,7 @@ export function registerPolySegWorker(userOptions?: PolySegInitOptions) {
   registered = true;
 
   const workerFn = () => {
-    // @ts-ignore
     return new Worker(
-      // @ts-ignore
       new URL('./workers/polySegConverters.js', import.meta.url),
       {
         name: 'polySeg',

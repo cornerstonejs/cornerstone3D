@@ -28,6 +28,7 @@ import {
   whereFor,
   renderInactive,
   resetStyles,
+  resetDefaultStyle,
   releaseSettings,
   resetSettings,
   setStyle,
@@ -270,6 +271,8 @@ function forViewport(selector: ViewportSelector): ViewportDisplay {
   return {
     resetStyles: () => resetStyles(current()),
     setDefaultStyle: (target, style) => setStyle(current(), target, style),
+    resetDefaultStyle: (target, field) =>
+      resetDefaultStyle(current(), target, field),
     getDefaultStyle: (target) => getStyle(current(), target),
     configure: (input: DisplaySettings) => configure(current(), input),
     snapshot: (mode?: 'effective') => snapshot(snapshotOwner(viewport), mode),

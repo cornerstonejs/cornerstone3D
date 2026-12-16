@@ -21,165 +21,107 @@ const getSpatialRegistration = (
     sourceViewport.renderingEngineId
   );
 
-function isVolumeSliceViewport(viewport: PlanarViewport): boolean {
-  return utilities.viewportIsInVolumeMode(viewport);
-}
-
-/**
- * Synchronizer callback to synchronize the source viewport image to the
- * target viewports closest image in its stack.
- *
- * This synchronizer does a setup (which can already be predefined as required)
- * to register the target and source viewports.  The registration will default
- * to the identity registration if the same FOR is present in both viewports,
- * unless the option `useInitialPosition` is set in the target viewport.
- *
- * The consuming apps using Cornerstone3D (OHIF, etc) MAY provide such data in
- * the registrationMetadataProvider to override the data here. This can be done
- * by various methods 1) Using spatialRegistrationModule inside dicom 2) assuming
- * the user has actually manually scrolled the target viewport to the correct
- * slice before initiating the synchronization 3) using some other method
- *
- * A registration added with the rendering engine ids of the two viewports
- * goes before one added with their viewport ids alone, so two rendering
- * engines whose viewports have the same ids keep their registrations apart.
- * The options of the target are read for the viewport of its rendering
- * engine.
- *
- * Each viewport is read from its own rendering engine, and a disabled source
- * or target does nothing.
- *
- * @param synchronizerInstance - The Instance of the Synchronizer
- * @param sourceViewport - The list of IDs defining the source viewport.
- * @param targetViewport - The list of IDs defining the target viewport, never
- *   the same as sourceViewport.
- * @param cameraModifiedEvent - The CAMERA_MODIFIED event.
- */
+/** Link the displayed planes. Pan and zoom change the camera focal point
+ * within a plane, while the slice center stays fixed. */
 export default async function imageSliceSyncCallback(
   synchronizerInstance: Synchronizer,
   sourceViewport: Types.IViewportId,
   targetViewport: Types.IViewportId
 ): Promise<void> {
-  const renderingEngine = getRenderingEngine(targetViewport.renderingEngineId);
-  if (!renderingEngine) {
-    throw new Error(
-      `No RenderingEngine for Id: ${targetViewport.renderingEngineId}`
-    );
-  }
-
-  const sViewport = getRenderingEngine(
+  const source = getRenderingEngine(
     sourceViewport.renderingEngineId
   )?.getViewport(sourceViewport.viewportId) as PlanarViewport;
-
+  const target = getRenderingEngine(
+    targetViewport.renderingEngineId
+  )?.getViewport(targetViewport.viewportId) as PlanarViewport;
   const options = synchronizerInstance.getOptions(
     targetViewport.viewportId,
     targetViewport.renderingEngineId
   );
-
-  if (options?.disabled) {
+  if (
+    !source ||
+    !target ||
+    options?.disabled ||
+    source.isDestroyed ||
+    target.isDestroyed ||
+    source.getCurrentMode?.() === 'empty' ||
+    target.getCurrentMode?.() === 'empty'
+  )
     return;
-  }
 
-  const tViewport = renderingEngine.getViewport(
-    targetViewport.viewportId
-  ) as PlanarViewport;
+  let registration = getSpatialRegistration(targetViewport, sourceViewport);
+  if (!areViewportsCoplanar(source, target, registration)) return;
 
-  if (!sViewport || !tViewport) {
-    return;
-  }
+  const center =
+    source.getResolvedView?.()?.getSliceBasis?.()?.sliceCenterWorld ??
+    acquiredPosition(source.getCurrentImageId?.());
+  if (!center) return;
 
-  const imageId1 = sViewport.getCurrentImageId();
-  const imagePlaneModule1 = metaData.get('imagePlaneModule', imageId1);
-  const sourceImagePositionPatient = imagePlaneModule1.imagePositionPatient;
-
-  const targetImageIds = tViewport.getImageIds();
-
-  if (!areViewportsCoplanar(sViewport, tViewport)) {
-    return;
-  }
-
-  // if the frame of reference is different we need to use the registrationMetadataProvider
-  // and add that to the imagePositionPatient of the source viewport to get the
-  // imagePositionPatient of the target viewport's closest image in its stack
-  let registrationMatrixMat4 = getSpatialRegistration(
-    targetViewport,
-    sourceViewport
-  );
-
-  if (!registrationMatrixMat4) {
-    const frameOfReferenceUID1 = sViewport.getFrameOfReferenceUID();
-    const frameOfReferenceUID2 = tViewport.getFrameOfReferenceUID();
+  if (!registration) {
     if (
-      frameOfReferenceUID1 === frameOfReferenceUID2 &&
+      source.getFrameOfReferenceUID() === target.getFrameOfReferenceUID() &&
       options?.useInitialPosition !== false
     ) {
-      registrationMatrixMat4 = mat4.identity(mat4.create());
+      registration = mat4.create();
     } else {
-      utilities.calculateViewportsSpatialRegistration(sViewport, tViewport);
-      registrationMatrixMat4 = getSpatialRegistration(
-        targetViewport,
-        sourceViewport
-      );
-    }
-    if (!registrationMatrixMat4) {
-      return;
+      utilities.calculateViewportsSpatialRegistration(source, target);
+      registration = getSpatialRegistration(targetViewport, sourceViewport);
+      if (!registration) return;
     }
   }
 
-  // apply the registration matrix to the source viewport's imagePositionPatient
-  // to get the target viewport's imagePositionPatient
-  const targetImagePositionPatientWithRegistrationMatrix = vec3.transformMat4(
-    vec3.create(),
-    sourceImagePositionPatient,
-    registrationMatrixMat4
-  );
-
-  // find the closest image in the target viewport's stack to the
-  // targetImagePositionPatientWithRegistrationMatrix
-  const closestImageIdIndex2 = _getClosestImageIdIndex(
-    targetImagePositionPatientWithRegistrationMatrix,
-    targetImageIds
-  );
-
-  let imageIndexToSet = closestImageIdIndex2.index;
-  if (isVolumeSliceViewport(tViewport)) {
-    // since in case of volume viewport our stack is reversed, we should
-    // reverse the index as well
-    imageIndexToSet = targetImageIds.length - closestImageIdIndex2.index - 1;
-  }
-
-  if (
-    closestImageIdIndex2.index !== -1 &&
-    tViewport.getCurrentImageIdIndex() !== imageIndexToSet
-  ) {
-    await utilities.jumpToSlice(tViewport.element, {
-      imageIndex: imageIndexToSet,
-    });
+  const point = vec3.transformMat4(
+    [0, 0, 0],
+    center,
+    registration
+  ) as Types.Point3;
+  const imageIndex = nearestSlice(target, point);
+  if (imageIndex != null && imageIndex !== target.getCurrentImageIdIndex()) {
+    await utilities.jumpToSlice(target.element, { imageIndex });
   }
 }
 
-function _getClosestImageIdIndex(targetPoint, imageIds) {
-  // todo: this does not assume orientation yet, but that can be added later
-  // todo: handle multiframe images
-  return imageIds.reduce(
-    (closestImageIdIndex, imageId, index) => {
-      const { imagePositionPatient } = metaData.get(
-        'imagePlaneModule',
-        imageId
-      );
-      const distance = vec3.distance(imagePositionPatient, targetPoint);
+function acquiredPosition(id?: string): Types.Point3 | undefined {
+  return id && metaData.get('imagePlaneModule', id)?.imagePositionPatient;
+}
 
-      if (distance < closestImageIdIndex.distance) {
-        return {
-          distance,
-          index,
-        };
-      }
-      return closestImageIdIndex;
-    },
-    {
-      distance: Infinity,
-      index: -1,
+function nearestSlice(target: PlanarViewport, point: Types.Point3) {
+  const basis = target.getResolvedView?.()?.getSliceBasis?.();
+  const volumeId = target.getVolumeId?.();
+  if (basis && volumeId && utilities.viewportIsInVolumeMode(target)) {
+    const { viewPlaneNormal, viewUp } = basis;
+    return utilities
+      .getVolumeSliceGrid({
+        volumeId,
+        orientation: { viewPlaneNormal, viewUp },
+      })
+      .getSliceIndex(point);
+  }
+
+  // Acquired planes can be irregularly spaced or stored in either order.
+  // Ignore in-plane displacement when measuring the distance to each plane.
+  const ids = target.getImageIds?.() ?? [];
+  let nearest: number | undefined;
+  let min = Infinity;
+  const offset = vec3.create();
+  for (let i = 0; i < ids.length; i++) {
+    const origin = acquiredPosition(ids[i]);
+    if (!origin) continue;
+    const distance = basis
+      ? Math.abs(
+          vec3.dot(vec3.subtract(offset, point, origin), basis.viewPlaneNormal)
+        )
+      : vec3.distance(point, origin);
+    if (distance < min) {
+      min = distance;
+      nearest = i;
     }
-  );
+  }
+  // A legacy adapter without a slice basis can expose volume image IDs
+  // in reverse scroll order. The resolved grid already uses scroll order.
+  return nearest !== undefined &&
+    !basis &&
+    utilities.viewportIsInVolumeMode(target)
+    ? ids.length - 1 - nearest
+    : nearest;
 }

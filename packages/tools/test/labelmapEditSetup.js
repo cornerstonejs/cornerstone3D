@@ -14,11 +14,17 @@ const history = utilities.HistoryMemo.DefaultHistoryMemo;
 const target = { segmentationId, segmentIndex: 7 };
 const sibling = { segmentationId, segmentIndex: 1 };
 const modified = jest.fn();
-const volume = (id, scalarData, dimensions = [4, 2, 1], spacing = [1, 1, 1]) =>
+const volume = (
+  id,
+  scalarData,
+  dimensions = [4, 2, 1],
+  spacing = [1, 1, 1],
+  origin = [0, 0, 0]
+) =>
   volumeLoader.createLocalVolume(id, {
     dimensions,
     spacing,
-    origin: [0, 0, 0],
+    origin,
     direction: [1, 0, 0, 0, 1, 0, 0, 0, 1],
     scalarData,
     metadata: { Modality: 'CT', FrameOfReferenceUID: 'roi' },
