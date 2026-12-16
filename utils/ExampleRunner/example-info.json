@@ -117,6 +117,10 @@
         "name": "Dynamic PET",
         "description": "Play 40 dimension groups, adjust the window, and reformat the same PET series in three planes."
       },
+      "dynamicCineComparison": {
+        "name": "4D Cine Comparison",
+        "description": "Compare two cardiac MR phases and their DICOM SEG masks in the acquisition plane and an orthogonal reconstruction. Play each row independently or both together."
+      },
       "dynamicCINETool": {
         "name": "Load a dynamic 4D data",
         "description": "Demonstrates how you can render 4D data with cornerstone 3d"
