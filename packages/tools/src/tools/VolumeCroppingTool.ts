@@ -478,6 +478,10 @@ class VolumeCroppingTool extends BaseTool {
           this.cornerDragOffset = null;
         }
 
+        // Handle drag: same interactive LOD / Target FPS policy as rotate below.
+        armVolume3DInteraction(element, {
+          sampleDistanceFactor: this.configuration.rotateSampleDistanceFactor,
+        });
         return true;
       }
     }
