@@ -94,7 +94,8 @@ export function findBoundary(header: string[]): string {
 
 export function findContentType(header: string[]): string {
   for (let i = 0; i < header.length; i++) {
-    if (header[i].substr(0, 13) === 'Content-Type:') {
+    // Header field names are case-insensitive (RFC 2045, RFC 7230)
+    if (header[i].substr(0, 13).toLowerCase() === 'content-type:') {
       return header[i].substr(13).trim();
     }
   }
