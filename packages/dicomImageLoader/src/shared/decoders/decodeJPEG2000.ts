@@ -88,9 +88,6 @@ async function decodeAsync(
   const frameInfo = decoder.getFrameInfo();
   // get the decoded pixels
   const decodedBufferInWASM = decoder.getDecodedBuffer();
-  const imageFrame = new Uint8Array(decodedBufferInWASM.length);
-
-  imageFrame.set(decodedBufferInWASM);
 
   const imageOffset = `x: ${decoder.getImageOffset().x}, y: ${
     decoder.getImageOffset().y
