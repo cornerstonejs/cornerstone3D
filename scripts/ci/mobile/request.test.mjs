@@ -5,7 +5,7 @@ import { resolveRequest } from './request.mjs';
 const sha = 'a'.repeat(40);
 const newer = 'b'.repeat(40);
 
-function command(body = '/run mobile') {
+function command(body = '/run mobile smoke') {
   return {
     name: 'issue_comment',
     event: {
@@ -35,13 +35,32 @@ test('an authorized PR comment pins the head for the requested device suite', ()
   );
 });
 
+test('require an explicit suite separated by a space', () => {
+  for (const body of [
+    '/run mobile',
+    '/run mobile-smoke',
+    '/run mobile-all',
+    '/run mobile --all',
+  ]) {
+    assert.throws(
+      () => resolveRequest(command(body), assert.fail),
+      /mobile command/
+    );
+  }
+});
+
 test('ignore edits, issues, closed PRs, bots and extra text before querying GitHub', () => {
   for (const change of [
     { action: 'edited' },
     { issue: { number: 42, state: 'open' } },
     { issue: { number: 42, state: 'closed', pull_request: {} } },
-    { comment: { body: '/run mobile', user: { login: 'bot', type: 'Bot' } } },
-    { comment: command('/run mobile\nmore').event.comment },
+    {
+      comment: {
+        body: '/run mobile smoke',
+        user: { login: 'bot', type: 'Bot' },
+      },
+    },
+    { comment: command('/run mobile smoke\nmore').event.comment },
     { comment: command('/run mobile other').event.comment },
   ]) {
     const request = command();

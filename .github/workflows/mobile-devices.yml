@@ -28,7 +28,7 @@ jobs:
       (github.event_name != 'issue_comment' ||
         (github.event.issue.pull_request && github.event.issue.state == 'open' &&
          github.event.comment.user.type == 'User' &&
-         (github.event.comment.body == '/run mobile' || github.event.comment.body == '/run mobile all')))
+         (github.event.comment.body == '/run mobile smoke' || github.event.comment.body == '/run mobile all')))
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:

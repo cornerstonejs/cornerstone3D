@@ -5,7 +5,7 @@ import { appendFileSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 const commands = new Map([
-  ['/run mobile', 'phones'],
+  ['/run mobile smoke', 'phones'],
   ['/run mobile all', 'extended'],
 ]);
 

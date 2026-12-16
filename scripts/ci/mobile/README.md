@@ -73,9 +73,11 @@ and enabled, a user with repository write access can post one command
 as a new comment on the PR’s **Conversation** tab. Put it alone in the
 comment. Edits and inline review comments do not start runs.
 
-- `/run mobile` requests iPhone 16, Pixel 9 and Galaxy S24.
-- `/run mobile all` adds iPad Pro, Galaxy M32 and Pixel 6, and exercises
-  explicit texture modes and Canvas. This is also the weekly suite.
+- `/run mobile smoke` runs the smoke checks on iPhone 16, Pixel 9 and
+  Galaxy S24 with automatic rendering.
+- `/run mobile all` runs the same checks plus explicit 2D, 3D and Canvas
+  rendering on those phones and on iPad Pro, Galaxy M32 and Pixel 6.
+  This is also the weekly suite.
 
 Open **Actions → Physical mobile rendering** and find the PR number.
 Check the pinned commit in the job name before approving the device job.
