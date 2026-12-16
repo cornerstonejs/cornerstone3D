@@ -43,3 +43,31 @@ describe('WSIViewport.setWSI', () => {
     expect(microscopyElement.textContent).toBe('');
   });
 });
+
+describe('WSIViewport coordinates', () => {
+  it('converts world to index for a slide with a depth of 0', () => {
+    const { getWSIImageDataMetadata } = jest.requireActual(
+      '../src/utilities/WSIUtilities'
+    );
+    const viewport = Object.create(WSIViewport.prototype);
+    viewport.metadata = getWSIImageDataMetadata({
+      imageIds: ['wsi:1'],
+      metadataDicomweb: [
+        {
+          NumberOfFrames: 1,
+          TotalPixelMatrixColumns: 2000,
+          TotalPixelMatrixRows: 1000,
+          ImageOrientationSlide: [0, -1, 0, -1, 0, 0],
+          ImagedVolumeWidth: 20,
+          ImagedVolumeHeight: 10,
+          ImagedVolumeDepth: 0,
+        },
+      ],
+    });
+
+    const index = viewport.worldToIndex(viewport.indexToWorld([1500, 400, 0]));
+
+    expect(index[0]).toBeCloseTo(1500, 2);
+    expect(index[1]).toBeCloseTo(400, 2);
+  });
+});
