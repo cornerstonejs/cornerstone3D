@@ -3,7 +3,7 @@
     {
       "cardinality": {
         "file": "input.ts",
-        "line": "11",
+        "line": "13",
         "rule": "setVisible: Choose an existing annotation, segmentation or segment. Use its display for shared changes or display.forViewport(viewport) for local changes. For bulk changes use batch. Initialize visibility on import for future records"
       },
       "count": 1

@@ -46,7 +46,7 @@ function removeEnabledElement(
 
   const viewport = getEnabledElement(element)?.viewport;
   finishInput(element);
-  releaseDisplay(viewport);
+  releaseDisplay(viewport, true);
   _resetSvgNodeCache(element);
   _removeSvgNode(element);
 

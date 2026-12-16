@@ -36,7 +36,13 @@ import {
 } from '../../../utilities/isValidVolume';
 import { getRenderingCapabilities } from '../../../utilities/renderingCapabilities';
 import type { RenderingCapabilities } from '../../../utilities/renderingCapabilities';
-import { getSlabSampleCount } from '../../../utilities/slabSampling';
+import {
+  getSlabSampleCount,
+  getSlabStep,
+  RAY_AXIS_TOLERANCE,
+} from '../../../utilities/slabSampling';
+import { getPlanarViewStateVectors } from './planarOrientationVectors';
+import { getVolumeSliceGeometry } from '../../../utilities/volumeSliceGeometry';
 import { isAcquisitionPlaneNormal } from '../../../utilities/isAcquisitionPlaneNormal';
 import { getOrientationFromScanAxisNormal } from '../../helpers/getCameraVectors';
 import { resolveSlabThickness } from './planarVolumeSliceBlendMode';
@@ -67,6 +73,8 @@ export interface SelectedPlanarRenderPath extends PlanarRenderModeDecision {
 
 export interface PlanarRenderPathDecisionOptions {
   orientation?: PlanarOrientation;
+  /** Device pixels in the viewport, for the final full-resolution cut. */
+  screenPixels?: number;
   /**
    * Set by the viewport, never by an application: the display set is on the
    * volume path already (a mounted display set never goes back to the frame
@@ -123,7 +131,7 @@ export const MAX_CPU_SLICE_SAMPLES = 5_000_000;
 /**
  * Automatic routing prefers 2D textures for slabs within both bounds.
  * The limits describe the physical depth in mm and the estimated work
- * in voxel samples across the largest principal projection.
+ * in voxel samples across the principal projections and the current cut.
  */
 export const DEFAULT_CPU_SLAB_MAX_THICKNESS_MM = 10;
 export const DEFAULT_CPU_SLAB_MAX_VOXEL_SAMPLES = 25_000_000;
@@ -142,15 +150,19 @@ export function getCpuSlabBounds(): {
   };
 }
 
-/**
- * Estimate each principal projection using the same sampling interval and
- * endpoint convention as the CPU sampler. Choosing the maximum keeps the
- * routing decision stable as the camera rotates. The sampler independently
- * bounds the cost of the actual projection, including oblique rays.
- */
+type SlabView = Pick<
+  PlanarRenderPathDecisionOptions,
+  'orientation' | 'screenPixels'
+>;
+type SlabGrid = Pick<IImageVolume, 'dimensions' | 'spacing'> | IImageVolume;
+
+/** Keep the principal estimate stable across cardinal views. On an oblique
+ * cut, also budget the denser ray through the native grid and the final
+ * screen grid. Neither estimate needs to read or allocate any voxels. */
 export function getCpuSlabWork(
-  volume: Pick<IImageVolume, 'dimensions' | 'spacing'>,
-  slabThickness?: number
+  volume: SlabGrid,
+  slabThickness?: number,
+  view?: SlabView
 ): number {
   const thickness = resolveSlabThickness(slabThickness);
   const [columns, rows, slices] = volume.dimensions;
@@ -168,7 +180,44 @@ export function getCpuSlabWork(
     work = Math.max(work, sliceAreas[axis] * samples);
   }
 
-  return work;
+  if (
+    !view?.orientation ||
+    !('imageData' in volume) ||
+    !hasSlab(volume, thickness)
+  ) {
+    return work;
+  }
+  const { imageData } = volume;
+  const matrix = imageData?.getWorldToIndex?.();
+  if (!matrix || !volume.direction) return work;
+  const normal = getPlanarViewStateVectors({
+    imageVolume: volume,
+    orientation: view.orientation,
+  })?.viewPlaneNormal;
+  if (!normal || !vec3.length(normal)) return work;
+  // Only the linear part transforms a displacement. In particular a named
+  // axial view can be oblique in the voxel grid of a tilted acquisition.
+  const [x, y, z] = vec3.normalize([0, 0, 0], normal);
+  const step = [0, 1, 2].map(
+    (i) => matrix[i] * x + matrix[i + 4] * y + matrix[i + 8] * z
+  ) as Point3;
+  const [i, j, k] = step.map(Math.abs);
+  const fastest = Math.max(i, j, k);
+  if (i + j + k - fastest <= RAY_AXIS_TOLERANCE * fastest) return work;
+
+  const cut = getVolumeSliceGeometry(volume, {
+    viewPlaneNormal: normal,
+    focalPoint: imageData.getCenter?.() as Point3,
+  });
+  const pixels = Math.max(
+    ...sliceAreas,
+    view.screenPixels ?? 0,
+    cut ? cut.width * cut.height : 0
+  );
+  return Math.max(
+    work,
+    pixels * getSlabSampleCount(volume, thickness, getSlabStep(step))
+  );
 }
 
 /**
@@ -177,8 +226,9 @@ export function getCpuSlabWork(
  * sampling when the estimate favors a 3D texture.
  */
 export function getCpuSlabLimit(
-  volume: Pick<IImageVolume, 'dimensions' | 'spacing'>,
-  slabThickness?: number
+  volume: SlabGrid,
+  slabThickness?: number,
+  view?: SlabView
 ): 'slab' | 'slabWork' | undefined {
   const { maxThicknessMm, maxVoxelSamples } = getCpuSlabBounds();
 
@@ -186,7 +236,7 @@ export function getCpuSlabLimit(
     return 'slab';
   }
 
-  return getCpuSlabWork(volume, slabThickness) > maxVoxelSamples
+  return getCpuSlabWork(volume, slabThickness, view) > maxVoxelSamples
     ? 'slabWork'
     : undefined;
 }
@@ -787,7 +837,11 @@ export class PlanarRenderPathDecisionService {
     if (textureMode === '3d') {
       return { sampled: false, reason: 'texture3d' };
     }
-    const cpuSlabLimit = getCpuSlabLimit(volume, options.slabThickness);
+    const cpuSlabLimit = getCpuSlabLimit(
+      volume,
+      options.slabThickness,
+      options
+    );
 
     if (cpuSlabLimit || options.holdsGpuSlab) {
       return { sampled: false, reason: cpuSlabLimit ?? 'slab' };

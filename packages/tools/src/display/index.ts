@@ -1,4 +1,3 @@
-import { released } from './lifetime';
 import { refreshOnce, outsideBatch } from '../stateManagement/batch';
 import { Enums, eventTarget, utilities } from '@cornerstonejs/core';
 import type { Types } from '@cornerstonejs/core';
@@ -39,6 +38,7 @@ import {
   unobserve,
   mountedViews,
   mountOf,
+  resolveViewport,
   requireViewport as resolve,
 } from './mounted';
 import { defaultSegmentColor } from './colors';
@@ -246,9 +246,19 @@ function listShared(kind?: FindingKind): TargetInspection[] {
   return Array.from(findings(kind), (entry) => inspectTarget(entry));
 }
 
+// The engine dispatches ELEMENT_DISABLED synchronously, before destroying
+// the viewport. A later listener can still save its final presentation.
+const closing = new WeakSet<Viewport>();
+function snapshotOwner(selector: ViewportSelector) {
+  const viewport = resolveViewport(selector);
+  return viewport && !viewport.isDestroyed && closing.has(viewport)
+    ? viewport
+    : resolve(viewport ?? selector);
+}
+
 /** Bind once to a viewport instance. Two engines may use the same viewport ID. */
 function forViewport(selector: ViewportSelector): ViewportDisplay {
-  const viewport = resolve(selector);
+  const viewport = snapshotOwner(selector);
   initializePane(viewport);
   const current = () => resolve(viewport);
   function list<K extends FindingKind>(
@@ -262,7 +272,7 @@ function forViewport(selector: ViewportSelector): ViewportDisplay {
     setDefaultStyle: (target, style) => setStyle(current(), target, style),
     getDefaultStyle: (target) => getStyle(current(), target),
     configure: (input: DisplaySettings) => configure(current(), input),
-    snapshot: (mode?: 'effective') => snapshot(current(), mode),
+    snapshot: (mode?: 'effective') => snapshot(snapshotOwner(viewport), mode),
     restore: (input: DisplaySnapshot) => restore(current(), input),
     get editing() {
       return editing(current());
@@ -332,14 +342,22 @@ export const display: Display = {
   addScopeKey,
 };
 
-export function releaseDisplay(viewport: Viewport) {
+export function releaseDisplay(viewport: Viewport, disabling = false) {
   if (!viewport) return;
   for (const dispose of subscriptions.get(viewport) ?? []) dispose();
   leaveDrawing(viewport);
   leaveDrafts(viewport);
   unobserve(viewport);
   releaseInteractions(viewport);
-  releaseSettings(viewport);
+  if (disabling) {
+    closing.add(viewport);
+    queueMicrotask(() => {
+      closing.delete(viewport);
+      releaseSettings(viewport);
+    });
+  } else {
+    releaseSettings(viewport);
+  }
 }
 
 export function resetDisplay() {

@@ -52,6 +52,12 @@ for (const [renderBackend, textureMode, fusion = false] of [
             SamplesPerPixel: 1,
             BitsAllocated: 8,
             BitsStored: 8,
+            HighBit: 7,
+            ImageOrientationPatient: [1, 0, 0, 0, 1, 0],
+            PixelSpacing: [1, 1],
+            Columns: 64,
+            Rows: 64,
+            VOILUTFunction: 'LINEAR',
             PixelRepresentation: 0,
             voiLut: [{ windowCenter: 128, windowWidth: 256 }],
           },
@@ -107,6 +113,15 @@ for (const [renderBackend, textureMode, fusion = false] of [
       segmentation
         .get(segmentationId)
         .display.setStyle({ renderFill: true, fillAlpha: 1 }, 'Labelmap');
+      if (textureMode === '3d') {
+        segmentation.get(segmentationId).display.setStyle(
+          {
+            renderOutline: false,
+            smoothEdges: true,
+          },
+          'Labelmap'
+        );
+      }
       const read = () => {
         const canvas = v.getCanvas();
         const c = canvas.getContext('2d');
@@ -173,6 +188,15 @@ for (const [renderBackend, textureMode, fusion = false] of [
           );
         if (renderBackend === 'gpu' && slabThickness === 0)
           expect(overlay?.reslice).not.toBe('texture3d');
+        if (textureMode === '3d' && slabThickness === 20) {
+          const overlayActor = v
+            .getActors()
+            .find((item) => item.representationUID);
+          expect(utilities.actorIsA(overlayActor, 'vtkImageSlice')).toBe(true);
+          const actor = overlayActor.actor as Types.ImageActor;
+          expect(actor.getMapper().isA('vtkImageResliceMapper')).toBe(true);
+          expect(actor.getProperty().getUseLabelOutline()).toBe(false);
+        }
         if (fusion)
           expect(
             v.getRenderPlan().find((item) => item.displaySetId === displaySetId)

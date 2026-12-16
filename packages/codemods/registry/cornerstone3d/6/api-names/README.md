@@ -533,8 +533,12 @@ count stored records. For a viewport list use
 `context.forViewport(viewport).list('annotation')` and check `wouldDraw`
 for rendering.
 
-For an earlier 6.x beta, the step moves the tools export
-`display.forViewport(viewport)` to `context.forViewport(viewport)`.
+For an earlier 6.x beta, the step moves
+`display.forViewport(viewport)` to `context.forViewport(viewport)`
+when it can trace the calls on the returned object. If a service returns
+the viewport controls or a caller still depends on an old appearance
+method, migrate the service and its callers together. The step leaves the
+receiver and its dependent controls in place for manual migration.
 It preserves namespace and named imports, local aliases and other uses of
 `display`. It leaves an item's `display.forViewport(viewport)` alone.
 Simple literal targets move onto the live record. A local reset becomes
@@ -545,8 +549,10 @@ arrays, then inspect the batch result.
 
 For the earlier beta, `view.update` with compatible literal options becomes
 `view.configure`. A replacement with `view.set` becomes `view.restore` for
-compatible options and snapshots. A snapshot includes the identities of its
-items. Preserve those identities when editing the snapshot before restore.
+compatible options and snapshots. Check snapshots edited before restore
+manually and preserve the identities of their items. A snapshot's
+`representation` field becomes `defaultRepresentation`. An inspection
+reports `mode === undefined` for a collection absent from the pane.
 Review collection maps, scope, nullable resets and application wrappers
 manually. A call to `list('measurement')` becomes `list('annotation')`.
 Preview actions use `segmentation.getPreview(viewport)` and return false
@@ -558,6 +564,9 @@ Use a live viewport here. A pair of IDs is insufficient.
 - A segment display color changes rendering. To change the color in SEG
   export, use `segmentation.updateSegment` with a stored color. Review
   legacy palette writes and keep shared palettes in the application.
+  Replace `CONSTANTS.COLOR_LUT[index]` with
+  `display.defaultSegmentColor(index)` for the default display color.
+  Import `COLOR_LUT` from `@cornerstonejs/tools/constants` for the array.
 - Set the eye to keep a row. To remove a row from the current presentation,
   keep the complete exclusion list in the application and apply
   `view.configure({ scope: { exclude } })`. Reapply the right list, including

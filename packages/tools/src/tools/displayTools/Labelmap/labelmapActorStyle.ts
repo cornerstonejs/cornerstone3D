@@ -137,11 +137,12 @@ function setLabelmapColorAndOpacity(
   const opacityNodes = [{ x: 0, y: 0, midpoint: 0.5, sharpness: 1.0 }];
 
   labelValueEntries.forEach(({ labelValue, segmentIndex, previewColor }) => {
-    const perSegmentStyle = styleFor(
-      viewport,
-      getEntry({ segmentationId, segmentIndex }),
-      'Labelmap'
-    );
+    // The palette also contains unassigned slots. Resolving those as
+    // independent defaults can switch an entire fill-only mask to outlines.
+    const entry = getEntry({ segmentationId, segmentIndex });
+    const perSegmentStyle = entry
+      ? styleFor(viewport, entry, 'Labelmap')
+      : labelmapStyle;
 
     const color =
       previewColor ??
@@ -220,7 +221,12 @@ function setLabelmapColorAndOpacity(
   // identical signature means re-applying would be a no-op. preLoad consumers
   // run a custom apply path with effects we cannot observe here, so they always
   // rebuild.
-  const smoothEdges = !!labelmapStyle.smoothEdges;
+  const labelmapMapper = labelmapActor.getMapper();
+  // A slab projects discrete labels along the ray. The 2D smoothing pass
+  // cannot reconstruct it and would enable outlines on a fill-only mask.
+  const smoothEdges =
+    !!labelmapStyle.smoothEdges &&
+    !labelmapMapper?.isA?.('vtkImageResliceMapper');
   const styleSignature = JSON.stringify({
     smoothEdges,
     colorNodes,
@@ -248,8 +254,6 @@ function setLabelmapColorAndOpacity(
   ofun.setNodes(opacityNodes);
 
   ofun.setClamping(false);
-  const labelmapMapper = labelmapActor.getMapper();
-
   if (preLoad) {
     preLoad({ cfun, ofun, actor: labelmapActor });
   } else {

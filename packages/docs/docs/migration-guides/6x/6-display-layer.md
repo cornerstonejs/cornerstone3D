@@ -232,6 +232,9 @@ applyRemovals(leftViewport, 'left-pet');
 `exclude` replaces the list. Pass `[]` to clear it. Other scope rules still
 apply. A target can specify an annotation, a segmentation or a segment.
 Removing a segmentation excludes its segments and their contours.
+Undoing a deletion restores that item's exclusion in the same pane
+unless the application replaced the list in the meantime. A new
+segmentation that reuses the ID does not inherit the exclusion.
 The setting belongs to this live viewport until the app replaces it or
 restores a snapshot. A new CT viewport starts with the normal rules.
 Removing the selected segmentation clears the brush target. Allowing
@@ -288,6 +291,9 @@ index belongs to the segmentation. Two viewports editing the same mask
 share that index. To clear the target, pass
 `{ activeSegmentationId: undefined }`. Omitting the key keeps the choice.
 An unavailable target never redirects a brush stroke to another mask.
+When migrating a brush tool, choose the target in **each editable pane**
+after adding the segmentation. The codemod cannot infer that choice.
+Listen for `CHANGE_REFUSED` to explain a missing target to the user.
 
 ```ts
 left.configure({ activeSegmentationId: 'liver' });
@@ -337,7 +343,9 @@ left.setDefaultStyle('Labelmap', {
 });
 ```
 
-`smoothEdges` changes the rendered boundary only. The default is off.
+`smoothEdges` smooths the boundary of a 2D labelmap slice. The default
+is off. When a slab uses a 3D texture, labels keep their discrete
+boundaries and `renderOutline` controls whether to draw outlines.
 The library chooses how to render the whole layer automatically.
 Remove `useSliceRendering` from old configuration and styles. Use
 `viewport.getRenderPlan()` to diagnose the selected renderer.
@@ -345,6 +353,12 @@ Remove `useSliceRendering` from old configuration and styles. Use
 `Types.DisplayStyle<'Labelmap'>` and `Types.DisplayStyle<Types.AnnotationTarget>`
 from the **tools** package for typed patches. The stored labels, exported
 mask and statistics remain unchanged.
+
+Use `viewport.getDisplaySets({ includeSegmentations: false })` to list
+only image display sets. The default includes segmentation overlays.
+For the default color at an index, use `display.defaultSegmentColor(index)`.
+If you need the whole palette, replace `CONSTANTS.COLOR_LUT` with the
+named import `COLOR_LUT` from `@cornerstonejs/tools/constants`.
 
 Use `segmentation.addSegment` for a row and `segmentation.updateSegment`
 for the stored label or color. A selected index need not have pixels yet.
@@ -452,6 +466,12 @@ explains why a known record was excluded. Guard an optional ID **before**
 calling it. A well-formed target with no stored record returns `undefined`.
 An invalid target can throw.
 
+Read `item.display.forViewport(viewport).visible` for the item's own eye.
+This corresponds to `row.eye`. Read `row.visible` or
+`context.forViewport(viewport).inspect(target)?.visible` for visibility
+after checking the parent and pane rules. Use `row.wouldDraw` to check
+the current slice as well.
+
 | Situation | `eligible` | `eye` | `visible` | `wouldDraw` | Typical `reason` |
 | --- | --- | --- | --- | --- | --- |
 | Length on the current slice | true | true | true | true | none |
@@ -539,6 +559,19 @@ that field. An open child eye cannot bypass a closed parent or scope.
 Use the latter to freeze a look for comparison. Neither stores the
 image data, findings, user locks, application protection, highlights or
 pending previews. Apply current permissions after restoring a layout.
+
+Snapshots track each item referenced by an override, exclusion or edit
+target. If an item has been unloaded or replaced, even with the same ID,
+`restore()` returns `false` and leaves the entire pane unchanged. It emits
+one `CHANGE_REFUSED` event with reason `noTarget`, the first affected
+target and the viewport and rendering engine IDs. Inside `batch()`, the
+whole batch is refused. Restoring an unchanged layout also returns
+`false`, without a refusal event.
+
+Serializing a snapshot preserves these checks. After reloading a study,
+configure the new items explicitly. When switching layouts, keep the
+original items loaded. Capture the snapshot before disabling the
+viewport or synchronously in the `ELEMENT_DISABLED` listener.
 
 A binding belongs to one enabled viewport instance. After disabling and
 recreating it, obtain a fresh binding and restore only the settings that

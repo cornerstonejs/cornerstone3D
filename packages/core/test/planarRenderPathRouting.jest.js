@@ -153,6 +153,49 @@ describe('automatic texture selection for slabs', () => {
       .renderMode;
   }
 
+  it('budgets the oblique sampling interval in voxel coordinates, including screen refinement', () => {
+    volume = createVolume({
+      dimensions: [512, 512, 200],
+      spacing: [0.7, 0.7, 0.3],
+    });
+    const orientation = {
+      viewPlaneNormal: [0.5, 0, Math.sqrt(0.75)],
+      viewUp: [0, 1, 0],
+    };
+    const options = { ...mip, slabThickness: 10, orientation };
+    expect(
+      getCpuSlabWork(volume, 10, { orientation, screenPixels: 1024 ** 2 })
+    ).toBe(233 * 1024 ** 2);
+    expect(
+      service.select(dataSet, { ...options, preferVolumePath: true })
+    ).toMatchObject({
+      reason: 'slabWork',
+      renderMode: PlanarRenderModeId.VTK_GPU_VOLUME_SLICE,
+    });
+    expect(modeOf({ ...options, textureMode: '2d' })).toBe(
+      PlanarRenderModeId.VTK_CPU_SLICE
+    );
+    expect(modeOf({ ...options, orientation: OrientationAxis.AXIAL })).toBe(
+      PlanarRenderModeId.VTK_CPU_SLICE
+    );
+    expect(modeOf({ ...options, slabThickness: 2 })).toBe(
+      PlanarRenderModeId.VTK_CPU_SLICE
+    );
+    expect(
+      modeOf({ ...options, slabThickness: 2, screenPixels: 1024 ** 2 })
+    ).toBe(PlanarRenderModeId.VTK_GPU_VOLUME_SLICE);
+
+    volume = createVolume({
+      dimensions: [512, 512, 200],
+      spacing: [0.7, 0.7, 0.3],
+      direction: [Math.sqrt(0.75), 0, -0.5, 0, 1, 0, 0.5, 0, Math.sqrt(0.75)],
+    });
+    expect(modeOf(options)).toBe(PlanarRenderModeId.VTK_CPU_SLICE);
+    expect(modeOf({ ...options, orientation: OrientationAxis.AXIAL })).toBe(
+      PlanarRenderModeId.VTK_GPU_VOLUME_SLICE
+    );
+  });
+
   it('computes a slab of any blend mode on the CPU up to 10 mm and draws a thicker one on the GPU volume path in automatic mode', () => {
     blendModes.forEach((blendMode) => {
       [2, 5, 10].forEach((slabThickness) => {
@@ -280,6 +323,10 @@ describe('automatic texture selection for slabs', () => {
 
   it('counts a slab by its samples along the normal, whatever the blend mode', () => {
     expect(hasSlab(volume, undefined)).toBe(false);
+    expect(hasSlab(volume, null)).toBe(false);
+    for (const invalid of [NaN, Infinity, -1, '10', false]) {
+      expect(() => hasSlab(volume, invalid)).toThrow(RangeError);
+    }
     expect(hasSlab(volume, 0)).toBe(false);
     expect(hasSlab(volume, 0.9)).toBe(false);
     expect(hasSlab(volume, 1)).toBe(true);
@@ -446,6 +493,82 @@ describe('PlanarViewport remount after presentation changes', () => {
       await flush();
     }
   }
+
+  it('re-evaluates the cost of the screen refinement after a resize', async () => {
+    volume = createVolume({
+      dimensions: [512, 512, 200],
+      spacing: [0.7, 0.7, 0.3],
+    });
+    const canvas = viewport.getCanvas();
+    const box = canvas.parentElement ?? viewport.element;
+    const resize = async (size) => {
+      canvas.width = canvas.height = size;
+      box.getBoundingClientRect = () => ({ width: size, height: size });
+      viewport.resize();
+      await flush();
+    };
+    await viewport.setDisplaySets({
+      displaySetId,
+      options: {
+        orientation: {
+          viewPlaneNormal: [0.5, 0, Math.sqrt(0.75)],
+          viewUp: [0, 1, 0],
+        },
+        textureMode: 'auto',
+        appearance: {
+          slabThickness: 2,
+          blendMode: BlendModes.MAXIMUM_INTENSITY_BLEND,
+        },
+      },
+    });
+    await resize(256);
+    expect(binding().rendering.renderMode).toBe(
+      PlanarRenderModeId.VTK_CPU_SLICE
+    );
+    await resize(1024);
+    expect(binding().rendering.renderMode).toBe(
+      PlanarRenderModeId.VTK_GPU_VOLUME_SLICE
+    );
+    await resize(256);
+    expect(binding().rendering.renderMode).toBe(
+      PlanarRenderModeId.VTK_CPU_SLICE
+    );
+  });
+
+  it('re-evaluates a mounted slab when the view tilts and when it returns to the acquired plane', async () => {
+    volume = createVolume({
+      dimensions: [512, 512, 200],
+      spacing: [0.7, 0.7, 0.3],
+    });
+    await viewport.setDisplaySets({
+      displaySetId,
+      options: {
+        orientation: OrientationAxis.AXIAL,
+        textureMode: 'auto',
+        appearance: {
+          slabThickness: 10,
+          blendMode: BlendModes.MAXIMUM_INTENSITY_BLEND,
+        },
+      },
+    });
+    await flush();
+    expect(binding().rendering.renderMode).toBe(
+      PlanarRenderModeId.VTK_CPU_SLICE
+    );
+    viewport.setOrientation({
+      viewPlaneNormal: [0.5, 0, Math.sqrt(0.75)],
+      viewUp: [0, 1, 0],
+    });
+    await flush();
+    expect(binding().rendering.renderMode).toBe(
+      PlanarRenderModeId.VTK_GPU_VOLUME_SLICE
+    );
+    viewport.setOrientation(OrientationAxis.AXIAL);
+    await flush();
+    expect(binding().rendering.renderMode).toBe(
+      PlanarRenderModeId.VTK_CPU_SLICE
+    );
+  });
 
   it('ends on the render mode of the final presentation when a slab comes and goes during a remount', async () => {
     await viewport.setDisplaySets({

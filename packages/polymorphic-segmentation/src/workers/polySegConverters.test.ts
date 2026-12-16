@@ -33,9 +33,11 @@ jest.mock('@cornerstonejs/polyseg-wasm', () => ({
         origin,
         [label]
       ) {
+        if (this.aborted) throw new Error('reused aborted module');
         this.updateProgress(15);
         if (label === 9) return { points: undefined, polys: undefined };
         if (label === 2) {
+          this.aborted = true;
           throw new Error('aborted');
         }
         return {
@@ -118,6 +120,28 @@ it('streams surface masks and gives the first segment precedence on overlaps', a
   });
   expect(Array.from(result.slice(0, 5))).toEqual([0, 7, 7, 8, 0]);
   expect(transfer).toHaveBeenLastCalledWith(result, [result.buffer]);
+});
+
+it('replaces an aborted instance for jobs already waiting on that module', async () => {
+  const convert = (segmentIndex, progress) =>
+    worker.convertLabelmapToSurface(
+      {
+        ...grid,
+        scalarData: new Uint8Array(64),
+        segmentIndex,
+      },
+      progress
+    );
+  const first = jest.fn();
+  const next = jest.fn();
+  const firstResult = convert(2, first);
+  const nextResult = convert(3, next);
+  await expect(firstResult).rejects.toThrow('aborted');
+  await expect(nextResult).resolves.toMatchObject({
+    points: new Float32Array([3, 1, 2]),
+  });
+  expect(first).toHaveBeenCalledTimes(1);
+  expect(next).toHaveBeenCalledTimes(1);
 });
 
 it('continues after one failed crop and returns progress and buffers per block', async () => {

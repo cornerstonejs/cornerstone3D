@@ -65,10 +65,14 @@ capability guard.
   between them for any remaining legacy type strings. Each published step keeps its own `scripts/lib.ts`.
   Run `pnpm run validate:registry` to check those copies.
 
-When a service returns the result of `context.forViewport(viewport)`,
-type-check every consumer after migration. A renamed helper can leave
-calls to `view.setVisible` or `view.setStyle` in other files. Move those
-calls to `item.display.forViewport(viewport)`. The
+The codemod flags a helper that returns `display.forViewport(viewport)`
+for manual migration because it cannot trace callers in other files.
+Use `context.forViewport(viewport)` for pane controls and move calls
+such as `view.setVisible` or `view.setStyle` to the corresponding
+`item.display.forViewport(viewport)`. Type-check all consumers.
+For brush tools, call
+`context.forViewport(viewport).configure({ activeSegmentationId })`
+in each pane where the user will edit that mask. The
 [OHIF dry run](../../v6-ohif-codemod-dry-run.md) shows how to measure
 the remaining work on a disposable checkout.
 

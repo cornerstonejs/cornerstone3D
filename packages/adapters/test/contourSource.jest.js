@@ -427,6 +427,38 @@ it('preserves a tilted XOR plane and rejects a ring that is not planar', () => {
   expect(segmentation.get('bent')).toBeUndefined();
 });
 
+it.each([true, false])(
+  'keeps the hole when tilted XOR coordinates are rounded to 0.01 mm (image references %s)',
+  (referenced) => {
+    const type = Enums.ContourType.CLOSEDPLANAR_XOR;
+    const tilt = Math.tan((0.1 * Math.PI) / 180);
+    const ring = (size, offset, image) => ({
+      type,
+      points: box(-size, size).map(([x, y]) => [
+        x,
+        y,
+        Math.round((x * tilt + offset) * 100) / 100,
+      ]),
+      referencedImageId: referenced ? image : undefined,
+    });
+    // The smaller ring's rounded normal is less accurate. It arrives first.
+    const input = create('rt', [
+      ring(10, 0, ids[0]),
+      ring(50, 0, ids[0]),
+      ring(15, referenced ? 0 : 0.1, ids[1]),
+    ]);
+    if (!referenced) input.representation.data.referencedImageIds = [];
+    expect(segmentation.addSegmentations([input])).toBe(true);
+    const all = annotation.state.getAllAnnotations();
+    expect(all).toHaveLength(2);
+    const region = all.find((a) => a.data.contour.holes?.length);
+    expect(region?.data.contour.holes).toHaveLength(1);
+    expect(Math.abs(region.metadata.viewPlaneNormal[0])).toBeCloseTo(tilt, 3);
+    if (referenced) expect(region.metadata.referencedImageId).toBe(ids[0]);
+    expect(region.data.contour.holes[0].polyline).toHaveLength(4);
+  }
+);
+
 function covers(records, x, y, z) {
   const inside = (points) =>
     points.reduce((v, [a, b], i) => {

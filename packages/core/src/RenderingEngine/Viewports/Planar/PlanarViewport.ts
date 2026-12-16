@@ -33,7 +33,6 @@ import type { EffectiveRenderBackend } from '../../../types/RenderBackendRegistr
 import type {
   ActorEntry,
   CPUIImageData,
-  EventTypes,
   ICamera,
   IDynamicImageVolume,
   IImage,
@@ -449,6 +448,9 @@ function hasSameMountInputs(
   return (
     a.renderBackend === b.renderBackend &&
     a.slabThickness === b.slabThickness &&
+    (!a.slabThickness ||
+      (a.screenPixels === b.screenPixels &&
+        deepEqual(a.orientation, b.orientation))) &&
     a.blendMode === b.blendMode &&
     Boolean(a.preferVolumePath) === Boolean(b.preferVolumePath)
   );
@@ -461,10 +463,14 @@ type OverlayOptions = PlanarMountOptions & {
   [localImage]?: { id: string; descriptor: PlanarDisplaySetDescriptor };
 };
 
-function overlayDescriptor(displaySetId: string, options: OverlayOptions) {
+function overlayDescriptor(
+  displaySetId: string,
+  options: OverlayOptions,
+  role = options.role
+) {
   const image = options[localImage];
   if (!image && !options.segmentationOverlay) return;
-  if (options.role !== 'overlay') {
+  if (role !== 'overlay') {
     throw new Error(
       'A segmentation overlay cannot replace the source display set'
     );
@@ -971,7 +977,8 @@ class PlanarViewport extends BaseViewport<
         const load = await this.loadPlanarData(displaySetId, options, {
           descriptor: overlayDescriptor(
             displaySetId,
-            entries[index].options ?? options
+            entries[index].options ?? options,
+            options.role
           ),
         });
 
@@ -1052,8 +1059,9 @@ class PlanarViewport extends BaseViewport<
     options: PlanarMountOptions = {}
   ): Promise<void> {
     validateTextureMode(options.textureMode);
-    const descriptor = overlayDescriptor(displaySetId, options);
     return this.queueAddDisplaySet(displaySetId, async (isSuperseded) => {
+      const role = this.resolveAddRole(displaySetId, options.role);
+      const descriptor = overlayDescriptor(displaySetId, options, role);
       if (descriptor && this.bindings.get(displaySetId)?.role === 'source') {
         throw new Error(
           'A segmentation overlay cannot replace the source display set'
@@ -1063,7 +1071,7 @@ class PlanarViewport extends BaseViewport<
         displaySetId,
         {
           ...options,
-          role: this.resolveAddRole(displaySetId, options.role),
+          role,
         },
         undefined,
         isSuperseded,
@@ -2227,6 +2235,10 @@ class PlanarViewport extends BaseViewport<
     }
 
     const normalized = this.normalizeViewState(next);
+    const planeChanged = !deepEqual(
+      this.viewState.orientation,
+      normalized.orientation
+    );
     // A restore may reapply identical coordinates. Still update the bindings
     // and draw, but avoid a second navigation event or a synchronizer loop.
     const changed =
@@ -2241,6 +2253,8 @@ class PlanarViewport extends BaseViewport<
     if (startsVolumeMove) {
       this.startRequestedVolumeMoves();
       this.releaseRemountRenderHold();
+    } else if (planeChanged) {
+      this.refreshSlabRouting();
     }
 
     if (
@@ -2492,10 +2506,7 @@ class PlanarViewport extends BaseViewport<
         ...this.getRenderPathDecisionOptions(
           displaySetId,
           options,
-          this.resolveRequestedOrientation(
-            options.orientation,
-            dataSet.imageIds
-          ),
+          this.viewState.orientation,
           props
         ),
         preferVolumePath: true,
@@ -2507,6 +2518,29 @@ class PlanarViewport extends BaseViewport<
       this.volumeMovePassNeeded = false;
 
       return;
+    }
+  }
+
+  /** The same thickness can cross the work budget after a tilt or resize.
+   * Reuse the in-place switch used for appearance changes. A later view
+   * must also supersede a pending switch back to the current render mode. */
+  private refreshSlabRouting(): void {
+    for (const [id, binding] of this.bindings) {
+      const props = this.getAppearanceState(id);
+      if (
+        !props?.slabThickness ||
+        !this.mountedDisplaySets.get(id)?.onVolumePath
+      )
+        continue;
+      const decision = this.selectRenderModeForAppearance(id, props);
+      if (
+        decision &&
+        (decision.renderMode !== binding.rendering.renderMode ||
+          this.pendingRenderPipelineUpdate)
+      ) {
+        this.startRenderingPipelineUpdate();
+        return;
+      }
     }
   }
 
@@ -3665,6 +3699,10 @@ class PlanarViewport extends BaseViewport<
 
     this.resizeBindingsWithActiveFirst();
 
+    if (cpuCanvasCleared && targetWidth > 0 && targetHeight > 0) {
+      this.refreshSlabRouting();
+    }
+
     if (previousCamera) {
       this.triggerCameraModifiedEvent(previousCamera);
     }
@@ -4211,6 +4249,7 @@ class PlanarViewport extends BaseViewport<
           {
             ...options,
             volumeId: options.volumeId ?? mounted.requestedVolumeId,
+            orientation: this.viewState.orientation,
             role: binding.role,
             renderBackend:
               binding === sourceBinding
@@ -4676,8 +4715,10 @@ class PlanarViewport extends BaseViewport<
     orientation: PlanarViewState['orientation'],
     appearance = this.getAppearanceState(displaySetId)
   ): PlanarRenderPathDecisionOptions {
+    const canvas = this.renderContext.vtk.canvas;
     return {
       orientation,
+      screenPixels: canvas ? canvas.width * canvas.height : undefined,
       volumeId: options.volumeId,
       // Per-mount backend pin/override. Overlays without an explicit pin
       // follow the source binding's mounted backend rather than the global
@@ -5742,10 +5783,14 @@ class PlanarViewport extends BaseViewport<
 
   private applyResolvedViewState(nextCamera: PlanarViewState): void {
     const previousCamera = this.getResolvedCameraForEvent();
+    const previousOrientation = this.viewState.orientation;
 
     this.clearResolvedViewCache();
     this.viewState = this.normalizeViewState(nextCamera);
     this.modified(previousCamera);
+    if (!deepEqual(previousOrientation, this.viewState.orientation)) {
+      this.refreshSlabRouting();
+    }
   }
 
   private getResolvedCameraForEvent(): ICamera | undefined {

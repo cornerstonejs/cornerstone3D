@@ -4,7 +4,9 @@ import type { Types } from '@cornerstonejs/core';
 import type { DisplayReason, DisplayTarget } from '../display/types';
 type Refusal = { ok: false; reason: DisplayReason; target?: DisplayTarget };
 export type BatchResult = { ok: true; changed: boolean } | Refusal;
-export type Prepared = Refusal | { ok: true; commit(): boolean };
+export type Prepared =
+  | (Refusal & { viewport?: Types.IViewport })
+  | { ok: true; commit(): boolean };
 export type Prepare<T> = (
   commands: readonly T[],
   viewport?: Types.IViewport

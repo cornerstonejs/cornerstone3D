@@ -142,6 +142,12 @@ for (const name of [
       'For display use mask.display.forViewport(viewport).setRepresentation. For geometry use computeContourCuts(sourceId, { viewport }). To store a copy use createContourAnnotations(cuts, { viewport, segmentationId }) then annotation.state.addAnnotations. A raw map does not contain annotationUIDsMap.',
   });
 }
+rules.exports.push({
+  package: tools,
+  name: 'CONSTANTS',
+  manual:
+    'Use display.defaultSegmentColor(index) for a default color. For the original array import COLOR_LUT from @cornerstonejs/tools/constants as a named export',
+});
 // These names still resolve. The change is only visible at runtime.
 rules.exports.push({
   package: tools,

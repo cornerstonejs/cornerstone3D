@@ -9,11 +9,12 @@ incorrect on changed lines. It cannot check rendering, data retention
 or application policy.
 
 - **OHIF `93198eedf`, viewport display preview.** The two beta steps
-  reported 42 rewrites in 17 changed files, 47 manual sites and 10 review
-  sites. Type diagnostics went from 9,821 to 9,823. All 34 new diagnostics
-  in changed files were on untouched lines. Updating a service's return type
-  exposes old callers. Look for `getViewportDisplay` and similar wrappers,
-  then migrate visibility and style calls to `item.display.forViewport(viewport)`.
+  reported 31 rewrites in 11 changed files, 53 manual sites and 9 review
+  sites. Type diagnostics went from 9,821 to 9,800, with no new diagnostics
+  on changed or untouched lines. The earlier run introduced 34 errors.
+  The codemod now flags helpers such as `getViewportDisplay` and snapshots
+  edited before restore for manual migration. Check callers in other files.
+  Move item visibility and style calls to `item.display.forViewport(viewport)`.
   Use `context.forViewport` for scope, selection, queries and defaults.
 - **OHIF `db5a0c3e5`, generic viewports.** The two beta steps reported
   three rewrites in two changed files, 300 manual sites and three review

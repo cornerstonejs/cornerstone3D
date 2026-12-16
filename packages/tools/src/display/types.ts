@@ -344,6 +344,7 @@ export interface ViewportDisplay extends PresentationControls {
   ): StyleByRepresentation[R];
   configure(settings: DisplaySettings): boolean;
   snapshot(mode?: 'effective'): DisplaySnapshot;
+  /** A stale item refuses the entire restore and emits CHANGE_REFUSED. */
   restore(snapshot: DisplaySnapshot): boolean;
   readonly collections: Readonly<Record<string, CollectionMode>>;
   readonly editing: boolean;

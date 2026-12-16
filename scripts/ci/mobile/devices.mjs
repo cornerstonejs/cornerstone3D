@@ -15,7 +15,9 @@ const {
 if (!key || !user || !/^[a-f0-9]{40}$/.test(sha))
   throw Error('Missing device credentials or revision');
 const identifier = 'cs3d-' + randomUUID();
-const origin = 'http://bs-local.com:39625';
+const host = 'bs-local.com';
+const port = 39625;
+const origin = `http://${host}:${port}`;
 const api = 'https://api.browserstack.com/automate/';
 const hub = 'https://hub-cloud.browserstack.com/wd/hub/session';
 
@@ -47,8 +49,8 @@ function tunnel(mode) {
         '--only-automate',
         '--local-identifier',
         identifier,
-        '--include-hosts',
-        'bs-local.com',
+        '--only',
+        `${host},${port},0`,
         '--daemon',
         mode,
       ],
@@ -139,7 +141,7 @@ async function run(server, target) {
   }
 }
 
-const server = await serve('mobile-dist', 39625);
+const server = await serve('mobile-dist', port);
 let started = false;
 try {
   const devices = await request(api + 'browsers.json');

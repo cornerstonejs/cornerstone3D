@@ -8,7 +8,11 @@ jest.mock('@cornerstonejs/core', () => {
 });
 
 import { afterEach, beforeEach, describe, expect, it } from '@jest/globals';
-import { getEnabledElement, viewportProjection } from '@cornerstonejs/core';
+import {
+  getEnabledElement,
+  viewportProjection,
+  utilities,
+} from '@cornerstonejs/core';
 import WSIViewport from '../../core/src/RenderingEngine/Viewports/WSI/WSIViewport';
 import {
   COLUMNS,
@@ -222,6 +226,34 @@ describe('Zoom and pan tools on a direct next whole slide viewport', () => {
 
       expect(view.getResolution()).toBeCloseTo(resolution, 6);
     });
+  });
+
+  it('retires closed viewport steps and reaches the previous live undo', () => {
+    const history = utilities.HistoryMemo.DefaultHistoryMemo;
+    history.clear();
+    const previous = jest.fn();
+    const legacy = {
+      getPan: () => [1, 2],
+      getZoom: () => 2,
+      setPan: jest.fn(),
+      setZoom: jest.fn(),
+      render: jest.fn(),
+    };
+    try {
+      history.push({ restoreMemo: previous });
+      const old = BaseTool.createZoomPanMemo(legacy);
+      const current = BaseTool.createZoomPanMemo(viewport);
+      legacy.isDestroyed = true;
+      viewport.destroy();
+      expect(history.undo()).toBe(true);
+      expect(previous).toHaveBeenCalledTimes(1);
+      expect(() => current.restoreMemo()).not.toThrow();
+      old.restoreMemo();
+      expect(legacy.setPan).not.toHaveBeenCalled();
+      expect(legacy.render).not.toHaveBeenCalled();
+    } finally {
+      history.clear();
+    }
   });
 
   it('restores the zoom and the pan of a zoom and pan memo, and brings the change back on a second restore', () => {

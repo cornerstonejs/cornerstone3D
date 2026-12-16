@@ -1,8 +1,8 @@
 import {
   display as ui,
   segmentation as masks,
-  context,
   annotation,
+  context,
 } from '@cornerstonejs/tools';
 
 export function show(viewport, annotationUID, segmentationId, segmentIndex) {

@@ -1,5 +1,6 @@
 import type { vec3 } from 'gl-matrix';
 import { StreamingDynamicImageVolume } from '../cache';
+import { getVolumeDataType } from '../cache/volumeDataType';
 import {
   generateVolumePropsFromImageIds,
   sortImageIdsAndGetSpacing,
@@ -52,7 +53,6 @@ function cornerstoneStreamingDynamicImageVolumeLoader(
     sizeInBytes,
     origin,
     numberOfComponents,
-    dataType,
   } = volumeProps;
 
   const scanAxisNormal = direction.slice(6, 9) as vec3;
@@ -67,6 +67,9 @@ function cornerstoneStreamingDynamicImageVolumeLoader(
   });
 
   const sortedFlatImageIds = sortedImageIdGroups.flat();
+  // The middle group supplies the spatial geometry. A different group can
+  // still need wider or fractional values, even when the middle one is cached.
+  const dataType = getVolumeDataType(sortedFlatImageIds, volumeMetadata);
 
   const voxelManager = VoxelManager.createScalarDynamicVolumeVoxelManager({
     dimensions,

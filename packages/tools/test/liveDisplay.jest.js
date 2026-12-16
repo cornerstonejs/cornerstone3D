@@ -1,8 +1,9 @@
 import SegmentSelectTool from '../src/tools/segmentation/SegmentSelectTool';
 import * as border from '../src/utilities/segmentation/getSegmentIndexAtLabelmapBorder';
 import * as inside from '../src/utilities/segmentation/getSegmentIndexAtWorldPoint';
-import { utilities } from '@cornerstonejs/core';
+import { eventTarget, utilities } from '@cornerstonejs/core';
 import {
+  Enums,
   annotation,
   segmentation,
   context,
@@ -98,6 +99,96 @@ it('selects only the requested lifetime, independently in each viewport, even wi
   expect(left.activeSegmentationId).toBeUndefined();
   right.restore(saved);
   expect(right.activeSegmentationId).toBeUndefined();
+});
+
+it.each(['selection', 'exclusion', 'override'])(
+  'refuses the whole serialized snapshot when a saved %s refers to a replacement',
+  (choice) => {
+    const organs = add();
+    add('other');
+    const item = length();
+    item.display.forViewport(a).setVisible(false);
+    left.configure({ editing: false });
+    if (choice === 'selection') {
+      left.configure({ activeSegmentationId: 'organs' });
+    } else if (choice === 'exclusion') {
+      left.configure({ scope: { exclude: [mask] } });
+    } else {
+      organs.segment(1).display.forViewport(a).setVisible(false);
+    }
+    const saved = JSON.parse(JSON.stringify(left.snapshot()));
+    expect(right.restore(saved)).toBe(true);
+    expect(right.snapshot()).toEqual(saved);
+    unload(mask);
+    add();
+    right.restore({});
+    right.configure({ activeSegmentationId: 'other' });
+    const before = right.snapshot();
+    const notify = jest.fn();
+    const stop = right.subscribe(notify);
+    const refused = jest.fn();
+    eventTarget.addEventListener(Enums.Events.CHANGE_REFUSED, refused);
+    try {
+      expect(right.restore(saved)).toBe(false);
+      expect(right.snapshot()).toEqual(before);
+      expect(notify).not.toHaveBeenCalled();
+      expect(refused).toHaveBeenCalledTimes(1);
+      expect(refused.mock.calls[0][0].detail).toMatchObject({
+        reason: 'noTarget',
+        target: choice === 'override' ? liver : mask,
+        viewportId: b.id,
+        renderingEngineId: b.renderingEngineId,
+      });
+    } finally {
+      eventTarget.removeEventListener(Enums.Events.CHANGE_REFUSED, refused);
+      stop();
+    }
+  }
+);
+
+it('refuses a cross-viewport batch if a captured item has been unloaded', () => {
+  const item = length();
+  add();
+  right.configure({ scope: { exclude: [mask] } });
+  const saved = right.snapshot('effective');
+  unload(mask);
+  const before = right.snapshot();
+  const result = batch(() => {
+    item.display.forViewport(a).setVisible(false);
+    right.restore(saved);
+  });
+  expect(result).toEqual({ ok: false, reason: 'noTarget', target: mask });
+  expect(left.inspect({ annotationUID: uid }).visible).toBe(true);
+  expect(right.snapshot()).toEqual(before);
+});
+
+it('restores local exclusions on Undo only for the same item and presentation', () => {
+  const target = { annotationUID: uid };
+  length();
+  add();
+  left.configure({ scope: { exclude: [target, mask] } });
+  const remove = () =>
+    annotation.state.removeAnnotation(uid, { recordHistory: true });
+  remove();
+  expect(left.snapshot().scope.exclude).toEqual([mask]);
+  expect(history.undo()).toBe(true);
+  expect(left.inspect(target).eligible).toBe(false);
+  expect(right.inspect(target).eligible).toBe(true);
+  expect(left.snapshot().scope.exclude).toEqual([target, mask]);
+  expect(history.redo()).toBe(true);
+  left.configure({ scope: { exclude: [] } });
+  expect(history.undo()).toBe(true);
+  expect(left.inspect(target).eligible).toBe(true);
+  left.configure({ scope: { exclude: [target] } });
+  remove();
+  // An explicit clear while the only excluded target is detached still counts.
+  left.configure({ scope: { exclude: [] } });
+  history.undo();
+  expect(left.inspect(target).eligible).toBe(true);
+  left.configure({ scope: { exclude: [target] } });
+  remove();
+  length();
+  expect(left.inspect(target).eligible).toBe(true);
 });
 
 it.each(['Inside', 'Border'])(

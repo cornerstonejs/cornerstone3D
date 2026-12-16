@@ -855,6 +855,14 @@ function rewritePlanReadings(run: Run): void {
     const compared = comparedString(node);
 
     if (name === 'reason') {
+      const values = compared ? [compared.literal] : switchCaseStrings(node);
+      for (const literal of values) {
+        if (literal.text().slice(1, -1) !== 'sliceFirstOff') continue;
+        const quote = literal.text()[0];
+        if (run.edits.add(literal.replace(quote + 'texture3d' + quote))) {
+          noteRewritten(run, 'reason sliceFirstOff -> texture3d', literal);
+        }
+      }
       if (compared && GONE_REASONS.has(compared.value)) {
         run.handled.add(property.range().start.index);
         report(

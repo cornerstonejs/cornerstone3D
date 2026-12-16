@@ -21,7 +21,6 @@ import {
   SphereScissorsTool,
   BrushTool,
   Enums,
-  display,
   segmentation,
   utilities as toolUtilities,
   type Types,
@@ -119,6 +118,41 @@ async function mountMask(
 }
 
 describe('viewport display via the public API', () => {
+  test('captures the final display during ELEMENT_DISABLED without reopening the viewport', async () => {
+    const { view } = await setup();
+    const { viewport, renderingEngine } = ctx;
+    segmentation.get('mask').display.forViewport(viewport).setVisible(false);
+    const saved = view.snapshot();
+    const effective = view.snapshot('effective');
+    const results = [];
+    const errors = [];
+    const listener = () => {
+      try {
+        results.push(view.snapshot());
+        const closing = context.forViewport(viewport);
+        results.push(closing.snapshot('effective'));
+        closing.configure({ editing: false });
+      } catch (e) {
+        errors.push(e instanceof Error ? e.message : String(e));
+      }
+    };
+    eventTarget.addEventListener(CoreEnums.Events.ELEMENT_DISABLED, listener);
+    try {
+      renderingEngine.disableElement(viewport.id);
+    } finally {
+      eventTarget.removeEventListener(
+        CoreEnums.Events.ELEMENT_DISABLED,
+        listener
+      );
+    }
+    expect(results).toEqual([saved, effective]);
+    expect(errors).toEqual(['Viewport is not enabled']);
+    expect(() => view.snapshot()).toThrow('Viewport is not enabled');
+    expect(() => context.forViewport(viewport)).toThrow(
+      'Viewport is not enabled'
+    );
+  });
+
   for (const Tool of [
     CircleScissorsTool,
     RectangleScissorsTool,
@@ -186,6 +220,51 @@ describe('viewport display via the public API', () => {
       }
     );
   }
+
+  test('viewport shortcuts work inside a grid or dialog and respect nested controls', async () => {
+    await setup(false);
+    const { element } = ctx;
+    const container = document.createElement('div');
+    element.before(container);
+    container.append(element);
+    const control = document.createElement('div');
+    control.setAttribute('role', 'button');
+    const icon = document.createElement('span');
+    control.append(icon);
+    element.append(control);
+    const calls: string[] = [];
+    const unbind = hotkeys.bind(container, { x: () => calls.push('hotkey') });
+    const down = () => calls.push('down');
+    const up = () => calls.push('up');
+    element.addEventListener(Enums.Events.KEY_DOWN, down);
+    element.addEventListener(Enums.Events.KEY_UP, up);
+    const press = (target: HTMLElement) => {
+      for (const type of ['keydown', 'keyup']) {
+        target.dispatchEvent(
+          new KeyboardEvent(type, {
+            key: 'x',
+            code: 'KeyX',
+            bubbles: true,
+            cancelable: true,
+          })
+        );
+      }
+    };
+    try {
+      for (const role of ['grid', 'dialog']) {
+        container.setAttribute('role', role);
+        press(icon);
+        expect(calls).toEqual([]);
+        press(element);
+        expect(calls.splice(0)).toEqual(['down', 'hotkey', 'up']);
+      }
+    } finally {
+      unbind();
+      element.removeEventListener(Enums.Events.KEY_DOWN, down);
+      element.removeEventListener(Enums.Events.KEY_UP, up);
+      container.replaceWith(element);
+    }
+  });
 
   test('respects controls, literal plus, physical and logical bindings and declined actions', async () => {
     await setup(false);
@@ -326,7 +405,7 @@ describe('viewport display via the public API', () => {
   });
 
   test('refuses a locked hover silently, and a hover over another edit never consumes undo', async () => {
-    const { view, bytes } = await setup();
+    const { bytes } = await setup();
     const tool = (ctx.toolGroup as Types.IToolGroup).getToolInstance(
       'preview brush'
     ) as BrushTool;

@@ -64,6 +64,8 @@ and restrict the `mobile-devices` environment to the default branch with
 reviewers. Put `BROWSERSTACK_USERNAME` and `BROWSERSTACK_ACCESS_KEY`
 in that environment only. Verify the [Local binary](https://www.browserstack.com/docs/local-testing/binary-params)
 checksum against the approved binary before changing its pinned digest.
+The tunnel permits only the HTTP test server on `bs-local.com:39625`.
+Keep `--force-local` off because it overrides the `--only` restriction.
 Set `MOBILE_DEVICE_CHECKS=true` after those checks.
 
 ## Request a device run

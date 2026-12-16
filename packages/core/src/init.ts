@@ -262,11 +262,15 @@ function resolveAutoRenderBackend(
 }
 
 // A rendering engine can own multiple contexts. Slots and engine IDs are
-// reused, so identify each attachment by its own token until it detaches.
-const lostContexts = new Map<string, Set<symbol>>();
+// reused, so each attachment owns a distinct recovery callback until detach.
+type RetryContext = () => void;
+const lostContexts = new Map<string, Set<RetryContext>>();
 
 /** @internal */
-function recordLostContext(renderingEngineId: string, context: symbol): void {
+function recordLostContext(
+  renderingEngineId: string,
+  context: RetryContext
+): void {
   let contexts = lostContexts.get(renderingEngineId);
   if (contexts) {
     contexts.add(context);
@@ -280,7 +284,10 @@ function recordLostContext(renderingEngineId: string, context: symbol): void {
 }
 
 /** @internal */
-function clearLostContext(renderingEngineId: string, context: symbol): void {
+function clearLostContext(
+  renderingEngineId: string,
+  context: RetryContext
+): void {
   const contexts = lostContexts.get(renderingEngineId);
   if (contexts?.delete(context) && !contexts.size) {
     lostContexts.delete(renderingEngineId);
@@ -458,18 +465,18 @@ function hasVolumeTextureFailed(volumeId: string | undefined): boolean {
 }
 
 /**
- * Lets the GPU try again what failed on this page: forgets every 3D texture
- * that failed and a WebGL context that was lost and did not come back, and
- * runs the render path decision of the planar next viewports again, so a
- * layer that moved to the CPU for one of these reasons goes back to the GPU.
- * A successful WebGL restore clears that context automatically.
+ * Retries failed textures and asks each lost context to recover. An engine
+ * stays on Canvas while WebGL still reports a context loss. Restoring the
+ * last context automatically enables GPU rendering on that engine again.
  *
  * @experimental
  * @category Initialization
  */
 function retryGpu(): void {
   failedVolumeTextureIds.clear();
-  lostContexts.clear();
+  // Recovery can detach a window and change this map synchronously.
+  const retries = Array.from(lostContexts.values()).flatMap((set) => [...set]);
+  for (const retry of retries) retry();
   _updateRenderingPipelinesForAllViewports(isPlanarViewport);
 }
 

@@ -11,7 +11,6 @@ import {
   imageLoader as csImageLoader,
   metaData,
   utilities,
-  type IImage,
   type Types,
 } from '@cornerstonejs/core';
 
@@ -114,11 +113,11 @@ function fakeImageLoader(imageId: string) {
     width: columns,
     numberOfComponents: 1,
     scalarData: pixelData,
-  });
+  }) as Types.IVoxelManager<number>;
 
   fillVerticalBar(imageVoxelManager, rows, barStart, barWidth);
 
-  const image: IImage = {
+  const image = {
     rows,
     columns,
     width: columns,
@@ -140,7 +139,7 @@ function fakeImageLoader(imageId: string) {
     imageFrame: {
       photometricInterpretation: 'MONOCHROME2',
     },
-  };
+  } as Types.IImage;
 
   return {
     promise: Promise.resolve(image),

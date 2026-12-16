@@ -3,6 +3,7 @@ import {
   RAY_AXIS_TOLERANCE,
   SLAB_ENDPOINT_TOLERANCE,
 } from '../../utilities/slabSampling';
+import { NEAREST_VOXEL_TIE_EPSILON } from '../Viewports/Planar/planarCPUVolumeSamplingUtils';
 
 /**
  * vtk.js 38 uses the count of valid samples as its next ray offset. A ray
@@ -19,8 +20,34 @@ export function physicalSlabShader(fragment: string): string {
       'Unsupported vtk.js reslice shader: missing slab sampling loop'
     );
   }
-  const declarations = fragment
-    .slice(0, start)
+  // vtk emits one texture read per input, including when several inputs
+  // share a mapper. Only nearest inputs use the CPU tie rule. At a voxel
+  // face, pick the lower index and allow one float ULP in texture space.
+  const source = fragment.slice(0, start);
+  const sampler = 'vec4 rawSampleTexture(';
+  const read = /texture\(volumeTexture\[(\d+)\], tc\1\)/g;
+  if (!source.includes(sampler) || !source.match(read)) {
+    throw new Error('Unsupported vtk.js reslice shader: missing texture read');
+  }
+  const declarations = source
+    .replace(
+      read,
+      (_, i) => `slabSample(volumeTexture[${i}], tc${i}, ${1 << Number(i)})`
+    )
+    .replace(
+      sampler,
+      `
+    uniform int slabNearestMask;
+    vec4 slabSample(highp sampler3D image, vec3 tc, int bit) {
+      if ((slabNearestMask & bit) == 0) return texture(image, tc);
+      ivec3 size = textureSize(image, 0);
+      vec3 position = tc * vec3(size);
+      vec3 tolerance = max(vec3(${NEAREST_VOXEL_TIE_EPSILON}), abs(position) * 1.1920929e-7);
+      ivec3 index = ivec3(floor(position) - step(fract(position), tolerance));
+      return texelFetch(image, clamp(index, ivec3(0), size - 1), 0);
+    }
+    $&`
+    )
     .replace(
       'uniform float slabThickness;',
       'uniform float slabThickness;\nuniform vec4 slabValueOffset;'

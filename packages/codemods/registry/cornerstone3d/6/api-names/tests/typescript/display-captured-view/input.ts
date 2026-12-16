@@ -7,6 +7,8 @@ export function setup(viewport, context) {
   pane.setStyle({ collectionId }, style);
   pane.setVisible({ annotationUID }, compute());
   pane.setStyle({ segmentationId }, { color: getColor() });
+  pane.update({ editing: false });
+  pane.setStyle('Labelmap', { fillAlpha: 0.3 });
   return (viewport) => {
     pane.setVisible({ segmentationId }, true);
     item.display.forViewport(viewport).setVisible(true);

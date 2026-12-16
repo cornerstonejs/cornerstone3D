@@ -142,7 +142,6 @@ export function attachWebGLContextEvents(
     return () => undefined;
   }
 
-  const token = Symbol('WebGL context');
   const owner = canvas.ownerDocument ?? globalThis.document;
   let state: 'ready' | 'lost' | 'fallback' | 'restoring' = 'ready';
   let requested = false;
@@ -168,7 +167,7 @@ export function attachWebGLContextEvents(
       restoreTimer = undefined;
       if (hidden()) return;
       state = 'fallback';
-      recordLostContext(renderingEngineId, token);
+      recordLostContext(renderingEngineId, retry);
     }, WEBGL_CONTEXT_RESTORE_WAIT_MS);
   };
 
@@ -200,13 +199,27 @@ export function attachWebGLContextEvents(
     releaseLostContextResources(offscreenMultiRenderWindow);
     recheckCanvasCopy(canvas);
     state = 'ready';
-    clearLostContext(renderingEngineId, token);
+    clearLostContext(renderingEngineId, retry);
     triggerEvent(eventTarget, Events.WEBGL_CONTEXT_RESTORED, {
       renderingEngineId,
       contextIndex,
     });
     onContextRestored?.();
   };
+
+  function retry() {
+    if (state !== 'fallback' || hidden() || renderWindow.isDeleted()) return;
+    const gl = renderWindow.getContext?.();
+    if (gl?.isContextLost?.()) {
+      renderWindow.requestContextRestore?.();
+    } else if (gl) {
+      onRestored();
+    } else {
+      // A window without a live GL handle can recreate it on the next draw.
+      state = 'ready';
+      clearLostContext(renderingEngineId, retry);
+    }
+  }
 
   const onVisibilityChange = () => {
     if (hidden()) stopRestoreTimer();
@@ -220,7 +233,7 @@ export function attachWebGLContextEvents(
   return () => {
     stopRestoreTimer();
     owner?.removeEventListener('visibilitychange', onVisibilityChange);
-    clearLostContext(renderingEngineId, token);
+    clearLostContext(renderingEngineId, retry);
     canvas.removeEventListener('webglcontextlost', onLost);
     canvas.removeEventListener('webglcontextrestored', onRestored);
   };

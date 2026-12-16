@@ -1,16 +1,8 @@
 import { vec3 } from 'gl-matrix';
 import makeVolumeMetadata from './makeVolumeMetadata';
 import sortImageIdsAndGetSpacing from './sortImageIdsAndGetSpacing';
-import type {
-  ImageVolumeProps,
-  Mat3,
-  PixelDataTypedArrayString,
-  Point3,
-} from '../types';
-import getScalingParameters from './getScalingParameters';
-import { getScalingMode } from './getScalingMode';
-import { hasFloatScalingParameters } from './hasFloatScalingParameters';
-import { canRenderFloatTextures } from '../init';
+import type { ImageVolumeProps, Mat3, Point3 } from '../types';
+import { getVolumeDataType } from '../cache/volumeDataType';
 import * as metaData from '../metaData';
 import { MetadataModules } from '../enums';
 
@@ -91,7 +83,7 @@ function generateVolumePropsFromImageIds(
     dimensions,
     spacing,
     origin,
-    dataType: _determineDataType(sortedImageIds, volumeMetadata),
+    dataType: getVolumeDataType(sortedImageIds, volumeMetadata),
     direction,
     metadata: volumeMetadata,
     imageIds: sortedImageIds,
@@ -100,104 +92,6 @@ function generateVolumePropsFromImageIds(
     numberOfComponents:
       volumeMetadata.PhotometricInterpretation === 'RGB' ? 3 : 1,
   };
-}
-
-/**
- * The array type of a volume: the type that holds every value that the
- * series can hold, read from its metadata (bits allocated, bits stored,
- * pixel representation, and the scaling of every frame).
- * An image that a stack loaded before has the smallest type that holds its
- * own values (a 12 bit image whose values are all below 256 is a
- * `Uint8Array`), so its type says nothing of the other images of the series.
- * Unsigned 16 bit data with 8 bits stored, whose modality LUT keeps it below
- * 256, is a `Uint8Array`.
- *
- * @param imageIds - The image ids of the volume, sorted.
- * @param volumeMetadata - The metadata of the volume (`makeVolumeMetadata`).
- * @returns The array type of the volume.
- */
-function _determineDataType(
-  imageIds: string[],
-  volumeMetadata
-): PixelDataTypedArrayString {
-  const { BitsAllocated } = volumeMetadata;
-  switch (BitsAllocated) {
-    case 8:
-    case 16: {
-      const { min, max, fractional } = getSeriesRange(volumeMetadata, imageIds);
-      if (fractional) return 'Float32Array';
-      if (
-        (volumeMetadata.BitsStored ?? BitsAllocated) <= 8 &&
-        min >= 0 &&
-        max <= 255
-      ) {
-        return 'Uint8Array';
-      }
-      if (min >= 0 && max <= 65535) {
-        return 'Uint16Array';
-      }
-      if (min >= -32768 && max <= 32767) {
-        return 'Int16Array';
-      }
-      // Even an intercept alone can take a 16-bit stored value out of
-      // range. Narrowing it at volume assembly would wrap the pixel.
-      return 'Float32Array';
-    }
-
-    case 24:
-      return 'Uint8Array';
-
-    case 32:
-      return 'Float32Array';
-
-    case 64:
-      return 'Float64Array';
-
-    default:
-      throw new Error(
-        `Bits allocated of ${BitsAllocated} is not defined to generate scalarData for the volume.`
-      );
-  }
-}
-
-/**
- * Check every frame's metadata once. A single non-integral slope or
- * reversed range anywhere in the series can widen the whole volume.
- */
-function getSeriesRange(
-  { BitsAllocated, BitsStored, PixelRepresentation },
-  imageIds: string[]
-) {
-  const bits = BitsStored || BitsAllocated;
-  const signed = PixelRepresentation === 1;
-  const storedMin = signed ? -(2 ** (bits - 1)) : 0;
-  const storedMax = storedMin + 2 ** bits - 1;
-  let min = Infinity;
-  let max = -Infinity;
-  const allowFloat = canRenderFloatTextures();
-  for (const imageId of imageIds) {
-    const params = getScalingParameters(imageId);
-    if (hasFloatScalingParameters(params)) {
-      if (allowFloat) return { fractional: true, min, max };
-      // The worker returns this frame unscaled without float rendering.
-      min = Math.min(min, storedMin);
-      max = Math.max(max, storedMax);
-      continue;
-    }
-    const mode = getScalingMode(params);
-    const factor = mode === 'PT_SUV' ? params.suvbw : 1;
-    const slope =
-      mode === 'RTDOSE'
-        ? params.doseGridScaling
-        : (params.rescaleSlope ?? 1) * factor;
-    const intercept =
-      mode === 'RTDOSE' ? 0 : (params.rescaleIntercept ?? 0) * factor;
-    const a = storedMin * slope + intercept;
-    const b = storedMax * slope + intercept;
-    min = Math.min(min, a, b);
-    max = Math.max(max, a, b);
-  }
-  return { min, max, fractional: false };
 }
 
 export { generateVolumePropsFromImageIds, getVolumeGeometryFromImageIds };

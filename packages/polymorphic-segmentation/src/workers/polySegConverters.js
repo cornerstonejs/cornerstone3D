@@ -34,6 +34,9 @@ async function withPolySeg(updateProgress, convert) {
   const pending = (polySegPromise ??= loadPolySeg());
   try {
     const module = await pending;
+    // Another waiter may have invalidated this instance after the shared
+    // load resolved. Only retry a conversion that has not started yet.
+    if (pending !== polySegPromise) return withPolySeg(updateProgress, convert);
     // Native conversions are synchronous. Don't retain the first Comlink
     // callback or send later jobs' progress to another task.
     module.updateProgress = updateProgress;

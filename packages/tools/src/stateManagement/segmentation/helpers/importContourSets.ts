@@ -10,7 +10,8 @@ import { vec3 } from 'gl-matrix';
 import type { Annotation } from '../../../types/AnnotationTypes';
 import type { Segmentation } from '../../../types/SegmentationStateTypes';
 import getNormal3 from '../../../utilities/math/polyline/getNormal3';
-import { createContourRegions } from '../../../utilities/contours/createContourRegions';
+import { combineCoplanarContours } from './combineCoplanarContours';
+import { contourPlane } from '../../../utilities/contourSegmentation/contourPlanes';
 import { registerAnnotation } from '../../annotationStore';
 import { getEntry } from '../../records';
 
@@ -159,9 +160,73 @@ export function prepareContourSets(mask: Segmentation): Annotation[] {
       });
     }
   }
-  for (const rings of xor.values())
-    records.push(...createContourRegions(rings));
+  for (const rings of xor.values()) {
+    for (const group of xorPlanes(rings)) {
+      records.push(...combineCoplanarContours(group, 'xor'));
+    }
+  }
   return records;
+}
+
+// RT coordinates rounded to hundredths of a millimetre give a small ring a
+// noisier normal than its enclosing contour. Test all vertices against one
+// measured plane. Keep this tolerance local to import, away from mesh cuts
+// and edits where a small gap can be intentional.
+const RT_PLANE_TOLERANCE_MM = 0.01;
+
+function xorPlanes(rings: Annotation[]) {
+  const bySource = new Map<string, Annotation[]>();
+  for (const ring of rings) {
+    const { referencedImageId, dimensionGroupNumber } = ring.metadata;
+    const key = JSON.stringify([referencedImageId, dimensionGroupNumber]);
+    if (!bySource.has(key)) bySource.set(key, []);
+    bySource.get(key).push(ring);
+  }
+  const result: Annotation[][] = [];
+  for (const source of bySource.values()) {
+    const planes: {
+      plane: ReturnType<typeof contourPlane>;
+      rings: Annotation[];
+    }[] = [];
+    const ordered = source
+      .map((ring) => {
+        const points = ring.data.contour.polyline;
+        const extent = points.reduce(
+          (max, p) => Math.max(max, vec3.squaredDistance(points[0], p)),
+          0
+        );
+        return { ring, points, extent };
+      })
+      .sort((a, b) => b.extent - a.extent);
+    for (const { ring, points } of ordered) {
+      const normal = ring.metadata.viewPlaneNormal;
+      const fits = (plane: ReturnType<typeof contourPlane>) =>
+        points.every((p) => plane.distanceToPlane(p) <= RT_PLANE_TOLERANCE_MM);
+      const match =
+        normal &&
+        planes.find(
+          ({ plane, rings }) =>
+            Math.abs(vec3.dot(normal, rings[0].metadata.viewPlaneNormal)) >
+              0.9999 && fits(plane)
+        );
+      if (match) {
+        match.rings.push(ring);
+        continue;
+      }
+      const plane = contourPlane(ring);
+      if (!plane || !fits(plane))
+        throw new Error('Expected coplanar contour points');
+      if (points.some((p) => plane.distanceToPlane(p) > 0.001)) {
+        ring.data.contour.polyline = points.map((p) =>
+          plane.world(plane.project(p))
+        );
+      }
+      const group = [ring];
+      planes.push({ plane, rings: group });
+      result.push(group);
+    }
+  }
+  return result;
 }
 
 /** Part of initial registration, including when the supplied mask is read-only. */

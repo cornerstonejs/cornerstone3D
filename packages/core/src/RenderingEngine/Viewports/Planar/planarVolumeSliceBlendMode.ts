@@ -22,7 +22,7 @@ export function mapBlendModeToSlabType(
 }
 
 export function resolveSlabThickness(slabThickness?: number): number {
-  if (slabThickness === undefined) return 0;
+  if (slabThickness == null) return 0;
   if (!Number.isFinite(slabThickness) || slabThickness < 0) {
     throw new RangeError(
       'slabThickness must be a finite non-negative distance in mm'

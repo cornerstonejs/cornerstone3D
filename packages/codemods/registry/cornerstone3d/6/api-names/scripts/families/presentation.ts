@@ -2,7 +2,10 @@ import {
   bindsAt,
   declarationNodeOf,
   isShadowedAt,
+  isStableBinding,
+  keptValue,
   PackageImports,
+  referencesOf,
   stableBinding,
   viewportEvidence,
 } from '../lib.ts';
@@ -220,6 +223,41 @@ function paneOptions(settings: Node) {
   });
 }
 
+// Follow a direct result or a stable local binding. A service return or
+// reassignment requires a reader who knows where the object goes next.
+function usesOfResult(call: Node) {
+  const value = keptValue(call);
+  const holder = value.parent();
+  const name =
+    holder?.kind() === 'variable_declarator' &&
+    holder.field('value')?.id() === value.id() &&
+    holder.field('name');
+  return name && name.kind() === 'identifier' && isStableBinding(name)
+    ? referencesOf(name)
+    : [value];
+}
+
+function memberOf(ref: Node) {
+  const object = keptValue(ref);
+  const access = object.parent();
+  return access?.field('object')?.id() === object.id() ? access : undefined;
+}
+
+function editsSnapshot(call: Node) {
+  return usesOfResult(call).some((ref) => {
+    let access = memberOf(ref);
+    if (!access) return false;
+    while (memberOf(access)) access = memberOf(access);
+    const parent = access.parent();
+    return (
+      parent?.field('left')?.id() === access.id() &&
+      ['assignment_expression', 'augmented_assignment_expression'].includes(
+        parent.kind()
+      )
+    );
+  });
+}
+
 function paneSnapshot(run: Run, settings: Node) {
   const call =
     settings.kind() === 'identifier' ? constValue(settings) : settings;
@@ -228,12 +266,19 @@ function paneSnapshot(run: Run, settings: Node) {
   const view = fn?.field('object');
   return (
     fn?.field('property')?.text() === 'snapshot' &&
+    !editsSnapshot(call) &&
     !!view &&
     !!localView(run, view)
   );
 }
 
-function rewriteControl(run: Run, call: Node, method: string, shared: boolean) {
+function rewriteControl(
+  run: Run,
+  call: Node,
+  method: string,
+  shared: boolean,
+  schedule: (apply: () => void) => void
+) {
   const property = call.field('function')?.field('property');
   if (!property) return;
   const [arg, ...rest] = argumentsOf(call);
@@ -241,12 +286,16 @@ function rewriteControl(run: Run, call: Node, method: string, shared: boolean) {
     if (
       !rest.length &&
       arg?.kind() === 'string' &&
-      /^['"]measurement['"]$/.test(arg.text()) &&
-      run.edits.add(
-        arg.replace(arg.text().replace('measurement', 'annotation'))
-      )
+      /^['"]measurement['"]$/.test(arg.text())
     ) {
-      noteRewritten(run, 'list', arg);
+      schedule(() => {
+        if (
+          run.edits.add(
+            arg.replace(arg.text().replace('measurement', 'annotation'))
+          )
+        )
+          noteRewritten(run, 'list', arg);
+      });
     }
     return;
   }
@@ -263,10 +312,12 @@ function rewriteControl(run: Run, call: Node, method: string, shared: boolean) {
     if (
       !rest.length &&
       /^['"]overrides['"]$/.test(arg?.text() ?? '') &&
-      !risky(call) &&
-      run.edits.add(call.field('arguments').replace('()'))
+      !risky(call)
     ) {
-      noteRewritten(run, 'snapshot', arg);
+      schedule(() => {
+        if (run.edits.add(call.field('arguments').replace('()')))
+          noteRewritten(run, 'snapshot', arg);
+      });
     }
     return;
   }
@@ -275,9 +326,13 @@ function rewriteControl(run: Run, call: Node, method: string, shared: boolean) {
     report(run, 'manual', method + ': ' + settingsNote, property);
     return;
   }
-  if (
-    run.edits.add(property.replace(method === 'set' ? 'restore' : 'configure'))
-  ) {
+  schedule(() => {
+    if (
+      !run.edits.add(
+        property.replace(method === 'set' ? 'restore' : 'configure')
+      )
+    )
+      return;
     noteRewritten(run, method, property);
     if (snapshot)
       report(
@@ -286,7 +341,7 @@ function rewriteControl(run: Run, call: Node, method: string, shared: boolean) {
         'restore: verify any overrides changed after snapshot and preserve the snapshot identities',
         property
       );
-  }
+  });
 }
 
 // A preview belongs to a mask. Resolve the pane's current session at the
@@ -343,6 +398,93 @@ function rewritePreview(
   }
 }
 
+function rewriteViewRead(run: Run, method: string, result: Node) {
+  for (const use of usesOfResult(result)) {
+    const read = memberOf(use);
+    const field = read?.field('property');
+    if (!field || run.edits.covers(field)) continue;
+    if (method === 'snapshot' && field.text() === 'representation') {
+      if (run.edits.add(field.replace('defaultRepresentation')))
+        noteRewritten(run, 'snapshot.representation', field);
+      continue;
+    }
+    if (method !== 'inspect' || field.text() !== 'mode') continue;
+    const comparison = read.parent();
+    if (
+      comparison?.kind() !== 'binary_expression' ||
+      !/^(===|!==|==|!=)$/.test(comparison.field('operator')?.text() ?? '') ||
+      read.children().some((node) => node.kind() === 'optional_chain')
+    )
+      continue;
+    const other =
+      comparison.field('left')?.id() === read.id()
+        ? comparison.field('right')
+        : comparison.field('left');
+    if (
+      other?.kind() === 'string' &&
+      /^['"]hidden['"]$/.test(other.text()) &&
+      !isShadowedAt(run.rootNode, 'undefined', other) &&
+      run.edits.add(other.replace('undefined'))
+    )
+      noteRewritten(run, 'inspect.mode', other);
+  }
+}
+
+// A wrapper returning the old view can hide appearance calls in another
+// file. Change the receiver and its controls only if all uses can migrate.
+function planView(run: Run, call: Node, pending: Map<number, () => void>) {
+  const changes: Array<() => void> = [];
+  for (const ref of usesOfResult(call)) {
+    if (run.edits.covers(ref)) continue;
+    const access = memberOf(ref);
+    const property = access?.field('property');
+    if (!property) {
+      report(
+        run,
+        'manual',
+        'display.forViewport: ' +
+          contextNote +
+          '. Check callers of this saved or returned view',
+        call
+      );
+      return;
+    }
+    const method = property.text();
+    const result = access.parent();
+    if (
+      (method === 'snapshot' || method === 'inspect') &&
+      result?.field('function')?.id() === access.id()
+    ) {
+      if (method === 'snapshot' && editsSnapshot(result)) {
+        report(
+          run,
+          'manual',
+          'snapshot: Review writes to the saved settings before migrating both snapshot and restore. Preserve item identities',
+          property
+        );
+        return;
+      }
+      changes.push(() => rewriteViewRead(run, method, result));
+    }
+    if (run.edits.covers(property)) continue;
+    const edit = pending.get(property.id());
+    if (edit) {
+      changes.push(edit);
+      continue;
+    }
+    if (methods.has(method) || ['set', 'update', 'preview'].includes(method)) {
+      // Unsafe calls already carry their own manual diagnostic.
+      if (
+        method !== 'preview' &&
+        access.parent()?.field('function')?.id() !== access.id()
+      )
+        report(run, 'manual', method + ': ' + contextNote, property);
+      return;
+    }
+  }
+  return changes;
+}
+
 /** Consume the tools export, never an item's .display or an unrelated view.
  * Work from the outside in so a whole expression wins over an inner call. */
 export function rewritePresentation(
@@ -351,6 +493,8 @@ export function rewritePresentation(
   imports: PackageImports
 ) {
   const consumed = new Set<number>();
+  const views: Node[] = [];
+  const pending = new Map<number, () => void>();
   rewritePreview(run, imports, consumed);
   for (const call of calls) {
     if (run.edits.covers(call)) continue;
@@ -371,18 +515,26 @@ export function rewritePresentation(
         report(run, 'manual', contextNote, fn);
         continue;
       }
-      if (run.edits.add(fn.replace(use('context') + '.forViewport'))) {
-        consumed.add(source.range().start.index);
-        noteRewritten(run, 'display.forViewport', fn);
-      }
+      views.push(call);
       continue;
     }
     if (!source || !(methods.has(method) || viewControls.has(method))) continue;
     const shared = pathOf(source, tools) === 'display';
     const local = !shared && localView(run, source);
     if (!shared && !local) continue;
+    // Renaming a control or a default style requires a migrated receiver.
+    // Item operations replace the entire call and can stand on their own.
+    const schedule = (apply: () => void) => {
+      if (
+        !local ||
+        source.kind() !== 'identifier' ||
+        pathOf(local.call.field('function'), tools) !== 'display.forViewport'
+      )
+        return apply();
+      pending.set(fn.field('property').id(), apply);
+    };
     if (viewControls.has(method)) {
-      rewriteControl(run, call, method, shared);
+      rewriteControl(run, call, method, shared, schedule);
       continue;
     }
     const args = argumentsOf(call);
@@ -393,11 +545,13 @@ export function rewritePresentation(
             ? source.text()
             : use('context') + '.forViewport(' + viewport + ')'
       : undefined;
-    let result: Replacement | undefined;
-    if (!risky(call) && (shared || viewport)) {
-      result = objectOperation(use, viewport || undefined, method, args);
-      result ??= defaultOperation(use, view, method, args);
-    }
+    const safe = !risky(call) && (shared || viewport);
+    const itemEdit = safe
+      ? objectOperation(use, viewport || undefined, method, args)
+      : undefined;
+    const result =
+      itemEdit ??
+      (safe ? defaultOperation(use, view, method, args) : undefined);
     if (!result) {
       const hint = /toolGroupId|collectionId/.test(args[0]?.text() ?? '')
         ? defaults
@@ -410,11 +564,26 @@ export function rewritePresentation(
       result.text.includes('?.display') &&
       call.parent()?.kind() !== 'expression_statement';
     const text = needsResult ? '(' + result.text + ' ?? false)' : result.text;
-    if (run.edits.add(call.replace(text))) {
+    const apply = () => {
+      if (!run.edits.add(call.replace(text))) return;
       consumed.add(source.range().start.index);
       noteRewritten(run, method, call);
       if (result.review)
         report(run, 'review', method + ': ' + result.review, call);
+    };
+    if (itemEdit) apply();
+    else schedule(apply);
+  }
+  for (const call of views) {
+    const fn = call.field('function');
+    if (!fn || run.edits.covers(fn)) continue;
+    const edits = planView(run, call, pending);
+    if (!edits) continue;
+    const context = imports.ensure('context', { at: call });
+    if (run.edits.add(fn.replace(context + '.forViewport'))) {
+      consumed.add(fn.field('object').range().start.index);
+      noteRewritten(run, 'display.forViewport', fn);
+      edits.forEach((apply) => apply());
     }
   }
   // Keep the import when policy, scope or an unconverted call still needs it.

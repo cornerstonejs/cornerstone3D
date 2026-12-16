@@ -1193,6 +1193,41 @@ describe('a WebGL context that is lost', () => {
     retryGpu();
 
     expect(decide()).toEqual([PlanarRenderModeId.VTK_CPU_SLICE, undefined]);
+    canvas.dispatchEvent(new Event('webglcontextlost'));
+    jest.advanceTimersByTime(WEBGL_CONTEXT_RESTORE_WAIT_MS);
+    expect(hasLostContext('lost-engine')).toBe(true);
+  });
+
+  it('keeps an actually lost context on Canvas when a retry happens before recovery', () => {
+    const requestContextRestore = jest.fn();
+    let lost = true;
+    const second = document.createElement('canvas');
+    const remove = attachWebGLContextEvents(
+      {
+        getOpenGLRenderWindow: () => ({
+          getCanvas: () => second,
+          isDeleted: () => false,
+          getInitialized: () => false,
+          getContext: () => ({ isContextLost: () => lost }),
+          requestContextRestore,
+        }),
+      },
+      'lost-engine',
+      1
+    );
+    try {
+      for (const c of [canvas, second])
+        c.dispatchEvent(new Event('webglcontextlost'));
+      jest.advanceTimersByTime(WEBGL_CONTEXT_RESTORE_WAIT_MS);
+      retryGpu();
+      expect(hasLostContext('lost-engine')).toBe(true);
+      expect(requestContextRestore).toHaveBeenCalledTimes(2);
+      lost = false;
+      second.dispatchEvent(new Event('webglcontextrestored'));
+      expect(hasLostContext('lost-engine')).toBe(false);
+    } finally {
+      remove();
+    }
   });
 
   it('recovers a late restore and isolates the lost engine even with 3D textures', () => {

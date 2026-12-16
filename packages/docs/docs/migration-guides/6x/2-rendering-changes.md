@@ -188,9 +188,10 @@ leave the canvas. Against the legacy volume viewport:
 - The tool sets no blend mode. Set `blendMode` in the appearance of each
   display set, for example `Enums.BlendModes.MAXIMUM_INTENSITY_BLEND` for a
   MIP slab. The configuration `slabThicknessBlendMode` is gone.
-- A slab handle writes the number that the legacy tool gave
-  `setSlabThickness`, and the slab on the screen is the same (see
-  [Slabs and scrolling](#slabs-and-scrolling)).
+- The handles mark the two faces of the slab. A 10 mm slab reaches 5 mm
+  on either side of the plane. Check saved widths against the intended
+  physical depth when migrating from the legacy volume renderer.
+  See [Slabs and scrolling](#slabs-and-scrolling).
 - By default every display set of the viewport gets the slab, as every volume
   did. `filterActorUIDsToSetSlabThickness` limits it to the display sets it
   names, by display set id or by volume id.
@@ -445,10 +446,11 @@ const [layer] = viewport.getRenderPlan();
 
 - **Configure the two limits together.** `rendering.planar.cpuSlab` has
   `maxThicknessMm` (default 10) and `maxVoxelSamples` (default 25 million).
-  Estimate work for each principal plane by multiplying its pixel count
-  by the number of samples through the slab. Use the largest estimate
-  so rotating a view does not force a texture change. Above this budget
-  the render plan can report `reason: 'slabWork'`. To prefer a 3D
+  The renderer estimates the number of samples for each principal plane
+  and keeps the largest estimate. For an oblique cut it also checks the
+  sampling step along the ray and the larger of the native and screen
+  grids. Rotating or resizing a view can put the slab over budget. In that
+  case the render plan can report `reason: 'slabWork'`. To prefer a 3D
   texture for every projection and a 2D texture for single planes, set
   `maxThicknessMm` to zero.
 
@@ -480,7 +482,8 @@ const [layer] = viewport.getRenderPlan();
   plane the fastest moving index advances at most one eighth of a voxel
   between samples. This keeps thin bright structures in the projection
   even with anisotropic spacing or tilt. Keep a sub-voxel slab on the
-  central plane. Clip work to the data. A sample outside the volume does
+  central plane. With nearest interpolation, an exact tie between two
+  voxel centres goes to the lower index. A sample outside the volume does
   not shift the remaining positions. The step used for scrolling is a
   separate setting.
 - **Check saved widths.** Negative, infinite and NaN thicknesses raise
@@ -503,7 +506,9 @@ const [layer] = viewport.getRenderPlan();
   handle from 2 mm to 20 mm and back draws every step, mounts the 3D texture
   once, and frees it when the drag ends under the threshold.
 - With `textureMode: '3d'` the renderer can use the 3D texture even for
-  a thin slab. With `textureMode: '2d'` it computes the projection before
+  a thin slab. In code that checks the render plan, replace the old
+  reason `'sliceFirstOff'` with `'texture3d'`. Check `reslice` for the
+  actual sampling path. With `textureMode: '2d'` it computes the projection before
   upload. Without WebGL, or where the 3D path would lose precision or
   exceed the device limit, the layer can use CPU sampling.
 - **A 4D volume:** the slab is of the dimension group that the viewport
@@ -559,35 +564,18 @@ const [layer] = viewport.getRenderPlan();
   stack mode and in volume mode. The legacy volume viewport ignored `loop`.
   `StackScrollTool` passes its `loop` configuration on, so a tool that is set
   to loop wraps a volume too.
-- **A volume too deep for a 3D texture draws its slabs on the CPU.** A
-  volume with more slices, rows or columns than the largest 3D texture of the
-  device (`max3DTextureSize`, 2048 on many GPUs) cannot be drawn by the GPU
-  volume path, so the CPU cuts its slabs too: the layer of the render plan has
-  `reslice: 'gather'` or `'resample'`, its `slab`, and
-  `reason: 'textureSize'` (`'textureFailed'` after its 3D
-  texture failed on the page). With no GPU picture to match, such a slab, on
-  the GPU backend and on the CPU backend, takes one sample per voxel along
-  the view normal, on the voxel centres, as far as the slab of the GPU volume
-  path reaches (about the thickness on each side, as above). The GPU volume
-  path takes its samples half the smallest voxel spacing apart in every
-  direction, so a sagittal slab of a CT with 0.3 mm slices and 1 mm pixels
-  takes about three times fewer samples. A nearest maximum or minimum is the
-  same as on the GPU; a linear maximum keeps each voxel peak, which the GPU
-  samples between two voxels can miss by a part of its neighbour. This holds
-  also where the spacing along the normal is the smallest spacing (one pair
-  of samples fewer, and the samples on voxel centres; the betas kept the
-  positions of the GPU volume path there). A slab over
-  `rendering.planar.cpuSlab.maxThicknessMm` of a layer that fits a 3D texture
-  and that the device cannot draw exactly keeps the positions of the GPU
-  volume path, as does every slab of the CPU backend of a volume that fits a
-  3D texture. While a large slab is sampled
-  in steps, a coarse slab of the plane shows at once in place of the plain
-  slice. A slab that needs more than 200 million voxel samples shows a
-  coarser slab within that limit (one sample per voxel along the normal,
-  then a coarser grid of pixels), and its layer keeps
-  `reason: 'slabTooLarge'`, so an application can tell that the picture is
-  not the exact slab. `utilities.sampleVolumeSlice` takes the even step as
-  `slab.sampleSpacing`.
+- **A volume too large for a 3D texture draws its slabs on the CPU.**
+  Check the layer's `reason` in `viewport.getRenderPlan()`. The value
+  `'textureSize'` means a dimension exceeds the device limit.
+  `'textureFailed'` means the 3D texture failed, and `'floatFilter'`
+  means the device cannot filter the required floating-point texture.
+  The CPU samples the same physical depth in each case, even if WebGL
+  draws the resulting 2D image.
+- **Large slabs can use a coarser grid.** While the renderer computes a
+  large slab it can display a lower-resolution projection. If the CPU
+  would need more than 200 million voxel samples, it reduces the number
+  of pixels in the plane and reports `reason: 'slabTooLarge'`. The
+  depth and the spacing between samples along each ray stay the same.
 
   ```ts
   viewport.setDisplaySetAppearance(displaySetId, {

@@ -15,7 +15,7 @@ import {
   TOUCH_TAP_MAX_CANVAS_DISTANCE,
   TOUCH_TAP_TOLERANCE_MS,
 } from '../../utilities/touch/constants';
-import measurementTargetFilters from './measurementTargetFilters';
+import { released } from '../../display/lifetime';
 import {
   applyViewportFraming,
   getViewportFraming,
@@ -769,56 +769,52 @@ abstract class BaseTool {
    * projection service does not know.
    */
   public static createZoomPanMemo(viewport) {
+    if (released(viewport)) return;
     const zoomPan = getViewportZoomPan(viewport);
-
-    if (zoomPan) {
-      const state = { pan: zoomPan.pan, zoom: zoomPan.zoom };
-      const zoomPanMemo = {
-        restoreMemo: () => {
-          const { pan, zoom } = getViewportZoomPan(viewport);
-
-          applyViewportFraming(viewport, state);
-          viewport.render?.();
-          state.pan = pan;
-          state.zoom = zoom;
-        },
-      };
-
-      DefaultHistoryMemo.push(zoomPanMemo);
-
-      return zoomPanMemo;
-    }
-
     if (
-      getViewportFraming(viewport) ||
-      !viewportHasPan(viewport) ||
-      !viewportHasZoom(viewport)
+      !zoomPan &&
+      (getViewportFraming(viewport) ||
+        !viewportHasPan(viewport) ||
+        !viewportHasZoom(viewport))
     ) {
       return;
     }
 
-    // TODO - move this to view callback as a utility
-    const state = {
-      pan: viewport.getPan(),
-      zoom: viewport.getZoom(),
+    const state = zoomPan
+      ? { pan: zoomPan.pan, zoom: zoomPan.zoom }
+      : { pan: viewport.getPan(), zoom: viewport.getZoom() };
+    const owner = new WeakRef(viewport);
+    const current = () => {
+      const live = owner.deref();
+      return released(live) ? undefined : live;
     };
     const zoomPanMemo = {
       restoreMemo: () => {
-        const currentPan = viewport.getPan();
-        const currentZoom = viewport.getZoom();
-        const renderableViewport = viewport as typeof viewport & {
-          render?: () => void;
-        };
-        viewport.setZoom(state.zoom);
-        viewport.setPan(state.pan);
-        if (typeof renderableViewport.render === 'function') {
-          renderableViewport.render();
+        const target = current();
+        if (!target) return;
+        const values = zoomPan
+          ? getViewportZoomPan(target)
+          : { pan: target.getPan(), zoom: target.getZoom() };
+        if (!values) return;
+        if (zoomPan) {
+          applyViewportFraming(target, state);
+        } else {
+          target.setZoom(state.zoom);
+          target.setPan(state.pan);
         }
-        state.pan = currentPan;
-        state.zoom = currentZoom;
+        target.render?.();
+        state.pan = values.pan;
+        state.zoom = values.zoom;
       },
     };
-    DefaultHistoryMemo.push(zoomPanMemo);
+    DefaultHistoryMemo.push({
+      ...zoomPanMemo,
+      canRestore: () => {
+        const live = current();
+        if (!live) return 'retired';
+        return !zoomPan || !!getViewportZoomPan(live);
+      },
+    });
     return zoomPanMemo;
   }
 

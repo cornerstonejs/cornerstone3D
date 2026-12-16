@@ -42,6 +42,7 @@ import type {
   AnnotationDisplayStyle,
   StyleByRepresentation,
   DisplayTarget,
+  FindingTarget,
   ScopeKind,
   DisplaySnapshot,
   DisplayScope,
@@ -141,13 +142,25 @@ function eachStore(fn: (store: Settings) => void) {
 
 // Undo can bring back the original item and its eyes. A new object reusing
 // the same ID has no access to this weakly held presentation.
-const removed = new WeakMap<Entry, WeakMap<Settings, TargetSettings>>();
+// An app can replace the exclusion list while a deletion is undoable.
+// Undo must not reinsert a row into that new presentation.
+const exclusionVersions = new WeakMap<Settings, number>();
+type RemovedPresentation = {
+  override?: TargetSettings;
+  exclusion?: { index: number; target: FindingTarget; version?: number };
+};
+const removed = new WeakMap<Entry, WeakMap<Settings, RemovedPresentation>>();
 onAttach((entry) => {
   const saved = removed.get(entry);
   if (!saved) return;
   eachStore((store) => {
-    const override = saved.get(store);
+    const { override, exclusion } = saved.get(store) ?? {};
     if (override) store.overrides.set(entry.key, override);
+    if (exclusion && exclusion.version === exclusionVersions.get(store)) {
+      const targets = [...(store.scope.exclude ?? [])];
+      targets.splice(exclusion.index, 0, exclusion.target);
+      store.scope.exclude = targets;
+    }
   });
   removed.delete(entry);
 });
@@ -155,15 +168,28 @@ onAttach((entry) => {
 onDetach((entry, remember) => {
   highlights.delete(entry);
   const { key, target } = entry;
-  const saved = remember && new WeakMap<Settings, TargetSettings>();
+  const saved = remember && new WeakMap<Settings, RemovedPresentation>();
   if (saved) removed.set(entry, saved);
   eachStore((store) => {
-    if (saved && store.overrides.has(key))
-      saved.set(store, store.overrides.get(key));
+    const override = store.overrides.get(key);
     store.overrides.delete(key);
     const excluded = store.scope?.exclude;
-    if (excluded?.some((item) => targetKey(item) === key)) {
-      const remaining = excluded.filter((item) => targetKey(item) !== key);
+    const index = excluded?.findIndex((item) => targetKey(item) === key) ?? -1;
+    if (saved && (override || index >= 0)) {
+      saved.set(store, {
+        override,
+        exclusion:
+          index < 0
+            ? undefined
+            : {
+                index,
+                target: excluded[index],
+                version: exclusionVersions.get(store),
+              },
+      });
+    }
+    if (index >= 0) {
+      const remaining = excluded.filter((_, i) => i !== index);
       if (remaining.length) store.scope.exclude = remaining;
       else delete store.scope.exclude;
     }
@@ -239,6 +265,7 @@ export function destination(viewport?: Viewport): string | undefined {
 export function scopeFor(viewport: Viewport, kind: ScopeKind) {
   return (locals.get(viewport)?.scope ?? initialScope)[kind];
 }
+
 // Resolve an immutable exclusion list once. No record lookups on the
 // normal render path and no per-item subscriptions.
 const excludedKeys = new WeakMap<
@@ -688,10 +715,16 @@ function lifetime(entry: Entry) {
   if (!id) lifetimes.set(entry, (id = utilities.uuidv4()));
   return id;
 }
-function matchesIdentity(snapshot: DisplaySnapshot, target: DisplayTarget) {
-  if (!snapshot.identities) return true;
-  const entry = getEntry(target);
-  return !!entry && snapshot.identities[entry.key] === lifetime(entry);
+
+/** Save and validate the same item references. Tool defaults have no lifetime. */
+function* snapshotTargets(data: Patch): Iterable<DisplayTarget> {
+  yield* data.scope?.exclude ?? [];
+  if (data.activeSegmentationId) {
+    yield { segmentationId: data.activeSegmentationId };
+  }
+  for (const { target } of data.overrides ?? []) {
+    if (!('toolName' in target)) yield target;
+  }
 }
 
 type Command = {
@@ -786,13 +819,6 @@ function planSettings(viewport: Viewport, commands: readonly Command[]) {
         action === 'restore' ? [...fields, 'identities'] : options
       );
       applyOptions(next, input);
-      if (action === 'restore' && next.scope?.exclude && input.identities) {
-        const live = next.scope.exclude.filter((target) =>
-          matchesIdentity(input as DisplaySnapshot, target)
-        );
-        if (live.length) next.scope.exclude = live;
-        else delete next.scope.exclude;
-      }
       if (
         clearSelection ||
         // A removed row cannot keep a dormant brush target. Opening the
@@ -802,12 +828,7 @@ function planSettings(viewport: Viewport, commands: readonly Command[]) {
             (target) =>
               target.segmentationId === next.activeSegmentationId &&
               target.segmentIndex === undefined
-          )) ||
-        (action === 'restore' &&
-          input.activeSegmentationId &&
-          !matchesIdentity(input as DisplaySnapshot, {
-            segmentationId: input.activeSegmentationId,
-          }))
+          ))
       ) {
         delete next.activeSegmentationId;
       }
@@ -851,15 +872,7 @@ function planSettings(viewport: Viewport, commands: readonly Command[]) {
     if (input.overrides !== undefined) {
       if (!Array.isArray(input.overrides))
         throw new Error('Expected a list of target settings');
-      for (const change of input.overrides) {
-        if (
-          action === 'restore' &&
-          !('toolName' in change.target) &&
-          !matchesIdentity(input as DisplaySnapshot, change.target)
-        )
-          continue;
-        patch(change);
-      }
+      for (const change of input.overrides) patch(change);
     }
   }
   const changes = [...touched].filter(
@@ -900,13 +913,24 @@ function planSettings(viewport: Viewport, commands: readonly Command[]) {
 function prepareSettings(commands: readonly Command[]): Prepared {
   const byViewport = new Map<Viewport, Command[]>();
   for (const command of commands) {
-    const { viewport, owner } = command;
+    const { viewport, owner, input } = command;
     if (owner && !isCurrent(owner))
       return { ok: false, reason: 'noTarget', target: owner.target };
-    const id = command.input.activeSegmentationId;
+    const id = input.activeSegmentationId;
     if (command.action === 'configure' && id && !segmentationEntry(id))
       return { ok: false, reason: 'noTarget', target: { segmentationId: id } };
     if (viewport && released(viewport)) return { ok: false, reason: 'view' };
+    // Refuse before planning any pane. A partial restore could silently
+    // replace the current presentation while losing its edit target.
+    if (command.action === 'restore' && input.identities) {
+      for (const target of snapshotTargets(input)) {
+        const entry = getEntry(target);
+        const expected = entry && input.identities[entry.key];
+        if (!expected || lifetimes.get(entry) !== expected) {
+          return { ok: false, reason: 'noTarget', target, viewport };
+        }
+      }
+    }
     const list = byViewport.get(viewport) ?? [];
     list.push(command);
     byViewport.set(viewport, list);
@@ -917,6 +941,12 @@ function prepareSettings(commands: readonly Command[]): Prepared {
   return {
     ok: true,
     commit() {
+      for (const { action, viewport, input } of commands) {
+        if (action === 'restore' || input.scope?.exclude !== undefined) {
+          const store = settings(viewport);
+          exclusionVersions.set(store, (exclusionVersions.get(store) ?? 0) + 1);
+        }
+      }
       if (!plans.length) return false;
       const eyes = new Set<Entry>();
       for (const plan of plans) plan.apply(eyes);
@@ -959,15 +989,10 @@ export function snapshot(
   const { overrides, ...own } = settings(viewport);
   function save(data: Patch): DisplaySnapshot {
     const identities: Record<string, string> = {};
-    function include(target: DisplayTarget) {
+    for (const target of snapshotTargets(data)) {
       const entry = getEntry(target);
       if (entry) identities[entry.key] = lifetime(entry);
     }
-    for (const target of data.scope?.exclude ?? []) include(target);
-    if (data.activeSegmentationId)
-      include({ segmentationId: data.activeSegmentationId });
-    for (const { target } of data.overrides ?? [])
-      if (!('toolName' in target)) include(target);
     return copy(
       Object.keys(identities).length ? { ...data, identities } : data
     ) as DisplaySnapshot;

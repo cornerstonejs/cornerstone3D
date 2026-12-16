@@ -27,7 +27,7 @@ const overlay = (imageId: string, displaySetId = 'same') => ({
   imageId,
   displaySetId,
   reference: {
-    kind: 'segmentation',
+    kind: 'segmentation' as const,
     segmentationId: 'test',
     representationUID: displaySetId,
     labelmapId: imageId,
@@ -56,10 +56,15 @@ test('two panes may concurrently show different images of the same representatio
   expect(imageOf(b, 'same')).toBe(right.imageId);
   expect(displaySetRegistry.get('same')).toBe(app);
   const shown = a.getDisplaySets();
+  delete shown[1].options.role;
+  await expect(a.setDisplaySets(shown[1])).rejects.toThrow(/source/);
   await a.setDisplaySets(...shown);
   expect(imageOf(a, 'same')).toBe(left.imageId);
   expect(imageOf(b, 'same')).toBe(right.imageId);
   expect(displaySetRegistry.get('same')).toBe(app);
+  a.removeDisplaySet('same');
+  await a.addDisplaySet('same', shown[1].options);
+  expect(imageOf(a, 'same')).toBe(left.imageId);
   a.removeDisplaySet('same');
   expect(imageOf(b, 'same')).toBe(right.imageId);
   displaySetRegistry.add(left.imageId, app);

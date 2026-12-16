@@ -40,6 +40,12 @@ function register(
       PhotometricInterpretation: 'MONOCHROME2',
       BitsAllocated: 16,
       BitsStored: 16,
+      HighBit: 15,
+      ImageOrientationPatient: [1, 0, 0, 0, 1, 0],
+      PixelSpacing: [spacing[1], spacing[0]],
+      Rows: ny,
+      Columns: nx,
+      VOILUTFunction: 'LINEAR',
       PixelRepresentation: 1,
       SamplesPerPixel: 1,
       voiLut: [{ windowWidth: 500, windowCenter: 250 }],
@@ -241,12 +247,13 @@ test.each(['auto', '2d', '3d'] as const)(
         interpolationType: InterpolationType.NEAREST,
         voiRange: { lower: 300, upper: 550 },
       });
-      for (const z of [0.2, 0.49, 0.51, 0.9]) {
+      for (const z of [0, 0.2, 0.49, 0.5, 0.51, 0.9]) {
         v.setViewState({
           slice: { kind: 'volumePoint', sliceWorldPoint: [0, 0, z] },
         });
         const value = await center();
-        const expected = Math.round(20 + z + thickness / 2) * 20;
+        // A point exactly between slices belongs to the lower voxel index.
+        const expected = Math.floor(20 + z + thickness / 2 + 0.5 - 1e-6) * 20;
         expect(
           Math.abs(value - ((expected - 300) * 255) / 250),
           'z=' + z + ' mm=' + thickness + ' grey=' + value

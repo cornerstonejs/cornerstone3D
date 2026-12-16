@@ -6,6 +6,7 @@ import vtkCellArray from '@kitware/vtk.js/Common/Core/CellArray';
 import vtkDataArray from '@kitware/vtk.js/Common/Core/DataArray';
 import { VtkDataTypes } from '@kitware/vtk.js/Common/Core/DataArray/Constants';
 import { Representation } from '@kitware/vtk.js/Rendering/Core/Property/Constants';
+import InterpolationType from '../../enums/InterpolationType';
 import vtkOpenGLImageResliceMapper from '@kitware/vtk.js/Rendering/OpenGL/ImageResliceMapper';
 import {
   getImageDataHash,
@@ -224,6 +225,17 @@ function vtkStreamingOpenGLImageResliceMapper(publicAPI, model) {
   publicAPI.setPropertyShaderParameters = (cellBO, ren, actor) => {
     setPropertyShaderParameters(cellBO, ren, actor);
     const program = cellBO.getProgram();
+    if (program.isUniformUsed('slabNearestMask')) {
+      let nearest = 0;
+      for (let i = 0; i < model.currentValidInputs.length; i++) {
+        const property = actor.getProperty(
+          model.currentValidInputs[i].inputIndex
+        );
+        if (property?.getInterpolationType() === InterpolationType.NEAREST)
+          nearest |= 1 << i;
+      }
+      program.setUniformi('slabNearestMask', nearest);
+    }
     if (program.isUniformUsed('slabValueOffset')) {
       const shifts = [0, 0, 0, 0];
       for (let c = 0; c < model.numberOfComponents; ++c) {

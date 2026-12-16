@@ -11,8 +11,11 @@ function execute<T>(
 ): BatchResult {
   const plan = prepare(commands, viewport);
   if (plan.ok === false) {
-    rejectChange(plan.reason, plan.target, viewport);
-    return plan;
+    // A presentation batch can span panes. Identify the failed pane in the
+    // event without retaining the viewport in the caller's result.
+    const { viewport: failedPane, ...refusal } = plan;
+    rejectChange(refusal.reason, refusal.target, failedPane ?? viewport);
+    return refusal;
   }
   return { ok: true, changed: publish(plan.commit) };
 }
