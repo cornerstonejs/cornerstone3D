@@ -40,6 +40,21 @@ const transferSyntaxes = {
 };
 
 /**
+ * The same signed samples in a JPEG 2000 or HTJ2K codestream marked unsigned,
+ * with the data set still saying PixelRepresentation 1. The data set decides
+ * signedness, so each has to decode to the base exactly; a decoder that takes
+ * signedness from the codestream returns every negative sample as a large
+ * positive one. Kept apart from transferSyntaxes because the keys are uids, and
+ * these uids already name the fixtures whose codestream agrees with the data
+ * set. Built by testImages/make-fixtures.py and make-htj2k-fixture.mjs.
+ */
+const unsignedCodestreamTransferSyntaxes = {
+  '1.2.840.10008.1.2.4.90':
+    'JPEG2000LosslessOnlyUnsignedCodestreamTransferSyntax',
+  '1.2.840.10008.1.2.4.201': 'HTJ2KLosslessUnsignedCodestreamTransferSyntax',
+};
+
+/**
  * Syntaxes with a fixture but a pre-existing failure, reported as pending so
  * they stay visible rather than being quietly dropped from the list. It is not
  * related to the syntaxes added alongside this suite being enabled.
@@ -177,36 +192,50 @@ describe('Test lossless TransferSyntaxes decoding', function () {
     dataSetCacheManager.purge();
   });
 
+  async function expectToMatchBase(transferSyntaxUid: string, name: string) {
+    const filename = `${base}_${name}_${transferSyntaxUid}.dcm`;
+    const { transferSyntaxUID, samples } = await decodeSamples(
+      `${url}${filename}`
+    );
+
+    // Guards against a fixture that is not the syntax its name claims, which
+    // would otherwise pass here while testing the wrong decoder.
+    expect(transferSyntaxUID).toBe(transferSyntaxUid);
+    expect(samples.length).toBe(uncompressedSamples.length);
+
+    let firstDifference = -1;
+    for (let i = 0; i < samples.length; i++) {
+      if (samples[i] !== uncompressedSamples[i]) {
+        firstDifference = i;
+        break;
+      }
+    }
+
+    if (firstDifference !== -1) {
+      fail(
+        `${name}: pixel ${firstDifference} is ${samples[firstDifference]}, ` +
+          `expected ${uncompressedSamples[firstDifference]}`
+      );
+    }
+  }
+
   Object.keys(transferSyntaxes).forEach((transferSyntaxUid) => {
     const name = transferSyntaxes[transferSyntaxUid];
-    const filename = `${base}_${name}_${transferSyntaxUid}.dcm`;
 
     it(`should properly decode ${name}`, async function () {
-      const { transferSyntaxUID, samples } = await decodeSamples(
-        `${url}${filename}`
-      );
-
-      // Guards against a fixture that is not the syntax its name claims, which
-      // would otherwise pass here while testing the wrong decoder.
-      expect(transferSyntaxUID).toBe(transferSyntaxUid);
-      expect(samples.length).toBe(uncompressedSamples.length);
-
-      let firstDifference = -1;
-      for (let i = 0; i < samples.length; i++) {
-        if (samples[i] !== uncompressedSamples[i]) {
-          firstDifference = i;
-          break;
-        }
-      }
-
-      if (firstDifference !== -1) {
-        fail(
-          `${name}: pixel ${firstDifference} is ${samples[firstDifference]}, ` +
-            `expected ${uncompressedSamples[firstDifference]}`
-        );
-      }
+      await expectToMatchBase(transferSyntaxUid, name);
     });
   });
+
+  Object.keys(unsignedCodestreamTransferSyntaxes).forEach(
+    (transferSyntaxUid) => {
+      const name = unsignedCodestreamTransferSyntaxes[transferSyntaxUid];
+
+      it(`should take signedness from the data set for ${name}`, async function () {
+        await expectToMatchBase(transferSyntaxUid, name);
+      });
+    }
+  );
 
   Object.keys(pendingTransferSyntaxes).forEach((transferSyntaxUid) => {
     const [name, reason] = pendingTransferSyntaxes[transferSyntaxUid];

@@ -140,7 +140,11 @@ async function decodeAsync(compressedImageFrame: ByteArray, imageInfo) {
      * sure why the arraybuffer is so huge, maybe this is allocated by the WASM
      * module? In any case, I think it's too big to postMessage in it's entirety.
      */
-    let pixelData = getPixelData(frameInfo, decodedBufferInWASM);
+    let pixelData = getPixelData(
+      frameInfo,
+      decodedBufferInWASM,
+      imageInfo.signed
+    );
     const { buffer: b, byteOffset, byteLength } = pixelData;
     const pixelDataArrayBuffer = b.slice(byteOffset, byteOffset + byteLength);
 

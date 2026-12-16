@@ -63,30 +63,45 @@ print(json.dumps({
   ).default;
 
   const codec = await factory();
-  const encoder = new codec.HTJ2KEncoder();
 
-  encoder
-    .getDecodedBuffer({ ...info, isUsingColorTransform: false })
-    .set(new Uint8Array(readFileSync(join(scratch, 'frame.raw'))));
-  encoder.setQuality(true, 0.001); // lossless
-  encoder.setDecompositions(5);
-  encoder.encode();
+  // Two fixtures from the one frame. The first is the plain HTJ2K re-encoding.
+  // The second keeps the samples' two's complement bit pattern but marks the
+  // codestream unsigned, while the data set keeps PixelRepresentation 1: the
+  // data set decides signedness, so it has to decode to the same samples. It
+  // is the case that catches a decoder taking signedness from the codestream.
+  const variants = [
+    { name: 'HTJ2KLosslessTransferSyntax', isSigned: info.isSigned },
+    { name: 'HTJ2KLosslessUnsignedCodestreamTransferSyntax', isSigned: false },
+  ];
 
-  const encoded = Buffer.from(encoder.getEncodedBuffer());
-  writeFileSync(join(scratch, 'frame.j2c'), encoded);
+  for (const { name, isSigned } of variants) {
+    const encoder = new codec.HTJ2KEncoder();
 
-  // Wrap and verify. A file that does not round-trip through OpenJPEG is not
-  // left behind, matching make-fixtures.py.
-  execFileSync(
-    'python3',
-    [
-      '-c',
-      `import numpy as np, pydicom, imagecodecs, sys
+    encoder
+      .getDecodedBuffer({ ...info, isSigned, isUsingColorTransform: false })
+      .set(new Uint8Array(readFileSync(join(scratch, 'frame.raw'))));
+    encoder.setQuality(true, 0.001); // lossless
+    encoder.setDecompositions(5);
+    encoder.encode();
+
+    const encoded = Buffer.from(encoder.getEncodedBuffer());
+    writeFileSync(join(scratch, 'frame.j2c'), encoded);
+
+    // Wrap and verify. A file that does not round-trip through OpenJPEG is not
+    // left behind, matching make-fixtures.py. The codestream's own sign flag
+    // is checked too, or the unsigned fixture could quietly stop testing
+    // anything.
+    execFileSync(
+      'python3',
+      [
+        '-c',
+        `import numpy as np, pydicom, imagecodecs, sys
 from pathlib import Path
 from pydicom.encaps import encapsulate, generate_frames
 from pydicom.uid import UID
 
 test_images, codestream_path = Path(sys.argv[1]), Path(sys.argv[2])
+name, codestream_signed = sys.argv[3], sys.argv[4] == 'true'
 expected = pydicom.dcmread(test_images / 'CTImage.dcm').pixel_array
 
 codestream = codestream_path.read_bytes()
@@ -97,20 +112,28 @@ ds = pydicom.dcmread(test_images / 'CTImage.dcm')
 ds.file_meta.TransferSyntaxUID = UID('1.2.840.10008.1.2.4.201')
 ds.PixelData = encapsulate([codestream])
 ds['PixelData'].is_undefined_length = True
-out = test_images / 'CTImage.dcm_HTJ2KLosslessTransferSyntax_1.2.840.10008.1.2.4.201.dcm'
+out = test_images / f'CTImage.dcm_{name}_1.2.840.10008.1.2.4.201.dcm'
 ds.save_as(out, implicit_vr=False, little_endian=True, enforce_file_format=True)
 
 frame = next(generate_frames(pydicom.dcmread(out).PixelData, number_of_frames=1))
-got = np.asarray(imagecodecs.jpeg2k_decode(frame)).reshape(expected.shape).astype(expected.dtype)
+siz = frame.find(b'\\xff\\x51')
+if bool(frame[siz + 40] & 0x80) != codestream_signed:
+    out.unlink()
+    raise SystemExit(f'{out.name}: codestream sign flag is not {codestream_signed}')
+decoded = np.ascontiguousarray(imagecodecs.jpeg2k_decode(frame))
+got = decoded.view(expected.dtype).reshape(expected.shape)
 if not np.array_equal(got, expected):
     out.unlink()
-    raise SystemExit('HTJ2K fixture does not round-trip through OpenJPEG')
+    raise SystemExit(f'{out.name}: does not round-trip through OpenJPEG')
 print(f'  {out.name}  {len(frame)} frame bytes, round-trips')`,
-      testImages,
-      join(scratch, 'frame.j2c'),
-    ],
-    { stdio: 'inherit' }
-  );
+        testImages,
+        join(scratch, 'frame.j2c'),
+        name,
+        String(isSigned),
+      ],
+      { stdio: 'inherit' }
+    );
+  }
 } finally {
   rmSync(scratch, { recursive: true, force: true });
 }
