@@ -1,7 +1,11 @@
 # Opt-in and advisory. Run this from the default branch after reviewing a
 # specific PR revision. Restrict the mobile-devices environment to that branch.
 name: Physical mobile rendering
+run-name: >-
+  Physical mobile rendering · ${{ github.event_name == 'schedule' && 'weekly' || format('PR #{0}', github.event.issue.number || inputs.pr) }} · ${{ github.actor }}
 on:
+  issue_comment:
+    types: [created]
   workflow_dispatch:
     inputs:
       pr:
@@ -16,33 +20,34 @@ on:
     - cron: '35 4 * * 1'
 permissions:
   contents: read
-concurrency:
-  group: physical-mobile-rendering
-  cancel-in-progress: false
 jobs:
   revision:
-    if: vars.MOBILE_DEVICE_CHECKS == 'true' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    if: >-
+      vars.MOBILE_DEVICE_CHECKS == 'true' &&
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+      (github.event_name != 'issue_comment' ||
+        (github.event.issue.pull_request && github.event.issue.state == 'open' &&
+         github.event.comment.user.type == 'User' &&
+         (github.event.comment.body == '/run mobile' || github.event.comment.body == '/run mobile all')))
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
     permissions:
+      contents: read
       pull-requests: read
     outputs:
       sha: ${{ steps.resolve.outputs.sha }}
+      suite: ${{ steps.resolve.outputs.suite }}
     steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+          sparse-checkout: scripts/ci/mobile
       - id: resolve
-        name: Verify the reviewed revision
+        name: Verify the request and pin the revision
         env:
           GH_TOKEN: ${{ github.token }}
-          PR: ${{ inputs.pr }}
-          REVIEWED: ${{ inputs.sha }}
-        run: |
-          if [[ "$GITHUB_EVENT_NAME" == schedule ]]; then
-            echo "sha=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
-          else
-            [[ "$PR" =~ ^[0-9]+$ && "$REVIEWED" =~ ^[0-9a-f]{40}$ ]]
-            actual=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq 'select(.state=="open") | .head.sha')
-            [[ "$actual" == "$REVIEWED" ]] || { echo 'PR head changed, review the new SHA'; exit 1; }
-            echo "sha=$actual" >> "$GITHUB_OUTPUT"
-          fi
+        run: node scripts/ci/mobile/request.mjs
 
   build:
     needs: revision
@@ -77,9 +82,17 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     environment: mobile-devices
+    permissions:
+      contents: read
+      pull-requests: read
+    concurrency:
+      group: physical-mobile-rendering
+      cancel-in-progress: false
+    outputs:
+      capture: ${{ steps.capture.outcome }}
     name: Devices at ${{ needs.revision.outputs.sha }}
     steps:
-      # Credentialed job. The runner comes only from the dispatch revision.
+      # The device runner comes only from the trusted default branch.
       # Never check out the candidate here. Never install its dependencies.
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
         with:
@@ -99,18 +112,25 @@ jobs:
           curl -fsSL --proto '=https' --max-time 45 https://www.browserstack.com/browserstack-local/BrowserStackLocal-linux-x64.zip -o local.zip
           echo 'fc90913e38071de41a139abc7843817912ec866ce51972f552b3effa8aeb4ac7  local.zip' | sha256sum -c -
           unzip -q local.zip BrowserStackLocal
+      - name: Recheck PR head and permissions after approval
+        if: github.event_name != 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PINNED_SHA: ${{ needs.revision.outputs.sha }}
+        run: node scripts/ci/mobile/request.mjs --confirm
       - name: Capture device results serially
+        id: capture
         env:
           TEST_SHA: ${{ needs.revision.outputs.sha }}
           BROWSERSTACK_USERNAME: ${{ secrets.BROWSERSTACK_USERNAME }}
           BROWSERSTACK_ACCESS_KEY: ${{ secrets.BROWSERSTACK_ACCESS_KEY }}
-          SUITE: ${{ github.event_name == 'schedule' && 'extended' || 'phones' }}
+          SUITE: ${{ needs.revision.outputs.suite }}
         run: node scripts/ci/mobile/devices.mjs "$SUITE"
       - name: Include public CT attribution
-        if: always()
+        if: always() && (steps.capture.outcome == 'success' || steps.capture.outcome == 'failure')
         run: mkdir -p captures && cp scripts/ci/mobile/ct/SOURCES.md captures/
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        if: always()
+        if: always() && (steps.capture.outcome == 'success' || steps.capture.outcome == 'failure')
         with:
           name: device-frames-${{ needs.revision.outputs.sha }}
           path: captures/
@@ -118,7 +138,7 @@ jobs:
 
   compare:
     needs: [revision, devices]
-    if: always() && (needs.devices.result == 'success' || needs.devices.result == 'failure')
+    if: always() && (needs.devices.outputs.capture == 'success' || needs.devices.outputs.capture == 'failure')
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:

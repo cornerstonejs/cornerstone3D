@@ -66,16 +66,30 @@ in that environment only. Verify the [Local binary](https://www.browserstack.com
 checksum against the approved binary before changing its pinned digest.
 Set `MOBILE_DEVICE_CHECKS=true` after those checks.
 
-Dispatch from the default branch with the PR number and full reviewed
-commit. A changed head stops the run. The candidate builds in a separate
-job without device credentials. The trusted device job serves static
-assets and uses one session at a time. Another job decodes and checks the
-frames. Keep these [trust boundaries](https://docs.github.com/en/actions/reference/security/secure-use)
+## Request a device run
+
+Once the workflow and its scripts are on the [default branch](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#issue_comment)
+and enabled, a user with repository write access can post one command
+as a new comment on the PR’s **Conversation** tab. Put it alone in the
+comment. Edits and inline review comments do not start runs.
+
+- `/run mobile` requests iPhone 16, Pixel 9 and Galaxy S24.
+- `/run mobile all` adds iPad Pro, Galaxy M32 and Pixel 6, and exercises
+  explicit texture modes and Canvas. This is also the weekly suite.
+
+Open **Actions → Physical mobile rendering** and find the PR number.
+Check the pinned commit in the job name before approving the device job.
+The job verifies the commenter's access and the open PR head again after
+approval. If the head changed, review the new commit and post a new
+command. To request the phone suite for a specific reviewed commit, use
+**Run workflow** on the default branch with the PR number and full SHA.
+
+The PR builds in a separate job without device credentials. The trusted
+device job serves static assets and uses one session at a time. A third
+job decodes and checks the frames. Keep these [trust boundaries](https://docs.github.com/en/actions/reference/security/secure-use)
 when changing the workflow.
 
-The manual check requests iPhone 16, Pixel 9 and Galaxy S24. The weekly
-matrix adds iPad Pro, Galaxy M32 and Pixel 6 and requests the explicit
-texture modes and Canvas. Confirm the actual GPU in each report before
-closing a hardware-specific finding. Missing capacity and timeouts have
+Confirm the actual GPU in each report before closing a hardware-specific
+finding. Missing capacity and timeouts have
 separate statuses. The comparison job scores completed captures even if
 a later device failed. Download the frames and metrics within three days.
