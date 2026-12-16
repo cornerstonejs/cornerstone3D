@@ -1,5 +1,6 @@
 import type { ByteArray } from 'dicom-parser';
 import type { Types } from '@cornerstonejs/core';
+import isSignedPixelData from './isSignedPixelData';
 
 async function decodeRLE(
   imageFrame: Types.IImageFrame,
@@ -46,6 +47,23 @@ export function unpackOneBitPlanar(
   }
 
   return unpacked;
+}
+
+/**
+ * Signed grayscale: read the decoded bytes as two's complement, as the codecs
+ * and the native decoder do. Anything else stays unsigned.
+ */
+function wrap8BitOutput(imageFrame: Types.IImageFrame, outFrame: ArrayBuffer) {
+  if (
+    isSignedPixelData({
+      isSigned: imageFrame.pixelRepresentation,
+      componentCount: imageFrame.samplesPerPixel,
+    })
+  ) {
+    return new Int8Array(outFrame);
+  }
+
+  return new Uint8Array(outFrame);
 }
 
 function decode8(
@@ -98,7 +116,7 @@ function decode8(
       } // do nothing */
     }
   }
-  imageFrame.pixelData = new Uint8Array(outFrame);
+  imageFrame.pixelData = wrap8BitOutput(imageFrame, outFrame);
 
   return imageFrame;
 }
@@ -153,7 +171,9 @@ function decode8Planar(
       } // do nothing */
     }
   }
-  imageFrame.pixelData = new Uint8Array(outFrame);
+  imageFrame.pixelData = isOneBit
+    ? new Uint8Array(outFrame)
+    : wrap8BitOutput(imageFrame, outFrame);
 
   if (isOneBit) {
     imageFrame.pixelData = unpackOneBitPlanar(
