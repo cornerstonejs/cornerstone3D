@@ -209,7 +209,7 @@ function handleCardiac4D(imageIds: string[]): MultiframeSplitResult | null {
   > = new Map();
 
   for (const imageId of imageIds) {
-    const stackId = metaData.get('StackID', imageId);
+    const stackId = getRawTagValue(imageId, 'StackID');
     const inStackPositionNumber = getFiniteValue(
       imageId,
       'InStackPositionNumber'
@@ -368,8 +368,17 @@ function test4DTag(
   return frame_groups;
 }
 
+/**
+ * The value of the attribute `tag` (a keyword, for example `'TriggerTime'`) of
+ * `imageId`: from a provider that answers the keyword, else from the instance
+ * metadata, since the default providers do not answer a keyword.
+ */
+function getRawTagValue(imageId: string, tag: string) {
+  return metaData.get(tag, imageId) ?? metaData.get('instance', imageId)?.[tag];
+}
+
 function getTagValue(imageId: string, tag: string): number | undefined {
-  const value = metaData.get(tag, imageId);
+  const value = getRawTagValue(imageId, tag);
   try {
     return parseFloat(value);
   } catch {
