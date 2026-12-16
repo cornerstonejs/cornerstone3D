@@ -32,6 +32,19 @@ afterEach(() => {
   jest.useRealTimers();
 });
 
+/** The spy stops the real setup of the controller after the first step. */
+function mockOrientableViewport() {
+  addActors.mockImplementation(() => {
+    throw new Error('controller added');
+  });
+  core.getEnabledElementByIds.mockReturnValue({
+    viewport: {
+      element: document.createElement('div'),
+      isOrientationChangeable: () => true,
+    },
+  });
+}
+
 it('skips a viewport that has no isOrientationChangeable', () => {
   core.getEnabledElementByIds.mockReturnValue({
     viewport: { element: document.createElement('div') },
@@ -49,16 +62,7 @@ it('skips a viewport that has no isOrientationChangeable', () => {
 });
 
 it('adds no controller when the tool is disabled before the delay ends', () => {
-  // The spy stops the real setup of the controller after the first step.
-  addActors.mockImplementation(() => {
-    throw new Error('controller added');
-  });
-  core.getEnabledElementByIds.mockReturnValue({
-    viewport: {
-      element: document.createElement('div'),
-      isOrientationChangeable: () => true,
-    },
-  });
+  mockOrientableViewport();
   toolGroup.addViewport('first', 're');
 
   toolGroup.setToolEnabled(toolName);
@@ -68,4 +72,28 @@ it('adds no controller when the tool is disabled before the delay ends', () => {
 
   toolGroup.setToolEnabled(toolName);
   expect(() => jest.runAllTimers()).toThrow('controller added');
+});
+
+it('adds no controller for a viewport that leaves the tool group before the delay ends', () => {
+  mockOrientableViewport();
+  toolGroup.setToolEnabled(toolName);
+  toolGroup.addViewport('vp', 're');
+  toolGroup.removeViewports('re', 'vp');
+
+  expect(() => jest.runAllTimers()).not.toThrow();
+});
+
+it('adds the controller only from the tool of the current tool group', () => {
+  mockOrientableViewport();
+  toolGroup.setToolEnabled(toolName);
+  ToolGroupManager.destroyToolGroup('tg');
+  toolGroup = ToolGroupManager.createToolGroup('tg');
+  toolGroup.addTool(toolName);
+  toolGroup.setToolEnabled(toolName);
+  toolGroup.addViewport('vp', 're');
+
+  expect(() => jest.runAllTimers()).toThrow('controller added');
+  expect(addActors.mock.contexts[0]).toBe(
+    toolGroup.getToolInstance(toolName).widget
+  );
 });

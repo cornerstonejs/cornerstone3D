@@ -397,8 +397,17 @@ class OrientationControllerTool extends BaseTool {
     viewportId: string,
     renderingEngineId: string
   ): void {
-    // The tool can be disabled during the delay before this call.
-    if (this.mode === ToolsEnums.ToolModes.Disabled) {
+    // The tool or its tool group can change during the delay before this call.
+    const toolGroup = getToolGroup(this.toolGroupId);
+    if (
+      this.mode === ToolsEnums.ToolModes.Disabled ||
+      toolGroup?.getToolInstance(this.getToolName()) !== this ||
+      !toolGroup.viewportsInfo.some(
+        (info) =>
+          info.viewportId === viewportId &&
+          info.renderingEngineId === renderingEngineId
+      )
+    ) {
       return;
     }
 

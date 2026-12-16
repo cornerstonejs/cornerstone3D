@@ -191,7 +191,6 @@ export class vtkOrientationControllerWidget {
   /**
    * Adds orientation controller actors to a dedicated overlay renderer (layer 1)
    * so they always render on top of the volume and other scene actors.
-   * This follows the same pattern as vtkOrientationMarkerWidget.
    */
   addActorsToViewport(
     viewportId: string,
