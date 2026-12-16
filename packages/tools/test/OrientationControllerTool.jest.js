@@ -47,3 +47,25 @@ it('skips a viewport that has no isOrientationChangeable', () => {
   }).not.toThrow();
   expect(addActors).not.toHaveBeenCalled();
 });
+
+it('adds no controller when the tool is disabled before the delay ends', () => {
+  // The spy stops the real setup of the controller after the first step.
+  addActors.mockImplementation(() => {
+    throw new Error('controller added');
+  });
+  core.getEnabledElementByIds.mockReturnValue({
+    viewport: {
+      element: document.createElement('div'),
+      isOrientationChangeable: () => true,
+    },
+  });
+  toolGroup.addViewport('first', 're');
+
+  toolGroup.setToolEnabled(toolName);
+  toolGroup.addViewport('second', 're');
+  toolGroup.setToolDisabled(toolName);
+  expect(() => jest.runAllTimers()).not.toThrow();
+
+  toolGroup.setToolEnabled(toolName);
+  expect(() => jest.runAllTimers()).toThrow('controller added');
+});
