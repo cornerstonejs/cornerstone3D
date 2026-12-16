@@ -70,11 +70,12 @@ for manual migration because it cannot trace callers in other files.
 Use `context.forViewport(viewport)` for pane controls and move calls
 such as `view.setVisible` or `view.setStyle` to the corresponding
 `item.display.forViewport(viewport)`. Type-check all consumers.
-For brush tools, call
-`context.forViewport(viewport).configure({ activeSegmentationId })`
-in each pane where the user will edit that mask. The
-[OHIF dry run](../../v6-ohif-codemod-dry-run.md) shows how to measure
-the remaining work on a disposable checkout.
+When a pane has several eligible segmentations, select the brush target
+with `context.forViewport(viewport).configure({ activeSegmentationId })`.
+A pane initially selects its sole eligible segmentation.
+
+See [Measure](#measure) to check the remaining migration work on a copy
+of an OHIF checkout.
 
 ## Development
 
@@ -181,8 +182,10 @@ outside the repository (by default in the temporary folder of the system):
 cd packages/codemods
 # the example files of a commit of this repository, released 5.29.5 by default
 node scripts/measure-registry.mjs --ref 7a6af7983
-# a commit of an OHIF checkout, which is only read
-node scripts/measure-registry.mjs --ohif ~/dev/Viewers-base --ohif-ref 18b95bc298
+# all steps on OHIF using 5.x
+node scripts/measure-registry.mjs --ohif /path/to/Viewers --ohif-ref 18b95bc298
+# only the beta migration steps on OHIF using the 6.0 display preview
+node scripts/measure-registry.mjs --ohif /path/to/Viewers --ohif-ref 93198eedf --steps settings,api-names
 ```
 
 The numbers, as they are counted:
@@ -191,11 +194,10 @@ The numbers, as they are counted:
   renames, in six families (viewport types, types and classes, events,
   settings, data calls, members), in every `.ts`, `.tsx` and `.js` file of
   `packages/*/examples`, outside comment lines. Rewritten: the sites of the
-  input less those of the output. The patterns are those of the measures of
-  19 to 21 November 2026, so the numbers compare.
+  input minus those in the output.
 - Rewritten on OHIF: by kind, the matches of each legacy name (such as
   `IStackViewport` or `.setStack(`) on the removed lines of the diff less
-  those on its added lines, as the OHIF dry run of 20 November 2026 counted.
+  those on its added lines.
 - Manual and review: the sites of the metrics, and the files that have one.
 - Type errors: the input and the output are type checked against the
   sources of this checkout: the examples in the layout of the repository

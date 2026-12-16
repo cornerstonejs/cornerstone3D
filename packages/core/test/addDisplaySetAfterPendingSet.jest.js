@@ -32,11 +32,9 @@ const { setRenderBackend, Enums, imageLoader, metaData, init, cache } =
 const { Events, MetadataModules } = Enums;
 
 /**
- * Row 291 of `v6-open-issues.md`: the calls of `setDisplaySets` and
- * `addDisplaySet` of a viewport take effect in call order, on every family.
- * An `addDisplaySet` made while a `setDisplaySets` loads waits for it and
- * adds to its result; a later `setDisplaySets` ends both, and both end with
- * nothing bound and no event.
+ * An add waits for a pending setDisplaySets call and extends its result.
+ * A newer setDisplaySets supersedes both pending operations before either
+ * can bind data or emit DISPLAY_SETS_CHANGED.
  */
 
 /** The display sets of each DISPLAY_SETS_CHANGED, and the call that it added. */

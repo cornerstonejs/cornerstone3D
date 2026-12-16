@@ -344,14 +344,9 @@ describe('The metadata calls of a draw of the annotations', () => {
   });
 
   /**
-   * The annotation rendering engine fires `ANNOTATION_RENDERED` for a draw of
-   * a viewport when a tool says that it drew. The freehand contour tool, which
-   * the contour segmentation tool extends, says so for the contours that are
-   * not being edited too, as the contours of an RTSTRUCT, whether it computes
-   * statistics or not, and not when no contour is on the slice on display.
-   * The contours are open when it computes statistics: the statistics of a
-   * closed contour read `closed`, which only a browser defines (row 270 of
-   * v6-open-issues.md).
+   * The engine emits ANNOTATION_RENDERED only when a tool reports a draw.
+   * Existing freehand contours on the displayed slice must count even when
+   * the user is editing none of them. Check both settings of calculateStats.
    */
   it.each([false, true])(
     'reports a draw of contours that are not being edited by the freehand contour tool, with calculateStats %s',

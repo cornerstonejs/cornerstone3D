@@ -1,11 +1,6 @@
-// A planar viewport that draws its display sets on the CPU on a device with
-// WebGL (`renderBackend: 'cpu'`) sets the size of its CPU canvas in
-// `resize()`, which clears the canvas. The rendering engine does not draw
-// such a viewport in its frame, so before row 121 of v6-open-issues.md was
-// fixed the canvas stayed blank until the next draw of the view. These tests
-// read the canvas in the task of `renderingEngine.resize()` and in the first
-// animation frame after it, for a stack, a volume, an MPR, a fusion of two
-// layers and a stack with a labelmap, all on the CPU.
+// Resizing a canvas clears its pixels. A CPU viewport on a WebGL device
+// must repaint during resize, even when the engine skips it in the next
+// frame. Check the pixels both immediately and on that first frame.
 
 import { afterEach, describe, expect, test } from 'vitest';
 import {

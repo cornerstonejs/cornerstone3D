@@ -20,10 +20,9 @@ const toolGroupId = 'crosshairsCameraPositionGroupTools';
 const AXES = { rowCosines: [1, 0, 0], columnCosines: [0, 1, 0] };
 
 /**
- * Two grids of one frame of reference, as a CT and a PET of one study: the
- * sagittal slices of the fine grid are 1 mm apart with one at x = 0, the
- * ones of the coarse grid 5 mm apart with x = 0 half way between two of
- * them (row 317 of `v6-open-issues.md`).
+ * The two grids share a frame of reference, as in a CT/PET study.
+ * At x = 0 the point is on a sagittal slice of the 1 mm grid and halfway
+ * between slices of the 5 mm grid.
  */
 const FINE_SIZE = {
   columns: 64,

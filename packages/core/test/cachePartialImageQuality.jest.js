@@ -5,13 +5,9 @@ import { createAndCacheLocalImage } from '../src/loaders/imageLoader';
 import { fillNearbyFrames } from '../src/loaders/fillNearbyFrames';
 
 /**
- * Row 296 of `v6-open-issues.md`: `cache.setPartialImage` replaced the image
- * of a cache entry whatever the qualities, and only `fillNearbyFrames`
- * checked before it called. The cache now keeps the rule itself: it never
- * replaces an image by one of a worse quality (a copy of another slice is
- * worse than any data of the frame itself), own data of an equal quality
- * replaces (a decode again), a copy replaces only a worse image (as
- * `fillNearbyFrames` did), and it answers whether it replaced.
+ * A frame's own data takes precedence over a copy from a nearby frame.
+ * A new decode can replace data of equal quality. A copy must improve
+ * quality. Check both the cache contents and the return value.
  */
 
 const { FAR_REPLICATE, ADJACENT_REPLICATE, SUBRESOLUTION, LOSSY } =

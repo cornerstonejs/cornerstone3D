@@ -27,13 +27,9 @@ import renderingEngineCache from '../src/RenderingEngine/renderingEngineCache';
 import { displaySetRegistry } from '@cornerstonejs/metadata';
 
 /**
- * Rows 290 and 295 of `v6-open-issues.md`: while a volume streams, the
- * sampled slice path of each backend (`VtkCpuSliceRenderPath` on the GPU,
- * `CanvasCpuSliceRenderPath` on the CPU) sampled its slice again after each
- * delivery, also a copy into a frame that its plane does not read, which
- * changes nothing on the screen. Each now samples again only when the record
- * of a frame of its plane changes; an axial plane reads one frame, so most
- * deliveries of a load cost no sample.
+ * Both WebGL and Canvas should resample a slice only when one of the
+ * frames it reads changes. A delivery to an unrelated frame, including
+ * a copy from a nearby frame, leaves the current slice unchanged.
  */
 
 const displaySetId = 'streaming-display-set';

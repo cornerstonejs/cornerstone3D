@@ -4,11 +4,9 @@ import VoxelManagerEnum from '../src/enums/VoxelManagerEnum';
 import cache from '../src/cache/cache';
 
 /**
- * Row 287 of `v6-open-issues.md`: `createAndCacheLocalImage` without
- * `scalarData` makes an empty image of the size of `dimensions` and of the
- * type of `targetBuffer` (Float32Array when no type is given), as its options
- * say. With `skipCreateBuffer` it makes the short stand-in buffer that the
- * option describes.
+ * Without scalarData, allocate a zero-filled image using dimensions and
+ * the requested buffer type (Float32Array by default). With skipCreateBuffer,
+ * allocate only a placeholder.
  */
 describe('createAndCacheLocalImage without scalarData', () => {
   const imageIds = [];

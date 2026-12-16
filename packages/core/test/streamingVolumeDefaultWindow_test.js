@@ -22,12 +22,9 @@ const { imageRetrieveMetadataProvider } = utilities;
 const renderingEngineId = utilities.uuidv4();
 
 /**
- * Row 288 of `v6-open-issues.md`: a planar mount of a streaming volume whose
- * metadata gives no window reads its default window from the middle image.
- * That image came from a second request, made after every request of the
- * retrieve stages, so the mount waited for the whole load. The window now
- * reads the request of the volume itself, which the stages make first, and
- * the mount settles once that image is there.
+ * When metadata omits the window, reuse the volume's request for the
+ * middle image. A second request behind the retrieval stages would delay
+ * the first render until the entire volume finished loading.
  */
 
 const retrieveConfigurationProvider = (type, ...queries) =>

@@ -172,13 +172,10 @@ function referenceOf(layer, index) {
 }
 
 /**
- * The labelmap images of the image on display by a pass over the labelmap
- * images, by the rule of row 271 of v6-open-issues.md: for each layer, the
- * images that reference the image, or that are the image, else the first
- * image with a plane that the viewport takes as an overlay (it lies on the
- * image), else the image at the index of the image in the stack when that
- * image has neither a reference nor a plane; and the last of all labelmap
- * images that the viewport takes as an overlay.
+ * Scan each layer independently to check the indexed lookup. Prefer
+ * explicit image matches, then the first matching plane. Fall back to
+ * the stack index only if the candidate has neither a reference nor a
+ * plane. The reference image is the last viewable overlay across layers.
  */
 function scanLabelmapImages(viewport) {
   const imageId = viewport.getCurrentImageId();
@@ -577,12 +574,9 @@ describe('The labelmap images of the images of a stack', () => {
     });
   });
   /**
-   * Row 271 of v6-open-issues.md (Vikunja #76): the labelmap image of an
-   * image is the one made on it, then the one that lies on it, and the one
-   * at its index in the stack only when it has neither a reference nor a
-   * plane. Before, the image at the index came before the plane, so a
-   * labelmap of part of a stack showed on the other images, and a stack in
-   * another order showed the labelmap of another image.
+   * Check every displayed image. Matching by index before checking the
+   * plane can put a mask on the wrong slice when the source images are
+   * reordered or the labelmap covers only part of the series.
    */
   async function shownOnEachImage(viewport, count) {
     const shown = [];

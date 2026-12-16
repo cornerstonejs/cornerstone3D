@@ -18,9 +18,8 @@ const synchronizerId = 'cameraPositionSync3D';
 const AXES = { rowCosines: [1, 0, 0], columnCosines: [0, 1, 0] };
 
 /**
- * Two volumes of one frame of reference of other extents, centres and
- * spacings, so that each 3D view of them has its own fit (row 307 of
- * `v6-open-issues.md`).
+ * These volumes share a frame of reference but have different extents,
+ * centers and spacings. Each 3D viewport must fit its own volume.
  */
 const GRIDS = {
   fine: {

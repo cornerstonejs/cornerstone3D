@@ -131,12 +131,9 @@ function growth(before, after) {
 }
 
 /**
- * The tool of each case of row 190 of v6-open-issues.md, and what makes it
- * work: the scene it needs, its configuration, and the mode it is set to
- * (twice in each round, as an application that sets the mode of a tool
- * again). A round destroys the tool group once what the tool shows is there
- * (even rounds) or at once (odd rounds), and counts after the delays of the
- * tools.
+ * Set the tool mode twice to expose duplicate listeners. Alternate
+ * between immediate teardown and teardown after rendering, then check
+ * for listeners that survive the tools' delayed callbacks.
  */
 const CASES = [
   {

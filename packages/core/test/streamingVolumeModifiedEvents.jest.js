@@ -9,12 +9,9 @@ import { fillNearbyFrames } from '../src/loaders/fillNearbyFrames';
 import cache from '../src/cache/cache';
 
 /**
- * Row 290 of `v6-open-issues.md`: a progressive load delivers an image and
- * then copies it into the frames near it, in the same task. The volume fired
- * IMAGE_VOLUME_MODIFIED for each of those frames, so 135 images of a PET
- * fired 518 events, and each listener ran 518 times. The volume now fires
- * one event for the deliveries of one task, before any render, and the last
- * one before LOADING_COMPLETED.
+ * A progressive load can deliver an image and copy it into several nearby
+ * frames in the same task. Emit one IMAGE_VOLUME_MODIFIED event for those
+ * changes before rendering. Flush the final event before LOADING_COMPLETED.
  */
 
 beforeEach(() => {
