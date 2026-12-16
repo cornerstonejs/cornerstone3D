@@ -101,9 +101,9 @@
     "@cornerstonejs/core": "5.29.5",
     "@cornerstonejs/metadata": "5.29.5",
     "@cornerstonejs/tools": "5.29.5",
-    "@dcmjs-org/core": "1.1.0",
-    "@dcmjs-org/dcmjs": "1.1.0",
-    "@dcmjs-org/legacy": "1.1.0"
+    "@dcmjs-org/core": "1.1.1",
+    "@dcmjs-org/dcmjs": "1.1.1",
+    "@dcmjs-org/legacy": "1.1.1"
   },
   "peerDependencies": {
     "@cornerstonejs/core": "5.29.5",
