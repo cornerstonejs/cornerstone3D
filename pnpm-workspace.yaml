@@ -84,8 +84,9 @@ overrides:
   # until most of the frame has arrived. One version of each codec removes the choice.
   '@cornerstonejs/codec-charls': 1.2.7
   '@cornerstonejs/codec-libjpeg-turbo-8bit': 1.2.8
+  '@cornerstonejs/codec-libjxl': 1.2.1
   '@cornerstonejs/codec-openjpeg': 1.3.6
-  '@cornerstonejs/codec-openjph': 2.4.11
+  '@cornerstonejs/codec-openjph': 2.4.12
   # @docusaurus/theme-mermaid 3.6.3 asks for mermaid >=10.4. Mermaid 12 is newer
   # than that theme, so the docs stay on the last release of mermaid 11.
   mermaid: 11.17.2
@@ -118,3 +119,4 @@ allowBuilds:
 minimumReleaseAgeExclude:
   - '@cornerstonejs/*'
   - '@dcmjs-org/*'
+  - dicom-microscopy-viewer@0.52.2

@@ -92,8 +92,8 @@
     "@dcmjs-org/legacy": "^1.1.0"
   },
   "devDependencies": {
-    "@dcmjs-org/core": "1.1.0",
-    "@dcmjs-org/legacy": "1.1.0"
+    "@dcmjs-org/core": "1.1.1",
+    "@dcmjs-org/legacy": "1.1.1"
   },
   "contributors": [
     {
