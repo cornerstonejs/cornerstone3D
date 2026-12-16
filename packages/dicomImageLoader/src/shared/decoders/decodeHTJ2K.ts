@@ -61,7 +61,9 @@ export function initialize(decodeConfig?: LoaderDecodeOptions): Promise<void> {
 // https://github.com/chafey/openjpegjs/blob/master/test/browser/index.html
 async function decodeAsync(compressedImageFrame: ByteArray, imageInfo) {
   await initialize();
-  // A new decoder per frame: reusing one decoder was much slower.
+  // A new decoder per frame: reusing one was much slower with older versions of
+  // codec-openjph. Both now take the same time, but a reused decoder still holds
+  // the previous frame when a header is invalid.
   const decoder = new local.codec.HTJ2KDecoder();
   // The decoder owns its encoded and decoded buffers in the WASM heap, so it
   // must be deleted after every decode or the worker's heap grows until it aborts.
@@ -95,10 +97,7 @@ async function decodeAsync(compressedImageFrame: ByteArray, imageInfo) {
       frameInfo.height = height;
     }
     // get the decoded pixels
-    const decodedBufferInWASM = decoder.getDecodedBuffer();
-    const imageFrame = new Uint8Array(decodedBufferInWASM.length);
-
-    imageFrame.set(decodedBufferInWASM);
+    const decodedBuffer = decoder.getDecodedBuffer();
 
     const imageOffset = `x: ${decoder.getImageOffset().x}, y: ${
       decoder.getImageOffset().y
@@ -120,9 +119,9 @@ async function decodeAsync(compressedImageFrame: ByteArray, imageInfo) {
     }`;
     // const colorTransform = decoder.getColorSpace();
 
-    const decodedSize = `${decodedBufferInWASM.length.toLocaleString()} bytes`;
+    const decodedSize = `${decodedBuffer.length.toLocaleString()} bytes`;
     const compressionRatio = `${(
-      decodedBufferInWASM.length / encodedBufferInWASM.length
+      decodedBuffer.length / encodedBufferInWASM.length
     ).toFixed(2)}:1`;
 
     const encodedImageInfo = {
@@ -133,19 +132,8 @@ async function decodeAsync(compressedImageFrame: ByteArray, imageInfo) {
       bytesPerPixel: imageInfo.bytesPerPixel,
       componentsPerPixel: frameInfo.componentCount,
     };
-    // const pixelData = getPixelData(frameInfo, decodedBufferInWASM);
-
-    /**
-     * Have to truncate the arraybuffer here to the length of the typed array. Not
-     * sure why the arraybuffer is so huge, maybe this is allocated by the WASM
-     * module? In any case, I think it's too big to postMessage in it's entirety.
-     */
-    let pixelData = getPixelData(frameInfo, decodedBufferInWASM);
-    const { buffer: b, byteOffset, byteLength } = pixelData;
-    const pixelDataArrayBuffer = b.slice(byteOffset, byteOffset + byteLength);
-
-    // @ts-ignore
-    pixelData = new pixelData.constructor(pixelDataArrayBuffer);
+    // The codec returns its own buffer, which stays valid after delete().
+    const pixelData = getPixelData(frameInfo, decodedBuffer);
 
     const encodeOptions = {
       imageOffset,
