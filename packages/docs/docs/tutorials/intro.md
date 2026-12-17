@@ -22,16 +22,16 @@ How to run it?
 
 ```bash
 # from the root of the library
-yarn install --frozen-lockfile
+pnpm install --frozen-lockfile
 
 # run the tutorial example
-yarn run example tutorial
+pnpm run example tutorial
 ```
 
 :::danger
-In general run `yarn install` with the `--frozen-lockfile` flag to help avoid
+In general run `pnpm install` with the `--frozen-lockfile` flag to help avoid
 supply chain attacks by enforcing reproducible dependencies. That is, if the
-`yarn.lock` file is clean and does NOT reference compromised packages, then
+`pnpm-lock.yaml` file is clean and does NOT reference compromised packages, then
 no compromised packages should land on your machine by using this flag.
 :::
 

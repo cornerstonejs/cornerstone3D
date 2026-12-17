@@ -46,8 +46,8 @@ suggest the name of the example you are looking for if you make a typo.
 ```bash
 
 1. Clone the repository
-2. `yarn install --frozen-lockfile`
-3. `yarn run example petct` \// this should be run from the root of the repository
+2. `pnpm install --frozen-lockfile`
+3. `pnpm run example petct` \// this should be run from the root of the repository
 
 ```
 
@@ -57,8 +57,8 @@ Previously, you had to run the example in each package directory. This is no lon
 :::
 
 :::danger
-In general run `yarn install` with the `--frozen-lockfile` flag to help avoid
+In general run `pnpm install` with the `--frozen-lockfile` flag to help avoid
 supply chain attacks by enforcing reproducible dependencies. That is, if the
-`yarn.lock` file is clean and does NOT reference compromised packages, then
+`pnpm-lock.yaml` file is clean and does NOT reference compromised packages, then
 no compromised packages should land on your machine by using this flag.
 :::
