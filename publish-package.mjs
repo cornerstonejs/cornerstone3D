@@ -66,7 +66,7 @@ async function run() {
   if (failures.length) {
     console.error(
       `::error::${failures.length} packages failed to publish. ` +
-        'Re-run the workflow to recover the missing packages from the release tag.'
+        'Start a new manual run on the same branch to recover missing packages from the release tag. Retrying the old run keeps its original commit.'
     );
     throw new Error(`Failed to publish: ${failures.join(', ')}`);
   }

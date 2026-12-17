@@ -28,6 +28,14 @@ A reconstructed plane is sampled in memory. WebGL draws the result,
 or the CPU draws on a canvas when WebGL is unavailable. A slab can use
 a 3D texture depending on [its depth and work estimate](#slab-texture-selection).
 
+For scalar images, WebGL now corrects for rounding of the projected image
+corners during linear interpolation with 2D and 3D textures. With a 2D
+texture, nearest sampling also uses the corrected pixel center. Linear
+interpolation keeps fractional values until the window or colormap is
+applied. These changes can affect pixels near sharp edges, especially in
+small or rotated views and narrow windows. Labelmaps keep their own
+sampling rules.
+
 Use `viewport.getRenderPlan()` to inspect the result for each layer.
 `reslice` is `'none'` for a source image, `'gather'` for a cut along
 a voxel axis, `'resample'` for a different plane and `'texture3d'` when
@@ -48,13 +56,22 @@ See [the render plan](#the-render-plan).
   A planar viewport can sample fractional PET values in memory when
   the device cannot filter a floating-point 3D texture. This fallback
   also applies to an explicit 3D texture request.
+- **Tilted acquisitions keep their in-plane offset.** On a regular series
+  with gantry tilt, the vector between adjacent image origins determines
+  the volume's slice step. Use the grid's world and index transforms to
+  locate a voxel. For the plane normal, use the cross product of the row
+  and column directions. The slice step can point in a different direction.
+  A brush stroke now lands on the same anatomy in the source image and
+  in a reconstruction.
 - **Streaming CT frames can use less memory.** A 16-bit CT can declare a
   range wider than signed 16-bit values after rescaling. The DICOM loader
   can cache each integer frame that fits in `Int16Array` while the volume
-  keeps its original `Float32Array` type for reads across frames. Once
-  every frame in every dimension group is decoded and the values fit, a
-  new texture can use 16-bit data. Existing textures keep their format.
-  The GPU memory saving depends on support for normalized 16-bit textures.
+  keeps its original `Float32Array` type for reads across frames.
+  For a slope of 1 and a constant integer offset, a live texture can
+  start with 16-bit storage during streaming. Cornerstone checks incoming
+  values across phases and widens the texture if a frame or an edit
+  needs more range or precision. Fractional rescaling keeps floating-point
+  precision. GPU savings depend on normalized 16-bit texture support.
 
 ### Choose a texture mode
 
@@ -551,6 +568,8 @@ const [layer] = viewport.getRenderPlan();
   Use `utilities.getViewSlabDepthOfViewport(viewport)` from tools to
   read it. A 5.x application that stored a distance from the centre to
   one face must double that distance when migrating saved settings.
+  For example, the 5.29.5 volume call `setSlabThickness(10)` reached
+  10 mm on each side. Set `slabThickness: 20` for that same depth in 6.0.
   Keep values that already express the full width.
 - **A slab is the step of `getTargetVolumeAndSpacingInNormalDir`.** With a
   `volumeId` and `useSlabThickness`, the step that
@@ -1503,7 +1522,18 @@ To open a 4D series directly, give the display set a volume ID with the
 list. The built-in loader groups the frames on the first mount, including
 an acquisition view. You can still register your own loader for the same
 scheme. A plain list of images carries no request to group the frames.
-See [Open a dynamic volume](pathname:///live-examples/genericDynamicVolume.html).
+The built-in DICOM providers now supply `TemporalPositionIdentifier`
+from the instance metadata when a provider does not supply the tag
+directly. A series that previously opened as one group may now split
+into phases. Check the group count and the selected time point when
+restoring a saved view. A custom provider for the tag still takes
+precedence.
+
+For a custom scheme, pass either built-in loader directly to
+`volumeLoader.registerVolumeLoader`. Applications using strict TypeScript
+can remove casts from these calls. See
+[Register volume loaders](../../concepts/cornerstone-core/volumeLoader.md#register-volume-loaders)
+and [Open a dynamic volume](pathname:///live-examples/genericDynamicVolume.html).
 
 In 5.19.0, a volume viewport included its dimension group in the view
 reference. In 6.0, planar and 3D viewports can show different phases of the
@@ -3127,6 +3157,9 @@ memory and CPU image data separately.
   Changing the VOI LUT function from the source default also disables it
   unless you set `useVOILUTSequence: true`. Read
   `viewport.getVOILUTState()?.voiLUTSequenceApplied` to check the result.
+  If the image provides both a sequence and a window, disabling the
+  sequence restores the window center and width unless you supplied
+  your own range.
   Modality scaling is a separate step. The CPU skips the modality lookup
   table for pixels that have already been scaled.
 - **A linear image is drawn once more, exactly, when the view rests.**
@@ -3290,14 +3323,32 @@ viewport.getDisplaySetAppearance();
   values in 0–255 can use `Uint8Array`. Fractional scaling requires
   `Float32Array`.
 
+  **CT with inconsistent metadata.** Cornerstone compares the decoded
+  range of each scalar CT frame with the integer type chosen from the
+  header. If a value would overflow, Cornerstone logs a warning and
+  promotes `volume.dataType` and subsequent whole-volume reads to
+  `Float32Array` across all dimension groups. It also refreshes existing
+  GPU textures. For example, a frame declaring 12 stored bits can contain 40000. With an intercept of −1024, the volume now preserves 38976
+  instead of wrapping to −26560.
+
+  If you keep an array during loading, read it again with
+  `volume.voxelManager.getCompleteScalarDataArray()` after the load
+  completes. An array returned before promotion remains a snapshot.
+  You can keep the same voxel manager.
+
   A streaming CT may declare a wider range than its decoded pixels need.
   A subset in cache cannot prove the whole series fits in `Int16Array`.
-  The public volume type stays stable as frames arrive. A Float32 volume
-  can hold compact integer frames and use a smaller texture once all full
-  resolution frames fit. A write through the volume voxel manager widens
-  compact storage when needed to preserve a fractional or out-of-range
-  value. Reacquire pixel arrays after an edit and notify the volume with
-  `volume.modified()` before rendering.
+  For valid CT metadata, the public volume type stays stable as frames
+  arrive. A Float32 volume can hold compact integer frames. With a slope
+  of 1 and a constant integer offset, its texture can start at 16 bits.
+  Cornerstone checks each incoming frame and widens the texture if needed.
+  After loading, it checks all full-resolution frames across all dimension
+  groups.
+
+  A write through the volume voxel manager widens compact storage when
+  needed to preserve a fractional or out-of-range value. Reacquire pixel
+  arrays after an edit and notify the volume with `volume.modified()`
+  before rendering.
 
   In 5.x and in 6.0.0-beta.2 a volume made while its first, middle and last
   images were in the cache took the array of those images, and the image

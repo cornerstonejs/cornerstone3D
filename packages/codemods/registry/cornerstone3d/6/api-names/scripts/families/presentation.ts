@@ -53,9 +53,9 @@ const contextNote =
 export const legacyDisplay: Record<string, string> = {
   forViewport: contextNote,
   unload:
-    'Import unload from @cornerstonejs/tools for deliberate application cleanup of a collection, standalone annotation or segmentation. Do not infer a user delete',
+    'The preview only unloaded collections. Calling unload with an annotation or segmentation now deletes its data everywhere. Review the target and use unload only for intentional cleanup',
   setReadOnly:
-    'Import setReadOnly from @cornerstonejs/tools for application policy. Pass one target and a boolean',
+    'Import setReadOnly from @cornerstonejs/tools. An unknown collection is rejected. Keep editing disabled until the collection exists and you have verified its read-only state',
   setLocked: lockNote,
   collections:
     'Keep the application collection policy in the application. Read or configure collections on context.forViewport(viewport)',
@@ -84,6 +84,9 @@ function movableTarget(method: string, args: Node[]) {
     'collectionId',
   ]);
   if (!keys || !simple(value)) return false;
+  // The preview could protect a collection before import and could only
+  // unload whole collections. Leave calls with changed effects for review.
+  if (policy ? keys.collectionId : !keys.collectionId) return false;
   if (keys.segmentIndex && !(policy && keys.segmentationId)) return false;
   return (
     [keys.collectionId, keys.annotationUID, keys.segmentationId].filter(Boolean)

@@ -11,8 +11,17 @@ Cornerstone chooses compatible viewports as their contents change.
 
 ```ts
 import {
-  annotation, batch, collections, context, display, Enums, hotkeys,
-  init as initTools, segmentation, setReadOnly, unload,
+  annotation,
+  batch,
+  collections,
+  context,
+  display,
+  Enums,
+  hotkeys,
+  init as initTools,
+  segmentation,
+  setReadOnly,
+  unload,
 } from '@cornerstonejs/tools';
 import { utilities, type Types as CoreTypes } from '@cornerstonejs/core';
 
@@ -22,15 +31,17 @@ const liver = { segmentationId: 'liver' };
 const lesion = { ...liver, segmentIndex: 2 };
 
 // The labelmap images have already been derived from the source images.
-segmentation.addSegmentations([{
-  ...liver,
-  segments: { 2: { label: 'Lesion', color: [38, 219, 180] } },
-  activeSegmentIndex: 2,
-  representation: {
-    type: Enums.SegmentationRepresentations.Labelmap,
-    data: { imageIds: labelmapImageIds, referencedImageIds: sourceImageIds },
+segmentation.addSegmentations([
+  {
+    ...liver,
+    segments: { 2: { label: 'Lesion', color: [38, 219, 180] } },
+    activeSegmentIndex: 2,
+    representation: {
+      type: Enums.SegmentationRepresentations.Labelmap,
+      data: { imageIds: labelmapImageIds, referencedImageIds: sourceImageIds },
+    },
   },
-}]);
+]);
 
 const liverHandle = segmentation.get(liver.segmentationId);
 const lesionHandle = liverHandle?.segment(2);
@@ -44,15 +55,15 @@ The stored data still includes segment 2. Its eye is closed on the right.
 The left pane uses a translucent fill. The next examples use these same
 two live viewports. Each example shows a separate choice an app can make.
 
-| Task | Start here |
-| --- | --- |
-| Count or export all stored annotations that match a query | `annotation.state.getAnnotations(query)` |
-| Offer an action on the active viewport | `context.forViewport(viewport)` |
-| Set a shared eye, style or representation | `item.display` |
-| Change this item in one viewport | `item.display.forViewport(viewport)` |
-| Register a scope key or inspect a record without a viewport | `display` |
-| Lock or edit the data | `annotation.get(uid)` or `segmentation.get(id)` for locks, the state and segmentation functions for data edits |
-| Upgrade from 5.x | [Changed behavior and replacement calls](./7-display-migration.md) |
+| Task                                                        | Start here                                                                                                     |
+| ----------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| Count or export all stored annotations that match a query   | `annotation.state.getAnnotations(query)`                                                                       |
+| Offer an action on the active viewport                      | `context.forViewport(viewport)`                                                                                |
+| Set a shared eye, style or representation                   | `item.display`                                                                                                 |
+| Change this item in one viewport                            | `item.display.forViewport(viewport)`                                                                           |
+| Register a scope key or inspect a record without a viewport | `display`                                                                                                      |
+| Lock or edit the data                                       | `annotation.get(uid)` or `segmentation.get(id)` for locks, the state and segmentation functions for data edits |
+| Upgrade from 5.x                                            | [Changed behavior and replacement calls](./7-display-migration.md)                                             |
 
 ## Choose what travels between panes
 
@@ -62,10 +73,10 @@ draw a CT Length on a PET slice in the same frame of reference. By default,
 It excludes the PET-only pane when the sources are distinct. A compatible
 segmentation can still cross series.
 
-| Source category | Built-in rule | Applies to |
-| --- | --- | --- |
-| `annotation` | `{ displaySet: 'same', dimensionGroup: 'same' }` | Length, ROI, text and other standalone annotations |
-| `segmentation` | `{ dimensionGroup: 'same' }` | Labelmaps, segmentation contours and surfaces with available source information |
+| Source category | Built-in rule                                    | Applies to                                                                      |
+| --------------- | ------------------------------------------------ | ------------------------------------------------------------------------------- |
+| `annotation`    | `{ displaySet: 'same', dimensionGroup: 'same' }` | Length, ROI, text and other standalone annotations                              |
+| `segmentation`  | `{ dimensionGroup: 'same' }`                     | Labelmaps, segmentation contours and surfaces with available source information |
 
 A frame mismatch prevents display. Source rules can narrow this set. A
 source rule alone cannot align different frames, transform an image or put
@@ -160,30 +171,38 @@ function source(id?: string) {
   return id ? sources.get(id) : undefined;
 }
 
-const removeStudy = display.addScopeKey('study', ({ displaySetId }) =>
-  source(displaySetId)?.studyUID
+const removeStudy = display.addScopeKey(
+  'study',
+  ({ displaySetId }) => source(displaySetId)?.studyUID
 );
 
 const removeViewRule = display.addScopeKey('compatibleView', {
-  validate: value => typeof value === 'number' && value > 0 && value <= 1,
+  validate: (value) => typeof value === 'number' && value > 0 && value <= 1,
   matches({ reference, target, sameSource }, minimum: number) {
     if (sameSource) return true;
     const a = source(reference.displaySetId);
     const b = source(target.displaySetId);
     if (!a || !b || a.localizer || b.localizer) return false;
-    const ratio = Math.min(a.widthMm, b.widthMm) / Math.max(a.widthMm, b.widthMm);
+    const ratio =
+      Math.min(a.widthMm, b.widthMm) / Math.max(a.widthMm, b.widthMm);
     return ratio >= minimum;
   },
 });
 
 const removeReviewer = display.addScopeKey('reviewer', {
-  annotation: (item, name: string) => !!item.metadata &&
-    'reviewer' in item.metadata && item.metadata.reviewer === name,
+  annotation: (item, name: string) =>
+    !!item.metadata &&
+    'reviewer' in item.metadata &&
+    item.metadata.reviewer === name,
 });
 
 right.configure({
   scope: {
-    segmentation: { study: 'same', compatibleView: 0.8, dimensionGroup: 'same' },
+    segmentation: {
+      study: 'same',
+      compatibleView: 0.8,
+      dimensionGroup: 'same',
+    },
     where: { reviewer: 'alice' },
   },
 });
@@ -220,8 +239,10 @@ mask on the left and keep it on the right.
 const removals = new Map<string, Set<string>>();
 
 function applyRemovals(viewport: CoreTypes.IViewport, presentation: string) {
-  const exclude = Array.from(removals.get(presentation) ?? [],
-    segmentationId => ({ segmentationId }));
+  const exclude = Array.from(
+    removals.get(presentation) ?? [],
+    (segmentationId) => ({ segmentationId })
+  );
   context.forViewport(viewport).configure({ scope: { exclude } });
 }
 
@@ -237,7 +258,8 @@ applyRemovals(leftViewport, 'left-pet');
 apply. A target can specify an annotation, a segmentation or a segment.
 Removing a segmentation excludes its segments and their contours.
 Undoing a deletion restores that item's exclusion in the same pane
-unless the application replaced the list in the meantime. A new
+unless the application changed the list in the meantime. Reapplying the
+same exclusions preserves the undo behavior. A new
 segmentation that reuses the ID does not inherit the exclusion.
 The setting belongs to this live viewport until the app replaces it or
 restores a snapshot. A new CT viewport starts with the normal rules.
@@ -264,11 +286,16 @@ The right pane shows Bob's reading alone.
 left.configure({ collections: { alice: 'edit', bob: 'view' } });
 right.configure({ collections: { bob: 'edit' } });
 
-const uid = annotation.state.addAnnotation(lengthRecord, { viewport: leftViewport });
+const uid = annotation.state.addAnnotation(lengthRecord, {
+  viewport: leftViewport,
+});
 if (uid) console.log(left.inspect({ annotationUID: uid })?.collectionId); // alice
 
 // Two editable readings require a destination.
-left.configure({ collections: { alice: 'edit', bob: 'edit' }, drawTo: 'alice' });
+left.configure({
+  collections: { alice: 'edit', bob: 'edit' },
+  drawTo: 'alice',
+});
 ```
 
 - A collection map replaces the previous map. Add `default` if you want
@@ -304,6 +331,17 @@ the selection unchanged.
   Closing an eye leaves both candidates in the list.
 - Hide the selected A. A stays selected and painting is blocked.
   Showing A makes it available again if editing is allowed.
+- If A and B arrived together and you have made no choice, removing B
+  selects A. An explicit clear or the loss of an active target leaves
+  the brush unassigned.
+
+When several masks arrive together and none is active, all use their
+inactive style. They can look dimmer than in 5.x. To give both the same
+fill opacity without selecting either, set both values.
+
+```ts
+left.setDefaultStyle('Labelmap', { fillAlpha: 0.4, fillAlphaInactive: 0.4 });
+```
 
 To clear the target, pass `{ activeSegmentationId: undefined }`.
 Omitting the key in `configure` keeps the choice. A saved layout preserves
@@ -335,6 +373,14 @@ overlapping layers of that segmentation. A visible locked hit can be
 identified. When no visible segment matches, the selection stays put.
 A data lookup without a viewport ignores the eyes. A brush still respects
 locks on the data it would overwrite.
+
+Exactly halfway between two mask voxels, picking, single-slice painting
+and mask rendering use the higher index in the mask's own grid. This
+also applies in a reconstructed view. A layer with multiple mask frames
+for the same source frame can be displayed as a merged image. Painting
+that image has no unique destination, so `check('paint', target)` can
+return `{ allowed: false, reason: 'representation' }`. Keep overlapping
+masks in separate layers with explicit segment bindings to edit them.
 
 Use a CSS color name, hex, RGB or HSL string, or a numeric RGB or RGBA
 array with channels from 0 to 255. Use `leftLesion.getColor()` for a
@@ -469,14 +515,17 @@ uses rectangles from one reading in the right pane. It includes regions
 on other slices of that reading. A closed eye only hides a region on screen.
 
 ```ts
-const regions = right.list('annotation')
-  .filter(row => row.collectionId === 'bob')
-  .map(row => annotation.state.getAnnotation(row.target.annotationUID))
-  .filter((region): region is NonNullable<typeof region> =>
-    region?.metadata?.toolName === 'RectangleROIStartEndThreshold'
+const regions = right
+  .list('annotation')
+  .filter((row) => row.collectionId === 'bob')
+  .map((row) => annotation.state.getAnnotation(row.target.annotationUID))
+  .filter(
+    (region): region is NonNullable<typeof region> =>
+      region?.metadata?.toolName === 'RectangleROIStartEndThreshold'
   );
 if (regions.length) {
-  const report = adaptersRT.Cornerstone3D.RTSS.generateRTSSFromAnnotations(regions);
+  const report =
+    adaptersRT.Cornerstone3D.RTSS.generateRTSSFromAnnotations(regions);
   console.log(report.ROIContourSequence);
 }
 ```
@@ -495,7 +544,8 @@ different questions.
 ```ts
 const frame = leftViewport.getFrameOfReferenceUID();
 const lengths = annotation.state.getAnnotations({
-  toolName: 'Length', FrameOfReferenceUID: frame,
+  toolName: 'Length',
+  FrameOfReferenceUID: frame,
 });
 console.log(lengths.length); // Includes other collections and closed eyes.
 
@@ -522,14 +572,14 @@ This corresponds to `row.eye`. Read `row.visible` or
 after checking the parent and pane rules. Use `row.wouldDraw` to check
 the current slice as well.
 
-| Situation | `eligible` | `eye` | `visible` | `wouldDraw` | Typical `reason` |
-| --- | --- | --- | --- | --- | --- |
-| Length on the current slice | true | true | true | true | none |
-| Length on a different slice | true | true | true | false | `position` |
-| Its own eye is closed | true | false | false | false | `hidden` |
-| A parent eye is closed | true | true | false | false | `hidden` |
-| Collection omitted from this pane | false | true | false | false | `collection` |
-| Wrong phase | false | true | false | false | `scope` |
+| Situation                         | `eligible` | `eye` | `visible` | `wouldDraw` | Typical `reason` |
+| --------------------------------- | ---------- | ----- | --------- | ----------- | ---------------- |
+| Length on the current slice       | true       | true  | true      | true        | none             |
+| Length on a different slice       | true       | true  | true      | false       | `position`       |
+| Its own eye is closed             | true       | false | false     | false       | `hidden`         |
+| A parent eye is closed            | true       | true  | false     | false       | `hidden`         |
+| Collection omitted from this pane | false      | true  | false     | false       | `collection`     |
+| Wrong phase                       | false      | true  | false     | false       | `scope`          |
 
 Each row assumes the other conditions pass. `wouldDraw` is a display
 decision. Wait for a render event when you need completed pixels.
@@ -539,10 +589,14 @@ Use the selected target and the actual action for button states.
 function canJumpHere(annotationUID?: string) {
   if (!annotationUID) return false;
   const item = annotation.state.getAnnotation(annotationUID);
-  return !!item?.metadata && left.inspect({ annotationUID })?.eligible === true &&
+  return (
+    !!item?.metadata &&
+    left.inspect({ annotationUID })?.eligible === true &&
     leftViewport.isReferenceViewable(item.metadata, {
-      withNavigation: true, withOrientation: false,
-    });
+      withNavigation: true,
+      withOrientation: false,
+    })
+  );
 }
 
 const paint = left.check('paint', lesion);
@@ -592,7 +646,7 @@ const changed = batch(() => {
 if (!changed.ok) console.warn(changed);
 
 const layout = right.snapshot();
-right.restore({});     // Reset this pane.
+right.restore({}); // Reset this pane.
 right.restore(layout); // Replace its local choices.
 ```
 
@@ -639,19 +693,23 @@ Use the latter to freeze a look for comparison. Neither stores the
 image data, findings, user locks, application protection, highlights or
 pending previews. Apply current permissions after restoring a layout.
 
-Snapshots track each loaded item referenced by an override, exclusion or
-edit target. An exclusion for an ID that has yet to load can be saved and
-restored while that ID is still pending. If a captured item has been
-unloaded or replaced, even with the same ID,
-`restore()` returns `false` and leaves the entire pane unchanged. It emits
-one `CHANGE_REFUSED` event with reason `noTarget`, the first affected
-target and the viewport and rendering engine IDs. Inside `batch()`, the
-whole batch is refused. Restoring an unchanged layout also returns
-`false`, without a refusal event.
+A snapshot remembers the identity of each loaded item it references.
+Suppose you save a view-only pane with two hidden annotations.
 
-An effective snapshot captures the eyes of all loaded items, so removing
-any of them can invalidate that snapshot. Use `snapshot()` when you only
-need local changes. Serialization preserves the `identities` checks.
+- If you delete one, `restore()` skips that annotation. It restores the
+  view-only pane and keeps the surviving annotation hidden. A missing
+  edit target leaves the brush unassigned.
+- If a new annotation now uses the deleted ID, `restore()` rejects the
+  whole snapshot before changing the pane. It returns `false` and emits
+  one `CHANGE_REFUSED` event with reason `noTarget`, the first affected
+  target and the viewport and rendering engine IDs. Inside `batch()`, the
+  whole batch is refused.
+- A visibility, style or exclusion setting that was saved **before**
+  its item first loaded stays pending. It applies when that ID arrives.
+
+Restoring an unchanged layout returns `false` without a refusal event.
+An effective snapshot captures the eyes of all loaded items. Use
+`snapshot()` for local changes. Serialization preserves the `identities` checks.
 Handwritten settings without `identities` refer to items by ID alone.
 Keep the tokens on saved snapshots to prevent accidental reuse of IDs.
 After reloading a study, configure the new items explicitly.
@@ -685,19 +743,24 @@ A parent lock protects its children. Unlocking the parent preserves a
 child's own lock. Users cannot override inherited locks on the child.
 A batch that explicitly locks both a segmentation and one segment records
 both choices in one undo step, in either order. Later, unlocking just
-the segmentation leaves that segment locked. A conflict or a protected
-target prevents the entire batch. Use a synchronous `batch` for a
+the segmentation leaves that segment locked. If the segmentation was
+already locked, repeating that lock does not authorize changing a child.
+Unlock the parent in the same batch to change a protected child.
+A conflict or a protected target prevents the entire batch. Use a synchronous `batch` for a
 selection and check its result.
 
 ```ts
 function lockSelection(uids: string[]) {
-  const result = batch(() => {
-    for (const id of uids) {
-      const item = annotation.get(id);
-      if (!item) throw new Error('The selection changed');
-      item.lock();
-    }
-  }, { viewport: leftViewport });
+  const result = batch(
+    () => {
+      for (const id of uids) {
+        const item = annotation.get(id);
+        if (!item) throw new Error('The selection changed');
+        item.lock();
+      }
+    },
+    { viewport: leftViewport }
+  );
   if (!result.ok) console.log(result.reason, result.target);
   else console.log(result.changed);
 }
@@ -741,11 +804,11 @@ Handle a `false` result from user deletes. This applies to
 `clearSegmentValue`. A protected child can block the whole operation.
 Listen for `Enums.Events.CHANGE_REFUSED` for the refusal reason.
 
-| Intent | Operation | Other panes and history |
-| --- | --- | --- |
-| Hide the drawings in one pane | `leftMask.setVisible(false)` | The row stays available. The data and history remain. |
-| Edit or delete | Use the data API with `{ viewport, recordHistory: true }` where supported | Checks locks and pane access. An undoable edit follows the data. |
-| End the lifetime of a loaded dataset | `unload({ segmentationId: 'liver' })` | Removes this segmentation, its owned data and related work everywhere, including protected data. |
+| Intent                               | Operation                                                                 | Other panes and history                                                                          |
+| ------------------------------------ | ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| Hide the drawings in one pane        | `leftMask.setVisible(false)`                                              | The row stays available. The data and history remain.                                            |
+| Edit or delete                       | Use the data API with `{ viewport, recordHistory: true }` where supported | Checks locks and pane access. An undoable edit follows the data.                                 |
+| End the lifetime of a loaded dataset | `unload({ segmentationId: 'liver' })`                                     | Removes this segmentation, its owned data and related work everywhere, including protected data. |
 
 `unload` is an explicit application operation. Use it for a standalone
 annotation, a segmentation or a collection. It requires no unlock and
@@ -790,7 +853,13 @@ preview disabled the stroke commits immediately, even with an AI result
 pending in the same phase. Reject or Escape keeps the committed stroke.
 Accept preserves the newer stroke where they overlap. Undo Accept restores
 the pending preview and leaves the stroke in place. The stroke has its
-own undo step. Enable brush preview to correct the pending result instead.
+own undo step.
+
+An ordinary eraser trims a proposal even where the stored mask is empty.
+Every pane showing that phase sees the correction. Accept omits the
+erased region. Reject drops the proposal and keeps any edits the stroke
+made to stored voxels. To work entirely inside the draft, enable brush
+preview.
 
 ```ts
 async function previewSmoothing() {
@@ -815,13 +884,13 @@ to cancel. For a direct edit omit `preview` and set `recordHistory: true`
 to record the edit. Discard stale results when the operation returns false.
 The library rechecks data and access before publishing.
 
-| Action | Committed data | Pending work |
-| --- | --- | --- |
-| Show or refine | Unchanged | Visible in eligible panes for the phase |
-| Accept | One undoable edit | Closed |
-| Undo Accept | Previous pixels | The editable preview returns |
-| Reject the restored preview | Previous pixels | Closed. Redo is still available |
-| Redo without a new edit | Accepted pixels | Closed |
+| Action                      | Committed data    | Pending work                            |
+| --------------------------- | ----------------- | --------------------------------------- |
+| Show or refine              | Unchanged         | Visible in eligible panes for the phase |
+| Accept                      | One undoable edit | Closed                                  |
+| Undo Accept                 | Previous pixels   | The editable preview returns            |
+| Reject the restored preview | Previous pixels   | Closed. Redo is still available         |
+| Redo without a new edit     | Accepted pixels   | Closed                                  |
 
 An editable pane can reject pending work even if the data was locked
 after previewing. Accept needs a writable target. A view-only pane can do
@@ -872,9 +941,13 @@ for single actions.
 ```ts
 function deleteSelected(event: KeyboardEvent, annotationUID: string) {
   if (event.repeat || annotation.removeLastPoint(leftViewport)) return;
-  if (!annotation.state.removeAnnotation(annotationUID, {
-    viewport: leftViewport, recordHistory: true,
-  })) console.log('Annotation was kept');
+  if (
+    !annotation.state.removeAnnotation(annotationUID, {
+      viewport: leftViewport,
+      recordHistory: true,
+    })
+  )
+    console.log('Annotation was kept');
 }
 ```
 

@@ -60,7 +60,7 @@
       "cardinality": {
         "file": "input.ts",
         "line": "5",
-        "rule": "display.unload: Import unload from @cornerstonejs/tools for deliberate application cleanup of a collection, standalone annotation or segmentation. Do not infer a user delete"
+        "rule": "display.unload: The preview only unloaded collections. Calling unload with an annotation or segmentation now deletes its data everywhere. Review the target and use unload only for intentional cleanup"
       },
       "count": 1
     },
@@ -76,7 +76,7 @@
       "cardinality": {
         "file": "input.ts",
         "line": "7",
-        "rule": "display.setReadOnly: Import setReadOnly from @cornerstonejs/tools for application policy. Pass one target and a boolean"
+        "rule": "display.setReadOnly: Import setReadOnly from @cornerstonejs/tools. An unknown collection is rejected. Keep editing disabled until the collection exists and you have verified its read-only state"
       },
       "count": 1
     },
@@ -84,7 +84,7 @@
       "cardinality": {
         "file": "input.ts",
         "line": "8",
-        "rule": "display.setReadOnly: Import setReadOnly from @cornerstonejs/tools for application policy. Pass one target and a boolean"
+        "rule": "display.setReadOnly: Import setReadOnly from @cornerstonejs/tools. An unknown collection is rejected. Keep editing disabled until the collection exists and you have verified its read-only state"
       },
       "count": 1
     },
