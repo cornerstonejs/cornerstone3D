@@ -75,20 +75,29 @@ function frameAttributes(view, { dataset, frameNumber }) {
       (!dataset.ImagePositionPatient || !dataset.ImageOrientationPatient));
 
   if (isEnhanced) {
+    // Type 2 in the detector item: may be empty, so use them only when complete
+    const detectorOrientation =
+      detector?.ImageOrientationPatient?.length === 6
+        ? detector.ImageOrientationPatient
+        : undefined;
+    const detectorPosition =
+      detector?.ImagePositionPatient?.length === 3
+        ? detector.ImagePositionPatient
+        : undefined;
     const rootOrientation =
-      dataset.ImageOrientationPatient ?? detector?.ImageOrientationPatient;
+      dataset.ImageOrientationPatient ?? detectorOrientation;
     if (!view.ImageOrientationPatient && detector) {
       attributes.ImageOrientationPatient = rootOrientation;
     }
     const spacing = Number(dataset.SpacingBetweenSlices);
     if (
       !dataset.ImagePositionPatient &&
-      detector?.ImagePositionPatient &&
+      detectorPosition &&
       rootOrientation &&
       spacing
     ) {
       attributes.ImagePositionPatient = alongNormal(
-        detector.ImagePositionPatient.map(Number),
+        detectorPosition.map(Number),
         rootOrientation.map(Number),
         spacing * (frameNumber - 1)
       );
