@@ -106,7 +106,7 @@ class RectangleROIThresholdTool extends RectangleROITool {
     // Todo: how not to store enabledElement on the annotation, segmentationModule needs the element to
     // decide on the active segmentIndex, active segmentationIndex etc.
     const annotation = {
-      highlighted: true,
+      highlighted: false,
       invalidated: true,
       metadata: {
         viewPlaneNormal: <Types.Point3>[...viewPlaneNormal],

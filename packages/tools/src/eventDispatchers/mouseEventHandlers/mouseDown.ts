@@ -1,6 +1,6 @@
 import { state } from '../../store/state';
 import { ToolModes } from '../../enums';
-import type { EventTypes } from '../../types';
+import type { Annotation, EventTypes } from '../../types';
 import type {
   ToolAnnotationPair,
   ToolsWithMoveableHandles,
@@ -120,6 +120,7 @@ export default function mouseDown(evt: EventTypes.MouseDownEventType) {
 
     toggleAnnotationSelection(annotation.annotationUID, isMultiSelect);
     tool.handleSelectedCallback(evt, annotation, handle, 'Mouse');
+    highlightIfNotSelected(annotation);
 
     return;
   }
@@ -142,6 +143,7 @@ export default function mouseDown(evt: EventTypes.MouseDownEventType) {
 
     toggleAnnotationSelection(annotation.annotationUID, isMultiSelect);
     tool.toolSelectedCallback(evt, annotation, 'Mouse', canvasCoords);
+    highlightIfNotSelected(annotation);
 
     return;
   }
@@ -204,5 +206,17 @@ function toggleAnnotationSelection(
   } else {
     const preserveSelected = false;
     setAnnotationSelected(annotationUID, true, preserveSelected);
+  }
+}
+
+/**
+ * Tools clear `highlighted` when an edit starts so that a selected annotation
+ * keeps its selected style. If this click deselected the annotation instead
+ * (shift-click on an already selected annotation), keep it highlighted so it
+ * is still visibly marked while it is dragged.
+ */
+function highlightIfNotSelected(annotation: Annotation): void {
+  if (!isAnnotationSelected(annotation.annotationUID)) {
+    annotation.highlighted = true;
   }
 }

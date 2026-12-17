@@ -266,7 +266,7 @@ describe('CobbAngleTool:', () => {
           CobbAngleTool.toolName
         );
         expect(cobbAngleAnnotation.invalidated).toBe(false);
-        expect(cobbAngleAnnotation.highlighted).toBe(true);
+        expect(cobbAngleAnnotation.highlighted).toBe(false);
 
         const data = cobbAngleAnnotation.data.cachedStats;
         const targets = Array.from(Object.keys(data));
@@ -439,7 +439,7 @@ describe('CobbAngleTool:', () => {
           CobbAngleTool.toolName
         );
         expect(cobbAngleAnnotation.invalidated).toBe(false);
-        expect(cobbAngleAnnotation.highlighted).toBe(true);
+        expect(cobbAngleAnnotation.highlighted).toBe(false);
 
         const data = cobbAngleAnnotation.data.cachedStats;
         const targets = Array.from(Object.keys(data));
@@ -638,7 +638,7 @@ describe('CobbAngleTool:', () => {
           CobbAngleTool.toolName
         );
         expect(cobbAngleAnnotation.invalidated).toBe(false);
-        expect(cobbAngleAnnotation.highlighted).toBe(true);
+        expect(cobbAngleAnnotation.highlighted).toBe(false);
 
         const data = cobbAngleAnnotation.data.cachedStats;
         const targets = Array.from(Object.keys(data));

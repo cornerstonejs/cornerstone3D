@@ -97,7 +97,7 @@ export default function convertContourSegmentationAnnotation(
     annotationUID: utilities.uuidv4() as string,
 
     // Set default states for the new annotation
-    highlighted: true, // Make the annotation highlighted by default
+    highlighted: false, // Highlight only on hover, not by default
     invalidated: true, // Mark as invalidated to trigger re-rendering
     isLocked: false, // Allow editing of the new annotation
     isVisible: undefined, // Use default visibility settings

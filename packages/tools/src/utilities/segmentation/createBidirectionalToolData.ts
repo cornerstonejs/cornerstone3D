@@ -27,7 +27,7 @@ export default function createBidirectionalToolData(
 
   const points = [major0, major1, minor0, minor1];
   const bidirectionalToolData = {
-    highlighted: true,
+    highlighted: false,
     invalidated: true,
     metadata: {
       toolName: 'Bidirectional',

@@ -94,7 +94,7 @@ class SegmentBidirectionalTool extends BidirectionalTool {
     const FrameOfReferenceUID = viewport.getFrameOfReferenceUID();
 
     const annotation: BidirectionalAnnotation = {
-      highlighted: true,
+      highlighted: false,
       invalidated: true,
       metadata: {
         toolName: this.getToolName(),
