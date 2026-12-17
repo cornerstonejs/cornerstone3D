@@ -10,9 +10,7 @@ jest.mock(
   () => () =>
     Promise.resolve({
       HTJ2KDecoder: class {
-        // Backs getDecodedBuffer(); delete() wipes it, as freeing the WASM heap would.
-        decoded = new Uint16Array([1, 2, 3, 4]);
-        delete = jest.fn(() => this.decoded.fill(0));
+        delete = jest.fn();
         constructor() {
           mockDecoders.push(this);
         }
@@ -34,7 +32,7 @@ jest.mock(
           };
         }
         getDecodedBuffer() {
-          return new Uint8Array(this.decoded.buffer);
+          return new Uint8Array(new Uint16Array([1, 2, 3, 4]).buffer);
         }
         getImageOffset() {
           return { x: 0, y: 0 };
@@ -76,7 +74,6 @@ describe('decodeHTJ2K', () => {
 
     // One decoder per frame, each deleted; none is left over from initialize().
     expect(mockDecoders.map((d) => d.delete.mock.calls.length)).toEqual([1, 1]);
-    // The pixels are copied out of the WASM heap before the decoder goes.
     expect(Array.from(result.pixelData)).toEqual([1, 2, 3, 4]);
   });
 

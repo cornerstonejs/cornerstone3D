@@ -204,7 +204,9 @@ export function getWSIImageDataMetadata(args: {
   ] as Point3;
   const xSpacing = width / columns;
   const ySpacing = height / rows;
-  const zSpacing = depth;
+  // A single-plane slide may omit depth or report zero. Its coordinate
+  // transform still needs an invertible third axis for panning and drawing.
+  const zSpacing = depth || 1;
   const xVoxels = columns;
   const yVoxels = rows;
   const zVoxels = 1;

@@ -261,8 +261,9 @@ overrides:
   markdown-it@>=14.1.0 <14.3.3: 14.3.3
   '@cornerstonejs/codec-charls': 1.2.7
   '@cornerstonejs/codec-libjpeg-turbo-8bit': 1.2.8
+  '@cornerstonejs/codec-libjxl': 1.2.1
   '@cornerstonejs/codec-openjpeg': 1.3.6
-  '@cornerstonejs/codec-openjph': 2.4.11
+  '@cornerstonejs/codec-openjph': 2.4.12
   mermaid: 11.17.2
   cross-spawn: 7.1.2
   http-proxy-middleware@>=0.8.0 <2.0.12: 2.0.12
@@ -610,8 +611,8 @@ importers:
   addOns/externals/dicom-microscopy-viewer:
     dependencies:
       dicom-microscopy-viewer:
-        specifier: 0.48.6
-        version: 0.48.6
+        specifier: 0.52.2
+        version: 0.52.2
 
   packages/adapters:
     dependencies:
@@ -638,14 +639,14 @@ importers:
         specifier: 5.19.4
         version: link:../tools
       '@dcmjs-org/core':
-        specifier: 1.1.0
-        version: 1.1.0
+        specifier: 1.1.1
+        version: 1.1.1
       '@dcmjs-org/dcmjs':
-        specifier: 1.1.0
-        version: 1.1.0
+        specifier: 1.1.1
+        version: 1.1.1
       '@dcmjs-org/legacy':
-        specifier: 1.1.0
-        version: 1.1.0
+        specifier: 1.1.1
+        version: 1.1.1
 
   packages/ai:
     dependencies:
@@ -718,14 +719,14 @@ importers:
         specifier: 1.2.8
         version: 1.2.8
       '@cornerstonejs/codec-libjxl':
-        specifier: 1.2.0
-        version: 1.2.0
+        specifier: 1.2.1
+        version: 1.2.1
       '@cornerstonejs/codec-openjpeg':
         specifier: 1.3.6
         version: 1.3.6
       '@cornerstonejs/codec-openjph':
-        specifier: 2.4.11
-        version: 2.4.11
+        specifier: 2.4.12
+        version: 2.4.12
       '@cornerstonejs/jpeg-lossless-decoder-js':
         specifier: 2.2.1
         version: 2.2.1
@@ -866,11 +867,11 @@ importers:
         version: 1.9.2
     devDependencies:
       '@dcmjs-org/core':
-        specifier: 1.1.0
-        version: 1.1.0
+        specifier: 1.1.1
+        version: 1.1.1
       '@dcmjs-org/legacy':
-        specifier: 1.1.0
-        version: 1.1.0
+        specifier: 1.1.1
+        version: 1.1.1
 
   packages/nifti-volume-loader:
     dependencies:
@@ -955,8 +956,8 @@ importers:
   packages/utils:
     devDependencies:
       '@dcmjs-org/core':
-        specifier: 1.1.0
-        version: 1.1.0
+        specifier: 1.1.1
+        version: 1.1.1
       loglevel:
         specifier: 1.9.2
         version: 1.9.2
@@ -2415,10 +2416,10 @@ packages:
       }
     engines: { node: '>=0.14' }
 
-  '@cornerstonejs/codec-libjxl@1.2.0':
+  '@cornerstonejs/codec-libjxl@1.2.1':
     resolution:
       {
-        integrity: sha512-k28+pfzJ6YTtF8D1hc7tRJ+fALoa0U9KbmKNCSPHIfg1M9aVbLzJkGYdVEqed7AMmllYnHFG4g+Zin+1cJSvMQ==,
+        integrity: sha512-5Cguk8XqaDLdkeWP3sBduDxIdeJ091oEIsJnsW1yWe1hilfTeKA/y+PdECmw4xu8k9RJAjoY/Lrqoiwl81rQ+g==,
       }
     engines: { node: '>=24' }
 
@@ -2429,10 +2430,10 @@ packages:
       }
     engines: { node: '>=0.14' }
 
-  '@cornerstonejs/codec-openjph@2.4.11':
+  '@cornerstonejs/codec-openjph@2.4.12':
     resolution:
       {
-        integrity: sha512-NzwCYevGSj2JOuP7BztxrOd5WnJ86gOGLv3sq36jZxxHUXoDo1YhzizHiYz+T7GQqkzbfaQcwSyxsRogzGFIPQ==,
+        integrity: sha512-CS+iceDg+BrzfWanLmjHQCIfZlu4KXr3zVEmOLW4eRV9QmW5I3ht3ZgHATVLfymNjp5mgrS3fD0DptTb9hOgMQ==,
       }
     engines: { node: '>=0.14' }
 
@@ -3203,59 +3204,59 @@ packages:
     peerDependencies:
       postcss: 8.5.26
 
-  '@dcmjs-org/core@1.1.0':
+  '@dcmjs-org/core@1.1.1':
     resolution:
       {
-        integrity: sha512-bn0i7F32Taj3Hd0fvTybtkDoeDRs0ChBr0iP21aL6+BgM76BQ5IxH6z9yCHOj+r1xhx7DRuZj+bPaKdSt2um6A==,
+        integrity: sha512-etMJFV25hAPDasKYudHg2Aj5SG3wK19QrQ18SkLAibE/adhbizevVVcYEvGu/R4d2vVv4ATiuGcmsOrzKWGfIQ==,
       }
 
-  '@dcmjs-org/dcmjs@1.1.0':
+  '@dcmjs-org/dcmjs@1.1.1':
     resolution:
       {
-        integrity: sha512-Zk7Wgd/oZ/dBozB1mT7bkZ6JoUx4DpOuxLrBV3nMg2/sDey7N1Lb3NCqGT1eJgiSw62xUihj0tTdi2FjotN0Hg==,
+        integrity: sha512-M1hLnSUIEarEk4Mk5Jc43FnX1z3fN/RQ3cdUAyvLFt/vc36XnwnRdXeveyLY57Cg5J+Qa155ZDkgcezrmF59PA==,
       }
     engines: { node: '>=22.13' }
 
-  '@dcmjs-org/dicomdir@1.1.0':
+  '@dcmjs-org/dicomdir@1.1.1':
     resolution:
       {
-        integrity: sha512-7mkI8stUdMfg1BvEcAxVF/YiHZWn+52FwZhUC8n725n0Z6KLEaARCJlVmL5l9Mh5T73ODf7YEL3aHUQT8+F4Wg==,
+        integrity: sha512-j6XGv2fOe54VtwdbygkWkfWcNvX2wcGA8c6JTJQN6WlW2zTXqD4TdXA8ioLz9wrwL/KQxntEG/3GXHtga2T+SA==,
       }
 
-  '@dcmjs-org/encapsulated@1.1.0':
+  '@dcmjs-org/encapsulated@1.1.1':
     resolution:
       {
-        integrity: sha512-T6BHDLVQosZbQb8BwogNTMXqO457OIlAAXFYaIZcRMkH6Y1jDrTibUjNuaAwkp7MM2Rqe+K/2r7Q3nacGoWnrQ==,
+        integrity: sha512-G2NinyEWcxNbTSP4RNUgImMSvb/SJ4vr+zjaBwKiV1olFfq9nczXCHjsdW135ajR/wiHZNBgA6wyNigL+KBoBg==,
       }
 
-  '@dcmjs-org/imaging@1.1.0':
+  '@dcmjs-org/imaging@1.1.1':
     resolution:
       {
-        integrity: sha512-m9qQs/5B7bEwIjIqEMLMRhmYPm+9tPW1jGEl46j3/JIyibiMqBfk7AGFGc30T/3gA3o3cERGKo3rZMoqiQGGaw==,
+        integrity: sha512-SIFvHQtDTusvKtokuRvI7BuscE4pkmyvtm6GNFmT5udFbVC7o27CJJ2GZaFC4ktIEj3r5RpAOpd/j2N4IwE6PQ==,
       }
 
-  '@dcmjs-org/legacy@1.1.0':
+  '@dcmjs-org/legacy@1.1.1':
     resolution:
       {
-        integrity: sha512-1pgNUcYZ83CgyW09fmI82Gk+n3RDpPlr0F86GJHlXNJmTndhK/NbVRWzCzJfQ6tboBrF9rBVcqFQd/fm6MLs0A==,
+        integrity: sha512-saOps/MTaqNlCM8pVuWL9gq7Sp4OCCofwaT6viFk8hRckFT3IxQo4lMr1dc9bi0K222N8UqMmN4Juf7ROzuyNQ==,
       }
 
-  '@dcmjs-org/media@1.1.0':
+  '@dcmjs-org/media@1.1.1':
     resolution:
       {
-        integrity: sha512-91N4qb2SdBCDD1EuJgku1ubiWyBVbUV4YNac/CI4wcc86BKPJn9donxfGysb0YMaFVPHMecMkVdpDmxN8OJx/Q==,
+        integrity: sha512-IzQZ61Wq+MTr/z46xQ8bkQyQi8HXKVXf9embLOK6EgipLlMOtEBEpL1lLxOrlMrczDBogL4ZvX7DJdahTWiRcQ==,
       }
 
-  '@dcmjs-org/parser@1.1.0':
+  '@dcmjs-org/parser@1.1.1':
     resolution:
       {
-        integrity: sha512-gagKY9MOdHhYH+9VwhEogB43spRt+rKCE8v6VbIHCzy8rNFHLCZQHCX6D/q3hNXyXRkCTWm+b6wg2YdV0Adapg==,
+        integrity: sha512-+Az/hX5HmRYdJOFk6+cVt1X7/0I7Ryvbw2BF5WnhPLOc7I3b5TKnewYzmhrZH1Nqmh9pChYClWhAU0FygDjnLw==,
       }
 
-  '@dcmjs-org/video@1.1.0':
+  '@dcmjs-org/video@1.1.1':
     resolution:
       {
-        integrity: sha512-eCL+W3fHQoSGCq0gYn88UPSKpDNUNbnOjJ5TmYHD3fmwcmRFYk3zYUzOVB+y1HGvklQEcGT5QZfSpGEdeMGAoQ==,
+        integrity: sha512-vfvB9slxRWqMGc30DJbJUMIjKusXlBm67BBZhoiwlkxUv+YNiKsh/fkK/WVwrRZFx9XwnTorUzqP2ff2835iuw==,
       }
 
   '@discoveryjs/json-ext@0.5.7':
@@ -3609,6 +3610,13 @@ packages:
       {
         integrity: sha512-JZHlwdID+dy+lTgbYC8NEC4zeugqeYsc6jewvzb4c58kHauJn+X7rNwQjxz5p2qSjqaEeQoLkCIQ9v/H4PK0/w==,
       }
+
+  '@imagingdatacommons/dicomicc@0.2.3':
+    resolution:
+      {
+        integrity: sha512-gHRHIct+5kyTqONASiuGgjlZVEaawpwqSxfBbltLwhTVYedcA7hs0TPYJk3uR1P5RvvC2fC1lPJ0c8jhkGxtNA==,
+      }
+    engines: { node: '>=0.14' }
 
   '@ipld/car@5.4.6':
     resolution:
@@ -6780,13 +6788,6 @@ packages:
       }
     engines: { node: '>= 10.0.0' }
 
-  adm-zip@0.6.1:
-    resolution:
-      {
-        integrity: sha512-Xwrja8nx9e5o2N1my4DsKCeKpdrnACyr1wtbPxBDgGzKzKyE9kRtBFA8mWldI+RVlD7CBZNWY/wQ2+ydwOR6kQ==,
-      }
-    engines: { node: '>=14.0' }
-
   agent-base@6.0.2:
     resolution:
       {
@@ -8788,10 +8789,10 @@ packages:
         integrity: sha512-QDTCU0M0MxR3hQfnlDJfwekQiaanm1ubOD231u73WBckQ/fsamwRLiE2GBz6D3a/xF1NgfiDLJjXBa1hYOYTtQ==,
       }
 
-  dcmjs@0.41.0:
+  dcmjs@1.1.1:
     resolution:
       {
-        integrity: sha512-kr46REomItFeWz+0ck4Wif4uS5VVDWVlwdh5GGaCtTYHWfNQmrcCSiQOkrShc7Dc5zP8vNKrHEdORlZXenlg3w==,
+        integrity: sha512-KcGI5FZbDlSl+GEsP5oMnCyAomk+LbjTJrZMU+ul6tJExl7mpzU7076uIdLNdKlK3We4UR2x9QcDesQfdSlJgg==,
       }
 
   debounce@1.2.1:
@@ -9135,10 +9136,10 @@ packages:
         integrity: sha512-uJaamHkagcZtHPqCIHZxnFrXlunQXgBOsZSUOWwFw31QJCAbyTBoHMW75YOTur5ZNx8pIeAKgf6GWIgaqqiLhA==,
       }
 
-  dicom-microscopy-viewer@0.48.6:
+  dicom-microscopy-viewer@0.52.2:
     resolution:
       {
-        integrity: sha512-cTQ14qE3zqzlH0QOIhxbrIOsLVNCV6/i9qDrIiOnmD3I1R2W6cwRN4iMgQ0c6zas/9+o645Tu37FA6BqQ3fIlg==,
+        integrity: sha512-KT23XrsbiK7ctwwwqv+n5j0D0IcX+Gd6EmZXrWLtNyNJhFH69yBKo6Y73tSZYhqqLdMQyyHop1OF1jQiD1/YxA==,
       }
 
   dicom-parser@1.8.21:
@@ -9147,23 +9148,16 @@ packages:
         integrity: sha512-lYCweHQDsC8UFpXErPlg86Px2A8bay0HiUY+wzoG3xv5GzgqVHU3lziwSc/Gzn7VV7y2KeP072SzCviuOoU02w==,
       }
 
-  dicomicc@0.1.0:
-    resolution:
-      {
-        integrity: sha512-kZejPGjLQ9NsgovSyVsiAuCpq6LofNR9Erc8Tt/vQAYGYCoQnTyWDlg5D0TJJQATKul7cSr9k/q0TF8G9qdDkQ==,
-      }
-    engines: { node: '>=0.14' }
-
-  dicomweb-client@0.10.4:
-    resolution:
-      {
-        integrity: sha512-TEt26c0JI37IGmSqoj1k1/Y/ZIyq33/ysVaUwE0/Haosn2IBM55NEIPkT+AnhFss2nFAMVtKKWKWLox4luthVw==,
-      }
-
   dicomweb-client@0.11.2:
     resolution:
       {
         integrity: sha512-HsjQtmw4XY35ZyrhW5WY7P5ZgGIrY1M1jfLeq2IKANDIqfWoE4QW496VcsbuX4qnTNoeHBauei73vU0WwMYrYg==,
+      }
+
+  dicomweb-client@0.12.0:
+    resolution:
+      {
+        integrity: sha512-/YopLtpujdhA+ZHKkk+aoCDAYHL4Nk94fC/qBjkWIMOF/warKZyQfzx5vBdEAoLsAFXpaaGCh4U+P226RkQQpA==,
       }
 
   diff-sequences@29.6.3:
@@ -20703,11 +20697,11 @@ snapshots:
 
   '@cornerstonejs/codec-libjpeg-turbo-8bit@1.2.8': {}
 
-  '@cornerstonejs/codec-libjxl@1.2.0': {}
+  '@cornerstonejs/codec-libjxl@1.2.1': {}
 
   '@cornerstonejs/codec-openjpeg@1.3.6': {}
 
-  '@cornerstonejs/codec-openjph@2.4.11': {}
+  '@cornerstonejs/codec-openjph@2.4.12': {}
 
   '@cornerstonejs/jpeg-lossless-decoder-js@2.2.1': {}
 
@@ -21211,60 +21205,60 @@ snapshots:
     dependencies:
       postcss: 8.5.26
 
-  '@dcmjs-org/core@1.1.0':
+  '@dcmjs-org/core@1.1.1':
     dependencies:
       loglevel: 1.9.2
       pako: 2.1.0
 
-  '@dcmjs-org/dcmjs@1.1.0':
+  '@dcmjs-org/dcmjs@1.1.1':
     dependencies:
       '@babel/runtime-corejs3': 7.29.2
-      '@dcmjs-org/core': 1.1.0
-      '@dcmjs-org/encapsulated': 1.1.0
-      '@dcmjs-org/imaging': 1.1.0
-      '@dcmjs-org/media': 1.1.0
-      '@dcmjs-org/parser': 1.1.0
-      '@dcmjs-org/video': 1.1.0
+      '@dcmjs-org/core': 1.1.1
+      '@dcmjs-org/encapsulated': 1.1.1
+      '@dcmjs-org/imaging': 1.1.1
+      '@dcmjs-org/media': 1.1.1
+      '@dcmjs-org/parser': 1.1.1
+      '@dcmjs-org/video': 1.1.1
       gl-matrix: 3.4.4
       lodash.clonedeep: 4.5.0
       loglevel: 1.9.2
       ndarray: 1.0.19
       pako: 2.1.0
 
-  '@dcmjs-org/dicomdir@1.1.0':
+  '@dcmjs-org/dicomdir@1.1.1':
     dependencies:
-      '@dcmjs-org/core': 1.1.0
+      '@dcmjs-org/core': 1.1.1
 
-  '@dcmjs-org/encapsulated@1.1.0':
+  '@dcmjs-org/encapsulated@1.1.1':
     dependencies:
-      '@dcmjs-org/core': 1.1.0
+      '@dcmjs-org/core': 1.1.1
 
-  '@dcmjs-org/imaging@1.1.0':
+  '@dcmjs-org/imaging@1.1.1':
     dependencies:
-      '@dcmjs-org/core': 1.1.0
+      '@dcmjs-org/core': 1.1.1
 
-  '@dcmjs-org/legacy@1.1.0':
+  '@dcmjs-org/legacy@1.1.1':
     dependencies:
-      '@dcmjs-org/core': 1.1.0
+      '@dcmjs-org/core': 1.1.1
       pako: 2.1.0
 
-  '@dcmjs-org/media@1.1.0':
+  '@dcmjs-org/media@1.1.1':
     dependencies:
-      '@dcmjs-org/dicomdir': 1.1.0
-      '@dcmjs-org/encapsulated': 1.1.0
-      '@dcmjs-org/imaging': 1.1.0
-      '@dcmjs-org/video': 1.1.0
+      '@dcmjs-org/dicomdir': 1.1.1
+      '@dcmjs-org/encapsulated': 1.1.1
+      '@dcmjs-org/imaging': 1.1.1
+      '@dcmjs-org/video': 1.1.1
 
-  '@dcmjs-org/parser@1.1.0':
+  '@dcmjs-org/parser@1.1.1':
     dependencies:
-      '@dcmjs-org/core': 1.1.0
+      '@dcmjs-org/core': 1.1.1
       pako: 2.1.0
 
-  '@dcmjs-org/video@1.1.0':
+  '@dcmjs-org/video@1.1.1':
     dependencies:
-      '@dcmjs-org/core': 1.1.0
-      '@dcmjs-org/imaging': 1.1.0
-      '@dcmjs-org/parser': 1.1.0
+      '@dcmjs-org/core': 1.1.1
+      '@dcmjs-org/imaging': 1.1.1
+      '@dcmjs-org/parser': 1.1.1
 
   '@discoveryjs/json-ext@0.5.7': {}
 
@@ -22263,6 +22257,8 @@ snapshots:
       '@antfu/install-pkg': 2.1.0
       '@iconify/types': 2.0.0
       import-meta-resolve: 4.2.0
+
+  '@imagingdatacommons/dicomicc@0.2.3': {}
 
   '@ipld/car@5.4.6':
     dependencies:
@@ -24272,8 +24268,6 @@ snapshots:
 
   address@1.2.2: {}
 
-  adm-zip@0.6.1: {}
-
   agent-base@6.0.2(supports-color@7.2.0):
     dependencies:
       debug: 4.3.4(supports-color@7.2.0)
@@ -25633,15 +25627,9 @@ snapshots:
 
   dayjs@1.11.23: {}
 
-  dcmjs@0.41.0:
+  dcmjs@1.1.1:
     dependencies:
-      '@babel/runtime-corejs3': 7.26.10
-      adm-zip: 0.6.1
-      gl-matrix: 3.4.3
-      lodash.clonedeep: 4.5.0
-      loglevel: 1.9.2
-      ndarray: 1.0.19
-      pako: 2.1.0
+      '@dcmjs-org/dcmjs': 1.1.1
 
   debounce@1.2.1: {}
 
@@ -25856,16 +25844,17 @@ snapshots:
 
   di@0.0.1: {}
 
-  dicom-microscopy-viewer@0.48.6:
+  dicom-microscopy-viewer@0.52.2:
     dependencies:
       '@cornerstonejs/codec-charls': 1.2.7
       '@cornerstonejs/codec-libjpeg-turbo-8bit': 1.2.8
+      '@cornerstonejs/codec-libjxl': 1.2.1
       '@cornerstonejs/codec-openjpeg': 1.3.6
-      '@cornerstonejs/codec-openjph': 2.4.11
+      '@cornerstonejs/codec-openjph': 2.4.12
+      '@imagingdatacommons/dicomicc': 0.2.3
       colormap: 2.3.2
-      dcmjs: 0.41.0
-      dicomicc: 0.1.0
-      dicomweb-client: 0.10.4
+      dcmjs: 1.1.1
+      dicomweb-client: 0.12.0
       image-type: 4.1.0
       mathjs: 11.12.0
       ol: 10.9.0
@@ -25873,11 +25862,9 @@ snapshots:
 
   dicom-parser@1.8.21: {}
 
-  dicomicc@0.1.0: {}
-
-  dicomweb-client@0.10.4: {}
-
   dicomweb-client@0.11.2: {}
+
+  dicomweb-client@0.12.0: {}
 
   diff-sequences@29.6.3: {}
 
