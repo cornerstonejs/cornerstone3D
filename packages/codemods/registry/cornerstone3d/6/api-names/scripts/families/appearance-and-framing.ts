@@ -274,7 +274,7 @@ const DISPLAY_AREA_TEXTS = {
   undefinedArea:
     'setDisplayArea did nothing with an undefined area, setViewState({ displayArea: undefined }) clears the display area',
   setViewState:
-    'setViewState({ displayArea }) without scale, scaleMode, anchorWorld or anchorCanvas shows the area at scale [1, 1]; 6.0.0-beta.2 kept the scale of the view state',
+    'setViewState({ displayArea }) without scale, scaleMode, anchorWorld or anchorCanvas shows the area at scale [1, 1]. Pass an explicit scale to preserve the previous zoom',
 };
 
 /** The keys of the framing and of its selector that 6.0 deleted: nothing read them. */
@@ -286,11 +286,10 @@ const DEAD_SELECTOR_KEYS = [
 ];
 
 /**
- * The review text of an aspect ratio deleted from a framing: 6.0.0-beta.2
- * did nothing with it, 5.x `setViewPresentation` stretched the view by it.
+ * The 5.x `setViewPresentation` used the aspect ratio to stretch the view.
  */
 const ASPECT_RATIO_REVIEW =
-  'the framing has no aspectRatio, which did nothing in 6.0.0-beta.2: the stretch that 5.x setViewPresentation gave with it is the scale pair of a planar framing, setViewFraming({ scale: [x, y] })';
+  'to preserve the stretch of aspectRatio in 5.x setViewPresentation, use setViewFraming({ scale: [x, y] }) on the planar viewport';
 
 /**
  * Framing: the camera part, `ViewFraming` (`getViewFraming`,

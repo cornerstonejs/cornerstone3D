@@ -6,20 +6,19 @@ summary: What a 6.0 viewport draws and answers differently from 5.x - texture se
 
 # Rendering changes
 
-**State: in the code.** Everything on this page is about the next viewports
-(the Generic viewports that 5.x had as an opt-in), which are the only
-viewports of 6.0. The legacy viewports
-that the page compares with are those of 5.x, which 6.0 no longer has, see
-[Next viewports only](./1-next-viewports-only.md).
+Use this reference to check 6.0 against the same scenes in your 5.x
+application. The generic viewports available as an option in 5.x are the
+basis for 6.0. See [migrating viewports](./1-next-viewports-only.md) and
+the [5.x API map](./3-api-map.md) for the calls to change.
 
-This page says what differs. For the call that replaces a legacy call, see
-[Every legacy call and what replaces it](./3-api-map.md).
+The terms _stack mode_ and _volume mode_ in the detailed comparisons
+describe where the pixels come from. The renderer may use an acquired
+image or sample a volume. Both use the same `PlanarViewport`. The
+application chooses the plane and the display set.
 
-The samples type the event in the listener so that the detail reads
-clearly. On a DOM element in a TypeScript project with `strict`, pass such a
-listener as `((evt: Types.EventTypes.NewImageEvent) => { ... }) as EventListener`,
-as the examples of this repository do: the DOM types the parameter of a
-listener as `Event`.
+Some examples type the event parameter to show its detail. For a DOM
+listener in strict TypeScript, cast the listener to `EventListener` as in
+the example apps.
 
 ## Automatic texture selection
 
@@ -74,6 +73,40 @@ See [the render plan](#the-render-plan).
   fit can stay in the live 16-bit texture. A later frame with fractional or
   out-of-range values still widens it before upload. Fractional rescaling keeps floating-point
   precision. GPU savings depend on normalized 16-bit texture support.
+
+### What the memory examples measure
+
+The [illustrated overview](./for-humans.md#petct-and-4d-memory)
+compares 5.29.8 volume viewports with 6.0 planar viewports in `'auto'`
+mode on the same synthetic inputs. We tracked WebGL texture allocations,
+updates and deletions in Chrome 159 with SwiftShader on macOS. Each pane
+measured 190 × 190 pixels. We counted the live image texels after rendering
+and multiplied by the bytes per texel. These figures exclude CPU arrays,
+lookup tables, render targets, driver overhead and other browser memory.
+
+**Ten-pane PET/CT layout.** The CT held 512 × 512 × 311 samples and PET
+held 144 × 144 × 311. This renderer used four bytes per texel for both.
+We showed axial, sagittal and coronal views of CT, PET and fusion, plus
+one coronal PET maximum intensity projection through a 400 mm slab.
+
+- In 5.x, the panes shared one full CT and one full PET texture
+  (**335.6 MiB**).
+- In 6.0, the projection kept a full PET texture. For each modality of
+  width `w`, the other panes used two `w × w` and four `w × 311`
+  textures, including the fusion layers (**29.9 MiB** in total).
+
+**One 4D pane.** We fixed the slice in a 20-phase study of 64 × 64 × 60
+eight-bit samples per phase. We rendered group 10, reset the upload
+counts, then rendered groups 11 through 15 in order.
+
+- In 5.x, each change updated 60 planes of one 240 KiB texture.
+  Five changes uploaded 300 planes.
+- In 6.0, each change uploaded a single 4 KiB image. Five changes
+  uploaded five planes.
+
+The first comparison measures storage. The second also counts transfers.
+For your viewer, check the actual texture formats and render plan.
+A different texture mode, slab or layout can change both results.
 
 ### Check the acquisition grid
 
@@ -138,11 +171,8 @@ await viewport.setDisplaySets({
 });
 ```
 
-For beta callers, `setSliceFirst(true)` becomes `setTextureMode('auto')`
-and `setSliceFirst(false)` becomes `setTextureMode('3d')`. Apply the same
-mapping to the former `sliceFirst` setting and mount option. Omit a mount
-option to inherit the global preference. Check `viewport.getRenderPlan()`
-for the actual choice.
+Omit `textureMode` on a mount to inherit the global preference. Check
+`viewport.getRenderPlan()` to see what each layer actually uses.
 
 ### How the CPU cuts the slice of a volume
 
@@ -176,7 +206,7 @@ acquisition plane.
   the plane arrives, which is drawn at the next animation frame. The pane
   reports its render and fires its events as before (`IMAGE_RENDERED`,
   `NEW_IMAGE`, `DISPLAY_SETS_CHANGED`, `CAMERA_MODIFIED`), and its camera is
-  the same. 5.x and the earlier 6.0 betas showed a slice of zeros through the
+  the same. 5.x showed a slice of zeros through the
   window of the layer there, a grey square for a CT. This holds for the GPU
   backend; the CPU backend draws a volume once it holds a frame, and draws
   zeros for the frames that have not arrived.
@@ -300,7 +330,7 @@ What changes for an application:
   not change.
 - **A view with an even number of slices opens one slice further, where its
   normal points against the volume axis.** The default slice is
-  `floor(N / 2)` in view order, where 6.0.0-beta.2 and the legacy
+  `floor(N / 2)` in view order, where the 5.x
   `resetCamera` took `floor(N / 2)` in volume order. A coronal view of a
   512 x 512 x N axial CT (normal `[0, -1, 0]`) opens on index 256, at
   `j = 255`, where it opened on index 255 (`j = 256`); an axial view of an
@@ -310,8 +340,7 @@ What changes for an application:
   agree. `resetViewState()` keeps the slice, as before.
 
   ```ts
-  // Before (6.0.0-beta.2): a coronal view of 512 slices opened on 255
-  // After: it opens on 256, the middle slice in view order
+  // A coronal view of 512 slices opens on 256 in view order.
   const middle = Math.floor(viewport.getNumberOfSlices() / 2);
   viewport.getCurrentImageIdIndex() === middle; // true after a mount
   ```
@@ -344,7 +373,7 @@ What changes for an application:
 
 - **`rendering.sliceStepMeasure` is `'l1'` by default.** `'l1'` steps by the
   thickness of one voxel along the normal; `'l2'` by the length of the
-  projected spacing, the step of 5.x and of the 6.0 betas. Both give the same
+  projected spacing, the step of 5.x. Both give the same
   slices along a volume axis. `'l2'` stays an option: an oblique view then
   has the old count and step, on the centred grid, and two adjacent oblique
   slices show some of the same voxels.
@@ -397,8 +426,7 @@ A request for a standard orientation (`OrientationAxis.AXIAL`, `SAGITTAL` or
 orientation so little that the plane of an image moves by less than half a
 slice across the image (`utilities.isAcquisitionPlaneNormal` on the frame
 geometry: rows, columns, the pixel spacing, `spacingBetweenSlices` or
-`sliceThickness`). 6.0.0-beta.2 showed the acquired images only for an
-exact alignment and reformatted a tilt of 0.2 degrees. A larger tilt, such as
+`sliceThickness`). A larger tilt, such as
 a sagittal MR tilted by 13 degrees, shows the true axis, reformatted, as
 before and as the legacy volume viewport did. Images that cannot form a
 volume stay on the image path for any standard orientation. To see the
@@ -508,8 +536,6 @@ viewport.setDisplaySetAppearance(displaySetId, {
 });
 
 const [layer] = viewport.getRenderPlan();
-// 6.0.0-beta.2: { reslice: 'texture3d', slab: 5, draw: 'webgl', reason: 'slab' }
-//   and a 3D texture of the whole volume (135 MB for a 512 x 512 x 135 CT).
 // 6.0: { reslice: 'gather', slab: 5, draw: 'webgl' } on a plane of the voxel
 //   grid ('resample' on an oblique plane), no reason, and no 3D texture.
 ```
@@ -564,7 +590,7 @@ const [layer] = viewport.getRenderPlan();
   positions. Releasing the larger texture at rest uses the same rule.
 - **The render plan says how the slab is read.** A slab on the CPU has
   `reslice: 'gather'` on a plane of the voxel grid, also in the plane of the
-  images, where it read `'none'` in the betas when the CPU made it, and
+  images and
   `'resample'` on any other plane, with `slab` in mm and `draw: 'webgl'`. A
   slab of the 3D texture has `reslice: 'texture3d'` and `reason: 'slab'` (or
   `'slabWork'`). One `RENDER_PLAN_CHANGED` fires when a slab crosses
@@ -655,8 +681,6 @@ const [layer] = viewport.getRenderPlan();
     blendMode: Enums.BlendModes.MAXIMUM_INTENSITY_BLEND,
     slabThickness: 30,
   });
-  // 6.0.0-beta.2: the plain slice until the slab is done, and for ever for
-  // a slab over the limit ('slabTooLarge').
   // 6.0: a coarse slab at once, then the slab; over the limit a coarser
   // slab, still 'slabTooLarge'.
   const [layer] = viewport.getRenderPlan();
@@ -677,8 +701,7 @@ const [layer] = viewport.getRenderPlan();
   `viewport.scroll(delta, debounceLoading, loop)` of a video viewport go
   through one function, so one request gives the same position and the same
   event by each of them. A planar viewport takes the options of
-  `utilities.scroll`: `loop`, `scrollSlabs` and `volumeId`. In 6.0.0-beta.2
-  `viewport.scroll` took the delta only, stopped at an end and fired nothing.
+  `utilities.scroll`, including `loop`, `scrollSlabs` and `volumeId`.
 - **`SCROLL_OUT_OF_BOUNDS` fires when a scroll stops at an end.** A scroll
   without `loop` that stops at the first or the last position, short of the
   position it asked for, fires it once on the element of the viewport and
@@ -706,7 +729,7 @@ const [layer] = viewport.getRenderPlan();
   `volumeId` is the volume of the steps in volume mode: the `volumeId` of the
   scroll, else the volume on display. `imageId` is the image on display,
   undefined for an oblique cut or a reformat.
-- **What 6.0.0-beta.2 and 5.x did.** `STACK_SCROLL_OUT_OF_BOUNDS` fired on
+- **What 5.x did.** `STACK_SCROLL_OUT_OF_BOUNDS` fired on
   `eventTarget` from `utilities.scroll` in stack mode and on a video, with
   `loop` too, before the scroll, with `{ imageIdIndex, direction }`: the
   image before the scroll and the delta. In volume mode `utilities.scroll`
@@ -718,11 +741,8 @@ const [layer] = viewport.getRenderPlan();
   `viewport.scroll` fired nothing.
 - **A video scroll lands on a frame.** A video viewport pauses and goes to
   the start of the frame `delta` steps away; with `loop` it wraps by frames.
-  6.0.0-beta.2 moved the time by the step and kept the offset inside the
-  frame, and with `loop` it took one more step at the last frame before it
-  wrapped.
 
-Before, in 6.0.0-beta.2 and 5.x:
+In 5.x, the application could listen for a stack-specific event.
 
 ```ts
 eventTarget.addEventListener(
@@ -791,9 +811,8 @@ eventTarget.addEventListener(
   mapping, and `{ colormap: { name } }` keeps the stored threshold and opacity
   mapping, as the legacy `setProperties`, on a planar and on a 3D viewport. A
   field given as `undefined` is removed. In 5.x a next planar viewport
-  replaced the whole colormap, so the name was lost, and in 6.0.0-beta.2 a 3D
-  viewport stored the colormap as it was given. `DISPLAY_SET_APPEARANCE_CHANGED`
-  carries the whole colormap.
+  replaced the whole colormap, so the name was lost. In 6.0,
+  `DISPLAY_SET_APPEARANCE_CHANGED` carries the whole colormap.
 - **One opacity.** `colormap.opacity` is gone: the opacity of a display set is
   the `opacity` of its appearance, and the colormap has `opacityMapping` and
   `threshold`, whose values are values of the data. See
@@ -875,19 +894,11 @@ Each event says why the appearance changed, in `detail.cause`:
 | `'reset'`   | A call of `resetDisplaySetAppearance` removed overrides: the keys are back to their defaults                                                                                                                                                                                                                                                |
 | `'default'` | A value on display changed and no call made it: the default of a key without an override changed. A scroll of a stack to an image with another default window, invert (MONOCHROME1) or VOI LUT function fires it once, with each such key; so does a remount on another render path with another default window. The overrides are the same |
 
-In 6.0.0-beta.2 a scroll fired `'default'` for the window only: the invert
-of a stack that mixes MONOCHROME1 and MONOCHROME2 images, and the VOI LUT
-function of the image, changed on display without an event, and the
-effective appearance had no `voiLUTFunction`. A readout that followed them
-on `NEW_IMAGE` can listen to the appearance event:
+When a series mixes MONOCHROME1 and MONOCHROME2 images, the invert
+setting may change on scroll. Listen for the appearance change to update
+the readout. The same pattern works for `voiLUTFunction`.
 
 ```js
-// Before
-element.addEventListener(Enums.Events.NEW_IMAGE, () => {
-  showInvert(viewport.getEffectiveDisplaySetAppearance()?.invert);
-});
-
-// After
 element.addEventListener(
   Enums.Events.DISPLAY_SET_APPEARANCE_CHANGED,
   ({ detail }) => {
@@ -958,8 +969,7 @@ source.
   that key.
 - `resetDisplaySetAppearance(displaySetId?, keys?)` removes all the
   overrides, or those of the keys given.
-- A 3D reset goes back to the defaults. In 6.0.0-beta.2 it went back to the
-  appearance after the mount, with the overrides set before the mount.
+- A 3D reset goes back to the defaults.
 
 Code that copies an appearance to another viewport or stores it reads the
 overrides. Code that shows a value or compares it (a readout, a toggle such
@@ -1144,31 +1154,16 @@ The opacity function of the volume of a 3D viewport follows the same rule.
 
 ### Why it changed
 
-In 6.0.0-beta.2 `colormap.opacity` held a number or a list, `opacity` held a
-number, and each render path read the two its own way. A number and a list
-in `colormap.opacity` shared one key, so one replaced the other. Measured on
-the bands 0 to 224 of one series with `opacity: 0.6`, the mapping 0 to 0,
-128 to 1, 224 to 0.5 and the threshold 48:
+Use a single `opacity` for a slider and `colormap.opacityMapping` for
+value-dependent opacity. The slider can then fade the layer without
+replacing the mapping. See the [opacity table](./3-api-map.md#one-opacity)
+for the corresponding 5.x properties.
 
-| Render path                                                               | 6.0.0-beta.2                                                                                                                                                                                                                                      | 6.0       |
-| ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------- |
-| A stack on the GPU, its canvas frame, and the acquired frames of a volume | The mapping and the threshold were not drawn: 0.6 on every band. `colormap.opacity` was not drawn either                                                                                                                                          | The rule  |
-| A volume slice cut on the GPU or on the CPU, and its canvas slice         | `opacity` and `colormap.opacity` multiplied. A threshold without a mapping drew the opacity twice (0.36 for 0.6). A threshold with a mapping rose from 0 at the threshold to the next point of the mapping (0.12 in place of 0.3 at the value 64) | The rule  |
-| A colour volume (three components) cut on the GPU                         | `opacity` was not drawn                                                                                                                                                                                                                           | `opacity` |
-| The volume of a 3D viewport                                               | `colormap.opacity` and `opacity` overwrote each other; a threshold rose to the next point of the mapping; `threshold: null` left the threshold                                                                                                    | The rule  |
-| The colour table of the CPU fallback (`utilities.renderToCanvasCPU`)      | It read `colormap.opacity` and not `opacityMapping`                                                                                                                                                                                               | The rule  |
+### Set an opacity or a mapping
 
-### Before and after
-
-A colormap with an opacity:
+Use a constant opacity for the whole layer.
 
 ```ts
-// Before (6.0.0-beta.2)
-viewport.setDisplaySetAppearance(ptDisplaySetId, {
-  colormap: { name: 'hsv', opacity: 0.5 },
-});
-
-// After
 viewport.setDisplaySetAppearance(ptDisplaySetId, {
   colormap: { name: 'hsv' },
   opacity: 0.5,
@@ -1178,19 +1173,6 @@ viewport.setDisplaySetAppearance(ptDisplaySetId, {
 Opacities by value of the data, such as the PET of a fusion:
 
 ```ts
-// Before (6.0.0-beta.2)
-viewport.setDisplaySetAppearance(ptDisplaySetId, {
-  colormap: {
-    name: 'hsv',
-    opacity: [
-      { value: 0, opacity: 0 },
-      { value: 0.1, opacity: 0.8 },
-      { value: 1, opacity: 0.9 },
-    ],
-  },
-});
-
-// After
 viewport.setDisplaySetAppearance(ptDisplaySetId, {
   colormap: {
     name: 'hsv',
@@ -1207,30 +1189,13 @@ An opacity slider over those points. The opacity scales them, so the slider
 keeps no copy of them:
 
 ```ts
-// Before (6.0.0-beta.2): a number in colormap.opacity replaced the points
-const { opacity: stored, ...colormap } =
-  viewport.getDisplaySetAppearance(ptDisplaySetId)?.colormap ?? {};
-
-viewport.setDisplaySetAppearance(ptDisplaySetId, {
-  colormap: {
-    ...colormap,
-    opacityMapping: Array.isArray(stored) ? stored : colormap.opacityMapping,
-    opacity: sliderValue,
-  },
-});
-
-// After
 viewport.setDisplaySetAppearance(ptDisplaySetId, { opacity: sliderValue });
 ```
 
 The opacity on display:
 
 ```ts
-// Before (6.0.0-beta.2): a number, a list, or undefined
-const opacity =
-  viewport.getDisplaySetAppearance(ptDisplaySetId)?.colormap?.opacity;
-
-// After: 1 unless a caller set another
+// The default opacity is 1.
 const opacity =
   viewport.getEffectiveDisplaySetAppearance(ptDisplaySetId)?.opacity;
 ```
@@ -1239,7 +1204,7 @@ const opacity =
 
 - **A threshold keeps the mapping above it.** Below the threshold the alpha
   is 0, from the threshold on it is `opacity * ramp(value)`. The legacy
-  volume viewport of 5.x, and 6.0.0-beta.2, rose from 0 at the threshold to
+  volume viewport of 5.x rose from 0 at the threshold to
   the next point of the mapping, so the values just above the threshold drew
   weaker than the mapping gives. This is not copied.
 - **A colour layer has no value for a ramp.** An RGB image or volume is drawn
@@ -1249,7 +1214,7 @@ const opacity =
   from the stored colormap too.
 - **A removed opacity is 1 again.** `{ opacity: undefined }` and
   `resetDisplaySetAppearance(displaySetId, ['opacity'])` draw the opacity 1
-  on a planar viewport; 6.0.0-beta.2 kept drawing the opacity set before.
+  on a planar viewport.
 - **Synchronizers.** `createVOISynchronizer(name, { syncColormap: true })`
   copies the opacity with the colormap.
 - **The legacy look of a numeric opacity is not copied.** The legacy volume
@@ -1259,9 +1224,8 @@ const opacity =
 
 ### What the codemod does
 
-`./node_modules/.bin/cornerstone-migrate --steps api-names src` rewrites, in an
-appearance literal that the file shows to reach `setDisplaySetAppearance`
-(also under its 6.0.0-beta.2 name `setDisplaySetPresentation`), the
+The `api-names` step recognizes literal appearance settings in
+`setDisplaySetAppearance`, the 5.x `setDisplaySetPresentation` call, the
 `appearance` of a mount entry, or a value typed `PlanarDisplaySetAppearance`
 or `Volume3DDisplaySetAppearance`:
 
@@ -1551,9 +1515,7 @@ The camera position synchronizer does all of it between two planar
 viewports: the same parallel scale and the same world point at the centre of
 the canvas, whatever the extents of the two volumes, as the 5.x `setCamera`
 gave. See "The camera position synchronizer keeps one scale, one centre and
-moves a slice only with a move along the normal" below. 6.0.0-beta.2 copied
-the view reference, the zoom and the pan against the fit as they were, so
-between viewports of other data it gave another size.
+moves a slice only with a move along the normal" below.
 
 ## The dimension group of a dynamic volume
 
@@ -1595,7 +1557,7 @@ same dynamic volume.
   alone.** The viewport keeps the number in its view state
   (`getViewState().dimensionGroupNumber`) and draws that dimension group on
   every render path; `volume.dimensionGroupNumber` and the other viewports
-  of the volume do not change. 5.19 and 6.0.0-beta.2 wrote
+  of the volume do not change. 5.19 wrote
   `volume.dimensionGroupNumber`, which moved every viewport of the volume.
   The reference names the dynamic volume, or the viewport takes the volume on
   display, for example the PET overlay of a fusion; the reference must be in
@@ -1637,7 +1599,7 @@ same dynamic volume.
   volume of one dimension group counts as a static volume, as in 5.19: its
   view reference has no dimension group.
 
-Before (5.19 and 6.0.0-beta.2), one number for every pane of the volume:
+Before (5.19), one number for every pane of the volume:
 
 ```ts
 left.setViewReference({ ...left.getViewReference(), dimensionGroupNumber: 1 });
@@ -1766,9 +1728,7 @@ remove();
   that display set the image of the new slice and fires no
   `DISPLAY_SETS_CHANGED`: its id stays the same in `getDisplaySets()`, and
   the actor entry of `getActors()` names the labelmap image of the slice
-  (`referencedId`). In 6.0.0-beta.2 the labelmap image of the old slice was
-  removed and the one of the new slice added at each scroll, two events for
-  each image, with a new display set id each time. The event fires when the
+  (`referencedId`). The event fires when the
   labelmap is added or removed, and when a layer has no image on the new
   slice. `getVolumeIds()` lists no volume for it, with or without
   `includeSegmentations`: a stack draws its labelmap as images. Behind it,
@@ -1785,9 +1745,8 @@ remove();
   });
   ```
 
-  In 6.0.0-beta.2 it ran twice at each image of a stack with a labelmap. A
-  listener that followed the labelmap image of the slice through this event
-  listens to `NEW_IMAGE` and reads `getActors()`.
+  To follow the labelmap image of the current slice, listen for
+  `NEW_IMAGE` and read `getActors()`.
 
 - **One event for a new image: `NEW_IMAGE`.** It replaces `STACK_NEW_IMAGE`
   and `VOLUME_NEW_IMAGE`. No next viewport fires those two. `NEW_IMAGE` fires
@@ -1806,8 +1765,7 @@ remove();
     the index of the image in a stack, the slice index of the view of a
     volume, the index of the frame of a video. The slice index of a volume
     counts along the view, in any orientation, and can run against the order
-    of the image ids. It was `imageIdIndex` in 6.0.0-beta.2; only the key of
-    the detail changes, `setImageIdIndex` and `initialImageIdIndex` keep
+    of the image IDs. `setImageIdIndex` and `initialImageIdIndex` keep
     their names.
   - `numberOfSlices` is how many there are along the view, which is what
     `viewport.getNumberOfSlices()` gives.
@@ -1863,8 +1821,7 @@ remove();
   render on a viewport that shows nothing yet, so a tool that reads the
   image there waits for it: the ultrasound pleura and B-line tool finds no
   fan until the first image is drawn (`getFanShapeGeometryParameters()`
-  gives false) and derives it at the next render. 6.0.0-beta.2 threw
-  `getImage: imageId must not be undefined` there.
+  gives false) and derives it at the next render.
 - **A stack follows the image retrieve configuration.** Staged and
   progressive loading that is registered for `'stack'` with
   `imageRetrieveMetadataProvider` works with `setDisplaySets`. Without a
@@ -1971,14 +1928,12 @@ remove();
   volume mode a reference of another series in the same frame of reference
   still moves the view to its plane, as on the legacy volume viewport.
 - **A stack stays where it is for a reference of a volume that names no
-  image.** A sagittal or a coronal slice of a volume, as the camera
-  position synchronizer of 6.0.0-beta.2 copied from a volume viewport to a
-  stack, gives a
+  image.** A sagittal or coronal reconstruction can give a
   `volumeId`, no image, and a slice index that counts in the slices of that
   view. In stack mode `setViewReference` moves nothing for it, as
   `isReferenceViewable(viewRef, { withNavigation: true })` answers false: a
   stack shows only the planes of its images and takes such a reference only
-  with `asVolume`. The legacy stack viewport, and 6.0.0-beta.2, went to the
+  with `asVolume`. The legacy stack viewport went to the
   image of the stack at that slice index (a sagittal slice 16 put a stack of
   8 images on its last image). A stack that shows that volume as an overlay
   still goes to the image at the point of the reference. To show the
@@ -2018,8 +1973,7 @@ remove();
   `{ FrameOfReferenceUID, viewPlaneNormal, cameraFocalPoint }`, is viewable
   in stack mode only with `asVolume`, or with `asNearbyProjection` when its
   point lies within half a slice of the image on display (the next bullet),
-  as on the legacy stack viewport of 5.18.3. 6.0.0-beta.2 showed it on every
-  image of the stack, also far from its point. `setViewReference` with such a reference
+  as on the legacy stack viewport of 5.18.3. `setViewReference` with such a reference
   moves a stack nowhere, as on the legacy stack viewport, so the setter and
   `isReferenceViewable(viewRef, { withNavigation: true })` agree. To move a
   stack to a point, give the index of the nearest image:
@@ -2046,9 +2000,9 @@ remove();
   distance to that neighbour (on each side its own neighbour, so a stack of
   uneven spacing has an uneven half slice); beyond the first or the last
   image, half the distance to its one neighbour. A volume view has the same
-  half slice, half its slice spacing. The legacy stack viewport of 5.x and
-  the 6.0 betas measured half the z spacing of the image data of a stack,
-  which is 0.001 mm, so they took a point only within 0.0005 mm of the
+  half slice, half its slice spacing. The legacy 5.x stack viewport used
+  half the z spacing of the image data. With its 0.001 mm spacing it
+  only accepted a point within 0.0005 mm of the
   image: a 3D point annotation 0.2 mm from the image did not show.
 
   ```ts
@@ -2081,14 +2035,12 @@ true })`. The tools draw their annotations without that option, so the
 
 - **A stack takes a slice index only of its own display set.** In stack
   mode `setViewReference({ displaySetId: 'other', sliceIndex: 3 })` moves
-  nothing, where 6.0.0-beta.2 went to image 3; a slice index past the last
+  nothing. A slice index past the last
   image or between two images moves nothing either. A slice index with no
   display set, or with the display set of the stack, goes to that image.
 - **The referenced image of a volume view is the image of the slice on
   display.** `getViewReference()` in volume mode names the image of the slice
-  whose centre is its `cameraFocalPoint`, where 6.0.0-beta.2 looked from the
-  point of the view state and named none when that point lay half a slice
-  between two images. A slice that lies on no image, as a slice of an
+  whose centre is its `cameraFocalPoint`. A slice that lies on no image, as a slice of an
   oblique view, names none.
 - **A volume goes where the legacy volume went for a part of a reference.**
   In volume mode, `setViewReference` uses a `sliceIndex` only with the
@@ -2144,11 +2096,8 @@ true })`. The tools draw their annotations without that option, so the
   of the view (its view plane normal, or the plane of its plane
   restriction), and no point, names a slice of the grid of that plane, which
   the view does not have: `isReferenceViewable` refuses it with every
-  option and `setViewReference` moves nothing. 6.0.0-beta.2 took it with
-  orientation and navigation, and `setViewReference` turned the view and
-  read the slice index in the slices of the view on display, so it showed
-  another slice; the legacy volume viewport turned the view and did not read
-  the slice index.
+  option and `setViewReference` moves nothing. The 5.x volume viewport
+  changed the orientation but ignored the slice index.
 
   ```js
   // An axial view of a volume of 64 x 48 x 20 voxels
@@ -2165,7 +2114,6 @@ true })`. The tools draw their annotations without that option, so the
   });
   viewport.setViewReference(sagittal40);
 
-  // 6.0.0-beta.2: true, then a sagittal view on slice 32
   // Now: false, and the view stays axial on its slice. Give a point
   // (cameraFocalPoint) to go there, or use getVolumeSliceGrid to turn a
   // slice index of that plane into its point:
@@ -2295,7 +2243,7 @@ A volume that loads with the interleaved retrieve stages
 (`ProgressiveRetrieveImages.coarseInterleavedRetrieveStages`, the default of
 OHIF) first fills each frame that has not arrived with a copy of the image of a
 loaded frame near it, up to 32 frames away. A source shows those copies: they
-are its coarse preview, and that stays. In 5.x and in 6.0.0-beta.2 an overlay
+are its coarse preview, and that stays. In 5.x an overlay
 drew them too, so a PET over a CT showed another slice of the PET (in OHIF, a
 copy of the frame 27 slices away, then of a neighbour) until the frame on the
 plane of the CT arrived.
@@ -2352,9 +2300,8 @@ volume loads, the sampled slice paths of a planar viewport draw again only when
 a frame that their plane reads changed, so a copy into a frame that the view
 does not show costs no sample of the slice. Both backends follow that rule: on
 the CPU (`renderBackend: 'cpu'`) a change of a frame of the plane draws at the
-next animation frame, where 6.0.0-beta.2 sampled again at each event and drew
-at most once per `rendering.planar.cpuVolume.volumeModifiedThrottleMs`
-(5000 ms by default). That throttle still holds for a plane that reads more
+next animation frame. The `rendering.planar.cpuVolume.volumeModifiedThrottleMs`
+throttle (5000 ms by default) still applies to a plane that reads more
 than four frames (a sagittal, coronal or oblique view of an axial series, a
 thick slab) and for an edit of the voxels of a loaded volume.
 
@@ -2594,17 +2541,11 @@ viewport.addDisplaySet('labelmap', { role: 'overlay' });
 
 ## How a pane draws is hidden
 
-The application says what a pane shows and where; Cornerstone decides how it
-draws it. A planar viewport draws the images of a display set or cuts of
-their volume, and the choice never changes the picture: the window comes
-from one rule ([One window for a pane drawn from its volume](#one-window-for-a-pane-drawn-from-its-volume)),
-a layer and a segmentation of another series are placed by their position
-whatever the path of the source. So 6.0 has nothing to call for it:
+Choose the data and the plane. Cornerstone can reconstruct another
+plane, draw a slab or show crosshairs in the same viewport. Layers
+and segmentations from a different series use their own geometry.
 
-- The viewport moves to the volume of its images by itself for another
-  plane, a slab and the crosshairs. A layer or a segmentation of another
-  series is cut out of its own volume, without a move. The
-  `viewport.ensureVolume()` of the 6.0 betas is internal.
+- For the initial window, see [image defaults](#image-defaults).
 - There is no public stack or volume mode. `viewport.getRenderPlan()`
   reports how each layer is drawn. `viewport.getCurrentMode()`,
   `utilities.getViewportContentMode()`, `utilities.viewportIsInStackMode()`,
@@ -2618,15 +2559,6 @@ an application does not call them. See
 the map.
 
 ```ts
-// Before (a 6.0 beta)
-await viewport.setDisplaySets({ displaySetId: 'ct' });
-await viewport.ensureVolume();
-
-if (viewport.getCurrentMode() === 'volume') {
-  showVolumeBadge();
-}
-
-// After
 await viewport.setDisplaySets({ displaySetId: 'ct' });
 
 const [source] = viewport.getRenderPlan();
@@ -2642,38 +2574,19 @@ if (source.reslice !== 'none' || source.slab > 0) {
 the display set on display turns a pane drawn from its images to that plane,
 by a move to the volume of its images, when they form a regular grid.
 `isReferenceViewable(reference, { withOrientation: true })` now answers yes
-for such a reference, as for a pane drawn from its volume. The betas did not
-read `withOrientation` on a pane drawn from its images: they answered no,
-and `setViewReference` turned the pane all the same. A pane whose images
-form no regular grid does not turn, and answers no.
+for such a reference. A pane whose images do not form a regular grid
+cannot change to that plane and answers no.
 
 ```ts
 const sagittal = sagittalViewport.getViewReference();
 const options = { withNavigation: true, withOrientation: true };
 
-// Before (a 6.0 beta): false, though setViewReference turned the pane
-// After: true, and setViewReference turns the pane to the sagittal plane
+// A regular series can be shown in the requested plane.
 stackViewport.isReferenceViewable(sagittal, options);
 ```
 
 The display filters of the annotations pass no `withOrientation`, so a pane
 shows the same annotations on the same slices as before.
-
-### A mount that passes mode warns once
-
-`mode` is no option of a planar mount. A mount that still passes it draws
-what a mount without it draws, and the page warns once on the console that
-the option is ignored, for the first such mount; the betas said nothing.
-
-```ts
-// Before (a 6.0 beta): no word
-// After: one warning, '[PlanarViewport] A mount passes "mode", which 6.0
-// ignores: ...'
-await viewport.setDisplaySets({
-  displaySetId: 'ct',
-  options: { mode: 'volume' },
-});
-```
 
 ## A layer of another series is placed by its position
 
@@ -2697,23 +2610,10 @@ viewport.getRenderPlan();
 // volume at the plane of the CT image on display
 ```
 
-In the 6.0 betas a layer took the path of its source. Over a source drawn
-from its images the layer was drawn from its images too, and each image of
-the source showed the image of the layer at the same index in its list,
-whatever its position. A PT over a CT was right only when the two series had
-the same count, order and positions; two MR series of one study (19 and 21
-images, 3 mm apart) showed an image 3 to 39 mm away from the plane of the
-source on every image. An application moved the pane to the volume to place
-the layer by position, which is no longer needed:
+For a PET overlay with a different number of images, let the viewport
+place the PET by position. The CT can stay in acquisition order.
 
 ```ts
-// Before (6.0.0-beta.2): the pane moved to the volume for the PT
-await viewport.setDisplaySets(
-  { displaySetId: 'ct', options: { orientation: OrientationAxis.AXIAL } },
-  { displaySetId: 'pt', options: { role: 'overlay' } }
-);
-
-// After: the CT may stay on its images, the PT is placed by position
 await viewport.setDisplaySets(
   { displaySetId: 'ct' },
   { displaySetId: 'pt', options: { role: 'overlay' } }
@@ -2725,8 +2625,7 @@ await viewport.setDisplaySets(
   sizes, or with no regular spacing) is still drawn from its images, by index.
 - Its mount waits for none of its images, as the mount of a volume: a layer
   whose images do not load is mounted with empty slices, and
-  `setDisplaySets` does not reject for it. The betas loaded the image at the
-  index first and rejected when that image failed.
+  `setDisplaySets` does not reject for it.
 - Its window, invert and VOI LUT function come from the middle image of its
   volume, as for any layer drawn from its volume
   ([One window for a pane drawn from its volume](#one-window-for-a-pane-drawn-from-its-volume)).
@@ -2772,13 +2671,8 @@ segmentation
   .setRepresentation('Labelmap');
 ```
 
-In the 6.0 betas the pane refused it, with the warning `Skipping Labelmap
-representation of segmentation "ctSeg" on viewport "...": the viewport is
-not a compatible destination for it.`, and an application moved the pane to
-the volume to show it. That move is no longer needed. The labelmap must be
-in the frame of reference of the pane, as on a pane drawn from its volume.
-On a device without WebGL (the CPU backend) such a labelmap is still refused
-on a pane drawn from its images.
+The labelmap must share the viewport's frame of reference. To check
+which data a pane can display, see [segmentation scope](./6-display-layer.md#choose-what-travels-between-panes).
 
 ## A stack labelmap image is matched by reference, then by plane
 
@@ -2804,7 +2698,7 @@ the following matches in order.
    that labelmap image has neither a reference nor a plane (an image plane
    with a position and an orientation).
 
-The 6.0 betas, and 5.18.3, took the labelmap image at the index of the
+5.18.3 took the labelmap image at the index of the
 image in the stack before the plane, wherever no labelmap image referenced
 the image. A labelmap of part of a stack showed on the other images:
 
@@ -2828,11 +2722,9 @@ segmentation.addSegmentations([
 // After: stack images 0 to 19 show no labelmap, images 20 to 39 their own.
 ```
 
-A labelmap with only `imageIds` on a stack of the same images in another
-order (a reversed stack) now shows on each image its own labelmap image; the
-betas showed the labelmap of another image. Nothing changes for a labelmap
-of the whole stack in the order of the stack, and for one with
-`referencedImageIds`.
+A labelmap with only `imageIds` follows the matching plane if the
+image order is reversed. A full labelmap in the same order and a mask
+with explicit `referencedImageIds` keep their existing behavior.
 
 ## The render plan
 
@@ -2912,29 +2804,13 @@ it fires nothing either: the picture is the same. Cornerstone changes the path o
 path draws the same pixels. `retryGpu()` lets the layers that left the GPU
 try it again.
 
-The 6.0 betas named the layer `{ slice, draw, backend, reason }`:
+Inspect a layer to find the texture and drawing path.
 
 ```ts
-// Before (6.0.0-beta.2)
-const [layer] = viewport.getRenderPlan();
-const holds3DTexture = layer.slice === 'gpuVolume';
-const onCanvas = layer.draw === 'cpu';
-
-// After
 const [layer] = viewport.getRenderPlan();
 const holds3DTexture = layer.reslice === 'texture3d';
 const onCanvas = layer.draw === 'canvas';
 ```
-
-`slice: 'gpuVolume'` is `reslice: 'texture3d'`. `slice: 'frame'` and
-`slice: 'cpu'` have no one word each: the images and a volume in the plane of
-its images both read `'none'`, and a plane cut on the CPU reads `'gather'`
-or `'resample'` by its plane. `draw: 'gpu'` is `'webgl'` and `draw: 'cpu'`
-is `'canvas'`. The reasons `frame` and `slice` are gone: such a layer has no
-`reason`. The type `RenderPlanSlice` is gone; `RenderPlanReslice` is the type
-of `reslice`. The codemod renames `draw` and a test of
-`slice === 'gpuVolume'`, and reports every other read of `slice` and of the
-two reasons.
 
 The plan is the one public description of a render path. The 5.x names of the
 paths are gone from the public API: `ActorRenderMode`, `ActorMapperProxy`,
@@ -3035,17 +2911,12 @@ is in neither list.
 ### The display set of a volume
 
 ```ts
-// Before (6.0.0-beta.2)
-const displaySetId = viewport.findDataIdByVolumeId(volumeId);
-
-// After
 const displaySetId = viewport.getDisplaySetIdForVolumeId(volumeId);
 ```
 
 A planar and a 3D viewport have it. When two mounted display sets share the
 volume, the answer is the source when it is one of them, else the first in
-mount order; to change one of them, keep its id from `getDisplaySets()`. The
-codemod renames the call.
+mount order. To address a specific layer, keep its ID from `getDisplaySets()`.
 
 ### The range of the values
 
@@ -3085,14 +2956,6 @@ same numbers where the loader's values are those of the pixels.
 ### The acquisition plane
 
 ```ts
-// Before (6.0.0-beta.2)
-const volume = cache.getVolume(viewport.getVolumeId());
-const inAcquisitionPlane = utilities.isAcquisitionPlaneNormal(
-  volume,
-  viewport.getViewReference().viewPlaneNormal
-);
-
-// After
 const inAcquisitionPlane = viewport.isInAcquisitionPlane();
 ```
 
@@ -3111,19 +2974,11 @@ an ECG viewport.
 ### A 3D viewport that shows a surface
 
 ```ts
-// Before (6.0.0-beta.2): a 3D viewport whose source is a surface
-viewport.getCurrentMode() === 'unknown';
-
-// After: the application knows what it mounted
 viewport.getDisplaySets();
 ```
 
-The betas answered `getCurrentMode()` of a 3D viewport whose source is a
-surface with `'unknown'`. `getCurrentMode()` is internal in 6.0 (see
-[How a pane draws is hidden](#how-a-pane-draws-is-hidden)); internally it
-says `'geometry3d'` there. A test of the content such as
-`mode !== 'empty' && mode !== 'unknown'` reads `getDisplaySets()` in its
-place.
+Read the mounted display sets to check for a surface. The renderer's
+internal mode is not a supported way to identify content.
 
 ## A viewport on the CPU shows the GPU picture
 
@@ -3163,12 +3018,7 @@ memory and CPU image data separately.
   reads that canvas back at each draw that blends a translucent layer over
   what is below it (a fusion), composes labelmaps that overlap, or sharpens
   or smooths the picture, so its 2D context is made with
-  `willReadFrequently: true`. Chrome no longer warns "Canvas2D: Multiple
-  readback operations using getImageData are faster with the
-  willReadFrequently attribute set to true", which 6.0.0-beta.2 gave on the
-  CPU at the first images of a fusion, of an MPR that shows the faces of the
-  volume (their edge pixels are blended), and of a stack whose images have
-  two sizes. `viewport.getCanvas().getContext('2d')` gives that
+  `willReadFrequently: true`. `viewport.getCanvas().getContext('2d')` gives that
   context: what an application draws on it is drawn on the CPU, and a read
   of it (`getImageData`) is a copy from memory. Chrome moved such a canvas
   off the GPU itself after its second read; a canvas that was never read
@@ -3182,7 +3032,7 @@ memory and CPU image data separately.
   viewport sizes its CPU canvas as the rendering engines size the canvas of
   a pane, at the first frame and at each resize: the CSS size of the box of
   the pane (`getBoundingClientRect()`) times the device pixel ratio,
-  rounded. 5.x and the 6.0 betas sized the CPU canvas by `clientWidth` and
+  rounded. 5.x sized the CPU canvas by `clientWidth` and
   `clientHeight`, which are rounded CSS sizes, so a pane whose CSS size
   times the device pixel ratio is not a whole number had a CPU canvas one
   device pixel off its GPU canvas: a pane of 333.3 by 250.7 CSS pixels at a
@@ -3365,13 +3215,10 @@ viewport.getDisplaySetAppearance();
 ```
 
 - **A MONOCHROME1 volume starts inverted, and a volume keeps the VOI LUT
-  function of its files,** as a stack does. In 6.0.0-beta.2 a pane on a
-  volume had no default invert and no default VOI LUT function, so a
-  MONOCHROME1 series mounted as a volume was not inverted and a SIGMOID
-  window in its files was drawn linear. `getDefaultInvert()` now answers for
-  a volume too.
+  function of its files,** as a stack does. `getDefaultInvert()` reports
+  the default for a volume too.
 - **A 4D volume with an even number of dimension groups opens with another
-  window.** 5.x and 6.0.0-beta.2 took the image at `floor(N / 2)` of the
+  window.** 5.x took the image at `floor(N / 2)` of the
   flat list of all groups, the first slice of a group. 6.0 takes the middle
   slice of the middle group.
 - **A window per image is kept on a pane drawn from its images only.** To
@@ -3415,7 +3262,7 @@ viewport.getDisplaySetAppearance();
   arrays after an edit and notify the volume with `volume.modified()`
   before rendering.
 
-  In 5.x and in 6.0.0-beta.2 a volume made while its first, middle and last
+  In 5.x a volume made while its first, middle and last
   images were in the cache took the array of those images, and the image
   loader gives an image of a stack the smallest array that holds its own
   values. A 12 bit MR whose outer slices and middle slice held values below
@@ -3506,27 +3353,22 @@ viewport.getDisplaySetAppearance();
   resolution (its `rendercomplete`), and again after each later complete
   draw, such as when the tiles of a zoom have come. A pass of the rendering
   engine only asks the map to draw, so after one the status is
-  `'needsRender'` until the map has drawn. In 6.0.0-beta.2 the status
-  stayed `'preRender'`, so code that waited for `'rendered'` waited for
-  ever. The legacy viewport was `'rendered'` after the first pass of the
-  rendering engine, before any tile had come.
+  `'needsRender'` until the map has drawn. The 5.x viewport reported
+  `'rendered'` after the first engine pass, even before a tile arrived.
 - **`addDisplaySet` mounts a slide.**
   `viewport.addDisplaySet(displaySetId, options)` takes the
   `WSIMountOptions` of an entry of `setDisplaySets`, mounts what that entry
   mounts, and leaves the slides on display as they are. Without a `role`
   the slide is the source of a viewport that shows nothing, else an
   overlay: a microscopy viewer of its own over the slides on display, with
-  the view of the source. In 6.0.0-beta.2 the call threw
-  `No render path for wsi/wsi/undefined`.
+  the view of the source.
 - **The slide that the viewport is about is its source.** With two slides,
   the calls without a display set id (`setDisplaySetAppearance(props)`,
   `getDisplaySetAppearance()`), the frame of reference, `getImageData()`,
   `getCurrentImageId()`, `getViewReference()`, the transforms and the view
   that the viewport reads back from the map follow the source, as on every
-  family. In 6.0.0-beta.2 they followed the last entry of `setDisplaySets`,
-  an overlay. The window of a slide (`voiRange`, `averageWhite`) is drawn on
-  that slide, also on an overlay: in 6.0.0-beta.2 only the window of the
-  last slide was drawn.
+  family. Each slide, including an overlay, uses its own window
+  (`voiRange`, `averageWhite`).
 - **A whole slide viewport is made for one slide.** A second slide mounts
   (`addDisplaySet`, or two entries of `setDisplaySets`), but 6.0 does not
   support it for interaction. The microscopy viewer keeps its own mouse wheel
@@ -3571,10 +3413,7 @@ viewport.getDisplaySetAppearance();
   width the traces keep their size in pixels and show more or less time;
   across a change of the height they scale with the canvas. A pane of
   another shape shows the same traces with room above and below them, or
-  on the sides; `getContentDimensions()` stays. In 6.0.0-beta.2 the layout
-  filled the height of the new shape and the zoom against the fit stayed,
-  so the traces moved up or down and a framing read after the resize did
-  not give back the view:
+  on the sides. `getContentDimensions()` keeps its value.
 
   ```ts
   // On a pane of 400 by 300 pixels
@@ -3582,21 +3421,15 @@ viewport.getDisplaySetAppearance();
   element.style.width = '600px';
   renderingEngine.resize(true);
   viewport.getViewFraming();
-  // Before (6.0.0-beta.2): { zoom: 1.5, pan: [60, -45] }, the traces moved up
-  // After: { zoom: 1.5, pan: [40, 20] }, the traces where they were
+  // The traces stay in place. The result is { zoom: 1.5, pan: [40, 20] }.
   ```
 
 - **An ECG viewport shows one waveform.**
   `viewport.addDisplaySet(displaySetId, options)` takes the
   `ECGMountOptions` of an entry of `setDisplaySets` and mounts what that
-  entry mounts: the waveform, with the view state of its full record. In
-  6.0.0-beta.2 the call threw `No render path for ecg/ecg/undefined`. A call
-  that would show two waveforms rejects and changes nothing:
-  `setDisplaySets` with two display sets, and `addDisplaySet` of another
-  display set on a viewport that shows a waveform. In 6.0.0-beta.2 the
-  second waveform was mounted and never drawn, while the time window came
-  from it. Show a second waveform in a second ECG viewport, or in place of
-  the first with `setDisplaySets`:
+  entry mounts. A request for two waveforms rejects without changing the
+  view. Use a second ECG viewport or replace the current waveform with
+  `setDisplaySets`.
 
   ```text
   [ECGViewport] An ECG viewport shows one waveform, and addDisplaySet("ecg:second") would show 2: "ecg:first", "ecg:second". Mount one with setDisplaySets({ displaySetId }), which shows it in place of the waveform on display, and show the others in other ECG viewports.
@@ -3621,16 +3454,13 @@ viewport.getDisplaySetAppearance();
   that was turned or zoomed since the last fit. A mount that leaves the
   camera as it was fires none: the same data again on an untouched camera,
   or an overlay added with `addDisplaySet`. With `suppressEvents` it fires
-  none. 6.0.0-beta.2 fired none at a 3D mount, so a camera position group,
-  `OrientationControllerTool` and `VolumeCroppingTool` saw the fit only at
-  the next change of the camera; the legacy 3D viewport fired one at each
-  `setVolumes`, through its reset. The mount still draws in one frame.
+  none. The 5.x 3D viewport reset the camera on each `setVolumes` call
+  and fired an event on every reset.
 
   ```js
   viewport3D.element.addEventListener(Events.CAMERA_MODIFIED, onCamera);
   await viewport3D.setDisplaySets({ displaySetId: 'ct' });
 
-  // 6.0.0-beta.2: onCamera is not called until the camera changes
   // Now: onCamera is called once, before DISPLAY_SETS_CHANGED, and
   // detail.previousCamera is the camera of detail.camera
   ```
@@ -3661,9 +3491,8 @@ viewport.getDisplaySetAppearance();
   for each change and once when a display set is mounted, and
   `DISPLAY_SETS_CHANGED` fires on each mount and removal. None of them fired
   in 5.x. A
-  colormap change fires one event, where 6.0.0-beta.2 fired `VOI_MODIFIED`
-  and `COLORMAP_MODIFIED`. `PRESET_MODIFIED` does not fire, nothing listened
-  to it: a preset change fires `DISPLAY_SET_APPEARANCE_CHANGED` with
+  colormap change fires one event. For a preset change, listen to
+  `DISPLAY_SET_APPEARANCE_CHANGED` with
   `changedKeys: ['preset']`. Read the preset with
   `getDisplaySetAppearance(displaySetId)?.preset`.
 - **A surface is a display set.**
@@ -3859,24 +3688,21 @@ viewport.getDisplaySetAppearance();
 - **`addDisplaySet` mounts a video.**
   `viewport.addDisplaySet(displaySetId, options)` takes the
   `VideoMountOptions` of an entry of `setDisplaySets`, mounts what that
-  entry mounts, and leaves the videos on display as they are. In
-  6.0.0-beta.2 the call threw `No render path for video/video/undefined`.
+  entry mounts, and leaves the videos on display as they are.
   Without a `role` the video is the source of a viewport that shows
   nothing: it sets the view up, shows `options.frameNumber` and fires
   `NEW_IMAGE`. On any other viewport it is an overlay: a video element over
   the videos on display, in their view (zoom, pan, rotation) and on the
   time that the view shows, with no `NEW_IMAGE`. The second entry of
-  `setDisplaySets` mounts in the same way; in 6.0.0-beta.2 it set the view
-  up again and sought the element of the first video to the first frame of
-  the second. A labelmap over a video is not a display set: the
-  segmentation tools draw it with `addImages`. `addDisplaySet` of a
+  `setDisplaySets` mounts in the same way. A labelmap over a video is
+  drawn by the
+  segmentation tools with `addImages`. `addDisplaySet` of a
   labelmap display set rejects, as `setDisplaySets` does, with
   `The display set "…" has no imageId, which a VideoViewport needs to show it`.
 - **The calls without a display set id follow the source,** also when the
   source is not the first display set, as after a mount with
   `role: 'source'`: playback, the frame, `NEW_IMAGE`, the image data, the
-  image ids, the view reference and `setDisplaySetAppearance(props)`. In
-  6.0.0-beta.2 they followed the first display set.
+  image IDs, the view reference and `setDisplaySetAppearance(props)`.
 - **`voiRange` and `averageWhite` of the appearance are applied.**
 - **`IMAGE_RENDERED` fires.** A next video viewport fires it when what it shows
   changes: a new frame, a seek, a pan, a zoom, a resize or a call of
@@ -3968,9 +3794,7 @@ viewport.getDisplaySetAppearance();
   it resolves and fires nothing, and the video that it waits for, before or
   after its metadata, stops its load (its `src` is removed and `load()`
   drops the request) and goes with its listeners, also when its server
-  never answers. A later error of that video changes nothing. In
-  6.0.0-beta.2 the empty `<video>` element and its request stayed until the
-  browser ended the load. A video that the viewport removes
+  never answers. A later error has no effect. A video that the viewport removes
   (`removeDisplaySet`, a new `setDisplaySets`, `destroy()`) drops its
   request too. An error after the first frame, as a
   network that goes while the video plays, does not fail the mount. There is
@@ -3978,17 +3802,8 @@ viewport.getDisplaySetAppearance();
   load starts again, so the call waits until the browser gives the frame or
   an error, as a planar mount waits for its image. To give up after a time,
   race the promise with a timer and mount again: the newer call supersedes
-  the waiting one. In 5.x `setVideo()` waited for ever, and so did
-  `setDisplaySets` of 6.0.0-beta.2.
-
-  Before, in 6.0.0-beta.2, a URL that is not a video:
-
-  ```ts
-  // never settles, and DISPLAY_SETS_CHANGED never fires
-  await viewport.setDisplaySets({ displaySetId: 'v' });
-  ```
-
-  After, in 6.0:
+  the waiting one. In 5.x `setVideo()` could wait indefinitely. In 6.0
+  handle a rejected mount when the URL does not point to a playable video.
 
   ```ts
   try {
@@ -4010,8 +3825,7 @@ viewport.getDisplaySetAppearance();
   scales with the canvas. The zoom against the fit (`getZoom()`,
   `getViewFraming().zoom`) and `getPan()` read after it are those of the new
   size; the world pan stays. One `CAMERA_MODIFIED` fires. With the object fit
-  `fill` the video has no one scale and fills the new size. 6.0.0-beta.2
-  kept the zoom against the fit, so the video shrank or grew with the fit.
+  `fill` the video has no one scale and fills the new size.
   Write the framing read before the resize back after it to keep the zoom
   against the fit:
 
@@ -4020,7 +3834,6 @@ viewport.getDisplaySetAppearance();
   element.style.width = '250px';
   renderingEngine.resize(true);
   viewport.getViewFraming().zoom;
-  // Before (6.0.0-beta.2): 1.5, the video drawn smaller
   // After: 2.4, the video at the size in pixels that it had
 
   const framing = viewport.getViewFraming();
@@ -4086,7 +3899,6 @@ viewport.getDisplaySetAppearance();
   follow.
 
   ```ts
-  // 6.0.0-beta.2: threw in its worker for a labelmap over a video
   // 6.0: the statistics of frame 12, the frame on display
   videoViewport.setFrameNumber(12);
   const stats = await cornerstoneTools.utilities.segmentation.getStatistics({
@@ -4120,17 +3932,9 @@ viewport.getDisplaySetAppearance();
   the device pixel ratio, rounded. A CSS pixel of the view is drawn on it as
   the width of the layer over the width of the box across and as its height
   over the height of the box down, so a labelmap lands on the pixels of the
-  video on the screen. 6.0.0-beta.2 sized the layer by `clientWidth` and
-  `clientHeight`, which are rounded CSS sizes, and scaled both axes by its
-  width over `clientWidth`: on a pane whose CSS size times the ratio is not
-  a whole number the layer was a device pixel off the box that it covers
-  and the labelmap was stretched by up to a pixel. A pane of 333.3 by 250.7
-  CSS pixels at a ratio of 1.25 had a layer 416 pixels wide where the canvas
-  of the pane is 417; on a pane of 401.5 by 300.5 at 1.5 a labelmap that
-  covers the whole frame reached one row of the layer below the video. On a
-  pane of a whole number of device pixels the layer and its pixels are the
-  same. 5.x had no such layer. Code that reads the layer reads its size from
-  it:
+  video on the screen. On fractional pixel ratios the CSS size can
+  differ from the number of device pixels. Read the actual size from
+  the layer. The 5.x video viewport did not have this layer.
 
   ```ts
   // Before: the size of the layer, which could be a pixel off the box
@@ -4190,7 +3994,7 @@ viewport.getDisplaySetAppearance();
   scale, the centre and the view up of the first other pane of the group in
   step with it, in the order the viewports were added to the synchronizer,
   and keeps its slice. So a pane that joins a group at its mount takes the
-  scale and the centre of the group, where 5.x and 6.0.0-beta.2 gave the
+  scale and the centre of the group, where 5.x gave the
   group the first view of the pane (its slice too). The slice that a joining
   pane opens on stays its own: an application that puts it on the slice of
   the group moves it there (`setViewReference` with a point and a plane),
@@ -4229,12 +4033,9 @@ viewport.getDisplaySetAppearance();
   written once, not when it has the view already, and nothing comes back.
   A 3D mount fires a camera event as a planar mount does (see
   [3D viewports](#3d-viewports)), so a 3D pane that joins a group takes the
-  camera of the group at its mount. 6.0.0-beta.2 gave a 3D
-  target the view reference of the source and its zoom and pan against its
-  own fit, so two 3D panes of volumes of other extents showed other sizes.
+  camera of the group at its mount.
   A pair of other families (a video, a whole slide, an ECG viewport) takes
-  the view reference of the source and its zoom and pan against the fit, as
-  in 6.0.0-beta.2.
+  the view reference of the source and its zoom and pan against the fit.
 
   The camera position synchronizer has no option for the other behaviour,
   each pane at the same zoom against its own fit. The zoom and pan
@@ -4245,9 +4046,7 @@ viewport.getDisplaySetAppearance();
 
   The dimension group of a dynamic (4D) volume does not travel with the
   camera position synchronizer, as in 5.18.3: a target keeps its dimension
-  group. The 6.0 betas gave the target the view reference of the source,
-  with its `dimensionGroupNumber`, so a target that showed another dynamic
-  volume of the frame of reference took the dimension group of the source.
+  group.
   Panes of one dynamic volume that set no dimension group of their own show
   the dimension group of the volume. To give other panes the dimension group
   of a source, set it on them (each target then keeps it as its own):
@@ -4279,7 +4078,7 @@ viewport.getDisplaySetAppearance();
   a scroll, a reset) still gives every other pane the zoom and the pan of
   the pane that changed.
 
-  5.x and the 6.0 betas gave the whole group the fit (zoom 1, pan 0) of a
+  5.x gave the whole group the fit (zoom 1, pan 0) of a
   pane that mounted in it, also a 3D pane since its mount fires a camera
   event: a group at a zoom of 2 went back to its fit when a pane got new
   data. A resize of a pane in a group now gives that pane the zoom and the
@@ -4308,8 +4107,6 @@ viewport.getDisplaySetAppearance();
   await utilities.jumpToSlice(ct.element, { imageIndex: 256 });
   pt.setZoom(pt.getZoom() * 1.5);
 
-  // 6.0.0-beta.2: ct.getSliceIndex() 254, the centre of the PET slice;
-  // parallel scale 147.15 on the CT, 173.68 on the PET (the body smaller)
   // Now: ct.getSliceIndex() 256; parallel scale 147.15 on both panes;
   // ct.getZoom() 1.5, pt.getZoom() 1.77
   ```
@@ -4319,9 +4116,9 @@ viewport.getDisplaySetAppearance();
   `add`, `addSource` and `addTarget` take one that is not enabled yet, as an
   application that names the panes of its groups before they exist does:
   the viewport becomes a source when it is enabled (`ELEMENT_ENABLED`), and
-  a target at once. 6.0.0-beta.2 warned `No viewport` and left it out of the
-  sources for good, so the pane followed its group and never drove it; 5.x
-  did the same. A viewport that is disabled still leaves the synchronizer,
+  a target at once. In 5.x, an early registration could leave the pane
+  listening to its group without driving it. A disabled viewport still
+  leaves the synchronizer,
   so one that is enabled again under the same id is added again, before or
   after that enable. The synchronizer listens to `ELEMENT_ENABLED` only while
   one of its sources is not enabled yet, and the removal of one that never
@@ -4333,7 +4130,6 @@ viewport.getDisplaySetAppearance();
   sync.add({ renderingEngineId, viewportId: 'ctAxial' });
   renderingEngine.setViewports(viewportInputs);
 
-  // 6.0.0-beta.2: a camera change of ctAxial moves no other pane
   // Now: ctAxial is a source from its enable on
   ```
 
@@ -4343,13 +4139,10 @@ viewport.getDisplaySetAppearance();
   (as before) and write no viewport whose slice holds that centre already,
   so the set up fires no `CAMERA_MODIFIED` on such a viewport.
   `setToolCenter` moves only the viewports whose slice does not hold the
-  centre. 6.0.0-beta.2 wrote every viewport with a view reference of its
-  own slice, which put a pane that shows a point between two slices of its
-  grid (a camera position group gives a PET pane the point of its CT pane)
-  on the centre of its nearest slice, and that move along the normal moved
-  the CT pane of the group: the `tmtv` example opened its CT sagittal pane
-  on slice 254 for 256. `resetCrosshairs` still puts each view on the centre
-  of the slice it draws after its reset, as the legacy volume viewport did.
+  centre. In PET/CT this keeps an intermediate PET position from
+  shifting the CT onto another slice. `resetCrosshairs` still puts
+  each view on the centre of the slice it draws after its reset,
+  as the legacy volume viewport did.
 
 - **Respond to presentation and render completion separately.**
   `SEGMENTATION_REPRESENTATION_ADDED` and
@@ -4512,7 +4305,7 @@ GetSpacingBetweenLines: Contour spacing is not consistent` for a structure
   edited.** The annotation rendering engine fires it once for each draw of a
   viewport in which a tool drew, and the freehand contour tool, which the
   contour segmentation tool extends, now says that it drew whenever it drew
-  a contour, with `calculateStats` on or off. 5.x and 6.0.0-beta.2 said so
+  a contour, with `calculateStats` on or off. 5.x said so
   only while a contour was drawn or edited, so a pane that showed only the
   contours of an RTSTRUCT, or finished freehand contours, never fired the
   event. A draw that draws nothing, as a slice with no contour, fires none.
@@ -4537,8 +4330,7 @@ GetSpacingBetweenLines: Contour spacing is not consistent` for a structure
   viewport. The cut of a contour set on a viewport of another plane follows
   the same rule. 5.x kept that rule in volume mode only; in stack mode a
   viewport drew the contours of every segmentation of its frame of reference
-  on its image once one annotation of the tool passed the rule, and
-  6.0.0-beta.2 did so in both modes.
+  on its image once one annotation of the tool passed the rule.
 - **A synchronizer keeps apart the options of two rendering engines whose
   viewports have the same id.** `setOptions` and `getOptions` of a
   synchronizer take the id of the rendering engine as a last argument,
@@ -4780,7 +4572,7 @@ is one, see [Functions of the core package](./3-api-map.md#functions-of-the-core
   opacity ramp (`colormap.opacityMapping` or `colormap.threshold`) has an
   opacity function of 1 for every value, one for each actor
   (`actor.getProperty().getScalarOpacity(0)`, the points `[0, 1, 1, 1]`),
-  where the stack viewport of 5.x and 6.0.0-beta.2 gave none. vtk.js keeps
+  where the stack viewport of 5.x gave none. vtk.js keeps
   one opacity texture per opacity function, and made a new one, a table of
   1,024 values, at every new image of a layer with none, without deleting
   the one before; a scroll through a stack now makes no opacity texture.
@@ -4807,9 +4599,9 @@ is one, see [Functions of the core package](./3-api-map.md#functions-of-the-core
   (`FAR_REPLICATE`, `ADJACENT_REPLICATE`) is worse than any data of the frame
   itself, and replaces only a worse image; data of the frame itself also
   replaces an image of its own quality, as a decode again. A refused image
-  leaves the entry as it was. It answers whether it took the image; 5.x and
-  6.0.0-beta.2 replaced the image whatever the qualities and answered
-  nothing, so a caller checked first:
+  leaves the entry as it was. It returns whether it took the image. In
+  5.x, the call replaced an image regardless of quality and returned
+  nothing, so callers checked first.
 
   ```ts
   // Before
@@ -4828,9 +4620,7 @@ is one, see [Functions of the core package](./3-api-map.md#functions-of-the-core
   device with WebGL, a planar viewport whose display sets are drawn on the
   CPU (`renderBackend: 'cpu'`) draws them again in `renderingEngine.resize()`
   when its canvas changed size, which clears it, so no frame shows the
-  cleared canvas. 6.0.0-beta.2 left the canvas blank until the next draw of
-  the view (a pan, a scroll, a framing written back), as the rendering
-  engine does not draw such a viewport in its frame. A resize draws once,
+  cleared canvas. A resize draws once,
   also when a listener of its `CAMERA_MODIFIED` draws the view (the sync of
   a stack labelmap). The fine sample of a volume at rest comes 100 ms after
   the last resize of a drag, as after a pan. The example `cpuResizeFlash`
@@ -4993,14 +4783,6 @@ is one, see [Functions of the core package](./3-api-map.md#functions-of-the-core
   not what the tools draw:
 
   ```ts
-  // Before (6.0.0-beta.2)
-  class MyViewport extends PlanarViewport {
-    isReferenceViewable(viewRef, options) {
-      return isMine(viewRef) && super.isReferenceViewable(viewRef, options);
-    }
-  }
-
-  // After
   class MyViewport extends PlanarViewport {
     getReferenceViewableCheck() {
       const isViewable = super.getReferenceViewableCheck();
@@ -5011,12 +4793,8 @@ is one, see [Functions of the core package](./3-api-map.md#functions-of-the-core
   }
   ```
 
-  In 6.0.0-beta.2 the filter of a stack asked `isReferenceViewable` for each
-  annotation, and each call resolved the view and read the metadata of the
-  drawn image again: 2,265 contours of an RTSTRUCT on a stack of 262 images
-  made about 64,000 metadata calls at each draw and drew 150 to 200 ms after
-  a scroll. The legacy stack viewport of 5.x decided an annotation by its
-  image id, with no metadata.
+  Build this predicate once per view and reuse it across annotations.
+  The legacy 5.x stack viewport checked the image ID alone.
 
 - **16-bit textures:** a scale error of up to one grey level at a normal
   window is fixed on GPUs with 16-bit normalised textures.
@@ -5082,13 +4860,8 @@ is one, see [Functions of the core package](./3-api-map.md#functions-of-the-core
   (`cache.purgeCache()`, `cache.removeVolumeLoadObject(volumeId)`). A
   planar viewport in volume mode that still shows such a volume resolves no
   view, so `getFrameOfReferenceUID()` gives the frame of reference of its
-  data and draws nothing, until the volume is mounted again. In the 6.0
-  betas it threw `TypeError: Cannot read properties of undefined (reading
-'1')` from the deleted image data, so a tool group with `CrosshairsTool`
-  destroyed after a purge of the cache warned "The tool Crosshairs failed to
-  disable while its tool group was destroyed" and kept its crosshairs
-  annotations. An application that purges the cache before it destroys its
-  tool groups needs no change.
+  data and draws nothing until the volume is mounted again. Applications
+  can still purge the cache before destroying their tool groups.
 - **`segmentation.getLabelmapImageIds(segmentationId)` is typed
   `string[] | undefined`,** what it gives: the labelmap image ids, or
   undefined for a segmentation without a labelmap. In 5.x it was declared

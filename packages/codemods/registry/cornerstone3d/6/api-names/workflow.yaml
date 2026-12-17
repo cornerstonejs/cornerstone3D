@@ -1,7 +1,7 @@
 version: '1'
 nodes:
   - id: api-names
-    name: Cornerstone3D 6.0 names after 6.0.0-beta.2
+    name: Cornerstone3D 5.x to 6.0 API names
     steps:
       - name: Rewrite the names in TypeScript files
         js-ast-grep:

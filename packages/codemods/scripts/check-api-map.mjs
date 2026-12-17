@@ -73,10 +73,6 @@ const UNREACHABLE = {
     'context of a behaviour change: where a video or an ECG viewport finds its image id',
   underlyingImageIds:
     'context of a behaviour change: where a video or an ECG viewport finds its image id',
-  'cornerstoneStreamingImageVolume:<displaySetId>':
-    'a behaviour change: the default volume id is utilities.getDefaultVolumeId(imageIds)',
-  'utilities.segmentation.getOrCreateImageVolume':
-    'a behaviour change of the default volume id: the function stays',
   PlanarSetDataOptions:
     'not exported at 6.0.0-beta.2: no application could name it; PlanarMountOptions is an addition',
   Volume3DSetDataOptions:

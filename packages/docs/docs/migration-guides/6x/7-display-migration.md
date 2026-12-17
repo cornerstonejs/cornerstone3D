@@ -6,7 +6,7 @@ summary: Check imports, counts, panel actions, protected data, contour holes, ke
 
 # Migrate a viewer from 5.x
 
-Start with the [upgrade steps](./4-upgrade-step-by-step.md#the-codemod).
+Start with the [complete codemod workflow](./index.md#run-the-codemods).
 Run the viewer with a study that has two related series, an imported report
 and an editable segmentation. Compare the result with 5.x before accepting
 the migration. A successful build can still leave a panel empty or an

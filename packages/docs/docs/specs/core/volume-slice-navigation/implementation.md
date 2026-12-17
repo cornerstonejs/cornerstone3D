@@ -1,7 +1,7 @@
 ---
 id: volume-slice-navigation-implementation
 title: Volume slice navigation implementation
-summary: The slice grid of a volume view - its range, step, count, positions, default slice and index - the code that reads it, what each API reports, the acquisition plane rule, and the behaviour changes against 5.x and the 6.0 betas
+summary: The slice grid of a volume view - its range, step, count, positions, default slice and index - the code that reads it, what each API reports, the acquisition plane rule, and the behaviour changes against 5.x
 ---
 
 # Volume slice navigation implementation
@@ -33,7 +33,7 @@ Every slice position, index and count of the view comes from it.
   volume (`getVoxelThicknessAlongNormal`, the L1 measure), when
   `rendering.sliceStepMeasure` is `'l1'`, the default. With `'l2'` it is the
   length of the projected spacing, `sqrt(Σᵢ (n · aᵢ · sᵢ)²)`
-  (`getSpacingInNormalDirection`), the step of 5.x and of the 6.0 betas. The
+  (`getSpacingInNormalDirection`), the 5.x step. The
   two are equal for a normal along an axis. For an oblique normal the L2 step
   is shorter than a voxel.
 - **VSN-I-3 The count and the positions.** `M = round(range / s)`, or 0 for a
@@ -195,7 +195,7 @@ and the 6.0 default agree.
 
 ## Behaviour changes
 
-Against 6.0.0-beta.2 and the legacy volume viewport of 5.x:
+Compared with the legacy 5.x volume viewport, the following rules apply.
 
 - A view along an axis of the volume keeps its positions and its count.
 - The default slice of a view with an even count and the normal against the
@@ -204,11 +204,10 @@ Against 6.0.0-beta.2 and the legacy volume viewport of 5.x:
   view order, to `floor(N / 2)`.
 - An oblique view has fewer slices: `round(range / t) + 1` with the L1 step
   `t`, where the L2 step gave `round(range / l2) + 1`. Its slices lie on the
-  centred grid. A slice index of an oblique view stored with 6.0.0-beta.2 or
-  5.x names another position.
+  centred grid. A slice index saved for an oblique view in 5.x can identify
+  a different position. Use the world position to recover the location.
 - `snapFocalPointToSlice` snaps to the centred grid of the range it is given:
   for a range that is not a whole number of steps the first frame is not at
   `min`.
 - A series tilted by less than half a slice across the image shows its
-  acquired images for its standard orientation, where 6.0.0-beta.2 reformatted
-  any tilt.
+  acquired images for its standard orientation.

@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 624 262" width="624" height="262" role="img" aria-labelledby="scope-title scope-desc">
+  <title id="scope-title">Where a CT measurement appears</title>
+  <desc id="scope-desc">Three panes share one frame, slice and phase. The measurement follows the CT into fusion. A compatible segmentation can also appear on PET.</desc>
+  <rect width="624" height="262" rx="18" fill="#101e33"/>
+  <g font-family="system-ui, sans-serif" text-anchor="middle" fill="#ecf5ff" font-size="22" font-weight="600">
+    <defs>
+      <g id="scope-slice">
+        <rect width="188" height="136" rx="13" fill="#06101d" stroke="#3c5772" stroke-width="2"/>
+        <ellipse cx="94" cy="68" rx="80" ry="53" fill="#8194a9"/>
+        <ellipse cx="94" cy="68" rx="75" ry="49" fill="#435265"/>
+        <path d="M35 74Q20 38 69 29C89 27 95 71 71 82Q44 93 35 74M153 74Q168 38 119 29C99 27 93 71 117 82Q144 93 153 74" fill="#101e2c"/>
+        <circle cx="94" cy="98" r="13" fill="#b2c3d4"/>
+        <circle cx="94" cy="98" r="6" fill="#445b72"/>
+      </g>
+      <g id="scope-pet">
+        <ellipse cx="94" cy="68" rx="80" ry="53" fill="#683f34" opacity=".45"/>
+        <circle cx="64" cy="59" r="19" fill="#de6f27" opacity=".9"/>
+        <circle cx="64" cy="59" r="9" fill="#ffd58a"/>
+        <circle cx="122" cy="75" r="10" fill="#f79447" opacity=".9"/>
+      </g>
+      <path id="scope-mask" d="M31 54Q37 28 73 33C103 42 92 74 78 82Q37 98 31 54Z" fill="#26d08a" fill-opacity=".45" stroke="#7af2b3" stroke-width="3"/>
+      <g id="scope-ruler" fill="#ffe49a" stroke="#ffe49a">
+        <path d="M35 74 88 45" stroke-width="4"/>
+        <circle cx="35" cy="74" r="5"/>
+        <circle cx="88" cy="45" r="5"/>
+      </g>
+    </defs>
+    <text x="109" y="38">CT</text>
+    <text x="312" y="38">PET</text>
+    <text x="515" y="38">CT + PET</text>
+    <g transform="translate(15 58)">
+      <use href="#scope-slice"/>
+      <use href="#scope-mask"/>
+      <use href="#scope-ruler"/>
+    </g>
+    <g transform="translate(218 58)">
+      <use href="#scope-slice" opacity=".5"/>
+      <use href="#scope-pet"/>
+      <use href="#scope-mask"/>
+    </g>
+    <g transform="translate(421 58)">
+      <use href="#scope-slice"/>
+      <use href="#scope-pet"/>
+      <use href="#scope-mask"/>
+      <use href="#scope-ruler"/>
+    </g>
+    <text x="109" y="236">Ruler + mask</text>
+    <text x="312" y="236" fill="#98f7cd">Mask only</text>
+    <text x="515" y="236">Ruler + mask</text>
+  </g>
+</svg>

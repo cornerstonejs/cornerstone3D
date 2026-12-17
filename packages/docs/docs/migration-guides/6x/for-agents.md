@@ -1,0 +1,136 @@
+---
+id: for-agents
+title: For agents
+summary: Run all eight codemods on a 5.x application, resolve review and manual entries, and check the result against the original viewer.
+---
+
+# For agents
+
+Upgrade one Cornerstone3D 5.x application to 6.0. Preserve its workflows,
+including stored measurements, segmentation edits and exports. Use the
+[illustrated overview](./for-humans.md) to discuss any changes to those workflows.
+
+## Record a 5.x baseline
+
+1. Identify the application's package manager, workspaces, source roots and
+   installed `@cornerstonejs` packages. Save a clean starting point. Preserve
+   unrelated changes.
+2. Run the existing type check, build and viewer tests. Record any existing
+   failures. Capture a representative study at a known slice, zoom, window
+   and phase. Save the expected measurement count and exported mask.
+3. Identify how the app selects an edit target, which series share measurements
+   and what its hide, remove and close commands do. Follow existing product
+   decisions. Ask the owner if the answer would change a workflow.
+
+## Preview all eight codemods
+
+Run these commands in the application root. They use npm. Keep the existing
+package manager and lockfile if the project uses another one. The range
+selects an available 6.0 build and `--save-exact` pins the result. If the
+project has chosen an exact 6.0 version, use that version instead.
+
+```sh
+npm install --save-dev --save-exact '@cornerstonejs/codemods@~6.0.0-0'
+./node_modules/.bin/cornerstone-migrate --dry-run --json preview.json --diff preview.patch src
+```
+
+Substitute your actual source roots for `src`, such as `apps/viewer/src packages/ui/src`.
+Keep reports outside those roots. Omit `--steps` so the installed runner runs
+the complete workflow in this order.
+
+1. `settings`
+2. `viewport-types`
+3. `classes-and-types`
+4. `events`
+5. `display-sets`
+6. `viewport-members`
+7. `tools`
+8. `api-names`
+
+These are step names inside **one package**. The [index](./index.md#what-runs-in-order)
+explains what each step does. The [detailed checklist](./4-upgrade-step-by-step.md)
+organizes manual work by viewer feature.
+
+## Read the report
+
+Read `preview.patch`. In `preview.json` check `steps`, `summary.totals`
+and every entry in `entries`. This command prints the decisions with their
+locations.
+
+```sh
+node - <<'JS'
+const { steps, summary, entries } = require('./preview.json');
+console.log(steps, summary.totals);
+for (const e of entries) {
+  if (e.metric === 'cornerstone3d-6-rewritten') continue;
+  const line = e.location === 'final' ? e.line : e.inputLine;
+  console.log(e.file, line, e.location, e.step, e.metric, e.rule, e.snippet);
+}
+JS
+```
+
+- `cornerstone3d-6-rewritten` records an automatic edit. Inspect its diff.
+  Some steps only report changed lines.
+- `cornerstone3d-6-review` marks an edit that needs a behavior check.
+  For example, registering a segmentation can replace a call that used to
+  attach it to a specific viewport. Verify which panes should show it.
+- `cornerstone3d-6-manual` marks code the tool left for you. Look up the
+  call in the [5.x API map](./3-api-map.md). If a file could not be
+  analyzed, fix the parse problem and rerun the preview or migrate it by hand.
+
+`final` points to the proposed output. `step-input` points to the input
+of that particular step. Use its snippet to locate the call after other
+steps have moved it. If analysis fails or you change the inputs, repeat
+the preview before applying.
+
+## Apply the changes
+
+Use the same executable, flags and source roots as the preview, omitting
+`--dry-run`. Keep separate copies of the applied report and patch.
+
+```sh
+./node_modules/.bin/cornerstone-migrate --json applied.json --diff applied.patch src
+```
+
+1. Compare the applied patch with the preview. Keep the working tree under
+   review. Upgrade the app's Cornerstone runtime packages together to the
+   selected 6.0 version and update the existing lockfile. Check any
+   [direct rendering and adapter dependencies](./4-upgrade-step-by-step.md#direct-rendering-and-adapter-dependencies).
+2. Resolve every manual item and check every review item. Use public types.
+   Avoid private imports, compatibility casts and switching on an internal
+   renderer. Register each [display set](./1-next-viewports-only.md#a-display-set-is-registered-once)
+   once and await its mount.
+3. Migrate [panel, import and export actions](./7-display-migration.md).
+   A study export queries stored records. A viewport panel lists eligible
+   records. Replacing both with a visibility check can drop hidden measurements.
+4. Check the [two-viewport example](./5-two-viewport-example.md) and
+   [display reference](./6-display-layer.md) if the app shares findings
+   across panes. Keep user deletion separate from study teardown.
+5. Repeat the dry run with new report filenames. Investigate unexpected edits
+   and account for remaining entries, including valid 6.0 calls. Never apply
+   the same patch twice.
+
+## Verify the viewer
+
+Run the project's type checks, build and tests. Replay the baseline cases
+with the same studies and compare the results. Check the workflows the
+application supports.
+
+- **Images** — Open the acquired plane, scroll, reconstruct another plane,
+  then pan, zoom and reset. Check orientation, the visible slice, window and
+  opacity. Review [rendering changes](./2-rendering-changes.md) for differences.
+- **PET/CT and 4D** — Draw a CT Length. Check CT, PET and fusion against
+  the intended [scope](./6-display-layer.md#choose-what-travels-between-panes).
+  Show two different phases, scroll one and verify the other stays put.
+- **Masks** — Choose the edit target, hide another mask and brush from
+  the orthogonal view. Verify position, protected edits, preview, accept,
+  reject, undo and redo. Close and reopen the study.
+- **Records** — Export a hidden measurement and a contour with a hole.
+  Reimport both. Verify the record count, the hole and its area.
+- **Devices** — Check mouse and keyboard on desktop. On supported phones,
+  check pinch, scroll, brush and redraw after a background and resume.
+  Distinguish physical devices from emulators in the report.
+
+Report the package versions, commands, source roots, edits, unresolved
+decisions, tests and any differences from the 5.x baseline. Say what you
+could not exercise.

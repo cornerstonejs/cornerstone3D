@@ -8,7 +8,7 @@ const files = new Map();
 let examples = 0;
 
 const guides = [
-  '5-from-a-6-beta.md',
+  '5-two-viewport-example.md',
   '6-display-layer.md',
   '7-display-migration.md',
 ];
@@ -50,7 +50,7 @@ for (const name of [...guides, ...concepts, ...coreConcepts]) {
       return inExample ? line : '';
     });
   if (examples === start) throw new Error('No TypeScript examples in ' + path);
-  if (name === '5-from-a-6-beta.md') {
+  if (name === '5-two-viewport-example.md') {
     code.push(`
   import type { Types } from '@cornerstonejs/core';
   declare const leftViewport: Types.IViewport, rightViewport: Types.IViewport;

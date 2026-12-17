@@ -4,7 +4,7 @@
       "cardinality": {
         "file": "input.ts",
         "line": "18",
-        "rule": "ViewFraming: the key aspectRatio: the framing has no aspectRatio, which did nothing in 6.0.0-beta.2: the stretch that 5.x setViewPresentation gave with it is the scale pair of a planar framing, setViewFraming({ scale: [x, y] })"
+        "rule": "ViewFraming: the key aspectRatio: to preserve the stretch of aspectRatio in 5.x setViewPresentation, use setViewFraming({ scale: [x, y] }) on the planar viewport"
       },
       "count": 1
     },
@@ -12,7 +12,7 @@
       "cardinality": {
         "file": "input.ts",
         "line": "20",
-        "rule": "setViewFraming: the key aspectRatio: the framing has no aspectRatio, which did nothing in 6.0.0-beta.2: the stretch that 5.x setViewPresentation gave with it is the scale pair of a planar framing, setViewFraming({ scale: [x, y] })"
+        "rule": "setViewFraming: the key aspectRatio: to preserve the stretch of aspectRatio in 5.x setViewPresentation, use setViewFraming({ scale: [x, y] }) on the planar viewport"
       },
       "count": 1
     },
@@ -20,7 +20,7 @@
       "cardinality": {
         "file": "input.ts",
         "line": "31",
-        "rule": "ViewPresentation: the key aspectRatio: the framing has no aspectRatio, which did nothing in 6.0.0-beta.2: the stretch that 5.x setViewPresentation gave with it is the scale pair of a planar framing, setViewFraming({ scale: [x, y] })"
+        "rule": "ViewPresentation: the key aspectRatio: to preserve the stretch of aspectRatio in 5.x setViewPresentation, use setViewFraming({ scale: [x, y] }) on the planar viewport"
       },
       "count": 1
     }

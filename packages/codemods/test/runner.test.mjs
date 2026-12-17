@@ -19,6 +19,7 @@ import {
   migrate,
   parseMetrics,
   snapshot,
+  workflowSteps,
   writeBack,
 } from '../scripts/run-registry.mjs';
 
@@ -31,6 +32,35 @@ function sandbox(t) {
 const read = (path) => readFileSync(path, 'utf8');
 const viewer = (name) =>
   fileURLToPath(new URL('./viewer/' + name + '.ts', import.meta.url));
+
+test('the migration index and agent guide run the full workflow in order', () => {
+  const steps = workflowSteps();
+  const guide = new URL(
+    '../../docs/docs/migration-guides/6x/',
+    import.meta.url
+  );
+
+  for (const page of ['index.md', 'for-agents.md']) {
+    const text = read(new URL(page, guide));
+    const listed = Array.from(
+      text.matchAll(/^\d+\. `([\w-]+)`/gm),
+      (match) => match[1]
+    );
+    assert.deepEqual(listed, steps, page);
+
+    const commands = text
+      .split('\n')
+      .filter((line) =>
+        line.startsWith('./node_modules/.bin/cornerstone-migrate ')
+      );
+    assert.equal(commands.length, 2, page);
+    assert.match(commands[0], / --dry-run\b/, page);
+    assert.doesNotMatch(commands[1], / --dry-run\b/, page);
+    for (const command of commands) {
+      assert.doesNotMatch(command, / --steps\b/, page);
+    }
+  }
+});
 
 test('an empty set of changes needs exactly one completion record per file', () => {
   const files = new Map([['viewer.ts', 'export {};']]);

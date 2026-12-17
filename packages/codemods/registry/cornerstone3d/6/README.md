@@ -1,11 +1,8 @@
 # Cornerstone3D 6.0 Migration
 
-Runs the Cornerstone3D 6.0 migration codemods in the recommended order. They
-do the mechanical part of the
-[6.0 upgrade](https://www.cornerstonejs.org/docs/migration-guides/6x/upgrade-step-by-step):
-the renames, and the rewrites that need no knowledge of the application. They
-report sites that require an application decision. They leave comments out of
-your code.
+The [5.x to 6.0 guide](https://www.cornerstonejs.org/docs/migration-guides/6x/)
+explains the upgrade. The runner applies the steps in order and reports
+calls that require a decision. It leaves comments out of the source.
 
 They change code only where the file shows that it is Cornerstone's: a name
 bound to an import of `@cornerstonejs/*`, a viewport got from a rendering
@@ -42,17 +39,20 @@ NativeViewport` where `NativeViewport = Types.IViewport & { ... }`) is
 
 ## Usage
 
-Use the executable shipped with `@cornerstonejs/codemods`. Its eight
-local steps and `codemod@1.18.7` dependency are pinned together. Start
-from a clean working tree. From a Cornerstone3D checkout before publication,
-run `npm pack ./packages/codemods` and install that archive in the
-application with `npm install --save-dev --save-exact /path/to/archive.tgz`.
-After publication, install the matching 6.x release and keep the lockfile.
+Install `@cornerstonejs/codemods` in the 5.x application. The package pins
+all eight steps and the runner together. Start with a clean working tree,
+use the package manager of the application and keep its lockfile.
+For an app targeting an exact 6.0 build, use that same version here.
 
 ```sh
-# In the application
+npm install --save-dev --save-exact '@cornerstonejs/codemods@~6.0.0-0'
 ./node_modules/.bin/cornerstone-migrate --dry-run --json preview.json --diff preview.patch src
-# Check review and manual entries before applying
+```
+
+Read the proposed patch and the manual and review entries. To apply the
+same steps, run the installed executable again without `--dry-run`.
+
+```sh
 ./node_modules/.bin/cornerstone-migrate --json applied.json --diff applied.patch src
 ```
 
@@ -141,10 +141,10 @@ In the order in which they run:
    a fixed 6.0 call, such as `resetCamera` and `setProperties`.
 7. `@cornerstonejs/cornerstone3d-6-tools`: two moved modules of the tools,
    and the removed names of the tools.
-8. `@cornerstonejs/cornerstone3d-6-api-names`: the names that changed after
-   6.0.0-beta.2, including [viewport display and editing](./api-names/README.md#measurements-segmentations-and-display).
-   On code already using the 6.0 viewport names, run this step alone. Check
-   the remaining strings with `-viewport-types` if the app used old aliases.
+8. `@cornerstonejs/cornerstone3d-6-api-names` updates the remaining API
+   names, including [viewport display and editing](./api-names/README.md#measurements-segmentations-and-display).
+   Use all eight steps for 5.x applications, including those that already
+   use generic viewports.
 
 Each package has a README with what it changes and what it reports.
 

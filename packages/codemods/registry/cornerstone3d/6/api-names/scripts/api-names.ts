@@ -14,7 +14,7 @@ import * as synchronizerNames from './families/synchronizer-names.ts';
 import * as viewportMembers from './families/viewport-members.ts';
 
 /**
- * Rewrites the names of Cornerstone3D that changed after 6.0.0-beta.2, family
+ * Migrates Cornerstone3D API names from 5.x to 6.0, family
  * by family; each family is a file of `families/`.
  */
 export default familiesCodemod([

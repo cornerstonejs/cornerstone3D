@@ -78,7 +78,7 @@
       "cardinality": {
         "file": "input.ts",
         "line": "32",
-        "rule": "setViewState: the key displayArea: setViewState({ displayArea }) without scale, scaleMode, anchorWorld or anchorCanvas shows the area at scale [1, 1]; 6.0.0-beta.2 kept the scale of the view state"
+        "rule": "setViewState: the key displayArea: setViewState({ displayArea }) without scale, scaleMode, anchorWorld or anchorCanvas shows the area at scale [1, 1]. Pass an explicit scale to preserve the previous zoom"
       },
       "count": 1
     }

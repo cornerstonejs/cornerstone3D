@@ -77,8 +77,8 @@ module.exports = {
           ],
         },
         {
-          to: '/docs/migration-guides/5x',
-          label: '5.0 Migration Guides',
+          to: '/docs/migration-guides/6x',
+          label: '6.0 Migration Guide',
           position: 'left',
           className: 'new-badge',
         },
@@ -227,7 +227,7 @@ module.exports = {
           onlyIncludeVersions: ['current'],
           versions: {
             current: {
-              label: `5.0 (Latest)`,
+              label: '6.0',
             },
           },
         },

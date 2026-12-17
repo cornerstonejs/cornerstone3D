@@ -1,26 +1,16 @@
-# Cornerstone3D 6.0 Names after 6.0.0-beta.2
+# Cornerstone3D 5.x to 6.0 API names
 
-Rewrites the names of Cornerstone3D that changed after 6.0.0-beta.2. It is
-the last step of `@cornerstonejs/cornerstone3d-6`. It needs no step before
-it: it reads the names of a 6.0 beta as they stand, also where code of the
-opt-in next viewports of 5.x uses them.
+The last step in `@cornerstonejs/cornerstone3d-6` handles API names,
+including the generic viewport APIs that 5.x offered as an option.
 
 ## Usage
 
-[Install the versioned runner](../README.md#usage). Review the report, then
-repeat without `--dry-run` to write the changes.
-
-On code that is on a 6.0 beta already:
-
-```sh
-./node_modules/.bin/cornerstone-migrate --steps api-names --dry-run --json preview.json src
-```
-
-From 5.x, with or without the opt-in next viewports, run the whole
-migration, which ends with this step:
+[Install the versioned runner](../README.md#usage) and run the entire
+workflow on the 5.x application. Review the report and patch before
+applying the changes.
 
 ```sh
-./node_modules/.bin/cornerstone-migrate --dry-run --json preview.json src
+./node_modules/.bin/cornerstone-migrate --dry-run --json preview.json --diff preview.patch src
 ```
 
 ## Changes
@@ -49,9 +39,8 @@ already receives the converter package through that add-on.
 - `ViewportType.PLANAR_NEXT`, `VOLUME_3D_NEXT`, `VIDEO_NEXT`,
   `WHOLE_SLIDE_NEXT` and `ECG_NEXT`, of `Enums.ViewportType` and of
   `Enums.ViewportTypes`, become `PLANAR`, `VOLUME_3D`, `VIDEO`,
-  `WHOLE_SLIDE` and `ECG`. The 5.x strings `'planarNext'` and its kin are
-  the work of the `viewport-types` step, which rewrites them on code of a
-  6.0 beta too.
+  `WHOLE_SLIDE` and `ECG`. The `viewport-types` step handles 5.x strings
+  such as `'planarNext'`.
 - The modules of the entry points `@cornerstonejs/core/utilities/*`,
   `@cornerstonejs/tools/utilities/*` and `@cornerstonejs/tools/tools/*` that
   6.0 renamed: `resolveGenericViewportVolumeId` becomes
@@ -122,10 +111,8 @@ already receives the converter package through that add-on.
 mode in 6.0: delete it; ...`).
   Reported, manual: a `mode` whose value is no string of the three, and a
   `mode` in options that a `const` holds.
-- A display set registered with a `volumeId` and its image ids needs
-  nothing at its mounts. A `volumeId` made a planar viewport of the betas
-  show a volume; a 6.0 planar viewport decides by itself whether it draws
-  the images or their volume, and the picture is the same.
+- Register the `volumeId` and image IDs on the display set. The planar
+  viewport chooses the rendering path when the display set is mounted.
 - Each statement that only calls `ensureVolume()` of a Cornerstone viewport
   (`await viewport.ensureVolume()`, also with a display set id, with `void`
   or without `await`) is deleted, as an earlier run of the display-sets step
@@ -244,9 +231,8 @@ part of a view that another viewport can take is its framing.
   `viewport.getViewFraming`, to `viewportProjection.getFraming` (its
   `selector`) or typed `ViewFramingSelector`, and `slabThickness` and
   `aspectRatio` from a framing given to `viewport.setViewFraming` or typed
-  `ViewFraming`, also under their names of 6.0.0-beta.2, which the same run
-  renames (`viewportProjection.getPresentation`, `ViewPresentationSelector`,
-  `ViewPresentation`); a deleted `aspectRatio` of a framing is listed for review,
+  `ViewFraming`. The step also recognizes the corresponding presentation
+  names. Review any removed `aspectRatio`
   because the 5.x `setViewPresentation` stretched the view by it (the
   stretch is `scale` of a planar framing). The 5.x steps leave
   `setDisplayArea` and `getDisplayArea` to this step, and since this step
@@ -392,12 +378,10 @@ private.
   6.0: `image` becomes `frame`, `sampledVolume` becomes `cpu`, and `volume`
   becomes `cpu` on a backend with `surface: 'cpu'` and `gpuVolume` on any
   other.
-- A render plan layer of 6.0.0-beta.2 (an entry of `getRenderPlan()`, a value
-  typed `RenderPlanLayer`, the `previous` and `current` of the detail of
-  `RENDER_PLAN_CHANGED`): a comparison of `draw` with `'gpu'` or `'cpu'`
-  takes `'webgl'` or `'canvas'`, and a comparison of `slice` with
-  `'gpuVolume'` becomes one of `reslice` with `'texture3d'`, with `===`,
-  `!==`, `==` or `!=`, on either side, with its quotes.
+- Use `getRenderPlan()` to check the active layers. The runner recognizes
+  comparisons on typed render plan layers and on the previous and current
+  layers of `RENDER_PLAN_CHANGED`. Check `draw` for `'webgl'` or `'canvas'`
+  and `reslice` for `'texture3d'` when checking the GPU volume path.
 - `renderMode` goes from a literal mount option of `addDisplaySet` and of
   the `options` of a `setDisplaySets` entry where its value is
   `'vtkVolume3d'` or `'vtkGeometry3d'` (these values name the 3D viewport, so
@@ -455,8 +439,7 @@ before.
 
 ### Synchronizer names
 
-`synchronizers.createStackImageSynchronizer` of the tools, the alias that 5.x
-and 6.0.0-beta.2 kept of `createImageSliceSynchronizer`, is gone.
+The tools package removed the 5.x alias `synchronizers.createStackImageSynchronizer`.
 
 - `createStackImageSynchronizer` becomes `createImageSliceSynchronizer` on
   the `synchronizers` of `@cornerstonejs/tools`: a member, a member of a
@@ -467,10 +450,8 @@ and 6.0.0-beta.2 kept of `createImageSliceSynchronizer`, is gone.
 
 ### Dimension group names
 
-A 4D series is split into dimension groups, also by tags other than time
-(b-value, echo, cardiac trigger time), so every "time point" name of 5.x and
-6.0.0-beta.2 is gone. A time point counted from 0; a dimension group number
-counts from 1.
+A 4D series can group images by time, b-value, echo or cardiac trigger.
+A 5.x time point counted from 0. A dimension group number counts from 1.
 
 - The key `timePoints` of the result of `utilities.getDynamicVolumeInfo`
   becomes `dimensionGroups` where the file calls the function of the core
@@ -558,31 +539,16 @@ count stored records. For a viewport list use
 `context.forViewport(viewport).list('annotation')` and check `wouldDraw`
 for rendering.
 
-For an earlier 6.x beta, the step moves
-`display.forViewport(viewport)` to `context.forViewport(viewport)`
-when it can trace the calls on the returned object. If a service returns
-the viewport controls or a caller still depends on an old appearance
-method, migrate the service and its callers together. The step leaves the
-receiver and its dependent controls in place for manual migration.
-It preserves namespace and named imports, local aliases and other uses of
-`display`. It leaves an item's `display.forViewport(viewport)` alone.
-Simple literal targets move onto the live record. A local reset becomes
-`resetVisibility()`, `resetStyle()` or `resetRepresentation()`. A style patch
-merges fields. To replace an individual style, call `resetStyle()` and
-`setStyle(patch)` in the same `batch`. Use a batch over live objects for
-arrays, then inspect the batch result.
+Use `context.forViewport(viewport)` for viewport controls. Set local
+visibility, style and representation through `item.display.forViewport(viewport)`.
+If a service returns viewport controls, migrate it together with its
+callers. A style patch merges fields. To replace an individual style,
+call `resetStyle()` and `setStyle(patch)` in one `batch`, then check the
+result. A collection that is absent from a pane has no mode.
 
-For the earlier beta, `view.update` with compatible literal options becomes
-`view.configure`. A replacement with `view.set` becomes `view.restore` for
-compatible options and snapshots. Check snapshots edited before restore
-manually and preserve the identities of their items. A snapshot's
-`representation` field becomes `defaultRepresentation`. An inspection
-reports `mode === undefined` for a collection absent from the pane.
-Review collection maps, scope, nullable resets and application wrappers
-manually. A call to `list('measurement')` becomes `list('annotation')`.
-Preview actions use `segmentation.getPreview(viewport)` and return false
-when the selected segmentation has no pending preview in that phase.
-Use a live viewport here. A pair of IDs is insufficient.
+`segmentation.getPreview(viewport)` locates the preview in the selected
+segmentation and phase. Pass the live viewport. Preview actions return
+false when there is no pending preview in that phase.
 
 - Use `annotation.setDefaultStyle` and `segmentation.setDefaultStyle` for
   defaults. ToolGroup and collection style inheritance need a manual choice.

@@ -1,23 +1,18 @@
 ---
 id: next-viewports-only
-title: Next viewports only
-summary: 6.0 removes the legacy viewport classes, the compatibility adapters and the legacy viewport API. This page says what is removed, how a next viewport is made and filled, and what comes over
+title: Migrating viewports
+summary: Replace 5.x viewport classes and compatibility adapters. Register a display set once and choose a plane in each viewport.
 ---
 
-# Next viewports only
+# Migrating viewports
 
-**State: in the code.** The legacy classes, the adapters, the legacy types
-and the legacy settings are deleted. The next viewports and their API are
-what 6.0 has.
+Cornerstone3D 5.x offered a legacy API and an opt-in generic viewport API.
+Some applications used `rendering.useGenericViewport` to try the generic
+implementation through [compatibility adapters](../5x/2-generic-viewport.md).
 
-5.x has two families of viewports. The legacy ones (`StackViewport`,
-`VolumeViewport`, `VolumeViewport3D`, and the legacy video, whole slide and ECG
-viewports) and the Generic ("next") ones. With `rendering.useGenericViewport`,
-5.x also runs the legacy API on the next viewports through compatibility
-adapters. The [5.x guide](../5x/2-generic-viewport.md) says that those adapters
-are temporary.
-
-6.0 keeps the next viewports and their API, and nothing else.
+In 6.0, use `PlanarViewport` for both acquired images and reconstructions.
+Remove the compatibility switch and the old adapters. Volume rendering,
+video, whole slide and ECG each keep a dedicated viewport type.
 
 - For the call that replaces one legacy call, see
   [Every legacy call and what replaces it](./3-api-map.md).
@@ -156,9 +151,9 @@ drew.
 
 ## One planar viewport for stacks and volumes
 
-A stack viewport and an orthographic viewport become one type. The
-application says what to show and where; the viewport decides whether it
-draws the images or their volume, and the picture is the same either way:
+Use `PlanarViewport` in place of both `StackViewport` and the orthographic
+`VolumeViewport`. Choose a plane when creating the viewport or mounting a
+display set. This example preserves the 5.x orthographic default.
 
 ```ts
 renderingEngine.enableElement({
@@ -173,32 +168,23 @@ const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
 viewport.getRenderPlan();
 ```
 
-There is no public stack or volume mode. `getRenderPlan()` reports how each
-layer is drawn: how one plane of it is read (`reslice`), its slab, what
-draws it and why. Where the code asked `viewport instanceof StackViewport` or
-`viewport.type === ViewportType.STACK`, delete the test where both branches
-work on a planar viewport, and test `viewport.type` for the family.
-`getCurrentMode()` and `utilities.getViewportContentMode()` are internal in
-6.0 (see [the map](./3-api-map.md#how-a-pane-draws-is-hidden)).
+There is no public stack or volume mode. The optional `getRenderPlan()`
+call explains how the renderer samples and draws each layer. Use it for
+diagnostics. Remove `instanceof StackViewport` or `ViewportType.STACK`
+branches that do the same work on a planar viewport. Use `viewport.type`
+to distinguish a planar viewport from a 3D, video, whole-slide or ECG
+viewport. The [API map](./3-api-map.md#how-a-pane-draws-is-hidden) covers
+the internal methods.
 
-Every call of the API answers in both modes. Where the answer differs between
-a stack and a volume, [the map](./3-api-map.md) says so in its last column.
-
-A planar mount has no mode. The orientation says what the viewport draws:
-with no orientation, or `ACQUISITION`, it draws the images of the display set
-(a stack); with any other orientation (a named plane or view vectors) it
-draws a cut of their volume. A legacy `ORTHOGRAPHIC` viewport without options
-opened in `AXIAL`: give that orientation. In the plane of the images there is
-nothing to call for a volume: the picture is the same. A viewport that draws
-images moves to the volume in place by itself when it is asked for another
-plane or a slab; see
-[A volume id names a volume, the orientation of the mount chooses](#a-volume-id-names-a-volume-the-orientation-of-the-mount-chooses).
+Omit the orientation or choose `ACQUISITION` to start on the acquired
+images. Choose a named plane or view vectors for a reconstruction.
+A change of plane or slab can make the viewport sample a volume in place.
 
 ## A display set is registered once
 
-A next viewport shows display sets. A display set is registered once, in
-`displaySetRegistry`, under an id that the application chooses, and then
-shown by its id:
+Register the series in `displaySetRegistry` with an ID chosen by the app.
+Here `acquisitionViewport` and `mprViewport` are two planar viewports.
+Each can show a different plane of the same display set.
 
 ```ts
 import { displaySetRegistry } from '@cornerstonejs/core';
@@ -207,7 +193,7 @@ displaySetRegistry.add(displaySetId, {
   imageIds,
 });
 
-await stackViewport.setDisplaySets({
+await acquisitionViewport.setDisplaySets({
   displaySetId,
   options: { initialImageIdIndex: 0 },
 });
@@ -269,7 +255,8 @@ When the last consumer closes, the owner can release its descriptor.
 
 ```ts
 function registerSeries(displaySetId: string, imageIds: string[]) {
-  if (displaySetRegistry.has(displaySetId)) throw new Error('ID already in use');
+  if (displaySetRegistry.has(displaySetId))
+    throw new Error('ID already in use');
   const descriptor = { imageIds };
   displaySetRegistry.add(displaySetId, descriptor);
   return () => {
@@ -307,37 +294,15 @@ The pages under
 [Viewport Architecture](../../concepts/cornerstone-core/generic-viewport/migration.md)
 show these with code before and after.
 
-The code of 6.0.0-beta.2 in the "Before" blocks of the sections below has the
-names of 6.0, as the codemod leaves it: each section is about what still
-differs after the renames. The renames are in
-[The names of 6.0.0-beta.2](#the-names-of-600-beta2).
-
 ### What one viewport wants is said on its mount
 
-What is true of the data is registered once, in `displaySetRegistry`: its
-image ids, its volume id. What one viewport wants of it is said on the mount:
-`role`, `orientation`, `renderBackend`, `textureMode`, `volumeId`,
-`initialImageIdIndex`, `initialViewReference` and `appearance`
-(`PlanarMountOptions`;
-`Volume3DMountOptions` takes `role`, `volumeId` and `appearance`). So one
-display set shows as a stack in one pane and as a volume in another under one
-id, each at its own image, and a view reference made in one pane is viewable
-in the other and goes to the same image.
+Register the image IDs and optional volume ID once with `displaySetRegistry`.
+Pass `role`, `orientation`, `renderBackend`, `textureMode`, `volumeId`,
+`initialImageIdIndex`, `initialViewReference` and `appearance` on the
+planar viewport's mount. A 3D mount accepts `role`, `volumeId` and
+`appearance`.
 
-A slab pane that opens on slice 40 with its own window. Before, in
-6.0.0-beta.2:
-
-```ts
-displaySetRegistry.add('ct', { imageIds, volumeId, initialImageIdIndex: 40 });
-
-await viewport.setDisplaySets({ displaySetId: 'ct' });
-viewport.setDisplaySetAppearance('ct', {
-  voiRange: { lower: -160, upper: 240 },
-  slabThickness: 20,
-});
-```
-
-After:
+This pane opens on image index 40 with its own window and a 20 mm slab.
 
 ```ts
 displaySetRegistry.add('ct', { imageIds, volumeId });
@@ -351,32 +316,17 @@ await viewport.setDisplaySets({
 });
 ```
 
-One series as a stack in one pane and as a volume in another. Before, in
-6.0.0-beta.2, the `volumeId` of the registration chose the volume, so the two
-panes needed two registrations of the same images under two ids, and each
-viewport opened on the index of its registration:
-
-```ts
-displaySetRegistry.add('ct-stack', { imageIds, initialImageIdIndex: 40 });
-displaySetRegistry.add('ct-volume', { imageIds, volumeId });
-
-await stackViewport.setDisplaySets({ displaySetId: 'ct-stack' });
-await mprViewport.setDisplaySets({
-  displaySetId: 'ct-volume',
-  options: { orientation: Enums.OrientationAxis.SAGITTAL },
-});
-```
-
-After, one registration and one id; each mount says what its viewport shows:
+Two panes can use the same registration. The left pane opens at image
+index 40. The right pane shows a sagittal reconstruction.
 
 ```ts
 displaySetRegistry.add('ct', { imageIds });
 
-await stackViewport.setDisplaySets({
+await leftViewport.setDisplaySets({
   displaySetId: 'ct',
   options: { initialImageIdIndex: 40 },
 });
-await mprViewport.setDisplaySets({
+await rightViewport.setDisplaySets({
   displaySetId: 'ct',
   options: { orientation: Enums.OrientationAxis.SAGITTAL },
 });
@@ -497,7 +447,7 @@ plane, see
   and a display set registered with a `volumeId` and no image ids whose
   volume is not in the cache with
   `[PlanarViewport] The display set "pmap" names the volume "<volumeId>" and no imageIds, and the cache does not hold that volume: create the volume before the mount, or register the imageIds`.
-- `./node_modules/.bin/cornerstone-migrate --steps api-names src` moves
+- The `api-names` step moves
   `initialImageIdIndex` from a registered literal to the options of every
   planar mount of the display set in the same file, and reports the
   registration as manual when it cannot:
@@ -507,13 +457,10 @@ plane, see
 
 ### A volume id names a volume, the orientation of the mount chooses
 
-A planar mount has no `mode`. In 6.0.0-beta.2 a display set registered with
-a `volumeId` showed as a volume on every planar viewport, and one without it
-as a stack. Later 6.0 betas had a mount option `mode` (`'auto'`, `'stack'`,
-`'volume'`). In 6.0 neither chooses: the `volumeId` names the volume and does
-nothing more, and the orientation of the mount says whether the viewport
-draws the images or a cut of their volume. A viewport that draws images
-moves to the volume in place when it is asked for what only a volume draws.
+A planar viewport has no public stack or volume mode. The `volumeId`
+identifies data. The requested orientation determines the plane to
+display. When an operation needs a reconstruction, the viewport can
+create it in place from a regular series.
 
 From 5.x, a volume viewport with a named orientation:
 
@@ -549,46 +496,6 @@ displaySetRegistry.add('ct', { imageIds, volumeId });
 await viewport.setDisplaySets({ displaySetId: 'ct' });
 ```
 
-From 6.0.0-beta.2, where the `volumeId` of the registration chose:
-
-```ts
-// 6.0.0-beta.2: a volume, because of the volumeId
-displaySetRegistry.add('ct', { imageIds, volumeId });
-await viewport.setDisplaySets({ displaySetId: 'ct' });
-
-// 6.0: the same mount; name a plane only to show another one
-await viewport.setDisplaySets({ displaySetId: 'ct' });
-```
-
-From a 6.0 beta that wrote `mode`:
-
-```ts
-// a 6.0 beta
-await stackViewport.setDisplaySets({
-  displaySetId: 'ct',
-  options: { mode: 'stack' },
-});
-await sagittalViewport.setDisplaySets({
-  displaySetId: 'ct',
-  options: { mode: 'volume', orientation: Enums.OrientationAxis.SAGITTAL },
-});
-await acquisitionViewport.setDisplaySets({
-  displaySetId: 'ct',
-  options: { mode: 'volume' },
-});
-
-// 6.0
-await stackViewport.setDisplaySets({ displaySetId: 'ct' });
-await sagittalViewport.setDisplaySets({
-  displaySetId: 'ct',
-  options: { orientation: Enums.OrientationAxis.SAGITTAL },
-});
-await acquisitionViewport.setDisplaySets({ displaySetId: 'ct' });
-```
-
-A mount that still passes `mode` draws what a mount without it draws, and
-the page warns once on the console that the option is ignored.
-
 - **The rule of the mount.** A planar viewport draws the images of a display
   set unless one of these holds, and then it draws cuts of the volume of the
   images (in the render plan `reslice` is `'none'` in the plane of the
@@ -608,23 +515,12 @@ the page warns once on the console that the option is ignored.
   the images when it is their plane, and the mount fails otherwise, as
   before. A 3D viewport has no such choice.
 
-- **`orientation: AXIAL` on an axial series is a volume now.** With a 6.0
-  beta a mount that named the plane of its images and no mode drew the
-  images. In 6.0 it draws the volume, so the pane of an MPR in the plane of
-  the images cuts, turns and takes a slab like the two panes beside it, and
-  the whole series is loaded. Leave the orientation out, or give
-  `ACQUISITION`, to draw the images. No codemod can judge this mount, as the
-  code does not change: read the mounts that name the plane of their images.
-- **A pane that names a plane and mounts a stack shows a volume now.** The
-  mount falls back to the orientation of the options of the viewport
-  (`defaultOptions.orientation` of `enableElement` and `setViewports`). A 5.x
-  stack viewport did not read that option, and a 6.0 beta drew the images
-  for the name of their own plane. So a pane whose options say `AXIAL` and
-  whose mount gives no orientation draws a cut of the volume of an axial
-  series, loads the whole series, fires `NEW_IMAGE` for slices and steps
-  through slices sorted by position.
-  Nothing fails or warns. For a stack, take the orientation out of the
-  options of the viewport, or name it on the mount:
+- **Check explicit orientations.** A 5.x stack viewport ignored
+  `defaultOptions.orientation`. In 6.0, `AXIAL` requests an anatomical
+  plane even for an axial acquisition. Cornerstone loads the series,
+  orders slices by position and fires `NEW_IMAGE` for each slice. To
+  browse the source images in their original order, omit the orientation
+  from both the viewport defaults and the mount, or request `ACQUISITION`.
 
   ```ts
   await viewport.setDisplaySets({
@@ -633,25 +529,15 @@ the page warns once on the console that the option is ignored.
   });
   ```
 
-  `./node_modules/.bin/cornerstone-migrate --steps viewport-types src` deletes the
-  `orientation` of the options of a 5.x `STACK` viewport input that it can
-  read, and reports it for review. It cannot see an orientation that a name
-  or a spread brings, nor a pane of 6.0 beta code.
+  The `viewport-types` step removes a literal orientation from a 5.x
+  `STACK` input it recognizes and flags the change for review. Check
+  values passed through variables and spreads yourself.
 
-- **A viewport moves from its images to the volume in place.** A source
-  that is drawn from its images moves to the volume of those images when the
-  viewport is asked for:
-  - an orientation that is not the plane of its images: `setOrientation`,
-    `setViewState({ orientation })`, and `setViewReference` of a reference
-    that names no image and another plane. With a 6.0 beta these changed
-    nothing on a stack, with no warning;
-  - a slab: `setDisplaySetAppearance` with a `slabThickness` above 0. With a
-    6.0 beta the slab was stored and not drawn;
-  - a tool that needs the volume: the crosshairs move the planar viewports
-    of their tool group.
-
-  There is nothing to call for it. `viewport.ensureVolume()` of the 6.0
-  betas is internal in 6.0.
+- **A viewport can reconstruct in place.** A change of orientation through
+  `setOrientation`, `setViewState` or `setViewReference` can request a
+  different plane. Setting a positive `slabThickness` through
+  `setDisplaySetAppearance` or using crosshairs can also trigger
+  reconstruction. The application does not need to mount the series again.
 
   The move is one pass of the in-place remount. The volume is created and
   the load of every image of the series starts (the volume reads the images
@@ -723,12 +609,10 @@ the page warns once on the console that the option is ignored.
   which then shows that volume. A 3D viewport takes it the same way
   (`volumeViewport3D.setDisplaySets({ displaySetId, options: { volumeId } })`).
 
-- **One default id.** Without a `volumeId` a planar viewport in volume mode, a
-  3D viewport and the segmentation tools take
-  `utilities.getDefaultVolumeId(imageIds)`, so they find one volume in the
-  cache. A 3D viewport made `cornerstoneStreamingImageVolume:<displaySetId>`
-  in 6.0.0-beta.2: give that id as the `volumeId` where the application reads
-  the volume by it.
+- **One default ID.** Planar reconstructions, 3D viewports and segmentation
+  tools use `utilities.getDefaultVolumeId(imageIds)` when you omit the
+  volume ID. Supply `volumeId` explicitly if other code looks up that
+  volume by a specific ID.
 - **A volume with no image ids.** `displaySetRegistry.add(displaySetId, { volumeId })`
   mounts a volume of the cache, such as a parametric map or a labelmap
   volume, on a planar viewport (as a volume) and on a 3D viewport. The
@@ -738,13 +622,6 @@ the page warns once on the console that the option is ignored.
   volume or of a scheme of the application, such as
   `${volumeLoaderSchema}:${displaySetInstanceUID}`, at registration or on
   the mount.
-- `./node_modules/.bin/cornerstone-migrate --steps api-names src` deletes `mode` from
-  the planar mounts of the file (`'stack'`, `'auto'` and `'volume'`) and
-  writes nothing in its place. It deletes each statement that only calls
-  `ensureVolume()` of a Cornerstone viewport, as earlier runs of the codemod
-  wrote it after a mount, and reports a call whose answer the code reads.
-  The report for a `mode` that it cannot take away:
-  `a planar mount has no mode in 6.0: delete it; the viewport decides by itself whether it draws the images or their volume, and the picture is the same, so name an orientation other than ACQUISITION only to show another plane`.
 
 ### One store for display sets
 
@@ -796,27 +673,7 @@ await viewport.setDisplaySets({
   registration**, as it clears the whole metadata cache. The DICOM image
   loader's `init` calls it: register display sets after that `init`.
 
-Before, in 6.0.0-beta.2, a viewer kept its display set in the metadata cache
-and registered it a second time for the viewport, under the same id or
-under an id of its own:
-
-```ts
-import { utilities as metadataUtilities, Enums } from '@cornerstonejs/metadata';
-import { utilities } from '@cornerstonejs/core';
-
-metadataUtilities.setCacheData(
-  Enums.MetadataModules.DISPLAY_SET,
-  displaySet.displaySetInstanceUID,
-  displaySet
-);
-
-utilities.genericViewportDisplaySetMetadataProvider.add(
-  displaySet.displaySetInstanceUID,
-  { kind: 'planar', imageIds: displaySet.imageIds }
-);
-```
-
-After, it registers the display set once:
+Register an existing application display set once under its own ID.
 
 ```ts
 import { displaySetRegistry } from '@cornerstonejs/metadata';
@@ -827,26 +684,11 @@ displaySetRegistry.add(displaySet.displaySetInstanceUID, displaySet);
 A second `add` under the id would now replace the display set itself with
 the descriptor, for the viewer and for the viewports.
 
-### The names of 6.0.0-beta.2
+### Display set identifiers
 
-In 6.0.0-beta.2 the registry was `utilities.genericViewportDisplaySetMetadataProvider`,
-a metadata provider, and a descriptor named its family with `kind`. Before:
-
-```ts
-import { utilities } from '@cornerstonejs/core';
-
-const provider = utilities.genericViewportDisplaySetMetadataProvider;
-
-provider.add('ct', { kind: 'planar', imageIds, volumeId });
-provider.add('video', { kind: 'video', sourceDataId: videoImageId });
-
-const ct = provider.get(provider.VIEWPORT_V2_DISPLAY_SET, 'ct');
-const shown = viewport.getViewReference().dataId;
-
-viewport.removeData('video');
-```
-
-After:
+Use `displaySetRegistry` to register and look up a display set.
+Read `displaySetId` from a view reference and pass the same ID to
+`removeDisplaySet`.
 
 ```ts
 import { displaySetRegistry } from '@cornerstonejs/core';
@@ -872,14 +714,9 @@ viewport.removeDisplaySet('video');
   `IMAGE_RENDERED`, a stack input of `addImages`, and a projection request
   and snapshot. `viewport.getSourceDataId()` is
   `viewport.getSourceDisplaySetId()`.
-- **A stored view reference is not read under its old key.** A view
-  reference that 6.0.0-beta.2 wrote into an annotation (its `metadata`) or
-  into a state that the application saved carries `dataId`; 6.0 reads
-  `displaySetId` only. Rename the key when the application loads such data.
-- `./node_modules/.bin/cornerstone-migrate --steps api-names src` makes these changes
-  and reports each site it cannot see, such as a descriptor that is not a
-  literal or a `dataId` of an object that the file does not show to be
-  Cornerstone's.
+- **Persisted application data needs a separate check.** If a saved
+  reference uses `dataId` for a display set, migrate that key when you
+  load the reference. Source codemods do not rewrite persisted records.
 
 ## Four things on a viewport
 
@@ -916,8 +753,7 @@ the look of one display set in one viewport: the window, the colormap, the
 opacity, the slab, the interpolation, the visibility.
 `getDisplaySetAppearance` gives what a caller set, and
 `getEffectiveDisplaySetAppearance` what is drawn, the defaults of the data
-included. 6.0.0-beta.2 called the framing the view presentation and the
-appearance the presentation of a display set; see
+included. See the lookup tables for
 [Framing names](./3-api-map.md#framing-names) and
 [Appearance names](./3-api-map.md#appearance-names).
 

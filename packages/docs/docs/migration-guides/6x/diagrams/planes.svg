@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 624 308" width="624" height="308" role="img" aria-labelledby="planes-title planes-desc">
+  <title id="planes-title">Two planes in one viewport</title>
+  <desc id="planes-desc">In 5.x an app could switch viewport types to change from an acquired image to a side view. In 6.0 the same planar viewport keeps the point of interest.</desc>
+  <rect width="624" height="308" rx="18" fill="#101e33"/>
+  <g font-family="system-ui, sans-serif" text-anchor="middle" fill="#ecf5ff" font-size="22" font-weight="600">
+    <defs>
+      <g id="acquired" fill="none" stroke-linejoin="round">
+        <path d="M0 23 47 0 96 23V80L47 104 0 80Z M0 23 47 47 96 23 M47 47V104 M47 0V59 M0 80 47 58 96 80" stroke="#748eb0" stroke-width="2"/>
+        <path d="M0 51 47 29 96 51 47 75Z" fill="#267495" stroke="#78d9ff" stroke-width="3"/>
+        <circle cx="47.5" cy="52" r="6" fill="#fff"/>
+      </g>
+      <g id="side" fill="none" stroke-linejoin="round">
+        <path d="M0 23 47 0 96 23V80L47 104 0 80Z M0 23 47 47 96 23 M47 47V104 M47 0V59 M0 80 47 58 96 80" stroke="#748eb0" stroke-width="2"/>
+        <path d="M24 12 72 35V91L24 68Z" fill="#167669" stroke="#61dfca" stroke-width="3"/>
+        <circle cx="47.5" cy="52" r="6" fill="#fff"/>
+      </g>
+    </defs>
+    <text x="156" y="37">Acquired image</text>
+    <text x="459" y="37">Side view</text>
+    <use href="#acquired" x="108" y="54"/>
+    <use href="#side" x="411" y="54"/>
+    <path d="M263 106H357M345 94 357 106 345 118" fill="none" stroke="#b2c8e7" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="47" y="209" fill="#bed1e9">5.x</text>
+    <rect x="94" y="176" width="218" height="49" rx="9" fill="#263d5c"/>
+    <rect x="328" y="176" width="274" height="49" rx="9" fill="#263d5c"/>
+    <text x="203" y="209">Stack viewport</text>
+    <text x="465" y="209">Volume viewport</text>
+    <text x="47" y="272" fill="#83f3d4">6.0</text>
+    <rect x="94" y="239" width="508" height="49" rx="9" fill="#134e4e" stroke="#52cbb3" stroke-width="2"/>
+    <text x="348" y="272" fill="#c3ffed">One planar viewport</text>
+  </g>
+</svg>

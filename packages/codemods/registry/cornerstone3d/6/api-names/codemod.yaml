@@ -1,7 +1,7 @@
 schema_version: '1.0'
 name: '@cornerstonejs/cornerstone3d-6-api-names'
 version: '0.1.0'
-description: 'Rewrite the Cornerstone3D names that changed after 6.0.0-beta.2.'
+description: 'Migrate viewport, display and editing API names from Cornerstone3D 5.x to 6.0.'
 author: 'Cornerstone.js Contributors'
 license: 'MIT'
 workflow: 'workflow.yaml'

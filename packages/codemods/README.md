@@ -2,17 +2,20 @@
 
 ## Upgrade from 5.x to 6.0
 
-Use the executable shipped with `@cornerstonejs/codemods`. Its eight
-local steps and `codemod@1.18.7` dependency are pinned together. Start
-from a clean working tree. From a Cornerstone3D checkout before publication,
-run `npm pack ./packages/codemods` and install that archive in the
-application with `npm install --save-dev --save-exact /path/to/archive.tgz`.
-After publication, install the matching 6.x release and keep the lockfile.
+Install `@cornerstonejs/codemods` in the 5.x application. The package pins
+all eight steps and the runner together. Start with a clean working tree,
+use the package manager of the application and keep its lockfile.
+For an app targeting an exact 6.0 build, use that same version here.
 
 ```sh
-# In the application
+npm install --save-dev --save-exact '@cornerstonejs/codemods@~6.0.0-0'
 ./node_modules/.bin/cornerstone-migrate --dry-run --json preview.json --diff preview.patch src
-# Check review and manual entries before applying
+```
+
+Read the proposed patch and the manual and review entries. To apply the
+same steps, run the installed executable again without `--dry-run`.
+
+```sh
 ./node_modules/.bin/cornerstone-migrate --json applied.json --diff applied.patch src
 ```
 
@@ -58,18 +61,14 @@ capability guard.
   migration packages in the recommended order: `-settings`,
   `-viewport-types`, `-classes-and-types`, `-events`, `-display-sets`,
   `-viewport-members`, `-tools` and `-api-names` (each under
-  `@cornerstonejs/cornerstone3d-6-`). `-api-names` holds the names that
-  changed after 6.0.0-beta.2, including
+  `@cornerstonejs/cornerstone3d-6-`). The last step covers
   [measurements, segmentations and display](./registry/cornerstone3d/6/api-names/README.md#measurements-segmentations-and-display).
-  On a 6.0 beta, run `--steps settings,api-names`. Include `viewport-types`
-  between them for any remaining legacy type strings. Each published step keeps its own `scripts/lib.ts`.
+  Each published step keeps its own `scripts/lib.ts`.
   Run `pnpm run validate:registry` to check those copies.
 
-The codemod flags a helper that returns `display.forViewport(viewport)`
-for manual migration because it cannot trace callers in other files.
-Use `context.forViewport(viewport)` for pane controls and move calls
-such as `view.setVisible` or `view.setStyle` to the corresponding
-`item.display.forViewport(viewport)`. Type-check all consumers.
+Check helpers that wrap a viewport and the code that calls them.
+Use `context.forViewport(viewport)` for pane controls. Set visibility
+and style for one item through `item.display.forViewport(viewport)`.
 When a pane has several eligible segmentations, select the brush target
 with `context.forViewport(viewport).configure({ activeSegmentationId })`.
 A pane initially selects its sole eligible segmentation.
@@ -184,8 +183,6 @@ cd packages/codemods
 node scripts/measure-registry.mjs --ref 7a6af7983
 # all steps on OHIF using 5.x
 node scripts/measure-registry.mjs --ohif /path/to/Viewers --ohif-ref 18b95bc298
-# only the beta migration steps on OHIF using the 6.0 display preview
-node scripts/measure-registry.mjs --ohif /path/to/Viewers --ohif-ref 93198eedf --steps settings,api-names
 ```
 
 The numbers, as they are counted:

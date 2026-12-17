@@ -1,25 +1,16 @@
 ---
 id: upgrade-step-by-step
-title: The upgrade, step by step
-summary: The ordered steps from Cornerstone3D 5.x to 6.0 - what to search for, what to change, how to check each step and what can go wrong, then the changes that need a decision by a person and the rules for a coding agent
+title: Step-by-step checklist
+summary: Work through each 5.x viewer feature after the automated migration and check behavior against the original application.
 ---
 
-# The upgrade, step by step
+# Step-by-step checklist
 
-Follow this page from top to bottom on one application. Each step finds one
-kind of legacy code, changes it and ends with a check.
-
-- The call that replaces one legacy name is in
-  [Every legacy call and what replaces it](./3-api-map.md). This page gives
-  the order and the checks, and each step links to its table.
-- What looks or answers differently is in
-  [Rendering changes](./2-rendering-changes.md).
-- A coding agent reads [For a coding agent](#for-a-coding-agent) first.
-
-**State.** The steps use calls that are in the code, and the removal is in
-the code too: on 6.0 the legacy classes, types, settings and helpers are
-gone. The viewport types have their plain names, see
-[Viewport types](./3-api-map.md#viewport-types).
+Start with the [agent guide](./for-agents.md) to run the eight codemods.
+The twelve checks below group the remaining work by feature. Repeat the
+relevant checks for each screen. Use the [5.x API map](./3-api-map.md)
+for exact replacements and [rendering changes](./2-rendering-changes.md)
+for visual differences.
 
 ## Before you start
 
@@ -49,7 +40,7 @@ check the [vtk.js changes from 36 to 38](https://github.com/Kitware/vtk-js/blob/
   geometry. Check labelmap outlines, oblique reslices and 3D ray casts.
 
 The adapters use the scoped `@dcmjs-org/core`, `@dcmjs-org/dcmjs` and
-`@dcmjs-org/legacy` packages at 1.1.0. Follow their declared peer ranges.
+`@dcmjs-org/legacy` packages at 1.1.1. Follow their declared peer ranges.
 Per-frame metadata can inherit shared values. Read the properties you
 need directly. Spreading a frame copies only its own properties. Test a
 multi-frame image and round-trip a SEG with a source frame number.
@@ -58,9 +49,8 @@ functional groups. This is only one part of handling private data.
 
 ### What to read
 
-1. [Next viewports only](./1-next-viewports-only.md): the model of a next
-   viewport. Code that already runs on a 6.0 beta reads
-   [From a 6.0 beta to 6.0](./5-from-a-6-beta.md) instead of this page.
+1. [Migrating viewports](./1-next-viewports-only.md) explains registration,
+   orientation and per-viewport settings.
 2. [Changes that need a decision by a person](#changes-that-need-a-decision-by-a-person)
    on this page.
 3. Keep [the map](./3-api-map.md) open while you work. Search it for the name
@@ -81,7 +71,7 @@ next viewports side by side.
 | `utilities.getSlicesClippingPlanes()`, `utilities.isInAcquisitionPlane()`, `utilities.navigatePlanarViewportToPoint()` of the tools                | Not there              | Work    |
 | `utilities.getCurrentVolumeViewportSlice()` for a stack on a next viewport                                                                         | Not there              | Works   |
 | The appearance keys `sharpening` and `smoothing`                                                                                                   | Not on a next viewport | Work    |
-| Texture mode, `setTextureMode()`, `retryGpu()`, `RENDER_PLAN_CHANGED`                                                                                | Not there              | Work    |
+| Texture mode, `setTextureMode()`, `retryGpu()`, `RENDER_PLAN_CHANGED`                                                                              | Not there              | Work    |
 | Zoom and pan of a 3D viewport through `viewportProjection`, and a zoom of a planar viewport about a canvas point with `anchorCanvas`               | Not there              | Work    |
 | The view state key `frameRange` of a video viewport, and `loop` of `utilities.scroll` on a next planar viewport                                    | Not there              | Work    |
 | The event `DISPLAY_SETS_CHANGED` (`VIEWPORT_NEW_IMAGE_SET` and `VOLUME_VIEWPORT_NEW_VOLUME` of 5.x)                                                | Do not fire            | Fire    |
@@ -122,39 +112,12 @@ smallest to start with.
 
 ### The codemod
 
-Install the **versioned** `@cornerstonejs/codemods` package that matches the
-6.0 migration. Its `cornerstone-migrate` command includes the rules and
-pins the Codemod CLI. Keep the package lock with the migration. From a
-source checkout before publication, pack it and install that local
-archive in the application.
-
-```sh
-# From the Cornerstone3D root
-archive="$(npm pack ./packages/codemods --silent)"
-echo "$PWD/$archive"
-```
-
-```sh
-# From the application root, substitute the absolute path printed above
-npm install --save-dev --save-exact /path/to/cornerstonejs-codemods-version.tgz
-```
-
-Once a 6.x version has been published, you can instead install with
-`npm install --save-dev --save-exact @cornerstonejs/codemods@6`.
-Start from a clean working tree. Use the **same installed executable**
-for preview and apply. Replace `src` with your source roots, and save
-reports outside them.
-
-```sh
-./node_modules/.bin/cornerstone-migrate --dry-run --diff preview.patch --json preview.json src
-# Review the patch and unresolved decisions, then apply
-./node_modules/.bin/cornerstone-migrate --diff applied.patch --json applied.json src
-```
-
-To migrate a 6.0 beta use the [shorter sequence](./5-from-a-6-beta.md).
-A 5.x application needs the full sequence. Use `--steps api-names` only
-to run that individual step. For a worked example, see
-[migrate a viewer](./7-display-migration.md).
+The [migration index](./index.md#run-the-codemods) lists the full sequence.
+Install `@cornerstonejs/codemods` in the application, then use the same
+`cornerstone-migrate` executable for the dry run and the actual edits.
+Keep the package lock and both reports. Follow the
+[agent guide](./for-agents.md#preview-all-eight-codemods) for the commands
+and [migrate a viewer](./7-display-migration.md) for a worked example.
 
 It reads `.ts`, `.tsx` and JavaScript files. It changes code only where the
 file shows that it is Cornerstone's: a name bound to an import of
@@ -249,10 +212,10 @@ the same 6.0 sources. The diagnostics include unresolved dependencies
 and pre-existing issues. They measure migration work, not the build
 status of either application.
 
-| Input | Files changed | Manual / review sites | Syntax errors introduced | Type errors before → after | New diagnostics in changed files | New diagnostics with no report on that line |
-| --- | --- | --- | --- | --- | --- | --- |
-| 252 example files from Cornerstone3D 5.29.5 (`7a6af7983`) | 217 | 739 / 204 | 0 | 1,381 → 692 | 219 | 0 |
-| OHIF on 5.x (`18b95bc298`) | 35 | 573 / 59 | 0 | 9,654 → 9,509 | 29 | 0 |
+| Input                                                     | Files changed | Manual / review sites | Syntax errors introduced | Type errors before → after | New diagnostics in changed files | New diagnostics with no report on that line |
+| --------------------------------------------------------- | ------------- | --------------------- | ------------------------ | -------------------------- | -------------------------------- | ------------------------------------------- |
+| 252 example files from Cornerstone3D 5.29.5 (`7a6af7983`) | 217           | 739 / 204             | 0                        | 1,381 → 692                | 219                              | 0                                           |
+| OHIF on 5.x (`18b95bc298`)                                | 35            | 573 / 59              | 0                        | 9,654 → 9,509              | 29                               | 0                                           |
 
 In the examples, 897 of 1,363 matches for six families of removed
 names disappeared (65.8%). This count tracks source patterns. Test migrated
@@ -456,7 +419,7 @@ are the work list of steps 3 to 8.
   a stack has no twin: drop it. A planar viewport takes both.
 - The guards `utilities.viewportSupportsImageSlices`,
   `utilities.viewportSupportsVolumeId` and the like test which members a
-  viewport has. A planar viewport has them all in both modes, so they do not
+  viewport has. A planar viewport has all these members, so they do not
   tell a stack from a volume.
 - A function of the library that works on any viewport, such as
   `utilities.scroll`, takes a `Types.IViewport`, so a variable typed as
@@ -833,7 +796,7 @@ viewport.setViewReference({ cameraFocalPoint: point });
 ```
 
 That call is for a volume. For code that can meet a stack and a volume, the
-tools have one call for both modes:
+tools provide one call for all planar viewports.
 
 ```ts
 import { utilities as csToolsUtilities } from '@cornerstonejs/tools';
@@ -852,7 +815,7 @@ if (sliceIndex !== null) {
 }
 ```
 
-These calls keep their names and work in both modes:
+These calls work on any planar viewport and keep their names.
 `viewport.setImageIdIndex(index)`, `viewport.scroll(delta)`,
 `viewport.getCurrentImageIdIndex()`, `viewport.getNumberOfSlices()`,
 `utilities.scroll(viewport, { delta })` and
@@ -930,8 +893,8 @@ const image = imageId ? cache.getImage(imageId) : undefined;
 const volumeIds = viewport.getVolumeIds({ includeSegmentations: true });
 ```
 
-`viewport.isInAcquisitionPlane()` keeps its name on a planar viewport, and
-answers in both modes; `utilities.isInAcquisitionPlane(viewport)` answers for
+`viewport.isInAcquisitionPlane()` works on any planar viewport.
+`utilities.isInAcquisitionPlane(viewport)` works on
 a viewport of any family. `viewport.getScalarRange(displaySetId)` gives the
 range of the values of a display set, and
 `viewport.getDisplaySetIdForVolumeId(volumeId)` the display set of a volume,
@@ -954,8 +917,8 @@ point of that slice.
 - `cache.getImage(viewport.getCurrentImageId())` gives an image for a volume
   only in its acquisition orientation. On another plane the id is undefined
   and `cache.getImage(undefined)` throws, so check the id, as above.
-- `viewport.getVolumeId()` is undefined in stack mode, where no volume is
-  mounted, and `cache.getVolume(undefined)` throws, so check the id. The next
+- `viewport.getVolumeId()` is undefined when the viewport has no mounted
+  volume, and `cache.getVolume(undefined)` throws, so check the id. The next
   viewport of 5.x gave the id that the images would get as a volume there.
 - The search for `.modality` and `.scaling` also finds display sets and
   images of the application. Change only the reads on a viewport.
@@ -1027,7 +990,7 @@ is its geometry id.
   list it. This replaces `addActor`, `addActors`, `setActors` and
   `removeActors` of a legacy stack or volume viewport for a prop that is not
   data.
-- On a planar viewport, in both modes, the prop is drawn with the slice on the
+- On any planar viewport, the prop is drawn with the slice on the
   GPU and follows a zoom, a pan and a scroll. A prop behind the slice is
   hidden by it. The viewport does not clip a prop to its slab. The CPU path
   does not draw the renderer: the prop does not show, and the viewport warns
@@ -1072,13 +1035,13 @@ a listener for volumes become one listener. Its event type is
 `Types.EventTypes.NewImageEventDetail`. The detail also has `displaySetId`,
 the source display set; `NEW_IMAGE` does not fire for an overlay:
 
-| Old detail                           | Detail of `NEW_IMAGE`   | What it is                                                                     |
-| ------------------------------------ | ----------------------- | ------------------------------------------------------------------------------ |
-| `imageIdIndex` of the stack event    | `detail.sliceIndex`     | The index of the image in a stack, the slice of the view of a volume           |
-| `imageIndex` of the volume event     | `detail.sliceIndex`     | The same key in both modes. `viewport.getSliceIndex()` gives the value         |
-| `numberOfSlices` of the volume event | `detail.numberOfSlices` | Now in stack mode too. `viewport.getNumberOfSlices()` gives the value          |
-| `imageId` of the stack event         | `detail.imageId`        | `viewport.getCurrentImageId()`. Undefined for a cut that shows no single image |
-| `image` of the stack event           | `detail.image`          | The image object in stack mode. Undefined in volume mode and on a video        |
+| Old detail                           | Detail of `NEW_IMAGE`   | What it is                                                                                   |
+| ------------------------------------ | ----------------------- | -------------------------------------------------------------------------------------------- |
+| `imageIdIndex` of the stack event    | `detail.sliceIndex`     | The index of the image in a stack, the slice of the view of a volume                         |
+| `imageIndex` of the volume event     | `detail.sliceIndex`     | The same key for all planar views. `viewport.getSliceIndex()` gives the value                |
+| `numberOfSlices` of the volume event | `detail.numberOfSlices` | Also present for acquired images. `viewport.getNumberOfSlices()` gives the value             |
+| `imageId` of the stack event         | `detail.imageId`        | `viewport.getCurrentImageId()`. Undefined for a cut that shows no single image               |
+| `image` of the stack event           | `detail.image`          | The current image object when reading acquired images. Undefined for volume slices and video |
 
 Before:
 
@@ -1137,19 +1100,19 @@ a volume: scroll, change the window, reset. Compare with the table.
 - `STACK_NEW_IMAGE` and `VOLUME_NEW_IMAGE` are gone from `Enums.Events`, so
   a listener of them is a compile error. Listen to `NEW_IMAGE`. A listener
   that names the event by its string compiles and never runs.
-- `NEW_IMAGE` fires in both modes. A listener that came from
+- `NEW_IMAGE` fires on every planar viewport. A listener that came from
   `STACK_NEW_IMAGE` now also runs for each slice of a volume, where
   `detail.image` is undefined.
 - `VIEWPORT_NEW_IMAGE_SET` and `VOLUME_VIEWPORT_NEW_VOLUME` are gone from
-  `Enums.Events`. `DISPLAY_SETS_CHANGED` fires in their place, in both modes
-  and in every viewport family, and also when an overlay such as a labelmap
+  `Enums.Events`. `DISPLAY_SETS_CHANGED` fires in their place for every
+  viewport family, and also when an overlay such as a labelmap
   is added or removed. A listener that restarts a cine, a prefetch or a
   synchroniser for a new series checks `detail.sourceChanged` first, or it
   runs again each time a segmentation is shown. The detail has no `imageIds`,
   `currentImageIdIndex` or `volumeActors`: ask the viewport in the listener.
 - `CAMERA_MODIFIED` fires on each new image of a stack and once after the
   source mounts. `detail.previousCamera` can be undefined.
-- `CAMERA_RESET` fires in stack mode too, and only from `resetViewState()`.
+- `CAMERA_RESET` fires for acquired images too, and only from `resetViewState()`.
 - `VOI_MODIFIED` and `COLORMAP_MODIFIED` are one event,
   `DISPLAY_SET_APPEARANCE_CHANGED`. It fires also at the mount and when a
   scroll shows an image with another default window: test `detail.cause`
@@ -1183,7 +1146,7 @@ a volume: scroll, change the window, reset. Compare with the table.
   it. A listener of `VOLUME_VIEWPORT_SCROLL` listens to `NEW_IMAGE` for the
   slice that shows and to `CAMERA_MODIFIED` for the camera. See
   [Scroll and its event](./2-rendering-changes.md#scroll-and-its-event).
-- In volume mode `detail.sliceIndex` of `NEW_IMAGE` is the slice index of
+- When sampling a volume, `detail.sliceIndex` of `NEW_IMAGE` is the slice index of
   the view. It can run against the order of the image ids, so it is not the
   place of `detail.imageId` in `viewport.getImageIds()`.
 - On a video the detail of `NEW_IMAGE` has no `time` and no `duration`. Read
@@ -1293,8 +1256,8 @@ Most tool group setup can stay as it is. Review
 [the remaining tool changes](./3-api-map.md#what-changes-in-the-tools-package).
 
 - **Crosshairs.** `WorldCrosshairTool` with `SliceIntersectionTool` is the
-  crosshair for the next viewports. `CrosshairsTool` still works on a planar
-  viewport in volume mode: it moves through the slices, its rotation handles
+  crosshair for planar viewports. `CrosshairsTool` still works on a planar
+  view of a volume. It moves through slices. Its rotation handles
   turn the planes, its slab handles set the slab thickness, and `autoPan`
   pans. It sets no blend mode: set `blendMode` in the appearance of each
   display set, for example `Enums.BlendModes.MAXIMUM_INTENSITY_BLEND` for a
@@ -1394,79 +1357,45 @@ At these the code compiles and runs, and the picture or the result differs
 from 5.x. Each one has more than one right answer, and the application
 decides. A coding agent stops here and asks.
 
-| Change                                              | What differs                                                                                                                                                                                                                              | The choice                                                                                                                                              |
-| --------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| The orientation of a volume without an option       | A legacy `ORTHOGRAPHIC` viewport without options opened in `AXIAL`. A planar viewport opens a volume in its acquisition plane                                                                                                             | Which orientation each viewport opens in. See [Orientation of a volume](./2-rendering-changes.md#orientation-of-a-volume)                               |
-| A tilted series                                     | `AXIAL`, `SAGITTAL` and `CORONAL` show the true axis. `ACQUISITION` shows the plane of the acquisition                                                                                                                                    | Whether a viewport shows the true axis or the acquired plane                                                                                            |
-| `setOrientation` keeps the view                     | The legacy volume viewport reset its camera and showed the middle of the volume. A next viewport keeps the point in view, the pan and the zoom                                                                                            | Keep the view, or call `resetViewState()` after the change                                                                                              |
-| A jump lands on a slice centre                      | The focal point after a jump can differ from the requested point by up to half a slice spacing                                                                                                                                            | What code that stores or compares focal points does. See [the section](./2-rendering-changes.md#a-volume-slice-sits-on-a-slice-centre)                  |
-| The fill of a labelmap                              | A `fillAlpha` of 0.5 looked like 0.26 on a legacy volume viewport. Now it is drawn as 0.5                                                                                                                                                 | Keep the stronger fill, or lower `fillAlpha` and `fillAlphaInactive`                                                                                    |
-| The opacity of a fusion layer                       | A numeric opacity of a colour layer is applied as given. The legacy viewport drew it weaker                                                                                                                                               | Keep the value, or lower it                                                                                                                             |
-| A colormap threshold with an opacity mapping        | Below the threshold the alpha is 0, and from the threshold on it is `opacity * ramp(value)`. The legacy volume viewport rose from 0 at the threshold to the next point of the mapping, so the values just above the threshold drew weaker | Keep the mapping as it is, or add a point at the threshold for the old ramp. See [One opacity](./2-rendering-changes.md#one-opacity)                    |
-| A slab with the composite blend mode                | It draws as an average. The legacy viewport cast rays, so voxels in front hid what lies behind                                                                                                                                            | Which blend mode the slab gets                                                                                                                          |
-| A scroll with a slab                                | `viewport.scroll(1)` steps by one slice. The legacy volume viewport stepped by the slab thickness                                                                                                                                         | Step by slices, or pass `scrollSlabs: true` to `viewport.scroll` or `utilities.scroll`                                                                  |
-| A scroll with `loop`                                | `utilities.scroll` and `StackScrollTool` with `loop: true` wrap a volume at both ends. The legacy volume viewport ignored `loop`                                                                                                          | Keep the wrap on volumes, or set `loop` only where the application wants it                                                                             |
-| `setOrientation` with a normal and no view up       | The view takes the view up of the acquisition. The legacy viewport kept the current view up when it was orthogonal to the normal, and otherwise took `[0, 0, 1]` or `[0, -1, 0]`                                                          | Which `viewUp` the application passes                                                                                                                   |
-| Default properties                                  | `setDefaultProperties` and its family have no twin                                                                                                                                                                                        | Where the application keeps its default, and when it sets it: for each display set, or for each image in a listener of `NEW_IMAGE`                      |
-| Image defaults                                      | A MONOCHROME1 image starts inverted. An image without a window starts at its pixel range, not at 0 to 255                                                                                                                                 | Whether the application sets its own window or invert on top. See [Image defaults](./2-rendering-changes.md#image-defaults)                             |
-| A display area of `type: 'SCALE'`                   | A scale of 1 is the fit of the picture. On a legacy viewport 1 meant one image pixel on one screen pixel                                                                                                                                  | The scale that gives the size the application wants                                                                                                     |
-| Listeners of a new image and of `CAMERA_MODIFIED`   | `NEW_IMAGE` replaces `STACK_NEW_IMAGE` and `VOLUME_NEW_IMAGE` and has no `image` for a volume. `CAMERA_MODIFIED` fires on each new image of a stack                                                                                       | Whether one listener serves stacks and volumes, and what each listener does in each mode                                                                |
-| A viewport on the CPU                               | CPU and GPU support VOI LUT Sequences. The area around the image has the viewport background colour. | Check `getVOILUTState()` and the [rendering changes](./2-rendering-changes.md#a-viewport-on-the-cpu-shows-the-gpu-picture). |
-| The crosshair                                       | `CrosshairsTool` sets no blend mode for its slab                                                                                                                                                                                          | Set `blendMode` in the appearance. Or use `WorldCrosshairTool` with `SliceIntersectionTool`                                                             |
-| `ViewportType.PERSPECTIVE`                          | The legacy type drew a thin slab of the volume. A 3D viewport with `parallelProjection: false` draws the volume in 3D                                                                                                                     | What the screen shows                                                                                                                                   |
-| The zoom and the pan of a video and an ECG viewport | `getPan()` gives canvas pixels from the fit. The legacy viewport gave world units, and the legacy video viewport did not zoom                                                                                                             | What code that stores a pan does with stored values                                                                                                     |
-| The pan of a whole slide viewport                   | It is measured from the centre of the slide. The legacy `getPan()` measured from the view at mount, and `setPan(pan, true)` stored a new origin                                                                                           | What code that stores a pan does with stored values                                                                                                     |
-| The zoom of a 3D viewport                           | `getZoom()` and `viewportProjection` measure it against the fit for the direction of the camera now. The legacy `getZoom()` measured against the camera of the last reset                                                                 | What code that stores or compares a zoom does                                                                                                           |
-| Playback of a video                                 | `setPlaybackRate()` does not start or pause playback                                                                                                                                                                                      | Where the application calls `play()` and `pause()`                                                                                                      |
-| World points of a whole slide viewport              | World points follow the coordinate system of the slide, and the rotation is in degrees. Points saved from a next whole slide viewport of 5.x show shifted                                                                                 | What happens to saved points and rotations                                                                                                              |
-| The trace layout of an ECG                          | The legacy viewport drew twelve rows of one lead. The next viewport picks a layout by the record                                                                                                                                          | Which `traceLayout` the application sets                                                                                                                |
+| Change                                              | What differs                                                                                                                                                                                                                              | The choice                                                                                                                             |
+| --------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| The orientation of a volume without an option       | A legacy `ORTHOGRAPHIC` viewport without options opened in `AXIAL`. A planar viewport opens a volume in its acquisition plane                                                                                                             | Which orientation each viewport opens in. See [Orientation of a volume](./2-rendering-changes.md#orientation-of-a-volume)              |
+| A tilted series                                     | `AXIAL`, `SAGITTAL` and `CORONAL` show the true axis. `ACQUISITION` shows the plane of the acquisition                                                                                                                                    | Whether a viewport shows the true axis or the acquired plane                                                                           |
+| `setOrientation` keeps the view                     | The legacy volume viewport reset its camera and showed the middle of the volume. A next viewport keeps the point in view, the pan and the zoom                                                                                            | Keep the view, or call `resetViewState()` after the change                                                                             |
+| A jump lands on a slice centre                      | The focal point after a jump can differ from the requested point by up to half a slice spacing                                                                                                                                            | What code that stores or compares focal points does. See [the section](./2-rendering-changes.md#a-volume-slice-sits-on-a-slice-centre) |
+| The fill of a labelmap                              | A `fillAlpha` of 0.5 looked like 0.26 on a legacy volume viewport. Now it is drawn as 0.5                                                                                                                                                 | Keep the stronger fill, or lower `fillAlpha` and `fillAlphaInactive`                                                                   |
+| The opacity of a fusion layer                       | A numeric opacity of a colour layer is applied as given. The legacy viewport drew it weaker                                                                                                                                               | Keep the value, or lower it                                                                                                            |
+| A colormap threshold with an opacity mapping        | Below the threshold the alpha is 0, and from the threshold on it is `opacity * ramp(value)`. The legacy volume viewport rose from 0 at the threshold to the next point of the mapping, so the values just above the threshold drew weaker | Keep the mapping as it is, or add a point at the threshold for the old ramp. See [One opacity](./2-rendering-changes.md#one-opacity)   |
+| A slab with the composite blend mode                | It draws as an average. The legacy viewport cast rays, so voxels in front hid what lies behind                                                                                                                                            | Which blend mode the slab gets                                                                                                         |
+| A scroll with a slab                                | `viewport.scroll(1)` steps by one slice. The legacy volume viewport stepped by the slab thickness                                                                                                                                         | Step by slices, or pass `scrollSlabs: true` to `viewport.scroll` or `utilities.scroll`                                                 |
+| A scroll with `loop`                                | `utilities.scroll` and `StackScrollTool` with `loop: true` wrap a volume at both ends. The legacy volume viewport ignored `loop`                                                                                                          | Keep the wrap on volumes, or set `loop` only where the application wants it                                                            |
+| `setOrientation` with a normal and no view up       | The view takes the view up of the acquisition. The legacy viewport kept the current view up when it was orthogonal to the normal, and otherwise took `[0, 0, 1]` or `[0, -1, 0]`                                                          | Which `viewUp` the application passes                                                                                                  |
+| Default properties                                  | `setDefaultProperties` and its family have no twin                                                                                                                                                                                        | Where the application keeps its default, and when it sets it: for each display set, or for each image in a listener of `NEW_IMAGE`     |
+| Image defaults                                      | A MONOCHROME1 image starts inverted. An image without a window starts at its pixel range, not at 0 to 255                                                                                                                                 | Whether the application sets its own window or invert on top. See [Image defaults](./2-rendering-changes.md#image-defaults)            |
+| A display area of `type: 'SCALE'`                   | A scale of 1 is the fit of the picture. On a legacy viewport 1 meant one image pixel on one screen pixel                                                                                                                                  | The scale that gives the size the application wants                                                                                    |
+| Listeners of a new image and of `CAMERA_MODIFIED`   | `NEW_IMAGE` replaces `STACK_NEW_IMAGE` and `VOLUME_NEW_IMAGE` and has no `image` for a volume. `CAMERA_MODIFIED` fires on each new image of a stack                                                                                       | Whether one listener serves stacks and volumes, and what each listener does in each mode                                               |
+| A viewport on the CPU                               | CPU and GPU support VOI LUT Sequences. The area around the image has the viewport background colour.                                                                                                                                      | Check `getVOILUTState()` and the [rendering changes](./2-rendering-changes.md#a-viewport-on-the-cpu-shows-the-gpu-picture).            |
+| The crosshair                                       | `CrosshairsTool` sets no blend mode for its slab                                                                                                                                                                                          | Set `blendMode` in the appearance. Or use `WorldCrosshairTool` with `SliceIntersectionTool`                                            |
+| `ViewportType.PERSPECTIVE`                          | The legacy type drew a thin slab of the volume. A 3D viewport with `parallelProjection: false` draws the volume in 3D                                                                                                                     | What the screen shows                                                                                                                  |
+| The zoom and the pan of a video and an ECG viewport | `getPan()` gives canvas pixels from the fit. The legacy viewport gave world units, and the legacy video viewport did not zoom                                                                                                             | What code that stores a pan does with stored values                                                                                    |
+| The pan of a whole slide viewport                   | It is measured from the centre of the slide. The legacy `getPan()` measured from the view at mount, and `setPan(pan, true)` stored a new origin                                                                                           | What code that stores a pan does with stored values                                                                                    |
+| The zoom of a 3D viewport                           | `getZoom()` and `viewportProjection` measure it against the fit for the direction of the camera now. The legacy `getZoom()` measured against the camera of the last reset                                                                 | What code that stores or compares a zoom does                                                                                          |
+| Playback of a video                                 | `setPlaybackRate()` does not start or pause playback                                                                                                                                                                                      | Where the application calls `play()` and `pause()`                                                                                     |
+| World points of a whole slide viewport              | World points follow the coordinate system of the slide, and the rotation is in degrees. Points saved from a next whole slide viewport of 5.x show shifted                                                                                 | What happens to saved points and rotations                                                                                             |
+| The trace layout of an ECG                          | The legacy viewport drew twelve rows of one lead. The next viewport picks a layout by the record                                                                                                                                          | Which `traceLayout` the application sets                                                                                               |
 
 Rows that say "Differs" in [the map](./3-api-map.md) and are not in this table
 change an answer in a way that has one right fix. The row gives it.
 
-## For a coding agent
+## Report the result
 
-Rules for doing this upgrade mechanically. Run [the codemod](#the-codemod)
-first, and take its two lists as the start of the work.
+Follow the [agent instructions](./for-agents.md#verify-the-viewer) to
+verify each screen. Check the [API map](./3-api-map.md) for changed
+defaults and distinguish deprecated names from removed calls. Do not use
+private imports, casts or tests for removed members to keep a legacy path
+alive. After each step, run the relevant checks and explain any remaining
+matches, including unchanged APIs, comments and project-specific names.
 
-1. **Follow the order.** Do the steps from 1 to 12, for one screen at a
-   time. Finish the check of a step before the next step.
-2. **Never guess a replacement.** Search
-   [the map](./3-api-map.md) for the legacy name. Use the call in the column
-   "Use instead" of its row, as it is written. A name that has no row is not
-   a viewport API of Cornerstone3D, or it is missing from the map: stop and
-   report it.
-3. **Read the last column of the row.** It says what the call does on a stack
-   and on a volume. Where the code can meet both, use the call that answers
-   in both modes, and do not add a branch on the mode that the row does not
-   ask for.
-4. **Know what is gone and what is deprecated.** Every call in the column
-   "Use instead" is in the code. On 6.0 the legacy classes and their types,
-   the compatibility adapters and the setting `rendering.useGenericViewport`
-   are gone, so the type checker lists each use. So are the 5.x next names
-   of the types, the classes and `Types.IViewport`, and the guard of a next
-   viewport: each has a row. A row marked **Deprecated** names a name that
-   still compiles in 6.x, such as `utilities.ECGUtilities`: move off it as
-   its row says.
-5. **Do not import a private name.** A cell with `-` means that no call takes
-   the place of the legacy name. Do not import from a path inside a package,
-   such as `@cornerstonejs/core/dist`. The `LegacyAdapter` classes and
-   `rendering.useGenericViewport` of 5.x are not an end state: 6.0 has
-   neither.
-6. **Do not keep a legacy call behind a cast.** No `as any` and no check for
-   the presence of a legacy member to keep an old path alive.
-7. **Do not edit actors to set a look.** Use the appearance.
-8. **Verify after each step.** The type checker passes. The tests of the
-   application pass. The search of the step prints nothing, or only lines
-   that you list with the reason. Then do the check of the step. A search
-   also finds names that stay, such as `setOrientation`, `setImageIdIndex`,
-   `scroll`, `getActors` and `setZoom` (the map says "Same name"), and calls
-   in comments: list those as such.
-9. **Stop and ask** at each row of
-   [Changes that need a decision by a person](#changes-that-need-a-decision-by-a-person)
-   that the code touches. Say what you found, where, and what the choices
-   are. Do not change a value to make a picture look as before, such as
-   `fillAlpha`, unless the person chose that.
-10. **Report.** For each step: the files you changed, the result of its
-    search before and after, the result of its check, and each decision that
-    is open.
+Report the files changed, test results, unresolved calls and any product
+decisions still needed. Ask before changing a workflow or tuning appearance
+to hide a visual difference.
