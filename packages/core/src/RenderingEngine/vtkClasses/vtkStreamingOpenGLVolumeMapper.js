@@ -15,6 +15,7 @@ import actorsWaitingForStorage from '../helpers/actorsWaitingForStorage';
 import { noteTextureRendered } from '../../utilities/gpuAllocationTracker';
 import gridFitsGpuSettings from './gridFitsGpuSettings';
 import { coreLog } from '../../utilities/logger';
+import guardParallelRays from './guardParallelRays';
 
 const log = coreLog.getLogger(
   'RenderingEngine',
@@ -31,6 +32,7 @@ const log = coreLog.getLogger(
  */
 function vtkStreamingOpenGLVolumeMapper(publicAPI, model) {
   model.classHierarchy.push('vtkStreamingOpenGLVolumeMapper');
+  guardParallelRays(publicAPI);
 
   // Associate a reference counter to each graphics resource
   const graphicsResourceReferenceCount = new Map();
