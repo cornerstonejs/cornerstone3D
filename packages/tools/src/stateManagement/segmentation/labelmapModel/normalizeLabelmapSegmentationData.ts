@@ -235,3 +235,13 @@ export {
   getSegmentOrder,
 };
 export type { LabelmapSegmentationWithState };
+
+export function resolveLabelmapForSegment(
+  segmentation: Segmentation,
+  segmentIndex: number
+): LabelmapLayer | undefined {
+  const data = ensureLabelmapState(segmentation);
+  if (!data) return;
+  const binding = data.segmentBindings?.[segmentIndex];
+  return data.labelmaps[binding?.labelmapId ?? data.primaryLabelmapId];
+}

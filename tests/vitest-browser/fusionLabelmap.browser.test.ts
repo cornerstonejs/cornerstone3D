@@ -70,6 +70,7 @@ for (const renderBackend of ['cpu', 'gpu'] as const) {
           xSpacing: 2,
           ySpacing: 2,
         });
+        let mr: ReturnType<typeof registerFakeImageStack> | undefined;
         const modality = (type: string, id: string) => {
           if (type !== 'generalSeriesModule') return;
           if (pet.imageIds.includes(id))
@@ -166,8 +167,35 @@ for (const renderBackend of ['cpu', 'gpu'] as const) {
           await expect
             .poll(() => colorError(pixel(center), fused))
             .toBeLessThan(3);
+
+          if (order === 'PET first') {
+            // A second translucent image participates in the same weighted
+            // blend as the PET and mask, even when their grids differ.
+            mr = registerFakeImageStack({ ...stack, name: 'mr' });
+            displaySetRegistry.add('mr', { imageIds: mr.imageIds });
+            await viewport.addDisplaySet('mr', options);
+            viewport.setDisplaySetAppearance('mr', {
+              opacity: 1,
+              voiRange: { lower: -256, upper: 64 },
+            });
+            const gray = await draw(0);
+            viewport.setDisplaySetAppearance('mr', { opacity: 0.5 });
+            const pair = await draw(0.5);
+            const expected = ct.map(
+              (c, i) => c / 4 + (3 * (petColor[i] + gray[i])) / 8
+            );
+            expect(colorError(pair, expected)).toBeLessThan(4);
+            mask.setVisible(true);
+            const triple = ct.map(
+              (c, i) => c / 8 + (7 * (petColor[i] + gray[i] + green[i])) / 24
+            );
+            await expect
+              .poll(() => colorError(pixel(center), triple))
+              .toBeLessThan(4);
+          }
         } finally {
           metaData.removeProvider(modality);
+          mr?.unregister();
           pet.unregister();
           cleanup();
         }

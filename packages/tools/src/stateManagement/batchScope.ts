@@ -14,6 +14,7 @@ export type Prepare<T> = (
 type Context = {
   prepare?: Prepare<unknown>;
   commands: unknown[];
+  registrations?: Map<object, () => void>;
   error?: Error;
 };
 let collecting: Context | undefined;
@@ -28,6 +29,14 @@ function invalid(message: string): never {
 export function outsideBatch() {
   if (collecting)
     invalid('Only locks or display settings can be changed in a batch');
+}
+
+/** A first reference to a viewport is allowed in either type of batch.
+ * Register it only after the entire batch succeeds. */
+export function deferRegistration(owner: object, register: () => void) {
+  if (!collecting) return false;
+  (collecting.registrations ??= new Map()).set(owner, register);
+  return true;
 }
 
 /** Commands collected during the callback remain invisible until preflight. */

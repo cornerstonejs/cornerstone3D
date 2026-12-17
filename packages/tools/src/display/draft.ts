@@ -130,7 +130,8 @@ export class LabelmapDraft {
       this.changes,
       volume,
       imageId,
-      this.group
+      this.group,
+      () => this.invalidate()
     );
     this.memo = createDraftMemo(this.view);
   }

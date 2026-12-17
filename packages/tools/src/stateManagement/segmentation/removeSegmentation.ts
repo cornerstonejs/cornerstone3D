@@ -4,6 +4,7 @@ import {
   removeAnnotation,
 } from '../annotation/annotationState';
 import { outsideBatch } from '../batch';
+import { selectInitialSegmentations } from '../../display/evaluation';
 import { releaseMask } from '../unload';
 import {
   retireActions,
@@ -37,6 +38,7 @@ export function removeSegmentation(segmentationId: string): boolean {
   }
   segmentationStateManager.removeSegmentation(segmentationId);
   if (entry) retireActions([entry]);
+  selectInitialSegmentations();
   return true;
 }
 

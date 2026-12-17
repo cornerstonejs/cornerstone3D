@@ -677,3 +677,59 @@ test('keeps groups 10 and 20 separate and shares only identical conversions', as
     [left, right, third].map((vp) => utilities.getViewportDimensionGroup(vp))
   ).toEqual([10, 20, 10]);
 }, 18000);
+
+test.each(['edit', 'reopen'])(
+  'a stalled conversion cannot block a later %s',
+  async (action) => {
+    const compute = await init();
+    let finish: () => void;
+    const stalled = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    compute.mockImplementationOnce(async (...args) => {
+      await stalled;
+      return polySeg.computeSurfaceData(...args);
+    });
+    addMask();
+    segmentation
+      .get(id)
+      .display.forViewport(ctx.viewport)
+      .setRepresentation(Labelmap);
+    const open = (name: string) => {
+      enable(name, CoreEnums.ViewportType.VOLUME_3D);
+      const pane = ctx.renderingEngine.getViewport<VolumeViewport3D>(name);
+      segmentation.get(id).display.forViewport(pane).setRepresentation(Surface);
+      return pane;
+    };
+    let pane = open('stalled');
+    await wait(() => expect(compute).toHaveBeenCalledTimes(1));
+    if (action === 'edit') {
+      expect(await segmentation.editSegmentMask(target, () => block(5))).toBe(
+        true
+      );
+    } else {
+      ctx.renderingEngine.disableElement('stalled');
+      pane = open('replacement');
+    }
+    const actors = () =>
+      pane
+        .getActors()
+        .filter((row) => row.representationUID)
+        .map((row) => row.referencedId);
+    try {
+      await wait(() => {
+        expect(surface()).toBeDefined();
+        expect(actors()).toEqual([surface()]);
+      });
+      expect(compute).toHaveBeenCalledTimes(2);
+    } finally {
+      finish();
+    }
+    const current = surface();
+    await Promise.allSettled([compute.mock.results[0].value]);
+    await tick();
+    expect(surface()).toBe(current);
+    expect(actors()).toEqual([current]);
+  },
+  18000
+);

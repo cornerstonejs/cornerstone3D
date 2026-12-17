@@ -1,12 +1,20 @@
 import MeasurementReport from './MeasurementReport';
-import { joinContourRings, splitContourRings } from './contourRings';
+import {
+  joinContourRings,
+  splitContourRings,
+  restoreHoleControls,
+} from './contourRings';
 import { vec3 } from 'gl-matrix';
 import BaseAdapter3D from './BaseAdapter3D';
 import { extractAllNUMGroups, restoreAdditionalMetrics } from './metricHandler';
 import { mapUnitToUCUM } from './unitMapper';
 import { toScoords, toArray, toNumericValue } from '../helpers';
 import ControlPointPolyline from './ControlPointPolyline';
-import { CONTOUR_RINGS_CODE, SPLINE_TYPE_CODE } from './constants';
+import {
+  CONTOUR_RINGS_CODE,
+  HOLE_CONTROLS_CODE,
+  SPLINE_TYPE_CODE,
+} from './constants';
 
 /** Contour/polyline SR logic is shared by LivewireContour, registered as a subtype. */
 class PlanarFreehandROI extends BaseAdapter3D {
@@ -79,6 +87,19 @@ class PlanarFreehandROI extends BaseAdapter3D {
     );
     const region =
       !isOpenContour && splitContourRings(worldCoords, ringItem?.TextValue);
+    if (region) {
+      const controls = mgContentSeq.find((item) =>
+        MeasurementReport.codeValueMatch(item, {
+          CodeValue: HOLE_CONTROLS_CODE.value,
+          CodingSchemeDesignator: HOLE_CONTROLS_CODE.schemeDesignator,
+        })
+      );
+      restoreHoleControls(
+        region.holes,
+        controls?.TextValue,
+        state.annotation.metadata.referencedImageId
+      );
+    }
     if (!isOpenContour && !region) {
       worldCoords.pop(); // Remove the repeated closing point of a single boundary.
     }
@@ -141,7 +162,7 @@ class PlanarFreehandROI extends BaseAdapter3D {
 
     const rings =
       !isOpenContour && data.contour.holes?.length
-        ? joinContourRings(polyline, data.contour.holes)
+        ? joinContourRings(polyline, data.contour.holes, scoordProps)
         : undefined;
     const points = toScoords(scoordProps, rings?.path ?? polyline);
 
@@ -170,7 +191,10 @@ class PlanarFreehandROI extends BaseAdapter3D {
       /** From cachedStats */
       points,
       controlPoints,
-      ...(rings && { contourRings: rings.contourRings }),
+      ...(rings && {
+        contourRings: rings.contourRings,
+        holeControls: rings.holeControls,
+      }),
       area,
       areaUnit,
       perimeter: perimeter ?? length,

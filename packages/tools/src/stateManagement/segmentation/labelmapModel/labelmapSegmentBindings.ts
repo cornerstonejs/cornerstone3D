@@ -6,6 +6,7 @@ import type {
 import {
   availableLabel,
   ensureLabelmapState,
+  resolveLabelmapForSegment,
 } from './normalizeLabelmapSegmentationData';
 import { getLabelmap, removeLabelmap } from './labelmapLayerStore';
 import { syncLegacyLabelmapData } from './labelmapPrimaryLayerFields';
@@ -117,16 +118,6 @@ function getLabelmapForSegment(
   }
 
   return getLabelmap(segmentation, binding.labelmapId);
-}
-
-function resolveLabelmapForSegment(
-  segmentation: Segmentation,
-  segmentIndex: number
-): LabelmapLayer | undefined {
-  const data = ensureLabelmapState(segmentation);
-  if (!data) return;
-  const binding = data.segmentBindings?.[segmentIndex];
-  return data.labelmaps[binding?.labelmapId ?? data.primaryLabelmapId];
 }
 
 function removeSegmentBinding(

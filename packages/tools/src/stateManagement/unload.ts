@@ -9,6 +9,7 @@ import { Events } from '../enums';
 import { removeRecords } from './annotation/removeRecords';
 import { defaultSegmentationStateManager } from './segmentation/SegmentationStateManager';
 import { outsideBatch } from './batch';
+import { selectInitialSegmentations } from '../display/evaluation';
 import {
   collection,
   DEFAULT_COLLECTION,
@@ -80,5 +81,9 @@ export function unload(
     else removeRecords([owner.value as Annotation]);
     retireActions([owner]);
   }
+  // Count once, after the full collection is gone. A transient last mask
+  // during a multi-item unload must never become the brush target.
+  if (target.collectionId || target.segmentationId)
+    selectInitialSegmentations();
   return true;
 }

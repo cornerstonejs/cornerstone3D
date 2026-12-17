@@ -7,6 +7,8 @@ import {
   showsSurfacesAsDisplaySets,
 } from '../../display/mounted';
 import { SegmentationRepresentations } from '../../enums';
+import { describe } from '../../display/evaluation';
+import { scopeContext } from '../../display/scope';
 import type { Segmentation } from '../../types/SegmentationStateTypes';
 import type { SurfaceSegmentationData } from '../../types/SurfaceTypes';
 import { isCurrent, onDetach, segmentationEntry, type Entry } from '../records';
@@ -25,7 +27,7 @@ type Conversion = {
   inputs: unknown[];
   pending?: Promise<Surface | undefined>;
   requesterChanged?: boolean;
-  mounting?: AbortController;
+  mounting: AbortController;
   data?: Surface;
   geometries?: Map<string, symbol>;
 };
@@ -40,7 +42,6 @@ export function generatedSurfaceMount(id: string, geometryId: string) {
   if (!slots) return;
   for (const [group, slot] of slots) {
     if (slot.geometries?.has(geometryId)) {
-      slot.mounting ??= new AbortController();
       return {
         group,
         signal: slot.mounting.signal,
@@ -155,7 +156,7 @@ export function invalidateGeneratedSurfaces(owner: Entry, group?: number) {
       continue;
     slots.delete(number);
     // Retire queued adds before the 3D provider can read evicted geometry.
-    slot.mounting?.abort();
+    slot.mounting.abort();
     if (!slot.data) continue;
     if (representations.Surface === slot.data) delete representations.Surface;
     dispose(slot.geometries, representations.Surface);
@@ -236,19 +237,74 @@ export async function generatedSurfaceFor(
   const source = inputsFor(mask, viewport);
   if (!source) return;
   const { group, inputs } = source;
+  const mount = mountOf(viewport);
+  const rendering = mount?.current.some(
+    (item) =>
+      item.segmentationId === id &&
+      item.type === SegmentationRepresentations.Surface
+  );
   // Two panes can share the work, then change groups independently. Check
   // the requesting pane as well as the pane that started the conversion.
   const matches = () => {
-    if (viewport.isDestroyed || !isCurrent(owner)) return false;
+    if (
+      viewport.isDestroyed ||
+      mount !== mountOf(viewport) ||
+      !isCurrent(owner)
+    )
+      return false;
     const live = owner.data() as Segmentation;
     if (!usesGeneratedSurface(live)) return false;
     const now = inputsFor(live, viewport, true);
     return !!now && now.group === group && sameInputs(inputs, now.inputs);
   };
+  // A converter may never settle. Each display request stops waiting as
+  // soon as its pane or revision retires. Only the initiating pane owns
+  // the converter's input, so a departing peer must not abort shared work.
+  async function waitFor(slot: Conversion, initiator: boolean) {
+    const signal = slot.mounting.signal;
+    let release: () => void;
+    const retired = new Promise<undefined>((resolve) => {
+      release = () => resolve(undefined);
+    });
+    const leave = () => {
+      if (
+        initiator &&
+        slot.pending &&
+        conversions.get(owner)?.get(group) === slot
+      ) {
+        slot.requesterChanged = true;
+        invalidateGeneratedSurfaces(owner, group);
+      }
+      release();
+    };
+    const check = () => {
+      if (!matches()) return leave();
+      if (rendering) {
+        const row = describe(scopeContext(viewport), owner);
+        if (
+          !row.visible ||
+          row.representation !== SegmentationRepresentations.Surface
+        )
+          leave();
+      }
+    };
+    signal.addEventListener('abort', release);
+    mount?.cleanup.add(leave);
+    mount?.pending?.add(check);
+    try {
+      if (signal.aborted) release();
+      return await Promise.race([slot.pending, retired]);
+    } finally {
+      signal.removeEventListener('abort', release);
+      mount?.cleanup.delete(leave);
+      mount?.pending?.delete(check);
+    }
+  }
+
   const previous = conversions.get(owner)?.get(group);
   if (previous && sameInputs(previous.inputs, inputs)) {
     if (previous.pending) {
-      const data = await previous.pending;
+      const data = await waitFor(previous, false);
       if (!matches()) return;
       if (previous.requesterChanged) {
         return generatedSurfaceFor(owner.data() as Segmentation, viewport);
@@ -270,7 +326,7 @@ export async function generatedSurfaceFor(
   const slots =
     conversions.get(owner) ?? new Map<number | undefined, Conversion>();
   conversions.set(owner, slots);
-  const slot: Conversion = { inputs };
+  const slot: Conversion = { inputs, mounting: new AbortController() };
   slots.set(group, slot);
   const current = () => slots.get(group) === slot && matches();
 
@@ -312,5 +368,5 @@ export async function generatedSurfaceFor(
     }
   }
   slot.pending = convert();
-  return slot.pending;
+  return waitFor(slot, true);
 }

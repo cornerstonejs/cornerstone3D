@@ -174,27 +174,19 @@ function _imageChangeEventListener(evt) {
       representation.type === SegmentationRepresentations.Labelmap
   );
 
-  const volumeImageMapperSegmentation = labelmapRepresentations
-    .map(({ segmentationId }) => getSegmentation(segmentationId))
-    .find((segmentation) =>
-      canRenderVolumeViewportLabelmapAsImage(viewport, segmentation)
-    );
-  const hasVolumeImageMapperRepresentation = !!volumeImageMapperSegmentation;
-
-  if (
+  const newPlane =
     evt.type === Enums.Events.NEW_IMAGE &&
-    viewport.type === Enums.ViewportType.PLANAR &&
-    !hasVolumeImageMapperRepresentation
-  ) {
-    return;
-  }
-
-  if (
-    evt.type === Enums.Events.CAMERA_MODIFIED ||
-    (evt.type === Enums.Events.NEW_IMAGE &&
-      viewport.type === Enums.ViewportType.PLANAR)
-  ) {
-    if (hasVolumeImageMapperRepresentation) {
+    viewport.type === Enums.ViewportType.PLANAR;
+  if (evt.type === Enums.Events.CAMERA_MODIFIED || newPlane) {
+    // An aligned mask can reuse its cut while a peer on another grid must
+    // resample on pan or zoom. Include every displayed cut in one refresh.
+    const cuts = labelmapRepresentations
+      .map(({ segmentationId }) => getSegmentation(segmentationId))
+      .filter((segmentation) =>
+        canRenderVolumeViewportLabelmapAsImage(viewport, segmentation)
+      );
+    if (newPlane && !cuts.length) return;
+    if (cuts.length) {
       labelmapRepresentations.forEach(({ segmentationId }) => {
         placeVolumeLabelmapImageMapperActors({
           viewport,
@@ -203,22 +195,20 @@ function _imageChangeEventListener(evt) {
         });
       });
 
-      const nextState = getVolumeViewportLabelmapImageMapperState(
-        viewport,
-        volumeImageMapperSegmentation
-      );
-      const previousState = perViewportManualTriggers.get(viewport);
-
-      if (previousState !== nextState.key) {
-        perViewportManualTriggers.set(viewport, nextState.key);
+      const key = cuts
+        .map(
+          (segmentation) =>
+            getVolumeViewportLabelmapImageMapperState(viewport, segmentation)
+              .key
+        )
+        .join('|');
+      if (perViewportManualTriggers.get(viewport) !== key) {
+        perViewportManualTriggers.set(viewport, key);
         triggerSegmentationRender(viewport);
         return;
       }
 
-      if (
-        evt.type === Enums.Events.NEW_IMAGE ||
-        canRenderVolumeViewportLabelmapAsImage(viewport)
-      ) {
+      if (newPlane || canRenderVolumeViewportLabelmapAsImage(viewport)) {
         return;
       }
     }

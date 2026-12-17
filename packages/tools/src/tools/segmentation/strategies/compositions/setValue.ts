@@ -1,4 +1,8 @@
 import type { InitializedOperationData } from '../BrushStrategy';
+import {
+  pendingValue,
+  touchPendingVoxel,
+} from '../../../../display/draftProjection';
 import StrategyCallbacks from '../../../../enums/StrategyCallbacks';
 import {
   getEntry,
@@ -53,7 +57,20 @@ export default {
     const occupant = labelToSegmentIndex?.[existing] ?? existing;
     const active = segmentIndex === 0 ? 0 : (labelValue ?? segmentIndex);
     const value = centerSegmentIndexInfo?.segmentIndex ?? active;
-    if (existing === value || segmentsLocked?.includes(occupant)) return;
+    if (segmentsLocked?.includes(occupant)) return;
+    if (existing === value) {
+      // A regular erase over an unaccepted prediction has no stored label
+      // to change. Apply the same ownership and lock checks to the proposal.
+      if (value !== 0 || data.draft) return;
+      const label = pendingValue(segmentationVoxelManager, index);
+      if (!label || (active && label !== active)) return;
+      const segment = labelToSegmentIndex?.[label] ?? label;
+      if (segmentsLocked?.includes(segment)) return;
+      const pending = occupiedSegment(data, segment);
+      if (pending && checkWrite(pending).allowed)
+        touchPendingVoxel(memo, index);
+      return;
+    }
 
     // "Use center" erases only the active label. Never paint an unrelated
     // label just because it happened to be under the center of the brush.

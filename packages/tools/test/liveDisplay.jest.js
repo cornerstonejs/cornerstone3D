@@ -228,14 +228,159 @@ it.each([undefined, 'effective'])(
   }
 );
 
-it('refuses a snapshot of an exclusion that has since been unloaded, even before ID reuse', () => {
+it.each([undefined, 'effective'])(
+  'skips deleted targets and restores surviving settings (%s)',
+  (mode) => {
+    add();
+    add('other');
+    length().display.forViewport(a).setVisible(false);
+    segmentation
+      .get('organs')
+      .segment(1)
+      .display.forViewport(a)
+      .setVisible(false);
+    left.configure({ editing: false, scope: { exclude: [liver] } });
+    const saved = JSON.parse(JSON.stringify(left.snapshot(mode)));
+    const original = JSON.stringify(saved);
+    unload(mask);
+    expect(right.restore(saved)).toBe(true);
+    expect(right.editing).toBe(false);
+    expect(right.inspect({ annotationUID: uid }).visible).toBe(false);
+    expect(right.snapshot().scope.exclude).toBeUndefined();
+    expect(right.activeSegmentationId).toBeUndefined();
+    expect(JSON.stringify(saved)).toBe(original);
+    add();
+    expect(right.inspect(liver).visible).toBe(true);
+    expect(right.restore(saved)).toBe(false);
+  }
+);
+
+it('keeps a pending eye and style through JSON before and after the target loads', () => {
   add();
-  left.configure({ scope: { exclude: [mask] } });
+  const id = { annotationUID: uid };
+  left.restore({
+    activeSegmentationId: 'organs',
+    overrides: [{ target: id, visible: false, style: { color: 'red' } }],
+  });
+  const saved = JSON.parse(JSON.stringify(left.snapshot()));
+  const refusal = jest.fn();
+  eventTarget.addEventListener(Enums.Events.CHANGE_REFUSED, refusal);
+  try {
+    expect(left.restore(saved)).toBe(false);
+    const recreated = context.forViewport(pane('recreated'));
+    expect(recreated.restore(saved)).toBe(true);
+    expect(recreated.activeSegmentationId).toBe('organs');
+    length();
+    expect(recreated.inspect(id).visible).toBe(false);
+    expect(right.inspect(id).visible).toBe(true);
+    expect(right.restore(saved)).toBe(true);
+    expect(right.inspect(id).visible).toBe(false);
+    expect(right.snapshot().overrides).toEqual(saved.overrides);
+    expect(refusal).not.toHaveBeenCalled();
+  } finally {
+    eventTarget.removeEventListener(Enums.Events.CHANGE_REFUSED, refusal);
+  }
+});
+
+it.each(['configure', 'restore'])(
+  'preserves an undoable exclusion across a no-op %s',
+  (action) => {
+    length();
+    const target = { annotationUID: uid };
+    left.configure({ scope: { exclude: [target] } });
+    history.clear();
+    annotation.state.removeAnnotation(uid, {
+      viewport: b,
+      recordHistory: true,
+    });
+    if (action === 'restore') left.restore(left.snapshot());
+    else left.configure({ scope: { exclude: [] } });
+    expect(history.undo()).toBe(true);
+    expect(left.inspect(target).eligible).toBe(false);
+    expect(right.inspect(target).eligible).toBe(true);
+  }
+);
+
+it.each(['remove', 'unload'])(
+  'selects a lone remaining mask only in never-selected panes after %s',
+  (action) => {
+    add('other');
+    add();
+    const undecided = context.forViewport(pane('late'));
+    right.configure({ activeSegmentationId: undefined });
+    expect(undecided.activeSegmentationId).toBeUndefined();
+    if (action === 'remove') segmentation.removeSegmentation('other');
+    else unload({ segmentationId: 'other' });
+    expect(undecided.activeSegmentationId).toBe('organs');
+    expect(right.activeSegmentationId).toBeUndefined();
+    expect(left.activeSegmentationId).toBeUndefined();
+  }
+);
+
+it('defers the first viewport registration inside a batch until successful commit', () => {
+  add();
+  const fresh = pane('inside');
+  let view;
+  const changed = jest.fn();
+  const listener = ({ detail }) => {
+    if (detail.viewportId === fresh.id) changed();
+  };
+  eventTarget.addEventListener(Enums.Events.DISPLAY_MODIFIED, listener);
+  try {
+    const refused = batch(() => {
+      view = context.forViewport(fresh);
+      expect(view.snapshot().activeSegmentationId).toBeUndefined();
+      view.configure({ activeSegmentationId: 'missing' });
+    });
+    expect(refused.ok).toBe(false);
+    expect(view.activeSegmentationId).toBeUndefined();
+    expect(changed).not.toHaveBeenCalled();
+    batch(() => {
+      view = context.forViewport(fresh);
+      expect(view.activeSegmentationId).toBeUndefined();
+    });
+    expect(view.activeSegmentationId).toBe('organs');
+    expect(changed).toHaveBeenCalledTimes(1);
+  } finally {
+    eventTarget.removeEventListener(Enums.Events.DISPLAY_MODIFIED, listener);
+  }
+});
+
+it('preflights a stale layout without registering the new pane', () => {
+  add();
   const saved = left.snapshot();
-  unload(mask);
-  right.configure({ editing: false });
-  expect(right.restore(saved)).toBe(false);
-  expect(right.editing).toBe(false);
+  segmentation.removeSegmentation('organs');
+  add();
+  const fresh = pane('stale');
+  let view;
+  const result = batch(() => {
+    view = context.forViewport(fresh);
+    view.restore(saved);
+  });
+  expect(result).toMatchObject({ ok: false, reason: 'noTarget' });
+  expect(view.activeSegmentationId).toBeUndefined();
+  expect(context.forViewport(fresh).activeSegmentationId).toBe('organs');
+});
+
+it('publishes a first configuration with the settled selection exactly once', () => {
+  add();
+  const fresh = pane('first');
+  let view;
+  const events = [];
+  const listener = ({ detail }) => {
+    if (detail.viewportId === fresh.id)
+      events.push([view.editing, view.activeSegmentationId]);
+  };
+  eventTarget.addEventListener(Enums.Events.DISPLAY_MODIFIED, listener);
+  try {
+    batch(() => {
+      view = context.forViewport(fresh);
+      view.configure({ editing: false });
+    });
+    expect(events).toEqual([[false, 'organs']]);
+  } finally {
+    eventTarget.removeEventListener(Enums.Events.DISPLAY_MODIFIED, listener);
+  }
 });
 
 it.each([
@@ -302,12 +447,13 @@ it.each(['selection', 'exclusion', 'override'])(
   }
 );
 
-it('refuses a cross-viewport batch if a captured item has been unloaded', () => {
+it('refuses a cross-viewport batch if a captured item has been replaced', () => {
   const item = length();
   add();
   right.configure({ scope: { exclude: [mask] } });
   const saved = right.snapshot('effective');
   unload(mask);
+  add();
   const before = right.snapshot();
   const result = batch(() => {
     item.display.forViewport(a).setVisible(false);
@@ -337,11 +483,10 @@ it('restores local exclusions on Undo only for the same item and presentation', 
   expect(left.inspect(target).eligible).toBe(true);
   left.configure({ scope: { exclude: [target] } });
   remove();
-  // An explicit clear while the only excluded target is detached still counts.
+  // Applying the already empty list leaves the undo record intact.
   left.configure({ scope: { exclude: [] } });
   history.undo();
-  expect(left.inspect(target).eligible).toBe(true);
-  left.configure({ scope: { exclude: [target] } });
+  expect(left.inspect(target).eligible).toBe(false);
   remove();
   length();
   expect(left.inspect(target).eligible).toBe(true);

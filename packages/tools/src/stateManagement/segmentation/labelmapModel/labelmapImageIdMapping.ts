@@ -1,4 +1,4 @@
-import { cache } from '@cornerstonejs/core';
+import { cache, type Types, type PlanarViewport } from '@cornerstonejs/core';
 import type { LabelmapLayer } from '../../../types/LabelmapTypes';
 
 function getReferencedImageIdForImageIndex(
@@ -59,19 +59,36 @@ function getLabelmapImageIdsForReferencedImageId(
   return imageIds;
 }
 
+/** A merged display of multiple masks in one layer has no unique write
+ * target. A separate layer per segment remains independently editable. */
+export function hasAmbiguousLabelmapFrame(
+  layer: LabelmapLayer,
+  viewport: Types.IViewport
+) {
+  if (!(layer.imageIds?.length > 1)) return false;
+  const refs = layer.referencedImageIds;
+  if (
+    refs?.length &&
+    layer.imageIds.length > refs.length &&
+    layer.imageIds.length % refs.length === 0
+  )
+    return true;
+  if (!hasMultipleLabelmapImagesPerReferencedImageId(layer)) return false;
+  const id = (viewport as PlanarViewport).getCurrentImageId?.();
+  return !id || getLabelmapImageIdsForReferencedImageId(layer, id).length !== 1;
+}
+
 function hasMultipleLabelmapImagesPerReferencedImageId(
   layer: LabelmapLayer
 ): boolean {
-  const imageIdsByReference = new Map<string, number>();
-
-  forEachLabelmapImageReference(layer, (referencedImageId) => {
-    imageIdsByReference.set(
-      referencedImageId,
-      (imageIdsByReference.get(referencedImageId) ?? 0) + 1
-    );
-  });
-
-  return Array.from(imageIdsByReference.values()).some((count) => count > 1);
+  const seen = new Set<string>();
+  for (let i = 0; i < (layer.imageIds?.length ?? 0); i++) {
+    const id = getReferencedImageIdForImageIndex(layer, i);
+    if (!id) continue;
+    if (seen.has(id)) return true;
+    seen.add(id);
+  }
+  return false;
 }
 
 export {

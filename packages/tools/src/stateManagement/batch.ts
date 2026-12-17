@@ -37,9 +37,13 @@ export function batch(
   options: { viewport?: Types.IViewport } = {}
 ): BatchResult {
   const context = collect(callback);
-  return context.prepare
-    ? execute(context.prepare, context.commands, options.viewport)
-    : { ok: true, changed: false };
+  return publish(() => {
+    const result: BatchResult = context.prepare
+      ? execute(context.prepare, context.commands, options.viewport)
+      : { ok: true, changed: false };
+    if (result.ok) context.registrations?.forEach((register) => register());
+    return result;
+  });
 }
 
 // Keep the original domain events, but refresh a given panel or renderer

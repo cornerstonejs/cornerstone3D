@@ -94,7 +94,7 @@ afterEach(() => {
 });
 
 it('imports into a signed-off plan with no viewport and exports explicit and inferred image references', () => {
-  const original = lines(0);
+  const original = lines(1);
   const input = create('rt', [
     { points: original, referencedImageId: ids[1] },
     { points: lines(2) },
@@ -422,13 +422,14 @@ it.each([ids, [], ['missing:0'], [ids[1]]].map((references) => [references]))(
     expect(owner.data.contour.holes).toHaveLength(1);
   }
 );
-it('keeps conflicting coplanar references and their unresolved ring separate', () => {
+it('keeps conflicting references separate when neither can be verified', () => {
   const type = Enums.ContourType.CLOSEDPLANAR_XOR;
   const input = create('rt', [
     { type, points: box(0, 10), referencedImageId: ids[0] },
     { type, points: box(1, 9), referencedImageId: ids[1] },
     { type, points: box(2, 8) },
   ]);
+  input.representation.data.referencedImageIds = [];
   expect(segmentation.addSegmentations([input])).toBe(true);
   const regions = annotation.state.getAllAnnotations();
   expect(regions.map((a) => a.metadata.referencedImageId)).toEqual(
@@ -616,4 +617,97 @@ it('uses the union of independently edited regions including partially covered h
   expect(covers(records, 3, 3, 0)).toBe(false);
   expect(covers(records, 5, 5, 0)).toBe(true);
   expect(covers(records, 8.5, 8.5, 0)).toBe(true);
+});
+
+it('corrects a conflicting reference only when one image contains the whole ring', () => {
+  const type = Enums.ContourType.CLOSEDPLANAR_XOR;
+  const { rings, records } = roundTripRoi([
+    { type, points: box(0, 10), referencedImageId: ids[0] },
+    { type, points: box(3, 7), referencedImageId: ids[1] },
+  ]);
+  expect(rings.map((r) => r.referencedImageId)).toEqual([ids[0], ids[0]]);
+  expect(records).toHaveLength(1);
+  const { polyline, holes } = records[0].data.contour;
+  const area = (ring) =>
+    Math.abs(
+      ring.reduce((sum, [x, y], i) => {
+        const [u, v] = ring[(i + 1) % ring.length];
+        return sum + x * v - y * u;
+      }, 0) / 2
+    );
+  expect(holes).toHaveLength(1);
+  expect(area(polyline) - area(holes[0].polyline)).toBe(84);
+});
+
+it.each([false, true])(
+  'resolves only unambiguous phases and preserves holes (reversed %s)',
+  (reverse) => {
+    const type = Enums.ContourType.CLOSEDPLANAR_XOR;
+    const phases = Array.from({ length: 20 }, (_, i) => i + 1).flatMap((g) => [
+      'dyn:' + g + ':0',
+      'dyn:' + g + ':1',
+    ]);
+    if (reverse) phases.reverse();
+    const provider4d = (key, id) => {
+      if (!phases.includes(id)) return;
+      if (key === 'imagePlaneModule')
+        return provider(key, ids[Number(id.at(-1))]);
+      if (key === 'instance')
+        return { TemporalPositionIdentifier: Number(id.split(':')[1]) };
+    };
+    metaData.addProvider(provider4d, 200000);
+    try {
+      for (const [supplied, ref, expected] of [
+        [undefined, undefined, undefined],
+        [10, undefined, 10],
+        [undefined, 'dyn:20:0', 20],
+        [undefined, 'dyn:10:1', 10],
+      ]) {
+        const input = create('rt', [
+          { type, points: box(0, 10), referencedImageId: ref },
+          { type, points: box(2, 8) },
+        ]);
+        input.representation.data.referencedImageIds = phases;
+        if (supplied) input.source = { dimensionGroupNumber: supplied };
+        expect(segmentation.addSegmentations([input])).toBe(true);
+        const regions = annotation.state.getAllAnnotations();
+        expect(regions).toHaveLength(1);
+        expect(regions[0].data.contour.holes).toHaveLength(1);
+        expect(regions[0].metadata.dimensionGroupNumber).toBe(expected);
+        expect(regions[0].metadata.referencedImageId).toBe(
+          expected ? 'dyn:' + expected + ':0' : undefined
+        );
+        unload({ segmentationId: 'rt' });
+        cache.removeGeometryLoadObject('rt');
+      }
+    } finally {
+      metaData.removeProvider(provider4d);
+    }
+  }
+);
+
+it('keeps a conflicting reference when two same-phase planes could replace it', () => {
+  const duplicate = 'testRT:another-at-zero';
+  const alsoAtZero = (type, id) => {
+    if (id === duplicate && type === 'imagePlaneModule')
+      return provider(type, ids[0]);
+  };
+  metaData.addProvider(alsoAtZero, 200000);
+  try {
+    const input = create('unresolved', [
+      {
+        type: Enums.ContourType.CLOSEDPLANAR_XOR,
+        points: lines(0),
+        referencedImageId: ids[1],
+      },
+    ]);
+    input.representation.data.referencedImageIds = [ids[0], duplicate, ids[1]];
+    expect(segmentation.addSegmentations([input])).toBe(true);
+    const [record] = annotation.state.getAllAnnotations();
+    expect(record.metadata.referencedImageId).toBe(ids[1]);
+    expect(record.metadata.dimensionGroupNumber).toBeUndefined();
+    expect(record.data.contour.polyline).toEqual(lines(0));
+  } finally {
+    metaData.removeProvider(alsoAtZero);
+  }
 });

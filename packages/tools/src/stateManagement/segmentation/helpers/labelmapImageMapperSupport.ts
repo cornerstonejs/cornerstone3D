@@ -1,5 +1,11 @@
 import { segmentationPlace } from './segmentationPlace';
-import { displaySetRegistry, Enums, type Types } from '@cornerstonejs/core';
+import {
+  cache,
+  displaySetRegistry,
+  Enums,
+  type Types,
+  utilities,
+} from '@cornerstonejs/core';
 import { vec3 } from 'gl-matrix';
 import type { Segmentation } from '../../../types/SegmentationStateTypes';
 import { getLabelmaps } from '../labelmapModel/labelmapLayerStore';
@@ -18,11 +24,13 @@ export type VolumeViewportLabelmapImageMapperState = {
   supported: boolean;
 };
 
+type SliceCamera = Pick<Types.ICamera, 'viewPlaneNormal' | 'viewUp'> &
+  Partial<Pick<Types.ICamera, 'focalPoint'>>;
+
 type SliceViewport = Types.IViewport & {
+  canvas?: HTMLCanvasElement;
   getCurrentImageIdIndex?: () => number;
-  getResolvedView?: () =>
-    | { toICamera?: () => Pick<Types.ICamera, 'viewPlaneNormal' | 'viewUp'> }
-    | undefined;
+  getResolvedView?: () => { toICamera?: () => SliceCamera } | undefined;
 };
 
 /**
@@ -106,7 +114,7 @@ function isPlanarVolumeSliceViewport(
 
 function getLabelmapImageMapperCamera(
   viewport: Types.IViewport
-): Pick<Types.ICamera, 'viewPlaneNormal' | 'viewUp'> | undefined {
+): SliceCamera | undefined {
   const compatibilityViewport = viewport as SliceViewport;
   const resolvedCamera = compatibilityViewport
     .getResolvedView?.()
@@ -202,10 +210,11 @@ export function canRenderVolumeViewportLabelmapAsImage(
  * from its images: they show the plane of the image on display, which the
  * camera of the viewport reaches once that image is shown, after the request
  * that scrolls to it. Its key changes with that plane, so the slices are cut
- * again when the image arrives, and not at a pan or a zoom.
+ * again when the image arrives. Oblique cuts also follow the screen grid.
  */
 function getImagesViewportLabelmapImageMapperState(
-  viewport: SliceViewport
+  viewport: SliceViewport,
+  segmentation: Segmentation
 ): VolumeViewportLabelmapImageMapperState {
   const camera = viewport.getResolvedView?.()?.toICamera?.() as
     | Pick<Types.ICamera, 'focalPoint' | 'viewPlaneNormal' | 'viewUp'>
@@ -219,19 +228,8 @@ function getImagesViewportLabelmapImageMapperState(
     return { key: 'unsupported:camera', sliceIndex, supported: false };
   }
 
-  const normal = vec3.normalize(
-    vec3.create(),
-    camera.viewPlaneNormal as unknown as vec3
-  );
-  const planeKey = vec3
-    .dot(camera.focalPoint as unknown as vec3, normal)
-    .toFixed(3);
-  const orientationKey = Array.from(normal)
-    .map((value) => value.toFixed(3))
-    .join(',');
-
   return {
-    key: `supported:images:${orientationKey}:${planeKey}`,
+    key: `supported:images:${planeKey(camera, sliceIndex)}${screenKey(viewport, camera, segmentation)}`,
     sliceIndex,
     supported: true,
   };
@@ -250,7 +248,10 @@ export function getVolumeViewportLabelmapImageMapperState(
   const compatibilityViewport = viewport as SliceViewport;
   if (!isPlanarVolumeSliceViewport(viewport)) {
     return cutsLabelmapOfOtherImages(viewport, segmentation)
-      ? getImagesViewportLabelmapImageMapperState(compatibilityViewport)
+      ? getImagesViewportLabelmapImageMapperState(
+          compatibilityViewport,
+          segmentation
+        )
       : {
           key: 'unsupported:viewport',
           sliceIndex: NaN,
@@ -268,35 +269,63 @@ export function getVolumeViewportLabelmapImageMapperState(
     };
   }
 
-  const normalizedNormal = vec3.normalize(
-    vec3.create(),
-    camera.viewPlaneNormal as unknown as vec3
-  ) as Types.Point3;
   const sliceIndex = compatibilityViewport.getCurrentImageIdIndex?.();
   const slabThickness = sourceSlabThickness(viewport, segmentation);
-
-  // The planar slice image lies in world coordinates and does not depend on
-  // viewUp, so a turn of the view in its own plane needs no new slice.
-  const orientationKey = normalizedNormal
-    .map((value) => value.toFixed(3))
-    .join(',');
+  const key = planeKey(camera, sliceIndex);
 
   if (slabThickness > 0) {
     return {
-      key: `unsupported:slab:${slabThickness.toFixed(3)}:${orientationKey}`,
+      key: `unsupported:slab:${slabThickness.toFixed(3)}:${key}`,
       sliceIndex: sliceIndex ?? NaN,
       supported: false,
     };
   }
 
   return {
-    // Use the discrete slice index instead of focal-point-derived world position.
-    // Zoom and pan can move camera/focal point without changing the extracted
-    // labelmap slice, and using world position here causes redundant renders.
-    key: `supported:${orientationKey}:${sliceIndex ?? 0}`,
+    key: `supported:${key}${screenKey(viewport, camera, segmentation)}`,
     sliceIndex: sliceIndex ?? NaN,
     supported: true,
   };
+}
+
+// An oblique mask is sampled at screen pixels, so its grid follows pan,
+// rotation and zoom. Aligned masks reuse their original voxel grid.
+function screenKey(
+  viewport: SliceViewport,
+  camera: SliceCamera,
+  segmentation?: Segmentation
+) {
+  const canvas = viewport.canvas;
+  if (!segmentation || !canvas?.width || !canvas.height) return '';
+  const oblique = getLabelmaps(segmentation).some((layer) => {
+    const id = layer.volumeId ?? layer.geometryVolumeId;
+    const volume = id && cache.getVolume(id);
+    return (
+      volume &&
+      utilities.getExactSliceAxis(volume, camera.viewPlaneNormal) === undefined
+    );
+  });
+  if (!oblique) return '';
+  const corners = [
+    ...viewport.canvasToWorld([0, 0]),
+    ...viewport.canvasToWorld([
+      canvas.clientWidth || canvas.width,
+      canvas.clientHeight || canvas.height,
+    ]),
+  ];
+  return `:${canvas.width}x${canvas.height}:${corners.map((v) => v.toFixed(6)).join(',')}`;
+}
+
+// The source slice index can stay fixed while the plane crosses a mask
+// voxel boundary. Its signed distance changes on scroll, but stays fixed
+// through in-plane pan, rotation and zoom. Round only camera noise.
+function planeKey(camera: SliceCamera, sliceIndex: number) {
+  const normal = vec3.normalize([0, 0, 0], camera.viewPlaneNormal);
+  const orientation = Array.from(normal, (value) => value.toFixed(6)).join(',');
+  const depth = isPoint3Like(camera.focalPoint)
+    ? vec3.dot(camera.focalPoint, normal).toFixed(6)
+    : (sliceIndex ?? 0);
+  return `${orientation}:${depth}`;
 }
 
 export { DIRECTION_ALIGNMENT_TOLERANCE };

@@ -170,7 +170,7 @@ export default class LabelmapBaseTool extends BaseTool {
       this.memoMap.set(voxelManagerId, memo);
     } else {
       // If the memo was previously committed, we need a fresh one
-      if (memo.redoVoxelManager) {
+      if (memo.redoVoxelManager || ('committed' in memo && memo.committed)) {
         memo = LabelmapMemo.createLabelmapMemo(
           segmentationId,
           segmentationVoxelManager

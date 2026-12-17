@@ -29,10 +29,14 @@ const concepts = [
   'segmentation/state',
 ];
 
-for (const name of [...guides, ...concepts]) {
+const coreConcepts = ['volumeLoader'];
+for (const name of [...guides, ...concepts, ...coreConcepts]) {
+  const section = coreConcepts.includes(name)
+    ? 'cornerstone-core'
+    : 'cornerstone-tools';
   const path = guides.includes(name)
     ? resolve('packages/docs/docs/migration-guides/6x', name)
-    : resolve('packages/docs/docs/concepts/cornerstone-tools', name + '.md');
+    : resolve('packages/docs/docs/concepts', section, name + '.md');
   let inExample = false;
   const start = examples;
   const code = readFileSync(path, 'utf8')

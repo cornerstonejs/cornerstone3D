@@ -241,25 +241,40 @@ describe.each(['PlanarFreehandROI', 'LivewireContour', 'SplineROI'])(
     );
   }
 );
-it('keeps the two holes of a world-coordinate SCOORD3D region', () => {
-  const name = 'PlanarFreehandROI';
-  const item = region(name, outer, cutouts);
-  item.metadata.volumeId = 'volume';
-  delete item.metadata.referencedImageId;
-  item.data.cachedStats = {
-    ['frameOfReference:' + frameOfReferenceUID]: item.data.cachedStats[target],
-  };
-  const getVolume = jest
-    .spyOn(cache, 'getVolume')
-    .mockReturnValue({ imageIds: [imageId] });
-  try {
-    const [restored] = reload(name, [item], 'none');
-    expect(restored.contour.holes).toHaveLength(2);
-    expect(calculate(restored.contour).area).toBeCloseTo(47.25, 4);
-  } finally {
-    getVolume.mockRestore();
+it.each(['PlanarFreehandROI', 'SplineROI', 'LivewireContour'])(
+  'keeps the two holes of a world-coordinate SCOORD3D %s region',
+  (name) => {
+    const item = region(name, outer, cutouts);
+    const hole = item.data.contour.holes[1];
+    if (name !== 'PlanarFreehandROI') {
+      hole.handles = { points: cutouts[1].slice(0, 3) };
+    }
+    if (name === 'SplineROI') hole.spline = { type: 'CATMULLROM' };
+    item.metadata.volumeId = 'volume';
+    delete item.metadata.referencedImageId;
+    item.data.cachedStats = {
+      ['frameOfReference:' + frameOfReferenceUID]:
+        item.data.cachedStats[target],
+    };
+    const getVolume = jest
+      .spyOn(cache, 'getVolume')
+      .mockReturnValue({ imageIds: [imageId] });
+    try {
+      const [restored] = reload(name, [item], 'none');
+      expect(restored.contour.holes).toHaveLength(2);
+      expect(restored.contour.holes[0].handles).toBeUndefined();
+      if (hole.handles)
+        closeToRing(
+          restored.contour.holes[1].handles.points,
+          hole.handles.points
+        );
+      expect(restored.contour.holes[1].spline).toEqual(hole.spline);
+      expect(calculate(restored.contour).area).toBeCloseTo(47.25, 4);
+    } finally {
+      getVolume.mockRestore();
+    }
   }
-});
+);
 it('keeps independent legacy boundaries separate even when one encloses another', () => {
   const name = 'PlanarFreehandROI';
   const regions = reload(
@@ -268,4 +283,87 @@ it('keeps independent legacy boundaries separate even when one encloses another'
   );
   expect(regions).toHaveLength(3);
   for (const item of regions) expect(item.contour.holes ?? []).toHaveLength(0);
+});
+
+it.each(['SplineROI', 'LivewireContour'])(
+  'keeps the editing data of each %s hole in a Part 10 file',
+  (name) => {
+    const original = region(name, outer, cutouts);
+    const holes = original.data.contour.holes;
+    holes[0].handles = { points: cutouts[0] };
+    holes[1].handles = { points: cutouts[1].slice(0, 3) };
+    if (name === 'SplineROI') {
+      holes[0].spline = { type: 'CATMULLROM' };
+      holes[1].spline = { type: 'LINEAR' };
+    }
+    const valid = holes.slice();
+    holes.splice(1, 0, { polyline: [], handles: { points: outer } });
+    const [restored] = reload(name, [original]);
+    expect(restored.contour.holes).toHaveLength(2);
+    restored.contour.holes.forEach((hole, index) => {
+      closeToRing(hole.polyline, valid[index].polyline);
+      closeToRing(hole.handles.points, valid[index].handles.points);
+      expect(hole.spline).toEqual(valid[index].spline);
+    });
+    expect(calculate(restored.contour).area).toBeCloseTo(47.25, 4);
+  }
+);
+
+it('imports the referenced frame normal and invalidates 2D statistics for resampling', () => {
+  const name = 'PlanarFreehandROI';
+  const { dataset } = MeasurementReport.generateReport(
+    { [imageId]: { [name]: { data: [region(name, outer, cutouts)] } } },
+    metaData,
+    {}
+  );
+  const file = writeAndRead(dataset);
+  const graphic = Array.from(contents(file)).find(
+    (item) => item.GraphicType === 'POLYLINE'
+  );
+  expect(Array.from(graphic.GraphicData).slice(0, 4)).toEqual([1, 1, 12, 1]);
+  const state = MeasurementReport.generateToolState(
+    file,
+    { [sopInstanceUID + ':1']: imageId },
+    metaData
+  );
+  const restored = state[name][0].annotation;
+  expect(restored.metadata.viewPlaneNormal).toEqual([0, 0, 1]);
+  expect(restored.invalidated).toBe(true);
+  closeToRing(restored.data.contour.polyline, outer);
+});
+
+it('uses the actual tilted frame of a multiframe SOP and never guesses a missing plane', () => {
+  const referenced = 'frames:second';
+  const setup = (plane) =>
+    MeasurementReport.processSCOORDGroup({
+      SCOORDGroup: {
+        ContentSequence: {
+          ReferencedSOPSequence: {
+            ReferencedSOPInstanceUID: sopInstanceUID,
+            ReferencedFrameNumber: [2],
+          },
+        },
+      },
+      toolType: 'Length',
+      sopInstanceUIDToImageIdMap: {
+        [sopInstanceUID + ':1']: imageId,
+        [sopInstanceUID + ':2']: referenced,
+      },
+      metadata: {
+        get: (kind, id) => (id === referenced ? plane : metadata(kind, id)),
+      },
+    }).state.annotation.metadata;
+  const normal = setup({
+    frameOfReferenceUID,
+    imageOrientationPatient: [1, 0, 0, 0, 0.8, -0.6],
+  });
+  expect(normal.referencedImageId).toBe(referenced);
+  closeToRing([normal.viewPlaneNormal], [[0, 0.6, 0.8]]);
+  for (const plane of [
+    { frameOfReferenceUID },
+    { rowCosines: [1, 0, 0], columnCosines: [1, 0, 0] },
+  ]) {
+    expect(setup(plane).referencedImageId).toBe(referenced);
+    expect(setup(plane).viewPlaneNormal).toBeUndefined();
+  }
 });

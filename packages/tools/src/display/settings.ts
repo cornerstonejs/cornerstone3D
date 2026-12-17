@@ -1,5 +1,6 @@
 import { color as parseColor } from 'd3-color';
 import { stage, outsideBatch, type Prepared } from '../stateManagement/batch';
+import { deferRegistration } from '../stateManagement/batchScope';
 import { released } from './lifetime';
 import {
   defaultScope,
@@ -116,27 +117,38 @@ export function setHighlight(
 }
 let locals = new WeakMap<Viewport, Settings>();
 const live = new Set<WeakRef<Viewport>>();
-function settings(viewport?: Viewport): Settings {
-  if (!viewport) return shared;
+function paneDefaults(): Settings {
+  return { ...fresh(), scope: copy(initialScope) };
+}
+
+function settings(viewport: Viewport, initial?: Settings): Settings {
   let store = locals.get(viewport);
   if (!store) {
-    store = { ...fresh(), scope: copy(initialScope) };
+    store = initial ?? paneDefaults();
     locals.set(viewport, store);
     live.add(new WeakRef(viewport));
   }
   return store;
 }
 
-const eligibilityListeners = new Set<(viewport: Viewport) => void>();
+const eligibilityListeners = new Set<(viewport: Viewport) => boolean>();
 
-export function onEligibilityChanged(listener: (viewport: Viewport) => void) {
+export function onEligibilityChanged(
+  listener: (viewport: Viewport) => boolean
+) {
   eligibilityListeners.add(listener);
 }
 
 export function initializePane(viewport: Viewport) {
   if (locals.has(viewport)) return;
-  settings(viewport);
-  for (const select of eligibilityListeners) select(viewport);
+  const register = () => {
+    if (released(viewport) || locals.has(viewport)) return;
+    settings(viewport);
+    for (const select of eligibilityListeners) {
+      if (select(viewport)) displayChanged(viewport);
+    }
+  };
+  if (!deferRegistration(viewport, register)) register();
 }
 
 function eachStore(fn: (store: Settings, viewport?: Viewport) => void) {
@@ -764,13 +776,16 @@ function lifetime(entry: Entry) {
 /** Save and validate the same item references. Tool defaults have no lifetime. */
 function* snapshotTargets(data: Patch): Iterable<{
   target: DisplayTarget;
-  exclusion?: boolean;
+  selection?: boolean;
 }> {
   for (const target of data.scope?.exclude ?? []) {
-    yield { target, exclusion: true };
+    yield { target };
   }
   if (data.activeSegmentationId) {
-    yield { target: { segmentationId: data.activeSegmentationId } };
+    yield {
+      target: { segmentationId: data.activeSegmentationId },
+      selection: true,
+    };
   }
   for (const { target } of data.overrides ?? []) {
     if (!('toolName' in target)) yield { target };
@@ -831,7 +846,10 @@ function applyOptions(next: Settings, input: DisplaySettings) {
 // A plan stores changed rows only. A single eye change on a large reading
 // must not copy or compare every other override in the map.
 function planSettings(viewport: Viewport, commands: readonly Command[]) {
-  const store = settings(viewport);
+  // Preflight can still fail on this or another pane's saved identities.
+  // Publish a new store only after every command has been validated.
+  const current = viewport ? locals.get(viewport) : shared;
+  const store = current ?? paneDefaults();
   let next: Settings = { ...store, overrides: new Map() };
   const touched = new Set<string>();
   function patch(change: TargetSettings) {
@@ -954,6 +972,30 @@ function planSettings(viewport: Viewport, commands: readonly Command[]) {
         throw new Error('Expected a list of target settings');
       for (const change of input.overrides) patch(change);
     }
+    if (action === 'restore' && input.identities) {
+      // Missing records with saved lifetimes were deleted. Forget their
+      // presentation, including the old active ID, without selecting a peer.
+      // A rule saved by ID before loading has no lifetime and stays pending.
+      const deleted = (target: DisplayTarget) =>
+        input.identities[targetKey(target)] !== undefined && !getEntry(target);
+      if (
+        input.activeSegmentationId &&
+        deleted({ segmentationId: input.activeSegmentationId })
+      ) {
+        next.activeSegmentationId = undefined;
+      }
+      if (next.scope?.exclude) {
+        const remaining = next.scope.exclude.filter(
+          (target) => !deleted(target)
+        );
+        if (remaining.length) next.scope.exclude = remaining;
+        else delete next.scope.exclude;
+      }
+      for (const [key, { target }] of next.overrides) {
+        if (!('toolName' in target) && deleted(target))
+          next.overrides.delete(key);
+      }
+    }
   }
   const changes = [...touched].filter(
     (key) => !sameValue(store.overrides.get(key), next.overrides.get(key))
@@ -966,14 +1008,23 @@ function planSettings(viewport: Viewport, commands: readonly Command[]) {
           Object.hasOwn(store, field) !== Object.hasOwn(next, field)))
   );
   if (!changes.length && !fieldsChanged.length) return;
-  const eligibility = fieldsChanged.some((key) =>
-    ['collections', 'scope', 'activeSegmentationId'].includes(key)
-  );
+  const eligibility =
+    !current ||
+    fieldsChanged.some((key) =>
+      ['collections', 'scope', 'activeSegmentationId'].includes(key)
+    );
   return {
     viewport,
     eligibility,
     access: eligibility || fieldsChanged.includes('editing'),
     apply(eyes: Set<Entry>) {
+      if (!current) settings(viewport, store);
+      if (
+        fieldsChanged.includes('scope') &&
+        !sameValue(store.scope?.exclude, next.scope?.exclude)
+      ) {
+        exclusionVersions.set(store, (exclusionVersions.get(store) ?? 0) + 1);
+      }
       for (const key of fieldsChanged) {
         if (!Object.hasOwn(next, key)) delete store[key];
         else store[key] = next[key];
@@ -1025,13 +1076,11 @@ function prepareSettings(commands: readonly Command[]): Prepared {
       Object.values(identities).some((id) => typeof id !== 'string' || !id)
     )
       throw new Error('Expected a map of snapshot identities');
-    for (const { target, exclusion } of snapshotTargets(input)) {
+    for (const { target, selection } of snapshotTargets(input)) {
       const entry = getEntry(target);
       const expected = identities[entry?.key ?? targetKey(target)];
-      // A pending exclusion has no item to bind at capture or restore time.
-      // A previously loaded item, even if now absent, has a saved token.
-      if (exclusion && !entry && expected === undefined) continue;
-      if (!entry || !expected || lifetimes.get(entry) !== expected) {
+      if (expected === undefined && !selection) continue;
+      if (!expected || (entry && lifetimes.get(entry) !== expected)) {
         return { ok: false, reason: 'noTarget', target, viewport };
       }
     }
@@ -1039,12 +1088,6 @@ function prepareSettings(commands: readonly Command[]): Prepared {
   return {
     ok: true,
     commit() {
-      for (const { action, viewport, input } of commands) {
-        if (action === 'restore' || input.scope?.exclude !== undefined) {
-          const store = settings(viewport);
-          exclusionVersions.set(store, (exclusionVersions.get(store) ?? 0) + 1);
-        }
-      }
       if (!plans.length) return false;
       const eyes = new Set<Entry>();
       for (const plan of plans) plan.apply(eyes);
@@ -1090,7 +1133,7 @@ export function snapshot(
   viewport: Viewport,
   mode?: 'effective'
 ): DisplaySnapshot {
-  const { overrides, ...own } = settings(viewport);
+  const { overrides, ...own } = locals.get(viewport) ?? paneDefaults();
   function save(data: Patch): DisplaySnapshot {
     const identities: Record<string, string> = {};
     // JSON omits undefined. Preserve a deliberately empty selection without

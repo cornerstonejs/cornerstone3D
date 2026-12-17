@@ -1,3 +1,4 @@
+import { imagePlaneNormal } from '@cornerstonejs/core/utilities/getImageDataMetadata';
 import { vec3 } from 'gl-matrix';
 import { CONSTANTS, metaData, utilities } from '@cornerstonejs/core';
 import type { Types } from '@cornerstonejs/core';
@@ -86,28 +87,9 @@ export function onSlice(
       }
 
       if (!annotationViewPlaneNormal && referencedImageId) {
-        // This code is run to set the annotation view plane normal
-        // for historical data which was saved without the normal.
-        const imageOrientationPatient = metaData.get(
-          'imagePlaneModule',
-          referencedImageId
-        )?.imageOrientationPatient;
-        if (!imageOrientationPatient) return false;
-        const rowCosineVec = vec3.fromValues(
-          imageOrientationPatient[0],
-          imageOrientationPatient[1],
-          imageOrientationPatient[2]
+        annotationViewPlaneNormal = imagePlaneNormal(
+          metaData.get('imagePlaneModule', referencedImageId)
         );
-
-        const colCosineVec = vec3.fromValues(
-          imageOrientationPatient[3],
-          imageOrientationPatient[4],
-          imageOrientationPatient[5]
-        );
-
-        annotationViewPlaneNormal = vec3.create() as Types.Point3;
-
-        vec3.cross(annotationViewPlaneNormal, rowCosineVec, colCosineVec);
       }
 
       if (!annotationViewPlaneNormal) return false;

@@ -3,6 +3,7 @@ import { toArray } from '../helpers';
 import {
   CONTOUR_RINGS_CODE,
   CONTROL_POINTS_CODE,
+  HOLE_CONTROLS_CODE,
   SPLINE_TYPE_CODE,
 } from './constants';
 const { valueTypes } = sr;
@@ -17,6 +18,7 @@ interface TID300PolylineInstance {
     ReferencedFrameOfReferenceUID?: string;
     splineType?: string;
     contourRings?: string;
+    holeControls?: string;
   };
   flattenPoints: (opts: {
     points: number[];
@@ -50,19 +52,27 @@ export default class ControlPointPolyline extends TID300Polyline {
         ).find((item) => item.ValueType === 'SCOORD3D');
         if (graphic) graphic.GraphicType = 'POLYGON';
       }
+      const observation = (code: typeof CONTOUR_RINGS_CODE, text: string) => ({
+        RelationshipType: valueTypes.RelationshipTypes.HAS_OBS_CONTEXT,
+        ValueType: 'TEXT',
+        ConceptNameCodeSequence: {
+          CodeValue: code.value,
+          CodingSchemeDesignator: code.schemeDesignator,
+          CodeMeaning: code.meaning,
+        },
+        TextValue: text,
+      });
+      const observations = [
+        observation(CONTOUR_RINGS_CODE, self.props.contourRings),
+      ];
+      if (self.props.holeControls)
+        observations.push(
+          observation(HOLE_CONTROLS_CODE, self.props.holeControls)
+        );
       contentEntries.splice(
         firstNumeric < 0 ? contentEntries.length : firstNumeric,
         0,
-        {
-          RelationshipType: valueTypes.RelationshipTypes.HAS_OBS_CONTEXT,
-          ValueType: 'TEXT',
-          ConceptNameCodeSequence: {
-            CodeValue: CONTOUR_RINGS_CODE.value,
-            CodingSchemeDesignator: CONTOUR_RINGS_CODE.schemeDesignator,
-            CodeMeaning: CONTOUR_RINGS_CODE.meaning,
-          },
-          TextValue: self.props.contourRings,
-        }
+        ...observations
       );
     }
     if (!controlPoints?.length) {

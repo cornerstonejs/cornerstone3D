@@ -6,6 +6,7 @@ import {
   utilities,
   type Types,
 } from '@cornerstonejs/core';
+import { imagePlaneNormal } from '@cornerstonejs/core/utilities/getImageDataMetadata';
 import { vec3 } from 'gl-matrix';
 import type { Annotation } from '../../../types/AnnotationTypes';
 import type { Segmentation } from '../../../types/SegmentationStateTypes';
@@ -14,12 +15,7 @@ import { combineCoplanarContours } from './combineCoplanarContours';
 import { registerAnnotation } from '../../annotationStore';
 import { getEntry } from '../../records';
 
-type Plane = {
-  frameOfReferenceUID?: string;
-  imagePositionPatient?: Types.Point3;
-  rowCosines?: Types.Point3;
-  columnCosines?: Types.Point3;
-};
+const log = utilities.logger.toolsLog.getLogger('importContourSets');
 
 /** Prepare the complete import while it can still fail without side effects.
  * Each contour gets its own reference, independently of the first viewport. */
@@ -27,7 +23,7 @@ export function prepareContourSets(mask: Segmentation): Annotation[] {
   const data = mask.representationData.Contour;
   if (!data || data.annotationUIDsMap?.size) return [];
 
-  const planes = new Map<string, Plane>();
+  const planes = new Map<string, Types.ImagePlaneModule>();
   function getPlane(id: string) {
     if (!id) return;
     if (!planes.has(id)) planes.set(id, metaData.get('imagePlaneModule', id));
@@ -67,41 +63,84 @@ export function prepareContourSets(mask: Segmentation): Annotation[] {
   mask.source = { ...mask.source, FrameOfReferenceUID: frame };
 
   if (!sets.length) return [];
-  // Build the list once. A named image always takes precedence over proximity.
-  const candidates = (data.referencedImageIds ?? [])
-    .map((id) => {
-      const plane = getPlane(id);
-      if (
-        !plane?.imagePositionPatient ||
-        (plane.frameOfReferenceUID && plane.frameOfReferenceUID !== frame)
-      )
-        return;
-      const normal =
-        plane.rowCosines &&
-        plane.columnCosines &&
-        vec3.cross(vec3.create(), plane.rowCosines, plane.columnCosines);
-      return { id, point: plane.imagePositionPatient, normal };
-    })
-    .filter(Boolean);
+  const groupOf = (id?: string) =>
+    utilities.getImageDimensionGroup(data.referencedImageIds, id);
+  const requestedGroup =
+    mask.source.dimensionGroupNumber ?? groupOf(mask.source.referencedImageId);
+  const candidates = new Map<
+    string,
+    {
+      normal: Types.Point3;
+      offset: number;
+      group?: number;
+    }
+  >();
+  for (const id of data.referencedImageIds ?? []) {
+    const plane = getPlane(id);
+    const normal = imagePlaneNormal(plane);
+    if (!normal || !plane?.imagePositionPatient) continue;
+    candidates.set(id, {
+      normal,
+      offset: vec3.dot(normal, plane.imagePositionPatient),
+      group: groupOf(id),
+    });
+  }
+
+  // Two images from different phases can occupy the very same plane.
+  // Ties are unresolved regardless of the order of the reference list.
   function closest(point: Types.Point3, normal: Types.Point3) {
     if (!normal) return;
     let imageId: string;
     let best = Infinity;
-    for (const candidate of candidates) {
+    for (const [id, candidate] of candidates) {
       if (
-        candidate.normal &&
-        Math.abs(vec3.dot(normal, candidate.normal)) < 1 - CONSTANTS.EPSILON
+        requestedGroup !== undefined &&
+        candidate.group !== undefined &&
+        candidate.group !== requestedGroup
       )
         continue;
+      if (Math.abs(vec3.dot(normal, candidate.normal)) < 1 - CONSTANTS.EPSILON)
+        continue;
       const distance = Math.abs(
-        vec3.dot(point, normal) - vec3.dot(candidate.point, normal)
+        vec3.dot(point, candidate.normal) - candidate.offset
       );
-      if (distance < best) {
-        imageId = candidate.id;
+      if (distance < best - CONSTANTS.EPSILON) {
+        imageId = id;
         best = distance;
+      } else if (Math.abs(distance - best) <= CONSTANTS.EPSILON) {
+        imageId = undefined;
       }
     }
     return imageId;
+  }
+
+  function verifyReference(id: string, points: Types.Point3[]) {
+    const named = candidates.get(id);
+    if (!named || points.length < 3) return id;
+    const contains = (plane: typeof named) =>
+      points.every(
+        (point) =>
+          Math.abs(vec3.dot(point, plane.normal) - plane.offset) <=
+          RT_PLANE_TOLERANCE_MM
+      );
+    if (contains(named)) return id;
+    // A nearest neighbour is not evidence against an explicit reference.
+    // Correct it only if *all* vertices fit exactly one same-phase plane.
+    let replacement: string;
+    for (const [candidateId, candidate] of candidates) {
+      if (candidate.group !== named.group || !contains(candidate)) continue;
+      if (replacement) {
+        replacement = undefined;
+        break;
+      }
+      replacement = candidateId;
+    }
+    log.warn(
+      replacement
+        ? 'Contour is outside its referenced image. Using the unique coplanar image in the same phase.'
+        : 'Contour is outside its referenced image. No unique same-phase replacement was found.'
+    );
+    return replacement ?? id;
   }
 
   const records: Annotation[] = [];
@@ -121,15 +160,12 @@ export function prepareContourSets(mask: Segmentation): Annotation[] {
       const parity = item.type === Enums.ContourType.CLOSEDPLANAR_XOR;
       // The explicit reference on a coplanar outer ring is more reliable
       // than a nearest-image guess for a small (possibly rounded) hole.
-      const referencedImageId =
-        item.referencedImageId ??
-        (parity ? undefined : closest(points[0], viewPlaneNormal));
-      const dimensionGroupNumber =
-        mask.source.dimensionGroupNumber ??
-        utilities.getImageDimensionGroup(
-          data.referencedImageIds,
-          referencedImageId
-        );
+      const referencedImageId = item.referencedImageId
+        ? verifyReference(item.referencedImageId, points)
+        : parity
+          ? undefined
+          : closest(points[0], viewPlaneNormal);
+      const dimensionGroupNumber = requestedGroup ?? groupOf(referencedImageId);
       if (encodings.has(segmentIndex) && encodings.get(segmentIndex) !== parity)
         throw new Error(
           'Cannot mix CLOSEDPLANAR_XOR with other contour types in the same ROI'
@@ -187,9 +223,7 @@ export function prepareContourSets(mask: Segmentation): Annotation[] {
             first.data.contour.polyline[0],
             first.metadata.viewPlaneNormal
           );
-        const group =
-          mask.source.dimensionGroupNumber ??
-          utilities.getImageDimensionGroup(data.referencedImageIds, id);
+        const group = requestedGroup ?? groupOf(id);
         for (const item of unnamed) {
           item.metadata.referencedImageId = id;
           item.metadata.dimensionGroupNumber = group;

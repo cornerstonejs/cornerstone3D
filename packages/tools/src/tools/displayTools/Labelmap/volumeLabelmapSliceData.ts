@@ -15,6 +15,7 @@ type ImageMapperSliceState = {
 };
 
 type SliceRenderingViewport = Types.IViewport & {
+  canvas?: HTMLCanvasElement;
   getResolvedView?: () =>
     | {
         toICamera?: () => Pick<

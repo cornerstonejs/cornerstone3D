@@ -424,7 +424,11 @@ export default class BrushStrategy {
       return;
     return Array.from(
       new Set<number>([
-        ...(segmentationVoxelManager.getArrayOfModifiedSlices() ?? []),
+        // The layer's voxel manager can span many strokes. The memo records
+        // just this stroke in the same spatial grid, including each drag step.
+        ...(
+          memo?.voxelManager ?? segmentationVoxelManager
+        ).getArrayOfModifiedSlices(),
         ...crossLayerModifiedSlices,
       ])
     );

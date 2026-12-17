@@ -13,7 +13,44 @@ import {
 import * as polySeg from '@cornerstonejs/polymorphic-segmentation';
 import { adaptersRT } from '@cornerstonejs/adapters';
 import { interpolate } from '@cornerstonejs/labelmap-interpolation';
-import { metaData, type Types as Core } from '@cornerstonejs/core';
+import {
+  metaData,
+  type Types as Core,
+  cornerstoneStreamingImageVolumeLoader,
+  cornerstoneStreamingDynamicImageVolumeLoader,
+  volumeLoader,
+} from '@cornerstonejs/core';
+
+volumeLoader.registerVolumeLoader(
+  'study3d',
+  cornerstoneStreamingImageVolumeLoader
+);
+volumeLoader.registerVolumeLoader(
+  'study4d',
+  cornerstoneStreamingDynamicImageVolumeLoader
+);
+// Apps also keep custom and built-in loaders in a single registry.
+type RegisteredLoader = Parameters<typeof volumeLoader.registerVolumeLoader>[1];
+declare const customVolumeLoader: Core.VolumeLoaderFn;
+const loaders: RegisteredLoader[] = [
+  customVolumeLoader,
+  cornerstoneStreamingImageVolumeLoader,
+  cornerstoneStreamingDynamicImageVolumeLoader,
+];
+loaders.forEach((loader, i) =>
+  volumeLoader.registerVolumeLoader(`study${i}`, loader)
+);
+declare const openLocalVolume: (id: string) => Promise<Core.IImageVolume>;
+volumeLoader.registerVolumeLoader('local', (id, options) => ({
+  promise: openLocalVolume(String(options?.id ?? id)),
+}));
+// @ts-expect-error Registration does not make imageIds optional.
+cornerstoneStreamingImageVolumeLoader('study3d:a');
+// @ts-expect-error A dynamic stream also requires imageIds.
+cornerstoneStreamingDynamicImageVolumeLoader('study4d:b', {});
+const invalidVolumeLoader = () => ({ promise: Promise.resolve('invalid') });
+// @ts-expect-error A loader must return a volume promise.
+volumeLoader.registerVolumeLoader('invalid', invalidVolumeLoader);
 
 declare const viewport: Core.IViewport;
 // @ts-expect-error A cutting viewport is required.

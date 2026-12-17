@@ -1,3 +1,4 @@
+import { imagePlaneNormal } from '@cornerstonejs/core/utilities/getImageDataMetadata';
 import { annotationEntry } from '../../stateManagement/records';
 import { filterFindings } from '../../display/evaluation';
 import type { Types, PlanarViewport } from '@cornerstonejs/core';
@@ -5,6 +6,7 @@ import {
   Enums,
   utilities as csUtils,
   displaySetRegistry,
+  metaData,
 } from '@cornerstonejs/core';
 
 import { onSlice } from './filterAnnotationsWithinSlice';
@@ -160,12 +162,20 @@ function createAnnotationViewableCheck(
       FrameOfReferenceUID,
       displaySetId,
       dimensionGroupNumber,
-      viewPlaneNormal,
       planeRestriction,
     } = metadata;
     const otherSeries = displaySetId
       ? !localSets.has(displaySetId)
       : Boolean(imageSets?.length);
+    // Older imported annotations sometimes only have the frame ID.
+    // Use the same frame metadata as the reconstructed slice check.
+    const viewPlaneNormal =
+      metadata.viewPlaneNormal ??
+      (otherSeries && metadata.referencedImageId && !planeRestriction
+        ? imagePlaneNormal(
+            metaData.get('imagePlaneModule', metadata.referencedImageId)
+          )
+        : undefined);
     // Scope has already admitted this series. A CT image ID and slice index
     // have no meaning on PET. Project only a known world plane or point,
     // using the actual distance to each adjacent image on irregular grids.
@@ -174,7 +184,9 @@ function createAnnotationViewableCheck(
       viewport.type === Enums.ViewportType.PLANAR &&
       FrameOfReferenceUID &&
       !data.segmentation &&
-      (viewPlaneNormal || planeRestriction || points?.length === 1);
+      (viewPlaneNormal ||
+        planeRestriction ||
+        (!metadata.referencedImageId && points?.length === 1));
     if (points?.length && (sharedPlane || !metadata.referencedImageId)) {
       const reference = sharedPlane
         ? {

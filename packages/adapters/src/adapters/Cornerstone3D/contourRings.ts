@@ -2,7 +2,15 @@ import { type Types, utilities } from '@cornerstonejs/core';
 import { utilities as toolUtilities } from '@cornerstonejs/tools';
 import { vec3 } from 'gl-matrix';
 
+import { scoordToWorld, toScoords } from '../helpers';
+
 type Ring = Types.Point3[];
+type Hole = {
+  polyline: Ring;
+  handles?: { points?: Ring };
+  spline?: { type: string };
+};
+type Coordinates = { referencedImageId?: string; is3DMeasurement: boolean };
 const { getNormal3 } = toolUtilities.math.polyline;
 
 /**
@@ -16,14 +24,29 @@ const { getNormal3 } = toolUtilities.math.polyline;
  * points and bridges. A negative count means we reversed that ring. This
  * distinguishes an editable hole from an ordinary retraced freehand stroke.
  */
-export function joinContourRings(outer: Ring, holes: { polyline: Ring }[]) {
+export function joinContourRings(
+  outer: Ring,
+  holes: Hole[],
+  coordinates: Coordinates
+) {
   const normal = getNormal3(outer);
   const path = [...outer, outer[0]];
   const counts = [outer.length];
-  for (const { polyline } of holes) {
+  const controls = [];
+  for (const { polyline, handles, spline } of holes) {
     // An incomplete ring has no interior. Bridging it would invalidate the
     // ring counts for every other hole on import.
     if (polyline.length < 3) continue;
+    // Store controls in the original editing order and the coordinate
+    // system of the primary graphic. Only valid rings get an entry.
+    const points = handles?.points?.length
+      ? toScoords(coordinates, handles.points).flatMap(({ x, y, z }) =>
+          coordinates.is3DMeasurement ? [x, y, z] : [x, y]
+        )
+      : undefined;
+    controls.push(
+      points || spline?.type ? { points, splineType: spline?.type } : null
+    );
     const reverse = vec3.dot(normal, getNormal3(polyline)) > 0;
     counts.push(reverse ? -polyline.length : polyline.length);
     const start = reverse ? polyline.length - 1 : 0;
@@ -33,7 +56,11 @@ export function joinContourRings(outer: Ring, holes: { polyline: Ring }[]) {
     path.push(polyline[start], outer[0]);
   }
   if (counts.length === 1) return;
-  return { path, contourRings: counts.join(' ') };
+  return {
+    path,
+    contourRings: counts.join(' '),
+    holeControls: controls.some(Boolean) ? JSON.stringify(controls) : undefined,
+  };
 }
 
 /** Only split a marked path if every closing point and return edge agrees. */
@@ -67,4 +94,41 @@ export function splitContourRings(path: Ring, text: unknown) {
   }
   if (start !== path.length) return;
   return { polyline: path.slice(0, outer), holes, closed: true };
+}
+
+/** Editing information is optional. A missing or malformed entry must
+ * never change the polygon, its area or the numbering of other holes. */
+export function restoreHoleControls(
+  holes: Hole[],
+  text: unknown,
+  referencedImageId?: string
+) {
+  if (typeof text !== 'string') return;
+  let controls: unknown;
+  try {
+    controls = JSON.parse(text);
+  } catch {
+    return;
+  }
+  if (!Array.isArray(controls) || controls.length !== holes.length) return;
+  const stride = referencedImageId ? 2 : 3;
+  controls.forEach((item, index) => {
+    if (!item) return;
+    const { points, splineType } = item;
+    if (
+      Array.isArray(points) &&
+      points.length &&
+      points.length % stride === 0 &&
+      points.every(Number.isFinite)
+    ) {
+      holes[index].handles = {
+        points: scoordToWorld(
+          { referencedImageId, is3DMeasurement: !referencedImageId },
+          { GraphicData: points }
+        ),
+      };
+    }
+    if (typeof splineType === 'string' && splineType)
+      holes[index].spline = { type: splineType };
+  });
 }

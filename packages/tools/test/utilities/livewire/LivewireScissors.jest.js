@@ -24,6 +24,22 @@ describe('LivewireScissors:', function () {
     expect(path[2]).toEqual([2, 0]);
   });
 
+  it('ignores pixels outside the image and keeps the current search', () => {
+    const scissors = new LivewireScissors(grayscaleGradient, width, height);
+    scissors.startSearch([0, 2]);
+    // A column outside the image can still alias a valid flattened index.
+    expect(scissors.findPathToPoint([-1, 3])).toEqual([]);
+    expect(scissors.findPathToPoint([width, 0])).toEqual([]);
+    expect(scissors.findPathToPoint([2, -10])).toEqual([]);
+    expect(scissors.findPathToPoint([0, height])).toEqual([]);
+    expect(scissors.findPathToPoint([NaN, 1])).toEqual([]);
+    expect(scissors.findPathToPoint([2, 0])).toEqual([
+      [0, 2],
+      [1, 1],
+      [2, 0],
+    ]);
+  });
+
   it('Should find central point for minNearby', () => {
     const scissors = new LivewireScissors(grayscaleGradient, width, height);
     const nearby = scissors.findMinNearby([4, 4], 3);

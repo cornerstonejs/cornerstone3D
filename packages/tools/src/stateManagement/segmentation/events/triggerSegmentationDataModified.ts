@@ -10,6 +10,8 @@ import { getDynamicLabelmapDimensionGroupForSegmentation } from '../labelmapMode
 /**
  * Trigger an event that a segmentation data has been modified
  * @param segmentationId - The Id of segmentation
+ * @param modifiedSlicesToUse - Zero-based spatial slices on the labelmap
+ * grid, in volume order for the affected dimension group.
  * @param options.voxelsUnchanged - the event announces a new view of the
  * segmentation and no voxel changed, so labelmap volumes skip re-reducing
  * @param options.dimensionGroupNumber - the dimension group of the change. The

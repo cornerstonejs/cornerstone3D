@@ -1,5 +1,7 @@
 import { cache, Enums as CoreEnums, utilities } from '@cornerstonejs/core';
 import { released } from './lifetime';
+import { resolveLabelmapForSegment } from '../stateManagement/segmentation/labelmapModel/normalizeLabelmapSegmentationData';
+import { hasAmbiguousLabelmapFrame } from '../stateManagement/segmentation/labelmapModel/labelmapImageIdMapping';
 import { getAddOns } from '../config';
 import type { Types } from '@cornerstonejs/core';
 import type { Annotation } from '../types/AnnotationTypes';
@@ -315,10 +317,11 @@ export function checkData(
   if (!entry) return refused('noTarget');
   if (action === 'lock') {
     if (protectedBy(entry, 'readOnly')) return refused('readOnly');
-    // A parent named in this batch is checked separately. The planner
-    // rejects conflicting choices before committing either direct lock.
+    // Repeating an existing lock does not grant access to its descendants.
+    // Only an explicit unlock in this same batch removes that restriction.
     for (let owner = entry.parent; owner; owner = owner.parent)
-      if (owner.locked && !stagedLocks?.has(owner)) return refused('locked');
+      if (owner.locked && stagedLocks?.get(owner) !== false)
+        return refused('locked');
     return allowed;
   }
   return checkWrite(
@@ -389,6 +392,11 @@ export function check(
     (action === 'addContour' && representation !== Representation.Contour)
   ) {
     return refused('representation');
+  }
+  if (action === 'paint' && source) {
+    const layer = resolveLabelmapForSegment(source, target.segmentIndex);
+    if (layer && !layer.volumeId && hasAmbiguousLabelmapFrame(layer, viewport))
+      return refused('representation');
   }
   return presentation(context, entry, representation);
 }

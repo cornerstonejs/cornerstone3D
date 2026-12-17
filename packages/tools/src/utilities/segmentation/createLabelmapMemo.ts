@@ -186,12 +186,14 @@ export function createRleMemo<T>(
  * storage - that is, it copies the RLE data and creates a reverse RLE map
  */
 function commitMemo() {
-  if (this.redoVoxelManager) {
+  if (this.redoVoxelManager || this.committed) {
     return !!this.committed;
   }
   const hasSteps = !!(this.priorSteps?.length || this.postSteps?.length);
   if (!this.voxelManager.modifiedSlices.size) {
-    if (!hasSteps) return false;
+    const cover = coverPendingVoxels(this.segmentationVoxelManager, this);
+    if (cover) (this.postSteps ??= []).push(cover);
+    if (!cover && !hasSteps) return false;
     return finish(this, new Set());
   }
   const { segmentationVoxelManager } = this;
@@ -220,8 +222,12 @@ function commitMemo() {
         indices.add(this.labelToSegmentIndex?.[label] ?? label);
     }
   });
-  if (!indices.size && !hasSteps) return false;
-  const cover = coverPendingVoxels(segmentationVoxelManager, redoVoxelManager);
+  const cover = coverPendingVoxels(
+    segmentationVoxelManager,
+    this,
+    redoVoxelManager
+  );
+  if (!indices.size && !hasSteps && !cover) return false;
   if (cover) (this.postSteps ??= []).push(cover);
   return finish(this, indices);
 }

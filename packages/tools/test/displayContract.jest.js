@@ -986,6 +986,25 @@ it('preflights the last lock, coalesces notifications and keeps pre-existing des
   }
 });
 
+it('protects a live imported collection and unloads only that report', () => {
+  const report = { collectionId: 'signed' };
+  expect(setReadOnly(report, true)).toBe(false);
+  expect(collections.get('signed')).toBeUndefined();
+  store.addAnnotation(record('a'), report);
+  addMask(report);
+  store.addAnnotation(record('local'));
+  const collection = collections.get('signed');
+  expect(collection.isReadOnly).toBe(false);
+  expect(setReadOnly(report, true)).toBe(true);
+  expect(collection.isReadOnly).toBe(true);
+  expect(store.removeAnnotation('a')).toBe(false);
+  expect(segmentation.removeSegmentation('liver')).toBe(false);
+  expect(unload(report)).toBe(true);
+  expect(annotation.get('a')).toBeUndefined();
+  expect(segmentation.get('liver')).toBeUndefined();
+  expect(annotation.get('local')).toBeDefined();
+});
+
 it('reports an omitted collection separately from a closed eye, including action checks', () => {
   store.addAnnotation(record('a'), { collectionId: 'reader' });
   left.configure({ collections: { reader: 'edit' } });
@@ -1306,4 +1325,26 @@ it('returns the active renderer color to the panel and rejects color inheritance
       .display.forViewport(axial)
       .getColor()
   ).toEqual([27, 66, 204, 128]);
+});
+
+it('repeating a locked parent cannot authorize a child lock in a batch', () => {
+  addMask();
+  const parent = segmentation.get('liver');
+  const child = parent.segment(2);
+  parent.lock();
+  history.clear();
+  for (const viewport of [undefined, axial]) {
+    expect(
+      batch(
+        () => {
+          parent.lock();
+          child.lock();
+        },
+        { viewport }
+      )
+    ).toMatchObject({ ok: false, reason: 'locked' });
+    expect(history.canUndo).toBe(false);
+  }
+  expect(parent.unlock()).toBe(true);
+  expect(child.isLocked).toBe(false);
 });

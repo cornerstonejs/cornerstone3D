@@ -30,7 +30,10 @@ import { ContourWindingDirection } from '../../types/ContourAnnotation';
 import { triggerAnnotationModified } from '../../stateManagement/annotation/helpers/state';
 import { triggerContourAnnotationCompleted } from '../../stateManagement/annotation/helpers/completeContour';
 
-import { LivewireScissors } from '../../utilities/livewire/LivewireScissors';
+import {
+  isLivewirePixel,
+  LivewireScissors,
+} from '../../utilities/livewire/LivewireScissors';
 import { LivewirePath } from '../../utilities/livewire/LiveWirePath';
 import { getViewportsWithToolToRender } from '../../utilities/viewportFilters';
 import ContourSegmentationBaseTool from '../base/ContourSegmentationBaseTool';
@@ -178,8 +181,6 @@ class LivewireContourTool extends ContourSegmentationBaseTool {
       return false;
     }
 
-    this.isDrawing = true;
-
     const viewportImageData = viewport.getImageData();
     const { imageData: vtkImageData } = viewportImageData;
     let worldToSlice: (point: Types.Point3) => Types.Point2;
@@ -222,7 +223,7 @@ class LivewireContourTool extends ContourSegmentationBaseTool {
           indexToSliceMatrix
         );
 
-        return [slicePoint[0], slicePoint[1]];
+        return [Math.round(slicePoint[0]), Math.round(slicePoint[1])];
       };
 
       sliceToWorld = (point: Types.Point2) => {
@@ -241,6 +242,16 @@ class LivewireContourTool extends ContourSegmentationBaseTool {
     } else {
       throw new Error('Viewport not supported');
     }
+    const startPos = worldToSlice(worldPos);
+    const nextPixel = nextPos && worldToSlice(nextPos);
+    if (
+      !isLivewirePixel(startPos, width, height) ||
+      (nextPixel && !isLivewirePixel(nextPixel, width, height))
+    ) {
+      return false;
+    }
+
+    this.isDrawing = true;
     scalarData = csUtils.convertToGrayscale(scalarData, width, height);
     let voiRange: Types.VOIRange;
     const sourceViewport: Types.IViewport = viewport;
@@ -256,8 +267,6 @@ class LivewireContourTool extends ContourSegmentationBaseTool {
           : undefined
       ) as Types.VOIRange;
     }
-    const startPos = worldToSlice(worldPos);
-
     this.scissors = LivewireScissors.createInstanceFromRawPixelData(
       scalarData as Float32Array,
       width,
@@ -271,7 +280,7 @@ class LivewireContourTool extends ContourSegmentationBaseTool {
         height,
         voiRange
       );
-      this.scissorsNext.startSearch(worldToSlice(nextPos));
+      this.scissorsNext.startSearch(nextPixel);
     }
 
     // Scissors always start at the startPos for both editing handles and
@@ -589,6 +598,12 @@ class LivewireContourTool extends ContourSegmentationBaseTool {
     const { element } = eventDetail;
     const { currentPoints } = eventDetail;
     const { canvas: canvasPos, world: worldPosOriginal } = currentPoints;
+    const slicePoint = worldToSlice(worldPosOriginal);
+    if (
+      !isLivewirePixel(slicePoint, this.scissors.width, this.scissors.height)
+    ) {
+      return;
+    }
     let worldPos = worldPosOriginal;
     const enabledElement = getEnabledElement(element);
     const { viewport } = enabledElement;
@@ -636,10 +651,7 @@ class LivewireContourTool extends ContourSegmentationBaseTool {
     // Snap the handles as they get created, but not during edit
     if (snapHandleNearby && !this.editData.closed) {
       const currentPath = new LivewirePath();
-      const snapPoint = this.scissors.findMinNearby(
-        worldToSlice(worldPosOriginal),
-        1
-      );
+      const snapPoint = this.scissors.findMinNearby(slicePoint, 1);
       const pathPoints = this.scissors.findPathToPoint(snapPoint);
       currentPath.addPoints(pathPoints);
       currentPath.prependPath(this.editData.confirmedPath);
@@ -709,13 +721,7 @@ class LivewireContourTool extends ContourSegmentationBaseTool {
     const { worldToSlice } = this.editData;
     const slicePoint: Types.Point2 = worldToSlice(worldPos);
 
-    // Check if the point is inside the bounding box
-    if (
-      slicePoint[0] < 0 ||
-      slicePoint[1] < 0 ||
-      slicePoint[0] >= imgWidth ||
-      slicePoint[1] >= imgHeight
-    ) {
+    if (!isLivewirePixel(slicePoint, imgWidth, imgHeight)) {
       return;
     }
 
@@ -835,13 +841,7 @@ class LivewireContourTool extends ContourSegmentationBaseTool {
       );
     }
     const slicePos = worldToSlice(worldPos);
-    if (
-      slicePos[0] < 0 ||
-      slicePos[0] >= scissors.width ||
-      slicePos[1] < 0 ||
-      slicePos[1] >= scissors.height
-    ) {
-      // Find path to point hangs if the position is outside the image data
+    if (!isLivewirePixel(slicePos, scissors.width, scissors.height)) {
       return;
     }
     handlePoints[handleIndex] = sliceToWorld(slicePos);

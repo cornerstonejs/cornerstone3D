@@ -20,6 +20,12 @@ export const CONTOUR_RINGS_CODE = {
   value: 'ContourRings',
 };
 
+export const HOLE_CONTROLS_CODE = {
+  schemeDesignator: CS3D_DESIGNATOR,
+  meaning: 'Contour Hole Editing Data',
+  value: 'HoleControls',
+};
+
 export const SPLINE_TYPE_CODE = {
   schemeDesignator: CS3D_DESIGNATOR,
   meaning: 'Spline Type',

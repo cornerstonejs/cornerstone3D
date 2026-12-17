@@ -12,6 +12,22 @@ const { isEqual } = utilities;
 const MAX_UINT32 = 4294967295;
 const TWO_THIRD_PI = 2 / (3 * Math.PI);
 
+/** @internal A column outside the image can alias a pixel in a different row. */
+export function isLivewirePixel(
+  [x, y]: Types.Point2,
+  width: number,
+  height: number
+) {
+  return (
+    Number.isInteger(x) &&
+    Number.isInteger(y) &&
+    x >= 0 &&
+    x < width &&
+    y >= 0 &&
+    y < height
+  );
+}
+
 /**
  * Scissors
  *
@@ -173,6 +189,14 @@ export class LivewireScissors {
       _getPointIndex: index,
       _getPointCoordinate: coord,
     } = this;
+    // An out-of-bounds typed array read gives undefined. It can never
+    // reach the end marker when following the path back to the start.
+    if (
+      !isLivewirePixel(targetPoint, this.width, this.height) ||
+      !isLivewirePixel(startPoint, this.width, this.height)
+    ) {
+      return [];
+    }
     const startPointIndex = index(startPoint[1], startPoint[0]);
     const targetPointIndex = index(targetPoint[1], targetPoint[0]);
     const {

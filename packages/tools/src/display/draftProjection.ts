@@ -14,12 +14,33 @@ export function draftPixels(pixels: Pixels) {
   return layers.get(pixels)?.logical ?? pixels;
 }
 
+// An eraser can cross pending foreground over committed background. The
+// voxel history has no write in that case. Keep just those intersections
+// until the stroke commits, so cancelling a gesture leaves the draft intact.
+const touched = new WeakMap<object, Set<number>>();
+
+export function pendingValue(pixels: Pixels, index: number) {
+  return layers.get(pixels)?.logical.getAtIndex(index);
+}
+
+export function touchPendingVoxel(memo: object, index: number) {
+  let indices = touched.get(memo);
+  if (!indices) touched.set(memo, (indices = new Set()));
+  indices.add(index);
+}
+
 /** A later committed stroke takes precedence over pending paint and erase.
  * Save only the intersections with existing previews, never a copy of the
  * pending mask. A rejected draft can be collected even while this edit
  * stays in history. Undo only re-exposes the strokes that were pending then. */
-export function coverPendingVoxels(pixels: Pixels, writes: Pixels) {
-  return layers.get(pixels)?.cover(writes);
+export function coverPendingVoxels(
+  pixels: Pixels,
+  memo: object,
+  writes?: Pixels
+) {
+  const extra = touched.get(memo);
+  touched.delete(memo);
+  if (extra || writes) return layers.get(pixels)?.cover(writes, extra);
 }
 
 function coverageStep(
@@ -178,13 +199,17 @@ class Layer {
     if (winner && !winner.draft.covered(index + winner.offset)) return winner;
   }
 
-  cover(writes: Pixels) {
+  cover(writes?: Pixels, extra?: Set<number>) {
     const covered = [];
     for (const { draft, offset } of this.sources) {
       const indices: number[] = [];
-      writes.forEach(({ index }) => {
+      const visit = (index: number) => {
         const i = index + offset;
         if (draft.changes.has(i) && !draft.covered(i)) indices.push(i);
+      };
+      extra?.forEach(visit);
+      writes?.forEach(({ index }) => {
+        if (!extra?.has(index)) visit(index);
       });
       if (indices.length) covered.push({ draft: new WeakRef(draft), indices });
     }
@@ -272,7 +297,12 @@ export class DraftProjection {
     for (const i of indices) {
       if (cover) this.manual.add(i);
       else this.manual.delete(i);
+      if (this.volume)
+        this.dirty.add(
+          this.frameIndex < 0 ? Math.floor(i / this.frameSize) : this.frameIndex
+        );
     }
+    this.invalidate?.();
   }
 
   above(other: DraftProjection) {
@@ -296,7 +326,8 @@ export class DraftProjection {
     readonly changes: ReadonlyMap<number, number> | MaskDelta,
     private readonly volume?: Types.IImageVolume,
     imageId?: string,
-    group?: number
+    group?: number,
+    private readonly invalidate?: () => void
   ) {
     const chosen = getDynamicLabelmapDimensionGroup(volume, group);
     this.imageIds = chosen?.imageIds ?? volume?.imageIds ?? [];

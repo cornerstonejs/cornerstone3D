@@ -267,8 +267,9 @@ type SegmentationDataModifiedEventDetail = {
   skippedVoxelCount?: number;
   /** unique id of the segmentationData */
   segmentationId: string;
-  /** array of slice indices in a labelmap which have been modified */
-  // TODO: This is labelmap-specific and needs to be a labelmap-specific event
+  /** Changed zero-based spatial slices in the edited labelmap grid for this
+   * operation, in volume order. Input images may have arrived in another
+   * order. An omitted list requires refreshing the whole affected layer. */
   modifiedSlicesToUse?: number[];
   /**
    * The segment index being modified as a primary action - other segments

@@ -59,7 +59,11 @@ function makePlanarViewport(opts: {
   blendMode?: number;
   slabThickness?: number;
   sliceIndex?: number;
-  resolvedCamera?: { viewPlaneNormal: number[]; viewUp: number[] };
+  resolvedCamera?: {
+    viewPlaneNormal: number[];
+    viewUp: number[];
+    focalPoint?: number[];
+  };
 }) {
   const layer = opts.layer ?? GPU_VOLUME_SLICE;
   return {
@@ -199,6 +203,23 @@ describe('getVolumeViewportLabelmapImageMapperState', () => {
     const state = getVolumeViewportLabelmapImageMapperState(viewport as never);
     expect(state.supported).toBe(false);
     expect(state.key).toBe('unsupported:camera');
+  });
+
+  it('uses plane depth within a source slice and ignores in-plane panning', () => {
+    const key = (focalPoint: number[]) =>
+      getVolumeViewportLabelmapImageMapperState(
+        makePlanarViewport({
+          layer: CPU_SLICE_ON_GPU,
+          sliceIndex: 7,
+          resolvedCamera: {
+            viewPlaneNormal: [0, 0.6, 0.8],
+            viewUp: [0, 0.8, -0.6],
+            focalPoint,
+          },
+        }) as never
+      ).key;
+    expect(key([0, 0, 7.5])).not.toBe(key([0, 0, 7.3]));
+    expect(key([0, 0, 7.5])).toBe(key([20, 4, 4.5]));
   });
 
   it('keeps the planar key when the view turns in its own plane', () => {
