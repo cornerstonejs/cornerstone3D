@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { releasePlan } from './release-mode.mjs';
-import { isEntryPoint } from './workspace-packages.mjs';
+import { isEntryPoint, publicationPlan } from './workspace-packages.mjs';
 
 test('runs a release script only as the entry point, including on early Node 24', () => {
   const filename = process.argv[1];
@@ -123,5 +123,43 @@ test('missing tags, inconsistent manifests and registry errors stop the release'
       throw new Error('registry unavailable');
     }),
     /registry unavailable/
+  );
+});
+
+test('publish a new runtime dependency before its consumer and required peers first', () => {
+  const addon = '@cornerstonejs/polymorphic-segmentation';
+  const plan = publicationPlan([
+    {
+      name: addon,
+      manifest: {
+        dependencies: { [wasm]: version, comlink: '4.4.2' },
+        peerDependencies: { [core]: version },
+      },
+    },
+    { name: core, manifest: { devDependencies: { [addon]: version } } },
+    {
+      name: wasm,
+      manifest: {
+        peerDependencies: { [addon]: version },
+        peerDependenciesMeta: { [addon]: { optional: true } },
+      },
+    },
+  ]);
+  assert.deepEqual(
+    plan.map(({ entry }) => entry.name),
+    [core, wasm, addon]
+  );
+  assert.deepEqual(plan[2].requires, [wasm, core]);
+});
+
+test('detect a release cycle before publishing any package', () => {
+  assert.throws(
+    () =>
+      publicationPlan([
+        { name: 'standalone', manifest: {} },
+        { name: core, manifest: { dependencies: { [wasm]: version } } },
+        { name: wasm, manifest: { dependencies: { [core]: version } } },
+      ]),
+    /Cyclic release dependencies/
   );
 });

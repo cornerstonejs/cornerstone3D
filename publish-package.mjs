@@ -2,6 +2,7 @@ import { execa } from 'execa';
 import {
   getPublishablePackages,
   isPublished,
+  publicationPlan,
 } from './scripts/workspace-packages.mjs';
 
 // Publishes each package that npm does not already hold at its current version.
@@ -28,15 +29,24 @@ async function run() {
   const packages = await getPublishablePackages();
   const published = [];
   const skipped = [];
-  const failures = [];
+  const failures = new Map();
 
-  for (const entry of packages) {
+  for (const { entry, requires } of publicationPlan(packages)) {
     const { name, dir, manifest } = entry;
     const { version } = manifest;
 
     if (await isPublished(name, version)) {
       console.log(`Skipping ${name}@${version}: the registry holds it already`);
       skipped.push(`${name}@${version}`);
+      continue;
+    }
+
+    const blocked = requires.filter((dependency) => failures.has(dependency));
+    if (blocked.length) {
+      console.error(
+        `Cannot publish ${name}@${version} until npm has ${blocked.join(', ')}`
+      );
+      failures.set(name, `${name}@${version}`);
       continue;
     }
 
@@ -56,19 +66,19 @@ async function run() {
         `Failed to publish ${name}@${version}:`,
         error.shortMessage ?? error
       );
-      failures.push(`${name}@${version}`);
+      failures.set(name, `${name}@${version}`);
     }
   }
 
   console.log(`Published: ${published.length ? published.join(', ') : 'none'}`);
   console.log(`Skipped: ${skipped.length ? skipped.join(', ') : 'none'}`);
 
-  if (failures.length) {
+  if (failures.size) {
     console.error(
-      `::error::${failures.length} packages failed to publish. ` +
+      `::error::${failures.size} packages failed to publish. ` +
         'Start a new manual run on the same branch to recover missing packages from the release tag. Retrying the old run keeps its original commit.'
     );
-    throw new Error(`Failed to publish: ${failures.join(', ')}`);
+    throw new Error(`Failed to publish: ${[...failures.values()].join(', ')}`);
   }
 
   console.log('Finished');

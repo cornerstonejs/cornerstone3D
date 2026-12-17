@@ -52,13 +52,50 @@ export function isPublishable(entry) {
 }
 
 /**
- * The packages that go to npm. The order is alphabetical, because the registry
- * does not resolve dependencies when it accepts a package.
+ * The packages that go to npm, in directory order.
  */
 export async function getPublishablePackages() {
   const packages = await getAllPackages();
 
   return packages.filter(isPublishable);
+}
+
+/**
+ * Resolve pinned workspace dependencies before the first write to npm.
+ * For example, the PolySeg add-on needs the WASM package at the same version.
+ * Dev dependencies and optional peers do not prevent installation.
+ */
+export function publicationPlan(packages) {
+  const pending = new Set(packages.map(({ name }) => name));
+  const remaining = packages.map((entry) => {
+    const { dependencies, peerDependencies, peerDependenciesMeta } =
+      entry.manifest;
+    const requires = Object.keys({
+      ...dependencies,
+      ...peerDependencies,
+    }).filter(
+      (name) =>
+        pending.has(name) &&
+        (dependencies?.[name] || !peerDependenciesMeta?.[name]?.optional)
+    );
+    return { entry, requires };
+  });
+
+  const plan = [];
+  while (remaining.length) {
+    const next = remaining.findIndex(({ requires }) =>
+      requires.every((name) => !pending.has(name))
+    );
+    if (next < 0) {
+      throw new Error(
+        `Cyclic release dependencies among ${[...pending].join(', ')}`
+      );
+    }
+    const [item] = remaining.splice(next, 1);
+    pending.delete(item.entry.name);
+    plan.push(item);
+  }
+  return plan;
 }
 
 /**
