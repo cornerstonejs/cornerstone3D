@@ -46,7 +46,7 @@ starts streaming frames. Each decoded frame updates the relevant slices.
 
 The dynamic loader splits the images into dimension groups. A planar or
 3D viewport can select a group independently. See
-[the dimension group of a dynamic volume](../../migration-guides/6x/2-rendering-changes.md#the-dimension-group-of-a-dynamic-volume).
+[the dimension group of a dynamic volume](../../migration-guides/6x/for-agents/2-rendering-changes.md#the-dimension-group-of-a-dynamic-volume).
 
 ## Register Volume Loaders
 

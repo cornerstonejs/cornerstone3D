@@ -6,6 +6,11 @@ summary: Choose which findings appear, keep two phases independent and edit a se
 
 # Annotations, segmentations and viewport display
 
+Review the [codemod report](./index.md#read-the-report) before changing
+scope or edit targets. The [PET/CT comparison](../for-humans/3-display.md)
+and [mask editing example](../for-humans/4-editing.md) show the choices
+that affect readers. Use the sections below to implement them.
+
 A typical viewer needs no collection or scope setup. Register data once.
 Cornerstone chooses compatible viewports as their contents change.
 

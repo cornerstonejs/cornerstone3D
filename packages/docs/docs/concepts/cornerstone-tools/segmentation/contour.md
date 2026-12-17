@@ -52,12 +52,15 @@ segmentation.addSegmentations([
 
 // A contour source displays automatically. Set a preference only when
 // switching this pane from another representation.
-segmentation.get(segmentationId)?.display.forViewport(viewport).setRepresentation('Contour');
+segmentation
+  .get(segmentationId)
+  ?.display.forViewport(viewport)
+  .setRepresentation('Contour');
 ```
 
 Each segmentation contour has a view reference. The segmentation scope checks
 its phase independently so contours can be added to the same segment
-on different phases. See [scopes](../../../migration-guides/6x/6-display-layer.md#choose-what-travels-between-panes).
+on different phases. See [scopes](../../../migration-guides/6x/for-agents/6-display-layer.md#choose-what-travels-between-panes).
 
 ## Contours on a viewport of another plane
 

@@ -2,7 +2,7 @@
 
 Rewrites the data calls of the legacy viewports to display sets. Step 3 of
 the
-[upgrade](https://www.cornerstonejs.org/docs/migration-guides/6x/upgrade-step-by-step#step-3-the-data).
+[upgrade](https://www.cornerstonejs.org/docs/migration-guides/6x/for-agents/upgrade-step-by-step#step-3-the-data).
 
 ## Usage
 

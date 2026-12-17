@@ -20,23 +20,28 @@ the cached pixels.
 import { volumeLoader } from '@cornerstonejs/core';
 import { context, segmentation, Enums } from '@cornerstonejs/tools';
 
-const labelmap = volumeLoader.createAndCacheDerivedLabelmapVolume(sourceVolumeId, {
-  volumeId: 'liver-pixels',
-});
+const labelmap = volumeLoader.createAndCacheDerivedLabelmapVolume(
+  sourceVolumeId,
+  {
+    volumeId: 'liver-pixels',
+  }
+);
 
-segmentation.addSegmentations([{
-  segmentationId: 'liver',
-  label: 'Liver',
-  segments: {
-    1: { label: 'Organ', color: [165, 110, 200] },
-    2: { label: 'Lesion', color: [33, 194, 162] },
+segmentation.addSegmentations([
+  {
+    segmentationId: 'liver',
+    label: 'Liver',
+    segments: {
+      1: { label: 'Organ', color: [165, 110, 200] },
+      2: { label: 'Lesion', color: [33, 194, 162] },
+    },
+    activeSegmentIndex: 2,
+    representation: {
+      type: Enums.SegmentationRepresentations.Labelmap,
+      data: { volumeId: labelmap.volumeId },
+    },
   },
-  activeSegmentIndex: 2,
-  representation: {
-    type: Enums.SegmentationRepresentations.Labelmap,
-    data: { volumeId: labelmap.volumeId },
-  },
-}]);
+]);
 ```
 
 For an image labelmap, pass `{ imageIds: labelmapImageIds, referencedImageIds: sourceImageIds }`
@@ -50,9 +55,14 @@ Omit `collectionId` to use `default`.
 
 ```ts
 const stored = segmentation.state.getSegmentation('liver');
-const index = segmentation.addSegment('liver', { label: 'Second lesion' }, {
-  viewport, recordHistory: true,
-});
+const index = segmentation.addSegment(
+  'liver',
+  { label: 'Second lesion' },
+  {
+    viewport,
+    recordHistory: true,
+  }
+);
 if (index !== false) {
   segmentation.updateSegment(
     { segmentationId: 'liver', segmentIndex: index },
@@ -65,7 +75,7 @@ if (index !== false) {
 Use commands for changes to stored data. A segment index identifies a row
 within a segmentation. Overlapping segments can use separate layers and
 different stored label values. Use
-[editSegmentMask](../../../migration-guides/6x/6-display-layer.md#preview-without-changing-stored-pixels)
+[editSegmentMask](../../../migration-guides/6x/for-agents/6-display-layer.md#preview-without-changing-stored-pixels)
 to compute a mask from the current segment. A preview stays out of committed
 pixels and [exports](./saving.md) until the user accepts it.
 
@@ -79,7 +89,9 @@ installed, request a surface.
 ```ts
 const view = context.forViewport(volumeViewport3D);
 const target = { segmentationId: 'liver' };
-const surface = segmentation.get(target.segmentationId)?.display.forViewport(volumeViewport3D);
+const surface = segmentation
+  .get(target.segmentationId)
+  ?.display.forViewport(volumeViewport3D);
 surface?.setRepresentation('Surface');
 const row = view.inspect(target);
 if (!row?.visible) console.log(row?.reason);
@@ -91,4 +103,4 @@ Check `segmentation.removeSegmentation('liver')` before dropping a row.
 Protection on a segment can block the deletion. For teardown, use
 `unload({ segmentationId: 'liver' })` to release it from all panes.
 See [styles and colors](./config.md) and
-[display scopes](../../../migration-guides/6x/6-display-layer.md).
+[display scopes](../../../migration-guides/6x/for-agents/6-display-layer.md).

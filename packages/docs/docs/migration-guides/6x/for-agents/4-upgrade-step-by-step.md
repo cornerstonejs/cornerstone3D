@@ -6,7 +6,7 @@ summary: Work through each 5.x viewer feature after the automated migration and 
 
 # Step-by-step checklist
 
-Start with the [agent guide](./for-agents.md) to run the eight codemods.
+Start with the [agent guide](./index.md) to run the eight codemods.
 The twelve checks below group the remaining work by feature. Repeat the
 relevant checks for each screen. Use the [5.x API map](./3-api-map.md)
 for exact replacements and [rendering changes](./2-rendering-changes.md)
@@ -17,7 +17,7 @@ for visual differences.
 ### Versions
 
 - Go to the latest 5.x first, and finish the
-  [5.x migration guides](../5x/index.md). This page starts from there.
+  [5.x migration guides](../../5x/index.md). This page starts from there.
 - All `@cornerstonejs` packages carry one version number. Upgrade them
   together.
 
@@ -112,11 +112,11 @@ smallest to start with.
 
 ### The codemod
 
-The [migration index](./index.md#run-the-codemods) lists the full sequence.
+The [migration index](../index.md#run-the-codemods) lists the full sequence.
 Install `@cornerstonejs/codemods` in the application, then use the same
 `cornerstone-migrate` executable for the dry run and the actual edits.
 Keep the package lock and both reports. Follow the
-[agent guide](./for-agents.md#preview-all-eight-codemods) for the commands
+[agent guide](./index.md#preview-all-eight-codemods) for the commands
 and [migrate a viewer](./7-display-migration.md) for a worked example.
 
 It reads `.ts`, `.tsx` and JavaScript files. It changes code only where the
@@ -1389,7 +1389,7 @@ change an answer in a way that has one right fix. The row gives it.
 
 ## Report the result
 
-Follow the [agent instructions](./for-agents.md#verify-the-viewer) to
+Follow the [agent instructions](./index.md#verify-the-viewer) to
 verify each screen. Check the [API map](./3-api-map.md) for changed
 defaults and distinguish deprecated names from removed calls. Do not use
 private imports, casts or tests for removed members to keep a legacy path

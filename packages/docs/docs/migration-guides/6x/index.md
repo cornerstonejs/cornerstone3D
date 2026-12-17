@@ -1,54 +1,58 @@
 ---
 id: index
 title: Upgrade from 5.x to 6.0
-summary: Choose the illustrated overview or the agent instructions. Preview and run the eight Cornerstone3D codemods in order.
+summary: Compare the 5.x and 6.0 APIs or migrate an application with the eight codemods.
 ---
 
 # Upgrade from 5.x to 6.0
 
-- **[For humans](./for-humans.md)** · See how one viewport handles acquired and
-  reconstructed images, how PET/CT and 4D use less texture memory, and
-  which findings appear together. Explore mask editing and mobile checks.
-- **[For agents](./for-agents.md)** · Run the migration, resolve the report
-  and verify a viewer. You can also give a coding agent the
-  [plain Markdown guide](pathname:///docs/llm/migration-guides/6x/for-agents.md).
+## Choose a guide
+
+- **[For humans](./for-humans/index.md)** — Follow a CT study from its first
+  image to a PET/CT comparison. See the **5.x and 6.0 code** for changing
+  planes, comparing phases, sharing measurements and editing a mask.
+- **[For agents](./for-agents/index.md)** — Preview and apply the codemods,
+  resolve the report, then check the viewer against 5.x. Give a coding agent
+  the [plain Markdown instructions](pathname:///docs/llm/migration-guides/6x/for-agents/index.md).
 
 ## Run the codemods
 
-Run **one command for all eight steps**. Start at the root of your 5.x
-application with a clean working tree. Replace `src` with the folder or
-folders that contain your viewer code. The first command installs and pins
-the newest available 6.0 migration tool. The second previews its edits and
-leaves your source files untouched.
+Run the workflow once for all eight steps. Start in the 5.x application
+root with a clean working tree. Replace `src` with the directories that
+contain the viewer code. The first command installs the tool. The second
+writes a proposed patch and a report, leaving your sources untouched.
 
 ```sh
 npm install --save-dev --save-exact '@cornerstonejs/codemods@~6.0.0-0'
 ./node_modules/.bin/cornerstone-migrate --dry-run --json preview.json --diff preview.patch src
 ```
 
-Read `preview.patch` and the `review` and `manual` entries in
-`preview.json`. Once you have checked those decisions, apply the same steps
-with the same installed tool.
+Keep the lockfile to reuse the resolved version. If your app targets a
+specific 6.0 release, replace `~6.0.0-0` with that exact version.
+
+Read `preview.patch` and the `review` and `manual` entries in `preview.json`.
+For example, the tool can change a viewport type to `PLANAR`. Your app
+still decides whether a saved layout opens on the acquired plane or an
+axial reconstruction. Apply the same workflow after checking the proposal.
 
 ```sh
 ./node_modules/.bin/cornerstone-migrate --json applied.json --diff applied.patch src
 ```
 
-**An applied patch is only part of the upgrade.** Finish the
-[manual changes and viewer checks](./for-agents.md#verify-the-viewer)
-before shipping. The codemods edit source code. You still need to upgrade
-the Cornerstone packages your app uses.
+Upgrade your Cornerstone runtime packages together, finish the manual
+changes and [verify the viewer](./for-agents/index.md#verify-the-viewer).
 
 ## What runs, in order
 
-1. `settings` removes obsolete rendering switches.
-2. `viewport-types` maps stack and orthographic inputs to a planar viewport.
-3. `classes-and-types` updates class checks and TypeScript types.
-4. `events` migrates event names and payload types.
-5. `display-sets` converts supported data loading calls to registered display sets.
-6. `viewport-members` migrates calls that control the view and image appearance.
-7. `tools` updates tool imports and reports removed tools.
-8. `api-names` updates remaining names and flags display and editing decisions.
+1. `settings` removes obsolete switches and translates CPU settings.
+2. `viewport-types` maps stack and orthographic inputs to `PLANAR`.
+3. `classes-and-types` updates class names and TypeScript types.
+4. `events` updates event names and types and flags listeners to review.
+5. `display-sets` converts supported data loading calls to registrations and mounts.
+6. `viewport-members` updates calls for navigation, framing and image appearance.
+7. `tools` moves supported imports and reports removed helpers.
+8. `api-names` handles remaining names and flags display and editing decisions.
 
-The [agent instructions](./for-agents.md) explain how to read the report.
-Use the [5.x API map](./3-api-map.md) to look up a single call.
+The [codemod coverage guide](./for-agents/3-api-map.md#what-the-codemods-handle)
+shows which forms the tool can change. The API map below it is a reference
+for individual calls. Start with the report and look up the calls you need.

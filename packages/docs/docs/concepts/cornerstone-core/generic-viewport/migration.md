@@ -371,13 +371,15 @@ if (!mask) throw new Error('Unknown segmentation');
 const local = mask.display.forViewport(viewport);
 local.setRepresentation('Labelmap');
 local.setStyle({ fillAlpha: 0.3 }, 'Labelmap');
-context.forViewport(viewport).configure({ activeSegmentationId: segmentationId });
+context
+  .forViewport(viewport)
+  .configure({ activeSegmentationId: segmentationId });
 ```
 
 Remove any `useSliceRendering` setting. Cornerstone chooses the overlay
 rendering path. Hide with `local.setVisible(false)` and return to the
 shared eye with `local.resetVisibility()`. To remove an item from a
-presentation, use [scope exclusions](../../../migration-guides/6x/6-display-layer.md).
+presentation, use [scope exclusions](../../../migration-guides/6x/for-agents/6-display-layer.md).
 
 ## Recommended Migration Order
 

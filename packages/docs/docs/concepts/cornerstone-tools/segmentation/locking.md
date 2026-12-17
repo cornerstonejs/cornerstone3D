@@ -31,7 +31,7 @@ setReadOnly({ segmentationId }, false);
 A protected segmentation protects its segments and their contours.
 Removing a read-only restriction keeps the user's own locks. To prevent
 gestures only in one pane, use `view.configure({ editing: false })`.
-See [editing and undo](../../../migration-guides/6x/6-display-layer.md#keep-editing-simple).
+See [editing and undo](../../../migration-guides/6x/for-agents/6-display-layer.md#keep-editing-simple).
 
 ## Locked segments stop the brush
 

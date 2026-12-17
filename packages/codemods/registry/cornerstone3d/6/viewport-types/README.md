@@ -2,7 +2,7 @@
 
 Rewrites the viewport types that Cornerstone3D 6.0 removes or renames. Step 1
 of the
-[upgrade](https://www.cornerstonejs.org/docs/migration-guides/6x/upgrade-step-by-step#step-1-the-viewport-types).
+[upgrade](https://www.cornerstonejs.org/docs/migration-guides/6x/for-agents/upgrade-step-by-step#step-1-the-viewport-types).
 
 ## Usage
 

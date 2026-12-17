@@ -6,7 +6,9 @@ summary: Check imports, counts, panel actions, protected data, contour holes, ke
 
 # Migrate a viewer from 5.x
 
-Start with the [complete codemod workflow](./index.md#run-the-codemods).
+Start with the [complete codemod workflow](../index.md#run-the-codemods).
+Use the [API map](./3-api-map.md#what-the-codemods-handle) for individual
+calls and this page to check the resulting workflows.
 Run the viewer with a study that has two related series, an imported report
 and an editable segmentation. Compare the result with 5.x before accepting
 the migration. A successful build can still leave a panel empty or an

@@ -33,7 +33,7 @@ for (const { target, representation } of rows) {
 }
 ```
 
-See [the display guide](../../../migration-guides/6x/6-display-layer.md)
+See [the display guide](../../../migration-guides/6x/for-agents/6-display-layer.md)
 for phase comparisons, panels and preview handling.
 
 <DocCardList items={useCurrentSidebarCategory().items}/>

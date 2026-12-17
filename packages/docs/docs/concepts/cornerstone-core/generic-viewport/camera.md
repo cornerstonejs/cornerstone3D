@@ -203,5 +203,5 @@ compatibility adapters. 6.0 removed the adapters and that API. Viewports expose
 Code that needs an `ICamera`-compatible shape reads
 `viewport.getResolvedView()?.toICamera()`. It is for reading only: a write goes
 through the view state or `viewportProjection`. The
-[6.0 migration guide](../../../migration-guides/6x/3-api-map.md) gives the call
+[6.0 migration guide](../../../migration-guides/6x/for-agents/3-api-map.md) gives the call
 that replaces each legacy camera member.

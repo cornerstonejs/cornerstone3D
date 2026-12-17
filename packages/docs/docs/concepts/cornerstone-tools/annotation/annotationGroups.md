@@ -30,7 +30,10 @@ const managed = new Set([...bookmarks, ...teaching]);
 function showList(chosen: Set<string>) {
   return batch(() => {
     for (const uid of managed) {
-      annotation.get(uid)?.display.forViewport(viewport).setVisible(chosen.has(uid));
+      annotation
+        .get(uid)
+        ?.display.forViewport(viewport)
+        .setVisible(chosen.has(uid));
     }
   }).ok;
 }
@@ -42,5 +45,5 @@ A `Set` preserves insertion order. Find the next entry by that order and
 skip UIDs that are no longer stored. Release each local visibility override
 with `item.display.forViewport(viewport).resetVisibility()` when the control is removed.
 
-The [display guide](../../../migration-guides/6x/6-display-layer.md) covers
+The [display guide](../../../migration-guides/6x/for-agents/6-display-layer.md) covers
 multiple editable collections, `drawTo` and filtering by phase.

@@ -7,7 +7,25 @@ import ts from 'typescript';
 const files = new Map();
 let examples = 0;
 
-const guides = [
+const migrationDir = resolve('packages/docs/docs/migration-guides/6x');
+// Provide only the values each page assumes the viewer has already created.
+const humanInputs = {
+  'for-humans/index.md': 'declare const viewport: Pane;',
+  'for-humans/1-viewports.md': `
+    declare const engine: import('@cornerstonejs/core').RenderingEngine;
+    declare const leftElement: HTMLDivElement, rightElement: HTMLDivElement;
+    declare const imageIds: string[];
+    declare function showSlice(index: number): void;
+  `,
+  'for-humans/2-rendering.md': `
+    declare const fusion: Pane, other: Pane, left: Pane, right: Pane;
+    declare const petDisplaySetId: string;
+  `,
+  'for-humans/3-display.md':
+    'declare const petViewport: Pane, ctViewport: Pane;',
+  'for-humans/4-editing.md': 'declare const left: Pane, right: Pane;',
+};
+const agentGuides = [
   '5-two-viewport-example.md',
   '6-display-layer.md',
   '7-display-migration.md',
@@ -30,26 +48,42 @@ const concepts = [
 ];
 
 const coreConcepts = ['volumeLoader'];
-for (const name of [...guides, ...concepts, ...coreConcepts]) {
+for (const name of [
+  ...Object.keys(humanInputs),
+  ...agentGuides,
+  ...concepts,
+  ...coreConcepts,
+]) {
   const section = coreConcepts.includes(name)
     ? 'cornerstone-core'
     : 'cornerstone-tools';
-  const path = guides.includes(name)
-    ? resolve('packages/docs/docs/migration-guides/6x', name)
-    : resolve('packages/docs/docs/concepts', section, name + '.md');
+  const human = Object.hasOwn(humanInputs, name);
+  const path = human
+    ? resolve(migrationDir, name)
+    : agentGuides.includes(name)
+      ? resolve(migrationDir, 'for-agents', name)
+      : resolve('packages/docs/docs/concepts', section, name + '.md');
   let inExample = false;
   const start = examples;
   const code = readFileSync(path, 'utf8')
     .split(/\r?\n/)
     .map((line) => {
       if (line.startsWith('```')) {
-        inExample = line.trim() === '```ts';
+        // Each human guide pairs 5.x and 6.0. Compile only the current API.
+        inExample =
+          line.trim() === '```ts' || line.trim() === '```ts title="6.0"';
         if (inExample) examples++;
         return '';
       }
       return inExample ? line : '';
     });
   if (examples === start) throw new Error('No TypeScript examples in ' + path);
+  if (human) {
+    code.push(
+      "export {}; type Pane = import('@cornerstonejs/core').PlanarViewport;",
+      humanInputs[name]
+    );
+  }
   if (name === '5-two-viewport-example.md') {
     code.push(`
   import type { Types } from '@cornerstonejs/core';

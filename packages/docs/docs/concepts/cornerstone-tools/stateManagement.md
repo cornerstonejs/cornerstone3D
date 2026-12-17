@@ -42,4 +42,4 @@ delete a record, use `annotation.state.removeAnnotation(annotationUID)`
 and check the result. A lock can prevent removal.
 
 See [annotation state](./annotation/state.md), [segmentation state](./segmentation/state.md)
-and [viewport display](../../migration-guides/6x/6-display-layer.md).
+and [viewport display](../../migration-guides/6x/for-agents/6-display-layer.md).

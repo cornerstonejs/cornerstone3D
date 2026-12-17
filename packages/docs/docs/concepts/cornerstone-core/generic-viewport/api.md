@@ -270,7 +270,11 @@ labelmap volume. Compatible panes can display the same data. Selecting a
 segmentation for editing is an explicit step.
 
 ```ts
-import { context, segmentation, Enums as ToolEnums } from '@cornerstonejs/tools';
+import {
+  context,
+  segmentation,
+  Enums as ToolEnums,
+} from '@cornerstonejs/tools';
 
 const segmentationId = 'liver';
 segmentation.addSegmentations([
@@ -286,13 +290,15 @@ segmentation.addSegmentations([
 const liver = segmentation.get(segmentationId);
 if (!liver) throw new Error('Could not register mask');
 liver.display.forViewport(viewport).setStyle({ fillAlpha: 0.3 }, 'Labelmap');
-context.forViewport(viewport).configure({ activeSegmentationId: segmentationId });
+context
+  .forViewport(viewport)
+  .configure({ activeSegmentationId: segmentationId });
 ```
 
 Tools chooses how to draw the mask for the current view. The brush maps
 the pointer to world coordinates and edits the mask on its own grid.
 Changing the image texture, orientation or slab depth preserves the edit
-target. See [segmentation display and editing](../../../migration-guides/6x/6-display-layer.md).
+target. See [segmentation display and editing](../../../migration-guides/6x/for-agents/6-display-layer.md).
 
 ## View References
 

@@ -71,7 +71,7 @@ guarantee that every call site or effect of a rewrite is covered.
 - `cornerstone3d-6-manual`: a site that the codemod did not change. The rule
   says what it is, for example `setVolumes: the input has callback` or
   `ViewportType.PERSPECTIVE`. Look up the name in
-  [Every legacy call and what replaces it](https://www.cornerstonejs.org/docs/migration-guides/6x/api-map).
+  [Every legacy call and what replaces it](https://www.cornerstonejs.org/docs/migration-guides/6x/for-agents/api-map).
 - `cornerstone3d-6-review`: a site that the codemod rewrote where the guide
   lists a decision, for example a `STACK_NEW_IMAGE` listener that now hears
   `NEW_IMAGE` for the slices of a volume too, or an `ORTHOGRAPHIC` viewport

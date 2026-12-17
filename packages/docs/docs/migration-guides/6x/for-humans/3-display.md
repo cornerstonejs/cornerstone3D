@@ -1,0 +1,114 @@
+---
+id: display
+title: Measurements and masks
+summary: Decide where a CT measurement appears, hide one segment on PET and keep hidden records in an export.
+---
+
+# Measurements and masks
+
+A reader draws a length on CT. You have CT, PET and fusion panes open
+at the same location and phase. A segmentation also covers the lesion.
+Which panes should show each finding?
+
+## Where a measurement appears
+
+In a typical 5.x volume viewer the length could appear on all three
+panes because they share a frame of reference and the measurement lies
+on the displayed slice. In 6.0 a measurement that identifies its CT
+source appears on CT and fusion by default. Fusion contains the CT
+display set. The PET-only pane does not.
+
+![CT and fusion show the CT length and the mask. PET alone shows only the mask.](./diagrams/scope.svg)
+
+**Scope** determines which findings belong in a viewport. Annotations
+such as lengths and standalone ROIs normally follow their source display
+set. Segmentations, including contours and surfaces, can cross series.
+Both respect the dimension group when the data identifies one.
+
+If you want the 5.x PET/CT behavior, relax the source rule for the PET
+pane and keep the phase check.
+
+```ts title="6.0"
+import { annotation, context, segmentation } from '@cornerstonejs/tools';
+
+const pet = context.forViewport(petViewport);
+pet.configure({
+  scope: { annotation: { dimensionGroup: 'same' } },
+});
+```
+
+The frame of reference and slice still have to match. A measurement
+tied only to a specific image still requires that image. [Try sharing measurements across phases](pathname:///live-examples/viewportDisplay.html).
+
+## Hide one segment in one pane
+
+The kidney is segment 1 of `organs`. The reader wants to hide just that
+segment on PET while keeping it visible on CT. In 5.x the visibility
+and color functions each needed the viewport and the segment IDs.
+
+```ts title="5.x"
+import { annotation, segmentation } from '@cornerstonejs/tools';
+
+const kidneyColor = segmentation.config.color.getSegmentIndexColor(
+  petViewport.id,
+  'organs',
+  1
+);
+segmentation.config.visibility.setSegmentIndexVisibility(
+  petViewport.id,
+  { segmentationId: 'organs' },
+  1,
+  false
+);
+```
+
+In 6.0 get the segment once. Its `display` holds the shared presentation.
+`forViewport` gives you the presentation in one pane. The same object
+can tell the legend which color the reader sees and close the eye.
+
+```ts title="6.0"
+const kidney = segmentation.get('organs')?.segment(1);
+if (!kidney) throw new Error('Missing kidney segment');
+
+const onPet = kidney.display.forViewport(petViewport);
+const kidneyColor = onPet.getColor();
+onPet.setVisible(false);
+```
+
+Use `onPet.resetVisibility()` to follow the shared eye again. Calling
+`onPet.setVisible(true)` would instead leave a local choice in place.
+The eye never adds a finding that the scope excludes.
+
+## Export everything the reader measured
+
+In 5.x passing an element to `getAnnotations` selected the frame of
+reference. The result could include lengths that were hidden or on
+other slices.
+
+```ts title="5.x"
+const lengths = annotation.state.getAnnotations('Length', ctViewport.element);
+```
+
+In 6.0 ask the store explicitly for the export. Ask the viewport for
+its panel rows. Hiding a measurement can change a row's visibility
+without changing the export.
+
+```ts title="6.0"
+const lengths = annotation.state.getAnnotations({
+  toolName: 'Length',
+  FrameOfReferenceUID: ctViewport.getFrameOfReferenceUID(),
+});
+
+const rows = context.forViewport(ctViewport).list('annotation');
+```
+
+`rows` contains eligible annotations of all tools in that viewport.
+Use `row.visible` for visibility or `row.wouldDraw` for the current
+slice. An export that filters on either can lose findings.
+
+The [codemod report](../for-agents/index.md#read-the-report) flags calls
+where it cannot tell whether a panel needs eligible items or an export
+needs stored data. Test both with a hidden length and another on a
+different slice.
+
+Next, [edit one mask from multiple views](./4-editing.md).

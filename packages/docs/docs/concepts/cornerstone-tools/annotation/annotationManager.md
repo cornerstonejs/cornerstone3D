@@ -40,5 +40,5 @@ and per-tool dictionaries into records with the correct metadata and
 collection IDs. Use `state.addAnnotations` for an import, or `restore` to
 replace a known selection. Keep application indexes and
 [ordered lists](./annotationGroups.md) outside the store. Use
-[scope keys](../../../migration-guides/6x/6-display-layer.md#add-application-rules)
+[scope keys](../../../migration-guides/6x/for-agents/6-display-layer.md#add-application-rules)
 to customize which records belong in a viewport.

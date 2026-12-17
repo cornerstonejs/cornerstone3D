@@ -1,10 +1,14 @@
 ---
 id: rendering-changes
 title: Rendering changes
-summary: What a 6.0 viewport draws and answers differently from 5.x - texture selection, the render plan, the CPU picture, orientation, slabs, appearance, events, labelmap fill, image defaults, and the whole slide, ECG, 3D and video viewports
+summary: Verify image rendering, appearance, volume sampling, events and viewport queries after the automated edits.
 ---
 
 # Rendering changes
+
+The [codemods](./3-api-map.md#what-the-codemods-handle) can update
+settings and appearance calls. Check the resulting pixels, the selected
+layer and the phase in each pane. [Compare the 5.x and 6.0 controls](../for-humans/2-rendering.md).
 
 Use this reference to check 6.0 against the same scenes in your 5.x
 application. The generic viewports available as an option in 5.x are the
@@ -76,7 +80,7 @@ See [the render plan](#the-render-plan).
 
 ### What the memory examples measure
 
-The [illustrated overview](./for-humans.md#petct-and-4d-memory)
+The [illustrated overview](../for-humans/2-rendering.md#petct-and-4d-memory)
 compares 5.29.8 volume viewports with 6.0 planar viewports in `'auto'`
 mode on the same synthetic inputs. We tracked WebGL texture allocations,
 updates and deletions in Chrome 159 with SwiftShader on macOS. Each pane
@@ -305,7 +309,7 @@ leave the canvas. Against the legacy volume viewport:
 The slices of a view of a volume lie on one grid along the view normal: the
 scroll, the snap, the reported index, `getNumberOfSlices()`, the default
 slice, a view reference and the cut of a surface all use it. The
-[volume slice navigation specification](../../specs/core/volume-slice-navigation/implementation.md)
+[volume slice navigation specification](../../../specs/core/volume-slice-navigation/implementation.md)
 defines it. In short, with `n` the view normal and `min` and `max` the
 smallest and the largest projection of the centres of the corner voxels:
 
@@ -1546,7 +1550,7 @@ casts under strict TypeScript. In 5.x, a variable or property typed
 the type or use `ReturnType<typeof volumeLoader.registerUnknownVolumeLoader>`.
 Check for a previous loader and supply image IDs before delegating to it.
 Both built-ins require them. See
-[Store or call a previous fallback](../../concepts/cornerstone-core/volumeLoader.md#store-or-call-a-previous-fallback)
+[Store or call a previous fallback](../../../concepts/cornerstone-core/volumeLoader.md#store-or-call-a-previous-fallback)
 and [Open a dynamic volume](pathname:///live-examples/genericDynamicVolume.html).
 
 In 5.19.0, a volume viewport included its dimension group in the view
@@ -1640,7 +1644,7 @@ A 4D labelmap still follows the dimension group of the volume
 dimension group of its own shows the image of its dimension group under the
 labelmap of the dimension group of the volume, and the brush paints that
 labelmap. The labelmap of a 4D series otherwise follows the dimension group
-as the [5.x migration notes](../5x/1-migration-notes.md) describe for
+as the [5.x migration notes](../../5x/1-migration-notes.md) describe for
 labelmaps of a 4D series. Read its stack viewport as a planar viewport in
 stack mode, and its volume viewport as a planar viewport in volume mode: an
 edit in stack mode first selects the dimension group of the image on

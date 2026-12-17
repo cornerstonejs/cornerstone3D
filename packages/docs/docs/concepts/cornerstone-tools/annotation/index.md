@@ -27,7 +27,7 @@ for (const { target } of rows) {
 ```
 
 Read [annotation state](./state.md) to import data and
-[the display guide](../../../migration-guides/6x/6-display-layer.md)
+[the display guide](../../../migration-guides/6x/for-agents/6-display-layer.md)
 to compare readers, display sets and phases.
 
 To store annotations as a DICOM SR, use `MeasurementReport.generateReport` of

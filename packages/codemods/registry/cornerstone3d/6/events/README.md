@@ -2,7 +2,7 @@
 
 Rewrites the events that Cornerstone3D 6.0 removes and that have one event in
 their place. Step 9 of the
-[upgrade](https://www.cornerstonejs.org/docs/migration-guides/6x/upgrade-step-by-step#step-9-events).
+[upgrade](https://www.cornerstonejs.org/docs/migration-guides/6x/for-agents/upgrade-step-by-step#step-9-events).
 
 ## Usage
 

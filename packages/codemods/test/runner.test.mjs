@@ -40,7 +40,18 @@ test('the migration index and agent guide run the full workflow in order', () =>
     import.meta.url
   );
 
-  for (const page of ['index.md', 'for-agents.md']) {
+  const map = read(new URL('for-agents/3-api-map.md', guide));
+  const coverage = map
+    .split(/^##+ /m)
+    .find((section) => section.startsWith('What the codemods handle\n'));
+  assert.ok(coverage, 'The API map must introduce the codemods');
+  assert.deepEqual(
+    Array.from(coverage.matchAll(/^\|\s*`([\w-]+)`\s*\|/gm), (m) => m[1]),
+    steps,
+    'The API map must explain each step in execution order'
+  );
+
+  for (const page of ['index.md', 'for-agents/index.md']) {
     const text = read(new URL(page, guide));
     const listed = Array.from(
       text.matchAll(/^\d+\. `([\w-]+)`/gm),

@@ -8,7 +8,7 @@ const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const repoRoot = resolve(packageRoot, '../..');
 const apiMap = join(
   repoRoot,
-  'packages/docs/docs/migration-guides/6x/3-api-map.md'
+  'packages/docs/docs/migration-guides/6x/for-agents/3-api-map.md'
 );
 const registry = join(packageRoot, 'registry/cornerstone3d/6');
 
@@ -223,7 +223,7 @@ if (options.help) {
   console.log(`Usage: node scripts/check-api-map.mjs
 
 Reads the names that 6.0 removes or replaces from the tables of
-packages/docs/docs/migration-guides/6x/3-api-map.md (the code of the Legacy
+packages/docs/docs/migration-guides/6x/for-agents/3-api-map.md (the code of the Legacy
 cell of each Replaced or Removed row that is not Private) and checks that a
 step of registry/cornerstone3d/6 names each of them as a rule does. A name
 that no step can reach is listed in UNREACHABLE of this script, with the
@@ -233,7 +233,7 @@ reason. Fails when a name is in neither place.`);
 
 const source = stepSources();
 const entries = removedNames(readFileSync(apiMap, 'utf8'));
-// One name can occur in the viewport, tools and beta migration tables.
+// One name can occur in more than one table.
 // Use distinct names for all three totals.
 const names = [
   ...new Map(entries.map((entry) => [entry.code, entry])).values(),

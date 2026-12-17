@@ -6,9 +6,14 @@ summary: Replace 5.x viewport classes and compatibility adapters. Register a dis
 
 # Migrating viewports
 
+The [codemods](./3-api-map.md#what-the-codemods-handle) handle common
+viewport inputs and loading calls. Use this page to review the generated
+display set IDs, the owner of each registration and the initial plane.
+[Compare the two-pane code](../for-humans/1-viewports.md).
+
 Cornerstone3D 5.x offered a legacy API and an opt-in generic viewport API.
 Some applications used `rendering.useGenericViewport` to try the generic
-implementation through [compatibility adapters](../5x/2-generic-viewport.md).
+implementation through [compatibility adapters](../../5x/2-generic-viewport.md).
 
 In 6.0, use `PlanarViewport` for both acquired images and reconstructions.
 Remove the compatibility switch and the old adapters. Volume rendering,
@@ -291,7 +296,7 @@ these calls fires `DISPLAY_SETS_CHANGED` once when it commits, see
 [Events and image loading of a planar viewport](./2-rendering-changes.md#events-and-image-loading-of-a-planar-viewport).
 
 The pages under
-[Viewport Architecture](../../concepts/cornerstone-core/generic-viewport/migration.md)
+[Viewport Architecture](../../../concepts/cornerstone-core/generic-viewport/migration.md)
 show these with code before and after.
 
 ### What one viewport wants is said on its mount

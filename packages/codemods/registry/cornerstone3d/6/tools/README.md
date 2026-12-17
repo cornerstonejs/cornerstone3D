@@ -2,7 +2,7 @@
 
 Moves the modules of `@cornerstonejs/tools` that 6.0 renames, and reports the
 names of the tools that 6.0 removes. Step 11 of the
-[upgrade](https://www.cornerstonejs.org/docs/migration-guides/6x/upgrade-step-by-step#step-11-tools-and-synchronizers).
+[upgrade](https://www.cornerstonejs.org/docs/migration-guides/6x/for-agents/upgrade-step-by-step#step-11-tools-and-synchronizers).
 
 ## Usage
 

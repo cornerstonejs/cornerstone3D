@@ -37,9 +37,12 @@ Before enabling the brush, check the intended target in the current pane.
 
 ```ts
 const target = { segmentationId: 'liver', segmentIndex: 2 };
-segmentation.segmentIndex.setActiveSegmentIndex(target.segmentationId, target.segmentIndex);
+segmentation.segmentIndex.setActiveSegmentIndex(
+  target.segmentationId,
+  target.segmentIndex
+);
 const result = left.check('paint', target);
 if (!result.allowed) console.log(result.reason);
 ```
 
-See [choosing scopes and phases](../../../migration-guides/6x/6-display-layer.md).
+See [choosing scopes and phases](../../../migration-guides/6x/for-agents/6-display-layer.md).

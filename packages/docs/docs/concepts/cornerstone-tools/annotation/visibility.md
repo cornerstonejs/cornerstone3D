@@ -29,7 +29,9 @@ individual eyes. To update a list on a change, subscribe to the view.
 
 ```ts
 function refresh() {
-  for (const { target, eye, visible, wouldDraw, reason } of view.list('annotation')) {
+  for (const { target, eye, visible, wouldDraw, reason } of view.list(
+    'annotation'
+  )) {
     console.log(target.annotationUID, eye, visible, wouldDraw, reason);
   }
 }
@@ -41,4 +43,4 @@ unsubscribe();
 
 An absent row can still be stored. Use `view.inspect(target)` to check
 its scope and collection. If the UID has been removed the result is
-`undefined`. See [scope and panel queries](../../../migration-guides/6x/6-display-layer.md).
+`undefined`. See [scope and panel queries](../../../migration-guides/6x/for-agents/6-display-layer.md).

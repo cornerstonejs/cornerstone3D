@@ -2,7 +2,7 @@
 
 Rewrites the members of the legacy viewports that have a fixed 6.0 call, and
 reports the others. Steps 4 to 8 and 10 of the
-[upgrade](https://www.cornerstonejs.org/docs/migration-guides/6x/upgrade-step-by-step#step-4-the-look-of-the-data).
+[upgrade](https://www.cornerstonejs.org/docs/migration-guides/6x/for-agents/upgrade-step-by-step#step-4-the-look-of-the-data).
 
 ## Usage
 

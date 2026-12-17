@@ -1,5 +1,5 @@
 ---
-id: for-agents
+id: index
 title: For agents
 summary: Run all eight codemods on a 5.x application, resolve review and manual entries, and check the result against the original viewer.
 ---
@@ -8,7 +8,7 @@ summary: Run all eight codemods on a 5.x application, resolve review and manual 
 
 Upgrade one Cornerstone3D 5.x application to 6.0. Preserve its workflows,
 including stored measurements, segmentation edits and exports. Use the
-[illustrated overview](./for-humans.md) to discuss any changes to those workflows.
+[illustrated overview](../for-humans/index.md) to discuss any changes to those workflows.
 
 ## Record a 5.x baseline
 
@@ -25,9 +25,10 @@ including stored measurements, segmentation edits and exports. Use the
 ## Preview all eight codemods
 
 Run these commands in the application root. They use npm. Keep the existing
-package manager and lockfile if the project uses another one. The range
-selects an available 6.0 build and `--save-exact` pins the result. If the
-project has chosen an exact 6.0 version, use that version instead.
+package manager if the project uses another one. The range selects an
+available 6.0 build. Keep the lockfile to repeat that exact run. npm can
+keep the range in `package.json` even with `--save-exact`. If the project
+has chosen an exact 6.0 version, substitute it for `~6.0.0-0`.
 
 ```sh
 npm install --save-dev --save-exact '@cornerstonejs/codemods@~6.0.0-0'
@@ -47,9 +48,25 @@ the complete workflow in this order.
 7. `tools`
 8. `api-names`
 
-These are step names inside **one package**. The [index](./index.md#what-runs-in-order)
-explains what each step does. The [detailed checklist](./4-upgrade-step-by-step.md)
-organizes manual work by viewer feature.
+These are step names inside **one package**. The [index](../index.md#what-runs-in-order)
+explains the order. The [coverage table](./3-api-map.md#what-the-codemods-handle)
+shows what each step can change and what to verify. Use the API map to
+answer questions from the report. Do not apply each row as another edit.
+
+## Choose the reference for the task
+
+- [Upgrade checklist](./4-upgrade-step-by-step.md) — Work through the
+  features the application uses, including its direct dependencies.
+- [Viewport migration](./1-next-viewports-only.md) — Check ownership of
+  display sets, mount options, saved layouts and event listeners.
+- [Rendering changes](./2-rendering-changes.md) — Compare the same plane,
+  window, projection and phase before accepting a visual difference.
+- [Display and editing](./6-display-layer.md) — Choose scope, eye, style,
+  selection, locks and preview behavior.
+- [Two-viewport example](./5-two-viewport-example.md) — Check local
+  visibility and edit targets independently in two panes.
+- [Viewer integration](./7-display-migration.md) — Trace panels, imports,
+  exports, conversions and cleanup through the new API.
 
 ## Read the report
 

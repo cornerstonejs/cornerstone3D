@@ -606,8 +606,8 @@ operation.
   application groups concurrent readings. Test both shared and phase-specific
   masks, preview accept and reject, and removal followed by reload.
 
-The [display guide](https://www.cornerstonejs.org/docs/migration-guides/6x/viewport-display)
-gives complete examples. The [tools API map](https://www.cornerstonejs.org/docs/migration-guides/6x/api-map#display-measurement-and-segmentation-apis)
+The [display guide](https://www.cornerstonejs.org/docs/migration-guides/6x/for-agents/viewport-display)
+gives complete examples. The [tools API map](https://www.cornerstonejs.org/docs/migration-guides/6x/for-agents/api-map#display-measurement-and-segmentation-apis)
 lists removed names, including the old deep imports.
 
 ## Reported

@@ -6,11 +6,62 @@ summary: Find a 5.x viewport, tool, annotation or segmentation API and its repla
 
 # 5.x API map
 
-Search for the call in your 5.x application. Use the first tables for
-legacy viewports and the [generic viewport tables](#generic-viewport-apis)
-if you opted in to that API in 5.x. For annotation and segmentation
-changes, go to [display and editing](#display-measurement-and-segmentation-apis).
-See the [agent guide](./for-agents.md) to run the full migration.
+> **Run the [eight codemods](./index.md#preview-all-eight-codemods) first.**
+> This map explains the replacements. Use it to check the proposed patch
+> and resolve specific report entries. A row marked **Replaced** describes
+> an API change. Whether the tool can edit it depends on the call site.
+
+## What the codemods handle
+
+The runner applies these steps in order. A single step can rewrite one
+form of a call and leave another form for you. Check both `preview.patch`
+and `preview.json`.
+
+| Step                | Examples of automatic edits                                                                          | What to check or finish                                                                                        |
+| ------------------- | ---------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `settings`          | Remove `useGenericViewport` from a recognized configuration and translate `useCPURendering`.         | Check initialization and CPU fallback. Resolve calls to `getUseGenericViewport()` by hand.                     |
+| `viewport-types`    | Replace `STACK` and `ORTHOGRAPHIC` in viewport inputs with `PLANAR`.                                 | Check the initial plane. Decide what a branch comparing the old types was trying to determine.                 |
+| `classes-and-types` | Replace `Types.IStackViewport` with `PlanarViewport` and update its import.                          | Replace obsolete `instanceof StackViewport` branches. Check casts that could refer to 3D.                      |
+| `events`            | Rename `STACK_NEW_IMAGE` and `VOLUME_NEW_IMAGE` to `NEW_IMAGE` and migrate recognized event types.   | Check for duplicate listeners and verify `detail.sliceIndex`. Choose a new trigger for a removed scroll event. |
+| `display-sets`      | Turn a supported `await viewport.setStack(imageIds)` into registration and `setDisplaySets`.         | Share IDs across consumers, release registrations and handle calls that were never awaited.                    |
+| `viewport-members`  | Convert `resetCamera()` and a simple `setProperties({ voiRange })` on a recognized viewport.         | Confirm the layer in fusion. Check framing and separate mixed navigation and appearance settings.              |
+| `tools`             | Move named `viewportSupportsImageSlices` imports from the old capabilities module to core utilities. | Resolve dynamic imports and replace removed stack compatibility checks.                                        |
+| `api-names`         | Rewrite a count by frame to a query with `.length` and migrate supported segmentation registrations. | Check which panes should show a mask. Choose how to query, hide, protect and unload records.                   |
+
+### Read the three outcomes
+
+These examples come from the same 5.x viewer. Each outcome needs a
+different response.
+
+- **Rewritten** — For a known Cornerstone viewport the tool can prove
+  that `viewport.getFrameOfReferenceUID()` selects stored records. Check
+  the count in the patch. Some steps put edits only in the patch.
+
+  ```diff
+  -annotation.state.getNumberOfAnnotations('Length', viewport.getFrameOfReferenceUID())
+  +annotation.state.getAnnotations({
+  +  toolName: 'Length',
+  +  FrameOfReferenceUID: viewport.getFrameOfReferenceUID()
+  +}).length
+  ```
+
+- **Review** — A simple `addSegmentationRepresentations` call can become
+  a representation choice on one viewport. Check the [other compatible
+  panes](./5-two-viewport-example.md) too. They can now show the registered mask.
+- **Manual** — `getAnnotations('Length', element)` could feed an export
+  or a viewport panel. Use a [store query](./7-display-migration.md#count-and-export-the-stored-records)
+  for the former and [viewport rows](./6-display-layer.md#build-a-panel-from-the-same-decisions-as-the-renderer)
+  for the latter.
+
+The [report guide](./index.md#read-the-report) explains line numbers and
+metrics. A clean report cannot check saved configuration, server data or
+runtime behavior. Check the viewer against the [5.x baseline](./index.md#verify-the-viewer).
+
+## Find a call
+
+Search for the 5.x name. Start with [viewport members](#members-of-every-legacy-viewport),
+[events](#events), [generic viewport APIs](#generic-viewport-apis) or
+[display and editing](#display-measurement-and-segmentation-apis).
 
 ## How to read a row
 
@@ -561,7 +612,7 @@ class.
 
 The 5.x generic viewports were opt-in. Applications that enabled them
 should check the additional names below. The `api-names` step runs at the
-end of the [full codemod sequence](./index.md#what-runs-in-order). It
+end of the [full codemod sequence](../index.md#what-runs-in-order). It
 reports references that require application-specific decisions.
 
 ### Display set names
@@ -623,7 +674,7 @@ Both `volumeLoader.registerVolumeLoader` and
 loaders directly. To store the previous fallback, infer its type or replace
 the 5.x `Types.VolumeLoaderFn` annotation with
 `ReturnType<typeof volumeLoader.registerUnknownVolumeLoader>`. See
-[how to delegate safely](../../concepts/cornerstone-core/volumeLoader.md#store-or-call-a-previous-fallback).
+[how to delegate safely](../../../concepts/cornerstone-core/volumeLoader.md#store-or-call-a-previous-fallback).
 
 The [orientation of the mount](./1-next-viewports-only.md#a-volume-id-names-a-volume-the-orientation-of-the-mount-chooses)
 determines which plane to draw. A `volumeId` identifies the data. A planar

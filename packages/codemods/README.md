@@ -101,7 +101,7 @@ pnpm run validate:api-map
 
 `scripts/check-api-map.mjs` reads the code of the Legacy cell of each
 `Replaced` or `Removed` row of
-`packages/docs/docs/migration-guides/6x/3-api-map.md` that is not Private,
+`packages/docs/docs/migration-guides/6x/for-agents/3-api-map.md` that is not Private,
 and checks that a step names it as a rule does (in quotes, as the key of a
 table, in a regular expression of names or at the end of a module path). A
 name that no step can reach, such as a member that 6.0 keeps as a deprecated
@@ -228,7 +228,7 @@ type error and every report entry), `diff.patch` and the logs of the type
 checks (`before.tsc.log`, `after.tsc.log`) into the measure folder
 (`--work`). `--skip-typecheck` leaves the type checks out.
 
-See [the 5.29.5 and OHIF checks](../docs/docs/migration-guides/6x/4-upgrade-step-by-step.md#what-to-expect-from-an-automated-run)
+See [the 5.29.5 and OHIF checks](../docs/docs/migration-guides/6x/for-agents/4-upgrade-step-by-step.md#what-to-expect-from-an-automated-run)
 for the exact inputs, commands and downstream diagnostics. An error count
 cannot detect a change in runtime behavior.
 
