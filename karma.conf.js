@@ -361,6 +361,9 @@ module.exports = function (config) {
             'packages/metadata/src/index'
           ),
           '@cornerstonejs/utils': path.resolve('packages/utils/src/index'),
+          '@cornerstonejs/polyseg-wasm': path.resolve(
+            'packages/polyseg-wasm/src'
+          ),
         },
       },
     },
