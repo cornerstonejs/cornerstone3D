@@ -1,10 +1,24 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
+// createImage pulls in the web worker manager at module load time, and
+// xhrRequest is replaced so wadors getPixelData can be fed a canned response.
+jest.mock('../imageLoader/createImage', () => ({
+  __esModule: true,
+  default: jest.fn(),
+}));
+jest.mock('../imageLoader/internal/index', () => ({
+  __esModule: true,
+  xhrRequest: jest.fn(),
+}));
+
 import { Enums } from '@cornerstonejs/core';
 import extractMultipart, {
   findBoundary,
   findContentType,
   uint8ArrayToString,
 } from '../imageLoader/wadors/extractMultipart';
+import getPixelData from '../imageLoader/wadors/getPixelData';
+import { getTransferSyntaxForContentType } from '../imageLoader/wadors/loadImage';
+import { xhrRequest } from '../imageLoader/internal/index';
 
 const { ImageQualityStatus } = Enums;
 
@@ -62,6 +76,26 @@ describe('extractMultipart', () => {
     it('returns undefined when no Content-Type header is present', () => {
       const headers = ['--theBoundary123', 'Content-Length: 42'];
       expect(findContentType(headers)).toBeUndefined();
+    });
+
+    it('matches the header name case-insensitively', () => {
+      // Header field names are case-insensitive (RFC 2045 / RFC 7230), so a
+      // server may send the part header as content-type or CONTENT-TYPE.
+      expect(
+        findContentType([
+          '--theBoundary123',
+          'content-type: image/jpeg; transfer-syntax=1.2.840.10008.1.2.4.50',
+        ])
+      ).toBe('image/jpeg; transfer-syntax=1.2.840.10008.1.2.4.50');
+      expect(
+        findContentType(['--theBoundary123', 'CONTENT-TYPE: image/jls'])
+      ).toBe('image/jls');
+    });
+
+    it('does not match a longer header name that starts with content-type', () => {
+      expect(
+        findContentType(['--theBoundary123', 'Content-Typex: image/jls'])
+      ).toBeUndefined();
     });
   });
 
@@ -312,5 +346,50 @@ describe('extractMultipart', () => {
         extractMultipart('multipart/related', buffer, { isPartial: true })
       ).not.toThrow();
     });
+  });
+
+  describe('wadors getPixelData with a lower case part header', () => {
+    const boundary = '--theBoundary123';
+    const jpegBaseline = '1.2.840.10008.1.2.4.50';
+
+    function respondWith(partHeaderName: string) {
+      const body = new Uint8Array([0xff, 0xd8, 0xff, 0xd9]);
+      const response = concatBytes(
+        strToBytes(
+          `${boundary}\r\n${partHeaderName}: image/jpeg; transfer-syntax=${jpegBaseline}\r\n\r\n`
+        ),
+        body,
+        strToBytes(`\r\n${boundary}--`)
+      );
+      const promise: any = Promise.resolve(toArrayBuffer(response));
+      promise.xhr = {
+        getResponseHeader: () =>
+          `multipart/related; type="image/jpeg"; boundary=${boundary.slice(2)}`,
+      };
+      (xhrRequest as jest.Mock).mockReturnValue(promise);
+      return body;
+    }
+
+    it.each(['Content-Type', 'content-type'])(
+      'reads the transfer syntax from a "%s" part header',
+      async (partHeaderName) => {
+        const body = respondWith(partHeaderName);
+
+        const result: any = await getPixelData(
+          'https://server/frames/1',
+          'wadors:https://server/frames/1',
+          'multipart/related; type="image/jpeg"',
+          {}
+        );
+
+        // loadImage decodes the frame with this transfer syntax.
+        expect(getTransferSyntaxForContentType(result.contentType)).toBe(
+          jpegBaseline
+        );
+        expect(Array.from(new Uint8Array(result.pixelData))).toEqual(
+          Array.from(body)
+        );
+      }
+    );
   });
 });
