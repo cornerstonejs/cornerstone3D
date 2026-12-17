@@ -3,6 +3,8 @@ import {
   bracketKey,
   declarationNodeOf,
   isStableBinding,
+  isWrite,
+  referencesOf,
   unwrap,
 } from '../lib.ts';
 import { importOf, pathOf, report } from '../rules.ts';
@@ -90,10 +92,45 @@ function toolInstance(node: Node, depth = 0): boolean {
   );
 }
 
+// This is a review hint only. Keep the const-only rule for transformations.
+// Follow a let through direct assignments in the same block. A conditional
+// write or a write inside a callback makes the receiver ambiguous.
+function letValue(use: Node): Node | undefined {
+  const name = declarationNodeOf(use);
+  const holder = name?.parent();
+  const statement = holder?.parent();
+  if (
+    holder?.kind() !== 'variable_declarator' ||
+    holder.field('name')?.id() !== name.id() ||
+    statement?.children()[0]?.text() !== 'let'
+  )
+    return;
+  let value = holder.field('value') ?? undefined;
+  const offset = use.range().start.index;
+  const block = statement.parent();
+  for (const ref of referencesOf(name).filter(isWrite)) {
+    const assign = ref.parent();
+    const line = assign?.parent();
+    if (
+      assign?.kind() !== 'assignment_expression' ||
+      line?.kind() !== 'expression_statement' ||
+      line.parent()?.id() !== block?.id()
+    )
+      return;
+    if (
+      assign.range().end.index <= offset &&
+      (!value || value.range().start.index < assign.range().start.index)
+    ) {
+      value = assign.field('right') ?? undefined;
+    }
+  }
+  return value && value.range().end.index <= offset ? value : undefined;
+}
+
 function isPreview(node: Node, depth = 0) {
   const source = unwrap(node);
   if (source.kind() === 'identifier' && depth < 4) {
-    const init = constValue(source);
+    const init = constValue(source) ?? letValue(source);
     return !!init && isPreview(init, depth + 1);
   }
   return (

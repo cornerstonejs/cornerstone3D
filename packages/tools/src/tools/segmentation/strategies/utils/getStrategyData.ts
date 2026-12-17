@@ -9,10 +9,15 @@ import {
 import type vtkImageData from '@kitware/vtk.js/Common/DataModel/ImageData';
 import type { LabelmapToolOperationDataAny } from '../../../../types/LabelmapToolOperationData';
 import type { VolumePreparation } from '../BrushStrategy';
-import { getLabelmapForSegment } from '../../../../stateManagement/segmentation/labelmapModel';
+import { frameReferenceOf } from '../../../../internal/frameStroke';
+import {
+  resolveLabelmapForSegment,
+  getLabelmapLayerImageId,
+} from '../../../../stateManagement/segmentation/labelmapModel';
 import { getSegmentation } from '../../../../stateManagement/segmentation/getSegmentation';
 import {
   frameGeometry,
+  frameGrid,
   volumeGrid,
   resolveLabelmapGrid,
   type LabelmapGrid,
@@ -63,7 +68,7 @@ type Preparation = {
 function editGrid(
   data: Input,
   viewport: Types.IViewport,
-  strategy: Preparation
+  frameReference?: string
 ): LabelmapGrid | undefined {
   // Workers supply an explicit layer. A pointer gesture can split its
   // backing layer between calls, so resolve its current binding each time.
@@ -74,14 +79,14 @@ function editGrid(
   const layer =
     mask &&
     data.segmentIndex > 0 &&
-    getLabelmapForSegment(mask, data.segmentIndex);
+    resolveLabelmapForSegment(mask, data.segmentIndex);
+  if (frameReference) {
+    const imageId =
+      layer && getLabelmapLayerImageId(layer, { imageId: frameReference });
+    return imageId && frameGrid(imageId);
+  }
   if (layer) {
-    const grid = resolveLabelmapGrid(
-      mask,
-      layer,
-      viewport,
-      !!strategy.ensureSegmentationVolumeFor3DManipulation
-    );
+    const grid = resolveLabelmapGrid(mask, layer, viewport);
     if (data.volumeId && !grid?.volume) return;
     if (
       data.imageId &&
@@ -114,7 +119,8 @@ export function getStrategyData({
   strategy: Preparation;
 }): StrategyData | null {
   if (!data) return null;
-  const mask = editGrid(data, viewport, strategy);
+  const frameReference = frameReferenceOf(data);
+  const mask = editGrid(data, viewport, frameReference);
   if (!mask) return null;
   const image = mask.imageId && cache.getImage(mask.imageId);
   const sourceId =
@@ -137,7 +143,7 @@ export function getStrategyData({
   let imageData = source?.imageData;
   let sourceFrame: Types.IImage;
   if (!source && !sourceId) {
-    if (strategy.ensureImageVolumeFor3DManipulation) {
+    if (strategy.ensureImageVolumeFor3DManipulation && !image) {
       const preparation: VolumePreparation = {
         operationData: { ...data },
         viewport: viewport as PlanarViewport,
@@ -161,6 +167,7 @@ export function getStrategyData({
       imageData = mask.imageData;
     } else if (image) {
       const id =
+        frameReference ??
         image.referencedImageId ??
         (viewport as PlanarViewport)?.getCurrentImageId?.();
       sourceFrame = id && cache.getImage(id);

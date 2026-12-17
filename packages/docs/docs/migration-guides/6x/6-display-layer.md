@@ -743,10 +743,14 @@ Suppose you save a view-only pane with two hidden annotations.
   one `CHANGE_REFUSED` event with reason `noTarget`, the first affected
   target and the viewport and rendering engine IDs. Inside `batch()`, the
   whole batch is refused.
-- A selection, visibility, style or exclusion setting saved **before**
-  its item first loaded stays pending. It applies when that ID arrives.
-  This also works when the snapshot contains identities for other loaded
-  items. Rearranging the same exclusions preserves them across Undo.
+- Restore a pending brush selection **while the mask is still loading**.
+  When that ID arrives, the pane selects it. If you wait until after
+  loading to restore a snapshot with identities, the mask has no saved
+  identity to verify. The whole restore then fails with `noTarget`. Take
+  a fresh snapshot after loading to reuse the selection later.
+- Visibility, style and exclusion settings saved before the item loaded
+  can still apply by ID when it arrives. Rearranging the same exclusions
+  preserves them across Undo.
 
 Restoring an unchanged layout returns `false` without a refusal event.
 An effective snapshot captures the eyes of all loaded items. Use
@@ -933,10 +937,21 @@ a fresh handle with `segmentation.getPreview(viewport)` after Undo.
 The old handle stays closed. Only Accept and its replay write stored
 pixels or emit a mask data change.
 
-| Decision | Undo | Redo |
-| --- | --- | --- |
-| Accept | Restore the previous pixels and reopen the preview | Commit the same edit and close the preview |
-| Reject | Reopen the preview with stored pixels unchanged | Close the preview with stored pixels unchanged |
+If the application replaces the underlying mask pixels or moves the
+segment to a new layer, Cornerstone discards the affected draft without
+recording a Reject. Other strokes and phases remain available. Reacquire
+the preview handle before acting on them. A stale handle cannot change
+the replacement data.
+
+If a protected region blocks part of an Accept, Undo reopens only the
+accepted part. Redo reapplies that same edit. Reject has operation type
+`preview`. History retains the changes needed to reopen the preview
+until the entry is evicted or cleared.
+
+| Decision | Undo                                               | Redo                                           |
+| -------- | -------------------------------------------------- | ---------------------------------------------- |
+| Accept   | Restore the previous pixels and reopen the preview | Commit the same edit and close the preview     |
+| Reject   | Reopen the preview with stored pixels unchanged    | Close the preview with stored pixels unchanged |
 
 For example, **Accept → Undo → Reject** replaces the earlier Redo with
 a new decision. Undo now reopens the preview. Redo rejects it again.

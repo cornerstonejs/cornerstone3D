@@ -3,7 +3,7 @@ import { released } from '../display/lifetime';
 import { timelineOf } from '@cornerstonejs/core/utilities/historyMemo/bridge';
 import { utilities, type Types } from '@cornerstonejs/core';
 import { choosePreviewStep, clearPreviewSteps } from '../display/previewSteps';
-import { clearHover } from '../display/draft';
+import { clearHover, discardStaleDrafts } from '../display/draft';
 import { canMoveNode, clearNodeRedo, moveNode } from '../display/drawing';
 import { pauseOnPointer } from '../utilities/cine/pauseOnPointer';
 import { inputHeld } from './pointerState';
@@ -86,6 +86,7 @@ export function installInteractionHistory() {
       if (inputHeld()) return false;
       flushInput();
       clearHover();
+      discardStaleDrafts();
       return moveNode(undo);
     },
     choose: choosePreviewStep,

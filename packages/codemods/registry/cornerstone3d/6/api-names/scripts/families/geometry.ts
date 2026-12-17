@@ -16,7 +16,7 @@ export const rules: Rules = {
       namespace: 'volumeLoader',
       name: 'registerUnknownVolumeLoader',
       review:
-        'Infer the previous loader when restoring it. Both built-in streaming loaders require image IDs',
+        'Store the fallback as ReturnType<typeof volumeLoader.registerUnknownVolumeLoader>. Check imageIds before delegating to a streaming loader',
     },
     {
       namespace: 'utilities',

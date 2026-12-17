@@ -1,4 +1,5 @@
 import type { SegmentationModifiedEventType } from '../../types/EventTypes';
+import { discardStaleDrafts } from '../../display/draft';
 import { triggerSegmentationRenderBySegmentationId } from '../../stateManagement/segmentation/SegmentationRenderingEngine';
 
 const segmentationModifiedListener = function (
@@ -6,6 +7,7 @@ const segmentationModifiedListener = function (
 ): void {
   const { segmentationId } = evt.detail;
 
+  discardStaleDrafts(segmentationId);
   triggerSegmentationRenderBySegmentationId(segmentationId);
 };
 

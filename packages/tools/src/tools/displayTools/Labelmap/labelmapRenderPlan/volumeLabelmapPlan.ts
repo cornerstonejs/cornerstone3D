@@ -154,9 +154,11 @@ async function mountVolumeLabelmap({
   const volumeCompatibleViewport = viewport as Types.IViewport & {
     getVolumeId?: () => string;
   };
-  const labelmapLayers = getVolumeBackedLabelmapLayers(segmentation);
+  const labelmapLayers = getVolumeBackedLabelmapLayers(segmentation, viewport);
 
   if (!labelmapLayers.length) {
+    // Never synthesize a volume behind the grid resolver's back.
+    if (getLabelmaps(segmentation).length) return;
     const volumeLabelMapData = labelMapData as LabelmapSegmentationDataVolume;
     const volumeId = ensureVolumeHasVolumeId(volumeLabelMapData, segmentation);
 
@@ -280,7 +282,10 @@ function canResolveLayerAsVolume(layer: LabelmapLayer): boolean {
   );
 }
 
-function getVolumeBackedLabelmapLayers(segmentation: Segmentation): Array<
+function getVolumeBackedLabelmapLayers(
+  segmentation: Segmentation,
+  viewport: Types.IViewport
+): Array<
   LabelmapLayer & {
     volumeId: string;
   }
@@ -291,7 +296,7 @@ function getVolumeBackedLabelmapLayers(segmentation: Segmentation): Array<
         return layer as LabelmapLayer & { volumeId: string };
       }
 
-      const volume = getOrCreateLabelmapVolume(layer);
+      const volume = getOrCreateLabelmapVolume(layer, viewport);
 
       if (!volume?.volumeId) {
         return;

@@ -17,6 +17,22 @@ import { getEntry } from '../../records';
 
 const log = utilities.logger.toolsLog.getLogger('importContourSets');
 
+// Report positions in the original input. Image IDs can contain private
+// URLs. Collapse adjacent positions to keep large imports readable.
+function contourPositions(numbers: number[]) {
+  const ranges: string[] = [];
+  for (let i = 0; i < numbers.length; i++) {
+    const first = numbers[i];
+    while (numbers[i + 1] === numbers[i] + 1) i++;
+    ranges.push(
+      first === numbers[i]
+        ? `contour ${first}`
+        : `contour ${first} through ${numbers[i]}`
+    );
+  }
+  return ranges.join(', ');
+}
+
 /** Prepare the complete import while it can still fail without side effects.
  * Each contour gets its own reference, independently of the first viewport. */
 export function prepareContourSets(mask: Segmentation): Annotation[] {
@@ -114,8 +130,8 @@ export function prepareContourSets(mask: Segmentation): Annotation[] {
     return imageId;
   }
 
-  const corrected = { count: 0, first: 0 };
-  const unresolved = { count: 0, first: 0 };
+  const corrected: number[] = [];
+  const unresolved: number[] = [];
   let contourNumber = 0;
   function verifyReference(id: string, points: Types.Point3[]) {
     const named = candidates.get(id);
@@ -138,8 +154,7 @@ export function prepareContourSets(mask: Segmentation): Annotation[] {
       }
       replacement = candidateId;
     }
-    const result = replacement ? corrected : unresolved;
-    if (!result.count++) result.first = contourNumber;
+    (replacement ? corrected : unresolved).push(contourNumber);
     return replacement ?? id;
   }
 
@@ -237,16 +252,15 @@ export function prepareContourSets(mask: Segmentation): Annotation[] {
       }
     }
   }
-  if (corrected.count || unresolved.count) {
-    // Identify examples by position in the input. Image IDs can contain URLs.
+  if (corrected.length || unresolved.length) {
     const messages = ['Contours outside their referenced images.'];
-    if (corrected.count)
+    if (corrected.length)
       messages.push(
-        `Corrected ${corrected.count} using a unique coplanar image in the same phase (first at contour ${corrected.first}).`
+        `Corrected ${corrected.length} using a unique coplanar image in the same phase (${contourPositions(corrected)}).`
       );
-    if (unresolved.count)
+    if (unresolved.length)
       messages.push(
-        `Kept ${unresolved.count} unresolved references without a unique same-phase match (first at contour ${unresolved.first}).`
+        `Kept ${unresolved.length} unresolved references without a unique same-phase match (${contourPositions(unresolved)}).`
       );
     log.warn(messages.join(' '));
   }

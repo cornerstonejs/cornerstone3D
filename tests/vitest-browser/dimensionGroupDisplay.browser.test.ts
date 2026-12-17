@@ -1993,6 +1993,192 @@ describe('shared dynamic volume', () => {
     expect(study.volume.dimensionGroupNumber).toBe(3);
   });
 
+  function exportMetadata(imageIds: string[]) {
+    const series = imageIds.map((_, z) => ({
+      SeriesInstanceUID: '1.2.3',
+      ReferencedInstanceSequence: Object.freeze([
+        { ReferencedSOPInstanceUID: '2.3.' + z },
+      ]),
+    }));
+    const provider = (type: string, id: string) => {
+      const z = imageIds.indexOf(id);
+      if (z < 0) return;
+      if (type === Core.MetadataModules.REFERENCED_SERIES_REFERENCE)
+        return series[z];
+      if (type === Core.MetadataModules.SOP_COMMON)
+        return { sopClassUID: '1.2.3.5', sopInstanceUID: '2.3.' + z };
+      if (type === Core.MetadataModules.STUDY_DATA)
+        return { StudyInstanceUID: '1', PatientID: 'P1' };
+      if (type === 'ImageSopInstanceReference')
+        return [{ ReferencedSOPInstanceUID: '2.3.' + z }];
+    };
+    return provider;
+  }
+
+  test('traces unevenly spaced mask images at their own positions, including a single edge pixel', async () => {
+    ctx = await setupTools({
+      tools: [BrushTool],
+      activeTool: BrushTool.toolName,
+      viewport: { skipDisplaySets: true },
+    });
+    const positions = [0, 2, 4, 6, 12];
+    const refs = positions.map((z) => {
+      const id = 'uneven:' + z;
+      imageLoader.createAndCacheLocalImage(id, {
+        scalarData: new Uint8Array(16 * 16),
+        dimensions: [16, 16],
+        spacing: [0.5, 1],
+        origin: [10, -3, z],
+        direction: [1, 0, 0, 0, 1, 0, 0, 0, 1],
+        frameOfReferenceUID: 'uneven-frame',
+      });
+      return id;
+    });
+    const metadata = exportMetadata(refs);
+    const provider = (type, id) =>
+      type === 'generalSeriesModule' && refs.includes(id)
+        ? { modality: 'CT', seriesInstanceUID: '1.2.3' }
+        : metadata(type, id);
+    metaData.addProvider(provider, 100000);
+    try {
+      const images = imageLoader.createAndCacheDerivedLabelmapImages(refs);
+      images[1].voxelManager.setAtIndex(0, 3);
+      for (const i of [0, 2, 3, 4]) {
+        for (let y = 3; y < 8; y++)
+          for (let x = 5; x < 10; x++)
+            images[i].voxelManager.setAtIndex(y * 16 + x, 7);
+      }
+      const imageIds = images.map((m) => m.imageId);
+      expect(utilities.isRegularVolumeGrid(imageIds)).toBe(false);
+      const { segmentationId } = target;
+      segmentation.addSegmentations([
+        {
+          segmentationId,
+          segments: { 3: { label: 'Edge' }, 7: { label: 'Other' } },
+          representation: {
+            type: Enums.SegmentationRepresentations.Labelmap,
+            data: { imageIds, referencedImageIds: refs },
+          },
+        },
+      ]);
+      const mask = segmentation.state.getSegmentation(segmentationId);
+      const volumes = cache.getVolumes().length;
+      const { generateRTSSFromLabelmap } = await import(
+        '../../packages/adapters/src/adapters/Cornerstone3D/RTStruct/RTSS'
+      );
+      const result = await generateRTSSFromLabelmap(mask);
+      expect(
+        result.ROIContourSequence.map((roi) => roi.ReferencedROINumber)
+      ).toEqual([3, 7]);
+      const contours = result.ROIContourSequence.flatMap(
+        (roi) => roi.ContourSequence
+      );
+      expect(contours).toHaveLength(5);
+      const expected = [1, 0, 2, 3, 4];
+      contours.forEach((contour, i) => {
+        const index = expected[i];
+        expect(contour.ContourImageSequence[0].ReferencedSOPInstanceUID).toBe(
+          '2.3.' + index
+        );
+        expect(contour.ContourGeometricType).toBe('CLOSED_PLANAR');
+        const points = contour.ContourData.map(Number);
+        expect(points.length).toBeGreaterThanOrEqual(9);
+        for (let k = 2; k < points.length; k += 3)
+          expect(points[k]).toBe(positions[index]);
+      });
+      const edge = contours[0].ContourData.map(Number);
+      expect(edge.filter((_, i) => i % 3 === 0)).toEqual(
+        expect.arrayContaining([9.75, 10.25])
+      );
+      expect(edge.filter((_, i) => i % 3 === 1)).toEqual(
+        expect.arrayContaining([-3.5, -2.5])
+      );
+      expect(images[1].voxelManager.getAtIndex(0)).toBe(3);
+      expect(cache.getVolumes()).toHaveLength(volumes);
+
+      // A display reconstruction uses one affine across the gap. Export
+      // must still follow each original plane and its own SOP reference.
+      const volume = volumeLoader.createAndCacheVolumeFromImagesSync(
+        'local:gap',
+        refs
+      );
+      displaySetRegistry.add('uneven', {
+        imageIds: refs,
+        volumeId: volume.volumeId,
+      });
+      await ctx.viewport.setDisplaySets({
+        displaySetId: 'uneven',
+        options: { orientation: Core.OrientationAxis.SAGITTAL },
+      });
+      await renderAndWait(ctx.element, ctx.viewport);
+      await expect.poll(() => ctx.viewport.getRenderPlan().length).toBe(2);
+      const after = await generateRTSSFromLabelmap(mask, {
+        viewport: ctx.viewport,
+      });
+      expect(after.ROIContourSequence).toEqual(result.ROIContourSequence);
+    } finally {
+      metaData.removeProvider(provider);
+    }
+  });
+
+  test('exports only the requested phase of uneven masks and preserves overlapping labels', async () => {
+    const { left, right } = await pair();
+    // A partial series spanning groups 10 and 20, with a missing slice in each.
+    const refs = [45, 46, 47, 49, 95, 96, 97, 99].map((i) => study.imageIds[i]);
+    const makeLayer = (labelmapId: string, indices: number[]) => {
+      const masks = imageLoader.createAndCacheDerivedLabelmapImages(refs);
+      for (const index of indices)
+        masks[index].voxelManager.setAtIndex(10 * 64 + 15, 1);
+      return {
+        labelmapId,
+        storageKind: 'stack' as const,
+        imageIds: masks.map((m) => m.imageId),
+        referencedImageIds: refs,
+      };
+    };
+    const { segmentationId } = target;
+    segmentation.addSegmentations([
+      {
+        segmentationId,
+        segments: { 3: {}, 7: {} },
+        representation: {
+          type: Enums.SegmentationRepresentations.Labelmap,
+          data: {
+            primaryLabelmapId: 'a',
+            labelmaps: { a: makeLayer('a', [1, 7]), b: makeLayer('b', [1]) },
+            segmentBindings: {
+              3: { labelmapId: 'a', labelValue: 1 },
+              7: { labelmapId: 'b', labelValue: 1 },
+            },
+          },
+        },
+      },
+    ]);
+    const mask = segmentation.state.getSegmentation(segmentationId);
+    const collect = async (viewport) => {
+      const sets = await toolUtilities.contours.generateContourSetsFromLabelmap(
+        {
+          segmentation: mask,
+          viewport,
+          segmentIndices: [7, 3],
+        }
+      );
+      return sets.map((set) => [
+        set.segmentIndex,
+        ...set.sliceContours.map((slice) => slice.referencedImageId),
+      ]);
+    };
+    study.volume.dimensionGroupNumber = 3;
+    expect(await collect(left)).toEqual([
+      [7, refs[1]],
+      [3, refs[1]],
+    ]);
+    expect(await collect(right)).toEqual([[3, refs[7]]]);
+    left.setViewState({ dimensionGroupNumber: 11 });
+    expect(await collect(left)).toEqual([]);
+    expect(study.volume.dimensionGroupNumber).toBe(3);
+  });
+
   test('exports overlapping layers with the original segment IDs and the image of each contour', async () => {
     const { left, right } = await pair();
     const { segmentationId } = target;
@@ -2038,24 +2224,7 @@ describe('shared dynamic volume', () => {
         },
       },
     ]);
-    const series = study.imageIds.map((_, z) => ({
-      SeriesInstanceUID: '1.2.3',
-      ReferencedInstanceSequence: Object.freeze([
-        { ReferencedSOPInstanceUID: '2.3.' + z },
-      ]),
-    }));
-    const provider = (type: string, id: string) => {
-      const z = study.imageIds.indexOf(id);
-      if (z < 0) return;
-      if (type === Core.MetadataModules.REFERENCED_SERIES_REFERENCE)
-        return series[z];
-      if (type === Core.MetadataModules.SOP_COMMON)
-        return { sopClassUID: '1.2.3.5', sopInstanceUID: '2.3.' + z };
-      if (type === Core.MetadataModules.STUDY_DATA)
-        return { StudyInstanceUID: '1', PatientID: 'P1' };
-      if (type === 'ImageSopInstanceReference')
-        return [{ ReferencedSOPInstanceUID: '2.3.' + z }];
-    };
+    const provider = exportMetadata(study.imageIds);
     metaData.addProvider(provider, 100000);
     try {
       const { generateRTSSFromRepresentation } = await import(

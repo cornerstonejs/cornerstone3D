@@ -137,7 +137,7 @@ function finishDrafts(
   excluded?: Map<Pixels, Set<number>>
 ) {
   const preview = action !== 'commit';
-  const decided = preview && new Set(drafts);
+  const decided = preview ? new Set(drafts) : undefined;
   const targets = new Set(drafts.map((draft) => draft.entry));
   const affected = [
     ...new Set([...targets, ...edits.flatMap(({ patch }) => patch.affected)]),
@@ -179,14 +179,20 @@ function finishDrafts(
   }
 
   function apply(undo: boolean, first = false) {
-    if (preview && !undo) for (const draft of drafts) draft.suspend(true);
+    if (decided && !undo) for (const draft of decided) draft.suspend(true);
     if (edits.length) write(undo, first);
-    if (preview && undo) {
-      for (const draft of drafts) {
+    if (decided && undo) {
+      for (const draft of decided) {
         // Drop protected or subsequently replaced voxels from every stroke.
         const skipped = excluded?.get(draft.pixels);
         if (skipped && !draft.prompts) {
           for (const index of skipped) draft.changes.delete(index);
+          // A fully omitted stroke never reopens. Only the strokes that
+          // actually reopened must still be live when we replay the decision.
+          if (!draft.changes.size) {
+            decided.delete(draft);
+            continue;
+          }
         }
         draft.resume(true);
       }
@@ -202,7 +208,7 @@ function finishDrafts(
     canRestore(undo, presence) {
       const status = replayStatus(affected, presence);
       if (status !== true) return status;
-      for (const draft of drafts) {
+      for (const draft of decided ?? drafts) {
         if (!draft.sameStorage(undo && moved.has(draft.entry)))
           return 'retired';
         if (preview && !undo && draft.suspended) return 'retired';

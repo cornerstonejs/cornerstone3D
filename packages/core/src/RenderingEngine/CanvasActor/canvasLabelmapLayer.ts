@@ -313,6 +313,15 @@ function sampleCoordinate(axis: SampleAxis, distance: number): number {
   return (axis.numerator * distance) / axis.denominator;
 }
 
+// Match cs3dLabel in vtkStreamingOpenGLImageMapper. An exact label boundary
+// can fall just short in device coordinates at fractional pixel ratios.
+// Keep the original coverage and the unrounded weights of smooth edges.
+function labelIndex(position: number, size: number): number {
+  if (position < 0 || position >= size) return Math.floor(position);
+  const tolerance = Math.max(1e-5, size * 1.1920929e-7);
+  return Math.min(size - 1, Math.floor(position + tolerance));
+}
+
 /**
  * For axis-aligned images each column has one source coordinate for every
  * row. A quarter turn exchanges the axes and their strides. Evaluate each centre directly, as in the general path, to avoid
@@ -353,7 +362,7 @@ function sampleAligned(
 
   for (let x = 0; x < columns; x++) {
     const u = sampleCoordinate(xAxis, startX + x);
-    const i = Math.floor(u);
+    const i = smooth ? Math.floor(u) : labelIndex(u, width);
     if (i < 0 || i >= width) {
       return false;
     }
@@ -371,7 +380,7 @@ function sampleAligned(
   let edgeCount = 0;
   for (let y = 0; y < rows; y++) {
     const v = sampleCoordinate(yAxis, top + y + 0.5 - yAxis.offset);
-    const j = Math.floor(v);
+    const j = smooth ? Math.floor(v) : labelIndex(v, height);
     const row = j * rowStride;
     const start = y * columns;
 
@@ -489,8 +498,8 @@ function sampleLabels(
       // fractional pixel ratio, a pixel center can lie on a voxel boundary.
       const u = sampleCoordinate(xAxis, x + column) + rowU;
       const v = ib * (x + column) + rowV;
-      const iu = Math.floor(u);
-      const iv = Math.floor(v);
+      const iu = smooth ? Math.floor(u) : labelIndex(u, width);
+      const iv = smooth ? Math.floor(v) : labelIndex(v, height);
 
       if (iu >= 0 && iu < width && iv >= 0 && iv < height) {
         labelScratch[index] = smooth ? smooth(u, v) : labels[iv * width + iu];

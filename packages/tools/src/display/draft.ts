@@ -13,6 +13,8 @@ import {
   bindingForEdit,
 } from '../stateManagement/segmentation/labelmapModel';
 import { MaskDelta } from '../utilities/segmentation/maskDelta';
+import { labelmapFrameGroup } from '../stateManagement/segmentation/labelmapModel/labelmapFrames';
+import { getReferencedImageIdForImageIndex } from '../stateManagement/segmentation/labelmapModel/labelmapImageIdMapping';
 import { addPreviewColor, removePreviewColor } from './previewColors';
 import { DraftProjection, draftPixels } from './draftProjection';
 import {
@@ -53,6 +55,34 @@ const writing = new WeakMap<Pixels, LabelmapDraft>();
 type Session = Set<LabelmapDraft>;
 const sessions = new WeakMap<Entry, Map<number | undefined, Session>>();
 
+/** A buffer replacement or a move between layers retires just the work
+ * tied to that storage. Invalidate outstanding handles before notifying
+ * observers, even when other segments keep the session open. */
+export function discardStaleDrafts(segmentationId?: string) {
+  if (!drafts.size) return;
+  const stale = new Set<LabelmapDraft>();
+  for (const draft of drafts) {
+    if (
+      segmentationId &&
+      draft.options.target.segmentationId !== segmentationId
+    )
+      continue;
+    if (!draft.sameStorage()) stale.add(draft);
+  }
+  for (const draft of stale) {
+    const session = draft.session;
+    if (session?.has(draft)) {
+      const groups = sessions.get(draft.entry.parent);
+      const remaining = new Set(
+        [...session].filter((stroke) => !stale.has(stroke))
+      );
+      if (remaining.size) groups.set(draft.group, remaining);
+      else groups.delete(draft.group);
+    }
+    draft.cancel();
+  }
+}
+
 function ensureSession(owner: Entry, group?: number): Session {
   let groups = sessions.get(owner);
   if (!groups) sessions.set(owner, (groups = new Map()));
@@ -65,6 +95,7 @@ function ensureSession(owner: Entry, group?: number): Session {
  * arrive and be rejected while the worker runs. In that case there is
  * no visible preview at either end, but the old result is stale. */
 export function capturePreviewSession(owner: Entry, group?: number) {
+  discardStaleDrafts(owner.target.segmentationId);
   const session = ensureSession(owner, group);
   const empty = session.size === 0;
   return () =>
@@ -89,6 +120,7 @@ export class LabelmapDraft {
   private updateQueued = false;
   private reopened = false;
   private step?: PreviewStep;
+  private stroke?: Set<LabelmapDraft>;
   private corrections?: Set<PreviewStep>;
   private generation = 0;
   private prediction = false;
@@ -125,7 +157,17 @@ export class LabelmapDraft {
     this.volume = volume;
     this.group =
       getVoxelManagerDimensionGroup(pixels) ??
-      getDynamicLabelmapDimensionGroup(volume, viewport)?.dimensionGroupNumber;
+      getDynamicLabelmapDimensionGroup(volume, viewport)
+        ?.dimensionGroupNumber ??
+      (imageId &&
+        layer?.imageIds &&
+        labelmapFrameGroup(
+          layer,
+          getReferencedImageIdForImageIndex(
+            layer,
+            layer.imageIds.indexOf(imageId)
+          )
+        ));
     this.reference = viewport.getViewReference?.();
     this.storage = volumeId
       ? cache.getVolume(volumeId)
@@ -228,7 +270,12 @@ export class LabelmapDraft {
     return (
       this.group === undefined ||
       getDynamicLabelmapDimensionGroup(this.volume, viewport)
-        ?.dimensionGroupNumber === this.group
+        ?.dimensionGroupNumber === this.group ||
+      (this.options.imageId &&
+        labelmapFrameGroup(
+          this.layer,
+          viewport.getViewReference?.()?.referencedImageId
+        ) === this.group)
     );
   }
   get order() {
@@ -314,28 +361,44 @@ export class LabelmapDraft {
     if (notify) displayChanged(undefined, this.entry.target);
   }
 
+  /** The frames of a single brush gesture share its place in history. */
+  joinStroke(frame: LabelmapDraft) {
+    const stroke = (this.stroke ??= new Set([this]));
+    stroke.add(frame);
+    frame.stroke = stroke;
+  }
+
   /** The tool calls this once on release, regardless of the number of
    * pointer moves. A hover never owns a step or ends a redo. */
   finishStroke() {
     if (!this.active || this.step || this.options.hover) return;
-    if (writing.get(this.pixels) === this) writing.delete(this.pixels);
+    const frames = this.stroke ?? [this];
     const { target } = this.options;
-    this.step = new PreviewStep({
+    const step = new PreviewStep({
       viewport: () => this.options.viewport,
       target,
       check: (undo) =>
-        !this.sameStorage()
+        [...frames].some((frame) => !frame.sameStorage())
           ? refused('changedWhileRunning')
           : undo
             ? allowed
             : checkWrite(this.entry),
       move: (undo) => {
-        if (undo) this.hide();
-        else this.showAgain();
+        for (const frame of frames) {
+          if (undo) frame.hide(false);
+          else frame.showAgain(false);
+        }
+        displayChanged(undefined, this.entry.target);
       },
-      cancel: () => this.cancel(),
+      cancel: () => {
+        for (const frame of frames) frame.cancel();
+      },
     });
-    this.step.record(!this.prediction);
+    for (const frame of frames) {
+      if (writing.get(frame.pixels) === frame) writing.delete(frame.pixels);
+      frame.step = step;
+    }
+    step.record(!this.prediction);
   }
 
   private showAgain(notify = true) {
@@ -384,6 +447,8 @@ export class LabelmapDraft {
   cancel() {
     if (this.closed) return;
     this.suspend();
+    this.stroke?.delete(this);
+    if (this.stroke?.size && this.step?.applied) this.step.resume();
     this.changes.clear();
     utilities.HistoryMemo.DefaultHistoryMemo.notify();
   }
@@ -423,6 +488,7 @@ export class LabelmapDraft {
     const { viewport } = options;
     if (!changes.size || inputHeld() || released(viewport)) return false;
     const draft = new LabelmapDraft(options, changes);
+    discardStaleDrafts(options.target.segmentationId);
     const current = [
       ...(sessions.get(draft.entry.parent)?.get(draft.group) ?? []),
     ];
@@ -446,14 +512,21 @@ export class LabelmapDraft {
 
   accept() {
     if (!this.active) return false;
-    return commitDrafts([this], true, this.options.viewport);
+    return commitDrafts(
+      this.stroke ? [...this.stroke] : [this],
+      true,
+      this.options.viewport
+    );
   }
 }
 
 export function sessionFor(viewport: Viewport): Session | undefined {
   if (released(viewport)) return;
   const owner = activeSegmentationEntry(scopeContext(viewport));
-  const groups = owner && sessions.get(owner);
+  if (!owner) return;
+  // A cache entry can be replaced without a segmentation event.
+  discardStaleDrafts(owner.target.segmentationId);
+  const groups = sessions.get(owner);
   if (!groups) return;
   for (const session of groups.values()) {
     const draft = session.values().next().value;
@@ -528,6 +601,7 @@ function createDraftMemo(view: Pixels) {
 }
 
 export function draftFor(options: DraftOptions) {
+  discardStaleDrafts(options.target.segmentationId);
   const current = writing.get(options.pixels);
   if (
     current?.entry === editEntry(options.target) &&

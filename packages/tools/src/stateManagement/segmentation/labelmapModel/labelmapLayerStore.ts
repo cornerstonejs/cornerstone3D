@@ -13,6 +13,10 @@ import type {
 } from '../../../types/LabelmapTypes';
 import { ensureLabelmapState } from './normalizeLabelmapSegmentationData';
 import {
+  isReconstruction,
+  reconstructionForViewport,
+} from './labelmapReconstruction';
+import {
   forEachLabelmapImageReference,
   hasMultipleLabelmapImagesPerReferencedImageId,
 } from './labelmapImageIdMapping';
@@ -81,7 +85,8 @@ function newGeometryId() {
 }
 
 function getOrCreateLabelmapVolume(
-  layer: LabelmapLayer
+  layer: LabelmapLayer,
+  viewport?: Types.IViewport
 ): Types.IImageVolume | undefined {
   const mergedVolume = getOrCreateMergedStackLabelmapVolume(layer);
 
@@ -95,7 +100,11 @@ function getOrCreateLabelmapVolume(
     const cachedVolume = cache.getVolume(existingVolumeId);
 
     if (cachedVolume) {
-      return tagLabelmapVolume(cachedVolume as Types.IImageVolume);
+      return tagLabelmapVolume(
+        isReconstruction(cachedVolume)
+          ? reconstructionForViewport(layer, viewport, cachedVolume)
+          : cachedVolume
+      );
     }
   }
 
@@ -111,15 +120,13 @@ function getOrCreateLabelmapVolume(
     layer.geometryVolumeId = volumeId;
   }
 
-  const cachedVolume = cache.getVolume(volumeId);
-
-  if (cachedVolume) {
-    return tagLabelmapVolume(cachedVolume as Types.IImageVolume);
-  }
-
   const dynamic = createDynamicLabelmapVolume(volumeId, layer);
   if (dynamic) return tagLabelmapVolume(dynamic);
-  if (imageIds.length > 1 && !utilities.isRegularVolumeGrid(imageIds)) return;
+  if (imageIds.length > 1 && !utilities.isRegularVolumeGrid(imageIds)) {
+    return layer.volumeId
+      ? undefined
+      : tagLabelmapVolume(reconstructionForViewport(layer, viewport));
+  }
   return tagLabelmapVolume(
     volumeLoader.createAndCacheVolumeFromImagesSync(volumeId, imageIds)
   );

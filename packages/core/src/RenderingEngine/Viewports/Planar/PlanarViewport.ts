@@ -5219,6 +5219,26 @@ class PlanarViewport extends BaseViewport<
       preferVolumePath,
     };
 
+    // A slab requested on acquired frames may have been stored even when
+    // the images could not form a volume. Reopening the same frames should
+    // still work. An explicit slab on this mount keeps its usual validation.
+    if (
+      decisionOptions.slabThickness &&
+      options.appearance?.slabThickness === undefined &&
+      !preferVolumePath &&
+      defaultPlanarRenderPathDecisionService.showsPlaneOfImages(
+        dataSet,
+        resolvedOrientation,
+        decisionOptions
+      ) &&
+      !defaultPlanarRenderPathDecisionService.canMoveToVolumePath(
+        dataSet,
+        decisionOptions
+      )
+    ) {
+      decisionOptions.slabThickness = undefined;
+    }
+
     const renderBackend = getEffectiveRenderBackend(
       decisionOptions.renderBackend,
       this.renderingEngineId

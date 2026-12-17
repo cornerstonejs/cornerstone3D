@@ -100,6 +100,19 @@ positions. With an irregular lateral shift, mounting a plane that requires
 reconstruction can fail. You can supply a volume already resampled onto a
 valid grid. Keep labelmap geometry aligned with its own source.
 
+A gap along a tilted acquisition is an uneven gap. An explicit MPR mount
+can still use that series. A sideways jump off the acquisition line can
+prevent the mount. Reopening the acquired images works even if an earlier
+slab request could not run. An explicit slab on a new mount still has to
+pass the geometry checks.
+
+If the application already reconstructed a series, a matching labelmap
+can follow that reconstruction. Each mask frame must map to exactly one
+source image with the same plane and dimensions. The reconstructed view
+reads and writes the original mask pixels. Opening a different series in
+another pane leaves the acquired mask geometry alone. For a resampled
+series with a different grid, supply a labelmap aligned to that grid.
+
 `utilities.VoxelManager.worldToIndexContinuous` throws `RangeError` for
 a singular grid, such as one with zero spacing. A sampler without a valid
 inverse returns `NaN`. Check the grid before editing. Do not substitute
@@ -1566,9 +1579,12 @@ For a custom scheme, pass either built-in loader directly to
 loader also selects the requested phase on the first mount with an empty
 cache. Both registration functions, including
 `volumeLoader.registerUnknownVolumeLoader`, accept the built-ins without
-casts under strict TypeScript. Let TypeScript infer the previous fallback
-when saving it for restoration. Both built-ins require image IDs. See
-[Register volume loaders](../../concepts/cornerstone-core/volumeLoader.md#register-volume-loaders)
+casts under strict TypeScript. In 5.x, a variable or property typed
+`Types.VolumeLoaderFn` could hold the previous fallback. In 6.0, infer
+the type or use `ReturnType<typeof volumeLoader.registerUnknownVolumeLoader>`.
+Check for a previous loader and supply image IDs before delegating to it.
+Both built-ins require them. See
+[Store or call a previous fallback](../../concepts/cornerstone-core/volumeLoader.md#store-or-call-a-previous-fallback)
 and [Open a dynamic volume](pathname:///live-examples/genericDynamicVolume.html).
 
 In 5.19.0, a volume viewport included its dimension group in the view
@@ -3721,6 +3737,13 @@ viewport.getDisplaySetAppearance();
   and `getWidgets` are on the 3D viewport and on the planar viewport, the two
   next viewports with a vtk.js renderer. No next viewport has `getWidget`:
   keep your own reference to a widget that you add.
+- **Orientation controller.** The 5.29.8 checks remain available.
+  `tool.hasOrientationMarker(viewportId)` reports whether the controller
+  has been added. The tool schedules it after
+  `OrientationControllerTool.ADD_MARKER_DELAY_MS` (500 ms). Wait past
+  that delay before testing for absence. During a 3D drag, the controller
+  follows the viewport's reduced render area and returns to full resolution
+  with it. Removing a viewport from the tool group cancels its pending marker.
 - **One orientation marker for each viewport.** With the tool in two tool
   groups, each tool made a marker for the viewports of both groups. The
   first marker of each viewport stayed in the shared render window and drew

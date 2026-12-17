@@ -399,7 +399,7 @@ function resolveLabelmapLayerEditTarget(
   options: ResolveLabelmapLayerEditTargetOptions = {}
 ): LabelmapLayerEditTarget {
   if (options.preferVolume || layer.volumeId) {
-    const volume = getOrCreateLabelmapVolume(layer);
+    const volume = getOrCreateLabelmapVolume(layer, options.viewport);
 
     return {
       imageData: volume?.imageData as vtkImageData,
@@ -427,7 +427,7 @@ function eraseVolumeLayer(
   options: EraseLabelmapEditTransactionOptions,
   modifiedSlices: Set<number>
 ): void {
-  const volume = getOrCreateLabelmapVolume(layer);
+  const volume = getOrCreateLabelmapVolume(layer, options.viewport);
 
   if (!volume) {
     return;

@@ -1,12 +1,13 @@
 import {
   cache,
   Enums,
+  metaData,
   utilities,
   type PlanarViewport,
   type Types,
 } from '@cornerstonejs/core';
 import vtkImageData from '@kitware/vtk.js/Common/DataModel/ImageData';
-import { mat4 } from 'gl-matrix';
+import { mat4, vec3 } from 'gl-matrix';
 import type { LabelmapLayer } from '../../../types/LabelmapTypes';
 import type { Segmentation } from '../../../types/SegmentationStateTypes';
 import { getCurrentLabelmapImageIdsForViewport } from '../getCurrentLabelmapImageIdForViewport';
@@ -15,9 +16,12 @@ import {
   getOrCreateLabelmapVolume,
 } from './labelmapLayerStore';
 import {
+  forEachLabelmapImageReference,
+  getReferencedImageIdForImageIndex,
   getLabelmapImageIdsForReferencedImageId,
   hasMultipleLabelmapImagesPerReferencedImageId,
 } from './labelmapImageIdMapping';
+import { labelmapFrameGroup } from './labelmapFrames';
 import { getLabelmapPixels } from './dynamicLabelmapVolume';
 
 /** A grid owns its geometry and its pixels. No actor is needed to read or edit it. */
@@ -67,6 +71,62 @@ export function volumeGrid(
     return { imageData: volume.imageData, voxelManager, volume };
 }
 
+export function frameGrid(imageId: string): LabelmapGrid | undefined {
+  const image = cache.getImage(imageId);
+  if (!image?.voxelManager) return;
+  const imageData = frameGeometry(image);
+  if (hasUsableTransform(imageData)) {
+    return {
+      imageId,
+      imageData,
+      voxelManager: image.voxelManager as Types.IVoxelManager<number>,
+    };
+  }
+}
+
+/** Other mask planes reached by a sphere swept along the pointer path.
+ * A gap contributes no pixels. Keep each frame's own in-plane transform
+ * and let the usual brush iterator test the exact voxel centres. */
+export function intersectedFrames(
+  layer: LabelmapLayer,
+  imageId: string,
+  centers: Types.Point3[],
+  radius: number
+): string[] {
+  const index = layer?.imageIds?.indexOf(imageId) ?? -1;
+  if (
+    index < 0 ||
+    layer.imageIds.length < 2 ||
+    hasMultipleLabelmapImagesPerReferencedImageId(layer)
+  )
+    return [];
+  const ref = getReferencedImageIdForImageIndex(layer, index);
+  const group = labelmapFrameGroup(layer, ref);
+  const frame = metaData.get('imagePlaneModule', imageId)?.frameOfReferenceUID;
+  const result: string[] = [];
+  forEachLabelmapImageReference(layer, (reference, id) => {
+    if (id === imageId || group !== labelmapFrameGroup(layer, reference))
+      return;
+    const plane = metaData.get('imagePlaneModule', id);
+    const origin = plane?.imagePositionPatient;
+    const axes = plane?.imageOrientationPatient;
+    if (!origin || !axes || plane.frameOfReferenceUID !== frame) return;
+    const normal = vec3.cross([0, 0, 0], axes.slice(0, 3), axes.slice(3, 6));
+    const length = vec3.length(normal);
+    if (!length) return;
+    const offset = vec3.dot(normal, origin);
+    let min = Infinity,
+      max = -Infinity;
+    for (const point of centers) {
+      const d = (vec3.dot(normal, point) - offset) / length;
+      min = Math.min(min, d);
+      max = Math.max(max, d);
+    }
+    if (min <= radius && max >= -radius) result.push(reference);
+  });
+  return result;
+}
+
 /**
  * Use the mask's whole grid whenever it has one. Resolving a single referenced
  * frame first would discard the slice spacing and the adjacent voxels, even
@@ -99,14 +159,16 @@ export function resolveLabelmapGrid(
     !video &&
     layer.imageIds.length > 1 &&
     (spatialLayers.get(layer) === layer.imageIds ||
-      (utilities.isRegularVolumeGrid(layer.imageIds) &&
-        !hasMultipleLabelmapImagesPerReferencedImageId(layer)))
+      !hasMultipleLabelmapImagesPerReferencedImageId(layer))
   ) {
-    const spatial = getOrCreateLabelmapVolume(layer);
+    const spatial = getOrCreateLabelmapVolume(layer, viewport);
     if (spatial) {
       spatialLayers.set(layer, layer.imageIds);
       return volumeGrid(spatial, viewport);
     }
+    // A current image ID on a reconstruction is only a nearest reference.
+    // Without a matching grid a frame edit could be written invisibly.
+    if ((viewport as PlanarViewport)?.getVolumeId?.()) return;
   }
   if (!needsVolume && (imageId || video)) {
     const matches = video
@@ -117,12 +179,10 @@ export function resolveLabelmapGrid(
       : getLabelmapImageIdsForReferencedImageId(layer, imageId);
     if (matches.length > 1) return;
     if (matches.length === 1) {
-      const image = cache.getImage(matches[0]);
-      if (!image?.voxelManager) return;
-      const imageData = frameGeometry(image);
-      if (!hasUsableTransform(imageData)) return;
+      const grid = frameGrid(matches[0]);
+      if (!grid) return;
       const normal = viewport?.getViewReference?.()?.viewPlaneNormal;
-      const direction = imageData.getDirection();
+      const direction = grid.imageData.getDirection();
       if (
         !normal ||
         Math.abs(
@@ -132,11 +192,7 @@ export function resolveLabelmapGrid(
         ) >
           1 - 1e-5
       ) {
-        return {
-          imageId: matches[0],
-          imageData,
-          voxelManager: image.voxelManager as Types.IVoxelManager<number>,
-        };
+        return grid;
       }
     }
   }

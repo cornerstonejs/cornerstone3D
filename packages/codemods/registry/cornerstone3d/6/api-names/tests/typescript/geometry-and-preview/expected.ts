@@ -26,3 +26,23 @@ function other(loaders, masks, core, volume) {
   const preview = masks.getPreview(viewport);
   preview.reject();
 }
+
+let later = tools.segmentation.getPreview(viewport);
+later?.reject();
+let assigned;
+assigned = masks.getPreview(viewport);
+assigned.reject();
+let alias = later;
+alias.reject();
+
+// Neither shadowed bindings nor ambiguous assignments identify a preview.
+later = otherObject;
+later.reject();
+let uncertain = masks.getPreview(viewport);
+if (flag) uncertain = otherObject;
+uncertain.reject();
+function different(later) {
+  later?.reject();
+}
+let unrelated = otherAPI.getPreview(viewport);
+unrelated?.reject();

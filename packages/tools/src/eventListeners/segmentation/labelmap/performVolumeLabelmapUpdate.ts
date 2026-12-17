@@ -96,7 +96,12 @@ function getVolumesToUpdate(
 
   Object.values(labelmapData?.labelmaps ?? {}).forEach(
     (layer: LabelmapLayer) => {
-      addVolume(getOrCreateLabelmapVolume(layer));
+      // A mounted reconstruction shares the native images and also needs
+      // invalidation when an acquisition pane edits one of them.
+      addVolume(
+        getOrCreateLabelmapVolume(layer) ??
+          (layer.geometryVolumeId && cache.getVolume(layer.geometryVolumeId))
+      );
     }
   );
 

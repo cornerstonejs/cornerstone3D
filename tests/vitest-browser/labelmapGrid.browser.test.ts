@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from 'vitest';
 import {
+  cache,
   displaySetRegistry,
   eventTarget,
   Enums as Core,
@@ -101,15 +102,20 @@ async function showMask(
   await expect.poll(() => ctx.viewport.getRenderPlan().length).toBe(2);
 }
 
-function setBrush() {
+function setBrush(
+  activeStrategy = 'FILL_INSIDE_CIRCLE',
+  radius = 2,
+  threshold?: { range: number[] }
+) {
   ctx.toolGroup.addToolInstance('paint', BrushTool.toolName, {
-    activeStrategy: 'FILL_INSIDE_CIRCLE',
+    activeStrategy,
     preview: { enabled: false },
+    ...(threshold && { threshold: { ...threshold, isDynamic: false } }),
   });
   ctx.toolGroup.setToolActive('paint', {
     bindings: [{ mouseButton: Enums.MouseBindings.Secondary }],
   });
-  toolUtilities.segmentation.setBrushSizeForToolGroup(ctx.toolGroupId, 2);
+  toolUtilities.segmentation.setBrushSizeForToolGroup(ctx.toolGroupId, radius);
   utilities.HistoryMemo.DefaultHistoryMemo.clear();
 }
 async function center(point: Types.Point3) {
@@ -353,6 +359,458 @@ test('a mask derived from 2 mm frames can be painted between centers without mov
     metaData.removeProvider(provider);
   }
 }, 16000);
+
+async function irregularSeries(
+  shifted: boolean,
+  run: (images: string[], positions: Types.Point3[]) => Promise<void>,
+  phases = 1
+) {
+  const group = shifted ? [0, 2, 4, 6, 8] : [0, 2, 4, 6, 12];
+  const depths = Array.from({ length: phases }, () => group).flat();
+  ctx = await setupTools({
+    tools: [BrushTool],
+    viewport: {
+      ...viewport,
+      stack: { sliceCount: depths.length, barWidth: 0 },
+    },
+  });
+  const { imageIds } = ctx;
+  const positions = depths.map(
+    (z, i) => [shifted && i === 2 ? 1 : 0, 0, z] as Types.Point3
+  );
+  const planes = imageIds.map((id) => metaData.get('imagePlaneModule', id));
+  const provider = (type: string, id: string) => {
+    const i = imageIds.indexOf(id);
+    if (phases > 1 && i >= 0 && type === 'TemporalPositionIdentifier')
+      return 1 + Math.floor(i / group.length);
+    if (type === 'imagePlaneModule' && i >= 0)
+      return {
+        ...planes[i],
+        imagePositionPatient: positions[i],
+        sliceThickness: 2,
+      };
+  };
+  metaData.addProvider(provider, 20000);
+  try {
+    await run(imageIds, positions);
+  } finally {
+    metaData.removeProvider(provider);
+  }
+}
+
+test('an unavailable slab does not block reopening the acquisition', async () => {
+  await irregularSeries(true, async (imageIds) => {
+    const { viewport: v, element } = ctx;
+    displaySetRegistry.add('ct', { imageIds });
+    const mount = () =>
+      v.setDisplaySets({
+        displaySetId: 'ct',
+        options: {
+          orientation: Core.OrientationAxis.ACQUISITION,
+          initialImageIdIndex: 2,
+        },
+      });
+    await mount();
+    v.setDisplaySetAppearance('ct', {
+      slabThickness: 10,
+      blendMode: Core.BlendModes.MAXIMUM_INTENSITY_BLEND,
+    });
+    await renderAndWait(element, v);
+    await mount();
+    await renderAndWait(element, v);
+    expect(v.getCurrentImageId()).toBe(imageIds[2]);
+    expect(await v.ensureVolume()).toBe(false);
+    expect(v.canRenderOrientation(Core.OrientationAxis.SAGITTAL)).toBe(false);
+  });
+});
+
+test.each([false, true])(
+  'the sphere brush intersects the actual mask planes (shifted %s)',
+  async (shifted) => {
+    await irregularSeries(shifted, async (imageIds, positions) => {
+      const { viewport: v, element } = ctx;
+      displaySetRegistry.add('ct', { imageIds });
+      await v.setDisplaySets({
+        displaySetId: 'ct',
+        options: {
+          orientation: Core.OrientationAxis.ACQUISITION,
+          initialImageIdIndex: 3,
+        },
+      });
+      const frames = imageLoader.createAndCacheDerivedLabelmapImages(imageIds);
+      await showMask({
+        imageIds: frames.map((f) => f.imageId),
+        referencedImageIds: imageIds,
+      });
+      setBrush('FILL_INSIDE_SPHERE', 3.25);
+      v.setViewState({
+        slice: { kind: 'stackIndex', imageIdIndex: 3 },
+        anchorWorld: [32, 32, 6],
+        anchorCanvas: [0.5, 0.5],
+      });
+      await renderAndWait(element, v);
+      expect(v.getCurrentImageId()).toBe(imageIds[3]);
+      const click = v.canvasToWorld([128, 128]);
+      const painted = () =>
+        frames.map((f) =>
+          Array.from(f.getPixelData()).flatMap((v, i) => (v ? [i] : []))
+        );
+      const expected = frames.map((f, k) => {
+        const [x, y, z] = positions[k];
+        const indices: number[] = [];
+        for (let j = 0; j < f.rows; j++)
+          for (let i = 0; i < f.columns; i++) {
+            if (
+              Math.hypot(x + i - click[0], y + j - click[1], z - click[2]) <=
+              3.25
+            )
+              indices.push(j * f.columns + i);
+          }
+        return indices;
+      });
+      expect(expected[2].length).toBeGreaterThan(0);
+      mouseClick(element, [128, 128], {
+        button: Enums.MouseBindings.Secondary,
+      });
+      await expect
+        .poll(() => frames[3].voxelManager.getAtIJK(32, 32, 0))
+        .toBe(1);
+      expect(painted()).toEqual(expected);
+      const history = utilities.HistoryMemo.DefaultHistoryMemo;
+      expect(history.undo()).toBe(true);
+      expect(painted()).toEqual(frames.map(() => []));
+      expect(history.redo()).toBe(true);
+      expect(painted()).toEqual(expected);
+      expect(await v.ensureVolume()).toBe(false);
+    });
+  }
+);
+
+test('a threshold sphere can paint only the neighboring frame and undo it', async () => {
+  await irregularSeries(false, async (imageIds) => {
+    const { viewport: v, element } = ctx;
+    const images = await Promise.all(
+      imageIds.map((id) => imageLoader.loadAndCacheImage(id))
+    );
+    // Only a pixel in the neighboring plane passes the threshold.
+    images[2].voxelManager.setAtIJK(32, 32, 0, 120);
+    displaySetRegistry.add('ct', { imageIds });
+    await v.setDisplaySets({
+      displaySetId: 'ct',
+      options: {
+        orientation: Core.OrientationAxis.ACQUISITION,
+        initialImageIdIndex: 3,
+      },
+    });
+    const frames = imageLoader.createAndCacheDerivedLabelmapImages(imageIds);
+    await showMask({
+      imageIds: frames.map((f) => f.imageId),
+      referencedImageIds: imageIds,
+    });
+    setBrush('THRESHOLD_INSIDE_SPHERE', 3.25, { range: [120, 120] });
+    v.setViewState({
+      slice: { kind: 'stackIndex', imageIdIndex: 3 },
+      anchorWorld: [32, 32, 6],
+      anchorCanvas: [0.5, 0.5],
+    });
+    await renderAndWait(element, v);
+    mouseClick(element, [128, 128], { button: Enums.MouseBindings.Secondary });
+    const painted = () => frames.map((f) => f.voxelManager.getAtIJK(32, 32, 0));
+    await expect.poll(painted).toEqual([0, 0, 1, 0, 0]);
+    expect(utilities.HistoryMemo.DefaultHistoryMemo.undo()).toBe(true);
+    expect(painted()).toEqual([0, 0, 0, 0, 0]);
+    expect(utilities.HistoryMemo.DefaultHistoryMemo.redo()).toBe(true);
+    expect(painted()).toEqual([0, 0, 1, 0, 0]);
+  });
+});
+
+test('a drag and its preview each own a whole sphere stroke across native planes', async () => {
+  await irregularSeries(false, async (imageIds) => {
+    const { viewport: v, element, toolGroup } = ctx;
+    displaySetRegistry.add('ct', { imageIds });
+    await v.setDisplaySets({
+      displaySetId: 'ct',
+      options: {
+        orientation: Core.OrientationAxis.ACQUISITION,
+        initialImageIdIndex: 3,
+      },
+    });
+    const frames = imageLoader.createAndCacheDerivedLabelmapImages(imageIds);
+    frames[2].voxelManager.setAtIJK(30, 32, 0, 2);
+    await showMask({
+      imageIds: frames.map((f) => f.imageId),
+      referencedImageIds: imageIds,
+    });
+    setBrush('FILL_INSIDE_SPHERE', 3.25);
+    segmentation.get('mask').segment(2).lock();
+    toolGroup.addToolInstance('preview', BrushTool.toolName, {
+      activeStrategy: 'FILL_INSIDE_SPHERE',
+      preview: { enabled: true },
+    });
+    toolGroup.setToolActive('preview', {
+      bindings: [{ mouseButton: Enums.MouseBindings.Primary }],
+    });
+    toolUtilities.segmentation.setBrushSizeForToolGroup(ctx.toolGroupId, 3.25);
+    v.setViewState({
+      slice: { kind: 'stackIndex', imageIdIndex: 3 },
+      anchorWorld: [32, 32, 6],
+      anchorCanvas: [0.5, 0.5],
+    });
+    await renderAndWait(element, v);
+    const history = utilities.HistoryMemo.DefaultHistoryMemo;
+    const painted = () => frames.map((f) => f.voxelManager.getAtIJK(32, 32, 0));
+    const occupied = [0, 0, 1, 1, 0];
+    const empty = frames.map(() => 0);
+    const drag = (button) =>
+      mouseDrag(element, [100, 128], [156, 128], { steps: 6, button });
+    const pending = () => segmentation.getPreview(v);
+    history.clear();
+    drag(Enums.MouseBindings.Secondary);
+    await expect.poll(painted).toEqual(occupied);
+    expect(history.undo()).toBe(true);
+    expect(painted()).toEqual(empty);
+    expect(history.canUndo).toBe(false);
+    expect(history.redo()).toBe(true);
+    expect(painted()).toEqual(occupied);
+    expect(frames[2].voxelManager.getAtIJK(30, 32, 0)).toBe(2);
+    toolGroup.setActiveStrategy('paint', 'ERASE_INSIDE_SPHERE');
+    drag(Enums.MouseBindings.Secondary);
+    await expect.poll(painted).toEqual(empty);
+    expect(history.undo()).toBe(true);
+    expect(painted()).toEqual(occupied);
+    expect(history.redo()).toBe(true);
+    expect(painted()).toEqual(empty);
+    drag(Enums.MouseBindings.Primary);
+    await expect.poll(pending).toBeDefined();
+    expect(painted()).toEqual(empty);
+    expect(history.undo()).toBe(true);
+    expect(pending()).toBeUndefined();
+    expect(history.redo()).toBe(true);
+    expect(pending().reject()).toBe(true);
+    expect(history.undo()).toBe(true);
+    expect(pending().accept()).toBe(true);
+    expect(painted()).toEqual(occupied);
+    expect(history.undo()).toBe(true);
+    expect(painted()).toEqual(empty);
+    expect(pending()).toBeDefined();
+    expect(history.redo()).toBe(true);
+    expect(painted()).toEqual(occupied);
+    expect(frames[2].voxelManager.getAtIJK(30, 32, 0)).toBe(2);
+  });
+});
+
+test('a sphere preview on uneven frames stays on its dimension group', async () => {
+  await irregularSeries(
+    false,
+    async (imageIds) => {
+      const { viewport: v, element, toolGroup } = ctx;
+      displaySetRegistry.add('ct', { imageIds });
+      await v.setDisplaySets({
+        displaySetId: 'ct',
+        options: {
+          orientation: Core.OrientationAxis.ACQUISITION,
+          initialImageIdIndex: 3,
+        },
+      });
+      const frames = imageLoader.createAndCacheDerivedLabelmapImages(imageIds);
+      await showMask({
+        imageIds: frames.map((f) => f.imageId),
+        referencedImageIds: imageIds,
+      });
+      toolGroup.addToolInstance('preview', BrushTool.toolName, {
+        activeStrategy: 'FILL_INSIDE_SPHERE',
+        preview: { enabled: true },
+      });
+      toolGroup.setToolActive('preview', {
+        bindings: [{ mouseButton: Enums.MouseBindings.Primary }],
+      });
+      toolUtilities.segmentation.setBrushSizeForToolGroup(
+        ctx.toolGroupId,
+        3.25
+      );
+      const jump = async (index: number) => {
+        v.setViewState({
+          slice: { kind: 'stackIndex', imageIdIndex: index },
+          anchorWorld: [32, 32, 6],
+          anchorCanvas: [0.5, 0.5],
+        });
+        await renderAndWait(element, v);
+        expect(v.getCurrentImageId()).toBe(imageIds[index]);
+      };
+      const pending = () => segmentation.getPreview(v);
+      await jump(3);
+      mouseDrag(element, [100, 128], [156, 128], { steps: 6 });
+      await expect.poll(pending).toBeDefined();
+      await jump(8);
+      expect(pending()).toBeUndefined();
+      await jump(3);
+      expect(pending().accept()).toBe(true);
+      expect(frames.map((f) => f.voxelManager.getAtIJK(32, 32, 0))).toEqual([
+        0, 0, 1, 1, 0, 0, 0, 0, 0, 0,
+      ]);
+    },
+    2
+  );
+});
+
+test('a partial match cannot paint through a reconstruction using the nearest frame', async () => {
+  await irregularSeries(true, async (imageIds) => {
+    const { viewport: v, element } = ctx;
+    await Promise.all(imageIds.map((id) => imageLoader.loadAndCacheImage(id)));
+    const source = volumeLoader.createAndCacheVolumeFromImagesSync(
+      'local:irregular',
+      imageIds
+    );
+    displaySetRegistry.add('ct', { imageIds, volumeId: source.volumeId });
+    await v.setDisplaySets({
+      displaySetId: 'ct',
+      options: { orientation: Core.OrientationAxis.AXIAL },
+    });
+    const k = source.imageIds.indexOf(imageIds[2]);
+    const point = source.imageData.indexToWorld([32, 32, k]) as Types.Point3;
+    await center(point);
+    // The current frame matches. One of the other references does not.
+    const frames = imageLoader.createAndCacheDerivedLabelmapImages(imageIds);
+    const referencedImageIds = [...imageIds];
+    referencedImageIds[0] = 'missing:0';
+    frames[2].voxelManager.setAtIJK(32, 32, 0, 1);
+    segmentation.addSegmentations([
+      {
+        segmentationId: 'mask',
+        segments: { 1: {} },
+        representation: {
+          type: Enums.SegmentationRepresentations.Labelmap,
+          data: { imageIds: frames.map((f) => f.imageId), referencedImageIds },
+        },
+      },
+    ]);
+    segmentation.segmentIndex.setActiveSegmentIndex('mask', 1);
+    setBrush();
+    await renderAndWait(element, v);
+    expect(v.getRenderPlan()).toHaveLength(1);
+    expect(
+      toolUtilities.segmentation.getSegmentIndexAtWorldPoint('mask', point, {
+        viewport: v,
+      })
+    ).toBeUndefined();
+    mouseClick(element, [128, 128], { button: Enums.MouseBindings.Secondary });
+    await renderAndWait(element, v);
+    expect(
+      frames.map((f) => Array.from(f.getPixelData()).filter(Boolean).length)
+    ).toEqual([0, 0, 1, 0, 0]);
+    expect(utilities.HistoryMemo.DefaultHistoryMemo.undo()).toBe(false);
+  });
+});
+
+test.each([
+  [false, 'auto'],
+  [true, 'auto'],
+  [false, '3d'],
+  [true, '3d'],
+] as const)(
+  'an explicitly mounted reconstruction displays and picks the matching mask frames (shifted %s, texture %s)',
+  async (shifted, textureMode) => {
+    await irregularSeries(shifted, async (imageIds, positions) => {
+      const { viewport: v, element } = ctx;
+      await Promise.all(
+        imageIds.map((id) => imageLoader.loadAndCacheImage(id))
+      );
+      const source = volumeLoader.createAndCacheVolumeFromImagesSync(
+        'local:irregular',
+        imageIds
+      );
+      displaySetRegistry.add('ct', { imageIds, volumeId: source.volumeId });
+      const frames = imageLoader.createAndCacheDerivedLabelmapImages(imageIds);
+      const k = source.imageIds.indexOf(imageIds[2]);
+      const world = source.imageData.indexToWorld([32, 32, k]) as Types.Point3;
+      frames[2].voxelManager.setAtIJK(32, 32, 0, 1);
+      const mount = async (orientation: Core.OrientationAxis) => {
+        await v.setDisplaySets({
+          displaySetId: 'ct',
+          options: { orientation, textureMode },
+        });
+        await center(world);
+      };
+      await mount(Core.OrientationAxis.AXIAL);
+      await showMask({
+        imageIds: frames.map((f) => f.imageId),
+        referencedImageIds: imageIds,
+      });
+      setBrush();
+      const pick = (point: Types.Point3) =>
+        toolUtilities.segmentation.getSegmentIndexAtWorldPoint('mask', point, {
+          viewport: v,
+        });
+      await expect.poll(() => color(world)[1]).toBeGreaterThan(200);
+      expect(pick(world)).toBe(1);
+      expect(
+        toolUtilities.segmentation.getOrCreateSegmentationVolume('mask', 1)
+      ).toBeUndefined();
+      const mark = source.imageData.indexToWorld([24, 32, k]) as Types.Point3;
+      await center(mark);
+      mouseClick(element, [128, 128], {
+        button: Enums.MouseBindings.Secondary,
+      });
+      await expect
+        .poll(() => frames[2].voxelManager.getAtIJK(24, 32, 0))
+        .toBe(1);
+      await expect.poll(() => color(mark)[1]).toBeGreaterThan(200);
+      await mount(Core.OrientationAxis.SAGITTAL);
+      await center(mark);
+      await expect.poll(() => color(mark)[1]).toBeGreaterThan(200);
+      expect(pick(mark)).toBe(1);
+      expect(utilities.HistoryMemo.DefaultHistoryMemo.undo()).toBe(true);
+      await expect.poll(() => color(mark)[1]).toBeLessThan(30);
+      expect(pick(mark)).toBeUndefined();
+      // The acquired image uses its recorded position while the other pane
+      // keeps the explicitly reconstructed grid. Both write the same frame.
+      const other = document.createElement('div');
+      other.style.cssText = 'width:256px;height:256px';
+      document.body.appendChild(other);
+      const { renderingEngine, toolGroup } = ctx;
+      try {
+        renderingEngine.enableElement({
+          viewportId: 'native',
+          type: Core.ViewportType.PLANAR,
+          element: other,
+        });
+        const native = renderingEngine.getViewport<PlanarViewport>('native');
+        toolGroup.addViewport(native.id, renderingEngine.id);
+        await native.setDisplaySets({
+          displaySetId: 'ct',
+          options: {
+            orientation: Core.OrientationAxis.ACQUISITION,
+            initialImageIdIndex: 2,
+          },
+        });
+        const [x, y, z] = positions[2];
+        const cursor: Types.Point3 = [24 + x, 32 + y, z];
+        native.setViewState({
+          slice: { kind: 'stackIndex', imageIdIndex: 2 },
+          anchorWorld: cursor,
+          anchorCanvas: [0.5, 0.5],
+        });
+        await renderAndWait(other, native);
+        expect(native.getVolumeId()).toBeUndefined();
+        expect(native.getCurrentImageId()).toBe(imageIds[2]);
+        mouseClick(other, [128, 128], {
+          button: Enums.MouseBindings.Secondary,
+        });
+        await expect
+          .poll(() => frames[2].voxelManager.getAtIJK(24, 32, 0))
+          .toBe(1);
+        await expect.poll(() => color(cursor, native)[1]).toBeGreaterThan(200);
+        await expect.poll(() => color(mark)[1]).toBeGreaterThan(200);
+        expect(pick(mark)).toBe(1);
+        expect(utilities.HistoryMemo.DefaultHistoryMemo.undo()).toBe(true);
+        await expect.poll(() => color(mark)[1]).toBeLessThan(30);
+      } finally {
+        renderingEngine.disableElement('native');
+        other.remove();
+      }
+    });
+  }
+);
 
 test.each([0, 1])(
   'paint and pick on a tilted series with a %i mm displacement on one frame',
@@ -599,6 +1057,43 @@ test('moving off the midpoint refreshes the mask even within one source slice', 
   }
 }, 12000);
 
+test('replacing a mask volume under the same ID retires its preview only', async () => {
+  ctx = await setupTools({ tools: [BrushTool], viewport });
+  const ct = makeVolume('local:ct', 1);
+  const mask = makeVolume('local:mask', 1);
+  await open('gpu', ct.volumeId, 0);
+  await showMask({ volumeId: mask.volumeId });
+  await center([32, 32, 0]);
+  const history = utilities.HistoryMemo.DefaultHistoryMemo;
+  history.clear();
+  const predict = () =>
+    segmentation.editSegmentMask(
+      { segmentationId: 'mask', segmentIndex: 1 },
+      ({ mask: pixels }) => {
+        pixels[32 * 64 + 32] = 1;
+        return pixels;
+      },
+      { viewport: ctx.viewport, preview: true }
+    );
+  await predict();
+  const stale = segmentation.getPreview(ctx.viewport);
+  expect(stale).toBeDefined();
+  cache.removeVolumeLoadObject(mask.volumeId);
+  for (const id of mask.imageIds) cache.removeImageLoadObject(id);
+  const replacement = makeVolume(mask.volumeId, 1);
+  const value = () => replacement.voxelManager.getAtIJK(32, 32, 0);
+  expect(stale.accept()).toBe(false);
+  expect(segmentation.getPreview(ctx.viewport)).toBeUndefined();
+  expect(value()).toBe(0);
+  expect(history.canUndo).toBe(false);
+  await predict();
+  expect(stale.reject()).toBe(false);
+  expect(segmentation.getPreview(ctx.viewport).accept()).toBe(true);
+  expect(value()).toBe(1);
+  expect(history.undo()).toBe(true);
+  expect(value()).toBe(0);
+});
+
 test.each(['accept', 'reject'] as const)(
   'an ordinary eraser trims a pending mask before %s',
   async (outcome) => {
@@ -757,6 +1252,64 @@ test.each(['cpu', 'gpu'] as const)(
     }
   },
   15000
+);
+
+test.each(['cpu', 'gpu'] as const)(
+  'selects the upper label at an exact column tie on %s',
+  async (renderBackend) => {
+    ctx = await setupTools({
+      tools: [],
+      viewport: { ...viewport, width: 97, height: 83 },
+    });
+    const ids = Array.from({ length: 12 }, (_, k) => {
+      const id = 'local:tie-' + k;
+      imageLoader.createAndCacheLocalImage(id, {
+        scalarData: new Uint8Array(24 * 20),
+        dimensions: [24, 20],
+        spacing: [0.7, 1.3],
+        origin: [0, 0, k * 2.5],
+        direction: [1, 0, 0, 0, 1, 0, 0, 0, 1],
+        frameOfReferenceUID: 'same',
+      });
+      return id;
+    });
+    displaySetRegistry.add('ct', { imageIds: ids });
+    const v = ctx.viewport;
+    await v.setDisplaySets({
+      displaySetId: 'ct',
+      options: {
+        renderBackend,
+        orientation: Core.OrientationAxis.ACQUISITION,
+        initialImageIdIndex: 5,
+      },
+    });
+    const frames = imageLoader.createAndCacheDerivedLabelmapImages(ids);
+    for (const frame of frames) {
+      for (let j = 0; j < 20; j++) {
+        frame.voxelManager.setAtIJK(11, j, 0, 1);
+        frame.voxelManager.setAtIJK(12, j, 0, 2);
+      }
+    }
+    await showMask({
+      imageIds: frames.map((f) => f.imageId),
+      referencedImageIds: ids,
+    });
+    const canvas = v.getCanvas();
+    const x = Math.floor(canvas.width / 2);
+    const y = Math.floor(canvas.height / 2);
+    const boundary = v.canvasToWorld([
+      canvas.clientWidth / 2,
+      canvas.clientHeight / 2,
+    ]);
+    expect(boundary[0] / 0.7).toBeCloseTo(11.5, 5);
+    // An odd device width puts the middle pixel exactly on the boundary.
+    // The preceding pixel is in column 11 on either side of DPR rounding.
+    const samples = () =>
+      canvas.getContext('2d').getImageData(x - 1, y, 2, 1).data;
+    await expect
+      .poll(() => Array.from(samples()))
+      .toEqual([0, 255, 0, 255, 255, 0, 255, 255]);
+  }
 );
 
 test.each(['cpu', 'gpu'] as const)(

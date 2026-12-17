@@ -548,6 +548,7 @@ describe('Direct next planar viewport against the legacy viewports -- ', () => {
         tool.addMarkerToViewport(next.id, renderingEngine.id)
       ).not.toThrow();
       expect(tool.widget.getActors(next.id)).toBeDefined();
+      expect(tool.hasOrientationMarker(next.id)).toBe(true);
       expect(() =>
         tool.onViewportRemoved({
           detail: {
@@ -557,6 +558,7 @@ describe('Direct next planar viewport against the legacy viewports -- ', () => {
           },
         })
       ).not.toThrow();
+      expect(tool.hasOrientationMarker(next.id)).toBe(false);
     });
   });
 });

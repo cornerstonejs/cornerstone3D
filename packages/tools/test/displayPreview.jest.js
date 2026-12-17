@@ -48,6 +48,18 @@ const stubViewport = {
   isReferenceViewable: () => true,
 };
 let image, pixels, draft, original, local, other, modified;
+function cacheReference() {
+  const { imageLoader } = require('@cornerstonejs/core');
+  imageLoader.createAndCacheLocalImage('image', {
+    scalarData: new Uint8Array(4),
+    dimensions: [2, 2],
+    spacing: [1, 1],
+    origin: [0, 0, 0],
+    direction: [1, 0, 0, 0, 1, 0, 0, 0, 1],
+    frameOfReferenceUID: 'frame',
+  });
+}
+
 beforeEach(() => {
   viewport = { ...stubViewport };
   original = new Uint8Array([1, 0, 2, 255]);
@@ -430,6 +442,75 @@ describe('undo order of a preview', () => {
     } finally {
       history.size = previous;
     }
+  });
+
+  it.each([
+    [0, 1],
+    [1, 0],
+  ])(
+    'replays a partial acceptance with protected and editable strokes in order %i, %i',
+    (first, second) => {
+      draw(target, first, 2);
+      draw(target, second, 2);
+      liveSegmentation('mask').segment(1).lock();
+      expect(segmentation.getPreview(viewport).accept()).toBe(true);
+      for (let i = 0; i < 2; i++) {
+        expect([...original]).toEqual([1, 2, 2, 255]);
+        expect(history.undo()).toBe(true);
+        expect([...original]).toEqual([1, 0, 2, 255]);
+        expect(view()).toEqual([1, 2, 2, 255]);
+        expect(history.canRedo).toBe(true);
+        expect(history.redo()).toBe(true);
+        expect(segmentation.getPreview(viewport)).toBeUndefined();
+      }
+    }
+  );
+
+  it('retires an open preview when its pixel buffer is replaced and allows a new stroke', () => {
+    expect(predict()).toBe(true);
+    const stale = segmentation.getPreview(viewport);
+    const next = original.slice();
+    image.voxelManager = utilities.VoxelManager.createImageVoxelManager({
+      width: 2,
+      height: 2,
+      scalarData: next,
+      numberOfComponents: 1,
+    });
+    expect(stale.accept()).toBe(false);
+    expect(segmentation.getPreview(peer)).toBeUndefined();
+    expect(history.canUndo).toBe(false);
+    expect(modified).not.toHaveBeenCalled();
+    expect([...next]).toEqual([...original]);
+    const fresh = draftFor({
+      viewport,
+      target,
+      imageId,
+      pixels: image.voxelManager,
+    });
+    fresh.view.setAtIndex(1, 2);
+    fresh.finishStroke();
+    expect(stale.reject()).toBe(false);
+    expect(segmentation.getPreview(peer).accept()).toBe(true);
+    expect([...next]).toEqual([1, 2, 2, 255]);
+    expect([...original]).toEqual([1, 0, 2, 255]);
+  });
+
+  it('keeps the other segment’s strokes and history after moving a segment to its own layer', () => {
+    cacheReference();
+    draw(target, 1, 2);
+    draw(vessel, 3, 1);
+    const stale = segmentation.getPreview(viewport);
+    segmentation.helpers.moveSegmentToPrivateLabelmap('mask', 2);
+    expect(stale.reject()).toBe(false);
+    expect(stale.accept()).toBe(false);
+    expect([...original]).toEqual([1, 0, 0, 255]);
+    expect(view()).toEqual([1, 0, 0, 1]);
+    expect(segmentation.getPreview(peer).reject()).toBe(true);
+    expect(history.undo()).toBe(true);
+    expect(view()).toEqual([1, 0, 0, 1]);
+    expect(history.undo()).toBe(true);
+    expect(view()).toEqual([...original]);
+    expect(history.canUndo).toBe(false);
   });
 
   it('retires a rejected draft if the same image gets a replacement voxel manager', () => {
@@ -1001,20 +1082,12 @@ describe('overlapping paint', () => {
   );
   function overlap(test) {
     const { getConfig, setConfig } = require('../src/config');
-    const { imageLoader } = require('@cornerstonejs/core');
     const {
       getLabelmapForSegment,
     } = require('../src/stateManagement/segmentation/labelmapModel');
     const prior = getConfig();
     setConfig({ ...prior, segmentation: { overwriteMode: 'none' } });
-    imageLoader.createAndCacheLocalImage('image', {
-      scalarData: new Uint8Array(4),
-      dimensions: [2, 2],
-      spacing: [1, 1],
-      origin: [0, 0, 0],
-      direction: [1, 0, 0, 0, 1, 0, 0, 0, 1],
-      frameOfReferenceUID: 'frame',
-    });
+    cacheReference();
     const id = () =>
       getLabelmapForSegment(masks.getSegmentation('mask'), 2).imageIds[0];
     try {

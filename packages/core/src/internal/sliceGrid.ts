@@ -71,6 +71,9 @@ export function sliceGridStatus(
 
   // Test each origin against the same affine the loader builds from the
   // endpoints. A sideways jump and return is invisible to a gap check.
+  // TODO: Support per-slice geometry correction like 3D Slicer's acquisition
+  // transform. Until then, decline reconstruction when one affine cannot
+  // represent the recorded slice positions within the in-plane tolerance.
   const dx = (last.x - first.x) / steps;
   const dy = (last.y - first.y) / steps;
   const tolerance = inPlaneTolerance(pixelSpacing);
@@ -84,8 +87,18 @@ export function sliceGridStatus(
     }
     if (
       Math.hypot(x - first.x - index * dx, y - first.y - index * dy) > tolerance
-    )
-      return 'displaced';
+    ) {
+      // A missing slice also changes the lateral distance traveled along
+      // a tilted acquisition. Test the actual depth before classifying it
+      // as a sideways jump. The index-based affine is still unsuitable.
+      const step = (depth - first.depth) / spacing;
+      if (
+        Math.hypot(x - first.x - step * dx, y - first.y - step * dy) > tolerance
+      ) {
+        return 'displaced';
+      }
+      even = false;
+    }
   }
 
   return even ? 'regular' : 'uneven';

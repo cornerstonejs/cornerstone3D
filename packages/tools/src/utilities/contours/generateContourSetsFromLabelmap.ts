@@ -1,4 +1,9 @@
-import { cache, getWebWorkerManager, type Types } from '@cornerstonejs/core';
+import {
+  cache,
+  getWebWorkerManager,
+  utilities,
+  type Types,
+} from '@cornerstonejs/core';
 import { defaultSegmentColor } from '../../display/colors';
 import { WorkerTypes } from '../../enums';
 import type { Segmentation } from '../../types/SegmentationStateTypes';
@@ -11,7 +16,14 @@ import {
   getDynamicLabelmapDimensionGroup,
   isDynamicLabelmapVolume,
 } from '../../stateManagement/segmentation/labelmapModel/dynamicLabelmapVolume';
-import { forEachLabelmapImageReference } from '../../stateManagement/segmentation/labelmapModel/labelmapImageIdMapping';
+import {
+  labelmapFrameGroup,
+  labelmapReferenceGroups,
+} from '../../stateManagement/segmentation/labelmapModel/labelmapFrames';
+import {
+  forEachLabelmapImageReference,
+  getReferencedImageIdForImageIndex,
+} from '../../stateManagement/segmentation/labelmapModel/labelmapImageIdMapping';
 import { registerComputeWorker } from '../registerComputeWorker';
 import { getLabelmapReferenceVolume } from '../segmentation/getReferenceVolumeForSegmentation';
 import { workerLabelmaps } from '../segmentation/workerLabelmaps';
@@ -47,6 +59,15 @@ function referencesForVolume(
       cache.getImage(id)?.referencedImageId ??
       volume.referencedImageIds?.[i]
   );
+  return displayedReferences(ordered, layer, segmentation, viewport);
+}
+
+function displayedReferences(
+  ordered: string[],
+  layer: LabelmapLayer,
+  segmentation: Segmentation,
+  viewport?: Types.IViewport
+) {
   const reference =
     viewport && getLabelmapReferenceVolume(viewport, segmentation, layer);
   return reference?.isDynamicVolume?.()
@@ -54,26 +75,130 @@ function referencesForVolume(
     : ordered;
 }
 
-/** Trace each segment on its own committed layer in the requested viewport.
- * An empty segment contributes no contours and never renumbers another ROI. */
 type ContourOptions = {
   segmentation: Segmentation;
   viewport?: Types.IViewport;
   segmentIndices?: number[];
 };
 
+type Selection = ReturnType<typeof workerLabelmaps>[number];
+
+function volumeSource(
+  selection: Selection,
+  volume: Types.IImageVolume,
+  segmentation: Segmentation,
+  viewport?: Types.IViewport
+) {
+  const phase = getDynamicLabelmapDimensionGroup(volume, viewport);
+  if (!phase && isDynamicLabelmapVolume(volume)) return;
+  const pixels = phase?.voxelManager ?? volume.voxelManager;
+  const refs =
+    phase?.referencedImageIds ??
+    referencesForVolume(volume, selection.source, segmentation, viewport);
+  const { dimensions, origin, spacing, direction } = volume;
+  const scalarData = selection.volume(
+    pixels.getCompleteScalarDataArray(),
+    volume.imageData
+  );
+  return {
+    refs,
+    FrameOfReferenceUID: volume.metadata.FrameOfReferenceUID,
+    pixels,
+    task: 'generateContourSetsFromLabelmapVolume',
+    input: {
+      segmentation: { scalarData, dimensions, origin, spacing, direction },
+    },
+  };
+}
+
+/** Uneven gaps have no single index-to-world matrix. Keep each committed
+ * mask paired with its own plane and reference, in stored order. */
+function planeSource(
+  selection: Selection,
+  segmentation: Segmentation,
+  viewport?: Types.IViewport
+) {
+  const { source } = selection;
+  const groups = labelmapReferenceGroups(source);
+  let selected: Set<string> | undefined;
+  if (groups) {
+    const current = (
+      viewport as Types.IViewport & { getCurrentImageId?(): string }
+    )?.getCurrentImageId?.();
+    const group =
+      labelmapFrameGroup(source, current) ??
+      utilities.getViewportDimensionGroup(viewport) ??
+      groups.findIndex(Boolean) + 1;
+    if (!groups[group - 1]) return;
+    selected = new Set(groups[group - 1]);
+  }
+
+  const refs: string[] = [];
+  let FrameOfReferenceUID: string;
+  const planes = source.imageIds.flatMap((id, index) => {
+    const ref = getReferencedImageIdForImageIndex(source, index);
+    if (selected && !selected.has(ref)) return [];
+    const image = cache.getImage(id);
+    if (!image)
+      throw new Error('Missing labelmap image for contour export: ' + id);
+    const {
+      imagePlaneModule: plane,
+      dimensions,
+      origin,
+      direction,
+      spacing,
+    } = utilities.getImageDataMetadata(image);
+    if (!refs.length) FrameOfReferenceUID = plane.frameOfReferenceUID;
+    if (
+      plane.usingDefaultValues ||
+      plane.frameOfReferenceUID !== FrameOfReferenceUID ||
+      plane.imagePositionPatient?.length !== 3 ||
+      !origin.every(Number.isFinite) ||
+      !direction.every(Number.isFinite) ||
+      !Math.hypot(...direction.slice(6)) ||
+      !spacing.every((n) => Number.isFinite(n) && n > 0)
+    ) {
+      throw new Error('Invalid labelmap plane for contour export: ' + id);
+    }
+    const stored = image.getPixelData();
+    if (stored?.length !== dimensions[0] * dimensions[1])
+      throw new Error('Incomplete labelmap image for contour export: ' + id);
+    const scalarData = selection.slice(stored, id);
+    refs.push(ref === id ? undefined : ref);
+    return [{ scalarData, dimensions, origin, spacing, direction }];
+  });
+  return {
+    refs: groups
+      ? refs
+      : displayedReferences(refs, source, segmentation, viewport),
+    FrameOfReferenceUID,
+    task: 'generateContourSetsFromLabelmapImages',
+    input: { planes },
+  };
+}
+
+/** Trace each segment on its own committed layer in the requested viewport.
+ * An empty segment contributes no contours and never renumbers another ROI. */
 export async function generateContourSetsFromLabelmap(options: ContourOptions) {
-  const layers = await generateContourLayers(options);
+  const layers = await traceLayers(options, true);
   return layers.map((layer) => layer.set);
 }
 
 /** @internal Keep the exact source chosen before dispatching the worker.
- * A viewport can change phase while contouring is in progress. */
-export async function generateContourLayers({
-  segmentation,
-  viewport,
-  segmentIndices = getSegmentOrder(segmentation),
-}: ContourOptions) {
+ * A viewport can change phase while contouring is in progress. Only
+ * export can use individual planes. Bidirectional measurements need a grid. */
+export function generateContourLayers(options: ContourOptions) {
+  return traceLayers(options, false);
+}
+
+async function traceLayers(
+  {
+    segmentation,
+    viewport,
+    segmentIndices = getSegmentOrder(segmentation),
+  }: ContourOptions,
+  allowPlanes: boolean
+) {
   const requested = segmentIndices.filter(
     (index) => index > 0 && segmentation.segments[index]
   );
@@ -91,26 +216,17 @@ export async function generateContourLayers({
       layers.map(async (selection) => {
         const { source, indices } = selection;
         const volume = getOrCreateLabelmapVolume(source);
-        if (!volume)
+        if (!volume && !(allowPlanes && source.imageIds?.length))
           throw new Error('Missing labelmap volume for ' + source.labelmapId);
-        const phase = getDynamicLabelmapDimensionGroup(volume, viewport);
-        if (!phase && isDynamicLabelmapVolume(volume)) return [];
-        const pixels = phase?.voxelManager ?? volume.voxelManager;
-        const refs =
-          phase?.referencedImageIds ??
-          referencesForVolume(volume, source, segmentation, viewport);
-        const { dimensions, origin, spacing, direction } = volume;
-        const scalarData = selection.volume(
-          pixels.getCompleteScalarDataArray(),
-          volume.imageData
-        );
+        const data = volume
+          ? volumeSource(selection, volume, segmentation, viewport)
+          : planeSource(selection, segmentation, viewport);
+        if (!data) return [];
+        const { refs, FrameOfReferenceUID, task, input } = data;
+        const pixels = 'pixels' in data ? data.pixels : undefined;
         const contours = await getWebWorkerManager().executeTask<
           LayerContours[]
-        >('compute', 'generateContourSetsFromLabelmapVolume', {
-          segmentation: { scalarData, dimensions, origin, spacing, direction },
-          indices,
-        });
-        const { FrameOfReferenceUID } = volume.metadata;
+        >('compute', task, { ...input, indices });
         return contours
           .filter((set) => set.sliceContours.length)
           .map(({ segment: { segmentIndex }, sliceContours }) => {

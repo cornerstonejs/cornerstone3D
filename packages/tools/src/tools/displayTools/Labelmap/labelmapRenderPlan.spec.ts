@@ -349,7 +349,10 @@ describe('labelmapRenderPlan', () => {
       labelMapData: segmentation.representationData.Labelmap as never,
     });
 
-    expect(getOrCreateLabelmapVolumeMock).toHaveBeenCalledWith(stackLayer);
+    expect(getOrCreateLabelmapVolumeMock).toHaveBeenCalledWith(
+      stackLayer,
+      viewport
+    );
     expect(viewport.addDisplaySet).toHaveBeenCalledWith(
       'segmentation-id-Labelmap-stack-layer-id',
       {

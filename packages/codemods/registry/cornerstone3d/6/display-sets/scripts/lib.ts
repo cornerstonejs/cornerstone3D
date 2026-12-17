@@ -2067,7 +2067,7 @@ function bindingHolder(declaration: Node): Node | undefined {
  * operator assignment or of a `for in`/`for of` without a declaration, a
  * destructuring target of those, or `++` and `--`.
  */
-function isWrite(reference: Node): boolean {
+export function isWrite(reference: Node): boolean {
   let child = reference;
   let parent = reference.parent();
 

@@ -6,9 +6,13 @@ import { editEntry, rejectChange } from '../../../stateManagement/records';
 import {
   bindingForEdit,
   getLabelToSegmentIndex,
+  resolveLabelmapForSegment,
 } from '../../../stateManagement/segmentation/labelmapModel';
+import { intersectedFrames } from '../../../stateManagement/segmentation/labelmapModel/labelmapGrid';
+import { getSegmentation } from '../../../stateManagement/segmentation/getSegmentation';
 import type { Segmentation } from '../../../types/SegmentationStateTypes';
 import type { Types, PlanarViewport } from '@cornerstonejs/core';
+import { Enums as CoreEnums } from '@cornerstonejs/core';
 
 import { getVoxelManagerDimensionGroup } from '../../../stateManagement/segmentation/labelmapModel/dynamicLabelmapVolume';
 import { triggerSegmentationDataModified } from '../../../stateManagement/segmentation/triggerSegmentationEvents';
@@ -21,7 +25,11 @@ import type {
 } from '../../../types/LabelmapToolOperationData';
 import type vtkImageData from '@kitware/vtk.js/Common/DataModel/ImageData';
 import type { LabelmapMemo } from '../../../utilities/segmentation/createLabelmapMemo';
-import { memoAsStep } from '../../../utilities/segmentation/createLabelmapMemo';
+import { forFrame, frameMemos } from '../../../internal/frameStroke';
+import {
+  memoAsStep,
+  createLabelmapMemo,
+} from '../../../utilities/segmentation/createLabelmapMemo';
 import {
   eraseCrossLayerOverwrites,
   prepareOverlapOperationData,
@@ -29,6 +37,40 @@ import {
 import type { LabelmapEditTransaction } from '../../../stateManagement/segmentation/helpers/labelmapSegmentationState';
 import { shouldUseLazyLabelmapEditing } from '../utils/shouldUseLazyLabelmapEditing';
 import type { BrushVoxelSlabFill } from './utils/brushVoxelSlab';
+
+function memoForFrame(
+  stroke: LabelmapMemo,
+  segmentationId: string,
+  pixels: Types.IVoxelManager<number>
+): LabelmapMemo {
+  let frames = frameMemos.get(stroke);
+  if (!frames) {
+    frames = new Map();
+    frameMemos.set(stroke, frames);
+  }
+  if (!frames.has(pixels)) {
+    frames.set(pixels, createLabelmapMemo(segmentationId, pixels));
+  }
+  return frames.get(pixels);
+}
+
+function otherBrushFrames(data: InitializedOperationData) {
+  const { imageId, brushVoxelSlabFill, viewport, strokePointsWorld } = data;
+  if (
+    !imageId ||
+    brushVoxelSlabFill?.depthCoverage !== 'overlapping' ||
+    viewport.type === CoreEnums.ViewportType.VIDEO
+  )
+    return [];
+  const mask = getSegmentation(data.segmentationId);
+  if (!mask) return [];
+  return intersectedFrames(
+    resolveLabelmapForSegment(mask, data.segmentIndex),
+    imageId,
+    strokePointsWorld?.length ? strokePointsWorld : [data.centerWorld],
+    brushVoxelSlabFill.thicknessWorld / 2
+  );
+}
 
 export type InitializedOperationData = LabelmapToolOperationDataAny & {
   // Allow initialization that is operation specific by keying on the name
@@ -291,10 +333,30 @@ export default class BrushStrategy {
       return;
     }
 
+    const references = otherBrushFrames(initializedData);
+    const nextFrame = (reference: string) =>
+      this.initialize(
+        enabledElement,
+        forFrame(operationData, reference, (id, pixels) =>
+          memoForFrame(initializedData.memo, id, pixels)
+        ),
+        StrategyCallbacks.Fill
+      );
+
     if (initializedData.draft) {
       // Do not move layers, erase sibling layers, or invalidate statistics
       // for hover. A draft only affects the view until it is accepted.
       this._fill.forEach((func) => func(initializedData));
+      for (const reference of references) {
+        const frame = nextFrame(reference);
+        if (!frame?.draft) continue;
+        this._fill.forEach((func) => func(frame));
+        if (frame.draft.active) {
+          if (!initializedData.draft.active)
+            initializedData.draft = frame.draft;
+          else initializedData.draft.joinStroke(frame.draft);
+        }
+      }
       initializedData.modified = initializedData.draft.changes.size > 0;
       return initializedData;
     }
@@ -311,6 +373,15 @@ export default class BrushStrategy {
     try {
       modifiedSlices = this.fillLabelmap(initializedData, !!finishSegment);
       changed = !!modifiedSlices;
+      for (const reference of references) {
+        const frame = nextFrame(reference);
+        if (frame && this.fillLabelmap(frame, !!finishSegment)) {
+          changed = true;
+          // Each frame has its own k = 0. A reconstructed view can order
+          // these frames differently, so refresh all affected representations.
+          modifiedSlices = undefined;
+        }
+      }
     } finally {
       if (finishSegment && !changed) {
         // A strategy can throw or reject every voxel after a tentative
@@ -441,7 +512,11 @@ export default class BrushStrategy {
   ): InitializedOperationData {
     const { viewport } = enabledElement;
 
-    const data = getStrategyData({ operationData, viewport, strategy: this });
+    const data = getStrategyData({
+      operationData,
+      viewport,
+      strategy: this,
+    });
 
     if (
       !data ||

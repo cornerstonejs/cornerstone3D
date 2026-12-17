@@ -641,8 +641,10 @@ reconstruction. `utilities.VoxelManager.worldToIndexContinuous` throws a
 
 Both `volumeLoader.registerVolumeLoader` and
 `volumeLoader.registerUnknownVolumeLoader` accept the built-in streaming
-loaders directly. Keep the inferred type of the previous fallback when
-[restoring it](../../concepts/cornerstone-core/volumeLoader.md#default-unknown-volume-loader).
+loaders directly. To store the previous fallback, infer its type or replace
+the 5.x `Types.VolumeLoaderFn` annotation with
+`ReturnType<typeof volumeLoader.registerUnknownVolumeLoader>`. See
+[how to delegate safely](../../concepts/cornerstone-core/volumeLoader.md#store-or-call-a-previous-fallback).
 
 In 6.0.0-beta.2 a display set registered with a `volumeId` always showed as a
 volume on a planar viewport, and a planar viewport, a 3D viewport and the

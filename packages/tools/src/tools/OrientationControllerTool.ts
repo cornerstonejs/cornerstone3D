@@ -130,6 +130,14 @@ function canChangeOrientation(viewport: Types.IViewport): boolean {
 class OrientationControllerTool extends BaseTool {
   static toolName = 'OrientationControllerTool';
 
+  /**
+   * The time in milliseconds from when the tool is enabled, or a viewport is
+   * added to its tool group, to when the tool adds the controller to the
+   * viewport. A check that the viewport shows no controller must wait longer
+   * than this time.
+   */
+  static ADD_MARKER_DELAY_MS = ADD_MARKER_DELAY_MS;
+
   private widget = new vtkOrientationControllerWidget();
   private resizeObservers = new Map<string, ResizeObserver>();
   private cameraHandlers = new Map<string, (evt: CustomEvent) => void>();
@@ -216,6 +224,17 @@ class OrientationControllerTool extends BaseTool {
     );
   }
 
+  /**
+   * Returns true when the viewport shows the orientation controller of this
+   * tool. Returns false before the delay of `ADD_MARKER_DELAY_MS` ends, and
+   * after the tool removes the controller.
+   *
+   * @param viewportId - The id of the viewport.
+   */
+  hasOrientationMarker(viewportId: string): boolean {
+    return !!this.widget.getActors(viewportId);
+  }
+
   onSetToolEnabled(): void {
     // Remove any existing markers first to ensure clean recreation
     this.removeMarkers();
@@ -281,6 +300,20 @@ class OrientationControllerTool extends BaseTool {
   private scheduleMarker(viewportId: string, renderingEngineId: string): void {
     const timeout = setTimeout(() => {
       this.markerTimeouts.delete(timeout);
+      // The group may have lost the viewport or replaced the tool during
+      // the delay. Only a scheduled marker depends on that membership.
+      const toolGroup = getToolGroup(this.toolGroupId);
+      if (
+        this.mode === ToolsEnums.ToolModes.Disabled ||
+        toolGroup?.getToolInstance(this.getToolName()) !== this ||
+        !toolGroup.viewportsInfo.some(
+          (info) =>
+            info.viewportId === viewportId &&
+            info.renderingEngineId === renderingEngineId
+        )
+      ) {
+        return;
+      }
       this.addMarkerToViewport(viewportId, renderingEngineId);
     }, ADD_MARKER_DELAY_MS);
 
@@ -440,9 +473,6 @@ class OrientationControllerTool extends BaseTool {
     const { viewport } = enabledElement;
 
     if (!canChangeOrientation(viewport as Types.IViewport)) {
-      cs3dLogger.warn(
-        'OrientationControllerTool: Viewport does not support orientation changes'
-      );
       return;
     }
 

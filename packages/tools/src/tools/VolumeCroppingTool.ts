@@ -2313,27 +2313,15 @@ class VolumeCroppingTool extends BaseTool {
     yDir: Types.Point3,
     zDir: Types.Point3
   ): Types.Point3 {
-    const deltaXY = [
-      faceY[0] - faceX[0],
-      faceY[1] - faceX[1],
-      faceY[2] - faceX[2],
-    ];
-    const distY =
-      deltaXY[0] * yDir[0] + deltaXY[1] * yDir[1] + deltaXY[2] * yDir[2];
-
-    const deltaXZ = [
-      faceZ[0] - faceX[0],
-      faceZ[1] - faceX[1],
-      faceZ[2] - faceX[2],
-    ];
-    const distZ =
-      deltaXZ[0] * zDir[0] + deltaXZ[1] * zDir[1] + deltaXZ[2] * zDir[2];
-
-    return [
-      faceX[0] + distY * yDir[0] + distZ * zDir[0],
-      faceX[1] + distY * yDir[1] + distZ * zDir[1],
-      faceX[2] + distY * yDir[2] + distZ * zDir[2],
-    ] as Types.Point3;
+    // In a tilted acquisition the face normals are not orthogonal. Moving
+    // along one normal can move the corner off either of the other planes.
+    const { threePlaneIntersection, planeEquation } =
+      cornerstoneUtilities.planar;
+    return threePlaneIntersection(
+      planeEquation(xDir, faceX),
+      planeEquation(yDir, faceY),
+      planeEquation(zDir, faceZ)
+    );
   }
 
   _calculateCornerFromProjection(
@@ -2344,15 +2332,14 @@ class VolumeCroppingTool extends BaseTool {
     yDir: Types.Point3,
     zDir: Types.Point3
   ): Types.Point3 {
-    const dX = faceX[0] * xDir[0] + faceX[1] * xDir[1] + faceX[2] * xDir[2];
-    const dY = faceY[0] * yDir[0] + faceY[1] * yDir[1] + faceY[2] * yDir[2];
-    const dZ = faceZ[0] * zDir[0] + faceZ[1] * zDir[1] + faceZ[2] * zDir[2];
-
-    return [
-      dX * xDir[0] + dY * yDir[0] + dZ * zDir[0],
-      dX * xDir[1] + dY * yDir[1] + dZ * zDir[1],
-      dX * xDir[2] + dY * yDir[2] + dZ * zDir[2],
-    ] as Types.Point3;
+    return this._calculateCornerFromFaces(
+      faceX,
+      faceY,
+      faceZ,
+      xDir,
+      yDir,
+      zDir
+    );
   }
 
   _updateEdgeLines(): void {

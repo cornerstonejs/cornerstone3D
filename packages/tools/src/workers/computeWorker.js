@@ -93,7 +93,8 @@ const computeWorker = {
   performMarchingSquares: (
     imageData,
     sliceIndex = null,
-    slicingMode = null
+    slicingMode = null,
+    contourValue = 1
   ) => {
     const options = {};
 
@@ -109,7 +110,7 @@ const computeWorker = {
 
     // Connect pipeline
     mSquares.setInputData(imageData);
-    mSquares.setContourValues([1]);
+    mSquares.setContourValues([contourValue]);
     mSquares.setMergePoints(false);
 
     // Perform marching squares
@@ -487,6 +488,53 @@ const computeWorker = {
 
     return bidirectionalResults;
   },
+  // Trace the actual acquisition planes without building or sampling a 3D grid.
+  generateContourSetsFromLabelmapImages: ({ planes, indices }) => {
+    const sets = indices.map((segmentIndex) => ({
+      segment: { segmentIndex },
+      sliceContours: [],
+    }));
+    planes.forEach(
+      ({ dimensions, scalarData, origin, spacing, direction }, sliceIndex) => {
+        const [width, height] = dimensions;
+        // Pad outside the image. Clearing the border would lose edge voxels.
+        const stride = width + 2;
+        const paddedOrigin = origin.map(
+          (value, axis) =>
+            value -
+            spacing[0] * direction[axis] -
+            spacing[1] * direction[axis + 3]
+        );
+        for (const { segment, sliceContours } of sets) {
+          const id = segment.segmentIndex;
+          if (!scalarData.includes(id)) continue;
+          const mask = new Uint8Array(stride * (height + 2));
+          for (let y = 0; y < height; y++) {
+            const row = (y + 1) * stride + 1;
+            for (let x = 0; x < width; x++) {
+              mask[row + x] = Number(scalarData[y * width + x] === id);
+            }
+          }
+          const image = computeWorker.createVTKImageData(
+            [stride, height + 2, 1],
+            paddedOrigin,
+            direction,
+            spacing,
+            mask
+          );
+          // The half-value boundary preserves even an isolated foreground pixel.
+          const lines = computeWorker.performMarchingSquares(image, 0, 2, 0.5);
+          const contour = computeWorker.createContoursFromPolyData(
+            lines,
+            sliceIndex
+          );
+          if (contour) sliceContours.push(contour);
+        }
+      }
+    );
+    return sets;
+  },
+
   generateContourSetsFromLabelmapVolume: (args) => {
     const { segmentation, indices } = args;
     const { dimensions, scalarData, origin, direction, spacing } = segmentation;

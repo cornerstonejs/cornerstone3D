@@ -33,6 +33,8 @@ const SERIES_POSITIONS = {
   nogrid: [0, 2, 4, 6, 8],
   dynamic: [0, 2, 4, 0, 2, 4],
   tilt: [6, 4, 2, 0],
+  tiltedGap: [0, 2, 4, 6, 12],
+  shiftedGap: [0, 2, 4, 6, 12],
   jitter: [2, 0, 6, 4],
   displaced: [0, 2, 4, 6, 8],
   block: Array.from({ length: 172 }, (_, i) => 2 * i),
@@ -68,12 +70,14 @@ function seriesMetaDataProvider(type, imageId) {
   const x =
     name === 'block' && Number(index) >= 162
       ? 1
-      : name === 'displaced' && z === 4
+      : (name === 'displaced' || name === 'shiftedGap') && z === 4
         ? 1
         : name === 'jitter' && z === 2
           ? 0.01
           : 0;
-  const y = name === 'tilt' || name === 'displaced' ? -0.25 * z : 0;
+  const y = ['tilt', 'tiltedGap', 'shiftedGap', 'displaced'].includes(name)
+    ? -0.25 * z
+    : 0;
 
   return {
     rows,
@@ -401,6 +405,49 @@ describe('the images that a planar viewport moves to the volume by itself', () =
     });
   });
 
+  it.each([
+    [2, true],
+    [1, false],
+  ])(
+    'checks the actual in-plane drift of oblique positions rounded to %i decimal places',
+    (digits, regular) => {
+      const c = Math.cos(Math.PI / 12);
+      const s = Math.sin(Math.PI / 12);
+      const ids = Array.from({ length: 24 }, (_, i) => 'oblique:' + i);
+      const provider = (type, id) => {
+        const i = ids.indexOf(id);
+        if (i < 0) return;
+        const base = seriesMetaDataProvider(type, 'test:grid:0');
+        if (type !== 'imagePlaneModule') return base;
+        const z = 2.5 * i;
+        return {
+          ...base,
+          imageOrientationPatient: [1, 0, 0, 0, c, s],
+          columnCosines: [0, c, s],
+          imagePositionPatient: [0, -s * z, 17 + c * z].map((n) =>
+            Number(n.toFixed(digits))
+          ),
+          pixelSpacing: [0.7, 0.7],
+          rowPixelSpacing: 0.7,
+          columnPixelSpacing: 0.7,
+        };
+      };
+      metaData.addProvider(provider, 21000);
+      try {
+        expect(service.canRender({ imageIds: ids })).toBe(true);
+        expect(service.canMoveToVolumePath({ imageIds: ids })).toBe(regular);
+        expect(
+          service.canRender(
+            { imageIds: ids },
+            { orientation: OrientationAxis.SAGITTAL }
+          )
+        ).toBe(regular);
+      } finally {
+        metaData.removeProvider(provider);
+      }
+    }
+  );
+
   it('keeps shifted frames available in acquisition and refuses automatic cuts and slabs', () => {
     const data = { imageIds: imageIdsOf('displaced') };
     expect(service.canRender(data)).toBe(true);
@@ -422,6 +469,21 @@ describe('the images that a planar viewport moves to the volume by itself', () =
       service.canRender({ imageIds }, { orientation: OrientationAxis.SAGITTAL })
     ).toBe(true);
   });
+
+  it.each([
+    ['tiltedGap', true],
+    ['shiftedGap', false],
+  ])(
+    'distinguishes travel along the tilt from a sideways jump in %s',
+    (name, allowedByName) => {
+      const data = { imageIds: imageIdsOf(name) };
+      expect(service.canRender(data)).toBe(true);
+      expect(service.canMoveToVolumePath(data)).toBe(false);
+      expect(
+        service.canRender(data, { orientation: OrientationAxis.SAGITTAL })
+      ).toBe(allowedByName);
+    }
+  );
 
   it('moves a series that is no regular grid when the display set names a volume of the cache', () => {
     const imageIds = imageIdsOf('uneven');

@@ -725,6 +725,9 @@ it('reports corrected and unresolved image references once per import without ch
       near(1),
       near(2),
       ...Array.from({ length: 27 }, () => near(0.1)),
+      near(0),
+      near(0.15),
+      near(2),
     ];
     expect(segmentation.addSegmentations([create('rt', items)])).toBe(true);
     const imported = annotation.state.getAllAnnotations();
@@ -733,12 +736,16 @@ it('reports corrected and unresolved image references once per import without ch
       ids[1],
       ids[2],
       ...Array(27).fill(ids[0]),
+      ids[0],
+      ids[0],
+      ids[2],
     ]);
     expect(imported[3].data.contour.polyline).toEqual(lines(0.1));
     expect(warn).toHaveBeenCalledTimes(1);
     expect(warn.mock.calls[0][0]).toMatch(
-      /Corrected 2 .*contour 2.*Kept 27 unresolved .*contour 4/
+      /Corrected 3 .*contour 2 through 3, contour 33.*Kept 28 unresolved .*contour 4 through 30, contour 32/
     );
+    expect(warn.mock.calls[0][0]).not.toContain(ids[0]);
   } finally {
     warn.mockRestore();
   }

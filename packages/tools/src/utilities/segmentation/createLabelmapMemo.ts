@@ -1,3 +1,4 @@
+import { frameMemos } from '../../internal/frameStroke';
 import { createVoxelReplay } from './voxelReplay';
 import { coverPendingVoxels } from '../../display/draftProjection';
 import type { Segmentation } from '../../types/SegmentationStateTypes';
@@ -188,6 +189,13 @@ export function createRleMemo<T>(
 function commitMemo() {
   if (this.redoVoxelManager || this.committed) {
     return !!this.committed;
+  }
+  const frames = frameMemos.get(this);
+  if (frames) {
+    frameMemos.delete(this);
+    for (const frame of frames.values()) {
+      if (frame.commitMemo()) (this.postSteps ??= []).push(memoAsStep(frame));
+    }
   }
   const hasSteps = !!(this.priorSteps?.length || this.postSteps?.length);
   if (!this.voxelManager.modifiedSlices.size) {

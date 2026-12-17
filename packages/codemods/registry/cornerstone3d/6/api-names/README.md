@@ -499,8 +499,10 @@ The review report flags direct calls to `utilities.isRegularVolumeGrid`,
 `utilities.VoxelManager.worldToIndexContinuous` and
 `volumeLoader.registerUnknownVolumeLoader`. Check each phase separately,
 handle invalid geometry before editing and let TypeScript infer the
-previous fallback. The built-in dynamic loader works under a custom
-scheme on first mount.
+previous fallback. For a typed variable or property, use
+`ReturnType<typeof volumeLoader.registerUnknownVolumeLoader>`. Pass
+image IDs when delegating to a built-in loader. The built-in dynamic
+loader works under a custom scheme on first mount.
 
 For a typed or cached Cornerstone volume the report also flags
 `volume.direction.slice(6, 9)` and the equivalent `subarray`. A tilted
@@ -523,7 +525,8 @@ segmentation.activeSegmentation.setActiveSegmentation(viewport.id, maskId);
 ```
 
 The review report flags `reject()` on a handle from
-`segmentation.getPreview(viewport)`. A published preview now returns on
+`segmentation.getPreview(viewport)`, including a `let` handle initialized
+or directly assigned in the same block. A published preview now returns on
 Undo, including its corrections. Redo rejects it again. Reacquire the
 handle after Undo. The step leaves other objects' `reject` methods alone.
 

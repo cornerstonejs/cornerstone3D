@@ -100,7 +100,7 @@ export function getVolumeLabelmapImageMapperRepresentationUIDs(
 
   return getLabelmaps(segmentation)
     .map((layer) => {
-      const volume = getOrCreateLabelmapVolume(layer);
+      const volume = getOrCreateLabelmapVolume(layer, viewport);
       if (!volume) {
         return;
       }
@@ -199,7 +199,7 @@ async function addPlanarLabelmapImageMapperActors(args: {
   const camera = getSliceRenderingCamera(viewport);
 
   for (const layer of getLabelmaps(segmentation)) {
-    const volume = getOrCreateLabelmapVolume(layer);
+    const volume = getOrCreateLabelmapVolume(layer, viewport);
 
     if (!volume) {
       continue;
@@ -298,7 +298,7 @@ function updatePlanarLabelmapImageMapperActors(args: {
       return;
     }
 
-    const volume = getOrCreateLabelmapVolume(layer);
+    const volume = getOrCreateLabelmapVolume(layer, viewport);
 
     if (!volume) {
       return;

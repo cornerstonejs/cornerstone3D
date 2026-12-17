@@ -104,3 +104,41 @@ const previous = volumeLoader.registerUnknownVolumeLoader(
 // Open data that needs this fallback.
 if (previous) volumeLoader.registerUnknownVolumeLoader(previous);
 ```
+
+### Store or call a previous fallback
+
+In 5.x, applications often stored the previous loader in a
+`Types.VolumeLoaderFn` variable or property. That type permits a call with
+only a volume ID. The previous loader in 6.0 can be a built-in streaming
+loader, which also requires image IDs. Under strict TypeScript settings,
+use the registration function's return type for both forms of storage.
+
+```ts
+type Fallback = ReturnType<typeof volumeLoader.registerUnknownVolumeLoader>;
+const saved: Fallback = previous;
+const viewer: { fallback: Fallback } = { fallback: saved };
+```
+
+If your loader delegates to the previous one, validate the IDs before
+calling it. Pass through any other options your application supplies.
+
+```ts
+import type { Types } from '@cornerstonejs/core';
+
+const delegate: Types.VolumeLoaderFn = (id, options) => {
+  const { fallback } = viewer;
+  const imageIds = options?.imageIds;
+  if (
+    !fallback ||
+    !Array.isArray(imageIds) ||
+    !imageIds.length ||
+    !imageIds.every((item) => typeof item === 'string' && item.length > 0)
+  ) {
+    throw new Error('Delegation requires a fallback and image IDs');
+  }
+  return fallback(id, { ...options, imageIds });
+};
+```
+
+An application that knows its own loader can still call that function
+directly with the options it accepts.

@@ -340,6 +340,12 @@ An optional lookup before import would silently miss the change.
 
 ## Delete, restore or close a study
 
+If you saved a layout while the brush target was loading, restore the
+layout before that mask arrives. After it loads, Cornerstone checks the
+mask's identity. A snapshot taken while the mask was pending lacks that
+identity, so `restore()` rejects the whole layout. See
+[saving a layout](./6-display-layer.md#set-defaults-save-a-layout-and-reset-a-pane).
+
 Save and restore standalone annotations. Save the segmentation separately
 for any contours it owns. Use a user delete for an edit. A locked child can block deletion of its
 whole family. A protected match can block the entire query. Restore can
@@ -417,8 +423,14 @@ Structure Sets follow the [DICOM contour rules](https://dicom.nema.org/medical/d
 Keep the referenced image and phase of each ring when available. A
 missing reference may be inferred when there is one unambiguous source
 on the plane. Validate cutouts and contours that touch the image border
-separately when generating contours from a labelmap. That conversion can
-lose boundaries.
+separately when generating contours from a labelmap.
+
+When a labelmap has uneven slice spacing, contour and RT Structure Set
+export trace each committed mask image on its own plane. The export keeps
+the image reference, layer and selected phase. For example, with frames at
+0, 2, 4, 6 and 12 mm, the last ring stays at 12 mm. A previously opened
+MPR does not move it. Keep those mask images in the cache during export.
+Generating a 3D surface still requires a suitable volume grid.
 
 ### Recalculate and exchange ROI measurements
 
@@ -456,9 +468,10 @@ Reversing the source list has no effect.
 If the named image cannot contain the contour, Cornerstone warns and
 corrects the image only when one plane in the same phase matches.
 Otherwise it retains the supplied reference. Each import summarizes the
-number of corrected and unresolved references in one warning. Review the
-unresolved references before re-exporting. Check an outer ring and its
-hole together.
+corrected and unresolved references in one warning. It lists their
+one-based positions in input order across contour sets and groups
+consecutive positions into ranges. Review the unresolved references
+before re-exporting. Check an outer ring and its hole together.
 
 ### Recheck statistics for all imported 2D SR measurements
 
@@ -497,6 +510,15 @@ becomes `[2.5, 3.5]`. Applying this conversion to an already correct
 report would move the measurement.
 
 ## Resolve brush events to labelmap frames
+
+On acquired frames with uneven spacing or a shifted slice, the sphere
+brush intersects the real mask planes in the selected phase. Each plane
+uses its own origin, orientation and pixel spacing. A 3 mm brush centered
+at 6 mm reaches the 4 and 6 mm planes of the example above. It leaves
+the gap empty. One Undo reverses the entire stroke across those images.
+When no common slice numbering exists, refresh the affected mask as a
+whole. See [preview and history](./6-display-layer.md#preview-without-changing-stored-pixels)
+for Accept, Reject and storage replacement.
 
 `SEGMENTATION_DATA_MODIFIED` reports zero-based `modifiedSlicesToUse`
 in the edited labelmap's spatial grid. A stroke reports its own changes.
