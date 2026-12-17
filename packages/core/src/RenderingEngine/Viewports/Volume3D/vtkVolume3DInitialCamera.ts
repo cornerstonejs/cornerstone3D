@@ -5,6 +5,7 @@ import { MPR_CAMERA_VALUES } from '../../../constants';
 import { OrientationAxis } from '../../../enums';
 import { getConfiguration } from '../../../init';
 import type { ICamera, IImageVolume, Point3 } from '../../../types';
+import getAcquisitionPlaneOrientation from '../../../utilities/getAcquisitionPlaneOrientation';
 import { getCubeSizeInView } from '../../../utilities/getPlaneCubeIntersectionDimensions';
 import hasNaNValues from '../../../utilities/hasNaNValues';
 import { getVolumeCenterIJK } from '../../helpers/getVolumeCenterIJK';
@@ -251,12 +252,9 @@ export function getOrientationVectors(args: {
       };
     }
 
-    const { direction } = imageVolume;
-
-    return {
-      viewPlaneNormal: direction.slice(6, 9).map((x) => -x) as Point3,
-      viewUp: direction.slice(3, 6).map((x) => -x) as Point3,
-    };
+    const { viewPlaneNormal, viewUp } =
+      getAcquisitionPlaneOrientation(imageVolume);
+    return { viewPlaneNormal, viewUp: viewUp ?? fallbackViewUp };
   }
 
   const cameraValues =

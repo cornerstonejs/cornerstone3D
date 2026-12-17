@@ -29,6 +29,10 @@ export function touchPendingVoxel(memo: object, index: number) {
   indices.add(index);
 }
 
+export function discardPendingTouches(memo: object) {
+  touched.delete(memo);
+}
+
 /** A later committed stroke takes precedence over pending paint and erase.
  * Save only the intersections with existing previews, never a copy of the
  * pending mask. A rejected draft can be collected even while this edit
@@ -36,11 +40,13 @@ export function touchPendingVoxel(memo: object, index: number) {
 export function coverPendingVoxels(
   pixels: Pixels,
   memo: object,
-  writes?: Pixels
+  writes?: Pixels,
+  previewOnly = false
 ) {
   const extra = touched.get(memo);
   touched.delete(memo);
-  if (extra || writes) return layers.get(pixels)?.cover(writes, extra);
+  if (extra || writes)
+    return layers.get(pixels)?.cover(writes, extra, previewOnly);
 }
 
 function coverageStep(
@@ -199,8 +205,13 @@ class Layer {
     if (winner && !winner.draft.covered(index + winner.offset)) return winner;
   }
 
-  cover(writes?: Pixels, extra?: Set<number>) {
+  cover(
+    writes: Pixels | undefined,
+    extra: Set<number> | undefined,
+    previewOnly: boolean
+  ) {
     const covered = [];
+    let owner: DraftProjection;
     for (const { draft, offset } of this.sources) {
       const indices: number[] = [];
       const visit = (index: number) => {
@@ -211,9 +222,17 @@ class Layer {
       writes?.forEach(({ index }) => {
         if (!extra?.has(index)) visit(index);
       });
-      if (indices.length) covered.push({ draft: new WeakRef(draft), indices });
+      if (indices.length) {
+        covered.push({ draft: new WeakRef(draft), indices });
+        if (!owner || draft.order > owner.order) owner = draft;
+      }
     }
-    if (covered.length) return coverageStep(covered);
+    if (!owner) return;
+    const step = coverageStep(covered);
+    // If no stored pixel changed, the eraser belongs to the preview. A
+    // mixed stroke instead restores its pixels and intersections together.
+    if (previewOnly) owner.recordCorrection?.(step.undo, step.redo);
+    else return step;
   }
 
   private index(source: Source) {
@@ -327,7 +346,8 @@ export class DraftProjection {
     private readonly volume?: Types.IImageVolume,
     imageId?: string,
     group?: number,
-    private readonly invalidate?: () => void
+    private readonly invalidate?: () => void,
+    readonly recordCorrection?: (undo: () => void, redo: () => void) => void
   ) {
     const chosen = getDynamicLabelmapDimensionGroup(volume, group);
     this.imageIds = chosen?.imageIds ?? volume?.imageIds ?? [];

@@ -52,6 +52,27 @@ const invalidVolumeLoader = () => ({ promise: Promise.resolve('invalid') });
 // @ts-expect-error A loader must return a volume promise.
 volumeLoader.registerVolumeLoader('invalid', invalidVolumeLoader);
 
+type Fallback = Parameters<typeof volumeLoader.registerUnknownVolumeLoader>[0];
+const fallbacks: Fallback[] = loaders;
+const previous = volumeLoader.registerUnknownVolumeLoader(
+  cornerstoneStreamingDynamicImageVolumeLoader
+);
+volumeLoader.registerUnknownVolumeLoader(cornerstoneStreamingImageVolumeLoader);
+volumeLoader.registerUnknownVolumeLoader((id, options) => ({
+  promise: openLocalVolume(String(options?.id ?? id)),
+}));
+fallbacks.forEach((loader) => volumeLoader.registerUnknownVolumeLoader(loader));
+if (previous) {
+  volumeLoader.registerUnknownVolumeLoader(previous);
+  previous('study:a', { imageIds: ['image:1'] });
+  // @ts-expect-error The previous fallback might be a streaming loader.
+  previous('study:a');
+  // @ts-expect-error A streaming loader needs image IDs.
+  previous('study:a', {});
+}
+// @ts-expect-error Fallbacks must return a volume promise too.
+volumeLoader.registerUnknownVolumeLoader(invalidVolumeLoader);
+
 declare const viewport: Core.IViewport;
 // @ts-expect-error A cutting viewport is required.
 polySeg.computeContourCuts('mask');

@@ -443,7 +443,8 @@ export default class LabelmapBaseTool extends BaseTool {
   }
 
   /**
-   * Cancels any preview view being shown, resetting any segments being shown.
+   * Reject the selected segmentation's preview in this phase. Undo reopens
+   * a published result. Stored mask pixels stay unchanged.
    */
   public rejectPreview(element = this._previewData.element) {
     if (!element) return false;

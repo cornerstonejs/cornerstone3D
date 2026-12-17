@@ -8,7 +8,8 @@ import {
   widenFrame,
 } from '../cache/compactFrame';
 import { InterpolationType } from '../enums';
-import { mat3, vec3 } from 'gl-matrix';
+import { vec3 } from 'gl-matrix';
+import { getWorldToIndexTransform } from '../internal/gridTransform';
 import type {
   BoundsIJK,
   Mat3,
@@ -40,7 +41,6 @@ const log = coreLog.getLogger('utilities', 'VoxelManager');
 export const DEFAULT_RLE_SIZE = 5 * 1024;
 const worldToIndexDeltaScratch = [0, 0, 0] as vec3;
 const worldToIndexResultScratch = [0, 0, 0] as vec3;
-const worldToIndexTransformCache = new WeakMap<object, mat3>();
 
 type VoxelVolumeGeometry = {
   origin: Point3;
@@ -806,43 +806,17 @@ export default class VoxelManager<T> implements IVoxelManager<T> {
     bounds[2][1] = Math.max(point[2], bounds[2][1]);
   }
 
-  private static getWorldToIndexTransform(
-    volumeGeometry: VoxelVolumeGeometry
-  ): mat3 {
-    const cachedTransform = worldToIndexTransformCache.get(
-      volumeGeometry as object
-    );
-
-    if (cachedTransform) {
-      return cachedTransform;
-    }
-
-    const direction = volumeGeometry.direction;
-    const spacing = volumeGeometry.spacing;
-    // A gantry tilt can make the slice step non-orthogonal to the rows.
-    // Inverting once per grid also handles that case, unlike a transpose.
-    const transform = mat3.fromValues(
-      direction[0] * spacing[0],
-      direction[1] * spacing[0],
-      direction[2] * spacing[0],
-      direction[3] * spacing[1],
-      direction[4] * spacing[1],
-      direction[5] * spacing[1],
-      direction[6] * spacing[2],
-      direction[7] * spacing[2],
-      direction[8] * spacing[2]
-    );
-    mat3.invert(transform, transform);
-
-    worldToIndexTransformCache.set(volumeGeometry as object, transform);
-
-    return transform;
-  }
-
+  /** @throws RangeError when the volume grid has no finite inverse. */
   public static worldToIndexContinuous(
     volumeGeometry: VoxelVolumeGeometry,
     worldPos: Point3
   ): Point3 {
+    const transform = getWorldToIndexTransform(volumeGeometry);
+    if (!transform) {
+      throw new RangeError(
+        'Cannot convert world coordinates on a singular volume grid'
+      );
+    }
     const origin = volumeGeometry.origin;
     worldToIndexDeltaScratch[0] = worldPos[0] - origin[0];
     worldToIndexDeltaScratch[1] = worldPos[1] - origin[1];
@@ -850,7 +824,7 @@ export default class VoxelManager<T> implements IVoxelManager<T> {
     const continuousIndex = vec3.transformMat3(
       worldToIndexResultScratch,
       worldToIndexDeltaScratch,
-      VoxelManager.getWorldToIndexTransform(volumeGeometry)
+      transform
     );
 
     return [continuousIndex[0], continuousIndex[1], continuousIndex[2]];
@@ -867,6 +841,10 @@ export default class VoxelManager<T> implements IVoxelManager<T> {
       return NaN;
     }
 
+    const transform = getWorldToIndexTransform(volume);
+    if (!transform) {
+      return NaN;
+    }
     const origin = volume.origin;
     worldToIndexDeltaScratch[0] = worldX - origin[0];
     worldToIndexDeltaScratch[1] = worldY - origin[1];
@@ -874,7 +852,7 @@ export default class VoxelManager<T> implements IVoxelManager<T> {
     const continuousIndex = vec3.transformMat3(
       worldToIndexResultScratch,
       worldToIndexDeltaScratch,
-      VoxelManager.getWorldToIndexTransform(volume)
+      transform
     );
 
     return VoxelManager.sampleAtContinuousCoordinates(

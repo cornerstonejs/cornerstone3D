@@ -24,12 +24,24 @@ export class PreviewStep {
   ) {}
 
   record(edit = true) {
+    if (!history.size) return;
     this.order = timelineOf(history).mark(edit);
     steps.add(this);
     history.notify();
   }
 
+  // A decision takes the steps off the timeline together. Keep their
+  // original positions relative to ordinary brush strokes and other edits.
+  suspend() {
+    steps.delete(this);
+  }
+
+  resume() {
+    if (this.order && history.size) steps.add(this);
+  }
+
   forget() {
+    this.order = 0;
     if (steps.delete(this)) history.notify();
   }
 
@@ -68,6 +80,8 @@ export function choosePreviewStep(undo: boolean, order: number) {
 
 export function clearPreviewSteps(redoOnly = false) {
   for (const step of [...steps]) {
-    if (!redoOnly || !step.applied) step.cancel();
+    if (!step.applied) step.cancel();
+    // Clearing history must leave the currently displayed mask editable.
+    else if (!redoOnly) step.forget();
   }
 }

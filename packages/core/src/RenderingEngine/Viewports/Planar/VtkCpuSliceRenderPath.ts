@@ -507,7 +507,7 @@ export class VtkCpuSliceRenderPath
       camera,
       getCpuSliceMountInputs(mount),
       getCanvasScreenSliceGeometry(
-        mount.ctx.vtk.canvas,
+        mount.ctx.vtk.rasterSize ?? mount.ctx.vtk.canvas,
         camera,
         mount.maxSliceSize
       )
@@ -568,7 +568,7 @@ export class VtkCpuSliceRenderPath
       getInputs: () => getCpuSliceMountInputs(mount),
       getScreen: (camera) =>
         getCanvasScreenSliceGeometry(
-          ctx.vtk.canvas,
+          ctx.vtk.rasterSize ?? ctx.vtk.canvas,
           camera,
           mount.maxSliceSize
         ),

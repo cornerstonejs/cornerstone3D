@@ -1,14 +1,14 @@
-import { dependOn } from '../stateManagement/records';
 import { utilities, type Types } from '@cornerstonejs/core';
 import { triggerSegmentationDataModified } from '../stateManagement/segmentation/events/triggerSegmentationDataModified';
 import { planLabelmapWrite } from '../utilities/segmentation/planLabelmapWrite';
 import type { LabelmapDraft } from './draft';
 import {
   checkWrite,
+  dependOn,
+  displayChanged,
   protectedBy,
   rejectChange,
   replayStatus,
-  type Entry,
 } from '../stateManagement/records';
 
 type Pixels = Types.IVoxelManager<number>;
@@ -105,9 +105,46 @@ export function commitDrafts(
     return false;
   }
 
-  const affected: Entry[] = [
-    ...new Set(batches.flatMap((b) => b.patch?.affected ?? [b.draft.entry])),
+  return finishDrafts(drafts, preview ? 'accept' : 'commit', edits, excluded);
+}
+
+/** Explicit rejection has the same lifetime as acceptance, with no pixel
+ * writes. A cancelled gesture or an unpublished request has no result. */
+export function rejectDrafts(
+  group: LabelmapDraft[],
+  viewport: Types.IViewport
+) {
+  for (const draft of group) {
+    if (!draft.sameStorage())
+      return rejectChange(
+        'changedWhileRunning',
+        draft.options.target,
+        viewport
+      );
+  }
+  const published = group.filter((draft) => draft.published);
+  for (const draft of group) if (!draft.published) draft.cancel();
+  if (!published.length) return true;
+  return finishDrafts(published, 'reject', []);
+}
+
+/** Retain the result once. History owns it while closed and the segmentation
+ * owns it while open. Replaying a decision never calls accept or reject. */
+function finishDrafts(
+  drafts: LabelmapDraft[],
+  action: 'commit' | 'accept' | 'reject',
+  edits: Batch[],
+  excluded?: Map<Pixels, Set<number>>
+) {
+  const preview = action !== 'commit';
+  const decided = preview && new Set(drafts);
+  const targets = new Set(drafts.map((draft) => draft.entry));
+  const affected = [
+    ...new Set([...targets, ...edits.flatMap(({ patch }) => patch.affected)]),
   ];
+  const moved = new Set(
+    edits.filter(({ patch }) => patch.moved).map(({ draft }) => draft.entry)
+  );
   function write(undo: boolean, first = false) {
     const notifications = new Map<string, Map<number, typeof edits>>();
     for (const edit of undo ? [...edits].reverse() : edits) {
@@ -141,41 +178,60 @@ export function commitDrafts(
     }
   }
 
+  function apply(undo: boolean, first = false) {
+    if (preview && !undo) for (const draft of drafts) draft.suspend(true);
+    if (edits.length) write(undo, first);
+    if (preview && undo) {
+      for (const draft of drafts) {
+        // Drop protected or subsequently replaced voxels from every stroke.
+        const skipped = excluded?.get(draft.pixels);
+        if (skipped && !draft.prompts) {
+          for (const index of skipped) draft.changes.delete(index);
+        }
+        draft.resume(true);
+      }
+    }
+    if (first)
+      utilities.HistoryMemo.DefaultHistoryMemo.push(dependOn(memo, affected));
+    if (preview)
+      for (const entry of targets) displayChanged(undefined, entry.target);
+  }
   const memo: Types.Memo = {
     id: drafts[0].memo.id,
-    operationType: 'labelmap',
+    operationType: action === 'reject' ? 'preview' : 'labelmap',
     canRestore(undo, presence) {
       const status = replayStatus(affected, presence);
       if (status !== true) return status;
-      for (const { draft, patch } of edits) {
-        if (!draft.sameStorage(undo && patch.moved)) return 'retired';
+      for (const draft of drafts) {
+        if (!draft.sameStorage(undo && moved.has(draft.entry)))
+          return 'retired';
+        if (preview && !undo && draft.suspended) return 'retired';
+      }
+      // All strokes in a decision belong to one segmentation and phase.
+      // A grouped accept-and-advance removes its own carried prompts first.
+      if (decided) {
+        for (const other of drafts[0].session ?? []) {
+          if (
+            undo ? !(presence && other.prompts?.carried) : !decided.has(other)
+          )
+            return false;
+        }
+      }
+      for (const { patch } of edits) {
         const canRestore = patch.canRestore(undo);
         if (canRestore !== true) return canRestore;
       }
       return true;
     },
-    onBlocked: () =>
+    onBlocked() {
+      const blocked = affected.find((item) => protectedBy(item, 'readOnly'));
       rejectChange(
-        'readOnly',
-        affected.find((item) => protectedBy(item, 'readOnly'))?.target
-      ),
-    restoreMemo(undo = true) {
-      if (!undo && preview) for (const draft of drafts) draft.suspend();
-      write(undo);
-      if (undo && preview) {
-        for (const draft of drafts) {
-          // Drop protected or subsequently replaced voxels from every stroke.
-          const skipped = excluded.get(draft.pixels);
-          if (skipped && !draft.prompts) {
-            for (const index of skipped) draft.changes.delete(index);
-          }
-          draft.resume(memo);
-        }
-      }
+        blocked ? 'readOnly' : 'changedWhileRunning',
+        (blocked ?? drafts[0].entry).target
+      );
     },
+    restoreMemo: (undo = true) => apply(undo),
   };
-  if (preview) for (const draft of drafts) draft.suspend();
-  write(false, true);
-  utilities.HistoryMemo.DefaultHistoryMemo.push(dependOn(memo, affected));
+  apply(false, true);
   return true;
 }

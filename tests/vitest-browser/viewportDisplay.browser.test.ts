@@ -511,7 +511,11 @@ describe('viewport display via the public API', () => {
     expect(secondBrush.rejectPreview(element)).toBe(true);
     await expect.poll(hasPaint).toBe(false);
     expect(segmentation.getPreview(viewport)).toBeUndefined();
-    expect(history.canUndo || history.canRedo).toBe(false);
+    expect(history.undo()).toBe(true);
+    await expect.poll(hasPaint).toBe(true);
+    expect(retained.accept()).toBe(false);
+    expect(history.redo()).toBe(true);
+    await expect.poll(hasPaint).toBe(false);
     expect(bytes().some(Boolean)).toBe(false);
     await stroke();
     expect(retained.accept()).toBe(false);
@@ -530,7 +534,9 @@ describe('viewport display via the public API', () => {
     await expect.poll(hasPaint).toBe(true);
     expect(segmentation.getPreview(viewport).reject()).toBe(true);
     await expect.poll(hasPaint).toBe(false);
-    expect(history.canUndo || history.canRedo).toBe(false);
+    expect(history.undo()).toBe(true);
+    await expect.poll(hasPaint).toBe(true);
+    expect(other.bytes().some(Boolean)).toBe(false);
     expect(bytes().some(Boolean)).toBe(false);
   });
 
@@ -652,9 +658,13 @@ describe('viewport display via the public API', () => {
         expect(pending()).toBeUndefined();
         expect(bytes()).toEqual(written);
         expect(history.undo()).toBe(true);
+        expect(pending()).toBeDefined();
+        expect(bytes()).toEqual(written);
+        expect(history.undo()).toBe(true);
         expect(bytes().some(Boolean)).toBe(false);
         expect(history.redo()).toBe(true);
         expect(bytes()).toEqual(written);
+        expect(history.redo()).toBe(true);
         expect(pending()).toBeUndefined();
       }
     );
@@ -672,9 +682,12 @@ describe('viewport display via the public API', () => {
     expect(history.undo()).toBe(true);
     expect(pending().reject()).toBe(true);
     await expect.poll(hasPaint).toBe(false);
+    expect(history.redo()).toBe(false);
+    expect(history.undo()).toBe(true);
+    await expect.poll(() => colors()).toEqual(original);
     expect(history.redo()).toBe(true);
     expect(pending()).toBeUndefined();
-    expect(bytes()).toEqual(committedPaint(original));
+    expect(bytes().some(Boolean)).toBe(false);
     expect(history.undo()).toBe(true);
     await expect.poll(hasPaint).toBe(true);
     expect(bytes().some(Boolean)).toBe(false);
@@ -688,6 +701,8 @@ describe('viewport display via the public API', () => {
     expect(history.undo()).toBe(true);
     expect(bytes().some(Boolean)).toBe(false);
     expect(pending().reject()).toBe(true);
+    expect(history.canRedo).toBe(false);
+    expect(history.undo()).toBe(true);
     expect(history.canRedo).toBe(true);
     const segment = segmentation.get('mask').segment(255);
     expect(segment.lock()).toBe(true);
@@ -785,9 +800,13 @@ describe('viewport display via the public API', () => {
       expect(!!segmentation.getPreview(ctx.viewport)).toBe(true);
       expect(view.cancel()).toBe(true);
       await expect.poll(hasPaint).toBe(false);
-      expect(history.canRedo).toBe(true);
+      expect(history.canRedo).toBe(false);
+      expect(history.undo()).toBe(true);
+      await expect.poll(hasPaint).toBe(true);
       expect(history.redo()).toBe(true);
-      expect(bytes().some((value) => value === 255)).toBe(true);
+      await expect.poll(hasPaint).toBe(false);
+      expect(bytes().some(Boolean)).toBe(false);
+      expect(events).toEqual(['write', 'write']);
       expect(segmentation.getPreview(ctx.viewport)).toBeUndefined();
     } finally {
       eventTarget.removeEventListener(

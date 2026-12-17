@@ -1,3 +1,4 @@
+import { beforeClipping } from './pixelCenterShader';
 import {
   OBLIQUE_SAMPLES_PER_VOXEL,
   RAY_AXIS_TOLERANCE,
@@ -25,16 +26,29 @@ function withNearestSampling(source: string, singleSlice = false): string {
   if (!source.includes(sampler) || !source.match(read)) {
     throw new Error('Unsupported vtk.js reslice shader: missing texture read');
   }
+  const declarations: string[] = [];
+  if (singleSlice) {
+    const gradients: string[] = [];
+    for (const [, i] of source.matchAll(read)) {
+      declarations.push(`vec3 cs3dSpan${i};`);
+      gradients.push(
+        `cs3dSpan${i} = fwidth((WCTCMatrix${i} * vec4(vertexWCVSOutput.xyz, 1.0)).xyz * vec3(textureSize(volumeTexture[${i}], 0)));`
+      );
+    }
+    source = beforeClipping(source, gradients.join('\n'));
+  }
   return source
     .replace(
       read,
-      (_, i) => `sampleImage(volumeTexture[${i}], tc${i}, ${1 << Number(i)})`
+      (_, i) =>
+        `sampleImage(volumeTexture[${i}], tc${i}, ${1 << Number(i)}${singleSlice ? ', cs3dSpan' + i : ''})`
     )
     .replace(
       sampler,
       `
     uniform int nearestInputMask;
-    vec4 sampleImage(highp sampler3D image, vec3 tc, int bit) {
+    ${declarations.join('\n')}
+    vec4 sampleImage(highp sampler3D image, vec3 tc, int bit${singleSlice ? ', vec3 span' : ''}) {
       if ((nearestInputMask & bit) == 0) return texture(image, tc);
       ivec3 size = textureSize(image, 0);
       vec3 position = tc * vec3(size);
@@ -43,7 +57,6 @@ function withNearestSampling(source: string, singleSlice = false): string {
       ${
         singleSlice
           ? `
-      vec3 span = fwidth(position);
       bvec3 inPlane = greaterThan(span, tolerance);
       if (!all(inPlane)) {
         vec3 upper = floor(position + max(tolerance, vec3(size) * 1.1920929e-7));

@@ -445,6 +445,45 @@ for the stored label or color. A selected index need not have pixels yet.
 Overlapping segments may use different labelmaps and label values.
 Pass the public segment index to data operations.
 
+### Editing overlapping masks
+
+Two binary masks can both use pixel value 1 and cover the same location.
+Give each mask its own images. Each array below has one cached labelmap
+image per source image, in the same order. Segment 7 edits layer `b`.
+Segment 1 stays in layer `a`.
+
+```ts
+function addOverlappingMasks(first: string[], second: string[]) {
+  const segmentationId = 'overlapping-masks';
+  const layer = (labelmapId: string, imageIds: string[]) => ({
+    labelmapId,
+    storageKind: 'stack' as const,
+    imageIds,
+    referencedImageIds: sourceImageIds,
+  });
+  segmentation.addSegmentations([
+    {
+      segmentationId,
+      segments: { 1: {}, 7: {} },
+      activeSegmentIndex: 7,
+      representation: {
+        type: Enums.SegmentationRepresentations.Labelmap,
+        data: {
+          primaryLabelmapId: 'a',
+          labelmaps: { a: layer('a', first), b: layer('b', second) },
+          segmentBindings: {
+            1: { labelmapId: 'a', labelValue: 1 },
+            7: { labelmapId: 'b', labelValue: 1 },
+          },
+        },
+      },
+    },
+  ]);
+  left.configure({ activeSegmentationId: segmentationId });
+  return left.check('paint', { segmentationId, segmentIndex: 7 });
+}
+```
+
 ### Check threshold boundaries when upgrading from 5.x
 
 On matching grids, `thresholdVolumeByRange` and
@@ -704,8 +743,10 @@ Suppose you save a view-only pane with two hidden annotations.
   one `CHANGE_REFUSED` event with reason `noTarget`, the first affected
   target and the viewport and rendering engine IDs. Inside `batch()`, the
   whole batch is refused.
-- A visibility, style or exclusion setting that was saved **before**
+- A selection, visibility, style or exclusion setting saved **before**
   its item first loaded stays pending. It applies when that ID arrives.
+  This also works when the snapshot contains identities for other loaded
+  items. Rearranging the same exclusions preserves them across Undo.
 
 Restoring an unchanged layout returns `false` without a refusal event.
 An effective snapshot captures the eyes of all loaded items. Use
@@ -843,8 +884,9 @@ They return true if anything moved and stop at a refusal.
 
 The segmentation owns the preview for a phase. A matching reconstruction
 can show it even when the original pane is closed. A preview has separate
-rendering colors and never adds a synthetic segment to stored data. The selected segmentation
-and phase of the supplied viewport determine which preview you address.
+rendering colors and never adds a synthetic segment to stored data. The
+selected segmentation and phase of the supplied viewport determine which
+preview you address.
 Stored pixels, measurements, exports and conversions see committed content.
 A preview can erase or paint a real segment numbered 255.
 
@@ -884,19 +926,45 @@ to cancel. For a direct edit omit `preview` and set `recordHistory: true`
 to record the edit. Discard stale results when the operation returns false.
 The library rechecks data and access before publishing.
 
-| Action                      | Committed data    | Pending work                            |
-| --------------------------- | ----------------- | --------------------------------------- |
-| Show or refine              | Unchanged         | Visible in eligible panes for the phase |
-| Accept                      | One undoable edit | Closed                                  |
-| Undo Accept                 | Previous pixels   | The editable preview returns            |
-| Reject the restored preview | Previous pixels   | Closed. Redo is still available         |
-| Redo without a new edit     | Accepted pixels   | Closed                                  |
+With history enabled, **Accept and Reject each record one decision** for
+a published preview on that segmentation and phase. Undo reopens the corrected result, including
+erasures and completed prompts, without running inference again. Ask for
+a fresh handle with `segmentation.getPreview(viewport)` after Undo.
+The old handle stays closed. Only Accept and its replay write stored
+pixels or emit a mask data change.
+
+| Decision | Undo | Redo |
+| --- | --- | --- |
+| Accept | Restore the previous pixels and reopen the preview | Commit the same edit and close the preview |
+| Reject | Reopen the preview with stored pixels unchanged | Close the preview with stored pixels unchanged |
+
+For example, **Accept → Undo → Reject** replaces the earlier Redo with
+a new decision. Undo now reopens the preview. Redo rejects it again.
+To keep the result, reopen it and choose Accept. A stroke that erased
+both pending and stored pixels still has its own Undo.
+
+Connect Undo to its own button. Cancelling a request before the first
+result arrives adds no step, so calling Undo automatically after a
+cancellation could reverse an unrelated edit. If a newer result appeared
+and you rejected it, a delayed prediction from an earlier request cannot
+reopen the preview.
+
+```ts
+function onUndoClick() {
+  if (!history.undo()) return;
+  return segmentation.getPreview(leftViewport);
+}
+```
 
 An editable pane can reject pending work even if the data was locked
 after previewing. Accept needs a writable target. A view-only pane can do
 neither. Use `left.cancel()` for Escape. Use `display.cancel({ collectionId })`
 only to explicitly cancel that collection's work across panes. To preserve
 finished previews on a layout change, release the old viewport normally.
+Escape records Reject when it dismisses a published preview. Cancelling
+an unfinished stroke or a request with no result, closing a pane and
+unloading a collection create no Reject step. Unloading retires the
+associated history. Clearing history keeps any open preview editable.
 
 For low-level cleanup, give `utilities.segmentation.IslandRemoval` from
 the **tools** package a separate binary prediction. It modifies its input.

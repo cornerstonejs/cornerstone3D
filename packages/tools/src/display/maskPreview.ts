@@ -42,6 +42,9 @@ export class PromptSteps {
   get pending() {
     return !!this.current && !this.current.mask;
   }
+  get published() {
+    return this.frames.some((frame) => frame.step.applied && !!frame.mask);
+  }
   get carried() {
     return !!this.current?.carry;
   }
@@ -104,15 +107,18 @@ export class PromptSteps {
     return true;
   }
 
-  suspend() {
-    for (const frame of this.frames) frame.step.forget();
-    this.frames = this.frames.filter((frame) => frame.step.applied);
+  suspend(decision: boolean) {
+    for (const frame of this.frames) frame.step.suspend();
+    // A newer prompt may still be running when the visible result is
+    // rejected. Reopen only completed inputs and their actual predictions.
+    this.frames = this.frames.filter(
+      (frame) => frame.step.applied && (!decision || frame.mask)
+    );
     if (this.source.draft.active) this.restore([], false);
   }
 
   resume() {
-    for (const frame of [...this.frames].reverse())
-      if (!frame.carry) frame.step.record(false);
+    for (const frame of this.frames) frame.step.resume();
     this.show(true);
   }
 }
@@ -148,6 +154,8 @@ export function prepareMask(
     draft.prompts ??= new PromptSteps(source);
     frame = draft.prompts.capture(prompts);
   }
+  // The first prompt opens its session synchronously.
+  const currentRequest = draft.captureRequest();
   return {
     target: draft.options.target,
     dimensions: draft.pixels.dimensions,
@@ -157,6 +165,7 @@ export function prepareMask(
     publish(indices: ReadonlySet<number>) {
       if (
         released(viewport) ||
+        !currentRequest() ||
         !draft.sameStorage() ||
         !checkWrite(draft.entry).allowed
       )

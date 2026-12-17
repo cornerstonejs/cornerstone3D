@@ -315,13 +315,15 @@ const excludedKeys = new WeakMap<
   NonNullable<DisplayScope['exclude']>,
   Set<string>
 >();
-export function isExcluded(viewport: Viewport, entry: Entry) {
-  const targets = (locals.get(viewport)?.scope ?? initialScope).exclude;
-  if (!targets) return false;
+function exclusionKeys(targets: NonNullable<DisplayScope['exclude']>) {
   let keys = excludedKeys.get(targets);
   if (!keys)
     excludedKeys.set(targets, (keys = new Set(targets.map(targetKey))));
-  return keys.has(entry.key);
+  return keys;
+}
+export function isExcluded(viewport: Viewport, entry: Entry) {
+  const targets = (locals.get(viewport)?.scope ?? initialScope).exclude;
+  return !!targets && exclusionKeys(targets).has(entry.key);
 }
 
 export function whereFor(viewport: Viewport) {
@@ -997,6 +999,21 @@ function planSettings(viewport: Viewport, commands: readonly Command[]) {
       }
     }
   }
+  // Exclusions are a set. Keep the existing order and version across
+  // equivalent layouts so Undo can reattach a temporarily removed target.
+  const prior = store.scope?.exclude;
+  const proposed = next.scope?.exclude;
+  if (
+    prior &&
+    proposed &&
+    prior !== proposed &&
+    prior.length === proposed.length
+  ) {
+    const keys = exclusionKeys(prior);
+    if (proposed.every((item) => keys.has(targetKey(item)))) {
+      next.scope.exclude = prior;
+    }
+  }
   const changes = [...touched].filter(
     (key) => !sameValue(store.overrides.get(key), next.overrides.get(key))
   );
@@ -1079,7 +1096,9 @@ function prepareSettings(commands: readonly Command[]): Prepared {
     for (const { target, selection } of snapshotTargets(input)) {
       const entry = getEntry(target);
       const expected = identities[entry?.key ?? targetKey(target)];
-      if (expected === undefined && !selection) continue;
+      // A pending mask has no lifetime to verify until it loads. A
+      // selection may never silently bind a live mask with no saved token.
+      if (expected === undefined && (!selection || !entry)) continue;
       if (!expected || (entry && lifetimes.get(entry) !== expected)) {
         return { ok: false, reason: 'noTarget', target, viewport };
       }

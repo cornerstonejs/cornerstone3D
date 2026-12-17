@@ -114,6 +114,9 @@ export function prepareContourSets(mask: Segmentation): Annotation[] {
     return imageId;
   }
 
+  const corrected = { count: 0, first: 0 };
+  const unresolved = { count: 0, first: 0 };
+  let contourNumber = 0;
   function verifyReference(id: string, points: Types.Point3[]) {
     const named = candidates.get(id);
     if (!named || points.length < 3) return id;
@@ -135,11 +138,8 @@ export function prepareContourSets(mask: Segmentation): Annotation[] {
       }
       replacement = candidateId;
     }
-    log.warn(
-      replacement
-        ? 'Contour is outside its referenced image. Using the unique coplanar image in the same phase.'
-        : 'Contour is outside its referenced image. No unique same-phase replacement was found.'
-    );
+    const result = replacement ? corrected : unresolved;
+    if (!result.count++) result.first = contourNumber;
     return replacement ?? id;
   }
 
@@ -154,6 +154,7 @@ export function prepareContourSets(mask: Segmentation): Annotation[] {
     // ContourSet supplies a synthetic color even when the file has none.
     // Preserve only explicit segment colors supplied by the importer.
     for (const item of set.contours) {
+      contourNumber++;
       const points = item.points.map((p) => [...p] as Types.Point3);
       if (!points.length) continue;
       const viewPlaneNormal = contourNormal(points);
@@ -235,6 +236,19 @@ export function prepareContourSets(mask: Segmentation): Annotation[] {
         records.push(...combineCoplanarContours(group, 'xor'));
       }
     }
+  }
+  if (corrected.count || unresolved.count) {
+    // Identify examples by position in the input. Image IDs can contain URLs.
+    const messages = ['Contours outside their referenced images.'];
+    if (corrected.count)
+      messages.push(
+        `Corrected ${corrected.count} using a unique coplanar image in the same phase (first at contour ${corrected.first}).`
+      );
+    if (unresolved.count)
+      messages.push(
+        `Kept ${unresolved.count} unresolved references without a unique same-phase match (first at contour ${unresolved.first}).`
+      );
+    log.warn(messages.join(' '));
   }
   return records;
 }

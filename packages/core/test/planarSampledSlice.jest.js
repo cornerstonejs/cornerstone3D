@@ -1845,11 +1845,18 @@ describe('PlanarViewport with automatic texture selection', () => {
   beforeEach(() => {
     const actors = [];
     const camera = vtkCamera.newInstance();
+    const addActor = jest.fn((actor) => actors.push(actor));
+    const removeActor = jest.fn((actor) => {
+      const index = actors.indexOf(actor);
+      if (index !== -1) actors.splice(index, 1);
+    });
 
     renderer = {
       getActiveCamera: jest.fn(() => camera),
-      addActor: jest.fn((actor) => actors.push(actor)),
-      removeActor: jest.fn((actor) => actors.splice(actors.indexOf(actor), 1)),
+      addActor,
+      removeActor,
+      addViewProp: addActor,
+      removeViewProp: removeActor,
       getActors: jest.fn(() => actors),
       resetCameraClippingRange: jest.fn(),
       computeVisiblePropBounds: () => [1, -1, 1, -1, 1, -1],
@@ -2493,12 +2500,20 @@ describe('PlanarViewport with automatic texture selection', () => {
       PlanarRenderModeId.VTK_GPU_VOLUME_SLICE
     );
 
-    setTextureMode('3d');
-    await flush();
+    const onError = jest.fn();
+    eventTarget.addEventListener(Events.RENDER_PATH_ERROR, onError);
+    try {
+      setTextureMode('3d');
+      await flush();
+      expect(onError).not.toHaveBeenCalled();
+    } finally {
+      eventTarget.removeEventListener(Events.RENDER_PATH_ERROR, onError);
+    }
 
     const source = binding().rendering;
     const overlay = viewport.bindings.get(overlayId).rendering;
 
+    expect(renderer.getViewProps()).toEqual([source.actor, overlay.actor]);
     expect(source.renderMode).toBe(PlanarRenderModeId.VTK_GPU_VOLUME_SLICE);
     expect(source.overlayOrder).toBe(0);
     expect(overlay.overlayOrder).toBe(1);

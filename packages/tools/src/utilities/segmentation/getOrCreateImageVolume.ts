@@ -1,9 +1,5 @@
-import {
-  cache,
-  volumeLoader,
-  utilities as csUtils,
-  type Types,
-} from '@cornerstonejs/core';
+import { utilities as csUtils, type Types } from '@cornerstonejs/core';
+import { volumeForImages } from '../../internal/imageVolume';
 
 /**
  * Gets an existing image volume from cache or creates a new one from the provided image IDs.
@@ -16,32 +12,9 @@ import {
 function getOrCreateImageVolume(
   referencedImageIds: string[]
 ): Types.IImageVolume | undefined {
-  if (!referencedImageIds?.length) {
-    return;
+  if (referencedImageIds?.length && csUtils.isValidVolume(referencedImageIds)) {
+    return volumeForImages(referencedImageIds);
   }
-
-  const isValidVolume = csUtils.isValidVolume(referencedImageIds);
-
-  if (!isValidVolume) {
-    return;
-  }
-
-  const volumeId = csUtils.getDefaultVolumeId(referencedImageIds);
-
-  // Check if volume already exists in cache
-  let imageVolume = cache.getVolume(volumeId);
-
-  if (imageVolume) {
-    return imageVolume;
-  }
-
-  // Create and cache the volume if it doesn't exist
-  imageVolume = volumeLoader.createAndCacheVolumeFromImagesSync(
-    volumeId,
-    referencedImageIds
-  );
-
-  return imageVolume;
 }
 
 export default getOrCreateImageVolume;

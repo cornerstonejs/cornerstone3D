@@ -6,6 +6,7 @@ import {
   type Types,
 } from '@cornerstonejs/core';
 import vtkImageData from '@kitware/vtk.js/Common/DataModel/ImageData';
+import { mat4 } from 'gl-matrix';
 import type { LabelmapLayer } from '../../../types/LabelmapTypes';
 import type { Segmentation } from '../../../types/SegmentationStateTypes';
 import { getCurrentLabelmapImageIdsForViewport } from '../getCurrentLabelmapImageIdForViewport';
@@ -48,12 +49,21 @@ export function frameGeometry(image: Types.IImage): vtkImageData {
   return geometry;
 }
 
+// vtkImageData can retain a previous inverse when the new transform is
+// singular. Check the forward transform before handing it to an edit tool.
+function hasUsableTransform(imageData: vtkImageData): boolean {
+  const matrix = imageData.getIndexToWorld?.();
+  if (!matrix) return true;
+  const determinant = mat4.determinant(matrix);
+  return determinant !== 0 && Number.isFinite(determinant);
+}
+
 export function volumeGrid(
   volume: Types.IImageVolume,
   viewport?: Types.IViewport
 ): LabelmapGrid | undefined {
   const voxelManager = getLabelmapPixels(volume, viewport);
-  if (volume?.imageData && voxelManager)
+  if (volume?.imageData && voxelManager && hasUsableTransform(volume.imageData))
     return { imageData: volume.imageData, voxelManager, volume };
 }
 
@@ -110,6 +120,7 @@ export function resolveLabelmapGrid(
       const image = cache.getImage(matches[0]);
       if (!image?.voxelManager) return;
       const imageData = frameGeometry(image);
+      if (!hasUsableTransform(imageData)) return;
       const normal = viewport?.getViewReference?.()?.viewPlaneNormal;
       const direction = imageData.getDirection();
       if (

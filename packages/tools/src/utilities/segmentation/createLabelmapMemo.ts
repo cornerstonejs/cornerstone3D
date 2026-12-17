@@ -191,7 +191,12 @@ function commitMemo() {
   }
   const hasSteps = !!(this.priorSteps?.length || this.postSteps?.length);
   if (!this.voxelManager.modifiedSlices.size) {
-    const cover = coverPendingVoxels(this.segmentationVoxelManager, this);
+    const cover = coverPendingVoxels(
+      this.segmentationVoxelManager,
+      this,
+      undefined,
+      !hasSteps
+    );
     if (cover) (this.postSteps ??= []).push(cover);
     if (!cover && !hasSteps) return false;
     return finish(this, new Set());
@@ -225,7 +230,8 @@ function commitMemo() {
   const cover = coverPendingVoxels(
     segmentationVoxelManager,
     this,
-    redoVoxelManager
+    redoVoxelManager,
+    !indices.size && !hasSteps
   );
   if (!indices.size && !hasSteps && !cover) return false;
   if (cover) (this.postSteps ??= []).push(cover);

@@ -11,6 +11,7 @@ const fragment = `
     return rawSample;
   }
   void main() {
+    if (outside) return;
     int numSlices = 1;
     if (slabType == 2) { tvalue = tvalue / float(numSlices); }
   }
@@ -20,9 +21,16 @@ it.each([0, 2])(
   'preserves interpolation per input at thickness %d',
   (thickness) => {
     const shader = resliceShader(fragment, thickness, false);
+    if (thickness) expect(shader).not.toContain('fwidth(');
+    else {
+      expect(shader.match(/fwidth\(/g)).toHaveLength(3);
+      expect(shader.lastIndexOf('fwidth(')).toBeLessThan(
+        shader.indexOf('if (outside) return;')
+      );
+    }
     for (let i = 0; i < 3; i++) {
       expect(shader).toContain(
-        `rawSample[${i}] = sampleImage(volumeTexture[${i}], tc${i}, ${1 << i})[0];`
+        `rawSample[${i}] = sampleImage(volumeTexture[${i}], tc${i}, ${1 << i}${thickness ? '' : ', cs3dSpan' + i})[0];`
       );
     }
   }

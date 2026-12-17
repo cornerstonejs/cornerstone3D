@@ -756,6 +756,17 @@ export default class ONNXSegmentationController {
     this.viewport = undefined;
   }
 
+  // A history entry may outlive both the controller and its original pane.
+  private promptRestorer(viewport: Types.IViewport) {
+    const origin = new WeakRef(viewport);
+    const controller = new WeakRef(this);
+    return (annotations: Prompt[], needsMask: boolean) => {
+      const pane = origin.deref();
+      if (pane)
+        controller.deref()?.restorePrompts(pane, annotations, needsMask);
+    };
+  }
+
   private restorePrompts(
     viewport: Types.IViewport,
     annotations: Prompt[],
@@ -1139,8 +1150,7 @@ export default class ONNXSegmentationController {
         key,
         carry: carry?.key === key ? carry : undefined,
         annotations: promptAnnotations,
-        restore: (annotations, needsMask) =>
-          this.restorePrompts(viewport, annotations, needsMask),
+        restore: this.promptRestorer(viewport),
       },
       this.retry
     );

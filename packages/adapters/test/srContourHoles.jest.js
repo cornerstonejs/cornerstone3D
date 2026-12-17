@@ -1,6 +1,6 @@
 import { DicomMetaDictionary } from '@dcmjs-org/core';
 import { DicomMessage, DicomDict } from '@dcmjs-org/legacy';
-import { cache, metaData } from '@cornerstonejs/core';
+import { cache, metaData, utilities } from '@cornerstonejs/core';
 import { adaptersSR, version } from '../src';
 
 const { MeasurementReport } = adaptersSR.Cornerstone3D;
@@ -367,3 +367,62 @@ it('uses the actual tilted frame of a multiframe SOP and never guesses a missing
     expect(setup(plane).viewPlaneNormal).toBeUndefined();
   }
 });
+
+// Same point from the 5.29.5 export and a standards-based 2D report.
+// The caller has verified the exporter's provenance outside the SR.
+it('migrates a known swapped-spacing SCOORD once and leaves ordinary coordinates alone', () => {
+  const point = [167.5, 135.25, -94.25];
+  const swapped = [257.6428658621652, 117.16666327582465];
+  const correct = ([x, y], [row, column]) => [
+    ((x - 0.5) * row) / column + 0.5,
+    ((y - 0.5) * column) / row + 0.5,
+  ];
+  const [x, y] = correct(swapped, [0.7, 0.9]);
+  expect(x).toBeCloseTo(200.5, 4);
+  expect(y).toBeCloseTo(150.5, 4);
+  closeToRing([utilities.imageToWorldCoords(imageId, [x, y])], [point]);
+  const native = utilities.worldToImageCoords(imageId, point);
+  expect(native[0]).toBeCloseTo(200.5, 4);
+  expect(native[1]).toBeCloseTo(150.5, 4);
+  closeToRing([utilities.imageToWorldCoords(imageId, [200.5, 150.5])], [point]);
+  expect(utilities.imageToWorldCoords(imageId, swapped)[0]).not.toBeCloseTo(
+    point[0]
+  );
+  expect(correct([200.5, 150.5], [0.8, 0.8])).toEqual([200.5, 150.5]);
+});
+
+it.each([0.7, 0.9])(
+  'retains reported stats but requests resampling with row spacing %f',
+  (row) => {
+    const name = 'PlanarFreehandROI';
+    const source = region(name, outer);
+    source.data.cachedStats[target].area = 88.25;
+    const plane = (type, id) =>
+      type === 'imagePlaneModule' && id === imageId
+        ? {
+            ...metadata(type, id),
+            pixelSpacing: [row, 0.9],
+            rowPixelSpacing: row,
+          }
+        : undefined;
+    metaData.addProvider(plane, 20000);
+    try {
+      const { dataset } = MeasurementReport.generateReport(
+        { [imageId]: { [name]: { data: [source] } } },
+        metaData,
+        {}
+      );
+      const result = MeasurementReport.generateToolState(
+        writeAndRead(dataset),
+        { [sopInstanceUID + ':1']: imageId },
+        metaData
+      );
+      const restored = result[name][0].annotation;
+      expect(restored.data.cachedStats[target].area).toBeCloseTo(88.25, 4);
+      expect(restored.invalidated).toBe(true);
+      expect(restored.metadata.referencedImageId).toBe(imageId);
+    } finally {
+      metaData.removeProvider(plane);
+    }
+  }
+);

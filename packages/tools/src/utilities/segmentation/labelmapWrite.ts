@@ -1,6 +1,6 @@
 import { outsideBatch } from '../../stateManagement/batchScope';
 import { cache, utilities, type Types } from '@cornerstonejs/core';
-import { LabelmapDraft } from '../../display/draft';
+import { capturePreviewSession, LabelmapDraft } from '../../display/draft';
 import { check } from '../../display/evaluation';
 import type { SegmentTarget } from '../../display/types';
 import {
@@ -94,6 +94,8 @@ export function volumeEdit(target: SegmentTarget, options: Options = {}) {
   const label = getLabelValueForSegment(mask, segmentIndex);
   const layerId = bindingForEdit(mask, segmentIndex)?.labelmapId;
   const current = captureRevision(target, viewport);
+  const samePreview =
+    preview && capturePreviewSession(entry.parent, dimensionGroupNumber);
   const mounted = () =>
     cache.getVolume(volume.volumeId) === volume &&
     (!imageId || cache.getImage(imageId) === image);
@@ -108,6 +110,7 @@ export function volumeEdit(target: SegmentTarget, options: Options = {}) {
   function writable() {
     if (
       !current() ||
+      (samePreview && !samePreview()) ||
       !matches() ||
       getDynamicLabelmapDimensionGroup(volume, viewport)
         ?.dimensionGroupNumber !== dimensionGroupNumber

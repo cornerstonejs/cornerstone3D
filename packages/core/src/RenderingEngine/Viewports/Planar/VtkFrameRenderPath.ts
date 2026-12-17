@@ -54,6 +54,7 @@ import {
   applyPlanarICameraToRenderer,
 } from './planarRenderCamera';
 import {
+  getPlanarRenderPathActiveSourceICamera,
   resolvePlanarRenderPathCurrentImageIdIndex,
   resolvePlanarRenderPathProjection,
 } from './planarRenderPathProjection';
@@ -232,7 +233,7 @@ export class VtkFrameRenderPath
 
     ctx.display.activateRenderMode(PlanarRenderModeId.VTK_FRAME);
 
-    if (rendering.useWorldCoordinateImageData) {
+    if (alignWorldImage(ctx, rendering)) {
       return;
     }
 
@@ -371,7 +372,7 @@ export class VtkFrameRenderPath
     rendering: PlanarVtkFrameRendering,
     displaySetId: string
   ): void {
-    if (rendering.useWorldCoordinateImageData) {
+    if (alignWorldImage(ctx, rendering)) {
       ctx.display.requestRender();
       return;
     }
@@ -611,6 +612,23 @@ function canReuseImageDataForImage(
   const incomingComponents = image.color ? 3 : 1;
 
   return scalars.getNumberOfComponents() === incomingComponents;
+}
+
+/**
+ * The caller provides the plane and depth of a world-space overlay. It
+ * still needs the source's horizontal scale, including the adjustment for
+ * independently rounded canvas dimensions on resize.
+ */
+function alignWorldImage(
+  ctx: PlanarVtkImageAdapterContext,
+  rendering: PlanarVtkFrameRendering
+): boolean {
+  if (!rendering.useWorldCoordinateImageData) return false;
+  applyPlanarICameraToActor({
+    actor: rendering.actor,
+    activeSourceICamera: getPlanarRenderPathActiveSourceICamera(ctx),
+  });
+  return true;
 }
 
 function applyPlanarImageActorTransforms(

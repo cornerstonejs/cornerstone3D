@@ -264,7 +264,12 @@ function getAxisSliceGeometry(
     ),
     viewPlaneNormal as unknown as vec3
   );
-  const rowsFollowAxis = handedness < 0;
+  // Keep labels in increasing grid order. The display transform already
+  // handles flips. Reversing the buffer would reverse the tie at exactly
+  // half a voxel when Canvas samples its rows a second time.
+  const rowsFollowAxis =
+    volume.reductionStatistic === VoxelStatistics.ForegroundMajority ||
+    handedness < 0;
   const originIndex: Point3 = [0, 0, 0];
 
   originIndex[sliceAxis] = snapToSlice

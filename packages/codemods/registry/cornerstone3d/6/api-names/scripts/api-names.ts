@@ -5,6 +5,7 @@ import * as display from './families/display.ts';
 import * as displaySets from './families/display-sets.ts';
 import * as events from './families/events.ts';
 import * as genericNames from './families/generic-names.ts';
+import * as geometry from './families/geometry.ts';
 import * as hiddenDrawPath from './families/hidden-draw-path.ts';
 import * as polySeg from './families/polyseg.ts';
 import * as renderModes from './families/render-modes.ts';
@@ -28,5 +29,6 @@ export default familiesCodemod([
   viewportMembers,
   synchronizerNames,
   dimensionGroups,
+  geometry,
   display,
 ]);

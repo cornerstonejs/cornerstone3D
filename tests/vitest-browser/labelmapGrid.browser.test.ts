@@ -354,81 +354,227 @@ test('a mask derived from 2 mm frames can be painted between centers without mov
   }
 }, 16000);
 
-test('the acquired frame, its derived mask and its reconstruction agree on a tilted series', async () => {
-  ctx = await setupTools({
-    tools: [BrushTool],
-    viewport: { ...viewport, stack: { sliceCount: 9, barWidth: 0 } },
-  });
-  const { imageIds, viewport: v } = ctx;
-  const planes = imageIds.map((id) => metaData.get('imagePlaneModule', id));
-  const angle = Math.PI / 12;
-  const column = [0, Math.cos(angle), -Math.sin(angle)];
-  const provider = (type: string, id: string) => {
-    const k = imageIds.indexOf(id);
-    if (type === 'imagePlaneModule' && k >= 0)
-      return {
-        ...planes[k],
-        imageOrientationPatient: [1, 0, 0, ...column],
-        rowCosines: [1, 0, 0],
-        columnCosines: column,
-        imagePositionPatient: [0, 0, 2.5 * k],
-        pixelSpacing: [1, 1],
-        rowPixelSpacing: 1,
-        columnPixelSpacing: 1,
-        sliceThickness: 2.5 * column[1],
-      };
-  };
-  metaData.addProvider(provider, 20000);
-  try {
-    displaySetRegistry.add('ct', { imageIds });
-    await v.setDisplaySets({
-      displaySetId: 'ct',
-      options: {
-        orientation: Core.OrientationAxis.ACQUISITION,
-        initialImageIdIndex: 6,
+test.each([0, 1])(
+  'paint and pick on a tilted series with a %i mm displacement on one frame',
+  async (shift) => {
+    ctx = await setupTools({
+      tools: [BrushTool],
+      viewport: { ...viewport, stack: { sliceCount: 9, barWidth: 0 } },
+    });
+    const { imageIds, viewport: v } = ctx;
+    const planes = imageIds.map((id) => metaData.get('imagePlaneModule', id));
+    const angle = Math.PI / 12;
+    const column = [0, Math.cos(angle), -Math.sin(angle)];
+    const provider = (type: string, id: string) => {
+      const k = imageIds.indexOf(id);
+      if (type === 'imagePlaneModule' && k >= 0)
+        return {
+          ...planes[k],
+          imageOrientationPatient: [1, 0, 0, ...column],
+          rowCosines: [1, 0, 0],
+          columnCosines: column,
+          imagePositionPatient: [k === 6 ? shift : 0, 0, 2.5 * k],
+          pixelSpacing: [1, 1],
+          rowPixelSpacing: 1,
+          columnPixelSpacing: 1,
+          sliceThickness: 2.5 * column[1],
+        };
+    };
+    metaData.addProvider(provider, 20000);
+    try {
+      displaySetRegistry.add('ct', { imageIds });
+      await v.setDisplaySets({
+        displaySetId: 'ct',
+        options: {
+          orientation: Core.OrientationAxis.ACQUISITION,
+          initialImageIdIndex: 6,
+        },
+      });
+      await renderAndWait(ctx.element, v);
+      const frames = imageLoader.createAndCacheDerivedLabelmapImages(imageIds);
+      await showMask({
+        imageIds: frames.map((f) => f.imageId),
+        referencedImageIds: imageIds,
+      });
+      setBrush();
+      const world: Types.Point3 = [
+        32 + shift,
+        32 * column[1],
+        15 + 32 * column[2],
+      ];
+      v.setViewState({
+        slice: { kind: 'stackIndex', imageIdIndex: 6 },
+        anchorWorld: world,
+        anchorCanvas: [0.5, 0.5],
+      });
+      await renderAndWait(ctx.element, v);
+      mouseClick(ctx.element, [128, 128], {
+        button: Enums.MouseBindings.Secondary,
+      });
+      const vm = frames[6].voxelManager;
+      await expect.poll(() => vm.getAtIJK(32, 32, 0)).toBe(1);
+      const columns = Array.from(frames[6].getPixelData()).flatMap(
+        (label, i) => (label ? [i % frames[6].columns] : [])
+      );
+      expect(
+        Math.abs(columns.reduce((sum, x) => sum + x, 0) / columns.length - 32)
+      ).toBeLessThan(0.5);
+      expect(vm.getAtIJK(32, 28, 0)).toBe(0);
+      await renderAndWait(ctx.element, v);
+      await expect.poll(() => color(world)[1]).toBeGreaterThan(200);
+      expect(
+        toolUtilities.segmentation.getSegmentIndexAtWorldPoint('mask', world, {
+          viewport: v,
+        })
+      ).toBe(1);
+      if (shift) {
+        // Asking for statistics must keep the frame route available. Making
+        // an implicit volume here would also change the next reformat.
+        await Promise.all(
+          imageIds.map((id) => imageLoader.loadAndCacheImage(id))
+        );
+        const stats = await toolUtilities.segmentation.getStatistics({
+          segmentationId: 'mask',
+          segmentIndices: [1],
+          viewport: v,
+        });
+        expect(stats).toMatchObject({ count: { value: columns.length } });
+        expect(
+          toolUtilities.segmentation.getReferenceVolumeForSegmentation('mask', {
+            viewport: v,
+          })
+        ).toBeUndefined();
+        expect(await v.ensureVolume()).toBe(false);
+        expect(v.getCurrentImageId()).toBe(imageIds[6]);
+      } else {
+        await v.ensureVolume();
+        await center(world);
+      }
+      await expect.poll(() => color(world)[1]).toBeGreaterThan(200);
+      expect(
+        toolUtilities.segmentation.getSegmentIndexAtWorldPoint('mask', world, {
+          viewport: v,
+        })
+      ).toBe(1);
+      expect(utilities.HistoryMemo.DefaultHistoryMemo.undo()).toBe(true);
+      expect(vm.getAtIJK(32, 32, 0)).toBe(0);
+    } finally {
+      metaData.removeProvider(provider);
+    }
+  },
+  16000
+);
+
+// The acquisition rows tilt, but the origins continue along patient Z.
+// Check the actual painted footprint against an independent inverse of
+// that grid. A constant-k polygon wrongly clips half the mask in WebGL.
+test.each([
+  ['gpu', '3d', 15],
+  ['gpu', '3d', -15],
+  ['gpu', 'auto', 15],
+  ['cpu', 'auto', 15],
+] as const)(
+  'draws the whole axial brush footprint at %s %s and %i degrees',
+  async (backend, texture, tilt) => {
+    ctx = await setupTools({ tools: [BrushTool], viewport });
+    const angle = (Math.PI * tilt) / 180;
+    const cos = Math.cos(angle),
+      sin = Math.sin(angle);
+    const volumeId = 'local:tilt';
+    const [nx, ny, nz] = [31, 30, 12];
+    const spacing = 0.7;
+    const dz = 2.5;
+    const origin: Types.Point3 = [-10.5, -9.8, -12.2];
+    const point: Types.Point3 = [
+      0,
+      origin[1] + 14 * spacing * cos,
+      origin[2] + 6 * dz - 14 * spacing * sin,
+    ];
+    volumeLoader.createLocalVolume(volumeId, {
+      scalarData: new Uint8Array(nx * ny * nz),
+      dimensions: [nx, ny, nz],
+      origin,
+      spacing: [spacing, spacing, dz],
+      direction: [1, 0, 0, 0, cos, -sin, 0, 0, 1],
+      metadata: {
+        Modality: 'CT',
+        FrameOfReferenceUID: 'tilt',
+        PhotometricInterpretation: 'MONOCHROME2',
+        SamplesPerPixel: 1,
+        BitsAllocated: 8,
+        BitsStored: 8,
+        HighBit: 7,
+        ImageOrientationPatient: [1, 0, 0, 0, cos, -sin],
+        PixelSpacing: [spacing, spacing],
+        Columns: nx,
+        Rows: ny,
+        VOILUTFunction: 'LINEAR',
+        PixelRepresentation: 0,
+        voiLut: [{ windowCenter: 128, windowWidth: 256 }],
       },
     });
-    await renderAndWait(ctx.element, v);
-    const frames = imageLoader.createAndCacheDerivedLabelmapImages(imageIds);
-    await showMask({
-      imageIds: frames.map((f) => f.imageId),
-      referencedImageIds: imageIds,
-    });
+    await open(backend, volumeId, 6, texture);
+    const mask = volumeLoader.createAndCacheDerivedLabelmapVolume(volumeId);
+    await showMask({ volumeId: mask.volumeId });
     setBrush();
-    const world: Types.Point3 = [32, 32 * column[1], 15 + 32 * column[2]];
-    v.setViewState({
-      slice: { kind: 'stackIndex', imageIdIndex: 6 },
-      anchorWorld: world,
-      anchorCanvas: [0.5, 0.5],
-    });
-    await renderAndWait(ctx.element, v);
-    mouseClick(ctx.element, [128, 128], {
-      button: Enums.MouseBindings.Secondary,
-    });
-    const vm = frames[6].voxelManager;
-    await expect.poll(() => vm.getAtIJK(32, 32, 0)).toBe(1);
-    expect(vm.getAtIJK(32, 28, 0)).toBe(0);
-    await renderAndWait(ctx.element, v);
-    await expect.poll(() => color(world)[1]).toBeGreaterThan(200);
+    const { viewport: v, element } = ctx;
+    await center(point);
+    if (texture === '3d')
+      expect(v.getRenderPlan()[0].reslice).toBe('texture3d');
+    mouseClick(element, [128, 128], { button: Enums.MouseBindings.Secondary });
+    await expect.poll(() => mask.voxelManager.getAtIJK(15, 14, 6)).toBe(1);
     expect(
-      toolUtilities.segmentation.getSegmentIndexAtWorldPoint('mask', world, {
+      toolUtilities.segmentation.getSegmentIndexAtWorldPoint('mask', point, {
         viewport: v,
       })
     ).toBe(1);
-    await v.ensureVolume();
-    await center(world);
-    await expect.poll(() => color(world)[1]).toBeGreaterThan(200);
-    expect(
-      toolUtilities.segmentation.getSegmentIndexAtWorldPoint('mask', world, {
-        viewport: v,
+    await expect.poll(() => color(point)[1]).toBeGreaterThan(200);
+    const canvas = v.getCanvas();
+    const { width, height } = canvas;
+    const expected = new Uint8Array(width * height);
+    const columns = Array.from({ length: width }, (_, x) =>
+      Math.round(
+        (v.canvasToWorld([((x + 0.5) * element.clientWidth) / width, 128])[0] -
+          origin[0]) /
+          spacing
+      )
+    );
+    for (let y = 0; y < height; y++) {
+      const row = v.canvasToWorld([
+        128,
+        ((y + 0.5) * element.clientHeight) / height,
+      ]);
+      const j = (row[1] - origin[1]) / (spacing * cos);
+      const k = (row[2] - origin[2] + j * spacing * sin) / dz;
+      for (let x = 0; x < width; x++) {
+        const i = columns[x];
+        if (i >= 0 && i < nx && j >= -0.5 && j < ny - 0.5)
+          expected[x + width * y] = Number(
+            mask.voxelManager.getAtIJK(i, Math.round(j), Math.round(k))
+          );
+      }
+    }
+    expect(expected.reduce((sum, value) => sum + value, 0)).toBeGreaterThan(
+      100
+    );
+    // Canvas first presents the interactive cut, then samples at screen
+    // resolution. Require exact agreement on the finished frame.
+    await expect
+      .poll(() => {
+        const pixels = canvas
+          .getContext('2d')
+          .getImageData(0, 0, width, height).data;
+        let mismatches = 0;
+        for (let n = 0; n < expected.length; n++)
+          if (pixels[4 * n + 1] > 200 !== !!expected[n]) mismatches++;
+        return mismatches;
       })
-    ).toBe(1);
+      .toBe(0);
     expect(utilities.HistoryMemo.DefaultHistoryMemo.undo()).toBe(true);
-    expect(vm.getAtIJK(32, 32, 0)).toBe(0);
-  } finally {
-    metaData.removeProvider(provider);
-  }
-}, 16000);
+    await expect.poll(() => color(point)[1]).toBeLessThan(32);
+  },
+  15000
+);
 
 test('moving off the midpoint refreshes the mask even within one source slice', async () => {
   ctx = await setupTools({ tools: [], viewport });
@@ -549,6 +695,23 @@ test('erasing only pending voxels repaints peers and can be undone before accept
     await both(true);
     expect(history.redo()).toBe(true);
     await both(false);
+    const corrected = utilities.VoxelManager.forRender(mask.voxelManager)
+      .getScalarData()
+      .slice();
+    expect(corrected.some(Boolean)).toBe(true);
+    expect(segmentation.getPreview(peer).reject()).toBe(true);
+    expect(segmentation.getPreview(ctx.viewport)).toBeUndefined();
+    expect(history.undo()).toBe(true);
+    expect(
+      utilities.VoxelManager.forRender(mask.voxelManager).getScalarData()
+    ).toEqual(corrected);
+    await both(false);
+    expect(history.redo()).toBe(true);
+    expect(history.undo()).toBe(true);
+    expect(history.undo()).toBe(true);
+    await both(true);
+    expect(history.redo()).toBe(true);
+    await both(false);
     expect(segmentation.getPreview(ctx.viewport).accept()).toBe(true);
     expect(mask.voxelManager.getAtIJK(32, 32, 8)).toBe(0);
     expect(mask.voxelManager.getAtIJK(37, 32, 8)).toBe(1);
@@ -596,6 +759,179 @@ test.each(['cpu', 'gpu'] as const)(
   15000
 );
 
+test.each(['cpu', 'gpu'] as const)(
+  'keeps a %s image and mask aligned with picks after fractional canvas rounding',
+  async (backend) => {
+    ctx = await setupTools({
+      tools: [],
+      viewport: { ...viewport, width: 95.375, height: 96.625 },
+    });
+    const ct = makeVolume('local:ct', 1);
+    const mask = makeVolume('local:mask', 1);
+    for (let j = 0; j < 64; j++) {
+      for (let i = 0; i < 64; i += 2) {
+        ct.voxelManager.setAtIJK(i, j, 12, 255);
+        mask.voxelManager.setAtIJK(i, j, 12, 1);
+      }
+    }
+    await open(backend, ct.volumeId, 12, backend === 'cpu' ? 'auto' : '3d');
+    const v = ctx.viewport;
+    v.setDisplaySetAppearance('ct', {
+      voiRange: { lower: 0, upper: 255 },
+      interpolationType: Core.InterpolationType.NEAREST,
+    });
+    // Compare every device pixel in a row with the voxel under its CSS
+    // center. Skip the outer coverage pixels and exact nearest ties.
+    async function check(maskVisible: boolean) {
+      await renderAndWait(ctx.element, v);
+      const canvas = v.getCanvas();
+      const rect = canvas.getBoundingClientRect();
+      const mid = Math.floor(canvas.height / 2);
+      const row = canvas
+        .getContext('2d')
+        .getImageData(0, mid, canvas.width, 1).data;
+      let compared = 0;
+      const shifted: number[] = [];
+      for (let x = 0; x < canvas.width; x++) {
+        const [i] = v.canvasToWorld([
+          ((x + 0.5) * rect.width) / canvas.width,
+          ((mid + 0.5) * rect.height) / canvas.height,
+        ]);
+        if (i < 1 || i > 62 || Math.abs(i - Math.round(i)) > 0.49) continue;
+        compared++;
+        const white = row[4 * x] > 128;
+        const green = row[4 * x + 1] - row[4 * x] > 64;
+        if ((maskVisible ? green : white) !== (Math.round(i) % 2 === 0)) {
+          shifted.push(x);
+        }
+      }
+      expect(compared).toBeGreaterThan(40);
+      expect(shifted).toEqual([]);
+    }
+    await check(false);
+    await showMask({ volumeId: mask.volumeId });
+    await check(true);
+    ctx.element.style.width = '121.625px';
+    ctx.element.style.height = '99.375px';
+    ctx.renderingEngine.resize();
+    await check(true);
+    v.setViewState({ scale: [1.25, 1] });
+    segmentation
+      .get('mask')
+      .display.setStyle({ renderOutline: true, outlineWidth: 1 }, 'Labelmap');
+    await check(true);
+  }
+);
+
+test.each([
+  ['cpu', 'auto', 161],
+  ['cpu', 'auto', 257],
+  ['gpu', 'auto', 161],
+  ['gpu', '3d', 161],
+] as const)(
+  'matches picks in both directions at a mask row boundary (%s %s %i)',
+  async (backend, texture, size) => {
+    ctx = await setupTools({
+      tools: [],
+      viewport: { ...viewport, width: size, height: size },
+    });
+    const ct = makeVolume('local:ct', 1);
+    const mask = makeVolume('local:mask', 1);
+    for (let i = 23; i <= 40; i++)
+      for (let j = 23; j <= 40; j++) {
+        mask.voxelManager.setAtIJK(i, j, 7, 2);
+        mask.voxelManager.setAtIJK(i, j, 8, 1);
+      }
+    await open(backend, ct.volumeId, 8, texture);
+    const v = ctx.viewport;
+    await showMask({ volumeId: mask.volumeId });
+    const canvas = v.getCanvas();
+    const pixel = Math.floor(canvas.width / 2);
+    const q = ((pixel + 0.5) * canvas.clientWidth) / canvas.width;
+    for (const [renderOutline, smoothEdges] of [
+      [false, false],
+      [true, false],
+      [true, true],
+    ]) {
+      segmentation
+        .get('mask')
+        .display.setStyle(
+          { renderOutline, smoothEdges, outlineWidth: 1 },
+          'Labelmap'
+        );
+      for (const viewPlaneNormal of [
+        [1, 0, 0],
+        [-1, 0, 0],
+        [0, 1, 0],
+        [0, -1, 0],
+      ] as Types.Point3[]) {
+        v.setOrientation({ viewPlaneNormal, viewUp: [0, 0, 1] });
+        for (const z of [7.4999, 7.5, 7.5001]) {
+          await center([32, 32, z]);
+          const point = v.canvasToWorld([q, q]);
+          const picked = toolUtilities.segmentation.getSegmentIndexAtWorldPoint(
+            'mask',
+            point,
+            { viewport: v }
+          );
+          expect(picked).toBe(point[2] < 7.5 ? 2 : 1);
+          const green = () =>
+            canvas.getContext('2d').getImageData(pixel, pixel, 1, 1).data[1];
+          await expect
+            .poll(green, {
+              message: JSON.stringify({
+                renderOutline,
+                smoothEdges,
+                viewPlaneNormal,
+                z,
+                point,
+                picked,
+                pixel,
+                width: canvas.width,
+              }),
+            })
+            .toBe(picked === 1 ? 255 : 0);
+        }
+      }
+    }
+  },
+  30000
+);
+
+test('an invalid labelmap transform cannot redirect an edit into a previous grid', async () => {
+  ctx = await setupTools({ tools: [BrushTool], viewport });
+  const ct = makeVolume('local:ct', 1);
+  const mask = makeVolume('local:mask', 1);
+  const pixels = mask.voxelManager;
+  pixels.setAtIJK(32, 32, 8, 2);
+  await open('cpu', ct.volumeId, 8);
+  await showMask({ volumeId: mask.volumeId });
+  setBrush();
+  const world = await center([32, 32, 8]);
+  const pick = () =>
+    toolUtilities.segmentation.getSegmentIndexAtWorldPoint('mask', world, {
+      viewport: ctx.viewport,
+    });
+  expect(pick()).toBe(2);
+  const snapshot = () =>
+    Uint8Array.from({ length: pixels.getScalarDataLength() }, (_, i) =>
+      Number(pixels.getAtIndex(i))
+    );
+  const original = snapshot();
+  mask.imageData.setSpacing([1, 1, 0]);
+  try {
+    expect(pick()).toBeUndefined();
+    mouseClick(ctx.element, [128, 128], {
+      button: Enums.MouseBindings.Secondary,
+    });
+    expect(snapshot()).toEqual(original);
+    expect(utilities.HistoryMemo.DefaultHistoryMemo.canUndo).toBe(false);
+  } finally {
+    mask.imageData.setSpacing([1, 1, 1]);
+  }
+  expect(pick()).toBe(2);
+});
+
 test('paint checks reject a merged layer with multiple masks per source frame', async () => {
   ctx = await setupTools({
     tools: [BrushTool],
@@ -607,12 +943,12 @@ test('paint checks reject a merged layer with multiple masks per source frame', 
     displaySetId: 'ct',
     options: { orientation: Core.OrientationAxis.AXIAL },
   });
-  const frames = () =>
-    imageLoader
-      .createAndCacheDerivedLabelmapImages(imageIds)
-      .map((f) => f.imageId);
+  const frames = [
+    ...imageLoader.createAndCacheDerivedLabelmapImages(imageIds),
+    ...imageLoader.createAndCacheDerivedLabelmapImages(imageIds),
+  ];
   await showMask({
-    imageIds: [...frames(), ...frames()],
+    imageIds: frames.map((f) => f.imageId),
     referencedImageIds: imageIds,
   });
   const pane = context.forViewport(v);
@@ -620,6 +956,13 @@ test('paint checks reject a merged layer with multiple masks per source frame', 
   expect(
     pane.check('paint', { segmentationId: 'mask', segmentIndex: 1 })
   ).toMatchObject({ allowed: false, reason: 'representation' });
+  setBrush();
+  mouseClick(ctx.element, [128, 128], {
+    button: Enums.MouseBindings.Secondary,
+  });
+  await renderAndWait(ctx.element, v);
+  expect(frames.some((f) => f.getPixelData().some(Boolean))).toBe(false);
+  expect(utilities.HistoryMemo.DefaultHistoryMemo.canUndo).toBe(false);
 });
 
 test('brush events index the spatial mask grid and leave out earlier strokes', async () => {

@@ -1,6 +1,7 @@
 import { installPlanarCropShader } from './planarCropShader';
 import {
   addPixelCenterShader,
+  beforeClipping,
   setPixelCenterViewport,
 } from './pixelCenterShader';
 import macro from '@kitware/vtk.js/macros';
@@ -8,6 +9,13 @@ import { resliceShader } from './physicalSlabShader';
 import labelmapFragmentShader from './labelmapFragmentShader';
 import vtkCellArray from '@kitware/vtk.js/Common/Core/CellArray';
 import vtkDataArray from '@kitware/vtk.js/Common/Core/DataArray';
+import vtkPolyData from '@kitware/vtk.js/Common/DataModel/PolyData';
+import {
+  computeObliqueSliceGeometryData,
+  computeOrthoSliceGeometryData,
+  computeResliceGeometryState,
+} from '@kitware/vtk.js/Rendering/Core/ImageResliceMapper/ResliceGeometryHelper';
+import { getExactSliceAxis } from '../../utilities/volumeSliceGeometry';
 import { VtkDataTypes } from '@kitware/vtk.js/Common/Core/DataArray/Constants';
 import { Representation } from '@kitware/vtk.js/Rendering/Core/Property/Constants';
 import InterpolationType from '../../enums/InterpolationType';
@@ -196,6 +204,54 @@ function findLabelOutlineProperties(actor, currentValidInputs) {
 function vtkStreamingOpenGLImageResliceMapper(publicAPI, model) {
   model.classHierarchy.push('vtkStreamingOpenGLImageResliceMapper');
 
+  const updateGeometry = publicAPI.updateResliceGeometry;
+  publicAPI.updateResliceGeometry = () => {
+    const image = model.currentValidInputs[0].imageData;
+    const { resGeomString, slicePD, slicePlane, orthoSlicing, orthoAxis } =
+      computeResliceGeometryState(model.renderable, image);
+    if (model.resliceGeom && model.resliceGeomUpdateString === resGeomString)
+      return;
+    if (slicePD || !image || !slicePlane) return updateGeometry();
+
+    // vtk.js tests whether the normal follows a grid step. With gantry
+    // tilt that step can cross the acquired plane at an angle. A constant
+    // index is valid only for a normal perpendicular to the other two axes.
+    const axis = getExactSliceAxis(
+      { direction: image.getDirection() },
+      slicePlane.getNormal()
+    );
+    if (axis === (orthoSlicing ? orthoAxis : undefined))
+      return updateGeometry();
+
+    const { points, polys, normalsData } =
+      axis === undefined
+        ? computeObliqueSliceGeometryData(
+            image,
+            slicePlane,
+            model.outlineFilter,
+            model.cutter,
+            model.lineToSurfaceFilter
+          )
+        : computeOrthoSliceGeometryData(
+            image,
+            slicePlane,
+            axis,
+            model.transform
+          );
+    const geometry = (model.resliceGeom ??= vtkPolyData.newInstance());
+    geometry.getPoints().setData(points, 3);
+    geometry.getPolys().setData(polys, 1);
+    geometry.getPointData().setNormals(
+      vtkDataArray.newInstance({
+        numberOfComponents: 3,
+        values: normalsData,
+        name: 'Normals',
+      })
+    );
+    model.resliceGeomUpdateString = resGeomString;
+    geometry.modified();
+  };
+
   const replaceShaderValues = publicAPI.replaceShaderValues;
   publicAPI.replaceShaderValues = (shaders, ren, actor) => {
     replaceShaderValues(shaders, ren, actor);
@@ -218,7 +274,7 @@ function vtkStreamingOpenGLImageResliceMapper(publicAPI, model) {
       shaders.Fragment = shaders.Fragment.replace(
         'vec3 fragWorldPos = vertexWCVSOutput.xyz;',
         `vec3 fragWorldPos = nearestInputMask == 0
-          ? cs3dPixelCenter(vertexWCVSOutput.xyz)
+          ? cs3dSamplePosition
           : vertexWCVSOutput.xyz;`
       );
     }
@@ -228,10 +284,9 @@ function vtkStreamingOpenGLImageResliceMapper(publicAPI, model) {
       // put a whole edge one Float32 epsilon below a texel boundary.
       // Compute derivatives before the bounds check. A fixed slice
       // coordinate has zero width and must keep its original value.
-      shaders.Fragment = shaders.Fragment.replace(
-        'vec3 fragTexCoord = (WCTCMatrix0 * vec4(fragWorldPos, 1.0)).xyz;',
-        `$&
-        vec3 labelOffset = sign(fwidth(fragTexCoord)) * 1.1920929e-7;`
+      shaders.Fragment = beforeClipping(
+        shaders.Fragment,
+        `vec3 labelOffset = sign(fwidth((WCTCMatrix0 * vec4(vertexWCVSOutput.xyz, 1.0)).xyz)) * 1.1920929e-7;`
       ).replace(
         'vec4 tvalue = rawSampleTexture(fragWorldPos);',
         `fragTexCoord += labelOffset;

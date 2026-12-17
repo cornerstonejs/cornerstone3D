@@ -13,6 +13,7 @@ import {
   resolvePlanarStackImageIdIndex,
 } from '../src/RenderingEngine/Viewports/Planar';
 import { CanvasFrameRenderPath } from '../src/RenderingEngine/Viewports/Planar/CanvasFrameRenderPath';
+import { canvasToWorldPlanarViewState } from '../src/RenderingEngine/Viewports/Planar/planarAdapterCoordinateTransforms';
 import { resolvePlanarCpuImageDisplayedArea } from '../src/RenderingEngine/Viewports/Planar/planarCpuViewportMath';
 
 function createImage(imageId = 'image-1') {
@@ -265,6 +266,51 @@ describe('Planar resolved cameras', () => {
       )
     );
   });
+
+  it.each([PlanarRenderModeId.CANVAS_FRAME, PlanarRenderModeId.VTK_FRAME])(
+    'keeps the %s raster aligned with CSS picking when rounding at DPR 2.625',
+    (renderMode) => {
+      const useVtk = renderMode === PlanarRenderModeId.VTK_FRAME;
+      const ctx = createProjectionContext({
+        renderMode,
+        useVtk,
+        canvasWidth: 853,
+        canvasHeight: 711,
+      });
+      const { canvas } = useVtk ? ctx.vtk : ctx.cpu;
+      canvas.getBoundingClientRect = () => ({ width: 325, height: 271 });
+      const image = createImage();
+      const { resolvedView, activeSourceICamera } =
+        resolvePlanarRenderPathProjection({
+          ctx,
+          displaySetId: 'source',
+          rendering: {
+            renderMode,
+            currentImageIdIndex: 0,
+            ...(useVtk
+              ? { currentImage: image }
+              : { enabledElement: { image } }),
+          },
+          viewState: {
+            orientation: OrientationAxis.AXIAL,
+            scale: [1.25, 1.75],
+            rotation: 23,
+            flipHorizontal: true,
+          },
+        });
+
+      expect(resolvedView.toICamera().framingScale).toEqual([1.25, 1.75]);
+      expectPoint3Close(
+        canvasToWorldPlanarViewState({
+          camera: activeSourceICamera,
+          canvasWidth: canvas.width,
+          canvasHeight: canvas.height,
+          canvasPos: [202.5, 300.5],
+        }),
+        resolvedView.canvasToWorld([(202.5 * 325) / 853, (300.5 * 271) / 711])
+      );
+    }
+  );
 
   it('resolves image render path projections through the shared Planar view', () => {
     const image = createImage();

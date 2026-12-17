@@ -72,14 +72,35 @@ volumeLoader.registerVolumeLoader(
 ```
 
 After registration, a volume ID such as `study4d:perfusion` selects the
-dynamic loader. Both built-in functions require image IDs. A custom loader
-returns an object with a `promise` that resolves to the volume and can
-provide `cancelFn` and `decache` callbacks.
+dynamic loader. Pass the complete list of image IDs to the display set.
+The first viewport can request a dimension group before the volume enters
+the cache. Cornerstone recognizes the registered built-in function even
+under a different scheme. A wrapper around the function has its own
+identity. The `cornerstoneStreamingDynamicImageVolume:` scheme still
+requests a dynamic mount when you supply a wrapper there. For a wrapper
+under a custom name, cache the dynamic volume before mounting it if you
+need the phase information on first display.
+
+Both built-in functions require image IDs. A custom loader returns an
+object with a `promise` that resolves to the volume and can provide
+`cancelFn` and `decache` callbacks.
 
 ## Default unknown volume loader
 
 If the volume ID has no scheme or the scheme has no registered loader,
 Cornerstone calls the fallback loader. The default is
 `cornerstoneStreamingImageVolumeLoader`. Applications can replace it with
-`volumeLoader.registerUnknownVolumeLoader`. Use the dynamic scheme explicitly
-for 4D data.
+`volumeLoader.registerUnknownVolumeLoader`. Prefer an explicit dynamic
+scheme when the application opens both 3D and 4D data.
+
+The fallback is shared across viewports. If a test or application changes
+it temporarily, keep the previous function and restore it afterward.
+TypeScript infers a type that covers custom and built-in loaders.
+
+```ts
+const previous = volumeLoader.registerUnknownVolumeLoader(
+  cornerstoneStreamingImageVolumeLoader
+);
+// Open data that needs this fallback.
+if (previous) volumeLoader.registerUnknownVolumeLoader(previous);
+```

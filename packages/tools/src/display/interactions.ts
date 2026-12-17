@@ -3,13 +3,8 @@ import { release, released } from './lifetime';
 import { activeSegmentationEntry, check, segmentationOf } from './evaluation';
 import { scopeContext } from './scope';
 import { inputHeld } from '../eventListeners/pointerState';
-import {
-  cancelDrafts,
-  rejectSession,
-  sessionFor,
-  type LabelmapDraft,
-} from './draft';
-import { commitDrafts } from './commitDrafts';
+import { cancelDrafts, sessionFor, type LabelmapDraft } from './draft';
+import { commitDrafts, rejectDrafts } from './commitDrafts';
 import { editing, modeFor } from './settings';
 import { outsideBatch } from '../stateManagement/batch';
 import {
@@ -71,7 +66,9 @@ export function acceptPreviews(viewport: Viewport, drafts: LabelmapDraft[]) {
 }
 
 /** Return the pending work for this pane's selected segmentation and phase.
- * Each call rechecks that the same pane can still act on this exact preview. */
+ * Each call rechecks access to this exact preview. With history enabled,
+ * Undo of Accept or Reject reopens a published result. Get a fresh handle
+ * after Undo. Cancelling an unfinished request adds no history step. */
 export function getPreview(viewport: Viewport):
   | Readonly<{
       accept(): boolean;
@@ -93,8 +90,7 @@ export function getPreview(viewport: Viewport):
         return rejectChange('editingDisabled', entry.target, viewport);
       if (modeFor(viewport, entry.collectionId) !== 'edit')
         return rejectChange('view', entry.target, viewport);
-      rejectSession(session);
-      return true;
+      return rejectDrafts([...session], viewport);
     },
   };
 }

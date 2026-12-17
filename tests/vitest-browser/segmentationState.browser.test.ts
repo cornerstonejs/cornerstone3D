@@ -928,6 +928,12 @@ describe('segmentationState', () => {
         return;
       }
       ctx.toolGroup.setActiveStrategy(BRUSH_INSTANCE, 'FILL_INSIDE_SPHERE');
+      expect(
+        cornerstoneTools.context.forViewport(viewport).check('paint', {
+          segmentationId,
+          segmentIndex: 7,
+        })
+      ).toEqual({ allowed: true });
       await paintAndWaitForDataModified(
         ctx,
         PRIMARY_PAINT_CANVAS,

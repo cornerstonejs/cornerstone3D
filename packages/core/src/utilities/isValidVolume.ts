@@ -1,16 +1,7 @@
-import { vec3 } from 'gl-matrix';
+import { sliceGridStatus } from '../internal/sliceGrid';
 import * as metaData from '../metaData';
 import { MetadataModules } from '../enums';
 import isEqual from './isEqual';
-
-/**
- * How far the gap between two neighbouring slices may be from the slice
- * spacing of the volume, as a fraction of that spacing, for the images to
- * count as a regular grid. It is the tolerance by which
- * `isReconstructableInstances` of `@cornerstonejs/metadata` and OHIF take a
- * series as reconstructable.
- */
-const SLICE_SPACING_TOLERANCE = 0.2;
 
 /**
  * Checks if the given imageIds form a valid volume. A volume is considered valid if all imageIds
@@ -118,7 +109,8 @@ function isValidVolume(imageIds: string[]): boolean {
  * (`calculateSpacingBetweenImageIds`). So a series with uneven slice spacing,
  * with a missing slice or with two images at one position is refused: the
  * loader would stack its images at even steps and a reformat of it would be
- * wrong. One image is a grid of one slice.
+ * wrong. The origins must also advance linearly in the image plane. A
+ * consistent gantry tilt is a regular grid. One image is a grid of one slice.
  *
  * A planar viewport asks this before it moves a display set from its images
  * to the volume by itself (a turn, a slab, a tool that needs the volume).
@@ -131,67 +123,7 @@ function isRegularVolumeGrid(imageIds: string[]): boolean {
     return false;
   }
 
-  if (imageIds.length === 1) {
-    return true;
-  }
-
-  const { imageOrientationPatient } = metaData.get(
-    MetadataModules.IMAGE_PLANE,
-    imageIds[0]
-  );
-
-  if (!imageOrientationPatient || imageOrientationPatient.length !== 6) {
-    return false;
-  }
-
-  const scanAxis = vec3.cross(
-    vec3.create(),
-    vec3.fromValues(
-      imageOrientationPatient[0],
-      imageOrientationPatient[1],
-      imageOrientationPatient[2]
-    ),
-    vec3.fromValues(
-      imageOrientationPatient[3],
-      imageOrientationPatient[4],
-      imageOrientationPatient[5]
-    )
-  );
-  const positions: number[] = [];
-
-  for (const imageId of imageIds) {
-    const position = metaData.get(
-      MetadataModules.IMAGE_PLANE,
-      imageId
-    )?.imagePositionPatient;
-
-    if (!position || position.length !== 3) {
-      return false;
-    }
-
-    positions.push(
-      vec3.dot(scanAxis, vec3.fromValues(position[0], position[1], position[2]))
-    );
-  }
-
-  positions.sort((a, b) => a - b);
-
-  const spacing =
-    (positions[positions.length - 1] - positions[0]) / (positions.length - 1);
-
-  if (!(spacing > 0)) {
-    return false;
-  }
-
-  for (let index = 1; index < positions.length; index++) {
-    const gap = positions[index] - positions[index - 1];
-
-    if (Math.abs(gap - spacing) > spacing * SLICE_SPACING_TOLERANCE) {
-      return false;
-    }
-  }
-
-  return true;
+  return sliceGridStatus(imageIds) === 'regular';
 }
 
 export { isValidVolume, isRegularVolumeGrid };

@@ -30,11 +30,13 @@ import {
 } from './imageLoader';
 import { generateVolumePropsFromImageIds } from '../utilities/generateVolumePropsFromImageIds';
 import type { StreamingDynamicImageVolume } from '../cache';
-import { cornerstoneStreamingImageVolumeLoader } from './cornerstoneStreamingImageVolumeLoader';
 import {
-  DYNAMIC_VOLUME_LOADER_SCHEME,
-  cornerstoneStreamingDynamicImageVolumeLoader,
-} from './cornerstoneStreamingDynamicImageVolumeLoader';
+  fallbackLoader,
+  replaceFallbackLoader,
+  resolveVolumeLoader,
+  volumeLoaders,
+  type RegisteredVolumeLoader,
+} from '../internal/volumeLoaderRegistry';
 import VoxelStatistics from '../enums/VoxelStatistics';
 
 interface VolumeLoaderOptions {
@@ -73,18 +75,6 @@ export interface LocalVolumeOptions {
  * This module deals with VolumeLoaders and loading volumes
  */
 
-// Install the default once. registerVolumeLoader can override it before
-// initialization, and a later init() must not replace the application's choice.
-type StreamingVolumeLoader =
-  | typeof cornerstoneStreamingImageVolumeLoader
-  | typeof cornerstoneStreamingDynamicImageVolumeLoader;
-const volumeLoaders: Record<string, VolumeLoaderFn | StreamingVolumeLoader> = {
-  [DYNAMIC_VOLUME_LOADER_SCHEME]: cornerstoneStreamingDynamicImageVolumeLoader,
-};
-
-let unknownVolumeLoader =
-  cornerstoneStreamingImageVolumeLoader as unknown as VolumeLoaderFn;
-
 /**
  * Load a volume using a registered Cornerstone Volume Loader.
  *
@@ -102,21 +92,12 @@ function loadVolumeFromVolumeLoader(
   volumeId: string,
   options?: VolumeLoaderOptions
 ): IVolumeLoadObject {
-  const colonIndex = volumeId.indexOf(':');
-  const scheme = volumeId.substring(0, colonIndex);
-  let loader = volumeLoaders[scheme];
-
-  if (loader === undefined || loader === null) {
-    if (
-      unknownVolumeLoader == null ||
-      typeof unknownVolumeLoader !== 'function'
-    ) {
-      throw new Error(
-        `No volume loader for scheme ${scheme} has been registered`
-      );
-    }
-
-    loader = unknownVolumeLoader;
+  const loader = resolveVolumeLoader(volumeId);
+  if (typeof loader !== 'function') {
+    const scheme = volumeId.substring(0, volumeId.indexOf(':'));
+    throw new Error(
+      `No volume loader for scheme ${scheme} has been registered`
+    );
   }
 
   const volumeLoadObject = loader(volumeId, options);
@@ -484,11 +465,11 @@ export function registerVolumeLoader(
  * first overload preserves contextual typing for custom loader callbacks. */
 export function registerVolumeLoader(
   scheme: string,
-  volumeLoader: VolumeLoaderFn | StreamingVolumeLoader
+  volumeLoader: RegisteredVolumeLoader
 ): void;
 export function registerVolumeLoader(
   scheme: string,
-  volumeLoader: VolumeLoaderFn | StreamingVolumeLoader
+  volumeLoader: RegisteredVolumeLoader
 ): void {
   volumeLoaders[scheme] = volumeLoader;
 }
@@ -507,16 +488,18 @@ export function getVolumeLoaderSchemes(): string[] {
  */
 export function registerUnknownVolumeLoader(
   volumeLoader: VolumeLoaderFn
-): VolumeLoaderFn | undefined {
-  const oldVolumeLoader = unknownVolumeLoader;
-
-  unknownVolumeLoader = volumeLoader;
-
-  return oldVolumeLoader;
+): RegisteredVolumeLoader | undefined;
+export function registerUnknownVolumeLoader(
+  volumeLoader: RegisteredVolumeLoader
+): RegisteredVolumeLoader | undefined;
+export function registerUnknownVolumeLoader(
+  volumeLoader: RegisteredVolumeLoader
+): RegisteredVolumeLoader | undefined {
+  return replaceFallbackLoader(volumeLoader);
 }
 
 export function getUnknownVolumeLoaderSchema(): string {
-  return unknownVolumeLoader.name;
+  return fallbackLoader.name;
 }
 
 /**

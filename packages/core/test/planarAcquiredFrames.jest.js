@@ -16,6 +16,7 @@ import * as metaData from '../src/metaData';
 import cache from '../src/cache/cache';
 import * as utilities from '../src/utilities';
 import { getVolumeGeometryFromImageIds } from '../src/utilities/generateVolumePropsFromImageIds';
+import { getOrientationVectors } from '../src/RenderingEngine/Viewports/Volume3D/vtkVolume3DInitialCamera';
 import * as imageLoader from '../src/loaders/imageLoader';
 import PlanarViewport from '../src/RenderingEngine/Viewports/Planar/PlanarViewport';
 import { PlanarRenderPathDecisionService } from '../src/RenderingEngine/Viewports/Planar/PlanarRenderPathDecisionService';
@@ -113,6 +114,66 @@ it('keeps segmentation slices above every image layer in either mount order', ()
 });
 
 describe('acquired frame geometry', () => {
+  it('sets the 3D acquisition camera perpendicular to tilted frames', () => {
+    const a = Math.PI / 12;
+    const direction = [1, 0, 0, 0, Math.cos(a), -Math.sin(a), 0, 0, 1];
+    const { viewPlaneNormal, viewUp } = getOrientationVectors({
+      imageVolume: { direction },
+      orientation: OrientationAxis.ACQUISITION,
+    });
+    expect(viewPlaneNormal[1]).toBeCloseTo(-Math.sin(a), 6);
+    expect(viewPlaneNormal[2]).toBeCloseTo(-Math.cos(a), 6);
+    expect(viewUp[2]).toBeCloseTo(Math.sin(a), 6);
+  });
+
+  it('rejects singular coordinates without caching a failed inverse or reading a voxel', () => {
+    const grid = {
+      origin: [0, 0, 0],
+      direction: [1, 0, 0, 0, 1, 0, 0, 0, 1],
+      spacing: [0.7, 0.7, 0],
+      dimensions: [16, 16, 16],
+      voxelManager: { getAtIJK: jest.fn(() => 42) },
+    };
+    const point = [7, 7, 9];
+    const { VoxelManager } = utilities;
+    expect(() => VoxelManager.worldToIndexContinuous(grid, point)).toThrow(
+      RangeError
+    );
+    expect(VoxelManager.sampleAtWorld(grid, point)).toBeNaN();
+    expect(grid.voxelManager.getAtIJK).not.toHaveBeenCalled();
+    grid.spacing[2] = 3;
+    const ijk = VoxelManager.worldToIndexContinuous(grid, point);
+    [10, 10, 3].forEach((n, axis) => expect(ijk[axis]).toBeCloseTo(n));
+    expect(VoxelManager.sampleAtWorld(grid, point)).toBeCloseTo(42);
+    // Applications can update the geometry on the same object.
+    grid.spacing[2] = 0;
+    expect(VoxelManager.sampleAtWorld(grid, point)).toBeNaN();
+    expect(() => VoxelManager.worldToIndexContinuous(grid, point)).toThrow(
+      RangeError
+    );
+    const invalid = utilities.voxelGrid.gridWorldToIndex(grid, point);
+    expect(invalid.every(Number.isNaN)).toBe(true);
+    expect(utilities.voxelGrid.gridContainsIndex(grid, invalid)).toBe(false);
+  });
+
+  it('handles a single valid frame and rejects linearly dependent directions', () => {
+    const grid = {
+      origin: [0, 0, 5],
+      spacing: [1, 1, 1],
+      dimensions: [16, 16, 1],
+      direction: [1, 0, 0, 0, 1, 0, 1, 0, 0],
+    };
+    const convert = () =>
+      utilities.VoxelManager.worldToIndexContinuous(grid, [2, 3, 5]);
+    expect(convert).toThrow(RangeError);
+    grid.direction = [1, 0, 0, 0, 1, 0, 0, 0, 1];
+    expect(convert()).toEqual([2, 3, 0]);
+    grid.direction[0] = -1;
+    expect(convert()[0]).toBe(-2);
+    grid.direction[0] = 0;
+    expect(convert).toThrow(RangeError);
+  });
+
   it.each([0, -0.5, 0.5])(
     'maps a pixel to the same voxel and source frame with %p mm lateral travel per slice',
     (travel) => {

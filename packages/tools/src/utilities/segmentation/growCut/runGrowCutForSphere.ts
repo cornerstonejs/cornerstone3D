@@ -23,32 +23,6 @@ type SphereInfo = {
   radius: number;
 };
 
-type GrowCutSphereBoundsInfo = SphereBoundsInfo & {
-  topLeftIJK: Types.Point3;
-  bottomRightIJK: Types.Point3;
-};
-
-function _getGrowCutSphereBoundsInfo(
-  referencedVolume: Types.IImageVolume,
-  sphereBoundsInfo: SphereBoundsInfo
-): GrowCutSphereBoundsInfo {
-  const { topLeftWorld, bottomRightWorld } = sphereBoundsInfo;
-  const topLeftIJK = transformWorldToIndex(
-    referencedVolume.imageData,
-    topLeftWorld
-  );
-  const bottomRightIJK = transformWorldToIndex(
-    referencedVolume.imageData,
-    bottomRightWorld
-  );
-
-  return {
-    ...sphereBoundsInfo,
-    topLeftIJK,
-    bottomRightIJK,
-  };
-}
-
 function _getSphereBoundsInfo(
   referencedVolume: Types.IImageVolume,
   sphereInfo: SphereInfo
@@ -74,12 +48,10 @@ function _getSphereBoundsInfo(
   ) as Types.Point3;
 
   // Gets the sphere bounds info in acquired orientation (no viewport needed)
-  const sphereBoundsInfo = getSphereBoundsInfo(
+  return getSphereBoundsInfo(
     [bottomCirclePoint, topCirclePoint],
     refVolImageData
   );
-
-  return _getGrowCutSphereBoundsInfo(referencedVolume, sphereBoundsInfo);
 }
 
 function _createSubVolumeFromSphere(
@@ -110,8 +82,10 @@ function _createSubVolumeFromSphere(
     return;
   }
 
-  const { boundsIJK: sphereBoundsIJK /*, topLeftWorld, bottomRightWorld */ } =
-    _getSphereBoundsInfo(referencedVolume, sphereInfo);
+  const { boundsIJK: sphereBoundsIJK } = _getSphereBoundsInfo(
+    referencedVolume,
+    sphereInfo
+  );
 
   const subVolumeBoundsIJK: Types.AABB3 = {
     minX: sphereBoundsIJK[0][0],

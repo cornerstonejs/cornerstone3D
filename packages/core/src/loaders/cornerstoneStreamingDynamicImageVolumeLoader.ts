@@ -1,4 +1,3 @@
-import type { vec3 } from 'gl-matrix';
 import StreamingDynamicImageVolume from '../cache/classes/StreamingDynamicImageVolume';
 import { getVolumeDataType } from '../cache/volumeDataType';
 import { generateVolumePropsFromImageIds } from '../utilities/generateVolumePropsFromImageIds';
@@ -56,16 +55,9 @@ function cornerstoneStreamingDynamicImageVolumeLoader(
     numberOfComponents,
   } = volumeProps;
 
-  const scanAxisNormal = direction.slice(6, 9) as vec3;
-
-  const sortedImageIdGroups = imageIdGroups.map((imageIds) => {
-    const sortedImageIds = sortImageIdsAndGetSpacing(
-      imageIds,
-      scanAxisNormal
-    ).sortedImageIds;
-
-    return sortedImageIds;
-  });
+  const sortedImageIdGroups = imageIdGroups.map(
+    (group) => sortImageIdsAndGetSpacing(group).sortedImageIds
+  );
 
   const sortedFlatImageIds = sortedImageIdGroups.flat();
   // The middle group supplies the spatial geometry. A different group can

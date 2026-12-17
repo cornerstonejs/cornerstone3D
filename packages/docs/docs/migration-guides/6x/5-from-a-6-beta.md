@@ -272,6 +272,12 @@ lists the old names and replacements. Check the manual and review reports
 for those changes, including locks that an application sets when loading
 a signed report and previews that reserve a segment number.
 
+If your application offers **Accept → Undo → Reject**, update its Redo
+button. Reject now records a new decision. The earlier Accept leaves the
+redo history. Undo reopens the corrected preview, and Redo rejects it
+again. A cancelled request with no published result leaves history
+unchanged. See [preview history](./6-display-layer.md#preview-without-changing-stored-pixels).
+
 ## Viewport changes since 6.0.0-beta.2 {#every-change-since-600-beta2}
 
 The rows are in the order in which an application is likely to meet them. The

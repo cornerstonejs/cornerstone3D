@@ -133,6 +133,28 @@ export function worldToCanvasPlanarRenderPathProjection(args: {
   });
 }
 
+/**
+ * The view describes the CSS rectangle used for picking. Browser canvases
+ * round the two backing dimensions independently. The renderers use the
+ * backing aspect and a vertical parallel scale, so compensate horizontally
+ * to keep the same world extent at a fractional device pixel ratio.
+ */
+export function cameraForPlanarRaster(
+  view: PlanarProjectionResolvedView,
+  ctx: PlanarViewResolutionRenderContext
+): PlanarResolvedICamera {
+  const camera = view.toICamera();
+  const canvas = ctx.cpu?.canvas ?? ctx.vtk?.rasterSize ?? ctx.vtk?.canvas;
+  const { canvasWidth, canvasHeight } = view.state;
+  if (!(canvas?.width && canvas.height && canvasWidth && canvasHeight)) {
+    return camera;
+  }
+  const ratio = (canvas.width * canvasHeight) / (canvas.height * canvasWidth);
+  if (ratio === 1) return camera;
+  const [x, y] = camera.framingScale ?? [1, 1];
+  return { ...camera, framingScale: [x * ratio, y] };
+}
+
 export function resolvePlanarRenderPathProjection(args: {
   ctx: PlanarRenderPathProjectionContext;
   data?: PlanarPayload;
@@ -167,7 +189,7 @@ export function resolvePlanarRenderPathProjection(args: {
     return;
   }
 
-  const resolvedICamera = resolvedView.toICamera();
+  const resolvedICamera = cameraForPlanarRaster(resolvedView, ctx);
   const isSourceBinding = ctx.viewport.isCurrentDisplaySetId(displaySetId);
 
   if (isSourceBinding) {

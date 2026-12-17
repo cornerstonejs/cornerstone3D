@@ -632,6 +632,18 @@ No name of an import changes, so the codemod has no rule for these rows.
 
 ### The volume id and the orientation of a mount
 
+When migrating an application that reads `volume.direction.slice(6, 9)`,
+keep that vector for the slice step. For a camera normal use
+`utilities.getAcquisitionPlaneOrientation(volume).viewPlaneNormal`.
+Check `utilities.isRegularVolumeGrid(imageIds)` per phase before automatic
+reconstruction. `utilities.VoxelManager.worldToIndexContinuous` throws a
+`RangeError` on a singular grid. See [Check the acquisition grid](./2-rendering-changes.md#check-the-acquisition-grid).
+
+Both `volumeLoader.registerVolumeLoader` and
+`volumeLoader.registerUnknownVolumeLoader` accept the built-in streaming
+loaders directly. Keep the inferred type of the previous fallback when
+[restoring it](../../concepts/cornerstone-core/volumeLoader.md#default-unknown-volume-loader).
+
 In 6.0.0-beta.2 a display set registered with a `volumeId` always showed as a
 volume on a planar viewport, and a planar viewport, a 3D viewport and the
 segmentation tools each made their own volume id from the images. In 6.0 the
@@ -1036,6 +1048,12 @@ and direct imports as well as application code.
 | `@cornerstonejs/tools/annotation/*`, `@cornerstonejs/tools/segmentation/*`                                                                                                                                                                                                                    | Public | Removed  | [Use the package entry points](./7-display-migration.md#removed-signatures-and-exports). Only two specific deeper segmentation paths remain.                                                                                                                                                                                               |
 
 ### Drawing and preview
+
+With history enabled, `preview.reject()` records the decision for a
+published preview. Undo restores the corrected preview. Redo closes it
+again. Obtain a fresh handle after Undo. See
+[preview history](./6-display-layer.md#preview-without-changing-stored-pixels)
+and [editing masks that overlap](./6-display-layer.md#editing-overlapping-masks).
 
 | Legacy call or type                                                                                                                   | Access | 6.0       | Replacement and behavior                                                                                                                                                                                                                                |
 | ------------------------------------------------------------------------------------------------------------------------------------- | ------ | --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

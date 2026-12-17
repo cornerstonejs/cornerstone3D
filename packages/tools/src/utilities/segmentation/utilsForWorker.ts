@@ -92,11 +92,14 @@ export const getSegmentationDataForWorker = (
       const complete =
         !stack?.sparse &&
         (!reference || referencedImageIds?.length === reference.dimensions[2]);
+      // Match the grid checks in the mask and reference loaders. Statistics
+      // can still count a shifted acquisition by pairing the original frames.
       const reconstructableVolume =
         !!segVolumeId ||
         (!!referencedImageIds &&
           complete &&
-          utilities.isValidVolume(referencedImageIds));
+          utilities.isRegularVolumeGrid(referencedImageIds) &&
+          utilities.isRegularVolumeGrid(segImageIds));
       if (
         !reconstructableVolume &&
         referencedImageIds &&

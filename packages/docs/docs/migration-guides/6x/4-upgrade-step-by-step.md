@@ -1285,8 +1285,9 @@ and the [tools API map](./3-api-map.md#display-measurement-and-segmentation-apis
   Decide whether each 5.x lock was a user action or a read-only restriction.
 - Resolve `segmentation.getPreview(viewport)`. On a pending preview call
   `preview.accept()` or `preview.reject()`. Remove reserved preview labels.
-  [Undo after acceptance](./6-display-layer.md#preview-without-changing-stored-pixels)
-  restores the draft and the prior committed pixels.
+  [Undo after either decision](./6-display-layer.md#preview-without-changing-stored-pixels)
+  restores the corrected preview. Undo Accept also restores the prior
+  committed pixels. Get a fresh preview handle after Undo.
 
 Most tool group setup can stay as it is. Review
 [the remaining tool changes](./3-api-map.md#what-changes-in-the-tools-package).

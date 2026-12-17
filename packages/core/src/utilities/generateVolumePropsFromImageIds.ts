@@ -1,6 +1,7 @@
 import { vec3 } from 'gl-matrix';
 import makeVolumeMetadata from './makeVolumeMetadata';
 import sortImageIdsAndGetSpacing from './sortImageIdsAndGetSpacing';
+import { inPlaneTolerance } from '../internal/sliceGrid';
 import type { ImageVolumeProps, Mat3, Point3 } from '../types';
 import { getVolumeDataType } from '../cache/volumeDataType';
 import * as metaData from '../metaData';
@@ -72,7 +73,7 @@ function getVolumeGeometryFromImageIds(imageIds: string[]): {
         vec3.dot(delta, rowCosineVec),
         vec3.dot(delta, colCosineVec)
       );
-      if (height > 0 && lateral > 0.01 * Math.min(spacing[0], spacing[1])) {
+      if (height > 0 && lateral > inPlaneTolerance(pixelSpacing)) {
         vec3.normalize(sliceAxis, delta);
         spacing[2] = vec3.length(delta) / (numFrames - 1);
       }

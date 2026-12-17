@@ -125,6 +125,17 @@ describe('offline display example', () => {
         control('reject').click();
         expect(!!segmentation.getPreview(example.rightViewport)).toBe(false);
         await expect.poll(paintedPixels).toBe(0);
+        expect(control('redo').disabled).toBe(true);
+        control('undo').click();
+        expect(control('accept').disabled).toBe(false);
+        await expect.poll(paintedPixels).toBe(painted);
+        control('redo').click();
+        expect(control('accept').disabled).toBe(true);
+        await expect.poll(paintedPixels).toBe(0);
+        control('undo').click();
+        control('accept').click();
+        expect(segmentation.getPreview(example.rightViewport)).toBeUndefined();
+        await expect.poll(paintedPixels).toBe(painted);
       } finally {
         dispose(root, example);
       }

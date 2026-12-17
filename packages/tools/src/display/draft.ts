@@ -17,6 +17,7 @@ import { addPreviewColor, removePreviewColor } from './previewColors';
 import { DraftProjection, draftPixels } from './draftProjection';
 import {
   getDynamicLabelmapDimensionGroup,
+  getLabelmapPixels,
   getVoxelManagerDimensionGroup,
 } from '../stateManagement/segmentation/labelmapModel/dynamicLabelmapVolume';
 import { released } from './lifetime';
@@ -52,6 +53,24 @@ const writing = new WeakMap<Pixels, LabelmapDraft>();
 type Session = Set<LabelmapDraft>;
 const sessions = new WeakMap<Entry, Map<number | undefined, Session>>();
 
+function ensureSession(owner: Entry, group?: number): Session {
+  let groups = sessions.get(owner);
+  if (!groups) sessions.set(owner, (groups = new Map()));
+  let session = groups.get(group);
+  if (!session) groups.set(group, (session = new Set()));
+  return session;
+}
+
+/** Even an empty starting state needs an identity. A newer result can
+ * arrive and be rejected while the worker runs. In that case there is
+ * no visible preview at either end, but the old result is stale. */
+export function capturePreviewSession(owner: Entry, group?: number) {
+  const session = ensureSession(owner, group);
+  const empty = session.size === 0;
+  return () =>
+    sessions.get(owner)?.get(group) === session && (!empty || !session.size);
+}
+
 /**
  * An edit stores only differences. The read side overlays them on the live
  * buffer. A zero is a real erase and a missing entry reads the committed data.
@@ -68,8 +87,10 @@ export class LabelmapDraft {
   private shown = false;
   private readonly volume?: Types.IImageVolume;
   private updateQueued = false;
-  private reopened?: Types.Memo;
+  private reopened = false;
   private step?: PreviewStep;
+  private corrections?: Set<PreviewStep>;
+  private generation = 0;
   private prediction = false;
   private predictionSlices?: ReadonlySet<number>;
   prompts?: PromptSteps;
@@ -131,7 +152,8 @@ export class LabelmapDraft {
       volume,
       imageId,
       this.group,
-      () => this.invalidate()
+      () => this.invalidate(),
+      (undo, redo) => this.recordCorrection(undo, redo)
     );
     this.memo = createDraftMemo(this.view);
   }
@@ -181,7 +203,23 @@ export class LabelmapDraft {
     return !!this.shown;
   }
   get finished() {
-    return !!this.step || !!this.prompts;
+    return !!this.step || !!this.prompts || this.reopened;
+  }
+  get published() {
+    return !!this.step || !!this.prompts?.published || this.reopened;
+  }
+  get session() {
+    return sessions.get(this.entry.parent)?.get(this.group);
+  }
+  get suspended() {
+    return this.closed;
+  }
+  /** Closing and reopening the same draft never revives an old decoder. */
+  captureRequest() {
+    const generation = this.generation;
+    const sameSession = capturePreviewSession(this.entry.parent, this.group);
+    return () =>
+      generation === this.generation && !this.closed && sameSession();
   }
   get automatic() {
     return this.prediction || !!this.prompts?.carried;
@@ -240,18 +278,13 @@ export class LabelmapDraft {
     this.hide();
   }
 
-  private open() {
+  private open(notify = true) {
     if (this.active) return;
     this.closed = false;
     this.shown = true;
     drafts.add(this);
     if (!this.options.hover) {
-      const owner = this.entry.parent;
-      let groups = sessions.get(owner);
-      if (!groups) sessions.set(owner, (groups = new Map()));
-      let session = groups.get(this.group);
-      if (!session) groups.set(this.group, (session = new Set()));
-      session.add(this);
+      ensureSession(this.entry.parent, this.group).add(this);
     }
     if (!this.finished) writing.set(this.pixels, this);
     const { color, target } = this.options;
@@ -264,10 +297,10 @@ export class LabelmapDraft {
     this.projection.color = this.swatch;
     this.projection.open(this.predictionSlices);
     this.projection.flush();
-    displayChanged(undefined, this.entry.target);
+    if (notify) displayChanged(undefined, this.entry.target);
   }
 
-  private hide() {
+  private hide(notify = true) {
     if (!this.shown) return;
     this.shown = false;
     if (writing.get(this.pixels) === this) writing.delete(this.pixels);
@@ -278,7 +311,7 @@ export class LabelmapDraft {
     removePreviewColor(this.layer, this.swatch);
     this.swatch = undefined;
     this.projection.color = undefined;
-    displayChanged(undefined, this.entry.target);
+    if (notify) displayChanged(undefined, this.entry.target);
   }
 
   /** The tool calls this once on release, regardless of the number of
@@ -305,53 +338,79 @@ export class LabelmapDraft {
     this.step.record(!this.prediction);
   }
 
-  private showAgain() {
-    if (this.changes.size || this.prompts) this.open();
+  private showAgain(notify = true) {
+    if (this.changes.size || this.prompts) this.open(notify);
   }
 
-  /** Suspend a step as part of an accept or segment delete. Its new owner
-   * keeps its changes until replay or retirement of the committed edit. */
-  suspend() {
+  private recordCorrection(undo: () => void, redo: () => void) {
+    const step = new PreviewStep({
+      viewport: () => this.options.viewport,
+      target: this.options.target,
+      check: () =>
+        this.sameStorage()
+          ? checkWrite(this.entry)
+          : refused('changedWhileRunning'),
+      move: (reverse) => (reverse ? undo : redo)(),
+      cancel: () => this.corrections.delete(step),
+    });
+    (this.corrections ??= new Set()).add(step);
+    step.record();
+  }
+
+  /** A decision or a segment deletion takes ownership of the sparse result.
+   * No viewport, rendering overlay or outstanding request stays attached. */
+  suspend(decision = false) {
     this.closed = true;
+    this.generation++;
     drafts.delete(this);
-    this.step?.forget();
-    this.prompts?.suspend();
-    this.hide();
+    this.step?.suspend();
+    this.corrections?.forEach((step) => {
+      step.suspend();
+      if (!step.applied) this.corrections.delete(step);
+    });
+    this.prompts?.suspend(decision);
+    this.hide(!decision);
   }
 
-  resume(memo?: Types.Memo) {
-    this.reopened = memo;
+  resume(decision = false) {
+    this.reopened ||= decision;
     if (!this.changes.size && !this.prompts) return;
-    this.showAgain();
-    this.step?.record(false);
+    this.showAgain(!decision);
+    this.step?.resume();
+    this.corrections?.forEach((step) => step.resume());
     this.prompts?.resume();
   }
 
   cancel() {
+    if (this.closed) return;
     this.suspend();
-    // Reject is not an edit. An accepted stroke restored by Undo may still
-    // be needed for another Redo and Undo, without another model call.
-    if (!this.reopened) this.changes.clear();
+    this.changes.clear();
+    utilities.HistoryMemo.DefaultHistoryMemo.notify();
   }
 
   sameStorage(moved = false) {
     if (!isCurrent(this.entry)) return false;
     const { volumeId, imageId, target } = this.options;
-    const layer = bindingForEdit(
-      this.entry.parent.data() as Segmentation,
-      target.segmentIndex
-    );
+    const mask = this.entry.parent.data() as Segmentation;
+    const layer = bindingForEdit(mask, target.segmentIndex);
     if (
       !moved &&
       this.binding &&
       (layer?.labelmapId !== this.binding ||
-        layer.labelValue !== this.labelValue)
+        layer.labelValue !== this.labelValue ||
+        getLabelmap(mask, this.binding) !== this.layer)
     )
       return false;
     if (!this.storage) return true;
+    if (volumeId) {
+      return (
+        cache.getVolume(volumeId) === this.storage &&
+        getLabelmapPixels(this.volume, this.group) === this.pixels
+      );
+    }
     return (
-      this.storage ===
-      (volumeId ? cache.getVolume(volumeId) : cache.getImage(imageId))
+      cache.getImage(imageId) === this.storage &&
+      this.storage.voxelManager === this.pixels
     );
   }
 
@@ -398,7 +457,7 @@ export function sessionFor(viewport: Viewport): Session | undefined {
   if (!groups) return;
   for (const session of groups.values()) {
     const draft = session.values().next().value;
-    if (draft.matches(viewport)) return session;
+    if (draft?.matches(viewport)) return session;
   }
 }
 
@@ -422,16 +481,6 @@ export function hasDraft(viewport: Viewport) {
 export function leaveDrafts(viewport?: Viewport) {
   for (const draft of drafts) {
     if (!viewport || (!draft.finished && draft.options.viewport === viewport))
-      draft.cancel();
-  }
-}
-
-/** A rejected review also retires its undone corrections. Committed
- * history retains the accepted result independently of these steps. */
-export function rejectSession(session: Session) {
-  const { entry, group } = session.values().next().value;
-  for (const draft of [...drafts]) {
-    if (draft.entry.parent === entry.parent && draft.group === group)
       draft.cancel();
   }
 }

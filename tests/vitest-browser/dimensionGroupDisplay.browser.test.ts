@@ -7,6 +7,7 @@ import {
 import { afterEach, describe, expect, test } from 'vitest';
 import {
   RenderingEngine,
+  cornerstoneStreamingDynamicImageVolumeLoader,
   getEnabledElementByViewportId,
   cache,
   eventTarget,
@@ -48,6 +49,7 @@ import {
   utilities as toolUtilities,
 } from '@cornerstonejs/tools';
 import { getConfig, setConfig } from '../../packages/tools/src/config';
+import type { ScopeResolver } from '../../packages/tools/src/display/types';
 import {
   mountLoupeSource,
   syncLoupeWithSource,
@@ -63,6 +65,13 @@ import {
   setupTools,
   type ToolsContext,
 } from './harness';
+
+declare module '@cornerstonejs/tools' {
+  interface SourceScopeKeys {
+    cardiacPhase: 'same';
+    cardiacOrStatic: boolean;
+  }
+}
 
 let ctx: ToolsContext;
 let study: ReturnType<typeof createStudy>;
@@ -93,7 +102,12 @@ function intensity(pane: PlanarViewport | VolumeViewport3D) {
   return copy.getImageData(0, 0, 1, 1).data[0];
 }
 
-async function pair(threeD = false, editWithContour = false, fill = false) {
+async function pair(
+  threeD = false,
+  editWithContour = false,
+  fill = false,
+  coldFirstPhase?: number
+) {
   const tool = fill
     ? PaintFillTool
     : editWithContour
@@ -112,6 +126,17 @@ async function pair(threeD = false, editWithContour = false, fill = false) {
   if (!editWithContour && !fill)
     toolUtilities.segmentation.setBrushSizeForToolGroup(ctx.toolGroupId, 3);
   study = createStudy();
+  const displaySetId = coldFirstPhase ? 'custom-cine' : study.displaySetId;
+  if (coldFirstPhase) {
+    volumeLoader.registerVolumeLoader(
+      'study4d',
+      cornerstoneStreamingDynamicImageVolumeLoader
+    );
+    displaySetRegistry.add(displaySetId, {
+      imageIds: study.imageIds,
+      volumeId: 'study4d:' + study.displaySetId,
+    });
+  }
   second = document.createElement('div');
   second.style.cssText = 'width:220px;height:220px';
   document.body.appendChild(second);
@@ -126,19 +151,20 @@ async function pair(threeD = false, editWithContour = false, fill = false) {
     PlanarViewport | VolumeViewport3D
   >('second');
   for (const [i, pane] of [left, right].entries()) {
-    const { displaySetId } = study;
     const voiRange = { lower: 0, upper: 255 };
     if (pane.type === Core.ViewportType.PLANAR) {
       await pane.setDisplaySets({
         displaySetId,
         options: {
           role: 'source',
-          orientation: Core.OrientationAxis.AXIAL,
+          orientation: coldFirstPhase
+            ? Core.OrientationAxis.ACQUISITION
+            : Core.OrientationAxis.AXIAL,
           renderBackend: Core.RenderBackends.GPU,
           textureMode: '3d',
         },
       });
-      await pane.ensureVolume();
+      if (!coldFirstPhase) await pane.ensureVolume();
       pane.setDisplaySetAppearance(displaySetId, { voiRange });
     } else {
       await pane.setDisplaySets({ displaySetId, options: { role: 'source' } });
@@ -147,11 +173,73 @@ async function pair(threeD = false, editWithContour = false, fill = false) {
         voiRange,
       });
     }
-    pane.setViewState({ dimensionGroupNumber: (i + 1) * 10 });
+    pane.setViewState({
+      dimensionGroupNumber: coldFirstPhase === 20 ? 20 - i * 10 : (i + 1) * 10,
+    });
     await renderAndWait(pane.element, pane);
   }
   return { left, right };
 }
+
+test.each([10, 20])(
+  'first opens phase %i with a custom 4D scheme and keeps the second pane independent',
+  async (phase) => {
+    const { left, right } = await pair(false, false, false, phase);
+    for (const [pane, group] of [
+      [left, phase],
+      [right, 30 - phase],
+    ] as const) {
+      if (pane.type !== Core.ViewportType.PLANAR) {
+        throw new Error('Expected two planar viewports');
+      }
+      expect(pane.getNumberOfSlices()).toBe(5);
+      expect(pane.getViewReference().dimensionGroupNumber).toBe(group);
+      expect(pane.getImageData().voxelManager.getAtIJK(32, 32, 2)).toBe(
+        group * 7
+      );
+      expect(Math.abs(intensity(pane) - group * 7)).toBeLessThan(3);
+      const previous = pane.getViewState();
+      expect(() =>
+        pane.setViewState({
+          dimensionGroupNumber: 21,
+          rotation: (previous.rotation ?? 0) + 90,
+        })
+      ).toThrow(RangeError);
+      expect(pane.getViewState()).toEqual(previous);
+    }
+    const masks = imageLoader.createAndCacheDerivedLabelmapImages(
+      study.imageIds
+    );
+    masks
+      .slice((phase - 1) * 5, phase * 5)
+      .forEach((mask) => mask.getPixelData().fill(1));
+    segmentation.addSegmentations([
+      {
+        segmentationId: target.segmentationId,
+        segments: { 1: { color: [255, 0, 0] } },
+        representation: {
+          type: Enums.SegmentationRepresentations.Labelmap,
+          data: {
+            imageIds: masks.map((m) => m.imageId),
+            referencedImageIds: study.imageIds,
+          },
+        },
+      },
+    ]);
+    await renderAndWait(left.element, left);
+    await expect.poll(() => intensity(left)).toBeGreaterThan(phase * 7 + 5);
+    expect(Math.abs(intensity(right) - (30 - phase) * 7)).toBeLessThan(3);
+    try {
+      toolUtilities.cine.playClip(left.element, { framesPerSecond: 4 });
+      await expect
+        .poll(() => left.getViewReference().dimensionGroupNumber)
+        .not.toBe(phase);
+      expect(right.getViewReference().dimensionGroupNumber).toBe(30 - phase);
+    } finally {
+      toolUtilities.cine.stopClip(left.element);
+    }
+  }
+);
 
 test.each(
   [CircleScissorsTool, RectangleScissorsTool].map(
@@ -297,7 +385,7 @@ test('requires known phase for custom equality and permits static masks by expli
     'second-cine',
     study.volume.metadata.FrameOfReferenceUID
   );
-  const phase = ({ displaySetId, dimensionGroupNumber }) => {
+  const phase: ScopeResolver = ({ displaySetId, dimensionGroupNumber }) => {
     if (dimensionGroupNumber == null) return;
     if (displaySetId === study.displaySetId) return 'ED';
     if (displaySetId === other.displaySetId)
@@ -638,9 +726,11 @@ test('interpolates a binary segment on group 10 in a real worker and accepts the
   expect(masks[47].voxelManager.getAtIndex(index)).toBe(0);
   expect(!!segmentation.getPreview(left)).toBe(true);
   expect(segmentation.getPreview(left)?.reject()).toBe(true);
-  expect(history.canRedo).toBe(true);
+  expect(history.canRedo).toBe(false);
+  expect(history.undo()).toBe(true);
+  expect(segmentation.getPreview(left)).toBeDefined();
   expect(history.redo()).toBe(true);
-  expect(masks[47].voxelManager.getAtIndex(index)).toBe(255);
+  expect(masks[47].voxelManager.getAtIndex(index)).toBe(0);
   expect(segmentation.getPreview(left)).toBeUndefined();
   expect(right.getViewReference().dimensionGroupNumber).toBe(20);
 }, 25000);
@@ -1033,10 +1123,22 @@ test('two previews on one segmentation keep distinct matching panes, undo and ha
   expect(masks[47].getPixelData().some(Boolean)).toBe(false);
   expect(segmentation.getPreview(left)).toBeDefined();
   expect(segmentation.getPreview(right).reject()).toBe(true);
+  expect(history.canRedo).toBe(false);
+  expect(history.undo()).toBe(true);
+  expect(segmentation.getPreview(right)).toBeDefined();
+  expect(segmentation.getPreview(left)).toBeDefined();
   expect(history.redo()).toBe(true);
-  expect(masks[47].getPixelData().every((v) => v === 1)).toBe(true);
+  expect(masks[47].getPixelData().some(Boolean)).toBe(false);
   expect(segmentation.getPreview(right)).toBeUndefined();
   expect(segmentation.getPreview(left).reject()).toBe(true);
+  expect(masks[97].getPixelData().some(Boolean)).toBe(false);
+  expect(history.undo()).toBe(true);
+  expect(segmentation.getPreview(left)).toBeDefined();
+  expect(segmentation.getPreview(right)).toBeUndefined();
+  expect(history.undo()).toBe(true);
+  expect(segmentation.getPreview(right)).toBeDefined();
+  expect(segmentation.getPreview(right).accept()).toBe(true);
+  expect(masks[47].getPixelData().every((v) => v === 1)).toBe(true);
   expect(masks[97].getPixelData().some(Boolean)).toBe(false);
 }, 20000);
 

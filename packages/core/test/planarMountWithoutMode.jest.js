@@ -1,5 +1,13 @@
 import { describe, it, expect, beforeEach, afterEach } from '@jest/globals';
 import cache from '../src/cache/cache';
+import {
+  registerVolumeLoader,
+  registerUnknownVolumeLoader,
+} from '../src/loaders/volumeLoader';
+import {
+  cornerstoneStreamingDynamicImageVolumeLoader as dynamicLoader,
+  DYNAMIC_VOLUME_LOADER_SCHEME,
+} from '../src/loaders/cornerstoneStreamingDynamicImageVolumeLoader';
 import { OrientationAxis } from '../src/enums';
 import * as metaData from '../src/metaData';
 import { getDefaultVolumeId } from '../src/utilities/getDefaultVolumeId';
@@ -24,6 +32,10 @@ const SERIES_POSITIONS = {
   single: [3],
   nogrid: [0, 2, 4, 6, 8],
   dynamic: [0, 2, 4, 0, 2, 4],
+  tilt: [6, 4, 2, 0],
+  jitter: [2, 0, 6, 4],
+  displaced: [0, 2, 4, 6, 8],
+  block: Array.from({ length: 172 }, (_, i) => 2 * i),
 };
 
 /** The image ids of a test series. */
@@ -52,6 +64,16 @@ function seriesMetaDataProvider(type, imageId) {
   }
 
   const rows = name === 'nogrid' && Number(index) === 2 ? 32 : 64;
+  const z = SERIES_POSITIONS[name][Number(index)];
+  const x =
+    name === 'block' && Number(index) >= 162
+      ? 1
+      : name === 'displaced' && z === 4
+        ? 1
+        : name === 'jitter' && z === 2
+          ? 0.01
+          : 0;
+  const y = name === 'tilt' || name === 'displaced' ? -0.25 * z : 0;
 
   return {
     rows,
@@ -59,7 +81,7 @@ function seriesMetaDataProvider(type, imageId) {
     imageOrientationPatient: [1, 0, 0, 0, 1, 0],
     rowCosines: [1, 0, 0],
     columnCosines: [0, 1, 0],
-    imagePositionPatient: [0, 0, SERIES_POSITIONS[name][Number(index)]],
+    imagePositionPatient: [x, y, z],
     pixelSpacing: [1, 1],
     rowPixelSpacing: 1,
     columnPixelSpacing: 1,
@@ -226,6 +248,39 @@ describe('a planar mount decides its render path with no mode', () => {
     jest.restoreAllMocks();
   });
 
+  it('uses the effective loader on a cold acquisition mount and the volume on a warm mount', () => {
+    const imageIds = imageIdsOf('grid');
+    const slot = (volumeId, override) =>
+      getRenderBackendSlotForRenderMode(
+        service.select({ imageIds, volumeId }, { volumeId: override })
+          .renderMode
+      );
+    const builtIn = DYNAMIC_VOLUME_LOADER_SCHEME + ':test';
+    const custom = 'study4d:test';
+    const replacement = jest.fn();
+    registerVolumeLoader('study4d', dynamicLoader);
+    const previous = registerUnknownVolumeLoader(dynamicLoader);
+    try {
+      expect(slot(custom)).toBe('gpuVolume');
+      expect(slot(builtIn)).toBe('gpuVolume');
+      expect(slot('other:study')).toBe('gpuVolume');
+      expect(slot(undefined)).toBe('frame');
+      registerVolumeLoader(DYNAMIC_VOLUME_LOADER_SCHEME, replacement);
+      expect(slot(builtIn)).toBe('gpuVolume');
+      expect(slot(builtIn, custom)).toBe('gpuVolume');
+      registerVolumeLoader('study4d', replacement);
+      expect(slot(custom)).toBe('frame');
+      expect(slot(custom, builtIn)).toBe('gpuVolume');
+      registerVolumeLoader('study4d', dynamicLoader);
+      cachedVolumes.set(custom, { isDynamicVolume: () => false });
+      expect(slot(custom)).toBe('frame');
+      expect(replacement).not.toHaveBeenCalled();
+    } finally {
+      registerUnknownVolumeLoader(previous);
+      registerVolumeLoader(DYNAMIC_VOLUME_LOADER_SCHEME, dynamicLoader);
+    }
+  });
+
   /** The backend slot of the path of a mount, or `error` with its message. */
   function mount(data, orientation, slabThickness) {
     const options = { orientation, slabThickness };
@@ -327,6 +382,10 @@ describe('the images that a planar viewport moves to the volume by itself', () =
     ['grid', true, 'even spacing'],
     ['shuffled', true, 'even spacing, registered in another order'],
     ['within', true, 'gaps within 20% of the spacing'],
+    ['tilt', true, 'uniform lateral travel in reverse order'],
+    ['jitter', true, 'rounded positions in arbitrary order'],
+    ['displaced', false, 'a shifted intermediate frame on a tilted grid'],
+    ['block', false, 'the last 10 of 172 frames shifted by 1 mm'],
     ['single', true, 'one image'],
     ['uneven', false, 'one gap of three times the spacing'],
     ['missing', false, 'a missing slice'],
@@ -340,6 +399,18 @@ describe('the images that a planar viewport moves to the volume by itself', () =
       expect(isRegularVolumeGrid(imageIds)).toBe(regular);
       expect(service.canMoveToVolumePath({ imageIds })).toBe(regular);
     });
+  });
+
+  it('keeps shifted frames available in acquisition and refuses automatic cuts and slabs', () => {
+    const data = { imageIds: imageIdsOf('displaced') };
+    expect(service.canRender(data)).toBe(true);
+    for (const options of [
+      { orientation: OrientationAxis.SAGITTAL },
+      { slabThickness: 8 },
+    ]) {
+      expect(service.canRender(data, options)).toBe(false);
+      expect(() => service.select(data, options)).toThrow(/valid volume/);
+    }
   });
 
   it('is stricter than the mount: a series with uneven spacing is a valid volume for a mount by name', () => {

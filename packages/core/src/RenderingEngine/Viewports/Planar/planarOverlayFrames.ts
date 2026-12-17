@@ -1,6 +1,7 @@
 import { vec3 } from 'gl-matrix';
 import ImageQualityStatus from '../../../enums/ImageQualityStatus';
 import type { BoundsIJK, IImageVolume, Point3 } from '../../../types';
+import { acquisitionNormal } from '../../../utilities/isAcquisitionPlaneNormal';
 import { transformWorldToIndexContinuous } from '../../../utilities/transformWorldToIndex';
 
 /**
@@ -70,9 +71,14 @@ function getFrameIndexRange(
     vec3.create(),
     viewPlaneNormal as unknown as vec3
   );
-  const frameAxis = vec3.fromValues(direction[6], direction[7], direction[8]);
-  const cosine = Math.abs(vec3.dot(normal, frameAxis));
-  const slabFrames = ((slabThickness / 2) * cosine) / spacing[2];
+  // For a tilted acquisition the step between origins includes lateral
+  // travel. Only its component normal to the frames separates the planes.
+  const frameNormal = acquisitionNormal(direction);
+  const cosine = Math.abs(vec3.dot(normal, frameNormal));
+  const separation =
+    spacing[2] *
+    vec3.dot(frameNormal, [direction[6], direction[7], direction[8]]);
+  const slabFrames = ((slabThickness / 2) * cosine) / separation;
   let low: number;
   let high: number;
 

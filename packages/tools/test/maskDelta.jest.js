@@ -163,6 +163,56 @@ const preview = (compute) => {
   });
 };
 
+test.each([false, true])(
+  'a late prediction cannot replace the rejected session (undo %s)',
+  async (undo) => {
+    const values = new Uint8Array(128);
+    const volume = setup(values, [32, 2, 2]);
+    const corrected = new Uint8Array(128).fill(1, 0, 78);
+    expect(await preview(() => corrected)).toBe(true);
+    let resolve;
+    const pending = preview(
+      () =>
+        new Promise((done) => {
+          resolve = done;
+        })
+    );
+    expect(segmentation.getPreview(viewport).reject()).toBe(true);
+    if (undo) expect(history.undo()).toBe(true);
+    resolve(new Uint8Array(128).fill(1));
+    expect(await pending).toBe(false);
+    expect(!!segmentation.getPreview(viewport)).toBe(undo);
+    const rendered = VoxelManager.forRender(volume.voxelManager);
+    expect(values.map((_, index) => rendered.getAtIndex(index))).toEqual(
+      undo ? corrected : values
+    );
+    expect(values.some(Boolean)).toBe(false);
+  }
+);
+
+test('a job started before the first preview cannot revive it after Reject', async () => {
+  const values = new Uint8Array(128);
+  const mask = setup(values, [32, 2, 2]);
+  let resolve;
+  const pending = preview(
+    () =>
+      new Promise((done) => {
+        resolve = done;
+      })
+  );
+  expect(segmentation.getPreview(viewport)).toBeUndefined();
+  const fresh = new Uint8Array(128).fill(1, 0, 78);
+  expect(await preview(() => fresh)).toBe(true);
+  expect(segmentation.getPreview(viewport).reject()).toBe(true);
+  resolve(new Uint8Array(128).fill(1));
+  expect(await pending).toBe(false);
+  expect(segmentation.getPreview(viewport)).toBeUndefined();
+  expect(history.undo()).toBe(true);
+  const rendered = VoxelManager.forRender(mask.voxelManager);
+  expect(values.map((_, index) => rendered.getAtIndex(index))).toEqual(fresh);
+  expect(values.some(Boolean)).toBe(false);
+});
+
 test('accepts fresh views of the same pixel storage and detects changes to their bytes', async () => {
   const values = new Uint8Array(128);
   const maskVolume = setup(values, [32, 2, 2]);

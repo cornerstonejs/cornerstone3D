@@ -255,6 +255,96 @@ it.each([undefined, 'effective'])(
   }
 );
 
+it.each([undefined, 'effective'])(
+  'keeps a pending selection alongside a loaded annotation (%s)',
+  (mode) => {
+    length();
+    const target = { annotationUID: uid };
+    const pending = { segmentationId: 'later' };
+    left.restore({
+      activeSegmentationId: 'later',
+      editing: false,
+      overrides: [{ target, visible: false }],
+    });
+    const saved = JSON.parse(JSON.stringify(left.snapshot(mode)));
+    const refused = jest.fn();
+    eventTarget.addEventListener(Enums.Events.CHANGE_REFUSED, refused);
+    try {
+      // The first effective restore materializes inherited defaults locally.
+      expect(left.restore(saved)).toBe(mode === 'effective');
+      expect(left.restore(saved)).toBe(false);
+      expect(right.restore(saved)).toBe(true);
+      expect(right.inspect(target).visible).toBe(false);
+      expect(refused).not.toHaveBeenCalled();
+      left.configure({ activeSegmentationId: undefined });
+      const clear = left.snapshot();
+      const rollback = batch(() => {
+        left.restore(saved);
+        right.configure({ activeSegmentationId: 'missing' });
+      });
+      expect(rollback.ok).toBe(false);
+      expect(left.snapshot()).toEqual(clear);
+      expect(right.configure({ activeSegmentationId: 'later' })).toBe(false);
+      refused.mockClear();
+      add('later');
+      expect(left.activeSegmentationId).toBeUndefined();
+      expect(right.activeSegmentationId).toBe('later');
+      expect(
+        right.check('paint', { ...pending, segmentIndex: 1 }).allowed
+      ).toBe(false);
+      expect(right.restore(right.snapshot())).toBe(false);
+      expect(refused).not.toHaveBeenCalled();
+      // An older snapshot without the lifetime cannot pick the loaded mask.
+      expect(left.restore(saved)).toBe(false);
+      expect(refused).toHaveBeenCalledTimes(1);
+      expect(left.activeSegmentationId).toBeUndefined();
+    } finally {
+      eventTarget.removeEventListener(Enums.Events.CHANGE_REFUSED, refused);
+    }
+  }
+);
+
+it.each(['configure', 'restore'])(
+  'compares exclusions by membership during %s across delete and undo',
+  (action) => {
+    length();
+    add();
+    const target = { annotationUID: uid };
+    const kidney = { ...mask, segmentIndex: 2 };
+    const previous = [target, liver, kidney];
+    left.configure({ scope: { exclude: previous } });
+    history.clear();
+    const remove = () =>
+      annotation.state.removeAnnotation(uid, {
+        viewport: b,
+        recordHistory: true,
+      });
+    const apply = (exclude) => {
+      const saved = left.snapshot();
+      const scope = { ...saved.scope, exclude };
+      return action === 'configure'
+        ? left.configure({ scope })
+        : left.restore({ ...saved, scope });
+    };
+    remove();
+    const notify = jest.fn();
+    const stop = left.subscribe(notify);
+    try {
+      expect(apply([kidney, liver, kidney])).toBe(false);
+      expect(notify).not.toHaveBeenCalled();
+    } finally {
+      stop();
+    }
+    expect(history.undo()).toBe(true);
+    expect(left.inspect(target).eligible).toBe(false);
+    expect(right.inspect(target).eligible).toBe(true);
+    remove();
+    expect(apply([kidney])).toBe(true);
+    expect(history.undo()).toBe(true);
+    expect(left.inspect(target).eligible).toBe(true);
+  }
+);
+
 it('keeps a pending eye and style through JSON before and after the target loads', () => {
   add();
   const id = { annotationUID: uid };

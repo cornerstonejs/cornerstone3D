@@ -2,7 +2,7 @@ import { utilities } from '@cornerstonejs/core';
 import type { VolumePreparation } from '../BrushStrategy';
 import StrategyCallbacks from '../../../../enums/StrategyCallbacks';
 import { getReferenceVolumeForSegmentation } from '../../../../utilities/segmentation/getReferenceVolumeForSegmentation';
-import getOrCreateImageVolume from '../../../../utilities/segmentation/getOrCreateImageVolume';
+import { getOrCreateRegularImageVolume } from '../../../../internal/imageVolume';
 
 export default {
   [StrategyCallbacks.EnsureImageVolumeFor3DManipulation]: ({
@@ -14,7 +14,7 @@ export default {
       getReferenceVolumeForSegmentation(segmentationId, {
         viewport,
         segmentIndex,
-      }) ?? getOrCreateImageVolume(viewport?.getImageIds?.());
+      }) ?? getOrCreateRegularImageVolume(viewport?.getImageIds?.());
 
     if (!reference) return;
     const image = utilities.getViewportVolume(viewport, reference);

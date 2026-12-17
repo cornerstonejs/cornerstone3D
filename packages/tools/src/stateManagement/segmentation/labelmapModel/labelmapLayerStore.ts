@@ -117,9 +117,11 @@ function getOrCreateLabelmapVolume(
     return tagLabelmapVolume(cachedVolume as Types.IImageVolume);
   }
 
+  const dynamic = createDynamicLabelmapVolume(volumeId, layer);
+  if (dynamic) return tagLabelmapVolume(dynamic);
+  if (imageIds.length > 1 && !utilities.isRegularVolumeGrid(imageIds)) return;
   return tagLabelmapVolume(
-    createDynamicLabelmapVolume(volumeId, layer) ??
-      volumeLoader.createAndCacheVolumeFromImagesSync(volumeId, imageIds)
+    volumeLoader.createAndCacheVolumeFromImagesSync(volumeId, imageIds)
   );
 }
 

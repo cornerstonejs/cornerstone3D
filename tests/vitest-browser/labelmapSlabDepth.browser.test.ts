@@ -217,6 +217,8 @@ for (const [renderBackend, textureMode, fusion = false] of [
         [() => history.redo(), 1, false],
         [() => history.undo(), 0, true],
         [() => draft().reject(), 0, false],
+        [() => history.undo(), 0, true],
+        [() => history.redo(), 0, false],
       ] as const) {
         expect(await step()).toBe(true);
         await renderAndWait(ctx.element, v);

@@ -7,7 +7,10 @@ import type {
   PlanarVtkVolumeAdapterContext,
 } from './PlanarViewportTypes';
 import type { PlanarRendering } from './planarRuntimeTypes';
-import type { PlanarRenderPathProjectionCamera } from './planarRenderPathProjection';
+import {
+  cameraForPlanarRaster,
+  type PlanarRenderPathProjectionCamera,
+} from './planarRenderPathProjection';
 import { resolvePlanarViewportView } from './PlanarResolvedView';
 import {
   CPU_SLICE_PREFETCH_NEIGHBOURS,
@@ -180,14 +183,15 @@ export function getNeighbourCameras(args: {
     return steps
       .map((step) => rendering.currentImageIdIndex + step)
       .filter((index) => index >= 0 && index <= rendering.maxImageIdIndex)
-      .map((sliceIndex) =>
-        resolvePlanarViewportView({
+      .map((sliceIndex) => {
+        const view = resolvePlanarViewportView({
           viewState,
           rendering,
           renderContext: ctx,
           sliceIndex,
-        })?.toICamera()
-      )
+        });
+        return view && cameraForPlanarRaster(view, ctx);
+      })
       .filter(Boolean);
   }
 

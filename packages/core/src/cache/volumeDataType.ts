@@ -158,18 +158,19 @@ export function canStreamCTAsInt16(imageIds: string[]): boolean {
 
 function fitsDecodedInt16(imageId: string): boolean {
   const image = cache.getImage(imageId, ImageQualityStatus.FULL_RESOLUTION);
-  return !!image && fitsCTFrame(image, getScalingParameters(imageId));
+  return (
+    !!image &&
+    !image.imageQualityPending &&
+    (image.imageQualityStatus == null ||
+      image.imageQualityStatus === ImageQualityStatus.FULL_RESOLUTION) &&
+    fitsCTFrame(image, getScalingParameters(imageId))
+  );
 }
 
+// A progressive frame can fit the current upload before it establishes
+// the final range. Keep the quality requirement in fitsDecodedInt16 only.
 export function fitsCTFrame(image: IImage, params: ScalingParameters): boolean {
-  if (
-    !image ||
-    image.imageQualityPending ||
-    (image.imageQualityStatus != null &&
-      image.imageQualityStatus !== ImageQualityStatus.FULL_RESOLUTION) ||
-    !image.preScale?.scaled
-  )
-    return false;
+  if (!image?.preScale?.scaled) return false;
 
   const { minPixelValue: min, maxPixelValue: max, dataType } = image;
   const applied = image.preScale.scalingParameters;

@@ -168,6 +168,8 @@ export async function mountExample(
     else item?.lock();
   };
   readOnly.onchange = () => setReadOnly(lesion, readOnly.checked);
+  // Undo opens a new session in the original phase. Resolve its handle on
+  // every click so a previous decision cannot act on a different mask.
   get('accept').onclick = () => segmentation.getPreview(current())?.accept();
   get('reject').onclick = () => segmentation.getPreview(current())?.reject();
   get('undo').onclick = () => history.undo();
@@ -198,7 +200,7 @@ export async function mountExample(
   return {
     left,
     right,
-    rightViewport: engine.getViewport('right'),
+    rightViewport: engine.getViewport<PlanarViewport>('right'),
     dispose() {
       unbind();
       unsubscribe.forEach((stop) => stop());

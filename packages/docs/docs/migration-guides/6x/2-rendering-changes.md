@@ -59,8 +59,8 @@ See [the render plan](#the-render-plan).
 - **Tilted acquisitions keep their in-plane offset.** On a regular series
   with gantry tilt, the vector between adjacent image origins determines
   the volume's slice step. Use the grid's world and index transforms to
-  locate a voxel. For the plane normal, use the cross product of the row
-  and column directions. The slice step can point in a different direction.
+  locate a voxel. Use the [acquisition plane](#check-the-acquisition-grid)
+  for camera orientation. The slice step can point in a different direction.
   A brush stroke now lands on the same anatomy in the source image and
   in a reconstruction.
 - **Streaming CT frames can use less memory.** A 16-bit CT can declare a
@@ -70,8 +70,40 @@ See [the render plan](#the-render-plan).
   For a slope of 1 and a constant integer offset, a live texture can
   start with 16-bit storage during streaming. Cornerstone checks incoming
   values across phases and widens the texture if a frame or an edit
-  needs more range or precision. Fractional rescaling keeps floating-point
+  needs more range or precision. A progressive frame whose current pixels
+  fit can stay in the live 16-bit texture. A later frame with fractional or
+  out-of-range values still widens it before upload. Fractional rescaling keeps floating-point
   precision. GPU savings depend on normalized 16-bit texture support.
+
+### Check the acquisition grid
+
+For an acquisition camera use
+`utilities.getAcquisitionPlaneOrientation(volume).viewPlaneNormal`.
+The third column of `volume.direction` gives the direction of the step
+between slice origins. Keep that column for index-to-world calculations.
+On a tilted CT the step can include sideways movement even though the
+acquired planes are parallel.
+
+Before offering automatic MPR or a slab, check
+`utilities.isRegularVolumeGrid(imageIds)` for the images **in each phase**.
+For example, origins that move sideways by 1 mm at every slice form a
+regular tilted grid. A single slice that jumps sideways by 1 mm and then
+returns breaks that grid. Cornerstone allows for position rounding up to
+5% of the smaller in-plane pixel spacing, capped at 0.05 mm, and checks
+the through-plane gaps separately.
+
+If the check fails, keep the acquired frames for viewing, painting and
+picking. For a mask stored as individual images, segmentation statistics
+pair each mask with its referenced frame. Keep those frames in the cache.
+An automatic reconstruction would put some pixels at the wrong world
+positions. With an irregular lateral shift, mounting a plane that requires
+reconstruction can fail. You can supply a volume already resampled onto a
+valid grid. Keep labelmap geometry aligned with its own source.
+
+`utilities.VoxelManager.worldToIndexContinuous` throws `RangeError` for
+a singular grid, such as one with zero spacing. A sampler without a valid
+inverse returns `NaN`. Check the grid before editing. Do not substitute
+voxel zero for an unavailable position.
 
 ### Choose a texture mode
 
@@ -1530,8 +1562,12 @@ restoring a saved view. A custom provider for the tag still takes
 precedence.
 
 For a custom scheme, pass either built-in loader directly to
-`volumeLoader.registerVolumeLoader`. Applications using strict TypeScript
-can remove casts from these calls. See
+`volumeLoader.registerVolumeLoader`. A direct registration of the dynamic
+loader also selects the requested phase on the first mount with an empty
+cache. Both registration functions, including
+`volumeLoader.registerUnknownVolumeLoader`, accept the built-ins without
+casts under strict TypeScript. Let TypeScript infer the previous fallback
+when saving it for restoration. Both built-ins require image IDs. See
 [Register volume loaders](../../concepts/cornerstone-core/volumeLoader.md#register-volume-loaders)
 and [Open a dynamic volume](pathname:///live-examples/genericDynamicVolume.html).
 
@@ -3151,7 +3187,20 @@ memory and CPU image data separately.
   measured CSS size, including fractions. Rounding that size or multiplying
   a pointer position by the device pixel ratio can move a brush stroke to
   the next voxel. Use `viewport.getCanvas().width` and `.height` only when
-  working with the backing pixels.
+  working with the backing pixels. The browser rounds each backing dimension
+  independently. For a 325 by 271 CSS pixel pane at 2.625×, the backing
+  canvas measures 853 by 711 pixels. To compare a screenshot with a pick,
+  map the center of the sampled pixel back to CSS coordinates on each axis.
+
+  ```ts
+  const canvas = viewport.getCanvas();
+  const rect = canvas.getBoundingClientRect();
+  const world = viewport.canvasToWorld([
+    ((column + 0.5) * rect.width) / canvas.width,
+    ((row + 0.5) * rect.height) / canvas.height,
+  ]);
+  ```
+
 - **Check which VOI curve is active.** Both renderers support a valid VOI LUT
   Sequence. A named colormap or `useVOILUTSequence: false` disables it.
   Changing the VOI LUT function from the source default also disables it

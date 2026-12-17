@@ -285,9 +285,10 @@ function sampleAxis(
   offset: number,
   inverse: number,
   size: number,
-  span?: number
+  scale?: number
 ): SampleAxis {
-  if (span !== undefined) {
+  if (scale !== undefined) {
+    const span = scale * size;
     const pixels = Math.round(span);
     const origin = Math.round(offset * 2) / 2;
     const tolerance = Number.EPSILON * Math.abs(span);
@@ -298,6 +299,10 @@ function sampleAxis(
     ) {
       return { offset: origin, numerator: size, denominator: pixels };
     }
+    // Also divide last on a partial row. With 161 px over 64 mm,
+    // 20.125 / 2.515625 is 8, but multiplying by the reciprocal falls
+    // just below 8 and selects the preceding label.
+    return { offset, numerator: 1, denominator: scale };
   }
   return { offset, numerator: inverse, denominator: 1 };
 }
@@ -443,13 +448,8 @@ function sampleLabels(
   const { a, b, c, d, e, f } = transform;
   const det = a * d - b * c;
   const aligned = b === 0 && c === 0;
-  const xAxis = sampleAxis(e, d / det, width, aligned ? a * width : undefined);
-  const yAxis = sampleAxis(
-    f,
-    a / det,
-    height,
-    aligned ? d * height : undefined
-  );
+  const xAxis = sampleAxis(e, d / det, width, aligned ? a : undefined);
+  const yAxis = sampleAxis(f, a / det, height, aligned ? d : undefined);
   if (
     aligned &&
     sampleAligned(source, left, top, xAxis, yAxis, columns, rows, smooth)
@@ -468,8 +468,8 @@ function sampleLabels(
       source,
       left,
       top,
-      sampleAxis(e, ib, height),
-      sampleAxis(f, ic, width),
+      sampleAxis(e, ib, height, c),
+      sampleAxis(f, ic, width, b),
       columns,
       rows,
       smooth,

@@ -1,6 +1,6 @@
 import { getSegmentation } from '../../stateManagement/segmentation/getSegmentation';
 import { resolveLabelmapForSegment } from '../../stateManagement/segmentation/labelmapModel';
-import getOrCreateImageVolume from './getOrCreateImageVolume';
+import { getOrCreateRegularImageVolume } from '../../internal/imageVolume';
 import { cache, type Types } from '@cornerstonejs/core';
 import type { Segmentation } from '../../types/SegmentationStateTypes';
 import type { LabelmapLayer } from '../../types/LabelmapTypes';
@@ -67,6 +67,6 @@ export function getReferenceVolumeForSegmentation(
   if (!refs?.length || !refs.every(Boolean)) return;
   return (
     cache.getVolumeContainingImageId(refs[0])?.volume ??
-    getOrCreateImageVolume(refs)
+    getOrCreateRegularImageVolume(refs)
   );
 }

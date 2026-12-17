@@ -1,3 +1,16 @@
+// A derivative needs every lane of the fragment quad. Run these statements
+// before vtk's early returns and the optional crop discard in both mappers.
+const beforeClip = '//CS3D::BeforeClip';
+export function beforeClipping(fragment, code) {
+  if (!fragment.includes(beforeClip)) {
+    const main = /void\s+main\s*\([^)]*\)\s*\{/;
+    if (!main.test(fragment))
+      throw new Error('Missing fragment shader entry point');
+    fragment = fragment.replace(main, '$&\n' + beforeClip);
+  }
+  return fragment.replace(beforeClip, code + '\n' + beforeClip);
+}
+
 /**
  * Interpolate the scalar image at the fragment centre on both 2D and 3D
  * texture paths. A rasterizer with four subpixel bits can round a projected
@@ -26,6 +39,12 @@ export function addPixelCenterShader(shaders, vectorType) {
       return value + (dFdx(value) * delta.x + dFdy(value) * delta.y);
     }
     void main(`
+  );
+  const value =
+    vectorType === 'vec2' ? 'tcoordVCVSOutput' : 'vertexWCVSOutput.xyz';
+  shaders.Fragment = beforeClipping(
+    shaders.Fragment,
+    `highp ${vectorType} cs3dSamplePosition = cs3dPixelCenter(${value});`
   );
 }
 

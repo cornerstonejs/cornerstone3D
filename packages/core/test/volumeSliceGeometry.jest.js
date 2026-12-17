@@ -1,3 +1,4 @@
+import { gridIndexToWorld, gridWorldToIndex } from '../src/utilities/voxelGrid';
 import { describe, it, expect } from '@jest/globals';
 import vtkImageData from '@kitware/vtk.js/Common/DataModel/ImageData';
 import getEffectiveSpacingAlongDirection from '../src/utilities/getEffectiveSpacingAlongDirection';
@@ -232,6 +233,26 @@ describe('getExactSliceAxis', () => {
 
       expect(index[2]).toBeCloseTo(2, 9);
     }
+  });
+
+  it('round-trips points and measures the voxel step on the same sheared grid', () => {
+    const grid = {
+      origin: [421, -101, 10],
+      direction: [1, 0, 0, 0, 1, 0, 0, 0.6, 0.8],
+      spacing: [0.7, 0.7, 2.5],
+      dimensions: [128, 128, 30],
+    };
+    const index = [10.5, 19.7, 12.5];
+    const actual = gridWorldToIndex(grid, gridIndexToWorld(grid, index));
+    index.forEach((v, i) => expect(actual[i]).toBeCloseTo(v, 10));
+    expect(getEffectiveSpacingAlongDirection(grid, [0, 0.6, 0.8])).toBeCloseTo(
+      2.5,
+      10
+    );
+    expect(getEffectiveSpacingAlongDirection(grid, [0, 0, 1])).toBeCloseTo(
+      1 / Math.hypot(0.75 / 0.7, 0.5),
+      10
+    );
   });
 
   it('cuts a sheared volume along its k axis as an oblique plane', () => {

@@ -6,6 +6,7 @@ import {
   setPixelCenterViewport,
 } from './pixelCenterShader';
 import macro from '@kitware/vtk.js/macros';
+import { mat4 } from 'gl-matrix';
 import vtkOpenGLImageMapper from '@kitware/vtk.js/Rendering/OpenGL/ImageMapper';
 import { Filter } from '@kitware/vtk.js/Rendering/OpenGL/Texture/Constants';
 import InterpolationType from '../../enums/InterpolationType';
@@ -268,6 +269,20 @@ function readTextureFacts(context, texture) {
  */
 const UNCHANGED_IMAGE = Object.freeze({ getMTime: () => 0 });
 
+// A normalized NEAREST read can round a label boundary down even when
+// the shader computed the correct coordinate (e.g. row 8 of 25 at DPR
+// 2.625). Choose the integer texel here for both the fill and outline.
+// On a short axis the interpolated coordinate can miss an exact boundary
+// by several millionths of a voxel. Bound that tolerance in texels.
+const NEAREST_LABEL = `
+highp vec4 cs3dLabel(highp sampler2D image, highp vec2 uv) {
+  ivec2 size = textureSize(image, 0);
+  highp vec2 tolerance = max(vec2(1e-5), vec2(size) * 1.1920929e-7);
+  ivec2 index = clamp(ivec2(uv * vec2(size) + tolerance), ivec2(0), size - 1);
+  return texelFetch(image, index, 0);
+}
+`;
+
 const LABEL_OUTLINE_NEIGHBOR_READ =
   'float value = texture2D(texture1, getSliceCoords(neighborPosIS, sliceAxis)).r;';
 
@@ -392,9 +407,25 @@ function vtkStreamingOpenGLImageMapper(publicAPI, model) {
   };
 
   const superSetCameraShaderParameters = publicAPI.setCameraShaderParameters;
+  const worldToLabel = new Float64Array(16);
   publicAPI.setCameraShaderParameters = (cellBO, ren, actor) => {
     superSetCameraShaderParameters(cellBO, ren, actor);
-    setPixelCenterViewport(cellBO.getProgram(), model._openGLRenderer);
+    const program = cellBO.getProgram();
+    setPixelCenterViewport(program, model._openGLRenderer);
+    if (actor.getProperty().getUseLabelOutline()) {
+      // vtk.js places the quad with the actor matrix, but reads outlined
+      // labels from gl_FragCoord in world coordinates. Undo that matrix
+      // before looking up both the center label and its neighbors.
+      const { mcwc } = model.openGLImageSlice.getKeyMatrices();
+      if (mat4.invert(worldToLabel, mcwc)) {
+        mat4.multiply(
+          worldToLabel,
+          model.currentInput.getWorldToIndex(),
+          worldToLabel
+        );
+        program.setUniformMatrix('vWCtoIDX', worldToLabel);
+      }
+    }
   };
 
   const superReplaceShaderValues = publicAPI.replaceShaderValues;
@@ -404,10 +435,16 @@ function vtkStreamingOpenGLImageMapper(publicAPI, model) {
     shaders.Fragment = labelmapFragmentShader(shaders.Fragment);
 
     const interpolation = actor.getProperty().getInterpolationType();
-    const scalarImage =
+    const label = model.renderable?.getReferenceByName?.(
+      'isSegmentationOverlay'
+    );
+    const smooth =
+      model.renderable?.getReferenceByName?.('smoothLabelmapEdges') === true;
+    const discreteLabel =
+      label && !smooth && interpolation === InterpolationType.NEAREST;
+    const singleChannel =
       model.openGLTexture.getComponents() === 1 &&
-      !actor.getProperty().getUseLabelOutline() &&
-      !model.renderable?.getReferenceByName?.('isSegmentationOverlay');
+      !actor.getProperty().getUseLabelOutline();
 
     // At a texel boundary WebKit can interpolate the UV on opposite sides
     // in the two triangles of a quad. Break nearest-neighbor ties toward
@@ -418,24 +455,26 @@ function vtkStreamingOpenGLImageMapper(publicAPI, model) {
     if (interpolation === InterpolationType.NEAREST) {
       // At a small display size, rounding a projected image corner can
       // select a different texel even away from an exact tie. Correct the
-      // sample position before the tie break. Keep label fill and outline
-      // on their shared grid.
-      if (scalarImage) {
+      // sample position before the tie break. Outlined labels already
+      // compute the center and neighbors from gl_FragCoord.
+      if (singleChannel) {
         addPixelCenterShader(shaders, 'vec2');
       }
-      const uv = scalarImage
-        ? 'cs3dPixelCenter(tcoordVCVSOutput)'
-        : 'tcoordVCVSOutput';
+      const uv = singleChannel ? 'cs3dSamplePosition' : 'tcoordVCVSOutput';
       shaders.Fragment = shaders.Fragment.replace(
         /texture2D\(texture1, tcoordVCVSOutput(?:\.st)?\)/g,
-        `texture2D(texture1, ${uv} + vec2(1.1920929e-7))`
-      ).replace(
-        'return (index + vec3(0.5)) / vec3(imageDimensions);',
-        'return (index + vec3(0.5)) / vec3(imageDimensions) + vec3(1.1920929e-7);'
+        `texture2D(texture1, ${discreteLabel ? uv : uv + ' + vec2(1.1920929e-7)'})`
       );
+      if (!discreteLabel) {
+        shaders.Fragment = shaders.Fragment.replace(
+          'return (index + vec3(0.5)) / vec3(imageDimensions);',
+          'return (index + vec3(0.5)) / vec3(imageDimensions) + vec3(1.1920929e-7);'
+        );
+      }
     } else if (
       interpolation === InterpolationType.LINEAR &&
-      scalarImage &&
+      singleChannel &&
+      !label &&
       !isUnfilterableFloatTexture(model.openGLTexture)
     ) {
       addPixelCenterShader(shaders, 'vec2');
@@ -444,7 +483,7 @@ function vtkStreamingOpenGLImageMapper(publicAPI, model) {
         LINEAR_SCALAR + 'void main('
       ).replace(
         'texture2D(texture1, tcoordVCVSOutput).r',
-        'cs3dLinearScalar(texture1, cs3dPixelCenter(tcoordVCVSOutput))'
+        'cs3dLinearScalar(texture1, cs3dSamplePosition)'
       );
     }
 
@@ -454,8 +493,14 @@ function vtkStreamingOpenGLImageMapper(publicAPI, model) {
         LABEL_OUTLINE_NEIGHBOR_READ_AT_IMAGE_EDGES
       );
     }
-    if (model.renderable?.getReferenceByName?.('smoothLabelmapEdges') === true)
+    if (smooth) {
       shaders.Fragment = smoothLabelmapShader(shaders.Fragment);
+    } else if (discreteLabel) {
+      shaders.Fragment = shaders.Fragment.replace(
+        /texture2D\(texture1,/g,
+        'cs3dLabel(texture1,'
+      ).replace('void main(', NEAREST_LABEL + 'void main(');
+    }
   };
 }
 

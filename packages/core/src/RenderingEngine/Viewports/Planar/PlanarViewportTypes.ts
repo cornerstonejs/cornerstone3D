@@ -590,6 +590,8 @@ export interface PlanarViewportRenderContext extends BaseViewportRenderContext {
   vtk: {
     renderer: vtkRenderer;
     canvas: HTMLCanvasElement;
+    /** Size of the frame being drawn, even before the context pool copies it. */
+    rasterSize?: Pick<HTMLCanvasElement, 'width' | 'height'>;
   };
 }
 

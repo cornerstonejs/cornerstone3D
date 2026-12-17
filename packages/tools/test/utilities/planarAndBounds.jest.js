@@ -878,3 +878,31 @@ describe('utilities/boundingBox/snapIndexBounds', () => {
     expect(snapIndexBounds(0, 1.0001)).toEqual([0, 2]);
   });
 });
+
+describe('sphere bounds in a tilted acquisition', () => {
+  it('covers all in-sphere voxels on both sides of the centre', () => {
+    const vtkImageData =
+      require('@kitware/vtk.js/Common/DataModel/ImageData').default;
+    const {
+      getSphereBoundsInfo,
+    } = require('../../src/utilities/getSphereBoundsInfo');
+    const image = vtkImageData.newInstance();
+    image.setDimensions([41, 41, 41]);
+    image.setSpacing([1, 1, 2.5]);
+    image.setDirection([1, 0, 0, 0, 1, 0, 0, 0.6, 0.8]);
+    const info = getSphereBoundsInfo(
+      [
+        [20, 58, 40],
+        [20, 42, 40],
+      ],
+      image
+    );
+    expect(info.boundsIJK).toEqual([
+      [12, 28],
+      [10, 30],
+      [16, 24],
+    ]);
+    expect(info.topLeftWorld[2]).toBe(32);
+    expect(info.bottomRightWorld[2]).toBe(48);
+  });
+});

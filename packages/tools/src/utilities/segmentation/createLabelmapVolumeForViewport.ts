@@ -3,7 +3,7 @@ import {
   volumeLoader,
   utilities as csUtils,
 } from '@cornerstonejs/core';
-import getOrCreateImageVolume from './getOrCreateImageVolume';
+import { getOrCreateRegularImageVolume } from '../../internal/imageVolume';
 import type { Types, PlanarViewport } from '@cornerstonejs/core';
 
 /**
@@ -40,12 +40,9 @@ export default async function createLabelmapVolumeForViewport(input: {
     await volumeLoader.createLocalVolume(segmentationId, properties);
   } else {
     // create a labelmap from a reference volume
-    let volumeId = viewport.getVolumeId?.();
-    if (!volumeId) {
-      const ids = viewport.getImageIds?.();
-      if (ids?.length && csUtils.isRegularVolumeGrid(ids))
-        volumeId = getOrCreateImageVolume(ids)?.volumeId;
-    }
+    const volumeId =
+      viewport.getVolumeId?.() ??
+      getOrCreateRegularImageVolume(viewport.getImageIds?.())?.volumeId;
     if (!volumeId)
       throw new Error(
         'A labelmap needs source images on a regular grid or explicit geometry'

@@ -5,6 +5,7 @@ import {
   Enums,
   eventTarget,
   geometryLoader,
+  utilities,
   metaData,
 } from '@cornerstonejs/core';
 import {
@@ -709,5 +710,36 @@ it('keeps a conflicting reference when two same-phase planes could replace it', 
     expect(record.data.contour.polyline).toEqual(lines(0));
   } finally {
     metaData.removeProvider(alsoAtZero);
+  }
+});
+
+it('reports corrected and unresolved image references once per import without changing ring geometry', () => {
+  const log = utilities.logger.toolsLog.getLogger('importContourSets');
+  const warn = jest.spyOn(log, 'warn').mockImplementation(() => {});
+  const near = (z) => ({ points: lines(z), referencedImageId: ids[0] });
+  try {
+    // A tenth-of-a-millimetre rounding step can be outside the 0.01 mm
+    // plane tolerance. Preserve that explicit reference if no plane fits.
+    const items = [
+      near(0.004),
+      near(1),
+      near(2),
+      ...Array.from({ length: 27 }, () => near(0.1)),
+    ];
+    expect(segmentation.addSegmentations([create('rt', items)])).toBe(true);
+    const imported = annotation.state.getAllAnnotations();
+    expect(imported.map((item) => item.metadata.referencedImageId)).toEqual([
+      ids[0],
+      ids[1],
+      ids[2],
+      ...Array(27).fill(ids[0]),
+    ]);
+    expect(imported[3].data.contour.polyline).toEqual(lines(0.1));
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls[0][0]).toMatch(
+      /Corrected 2 .*contour 2.*Kept 27 unresolved .*contour 4/
+    );
+  } finally {
+    warn.mockRestore();
   }
 });

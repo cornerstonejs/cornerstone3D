@@ -852,6 +852,13 @@ class PlanarViewport extends BaseViewport<
       vtk: {
         renderer,
         canvas: vtkCanvas,
+        // resize() sizes this canvas immediately on both backends. The VTK
+        // canvas can still show the preceding frame until the copy finishes.
+        // A detached element has no box. Keep the last usable VTK grid
+        // until the element has a measured size again.
+        get rasterSize() {
+          return cpuCanvas.width && cpuCanvas.height ? cpuCanvas : vtkCanvas;
+        },
       },
     };
     const stopCpu = watchCanvas(cpuCanvas, () => {
@@ -3410,7 +3417,7 @@ class PlanarViewport extends BaseViewport<
       if (!this.warnedOfNoVolume.has(displaySetId)) {
         this.warnedOfNoVolume.add(displaySetId);
         log.warn(
-          `[PlanarViewport] The images of the display set "${displaySetId}" form no regular grid (one series of one size and orientation, with even slice spacing and one image at each position), so viewport ${this.id} keeps drawing its images: it shows no other plane and no slab of it`
+          `[PlanarViewport] The images of the display set "${displaySetId}" form no regular grid (one series of one size and orientation, with even spacing and a consistent step between slice origins). Viewport ${this.id} keeps the acquired images without reconstruction or slabs.`
         );
       }
 

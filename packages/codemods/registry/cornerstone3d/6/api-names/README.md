@@ -493,6 +493,23 @@ counts from 1.
 - Left: a key `timePoints` or `timePoint` of anything else, and a local
   function named `getDynamicVolumeInfo`.
 
+### Acquisition geometry and volume loaders
+
+The review report flags direct calls to `utilities.isRegularVolumeGrid`,
+`utilities.VoxelManager.worldToIndexContinuous` and
+`volumeLoader.registerUnknownVolumeLoader`. Check each phase separately,
+handle invalid geometry before editing and let TypeScript infer the
+previous fallback. The built-in dynamic loader works under a custom
+scheme on first mount.
+
+For a typed or cached Cornerstone volume the report also flags
+`volume.direction.slice(6, 9)` and the equivalent `subarray`. A tilted
+acquisition can have a slice step different from its normal. Keep the
+step for grid calculations. Use
+`utilities.getAcquisitionPlaneOrientation(volume).viewPlaneNormal` for
+the camera. Review individual reads such as `direction[6]` in your own
+geometry helpers manually.
+
 ### Measurements, segmentations and display
 
 The step recognizes imported Cornerstone objects, including aliases. For
@@ -504,6 +521,11 @@ annotation.visibility.setAnnotationVisibility(uid, false);
 annotation.locking.setAnnotationLocked(uid, true);
 segmentation.activeSegmentation.setActiveSegmentation(viewport.id, maskId);
 ```
+
+The review report flags `reject()` on a handle from
+`segmentation.getPreview(viewport)`. A published preview now returns on
+Undo, including its corrections. Redo rejects it again. Reacquire the
+handle after Undo. The step leaves other objects' `reject` methods alone.
 
 The active segmentation moves to the viewport controls. Choose the meaning
 of a lock and when the annotation first becomes visible. For an existing

@@ -55,6 +55,17 @@ function qualities(frameQualities) {
 }
 
 describe('getPlanarOverlayFrameState', () => {
+  it('counts frames on a sheared grid using the perpendicular slice separation', () => {
+    const volume = createVolume(qualities({ 6: FAR }));
+    volume.spacing = [1, 1, 2.5];
+    volume.direction = [1, 0, 0, 0, 1, 0, 0, 0.6, 0.8];
+    volume.imageData.indexToWorld = ([i, j, k]) => [i, j + 1.5 * k, 2 * k];
+    volume.imageData.worldToIndex = ([x, y, z]) => [x, y - 0.75 * z, z / 2];
+    const camera = { focalPoint: [1, 7, 8], viewPlaneNormal: AXIAL };
+    expect(getPlanarOverlayFrameState(volume, camera, 4)).toBe('ready');
+    expect(getPlanarOverlayFrameState(volume, camera, 5)).toBe('empty');
+  });
+
   it('draws a plane on a frame of its own data, and nothing on a frame that holds a copy of another frame or no data', () => {
     const camera = { focalPoint: [1, 1, 8], viewPlaneNormal: AXIAL };
 

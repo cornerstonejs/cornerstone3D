@@ -455,8 +455,20 @@ Reversing the source list has no effect.
 
 If the named image cannot contain the contour, Cornerstone warns and
 corrects the image only when one plane in the same phase matches.
-Otherwise it warns and retains the supplied reference. Review unresolved
-warnings before re-exporting. Check an outer ring and its hole together.
+Otherwise it retains the supplied reference. Each import summarizes the
+number of corrected and unresolved references in one warning. Review the
+unresolved references before re-exporting. Check an outer ring and its
+hole together.
+
+### Recheck statistics for all imported 2D SR measurements
+
+Provide the image plane metadata for the exact referenced frame. When
+Cornerstone recovers the plane, it marks the cached statistics for
+recalculation, including for square pixels. The report values can still
+be present before the first render. Compare the results after the tool
+recalculates them from image pixels. With cross-series scope enabled,
+check a coplanar slice and a different slice. If the plane cannot be
+established, the measurement stays restricted to its reference image.
 
 ### Check 2D SR on non-square pixels
 
@@ -483,13 +495,6 @@ function correctKnownSwappedSpacing(
 With spacing `[0.7, 0.9]`, an affected point near `[3.07143, 2.83333]`
 becomes `[2.5, 3.5]`. Applying this conversion to an already correct
 report would move the measurement.
-
-For a 2D measurement, provide the image plane metadata for the exact
-referenced frame. Cornerstone recovers its plane there and invalidates
-cached ROI statistics so tools can recalculate them from pixels. Compare
-the results after rendering. With cross-series scope enabled, check a
-coplanar slice and a different slice. If the plane cannot be established,
-the measurement stays restricted to its reference image.
 
 ## Resolve brush events to labelmap frames
 

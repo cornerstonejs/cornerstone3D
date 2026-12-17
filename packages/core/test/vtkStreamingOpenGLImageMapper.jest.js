@@ -122,12 +122,19 @@ describe('vtkStreamingOpenGLImageMapper', () => {
     actor.getProperty().setInterpolationTypeToNearest();
     const nearest = fragment();
     expect(nearest).not.toContain('cs3dLinearScalar');
-    expect(nearest).toContain(
-      'cs3dPixelCenter(tcoordVCVSOutput) + vec2(1.1920929e-7)'
-    );
+    expect(nearest).toContain('cs3dSamplePosition + vec2(1.1920929e-7)');
     mapper.set({ isSegmentationOverlay: true }, true);
+    expect(fragment()).toContain('cs3dLabel(texture1, cs3dSamplePosition)');
+    expect(fragment()).toContain('return texelFetch(image, index, 0)');
+    actor.getProperty().setUseLabelOutline(true);
     expect(fragment()).not.toContain('cs3dPixelCenter');
-    expect(fragment()).toContain('tcoordVCVSOutput + vec2(1.1920929e-7)');
+    expect(fragment()).toContain(
+      'cs3dLabel(texture1, getSliceCoords(centerPosIS'
+    );
+    expect(fragment()).toContain(
+      'cs3dLabel(texture1, getSliceCoords(neighborPosIS'
+    );
+    expect(fragment()).toContain('fragCoordToIndexSpace(gl_FragCoord)');
   });
 
   it('draws through a vtk.js texture', () => {
@@ -207,7 +214,7 @@ describe('label outline at the edges of the image', () => {
         slab,
       });
       expect(image).toMatch(
-        /fragWorldPos = nearestInputMask == 0\s*\? cs3dPixelCenter\(vertexWCVSOutput.xyz\)\s*: vertexWCVSOutput.xyz;/
+        /fragWorldPos = nearestInputMask == 0\s*\? cs3dSamplePosition\s*: vertexWCVSOutput.xyz;/
       );
     }
     for (const outline of [true, false]) {
@@ -226,7 +233,10 @@ describe('label outline at the edges of the image', () => {
   it('resolves in-plane ties for both kinds of label fill and leaves scalar images and slabs alone', () => {
     for (const outline of [false, true]) {
       const fragment = buildResliceFragment({ outline });
-      expect(fragment).toContain('sign(fwidth(fragTexCoord))');
+      expect(fragment).toContain('labelOffset = sign(fwidth(');
+      expect(fragment.indexOf('labelOffset = sign(fwidth(')).toBeLessThan(
+        fragment.indexOf('vec3 fragTexCoord =')
+      );
       expect(fragment).toContain('fragTexCoord += labelOffset;');
       expect(fragment).toContain(
         'vec4 tvalue = texture(volumeTexture[0], fragTexCoord);'
@@ -236,7 +246,7 @@ describe('label outline at the edges of the image', () => {
       buildResliceFragment({ overlay: false, outline: false }),
       buildResliceFragment({ slab: 5 }),
     ]) {
-      expect(fragment).not.toContain('fwidth(fragTexCoord)');
+      expect(fragment).not.toContain('labelOffset = sign(fwidth(');
       expect(fragment).toContain(
         'vec4 tvalue = rawSampleTexture(fragWorldPos);'
       );

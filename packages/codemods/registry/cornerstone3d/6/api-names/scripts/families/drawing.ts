@@ -25,7 +25,7 @@ const guidance = new Map([
   ],
   [
     'rejectPreview',
-    'resolve segmentation.getPreview(viewport) and call preview.reject() to remove it from all eligible panes',
+    'use segmentation.getPreview(viewport)?.reject(). Undo reopens a published preview. Get a fresh handle after Undo',
   ],
   ['shouldResolvePreviewRequests', preview],
   ['cancelActiveOperation', cancel],
@@ -90,10 +90,32 @@ function toolInstance(node: Node, depth = 0): boolean {
   );
 }
 
+function isPreview(node: Node, depth = 0) {
+  const source = unwrap(node);
+  if (source.kind() === 'identifier' && depth < 4) {
+    const init = constValue(source);
+    return !!init && isPreview(init, depth + 1);
+  }
+  return (
+    source.kind() === 'call_expression' &&
+    pathOf(source.field('function'), '@cornerstonejs/tools') ===
+      'segmentation.getPreview'
+  );
+}
+
 export function reportDrawingChange(run: Run, value: Node) {
   const method = value.field('property')?.text() ?? bracketKey(value);
   const message = guidance.get(method);
   const receiver = value.field('object');
+  if (receiver && method === 'reject' && isPreview(receiver)) {
+    report(
+      run,
+      'review',
+      'preview.reject: Undo reopens the corrected preview. Redo rejects it again. Get a fresh handle after Undo',
+      value
+    );
+    return;
+  }
   if (!message || !receiver) return;
   const matches =
     method === 'previewData' || method.startsWith('createAnnotation')

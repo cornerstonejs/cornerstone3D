@@ -20,7 +20,7 @@
       "cardinality": {
         "file": "input.ts",
         "line": "6",
-        "rule": "rejectPreview: resolve segmentation.getPreview(viewport) and call preview.reject() to remove it from all eligible panes"
+        "rule": "rejectPreview: use segmentation.getPreview(viewport)?.reject(). Undo reopens a published preview. Get a fresh handle after Undo"
       },
       "count": 1
     }

@@ -11,6 +11,7 @@ import StreamingImageVolume from '../src/cache/classes/StreamingImageVolume';
 import StreamingDynamicImageVolume from '../src/cache/classes/StreamingDynamicImageVolume';
 import {
   getVolumeDataType,
+  decodedCTFitsInt16,
   getVolumeTextureDataType,
 } from '../src/cache/volumeDataType';
 import { ImageQualityStatus } from '../src/enums';
@@ -63,17 +64,17 @@ function cacheFrame(imageId, peak) {
   return image;
 }
 
-function makeVolume(dynamic = false) {
+function makeVolume(dynamic = false, header = metadata) {
   const imageIds = dynamic ? ids : ids.slice(0, 2);
   const imageIdGroups = [ids.slice(0, 2), ids.slice(2)];
-  const dataType = getVolumeDataType(imageIds, metadata);
+  const dataType = getVolumeDataType(imageIds, header);
   const Volume = dynamic ? StreamingDynamicImageVolume : StreamingImageVolume;
-  return new Volume(
+  const volume = new Volume(
     {
       volumeId: 'test-ct',
       dimensions,
       imageIds,
-      metadata,
+      metadata: header,
       dataType,
       origin: [0, 0, 0],
       spacing: [1, 1, 1],
@@ -99,6 +100,9 @@ function makeVolume(dynamic = false) {
       },
     }
   );
+  // Deliver the frames by hand, with the same count as load().
+  volume.totalNumFrames = imageIds.length;
+  return volume;
 }
 
 let warn;
@@ -189,6 +193,76 @@ describe('CT data outside the range declared by the header', () => {
     expect(first.getCompleteScalarDataArray()[7]).toBe(1024);
     expect(second.getCompleteScalarDataArray()[7]).toBe(38976);
     expect(reader.getDimensionGroupScalarData(2)).toBeInstanceOf(Float32Array);
+    volume.destroy();
+  });
+});
+
+describe('progressive 16 bit CT', () => {
+  const header = { ...metadata, BitsStored: 16 };
+  it.each([ImageQualityStatus.LOSSY, ImageQualityStatus.SUBRESOLUTION])(
+    'uploads only the arriving frame at quality %i until the final range is known',
+    (quality) => {
+      const frame = cacheFrame(ids[0], 400);
+      frame.imageQualityStatus = quality;
+      frame.imageQualityPending = true;
+      const volume = makeVolume(false, header);
+      expect(volume.dataType).toBe('Float32Array');
+      const texture = volume.getFullResolutionTexture();
+      expect(texture).toBeDefined();
+      const all = jest.spyOn(volume, 'markAllTexturesDirty');
+      const single = jest.spyOn(volume, 'markFrameTexturesDirty');
+      expect(getVolumeTextureDataType(volume)).toBe('Int16Array');
+      volume.successCallback(ids[0], frame);
+      expect(getVolumeTextureDataType(volume)).toBe('Int16Array');
+      volume.successCallback(ids[1], cacheFrame(ids[1], 500));
+      expect(decodedCTFitsInt16(ids.slice(0, 2))).toBe(false);
+      frame.imageQualityStatus = ImageQualityStatus.FULL_RESOLUTION;
+      expect(decodedCTFitsInt16(ids.slice(0, 2))).toBe(false);
+      frame.imageQualityPending = false;
+      volume.successCallback(ids[0], frame);
+      expect(decodedCTFitsInt16(ids.slice(0, 2))).toBe(true);
+      expect(volume.getFullResolutionTexture()).toBe(texture);
+      expect(getVolumeTextureDataType(volume)).toBe('Int16Array');
+      expect(all).not.toHaveBeenCalled();
+      expect(single).toHaveBeenCalledTimes(3);
+      volume.destroy();
+    }
+  );
+  it.each([
+    { maxPixelValue: 38976, dataType: 'Uint16Array' },
+    { maxPixelValue: 9.5, dataType: 'Float32Array' },
+    { maxPixelValue: 20, dataType: 'Float32Array' },
+    { preScale: { scaled: false } },
+  ])(
+    'widens on an unsafe interim frame and compacts only at full quality ($maxPixelValue, $dataType)',
+    (change) => {
+      const volume = makeVolume(false, header);
+      volume.getFullResolutionTexture();
+      const all = jest.spyOn(volume, 'markAllTexturesDirty');
+      const frame = cacheFrame(ids[0], 20);
+      volume.successCallback(ids[0], {
+        ...frame,
+        ...change,
+        imageQualityStatus: ImageQualityStatus.LOSSY,
+        imageQualityPending: true,
+      });
+      expect(getVolumeTextureDataType(volume)).toBe('Float32Array');
+      expect(all).toHaveBeenCalledTimes(1);
+      volume.successCallback(ids[0], frame);
+      expect(getVolumeTextureDataType(volume)).toBe('Float32Array');
+      volume.successCallback(ids[1], cacheFrame(ids[1], 500));
+      expect(getVolumeTextureDataType(volume)).toBe('Int16Array');
+      expect(all).toHaveBeenCalledTimes(2);
+      volume.destroy();
+    }
+  );
+  it('keeps the wider texture for an outlier in an inactive phase', () => {
+    const volume = makeVolume(true, header);
+    expect(getVolumeTextureDataType(volume)).toBe('Int16Array');
+    for (const [n, id] of ids.entries())
+      volume.successCallback(id, cacheFrame(id, n === 3 ? 38976 : 1024));
+    expect(getVolumeTextureDataType(volume)).toBe('Float32Array');
+    expect(volume.voxelManager.getDimensionGroupScalarData(2)[7]).toBe(38976);
     volume.destroy();
   });
 });

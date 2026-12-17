@@ -12,6 +12,7 @@ export default defineConfig({
       '@dcmjs-org/legacy',
       '@dcmjs-org/dcmjs',
       '@kitware/vtk.js/Filters/General/ImageMarchingSquares',
+      '@kitware/vtk.js/Rendering/Core/ImageResliceMapper/ResliceGeometryHelper',
       '@kitware/vtk.js/Rendering/OpenGL/OrderIndependentTranslucentPass',
       'itk-wasm',
       '@itk-wasm/morphological-contour-interpolation',

@@ -39,7 +39,7 @@ export const controls = `
   <div class="panes">${pane('left', 'Left')}${pane('right', 'Right')}</div>
   <div class="actions">
     <button data-id="accept">Accept</button>
-    <button data-id="reject">Discard</button>
+    <button data-id="reject">Reject</button>
     <button data-id="lock">Lock segment</button>
     <label><input data-id="read-only" type="checkbox"> Read-only segment</label>
     <span role="status" data-id="status"></span>

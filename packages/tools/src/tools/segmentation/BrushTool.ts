@@ -13,6 +13,7 @@ import type {
   EventTypes,
   SVGDrawingHelper,
 } from '../../types';
+import { discardPendingTouches } from '../../display/draftProjection';
 import {
   fillInsideSphere,
   thresholdInsideSphere,
@@ -515,6 +516,7 @@ class BrushTool extends LabelmapBaseTool {
    */
   protected _cancelTouchDraw(element: HTMLDivElement): void {
     const { memo } = this;
+    if (memo) discardPendingTouches(memo);
     if (memo?.commitMemo?.()) {
       memo.restoreMemo(true);
     }
@@ -660,7 +662,7 @@ class BrushTool extends LabelmapBaseTool {
   }
 
   /**
-   * Cancels any preview view being shown, resetting any segments being shown.
+   * Run the active brush strategy's interpolation and show its preview.
    */
   public interpolate(element, config) {
     if (!element) {

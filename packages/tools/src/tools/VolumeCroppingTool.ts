@@ -1347,7 +1347,16 @@ class VolumeCroppingTool extends BaseTool {
     this.seriesInstanceUID = imageData.seriesInstanceUID || 'unknown';
 
     this.volumeDirectionVectors = extractVolumeDirectionVectors(imageData);
-    const { xDir, yDir, zDir } = this.volumeDirectionVectors;
+    // Face normals are rows of the inverse transform. A tilted CT's
+    // slice step itself cannot serve as the normal of a clipping plane.
+    const inverse = imageData.getWorldToIndex();
+    const [xDir, yDir, zDir] = [0, 1, 2].map(
+      (axis) =>
+        vec3.normalize(
+          [0, 0, 0],
+          [inverse[axis], inverse[axis + 4], inverse[axis + 8]]
+        ) as Types.Point3
+    );
 
     // Get volume bounds and dimensions in index space
     const dimensions = imageData.getDimensions();

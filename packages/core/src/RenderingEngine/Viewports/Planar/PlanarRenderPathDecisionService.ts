@@ -1,6 +1,11 @@
 import { vec3 } from 'gl-matrix';
 import cache from '../../../cache/cache';
-import { DYNAMIC_VOLUME_LOADER_SCHEME } from '../../../loaders/cornerstoneStreamingDynamicImageVolumeLoader';
+import { resolveVolumeLoader } from '../../../internal/volumeLoaderRegistry';
+import splitImageIdsBy4DTags from '../../../utilities/splitImageIdsBy4DTags';
+import {
+  DYNAMIC_VOLUME_LOADER_SCHEME,
+  cornerstoneStreamingDynamicImageVolumeLoader,
+} from '../../../loaders/cornerstoneStreamingDynamicImageVolumeLoader';
 import { getVolumeTextureDataType } from '../../../cache/volumeDataType';
 import { BlendModes, OrientationAxis, RenderBackends } from '../../../enums';
 import { PlanarRenderModeId } from './planarRenderModeIds';
@@ -36,6 +41,7 @@ import {
   isRegularVolumeGrid,
   isValidVolume,
 } from '../../../utilities/isValidVolume';
+import { sliceGridStatus } from '../../../internal/sliceGrid';
 import { getRenderingCapabilities } from '../../../utilities/renderingCapabilities';
 import type { RenderingCapabilities } from '../../../utilities/renderingCapabilities';
 import {
@@ -454,7 +460,7 @@ function getBackendReason(
 
 type PlanarPathInputs = {
   acquisitionOrientation?: PlanarViewState['orientation'];
-  isAcquisitionPath: boolean;
+  renderable: boolean;
   useVolumePath: boolean;
 };
 
@@ -477,26 +483,18 @@ export class PlanarRenderPathDecisionService {
       throw new Error('[PlanarViewport] Cannot add an empty planar dataset');
     }
 
-    const { acquisitionOrientation, isAcquisitionPath, useVolumePath } =
+    const { acquisitionOrientation, renderable, useVolumePath } =
       this.resolvePathInputs(dataSet, options);
+
+    if (!renderable) {
+      throw new Error(
+        useVolumePath
+          ? '[PlanarViewport] Volume rendering requires a valid volume dataset'
+          : '[PlanarViewport] Non-acquisition rendering requires a valid volume dataset'
+      );
+    }
+
     const volumeId = getVolumeId(dataSet, useVolumePath, options);
-
-    if (
-      !isAcquisitionPath &&
-      !useVolumePath &&
-      !dataSet.useWorldCoordinateImageData
-    ) {
-      throw new Error(
-        '[PlanarViewport] Non-acquisition rendering requires a valid volume dataset'
-      );
-    }
-
-    if (useVolumePath && !supportsVolumeRendering(dataSet, options)) {
-      throw new Error(
-        '[PlanarViewport] Volume rendering requires a valid volume dataset'
-      );
-    }
-
     return {
       acquisitionOrientation,
       ...(useVolumePath
@@ -512,36 +510,16 @@ export class PlanarRenderPathDecisionService {
    * render mode. Lets callers (e.g. OHIF MPR/orientation controls) pre-check an
    * orientation before requesting it, instead of relying on `select()` throwing.
    *
-   * Keep the renderability rules here in sync with `select()` above. Slice
-   * first only chooses between two volume render modes and falls back to the
-   * GPU volume mode, so it never changes whether a data set can render.
+   * Texture selection only affects how a supported plane is drawn.
    */
   canRender(
     dataSet: PlanarDisplaySetDescriptor,
     options: PlanarRenderPathDecisionOptions = {}
   ): boolean {
-    if (!dataSet.imageIds.length) {
-      return false;
-    }
-
-    const { isAcquisitionPath, useVolumePath } = this.resolvePathInputs(
-      dataSet,
-      options
+    return (
+      dataSet.imageIds.length > 0 &&
+      this.resolvePathInputs(dataSet, options).renderable
     );
-
-    if (
-      !isAcquisitionPath &&
-      !useVolumePath &&
-      !dataSet.useWorldCoordinateImageData
-    ) {
-      return false;
-    }
-
-    if (useVolumePath && !supportsVolumeRendering(dataSet, options)) {
-      return false;
-    }
-
-    return true;
   }
 
   /**
@@ -666,7 +644,9 @@ export class PlanarRenderPathDecisionService {
 
     return {
       acquisitionOrientation,
-      isAcquisitionPath,
+      renderable: useVolumePath
+        ? canBeVolume && hasConsistentSliceOrigins(dataSet, options)
+        : isAcquisitionPath || !!dataSet.useWorldCoordinateImageData,
       useVolumePath,
     };
   }
@@ -1028,6 +1008,19 @@ function supportsVolumeRendering(
   );
 }
 
+// A named plane may still use the historical spacing approximation for
+// uneven gaps. Inventing a lateral offset moves pixels under the cursor.
+function hasConsistentSliceOrigins(
+  dataSet: PlanarDisplaySetDescriptor,
+  options: PlanarRenderPathDecisionOptions
+): boolean {
+  if (hasExplicitCachedVolume(dataSet, options)) return true;
+  const groups = hasDynamicVolume(dataSet, options)
+    ? splitImageIdsBy4DTags(dataSet.imageIds).imageIdGroups
+    : [dataSet.imageIds];
+  return groups.every((group) => sliceGridStatus(group) !== 'displaced');
+}
+
 /**
  * Whether a data set takes the volume path: a data set that names a volume
  * only, and a data set whose images form a volume (`canBeVolume`) when one of
@@ -1080,8 +1073,14 @@ function hasDynamicVolume(
   const volumeId = options.volumeId || dataSet.volumeId;
 
   if (!volumeId) return false;
-  const volume = cache.getVolume(toCacheVolumeId(volumeId));
-  return volume
-    ? !!volume.isDynamicVolume?.()
-    : volumeId.startsWith(DYNAMIC_VOLUME_LOADER_SCHEME + ':');
+  const cacheId = toCacheVolumeId(volumeId);
+  const volume = cache.getVolume(cacheId);
+  if (volume) return !!volume.isDynamicVolume?.();
+  // The dynamic scheme is an explicit request, including when an application
+  // registers a wrapper there. Also recognize the loader under other names.
+  return (
+    cacheId.startsWith(DYNAMIC_VOLUME_LOADER_SCHEME + ':') ||
+    resolveVolumeLoader(cacheId) ===
+      cornerstoneStreamingDynamicImageVolumeLoader
+  );
 }

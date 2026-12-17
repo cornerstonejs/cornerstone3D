@@ -99,21 +99,16 @@ function createDynamicLabelmapVolume(
     referencedImageIdByImageId.set(imageId, referencedImageId)
   );
 
-  const first = unsortedReferencedGroups.findIndex(Boolean);
-  const firstGroup = unsortedReferencedGroups[first].map((referencedImageId) =>
-    imageIdByReferencedImageId.get(referencedImageId)
+  // Validate each phase independently. Checking the flattened image list
+  // would mistake repeated slice positions in different phases for gaps.
+  const groups = unsortedReferencedGroups.map((references) =>
+    references.map((id) => imageIdByReferencedImageId.get(id))
   );
-  const volumeProps = generateVolumePropsFromImageIds(firstGroup, volumeId);
-  const scanAxisNormal = volumeProps.direction.slice(6, 9) as Types.Point3;
-
-  const imageIdGroups = unsortedReferencedGroups.map(
-    (referencedImageIds) =>
-      sortImageIdsAndGetSpacing(
-        referencedImageIds.map((referencedImageId) =>
-          imageIdByReferencedImageId.get(referencedImageId)
-        ),
-        scanAxisNormal
-      ).sortedImageIds
+  if (!groups.every(utilities.isRegularVolumeGrid)) return;
+  const first = groups.findIndex(Boolean);
+  const volumeProps = generateVolumePropsFromImageIds(groups[first], volumeId);
+  const imageIdGroups = groups.map(
+    (ids) => sortImageIdsAndGetSpacing(ids).sortedImageIds
   );
   const referencedImageIdGroups = imageIdGroups.map((imageIds) =>
     imageIds.map((imageId) => referencedImageIdByImageId.get(imageId))

@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from 'vitest';
+import { afterEach, expect, test, vi } from 'vitest';
 import {
   displaySetRegistry,
   Enums,
@@ -6,6 +6,7 @@ import {
   metaData,
   volumeLoader,
   type Types,
+  type StreamingImageVolume,
 } from '@cornerstonejs/core';
 import {
   createPlanarViewport,
@@ -23,7 +24,8 @@ function register(
   name: string,
   dims: Types.Point3,
   spacing: Types.Point3,
-  sample: (i: number, j: number, k: number) => number
+  sample: (i: number, j: number, k: number) => number,
+  direction: Types.Mat3 = [1, 0, 0, 0, 1, 0, 0, 0, 1]
 ) {
   const [nx, ny, nz] = dims;
   const volumeId = 'local:' + name;
@@ -33,10 +35,14 @@ function register(
     ),
     dimensions: dims,
     spacing,
-    origin: dims.map(
-      (size, axis) => (-(size - 1) * spacing[axis]) / 2
+    origin: [0, 1, 2].map((axis) =>
+      dims.reduce(
+        (sum, size, a) =>
+          sum - (direction[a * 3 + axis] * (size - 1) * spacing[a]) / 2,
+        0
+      )
     ) as Types.Point3,
-    direction: [1, 0, 0, 0, 1, 0, 0, 0, 1],
+    direction,
     metadata: {
       Modality: 'CT',
       FrameOfReferenceUID: 'slab-frame',
@@ -44,7 +50,7 @@ function register(
       BitsAllocated: 16,
       BitsStored: 16,
       HighBit: 15,
-      ImageOrientationPatient: [1, 0, 0, 0, 1, 0],
+      ImageOrientationPatient: Array.from(direction).slice(0, 6),
       PixelSpacing: [spacing[1], spacing[0]],
       Rows: ny,
       Columns: nx,
@@ -87,6 +93,132 @@ const waitForPath = async (texture: boolean) => {
     })
     .toBe(texture);
 };
+
+// The stored samples encode world Z. A horizontal cut must have the same
+// value at every interior point, even though each acquired frame has a ramp.
+test.each([
+  ['gpu', '3d'],
+  ['gpu', 'auto'],
+  ['gpu', '2d'],
+  ['cpu', 'auto'],
+] as const)(
+  'cuts a sheared grid on the requested world plane (%s %s)',
+  async (renderBackend, textureMode) => {
+    ctx = await createPlanarViewport({
+      skipDisplaySets: true,
+      width: 97,
+      height: 97,
+      orientation: OrientationAxis.AXIAL,
+    });
+    const v = ctx.viewport;
+    for (const [x, y] of [
+      [0, 0],
+      [0, 15],
+      [0, -15],
+      [12, 15],
+    ]) {
+      const a = (x * Math.PI) / 180;
+      const b = (y * Math.PI) / 180;
+      const direction: Types.Mat3 = [
+        Math.cos(a),
+        0,
+        -Math.sin(a),
+        -Math.sin(a) * Math.sin(b),
+        Math.cos(b),
+        -Math.cos(a) * Math.sin(b),
+        0,
+        0,
+        1,
+      ];
+      const id = 'tilt-' + x + '-' + y;
+      register(
+        id,
+        [31, 31, 21],
+        [0.7, 0.7, 2.5],
+        (i, j, k) => {
+          const z =
+            (i - 15) * 0.7 * direction[2] +
+            (j - 15) * 0.7 * direction[5] +
+            (k - 10) * 2.5;
+          return Math.round(z * 64);
+        },
+        direction
+      );
+      await v.setDisplaySets({
+        displaySetId: id,
+        options: {
+          renderBackend,
+          textureMode,
+          orientation: OrientationAxis.AXIAL,
+          initialImageIdIndex: 10,
+        },
+      });
+      if (textureMode === '3d') await waitForPath(true);
+      v.setViewState({
+        slice: { kind: 'volumePoint', sliceWorldPoint: [0, 0, 0] },
+        anchorWorld: [0, 0, 0],
+        anchorCanvas: [0.5, 0.5],
+      });
+      for (const slabThickness of [0, 8, 10, 10.1, 14]) {
+        for (const blendMode of [
+          BlendModes.AVERAGE_INTENSITY_BLEND,
+          max,
+          BlendModes.MINIMUM_INTENSITY_BLEND,
+        ]) {
+          if (!slabThickness && blendMode !== max) continue;
+          v.setDisplaySetAppearance(id, {
+            slabThickness,
+            blendMode,
+            voiRange: { lower: -640, upper: 640 },
+            interpolationType: InterpolationType.LINEAR,
+          });
+          await renderAndWait(ctx.element, v);
+          const canvas = v.getCanvas();
+          const pixels = canvas
+            .getContext('2d')
+            .getImageData(0, 0, canvas.width, canvas.height);
+          const offset =
+            blendMode === max
+              ? slabThickness / 2
+              : blendMode === BlendModes.MINIMUM_INTENSITY_BLEND
+                ? -slabThickness / 2
+                : 0;
+          for (const [u, w] of [
+            [0.5, 0.5],
+            [0.5, 0.31],
+            [0.5, 0.69],
+            [0.36, 0.38],
+            [0.64, 0.62],
+          ]) {
+            const px = Math.floor(canvas.width * u),
+              py = Math.floor(canvas.height * w);
+            const world = v.canvasToWorld([
+              ((px + 0.5) * canvas.clientWidth) / canvas.width,
+              ((py + 0.5) * canvas.clientHeight) / canvas.height,
+            ]);
+            expect(world[2]).toBeCloseTo(0, 4);
+            const actual = pixels.data[4 * (px + py * canvas.width)];
+            const expected = (255 * (10 + world[2] + offset)) / 20;
+            expect(
+              Math.abs(actual - expected),
+              JSON.stringify({
+                x,
+                y,
+                slabThickness,
+                blendMode,
+                px,
+                py,
+                actual,
+                expected,
+              })
+            ).toBeLessThanOrEqual(2);
+          }
+        }
+      }
+    }
+  },
+  30000
+);
 
 test('the bright voxel plane survives the slab path switch, reverse switch and hold expiry', async () => {
   const v = await prepare();
@@ -243,6 +375,7 @@ test('resizing an oblique slab routes the current device pixels in both directio
 
 test.each([
   { bitsStored: 16, peak: 400 },
+  { bitsStored: 16, peak: 401, progressive: true },
   { bitsStored: 16, peak: 64511 },
   { bitsStored: 12, peak: 400 },
   // Stored 40000 contradicts the header. After the -1024 offset the
@@ -250,7 +383,12 @@ test.each([
   { bitsStored: 12, peak: 38976 },
 ])(
   'an initially uncached CT projects the decoded values on the GPU ($bitsStored bits, peak $peak)',
-  async ({ bitsStored, peak }) => {
+  async ({ bitsStored, peak, progressive }) => {
+    // Install before context creation. The renderer caches bound GL methods.
+    const gl = WebGL2RenderingContext.prototype;
+    const storage = vi.spyOn(gl, 'texStorage3D');
+    const allocation = vi.spyOn(gl, 'texImage3D');
+    const uploads = vi.spyOn(gl, 'texSubImage3D');
     ctx = await createPlanarViewport({
       skipDisplaySets: true,
       renderMode: 'vtkGpuVolumeSlice',
@@ -287,7 +425,7 @@ test.each([
       const initialType = bitsStored === 12 ? 'Int16Array' : 'Float32Array';
       const outlier = peak > 32767;
       expect(volume.dataType).toBe(initialType);
-      imageIds.forEach((id, k) => {
+      const frames = imageIds.map((id, k) => {
         const wide = outlier && k === imageIds.length - 1;
         const pixels = new (wide ? Float32Array : Int16Array)(33 * 33).fill(
           k === imageIds.length - 1 ? peak : -1024
@@ -300,7 +438,56 @@ test.each([
           targetBuffer: { type: wide ? 'Float32Array' : 'Int16Array' },
         });
         frame.preScale = { enabled: true, scaled: true, scalingParameters };
+        return frame;
       });
+      if (progressive) {
+        // Control delivery so the texture is already visible when the last
+        // frame arrives at several quality levels.
+        const stream = volume as StreamingImageVolume;
+        vi.spyOn(stream, 'load').mockImplementation(() => {});
+        Object.assign(stream, { totalNumFrames: imageIds.length });
+        for (const frame of frames.slice(0, -1))
+          stream.successCallback(frame.imageId, frame);
+        displaySetRegistry.add('ct', { volumeId });
+        await viewport.setDisplaySets({
+          displaySetId: 'ct',
+          options: {
+            textureMode: '3d',
+            initialImageIdIndex: 6,
+            appearance: {
+              slabThickness: 14,
+              blendMode: max,
+              voiRange: { lower: 0, upper: peak * 1.25 },
+            },
+          },
+        });
+        await waitForPath(true);
+        await center();
+        storage.mockClear();
+        allocation.mockClear();
+        uploads.mockClear();
+        const last = frames.at(-1);
+        for (const quality of [
+          Enums.ImageQualityStatus.SUBRESOLUTION,
+          Enums.ImageQualityStatus.LOSSY,
+          Enums.ImageQualityStatus.FULL_RESOLUTION,
+        ]) {
+          last.imageQualityStatus = quality;
+          const value =
+            peak - (Enums.ImageQualityStatus.FULL_RESOLUTION - quality) * 100;
+          last.getPixelData().fill(value);
+          stream.successCallback(last.imageId, last);
+          const gray = await center();
+          expect(Math.abs(gray - (value * 204) / peak)).toBeLessThanOrEqual(2);
+          expect(volume.imageData.get('dataType')).toMatchObject({
+            dataType: 'Int16Array',
+          });
+        }
+        expect(storage).not.toHaveBeenCalled();
+        expect(allocation).not.toHaveBeenCalled();
+        expect(uploads).toHaveBeenCalledTimes(3);
+        return;
+      }
       await new Promise<void>((resolve) => volume.load(() => resolve()));
       expect(volume.dataType).toBe(outlier ? 'Float32Array' : initialType);
       const voxels = volume.voxelManager.getCompleteScalarDataArray();
@@ -325,6 +512,7 @@ test.each([
       await waitForPath(true);
       expect(Math.abs((await center()) - 204)).toBeLessThanOrEqual(2);
     } finally {
+      vi.restoreAllMocks();
       metaData.removeProvider(provider);
     }
   }

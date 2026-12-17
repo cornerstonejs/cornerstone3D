@@ -183,15 +183,34 @@ for (const [shape, size, step] of cases) {
         expect(first.getAtIndex(0)).toBe(1);
         await measure('undo', () => history.undo(), 1);
         expect(first.getAtIndex(0)).toBe(0);
+        await measure('redo', () => history.redo(), 1);
+        expect(first.getAtIndex(0)).toBe(1);
+        await measure('reopen', () => history.undo(), 1);
         await measure(
           'reject',
           () => segmentation.getPreview(viewport).reject(),
           0
         );
         expect(first.getAtIndex(0)).toBe(0);
-        await measure('redo', () => history.redo(), 1);
-        expect(first.getAtIndex(0)).toBe(1);
+        expect(history.canRedo).toBe(false);
+        await measure('undoReject', () => history.undo(), 1);
+        await measure('redoReject', () => history.redo(), 0);
+        expect(first.getAtIndex(0)).toBe(0);
         expect(segmentation.getPreview(viewport)).toBeUndefined();
+        if (large) {
+          const gc = (globalThis as { gc?: () => void }).gc;
+          for (let n = 0; n < 4; n++) {
+            expect(history.undo()).toBe(true);
+            expect(segmentation.getPreview(viewport).reject()).toBe(true);
+          }
+          await next();
+          gc?.();
+          times.afterRepeatedRejectMiB = heap();
+          history.clear();
+          await next();
+          gc?.();
+          times.afterClearMiB = heap();
+        }
         await next();
         if (large)
           console.warn(

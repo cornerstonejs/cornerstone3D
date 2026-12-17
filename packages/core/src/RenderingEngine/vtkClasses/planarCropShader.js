@@ -1,3 +1,4 @@
+import { beforeClipping } from './pixelCenterShader';
 import { getPlanarCrop } from '../Viewports/Planar/planarCrop';
 
 /** Add a crop to the two slice mappers only while it is requested.
@@ -37,7 +38,11 @@ export function installPlanarCropShader(api, model) {
         `
       uniform vec3 csCropPlanes[6];
       uniform int csCropOutside;
-      $&
+      $&`
+    );
+    shaders.Fragment = beforeClipping(
+      shaders.Fragment,
+      `
       bool insideBox = true;
       for (int i=0; i<6; ++i) {
         if (dot(csCropPlanes[i], vec3(csCropPosition,1.0)) < 0.0) insideBox=false;
