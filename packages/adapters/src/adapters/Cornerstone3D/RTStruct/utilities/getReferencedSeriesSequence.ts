@@ -19,12 +19,12 @@ export default function getReferencedSeriesSequence(
   referencedSeriesSequence ||= [];
   if (newReferenceSeq) {
     const {
-      ReferencedSeriesInstanceUID: newSeriesUid,
+      SeriesInstanceUID: newSeriesUid,
       ReferencedInstanceSequence: [{ ReferencedSOPInstanceUID: newSopUID }],
     } = newReferenceSeq;
 
     const existingSeries = referencedSeriesSequence.find(
-      (it) => it.ReferencedSeriesInstanceUID === newSeriesUid
+      (it) => it.SeriesInstanceUID === newSeriesUid
     );
     if (!existingSeries) {
       referencedSeriesSequence.push(newReferenceSeq);
