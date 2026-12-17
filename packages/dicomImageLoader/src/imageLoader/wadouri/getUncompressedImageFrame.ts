@@ -113,12 +113,21 @@ function getUncompressedImageFrame(
     );
   }
   if (bitsAllocated === 1) {
-    const frameOffset = pixelDataOffset + frameIndex * pixelsPerFrame * 0.125;
+    // Frames are bit packed back to back (PS3.5 8.1.1), so a frame can start
+    // part way through a byte when rows * columns is not a multiple of 8.
+    const frameBitOffset = frameIndex * pixelsPerFrame;
+    const frameOffset = pixelDataOffset + Math.floor(frameBitOffset / 8);
+    const bitOffset = frameBitOffset % 8;
     if (frameOffset >= dataSet.byteArray.length) {
       throw new Error('frame exceeds size of pixelData');
     }
     if (dataSet.string('x00020010') !== EXPLICIT_BIG_ENDIAN) {
-      return unpackBinaryFrame(dataSet.byteArray, frameOffset, pixelsPerFrame);
+      return unpackBinaryFrame(
+        dataSet.byteArray,
+        frameOffset,
+        pixelsPerFrame,
+        bitOffset
+      );
     }
     const pixelData = readFrameBytes(
       dataSet,
@@ -129,7 +138,8 @@ function getUncompressedImageFrame(
     return unpackBinaryFrame(
       pixelData,
       frameOffset - pixelDataOffset,
-      pixelsPerFrame
+      pixelsPerFrame,
+      bitOffset
     );
   }
 
