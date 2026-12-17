@@ -12,6 +12,10 @@ const DEFAULT_POSITION = [0, 0, 0];
 const DEFAULT_ORIENTATION = [1, 0, 0, 0, 1, 0];
 const DEFAULT_PIXEL_SPACING = [1, 1];
 
+// Plane providers give a cosine as an array or as an {x, y, z} object.
+const toVector = (value): number[] =>
+  Array.isArray(value) ? value : [value?.x, value?.y, value?.z];
+
 interface SourceFrame {
   position?: number[];
   orientation?: number[];
@@ -55,7 +59,7 @@ function getSourceFrame(
   const planeOrientation =
     toOrientation(plane.imageOrientationPatient) ??
     (rowCosines && columnCosines
-      ? toOrientation([...rowCosines, ...columnCosines])
+      ? toOrientation([...toVector(rowCosines), ...toVector(columnCosines)])
       : undefined);
   let position = notDefault(
     toFiniteVector(plane.imagePositionPatient, 3),
