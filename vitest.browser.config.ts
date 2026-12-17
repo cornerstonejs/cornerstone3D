@@ -22,6 +22,11 @@ export default defineConfig({
     alias: {
       '@cornerstonejs/core': path.resolve(__dirname, 'packages/core/src'),
       '@cornerstonejs/tools': path.resolve(__dirname, 'packages/tools/src'),
+      '@cornerstonejs/metadata': path.resolve(
+        __dirname,
+        'packages/metadata/src'
+      ),
+      '@cornerstonejs/utils': path.resolve(__dirname, 'packages/utils/src'),
     },
   },
   test: {
