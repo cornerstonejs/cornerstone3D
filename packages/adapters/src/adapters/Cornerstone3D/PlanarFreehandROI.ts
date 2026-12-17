@@ -148,6 +148,7 @@ class PlanarFreehandROI extends BaseAdapter3D {
       perimeter,
       mean,
       max,
+      min,
       stdDev,
       length,
       unit,
@@ -165,6 +166,7 @@ class PlanarFreehandROI extends BaseAdapter3D {
       modalityUnit: mapUnitToUCUM(modalityUnit),
       mean,
       max,
+      min,
       stdDev,
       /** Other */
       splineType: data.spline?.type,
