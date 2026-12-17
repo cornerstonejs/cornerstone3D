@@ -39,7 +39,12 @@ let configuration = {
   preserveExistingPool: true,
 };
 
-let resetPrefetchTimeout;
+// The pending prefetch of each element, so that a new image in one viewport
+// does not cancel the prefetch of another one.
+const resetPrefetchTimeouts = new WeakMap<
+  HTMLDivElement,
+  ReturnType<typeof setTimeout>
+>();
 const resetPrefetchDelay = 10;
 const loadingCancelledHandlers = new WeakMap<HTMLDivElement, EventListener>();
 
@@ -249,8 +254,8 @@ function prefetch(element) {
 function onImageUpdated(e) {
   // Start prefetching again (after a delay)
   // When the user has scrolled to a new image
-  clearTimeout(resetPrefetchTimeout);
-  resetPrefetchTimeout = setTimeout(function () {
+  clearTimeout(resetPrefetchTimeouts.get(e.target));
+  const resetPrefetchTimeout = setTimeout(function () {
     const element = e.target;
 
     // If playClip is enabled and the user loads a different series in the viewport
@@ -261,6 +266,7 @@ function onImageUpdated(e) {
       return;
     }
   }, resetPrefetchDelay);
+  resetPrefetchTimeouts.set(e.target, resetPrefetchTimeout);
 }
 
 function enable(element) {
@@ -321,7 +327,7 @@ function removeLoadingCancelledHandler(element: HTMLDivElement) {
 }
 
 function disable(element) {
-  clearTimeout(resetPrefetchTimeout);
+  clearTimeout(resetPrefetchTimeouts.get(element));
   element.removeEventListener(Enums.Events.STACK_NEW_IMAGE, onImageUpdated);
 
   const promiseRemovedHandler = getPromiseRemovedHandler(element);
