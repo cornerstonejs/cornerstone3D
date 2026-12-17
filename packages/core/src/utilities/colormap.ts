@@ -286,6 +286,30 @@ export function getOpacityState(volumeActor): {
 }
 
 /**
+ * Returns the opacity of a sorted opacity mapping at a value, interpolated
+ * linearly between mapping points and clamped to the first and last points,
+ * as the scalar-opacity function evaluates it. Of points with the same value,
+ * the last one wins, as when they are added to the function in order.
+ */
+function getMappingOpacity(sorted: OpacityMapping[], value: number): number {
+  // Of points with the same value keep the last one, as the vtk function does
+  const points = sorted.filter(
+    (point, k) => sorted[k + 1]?.value !== point.value
+  );
+  // The last point at or below the value, or the first point below it
+  let i = points.length - 1;
+  while (i > 0 && points[i].value > value) {
+    i--;
+  }
+  const { value: x0, opacity: y0 } = points[i];
+  const next = points[i + 1];
+  if (!next || x0 >= value) {
+    return y0;
+  }
+  return y0 + ((next.opacity - y0) * (value - x0)) / (next.value - x0);
+}
+
+/**
  * Derives and applies the scalar-opacity function from an opacity spec, then stores the spec on
  * the actor so later overall/threshold/mapping changes can re-derive without flattening.
  */
@@ -308,8 +332,9 @@ function applyOpacitySpec(volumeActor, spec: OpacitySpec) {
       const delta = span * 0.001;
       ofun.addPoint(sorted[0].value, 0);
       ofun.addPoint(threshold - delta, 0);
+      ofun.addPoint(threshold, getMappingOpacity(sorted, threshold) * overall);
       sorted.forEach(({ value, opacity }) => {
-        if (value >= threshold) {
+        if (value > threshold) {
           ofun.addPoint(value, opacity * overall);
         }
       });
