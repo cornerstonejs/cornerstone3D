@@ -166,6 +166,86 @@ describe('IslandRemove', function () {
     expect(segmentationVoxels.getAtIJK(x, y + 1, z)).toBe(previewSegmentIndex);
     expect(segmentationVoxels.getAtIJK(x - 5, y, z)).toBe(0);
   });
+
+  describe('without a previewSegmentIndex', () => {
+    const x = 10;
+    const y = 10;
+    const z = 2;
+    const w = 5;
+    const h = 5;
+    // A separate segment 1 region, not connected to the clicked segment 2
+    const otherX = 2;
+    const otherY = 2;
+
+    function setup() {
+      createBox(segmentationVoxels, 2, x, y, z, w, h);
+      createBox(segmentationVoxels, 1, otherX, otherY, z, 3, 3);
+    }
+
+    function run(options) {
+      const initialized = islandRemoval.initialize(
+        viewport,
+        segmentationVoxels,
+        options
+      );
+      expect(initialized).toBe(true);
+      const floodedCount = islandRemoval.floodFillSegmentIsland();
+      islandRemoval.removeExternalIslands();
+      islandRemoval.removeInternalIslands();
+      return floodedCount;
+    }
+
+    it('fills the internal island of segment 2 with segment 2', () => {
+      setup();
+      const floodedCount = run({ segmentIndex: 2, points: [[x, y, z]] });
+
+      expect(floodedCount).toBe((w - 1) * (h - 1));
+      expect(segmentationVoxels.getAtIJK(x + 1, y + 1, z)).toBe(2);
+      expect(segmentationVoxels.getAtIJK(x + 2, y + 2, z)).toBe(2);
+    });
+
+    it('does not remove an unconnected region of segment 1', () => {
+      setup();
+      run({ segmentIndex: 2, points: [[x, y, z]] });
+
+      expect(segmentationVoxels.getAtIJK(otherX, otherY, z)).toBe(1);
+      expect(segmentationVoxels.getAtIJK(otherX + 2, otherY + 2, z)).toBe(1);
+      expect(segmentationVoxels.getAtIJK(x, y, z)).toBe(2);
+    });
+
+    it('matches an explicit previewSegmentIndex equal to segmentIndex', () => {
+      setup();
+      run({
+        segmentIndex: 2,
+        previewSegmentIndex: 2,
+        points: [[x, y, z]],
+      });
+
+      expect(segmentationVoxels.getAtIJK(x + 1, y + 1, z)).toBe(2);
+      expect(segmentationVoxels.getAtIJK(otherX, otherY, z)).toBe(1);
+    });
+
+    it('treats a null previewSegmentIndex as no preview', () => {
+      setup();
+      run({
+        segmentIndex: 2,
+        previewSegmentIndex: null,
+        points: [[x, y, z]],
+      });
+
+      expect(segmentationVoxels.getAtIJK(x + 1, y + 1, z)).toBe(2);
+      expect(segmentationVoxels.getAtIJK(otherX, otherY, z)).toBe(1);
+    });
+
+    it('keeps segment index 1 working when it is the default', () => {
+      createBox(segmentationVoxels, 1, x, y, z, w, h);
+      createBox(segmentationVoxels, 1, otherX, otherY, z, 3, 3);
+      run({ points: [[x, y, z]] });
+
+      expect(segmentationVoxels.getAtIJK(x + 1, y + 1, z)).toBe(1);
+      expect(segmentationVoxels.getAtIJK(otherX, otherY, z)).toBe(0);
+    });
+  });
 });
 
 function createBox(voxels, segmentIndex, x = 10, y = 10, z = 2, w = 5, h = 5) {
