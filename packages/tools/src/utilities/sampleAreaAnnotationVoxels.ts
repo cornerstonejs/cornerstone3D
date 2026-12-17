@@ -1,6 +1,6 @@
 import { vec3 } from 'gl-matrix';
 import type { Types } from '@cornerstonejs/core';
-import { utilities as csUtils } from '@cornerstonejs/core';
+import { metaData, utilities as csUtils } from '@cornerstonejs/core';
 import { getBoundingBoxAroundShapeIJK } from './boundingBox';
 
 const {
@@ -36,11 +36,13 @@ export type AreaAnnotationVoxel = {
 export interface AreaAnnotationVoxelsOptions {
   /**
    * The annotation. The function reads `metadata.viewPlaneNormal`,
-   * `metadata.planeRestriction`, and nothing else.
+   * `metadata.planeRestriction`, `metadata.referencedImageId`, and nothing
+   * else.
    */
   annotation: {
     metadata?: {
       viewPlaneNormal?: Types.Point3;
+      referencedImageId?: string;
       planeRestriction?: {
         referencePlaneThickness?: number;
         inPlaneVector1?: Types.Point3;
@@ -225,9 +227,14 @@ export default function sampleAreaAnnotationVoxels({
  * Neither source reads a viewport, so the voxel set stays a property of the
  * annotation and the data in both cases.
  *
- * @returns undefined when neither source gives a plane. Two points give one
- * in-plane direction and no plane, so a two point annotation that arrives
- * without a normal, such as a circle from an SR, reports no statistics.
+ * A 2D annotation from an SR records at most one in-plane direction: a two
+ * point annotation, such as a circle, gives one, and the adapter's SCOORD
+ * output gives none. One direction gives no plane. The SR references the image
+ * the annotation was drawn on, so the normal of that image, and not of the
+ * statistics target, which can lie in another plane, is the annotation's
+ * plane, provided the one direction, when there is one, lies in it.
+ *
+ * @returns undefined when no source gives a plane.
  */
 function resolveAnnotationNormal(
   metadata: AreaAnnotationVoxelsOptions['annotation']['metadata']
@@ -241,7 +248,10 @@ function resolveAnnotationNormal(
   const { inPlaneVector1, inPlaneVector2 } = metadata?.planeRestriction ?? {};
 
   if (!inPlaneVector1 || !inPlaneVector2) {
-    return undefined;
+    return getReferencedImageNormalContaining(
+      metadata?.referencedImageId,
+      inPlaneVector1 ?? inPlaneVector2
+    );
   }
 
   const normal = vec3.cross(
@@ -253,6 +263,51 @@ function resolveAnnotationNormal(
   // Two collinear vectors cross to zero, and describe no plane.
   return vec3.squaredLength(normal) > 0
     ? (asUnitNormal(normal as unknown as Types.Point3) as Types.Point3)
+    : undefined;
+}
+
+/**
+ * The normal of the referenced image, when `inPlaneVector`, if given, lies in
+ * the image plane. An annotation on a reformatted plane has an in-plane
+ * direction that leaves the image plane, and then the image says nothing about
+ * its plane.
+ */
+function getReferencedImageNormalContaining(
+  referencedImageId?: string,
+  inPlaneVector?: Types.Point3
+): Types.Point3 | undefined {
+  const orientation: number[] | undefined = referencedImageId
+    ? metaData.get('imagePlaneModule', referencedImageId)
+        ?.imageOrientationPatient
+    : undefined;
+
+  if (
+    !(orientation?.length >= 6) ||
+    (inPlaneVector && !(vec3.squaredLength(inPlaneVector as vec3) > 0))
+  ) {
+    return undefined;
+  }
+
+  const cross = vec3.cross(
+    vec3.create(),
+    orientation.slice(0, 3) as vec3,
+    orientation.slice(3, 6) as vec3
+  );
+
+  if (!(vec3.squaredLength(cross) > 0)) {
+    return undefined;
+  }
+
+  const normal = asUnitNormal(cross as unknown as Types.Point3);
+
+  if (!inPlaneVector) {
+    return normal;
+  }
+
+  const inPlane = vec3.normalize(vec3.create(), inPlaneVector as vec3);
+
+  return Math.abs(vec3.dot(normal as vec3, inPlane)) < 1e-3
+    ? (normal as Types.Point3)
     : undefined;
 }
 
