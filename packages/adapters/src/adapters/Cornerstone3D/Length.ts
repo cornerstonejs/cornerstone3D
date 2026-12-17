@@ -1,7 +1,7 @@
 import { utilities } from '@dcmjs-org/dcmjs';
 import MeasurementReport from './MeasurementReport';
 import BaseAdapter3D from './BaseAdapter3D';
-import { toScoord } from '../helpers';
+import { toScoord, getValidatedNumericValue } from '../helpers';
 import { extractAllNUMGroups, restoreAdditionalMetrics } from './metricHandler';
 
 const { Length: TID300Length } = utilities.TID300;
@@ -80,7 +80,7 @@ export default class Length extends BaseAdapter3D {
     return {
       point1,
       point2,
-      distance,
+      distance: getValidatedNumericValue(distance),
       // Without a unit dcmjs writes "mm", whatever the length was measured in
       unit,
       trackingIdentifierTextValue: this.trackingIdentifierTextValue,

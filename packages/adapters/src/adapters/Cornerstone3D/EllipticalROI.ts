@@ -3,7 +3,7 @@ import { utilities } from '@dcmjs-org/dcmjs';
 
 import MeasurementReport from './MeasurementReport';
 import BaseAdapter3D from './BaseAdapter3D';
-import { toScoord, toNumericValue } from '../helpers';
+import { toScoord, toNumericValue, getValidatedNumericValue } from '../helpers';
 import { extractAllNUMGroups, restoreAdditionalMetrics } from './metricHandler';
 import { mapUnitToUCUM } from './unitMapper';
 
@@ -108,12 +108,12 @@ class EllipticalROI extends BaseAdapter3D {
     const convertedPoints = points.map((point) => toScoord(scoordProps, point));
 
     return {
-      area,
+      area: getValidatedNumericValue(area),
       areaUnit,
-      max,
-      min,
-      mean,
-      stdDev,
+      max: getValidatedNumericValue(max),
+      min: getValidatedNumericValue(min),
+      mean: getValidatedNumericValue(mean),
+      stdDev: getValidatedNumericValue(stdDev),
       modalityUnit: mapUnitToUCUM(modalityUnit),
       points: convertedPoints,
       trackingIdentifierTextValue: this.trackingIdentifierTextValue,

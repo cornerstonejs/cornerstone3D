@@ -1,6 +1,11 @@
 import { utilities } from '@dcmjs-org/dcmjs';
 import MeasurementReport from './MeasurementReport';
-import { scoordToWorld, toScoord, toArray } from '../helpers';
+import {
+  scoordToWorld,
+  toScoord,
+  toArray,
+  getValidatedNumericValue,
+} from '../helpers';
 import BaseAdapter3D from './BaseAdapter3D';
 import { extractAllNUMGroups, restoreAdditionalMetrics } from './metricHandler';
 
@@ -133,8 +138,8 @@ class Bidirectional extends BaseAdapter3D {
         point1: shortAxisStartImage,
         point2: shortAxisEndImage,
       },
-      longAxisLength: length,
-      shortAxisLength: width,
+      longAxisLength: getValidatedNumericValue(length),
+      shortAxisLength: getValidatedNumericValue(width),
       unit,
       trackingIdentifierTextValue: this.trackingIdentifierTextValue,
       finding: finding,

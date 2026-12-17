@@ -1,7 +1,7 @@
 import { utilities } from '@dcmjs-org/dcmjs';
 import MeasurementReport from './MeasurementReport';
 import BaseAdapter3D from './BaseAdapter3D';
-import { toScoord, toNumericValue } from '../helpers';
+import { toScoord, toNumericValue, getValidatedNumericValue } from '../helpers';
 import { extractAllNUMGroups, restoreAdditionalMetrics } from './metricHandler';
 import { mapUnitToUCUM } from './unitMapper';
 
@@ -97,18 +97,18 @@ class CircleROI extends BaseAdapter3D {
     const perimeter = 2 * Math.PI * radius;
 
     return {
-      area,
+      area: getValidatedNumericValue(area),
       areaUnit,
-      perimeter,
+      perimeter: getValidatedNumericValue(perimeter),
       // 2*pi*radius has the radius unit; dcmjs defaults the perimeter to mm
       unit: radiusUnit,
       modalityUnit: mapUnitToUCUM(modalityUnit),
       radiusUnit,
-      radius,
-      max,
-      min,
-      stdDev,
-      mean,
+      radius: getValidatedNumericValue(radius),
+      max: getValidatedNumericValue(max),
+      min: getValidatedNumericValue(min),
+      stdDev: getValidatedNumericValue(stdDev),
+      mean: getValidatedNumericValue(mean),
       points: [center, end],
       trackingIdentifierTextValue: this.trackingIdentifierTextValue,
       finding,
