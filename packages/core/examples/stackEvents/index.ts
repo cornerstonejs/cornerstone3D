@@ -3,8 +3,8 @@ import {
   RenderingEngine,
   getRenderingEngine,
   Enums,
-  utilities,
   viewportProjection,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   initDemo,
@@ -29,8 +29,8 @@ const viewportId = 'CT_STACK';
 
 // ======== Set up page ======== //
 setTitleAndDescription(
-  'Stack Events',
-  'Shows events emitted by Cornerstone Stack Viewports.'
+  'Source image events',
+  'Inspect events while navigating acquired images.'
 );
 
 const content = document.getElementById('content');
@@ -108,7 +108,7 @@ addButtonToToolbar({
     const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
 
     // Set a range to highlight bones
-    viewport.setDisplaySetPresentation(displaySetId, {
+    viewport.setDisplaySetAppearance(displaySetId, {
       voiRange: { upper: 2500, lower: -1500 },
     });
 
@@ -179,8 +179,7 @@ addButtonToToolbar({
       50
     );
     const viewState =
-      presentation &&
-      viewportProjection.withPresentation(viewport, presentation);
+      presentation && viewportProjection.withFraming(viewport, presentation);
 
     if (viewState) {
       viewport.setViewState(viewState);
@@ -192,16 +191,11 @@ addButtonToToolbar({
 addButtonToToolbar({
   title: 'Reset Viewport',
   onClick: () => {
-    // Get the rendering engine
-    const renderingEngine = getRenderingEngine(renderingEngineId);
-
-    // Get the stack viewport
-    const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
-
-    // Resets the viewport's camera
-    viewport.resetViewState();
-    // Resets the viewport's properties
-    viewport.resetDisplaySetPresentation(displaySetId);
+    const viewport =
+      getRenderingEngine(renderingEngineId).getViewport<PlanarViewport>(
+        viewportId
+      );
+    viewport.reset();
     viewport.render();
   },
 });
@@ -245,16 +239,17 @@ async function run() {
   const stack = [imageIds[0], imageIds[1], imageIds[2]];
 
   // Set the stack on the viewport
-  utilities.genericViewportDisplaySetMetadataProvider.add(displaySetId, {
-    kind: 'planar',
+  displaySetRegistry.add(displaySetId, {
     imageIds: stack,
-    initialImageIdIndex: 0,
   });
 
-  await viewport.setDisplaySets({ displaySetId });
+  await viewport.setDisplaySets({
+    displaySetId,
+    options: { initialImageIdIndex: 0 },
+  });
 
   // Set the VOI of the stack
-  viewport.setDisplaySetPresentation(displaySetId, { voiRange: ctVoiRange });
+  viewport.setDisplaySetAppearance(displaySetId, { voiRange: ctVoiRange });
 
   // Render the image
   viewport.render();

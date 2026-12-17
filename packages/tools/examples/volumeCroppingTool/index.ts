@@ -7,8 +7,8 @@ import {
   RenderingEngine,
   Enums,
   volumeLoader,
-  utilities,
   viewportProjection,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   initDemo,
@@ -422,8 +422,7 @@ async function run(numViewports = getNumViewportsFromUrl()) {
     ...orthographicViewports.map((vp) => vp.viewportId),
     viewportId4,
   ];
-  utilities.genericViewportDisplaySetMetadataProvider.add(displaySetId, {
-    kind: 'planar',
+  displaySetRegistry.add(displaySetId, {
     imageIds,
     volumeId,
   });
@@ -431,8 +430,10 @@ async function run(numViewports = getNumViewportsFromUrl()) {
   await Promise.all([
     ...orthographicViewports.map(async ({ viewportId }) => {
       const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
-      await viewport.setDisplaySets({ displaySetId });
-      viewport.setDisplaySetPresentation(displaySetId, ctPresentation());
+      await viewport.setDisplaySets({
+        displaySetId,
+      });
+      viewport.setDisplaySetAppearance(displaySetId, ctPresentation());
     }),
     renderingEngine
       .getViewport<VolumeViewport3D>(viewportId4)
@@ -689,14 +690,14 @@ async function run(numViewports = getNumViewportsFromUrl()) {
 
   const viewport = renderingEngine.getViewport<VolumeViewport3D>(viewportId4);
 
-  viewport.setDisplaySetPresentation(displaySetId, {
+  viewport.setDisplaySetAppearance(displaySetId, {
     preset: 'CT-Bone',
   });
 
   toolGroupVRT.addViewport(viewportId4, renderingEngineId);
 
   viewport.resetViewState();
-  const zoomedViewState = viewportProjection.withPresentation(viewport, {
+  const zoomedViewState = viewportProjection.withFraming(viewport, {
     zoom: 1.2,
   });
 

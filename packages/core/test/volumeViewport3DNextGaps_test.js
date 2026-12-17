@@ -114,7 +114,7 @@ async function createVolume(name = 'volumeURI') {
 
 /** Registers a display set of the volume for a direct next 3D viewport. */
 function addVolumeDisplaySet(displaySetId, volumeId) {
-  utilities.genericViewportDisplaySetMetadataProvider.add(displaySetId, {
+  cornerstone3D.displaySetRegistry.add(displaySetId, {
     imageIds: cache.getVolume(volumeId).imageIds,
     volumeId,
   });
@@ -128,7 +128,6 @@ async function showVolume(viewport, volumeId) {
 
   await viewport.setDisplaySets({
     displaySetId,
-    options: { renderMode: 'vtkVolume3d' },
   });
 
   return displaySetId;
@@ -193,46 +192,9 @@ function expectSameTransferFunctions(next, legacy) {
 }
 
 /**
- * What the two VOI_MODIFIED events of the legacy 3D viewport carried for
- * `setProperties` with a VOI range of 30 to 90 and then with invert.
- */
-function legacyVoiModifiedDetails(volumeId) {
-  return [
-    {
-      volumeId,
-      range: { lower: 30, upper: 90 },
-      invert: false,
-      colormap: { name: 'Grayscale' },
-    },
-    {
-      volumeId,
-      range: { lower: 30, upper: 90 },
-      invert: true,
-      colormap: { name: 'Inverted-Grayscale' },
-    },
-  ];
-}
-
-/**
- * How many VOI_MODIFIED events the legacy 3D viewport fired for
- * `setProperties` with the colormap `hsv` and then with the colormap
- * threshold 100.
- */
-const LEGACY_VOI_MODIFIED_COUNT_ON_COLORMAP = 1;
-
-/**
- * The details of the two COLORMAP_MODIFIED events that the legacy 3D viewport
- * fired for `setProperties` with the colormap `hsv` and then with the
- * colormap threshold 100.
- */
-const LEGACY_COLORMAP_MODIFIED_DETAILS = [
-  { colormap: { name: 'hsv', threshold: null } },
-  { colormap: { name: 'hsv', threshold: 100 } },
-];
-
-/**
  * The detail of the one VOLUME_VIEWPORT_NEW_VOLUME event of the legacy 3D
- * viewport at `setVolumes`: one volume actor, which names the volume.
+ * viewport at `setVolumes`: one volume actor, which names the volume. In 6.0
+ * DISPLAY_SETS_CHANGED fires once, and `getActors()` gives that actor.
  */
 function legacyNewVolumeDetails(volumeId) {
   return [{ volumeActors: [{ referencedId: volumeId }] }];
@@ -317,7 +279,7 @@ describe('Direct next 3D viewport, colour and presets -- ', () => {
     );
 
     utilities.applyPreset(volumeActorOf(next), preset);
-    next.setDisplaySetPresentation({ voiRange: { lower: 20, upper: 200 } });
+    next.setDisplaySetAppearance({ voiRange: { lower: 20, upper: 200 } });
 
     expectSameTransferFunctions(
       next,
@@ -330,12 +292,12 @@ describe('Direct next 3D viewport, colour and presets -- ', () => {
     const volumeId = await createVolume();
     const displaySetId = await showVolume(next, volumeId);
 
-    next.setDisplaySetPresentation(displaySetId, { preset: 'CT-Bone' });
+    next.setDisplaySetAppearance(displaySetId, { preset: 'CT-Bone' });
 
     expectSameTransferFunctions(next, LEGACY_TRANSFER_FUNCTIONS.presetCtBone);
-    expect(next.getDisplaySetPresentation(displaySetId).preset).toBe('CT-Bone');
+    expect(next.getDisplaySetAppearance(displaySetId).preset).toBe('CT-Bone');
 
-    next.setDisplaySetPresentation(displaySetId, {
+    next.setDisplaySetAppearance(displaySetId, {
       voiRange: { lower: 20, upper: 200 },
     });
 
@@ -344,7 +306,7 @@ describe('Direct next 3D viewport, colour and presets -- ', () => {
       LEGACY_TRANSFER_FUNCTIONS.presetCtBoneVoiRange
     );
 
-    next.setDisplaySetPresentation(displaySetId, { invert: true });
+    next.setDisplaySetAppearance(displaySetId, { invert: true });
 
     expectSameTransferFunctions(
       next,
@@ -363,7 +325,7 @@ describe('Direct next 3D viewport, colour and presets -- ', () => {
       'CORNERSTONE_VIEWPORT_RENDERING_PRESET_MODIFIED'
     );
 
-    next.setDisplaySetPresentation({ preset: 'CT-Bone' });
+    next.setDisplaySetAppearance({ preset: 'CT-Bone' });
 
     expect(nextDetails.length).toBe(0);
     expectSameTransferFunctions(next, LEGACY_TRANSFER_FUNCTIONS.presetCtBone);
@@ -375,11 +337,11 @@ describe('Direct next 3D viewport, colour and presets -- ', () => {
 
     await showVolume(next, volumeId);
 
-    next.setDisplaySetPresentation({ colormap: { name: 'hsv' } });
+    next.setDisplaySetAppearance({ colormap: { name: 'hsv' } });
 
     expectSameTransferFunctions(next, LEGACY_TRANSFER_FUNCTIONS.colormapHsv);
 
-    next.setDisplaySetPresentation({ voiRange: { lower: 50, upper: 150 } });
+    next.setDisplaySetAppearance({ voiRange: { lower: 50, upper: 150 } });
 
     expectSameTransferFunctions(
       next,
@@ -387,7 +349,7 @@ describe('Direct next 3D viewport, colour and presets -- ', () => {
     );
   });
 
-  it('applies an opacity mapping and a threshold of the colormap as the legacy viewport', async function () {
+  it('applies an opacity mapping of the colormap as the legacy viewport, and a threshold by the rule of every render path', async function () {
     const [next] = createViewports(renderingEngine, { nextIds: ['next3D'] });
     const volumeId = await createVolume();
     const opacityMapping = [
@@ -398,15 +360,20 @@ describe('Direct next 3D viewport, colour and presets -- ', () => {
 
     await showVolume(next, volumeId);
 
-    next.setDisplaySetPresentation({ colormap: { opacityMapping } });
+    next.setDisplaySetAppearance({ colormap: { opacityMapping } });
 
     expectSameTransferFunctions(next, LEGACY_TRANSFER_FUNCTIONS.opacityMapping);
 
-    next.setDisplaySetPresentation({ colormap: { threshold: 120 } });
+    next.setDisplaySetAppearance({ colormap: { threshold: 120 } });
 
-    expectSameTransferFunctions(
-      next,
-      LEGACY_TRANSFER_FUNCTIONS.opacityMappingThreshold
+    expectPointsClose(
+      sampledOpacitiesOf(next),
+      SAMPLE_VALUES.filter((value) => value >= 0 && value <= 255).map(
+        (value, index) =>
+          value < 120
+            ? 0
+            : LEGACY_TRANSFER_FUNCTIONS.opacityMapping.opacities[index]
+      )
     );
   });
 
@@ -416,8 +383,8 @@ describe('Direct next 3D viewport, colour and presets -- ', () => {
 
     await showVolume(next, volumeId);
 
-    next.setDisplaySetPresentation({ voiLUTFunction: 'SAMPLED_SIGMOID' });
-    next.setDisplaySetPresentation({ voiRange: { lower: 40, upper: 160 } });
+    next.setDisplaySetAppearance({ voiLUTFunction: 'SAMPLED_SIGMOID' });
+    next.setDisplaySetAppearance({ voiRange: { lower: 40, upper: 160 } });
 
     expectSameTransferFunctions(next, LEGACY_TRANSFER_FUNCTIONS.sampledSigmoid);
   });
@@ -427,7 +394,7 @@ describe('Direct next 3D viewport, colour and presets -- ', () => {
     const volumeId = await createVolume();
 
     await showVolume(next, volumeId);
-    next.setDisplaySetPresentation({
+    next.setDisplaySetAppearance({
       blendMode: BlendModes.MAXIMUM_INTENSITY_BLEND,
     });
 
@@ -447,7 +414,7 @@ describe('Direct next 3D viewport, colour and presets -- ', () => {
     const sampleDistance = mapper.getSampleDistance();
 
     rendering.defaultVOIRange = undefined;
-    next.setDisplaySetPresentation({
+    next.setDisplaySetAppearance({
       interpolationType: Enums.InterpolationType.NEAREST,
       sampleDistanceMultiplier: 4,
     });
@@ -458,84 +425,117 @@ describe('Direct next 3D viewport, colour and presets -- ', () => {
     expect(mapper.getSampleDistance()).toBeGreaterThan(sampleDistance);
   });
 
-  it('fires VOI_MODIFIED with the legacy detail on a VOI change and on invert, with the invert of the display set and no invertStateChanged', async function () {
+  it('fires one DISPLAY_SET_APPEARANCE_CHANGED for each change, with the volume, the keys that changed and the window on display, on a VOI change and on invert', async function () {
     const [next] = createViewports(renderingEngine, { nextIds: ['next3D'] });
     const volumeId = await createVolume();
+    const displaySetId = await showVolume(next, volumeId);
+    const details = recordEvents(next, Events.DISPLAY_SET_APPEARANCE_CHANGED);
 
-    await showVolume(next, volumeId);
+    next.setDisplaySetAppearance({ voiRange: { lower: 30, upper: 90 } });
+    next.setDisplaySetAppearance({ invert: true });
+    next.setDisplaySetAppearance({ invert: true });
 
-    const legacyDetails = legacyVoiModifiedDetails(volumeId);
-    const nextDetails = recordEvents(next, Events.VOI_MODIFIED);
-
-    next.setDisplaySetPresentation({ voiRange: { lower: 30, upper: 90 } });
-    next.setDisplaySetPresentation({ invert: true });
-
-    expect(nextDetails.length).toBe(2);
-    expect(nextDetails.length).toBe(legacyDetails.length);
-    nextDetails.forEach((detail, index) => {
-      const legacyDetail = legacyDetails[index];
-
-      expect(detail.viewportId).toBe(next.id);
-      expect(detail.volumeId).toBe(legacyDetail.volumeId);
+    expect(
+      details.map((detail) => ({
+        viewportId: detail.viewportId,
+        displaySetId: detail.displaySetId,
+        volumeId: detail.volumeId,
+        cause: detail.cause,
+        changedKeys: detail.changedKeys,
+        invert: detail.effective.invert,
+      }))
+    ).toEqual([
+      {
+        viewportId: next.id,
+        displaySetId,
+        volumeId,
+        cause: 'edit',
+        changedKeys: ['voiRange'],
+        invert: undefined,
+      },
+      {
+        viewportId: next.id,
+        displaySetId,
+        volumeId,
+        cause: 'edit',
+        changedKeys: ['invert'],
+        invert: true,
+      },
+    ]);
+    details.forEach((detail) => {
       expectPointsClose(
-        [detail.range.lower, detail.range.upper],
-        [legacyDetail.range.lower, legacyDetail.range.upper]
+        [detail.effective.voiRange.lower, detail.effective.voiRange.upper],
+        [30, 90]
       );
-      expect(Boolean(detail.invert)).toBe(Boolean(legacyDetail.invert));
-      expect(detail.invertStateChanged).toBeUndefined();
-      expect(detail.colormap?.name).toBe(legacyDetail.colormap?.name);
     });
-    expect(nextDetails[1].invert).toBe(true);
   });
 
-  it('fires VOI_MODIFIED and COLORMAP_MODIFIED with the legacy detail on a colormap change', async function () {
+  it('fires one DISPLAY_SET_APPEARANCE_CHANGED for each colormap change, where the legacy viewport fired VOI_MODIFIED and COLORMAP_MODIFIED', async function () {
     const [next] = createViewports(renderingEngine, { nextIds: ['next3D'] });
     const volumeId = await createVolume();
 
     await showVolume(next, volumeId);
 
-    const nextVOI = recordEvents(next, Events.VOI_MODIFIED);
-    const legacyColormap = LEGACY_COLORMAP_MODIFIED_DETAILS;
-    const nextColormap = recordEvents(next, Events.COLORMAP_MODIFIED);
+    const details = recordEvents(next, Events.DISPLAY_SET_APPEARANCE_CHANGED);
 
-    next.setDisplaySetPresentation({ colormap: { name: 'hsv' } });
-    next.setDisplaySetPresentation({ colormap: { threshold: 100 } });
+    next.setDisplaySetAppearance({ colormap: { name: 'hsv' } });
+    next.setDisplaySetAppearance({ colormap: { threshold: 100 } });
 
-    expect(nextVOI.length).toBe(LEGACY_VOI_MODIFIED_COUNT_ON_COLORMAP);
-    expect(nextColormap.length).toBe(2);
-    expect(nextColormap.length).toBe(legacyColormap.length);
-    nextColormap.forEach((detail, index) => {
-      expect(detail.viewportId).toBe(next.id);
-      expect(detail.volumeId).toBe(volumeId);
-      expect(detail.colormap.name).toBe(legacyColormap[index].colormap.name);
-      expect(detail.colormap.threshold).toBe(
-        legacyColormap[index].colormap.threshold
-      );
-    });
+    expect(
+      details.map(({ volumeId: id, changedKeys, overrides }) => ({
+        volumeId: id,
+        changedKeys,
+        colormap: overrides.colormap,
+      }))
+    ).toEqual([
+      { volumeId, changedKeys: ['colormap'], colormap: { name: 'hsv' } },
+      {
+        volumeId,
+        changedKeys: ['colormap'],
+        colormap: { name: 'hsv', threshold: 100 },
+      },
+    ]);
   });
 
-  it('fires no presentation event with suppressEvents set', async function () {
+  it('fires no appearance event with suppressEvents set', async function () {
     const [next] = createViewports(renderingEngine, { nextIds: ['next3D'] });
     const volumeId = await createVolume();
 
     await showVolume(next, volumeId);
 
-    const details = recordEvents(next, Events.VOI_MODIFIED);
+    const details = recordEvents(next, Events.DISPLAY_SET_APPEARANCE_CHANGED);
 
     next.suppressEvents = true;
-    next.setDisplaySetPresentation({ voiRange: { lower: 30, upper: 90 } });
+    next.setDisplaySetAppearance({ voiRange: { lower: 30, upper: 90 } });
 
     expect(details.length).toBe(0);
   });
 
-  it('goes back to the presentation of the first mount on resetDisplaySetPresentation, and keeps the camera', async function () {
+  it('fires once with cause mount and the default window of the volume, with no override', async function () {
+    const [next] = createViewports(renderingEngine, { nextIds: ['next3D'] });
+    const volumeId = await createVolume();
+    const details = recordEvents(next, Events.DISPLAY_SET_APPEARANCE_CHANGED);
+    const displaySetId = await showVolume(next, volumeId);
+
+    expect(details.length).toBe(1);
+    expect(details[0].cause).toBe('mount');
+    expect(details[0].displaySetId).toBe(displaySetId);
+    expect(details[0].overrides).toEqual({});
+    expect(details[0].changedKeys).toEqual(['visible', 'opacity', 'voiRange']);
+    expect(details[0].effective.voiRange).toEqual(
+      next.getEffectiveDisplaySetAppearance(displaySetId).voiRange
+    );
+    expect(next.getDisplaySetAppearance(displaySetId)).toEqual({});
+  });
+
+  it('goes back to the look of the mount on resetDisplaySetAppearance, with no override left, fires once with cause reset, and keeps the camera', async function () {
     const [next] = createViewports(renderingEngine, { nextIds: ['next3D'] });
     const volumeId = await createVolume();
     const displaySetId = await showVolume(next, volumeId);
     const mountedColours = sampledColoursOf(next);
     const mountedOpacity = sampledOpacitiesOf(next);
 
-    next.setDisplaySetPresentation(displaySetId, {
+    next.setDisplaySetAppearance(displaySetId, {
       preset: 'CT-Bone',
       voiRange: { lower: 20, upper: 60 },
       invert: true,
@@ -546,18 +546,42 @@ describe('Direct next 3D viewport, colour and presets -- ', () => {
 
     next.setViewState({ parallelScale: camera.parallelScale / 2 });
 
-    const details = recordEvents(next, Events.VOI_MODIFIED);
+    const details = recordEvents(next, Events.DISPLAY_SET_APPEARANCE_CHANGED);
 
-    next.resetDisplaySetPresentation(displaySetId);
+    next.resetDisplaySetAppearance(displaySetId);
 
     expectPointsClose(sampledColoursOf(next), mountedColours);
     expectPointsClose(sampledOpacitiesOf(next), mountedOpacity);
-    expect(next.getDisplaySetPresentation(displaySetId).preset).toBe(undefined);
+    expect(next.getDisplaySetAppearance(displaySetId)).toEqual({});
     expect(next.getViewState().parallelScale).toBeCloseTo(
       camera.parallelScale / 2,
       6
     );
-    expect(details.length).toBe(1);
+    expect(details.map(({ cause }) => cause)).toEqual(['reset']);
+    expect([...details[0].changedKeys].sort()).toEqual([
+      'invert',
+      'opacity',
+      'preset',
+      'voiRange',
+    ]);
+  });
+
+  it('builds the window of the volume again when one override goes, and keeps the others', async function () {
+    const [next] = createViewports(renderingEngine, { nextIds: ['next3D'] });
+    const volumeId = await createVolume();
+    const displaySetId = await showVolume(next, volumeId);
+    const mountedColours = sampledColoursOf(next);
+
+    next.setDisplaySetAppearance(displaySetId, {
+      voiRange: { lower: 20, upper: 60 },
+      opacity: 0.5,
+    });
+    next.resetDisplaySetAppearance(displaySetId, ['voiRange']);
+
+    expectPointsClose(sampledColoursOf(next), mountedColours);
+    expect(next.getDisplaySetAppearance(displaySetId)).toEqual({
+      opacity: 0.5,
+    });
   });
 });
 
@@ -641,25 +665,30 @@ describe('Direct next 3D viewport, the scene -- ', () => {
     expect(details.length).toBe(0);
   });
 
-  it('fires VOLUME_VIEWPORT_NEW_VOLUME once on a mount with the legacy detail', async function () {
+  it('fires DISPLAY_SETS_CHANGED once on a mount, when getActors gives the actor that the legacy VOLUME_VIEWPORT_NEW_VOLUME named', async function () {
     const [next] = createViewports(renderingEngine, { nextIds: ['next3D'] });
     const volumeId = await createVolume();
     const legacyDetails = legacyNewVolumeDetails(volumeId);
-    const nextDetails = recordEvents(next, Events.VOLUME_VIEWPORT_NEW_VOLUME);
+    const nextDetails = recordEvents(next, Events.DISPLAY_SETS_CHANGED);
+    const actorsAtEvent = [];
 
-    await showVolume(next, volumeId);
+    next.element.addEventListener(Events.DISPLAY_SETS_CHANGED, () =>
+      actorsAtEvent.push(next.getActors())
+    );
 
-    expect(nextDetails.length).toBe(1);
+    const displaySetId = await showVolume(next, volumeId);
+
     expect(nextDetails.length).toBe(legacyDetails.length);
     expect(nextDetails[0].viewportId).toBe(next.id);
-    expect(nextDetails[0].volumeActors.length).toBe(
-      legacyDetails[0].volumeActors.length
-    );
-    expect(nextDetails[0].volumeActors[0].referencedId).toBe(
+    expect(nextDetails[0].displaySets).toEqual([
+      { displaySetId, role: 'source' },
+    ]);
+    expect(nextDetails[0].sourceChanged).toBe(true);
+    expect(actorsAtEvent[0].length).toBe(legacyDetails[0].volumeActors.length);
+    expect(actorsAtEvent[0][0].referencedId).toBe(
       legacyDetails[0].volumeActors[0].referencedId
     );
-    expect(nextDetails[0].volumeActors[0].actor).toBe(volumeActorOf(next));
-    expect(nextDetails[0].volumeActors[0].uid).toBe(next.getActors()[0].uid);
+    expect(actorsAtEvent[0][0].actor).toBe(volumeActorOf(next));
   });
 
   it('fits a prop of the application in the renderer on resetViewState as the legacy viewport fits the actors of setActors on resetCamera, from the same view direction', async function () {
@@ -763,11 +792,9 @@ describe('Direct next 3D viewport, the camera -- ', () => {
   it('gives and sets the zoom and the pan through viewportProjection and through its four members with the result of the legacy members, from the fit of the mount and of a reset', async function () {
     const [next] = createViewports(renderingEngine, { nextIds: ['next3D'] });
     const volumeId = await createVolume();
-    const zoomPan = () => viewportProjection.getPresentation(next);
+    const zoomPan = () => viewportProjection.getFraming(next);
     const present = (presentation) =>
-      next.setViewState(
-        viewportProjection.withPresentation(next, presentation)
-      );
+      next.setViewState(viewportProjection.withFraming(next, presentation));
 
     await showVolume(next, volumeId);
 
@@ -825,7 +852,7 @@ describe('Direct next 3D viewport, the camera -- ', () => {
     const [next] = createViewports(renderingEngine, { nextIds: ['next3D'] });
 
     expect(next.getProjectionSnapshot).toBeUndefined();
-    expect(viewportProjection.getPresentation(next)).toBeDefined();
+    expect(viewportProjection.getFraming(next)).toBeDefined();
   });
 
   it('takes no storeAsInitialCamera in resetViewState: the zoom stays against the fit', async function () {
@@ -838,7 +865,7 @@ describe('Direct next 3D viewport, the camera -- ', () => {
     });
     next.resetViewState({ resetZoom: false, storeAsInitialCamera: true });
 
-    expect(viewportProjection.getPresentation(next).zoom).toBeCloseTo(2, 6);
+    expect(viewportProjection.getFraming(next).zoom).toBeCloseTo(2, 6);
     expect('initialCamera' in next).toBe(false);
   });
 
@@ -942,11 +969,9 @@ describe('Direct next 3D viewport, volume members -- ', () => {
     await next.setDisplaySets(
       {
         displaySetId: addVolumeDisplaySet('next3D:first', volumeId),
-        options: { renderMode: 'vtkVolume3d' },
       },
       {
         displaySetId: addVolumeDisplaySet('next3D:second', otherVolumeId),
-        options: { renderMode: 'vtkVolume3d' },
       }
     );
 
@@ -973,6 +998,12 @@ describe('Direct next 3D viewport, volume members -- ', () => {
   });
 });
 
+// WebKit and V8 can round Math.exp one double apart. Compare every
+// coefficient exactly as vtkConvolution2DPass uploads it with uniform1fv.
+function kernelUniforms(passes) {
+  return passes.map(([name, kernel]) => [name, Float32Array.from(kernel)]);
+}
+
 /** The class names and the kernels of the render passes of a viewport. */
 function renderPassesOf(viewport) {
   const renderPasses = viewport.getRenderPasses();
@@ -981,10 +1012,12 @@ function renderPassesOf(viewport) {
     return null;
   }
 
-  return renderPasses.map((renderPass) => [
-    renderPass.getClassName(),
-    Array.from(renderPass.getKernel?.() ?? []),
-  ]);
+  return kernelUniforms(
+    renderPasses.map((renderPass) => [
+      renderPass.getClassName(),
+      renderPass.getKernel?.() ?? [],
+    ])
+  );
 }
 
 describe('Direct next 3D viewport, sharpening and smoothing -- ', () => {
@@ -1013,19 +1046,21 @@ describe('Direct next 3D viewport, sharpening and smoothing -- ', () => {
     expect(renderPassesOf(next)).toEqual(null);
     expect(renderPassesOf(next)).toBe(null);
 
-    next.setDisplaySetPresentation(displaySetId, {
+    next.setDisplaySetAppearance(displaySetId, {
       sharpening: 0.5,
       smoothing: 2,
     });
 
     expect(renderPassesOf(next).length).toBe(2);
     expect(renderPassesOf(next)).toEqual(
-      LEGACY_RENDER_PASSES.sharpeningAndSmoothing
+      kernelUniforms(LEGACY_RENDER_PASSES.sharpeningAndSmoothing)
     );
-    expect(next.getDisplaySetPresentation(displaySetId).sharpening).toBe(0.5);
+    expect(next.getDisplaySetAppearance(displaySetId).sharpening).toBe(0.5);
 
-    next.setDisplaySetPresentation(displaySetId, { smoothing: 0 });
+    next.setDisplaySetAppearance(displaySetId, { smoothing: 0 });
 
-    expect(renderPassesOf(next)).toEqual(LEGACY_RENDER_PASSES.sharpening);
+    expect(renderPassesOf(next)).toEqual(
+      kernelUniforms(LEGACY_RENDER_PASSES.sharpening)
+    );
   });
 });

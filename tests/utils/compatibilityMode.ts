@@ -8,16 +8,6 @@ export function isCompatibilityMode(): boolean {
   return shouldForceCpuRendering();
 }
 
-/**
- * The reason of the dynamic threshold pictures that fail under `--cpu` on
- * purpose: on the CPU the brush fills a stroke in one call at mouse up with
- * the range of the whole stroke, where the GPU fills each step with the range
- * reached at that step and leaves holes, so the CPU fills more (16,004 pixels
- * against 15,323 for the stroke of the spec).
- */
-export const CPU_DYNAMIC_THRESHOLD_STROKE_ISSUE =
-  'Open issue 71: the CPU fills a dynamic threshold stroke at once with the range of the whole stroke, so it fills the holes that the GPU stroke leaves';
-
 const pagesWatchedForErrors = new WeakSet<Page>();
 
 /**
@@ -57,28 +47,20 @@ export async function expectPlanarLayersDrawOnCpu(
   }
 
   const layersNotOnCpu = await page.evaluate(() => {
-    type RenderPlanLayer = { dataId: string; draw: string; reason: string };
-    type PlanViewport = {
-      id: string;
-      getRenderPlan?: () => RenderPlanLayer[];
-    };
-    const cornerstone = (
-      window as typeof window & {
-        cornerstone?: {
-          getRenderingEngines?: () => { getViewports(): PlanViewport[] }[];
-        };
-      }
-    ).cornerstone;
+    const { cornerstone } = window;
     const viewports = (cornerstone?.getRenderingEngines?.() ?? []).flatMap(
       (renderingEngine) => renderingEngine.getViewports()
     );
 
     return viewports.flatMap((viewport) =>
-      (viewport.getRenderPlan?.() ?? [])
-        .filter((layer) => layer.draw !== 'cpu')
+      (viewport instanceof cornerstone.PlanarViewport
+        ? viewport.getRenderPlan()
+        : []
+      )
+        .filter((layer) => layer.draw !== 'canvas')
         .map(
           (layer) =>
-            `${viewport.id}/${layer.dataId}: ${layer.draw} (${layer.reason})`
+            `${viewport.id}/${layer.displaySetId}: ${layer.draw} (${layer.reason})`
         )
     );
   });
@@ -99,12 +81,14 @@ export async function validateCompatibilityRuntime(
 
   const runtime = await page.evaluate(() => {
     const searchParams = new URLSearchParams(window.location.search);
-    const cornerstone = (window as typeof window & {
-      cornerstone?: {
-        getRenderBackend?: () => string;
-        getEffectiveRenderBackend?: () => string;
-      };
-    }).cornerstone;
+    const cornerstone = (
+      window as typeof window & {
+        cornerstone?: {
+          getRenderBackend?: () => string;
+          getEffectiveRenderBackend?: () => string;
+        };
+      }
+    ).cornerstone;
 
     return {
       url: window.location.href,

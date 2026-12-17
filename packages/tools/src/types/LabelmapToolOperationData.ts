@@ -19,7 +19,8 @@ type LabelmapToolOperationData = {
    * The colours to use for previewing
    */
   previewColor?: [number, number, number, number];
-  previewSegmentIndex?: number;
+  previewEnabled?: boolean;
+  previewOnHover?: boolean;
   //
   segmentsLocked: number[];
   viewPlaneNormal: number[];
@@ -37,15 +38,10 @@ type LabelmapToolOperationData = {
     imageData: vtkImageData;
   };
   toolGroupId: string;
-  /**
-   * Creates a labelmap memo, given the preview information and segment voxels.
-   * May return an already existing one when used for extension.
-   */
+  /** Reuse the memo for the same voxel manager during a stroke. */
   createMemo: (
-    segmentId,
-    segmentVoxels,
-    previewVoxels?,
-    previewMemo?
+    segmentationId: string,
+    segmentVoxels: Types.IVoxelManager<number>
   ) => LabelmapMemo;
 };
 

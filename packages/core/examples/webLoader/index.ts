@@ -6,7 +6,7 @@ import {
   metaData,
   getRenderingEngine,
   volumeLoader,
-  utilities,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import { LengthTool, ToolGroupManager } from '@cornerstonejs/tools';
 import {
@@ -30,8 +30,8 @@ const toolGroupId = 'toolGroup';
 
 // ======== Set up page ======== //
 setTitleAndDescription(
-  'Web Color Images',
-  'Demonstrates how to render a web color image in JPG or PNG format in a StackViewport'
+  'Web color images',
+  'Display color images from JPEG or PNG files.'
 );
 
 const content = document.getElementById('content');
@@ -42,7 +42,7 @@ element1.style.width = '512px';
 element1.style.height = '512px';
 
 const paraElement = document.createElement('p');
-const paraText = document.createTextNode('volume viewport');
+const paraText = document.createTextNode('Reconstructed views');
 paraElement.appendChild(paraText);
 
 const rowElement = document.createElement('div');
@@ -132,11 +132,11 @@ addButtonToToolbar({
     const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
 
     const invert =
-      viewport.getDisplaySetPresentation(stackDisplaySetId)?.invert ??
+      viewport.getDisplaySetAppearance(stackDisplaySetId)?.invert ??
       viewport.getDefaultInvert(stackDisplaySetId) ??
       false;
 
-    viewport.setDisplaySetPresentation(stackDisplaySetId, { invert: !invert });
+    viewport.setDisplaySetAppearance(stackDisplaySetId, { invert: !invert });
 
     viewport.render();
   },
@@ -206,12 +206,10 @@ async function run() {
 
   renderingEngine.setViewports(viewportInputArray);
 
-  utilities.genericViewportDisplaySetMetadataProvider.add(stackDisplaySetId, {
-    kind: 'planar',
+  displaySetRegistry.add(stackDisplaySetId, {
     imageIds,
   });
-  utilities.genericViewportDisplaySetMetadataProvider.add(volumeDisplaySetId, {
-    kind: 'planar',
+  displaySetRegistry.add(volumeDisplaySetId, {
     imageIds,
     volumeId,
   });
@@ -227,7 +225,9 @@ async function run() {
       (volumeViewportId) =>
         renderingEngine
           .getViewport<PlanarViewport>(volumeViewportId)
-          .setDisplaySets({ displaySetId: volumeDisplaySetId })
+          .setDisplaySets({
+            displaySetId: volumeDisplaySetId,
+          })
     )
   );
 

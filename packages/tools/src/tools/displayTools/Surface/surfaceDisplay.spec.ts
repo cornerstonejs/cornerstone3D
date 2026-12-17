@@ -19,6 +19,7 @@ const mockAddOrUpdateSurfaceToElement = jest.fn();
 // surfaceDisplay.ts builds its logger at module scope, and the hoisted import
 // runs before the consts above, so the logger is inlined here.
 jest.mock('@cornerstonejs/core', () => ({
+  ImageVolume: class {},
   Enums: { ViewportType: { VOLUME_3D: 'volume3d' } },
   cache: { getGeometry: (...a: unknown[]) => mockGetGeometry(...a) },
   getEnabledElementByViewportId: jest.fn(),
@@ -46,9 +47,6 @@ jest.mock('./addOrUpdateSurfaceToElement', () => ({
 jest.mock('../../../stateManagement/segmentation/getSegmentation', () => ({
   getSegmentation: (...a: unknown[]) => mockGetSegmentation(...a),
 }));
-jest.mock('../../../stateManagement/segmentation/getColorLUT', () => ({
-  getColorLUT: jest.fn(() => [null, [1, 2, 3, 255]]),
-}));
 jest.mock('../../../config', () => ({
   getPolySeg: () => ({
     canComputeRequestedRepresentation: (...a: unknown[]) =>
@@ -75,7 +73,6 @@ const makeViewport = (id: string) => ({ id, render: jest.fn() });
 const representation = {
   segmentationId: 'seg-1',
   type: Representations.Surface,
-  colorLUTIndex: 0,
 } as never;
 
 beforeEach(() => {

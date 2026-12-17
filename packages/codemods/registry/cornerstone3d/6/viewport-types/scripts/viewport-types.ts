@@ -11,12 +11,12 @@ import {
   enclosingFunction,
   indentOf,
   isCoreEnum,
-  isMountedBefore,
   isRenderingEngine,
   isStableBinding,
   mergedOperands,
   methodCall,
   objectEntries,
+  removeProperty,
   referencesOf,
   site,
   staticKeyName,
@@ -42,13 +42,17 @@ const NEXT_MEMBERS: Record<string, string> = {
   ECG_NEXT: 'ECG',
 };
 
-/** The content mode that a comparison with a removed type asks for. */
-const MODE_OF_LEGACY: Record<string, string> = {
-  STACK: 'stack',
-  ORTHOGRAPHIC: 'volume',
-  stack: 'stack',
-  orthographic: 'volume',
-};
+/** The removed types that a comparison told a stack from a volume with. */
+const LEGACY_PLANAR = new Set([
+  'STACK',
+  'ORTHOGRAPHIC',
+  'stack',
+  'orthographic',
+]);
+
+/** The text of a comparison with such a type, word for word in the guide. */
+const MODE_TEST =
+  'a 6.0 planar viewport draws the images or their volume as it decides, and the picture is the same, so it has no public stack or volume mode; delete the test where both branches work on a planar viewport, test viewport.type === Enums.ViewportType.PLANAR for the family, or read viewport.getRenderPlan() where the application shows how the viewport draws';
 
 /** The deprecated `*Next` strings and their plain strings. */
 const NEXT_STRINGS: Record<string, string> = {
@@ -246,35 +250,13 @@ function comparedViewport(node: Node):
 }
 
 /**
- * Rewrites a comparison of the type of a viewport with a removed type to a
- * test of its content mode, when an awaited mount of the same binding of the
- * viewport runs before it in its function: the type of a viewport is known
- * from its creation, its mode only from its first mount. Reports the
- * comparison otherwise. `?.type` keeps its `?.`.
+ * Reports a comparison of the type of a viewport with a removed type. In
+ * 5.x it told a stack viewport from a volume viewport; 6.0 has one planar
+ * viewport, which decides by itself whether it draws the images or their
+ * volume, and no public mode to test in its place (ticket #98).
  */
-function rewriteModeTest(
-  run: Run,
-  comparison: ReturnType<typeof comparedViewport>,
-  mode: string,
-  rule: string,
-  node: Node
-): void {
-  if (!isMountedBefore(comparison.binary, comparison.viewport)) {
-    manual.increment(
-      site(run.root, `${rule}: the viewport may not show its data yet`, node)
-    );
-
-    return;
-  }
-
-  const operator = comparison.operator.startsWith('!') ? '!==' : '===';
-  const access = comparison.optional ? '?.' : '.';
-
-  run.edits.add(
-    comparison.binary.replace(
-      `${comparison.viewport.text()}${access}getCurrentMode() ${operator} '${mode}'`
-    )
-  );
+function reportModeTest(run: Run, rule: string, node: Node): void {
+  manual.increment(site(run.root, `${rule}: ${MODE_TEST}`, node));
 }
 
 /**
@@ -419,6 +401,47 @@ function addDefaultOrientation(run: Run, typePair: Node, rule: string): void {
 }
 
 /**
+ * Deletes the `orientation` of the options of a 5.x stack viewport input and
+ * reports the site for review. A 5.x stack viewport did not read it. A 6.0
+ * planar mount with no orientation of its own takes the one of the viewport
+ * options, and any orientation but ACQUISITION shows a cut of the volume of
+ * the images in place of the images. Options that say nothing else go with
+ * it. Options that the step cannot read (a name, a spread) are left: the
+ * guide tells of the case.
+ */
+function dropStackOrientation(run: Run, typePair: Node, rule: string): void {
+  const optionsPair = objectEntries(typePair.parent()).pairs.get(
+    'defaultOptions'
+  );
+  const options = optionsPair?.field('value');
+
+  if (options?.kind() !== 'object') {
+    return;
+  }
+
+  const orientation = objectEntries(options).pairs.get('orientation');
+  const others = options
+    .children()
+    .filter(
+      (child) =>
+        child.isNamed() &&
+        child.kind() !== 'comment' &&
+        child.id() !== orientation?.id()
+    );
+
+  if (
+    !orientation ||
+    !run.edits.add(removeProperty(others.length ? orientation : optionsPair))
+  ) {
+    return;
+  }
+
+  review.increment(
+    site(run.root, `${rule}: orientation of a stack viewport deleted`, typePair)
+  );
+}
+
+/**
  * Rewrites one use of a removed or deprecated `ViewportType` member.
  */
 function rewriteMember(run: Run, node: Node, member: string): void {
@@ -447,7 +470,7 @@ function rewriteMember(run: Run, node: Node, member: string): void {
   }
 
   if (comparison) {
-    rewriteModeTest(run, comparison, MODE_OF_LEGACY[member], rule, node);
+    reportModeTest(run, rule, node);
 
     return;
   }
@@ -456,6 +479,14 @@ function rewriteMember(run: Run, node: Node, member: string): void {
 
   if (typePair || isTypeValuePosition(node)) {
     run.edits.add(property.replace('PLANAR'));
+
+    if (
+      member === 'STACK' &&
+      typePair?.direct &&
+      isViewportInput(typePair.pair.parent())
+    ) {
+      dropStackOrientation(run, typePair.pair, rule);
+    }
 
     if (member !== 'ORTHOGRAPHIC') {
       return;
@@ -492,14 +523,8 @@ function rewriteString(run: Run, node: Node, value: string): void {
   if (comparison) {
     if (NEXT_STRINGS[value]) {
       run.edits.add(node.replace(`${quote}${NEXT_STRINGS[value]}${quote}`));
-    } else if (MODE_OF_LEGACY[value]) {
-      rewriteModeTest(
-        run,
-        comparison,
-        MODE_OF_LEGACY[value],
-        `'${value}'`,
-        node
-      );
+    } else if (LEGACY_PLANAR.has(value)) {
+      reportModeTest(run, `'${value}'`, node);
     } else {
       manual.increment(site(run.root, `'${value}'`, node));
     }
@@ -541,6 +566,10 @@ function rewriteString(run: Run, node: Node, value: string): void {
 
   run.edits.add(node.replace(`${quote}planar${quote}`));
 
+  if (value === 'stack' && typePair.direct) {
+    dropStackOrientation(run, typePair.pair, `'${value}'`);
+  }
+
   if (value === 'orthographic') {
     if (typePair.direct) {
       addDefaultOrientation(run, typePair.pair, `'${value}'`);
@@ -552,7 +581,8 @@ function rewriteString(run: Run, node: Node, value: string): void {
 
 /**
  * Reports the viewport options that a planar viewport does not apply by
- * itself.
+ * itself. A `displayArea` is applied: it is the first display area of the
+ * view state.
  */
 function reportInputOptions(run: Run, typePair: Node): void {
   const objectNode = typePair.parent();
@@ -571,7 +601,7 @@ function reportInputOptions(run: Run, typePair: Node): void {
 
   const { pairs, shorthand } = objectEntries(options);
 
-  for (const key of ['displayArea', 'aspectRatio']) {
+  for (const key of ['aspectRatio']) {
     const entry = pairs.get(key) ?? (shorthand.has(key) ? options : undefined);
 
     if (entry) {
@@ -728,7 +758,7 @@ function reportMergedReturns(run: Run): void {
     return;
   }
 
-  const order = Object.keys(MODE_OF_LEGACY);
+  const order = [...LEGACY_PLANAR];
   const returned = new Map<number, { fn: Node; members: Node[] }>();
   const values = [
     ...run.rootNode

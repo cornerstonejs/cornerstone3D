@@ -13,7 +13,7 @@ Using `@cornerstonejs/core` and its accompanying libraries such as `@cornerstone
 
 <br/>
 
-<Link target={"_blank"} to="/live-examples/petCT.html">
+<Link target={"_blank"} to="/live-examples/petCt.html">
     <button id="open-ptct-button">
         Open PT/CT Demo
     </button>
@@ -93,9 +93,9 @@ are two implemented synchronizers and we are working on more.
 - WindowLevel synchronizer: synchronizes the window level of the source and target viewports
 - Camera synchronizer: synchronizes the camera of the source and target viewports
 
-For Generic/Next viewport integrations, camera-style synchronization is modeled
-as `ViewState` plus viewport projection: tools can read portable presentation
-with `viewportProjection.getPresentation(...)` and apply the translated native
+For viewport integrations, camera-style synchronization is modeled
+as `ViewState` plus viewport projection: tools can read the portable framing
+with `viewportProjection.getFraming(...)` and apply the translated native
 state through `setViewState(...)`.
 
 ## About this documentation

@@ -98,10 +98,9 @@ describe('Calibration ', () => {
 
     const secondCallback = () => {
       setTimeout(() => {
-        const lengthAnnotations = annotation.state.getAnnotations(
-          LengthTool.toolName,
-          element
-        );
+        const lengthAnnotations = annotation.state.getAnnotations({
+          toolName: LengthTool.toolName,
+        });
         expect(lengthAnnotations).toBeDefined();
         expect(lengthAnnotations.length).toBe(1);
 
@@ -125,8 +124,7 @@ describe('Calibration ', () => {
     };
 
     const firstCallback = () => {
-      element.removeEventListener(Events.IMAGE_RENDERED, firstCallback);
-      element.addEventListener(Events.IMAGE_RENDERED, secondCallback);
+      testUtils.onNextImageRendered(element, secondCallback);
 
       const { imageData } = vp.getImageData();
 
@@ -177,7 +175,7 @@ describe('Calibration ', () => {
       });
     };
 
-    element.addEventListener(Events.IMAGE_RENDERED, firstCallback);
+    testUtils.onNextImageRendered(element, firstCallback);
 
     try {
       testUtils.setStackOnNextViewport(vp, [imageId1], 0);

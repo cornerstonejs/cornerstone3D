@@ -1,5 +1,6 @@
+import type vtkRenderPass from '@kitware/vtk.js/Rendering/SceneGraph/RenderPass';
 import vtkConvolution2DPass from '@kitware/vtk.js/Rendering/OpenGL/Convolution2DPass';
-import vtkForwardPass from '@kitware/vtk.js/Rendering/OpenGL/ForwardPass';
+import { createForwardPass } from '../vtkClasses/createForwardPass';
 
 /** The width and height of the Gaussian kernel of the smoothing. */
 const SMOOTHING_KERNEL_SIZE = 15;
@@ -29,7 +30,7 @@ function getSmoothingBlend(intensity: number): number {
  * @returns vtkConvolution2DPass configured for image smoothing (Gaussian blur)
  */
 function createSmoothingRenderPass(intensity: number) {
-  let renderPass = vtkForwardPass.newInstance();
+  let renderPass: vtkRenderPass = createForwardPass();
 
   if (intensity > 0) {
     const convolutionPass = vtkConvolution2DPass.newInstance();

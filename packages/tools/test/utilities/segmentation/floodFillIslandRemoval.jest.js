@@ -1,4 +1,4 @@
-import { cache, volumeLoader, setRenderBackend } from '@cornerstonejs/core';
+import { cache, setRenderBackend } from '@cornerstonejs/core';
 import {
   describe,
   it,
@@ -7,14 +7,14 @@ import {
   afterEach,
   beforeAll,
 } from '@jest/globals';
-import IslandRemoval from '../../../src/utilities/segmentation/floodFillIslandRemoval';
+import IslandRemoval from '../../../src/utilities/segmentation/islandRemoval';
+import { floodMask } from '../../../src/utilities/segmentation/floodMask';
 import { createPlanarViewportOnStandInEngine } from '../../../../core/test/utils/planarViewportOnStandInEngine';
 
 const dimensions = [32, 32, 5];
-const [width, height, depth] = dimensions;
-const imageSize = width * height * depth;
+const [width, height] = dimensions;
 const viewportId = 'viewportId';
-const volumeId = 'volumeId';
+let mask;
 
 describe('floodFillIslandRemoval internal fill tracking', function () {
   let islandRemoval, segmentationVoxels, renderingEngine, viewport;
@@ -27,18 +27,8 @@ describe('floodFillIslandRemoval internal fill tracking', function () {
   beforeEach(() => {
     cache.purgeCache();
     islandRemoval = new IslandRemoval();
-    const scalarData = new Uint8Array(imageSize);
-
-    const volume = volumeLoader.createLocalVolume(volumeId, {
-      dimensions,
-      spacing: [1, 1, 1],
-      scalarData,
-      direction: [1, 0, 0, 0, 1, 0, 0, 0, 1],
-      origin: [0, 0, 0],
-    });
-
-    segmentationVoxels = volume.voxelManager;
-
+    mask = floodMask(dimensions, { sliceMasks: new Map(), bbox: null });
+    segmentationVoxels = mask.pixels;
     ({ renderingEngine, viewport } = createViewport(width, height));
   });
 
@@ -65,12 +55,14 @@ describe('floodFillIslandRemoval internal fill tracking', function () {
     });
     expect(initialized).toBe(true);
     islandRemoval.floodFillSegmentIsland();
-    expect(islandRemoval.getInternalFilledPoints()).toEqual([]);
-
+    const before = mask.indices();
+    islandRemoval.removeExternalIslands();
     islandRemoval.removeInternalIslands();
-
-    // 5x5 outline encloses a 3x3 hole.
-    const filled = islandRemoval.getInternalFilledPoints();
+    const after = mask.indices();
+    expect(after.has(segmentationVoxels.toIndex([2, 2, z]))).toBe(false);
+    const filled = [...after]
+      .filter((i) => !before.has(i))
+      .map((i) => segmentationVoxels.toIJK(i));
     expect(filled.length).toBe((w - 2) * (h - 2));
     for (const point of filled) {
       expect(point[0]).toBeGreaterThan(x);

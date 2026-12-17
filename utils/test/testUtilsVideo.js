@@ -94,6 +94,52 @@ const VIDEO_BASE64 =
   'gQHxggGr8IILv7uRs4IGQLeL94EB8YIBq/CCDIi7kbOCBqS3i/eBAfGCAavwgg1Ru5GzggcIt4v3' +
   'gQHxggGr8IIOGruRs4IHbLeL94EB8YIBq/CCDuM=';
 
+// Same 20 synthetic frames for browsers without a VP9 decoder.
+// ffmpeg -i test.webm -vcodec libx264 -profile:v high -pix_fmt yuv420p
+//   -an -preset fast -crf 10 -movflags +faststart test.mp4
+const VIDEO_H264_BASE64 =
+  'AAAAIGZ0eXBpc29tAAACAGlzb21pc28yYXZjMW1wNDEAAAQhbW9vdgAAAGxtdmhkAAAAAAAAAAAA' +
+  'AAAAAAAD6AAAB9AAAQAAAQAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAA' +
+  'AABAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgAAA0x0cmFrAAAAXHRraGQAAAADAAAA' +
+  'AAAAAAAAAAABAAAAAAAAB9AAAAAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAABAAAAAAAA' +
+  'AAAAAAAAAABAAAAAAEAAAAAwAAAAAAAkZWR0cwAAABxlbHN0AAAAAAAAAAEAAAfQAAAIAAABAAAA' +
+  'AALEbWRpYQAAACBtZGhkAAAAAAAAAAAAAAAAAAAoAAAAUABVxAAAAAAALWhkbHIAAAAAAAAAAHZp' +
+  'ZGUAAAAAAAAAAAAAAABWaWRlb0hhbmRsZXIAAAACb21pbmYAAAAUdm1oZAAAAAEAAAAAAAAAAAAA' +
+  'ACRkaW5mAAAAHGRyZWYAAAAAAAAAAQAAAAx1cmwgAAAAAQAAAi9zdGJsAAAAv3N0c2QAAAAAAAAA' +
+  'AQAAAK9hdmMxAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAAEAAMABIAAAASAAAAAAAAAABFUxhdmM2' +
+  'MS4xOS4xMDEgbGlieDI2NAAAAAAAAAAAAAAAGP//AAAANWF2Y0MBZAAK/+EAGGdkAAqs2UR7ARAA' +
+  'AAMAEAAAAwFA8SJZYAEABmjq4EMsi/34+AAAAAAQcGFzcAAAAAEAAAABAAAAFGJ0cnQAAAAAAAAS' +
+  '/AAAAAAAAAAYc3R0cwAAAAAAAAABAAAAFAAABAAAAAAUc3RzcwAAAAAAAAABAAAAAQAAAKhjdHRz' +
+  'AAAAAAAAABMAAAABAAAIAAAAAAEAABQAAAAAAQAACAAAAAABAAAAAAAAAAEAAAQAAAAAAQAAFAAA' +
+  'AAABAAAIAAAAAAEAAAAAAAAAAQAABAAAAAABAAAUAAAAAAEAAAgAAAAAAQAAAAAAAAABAAAEAAAA' +
+  'AAEAABQAAAAAAQAACAAAAAABAAAAAAAAAAEAAAQAAAAAAQAAEAAAAAACAAAEAAAAABxzdHNjAAAA' +
+  'AAAAAAEAAAABAAAAFAAAAAEAAABkc3RzegAAAAAAAAAAAAAAFAAAAyoAAABeAAAAOwAAAB4AAAAP' +
+  'AAAAEwAAAA0AAAAMAAAACwAAABMAAAANAAAADAAAAAsAAAATAAAADQAAAAwAAAALAAAAEgAAAA0A' +
+  'AAALAAAAFHN0Y28AAAAAAAAAAQAABFEAAABhdWR0YQAAAFltZXRhAAAAAAAAACFoZGxyAAAAAAAA' +
+  'AABtZGlyYXBwbAAAAAAAAAAAAAAAACxpbHN0AAAAJKl0b28AAAAcZGF0YQAAAAEAAAAATGF2ZjYx' +
+  'LjcuMTAwAAAACGZyZWUAAATHbWRhdAAAAq4GBf//qtxF6b3m2Ui3lizYINkj7u94MjY0IC0gY29y' +
+  'ZSAxNjQgcjMxMDggMzFlMTlmOSAtIEguMjY0L01QRUctNCBBVkMgY29kZWMgLSBDb3B5bGVmdCAy' +
+  'MDAzLTIwMjMgLSBodHRwOi8vd3d3LnZpZGVvbGFuLm9yZy94MjY0Lmh0bWwgLSBvcHRpb25zOiBj' +
+  'YWJhYz0xIHJlZj0yIGRlYmxvY2s9MTowOjAgYW5hbHlzZT0weDM6MHgxMTMgbWU9aGV4IHN1Ym1l' +
+  'PTYgcHN5PTEgcHN5X3JkPTEuMDA6MC4wMCBtaXhlZF9yZWY9MSBtZV9yYW5nZT0xNiBjaHJvbWFf' +
+  'bWU9MSB0cmVsbGlzPTEgOHg4ZGN0PTEgY3FtPTAgZGVhZHpvbmU9MjEsMTEgZmFzdF9wc2tpcD0x' +
+  'IGNocm9tYV9xcF9vZmZzZXQ9LTIgdGhyZWFkcz0xIGxvb2thaGVhZF90aHJlYWRzPTEgc2xpY2Vk' +
+  'X3RocmVhZHM9MCBucj0wIGRlY2ltYXRlPTEgaW50ZXJsYWNlZD0wIGJsdXJheV9jb21wYXQ9MCBj' +
+  'b25zdHJhaW5lZF9pbnRyYT0wIGJmcmFtZXM9MyBiX3B5cmFtaWQ9MiBiX2FkYXB0PTEgYl9iaWFz' +
+  'PTAgZGlyZWN0PTEgd2VpZ2h0Yj0xIG9wZW5fZ29wPTAgd2VpZ2h0cD0xIGtleWludD0yNTAga2V5' +
+  'aW50X21pbj0xMCBzY2VuZWN1dD00MCBpbnRyYV9yZWZyZXNoPTAgcmNfbG9va2FoZWFkPTMwIHJj' +
+  'PWNyZiBtYnRyZWU9MSBjcmY9MTAuMCBxY29tcD0wLjYwIHFwbWluPTAgcXBtYXg9NjkgcXBzdGVw' +
+  'PTQgaXBfcmF0aW89MS40MCBhcT0xOjEuMDAAgAAAAHRliIQD/8m63C2CmzI9d5N0DkycOVUeLXJm' +
+  'R0JauEtYFNLwYLeyGPVh9d05HIebdWoMga//Ax4Yqtyq5RevasBam3Cfbc/4nYhZJGlupEKabmT5' +
+  'fdSIstQeMLSyDy32Dm6NMuEtby4RXX6xwHpnHvHcO6hAowAAAFpBmiRughVAof+DDlAG3K4IX1e/' +
+  'blChu8/tkzp/7F92PGDaz3RZlqPn9zKqgELesH2n28IHC0BJKbDA3UcFt2VYZaxxP86nTVjaKJG2' +
+  'alM6ioLpmbXGerrf734AAAA3QZ5CeJP/6v5xqa/PE/A2PULxGrTeJvDQt8IsrsOtBW7sBKSJqXu8' +
+  '86zxbEpnnOmlNOxg+88O8QAAABoBnmF0RH/vXJk9Orb7AhZKWahFgEmJWYKogAAAAAsBnmNER+9e' +
+  'jUC+FQAAAA9Bmmg0pOghVAoH//6n7kEAAAAJQZ6GRREsnxExAAAACAGepXREfxgRAAAABwGep0RH' +
+  'GBAAAAAPQZqsNKToIVQKB//+p+5AAAAACUGeykUVLJ8RMQAAAAgBnul0RH8YEAAAAAcBnutERxgQ' +
+  'AAAAD0Ga8DSk6CFUCgV//p78gQAAAAlBnw5FFSyfETEAAAAIAZ8tdER/GBEAAAAHAZ8vREcYEAAA' +
+  'AA5BmzM0pOhlUHhEf/31DAAAAAlBn1FFFSzfFLEAAAAHAZ9yREcYEA==';
+
 /** The size, the frame rate and the number of frames of the test video. */
 const TEST_VIDEO = {
   width: 64,
@@ -103,16 +149,27 @@ const TEST_VIDEO = {
   imageId: 'wadors:https://test.video/studies/1/series/2/instances/3/frames/1',
 };
 
+function useH264TestVideo() {
+  const video = document.createElement('video');
+  return (
+    !video.canPlayType('video/webm; codecs="vp9"') &&
+    !!video.canPlayType('video/mp4; codecs="avc1.64000a"')
+  );
+}
+
 /** Makes an object URL of the test video. */
 function createTestVideoUrl() {
-  const binary = atob(VIDEO_BASE64);
+  const useMp4 = useH264TestVideo();
+  const binary = atob(useMp4 ? VIDEO_H264_BASE64 : VIDEO_BASE64);
   const bytes = new Uint8Array(binary.length);
 
   for (let i = 0; i < binary.length; i++) {
     bytes[i] = binary.charCodeAt(i);
   }
 
-  return URL.createObjectURL(new Blob([bytes], { type: 'video/webm' }));
+  return URL.createObjectURL(
+    new Blob([bytes], { type: useMp4 ? 'video/mp4' : 'video/webm' })
+  );
 }
 
 /**
@@ -124,6 +181,27 @@ function createTestVideoUrl() {
  */
 function addTestVideoMetadata(imageId = TEST_VIDEO.imageId) {
   const url = createTestVideoUrl();
+  registerVideoMetadata(imageId, url);
+  return url;
+}
+
+/** A local media source with no frames, like a server that never responds. */
+function addPendingVideoMetadata(imageId) {
+  const Source = window.MediaSource ?? window.ManagedMediaSource;
+  const mediaSource = new Source();
+  const url = URL.createObjectURL(mediaSource);
+  const provider = registerVideoMetadata(imageId, url);
+
+  return {
+    mediaSource,
+    dispose() {
+      metaData.removeProvider(provider);
+      URL.revokeObjectURL(url);
+    },
+  };
+}
+
+function registerVideoMetadata(imageId, url) {
   const base = imageId.replace(/\/frames\/\d+$/, '');
   const modules = {
     imageUrlModule: { rendered: url },
@@ -142,15 +220,57 @@ function addTestVideoMetadata(imageId = TEST_VIDEO.imageId) {
     },
   };
 
-  metaData.addProvider((type, id) => {
+  const provider = (type, id) => {
     if (typeof id !== 'string' || !id.startsWith(base)) {
       return;
     }
 
     return modules[type];
-  }, 20000);
+  };
+  metaData.addProvider(provider, 20000);
 
-  return url;
+  return provider;
+}
+
+/**
+ * Read the frame as the native decoder presents it during playback. A seek
+ * on the reference video can still show the paused picture after WebKit
+ * reports 'seeked'. The presentation timestamp identifies the actual frame.
+ */
+async function referenceVideoFrame(url, frameNumber) {
+  const video = document.createElement('video');
+  video.muted = true;
+  video.playsInline = true;
+  video.src = url;
+  video.playbackRate = 0.5;
+  video.loop = true;
+  document.body.appendChild(video);
+  let callback;
+  try {
+    const canvas = document.createElement('canvas');
+    canvas.width = TEST_VIDEO.width;
+    canvas.height = TEST_VIDEO.height;
+    const ctx = canvas.getContext('2d');
+    let pixels;
+    const capture = (_, { mediaTime }) => {
+      if (Math.round(mediaTime * TEST_VIDEO.fps) === frameNumber - 1) {
+        ctx.drawImage(video, 0, 0);
+        pixels = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+      } else {
+        callback = video.requestVideoFrameCallback(capture);
+      }
+    };
+    callback = video.requestVideoFrameCallback(capture);
+    await video.play();
+    await waitFor(() => pixels);
+    return pixels;
+  } finally {
+    video.cancelVideoFrameCallback(callback);
+    video.pause();
+    video.removeAttribute('src');
+    video.load();
+    video.remove();
+  }
 }
 
 /**
@@ -187,8 +307,11 @@ function animationFrames(count = 2) {
 
 export {
   TEST_VIDEO,
+  useH264TestVideo,
   createTestVideoUrl,
   addTestVideoMetadata,
+  addPendingVideoMetadata,
+  referenceVideoFrame,
   waitFor,
   animationFrames,
 };

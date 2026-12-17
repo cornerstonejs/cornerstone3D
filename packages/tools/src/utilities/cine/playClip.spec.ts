@@ -33,7 +33,7 @@ const getEnabledElementMock = getEnabledElement as jest.Mock;
 const scrollMock = utilities.scroll as jest.Mock;
 
 /**
- * A 4D volume of the cache with `numDimensionGroups` time points.
+ * A 4D volume of the cache with `numDimensionGroups` dimension groups.
  */
 function makeDynamicVolume(volumeId: string, numDimensionGroups = 5) {
   return {
@@ -59,7 +59,7 @@ function makeStaticVolume(volumeId: string) {
  * A next viewport (`PlanarViewport` or its legacy adapter) with a source
  * volume. The legacy adapter also has `getAllVolumeIds`.
  */
-function makeNextViewport(options: {
+function makeViewport(options: {
   id: string;
   volumeId?: string;
   mode?: string;
@@ -69,7 +69,7 @@ function makeNextViewport(options: {
     id: options.id,
     element: document.createElement('div'),
     setDisplaySets: jest.fn(),
-    setDisplaySetPresentation: jest.fn(),
+    setDisplaySetAppearance: jest.fn(),
     setViewState: jest.fn(),
     getCurrentMode: jest.fn(() => options.mode ?? 'volume'),
     getVolumeId: jest.fn(() => options.volumeId),
@@ -115,9 +115,67 @@ describe('playClip on next viewports', () => {
     jest.useRealTimers();
   });
 
-  it('plays the time points of a 4D volume on a PlanarViewport', () => {
+  it('plays, loops and stops panes independently even across engines with the same viewport ID', () => {
+    const volume = makeDynamicVolume('shared', 20);
+    registerVolumes(volume);
+    const panes = [10, 20, undefined].map((group, index) => {
+      const pane = makeViewport({
+        id: 'same',
+        volumeId: 'shared',
+        mode: index === 1 ? 'volume3d' : 'volume',
+      });
+      return {
+        ...pane,
+        element: pane.element as HTMLDivElement,
+        renderingEngineId: 'engine-' + index,
+        getViewState: () => ({ dimensionGroupNumber: group }),
+        setViewState: ({ dimensionGroupNumber }) => {
+          group = dimensionGroupNumber;
+        },
+      };
+    });
+    getEnabledElementMock.mockImplementation((element) => {
+      const viewport = panes.find((pane) => pane.element === element);
+      if (viewport) return { viewport, viewportId: 'same' };
+    });
+    for (const pane of panes) playClip(pane.element, { framesPerSecond: 10 });
+    jest.advanceTimersByTime(100);
+    expect(
+      panes.map((pane) => pane.getViewState().dimensionGroupNumber)
+    ).toEqual([11, 1, undefined]);
+    expect(volume.scroll).toHaveBeenCalledTimes(1);
+    stopClip(panes[0].element);
+    jest.advanceTimersByTime(100);
+    expect(
+      panes.map((pane) => pane.getViewState().dimensionGroupNumber)
+    ).toEqual([11, 2, undefined]);
+    expect(volume.scroll).toHaveBeenCalledTimes(2);
+    stopClip(panes[1].element);
+    stopClip(panes[2].element);
+  });
+
+  it('uses the dynamic layer of a CT/PET fusion and stops if the pane is replaced', () => {
+    const volume = makeDynamicVolume('pt');
+    registerVolumes(makeStaticVolume('ct'), volume);
+    const viewport = makeViewport({ id: 'fusion', volumeId: 'ct' });
+    viewport.getVolumeIds = () => ['ct', 'pt'];
+    const element = mountViewport(viewport);
+    playClip(element, { framesPerSecond: 10 });
+    jest.advanceTimersByTime(100);
+    expect(volume.scroll).toHaveBeenCalledTimes(1);
+    getEnabledElementMock.mockReturnValue({
+      viewport: { ...viewport },
+      viewportId: 'fusion',
+    });
+    jest.advanceTimersByTime(200);
+    expect(volume.scroll).toHaveBeenCalledTimes(1);
+    expect(scrollMock).not.toHaveBeenCalled();
+    stopClip(element);
+  });
+
+  it('plays the dimension groups of a 4D volume on a PlanarViewport', () => {
     const volume = makeDynamicVolume('dynamic-volume');
-    const viewport = makeNextViewport({
+    const viewport = makeViewport({
       id: 'planar',
       volumeId: 'dynamic-volume',
     });
@@ -132,9 +190,9 @@ describe('playClip on next viewports', () => {
     expect(scrollMock).not.toHaveBeenCalled();
   });
 
-  it('plays the time points of a 4D volume on a legacy adapter viewport', () => {
+  it('plays the dimension groups of a 4D volume on a legacy adapter viewport', () => {
     const volume = makeDynamicVolume('dynamic-volume');
-    const viewport = makeNextViewport({
+    const viewport = makeViewport({
       id: 'adapter',
       volumeId: 'dynamic-volume',
       legacyAdapter: true,
@@ -150,9 +208,9 @@ describe('playClip on next viewports', () => {
     expect(scrollMock).not.toHaveBeenCalled();
   });
 
-  it('starts again at the first time point after the last one', () => {
+  it('starts again at the first dimension group after the last one', () => {
     const volume = makeDynamicVolume('dynamic-volume', 3);
-    const viewport = makeNextViewport({
+    const viewport = makeViewport({
       id: 'planar-loop',
       volumeId: 'dynamic-volume',
     });
@@ -169,7 +227,7 @@ describe('playClip on next viewports', () => {
 
   it('scrolls slices of a 4D volume when 4D cine is off', () => {
     const volume = makeDynamicVolume('dynamic-volume');
-    const viewport = makeNextViewport({
+    const viewport = makeViewport({
       id: 'planar-3d-cine',
       volumeId: 'dynamic-volume',
     });
@@ -188,7 +246,7 @@ describe('playClip on next viewports', () => {
   });
 
   it('scrolls slices of a 3D volume', () => {
-    const viewport = makeNextViewport({
+    const viewport = makeViewport({
       id: 'planar-static',
       volumeId: 'static-volume',
     });
@@ -207,7 +265,7 @@ describe('playClip on next viewports', () => {
 
   it('scrolls images of a next viewport in stack mode', () => {
     const volume = makeDynamicVolume('dynamic-volume');
-    const viewport = makeNextViewport({
+    const viewport = makeViewport({
       id: 'planar-stack',
       volumeId: 'dynamic-volume',
       mode: 'stack',
@@ -224,7 +282,7 @@ describe('playClip on next viewports', () => {
   });
 
   it('plays a next viewport that has no getNumberOfSlices as one step, and does not throw', () => {
-    const viewport = makeNextViewport({ id: 'ecg', mode: 'ecg' });
+    const viewport = makeViewport({ id: 'ecg', mode: 'ecg' });
 
     delete viewport.getNumberOfSlices;
     viewport.getSliceIndex = jest.fn(() => 0);

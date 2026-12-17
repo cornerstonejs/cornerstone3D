@@ -150,13 +150,12 @@ async function createVolume(
 async function showVolume(next, volumeId) {
   const displaySetId = `next3D:${next.id}`;
 
-  utilities.genericViewportDisplaySetMetadataProvider.add(displaySetId, {
+  cornerstone3D.displaySetRegistry.add(displaySetId, {
     imageIds: cache.getVolume(volumeId).imageIds,
     volumeId,
   });
   await next.setDisplaySets({
     displaySetId,
-    options: { renderMode: 'vtkVolume3d' },
   });
 
   return displaySetId;
@@ -347,7 +346,7 @@ describe('Direct next 3D viewport in perspective -- ', () => {
 
 /** Registers a display set of a volume for a direct next viewport. */
 function addVolumeDisplaySet(displaySetId, volumeId) {
-  utilities.genericViewportDisplaySetMetadataProvider.add(displaySetId, {
+  cornerstone3D.displaySetRegistry.add(displaySetId, {
     imageIds: cache.getVolume(volumeId).imageIds,
     volumeId,
   });
@@ -396,8 +395,14 @@ describe('The actor of one display set on the direct next viewports -- ', () => 
     const secondVolumeId = await createVolume('second');
 
     await planar.setDisplaySets(
-      { displaySetId: addVolumeDisplaySet('firstSet', firstVolumeId) },
-      { displaySetId: addVolumeDisplaySet('secondSet', secondVolumeId) }
+      {
+        displaySetId: addVolumeDisplaySet('firstSet', firstVolumeId),
+        options: { renderBackend: 'gpu' },
+      },
+      {
+        displaySetId: addVolumeDisplaySet('secondSet', secondVolumeId),
+        options: { renderBackend: 'gpu' },
+      }
     );
 
     const secondActor = planar.getImageActor('secondSet');
@@ -482,6 +487,8 @@ const LEGACY_CT_CALLBACK = {
     [1, 1, 1],
   ],
   opacities: [1, 1, 1, 1, 1, 1, 1, 1],
+  // The CT window reveals the synthetic volume's repeating intensity ramp.
+  // The previous flat grey reference contained only the color at value 0.
   picture: legacy3D_callback_ct.default,
 };
 
@@ -531,9 +538,8 @@ async function showWithPresentation(next, volumeId, presentation) {
 
   await next.setDisplaySets({
     displaySetId,
-    options: { renderMode: 'vtkVolume3d' },
   });
-  next.setDisplaySetPresentation(displaySetId, presentation);
+  next.setDisplaySetAppearance(displaySetId, presentation);
 }
 
 describe('Presentations for the volume callbacks of the 3D examples -- ', () => {

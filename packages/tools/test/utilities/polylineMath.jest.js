@@ -213,6 +213,24 @@ describe('isClosed', () => {
 });
 
 describe('getAABB', () => {
+  it('reads a packed 3D mesh within its typed array view', () => {
+    const mesh = new Float32Array([99, 0, -7, 1, -3, 2, 5, 3, 0, -5, -99]);
+    expect(getAABB(mesh.subarray(1, 10), { numDimensions: 3 })).toEqual({
+      minX: -3,
+      maxX: 3,
+      minY: -7,
+      maxY: 2,
+      minZ: -5,
+      maxZ: 5,
+    });
+  });
+
+  it('rejects a partially packed point', () => {
+    expect(() => getAABB([1, 2, 3, 4], { numDimensions: 3 })).toThrow(
+      RangeError
+    );
+  });
+
   it('computes the bounding box of a 2D polyline', () => {
     expect(getAABB(square)).toEqual({ minX: 0, maxX: 10, minY: 0, maxY: 10 });
   });
@@ -673,7 +691,7 @@ describe('getSubPixelSpacingAndXYDirections', () => {
     // voxel along i,j,k). Axial view: normal along +k, up along -y.
     const viewport = {
       setDisplaySets: () => undefined,
-      setDisplaySetPresentation: () => undefined,
+      setDisplaySetAppearance: () => undefined,
       setViewState: () => undefined,
       getCurrentMode: () => 'volume',
       getImageData: () => ({

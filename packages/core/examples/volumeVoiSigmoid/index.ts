@@ -4,13 +4,15 @@ import {
   Enums,
   volumeLoader,
   getRenderingEngine,
-  utilities,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   initDemo,
   createImageIdsAndCacheMetaData,
   setTitleAndDescription,
   addButtonToToolbar,
+  addLabelToToolbar,
+  addToggleButtonToToolbar,
 } from '../../../../utils/demo/helpers';
 
 import * as cornerstoneTools from '@cornerstonejs/tools';
@@ -22,9 +24,9 @@ const {
 } = cornerstoneTools;
 
 const { MouseBindings } = csToolsEnums;
-const toolGroupId = 'STACK_TOOL_GROUP_ID';
+const toolGroupId = 'CT_VOLUME_TOOLS';
 const renderingEngineId = 'myRenderingEngine';
-const viewportId = 'CT_SAGITTAL_STACK';
+const viewportId = 'CT_SAGITTAL_VOLUME';
 
 // This is for debugging purposes
 console.warn(
@@ -37,43 +39,63 @@ const displaySetId = 'volumeVoiSigmoid:ct';
 // ======== Set up page ======== //
 setTitleAndDescription(
   'Sigmoid VOI Volume',
-  'This example shows how to set a Sigmoid VOI on a Volume viewport.'
+  'Compare the two curves at WW 1000 and WC -300. Look for differences in the lung and bone. Drag to change the window.'
 );
+
+const voiRange = { lower: -800, upper: 200 };
+
+function getViewport() {
+  return getRenderingEngine(renderingEngineId)?.getViewport<PlanarViewport>(
+    viewportId
+  );
+}
+
+function updateVoiLabel() {
+  const appearance = getViewport()?.getDisplaySetAppearance(displaySetId);
+  if (!appearance?.voiRange) {
+    return;
+  }
+  const {
+    voiLUTFunction,
+    invert,
+    voiRange: { lower, upper },
+  } = appearance;
+  voiLabel.textContent = `${voiLUTFunction} · WW ${Math.round(upper - lower)} / WC ${Math.round((upper + lower) / 2)}${invert ? ' · inverted' : ''}`;
+}
+
+function setCurve(voiLUTFunction: Enums.VOILUTFunctionType) {
+  const viewport = getViewport();
+  if (!viewport) {
+    return;
+  }
+  viewport.setDisplaySetAppearance(displaySetId, { voiLUTFunction, voiRange });
+  viewport.render();
+  updateVoiLabel();
+}
 
 addButtonToToolbar({
   title: 'Set Linear VOI',
-  onClick: () => {
-    // Get the rendering engine
-    const renderingEngine = getRenderingEngine(renderingEngineId);
-
-    // Get the volume viewport
-    const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
-
-    // Set a range to highlight bones
-    viewport.setDisplaySetPresentation(displaySetId, {
-      voiLUTFunction: Enums.VOILUTFunctionType.LINEAR,
-    });
-
-    viewport.render();
-  },
+  onClick: () => setCurve(Enums.VOILUTFunctionType.LINEAR),
 });
-
 addButtonToToolbar({
   title: 'Set Sigmoid VOI',
-  onClick: () => {
-    // Get the rendering engine
-    const renderingEngine = getRenderingEngine(renderingEngineId);
-
-    // Get the volume viewport
-    const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
-
-    // Set a range to highlight bones
-    viewport.setDisplaySetPresentation(displaySetId, {
-      voiLUTFunction: Enums.VOILUTFunctionType.SAMPLED_SIGMOID,
-    });
-
-    viewport.render();
+  onClick: () => setCurve(Enums.VOILUTFunctionType.SAMPLED_SIGMOID),
+});
+addToggleButtonToToolbar({
+  id: 'invert',
+  title: 'Invert',
+  defaultToggle: false,
+  onClick: (invert) => {
+    const viewport = getViewport();
+    viewport?.setDisplaySetAppearance(displaySetId, { invert });
+    viewport?.render();
+    updateVoiLabel();
   },
+});
+const voiLabel = addLabelToToolbar({
+  id: 'voiState',
+  title: 'Loading…',
+  style: { paddingLeft: '10px' },
 });
 
 const content = document.getElementById('content');
@@ -121,9 +143,8 @@ async function run() {
 
   // Instantiate a rendering engine
   const renderingEngine = new RenderingEngine(renderingEngineId);
-  toolGroup.addViewport(viewportId, renderingEngineId);
 
-  // Create a stack viewport
+  // Create a sagittal viewport
   const viewportInput = {
     viewportId,
     type: ViewportType.PLANAR,
@@ -137,7 +158,6 @@ async function run() {
   renderingEngine.enableElement(viewportInput);
   toolGroup.addViewport(viewportId, renderingEngineId);
 
-  // Get the stack viewport that was created
   const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
 
   // Define a unique id for the volume
@@ -154,16 +174,18 @@ async function run() {
   volume.load();
 
   // Set the volume on the viewport
-  utilities.genericViewportDisplaySetMetadataProvider.add(displaySetId, {
-    kind: 'planar',
+  displaySetRegistry.add(displaySetId, {
     imageIds,
     volumeId,
   });
 
   await viewport.setDisplaySets({ displaySetId });
 
-  // Render the image
-  viewport.render();
+  element.addEventListener(
+    Enums.Events.DISPLAY_SET_APPEARANCE_CHANGED,
+    updateVoiLabel
+  );
+  setCurve(Enums.VOILUTFunctionType.LINEAR);
 }
 
 run();

@@ -12,15 +12,9 @@ import {
 } from '@cornerstonejs/metadata';
 import createImageIdsAndCacheMetaData from './createImageIdsAndCacheMetaData';
 
-export type CreateDisplaySetsOptions = {
-  StudyInstanceUID: string;
-  SeriesInstanceUID: string;
-  SOPInstanceUID?: string;
-  wadoRsRoot: string;
-  client?: unknown;
-  convertMultiframe?: boolean;
-  useLegacyWadoRs?: boolean;
-};
+export type CreateDisplaySetsOptions = Parameters<
+  typeof createImageIdsAndCacheMetaData
+>[0];
 
 const { splitImageIdsBy4DTags } = metadataUtilities;
 const { ViewportType } = Enums;
@@ -116,7 +110,19 @@ export function getNaturalizedInstanceForDisplaySetSplit(
     return undefined;
   }
 
+  // A dcmjs frame inherits the root dataset. Split rules intentionally
+  // read own properties only. Materialize the root before frame overrides
+  // without changing the shared dataset or walking arbitrary prototypes.
+  const root =
+    instance.NumberOfFrames > 1
+      ? typedMetaData.metadataModuleProvider(
+          MetadataModules.NATURALIZED,
+          imageId,
+          undefined
+        )
+      : undefined;
   return {
+    ...(root && typeof root === 'object' ? root : {}),
     ...instance,
     imageId: toBaseImageId(imageId),
   };
@@ -157,7 +163,8 @@ function collectFrameImageIdsForGroup(
 
   return seriesImageIds.filter((imageId) => {
     const instance = getNaturalizedInstanceForDisplaySetSplit(imageId);
-    return instance?.SOPInstanceUID && sopUids.has(instance.SOPInstanceUID);
+    const uid = instance?.SOPInstanceUID;
+    return typeof uid === 'string' && sopUids.has(uid);
   });
 }
 

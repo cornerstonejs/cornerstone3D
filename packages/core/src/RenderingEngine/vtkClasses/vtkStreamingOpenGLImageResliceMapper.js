@@ -1,7 +1,24 @@
+import { installPlanarCropShader } from './planarCropShader';
+import {
+  addPixelCenterShader,
+  beforeClipping,
+  setPixelCenterViewport,
+} from './pixelCenterShader';
 import macro from '@kitware/vtk.js/macros';
+import { resliceShader } from './physicalSlabShader';
+import labelmapFragmentShader from './labelmapFragmentShader';
+import vtkCellArray from '@kitware/vtk.js/Common/Core/CellArray';
 import vtkDataArray from '@kitware/vtk.js/Common/Core/DataArray';
+import vtkPolyData from '@kitware/vtk.js/Common/DataModel/PolyData';
+import {
+  computeObliqueSliceGeometryData,
+  computeOrthoSliceGeometryData,
+  computeResliceGeometryState,
+} from '@kitware/vtk.js/Rendering/Core/ImageResliceMapper/ResliceGeometryHelper';
+import { getExactSliceAxis } from '../../utilities/volumeSliceGeometry';
 import { VtkDataTypes } from '@kitware/vtk.js/Common/Core/DataArray/Constants';
 import { Representation } from '@kitware/vtk.js/Rendering/Core/Property/Constants';
+import InterpolationType from '../../enums/InterpolationType';
 import vtkOpenGLImageResliceMapper from '@kitware/vtk.js/Rendering/OpenGL/ImageResliceMapper';
 import {
   getImageDataHash,
@@ -9,11 +26,163 @@ import {
 } from '@kitware/vtk.js/Rendering/OpenGL/RenderWindow/resourceSharingHelper';
 import vtkOpenGLTexture from '@kitware/vtk.js/Rendering/OpenGL/Texture';
 import { getCanUseNorm16Texture } from '../../init';
+import {
+  getGpuMemoryTotal,
+  removeGpuMemoryEntry,
+  setGpuMemoryEntry,
+} from '../../utilities/gpuMemoryLedger';
+import {
+  cancelTextureAllocation,
+  noteTextureAllocation,
+  noteTextureRendered,
+  checkTextureOutOfMemory,
+  isRefusedAfterOutOfMemory,
+  refuseAfterOutOfMemory,
+} from '../../utilities/gpuAllocationTracker';
+import gridFitsGpuSettings from './gridFitsGpuSettings';
+import allocatedTextureBytes from './allocatedTextureBytes';
+import { gpuTextureBytesPerVoxel } from '../../utilities/gpuSettingsPresets';
 import takeBoundScalarTexture from './takeBoundScalarTexture';
-import { newFloatSafeTexture } from './floatLinearFilter';
+import {
+  newFloatSafeTexture,
+  sampleUnfilterableFloatNearest,
+} from './floatLinearFilter';
 import actorsWaitingForStorage from '../helpers/actorsWaitingForStorage';
 
 const { vtkErrorMacro } = macro;
+
+/**
+ * A plain vtk.js texture whose release and delete also remove its entry of
+ * the GPU memory ledger. vtk.js freezes the public API of an instance, so the
+ * override happens in the constructor, before the freeze. It registers no
+ * class name, so the vtk.js factory of `vtkOpenGLTexture` stays as it is.
+ */
+export const newLedgerTexture = macro.newInstance(
+  (publicAPI, model, initialValues) => {
+    vtkOpenGLTexture.extend(publicAPI, model, initialValues);
+    sampleUnfilterableFloatNearest(publicAPI);
+
+    const superRelease = publicAPI.releaseGraphicsResources;
+    const superDelete = publicAPI.delete;
+
+    publicAPI.releaseGraphicsResources = (...args) => {
+      removeGpuMemoryEntry(publicAPI);
+
+      return superRelease(...args);
+    };
+    publicAPI.delete = () => {
+      removeGpuMemoryEntry(publicAPI);
+      superDelete();
+    };
+  }
+);
+
+/** The out-of-memory refusal of each scalars array, shared by its viewports. */
+const outOfMemoryRefusals = new WeakMap();
+
+/**
+ * Uploads the full-resolution scalars of `imageData` into a new texture, for
+ * the path that cannot stream. This path builds the texture from the scalars
+ * of `imageData`, which are the full-resolution voxels, so the dimensions are
+ * the ones of `imageData`.
+ *
+ * Firefox and Safari report a GPU out of memory through `getError()` and keep
+ * the context, so the error is read after the upload. The texture then goes,
+ * and its shape is refused for a time (see `refuseAfterOutOfMemory`), so the
+ * renders that follow neither allocate it again nor report the failure again.
+ * The refusal belongs to the scalars, not to the mapper: every viewport of the
+ * scalars shares their texture, so one failure stops the uploads of all of them.
+ *
+ * @returns the texture, or `undefined` when nothing was uploaded
+ */
+export function uploadFullResolutionTexture(model, imageData, scalars) {
+  const dims = imageData.getDimensions();
+  const numberOfComponents = scalars.getNumberOfComponents();
+  const volumeId = imageData.get('id')?.id;
+  /**
+   * This path hands vtk.js the norm16 extension whenever the context
+   * has it, so 16-bit data uploads as 2 bytes then.
+   */
+  const norm16Ext = model.context.getExtension('EXT_texture_norm16');
+
+  const shape = `${dims.join('x')}x${numberOfComponents}x${scalars.getDataType()}`;
+
+  /** A shape that ran out of GPU memory waits; see `refuseAfterOutOfMemory`. */
+  if (isRefusedAfterOutOfMemory(outOfMemoryRefusals.get(scalars), shape)) {
+    return undefined;
+  }
+
+  /** No reduction here: an edge above the limit gets no texture rather than a gray one. */
+  if (
+    !gridFitsGpuSettings(dims, scalars.getDataType(), numberOfComponents, {
+      volumeId,
+      norm16: Boolean(norm16Ext),
+    })
+  ) {
+    return undefined;
+  }
+
+  /** The format that vtk.js uploads, not the type of the scalars. */
+  const textureBytes =
+    dims[0] *
+    dims[1] *
+    dims[2] *
+    gpuTextureBytesPerVoxel(scalars.getDataType(), numberOfComponents, {
+      norm16: Boolean(norm16Ext),
+    });
+
+  const newScalarTexture = newLedgerTexture();
+  const totalBytes = getGpuMemoryTotal() + textureBytes;
+
+  noteTextureAllocation({
+    textureBytes,
+    totalBytes,
+    owner: newScalarTexture,
+  });
+  newScalarTexture.setOpenGLRenderWindow(model._openGLRenderWindow);
+  newScalarTexture.setOglNorm16Ext(norm16Ext);
+  newScalarTexture.resetFormatAndType();
+  const created = newScalarTexture.create3DFilterableFromDataArray({
+    width: dims[0],
+    height: dims[1],
+    depth: dims[2],
+    dataArray: scalars,
+  });
+
+  /** An upload that vtk.js refused holds no memory and draws nothing. */
+  if (created === false) {
+    cancelTextureAllocation(newScalarTexture);
+    newScalarTexture.delete();
+    return undefined;
+  }
+
+  if (
+    checkTextureOutOfMemory(model.context, newScalarTexture, {
+      textureBytes,
+      totalBytes,
+    })
+  ) {
+    /** `delete()` alone keeps the GL texture; the release deletes it. */
+    newScalarTexture.releaseGraphicsResources(model._openGLRenderWindow);
+    newScalarTexture.delete();
+    outOfMemoryRefusals.set(
+      scalars,
+      refuseAfterOutOfMemory(shape, outOfMemoryRefusals.get(scalars))
+    );
+    return undefined;
+  }
+
+  outOfMemoryRefusals.delete(scalars);
+
+  /** The bytes of the type that vtk.js uploaded. */
+  setGpuMemoryEntry(newScalarTexture, {
+    kind: 'texture',
+    bytes: allocatedTextureBytes(newScalarTexture) || textureBytes,
+    volumeId,
+  });
+
+  return newScalarTexture;
+}
 
 function findLabelOutlineProperties(actor, currentValidInputs) {
   const labelmapProperties = [];
@@ -34,6 +203,125 @@ function findLabelOutlineProperties(actor, currentValidInputs) {
 
 function vtkStreamingOpenGLImageResliceMapper(publicAPI, model) {
   model.classHierarchy.push('vtkStreamingOpenGLImageResliceMapper');
+
+  const updateGeometry = publicAPI.updateResliceGeometry;
+  publicAPI.updateResliceGeometry = () => {
+    const image = model.currentValidInputs[0].imageData;
+    const { resGeomString, slicePD, slicePlane, orthoSlicing, orthoAxis } =
+      computeResliceGeometryState(model.renderable, image);
+    if (model.resliceGeom && model.resliceGeomUpdateString === resGeomString)
+      return;
+    if (slicePD || !image || !slicePlane) return updateGeometry();
+
+    // vtk.js tests whether the normal follows a grid step. With gantry
+    // tilt that step can cross the acquired plane at an angle. A constant
+    // index is valid only for a normal perpendicular to the other two axes.
+    const axis = getExactSliceAxis(
+      { direction: image.getDirection() },
+      slicePlane.getNormal()
+    );
+    if (axis === (orthoSlicing ? orthoAxis : undefined))
+      return updateGeometry();
+
+    const { points, polys, normalsData } =
+      axis === undefined
+        ? computeObliqueSliceGeometryData(
+            image,
+            slicePlane,
+            model.outlineFilter,
+            model.cutter,
+            model.lineToSurfaceFilter
+          )
+        : computeOrthoSliceGeometryData(
+            image,
+            slicePlane,
+            axis,
+            model.transform
+          );
+    const geometry = (model.resliceGeom ??= vtkPolyData.newInstance());
+    geometry.getPoints().setData(points, 3);
+    geometry.getPolys().setData(polys, 1);
+    geometry.getPointData().setNormals(
+      vtkDataArray.newInstance({
+        numberOfComponents: 3,
+        values: normalsData,
+        name: 'Normals',
+      })
+    );
+    model.resliceGeomUpdateString = resGeomString;
+    geometry.modified();
+  };
+
+  const replaceShaderValues = publicAPI.replaceShaderValues;
+  publicAPI.replaceShaderValues = (shaders, ren, actor) => {
+    replaceShaderValues(shaders, ren, actor);
+    const isOverlay = model.renderable.getReferenceByName(
+      'isSegmentationOverlay'
+    );
+    const thickness = model.renderable.getSlabThickness();
+    shaders.Fragment = labelmapFragmentShader(
+      resliceShader(shaders.Fragment, thickness, isOverlay)
+    );
+    if (
+      !isOverlay &&
+      model.numberOfComponents === 1 &&
+      !model.labelOutlineProperties.length
+    ) {
+      // vtk.js reuses this program when interpolation changes. Consult the
+      // same per-draw uniform as the sampler so switching back to nearest
+      // keeps its exact texel-boundary rule.
+      addPixelCenterShader(shaders, 'vec3');
+      shaders.Fragment = shaders.Fragment.replace(
+        'vec3 fragWorldPos = vertexWCVSOutput.xyz;',
+        `vec3 fragWorldPos = nearestInputMask == 0
+          ? cs3dSamplePosition
+          : vertexWCVSOutput.xyz;`
+      );
+    }
+    if (isOverlay && !model.multiTexturePerVolumeEnabled && !thickness) {
+      // Round an in-plane tie to the same voxel as the 2D labelmap.
+      // At fractional pixel ratios, interpolating the world position can
+      // put a whole edge one Float32 epsilon below a texel boundary.
+      // Compute derivatives before the bounds check. A fixed slice
+      // coordinate has zero width and must keep its original value.
+      shaders.Fragment = beforeClipping(
+        shaders.Fragment,
+        `vec3 labelOffset = sign(fwidth((WCTCMatrix0 * vec4(vertexWCVSOutput.xyz, 1.0)).xyz)) * 1.1920929e-7;`
+      ).replace(
+        'vec4 tvalue = rawSampleTexture(fragWorldPos);',
+        `fragTexCoord += labelOffset;
+        vec4 tvalue = texture(volumeTexture[0], fragTexCoord);`
+      );
+    }
+  };
+
+  const setPropertyShaderParameters = publicAPI.setPropertyShaderParameters;
+  publicAPI.setPropertyShaderParameters = (cellBO, ren, actor) => {
+    setPropertyShaderParameters(cellBO, ren, actor);
+    const program = cellBO.getProgram();
+    setPixelCenterViewport(program, model._openGLRenderer);
+    if (program.isUniformUsed('nearestInputMask')) {
+      let nearest = 0;
+      for (let i = 0; i < model.currentValidInputs.length; i++) {
+        const property = actor.getProperty(
+          model.currentValidInputs[i].inputIndex
+        );
+        if (property?.getInterpolationType() === InterpolationType.NEAREST)
+          nearest |= 1 << i;
+      }
+      program.setUniformi('nearestInputMask', nearest);
+    }
+    if (program.isUniformUsed('slabValueOffset')) {
+      const shifts = [0, 0, 0, 0];
+      for (let c = 0; c < model.numberOfComponents; ++c) {
+        const multiple = model.multiTexturePerVolumeEnabled;
+        const info = model.scalarTextures[multiple ? c : 0].getVolumeInfo();
+        const i = multiple ? 0 : c;
+        shifts[c] = info.scale[i] ? info.offset[i] / info.scale[i] : 0;
+      }
+      program.setUniform4fv('slabValueOffset', shifts);
+    }
+  };
 
   const graphicsResourceReferenceCount = new Map();
 
@@ -125,9 +413,18 @@ function vtkStreamingOpenGLImageResliceMapper(publicAPI, model) {
     // A draw that samples storage that the browser still clears would block.
     if (model.scalarTextures?.some((texture) => texture?.isInitializing?.())) {
       actorsWaitingForStorage.set(actor, performance.now());
+    } else if (model.scalarTextureRefused) {
+      /**
+       * The GPU settings refused a full-resolution texture, so its slot holds
+       * a texture with no storage, which vtk.js cannot activate. Nothing
+       * draws, and the next render tries the upload again.
+       */
+      actorsWaitingForStorage.delete(actor);
     } else {
       actorsWaitingForStorage.delete(actor);
       publicAPI.renderPieceDraw(ren, actor);
+      /** Only a draw that ran settles a large allocation. */
+      noteTextureRendered(model.context, model.scalarTextures);
     }
 
     publicAPI.renderPieceFinish(ren, actor);
@@ -136,6 +433,15 @@ function vtkStreamingOpenGLImageResliceMapper(publicAPI, model) {
 
   publicAPI.getNeedToRebuildBufferObjects = (ren, actor) => {
     const useLabelOutline = model.labelOutlineProperties.length > 0;
+
+    /**
+     * A refused upload tries again on each render, also when the slot still
+     * holds an earlier texture, until the upload succeeds. A shape that ran
+     * out of GPU memory does not allocate again until its refusal ends.
+     */
+    if (model.scalarTextureRefused) {
+      return true;
+    }
 
     if (
       model.VBOBuildTime.getMTime() < publicAPI.getMTime() ||
@@ -178,6 +484,7 @@ function vtkStreamingOpenGLImageResliceMapper(publicAPI, model) {
     const actorProperties = actor.getProperties();
 
     takeBoundScalarTexture(model);
+    model.scalarTextureRefused = false;
     model.currentValidInputs.forEach(({ imageData }, component) => {
       if (!model.scalarTextures) {
         model.scalarTextures = [];
@@ -210,7 +517,12 @@ function vtkStreamingOpenGLImageResliceMapper(publicAPI, model) {
 
         let shouldReset = true;
 
-        if (previousTextureParameters?.dataType === dataType) {
+        /** A texture whose creation failed has no storage to update. */
+        const hasStorage =
+          typeof currentTexture.getHandle !== 'function' ||
+          Boolean(currentTexture.getHandle());
+
+        if (hasStorage && previousTextureParameters?.dataType === dataType) {
           if (
             previousTextureParameters?.width === dims[0] &&
             previousTextureParameters?.height === dims[1] &&
@@ -234,7 +546,7 @@ function vtkStreamingOpenGLImageResliceMapper(publicAPI, model) {
             numberOfComponents: numComps,
             dataType,
           });
-          currentTexture.create3DFromRaw({
+          const created = currentTexture.create3DFromRaw({
             width: dims[0],
             height: dims[1],
             depth: dims[2],
@@ -242,7 +554,16 @@ function vtkStreamingOpenGLImageResliceMapper(publicAPI, model) {
             dataType,
             data: null,
           });
-          currentTexture.update3DFromRaw();
+
+          /**
+           * A refused texture has no storage, which vtk.js cannot activate,
+           * so nothing draws and the next render tries again.
+           */
+          if (created === false) {
+            model.scalarTextureRefused = true;
+          } else {
+            currentTexture.update3DFromRaw();
+          }
         } else {
           currentTexture.deactivate?.();
           currentTexture.update3DFromRaw();
@@ -269,23 +590,17 @@ function vtkStreamingOpenGLImageResliceMapper(publicAPI, model) {
         !tex?.oglObject?.getHandle() || tex?.hash !== scalarsHash;
 
       if (reBuildTex && !hasUpdatedExtents) {
-        const newScalarTexture = newFloatSafeTexture();
-
-        newScalarTexture.setOpenGLRenderWindow(model._openGLRenderWindow);
-        // This path builds the texture from the scalars of `imageData`, which
-        // are the full-resolution voxels, so the dimensions must be the ones of
-        // `imageData`. Only the streaming path below reads a reduced grid.
-        const dims = imageData.getDimensions();
-        newScalarTexture.setOglNorm16Ext(
-          model.context.getExtension('EXT_texture_norm16')
+        const newScalarTexture = uploadFullResolutionTexture(
+          model,
+          imageData,
+          scalars
         );
-        newScalarTexture.resetFormatAndType();
-        newScalarTexture.create3DFilterableFromDataArray({
-          width: dims[0],
-          height: dims[1],
-          depth: dims[2],
-          dataArray: scalars,
-        });
+
+        if (!newScalarTexture) {
+          model.scalarTextureRefused = true;
+          return;
+        }
+
         model._openGLRenderWindow.setGraphicsResourceForObject(
           scalars,
           newScalarTexture,
@@ -535,14 +850,15 @@ function vtkStreamingOpenGLImageResliceMapper(publicAPI, model) {
         values: model.resliceGeom.getPoints().getData(),
       });
       points.setName('points');
-      const cells = vtkDataArray.newInstance({
-        numberOfComponents: 1,
+      const cells = vtkCellArray.newInstance({
         values: model.resliceGeom.getPolys().getData(),
       });
 
       const options = {
         points,
         cellOffset: 0,
+        // The vtk.js 38 mapper draws triangles with drawArrays, not an index buffer.
+        forceFlatten: true,
       };
 
       if (model.renderable.getSlabThickness() > 0.0) {
@@ -582,6 +898,7 @@ export function extend(publicAPI, model, initialValues = {}) {
   model._scalarTexturesCore = [];
 
   vtkStreamingOpenGLImageResliceMapper(publicAPI, model);
+  installPlanarCropShader(publicAPI, model);
 }
 
 export const newInstance = macro.newInstance(

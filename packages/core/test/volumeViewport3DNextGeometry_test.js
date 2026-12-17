@@ -78,13 +78,12 @@ async function showVolume(next) {
   });
 
   await volumeLoader.createAndCacheVolume(volumeId, { imageIds: [] });
-  utilities.genericViewportDisplaySetMetadataProvider.add('next3DVolume', {
+  cornerstone3D.displaySetRegistry.add('next3DVolume', {
     imageIds: cache.getVolume(volumeId).imageIds,
     volumeId,
   });
   await next.setDisplaySets({
     displaySetId: 'next3DVolume',
-    options: { renderMode: 'vtkVolume3d' },
   });
 }
 
@@ -174,7 +173,7 @@ describe('Direct next 3D viewport, a geometry display set -- ', () => {
   });
 
   afterEach(function () {
-    utilities.genericViewportDisplaySetMetadataProvider.clear();
+    cornerstone3D.displaySetRegistry.clear();
     removeCachedGeometry('surface1');
     testUtils.cleanupTestEnvironment({
       renderingEngineId,
@@ -182,12 +181,12 @@ describe('Direct next 3D viewport, a geometry display set -- ', () => {
     });
   });
 
-  it('mounts a surface with addDisplaySet and takes it out of the scene with removeData', async function () {
+  it('mounts a surface with addDisplaySet and takes it out of the scene with removeDisplaySet', async function () {
     const next = createNextViewport(renderingEngine);
 
     await showVolume(next);
     createSurfaceGeometry('surface1', [0, 0, 0], [30, 20, 10]);
-    await next.addDisplaySet('surface1', { renderMode: 'vtkGeometry3d' });
+    await next.addDisplaySet('surface1');
 
     const entry = geometryEntryOf(next, 'surface1');
 
@@ -203,12 +202,12 @@ describe('Direct next 3D viewport, a geometry display set -- ', () => {
     expect(entry.actor.getBounds()).toEqual([0, 30, 0, 20, 0, 10]);
     expect(entry.actor.getProperty().getColor()).toEqual([1, 0, 0]);
 
-    next.removeData('surface1');
+    next.removeDisplaySet('surface1');
 
     expect(geometryEntryOf(next, 'surface1')).toBeUndefined();
     expect(next.getActors().length).toBe(1);
     expect(next.getRenderer().getActors()).not.toContain(entry.actor);
-    expect(next.getDisplaySetPresentation('surface1')).toBeUndefined();
+    expect(next.getDisplaySetAppearance('surface1')).toBeUndefined();
   });
 
   it('gives the actor entry the representation UID of the reference of the registered display set', async function () {
@@ -216,7 +215,7 @@ describe('Direct next 3D viewport, a geometry display set -- ', () => {
 
     await showVolume(next);
     createSurfaceGeometry('surface1', [0, 0, 0], [30, 20, 10]);
-    utilities.genericViewportDisplaySetMetadataProvider.add('surface1', {
+    cornerstone3D.displaySetRegistry.add('surface1', {
       imageIds: [],
       geometryId: 'surface1',
       reference: {
@@ -238,7 +237,7 @@ describe('Direct next 3D viewport, a geometry display set -- ', () => {
 
     await showVolume(next);
     createSurfaceGeometry('surface1', [0, 0, 0], [30, 20, 10]);
-    utilities.genericViewportDisplaySetMetadataProvider.add('surfaceSet1', {
+    cornerstone3D.displaySetRegistry.add('surfaceSet1', {
       geometryId: 'surface1',
       reference: {
         kind: 'segmentation',
@@ -260,8 +259,8 @@ describe('Direct next 3D viewport, a geometry display set -- ', () => {
 
     await showVolume(next);
     createSurfaceGeometry('surface1', [0, 0, 0], [30, 20, 10]);
-    next.setDisplaySetPresentation('surface1', { color: [0, 0, 255] });
-    await next.addDisplaySet('surface1', { renderMode: 'vtkGeometry3d' });
+    next.setDisplaySetAppearance('surface1', { color: [0, 0, 255] });
+    await next.addDisplaySet('surface1');
 
     const { actor } = geometryEntryOf(next, 'surface1');
 
@@ -269,7 +268,7 @@ describe('Direct next 3D viewport, a geometry display set -- ', () => {
     expect(actor.getVisibility()).toBe(true);
     expect(actor.getProperty().getOpacity()).toBe(1);
 
-    next.setDisplaySetPresentation('surface1', {
+    next.setDisplaySetAppearance('surface1', {
       color: [0, 255, 0],
       opacity: 0.5,
       visible: false,
@@ -278,13 +277,13 @@ describe('Direct next 3D viewport, a geometry display set -- ', () => {
     expect(actor.getProperty().getColor()).toEqual([0, 1, 0]);
     expect(actor.getProperty().getOpacity()).toBe(0.5);
     expect(actor.getVisibility()).toBe(false);
-    expect(next.getDisplaySetPresentation('surface1')).toEqual({
+    expect(next.getDisplaySetAppearance('surface1')).toEqual({
       color: [0, 255, 0],
       opacity: 0.5,
       visible: false,
     });
 
-    next.setDisplaySetPresentation('surface1', { visible: true });
+    next.setDisplaySetAppearance('surface1', { visible: true });
 
     expect(actor.getVisibility()).toBe(true);
     expect(actor.getProperty().getColor()).toEqual([0, 1, 0]);
@@ -301,7 +300,7 @@ describe('Direct next 3D viewport, a geometry display set -- ', () => {
       [30, 20, 10]
     ).data;
 
-    await next.addDisplaySet('surface1', { renderMode: 'vtkGeometry3d' });
+    await next.addDisplaySet('surface1');
 
     const { actor, uid } = geometryEntryOf(next, 'surface1');
     const polyData = actor.getMapper().getInputData();
@@ -334,7 +333,7 @@ describe('Direct next 3D viewport, a geometry display set -- ', () => {
       [30, 20, 10]
     ).data;
 
-    await next.addDisplaySet('surface1', { renderMode: 'vtkGeometry3d' });
+    await next.addDisplaySet('surface1');
 
     const { actor, uid } = geometryEntryOf(next, 'surface1');
     const { points, polys } = surface;
@@ -368,7 +367,7 @@ describe('Direct next 3D viewport, a geometry display set -- ', () => {
       [200, 150, 120]
     ).data;
 
-    await next.addDisplaySet('surface1', { renderMode: 'vtkGeometry3d' });
+    await next.addDisplaySet('surface1');
 
     const { actor } = geometryEntryOf(next, 'surface1');
 
@@ -394,7 +393,7 @@ describe('Direct next 3D viewport, a geometry display set -- ', () => {
     const max = [150, 60, 300];
 
     createSurfaceGeometry('surface1', min, max);
-    await next.addDisplaySet('surface1', { renderMode: 'vtkGeometry3d' });
+    await next.addDisplaySet('surface1');
 
     const { viewUp, focalPoint, position } = LEGACY_ACTOR_ONLY_CAMERA;
 
@@ -409,7 +408,7 @@ describe('Direct next 3D viewport, a geometry display set -- ', () => {
     expectPointsClose(nextCamera.focalPoint, legacyCamera.focalPoint);
     expectPointsClose(nextCamera.focalPoint, [50, 35, 150]);
     expectBoxInsideCanvas(next, min, max);
-    expect(viewportProjection.getPresentation(next).zoom).toBeCloseTo(1, 6);
+    expect(viewportProjection.getFraming(next).zoom).toBeCloseTo(1, 6);
   });
 
   it('keeps the fit of the volume for a surface inside the volume, as the legacy viewport', async function () {
@@ -417,7 +416,7 @@ describe('Direct next 3D viewport, a geometry display set -- ', () => {
 
     await showVolume(next);
     createSurfaceGeometry('surface1', [2, 2, 2], [20, 15, 10]);
-    await next.addDisplaySet('surface1', { renderMode: 'vtkGeometry3d' });
+    await next.addDisplaySet('surface1');
     next.resetViewState();
 
     const nextCamera = next.getViewState();
@@ -438,7 +437,7 @@ describe('Direct next 3D viewport, a geometry display set -- ', () => {
     const volumeFit = next.getViewState();
 
     createSurfaceGeometry('surface1', min, max);
-    await next.addDisplaySet('surface1', { renderMode: 'vtkGeometry3d' });
+    await next.addDisplaySet('surface1');
     next.resetViewState();
 
     expectBoxInsideCanvas(next, min, max);
@@ -446,10 +445,10 @@ describe('Direct next 3D viewport, a geometry display set -- ', () => {
     expect(next.getViewState().parallelScale).toBeGreaterThan(
       volumeFit.parallelScale
     );
-    expect(viewportProjection.getPresentation(next).zoom).toBeCloseTo(1, 6);
-    expectPointsClose(viewportProjection.getPresentation(next).pan, [0, 0]);
+    expect(viewportProjection.getFraming(next).zoom).toBeCloseTo(1, 6);
+    expectPointsClose(viewportProjection.getFraming(next).pan, [0, 0]);
 
-    next.setDisplaySetPresentation('surface1', { visible: false });
+    next.setDisplaySetAppearance('surface1', { visible: false });
     next.resetViewState();
 
     expect(next.getViewState().parallelScale).toBeCloseTo(

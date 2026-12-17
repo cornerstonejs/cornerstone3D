@@ -20,8 +20,8 @@ import {
   isLabelmapActorEntry,
   maybeAttachFidelityIndicator,
 } from '../src/RenderingEngine/helpers/fidelityIndicator';
-import VolumeViewport3DNext from '../src/RenderingEngine/GenericViewport/Volume3D/viewport3D';
-import GenericViewport from '../src/RenderingEngine/GenericViewport/GenericViewport';
+import VolumeViewport3DNext from '../src/RenderingEngine/Viewports/Volume3D/viewport3D';
+import BaseViewport from '../src/RenderingEngine/Viewports/BaseViewport';
 import { fidelityLinesFromBindings } from '../src/RenderingEngine/helpers/fidelityIndicator/collectFidelityLines';
 
 function viewportStub({
@@ -179,6 +179,28 @@ describe('fidelityIndicator attach gates', () => {
 
       detachFidelityIndicator(viewport);
       expect(viewport.element.querySelector('.fi-root')).toBeNull();
+    });
+
+    it('does not focus the viewport or start a draw from its fidelity label', () => {
+      const viewport = viewportStub({ type: ViewportType.PLANAR });
+      maybeAttachFidelityIndicator(viewport);
+      const root = viewport.element.querySelector('.fi-root');
+      const draw = jest.fn();
+      viewport.element.addEventListener('mousedown', draw);
+      const press = new MouseEvent('mousedown', {
+        bubbles: true,
+        cancelable: true,
+      });
+      root.dispatchEvent(press);
+      expect(press.defaultPrevented).toBe(true);
+      expect(draw).not.toHaveBeenCalled();
+      const wheel = new WheelEvent('wheel', {
+        bubbles: true,
+        cancelable: true,
+      });
+      root.dispatchEvent(wheel);
+      expect(wheel.defaultPrevented).toBe(false);
+      detachFidelityIndicator(viewport);
     });
 
     it('restores inline position after detach', () => {
@@ -392,7 +414,7 @@ describe('fidelityIndicator attach gates', () => {
       getFrameOfReferenceUID: () => '1.2.3',
     };
 
-    class FidelityTestViewport extends GenericViewport {
+    class FidelityTestViewport extends BaseViewport {
       constructor(element, ...renderings) {
         super({ id: 'gvp-1', element });
         this.type = ViewportType.PLANAR;
@@ -409,7 +431,7 @@ describe('fidelityIndicator attach gates', () => {
                 rendering: renderings.shift(),
                 removeData: () => {},
                 applyViewState: () => {},
-                updateDataPresentation: () => {},
+                updateAppearance: () => {},
                 getFrameOfReferenceUID: () => '1.2.3',
               }),
             }),
@@ -436,7 +458,7 @@ describe('fidelityIndicator attach gates', () => {
         return viewState;
       }
 
-      notifyDataPresentationModified() {}
+      notifyAppearanceModified() {}
     }
 
     beforeEach(() => {
@@ -459,7 +481,7 @@ describe('fidelityIndicator attach gates', () => {
 
     it('attaches at enable and shows a lossy view that mounts later', async () => {
       const rendering = {
-        renderMode: 'vtkVolumeSlice',
+        renderMode: 'vtkGpuVolumeSlice',
         voxelQuality: quality(
           { ...fullGrid, spacing: [2, 2, 1] },
           VoxelReductions.Decimation
@@ -478,7 +500,7 @@ describe('fidelityIndicator attach gates', () => {
       expect(root).not.toBeNull();
       expect(root.dataset.state).toBeUndefined();
 
-      await viewport.addDisplaySet('ds-1', { renderMode: 'vtkVolumeSlice' });
+      await viewport.addDisplaySet('ds-1', { renderMode: 'vtkGpuVolumeSlice' });
       render(viewport);
 
       expect(root.dataset.state).toBe('lossy');
@@ -487,7 +509,7 @@ describe('fidelityIndicator attach gates', () => {
 
     it('refreshes a stale record before it reads the fidelity', async () => {
       const rendering = {
-        renderMode: 'vtkVolumeSlice',
+        renderMode: 'vtkGpuVolumeSlice',
         voxelQuality: quality(fullGrid, VoxelReductions.None),
         fullGrid,
         sampleDistanceLod: 1,
@@ -505,21 +527,21 @@ describe('fidelityIndicator attach gates', () => {
         document.createElement('div'),
         rendering
       );
-      await viewport.addDisplaySet('ds-1', { renderMode: 'vtkVolumeSlice' });
+      await viewport.addDisplaySet('ds-1', { renderMode: 'vtkGpuVolumeSlice' });
 
       expect(viewport.getFidelityState().lossy).toBe(true);
     });
 
     it('ignores a segmentation overlay that the render path excludes', async () => {
       const source = {
-        renderMode: 'vtkVolumeSlice',
+        renderMode: 'vtkGpuVolumeSlice',
         voxelQuality: quality(fullGrid, VoxelReductions.None),
         fullGrid,
         sampleDistanceLod: 1,
       };
       // A decimated labelmap: lossy if it counted.
       const labelmap = {
-        renderMode: 'vtkVolumeSlice',
+        renderMode: 'vtkGpuVolumeSlice',
         voxelQuality: quality(
           { ...fullGrid, spacing: [2, 2, 2] },
           VoxelReductions.Decimation
@@ -534,9 +556,9 @@ describe('fidelityIndicator attach gates', () => {
         labelmap
       );
 
-      await viewport.addDisplaySet('ds-1', { renderMode: 'vtkVolumeSlice' });
+      await viewport.addDisplaySet('ds-1', { renderMode: 'vtkGpuVolumeSlice' });
       await viewport.addDisplaySet('seg-1', {
-        renderMode: 'vtkVolumeSlice',
+        renderMode: 'vtkGpuVolumeSlice',
         role: 'overlay',
       });
 
@@ -547,7 +569,7 @@ describe('fidelityIndicator attach gates', () => {
 
     it('reports a reduced to full texture upgrade once, then shows nothing', async () => {
       const rendering = {
-        renderMode: 'vtkVolumeSlice',
+        renderMode: 'vtkGpuVolumeSlice',
         // A box average of 4 mm under 2 mm pixels.
         voxelQuality: quality({ ...fullGrid, spacing: [4, 4, 1] }),
         fullGrid,
@@ -563,7 +585,7 @@ describe('fidelityIndicator attach gates', () => {
         (evt) => events.push(evt.detail.state)
       );
       maybeAttachFidelityIndicator(viewport);
-      await viewport.addDisplaySet('ds-1', { renderMode: 'vtkVolumeSlice' });
+      await viewport.addDisplaySet('ds-1', { renderMode: 'vtkGpuVolumeSlice' });
       const root = viewport.element.querySelector('.fi-root');
 
       render(viewport);

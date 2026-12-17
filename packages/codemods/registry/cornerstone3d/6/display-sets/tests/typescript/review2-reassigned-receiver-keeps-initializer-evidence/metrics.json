@@ -31,6 +31,14 @@
         "rule": "setStack"
       },
       "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "38",
+        "rule": "setStack: supply one stable ID per logical display set for reuse. The application that calls add must call displaySetRegistry.remove(displaySetId) after the last consumer releases a successful mount. A fresh ID is generated here to prevent collisions"
+      },
+      "count": 1
     }
   ]
 }

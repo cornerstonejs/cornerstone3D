@@ -4,6 +4,8 @@ import eventTarget from '../eventTarget';
 import uuidv4 from '../utilities/uuidv4';
 import triggerEvent from '../utilities/triggerEvent';
 import { coreLog } from '../utilities/logger';
+import whenIdle from '../utilities/whenIdle';
+import { runNorm16LinearProbe } from './vtkClasses/norm16ExtensionGate';
 import viewportTypeUsesCustomRenderingPipeline, {
   viewportUsesCustomRenderingPipeline,
 } from './helpers/viewportTypeUsesCustomRenderingPipeline';
@@ -23,7 +25,6 @@ import {
   getViewportClassForInput,
   throwIfRemovedViewportType,
 } from './helpers/viewportTypeToViewportClass';
-import ViewportStatus from '../enums/ViewportStatus';
 
 import type * as EventTypes from '../types/EventTypes';
 import type {
@@ -42,6 +43,7 @@ import {
   maybeAttachFidelityIndicator,
 } from './helpers/fidelityIndicator';
 import { convertColorArrayToRgbString } from '../utilities/convertColorArrayToRgbString';
+import { unregisterVolume3DTargetFps } from './helpers/volume3DTargetFps';
 
 // Rendering engines seem to not like rendering things less than 2 pixels per side
 export const VIEWPORT_MIN_SIZE = 2;
@@ -65,6 +67,12 @@ abstract class BaseRenderingEngine {
   public offScreenCanvasContainer: OffscreenCanvasContainer;
   protected _viewports: Map<string, EngineViewport>;
   protected _needsRender = new Set<string>();
+  /** The tasks that run at the start of the next frame (`runBeforeNextRender`). */
+  protected _beforeRenderTasks = new Set<() => void>();
+  /** The tasks that run after each frame that drew (`registerAfterRenderTask`). */
+  protected _afterRenderTasks = new Set<
+    (renderedViewportIds: ReadonlyArray<string>) => void
+  >();
   protected _animationFrameSet = false;
   protected _animationFrameHandle: number | null = null;
   /**
@@ -72,6 +80,30 @@ abstract class BaseRenderingEngine {
    * WebGL context when it is made, and the planar viewports draw on the CPU.
    */
   protected useCPURendering: boolean;
+
+  /**
+   * Renders every viewport when a wait for WebGL ends, so the textures and the
+   * contexts that waited are created, and the images catch up with the data
+   * that loaded during the wait.
+   *
+   * A read of the wait during a render can find its end, for example in a tab
+   * whose timer ran late, and the frame flag is still set then, so a render
+   * would get no frame. The render runs once the current task ends.
+   */
+  private _onWebGLAvailabilityChanged = (event: Event): void => {
+    const { blocked } =
+      (event as CustomEvent<{ blocked: boolean }>).detail ?? {};
+
+    if (blocked || this.hasBeenDestroyed) {
+      return;
+    }
+
+    queueMicrotask(() => {
+      if (!this.hasBeenDestroyed) {
+        this.render();
+      }
+    });
+  };
 
   /**
    * @param uid - Unique identifier for RenderingEngine
@@ -90,6 +122,18 @@ abstract class BaseRenderingEngine {
 
     this._viewports = new Map();
     this.hasBeenDestroyed = false;
+    eventTarget.addEventListener(
+      Events.WEBGL_AVAILABILITY_CHANGED,
+      this._onWebGLAvailabilityChanged
+    );
+
+    if (!this.useCPURendering) {
+      whenIdle(() => {
+        if (!this.hasBeenDestroyed) {
+          runNorm16LinearProbe();
+        }
+      });
+    }
 
     const config = getConfiguration();
 
@@ -152,7 +196,7 @@ abstract class BaseRenderingEngine {
     // 2.b) Retrieving the list of viewports for calculation of the new size for
     // offScreen canvas.
 
-    // Route based on the viewport's declared pipeline. Some Generic viewports still
+    // Route based on the viewport's declared pipeline. Some viewports still
     // need VTK backing even when global CPU rendering is enabled.
     if (!viewportUsesCustomRenderingPipeline) {
       this.enableVTKjsDrivenViewport(viewportInput);
@@ -199,6 +243,7 @@ abstract class BaseRenderingEngine {
     }
 
     // 3. Reset the viewport to remove attributes, and reset the canvas
+    // (also unregisters Target FPS state via _resetViewport)
     this._resetViewport(viewport);
 
     // 4. Remove the related renderer from the offScreenMultiRenderWindow
@@ -395,6 +440,49 @@ abstract class BaseRenderingEngine {
   }
 
   /**
+   * Runs a task at the start of the next frame of this engine, before the
+   * engine draws the viewports flagged for that frame. A viewport that the
+   * task flags (`renderViewport`) draws in that same frame, not in the
+   * frame after it, as it would from an animation frame of its own. A task
+   * that throws is logged and the frame goes on.
+   *
+   * @internal
+   * @param task - What to run
+   * @returns A function that drops the task when it has not run yet
+   */
+  public runBeforeNextRender(task: () => void): () => void {
+    this._beforeRenderTasks.add(task);
+    this._render();
+
+    return () => {
+      this._beforeRenderTasks.delete(task);
+    };
+  }
+
+  /**
+   * Registers a task that runs after each frame of this engine that drew
+   * viewports, with the ids of the viewports that the frame drew. It runs
+   * synchronously in the animation frame of the draw, right after the
+   * `IMAGE_RENDERED` events of that frame and before the frame returns, so
+   * what it draws over a viewport shows in the same frame as the pixels of
+   * the viewport. It is the counterpart of the tasks that run before a
+   * frame. A task runs at every such frame until the returned function
+   * removes it; a task that throws is logged and the frame goes on.
+   *
+   * @param task - What to run, with the ids of the viewports that the frame drew
+   * @returns A function that removes the task
+   */
+  public registerAfterRenderTask(
+    task: (renderedViewportIds: ReadonlyArray<string>) => void
+  ): () => void {
+    this._afterRenderTasks.add(task);
+
+    return () => {
+      this._afterRenderTasks.delete(task);
+    };
+  }
+
+  /**
    * destroy the rendering engine. It will remove all the viewports and,
    * if the rendering engine is using the GPU, it will also destroy the GPU
    * resources.
@@ -429,6 +517,11 @@ abstract class BaseRenderingEngine {
     }
 
     renderingEngineCache.delete(this.id);
+    this._afterRenderTasks.clear();
+    eventTarget.removeEventListener(
+      Events.WEBGL_AVAILABILITY_CHANGED,
+      this._onWebGLAvailabilityChanged
+    );
 
     this.hasBeenDestroyed = true;
   }
@@ -681,6 +774,57 @@ abstract class BaseRenderingEngine {
   }
 
   /**
+   * Runs the tasks of `runBeforeNextRender`, each once, in the order they
+   * came. A task that one of them adds runs in the next frame.
+   */
+  protected _runBeforeRenderTasks(): void {
+    if (!this._beforeRenderTasks.size) {
+      return;
+    }
+
+    const tasks = [...this._beforeRenderTasks];
+
+    this._beforeRenderTasks.clear();
+    tasks.forEach((task) => {
+      try {
+        task();
+      } catch (error) {
+        log.error('A task before the render of a frame failed', error);
+      }
+    });
+  }
+
+  /**
+   * Runs the tasks of `registerAfterRenderTask` with the ids of the
+   * viewports that a frame drew, in the order they were registered. A frame
+   * that drew no viewport runs none. A task that an earlier task removes does
+   * not run; a task that one of them registers runs from the next frame.
+   */
+  protected _runAfterRenderTasks(
+    viewports: ReadonlyArray<{ id: string }>
+  ): void {
+    if (!this._afterRenderTasks.size || !viewports.length) {
+      return;
+    }
+
+    const renderedViewportIds = Object.freeze(
+      viewports.map((viewport) => viewport.id)
+    );
+
+    [...this._afterRenderTasks].forEach((task) => {
+      if (!this._afterRenderTasks.has(task)) {
+        return;
+      }
+
+      try {
+        task(renderedViewportIds);
+      } catch (error) {
+        log.error('A task after the render of a frame failed', error);
+      }
+    });
+  }
+
+  /**
    * Takes the viewports that hold their renders out of the frame that is
    * about to be drawn. A next viewport holds its renders while it swaps the
    * render paths of its layers, so that no frame shows a viewport that is
@@ -703,9 +847,7 @@ abstract class BaseRenderingEngine {
     viewportIds.forEach((viewportId) => {
       this._needsRender.add(viewportId);
       const viewport = this._viewports.get(viewportId);
-      if (viewport) {
-        viewport.viewportStatus = ViewportStatus.NEEDS_RENDER;
-      }
+      viewport?.setNeedsRender();
     });
 
     // Render any flagged viewports
@@ -718,7 +860,10 @@ abstract class BaseRenderingEngine {
   private _render() {
     // If we have viewports that need rendering and we have not already
     // set the RAF callback to run on the next frame.
-    if (this._needsRender.size > 0 && !this._animationFrameSet) {
+    if (
+      (this._needsRender.size > 0 || this._beforeRenderTasks.size > 0) &&
+      !this._animationFrameSet
+    ) {
       this._animationFrameHandle = window.requestAnimationFrame(
         this._renderFlaggedViewports
       );
@@ -726,6 +871,17 @@ abstract class BaseRenderingEngine {
       // Set the flag that we have already set up the next RAF call.
       this._animationFrameSet = true;
     }
+  }
+
+  /**
+   * Releases what the engine holds for a viewport that goes, by a removal or by
+   * a reset of the layout: for example its renderer and its GPU memory
+   * entries. The base engine holds nothing for a viewport.
+   *
+   * @param _viewport - the viewport that goes
+   */
+  protected _releaseViewportResources(_viewport: IViewport): void {
+    return;
   }
 
   /**
@@ -738,6 +894,9 @@ abstract class BaseRenderingEngine {
     const renderingEngineId = this.id;
 
     const { element, canvas, id: viewportId } = viewport;
+
+    // Restore full quality if the viewport is removed during a drag.
+    unregisterVolume3DTargetFps(viewport);
 
     const eventDetail: EventTypes.ElementDisabledEventDetail = {
       element,
@@ -761,6 +920,7 @@ abstract class BaseRenderingEngine {
     element.removeAttribute('data-viewport-uid');
     element.removeAttribute('data-rendering-engine-uid');
     restoreElementTouchAction(element);
+    this._releaseViewportResources(viewport);
 
     // clear drawing
     const context = canvas.getContext('2d');
@@ -771,6 +931,7 @@ abstract class BaseRenderingEngine {
     window.cancelAnimationFrame(this._animationFrameHandle);
 
     this._needsRender.clear();
+    this._beforeRenderTasks.clear();
     this._animationFrameSet = false;
     this._animationFrameHandle = null;
   }

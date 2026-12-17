@@ -1,0 +1,340 @@
+// Compiled against the built packages with strictNullChecks on.
+import {
+  display,
+  context,
+  collections,
+  batch,
+  setReadOnly,
+  annotation,
+  segmentation,
+  Enums,
+  type Types,
+} from '@cornerstonejs/tools';
+import * as polySeg from '@cornerstonejs/polymorphic-segmentation';
+import { adaptersRT } from '@cornerstonejs/adapters';
+import { interpolate } from '@cornerstonejs/labelmap-interpolation';
+import {
+  metaData,
+  type Types as Core,
+  cornerstoneStreamingImageVolumeLoader,
+  cornerstoneStreamingDynamicImageVolumeLoader,
+  volumeLoader,
+} from '@cornerstonejs/core';
+
+volumeLoader.registerVolumeLoader(
+  'study3d',
+  cornerstoneStreamingImageVolumeLoader
+);
+volumeLoader.registerVolumeLoader(
+  'study4d',
+  cornerstoneStreamingDynamicImageVolumeLoader
+);
+// Apps also keep custom and built-in loaders in a single registry.
+type RegisteredLoader = Parameters<typeof volumeLoader.registerVolumeLoader>[1];
+declare const customVolumeLoader: Core.VolumeLoaderFn;
+const loaders: RegisteredLoader[] = [
+  customVolumeLoader,
+  cornerstoneStreamingImageVolumeLoader,
+  cornerstoneStreamingDynamicImageVolumeLoader,
+];
+loaders.forEach((loader, i) =>
+  volumeLoader.registerVolumeLoader(`study${i}`, loader)
+);
+declare const openLocalVolume: (id: string) => Promise<Core.IImageVolume>;
+volumeLoader.registerVolumeLoader('local', (id, options) => ({
+  promise: openLocalVolume(String(options?.id ?? id)),
+}));
+// @ts-expect-error Registration does not make imageIds optional.
+cornerstoneStreamingImageVolumeLoader('study3d:a');
+// @ts-expect-error A dynamic stream also requires imageIds.
+cornerstoneStreamingDynamicImageVolumeLoader('study4d:b', {});
+const invalidVolumeLoader = () => ({ promise: Promise.resolve('invalid') });
+// @ts-expect-error A loader must return a volume promise.
+volumeLoader.registerVolumeLoader('invalid', invalidVolumeLoader);
+
+type Fallback = Parameters<typeof volumeLoader.registerUnknownVolumeLoader>[0];
+const fallbacks: Fallback[] = loaders;
+const previous = volumeLoader.registerUnknownVolumeLoader(
+  cornerstoneStreamingDynamicImageVolumeLoader
+);
+volumeLoader.registerUnknownVolumeLoader(cornerstoneStreamingImageVolumeLoader);
+volumeLoader.registerUnknownVolumeLoader((id, options) => ({
+  promise: openLocalVolume(String(options?.id ?? id)),
+}));
+fallbacks.forEach((loader) => volumeLoader.registerUnknownVolumeLoader(loader));
+if (previous) {
+  volumeLoader.registerUnknownVolumeLoader(previous);
+  previous('study:a', { imageIds: ['image:1'] });
+  // @ts-expect-error The previous fallback might be a streaming loader.
+  previous('study:a');
+  // @ts-expect-error A streaming loader needs image IDs.
+  previous('study:a', {});
+}
+// @ts-expect-error Fallbacks must return a volume promise too.
+volumeLoader.registerUnknownVolumeLoader(invalidVolumeLoader);
+
+declare const viewport: Core.IViewport;
+// @ts-expect-error A cutting viewport is required.
+polySeg.computeContourCuts('mask');
+// @ts-expect-error No 5.x name can silently skip storage.
+polySeg.computeContourData('mask', { viewport });
+// @ts-expect-error Use createContourAnnotations and explicitly save the records.
+polySeg.createAndAddContourSegmentationsFromClippedSurfaces(
+  new Map(),
+  viewport,
+  'target'
+);
+// @ts-expect-error No alias for the intermediate branch signature.
+polySeg.createContoursFromClippedSurfaces(new Map(), viewport, 'target');
+declare const record: Types.Annotation;
+declare const mask: Types.Segmentation;
+const { generateRTSSFromRepresentation, generateRTSSFromAnnotations } =
+  adaptersRT.Cornerstone3D.RTSS;
+generateRTSSFromAnnotations([record]);
+generateRTSSFromAnnotations([record], { segmentation: mask });
+// @ts-expect-error Annotations come first. The segmentation is an option.
+generateRTSSFromAnnotations(mask, [record]);
+generateRTSSFromRepresentation(mask, {
+  viewport,
+  metadataProvider: { get: metaData.get },
+  Manufacturer: 'Viewer',
+});
+// @ts-expect-error A viewport ID alone is ambiguous between engines.
+generateRTSSFromRepresentation(mask, { viewport: 'left' });
+declare const imported:
+  | Types.ToolSpecificAnnotationTypes.SegmentBidirectionalAnnotation
+  | Types.ToolSpecificAnnotationTypes.RectangleROIStartEndThresholdAnnotation
+  | Types.ToolSpecificAnnotationTypes.CircleROIStartEndThresholdAnnotation
+  | Types.ToolSpecificAnnotationTypes.VideoRedactionAnnotation;
+// @ts-expect-error Annotations cannot retain a live viewport.
+imported.metadata.enabledElement;
+const group: number | undefined = imported.metadata.dimensionGroupNumber;
+const source: string | undefined = imported.metadata.displaySetId;
+const provider = (type: string, id: string) =>
+  type === 'dimensionGroup' && id === source ? group : undefined;
+metaData.addProvider(provider);
+metaData.removeProvider(provider);
+
+const view: Types.ViewportDisplay = context.forViewport(viewport);
+const unsubscribe = view.subscribe((event) => {
+  if (event.type === Enums.Events.SEGMENTATION_MODIFIED) view.list('segment');
+});
+unsubscribe();
+const segment = { segmentationId: 'ct', segmentIndex: 2 };
+const measure = { annotationUID: 'length' };
+view.configure({
+  collections: { r1: 'edit', r2: 'view' },
+  scope: { annotation: { displaySet: 'same', dimensionGroup: 'same' } },
+});
+const drawing = annotation
+  .get(measure.annotationUID)!
+  .display.forViewport(viewport);
+const organs = segmentation.get('ct')!;
+const local = organs.display.forViewport(viewport);
+const part = organs.segment(2)!.display.forViewport(viewport);
+drawing.setVisible(false);
+drawing.resetVisibility();
+annotation.setDefaultStyle({ color: 'yellow' });
+annotation.setDefaultStyle('Length', { color: 'orange' });
+segmentation.setDefaultStyle('Labelmap', { fillAlpha: 0.4 });
+part.setStyle({ color: [10, 20, 30] });
+part.resetStyle('color');
+local.resetRepresentation();
+view.configure({ scope: { segmentation: {} } });
+part.setStyle({ color: [22, 137, 141] });
+local.setRepresentation('Labelmap');
+view.setDefaultStyle('Labelmap', { fillAlpha: 0.5 });
+annotation.resetDefaultStyle('Length', 'lineDash');
+annotation.resetDefaultStyle('Length');
+annotation.resetDefaultStyle('*');
+// @ts-expect-error A reset must name a tool or the general annotation default.
+annotation.resetDefaultStyle();
+segmentation.resetDefaultStyle('Labelmap', 'fillAlpha');
+view.resetDefaultStyle({ toolName: 'Length' }, 'lineWidth');
+view.resetDefaultStyle('Labelmap', 'fillAlpha');
+view.resetDefaultStyle({ toolName: 'Angle' });
+view.resetDefaultStyle('Surface');
+// @ts-expect-error A drawing tool does not inherit labelmap opacity.
+annotation.resetDefaultStyle('Length', 'fillAlpha');
+// @ts-expect-error A surface cannot inherit labelmap opacity.
+segmentation.resetDefaultStyle('Surface', 'fillAlpha');
+// @ts-expect-error A labelmap cannot inherit contour dashes.
+view.resetDefaultStyle('Labelmap', 'outlineDash');
+// @ts-expect-error A drawing tool cannot inherit labelmap smoothing.
+view.resetDefaultStyle({ toolName: 'Length' }, 'smoothEdges');
+// @ts-expect-error Await work before collecting synchronous changes.
+batch(async () => drawing.setVisible(false));
+batch(
+  () => {
+    annotation.get(measure.annotationUID)?.lock();
+    segmentation
+      .get(segment.segmentationId)
+      ?.segment(segment.segmentIndex)
+      ?.lock();
+  },
+  { viewport }
+);
+setReadOnly({ collectionId: 'r2' }, true);
+const decision = view.check('paint', segment);
+if (!decision.allowed) console.info(decision.reason);
+for (const row of view.list('segmentation'))
+  segmentation.state.getSegmentation(row.target.segmentationId);
+for (const row of view.list('segment'))
+  segmentation
+    .get(row.target.segmentationId)
+    ?.segment(row.target.segmentIndex)
+    ?.display.forViewport(viewport)
+    .getColor();
+for (const row of display.list('contour'))
+  annotation.state.getAnnotation(row.target.annotationUID);
+segmentation.addSegmentations([
+  {
+    segmentationId: 'ct',
+    activeSegmentIndex: 2,
+    segments: { 2: { label: 'Lesion' } },
+    representation: {
+      type: Enums.SegmentationRepresentations.Labelmap,
+      data: { imageIds: [] },
+    },
+  },
+]);
+const id = annotation.state.addAnnotation(record, { viewport });
+if (id) annotation.get(id)?.display.setVisible(true);
+const snapshot = annotation.state.save({ collectionId: 'r1' });
+annotation.state.restore(snapshot);
+segmentation.editSegmentMask(segment, ({ mask }) => mask, {
+  viewport,
+  preview: true,
+});
+interpolate({ ...segment, viewport, preview: true });
+
+// @ts-expect-error Access changes go through live lock methods.
+drawing.setStyle({ locked: true });
+// @ts-expect-error Use setVisible() for the eye.
+drawing.setStyle({ visibility: false });
+// @ts-expect-error Use the viewport or both ID components.
+context.forViewport('v');
+// @ts-expect-error A draft needs an originating pane.
+segmentation.editSegmentMask(segment, ({ mask }) => mask, { preview: true });
+// @ts-expect-error One identifier per kind.
+display.inspect({ ...measure, ...segment });
+// @ts-expect-error Item controls are available through the live object.
+view.setVisible(measure, false);
+// @ts-expect-error There is a single public lookup for viewport controls.
+display.forViewport(viewport);
+// @ts-expect-error Only a whole segmentation owns the representation.
+part.setRepresentation('Contour');
+// @ts-expect-error A measurement cannot be a paint target.
+view.check('paint', measure);
+// @ts-expect-error An edit needs an explicit target.
+view.check('edit');
+// @ts-expect-error Nothing may be selected.
+view.activeSegmentationId.toUpperCase();
+// @ts-expect-error Drawing may be ambiguous.
+view.drawTo.toUpperCase();
+// @ts-expect-error A removed measurement has no inspection.
+view.inspect(measure).visible;
+// @ts-expect-error A removed segment has no inspection.
+display.inspect(segment).locked;
+// @ts-expect-error There may be no finding with this UID.
+annotation.state.getAnnotation('missing').metadata;
+// @ts-expect-error A rejected import has no ID.
+annotation.state.addAnnotation(record).toUpperCase();
+// @ts-expect-error Only public annotation commands can change stored data.
+import { storeAnnotation } from '@cornerstonejs/tools/annotation/annotationIndex';
+// @ts-expect-error Unchecked internal commands must stay private.
+import { insertSegment } from '@cornerstonejs/tools/segmentation/addSegment';
+
+// @ts-expect-error A drawing has no labelmap opacity.
+drawing.setStyle({ fillAlpha: 0.4 });
+// @ts-expect-error A representation cannot use a different renderer's style.
+view.setDefaultStyle('Surface', { fillAlpha: 0.4 });
+// @ts-expect-error A setter belongs outside pane configuration.
+view.configure({ overrides: [] });
+// @ts-expect-error Local access cannot inherit from a global map.
+view.configure({ collections: null });
+// @ts-expect-error A stored query does not accept an element selector.
+annotation.state.getAnnotations('Length', viewport.element);
+// @ts-expect-error Count stored records using the array length.
+annotation.state.getNumberOfAnnotations();
+
+const maskSettings = { color: 'red', fillAlpha: 0.5 };
+// @ts-expect-error Values assigned to variables retain the renderer constraint.
+drawing.setStyle(maskSettings);
+// @ts-expect-error A drawing never has labelmap opacity.
+drawing.getStyle().fillAlpha;
+// @ts-expect-error A surface cannot set a fill alpha.
+view.restore({ styles: { Surface: maskSettings } });
+// @ts-expect-error An annotation cannot have a segmentation override.
+view.restore({ overrides: [{ target: measure, style: maskSettings }] });
+// @ts-expect-error Highlights must match the target.
+drawing.setHighlight(maskSettings);
+view.setDefaultStyle('Contour', maskSettings);
+part.setStyle(maskSettings, 'Labelmap');
+const reading = { collectionId: 'report' };
+const report = collections.get(reading.collectionId)!.display;
+report.setStyle({ lineDash: '4,4' });
+report.forViewport(viewport).setStyle({ lineDash: '4,4', fillAlpha: 0.4 });
+report.forViewport(viewport).getStyle().lineDash;
+// @ts-expect-error Collection membership does not determine the color.
+report.setStyle({ color: 'blue' });
+view.restore({ overrides: [{ target: reading, style: { lineDash: '4,4' } }] });
+// @ts-expect-error A mask has no annotation line style.
+local.setStyle({ lineDash: '4,4' });
+// @ts-expect-error A representation narrows the collection's fields.
+report.forViewport(viewport).setStyle({ lineDash: '4,4' }, 'Contour');
+// @ts-expect-error A collection cannot select a representation.
+report.forViewport(viewport).setRepresentation('Surface');
+declare module '@cornerstonejs/tools' {
+  interface SourceScopeKeys {
+    study: 'same';
+    coverage: number;
+  }
+  interface RecordScopeKeys {
+    reviewed: boolean;
+  }
+  interface CustomToolStyles {
+    guideColor?: string;
+  }
+}
+view.setDefaultStyle({ toolName: 'Guide' }, { guideColor: 'blue' });
+display.addScopeKey('study', ({ displaySetId }) => displaySetId);
+display.addScopeKey('coverage', {
+  matches: ({ sameSource }, minimum) => sameSource === true && minimum >= 0,
+});
+display.addScopeKey('reviewed', {
+  annotation: (record, value) => !!record.data.reviewed === value,
+});
+view.configure({
+  scope: {
+    annotation: { coverage: 0.8, study: 'same' },
+    where: { reviewed: true },
+  },
+});
+// @ts-expect-error Unknown application scope key.
+view.configure({ scope: { segmentation: { covergae: 0.8 } } });
+// @ts-expect-error Wrong parameter type.
+view.configure({ scope: { segmentation: { coverage: 'same' } } });
+// @ts-expect-error A record key does not belong in a source rule.
+view.configure({ scope: { segmentation: { reviewed: false } } });
+
+const layerOptions: Types.DisplayStyle<'Labelmap'> = { smoothEdges: true };
+view.setDefaultStyle('Labelmap', layerOptions);
+// @ts-expect-error Rendering is chosen automatically.
+view.setDefaultStyle('Labelmap', { useSliceRendering: true });
+const invalidStyle: Types.DisplayStyle<Types.AnnotationTarget> = {
+  // @ts-expect-error Styles are constrained even before reaching a setter.
+  fillAlpha: 0.8,
+};
+// @ts-expect-error A segment cannot choose the layer's rendering path.
+part.setStyle({ useSliceRendering: true });
+// @ts-expect-error The layer owns smoothing, including during a highlight.
+part.setHighlight({ smoothEdges: true });
+view.restore({
+  // @ts-expect-error Reject invalid segment style in a snapshot.
+  overrides: [{ target: segment, style: { smoothEdges: true } }],
+});
+view.restore({
+  // @ts-expect-error Reject a segment's per-representation layer settings.
+  overrides: [{ target: segment, styles: { Labelmap: layerOptions } }],
+});

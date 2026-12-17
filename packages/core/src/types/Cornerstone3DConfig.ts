@@ -8,6 +8,9 @@ interface LossyDownsampling {
   interleavedLoading?: boolean;
 }
 
+/** Planar texture storage. The render backend is selected independently. */
+export type TextureMode = 'auto' | '2d' | '3d';
+
 interface Cornerstone3DConfig {
   /**
    * Whether the device is mobile or not.
@@ -36,7 +39,7 @@ interface Cornerstone3DConfig {
     // 1. HalfFloat: https://github.com/Kitware/vtk-js/pull/2046
     // 2. Norm16: https://github.com/Kitware/vtk-js/pull/2058
     //
-    // Applies to the legacy volume-actor pipeline; GenericViewport render
+    // Applies to the legacy volume-actor pipeline; BaseViewport render
     // paths resolve texture formats through the probed capability profile
     // (see utilities/renderingCapabilities) and do not consult this flag.
     preferSizeOverAccuracy?: boolean;
@@ -58,24 +61,23 @@ interface Cornerstone3DConfig {
     strictZSpacingForVolumeViewport?: boolean;
 
     /**
-     * EXPERIMENTAL, and off by default. Which measure gives the distance
-     * between two adjacent slices of a volume viewport.
+     * Which measure gives the distance between two adjacent slices of a
+     * volume view, the step of its slice grid (see the volume slice
+     * navigation specification).
      *
-     * - `'l2'` - the default and the historic behaviour.
-     *   `getSpacingInNormalDirection` gives the L2 length of the projected
-     *   spacing vector, `sqrt( Σᵢ (n · aᵢ · sᵢ)² )`.
-     * - `'l1'` - `getVoxelThicknessAlongNormal` gives the L1 length,
-     *   `Σᵢ |n · aᵢ| · sᵢ`, which is how far one voxel reaches along the
-     *   normal.
+     * - `'l1'` - the default. `getVoxelThicknessAlongNormal` gives the L1
+     *   length, `Σᵢ |n · aᵢ| · sᵢ`, which is how far one voxel reaches along
+     *   the normal. A one-step traversal shows each voxel on exactly one
+     *   slice, in every orientation.
+     * - `'l2'` - the measure of 5.x. `getSpacingInNormalDirection` gives the
+     *   L2 length of the projected spacing vector, `sqrt( Σᵢ (n · aᵢ · sᵢ)² )`.
+     *   It is shorter than one voxel for an oblique normal, so an oblique view
+     *   has more slices and two adjacent slices show some of the same voxels:
+     *   a brush fill on one oblique slice shows on the next and the previous
+     *   slice (https://github.com/cornerstonejs/cornerstone3D/issues/2912).
      *
      * The two measures are equal when the normal is parallel to a voxel axis,
-     * so an acquisition-orientation view behaves the same either way. The L2
-     * value is the smaller one for an oblique normal, so the viewport steps
-     * less than the width of one voxel, and two adjacent oblique slices show
-     * some of the same voxels. A brush fill on an oblique plane then appears
-     * on the next slice and on the previous slice.
-     *
-     * See https://github.com/cornerstonejs/cornerstone3D/issues/2912.
+     * so a view along a volume axis has the same slices either way.
      */
     sliceStepMeasure?: 'l1' | 'l2';
 
@@ -93,7 +95,7 @@ interface Cornerstone3DConfig {
     webGlContextCount?: number;
     planar?: {
       /**
-       * The render backend preference for planar GenericViewports: 'gpu',
+       * The render backend preference for planar viewports: 'gpu',
        * 'cpu', or any backend registered via `registerRenderBackend()` pin
        * the backend, 'auto' (default) resolves it from the capability
        * detection performed at init(): the CPU on a device without WebGL.
@@ -103,15 +105,33 @@ interface Cornerstone3DConfig {
        */
       renderBackend?: RenderBackendValue;
       /**
-       * Slice first: a volume-backed display set of a planar viewport cuts the
-       * visible slice on the CPU and draws it as a 2D image, so no 3D texture
-       * is made for it. It applies only on the 'gpu' backend, to a cached
-       * volume with one value per voxel, and while the slab is thin enough
-       * for the CPU. The per-display-set `sliceFirst` option wins over this
-       * value. Default true. Use setSliceFirst() to change it at runtime.
-       * @experimental
+       * Preferred texture storage for planar images. 'auto' samples the
+       * current plane into a 2D texture and may use a 3D texture for slabs.
+       * Hardware and accuracy limits still apply to explicit requests.
+       * Defaults to 'auto'. Override per display set or call setTextureMode().
        */
-      sliceFirst?: boolean;
+      textureMode?: TextureMode;
+      /**
+       * In textureMode 'auto', use a 2D texture for a slab within both
+       * bounds. Larger slabs prefer a 3D texture when WebGL can allocate
+       * one and preserve pixel values. During a drag a 3D texture can stay
+       * mounted briefly to avoid repeated allocation at the threshold.
+       * These preferences do not limit the physical depth of a projection.
+       */
+      cpuSlab?: {
+        /**
+         * Maximum full thickness in mm. Default 10. Use zero to prefer a
+         * 3D texture for every slab. Single planes still use 2D textures.
+         */
+        maxThicknessMm?: number;
+        /**
+         * Maximum estimated work per slab in voxel samples. Default 25 million.
+         * For each principal plane, multiply its pixel count by the number
+         * of samples through the slab. The largest estimate sets the route
+         * so rotating the camera does not reallocate the texture.
+         */
+        maxVoxelSamples?: number;
+      };
       cpuVolume?: {
         /**
          * When true, LINEAR CPU volume slices are sampled into a viewport-sized
@@ -137,6 +157,14 @@ interface Cornerstone3DConfig {
     volumeRendering?: {
       /** Multiplier for the calculated sample distance */
       sampleDistanceMultiplier?: number;
+      /**
+       * The frame rate that a legacy VolumeViewport3D aims for during a drag
+       * (rotate, pan, zoom, crop). The viewport lowers the ray steps, then the
+       * render resolution, to reach it. Clamped to 1–60; default 20
+       * (`VOLUME_3D_DEFAULT_TARGET_FPS`). `setVolume3DTargetFps` overrides it
+       * for one viewport. A change takes effect at the next drag.
+       */
+      interactiveTargetFps?: number;
     };
     /**
      * The work that one render does to fill the dirty slices of a reduced
@@ -169,6 +197,35 @@ interface Cornerstone3DConfig {
      * the next texture that a viewport provisions and to the next load.
      */
     lossyDownsampling?: LossyDownsampling;
+    /**
+     * The settings of the `auto` GPU settings preset. A named preset ignores
+     * them. Each size is in GPU bytes of the page and must be at least 128 MB.
+     *
+     * - `hardMemoryBytes` is a hard memory limit, used as it is. It wins over
+     *   a limit that the user sets (see `setGpuMemoryLimit`).
+     * - `startMemoryBytes` is the initial memory limit, which applies while
+     *   the user has set none. With neither, `auto` starts from the class of
+     *   the device: 1 GB for a phone or a tablet, 2 GB for any other GPU, and
+     *   0.5 GB when the probed texture edge is below 2048.
+     * - `maxTextureEdge` caps the texture edge of `auto`, and the edge that the
+     *   startup probe tests. The probe never tests above 2048. When the test
+     *   at 2048 passes, `auto` uses `MAX_3D_TEXTURE_SIZE` of the device, or
+     *   this value when it is smaller.
+     *
+     * An application maps its own settings to these values. Nothing raises or
+     * lowers the limit by itself.
+     */
+    autoGpuSettings?: {
+      hardMemoryBytes?: number;
+      startMemoryBytes?: number;
+      maxTextureEdge?: number;
+    };
+    /**
+     * When true, legacy viewport types (STACK, ORTHOGRAPHIC, VIDEO, ECG,
+     * WHOLE_SLIDE) are internally backed by GenericViewport implementations
+     * through legacy compatibility adapters at viewport creation time.
+     */
+    useGenericViewport?: boolean;
   };
 
   /**

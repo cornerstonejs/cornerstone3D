@@ -4,7 +4,7 @@ import {
   Enums,
   cache,
   volumeLoader,
-  utilities,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 
 import {
@@ -70,8 +70,8 @@ const viewportsInfo = [
 
 // ======== Set up page ======== //
 setTitleAndDescription(
-  'Window Level Region Tool',
-  'Window Level Region Tool works on stack and volume viewports'
+  'Window level by region',
+  'Drag a rectangle in either axial view to adjust its window to the selected region.'
 );
 
 const content = document.getElementById('content');
@@ -95,7 +95,9 @@ const addInstruction = (instruction) => {
   info.appendChild(node);
 };
 
-addInstruction('Viewports: Stack/Axial (left) | Volume/Axial (right)');
+addInstruction(
+  'Acquired CT images on the left and an axial reconstruction on the right'
+);
 
 // ============================= //
 
@@ -144,8 +146,10 @@ async function initializeVolumeViewport(
   }
 
   // Set the volume on the viewport
-  await viewport.setDisplaySets({ displaySetId: volumeDisplaySetId });
-  viewport.setDisplaySetPresentation(volumeDisplaySetId, ctPresentation());
+  await viewport.setDisplaySets({
+    displaySetId: volumeDisplaySetId,
+  });
+  viewport.setDisplaySetAppearance(volumeDisplaySetId, ctPresentation());
 
   return volume;
 }
@@ -245,13 +249,10 @@ async function run() {
     wadoRsRoot: 'https://d14fa38qiwhyfd.cloudfront.net/dicomweb',
   });
 
-  utilities.genericViewportDisplaySetMetadataProvider.add(stackDisplaySetId, {
-    kind: 'planar',
+  displaySetRegistry.add(stackDisplaySetId, {
     imageIds,
-    initialImageIdIndex: 0,
   });
-  utilities.genericViewportDisplaySetMetadataProvider.add(volumeDisplaySetId, {
-    kind: 'planar',
+  displaySetRegistry.add(volumeDisplaySetId, {
     imageIds,
     volumeId,
   });

@@ -8,7 +8,7 @@ summary: Mechanism for coordinating actions across multiple viewports, enabling 
 
 Synchronizers can be used to link particular actions across viewports (e.g. sync pan/zoom interaction), but they can also be used to tie any callback to a particular event. Synchronizers require:
 
-- An [`Event`](/docs/api/core/namespaces/enums/enumerations/events) to listen for
+- An [`Event`](/docs/api/core/namespaces/Enums/enumerations/Events) to listen for
 - A function to call when that event is raised on a source viewport
 - An array of `source` viewports
 - An array of `target` viewports
@@ -91,10 +91,10 @@ const axialSync = createCameraPositionSynchronizer('axialSync')[
 Internally, upon camera modified event on the source viewport, `cameraSyncCallback` runs to synchronize all the target viewports. It copies the view reference of the source, and its zoom and pan.
 
 Synchronizers should avoid treating `ICamera` as a universal state object: a
-6.0 viewport has no `getCamera` and `setCamera`. Read portable presentation through
-`viewportProjection.getPresentation(sourceViewport, { selector })`, translate it
-for the target with `viewportProjection.withPresentation(targetViewport,
-presentation)`, and then apply the returned native state with
+6.0 viewport has no `getCamera` and `setCamera`. Read the portable framing through
+`viewportProjection.getFraming(sourceViewport, { selector })`, translate it
+for the target with `viewportProjection.withFraming(targetViewport,
+framing)`, and then apply the returned native state with
 `targetViewport.setViewState(nextViewState)`. The projection service is pure and
 does not mutate either viewport.
 
@@ -116,4 +116,7 @@ fusionViewports.forEach((viewport) => {
 });
 ```
 
-Internally, `voiSyncCallback` runs after the `VOI_MODIFIED` event.
+Internally, `voiSyncCallback` runs after the `DISPLAY_SET_APPEARANCE_CHANGED`
+event. It copies what a caller set or reset (`cause` `'edit'` or `'reset'`),
+never the window of a mount or of a scroll: the window, the invert with
+`syncInvertState`, and the colormap and the opacity with `syncColormap`.

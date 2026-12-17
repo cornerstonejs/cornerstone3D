@@ -62,9 +62,6 @@ const viewportGrid = document.createElement('div');
 viewportGrid.style.display = 'flex';
 viewportGrid.style.flexDirection = 'row';
 
-viewportGrid.addEventListener('dragover', handleDragOver, false);
-viewportGrid.addEventListener('drop', handleFileSelect, false);
-
 const element1 = document.createElement('div');
 element1.style.width = size;
 element1.style.height = size;
@@ -125,35 +122,19 @@ function loadDicom() {
     state.renderingEngine.getViewport(viewportIds[0]);
   const displaySetId = `segmentationStack:${state.referenceImageIds[0]}`;
 
-  cornerstone.utilities.genericViewportDisplaySetMetadataProvider.add(
-    displaySetId,
-    {
-      kind: 'planar',
-      imageIds: state.referenceImageIds,
-    }
-  );
+  cornerstone.displaySetRegistry.add(displaySetId, {
+    imageIds: state.referenceImageIds,
+  });
   viewport.setDisplaySets({ displaySetId });
   cornerstoneTools.utilities.stackContextPrefetch.enable(element1);
 
   renderingEngine.render();
 }
 
-function createSegmentationRepresentation() {
-  csToolsSegmentation.addLabelmapRepresentationToViewport(
-    state.viewportIds[0],
-    [{ segmentationId: state.segmentationId }]
-  );
-}
-
 let segmentationLoaded = false;
 
 function removeAllSegmentations() {
-  csToolsSegmentation.removeAllSegmentationRepresentations();
-  csToolsSegmentation.state
-    .getSegmentations()
-    .forEach(({ segmentationId }) =>
-      csToolsSegmentation.state.removeSegmentation(segmentationId)
-    );
+  csToolsSegmentation.removeAllSegmentations();
   segmentationLoaded = false;
 }
 
@@ -210,10 +191,11 @@ addButtonToToolbar({
       studyInstanceUID: configSeg.StudyInstanceUID,
       seriesInstanceUID: configSeg.SeriesInstanceUID,
       sopInstanceUID: configSeg.SOPInstanceUID,
+      mediaTypes: undefined,
+      request: undefined,
     });
 
     await loadSegmentation(arrayBuffer, state);
-    createSegmentationRepresentation();
   },
   container: group1,
 });
@@ -233,7 +215,6 @@ addButtonToToolbar({
   title: 'Create Empty SEG',
   onClick: async () => {
     await createEmptySegmentation(state);
-    createSegmentationRepresentation();
   },
   container: group2,
 });
@@ -245,8 +226,6 @@ addUploadToToolbar({
     for (const file of files) {
       await readSegmentation(file, state);
     }
-
-    createSegmentationRepresentation();
   },
   container: group2,
 });

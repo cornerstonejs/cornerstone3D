@@ -1,18 +1,14 @@
-import type { ContourSegmentationData } from './types';
+import type { Annotation, ContourSegmentationData } from './types';
 import type { Types } from '@cornerstonejs/core';
 import type { LabelmapSegmentationData } from './types/LabelmapTypes';
 import type { SurfaceSegmentationData } from './types/SurfaceTypes';
 import type SegmentationRepresentations from './enums/SegmentationRepresentations';
-import { eventTarget, triggerEvent } from '@cornerstonejs/core';
-import Events from './enums/Events';
 import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
-
-const cs3dLogger = cornerstoneUtilities.logger.toolsLog.getLogger('config');
 
 export type SurfacesInfo = {
   id: string;
-  points: number[];
-  polys: number[];
+  points: Types.SurfaceData['points'];
+  polys: Types.SurfaceData['polys'];
   segmentIndex: number;
 };
 
@@ -27,6 +23,12 @@ export type PolySegConversionOptions = {
   segmentationId?: string;
   /** Viewport to use for conversion */
   viewport?: Types.IViewport;
+  /** Choose one loaded reference for rasterizing a contour or surface. */
+  reference?:
+    | { volumeId: string; imageIds?: never }
+    | { imageIds: string[]; volumeId?: never };
+  /** Ignore a conversion whose input was replaced while the worker ran. */
+  isCurrent?: () => boolean;
 };
 
 /**
@@ -44,6 +46,8 @@ export type SurfaceClipResult = {
   points: number[];
   lines: number[];
   numberOfCells: number;
+  /** The slice of the viewport whose plane gave the contours. */
+  sliceIndex?: number;
 };
 
 type PolySegAddOn = {
@@ -57,7 +61,10 @@ type PolySegAddOn = {
   init: () => void;
 
   /** Computes different segmentation representation data */
-  computeContourData: ComputeRepresentationFn<ContourSegmentationData>;
+  computeContourCuts: (
+    segmentationId: string,
+    options: PolySegConversionOptions & { viewport: Types.IViewport }
+  ) => Promise<Map<number, SurfaceClipResult[]>>;
   computeLabelmapData: ComputeRepresentationFn<LabelmapSegmentationData>;
   computeSurfaceData: ComputeRepresentationFn<SurfaceSegmentationData>;
 
@@ -75,12 +82,18 @@ type PolySegAddOn = {
     polyDataCache: Map<number, Map<string, SurfaceClipResult>>
   ) => Map<number, SurfaceClipResult[]>;
 
-  /** Creates and adds contour segmentations from clipped surfaces */
-  createAndAddContourSegmentationsFromClippedSurfaces: (
+  /** The input may contain only the contours of the current phase. */
+  convertContourToSurface: (
+    data: ContourSegmentationData,
+    segmentIndex: number,
+    options?: Pick<PolySegConversionOptions, 'isCurrent'>
+  ) => Promise<Types.SurfaceData | undefined>;
+
+  /** Construct temporary cuts without modifying the segmentation. */
+  createContourAnnotations: (
     rawContourData: Map<number, SurfaceClipResult[]>,
-    viewport: Types.IViewport,
-    segmentationId: string
-  ) => Map<number, Set<string>>;
+    options: { viewport: Types.IViewport; segmentationId: string }
+  ) => Annotation[];
 };
 
 /**
@@ -115,7 +128,8 @@ type SegmentationConfig = {
  * Configuration type containing add-ons
  */
 export type Config = {
-  addons: AddOns;
+  addons?: AddOns;
+  display?: { scope?: import('./display/types').DisplayScope };
   computeWorker?: ComputeWorkerConfig;
   segmentation?: SegmentationConfig;
 };
@@ -143,7 +157,9 @@ export function getAddOns(): AddOns {
   return config.addons;
 }
 
-let polysegInitialized = false;
+// A new tools session can supply a different add-on. Its worker must be
+// initialized even when a previous implementation has already run.
+const initializedPolySeg = new WeakSet<PolySegAddOn>();
 
 /**
  * Gets the PolySeg add-on, initializing it if needed
@@ -151,17 +167,19 @@ let polysegInitialized = false;
  */
 export function getPolySeg() {
   if (!config.addons?.polySeg) {
-    cs3dLogger.warn(
-      'PolySeg add-on not configured. This will prevent automatic conversion between segmentation representations (labelmap, contour, surface). To enable these features, install @cornerstonejs/polymorphic-segmentation and register it during initialization: cornerstoneTools.init({ addons: { polySeg } }).'
-    );
+    cornerstoneUtilities.logger.toolsLog
+      .getLogger('config')
+      .warn(
+        'PolySeg add-on not configured. This will prevent automatic conversion between segmentation representations (labelmap, contour, surface). To enable these features, install @cornerstonejs/polymorphic-segmentation and register it during initialization: cornerstoneTools.init({ addons: { polySeg } }).'
+      );
 
     return null;
   }
 
   const polyseg = config.addons.polySeg;
-  if (!polysegInitialized) {
+  if (!initializedPolySeg.has(polyseg)) {
     polyseg.init();
-    polysegInitialized = true;
+    initializedPolySeg.add(polyseg);
   }
 
   return polyseg;

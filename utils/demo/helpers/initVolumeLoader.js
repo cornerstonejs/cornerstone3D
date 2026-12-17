@@ -1,7 +1,6 @@
 import {
   volumeLoader,
   cornerstoneStreamingImageVolumeLoader,
-  cornerstoneStreamingDynamicImageVolumeLoader,
   decimatedVolumeLoader,
 } from '@cornerstonejs/core';
 
@@ -14,10 +13,6 @@ export default function initVolumeLoader() {
     cornerstoneStreamingImageVolumeLoader
   );
   volumeLoader.registerVolumeLoader(
-    'cornerstoneStreamingDynamicImageVolume',
-    cornerstoneStreamingDynamicImageVolumeLoader
-  );
-    volumeLoader.registerVolumeLoader(
     'decimatedVolumeLoader',
     decimatedVolumeLoader
   );

@@ -1,5 +1,9 @@
 import type { PlanarViewport, Types } from '@cornerstonejs/core';
-import { RenderingEngine, Enums, utilities } from '@cornerstonejs/core';
+import {
+  RenderingEngine,
+  Enums,
+  displaySetRegistry,
+} from '@cornerstonejs/core';
 import {
   initDemo,
   createImageIdsAndCacheMetaData,
@@ -54,17 +58,6 @@ content.append(instructions);
 
 const toolGroupId = 'STACK_TOOL_GROUP_ID';
 const displaySetId = 'leftClickRightClickTools:stack';
-
-const cancelToolDrawing = (evt) => {
-  const { element, key } = evt.detail;
-  if (key === 'Escape') {
-    cornerstoneTools.cancelActiveManipulations(element);
-  }
-};
-
-element.addEventListener(csToolsEnums.Events.KEY_DOWN, (evt) => {
-  cancelToolDrawing(evt);
-});
 
 async function run() {
   await initDemo();
@@ -176,8 +169,7 @@ async function run() {
   const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
 
   // Set the stack on the viewport
-  utilities.genericViewportDisplaySetMetadataProvider.add(displaySetId, {
-    kind: 'planar',
+  displaySetRegistry.add(displaySetId, {
     imageIds,
   });
 

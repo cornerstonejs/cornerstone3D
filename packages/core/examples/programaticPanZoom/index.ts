@@ -3,8 +3,8 @@ import {
   getRenderingEngine,
   RenderingEngine,
   Enums,
-  utilities,
   viewportProjection,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   initDemo,
@@ -51,7 +51,7 @@ addButtonToToolbar({
     // Get the stack viewport
     const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
 
-    const presentation = viewportProjection.getPresentation(viewport, {
+    const presentation = viewportProjection.getFraming(viewport, {
       selector: { zoom: true, pan: true },
     });
     const zoom = presentation?.zoom ?? 1;
@@ -59,7 +59,7 @@ addButtonToToolbar({
 
     console.log('Current pan', JSON.stringify([pan[0] * zoom, pan[1] * zoom]));
 
-    const panned = viewportProjection.withPresentation(viewport, {
+    const panned = viewportProjection.withFraming(viewport, {
       pan: [pan[0] + 5 / zoom, pan[1]],
     });
 
@@ -80,10 +80,10 @@ addButtonToToolbar({
     // Get the stack viewport
     const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
 
-    const presentation = viewportProjection.getPresentation(viewport, {
+    const presentation = viewportProjection.getFraming(viewport, {
       selector: { zoom: true, pan: true },
     });
-    const zoomed = viewportProjection.withPresentation(viewport, {
+    const zoomed = viewportProjection.withFraming(viewport, {
       zoom: (presentation?.zoom ?? 1) * 1.05,
     });
 
@@ -133,11 +133,13 @@ addButtonToToolbar({
 
     // Get the stack viewport
     const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
-    viewport.setDisplayArea({
-      imageArea: [1.1, 1.1],
-      imageCanvasPoint: {
-        imagePoint: [0, 0.5],
-        canvasPoint: [0, 0.5],
+    viewport.setViewState({
+      displayArea: {
+        imageArea: [1.1, 1.1],
+        imageCanvasPoint: {
+          imagePoint: [0, 0.5],
+          canvasPoint: [0, 0.5],
+        },
       },
     });
     viewport.render();
@@ -152,11 +154,13 @@ addButtonToToolbar({
 
     // Get the stack viewport
     const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
-    viewport.setDisplayArea({
-      imageArea: [1.1, 1.1],
-      imageCanvasPoint: {
-        imagePoint: [1, 0.5],
-        canvasPoint: [1, 0.5],
+    viewport.setViewState({
+      displayArea: {
+        imageArea: [1.1, 1.1],
+        imageCanvasPoint: {
+          imagePoint: [1, 0.5],
+          canvasPoint: [1, 0.5],
+        },
       },
     });
     viewport.render();
@@ -171,11 +175,13 @@ addButtonToToolbar({
 
     // Get the stack viewport
     const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
-    viewport.setDisplayArea({
-      imageArea: [1.1, 1.1],
-      imageCanvasPoint: {
-        imagePoint: [0.5, 0],
-        canvasPoint: [0.5, 0],
+    viewport.setViewState({
+      displayArea: {
+        imageArea: [1.1, 1.1],
+        imageCanvasPoint: {
+          imagePoint: [0.5, 0],
+          canvasPoint: [0.5, 0],
+        },
       },
     });
     viewport.render();
@@ -190,11 +196,13 @@ addButtonToToolbar({
 
     // Get the stack viewport
     const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
-    viewport.setDisplayArea({
-      imageArea: [1.1, 1.1],
-      imageCanvasPoint: {
-        imagePoint: [0.5, 1],
-        canvasPoint: [0.5, 1],
+    viewport.setViewState({
+      displayArea: {
+        imageArea: [1.1, 1.1],
+        imageCanvasPoint: {
+          imagePoint: [0.5, 1],
+          canvasPoint: [0.5, 1],
+        },
       },
     });
     viewport.render();
@@ -209,11 +217,13 @@ addButtonToToolbar({
 
     // Get the stack viewport
     const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
-    viewport.setDisplayArea({
-      imageArea: [getRand(0.5, 1.5), getRand(0.5, 1.5)],
-      imageCanvasPoint: {
-        imagePoint: [getRand(0.5, 1.5), getRand(0.5, 1.5)],
-        canvasPoint: [getRand(0.5, 1.5), getRand(0.5, 1.5)],
+    viewport.setViewState({
+      displayArea: {
+        imageArea: [getRand(0.5, 1.5), getRand(0.5, 1.5)],
+        imageCanvasPoint: {
+          imagePoint: [getRand(0.5, 1.5), getRand(0.5, 1.5)],
+          canvasPoint: [getRand(0.5, 1.5), getRand(0.5, 1.5)],
+        },
       },
     });
     viewport.render();
@@ -258,16 +268,17 @@ async function run() {
   const stack = [imageIds[0]];
 
   // Set the stack on the viewport
-  utilities.genericViewportDisplaySetMetadataProvider.add(displaySetId, {
-    kind: 'planar',
+  displaySetRegistry.add(displaySetId, {
     imageIds: stack,
-    initialImageIdIndex: 0,
   });
 
-  await viewport.setDisplaySets({ displaySetId });
+  await viewport.setDisplaySets({
+    displaySetId,
+    options: { initialImageIdIndex: 0 },
+  });
 
   // Set the VOI of the stack
-  viewport.setDisplaySetPresentation(displaySetId, { voiRange: ctVoiRange });
+  viewport.setDisplaySetAppearance(displaySetId, { voiRange: ctVoiRange });
 
   // Render the image
   viewport.render();

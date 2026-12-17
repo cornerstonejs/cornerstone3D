@@ -60,9 +60,6 @@ const viewportGrid = document.createElement('div');
 viewportGrid.style.display = 'flex';
 viewportGrid.style.flexDirection = 'row';
 
-viewportGrid.addEventListener('dragover', handleDragOver, false);
-viewportGrid.addEventListener('drop', handleFileSelect, false);
-
 const element1 = document.createElement('div');
 element1.style.width = size;
 element1.style.height = size;
@@ -155,35 +152,23 @@ async function loadDicom() {
 
   const displaySetId = `segmentationVolume:${state.volumeId}`;
 
-  cornerstone.utilities.genericViewportDisplaySetMetadataProvider.add(
-    displaySetId,
-    {
-      kind: 'planar',
-      imageIds: state.referenceImageIds,
-      volumeId: state.volumeId,
-    }
-  );
+  cornerstone.displaySetRegistry.add(displaySetId, {
+    imageIds: state.referenceImageIds,
+    volumeId: state.volumeId,
+  });
 
   await Promise.all(
     viewportIds.map((viewportId) => {
       const viewport: cornerstone.PlanarViewport =
         renderingEngine.getViewport(viewportId);
 
-      return viewport.setDisplaySets({ displaySetId });
+      return viewport.setDisplaySets({
+        displaySetId,
+      });
     })
   );
 
   renderingEngine.render();
-}
-
-function createSegmentationRepresentation() {
-  const segMap = {
-    [state.viewportIds[0]]: [{ segmentationId: state.segmentationId }],
-    [state.viewportIds[1]]: [{ segmentationId: state.segmentationId }],
-    [state.viewportIds[2]]: [{ segmentationId: state.segmentationId }],
-  };
-
-  csToolsSegmentation.addLabelmapRepresentationToViewportMap(segMap);
 }
 
 // ============================= //
@@ -194,7 +179,7 @@ addButtonToToolbar({
     state.referenceImageIds = await createImageIdsAndCacheMetaData(
       state.devConfig.fetchDicom
     );
-    await loadDicom(state.referenceImageIds, state);
+    await loadDicom();
   },
   container: group1,
 });
@@ -211,15 +196,17 @@ addButtonToToolbar({
     const configSeg = state.devConfig.fetchSegmentation;
     const client = new api.DICOMwebClient({
       url: configSeg.wadoRsRoot,
+      singlepart: false,
     });
     const arrayBuffer = await client.retrieveInstance({
       studyInstanceUID: configSeg.StudyInstanceUID,
       seriesInstanceUID: configSeg.SeriesInstanceUID,
       sopInstanceUID: configSeg.SOPInstanceUID,
+      mediaTypes: undefined,
+      request: undefined,
     });
 
     await loadSegmentation(arrayBuffer, state);
-    createSegmentationRepresentation();
     updateSegmentationDropdown();
   },
   container: group1,
@@ -242,7 +229,6 @@ addButtonToToolbar({
     const segmentationId = cornerstone.utilities.uuidv4();
     state.segmentationId = segmentationId;
     await createEmptySegmentation(state);
-    createSegmentationRepresentation();
     updateSegmentationDropdown();
   },
   container: group2,
@@ -260,7 +246,6 @@ addUploadToToolbar({
       await readSegmentation(file, state);
     }
 
-    createSegmentationRepresentation();
     updateSegmentationDropdown();
   },
   container: group2,
@@ -277,10 +262,9 @@ function updateSegmentationDropdown() {
     .getSegmentations()
     .map((seg) => seg.segmentationId);
 
-  state.segmentationId =
-    csToolsSegmentation.activeSegmentation.getActiveSegmentation(
-      state.viewportIds[0]
-    ).segmentationId;
+  state.segmentationId = cornerstoneTools.context.forViewport(
+    state.renderingEngine.getViewport(state.viewportIds[0])
+  ).activeSegmentationId;
 
   // Create a map with objects that can have properties set on them
   const optionsMap = new Map(
@@ -299,10 +283,9 @@ function updateSegmentationDropdown() {
     },
     onSelectedValueChange: (key: string | number) => {
       state.viewportIds.forEach((viewportId) => {
-        csToolsSegmentation.activeSegmentation.setActiveSegmentation(
-          viewportId,
-          key.toString()
-        );
+        cornerstoneTools.context
+          .forViewport(state.renderingEngine.getViewport(viewportId))
+          .configure({ activeSegmentationId: key.toString() });
       });
 
       updateSegmentationDropdown();

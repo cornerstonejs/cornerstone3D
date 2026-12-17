@@ -5,8 +5,8 @@ import {
   volumeLoader,
   Enums,
   CONSTANTS,
-  utilities,
   viewportProjection,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   initDemo,
@@ -35,8 +35,8 @@ const volumeId = `${volumeLoaderScheme}:${volumeName}`; // VolumeId with loader 
 
 // ======== Set up page ======== //
 setTitleAndDescription(
-  'Volume Events',
-  'Shows events emitted by Cornerstone Volume Viewports.'
+  'Events during reconstruction',
+  'Inspect events while navigating a reconstructed CT series.'
 );
 
 const content = document.getElementById('content');
@@ -91,7 +91,11 @@ element.addEventListener(CAMERA_MODIFIED, ((
 }) as EventListener);
 
 element.addEventListener(NEW_IMAGE, ((evt: Types.EventTypes.NewImageEvent) => {
-  const { imageIdIndex, renderingEngineId, viewportId } = evt.detail;
+  const {
+    sliceIndex: imageIdIndex,
+    renderingEngineId,
+    viewportId,
+  } = evt.detail;
   const detail = {
     imageIdIndex,
     renderingEngineId,
@@ -116,7 +120,7 @@ addButtonToToolbar({
     // Get the stack viewport
     const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
 
-    viewport.setDisplaySetPresentation(displaySetId, {
+    viewport.setDisplaySetAppearance(displaySetId, {
       voiRange: { lower: -1500, upper: 2500 },
     });
     viewport.render();
@@ -141,8 +145,7 @@ addButtonToToolbar({
       50
     );
     const viewState =
-      presentation &&
-      viewportProjection.withPresentation(viewport, presentation);
+      presentation && viewportProjection.withFraming(viewport, presentation);
 
     if (viewState) {
       viewport.setViewState(viewState);
@@ -154,16 +157,11 @@ addButtonToToolbar({
 addButtonToToolbar({
   title: 'Reset Viewport',
   onClick: () => {
-    // Get the rendering engine
-    const renderingEngine = getRenderingEngine(renderingEngineId);
-
-    // Get the volume viewport
-    const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
-
-    // Resets the viewport's camera
-    viewport.resetViewState();
-    // TODO reset the viewport properties, we don't have API for this.
-
+    const viewport =
+      getRenderingEngine(renderingEngineId).getViewport<PlanarViewport>(
+        viewportId
+      );
+    viewport.reset();
     viewport.render();
   },
 });
@@ -212,14 +210,13 @@ async function run() {
   volume.load();
 
   // Set the volume on the viewport
-  utilities.genericViewportDisplaySetMetadataProvider.add(displaySetId, {
-    kind: 'planar',
+  displaySetRegistry.add(displaySetId, {
     imageIds,
     volumeId,
   });
 
   await viewport.setDisplaySets({ displaySetId });
-  viewport.setDisplaySetPresentation(displaySetId, ctPresentation());
+  viewport.setDisplaySetAppearance(displaySetId, ctPresentation());
 
   // Render the image
   viewport.render();

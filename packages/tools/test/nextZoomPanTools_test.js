@@ -1,6 +1,7 @@
 import * as cornerstone3D from '@cornerstonejs/core';
 import * as csTools3d from '../src/index';
 import * as testUtils from '../../../utils/test/testUtils';
+import { createWheelEvent } from '../../../utils/test/testUtilsMouseEvents';
 import {
   createNextViewport,
   createSeries,
@@ -15,7 +16,6 @@ const {
   BaseTool,
   PanTool,
   ZoomTool,
-  ToolGroupManager,
   SynchronizerManager,
   synchronizers,
   Enums: csToolsEnums,
@@ -65,10 +65,10 @@ async function wheel(element, canvasPoint, steps, zoomIn = true) {
 
   for (let step = 0; step < steps; step++) {
     element.dispatchEvent(
-      new WheelEvent('wheel', {
+      createWheelEvent({
         clientX: Math.round(rect.left + canvasPoint[0]),
         clientY: Math.round(rect.top + canvasPoint[1]),
-        deltaY: zoomIn ? 100 : -100,
+        deltaY: zoomIn ? -100 : 100,
         bubbles: true,
         cancelable: true,
       })
@@ -97,13 +97,12 @@ function createNext3DViewport(renderingEngine, viewportId, options = {}) {
 async function show3D(viewport, series) {
   const displaySetId = `volume3d:${viewport.id}`;
 
-  utilities.genericViewportDisplaySetMetadataProvider.add(displaySetId, {
+  cornerstone3D.displaySetRegistry.add(displaySetId, {
     imageIds: series.imageIds,
     volumeId: series.volumeId,
   });
   await viewport.setDisplaySets({
     displaySetId,
-    options: { renderMode: 'vtkVolume3d' },
   });
   viewport.resetViewState();
   await frames();
@@ -154,7 +153,7 @@ function pictureOf(viewport, series) {
  * canvas pixels from its fitted place.
  */
 function expectPresentationOnScreen(viewport, series, fit) {
-  const { zoom, pan, scale } = viewportProjection.getPresentation(viewport, {
+  const { zoom, pan, scale } = viewportProjection.getFraming(viewport, {
     selector: { zoom: true, pan: true, scale: true },
   });
   const { a, size } = pictureOf(viewport, series);
@@ -172,7 +171,7 @@ function expectPresentationOnScreen(viewport, series, fit) {
 
 /** The zoom and the pan of a next viewport from the projection service. */
 function zoomPanOf(viewport) {
-  return viewportProjection.getPresentation(viewport, {
+  return viewportProjection.getFraming(viewport, {
     selector: { zoom: true, pan: true },
   });
 }
@@ -180,6 +179,7 @@ function zoomPanOf(viewport) {
 /** Sets up the tool group with the zoom and the pan tool. */
 function setupTools(zoomConfiguration = {}) {
   const setup = testUtils.setupTestEnvironment({
+    renderBackend: 'auto',
     renderingEngineId,
     toolGroupIds: [toolGroupId],
     tools: [ZoomTool, PanTool],
@@ -342,7 +342,7 @@ describe('Synchronizers with a direct next 3D target -- ', () => {
     synchronizer.add({ renderingEngineId, viewportId: next.id });
 
     planar.setViewState(
-      viewportProjection.withPresentation(planar, { zoom: 2, pan: [15, -10] })
+      viewportProjection.withFraming(planar, { zoom: 2, pan: [15, -10] })
     );
     await frames(3);
 
@@ -364,7 +364,7 @@ describe('Synchronizers with a direct next 3D target -- ', () => {
     expect(zoomPanOf(empty).zoom).toBeUndefined();
 
     planar.setViewState(
-      viewportProjection.withPresentation(planar, { zoom: 2, pan: [15, -10] })
+      viewportProjection.withFraming(planar, { zoom: 2, pan: [15, -10] })
     );
     await frames(3);
 
@@ -414,13 +414,13 @@ describe('Synchronizers with a direct next 3D target -- ', () => {
     synchronizer.add({ renderingEngineId, viewportId: planar.id });
     synchronizer.add({ renderingEngineId, viewportId: next.id });
 
-    planar.setDisplaySetPresentation({ voiRange });
+    planar.setDisplaySetAppearance({ voiRange });
     await frames(3);
 
     expect(
-      planar.getDisplaySetPresentation(`volume:${planar.id}`).voiRange
+      planar.getDisplaySetAppearance(`volume:${planar.id}`).voiRange
     ).toEqual(voiRange);
-    expect(next.getDisplaySetPresentation(displaySetId)?.voiRange).toEqual(
+    expect(next.getDisplaySetAppearance(displaySetId)?.voiRange).toEqual(
       voiRange
     );
   }, 15000);
@@ -484,9 +484,9 @@ describe('Zoom and pan tools on a direct next planar viewport -- ', () => {
       expect(shown[1]).toBeCloseTo(mouse[1], 0);
     }, 15000);
 
-    for (const [backend, options, renderModes] of [
-      ['GPU', {}, ['vtkImage', 'vtkSampledSlice']],
-      ['CPU', { renderBackend: 'cpu' }, ['cpuImage', 'cpuVolume']],
+    for (const [backend, options, draw] of [
+      ['GPU', {}, 'webgl'],
+      ['CPU', { renderBackend: 'cpu' }, 'canvas'],
     ]) {
       it(`changes the view once for one wheel step at the mouse in ${mode} mode on the ${backend}, and the point under the mouse stays`, async function () {
         await show(next, series, 2, options);
@@ -505,7 +505,7 @@ describe('Zoom and pan tools on a direct next planar viewport -- ', () => {
         const shown = next.worldToCanvas(underMouse);
 
         expect(next.getCurrentMode()).toBe(mode);
-        expect(renderModes).toContain(next.getRenderPlan()[0].renderMode);
+        expect(next.getRenderPlan()[0].draw).toBe(draw);
         expect(cameraEvents).toBe(1);
         expect(zoomPanOf(next).zoom).toBeGreaterThan(1.01);
         expect(shown[0]).toBeCloseTo(mouse[0], 3);
@@ -513,9 +513,9 @@ describe('Zoom and pan tools on a direct next planar viewport -- ', () => {
       }, 15000);
     }
 
-    for (const [backend, options, renderModes] of [
-      ['GPU', {}, ['vtkImage', 'vtkSampledSlice']],
-      ['CPU', { renderBackend: 'cpu' }, ['cpuImage', 'cpuVolume']],
+    for (const [backend, options, draw] of [
+      ['GPU', {}, 'webgl'],
+      ['CPU', { renderBackend: 'cpu' }, 'canvas'],
     ]) {
       it(`moves the picture of a view with a display area with the mouse of the pan tool, at the size that the display area gave, in ${mode} mode on the ${backend}`, async function () {
         await show(next, series, 2, options);
@@ -532,7 +532,7 @@ describe('Zoom and pan tools on a direct next planar viewport -- ', () => {
         const world = next.canvasToWorld(from);
 
         expect(next.getCurrentMode()).toBe(mode);
-        expect(renderModes).toContain(next.getRenderPlan()[0].renderMode);
+        expect(next.getRenderPlan()[0].draw).toBe(draw);
         expect(zoomPanOf(next).zoom).toBeCloseTo(1.25, 4);
         expect(area.size / fit.size).toBeCloseTo(1.25, 3);
         expectPresentationOnScreen(next, series, fit);
@@ -567,7 +567,7 @@ describe('Zoom and pan tools on a direct next planar viewport -- ', () => {
         const step = 12 / 11;
 
         expect(next.getCurrentMode()).toBe(mode);
-        expect(renderModes).toContain(next.getRenderPlan()[0].renderMode);
+        expect(next.getRenderPlan()[0].draw).toBe(draw);
         expect(area.size / fit.size).toBeCloseTo(1.25, 3);
 
         await wheel(next.element, mouse, 1);
@@ -613,7 +613,7 @@ describe('Zoom and pan tools on a direct next planar viewport -- ', () => {
 
       const mouse = [260, 110];
       const underMouse = next.canvasToWorld(mouse);
-      const scaleOf = () => viewportProjection.getPresentation(next).scale;
+      const scaleOf = () => viewportProjection.getFraming(next).scale;
 
       await wheel(next.element, mouse, 2);
 
@@ -645,9 +645,7 @@ describe('Zoom and pan tools on a direct next planar viewport -- ', () => {
       activatePan(toolGroup);
 
       for (const presentation of [{}, { zoom: 1.7 }, { rotation: 90 }]) {
-        next.setViewState(
-          viewportProjection.withPresentation(next, presentation)
-        );
+        next.setViewState(viewportProjection.withFraming(next, presentation));
         await frames();
 
         const from = [150, 120];

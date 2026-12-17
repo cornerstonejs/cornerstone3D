@@ -4,6 +4,7 @@ import {
   RenderingEngine,
   imageLoader,
   utilities,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import * as cornerstoneTools from '@cornerstonejs/tools';
 import {
@@ -47,12 +48,12 @@ const renderingEngineId = 'myRenderingEngine';
 const viewportId = 'STACK_VIEWPORT';
 const viewportId2 = 'STACK_VIEWPORT_2';
 const toolGroupId = 'TOOL_GROUP_ID';
-const ctDataId = 'stack-labelmap-segmentation-next:ct';
-const mgDataId = 'stack-labelmap-segmentation-next:mg';
+const ctDisplaySetId = 'stack-labelmap-segmentation-next:ct';
+const mgDisplaySetId = 'stack-labelmap-segmentation-next:mg';
 
 setTitleAndDescription(
-  'Segmentation in StackViewport',
-  'Here we demonstrate how to render a segmentation in StackViewport with a mammography image.'
+  'Mammography labelmap',
+  'Edit a mask on a mammography image.'
 );
 
 const size = '512px';
@@ -230,6 +231,7 @@ addButtonToToolbar({
     segmentation.addSegmentations([
       {
         segmentationId: newSegmentationId,
+        collectionId: 'ct',
         representation: {
           type: csToolsEnums.SegmentationRepresentations.Labelmap,
           data: {
@@ -239,17 +241,9 @@ addButtonToToolbar({
       },
     ]);
 
-    await segmentation.addSegmentationRepresentations(viewportId, [
-      {
-        segmentationId: newSegmentationId,
-        type: csToolsEnums.SegmentationRepresentations.Labelmap,
-      },
-    ]);
-
-    segmentation.activeSegmentation.setActiveSegmentation(
-      viewportId,
-      newSegmentationId
-    );
+    cornerstoneTools.context
+      .forViewport(viewport)
+      .configure({ activeSegmentationId: newSegmentationId });
 
     updateSegmentationDropdownOptions(segmentationIds, newSegmentationId);
   },
@@ -279,7 +273,9 @@ addDropdownToToolbar({
   options: { values: segmentationIds, defaultValue: '' },
   onSelectedValueChange: (nameAsStringOrNumber) => {
     const name = String(nameAsStringOrNumber);
-    segmentation.activeSegmentation.setActiveSegmentation(viewportId, name);
+    cornerstoneTools.context
+      .forViewport(viewport)
+      .configure({ activeSegmentationId: name });
     updateSegmentationDropdownOptions(segmentationIds, name);
   },
 });
@@ -468,24 +464,20 @@ async function run() {
     await imageLoader.createAndCacheDerivedLabelmapImages(mgImageIds);
   const mgStackImageIds = [...mgImageIds, ctImageIds[2]];
 
-  utilities.genericViewportDisplaySetMetadataProvider.add(ctDataId, {
-    kind: 'planar',
+  displaySetRegistry.add(ctDisplaySetId, {
     imageIds: ctImageIds,
-    initialImageIdIndex: 0,
   });
-  utilities.genericViewportDisplaySetMetadataProvider.add(mgDataId, {
-    kind: 'planar',
+  displaySetRegistry.add(mgDisplaySetId, {
     imageIds: mgStackImageIds,
-    initialImageIdIndex: 0,
   });
 
   await viewport.setDisplaySets({
-    displaySetId: ctDataId,
-    options: {},
+    displaySetId: ctDisplaySetId,
+    options: { initialImageIdIndex: 0 },
   });
   await viewport2.setDisplaySets({
-    displaySetId: mgDataId,
-    options: {},
+    displaySetId: mgDisplaySetId,
+    options: { initialImageIdIndex: 0 },
   });
 
   cornerstoneTools.utilities.stackContextPrefetch.enable(element1);
@@ -496,6 +488,7 @@ async function run() {
   segmentation.addSegmentations([
     {
       segmentationId: segmentationIds[0],
+      collectionId: 'ct',
       representation: {
         type: csToolsEnums.SegmentationRepresentations.Labelmap,
         data: {
@@ -508,6 +501,7 @@ async function run() {
   segmentation.addSegmentations([
     {
       segmentationId: segmentationIds[1],
+      collectionId: 'mg',
       representation: {
         type: csToolsEnums.SegmentationRepresentations.Labelmap,
         data: {
@@ -520,19 +514,16 @@ async function run() {
     },
   ]);
 
-  await segmentation.addSegmentationRepresentations(viewportId, [
-    {
-      segmentationId: segmentationIds[0],
-      type: csToolsEnums.SegmentationRepresentations.Labelmap,
-    },
-  ]);
-
-  await segmentation.addSegmentationRepresentations(viewportId2, [
-    {
-      segmentationId: segmentationIds[1],
-      type: csToolsEnums.SegmentationRepresentations.Labelmap,
-    },
-  ]);
+  cornerstoneTools.context.forViewport(viewport).configure({
+    collections: { ct: 'edit' },
+    activeSegmentationId: segmentationIds[0],
+  });
+  cornerstoneTools.context
+    .forViewport({ renderingEngineId, viewportId: viewportId2 })
+    .configure({
+      collections: { mg: 'edit' },
+      activeSegmentationId: segmentationIds[1],
+    });
 }
 
 run();

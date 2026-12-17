@@ -6,8 +6,11 @@ removes or renames. Step 2 of the
 
 ## Usage
 
+[Install the versioned runner](../README.md#usage). Review the report, then
+repeat without `--dry-run` to write the changes.
+
 ```sh
-npx codemod @cornerstonejs/cornerstone3d-6-classes-and-types
+./node_modules/.bin/cornerstone-migrate --steps classes-and-types --dry-run --json preview.json src
 ```
 
 ## Changes
@@ -32,7 +35,11 @@ npx codemod @cornerstonejs/cornerstone3d-6-classes-and-types
   `<viewport>.type`, or a `const` that holds it such as
   `const { type } = viewport`, where `<viewport>` is the binding that the
   cast casts; without a negation or `||`, and a `case` that no case falls
-  into). Applications cast 3D viewports to `IVolumeViewport` in 5.x. Where a
+  into), or the type types a parameter of a function that each call of the
+  file passes a viewport that the file types as 3D (a cast or a
+  `getViewport<T>` of a 3D class, `LegacyVolumeViewport3D`, or an
+  `IVolumeViewport` that these rules make 3D, also through a `const`).
+  Applications cast 3D viewports to `IVolumeViewport` in 5.x. Where a
   test of `VOLUME_3D` encloses the node and decides nothing (a test of
   another value such as a parameter `type` or a `cardType`, of a shadowing
   name, or outside the function of the node), the type stays and is
@@ -51,15 +58,7 @@ npx codemod @cornerstonejs/cornerstone3d-6-classes-and-types
 - `Types.IGenericViewport` becomes `Types.IViewport`.
 - The legacy classes `StackViewport`, `VolumeViewport` and
   `BaseVolumeViewport` become `PlanarViewport` in a type, and `Viewport`
-  becomes `GenericViewport`.
-- `x instanceof StackViewport` becomes `utilities.viewportIsInStackMode(x)`,
-  `VolumeViewport` `(utilities.getViewportContentMode(x) === 'volume')` (in
-  parentheses where the comparison would bind otherwise),
-  `BaseVolumeViewport` `utilities.viewportIsInVolumeMode(x)`. Only after an
-  awaited mount of the same binding of `x` (`await x.setStack(...)` and its
-  kin) that runs before it in the same function, where `x` is a `const` or a
-  parameter that the file never writes: before its first mount a viewport is
-  in the mode `empty`, where a 5.x instance check was already true.
+  becomes `BaseViewport`.
 - `GenericVolumeViewport3D`, `VideoGenericViewport`, `WSIGenericViewport`,
   `ECGGenericViewport` and the legacy `LegacyVolumeViewport3D` become
   `VolumeViewport3D`, `VideoViewport`, `WSIViewport` and `ECGViewport`, in
@@ -70,7 +69,16 @@ npx codemod @cornerstonejs/cornerstone3d-6-classes-and-types
 
 ## Reported
 
-- Review: each `instanceof` rewrite.
+- Manual: `x instanceof StackViewport`, `VolumeViewport` and
+  `BaseVolumeViewport`. In 5.x the test told a stack from a volume; a 6.0
+  planar viewport decides by itself whether it draws the images or their
+  volume, the picture is the same, and it has no public mode to test in
+  its place
+  (`instanceof StackViewport: a 6.0 planar viewport draws the images or their volume as it decides, ...`).
+  Delete the test where both branches work on a planar viewport, test
+  `viewport.type === Enums.ViewportType.PLANAR` for the family, or read
+  `viewport.getRenderPlan()` where the application shows how the viewport
+  draws. The test and the import of the class stay.
 - Review: two operands that a class rename makes the same expression
   (`VolumeViewport3D: two operands of one || are the same now, read what each tested in 5.x`,
   at the line of the second one): in a chain of `||` or of `&&`, as `case`
@@ -83,8 +91,7 @@ npx codemod @cornerstonejs/cornerstone3d-6-classes-and-types
   comments, casts and white space, so two casts of one value
   (`(viewport as Types.IStackViewport).id || (viewport as Types.IVolumeViewport).id`)
   have no entry.
-- Manual: an `instanceof` before a mount
-  (`the viewport may not show its data yet`), a legacy class used as a value
+- Manual: a legacy class used as a value
   (`new StackViewport(...)`, a shorthand property, an export or a re-export
   of the core; its import stays), a class in brackets on the core namespace
   (`cs['StackViewport']`), an `IVolumeViewport` under a test of
@@ -97,19 +104,21 @@ npx codemod @cornerstonejs/cornerstone3d-6-classes-and-types
   the running code resolves (`type: flag ? VOLUME_3D : PLANAR`, a name, a
   call, or a `viewportId` or `type` that a spread, a computed key such as
   `[key]: value` or a getter after it can replace, or a type that a spread
-  can give: `{ ...base, viewportId }`), an `IVolumeViewport` whose
+  can give: `{ ...base, viewportId }`), a parameter that the file passes a
+  3D viewport and another value
+  (`the file passes a 3D viewport to this parameter and another value too: type it PlanarViewport | VolumeViewport3D, or split the function`),
+  an `IVolumeViewport` whose
   `VOLUME_3D` input is not shown on the engine of the call (another engine
   binding, an input from a helper or `push`, `this.renderingEngine`), the
   removed `Types.*ViewportProperties`, `Types.IVolumeInput`,
   `Types.VolumeInputCallback`, `Types.SetAspectRatioOptions` and
-  `Types.ImageSetOptions`, a removed or renamed `Types` name
-  (`IStackViewport` and its kin, `IGenericViewport`, and the removed names
-  above) that a file imports or re-exports from the subpath
-  `@cornerstonejs/core/types`, such as
+  `Types.ImageSetOptions`, and a removed `Types` name (`IStackViewport`
+  and its kin, and the removed names above) that a file imports or
+  re-exports from the subpath `@cornerstonejs/core/types`, such as
   `import { IStackViewport } from '@cornerstonejs/core/types'` (reported by
-  its `Types` name: the rewrites read `Types.X` only), and
-  `utilities.isGenericViewport(...)`
-  (deprecated: drop the check and keep its true branch).
+  its `Types` name: the rewrites read `Types.X` only). The last step,
+  `api-names`, reports `utilities.isGenericViewport(...)` and
+  `IGenericViewport` from the subpath.
 - Manual, at line 1: `the file was not analysed:` with the reason, for a
   file whose names cannot be looked up (the tool cannot read it, or a name
   is declared twice in one scope). The file stays as it is. See the README
@@ -121,7 +130,7 @@ From `packages/codemods`:
 
 ```sh
 yarn test
-npx codemod workflow validate -w registry/cornerstone3d/6/classes-and-types
+pnpm --filter @cornerstonejs/codemods exec codemod workflow validate -w registry/cornerstone3d/6/classes-and-types
 ```
 
 The fixtures of `.ts` files are in `tests/typescript` (parsed as TypeScript,

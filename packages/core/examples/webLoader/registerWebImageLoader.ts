@@ -16,7 +16,11 @@ function createImage(image, imageId) {
   const rows = image.naturalHeight;
   const columns = image.naturalWidth;
 
-  function getPixelData(targetBuffer) {
+  function getPixelData(targetBuffer?: {
+    arrayBuffer: ArrayBuffer;
+    offset: number;
+    length: number;
+  }) {
     const imageData = getImageData();
 
     let targetArray;
@@ -86,6 +90,8 @@ function createImage(image, imageId) {
     intercept: 0,
     windowCenter: 128,
     windowWidth: 255,
+    voiLUTFunction: cornerstone.Enums.VOILUTFunctionType.LINEAR,
+    dataType: 'Uint8Array' as const,
     getPixelData,
     getCanvas,
     getImage: () => image,
@@ -166,26 +172,28 @@ function loadImage(uri, imageId) {
     }
   };
 
-  const promise = new Promise((resolve, reject) => {
-    xhr.onload = function () {
-      const imagePromise = arrayBufferToImage(this.response);
+  const promise = new Promise<ReturnType<typeof createImage>>(
+    (resolve, reject) => {
+      xhr.onload = function () {
+        const imagePromise = arrayBufferToImage(this.response);
 
-      imagePromise
-        .then((image) => {
-          const imageObject = createImage(image, imageId);
+        imagePromise
+          .then((image) => {
+            const imageObject = createImage(image, imageId);
 
-          resolve(imageObject);
-        }, reject)
-        .catch((error) => {
-          console.error(error);
-        });
-    };
-    xhr.onerror = function (error) {
-      reject(error);
-    };
+            resolve(imageObject);
+          }, reject)
+          .catch((error) => {
+            console.error(error);
+          });
+      };
+      xhr.onerror = function (error) {
+        reject(error);
+      };
 
-    xhr.send();
-  });
+      xhr.send();
+    }
+  );
 
   const cancelFn = () => {
     xhr.abort();
@@ -214,40 +222,17 @@ function _loadImageIntoBuffer(
       length: number;
     };
   }
-): { promise: Promise<Record<string, unknown>>; cancelFn: () => void } {
+): cornerstone.Types.IImageLoadObject {
   const uri = imageId.replace('web:', '');
 
-  const promise = new Promise((resolve, reject) => {
-    // get the pixel data from the server
-    loadImage(uri, imageId)
-      .promise.then(
-        (image) => {
-          if (
-            !options?.targetBuffer?.length ||
-            !options?.targetBuffer?.offset
-          ) {
-            resolve(image);
-            return;
-          }
-
-          // @ts-ignore
-          image.getPixelData(options.targetBuffer);
-
-          resolve(true);
-        },
-        (error) => {
-          reject(error);
-        }
-      )
-      .catch((error) => {
-        reject(error);
-      });
+  const request = loadImage(uri, imageId);
+  const promise = request.promise.then((image) => {
+    if (options?.targetBuffer?.length) {
+      image.getPixelData(options.targetBuffer);
+    }
+    return image;
   });
-
-  return {
-    promise,
-    cancelFn: undefined,
-  };
+  return { promise, cancelFn: request.cancelFn };
 }
 
 export default registerWebImageLoader;

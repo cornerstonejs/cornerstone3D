@@ -1,3 +1,4 @@
+import * as renderingCapabilities from '../src/utilities/renderingCapabilities';
 import {
   describe,
   it,
@@ -8,8 +9,8 @@ import {
   beforeAll,
   afterAll,
 } from '@jest/globals';
-import { VtkVolume3DRenderPath } from '../src/RenderingEngine/GenericViewport/Volume3D/VtkVolume3DRenderPath';
-import { VtkVolumeSliceRenderPath } from '../src/RenderingEngine/GenericViewport/Planar/VtkVolumeSliceRenderPath';
+import { VtkVolume3DRenderPath } from '../src/RenderingEngine/Viewports/Volume3D/VtkVolume3DRenderPath';
+import { VtkGpuVolumeSliceRenderPath } from '../src/RenderingEngine/Viewports/Planar/VtkGpuVolumeSliceRenderPath';
 import {
   defaultVolumeStrategyProvider,
   provisionFullResolutionStrategy,
@@ -33,6 +34,9 @@ jest.mock('../src/loaders/volumeLoader', () => ({
 jest.mock('../src/RenderingEngine/helpers/setDefaultVolumeVOI', () => ({
   __esModule: true,
   default: async () => undefined,
+  getDefaultVolumeVOISync: () => undefined,
+  getVolumeVOIShape: () => ({}),
+  volumeVOIIsCurve: () => false,
 }));
 
 // These tests check the reductions of final downsampling, which is off by
@@ -87,13 +91,24 @@ function render(path, rendering) {
   path.applyStrategy(rendering);
 }
 
+let rendererClassSpy;
+
 beforeEach(() => {
   volumeTextureStore.clear();
   volumeTextureStore.setBudget(0);
+  /**
+   * The default `auto` reads a WebGL probe, which jest does not have, and the
+   * GPU settings apply to a GPU renderer only, which jsdom does not have.
+   */
+  setGpuSettingsPreset('high');
+  rendererClassSpy = jest
+    .spyOn(renderingCapabilities, 'getRendererClass')
+    .mockReturnValue('desktop');
 });
 
 afterEach(() => {
   resetGpuSettingsPreset();
+  rendererClassSpy.mockRestore();
 });
 
 describe('the 3D render path chooses a strategy', () => {
@@ -163,7 +178,7 @@ describe('two viewports over one volume report independently', () => {
         gpuSettings: getGpuSettingsPreset('low-tablet'),
       }),
     ]);
-    const slice = new VtkVolumeSliceRenderPath(({ volume: aVolume }) => [
+    const slice = new VtkGpuVolumeSliceRenderPath(({ volume: aVolume }) => [
       provisionFullResolutionStrategy({
         volume: aVolume,
         gpuSettings: getGpuSettingsPreset('high'),
@@ -230,7 +245,7 @@ describe('the GPU renders when planar viewports prefer the CPU', () => {
   it('binds the reduced texture of the preset in a planar layer that draws on the GPU', () => {
     const volume = makeVolume({ volumeId: 'volume-slice-cpu-preference' });
     const rendering = makeRendering(volume, 'viewport-slice');
-    const path = new VtkVolumeSliceRenderPath();
+    const path = new VtkGpuVolumeSliceRenderPath();
 
     setGpuSettingsPreset('low');
     setRenderBackend('cpu');

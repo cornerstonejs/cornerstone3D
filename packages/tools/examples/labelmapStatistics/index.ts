@@ -4,7 +4,7 @@ import {
   Enums,
   imageLoader,
   eventTarget,
-  utilities,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import * as cornerstoneTools from '@cornerstonejs/tools';
 import {
@@ -293,14 +293,15 @@ async function run() {
 
   renderingEngine.setViewports([viewportInput]);
 
-  utilities.genericViewportDisplaySetMetadataProvider.add(displaySetId, {
-    kind: 'planar',
+  displaySetRegistry.add(displaySetId, {
     imageIds: imageIdsArray,
-    initialImageIdIndex: 0,
   });
 
   const viewport: PlanarViewport = renderingEngine.getViewport(viewportId);
-  await viewport.setDisplaySets({ displaySetId });
+  await viewport.setDisplaySets({
+    displaySetId,
+    options: { initialImageIdIndex: 0 },
+  });
 
   // Add the viewport to the toolgroup
   toolGroup.addViewport(viewportId, renderingEngineId);
@@ -315,14 +316,6 @@ async function run() {
           imageIds: segImages.map((it) => it.imageId),
         },
       },
-    },
-  ]);
-
-  // Add the segmentation representation to the viewport
-  await segmentation.addSegmentationRepresentations(viewportId, [
-    {
-      segmentationId: 'SEGMENTATION_ID',
-      type: csToolsEnums.SegmentationRepresentations.Labelmap,
     },
   ]);
 
@@ -342,6 +335,9 @@ async function run() {
   );
 
   // Render the image
+  cornerstoneTools.context
+    .forViewport(viewport)
+    .configure({ activeSegmentationId: 'SEGMENTATION_ID' });
   renderingEngine.render();
 }
 

@@ -4,7 +4,7 @@ import {
   Enums,
   volumeLoader,
   eventTarget,
-  utilities,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import * as cornerstoneTools from '@cornerstonejs/tools';
 import {
@@ -306,35 +306,36 @@ async function run() {
   // Instantiate a rendering engine
   const renderingEngine = new RenderingEngine('myRenderingEngine');
 
-  const viewportInputArray = [
-    {
-      viewportId: viewportId1,
-      type: ViewportType.PLANAR,
-      element: element1,
-      defaultOptions: {
-        orientation: Enums.OrientationAxis.AXIAL,
-        background: [0, 0, 0],
+  const viewportInputArray: Parameters<typeof renderingEngine.setViewports>[0] =
+    [
+      {
+        viewportId: viewportId1,
+        type: ViewportType.PLANAR,
+        element: element1,
+        defaultOptions: {
+          orientation: Enums.OrientationAxis.AXIAL,
+          background: [0, 0, 0],
+        },
       },
-    },
-    {
-      viewportId: viewportId2,
-      type: ViewportType.PLANAR,
-      element: element2,
-      defaultOptions: {
-        orientation: Enums.OrientationAxis.SAGITTAL,
-        background: [0, 0, 0],
+      {
+        viewportId: viewportId2,
+        type: ViewportType.PLANAR,
+        element: element2,
+        defaultOptions: {
+          orientation: Enums.OrientationAxis.SAGITTAL,
+          background: [0, 0, 0],
+        },
       },
-    },
-    {
-      viewportId: viewportId3,
-      type: ViewportType.PLANAR,
-      element: element3,
-      defaultOptions: {
-        orientation: Enums.OrientationAxis.CORONAL,
-        background: [0, 0, 0],
+      {
+        viewportId: viewportId3,
+        type: ViewportType.PLANAR,
+        element: element3,
+        defaultOptions: {
+          orientation: Enums.OrientationAxis.CORONAL,
+          background: [0, 0, 0],
+        },
       },
-    },
-  ];
+    ];
 
   renderingEngine.setViewports(viewportInputArray);
 
@@ -346,8 +347,7 @@ async function run() {
   volume.load();
 
   // Set volumes on the viewports
-  utilities.genericViewportDisplaySetMetadataProvider.add(displaySetId, {
-    kind: 'planar',
+  displaySetRegistry.add(displaySetId, {
     imageIds,
     volumeId,
   });
@@ -356,25 +356,15 @@ async function run() {
     [viewportId1, viewportId2, viewportId3].map(async (viewportId) => {
       const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
 
-      await viewport.setDisplaySets({ displaySetId });
-      viewport.setDisplaySetPresentation(displaySetId, ctPresentation());
+      await viewport.setDisplaySets({
+        displaySetId,
+      });
+      viewport.setDisplaySetAppearance(displaySetId, ctPresentation());
     })
   );
 
   // Add some segmentations based on the source data volume
   await addSegmentationsToState();
-
-  // Add the segmentation representation to the viewports
-  const segmentationRepresentation = {
-    segmentationId,
-    type: csToolsEnums.SegmentationRepresentations.Labelmap,
-  };
-
-  await segmentation.addLabelmapRepresentationToViewportMap({
-    [viewportId1]: [segmentationRepresentation],
-    [viewportId2]: [segmentationRepresentation],
-    [viewportId3]: [segmentationRepresentation],
-  });
 
   // Add brush size slider
   addBrushSizeSlider({
@@ -390,6 +380,11 @@ async function run() {
   );
 
   // Render the image
+  for (const viewport of renderingEngine.getViewports()) {
+    cornerstoneTools.context
+      .forViewport(viewport)
+      .configure({ activeSegmentationId: segmentationId });
+  }
   renderingEngine.render();
 }
 

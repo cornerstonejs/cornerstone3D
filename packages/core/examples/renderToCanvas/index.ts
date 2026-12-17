@@ -5,6 +5,7 @@ import {
   utilities,
   setRenderBackend,
   volumeLoader,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import * as csTools from '@cornerstonejs/tools';
 import {
@@ -188,13 +189,10 @@ async function run() {
     imageIds,
   });
 
-  utilities.genericViewportDisplaySetMetadataProvider.add(stackDisplaySetId, {
-    kind: 'planar',
+  displaySetRegistry.add(stackDisplaySetId, {
     imageIds: [imageIds[100]],
-    initialImageIdIndex: 0,
   });
-  utilities.genericViewportDisplaySetMetadataProvider.add(volumeDisplaySetId, {
-    kind: 'planar',
+  displaySetRegistry.add(volumeDisplaySetId, {
     imageIds,
     volumeId,
   });
@@ -229,14 +227,19 @@ async function run() {
         // Get the stack viewport that was created
         const viewport =
           renderingEngine.getViewport<PlanarViewport>(viewportId);
-        await viewport.setDisplaySets({ displaySetId: stackDisplaySetId });
+        await viewport.setDisplaySets({
+          displaySetId: stackDisplaySetId,
+          options: { initialImageIdIndex: 0 },
+        });
         viewport.resetViewState();
         viewport.render();
       }, 200);
     } else {
       // Get the stack viewport that was created
       const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
-      await viewport.setDisplaySets({ displaySetId: volumeDisplaySetId });
+      await viewport.setDisplaySets({
+        displaySetId: volumeDisplaySetId,
+      });
       if (sliceIndex !== undefined) {
         await utilities.jumpToSlice(viewport.element, {
           imageIndex: sliceIndex,

@@ -6,7 +6,7 @@ import {
   setConfiguration,
   getConfiguration,
   cache,
-  utilities,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   initDemo,
@@ -89,8 +89,10 @@ async function loadImage32Float() {
   setTimeout(async () => {
     const volume = cache.getVolume(volumeId);
     // Set the volume on the viewport
-    await viewport.setDisplaySets({ displaySetId });
-    viewport.setDisplaySetPresentation(displaySetId, ctPresentation());
+    await viewport.setDisplaySets({
+      displaySetId,
+    });
+    viewport.setDisplaySetAppearance(displaySetId, ctPresentation());
 
     console.log('And now rendering');
     // Render the image
@@ -137,8 +139,10 @@ async function loadImage16Float() {
     volume.load();
 
     // Set the volume on the viewport
-    await viewport.setDisplaySets({ displaySetId: displaySetId16 });
-    viewport.setDisplaySetPresentation(displaySetId16, ctPresentation());
+    await viewport.setDisplaySets({
+      displaySetId: displaySetId16,
+    });
+    viewport.setDisplaySetAppearance(displaySetId16, ctPresentation());
 
     // Render the image
     viewport.render();
@@ -188,19 +192,17 @@ async function run() {
   volume.load();
 
   // Set the volume on the viewport
-  utilities.genericViewportDisplaySetMetadataProvider.add(displaySetId, {
-    kind: 'planar',
+  displaySetRegistry.add(displaySetId, {
     imageIds,
     volumeId,
   });
-  utilities.genericViewportDisplaySetMetadataProvider.add(displaySetId16, {
-    kind: 'planar',
+  displaySetRegistry.add(displaySetId16, {
     imageIds,
     volumeId: volumeId16,
   });
 
   await viewport.setDisplaySets({ displaySetId });
-  viewport.setDisplaySetPresentation(displaySetId, ctPresentation());
+  viewport.setDisplaySetAppearance(displaySetId, ctPresentation());
 
   // Render the image
   viewport.render();

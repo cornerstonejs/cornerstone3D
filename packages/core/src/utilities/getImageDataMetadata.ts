@@ -11,6 +11,28 @@ import type IImage from '../types/IImage';
 import { buildMetadata } from './buildMetadata';
 import type { VOILUTFunctionType } from '../enums';
 
+/** @internal A referenced frame may have no usable orientation. Never
+ * manufacture an axial plane for a measurement with incomplete metadata. */
+export function imagePlaneNormal(plane?: ImagePlaneModule): Point3 | undefined {
+  if (!plane || plane.usingDefaultValues) return;
+  const orientation = plane.imageOrientationPatient;
+  const row =
+    plane.rowCosines ??
+    (orientation &&
+      ([orientation[0], orientation[1], orientation[2]] as Point3));
+  const column =
+    plane.columnCosines ??
+    (orientation &&
+      ([orientation[3], orientation[4], orientation[5]] as Point3));
+  if (!row || !column) return;
+  const normal: Point3 = [0, 0, 0];
+  vec3.cross(normal, row, column);
+  const length = vec3.length(normal);
+  if (!Number.isFinite(length) || length < EPSILON) return;
+  vec3.scale(normal, normal, 1 / length);
+  return normal;
+}
+
 type ReturnImageDataMetadata = {
   imagePlaneModule: ImagePlaneModule;
   imagePixelModule: ImagePixelModule;

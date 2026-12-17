@@ -1,49 +1,44 @@
 import { vec3 } from 'gl-matrix';
 import makeVolumeMetadata from './makeVolumeMetadata';
 import sortImageIdsAndGetSpacing from './sortImageIdsAndGetSpacing';
-import type {
-  ImageVolumeProps,
-  Mat3,
-  PixelDataTypedArrayString,
-  Point3,
-} from '../types';
-import getScalingParameters from './getScalingParameters';
-import { hasFloatScalingParameters } from './hasFloatScalingParameters';
-import { canRenderFloatTextures } from '../init';
-import cache from '../cache/cache';
+import { inPlaneTolerance } from '../internal/sliceGrid';
+import type { ImageVolumeProps, Mat3, Point3 } from '../types';
+import { getVolumeDataType } from '../cache/volumeDataType';
+import * as metaData from '../metaData';
+import { MetadataModules } from '../enums';
 
-// Map constructor names to PixelDataTypedArrayString
-const constructorToTypedArray: Record<string, PixelDataTypedArrayString> = {
-  Uint8Array: 'Uint8Array',
-  Int16Array: 'Int16Array',
-  Uint16Array: 'Uint16Array',
-  Float32Array: 'Float32Array',
-};
 /**
- * Generates volume properties from a list of image IDs.
+ * The geometry of the volume that a series of images makes, from their
+ * metadata only: no pixel is loaded. It reads the `imagePlaneModule` of the
+ * images: `imageOrientationPatient`, `pixelSpacing`, `rows` and `columns` of
+ * the first image, and `imagePositionPatient` of each image, by which the
+ * images are sorted along the scan axis and their spacing is measured.
  *
- * @param imageIds - An array of image IDs.
- * @param volumeId - The ID of the volume.
- * @returns The generated ImageVolumeProps object.
+ * @param imageIds - The image ids of the series.
+ * @returns The dimensions, the spacing, the origin and the direction of the
+ * volume, and its image ids in the order of its slices.
  */
-function generateVolumePropsFromImageIds(
-  imageIds: string[],
-  volumeId: string
-): ImageVolumeProps {
-  const volumeMetadata = makeVolumeMetadata(imageIds);
-
-  const { ImageOrientationPatient, PixelSpacing, Columns, Rows } =
-    volumeMetadata;
+function getVolumeGeometryFromImageIds(imageIds: string[]): {
+  dimensions: Point3;
+  spacing: Point3;
+  origin: Point3;
+  direction: Mat3;
+  sortedImageIds: string[];
+} {
+  const { imageOrientationPatient, pixelSpacing, columns, rows } = metaData.get(
+    MetadataModules.IMAGE_PLANE,
+    imageIds[0]
+  );
 
   const rowCosineVec = vec3.fromValues(
-    ImageOrientationPatient[0],
-    ImageOrientationPatient[1],
-    ImageOrientationPatient[2]
+    imageOrientationPatient[0],
+    imageOrientationPatient[1],
+    imageOrientationPatient[2]
   );
   const colCosineVec = vec3.fromValues(
-    ImageOrientationPatient[3],
-    ImageOrientationPatient[4],
-    ImageOrientationPatient[5]
+    imageOrientationPatient[3],
+    imageOrientationPatient[4],
+    imageOrientationPatient[5]
   );
 
   const scanAxisNormal = vec3.create();
@@ -57,21 +52,58 @@ function generateVolumePropsFromImageIds(
   const numFrames = imageIds.length;
 
   // Spacing goes [1] then [0], as [1] is column spacing (x) and [0] is row spacing (y)
-  const spacing = [PixelSpacing[1], PixelSpacing[0], zSpacing] as Point3;
-  const dimensions = [Columns, Rows, numFrames].map((it) =>
+  const spacing = [pixelSpacing[1], pixelSpacing[0], zSpacing] as Point3;
+  const dimensions = [columns, rows, numFrames].map((it) =>
     Math.floor(it)
   ) as Point3;
-  const direction = [
-    ...rowCosineVec,
-    ...colCosineVec,
-    ...scanAxisNormal,
-  ] as Mat3;
+  // A tilted acquisition advances along the table, not necessarily along
+  // the plane normal. Preserve that in-plane displacement in the k step of
+  // the affine, so the same pixel in an image and its labelmap maps to the
+  // same world point in a reconstruction. Ignore position rounding noise.
+  const sliceAxis = vec3.clone(scanAxisNormal);
+  if (numFrames > 1 && zSpacing > 0) {
+    const last = metaData.get(
+      MetadataModules.IMAGE_PLANE,
+      sortedImageIds[numFrames - 1]
+    )?.imagePositionPatient;
+    if (last && origin) {
+      const delta = vec3.sub(vec3.create(), last, origin);
+      const height = vec3.dot(delta, scanAxisNormal);
+      const lateral = Math.hypot(
+        vec3.dot(delta, rowCosineVec),
+        vec3.dot(delta, colCosineVec)
+      );
+      if (height > 0 && lateral > inPlaneTolerance(pixelSpacing)) {
+        vec3.normalize(sliceAxis, delta);
+        spacing[2] = vec3.length(delta) / (numFrames - 1);
+      }
+    }
+  }
+  const direction = [...rowCosineVec, ...colCosineVec, ...sliceAxis] as Mat3;
+
+  return { dimensions, spacing, origin, direction, sortedImageIds };
+}
+
+/**
+ * Generates volume properties from a list of image IDs.
+ *
+ * @param imageIds - An array of image IDs.
+ * @param volumeId - The ID of the volume.
+ * @returns The generated ImageVolumeProps object.
+ */
+function generateVolumePropsFromImageIds(
+  imageIds: string[],
+  volumeId: string
+): ImageVolumeProps {
+  const volumeMetadata = makeVolumeMetadata(imageIds);
+  const { dimensions, spacing, origin, direction, sortedImageIds } =
+    getVolumeGeometryFromImageIds(imageIds);
 
   return {
     dimensions,
     spacing,
     origin,
-    dataType: _determineDataType(sortedImageIds, volumeMetadata),
+    dataType: getVolumeDataType(sortedImageIds, volumeMetadata),
     direction,
     metadata: volumeMetadata,
     imageIds: sortedImageIds,
@@ -82,113 +114,4 @@ function generateVolumePropsFromImageIds(
   };
 }
 
-/**
- * Determines the appropriate data type based on bits allocated and other parameters.
- * @param BitsAllocated - The number of bits allocated for each pixel.
- * @param signed - Whether the data is signed.
- * @param canRenderFloat - Whether float rendering is supported.
- * @param floatAfterScale - Whether to use float after scaling.
- * @param hasNegativeRescale - Whether there's a negative rescale.
- * @returns The determined data type.
- */
-function _determineDataType(
-  imageIds: string[],
-  volumeMetadata
-): PixelDataTypedArrayString {
-  const { BitsAllocated, PixelRepresentation } = volumeMetadata;
-  const signed = PixelRepresentation === 1;
-
-  // First try to get data type from cache if images are loaded
-  const cachedDataType = _getDataTypeFromCache(imageIds);
-  if (cachedDataType) {
-    return cachedDataType;
-  }
-
-  // Check scaling parameters for first, middle, and last images
-  const [firstIndex, middleIndex, lastIndex] = [
-    0,
-    Math.floor(imageIds.length / 2),
-    imageIds.length - 1,
-  ];
-
-  const scalingParameters = [firstIndex, middleIndex, lastIndex].map((index) =>
-    getScalingParameters(imageIds[index])
-  );
-
-  // Check if any image has negative rescale values
-  const hasNegativeRescale = scalingParameters.some(
-    (params) => params.rescaleIntercept < 0 || params.rescaleSlope < 0
-  );
-
-  // Check if any image has float scaling parameters
-  const floatAfterScale = scalingParameters.some((params) =>
-    hasFloatScalingParameters(params)
-  );
-
-  const canRenderFloat = canRenderFloatTextures();
-
-  switch (BitsAllocated) {
-    case 8:
-      return 'Uint8Array';
-
-    case 16:
-      // Temporary fix for 16 bit images to use Float32
-      if (canRenderFloat && floatAfterScale) {
-        return 'Float32Array';
-      }
-      if (signed || hasNegativeRescale) {
-        return 'Int16Array';
-      }
-      if (!signed && !hasNegativeRescale) {
-        return 'Uint16Array';
-      }
-      return 'Float32Array';
-
-    case 24:
-      return 'Uint8Array';
-
-    case 32:
-      return 'Float32Array';
-
-    case 64:
-      return 'Float64Array';
-
-    default:
-      throw new Error(
-        `Bits allocated of ${BitsAllocated} is not defined to generate scalarData for the volume.`
-      );
-  }
-}
-
-/**
- * Attempts to determine data type from cached images
- */
-function _getDataTypeFromCache(
-  imageIds: string[]
-): PixelDataTypedArrayString | null {
-  // Check first, middle and last images
-  const indices = [0, Math.floor(imageIds.length / 2), imageIds.length - 1];
-  const images = indices.map((i) => cache.getImage(imageIds[i]));
-
-  // Return null if any images are missing
-  if (!images.every(Boolean)) {
-    return null;
-  }
-
-  // Get constructor name from first image's pixel data
-  const constructorName = images[0].getPixelData().constructor.name;
-
-  // Check if all images have same constructor and it's a valid type
-  if (
-    images.every(
-      (img) => img.getPixelData().constructor.name === constructorName
-    ) &&
-    constructorName in constructorToTypedArray
-  ) {
-    return constructorToTypedArray[constructorName];
-  }
-
-  return null;
-}
-
-export { generateVolumePropsFromImageIds };
+export { generateVolumePropsFromImageIds, getVolumeGeometryFromImageIds };

@@ -142,7 +142,8 @@ rateTitle.style.display = 'inline';
 rateTitle.innerText = 'Playback Rate:';
 toolbar.appendChild(rateTitle);
 addDropdownToToolbar({
-  options: { values: playbackSpeeds, defaultValue: '1', id: 'frameRate' },
+  id: 'frameRate',
+  options: { values: playbackSpeeds, defaultValue: '1' },
   onSelectedValueChange: (newSelectedToolNameAsStringOrNumber) => {
     const newPlaybackSpeed = Number(newSelectedToolNameAsStringOrNumber);
     viewport.setPlaybackRate(newPlaybackSpeed);
@@ -262,7 +263,7 @@ async function run() {
 
   toolGroup.addViewport(viewport.id, renderingEngineId);
 
-  // Drive the viewport from the display set, mirroring the GenericViewport
+  // Drive the viewport from the display set, mirroring the VideoViewport
   // setDisplaySets API. The displaySetId is the video instance's imageId; the
   // initial frame is forwarded through options.frameNumber.
   await viewport.setDisplaySets({

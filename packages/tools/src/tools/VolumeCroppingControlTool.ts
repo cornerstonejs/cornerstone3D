@@ -1,10 +1,12 @@
+import { getToolAnnotations } from '../stateManagement/annotation/toolAnnotations';
 import { vec2 } from 'gl-matrix';
 import vtkMath from '@kitware/vtk.js/Common/Core/Math';
 
 import { AnnotationTool } from './base';
 
-import type { Types, PlanarViewport } from '@cornerstonejs/core';
 import {
+  type Types,
+  PlanarViewport,
   getRenderingEngine,
   getEnabledElementByIds,
   getEnabledElement,
@@ -21,7 +23,6 @@ import { resetViewportCamera } from '../utilities/setViewportCamera';
 
 import {
   addAnnotation,
-  getAnnotations,
   removeAnnotation,
 } from '../stateManagement/annotation/annotationState';
 
@@ -30,8 +31,8 @@ import {
   drawLine as drawLineSvg,
 } from '../drawingSvg';
 import { state } from '../store/state';
-import { Events } from '../enums';
-import { getViewportIdsWithToolToRender } from '../utilities/viewportFilters';
+import { Events, ToolModes } from '../enums';
+import { getViewportsWithToolToRender } from '../utilities/viewportFilters';
 import {
   resetElementCursor,
   hideElementCursor,
@@ -49,7 +50,7 @@ import type {
   SVGDrawingHelper,
 } from '../types';
 import { isAnnotationLocked } from '../stateManagement/annotation/annotationLocking';
-import triggerAnnotationRenderForViewportIds from '../utilities/triggerAnnotationRenderForViewportIds';
+import triggerAnnotationRender from '../utilities/triggerAnnotationRender';
 import {
   type ClippingPlane,
   NUM_CLIPPING_PLANES,
@@ -180,9 +181,11 @@ const OPERATION = {
  * - Limited to orthogonal viewport orientations (axial, coronal, sagittal)l
  */
 class VolumeCroppingControlTool extends AnnotationTool {
+  static annotationKind = 'toolState' as const;
   static toolName;
   seriesInstanceUID?: string;
   clippingPlanes: ClippingPlane[] = [];
+  disjointSegmentation = false;
   _getReferenceLineColor?: (viewportId: string) => string;
   _getReferenceLineControllable?: (viewportId: string) => boolean;
   /**
@@ -406,12 +409,28 @@ class VolumeCroppingControlTool extends AnnotationTool {
       Events.VOLUMECROPPING_TOOL_CHANGED,
       this._onSphereMoved
     );
+    // Asks the VolumeCroppingTool for its current planes and disjoint state.
+    triggerEvent(eventTarget, Events.VOLUMECROPPINGCONTROL_TOOL_CHANGED, {
+      toolGroupId: this.toolGroupId,
+      viewportsInfo: this._getViewportsInfo(),
+      seriesInstanceUID: this.seriesInstanceUID,
+    });
   }
 
   onSetToolDisabled() {
     const viewportsInfo = this._getViewportsInfo();
 
     this._unsubscribeToViewportNewVolumeSet(viewportsInfo);
+    viewportsInfo.forEach(({ viewportId, renderingEngineId }) => {
+      const enabledElement = getEnabledElementByIds(
+        viewportId,
+        renderingEngineId
+      );
+      if (enabledElement) {
+        this._updateDisjointSegmentation(enabledElement.viewport, false);
+      }
+    });
+    this.disjointSegmentation = false;
 
     eventTarget.removeEventListener(
       Events.VOLUMECROPPING_TOOL_CHANGED,
@@ -510,11 +529,12 @@ class VolumeCroppingControlTool extends AnnotationTool {
       this.initializeViewport(vpInfo);
     });
 
-    triggerAnnotationRenderForViewportIds(
-      viewportsInfo.map(({ viewportId }) => viewportId)
-    );
+    triggerAnnotationRender(viewportsInfo);
   };
-  _syncWithVolumeCroppingTool(originalClippingPlanes: ClippingPlane[]) {
+  _syncWithVolumeCroppingTool(
+    originalClippingPlanes: ClippingPlane[],
+    disjointSegmentation = false
+  ) {
     if (
       !originalClippingPlanes ||
       originalClippingPlanes.length < NUM_CLIPPING_PLANES
@@ -523,6 +543,8 @@ class VolumeCroppingControlTool extends AnnotationTool {
     }
 
     this.clippingPlanes = copyClippingPlanes(originalClippingPlanes);
+    // A disabled control tool does not track the camera, so it must not split.
+    disjointSegmentation &&= this.mode !== ToolModes.Disabled;
 
     const viewportsInfo = this._getViewportsInfo();
     viewportsInfo.forEach(({ viewportId, renderingEngineId }) => {
@@ -539,13 +561,36 @@ class VolumeCroppingControlTool extends AnnotationTool {
             );
           }
         });
+        this._updateDisjointSegmentation(
+          enabledElement.viewport,
+          disjointSegmentation
+        );
       }
     });
+    this.disjointSegmentation = disjointSegmentation;
 
-    triggerAnnotationRenderForViewportIds(
-      viewportsInfo.map(({ viewportId }) => viewportId)
-    );
+    triggerAnnotationRender(viewportsInfo);
   }
+
+  /** The viewport projects the box into each new plane and render path. */
+  _updateDisjointSegmentation(viewport: Types.IViewport, enabled: boolean) {
+    if (!(viewport instanceof PlanarViewport)) return;
+    if (enabled && this.clippingPlanes.length === NUM_CLIPPING_PLANES) {
+      viewport.setDisjointCrop(this.clippingPlanes);
+    } else if (this.disjointSegmentation) {
+      viewport.setDisjointCrop();
+    }
+  }
+
+  onCameraModified = (evt) => {
+    const element = evt.detail?.element ?? evt.currentTarget;
+    const { viewport } = getEnabledElement(element) || {};
+    if (viewport) {
+      this._updateDisjointSegmentation(viewport, this.disjointSegmentation);
+    }
+  };
+
+  _onActorsChanged = (evt) => this.onCameraModified(evt);
 
   /**
    * addNewAnnotation is called when the user clicks on the image.
@@ -724,8 +769,8 @@ class VolumeCroppingControlTool extends AnnotationTool {
     // Use orientation property for matching
     let orientation = null;
     if (enabledElement.viewport) {
-      // Use the lane-agnostic camera read so orientation also resolves on native
-      // (generic) viewports, which do not expose the legacy getCamera method.
+      // Use the lane-agnostic camera read so orientation also resolves on the
+      // viewports, which do not expose the legacy getCamera method.
       const { viewPlaneNormal } = getViewportICamera(enabledElement.viewport);
       if (viewPlaneNormal) {
         orientation = getOrientationFromNormal(viewPlaneNormal);
@@ -1027,7 +1072,7 @@ class VolumeCroppingControlTool extends AnnotationTool {
   _getAnnotations = (enabledElement: Types.IEnabledElement) => {
     const { viewport } = enabledElement;
     const annotations =
-      getAnnotations(this.getToolName(), viewport.element) || [];
+      getToolAnnotations(this.getToolName(), viewport.element) || [];
     const viewportIds = this._getViewportsInfo().map(
       ({ viewportId }) => viewportId
     );
@@ -1043,7 +1088,10 @@ class VolumeCroppingControlTool extends AnnotationTool {
 
   _onSphereMoved = (evt) => {
     if (evt.detail.originalClippingPlanes) {
-      this._syncWithVolumeCroppingTool(evt.detail.originalClippingPlanes);
+      this._syncWithVolumeCroppingTool(
+        evt.detail.originalClippingPlanes,
+        !!evt.detail.disjointSegmentation
+      );
     } else {
       if (evt.detail.seriesInstanceUID !== this.seriesInstanceUID) {
         return;
@@ -1052,7 +1100,12 @@ class VolumeCroppingControlTool extends AnnotationTool {
     }
   };
 
-  _onNewVolume = () => {
+  _onNewVolume = (evt: Types.EventTypes.DisplaySetsChangedEvent) => {
+    if (!evt.detail.sourceChanged) {
+      this._onActorsChanged(evt);
+      return;
+    }
+
     const viewportsInfo = this._getViewportsInfo();
     if (viewportsInfo && viewportsInfo.length > 0) {
       const { viewportId, renderingEngineId } = viewportsInfo[0];
@@ -1090,8 +1143,8 @@ class VolumeCroppingControlTool extends AnnotationTool {
       const { element } = viewport;
 
       element.removeEventListener(
-        Enums.Events.VOLUME_VIEWPORT_NEW_VOLUME,
-        this._onNewVolume
+        Enums.Events.DISPLAY_SETS_CHANGED,
+        this._onNewVolume as EventListener
       );
     });
   }
@@ -1105,8 +1158,8 @@ class VolumeCroppingControlTool extends AnnotationTool {
       const { element } = viewport;
 
       element.addEventListener(
-        Enums.Events.VOLUME_VIEWPORT_NEW_VOLUME,
-        this._onNewVolume
+        Enums.Events.DISPLAY_SETS_CHANGED,
+        this._onNewVolume as EventListener
       );
     });
   }
@@ -1149,13 +1202,13 @@ class VolumeCroppingControlTool extends AnnotationTool {
     this.editData = null;
 
     const requireSameOrientation = false;
-    const viewportIdsToRender = getViewportIdsWithToolToRender(
+    const viewportsToRender = getViewportsWithToolToRender(
       element,
       this.getToolName(),
       requireSameOrientation
     );
 
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+    triggerAnnotationRender(viewportsToRender);
   };
 
   _dragCallback = (evt: EventTypes.InteractionEventType) => {
@@ -1246,9 +1299,7 @@ class VolumeCroppingControlTool extends AnnotationTool {
         }
       });
 
-      triggerAnnotationRenderForViewportIds(
-        viewportsInfo.map(({ viewportId }) => viewportId)
-      );
+      triggerAnnotationRender(viewportsInfo);
 
       triggerEvent(eventTarget, Events.VOLUMECROPPINGCONTROL_TOOL_CHANGED, {
         toolGroupId: this.toolGroupId,

@@ -7,6 +7,11 @@ import getOrtWasmPaths, {
 } from './utils/getOrtWasmPaths';
 
 export {
+  MarkerIncludeTool,
+  MarkerExcludeTool,
+  BoxPromptTool,
+} from './PromptTools';
+export {
   ONNXSegmentationController,
   LabelmapSlicePropagationTool,
   MarkerLabelmapTool,

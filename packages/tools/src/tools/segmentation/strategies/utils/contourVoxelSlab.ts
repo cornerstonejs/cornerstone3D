@@ -50,6 +50,7 @@ export interface ContourFillOptions {
   volume: ContourFillVolume;
   /** The closed contour, in world coordinates. */
   polyline: Types.Point3[];
+  holes?: Types.Point3[][];
   /** The unit normal of the contour's own plane, never the camera's. */
   viewPlaneNormal: Types.Point3;
   /** The labelmap's image data, for `worldToIndex`. */
@@ -82,6 +83,7 @@ export interface ContourFillOptions {
 export function* iterateContourFillVoxels({
   volume,
   polyline,
+  holes,
   viewPlaneNormal,
   imageData,
 }: ContourFillOptions): Generator<Types.Point3> {
@@ -95,7 +97,7 @@ export function* iterateContourFillVoxels({
     volume,
     planePoint,
     viewPlaneNormal,
-    polyline,
+    polyline: holes?.length ? [polyline, ...holes] : polyline,
   });
 
   for (const { ijk } of iterateVoxelsInShape({

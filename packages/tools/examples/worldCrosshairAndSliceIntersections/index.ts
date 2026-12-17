@@ -3,7 +3,7 @@ import {
   RenderingEngine,
   Enums,
   getRenderingEngine,
-  utilities,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   initDemo,
@@ -32,7 +32,7 @@ const { MouseBindings } = csToolsEnums;
 const { ViewportType, OrientationAxis } = Enums;
 
 const volumeId = 'cornerstoneStreamingImageVolume:WC_SI_CT';
-const mprDataId = 'worldCrosshairAndSliceIntersections:ct-mpr';
+const mprDisplaySetId = 'worldCrosshairAndSliceIntersections:ct-mpr';
 const toolGroupId = 'WC_SI_TOOLGROUP_ID';
 const viewportIds = ['CT_AXIAL', 'CT_SAGITTAL', 'CT_CORONAL'];
 const orientations = [
@@ -45,7 +45,7 @@ const renderingEngineId = 'myRenderingEngine';
 // ======== Set up page ======== //
 setTitleAndDescription(
   'World Crosshair + Slice Intersections',
-  'Both tools enabled together on native PLANAR (generic) viewports and fully independent: the WorldCrosshairTool owns the persistent reference point, the SliceIntersectionTool owns the plane intersection lines. Dragging a line scrolls the source plane but never moves the reference point; the lines are never centered on the point.'
+  'Both tools enabled together on PLANAR viewports and fully independent: the WorldCrosshairTool owns the persistent reference point, the SliceIntersectionTool owns the plane intersection lines. Dragging a line scrolls the source plane but never moves the reference point; the lines are never centered on the point.'
 );
 
 const size = '500px';
@@ -118,11 +118,9 @@ async function run() {
   });
 
   // One shared volume display set across the three MPR viewports.
-  utilities.genericViewportDisplaySetMetadataProvider.add(mprDataId, {
+  displaySetRegistry.add(mprDisplaySetId, {
     imageIds,
-    kind: 'planar',
     volumeId,
-    initialImageIdIndex: Math.floor(imageIds.length / 2),
   });
 
   await Promise.all(
@@ -131,8 +129,11 @@ async function run() {
         viewportId
       ) as PlanarViewport;
       return viewport.setDisplaySets({
-        displaySetId: mprDataId,
-        options: { orientation: orientations[index] },
+        displaySetId: mprDisplaySetId,
+        options: {
+          orientation: orientations[index],
+          initialImageIdIndex: Math.floor(imageIds.length / 2),
+        },
       });
     })
   );
@@ -141,7 +142,9 @@ async function run() {
     const viewport = getRenderingEngine(renderingEngineId).getViewport(
       viewportId
     ) as PlanarViewport;
-    viewport.setDisplaySetPresentation(mprDataId, { voiRange: ctVoiRange });
+    viewport.setDisplaySetAppearance(mprDisplaySetId, {
+      voiRange: ctVoiRange,
+    });
   });
 
   const toolGroup = ToolGroupManager.createToolGroup(toolGroupId);

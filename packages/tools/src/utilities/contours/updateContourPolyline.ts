@@ -3,10 +3,7 @@ import type { Types } from '@cornerstonejs/core';
 import type { ContourAnnotation } from '../../types';
 import type { ContourWindingDirection } from '../../types/ContourAnnotation';
 import * as math from '../math';
-import {
-  getParentAnnotation,
-  invalidateAnnotation,
-} from '../../stateManagement/annotation/annotationState';
+import { invalidateAnnotation } from '../../stateManagement/annotation/annotationState';
 
 /**
  * Update the contour polyline data
@@ -59,7 +56,6 @@ export default function updateContourPolyline(
   const polylineWorldPoints = new Array(numPoints);
   const currentPolylineWindingDirection =
     math.polyline.getWindingDirection(polyline);
-  const parentAnnotation = getParentAnnotation(annotation) as ContourAnnotation;
 
   if (closed === undefined) {
     let currentClosedState = false;
@@ -78,11 +74,7 @@ export default function updateContourPolyline(
   }
 
   if (options?.updateWindingDirection !== false) {
-    // It must be in the opposite direction if it is a child annotation (hole)
-    let updatedWindingDirection = parentAnnotation
-      ? parentAnnotation.data.contour.windingDirection * -1
-      : targetWindingDirection;
-
+    let updatedWindingDirection = targetWindingDirection;
     if (updatedWindingDirection === undefined) {
       updatedWindingDirection = windingDirection;
     }

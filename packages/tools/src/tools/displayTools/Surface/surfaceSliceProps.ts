@@ -1,8 +1,11 @@
-import { Enums, utilities } from '@cornerstonejs/core';
+import { Enums } from '@cornerstonejs/core';
 import type { PlanarViewport, Types } from '@cornerstonejs/core';
 import type vtkActor from '@kitware/vtk.js/Rendering/Core/Actor';
-import vtkPlane from '@kitware/vtk.js/Common/DataModel/Plane';
-import { createSurfaceActor, updateSurfaceActorData } from './surfaceActor';
+import {
+  createSurfaceActor,
+  setSurface,
+  updateSurfacePlane,
+} from './surfaceActor';
 
 /**
  * The surfaces that a planar viewport shows, by representation UID, and the
@@ -33,77 +36,14 @@ function showsSurfacesAsSliceProps(
   );
 }
 
-/**
- * The pair of clipping planes of the slice on display in volume mode: of the
- * pairs of `utilities.getSlicesClippingPlanes`, 0.05 mm on each side of each
- * slice, the one nearest to the focal point. Undefined in stack mode.
- */
-function getPlanesOfSliceOnDisplay(
-  viewport: PlanarViewport
-): { normal: Types.Point3; origin: Types.Point3 }[] | undefined {
-  if (viewport.getCurrentMode() !== 'volume') {
-    return;
-  }
-
-  const { cameraFocalPoint, viewPlaneNormal } = viewport.getViewReference();
-  let nearest: { normal: Types.Point3; origin: Types.Point3 }[];
-  let nearestDistance = Infinity;
-
-  for (const { planes } of utilities.getSlicesClippingPlanes(viewport)) {
-    const distance = Math.abs(
-      [0, 1, 2].reduce(
-        (sum, axis) =>
-          sum +
-          ((planes[0].origin[axis] + planes[1].origin[axis]) / 2 -
-            cameraFocalPoint[axis]) *
-            viewPlaneNormal[axis],
-        0
-      )
-    );
-
-    if (distance < nearestDistance) {
-      nearest = planes;
-      nearestDistance = distance;
-    }
-  }
-
-  return nearest;
-}
-
-/**
- * Clips each surface of a planar viewport to the slice on display, as the
- * legacy volume viewport did: two clipping planes 0.05 mm on each side of
- * the slice, so a surface shows as its cut. In stack mode a surface has no
- * clipping plane, as on the legacy stack viewport: it is drawn whole, in
- * front of the image where it stands toward the viewer and hidden by the
- * image where it stands behind it.
- *
- * @param viewport - The planar viewport.
- * @param actors - The actors of its surfaces.
- */
-function clipSurfacesToSlice(
+function updatePlane(
   viewport: PlanarViewport,
   actors: Iterable<vtkActor>
 ): void {
-  const planes = getPlanesOfSliceOnDisplay(viewport);
-
-  for (const actor of actors) {
-    const mapper = actor.getMapper();
-
-    if (!planes) {
-      mapper.removeAllClippingPlanes();
-      continue;
-    }
-
-    while (mapper.getNumberOfClippingPlanes() < planes.length) {
-      mapper.addClippingPlane(vtkPlane.newInstance());
-    }
-
-    mapper.getClippingPlanes().forEach((plane, index) => {
-      plane.setNormal(planes[index].normal);
-      plane.setOrigin(planes[index].origin);
-    });
-  }
+  const { cameraFocalPoint, viewPlaneNormal } =
+    viewport.getViewReference() ?? {};
+  for (const actor of actors)
+    updateSurfacePlane(actor, cameraFocalPoint, viewPlaneNormal);
 }
 
 /**
@@ -121,22 +61,18 @@ function getSliceSurfaces(viewport: PlanarViewport): SliceSurfaces {
   const actors = new Map<string, vtkActor>();
   const onCameraModified = () => {
     if (viewport.isDestroyed) {
-      viewport.element.removeEventListener(
-        Enums.Events.CAMERA_MODIFIED,
-        onCameraModified
-      );
+      releaseSliceSurfaces(viewport, sliceSurfaces);
       return;
     }
 
-    clipSurfacesToSlice(viewport, actors.values());
+    updatePlane(viewport, actors.values());
   };
 
   sliceSurfaces = { actors, onCameraModified };
   sliceSurfacesByViewport.set(viewport, sliceSurfaces);
-  viewport.element.addEventListener(
-    Enums.Events.CAMERA_MODIFIED,
-    onCameraModified
-  );
+  for (const event of [Enums.Events.CAMERA_MODIFIED, Enums.Events.NEW_IMAGE]) {
+    viewport.element.addEventListener(event, onCameraModified);
+  }
 
   return sliceSurfaces;
 }
@@ -156,24 +92,19 @@ function getSliceSurfaces(viewport: PlanarViewport): SliceSurfaces {
 function addOrUpdateSurfaceSliceProp(
   viewport: PlanarViewport,
   surface: Types.ISurface,
-  representationUID: string
+  representationUID: string,
+  renderFullSurface = false
 ): void {
   const { actors } = getSliceSurfaces(viewport);
   let actor = actors.get(representationUID);
 
-  if (actor) {
-    updateSurfaceActorData(actor, surface);
-  } else {
-    actor = createSurfaceActor(surface);
+  if (!actor) {
+    actor = createSurfaceActor();
     actors.set(representationUID, actor);
     viewport.getRenderer().addActor(actor);
   }
-
-  const [r, g, b] = surface.color;
-
-  actor.setVisibility(surface.visible);
-  actor.getProperty().setColor(r / 255, g / 255, b / 255);
-  clipSurfacesToSlice(viewport, [actor]);
+  setSurface(actor, surface, renderFullSurface);
+  updatePlane(viewport, [actor]);
   viewport.render();
 }
 
@@ -226,10 +157,9 @@ function releaseSliceSurfaces(
   viewport: PlanarViewport,
   sliceSurfaces: SliceSurfaces
 ): void {
-  viewport.element.removeEventListener(
-    Enums.Events.CAMERA_MODIFIED,
-    sliceSurfaces.onCameraModified
-  );
+  for (const event of [Enums.Events.CAMERA_MODIFIED, Enums.Events.NEW_IMAGE]) {
+    viewport.element.removeEventListener(event, sliceSurfaces.onCameraModified);
+  }
   sliceSurfacesByViewport.delete(viewport);
 }
 

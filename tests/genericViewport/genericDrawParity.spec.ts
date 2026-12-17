@@ -80,8 +80,11 @@ type ParityCase = {
   };
 };
 
-const ptColormap = (colormap: Presentation) => ({
-  [PT_DATA_ID]: { colormap: { name: 'hsv', ...colormap } },
+const ptColormap = (colormap: Presentation, opacity?: number) => ({
+  [PT_DATA_ID]: {
+    colormap: { name: 'hsv', ...colormap },
+    ...(opacity !== undefined && { opacity }),
+  },
 });
 
 /** The cases of a single grey layer: orientation, interpolation and look. */
@@ -164,16 +167,16 @@ const FUSION_CASES: ParityCase[] = [
     },
   },
   {
-    name: 'fusion, numeric opacity',
+    name: 'fusion, opacity without the opacity mapping',
     viewportId: 'FUSION_CORONAL',
     tolerance: GPU_FILTERING,
-    presentations: ptColormap({ opacity: 0.5 }),
+    presentations: ptColormap({ opacityMapping: [] }, 0.5),
   },
   {
     name: 'fusion, threshold',
     viewportId: 'FUSION_CORONAL',
     tolerance: THRESHOLD,
-    presentations: ptColormap({ opacity: 0.7, threshold: 1 }),
+    presentations: ptColormap({ opacityMapping: [], threshold: 1 }, 0.7),
   },
   {
     name: 'fusion, layer opacity',
@@ -183,7 +186,11 @@ const FUSION_CASES: ParityCase[] = [
   },
 ];
 
-/** The cases of a slab, which the GPU draws from its 3D texture. */
+/**
+ * The cases of a slab, which the GPU draws from its 3D texture: they run with
+ * `rendering.planar.cpuSlab.maxThicknessMm` 0, since automatic texture selection computes a
+ * slab of up to 10 mm on the CPU and draws it as a 2D texture.
+ */
 const SLAB_CASES: ParityCase[] = [
   {
     name: 'axial, maximum 10 mm',
@@ -283,17 +290,19 @@ const VIEW_CASES: ParityCase[] = [
 ];
 
 type TestViewport = {
+  element: HTMLDivElement;
   getRenderPlan: () => Array<{
-    dataId: string;
+    displaySetId: string;
+    reslice: string;
+    slab: number;
     draw: string;
-    renderMode: string;
-    reason: string;
+    reason?: string;
   }>;
   getDebugBindings: () => Array<{
     rendering: { refreshFidelity?: () => void; qualityPending?: boolean };
   }>;
-  getDisplaySetPresentation: (dataId: string) => Presentation | undefined;
-  setDisplaySetPresentation: (dataId: string, props: Presentation) => void;
+  getDisplaySetAppearance: (displaySetId: string) => Presentation | undefined;
+  setDisplaySetAppearance: (displaySetId: string, props: Presentation) => void;
   getViewState: () => Record<string, unknown>;
   setViewState: (patch: Record<string, unknown>) => void;
   setZoom: (zoom: number) => void;
@@ -305,10 +314,11 @@ type TestViewport = {
   render: () => void;
 };
 
-type TestWindow = typeof window & {
+type TestWindow = {
   cornerstone: {
     getRenderingEngine: (id: string) => {
       getViewport: (viewportId: string) => TestViewport;
+      resize: (immediate: boolean, resetCamera: boolean) => void;
     };
     cache: {
       getVolume: (volumeId: string) => {
@@ -320,18 +330,21 @@ type TestWindow = typeof window & {
       };
     };
     setRenderBackend: (backend: string) => void;
+    getConfiguration: () => {
+      rendering: { planar: { cpuSlab: { maxThicknessMm?: number } } };
+    };
     Enums: { BlendModes: Record<string, number> };
   };
-};
+} & typeof window;
 
 /**
- * Opens the example with slice first on and waits until both volumes have
+ * Opens the example with automatic texture selection and waits until both volumes have
  * loaded and the viewports have rendered.
  */
 async function openExample(page: Page): Promise<void> {
   const url = createExampleUrl(EXAMPLE + '.html');
 
-  url.searchParams.set('sliceFirst', '1');
+  url.searchParams.set('textureMode', 'auto');
   url.searchParams.set('debug', 'false');
 
   await page.goto(url.toString());
@@ -393,13 +406,21 @@ async function pinBackend(
         })
       );
     },
-    { engineId: ENGINE_ID, id: viewportId, draw: backend },
+    {
+      engineId: ENGINE_ID,
+      id: viewportId,
+      draw: backend === 'cpu' ? 'canvas' : 'webgl',
+    },
     { timeout: SWITCH_TIMEOUT_MS, polling: 100 }
   );
   await waitForRenderSettled(page, { quietMs: 500, timeout: 30000 });
 }
 
-/** Applies the presentations, the slab and the view of a case. */
+/**
+ * Applies the presentations, the slab and the view of a case. A slab is set
+ * with `rendering.planar.cpuSlab.maxThicknessMm` 0, so the GPU draw step
+ * draws it from the 3D texture.
+ */
 async function applyCase(page: Page, parityCase: ParityCase): Promise<void> {
   await page.evaluate(
     ({ engineId, parityCase }) => {
@@ -409,13 +430,14 @@ async function applyCase(page: Page, parityCase: ParityCase): Promise<void> {
         .getViewport(parityCase.viewportId);
       const { presentations = {}, slab, view } = parityCase;
 
-      Object.entries(presentations).forEach(([dataId, props]) =>
-        viewport.setDisplaySetPresentation(dataId, props)
+      Object.entries(presentations).forEach(([displaySetId, props]) =>
+        viewport.setDisplaySetAppearance(displaySetId, props)
       );
 
       if (slab) {
-        viewport.getRenderPlan().forEach(({ dataId }) =>
-          viewport.setDisplaySetPresentation(dataId, {
+        cornerstone.getConfiguration().rendering.planar.cpuSlab.maxThicknessMm = 0;
+        viewport.getRenderPlan().forEach(({ displaySetId }) =>
+          viewport.setDisplaySetAppearance(displaySetId, {
             slabThickness: slab.thickness,
             blendMode: cornerstone.Enums.BlendModes[slab.blendMode],
           })
@@ -476,13 +498,13 @@ async function readCutOutline(
           0
         );
 
-      viewport.getRenderPlan().forEach(({ dataId }) => {
-        if (viewport.getDisplaySetPresentation(dataId)?.visible === false) {
+      viewport.getRenderPlan().forEach(({ displaySetId }) => {
+        if (viewport.getDisplaySetAppearance(displaySetId)?.visible === false) {
           return;
         }
 
         const { dimensions, direction, spacing, origin } =
-          cornerstone.cache.getVolume(volumeIds[dataId]);
+          cornerstone.cache.getVolume(volumeIds[displaySetId]);
         const corners: number[][] = [];
 
         [-0.5, dimensions[0] - 0.5].forEach((i) =>
@@ -669,37 +691,84 @@ test.describe('Draw parity: the CPU draw step draws the picture of the GPU draw 
   describeCases('slabs', SLAB_CASES);
   describeCases('a changed view', VIEW_CASES);
 
-  test('a slab of the full thickness, too large for the CPU, is reported and not drawn as another picture silently', async ({
+  test('a full slab clips to each volume and only flags a cut that exceeds the CPU sample budget', async ({
     page,
   }) => {
     await openExample(page);
-    await page.evaluate(
-      (pinned) => (window as TestWindow).cornerstone.setRenderBackend(pinned),
-      'cpu'
-    );
-    await applyCase(page, {
-      name: 'fusion, maximum of the full thickness',
-      viewportId: 'FUSION_CORONAL',
-      tolerance: EXACT,
-      slab: { thickness: 1000, blendMode: 'MAXIMUM_INTENSITY_BLEND' },
-    });
-    await expect
-      .poll(
-        () =>
-          page.evaluate((engineId) => {
-            const viewport = (window as TestWindow).cornerstone
-              .getRenderingEngine(engineId)
-              .getViewport('FUSION_CORONAL');
+    await pinBackend(page, 'FUSION_CORONAL', 'cpu');
+    const project = (viewportId: string, thickness: number) =>
+      applyCase(page, {
+        name: 'maximum of the full thickness',
+        viewportId,
+        tolerance: EXACT,
+        slab: { thickness, blendMode: 'MAXIMUM_INTENSITY_BLEND' },
+      });
+    const plan = (viewportId: string) =>
+      page.evaluate(
+        ({ engineId, viewportId }) => {
+          const viewport = (window as TestWindow).cornerstone
+            .getRenderingEngine(engineId)
+            .getViewport(viewportId);
+          const bindings = viewport.getDebugBindings();
+          return viewport
+            .getRenderPlan()
+            .map(({ reslice, slab, draw, reason }, index) => {
+              const { rendering } = bindings[index];
+              rendering.refreshFidelity?.();
+              return [reslice, slab, draw, reason, !!rendering.qualityPending];
+            });
+        },
+        { engineId: ENGINE_ID, viewportId }
+      );
+    const exact = async (viewportId: string, thickness: number) => {
+      await project(viewportId, thickness);
+      await pinBackend(page, viewportId, 'cpu');
+      return plan(viewportId);
+    };
 
-            return viewport
-              .getRenderPlan()
-              .map(({ renderMode, reason }) => [renderMode, reason]);
-          }, ENGINE_ID),
-        { timeout: SWITCH_TIMEOUT_MS }
-      )
-      .toEqual([
-        ['cpuVolume', 'slabTooLarge'],
-        ['cpuVolume', 'slabTooLarge'],
-      ]);
+    // The part outside these two volumes costs no samples. A still larger
+    // request must produce exactly the same pixels, without coarsening either.
+    const id = 'FUSION_CORONAL';
+    const read = () => readViewportPixels(page, VIEWPORT_IDS.indexOf(id));
+    expect(await exact(id, 1000)).toEqual([
+      ['gather', 1000, 'canvas', 'pinned', false],
+      ['gather', 1000, 'canvas', 'pinned', false],
+    ]);
+    const full = await read();
+    expect(countContentPixels(full)).toBeGreaterThan(
+      full.width * full.height * MIN_CONTENT_FRACTION
+    );
+    expect(await exact(id, 1e8)).toEqual([
+      ['gather', 1e8, 'canvas', 'pinned', false],
+      ['gather', 1e8, 'canvas', 'pinned', false],
+    ]);
+    expect(countPixelsDifferingBy(full, await read(), 0)).toBe(0);
+
+    // The work depends on the screen grid as well as the physical depth.
+    // This same clipped slab fits on a phone but exceeds the sample budget
+    // on a larger grid. Resize just the oblique viewport, keeping the camera.
+    const sizeOblique = (side: number) =>
+      page.evaluate(
+        ({ engineId, side }) => {
+          const engine = (window as TestWindow).cornerstone.getRenderingEngine(
+            engineId
+          );
+          const { element } = engine.getViewport('CT_OBLIQUE');
+          element.style.width = element.style.height = `${side}px`;
+          engine.resize(true, false);
+        },
+        { engineId: ENGINE_ID, side }
+      );
+    await sizeOblique(227);
+    expect(await exact('CT_OBLIQUE', 1000)).toEqual([
+      ['resample', 1000, 'canvas', 'pinned', false],
+    ]);
+    await sizeOblique(614);
+    await expect
+      .poll(() => plan('CT_OBLIQUE'), { timeout: 15000 })
+      .toEqual([['resample', 1000, 'canvas', 'slabTooLarge', true]]);
+    expect(await exact('CT_OBLIQUE', 5)).toEqual([
+      ['resample', 5, 'canvas', 'pinned', false],
+    ]);
   });
 });

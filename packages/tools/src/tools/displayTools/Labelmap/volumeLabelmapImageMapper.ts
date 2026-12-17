@@ -1,9 +1,13 @@
 import type vtkImageData from '@kitware/vtk.js/Common/DataModel/ImageData';
 import type vtkImageMapper from '@kitware/vtk.js/Rendering/Core/ImageMapper';
 import type vtkImageSlice from '@kitware/vtk.js/Rendering/Core/ImageSlice';
-import { ActorRenderMode, Enums, type Types } from '@cornerstonejs/core';
+import { Enums, type Types } from '@cornerstonejs/core';
 import type { Segmentation } from '../../../types/SegmentationStateTypes';
 import { canRenderVolumeViewportLabelmapAsImage } from '../../../stateManagement/segmentation/helpers/labelmapImageMapperSupport';
+import {
+  getRenderPlanLayer,
+  isImageLayer,
+} from '../../../utilities/viewport/getRenderPlanLayer';
 import {
   getLabelmap,
   getOrCreateLabelmapVolume,
@@ -37,7 +41,7 @@ type PlanarSliceRenderingViewport = SliceRenderingViewport & {
   getActors: () => Types.ActorEntry[];
   addImages: (
     stackInputs: Array<{
-      dataId?: string;
+      displaySetId?: string;
       imageId: string;
       imageData?: vtkImageData;
       reference?: SegmentationReference;
@@ -86,7 +90,7 @@ export function getVolumeLabelmapImageMapperRepresentationUIDs(
   segmentation: Segmentation
 ): string[] {
   if (
-    !canRenderVolumeViewportLabelmapAsImage(viewport) ||
+    !canRenderVolumeViewportLabelmapAsImage(viewport, segmentation) ||
     !isPlanarSliceRenderingViewport(viewport)
   ) {
     return [];
@@ -96,7 +100,7 @@ export function getVolumeLabelmapImageMapperRepresentationUIDs(
 
   return getLabelmaps(segmentation)
     .map((layer) => {
-      const volume = getOrCreateLabelmapVolume(layer);
+      const volume = getOrCreateLabelmapVolume(layer, viewport);
       if (!volume) {
         return;
       }
@@ -124,7 +128,7 @@ export async function addVolumeLabelmapImageMapperActors(args: {
   const { viewport, segmentation, segmentationId, outlineAtImageEdges } = args;
 
   if (
-    !canRenderVolumeViewportLabelmapAsImage(viewport) ||
+    !canRenderVolumeViewportLabelmapAsImage(viewport, segmentation) ||
     !isPlanarSliceRenderingViewport(viewport)
   ) {
     return;
@@ -154,7 +158,7 @@ export function updateVolumeLabelmapImageMapperActors(args: {
   } = args;
 
   if (
-    !canRenderVolumeViewportLabelmapAsImage(viewport) ||
+    !canRenderVolumeViewportLabelmapAsImage(viewport, segmentation) ||
     !isPlanarSliceRenderingViewport(viewport)
   ) {
     return;
@@ -195,7 +199,7 @@ async function addPlanarLabelmapImageMapperActors(args: {
   const camera = getSliceRenderingCamera(viewport);
 
   for (const layer of getLabelmaps(segmentation)) {
-    const volume = getOrCreateLabelmapVolume(layer);
+    const volume = getOrCreateLabelmapVolume(layer, viewport);
 
     if (!volume) {
       continue;
@@ -227,7 +231,7 @@ async function addPlanarLabelmapImageMapperActors(args: {
 
     await viewport.addImages([
       {
-        dataId: representationUID,
+        displaySetId: representationUID,
         imageId: currentImageId,
         imageData: sliceData.imageData,
         reference: {
@@ -294,7 +298,7 @@ function updatePlanarLabelmapImageMapperActors(args: {
       return;
     }
 
-    const volume = getOrCreateLabelmapVolume(layer);
+    const volume = getOrCreateLabelmapVolume(layer, viewport);
 
     if (!volume) {
       return;
@@ -332,16 +336,19 @@ function updatePlanarLabelmapImageMapperActors(args: {
  * slice image for the new plane arrives with the next segmentation render.
  * Without this placement in between, the actors stay on the old plane for one
  * frame, where the image hides them when the plane moved toward the camera.
+ * A viewport that draws its source from its images has such actors only for
+ * the labelmap of other images of `segmentation`.
  */
 export function placeVolumeLabelmapImageMapperActors(args: {
   viewport: Types.IViewport;
   segmentationId: string;
+  segmentation?: Segmentation;
 }): void {
-  const { viewport, segmentationId } = args;
+  const { viewport, segmentationId, segmentation } = args;
 
   if (
     !isPlanarSliceRenderingViewport(viewport) ||
-    !canRenderVolumeViewportLabelmapAsImage(viewport)
+    !canRenderVolumeViewportLabelmapAsImage(viewport, segmentation)
   ) {
     return;
   }
@@ -354,14 +361,18 @@ export function placeVolumeLabelmapImageMapperActors(args: {
 
   viewport
     .getActors()
-    .filter(
-      (actorEntry) =>
-        actorEntry.actorMapper?.renderMode === ActorRenderMode.VTK_IMAGE &&
+    .filter((actorEntry) => {
+      const layer = getRenderPlanLayer(viewport, actorEntry.displaySetId);
+
+      return (
+        layer?.draw === 'webgl' &&
+        isImageLayer(viewport, layer) &&
         isLabelmapRepresentationUID(
           actorEntry.representationUID,
           segmentationId
         )
-    )
+      );
+    })
     .forEach((actorEntry) => {
       const actor = actorEntry.actor as vtkImageSlice;
       const imageData = (actor.getMapper() as vtkImageMapper).getInputData();

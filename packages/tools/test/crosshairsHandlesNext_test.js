@@ -1,15 +1,11 @@
+import { getToolAnnotations } from '../src/stateManagement/annotation/toolAnnotations';
 import * as cornerstone3D from '@cornerstonejs/core';
 import * as csTools3d from '../src/index';
 import * as testUtils from '../../../utils/test/testUtils';
 
 const { utilities, Enums, volumeLoader, viewportProjection } = cornerstone3D;
 const { ViewportType, OrientationAxis } = Enums;
-const {
-  CrosshairsTool,
-  ToolGroupManager,
-  annotation,
-  Enums: csToolsEnums,
-} = csTools3d;
+const { CrosshairsTool, ToolGroupManager, Enums: csToolsEnums } = csTools3d;
 const { Events: csToolsEvents } = csToolsEnums;
 
 const renderingEngineId = utilities.uuidv4();
@@ -173,9 +169,9 @@ function getCrosshairs() {
 
 /** The crosshairs annotation that the tool draws on the axial viewport. */
 function getAxialAnnotation(element) {
-  return annotation.state
-    .getAnnotations(CrosshairsTool.toolName, element)
-    .find(({ data }) => data.viewportId === 'AXIAL');
+  return getToolAnnotations(CrosshairsTool.toolName, element).find(
+    ({ data }) => data.viewportId === 'AXIAL'
+  );
 }
 
 /**
@@ -208,7 +204,9 @@ function getAxialCoronalSlabLineRows(element) {
 
 /** The presentation of the source display set of a next viewport. */
 function getSourcePresentation(viewport) {
-  return viewport.getDisplaySetPresentation(viewport.getSourceDataId()) || {};
+  return (
+    viewport.getDisplaySetAppearance(viewport.getSourceDisplaySetId()) || {}
+  );
 }
 
 /**
@@ -265,8 +263,32 @@ function drag(element, fromCanvas, toCanvas) {
 }
 
 /**
+ * Moves the axial and the coronal viewport one slice back, to the slice that
+ * the legacy volume viewport opened on, and waits for the crosshairs to be
+ * drawn there. A view opens on its middle slice in view order, index 32 of
+ * 64; the axial and the coronal normals point against k and j, so that is
+ * k = 31 and j = 31, where the legacy viewport opened on the middle in volume
+ * order, k = 32 and j = 32 (row 260). The legacy values of this file are of
+ * that start.
+ */
+async function moveToLegacyStart(renderingEngine, elements) {
+  const annotationsRendered = waitForAnnotationsRendered(elements);
+
+  for (const viewportId of ['AXIAL', 'CORONAL']) {
+    const viewport = renderingEngine.getViewport(viewportId);
+
+    expect(viewport.getCurrentImageIdIndex()).toBe(32);
+    await utilities.jumpToSlice(viewport.element, { imageIndex: 31 });
+  }
+
+  renderingEngine.render();
+  await annotationsRendered;
+}
+
+/**
  * Makes an axial, a sagittal and a coronal direct next planar viewport, shows
- * the volumes on each and waits for the first drawing of the crosshairs.
+ * the volumes on each, waits for the first drawing of the crosshairs and moves
+ * the views to the start of the legacy volume viewport.
  */
 async function mountViewports(renderingEngine, volumeIds = [volumeId]) {
   const elements = testUtils.createViewports(
@@ -296,6 +318,7 @@ async function mountViewports(renderingEngine, volumeIds = [volumeId]) {
   );
   renderingEngine.render();
   await annotationsRendered;
+  await moveToLegacyStart(renderingEngine, elements);
 
   return elements;
 }
@@ -415,7 +438,36 @@ describe('The handles of CrosshairsTool on direct next planar viewports in volum
     });
   });
 
+  it('keeps a five percent gap around the centre after rotating with mobile handles', async function () {
+    getCrosshairs().setConfiguration({ mobile: { enabled: true } });
+    const elements = await mountViewports(renderingEngine);
+    const { handle } = await dragCoronalRotationHandle(
+      renderingEngine,
+      elements
+    );
+    const axial = renderingEngine.getViewport('AXIAL');
+    const center = axial.worldToCanvas(getCrosshairs().toolCenter);
+
+    expect(handle).toEqual([59, 130]);
+    for (const id of ['SAGITTAL', 'CORONAL']) {
+      expectClose(
+        getCamera(renderingEngine.getViewport(id)).viewPlaneNormal,
+        legacy.afterRotation[id].viewPlaneNormal,
+        1e-5
+      );
+      const lines = getAxialLines(elements[0], id);
+      expect(lines.length).toBe(2);
+      for (const [start] of lines) {
+        expect(
+          Math.hypot(start[0] - center[0], start[1] - center[1])
+        ).toBeCloseTo(canvasSize * 0.05, 3);
+      }
+    }
+  });
+
   it('turn the other two viewports about the centre by the angle of a drag of a rotation handle, as the legacy volume viewport did', async function () {
+    // The legacy mouse coordinates use a fixed 20 px gap.
+    getCrosshairs().setConfiguration({ mobile: { enabled: false } });
     const elements = await mountViewports(renderingEngine);
     const { handle, target } = await dragCoronalRotationHandle(
       renderingEngine,
@@ -456,6 +508,7 @@ describe('The handles of CrosshairsTool on direct next planar viewports in volum
   });
 
   it('draw the lines of the turned viewports where the legacy volume viewport drew them', async function () {
+    getCrosshairs().setConfiguration({ mobile: { enabled: false } });
     const elements = await mountViewports(renderingEngine);
 
     await dragCoronalRotationHandle(renderingEngine, elements);
@@ -499,7 +552,7 @@ describe('The handles of CrosshairsTool on direct next planar viewports in volum
     });
   });
 
-  it('set the slab of the viewport of a line with a drag of its slab handle, as the legacy volume viewport did, and draw the slab lines there', async function () {
+  it('keep the slab handle positions and store the full distance between them', async function () {
     const elements = await mountViewports(renderingEngine);
 
     expect(getAxialCoronalSlabLineRows(elements[0])).toEqual(
@@ -519,7 +572,7 @@ describe('The handles of CrosshairsTool on direct next planar viewports in volum
     );
 
     expect(coronal.slabThickness).toBeCloseTo(
-      legacy.afterSlabDrag.coronalSlabThickness,
+      2 * legacy.afterSlabDrag.coronalSlabThickness,
       4
     );
     expect(coronal.blendMode).toBeUndefined();
@@ -543,7 +596,7 @@ describe('The handles of CrosshairsTool on direct next planar viewports in volum
     expect(
       getSourcePresentation(renderingEngine.getViewport('CORONAL'))
         .slabThickness
-    ).toBeCloseTo(legacy.afterSlabDrag.coronalSlabThickness, 4);
+    ).toBeCloseTo(2 * legacy.afterSlabDrag.coronalSlabThickness, 4);
 
     const annotationsRendered = waitForAnnotationsRendered(elements);
     getCrosshairs().resetCrosshairs();
@@ -570,14 +623,14 @@ describe('The handles of CrosshairsTool on direct next planar viewports in volum
         .getDisplaySets()
         .filter(
           ({ displaySetId }) =>
-            coronal.getDisplaySetPresentation(displaySetId)?.slabThickness === 5
+            coronal.getDisplaySetAppearance(displaySetId)?.slabThickness === 5
         ).length;
 
     crosshairs.setSlabThickness(coronal, 5);
     const unfiltered = countSlabbed();
 
     coronal.getDisplaySets().forEach(({ displaySetId }) => {
-      coronal.setDisplaySetPresentation(displaySetId, {
+      coronal.setDisplaySetAppearance(displaySetId, {
         slabThickness: undefined,
       });
     });
@@ -605,7 +658,7 @@ describe('The handles of CrosshairsTool on direct next planar viewports in volum
     const coronal = renderingEngine.getViewport('CORONAL');
 
     sagittal.setViewState(
-      viewportProjection.withPresentation(sagittal, {
+      viewportProjection.withFraming(sagittal, {
         zoom: legacy.autoPan.sagittalZoom,
       })
     );
@@ -645,7 +698,7 @@ describe('The handles of CrosshairsTool on direct next planar viewports in volum
     const sagittal = renderingEngine.getViewport('SAGITTAL');
 
     sagittal.setViewState(
-      viewportProjection.withPresentation(sagittal, {
+      viewportProjection.withFraming(sagittal, {
         zoom: legacy.autoPan.sagittalZoom,
       })
     );

@@ -4,7 +4,7 @@ Runs the Cornerstone3D 6.0 migration codemods in the recommended order. They
 do the mechanical part of the
 [6.0 upgrade](https://www.cornerstonejs.org/docs/migration-guides/6x/upgrade-step-by-step):
 the renames, and the rewrites that need no knowledge of the application. They
-report every site that needs the application, and they write no comment into
+report sites that require an application decision. They leave comments out of
 your code.
 
 They change code only where the file shows that it is Cornerstone's: a name
@@ -19,7 +19,17 @@ fully understand, and report it otherwise:
 - A receiver or an engine is shown by a `const`, or by a parameter that the
   file never writes, whose value or top type is Cornerstone's. A `let`, a
   `var`, an assignment and a type argument (`History<Types.IViewport>`) show
-  nothing.
+  nothing. The outermost cast or annotation decides: a viewport cast to a
+  type of the application (`viewport as LegacyViewport`, `target as
+NativeViewport` where `NativeViewport = Types.IViewport & { ... }`) is
+  known by its name only, because that type declares the members; such a
+  site is reported with the rule
+  `the object has a type of the application, which declares the member: change it there and here`.
+- The family of a viewport comes from its type, from the type argument of
+  `getViewport<T>`, or from the input that creates it in the same function
+  (an object with the same `viewportId` and a `type` or `viewportType` of
+  the core `ViewportType`, as `enableElement`, `setViewports` or a helper of
+  the application takes it).
 - A mount, a type or a family holds only for the same binding in the same
   function: a shadowing name, a closure, or a test of another value (a
   parameter `type`, a `cardType`) proves nothing.
@@ -32,24 +42,31 @@ fully understand, and report it otherwise:
 
 ## Usage
 
-Start from the latest 5.x, on a clean branch.
+Use the executable shipped with `@cornerstonejs/codemods`. Its eight
+local steps and `codemod@1.18.7` dependency are pinned together. Start
+from a clean working tree. From a Cornerstone3D checkout before publication,
+run `npm pack ./packages/codemods` and install that archive in the
+application with `npm install --save-dev --save-exact /path/to/archive.tgz`.
+After publication, install the matching 6.x release and keep the lockfile.
 
 ```sh
-npx codemod @cornerstonejs/cornerstone3d-6
+# In the application
+./node_modules/.bin/cornerstone-migrate --dry-run --json preview.json --diff preview.patch src
+# Check review and manual entries before applying
+./node_modules/.bin/cornerstone-migrate --json applied.json --diff applied.patch src
 ```
 
-To preview changes before writing files:
-
-```sh
-npx codemod @cornerstonejs/cornerstone3d-6 --dry-run
-```
-
-Then run your formatter and your type checker, and work through the report.
+Reports should live outside the source directory. Each JSON `entries` row
+contains a rule, step, metric, snippet and location. For `location: 'final'`,
+look at `target` and `line` in the proposed output. For `'step-input'`, use
+the snippet and `inputLine` in the input to that step. Earlier edits can shift
+lines. Save `--work` in an empty directory when troubleshooting. If analysis
+is missing or unreadable, the runner fails before writing sources.
 
 ## The report
 
-At the end of the run the tool prints two metrics. Each entry names a rule, a
-file and a line.
+The JSON entries distinguish the following metrics. A named rule cannot
+guarantee that every call site or effect of a rewrite is covered.
 
 - `cornerstone3d-6-manual`: a site that the codemod did not change. The rule
   says what it is, for example `setVolumes: the input has callback` or
@@ -70,8 +87,8 @@ changes what the code says:
   callers. Where a caller passes the answer to a viewport input, there is
   nothing to do. Where the application stores or compares it to tell a stack
   from a volume, the answer is lost: give the application its own values for
-  the shape of its data, and ask `viewport.getCurrentMode()` for a live
-  viewport.
+  the shape of its data. A 6.0 planar viewport decides by itself whether it
+  draws the images or their volume, and has no public stack or volume mode.
 - A rule such as
   `ViewportType.VOLUME_3D: two operands of one || are the same now`, at the
   line of the second operand; also for `&&`, for two `case` labels of one
@@ -93,7 +110,7 @@ look the names up themselves on the syntax tree: imports, variables,
 parameters, functions, classes and `catch` clauses, each with its scope. Such
 a file is rewritten and reported as the same code in a `.jsx` file is.
 
-A step never stops on a file. A file that cannot be analysed stays as it is
+When the transform can report a file it cannot analyse, the file stays as it is
 and has one entry in `cornerstone3d-6-manual`, at line 1. Its rule starts
 with `the file was not analysed:` and gives the reason:
 
@@ -124,10 +141,14 @@ In the order in which they run:
    a fixed 6.0 call, such as `resetCamera` and `setProperties`.
 7. `@cornerstonejs/cornerstone3d-6-tools`: two moved modules of the tools,
    and the removed names of the tools.
+8. `@cornerstonejs/cornerstone3d-6-api-names`: the names that changed after
+   6.0.0-beta.2, including [viewport display and editing](./api-names/README.md#measurements-segmentations-and-display).
+   On code already using the 6.0 viewport names, run this step alone. Check
+   the remaining strings with `-viewport-types` if the app used old aliases.
 
 Each package has a README with what it changes and what it reports.
 
 ## Publishing
 
-Publish the seven child packages before this aggregate package. The workflow
+Publish the eight child packages before this aggregate package. The workflow
 resolves them from the Codemod registry at runtime.

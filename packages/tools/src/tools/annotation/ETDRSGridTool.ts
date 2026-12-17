@@ -1,20 +1,16 @@
+import { getToolCandidates } from '../../stateManagement/annotation/toolAnnotations';
 import { AnnotationTool } from '../base';
 import getViewportICamera from '../../utilities/getViewportICamera';
 
 import { getEnabledElement } from '@cornerstonejs/core';
 import type { Types } from '@cornerstonejs/core';
 
-import {
-  addAnnotation,
-  getAnnotations,
-  removeAnnotation,
-} from '../../stateManagement/annotation/annotationState';
-import { isAnnotationVisible } from '../../stateManagement/annotation/annotationVisibility';
+import { addAnnotation } from '../../stateManagement/annotation/annotationState';
 import { triggerAnnotationCompleted } from '../../stateManagement/annotation/helpers/state';
 import { drawCircle as drawCircleSvg, drawLine } from '../../drawingSvg';
 import { state } from '../../store/state';
 import { Events } from '../../enums';
-import { getViewportIdsWithToolToRender } from '../../utilities/viewportFilters';
+import { getViewportsWithToolToRender } from '../../utilities/viewportFilters';
 import {
   resetElementCursor,
   hideElementCursor,
@@ -27,7 +23,7 @@ import type {
 } from '../../types';
 import type { Annotation } from '../../types/AnnotationTypes';
 
-import triggerAnnotationRenderForViewportIds from '../../utilities/triggerAnnotationRenderForViewportIds';
+import triggerAnnotationRender from '../../utilities/triggerAnnotationRender';
 import type { StyleSpecifier } from '../../types/AnnotationStyle';
 import { getCanvasCircleRadius } from '../../utilities/math/circle';
 import { vec3 } from 'gl-matrix';
@@ -66,7 +62,7 @@ class ETDRSGridTool extends AnnotationTool {
   mouseDragCallback: unknown;
   editData: {
     annotation: Annotation;
-    viewportIdsToRender: Array<string>;
+    viewportsToRender: Types.IViewport[];
     newAnnotation?: boolean;
     hasMoved?: boolean;
   } | null;
@@ -140,23 +136,24 @@ class ETDRSGridTool extends AnnotationTool {
 
     addAnnotation(annotation, element);
 
-    const viewportIdsToRender = getViewportIdsWithToolToRender(
+    const viewportsToRender = getViewportsWithToolToRender(
       element,
       this.getToolName()
     );
 
     this.editData = {
       annotation,
-      viewportIdsToRender,
+      viewportsToRender,
       newAnnotation: true,
     };
     this._activateDraw(element);
+    this.beginAnnotation(element, annotation);
 
     hideElementCursor(element);
 
     evt.preventDefault();
 
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+    triggerAnnotationRender(viewportsToRender);
 
     return annotation;
   };
@@ -237,14 +234,14 @@ class ETDRSGridTool extends AnnotationTool {
 
     annotation.highlighted = true;
 
-    const viewportIdsToRender = getViewportIdsWithToolToRender(
+    const viewportsToRender = getViewportsWithToolToRender(
       element,
       this.getToolName()
     );
 
     this.editData = {
       annotation,
-      viewportIdsToRender,
+      viewportsToRender,
     };
 
     hideElementCursor(element);
@@ -254,7 +251,7 @@ class ETDRSGridTool extends AnnotationTool {
     const enabledElement = getEnabledElement(element);
     const { renderingEngine } = enabledElement;
 
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+    triggerAnnotationRender(viewportsToRender);
 
     evt.preventDefault();
   };
@@ -269,14 +266,14 @@ class ETDRSGridTool extends AnnotationTool {
     annotation.highlighted = true;
 
     // Find viewports to render on drag.
-    const viewportIdsToRender = getViewportIdsWithToolToRender(
+    const viewportsToRender = getViewportsWithToolToRender(
       element,
       this.getToolName()
     );
 
     this.editData = {
       annotation,
-      viewportIdsToRender,
+      viewportsToRender,
     };
     this._activateModify(element);
 
@@ -285,7 +282,7 @@ class ETDRSGridTool extends AnnotationTool {
     const enabledElement = getEnabledElement(element);
     const { renderingEngine } = enabledElement;
 
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+    triggerAnnotationRender(viewportsToRender);
 
     evt.preventDefault();
   };
@@ -294,7 +291,7 @@ class ETDRSGridTool extends AnnotationTool {
     const eventDetail = evt.detail;
     const { element } = eventDetail;
 
-    const { annotation, viewportIdsToRender, newAnnotation, hasMoved } =
+    const { annotation, viewportsToRender, newAnnotation, hasMoved } =
       this.editData;
     const { data } = annotation;
 
@@ -319,18 +316,14 @@ class ETDRSGridTool extends AnnotationTool {
     this.editData = null;
     this.isDrawing = false;
 
-    if (
-      this.isHandleOutsideImage &&
-      this.configuration.preventHandleOutsideImage
-    ) {
-      removeAnnotation(annotation.annotationUID);
-    }
+    if (!this.finishAnnotation(element, annotation, newAnnotation)) return;
 
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+    triggerAnnotationRender(viewportsToRender);
 
     if (newAnnotation) {
       triggerAnnotationCompleted(annotation);
     }
+    this.doneEditMemo();
   };
 
   _dragDrawCallback = (evt: EventTypes.InteractionEventType): void => {
@@ -344,7 +337,13 @@ class ETDRSGridTool extends AnnotationTool {
     const { canvasToWorld } = viewport;
 
     //////
-    const { annotation, viewportIdsToRender } = this.editData;
+    const { annotation, viewportsToRender } = this.editData;
+    if (
+      !this.createMemo(element, annotation, {
+        newAnnotation: this.editData.newAnnotation,
+      })
+    )
+      return;
     const { data } = annotation;
 
     data.handles.points = [
@@ -356,7 +355,7 @@ class ETDRSGridTool extends AnnotationTool {
 
     this.editData.hasMoved = true;
 
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+    triggerAnnotationRender(viewportsToRender);
   };
 
   _dragModifyCallback = (evt: EventTypes.InteractionEventType): void => {
@@ -364,7 +363,13 @@ class ETDRSGridTool extends AnnotationTool {
     const eventDetail = evt.detail;
     const { element } = eventDetail;
 
-    const { annotation, viewportIdsToRender } = this.editData;
+    const { annotation, viewportsToRender } = this.editData;
+    if (
+      !this.createMemo(element, annotation, {
+        newAnnotation: this.editData.newAnnotation,
+      })
+    )
+      return;
     const { data } = annotation;
 
     // Moving tool
@@ -383,7 +388,7 @@ class ETDRSGridTool extends AnnotationTool {
     const enabledElement = getEnabledElement(element);
     const { renderingEngine } = enabledElement;
 
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+    triggerAnnotationRender(viewportsToRender);
   };
 
   _dragHandle = (evt: EventTypes.InteractionEventType): void => {
@@ -393,6 +398,12 @@ class ETDRSGridTool extends AnnotationTool {
     const { canvasToWorld, worldToCanvas } = enabledElement.viewport;
 
     const { annotation } = this.editData;
+    if (
+      !this.createMemo(element, annotation, {
+        newAnnotation: this.editData.newAnnotation,
+      })
+    )
+      return;
     const { data } = annotation;
     const { points } = data.handles;
 
@@ -416,33 +427,6 @@ class ETDRSGridTool extends AnnotationTool {
 
     points[0] = canvasToWorld(canvasCenter);
     points[1] = canvasToWorld(canvasEnd);
-  };
-
-  cancel = (element: HTMLDivElement) => {
-    // If it is mid-draw or mid-modify
-    if (this.isDrawing) {
-      this.isDrawing = false;
-      this._deactivateDraw(element);
-      this._deactivateModify(element);
-      resetElementCursor(element);
-
-      const { annotation, viewportIdsToRender, newAnnotation } = this.editData;
-      const { data } = annotation;
-
-      annotation.highlighted = false;
-      data.handles.activeHandleIndex = null;
-
-      const { renderingEngine } = getEnabledElement(element);
-
-      triggerAnnotationRenderForViewportIds(viewportIdsToRender);
-
-      if (newAnnotation) {
-        triggerAnnotationCompleted(annotation);
-      }
-
-      this.editData = null;
-      return annotation.annotationUID;
-    }
   };
 
   _activateModify = (element) => {
@@ -511,7 +495,7 @@ class ETDRSGridTool extends AnnotationTool {
     const { viewport } = enabledElement;
     const { element } = viewport;
 
-    let annotations = getAnnotations(this.getToolName(), element);
+    let annotations = getToolCandidates(this.getToolName(), element);
 
     if (!annotations?.length) {
       return renderStatus;
@@ -529,6 +513,7 @@ class ETDRSGridTool extends AnnotationTool {
     const styleSpecifier: StyleSpecifier = {
       toolGroupId: this.toolGroupId,
       toolName: this.getToolName(),
+      viewport: enabledElement.viewport,
       viewportId: enabledElement.viewport.id,
     };
 
@@ -553,10 +538,6 @@ class ETDRSGridTool extends AnnotationTool {
       if (!viewport.getRenderingEngine()) {
         cs3dLogger.warn('Rendering Engine has been destroyed');
         return renderStatus;
-      }
-
-      if (!isAnnotationVisible(annotationUID)) {
-        continue;
       }
 
       // draw cross hair vertical line

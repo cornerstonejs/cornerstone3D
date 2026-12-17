@@ -2,7 +2,7 @@
 // (`createZoomPanSynchronizer`, `createVOISynchronizer`,
 // `createImageSliceSynchronizer`, `createCameraPositionSynchronizer`, plus
 // the `SynchronizerManager`/`Synchronizer` API surface) as pure cross-viewport
-// state equality on GenericViewports (`PlanarViewport`, `ViewportType.PLANAR`).
+// state equality on the viewports (`PlanarViewport`, `ViewportType.PLANAR`).
 //
 // Black-box rule: assertions only ever touch public `@cornerstonejs/tools` and
 // `@cornerstonejs/core` exports, DOM state, and events -- never
@@ -21,7 +21,7 @@
 // registering its own independent fake stack -- is what the plan calls "SAME
 // fake stack registration so they share frameOfReferenceUID", and it matters
 // beyond just the FrameOfReferenceUID match: the CameraPosition synchronizer
-// copies a `ViewReference` whose `dataId` must resolve to a mounted display
+// copies a `ViewReference` whose `displaySetId` must resolve to a mounted display
 // set on the TARGET viewport too, which only holds when the id is literally
 // shared.
 //
@@ -40,7 +40,7 @@
 // next property access) whenever source and target live on different
 // engines. This is a genuine, separate engine-topology requirement/bug
 // documented in the tests below; using one shared engine here isolates the
-// synchronizer contract tests from it so the other, GenericViewport-specific
+// synchronizer contract tests from it so the other, BaseViewport-specific
 // findings (documented per-test) are not masked by it.
 import { afterEach, describe, expect, test } from 'vitest';
 import {
@@ -90,7 +90,7 @@ function toViewportId(ctx: PlanarViewportContext): Types.IViewportId {
  * `base` already registered via the harness's `createPlanarViewport()` --
  * AND to `base`'s own RenderingEngine instance (see the file-header comment
  * for why sharing the engine matters, not just the display set) -- so all
- * viewports resolve identical imageIds / FrameOfReferenceUID / dataId /
+ * viewports resolve identical imageIds / FrameOfReferenceUID / displaySetId /
  * renderingEngineId without registering a second fake stack or a second
  * engine. Mirrors the construction inlined in planarInvariants.browser.test.ts's
  * "cross-viewport reference" test, generalized to reuse the engine too.
@@ -114,7 +114,7 @@ async function attachSharedViewport(
     type: ViewportType.PLANAR,
     element,
     defaultOptions: {
-      orientation: OrientationAxis.AXIAL,
+      orientation: OrientationAxis.ACQUISITION,
     },
   });
 
@@ -123,7 +123,7 @@ async function attachSharedViewport(
   await viewport.setDisplaySets({
     displaySetId: base.displaySetId,
     options: {
-      orientation: OrientationAxis.AXIAL,
+      orientation: OrientationAxis.ACQUISITION,
       renderBackend: RenderBackends.GPU,
     },
   });
@@ -335,22 +335,25 @@ describe('synchronizers', () => {
       sync.add(toViewportId(a));
       sync.add(toViewportId(b));
 
-      const beforeRange = a.viewport.getDisplaySetPresentation(
+      const beforeRange = a.viewport.getDisplaySetAppearance(
         a.displaySetId
       )?.voiRange;
       const targetRange = { lower: 5, upper: 220 };
       // Sanity check that the mutation below is an actual change, not a no-op.
       expect(targetRange).not.toEqual(beforeRange);
 
-      const voiOnB = waitForEventOn(b.element, Events.VOI_MODIFIED);
-      a.viewport.setDisplaySetPresentation(a.displaySetId, {
+      const voiOnB = waitForEventOn(
+        b.element,
+        Events.DISPLAY_SET_APPEARANCE_CHANGED
+      );
+      a.viewport.setDisplaySetAppearance(a.displaySetId, {
         voiRange: targetRange,
       });
       await voiOnB;
 
-      const aRange = a.viewport.getDisplaySetPresentation(a.displaySetId)
+      const aRange = a.viewport.getDisplaySetAppearance(a.displaySetId)
         ?.voiRange;
-      const bRange = b.viewport.getDisplaySetPresentation(b.displaySetId)
+      const bRange = b.viewport.getDisplaySetAppearance(b.displaySetId)
         ?.voiRange;
 
       expect(bRange).toEqual(targetRange);
@@ -369,20 +372,23 @@ describe('synchronizers', () => {
         sync.add(toViewportId(a));
         sync.add(toViewportId(b));
 
-        const beforeInvertB = b.viewport.getDisplaySetPresentation(
+        const beforeInvertB = b.viewport.getDisplaySetAppearance(
           b.displaySetId
         )?.invert;
         expect(beforeInvertB).toBeFalsy();
 
-        const voiOnB = waitForEventOn(b.element, Events.VOI_MODIFIED);
-        a.viewport.setDisplaySetPresentation(a.displaySetId, {
+        const voiOnB = waitForEventOn(
+          b.element,
+          Events.DISPLAY_SET_APPEARANCE_CHANGED
+        );
+        a.viewport.setDisplaySetAppearance(a.displaySetId, {
           voiRange: { lower: 1, upper: 2 },
           invert: true,
         });
         await voiOnB;
 
         expect(
-          b.viewport.getDisplaySetPresentation(b.displaySetId)?.invert
+          b.viewport.getDisplaySetAppearance(b.displaySetId)?.invert
         ).toBe(true);
       }
     );
@@ -585,10 +591,10 @@ describe('synchronizers', () => {
       sync.addSource(toViewportId(a));
       sync.addTarget(toViewportId(b));
 
-      // CAMERA_MODIFIED fires SYNCHRONOUSLY inside setZoom (GenericViewport's
+      // CAMERA_MODIFIED fires SYNCHRONOUSLY inside setZoom (BaseViewport's
       // `modified()` calls `triggerCameraModifiedEvent` right after scheduling
       // the render -- see
-      // packages/core/src/RenderingEngine/GenericViewport/GenericViewport.ts),
+      // packages/core/src/RenderingEngine/Viewports/BaseViewport.ts),
       // and the custom callback here does no async work, so the call is
       // observable immediately with no wait needed.
       a.viewport.setZoom(2);

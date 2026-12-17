@@ -1,3 +1,5 @@
+import { getToolAnnotations } from '../stateManagement/annotation/toolAnnotations';
+import { viewportKey as keyForViewport } from '../store/viewportKey';
 import { mat3, vec2, vec3, type mat4 } from 'gl-matrix';
 import vtkMath from '@kitware/vtk.js/Common/Core/Math';
 import vtkMatrixBuilder from '@kitware/vtk.js/Common/Core/MatrixBuilder';
@@ -26,7 +28,6 @@ import {
 
 import {
   addAnnotation,
-  getAnnotations,
   removeAnnotation,
 } from '../stateManagement/annotation/annotationState';
 
@@ -36,21 +37,21 @@ import {
   drawLine as drawLineSvg,
 } from '../drawingSvg';
 import { state } from '../store/state';
-import { Events } from '../enums';
-import { getViewportIdsWithToolToRender } from '../utilities/viewportFilters';
+import { Events, ToolModes } from '../enums';
+import { getViewportsWithToolToRender } from '../utilities/viewportFilters';
 import getViewportICamera from '../utilities/getViewportICamera';
 import {
   resetElementCursor,
   hideElementCursor,
 } from '../cursors/elementCursor';
 import liangBarksyClip from '../utilities/math/vec2/liangBarksyClip';
-import { jumpToFocalPoint } from '../utilities/genericViewportToolHelpers';
+import { navigatePlanarViewportToPoint } from '../utilities/viewportToolHelpers';
 import { isMobile } from '../utilities/touch';
 import {
-  applyViewportPresentation,
+  applyViewportFraming,
   getViewportZoomPan,
   panViewportByCanvasDelta,
-} from '../utilities/viewportPresentation';
+} from '../utilities/viewportFraming';
 
 import * as lineSegment from '../utilities/math/line';
 import type {
@@ -65,7 +66,7 @@ import type {
   SVGDrawingHelper,
 } from '../types';
 import { isAnnotationLocked } from '../stateManagement/annotation/annotationLocking';
-import triggerAnnotationRenderForViewportIds from '../utilities/triggerAnnotationRenderForViewportIds';
+import triggerAnnotationRender from '../utilities/triggerAnnotationRender';
 import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
 
 const cs3dLogger = cornerstoneUtilities.logger.toolsLog.getLogger(
@@ -124,6 +125,12 @@ function defaultReferenceLineSlabThicknessControlsOn() {
   return true;
 }
 
+/**
+ * The distance in millimetres along its normal under which the plane of a
+ * viewport holds the tool centre, so `setToolCenter` does not move it.
+ */
+const TOOL_CENTER_PLANE_TOLERANCE = 1e-3;
+
 const OPERATION = {
   DRAG: 1,
   ROTATE: 2,
@@ -140,6 +147,7 @@ const OPERATION = {
  *
  */
 class CrosshairsTool extends AnnotationTool {
+  static annotationKind = 'toolState' as const;
   static toolName;
   static minimalModeExamples = new Map<
     string,
@@ -337,14 +345,53 @@ class CrosshairsTool extends AnnotationTool {
 
   onSetToolActive() {
     this._reinitializeListenersAndCenter();
+    this._ensureVolumes();
   }
 
   onSetToolPassive() {
     this._reinitializeListenersAndCenter();
+    this._ensureVolumes();
   }
 
   onSetToolEnabled() {
     this._reinitializeListenersAndCenter();
+    this._ensureVolumes();
+  }
+
+  /**
+   * Asks each planar viewport of the tool group that draws its images to
+   * draw the volume of those images (`ensureVolume`), because the panes of
+   * the crosshairs must cut any plane: a pane that draws images cannot turn.
+   * A pane whose images form no regular grid stays as it is; it follows the
+   * centre to its nearest image and stays straight. The centre is computed
+   * again once a pane has moved.
+   */
+  private _ensureVolumes(): void {
+    this._getViewportsInfo().forEach(({ renderingEngineId, viewportId }) => {
+      const viewport = getEnabledElementByIds(viewportId, renderingEngineId)
+        ?.viewport as Types.IViewport & {
+        ensureVolume?: () => Promise<boolean>;
+      };
+
+      if (
+        typeof viewport?.ensureVolume !== 'function' ||
+        viewport.getCurrentMode() !== 'stack'
+      ) {
+        return;
+      }
+
+      void viewport.ensureVolume().then((moved) => {
+        if (
+          moved &&
+          this.mode !== ToolModes.Disabled &&
+          getToolGroup(this.toolGroupId)?.viewportsInfo.some(
+            (info) => info.viewportId === viewportId
+          )
+        ) {
+          this._computeToolCenter(this._getViewportsInfo());
+        }
+      });
+    });
   }
 
   onSetToolDisabled() {
@@ -391,7 +438,9 @@ class CrosshairsTool extends AnnotationTool {
    * centre of the views. A viewport whose element is given has just reset
    * itself, and the crosshairs answer its CAMERA_RESET: its view is not reset
    * again, so it keeps what its caller asked to keep, such as its orientation
-   * with `resetOrientation: false`.
+   * with `resetOrientation: false`. Each viewport then shows the centre of
+   * the slice it draws, as the legacy volume viewport did after a reset: a
+   * reset keeps the depth of a turned view, which can lie between two slices.
    *
    * @param resetElement - The element of a viewport that has reset itself.
    */
@@ -420,6 +469,10 @@ class CrosshairsTool extends AnnotationTool {
             resetFlip: true,
           });
         }
+        navigatePlanarViewportToPoint(
+          viewport,
+          getViewportICamera(viewport).focalPoint
+        );
         this._resetSlabThickness(viewport);
       } finally {
         this._ignoreFiredEvents = previousIgnoreFiredEvents;
@@ -471,6 +524,19 @@ class CrosshairsTool extends AnnotationTool {
     });
   };
 
+  /**
+   * Moves each viewport of the tool group along its normal to the plane
+   * through the tool centre, renders it, and keeps the centre. A viewport
+   * whose plane holds the centre already is not written, so the set up of
+   * the tool, whose centre is where the planes of the views meet, moves no
+   * viewport and fires no camera event: a pane that shows a point between two
+   * slices of its grid (a camera position group gives a pane of a coarse grid
+   * the point of a pane of a fine grid) keeps that point, and the panes of
+   * its group keep their slices.
+   *
+   * @param toolCenter - The world point of the new centre.
+   * @param suppressEvents - Whether CROSSHAIR_TOOL_CENTER_CHANGED is not fired.
+   */
   setToolCenter(toolCenter: Types.Point3, suppressEvents = false): void {
     const viewportsInfo = this._getViewportsInfo();
     const previousIgnoreFiredEvents = this._ignoreFiredEvents;
@@ -516,7 +582,9 @@ class CrosshairsTool extends AnnotationTool {
           focalPoint[2] + scrollDelta[2],
         ];
 
-        jumpToFocalPoint(viewport, newFocalPoint);
+        if (Math.abs(scroll) > TOOL_CENTER_PLANE_TOLERANCE) {
+          navigatePlanarViewportToPoint(viewport, newFocalPoint);
+        }
 
         viewport.render();
       });
@@ -771,13 +839,13 @@ class CrosshairsTool extends AnnotationTool {
     }
 
     const requireSameOrientation = false;
-    const viewportIdsToRender = getViewportIdsWithToolToRender(
+    const viewportsToRender = getViewportsWithToolToRender(
       element,
       this.getToolName(),
       requireSameOrientation
     );
 
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+    triggerAnnotationRender(viewportsToRender);
   };
 
   /**
@@ -1161,7 +1229,7 @@ class CrosshairsTool extends AnnotationTool {
         matrix
       );
 
-      const slabThicknessValue = this._getSlabThickness(otherViewport);
+      const slabThicknessValue = this._getSlabHandleDistance(otherViewport);
       const worldOrthoVectorFromCenter: Types.Point3 = [
         ...worldUnitOrthoVectorFromCenter,
       ];
@@ -1549,7 +1617,7 @@ class CrosshairsTool extends AnnotationTool {
             }
           );
         }
-        const slabThicknessValue = this._getSlabThickness(otherViewport);
+        const slabThicknessValue = this._getSlabHandleDistance(otherViewport);
         if (slabThicknessValue > 0.5 && viewportSlabThicknessControlsOn) {
           // draw slab thickness reference lines
           lineUID = `${lineIndex}STOne`;
@@ -1644,7 +1712,7 @@ class CrosshairsTool extends AnnotationTool {
   _getAnnotations = (enabledElement: Types.IEnabledElement) => {
     const { viewport } = enabledElement;
     const annotations =
-      getAnnotations(this.getToolName(), viewport.element) || [];
+      getToolAnnotations(this.getToolName(), viewport.element) || [];
     const viewportIds = this._getViewportsInfo().map(
       ({ viewportId }) => viewportId
     );
@@ -1659,13 +1727,18 @@ class CrosshairsTool extends AnnotationTool {
   };
 
   /**
-   * Starts the crosshairs when a viewport of the tool group shows a new
-   * volume: each viewport that shows data gets its annotation, and the centre
-   * is worked out from the views. A next viewport fires no CAMERA_RESET at a
-   * mount, so the crosshairs of a tool that was active before the data came
-   * start here.
+   * Starts the crosshairs when a viewport of the tool group shows another
+   * source display set: each viewport that shows data gets its annotation,
+   * and the centre is worked out from the views. A next viewport fires no
+   * CAMERA_RESET at a mount, so the crosshairs of a tool that was active
+   * before the data came start here. An overlay that comes or goes, such as
+   * a labelmap, keeps the centre.
    */
-  _onNewVolume = (_evt?: Event) => {
+  _onNewVolume = (evt?: Types.EventTypes.DisplaySetsChangedEvent) => {
+    if (evt && !evt.detail.sourceChanged) {
+      return;
+    }
+
     this._syncVolumeListenersWithToolGroup();
     this._computeToolCenter(this._getViewportsInfo());
   };
@@ -2048,12 +2121,12 @@ class CrosshairsTool extends AnnotationTool {
 
   _checkIfViewportsRenderingSameScene = (viewport, otherViewport) => {
     // Native PLANAR has no getAllVolumeIds; two native viewports render the same
-    // scene when they are bound to the same dataset (view-reference dataId), which is
-    // the MPR case (axial/sagittal/coronal of one volume share a dataId).
+    // scene when they are bound to the same dataset (view-reference displaySetId), which is
+    // the MPR case (axial/sagittal/coronal of one volume share a displaySetId).
     const ref = viewport.getViewReference?.();
     const otherRef = otherViewport.getViewReference?.();
-    const a = ref?.dataId ?? ref?.FrameOfReferenceUID;
-    const b = otherRef?.dataId ?? otherRef?.FrameOfReferenceUID;
+    const a = ref?.displaySetId ?? ref?.FrameOfReferenceUID;
+    const b = otherRef?.displaySetId ?? otherRef?.FrameOfReferenceUID;
     return !!a && a === b;
   };
 
@@ -2172,13 +2245,13 @@ class CrosshairsTool extends AnnotationTool {
     this.editData = null;
 
     const requireSameOrientation = false;
-    const viewportIdsToRender = getViewportIdsWithToolToRender(
+    const viewportsToRender = getViewportsWithToolToRender(
       element,
       this.getToolName(),
       requireSameOrientation
     );
 
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+    triggerAnnotationRender(viewportsToRender);
   };
 
   _dragCallback = (evt: EventTypes.InteractionEventType) => {
@@ -2464,7 +2537,7 @@ class CrosshairsTool extends AnnotationTool {
             ];
             vec3.normalize(normalizedProjectedDelta, normalizedProjectedDelta);
 
-            let slabThicknessValue = this._getSlabThickness(otherViewport);
+            let slabThicknessValue = this._getSlabHandleDistance(otherViewport);
             if (
               csUtils.isOpposite(
                 normalizedProjectedDirection,
@@ -2511,7 +2584,7 @@ class CrosshairsTool extends AnnotationTool {
             );
             crosshairsInstance.setSlabThickness(
               otherViewport,
-              slabThicknessValue
+              2 * slabThicknessValue
             );
 
             viewportsIds.push(otherViewport.id);
@@ -2526,61 +2599,52 @@ class CrosshairsTool extends AnnotationTool {
     }
 
     const requireSameOrientation = false;
-    const viewportIdsToRender = getViewportIdsWithToolToRender(
+    const viewportsToRender = getViewportsWithToolToRender(
       element,
       this.getToolName(),
       requireSameOrientation
     );
 
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+    triggerAnnotationRender(viewportsToRender);
   };
 
   /**
-   * Sets the slab of the viewport of a line, as the slab handles do: each
-   * display set of `_getSlabDisplaySetIds` gets the value as the slab
-   * thickness of its presentation. A next planar viewport draws a slab
-   * thickness as far from the plane as the legacy volume viewport drew the
-   * same number, and the slab lines are drawn at that distance. The blend
-   * mode is not changed.
+   * Sets the full depth of the display sets controlled by this line.
+   * The handles lie at half that distance on either side of the plane.
    *
    * @param viewport - The viewport of the line.
    * @param slabThickness - The slab thickness, in mm.
    */
   setSlabThickness(viewport: Types.IViewport, slabThickness: number): void {
-    if (!csUtils.viewportSupportsDisplaySetPresentation(viewport)) {
+    if (!csUtils.viewportSupportsDisplaySetAppearance(viewport)) {
       return;
     }
 
     this._getSlabDisplaySetIds(viewport).forEach((displaySetId) => {
-      viewport.setDisplaySetPresentation(displaySetId, {
+      viewport.setDisplaySetAppearance(displaySetId, {
         slabThickness,
       });
     });
   }
 
   /**
-   * The slab thickness of a viewport, in mm, which is the distance of its slab
-   * lines from its line: the largest slab of the display sets of
-   * `_getSlabDisplaySetIds`, and the minimum slab thickness when there is no
-   * slab, as the legacy volume viewport gave it.
-   *
-   * @param viewport - The viewport of the line.
+   * Distance in mm from the centre line to the outermost slab boundary.
    */
-  private _getSlabThickness(viewport: Types.IViewport): number {
-    if (!csUtils.viewportSupportsDisplaySetPresentation(viewport)) {
+  private _getSlabHandleDistance(viewport: Types.IViewport): number {
+    if (!csUtils.viewportSupportsDisplaySetAppearance(viewport)) {
       return RENDERING_DEFAULTS.MINIMUM_SLAB_THICKNESS;
     }
 
     return this._getSlabDisplaySetIds(viewport).reduce(
       (slabThickness, displaySetId) => {
-        const presentation = viewport.getDisplaySetPresentation(
-          displaySetId
-        ) as { slabThickness?: number } | undefined;
-        const presentationSlabThickness = presentation?.slabThickness;
+        const appearance = viewport.getDisplaySetAppearance(displaySetId) as
+          | { slabThickness?: number }
+          | undefined;
+        const appearanceSlabThickness = appearance?.slabThickness;
 
-        return Number.isFinite(presentationSlabThickness) &&
-          presentationSlabThickness > slabThickness
-          ? presentationSlabThickness
+        return Number.isFinite(appearanceSlabThickness) &&
+          appearanceSlabThickness / 2 > slabThickness
+          ? appearanceSlabThickness / 2
           : slabThickness;
       },
       RENDERING_DEFAULTS.MINIMUM_SLAB_THICKNESS
@@ -2594,17 +2658,17 @@ class CrosshairsTool extends AnnotationTool {
    * @param viewport - The viewport.
    */
   private _resetSlabThickness(viewport: Types.IViewport): void {
-    if (!csUtils.viewportSupportsDisplaySetPresentation(viewport)) {
+    if (!csUtils.viewportSupportsDisplaySetAppearance(viewport)) {
       return;
     }
 
     this._getSlabDisplaySetIds(viewport).forEach((displaySetId) => {
-      const presentation = viewport.getDisplaySetPresentation(displaySetId) as
+      const appearance = viewport.getDisplaySetAppearance(displaySetId) as
         | { slabThickness?: number }
         | undefined;
 
-      if (presentation?.slabThickness !== undefined) {
-        viewport.setDisplaySetPresentation(displaySetId, {
+      if (appearance?.slabThickness !== undefined) {
+        viewport.setDisplaySetAppearance(displaySetId, {
           slabThickness: undefined,
         });
       }
@@ -2617,7 +2681,7 @@ class CrosshairsTool extends AnnotationTool {
    * `filterActorUIDsToSetSlabThickness`, each display set of the viewport
    * whose display set id or volume id is in that list.
    *
-   * @param viewport - A viewport with display set presentations.
+   * @param viewport - A viewport with display set appearances.
    */
   private _getSlabDisplaySetIds(viewport: Types.IViewport): string[] {
     const filter: string[] =
@@ -2628,10 +2692,12 @@ class CrosshairsTool extends AnnotationTool {
     }
 
     const volumeViewport = viewport as typeof viewport & {
-      findDataIdByVolumeId?(volumeId: string): string | undefined;
+      getDisplaySetIdForVolumeId?(volumeId: string): string | undefined;
     };
     const filteredIds = new Set(
-      filter.map((uid) => volumeViewport.findDataIdByVolumeId?.(uid) ?? uid)
+      filter.map(
+        (uid) => volumeViewport.getDisplaySetIdForVolumeId?.(uid) ?? uid
+      )
     );
 
     return viewport
@@ -2708,7 +2774,7 @@ class CrosshairsTool extends AnnotationTool {
       Math.abs(turnedParallelScale - camera.parallelScale) >
         camera.parallelScale * 1e-9
     ) {
-      applyViewportPresentation(viewport, {
+      applyViewportFraming(viewport, {
         zoom: (zoomPan.zoom * turnedParallelScale) / camera.parallelScale,
       });
     }
@@ -2762,7 +2828,7 @@ class CrosshairsTool extends AnnotationTool {
       const previousIgnoreFiredEvents = this._ignoreFiredEvents;
       this._ignoreFiredEvents = true;
       try {
-        jumpToFocalPoint(viewport, newFocalPoint);
+        navigatePlanarViewportToPoint(viewport, newFocalPoint);
       } finally {
         this._ignoreFiredEvents = previousIgnoreFiredEvents;
       }
@@ -3105,10 +3171,6 @@ class CrosshairsTool extends AnnotationTool {
     return data.handles.activeOperation === OPERATION.DRAG ? true : false;
   }
 
-  _toViewportKey = (renderingEngineId: string, viewportId: string): string => {
-    return `${renderingEngineId}::${viewportId}`;
-  };
-
   _isFinitePoint3 = (point: Types.Point3): boolean => {
     if (!point || point.length !== 3) {
       return false;
@@ -3180,7 +3242,7 @@ class CrosshairsTool extends AnnotationTool {
 
     viewportsInfo.forEach((viewportInfo) => {
       const { viewportId, renderingEngineId } = viewportInfo;
-      const viewportKey = this._toViewportKey(renderingEngineId, viewportId);
+      const viewportKey = keyForViewport(viewportInfo);
       activeViewportKeys.add(viewportKey);
 
       const enabledElement = getEnabledElementByIds(
@@ -3193,7 +3255,7 @@ class CrosshairsTool extends AnnotationTool {
       if (!enabledElement) {
         if (existingListenerInfo) {
           existingListenerInfo.element.removeEventListener(
-            Enums.Events.VOLUME_VIEWPORT_NEW_VOLUME,
+            Enums.Events.DISPLAY_SETS_CHANGED,
             existingListenerInfo.handler
           );
           this._volumeViewportNewVolumeListeners.delete(viewportKey);
@@ -3206,7 +3268,7 @@ class CrosshairsTool extends AnnotationTool {
 
       if (existingListenerInfo && existingListenerInfo.element !== element) {
         existingListenerInfo.element.removeEventListener(
-          Enums.Events.VOLUME_VIEWPORT_NEW_VOLUME,
+          Enums.Events.DISPLAY_SETS_CHANGED,
           existingListenerInfo.handler
         );
         this._volumeViewportNewVolumeListeners.delete(viewportKey);
@@ -3216,11 +3278,9 @@ class CrosshairsTool extends AnnotationTool {
         return;
       }
 
-      const handler = ((evt: Event) => this._onNewVolume(evt)) as EventListener;
-      element.addEventListener(
-        Enums.Events.VOLUME_VIEWPORT_NEW_VOLUME,
-        handler
-      );
+      const handler = ((evt: Types.EventTypes.DisplaySetsChangedEvent) =>
+        this._onNewVolume(evt)) as EventListener;
+      element.addEventListener(Enums.Events.DISPLAY_SETS_CHANGED, handler);
 
       this._volumeViewportNewVolumeListeners.set(viewportKey, {
         element,
@@ -3235,7 +3295,7 @@ class CrosshairsTool extends AnnotationTool {
         }
 
         listenerInfo.element.removeEventListener(
-          Enums.Events.VOLUME_VIEWPORT_NEW_VOLUME,
+          Enums.Events.DISPLAY_SETS_CHANGED,
           listenerInfo.handler
         );
         this._volumeViewportNewVolumeListeners.delete(viewportKey);
@@ -3246,7 +3306,7 @@ class CrosshairsTool extends AnnotationTool {
   _clearAllVolumeListenersAndViewportState = (): void => {
     this._volumeViewportNewVolumeListeners.forEach((listenerInfo) => {
       listenerInfo.element.removeEventListener(
-        Enums.Events.VOLUME_VIEWPORT_NEW_VOLUME,
+        Enums.Events.DISPLAY_SETS_CHANGED,
         listenerInfo.handler
       );
     });

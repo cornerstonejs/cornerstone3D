@@ -7,12 +7,13 @@ import {
 } from '../../../utils/demo/helpers/volumePresentationRecipes';
 import perfusionColorMap from '../../tools/examples/rectangleROIThreshold/preset';
 import { readStoredPicture } from './utils/storedPicture';
-import { SAMPLED_SLICE_REST_DELAY_MS } from '../src/RenderingEngine/GenericViewport/Planar/planarSampledSliceRest';
+import { CPU_SLICE_REST_DELAY_MS } from '../src/RenderingEngine/Viewports/Planar/planarCpuSliceRest';
 import * as legacySigmoidPicture from './groundTruth/planarPresentation_legacy_sigmoid.png';
 import * as adapterCtCallbackPicture from './groundTruth/planarPresentation_adapter_callback_ct.png';
 import * as adapterPetCallbackPicture from './groundTruth/planarPresentation_adapter_callback_pet.png';
 import * as adapterPetColorMapCallbackPicture from './groundTruth/planarPresentation_adapter_callback_petColorMap.png';
 import * as adapterPetColorMapPresetCallbackPicture from './groundTruth/planarPresentation_adapter_callback_petColorMapPreset.png';
+import { drawPathOf } from './utils/planarSeriesBothModes';
 
 const { Enums, volumeLoader, utilities, cache, eventTarget } = cornerstone3D;
 const { ViewportType, OrientationAxis, Events, VOILUTFunctionType } = Enums;
@@ -27,16 +28,16 @@ const VOI_RANGE = { lower: 60, upper: 180 };
  * default), the volume texture on the GPU, and the 2D canvas.
  */
 const NEXT_PATHS = [
-  { viewportId: 'nextSampled', options: {}, renderMode: 'vtkSampledSlice' },
+  { viewportId: 'nextSampled', options: {}, drawPath: 'cpu-gpu' },
   {
     viewportId: 'nextVolume',
-    options: { sliceFirst: false },
-    renderMode: 'vtkVolumeSlice',
+    options: { textureMode: '3d' },
+    drawPath: 'gpuVolume-gpu',
   },
   {
     viewportId: 'nextCpu',
     options: { renderBackend: 'cpu' },
-    renderMode: 'cpuVolume',
+    drawPath: 'cpu-cpu',
   },
 ];
 
@@ -102,7 +103,7 @@ function createViewports(renderingEngine, nextIds) {
 async function showVolumeOnNext(viewport, volumeId, options = {}) {
   const displaySetId = `presentation:${viewport.id}:${volumeId}`;
 
-  utilities.genericViewportDisplaySetMetadataProvider.add(displaySetId, {
+  cornerstone3D.displaySetRegistry.add(displaySetId, {
     imageIds: cache.getVolume(volumeId).imageIds,
     volumeId,
   });
@@ -138,7 +139,7 @@ function renderAndWait(viewport) {
  */
 async function waitForDraws() {
   await new Promise((resolve) =>
-    setTimeout(resolve, 3 * SAMPLED_SLICE_REST_DELAY_MS)
+    setTimeout(resolve, 3 * CPU_SLICE_REST_DELAY_MS)
   );
 
   for (let frame = 0; frame < 3; frame++) {
@@ -196,6 +197,7 @@ function middleRow(picture) {
 
 function setupEngine() {
   return testUtils.setupTestEnvironment({
+    renderBackend: 'auto',
     renderingEngineId,
     toolGroupIds: ['default'],
   }).renderingEngine;
@@ -239,7 +241,7 @@ describe('Planar presentation, a sigmoid window on a volume -- ', () => {
       const path = NEXT_PATHS[index];
       const displaySetId = await showVolumeOnNext(next, volumeId, path.options);
 
-      next.setDisplaySetPresentation(displaySetId, { voiRange: VOI_RANGE });
+      next.setDisplaySetAppearance(displaySetId, { voiRange: VOI_RANGE });
       await renderAndWait(next);
 
       const linearDifference = getLargestDifference(
@@ -247,7 +249,7 @@ describe('Planar presentation, a sigmoid window on a volume -- ', () => {
         readPixels(next)
       );
 
-      next.setDisplaySetPresentation(displaySetId, {
+      next.setDisplaySetAppearance(displaySetId, {
         voiLUTFunction: VOILUTFunctionType.SAMPLED_SIGMOID,
       });
       await renderAndWait(next);
@@ -256,7 +258,7 @@ describe('Planar presentation, a sigmoid window on a volume -- ', () => {
 
       rows.push({
         path: path.viewportId,
-        renderMode: next.getRenderPlan()[0].renderMode,
+        drawPath: drawPathOf(next),
         linearDifference,
         sigmoidDifference: getLargestDifference(legacyPicture, picture),
         next: middleRow(picture).filter((_, x) => x % 8 === 0),
@@ -271,7 +273,7 @@ describe('Planar presentation, a sigmoid window on a volume -- ', () => {
     );
 
     rows.forEach((row, index) => {
-      expect(row.renderMode).toBe(NEXT_PATHS[index].renderMode);
+      expect(row.drawPath).toBe(NEXT_PATHS[index].drawPath);
       expect(row.linearDifference).toBeGreaterThan(8);
       expect(row.sigmoidDifference).toBeLessThanOrEqual(3);
     });
@@ -279,15 +281,20 @@ describe('Planar presentation, a sigmoid window on a volume -- ', () => {
 });
 
 /**
- * Collects the colormaps that COLORMAP_MODIFIED carries on the element of a
- * viewport.
+ * Collects the colormaps that DISPLAY_SET_APPEARANCE_CHANGED carries on the
+ * element of a viewport when the colormap changes.
  */
 function collectColormapEvents(viewport) {
   const colormaps = [];
 
-  viewport.element.addEventListener(Events.COLORMAP_MODIFIED, (event) => {
-    colormaps.push(event.detail.colormap);
-  });
+  viewport.element.addEventListener(
+    Events.DISPLAY_SET_APPEARANCE_CHANGED,
+    (event) => {
+      if (event.detail.changedKeys.includes('colormap')) {
+        colormaps.push(event.detail.overrides.colormap);
+      }
+    }
+  );
 
   return colormaps;
 }
@@ -295,7 +302,8 @@ function collectColormapEvents(viewport) {
 /**
  * The colormap of the last COLORMAP_MODIFIED event of the legacy volume
  * viewport after `setProperties` with the colormap name `hsv` and then with
- * the colormap opacity 0.5 alone.
+ * the colormap opacity 0.5 alone. In 6.0 that opacity is the `opacity` of
+ * the appearance.
  */
 const LEGACY_LAST_COLORMAP = { name: 'hsv', opacity: 0.5 };
 
@@ -316,8 +324,8 @@ describe('Planar presentation, a colormap update keeps what it does not name -- 
     volumeId = await createRampVolume();
     stepwiseId = await showVolumeOnNext(stepwise, volumeId);
     atOnceId = await showVolumeOnNext(atOnce, volumeId);
-    stepwise.setDisplaySetPresentation(stepwiseId, { voiRange: VOI_RANGE });
-    atOnce.setDisplaySetPresentation(atOnceId, { voiRange: VOI_RANGE });
+    stepwise.setDisplaySetAppearance(stepwiseId, { voiRange: VOI_RANGE });
+    atOnce.setDisplaySetAppearance(atOnceId, { voiRange: VOI_RANGE });
   });
 
   afterEach(function () {
@@ -327,14 +335,13 @@ describe('Planar presentation, a colormap update keeps what it does not name -- 
   it('keeps the name when only the opacity changes, and sends the whole colormap', async function () {
     const nextEvents = collectColormapEvents(stepwise);
 
-    stepwise.setDisplaySetPresentation(stepwiseId, {
+    stepwise.setDisplaySetAppearance(stepwiseId, {
       colormap: { name: 'hsv' },
     });
-    stepwise.setDisplaySetPresentation(stepwiseId, {
-      colormap: { opacity: 0.5 },
-    });
-    atOnce.setDisplaySetPresentation(atOnceId, {
-      colormap: { name: 'hsv', opacity: 0.5 },
+    stepwise.setDisplaySetAppearance(stepwiseId, { opacity: 0.5 });
+    atOnce.setDisplaySetAppearance(atOnceId, {
+      colormap: { name: 'hsv' },
+      opacity: 0.5,
     });
     await renderAndWait(stepwise);
     await renderAndWait(atOnce);
@@ -354,23 +361,26 @@ describe('Planar presentation, a colormap update keeps what it does not name -- 
       })}`
     );
     expect(difference).toBeLessThanOrEqual(1);
-    expect(stepwise.getDisplaySetPresentation(stepwiseId).colormap).toEqual({
+    expect(stepwise.getDisplaySetAppearance(stepwiseId).colormap).toEqual({
       name: 'hsv',
-      opacity: 0.5,
     });
+    expect(stepwise.getDisplaySetAppearance(stepwiseId).opacity).toBe(
+      legacyLast.opacity
+    );
     expect(nextLast.name).toBe(legacyLast.name);
-    expect(nextLast.opacity).toBe(0.5);
   }, 60000);
 
   it('keeps the opacity and the threshold when only the name changes', async function () {
-    stepwise.setDisplaySetPresentation(stepwiseId, {
-      colormap: { name: 'hsv', opacity: 0.5, threshold: 100 },
+    stepwise.setDisplaySetAppearance(stepwiseId, {
+      colormap: { name: 'hsv', threshold: 100 },
+      opacity: 0.5,
     });
-    stepwise.setDisplaySetPresentation(stepwiseId, {
+    stepwise.setDisplaySetAppearance(stepwiseId, {
       colormap: { name: 'Grayscale' },
     });
-    atOnce.setDisplaySetPresentation(atOnceId, {
-      colormap: { name: 'Grayscale', opacity: 0.5, threshold: 100 },
+    atOnce.setDisplaySetAppearance(atOnceId, {
+      colormap: { name: 'Grayscale', threshold: 100 },
+      opacity: 0.5,
     });
     await renderAndWait(stepwise);
     await renderAndWait(atOnce);
@@ -382,11 +392,11 @@ describe('Planar presentation, a colormap update keeps what it does not name -- 
 
     console.log(`[PLANAR_COLORMAP_NAME]${JSON.stringify({ difference })}`);
     expect(difference).toBeLessThanOrEqual(1);
-    expect(stepwise.getDisplaySetPresentation(stepwiseId).colormap).toEqual({
+    expect(stepwise.getDisplaySetAppearance(stepwiseId).colormap).toEqual({
       name: 'Grayscale',
-      opacity: 0.5,
       threshold: 100,
     });
+    expect(stepwise.getDisplaySetAppearance(stepwiseId).opacity).toBe(0.5);
   }, 60000);
 });
 
@@ -434,7 +444,7 @@ async function createFlatVolume(name, value) {
   return volumeId;
 }
 
-describe('Planar presentation, a list of opacities in a colormap -- ', () => {
+describe('Planar presentation, the opacity mapping of a colormap -- ', () => {
   let renderingEngine;
 
   beforeEach(function () {
@@ -445,7 +455,7 @@ describe('Planar presentation, a list of opacities in a colormap -- ', () => {
     cleanupEngine();
   });
 
-  it('reads a list of opacities in opacity as an opacityMapping, as the legacy volume viewport, on every next draw path', async function () {
+  it('reads an opacityMapping as values of the data, as the legacy volume viewport read a list in opacity, on every next draw path', async function () {
     const sourceId = await createFlatVolume('opacityListSource', 0);
     const overlayId = await createRampVolume('opacityListOverlay');
     const overlayWindow = { lower: 0, upper: 252 };
@@ -460,58 +470,48 @@ describe('Planar presentation, a list of opacities in a colormap -- ', () => {
     const rows = [];
 
     for (const path of NEXT_PATHS) {
-      const viewports = createViewports(renderingEngine, [
-        `${path.viewportId}List`,
+      const [viewport] = createViewports(renderingEngine, [
         `${path.viewportId}Mapping`,
       ]);
-      const colormaps = [
-        {
-          name: 'Grayscale',
-          opacity: OPACITY_LIST.map((point) => ({ ...point })),
-        },
-        {
+      const sourceDisplaySetId = await showVolumeOnNext(
+        viewport,
+        sourceId,
+        path.options
+      );
+      const overlayDisplaySetId = `presentation:${viewport.id}:${overlayId}`;
+
+      cornerstone3D.displaySetRegistry.add(overlayDisplaySetId, {
+        imageIds: cache.getVolume(overlayId).imageIds,
+        volumeId: overlayId,
+      });
+      await viewport.addDisplaySet(overlayDisplaySetId, {
+        ...path.options,
+      });
+      viewport.setDisplaySetAppearance(sourceDisplaySetId, {
+        voiRange: { lower: 0, upper: 252 },
+      });
+      viewport.setDisplaySetAppearance(overlayDisplaySetId, {
+        voiRange: overlayWindow,
+        colormap: {
           name: 'Grayscale',
           opacityMapping: OPACITY_LIST.map((point) => ({ ...point })),
         },
-      ];
-
-      for (const [index, viewport] of viewports.entries()) {
-        const sourceDataId = await showVolumeOnNext(
-          viewport,
-          sourceId,
-          path.options
-        );
-        const overlayDataId = `presentation:${viewport.id}:${overlayId}`;
-
-        utilities.genericViewportDisplaySetMetadataProvider.add(overlayDataId, {
-          imageIds: cache.getVolume(overlayId).imageIds,
-          volumeId: overlayId,
-        });
-        await viewport.addDisplaySet(overlayDataId, path.options);
-        viewport.setDisplaySetPresentation(sourceDataId, {
-          voiRange: { lower: 0, upper: 252 },
-        });
-        viewport.setDisplaySetPresentation(overlayDataId, {
-          voiRange: overlayWindow,
-          colormap: colormaps[index],
-        });
-        await renderAndWait(viewport);
-      }
-
+      });
+      await renderAndWait(viewport);
       await waitForDraws();
 
-      const [listed, mapped] = viewports;
-      const drawsWithVtk = path.renderMode.startsWith('vtk');
+      const drawsWithVtk = path.drawPath.endsWith('-gpu');
+      const row = middleRow(readPixels(viewport)).filter((_, x) => x % 4 === 0);
 
       rows.push({
         path: path.viewportId,
-        renderMode: listed.getRenderPlan()[0].renderMode,
-        listed: middleRow(readPixels(listed)).filter((_, x) => x % 4 === 0),
-        listedPoints: drawsWithVtk ? opacityPointsOf(listed) : null,
-        mappedPoints: drawsWithVtk ? opacityPointsOf(mapped) : null,
-        largestToMapping: getLargestDifference(
-          readPixels(listed),
-          readPixels(mapped)
+        drawPath: drawPathOf(viewport),
+        mapped: row,
+        mappedPoints: drawsWithVtk ? opacityPointsOf(viewport) : null,
+        largestToLegacy: Math.max(
+          ...row.map((value, index) =>
+            Math.abs(value - LEGACY_OPACITY_LIST_MIDDLE_ROW[index])
+          )
         ),
       });
     }
@@ -525,14 +525,17 @@ describe('Planar presentation, a list of opacities in a colormap -- ', () => {
     );
 
     rows.forEach((row, index) => {
-      expect(row.renderMode).toBe(NEXT_PATHS[index].renderMode);
+      expect(row.drawPath).toBe(NEXT_PATHS[index].drawPath);
 
-      if (row.listedPoints) {
-        expect(row.listedPoints).toEqual(LEGACY_OPACITY_LIST_POINTS);
+      if (row.mappedPoints) {
         expect(row.mappedPoints).toEqual(LEGACY_OPACITY_LIST_POINTS);
       }
 
-      expect(row.largestToMapping).toBe(0);
+      expect(
+        Math.max(
+          ...row.mapped.map((value, x) => Math.abs(value - rows[0].mapped[x]))
+        )
+      ).toBeLessThanOrEqual(1);
     });
   }, 60000);
 });
@@ -656,7 +659,7 @@ describe('Planar presentation, the callbacks of the examples as presentations --
       const presentation = callbackCase.presentation();
       const displaySetId = await showVolumeOnNext(next, volumeId);
 
-      next.setDisplaySetPresentation(displaySetId, presentation);
+      next.setDisplaySetAppearance(displaySetId, presentation);
       await renderAndWait(next);
 
       const adapterPicture = await readStoredPicture(

@@ -29,7 +29,7 @@ jest.mock('@cornerstonejs/core', () => {
 
 const nextViewportApi = () => ({
   setDisplaySets: jest.fn(),
-  setDisplaySetPresentation: jest.fn(),
+  setDisplaySetAppearance: jest.fn(),
   setViewState: jest.fn(),
 });
 
@@ -246,10 +246,10 @@ describe('utilities/planar/filterAnnotationsWithinSlice', () => {
     expect(result).toEqual([]);
   });
 
-  it('derives the normal from FrameOfReferenceUID + handle points lying on the camera plane', () => {
+  it('can place a point on more than one plane without changing its stored reference', () => {
     // No referencedImageId/viewPlaneNormal, but all handle points are
     // coplanar with the focal point w.r.t. the camera normal (dot === 0),
-    // so the annotation is accepted and stamped with the camera's normal.
+    // so this camera accepts it. The next camera evaluates it independently.
     const annotation = makeAnnotation({
       FrameOfReferenceUID: 'for-1',
       points: [[5, 5, 0]],
@@ -262,7 +262,14 @@ describe('utilities/planar/filterAnnotationsWithinSlice', () => {
     );
 
     expect(result).toEqual([annotation]);
-    expect(annotation.metadata.viewPlaneNormal).toEqual(camera.viewPlaneNormal);
+    expect(annotation.metadata.viewPlaneNormal).toBeUndefined();
+    expect(
+      filterAnnotationsWithinSlice(
+        [annotation],
+        { ...camera, viewPlaneNormal: [1, 0, 0], focalPoint: [5, 0, 0] },
+        spacingInNormalDirection
+      )
+    ).toEqual([annotation]);
   });
 
   it('derives the normal from imagePlaneModule metadata when referencedImageId is present', () => {
@@ -399,7 +406,7 @@ describe('utilities/planar/filterAnnotationsForDisplay', () => {
       ...nextViewportApi(),
       type: 'planar',
       getCurrentImageId,
-      isReferenceViewable,
+      getReferenceViewableCheck: () => isReferenceViewable,
     };
     csUtils.getViewportContentMode.mockReturnValue('stack');
     const annotation = makeAnnotation();
@@ -425,7 +432,7 @@ describe('utilities/planar/filterAnnotationsForDisplay', () => {
 
   it('generic viewport: falls through to isReferenceViewable with the given filterOptions', () => {
     const isReferenceViewable = jest.fn(() => false);
-    const viewport = { isReferenceViewable };
+    const viewport = { getReferenceViewableCheck: () => isReferenceViewable };
     csUtils.getViewportContentMode.mockReturnValue(undefined);
     const annotation = makeAnnotation();
 
@@ -443,7 +450,7 @@ describe('utilities/planar/filterAnnotationsForDisplay', () => {
 describe('utilities/planar/filterAnnotationsForDisplay with handle points', () => {
   it('gives the handle points of the annotation to isReferenceViewable', () => {
     const isReferenceViewable = jest.fn(() => true);
-    const viewport = { isReferenceViewable };
+    const viewport = { getReferenceViewableCheck: () => isReferenceViewable };
     const points = [
       [500, 10, 1],
       [2000, 20, 1],
@@ -460,6 +467,29 @@ describe('utilities/planar/filterAnnotationsForDisplay with handle points', () =
     });
     expect(isReferenceViewable.mock.calls[0][1].points).toBe(points);
     expect(filterOptions).toEqual({ withNavigation: true });
+  });
+
+  it('makes one reference viewable check of the viewport for all the annotations, and none for hidden or canvas annotations only', () => {
+    const isReferenceViewable = jest.fn(() => true);
+    const getReferenceViewableCheck = jest.fn(() => isReferenceViewable);
+    const viewport = { getReferenceViewableCheck };
+    csUtils.getViewportContentMode.mockReturnValue('stack');
+
+    filterAnnotationsForDisplay(viewport, [
+      makeAnnotation({ isVisible: false }),
+      makeAnnotation({ isCanvasAnnotation: true }),
+    ]);
+
+    expect(getReferenceViewableCheck).not.toHaveBeenCalled();
+
+    filterAnnotationsForDisplay(viewport, [
+      makeAnnotation(),
+      makeAnnotation(),
+      makeAnnotation(),
+    ]);
+
+    expect(getReferenceViewableCheck).toHaveBeenCalledTimes(1);
+    expect(isReferenceViewable).toHaveBeenCalledTimes(3);
   });
 });
 
@@ -846,5 +876,33 @@ describe('utilities/boundingBox/snapIndexBounds', () => {
   it('uses floor/ceil just past the delta===1 boundary', () => {
     // delta = 1.0001 > 1 -> [floor(0), ceil(1.0001)] = [0, 2]
     expect(snapIndexBounds(0, 1.0001)).toEqual([0, 2]);
+  });
+});
+
+describe('sphere bounds in a tilted acquisition', () => {
+  it('covers all in-sphere voxels on both sides of the centre', () => {
+    const vtkImageData =
+      require('@kitware/vtk.js/Common/DataModel/ImageData').default;
+    const {
+      getSphereBoundsInfo,
+    } = require('../../src/utilities/getSphereBoundsInfo');
+    const image = vtkImageData.newInstance();
+    image.setDimensions([41, 41, 41]);
+    image.setSpacing([1, 1, 2.5]);
+    image.setDirection([1, 0, 0, 0, 1, 0, 0, 0.6, 0.8]);
+    const info = getSphereBoundsInfo(
+      [
+        [20, 58, 40],
+        [20, 42, 40],
+      ],
+      image
+    );
+    expect(info.boundsIJK).toEqual([
+      [12, 28],
+      [10, 30],
+      [16, 24],
+    ]);
+    expect(info.topLeftWorld[2]).toBe(32);
+    expect(info.bottomRightWorld[2]).toBe(48);
   });
 });

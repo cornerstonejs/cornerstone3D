@@ -3,108 +3,80 @@ import vtkMapper from '@kitware/vtk.js/Rendering/Core/Mapper';
 import vtkActor from '@kitware/vtk.js/Rendering/Core/Actor';
 import vtkPolyData from '@kitware/vtk.js/Common/DataModel/PolyData';
 import vtkCellArray from '@kitware/vtk.js/Common/Core/CellArray';
+import { surfaceCut } from './surfaceCut';
 
-/**
- * The points and the polys arrays of the surface that an actor draws, with
- * their number of values when the actor took them. The arrays can change in
- * place, so their lengths are kept apart from them.
- */
-type ShownSurface = Pick<Types.ISurface, 'points' | 'polys'> & {
-  pointsLength: number;
-  polysLength: number;
+type ActorData = {
+  surface: Types.ISurface;
+  full: boolean;
+  points?: ArrayLike<number>;
+  cells?: ArrayLike<number>;
+  length?: number;
+  pointCount?: number;
 };
+const data = new WeakMap<vtkActor, ActorData>();
 
-/**
- * The surface data that each actor draws, so that an actor takes new data
- * when a surface gets other arrays or arrays of another length.
- */
-const shownSurfaceByActor = new WeakMap<vtkActor, ShownSurface>();
-
-/**
- * The record of the points and the polys of a surface that an actor draws.
- *
- * @param surface - The surface.
- * @returns Its arrays and their lengths.
- */
-function getShownSurface(surface: Types.ISurface): ShownSurface {
-  return {
-    points: surface.points,
-    polys: surface.polys,
-    pointsLength: surface.points.length,
-    polysLength: surface.polys.length,
-  };
-}
-
-/**
- * The vtk.js poly data of the points and the polys of a surface.
- *
- * @param surface - The surface.
- * @returns The poly data.
- */
-function createSurfacePolyData(surface: Types.ISurface): vtkPolyData {
-  const polyData = vtkPolyData.newInstance();
-
-  polyData.getPoints().setData(surface.points, 3);
-  polyData.setPolys(
-    vtkCellArray.newInstance({ values: Float32Array.from(surface.polys) })
-  );
-
-  return polyData;
-}
-
-/**
- * Makes the vtk.js actor of a surface of a segmentation: its points and polys
- * in the colour of the surface, with a line width of 2.
- *
- * @param surface - The surface, with its colour.
- * @returns The actor.
- */
-function createSurfaceActor(surface: Types.ISurface): vtkActor {
-  const mapper = vtkMapper.newInstance({});
+export function createSurfaceActor(): vtkActor {
   const actor = vtkActor.newInstance();
-  const [r, g, b] = surface.color;
-
-  mapper.setInputData(createSurfacePolyData(surface));
-  actor.setMapper(mapper);
-  actor.getProperty().setColor(r / 255, g / 255, b / 255);
+  actor.setMapper(vtkMapper.newInstance({}));
   actor.getProperty().setLineWidth(2);
-  shownSurfaceByActor.set(actor, getShownSurface(surface));
-
   return actor;
 }
 
-/**
- * Gives the actor of a surface the points and the polys of the surface when
- * the surface has other points or polys arrays than the ones that the actor
- * draws, as the 3D viewport does at each render, or when one of its arrays
- * got another number of values in place, as when a face is appended. New
- * arrays of the same lengths are new data too.
- *
- * @param actor - The actor of the surface.
- * @param surface - The surface.
- * @returns Whether the actor got new data.
- */
-function updateSurfaceActorData(
-  actor: Types.Actor,
-  surface: Types.ISurface
-): boolean {
-  const mapper = actor.getMapper() as vtkMapper;
-  const shownSurface = shownSurfaceByActor.get(actor as vtkActor);
-
-  if (
-    shownSurface?.points === surface.points &&
-    shownSurface?.polys === surface.polys &&
-    shownSurface.pointsLength === surface.points.length &&
-    shownSurface.polysLength === surface.polys.length
-  ) {
-    return false;
-  }
-
-  mapper.setInputData(createSurfacePolyData(surface));
-  mapper.modified();
-  shownSurfaceByActor.set(actor as vtkActor, getShownSurface(surface));
-
-  return true;
+export function setSurface(
+  actor: vtkActor,
+  surface: Types.ISurface,
+  full: boolean
+) {
+  const previous = data.get(actor);
+  if (previous?.full === full) previous.surface = surface;
+  else data.set(actor, { surface, full });
+  actor.setVisibility(surface.visible);
+  const [r, g, b] = surface.color;
+  actor.getProperty().setColor(r / 255, g / 255, b / 255);
 }
 
-export { createSurfaceActor, createSurfacePolyData, updateSurfaceActorData };
+/** A clipped strip of a filled mesh can be subpixel even at the widest
+ * part of a sphere. Draw the physical lines of intersection instead. */
+export function updateSurfacePlane(
+  actor: vtkActor,
+  origin: Types.Point3,
+  normal: Types.Point3
+) {
+  const model = data.get(actor);
+  const { surface, full } = model;
+  if (!full && (!origin || !normal)) {
+    actor.setVisibility(false);
+    return;
+  }
+  actor.setVisibility(surface.visible);
+  if (!surface.visible) return;
+  const cut = full ? undefined : surfaceCut(surface, origin, normal);
+  const points = cut?.points ?? surface.points;
+  const cells = cut?.lines ?? surface.polys;
+  if (
+    model.points === points &&
+    model.cells === cells &&
+    model.pointCount === points.length &&
+    model.length === cells.length
+  )
+    return;
+  const polyData = vtkPolyData.newInstance();
+  polyData.getPoints().setData(cut?.points ?? Float32Array.from(points), 3);
+  const connectivity = vtkCellArray.newInstance({
+    values: Uint32Array.from(cells),
+  });
+  if (cut) polyData.setLines(connectivity);
+  else polyData.setPolys(connectivity);
+  // A tiny shift toward the camera prevents z fighting with the source image.
+  // The viewport uses parallel projection. The polyline remains on its plane.
+  if (cut)
+    actor.setPosition(normal[0] * 0.001, normal[1] * 0.001, normal[2] * 0.001);
+  else actor.setPosition(0, 0, 0);
+  actor.getMapper().setInputData(polyData);
+  Object.assign(model, {
+    points,
+    cells,
+    pointCount: points.length,
+    length: cells.length,
+  });
+}

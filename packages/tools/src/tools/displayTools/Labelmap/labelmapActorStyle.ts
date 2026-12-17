@@ -1,16 +1,20 @@
-import { ActorRenderMode, type Types } from '@cornerstonejs/core';
+import palette from '../../../constants/COLOR_LUT';
+import { previewColors } from '../../../display/previewColors';
+import { segmentColor } from '../../../display/colors';
+import { styleFor, renderInactive } from '../../../display/settings';
+import { getEntry, segmentationEntry } from '../../../stateManagement/records';
+import { uniqueViewport } from '../../../display/mounted';
+import type { Types } from '@cornerstonejs/core';
 import vtkPiecewiseFunction from '@kitware/vtk.js/Common/DataModel/PiecewiseFunction';
 import vtkColorTransferFunction from '@kitware/vtk.js/Rendering/Core/ColorTransferFunction';
 import type vtkImageSlice from '@kitware/vtk.js/Rendering/Core/ImageSlice';
 import type vtkVolume from '@kitware/vtk.js/Rendering/Core/Volume';
 import SegmentationRepresentations from '../../../enums/SegmentationRepresentations';
-import { getActiveSegmentation } from '../../../stateManagement/segmentation/activeSegmentation';
+import { getActiveSegmentation } from '../../../stateManagement/segmentation/getActiveSegmentation';
 import { getActiveSegmentIndex } from '../../../stateManagement/segmentation/getActiveSegmentIndex';
-import { getColorLUT } from '../../../stateManagement/segmentation/getColorLUT';
 import { getSegmentation } from '../../../stateManagement/segmentation/getSegmentation';
 import { internalGetHiddenSegmentIndices } from '../../../stateManagement/segmentation/helpers/internalGetHiddenSegmentIndices';
 import { getSegmentBinding } from '../../../stateManagement/segmentation/helpers/labelmapSegmentationState';
-import { segmentationStyle } from '../../../stateManagement/segmentation/SegmentationStyle';
 import type { LabelmapStyle } from '../../../types/LabelmapTypes';
 import type { LabelmapRepresentation } from '../../../types/SegmentationStateTypes';
 import { getLabelmapForActorReference } from './volumeLabelmapImageMapper';
@@ -45,27 +49,24 @@ const lastAppliedLabelmapStyle = new WeakMap<
 const MAX_NUMBER_COLORS = 255;
 
 function setLabelmapColorAndOpacity(
-  viewportId: string,
+  pane: string | Types.IViewport,
   labelmapActorEntry: Types.ActorEntry,
   segmentationRepresentation: LabelmapRepresentation
 ): void {
+  const viewport = typeof pane === 'string' ? uniqueViewport(pane) : pane;
   const { segmentationId } = segmentationRepresentation;
-  const { colorLUTIndex } = segmentationRepresentation;
-  const activeSegmentation = getActiveSegmentation(viewportId);
+  const activeSegmentation = getActiveSegmentation(pane);
 
   const isActiveLabelmap =
     activeSegmentation?.segmentationId === segmentationId;
 
-  const labelmapStyle = segmentationStyle.getStyle({
-    viewportId,
-    type: SegmentationRepresentations.Labelmap,
-    segmentationId,
-  });
+  const labelmapStyle = styleFor(
+    viewport,
+    segmentationEntry(segmentationId),
+    'Labelmap'
+  );
+  const renderInactiveSegmentations = renderInactive(viewport);
 
-  const renderInactiveSegmentations =
-    segmentationStyle.getRenderInactiveSegmentations(viewportId);
-
-  const colorLUT = getColorLUT(colorLUTIndex);
   const segmentation = getSegmentation(segmentationId);
   const layer = getLabelmapForActorReference(
     segmentation,
@@ -80,35 +81,46 @@ function setLabelmapColorAndOpacity(
     .filter(
       (entry) => !layer || entry.binding?.labelmapId === layer.labelmapId
     );
+  const colors = previewColors(layer);
   const maxLabelValue = Math.max(
+    ...(colors?.keys() ?? []),
     1,
     ...layerBindings.map(
       (entry) => entry.binding?.labelValue ?? entry.segmentIndex
     )
   );
-  const numColors = Math.max(colorLUT.length, maxLabelValue + 1);
+  const numColors = Math.max(palette.length, maxLabelValue + 1);
   const labelValueEntries = Array.from(
     { length: numColors - 1 },
     (_, index) => {
       const labelValue = index + 1;
+      const preview =
+        layer?.labelToSegmentIndex?.[labelValue] == null
+          ? colors?.get(labelValue)
+          : undefined;
       const segmentIndex =
-        layer?.labelToSegmentIndex?.[labelValue] ?? labelValue;
+        layer?.labelToSegmentIndex?.[labelValue] ??
+        preview?.segmentIndex ??
+        labelValue;
 
       return {
         labelValue,
         segmentIndex,
+        previewColor:
+          preview?.segmentIndex === segmentIndex ? preview.color : undefined,
       };
     }
   );
 
-  const {
-    outlineWidth,
-    renderOutline,
-    outlineOpacity,
-    activeSegmentOutlineWidthDelta,
-  } = getLabelmapConfig(labelmapStyle as LabelmapStyle, isActiveLabelmap);
+  const { outlineOpacity } = getLabelmapConfig(
+    labelmapStyle as LabelmapStyle,
+    isActiveLabelmap
+  );
+  const activeSegmentIndex = getActiveSegmentIndex(segmentationId);
+  const outlineWidths = new Array(numColors - 1).fill(0);
+  let renderOutline = false;
 
-  const segmentsHidden = internalGetHiddenSegmentIndices(viewportId, {
+  const segmentsHidden = internalGetHiddenSegmentIndices(pane, {
     segmentationId,
     type: SegmentationRepresentations.Labelmap,
   });
@@ -124,30 +136,53 @@ function setLabelmapColorAndOpacity(
   ];
   const opacityNodes = [{ x: 0, y: 0, midpoint: 0.5, sharpness: 1.0 }];
 
-  labelValueEntries.forEach(({ labelValue, segmentIndex }) => {
-    const segmentColor = colorLUT[segmentIndex];
-    if (!segmentColor) {
+  labelValueEntries.forEach(({ labelValue, segmentIndex, previewColor }) => {
+    // The palette also contains unassigned slots. Resolving those as
+    // independent defaults can switch an entire fill-only mask to outlines.
+    const entry = getEntry({ segmentationId, segmentIndex });
+    const perSegmentStyle = entry
+      ? styleFor(viewport, entry, 'Labelmap')
+      : labelmapStyle;
+
+    const color =
+      previewColor ??
+      segmentColor(
+        viewport,
+        segmentationId,
+        segmentIndex,
+        palette[segmentIndex],
+        perSegmentStyle
+      );
+    if (!color) {
       return;
     }
 
-    const perSegmentStyle = segmentationStyle.getStyle({
-      viewportId,
-      type: SegmentationRepresentations.Labelmap,
-      segmentationId,
-      segmentIndex,
-    });
-
-    const { fillAlpha, renderFill } = getLabelmapConfig(
+    const {
+      fillAlpha,
+      renderFill,
+      renderOutline: outlined,
+      outlineWidth,
+      activeSegmentOutlineWidthDelta,
+    } = getLabelmapConfig(
       labelmapStyle as LabelmapStyle,
       isActiveLabelmap,
       perSegmentStyle
     );
 
+    if (outlined && !segmentsHidden.has(segmentIndex)) {
+      renderOutline = true;
+      outlineWidths[labelValue - 1] =
+        outlineWidth +
+        (segmentIndex === activeSegmentIndex
+          ? activeSegmentOutlineWidthDelta
+          : 0);
+    }
+
     colorNodes.push({
       x: labelValue,
-      r: segmentColor[0] / MAX_NUMBER_COLORS,
-      g: segmentColor[1] / MAX_NUMBER_COLORS,
-      b: segmentColor[2] / MAX_NUMBER_COLORS,
+      r: color[0] / MAX_NUMBER_COLORS,
+      g: color[1] / MAX_NUMBER_COLORS,
+      b: color[2] / MAX_NUMBER_COLORS,
       midpoint: 0.5,
       sharpness: 1.0,
     });
@@ -155,7 +190,7 @@ function setLabelmapColorAndOpacity(
     if (renderFill) {
       const segmentOpacity = segmentsHidden.has(segmentIndex)
         ? 0
-        : (segmentColor[3] / 255) * fillAlpha;
+        : (color[3] / 255) * fillAlpha;
 
       opacityNodes.push({
         x: labelValue,
@@ -166,38 +201,18 @@ function setLabelmapColorAndOpacity(
     } else {
       opacityNodes.push({
         x: labelValue,
-        y: 0.01,
+        y: segmentsHidden.has(segmentIndex) ? 0 : 0.01,
         midpoint: 0.5,
         sharpness: 1.0,
       });
     }
   });
 
-  const activeSegmentIndex = getActiveSegmentIndex(
-    segmentationRepresentation.segmentationId
-  );
+  const visible =
+    segmentationRepresentation.visible !== false &&
+    (isActiveLabelmap || renderInactiveSegmentations);
 
-  const outlineWidths = new Array(numColors - 1).fill(0);
-
-  if (renderOutline) {
-    labelValueEntries.forEach(({ labelValue, segmentIndex }) => {
-      if (segmentsHidden.has(segmentIndex)) {
-        return;
-      }
-
-      outlineWidths[labelValue - 1] =
-        segmentIndex === activeSegmentIndex
-          ? outlineWidth + activeSegmentOutlineWidthDelta
-          : outlineWidth;
-    });
-  }
-
-  const visible = isActiveLabelmap || renderInactiveSegmentations;
-
-  const useImageSliceProperties =
-    labelmapActorEntry.actorMapper?.renderMode === ActorRenderMode.VTK_IMAGE ||
-    labelmapActorEntry.actorMapper?.renderMode ===
-      ActorRenderMode.VTK_VOLUME_SLICE;
+  const useImageSliceProperties = labelmapActor.isA('vtkImageSlice');
 
   // @ts-ignore - fix type in vtk
   const { preLoad } = labelmapActor.get?.('preLoad') || { preLoad: null };
@@ -206,7 +221,14 @@ function setLabelmapColorAndOpacity(
   // identical signature means re-applying would be a no-op. preLoad consumers
   // run a custom apply path with effects we cannot observe here, so they always
   // rebuild.
+  const labelmapMapper = labelmapActor.getMapper();
+  // The 2D smoothing pass cannot reconstruct a 3D texture, even for one
+  // slice. Enabling it would add outlines to a fill-only mask.
+  const smoothEdges =
+    !!labelmapStyle.smoothEdges &&
+    !labelmapMapper?.isA?.('vtkImageResliceMapper');
   const styleSignature = JSON.stringify({
+    smoothEdges,
     colorNodes,
     opacityNodes,
     renderOutline,
@@ -232,17 +254,6 @@ function setLabelmapColorAndOpacity(
   ofun.setNodes(opacityNodes);
 
   ofun.setClamping(false);
-  const actorMapper = labelmapActorEntry.actorMapper as
-    | {
-        mapper?: {
-          modified?: () => void;
-        };
-      }
-    | undefined;
-  const labelmapMapper = actorMapper?.mapper
-    ? actorMapper.mapper
-    : labelmapActor.getMapper();
-
   if (preLoad) {
     preLoad({ cfun, ofun, actor: labelmapActor });
   } else {
@@ -259,9 +270,28 @@ function setLabelmapColorAndOpacity(
     imageSlice.getProperty().setUseLookupTableScalarRange(true);
   }
 
+  // Smooth fills and outlines share a single reconstructed label. Only
+  // the slice mapper opts into this path. A 3D volume remains discrete.
+  const property = labelmapActor.getProperty() as ReturnType<
+    vtkImageSlice['getProperty']
+  > & {
+    setSmoothLabelmapEdges?: (enabled: boolean) => void;
+  };
+  property.setSmoothLabelmapEdges?.(smoothEdges);
+  if (useImageSliceProperties) {
+    const mapper = labelmapMapper as typeof labelmapMapper & {
+      set?: (fields: Record<string, unknown>, quiet: boolean) => boolean;
+    };
+    mapper?.set?.({ smoothLabelmapEdges: smoothEdges }, true);
+  }
+  const outlinePass = renderOutline || (smoothEdges && useImageSliceProperties);
+  if (
+    useImageSliceProperties ||
+    renderOutline ||
+    property.setSmoothLabelmapEdges
+  )
+    property.setUseLabelOutline(outlinePass);
   if (renderOutline) {
-    // @ts-ignore - fix type in vtk
-    labelmapActor.getProperty().setUseLabelOutline(renderOutline);
     // @ts-ignore - fix type in vtk
     labelmapActor.getProperty().setLabelOutlineOpacity(outlineOpacity);
     labelmapActor.getProperty().setLabelOutlineThickness(outlineWidths);

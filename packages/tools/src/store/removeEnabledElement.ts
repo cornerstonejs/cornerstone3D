@@ -1,3 +1,6 @@
+import { viewportKey } from './viewportKey';
+import { finishInput } from '../eventListeners/interactionHistory';
+import { releaseDisplay } from '../display';
 import type { Types } from '@cornerstonejs/core';
 import { getEnabledElement } from '@cornerstonejs/core';
 import {
@@ -27,6 +30,11 @@ import getSynchronizersForViewport from './SynchronizerManager/getSynchronizersF
 import getToolGroupForViewport from './ToolGroupManager/getToolGroupForViewport';
 import { annotationRenderingEngine } from '../stateManagement/annotation/AnnotationRenderingEngine';
 import { removeSurfaceSlicePropsOfDisabledViewport } from '../tools/displayTools/Surface/surfaceSliceProps';
+import { removeContourCutsOfViewport } from '../tools/displayTools/Contour/contourCuts';
+import {
+  stackPrefetch,
+  stackContextPrefetch,
+} from '../utilities/stackPrefetch';
 
 const VIEWPORT_ELEMENT = 'viewport-element';
 
@@ -36,6 +44,9 @@ function removeEnabledElement(
   // Is DOM element
   const { element, viewportId } = elementDisabledEvt.detail;
 
+  const viewport = getEnabledElement(element)?.viewport;
+  finishInput(element);
+  releaseDisplay(viewport, true);
   _resetSvgNodeCache(element);
   _removeSvgNode(element);
 
@@ -67,6 +78,8 @@ function removeEnabledElement(
   _removeViewportFromSynchronizers(element);
   _removeViewportFromToolGroup(element);
   _removeSurfaceSliceProps(element);
+  if (viewport) removeContourCutsOfViewport(viewport);
+  _disableStackPrefetch(element);
 
   // _removeAllToolsForElement(canvas)
   _removeEnabledElement(element);
@@ -112,6 +125,16 @@ const _removeSurfaceSliceProps = (element: HTMLDivElement) => {
   }
 };
 
+/**
+ * Stops both stack prefetches of the element, which takes their listeners,
+ * timers, state and queued requests away. It runs while the element is still
+ * enabled, as the state of a prefetch is kept by the id of its viewport.
+ */
+const _disableStackPrefetch = (element: HTMLDivElement) => {
+  stackPrefetch.disable(element);
+  stackContextPrefetch.disable(element);
+};
+
 const _removeAllToolsForElement = function (element) {
   const tools = getToolsWithModesForElement(element, [
     ToolModes.Active,
@@ -129,7 +152,7 @@ const _removeAllToolsForElement = function (element) {
 function _resetSvgNodeCache(element: HTMLDivElement) {
   const { viewportUid: viewportId, renderingEngineUid: renderingEngineId } =
     element.dataset;
-  const elementHash = `${viewportId}:${renderingEngineId}`;
+  const elementHash = viewportKey({ renderingEngineId, viewportId });
 
   delete state.svgNodeCache[elementHash];
 }

@@ -106,10 +106,9 @@ describe('Rectangle ROI Tool:', () => {
 
     const addEventListenerForAnnotationRendered = () => {
       element.addEventListener(csToolsEvents.ANNOTATION_RENDERED, () => {
-        const rectangleAnnotations = annotation.state.getAnnotations(
-          RectangleROITool.toolName,
-          element
-        );
+        const rectangleAnnotations = annotation.state.getAnnotations({
+          toolName: RectangleROITool.toolName,
+        });
         // Can successfully add rectangleROI to annotationManager
         expect(rectangleAnnotations).toBeDefined();
         expect(rectangleAnnotations.length).toBe(1);
@@ -133,7 +132,7 @@ describe('Rectangle ROI Tool:', () => {
       });
     };
 
-    element.addEventListener(Events.IMAGE_RENDERED, () => {
+    testUtils.onNextImageRendered(element, () => {
       const index1 = [11, 5, 0];
       const index2 = [14, 10, 0];
 
@@ -204,10 +203,9 @@ describe('Rectangle ROI Tool:', () => {
 
     const addEventListenerForAnnotationRendered = () => {
       element.addEventListener(csToolsEvents.ANNOTATION_RENDERED, () => {
-        const rectangleAnnotations = annotation.state.getAnnotations(
-          RectangleROITool.toolName,
-          element
-        );
+        const rectangleAnnotations = annotation.state.getAnnotations({
+          toolName: RectangleROITool.toolName,
+        });
         // Can successfully add rectangleROI to annotationManager
         expect(rectangleAnnotations).toBeDefined();
         expect(rectangleAnnotations.length).toBe(1);
@@ -230,12 +228,12 @@ describe('Rectangle ROI Tool:', () => {
       });
     };
 
-    element.addEventListener(Events.IMAGE_RENDERED, () => {
-      // Inside the strip which is from 50-75 in slice 2
+    testUtils.onNextImageRendered(element, () => {
+      // Inside the strip which is from 25-50 in slice 1, the middle slice of
+      // 4 in view order (normal [0, 0, -1])
       // volumeURI_100_100_4_1_1_1_0
-      // The strip is from
-      const index1 = [50, 10, 2];
-      const index2 = [52, 20, 2];
+      const index1 = [30, 10, 1];
+      const index2 = [32, 20, 1];
 
       const { imageData } = vp.getImageData();
 
@@ -319,10 +317,9 @@ describe('Rectangle ROI Tool:', () => {
 
     const addEventListenerForAnnotationRendered = () => {
       element.addEventListener(csToolsEvents.ANNOTATION_RENDERED, () => {
-        const rectangleAnnotations = annotation.state.getAnnotations(
-          RectangleROITool.toolName,
-          element
-        );
+        const rectangleAnnotations = annotation.state.getAnnotations({
+          toolName: RectangleROITool.toolName,
+        });
         // Can successfully add rectangleROI to annotationManager
         expect(rectangleAnnotations).toBeDefined();
         expect(rectangleAnnotations.length).toBe(1);
@@ -346,7 +343,7 @@ describe('Rectangle ROI Tool:', () => {
       });
     };
 
-    element.addEventListener(Events.IMAGE_RENDERED, () => {
+    testUtils.onNextImageRendered(element, () => {
       const index1 = [11, 5, 0];
       const index2 = [14, 10, 0];
       const index3 = [11, 30, 0];
@@ -465,10 +462,9 @@ describe('Rectangle ROI Tool:', () => {
 
     const addEventListenerForAnnotationRendered = () => {
       element.addEventListener(csToolsEvents.ANNOTATION_RENDERED, () => {
-        const rectangleAnnotations = annotation.state.getAnnotations(
-          RectangleROITool.toolName,
-          element
-        );
+        const rectangleAnnotations = annotation.state.getAnnotations({
+          toolName: RectangleROITool.toolName,
+        });
         // Can successfully add rectangleROI to annotationManager
         expect(rectangleAnnotations).toBeDefined();
         expect(rectangleAnnotations.length).toBe(1);
@@ -492,7 +488,7 @@ describe('Rectangle ROI Tool:', () => {
       });
     };
 
-    element.addEventListener(Events.IMAGE_RENDERED, () => {
+    testUtils.onNextImageRendered(element, () => {
       const index1 = [11, 5, 0];
       const index2 = [14, 30, 0];
 

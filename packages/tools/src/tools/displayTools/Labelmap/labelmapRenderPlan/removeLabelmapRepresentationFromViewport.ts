@@ -7,7 +7,7 @@ function removeLabelmapRepresentationFromViewport(
   segmentationId: string
 ): void {
   const labelmapActorEntries =
-    getLabelmapActorEntries(viewport.id, segmentationId) ?? [];
+    getLabelmapActorEntries(viewport, segmentationId) ?? [];
 
   labelmapActorEntries.forEach((actorEntry) => {
     removeLabelmapRepresentationData(viewport, segmentationId, actorEntry);

@@ -4,7 +4,7 @@ import {
   Enums,
   imageLoader,
   cache,
-  utilities,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   initDemo,
@@ -46,8 +46,8 @@ let viewport1: PlanarViewport;
 let viewport2: PlanarViewport;
 
 setTitleAndDescription(
-  'Region Segment Plus Tool with Stack Viewport',
-  'Demonstrates how to create a segmentation with a single click and running grow cut algorithm in the gpu using a stack viewport with PT data'
+  'Region Segment Plus',
+  'Click a PET image to start a region segmentation with the GrowCut algorithm.'
 );
 
 const content = document.getElementById('content');
@@ -183,6 +183,7 @@ async function addSegmentationToState(imageIds, segId) {
   segmentation.addSegmentations([
     {
       segmentationId: segId,
+      collectionId: segId,
       representation: {
         type: csToolsEnums.SegmentationRepresentations.Labelmap,
         data: {
@@ -279,19 +280,21 @@ async function run() {
   viewport1 = renderingEngine.getViewport<PlanarViewport>(viewportId1);
   viewport2 = renderingEngine.getViewport<PlanarViewport>(viewportId2);
 
-  utilities.genericViewportDisplaySetMetadataProvider.add(displaySetId1, {
-    kind: 'planar',
+  displaySetRegistry.add(displaySetId1, {
     imageIds: imageIds1,
-    initialImageIdIndex: 80,
   });
-  utilities.genericViewportDisplaySetMetadataProvider.add(displaySetId2, {
-    kind: 'planar',
+  displaySetRegistry.add(displaySetId2, {
     imageIds: imageIds2,
-    initialImageIdIndex: 80,
   });
 
-  await viewport1.setDisplaySets({ displaySetId: displaySetId1 });
-  await viewport2.setDisplaySets({ displaySetId: displaySetId2 });
+  await viewport1.setDisplaySets({
+    displaySetId: displaySetId1,
+    options: { initialImageIdIndex: 80 },
+  });
+  await viewport2.setDisplaySets({
+    displaySetId: displaySetId2,
+    options: { initialImageIdIndex: 80 },
+  });
 
   cornerstoneTools.utilities.stackContextPrefetch.enable(element1);
   cornerstoneTools.utilities.stackContextPrefetch.enable(element2);
@@ -299,19 +302,19 @@ async function run() {
   toolGroup.addViewport(viewportId1, renderingEngineId);
   toolGroup.addViewport(viewportId2, renderingEngineId);
 
-  await segmentation.addSegmentationRepresentations(viewportId1, [
-    {
-      segmentationId: segmentationId1,
-      type: csToolsEnums.SegmentationRepresentations.Labelmap,
-    },
-  ]);
+  cornerstoneTools.context
+    .forViewport(renderingEngine.getViewport(viewportId1))
+    .configure({
+      collections: { [segmentationId1]: 'edit' },
+      activeSegmentationId: segmentationId1,
+    });
 
-  await segmentation.addSegmentationRepresentations(viewportId2, [
-    {
-      segmentationId: segmentationId2,
-      type: csToolsEnums.SegmentationRepresentations.Labelmap,
-    },
-  ]);
+  cornerstoneTools.context
+    .forViewport(renderingEngine.getViewport(viewportId2))
+    .configure({
+      collections: { [segmentationId2]: 'edit' },
+      activeSegmentationId: segmentationId2,
+    });
 
   renderingEngine.renderViewports([viewportId1, viewportId2]);
 }

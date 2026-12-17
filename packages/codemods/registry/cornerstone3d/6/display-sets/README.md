@@ -6,8 +6,11 @@ the
 
 ## Usage
 
+[Install the versioned runner](../README.md#usage). Review the report, then
+repeat without `--dry-run` to write the changes.
+
 ```sh
-npx codemod @cornerstonejs/cornerstone3d-6-display-sets
+./node_modules/.bin/cornerstone-migrate --steps display-sets --dry-run --json preview.json src
 ```
 
 ## Changes
@@ -20,29 +23,38 @@ parameter that the file never writes) that holds one of these. A name such
 as `viewport` alone, a `let`, a `var` and a container type such as
 `History<Types.IViewport>` are reported.
 
-- `viewport.setStack(imageIds, index)` as a statement, on a viewport that is
-  a name or a member chain, becomes:
+- An awaited `viewport.setStack(imageIds, index)` statement on a
+  recognized viewport becomes a registration and a mount.
 
   ```ts
-  const displaySetId = JSON.stringify([
-    viewport.renderingEngineId,
-    viewport.id,
-    imageIds[0],
-  ]);
-  utilities.genericViewportDisplaySetMetadataProvider.add(displaySetId, {
-    kind: 'planar',
-    imageIds,
-    initialImageIdIndex: index,
-  });
-  await viewport.setDisplaySets({ displaySetId });
+  const displaySetId = utilities.uuidv4();
+  const descriptor = { imageIds };
+  displaySetRegistry.add(displaySetId, descriptor);
+  try {
+    await viewport.setDisplaySets({
+      displaySetId,
+      options: { initialImageIdIndex: index },
+    });
+  } catch (error) {
+    if (displaySetRegistry.get(displaySetId) === descriptor) {
+      displaySetRegistry.remove(displaySetId);
+    }
+    throw error;
+  }
   ```
 
-  The id is the JSON of the rendering engine id, the viewport id and the
-  first image id: another series gets another id, so the viewport drops the
-  segmentation overlays of the series before, and two engines with a
-  viewport of one id never share a registration. JSON keeps the three parts
-  apart, so engine `'a:b'` with viewport `'c'` and engine `'a'` with viewport
-  `'b:c'` get two ids. The index is 0 when the call had none, as in 5.x. A
+  **Choose an owner before shipping.** The generated ID keeps two image
+  lists distinct even if they start with the same image. The generated
+  handler cleans up a failed mount if it still owns the registration.
+  For successful mounts, use one stable ID per logical display set. Register
+  once, share that ID across viewports, and call
+  `displaySetRegistry.remove(displaySetId)` when the last consumer releases
+  it. If a newer registration can reuse the ID, check descriptor identity
+  as in the handler. The manual report calls out this step. A new ID on
+  every refresh with no cleanup would retain descriptors.
+
+  A call without an index mounts without options and shows the first
+  image. A
   viewport that is a member chain (`holder.viewport`, `this.viewport`, the
   `viewport` of an enabled element), which can be a getter, is read once
   into a fresh `const` first, and so is a name that a write can change (a
@@ -56,7 +68,11 @@ as `viewport` alone, a `let`, a `var` and a container type such as
 - `viewport.setVolumes([{ volumeId }])` and
   `setVolumesForViewports(renderingEngine, [{ volumeId }], viewportIds)` as
   statements become a registration under the volume id and
-  `setDisplaySets({ displaySetId: volumeId })` on each viewport, when the
+  `setDisplaySets({ displaySetId: volumeId })` on each viewport. Nothing
+  more is written: a planar viewport decides by itself whether it draws the
+  images or their volume, and the picture is the same either way. A
+  `setVolumes` on a viewport that is not a name and whose family the file
+  does not show is reported. The rewrite is made when the
   function of the call creates that volume with
   `volumeLoader.createAndCacheVolume(volumeId, { imageIds })` in a statement
   that runs before the call on every path: an expression statement or a
@@ -91,8 +107,7 @@ as `viewport` alone, a `let`, a `var` and a container type such as
     return viewport;
   });
 
-  utilities.genericViewportDisplaySetMetadataProvider.add(volumeId, {
-    kind: 'planar',
+  displaySetRegistry.add(volumeId, {
     imageIds,
     volumeId,
   });
@@ -118,9 +133,9 @@ as `viewport` alone, a `let`, a `var` and a container type such as
   function (the caller gets the promise).
 - Statements that replace the single-statement body of an `if`, an `else`, a
   loop or a `case` go in a block.
-- `utilities` and `Enums` come from the existing core import, or under a
-  fresh alias such as `coreUtilities` when a local name hides them at the
-  call. An import with comments is edited in place.
+- `displaySetRegistry` and `Enums` come from the existing core import, or
+  under a fresh alias such as `coreDisplaySetRegistry` when a local name
+  hides them at the call. An import with comments is edited in place.
 
 ## Reported
 
@@ -169,7 +184,7 @@ From `packages/codemods`:
 
 ```sh
 yarn test
-npx codemod workflow validate -w registry/cornerstone3d/6/display-sets
+pnpm --filter @cornerstonejs/codemods exec codemod workflow validate -w registry/cornerstone3d/6/display-sets
 ```
 
 The fixtures of `.ts` files are in `tests/typescript` (parsed as TypeScript),

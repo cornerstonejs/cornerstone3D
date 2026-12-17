@@ -1,26 +1,11 @@
 import type { Types } from '@cornerstonejs/core';
 import { utilities as csUtils } from '@cornerstonejs/core';
 import { getBoundingBoxAroundShapeIJK } from '../boundingBox/getBoundingBoxAroundShape';
-import type vtkImageData from '@kitware/vtk.js/Common/DataModel/ImageData';
 
 export type ThresholdInformation = {
   volume: Types.IImageVolume;
   lower: number;
   upper: number;
-};
-
-export type VolumeInfo = {
-  imageData: vtkImageData;
-  lower: number;
-  upper: number;
-  spacing: Types.Point3;
-  dimensions: Types.Point3;
-  volumeSize: number;
-  voxelManager: Types.IVoxelManager<number> | Types.IVoxelManager<Types.RGB>;
-};
-
-const equalsCheck = (a, b) => {
-  return JSON.stringify(a) === JSON.stringify(b);
 };
 
 /**
@@ -70,55 +55,6 @@ export function getVoxelOverlap(
   }
 
   return getBoundingBoxAroundShapeIJK(voxelCornersIJK, dimensions);
-}
-
-/**
- * Prepare a list of volume information objects for callback functions
- */
-export function processVolumes(
-  segmentationVolume: Types.IImageVolume,
-  thresholdVolumeInformation: ThresholdInformation[]
-) {
-  const { spacing: segmentationSpacing } = segmentationVolume;
-  const scalarDataLength =
-    segmentationVolume.voxelManager.getScalarDataLength();
-
-  // prepare a list of volume information objects for callback functions
-  const volumeInfoList: VolumeInfo[] = [];
-  let baseVolumeIdx = 0;
-  for (let i = 0; i < thresholdVolumeInformation.length; i++) {
-    const { imageData, spacing, dimensions, voxelManager } =
-      thresholdVolumeInformation[i].volume;
-
-    const volumeSize =
-      thresholdVolumeInformation[i].volume.voxelManager.getScalarDataLength();
-    // discover the index of the volume the segmentation data is based on
-    if (
-      volumeSize === scalarDataLength &&
-      equalsCheck(spacing, segmentationSpacing)
-    ) {
-      baseVolumeIdx = i;
-    }
-
-    // prepare information used in callback functions
-    const lower = thresholdVolumeInformation[i].lower;
-    const upper = thresholdVolumeInformation[i].upper;
-
-    volumeInfoList.push({
-      imageData,
-      lower,
-      upper,
-      spacing,
-      dimensions,
-      volumeSize,
-      voxelManager,
-    });
-  }
-
-  return {
-    volumeInfoList,
-    baseVolumeIdx,
-  };
 }
 
 const segmentIndicesCache = new Map<

@@ -6,6 +6,7 @@ import {
   getRenderingEngine,
   metaData,
   utilities,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   initDemo,
@@ -274,8 +275,7 @@ async function run() {
   volume.load();
 
   // Set the display set on the viewports
-  utilities.genericViewportDisplaySetMetadataProvider.add(displaySetId, {
-    kind: 'planar',
+  displaySetRegistry.add(displaySetId, {
     imageIds,
     volumeId,
   });
@@ -298,7 +298,7 @@ async function run() {
         getRenderingEngine(renderingEngineId).getViewport<PlanarViewport>(
           viewportId
         );
-      viewport.setDisplaySetPresentation(displaySetId, {
+      viewport.setDisplaySetAppearance(displaySetId, {
         voiRange,
         blendMode: slabBlendMode,
       });

@@ -1,5 +1,9 @@
 import type { PlanarViewport, Types } from '@cornerstonejs/core';
-import { RenderingEngine, Enums, utilities } from '@cornerstonejs/core';
+import {
+  RenderingEngine,
+  Enums,
+  displaySetRegistry,
+} from '@cornerstonejs/core';
 import {
   initDemo,
   createImageIdsAndCacheMetaData,
@@ -83,14 +87,7 @@ async function run() {
   // Init Cornerstone and related libraries
   await initDemo();
 
-  const defaultToolStyles =
-    cornerstoneTools.annotation.config.style.getDefaultToolStyles();
-
-  defaultToolStyles.global.pointerStrokeWidth = 2.5;
-
-  cornerstoneTools.annotation.config.style.setDefaultToolStyles(
-    defaultToolStyles
-  );
+  cornerstoneTools.annotation.setDefaultStyle({ pointerStrokeWidth: 2.5 });
 
   // Add tools to Cornerstone3D
   cornerstoneTools.addTool(LengthTool);
@@ -148,13 +145,14 @@ async function run() {
   const stack = [imageIds[0], imageIds[1], imageIds[2]];
 
   // Set the stack on the viewport
-  utilities.genericViewportDisplaySetMetadataProvider.add(displaySetId, {
-    kind: 'planar',
+  displaySetRegistry.add(displaySetId, {
     imageIds: stack,
-    initialImageIdIndex: 0,
   });
 
-  await viewport.setDisplaySets({ displaySetId });
+  await viewport.setDisplaySets({
+    displaySetId,
+    options: { initialImageIdIndex: 0 },
+  });
 
   // Render the image
   viewport.render();

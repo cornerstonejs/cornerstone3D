@@ -1,4 +1,5 @@
 jest.mock('@cornerstonejs/core', () => ({
+  ImageVolume: jest.requireActual('@cornerstonejs/core').ImageVolume,
   Enums: { ViewportType: { PLANAR: 'planar' } },
   cache: {
     getImage: jest.fn(),

@@ -127,7 +127,7 @@ describe('Stack segmentation scissors on the CPU:', () => {
         .getRenderPlan()
         .find((layer) => layer.role === 'overlay');
 
-      expect(overlay?.draw).toBe('cpu');
+      expect(overlay?.draw).toBe('canvas');
       expect(vp.getActors()[1].actor.getClassName()).toBe('CanvasActor');
 
       eventTarget.addEventListener(
@@ -155,12 +155,9 @@ describe('Stack segmentation scissors on the CPU:', () => {
             },
           },
         ]);
-        segmentation.addSegmentationRepresentations(viewportId, [
-          {
-            segmentationId,
-            type: csToolsEnums.SegmentationRepresentations.Labelmap,
-          },
-        ]);
+        csTools3d.context
+          .forViewport(vp)
+          .configure({ activeSegmentationId: segmentationId });
         renderingEngine.render();
       })
       .catch(done.fail);

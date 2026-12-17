@@ -1,0 +1,84 @@
+{
+  "cornerstone3d-6-manual": [
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "10",
+        "rule": "preview: Use segmentation.getPreview(viewport) on the live viewport for the selected segmentation and phase. A missing preview returns undefined"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "11",
+        "rule": "preview: Use segmentation.getPreview(viewport) on the live viewport for the selected segmentation and phase. A missing preview returns undefined"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "12",
+        "rule": "preview: Use segmentation.getPreview(viewport) on the live viewport for the selected segmentation and phase. A missing preview returns undefined"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "3",
+        "rule": "display.forViewport: Use context.forViewport(viewport) for controls. Keep item.display.forViewport(viewport) for appearance"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "4",
+        "rule": "set: Use configure for pane options and restore for a snapshot. Review null resets, collection access, scope, styles and overrides. Select the edit target explicitly"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "5",
+        "rule": "set: Use configure for pane options and restore for a snapshot. Review null resets, collection access, scope, styles and overrides. Select the edit target explicitly"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "6",
+        "rule": "update: Use configure for pane options and restore for a snapshot. Review null resets, collection access, scope, styles and overrides. Select the edit target explicitly"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "7",
+        "rule": "update: Use configure for pane options and restore for a snapshot. Review null resets, collection access, scope, styles and overrides. Select the edit target explicitly"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "8",
+        "rule": "update: Use configure for pane options and restore for a snapshot. Review null resets, collection access, scope, styles and overrides. Select the edit target explicitly"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "9",
+        "rule": "display.update: Use context.forViewport(viewport) for controls. Keep item.display.forViewport(viewport) for appearance. Use configure for pane options and restore for a snapshot. Review null resets, collection access, scope, styles and overrides. Select the edit target explicitly"
+      },
+      "count": 1
+    }
+  ]
+}

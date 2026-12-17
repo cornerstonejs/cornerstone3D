@@ -3,6 +3,7 @@ import {
   Enums,
   utilities,
   cache,
+  imageLoadPoolManager,
 } from '@cornerstonejs/core';
 import { getToolState } from './state';
 
@@ -71,7 +72,32 @@ export function getStackData(element) {
   };
 }
 
-export function getPromiseRemovedHandler(element) {
+const promiseRemovedHandlers = new WeakMap<
+  HTMLDivElement,
+  (event: CustomEvent) => void
+>();
+
+/**
+ * The `IMAGE_CACHE_IMAGE_REMOVED` listener of the prefetch of an element:
+ * one function for each element, so `disable` removes the listener that
+ * `enable` added, and a second `enable` adds none.
+ */
+export function getPromiseRemovedHandler(element: HTMLDivElement) {
+  let handler = promiseRemovedHandlers.get(element);
+
+  if (!handler) {
+    handler = createPromiseRemovedHandler(element);
+    promiseRemovedHandlers.set(element, handler);
+  }
+
+  return handler;
+}
+
+/**
+ * Makes the listener that puts the index of an image of the stack that left
+ * the cache back in the list of images to prefetch.
+ */
+function createPromiseRemovedHandler(element: HTMLDivElement) {
   return function (e) {
     const eventData = e.detail;
 
@@ -125,6 +151,19 @@ export function isLoadedByProgressiveVolume(imageIds: string[]): boolean {
   };
 
   return !!volume?.isLoadingProgressively?.();
+}
+
+/**
+ * Takes the prefetch requests of an element that wait in the image load pool
+ * out of it. A request names its element in its details; the requests of the
+ * other viewports and of the volumes stay.
+ */
+export function removeQueuedRequests(element: HTMLDivElement): void {
+  imageLoadPoolManager.filterRequests(
+    ({ type, additionalDetails }) =>
+      type !== requestType ||
+      (additionalDetails as { element?: HTMLDivElement })?.element !== element
+  );
 }
 
 export const clearFromImageIds = (stack) => {

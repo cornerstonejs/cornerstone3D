@@ -3,12 +3,12 @@ import type {
   LabelmapLayer,
   SegmentLabelmapBindingState,
 } from '../../../types/LabelmapTypes';
-import { ensureLabelmapState } from './normalizeLabelmapSegmentationData';
 import {
-  getLabelmap,
-  getLabelmaps,
-  removeLabelmap,
-} from './labelmapLayerStore';
+  availableLabel,
+  ensureLabelmapState,
+  resolveLabelmapForSegment,
+} from './normalizeLabelmapSegmentationData';
+import { getLabelmap, removeLabelmap } from './labelmapLayerStore';
 import { syncLegacyLabelmapData } from './labelmapPrimaryLayerFields';
 
 function getSegmentBinding(
@@ -86,13 +86,26 @@ function getLabelToSegmentIndex(
   };
 }
 
+/** Choose a free label without changing the primary layer. A sparse import
+ * can already be using label 1 for segment 27. */
+function bindingForEdit(
+  segmentation: Segmentation,
+  segmentIndex: number
+): SegmentLabelmapBindingState | undefined {
+  const map = ensureLabelmapState(segmentation);
+  if (!map) return;
+  const binding = map.segmentBindings[segmentIndex];
+  if (binding) return binding;
+  const labelmapId = map.primaryLabelmapId;
+  const labelValue = availableLabel(map.labelmaps[labelmapId], segmentIndex);
+  return { labelmapId, labelValue };
+}
+
 function getLabelValueForSegment(
   segmentation: Segmentation,
   segmentIndex: number
 ): number {
-  return (
-    getSegmentBinding(segmentation, segmentIndex)?.labelValue ?? segmentIndex
-  );
+  return bindingForEdit(segmentation, segmentIndex)?.labelValue ?? segmentIndex;
 }
 
 function getLabelmapForSegment(
@@ -105,16 +118,6 @@ function getLabelmapForSegment(
   }
 
   return getLabelmap(segmentation, binding.labelmapId);
-}
-
-function resolveLabelmapForSegment(
-  segmentation: Segmentation,
-  segmentIndex: number
-): LabelmapLayer | undefined {
-  return (
-    getLabelmapForSegment(segmentation, segmentIndex) ??
-    getLabelmaps(segmentation)[0]
-  );
 }
 
 function removeSegmentBinding(
@@ -134,7 +137,10 @@ function removeSegmentBinding(
 
   delete labelmapState.segmentBindings[segmentIndex];
 
-  if (getSegmentsOnLabelmap(segmentation, binding.labelmapId).length === 0) {
+  if (
+    binding.labelmapId !== labelmapState.primaryLabelmapId &&
+    getSegmentsOnLabelmap(segmentation, binding.labelmapId).length === 0
+  ) {
     removeLabelmap(segmentation, binding.labelmapId);
   }
 
@@ -142,6 +148,7 @@ function removeSegmentBinding(
 }
 
 export {
+  bindingForEdit,
   getLabelmapForSegment,
   getLabelToSegmentIndex,
   getLabelValueForSegment,

@@ -1,15 +1,14 @@
 import {
+  displaySetRegistry,
   metaData,
   registerDisplaySetProviders,
   registerDisplaySetMetadata,
 } from '@cornerstonejs/metadata';
 import {
-  getGenericViewportImageDisplaySet,
-  getGenericViewportPlanarDisplaySet,
-  getGenericViewportSourceDataId,
-  getGenericViewportWSIDisplaySet,
-} from '../src/RenderingEngine/GenericViewport/genericViewportDisplaySetAccess';
-import genericViewportDisplaySetMetadataProvider from '../src/utilities/genericViewportDisplaySetMetadataProvider';
+  getDisplaySetImageId,
+  getImageDisplaySet,
+  getWSIDisplaySet,
+} from '../src/RenderingEngine/Viewports/displaySetAccess';
 
 const displaySet = (displaySetId, extra = {}) => ({
   displaySetId,
@@ -26,27 +25,45 @@ describe('Display set lookup by display set id', () => {
     registerDisplaySetProviders();
   });
 
+  afterEach(() => {
+    displaySetRegistry.clear();
+  });
+
   it('loads a registered IDisplaySet in every viewport family', () => {
     registerDisplaySetMetadata([], displaySet('ds-1'));
 
-    expect(getGenericViewportImageDisplaySet('ds-1').imageIds).toEqual([
+    expect(getImageDisplaySet('ds-1').imageIds).toEqual([
       'ds-1:frame1',
       'ds-1:frame2',
     ]);
-    expect(getGenericViewportPlanarDisplaySet('ds-1').imageIds).toHaveLength(2);
+    expect(getImageDisplaySet('ds-1').imageIds).toHaveLength(2);
     // Video and ECG show the first instance.
-    expect(getGenericViewportSourceDataId('ds-1')).toBe('ds-1:instance');
+    expect(getDisplaySetImageId('ds-1')).toBe('ds-1:instance');
   });
 
-  it('loads an OHIF display set, keyed by displaySetInstanceUID', () => {
-    metaData.addTyped('displaySetModule', 'uid-2', {
+  it('loads an OHIF display set, added under its displaySetInstanceUID', () => {
+    const ohifDisplaySet = {
+      displaySetInstanceUID: 'uid-2',
+      imageIds: ['video:1'],
+      instance: { imageId: 'video:1' },
+    };
+    displaySetRegistry.add('uid-2', ohifDisplaySet);
+
+    expect(getDisplaySetImageId('uid-2')).toBe('video:1');
+    expect(getImageDisplaySet('uid-2')).toBe(ohifDisplaySet);
+  });
+
+  it('does not load a display set that was written to the cache but not added', () => {
+    metaData.addTyped('displaySetModule', 'uid-8', {
       displaySet: {
-        displaySetInstanceUID: 'uid-2',
-        imageIds: ['video:1'],
+        displaySetInstanceUID: 'uid-8',
+        imageIds: ['video:8'],
+        instance: { imageId: 'video:8' },
       },
     });
 
-    expect(getGenericViewportSourceDataId('uid-2')).toBe('video:1');
+    expect(getImageDisplaySet('uid-8')).toBeUndefined();
+    expect(getDisplaySetImageId('uid-8')).toBe('uid-8');
   });
 
   it('does not take a display set that the cache holds under an image id', () => {
@@ -54,8 +71,8 @@ describe('Display set lookup by display set id', () => {
 
     // The ECG example opens an instance by its image id. That id is not a
     // display set id, so the source stays the image id.
-    expect(getGenericViewportSourceDataId('ecg:imageId')).toBe('ecg:imageId');
-    expect(getGenericViewportImageDisplaySet('ecg:imageId')).toBeUndefined();
+    expect(getDisplaySetImageId('ecg:imageId')).toBe('ecg:imageId');
+    expect(getImageDisplaySet('ecg:imageId')).toBeUndefined();
   });
 
   it('shows the instance of a video or ECG display set', () => {
@@ -64,17 +81,16 @@ describe('Display set lookup by display set id', () => {
       displaySet('ds-6', { instance: { imageId: 'ds-6:shown' } })
     );
 
-    expect(getGenericViewportSourceDataId('ds-6')).toBe('ds-6:shown');
+    expect(getDisplaySetImageId('ds-6')).toBe('ds-6:shown');
   });
 
   it('loads a WSI display set with its own web client', () => {
     const webClient = { getDICOMwebMetadata: () => undefined };
     registerDisplaySetMetadata([], displaySet('ds-4', { webClient }));
 
-    expect(getGenericViewportWSIDisplaySet('ds-4')).toEqual({
-      kind: 'wsi',
+    expect(getWSIDisplaySet('ds-4')).toEqual({
       imageIds: ['ds-4:frame1', 'ds-4:frame2'],
-      options: { webClient },
+      options: { miniNavigationOverlay: undefined, webClient },
     });
   });
 
@@ -87,19 +103,21 @@ describe('Display set lookup by display set id', () => {
     metaData.addProvider(provider, 100000);
     registerDisplaySetMetadata([], displaySet('ds-7'));
 
-    expect(getGenericViewportWSIDisplaySet('ds-7').options.webClient).toBe(
-      webClient
-    );
+    expect(getWSIDisplaySet('ds-7').options.webClient).toBe(webClient);
     metaData.removeProvider(provider);
   });
 
-  it('uses the viewport registry first', () => {
+  it('loads what was added last under an id: one store, no precedence', () => {
     registerDisplaySetMetadata([], displaySet('ds-5'));
-    genericViewportDisplaySetMetadataProvider.add('ds-5', ['registry:1']);
+    displaySetRegistry.add('ds-5', { imageIds: ['registry:1'] });
 
-    expect(getGenericViewportImageDisplaySet('ds-5').imageIds).toEqual([
-      'registry:1',
+    expect(getImageDisplaySet('ds-5').imageIds).toEqual(['registry:1']);
+
+    registerDisplaySetMetadata([], displaySet('ds-5'));
+
+    expect(getImageDisplaySet('ds-5').imageIds).toEqual([
+      'ds-5:frame1',
+      'ds-5:frame2',
     ]);
-    genericViewportDisplaySetMetadataProvider.remove('ds-5');
   });
 });

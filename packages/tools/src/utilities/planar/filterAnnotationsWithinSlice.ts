@@ -1,3 +1,4 @@
+import { imagePlaneNormal } from '@cornerstonejs/core/utilities/getImageDataMetadata';
 import { vec3 } from 'gl-matrix';
 import { CONSTANTS, metaData, utilities } from '@cornerstonejs/core';
 import type { Types } from '@cornerstonejs/core';
@@ -20,6 +21,18 @@ const PARALLEL_THRESHOLD = 1 - EPSILON;
  * @returns The filtered `Annotations`.
  */
 export default function filterAnnotationsWithinSlice(
+  annotations: Annotations,
+  camera: Types.ICamera,
+  spacingInNormalDirection: number
+): Annotations {
+  return onSlice(
+    annotations.filter((a) => a.isVisible !== false),
+    camera,
+    spacingInNormalDirection
+  );
+}
+
+export function onSlice(
   annotations: Annotations,
   camera: Types.ICamera,
   spacingInNormalDirection: number
@@ -60,43 +73,26 @@ export default function filterAnnotationsWithinSlice(
         !annotationViewPlaneNormal &&
         td.metadata.FrameOfReferenceUID
       ) {
-        for (const point of td.data.handles.points) {
+        const points = td.data.handles?.points?.length
+          ? td.data.handles.points
+          : (td.data.contour?.polyline ?? []);
+        for (const point of points) {
           const vector = vec3.sub(vec3.create(), point, camera.focalPoint);
           const dotProduct = vec3.dot(vector, viewPlaneNormal);
-          if (!isEqual(dotProduct, 0)) {
+          if (Math.abs(dotProduct) > spacingInNormalDirection / 2 + EPSILON) {
             return false;
           }
         }
-        td.metadata.viewPlaneNormal = viewPlaneNormal;
-        td.metadata.cameraFocalPoint = camera.focalPoint;
         return true;
       }
 
       if (!annotationViewPlaneNormal && referencedImageId) {
-        // This code is run to set the annotation view plane normal
-        // for historical data which was saved without the normal.
-        const { imageOrientationPatient } = metaData.get(
-          'imagePlaneModule',
-          referencedImageId
+        annotationViewPlaneNormal = imagePlaneNormal(
+          metaData.get('imagePlaneModule', referencedImageId)
         );
-        const rowCosineVec = vec3.fromValues(
-          imageOrientationPatient[0],
-          imageOrientationPatient[1],
-          imageOrientationPatient[2]
-        );
-
-        const colCosineVec = vec3.fromValues(
-          imageOrientationPatient[3],
-          imageOrientationPatient[4],
-          imageOrientationPatient[5]
-        );
-
-        annotationViewPlaneNormal = vec3.create() as Types.Point3;
-
-        vec3.cross(annotationViewPlaneNormal, rowCosineVec, colCosineVec);
-        td.metadata.viewPlaneNormal = annotationViewPlaneNormal;
       }
 
+      if (!annotationViewPlaneNormal) return false;
       const isParallel =
         Math.abs(vec3.dot(viewPlaneNormal, annotationViewPlaneNormal)) >
         PARALLEL_THRESHOLD;
@@ -122,11 +118,7 @@ export default function filterAnnotationsWithinSlice(
   const annotationsWithinSlice = [];
 
   for (const annotation of annotationsWithParallelNormals) {
-    const { data, metadata, isVisible } = annotation;
-
-    if (!isVisible) {
-      continue;
-    }
+    const { data, metadata } = annotation;
 
     const point =
       metadata.planeRestriction?.point ||

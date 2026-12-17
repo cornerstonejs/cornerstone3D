@@ -3,7 +3,7 @@ import {
   RenderingEngine,
   volumeLoader,
   Enums,
-  utilities,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   initDemo,
@@ -205,13 +205,11 @@ async function run() {
       ptVolumeDimensions[2] * ptVolumeDimensions[2]
   );
 
-  utilities.genericViewportDisplaySetMetadataProvider.add(ctDisplaySetId, {
-    kind: 'planar',
+  displaySetRegistry.add(ctDisplaySetId, {
     imageIds: ctImageIds,
     volumeId: ctVolumeId,
   });
-  utilities.genericViewportDisplaySetMetadataProvider.add(ptDisplaySetId, {
-    kind: 'planar',
+  displaySetRegistry.add(ptDisplaySetId, {
     imageIds: ptImageIds,
     volumeId: ptVolumeId,
   });
@@ -226,13 +224,19 @@ async function run() {
     viewportIds[2]
   );
 
-  await ctViewport.setDisplaySets({ displaySetId: ctDisplaySetId });
+  await ctViewport.setDisplaySets({
+    displaySetId: ctDisplaySetId,
+  });
 
-  await ptViewport.setDisplaySets({ displaySetId: ptDisplaySetId });
-  ptViewport.setDisplaySetPresentation(ptDisplaySetId, petPresentation());
+  await ptViewport.setDisplaySets({
+    displaySetId: ptDisplaySetId,
+  });
+  ptViewport.setDisplaySetAppearance(ptDisplaySetId, petPresentation());
 
-  await mipViewport.setDisplaySets({ displaySetId: ptDisplaySetId });
-  mipViewport.setDisplaySetPresentation(ptDisplaySetId, {
+  await mipViewport.setDisplaySets({
+    displaySetId: ptDisplaySetId,
+  });
+  mipViewport.setDisplaySetAppearance(ptDisplaySetId, {
     ...petPresentation(),
     blendMode: BlendModes.MAXIMUM_INTENSITY_BLEND,
     slabThickness,

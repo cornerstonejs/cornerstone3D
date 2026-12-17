@@ -5,7 +5,7 @@ import {
   Enums,
   volumeLoader,
   getRenderingEngine,
-  utilities,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   initDemo,
@@ -212,8 +212,7 @@ async function run() {
     imageIds,
   });
 
-  utilities.genericViewportDisplaySetMetadataProvider.add(displaySetId, {
-    kind: 'planar',
+  displaySetRegistry.add(displaySetId, {
     imageIds,
     volumeId,
   });
@@ -256,8 +255,10 @@ async function run() {
     viewportIds.map(async (viewportId) => {
       const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
 
-      await viewport.setDisplaySets({ displaySetId });
-      viewport.setDisplaySetPresentation(displaySetId, {
+      await viewport.setDisplaySets({
+        displaySetId,
+      });
+      viewport.setDisplaySetAppearance(displaySetId, {
         ...ctPresentation(),
         blendMode: slabBlendMode,
       });

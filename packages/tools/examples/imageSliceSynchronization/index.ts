@@ -3,7 +3,7 @@ import {
   RenderingEngine,
   Enums,
   volumeLoader,
-  utilities,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   initDemo,
@@ -50,8 +50,8 @@ const viewportIds = [
 
 // ======== Set up page ======== //
 setTitleAndDescription(
-  'Image Slice Synchronization of Stack and  Volume Viewports',
-  'This example demonstrates how to synchronize the image slice of a stack viewport (first two) with the image slice of a volume viewport (right most) or another stack viewport. When you scroll through the stack, the other viewports will scroll to the same image slice. Each viewport can be source or target of the synchronization.'
+  'Synchronize slices',
+  'Scroll any of the three views to move the others to the matching slice.'
 );
 
 const size = '512px';
@@ -196,14 +196,18 @@ async function run() {
   const vp1 = renderingEngine.getViewport<PlanarViewport>(viewportIds[0]);
   const vp2 = renderingEngine.getViewport<PlanarViewport>(viewportIds[1]);
 
-  utilities.genericViewportDisplaySetMetadataProvider.add(stackDisplaySetId, {
-    kind: 'planar',
+  displaySetRegistry.add(stackDisplaySetId, {
     imageIds,
-    initialImageIdIndex: 0,
   });
 
-  await vp1.setDisplaySets({ displaySetId: stackDisplaySetId });
-  await vp2.setDisplaySets({ displaySetId: stackDisplaySetId });
+  await vp1.setDisplaySets({
+    displaySetId: stackDisplaySetId,
+    options: { initialImageIdIndex: 0 },
+  });
+  await vp2.setDisplaySets({
+    displaySetId: stackDisplaySetId,
+    options: { initialImageIdIndex: 0 },
+  });
   await vp2.setImageIdIndex(50);
 
   cornerstoneTools.utilities.stackPrefetch.enable(vp1.element);
@@ -217,15 +221,18 @@ async function run() {
   // Set the volume to load
   volume.load();
 
-  utilities.genericViewportDisplaySetMetadataProvider.add(volumeDisplaySetId, {
-    kind: 'planar',
+  displaySetRegistry.add(volumeDisplaySetId, {
     imageIds,
     volumeId,
   });
 
-  await renderingEngine
-    .getViewport<PlanarViewport>(viewportIds[2])
-    .setDisplaySets({ displaySetId: volumeDisplaySetId });
+  const volumeViewport = renderingEngine.getViewport<PlanarViewport>(
+    viewportIds[2]
+  );
+
+  await volumeViewport.setDisplaySets({
+    displaySetId: volumeDisplaySetId,
+  });
 
   // Render the image
   renderingEngine.renderViewports(viewportIds);

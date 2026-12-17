@@ -80,7 +80,7 @@ function addButtonListeners(form: HTMLFormElement): void {
             )
           : viewport.canvasToWorld(coords.topLeft);
 
-      ProbeTool.hydrate(viewport.id, [worldStart]);
+      ProbeTool.hydrate(viewport, [worldStart]);
     });
   });
 }

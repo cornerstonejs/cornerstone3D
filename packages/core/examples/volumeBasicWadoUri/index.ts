@@ -3,7 +3,7 @@ import {
   RenderingEngine,
   Enums,
   volumeLoader,
-  utilities,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   initDemo,
@@ -11,7 +11,7 @@ import {
 } from '../../../../utils/demo/helpers';
 import { ctPresentation } from '../../../../utils/demo/helpers/volumePresentationRecipes';
 
-import { ctImageIds } from '../../../../utils/demo/helpers/WADOURICreateImageIds';
+import { ctSeriesImageIds } from '../../../../utils/demo/helpers/WADOURICreateImageIds';
 
 // This is for debugging purposes
 console.warn(
@@ -23,8 +23,8 @@ const displaySetId = 'volumeBasicWadoUri:ct';
 
 // ======== Set up page ======== //
 setTitleAndDescription(
-  'Basic Volume using streaming WADOURI',
-  'Displays a DICOM series in a Volume viewport.'
+  'Streaming a CT series with WADO-URI',
+  'Stream 135 DICOM files into one cached volume and view a sagittal reformat.'
 );
 
 const content = document.getElementById('content');
@@ -43,13 +43,13 @@ async function run() {
   // Init Cornerstone and related libraries
   await initDemo();
 
-  const imageIds = ctImageIds;
+  const imageIds = ctSeriesImageIds;
 
   // Instantiate a rendering engine
   const renderingEngineId = 'myRenderingEngine';
   const renderingEngine = new RenderingEngine(renderingEngineId);
 
-  // Create a stack viewport
+  // Create a planar viewport for the sagittal view.
   const viewportId = 'CT_SAGITTAL_STACK';
   const viewportInput = {
     viewportId,
@@ -63,7 +63,6 @@ async function run() {
 
   renderingEngine.enableElement(viewportInput);
 
-  // Get the stack viewport that was created
   const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
 
   // Define a unique id for the volume
@@ -80,14 +79,13 @@ async function run() {
   volume.load();
 
   // Set the volume on the viewport
-  utilities.genericViewportDisplaySetMetadataProvider.add(displaySetId, {
-    kind: 'planar',
+  displaySetRegistry.add(displaySetId, {
     imageIds,
     volumeId,
   });
 
   await viewport.setDisplaySets({ displaySetId });
-  viewport.setDisplaySetPresentation(displaySetId, ctPresentation());
+  viewport.setDisplaySetAppearance(displaySetId, ctPresentation());
 
   // Render the image
   viewport.render();

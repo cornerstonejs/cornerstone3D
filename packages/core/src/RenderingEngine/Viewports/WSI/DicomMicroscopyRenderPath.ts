@@ -1,0 +1,190 @@
+import { Events as EVENTS, ViewportType } from '../../../enums';
+import triggerEvent from '../../../utilities/triggerEvent';
+import { getDicomMicroscopyViewer } from '../../../utilities/WSIUtilities';
+import type {
+  DataAddOptions,
+  LoadedData,
+  RenderPathAttachment,
+  RenderPathDefinition,
+  RenderPath,
+} from '../ViewportArchitectureTypes';
+import type {
+  WSIDisplaySetAppearance,
+  WSIRendering,
+  WSIPayload,
+  WSIViewState,
+  WSIViewportRenderContext,
+} from './WSIViewportTypes';
+
+const EVENT_POSTRENDER = 'postrender';
+const EVENT_RENDERCOMPLETE = 'rendercomplete';
+
+/** @internal */
+export class DicomMicroscopyRenderPath
+  implements RenderPath<WSIViewportRenderContext>
+{
+  async addData(
+    ctx: WSIViewportRenderContext,
+    data: LoadedData,
+    options: DataAddOptions
+  ): Promise<RenderPathAttachment<WSIDisplaySetAppearance>> {
+    const payload: WSIPayload = data as unknown as LoadedData<WSIPayload>;
+    const DicomMicroscopyViewer = await getDicomMicroscopyViewer();
+    const microscopyElement = document.createElement('div');
+
+    microscopyElement.setAttribute('class', 'DicomMicroscopyViewer');
+    microscopyElement.style.background = 'black';
+    microscopyElement.style.width = '100%';
+    microscopyElement.style.height = '100%';
+    microscopyElement.style.position = 'absolute';
+    microscopyElement.style.left = '0';
+    microscopyElement.style.top = '0';
+    ctx.element.appendChild(microscopyElement);
+
+    const viewer = new DicomMicroscopyViewer.viewer.VolumeImageViewer({
+      client: payload.client,
+      metadata: payload.volumeImages,
+      controls: ['overview', 'position'],
+      retrieveRendered: false,
+      bindings: {},
+    });
+
+    viewer.render({ container: microscopyElement });
+    viewer.deactivateDragPanInteraction();
+
+    const map = viewer.getMap();
+    const slideRotation = map.getView()?.getRotation() ?? 0;
+    const postrenderHandler = () => {
+      triggerEvent(ctx.element, EVENTS.IMAGE_RENDERED, {
+        element: ctx.element,
+        viewportId: ctx.viewportId,
+        renderingEngineId: ctx.renderingEngineId,
+        rendering: {
+          displaySetId: data.id,
+          renderMode: 'wsi2d',
+        },
+      });
+    };
+
+    const rendercompleteHandler = () => {
+      ctx.markRendered();
+    };
+
+    map.on(EVENT_POSTRENDER, postrenderHandler);
+    map.on(EVENT_RENDERCOMPLETE, rendercompleteHandler);
+    Object.assign(microscopyElement.style, {
+      '--ol-partial-background-color': 'rgba(127, 127, 127, 0.7)',
+      '--ol-foreground-color': '#000000',
+      '--ol-subtle-foreground-color': '#000',
+      '--ol-subtle-background-color': 'rgba(78, 78, 78, 0.5)',
+      background: 'none',
+    });
+
+    const rendering: WSIRendering = {
+      renderMode: 'wsi2d',
+      microscopyElement,
+      viewer,
+      map,
+      transformUtils: DicomMicroscopyViewer.utils,
+      postrenderHandler,
+      rendercompleteHandler,
+      slideRotation,
+    };
+
+    return {
+      rendering,
+      updateAppearance: (props) => {
+        this.updateAppearance(rendering, props);
+      },
+      applyViewState: (camera) => {
+        this.applyViewState(rendering, camera);
+      },
+      getFrameOfReferenceUID: () => {
+        return this.getFrameOfReferenceUID(payload);
+      },
+      render: () => {
+        map.render?.();
+      },
+      resize: () => {
+        map.updateSize?.();
+        map.render?.();
+      },
+      removeData: () => {
+        this.removeData(rendering);
+      },
+    };
+  }
+
+  private updateAppearance(rendering: WSIRendering, props: unknown): void {
+    const wsiProps = props as WSIDisplaySetAppearance | undefined;
+    const { microscopyElement } = rendering;
+
+    microscopyElement.style.display = wsiProps?.visible === false ? 'none' : '';
+    microscopyElement.style.opacity = String(wsiProps?.opacity ?? 1);
+  }
+
+  /**
+   * Writes the view state to the map view. The rotation of the view state,
+   * in degrees, is on top of the rotation in radians that the microscopy
+   * viewer gave the slide.
+   */
+  private applyViewState(rendering: WSIRendering, camera: unknown): void {
+    const wsiCamera = camera as WSIViewState;
+    const { map } = rendering;
+    const view = map?.getView?.();
+
+    if (!view) {
+      return;
+    }
+
+    if (typeof wsiCamera.resolution === 'number') {
+      view.setResolution?.(wsiCamera.resolution);
+    }
+    if (typeof wsiCamera.zoom === 'number') {
+      view.setZoom(wsiCamera.zoom);
+    }
+    if (wsiCamera.centerIndex) {
+      view.setCenter(wsiCamera.centerIndex);
+    }
+    if (typeof wsiCamera.rotation === 'number') {
+      view.setRotation(
+        (rendering.slideRotation ?? 0) + (wsiCamera.rotation * Math.PI) / 180
+      );
+    }
+  }
+
+  private getFrameOfReferenceUID(payload: WSIPayload): string | undefined {
+    return payload.frameOfReferenceUID ?? undefined;
+  }
+
+  private removeData(rendering: WSIRendering): void {
+    const {
+      map,
+      microscopyElement,
+      viewer,
+      postrenderHandler,
+      rendercompleteHandler,
+    } = rendering;
+
+    map?.un?.(EVENT_POSTRENDER, postrenderHandler);
+    map?.un?.(EVENT_RENDERCOMPLETE, rendercompleteHandler);
+    viewer?.cleanup?.();
+    microscopyElement.remove();
+  }
+}
+
+/** @internal */
+export class DicomMicroscopyPath
+  implements RenderPathDefinition<WSIViewportRenderContext>
+{
+  readonly id = 'wsi:dicom-microscopy-viewer';
+  readonly type = ViewportType.WHOLE_SLIDE;
+
+  matches(data: LoadedData, options: DataAddOptions): boolean {
+    return data.type === 'wsi' && options.renderMode === 'wsi2d';
+  }
+
+  createRenderPath() {
+    return new DicomMicroscopyRenderPath();
+  }
+}

@@ -67,6 +67,29 @@ function unloadedImageIds(series, id) {
   );
 }
 
+/**
+ * The image ids of a series whose images form no volume: the first image as
+ * it is, the others with half its rows. An overlay whose images form a
+ * volume is cut out of that volume, whose mount waits for no image (Vikunja
+ * #94); an overlay of these images is drawn from its images, so its mount
+ * loads its first image.
+ */
+function withoutVolume(imageIds) {
+  return imageIds.map((imageId, index) => {
+    if (!index) {
+      return imageId;
+    }
+
+    const info = testUtils.decodeImageIdInfo(imageId);
+
+    return testUtils.encodeImageIdInfo({
+      ...info,
+      rows: info.rows / 2,
+      size: { ...info.size, rows: info.size.rows / 2 },
+    });
+  });
+}
+
 /** The picture of the canvas that the viewport draws on. */
 function pictureOf(viewport) {
   const canvases = Array.from(viewport.element.querySelectorAll('canvas'));
@@ -95,15 +118,17 @@ function sceneOf(viewport) {
   };
 }
 
-/** Counts the events of new data of a viewport from now on. */
+/**
+ * Counts the DISPLAY_SETS_CHANGED events of a viewport from now on, and those
+ * of them that changed the source. A call that fails or that a newer call
+ * supersedes fires none.
+ */
 function countNewDataEvents(viewport) {
-  const counter = { newImageSet: 0, newVolume: 0 };
+  const counter = { displaySetsChanged: 0, sourceChanged: 0 };
 
-  viewport.element.addEventListener(Events.VIEWPORT_NEW_IMAGE_SET, () => {
-    counter.newImageSet++;
-  });
-  viewport.element.addEventListener(Events.VOLUME_VIEWPORT_NEW_VOLUME, () => {
-    counter.newVolume++;
+  viewport.element.addEventListener(Events.DISPLAY_SETS_CHANGED, (evt) => {
+    counter.displaySetsChanged++;
+    counter.sourceChanged += evt.detail.sourceChanged ? 1 : 0;
   });
 
   return counter;
@@ -112,22 +137,18 @@ function countNewDataEvents(viewport) {
 /**
  * Registers the two display sets of the replacement in `mode`: `next`, the
  * images of `next` that load, and `failing`, whose load rejects. In stack
- * mode the first image of `failing` does not load; in volume mode its
- * volume does not load.
+ * mode the first image of `failing` does not load, and its images form no
+ * volume (`withoutVolume`); in volume mode its volume does not load.
  */
 function registerReplacement(mode, next, failing) {
-  const provider = utilities.genericViewportDisplaySetMetadataProvider;
+  const provider = cornerstone3D.displaySetRegistry;
 
   if (mode === 'stack') {
     provider.add('replacement:next', {
       imageIds: next.imageIds,
-      kind: 'planar',
-      initialImageIdIndex: 0,
     });
     provider.add('replacement:failing', {
-      imageIds: failing,
-      kind: 'planar',
-      initialImageIdIndex: 0,
+      imageIds: withoutVolume(failing),
     });
 
     return;
@@ -161,7 +182,7 @@ describe('A replacement of the display sets of a direct next planar viewport who
   afterEach(function () {
     failingImageIds.clear();
     stalls.clear();
-    utilities.genericViewportDisplaySetMetadataProvider.clear();
+    cornerstone3D.displaySetRegistry.clear();
     testUtils.cleanupTestEnvironment({ renderingEngineId });
   });
 
@@ -208,7 +229,7 @@ describe('A replacement of the display sets of a direct next planar viewport who
 
         expect(error).toBeDefined();
         expect(sceneOf(viewport)).toEqual(shownScene);
-        expect(newData).toEqual({ newImageSet: 0, newVolume: 0 });
+        expect(newData).toEqual({ displaySetsChanged: 0, sourceChanged: 0 });
 
         await renderAndWait(viewport);
 
@@ -222,14 +243,13 @@ describe('A replacement of the display sets of a direct next planar viewport who
         await renderAndWait(viewport);
 
         expect(viewport.getDisplaySets()).toEqual([
-          { displaySetId: 'replacement:next', options: { role: 'source' } },
+          {
+            displaySetId: 'replacement:next',
+            options: jasmine.objectContaining({ role: 'source' }),
+          },
         ]);
         expect(viewport.getImageIds()).toEqual(next.imageIds);
-        expect(newData).toEqual(
-          mode === 'stack'
-            ? { newImageSet: 1, newVolume: 0 }
-            : { newImageSet: 0, newVolume: 1 }
-        );
+        expect(newData).toEqual({ displaySetsChanged: 1, sourceChanged: 1 });
         expect(next.imageIds).toContain(viewport.getCurrentImageId());
       });
     }
@@ -256,10 +276,9 @@ describe('A replacement of the display sets of a direct next planar viewport who
     );
     await showStack(viewport, shown, SHOWN_SLICE, options);
     registerReplacement('stack', next, failing);
-    utilities.genericViewportDisplaySetMetadataProvider.add(
-      'replacement:older',
-      { imageIds: older, kind: 'planar', initialImageIdIndex: 0 }
-    );
+    cornerstone3D.displaySetRegistry.add('replacement:older', {
+      imageIds: older,
+    });
 
     const shownScene = sceneOf(viewport);
     const shownPicture = pictureOf(viewport);
@@ -286,7 +305,7 @@ describe('A replacement of the display sets of a direct next planar viewport who
     expect(error).toBeDefined();
     expect(sceneOf(viewport)).toEqual(shownScene);
     expect(pictureOf(viewport)).toBe(shownPicture);
-    expect(newData).toEqual({ newImageSet: 0, newVolume: 0 });
+    expect(newData).toEqual({ displaySetsChanged: 0, sourceChanged: 0 });
   });
 
   for (const renderBackend of ['gpu', 'cpu']) {
@@ -335,11 +354,14 @@ describe('A replacement of the display sets of a direct next planar viewport who
 
       expect(error).toBeDefined();
       expect(viewport.getDisplaySets()).toEqual([
-        { displaySetId: 'replacement:next', options: { role: 'source' } },
+        {
+          displaySetId: 'replacement:next',
+          options: jasmine.objectContaining({ role: 'source' }),
+        },
       ]);
       expect(viewport.getImageIds()).toEqual(next.imageIds);
       expect(viewport.getCurrentImageId()).toBe(next.imageIds[0]);
-      expect(newData).toEqual({ newImageSet: 1, newVolume: 0 });
+      expect(newData).toEqual({ displaySetsChanged: 1, sourceChanged: 1 });
 
       if (!viewport.getDisplaySets().length) {
         return;
@@ -368,7 +390,7 @@ describe('A replacement of the display sets of a direct next planar viewport who
       orientation: OrientationAxis.ACQUISITION,
       renderBackend: 'cpu',
     };
-    const provider = utilities.genericViewportDisplaySetMetadataProvider;
+    const provider = cornerstone3D.displaySetRegistry;
     const renderedScenes = [];
     let failingMount;
     let counting = false;
@@ -376,13 +398,9 @@ describe('A replacement of the display sets of a direct next planar viewport who
     await showStack(viewport, shown, SHOWN_SLICE, options);
     provider.add('replacement:next', {
       imageIds: next.imageIds,
-      kind: 'planar',
-      initialImageIdIndex: 0,
     });
     provider.add('replacement:overlay', {
-      imageIds: overlay.imageIds,
-      kind: 'planar',
-      initialImageIdIndex: 0,
+      imageIds: withoutVolume(overlay.imageIds),
     });
     viewport.element.addEventListener(Events.IMAGE_RENDERED, () => {
       if (counting) {
@@ -476,7 +494,7 @@ describe('A replacement of the display sets of a direct next planar viewport who
   });
 
   afterEach(function () {
-    utilities.genericViewportDisplaySetMetadataProvider.clear();
+    cornerstone3D.displaySetRegistry.clear();
     testUtils.cleanupTestEnvironment({ renderingEngineId });
   });
 
@@ -489,7 +507,7 @@ describe('A replacement of the display sets of a direct next planar viewport who
       });
       const viewport = createNextViewport(renderingEngine, 'evicted');
       const options = {
-        orientation: OrientationAxis.ACQUISITION,
+        orientation: OrientationAxis.AXIAL,
         renderBackend,
       };
 
@@ -498,7 +516,7 @@ describe('A replacement of the display sets of a direct next planar viewport who
         ['evicted:first', first],
         ['evicted:second', second],
       ].forEach(([displaySetId, series]) =>
-        utilities.genericViewportDisplaySetMetadataProvider.add(displaySetId, {
+        cornerstone3D.displaySetRegistry.add(displaySetId, {
           imageIds: series.imageIds,
           volumeId: series.volumeId,
         })
@@ -531,7 +549,7 @@ describe('A replacement of the display sets of a direct next planar viewport who
 
       expect(error).toBeDefined();
       expect(sceneOf(viewport)).toEqual(shownScene);
-      expect(newData).toEqual({ newImageSet: 0, newVolume: 0 });
+      expect(newData).toEqual({ displaySetsChanged: 0, sourceChanged: 0 });
 
       await renderAndWait(viewport);
 

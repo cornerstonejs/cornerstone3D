@@ -1,7 +1,7 @@
 /**
  *  Gets a local Url for testing against localhost
  * Parameters are useLocal=true or useLocal=<httpPortNumber>
- * localPort=https or localPort=http
+ * useProtocol=https or useProtocol=http
  * Defaults to http on port 5000.
  */
 export default function getLocalUrl() {
@@ -10,7 +10,7 @@ export default function getLocalUrl() {
   if (!useLocal) {
     return;
   }
-  const localPort = useLocal === 'true' ? '5000' : Number(localPort);
+  const localPort = useLocal === 'true' ? '5000' : Number(useLocal);
   const useProtocol =
     urlParams.get('useProtocol') === 'https' ? 'https' : 'http';
   return `${useProtocol}://localhost:${localPort}/dicomweb`;

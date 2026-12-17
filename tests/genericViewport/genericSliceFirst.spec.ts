@@ -17,8 +17,18 @@ const VIEWPORT_IDS = [
 const ALIGNED_VIEWPORT_INDICES = [0, 1];
 const VOLUME_ID = 'cornerstoneStreamingImageVolume:CT_VOLUME_ID';
 const DATA_ID = 'volume-annotation-tools-next:source';
-const GPU_VOLUME_MODE = 'vtkVolumeSlice';
-const SAMPLED_MODE = 'vtkSampledSlice';
+/**
+ * The draw path of a render plan layer, `slot-surface`: the slot of
+ * `registerRenderBackend()` that draws it (`frame` while
+ * `getCurrentMode(displaySetId)` is `stack`, `gpuVolume` for `reslice:
+ * 'texture3d'`, else `cpu`) and `gpu` for `draw: 'webgl'` or `cpu` for
+ * `'canvas'`. This one is a GPU volume slice.
+ */
+const GPU_VOLUME_MODE = 'gpuVolume-gpu';
+/** The draw path of a slice read on the CPU and drawn by WebGL. */
+const SAMPLED_MODE = 'cpu-gpu';
+/** The render mode that the debug modal names for a slice cut on the CPU. */
+const SAMPLED_MODE_LABEL = 'vtkCpuSlice';
 const MAX_GREY_DIFFERENCE = 3;
 /**
  * The part of a canvas that must be content, not background, before two
@@ -31,24 +41,30 @@ const SWITCH_TIMEOUT_MS = 15000;
 type TestViewport = {
   getActors: () => Array<{
     referencedId?: string;
-    actorMapper?: { renderMode?: string };
+    displaySetId?: string;
   }>;
+  getRenderPlan: () => Array<{
+    displaySetId: string;
+    reslice: string;
+    draw: string;
+  }>;
+  getCurrentMode: (displaySetId?: string) => string;
   scroll: (delta: number) => Promise<string>;
   getZoom: () => number;
   setZoom: (zoom: number) => void;
-  setDisplaySetPresentation: (
-    dataId: string,
+  setDisplaySetAppearance: (
+    displaySetId: string,
     props: { slabThickness?: number; blendMode?: number }
   ) => void;
   render: () => void;
 };
 
-type TestWindow = typeof window & {
+type TestWindow = {
   cornerstone: {
     getRenderingEngine: (id: string) => {
       getViewport: (viewportId: string) => TestViewport | undefined;
     };
-    setSliceFirst: (enabled: boolean) => void;
+    setTextureMode: (mode: 'auto' | '3d') => void;
     cache: {
       getVolume: (
         volumeId: string
@@ -57,17 +73,17 @@ type TestWindow = typeof window & {
     ImageVolume: { textureBytesUsed: number };
     Enums: { BlendModes: Record<string, number> };
   };
-};
+} & typeof window;
 
 /**
- * Opens the example with slice first set by the URL, whatever
- * PLAYWRIGHT_SLICE_FIRST says, and waits until the volume has loaded and the
+ * Opens the example with automatic texture selection set by the URL, whatever
+ * PLAYWRIGHT_TEXTURE_MODE says, and waits until the volume has loaded and the
  * viewports have rendered.
  */
-async function openExample(page: Page, sliceFirst: boolean): Promise<void> {
+async function openExample(page: Page, mode: 'auto' | '3d'): Promise<void> {
   const url = createExampleUrl(EXAMPLE + '.html');
 
-  url.searchParams.set('sliceFirst', sliceFirst ? '1' : '0');
+  url.searchParams.set('textureMode', mode);
 
   await page.goto(url.toString());
   await page.waitForSelector('div#content', { timeout: 30000 });
@@ -81,12 +97,12 @@ async function openExample(page: Page, sliceFirst: boolean): Promise<void> {
   );
   await expectSourceRenderModes(
     page,
-    sliceFirst ? SAMPLED_MODE : GPU_VOLUME_MODE
+    mode === 'auto' ? SAMPLED_MODE : GPU_VOLUME_MODE
   );
   await waitForRenderSettled(page, { quietMs: 500, timeout: 30000 });
 }
 
-/** Returns the render mode of the source volume actor of every viewport. */
+/** Returns the draw path of the source volume actor of every viewport. */
 function getSourceRenderModes(page: Page): Promise<string[]> {
   return page.evaluate(
     ({ engineId, viewportIds, volumeId }) => {
@@ -95,19 +111,24 @@ function getSourceRenderModes(page: Page): Promise<string[]> {
       );
 
       return viewportIds.map((viewportId) => {
-        const entry = engine
-          ?.getViewport(viewportId)
+        const viewport = engine?.getViewport(viewportId);
+        const entry = viewport
           ?.getActors()
           .find((actorEntry) => actorEntry.referencedId === volumeId);
+        const layer = viewport
+          ?.getRenderPlan()
+          .find((planLayer) => planLayer.displaySetId === entry?.displaySetId);
 
-        return entry?.actorMapper?.renderMode ?? 'missing';
+        return layer
+          ? `${viewport.getCurrentMode(layer.displaySetId) === 'stack' ? 'frame' : layer.reslice === 'texture3d' ? 'gpuVolume' : 'cpu'}-${layer.draw === 'canvas' ? 'cpu' : 'gpu'}`
+          : 'missing';
       });
     },
     { engineId: ENGINE_ID, viewportIds: VIEWPORT_IDS, volumeId: VOLUME_ID }
   );
 }
 
-/** Waits until every viewport draws its source with the given render mode. */
+/** Waits until every viewport draws its source with the given draw path. */
 async function expectSourceRenderModes(
   page: Page,
   renderMode: string
@@ -117,12 +138,18 @@ async function expectSourceRenderModes(
     .toEqual(VIEWPORT_IDS.map(() => renderMode));
 }
 
-/** Switches slice first in the running page and waits for the new render mode. */
-async function switchSliceFirst(page: Page, enabled: boolean): Promise<void> {
+/** Switches automatic texture selection in the running page and waits for the new draw path. */
+async function switchTextureMode(
+  page: Page,
+  mode: 'auto' | '3d'
+): Promise<void> {
   await page.evaluate((value) => {
-    (window as TestWindow).cornerstone.setSliceFirst(value);
-  }, enabled);
-  await expectSourceRenderModes(page, enabled ? SAMPLED_MODE : GPU_VOLUME_MODE);
+    (window as TestWindow).cornerstone.setTextureMode(value);
+  }, mode);
+  await expectSourceRenderModes(
+    page,
+    mode === 'auto' ? SAMPLED_MODE : GPU_VOLUME_MODE
+  );
   await waitForRenderSettled(page, { quietMs: 500 });
 }
 
@@ -153,7 +180,7 @@ function expectContent(pictures: ViewportPixels[], label: string): void {
 }
 
 /**
- * Reads the GPU volume picture, switches slice first on and checks that the
+ * Reads the GPU volume picture, switches automatic texture selection and checks that the
  * sampled picture is within MAX_GREY_DIFFERENCE of it, after checking that
  * both show content (`expectContent`), then switches back and
  * checks that the GPU volume picture is exactly the first one again.
@@ -166,7 +193,7 @@ async function expectSamePictureOnBothPaths(
 
   expectContent(gpuPictures, `${label}, GPU volume path`);
 
-  await switchSliceFirst(page, true);
+  await switchTextureMode(page, 'auto');
 
   const sampledPictures = await readAlignedViewports(page);
 
@@ -183,7 +210,7 @@ async function expectSamePictureOnBothPaths(
     ).toBeLessThanOrEqual(MAX_GREY_DIFFERENCE);
   });
 
-  await switchSliceFirst(page, false);
+  await switchTextureMode(page, '3d');
 
   const gpuPicturesAgain = await readAlignedViewports(page);
 
@@ -243,13 +270,13 @@ async function setSlab(
   blendModeName: string
 ): Promise<void> {
   await page.evaluate(
-    ({ engineId, viewportId, dataId, slabThickness, blendModeName }) => {
+    ({ engineId, viewportId, displaySetId, slabThickness, blendModeName }) => {
       const { cornerstone } = window as TestWindow;
       const viewport = cornerstone
         .getRenderingEngine(engineId)
         .getViewport(viewportId);
 
-      viewport?.setDisplaySetPresentation(dataId, {
+      viewport?.setDisplaySetAppearance(displaySetId, {
         slabThickness,
         blendMode: cornerstone.Enums.BlendModes[blendModeName],
       });
@@ -258,14 +285,14 @@ async function setSlab(
     {
       engineId: ENGINE_ID,
       viewportId,
-      dataId: DATA_ID,
+      displaySetId: DATA_ID,
       slabThickness,
       blendModeName,
     }
   );
 }
 
-/** Returns the render mode of the source volume actor of one viewport. */
+/** Returns the draw path of the source volume actor of one viewport. */
 async function getViewportRenderMode(
   page: Page,
   viewportId: string
@@ -297,7 +324,7 @@ const GPU_MEMORY_PATTERN =
   /3D volumes ([\d.]+) MB, 2D slices (?:about )?([\d.]+) MB/;
 
 /**
- * Opens the slice first example with the given extra address parameters and
+ * Opens the automatic texture selection example with the given extra address parameters and
  * waits until both volumes have loaded.
  */
 async function openDebugExample(
@@ -327,7 +354,7 @@ async function openDebugExample(
   await waitForRenderSettled(page, { quietMs: 500, timeout: 30000 });
 }
 
-/** Returns the render modes of every actor of every viewport of the slice first example. */
+/** Returns the draw paths of every actor of every viewport of the automatic texture selection example. */
 function getDebugExampleRenderModes(page: Page): Promise<string[][]> {
   return page.evaluate(
     ({ engineId, viewportIds }) => {
@@ -335,13 +362,22 @@ function getDebugExampleRenderModes(page: Page): Promise<string[][]> {
         engineId
       );
 
-      return viewportIds.map(
-        (viewportId) =>
-          engine
-            ?.getViewport(viewportId)
-            ?.getActors()
-            .map((entry) => entry.actorMapper?.renderMode ?? 'missing') ?? []
-      );
+      return viewportIds.map((viewportId) => {
+        const viewport = engine?.getViewport(viewportId);
+        const plan = viewport?.getRenderPlan() ?? [];
+
+        return (
+          viewport?.getActors().map((entry) => {
+            const layer = plan.find(
+              (planLayer) => planLayer.displaySetId === entry.displaySetId
+            );
+
+            return layer
+              ? `${viewport.getCurrentMode(layer.displaySetId) === 'stack' ? 'frame' : layer.reslice === 'texture3d' ? 'gpuVolume' : 'cpu'}-${layer.draw === 'canvas' ? 'cpu' : 'gpu'}`
+              : 'missing';
+          }) ?? []
+        );
+      });
     },
     { engineId: ENGINE_ID, viewportIds: DEBUG_EXAMPLE_VIEWPORT_IDS }
   );
@@ -359,11 +395,11 @@ async function readGpuMemoryTotals(
     : undefined;
 }
 
-test.describe('Slice first', () => {
+test.describe('Automatic texture selection', () => {
   test.setTimeout(240000);
 
   test('draws the same picture as the GPU volume path', async ({ page }) => {
-    await openExample(page, false);
+    await openExample(page, '3d');
 
     await expectSamePictureOnBothPaths(page, 'initial view');
 
@@ -377,11 +413,11 @@ test.describe('Slice first', () => {
   test('makes no 3D texture for a scalar volume without a slab', async ({
     page,
   }) => {
-    await openExample(page, true);
+    await openExample(page, 'auto');
 
     expect(await getTextureBytesUsed(page)).toBe(0);
 
-    await switchSliceFirst(page, false);
+    await switchTextureMode(page, '3d');
 
     await expect
       .poll(() => getTextureBytesUsed(page), { timeout: SWITCH_TIMEOUT_MS })
@@ -393,7 +429,7 @@ test.describe('Slice first', () => {
   }) => {
     const viewportId = VIEWPORT_IDS[0];
 
-    await openExample(page, true);
+    await openExample(page, 'auto');
 
     await setSlab(page, viewportId, 50000, 'MAXIMUM_INTENSITY_BLEND');
     await expect
@@ -412,8 +448,9 @@ test.describe('Slice first', () => {
       })
       .toBe(SAMPLED_MODE);
   });
-  test('shows the bindings of every viewport in the debug modal by default', async ({
+  test('shows the bindings of every viewport in the debug overlay', async ({
     page,
+    isMobile,
   }) => {
     await openDebugExample(page);
 
@@ -428,14 +465,20 @@ test.describe('Slice first', () => {
         [SAMPLED_MODE],
       ]);
 
-    await expect(page.getByText('VIEWPORT BINDINGS')).toBeVisible();
+    const bindings = page.getByText('VIEWPORT BINDINGS');
+    if (isMobile) {
+      // On a phone the overlay starts collapsed to leave the images visible.
+      await expect(bindings).toBeHidden();
+      await page.getByRole('button', { name: 'Expand stats overlay' }).click();
+    }
+    await expect(bindings).toBeVisible();
 
     for (const viewportId of DEBUG_EXAMPLE_VIEWPORT_IDS) {
       const section = page
         .locator(`div[title="${ENGINE_ID}/${viewportId}"]`)
         .locator('..');
 
-      await expect(section).toContainText(SAMPLED_MODE, {
+      await expect(section).toContainText(SAMPLED_MODE_LABEL, {
         timeout: SWITCH_TIMEOUT_MS,
       });
       await expect(section).toContainText('2D slice');

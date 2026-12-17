@@ -3,7 +3,7 @@ import {
   RenderingEngine,
   volumeLoader,
   Enums,
-  utilities,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   initDemo,
@@ -41,8 +41,8 @@ const initialDisableCursor = false;
 
 // ======== Set up page ======== //
 setTitleAndDescription(
-  'Cursor crosshair syncing example',
-  'This example shows how to sync the crosshair cursors between 3 viewports (2 Stack viewports and 1 Volume viewport with a slightly different orientation). To disable other cursors, set disableCursor to on and then disable and reactivate the tool.'
+  'Synchronize reference cursors',
+  'Follow a point in two source views and an oblique reconstruction. To hide other cursors, switch on disableCursor, disable the tool and activate it again.'
 );
 
 const size = '512px';
@@ -264,28 +264,33 @@ async function run() {
     viewportIds[2]
   );
 
-  utilities.genericViewportDisplaySetMetadataProvider.add(stackDisplaySetId, {
-    kind: 'planar',
+  displaySetRegistry.add(stackDisplaySetId, {
     imageIds: smallStackImageIds,
-    initialImageIdIndex: 0,
   });
-  utilities.genericViewportDisplaySetMetadataProvider.add(volumeDisplaySetId, {
-    kind: 'planar',
+  displaySetRegistry.add(volumeDisplaySetId, {
     imageIds: smallVolumeImageIds,
     volumeId,
   });
 
   // Set the stack on the stackViewport
   await Promise.all([
-    stackViewport.setDisplaySets({ displaySetId: stackDisplaySetId }),
-    stackViewport2.setDisplaySets({ displaySetId: stackDisplaySetId }),
+    stackViewport.setDisplaySets({
+      displaySetId: stackDisplaySetId,
+      options: { initialImageIdIndex: 0 },
+    }),
+    stackViewport2.setDisplaySets({
+      displaySetId: stackDisplaySetId,
+      options: { initialImageIdIndex: 0 },
+    }),
   ]);
 
   // Set the volume to load
   volume.load();
 
   // Set the volume on the viewport
-  await volumeViewport.setDisplaySets({ displaySetId: volumeDisplaySetId });
+  await volumeViewport.setDisplaySets({
+    displaySetId: volumeDisplaySetId,
+  });
   volumeViewport.setViewState({
     orientation: {
       viewPlaneNormal: [0, 0.1, -1],

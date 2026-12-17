@@ -138,7 +138,8 @@ function clonePolygons(polygons: PolygonWithHoles[]): PolygonWithHoles[] {
 export function applyBoolean(
   subjects: PolygonWithHoles[],
   clips: PolygonWithHoles[],
-  op: BooleanOp
+  op: BooleanOp,
+  precision = PRECISION
 ): PolygonWithHoles[] {
   if (subjects.length === 0) {
     if (op === BooleanOp.Union || op === BooleanOp.Xor) {
@@ -179,7 +180,7 @@ export function applyBoolean(
     clipPaths,
     tree,
     FillRule.EvenOdd,
-    PRECISION
+    precision
   );
 
   return polyTreeToPolygons(tree);

@@ -1,6 +1,6 @@
 import type {
   IImage,
-  ViewPresentation,
+  ViewFraming,
   ViewReference,
   ViewportInputOptions,
   Point3,
@@ -13,6 +13,7 @@ import { MetadataModules, RequestType } from '../enums';
 import imageLoadPoolManager from '../requestPool/imageLoadPoolManager';
 import renderToCanvasGPU from './renderToCanvasGPU';
 import renderToCanvasCPU from './renderToCanvasCPU';
+import markImagePreScaled from './markImagePreScaled';
 import cache from '../cache/cache';
 import { coreLog } from './logger';
 
@@ -28,11 +29,11 @@ export interface StackLoadImageOptions {
 
 /**
  * The full image load options allows specifying more parameters for both the
- * presentation and the view so that a specific view can be referenced/displayed.
+ * framing and the view so that a specific view can be referenced/displayed.
  */
 export interface FullImageLoadOptions {
   viewReference: ViewReference;
-  viewPresentation: ViewPresentation;
+  viewFraming: ViewFraming;
   imageId: undefined;
 }
 
@@ -68,7 +69,7 @@ export type LoadImageOptions = {
   // requirements in mix in types.
   imageId?: string;
   viewReference?: ViewReference;
-  viewPresentation?: ViewPresentation;
+  viewFraming?: ViewFraming;
   requestType?: RequestType;
   priority?: number;
   renderingEngineId?: string;
@@ -138,7 +139,7 @@ export default function loadImageToCanvas(
       const image = !isVolume && (imageOrVolume as IImage);
       const volume = isVolume && (imageOrVolume as IVolume);
       if (image) {
-        image.isPreScaled = image.isPreScaled || image.preScale?.scaled;
+        markImagePreScaled(image, true);
       }
 
       if (thumbnail) {
@@ -152,6 +153,7 @@ export default function loadImageToCanvas(
       canvas.style.height = `${canvas.height / devicePixelRatio}px`;
       if (volume && useCPURendering) {
         reject(new Error('CPU rendering of volume not supported'));
+        return;
       }
       renderFn(
         canvas,
@@ -159,7 +161,7 @@ export default function loadImageToCanvas(
         modality,
         renderingEngineId,
         viewportOptions
-      ).then(resolve);
+      ).then(resolve, reject);
     }
 
     function errorCallback(error: Error, imageId: string) {
@@ -168,14 +170,9 @@ export default function loadImageToCanvas(
     }
 
     function sendRequest(imageId, imageIdIndex, options) {
-      return loadAndCacheImage(imageId, options).then(
-        (image) => {
-          successCallback.call(this, image, imageId);
-        },
-        (error) => {
-          errorCallback.call(this, error, imageId);
-        }
-      );
+      return loadAndCacheImage(imageId, options)
+        .then((image) => successCallback(image, imageId))
+        .catch((error) => errorCallback(error, imageId));
     }
 
     // IMPORTANT: Request type should be passed if not the 'interaction'
@@ -189,6 +186,7 @@ export default function loadImageToCanvas(
       const volume = cache.getVolume(volumeId) as unknown as IVolume;
       if (!volume) {
         reject(new Error(`Volume id ${volumeId} not found in cache`));
+        return;
       }
       const useImageId = volume.imageIds[0];
       successCallback(volume, useImageId);

@@ -18,6 +18,7 @@ import { getRenderingCapabilities } from '../src/utilities/renderingCapabilities
 import { coreLog } from '../src/utilities/logger';
 
 jest.mock('../src/utilities/renderingCapabilities', () => ({
+  ...jest.requireActual('../src/utilities/renderingCapabilities'),
   getRenderingCapabilities: jest.fn(),
 }));
 

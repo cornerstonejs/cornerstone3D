@@ -12,6 +12,10 @@ jest.mock('@cornerstonejs/core', () => ({
     },
   },
   utilities: {
+    VoxelManager: jest.requireActual('@cornerstonejs/core').utilities
+      .VoxelManager,
+    getViewportVolume: jest.requireActual('@cornerstonejs/core').utilities
+      .getViewportVolume,
     getExactSliceAxis: jest.requireActual(
       '@cornerstonejs/core/utilities/volumeSliceGeometry'
     ).getExactSliceAxis,
@@ -809,6 +813,12 @@ describe('createPlanarSliceImageData', () => {
 
     expect(result.sliceIndex).toBe(1);
     expect(state.dimensions).toEqual([6, 5, 1]);
+    // With this camera both screen axes point opposite to the voxel axes.
+    // A tie in the texture must pick the same label as the source image.
+    expect(pixelToWorld(state, 0, 0)).toEqual([0, 0, 2]);
+    expect(pixelToWorld(state, 5, 4)).toEqual([5, 4, 2]);
+    expect(state.scalars.getData()[0]).toBe(voxelValue(0, 0, 1));
+    expect(state.scalars.getData()[29]).toBe(voxelValue(5, 4, 1));
     expect(volume.voxelManager._getSliceView).not.toHaveBeenCalled();
   });
 

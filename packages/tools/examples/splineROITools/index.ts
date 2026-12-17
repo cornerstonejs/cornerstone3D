@@ -1,5 +1,10 @@
+import { hotkeys } from '@cornerstonejs/tools';
 import type { PlanarViewport, Types } from '@cornerstonejs/core';
-import { RenderingEngine, Enums, utilities } from '@cornerstonejs/core';
+import {
+  RenderingEngine,
+  Enums,
+  displaySetRegistry,
+} from '@cornerstonejs/core';
 import {
   initDemo,
   createImageIdsAndCacheMetaData,
@@ -33,13 +38,12 @@ const displaySetId = 'splineROITools:ct';
 
 // ======== Set up page ======== //
 setTitleAndDescription(
-  'Spline Tools Stack',
-  'Spline tools for a stack viewport with some settings that can be changed such ' +
-    'as resolution, scale (Cardinal Splines only) and it is also possible to ' +
-    'enable/disable the preview when adding a control point to a spline'
+  'Spline tools',
+  'Change resolution, adjust the scale of a cardinal spline or toggle the preview while adding points.'
 );
 
 const content = document.getElementById('content');
+hotkeys.bind(content);
 const element = document.createElement('div');
 
 // Disable right click context menu so we can have right click tools
@@ -94,16 +98,10 @@ addInstruction(
 
 const toolGroupId = 'STACK_TOOL_GROUP_ID';
 
-const cancelToolDrawing = (evt) => {
-  const { element, key } = evt.detail;
-  if (key === 'Escape') {
-    cornerstoneTools.cancelActiveManipulations(element);
-  }
+type SplineSettings = {
+  drawPreviewEnabled: boolean;
+  configuration: Record<string, { resolution: number; scale: number }>;
 };
-
-element.addEventListener(csToolsEnums.Events.KEY_DOWN, (evt) => {
-  cancelToolDrawing(evt);
-});
 
 const Splines = {
   CardinalSplineROI: {
@@ -167,7 +165,7 @@ addCheckboxToToolbar({
       const splineConfig = toolGroup.getToolConfiguration(
         splineToolName,
         'spline'
-      );
+      ) as SplineSettings;
       splineConfig.drawPreviewEnabled = drawPreviewEnabled;
       toolGroup.setToolConfiguration(splineToolName, { spline: splineConfig });
     });
@@ -188,7 +186,7 @@ addSliderToToolbar({
       const splineConfig = toolGroup.getToolConfiguration(
         splineToolName,
         'spline'
-      );
+      ) as SplineSettings;
 
       splineConfig.configuration[splineType].resolution = parseInt(value);
       toolGroup.setToolConfiguration(splineToolName, { spline: splineConfig });
@@ -209,7 +207,7 @@ addSliderToToolbar({
     const splineConfig = toolGroup.getToolConfiguration(
       splineToolName,
       'spline'
-    );
+    ) as SplineSettings;
 
     splineConfig.configuration.CARDINAL.scale = parseFloat(value);
     toolGroup.setToolConfiguration(splineToolName, { spline: splineConfig });
@@ -304,13 +302,14 @@ async function run() {
   const stack = [imageIds[0]];
 
   // Set the stack on the viewport
-  utilities.genericViewportDisplaySetMetadataProvider.add(displaySetId, {
-    kind: 'planar',
+  displaySetRegistry.add(displaySetId, {
     imageIds: stack,
-    initialImageIdIndex: 0,
   });
 
-  await viewport.setDisplaySets({ displaySetId });
+  await viewport.setDisplaySets({
+    displaySetId,
+    options: { initialImageIdIndex: 0 },
+  });
 
   // Render the image
   viewport.render();

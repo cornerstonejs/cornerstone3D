@@ -109,10 +109,9 @@ describe('CobbAngleTool:', () => {
 
     const addEventListenerForAnnotationRendered = () => {
       element.addEventListener(csToolsEvents.ANNOTATION_RENDERED, () => {
-        const cobbAngleAnnotations = annotation.state.getAnnotations(
-          CobbAngleTool.toolName,
-          element
-        );
+        const cobbAngleAnnotations = annotation.state.getAnnotations({
+          toolName: CobbAngleTool.toolName,
+        });
         expect(cobbAngleAnnotations).toBeDefined();
         expect(cobbAngleAnnotations.length).toBe(1);
 
@@ -133,7 +132,7 @@ describe('CobbAngleTool:', () => {
       });
     };
 
-    element.addEventListener(Events.IMAGE_RENDERED, () => {
+    testUtils.onNextImageRendered(element, () => {
       const index1 = [32, 32, 0];
       const index2 = [index1[0] + 35 * Math.sqrt(3), index1[1], 0];
       const index3 = [index1[0] + 5, index1[1] - 3, 0];
@@ -249,10 +248,9 @@ describe('CobbAngleTool:', () => {
 
     const addEventListenerForAnnotationRendered = () => {
       element.addEventListener(csToolsEvents.ANNOTATION_RENDERED, () => {
-        const cobbAngleAnnotations = annotation.state.getAnnotations(
-          CobbAngleTool.toolName,
-          element
-        );
+        const cobbAngleAnnotations = annotation.state.getAnnotations({
+          toolName: CobbAngleTool.toolName,
+        });
         expect(cobbAngleAnnotations).toBeDefined();
         expect(cobbAngleAnnotations.length).toBe(1);
 
@@ -279,7 +277,7 @@ describe('CobbAngleTool:', () => {
       });
     };
 
-    element.addEventListener(Events.IMAGE_RENDERED, async () => {
+    testUtils.onNextImageRendered(element, async () => {
       const index1 = [200, 75, 4];
       const index2 = [index1[0] + 42, index1[1] + 42, 4];
       const index3 = [index1[0] - 13, index1[1] + 10, 4];
@@ -417,10 +415,9 @@ describe('CobbAngleTool:', () => {
 
     const addEventListenerForAnnotationRendered = () => {
       element.addEventListener(csToolsEvents.ANNOTATION_RENDERED, () => {
-        const cobbAngleAnnotations = annotation.state.getAnnotations(
-          CobbAngleTool.toolName,
-          element
-        );
+        const cobbAngleAnnotations = annotation.state.getAnnotations({
+          toolName: CobbAngleTool.toolName,
+        });
         expect(cobbAngleAnnotations).toBeDefined();
         expect(cobbAngleAnnotations.length).toBe(1);
 
@@ -443,7 +440,7 @@ describe('CobbAngleTool:', () => {
       });
     };
 
-    element.addEventListener(Events.IMAGE_RENDERED, async () => {
+    testUtils.onNextImageRendered(element, async () => {
       const index1 = [50, 50, 0];
       const index2 = [75, 50, 0];
       const index3 = [50, 35, 0];
@@ -612,10 +609,9 @@ describe('CobbAngleTool:', () => {
 
     const addEventListenerForAnnotationRendered = () => {
       element.addEventListener(csToolsEvents.ANNOTATION_RENDERED, () => {
-        const cobbAngleAnnotations = annotation.state.getAnnotations(
-          CobbAngleTool.toolName,
-          element
-        );
+        const cobbAngleAnnotations = annotation.state.getAnnotations({
+          toolName: CobbAngleTool.toolName,
+        });
         expect(cobbAngleAnnotations).toBeDefined();
         expect(cobbAngleAnnotations.length).toBe(1);
 
@@ -638,7 +634,7 @@ describe('CobbAngleTool:', () => {
       });
     };
 
-    element.addEventListener(Events.IMAGE_RENDERED, async () => {
+    testUtils.onNextImageRendered(element, async () => {
       const index1 = [20, 20, 0];
       const index2 = [20, 30, 0];
       const index3 = [40, 20, 0];

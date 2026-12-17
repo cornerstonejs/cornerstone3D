@@ -2,8 +2,8 @@ import {
   Enums,
   RenderingEngine,
   imageLoader,
-  utilities,
   volumeLoader,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import type { PlanarViewport } from '@cornerstonejs/core';
 import * as cornerstoneTools from '@cornerstonejs/tools';
@@ -46,7 +46,7 @@ addToggleButtonToToolbar({
   onClick: () => {
     const currentToolConfiguration = toolGroup.getToolConfiguration(
       LabelmapSlicePropagationTool.toolName
-    );
+    ) as { enabled?: boolean };
     toolGroup.setToolConfiguration(LabelmapSlicePropagationTool.toolName, {
       ...currentToolConfiguration,
       enabled: !currentToolConfiguration.enabled,
@@ -152,13 +152,12 @@ async function updateViewport() {
 
   if (renderingEngine) {
     // renderingEngine.destroy();
-    segmentation.removeAllSegmentationRepresentations();
     segmentation.removeAllSegmentations();
   }
 
   renderingEngine = new RenderingEngine(renderingEngineId);
 
-  const viewportInput = {
+  const viewportInput: Parameters<RenderingEngine['enableElement']>[0] = {
     viewportId,
     element: viewportContainer,
     type: ViewportType.PLANAR,
@@ -175,8 +174,7 @@ async function updateViewport() {
   const imageIds = await createAndLoadData();
 
   if (currentViewportMode === 'stack') {
-    utilities.genericViewportDisplaySetMetadataProvider.add(stackDisplaySetId, {
-      kind: 'planar',
+    displaySetRegistry.add(stackDisplaySetId, {
       imageIds: imageIds.reverse().slice(50, 190),
     });
     viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
@@ -190,16 +188,14 @@ async function updateViewport() {
       imageIds,
     });
     volume.load();
-    utilities.genericViewportDisplaySetMetadataProvider.add(
-      volumeDisplaySetId,
-      {
-        kind: 'planar',
-        imageIds,
-        volumeId,
-      }
-    );
+    displaySetRegistry.add(volumeDisplaySetId, {
+      imageIds,
+      volumeId,
+    });
     viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
-    await viewport.setDisplaySets({ displaySetId: volumeDisplaySetId });
+    await viewport.setDisplaySets({
+      displaySetId: volumeDisplaySetId,
+    });
     viewport.render();
   }
 
@@ -221,14 +217,10 @@ async function updateViewport() {
     },
   ]);
 
-  const segMap = {
-    [viewport.id]: [{ segmentationId }],
-  };
-
-  // Create a segmentation representation associated to the toolGroupId
-  await segmentation.addLabelmapRepresentationToViewportMap(segMap);
-
   activeViewport = viewport;
+  cornerstoneTools.context
+    .forViewport(viewport)
+    .configure({ activeSegmentationId: segmentationId });
 }
 
 async function createAndLoadData() {

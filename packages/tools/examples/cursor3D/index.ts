@@ -10,6 +10,7 @@ import {
   getRenderingEngine,
   eventTarget,
   utilities,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import { Enums as toolsEnums } from '@cornerstonejs/tools';
 import {
@@ -71,7 +72,7 @@ const newToolGroupId = 'NEW_TOOL_GROUP_ID';
 // ======== Set up page ======== //
 setTitleAndDescription(
   'Crosshairs with 3D Volume',
-  'Here we demonstrate crosshairs linking three orthogonal views of the same data with a 3D volume rendering. You can select the blend mode that will be used if you modify the slab thickness of the crosshairs by dragging the control points.'
+  'Move the crosshairs in any plane. Reset Camera keeps the selected point. Reset Crosshairs moves the linked slices to the center of the volume.'
 );
 
 const size = '400px';
@@ -312,7 +313,7 @@ addDropdownToToolbar({
       const renderingEngine = getRenderingEngine(renderingEngineId);
       const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
 
-      viewport.setDisplaySetPresentation(displaySetId, {
+      viewport.setDisplaySetAppearance(displaySetId, {
         blendMode: slabBlendMode,
       });
       viewport.render();
@@ -387,8 +388,7 @@ async function run() {
   });
   volume.load();
 
-  utilities.genericViewportDisplaySetMetadataProvider.add(displaySetId, {
-    kind: 'planar',
+  displaySetRegistry.add(displaySetId, {
     imageIds,
     volumeId,
   });
@@ -438,16 +438,15 @@ async function run() {
 
   renderingEngine.setViewports(viewportInputArray);
 
-  // Set the volume to load
-  volume.load();
-
   // Set the display set on the viewports
   await Promise.all([
     ...[viewportId1, viewportId2, viewportId3].map(async (viewportId) => {
       const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
 
-      await viewport.setDisplaySets({ displaySetId });
-      viewport.setDisplaySetPresentation(displaySetId, {
+      await viewport.setDisplaySets({
+        displaySetId,
+      });
+      viewport.setDisplaySetAppearance(displaySetId, {
         ...ctPresentation(),
         blendMode: slabBlendMode,
       });
@@ -491,16 +490,31 @@ async function run() {
     bindings: [{ mouseButton: MouseBindings.Primary }],
   });
 
+  addButtonToToolbar({
+    title: 'Reset Crosshairs',
+    onClick: () => {
+      const crosshairs = toolGroup.getToolInstance(CrosshairsTool.toolName);
+      // Use the geometry of the data so this also works after pan and zoom.
+      const [nx, ny, nz] = volume.dimensions;
+      const center = utilities.transformIndexToWorld(volume.imageData, [
+        (nx - 1) / 2,
+        (ny - 1) / 2,
+        (nz - 1) / 2,
+      ]);
+      crosshairs.setToolCenter(center);
+    },
+  });
+
   setUpSynchronizers();
 
   const picker = vtkCellPicker.newInstance({ opacityThreshold: 0.0001 });
-  picker.setPickFromList(1);
+  picker.setPickFromList(true);
   picker.setTolerance(0);
   picker.initializePickList();
   // Render the image
   const viewport = renderingEngine.getViewport<VolumeViewport3D>(viewportId4);
   renderingEngine.renderViewports(viewportIds);
-  viewport.setDisplaySetPresentation(displaySetId, {
+  viewport.setDisplaySetAppearance(displaySetId, {
     preset: 'CT-Bone',
   });
   const defaultActor = viewport.getDefaultActor();

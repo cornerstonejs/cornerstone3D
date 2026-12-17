@@ -265,6 +265,7 @@ module.exports = {
             exclude: [`../${pkg}/test/**/*`, `../${pkg}/jest.config.js`],
             skipErrorChecking: true,
             sanitizeComments: true,
+            excludeInternal: true,
           },
         ]);
       }

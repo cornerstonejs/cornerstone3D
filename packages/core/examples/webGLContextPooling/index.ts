@@ -4,7 +4,7 @@ import {
   Enums,
   init as csRenderInit,
   getRenderingEngine,
-  utilities,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   createImageIdsAndCacheMetaData,
@@ -63,8 +63,8 @@ const resizeObserver = new ResizeObserver(handleResize);
 
 // ======== Set up page ======== //
 setTitleAndDescription(
-  'WebGL Context Pooling - 8x8 Grid',
-  `Demonstrates an 8x8 grid of synchronized stack viewports with configurable WebGL context pooling, use left click to scroll through the stack in all viewports. The current number of WebGL contexts is set to ${
+  'WebGL context pooling',
+  `Scroll the synchronized 8 × 8 grid with the left mouse button and compare WebGL context counts. The current number of WebGL contexts is set to ${
     localStorage.getItem('webglContextCount') || 1
   }.`
 );
@@ -257,8 +257,7 @@ async function run() {
     toolGroup.addViewport(viewportId, renderingEngineId);
   });
 
-  utilities.genericViewportDisplaySetMetadataProvider.add(displaySetId, {
-    kind: 'planar',
+  displaySetRegistry.add(displaySetId, {
     imageIds,
   });
 

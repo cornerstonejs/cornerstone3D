@@ -7,7 +7,7 @@ import {
   RenderingEngine,
   Enums,
   volumeLoader,
-  utilities,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   initDemo,
@@ -315,18 +315,25 @@ async function run() {
     viewportId3D,
   ];
 
-  utilities.genericViewportDisplaySetMetadataProvider.add(displaySetId, {
-    kind: 'planar',
+  displaySetRegistry.add(displaySetId, {
     imageIds,
     volumeId,
   });
 
   await Promise.all(
     allViewportIds.map((viewportId) => {
-      const viewport: PlanarViewport | VolumeViewport3D =
-        renderingEngine.getViewport(viewportId);
+      if (viewportId === viewportId3D) {
+        const viewport3D: VolumeViewport3D =
+          renderingEngine.getViewport(viewportId);
 
-      return viewport.setDisplaySets({ displaySetId });
+        return viewport3D.setDisplaySets({ displaySetId });
+      }
+
+      const viewport: PlanarViewport = renderingEngine.getViewport(viewportId);
+
+      return viewport.setDisplaySets({
+        displaySetId,
+      });
     })
   );
 
@@ -334,7 +341,7 @@ async function run() {
   const viewport3D: VolumeViewport3D =
     renderingEngine.getViewport(viewportId3D);
 
-  viewport3D.setDisplaySetPresentation(displaySetId, {
+  viewport3D.setDisplaySetAppearance(displaySetId, {
     preset: 'CT-Chest-Contrast-Enhanced',
   });
 
@@ -345,18 +352,15 @@ async function run() {
   // Render all viewports
   renderingEngine.render();
 
-  // Add surface representation to 3D viewport
-  await segmentation.addSurfaceRepresentationToViewport(viewportId3D, [
-    {
-      segmentationId,
-    },
-  ]);
+  cornerstoneTools.context
+    .forViewport(viewport3D)
+    .configure({ defaultRepresentation: 'Surface' });
 
-  await segmentation.addContourRepresentationToViewportMap({
-    [viewportIdAxial]: [{ segmentationId }],
-    [viewportIdCoronal]: [{ segmentationId }],
-    [viewportIdSagittal]: [{ segmentationId }],
-  });
+  for (const id of [viewportIdAxial, viewportIdCoronal, viewportIdSagittal]) {
+    cornerstoneTools.context
+      .forViewport(renderingEngine.getViewport(id))
+      .configure({ defaultRepresentation: 'Contour' });
+  }
 
   // Final render
   renderingEngine.render();

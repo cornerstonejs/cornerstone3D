@@ -4,7 +4,7 @@ import {
   RenderingEngine,
   Enums,
   getRenderingEngine,
-  utilities,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import { utilities as cstUtils } from '@cornerstonejs/tools';
 import {
@@ -53,8 +53,8 @@ const currentPTColormapName = 'Grayscale';
 
 // ======== Set up page ======== //
 setTitleAndDescription(
-  'Colorbar',
-  'Interactive colorbar that can be used to manipulate the VOI on a stack viewport'
+  'Interactive color bar',
+  'Drag the color bar to adjust the window level of the displayed image.'
 );
 
 const content = document.getElementById('content');
@@ -129,7 +129,7 @@ function setViewportColormap(colormapName: string) {
   // Get the volume viewport
   const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
 
-  viewport.setDisplaySetPresentation(displaySetId, {
+  viewport.setDisplaySetAppearance(displaySetId, {
     colormap: { name: colormapName },
   });
   viewport.render();
@@ -345,13 +345,14 @@ async function run() {
   const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
 
   // Load the stack
-  utilities.genericViewportDisplaySetMetadataProvider.add(displaySetId, {
-    kind: 'planar',
+  displaySetRegistry.add(displaySetId, {
     imageIds,
-    initialImageIdIndex: 0,
   });
 
-  await viewport.setDisplaySets({ displaySetId });
+  await viewport.setDisplaySets({
+    displaySetId,
+    options: { initialImageIdIndex: 0 },
+  });
 
   // Initial position of colorbar is 'right' (matching the dropdown default)
   updateColorbarPosition('right');

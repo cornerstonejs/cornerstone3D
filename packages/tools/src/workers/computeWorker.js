@@ -1,7 +1,6 @@
 import { expose } from 'comlink';
 import { utilities } from '@cornerstonejs/core';
 import SegmentStatsCalculator from '../utilities/segmentation/SegmentStatsCalculator';
-import { getSegmentLargestBidirectional } from '../utilities/segmentation';
 import vtkImageMarchingSquares from '@kitware/vtk.js/Filters/General/ImageMarchingSquares';
 import vtkDataArray from '@kitware/vtk.js/Common/Core/DataArray';
 import vtkImageData from '@kitware/vtk.js/Common/DataModel/ImageData';
@@ -94,7 +93,8 @@ const computeWorker = {
   performMarchingSquares: (
     imageData,
     sliceIndex = null,
-    slicingMode = null
+    slicingMode = null,
+    contourValue = 1
   ) => {
     const options = {};
 
@@ -110,7 +110,7 @@ const computeWorker = {
 
     // Connect pipeline
     mSquares.setInputData(imageData);
-    mSquares.setContourValues([1]);
+    mSquares.setContourValues([contourValue]);
     mSquares.setMergePoints(false);
 
     // Perform marching squares
@@ -124,6 +124,7 @@ const computeWorker = {
 
       return {
         contours,
+        sliceIndex,
         polyData: reducedSet,
       };
     }
@@ -294,28 +295,12 @@ const computeWorker = {
     return stats;
   },
   getSegmentLargestBidirectionalInternal: (args) => {
-    const { segmentationInfo, imageInfo, indices, mode, isStack } = args;
-
-    let segmentation;
-    if (!isStack) {
-      ({ segmentation } = computeWorker.getArgsFromInfo(args));
-    } else {
-      ({ segmentation } = computeWorker.getArgsFromInfo({
-        segmentationInfo: segmentationInfo[0],
-      }));
-    }
-
-    return isStack
-      ? computeWorker.calculateBidirectionalStack({
-          segmentationInfo,
-          indices,
-          mode,
-        })
-      : computeWorker.calculateVolumetricBidirectional({
-          segmentation,
-          indices,
-          mode,
-        });
+    if (args.isStack) return computeWorker.calculateBidirectionalStack(args);
+    const { segmentation } = computeWorker.getArgsFromInfo(args);
+    return computeWorker.calculateVolumetricBidirectional({
+      segmentation,
+      indices: args.indices,
+    });
   },
   findLargestBidirectionalFromContours: (
     contours,
@@ -350,9 +335,8 @@ const computeWorker = {
 
     return null;
   },
-  calculateBidirectionalStack: ({ segmentationInfo, indices, mode }) => {
-    const segments = computeWorker.createSegmentsFromIndices(indices);
-    let bidirectionalResults = [];
+  calculateBidirectionalStack: ({ segmentationInfo, indices }) => {
+    const best = new Map();
 
     // Process each slice in the stack
     for (let i = 0; i < segmentationInfo.length; i++) {
@@ -368,16 +352,7 @@ const computeWorker = {
 
       const pixelsPerSlice = dimensions[0] * dimensions[1];
 
-      // Process each segment index
-      for (let segIndex = 1; segIndex < segments.length; segIndex++) {
-        const segment = segments[segIndex];
-
-        if (!segment) {
-          continue;
-        }
-
-        const segmentIndex = segment.segmentIndex;
-
+      for (const segmentIndex of indices) {
         // Skip empty slices
         if (
           computeWorker.isSliceEmptyForSegmentVolume(
@@ -449,13 +424,20 @@ const computeWorker = {
             segmentIndex
           );
 
-        if (bidirectionalResult) {
-          bidirectionalResults.push(bidirectionalResult);
+        const previous = best.get(segmentIndex);
+        if (
+          bidirectionalResult &&
+          (!previous ||
+            bidirectionalResult.maxMajor > previous.maxMajor ||
+            (bidirectionalResult.maxMajor === previous.maxMajor &&
+              bidirectionalResult.maxMinor > previous.maxMinor))
+        ) {
+          best.set(segmentIndex, bidirectionalResult);
         }
       }
     }
 
-    return bidirectionalResults;
+    return Array.from(best.values());
   },
   calculateVolumetricBidirectional: ({ segmentation, indices, mode }) => {
     const { voxelManager, dimensions, origin, direction, spacing } =
@@ -506,6 +488,53 @@ const computeWorker = {
 
     return bidirectionalResults;
   },
+  // Trace the actual acquisition planes without building or sampling a 3D grid.
+  generateContourSetsFromLabelmapImages: ({ planes, indices }) => {
+    const sets = indices.map((segmentIndex) => ({
+      segment: { segmentIndex },
+      sliceContours: [],
+    }));
+    planes.forEach(
+      ({ dimensions, scalarData, origin, spacing, direction }, sliceIndex) => {
+        const [width, height] = dimensions;
+        // Pad outside the image. Clearing the border would lose edge voxels.
+        const stride = width + 2;
+        const paddedOrigin = origin.map(
+          (value, axis) =>
+            value -
+            spacing[0] * direction[axis] -
+            spacing[1] * direction[axis + 3]
+        );
+        for (const { segment, sliceContours } of sets) {
+          const id = segment.segmentIndex;
+          if (!scalarData.includes(id)) continue;
+          const mask = new Uint8Array(stride * (height + 2));
+          for (let y = 0; y < height; y++) {
+            const row = (y + 1) * stride + 1;
+            for (let x = 0; x < width; x++) {
+              mask[row + x] = Number(scalarData[y * width + x] === id);
+            }
+          }
+          const image = computeWorker.createVTKImageData(
+            [stride, height + 2, 1],
+            paddedOrigin,
+            direction,
+            spacing,
+            mask
+          );
+          // The half-value boundary preserves even an isolated foreground pixel.
+          const lines = computeWorker.performMarchingSquares(image, 0, 2, 0.5);
+          const contour = computeWorker.createContoursFromPolyData(
+            lines,
+            sliceIndex
+          );
+          if (contour) sliceContours.push(contour);
+        }
+      }
+    );
+    return sets;
+  },
+
   generateContourSetsFromLabelmapVolume: (args) => {
     const { segmentation, indices } = args;
     const { dimensions, scalarData, origin, direction, spacing } = segmentation;
@@ -573,12 +602,10 @@ const computeWorker = {
         try {
           // Modify segData for this specific segment directly
           for (let i = 0; i < pixelsPerSlice; i++) {
-            const value = scalarData[i + frameStart];
-            if (value === segmentIndex) {
-              scalars.setValue(i + frameStart, 1);
-            } else {
-              scalars.setValue(i, 0);
-            }
+            scalars.setValue(
+              i + frameStart,
+              Number(scalarData[i + frameStart] === segmentIndex)
+            );
           }
 
           // Create a copy of image data with segment-specific scalars

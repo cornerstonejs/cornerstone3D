@@ -1,12 +1,13 @@
 import cache from '../cache/cache';
 import { EPSILON } from '../constants';
 import type { ICamera, IImageVolume, Point3 } from '../types';
-import type PlanarViewport from '../RenderingEngine/GenericViewport/Planar/PlanarViewport';
+import type PlanarViewport from '../RenderingEngine/Viewports/Planar/PlanarViewport';
 import getSpacingInNormalDirection from './getSpacingInNormalDirection';
 import getVoxelThicknessAlongNormal from './voxelSlab/getVoxelThicknessAlongNormal';
 import { getConfiguration } from '../init';
 import { getVolumeLoaderSchemes } from '../loaders/volumeLoader';
 import { getVolumeId } from './getVolumeId';
+import { getSliceStepAlongNormal } from './volumeSliceGrid';
 import { coreLog } from './logger';
 
 /**
@@ -160,7 +161,7 @@ export default function getTargetVolumeAndSpacingInNormalDir(
 
 /**
  * The step of a volume along the view normal. With `useSlabThickness`, a slab
- * in the presentation of the source display set of the viewport is the step,
+ * in the appearance of the source display set of the viewport is the step,
  * as `utilities.scroll` reads it; otherwise, and without a slab, the spacing
  * of the volume along the normal.
  */
@@ -171,19 +172,15 @@ function getSpacingInNormal(
   useSlabThickness = false
 ): number {
   const planarViewport = viewport as Partial<
-    Pick<PlanarViewport, 'getSourceDataId' | 'getDisplaySetPresentation'>
+    Pick<PlanarViewport, 'getSourceDisplaySetId' | 'getDisplaySetAppearance'>
   >;
-  const sourceDataId = planarViewport.getSourceDataId?.();
-  const slabThickness = sourceDataId
-    ? planarViewport.getDisplaySetPresentation?.(sourceDataId)?.slabThickness
+  const sourceDisplaySetId = planarViewport.getSourceDisplaySetId?.();
+  const slabThickness = sourceDisplaySetId
+    ? planarViewport.getDisplaySetAppearance?.(sourceDisplaySetId)
+        ?.slabThickness
     : undefined;
 
-  // See Cornerstone3DConfig.rendering.sliceStepMeasure.
-  const measure = getConfiguration().rendering?.sliceStepMeasure;
-  const geometric =
-    measure === 'l1'
-      ? getVoxelThicknessAlongNormal(imageVolume, viewPlaneNormal)
-      : getSpacingInNormalDirection(imageVolume, viewPlaneNormal);
+  const geometric = getSliceStepAlongNormal(imageVolume, viewPlaneNormal);
   const used = slabThickness && useSlabThickness ? slabThickness : geometric;
 
   // This function runs on every render, so the diagnostics stay behind the
@@ -196,7 +193,8 @@ function getSpacingInNormal(
     // axis-aligned normal gives `l1 === l2`, which tells the reader nothing.
     if (Math.abs(l1 - l2) > 1e-6 * Math.max(l1, l2)) {
       const line =
-        `slice step [${viewport?.id}] measure=${measure ?? 'l2'} ` +
+        `slice step [${viewport?.id}] ` +
+        `measure=${getConfiguration().rendering?.sliceStepMeasure ?? 'l1'} ` +
         `used=${used.toFixed(4)} l1=${l1.toFixed(4)} l2=${l2.toFixed(4)} ` +
         `l1/l2=${(l1 / l2).toFixed(4)} ` +
         `fromSlabThickness=${Boolean(slabThickness && useSlabThickness)}`;

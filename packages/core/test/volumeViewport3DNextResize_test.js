@@ -79,13 +79,12 @@ async function show3DViewport(renderingEngine, volumeId) {
 
   const viewport = renderingEngine.getViewport(viewportId);
 
-  utilities.genericViewportDisplaySetMetadataProvider.add(displaySetId, {
+  cornerstone3D.displaySetRegistry.add(displaySetId, {
     imageIds: cache.getVolume(volumeId).imageIds,
     volumeId,
   });
   await viewport.setDisplaySets({
     displaySetId,
-    options: { renderMode: 'vtkVolume3d' },
   });
   viewport.render();
   await waitForFrames(3);

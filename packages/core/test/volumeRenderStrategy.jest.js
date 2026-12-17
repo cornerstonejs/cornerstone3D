@@ -8,7 +8,7 @@ import {
   beforeAll,
   afterAll,
 } from '@jest/globals';
-import { VtkVolumeSliceRenderPath } from '../src/RenderingEngine/GenericViewport/Planar/VtkVolumeSliceRenderPath';
+import { VtkGpuVolumeSliceRenderPath } from '../src/RenderingEngine/Viewports/Planar/VtkGpuVolumeSliceRenderPath';
 import {
   defaultVolumeStrategyProvider,
   provisionFullResolutionStrategy,
@@ -30,7 +30,8 @@ import vtkImageData from '@kitware/vtk.js/Common/DataModel/ImageData';
 import { sampleDistanceOf } from '../src/RenderingEngine/helpers/createVolumeMapper';
 import { VoxelStatistics } from '../src/enums';
 import { setLossyDownsampling } from '../src/init';
-import { gridFitsGpuSettings } from '../src/RenderingEngine/vtkClasses/vtkStreamingOpenGLVolumeMapper';
+import * as renderingCapabilities from '../src/utilities/renderingCapabilities';
+import gridFitsGpuSettings from '../src/RenderingEngine/vtkClasses/gridFitsGpuSettings';
 
 // These tests check the reductions of final downsampling, which is off by
 // default.
@@ -97,13 +98,24 @@ function render(path, rendering) {
   path.applyStrategy(rendering);
 }
 
+let rendererClassSpy;
+
 beforeEach(() => {
   volumeTextureStore.clear();
   volumeTextureStore.setBudget(0);
+  /**
+   * The default `auto` reads a WebGL probe, which jest does not have, and the
+   * GPU settings apply to a GPU renderer only, which jsdom does not have.
+   */
+  setGpuSettingsPreset('high');
+  rendererClassSpy = jest
+    .spyOn(renderingCapabilities, 'getRendererClass')
+    .mockReturnValue('desktop');
 });
 
 afterEach(() => {
   resetGpuSettingsPreset();
+  rendererClassSpy.mockRestore();
 });
 
 describe('the default provider builds the strategies', () => {
@@ -219,6 +231,22 @@ describe('the default provider builds the strategies', () => {
     }
   });
 
+  it('lets the mapper allocate a texture above the memory limit, and refuses one above the edge limit', () => {
+    setGpuSettingsPreset('medium');
+
+    try {
+      // 2048 x 2048 x 600 float voxels are about 10 GB, above the 8 GB of `medium`.
+      expect(gridFitsGpuSettings([2048, 2048, 600], 'Float32Array', 1)).toBe(
+        true
+      );
+      expect(gridFitsGpuSettings([16, 16, 4096], 'Float32Array', 1)).toBe(
+        false
+      );
+    } finally {
+      resetGpuSettingsPreset();
+    }
+  });
+
   it('lets the mapper upload a dynamic or multi-component texture that the preset cannot hold', () => {
     setGpuSettingsPreset('low-tablet');
 
@@ -308,7 +336,7 @@ describe('the render path provisions once and selects per render', () => {
     const provider = jest.fn(defaultVolumeStrategyProvider);
     const volume = makeVolume();
     const rendering = makeRendering(volume);
-    const path = new VtkVolumeSliceRenderPath(provider);
+    const path = new VtkGpuVolumeSliceRenderPath(provider);
 
     provision(path, rendering);
     render(path, rendering);
@@ -324,7 +352,7 @@ describe('the render path provisions once and selects per render', () => {
     const select = jest.fn(selectFirstReadyStrategy);
     const volume = makeVolume();
     const rendering = makeRendering(volume);
-    const path = new VtkVolumeSliceRenderPath(
+    const path = new VtkGpuVolumeSliceRenderPath(
       defaultVolumeStrategyProvider,
       select
     );
@@ -342,7 +370,7 @@ describe('the render path provisions once and selects per render', () => {
     const rendering = makeRendering(volume);
     // A render component that implements phases supplies a function like this.
     const select = ({ strategies }) => strategies[strategies.length - 1];
-    const path = new VtkVolumeSliceRenderPath(
+    const path = new VtkGpuVolumeSliceRenderPath(
       ({ volume: aVolume, gpuSettings }) => [
         provisionReducedResolutionStrategy({
           volume: aVolume,
@@ -362,7 +390,7 @@ describe('the render path provisions once and selects per render', () => {
   it('binds nothing when the selection chooses no strategy', () => {
     const volume = makeVolume();
     const rendering = makeRendering(volume);
-    const path = new VtkVolumeSliceRenderPath(
+    const path = new VtkGpuVolumeSliceRenderPath(
       defaultVolumeStrategyProvider,
       () => undefined
     );
@@ -379,7 +407,7 @@ describe('the render path provisions once and selects per render', () => {
     const volume = makeVolume();
     const rendering = makeRendering(volume);
     let useFull = false;
-    const path = new VtkVolumeSliceRenderPath(
+    const path = new VtkGpuVolumeSliceRenderPath(
       ({ volume: aVolume }) => [
         provisionReducedResolutionStrategy({
           volume: aVolume,
@@ -417,7 +445,7 @@ describe('the render path provisions once and selects per render', () => {
   it('binds one texture once while the strategy does not change', () => {
     const volume = makeVolume();
     const rendering = makeRendering(volume);
-    const path = new VtkVolumeSliceRenderPath();
+    const path = new VtkGpuVolumeSliceRenderPath();
 
     provision(path, rendering);
     render(path, rendering);
@@ -433,7 +461,7 @@ describe('the strategies are rebuilt when something changes', () => {
     const provider = jest.fn(defaultVolumeStrategyProvider);
     const volume = makeVolume();
     const rendering = makeRendering(volume);
-    const path = new VtkVolumeSliceRenderPath(provider);
+    const path = new VtkGpuVolumeSliceRenderPath(provider);
 
     provision(path, rendering, 'high', 'initial');
     render(path, rendering);
@@ -448,7 +476,7 @@ describe('the strategies are rebuilt when something changes', () => {
   it('keeps the identity of a strategy that the provider names again', () => {
     const volume = makeVolume();
     const rendering = makeRendering(volume);
-    const path = new VtkVolumeSliceRenderPath();
+    const path = new VtkGpuVolumeSliceRenderPath();
 
     provision(path, rendering, 'high', 'initial');
     render(path, rendering);
@@ -473,7 +501,7 @@ describe('the strategies are rebuilt when something changes', () => {
     const volume = makeVolume();
     const rendering = makeRendering(volume);
     let reduced = true;
-    const path = new VtkVolumeSliceRenderPath(({ volume: aVolume }) =>
+    const path = new VtkGpuVolumeSliceRenderPath(({ volume: aVolume }) =>
       reduced
         ? [
             provisionReducedResolutionStrategy({
@@ -513,7 +541,7 @@ describe('the strategies are rebuilt when something changes', () => {
   it('rebuilds a set that the store evicted under memory pressure', () => {
     const volume = makeVolume();
     const rendering = makeRendering(volume);
-    const path = new VtkVolumeSliceRenderPath();
+    const path = new VtkGpuVolumeSliceRenderPath();
 
     provision(path, rendering, 'high', 'initial');
     render(path, rendering);
@@ -553,7 +581,7 @@ describe('the render reports the quality', () => {
 
     const volume = makeVolume();
     const rendering = makeRendering(volume);
-    const path = new VtkVolumeSliceRenderPath();
+    const path = new VtkGpuVolumeSliceRenderPath();
 
     provision(path, rendering, 'low-tablet');
     render(path, rendering);
@@ -585,7 +613,7 @@ describe('the render reports the quality', () => {
       deactivate: () => undefined,
       update: () => undefined,
     };
-    const path = new VtkVolumeSliceRenderPath(() => [strategy]);
+    const path = new VtkGpuVolumeSliceRenderPath(() => [strategy]);
 
     provision(path, rendering);
     render(path, rendering);

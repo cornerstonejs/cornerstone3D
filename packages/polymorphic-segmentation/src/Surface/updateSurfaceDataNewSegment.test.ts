@@ -1,4 +1,3 @@
-import { getEnabledElementByViewportId } from '@cornerstonejs/core';
 import { computeSurfaceFromLabelmapSegmentation } from './surfaceComputationStrategies';
 import { createAndCacheSurfacesFromRaw } from './createAndCacheSurfacesFromRaw';
 import { updateSurfaceData } from './updateSurfaceData';
@@ -17,9 +16,8 @@ jest.mock('@cornerstonejs/core', () => ({
     getGeometry: jest.fn(),
     removeGeometryLoadObject: jest.fn(),
   },
-  getEnabledElementByViewportId: jest.fn(),
+  displaySetRegistry: { remove: jest.fn() },
   utilities: {
-    genericViewportDisplaySetMetadataProvider: { remove: jest.fn() },
     logger: {
       polySegLog: { getLogger: () => ({ warn: jest.fn() }) },
     },
@@ -27,18 +25,15 @@ jest.mock('@cornerstonejs/core', () => ({
 }));
 jest.mock('@cornerstonejs/tools', () => ({
   utilities: {
+    captureRevision: () => () => true,
     segmentation: { getUniqueSegmentIndices: () => [2] },
   },
   segmentation: {
     state: {
-      getViewportIdsWithSegmentation: () => ['planar'],
+      getViewportsWithSegmentation: () => [{ id: 'planar', type: 'planar' }],
       getSegmentation: () => ({
         segmentationId: 'seg',
         representationData: { Surface: { geometryIds: mockGeometryIds } },
-      }),
-      getSegmentationRepresentation: () => ({
-        segmentationId: 'seg',
-        type: 'Surface',
       }),
     },
     triggerSegmentationEvents: { triggerSegmentationModified: jest.fn() },
@@ -54,9 +49,6 @@ describe('updateSurfaceData with a new segment', () => {
     (computeSurfaceFromLabelmapSegmentation as jest.Mock).mockResolvedValue([
       { segmentIndex: 2, data: { points: [1, 1, 1], polys: [] } },
     ]);
-    (getEnabledElementByViewportId as jest.Mock).mockReturnValue({
-      viewport: { id: 'planar', type: 'planar' },
-    });
   });
 
   it('puts no geometry id of the segment in the map when its surface fails to be cached', async () => {
@@ -77,18 +69,21 @@ describe('updateSurfaceData with a new segment', () => {
       async () => {
         expect(mockGeometryIds.has(2)).toBe(false);
         cached = true;
+        return { geometryIds: new Map([[2, 'new-geometry']]) };
       }
     );
 
     await updateSurfaceData('seg');
 
     expect(cached).toBe(true);
-    expect(mockGeometryIds.get(2)).toBe('segmentation_seg_surface_2');
+    expect(mockGeometryIds.get(2)).toBe('new-geometry');
   });
 
   it('caches the surface of the new segment as a surface converted from the labelmap', async () => {
     (createAndCacheSurfacesFromRaw as jest.Mock).mockReset();
-    (createAndCacheSurfacesFromRaw as jest.Mock).mockResolvedValue(undefined);
+    (createAndCacheSurfacesFromRaw as jest.Mock).mockResolvedValue({
+      geometryIds: new Map([[2, 'new-geometry']]),
+    });
 
     await updateSurfaceData('seg');
 

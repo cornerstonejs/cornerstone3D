@@ -1,10 +1,11 @@
+import { adjacentAnnotation } from '../../../../utils/demo/helpers/annotationLists';
 import type { PlanarViewport, Types } from '@cornerstonejs/core';
 import {
   RenderingEngine,
   Enums,
   eventTarget,
-  utilities,
   volumeLoader,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   addButtonToToolbar,
@@ -42,8 +43,8 @@ const toolGroupId = 'STACK_GROUP_ID';
 
 // ======== Set up page ======== //
 setTitleAndDescription(
-  'Stack Range and Key Images Examples',
-  'Show a planar viewport, as a stack or as a volume, with controls to allow it to specify ranges and key images'
+  'Slice ranges and key images',
+  'Select a slice range or a key image in the original series or a reconstruction.'
 );
 
 const content = document.getElementById('content');
@@ -102,7 +103,10 @@ async function showView(view: string) {
   const orientation = views[view];
 
   if (!orientation) {
-    await viewport.setDisplaySets({ displaySetId });
+    await viewport.setDisplaySets({
+      displaySetId,
+      options: { initialImageIdIndex: 1 },
+    });
     return;
   }
 
@@ -111,10 +115,7 @@ async function showView(view: string) {
       imageIds,
     });
     volume.load();
-    utilities.genericViewportDisplaySetMetadataProvider.add(
-      volumeDisplaySetId,
-      { kind: 'planar', imageIds, volumeId }
-    );
+    displaySetRegistry.add(volumeDisplaySetId, { imageIds, volumeId });
     volumeRegistered = true;
   }
 
@@ -260,7 +261,7 @@ const selectedAnnotation = {
   annotationUID: '',
 };
 
-const activeGroup = new cornerstoneTools.annotation.AnnotationGroup();
+const activeGroup = new Set<string>();
 
 function updateAnnotationDiv(uid) {
   const annotation = cornerstoneTools.annotation.state.getAnnotation(uid);
@@ -302,15 +303,16 @@ function addAnnotationListeners() {
   );
   eventTarget.addEventListener(toolsEvents.ANNOTATION_ADDED, (evt) => {
     const { detail } = evt;
-    activeGroup.add(detail.annotation?.annotationUID || detail.annotationUID);
+    activeGroup.add(detail.annotation.annotationUID);
+  });
+  eventTarget.addEventListener(toolsEvents.ANNOTATION_REMOVED, ({ detail }) => {
+    activeGroup.delete(detail.annotation.annotationUID);
   });
 }
 
 function selectNextAnnotation(direction) {
   const uid = selectedAnnotation.annotationUID;
-  const nextUid =
-    activeGroup.findNearby(uid, direction) ||
-    activeGroup.findNearby(null, direction);
+  const nextUid = adjacentAnnotation(activeGroup, uid, direction);
   updateAnnotationDiv(nextUid);
   if (!nextUid) {
     return;
@@ -403,13 +405,14 @@ async function run() {
   // Set the video on the viewport
   // Will be `<dicomwebRoot>/studies/<studyUID>/series/<seriesUID>/instances/<instanceUID>/rendered?accept=video/mp4`
   // on a compliant DICOMweb endpoint
-  utilities.genericViewportDisplaySetMetadataProvider.add(displaySetId, {
-    kind: 'planar',
+  displaySetRegistry.add(displaySetId, {
     imageIds,
-    initialImageIdIndex: 1,
   });
 
-  await viewport.setDisplaySets({ displaySetId });
+  await viewport.setDisplaySets({
+    displaySetId,
+    options: { initialImageIdIndex: 1 },
+  });
 }
 
 run();

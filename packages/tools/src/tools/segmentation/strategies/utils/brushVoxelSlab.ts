@@ -224,6 +224,27 @@ function buildBrushFill({
     voxelThickness
   );
 
+  // A flat stroke on one mask slice picks its depth in grid order, even if
+  // the view is reversed. Leave the cursor, in-plane footprint, and camera
+  // alone. An oblique plane or a thicker fill still uses the slab iterator.
+  if (!carriesOwnDepth && thicknessWorld <= voxelThickness) {
+    const axis = csUtils.getExactSliceAxis(
+      { ...volume, imageData: segmentationImageData },
+      viewPlaneNormal
+    );
+    if (axis !== undefined) {
+      const ijk = csUtils.transformWorldToIndexContinuous(
+        segmentationImageData,
+        planePoint
+      );
+      ijk[axis] = Math.round(ijk[axis]);
+      planePoint = csUtils.transformIndexToWorld(
+        segmentationImageData,
+        ijk
+      ) as Types.Point3;
+    }
+  }
+
   return {
     volume,
     planePoint,

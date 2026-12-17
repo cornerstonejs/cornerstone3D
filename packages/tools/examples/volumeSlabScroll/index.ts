@@ -3,7 +3,7 @@ import {
   RenderingEngine,
   Enums,
   volumeLoader,
-  utilities,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   initDemo,
@@ -117,7 +117,7 @@ addDropDownToToolbar({
   },
   labelText: 'Slab Thickness',
   onSelectedValueChange: (value) => {
-    targetSlabThickness = value as number;
+    targetSlabThickness = Number(value);
   },
 });
 
@@ -128,7 +128,7 @@ addButtonToToolbar({
     const viewport: PlanarViewport =
       renderingEngine.getViewport(activeViewportId);
 
-    viewport.setDisplaySetPresentation(displaySetId, {
+    viewport.setDisplaySetAppearance(displaySetId, {
       slabThickness: targetSlabThickness,
       blendMode: Enums.BlendModes.AVERAGE_INTENSITY_BLEND,
     });
@@ -142,7 +142,7 @@ addButtonToToolbar({
     const viewport: PlanarViewport =
       renderingEngine.getViewport(activeViewportId);
 
-    viewport.resetDisplaySetPresentation(displaySetId);
+    viewport.reset();
     viewport.render();
   },
 });
@@ -285,8 +285,7 @@ async function run() {
   // Set the volume to load
   volume.load();
 
-  utilities.genericViewportDisplaySetMetadataProvider.add(displaySetId, {
-    kind: 'planar',
+  displaySetRegistry.add(displaySetId, {
     imageIds,
     volumeId,
   });

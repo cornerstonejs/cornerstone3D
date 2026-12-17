@@ -3,7 +3,7 @@ import { get } from '../metaData';
 import type { Point2, Point3 } from '../types';
 
 /**
- * Given the imageId, and 3d coordinates on the world space, it returns the continuos
+ * Given the imageId, and 3d coordinates on the world space, it returns the continuous
  * image coordinates (IJ) on the image space. The image space is
  * defined with [0,0] being on the top left corner of the top left pixel,
  * the [1,1] being on the bottom right corner of the top left pixel.
@@ -22,44 +22,25 @@ function worldToImageCoords(
     throw new Error(`No imagePlaneModule found for imageId: ${imageId}`);
   }
 
-  // For the image coordinates we need to calculate the transformation matrix
-  // from the world coordinates to the image coordinates.
-
   const {
     columnCosines,
     rowCosines,
     imagePositionPatient: origin,
+    pixelSpacing,
+    rowPixelSpacing,
+    columnPixelSpacing,
   } = imagePlaneModule;
-
-  let { columnPixelSpacing, rowPixelSpacing } = imagePlaneModule;
-  // Use ||= to convert null and 0 as well as undefined to 1
-  columnPixelSpacing ||= 1;
-  rowPixelSpacing ||= 1;
-
-  // The origin is the image position patient, but since image coordinates start
-  // from [0,0] for the top left hand of the first pixel, and the origin is at the
-  // center of the first pixel, we need to account for this.
-  const newOrigin = vec3.create();
-
-  vec3.scaleAndAdd(newOrigin, origin, columnCosines, -columnPixelSpacing / 2);
-  vec3.scaleAndAdd(newOrigin, newOrigin, rowCosines, -rowPixelSpacing / 2);
-
-  // Get the subtraction vector from the origin to the world coordinates
-  const sub = vec3.create();
-  vec3.sub(sub, worldCoords, newOrigin);
-
-  // Projected distance of the sub vector onto the rowCosines
-  const rowDistance = vec3.dot(sub, rowCosines);
-
-  // Projected distance of the sub vector onto the columnCosines
-  const columnDistance = vec3.dot(sub, columnCosines);
-
-  const imageCoords = [
-    rowDistance / rowPixelSpacing,
-    columnDistance / columnPixelSpacing,
+  const offset = vec3.sub([0, 0, 0], worldCoords, origin);
+  // SCOORD x advances along a row, by one column at a time. The origin
+  // is the centre of the first pixel, half a pixel from the top left.
+  return [
+    vec3.dot(offset, rowCosines) /
+      (columnPixelSpacing || pixelSpacing?.[1] || 1) +
+      0.5,
+    vec3.dot(offset, columnCosines) /
+      (rowPixelSpacing || pixelSpacing?.[0] || 1) +
+      0.5,
   ];
-
-  return imageCoords as Point2;
 }
 
 export default worldToImageCoords;

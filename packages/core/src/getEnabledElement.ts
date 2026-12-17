@@ -2,7 +2,7 @@ import getRenderingEngine, {
   getRenderingEngines,
 } from './RenderingEngine/getRenderingEngine';
 import type { IEnabledElement } from './types';
-import { viewportHasFrameOfReferenceUID } from './RenderingEngine/GenericViewport/ViewportArchitectureTypes';
+import { viewportHasFrameOfReferenceUID } from './RenderingEngine/Viewports/ViewportArchitectureTypes';
 
 /**
  * A convenience method to find an EnabledElement given a reference to its
@@ -88,23 +88,19 @@ export function getEnabledElementByIds(
 }
 
 /**
- * Retrieves the enabled element by the specified viewport ID. it searches
- * through all the rendering engines to find the viewport with the specified
- *
- * @param viewportId - The ID of the viewport.
- * @returns The enabled element associated with the specified viewport ID.
+ * Returns the enabled element when exactly one engine contains this viewport ID.
+ * Use getEnabledElementByIds with both IDs when several engines share a name.
  */
 export function getEnabledElementByViewportId(viewportId: string) {
-  const renderingEngines = getRenderingEngines();
-
-  for (let i = 0; i < renderingEngines.length; i++) {
-    const renderingEngine = renderingEngines[i];
-    const viewport = renderingEngine.getViewport(viewportId);
-
-    if (viewport) {
-      return getEnabledElementByIds(viewportId, renderingEngine.id);
-    }
+  let match: string;
+  for (const engine of getRenderingEngines()) {
+    if (!engine.getViewport(viewportId)) continue;
+    if (match !== undefined) return;
+    match = engine.id;
   }
+  return match === undefined
+    ? undefined
+    : getEnabledElementByIds(viewportId, match);
 }
 
 /**

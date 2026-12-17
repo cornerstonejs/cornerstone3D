@@ -80,6 +80,24 @@ describe('IslandRemove', function () {
     expect(segmentationVoxels.getAtIJK(x + 1, y + 1, z)).toBe(1);
   });
 
+  it('fills with the requested label and preserves other labels inside and outside the hole', () => {
+    createBox(segmentationVoxels, 255, 10, 10, 2, 5, 5);
+    segmentationVoxels.setAtIJK(12, 12, 2, 7);
+    segmentationVoxels.setAtIJK(3, 10, 2, 1);
+    expect(
+      islandRemoval.initialize(viewport, segmentationVoxels, {
+        segmentIndex: 255,
+        points: [[10, 10, 2]],
+      })
+    ).toBe(true);
+    islandRemoval.floodFillSegmentIsland();
+    islandRemoval.removeExternalIslands();
+    islandRemoval.removeInternalIslands();
+    expect(segmentationVoxels.getAtIJK(11, 11, 2)).toBe(255);
+    expect(segmentationVoxels.getAtIJK(12, 12, 2)).toBe(7);
+    expect(segmentationVoxels.getAtIJK(3, 10, 2)).toBe(1);
+  });
+
   it('fills center preview', () => {
     expect(islandRemoval).not.toBeUndefined();
     const x = 10;

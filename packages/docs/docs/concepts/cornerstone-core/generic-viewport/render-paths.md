@@ -1,14 +1,14 @@
 ---
 id: render-paths
 title: Render Paths
-summary: How Generic Viewport render paths select runtime implementations and project resolved views into renderer commands
+summary: How viewport render paths select runtime implementations and project resolved views into renderer commands
 ---
 
 # Render Paths
 
 A render path is the runtime implementation that knows how to draw one logical
 data type in one render mode. The viewport chooses a render path when data is
-added, then the binding returned by that path receives view and presentation
+added, then the binding returned by that path receives view and appearance
 updates from the viewport.
 
 Examples include:
@@ -59,10 +59,10 @@ view. In planar rendering, only the source binding writes
 `ctx.view.activeSourceICamera`; overlays read it only to align sampling or
 actors to the source.
 
-This is also how segmentation slice rendering works. The source volume slice
-defines the active view. The labelmap representation is mounted as an overlay
-binding and rendered through the slice path when `useSliceRendering` is enabled.
-It follows source navigation without becoming the source view.
+Labelmap overlays follow source navigation. The renderer automatically
+chooses how to sample the labelmap for the plane or slab. Editing maps
+world coordinates into the labelmap's grid, independently of the source
+binding's render path.
 
 ## Adding A Render Path
 
@@ -75,6 +75,6 @@ When adding a new render path:
 - Keep persistent navigation state on the viewport.
 - Implement `applyViewState()` as a projection from semantic state to runtime
   commands.
-- Keep appearance settings in data presentation, not view state.
+- Keep appearance settings in the appearance of the display set, not view state.
 - Return cleanup through `removeData()` so runtime resources are owned by the
   binding that created them.

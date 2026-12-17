@@ -4,7 +4,7 @@ import {
   fakeMetaDataProvider,
 } from '../../../utils/test/testUtilsImageLoader';
 import { describe, it, expect, afterEach } from '@jest/globals';
-import genericViewportDisplaySetMetadataProvider from '../src/utilities/genericViewportDisplaySetMetadataProvider';
+import { displaySetRegistry } from '@cornerstonejs/metadata';
 import { createPlanarViewportOnStandInEngine } from './utils/planarViewportOnStandInEngine';
 
 const {
@@ -22,7 +22,7 @@ const recordedEvents = [
   'CORNERSTONE_PRE_STACK_NEW_IMAGE',
   'CORNERSTONE_STACK_NEW_IMAGE',
   Events.NEW_IMAGE,
-  Events.VIEWPORT_NEW_IMAGE_SET,
+  Events.DISPLAY_SETS_CHANGED,
   'CORNERSTONE_STACK_VIEWPORT_SCROLL',
 ];
 
@@ -114,16 +114,20 @@ function setUpCore() {
 
 /** Shows a stack on a direct next viewport. */
 async function showStack(viewport, imageIds, imageIdIndex = 0) {
-  genericViewportDisplaySetMetadataProvider.add('stack', {
-    kind: 'planar',
+  displaySetRegistry.add('stack', {
     imageIds,
-    initialImageIdIndex: imageIdIndex,
   });
 
-  return viewport.setDisplaySets({ displaySetId: 'stack' });
+  return viewport.setDisplaySets({
+    displaySetId: 'stack',
+    options: { initialImageIdIndex: imageIdIndex },
+  });
 }
 
-/** Records the stack events of an element as `name:index`, with details. */
+/**
+ * Records the stack events of an element as `name:index`, or as `name` for
+ * an event without an index, with details.
+ */
 function recordEvents(element) {
   const events = [];
   const details = {};
@@ -131,11 +135,11 @@ function recordEvents(element) {
   recordedEvents.forEach((eventName) => {
     element.addEventListener(eventName, (evt) => {
       const index =
-        evt.detail.imageIdIndex ??
+        evt.detail.sliceIndex ??
         evt.detail.newImageIdIndex ??
         evt.detail.currentImageIdIndex;
 
-      events.push(`${eventName}:${index}`);
+      events.push(index === undefined ? eventName : `${eventName}:${index}`);
       details[eventName] = evt.detail;
     });
   });
@@ -152,14 +156,13 @@ function getRequestedImageIdIndex(viewport) {
 }
 
 /**
- * The details of STACK_NEW_IMAGE and VIEWPORT_NEW_IMAGE_SET that the legacy
- * stack viewport fired for `setStack(imageIds, 1)`, less the image, the
- * element and the ids of the viewport and of its rendering engine.
+ * The detail of STACK_NEW_IMAGE that the legacy stack viewport fired for
+ * `setStack(imageIds, 1)`, less the image and the ids of the viewport and of
+ * its rendering engine. Its `imageIdIndex` is `sliceIndex` of NEW_IMAGE.
  */
 function legacySetStackDetails(imageIds) {
   return {
     stackNewImage: { imageId: imageIds[1], imageIdIndex: 1 },
-    newImageSet: { imageIds, currentImageIdIndex: 1 },
   };
 }
 
@@ -190,11 +193,17 @@ const LEGACY_OVERLAY_VIEWABLE = [true, false, false];
 /**
  * What `isReferenceViewable` of the legacy stack viewport on image 1, on the
  * CPU and on the GPU, answered with `asNearbyProjection` for references with
- * only the focal point [3, 4, z], for z = 1.0004, 0.9996 and 1.002: a point
- * within half the spacing of the image data along its normal (0.001) is
- * viewable.
+ * only the focal point [3, 4, z], for z = 1.0004, 0.9996, 1.002, 1.49 and
+ * 1.51: a point within half the spacing of the image data along its normal
+ * (0.001) was viewable.
  */
-const LEGACY_NEARBY_PROJECTION_VIEWABLE = [true, true, false];
+const LEGACY_NEARBY_PROJECTION_VIEWABLE = [true, true, false, false, false];
+
+/**
+ * What the next viewport answers for the same references since row 264: a
+ * point within half the distance to the next image (1 mm) is viewable.
+ */
+const NEARBY_PROJECTION_VIEWABLE = [true, true, true, true, false];
 
 /**
  * Resolves when the element fires NEW_IMAGE for an image index. A direct next
@@ -203,7 +212,7 @@ const LEGACY_NEARBY_PROJECTION_VIEWABLE = [true, true, false];
 function waitForNewImage(element, imageIdIndex) {
   return new Promise((resolve) => {
     const listener = (evt) => {
-      if (evt.detail.imageIdIndex === imageIdIndex) {
+      if (evt.detail.sliceIndex === imageIdIndex) {
         element.removeEventListener(Events.NEW_IMAGE, listener);
         resolve();
       }
@@ -240,7 +249,7 @@ describe('Direct next planar viewport events and image loads against the legacy 
     loads.release();
     loads.imageIds = [];
     cache.purgeCache();
-    genericViewportDisplaySetMetadataProvider.clear?.();
+    displaySetRegistry.clear?.();
     metaData.removeAllProviders();
     imageLoader.unregisterAllImageLoaders();
     setRenderBackend('auto');
@@ -248,7 +257,7 @@ describe('Direct next planar viewport events and image loads against the legacy 
   });
 
   describe('new data', () => {
-    it('fires NEW_IMAGE and VIEWPORT_NEW_IMAGE_SET when a stack is shown, and neither the PRE_STACK_NEW_IMAGE nor the STACK_NEW_IMAGE of the legacy setStack', async () => {
+    it('fires NEW_IMAGE, then DISPLAY_SETS_CHANGED, when a stack is shown, and neither the PRE_STACK_NEW_IMAGE nor the STACK_NEW_IMAGE of the legacy setStack', async () => {
       const imageIds = createImageIds();
       const viewport = createNextViewport();
       const next = recordEvents(viewport.element);
@@ -258,23 +267,29 @@ describe('Direct next planar viewport events and image loads against the legacy 
 
       expect(next.events).toEqual([
         `${Events.NEW_IMAGE}:1`,
-        `${Events.VIEWPORT_NEW_IMAGE_SET}:1`,
+        Events.DISPLAY_SETS_CHANGED,
       ]);
       expect(next.details[Events.NEW_IMAGE]).toEqual({
-        ...legacy.stackNewImage,
+        displaySetId: 'stack',
+        imageId: legacy.stackNewImage.imageId,
+        sliceIndex: legacy.stackNewImage.imageIdIndex,
         numberOfSlices: imageIds.length,
         image: expect.objectContaining({ imageId: imageIds[1] }),
         viewportId: 'next',
         renderingEngineId: expect.any(String),
       });
-      expect(next.details[Events.VIEWPORT_NEW_IMAGE_SET]).toEqual({
-        ...legacy.newImageSet,
+      expect(next.details[Events.DISPLAY_SETS_CHANGED]).toEqual({
+        element: viewport.element,
         viewportId: 'next',
-        element: next.details[Events.VIEWPORT_NEW_IMAGE_SET].element,
+        renderingEngineId: viewport.renderingEngineId,
+        displaySets: [{ displaySetId: 'stack', role: 'source' }],
+        sourceDisplaySetId: 'stack',
+        added: ['stack'],
+        removed: [],
+        sourceChanged: true,
       });
-      expect(next.details[Events.VIEWPORT_NEW_IMAGE_SET].imageIds).toEqual(
-        imageIds
-      );
+      expect(viewport.getImageIds()).toEqual(imageIds);
+      expect(viewport.getCurrentImageIdIndex()).toBe(1);
     });
   });
 
@@ -383,6 +398,9 @@ describe('Direct next planar viewport events and image loads against the legacy 
       await next.setImageIdIndex(2);
       await settle();
 
+      expect(next.viewportStatus).toBe(Enums.ViewportStatus.LOAD_FAILED);
+      next.render();
+      expect(next.viewportStatus).toBe(Enums.ViewportStatus.LOAD_FAILED);
       const loadsBefore = loads.imageIds.filter(
         (imageId) => imageId === imageIds[2]
       ).length;
@@ -409,7 +427,7 @@ describe('Direct next planar viewport events and image loads against the legacy 
 
       await showStack(viewport, imageIds, 0);
       element.addEventListener(Events.NEW_IMAGE, (evt) => {
-        shown ||= evt.detail.imageIdIndex === 2;
+        shown ||= evt.detail.sliceIndex === 2;
       });
 
       const before = [
@@ -478,7 +496,7 @@ describe('Direct next planar viewport events and image loads against the legacy 
       expect(answers).toEqual(LEGACY_OVERLAY_VIEWABLE);
     });
 
-    it('takes a point within half a slice spacing of the image shown as viewable with asNearbyProjection, as the legacy stack viewport', async () => {
+    it('takes a point within half the distance to the next image of the image shown as viewable with asNearbyProjection, where the legacy stack viewport took 0.0005 mm', async () => {
       const viewport = createNextViewport();
 
       await showStack(viewport, createImageIds(), 1);
@@ -487,6 +505,8 @@ describe('Direct next planar viewport events and image loads against the legacy 
         [3, 4, 1.0004],
         [3, 4, 0.9996],
         [3, 4, 1.002],
+        [3, 4, 1.49],
+        [3, 4, 1.51],
       ].map((cameraFocalPoint) =>
         viewport.isReferenceViewable(
           { cameraFocalPoint },
@@ -494,7 +514,8 @@ describe('Direct next planar viewport events and image loads against the legacy 
         )
       );
 
-      expect(answers).toEqual(LEGACY_NEARBY_PROJECTION_VIEWABLE);
+      expect(answers).toEqual(NEARBY_PROJECTION_VIEWABLE);
+      expect(answers).not.toEqual(LEGACY_NEARBY_PROJECTION_VIEWABLE);
     });
   });
 });

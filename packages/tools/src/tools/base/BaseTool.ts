@@ -1,5 +1,6 @@
 import {
   cache,
+  displaySetRegistry,
   metaData,
   utilities as csUtils,
   viewportHasPan,
@@ -14,12 +15,12 @@ import {
   TOUCH_TAP_MAX_CANVAS_DISTANCE,
   TOUCH_TAP_TOLERANCE_MS,
 } from '../../utilities/touch/constants';
-import measurementTargetFilters from './measurementTargetFilters';
+import { released } from '../../display/lifetime';
 import {
-  applyViewportPresentation,
-  getViewportPresentation,
+  applyViewportFraming,
+  getViewportFraming,
   getViewportZoomPan,
-} from '../../utilities/viewportPresentation';
+} from '../../utilities/viewportFraming';
 import type StrategyCallbacks from '../../enums/StrategyCallbacks';
 import type {
   EventTypes,
@@ -40,6 +41,10 @@ const { DefaultHistoryMemo } = csUtils.HistoryMemo;
  */
 abstract class BaseTool {
   static toolName;
+  /** Only findings belong to reads, filters, history and export. */
+  static annotationKind: 'finding' | 'toolState' = 'finding';
+  /** Limit temporary input (such as a model prompt) to its drawing viewport. */
+  static viewportLocal = false;
 
   /**
    * Set to the tool that is currently drawing the active cursor.  This
@@ -365,7 +370,12 @@ abstract class BaseTool {
       // a fusion viewport) returns the image data of this target's volume
       // rather than of its first/default one - otherwise the statistics of
       // every target would be computed over the same (first) volume.
-      return (viewports[0] as PlanarViewport).getImageData(volumeId);
+      const group = csUtils.getTargetDimensionGroup(targetId);
+      const volume = cache.getVolume(volumeId);
+      const viewport = viewports.find(
+        (pane) => csUtils.getViewportDimensionGroup(pane, volume) === group
+      );
+      return (viewport as PlanarViewport)?.getImageData(volumeId);
     } else if (targetId.startsWith('videoId:')) {
       // Video id can be multi-valued for the frame information
       const imageURI = csUtils.imageIdToURI(targetId.split('videoId:')[1]);
@@ -376,6 +386,9 @@ abstract class BaseTool {
       }
 
       return (viewports[0] as VideoViewport).getImageData();
+    } else if (targetId.startsWith('frameOfReference:')) {
+      // An imported report can have statistics without a source image.
+      return;
     } else {
       throw new Error(
         'getTargetIdImage: targetId must start with "imageId:" or "volumeId:"'
@@ -448,6 +461,15 @@ abstract class BaseTool {
     // targetsFilter keep working even for tools with a default filter.
     if (isPreferredTargetId && data?.cachedStats) {
       for (const [targetId, cachedStat] of Object.entries(data.cachedStats)) {
+        if (targetId.startsWith('volumeId:')) {
+          const volume = cache.getVolume(csUtils.getVolumeId(targetId));
+          if (
+            volume &&
+            csUtils.getTargetDimensionGroup(targetId) !==
+              csUtils.getViewportDimensionGroup(viewport, volume)
+          )
+            continue;
+        }
         if (isPreferredTargetId(viewport, { targetId, cachedStat })) {
           return [targetId];
         }
@@ -466,15 +488,11 @@ abstract class BaseTool {
       );
     }
 
-    // No filter configured - use the viewport's default method
+    // An enabled viewport may have no source yet, including during an
+    // asynchronous replacement. A missing reference means no targets,
+    // just like a configured filter returning an empty list.
     const defaultTargetId = viewport.getViewReferenceId?.();
-    if (defaultTargetId) {
-      return [defaultTargetId];
-    }
-
-    throw new Error(
-      'getMeasurementTargets: viewport must have a getViewReferenceId method'
-    );
+    return defaultTargetId ? [defaultTargetId] : [];
   }
 
   /**
@@ -522,8 +540,11 @@ abstract class BaseTool {
         continue;
       }
       const targetId =
-        BaseTool.findCachedStatsTargetId(data, referencedId) ||
-        viewport.getViewReferenceId?.({ volumeId: referencedId });
+        BaseTool.findCachedStatsTargetId(
+          data,
+          referencedId,
+          csUtils.getViewportDimensionGroup(viewport, volume)
+        ) || viewport.getViewReferenceId?.({ volumeId: referencedId });
       if (!targetId) {
         continue;
       }
@@ -568,9 +589,9 @@ abstract class BaseTool {
   /**
    * Resolves the display sets a viewport is displaying, when known.
    * Viewports displaying registered display sets (see `setDisplaySets` on
-   * the generic viewports) resolve through the `displaySetModule` metadata
+   * the viewports) resolve through the `displaySetModule` metadata
    * (an `IDisplaySet` from `@cornerstonejs/metadata`) falling back to the
-   * generic viewport display set registration; a display set id with no
+   * viewport display set registration; a display set id with no
    * registration (a video or an ECG shown by its image id) has no display
    * set, so an empty list is returned and its candidates carry no display
    * set fields.
@@ -591,18 +612,12 @@ abstract class BaseTool {
     if (!displaySets?.length) {
       return [];
     }
-    const provider = csUtils.genericViewportDisplaySetMetadataProvider;
     return displaySets.map(({ displaySetId }) => {
-      const genericRegistration = provider.get(
-        provider.VIEWPORT_V2_DISPLAY_SET,
-        displaySetId
-      );
-      const registeredImageIds = Array.isArray(genericRegistration)
-        ? (genericRegistration as string[])
-        : (genericRegistration as { imageIds?: string[] })?.imageIds;
+      const registryEntry = displaySetRegistry.get(displaySetId);
+      const registeredImageIds = registryEntry?.imageIds;
       // registerDisplaySetMetadata stores IDisplaySet metadata under image
-      // ids, not the logical displaySetId used by GenericViewport. Resolve
-      // the generic registration first to bridge those two identifiers.
+      // ids, not the logical displaySetId used by BaseViewport. Resolve
+      // the registry entry first to bridge those two identifiers.
       const typedDisplaySet = registeredImageIds
         ?.map(
           (imageId) =>
@@ -618,7 +633,7 @@ abstract class BaseTool {
       const imageIds = typedDisplaySet?.imageIds?.length
         ? Array.from(typedDisplaySet.imageIds)
         : registeredImageIds;
-      const registered = typedDisplaySet ?? genericRegistration;
+      const registered = typedDisplaySet ?? registryEntry;
       const instance =
         typedDisplaySet?.instances?.[0] ??
         BaseTool.getExemplarInstance(imageIds);
@@ -627,10 +642,10 @@ abstract class BaseTool {
         displaySet: registered,
         instance,
         imageIds,
-        // The typed IDisplaySet owns the rich metadata, while the generic
-        // registration carries the volume binding used to match viewport
+        // The typed IDisplaySet owns the rich metadata, while the registry
+        // entry carries the volume binding used to match viewport
         // actors back to that display set.
-        volumeId: (genericRegistration as { volumeId?: string })?.volumeId,
+        volumeId: registryEntry?.volumeId,
         modality:
           (instance?.Modality as string) ??
           (imageIds?.length
@@ -665,14 +680,17 @@ abstract class BaseTool {
    */
   protected static findCachedStatsTargetId(
     data: AnnotationData | undefined,
-    referencedId: string
+    referencedId: string,
+    dimensionGroupNumber?: number
   ): string | undefined {
     if (!data?.cachedStats) {
       return;
     }
     return Object.keys(data.cachedStats).find(
       (key) =>
-        key.startsWith('volumeId:') && csUtils.getVolumeId(key) === referencedId
+        key.startsWith('volumeId:') &&
+        csUtils.getVolumeId(key) === referencedId &&
+        csUtils.getTargetDimensionGroup(key) === dimensionGroupNumber
     );
   }
 
@@ -709,21 +727,38 @@ abstract class BaseTool {
   }
 
   /**
-   * Undoes an action
+   * The recompute gate of the ROI tools: true when a cachedStats entry must
+   * be computed from the handles before it is shown.
+   *
+   * - A stored entry (eg restored from an SR) that has its unit and every
+   *   statistic in statKeys is shown as stored, and is not recomputed.
+   * - A stored entry with a missing unit or statistic (eg an SR written
+   *   before the intensity statistics were stored) is recomputed, and the
+   *   computed entry replaces it as a whole, so values are never mixed.
+   * - A computed entry has a statsArray, so a statistic that the tool could
+   *   not compute (eg mean outside the image) does not recompute it again.
+   *
+   * An edit sets annotation.invalidated, which the tools recompute apart
+   * from this gate.  A tool that computes the stats of an annotation that is
+   * not invalidated sends the StatsUpdated event itself, because
+   * _calculateCachedStats sends it only for an invalidated annotation.
+   *
+   * Known limitation: a restored Rectangle/Elliptical ROI outside the image
+   * never gets a statsArray, so it reruns the calculation on every render;
+   * that pass returns at the bounds test, before sampling.  Record an
+   * "outside for this geometry" state if it ever shows up in a profile.
+   *
+   * @param stats - the cachedStats entry of one target
+   * @param unitKey - the unit that every entry of the tool has
+   * @param statKeys - the statistics that a complete entry has
    */
-  public undo() {
-    // It is possible a user has started another action here, so ensure that one
-    // gets completed/stored correctly.  Normally this only occurs if the user
-    // starts an undo while dragging.
-    this.doneEditMemo();
-    DefaultHistoryMemo.undo();
-  }
-  /**
-   * Redo an action (undo the undo)
-   */
-  public redo() {
-    DefaultHistoryMemo.redo();
-  }
+  protected statsNeedUpdate = (
+    stats,
+    unitKey = 'areaUnit',
+    statKeys: string[] = ['mean', 'max', 'stdDev']
+  ): boolean =>
+    stats?.[unitKey] == null ||
+    (!stats.statsArray && statKeys.some((key) => stats[key] == null));
 
   /**
    * Creates a zoom/pan memo that remembers the original zoom/pan position for
@@ -734,56 +769,52 @@ abstract class BaseTool {
    * projection service does not know.
    */
   public static createZoomPanMemo(viewport) {
+    if (released(viewport)) return;
     const zoomPan = getViewportZoomPan(viewport);
-
-    if (zoomPan) {
-      const state = { pan: zoomPan.pan, zoom: zoomPan.zoom };
-      const zoomPanMemo = {
-        restoreMemo: () => {
-          const { pan, zoom } = getViewportZoomPan(viewport);
-
-          applyViewportPresentation(viewport, state);
-          viewport.render?.();
-          state.pan = pan;
-          state.zoom = zoom;
-        },
-      };
-
-      DefaultHistoryMemo.push(zoomPanMemo);
-
-      return zoomPanMemo;
-    }
-
     if (
-      getViewportPresentation(viewport) ||
-      !viewportHasPan(viewport) ||
-      !viewportHasZoom(viewport)
+      !zoomPan &&
+      (getViewportFraming(viewport) ||
+        !viewportHasPan(viewport) ||
+        !viewportHasZoom(viewport))
     ) {
       return;
     }
 
-    // TODO - move this to view callback as a utility
-    const state = {
-      pan: viewport.getPan(),
-      zoom: viewport.getZoom(),
+    const state = zoomPan
+      ? { pan: zoomPan.pan, zoom: zoomPan.zoom }
+      : { pan: viewport.getPan(), zoom: viewport.getZoom() };
+    const owner = new WeakRef(viewport);
+    const current = () => {
+      const live = owner.deref();
+      return released(live) ? undefined : live;
     };
     const zoomPanMemo = {
       restoreMemo: () => {
-        const currentPan = viewport.getPan();
-        const currentZoom = viewport.getZoom();
-        const renderableViewport = viewport as typeof viewport & {
-          render?: () => void;
-        };
-        viewport.setZoom(state.zoom);
-        viewport.setPan(state.pan);
-        if (typeof renderableViewport.render === 'function') {
-          renderableViewport.render();
+        const target = current();
+        if (!target) return;
+        const values = zoomPan
+          ? getViewportZoomPan(target)
+          : { pan: target.getPan(), zoom: target.getZoom() };
+        if (!values) return;
+        if (zoomPan) {
+          applyViewportFraming(target, state);
+        } else {
+          target.setZoom(state.zoom);
+          target.setPan(state.pan);
         }
-        state.pan = currentPan;
-        state.zoom = currentZoom;
+        target.render?.();
+        state.pan = values.pan;
+        state.zoom = values.zoom;
       },
     };
-    DefaultHistoryMemo.push(zoomPanMemo);
+    DefaultHistoryMemo.push({
+      ...zoomPanMemo,
+      canRestore: () => {
+        const live = current();
+        if (!live) return 'retired';
+        return !zoomPan || !!getViewportZoomPan(live);
+      },
+    });
     return zoomPanMemo;
   }
 

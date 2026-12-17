@@ -1,11 +1,5 @@
 import type { Types, PlanarViewport } from '@cornerstonejs/core';
-import {
-  ActorRenderMode,
-  eventTarget,
-  Enums,
-  getEnabledElement,
-  cache,
-} from '@cornerstonejs/core';
+import { eventTarget, Enums, getEnabledElement } from '@cornerstonejs/core';
 import { Colorbar } from './Colorbar';
 import type { ViewportColorbarProps, ColorbarVOIRange } from './types';
 import { getVOIMultipliers } from '../../getVOIMultipliers';
@@ -13,30 +7,21 @@ import { getVOIMultipliers } from '../../getVOIMultipliers';
 const { Events } = Enums;
 const defaultImageRange = { lower: -1000, upper: 1000 };
 
-/**
- * Whether an image actor of a viewport draws a slice of a volume sampled on
- * the CPU (`vtkSampledSlice`). The input data of its mapper holds only the
- * visible slice, so the range of its scalars is not the range of the volume;
- * the volume range comes from the voxel manager that the input data carries.
- */
-function isSampledSliceActor(viewport, actor): boolean {
-  const actorEntries = viewport.getActors?.() ?? [];
-
-  return actorEntries.some(
-    (actorEntry) =>
-      actorEntry.actor === actor &&
-      actorEntry.actorMapper?.renderMode === ActorRenderMode.VTK_SAMPLED_SLICE
-  );
-}
+/** The queries of a planar or 3D viewport that a colorbar reads. */
+type ColorbarViewport = Types.IViewport &
+  Partial<
+    Pick<PlanarViewport, 'getDisplaySetIdForVolumeId' | 'getScalarRange'>
+  >;
 
 /**
  * The display set id of the data that a colorbar names by `volumeId`: the
- * display set of a planar viewport that shows the volume of that id, else the
- * id itself, which then is a display set id.
+ * display set of a planar or 3D viewport that shows the volume of that id,
+ * else the id itself, which then is a display set id.
  */
 function getDisplaySetId(viewport: Types.IViewport, volumeId: string): string {
   return (
-    (viewport as PlanarViewport).findDataIdByVolumeId?.(volumeId) ?? volumeId
+    (viewport as ColorbarViewport).getDisplaySetIdForVolumeId?.(volumeId) ??
+    volumeId
   );
 }
 
@@ -85,62 +70,35 @@ class ViewportColorbar extends Colorbar {
 
     const viewport: Types.IViewport = this.enabledElement.viewport;
 
-    // Direct Generic ("next") viewports have no setProperties; VOI is applied
-    // through the display-set presentation. _volumeId names the bound data
+    // Viewports have no setProperties; VOI is applied
+    // through the display-set appearance. _volumeId names the bound data
     // when known (multi-volume/fusion); otherwise the single-argument overload
     // targets the viewport's default binding.
     const { _volumeId: volumeId } = this;
 
     if (volumeId) {
-      viewport.setDisplaySetPresentation(getDisplaySetId(viewport, volumeId), {
+      viewport.setDisplaySetAppearance(getDisplaySetId(viewport, volumeId), {
         voiRange,
       });
     } else {
-      viewport.setDisplaySetPresentation({ voiRange });
+      viewport.setDisplaySetAppearance({ voiRange });
     }
     viewport.render();
   }
 
+  /**
+   * The image range of the colorbar: the scalar range of the data that
+   * `volumeId` names (the source when it names none), as the viewport gives
+   * it on every render path, or the default range while the viewport has
+   * none.
+   */
   private static _getImageRange(element, volumeId?) {
-    const enabledElement = getEnabledElement(element);
-    const viewport = enabledElement.viewport as PlanarViewport;
+    const { viewport } = getEnabledElement(element);
+    const imageRange = (viewport as ColorbarViewport).getScalarRange?.(
+      volumeId ? getDisplaySetId(viewport, volumeId) : undefined
+    );
 
-    const actor = viewport.getImageActor(volumeId);
-
-    if (!actor) {
-      return defaultImageRange;
-    }
-
-    const imageData = actor.getMapper().getInputData();
-
-    const scalarData = isSampledSliceActor(viewport, actor)
-      ? undefined
-      : imageData.getPointData().getScalars();
-
-    let imageRange;
-    if (!scalarData) {
-      // Streaming volumes (legacy and native PLANAR) keep pixels in a
-      // voxelManager rather than on the vtk point data. Prefer the voxelManager
-      // attached to the mapper input data - it is present for both viewport
-      // families and does not require a volumeId. A direct PLANAR viewport
-      // exposes no getAllVolumeIds, so callers cannot always supply one; only
-      // fall back to a cached volume lookup when the input voxelManager is
-      // unavailable, and default the range instead of throwing.
-      const inputVoxelManager = imageData.get('voxelManager')?.voxelManager;
-      const volume = volumeId ? cache.getVolume(volumeId) : undefined;
-      const voxelManager = inputVoxelManager ?? volume?.voxelManager;
-
-      if (!voxelManager?.getRange) {
-        return defaultImageRange;
-      }
-
-      const [minValue, maxValue] = voxelManager.getRange();
-      imageRange = [minValue, maxValue];
-    } else {
-      imageRange = scalarData.getRange();
-    }
-
-    return imageRange[0] === 0 && imageRange[1] === 0
+    return !imageRange || (imageRange[0] === 0 && imageRange[1] === 0)
       ? defaultImageRange
       : { lower: imageRange[0], upper: imageRange[1] };
   }
@@ -226,34 +184,42 @@ class ViewportColorbar extends Colorbar {
     this.imageRange = ViewportColorbar._getImageRange(element, volumeId);
   };
 
-  private _viewportVOIModifiedCallback = (
-    evt: Types.EventTypes.VoiModifiedEvent
+  /**
+   * Whether an appearance event names the data of the colorbar: the display
+   * set or the volume that its `volumeId` names, or the source display set
+   * when the colorbar names none.
+   */
+  private _namesOwnDisplaySet(
+    detail: Types.EventTypes.DisplaySetAppearanceChangedEventDetail
+  ): boolean {
+    if (!this._volumeId) {
+      return detail.role === 'source';
+    }
+
+    return (
+      detail.displaySetId === this._volumeId ||
+      (detail.volumeId !== undefined && this._namesOwnData(detail.volumeId))
+    );
+  }
+
+  private _viewportAppearanceChangedCallback = (
+    evt: Types.EventTypes.DisplaySetAppearanceChangedEvent
   ) => {
-    const { viewportId, volumeId, range: voiRange, colormap } = evt.detail;
+    const { viewportId, changedKeys, effective } = evt.detail;
     const { viewport } = this.enabledElement;
-    if (viewportId !== viewport.id || !this._namesOwnData(volumeId)) {
+
+    if (viewportId !== viewport.id || !this._namesOwnDisplaySet(evt.detail)) {
       return;
     }
 
-    this.voiRange = voiRange;
-
-    if (colormap) {
-      this.activeColormapName = colormap.name;
-    }
-    this.showAndAutoHideTicks();
-  };
-
-  private _viewportColormapModifiedCallback = (
-    evt: Types.EventTypes.ColormapModifiedEvent
-  ) => {
-    const { viewportId, colormap, volumeId } = evt.detail;
-    const { viewport } = this.enabledElement;
-
-    if (viewportId !== viewport.id || !this._namesOwnData(volumeId)) {
-      return;
+    if (changedKeys.includes('colormap') && effective.colormap?.name) {
+      this.activeColormapName = effective.colormap.name;
     }
 
-    this.activeColormapName = colormap.name;
+    if (changedKeys.includes('voiRange') && effective.voiRange) {
+      this.voiRange = effective.voiRange;
+      this.showAndAutoHideTicks();
+    }
   };
 
   private _addCornerstoneEventListener() {
@@ -267,13 +233,8 @@ class ViewportColorbar extends Colorbar {
     element.addEventListener(Events.NEW_IMAGE, this._newImageCallback);
 
     element.addEventListener(
-      Events.VOI_MODIFIED,
-      this._viewportVOIModifiedCallback as EventListener
-    );
-
-    element.addEventListener(
-      Events.COLORMAP_MODIFIED,
-      this._viewportColormapModifiedCallback as EventListener
+      Events.DISPLAY_SET_APPEARANCE_CHANGED,
+      this._viewportAppearanceChangedCallback as EventListener
     );
   }
 
@@ -289,13 +250,8 @@ class ViewportColorbar extends Colorbar {
     element.removeEventListener(Events.NEW_IMAGE, this._newImageCallback);
 
     element.removeEventListener(
-      Events.VOI_MODIFIED,
-      this._viewportVOIModifiedCallback as EventListener
-    );
-
-    element.removeEventListener(
-      Events.COLORMAP_MODIFIED,
-      this._viewportColormapModifiedCallback as EventListener
+      Events.DISPLAY_SET_APPEARANCE_CHANGED,
+      this._viewportAppearanceChangedCallback as EventListener
     );
   }
 }

@@ -2,13 +2,14 @@ import type { PlanarViewport, Types } from '@cornerstonejs/core';
 import {
   RenderingEngine,
   Enums,
-  cache,
-  utilities as csUtils,
+  getEnabledElement,
+  utilities,
   volumeLoader,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   initDemo,
-  createImageIdsAndCacheMetaData,
+  loadDemoSeries,
   setTitleAndDescription,
   addDropdownToToolbar,
   addButtonToToolbar,
@@ -183,31 +184,38 @@ addButtonToToolbar({
     this.disabled = true;
     statsElement.innerText = 'Processing...';
 
-    await segmentationUtils.growCut.run(
-      volumeId,
-      segmentationId,
-      growCutOptions
-    );
-
-    this.disabled = false;
-    statsElement.innerText = `Total time: ${(
-      performance.now() - startTime
-    ).toFixed(2)} ms`;
-
-    segmentation.triggerSegmentationEvents.triggerSegmentationDataModified(
-      segmentationId
-    );
+    try {
+      const segmentIndex =
+        segmentation.segmentIndex.getActiveSegmentIndex(segmentationId);
+      const { viewport } = getEnabledElement(element1);
+      await segmentationUtils.growCut.run(
+        { segmentationId, segmentIndex },
+        {
+          ...growCutOptions,
+          viewport,
+          recordHistory: true,
+        }
+      );
+      statsElement.innerText = `Total time: ${(performance.now() - startTime).toFixed(2)} ms`;
+    } finally {
+      this.disabled = false;
+    }
   },
 });
 
 addButtonToToolbar({
   title: 'Restart',
   onClick: async () => {
-    const labelmapVolume = cache.getVolume(segmentationId);
-    labelmapVolume.voxelManager.clear();
-    segmentation.triggerSegmentationEvents.triggerSegmentationDataModified(
-      segmentationId
-    );
+    const history = utilities.HistoryMemo.DefaultHistoryMemo;
+    history.startGroupRecording();
+    try {
+      for (const index of [1, 2, 3])
+        segmentation.helpers.clearSegmentValue(segmentationId, index, {
+          recordHistory: true,
+        });
+    } finally {
+      history.endGroupRecording();
+    }
   },
 });
 
@@ -266,12 +274,11 @@ async function run() {
   });
 
   // Get Cornerstone imageIds for the source data and fetch metadata into RAM
-  const imageIds = await createImageIdsAndCacheMetaData({
+  const imageIds = await loadDemoSeries({
     StudyInstanceUID:
       '1.3.6.1.4.1.14519.5.2.1.7009.2403.334240657131972136850343327463',
     SeriesInstanceUID:
       '1.3.6.1.4.1.14519.5.2.1.7009.2403.226151125820845824875394858561',
-    wadoRsRoot: 'https://d33do7qe4w26qo.cloudfront.net/dicomweb',
   });
 
   // Define a volume in memory
@@ -328,8 +335,7 @@ async function run() {
   volume.load();
 
   // Set volumes on the viewports
-  csUtils.genericViewportDisplaySetMetadataProvider.add(displaySetId, {
-    kind: 'planar',
+  displaySetRegistry.add(displaySetId, {
     imageIds,
     volumeId,
   });
@@ -363,15 +369,12 @@ async function run() {
     },
   ]);
 
-  const segMap = {
-    [viewportId1]: [{ segmentationId }],
-    [viewportId2]: [{ segmentationId }],
-    [viewportId3]: [{ segmentationId }],
-  };
-  // Add the segmentation representation to the toolgroup
-  await segmentation.addLabelmapRepresentationToViewportMap(segMap);
-
   // Render the image
+  for (const viewport of renderingEngine.getViewports()) {
+    cornerstoneTools.context
+      .forViewport(viewport)
+      .configure({ activeSegmentationId: segmentationId });
+  }
   renderingEngine.renderViewports([viewportId1, viewportId2, viewportId3]);
 }
 

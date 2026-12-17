@@ -9,6 +9,7 @@ import {
   getEffectiveRenderBackend,
   setRenderBackend,
   viewportProjection,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   initDemo,
@@ -265,7 +266,7 @@ const applyAspectRatio = (vp: PlanarViewport, aspect: Types.Point2) => {
   if (isFitViewportAfterStretch) {
     vp.setViewState({ scale: [stretch, 1], scaleMode: 'fitAspect' });
   } else {
-    const [scaleX] = viewportProjection.getPresentation(vp, {
+    const [scaleX] = viewportProjection.getFraming(vp, {
       selector: { scale: true },
     })?.scale ?? [1, 1];
 
@@ -360,7 +361,7 @@ addDropdownToToolbar({
     const renderingEngine = getRenderingEngine(renderingEngineId);
     volumeViewportIds.forEach((id) => {
       const vp = renderingEngine.getViewport<PlanarViewport>(id);
-      const viewState = viewportProjection.withPresentation(vp, { rotation });
+      const viewState = viewportProjection.withFraming(vp, { rotation });
 
       if (viewState) {
         vp.setViewState(viewState);
@@ -543,8 +544,7 @@ async function run() {
     });
   }
 
-  utilities.genericViewportDisplaySetMetadataProvider.add(stackDisplaySetId, {
-    kind: 'planar',
+  displaySetRegistry.add(stackDisplaySetId, {
     imageIds,
   });
 
@@ -559,38 +559,27 @@ async function run() {
     volume.load();
     await addSegmentationsToState();
 
-    utilities.genericViewportDisplaySetMetadataProvider.add(
-      volumeDisplaySetId,
-      { kind: 'planar', imageIds, volumeId }
-    );
+    displaySetRegistry.add(volumeDisplaySetId, { imageIds, volumeId });
 
     await Promise.all(
       volumeViewportIds.map(async (viewportId) => {
         const viewport =
           renderingEngine.getViewport<PlanarViewport>(viewportId);
 
-        await viewport.setDisplaySets({ displaySetId: volumeDisplaySetId });
-        viewport.setDisplaySetPresentation(
-          volumeDisplaySetId,
-          ctPresentation()
-        );
+        await viewport.setDisplaySets({
+          displaySetId: volumeDisplaySetId,
+        });
+        viewport.setDisplaySetAppearance(volumeDisplaySetId, ctPresentation());
       })
     );
-
-    const segmentationRepresentation = {
-      segmentationId,
-      type: csToolsEnums.SegmentationRepresentations.Labelmap,
-    };
-
-    await segmentation.addLabelmapRepresentationToViewportMap({
-      [stackViewportId]: [segmentationRepresentation],
-      [axialViewportId]: [segmentationRepresentation],
-      [sagittalViewportId]: [segmentationRepresentation],
-      [coronalViewportId]: [segmentationRepresentation],
-    });
   }
 
   // Render the image
+  for (const viewport of renderingEngine.getViewports()) {
+    cornerstoneTools.context
+      .forViewport(viewport)
+      .configure({ activeSegmentationId: segmentationId });
+  }
   renderingEngine.render();
 }
 

@@ -8,6 +8,7 @@ import {
   showVolume as showSeriesVolume,
   sliceNormal,
   waitFor,
+  drawPathOf,
 } from './utils/planarSeriesBothModes';
 
 const { Enums, volumeLoader, utilities, cache, eventTarget } = cornerstone3D;
@@ -56,7 +57,7 @@ function createNextPlanarViewport(
 /**
  * How many times CrosshairsTool handled VOLUME_VIEWPORT_NEW_VOLUME when a
  * new volume was shown on one of two legacy volume viewports of its tool
- * group.
+ * group. A 6.0 viewport fires DISPLAY_SETS_CHANGED there, once.
  */
 const LEGACY_CROSSHAIRS_NEW_VOLUME_CALLS = 1;
 
@@ -65,12 +66,6 @@ const LEGACY_CROSSHAIRS_NEW_VOLUME_CALLS = 1;
  * was inverted, both legacy volume viewports.
  */
 const LEGACY_SYNCED_INVERT = true;
-
-/**
- * The CAMERA_MODIFIED events that a legacy volume viewport fired for
- * `setSlabThickness(5)`: one, with the camera as the previous camera.
- */
-const LEGACY_SLAB_CAMERA_EVENTS = 1;
 
 /**
  * The slab of the target of the slab thickness synchroniser against the slab
@@ -196,18 +191,15 @@ const LEGACY_CALIBRATION_EVENTS = [1, 1].map((imageIdIndex) => ({
 }));
 
 /**
- * How many VOI_MODIFIED events the legacy stack viewport of 5.x fired on the
- * GPU for each range that `countVOIEvents` sets: the range on display, a new
- * range three times, then another range. None for a range that was already
- * on display. Measured on that class. On the CPU it fired one for each.
+ * How many DISPLAY_SET_APPEARANCE_CHANGED events a planar viewport fires for
+ * each range that `countVOIEvents` sets: the range on display, a new range
+ * three times, then another range. The range on display fires one, because
+ * it becomes an explicit override; a range that is set again fires none. The
+ * same in stack and volume mode, on the GPU and the CPU. The legacy stack
+ * viewport of 5.x fired [0, 1, 0, 0, 1] on the GPU and one for each on the
+ * CPU; the legacy volume viewport one for each.
  */
-const LEGACY_STACK_VOI_EVENTS = [0, 1, 0, 0, 1];
-
-/**
- * The same for the legacy volume viewport of 5.x: one for each range, also
- * for a range that was already on display.
- */
-const LEGACY_VOLUME_VOI_EVENTS = [1, 1, 1, 1, 1];
+const APPEARANCE_VOI_EVENTS = [1, 1, 0, 0, 1];
 
 /** Makes and caches a volume of the fake volume loader. */
 async function createVolume(name = 'volumeURI') {
@@ -248,13 +240,12 @@ async function frames(count = 3) {
 /**
  * Sets on the source display set of a direct next viewport the range on
  * display, the range 0 to 100 three times and the range 20 to 120, and
- * counts the VOI_MODIFIED events of each.
+ * counts the DISPLAY_SET_APPEARANCE_CHANGED events of each.
  */
 async function countVOIEvents(viewport) {
-  const displaySetId = viewport.getSourceDataId();
+  const displaySetId = viewport.getSourceDisplaySetId();
   const shownRange =
-    viewport.getDisplaySetPresentation(displaySetId)?.voiRange ??
-    viewport.getDefaultVOIRange(displaySetId);
+    viewport.getEffectiveDisplaySetAppearance(displaySetId).voiRange;
   const ranges = [
     shownRange,
     { lower: 0, upper: 100 },
@@ -269,11 +260,14 @@ async function countVOIEvents(viewport) {
   };
 
   await frames();
-  viewport.element.addEventListener(Events.VOI_MODIFIED, listener);
+  viewport.element.addEventListener(
+    Events.DISPLAY_SET_APPEARANCE_CHANGED,
+    listener
+  );
 
   for (const range of ranges) {
     count = 0;
-    viewport.setDisplaySetPresentation(displaySetId, {
+    viewport.setDisplaySetAppearance(displaySetId, {
       voiRange: { ...range },
     });
     viewport.render();
@@ -281,7 +275,10 @@ async function countVOIEvents(viewport) {
     counts.push(count);
   }
 
-  viewport.element.removeEventListener(Events.VOI_MODIFIED, listener);
+  viewport.element.removeEventListener(
+    Events.DISPLAY_SET_APPEARANCE_CHANGED,
+    listener
+  );
 
   return counts;
 }
@@ -290,22 +287,25 @@ async function countVOIEvents(viewport) {
 async function showVolume(viewport, volumeId, orientation) {
   const displaySetId = `volume:${viewport.id}:${volumeId}`;
 
-  utilities.genericViewportDisplaySetMetadataProvider.add(displaySetId, {
+  cornerstone3D.displaySetRegistry.add(displaySetId, {
     imageIds: cache.getVolume(volumeId).imageIds,
     volumeId,
   });
-  await viewport.setDisplaySets({ displaySetId, options: { orientation } });
+  await viewport.setDisplaySets({
+    displaySetId,
+    options: { orientation },
+  });
   await renderAndWait(viewport);
 }
 
 /** The display set id of the volume that `showVolume` mounted last. */
 function getVolumeDisplaySetId(viewport) {
-  return viewport.getSourceDataId?.();
+  return viewport.getSourceDisplaySetId?.();
 }
 
 /** Sets the invert of a direct next viewport. */
 function setInvert(viewport, invert) {
-  viewport.setDisplaySetPresentation(getVolumeDisplaySetId(viewport), {
+  viewport.setDisplaySetAppearance(getVolumeDisplaySetId(viewport), {
     invert,
   });
 }
@@ -313,7 +313,7 @@ function setInvert(viewport, invert) {
 /** The invert that a direct next viewport shows. */
 function getInvert(viewport) {
   return Boolean(
-    viewport.getDisplaySetPresentation(getVolumeDisplaySetId(viewport))?.invert
+    viewport.getDisplaySetAppearance(getVolumeDisplaySetId(viewport))?.invert
   );
 }
 
@@ -338,12 +338,13 @@ function createStackImageIds(name = 'imageURI') {
 async function showStack(viewport, imageIds) {
   const displaySetId = `stack:${viewport.id}`;
 
-  utilities.genericViewportDisplaySetMetadataProvider.add(displaySetId, {
-    kind: 'planar',
+  cornerstone3D.displaySetRegistry.add(displaySetId, {
     imageIds,
-    initialImageIdIndex: 0,
   });
-  await viewport.setDisplaySets({ displaySetId });
+  await viewport.setDisplaySets({
+    displaySetId,
+    options: { initialImageIdIndex: 0 },
+  });
   await renderAndWait(viewport);
 }
 
@@ -373,6 +374,7 @@ describe('Direct next planar viewport events against the legacy viewports -- ', 
 
   beforeEach(function () {
     const testEnv = testUtils.setupTestEnvironment({
+      renderBackend: 'auto',
       renderingEngineId,
       toolGroupIds: ['default'],
       tools: [CrosshairsTool],
@@ -386,32 +388,39 @@ describe('Direct next planar viewport events against the legacy viewports -- ', 
       renderingEngineId,
       toolGroupIds: ['default'],
     });
-    utilities.genericViewportDisplaySetMetadataProvider.clear?.();
+    cornerstone3D.displaySetRegistry.clear?.();
   });
 
   describe('new data', () => {
-    it('fires VOLUME_VIEWPORT_NEW_VOLUME once when a volume is shown, as the legacy setVolumes', async function () {
+    it('fires DISPLAY_SETS_CHANGED once when a volume is shown, as the legacy setVolumes fired VOLUME_VIEWPORT_NEW_VOLUME, when getActors gives the actor of the volume', async function () {
       const volumeId = await createVolume();
       const viewport = createNextPlanarViewport(renderingEngine, {
         orientation: OrientationAxis.AXIAL,
       });
       const details = [];
 
-      viewport.element.addEventListener(
-        Events.VOLUME_VIEWPORT_NEW_VOLUME,
-        (evt) => details.push(evt.detail)
+      viewport.element.addEventListener(Events.DISPLAY_SETS_CHANGED, (evt) =>
+        details.push({ ...evt.detail, actors: viewport.getActors() })
       );
       await showVolume(viewport, volumeId, OrientationAxis.AXIAL);
       await frames();
 
-      const next = details.map(({ viewportId, volumeActors }) => ({
-        viewportId,
-        volumeIds: volumeActors.map((entry) => entry.referencedId),
-        actorClasses: volumeActors.map((entry) => entry.actor.getClassName()),
-      }));
+      const next = details.map(
+        ({ viewportId, displaySets, sourceChanged, actors }) => ({
+          viewportId,
+          displaySets,
+          sourceChanged,
+          volumeIds: actors.map((entry) => entry.referencedId),
+          actorClasses: actors.map((entry) => entry.actor.getClassName()),
+        })
+      );
 
       expect(next.length).toBe(1);
       expect(next[0].viewportId).toBe('next');
+      expect(next[0].displaySets).toEqual([
+        { displaySetId: getVolumeDisplaySetId(viewport), role: 'source' },
+      ]);
+      expect(next[0].sourceChanged).toBe(true);
       expect(next[0].volumeIds).toEqual([volumeId]);
       expect(next[0].actorClasses.length).toBe(1);
     });
@@ -451,21 +460,46 @@ describe('Direct next planar viewport events against the legacy viewports -- ', 
 
       const tool = toolGroup.getToolInstance(CrosshairsTool.toolName);
       let count = 0;
+      let centers = 0;
       const onNewVolume = tool._onNewVolume;
+      const computeToolCenter = tool._computeToolCenter;
 
       tool._onNewVolume = (evt) => {
         count++;
         onNewVolume(evt);
+      };
+      tool._computeToolCenter = (...args) => {
+        centers++;
+
+        return computeToolCenter(...args);
       };
 
       await showVolume(viewports[0], otherVolumeId, OrientationAxis.AXIAL);
       await frames();
 
       expect(count).toBe(LEGACY_CROSSHAIRS_NEW_VOLUME_CALLS);
+
+      const centersAfterNewVolume = centers;
+      const overlayDisplaySetId = 'overlay:next0';
+
+      cornerstone3D.displaySetRegistry.add(overlayDisplaySetId, {
+        imageIds: cache.getVolume(volumeId).imageIds,
+        volumeId,
+      });
+      await viewports[0].addDisplaySet(overlayDisplaySetId, {
+        role: 'overlay',
+        orientation: OrientationAxis.AXIAL,
+      });
+      viewports[0].removeDisplaySet(overlayDisplaySetId);
+      await frames();
+
+      expect(centersAfterNewVolume).toBeGreaterThan(0);
+      expect(count).toBe(LEGACY_CROSSHAIRS_NEW_VOLUME_CALLS + 2);
+      expect(centers).toBe(centersAfterNewVolume);
     });
   });
 
-  describe('VOI_MODIFIED', () => {
+  describe('DISPLAY_SET_APPEARANCE_CHANGED of the window', () => {
     it('lets the VOI synchroniser sync an invert from a direct next viewport, as from a legacy one', async function () {
       const volumeId = await createVolume();
       const [source, target] = [0, 1].map((index) =>
@@ -502,49 +536,38 @@ describe('Direct next planar viewport events against the legacy viewports -- ', 
       expect(invert).toBe(LEGACY_SYNCED_INVERT);
     });
 
-    it('fires in stack mode only when the range changes, on the GPU and on the CPU, as the legacy stack viewport on the GPU', async function () {
-      const series = await createSeries({ id: 'voiEventsStack' });
+    it('fires once for each change of the window and none for a window that is set again, in stack and volume mode, on the GPU and on the CPU', async function () {
+      const series = await createSeries({ id: 'voiEvents' });
       const counts = [];
 
-      for (const options of [{}, { renderBackend: 'cpu' }]) {
-        const viewport = createNextViewport(
-          renderingEngine,
-          `voiStack${counts.length}`
-        );
+      for (const show of [showSeriesStack, showSeriesVolume]) {
+        for (const options of [{}, { renderBackend: 'cpu' }]) {
+          const viewport = createNextViewport(
+            renderingEngine,
+            `voiEvents${counts.length}`
+          );
 
-        await showSeriesStack(viewport, series, 0, options);
-        counts.push(await countVOIEvents(viewport));
+          await show(viewport, series, 0, {
+            ...options,
+            ...(show === showSeriesVolume
+              ? { orientation: OrientationAxis.AXIAL }
+              : {}),
+          });
+          counts.push(await countVOIEvents(viewport));
+        }
       }
 
       expect(counts).toEqual([
-        LEGACY_STACK_VOI_EVENTS,
-        LEGACY_STACK_VOI_EVENTS,
-      ]);
-    });
-
-    it('fires in volume mode for each range that is set, also for the range on display, on the GPU and on the CPU, as the legacy volume viewport', async function () {
-      const series = await createSeries({ id: 'voiEventsVolume' });
-      const counts = [];
-
-      for (const options of [{}, { renderBackend: 'cpu' }]) {
-        const viewport = createNextViewport(
-          renderingEngine,
-          `voiVolume${counts.length}`
-        );
-
-        await showSeriesVolume(viewport, series, 0, options);
-        counts.push(await countVOIEvents(viewport));
-      }
-
-      expect(counts).toEqual([
-        LEGACY_VOLUME_VOI_EVENTS,
-        LEGACY_VOLUME_VOI_EVENTS,
+        APPEARANCE_VOI_EVENTS,
+        APPEARANCE_VOI_EVENTS,
+        APPEARANCE_VOI_EVENTS,
+        APPEARANCE_VOI_EVENTS,
       ]);
     });
   });
 
-  describe('CAMERA_MODIFIED for a slab', () => {
-    it('fires once when the slab of the presentation changes, as the legacy volume viewport did when its slab changed, and not for a window level', async function () {
+  describe('a slab', () => {
+    it('fires one DISPLAY_SET_APPEARANCE_CHANGED with the slab thickness when the slab changes, and no CAMERA_MODIFIED', async function () {
       const volumeId = await createVolume();
       const viewport = createNextPlanarViewport(renderingEngine, {
         orientation: OrientationAxis.AXIAL,
@@ -552,29 +575,30 @@ describe('Direct next planar viewport events against the legacy viewports -- ', 
 
       await showVolume(viewport, volumeId, OrientationAxis.AXIAL);
 
-      const details = [];
+      const cameraEvents = [];
+      const appearanceEvents = [];
 
       viewport.element.addEventListener(Events.CAMERA_MODIFIED, (evt) =>
-        details.push(evt.detail)
+        cameraEvents.push(evt.detail)
       );
-      viewport.setDisplaySetPresentation(getVolumeDisplaySetId(viewport), {
-        voiRange: { lower: 0, upper: 100 },
-      });
-
-      expect(details.length).toBe(0);
-
-      viewport.setDisplaySetPresentation(getVolumeDisplaySetId(viewport), {
+      viewport.element.addEventListener(
+        Events.DISPLAY_SET_APPEARANCE_CHANGED,
+        (evt) => appearanceEvents.push(evt.detail)
+      );
+      viewport.setDisplaySetAppearance(getVolumeDisplaySetId(viewport), {
         slabThickness: 10,
       });
 
-      expect(details.length).toBe(LEGACY_SLAB_CAMERA_EVENTS);
-      expect(details[0].viewportId).toBe(viewport.id);
-      expect(details[0].camera.focalPoint).toEqual(
-        details[0].previousCamera.focalPoint
-      );
-      expect(details[0].camera.viewPlaneNormal).toEqual(
-        details[0].previousCamera.viewPlaneNormal
-      );
+      expect(cameraEvents.length).toBe(0);
+      expect(
+        appearanceEvents.map(({ cause, changedKeys, overrides }) => ({
+          cause,
+          changedKeys,
+          slabThickness: overrides.slabThickness,
+        }))
+      ).toEqual([
+        { cause: 'edit', changedKeys: ['slabThickness'], slabThickness: 10 },
+      ]);
     });
 
     it('lets the slab thickness synchroniser sync a slab from a direct next viewport, as from a legacy one', async function () {
@@ -601,12 +625,12 @@ describe('Direct next planar viewport events against the legacy viewports -- ', 
         renderingEngineId: renderingEngine.id,
         viewportId: target.id,
       });
-      source.setDisplaySetPresentation(getVolumeDisplaySetId(source), {
+      source.setDisplaySetAppearance(getVolumeDisplaySetId(source), {
         slabThickness: 10,
       });
       await frames();
 
-      const slabThickness = target.getDisplaySetPresentation(
+      const slabThickness = target.getDisplaySetAppearance(
         getVolumeDisplaySetId(target)
       )?.slabThickness;
 
@@ -628,10 +652,10 @@ describe('Direct next planar viewport events against the legacy viewports -- ', 
 
       await showVolume(source, volumeId, OrientationAxis.AXIAL);
       [volumeId, secondVolumeId].forEach((id) => {
-        utilities.genericViewportDisplaySetMetadataProvider.add(
-          `volume:${target.id}:${id}`,
-          { imageIds: cache.getVolume(id).imageIds, volumeId: id }
-        );
+        cornerstone3D.displaySetRegistry.add(`volume:${target.id}:${id}`, {
+          imageIds: cache.getVolume(id).imageIds,
+          volumeId: id,
+        });
       });
       await target.setDisplaySets(
         ...[volumeId, secondVolumeId].map((id) => ({
@@ -652,7 +676,7 @@ describe('Direct next planar viewport events against the legacy viewports -- ', 
         renderingEngineId: renderingEngine.id,
         viewportId: target.id,
       });
-      source.setDisplaySetPresentation(getVolumeDisplaySetId(source), {
+      source.setDisplaySetAppearance(getVolumeDisplaySetId(source), {
         slabThickness: 10,
       });
       await frames();
@@ -661,7 +685,7 @@ describe('Direct next planar viewport events against the legacy viewports -- ', 
         .getDisplaySets()
         .filter(
           ({ displaySetId }) =>
-            target.getDisplaySetPresentation(displaySetId)?.slabThickness === 10
+            target.getDisplaySetAppearance(displaySetId)?.slabThickness === 10
         ).length;
 
       csTools3d.SynchronizerManager.destroySynchronizer('slab:fusion');
@@ -703,12 +727,13 @@ describe('Direct next planar viewport events against the legacy viewports -- ', 
           cameraEvents.push(1)
         );
 
-        utilities.genericViewportDisplaySetMetadataProvider.add('stack', {
-          kind: 'planar',
+        cornerstone3D.displaySetRegistry.add('stack', {
           imageIds,
-          initialImageIdIndex: 0,
         });
-        await viewport.setDisplaySets({ displaySetId: 'stack' });
+        await viewport.setDisplaySets({
+          displaySetId: 'stack',
+          options: { initialImageIdIndex: 0 },
+        });
         await renderAndWait(viewport);
         await frames();
         cameraEvents.splice(0);
@@ -752,7 +777,7 @@ describe('Direct next planar viewport events against the legacy viewports -- ', 
       const atMount = getImageCornersOnCanvas(viewport);
 
       viewport.setViewState(
-        cornerstone3D.viewportProjection.withPresentation(viewport, {
+        cornerstone3D.viewportProjection.withFraming(viewport, {
           zoom: 3,
           pan: [20, 10],
         })
@@ -769,7 +794,7 @@ describe('Direct next planar viewport events against the legacy viewports -- ', 
       };
     }
 
-    it('leaves the options to the application on a direct next viewport', async function () {
+    it('takes the display area of the options into the view state and leaves the aspect ratio to the application on a direct next viewport', async function () {
       const viewport = enableViewport(renderingEngine, {
         viewportId: 'next',
         type: ViewportType.PLANAR,
@@ -780,25 +805,41 @@ describe('Direct next planar viewport events against the legacy viewports -- ', 
       await showStack(viewport, createStackImageIds('nextURI'));
 
       expect(viewport.getViewState().scale).toEqual([1, 1]);
-      expect(viewport.getViewState().displayArea).toBeUndefined();
+      expect(viewport.getViewState().displayArea).toEqual(
+        DISPLAY_AREA_OPTIONS.displayArea
+      );
     });
 
-    it('shows the display area of the options with setDisplayArea at the mount and after a reset, as the legacy stack viewport after a reset', async function () {
+    it('shows the display area of the options at the mount and, with storeAsInitialCamera, after a reset, as the legacy stack viewport after a reset', async function () {
       const corners = await readCornersWithOptions(
         renderingEngine,
-        DISPLAY_AREA_OPTIONS,
-        (viewport) =>
-          viewport.setDisplayArea(viewport.defaultOptions.displayArea)
+        {
+          displayArea: {
+            ...DISPLAY_AREA_OPTIONS.displayArea,
+            storeAsInitialCamera: true,
+          },
+        },
+        () => undefined
       );
 
-      expectCornersClose(corners.plain, LEGACY_DISPLAY_AREA_CORNERS.atMount);
-      expectCornersClose(
-        corners.atMount,
-        LEGACY_DISPLAY_AREA_CORNERS.afterReset
-      );
+      expectCornersClose(corners.plain, LEGACY_DISPLAY_AREA_CORNERS.afterReset);
       expectCornersClose(
         corners.afterReset,
         LEGACY_DISPLAY_AREA_CORNERS.afterReset
+      );
+    });
+
+    it('shows the fit after a reset when the display area of the options has no storeAsInitialCamera', async function () {
+      const corners = await readCornersWithOptions(
+        renderingEngine,
+        DISPLAY_AREA_OPTIONS,
+        () => undefined
+      );
+
+      expectCornersClose(corners.plain, LEGACY_DISPLAY_AREA_CORNERS.afterReset);
+      expectCornersClose(
+        corners.afterReset,
+        LEGACY_DISPLAY_AREA_CORNERS.atMount
       );
     });
 
@@ -1006,7 +1047,8 @@ describe('Direct next planar viewport events against the legacy viewports -- ', 
         {
           viewportId: 'next',
           renderingEngineId,
-          imageIdIndex: 3,
+          displaySetId: viewport.getSourceDisplaySetId(),
+          sliceIndex: 3,
           numberOfSlices: series.size.slices,
           imageId: series.imageIds[3],
           image: jasmine.objectContaining({ imageId: series.imageIds[3] }),
@@ -1048,7 +1090,8 @@ describe('Direct next planar viewport events against the legacy viewports -- ', 
         {
           viewportId: 'next',
           renderingEngineId,
-          imageIdIndex: indexBefore + 1,
+          displaySetId: viewport.getSourceDisplaySetId(),
+          sliceIndex: indexBefore + 1,
           numberOfSlices: series.size.slices,
           imageId: viewport.getCurrentImageId(),
           image: undefined,
@@ -1087,9 +1130,9 @@ describe('Direct next planar viewport events against the legacy viewports -- ', 
       return detailsOf(events, name)[before];
     }
 
-    for (const [path, options, renderMode] of [
-      ['on the GPU', {}, 'vtkImage'],
-      ['on the CPU', { renderBackend: 'cpu' }, 'cpuImage'],
+    for (const [path, options, drawPath] of [
+      ['on the GPU', {}, 'frame-gpu'],
+      ['on the CPU', { renderBackend: 'cpu' }, 'frame-cpu'],
     ]) {
       it(`names the image on display in NEW_IMAGE in stack mode ${path}`, async function () {
         const series = await createSeries();
@@ -1101,20 +1144,22 @@ describe('Direct next planar viewport events against the legacy viewports -- ', 
         const detail = await scrollOneSlice(viewport, events);
 
         expect(viewport.getCurrentMode()).toBe('stack');
-        expect(viewport.getRenderPlan()[0].renderMode).toBe(renderMode);
+        expect(drawPathOf(viewport)).toBe(drawPath);
         expect(detail.imageId).toBe(series.imageIds[3]);
         expect(detail.imageId).toBe(viewport.getCurrentImageId());
         expect(detail.image.imageId).toBe(series.imageIds[3]);
-        expect(detail.imageIdIndex).toBe(viewport.getCurrentImageIdIndex());
+        expect(detail.displaySetId).toBe(viewport.getSourceDisplaySetId());
+        expect(detail.sliceIndex).toBe(viewport.getSliceIndex());
+        expect(detail.imageIdIndex).toBeUndefined();
         expect(detail.numberOfSlices).toBe(viewport.getNumberOfSlices());
         expect(detailsOf(events, 'CORNERSTONE_STACK_NEW_IMAGE')).toEqual([]);
       });
     }
 
-    for (const [path, options, renderMode] of [
-      ['on the sampled slice path', {}, 'vtkSampledSlice'],
-      ['on the volume slice path', { sliceFirst: false }, 'vtkVolumeSlice'],
-      ['on the CPU', { renderBackend: 'cpu' }, 'cpuVolume'],
+    for (const [path, options, drawPath] of [
+      ['on the sampled slice path', {}, 'cpu-gpu'],
+      ['on the volume slice path', { textureMode: '3d' }, 'gpuVolume-gpu'],
+      ['on the CPU', { renderBackend: 'cpu' }, 'cpu-cpu'],
     ]) {
       it(`names the image on display in NEW_IMAGE in volume mode ${path}, at the mount and after a scroll, where the slice index runs against the order of the images`, async function () {
         const series = await createSeries();
@@ -1122,35 +1167,40 @@ describe('Direct next planar viewport events against the legacy viewports -- ', 
         const events = recordSliceEvents(viewport.element);
         const displaySetId = 'volume:next';
 
-        utilities.genericViewportDisplaySetMetadataProvider.add(displaySetId, {
+        cornerstone3D.displaySetRegistry.add(displaySetId, {
           imageIds: series.imageIds,
           volumeId: series.volumeId,
         });
         await viewport.setDisplaySets({
           displaySetId,
-          options: { orientation: OrientationAxis.ACQUISITION, ...options },
+          options: {
+            orientation: OrientationAxis.AXIAL,
+            ...options,
+          },
         });
         await renderAndWait(viewport);
 
         const mountDetails = detailsOf(events, Events.NEW_IMAGE);
 
         expect(viewport.getCurrentMode()).toBe('volume');
-        expect(viewport.getRenderPlan()[0].renderMode).toBe(renderMode);
+        expect(drawPathOf(viewport)).toBe(drawPath);
         expect(mountDetails.length).toBeGreaterThan(0);
         mountDetails.forEach((mountDetail) => {
           expect(mountDetail.imageId).toBe(viewport.getCurrentImageId());
         });
-        expect(mountDetails.at(-1).imageIdIndex).toBe(
-          viewport.getCurrentImageIdIndex()
-        );
+        expect(mountDetails.at(-1).sliceIndex).toBe(viewport.getSliceIndex());
+        mountDetails.forEach((mountDetail) => {
+          expect(mountDetail.displaySetId).toBe(displaySetId);
+        });
 
         const detail = await scrollOneSlice(viewport, events);
 
         expect(series.imageIds).toContain(detail.imageId);
         expect(detail.imageId).toBe(viewport.getCurrentImageId());
-        expect(detail.imageIdIndex).toBe(viewport.getCurrentImageIdIndex());
+        expect(detail.displaySetId).toBe(displaySetId);
+        expect(detail.sliceIndex).toBe(viewport.getSliceIndex());
         expect(series.imageIds.indexOf(detail.imageId)).toBe(
-          series.size.slices - 1 - detail.imageIdIndex
+          series.size.slices - 1 - detail.sliceIndex
         );
         expect(detail.numberOfSlices).toBe(viewport.getNumberOfSlices());
         expect(detail.image).toBeUndefined();
@@ -1174,9 +1224,33 @@ describe('Direct next planar viewport events against the legacy viewports -- ', 
       expect(viewport.getCurrentImageId()).toBeUndefined();
       expect(detail.imageId).toBeUndefined();
       expect(detail.image).toBeUndefined();
-      expect(detail.imageIdIndex).toBe(viewport.getCurrentImageIdIndex());
+      expect(detail.displaySetId).toBe(viewport.getSourceDisplaySetId());
+      expect(detail.sliceIndex).toBe(viewport.getSliceIndex());
       expect(detail.numberOfSlices).toBe(viewport.getNumberOfSlices());
       expect(detail.numberOfSlices).toBeGreaterThan(series.size.slices);
+    });
+
+    it('gives the display set and the slice index of the view in NEW_IMAGE on an oblique plane, with no image id', async function () {
+      const series = await createSeries();
+      const viewport = createNextViewport(renderingEngine, 'next');
+
+      await showSeriesVolume(viewport, series, 2, {
+        orientation: {
+          viewPlaneNormal: [Math.SQRT1_2, 0, Math.SQRT1_2],
+          viewUp: [0, -1, 0],
+        },
+      });
+
+      const events = recordSliceEvents(viewport.element);
+      const detail = await scrollOneSlice(viewport, events);
+
+      expect(viewport.getCurrentMode()).toBe('volume');
+      expect(utilities.isInAcquisitionPlane(viewport)).toBe(false);
+      expect(detail.imageId).toBeUndefined();
+      expect(detail.displaySetId).toBe(viewport.getSourceDisplaySetId());
+      expect(detail.sliceIndex).toBe(viewport.getSliceIndex());
+      expect(detail.numberOfSlices).toBe(viewport.getNumberOfSlices());
+      expect(detail.imageIdIndex).toBeUndefined();
     });
   });
 

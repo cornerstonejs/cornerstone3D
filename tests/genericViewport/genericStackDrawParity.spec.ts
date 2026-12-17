@@ -286,10 +286,10 @@ const VIEW_CASES: StackCase[] = [
 
 type TestViewport = {
   getImageIds: () => string[];
-  getRenderPlan: () => Array<{ draw: string; renderMode: string }>;
+  getRenderPlan: () => Array<{ draw: string; reslice: string }>;
   setDisplaySets: (...entries: unknown[]) => Promise<void>;
-  setDisplaySetPresentation: (
-    dataId: string,
+  setDisplaySetAppearance: (
+    displaySetId: string,
     props: Record<string, unknown>
   ) => void;
   setZoom: (zoom: number) => void;
@@ -365,9 +365,9 @@ type TestWindow = typeof window & {
           getScalarData: () => ArrayLike<number>;
         };
       };
-      genericViewportDisplaySetMetadataProvider: {
-        add: (id: string, value: Record<string, unknown>) => void;
-      };
+    };
+    displaySetRegistry: {
+      add: (id: string, value: Record<string, unknown>) => void;
     };
     Enums: { ViewportType: Record<string, string> };
   };
@@ -681,19 +681,15 @@ async function openExample(page: Page): Promise<string> {
           const overlayId = `${id}:overlay`;
           const entries: unknown[] = [{ displaySetId: sourceId, options: {} }];
 
-          cs.utilities.genericViewportDisplaySetMetadataProvider.add(sourceId, {
+          cs.displaySetRegistry.add(sourceId, {
             imageIds: [imageIdOf(stackCase.image)],
-            kind: 'planar',
-            initialImageIdIndex: 0,
           });
 
           if (stackCase.overlay) {
-            cs.utilities.genericViewportDisplaySetMetadataProvider.add(
+            cs.displaySetRegistry.add(
               overlayId,
               {
                 imageIds: [imageIdOf(stackCase.overlay.image)],
-                kind: 'planar',
-                initialImageIdIndex: 0,
               }
             );
             entries.push({
@@ -705,14 +701,14 @@ async function openExample(page: Page): Promise<string> {
           await viewport.setDisplaySets(...entries);
 
           if (stackCase.presentation) {
-            viewport.setDisplaySetPresentation(
+            viewport.setDisplaySetAppearance(
               sourceId,
               stackCase.presentation
             );
           }
 
           if (stackCase.overlay?.presentation) {
-            viewport.setDisplaySetPresentation(
+            viewport.setDisplaySetAppearance(
               overlayId,
               stackCase.overlay.presentation
             );
@@ -750,7 +746,10 @@ async function openExample(page: Page): Promise<string> {
             () =>
               mounted.viewport
                 .getRenderPlan()
-                .every((layer: { draw: string }) => layer.draw === backend),
+                .every(
+                  (layer: { draw: string }) =>
+                    layer.draw === (backend === 'cpu' ? 'canvas' : 'webgl')
+                ),
             30000
           );
           mounted.viewport.render();
@@ -841,8 +840,8 @@ async function openExample(page: Page): Promise<string> {
 }
 
 /**
- * Draws the image of a case with the GPU draw step (`vtkImage`) and with the
- * CPU draw step (`cpuImage`) and checks that the CPU picture follows the GPU
+ * Draws the image of a case with the GPU draw step (`vtkFrame`) and with the
+ * CPU draw step (`canvasFrame`) and checks that the CPU picture follows the GPU
  * picture within the tolerance of the case, away from the outline of the
  * image.
  */
@@ -944,7 +943,7 @@ function describeCases(title: string, cases: StackCase[]): void {
   });
 }
 
-test.describe('Stack draw parity: cpuImage draws the picture of vtkImage', () => {
+test.describe('Stack draw parity: canvasFrame draws the picture of vtkFrame', () => {
   test.describe.configure({ mode: 'parallel' });
   test.setTimeout(300000);
 

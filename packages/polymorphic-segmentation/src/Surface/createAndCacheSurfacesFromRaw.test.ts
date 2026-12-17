@@ -38,6 +38,8 @@ const mockAnnotations = {
   },
 };
 
+let mockSharedColor: number[];
+
 /** The raw surface that each conversion gives. */
 const mockRawSurface = { points: [0, 0, 0], polys: [1, 0] };
 
@@ -53,6 +55,7 @@ jest.mock('@cornerstonejs/core', () => ({
   geometryLoader: { createAndCacheGeometry: jest.fn() },
   Enums: { GeometryType: { SURFACE: 'Surface' } },
   utilities: {
+    uuidv4: () => 'new-geometry',
     getImagesFrameOfReferenceUID: (imageIds) =>
       `madeUpFrameOf:${imageIds.join(',')}`,
     logger: {
@@ -62,12 +65,15 @@ jest.mock('@cornerstonejs/core', () => ({
 }));
 jest.mock('@cornerstonejs/tools', () => ({
   utilities: {
+    captureRevision: () => () => true,
     segmentation: { getUniqueSegmentIndices: () => [1] },
   },
   segmentation: {
-    state: { getSegmentation: () => mockSegmentation },
-    config: { color: { getSegmentIndexColor: () => [10, 20, 30, 255] } },
+    state: {
+      getSegmentation: () => mockSegmentation,
+    },
   },
+  display: { defaultSegmentColor: () => [0, 0, 0, 255] },
   annotation: {
     state: { getAnnotation: (annotationUID) => mockAnnotations[annotationUID] },
   },
@@ -111,7 +117,11 @@ async function frameOfReferenceOfConvertedSurface(
   representationData,
   source = Object.keys(representationData)[0]
 ) {
-  mockSegmentation = { segmentationId: 'seg', representationData };
+  mockSegmentation = {
+    segmentationId: 'seg',
+    representationData,
+    segments: { 1: { color: mockSharedColor } },
+  };
 
   await createAndCacheSurfacesFromRaw(
     'seg',
@@ -134,6 +144,17 @@ function contoursAndLabelmap() {
 describe('createAndCacheSurfacesFromRaw', () => {
   beforeEach(() => {
     (geometryLoader.createAndCacheGeometry as jest.Mock).mockClear();
+    mockSharedColor = [10, 20, 30, 255];
+  });
+
+  it('caches the stored segment color independently of the viewport used for conversion', async () => {
+    await frameOfReferenceOfConvertedSurface({
+      Contour: { annotationUIDsMap: new Map([[1, new Set(['contour'])]]) },
+    });
+    expect(
+      (geometryLoader.createAndCacheGeometry as jest.Mock).mock.calls[0][1]
+        .geometryData.color
+    ).toEqual([10, 20, 30]);
   });
 
   it('gives the surface of a volume labelmap the frame of reference of the labelmap volume', async () => {

@@ -35,11 +35,11 @@ async function showFusion(viewport) {
   pt.imageIds.forEach((imageId) => {
     cache.getImage(imageId).maxPixelValue = PT_MAX_PIXEL_VALUE;
   });
-  utilities.genericViewportDisplaySetMetadataProvider.add(CT_DISPLAY_SET_ID, {
+  cornerstone3D.displaySetRegistry.add(CT_DISPLAY_SET_ID, {
     imageIds: ct.imageIds,
     volumeId: ct.volumeId,
   });
-  utilities.genericViewportDisplaySetMetadataProvider.add(PT_DISPLAY_SET_ID, {
+  cornerstone3D.displaySetRegistry.add(PT_DISPLAY_SET_ID, {
     imageIds: pt.imageIds,
     volumeId: pt.volumeId,
   });
@@ -50,9 +50,13 @@ async function showFusion(viewport) {
     },
     {
       displaySetId: PT_DISPLAY_SET_ID,
-      options: { orientation: OrientationAxis.ACQUISITION, role: 'overlay' },
+      options: {
+        orientation: OrientationAxis.ACQUISITION,
+        role: 'overlay',
+      },
     }
   );
+  await viewport.ensureVolume();
   await renderAndWait(viewport);
   await viewport.setImageIdIndex(2);
   await renderAndWait(viewport);
@@ -113,7 +117,7 @@ describe('The colorbar of an overlay of a fusion on a direct next planar viewpor
       renderingEngineId,
       toolGroupIds: ['default'],
     });
-    utilities.genericViewportDisplaySetMetadataProvider.clear();
+    cornerstone3D.displaySetRegistry.clear();
   });
 
   /** Adds a colorbar that the test removes after it. */
@@ -133,16 +137,16 @@ describe('The colorbar of an overlay of a fusion on a direct next planar viewpor
       const viewport = createNextViewport(renderingEngine, 'colorbarFusion');
       const { pt } = await showFusion(viewport);
       const ctWindow =
-        viewport.getDisplaySetPresentation(CT_DISPLAY_SET_ID)?.voiRange;
+        viewport.getDisplaySetAppearance(CT_DISPLAY_SET_ID)?.voiRange;
       const colorbar = colorbarOf(viewport, idOf(pt));
 
       colorbar.voiRange = { lower: 10, upper: 90 };
 
       expect(
-        viewport.getDisplaySetPresentation(PT_DISPLAY_SET_ID).voiRange
+        viewport.getDisplaySetAppearance(PT_DISPLAY_SET_ID).voiRange
       ).toEqual({ lower: 10, upper: 90 });
       expect(
-        viewport.getDisplaySetPresentation(CT_DISPLAY_SET_ID)?.voiRange
+        viewport.getDisplaySetAppearance(CT_DISPLAY_SET_ID)?.voiRange
       ).toEqual(ctWindow);
     });
 
@@ -151,19 +155,19 @@ describe('The colorbar of an overlay of a fusion on a direct next planar viewpor
       const { pt } = await showFusion(viewport);
       const colorbar = colorbarOf(viewport, idOf(pt));
 
-      viewport.setDisplaySetPresentation(PT_DISPLAY_SET_ID, {
+      viewport.setDisplaySetAppearance(PT_DISPLAY_SET_ID, {
         voiRange: { lower: 20, upper: 80 },
       });
 
       expect(colorbar.voiRange).toEqual({ lower: 20, upper: 80 });
 
-      viewport.setDisplaySetPresentation(CT_DISPLAY_SET_ID, {
+      viewport.setDisplaySetAppearance(CT_DISPLAY_SET_ID, {
         voiRange: { lower: 30, upper: 70 },
       });
 
       expect(colorbar.voiRange).toEqual({ lower: 20, upper: 80 });
 
-      viewport.setDisplaySetPresentation(PT_DISPLAY_SET_ID, {
+      viewport.setDisplaySetAppearance(PT_DISPLAY_SET_ID, {
         colormap: { name: 'hsv' },
       });
 

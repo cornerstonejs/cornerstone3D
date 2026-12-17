@@ -42,7 +42,7 @@ describe('What a caller uses in place of cut planar members, in stack mode and i
 
   afterEach(function () {
     testUtils.cleanupTestEnvironment({ renderingEngineId });
-    utilities.genericViewportDisplaySetMetadataProvider.clear?.();
+    cornerstone3D.displaySetRegistry.clear?.();
   });
 
   describe('cache.getImage(viewport.getCurrentImageId()), in place of getCornerstoneImage', () => {
@@ -96,11 +96,11 @@ describe('What a caller uses in place of cut planar members, in stack mode and i
         cache.getImage(stack.getCurrentImageId())
       );
       expect(details.stack.imageId).toBe(stack.getCurrentImageId());
-      expect(details.stack.imageIdIndex).toBe(stack.getCurrentImageIdIndex());
+      expect(details.stack.sliceIndex).toBe(stack.getSliceIndex());
       expect(details.stack.numberOfSlices).toBe(stack.getNumberOfSlices());
       expect(details.volume.image).toBeUndefined();
       expect(details.volume.imageId).toBe(volume.getCurrentImageId());
-      expect(details.volume.imageIdIndex).toBe(volume.getCurrentImageIdIndex());
+      expect(details.volume.sliceIndex).toBe(volume.getSliceIndex());
       expect(details.volume.numberOfSlices).toBe(volume.getNumberOfSlices());
     });
   });
@@ -153,13 +153,15 @@ describe('What a caller uses in place of cut planar members, in stack mode and i
       const overlay = await createSeries({ id: 'uriOverlay' });
       const fused = createNextViewport(renderingEngine, 'fused');
       const empty = createNextViewport(renderingEngine, 'emptyURI');
-      const options = { orientation: OrientationAxis.ACQUISITION };
+      const options = {
+        orientation: OrientationAxis.ACQUISITION,
+      };
 
       [
         ['uri:source', source],
         ['uri:overlay', overlay],
       ].forEach(([displaySetId, series]) =>
-        utilities.genericViewportDisplaySetMetadataProvider.add(displaySetId, {
+        cornerstone3D.displaySetRegistry.add(displaySetId, {
           imageIds: series.imageIds,
           volumeId: series.volumeId,
         })
@@ -168,6 +170,7 @@ describe('What a caller uses in place of cut planar members, in stack mode and i
         { displaySetId: 'uri:source', options },
         { displaySetId: 'uri:overlay', options }
       );
+      await fused.ensureVolume();
       await renderAndWait(fused);
 
       expect(fused.getCurrentMode()).toBe('volume');

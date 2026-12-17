@@ -4,7 +4,7 @@ import {
   Enums,
   volumeLoader,
   getRenderingEngine,
-  utilities,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   initDemo,
@@ -185,7 +185,9 @@ async function createVolumeFromTimeData(dataInTime) {
   imageData.modified();
 
   // Set computed volume to second viewport
-  await viewport2.setDisplaySets({ displaySetId: computedDisplaySetId });
+  await viewport2.setDisplaySets({
+    displaySetId: computedDisplaySetId,
+  });
 
   viewport2.render();
 }
@@ -284,19 +286,14 @@ async function run() {
   addDimensionGroupSlider(volume);
 
   // Set the volume on the viewport
-  utilities.genericViewportDisplaySetMetadataProvider.add(displaySetId, {
-    kind: 'planar',
+  displaySetRegistry.add(displaySetId, {
     imageIds,
     volumeId,
   });
-  utilities.genericViewportDisplaySetMetadataProvider.add(
-    computedDisplaySetId,
-    {
-      kind: 'planar',
-      imageIds: computedVolume.imageIds,
-      volumeId: computedVolumeId,
-    }
-  );
+  displaySetRegistry.add(computedDisplaySetId, {
+    imageIds: computedVolume.imageIds,
+    volumeId: computedVolumeId,
+  });
 
   await viewport.setDisplaySets({ displaySetId });
 

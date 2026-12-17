@@ -162,7 +162,7 @@ describe('Images over a direct next video viewport -- ', () => {
 
     expect(next.getActors()).toEqual([]);
 
-    next.addImages([{ imageId: image.imageId, dataId: 'blockOverlay' }]);
+    next.addImages([{ imageId: image.imageId, displaySetId: 'blockOverlay' }]);
 
     const actors = next.getActors();
 
@@ -170,12 +170,11 @@ describe('Images over a direct next video viewport -- ', () => {
     expect(actors[0]).toEqual(
       jasmine.objectContaining({
         uid: 'blockOverlay',
+        displaySetId: 'blockOverlay',
         referencedId: image.imageId,
       })
     );
-    expect(actors[0].actorMapper.renderMode).toBe(
-      cornerstone3D.ActorRenderMode.CPU_IMAGE
-    );
+    expect(actors[0].actor.isA('CanvasActor')).toBe(true);
 
     colorActor(actors[0].actor);
     next.render();
@@ -192,7 +191,7 @@ describe('Images over a direct next video viewport -- ', () => {
 
     expectOverlay(next, { inside: INSIDE, outside: OUTSIDE });
 
-    next.removeData('blockOverlay');
+    next.removeDisplaySet('blockOverlay');
     await animationFrames(3);
 
     expect(next.getActors()).toEqual([]);

@@ -4,7 +4,7 @@ import { getUseGenericViewport, setUseCPURendering } from '@cornerstonejs/core';
 
 cornerstone.setRenderBackend('cpu');
 cornerstone.init({
-  rendering: { useCPURendering: true, planar: { sliceFirst: false } },
+  rendering: { useCPURendering: true, planar: { textureMode: '3d' } },
 });
 
 export function Toggle() {

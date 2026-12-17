@@ -1,42 +1,87 @@
 import { cache, ImageVolume, utilities } from '@cornerstonejs/core';
 import type { Types } from '@cornerstonejs/core';
 import type { LabelmapLayer } from '../../../types/LabelmapTypes';
-import { forEachLabelmapImageReference } from './labelmapImageIdMapping';
+import { framesByVolume, splitLabelmapFrames } from './labelmapFrames';
 
 const {
   VoxelManager,
   deepClone,
   generateVolumePropsFromImageIds,
   sortImageIdsAndGetSpacing,
-  splitImageIdsBy4DTags,
 } = utilities;
 
-interface DynamicLabelmap {
+type Groups = {
   imageIdGroups: string[][];
   referencedImageIdGroups: string[][];
   groupIndexByReferencedImageId: Map<string, number>;
-  groupIndex: number;
-  setGroupIndex: (groupIndex: number) => void;
-  groupVoxelManagers: Types.IVoxelManager<number>[];
+};
+
+/**
+ * An image-backed volume with storage for every phase. Core uses the same
+ * per-pane texture and sample paths for this overlay and its source images.
+ * Only the shared playback cursor changes imageIds on the cached volume.
+ */
+class DynamicLabelmap extends ImageVolume {
+  private groupIndex: number;
+  constructor(
+    props: ConstructorParameters<typeof ImageVolume>[0],
+    readonly groups: Groups
+  ) {
+    super(props);
+    this.groupIndex = groups.imageIdGroups.findIndex(Boolean);
+    this.numDimensionGroups = groups.imageIdGroups.length;
+  }
+
+  get dimensionGroupNumber() {
+    return this.groupIndex + 1;
+  }
+
+  set dimensionGroupNumber(group: number) {
+    const imageIds = this.getDimensionGroupImageIds(group);
+    if (!imageIds.length || this.dimensionGroupNumber === group) return;
+    this.groupIndex = group - 1;
+    (
+      this.voxelManager as unknown as {
+        setDimensionGroupNumber(n: number): void;
+      }
+    ).setDimensionGroupNumber(group);
+    this.imageIds = imageIds;
+    this.referencedImageIds =
+      this.groups.referencedImageIdGroups[this.groupIndex];
+    this.invalidate();
+  }
+
+  scroll(delta: number) {
+    const groups = this.groups.imageIdGroups.flatMap((_, i) => i + 1);
+    const count = groups.length;
+    const index = groups.indexOf(this.dimensionGroupNumber);
+    this.dimensionGroupNumber =
+      groups[(((index + delta) % count) + count) % count];
+  }
+
+  getCurrentDimensionGroupImageIds() {
+    return this.imageIds;
+  }
+  getDimensionGroupImageIds(group: number) {
+    return this.groups.imageIdGroups[group - 1] ?? [];
+  }
 }
 
-const dynamicLabelmaps = new WeakMap<Types.IImageVolume, DynamicLabelmap>();
-const timePointByVoxelManager = new WeakMap<object, number>();
+const dimensionGroupByVoxelManager = new WeakMap<object, number>();
 const volumeIdBySegmentationId = new Map<string, string>();
 
 /**
  * Creates one labelmap volume for a labelmap whose referenced images are the
- * time points of a 4D series, for example a dynamic PET or a cardiac cine.
+ * dimension groups of a 4D series, for example a dynamic PET or a cardiac cine.
  *
- * The volume has one slice for each position, like one time point of the
- * image volume. Internally it holds the labelmap images of every time point,
+ * The volume has one slice for each position, like one dimension group of the
+ * image volume. Internally it holds the labelmap images of every dimension group,
  * and its voxel manager, `imageIds` and `referencedImageIds` give the images
- * of one time point. `syncDynamicLabelmapVolume` selects the time point that
+ * of one dimension group. `syncDynamicLabelmapVolume` selects the dimension group that
  * a dynamic image volume shows. The labelmap images keep their own storage,
  * so an RLE labelmap stays RLE.
  *
- * The volume does not report `isDynamicVolume()`. A render and an edit use the
- * normal path of a volume, which updates only the modified slices.
+ * The group on each viewport selects its image IDs and voxel manager.
  *
  * @returns the cached volume, or undefined when the referenced images are not
  *     a 4D series, or when a referenced image has no labelmap image
@@ -45,55 +90,25 @@ function createDynamicLabelmapVolume(
   volumeId: string,
   layer: LabelmapLayer
 ): Types.IImageVolume | undefined {
-  const imageIdByReferencedImageId = new Map<string, string>();
-
-  forEachLabelmapImageReference(layer, (referencedImageId, imageId) => {
-    imageIdByReferencedImageId.set(referencedImageId, imageId);
-  });
-
-  const { imageIdGroups: unsortedReferencedGroups } = splitImageIdsBy4DTags([
-    ...imageIdByReferencedImageId.keys(),
-  ]);
-
-  if (unsortedReferencedGroups.length < 2) {
-    return;
-  }
-
-  const groupSize = unsortedReferencedGroups[0].length;
-  if (
-    unsortedReferencedGroups.some(
-      (group) =>
-        group.length !== groupSize ||
-        group.some((id) => !imageIdByReferencedImageId.has(id))
-    )
-  ) {
-    utilities.logger.toolsLog
-      .getLogger('dynamicLabelmapVolume')
-      .warn(
-        `Labelmap ${layer.labelmapId}: the 4D split does not match the labelmap images; using a static volume`
-      );
-    return;
-  }
+  const split = splitLabelmapFrames(layer);
+  if (!split) return;
+  const { imageIdByReferencedImageId, unsortedReferencedGroups } = split;
 
   const referencedImageIdByImageId = new Map<string, string>();
   imageIdByReferencedImageId.forEach((imageId, referencedImageId) =>
     referencedImageIdByImageId.set(imageId, referencedImageId)
   );
 
-  const firstGroup = unsortedReferencedGroups[0].map((referencedImageId) =>
-    imageIdByReferencedImageId.get(referencedImageId)
+  // Validate each phase independently. Checking the flattened image list
+  // would mistake repeated slice positions in different phases for gaps.
+  const groups = unsortedReferencedGroups.map((references) =>
+    references.map((id) => imageIdByReferencedImageId.get(id))
   );
-  const volumeProps = generateVolumePropsFromImageIds(firstGroup, volumeId);
-  const scanAxisNormal = volumeProps.direction.slice(6, 9) as Types.Point3;
-
-  const imageIdGroups = unsortedReferencedGroups.map(
-    (referencedImageIds) =>
-      sortImageIdsAndGetSpacing(
-        referencedImageIds.map((referencedImageId) =>
-          imageIdByReferencedImageId.get(referencedImageId)
-        ),
-        scanAxisNormal
-      ).sortedImageIds
+  if (!groups.every(utilities.isRegularVolumeGrid)) return;
+  const first = groups.findIndex(Boolean);
+  const volumeProps = generateVolumePropsFromImageIds(groups[first], volumeId);
+  const imageIdGroups = groups.map(
+    (ids) => sortImageIdsAndGetSpacing(ids).sortedImageIds
   );
   const referencedImageIdGroups = imageIdGroups.map((imageIds) =>
     imageIds.map((imageId) => referencedImageIdByImageId.get(imageId))
@@ -108,43 +123,31 @@ function createDynamicLabelmapVolume(
 
   const voxelManager = VoxelManager.createScalarDynamicVolumeVoxelManager({
     imageIdGroups,
+    dimensionGroupNumber: first + 1,
     dimensions: volumeProps.dimensions,
     numberOfComponents: 1,
     id: volumeId,
   });
 
-  const volume = new ImageVolume({
-    volumeId,
-    dataType: volumeProps.dataType,
-    metadata: deepClone(volumeProps.metadata),
-    dimensions: volumeProps.dimensions,
-    spacing: volumeProps.spacing,
-    origin: volumeProps.origin,
-    direction: volumeProps.direction,
-    imageIds: imageIdGroups[0],
-    referencedImageIds: referencedImageIdGroups[0],
-    voxelManager,
-  }) as Types.IImageVolume;
-
-  const dynamicLabelmap: DynamicLabelmap = {
-    imageIdGroups,
-    referencedImageIdGroups,
-    groupIndexByReferencedImageId,
-    groupIndex: 0,
-    setGroupIndex: (groupIndex: number) => {
-      // @ts-expect-error the dynamic voxel manager adds this method
-      voxelManager.setDimensionGroupNumber(groupIndex + 1);
-      volume.imageIds = imageIdGroups[groupIndex];
-      volume.referencedImageIds = referencedImageIdGroups[groupIndex];
-      dynamicLabelmap.groupIndex = groupIndex;
+  const volume = new DynamicLabelmap(
+    {
+      volumeId,
+      dataType: volumeProps.dataType,
+      metadata: deepClone(volumeProps.metadata),
+      dimensions: volumeProps.dimensions,
+      spacing: volumeProps.spacing,
+      origin: volumeProps.origin,
+      direction: volumeProps.direction,
+      imageIds: imageIdGroups[first],
+      referencedImageIds: referencedImageIdGroups[first],
+      voxelManager,
     },
-    groupVoxelManagers: [],
-  };
-
-  dynamicLabelmaps.set(volume, dynamicLabelmap);
+    { imageIdGroups, referencedImageIdGroups, groupIndexByReferencedImageId }
+  );
+  framesByVolume.set(volume, referencedImageIdGroups);
   cache.putVolumeSync(volumeId, volume);
 
-  // Start on the time point that a cached image volume already shows.
+  // Start on the dimension group that a cached image volume already shows.
   for (const imageVolume of cache.getVolumes()) {
     if (syncDynamicLabelmapVolume(volume, imageVolume)) {
       break;
@@ -155,10 +158,10 @@ function createDynamicLabelmapVolume(
 }
 
 /**
- * Selects the time point of a dynamic labelmap volume that a dynamic image
+ * Selects the dimension group of a dynamic labelmap volume that a dynamic image
  * volume shows.
  *
- * @returns true when the labelmap volume changed its time point
+ * @returns true when the labelmap volume changed its dimension group
  */
 function syncDynamicLabelmapVolume(
   labelmapVolume: Types.IImageVolume,
@@ -177,88 +180,113 @@ function syncDynamicLabelmapVolume(
 }
 
 /**
- * Selects the time point of a dynamic labelmap volume that holds a referenced
+ * Selects the dimension group of a dynamic labelmap volume that holds a referenced
  * image, for example the image on display in a stack viewport.
  *
- * @returns true when the labelmap volume changed its time point
+ * @returns true when the labelmap volume changed its dimension group
  */
 function syncDynamicLabelmapVolumeToImageId(
   labelmapVolume: Types.IImageVolume,
   referencedImageId: string
 ): boolean {
-  const dynamicLabelmap = dynamicLabelmaps.get(labelmapVolume);
+  if (!(labelmapVolume instanceof DynamicLabelmap)) return false;
   const groupIndex =
-    dynamicLabelmap?.groupIndexByReferencedImageId.get(referencedImageId);
-
-  if (groupIndex === undefined || groupIndex === dynamicLabelmap.groupIndex) {
+    labelmapVolume.groups.groupIndexByReferencedImageId.get(referencedImageId);
+  if (
+    groupIndex === undefined ||
+    groupIndex + 1 === labelmapVolume.dimensionGroupNumber
+  )
     return false;
-  }
-
-  dynamicLabelmap.setGroupIndex(groupIndex);
-
+  labelmapVolume.dimensionGroupNumber = groupIndex + 1;
   return true;
 }
 
 /**
- * True when the labelmap has a time point for the referenced image, or when
+ * True when the labelmap has a dimension group for the referenced image, or when
  * the volume is not a dynamic labelmap volume. An edit must stop when this is
- * false, because the labelmap still shows its last covered time point.
+ * false, because the labelmap still shows its last covered dimension group.
  */
 function isDynamicLabelmapImageCovered(
   labelmapVolume: Types.IImageVolume | undefined,
   referencedImageId: string | undefined
 ): boolean {
-  const dynamicLabelmap =
-    labelmapVolume && dynamicLabelmaps.get(labelmapVolume);
   return (
-    !dynamicLabelmap ||
-    dynamicLabelmap.groupIndexByReferencedImageId.has(referencedImageId)
+    !(labelmapVolume instanceof DynamicLabelmap) ||
+    labelmapVolume.groups.groupIndexByReferencedImageId.has(referencedImageId)
   );
 }
 
 /**
- * Gets the time point that a dynamic labelmap volume shows, and a voxel
- * manager that stays on that time point.
+ * Gets the dimension group that a dynamic labelmap volume shows, and a voxel
+ * manager that stays on that dimension group.
  *
  * An edit and its undo memo use this voxel manager, so that an undo after a
- * change of time point restores the time point of the edit.
+ * change of dimension group restores the dimension group of the edit.
  *
  * @returns undefined for a volume that is not a dynamic labelmap volume
  */
-function getDynamicLabelmapTimePoint(volume?: Types.IImageVolume):
-  | {
-      dimensionGroupNumber: number;
-      voxelManager: Types.IVoxelManager<number>;
+function getDynamicLabelmapDimensionGroup(
+  volume?: Types.IImageVolume,
+  pane?: Types.IViewport | number
+) {
+  if (!(volume instanceof DynamicLabelmap)) return;
+
+  const imageId =
+    typeof pane === 'object' &&
+    (
+      pane as Types.IViewport & { getCurrentImageId?(): string }
+    )?.getCurrentImageId?.();
+  const index = imageId
+    ? volume.groups.groupIndexByReferencedImageId.get(imageId)
+    : undefined;
+  const dimensionGroupNumber =
+    typeof pane === 'number'
+      ? pane
+      : index !== undefined
+        ? index + 1
+        : utilities.getViewportDimensionGroup(pane, volume);
+  const imageIds = volume.getDimensionGroupImageIds(dimensionGroupNumber);
+  if (!imageIds.length) return;
+  const voxelManager = (
+    volume.voxelManager as unknown as {
+      getDimensionGroupVoxelManager(n: number): Types.IVoxelManager<number>;
     }
-  | undefined {
-  const dynamicLabelmap = volume && dynamicLabelmaps.get(volume);
-
-  if (!dynamicLabelmap) {
-    return;
-  }
-
-  const { groupIndex, groupVoxelManagers, imageIdGroups } = dynamicLabelmap;
-  const dimensionGroupNumber = groupIndex + 1;
-
-  groupVoxelManagers[groupIndex] ??= VoxelManager.createImageVolumeVoxelManager(
-    {
-      dimensions: volume.dimensions,
-      imageIds: imageIdGroups[groupIndex],
-      numberOfComponents: 1,
-      id: `${volume.volumeId}-${dimensionGroupNumber}`,
-    }
-  ) as Types.IVoxelManager<number>;
-  timePointByVoxelManager.set(
-    groupVoxelManagers[groupIndex],
-    dimensionGroupNumber
-  );
-
-  return { dimensionGroupNumber, voxelManager: groupVoxelManagers[groupIndex] };
+  ).getDimensionGroupVoxelManager(dimensionGroupNumber);
+  dimensionGroupByVoxelManager.set(voxelManager, dimensionGroupNumber);
+  return {
+    dimensionGroupNumber,
+    voxelManager,
+    imageIds,
+    referencedImageIds:
+      volume.groups.referencedImageIdGroups[dimensionGroupNumber - 1],
+  };
 }
 
-/** The time point of a voxel manager from `getDynamicLabelmapTimePoint`. */
-function getVoxelManagerTimePoint(voxelManager: unknown): number | undefined {
-  return timePointByVoxelManager.get(voxelManager as object);
+/** A 3D mask is shared. A missing 4D group must never fall back to
+ * the manager for a different group, even during an unmount. */
+function getLabelmapPixels(
+  volume?: Types.IImageVolume,
+  pane?: Types.IViewport | number
+) {
+  return volume instanceof DynamicLabelmap
+    ? getDynamicLabelmapDimensionGroup(volume, pane)?.voxelManager
+    : (volume?.voxelManager as Types.IVoxelManager<number>);
+}
+
+/** Enumerate only stored groups, keeping the original series numbers. */
+function getDynamicLabelmapGroups(volume: Types.IImageVolume) {
+  return volume instanceof DynamicLabelmap
+    ? volume.groups.imageIdGroups.flatMap((_, i) =>
+        getDynamicLabelmapDimensionGroup(volume, i + 1)
+      )
+    : [];
+}
+
+/** The dimension group of a voxel manager from `getDynamicLabelmapDimensionGroup`. */
+function getVoxelManagerDimensionGroup(
+  voxelManager: unknown
+): number | undefined {
+  return dimensionGroupByVoxelManager.get(voxelManager as object);
 }
 
 /** Records the dynamic labelmap volume of a segmentation. */
@@ -270,37 +298,41 @@ function setDynamicLabelmapVolumeId(
 }
 
 /**
- * The time point that the dynamic labelmap volume of a segmentation shows.
+ * The dimension group that the dynamic labelmap volume of a segmentation shows.
  * Creates no volume.
  */
-function getDynamicLabelmapTimePointForSegmentation(
+function getDynamicLabelmapDimensionGroupForSegmentation(
   segmentationId: string
 ): number | undefined {
   const volumeId = volumeIdBySegmentationId.get(segmentationId);
   const volume = volumeId && cache.getVolume(volumeId);
-  const dynamicLabelmap = volume && dynamicLabelmaps.get(volume);
-
-  return dynamicLabelmap && dynamicLabelmap.groupIndex + 1;
+  return volume instanceof DynamicLabelmap
+    ? volume.dimensionGroupNumber
+    : undefined;
 }
 
-/** The labelmap images of every time point of a dynamic labelmap volume. */
+/** The labelmap images of every dimension group of a dynamic labelmap volume. */
 function getDynamicLabelmapImageIds(
   volume?: Types.IImageVolume
 ): string[] | undefined {
-  return volume && dynamicLabelmaps.get(volume)?.imageIdGroups.flat();
+  return volume instanceof DynamicLabelmap
+    ? volume.groups.imageIdGroups.flat()
+    : undefined;
 }
 
 /** True for a labelmap volume that `createDynamicLabelmapVolume` made. */
 function isDynamicLabelmapVolume(volume?: Types.IImageVolume): boolean {
-  return Boolean(volume && dynamicLabelmaps.has(volume));
+  return volume instanceof DynamicLabelmap;
 }
 
 export {
   createDynamicLabelmapVolume,
   getDynamicLabelmapImageIds,
-  getDynamicLabelmapTimePoint,
-  getDynamicLabelmapTimePointForSegmentation,
-  getVoxelManagerTimePoint,
+  getDynamicLabelmapDimensionGroup,
+  getDynamicLabelmapGroups,
+  getLabelmapPixels,
+  getDynamicLabelmapDimensionGroupForSegmentation,
+  getVoxelManagerDimensionGroup,
   isDynamicLabelmapImageCovered,
   isDynamicLabelmapVolume,
   setDynamicLabelmapVolumeId,

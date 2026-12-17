@@ -1,7 +1,7 @@
 import { describe, it, expect, afterEach, beforeEach } from '@jest/globals';
 import { getConfiguration } from '../src/init';
-import WSIViewport from '../src/RenderingEngine/GenericViewport/WSI/WSIViewport';
-import { viewportProjection } from '../src/RenderingEngine/GenericViewport/viewportProjection';
+import WSIViewport from '../src/RenderingEngine/Viewports/WSI/WSIViewport';
+import { viewportProjection } from '../src/RenderingEngine/Viewports/viewportProjection';
 
 const WIDTH = 400;
 const HEIGHT = 300;
@@ -351,12 +351,12 @@ describe.each(SLIDE_ROTATIONS)(
       viewport.setViewState({ rotation: degrees(0.25) });
 
       const before = readView(view);
-      const presentation = viewportProjection.getPresentation(viewport);
+      const presentation = viewportProjection.getFraming(viewport);
 
       expect(presentation.rotation).toBeCloseTo(degrees(0.25), 12);
 
       viewport.setViewState(
-        viewportProjection.withPresentation(viewport, presentation)
+        viewportProjection.withFraming(viewport, presentation)
       );
 
       const after = readView(view);

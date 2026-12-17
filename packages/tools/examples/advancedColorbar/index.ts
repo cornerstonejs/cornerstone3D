@@ -6,7 +6,7 @@ import {
   cache,
   volumeLoader,
   getRenderingEngine,
-  utilities,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import { utilities as cstUtils } from '@cornerstonejs/tools';
 import {
@@ -132,8 +132,8 @@ const viewportsInfo = [
 
 // ======== Set up page ======== //
 setTitleAndDescription(
-  'Advanced Colorbar',
-  'Interactive colorbar that can be used to manipulate the VOI on stack and volume viewports with PT/CT series'
+  'PET/CT color bars',
+  'Use independent color bars to adjust the PET and CT windows.'
 );
 
 const content = document.getElementById('content');
@@ -164,7 +164,7 @@ const addInstruction = (instruction) => {
 };
 
 addInstruction(
-  'Viewports: Stack/Axial (left) | Volume/Sagittal (middle) | Volume/Coronal (right)'
+  'Axial on the left, sagittal in the middle and coronal on the right'
 );
 addInstruction('- Select different colormaps');
 addInstruction('- Click and drag on the viewport to change VOI');
@@ -179,7 +179,7 @@ function setViewportColormap(viewportId, displaySetId, colormapName) {
   // Get the volume viewport
   const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
 
-  viewport.setDisplaySetPresentation(displaySetId, {
+  viewport.setDisplaySetAppearance(displaySetId, {
     colormap: { name: colormapName },
   });
   viewport.render();
@@ -208,11 +208,13 @@ async function initializeVolumeViewport(
 
   await createAndCacheVolume(ctVolumeId, ctImageIds);
 
-  utilities.genericViewportDisplaySetMetadataProvider.add(
-    ctVolumeDisplaySetId,
-    { kind: 'planar', imageIds: ctImageIds, volumeId: ctVolumeId }
-  );
-  displaySets.push({ displaySetId: ctVolumeDisplaySetId });
+  displaySetRegistry.add(ctVolumeDisplaySetId, {
+    imageIds: ctImageIds,
+    volumeId: ctVolumeId,
+  });
+  displaySets.push({
+    displaySetId: ctVolumeDisplaySetId,
+  });
 
   // Add PT volume on fusion viewports
   if (fusion) {
@@ -220,16 +222,18 @@ async function initializeVolumeViewport(
 
     await createAndCacheVolume(ptVolumeId, ptImageIds);
 
-    utilities.genericViewportDisplaySetMetadataProvider.add(
-      ptVolumeDisplaySetId,
-      { kind: 'planar', imageIds: ptImageIds, volumeId: ptVolumeId }
-    );
-    displaySets.push({ displaySetId: ptVolumeDisplaySetId });
+    displaySetRegistry.add(ptVolumeDisplaySetId, {
+      imageIds: ptImageIds,
+      volumeId: ptVolumeId,
+    });
+    displaySets.push({
+      displaySetId: ptVolumeDisplaySetId,
+    });
   }
 
   // Set the volume on the viewport
   await viewport.setDisplaySets(...displaySets);
-  viewport.setDisplaySetPresentation(ctVolumeDisplaySetId, ctPresentation());
+  viewport.setDisplaySetAppearance(ctVolumeDisplaySetId, ctPresentation());
 
   // Apply initial CT colormap
   setViewportColormap(
@@ -240,7 +244,7 @@ async function initializeVolumeViewport(
 
   // Apply initial PT colormap on fusion viewports
   if (fusion) {
-    viewport.setDisplaySetPresentation(
+    viewport.setDisplaySetAppearance(
       ptVolumeDisplaySetId,
       petColorMapPresentation()
     );
@@ -531,12 +535,14 @@ async function initializeViewport(renderingEngine, toolGroup, viewportInfo) {
   if (viewportInfo.volumeIds) {
     await initializeVolumeViewport(viewportInfo, viewport);
   } else {
-    utilities.genericViewportDisplaySetMetadataProvider.add(
-      ctStackDisplaySetId,
-      { kind: 'planar', imageIds: ctImageIds, initialImageIdIndex: 0 }
-    );
+    displaySetRegistry.add(ctStackDisplaySetId, {
+      imageIds: ctImageIds,
+    });
 
-    await viewport.setDisplaySets({ displaySetId: ctStackDisplaySetId });
+    await viewport.setDisplaySets({
+      displaySetId: ctStackDisplaySetId,
+      options: { initialImageIdIndex: 0 },
+    });
 
     // Apply initial CT colormap
     setViewportColormap(

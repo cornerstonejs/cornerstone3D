@@ -1,10 +1,10 @@
+import { getActiveSegmentation } from '../../stateManagement/segmentation/getActiveSegmentation';
 import {
   cache,
   Enums as CoreEnums,
   eventTarget,
   utilities as csUtils,
   getEnabledElement,
-  getRenderingEngine,
 } from '@cornerstonejs/core';
 import type { Types } from '@cornerstonejs/core';
 import type { EventTypes, PublicToolProps, ToolProps } from '../../types';
@@ -23,9 +23,9 @@ import type {
 } from '../../utilities/segmentation/growCut/intensityRange/adaptiveRegionIntensityRange';
 import type { FloodFillIntensityRangeOptions } from '../../utilities/segmentation/growCut/floodFillIntensityRangeTypes';
 import { getViewportVoiMappingForVolume } from '../../utilities/segmentation/growCut/getViewportVoiMappingForVolume';
-import { activeSegmentation } from '../../stateManagement/segmentation';
-import { triggerSegmentationDataModified } from '../../stateManagement/segmentation/triggerSegmentationEvents';
-import * as LabelmapMemo from '../../utilities/segmentation/createLabelmapMemo';
+import { runLabelmapJob } from '../../utilities/segmentation/labelmapJob';
+import { commitRegion } from '../../utilities/segmentation/floodMask';
+import { check } from '../../display/evaluation';
 import {
   PLUS_CURSOR,
   BLOCKED_CURSOR,
@@ -78,7 +78,8 @@ const VERDICT_CACHE_TTL_MS = 2500;
 const MAX_REJECTED_REGIONS = 8;
 
 type HoverProbeVerdict = {
-  viewportId: string;
+  viewport: Types.IViewport;
+  current: () => boolean;
   canvas: Types.Point2;
   sliceIndex: number | null;
   ok: boolean;
@@ -89,12 +90,8 @@ type LastClickState = {
   expandContext: AdaptiveRegionExpandContext;
   /** Threshold depth the labelmap currently reflects. */
   toleranceBytes: number;
-  worldPoint: Types.Point3;
-  /** Labelmap ijk voxels painted by the last run (pre island removal). */
-  filledPoints: Types.Point3[];
-  segmentation: GrowCutToolData['segmentation'];
-  viewportId: string;
-  renderingEngineId: string;
+  owned: Set<number>;
+  data: GrowCutToolData;
 };
 
 /**
@@ -121,8 +118,9 @@ class ClickSegmentTool extends GrowCutBaseTool {
   private pendingHoverEvent: EventTypes.MouseMoveEventType | null = null;
   private lastHoverElement: HTMLDivElement | null = null;
   private lastProbe: HoverProbeVerdict | null = null;
+  private probeVolume?: Types.IImageVolume;
+  private probeViewport?: Types.IViewport;
   private lastClick: LastClickState | null = null;
-  private clickAbortController: AbortController | null = null;
   private dryRunToken: { cancelled: boolean } | null = null;
   private confirmedRegion: {
     viewportId: string;
@@ -153,16 +151,6 @@ class ClickSegmentTool extends GrowCutBaseTool {
         maxDeltaK: 25,
         /** In-plane safety bound for the 3D fill. */
         maxDeltaIJ: 512,
-        actions: {
-          cancelInProgress: {
-            method: 'cancelInProgress',
-            bindings: [
-              {
-                key: 'Escape',
-              },
-            ],
-          },
-        },
       },
     }
   ) {
@@ -178,21 +166,6 @@ class ClickSegmentTool extends GrowCutBaseTool {
       cancelable: true,
     });
     eventTarget.dispatchEvent(event);
-  }
-
-  public cancelInProgress(): boolean {
-    return this.cancelActiveOperation();
-  }
-
-  public cancelActiveOperation(): boolean {
-    if (
-      !this.clickAbortController ||
-      this.clickAbortController.signal.aborted
-    ) {
-      return false;
-    }
-    this.clickAbortController.abort();
-    return true;
   }
 
   private clearHoverState(): void {
@@ -513,19 +486,40 @@ class ClickSegmentTool extends GrowCutBaseTool {
     // (candidate awaiting 3D confirmation — plus is NEVER shown
     // optimistically, so it cannot flicker), 'unknown' (cannot evaluate).
     let state: 'plus' | 'blocked' | 'pending' | 'unknown' = 'unknown';
+    let current = () => false;
     let dryRunInput: {
       refVolume: Types.IImageVolume;
       range: NonNullable<AdaptiveRegionProbeResult['range']>;
     } | null = null;
     try {
-      if (activeSegmentation.getActiveSegmentation(viewport.id)) {
-        const labelmapData = await this.getLabelmapSegmentationData(viewport);
+      if (getActiveSegmentation(viewport)) {
+        const labelmapData = this.getLabelmapSegmentationData(viewport);
         if (labelmapData) {
-          const { referencedVolumeId } = labelmapData;
+          const { referencedVolumeId, segmentationId, segmentIndex } =
+            labelmapData;
+          current = this.captureTarget(viewport, labelmapData);
+          if (
+            !check(viewport, 'paint', { segmentationId, segmentIndex }).allowed
+          ) {
+            this.lastProbe = null;
+            element.style.cursor = BLOCKED_CURSOR;
+            return;
+          }
           if (!this._isOrthogonalView(viewport, referencedVolumeId)) {
             state = 'blocked';
           } else {
-            const refVolume = cache.getVolume(referencedVolumeId);
+            const source = cache.getVolume(referencedVolumeId);
+            const refVolume =
+              source && csUtils.getViewportVolume(viewport, source);
+            if (
+              this.probeViewport !== viewport ||
+              this.probeVolume !== refVolume
+            ) {
+              this.confirmedRegion = null;
+              this.rejectedRegions = [];
+              this.probeViewport = viewport;
+              this.probeVolume = refVolume;
+            }
             if (refVolume) {
               // Fast path: still on an entity a dry-run already confirmed —
               // the whole lesion is one contiguous plus zone.
@@ -581,7 +575,8 @@ class ClickSegmentTool extends GrowCutBaseTool {
       state === 'unknown'
         ? null
         : {
-            viewportId: viewport.id,
+            viewport,
+            current,
             canvas: [...currentPoints.canvas] as Types.Point2,
             sliceIndex: this.getViewportSliceIndex(viewport),
             ok: state !== 'blocked',
@@ -698,19 +693,19 @@ class ClickSegmentTool extends GrowCutBaseTool {
         // Attach the plus verdict to the ENTITY: everything inside this
         // region shows plus without re-running (a contiguous plus zone).
         this.confirmedRegion = {
-          viewportId: verdict.viewportId,
+          viewportId: verdict.viewport.id,
           bbox,
           bandMin: min,
           bandMax: max,
           expiresAt: Date.now() + VERDICT_CACHE_TTL_MS,
         };
-        if (this.lastProbe === verdict) {
+        if (this.lastProbe === verdict && verdict.current()) {
           verdict.ok = true;
           element.style.cursor = PLUS_CURSOR;
         }
       } else {
-        this.rememberRejectedRegion(verdict.viewportId, bbox, min, max);
-        if (this.lastProbe === verdict) {
+        this.rememberRejectedRegion(verdict.viewport.id, bbox, min, max);
+        if (this.lastProbe === verdict && verdict.current()) {
           verdict.ok = false;
           element.style.cursor = BLOCKED_CURSOR;
         }
@@ -735,7 +730,7 @@ class ClickSegmentTool extends GrowCutBaseTool {
     canvas: Types.Point2
   ): boolean {
     const probe = this.lastProbe;
-    if (!probe || probe.viewportId !== viewport.id) {
+    if (!probe || probe.viewport !== viewport || !probe.current()) {
       return false;
     }
     if (Date.now() - probe.at > PROBE_FRESH_MS) {
@@ -841,22 +836,13 @@ class ClickSegmentTool extends GrowCutBaseTool {
     worldPoint: Types.Point3,
     element: HTMLDivElement | undefined
   ): Promise<void> {
-    const { segmentation, viewportId, renderingEngineId } = clickData;
-    const { referencedVolumeId, labelmapVolumeId, segmentIndex } = segmentation;
-
-    const renderingEngine = getRenderingEngine(renderingEngineId);
-    const viewport = renderingEngine?.getViewport(viewportId);
-    if (!viewport) {
-      throw new Error('ClickSegment: viewport not found for click.');
-    }
-    const refVolume = cache.getVolume(referencedVolumeId);
-    const labelmapVolume = cache.getVolume(labelmapVolumeId);
-    if (!refVolume || !labelmapVolume) {
-      throw new Error(
-        'ClickSegment: referenced or labelmap volume not in cache.'
-      );
-    }
-
+    const { segmentation, viewport, current } = clickData;
+    if (!current()) return;
+    const { referencedVolumeId } = segmentation;
+    const refVolume = csUtils.getViewportVolume(
+      viewport,
+      cache.getVolume(referencedVolumeId)
+    );
     const probe = probeAdaptiveRegion(
       refVolume,
       worldPoint,
@@ -881,154 +867,77 @@ class ClickSegmentTool extends GrowCutBaseTool {
     });
 
     // One click = one undoable history entry.
-    const memo = this.beginLabelmapMemo(segmentation, labelmapVolume);
-    let filledPoints: Types.Point3[];
-    try {
-      filledPoints = await this.fillWithRange(
-        probe.range,
-        {
-          segmentation,
-          viewportId,
-          renderingEngineId,
-        },
-        viewport,
-        labelmapVolume,
-        element,
-        memo
-      );
-    } finally {
-      // Commits + pushes when anything was written; a rejected fill records
-      // nothing and pushes nothing.
-      this.doneEditMemo();
-    }
-
+    const owned = await this.fillWithRange(probe.range, clickData, element);
+    if (!owned) return;
     this.lastClick = {
       expandContext: probe.expandContext,
       toleranceBytes: probe.expandContext.chosenToleranceBytes,
-      worldPoint: [...worldPoint] as Types.Point3,
-      filledPoints,
-      segmentation,
-      viewportId,
-      renderingEngineId,
+      data: clickData,
+      owned,
     };
-    growCutLog.info('ClickSegment: click complete', {
-      filledVoxels: filledPoints.length,
-      segmentIndex,
-    });
   }
 
-  /**
-   * Runs the 3D fill for an explicit band and returns the painted points.
-   * Shared by click and expand/shrink refills.
-   */
   private async fillWithRange(
     range: NonNullable<AdaptiveRegionProbeResult['range']>,
-    target: {
-      segmentation: GrowCutToolData['segmentation'];
-      viewportId: string;
-      renderingEngineId: string;
-    },
-    viewport: Types.IViewport,
-    labelmapVolume: Types.IImageVolume,
-    element: HTMLDivElement | undefined,
-    memo?: LabelmapMemo.LabelmapMemo
-  ): Promise<Types.Point3[]> {
-    const { segmentation } = target;
-    const { referencedVolumeId, segmentIndex, segmentationId } = segmentation;
-
+    data: GrowCutToolData,
+    element?: HTMLDivElement,
+    previous?: Set<number>
+  ): Promise<Set<number> | undefined> {
+    const edit = this.editFor(data);
+    if (!edit) return;
+    const { viewport, segmentation } = data;
+    const { referencedVolumeId } = segmentation;
+    const reference = csUtils.getViewportVolume(
+      viewport,
+      cache.getVolume(referencedVolumeId)
+    );
     this.segmentationInProgress = true;
-    if (element) {
-      element.style.cursor = 'wait';
-    }
-    const abortController = new AbortController();
-    this.clickAbortController = abortController;
-
-    let filledPoints: Types.Point3[] = [];
-    let notLesionLike = false;
+    if (element) element.style.cursor = 'wait';
+    let owned: Set<number> | undefined;
+    let rejected = false;
     try {
-      const referencedVolume = cache.getVolume(referencedVolumeId);
-      if (!referencedVolume) {
-        throw new Error(
-          'ClickSegment: referenced volume is no longer cached; cannot fill.'
-        );
-      }
-      const result = await runFloodFillSegmentation({
-        referencedVolumeId,
-        worldPosition: this.indexToWorld(referencedVolume, range.ijkStart),
-        viewport,
-        labelmapVolume,
-        options: {
-          segmentIndex,
-          getIntensityRange: () => range,
-          element: viewport.element,
-          applyExternalIslandRemoval: true,
-          applyInternalIslandRemoval: true,
-          maxDeltaK: this.configuration.maxDeltaK,
-          maxDeltaIJ: this.configuration.maxDeltaIJ,
-          isCancelled: () => abortController.signal.aborted,
-          maxVoxels: this.computeVoxelBudget(referencedVolume),
-          shouldContinueRegion: this.makeRegionShapeGate(referencedVolume),
-          historyVoxelManager: memo?.voxelManager,
-          onRejected: ({ voxelCount, bbox }) => {
-            notLesionLike = true;
-            growCutLog.info('ClickSegment: fill rejected by shape gate', {
-              voxelCount,
-              bbox,
-            });
-          },
-          onCommitted: (points) => {
-            filledPoints = points;
-          },
-        },
-      });
-      if (!result) {
-        if (abortController.signal.aborted) {
-          throw new Error('ClickSegment: fill cancelled.');
+      await runLabelmapJob(
+        edit,
+        (signal) =>
+          runFloodFillSegmentation({
+            referencedVolumeId,
+            viewport,
+            labelmapVolume: edit.volume,
+            worldPosition: csUtils.transformIndexToWorld(
+              reference.imageData,
+              range.ijkStart
+            ),
+            options: {
+              getIntensityRange: () => range,
+              element: viewport.element,
+              maxDeltaK: this.configuration.maxDeltaK,
+              maxDeltaIJ: this.configuration.maxDeltaIJ,
+              isCancelled: () => signal.aborted,
+              maxVoxels: this.computeVoxelBudget(reference),
+              shouldContinueRegion: this.makeRegionShapeGate(reference),
+              onRejected: () => {
+                rejected = true;
+              },
+            },
+          }),
+        (indices) => {
+          if (!data.current()) return false;
+          if (!indices?.size) {
+            if (rejected) throw new Error(NOT_LESION_MESSAGE);
+            return false;
+          }
+          owned = commitRegion(edit, indices, previous);
+          if (!owned) return false;
+          data.current = this.captureTarget(viewport, segmentation);
+          return true;
         }
-        throw new Error(
-          notLesionLike
-            ? NOT_LESION_MESSAGE
-            : 'ClickSegment: fill produced no result (band rejected).'
-        );
-      }
-      triggerSegmentationDataModified(segmentationId);
-      return filledPoints;
+      );
+      return owned;
     } finally {
-      if (this.clickAbortController === abortController) {
-        this.clickAbortController = null;
-      }
       this.segmentationInProgress = false;
-      if (element) {
+      if (element && getEnabledElement(element)?.viewport === viewport)
         element.style.cursor = PENDING_CURSOR;
-      }
     }
-  }
-
-  private indexToWorld(
-    volume: Types.IImageVolume,
-    ijk: Types.Point3
-  ): Types.Point3 {
-    return csUtils.transformIndexToWorld(volume.imageData, ijk) as Types.Point3;
-  }
-
-  /**
-   * Starts recording ONE undoable operation (a click, or one expand/shrink
-   * step) against the labelmap. Every voxel write of the operation must go
-   * through the returned memo's history voxel manager; `doneEditMemo()`
-   * (from BaseTool) then commits it and pushes it onto the shared history
-   * stack, so segmentation undo/redo steps through one-click operations the
-   * same way it does through brush strokes.
-   */
-  private beginLabelmapMemo(
-    segmentation: GrowCutToolData['segmentation'],
-    labelmapVolume: Types.IImageVolume
-  ): LabelmapMemo.LabelmapMemo {
-    const memo = LabelmapMemo.createLabelmapMemo(
-      segmentation.segmentationId,
-      labelmapVolume.voxelManager as Types.IVoxelManager<number>
-    ) as LabelmapMemo.LabelmapMemo;
-    this.memo = memo;
-    return memo;
   }
 
   /** Region size (in-plane px) the growth curve predicts for a tolerance. */
@@ -1136,9 +1045,7 @@ class ClickSegmentTool extends GrowCutBaseTool {
     void this.refillAtTolerance(next).catch((err) => {
       const message = err instanceof Error ? err.message : String(err);
       if (message === NOT_LESION_MESSAGE && direction > 0) {
-        // Expanding would break the lesion-like shape (leak into another
-        // structure). refillAtTolerance already restored the cleared voxels,
-        // so the previous result is intact — just tell the user.
+        // A rejected expansion leaves the last accepted region intact.
         growCutLog.info(
           'ClickSegment: expand blocked by the lesion shape gate; previous result kept',
           { previousTolerance }
@@ -1152,87 +1059,23 @@ class ClickSegmentTool extends GrowCutBaseTool {
     });
   }
 
-  /**
-   * Clears the previous result of the last click and refills at the given
-   * tolerance — expand AND shrink are exact, not additive.
-   */
+  /** A failed or canceled refill never clears the previous region. */
   private async refillAtTolerance(toleranceBytes: number): Promise<void> {
-    const lastClick = this.lastClick;
-    if (!lastClick) {
-      return;
-    }
-    const { segmentation, viewportId, renderingEngineId } = lastClick;
-    const labelmapVolume = cache.getVolume(segmentation.labelmapVolumeId);
-    const renderingEngine = getRenderingEngine(renderingEngineId);
-    const viewport = renderingEngine?.getViewport(viewportId);
-    if (!labelmapVolume || !viewport) {
-      growCutLog.warn(
-        'ClickSegment: labelmap or viewport gone; cannot expand/shrink'
-      );
-      return;
-    }
-
-    // One expand/shrink press = one undoable history entry covering BOTH the
-    // clear of the previous result and the refill.
-    const memo = this.beginLabelmapMemo(segmentation, labelmapVolume);
-    try {
-      // Clear exactly what the last run painted (voxels island removal
-      // already cleared read as 0 and are skipped), then refill with the new
-      // band. Reads use the labelmap; writes go through the memo so undo
-      // restores the pre-step state.
-      const { voxelManager } = labelmapVolume;
-      const historyVm = memo.voxelManager;
-      const [width, height] = labelmapVolume.dimensions;
-      const pixelsPerSlice = width * height;
-      const { segmentIndex } = segmentation;
-      const clearedIndices: number[] = [];
-      for (const [x, y, z] of lastClick.filledPoints) {
-        const index = z * pixelsPerSlice + y * width + x;
-        if (voxelManager.getAtIndex(index) === segmentIndex) {
-          historyVm.setAtIndex(index, 0);
-          clearedIndices.push(index);
-        }
-      }
-
-      const range = resolveAdaptiveBandAtTolerance(
-        lastClick.expandContext,
-        toleranceBytes
-      );
-
-      try {
-        const filledPoints = await this.fillWithRange(
-          range,
-          {
-            segmentation,
-            viewportId,
-            renderingEngineId,
-          },
-          viewport,
-          labelmapVolume,
-          this.lastHoverElement ?? undefined,
-          memo
-        );
-        lastClick.toleranceBytes = toleranceBytes;
-        lastClick.filledPoints = filledPoints;
-        growCutLog.info('ClickSegment: refill complete', {
-          toleranceBytes,
-          filledVoxels: filledPoints.length,
-        });
-      } catch (err) {
-        // The refill did not land (shape gate, cancel, or error). Restore
-        // exactly the voxels the clear removed so a failed step never leaves
-        // the labelmap empty; lastClick keeps the previous points/tolerance.
-        for (const index of clearedIndices) {
-          historyVm.setAtIndex(index, segmentIndex);
-        }
-        triggerSegmentationDataModified(segmentation.segmentationId);
-        throw err;
-      }
-    } finally {
-      // On success this pushes clear+refill as one undo step. On failure the
-      // in-place restore makes the memo a net no-op — still pushed, which
-      // covers the rare case of a partial paint before the error.
-      this.doneEditMemo();
+    const last = this.lastClick;
+    if (!last) return;
+    const range = resolveAdaptiveBandAtTolerance(
+      last.expandContext,
+      toleranceBytes
+    );
+    const owned = await this.fillWithRange(
+      range,
+      last.data,
+      last.data.viewport.element,
+      last.owned
+    );
+    if (owned) {
+      last.owned = owned;
+      last.toleranceBytes = toleranceBytes;
     }
   }
 }

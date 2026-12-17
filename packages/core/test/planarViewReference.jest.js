@@ -4,7 +4,7 @@ jest.mock('../src/metaData', () => ({
 }));
 
 import { OrientationAxis } from '../src/enums';
-import { ActorRenderMode } from '../src/types';
+import { PlanarRenderModeId } from '../src/RenderingEngine/Viewports/Planar/planarRenderModeIds';
 import * as metaData from '../src/metaData';
 import imageIdToURI from '../src/utilities/imageIdToURI';
 import fnv1aHash from '../src/utilities/fnv1aHash';
@@ -14,10 +14,11 @@ import {
   getPlanarViewReference,
   getPlanarViewReferenceId,
   isPlanarPlaneViewable,
-} from '../src/RenderingEngine/GenericViewport/Planar/planarViewReference';
-import { resolvePlanarViewportView } from '../src/RenderingEngine/GenericViewport/Planar/PlanarResolvedView';
-import PlanarViewReferenceController from '../src/RenderingEngine/GenericViewport/Planar/PlanarViewReferenceController';
-import PlanarMountedData from '../src/RenderingEngine/GenericViewport/Planar/PlanarMountedData';
+} from '../src/RenderingEngine/Viewports/Planar/planarViewReference';
+import { resolvePlanarViewportView } from '../src/RenderingEngine/Viewports/Planar/PlanarResolvedView';
+import PlanarViewReferenceController from '../src/RenderingEngine/Viewports/Planar/PlanarViewReferenceController';
+import PlanarMountedData from '../src/RenderingEngine/Viewports/Planar/PlanarMountedData';
+import { isViewReferenceViewable } from '../src/RenderingEngine/Viewports/viewReferenceCompatibility';
 
 const IMAGE_FOR = 'image-for';
 const VOLUME_FOR = 'volume-for';
@@ -76,11 +77,20 @@ function createImageVolume({
     spacing: [1, 1, 1],
     metadata: { FrameOfReferenceUID: frameOfReferenceUID },
     imageData: {
+      isDeleted: () => false,
       getDimensions: () => [columns, rows, numSlices],
       getDirection: () => [1, 0, 0, 0, 1, 0, 0, 0, 1],
       getExtent: () => [0, columns - 1, 0, rows - 1, 0, numSlices - 1],
       extentToBounds: (extent) => extent,
       indexToWorld: ([i, j, k]) => [i, j, k],
+      getSpatialExtent: () => [
+        -0.5,
+        columns - 0.5,
+        -0.5,
+        rows - 0.5,
+        -0.5,
+        numSlices - 0.5,
+      ],
     },
   };
 }
@@ -94,19 +104,20 @@ function createCanvas(width = 256, height = 256) {
   return canvas;
 }
 
-function createRenderContext({ activeDataId = 'data' } = {}) {
+function createRenderContext({ sourceDisplaySetId = 'data' } = {}) {
   return {
     viewportId: 'viewport',
     renderingEngineId: 'rendering-engine',
     type: 'planar',
     viewport: {
       element: document.createElement('div'),
-      getActiveDataId: () => activeDataId,
+      getSourceDisplaySetId: () => sourceDisplaySetId,
       getOverlayActors: () => [],
       getViewState: () => ({}),
-      isCurrentDataId: (dataId) => dataId === activeDataId,
+      isCurrentDisplaySetId: (displaySetId) =>
+        displaySetId === sourceDisplaySetId,
     },
-    renderPath: { renderMode: ActorRenderMode.CPU_IMAGE },
+    renderPath: { renderMode: PlanarRenderModeId.CANVAS_FRAME },
     view: {},
     display: {
       activateRenderMode: jest.fn(),
@@ -191,13 +202,13 @@ function createStackData() {
   return {
     imageIds: STACK_IMAGE_IDS,
     volumeId: undefined,
-    renderMode: ActorRenderMode.CPU_IMAGE,
+    renderMode: PlanarRenderModeId.CANVAS_FRAME,
   };
 }
 
 function createStackRendering(currentImageIdIndex = 0) {
   return {
-    renderMode: ActorRenderMode.CPU_IMAGE,
+    renderMode: PlanarRenderModeId.CANVAS_FRAME,
     currentImageIdIndex,
     maxImageIdIndex: STACK_IMAGE_IDS.length - 1,
     enabledElement: {
@@ -216,7 +227,7 @@ const STACK_VIEW_UP = [0, -1, 0];
 
 function createVolumeRendering(volume, currentImageIdIndex) {
   return {
-    renderMode: ActorRenderMode.VTK_VOLUME_SLICE,
+    renderMode: PlanarRenderModeId.VTK_GPU_VOLUME_SLICE,
     currentImageIdIndex,
     maxImageIdIndex: volume.imageIds.length - 1,
     imageVolume: volume,
@@ -228,7 +239,7 @@ function createVolumeData(volume) {
   return {
     imageIds: volume.imageIds,
     volumeId: volume.volumeId,
-    renderMode: ActorRenderMode.VTK_VOLUME_SLICE,
+    renderMode: PlanarRenderModeId.VTK_GPU_VOLUME_SLICE,
     imageVolume: volume,
   };
 }
@@ -404,7 +415,7 @@ describe('planarViewReference', () => {
       const rendering = createStackRendering(1);
       const viewRef = getPlanarViewReference({
         viewState: {},
-        dataId: 'stack-data',
+        displaySetId: 'stack-data',
         frameOfReferenceUID: 'for-x',
         data,
         rendering,
@@ -412,7 +423,7 @@ describe('planarViewReference', () => {
       });
 
       expect(viewRef.FrameOfReferenceUID).toBe('for-x');
-      expect(viewRef.dataId).toBe('stack-data');
+      expect(viewRef.displaySetId).toBe('stack-data');
       expect(viewRef.referencedImageId).toBe('stack:img-1');
       expect(viewRef.referencedImageURI).toBe(imageIdToURI('stack:img-1'));
       expect(viewRef.volumeId).toBeUndefined();
@@ -539,6 +550,47 @@ describe('planarViewReference', () => {
         expectedAxialFocalZ(5, 4),
         5
       );
+    });
+
+    it('names the image of the slice on display for a point between two slices', () => {
+      const volume = createImageVolume({ volumeId: 'vol-a', numSlices: 5 });
+      const viewRef = getPlanarViewReference({
+        viewState: {
+          orientation: OrientationAxis.AXIAL,
+          slice: { kind: 'volumePoint', sliceWorldPoint: [1.5, 1.5, 2.5] },
+        },
+        frameOfReferenceUID: VOLUME_FOR,
+        data: createVolumeData(volume),
+        rendering: createVolumeRendering(volume, 2),
+        renderContext,
+      });
+
+      expect(viewRef.sliceIndex).toBe(2);
+      expect(viewRef.cameraFocalPoint[2]).toBeCloseTo(
+        expectedAxialFocalZ(5, 2),
+        5
+      );
+      expect(viewRef.referencedImageId).toBe(volume.imageIds[2]);
+    });
+
+    it('names no image for an oblique slice, which lies on no image', () => {
+      const volume = createImageVolume({ volumeId: 'vol-a', numSlices: 5 });
+      const viewRef = getPlanarViewReference({
+        viewState: {
+          orientation: {
+            viewPlaneNormal: [0, 0.6, -0.8],
+            viewUp: [0, -0.8, -0.6],
+          },
+          slice: { kind: 'stackIndex', imageIdIndex: 2 },
+        },
+        frameOfReferenceUID: VOLUME_FOR,
+        data: createVolumeData(volume),
+        rendering: createVolumeRendering(volume, 2),
+        renderContext,
+      });
+
+      expect(viewRef.sliceIndex).toBe(2);
+      expect(viewRef.referencedImageId).toBeUndefined();
     });
 
     it('omits volumeId when forFrameOfReference is explicitly true', () => {
@@ -799,31 +851,32 @@ describe('planarViewReference', () => {
 
 function createMountedData(bindings) {
   return new PlanarMountedData({
-    getBinding: (dataId) => bindings.get(dataId),
+    getBinding: (displaySetId) => bindings.get(displaySetId),
     getFirstBinding: () => bindings.values().next().value,
     getBindings: () => bindings.entries(),
-    removeData: (dataId) => bindings.delete(dataId),
+    removeDisplaySet: (displaySetId) => bindings.delete(displaySetId),
   });
 }
 
 function createStackBinding({
-  dataId,
+  displaySetId,
   frameOfReferenceUID = 'for-1',
   imageIds,
   role = 'overlay',
   currentImageIdIndex = 0,
+  volumeId,
 }) {
   return {
     data: {
-      id: dataId,
+      id: displaySetId,
       type: 'image',
       imageIds,
       initialImageIdIndex: currentImageIdIndex,
-      volumeId: undefined,
+      volumeId,
     },
     role,
     rendering: {
-      renderMode: ActorRenderMode.CPU_IMAGE,
+      renderMode: PlanarRenderModeId.CANVAS_FRAME,
       currentImageIdIndex,
       maxImageIdIndex: imageIds.length - 1,
       enabledElement: { image: createImage(imageIds[currentImageIdIndex]) },
@@ -831,17 +884,17 @@ function createStackBinding({
     applyViewState: jest.fn(),
     getActorEntry: () => ({
       actor: {},
-      referencedId: dataId,
-      uid: `${dataId}-actor`,
+      referencedId: displaySetId,
+      uid: `${displaySetId}-actor`,
     }),
     getFrameOfReferenceUID: () => frameOfReferenceUID,
     removeData: jest.fn(),
-    updateDataPresentation: jest.fn(),
+    updateAppearance: jest.fn(),
   };
 }
 
 function createVolumeBinding({
-  dataId,
+  displaySetId,
   volume,
   role = 'overlay',
   currentImageIdIndex,
@@ -851,7 +904,7 @@ function createVolumeBinding({
 
   return {
     data: {
-      id: dataId,
+      id: displaySetId,
       type: 'volume',
       volumeId: volume.volumeId,
       imageIds: volume.imageIds,
@@ -863,11 +916,11 @@ function createVolumeBinding({
     getActorEntry: () => ({
       actor: {},
       referencedId: volume.volumeId,
-      uid: `${dataId}-actor`,
+      uid: `${displaySetId}-actor`,
     }),
     getFrameOfReferenceUID: () => volume.metadata.FrameOfReferenceUID,
     removeData: jest.fn(),
-    updateDataPresentation: jest.fn(),
+    updateAppearance: jest.fn(),
   };
 }
 
@@ -881,7 +934,6 @@ function createControllerHarness(bindingEntries) {
   const renderContext = createRenderContext();
   let viewState = {};
 
-  const render = jest.fn();
   const setImageIdIndex = jest.fn((imageIdIndex) => {
     const binding = mountedData.getCurrentBinding();
 
@@ -892,10 +944,6 @@ function createControllerHarness(bindingEntries) {
   const setViewState = jest.fn((patch) => {
     viewState = { ...viewState, ...patch };
   });
-  const updateBindingsCameraState = jest.fn();
-  const promoteSourceDataId = jest.fn((dataId) =>
-    mountedData.promoteSourceDataId(dataId)
-  );
   const getVolumeSliceWorldPointForImageIdIndex = jest.fn((imageIdIndex) => [
     0,
     0,
@@ -905,11 +953,11 @@ function createControllerHarness(bindingEntries) {
   const host = {
     viewportId: 'viewport-1',
     viewportType: 'planar',
-    getActiveDataId: () => mountedData.getActiveDataId(),
-    getBinding: (dataId) => bindings.get(dataId),
+    getSourceDisplaySetId: () => mountedData.getSourceDisplaySetId(),
+    getBinding: (displaySetId) => bindings.get(displaySetId),
     getBindings: () => bindings.entries(),
     getCurrentBinding: () => mountedData.getCurrentBinding(),
-    getDisplaySetPresentation: () => undefined,
+    getDisplaySetAppearance: () => undefined,
     getRenderContext: () => renderContext,
     getResolvedView: (args = {}) => {
       const binding = mountedData.getCurrentBinding();
@@ -939,11 +987,8 @@ function createControllerHarness(bindingEntries) {
     },
     getViewState: () => viewState,
     getVolumeSliceWorldPointForImageIdIndex,
-    promoteSourceDataId,
-    render,
     setImageIdIndex,
     setViewState,
-    updateBindingsCameraState,
   };
   const controller = new PlanarViewReferenceController(host);
 
@@ -954,8 +999,6 @@ function createControllerHarness(bindingEntries) {
     getViewState: () => viewState,
     host,
     mountedData,
-    promoteSourceDataId,
-    render,
     // Seeds the initial viewState directly, bypassing the setViewState spy
     // so test setup doesn't pollute the call history asserted on below.
     seedViewState: (patch) => {
@@ -963,7 +1006,6 @@ function createControllerHarness(bindingEntries) {
     },
     setImageIdIndex,
     setViewState,
-    updateBindingsCameraState,
   };
 }
 
@@ -976,13 +1018,13 @@ describe('PlanarViewReferenceController', () => {
   describe('stack + stack overlay bindings', () => {
     function createHarness() {
       const source = createStackBinding({
-        dataId: 'source',
+        displaySetId: 'source',
         imageIds: ['src:0', 'src:1', 'src:2'],
         role: 'source',
         currentImageIdIndex: 1,
       });
       const overlay = createStackBinding({
-        dataId: 'overlay',
+        displaySetId: 'overlay',
         imageIds: ['ovl:0'],
       });
       const harness = createControllerHarness([
@@ -990,12 +1032,12 @@ describe('PlanarViewReferenceController', () => {
         ['overlay', overlay],
       ]);
 
-      harness.mountedData.promoteSourceDataId('source');
+      harness.mountedData.promoteSourceDisplaySetId('source');
 
       return harness;
     }
 
-    it('activates the binding that owns a referenced imageId before navigating', () => {
+    it('keeps the source for a reference of an image of the overlay, and moves nothing without a point', () => {
       const harness = createHarness();
 
       harness.controller.setViewReference({
@@ -1003,11 +1045,9 @@ describe('PlanarViewReferenceController', () => {
         referencedImageId: 'ovl:0',
       });
 
-      expect(harness.mountedData.getActiveDataId()).toBe('overlay');
-      expect(harness.updateBindingsCameraState).toHaveBeenCalledTimes(1);
-      expect(harness.setImageIdIndex).toHaveBeenCalledWith(0);
-      // Applying the reference succeeded, so no extra forced render is needed.
-      expect(harness.render).not.toHaveBeenCalled();
+      expect(harness.mountedData.getSourceDisplaySetId()).toBe('source');
+      expect(harness.bindings.get('overlay').role).toBe('overlay');
+      expect(harness.setImageIdIndex).not.toHaveBeenCalled();
     });
 
     it('navigates within the active binding via referencedImageId without switching bindings', () => {
@@ -1018,8 +1058,7 @@ describe('PlanarViewReferenceController', () => {
         referencedImageId: 'src:2',
       });
 
-      expect(harness.mountedData.getActiveDataId()).toBe('source');
-      expect(harness.promoteSourceDataId).not.toHaveBeenCalled();
+      expect(harness.mountedData.getSourceDisplaySetId()).toBe('source');
       expect(harness.setImageIdIndex).toHaveBeenCalledWith(2);
     });
 
@@ -1039,9 +1078,9 @@ describe('PlanarViewReferenceController', () => {
 
       harness.controller.setViewReference({ FrameOfReferenceUID: 'for-1' });
 
-      expect(harness.promoteSourceDataId).not.toHaveBeenCalled();
+      expect(harness.mountedData.getSourceDisplaySetId()).toBe('source');
       expect(harness.setImageIdIndex).not.toHaveBeenCalled();
-      expect(harness.render).not.toHaveBeenCalled();
+      expect(harness.setViewState).not.toHaveBeenCalled();
     });
 
     it('refuses (no-ops) a reference whose FrameOfReferenceUID matches no binding and carries no other identity', () => {
@@ -1051,10 +1090,9 @@ describe('PlanarViewReferenceController', () => {
         FrameOfReferenceUID: 'for-unknown',
       });
 
-      expect(harness.promoteSourceDataId).not.toHaveBeenCalled();
-      expect(harness.updateBindingsCameraState).not.toHaveBeenCalled();
+      expect(harness.mountedData.getSourceDisplaySetId()).toBe('source');
       expect(harness.setImageIdIndex).not.toHaveBeenCalled();
-      expect(harness.render).not.toHaveBeenCalled();
+      expect(harness.setViewState).not.toHaveBeenCalled();
     });
 
     it('does nothing when setViewReference is called with a falsy reference', () => {
@@ -1062,21 +1100,19 @@ describe('PlanarViewReferenceController', () => {
 
       harness.controller.setViewReference(undefined);
 
-      expect(harness.promoteSourceDataId).not.toHaveBeenCalled();
-      expect(harness.render).not.toHaveBeenCalled();
+      expect(harness.mountedData.getSourceDisplaySetId()).toBe('source');
+      expect(harness.setImageIdIndex).not.toHaveBeenCalled();
+      expect(harness.setViewState).not.toHaveBeenCalled();
     });
 
-    it('activates a targeted binding by dataId and forces a render even when no image reference applies', () => {
+    it('keeps the source for a reference that names the overlay by displaySetId, and moves nothing without a point', () => {
       const harness = createHarness();
 
-      harness.controller.setViewReference({ dataId: 'overlay' });
+      harness.controller.setViewReference({ displaySetId: 'overlay' });
 
-      expect(harness.mountedData.getActiveDataId()).toBe('overlay');
-      // Activation succeeded but nothing could be applied (no imageId or
-      // sliceIndex on the reference), so the controller forces a render to
-      // reflect the promoted binding.
+      expect(harness.mountedData.getSourceDisplaySetId()).toBe('source');
+      expect(harness.bindings.get('overlay').role).toBe('overlay');
       expect(harness.setImageIdIndex).not.toHaveBeenCalled();
-      expect(harness.render).toHaveBeenCalledTimes(1);
     });
 
     it('delegates getViewReference/getViewReferenceId/getCurrentImageId to the active binding', () => {
@@ -1107,7 +1143,7 @@ describe('PlanarViewReferenceController', () => {
           [
             'source',
             createStackBinding({
-              dataId: 'source',
+              displaySetId: 'source',
               frameOfReferenceUID: null,
               imageIds,
               role: 'source',
@@ -1115,7 +1151,7 @@ describe('PlanarViewReferenceController', () => {
           ],
         ]);
 
-        harness.mountedData.promoteSourceDataId('source');
+        harness.mountedData.promoteSourceDisplaySetId('source');
 
         return harness.controller.getFrameOfReferenceUID();
       };
@@ -1152,8 +1188,12 @@ describe('PlanarViewReferenceController', () => {
 
       expect(contexts).toHaveLength(2);
 
-      const overlayContext = contexts.find((ctx) => ctx.dataId === 'overlay');
-      const sourceContext = contexts.find((ctx) => ctx.dataId === 'source');
+      const overlayContext = contexts.find(
+        (ctx) => ctx.displaySetId === 'overlay'
+      );
+      const sourceContext = contexts.find(
+        (ctx) => ctx.displaySetId === 'source'
+      );
 
       expect(overlayContext.imageIds).toEqual(['ovl:0']);
       expect(overlayContext.currentImageIdIndex).toBe(0);
@@ -1163,11 +1203,82 @@ describe('PlanarViewReferenceController', () => {
 
     it('falls back to the supplied contexts when there are no bindings', () => {
       const harness = createControllerHarness([]);
-      const fallback = [{ dataId: 'fallback', imageIds: [] }];
+      const fallback = [{ displaySetId: 'fallback', imageIds: [] }];
 
       expect(harness.controller.getReferenceViewContexts(fallback)).toBe(
         fallback
       );
+    });
+  });
+
+  describe('a source that is promoted and not bound yet', () => {
+    it('keeps the new source for a reference of the old one, whose binding is still the first', () => {
+      const harness = createControllerHarness([
+        [
+          'source',
+          createStackBinding({
+            displaySetId: 'source',
+            imageIds: ['src:0', 'src:1', 'src:2'],
+            role: 'source',
+          }),
+        ],
+      ]);
+
+      harness.mountedData.promoteSourceDisplaySetId('source');
+      harness.mountedData.promoteSourceDisplaySetId('incoming');
+
+      harness.controller.setViewReference({
+        FrameOfReferenceUID: 'for-1',
+        displaySetId: 'source',
+        referencedImageId: 'src:2',
+      });
+
+      expect(harness.mountedData.getSourceDisplaySetId()).toBe('incoming');
+      expect(harness.bindings.get('source').role).toBe('overlay');
+    });
+  });
+
+  describe('the same display set as a stack and as a volume', () => {
+    it('gives a stack context no volume id, so the slice index of a volume reference of its images is not read', () => {
+      const harness = createControllerHarness([
+        [
+          'ct',
+          createStackBinding({
+            displaySetId: 'ct',
+            imageIds: ['src:0', 'src:1', 'src:2'],
+            role: 'source',
+            volumeId: 'ct-images-volume',
+          }),
+        ],
+      ]);
+
+      harness.mountedData.promoteSourceDisplaySetId('ct');
+
+      const contexts = harness.controller.getReferenceViewContexts([]);
+      const volumeReference = {
+        FrameOfReferenceUID: 'for-1',
+        displaySetId: 'ct',
+        volumeId: 'ct-images-volume',
+        referencedImageId: 'src:0',
+        sliceIndex: 2,
+      };
+
+      expect(contexts[0].volumeId).toBeUndefined();
+      expect(contexts[0].volumeIds).toBeUndefined();
+      expect(isViewReferenceViewable(volumeReference, contexts)).toBe(true);
+      expect(
+        isViewReferenceViewable(
+          { ...volumeReference, referencedImageId: 'src:2', sliceIndex: 0 },
+          contexts
+        )
+      ).toBe(false);
+      expect(
+        isViewReferenceViewable(
+          { ...volumeReference, referencedImageId: 'src:2', sliceIndex: 0 },
+          contexts,
+          { withNavigation: true }
+        )
+      ).toBe(true);
     });
   });
 
@@ -1178,13 +1289,13 @@ describe('PlanarViewReferenceController', () => {
         numSlices: 5,
       });
       const source = createStackBinding({
-        dataId: 'source',
+        displaySetId: 'source',
         imageIds: ['src:0', 'src:1', 'src:2'],
         role: 'source',
         currentImageIdIndex: 0,
       });
       const overlay = createVolumeBinding({
-        dataId: 'overlay',
+        displaySetId: 'overlay',
         volume,
         currentImageIdIndex: 2,
       });
@@ -1193,7 +1304,7 @@ describe('PlanarViewReferenceController', () => {
         ['overlay', overlay],
       ]);
 
-      harness.mountedData.promoteSourceDataId('source');
+      harness.mountedData.promoteSourceDisplaySetId('source');
       // The overlay binding needs a viewState carrying an explicit
       // orientation + slice for its AXIAL camera to resolve deterministically
       // once activated.
@@ -1218,7 +1329,7 @@ describe('PlanarViewReferenceController', () => {
       expect(harness.controller.getVolumeId()).toBeUndefined();
     });
 
-    it('activates the volume overlay by volumeId even though it also matches no imageId reference', () => {
+    it('keeps the stack source for a reference of the volume overlay by volumeId, whose slice index counts in the overlay', () => {
       const { harness, volume } = createHarness();
 
       harness.controller.setViewReference({
@@ -1228,12 +1339,10 @@ describe('PlanarViewReferenceController', () => {
         sliceIndex: 3,
       });
 
-      expect(harness.mountedData.getActiveDataId()).toBe('overlay');
-      expect(harness.setViewState).toHaveBeenCalled();
-      expect(harness.getViewState().slice).toEqual({
-        kind: 'volumePoint',
-        sliceWorldPoint: [0, 0, 3],
-      });
+      expect(harness.mountedData.getSourceDisplaySetId()).toBe('source');
+      expect(harness.bindings.get('overlay').role).toBe('overlay');
+      expect(harness.setViewState).not.toHaveBeenCalled();
+      expect(harness.setImageIdIndex).not.toHaveBeenCalled();
     });
 
     it('falls back to imageId membership to pick the right binding when volumeId does not match any binding', () => {
@@ -1245,7 +1354,7 @@ describe('PlanarViewReferenceController', () => {
         referencedImageId: 'src:2',
       });
 
-      expect(harness.mountedData.getActiveDataId()).toBe('source');
+      expect(harness.mountedData.getSourceDisplaySetId()).toBe('source');
       expect(harness.setImageIdIndex).toHaveBeenCalledWith(2);
     });
   });
@@ -1254,14 +1363,14 @@ describe('PlanarViewReferenceController', () => {
     function createHarness({ numSlices = 5 } = {}) {
       const volume = createImageVolume({ volumeId: 'vol-a', numSlices });
       const binding = createVolumeBinding({
-        dataId: 'volume-data',
+        displaySetId: 'volume-data',
         volume,
         role: 'source',
         currentImageIdIndex: 2,
       });
       const harness = createControllerHarness([['volume-data', binding]]);
 
-      harness.mountedData.promoteSourceDataId('volume-data');
+      harness.mountedData.promoteSourceDisplaySetId('volume-data');
       harness.seedViewState(axialViewState(2));
 
       return { harness, volume };
@@ -1329,7 +1438,7 @@ describe('PlanarViewReferenceController', () => {
       expect(harness.controller.getCurrentImageId()).toBe(volume.imageIds[2]);
     });
 
-    it('reorients to a new viewPlaneNormal/viewUp supplied directly on the reference', () => {
+    it('reorients to a new viewPlaneNormal/viewUp supplied directly on the reference, at the point of the reference', () => {
       const { harness, volume } = createHarness();
 
       harness.controller.setViewReference({
@@ -1338,6 +1447,7 @@ describe('PlanarViewReferenceController', () => {
         viewPlaneNormal: [1, 0, 0],
         viewUp: [0, 0, 1],
         sliceIndex: 1,
+        cameraFocalPoint: [0, 0, 1],
       });
 
       const patch = harness.setViewState.mock.calls[0][0];
@@ -1350,6 +1460,20 @@ describe('PlanarViewReferenceController', () => {
         kind: 'volumePoint',
         sliceWorldPoint: [0, 0, 1],
       });
+    });
+
+    it('moves nothing for a slice index in another plane without a point, which is no slice of the view (row 324)', () => {
+      const { harness, volume } = createHarness();
+
+      harness.controller.setViewReference({
+        FrameOfReferenceUID: volume.metadata.FrameOfReferenceUID,
+        volumeId: volume.volumeId,
+        viewPlaneNormal: [1, 0, 0],
+        viewUp: [0, 0, 1],
+        sliceIndex: 1,
+      });
+
+      expect(harness.setViewState).not.toHaveBeenCalled();
     });
 
     it('flips the target sliceIndex when the requested normal is the exact opposite of the current one', () => {
@@ -1432,7 +1556,7 @@ describe('PlanarViewReferenceController', () => {
       });
 
       expect(harness.setViewState).not.toHaveBeenCalled();
-      expect(harness.render).not.toHaveBeenCalled();
+      expect(harness.setImageIdIndex).not.toHaveBeenCalled();
     });
   });
 });

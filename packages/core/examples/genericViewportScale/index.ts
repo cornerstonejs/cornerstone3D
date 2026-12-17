@@ -3,8 +3,8 @@ import {
   RenderingEngine,
   Enums,
   getRenderingEngine,
-  utilities,
   viewportProjection,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   initDemo,
@@ -25,8 +25,8 @@ const { ViewportType, Events, OrientationAxis } = Enums;
 const renderingEngineId = 'genericViewportScaleRenderingEngine';
 const stackViewportId = 'CT_STACK_GENERIC_SCALE';
 const volumeViewportId = 'CT_VOLUME_GENERIC_SCALE';
-const stackDataId = 'generic-viewport-scale:stack';
-const volumeDataId = 'generic-viewport-scale:volume';
+const stackDisplaySetId = 'generic-viewport-scale:stack';
+const volumeDisplaySetId = 'generic-viewport-scale:volume';
 const volumeId = 'cornerstoneStreamingImageVolume:GENERIC_VIEWPORT_SCALE_CT';
 const viewportWidthPx = 640;
 const viewportHeightPx = 400;
@@ -51,11 +51,11 @@ const viewportInfo = new Map<string, HTMLDivElement>();
  */
 function applyPlanarProjectionPresentation(
   viewport: PlanarViewport,
-  presentation: Types.ViewPresentation
+  presentation: Types.ViewFraming
 ): void {
-  const nextViewState = viewportProjection.withPresentation<
+  const nextViewState = viewportProjection.withFraming<
     Parameters<PlanarViewport['setViewState']>[0],
-    Types.ViewPresentation
+    Types.ViewFraming
   >(viewport, presentation);
 
   if (nextViewState) {
@@ -64,8 +64,8 @@ function applyPlanarProjectionPresentation(
 }
 
 setTitleAndDescription(
-  'Generic Viewport Scale',
-  'Shows scalar and two-axis scale on Planar GenericViewport stack and volume-slice viewports.'
+  'Viewport scale',
+  'Compare uniform and two-axis scaling on acquired and reconstructed images.'
 );
 
 const content = document.getElementById('content');
@@ -421,35 +421,32 @@ async function run() {
   const stackViewport = getViewport(stackViewportId);
   const volumeViewport = getViewport(volumeViewportId);
 
-  utilities.genericViewportDisplaySetMetadataProvider.add(stackDataId, {
+  displaySetRegistry.add(stackDisplaySetId, {
     imageIds,
-    kind: 'planar',
-    initialImageIdIndex: middleImageIndex,
   });
-  utilities.genericViewportDisplaySetMetadataProvider.add(volumeDataId, {
+  displaySetRegistry.add(volumeDisplaySetId, {
     imageIds,
-    kind: 'planar',
-    initialImageIdIndex: middleImageIndex,
     volumeId,
   });
 
   await Promise.all([
     stackViewport.setDisplaySets({
-      displaySetId: stackDataId,
-      options: {},
+      displaySetId: stackDisplaySetId,
+      options: { initialImageIdIndex: middleImageIndex },
     }),
     volumeViewport.setDisplaySets({
-      displaySetId: volumeDataId,
+      displaySetId: volumeDisplaySetId,
       options: {
         orientation: OrientationAxis.SAGITTAL,
+        initialImageIdIndex: middleImageIndex,
       },
     }),
   ]);
 
-  stackViewport.setDisplaySetPresentation(stackDataId, {
+  stackViewport.setDisplaySetAppearance(stackDisplaySetId, {
     voiRange: ctVoiRange,
   });
-  volumeViewport.setDisplaySetPresentation(volumeDataId, {
+  volumeViewport.setDisplaySetAppearance(volumeDisplaySetId, {
     voiRange: ctVoiRange,
   });
 

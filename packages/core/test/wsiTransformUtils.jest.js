@@ -1,4 +1,5 @@
 import { mat4 } from 'gl-matrix';
+import { getWSIImageDataMetadata } from '../src/utilities/WSIUtilities';
 import {
   computeWSITransforms,
   worldToIndexWSIMetadata,
@@ -7,7 +8,7 @@ import {
   buildWSIColorTransform,
   canvasToIndexForWSI,
   indexToCanvasForWSI,
-} from '../src/RenderingEngine/GenericViewport/WSI/wsiTransformUtils';
+} from '../src/RenderingEngine/Viewports/WSI/wsiTransformUtils';
 
 // Identity-oriented WSI: row cosines [1,0,0], column cosines [0,1,0],
 // scan-axis normal (cross product) [0,0,1]. Origin offset from slide corner
@@ -46,6 +47,31 @@ function makeRotatedMetadata(overrides = {}) {
 
 describe('wsiTransformUtils', () => {
   describe('computeWSITransforms', () => {
+    it.each([0, undefined, 0.02])(
+      'round trips a slide with depth %s',
+      (depth) => {
+        const metadata = getWSIImageDataMetadata({
+          imageIds: ['wsi:1'],
+          metadataDicomweb: [
+            {
+              NumberOfFrames: 1,
+              TotalPixelMatrixColumns: 2000,
+              TotalPixelMatrixRows: 1000,
+              ImageOrientationSlide: [0, -1, 0, -1, 0, 0],
+              ImagedVolumeWidth: 20,
+              ImagedVolumeHeight: 10,
+              ImagedVolumeDepth: depth,
+            },
+          ],
+        });
+        const world = indexToWorldWSIMetadata(metadata, [1500, 400, 0]);
+        const index = worldToIndexWSIMetadata(metadata, world);
+        expect(index[0]).toBeCloseTo(1500, 2);
+        expect(index[1]).toBeCloseTo(400, 2);
+        expect(metadata.spacing[2]).toBe(depth || 1);
+      }
+    );
+
     it('returns undefined when metadata is undefined', () => {
       expect(computeWSITransforms(undefined)).toBeUndefined();
     });

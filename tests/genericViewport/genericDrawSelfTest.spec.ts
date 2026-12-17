@@ -1,9 +1,8 @@
+import { overrideTextureFormats } from '../utils/overrideTextureFormats';
 import { expect, test, type Page } from '@playwright/test';
 import { createExampleUrl } from '../utils/index';
 
 const EXAMPLE = 'genericDrawSelfTest';
-const STORAGE_KEY = 'cornerstone3D.renderingCapabilities';
-const PROBE_VERSION = 2;
 const MAX_GREY_ERROR = 1;
 const RUN_TIMEOUT_MS = 60000;
 const DATA_TYPES = ['Int16', 'Uint16', 'Float32'];
@@ -202,25 +201,6 @@ function runPreviousProbe(): FormatFlags | null {
   return result;
 }
 
-/** Stores a capability profile for the next load of the page. */
-async function storeProfile(
-  page: Page,
-  renderer: string,
-  formats: FormatFlags
-): Promise<void> {
-  await page.evaluate(
-    ({ key, value }) => window.localStorage.setItem(key, value),
-    {
-      key: STORAGE_KEY,
-      value: JSON.stringify({
-        probeVersion: PROBE_VERSION,
-        renderer,
-        formats,
-      }),
-    }
-  );
-}
-
 /** Checks that every data type drew within one grey level. */
 function expectDrawsPass(result: SelfTestResult): void {
   expect(result.error).toBeUndefined();
@@ -301,16 +281,10 @@ test.describe('Draw self-test', () => {
       norm16Linear: false,
     };
 
-    await page.evaluate(
-      ({ key, value }) => window.localStorage.setItem(key, value),
-      {
-        key: STORAGE_KEY,
-        value: JSON.stringify({
-          probeVersion: PROBE_VERSION,
-          renderer: first.capabilities.renderer,
-          formats,
-        }),
-      }
+    const restore = await overrideTextureFormats(
+      page,
+      first.capabilities.renderer,
+      formats
     );
 
     const result = await openAndWait(page);
@@ -336,10 +310,7 @@ test.describe('Draw self-test', () => {
       expectDrawsPass(result);
     }
 
-    await page.evaluate(
-      (key) => window.localStorage.removeItem(key),
-      STORAGE_KEY
-    );
+    await restore();
   });
 
   test('a profile without float linear filtering draws Float32 with right values, not smoothed', async ({
@@ -347,10 +318,14 @@ test.describe('Draw self-test', () => {
   }) => {
     const first = await openAndWait(page);
 
-    await storeProfile(page, first.capabilities.renderer, {
-      ...first.probe.formats,
-      floatLinear: false,
-    });
+    const restore = await overrideTextureFormats(
+      page,
+      first.capabilities.renderer,
+      {
+        ...first.probe.formats,
+        floatLinear: false,
+      }
+    );
 
     const result = await openAndWait(page);
     const float32 = result.cases.find(
@@ -396,9 +371,6 @@ test.describe('Draw self-test', () => {
       'Float32: right values, not smoothed on this device, because it cannot filter float textures'
     );
 
-    await page.evaluate(
-      (key) => window.localStorage.removeItem(key),
-      STORAGE_KEY
-    );
+    await restore();
   });
 });

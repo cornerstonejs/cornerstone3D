@@ -1,8 +1,8 @@
 import { utilities as csUtils, cache } from '@cornerstonejs/core';
 import type { Types } from '@cornerstonejs/core';
 import type { VoxelManager } from '@cornerstonejs/core/utilities';
-import IslandRemoval from '../floodFillIslandRemoval';
-import { commitSliceMasksToLabelmapVolume } from '../commitSliceMasksToLabelmap';
+import IslandRemoval from '../islandRemoval';
+import { floodMask } from '../floodMask';
 import { createEnsureSliceLoadedForVolume } from '../createEnsureSliceLoadedForVolume';
 import { floodFill3dSliceLazy } from '../floodFillSliceLazy';
 import {
@@ -67,14 +67,6 @@ type FloodFillSegmentationOptions = {
   isCancelled?: () => boolean;
   positiveStdDevMultiplier?: number;
   initialNeighborhoodRadius?: number;
-  segmentIndex?: number;
-  /**
-   * Segment value written during the async flood (e.g. 255) so the active labelmap
-   * can update slice-by-slice. After island removal, those voxels are promoted to
-   * {@link segmentIndex}. Omit to use 255 when `segmentIndex !== 255`, or set equal
-   * to `segmentIndex` to disable preview and paint the final index immediately.
-   */
-  floodPreviewSegmentIndex?: number;
   maxInternalRemove?: number;
   /**
    * When true (default), run planar island flood from the click then clear voxels
@@ -86,8 +78,6 @@ type FloodFillSegmentationOptions = {
    * Ignored if applyExternalIslandRemoval is false (nothing to clean in-labelmap).
    */
   applyInternalIslandRemoval?: boolean;
-  /** Forwarded to IslandRemoval: logs bounds, per-click flood, and voxel counts. */
-  islandRemovalVerboseLogging?: boolean;
   getIntensityRange?: GetFloodFillIntensityRange;
   /** Viewport container; passed into `getIntensityRange` / canvas-disk strategy. */
   element?: HTMLDivElement;
@@ -112,12 +102,6 @@ type FloodFillSegmentationOptions = {
    */
   maxDeltaIJ?: number;
   /**
-   * Called with the labelmap ijk points the fill painted (before island
-   * removal). Lets callers track exactly which voxels a run touched — e.g.
-   * to clear and refill on expand/shrink.
-   */
-  onCommitted?: (floodedPoints: Types.Point3[]) => void;
-  /**
    * Compute-safety budget on filled voxels. When the flood exceeds it,
    * NOTHING is committed to the labelmap, `onRejected` fires and the run
    * returns null.
@@ -137,16 +121,6 @@ type FloodFillSegmentationOptions = {
     voxelCount: number;
     bbox: { min: Types.Point3; max: Types.Point3 } | null;
   }) => void;
-  /**
-   * RLE history voxel manager wrapping the labelmap's voxel manager (e.g. a
-   * `LabelmapMemo.voxelManager`). When provided, EVERY labelmap write — the
-   * flood commit, preview promotion and island removal — goes through it so
-   * the whole run is recorded as one undoable memo. It also acts as the
-   * preview/delta layer for external island removal. Reads still use the
-   * labelmap's own voxel manager (the history wrapper reads its delta map,
-   * not current state).
-   */
-  historyVoxelManager?: Types.IVoxelManager<number>;
 };
 
 function getDisplayVoiSnapshot(
@@ -429,40 +403,6 @@ function assertFloodFillLabelmapMatchesRef(
   }
 }
 
-function resolveFloodPaintIndices(
-  segmentIndex: number,
-  explicitPreview?: number
-): { paintIndex: number; usePreview: boolean } {
-  if (explicitPreview !== undefined) {
-    return {
-      paintIndex: explicitPreview,
-      usePreview: explicitPreview !== segmentIndex,
-    };
-  }
-  if (segmentIndex === 255) {
-    return { paintIndex: 255, usePreview: false };
-  }
-  return { paintIndex: 255, usePreview: true };
-}
-
-function promotePreviewSegmentToFinal(
-  readVoxelManager: NumberVoxelManager,
-  writeVoxelManager: NumberVoxelManager,
-  preview: number,
-  final: number,
-  points: Types.Point3[],
-  numPixelsPerSlice: number,
-  width: number
-) {
-  for (let i = 0; i < points.length; i++) {
-    const [x, y, z] = points[i];
-    const index = z * numPixelsPerSlice + y * width + x;
-    if (readVoxelManager.getAtIndex(index) === preview) {
-      writeVoxelManager.setAtIndex(index, final);
-    }
-  }
-}
-
 async function runFloodFillSegmentation({
   referencedVolumeId,
   worldPosition,
@@ -476,18 +416,12 @@ async function runFloodFillSegmentation({
   /** Active segmentation labelmap (same grid as referenced volume). */
   labelmapVolume: Types.IImageVolume;
   options?: FloodFillSegmentationOptions;
-}): Promise<Types.IImageVolume | null> {
+}): Promise<Set<number> | null> {
   timeStart(FLOOD_FILL_PREP_TIMING_LABEL);
-
-  const referencedVolume = cache.getVolume(referencedVolumeId);
+  const source = cache.getVolume(referencedVolumeId);
+  if (!source) return null;
+  const referencedVolume = csUtils.getViewportVolume(viewport, source);
   assertFloodFillLabelmapMatchesRef(referencedVolume, labelmapVolume);
-  const labelmap = labelmapVolume;
-
-  const segmentIndex = options.segmentIndex ?? 1;
-  const { paintIndex, usePreview } = resolveFloodPaintIndices(
-    segmentIndex,
-    options.floodPreviewSegmentIndex
-  );
 
   timeStart(FLOOD_FILL_PREP_REF_META);
   const [volMin, volMax] = referencedVolume.voxelManager.getRange();
@@ -496,8 +430,6 @@ async function runFloodFillSegmentation({
     referencedVolumeId,
     volumeScalarRange: { min: volMin, max: volMax },
     displayVoi,
-    floodPreview: usePreview ? paintIndex : null,
-    segmentIndex,
   });
   timeEnd(FLOOD_FILL_PREP_REF_META);
 
@@ -607,13 +539,6 @@ async function runFloodFillSegmentation({
       referencedVolume.voxelManager as unknown as NumberVoxelManager;
     const numPixelsPerSlice = width * height;
 
-    // Reads always come from the labelmap itself; writes go through the
-    // history wrapper when the caller records this run as an undoable memo.
-    const labelmapReadVm =
-      labelmap.voxelManager as unknown as NumberVoxelManager;
-    const labelmapWriteVm = (options.historyVoxelManager ??
-      labelmap.voxelManager) as unknown as NumberVoxelManager;
-
     let positiveMin = clampedRangeMin;
     let positiveMax = clampedRangeMax;
     const seedScalar = Number(refVoxelManager.getAtIJKPoint(ijkStart));
@@ -713,201 +638,31 @@ async function runFloodFillSegmentation({
       return null;
     }
 
-    if (filledVoxelCount === 0) {
-      log.info(
-        'flood fill: zero voxels (range may be too tight or seed isolated)',
-        {
-          ijkStart,
-          toleranceMin: positiveMin,
-          toleranceMax: positiveMax,
-        }
-      );
-      return labelmap;
-    }
-
-    // A cancelled fill must not paint: bail before touching the labelmap.
-    if (options.isCancelled?.() === true) {
-      log.info('flood fill: cancellation requested; nothing committed', {
-        ijkStart,
-        voxelCountAtCancel: filledVoxelCount,
+    if (!filledVoxelCount || options.isCancelled?.()) return null;
+    const mask = floodMask(dimensions, { sliceMasks, bbox });
+    if (options.applyExternalIslandRemoval !== false) {
+      const removal = new IslandRemoval({
+        maxInternalRemove: options.maxInternalRemove ?? 128,
+        fillInternalEdge: false,
       });
-      return null;
-    }
-
-    const { floodedPoints, voxelCount: committedVoxels } =
-      commitSliceMasksToLabelmapVolume({
-        labelmapVolume: labelmap,
-        sliceMasks,
-        width,
-        height,
-        paintIndex,
-        historyVoxelManager: options.historyVoxelManager,
-      });
-
-    if (committedVoxels === 0 || floodedPoints.length === 0) {
-      log.warn('flood fill: commit produced no labelmap voxels', {
-        filledVoxelCount,
-        committedVoxels,
-        ijkStart,
-      });
-      return labelmap;
-    }
-
-    // Reported to `onCommitted` once cleanup is done — internal island removal
-    // can add voxels beyond the raw flood, and callers (e.g. expand/shrink)
-    // treat this set as "exactly what this run painted".
-    let committedPoints = floodedPoints;
-
-    log.info('flood fill: complete', {
-      voxelCount: floodedPoints.length,
-      ijkStart,
-      paintIndex,
-      usePreview,
-    });
-
-    const applyExternal = options.applyExternalIslandRemoval !== false;
-    const applyInternal =
-      options.applyInternalIslandRemoval !== false && applyExternal;
-
-    if (!applyExternal && !applyInternal) {
-      if (usePreview) {
-        promotePreviewSegmentToFinal(
-          labelmapReadVm,
-          labelmapWriteVm,
-          paintIndex,
-          segmentIndex,
-          floodedPoints,
-          numPixelsPerSlice,
-          width
-        );
-      }
-      options.onCommitted?.(committedPoints);
-      return labelmap;
-    }
-    const islandVerbose = options.islandRemovalVerboseLogging === true;
-
-    const islandRemoval = new IslandRemoval({
-      maxInternalRemove: options.maxInternalRemove ?? 128,
-      fillInternalEdge: false,
-      verboseLogging: islandVerbose,
-    });
-
-    const ijkPoints = [ijkStart];
-    const initialized = islandRemoval.initialize(
-      viewport,
-      options.historyVoxelManager ?? labelmap.voxelManager,
-      {
-        points: ijkPoints,
-        segmentIndex,
-        previewSegmentIndex: usePreview ? paintIndex : segmentIndex,
-      }
-    );
-
-    if (!initialized) {
-      log.warn('island removal: initialize failed', { segmentIndex, ijkStart });
-      if (usePreview) {
-        promotePreviewSegmentToFinal(
-          labelmapReadVm,
-          labelmapWriteVm,
-          paintIndex,
-          segmentIndex,
-          floodedPoints,
-          numPixelsPerSlice,
-          width
-        );
-      }
-      options.onCommitted?.(committedPoints);
-      return labelmap;
-    }
-
-    let islandFloodVoxels = 0;
-    let externalClearedVoxels = 0;
-    let internalSliceCount: number | undefined;
-
-    if (applyExternal) {
-      timeStart(FLOOD_FILL_ISLAND_EXTERNAL_TIMING_LABEL);
-      islandFloodVoxels = islandRemoval.floodFillSegmentIsland();
-      externalClearedVoxels = islandRemoval.removeExternalIslands();
-      timeEnd(FLOOD_FILL_ISLAND_EXTERNAL_TIMING_LABEL);
-      if (applyInternal) {
-        timeStart(FLOOD_FILL_ISLAND_INTERNAL_TIMING_LABEL);
-        const modifiedSlices = islandRemoval.removeInternalIslands();
-        internalSliceCount = modifiedSlices?.length;
-        timeEnd(FLOOD_FILL_ISLAND_INTERNAL_TIMING_LABEL);
-      }
-    }
-
-    log.info('island removal: complete', {
-      segmentIndex,
-      applyExternalIslandRemoval: applyExternal,
-      applyInternalIslandRemoval: applyInternal,
-      floodedPointsBeforeIsland: floodedPoints.length,
-      islandFloodVoxelsFromSegmentSet: islandFloodVoxels,
-      externalIslandClearVoxels: externalClearedVoxels,
-      internalRemovalModifiedSlices: internalSliceCount,
-      islandRemovalVerboseLogging: islandVerbose,
-    });
-
-    // Internal island removal paints hole voxels beyond the raw flood. Track
-    // them by the exact points island removal painted — a value-scan of the
-    // modified slices would over-collect same-segment voxels from earlier
-    // operations — so the reported set is complete in BOTH preview and
-    // direct-paint modes.
-    const internalFilledPoints = applyInternal
-      ? islandRemoval.getInternalFilledPoints()
-      : [];
-    committedPoints =
-      internalFilledPoints.length > 0
-        ? floodedPoints.concat(internalFilledPoints)
-        : floodedPoints;
-
-    if (usePreview) {
-      promotePreviewSegmentToFinal(
-        labelmapReadVm,
-        labelmapWriteVm,
-        paintIndex,
-        segmentIndex,
-        committedPoints,
-        numPixelsPerSlice,
-        width
-      );
-    }
-
-    options.onCommitted?.(committedPoints);
-
-    // Debug visibility: verify final voxel values at flooded points before returning.
-    if (ENABLE_VERBOSE_FLOOD_FILL_LOGS && floodedPoints.length > 0) {
-      let finalSegmentCount = 0;
-      let previewCount = 0;
-      let zeroCount = 0;
-      let otherCount = 0;
-      for (let i = 0; i < floodedPoints.length; i++) {
-        const [x, y, z] = floodedPoints[i];
-        const index = z * numPixelsPerSlice + y * width + x;
-        const value = Number(labelmap.voxelManager.getAtIndex(index) ?? 0);
-        if (value === segmentIndex) {
-          finalSegmentCount += 1;
-        } else if (value === paintIndex) {
-          previewCount += 1;
-        } else if (value === 0) {
-          zeroCount += 1;
-        } else {
-          otherCount += 1;
+      if (
+        removal.initialize(viewport, mask.pixels, {
+          points: [ijkStart],
+          segmentIndex: 1,
+        })
+      ) {
+        timeStart(FLOOD_FILL_ISLAND_EXTERNAL_TIMING_LABEL);
+        removal.floodFillSegmentIsland();
+        removal.removeExternalIslands();
+        timeEnd(FLOOD_FILL_ISLAND_EXTERNAL_TIMING_LABEL);
+        if (options.applyInternalIslandRemoval !== false) {
+          timeStart(FLOOD_FILL_ISLAND_INTERNAL_TIMING_LABEL);
+          removal.removeInternalIslands();
+          timeEnd(FLOOD_FILL_ISLAND_INTERNAL_TIMING_LABEL);
         }
       }
-      log.info('[cornerstone-tools] flood fill final voxel check', {
-        floodedPoints: floodedPoints.length,
-        segmentIndex,
-        paintIndex,
-        usePreview,
-        finalSegmentCount,
-        previewCount,
-        zeroCount,
-        otherCount,
-      });
     }
-
-    return labelmap;
+    return mask.indices();
   } finally {
     timeEnd(FLOOD_FILL_RUN_TIMING_LABEL);
   }

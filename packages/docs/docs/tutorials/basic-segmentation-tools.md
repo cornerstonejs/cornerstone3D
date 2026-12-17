@@ -63,17 +63,16 @@ viewportGrid.appendChild(element3);
 content.appendChild(viewportGrid);
 ```
 
-For the brush tool, add the `BrushTool`. Both these tools should be added to the `Cornerstone3D` via the `addTool` API and the `ToolGroup`:
+Register the brush tool with Cornerstone and then add it to your tool group.
 
 ```js
 addTool(BrushTool);
 ```
 
-for the toolGroup:
+Create the group that handles painting in all three viewports.
 
 ```js
 const toolGroupId = 'CT_TOOLGROUP';
-// Define tool groups to add the segmentation display tool to
 const toolGroup = ToolGroupManager.createToolGroup(toolGroupId);
 
 // Segmentation Tools
@@ -112,7 +111,7 @@ volumeLoader.createAndCacheDerivedLabelmapVolume(volumeId, {
 });
 ```
 
-Then, add the created segmentation to the `Cornerstone3DTools` segmentation state. This is done via the `addSegmentation` API:
+Then, add the created segmentation to the `Cornerstone3DTools` segmentation state. Use `segmentation.addSegmentations`.
 
 ```js
 // Add the segmentations to state. As seen the labelmap data
@@ -123,8 +122,7 @@ segmentation.addSegmentations([
     representation: {
       // The type of segmentation
       type: csToolsEnums.SegmentationRepresentations.Labelmap,
-      // The actual segmentation data, in the case of labelmap this is a
-      // reference to the source volume of the segmentation.
+      // This ID identifies the derived mask, separate from the CT.
       data: {
         volumeId: segmentationId,
       },
@@ -133,10 +131,10 @@ segmentation.addSegmentations([
 ]);
 ```
 
-:::note Important
-Creation and addition of a segmentation to the `Cornerstone3DTools` segmentation state does not render it on the viewports. `Cornerstone3DTools` have decoupled `Segmentation` from a `Segmentation Representation`. In short, the `Segmentation` has the necessary data
-for rendering different `Segmentation Representation`s such as `Labelmap`, `Contour` (not supported yet, see roadmap). So you can have multiple `representation` of a single `Segmentation`. Read more at the end of this tutorial.
-:::
+This segmentation uses the `default` collection. Any compatible viewport
+showing this CT can display the labelmap. For editing, select the segmentation
+explicitly in each pane after mounting the CT. A pane can display the mask
+without having a brush target.
 
 Let's create a rendering engine and add viewports, and let the ToolGroup know about the viewports it is acting on:
 
@@ -184,7 +182,8 @@ toolGroup.addViewport(viewportId2, renderingEngineId);
 toolGroup.addViewport(viewportId3, renderingEngineId);
 ```
 
-Let's set the volume to load and set it on the viewports
+Load the volume, mount it in the three panes, then choose the brush target
+with `context.forViewport(viewport)` from `@cornerstonejs/tools`.
 
 ```js
 // Set the volume to load
@@ -193,8 +192,7 @@ await volume.load();
 // Register the volume once and show it on the viewports
 const displaySetId = 'ctVolume';
 
-utilities.genericViewportDisplaySetMetadataProvider.add(displaySetId, {
-  kind: 'planar',
+displaySetRegistry.add(displaySetId, {
   imageIds,
   volumeId,
 });
@@ -204,38 +202,18 @@ await Promise.all(
     const viewport = renderingEngine.getViewport(viewportId);
 
     await viewport.setDisplaySets({ displaySetId });
-    viewport.setDisplaySetPresentation(displaySetId, {
+    context.forViewport(viewport).configure({ activeSegmentationId: segmentationId });
+    viewport.setDisplaySetAppearance(displaySetId, {
       voiRange: { lower: -180, upper: 220 },
     });
   })
 );
 ```
 
-Finally, we create a labelmap representation of the segmentation and
-add it to the toolGroup
+All three viewports share this labelmap. Render the panes and paint on
+one slice. The other views will show the same edits at the intersection.
 
 ```js
-await segmentation.addLabelmapRepresentationToViewportMap({
-  [viewportId1]: [
-    {
-      segmentationId,
-      type: csToolsEnums.SegmentationRepresentations.Labelmap,
-    },
-  ],
-  [viewportId2]: [
-    {
-      segmentationId,
-      type: csToolsEnums.SegmentationRepresentations.Labelmap,
-    },
-  ],
-  [viewportId3]: [
-    {
-      segmentationId,
-      type: csToolsEnums.SegmentationRepresentations.Labelmap,
-    },
-  ],
-});
-
 // Render the image
 renderingEngine.render();
 ```
@@ -251,7 +229,7 @@ import {
   RenderingEngine,
   Enums,
   volumeLoader,
-  utilities,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import { init as dicomImageLoaderInit } from '@cornerstonejs/dicom-image-loader';
 import {
@@ -259,8 +237,8 @@ import {
   ToolGroupManager,
   Enums as csToolsEnums,
   addTool,
-  BidirectionalTool,
   BrushTool,
+  context,
   segmentation,
 } from '@cornerstonejs/tools';
 import { createImageIdsAndCacheMetaData } from '../../../../utils/demo/helpers';
@@ -317,7 +295,6 @@ async function run() {
   addTool(BrushTool);
 
   const toolGroupId = 'CT_TOOLGROUP';
-  // Define tool groups to add the segmentation display tool to
   const toolGroup = ToolGroupManager.createToolGroup(toolGroupId);
 
   // Segmentation Tools
@@ -348,8 +325,7 @@ async function run() {
       representation: {
         // The type of segmentation
         type: csToolsEnums.SegmentationRepresentations.Labelmap,
-        // The actual segmentation data, in the case of labelmap this is a
-        // reference to the source volume of the segmentation.
+        // This ID identifies the derived mask, separate from the CT.
         data: {
           volumeId: segmentationId,
         },
@@ -402,8 +378,7 @@ async function run() {
   // Register the volume once and show it on the viewports
   const displaySetId = 'ctVolume';
 
-  utilities.genericViewportDisplaySetMetadataProvider.add(displaySetId, {
-    kind: 'planar',
+  displaySetRegistry.add(displaySetId, {
     imageIds,
     volumeId,
   });
@@ -412,33 +387,17 @@ async function run() {
     [viewportId1, viewportId2, viewportId3].map(async (viewportId) => {
       const viewport = renderingEngine.getViewport(viewportId);
 
-      await viewport.setDisplaySets({ displaySetId });
-      viewport.setDisplaySetPresentation(displaySetId, {
+      await viewport.setDisplaySets({
+        displaySetId,
+      });
+      context.forViewport(viewport).configure({
+        activeSegmentationId: segmentationId,
+      });
+      viewport.setDisplaySetAppearance(displaySetId, {
         voiRange: { lower: -180, upper: 220 },
       });
     })
   );
-
-  await segmentation.addLabelmapRepresentationToViewportMap({
-    [viewportId1]: [
-      {
-        segmentationId,
-        type: csToolsEnums.SegmentationRepresentations.Labelmap,
-      },
-    ],
-    [viewportId2]: [
-      {
-        segmentationId,
-        type: csToolsEnums.SegmentationRepresentations.Labelmap,
-      },
-    ],
-    [viewportId3]: [
-      {
-        segmentationId,
-        type: csToolsEnums.SegmentationRepresentations.Labelmap,
-      },
-    ],
-  });
 
   // Render the image
   renderingEngine.render();
@@ -462,7 +421,7 @@ Learn more about:
 
 :::note Tip
 
-- Visit [Examples](examples.md#run-examples-locally) page to see how to run the examples locally.
-- Check how to debug examples in the [Debugging](examples.md#debugging) section.
+- Visit [Examples](/docs/tutorials/examples#run-examples-locally) page to see how to run the examples locally.
+- Check how to debug examples in the [Debugging](/docs/tutorials/examples#source-code-and-debugging) section.
 
 :::

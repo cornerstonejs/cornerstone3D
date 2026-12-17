@@ -3,8 +3,8 @@ import {
   RenderingEngine,
   Enums,
   cache,
-  utilities,
   volumeLoader,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   initDemo,
@@ -84,10 +84,8 @@ const viewportsInfo = [
 ];
 // ======== Set up page ======== //
 setTitleAndDescription(
-  'Dynamically Add Annotations',
-  'Enter the image coords or world coords and press Enter to add an annotation. (Left) Stack Viewport, (Right) Volume Viewport.' +
-    'These example provide canvas and image coordinates for the tools. Which internally convert to world coordinates. If you have the world' +
-    'coordinates, you can use them directly to add an annotation using each annotation static method.'
+  'Add annotations from coordinates',
+  'Enter image or world coordinates and press Enter. Compare the annotation on the source image and its reconstruction.'
 );
 
 const content = document.getElementById('content');
@@ -181,15 +179,14 @@ async function initializeVolumeViewport(
     // Set the volume to load
     volume.load();
 
-    utilities.genericViewportDisplaySetMetadataProvider.add(
-      volumeDisplaySetId,
-      { kind: 'planar', imageIds, volumeId }
-    );
+    displaySetRegistry.add(volumeDisplaySetId, { imageIds, volumeId });
   }
 
   // Set the volume on the viewport
-  await viewport.setDisplaySets({ displaySetId: volumeDisplaySetId });
-  viewport.setDisplaySetPresentation(volumeDisplaySetId, ctPresentation());
+  await viewport.setDisplaySets({
+    displaySetId: volumeDisplaySetId,
+  });
+  viewport.setDisplaySetAppearance(volumeDisplaySetId, ctPresentation());
 
   return volume;
 }
@@ -222,13 +219,14 @@ async function initializeViewport(
 
   if (viewportInfo.showsStack) {
     // Set the stack on the viewport
-    utilities.genericViewportDisplaySetMetadataProvider.add(stackDisplaySetId, {
-      kind: 'planar',
+    displaySetRegistry.add(stackDisplaySetId, {
       imageIds,
-      initialImageIdIndex: 0,
     });
 
-    await viewport.setDisplaySets({ displaySetId: stackDisplaySetId });
+    await viewport.setDisplaySets({
+      displaySetId: stackDisplaySetId,
+      options: { initialImageIdIndex: 0 },
+    });
   } else {
     await initializeVolumeViewport(viewport, volumeId, imageIds);
   }

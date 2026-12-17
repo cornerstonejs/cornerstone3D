@@ -3,7 +3,7 @@ import {
   RenderingEngine,
   Enums,
   getRenderingEngine,
-  utilities,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   initDemo,
@@ -44,8 +44,8 @@ const imagePresentations = new Map<string, typeof defaultPresentation>();
  * with the default of the example when that image has none.
  */
 function showDefaultPresentation(viewport: PlanarViewport) {
-  viewport.resetDisplaySetPresentation(displaySetId);
-  viewport.setDisplaySetPresentation(
+  viewport.resetDisplaySetAppearance(displaySetId);
+  viewport.setDisplaySetAppearance(
     displaySetId,
     imagePresentations.get(viewport.getCurrentImageId()) ?? defaultPresentation
   );
@@ -53,8 +53,8 @@ function showDefaultPresentation(viewport: PlanarViewport) {
 
 // ======== Set up page ======== //
 setTitleAndDescription(
-  'Stack Viewport Properties',
-  'Demonstrates how to interact with a Stack viewport properties'
+  'Default image appearance',
+  'Set a different default appearance for individual images in a series.'
 );
 
 const content = document.getElementById('content');
@@ -141,7 +141,7 @@ addButtonToToolbar({
     };
 
     imagePresentations.set(viewport.getCurrentImageId(), presentation);
-    viewport.setDisplaySetPresentation(displaySetId, presentation);
+    viewport.setDisplaySetAppearance(displaySetId, presentation);
   },
 });
 
@@ -188,7 +188,7 @@ addButtonToToolbar({
     // Resets the viewport's camera
     viewport.resetViewState();
     // Resets the viewport's properties to image metadata
-    viewport.resetDisplaySetPresentation(displaySetId);
+    viewport.resetDisplaySetAppearance(displaySetId);
     viewport.render();
   },
 });
@@ -232,23 +232,24 @@ async function run() {
   const stack = [image1[0], image1[1], image1[2], image1[3], image1[4]];
 
   // Set the stack on the viewport
-  utilities.genericViewportDisplaySetMetadataProvider.add(displaySetId, {
-    kind: 'planar',
+  displaySetRegistry.add(displaySetId, {
     imageIds: stack,
-    initialImageIdIndex: 0,
   });
 
-  await viewport.setDisplaySets({ displaySetId });
+  await viewport.setDisplaySets({
+    displaySetId,
+    options: { initialImageIdIndex: 0 },
+  });
 
   // Set the default properties of the viewport
-  viewport.setDisplaySetPresentation(displaySetId, defaultPresentation);
+  viewport.setDisplaySetAppearance(displaySetId, defaultPresentation);
 
   element.addEventListener(Events.NEW_IMAGE, () => {
     if (imagePresentations.size === 0) {
       return;
     }
 
-    viewport.setDisplaySetPresentation(
+    viewport.setDisplaySetAppearance(
       displaySetId,
       imagePresentations.get(viewport.getCurrentImageId()) ??
         defaultPresentation

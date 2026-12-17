@@ -114,14 +114,14 @@ volume.load();
 ```
 
 Finally, register the volume once as a display set, under an id that we
-choose, and show it in both viewports. A display set with a `volumeId` shows
-as a volume.
+choose, and show it in both viewports. Each viewport names an orientation, so
+it draws a cut of the volume; the `volumeId` names the volume that the
+viewports show.
 
 ```js
 const displaySetId = 'ctVolume';
 
-utilities.genericViewportDisplaySetMetadataProvider.add(displaySetId, {
-  kind: 'planar',
+displaySetRegistry.add(displaySetId, {
   imageIds,
   volumeId,
 });
@@ -147,7 +147,7 @@ import {
   RenderingEngine,
   Enums,
   volumeLoader,
-  utilities,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import { init as dicomImageLoaderInit } from '@cornerstonejs/dicom-image-loader';
 import { createImageIdsAndCacheMetaData } from '../../../../utils/demo/helpers';
@@ -228,8 +228,7 @@ async function run() {
 
   const displaySetId = 'ctVolume';
 
-  utilities.genericViewportDisplaySetMetadataProvider.add(displaySetId, {
-    kind: 'planar',
+  displaySetRegistry.add(displaySetId, {
     imageIds,
     volumeId,
   });

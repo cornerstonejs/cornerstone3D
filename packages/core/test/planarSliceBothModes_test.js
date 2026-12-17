@@ -16,6 +16,7 @@ import {
   storedValue,
   waitFor,
   worldOfVoxel,
+  drawPathOf,
 } from './utils/planarSeriesBothModes';
 
 const { Enums, utilities } = cornerstone3D;
@@ -125,6 +126,7 @@ describe('A direct next planar viewport in stack mode and in volume mode -- ', (
 
   beforeEach(function () {
     const testEnv = testUtils.setupTestEnvironment({
+      renderBackend: 'auto',
       renderingEngineId,
       toolGroupIds: ['default'],
     });
@@ -137,7 +139,7 @@ describe('A direct next planar viewport in stack mode and in volume mode -- ', (
       renderingEngineId,
       toolGroupIds: ['default'],
     });
-    utilities.genericViewportDisplaySetMetadataProvider.clear?.();
+    cornerstone3D.displaySetRegistry.clear?.();
   });
 
   describe('the image data of the viewport', () => {
@@ -152,9 +154,9 @@ describe('A direct next planar viewport in stack mode and in volume mode -- ', (
       await showVolume(volume, series, 3);
 
       expect(stack.getCurrentMode()).toBe('stack');
-      expect(stack.getRenderPlan()[0].renderMode).toBe('vtkImage');
+      expect(drawPathOf(stack)).toBe('frame-gpu');
       expect(stackCpu.getCurrentMode()).toBe('stack');
-      expect(stackCpu.getRenderPlan()[0].renderMode).toBe('cpuImage');
+      expect(drawPathOf(stackCpu)).toBe('frame-cpu');
       expect(volume.getCurrentMode()).toBe('volume');
       expect(volume.getCurrentImageId()).toBe(stack.getCurrentImageId());
 
@@ -246,10 +248,10 @@ describe('A direct next planar viewport in stack mode and in volume mode -- ', (
       const viewport = createNextViewport(renderingEngine, 'fusion');
 
       [series, overlay].forEach(({ imageIds, volumeId }, index) => {
-        utilities.genericViewportDisplaySetMetadataProvider.add(
-          `fusion:${index}`,
-          { imageIds, volumeId }
-        );
+        cornerstone3D.displaySetRegistry.add(`fusion:${index}`, {
+          imageIds,
+          volumeId,
+        });
       });
       await viewport.setDisplaySets(
         {
@@ -264,6 +266,7 @@ describe('A direct next planar viewport in stack mode and in volume mode -- ', (
           },
         }
       );
+      await viewport.ensureVolume();
       await renderAndWait(viewport);
 
       const sourceBounds = viewport

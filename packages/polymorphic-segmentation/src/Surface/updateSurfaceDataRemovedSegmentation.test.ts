@@ -1,4 +1,3 @@
-import { getEnabledElementByViewportId } from '@cornerstonejs/core';
 import { computeSurfaceFromLabelmapSegmentation } from './surfaceComputationStrategies';
 import { updateSurfaceData } from './updateSurfaceData';
 
@@ -13,9 +12,8 @@ jest.mock('@cornerstonejs/core', () => ({
     getGeometry: jest.fn(),
     removeGeometryLoadObject: jest.fn(),
   },
-  getEnabledElementByViewportId: jest.fn(),
+  displaySetRegistry: { remove: jest.fn() },
   utilities: {
-    genericViewportDisplaySetMetadataProvider: { remove: jest.fn() },
     logger: {
       polySegLog: { getLogger: () => ({ warn: jest.fn() }) },
     },
@@ -26,6 +24,10 @@ const mockSegmentations = new Map<string, unknown>();
 
 jest.mock('@cornerstonejs/tools', () => ({
   utilities: {
+    captureRevision: ({ segmentationId: id }: { segmentationId: string }) => {
+      const start = mockSegmentations.get(id);
+      return () => !!start && start === mockSegmentations.get(id);
+    },
     segmentation: {
       getUniqueSegmentIndices: (segmentationId: string) => {
         if (!mockSegmentations.has(segmentationId)) {
@@ -39,10 +41,11 @@ jest.mock('@cornerstonejs/tools', () => ({
   },
   segmentation: {
     state: {
-      getViewportIdsWithSegmentation: () => ['next3D'],
+      getViewportsWithSegmentation: () => {
+        throw Error('A stale job reached the new viewport');
+      },
       getSegmentation: (segmentationId: string) =>
         mockSegmentations.get(segmentationId),
-      getSegmentationRepresentation: jest.fn(),
     },
     triggerSegmentationEvents: { triggerSegmentationModified: jest.fn() },
   },
@@ -50,6 +53,25 @@ jest.mock('@cornerstonejs/tools', () => ({
 }));
 
 describe('updateSurfaceData after the segmentation is removed', () => {
+  it('never gives a newly loaded segmentation with the same ID an old surface', async () => {
+    const replacement = {
+      representationData: { Surface: { geometryIds: new Map() } },
+    };
+    mockSegmentations.set('seg', {
+      representationData: { Surface: { geometryIds: new Map() } },
+    });
+    (computeSurfaceFromLabelmapSegmentation as jest.Mock).mockImplementation(
+      async () => {
+        mockSegmentations.set('seg', replacement);
+        return [
+          { segmentIndex: 1, data: { points: [1, 1, 1], polys: [1, 0] } },
+        ];
+      }
+    );
+    await updateSurfaceData('seg');
+    expect(replacement.representationData.Surface.geometryIds.size).toBe(0);
+  });
+
   it('stops without an error when the segmentation went while its surfaces were computed', async () => {
     mockSegmentations.set('seg', {
       representationData: { Surface: { geometryIds: new Map() } },
@@ -64,6 +86,5 @@ describe('updateSurfaceData after the segmentation is removed', () => {
     );
 
     await expect(updateSurfaceData('seg')).resolves.toBeUndefined();
-    expect(getEnabledElementByViewportId).not.toHaveBeenCalled();
   });
 });

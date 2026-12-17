@@ -28,7 +28,7 @@ describe('utilities.getVolumeViewportsContainingSameVolumes on direct next plana
 
   afterEach(function () {
     testUtils.cleanupTestEnvironment({ renderingEngineId });
-    utilities.genericViewportDisplaySetMetadataProvider.clear();
+    cornerstone3D.displaySetRegistry.clear();
   });
 
   it('gives the planar viewports that show the same volume in any orientation, the target among them, as the 5.x volume viewports', async function () {
@@ -69,7 +69,9 @@ describe('utilities.getVolumeViewportsContainingSameVolumes on direct next plana
   it('counts each volume as often as it is shown, so two display sets of one volume are not that volume and another', async function () {
     const series = await createSeries({ id: 'sameVolumesTwice' });
     const other = await createSeries({ id: 'sameVolumesOther' });
-    const options = { orientation: OrientationAxis.ACQUISITION };
+    const options = {
+      orientation: OrientationAxis.ACQUISITION,
+    };
     const twice = createNextViewport(renderingEngine, 'twice');
     const twiceToo = createNextViewport(renderingEngine, 'twiceToo');
     const mixed = createNextViewport(renderingEngine, 'mixed');
@@ -79,7 +81,7 @@ describe('utilities.getVolumeViewportsContainingSameVolumes on direct next plana
       ['twice:second', series],
       ['twice:other', other],
     ].forEach(([displaySetId, { imageIds, volumeId }]) =>
-      utilities.genericViewportDisplaySetMetadataProvider.add(displaySetId, {
+      cornerstone3D.displaySetRegistry.add(displaySetId, {
         imageIds,
         volumeId,
       })
@@ -88,14 +90,17 @@ describe('utilities.getVolumeViewportsContainingSameVolumes on direct next plana
       { displaySetId: 'twice:first', options },
       { displaySetId: 'twice:second', options }
     );
+    await twice.ensureVolume();
     await twiceToo.setDisplaySets(
       { displaySetId: 'twice:first', options },
       { displaySetId: 'twice:second', options }
     );
+    await twiceToo.ensureVolume();
     await mixed.setDisplaySets(
       { displaySetId: 'twice:first', options },
       { displaySetId: 'twice:other', options }
     );
+    await mixed.ensureVolume();
 
     expect(twice.getActors().map(({ referencedId }) => referencedId)).toEqual([
       series.volumeId,

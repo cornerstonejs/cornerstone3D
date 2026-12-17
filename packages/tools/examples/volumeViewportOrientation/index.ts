@@ -4,7 +4,7 @@ import {
   Enums,
   volumeLoader,
   getRenderingEngine,
-  utilities,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   ToolGroupManager,
@@ -39,8 +39,8 @@ const displaySetId = 'volumeViewportOrientation:prostate';
 
 // ======== Set up page ======== //
 setTitleAndDescription(
-  'Volume Viewport Orientation',
-  'Demonstrates how you can let the volume viewport handle setting the orientation of the camera based on the image acquisition and not the predefined orientation presets'
+  'Acquisition orientation',
+  'Compare the original acquisition plane with anatomical orientation presets.'
 );
 
 const content = document.getElementById('content');
@@ -142,8 +142,7 @@ async function run() {
   volume.load();
 
   // Set the volume on the viewport
-  utilities.genericViewportDisplaySetMetadataProvider.add(displaySetId, {
-    kind: 'planar',
+  displaySetRegistry.add(displaySetId, {
     imageIds,
     volumeId,
   });

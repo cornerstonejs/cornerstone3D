@@ -173,24 +173,28 @@ async function run() {
   volume.load();
 
   // Set volumes on the viewports
-  cornerstone.utilities.genericViewportDisplaySetMetadataProvider.add(
-    volumeDisplaySetId,
-    { kind: 'planar', imageIds: volumeImageIds, volumeId }
-  );
+  cornerstone.displaySetRegistry.add(volumeDisplaySetId, {
+    imageIds: volumeImageIds,
+    volumeId,
+  });
 
   const viewport2: PlanarViewport = renderingEngine.getViewport(viewportId2);
 
-  await viewport2.setDisplaySets({ displaySetId: volumeDisplaySetId });
-  viewport2.setDisplaySetPresentation(volumeDisplaySetId, ctPresentation());
+  await viewport2.setDisplaySets({
+    displaySetId: volumeDisplaySetId,
+  });
+  viewport2.setDisplaySetAppearance(volumeDisplaySetId, ctPresentation());
 
   const viewport1: PlanarViewport = renderingEngine.getViewport(viewportId1);
 
-  cornerstone.utilities.genericViewportDisplaySetMetadataProvider.add(
-    stackDisplaySetId,
-    { kind: 'planar', imageIds: volumeImageIds, initialImageIdIndex: 67 }
-  );
+  cornerstone.displaySetRegistry.add(stackDisplaySetId, {
+    imageIds: volumeImageIds,
+  });
 
-  await viewport1.setDisplaySets({ displaySetId: stackDisplaySetId });
+  await viewport1.setDisplaySets({
+    displaySetId: stackDisplaySetId,
+    options: { initialImageIdIndex: 67 },
+  });
   cornerstoneTools.utilities.stackContextPrefetch.enable(viewport1.element);
 
   const segmentationId = 'contour_segmentation';
@@ -215,31 +219,18 @@ async function run() {
     ],
   });
 
-  // Add the segmentation representation to the viewport
-  await segmentation.addSegmentationRepresentations(viewportId1, [
-    {
-      segmentationId,
-      type: csToolsEnums.SegmentationRepresentations.Contour,
-    },
-  ]);
-  await segmentation.addSegmentationRepresentations(viewportId2, [
-    {
-      segmentationId,
-      type: csToolsEnums.SegmentationRepresentations.Contour,
-    },
-  ]);
-
-  segmentation.config.style.setStyle(
-    {
-      viewportId: viewportId1,
-      type: csToolsEnums.SegmentationRepresentations.Contour,
-    },
-    {
+  cornerstoneTools.context
+    .forViewport(renderingEngine.getViewport(viewportId1))
+    .setDefaultStyle('Contour', {
       outlineWidth: 5,
       outlineDash: '10, 10',
-    }
-  );
+    });
 
+  for (const viewport of renderingEngine.getViewports()) {
+    cornerstoneTools.context
+      .forViewport(viewport)
+      .configure({ activeSegmentationId: segmentationId });
+  }
   renderingEngine.render();
 }
 

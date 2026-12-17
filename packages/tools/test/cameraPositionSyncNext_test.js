@@ -83,7 +83,7 @@ describe('The camera position synchronizer between direct next planar viewports 
   afterEach(function () {
     SynchronizerManager.destroySynchronizer(synchronizerId);
     testUtils.cleanupTestEnvironment({ renderingEngineId });
-    utilities.genericViewportDisplaySetMetadataProvider.clear?.();
+    cornerstone3D.displaySetRegistry.clear?.();
   });
 
   const modes = [
@@ -231,5 +231,45 @@ describe('The camera position synchronizer between direct next planar viewports 
       cameraOf(source).viewPlaneNormal,
       6
     );
+  });
+
+  it('moves a stack target to the volume of its images and turns it to the plane of the source when the source is a sagittal slice of a volume of the series', async function () {
+    const series = await createSeries({ id: 'cameraSyncSagittalToStack' });
+    const source = createNextViewport(renderingEngine, 'sagittalToStackSource');
+    const target = createNextViewport(renderingEngine, 'sagittalToStackTarget');
+
+    await showVolume(source, series, 0, {
+      orientation: OrientationAxis.SAGITTAL,
+    });
+    await showStack(target, series, 2);
+
+    expect(target.getCurrentMode()).toBe('stack');
+    expect(target.canRenderOrientation(OrientationAxis.SAGITTAL)).toBe(true);
+
+    const synchronizer =
+      synchronizers.createCameraPositionSynchronizer(synchronizerId);
+
+    synchronizer.add({ renderingEngineId, viewportId: source.id });
+    synchronizer.add({ renderingEngineId, viewportId: target.id });
+
+    const sliceIndex = source.getViewReference().sliceIndex;
+
+    source.scroll(1);
+    await renderAndWait(source);
+    await waitFor(() => target.getCurrentMode() === 'volume');
+    await renderAndWait(target);
+
+    const sourceNormal = source.getResolvedView().toICamera().viewPlaneNormal;
+    const targetNormal = target.getResolvedView().toICamera().viewPlaneNormal;
+
+    expect(source.getViewReference().sliceIndex).toBe(sliceIndex + 1);
+    expect(target.getRenderPlan()[0].reslice).toBe('gather');
+    expect(
+      Math.abs(
+        sourceNormal[0] * targetNormal[0] +
+          sourceNormal[1] * targetNormal[1] +
+          sourceNormal[2] * targetNormal[2]
+      )
+    ).toBeCloseTo(1, 4);
   });
 });

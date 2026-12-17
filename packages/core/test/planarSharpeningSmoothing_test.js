@@ -1,6 +1,6 @@
 import * as cornerstone3D from '../src/index';
 import * as testUtils from '../../../utils/test/testUtils';
-import { applyCanvasSharpeningSmoothing } from '../src/RenderingEngine/GenericViewport/Planar/planarCanvasSharpeningSmoothing';
+import { applyCanvasSharpeningSmoothing } from '../src/RenderingEngine/Viewports/Planar/planarCanvasSharpeningSmoothing';
 import * as stackSharpening05 from './groundTruth/planarSharpening_stack_sharpening_0_5.png';
 import * as stackSharpening2 from './groundTruth/planarSharpening_stack_sharpening_2.png';
 import * as stackSmoothing3 from './groundTruth/planarSharpening_stack_smoothing_3.png';
@@ -21,6 +21,7 @@ import * as volumePlain from './groundTruth/planarSharpening_volume_plain.png';
 import * as fusionPlain from './groundTruth/planarSharpening_fusion_plain.png';
 import legacyRenderPasses from './fixtures/legacySharpeningRenderPasses.json';
 import { readStoredPicture } from './utils/storedPicture';
+import { drawPathOf } from './utils/planarSeriesBothModes';
 
 const { Enums, volumeLoader, imageLoader, utilities } = cornerstone3D;
 const { ViewportType, OrientationAxis, Events } = Enums;
@@ -91,7 +92,11 @@ const LEGACY_PLAIN = {
  * What `describeRenderPasses` gave for a legacy viewport with each setting
  * of `CASES`, the same for the stack, the volume and the fusion.
  */
-const LEGACY_RENDER_PASSES = legacyRenderPasses;
+// WebKit and V8 round Math.exp differently in the last bit of a double.
+// Compare every coefficient at the precision passed to WebGL's uniform1fv.
+const LEGACY_RENDER_PASSES = legacyRenderPasses.map((passes) =>
+  passes?.map(([name, size, kernel]) => [name, size, Float32Array.from(kernel)])
+);
 
 /**
  * The largest difference of a colour channel between the picture of the
@@ -104,7 +109,7 @@ const LEGACY_BOTH_AGAINST_SHARPENING = 0;
 /** The colormap of the second layer of the fusion. */
 const FUSION_COLORMAP = {
   name: 'hsv',
-  opacity: [
+  opacityMapping: [
     { value: 0, opacity: 0 },
     { value: 255, opacity: 0.6 },
   ],
@@ -346,7 +351,7 @@ function describeRenderPasses(viewport) {
     renderPasses.map((renderPass) => [
       renderPass.getClassName(),
       renderPass.getKernelDimension?.(),
-      Array.from(renderPass.getKernel?.() ?? []),
+      Float32Array.from(renderPass.getKernel?.() ?? []),
     ])
   );
 }
@@ -365,16 +370,18 @@ async function showNextStack(renderingEngine, renderBackend) {
   );
   const displaySetId = `stack:${utilities.uuidv4()}`;
 
-  utilities.genericViewportDisplaySetMetadataProvider.add(displaySetId, {
+  cornerstone3D.displaySetRegistry.add(displaySetId, {
     imageIds: await createPatternImageIds('nextPattern'),
-    kind: 'planar',
-    initialImageIdIndex: 0,
   });
   await viewport.setDisplaySets({
     displaySetId,
-    options: { orientation: OrientationAxis.ACQUISITION, renderBackend },
+    options: {
+      orientation: OrientationAxis.ACQUISITION,
+      renderBackend,
+      initialImageIdIndex: 0,
+    },
   });
-  viewport.setDisplaySetPresentation(displaySetId, { voiRange: VOI_RANGE });
+  viewport.setDisplaySetAppearance(displaySetId, { voiRange: VOI_RANGE });
   await renderAndWait(viewport);
 
   return { viewport, displaySetId };
@@ -400,7 +407,7 @@ async function showNextVolume(
   const entries = volumeIds.map((volumeId, index) => {
     const displaySetId = `volume:${utilities.uuidv4()}`;
 
-    utilities.genericViewportDisplaySetMetadataProvider.add(displaySetId, {
+    cornerstone3D.displaySetRegistry.add(displaySetId, {
       imageIds: cornerstone3D.cache.getVolume(volumeId).imageIds,
       volumeId,
     });
@@ -416,12 +423,12 @@ async function showNextVolume(
   });
 
   await viewport.setDisplaySets(...entries);
-  viewport.setDisplaySetPresentation(entries[0].displaySetId, {
+  viewport.setDisplaySetAppearance(entries[0].displaySetId, {
     voiRange: VOI_RANGE,
   });
 
   if (fusion) {
-    viewport.setDisplaySetPresentation(entries[1].displaySetId, {
+    viewport.setDisplaySetAppearance(entries[1].displaySetId, {
       voiRange: VOI_RANGE,
       colormap: FUSION_COLORMAP,
     });
@@ -455,7 +462,7 @@ async function showReference(renderingEngine, referenceName) {
 
     return {
       apply: (properties) =>
-        viewport.setDisplaySetPresentation(displaySetId, properties),
+        viewport.setDisplaySetAppearance(displaySetId, properties),
       render: () => renderAndWait(viewport),
       readPixels: () => readPixels(viewport),
       describeRenderPasses: () => describeRenderPasses(viewport),
@@ -484,15 +491,15 @@ async function showReference(renderingEngine, referenceName) {
 
 /**
  * The direct next viewports: a name, the reference, how to show it, the
- * render mode of its source, and whether its picture is compared with the
- * reference.
+ * draw path of its source (`drawPathOf` of the viewport), and whether
+ * its picture is compared with the reference.
  */
 const NEXT_SCENES = [
   [
     'a stack image on the GPU',
     'stack',
     (renderingEngine) => showNextStack(renderingEngine, 'gpu'),
-    'vtkImage',
+    'frame-gpu',
     true,
   ],
   [
@@ -501,9 +508,9 @@ const NEXT_SCENES = [
     (renderingEngine) =>
       showNextVolume(renderingEngine, false, {
         renderBackend: 'gpu',
-        sliceFirst: true,
+        textureMode: 'auto',
       }),
-    'vtkSampledSlice',
+    'cpu-gpu',
     true,
   ],
   [
@@ -512,9 +519,9 @@ const NEXT_SCENES = [
     (renderingEngine) =>
       showNextVolume(renderingEngine, false, {
         renderBackend: 'gpu',
-        sliceFirst: false,
+        textureMode: '3d',
       }),
-    'vtkVolumeSlice',
+    'gpuVolume-gpu',
     true,
   ],
   [
@@ -522,14 +529,14 @@ const NEXT_SCENES = [
     'fusion',
     (renderingEngine) =>
       showNextVolume(renderingEngine, true, { renderBackend: 'gpu' }),
-    'vtkSampledSlice',
+    'cpu-gpu',
     false,
   ],
   [
     'a stack image on the CPU',
     'stack',
     (renderingEngine) => showNextStack(renderingEngine, 'cpu'),
-    'cpuImage',
+    'frame-cpu',
     true,
   ],
   [
@@ -537,7 +544,7 @@ const NEXT_SCENES = [
     'volume',
     (renderingEngine) =>
       showNextVolume(renderingEngine, false, { renderBackend: 'cpu' }),
-    'cpuVolume',
+    'cpu-cpu',
     true,
   ],
   [
@@ -545,7 +552,7 @@ const NEXT_SCENES = [
     'nextFusion',
     (renderingEngine) =>
       showNextVolume(renderingEngine, true, { renderBackend: 'cpu' }),
-    'cpuVolume',
+    'cpu-cpu',
     true,
   ],
 ];
@@ -575,7 +582,7 @@ describe('Sharpening and smoothing of the planar viewports -- ', () => {
       const { viewport, displaySetId } = await showNext(renderingEngine);
       const plain = readPixels(viewport);
 
-      viewport.setDisplaySetPresentation(displaySetId, {
+      viewport.setDisplaySetAppearance(displaySetId, {
         sharpening: 1,
         smoothing: 5,
       });
@@ -583,7 +590,7 @@ describe('Sharpening and smoothing of the planar viewports -- ', () => {
       const both = readPixels(viewport);
 
       expect(maxDifference(plain, both)).toBeGreaterThan(20);
-      viewport.setDisplaySetPresentation(displaySetId, {
+      viewport.setDisplaySetAppearance(displaySetId, {
         sharpening: 1,
         smoothing: 0,
       });
@@ -596,16 +603,16 @@ describe('Sharpening and smoothing of the planar viewports -- ', () => {
   });
 
   NEXT_SCENES.forEach(
-    ([name, referenceName, showNext, renderMode, comparesPicture]) => {
+    ([name, referenceName, showNext, drawPath, comparesPicture]) => {
       it(`draws ${name} on the direct next viewport as its reference, with each setting`, async function () {
         const reference = await showReference(renderingEngine, referenceName);
         const { viewport: next, displaySetId } =
           await showNext(renderingEngine);
-        const drawsOnCpu = renderMode.startsWith('cpu');
+        const drawsOnCpu = drawPath.endsWith('-cpu');
         const plainNext = readPixels(next);
         const plain = compareInside(reference.readPixels(), plainNext);
 
-        expect(next.getRenderPlan()[0].renderMode).toBe(renderMode);
+        expect(drawPathOf(next)).toBe(drawPath);
 
         if (comparesPicture) {
           expect(plain.over).toBe(0);
@@ -622,11 +629,11 @@ describe('Sharpening and smoothing of the planar viewports -- ', () => {
 
         for (const [index, [caseName, properties]] of CASES.entries()) {
           reference.apply(properties);
-          next.setDisplaySetPresentation(displaySetId, properties);
+          next.setDisplaySetAppearance(displaySetId, properties);
           await reference.render();
           await renderAndWait(next);
 
-          expect(next.getDisplaySetPresentation(displaySetId)).toEqual(
+          expect(next.getDisplaySetAppearance(displaySetId)).toEqual(
             jasmine.objectContaining(properties)
           );
 
@@ -659,7 +666,7 @@ describe('Sharpening and smoothing of the planar viewports -- ', () => {
           }
 
           reference.apply({ sharpening: 0, smoothing: 0 });
-          next.setDisplaySetPresentation(displaySetId, {
+          next.setDisplaySetAppearance(displaySetId, {
             sharpening: 0,
             smoothing: 0,
           });
@@ -675,7 +682,7 @@ describe('Sharpening and smoothing of the planar viewports -- ', () => {
     );
 
     expect(gpu.getRenderPasses()).toBe(null);
-    gpu.setDisplaySetPresentation(gpuId, { sharpening: 0, smoothing: 0 });
+    gpu.setDisplaySetAppearance(gpuId, { sharpening: 0, smoothing: 0 });
     expect(gpu.getRenderPasses()).toBe(null);
 
     testUtils.cleanupTestEnvironment({
@@ -695,15 +702,15 @@ describe('Sharpening and smoothing of the planar viewports -- ', () => {
     const context = getShownCanvas(cpu).getContext('2d');
     const getImageData = spyOn(context, 'getImageData').and.callThrough();
 
-    cpu.setDisplaySetPresentation(cpuId, { sharpening: 0, smoothing: 0 });
+    cpu.setDisplaySetAppearance(cpuId, { sharpening: 0, smoothing: 0 });
     await renderAndWait(cpu);
     expect(getImageData).not.toHaveBeenCalled();
 
-    cpu.setDisplaySetPresentation(cpuId, { sharpening: 1 });
+    cpu.setDisplaySetAppearance(cpuId, { sharpening: 1 });
     await renderAndWait(cpu);
     expect(getImageData).toHaveBeenCalled();
 
-    cpu.setDisplaySetPresentation(cpuId, { sharpening: 0 });
+    cpu.setDisplaySetAppearance(cpuId, { sharpening: 0 });
     await renderAndWait(cpu);
     expect(maxDifference(plain, readPixels(cpu))).toBe(0);
   });

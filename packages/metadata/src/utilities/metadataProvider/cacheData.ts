@@ -1,3 +1,4 @@
+import { clearDisplaySetIndex } from '../../displayset/displaySetIndex';
 import { getAddModuleType, MetadataModules } from '../../enums';
 import {
   addAddProvider,
@@ -89,14 +90,22 @@ export class CacheData {
     return this.mapCacheData.get(type)?.has(query) === true;
   }
 
-  static clearCacheData() {
+  static clearCacheData(preserveDisplaySets = false) {
+    const registrations =
+      preserveDisplaySets && this.mapCacheData.get(MetadataModules.DISPLAY_SET);
+    if (!registrations) clearDisplaySetIndex();
     this.mapCacheData.clear();
+    if (registrations)
+      this.mapCacheData.set(MetadataModules.DISPLAY_SET, registrations);
     this.secondaryTypesByBaseType.clear();
     clear(FRAME_IMAGE_IDS);
     clear(BASE_IMAGE_ID);
   }
 
   static clearTypedCacheData(type: string, query?: string) {
+    if (type === MetadataModules.DISPLAY_SET) {
+      clearDisplaySetIndex(query);
+    }
     const secondaryTypes = this.secondaryTypesByBaseType.get(type);
     const valueMap = this.mapCacheData.get(type);
 
@@ -262,8 +271,9 @@ export function createTypeWritableCacheProvider(type: string) {
   };
 }
 
-export function clearCacheData() {
-  CacheData.clearCacheData();
+/** Loader reinitialization can retain application-owned display sets and aliases. */
+export function clearCacheData(options?: { preserveDisplaySets?: boolean }) {
+  CacheData.clearCacheData(options?.preserveDisplaySets);
 }
 
 export function clearTypedCacheData(type: string, query?: string) {

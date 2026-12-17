@@ -3,8 +3,8 @@ import {
   Enums,
   RenderingEngine,
   imageLoader,
-  utilities,
   volumeLoader,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   addBrushSizeSlider,
@@ -306,14 +306,12 @@ async function run() {
           referencedImageIds: ctImageIds,
         },
       },
-      config: {
-        label: 'PET-CT Segmentation',
-        segmentOrder: [1, 2, 3],
-        segments: {
-          1: { label: 'Segment 1' },
-          2: { label: 'Segment 2' },
-          3: { label: 'Segment 3' },
-        },
+      label: 'PET-CT Segmentation',
+      segmentOrder: [1, 2, 3],
+      segments: {
+        1: { label: 'Segment 1' },
+        2: { label: 'Segment 2' },
+        3: { label: 'Segment 3' },
       },
     },
   ]);
@@ -384,8 +382,7 @@ async function run() {
     viewportIds.CT_SAGITTAL,
     viewportIds.CT_CORONAL,
   ];
-  utilities.genericViewportDisplaySetMetadataProvider.add(ctDisplaySetId, {
-    kind: 'planar',
+  displaySetRegistry.add(ctDisplaySetId, {
     imageIds: ctImageIds,
     volumeId: ctVolumeId,
   });
@@ -394,8 +391,10 @@ async function run() {
     ctViewportIds.map(async (viewportId) => {
       const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
 
-      await viewport.setDisplaySets({ displaySetId: ctDisplaySetId });
-      viewport.setDisplaySetPresentation(ctDisplaySetId, ctPresentation());
+      await viewport.setDisplaySets({
+        displaySetId: ctDisplaySetId,
+      });
+      viewport.setDisplaySetAppearance(ctDisplaySetId, ctPresentation());
     })
   );
 
@@ -405,8 +404,7 @@ async function run() {
     viewportIds.PT_SAGITTAL,
     viewportIds.PT_CORONAL,
   ];
-  utilities.genericViewportDisplaySetMetadataProvider.add(ptDisplaySetId, {
-    kind: 'planar',
+  displaySetRegistry.add(ptDisplaySetId, {
     imageIds: ptImageIds,
     volumeId: ptVolumeId,
   });
@@ -415,30 +413,15 @@ async function run() {
     ptViewportIds.map(async (viewportId) => {
       const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
 
-      await viewport.setDisplaySets({ displaySetId: ptDisplaySetId });
-      viewport.setDisplaySetPresentation(ptDisplaySetId, petPresentation());
+      await viewport.setDisplaySets({
+        displaySetId: ptDisplaySetId,
+      });
+      viewport.setDisplaySetAppearance(ptDisplaySetId, petPresentation());
     })
   );
 
-  // Add segmentation to all viewports (CT and PET)
-  const allViewportIds = [...ctViewportIds, ...ptViewportIds];
-  const segRepMap: Record<string, any[]> = {};
-  allViewportIds.forEach((vpId) => {
-    segRepMap[vpId] = [
-      {
-        segmentationId,
-        type: csToolsEnums.SegmentationRepresentations.Labelmap,
-        config: {
-          useSliceRendering: true,
-        },
-      },
-    ];
-  });
-
-  await segmentation.addLabelmapRepresentationToViewportMap(segRepMap);
-
-  segmentation.config.style.setStyle(
-    { type: csToolsEnums.SegmentationRepresentations.Labelmap },
+  cornerstoneTools.segmentation.setDefaultStyle(
+    csToolsEnums.SegmentationRepresentations.Labelmap,
     {
       fillAlpha: 0.45,
       fillAlphaInactive: 0.45,
@@ -450,6 +433,11 @@ async function run() {
     }
   );
 
+  for (const viewport of renderingEngine.getViewports()) {
+    cornerstoneTools.context
+      .forViewport(viewport)
+      .configure({ activeSegmentationId: segmentationId });
+  }
   segmentation.segmentIndex.setActiveSegmentIndex(segmentationId, 1);
   renderingEngine.render();
 }

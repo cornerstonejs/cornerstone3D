@@ -2,10 +2,10 @@ import type { PlanarViewport, Types } from '@cornerstonejs/core';
 import {
   RenderingEngine,
   Enums,
-  utilities,
   volumeLoader,
   getConfiguration,
   getRenderingCapabilities,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   getBooleanUrlParam,
@@ -87,13 +87,8 @@ const volumeDisplaySetId = 'touchAllTools:volume';
 const stackDisplaySetId = 'touchAllTools:stack';
 
 setTitleAndDescription(
-  'Touch: All Tools',
-  'One page to exercise the touch interaction surface on a phone or tablet: ' +
-    'manipulation, all measurement tools, labelmap brushing/scissors/fill, ' +
-    'contour labelmap editing and AdvancedMagnify, on a sagittal volume ' +
-    'viewport (top) and a stack viewport (bottom). Magnify runs on the ' +
-    'stack viewport only. No app-level touch-action is set here - the ' +
-    'rendering engine now applies it to viewport elements itself.'
+  'Touch tools',
+  'Test navigation, measurements, editing and magnification on a phone or tablet. The upper pane shows a sagittal reconstruction. The lower pane shows the acquired images. This example enables Magnify in the lower pane.'
 );
 
 // Two rows: sagittal volume viewport on top, stack viewport below, each
@@ -838,8 +833,7 @@ async function run() {
 
   volume.load();
 
-  utilities.genericViewportDisplaySetMetadataProvider.add(volumeDisplaySetId, {
-    kind: 'planar',
+  displaySetRegistry.add(volumeDisplaySetId, {
     imageIds,
     volumeId,
   });
@@ -847,22 +841,25 @@ async function run() {
   const sagittalViewport =
     renderingEngine.getViewport<PlanarViewport>(viewportIdSagittal);
 
-  await sagittalViewport.setDisplaySets({ displaySetId: volumeDisplaySetId });
-  sagittalViewport.setDisplaySetPresentation(
+  await sagittalViewport.setDisplaySets({
+    displaySetId: volumeDisplaySetId,
+  });
+  sagittalViewport.setDisplaySetAppearance(
     volumeDisplaySetId,
     ctPresentation()
   );
 
-  utilities.genericViewportDisplaySetMetadataProvider.add(stackDisplaySetId, {
-    kind: 'planar',
+  displaySetRegistry.add(stackDisplaySetId, {
     imageIds,
-    initialImageIdIndex: Math.floor(imageIds.length / 2),
   });
 
   const stackViewport =
     renderingEngine.getViewport<PlanarViewport>(viewportIdStack);
-  await stackViewport.setDisplaySets({ displaySetId: stackDisplaySetId });
-  stackViewport.setDisplaySetPresentation(stackDisplaySetId, {
+  await stackViewport.setDisplaySets({
+    displaySetId: stackDisplaySetId,
+    options: { initialImageIdIndex: Math.floor(imageIds.length / 2) },
+  });
+  stackViewport.setDisplaySetAppearance(stackDisplaySetId, {
     voiRange: ctVoiRange,
   });
 
@@ -885,13 +882,12 @@ async function run() {
       },
     },
   ]);
-  await segmentation.addSegmentationRepresentations(viewportIdSagittal, [
-    {
-      segmentationId,
-      type: csToolsEnums.SegmentationRepresentations.Labelmap,
-    },
-  ]);
 
+  for (const viewport of renderingEngine.getViewports()) {
+    cornerstoneTools.context
+      .forViewport(viewport)
+      .configure({ activeSegmentationId: segmentationId });
+  }
   renderingEngine.render();
 }
 

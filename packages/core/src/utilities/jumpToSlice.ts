@@ -1,10 +1,11 @@
 import clip from './clip';
 import type { ImageSliceData, IViewport, JumpToSliceOptions } from '../types';
-import type PlanarViewport from '../RenderingEngine/GenericViewport/Planar/PlanarViewport';
-import scroll, {
+import type PlanarViewport from '../RenderingEngine/Viewports/Planar/PlanarViewport';
+import scroll from './scroll';
+import {
   countPlanarVolumeScrollSteps,
   getPlanarVolumeScrollSteps,
-} from './scroll';
+} from '../RenderingEngine/Viewports/viewportScroll';
 import getEnabledElement from '../getEnabledElement';
 import { getViewportContentMode } from './viewportCapabilities';
 /**
@@ -18,7 +19,7 @@ import { getViewportContentMode } from './viewportCapabilities';
  *
  * @param element - the HTML Div element scrolling inside
  * @param options - the options used for jumping to a slice
- * @returns Promise that resolves to ImageIdIndex
+ * @returns Resolves when navigation completes, including the load of a requested stack frame.
  */
 async function jumpToSlice(
   element: HTMLDivElement,
@@ -41,7 +42,7 @@ async function jumpToSlice(
   const imageIndexToJump = _getImageIndexToJump(numberOfSlices, imageIndex);
   const delta = imageIndexToJump - currentImageIndex;
 
-  scroll(viewport, { delta, debounceLoading, volumeId });
+  await scroll(viewport, { delta, debounceLoading, volumeId });
 }
 
 /**

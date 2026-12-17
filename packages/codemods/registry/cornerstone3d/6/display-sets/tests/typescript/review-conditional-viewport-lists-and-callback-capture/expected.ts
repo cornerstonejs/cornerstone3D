@@ -1,7 +1,7 @@
 import {
   getRenderingEngine,
   volumeLoader,
-  utilities,
+  displaySetRegistry,
   Enums,
 } from '@cornerstonejs/core';
 
@@ -34,13 +34,14 @@ export async function show(
     return viewport;
   });
 
-  utilities.genericViewportDisplaySetMetadataProvider.add(viewportId, {
-    kind: 'planar',
+  displaySetRegistry.add(viewportId, {
     imageIds,
     volumeId: viewportId,
   });
 
   await Promise.all(
-    viewports.map((viewport) => viewport.setDisplaySets({ displaySetId: viewportId }))
+    viewports.map((viewport) =>
+      viewport.setDisplaySets({ displaySetId: viewportId })
+    )
   );
 }

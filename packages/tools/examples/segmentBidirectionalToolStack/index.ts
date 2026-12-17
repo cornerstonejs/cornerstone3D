@@ -1,9 +1,10 @@
+import { hotkeys } from '@cornerstonejs/tools';
 import type { PlanarViewport, Types } from '@cornerstonejs/core';
 import {
   RenderingEngine,
   Enums,
   imageLoader,
-  utilities,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import * as cornerstoneTools from '@cornerstonejs/tools';
 
@@ -33,7 +34,7 @@ const {
   utilities: cstUtils,
 } = cornerstoneTools;
 
-const { roundNumber } = cstUtils;
+let segmentIndices = [1];
 
 const { MouseBindings, KeyboardBindings } = csToolsEnums;
 const { ViewportType } = Enums;
@@ -46,32 +47,15 @@ const segmentationId = 'STACK_SEGMENTATION';
 const displaySetId = 'segmentBidirectionalToolStack:ct';
 const toolGroupId = 'TOOL_GROUP_ID';
 
-const actionConfiguration = {
-  contourBidirectional: {
-    method: cstUtils.segmentation.segmentContourAction,
-    bindings: [
-      {
-        key: 'c',
-      },
-    ],
-    data: {
-      segmentData: new Map(),
-    },
-  },
-};
-
-// ======== Set up page ======== //
 setTitleAndDescription(
   'Segment bidirectional tool',
-  'Here we demonstrate automatic creation of the largest bidirectional tool which will fit the segment, or the combined segments ' +
-    'when a segment is configured to be comprised of several segment indices.'
+  'Measure the largest pair of perpendicular axes in one segment or in the union of several segments.'
 );
 
 const size = '512px';
 const content = document.getElementById('content');
 const viewportGrid = document.createElement('div');
 
-viewportGrid.style.display = 'flex';
 viewportGrid.style.display = 'flex';
 viewportGrid.style.flexDirection = 'row';
 
@@ -88,15 +72,11 @@ content.appendChild(viewportGrid);
 
 const instructions = document.createElement('p');
 instructions.innerText = `
-  Segment index 3 is consider to be 3, 2 and 1.
-  Other indices are individual ones.
-  Left Click: Use selected Segmentation Tool.
-  Press 'c' to apply a new bidirectional on largest segment on a slice.
-  Middle Click: Pan
-  Right Click: Zoom
-  Mouse wheel: Scroll Stack
-  `;
-
+  Select a segment and draw with the left mouse button.
+  Choose 3,2,1 to paint segment 3 and measure the union of segments 3, 2 and 1.
+  Press C or choose Find Bidirectional to measure the selection.
+  Use the middle mouse button to pan, the right button to zoom and the wheel to scroll.
+`;
 content.append(instructions);
 
 const brushInstanceNames = {
@@ -139,17 +119,9 @@ addDropdownToToolbar({
       toolGroup.setToolDisabled(toolName);
     }
 
-    if (brushValues.includes(name)) {
-      toolGroup.setToolActive(name, {
-        bindings: [{ mouseButton: MouseBindings.Primary }],
-      });
-    } else {
-      const toolName = name;
-
-      toolGroup.setToolActive(toolName, {
-        bindings: [{ mouseButton: MouseBindings.Primary }],
-      });
-    }
+    toolGroup.setToolActive(name, {
+      bindings: [{ mouseButton: MouseBindings.Primary }],
+    });
   },
 });
 
@@ -167,42 +139,32 @@ addDropdownToToolbar({
   options: { values: ['1', '2', '3,2,1', '4'], defaultValue: '1' },
   labelText: 'Segment',
   onSelectedValueChange: (segmentIndex) => {
-    const indices = String(segmentIndex).split(',');
+    segmentIndices = String(segmentIndex).split(',').map(Number);
     segmentation.segmentIndex.setActiveSegmentIndex(
       segmentationId,
-      Number(indices[0])
+      segmentIndices[0]
     );
   },
 });
 
-addButtonToToolbar({
-  title: 'Find Bidirectional',
-  onClick: async () => {
-    [element1].forEach(async (element) => {
-      const bidirectionalData =
-        await cstUtils.segmentation.getSegmentLargestBidirectional({
-          segmentationId,
-          segmentIndices: [1],
-        });
+async function measure() {
+  const viewport = renderingEngine.getViewport(viewportId1);
+  const current = cstUtils.captureRevision({ segmentationId }, viewport);
+  const [measurement] = await segmentationUtils.getSegmentLargestBidirectional({
+    segmentationId,
+    segmentIndices,
+    viewport,
+    mode: 'collective',
+  });
+  if (!current() || !measurement) return;
+  const { majorAxis, minorAxis, segmentIndex } = measurement;
+  SegmentBidirectionalTool.hydrate(viewport, [majorAxis, minorAxis], {
+    segmentationId,
+    segmentIndex,
+  });
+}
 
-      bidirectionalData.forEach((bidirectional) => {
-        const { segmentIndex } = bidirectional;
-        const { majorAxis, minorAxis, maxMajor, maxMinor } = bidirectional;
-
-        cornerstoneTools.SegmentBidirectionalTool.hydrate(
-          viewportId1,
-          [majorAxis, minorAxis],
-          {
-            segmentIndex,
-            segmentationId,
-          }
-        );
-
-        // render the bidirectional tool data
-      });
-    });
-  },
-});
+addButtonToToolbar({ title: 'Find Bidirectional', onClick: measure });
 
 // ============================= //
 
@@ -215,6 +177,7 @@ async function addSegmentationsToState(imageIds) {
   segmentation.addSegmentations([
     {
       segmentationId,
+      segments: { 1: {}, 2: {}, 3: {}, 4: {} },
       representation: {
         // The type of segmentation
         type: csToolsEnums.SegmentationRepresentations.Labelmap,
@@ -225,59 +188,6 @@ async function addSegmentationsToState(imageIds) {
       },
     },
   ]);
-
-  // Add the segmentation representation to the viewport
-  await segmentation.addSegmentationRepresentations(viewportId1, [
-    {
-      segmentationId,
-      type: csToolsEnums.SegmentationRepresentations.Labelmap,
-    },
-  ]);
-}
-
-/**
- * One possible way to create segment colours and combinations
- */
-function createSegmentConfiguration(segmentIndex, otherSegments?) {
-  const containedSegmentIndices = otherSegments
-    ? { has: (segmentIndex) => otherSegments.indexOf(segmentIndex) !== -1 }
-    : undefined;
-  const colorConfig = segmentation.config.color.getSegmentIndexColor(
-    viewportId1,
-    segmentationId,
-    segmentIndex
-  );
-  // Allow null style to skip style set
-  let color, activeColor;
-  if (colorConfig?.length) {
-    color = `rgb(${colorConfig.join(',')})`;
-    // Possible alternative if you want a slightly different active color
-    // activeColor = `rgb(${colorConfig
-    //   .map((sample) => {
-    //     return Math.round(
-    //       sample < 128 ? sample + 64 : sample + (255 - sample) * 0.1
-    //     );
-    //   })
-    //   .join(',')})`;
-    activeColor = color;
-  }
-  const style = {
-    color,
-    colorHighlightedActive: activeColor,
-    colorActive: activeColor,
-    textBoxColor: color,
-    textBoxColorActive: activeColor,
-    textBoxColorHighlightedActive: activeColor,
-  };
-  const label = otherSegments
-    ? `Combined ${segmentIndex} with ${otherSegments.join(', ')}`
-    : `Segment ${segmentIndex}`;
-
-  actionConfiguration.contourBidirectional.data.segmentData.set(segmentIndex, {
-    containedSegmentIndices,
-    label,
-    style,
-  });
 }
 
 const wadoRsRoot = 'https://d14fa38qiwhyfd.cloudfront.net/dicomweb';
@@ -324,9 +234,8 @@ async function run() {
 
   addManipulationBindings(toolGroup, { enableShiftClickZoom: true });
 
-  toolGroup.addTool(BidirectionalTool.toolName, {
-    actions: actionConfiguration,
-  });
+  toolGroup.addTool(BidirectionalTool.toolName);
+  hotkeys.bind(viewportGrid, { c: measure });
 
   // Segmentation Tools
   toolGroup.addToolInstance(
@@ -381,8 +290,6 @@ async function run() {
       },
     ],
   });
-  // As the Stack Scroll mouse wheel is a tool using the `mouseWheelCallback`
-  // hook instead of mouse buttons, it does not need to assign any mouse button.
   toolGroup.setToolActive(BidirectionalTool.toolName);
 
   // Get Cornerstone imageIds for the source data and fetch metadata into RAM
@@ -415,27 +322,28 @@ async function run() {
 
   const viewport: PlanarViewport = renderingEngine.getViewport(viewportId1);
 
-  utilities.genericViewportDisplaySetMetadataProvider.add(displaySetId, {
-    kind: 'planar',
+  displaySetRegistry.add(displaySetId, {
     imageIds,
-    initialImageIdIndex: 0,
   });
 
-  await viewport.setDisplaySets({ displaySetId });
+  await viewport.setDisplaySets({
+    displaySetId,
+    options: { initialImageIdIndex: 0 },
+  });
 
   // Add some segmentations based on the source data
   await addSegmentationsToState(imageIds);
   segmentation.segmentIndex.setActiveSegmentIndex(segmentationId, 1);
 
-  // Setup configuration for contour bidirectional action
-  createSegmentConfiguration(1);
-  createSegmentConfiguration(2);
-  createSegmentConfiguration(3, [1, 2]);
-
   // Enable stack prefetch
   cornerstoneTools.utilities.stackContextPrefetch.enable(element1);
 
   // Render the image
+  for (const viewport of renderingEngine.getViewports()) {
+    cornerstoneTools.context
+      .forViewport(viewport)
+      .configure({ activeSegmentationId: segmentationId });
+  }
   renderingEngine.render();
 }
 

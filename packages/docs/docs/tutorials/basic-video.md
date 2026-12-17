@@ -176,8 +176,8 @@ run();
 
 :::note Tip
 
-- Visit [Examples](examples.md#run-examples-locally) page to see how to run the examples locally.
-- Check how to debug examples in the [Debugging](examples.md#debugging) section.
+- Visit [Examples](/docs/tutorials/examples#run-examples-locally) page to see how to run the examples locally.
+- Check how to debug examples in the [Debugging](/docs/tutorials/examples#source-code-and-debugging) section.
 
 :::
 

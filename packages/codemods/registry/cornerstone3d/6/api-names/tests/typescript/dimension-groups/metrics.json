@@ -1,0 +1,12 @@
+{
+  "cornerstone3d-6-review": [
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "35",
+        "rule": "utilities.VoxelManager.createScalarDynamicVolumeVoxelManager: the key timePoint: the option did nothing, dimensionGroupNumber (1 by default) won; to start at that group give dimensionGroupNumber: timePoint + 1"
+      },
+      "count": 1
+    }
+  ]
+}

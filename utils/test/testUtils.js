@@ -20,6 +20,7 @@ import {
   getRenderBackend,
   setRenderBackend,
   getRenderingEngines,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   init as initTools,
@@ -64,7 +65,7 @@ function setupTestEnvironment({
   toolConfigurations = {},
   toolActivations = {},
   viewportIds = [],
-  options = {},
+  renderBackend,
 } = {}) {
   // Initialize csTools3d and add specified tools
   window.devicePixelRatio = 1;
@@ -78,11 +79,13 @@ function setupTestEnvironment({
     renderingEngine.destroy();
   });
 
-  if (getForcedCpuRenderingFromKarma()) {
-    cpuRenderingConfigurationStack.push(getRenderBackend());
-    setRenderBackend('cpu');
-  } else {
-    cpuRenderingConfigurationStack.push(undefined);
+  // Matrix tests exercise a specific backend or compare the same scene on
+  // several backends. The command-line default applies to other fixtures.
+  const backend =
+    renderBackend ?? (getForcedCpuRenderingFromKarma() ? 'cpu' : undefined);
+  cpuRenderingConfigurationStack.push(backend ? getRenderBackend() : undefined);
+  if (backend) {
+    setRenderBackend(backend);
   }
 
   // Clear cache and reset metadata
@@ -141,14 +144,11 @@ function cleanupTestEnvironment(options = {}) {
     unregisterImageLoaders = true,
     cleanupDOMElements = true,
   } = options;
-  segmentation.state.removeAllSegmentationRepresentations();
-  segmentation.state.removeAllSegmentations();
+  segmentation.removeAllSegmentations();
 
   // Clear the cache
   cache.purgeCache();
   destroy();
-
-  segmentation.state.destroy();
 
   // Destroy the rendering engine
   if (renderingEngineId) {
@@ -220,6 +220,16 @@ function cleanupTestEnvironment(options = {}) {
       }
     });
   }
+}
+
+/**
+ * Start a test gesture or compare one picture exactly once. Canvas may
+ * render a second, refined image before the first callback completes.
+ */
+export function onNextImageRendered(element, callback) {
+  element.addEventListener(Enums.Events.IMAGE_RENDERED, callback, {
+    once: true,
+  });
 }
 
 function createViewports(renderingEngine, options = {}, count = 1) {
@@ -297,15 +307,17 @@ function setStackOnNextViewport(
 ) {
   const displaySetId = `stack:${viewport.id}`;
 
-  utilities.genericViewportDisplaySetMetadataProvider.add(displaySetId, {
-    kind: 'planar',
+  displaySetRegistry.add(displaySetId, {
     imageIds,
-    initialImageIdIndex: imageIdIndex,
   });
 
   return viewport.setDisplaySets({
     displaySetId,
-    options: { orientation: Enums.OrientationAxis.ACQUISITION, ...options },
+    options: {
+      initialImageIdIndex: imageIdIndex,
+      orientation: Enums.OrientationAxis.ACQUISITION,
+      ...options,
+    },
   });
 }
 
@@ -315,7 +327,8 @@ function setStackOnNextViewport(
  * `viewport.setVolumes` and of `setVolumesForViewports`. Each volume is
  * registered as a display set under an id of the viewport and the volume.
  * The orientation is that of the viewport options, unless `options` name
- * one. `options` are options of each display set.
+ * one, and the source is drawn from its volume also in the plane of its
+ * images (`ensureVolume`). `options` are options of each display set.
  * @param {object} viewport - A direct next planar viewport
  * @param {string[]} volumeIds - The ids of volumes that are in the cache
  * @param {object} options - Options of each display set
@@ -325,8 +338,7 @@ function setVolumesOnNextViewport(viewport, volumeIds, options = {}) {
   const entries = volumeIds.map((volumeId) => {
     const displaySetId = `volume:${viewport.id}:${volumeId}`;
 
-    utilities.genericViewportDisplaySetMetadataProvider.add(displaySetId, {
-      kind: 'planar',
+    displaySetRegistry.add(displaySetId, {
       imageIds: cache.getVolume(volumeId).imageIds,
       volumeId,
     });
@@ -334,7 +346,10 @@ function setVolumesOnNextViewport(viewport, volumeIds, options = {}) {
     return { displaySetId, options };
   });
 
-  return viewport.setDisplaySets(...entries);
+  return viewport
+    .setDisplaySets(...entries)
+    .then(() => viewport.ensureVolume())
+    .then(() => undefined);
 }
 
 /**
@@ -365,8 +380,9 @@ function setVolumesOnNextViewports(
 }
 
 /**
- * Checks that a direct next planar viewport draws every layer on the CPU, by
- * its render plan. Call it after the display set is shown.
+ * Checks that a direct next planar viewport draws every layer on a 2D canvas
+ * (`draw: 'canvas'`), by its render plan. Call it after the display set is
+ * shown.
  * @param {object} viewport - A direct next planar viewport
  */
 function expectNextViewportToDrawOnCPU(viewport) {
@@ -374,7 +390,7 @@ function expectNextViewportToDrawOnCPU(viewport) {
 
   expect(renderPlan.length).toBeGreaterThan(0);
   renderPlan.forEach((layer) => {
-    expect(layer.draw).toBe('cpu');
+    expect(layer.draw).toBe('canvas');
   });
 }
 
@@ -425,16 +441,33 @@ function compareImages(
 
   const compatMode = getCompatModeString();
 
-  if (compatMode) {
-    return compareWithCompatBaseline(
-      imageDataURL,
-      outputName,
-      compatMode,
-      testName
-    );
+  if (compatMode && getRenderBackend() === 'cpu') {
+    const path =
+      '/base/karma-baselines/' + compatMode + '/' + outputName + '.png';
+    if (window.__karma__?.files?.[path]) {
+      return compareWithCompatBaseline(
+        imageDataURL,
+        outputName,
+        path,
+        testName
+      );
+    }
+    if (window.__karma__?.config?.createCpuBaselines) {
+      console.log(
+        '[KARMA_BASELINE_CREATE]' +
+          JSON.stringify({ mode: compatMode, outputName, image: imageDataURL })
+      );
+      return Promise.resolve();
+    }
+    // No CPU-specific override. Compare with the existing reference.
   }
 
-  return runResembleComparison(imageDataURL, baseline.default, outputName, testName);
+  return runResembleComparison(
+    imageDataURL,
+    baseline.default,
+    outputName,
+    testName
+  );
 }
 
 /**
@@ -457,52 +490,17 @@ function compareImagesToImage(imageDataURL, expectedDataURL, outputName) {
   );
 }
 
-function compareWithCompatBaseline(imageDataURL, outputName, mode, testName) {
-  const baselineUrl = '/karma-baselines/' + mode + '/' + outputName + '.png';
-
-  return fetch(baselineUrl)
-    .then(function (response) {
-      if (!response.ok) {
-        throw new Error('not found');
-      }
-      return response.blob();
-    })
-    .then(function (blob) {
-      return blobToDataUrl(blob);
-    })
-    .then(function (baselineDataUrl) {
-      return runResembleComparison(
-        imageDataURL,
-        baselineDataUrl,
-        outputName,
-        testName
-      );
-    })
-    .catch(function () {
-      // No compat baseline exists yet - save the actual as the new baseline
-      console.log(
-        '[KARMA_BASELINE_CREATE]' +
-          JSON.stringify({
-            mode: mode,
-            outputName: outputName,
-            image: imageDataURL,
-          })
-      );
-      console.log(
-        '[KARMA_IMAGE_ARTIFACT]' +
-          JSON.stringify({
-            actual: imageDataURL,
-            diff: '',
-            expected: '',
-            mismatch: 0,
-            mismatchExact: '0',
-            outputName: outputName,
-            status: 'new',
-            testName: testName,
-          })
-      );
-      // Pass the test - baseline will be created after the run
-    });
+async function compareWithCompatBaseline(
+  imageDataURL,
+  outputName,
+  path,
+  testName
+) {
+  const response = await fetch(path);
+  if (!response.ok)
+    throw new Error(`Cannot read ${path} (HTTP ${response.status})`);
+  const expected = await blobToDataUrl(await response.blob());
+  return runResembleComparison(imageDataURL, expected, outputName, testName);
 }
 
 // 15% mismatch tolerance for karma image diffs. The segmentation
@@ -513,7 +511,12 @@ function compareWithCompatBaseline(imageDataURL, outputName, mode, testName) {
 // regressions.
 const KARMA_IMAGE_MISMATCH_THRESHOLD = 15;
 
-function runResembleComparison(imageDataURL, expectedDataUrl, outputName, testName) {
+function runResembleComparison(
+  imageDataURL,
+  expectedDataUrl,
+  outputName,
+  testName
+) {
   return new Promise((resolve, reject) => {
     resemble.outputSettings({
       useCrossOrigin: false,

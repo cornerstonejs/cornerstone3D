@@ -1,0 +1,4 @@
+src/generated/ICRPolySeg.js -text -diff linguist-generated=true
+src/generated/ICRPolySeg.wasm binary linguist-generated=true
+test/fixtures/contour_rois/*.dat binary
+test/fixtures/niftis/*.nii.gz binary

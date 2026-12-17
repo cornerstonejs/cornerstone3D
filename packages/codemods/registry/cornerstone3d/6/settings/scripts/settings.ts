@@ -14,6 +14,11 @@ import {
   isCoreExport,
   isCoreNamespace,
   isPure,
+  isOptionalCall,
+  methodCall,
+  staticKeyName,
+  topLevelCoreTypes,
+  viewportEvidence,
   objectEntries,
   referencesOf,
   site,
@@ -28,6 +33,7 @@ const review = new HeldMetric(useMetricAtom('cornerstone3d-6-review'));
 
 /** The removed functions of the CPU switch and of the generic switch. */
 const SETTING_FUNCTIONS = new Set([
+  'setSliceFirst',
   'setUseCPURendering',
   'resetUseCPURendering',
   'getShouldUseCPURendering',
@@ -355,7 +361,10 @@ function rewriteConfiguration(run: Run): void {
       continue;
     }
 
-    if (value && callsSettingFunction(value)) {
+    const removes = key !== 'useCPURendering' || value?.text() === 'false';
+    const callsFunction = Boolean(value && callsSettingFunction(value));
+
+    if (callsFunction && removes) {
       manual.increment(
         site(
           run.root,
@@ -365,8 +374,6 @@ function rewriteConfiguration(run: Run): void {
       );
       continue;
     }
-
-    const removes = key !== 'useCPURendering' || value?.text() === 'false';
 
     if (removes && (!value || !(isShorthand || isPure(value)))) {
       manual.increment(site(run.root, `${rule}: its value has effects`, pair));
@@ -389,8 +396,11 @@ function rewriteConfiguration(run: Run): void {
       value?.text() === 'true'
         ? "'cpu'"
         : `${LOW_PRECEDENCE.has(value.kind()) ? `(${value.text()})` : value.text()} ? 'cpu' : 'auto'`;
+    const edits = callsFunction
+      ? aroundValue(pair, value)
+      : [pair.replace(`planar: { renderBackend: ${backend} }`)];
 
-    if (run.edits.add(pair.replace(`planar: { renderBackend: ${backend} }`))) {
+    if (run.edits.add(...edits)) {
       review.increment(
         site(
           run.root,
@@ -407,9 +417,33 @@ function rewriteConfiguration(run: Run): void {
 }
 
 /**
+ * Returns the edits that make `useCPURendering: value` the setting
+ * `planar: { renderBackend: value ? 'cpu' : 'auto' }` around its value, for
+ * a value that calls a removed setting function: the function pass rewrites
+ * the call inside the value, and the edits of the two passes do not meet.
+ */
+function aroundValue(pair: Node, value: Node): Edit[] {
+  const open = LOW_PRECEDENCE.has(value.kind()) ? '(' : '';
+
+  return [
+    {
+      startPos: pair.range().start.index,
+      endPos: value.range().start.index,
+      insertedText: `planar: { renderBackend: ${open}`,
+    },
+    {
+      startPos: value.range().end.index,
+      endPos: value.range().end.index,
+      insertedText: `${open ? ')' : ''} ? 'cpu' : 'auto' }`,
+    },
+  ];
+}
+
+/**
  * Tells whether an expression refers to a removed setting function of the
  * core, which the function pass rewrites: the pair that holds it is
- * reported, so the two rewrites never replace the same text.
+ * reported when the pass of the settings would replace the text of the
+ * call, so the two rewrites never replace the same text.
  */
 function callsSettingFunction(value: Node): boolean {
   return [
@@ -485,6 +519,23 @@ function rewriteCall(
     manual.increment(site(run.root, name, call));
 
     return false;
+  }
+
+  if (name === 'setSliceFirst') {
+    if (
+      args.length !== 1 ||
+      isOptionalCall(call) ||
+      call.find({ rule: { kind: 'comment' } })
+    ) {
+      manual.increment(site(run.root, textureAdvice, call));
+      return false;
+    }
+    const ref = functionRef(run, call, callee, 'setTextureMode');
+    if (!ref) {
+      manual.increment(site(run.root, textureAdvice, call));
+      return false;
+    }
+    return run.edits.add(call.replace(ref + '(' + textureMode(args[0]) + ')'));
   }
 
   const newName =
@@ -618,6 +669,83 @@ function rewriteFunctions(run: Run): void {
   }
 }
 
+const textureAdvice =
+  "sliceFirst: migrate true to textureMode: 'auto' and false to '3d'. Use '2d' only for an explicit preference";
+
+function textureMode(value: Node) {
+  if (value.text() === 'true') return "'auto'";
+  if (value.text() === 'false') return "'3d'";
+  return '(' + value.text() + ") === false ? '3d' : 'auto'";
+}
+
+function reachesMount(object: Node, depth = 0): boolean {
+  if (depth > 5) return false;
+  const parent = object.parent();
+  if (parent?.kind() === 'variable_declarator') {
+    const annotation = parent
+      .children()
+      .find((child) => child.kind() === 'type_annotation');
+    if (topLevelCoreTypes(annotation).includes('PlanarMountOptions'))
+      return true;
+    const name = parent.field('name');
+    return (
+      name?.kind() === 'identifier' &&
+      referencesOf(name).some((ref) => reachesMount(ref, depth + 1))
+    );
+  }
+  const option = parent?.kind() === 'pair' && keyOf(parent) === 'options';
+  const entry = option ? parent.parent() : object;
+  const call = entry?.parent()?.parent();
+  const parts = call && methodCall(call);
+  return (
+    !!parts &&
+    viewportEvidence(parts.object) === 'core' &&
+    (option
+      ? parts.method === 'setDisplaySets' &&
+        parts.args.some((arg) => arg.id() === entry.id())
+      : parts.method === 'addDisplaySet' && parts.args[1]?.id() === object.id())
+  );
+}
+
+/** A true legacy switch allowed automatic fallback. It did not force a 2D texture. */
+function rewriteTextureMode(run: Run) {
+  if (!run.rootNode.text().includes('sliceFirst')) return;
+  for (const property of run.rootNode.findAll({
+    rule: {
+      any: [{ kind: 'pair' }, { kind: 'shorthand_property_identifier' }],
+    },
+  })) {
+    const shorthand = property.kind() === 'shorthand_property_identifier';
+    const key = shorthand
+      ? property.text()
+      : staticKeyName(property.field('key'));
+    if (key !== 'sliceFirst') continue;
+    const object = property.parent();
+    const global = holderPair(property, 'planar');
+    if (
+      !(
+        global &&
+        holderPair(global, 'rendering') &&
+        reachesConfigurationCall(configurationOf(property))
+      ) &&
+      !reachesMount(object)
+    )
+      continue;
+    const { keys, hasSpread } = objectEntries(object);
+    const value = shorthand ? property : property.field('value');
+    if (
+      hasSpread ||
+      keys.includes('textureMode') ||
+      keys.filter((key) => key === 'sliceFirst').length !== 1 ||
+      property.find({ rule: { kind: 'comment' } }) ||
+      !['true', 'false'].includes(value.kind()) ||
+      !run.edits.add(property.replace('textureMode: ' + textureMode(value)))
+    ) {
+      manual.increment(site(run.root, textureAdvice, property));
+    }
+  }
+}
+
 /**
  * Rewrites the settings that Cornerstone3D 6.0 removes:
  * `rendering.useGenericViewport` and `useViewportSamplingForLinear` go,
@@ -636,6 +764,7 @@ const codemod: Codemod<TSX> = (root) => {
 
   rewriteConfiguration(run);
   rewriteFunctions(run);
+  rewriteTextureMode(run);
 
   const importEdits = run.imports.edits();
 

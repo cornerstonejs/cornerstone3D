@@ -35,6 +35,10 @@ module.exports = {
   moduleFileExtensions: ['js', 'jsx', 'ts', 'tsx'],
   transformIgnorePatterns: ['<rootDir>/node_modules/(?!@kitware/.*)'],
   moduleNameMapper: {
+    '^@cornerstonejs/core/(.+)$': path.resolve(
+      __dirname,
+      'packages/core/src/$1'
+    ),
     // Resolve from node_modules so workspace alias does not map this package
     '^@cornerstonejs/calculate-suv$': path.resolve(
       __dirname,

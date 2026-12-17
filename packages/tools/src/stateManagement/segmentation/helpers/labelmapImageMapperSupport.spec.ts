@@ -1,11 +1,5 @@
 jest.mock('@cornerstonejs/core', () => {
   return {
-    ActorRenderMode: {
-      VTK_VOLUME_SLICE: 'VTK_VOLUME_SLICE',
-      VTK_SAMPLED_SLICE: 'VTK_SAMPLED_SLICE',
-      CPU_VOLUME: 'CPU_VOLUME',
-      VTK_IMAGE: 'VTK_IMAGE',
-    },
     Enums: {
       BlendModes: {
         COMPOSITE: 0,
@@ -30,44 +24,75 @@ jest.mock('../labelmapModel/labelmapLayerStore', () => ({
 import {
   canRenderVolumeViewportLabelmapAsImage,
   getVolumeViewportLabelmapImageMapperState,
-  isPlanarSampledSliceViewport,
-  isSliceRenderingEnabled,
-  shouldUseSliceRendering,
-  LABELMAP_IMAGE_MAPPER_URL_PARAM,
 } from './labelmapImageMapperSupport';
-
-const { getLabelmaps } = jest.requireMock(
-  '../labelmapModel/labelmapLayerStore'
-);
 
 const { Enums } = jest.requireMock('@cornerstonejs/core');
 
-function makePlanarNextViewport(opts: {
-  renderMode?: string;
+/**
+ * A layer of a render plan, and what `getCurrentMode` of its display set
+ * says: `volume` when it is drawn from its volume, `stack` from its images.
+ */
+type PlanLayer = { reslice: string; draw: string; mode: string };
+
+/** The render plan layer of a source cut on the GPU from its 3D texture. */
+const GPU_VOLUME_SLICE = {
+  reslice: 'texture3d',
+  draw: 'webgl',
+  mode: 'volume',
+};
+
+/**
+ * The render plan layer of a source read on the CPU and drawn by WebGL: a
+ * volume in the plane of its images, which reads `reslice: 'none'` as its
+ * images do.
+ */
+const CPU_SLICE_ON_GPU = { reslice: 'none', draw: 'webgl', mode: 'volume' };
+
+/** The render plan layer of a source read on the CPU and drawn on a canvas. */
+const CPU_SLICE_ON_CPU = { reslice: 'gather', draw: 'canvas', mode: 'volume' };
+
+/** The render plan layer of a source drawn from its images by WebGL. */
+const IMAGES_ON_GPU = { reslice: 'none', draw: 'webgl', mode: 'stack' };
+
+function makePlanarViewport(opts: {
+  layer?: PlanLayer;
   blendMode?: number;
   slabThickness?: number;
   sliceIndex?: number;
-  resolvedCamera?: { viewPlaneNormal: number[]; viewUp: number[] };
+  resolvedCamera?: {
+    viewPlaneNormal: number[];
+    viewUp: number[];
+    focalPoint?: number[];
+  };
 }) {
-  const renderMode = opts.renderMode ?? 'VTK_VOLUME_SLICE';
+  const layer = opts.layer ?? GPU_VOLUME_SLICE;
   return {
     type: 'planar',
-    getSourceDataId: () => 'src',
-    getDataRole: (id: string) => (id === 'src' ? 'source' : 'overlay'),
-    getDataRenderMode: () => renderMode,
-    getDataPresentation: () => ({
+    getSourceDisplaySetId: () => 'src',
+    getCurrentMode: () => layer.mode,
+    getRenderPlan: () => [
+      {
+        displaySetId: 'src',
+        role: 'source',
+        reslice: layer.reslice,
+        slab: opts.slabThickness ?? 0,
+        draw: layer.draw,
+        backend: layer.draw === 'canvas' ? 'cpu' : 'gpu',
+      },
+    ],
+    getAppearance: () => ({
       blendMode: opts.blendMode,
       slabThickness: opts.slabThickness,
     }),
-    getDisplaySetPresentation: () => ({
+    getDisplaySetAppearance: () => ({
       blendMode: opts.blendMode,
       slabThickness: opts.slabThickness,
     }),
     getDefaultActor: () => ({
-      actorMapper: {
-        renderMode,
-        mapper:
-          renderMode === 'VTK_SAMPLED_SLICE'
+      displaySetId: 'src',
+      actor: {
+        getMapper: () =>
+          layer === CPU_SLICE_ON_GPU
             ? {}
             : {
                 getBlendMode: () => opts.blendMode,
@@ -83,140 +108,6 @@ function makePlanarNextViewport(opts: {
   };
 }
 
-function setSearch(search: string): void {
-  window.history.replaceState({}, '', `/${search}`);
-}
-
-describe('isSliceRenderingEnabled', () => {
-  beforeEach(() => {
-    setSearch('');
-  });
-
-  afterAll(() => {
-    setSearch('');
-  });
-
-  it('honors an explicit options.useSliceRendering=true', () => {
-    expect(isSliceRenderingEnabled({ useSliceRendering: true })).toBe(true);
-  });
-
-  it('returns false when the URL param is absent', () => {
-    expect(isSliceRenderingEnabled()).toBe(false);
-  });
-
-  it('returns true when the URL param is present with no value', () => {
-    setSearch(`?${LABELMAP_IMAGE_MAPPER_URL_PARAM}`);
-    expect(isSliceRenderingEnabled()).toBe(true);
-  });
-
-  it('returns true for truthy values', () => {
-    setSearch(`?${LABELMAP_IMAGE_MAPPER_URL_PARAM}=1`);
-    expect(isSliceRenderingEnabled()).toBe(true);
-
-    setSearch(`?${LABELMAP_IMAGE_MAPPER_URL_PARAM}=true`);
-    expect(isSliceRenderingEnabled()).toBe(true);
-  });
-
-  it('returns false for falsy values', () => {
-    for (const value of ['0', 'false', 'off', 'FALSE']) {
-      setSearch(`?${LABELMAP_IMAGE_MAPPER_URL_PARAM}=${value}`);
-      expect(isSliceRenderingEnabled()).toBe(false);
-    }
-  });
-});
-
-describe('shouldUseSliceRendering', () => {
-  beforeEach(() => {
-    setSearch('');
-    getLabelmaps.mockReset();
-  });
-
-  it('returns true when the URL flag is set regardless of segmentation', () => {
-    expect(
-      shouldUseSliceRendering(undefined, { useSliceRendering: true })
-    ).toBe(true);
-  });
-
-  it('returns false when there is no Labelmap representation', () => {
-    expect(shouldUseSliceRendering({ representationData: {} } as never)).toBe(
-      false
-    );
-  });
-
-  it('returns true when there are multiple layers and at least one is a stack', () => {
-    getLabelmaps.mockReturnValue([
-      { storageKind: 'volume' },
-      { storageKind: 'stack' },
-    ]);
-    expect(
-      shouldUseSliceRendering({
-        representationData: { Labelmap: {} },
-      } as never)
-    ).toBe(true);
-  });
-
-  it('returns true on a viewport that samples its slice on the CPU, with no flag', () => {
-    const viewport = makePlanarNextViewport({
-      renderMode: 'VTK_SAMPLED_SLICE',
-    });
-
-    expect(
-      shouldUseSliceRendering(
-        { representationData: {} } as never,
-        undefined,
-        viewport as never
-      )
-    ).toBe(true);
-  });
-
-  it('keeps the flag on a viewport that samples a slab on the CPU, as on the GPU volume path', () => {
-    for (const renderMode of ['VTK_SAMPLED_SLICE', 'VTK_VOLUME_SLICE']) {
-      const viewport = makePlanarNextViewport({
-        renderMode,
-        slabThickness: 10,
-      });
-
-      expect(
-        shouldUseSliceRendering(
-          { representationData: {} } as never,
-          undefined,
-          viewport as never
-        )
-      ).toBe(false);
-      expect(
-        shouldUseSliceRendering(
-          { representationData: {} } as never,
-          { useSliceRendering: true },
-          viewport as never
-        )
-      ).toBe(true);
-    }
-  });
-
-  it('keeps the flag on a viewport on the GPU volume slice path', () => {
-    const viewport = makePlanarNextViewport({
-      renderMode: 'VTK_VOLUME_SLICE',
-    });
-
-    expect(
-      shouldUseSliceRendering(
-        { representationData: {} } as never,
-        undefined,
-        viewport as never
-      )
-    ).toBe(false);
-  });
-
-  it('returns false when only one labelmap layer exists', () => {
-    getLabelmaps.mockReturnValue([{ storageKind: 'stack' }]);
-    expect(
-      shouldUseSliceRendering({
-        representationData: { Labelmap: {} },
-      } as never)
-    ).toBe(false);
-  });
-});
-
 describe('canRenderVolumeViewportLabelmapAsImage', () => {
   it('rejects viewports that are not planar-next', () => {
     expect(
@@ -224,20 +115,20 @@ describe('canRenderVolumeViewportLabelmapAsImage', () => {
     ).toBe(false);
   });
 
-  it('rejects when slab thickness exceeds the supported minimum', () => {
-    const viewport = makePlanarNextViewport({
+  it('projects a slab instead of taking a single plane even at sub-millimeter depth', () => {
+    const viewport = makePlanarViewport({
       blendMode: Enums.BlendModes.COMPOSITE,
-      slabThickness: 5,
+      slabThickness: 0.1,
     });
     expect(canRenderVolumeViewportLabelmapAsImage(viewport as never)).toBe(
       false
     );
   });
 
-  it('accepts a planar-next viewport rendering VTK_VOLUME_SLICE with thin slab', () => {
-    const viewport = makePlanarNextViewport({
-      renderMode: 'VTK_VOLUME_SLICE',
-      slabThickness: 0.1,
+  it('cuts a single mask plane even when the source uses a 3D texture', () => {
+    const viewport = makePlanarViewport({
+      layer: GPU_VOLUME_SLICE,
+      slabThickness: 0,
     });
     expect(canRenderVolumeViewportLabelmapAsImage(viewport as never)).toBe(
       true
@@ -245,9 +136,9 @@ describe('canRenderVolumeViewportLabelmapAsImage', () => {
   });
 
   it('accepts a planar-next viewport that samples its slice on the CPU, with no slab', () => {
-    for (const slabThickness of [undefined, 0, 0.1]) {
-      const viewport = makePlanarNextViewport({
-        renderMode: 'VTK_SAMPLED_SLICE',
+    for (const slabThickness of [undefined, 0]) {
+      const viewport = makePlanarViewport({
+        layer: CPU_SLICE_ON_GPU,
         slabThickness,
       });
 
@@ -258,9 +149,9 @@ describe('canRenderVolumeViewportLabelmapAsImage', () => {
   });
 
   it('rejects a slab on a sampled slice as it does on the GPU volume slice path', () => {
-    for (const renderMode of ['VTK_SAMPLED_SLICE', 'VTK_VOLUME_SLICE']) {
-      const viewport = makePlanarNextViewport({
-        renderMode,
+    for (const layer of [CPU_SLICE_ON_GPU, GPU_VOLUME_SLICE]) {
+      const viewport = makePlanarViewport({
+        layer,
         slabThickness: 10,
       });
 
@@ -275,9 +166,9 @@ describe('canRenderVolumeViewportLabelmapAsImage', () => {
       () => Enums.BlendModes.MAXIMUM_INTENSITY_BLEND
     );
     const viewport = {
-      ...makePlanarNextViewport({ renderMode: 'VTK_VOLUME_SLICE' }),
+      ...makePlanarViewport({ layer: GPU_VOLUME_SLICE }),
       setDisplaySets: jest.fn(),
-      setDisplaySetPresentation: jest.fn(),
+      setDisplaySetAppearance: jest.fn(),
       setViewState: jest.fn(),
       getCurrentMode: () => 'volume',
       getBlendMode,
@@ -289,8 +180,8 @@ describe('canRenderVolumeViewportLabelmapAsImage', () => {
     expect(getBlendMode).not.toHaveBeenCalled();
   });
 
-  it('rejects a planar-next viewport that is not in VTK_VOLUME_SLICE render mode', () => {
-    const viewport = makePlanarNextViewport({ renderMode: 'CPU_VOLUME' });
+  it('rejects a planar-next viewport whose source is drawn on the CPU', () => {
+    const viewport = makePlanarViewport({ layer: CPU_SLICE_ON_CPU });
     expect(canRenderVolumeViewportLabelmapAsImage(viewport as never)).toBe(
       false
     );
@@ -308,17 +199,34 @@ describe('getVolumeViewportLabelmapImageMapperState', () => {
   });
 
   it('returns unsupported:camera when no camera is available', () => {
-    const viewport = makePlanarNextViewport({ slabThickness: 0.1 });
+    const viewport = makePlanarViewport({ slabThickness: 0 });
     const state = getVolumeViewportLabelmapImageMapperState(viewport as never);
     expect(state.supported).toBe(false);
     expect(state.key).toBe('unsupported:camera');
   });
 
+  it('uses plane depth within a source slice and ignores in-plane panning', () => {
+    const key = (focalPoint: number[]) =>
+      getVolumeViewportLabelmapImageMapperState(
+        makePlanarViewport({
+          layer: CPU_SLICE_ON_GPU,
+          sliceIndex: 7,
+          resolvedCamera: {
+            viewPlaneNormal: [0, 0.6, 0.8],
+            viewUp: [0, 0.8, -0.6],
+            focalPoint,
+          },
+        }) as never
+      ).key;
+    expect(key([0, 0, 7.5])).not.toBe(key([0, 0, 7.3]));
+    expect(key([0, 0, 7.5])).toBe(key([20, 4, 4.5]));
+  });
+
   it('keeps the planar key when the view turns in its own plane', () => {
     const keyFor = (viewUp: number[]) =>
       getVolumeViewportLabelmapImageMapperState(
-        makePlanarNextViewport({
-          slabThickness: 0.1,
+        makePlanarViewport({
+          slabThickness: 0,
           resolvedCamera: { viewPlaneNormal: [0, 0, 1], viewUp },
         }) as never
       );
@@ -330,9 +238,9 @@ describe('getVolumeViewportLabelmapImageMapperState', () => {
 
   it('supports a planar-next viewport that samples its slice on the CPU', () => {
     const state = getVolumeViewportLabelmapImageMapperState(
-      makePlanarNextViewport({
-        renderMode: 'VTK_SAMPLED_SLICE',
-        slabThickness: 0.1,
+      makePlanarViewport({
+        layer: CPU_SLICE_ON_GPU,
+        slabThickness: 0,
         sliceIndex: 12,
         resolvedCamera: {
           viewPlaneNormal: [0, 0.6, 0.8],
@@ -348,8 +256,8 @@ describe('getVolumeViewportLabelmapImageMapperState', () => {
 
   it('marks a slab on a sampled slice as unsupported', () => {
     const state = getVolumeViewportLabelmapImageMapperState(
-      makePlanarNextViewport({
-        renderMode: 'VTK_SAMPLED_SLICE',
+      makePlanarViewport({
+        layer: CPU_SLICE_ON_GPU,
         slabThickness: 10,
         resolvedCamera: { viewPlaneNormal: [0, 0, 1], viewUp: [0, 1, 0] },
       }) as never
@@ -360,7 +268,7 @@ describe('getVolumeViewportLabelmapImageMapperState', () => {
   });
 
   it('marks unsupported slab thickness with a distinct key', () => {
-    const viewport = makePlanarNextViewport({
+    const viewport = makePlanarViewport({
       blendMode: Enums.BlendModes.COMPOSITE,
       slabThickness: 10,
       resolvedCamera: { viewPlaneNormal: [0, 0, 1], viewUp: [0, 1, 0] },
@@ -370,16 +278,10 @@ describe('getVolumeViewportLabelmapImageMapperState', () => {
     expect(state.key.startsWith('unsupported:slab:')).toBe(true);
   });
 
-  it('marks planar-next with non-VTK_VOLUME_SLICE render mode as unsupported via renderMode key', () => {
-    // This case requires the viewport to pass the planar-next type guard
-    // (which checks for VTK_VOLUME_SLICE primary mode) but then drift into
-    // a different mode by the time the state function inspects it. The
-    // guard is conservative, so here we just confirm that a planar-next
-    // viewport in the supported state encodes the slice index from a
-    // different viewport configuration.
-    const viewport = makePlanarNextViewport({
+  it('encodes the slice index of a supported planar-next viewport', () => {
+    const viewport = makePlanarViewport({
       blendMode: Enums.BlendModes.AVERAGE_INTENSITY_BLEND,
-      slabThickness: 0.1,
+      slabThickness: 0,
       sliceIndex: 7,
       resolvedCamera: { viewPlaneNormal: [1, 0, 0], viewUp: [0, 1, 0] },
     });
@@ -389,23 +291,7 @@ describe('getVolumeViewportLabelmapImageMapperState', () => {
   });
 });
 
-describe('isPlanarSampledSliceViewport', () => {
-  it('is true only for a planar-next viewport whose source is a sampled slice', () => {
-    expect(
-      isPlanarSampledSliceViewport(
-        makePlanarNextViewport({ renderMode: 'VTK_SAMPLED_SLICE' }) as never
-      )
-    ).toBe(true);
-    expect(
-      isPlanarSampledSliceViewport(
-        makePlanarNextViewport({ renderMode: 'VTK_VOLUME_SLICE' }) as never
-      )
-    ).toBe(false);
-    expect(
-      isPlanarSampledSliceViewport({
-        ...makePlanarNextViewport({ renderMode: 'VTK_SAMPLED_SLICE' }),
-        type: 'volume3d',
-      } as never)
-    ).toBe(false);
-  });
+it('keeps paired frame labelmaps on the registered image grid', () => {
+  const v = makePlanarViewport({ layer: IMAGES_ON_GPU });
+  expect(canRenderVolumeViewportLabelmapAsImage(v as never)).toBe(false);
 });

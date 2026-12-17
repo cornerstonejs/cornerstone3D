@@ -1,4 +1,5 @@
-import { normalizers, derivations, data as dcmjsData } from 'dcmjs';
+import { normalizers, derivations } from '@dcmjs-org/dcmjs';
+import { DicomMetaDictionary } from '@dcmjs-org/core';
 import { Enums } from '@cornerstonejs/core';
 import {
   fillSegmentation as fillBitmapSegmentation,
@@ -11,7 +12,7 @@ import {
 } from '../encodePixelData';
 import {
   applyPerFrameFunctionalGroups,
-  getReferencedSourceImageSequenceItem,
+  getReferencedSourceImageSequenceItems,
   normalizeSharedFunctionalGroupsSequence,
   setPlaneOrientations,
 } from './perFrameFunctionalGroups.js';
@@ -540,11 +541,14 @@ function fillLabelmapSegmentation(
   };
 
   // Reference and geometry checks run before the encode; see the doc comment.
+  // The full series also goes to the check of colliding frame numbers, which
+  // one exported slice alone cannot show.
+  const sourceImageSequenceItems = getReferencedSourceImageSequenceItems(
+    [...images, ...sourceImages],
+    metadata
+  ).slice(0, images.length);
   const frames = images.map((image, outputIndex) => {
-    const sourceImageSequenceItem = getReferencedSourceImageSequenceItem(
-      image,
-      metadata
-    );
+    const sourceImageSequenceItem = sourceImageSequenceItems[outputIndex];
 
     if (!sourceImageSequenceItem?.ReferencedSOPInstanceUID) {
       throw new Error(
@@ -616,7 +620,7 @@ function fillLabelmapSegmentation(
 
   const dimensionOrganizationUID =
     toArray(dataset.DimensionOrganizationSequence)[0]
-      ?.DimensionOrganizationUID ?? dcmjsData.DicomMetaDictionary.uid();
+      ?.DimensionOrganizationUID ?? DicomMetaDictionary.uid();
   dataset.DimensionOrganizationSequence = {
     DimensionOrganizationUID: dimensionOrganizationUID,
   };

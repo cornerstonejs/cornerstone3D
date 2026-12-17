@@ -9,16 +9,17 @@ import {
 import vtkImageData from '@kitware/vtk.js/Common/DataModel/ImageData';
 import vtkCamera from '@kitware/vtk.js/Rendering/Core/Camera';
 import { BlendModes, Events, OrientationAxis } from '../src/enums';
-import { ActorRenderMode } from '../src/types';
+import { PlanarRenderModeId } from '../src/RenderingEngine/Viewports/Planar/planarRenderModeIds';
 import cache from '../src/cache/cache';
 import eventTarget from '../src/eventTarget';
 import {
+  getConfiguration,
   hasLostContext,
-  recordLostContext,
+  getEffectiveRenderBackend,
   recordVolumeTextureFailure,
   retryGpu,
   setLossyDownsampling,
-  setSliceFirst,
+  setTextureMode,
 } from '../src/init';
 import {
   resetGpuSettingsPreset,
@@ -28,15 +29,17 @@ import { getRenderingCapabilities } from '../src/utilities/renderingCapabilities
 import {
   PlanarRenderPathDecisionService,
   getGpuVolumePathLimit,
-} from '../src/RenderingEngine/GenericViewport/Planar/PlanarRenderPathDecisionService';
-import PlanarViewport from '../src/RenderingEngine/GenericViewport/Planar/PlanarViewport';
+} from '../src/RenderingEngine/Viewports/Planar/PlanarRenderPathDecisionService';
+import PlanarViewport, {
+  CPU_SLAB_RETURN_DELAY_MS,
+} from '../src/RenderingEngine/Viewports/Planar/PlanarViewport';
 import renderingEngineCache from '../src/RenderingEngine/renderingEngineCache';
 import { collectBindingFacts } from '../src/RenderingEngine/helpers/stats/collectBindingFacts';
 import {
   WEBGL_CONTEXT_RESTORE_WAIT_MS,
   attachWebGLContextEvents,
 } from '../src/RenderingEngine/helpers/attachWebGLContextEvents';
-import genericViewportDisplaySetMetadataProvider from '../src/utilities/genericViewportDisplaySetMetadataProvider';
+import { displaySetRegistry } from '@cornerstonejs/metadata';
 
 jest.mock('../src/utilities/renderingCapabilities', () => ({
   ...jest.requireActual('../src/utilities/renderingCapabilities'),
@@ -114,8 +117,8 @@ function createVolume(
   };
 }
 
-const mip10 = {
-  slabThickness: 10,
+const mip20 = {
+  slabThickness: 20,
   blendMode: BlendModes.MAXIMUM_INTENSITY_BLEND,
 };
 
@@ -230,17 +233,21 @@ describe('the reason of each decision', () => {
     return [renderMode, reason];
   }
 
-  it('says slice first off, slice and slab', () => {
-    expect(decide(ct, { sliceFirst: false, ...mip10 })).toEqual([
-      ActorRenderMode.VTK_VOLUME_SLICE,
-      'sliceFirstOff',
+  it('reports explicit texture requests, automatic slabs and automatic planes', () => {
+    expect(decide(ct, { textureMode: '3d', ...mip20 })).toEqual([
+      PlanarRenderModeId.VTK_GPU_VOLUME_SLICE,
+      'texture3d',
     ]);
-    expect(decide(ct, { sliceFirst: true })).toEqual([
-      ActorRenderMode.VTK_SAMPLED_SLICE,
-      'slice',
+    expect(decide(ct, { textureMode: '2d', ...mip20 })).toEqual([
+      PlanarRenderModeId.VTK_CPU_SLICE,
+      'texture2d',
     ]);
-    expect(decide(ct, { sliceFirst: true, ...mip10 })).toEqual([
-      ActorRenderMode.VTK_VOLUME_SLICE,
+    expect(decide(ct, { textureMode: 'auto' })).toEqual([
+      PlanarRenderModeId.VTK_CPU_SLICE,
+      undefined,
+    ]);
+    expect(decide(ct, { textureMode: 'auto', ...mip20 })).toEqual([
+      PlanarRenderModeId.VTK_GPU_VOLUME_SLICE,
       'slab',
     ]);
   });
@@ -248,12 +255,12 @@ describe('the reason of each decision', () => {
   it('moves only the float layer on a device that cannot filter float textures', () => {
     setProfile(PHONE);
 
-    expect(decide(pt, { sliceFirst: true, ...mip10 })).toEqual([
-      ActorRenderMode.VTK_SAMPLED_SLICE,
+    expect(decide(pt, { textureMode: 'auto', ...mip20 })).toEqual([
+      PlanarRenderModeId.VTK_CPU_SLICE,
       'floatFilter',
     ]);
-    expect(decide(ct, { sliceFirst: true, ...mip10 })).toEqual([
-      ActorRenderMode.VTK_VOLUME_SLICE,
+    expect(decide(ct, { textureMode: 'auto', ...mip20 })).toEqual([
+      PlanarRenderModeId.VTK_GPU_VOLUME_SLICE,
       'slab',
     ]);
   });
@@ -261,43 +268,43 @@ describe('the reason of each decision', () => {
   it('samples the slab of a volume larger than the largest 3D texture', () => {
     setProfile({ ...DESKTOP, max3DTextureSize: 256 });
 
-    expect(decide(big, { sliceFirst: true, ...mip10 })).toEqual([
-      ActorRenderMode.VTK_SAMPLED_SLICE,
+    expect(decide(big, { textureMode: 'auto', ...mip20 })).toEqual([
+      PlanarRenderModeId.VTK_CPU_SLICE,
       'textureSize',
     ]);
-    expect(decide(ct, { sliceFirst: true, ...mip10 })).toEqual([
-      ActorRenderMode.VTK_VOLUME_SLICE,
+    expect(decide(ct, { textureMode: 'auto', ...mip20 })).toEqual([
+      PlanarRenderModeId.VTK_GPU_VOLUME_SLICE,
       'slab',
     ]);
-    expect(decide(big, { sliceFirst: false, ...mip10 })).toEqual([
-      ActorRenderMode.VTK_VOLUME_SLICE,
-      'sliceFirstOff',
+    expect(decide(big, { textureMode: '3d', ...mip20 })).toEqual([
+      PlanarRenderModeId.VTK_CPU_SLICE,
+      'textureSize',
     ]);
   });
 
   it('samples the slab of a volume that the GPU settings would reduce, unless the application asked for reduced textures', () => {
     setGpuSettingsPreset('low');
 
-    expect(decide(big, { sliceFirst: true, ...mip10 })).toEqual([
-      ActorRenderMode.VTK_SAMPLED_SLICE,
+    expect(decide(big, { textureMode: 'auto', ...mip20 })).toEqual([
+      PlanarRenderModeId.VTK_CPU_SLICE,
       'textureReduced',
     ]);
-    expect(decide(ct, { sliceFirst: true, ...mip10 })).toEqual([
-      ActorRenderMode.VTK_VOLUME_SLICE,
+    expect(decide(ct, { textureMode: 'auto', ...mip20 })).toEqual([
+      PlanarRenderModeId.VTK_GPU_VOLUME_SLICE,
       'slab',
     ]);
 
     setLossyDownsampling({ final: true });
 
-    expect(decide(big, { sliceFirst: true, ...mip10 })).toEqual([
-      ActorRenderMode.VTK_VOLUME_SLICE,
+    expect(decide(big, { textureMode: 'auto', ...mip20 })).toEqual([
+      PlanarRenderModeId.VTK_GPU_VOLUME_SLICE,
       'slab',
     ]);
 
     setProfile({ ...DESKTOP, max3DTextureSize: 128 });
 
-    expect(decide(big, { sliceFirst: true, ...mip10 })).toEqual([
-      ActorRenderMode.VTK_SAMPLED_SLICE,
+    expect(decide(big, { textureMode: 'auto', ...mip20 })).toEqual([
+      PlanarRenderModeId.VTK_CPU_SLICE,
       'textureSize',
     ]);
   });
@@ -305,44 +312,47 @@ describe('the reason of each decision', () => {
   it('samples the slab of a volume whose 3D texture failed until retryGpu', () => {
     recordVolumeTextureFailure('ct-volume');
 
-    expect(decide(ct, { sliceFirst: true, ...mip10 })).toEqual([
-      ActorRenderMode.VTK_SAMPLED_SLICE,
+    expect(decide(ct, { textureMode: 'auto', ...mip20 })).toEqual([
+      PlanarRenderModeId.VTK_CPU_SLICE,
       'textureFailed',
     ]);
-    expect(decide(pt, { sliceFirst: true, ...mip10 })).toEqual([
-      ActorRenderMode.VTK_VOLUME_SLICE,
+    expect(decide(pt, { textureMode: 'auto', ...mip20 })).toEqual([
+      PlanarRenderModeId.VTK_GPU_VOLUME_SLICE,
       'slab',
     ]);
 
     retryGpu();
 
-    expect(decide(ct, { sliceFirst: true, ...mip10 })).toEqual([
-      ActorRenderMode.VTK_VOLUME_SLICE,
+    expect(decide(ct, { textureMode: 'auto', ...mip20 })).toEqual([
+      PlanarRenderModeId.VTK_GPU_VOLUME_SLICE,
       'slab',
     ]);
   });
 
   it('says why a backend that draws on the CPU was chosen', () => {
-    expect(decide(ct, { sliceFirst: true, renderBackend: 'cpu' })).toEqual([
-      ActorRenderMode.CPU_VOLUME,
+    expect(decide(ct, { textureMode: 'auto', renderBackend: 'cpu' })).toEqual([
+      PlanarRenderModeId.CANVAS_CPU_SLICE,
       'pinned',
     ]);
 
     setProfile({ ...DESKTOP, webgl: false });
 
-    expect(decide(ct, { sliceFirst: true, renderBackend: 'cpu' })).toEqual([
-      ActorRenderMode.CPU_VOLUME,
+    expect(decide(ct, { textureMode: 'auto', renderBackend: 'cpu' })).toEqual([
+      PlanarRenderModeId.CANVAS_CPU_SLICE,
       'noWebGL',
     ]);
   });
 
-  it('says frame for the acquired frames of an image stack', () => {
+  it('says nothing for the acquired frames of an image stack', () => {
     const { renderMode, reason } = service.select(
       { imageIds: ['stack:0', 'stack:1'] },
-      { orientation: OrientationAxis.ACQUISITION, sliceFirst: true }
+      { orientation: OrientationAxis.ACQUISITION, textureMode: 'auto' }
     );
 
-    expect([renderMode, reason]).toEqual([ActorRenderMode.VTK_IMAGE, 'frame']);
+    expect([renderMode, reason]).toEqual([
+      PlanarRenderModeId.VTK_FRAME,
+      undefined,
+    ]);
   });
 });
 
@@ -404,8 +414,7 @@ describe('PlanarViewport render plan', () => {
       defaultOptions: {},
     });
     [ctId, ptId].forEach((id) => {
-      genericViewportDisplaySetMetadataProvider.add(id, {
-        kind: 'planar',
+      displaySetRegistry.add(id, {
         imageIds: volumeOf[id].imageIds,
         volumeId: volumeOf[id].volumeId,
       });
@@ -438,7 +447,10 @@ describe('PlanarViewport render plan', () => {
               throw new Error(`cannot mount ${failingMode}`);
             }
 
-            const actor = { dataId: data.id, renderMode: options.renderMode };
+            const actor = {
+              displaySetId: data.id,
+              renderMode: options.renderMode,
+            };
 
             mountedModes.push([data.id, options.renderMode]);
             renderer.addViewProp(actor);
@@ -451,7 +463,7 @@ describe('PlanarViewport render plan', () => {
                 currentImageIdIndex: 0,
                 maxImageIdIndex: volumeOf[data.id].imageIds.length - 1,
               },
-              updateDataPresentation: jest.fn(),
+              updateAppearance: jest.fn(),
               applyViewState: jest.fn(),
               getFrameOfReferenceUID: () => 'plan-frame',
               getActorEntry: () => ({ uid: `${data.id}-actor`, actor }),
@@ -473,9 +485,9 @@ describe('PlanarViewport render plan', () => {
     eventTarget.removeEventListener(Events.RENDER_PLAN_CHANGED, onPlanChanged);
     viewport.destroy();
     renderingEngineCache.delete(engineId);
-    setSliceFirst(false);
+    setTextureMode('3d');
     retryGpu();
-    genericViewportDisplaySetMetadataProvider.clear();
+    displaySetRegistry.clear();
     jest.restoreAllMocks();
     getRenderingCapabilities.mockReset();
   });
@@ -484,49 +496,54 @@ describe('PlanarViewport render plan', () => {
     await viewport.setDisplaySets(
       {
         displaySetId: ctId,
-        options: { orientation: OrientationAxis.CORONAL, sliceFirst: true },
+        options: { orientation: OrientationAxis.CORONAL, textureMode: 'auto' },
       },
       {
         displaySetId: ptId,
-        options: { orientation: OrientationAxis.CORONAL, sliceFirst: true },
+        options: { orientation: OrientationAxis.CORONAL, textureMode: 'auto' },
       }
     );
     await flush();
   }
 
   async function setSlab(props) {
-    viewport.setDisplaySetPresentation(ctId, props);
-    viewport.setDisplaySetPresentation(ptId, props);
+    viewport.setDisplaySetAppearance(ctId, props);
+    viewport.setDisplaySetAppearance(ptId, props);
     await flush();
   }
 
   const planOf = () =>
     viewport
       .getRenderPlan()
-      .map(({ dataId, slice, draw, renderMode, reason }) => [
-        dataId,
-        slice,
+      .map(({ displaySetId, reslice, slab, draw, backend, reason }) => [
+        displaySetId,
+        reslice,
+        slab,
         draw,
-        renderMode,
+        backend,
         reason,
       ]);
 
-  const eventsOf = (dataId) => events.filter((e) => e.dataId === dataId);
+  const eventsOf = (displaySetId) =>
+    events.filter((e) => e.displaySetId === displaySetId);
 
   it('gives the plan of each layer, source first, and fires one event for each added layer', async () => {
     await mountFusion();
 
     expect(planOf()).toEqual([
-      [ctId, 'cpu', 'gpu', ActorRenderMode.VTK_SAMPLED_SLICE, 'slice'],
-      [ptId, 'cpu', 'gpu', ActorRenderMode.VTK_SAMPLED_SLICE, 'slice'],
+      [ctId, 'gather', 0, 'webgl', 'gpu', undefined],
+      [ptId, 'gather', 0, 'webgl', 'gpu', undefined],
     ]);
     expect(viewport.getRenderPlan().map((layer) => layer.role)).toEqual([
       'source',
       'overlay',
     ]);
-    expect(events.map((e) => [e.dataId, e.previous, e.reason])).toEqual([
-      [ctId, undefined, 'slice'],
-      [ptId, undefined, 'slice'],
+    expect(viewport.getRenderPlan().some((layer) => 'reason' in layer)).toBe(
+      false
+    );
+    expect(events.map((e) => [e.displaySetId, e.previous, e.reason])).toEqual([
+      [ctId, undefined, undefined],
+      [ptId, undefined, undefined],
     ]);
     expect(elementEvents).toEqual(events);
     expect(viewport.getRenderPlan()).toEqual(viewport.getRenderPlan());
@@ -536,20 +553,17 @@ describe('PlanarViewport render plan', () => {
     await mountFusion();
     events.length = 0;
 
-    await setSlab(mip10);
+    await setSlab(mip20);
 
     expect(planOf()).toEqual([
-      [ctId, 'gpuVolume', 'gpu', ActorRenderMode.VTK_VOLUME_SLICE, 'slab'],
-      [ptId, 'cpu', 'gpu', ActorRenderMode.VTK_SAMPLED_SLICE, 'floatFilter'],
+      [ctId, 'texture3d', 20, 'webgl', 'gpu', 'slab'],
+      [ptId, 'gather', 20, 'webgl', 'gpu', 'floatFilter'],
     ]);
     expect(eventsOf(ctId).length).toBe(1);
     expect(eventsOf(ptId).length).toBe(1);
-    expect(eventsOf(ctId)[0].previous.renderMode).toBe(
-      ActorRenderMode.VTK_SAMPLED_SLICE
-    );
-    expect(eventsOf(ctId)[0].current.renderMode).toBe(
-      ActorRenderMode.VTK_VOLUME_SLICE
-    );
+    expect(eventsOf(ctId)[0].previous.reslice).toBe('gather');
+    expect(eventsOf(ctId)[0].current.reslice).toBe('texture3d');
+    expect(eventsOf(ctId)[0].current.backend).toBe('gpu');
   });
 
   it('updates the reason of layers that keep their render mode when a slab comes, with no remount', async () => {
@@ -558,11 +572,11 @@ describe('PlanarViewport render plan', () => {
     events.length = 0;
     mountedModes.length = 0;
 
-    await setSlab(mip10);
+    await setSlab(mip20);
 
     expect(planOf()).toEqual([
-      [ctId, 'cpu', 'gpu', ActorRenderMode.VTK_SAMPLED_SLICE, 'floatFilter'],
-      [ptId, 'cpu', 'gpu', ActorRenderMode.VTK_SAMPLED_SLICE, 'floatFilter'],
+      [ctId, 'gather', 20, 'webgl', 'gpu', 'floatFilter'],
+      [ptId, 'gather', 20, 'webgl', 'gpu', 'floatFilter'],
     ]);
     expect(mountedModes).toEqual([]);
     expect(eventsOf(ctId).length).toBe(1);
@@ -570,12 +584,15 @@ describe('PlanarViewport render plan', () => {
 
     await setSlab({ slabThickness: 0 });
 
-    expect(planOf().map((layer) => layer[4])).toEqual(['slice', 'slice']);
+    expect(planOf().map((layer) => layer.slice(2))).toEqual([
+      [0, 'webgl', 'gpu', undefined],
+      [0, 'webgl', 'gpu', undefined],
+    ]);
   });
 
   it('sends a layer whose 3D texture failed to the CPU slab, keeps it there, and goes back up only on retryGpu', async () => {
     await mountFusion();
-    await setSlab(mip10);
+    await setSlab(mip20);
     events.length = 0;
     mountedModes.length = 0;
 
@@ -585,23 +602,25 @@ describe('PlanarViewport render plan', () => {
 
     expect(planOf()[0]).toEqual([
       ctId,
-      'cpu',
+      'gather',
+      20,
+      'webgl',
       'gpu',
-      ActorRenderMode.VTK_SAMPLED_SLICE,
       'textureFailed',
     ]);
     expect(eventsOf(ctId).length).toBe(1);
     expect(eventsOf(ptId).length).toBe(0);
 
     await setSlab({ slabThickness: 0 });
-    await setSlab(mip10);
+    await setSlab(mip20);
     await setSlab({ slabThickness: 0 });
-    await setSlab(mip10);
+    await setSlab(mip20);
 
-    expect(planOf()[0][4]).toBe('textureFailed');
+    expect(planOf()[0][5]).toBe('textureFailed');
     expect(
       mountedModes.filter(
-        ([id, mode]) => id === ctId && mode === ActorRenderMode.VTK_VOLUME_SLICE
+        ([id, mode]) =>
+          id === ctId && mode === PlanarRenderModeId.VTK_GPU_VOLUME_SLICE
       )
     ).toEqual([]);
 
@@ -611,9 +630,10 @@ describe('PlanarViewport render plan', () => {
 
     expect(planOf()[0]).toEqual([
       ctId,
-      'gpuVolume',
+      'texture3d',
+      20,
+      'webgl',
       'gpu',
-      ActorRenderMode.VTK_VOLUME_SLICE,
       'slab',
     ]);
     expect(eventsOf(ctId).length).toBe(1);
@@ -621,18 +641,20 @@ describe('PlanarViewport render plan', () => {
 
   it('draws the new slab on the mounted path when the remount to another path throws', async () => {
     await mountFusion();
-    failingMode = ActorRenderMode.VTK_VOLUME_SLICE;
+    failingMode = PlanarRenderModeId.VTK_GPU_VOLUME_SLICE;
     jest.spyOn(console, 'error').mockImplementation(() => undefined);
 
-    await setSlab(mip10);
+    await setSlab(mip20);
 
     const ct = viewport.bindings.get(ctId);
-    const lastProps = ct.updateDataPresentation.mock.calls.at(-1)[0];
+    const lastProps = ct.updateAppearance.mock.calls.at(-1)[0];
 
-    expect(ct.rendering.renderMode).toBe(ActorRenderMode.VTK_SAMPLED_SLICE);
-    expect(lastProps.slabThickness).toBe(10);
+    expect(ct.rendering.renderMode).toBe(PlanarRenderModeId.VTK_CPU_SLICE);
+    expect(lastProps.slabThickness).toBe(20);
     expect(lastProps.blendMode).toBe(BlendModes.MAXIMUM_INTENSITY_BLEND);
     expect(viewport.withheldSlabByBinding.has(ct)).toBe(false);
+    expect(planOf()[0].slice(0, 3)).toEqual([ctId, 'gather', 20]);
+    expect(eventsOf(ctId).at(-1).current).toEqual(viewport.getRenderPlan()[0]);
   });
 
   it('draws the new slab on the mounted path when the load of a remount throws', async () => {
@@ -640,23 +662,437 @@ describe('PlanarViewport render plan', () => {
     failLoads = true;
     jest.spyOn(console, 'error').mockImplementation(() => undefined);
 
-    await setSlab(mip10);
+    await setSlab(mip20);
 
     const ct = viewport.bindings.get(ctId);
 
-    expect(ct.rendering.renderMode).toBe(ActorRenderMode.VTK_SAMPLED_SLICE);
-    expect(ct.updateDataPresentation.mock.calls.at(-1)[0].slabThickness).toBe(
-      10
-    );
+    expect(ct.rendering.renderMode).toBe(PlanarRenderModeId.VTK_CPU_SLICE);
+    expect(ct.updateAppearance.mock.calls.at(-1)[0].slabThickness).toBe(20);
     expect(viewport.withheldSlabByBinding.has(ct)).toBe(false);
   });
 
   it('forgets the plan of a removed layer', async () => {
     await mountFusion();
 
-    viewport.removeData(ptId);
+    viewport.removeDisplaySet(ptId);
 
-    expect(planOf().map(([dataId]) => dataId)).toEqual([ctId]);
+    expect(planOf().map(([displaySetId]) => displaySetId)).toEqual([ctId]);
+  });
+
+  it('reads one plane of a CPU slice by the axis of the voxel grid that the view follows: none, gather or resample', async () => {
+    await mountFusion();
+
+    const resliceOf = () => planOf().map(([, reslice]) => reslice);
+
+    expect(resliceOf()).toEqual(['gather', 'gather']);
+
+    viewport.setViewState({ orientation: OrientationAxis.AXIAL });
+    await flush();
+
+    expect(resliceOf()).toEqual(['none', 'none']);
+
+    viewport.setViewState({ orientation: OrientationAxis.SAGITTAL });
+    await flush();
+
+    expect(resliceOf()).toEqual(['gather', 'gather']);
+
+    viewport.setViewState({
+      orientation: {
+        viewPlaneNormal: [Math.cos(0.35), Math.sin(0.35), 0],
+        viewUp: [0, 0, 1],
+      },
+    });
+    await flush();
+
+    expect(resliceOf()).toEqual(['resample', 'resample']);
+    expect(mountedModes.length).toBe(2);
+  });
+
+  it('fires RENDER_PLAN_CHANGED once for each layer on a turn that reads the plane another way, and not on a turn that does not', async () => {
+    await mountFusion();
+    events.length = 0;
+
+    viewport.setViewState({ orientation: OrientationAxis.AXIAL });
+    await flush();
+
+    expect(
+      events.map((e) => [e.displaySetId, e.previous.reslice, e.current.reslice])
+    ).toEqual([
+      [ctId, 'gather', 'none'],
+      [ptId, 'gather', 'none'],
+    ]);
+    expect(events.every((e) => e.current.draw === 'webgl')).toBe(true);
+
+    events.length = 0;
+    viewport.setViewState({ scale: 2 });
+    viewport.setViewState({ orientation: OrientationAxis.AXIAL });
+    await flush();
+
+    expect(events).toEqual([]);
+  });
+
+  it('gives the slab in mm and fires RENDER_PLAN_CHANGED for a new thickness on the 3D texture, with no remount', async () => {
+    setProfile(DESKTOP);
+    await mountFusion();
+    await setSlab(mip20);
+
+    expect(planOf()).toEqual([
+      [ctId, 'texture3d', 20, 'webgl', 'gpu', 'slab'],
+      [ptId, 'texture3d', 20, 'webgl', 'gpu', 'slab'],
+    ]);
+
+    events.length = 0;
+    mountedModes.length = 0;
+    await setSlab({ ...mip20, slabThickness: 600 });
+
+    expect(planOf().map(([, reslice, slab]) => [reslice, slab])).toEqual([
+      ['texture3d', 600],
+      ['texture3d', 600],
+    ]);
+    expect(mountedModes).toEqual([]);
+    expect(
+      events.map((e) => [e.displaySetId, e.previous.slab, e.current.slab])
+    ).toEqual([
+      [ctId, 20, 600],
+      [ptId, 20, 600],
+    ]);
+  });
+
+  it('gives no slab for a thickness of one sample along the normal, which the CPU still reads as a plane', async () => {
+    await mountFusion();
+    await setSlab({ ...mip20, slabThickness: 0.5 });
+
+    expect(planOf()).toEqual([
+      [ctId, 'gather', 0, 'webgl', 'gpu', undefined],
+      [ptId, 'gather', 0, 'webgl', 'gpu', undefined],
+    ]);
+  });
+
+  const gpuMountsOf = (displaySetId) =>
+    mountedModes.filter(
+      ([id, mode]) =>
+        id === displaySetId && mode === PlanarRenderModeId.VTK_GPU_VOLUME_SLICE
+    ).length;
+
+  it('computes a slab of up to 10 mm on the CPU: gather on a plane of the voxel grid, also of the images, resample on any other plane, with no 3D texture', async () => {
+    setProfile(DESKTOP);
+    await mountFusion();
+    mountedModes.length = 0;
+
+    [
+      BlendModes.MAXIMUM_INTENSITY_BLEND,
+      BlendModes.MINIMUM_INTENSITY_BLEND,
+      BlendModes.AVERAGE_INTENSITY_BLEND,
+    ].forEach((blendMode) => {
+      [4, 5, 10].forEach((slabThickness) => {
+        viewport.setDisplaySetAppearance(ctId, { slabThickness, blendMode });
+        viewport.setDisplaySetAppearance(ptId, { slabThickness, blendMode });
+
+        expect(planOf()).toEqual([
+          [ctId, 'gather', slabThickness, 'webgl', 'gpu', undefined],
+          [ptId, 'gather', slabThickness, 'webgl', 'gpu', undefined],
+        ]);
+      });
+    });
+
+    viewport.setViewState({ orientation: OrientationAxis.AXIAL });
+    await flush();
+
+    expect(planOf().map(([, reslice, slab]) => [reslice, slab])).toEqual([
+      ['gather', 10],
+      ['gather', 10],
+    ]);
+
+    viewport.setViewState({
+      orientation: {
+        viewPlaneNormal: [Math.cos(0.35), Math.sin(0.35), 0],
+        viewUp: [0, 0, 1],
+      },
+    });
+    await flush();
+
+    expect(planOf().map(([, reslice, slab]) => [reslice, slab])).toEqual([
+      ['resample', 10],
+      ['resample', 10],
+    ]);
+    expect(mountedModes).toEqual([]);
+
+    await setSlab({ ...mip20, slabThickness: 10.5 });
+
+    expect(planOf()).toEqual([
+      [ctId, 'texture3d', 10.5, 'webgl', 'gpu', 'slab'],
+      [ptId, 'texture3d', 10.5, 'webgl', 'gpu', 'slab'],
+    ]);
+    expect(gpuMountsOf(ctId)).toBe(1);
+  });
+
+  it('sends a slab under the threshold whose work is over rendering.planar.cpuSlab.maxVoxelSamples to the 3D texture, with the reason slabWork', async () => {
+    const planar = getConfiguration().rendering.planar;
+    const { cpuSlab } = planar;
+
+    setProfile(DESKTOP);
+    await mountFusion();
+
+    try {
+      planar.cpuSlab = { ...cpuSlab, maxVoxelSamples: 128 * 128 * 3 };
+      await setSlab({ ...mip20, slabThickness: 5 });
+
+      expect(planOf().map((layer) => layer.slice(1))).toEqual([
+        ['texture3d', 5, 'webgl', 'gpu', 'slabWork'],
+        ['texture3d', 5, 'webgl', 'gpu', 'slabWork'],
+      ]);
+    } finally {
+      planar.cpuSlab = cpuSlab;
+    }
+  });
+
+  it("keeps today's rule with a threshold of 0: every slab on the 3D texture", async () => {
+    const planar = getConfiguration().rendering.planar;
+    const { cpuSlab } = planar;
+
+    setProfile(DESKTOP);
+    await mountFusion();
+
+    try {
+      planar.cpuSlab = { ...cpuSlab, maxThicknessMm: 0 };
+      await setSlab({ ...mip20, slabThickness: 4 });
+
+      expect(planOf().map((layer) => layer.slice(1))).toEqual([
+        ['texture3d', 4, 'webgl', 'gpu', 'slab'],
+        ['texture3d', 4, 'webgl', 'gpu', 'slab'],
+      ]);
+    } finally {
+      planar.cpuSlab = cpuSlab;
+    }
+  });
+
+  it('fires one RENDER_PLAN_CHANGED for each layer when a slab crosses the threshold', async () => {
+    setProfile(DESKTOP);
+    await mountFusion();
+    await setSlab({ ...mip20, slabThickness: 9 });
+    events.length = 0;
+
+    await setSlab({ ...mip20, slabThickness: 11 });
+
+    expect(
+      events.map((e) => [
+        e.displaySetId,
+        e.previous.reslice,
+        e.previous.slab,
+        e.current.reslice,
+        e.current.slab,
+        e.reason,
+      ])
+    ).toEqual([
+      [ctId, 'gather', 9, 'texture3d', 11, 'slab'],
+      [ptId, 'gather', 9, 'texture3d', 11, 'slab'],
+    ]);
+  });
+
+  it('mounts the 3D texture once while a slab handle is dragged from 2 mm to 20 mm and back, draws every step, and goes back to the CPU when the slab rests under the threshold', async () => {
+    jest.useFakeTimers();
+
+    try {
+      [ct, pt].forEach((volume) => {
+        volume.spacing.splice(0, 3, 1, 1, 1);
+        volume.imageData.setSpacing(volume.spacing);
+      });
+      setProfile(DESKTOP);
+      await mountFusion();
+      mountedModes.length = 0;
+
+      const up = [2, 4, 6, 8, 10, 12, 14, 16, 18, 20];
+      const steps = [...up, ...up.slice(0, -1).reverse()];
+      const removedGpu = [];
+
+      for (const slabThickness of steps) {
+        const before = viewport.bindings.get(ctId);
+
+        await setSlab({
+          slabThickness,
+          blendMode: BlendModes.MAXIMUM_INTENSITY_BLEND,
+        });
+        jest.advanceTimersByTime(100);
+
+        const binding = viewport.bindings.get(ctId);
+
+        if (
+          before !== binding &&
+          before.rendering.renderMode ===
+            PlanarRenderModeId.VTK_GPU_VOLUME_SLICE
+        ) {
+          removedGpu.push(slabThickness);
+        }
+
+        expect(
+          binding.updateAppearance.mock.calls.at(-1)[0].slabThickness
+        ).toBe(slabThickness);
+        expect(planOf()[0][2]).toBe(slabThickness);
+      }
+
+      expect(gpuMountsOf(ctId)).toBe(1);
+      expect(removedGpu).toEqual([]);
+      expect(planOf()[0].slice(1)).toEqual([
+        'texture3d',
+        2,
+        'webgl',
+        'gpu',
+        'slab',
+      ]);
+
+      await setSlab({
+        slabThickness: 4,
+        blendMode: BlendModes.MAXIMUM_INTENSITY_BLEND,
+      });
+      jest.advanceTimersByTime(CPU_SLAB_RETURN_DELAY_MS - 1);
+      await flush();
+
+      expect(planOf()[0][1]).toBe('texture3d');
+
+      jest.advanceTimersByTime(1);
+      await flush();
+
+      expect(planOf()[0].slice(1)).toEqual([
+        'gather',
+        4,
+        'webgl',
+        'gpu',
+        undefined,
+      ]);
+      expect(gpuMountsOf(ctId)).toBe(1);
+      expect(viewport.bindings.get(ctId).rendering.renderMode).toBe(
+        PlanarRenderModeId.VTK_CPU_SLICE
+      );
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('leaves the 3D texture at once when the slab is turned off', async () => {
+    setProfile(DESKTOP);
+    await mountFusion();
+    await setSlab(mip20);
+    await setSlab({ slabThickness: 0 });
+
+    expect(planOf()[0].slice(1)).toEqual([
+      'gather',
+      0,
+      'webgl',
+      'gpu',
+      undefined,
+    ]);
+    expect(viewport.gpuSlabHolds.size).toBe(0);
+  });
+});
+
+describe('the render plan of a layer on its images and on a canvas', () => {
+  const engineId = 'plan-frame-engine';
+  let viewport;
+
+  beforeEach(() => {
+    const camera = vtkCamera.newInstance();
+    const renderer = {
+      getActiveCamera: jest.fn(() => camera),
+      addActor: jest.fn(),
+      removeActor: jest.fn(),
+      getActors: jest.fn(() => []),
+      resetCameraClippingRange: jest.fn(),
+      computeVisiblePropBounds: () => [1, -1, 1, -1, 1, -1],
+      getViewProps: () => [],
+      addViewProp: jest.fn(),
+      removeViewProp: jest.fn(),
+    };
+
+    setProfile(DESKTOP);
+    renderingEngineCache.set({
+      id: engineId,
+      getRenderer: jest.fn(() => renderer),
+      getViewports: jest.fn(() => (viewport ? [viewport] : [])),
+      renderViewport: jest.fn(),
+    });
+    viewport = new PlanarViewport({
+      id: 'plan-frame-viewport',
+      element: document.createElement('div'),
+      renderingEngineId: engineId,
+      canvas: document.createElement('canvas'),
+      sWidth: 200,
+      sHeight: 100,
+      defaultOptions: {},
+    });
+    viewport.renderPathResolver = {
+      resolve: (_type, _data, options) => ({
+        createRenderPath: () => ({
+          addData: async (_ctx, data) => ({
+            rendering: {
+              renderMode: options.renderMode,
+              imageIds: data.imageIds,
+              currentImageIdIndex: 0,
+              maxImageIdIndex: data.imageIds.length - 1,
+            },
+            updateAppearance: jest.fn(),
+            applyViewState: jest.fn(),
+            getFrameOfReferenceUID: () => 'plan-frame',
+            getActorEntry: () => ({ uid: `${data.id}-actor`, actor: {} }),
+            removeData: jest.fn(),
+          }),
+        }),
+      }),
+    };
+    jest
+      .spyOn(viewport.dataProvider, 'load')
+      .mockImplementation((id, options) =>
+        Promise.resolve({
+          id,
+          type: 'image',
+          imageIds: ['stack:0', 'stack:1'],
+          renderMode: options.renderMode,
+        })
+      );
+    displaySetRegistry.add('stack', { imageIds: ['stack:0', 'stack:1'] });
+  });
+
+  afterEach(() => {
+    viewport.destroy();
+    renderingEngineCache.delete(engineId);
+    displaySetRegistry.clear();
+    jest.restoreAllMocks();
+    getRenderingCapabilities.mockReset();
+  });
+
+  it('reads the images as they are, with no slab and no reason, drawn by WebGL', async () => {
+    await viewport.setDisplaySets({ displaySetId: 'stack' });
+    await flush();
+
+    expect(viewport.getRenderPlan()).toEqual([
+      {
+        displaySetId: 'stack',
+        role: 'source',
+        reslice: 'none',
+        slab: 0,
+        draw: 'webgl',
+        backend: 'gpu',
+      },
+    ]);
+  });
+
+  it('draws the images on a canvas with the reason of the CPU backend', async () => {
+    await viewport.setDisplaySets({
+      displaySetId: 'stack',
+      options: { renderBackend: 'cpu' },
+    });
+    await flush();
+
+    expect(viewport.getRenderPlan()).toEqual([
+      {
+        displaySetId: 'stack',
+        role: 'source',
+        reslice: 'none',
+        slab: 0,
+        draw: 'canvas',
+        backend: 'cpu',
+        reason: 'pinned',
+      },
+    ]);
   });
 });
 
@@ -669,8 +1105,8 @@ describe('the reason in the debug modal', () => {
           { displaySetId: 'pt', role: 'overlay' },
         ],
         getRenderPlan: () => [
-          { dataId: 'ct', reason: 'slab' },
-          { dataId: 'pt', reason: 'floatFilter' },
+          { displaySetId: 'ct', reason: 'slab' },
+          { displaySetId: 'pt', reason: 'floatFilter' },
         ],
       },
       () => 0
@@ -717,7 +1153,7 @@ describe('a WebGL context that is lost', () => {
   afterEach(() => {
     detach();
     retryGpu();
-    setSliceFirst(false);
+    setTextureMode('3d');
     jest.useRealTimers();
     jest.restoreAllMocks();
     getRenderingCapabilities.mockReset();
@@ -733,36 +1169,125 @@ describe('a WebGL context that is lost', () => {
   };
 
   it('changes nothing when it comes back in time', () => {
-    setSliceFirst(true);
+    setTextureMode('auto');
     canvas.dispatchEvent(new Event('webglcontextlost'));
     jest.advanceTimersByTime(WEBGL_CONTEXT_RESTORE_WAIT_MS - 1);
     canvas.dispatchEvent(new Event('webglcontextrestored'));
     jest.advanceTimersByTime(10 * WEBGL_CONTEXT_RESTORE_WAIT_MS);
 
     expect(hasLostContext()).toBe(false);
-    expect(decide()).toEqual([ActorRenderMode.VTK_SAMPLED_SLICE, 'slice']);
+    expect(decide()).toEqual([PlanarRenderModeId.VTK_CPU_SLICE, undefined]);
   });
 
-  it('makes auto draw on the CPU with slice first on when it does not come back, until retryGpu', () => {
-    setSliceFirst(true);
+  it('draws on the CPU during extended loss and allows a manual retry', () => {
+    setTextureMode('auto');
     canvas.dispatchEvent(new Event('webglcontextlost'));
     jest.advanceTimersByTime(WEBGL_CONTEXT_RESTORE_WAIT_MS);
 
     expect(hasLostContext()).toBe(true);
-    expect(decide()).toEqual([ActorRenderMode.CPU_VOLUME, 'contextLost']);
+    expect(decide()).toEqual([
+      PlanarRenderModeId.CANVAS_CPU_SLICE,
+      'contextLost',
+    ]);
 
     retryGpu();
 
-    expect(decide()).toEqual([ActorRenderMode.VTK_SAMPLED_SLICE, 'slice']);
+    expect(decide()).toEqual([PlanarRenderModeId.VTK_CPU_SLICE, undefined]);
+    canvas.dispatchEvent(new Event('webglcontextlost'));
+    jest.advanceTimersByTime(WEBGL_CONTEXT_RESTORE_WAIT_MS);
+    expect(hasLostContext('lost-engine')).toBe(true);
   });
 
-  it('changes nothing with slice first off', () => {
-    recordLostContext();
+  it('keeps an actually lost context on Canvas when a retry happens before recovery', () => {
+    const requestContextRestore = jest.fn();
+    let lost = true;
+    const second = document.createElement('canvas');
+    const remove = attachWebGLContextEvents(
+      {
+        getOpenGLRenderWindow: () => ({
+          getCanvas: () => second,
+          isDeleted: () => false,
+          getInitialized: () => false,
+          getContext: () => ({ isContextLost: () => lost }),
+          requestContextRestore,
+        }),
+      },
+      'lost-engine',
+      1
+    );
+    try {
+      for (const c of [canvas, second])
+        c.dispatchEvent(new Event('webglcontextlost'));
+      jest.advanceTimersByTime(WEBGL_CONTEXT_RESTORE_WAIT_MS);
+      retryGpu();
+      expect(hasLostContext('lost-engine')).toBe(true);
+      expect(requestContextRestore).toHaveBeenCalledTimes(2);
+      lost = false;
+      second.dispatchEvent(new Event('webglcontextrestored'));
+      expect(hasLostContext('lost-engine')).toBe(false);
+    } finally {
+      remove();
+    }
+  });
 
+  it('recovers a late restore and isolates the lost engine even with 3D textures', () => {
+    setTextureMode('3d');
+    canvas.dispatchEvent(new Event('webglcontextlost'));
+    jest.advanceTimersByTime(WEBGL_CONTEXT_RESTORE_WAIT_MS);
+    expect(getEffectiveRenderBackend('auto', 'lost-engine')).toBe('cpu');
+    expect(getEffectiveRenderBackend('auto', 'other-engine')).toBe('gpu');
+    expect(getEffectiveRenderBackend('gpu', 'lost-engine')).toBe('gpu');
+    canvas.dispatchEvent(new Event('webglcontextrestored'));
     expect(hasLostContext()).toBe(false);
     expect(decide()).toEqual([
-      ActorRenderMode.VTK_VOLUME_SLICE,
-      'sliceFirstOff',
+      PlanarRenderModeId.VTK_GPU_VOLUME_SLICE,
+      'texture3d',
     ]);
+    expect(getEffectiveRenderBackend('cpu', 'lost-engine')).toBe('cpu');
+  });
+
+  it('does not count time spent in the background against the restore budget', () => {
+    const visibility = jest
+      .spyOn(document, 'visibilityState', 'get')
+      .mockReturnValue('hidden');
+    canvas.dispatchEvent(new Event('webglcontextlost'));
+    jest.advanceTimersByTime(WEBGL_CONTEXT_RESTORE_WAIT_MS * 5);
+    expect(hasLostContext()).toBe(false);
+    visibility.mockReturnValue('visible');
+    document.dispatchEvent(new Event('visibilitychange'));
+    jest.advanceTimersByTime(WEBGL_CONTEXT_RESTORE_WAIT_MS);
+    expect(hasLostContext()).toBe(true);
+    visibility.mockReturnValue('hidden');
+    document.dispatchEvent(new Event('visibilitychange'));
+    canvas.dispatchEvent(new Event('webglcontextrestored'));
+    expect(hasLostContext()).toBe(true);
+    visibility.mockReturnValue('visible');
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(hasLostContext()).toBe(false);
+  });
+
+  it('keeps the engine on Canvas until the last timed-out context returns or is detached', () => {
+    const other = document.createElement('canvas');
+    const release = attachWebGLContextEvents(
+      {
+        getOpenGLRenderWindow: () => ({
+          getCanvas: () => other,
+          isDeleted: () => false,
+          getInitialized: () => false,
+        }),
+      },
+      'lost-engine',
+      1
+    );
+    try {
+      canvas.dispatchEvent(new Event('webglcontextlost'));
+      other.dispatchEvent(new Event('webglcontextlost'));
+      jest.advanceTimersByTime(WEBGL_CONTEXT_RESTORE_WAIT_MS);
+      canvas.dispatchEvent(new Event('webglcontextrestored'));
+      expect(hasLostContext()).toBe(true);
+    } finally {
+      release();
+    }
+    expect(hasLostContext()).toBe(false);
   });
 });

@@ -53,7 +53,7 @@ async function createVolume() {
 async function showVolumeOnNext(viewport, volumeId) {
   const displaySetId = `vectors:${viewport.id}`;
 
-  utilities.genericViewportDisplaySetMetadataProvider.add(displaySetId, {
+  cornerstone3D.displaySetRegistry.add(displaySetId, {
     imageIds: cache.getVolume(volumeId).imageIds,
     volumeId,
   });
@@ -90,7 +90,7 @@ describe('setOrientation with vectors against the legacy volume viewport -- ', (
       renderingEngineId,
       toolGroupIds: ['default'],
     });
-    utilities.genericViewportDisplaySetMetadataProvider.clear?.();
+    cornerstone3D.displaySetRegistry.clear?.();
   });
 
   it('gives on a direct next viewport the same view by setOrientation and by setViewState, for both vectors and for a normal alone', function () {
@@ -151,7 +151,7 @@ describe('One rule for the orientation of a direct next planar viewport -- ', ()
       renderingEngineId,
       toolGroupIds: ['default'],
     });
-    utilities.genericViewportDisplaySetMetadataProvider.clear?.();
+    cornerstone3D.displaySetRegistry.clear?.();
   });
 
   /** The view vectors of the view on display. */
@@ -201,8 +201,12 @@ describe('One rule for the orientation of a direct next planar viewport -- ', ()
     });
   });
 
-  it('leaves the view of a stack as it is, without a throw, and says that a stack renders its acquisition only', async function () {
-    const series = await createSeries({ plane: TILTED_PLANE });
+  it('leaves the view of images that form no regular grid as it is, without a throw, and says that they render their own plane only', async function () {
+    const whole = await createSeries({ plane: TILTED_PLANE });
+    const series = {
+      ...whole,
+      imageIds: [0, 1, 2, 3, 7].map((index) => whole.imageIds[index]),
+    };
     const viewport = createNextViewport(renderingEngine, 'stack');
 
     await showStack(viewport, series, 3);

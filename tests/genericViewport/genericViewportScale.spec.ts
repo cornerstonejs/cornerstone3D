@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import {
   createExampleUrl,
   checkForCanvasSnapshot,
-  expectGenericViewportRuntime,
+  expectViewportRuntime,
   getPlainVolumeSliceRenderMode,
   screenShotPaths,
   setupRenderTracking,
@@ -43,14 +43,14 @@ test.describe('Generic viewport two-axis scale', () => {
   test('uses native PlanarViewport stack and volume render paths', async ({
     page,
   }) => {
-    await expectGenericViewportRuntime(page, [
+    await expectViewportRuntime(page, [
       {
         renderingEngineId: RENDERING_ENGINE_ID,
         viewportId: STACK_VIEWPORT_ID,
         constructorName: 'PlanarViewport',
         type: 'planar',
-        renderModesByDataId: {
-          [STACK_DATA_ID]: 'vtkImage',
+        renderModesByDisplaySetId: {
+          [STACK_DATA_ID]: 'vtkFrame',
         },
       },
       {
@@ -58,7 +58,7 @@ test.describe('Generic viewport two-axis scale', () => {
         viewportId: VOLUME_VIEWPORT_ID,
         constructorName: 'PlanarViewport',
         type: 'planar',
-        renderModesByDataId: {
+        renderModesByDisplaySetId: {
           [VOLUME_DATA_ID]: getPlainVolumeSliceRenderMode(),
         },
       },

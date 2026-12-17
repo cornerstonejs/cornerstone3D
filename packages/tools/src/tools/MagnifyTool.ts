@@ -4,9 +4,9 @@ import { Events } from '../enums';
 import { getEnabledElement, Enums } from '@cornerstonejs/core';
 import type { PlanarViewport, Types } from '@cornerstonejs/core';
 import type { EventTypes, PublicToolProps, ToolProps, IPoints } from '../types';
-import { getViewportIdsWithToolToRender } from '../utilities/viewportFilters';
-import triggerAnnotationRenderForViewportIds from '../utilities/triggerAnnotationRenderForViewportIds';
-import { getNativeSourceProperties } from '../utilities/genericViewportToolHelpers';
+import { getViewportsWithToolToRender } from '../utilities/viewportFilters';
+import triggerAnnotationRender from '../utilities/triggerAnnotationRender';
+import { getNativeSourceProperties } from '../utilities/viewportToolHelpers';
 import {
   getWorldHeightPerPixel,
   mountLoupeSource,
@@ -25,7 +25,7 @@ class MagnifyTool extends BaseTool {
   static toolName;
   editData: {
     referencedImageId: string;
-    viewportIdsToRender: string[];
+    viewportsToRender: Types.IViewport[];
     enabledElement: Types.IEnabledElement;
     renderingEngine: Types.IRenderingEngine;
     currentPoints: IPoints;
@@ -69,7 +69,7 @@ class MagnifyTool extends BaseTool {
       );
     }
 
-    const viewportIdsToRender = getViewportIdsWithToolToRender(
+    const viewportsToRender = getViewportsWithToolToRender(
       element,
       this.getToolName()
     );
@@ -80,7 +80,7 @@ class MagnifyTool extends BaseTool {
 
     this.editData = {
       referencedImageId,
-      viewportIdsToRender,
+      viewportsToRender,
       enabledElement,
       renderingEngine,
       currentPoints,
@@ -94,7 +94,7 @@ class MagnifyTool extends BaseTool {
 
     evt.preventDefault();
 
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+    triggerAnnotationRender(viewportsToRender);
 
     return true;
   };
@@ -135,7 +135,7 @@ class MagnifyTool extends BaseTool {
 
   /**
    * Makes the loupe: a next planar viewport in an element over the source
-   * viewport. It shows the source display set with the presentation, the
+   * viewport. It shows the source display set with the appearance, the
    * slice, the orientation, the rotation and the flips of the source, with
    * the world point under the pointer at its centre. Its canvas spans
    * `1 / magnifySize` of the world height that the source canvas spans. The
@@ -146,7 +146,7 @@ class MagnifyTool extends BaseTool {
   _createMagnificationViewport = () => {
     const {
       enabledElement,
-      viewportIdsToRender,
+      viewportsToRender,
       renderingEngine,
       currentPoints,
     } = this.editData;
@@ -207,7 +207,7 @@ class MagnifyTool extends BaseTool {
     });
 
     magnifyToolElement.style.display = 'block';
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+    triggerAnnotationRender(viewportsToRender);
   };
 
   _cancelCallback = (evt: EventTypes.InteractionEventType) => {

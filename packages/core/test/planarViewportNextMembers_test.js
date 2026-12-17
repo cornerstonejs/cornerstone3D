@@ -17,9 +17,23 @@ const OBLIQUE = {
 /**
  * What `MIPJumpToClickTool` did on the legacy volume viewports for a click
  * at the world point 14, 9.5, 6 of a sagittal viewport: the slice index of
- * its axial target, and the focal point of the target along z.
+ * its axial target, and the focal point of the target along z. The volume of
+ * the tests is 11 mm deep and the line of sight keeps 10 mm from each bound
+ * of the volume, so the tool finds no point and the target does not move, on
+ * the legacy viewport as on a next one: the target keeps the slice it opened
+ * on. The legacy viewport opened on index 5 (z = 6), the middle in volume
+ * order; a next viewport opens on the middle in view order, index 6 (z = 5).
  */
-const LEGACY_MIP_JUMP_TARGET = { sliceIndex: 5, focalPointZ: 6 };
+const LEGACY_MIP_JUMP_TARGET = { sliceIndex: 6, focalPointZ: 5 };
+
+/**
+ * The index of the slice that `getCurrentVolumeViewportSlice` of the legacy
+ * volume viewport read in `LEGACY_SLICES`: `scroll(2)` from the slice it
+ * opened on, the middle in volume order. A next viewport opens on the middle
+ * in view order, one slice further in the axial and the coronal view, whose
+ * normals point against k and j, so the tests go to these indices.
+ */
+const LEGACY_SLICE_INDEX = { axial: 7, sagittal: 17, coronal: 21 };
 
 /**
  * What `getCurrentVolumeViewportSlice` gave for the legacy volume viewport
@@ -125,14 +139,15 @@ function renderAndWait(viewport) {
 async function showNextStack(viewport, imageIds) {
   const displaySetId = `stack:${viewport.id}`;
 
-  utilities.genericViewportDisplaySetMetadataProvider.add(displaySetId, {
+  cornerstone3D.displaySetRegistry.add(displaySetId, {
     imageIds,
-    kind: 'planar',
-    initialImageIdIndex: 0,
   });
   await viewport.setDisplaySets({
     displaySetId,
-    options: { orientation: OrientationAxis.ACQUISITION },
+    options: {
+      orientation: OrientationAxis.ACQUISITION,
+      initialImageIdIndex: 0,
+    },
   });
   await renderAndWait(viewport);
 }
@@ -145,7 +160,7 @@ async function showNextVolumes(viewport, volumeIds, orientation) {
   const entries = volumeIds.map((volumeId, index) => {
     const displaySetId = `volume:${viewport.id}:${index}`;
 
-    utilities.genericViewportDisplaySetMetadataProvider.add(displaySetId, {
+    cornerstone3D.displaySetRegistry.add(displaySetId, {
       imageIds: cache.getVolume(volumeId).imageIds,
       volumeId,
     });
@@ -157,6 +172,7 @@ async function showNextVolumes(viewport, volumeIds, orientation) {
   });
 
   await viewport.setDisplaySets(...entries);
+  await viewport.ensureVolume();
   await renderAndWait(viewport);
 }
 
@@ -242,7 +258,7 @@ function createBoxSurfaceInfo() {
 
 /**
  * The contours that the surface clipping cached for one viewport, by cache
- * id without the viewport id, with the points rounded to 1e-3.
+ * id without the viewport id, with the points by `sortedPointsOf`.
  */
 function getCachedContours(polyDataCache, viewportId) {
   const prefix = `${viewportId}-`;
@@ -252,9 +268,27 @@ function getCachedContours(polyDataCache, viewportId) {
     .map(([cacheId, result]) => [
       cacheId.slice(prefix.length),
       result.numberOfCells,
-      Array.from(result.points, (value) => Math.round(value * 1000) / 1000),
+      sortedPointsOf(result.points),
     ])
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+}
+
+/**
+ * The points of a contour as x y z triples to 1e-3 mm, in ascending order:
+ * the cut gives the same points as the legacy cutter, in another order.
+ */
+function sortedPointsOf(points) {
+  const triples = [];
+
+  for (let i = 0; i < points.length; i += 3) {
+    triples.push(
+      [points[i], points[i + 1], points[i + 2]].map(
+        (value) => Math.round(value * 1000) / 1000
+      )
+    );
+  }
+
+  return triples.sort((a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2]);
 }
 
 const VOLUME_ORIENTATIONS = [
@@ -332,7 +366,7 @@ describe('Direct next planar viewport against the legacy viewports -- ', () => {
       renderingEngineId,
       toolGroupIds: ['default'],
     });
-    utilities.genericViewportDisplaySetMetadataProvider.clear?.();
+    cornerstone3D.displaySetRegistry.clear?.();
   });
 
   describe('a point in the line of sight', () => {
@@ -383,7 +417,7 @@ describe('Direct next planar viewport against the legacy viewports -- ', () => {
         const volumeId = await createVolume();
         const next = await showVolume(renderingEngine, orientation, [volumeId]);
 
-        await next.scroll(2);
+        await next.setImageIdIndex(LEGACY_SLICE_INDEX[name]);
         await renderAndWait(next);
 
         const legacySlice = LEGACY_SLICES[name];
@@ -407,27 +441,59 @@ describe('Direct next planar viewport against the legacy viewports -- ', () => {
   });
 
   describe('the clipping planes of each slice', () => {
-    VOLUME_ORIENTATIONS.forEach(([name, orientation]) => {
-      it(`give the legacy plane of each slice in the ${name} view, within 1e-3 mm, 5e-3 mm when oblique`, async function () {
-        const volumeId = await createVolume();
-        const next = await showVolume(renderingEngine, orientation, [volumeId]);
-        const precision = typeof orientation === 'object' ? 2 : 3;
-        const legacyPlanes = legacySlicePlanes(name);
-        const nextPlanes = utilities.getSlicesClippingPlanes(next);
+    VOLUME_ORIENTATIONS.filter(([name]) => name !== 'oblique').forEach(
+      ([name, orientation]) => {
+        it(`give the legacy plane of each slice in the ${name} view, within 1e-3 mm, 5e-3 mm when oblique`, async function () {
+          const volumeId = await createVolume();
+          const next = await showVolume(renderingEngine, orientation, [
+            volumeId,
+          ]);
+          const precision = typeof orientation === 'object' ? 2 : 3;
+          const legacyPlanes = legacySlicePlanes(name);
+          const nextPlanes = utilities.getSlicesClippingPlanes(next);
 
-        expect(legacyPlanes.length).toBeGreaterThan(0);
-        expect(nextPlanes.length).toBe(legacyPlanes.length);
-        nextPlanes.forEach(({ sliceIndex, planes }, index) => {
-          expect(sliceIndex).toBe(legacyPlanes[index].sliceIndex);
-          expect(planes.length).toBe(2);
-          planes.forEach((plane, planeIndex) => {
-            const legacyPlane = legacyPlanes[index].planes[planeIndex];
+          expect(legacyPlanes.length).toBeGreaterThan(0);
+          expect(nextPlanes.length).toBe(legacyPlanes.length);
+          nextPlanes.forEach(({ sliceIndex, planes }, index) => {
+            expect(sliceIndex).toBe(legacyPlanes[index].sliceIndex);
+            expect(planes.length).toBe(2);
+            planes.forEach((plane, planeIndex) => {
+              const legacyPlane = legacyPlanes[index].planes[planeIndex];
 
-            expectPointsClose(plane.normal, legacyPlane.normal);
-            expectPointsClose(plane.origin, legacyPlane.origin, precision);
+              expectPointsClose(plane.normal, legacyPlane.normal);
+              expectPointsClose(plane.origin, legacyPlane.origin, precision);
+            });
           });
         });
+      }
+    );
+
+    it('give the plane of each slice of the slice grid in the oblique view, one voxel thickness apart, fewer than the legacy ones, the current one nearest to the view', async function () {
+      const volumeId = await createVolume();
+      const next = await showVolume(renderingEngine, OBLIQUE, [volumeId]);
+      const normal = OBLIQUE.viewPlaneNormal;
+      const nextPlanes = utilities.getSlicesClippingPlanes(next);
+      const depths = nextPlanes.map(({ planes }) =>
+        dot(planes[0].origin, normal)
+      );
+      const current = next.getCurrentImageIdIndex();
+
+      expect(nextPlanes.length).toBe(next.getNumberOfSlices());
+      expect(nextPlanes.length).toBeLessThan(
+        LEGACY_SLICE_PLANES.oblique.slices
+      );
+      nextPlanes.forEach(({ sliceIndex, planes }, index) => {
+        expect(sliceIndex).toBe(index);
+        expectPointsClose(planes[0].normal, normal);
+        if (index > 0) {
+          expect(depths[index] - depths[index - 1]).toBeCloseTo(Math.SQRT2, 3);
+        }
       });
+      expect(
+        Math.abs(
+          depths[current] + 0.05 - dot(nextCamera(next).focalPoint, normal)
+        )
+      ).toBeLessThanOrEqual(Math.SQRT2 / 2);
     });
 
     it('let a surface be cut into the contours of each slice as on a legacy viewport', async function () {
@@ -440,7 +506,13 @@ describe('Direct next planar viewport against the legacy viewports -- ', () => {
         surfacesInfo,
         next
       );
-      const legacyContours = LEGACY_SURFACE_CONTOURS;
+      const legacyContours = LEGACY_SURFACE_CONTOURS.map(
+        ([cacheId, numberOfCells, points]) => [
+          cacheId,
+          numberOfCells,
+          sortedPointsOf(points),
+        ]
+      );
 
       expect(legacyContours.length).toBeGreaterThan(0);
       expect(getCachedContours(polyDataCache, next.id)).toEqual(legacyContours);
@@ -476,6 +548,7 @@ describe('Direct next planar viewport against the legacy viewports -- ', () => {
         tool.addMarkerToViewport(next.id, renderingEngine.id)
       ).not.toThrow();
       expect(tool.widget.getActors(next.id)).toBeDefined();
+      expect(tool.hasOrientationMarker(next.id)).toBe(true);
       expect(() =>
         tool.onViewportRemoved({
           detail: {
@@ -485,6 +558,7 @@ describe('Direct next planar viewport against the legacy viewports -- ', () => {
           },
         })
       ).not.toThrow();
+      expect(tool.hasOrientationMarker(next.id)).toBe(false);
     });
   });
 });

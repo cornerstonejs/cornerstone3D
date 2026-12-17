@@ -194,12 +194,10 @@ describe('A named orientation at the mount of a direct next planar viewport', ()
       expectView(viewOf(viewport, series), seriesCase.legacyVolume);
     }, 20000);
 
-    it(`shows the stack of ${seriesCase.description} in the plane of its images, as the legacy stack viewport`, async function () {
+    it(`shows the images of ${seriesCase.description} in their own plane when the mount names no orientation, as the legacy stack viewport`, async function () {
       const series = await createCaseSeries(seriesCase);
 
-      await showStack(viewport, series, 2, {
-        orientation: seriesCase.orientation,
-      });
+      await showStack(viewport, series, 2);
 
       expect(viewport.getCurrentMode()).toBe('stack');
       expectView(viewOf(viewport, series), seriesCase.legacyStack);
@@ -207,13 +205,17 @@ describe('A named orientation at the mount of a direct next planar viewport', ()
   }
 
   for (const seriesCase of SAME_WAY_SERIES) {
-    it(`keeps the acquisition for the name of the acquisition camera, ${seriesCase.id}`, async function () {
+    it(`preserves a requested name that matches the acquisition camera, ${seriesCase.id}`, async function () {
       const series = await createCaseSeries(seriesCase);
 
       await showVolume(viewport, series, 2, {
         orientation: seriesCase.orientation,
       });
 
+      expect(viewport.getViewState().orientation).toBe(seriesCase.orientation);
+      expectView(viewOf(viewport, series), seriesCase.legacyVolume);
+
+      viewport.setOrientation(OrientationAxis.ACQUISITION);
       expect(viewport.getViewState().orientation).toBe(
         OrientationAxis.ACQUISITION
       );

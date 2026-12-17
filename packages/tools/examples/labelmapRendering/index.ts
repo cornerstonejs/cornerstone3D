@@ -1,10 +1,5 @@
 import type { PlanarViewport, Types } from '@cornerstonejs/core';
-import {
-  RenderingEngine,
-  Enums,
-  utilities,
-  volumeLoader,
-} from '@cornerstonejs/core';
+import { RenderingEngine, Enums, volumeLoader } from '@cornerstonejs/core';
 import * as cornerstone from '@cornerstonejs/core';
 import {
   initDemo,
@@ -13,19 +8,7 @@ import {
 } from '../../../../utils/demo/helpers';
 import * as cornerstoneTools from '@cornerstonejs/tools';
 import { fillVolumeLabelmapWithMockData } from '../../../../utils/test/testUtils';
-import { SegmentationRepresentations } from '../../src/enums';
-import { triggerSegmentationDataModified } from '../../src/stateManagement/segmentation/triggerSegmentationEvents';
-
-// This is for debugging purposes
-console.warn(
-  'Click on index.ts to open source code for this example --------->'
-);
-
-const {
-  ToolGroupManager,
-  Enums: csToolsEnums,
-  segmentation,
-} = cornerstoneTools;
+const { ToolGroupManager, segmentation, Enums: toolEnums } = cornerstoneTools;
 
 const { ViewportType } = Enums;
 
@@ -40,7 +23,7 @@ const toolGroupId = 'MY_TOOLGROUP_ID';
 // ======== Set up page ======== //
 setTitleAndDescription(
   'Labelmap Rendering over source data',
-  'Here we demonstrate rendering of a mock ellipsoid labelmap over source data'
+  'Each view selects the only eligible segmentation automatically. The same voxels supply all three masks.'
 );
 
 const size = '512px';
@@ -76,10 +59,7 @@ content.appendChild(viewportGrid);
  */
 async function run() {
   // Init Cornerstone and related libraries
-  const config = (window as any).IS_TILED
-    ? { core: { renderingEngineMode: 'tiled' } }
-    : {};
-  await initDemo(config);
+  await initDemo();
 
   // Define tool groups to add the segmentation display tool to
   const toolGroup = ToolGroupManager.createToolGroup(toolGroupId);
@@ -148,8 +128,7 @@ async function run() {
 
   const viewportIds = [viewportId1, viewportId2, viewportId3];
   // Set volumes on the viewports
-  utilities.genericViewportDisplaySetMetadataProvider.add(displaySetId, {
-    kind: 'planar',
+  cornerstone.displaySetRegistry.add(displaySetId, {
     imageIds,
     volumeId,
   });
@@ -184,25 +163,13 @@ async function run() {
     {
       segmentationId,
       representation: {
-        type: SegmentationRepresentations.Labelmap,
+        type: toolEnums.SegmentationRepresentations.Labelmap,
         data: {
           volumeId: segmentationId,
         },
       },
     },
   ]);
-
-  const segmentationRepresentation = {
-    segmentationId,
-  };
-
-  await segmentation.addLabelmapRepresentationToViewportMap({
-    [viewportIds[0]]: [segmentationRepresentation],
-    [viewportIds[1]]: [segmentationRepresentation],
-    [viewportIds[2]]: [segmentationRepresentation],
-  });
-
-  triggerSegmentationDataModified(segmentationId);
 }
 
 run();

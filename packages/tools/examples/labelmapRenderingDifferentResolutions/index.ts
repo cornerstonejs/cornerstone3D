@@ -1,10 +1,5 @@
 import type { PlanarViewport, Types } from '@cornerstonejs/core';
-import {
-  RenderingEngine,
-  Enums,
-  utilities,
-  volumeLoader,
-} from '@cornerstonejs/core';
+import { RenderingEngine, Enums, volumeLoader } from '@cornerstonejs/core';
 import * as cornerstone from '@cornerstonejs/core';
 import {
   initDemo,
@@ -68,7 +63,7 @@ instructions.innerText = `
 content.append(instructions);
 // ============================= //
 
-async function addSegmentations(viewportId1) {
+async function addSegmentations() {
   // Create a segmentation of the same resolution as the source data
   const highResSegmentationVolume =
     volumeLoader.createAndCacheDerivedLabelmapVolume(volumeId, {
@@ -146,20 +141,6 @@ async function addSegmentations(viewportId1) {
     cornerstone,
     centerOffset: [10, 10, 0],
   });
-
-  // Add segmentation representations to the viewports
-  await segmentation.addLabelmapRepresentationToViewportMap({
-    [viewportId1]: [
-      {
-        segmentationId: highResSegmentationId,
-        type: csToolsEnums.SegmentationRepresentations.Labelmap,
-      },
-      {
-        segmentationId: lowResSegmentationId,
-        type: csToolsEnums.SegmentationRepresentations.Labelmap,
-      },
-    ],
-  });
 }
 
 /**
@@ -214,7 +195,7 @@ async function run() {
 
   renderingEngine.setViewports(viewportInputArray);
 
-  addSegmentations(viewportId1);
+  addSegmentations();
 
   toolGroup.addViewport(viewportId1, renderingEngineId);
 
@@ -222,8 +203,7 @@ async function run() {
   volume.load();
 
   // Set volumes on the viewports
-  utilities.genericViewportDisplaySetMetadataProvider.add(displaySetId, {
-    kind: 'planar',
+  cornerstone.displaySetRegistry.add(displaySetId, {
     imageIds: smallVolumeImageIds,
     volumeId,
   });

@@ -11,13 +11,13 @@ import {
 } from '../src/init';
 import ContextPoolRenderingEngine from '../src/RenderingEngine/ContextPoolRenderingEngine';
 import TiledRenderingEngine from '../src/RenderingEngine/TiledRenderingEngine';
-import { PlanarRenderPathDecisionService } from '../src/RenderingEngine/GenericViewport/Planar/PlanarRenderPathDecisionService';
-import { ActorRenderMode } from '../src/types';
+import { PlanarRenderPathDecisionService } from '../src/RenderingEngine/Viewports/Planar/PlanarRenderPathDecisionService';
+import { PlanarRenderModeId } from '../src/RenderingEngine/Viewports/Planar/planarRenderModeIds';
 import { RenderBackends } from '../src/enums';
 import cache from '../src/cache/cache';
 import * as imageLoader from '../src/loaders/imageLoader';
 import * as metaData from '../src/metaData';
-import genericViewportDisplaySetMetadataProvider from '../src/utilities/genericViewportDisplaySetMetadataProvider';
+import { displaySetRegistry } from '@cornerstonejs/metadata';
 import { createPlanarViewportOnStandInEngine } from './utils/planarViewportOnStandInEngine';
 
 let mockWebGL = false;
@@ -123,7 +123,7 @@ describe('Rendering on a device without WebGL', () => {
     cache.purgeCache();
     metaData.removeAllProviders();
     imageLoader.unregisterAllImageLoaders();
-    genericViewportDisplaySetMetadataProvider.clear();
+    displaySetRegistry.clear();
     document.body.innerHTML = '';
     setRenderBackend(RenderBackends.Auto);
     mockWebGL = false;
@@ -163,11 +163,11 @@ describe('Rendering on a device without WebGL', () => {
     try {
       expect(getEffectiveRenderBackend()).toBe(RenderBackends.CPU);
       expect(service.select(IMAGE_DATASET).renderMode).toBe(
-        ActorRenderMode.CPU_IMAGE
+        PlanarRenderModeId.CANVAS_FRAME
       );
-      expect(service.select(VOLUME_DATASET).renderMode).toBe(
-        ActorRenderMode.CPU_VOLUME
-      );
+      expect(
+        service.select(VOLUME_DATASET, { preferVolumePath: true }).renderMode
+      ).toBe(PlanarRenderModeId.CANVAS_CPU_SLICE);
     } finally {
       getVolumeSpy.mockRestore();
     }
@@ -181,7 +181,7 @@ describe('Rendering on a device without WebGL', () => {
       IMAGE_DATASET
     );
 
-    expect(renderMode).toBe(ActorRenderMode.VTK_IMAGE);
+    expect(renderMode).toBe(PlanarRenderModeId.VTK_FRAME);
   });
 
   it('shows a stack on a planar viewport with the CPU in its render plan', async () => {
@@ -196,22 +196,30 @@ describe('Rendering on a device without WebGL', () => {
     );
 
     engines.push(renderingEngine);
-    genericViewportDisplaySetMetadataProvider.add('withoutWebGL:stack', {
-      kind: 'planar',
+    displaySetRegistry.add('withoutWebGL:stack', {
       imageIds: createImageIds(),
-      initialImageIdIndex: 0,
     });
     await viewport.setDisplaySets({ displaySetId: 'withoutWebGL:stack' });
 
     expect(
       viewport
         .getRenderPlan()
-        .map(({ dataId, draw, renderMode }) => ({ dataId, draw, renderMode }))
+        .map(({ displaySetId, reslice, slab, draw, backend, reason }) => ({
+          displaySetId,
+          reslice,
+          slab,
+          draw,
+          backend,
+          reason,
+        }))
     ).toEqual([
       {
-        dataId: 'withoutWebGL:stack',
-        draw: 'cpu',
-        renderMode: ActorRenderMode.CPU_IMAGE,
+        displaySetId: 'withoutWebGL:stack',
+        reslice: 'none',
+        slab: 0,
+        draw: 'canvas',
+        backend: 'cpu',
+        reason: 'noWebGL',
       },
     ]);
   });

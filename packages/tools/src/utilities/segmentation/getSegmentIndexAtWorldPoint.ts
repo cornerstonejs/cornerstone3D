@@ -1,10 +1,6 @@
-import { cache, utilities } from '@cornerstonejs/core';
 import type { Types } from '@cornerstonejs/core';
 import { SegmentationRepresentations } from '../../enums';
-import {
-  getSegmentation,
-  getCurrentLabelmapImageIdsForViewport,
-} from '../../stateManagement/segmentation/segmentationState';
+import { getSegmentation } from '../../stateManagement/segmentation/segmentationState';
 import type {
   Annotation,
   ContourSegmentationAnnotation,
@@ -13,13 +9,7 @@ import type {
 import { getAnnotation } from '../../stateManagement';
 import { isPointInsidePolyline3D } from '../math/polyline';
 import filterAnnotationsForDisplay from '../planar/filterAnnotationsForDisplay';
-import { getLabelmapActorEntry } from '../../stateManagement/segmentation/helpers/getSegmentationActor';
-import getViewportLabelmapRenderMode from '../../stateManagement/segmentation/helpers/getViewportLabelmapRenderMode';
-import {
-  getLabelmaps,
-  getOrCreateLabelmapVolume,
-  getSegmentIndexForLabelValue,
-} from '../../stateManagement/segmentation/helpers/labelmapSegmentationState';
+import { labelmapHits } from './labelmapHits';
 
 type Options = {
   representationType?: SegmentationRepresentations;
@@ -40,6 +30,7 @@ export function getSegmentIndexAtWorldPoint(
 ): number {
   const segmentation = getSegmentation(segmentationId);
 
+  if (!segmentation) return;
   const representationData = segmentation.representationData;
 
   // if representationType is not provided, we will use the first representation
@@ -83,91 +74,8 @@ export function getSegmentIndexAtWorldForLabelmap(
   worldPoint: Types.Point3,
   { viewport }: Options
 ): number | undefined {
-  const viewportRenderMode = viewport
-    ? getViewportLabelmapRenderMode(viewport)
-    : 'unsupported';
-
-  if (viewportRenderMode === 'volume') {
-    for (const layer of getLabelmaps(segmentation)) {
-      const segmentationVolume = getOrCreateLabelmapVolume(layer);
-
-      if (!segmentationVolume) {
-        continue;
-      }
-
-      const voxelManager =
-        segmentationVolume.voxelManager as Types.IVoxelManager<number>;
-      const indexIJK = utilities.transformWorldToIndex(
-        segmentationVolume.imageData,
-        worldPoint
-      );
-      const labelValue = voxelManager.getAtIJKPoint(indexIJK as Types.Point3);
-
-      if (!labelValue) {
-        continue;
-      }
-
-      return getSegmentIndexForLabelValue(
-        segmentation,
-        layer.labelmapId,
-        labelValue
-      );
-    }
-
-    return;
-  }
-
-  // stack segmentation case
-  const segmentationImageIds = getCurrentLabelmapImageIdsForViewport(
-    viewport.id,
-    segmentation.segmentationId
-  );
-
-  if (!segmentationImageIds?.length) {
-    return;
-  }
-
-  for (const segmentationImageId of segmentationImageIds) {
-    const image = cache.getImage(segmentationImageId);
-
-    if (!image) {
-      continue;
-    }
-
-    const segmentationActorEntry = getLabelmapActorEntry(
-      viewport.id,
-      segmentation.segmentationId,
-      segmentationImageId
-    );
-    const imageData = segmentationActorEntry?.actor.getMapper().getInputData();
-    const indexIJK = utilities.transformWorldToIndex(imageData, worldPoint);
-
-    const dimensions = imageData.getDimensions();
-    const voxelManager = (imageData.voxelManager ||
-      utilities.VoxelManager.createScalarVolumeVoxelManager({
-        dimensions,
-        scalarData: imageData.getPointData().getScalars().getData(),
-      })) as Types.IVoxelManager<number>;
-
-    const labelValue = voxelManager.getAtIJKPoint(indexIJK as Types.Point3);
-
-    if (!labelValue) {
-      continue;
-    }
-
-    const layer = getLabelmaps(segmentation).find((candidateLayer) =>
-      candidateLayer.imageIds?.includes(segmentationImageId)
-    );
-    if (!layer) {
-      return labelValue;
-    }
-
-    return getSegmentIndexForLabelValue(
-      segmentation,
-      layer.labelmapId,
-      labelValue
-    );
-  }
+  for (const hit of labelmapHits(segmentation, worldPoint, viewport))
+    return hit.segmentIndex;
 }
 
 /**

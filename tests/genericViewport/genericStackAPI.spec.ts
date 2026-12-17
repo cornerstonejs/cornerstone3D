@@ -1,11 +1,17 @@
+import type { PlanarViewport } from '@cornerstonejs/core';
 import { expect, test } from '@playwright/test';
 import {
   createExampleUrl,
   checkForCanvasSnapshot,
-  expectGenericViewportRuntime,
-  getVisibleViewportCanvas,
+  expectViewportRuntime,
   screenShotPaths,
 } from '../utils/index';
+
+import {
+  compareViewportPixels,
+  countContentPixels,
+  readViewportPixels,
+} from '../utils/viewportPixels';
 
 const EXAMPLE = 'genericStackAPI';
 const SETTLE_MS = 5000;
@@ -82,11 +88,25 @@ function createStackAPITests(
     await checkForCanvasSnapshot(page, '', paths.flipH, 0);
   });
 
-  // Rotation pivot/origin differs between PlanarViewport and legacy
-  // StackViewport, producing a ~15-20% pixel diff against the shared legacy
-  // baseline. Skip until parity is achieved on the next side.
-  test.skip(`should rotate absolute 150 (${mode})`, async ({ page }) => {
+  test(`should rotate absolute 150 (${mode})`, async ({ page }) => {
+    const readCenter = () =>
+      page.evaluate(() => {
+        const viewport = window.cornerstone
+          .getRenderingEngine('myRenderingEngine')
+          .getViewport<PlanarViewport>('CT_STACK_GENERIC');
+        const { clientWidth, clientHeight } = viewport.element;
+        return {
+          rotation: viewport.getViewState().rotation,
+          world: viewport.canvasToWorld([clientWidth / 2, clientHeight / 2]),
+        };
+      });
+    const before = await readCenter();
     await page.getByRole('button', { name: 'Rotate Absolute 150' }).click();
+    const after = await readCenter();
+    expect(after.rotation).toBe(150);
+    after.world.forEach((value, axis) => {
+      expect(value).toBeCloseTo(before.world[axis], 5);
+    });
     await checkForCanvasSnapshot(page, '', paths.rotate, 0);
   });
 
@@ -109,14 +129,14 @@ test.describe('Stack API Next (GPU)', () => {
   test.beforeEach(navigateToExample());
 
   test('should use PlanarViewport GPU runtime', async ({ page }) => {
-    await expectGenericViewportRuntime(page, [
+    await expectViewportRuntime(page, [
       {
         renderingEngineId: 'myRenderingEngine',
         viewportId: 'CT_STACK_GENERIC',
         constructorName: 'PlanarViewport',
         type: 'planar',
-        renderModesByDataId: {
-          'stack-api-next:primary': 'vtkImage',
+        renderModesByDisplaySetId: {
+          'stack-api-next:primary': 'vtkFrame',
         },
       },
     ]);
@@ -152,7 +172,8 @@ test.describe('Stack API Next (CPU readiness)', () => {
         return page.evaluate(() => {
           const engine =
             window.cornerstone?.getRenderingEngine?.('myRenderingEngine');
-          const viewport = engine?.getViewport?.('CT_STACK_GENERIC');
+          const viewport =
+            engine?.getViewport<PlanarViewport>('CT_STACK_GENERIC');
 
           return viewport?.getCurrentImageIdIndex?.() ?? -1;
         });
@@ -165,14 +186,14 @@ test.describe('Stack API Next (CPU)', () => {
   test.beforeEach(navigateToExample({ cpu: 'true' }));
 
   test('should use PlanarViewport CPU runtime', async ({ page }) => {
-    await expectGenericViewportRuntime(page, [
+    await expectViewportRuntime(page, [
       {
         renderingEngineId: 'myRenderingEngine',
         viewportId: 'CT_STACK_GENERIC',
         constructorName: 'PlanarViewport',
         type: 'planar',
-        renderModesByDataId: {
-          'stack-api-next:primary': 'cpuImage',
+        renderModesByDisplaySetId: {
+          'stack-api-next:primary': 'canvasFrame',
         },
       },
     ]);
@@ -181,8 +202,8 @@ test.describe('Stack API Next (CPU)', () => {
   test('should visually update after one next-image click (CPU)', async ({
     page,
   }) => {
-    const locator = getVisibleViewportCanvas(page);
-    const before = await locator.screenshot();
+    const before = await readViewportPixels(page);
+    expect(countContentPixels(before)).toBeGreaterThan(0);
 
     await page.getByRole('button', { name: 'Next Image' }).click();
 
@@ -191,16 +212,27 @@ test.describe('Stack API Next (CPU)', () => {
         return page.evaluate(() => {
           const engine =
             window.cornerstone?.getRenderingEngine?.('myRenderingEngine');
-          const viewport = engine?.getViewport?.('CT_STACK_GENERIC');
+          const viewport =
+            engine?.getViewport<PlanarViewport>('CT_STACK_GENERIC');
 
           return viewport?.getCurrentImageIdIndex?.() ?? -1;
         });
       })
       .toBe(1);
 
-    const after = await locator.screenshot();
-
-    expect(before.equals(after)).toBe(false);
+    // The image index can change before WebKit composites the next frame.
+    // Compare the settled canvas at its native size, including on phones.
+    await expect
+      .poll(async () => {
+        const after = await readViewportPixels(page);
+        const diff = compareViewportPixels(before, after);
+        return (
+          diff.sameSize &&
+          countContentPixels(after) > 0 &&
+          diff.differingPixels > 0
+        );
+      })
+      .toBe(true);
   });
 
   createStackAPITests('CPU', {

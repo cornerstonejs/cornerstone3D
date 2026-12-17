@@ -19,26 +19,27 @@ const toolGroupId = 'slabDepthNextTools';
 const segmentationId = 'slabDepthNextSegmentation';
 
 /**
- * Measured on the legacy volume viewport of commit 58914567b: an axial view
- * of a volume of 100 by 100 voxels and 20 slices of 1 mm at slice 10, with
- * `setSlabThickness(slab)`. For each slab: the slices that one click of the
- * circle brush filled, the `planeRestriction.referencePlaneThickness` of the
- * view reference that a new annotation takes, and the slices that the
- * statistics of a rectangle drawn there cover. The legacy number reached
- * that far on each side of the plane, so the depth was twice the number.
+ * The focal point lies on k = 10, with 1 mm between voxels. A brush owns
+ * one of the two boundary planes to avoid double painting adjacent slabs.
+ * Statistics include the centres on both boundaries.
  */
-const LEGACY_SLAB_DEPTH = {
+const PHYSICAL_SLAB_DEPTH = {
   0: {
     brushSlices: [10],
     referencePlaneThickness: undefined,
     statisticSlices: [10],
   },
   2: {
+    brushSlices: [10, 11],
+    referencePlaneThickness: 2,
+    statisticSlices: [9, 10, 11],
+  },
+  4: {
     brushSlices: [9, 10, 11, 12],
     referencePlaneThickness: 4,
     statisticSlices: [8, 9, 10, 11, 12],
   },
-  4: {
+  8: {
     brushSlices: [7, 8, 9, 10, 11, 12, 13, 14],
     referencePlaneThickness: 8,
     statisticSlices: [6, 7, 8, 9, 10, 11, 12, 13, 14],
@@ -68,7 +69,7 @@ describe('The slab depth of a direct next planar viewport, as a brush reads it -
     testUtils.cleanupTestEnvironment({ renderingEngineId });
   });
 
-  it('is twice the slab thickness of the presentation of the source in volume mode, as the legacy helper gave twice the legacy slab, and undefined without a slab', async function () {
+  it('is the full depth of the displayed slab and undefined without one', async function () {
     const viewport = createNextViewport(renderingEngine);
     const volumeId = testUtils.encodeVolumeIdInfo({
       loader: 'fakeVolumeLoader',
@@ -87,11 +88,11 @@ describe('The slab depth of a direct next planar viewport, as a brush reads it -
     expect(viewport.getCurrentMode()).toBe('volume');
     expect(getViewSlabDepthOfViewport(viewport)).toBeUndefined();
 
-    viewport.setDisplaySetPresentation({ slabThickness: 5 });
+    viewport.setDisplaySetAppearance({ slabThickness: 5 });
 
-    expect(getViewSlabDepthOfViewport(viewport)).toBe(10);
+    expect(getViewSlabDepthOfViewport(viewport)).toBe(5);
 
-    viewport.setDisplaySetPresentation({ slabThickness: undefined });
+    viewport.setDisplaySetAppearance({ slabThickness: undefined });
 
     expect(getViewSlabDepthOfViewport(viewport)).toBeUndefined();
   });
@@ -131,13 +132,13 @@ describe('The slab depth of a direct next planar viewport, as a brush reads it -
     });
 
     await testUtils.setStackOnNextViewport(viewport, [imageId], 0);
-    viewport.setDisplaySetPresentation(viewport.getSourceDataId(), {
+    viewport.setDisplaySetAppearance(viewport.getSourceDisplaySetId(), {
       slabThickness: 5,
     });
 
     expect(viewport.getCurrentMode()).toBe('stack');
     expect(
-      viewport.getDisplaySetPresentation(viewport.getSourceDataId())
+      viewport.getDisplaySetAppearance(viewport.getSourceDisplaySetId())
         .slabThickness
     ).toBe(5);
     expect(getViewSlabDepthOfViewport(viewport)).toBeUndefined();
@@ -281,7 +282,7 @@ describe('The depth of a brush and of the statistics in a slab of a direct next 
     });
   });
 
-  it('fills the slices of the slab with a brush and gives a new annotation the depth of the slab, as the legacy volume viewport did', async function () {
+  it('paints and measures the physical interval of the current slab', async function () {
     testUtils.createViewports(renderingEngine, {
       viewportType: ViewportType.PLANAR,
       orientation: OrientationAxis.AXIAL,
@@ -319,6 +320,9 @@ describe('The depth of a brush and of the statistics in a slab of a direct next 
       },
     ]);
 
+    csTools3d.context
+      .forViewport(viewport)
+      .configure({ activeSegmentationId: segmentationId });
     const labelmapRendered = new Promise((resolve) => {
       eventTarget.addEventListenerOnce(
         csToolsEnums.Events.SEGMENTATION_RENDERED,
@@ -326,21 +330,23 @@ describe('The depth of a brush and of the statistics in a slab of a direct next 
       );
     });
 
-    segmentation.addLabelmapRepresentationToViewportMap({
-      [viewportId]: [{ segmentationId }],
-    });
     await labelmapRendered;
 
     const labelmap = cache.getVolume(segmentationId);
     const imageVolume = cache.getVolume(volumeId);
 
+    expect(viewport.getResolvedView().toICamera().focalPoint[2]).toBe(9);
+
+    await viewport.setImageIdIndex(9);
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+
     expect(viewport.getResolvedView().toICamera().focalPoint[2]).toBe(10);
 
-    for (const slab of [0, 2, 4]) {
-      const legacy = LEGACY_SLAB_DEPTH[slab];
+    for (const slab of [0, 2, 4, 8]) {
+      const expected = PHYSICAL_SLAB_DEPTH[slab];
 
       if (slab) {
-        viewport.setDisplaySetPresentation(viewport.getSourceDataId(), {
+        viewport.setDisplaySetAppearance(viewport.getSourceDisplaySetId(), {
           slabThickness: slab,
         });
       }
@@ -350,15 +356,15 @@ describe('The depth of a brush and of the statistics in a slab of a direct next 
 
       expect(getFilledSlices(labelmap))
         .withContext(`brush, slab ${slab}`)
-        .toEqual(legacy.brushSlices);
+        .toEqual(expected.brushSlices);
       expect(
         viewport.getViewReference().planeRestriction.referencePlaneThickness
       )
         .withContext(`reference plane thickness, slab ${slab}`)
-        .toBe(legacy.referencePlaneThickness);
+        .toBe(expected.referencePlaneThickness);
       expect(getStatisticSlices(viewport, imageVolume))
         .withContext(`statistics, slab ${slab}`)
-        .toEqual(legacy.statisticSlices);
+        .toEqual(expected.statisticSlices);
     }
   }, 30000);
 });

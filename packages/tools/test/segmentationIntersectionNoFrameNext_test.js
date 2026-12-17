@@ -146,7 +146,7 @@ describe('SegmentationIntersectionTool with the surface that polySeg converts fr
       renderingEngineId,
       toolGroupIds: [toolGroupId],
     });
-    utilities.genericViewportDisplaySetMetadataProvider.clear?.();
+    cornerstone3D.displaySetRegistry.clear?.();
   });
 
   it('gives the converted surface the frame of reference that the planar viewport makes up for the images, and the tool draws the cut on that viewport', async function () {
@@ -168,7 +168,7 @@ describe('SegmentationIntersectionTool with the surface that polySeg converts fr
       {
         segmentationId,
         representation: { type: Labelmap, data: { volumeId: segmentationId } },
-        config: { segments: { 1: {} } },
+        segments: { 1: {} },
       },
     ]);
     testUtils.createViewports(renderingEngine, {
@@ -179,9 +179,10 @@ describe('SegmentationIntersectionTool with the surface that polySeg converts fr
       height: 300,
       useEnableElement: true,
     });
-    segmentation.addSegmentationRepresentations(viewport3DId, [
-      { segmentationId, type: Surface },
-    ]);
+    csTools3d.segmentation
+      .get(segmentationId)
+      .display.forViewport(renderingEngine.getViewport(viewport3DId))
+      .setRepresentation(Surface);
     await waitFor(
       () => getSurfaceActorEntry(viewport3DId, segmentationId, 1),
       FIRST_CONVERSION_TIMEOUT

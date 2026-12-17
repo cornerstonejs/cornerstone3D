@@ -1,0 +1,38 @@
+{
+  "cornerstone3d-6-manual": [
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "5",
+        "rule": "segmentation.config.visibility.setSegmentationRepresentationVisibility: Use item.display.forViewport(viewport).setVisible(visible). Parent and child eyes are independent. In a batch set each intended eye, including the parent when needed."
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "6",
+        "rule": "segmentation.config.visibility.setSegmentIndexVisibility: Use item.display.forViewport(viewport).setVisible(visible). Parent and child eyes are independent. In a batch set each intended eye, including the parent when needed."
+      },
+      "count": 1
+    }
+  ],
+  "cornerstone3d-6-review": [
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "10",
+        "rule": "segmentation.config.style.setStyle: Apply item styles after registration. For future masks use setDefaultStyle or initialize appearance on import"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "7",
+        "rule": "segmentation.config.color.setSegmentIndexColor: A display color leaves SEG export unchanged. For a stored edit use segmentation.updateSegment({ segmentationId, segmentIndex }, { color }, { recordHistory: true })"
+      },
+      "count": 1
+    }
+  ]
+}

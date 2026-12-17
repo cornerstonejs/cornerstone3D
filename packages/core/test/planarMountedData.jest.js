@@ -1,18 +1,19 @@
-import { ActorRenderMode } from '../src/types';
-import PlanarMountedData from '../src/RenderingEngine/GenericViewport/Planar/PlanarMountedData';
-import PlanarViewReferenceController from '../src/RenderingEngine/GenericViewport/Planar/PlanarViewReferenceController';
+import { PlanarRenderModeId } from '../src/RenderingEngine/Viewports/Planar/planarRenderModeIds';
+import PlanarMountedData from '../src/RenderingEngine/Viewports/Planar/PlanarMountedData';
+import PlanarViewReferenceController from '../src/RenderingEngine/Viewports/Planar/PlanarViewReferenceController';
+import BaseViewport from '../src/RenderingEngine/Viewports/BaseViewport';
 
 function createBinding({
   actorUID,
-  dataId,
+  displaySetId,
   frameOfReferenceUID = 'for-1',
-  imageIds = [`${dataId}-image`],
+  imageIds = [`${displaySetId}-image`],
   role = 'overlay',
   volumeId,
 } = {}) {
   return {
     data: {
-      id: dataId,
+      id: displaySetId,
       type: 'image',
       imageIds,
       initialImageIdIndex: 0,
@@ -22,26 +23,28 @@ function createBinding({
     rendering: {
       currentImageIdIndex: 0,
       maxImageIdIndex: imageIds.length - 1,
-      renderMode: ActorRenderMode.CPU_IMAGE,
+      renderMode: PlanarRenderModeId.CANVAS_FRAME,
     },
     applyViewState: jest.fn(),
     getActorEntry: () => ({
       actor: {},
-      referencedId: volumeId ?? dataId,
+      referencedId: volumeId ?? displaySetId,
       uid: actorUID,
     }),
     getFrameOfReferenceUID: () => frameOfReferenceUID,
     removeData: jest.fn(),
-    updateDataPresentation: jest.fn(),
+    updateAppearance: jest.fn(),
   };
 }
 
 function createMountedData(bindings) {
   return new PlanarMountedData({
-    getBinding: (dataId) => bindings.get(dataId),
+    getBinding: (displaySetId) => bindings.get(displaySetId),
     getFirstBinding: () => bindings.values().next().value,
     getBindings: () => bindings.entries(),
-    removeData: (dataId) => bindings.delete(dataId),
+    removeDisplaySet: (displaySetId) => bindings.delete(displaySetId),
+    promoteFirstDisplaySetToSource: () =>
+      BaseViewport.prototype.promoteFirstDisplaySetToSource.call({ bindings }),
   });
 }
 
@@ -52,7 +55,7 @@ describe('Planar mounted-data orchestration', () => {
         'source',
         createBinding({
           actorUID: 'source-actor',
-          dataId: 'source',
+          displaySetId: 'source',
           role: 'source',
         }),
       ],
@@ -60,13 +63,13 @@ describe('Planar mounted-data orchestration', () => {
         'overlay',
         createBinding({
           actorUID: 'overlay-actor',
-          dataId: 'overlay',
+          displaySetId: 'overlay',
         }),
       ],
     ]);
     const mountedData = createMountedData(bindings);
 
-    mountedData.promoteSourceDataId('overlay');
+    mountedData.promoteSourceDisplaySetId('overlay');
 
     expect(bindings.get('source').role).toBe('overlay');
     expect(bindings.get('overlay').role).toBe('source');
@@ -83,7 +86,7 @@ describe('Planar mounted-data orchestration', () => {
         'source',
         createBinding({
           actorUID: 'source-actor',
-          dataId: 'source',
+          displaySetId: 'source',
           role: 'source',
         }),
       ],
@@ -91,29 +94,29 @@ describe('Planar mounted-data orchestration', () => {
         'overlay',
         createBinding({
           actorUID: 'overlay-actor',
-          dataId: 'overlay',
+          displaySetId: 'overlay',
         }),
       ],
     ]);
     const mountedData = createMountedData(bindings);
 
-    mountedData.promoteSourceDataId('source');
+    mountedData.promoteSourceDisplaySetId('source');
     bindings.delete('source');
     mountedData.handleRemovedData('source');
 
-    expect(mountedData.getActiveDataId()).toBe('overlay');
+    expect(mountedData.getSourceDisplaySetId()).toBe('overlay');
     expect(bindings.get('overlay').role).toBe('source');
   });
 });
 
 describe('Planar view-reference orchestration', () => {
-  it('activates the binding that owns an image reference before navigation', () => {
+  it('keeps the source for a reference of an image of an overlay', () => {
     const bindings = new Map([
       [
         'source',
         createBinding({
           actorUID: 'source-actor',
-          dataId: 'source',
+          displaySetId: 'source',
           imageIds: ['image:source'],
           role: 'source',
         }),
@@ -122,7 +125,7 @@ describe('Planar view-reference orchestration', () => {
         'overlay',
         createBinding({
           actorUID: 'overlay-actor',
-          dataId: 'overlay',
+          displaySetId: 'overlay',
           imageIds: ['image:overlay'],
         }),
       ],
@@ -134,7 +137,6 @@ describe('Planar view-reference orchestration', () => {
         imageIdIndex: 0,
       },
     };
-    const render = jest.fn();
     const setImageIdIndex = jest.fn((imageIdIndex) => {
       viewState = {
         ...viewState,
@@ -146,15 +148,13 @@ describe('Planar view-reference orchestration', () => {
 
       return Promise.resolve('image:overlay');
     });
-    const updateBindingsCameraState = jest.fn();
-
-    mountedData.promoteSourceDataId('source');
+    mountedData.promoteSourceDisplaySetId('source');
 
     const references = new PlanarViewReferenceController({
       viewportId: 'viewport-1',
       viewportType: 'planar',
-      getActiveDataId: () => mountedData.getActiveDataId(),
-      getBinding: (dataId) => bindings.get(dataId),
+      getSourceDisplaySetId: () => mountedData.getSourceDisplaySetId(),
+      getBinding: (displaySetId) => bindings.get(displaySetId),
       getBindings: () => bindings.entries(),
       getCurrentBinding: () => mountedData.getCurrentBinding(),
       getRenderContext: () => ({
@@ -163,15 +163,15 @@ describe('Planar view-reference orchestration', () => {
         type: 'planar',
         viewport: {
           element: document.createElement('div'),
-          getActiveDataId: () => mountedData.getActiveDataId(),
+          getSourceDisplaySetId: () => mountedData.getSourceDisplaySetId(),
           getOverlayActors: () =>
             mountedData.getProjectedActorEntries('overlay'),
           getViewState: () => viewState,
-          isCurrentDataId: (dataId) =>
-            mountedData.getCurrentBinding()?.data.id === dataId,
+          isCurrentDisplaySetId: (displaySetId) =>
+            mountedData.getCurrentBinding()?.data.id === displaySetId,
         },
         renderPath: {
-          renderMode: ActorRenderMode.CPU_IMAGE,
+          renderMode: PlanarRenderModeId.CANVAS_FRAME,
         },
         view: {},
         display: {
@@ -209,8 +209,6 @@ describe('Planar view-reference orchestration', () => {
         0,
         imageIdIndex,
       ],
-      promoteSourceDataId: (dataId) => mountedData.promoteSourceDataId(dataId),
-      render,
       setImageIdIndex,
       setViewState: (viewStatePatch) => {
         viewState = {
@@ -218,7 +216,6 @@ describe('Planar view-reference orchestration', () => {
           ...viewStatePatch,
         };
       },
-      updateBindingsCameraState,
     });
 
     references.setViewReference({
@@ -226,9 +223,8 @@ describe('Planar view-reference orchestration', () => {
       referencedImageId: 'image:overlay',
     });
 
-    expect(mountedData.getActiveDataId()).toBe('overlay');
-    expect(updateBindingsCameraState).toHaveBeenCalledTimes(1);
-    expect(setImageIdIndex).toHaveBeenCalledWith(0);
-    expect(render).not.toHaveBeenCalled();
+    expect(mountedData.getSourceDisplaySetId()).toBe('source');
+    expect(bindings.get('overlay').role).toBe('overlay');
+    expect(setImageIdIndex).not.toHaveBeenCalled();
   });
 });

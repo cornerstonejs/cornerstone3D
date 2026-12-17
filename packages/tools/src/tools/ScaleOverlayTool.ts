@@ -1,3 +1,4 @@
+import { getToolAnnotations } from '../stateManagement/annotation/toolAnnotations';
 import AnnotationDisplayTool from './base/AnnotationDisplayTool';
 import getViewportICamera from '../utilities/getViewportICamera';
 import { vec3 } from 'gl-matrix';
@@ -8,10 +9,7 @@ import {
 } from '@cornerstonejs/core';
 import type { ScaleOverlayAnnotation } from '../types/ToolSpecificAnnotationTypes';
 import type { Types, PlanarViewport } from '@cornerstonejs/core';
-import {
-  addAnnotation,
-  getAnnotations,
-} from '../stateManagement/annotation/annotationState';
+import { addAnnotation } from '../stateManagement/annotation/annotationState';
 import {
   drawLine as drawLineSvg,
   drawTextBox as drawTextBoxSvg,
@@ -31,6 +29,7 @@ const viewportsWithAnnotations = [];
  * @extends Tools.Base.BaseTool
  */
 class ScaleOverlayTool extends AnnotationDisplayTool {
+  static annotationKind = 'toolState' as const;
   static toolName;
 
   _throttledCalculateCachedStats: Function;
@@ -99,7 +98,10 @@ class ScaleOverlayTool extends AnnotationDisplayTool {
 
     let annotation = this.editData?.annotation;
 
-    const annotations = getAnnotations(this.getToolName(), viewport.element);
+    const annotations = getToolAnnotations(
+      this.getToolName(),
+      viewport.element
+    );
 
     // if annotations have been created, get the annotation for the
     // current viewport Id
@@ -184,7 +186,10 @@ class ScaleOverlayTool extends AnnotationDisplayTool {
     const location = this.configuration.scaleLocation;
     const { viewport } = enabledElement;
 
-    const annotations = getAnnotations(this.getToolName(), viewport.element);
+    const annotations = getToolAnnotations(
+      this.getToolName(),
+      viewport.element
+    );
     const annotation = annotations.filter(
       (thisAnnotation) => thisAnnotation.data?.viewportId == viewport.id
     )[0];
@@ -199,6 +204,7 @@ class ScaleOverlayTool extends AnnotationDisplayTool {
     const styleSpecifier: StyleSpecifier = {
       toolGroupId: this.toolGroupId,
       toolName: this.getToolName(),
+      viewport: enabledElement.viewport,
       viewportId: enabledElement.viewport.id,
     };
 

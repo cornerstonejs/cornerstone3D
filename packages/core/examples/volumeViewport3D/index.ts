@@ -4,9 +4,9 @@ import {
   Enums,
   getRenderingEngine,
   RenderingEngine,
-  utilities,
   viewportProjection,
   volumeLoader,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import * as cornerstoneTools from '@cornerstonejs/tools';
 import {
@@ -77,7 +77,7 @@ addButtonToToolbar({
     const viewport = renderingEngine.getViewport<VolumeViewport3D>(viewportId);
 
     // Apply the rotation to the camera of the viewport
-    const viewState = viewportProjection.withPresentation(viewport, {
+    const viewState = viewportProjection.withFraming(viewport, {
       rotation: Math.random() * 360,
     });
 
@@ -95,7 +95,7 @@ addDropdownToToolbar({
   onSelectedValueChange: (presetName) => {
     const renderingEngine = getRenderingEngine(renderingEngineId);
     const viewport = renderingEngine.getViewport<VolumeViewport3D>(viewportId);
-    viewport.setDisplaySetPresentation(displaySetId, {
+    viewport.setDisplaySetAppearance(displaySetId, {
       preset: presetName as string,
     });
     viewport.render();
@@ -110,7 +110,7 @@ addDropdownToToolbar({
   onSelectedValueChange: (sampleDistanceMultiplier) => {
     const renderingEngine = getRenderingEngine(renderingEngineId);
     const viewport = renderingEngine.getViewport<VolumeViewport3D>(viewportId);
-    viewport.setDisplaySetPresentation(displaySetId, {
+    viewport.setDisplaySetAppearance(displaySetId, {
       sampleDistanceMultiplier: Number(sampleDistanceMultiplier),
     });
     viewport.render();
@@ -151,17 +151,18 @@ async function run() {
 
   // Create the viewports
 
-  const viewportInputArray = [
-    {
-      viewportId: viewportId,
-      type: ViewportType.VOLUME_3D,
-      element: element1,
-      defaultOptions: {
-        orientation: Enums.OrientationAxis.CORONAL,
-        background: CONSTANTS.BACKGROUND_COLORS.slicer3D,
+  const viewportInputArray: Parameters<typeof renderingEngine.setViewports>[0] =
+    [
+      {
+        viewportId: viewportId,
+        type: ViewportType.VOLUME_3D,
+        element: element1,
+        defaultOptions: {
+          orientation: Enums.OrientationAxis.CORONAL,
+          background: CONSTANTS.BACKGROUND_COLORS.slicer3D,
+        },
       },
-    },
-  ];
+    ];
 
   renderingEngine.setViewports(viewportInputArray);
 
@@ -177,13 +178,13 @@ async function run() {
   volume.load();
   const viewport = renderingEngine.getViewport<VolumeViewport3D>(viewportId);
 
-  utilities.genericViewportDisplaySetMetadataProvider.add(displaySetId, {
+  displaySetRegistry.add(displaySetId, {
     imageIds,
     volumeId,
   });
 
   await viewport.setDisplaySets({ displaySetId });
-  viewport.setDisplaySetPresentation(displaySetId, {
+  viewport.setDisplaySetAppearance(displaySetId, {
     preset: 'CT-Bone',
   });
   viewport.render();

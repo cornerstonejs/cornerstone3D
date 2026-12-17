@@ -1,7 +1,6 @@
+import { segmentColor as getSegmentColor } from '../../display/colors';
 import { getEnabledElement } from '@cornerstonejs/core';
 import type { Types, PlanarViewport } from '@cornerstonejs/core';
-
-import { config as segmentationConfig } from '../../stateManagement/segmentation';
 
 import { BaseTool } from '../base';
 import type {
@@ -11,8 +10,8 @@ import type {
   SVGDrawingHelper,
 } from '../../types';
 import { triggerSegmentationModified } from '../../stateManagement/segmentation/triggerSegmentationEvents';
-import triggerAnnotationRenderForViewportIds from '../../utilities/triggerAnnotationRenderForViewportIds';
-import { getActiveSegmentation } from '../../stateManagement/segmentation/activeSegmentation';
+import triggerAnnotationRender from '../../utilities/triggerAnnotationRender';
+import { getActiveSegmentation } from '../../stateManagement/segmentation/getActiveSegmentation';
 import { getSegmentIndexAtWorldPoint } from '../../utilities/segmentation';
 import { state } from '../../store/state';
 import type { Segmentation } from '../../types/SegmentationStateTypes';
@@ -114,7 +113,7 @@ class SegmentLabelTool extends BaseTool {
 
     const viewport = enabledElement.viewport as PlanarViewport;
 
-    const activeSegmentation = getActiveSegmentation(viewport.id);
+    const activeSegmentation = getActiveSegmentation(viewport);
 
     if (!activeSegmentation) {
       return;
@@ -146,11 +145,7 @@ class SegmentLabelTool extends BaseTool {
     const segment = activeSegmentation.segments[hoveredSegmentIndex];
     const color =
       this.configuration.color ??
-      segmentationConfig.color.getSegmentIndexColor(
-        viewport.id,
-        segmentationId,
-        hoveredSegmentIndex
-      );
+      getSegmentColor(viewport, segmentationId, hoveredSegmentIndex);
     const label = segment?.label;
     const canvasCoordinates = viewport.worldToCanvas(worldPoint);
     this._editData = {
@@ -166,11 +161,11 @@ class SegmentLabelTool extends BaseTool {
     }
 
     const renderingEngine = viewport.getRenderingEngine();
-    const viewportIds = renderingEngine.getViewports().map((v) => v.id);
+    const viewports = renderingEngine.getViewports();
 
     // update states
     triggerSegmentationModified(segmentationId);
-    triggerAnnotationRenderForViewportIds(viewportIds);
+    triggerAnnotationRender(viewports);
   }
 
   renderAnnotation(

@@ -1,3 +1,4 @@
+import armVolume3DInteraction from '../utilities/armVolume3DInteraction';
 import vtkPolyData from '@kitware/vtk.js/Common/DataModel/PolyData';
 import { mat3, mat4, vec3 } from 'gl-matrix';
 import vtkMath from '@kitware/vtk.js/Common/Core/Math';
@@ -17,7 +18,6 @@ import {
   Enums,
   triggerEvent,
   eventTarget,
-  getLossyDownsampling,
 } from '@cornerstonejs/core';
 
 import { getToolGroup } from '../store/ToolGroupManager';
@@ -25,7 +25,7 @@ import getViewportICamera from '../utilities/getViewportICamera';
 import setViewportCamera, {
   resetViewportCamera,
 } from '../utilities/setViewportCamera';
-import { Events } from '../enums';
+import { Events, ToolModes } from '../enums';
 
 import type { EventTypes, PublicToolProps, ToolProps } from '../types';
 
@@ -37,6 +37,7 @@ import {
   parseCornerKey,
   type ClippingPlane,
   copyClippingPlanes,
+  setCropClippingPlanes,
 } from '../utilities/volumeCropping';
 import {
   addLine3DBetweenPoints,
@@ -45,9 +46,9 @@ import {
 import { addToolProp, removeToolProp } from '../utilities/draw3D/toolProps';
 import { isDragOwnedBy } from '../utilities/interactionDragCoordinator';
 import {
-  applyViewportPresentation,
-  getViewportPresentation,
-} from '../utilities/viewportPresentation';
+  applyViewportFraming,
+  getViewportFraming,
+} from '../utilities/viewportFraming';
 import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
 
 const cs3dLogger = cornerstoneUtilities.logger.toolsLog.getLogger(
@@ -134,7 +135,6 @@ const cs3dLogger = cornerstoneUtilities.logger.toolsLog.getLogger(
  * @property {Function} cleanUp - Cleanup function for resetting tool state after interactions
  * @property {Map} _resizeObservers - Map of ResizeObserver instances for viewport resize handling
  * @property {Function} _viewportAddedListener - Event listener for new viewport additions
- * @property {boolean} _hasResolutionChanged - Flag tracking if rendering resolution has been modified during interaction
  * @property {ClippingPlane[]} originalClippingPlanes - Array of clipping plane objects with origin and normal vectors
  * @property {number|null} draggingSphereIndex - Index of currently dragged sphere, null when not dragging
  * @property {number[]|null} cornerDragOffset - 3D offset vector for corner sphere dragging [dx, dy, dz]
@@ -176,6 +176,7 @@ const cs3dLogger = cornerstoneUtilities.logger.toolsLog.getLogger(
  * @property {number} rotateIncrementDegrees - Rotation increment for camera rotation (default: 2)
  * @property {number} rotateSampleDistanceFactor - Sample distance multiplier during rotation for performance (default: 2)
  * @property {number} rotateClippingPlanesIncrementDegrees - Rotation increment for clipping planes rotation (default: 5)
+ * @property {boolean} disjointSegmentation - Show the segmentation only outside the crop box, so that it does not overlap the cropped volume (default: false)
  *
  * @events
  * @event VOLUMECROPPING_TOOL_CHANGED - Fired when sphere positions change or clipping planes are updated.
@@ -184,8 +185,9 @@ const cs3dLogger = cornerstoneUtilities.logger.toolsLog.getLogger(
  *   - seriesInstanceUID: string - Series instance UID for event filtering
  *   - viewportId?: string - Optional viewport ID
  *   - renderingEngineId?: string - Optional rendering engine ID
+ *   - disjointSegmentation: whether to show segmentation outside the crop box
  * @event VOLUMECROPPINGCONTROL_TOOL_CHANGED - Listens for changes from VolumeCroppingControlTool
- * @event VOLUME_VIEWPORT_NEW_VOLUME - Listens for new volume loading to reinitialize cropping bounds
+ * @event DISPLAY_SETS_CHANGED - Listens for another source display set to reinitialize cropping bounds; an overlay keeps them
  * @event TOOLGROUP_VIEWPORT_ADDED - Listens for new viewport additions to extend resize observation
  *
  * @methods
@@ -195,6 +197,8 @@ const cs3dLogger = cornerstoneUtilities.logger.toolsLog.getLogger(
  * - **getClippingPlanesVisible()**: Get current clipping plane visibility state
  * - **setRotatePlanesOnDrag(enable: boolean)**: Enable/disable rotating clipping planes on drag (default: false)
  * - **getRotatePlanesOnDrag()**: Get current rotate planes on drag state
+ * - **setDisjointSegmentation(enable: boolean)**: Show the segmentation only outside the crop box (default: false)
+ * - **getDisjointSegmentation()**: Get current disjoint segmentation state
  *
  *
  * @see {@link VolumeCroppingControlTool} - Companion tool for 2D viewport reference lines
@@ -209,7 +213,6 @@ class VolumeCroppingTool extends BaseTool {
   cleanUp: () => void;
   _resizeObservers = new Map();
   _viewportAddedListener: (evt) => void;
-  _hasResolutionChanged = false;
   originalClippingPlanes: ClippingPlane[] = [];
   draggingSphereIndex: number | null = null;
   rotatePlanesOnDrag: boolean = false; // If true, dragging rotates clipping planes instead of camera
@@ -266,6 +269,7 @@ class VolumeCroppingTool extends BaseTool {
         rotateIncrementDegrees: 2,
         rotateSampleDistanceFactor: 2, // Factor to increase sample distance (lower resolution) when rotating
         rotateClippingPlanesIncrementDegrees: 5, // Rotation increment for clipping planes (higher = faster rotation)
+        disjointSegmentation: false,
       },
     }
   ) {
@@ -301,9 +305,9 @@ class VolumeCroppingTool extends BaseTool {
               return;
             }
             const { viewport } = element;
-            const viewPresentation = getViewportPresentation(viewport);
+            const viewFraming = getViewportFraming(viewport);
             resetViewportCamera(viewport);
-            applyViewportPresentation(viewport, viewPresentation);
+            applyViewportFraming(viewport, viewFraming);
             viewport.render();
           });
           resizeObserver.observe(element);
@@ -313,6 +317,13 @@ class VolumeCroppingTool extends BaseTool {
     };
 
     subscribeToElementResize();
+
+    if (this._viewportAddedListener) {
+      eventTarget.removeEventListener(
+        Events.TOOLGROUP_VIEWPORT_ADDED,
+        this._viewportAddedListener
+      );
+    }
 
     this._viewportAddedListener = (evt) => {
       if (evt.detail.toolGroupId === this.toolGroupId) {
@@ -344,6 +355,10 @@ class VolumeCroppingTool extends BaseTool {
     this.configuration.showHandles = false;
 
     const viewport = this._getViewport();
+    if (viewport) {
+      // Restores the segmentation actors, because the clipping planes are now hidden.
+      this._notifyClippingPlanesChanged(viewport);
+    }
     if (
       viewport &&
       this.originalClippingPlanes &&
@@ -386,8 +401,15 @@ class VolumeCroppingTool extends BaseTool {
       this._viewportAddedListener = null; // Clear the reference to the listener
     }
 
+    eventTarget.removeEventListener(
+      Events.VOLUMECROPPINGCONTROL_TOOL_CHANGED,
+      this._onControlToolChange
+    );
+
     const viewportsInfo = this._getViewportsInfo();
     this._unsubscribeToViewportNewVolumeSet(viewportsInfo);
+    // The mode is now Disabled, so the notify restores all actors.
+    this._notifyClippingPlanesChanged();
   }
 
   onCameraModified = (evt) => {
@@ -396,7 +418,20 @@ class VolumeCroppingTool extends BaseTool {
       : evt.detail;
     const enabledElement = getEnabledElement(element);
     this._updateClippingPlanes(enabledElement.viewport);
+    // The camera slab update of the viewport rewrites planes 0 and 1 of every mapper.
+    this._updateSegmentationClipping(enabledElement.viewport);
     enabledElement.viewport.render();
+  };
+
+  _onActorsChanged = () => {
+    // A segmentation that is added or re-created later gets the crop.
+    if (this._isCropActive()) {
+      const viewport = this._getViewport();
+      // addActor rewrites planes 0 and 1 of the image mapper with the camera slab.
+      this._updateClippingPlanes(viewport);
+      this._updateSegmentationClipping(viewport);
+      viewport?.render();
+    }
   };
 
   preMouseDownCallback = (evt: EventTypes.InteractionEventType) => {
@@ -412,12 +447,15 @@ class VolumeCroppingTool extends BaseTool {
     if (!actor) {
       return false;
     }
-    const mapper = actor.getMapper();
-
     const mouseCanvas: [number, number] = [
       evt.detail.currentPoints.canvas[0],
       evt.detail.currentPoints.canvas[1],
     ];
+    // Both handle drags and rotations use interactive quality.
+    armVolume3DInteraction(element, {
+      sampleDistanceFactor: this.configuration.rotateSampleDistanceFactor,
+    });
+
     // Find the sphere under the mouse
     this.draggingSphereIndex = null;
     this.cornerDragOffset = null;
@@ -464,71 +502,49 @@ class VolumeCroppingTool extends BaseTool {
       }
     }
 
-    const hasSampleDistance =
-      'getSampleDistance' in mapper || 'getCurrentSampleDistance' in mapper;
-
-    if (!hasSampleDistance) {
-      return true;
+    if (this.cleanUp !== null) {
+      // Clean up previous event listener
+      document.removeEventListener('mouseup', this.cleanUp);
+      document.removeEventListener('touchend', this.cleanUp);
+      document.removeEventListener('touchcancel', this.cleanUp);
     }
 
-    const originalSampleDistance = mapper.getSampleDistance();
+    this.cleanUp = () => {
+      // All listener types are armed below; whichever fires first must
+      // clear the others so no stale once-listener lingers on document.
+      document.removeEventListener('mouseup', this.cleanUp);
+      document.removeEventListener('touchend', this.cleanUp);
+      document.removeEventListener('touchcancel', this.cleanUp);
 
-    if (!this._hasResolutionChanged) {
-      // A larger sample distance is an interactive downsampling.
-      const rotateSampleDistanceFactor = getLossyDownsampling().interactive
-        ? this.configuration.rotateSampleDistanceFactor
-        : 1;
-      mapper.setSampleDistance(
-        originalSampleDistance * rotateSampleDistanceFactor
-      );
-      this._hasResolutionChanged = true;
+      // Reset cursor style
+      (evt.target as HTMLElement).style.cursor = '';
+      if (this.draggingSphereIndex !== null) {
+        const sphereState = this.sphereStates[this.draggingSphereIndex];
+        const [viewport3D] = this._getViewportsInfo();
+        const renderingEngine = getRenderingEngine(
+          viewport3D.renderingEngineId
+        );
+        const viewport = renderingEngine.getViewport(viewport3D.viewportId);
 
-      if (this.cleanUp !== null) {
-        // Clean up previous event listener
-        document.removeEventListener('mouseup', this.cleanUp);
-        document.removeEventListener('touchend', this.cleanUp);
-        document.removeEventListener('touchcancel', this.cleanUp);
-      }
-
-      this.cleanUp = () => {
-        // All listener types are armed below; whichever fires first must
-        // clear the others so no stale once-listener lingers on document.
-        document.removeEventListener('mouseup', this.cleanUp);
-        document.removeEventListener('touchend', this.cleanUp);
-        document.removeEventListener('touchcancel', this.cleanUp);
-        mapper.setSampleDistance(originalSampleDistance);
-
-        // Reset cursor style
-        (evt.target as HTMLElement).style.cursor = '';
-        if (this.draggingSphereIndex !== null) {
-          const sphereState = this.sphereStates[this.draggingSphereIndex];
-          const [viewport3D] = this._getViewportsInfo();
-          const renderingEngine = getRenderingEngine(
-            viewport3D.renderingEngineId
-          );
-          const viewport = renderingEngine.getViewport(viewport3D.viewportId);
-
-          if (sphereState.isCorner) {
-            this._updateCornerSpheres();
-            this._updateFaceSpheresFromCorners();
-            this._updateClippingPlanesFromFaceSpheres(viewport);
-          }
+        if (sphereState.isCorner) {
+          this._updateCornerSpheres();
+          this._updateFaceSpheresFromCorners();
+          this._updateClippingPlanesFromFaceSpheres(viewport);
         }
-        this.draggingSphereIndex = null;
-        this.cornerDragOffset = null;
-        this.faceDragOffset = null;
-        this.suppressPlaneRotationForCurrentDrag = false;
+      }
+      this.draggingSphereIndex = null;
+      this.cornerDragOffset = null;
+      this.faceDragOffset = null;
+      this.suppressPlaneRotationForCurrentDrag = false;
 
-        viewport.render();
-        this._hasResolutionChanged = false;
-      };
+      viewport.render();
+    };
 
-      document.addEventListener('mouseup', this.cleanUp, { once: true });
-      document.addEventListener('touchend', this.cleanUp, { once: true });
-      // OS-interrupted gestures (incoming call, notification shade) end in
-      // touchcancel, never touchend.
-      document.addEventListener('touchcancel', this.cleanUp, { once: true });
-    }
+    document.addEventListener('mouseup', this.cleanUp, { once: true });
+    document.addEventListener('touchend', this.cleanUp, { once: true });
+    // OS-interrupted gestures (incoming call, notification shade) end in
+    // touchcancel, never touchend.
+    document.addEventListener('touchcancel', this.cleanUp, { once: true });
 
     return true;
   };
@@ -682,7 +698,6 @@ class VolumeCroppingTool extends BaseTool {
     }
 
     if (
-      visible &&
       viewport &&
       this.originalClippingPlanes?.length >= NUM_CLIPPING_PLANES
     ) {
@@ -739,6 +754,94 @@ class VolumeCroppingTool extends BaseTool {
     if (viewport) {
       viewport.render();
     }
+  }
+
+  /**
+   * Gets whether the segmentation shows only outside the crop box.
+   *
+   * @returns True when the disjoint segmentation display is on
+   */
+  getDisjointSegmentation(): boolean {
+    return !!this.configuration.disjointSegmentation;
+  }
+
+  /**
+   * Sets the disjoint segmentation display. When it is on and the clipping
+   * planes are visible, the volume shows inside the crop box and the
+   * segmentation actors show only outside the crop box, so the two never
+   * overlap. This applies to the 3D viewport of this tool, and, through the
+   * VOLUMECROPPING_TOOL_CHANGED event, to the orthographic viewports of a
+   * VolumeCroppingControlTool: there the volume shows inside the crop
+   * rectangle and the segmentation outside it. A move or a rotation of the
+   * crop box in any of these viewports updates the split in all of them.
+   * When it is off, the crop box crops the segmentation actors of the 3D
+   * viewport to the inside, like the volume.
+   *
+   * A 2D slice outside the crop box depth shows only the segmentation. The
+   * split also applies to segmentation actors that are added later, and the
+   * actors are restored when the clipping planes are hidden or a tool is
+   * disabled.
+   *
+   * Limits:
+   * - Segmentation actors are the actors with a `representationUID`. In the 2D
+   *   viewports all other actors (for example a fusion volume) are cropped to
+   *   the rectangle. Contour segmentations in 2D are SVG annotations, not
+   *   actors, so they are not split.
+   * - Labelmaps that render as image slices (vtkImageMapper) and surface
+   *   segmentations in the 2D viewports ignore the shader replacements, so
+   *   they still overlap the image inside the crop rectangle.
+   * - With `LABELMAP_EDGE_PROJECTION_BLEND`, the labelmap renderer can replace
+   *   the image actor with one actor that has two components (image and
+   *   labelmap). The 2D viewports do not split this combined actor, because
+   *   the inverted shader would hide the image inside the crop rectangle. The
+   *   actor keeps its slab planes only, as it did before the disjoint mode,
+   *   so the image and the labelmap overlap there.
+   * - The split applies only while the VolumeCroppingControlTool of a 2D
+   *   viewport is not disabled.
+   * - The 3D segmentation uses the crop planes in world coordinates, so it
+   *   assumes an identity user matrix on the actors.
+   *
+   * The disjoint display uses vtk.js shader replacements; see
+   * `setCropClippingPlanes`.
+   *
+   * @param enable - True to show the segmentation only outside the crop box
+   */
+  setDisjointSegmentation(enable: boolean): void {
+    this.configuration.disjointSegmentation = enable;
+    const viewport = this._getViewport();
+    if (
+      viewport &&
+      this.originalClippingPlanes?.length >= NUM_CLIPPING_PLANES
+    ) {
+      this._notifyClippingPlanesChanged(viewport);
+      viewport.render();
+    }
+  }
+
+  _isCropActive(): boolean {
+    return (
+      !!this.configuration.showClippingPlanes &&
+      this.mode !== ToolModes.Disabled &&
+      this.originalClippingPlanes?.length >= NUM_CLIPPING_PLANES
+    );
+  }
+
+  _isDisjointSegmentationActive(): boolean {
+    return !!this.configuration.disjointSegmentation && this._isCropActive();
+  }
+
+  /**
+   * Crops the segmentation actors of the 3D viewport with the crop box: to the
+   * inside, like the volume, or, in the disjoint mode, to the outside only.
+   * Restores them when the crop box is off.
+   */
+  _updateSegmentationClipping(viewport): void {
+    const planes = this._isCropActive() ? this.originalClippingPlanes : null;
+    const invert = this._isDisjointSegmentationActive();
+    viewport
+      ?.getActors()
+      .filter(({ representationUID }) => representationUID)
+      .forEach(({ actor }) => setCropClippingPlanes(actor, planes, { invert }));
   }
 
   _dragCallback(evt: EventTypes.InteractionEventType): void {
@@ -1244,7 +1347,16 @@ class VolumeCroppingTool extends BaseTool {
     this.seriesInstanceUID = imageData.seriesInstanceUID || 'unknown';
 
     this.volumeDirectionVectors = extractVolumeDirectionVectors(imageData);
-    const { xDir, yDir, zDir } = this.volumeDirectionVectors;
+    // Face normals are rows of the inverse transform. A tilted CT's
+    // slice step itself cannot serve as the normal of a clipping plane.
+    const inverse = imageData.getWorldToIndex();
+    const [xDir, yDir, zDir] = [0, 1, 2].map(
+      (axis) =>
+        vec3.normalize(
+          [0, 0, 0],
+          [inverse[axis], inverse[axis + 4], inverse[axis + 8]]
+        ) as Types.Point3
+    );
 
     // Get volume bounds and dimensions in index space
     const dimensions = imageData.getDimensions();
@@ -1416,9 +1528,7 @@ class VolumeCroppingTool extends BaseTool {
 
     eventTarget.addEventListener(
       Events.VOLUMECROPPINGCONTROL_TOOL_CHANGED,
-      (evt) => {
-        this._onControlToolChange(evt);
-      }
+      this._onControlToolChange
     );
     viewport.render();
   };
@@ -1788,13 +1898,19 @@ class VolumeCroppingTool extends BaseTool {
     this._updateEdgeLines();
   }
 
-  _onNewVolume = () => {
+  _onNewVolume = (evt: Types.EventTypes.DisplaySetsChangedEvent) => {
+    if (!evt.detail.sourceChanged) {
+      this._onActorsChanged();
+      return;
+    }
+
     const viewportsInfo = this._getViewportsInfo();
     this._setHandlesInScene(false);
     this.originalClippingPlanes = [];
     this.sphereStates = [];
     this.edgeLines = {};
     this._initialize3DViewports(viewportsInfo);
+    this._notifyClippingPlanesChanged();
   };
 
   _unsubscribeToViewportNewVolumeSet(viewportsInfo) {
@@ -1806,8 +1922,8 @@ class VolumeCroppingTool extends BaseTool {
       const { element } = viewport;
 
       element.removeEventListener(
-        Enums.Events.VOLUME_VIEWPORT_NEW_VOLUME,
-        this._onNewVolume
+        Enums.Events.DISPLAY_SETS_CHANGED,
+        this._onNewVolume as EventListener
       );
     });
   }
@@ -1821,8 +1937,8 @@ class VolumeCroppingTool extends BaseTool {
       const { element } = viewport;
 
       element.addEventListener(
-        Enums.Events.VOLUME_VIEWPORT_NEW_VOLUME,
-        this._onNewVolume
+        Enums.Events.DISPLAY_SETS_CHANGED,
+        this._onNewVolume as EventListener
       );
     });
   }
@@ -2102,12 +2218,7 @@ class VolumeCroppingTool extends BaseTool {
       this._updateClippingPlanes(viewport);
       viewport.render();
 
-      triggerEvent(eventTarget, Events.VOLUMECROPPING_TOOL_CHANGED, {
-        originalClippingPlanes: this.originalClippingPlanes,
-        viewportId: viewport.id,
-        renderingEngineId: viewport.renderingEngineId,
-        seriesInstanceUID: this.seriesInstanceUID,
-      });
+      this._notifyClippingPlanesChanged(viewport);
     }
   };
 
@@ -2177,10 +2288,14 @@ class VolumeCroppingTool extends BaseTool {
       seriesInstanceUID?: string;
       viewportId?: string;
       renderingEngineId?: string;
+      disjointSegmentation: boolean;
     } = {
       originalClippingPlanes: this.originalClippingPlanes,
       seriesInstanceUID: this.seriesInstanceUID,
+      disjointSegmentation: this._isDisjointSegmentationActive(),
     };
+
+    this._updateSegmentationClipping(viewport ?? this._getViewport());
 
     if (viewport) {
       eventData.viewportId = viewport.id;
@@ -2198,27 +2313,15 @@ class VolumeCroppingTool extends BaseTool {
     yDir: Types.Point3,
     zDir: Types.Point3
   ): Types.Point3 {
-    const deltaXY = [
-      faceY[0] - faceX[0],
-      faceY[1] - faceX[1],
-      faceY[2] - faceX[2],
-    ];
-    const distY =
-      deltaXY[0] * yDir[0] + deltaXY[1] * yDir[1] + deltaXY[2] * yDir[2];
-
-    const deltaXZ = [
-      faceZ[0] - faceX[0],
-      faceZ[1] - faceX[1],
-      faceZ[2] - faceX[2],
-    ];
-    const distZ =
-      deltaXZ[0] * zDir[0] + deltaXZ[1] * zDir[1] + deltaXZ[2] * zDir[2];
-
-    return [
-      faceX[0] + distY * yDir[0] + distZ * zDir[0],
-      faceX[1] + distY * yDir[1] + distZ * zDir[1],
-      faceX[2] + distY * yDir[2] + distZ * zDir[2],
-    ] as Types.Point3;
+    // In a tilted acquisition the face normals are not orthogonal. Moving
+    // along one normal can move the corner off either of the other planes.
+    const { threePlaneIntersection, planeEquation } =
+      cornerstoneUtilities.planar;
+    return threePlaneIntersection(
+      planeEquation(xDir, faceX),
+      planeEquation(yDir, faceY),
+      planeEquation(zDir, faceZ)
+    );
   }
 
   _calculateCornerFromProjection(
@@ -2229,15 +2332,14 @@ class VolumeCroppingTool extends BaseTool {
     yDir: Types.Point3,
     zDir: Types.Point3
   ): Types.Point3 {
-    const dX = faceX[0] * xDir[0] + faceX[1] * xDir[1] + faceX[2] * xDir[2];
-    const dY = faceY[0] * yDir[0] + faceY[1] * yDir[1] + faceY[2] * yDir[2];
-    const dZ = faceZ[0] * zDir[0] + faceZ[1] * zDir[1] + faceZ[2] * zDir[2];
-
-    return [
-      dX * xDir[0] + dY * yDir[0] + dZ * zDir[0],
-      dX * xDir[1] + dY * yDir[1] + dZ * zDir[1],
-      dX * xDir[2] + dY * yDir[2] + dZ * zDir[2],
-    ] as Types.Point3;
+    return this._calculateCornerFromFaces(
+      faceX,
+      faceY,
+      faceZ,
+      xDir,
+      yDir,
+      zDir
+    );
   }
 
   _updateEdgeLines(): void {

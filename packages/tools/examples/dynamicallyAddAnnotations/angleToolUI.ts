@@ -119,7 +119,7 @@ function addButtonListeners(form: HTMLFormElement): void {
             )
           : viewport.canvasToWorld(coords.point3);
 
-      AngleTool.hydrate(viewport.id, [worldPoint1, worldPoint2, worldPoint3]);
+      AngleTool.hydrate(viewport, [worldPoint1, worldPoint2, worldPoint3]);
     });
   });
 }

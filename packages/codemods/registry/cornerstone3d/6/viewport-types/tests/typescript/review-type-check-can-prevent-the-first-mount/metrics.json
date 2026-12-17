@@ -4,7 +4,7 @@
       "cardinality": {
         "file": "input.ts",
         "line": "12",
-        "rule": "ViewportType.STACK: the viewport may not show its data yet"
+        "rule": "ViewportType.STACK: a 6.0 planar viewport draws the images or their volume as it decides, and the picture is the same, so it has no public stack or volume mode; delete the test where both branches work on a planar viewport, test viewport.type === Enums.ViewportType.PLANAR for the family, or read viewport.getRenderPlan() where the application shows how the viewport draws"
       },
       "count": 1
     },
@@ -12,7 +12,23 @@
       "cardinality": {
         "file": "input.ts",
         "line": "16",
-        "rule": "'stack': the viewport may not show its data yet"
+        "rule": "'stack': a 6.0 planar viewport draws the images or their volume as it decides, and the picture is the same, so it has no public stack or volume mode; delete the test where both branches work on a planar viewport, test viewport.type === Enums.ViewportType.PLANAR for the family, or read viewport.getRenderPlan() where the application shows how the viewport draws"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "24",
+        "rule": "'orthographic': a 6.0 planar viewport draws the images or their volume as it decides, and the picture is the same, so it has no public stack or volume mode; delete the test where both branches work on a planar viewport, test viewport.type === Enums.ViewportType.PLANAR for the family, or read viewport.getRenderPlan() where the application shows how the viewport draws"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "25",
+        "rule": "ViewportType.STACK: a 6.0 planar viewport draws the images or their volume as it decides, and the picture is the same, so it has no public stack or volume mode; delete the test where both branches work on a planar viewport, test viewport.type === Enums.ViewportType.PLANAR for the family, or read viewport.getRenderPlan() where the application shows how the viewport draws"
       },
       "count": 1
     },
@@ -20,7 +36,7 @@
       "cardinality": {
         "file": "input.ts",
         "line": "8",
-        "rule": "ViewportType.STACK: the viewport may not show its data yet"
+        "rule": "ViewportType.STACK: a 6.0 planar viewport draws the images or their volume as it decides, and the picture is the same, so it has no public stack or volume mode; delete the test where both branches work on a planar viewport, test viewport.type === Enums.ViewportType.PLANAR for the family, or read viewport.getRenderPlan() where the application shows how the viewport draws"
       },
       "count": 1
     }

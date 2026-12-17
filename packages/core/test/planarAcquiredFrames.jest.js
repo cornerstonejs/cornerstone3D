@@ -11,22 +11,27 @@ import {
   VOILUTFunctionType,
   VoxelReductions,
 } from '../src/enums';
-import { ActorRenderMode } from '../src/types';
+import { PlanarRenderModeId } from '../src/RenderingEngine/Viewports/Planar/planarRenderModeIds';
 import * as metaData from '../src/metaData';
 import cache from '../src/cache/cache';
 import * as utilities from '../src/utilities';
+import { getVolumeGeometryFromImageIds } from '../src/utilities/generateVolumePropsFromImageIds';
+import { getOrientationVectors } from '../src/RenderingEngine/Viewports/Volume3D/vtkVolume3DInitialCamera';
 import * as imageLoader from '../src/loaders/imageLoader';
-import PlanarViewport from '../src/RenderingEngine/GenericViewport/Planar/PlanarViewport';
-import { PlanarRenderPathDecisionService } from '../src/RenderingEngine/GenericViewport/Planar/PlanarRenderPathDecisionService';
+import PlanarViewport from '../src/RenderingEngine/Viewports/Planar/PlanarViewport';
+import { PlanarRenderPathDecisionService } from '../src/RenderingEngine/Viewports/Planar/PlanarRenderPathDecisionService';
 import {
   acquiredFrameIndexOfVolumePoint,
   withAcquiredFrames,
-} from '../src/RenderingEngine/GenericViewport/Planar/planarAcquiredFrames';
-import { getImageSliceOverlayOrder } from '../src/RenderingEngine/GenericViewport/Planar/VtkVolumeSliceRenderPath';
-import { triggerPlanarVolumeNewImageOfPlacedSlice } from '../src/RenderingEngine/GenericViewport/Planar/planarImageEvents';
-import { resolvePlanarRenderPathProjection } from '../src/RenderingEngine/GenericViewport/Planar/planarRenderPathProjection';
+} from '../src/RenderingEngine/Viewports/Planar/planarAcquiredFrames';
+import {
+  getImageSliceOverlayOrder,
+  getSliceActorDepthOrder,
+} from '../src/RenderingEngine/Viewports/Planar/planarSliceDepth';
+import { triggerPlanarVolumeNewImageOfPlacedSlice } from '../src/RenderingEngine/Viewports/Planar/planarImageEvents';
+import { resolvePlanarRenderPathProjection } from '../src/RenderingEngine/Viewports/Planar/planarRenderPathProjection';
 import renderingEngineCache from '../src/RenderingEngine/renderingEngineCache';
-import genericViewportDisplaySetMetadataProvider from '../src/utilities/genericViewportDisplaySetMetadataProvider';
+import { displaySetRegistry } from '@cornerstonejs/metadata';
 import {
   resetGpuSettingsPreset,
   setGpuSettingsPreset,
@@ -34,8 +39,14 @@ import {
 import { setLossyDownsampling } from '../src/init';
 import eventTarget from '../src/eventTarget';
 import triggerEvent from '../src/utilities/triggerEvent';
-import { VtkImageMapperRenderPath } from '../src/RenderingEngine/GenericViewport/Planar/VtkImageMapperRenderPath';
+import { VtkFrameRenderPath } from '../src/RenderingEngine/Viewports/Planar/VtkFrameRenderPath';
 import { dataKindOf } from '../src/RenderingEngine/helpers/fidelityIndicator/fidelityIndicatorState';
+
+// Exercise a real GPU preset even though jsdom has no GPU.
+jest.mock('../src/utilities/renderingCapabilities', () => ({
+  ...jest.requireActual('../src/utilities/renderingCapabilities'),
+  getRendererClass: () => 'desktop',
+}));
 
 // These tests need final downsampling, which is off by default.
 beforeAll(() => setLossyDownsampling({ final: true }));
@@ -71,6 +82,147 @@ function createVolume({ volumeId, dimensions, spacing, imageIds }) {
   };
 }
 
+it('keeps segmentation slices above every image layer in either mount order', () => {
+  const slice = () => ({ getClassName: () => 'vtkImageSlice' });
+  const [source, firstMask, pet, secondMask, other] = Array.from(
+    { length: 5 },
+    slice
+  );
+  const image = (actor) => ({ actor, reference: { kind: 'image' } });
+  const mask = (actor) => ({ actor, reference: { kind: 'segmentation' } });
+  const overlays = [
+    mask(firstMask),
+    image(pet),
+    mask(secondMask),
+    image(other),
+  ];
+  const renderer = {
+    getActors: () => [source, ...overlays.map(({ actor }) => actor)],
+  };
+  const ctx = {
+    vtk: { renderer },
+    viewport: {
+      isCurrentDisplaySetId: (id) => id === 'CT',
+      getOverlayActors: () => overlays,
+    },
+  };
+  expect(getSliceActorDepthOrder(ctx, 'CT', source)).toBe(0);
+  const order = (actor) => getSliceActorDepthOrder(ctx, 'overlay', actor);
+  expect([pet, other, firstMask, secondMask].map(order)).toEqual([1, 2, 3, 4]);
+  overlays.reverse();
+  expect([other, pet, secondMask, firstMask].map(order)).toEqual([1, 2, 3, 4]);
+});
+
+describe('acquired frame geometry', () => {
+  it('sets the 3D acquisition camera perpendicular to tilted frames', () => {
+    const a = Math.PI / 12;
+    const direction = [1, 0, 0, 0, Math.cos(a), -Math.sin(a), 0, 0, 1];
+    const { viewPlaneNormal, viewUp } = getOrientationVectors({
+      imageVolume: { direction },
+      orientation: OrientationAxis.ACQUISITION,
+    });
+    expect(viewPlaneNormal[1]).toBeCloseTo(-Math.sin(a), 6);
+    expect(viewPlaneNormal[2]).toBeCloseTo(-Math.cos(a), 6);
+    expect(viewUp[2]).toBeCloseTo(Math.sin(a), 6);
+  });
+
+  it('rejects singular coordinates without caching a failed inverse or reading a voxel', () => {
+    const grid = {
+      origin: [0, 0, 0],
+      direction: [1, 0, 0, 0, 1, 0, 0, 0, 1],
+      spacing: [0.7, 0.7, 0],
+      dimensions: [16, 16, 16],
+      voxelManager: { getAtIJK: jest.fn(() => 42) },
+    };
+    const point = [7, 7, 9];
+    const { VoxelManager } = utilities;
+    expect(() => VoxelManager.worldToIndexContinuous(grid, point)).toThrow(
+      RangeError
+    );
+    expect(VoxelManager.sampleAtWorld(grid, point)).toBeNaN();
+    expect(grid.voxelManager.getAtIJK).not.toHaveBeenCalled();
+    grid.spacing[2] = 3;
+    const ijk = VoxelManager.worldToIndexContinuous(grid, point);
+    [10, 10, 3].forEach((n, axis) => expect(ijk[axis]).toBeCloseTo(n));
+    expect(VoxelManager.sampleAtWorld(grid, point)).toBeCloseTo(42);
+    // Applications can update the geometry on the same object.
+    grid.spacing[2] = 0;
+    expect(VoxelManager.sampleAtWorld(grid, point)).toBeNaN();
+    expect(() => VoxelManager.worldToIndexContinuous(grid, point)).toThrow(
+      RangeError
+    );
+    const invalid = utilities.voxelGrid.gridWorldToIndex(grid, point);
+    expect(invalid.every(Number.isNaN)).toBe(true);
+    expect(utilities.voxelGrid.gridContainsIndex(grid, invalid)).toBe(false);
+  });
+
+  it('handles a single valid frame and rejects linearly dependent directions', () => {
+    const grid = {
+      origin: [0, 0, 5],
+      spacing: [1, 1, 1],
+      dimensions: [16, 16, 1],
+      direction: [1, 0, 0, 0, 1, 0, 1, 0, 0],
+    };
+    const convert = () =>
+      utilities.VoxelManager.worldToIndexContinuous(grid, [2, 3, 5]);
+    expect(convert).toThrow(RangeError);
+    grid.direction = [1, 0, 0, 0, 1, 0, 0, 0, 1];
+    expect(convert()).toEqual([2, 3, 0]);
+    grid.direction[0] = -1;
+    expect(convert()[0]).toBe(-2);
+    grid.direction[0] = 0;
+    expect(convert).toThrow(RangeError);
+  });
+
+  it.each([0, -0.5, 0.5])(
+    'maps a pixel to the same voxel and source frame with %p mm lateral travel per slice',
+    (travel) => {
+      const imageIds = ['grid:0', 'grid:1', 'grid:2'];
+      const provider = (type, id) => {
+        const k = imageIds.indexOf(id);
+        if (type === MetadataModules.IMAGE_PLANE && k >= 0) {
+          return {
+            rows: 32,
+            columns: 48,
+            pixelSpacing: [0.75, 0.5],
+            imageOrientationPatient: [1, 0, 0, 0, 1, 0],
+            imagePositionPatient: [10, 20 + k * travel, -8 + 2 * k],
+          };
+        }
+      };
+      metaData.addProvider(provider, 10000);
+      try {
+        const geometry = getVolumeGeometryFromImageIds([...imageIds].reverse());
+        expect(geometry.sortedImageIds).toEqual(imageIds);
+        expect(geometry.spacing[2]).toBeCloseTo(Math.hypot(2, travel));
+        expect(utilities.isAcquisitionPlaneNormal(geometry, [0, 0, -1])).toBe(
+          true
+        );
+        // Pixel (8, 12) lies 4 mm across and 9 mm down from each frame origin.
+        imageIds.forEach((imageId, k) => {
+          const world = [14, 29 + k * travel, -8 + 2 * k];
+          const ijk = utilities.VoxelManager.worldToIndexContinuous(
+            geometry,
+            world
+          );
+          [8, 12, k].forEach((value, axis) =>
+            expect(ijk[axis]).toBeCloseTo(value, 5)
+          );
+          expect(
+            utilities.getClosestImageId(
+              { ...geometry, imageIds },
+              world,
+              [0, 0, 1]
+            )
+          ).toBe(imageId);
+        });
+      } finally {
+        metaData.removeProvider(provider);
+      }
+    }
+  );
+});
+
 describe('PlanarRenderPathDecisionService acquired frames (API)', () => {
   const imageIds = Array.from({ length: 2464 }, (_, i) => `ct:${i}`);
   const dataSet = { imageIds, volumeId: 'ct-volume' };
@@ -99,11 +251,12 @@ describe('PlanarRenderPathDecisionService acquired frames (API)', () => {
   it('keeps the volume path for a reduced volume, and allows the frames', () => {
     const options = {
       orientation: OrientationAxis.ACQUISITION,
+      preferVolumePath: true,
       preferAcquiredFrames: true,
     };
 
     expect(service.select(dataSet, options).renderMode).toBe(
-      ActorRenderMode.VTK_VOLUME_SLICE
+      PlanarRenderModeId.VTK_GPU_VOLUME_SLICE
     );
     expect(service.canDrawAcquiredFrames(dataSet, options)).toBe(true);
   });
@@ -144,7 +297,7 @@ describe('PlanarRenderPathDecisionService acquired frames (API)', () => {
 });
 
 describe('PlanarViewport acquired frames in the volume path (user experience)', () => {
-  const dataId = 'ct-display-set';
+  const displaySetId = 'ct-display-set';
   const segId = 'seg-display-set';
   const volumeId = 'ct-volume';
   const FOR = 'planar-test-frame';
@@ -166,7 +319,7 @@ describe('PlanarViewport acquired frames in the volume path (user experience)', 
   let releaseFrames;
   const engineId = 'acquired-frames-engine';
 
-  const sourceBinding = () => viewport.bindings.get(dataId);
+  const sourceBinding = () => viewport.bindings.get(displaySetId);
   const volumeActor = () => sourceBinding().rendering.actor;
   const frameRendering = () => sourceBinding().getRenderings()[1];
 
@@ -175,7 +328,7 @@ describe('PlanarViewport acquired frames in the volume path (user experience)', 
   function createVolumeAttachment(ctx, data) {
     const actor = vtkImageSlice.newInstance();
     const rendering = {
-      renderMode: ActorRenderMode.VTK_VOLUME_SLICE,
+      renderMode: PlanarRenderModeId.VTK_GPU_VOLUME_SLICE,
       actorEntryUID: `${data.id}-volume`,
       actor,
       imageVolume: data.imageVolume,
@@ -205,14 +358,14 @@ describe('PlanarViewport acquired frames in the volume path (user experience)', 
 
     return {
       rendering,
-      updateDataPresentation: (props) => {
-        rendering.dataPresentation = props;
+      updateAppearance: (props) => {
+        rendering.appearance = props;
         actor.setVisibility(props?.visible !== false);
       },
       applyViewState: (viewState) => {
         const projection = resolvePlanarRenderPathProjection({
           ctx,
-          dataId: data.id,
+          displaySetId: data.id,
           rendering,
           viewState,
         });
@@ -236,7 +389,7 @@ describe('PlanarViewport acquired frames in the volume path (user experience)', 
         uid: rendering.actorEntryUID,
         actor,
         referencedId: data.volumeId,
-        actorMapper: { actor, renderMode: ActorRenderMode.VTK_VOLUME_SLICE },
+        displaySetId: data.id,
       }),
       getImageData: () => volume.imageData,
       removeData: jest.fn(),
@@ -260,7 +413,7 @@ describe('PlanarViewport acquired frames in the volume path (user experience)', 
 
   async function mount(orientation = OrientationAxis.AXIAL) {
     await viewport.setDisplaySets({
-      displaySetId: dataId,
+      displaySetId: displaySetId,
       options: { orientation },
     });
     await flush();
@@ -334,13 +487,11 @@ describe('PlanarViewport acquired frames in the volume path (user experience)', 
       };
     };
     metaData.addProvider(provider, 10000);
-    genericViewportDisplaySetMetadataProvider.add(dataId, {
-      kind: 'planar',
+    displaySetRegistry.add(displaySetId, {
       imageIds,
       volumeId,
     });
-    genericViewportDisplaySetMetadataProvider.add(segId, {
-      kind: 'planar',
+    displaySetRegistry.add(segId, {
       imageIds,
       volumeId: 'seg-volume',
     });
@@ -422,7 +573,7 @@ describe('PlanarViewport acquired frames in the volume path (user experience)', 
     viewport.destroy();
     renderingEngineCache.delete(engineId);
     metaData.removeProvider(provider);
-    genericViewportDisplaySetMetadataProvider.clear();
+    displaySetRegistry.clear();
     resetGpuSettingsPreset();
     jest.restoreAllMocks();
   });
@@ -431,7 +582,7 @@ describe('PlanarViewport acquired frames in the volume path (user experience)', 
     await mount();
 
     expect(sourceBinding().rendering.renderMode).toBe(
-      ActorRenderMode.VTK_VOLUME_SLICE
+      PlanarRenderModeId.VTK_GPU_VOLUME_SLICE
     );
     expect(viewport.getCurrentMode()).toBe('volume');
     expect(volumeActor().getVisibility()).toBe(true);
@@ -527,7 +678,7 @@ describe('PlanarViewport acquired frames in the volume path (user experience)', 
       nodes(utilities.createLinearRGBTransferFunction(volumeVOI))
     );
 
-    viewport.setDisplaySetPresentation(dataId, {
+    viewport.setDisplaySetAppearance(displaySetId, {
       voiLUTFunction: VOILUTFunctionType.SAMPLED_SIGMOID,
     });
 
@@ -601,12 +752,12 @@ describe('PlanarViewport acquired frames in the volume path (user experience)', 
     renderer.getActiveCamera.mockReturnValue(vtkCamera.newInstance());
     viewport.renderPathResolver = {
       resolve: () => ({
-        createRenderPath: () => new VtkImageMapperRenderPath(),
+        createRenderPath: () => new VtkFrameRenderPath(),
       }),
     };
     await viewport.setDisplaySets({
-      displaySetId: dataId,
-      options: { renderMode: ActorRenderMode.VTK_IMAGE },
+      displaySetId: displaySetId,
+      options: { renderMode: PlanarRenderModeId.VTK_FRAME },
     });
     await flush();
 
@@ -614,41 +765,51 @@ describe('PlanarViewport acquired frames in the volume path (user experience)', 
   });
 
   function bindStack() {
-    viewport.bindings.set(dataId, {
+    viewport.bindings.set(displaySetId, {
       applyViewState: jest.fn(),
-      data: { id: dataId, type: 'image', imageIds },
+      data: { id: displaySetId, type: 'image', imageIds },
       getImageData: jest.fn(),
       getFrameOfReferenceUID: () => FOR,
       removeData: jest.fn(),
       rendering: {
-        renderMode: ActorRenderMode.VTK_IMAGE,
+        renderMode: PlanarRenderModeId.VTK_FRAME,
         currentImageIdIndex: 3,
       },
       role: 'source',
-      updateDataPresentation: jest.fn(),
+      updateAppearance: jest.fn(),
     });
-    viewport.mountedData.promoteSourceDataId(dataId);
+    viewport.mountedData.promoteSourceDisplaySetId(displaySetId);
     return jest.spyOn(viewport, 'setImageIdIndex');
   }
 
   it('moves a stack to the image closest to a focal-point reference', () => {
     const setImageIdIndex = bindStack();
 
-    // The reference that crosshairs send through jumpToFocalPoint.
-    viewport.setViewReference({ cameraFocalPoint: [100, 100, 16] });
+    // A reference of the display set of the stack with a focal point.
+    viewport.setViewReference({
+      displaySetId,
+      cameraFocalPoint: [100, 100, 16],
+    });
     expect(setImageIdIndex).toHaveBeenLastCalledWith(8);
   });
 
   // The API must do this: a focal point that no image of the stack holds,
-  // or a plane of another orientation, does not move the stack.
+  // or a plane of another orientation, does not move the stack. Nor does a
+  // reference that names only a point (row 248): a stack does not take it
+  // with navigation, as the legacy stack viewport of 5.18.3.
   it('keeps the image for a focal point far from the stack or of another plane', () => {
     const setImageIdIndex = bindStack();
 
-    viewport.setViewReference({ cameraFocalPoint: [100, 100, 516] });
     viewport.setViewReference({
+      displaySetId,
+      cameraFocalPoint: [100, 100, 516],
+    });
+    viewport.setViewReference({
+      displaySetId,
       cameraFocalPoint: [100, 100, 16],
       viewPlaneNormal: [1, 0, 0],
     });
+    viewport.setViewReference({ cameraFocalPoint: [100, 100, 16] });
     expect(setImageIdIndex).not.toHaveBeenCalled();
   });
 
@@ -660,14 +821,23 @@ describe('PlanarViewport acquired frames in the volume path (user experience)', 
     expect(frameRendering().actor.getVisibility()).toBe(true);
     // The overlay counts only the volume slice of the source below it.
     const actors = viewport.getActors();
-    expect(actors.map((entry) => entry.actorMapper.renderMode)).toEqual([
-      ActorRenderMode.VTK_VOLUME_SLICE,
-      ActorRenderMode.VTK_IMAGE,
-      ActorRenderMode.VTK_VOLUME_SLICE,
+    expect(actors.map((entry) => entry.displaySetId)).toEqual([
+      displaySetId,
+      displaySetId,
+      segId,
+    ]);
+    expect(actors[1].actor).toBe(frameRendering().actor);
+    expect(
+      viewport
+        .getRenderPlan()
+        .map((layer) => [layer.displaySetId, layer.reslice])
+    ).toEqual([
+      [displaySetId, 'texture3d'],
+      [segId, 'texture3d'],
     ]);
     // The frame entry gives no second measurement target.
     expect(actors[1].referencedId).toBeUndefined();
-    expect(viewport.getDefaultActor().uid).toBe(`${dataId}-volume`);
+    expect(viewport.getDefaultActor().uid).toBe(`${displaySetId}-volume`);
     // Both source actors are below the labelmap in the depth order.
     expect(getImageSliceOverlayOrder(renderer, actors[2].actor)).toBe(1);
     const laterOverlay = vtkImageSlice.newInstance();

@@ -40,7 +40,7 @@ function getVtkDisplayCoords(
   canvasPos: Point2
 ): Point3 {
   const renderer = viewport.getRenderer();
-  const view = renderer?.getRenderWindow()?.getViews()[0] as
+  const view = renderer?.getRenderWindow()?.getViews()[0] as unknown as
     | vtkOpenGLRenderWindow
     | undefined;
 

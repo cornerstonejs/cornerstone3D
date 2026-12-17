@@ -38,6 +38,8 @@ interface ICamera<TScale = number> {
 }
 
 interface ResetCameraOptions {
+  /** A pinned volume reverts to following its shared group by default. */
+  resetDimensionGroup?: boolean;
   resetPan?: boolean;
   resetZoom?: boolean;
   resetToCenter?: boolean;

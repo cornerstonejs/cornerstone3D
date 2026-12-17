@@ -1,7 +1,14 @@
+import { getToolCandidates } from '../../stateManagement/annotation/toolAnnotations';
+import { check } from '../../display/evaluation';
+import { rejectChange } from '../../stateManagement/records';
+import type { ViewportSelector } from '../../display/types';
+import type { HydrateOptions } from '../../types/AnnotationTypes';
+import { triggerAnnotationModified } from '../../stateManagement/annotation/helpers/state';
+import triggerAnnotationRender from '../../utilities/triggerAnnotationRender';
+import { segmentColor as getSegmentColor } from '../../display/colors';
 import {
   getEnabledElement,
   utilities as csUtils,
-  getEnabledElementByViewportId,
   utilities,
 } from '@cornerstonejs/core';
 import type { Types } from '@cornerstonejs/core';
@@ -9,16 +16,13 @@ import type { Types } from '@cornerstonejs/core';
 import {
   addAnnotation,
   getAllAnnotations,
-  getAnnotations,
-  removeAnnotation,
 } from '../../stateManagement/annotation/annotationState';
 import { isAnnotationLocked } from '../../stateManagement/annotation/annotationLocking';
-import { isAnnotationVisible } from '../../stateManagement/annotation/annotationVisibility';
 import {
   drawLine as drawLineSvg,
   drawHandles as drawHandlesSvg,
 } from '../../drawingSvg';
-import { getViewportIdsWithToolToRender } from '../../utilities/viewportFilters';
+import { getViewportsWithToolToRender } from '../../utilities/viewportFilters';
 import { hideElementCursor } from '../../cursors/elementCursor';
 import type {
   EventTypes,
@@ -31,11 +35,9 @@ import type {
   SegmentBidirectionalAnnotation,
 } from '../../types/ToolSpecificAnnotationTypes';
 
-import triggerAnnotationRenderForViewportIds from '../../utilities/triggerAnnotationRenderForViewportIds';
 import getViewportICamera from '../../utilities/getViewportICamera';
 import type { StyleSpecifier } from '../../types/AnnotationStyle';
 import BidirectionalTool from '../annotation/BidirectionalTool';
-import { getSegmentIndexColor } from '../../stateManagement/segmentation/config/segmentationColor';
 import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
 
 const cs3dLogger = cornerstoneUtilities.logger.toolsLog.getLogger(
@@ -47,7 +49,7 @@ class SegmentBidirectionalTool extends BidirectionalTool {
 
   editData: {
     annotation: Annotation;
-    viewportIdsToRender: string[];
+    viewportsToRender: Types.IViewport[];
     handleIndex?: number;
     movingTextBox: boolean;
     newAnnotation?: boolean;
@@ -133,92 +135,58 @@ class SegmentBidirectionalTool extends BidirectionalTool {
 
     addAnnotation(annotation, element);
 
-    const viewportIdsToRender = getViewportIdsWithToolToRender(
+    const viewportsToRender = getViewportsWithToolToRender(
       element,
       this.getToolName()
     );
 
     this.editData = {
       annotation,
-      viewportIdsToRender,
+      viewportsToRender,
       handleIndex: 1,
       movingTextBox: false,
       newAnnotation: true,
       hasMoved: false,
     };
     this._activateDraw(element);
+    this.beginAnnotation(element, annotation);
 
     hideElementCursor(element);
 
     evt.preventDefault();
 
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+    triggerAnnotationRender(viewportsToRender);
 
     return annotation;
   }
 
   static hydrate = (
-    viewportId: string,
+    pane: ViewportSelector | string,
     axis: [[Types.Point3, Types.Point3], [Types.Point3, Types.Point3]],
-    options?: {
+    options?: HydrateOptions<SegmentBidirectionalTool> & {
       segmentIndex?: number;
       segmentationId?: string;
-      annotationUID?: string;
-      toolInstance?: SegmentBidirectionalTool;
-      referencedImageId?: string;
-      viewplaneNormal?: Types.Point3;
-      viewUp?: Types.Point3;
     }
-  ): SegmentBidirectionalAnnotation => {
-    const enabledElement = getEnabledElementByViewportId(viewportId);
-    if (!enabledElement) {
-      return;
-    }
-    const { viewport } = enabledElement;
-
-    // check if there is already an annotation for that segmentIndex in that
-    // segmentation, if so remove it first
-    const existingAnnotations = getAllAnnotations();
-    const toolAnnotations = existingAnnotations.filter(
-      (annotation) => annotation.metadata.toolName === 'SegmentBidirectional'
-    ) as SegmentBidirectionalAnnotation[];
-
-    const existingAnnotation = toolAnnotations.find((annotation) => {
-      const { metadata } = annotation;
-
-      if (
-        metadata.segmentIndex === options?.segmentIndex &&
-        metadata.segmentationId === options?.segmentationId
-      ) {
-        return true;
-      }
-
-      return false;
-    });
-
-    if (existingAnnotation) {
-      removeAnnotation(existingAnnotation.annotationUID);
-    }
-
-    const {
-      FrameOfReferenceUID,
-      referencedImageId,
-      viewPlaneNormal,
-      instance,
-    } = this.hydrateBase<SegmentBidirectionalTool>(
+  ): SegmentBidirectionalAnnotation | undefined => {
+    const points = axis.flat();
+    const base = this.hydrateBase(
       SegmentBidirectionalTool,
-      enabledElement,
-      axis[0],
+      pane,
+      points,
       options
     );
-
-    const [majorAxis, minorAxis] = axis;
-    const [major0, major1] = majorAxis;
-    const [minor0, minor1] = minorAxis;
-    const points = [major0, major1, minor0, minor1];
-
-    // Exclude toolInstance from the options passed into the metadata
-    const { toolInstance, ...serializableOptions } = options || {};
+    if (!base) return;
+    const { metadata, instance, viewport, placement } = base;
+    const { FrameOfReferenceUID } = metadata;
+    const { segmentationId, segmentIndex } = options ?? {};
+    if (segmentationId && segmentIndex) {
+      const target = { segmentationId, segmentIndex };
+      const status = check(viewport, 'edit', target);
+      if ('reason' in status) {
+        rejectChange(status.reason, target, viewport);
+        return;
+      }
+    }
 
     const annotation = {
       annotationUID: options?.annotationUID || utilities.uuidv4(),
@@ -244,19 +212,41 @@ class SegmentBidirectionalTool extends BidirectionalTool {
       invalidated: false,
       isLocked: false,
       isVisible: true,
-      metadata: {
-        segmentIndex: options?.segmentIndex,
-        segmentationId: options?.segmentationId,
-        toolName: instance.getToolName(),
-        viewPlaneNormal,
-        FrameOfReferenceUID,
-        referencedImageId,
-        ...serializableOptions,
-      },
+      metadata: { ...metadata, segmentIndex, segmentationId },
     };
-    addAnnotation(annotation, viewport.element);
-
-    triggerAnnotationRenderForViewportIds([viewport.id]);
+    // Recalculating a measurement must leave other display sets and phases alone.
+    const previous =
+      segmentationId &&
+      segmentIndex &&
+      (getAllAnnotations().find(
+        (item) =>
+          item.metadata.toolName === instance.getToolName() &&
+          item.metadata.segmentationId === segmentationId &&
+          item.metadata.segmentIndex === segmentIndex &&
+          item.metadata.FrameOfReferenceUID === FrameOfReferenceUID &&
+          item.metadata.displaySetId === metadata.displaySetId &&
+          item.metadata.dimensionGroupNumber ===
+            metadata.dimensionGroupNumber &&
+          (!options.annotationUID ||
+            item.annotationUID === options.annotationUID)
+      ) as SegmentBidirectionalAnnotation);
+    if (previous) {
+      const target = { annotationUID: previous.annotationUID };
+      const status = check(viewport, 'edit', target);
+      if ('reason' in status) {
+        rejectChange(status.reason, target, viewport);
+        return;
+      }
+      previous.data.handles.points = points;
+      previous.data.cachedStats = {};
+      previous.invalidated = true;
+      Object.assign(previous.metadata, annotation.metadata);
+      triggerAnnotationModified(previous, viewport.element);
+      triggerAnnotationRender(viewport.element);
+      return previous;
+    }
+    if (!addAnnotation(annotation, placement)) return;
+    triggerAnnotationRender(viewport.element);
 
     return annotation as SegmentBidirectionalAnnotation;
   };
@@ -277,7 +267,7 @@ class SegmentBidirectionalTool extends BidirectionalTool {
     const { viewport } = enabledElement;
     const { element } = viewport;
     const viewportId = viewport.id;
-    let annotations = getAnnotations(this.getToolName(), element);
+    let annotations = getToolCandidates(this.getToolName(), element);
 
     if (!annotations?.length) {
       return renderStatus;
@@ -299,6 +289,7 @@ class SegmentBidirectionalTool extends BidirectionalTool {
     const styleSpecifier: StyleSpecifier = {
       toolGroupId: this.toolGroupId,
       toolName: this.getToolName(),
+      viewport: enabledElement.viewport,
       viewportId: enabledElement.viewport.id,
     };
 
@@ -316,8 +307,8 @@ class SegmentBidirectionalTool extends BidirectionalTool {
         annotation,
         styleSpecifier,
       });
-      const colorArray = getSegmentIndexColor(
-        viewportId,
+      const colorArray = getSegmentColor(
+        viewport,
         segmentationId,
         segmentIndex
       );
@@ -352,10 +343,6 @@ class SegmentBidirectionalTool extends BidirectionalTool {
       }
 
       let activeHandleCanvasCoords;
-
-      if (!isAnnotationVisible(annotationUID)) {
-        continue;
-      }
 
       if (
         !isAnnotationLocked(annotationUID) &&

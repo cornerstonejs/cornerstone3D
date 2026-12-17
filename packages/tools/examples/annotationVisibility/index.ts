@@ -1,9 +1,10 @@
+import { batch } from '@cornerstonejs/tools';
 import type { PlanarViewport, Types } from '@cornerstonejs/core';
 import {
   RenderingEngine,
   Enums,
   getRenderingEngine,
-  utilities,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   initDemo,
@@ -13,6 +14,7 @@ import {
   addDropdownToToolbar,
 } from '../../../../utils/demo/helpers';
 import {
+  display,
   LengthTool,
   BidirectionalTool,
   ArrowAnnotateTool,
@@ -37,7 +39,7 @@ console.warn(
 
 const { MouseBindings } = csToolsEnums;
 
-const { selection, visibility } = annotation;
+const { selection } = annotation;
 const { ViewportType } = Enums;
 const displaySetId = 'annotationVisibilityt';
 const viewportId = 'CT_STACK';
@@ -81,7 +83,7 @@ addButtonToToolbar({
     if (annotationUIDs && annotationUIDs.length) {
       const annotationUID = annotationUIDs[0];
 
-      visibility.setAnnotationVisibility(annotationUID, false);
+      annotation.get(annotationUID).display.setVisible(false);
 
       // Render the image to see it was hidden
       const renderingEngine = getRenderingEngine(renderingEngineId);
@@ -90,29 +92,24 @@ addButtonToToolbar({
   },
 });
 
+function showAll(visible: boolean) {
+  const targets = annotation.state
+    .getAllAnnotations()
+    .map(({ annotationUID }) => ({ annotationUID }));
+  batch(() =>
+    targets.forEach(({ annotationUID }) =>
+      annotation.get(annotationUID).display.setVisible(visible)
+    )
+  );
+}
+
 addButtonToToolbar({
   title: 'Show all Annotation',
-  onClick: () => {
-    visibility.showAllAnnotations();
-    const renderingEngine = getRenderingEngine(renderingEngineId);
-    renderingEngine.renderViewports([viewportId]);
-  },
+  onClick: () => showAll(true),
 });
-
 addButtonToToolbar({
   title: 'Hide All Annotations',
-  onClick: () => {
-    const annotationsUIDs = annotation.state
-      .getAllAnnotations()
-      .map((a) => a.annotationUID);
-
-    annotationsUIDs.forEach((annotationUID) => {
-      visibility.setAnnotationVisibility(annotationUID, false);
-    });
-
-    const renderingEngine = getRenderingEngine(renderingEngineId);
-    renderingEngine.renderViewports([viewportId]);
-  },
+  onClick: () => showAll(false),
 });
 
 const tools = [
@@ -214,13 +211,14 @@ async function run() {
   const stack = [imageIds[0]];
 
   // Set the stack on the viewport
-  utilities.genericViewportDisplaySetMetadataProvider.add(displaySetId, {
-    kind: 'planar',
+  displaySetRegistry.add(displaySetId, {
     imageIds: stack,
-    initialImageIdIndex: 0,
   });
 
-  await viewport.setDisplaySets({ displaySetId });
+  await viewport.setDisplaySets({
+    displaySetId,
+    options: { initialImageIdIndex: 0 },
+  });
 
   // Render the image
   viewport.render();

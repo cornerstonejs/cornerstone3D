@@ -1,33 +1,18 @@
-import {
-  Enums,
-  getEnabledElements,
-  utilities,
-  type Types,
-} from '@cornerstonejs/core';
+import type { Types } from '@cornerstonejs/core';
 import type { VolumeViewport3D } from '@cornerstonejs/core';
 import SegmentationRepresentations from '../../../enums/SegmentationRepresentations';
 import { getSurfaceRepresentationUID } from '../../../stateManagement/segmentation/helpers/getSegmentationActor';
 import { resetViewportCamera } from '../../../utilities/setViewportCamera';
+import { mountOf, mountedSurfaceByActor } from '../../../display/mounted';
+import { describe } from '../../../display/evaluation';
+import { scopeContext } from '../../../display/scope';
+import { segmentationEntry } from '../../../stateManagement/records';
+import { generatedSurfaceMount } from '../../../stateManagement/segmentation/generatedSurfaces';
 
 /**
- * Whether a surface goes on the viewport as a geometry display set: a next
- * 3D viewport.
- */
-function showsSurfacesAsDisplaySets(
-  viewport: Types.IViewport
-): viewport is VolumeViewport3D {
-  return viewport.type === Enums.ViewportType.VOLUME_3D;
-}
-
-/**
- * Shows a surface of a segmentation on a next 3D viewport as a geometry
- * display set, under the id of its geometry. The colour and the visibility of
- * the surface are the presentation of the display set. The first call on a
- * viewport, whose actors have no entry of the surface, mounts the display
- * set, registered with its segmentation so that its actor entry carries the
- * representation UID, and fits the camera, as the legacy viewport does for a
- * new surface. A later call sets the presentation only: the display set draws
- * the points and the polys of its geometry at each render.
+ * Mount a segment as a 3D geometry display set. Fit the camera on the
+ * first mount only. A new mesh replaces the actor for the same segment,
+ * while appearance changes update the existing actor in place.
  *
  * @param viewport - The next 3D viewport.
  * @param geometryId - The id of the cached geometry of the surface.
@@ -45,56 +30,83 @@ async function addOrUpdateSurfaceDisplaySet(
     surface.segmentIndex
   );
 
-  viewport.setDisplaySetPresentation(geometryId, {
+  const appearance = {
     color: surface.color,
     visible: surface.visible !== false,
-  });
-
-  if (
-    viewport
-      .getActors()
-      .some((entry) => entry.representationUID === representationUID)
-  ) {
+  };
+  const previous = viewport
+    .getActors()
+    .find((entry) => entry.representationUID === representationUID);
+  if (previous?.referencedId === geometryId) {
+    viewport.setDisplaySetAppearance(geometryId, appearance);
     return;
   }
-
-  utilities.genericViewportDisplaySetMetadataProvider.add(geometryId, {
-    geometryId,
-    reference: {
-      kind: 'segmentation',
-      segmentationId,
-      representationUID,
-    },
+  // Mount the replacement before retiring the old actor. An empty 3D
+  // viewport would fit the camera to the next mesh, losing the user's view.
+  // Removing the display set also cancels its queued add, even before
+  // the data provider has started. Keep the previous actor until success.
+  const mount = mountOf(viewport);
+  const owner = segmentationEntry(segmentationId);
+  const request = generatedSurfaceMount(segmentationId, geometryId);
+  let cancelled = false;
+  const cancel = () => {
+    if (cancelled) return;
+    cancelled = true;
+    if (!viewport.isDestroyed) viewport.removeDisplaySet(geometryId);
+  };
+  const check = () => {
+    if (cancelled || !owner || !mount || viewport.isDestroyed) return;
+    const live =
+      owner === segmentationEntry(segmentationId) && mount === mountOf(viewport)
+        ? describe(scopeContext(viewport), owner)
+        : undefined;
+    if (
+      !live?.visible ||
+      live.representation !== SegmentationRepresentations.Surface ||
+      (request && !request.matchesPhase(viewport))
+    )
+      cancel();
+  };
+  request?.signal.addEventListener('abort', cancel);
+  mount?.pending?.add(check);
+  mount?.cleanup.add(cancel);
+  try {
+    check();
+    if (cancelled) return;
+    await viewport.addDisplaySet(geometryId, {
+      role: 'overlay',
+      segmentationOverlay: {
+        kind: 'segmentation',
+        segmentationId,
+        representationUID,
+      },
+      appearance,
+    });
+    check();
+  } finally {
+    request?.signal.removeEventListener('abort', cancel);
+    mount?.pending?.delete(check);
+    mount?.cleanup.delete(cancel);
+  }
+  if (viewport.isDestroyed || cancelled) return;
+  const entry = viewport
+    .getActors()
+    .find((item) => item.referencedId === geometryId);
+  if (!entry) return;
+  mountedSurfaceByActor.set(entry.actor, {
+    segmentationId,
+    surface,
+    group: request?.group,
   });
-  await viewport.addDisplaySet(geometryId, {
-    renderMode: 'vtkGeometry3d',
-    role: 'overlay',
-  });
-  resetViewportCamera(viewport);
+  if (previous?.referencedId) viewport.removeDisplaySet(previous.referencedId);
+  else resetViewportCamera(viewport, { resetDimensionGroup: false });
 }
 
-/**
- * Whether a viewport of any rendering engine shows the display set of an id.
- */
-function isShownOnAViewport(displaySetId: string): boolean {
-  return getEnabledElements().some(({ viewport }) =>
-    (viewport as Partial<VolumeViewport3D>)
-      .getActors?.()
-      .some(({ referencedId }) => referencedId === displaySetId)
-  );
-}
-
-/**
- * Takes the surfaces of a segmentation off a next 3D viewport: every geometry
- * display set whose actor entry carries a Surface representation UID of the
- * segmentation, with its registration when no other viewport shows it.
- *
- * @param viewport - The next 3D viewport.
- * @param segmentationId - The id of the segmentation.
- */
+/** Remove just this viewport's surface bindings. */
 function removeSurfaceDisplaySets(
   viewport: VolumeViewport3D,
-  segmentationId: string
+  segmentationId: string,
+  keep?: Set<string>
 ): void {
   const prefix = `${segmentationId}-${SegmentationRepresentations.Surface}-`;
 
@@ -102,21 +114,18 @@ function removeSurfaceDisplaySets(
     if (
       !referencedId ||
       typeof representationUID !== 'string' ||
-      !representationUID.startsWith(prefix)
+      !representationUID.startsWith(prefix) ||
+      keep?.has(representationUID)
     ) {
       return;
     }
 
-    viewport.removeData(referencedId);
-
-    if (!isShownOnAViewport(referencedId)) {
-      utilities.genericViewportDisplaySetMetadataProvider.remove(referencedId);
-    }
+    viewport.removeDisplaySet(referencedId);
   });
 }
 
+export { addOrUpdateSurfaceDisplaySet, removeSurfaceDisplaySets };
 export {
-  addOrUpdateSurfaceDisplaySet,
-  removeSurfaceDisplaySets,
+  mountedSurfaces,
   showsSurfacesAsDisplaySets,
-};
+} from '../../../display/mounted';

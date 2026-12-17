@@ -3,8 +3,8 @@ import {
   Enums,
   RenderingEngine,
   imageLoader,
-  utilities,
   volumeLoader,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   addBrushSizeSlider,
@@ -71,7 +71,7 @@ const content = document.getElementById('content');
 
 setTitleAndDescription(
   'Labelmap Overlap Playground',
-  'Minimal overlap demo with a stack viewport on top and axial, sagittal, and coronal orthographic viewports below. Paint with segments 1-3 and toggle Allow Overlap to switch between overwrite-all and overlap editing.'
+  'Paint on the acquired CT images above or the axial, sagittal and coronal planes below. Choose segments 1–3 and toggle Allow Overlap to compare overlapping and overwriting.'
 );
 
 const instructions = document.createElement('p');
@@ -169,14 +169,12 @@ async function addSegmentationToState(imageIds: string[]) {
           referencedImageIds: imageIds,
         },
       },
-      config: {
-        label: 'Overlap Playground',
-        segmentOrder: [1, 2, 3],
-        segments: {
-          1: { label: 'Segment 1' },
-          2: { label: 'Segment 2' },
-          3: { label: 'Segment 3' },
-        },
+      label: 'Overlap Playground',
+      segmentOrder: [1, 2, 3],
+      segments: {
+        1: { label: 'Segment 1' },
+        2: { label: 'Segment 2' },
+        3: { label: 'Segment 3' },
       },
     },
   ]);
@@ -370,13 +368,10 @@ async function run() {
     toolGroup.addViewport(viewportId, renderingEngineId);
   });
 
-  utilities.genericViewportDisplaySetMetadataProvider.add(stackDisplaySetId, {
-    kind: 'planar',
+  displaySetRegistry.add(stackDisplaySetId, {
     imageIds,
-    initialImageIdIndex: Math.floor(imageIds.length / 2),
   });
-  utilities.genericViewportDisplaySetMetadataProvider.add(volumeDisplaySetId, {
-    kind: 'planar',
+  displaySetRegistry.add(volumeDisplaySetId, {
     imageIds,
     volumeId,
   });
@@ -384,7 +379,10 @@ async function run() {
   const stackViewport = renderingEngine.getViewport<PlanarViewport>(
     viewportIds.STACK
   );
-  await stackViewport.setDisplaySets({ displaySetId: stackDisplaySetId });
+  await stackViewport.setDisplaySets({
+    displaySetId: stackDisplaySetId,
+    options: { initialImageIdIndex: Math.floor(imageIds.length / 2) },
+  });
 
   const volumeViewportIds = [
     viewportIds.AXIAL,
@@ -393,55 +391,14 @@ async function run() {
   ];
   await Promise.all(
     volumeViewportIds.map((viewportId) =>
-      renderingEngine
-        .getViewport<PlanarViewport>(viewportId)
-        .setDisplaySets({ displaySetId: volumeDisplaySetId })
+      renderingEngine.getViewport<PlanarViewport>(viewportId).setDisplaySets({
+        displaySetId: volumeDisplaySetId,
+      })
     )
   );
 
-  await segmentation.addLabelmapRepresentationToViewportMap({
-    [viewportIds.STACK]: [
-      {
-        segmentationId,
-        type: csToolsEnums.SegmentationRepresentations.Labelmap,
-        config: {
-          useSliceRendering: true,
-        },
-      },
-    ],
-    [viewportIds.AXIAL]: [
-      {
-        segmentationId,
-        type: csToolsEnums.SegmentationRepresentations.Labelmap,
-        config: {
-          useSliceRendering: true,
-        },
-      },
-    ],
-    [viewportIds.SAGITTAL]: [
-      {
-        segmentationId,
-        type: csToolsEnums.SegmentationRepresentations.Labelmap,
-        config: {
-          useSliceRendering: true,
-        },
-      },
-    ],
-    [viewportIds.CORONAL]: [
-      {
-        segmentationId,
-        type: csToolsEnums.SegmentationRepresentations.Labelmap,
-        config: {
-          useSliceRendering: true,
-        },
-      },
-    ],
-  });
-
-  segmentation.config.style.setStyle(
-    {
-      type: csToolsEnums.SegmentationRepresentations.Labelmap,
-    },
+  cornerstoneTools.segmentation.setDefaultStyle(
+    csToolsEnums.SegmentationRepresentations.Labelmap,
     {
       fillAlpha: 0.45,
       fillAlphaInactive: 0.45,
@@ -453,6 +410,11 @@ async function run() {
     }
   );
 
+  for (const viewport of renderingEngine.getViewports()) {
+    cornerstoneTools.context
+      .forViewport(viewport)
+      .configure({ activeSegmentationId: segmentationId });
+  }
   segmentation.segmentIndex.setActiveSegmentIndex(segmentationId, 1);
   renderingEngine.render();
 }

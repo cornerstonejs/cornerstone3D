@@ -1,8 +1,4 @@
-import {
-  cache,
-  getEnabledElementByViewportId,
-  utilities,
-} from '@cornerstonejs/core';
+import { cache, displaySetRegistry } from '@cornerstonejs/core';
 import { computeSurfaceFromLabelmapSegmentation } from './surfaceComputationStrategies';
 import { updateSurfaceData } from './updateSurfaceData';
 
@@ -17,25 +13,33 @@ jest.mock('@cornerstonejs/core', () => ({
     getGeometry: jest.fn(),
     removeGeometryLoadObject: jest.fn(),
   },
-  getEnabledElementByViewportId: jest.fn(),
+  displaySetRegistry: { remove: jest.fn() },
   utilities: {
-    genericViewportDisplaySetMetadataProvider: { remove: jest.fn() },
     logger: {
       polySegLog: { getLogger: () => ({ warn: jest.fn() }) },
     },
   },
 }));
+const mockPanes: unknown[] = [];
+
 jest.mock('@cornerstonejs/tools', () => ({
   utilities: {
+    captureRevision: () => () => true,
     segmentation: { getUniqueSegmentIndices: () => [1] },
   },
   segmentation: {
     state: {
-      getViewportIdsWithSegmentation: () => ['next3D', 'other3D'],
+      getViewportsWithSegmentation: () => mockPanes,
       getSegmentation: () => ({
-        representationData: { Surface: { geometryIds: new Map() } },
+        representationData: {
+          Surface: {
+            geometryIds: new Map([
+              [1, 'segmentation_seg_surface_1'],
+              [2, 'segmentation_seg_surface_2'],
+            ]),
+          },
+        },
       }),
-      getSegmentationRepresentation: jest.fn(),
     },
     triggerSegmentationEvents: { triggerSegmentationModified: jest.fn() },
   },
@@ -56,13 +60,13 @@ describe('updateSurfaceData with a deleted segment', () => {
     const other = {
       type: 'volume3d',
       getActors: () => createSurfaceActorEntries('other3D'),
-      removeData: jest.fn(),
+      removeDisplaySet: jest.fn(),
       render: jest.fn(),
     };
     const next = {
       type: 'volume3d',
       getActors: () => createSurfaceActorEntries('next3D'),
-      removeData: jest.fn(),
+      removeDisplaySet: jest.fn(),
       render: jest.fn(),
     };
     const surface = { points: [0, 0, 0], polys: [1, 0] };
@@ -76,10 +80,12 @@ describe('updateSurfaceData with a deleted segment', () => {
     (computeSurfaceFromLabelmapSegmentation as jest.Mock).mockResolvedValue([
       { segmentIndex: 1, data: { points: [1, 1, 1], polys: [1, 0] } },
     ]);
-    (getEnabledElementByViewportId as jest.Mock).mockImplementation(
-      (viewportId: string) => ({
-        viewport: viewportId === 'other3D' ? other : next,
-      })
+    // Both engines deliberately use the same viewport ID.
+    mockPanes.splice(
+      0,
+      mockPanes.length,
+      { ...other, id: '3d', renderingEngineId: 'one' },
+      { ...next, id: '3d', renderingEngineId: 'two' }
     );
     (cache.getGeometry as jest.Mock).mockImplementation((geometryId: string) =>
       cached.get(geometryId)
@@ -94,13 +100,17 @@ describe('updateSurfaceData with a deleted segment', () => {
 
     await updateSurfaceData('seg');
 
-    expect(other.removeData).toHaveBeenCalledTimes(1);
-    expect(other.removeData).toHaveBeenCalledWith('segmentation_seg_surface_2');
-    expect(next.removeData).toHaveBeenCalledTimes(1);
-    expect(next.removeData).toHaveBeenCalledWith('segmentation_seg_surface_2');
-    expect(
-      utilities.genericViewportDisplaySetMetadataProvider.remove
-    ).toHaveBeenCalledWith('segmentation_seg_surface_2');
+    expect(other.removeDisplaySet).toHaveBeenCalledTimes(1);
+    expect(other.removeDisplaySet).toHaveBeenCalledWith(
+      'segmentation_seg_surface_2'
+    );
+    expect(next.removeDisplaySet).toHaveBeenCalledTimes(1);
+    expect(next.removeDisplaySet).toHaveBeenCalledWith(
+      'segmentation_seg_surface_2'
+    );
+    expect(displaySetRegistry.remove).toHaveBeenCalledWith(
+      'segmentation_seg_surface_2'
+    );
     expect(next.render).toHaveBeenCalled();
     expect(cache.removeGeometryLoadObject).toHaveBeenCalledTimes(1);
     expect(cache.removeGeometryLoadObject).toHaveBeenCalledWith(

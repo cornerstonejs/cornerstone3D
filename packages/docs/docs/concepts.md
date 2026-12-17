@@ -19,7 +19,7 @@ import {
   RenderingEngine,
   Enums,
   volumeLoader,
-  utilities,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 
 // RENDER
@@ -51,18 +51,19 @@ const volume = await volumeLoader.createAndCacheVolume(volumeId, { imageIds });
 volume.load();
 
 // Register the images once as a display set, then show it
-utilities.genericViewportDisplaySetMetadataProvider.add('ctVolume', {
-  kind: 'planar',
+displaySetRegistry.add('ctVolume', {
   imageIds,
   volumeId,
 });
 
 const viewport = renderingEngine.getViewport(viewportId);
 
-await viewport.setDisplaySets({ displaySetId: 'ctVolume' });
+await viewport.setDisplaySets({
+  displaySetId: 'ctVolume',
+});
 
-// The look of the data is the presentation of its display set
-viewport.setDisplaySetPresentation('ctVolume', {
+// The look of the data is the appearance of its display set
+viewport.setDisplaySetAppearance('ctVolume', {
   voiRange: { lower: -160, upper: 240 },
 });
 

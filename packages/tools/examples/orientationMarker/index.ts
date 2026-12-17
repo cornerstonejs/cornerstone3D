@@ -3,7 +3,7 @@ import {
   RenderingEngine,
   Enums,
   volumeLoader,
-  utilities,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   initDemo,
@@ -237,12 +237,11 @@ async function run() {
 
   const ctViewportIds = viewportIds.slice(0, 2);
 
-  utilities.genericViewportDisplaySetMetadataProvider.add(ctDisplaySetId, {
+  displaySetRegistry.add(ctDisplaySetId, {
     imageIds: ctImageIds,
     volumeId: ctVolumeId,
   });
-  utilities.genericViewportDisplaySetMetadataProvider.add(ptDisplaySetId, {
-    kind: 'planar',
+  displaySetRegistry.add(ptDisplaySetId, {
     imageIds: ptImageIds,
     volumeId: ptVolumeId,
   });
@@ -251,7 +250,7 @@ async function run() {
     const viewport = renderingEngine.getViewport<VolumeViewport3D>(viewportId);
 
     viewport.setDisplaySets({ displaySetId: ctDisplaySetId }).then(() => {
-      viewport.setDisplaySetPresentation(ctDisplaySetId, {
+      viewport.setDisplaySetAppearance(ctDisplaySetId, {
         preset: 'CT-Bone',
       });
 
@@ -263,15 +262,19 @@ async function run() {
     viewportIds[2]
   );
 
-  ptViewport.setDisplaySets({ displaySetId: ptDisplaySetId }).then(() => {
-    ptViewport.setDisplaySetPresentation(ptDisplaySetId, {
-      ...petPresentation(),
-      blendMode: Enums.BlendModes.MAXIMUM_INTENSITY_BLEND,
-      slabThickness: 300,
-    });
+  ptViewport
+    .setDisplaySets({
+      displaySetId: ptDisplaySetId,
+    })
+    .then(() => {
+      ptViewport.setDisplaySetAppearance(ptDisplaySetId, {
+        ...petPresentation(),
+        blendMode: Enums.BlendModes.MAXIMUM_INTENSITY_BLEND,
+        slabThickness: 300,
+      });
 
-    ptViewport.render();
-  });
+      ptViewport.render();
+    });
 
   ctToolGroup.setToolActive(OrientationMarkerTool.toolName);
   ptToolGroup.setToolActive(OrientationMarkerTool.toolName);

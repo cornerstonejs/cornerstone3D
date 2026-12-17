@@ -1,5 +1,9 @@
 import type { Types, VideoViewport } from '@cornerstonejs/core';
-import { RenderingEngine, Enums, utilities } from '@cornerstonejs/core';
+import {
+  RenderingEngine,
+  Enums,
+  displaySetRegistry,
+} from '@cornerstonejs/core';
 import dicomImageLoader from '@cornerstonejs/dicom-image-loader';
 import { api } from 'dicomweb-client';
 import {
@@ -149,33 +153,29 @@ function instanceField(displaySet: DisplaySet, key: string): string {
 function registerDisplaySetData(row: Row) {
   const { displaySetId, displaySet, hint, client } = row;
   const imageIds = [...displaySet.imageIds];
-  const provider = utilities.genericViewportDisplaySetMetadataProvider;
+  const provider = displaySetRegistry;
 
   switch (hint) {
     case 'video':
-      provider.add(displaySetId, { kind: 'video', sourceDataId: imageIds[0] });
+      provider.add(displaySetId, { imageId: imageIds[0] });
       break;
     case 'ecg':
-      provider.add(displaySetId, { kind: 'ecg', sourceDataId: imageIds[0] });
+      provider.add(displaySetId, { imageId: imageIds[0] });
       break;
     case 'wholeslide':
       provider.add(displaySetId, {
         imageIds,
-        kind: 'wsi',
         options: { webClient: client },
       });
       break;
     case 'stack':
       provider.add(displaySetId, {
         imageIds,
-        kind: 'planar',
-        initialImageIdIndex: Math.floor(imageIds.length / 2),
       });
       break;
     case 'volume':
       provider.add(displaySetId, {
         imageIds,
-        kind: 'planar',
         volumeId: `cornerstoneStreamingImageVolume:${displaySetId}`,
       });
       break;
@@ -250,18 +250,24 @@ async function mountRow(row: Row) {
     const options =
       row.hint === 'volume'
         ? { orientation: Enums.OrientationAxis.AXIAL }
-        : undefined;
+        : row.hint === 'stack'
+          ? {
+              initialImageIdIndex: Math.floor(
+                row.displaySet.imageIds.length / 2
+              ),
+            }
+          : undefined;
 
     // The unified entry point: resolves the displaySetId through the registry,
     // loads the type-specific data, and records the mounted display set.
     await viewport.setDisplaySets({ displaySetId: row.displaySetId, options });
 
     if (row.hint === 'volume') {
-      viewport.setDisplaySetPresentation(row.displaySetId, ctPresentation());
+      viewport.setDisplaySetAppearance(row.displaySetId, ctPresentation());
     }
     if (row.hint === 'volume3d') {
       // 3D needs a preset to be visible; setDisplaySets already loaded the volume.
-      viewport.setDisplaySetPresentation(row.displaySetId, {
+      viewport.setDisplaySetAppearance(row.displaySetId, {
         preset: 'CT-Bone',
       });
     }
@@ -358,7 +364,10 @@ async function loadSeries(series: SourceSeries) {
   let imageIds: string[];
 
   if (series.isWsi) {
-    const webClient = new api.DICOMwebClient({ url: wadoRsRoot });
+    const webClient = new api.DICOMwebClient({
+      url: wadoRsRoot,
+      singlepart: false,
+    });
     imageIds = await createImageIdsAndCacheMetaData({
       StudyInstanceUID: series.StudyInstanceUID,
       SeriesInstanceUID: series.SeriesInstanceUID,
@@ -366,8 +375,10 @@ async function loadSeries(series: SourceSeries) {
       wadoRsRoot,
       convertMultiframe: false,
     });
-    webClient.getDICOMwebMetadata = (imageId) =>
-      wadors.metaDataManager.get(imageId);
+    Object.assign(webClient, {
+      getDICOMwebMetadata: (imageId: string) =>
+        wadors.metaDataManager.get(imageId),
+    });
     client = webClient;
   } else {
     imageIds = await createImageIdsAndCacheMetaData({

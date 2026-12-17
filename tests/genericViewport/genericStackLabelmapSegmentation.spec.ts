@@ -2,7 +2,7 @@ import { test } from '@playwright/test';
 import {
   createExampleUrl,
   checkForCanvasSnapshot,
-  expectGenericViewportRuntime,
+  expectViewportRuntime,
   getVisibleViewportCanvas,
   screenShotPaths,
   simulateDrawPath,
@@ -51,14 +51,14 @@ test.describe('Stack Labelmap Segmentation - Next (GPU)', () => {
   test.beforeEach(navigateToExample());
 
   test('should use PlanarViewport GPU runtime', async ({ page }) => {
-    await expectGenericViewportRuntime(page, [
+    await expectViewportRuntime(page, [
       {
         renderingEngineId: 'myRenderingEngine',
         viewportId: 'STACK_VIEWPORT',
         constructorName: 'PlanarViewport',
         type: 'planar',
-        renderModesByDataId: {
-          'stack-labelmap-segmentation-next:ct': 'vtkImage',
+        renderModesByDisplaySetId: {
+          'stack-labelmap-segmentation-next:ct': 'vtkFrame',
         },
       },
       {
@@ -66,8 +66,8 @@ test.describe('Stack Labelmap Segmentation - Next (GPU)', () => {
         viewportId: 'STACK_VIEWPORT_2',
         constructorName: 'PlanarViewport',
         type: 'planar',
-        renderModesByDataId: {
-          'stack-labelmap-segmentation-next:mg': 'vtkImage',
+        renderModesByDisplaySetId: {
+          'stack-labelmap-segmentation-next:mg': 'vtkFrame',
         },
       },
     ]);
@@ -88,14 +88,14 @@ test.describe('Stack Labelmap Segmentation - Next (CPU)', () => {
   test.beforeEach(navigateToExample({ cpu: 'true' }));
 
   test('should use PlanarViewport CPU runtime', async ({ page }) => {
-    await expectGenericViewportRuntime(page, [
+    await expectViewportRuntime(page, [
       {
         renderingEngineId: 'myRenderingEngine',
         viewportId: 'STACK_VIEWPORT',
         constructorName: 'PlanarViewport',
         type: 'planar',
-        renderModesByDataId: {
-          'stack-labelmap-segmentation-next:ct': 'cpuImage',
+        renderModesByDisplaySetId: {
+          'stack-labelmap-segmentation-next:ct': 'canvasFrame',
         },
       },
       {
@@ -103,8 +103,8 @@ test.describe('Stack Labelmap Segmentation - Next (CPU)', () => {
         viewportId: 'STACK_VIEWPORT_2',
         constructorName: 'PlanarViewport',
         type: 'planar',
-        renderModesByDataId: {
-          'stack-labelmap-segmentation-next:mg': 'cpuImage',
+        renderModesByDisplaySetId: {
+          'stack-labelmap-segmentation-next:mg': 'canvasFrame',
         },
       },
     ]);

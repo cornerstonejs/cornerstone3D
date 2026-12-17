@@ -8,14 +8,19 @@ import {
   bindsAt,
   bracketKey,
   coreImportOf,
+  declarationNodeOf,
   isCoreEnum,
   isCoreExport,
   isCoreNamespace,
   isNameTaken,
+  isStableBinding,
+  keptValue,
+  methodCall,
   referencesOf,
   removeProperty,
   site,
   staticKeyName,
+  unwrap,
 } from './lib.ts';
 import type { Node } from './lib.ts';
 
@@ -25,19 +30,47 @@ const manual = new HeldMetric(useMetricAtom('cornerstone3d-6-manual'));
 /** Rewrites at a decision of the migration guide. */
 const review = new HeldMetric(useMetricAtom('cornerstone3d-6-review'));
 
+/** What a listener of one of the two mount events of 5.x reads now. */
+const MOUNT_EVENT_NOTE =
+  'DISPLAY_SETS_CHANGED also fires when an overlay such as a labelmap is added or removed: a listener that cares only for the source adds if (!evt.detail.sourceChanged) return';
+
+/** What a listener of one of the two out of bounds events of 5.x reads now. */
+const OUT_OF_BOUNDS_NOTE =
+  'SCROLL_OUT_OF_BOUNDS fires for a stack, a volume in any orientation and a video, from utilities.scroll and from viewport.scroll, on the element and on eventTarget, and not with loop; the detail is { viewportId, renderingEngineId, displaySetId, volumeId, sliceIndex, numberOfSlices, delta, direction, imageId }, and sliceIndex is the position the scroll stopped at';
+
+/** What a listener of a removed per-scroll event listens to now. */
+const SCROLL_EVENT_NOTE =
+  'no event fires for each scroll: listen to NEW_IMAGE for the slice that is shown and to CAMERA_MODIFIED for the camera; a scroll stopped at the first or the last slice fires SCROLL_OUT_OF_BOUNDS';
+
 /** The removed events that have one event in their place, and why to review. */
 const RENAMED_EVENTS: Record<string, { name: string; note: string }> = {
   STACK_NEW_IMAGE: {
     name: 'NEW_IMAGE',
-    note: 'NEW_IMAGE also fires for each slice of a volume',
+    note: 'NEW_IMAGE also fires for each slice of a volume, and detail.imageIdIndex is detail.sliceIndex',
   },
   VOLUME_NEW_IMAGE: {
     name: 'NEW_IMAGE',
-    note: 'detail.imageIndex is detail.imageIdIndex',
+    note: 'detail.imageIndex is detail.sliceIndex',
+  },
+  VIEWPORT_NEW_IMAGE_SET: {
+    name: 'DISPLAY_SETS_CHANGED',
+    note: `${MOUNT_EVENT_NOTE}, and the detail has no imageIds and no currentImageIdIndex (ask the viewport)`,
+  },
+  VOLUME_VIEWPORT_NEW_VOLUME: {
+    name: 'DISPLAY_SETS_CHANGED',
+    note: `${MOUNT_EVENT_NOTE}, it fires for a stack too, and the detail has no volumeActors (call viewport.getActors())`,
   },
   IMAGE_LOAD_ERROR: {
     name: 'IMAGE_LOAD_FAILED',
     note: 'the detail has no imageIdIndex, a failed prefetch fires it too',
+  },
+  STACK_SCROLL_OUT_OF_BOUNDS: {
+    name: 'SCROLL_OUT_OF_BOUNDS',
+    note: `${OUT_OF_BOUNDS_NOTE}: detail.direction is detail.delta, and detail.imageIdIndex (the position before the scroll) has no key`,
+  },
+  VOLUME_VIEWPORT_SCROLL_OUT_OF_BOUNDS: {
+    name: 'SCROLL_OUT_OF_BOUNDS',
+    note: `${OUT_OF_BOUNDS_NOTE}: detail.currentImageId is detail.imageId, numScrollSteps is numberOfSlices - 1, and currentStepIndex, desiredStepIndex and viewport have no key (getEnabledElementByIds(viewportId, renderingEngineId).viewport)`,
   },
 };
 
@@ -45,12 +78,29 @@ const RENAMED_EVENTS: Record<string, { name: string; note: string }> = {
 const REPORTED_EVENTS = new Set([
   'PRE_STACK_NEW_IMAGE',
   'STACK_VIEWPORT_SCROLL',
+  'VOLUME_VIEWPORT_SCROLL',
   'PRESET_MODIFIED',
   'ACTORS_CHANGED',
   'CLIPPING_PLANES_UPDATED',
   'DYNAMIC_VOLUME_TIME_POINT_INDEX_CHANGED',
   'DYNAMIC_VOLUME_TIME_POINT_LOADED',
 ]);
+
+/** The text of a removed event that says what to listen to instead. */
+const REPORTED_EVENT_NOTES: Record<string, string> = {
+  STACK_VIEWPORT_SCROLL: SCROLL_EVENT_NOTE,
+  VOLUME_VIEWPORT_SCROLL: SCROLL_EVENT_NOTE,
+};
+
+/**
+ * Returns the text of a site of a removed event: its name, and what to
+ * listen to instead where there is a note.
+ */
+function reportedEventText(name: string): string {
+  const note = REPORTED_EVENT_NOTES[name];
+
+  return note ? `Events.${name}: ${note}` : `Events.${name}`;
+}
 
 /**
  * The strings of the removed events, which a listener can name directly.
@@ -63,11 +113,16 @@ const EVENT_STRINGS: Record<string, string> = {
   DYNAMIC_VOLUME_TIME_POINT_LOADED: 'DYNAMIC_VOLUME_TIME_POINT_LOADED',
   CORNERSTONE_STACK_NEW_IMAGE: 'STACK_NEW_IMAGE',
   CORNERSTONE_VOLUME_NEW_IMAGE: 'VOLUME_NEW_IMAGE',
+  CORNERSTONE_VIEWPORT_NEW_IMAGE_SET: 'VIEWPORT_NEW_IMAGE_SET',
+  CORNERSTONE_VOLUME_VIEWPORT_NEW_VOLUME: 'VOLUME_VIEWPORT_NEW_VOLUME',
   CORNERSTONE_PRE_STACK_NEW_IMAGE: 'PRE_STACK_NEW_IMAGE',
   CORNERSTONE_STACK_VIEWPORT_SCROLL: 'STACK_VIEWPORT_SCROLL',
   CORNERSTONE_VIEWPORT_RENDERING_PRESET_MODIFIED: 'PRESET_MODIFIED',
   CORNERSTONE_ACTORS_CHANGED: 'ACTORS_CHANGED',
   CORNERSTONE_CLIPPING_PLANES_UPDATED: 'CLIPPING_PLANES_UPDATED',
+  STACK_SCROLL_OUT_OF_BOUNDS: 'STACK_SCROLL_OUT_OF_BOUNDS',
+  VOLUME_VIEWPORT_SCROLL_OUT_OF_BOUNDS: 'VOLUME_VIEWPORT_SCROLL_OUT_OF_BOUNDS',
+  VOLUME_VIEWPORT_SCROLL: 'VOLUME_VIEWPORT_SCROLL',
 };
 
 /** The event types of `Types.EventTypes` that 6.0 renames. */
@@ -76,7 +131,55 @@ const RENAMED_EVENT_TYPES: Record<string, string> = {
   StackNewImageEventDetail: 'NewImageEventDetail',
   VolumeNewImageEvent: 'NewImageEvent',
   VolumeNewImageEventDetail: 'NewImageEventDetail',
+  StackViewportNewStackEvent: 'DisplaySetsChangedEvent',
+  StackViewportNewStackEventDetail: 'DisplaySetsChangedEventDetail',
+  StackScrollOutOfBoundsEvent: 'ScrollOutOfBoundsEvent',
+  StackScrollOutOfBoundsEventDetail: 'ScrollOutOfBoundsEventDetail',
+  VolumeScrollOutOfBoundsEvent: 'ScrollOutOfBoundsEvent',
+  VolumeScrollOutOfBoundsEventDetail: 'ScrollOutOfBoundsEventDetail',
 };
+
+/** The key of the detail of `NEW_IMAGE` in 6.0. */
+const SLICE_INDEX = 'sliceIndex';
+
+/**
+ * The keys of the detail of a 5.x event that have one key in the detail of
+ * its 6.0 event: the index of `STACK_NEW_IMAGE` and `VOLUME_NEW_IMAGE`,
+ * which is `sliceIndex` of `NEW_IMAGE`, and the keys of the two out of
+ * bounds events that `SCROLL_OUT_OF_BOUNDS` keeps under another name.
+ */
+const DETAIL_KEYS: Record<string, Record<string, string>> = {
+  STACK_NEW_IMAGE: { imageIdIndex: SLICE_INDEX },
+  VOLUME_NEW_IMAGE: { imageIndex: SLICE_INDEX },
+  STACK_SCROLL_OUT_OF_BOUNDS: { direction: 'delta' },
+  VOLUME_VIEWPORT_SCROLL_OUT_OF_BOUNDS: { currentImageId: 'imageId' },
+};
+
+/** Every 5.x key of `DETAIL_KEYS`. */
+const OLD_DETAIL_KEYS = [
+  ...new Set(Object.values(DETAIL_KEYS).flatMap((keys) => Object.keys(keys))),
+];
+
+/** The 5.x event of each event type and detail type of `Types.EventTypes`. */
+const EVENT_OF_TYPE: Record<string, string> = {
+  StackNewImageEvent: 'STACK_NEW_IMAGE',
+  StackNewImageEventDetail: 'STACK_NEW_IMAGE',
+  VolumeNewImageEvent: 'VOLUME_NEW_IMAGE',
+  VolumeNewImageEventDetail: 'VOLUME_NEW_IMAGE',
+  StackScrollOutOfBoundsEvent: 'STACK_SCROLL_OUT_OF_BOUNDS',
+  StackScrollOutOfBoundsEventDetail: 'STACK_SCROLL_OUT_OF_BOUNDS',
+  VolumeScrollOutOfBoundsEvent: 'VOLUME_VIEWPORT_SCROLL_OUT_OF_BOUNDS',
+  VolumeScrollOutOfBoundsEventDetail: 'VOLUME_VIEWPORT_SCROLL_OUT_OF_BOUNDS',
+};
+
+/** The kinds of the function nodes of the syntax tree. */
+const FUNCTION_KINDS = new Set([
+  'arrow_function',
+  'function_expression',
+  'function_declaration',
+  'function',
+  'method_definition',
+]);
 
 /** The event types of `Types.EventTypes` that 6.0 removes. */
 const REPORTED_EVENT_TYPES = new Set([
@@ -141,7 +244,7 @@ function rewriteMembers(run: Run): void {
     run.handled.add(key.range().start.index);
 
     if (REPORTED_EVENTS.has(name)) {
-      manual.increment(site(run.root, `Events.${name}`, node));
+      manual.increment(site(run.root, reportedEventText(name), node));
       continue;
     }
 
@@ -320,7 +423,7 @@ function rewriteDestructured(run: Run): void {
       }
 
       if (REPORTED_EVENTS.has(name)) {
-        manual.increment(site(run.root, `Events.${name}`, entry));
+        manual.increment(site(run.root, reportedEventText(name), entry));
         continue;
       }
 
@@ -394,6 +497,494 @@ function rewriteEventTypes(run: Run): void {
 }
 
 /**
+ * Returns the 5.x core event that an expression names: a member of the core
+ * `Enums.Events` or `EVENTS`, a name destructured from it, or the string of
+ * an event; `''` for an expression that names no event the file shows.
+ */
+function eventName(argument: Node | undefined): string {
+  const inner = argument ? unwrap(argument) : undefined;
+  const kind = inner?.kind();
+
+  if (kind === 'string') {
+    const value = inner.text().slice(1, -1);
+
+    return EVENT_STRINGS[value] ?? value.replace(/^CORNERSTONE_/, '');
+  }
+
+  if (kind === 'member_expression' || kind === 'subscript_expression') {
+    const name =
+      kind === 'subscript_expression'
+        ? bracketKey(inner)
+        : inner.field('property')?.text();
+
+    return name && isCoreEvents(inner.field('object')) ? name : '';
+  }
+
+  const declaration =
+    kind === 'identifier' ? declarationNodeOf(inner) : undefined;
+  const entry =
+    declaration?.parent()?.kind() === 'pair_pattern'
+      ? declaration.parent()
+      : declaration;
+  const pattern = entry?.parent();
+  const source =
+    pattern?.kind() === 'object_pattern' && isStableBinding(declaration)
+      ? patternSource(pattern)
+      : undefined;
+
+  if (!source || source.id() === pattern.id() || !isCoreEvents(source)) {
+    return '';
+  }
+
+  return (
+    (entry.kind() === 'pair_pattern'
+      ? staticKeyName(entry.field('key'))
+      : entry.text()) ?? ''
+  );
+}
+
+/**
+ * Returns the value of a `const` destructuring pattern, or the pattern
+ * itself when it is a parameter.
+ */
+function patternSource(pattern: Node): Node {
+  const holder = pattern.parent();
+
+  return holder?.kind() === 'variable_declarator' &&
+    holder.field('name')?.id() === pattern.id()
+    ? (holder.field('value') ?? pattern)
+    : pattern;
+}
+
+/**
+ * Returns the value of a `const` that a name refers to, or undefined.
+ */
+function constValue(identifier: Node): Node | undefined {
+  const declaration = declarationNodeOf(identifier);
+  const holder = declaration?.parent();
+
+  return declaration &&
+    holder?.kind() === 'variable_declarator' &&
+    holder.field('name')?.id() === declaration.id() &&
+    isStableBinding(declaration)
+    ? (holder.field('value') ?? undefined)
+    : undefined;
+}
+
+/**
+ * Returns the function or the class method whose first parameter is a
+ * declaration: a name, or a destructuring pattern of it.
+ */
+function listenerOfParameter(declaration: Node): Node | undefined {
+  let node = declaration;
+  let parent = node.parent();
+
+  if (
+    parent?.kind() === 'required_parameter' ||
+    parent?.kind() === 'optional_parameter'
+  ) {
+    node = parent;
+    parent = node.parent();
+  }
+
+  if (
+    parent?.kind() === 'arrow_function' &&
+    parent.field('parameter')?.id() === node.id()
+  ) {
+    return parent;
+  }
+
+  const first = parent?.children().find((child) => child.isNamed());
+  const fn = parent?.parent();
+
+  return parent?.kind() === 'formal_parameters' &&
+    first?.id() === node.id() &&
+    fn &&
+    FUNCTION_KINDS.has(fn.kind())
+    ? fn
+    : undefined;
+}
+
+/**
+ * Returns the nodes that hand a listener function to a call: the function
+ * itself, the uses of its name, and `this.name` in its class for a method or
+ * a field that holds it.
+ */
+function listenerReferences(fn: Node): Node[] {
+  const holder = fn.parent();
+
+  if (fn.kind() === 'function_declaration') {
+    return [fn, ...referencesOf(fn.field('name'))];
+  }
+
+  if (holder?.kind() === 'variable_declarator') {
+    return [fn, ...referencesOf(holder.field('name'))];
+  }
+
+  const member =
+    fn.kind() === 'method_definition'
+      ? fn
+      : holder?.kind() === 'public_field_definition'
+        ? holder
+        : undefined;
+  const name = member?.field('name')?.text();
+  const classBody = member?.parent();
+
+  if (!name || classBody?.kind() !== 'class_body') {
+    return [fn];
+  }
+
+  return [
+    fn,
+    ...classBody.findAll({
+      rule: {
+        kind: 'member_expression',
+        all: [
+          { has: { field: 'object', kind: 'this' } },
+          { has: { field: 'property', regex: `^${name}$` } },
+        ],
+      },
+    }),
+  ];
+}
+
+/**
+ * Returns the event type of `Types.EventTypes` that annotates a
+ * declaration, or undefined.
+ */
+function annotatedEventType(declaration: Node | undefined): string | undefined {
+  const annotation = declaration
+    ?.parent()
+    ?.children()
+    .find((child) => child.kind() === 'type_annotation');
+  const typeNode = annotation?.children().find((child) => child.isNamed());
+  const named =
+    typeNode?.kind() === 'nested_type_identifier'
+      ? typeNode.children().filter((child) => child.isNamed())
+      : [];
+
+  return named.length === 2 &&
+    named[0].kind() === 'nested_identifier' &&
+    isCoreEventTypes(named[0])
+    ? named[1].text()
+    : undefined;
+}
+
+/**
+ * Returns the 5.x events that a function listens to, by the type of its
+ * event parameter or by each `addEventListener` that gets it, or undefined
+ * when one of them is an event that the file does not show.
+ */
+function listenerEvents(
+  fn: Node,
+  eventParameter: Node | undefined
+): string[] | undefined {
+  const typed = EVENT_OF_TYPE[annotatedEventType(eventParameter) ?? ''];
+
+  if (typed) {
+    return [typed];
+  }
+
+  const events: string[] = [];
+
+  for (const reference of listenerReferences(fn).map(keptValue)) {
+    const args = reference.parent();
+    const call = args?.parent();
+    const parts =
+      args?.kind() === 'arguments' && call?.kind() === 'call_expression'
+        ? methodCall(call)
+        : undefined;
+
+    if (
+      parts?.method === 'addEventListener' &&
+      parts.args[1]?.id() === reference.id()
+    ) {
+      events.push(eventName(parts.args[0]));
+    }
+  }
+
+  return events.length && !events.includes('') ? events : undefined;
+}
+
+/**
+ * Returns the 5.x events of an expression that holds an event: the event
+ * parameter of a listener, or a `const` that holds it.
+ */
+function eventsOfExpression(node: Node, depth = 0): string[] | undefined {
+  const inner = unwrap(node);
+
+  if (inner.kind() !== 'identifier' || depth > 3) {
+    return undefined;
+  }
+
+  const value = constValue(inner);
+
+  if (value) {
+    return eventsOfExpression(value, depth + 1);
+  }
+
+  const declaration = declarationNodeOf(inner);
+  const fn = declaration ? listenerOfParameter(declaration) : undefined;
+
+  return fn ? listenerEvents(fn, declaration) : undefined;
+}
+
+/**
+ * Returns the 5.x events of a pattern of an event: the pattern of the event
+ * parameter, or the pattern of a `const` whose value holds the event.
+ */
+function eventsOfPattern(pattern: Node): string[] | undefined {
+  const source = patternSource(pattern);
+
+  if (source.id() !== pattern.id()) {
+    return eventsOfExpression(source);
+  }
+
+  const fn = listenerOfParameter(pattern);
+
+  return fn ? listenerEvents(fn, pattern) : undefined;
+}
+
+/**
+ * Returns the 5.x events of an expression that holds the detail of an
+ * event: `evt.detail`, `detail` destructured from an event, a value typed
+ * with a detail type, or a `const` that holds one of these.
+ */
+function eventsOfDetail(node: Node, depth = 0): string[] | undefined {
+  const inner = unwrap(node);
+
+  if (depth > 3) {
+    return undefined;
+  }
+
+  if (
+    inner.kind() === 'member_expression' &&
+    inner.field('property')?.text() === 'detail'
+  ) {
+    return eventsOfExpression(inner.field('object'));
+  }
+
+  if (inner.kind() !== 'identifier') {
+    return undefined;
+  }
+
+  const declaration = declarationNodeOf(inner);
+  const typed = EVENT_OF_TYPE[annotatedEventType(declaration) ?? ''];
+
+  if (typed) {
+    return [typed];
+  }
+
+  const value = constValue(inner);
+
+  if (value) {
+    return eventsOfDetail(value, depth + 1);
+  }
+
+  const entry =
+    declaration?.kind() === 'shorthand_property_identifier_pattern'
+      ? declaration
+      : declaration?.parent()?.kind() === 'pair_pattern'
+        ? declaration.parent()
+        : undefined;
+  const key =
+    entry?.kind() === 'pair_pattern'
+      ? staticKeyName(entry.field('key'))
+      : entry?.text();
+  const pattern = entry?.parent();
+
+  return key === 'detail' && pattern?.kind() === 'object_pattern'
+    ? eventsOfPattern(pattern)
+    : undefined;
+}
+
+/**
+ * Returns the 5.x events of the source of an object pattern of a detail:
+ * `const { imageIdIndex } = evt.detail`, or `{ detail: { imageIdIndex } }`
+ * of an event.
+ */
+function eventsOfDetailPattern(pattern: Node): string[] | undefined {
+  const source = patternSource(pattern);
+
+  if (source.id() !== pattern.id()) {
+    return eventsOfDetail(source);
+  }
+
+  const pair = pattern.parent();
+  const outer = pair?.parent();
+
+  return pair?.kind() === 'pair_pattern' &&
+    pair.field('value')?.id() === pattern.id() &&
+    staticKeyName(pair.field('key')) === 'detail' &&
+    outer?.kind() === 'object_pattern'
+    ? eventsOfPattern(outer)
+    : undefined;
+}
+
+/**
+ * Returns the 6.0 key of a key of a detail for these events: every event
+ * becomes one and the same 6.0 event, one of them has the key, and none
+ * gives it another name. Undefined otherwise.
+ */
+function newDetailKey(
+  key: string,
+  events: string[] | undefined
+): string | undefined {
+  if (!events?.length || !events.every((event) => DETAIL_KEYS[event])) {
+    return undefined;
+  }
+
+  if (new Set(events.map((event) => RENAMED_EVENTS[event].name)).size !== 1) {
+    return undefined;
+  }
+
+  const newKeys = new Set(
+    events.map((event) => DETAIL_KEYS[event][key]).filter(Boolean)
+  );
+
+  return newKeys.size === 1 ? [...newKeys][0] : undefined;
+}
+
+/**
+ * Rewrites the key of an entry of an object pattern of a detail to its 6.0
+ * key. A shorthand takes the new name with its uses when the name is free
+ * and each use is a plain name, and keeps its local name otherwise, also
+ * with a default value; a key with a name, quoted or in brackets, keeps its
+ * quotes.
+ */
+function renameDetailEntry(
+  run: Run,
+  entry: Node,
+  key: string,
+  newKey: string
+): void {
+  const kind = entry.kind();
+
+  if (kind === 'shorthand_property_identifier_pattern') {
+    const uses = referencesOf(entry);
+
+    if (
+      uses.every((use) => use.kind() === 'identifier') &&
+      !isNameTaken(run.rootNode, newKey)
+    ) {
+      run.edits.add(
+        entry.replace(newKey),
+        ...uses.map((use) => use.replace(newKey))
+      );
+    } else {
+      run.edits.add(entry.replace(`${newKey}: ${key}`));
+    }
+
+    return;
+  }
+
+  if (kind === 'object_assignment_pattern') {
+    run.edits.add(entry.field('left').replace(`${newKey}: ${key}`));
+
+    return;
+  }
+
+  run.edits.add(renameKey(entry.field('key'), newKey));
+}
+
+/**
+ * Writes the 6.0 key for a key of the detail of a 5.x listener that listens
+ * to the 6.0 event after this step: `sliceIndex` for the index of a
+ * `STACK_NEW_IMAGE` (`imageIdIndex`) or `VOLUME_NEW_IMAGE` (`imageIndex`)
+ * listener, `delta` for `direction` of `STACK_SCROLL_OUT_OF_BOUNDS` and
+ * `imageId` for `currentImageId` of `VOLUME_VIEWPORT_SCROLL_OUT_OF_BOUNDS`:
+ * in a member access, quoted in brackets, and in a destructuring pattern
+ * with or without a default.
+ */
+function rewriteDetailKeys(run: Run): void {
+  // A DOM addEventListener callback can infer Event after the rename.
+  // Report the actual untyped detail access as well as the registration.
+  for (const node of run.rootNode.findAll({
+    rule: {
+      kind: 'member_expression',
+      has: { field: 'property', regex: '^detail$' },
+    },
+  })) {
+    const event = node.field('object');
+    if (
+      event?.kind() !== 'identifier' ||
+      declarationNodeOf(event)?.parent()?.field('type')
+    )
+      continue;
+    const events = eventsOfExpression(event);
+    if (
+      events?.every(
+        (name) => RENAMED_EVENTS[name]?.name === 'DISPLAY_SETS_CHANGED'
+      )
+    ) {
+      review.increment(
+        site(
+          run.root,
+          'DISPLAY_SETS_CHANGED: if the DOM listener infers Event, narrow to Types.EventTypes.DisplaySetsChangedEvent before reading detail',
+          node
+        )
+      );
+    }
+  }
+
+  const keys = OLD_DETAIL_KEYS.join('|');
+
+  for (const node of run.rootNode.findAll({
+    rule: {
+      any: [
+        {
+          kind: 'member_expression',
+          has: { field: 'property', regex: `^(${keys})$` },
+        },
+        {
+          kind: 'subscript_expression',
+          has: { field: 'index', regex: `^['"](${keys})['"]$` },
+        },
+      ],
+    },
+  })) {
+    const isBracket = node.kind() === 'subscript_expression';
+    const keyNode = isBracket ? node.field('index') : node.field('property');
+    const key = isBracket ? bracketKey(node) : keyNode?.text();
+
+    const newKey = keyNode
+      ? newDetailKey(key, eventsOfDetail(node.field('object')))
+      : undefined;
+
+    if (newKey) {
+      const quote = isBracket ? keyNode.text()[0] : '';
+
+      run.edits.add(keyNode.replace(`${quote}${newKey}${quote}`));
+    }
+  }
+
+  for (const pattern of run.rootNode.findAll({
+    rule: { kind: 'object_pattern' },
+  })) {
+    for (const entry of pattern.children()) {
+      const kind = entry.kind();
+      const keyNode =
+        kind === 'shorthand_property_identifier_pattern'
+          ? entry
+          : kind === 'object_assignment_pattern'
+            ? entry.field('left')
+            : kind === 'pair_pattern'
+              ? entry.field('key')
+              : undefined;
+      const key = staticKeyName(keyNode);
+      const newKey =
+        key && OLD_DETAIL_KEYS.includes(key)
+          ? newDetailKey(key, eventsOfDetailPattern(pattern))
+          : undefined;
+
+      if (newKey) {
+        renameDetailEntry(run, entry, key, newKey);
+      }
+    }
+  }
+}
+
+/**
  * Reports a string that names a removed event: a listener of it compiles and
  * never runs. A string that is a key of `Enums.Events`, which the passes
  * before rewrote or reported, is not reported again.
@@ -416,9 +1007,14 @@ function reportEventStrings(run: Run): void {
 /**
  * Rewrites the events that Cornerstone3D 6.0 removes and that have one event
  * in their place: `STACK_NEW_IMAGE` and `VOLUME_NEW_IMAGE` become
- * `NEW_IMAGE`, `IMAGE_LOAD_ERROR` becomes `IMAGE_LOAD_FAILED`, with their
- * event types. Each rewrite is reported for review. The events without a
- * twin are reported.
+ * `NEW_IMAGE`, with `sliceIndex` for the key of their detail in a listener
+ * the file shows, `VIEWPORT_NEW_IMAGE_SET` and `VOLUME_VIEWPORT_NEW_VOLUME`
+ * become `DISPLAY_SETS_CHANGED`, `IMAGE_LOAD_ERROR` becomes
+ * `IMAGE_LOAD_FAILED`, and `STACK_SCROLL_OUT_OF_BOUNDS` and
+ * `VOLUME_VIEWPORT_SCROLL_OUT_OF_BOUNDS` become `SCROLL_OUT_OF_BOUNDS`, with
+ * `delta` and `imageId` for the keys of their detail that have one, with
+ * their event types. Each rewrite is reported for review. The events without
+ * a twin are reported, the per-scroll events with what to listen to instead.
  */
 const codemod: Codemod<TSX> = (root) => {
   const rootNode = root.root();
@@ -429,6 +1025,7 @@ const codemod: Codemod<TSX> = (root) => {
     handled: new Set(),
   };
 
+  rewriteDetailKeys(run);
   rewriteMembers(run);
   rewriteDestructured(run);
   rewriteEventTypes(run);

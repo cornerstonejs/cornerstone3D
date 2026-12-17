@@ -1,9 +1,4 @@
-import { getAnnotationsUIDMapFromSegmentation } from './getAnnotationsUIDMapFromSegmentation';
-
-export {
-  getViewportAssociatedToSegmentation,
-  getViewportWithMatchingViewPlaneNormal,
-} from './getViewportAssociatedToSegmentation';
+export { getViewportWithMatchingViewPlaneNormal } from './getViewportAssociatedToSegmentation';
 export { getAnnotationsUIDMapFromSegmentation } from './getAnnotationsUIDMapFromSegmentation';
 export { getAnnotationMapFromSegmentation } from './getAnnotationMapFromSegmentation';
 export { default as decimateContours } from './decimateContours';

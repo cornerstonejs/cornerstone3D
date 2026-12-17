@@ -1,3 +1,4 @@
+import { getToolAnnotations } from '../src/stateManagement/annotation/toolAnnotations';
 import * as cornerstone3D from '@cornerstonejs/core';
 import * as csTools3d from '../src/index';
 import * as testUtils from '../../../utils/test/testUtils';
@@ -58,12 +59,13 @@ function renderAndWait(viewport) {
 
 /** Shows a stack on the direct next viewport through a display set. */
 async function showStack(viewport, imageIds) {
-  utilities.genericViewportDisplaySetMetadataProvider.add('magnifyStack', {
+  cornerstone3D.displaySetRegistry.add('magnifyStack', {
     imageIds,
-    kind: 'planar',
-    initialImageIdIndex: 0,
   });
-  await viewport.setDisplaySets({ displaySetId: 'magnifyStack' });
+  await viewport.setDisplaySets({
+    displaySetId: 'magnifyStack',
+    options: { initialImageIdIndex: 0 },
+  });
   await renderAndWait(viewport);
 }
 
@@ -82,7 +84,7 @@ async function showVolume(viewport, name) {
   });
 
   await volumeLoader.createAndCacheVolume(volumeId, { imageIds: [] });
-  utilities.genericViewportDisplaySetMetadataProvider.add(name, {
+  cornerstone3D.displaySetRegistry.add(name, {
     imageIds: cache.getVolume(volumeId).imageIds,
     volumeId,
   });
@@ -121,10 +123,7 @@ async function waitForGlass(renderingEngine, glassId) {
 
 /** The annotation of the magnifying glass that was added to a viewport. */
 function getGlassAnnotation(viewport) {
-  return csTools3d.annotation.state.getAnnotations(
-    AdvancedMagnifyTool.toolName,
-    viewport.element
-  )[0];
+  return getToolAnnotations(AdvancedMagnifyTool.toolName, viewport.element)[0];
 }
 
 /**

@@ -1,33 +1,37 @@
 ---
 id: locking
 title: Locking
-summary: API for preventing accidental changes to annotations by locking them, with methods to lock/unlock individual or all annotations
+summary: Protect a measurement and keep user locks separate from read-only data.
 ---
 
 # Locking
 
-Annotations can be locked to avoid accidental changes. You can use
-the locking API to lock/unlock annotations.
+For an ordinary lock button, use a live annotation handle. A successful
+change adds one step to Undo and affects every pane. A missing annotation
+has no handle. A stale handle cannot change another annotation that reused
+its UID.
 
-## API
+```ts
+import { annotation, context, setReadOnly } from '@cornerstonejs/tools';
 
-There are various APIs for locking and unlocking annotations along with get/set methods
-
-```js
-import { annotation } from '@cornerstonejs/tools';
-
-// locking of an annotation
-annotation.locking.setAnnotationLocked(annotationUID, (locked = true));
-
-// get all the locked annotations
-annotation.locking.getAnnotationsLocked();
-
-// unlock all annotations
-annotation.locking.unlockAllAnnotations();
+const item = annotation.get(annotationUID);
+item?.lock();
+console.log(item?.isLocked);
+item?.unlock();
 ```
 
-## Read more
+When loading a signed report, pass `readOnly: true` on import. To change
+application protection later, use `setReadOnly`. Undo cannot override it.
+Removing the restriction preserves user locks.
 
-:::note TIP
-Read more about the locking API [here](/docs/api/tools/namespaces/annotation/namespaces/locking)
-:::
+```ts
+const target = { annotationUID };
+setReadOnly(target, true);
+const result = context.forViewport(viewport).check('edit', target);
+if (!result.allowed) console.log(result.reason);
+```
+
+Use `view.configure({ editing: false })` for a whole comparison pane, or
+give one reading `'view'` access in its [collection map](./annotationGroups.md).
+Other panes can continue editing. See [segment locks](../segmentation/locking.md)
+and [protected deletion](../../../migration-guides/6x/7-display-migration.md#delete-restore-or-close-a-study).

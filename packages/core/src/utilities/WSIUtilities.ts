@@ -5,6 +5,7 @@ import { peerImport } from '../init';
 import * as metaData from '../metaData';
 import microscopyViewportCss from '../constants/microscopyViewportCss';
 import imageIdToURI from './imageIdToURI';
+import { asMultiValueArray } from './asArray';
 
 export interface WSIImageMetadataSource {
   NumberOfFrames?: number;
@@ -203,7 +204,9 @@ export function getWSIImageDataMetadata(args: {
   ] as Point3;
   const xSpacing = width / columns;
   const ySpacing = height / rows;
-  const zSpacing = depth;
+  // A single-plane slide may omit depth or report zero. Its coordinate
+  // transform still needs an invertible third axis for panning and drawing.
+  const zSpacing = depth || 1;
   const xVoxels = columns;
   const yVoxels = rows;
   const zVoxels = 1;
@@ -243,8 +246,8 @@ export async function loadWSIData(args: {
     });
     const imageType = imageMetadata['00080008']?.Value;
 
-    if (imageType?.length === 1) {
-      imageMetadata['00080008'].Value = imageType[0].split('\\');
+    if (imageType) {
+      imageMetadata['00080008'].Value = asMultiValueArray(imageType);
     }
 
     const imageFrameOfReference = imageMetadata['00200052']?.Value?.[0];

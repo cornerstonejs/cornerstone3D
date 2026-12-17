@@ -24,8 +24,8 @@ const viewportId = 'POLYDATA_SAGITTAL';
 
 // ======== Set up page ======== //
 setTitleAndDescription(
-  'Poly Data Actor in a Volume Viewport',
-  'Demonstrates how to render poly data with a Volume viewport.'
+  'Render a 3D mesh',
+  'Display polygonal data in a 3D viewport.'
 );
 
 const content = document.getElementById('content');

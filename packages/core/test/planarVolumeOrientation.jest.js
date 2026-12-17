@@ -4,8 +4,8 @@ import {
   fakeMetaDataProvider,
 } from '../../../utils/test/testUtilsImageLoader';
 import { describe, it, expect, afterEach } from '@jest/globals';
-import PlanarViewport from '../src/RenderingEngine/GenericViewport/Planar/PlanarViewport';
-import genericViewportDisplaySetMetadataProvider from '../src/utilities/genericViewportDisplaySetMetadataProvider';
+import PlanarViewport from '../src/RenderingEngine/Viewports/Planar/PlanarViewport';
+import { displaySetRegistry } from '@cornerstonejs/metadata';
 import renderingEngineCache from '../src/RenderingEngine/renderingEngineCache';
 import { MPR_CAMERA_VALUES } from '../src/constants';
 
@@ -134,11 +134,13 @@ async function showVolume(viewport, volume, options = {}) {
   const displaySetId = `orientation:${volume.volumeId}`;
 
   addImagePlaneProvider(volume);
-  genericViewportDisplaySetMetadataProvider.add(displaySetId, {
-    imageIds: volume.imageIds,
+  displaySetRegistry.add(displaySetId, {
     volumeId: volume.volumeId,
   });
-  await viewport.setDisplaySets({ displaySetId, options });
+  await viewport.setDisplaySets({
+    displaySetId,
+    options: { ...options },
+  });
 
   return displaySetId;
 }
@@ -209,7 +211,7 @@ describe('orientation of a volume on a direct next planar viewport', () => {
     expect(Math.abs(dot)).toBeCloseTo(1, 6);
   });
 
-  it('keeps the acquisition plane for AXIAL on a volume that is not tilted', async () => {
+  it('preserves an explicit AXIAL orientation even on an axial acquisition', async () => {
     let viewport;
 
     ({ renderingEngine, viewport } = createViewport({
@@ -217,9 +219,7 @@ describe('orientation of a volume on a direct next planar viewport', () => {
     }));
     await showVolume(viewport, createVolume('straight', 0));
 
-    expect(viewport.getViewState().orientation).toBe(
-      OrientationAxis.ACQUISITION
-    );
+    expect(viewport.getViewState().orientation).toBe(OrientationAxis.AXIAL);
     expectSameDirection(
       viewport.getCameraForEvent().viewPlaneNormal,
       MPR_CAMERA_VALUES.axial.viewPlaneNormal
@@ -446,9 +446,12 @@ describe('one rule for the orientation of a direct next planar viewport', () => 
     expect(viewport.getViewState().orientation).toEqual(before);
   });
 
-  /** Shows a stack of four images of the fake image loader on the viewport. */
+  /**
+   * Shows a stack of four images of the fake image loader on the viewport.
+   * Their positions are not evenly spaced, so they form no regular grid.
+   */
   async function showStack(viewport) {
-    const imageIds = [0, 1, 2, 3].map(
+    const imageIds = [0, 1, 2, 7].map(
       (sliceIndex) =>
         `fakeImageLoader:${encodeURIComponent(
           JSON.stringify({
@@ -467,17 +470,18 @@ describe('one rule for the orientation of a direct next planar viewport', () => 
 
     imageLoader.registerImageLoader('fakeImageLoader', fakeImageLoader);
     metaData.addProvider(fakeMetaDataProvider, 10000);
-    genericViewportDisplaySetMetadataProvider.add('orientation:stack', {
-      kind: 'planar',
+    displaySetRegistry.add('orientation:stack', {
       imageIds,
-      initialImageIdIndex: 1,
     });
-    await viewport.setDisplaySets({ displaySetId: 'orientation:stack' });
+    await viewport.setDisplaySets({
+      displaySetId: 'orientation:stack',
+      options: { initialImageIdIndex: 1 },
+    });
 
     return imageIds;
   }
 
-  it('leaves the view of a stack as it is for every orientation, without a throw, and says that a stack renders its acquisition only', async () => {
+  it('leaves the view of images that form no regular grid as it is for every orientation, without a throw, and says that they render their own plane only', async () => {
     let viewport;
 
     ({ renderingEngine, viewport } = createViewport());

@@ -1,0 +1,77 @@
+import { createHash } from 'node:crypto';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { PNG } from 'pngjs';
+import { syntheticCheckCount } from './checks.mjs';
+import { score } from './ct/score.mjs';
+const [root, ...dirs] = process.argv.slice(2);
+if (!dirs.length)
+  throw Error('Pass the fixture directory and at least one capture directory');
+function fixture(file, sha, View) {
+  const data = readFileSync(join(root, file));
+  if (createHash('sha256').update(data).digest('hex') !== sha)
+    throw Error('Invalid ' + file);
+  return new View(
+    data.buffer,
+    data.byteOffset,
+    data.length / View.BYTES_PER_ELEMENT
+  );
+}
+const ct = fixture(
+  'ct.bin',
+  '8d6d542a8a8485ed1705bd0691a518904f96f53c8c1b0cb175d7b1f0a364301f',
+  Int16Array
+);
+const mask = fixture(
+  'mask.bin',
+  '3cc663ba86e51562fc4a762347aa8ffcbdb80a71732c921dc4c7d9fe7beb1a00',
+  Uint8Array
+);
+for (const dir of dirs) {
+  try {
+    const report = JSON.parse(readFileSync(join(dir, 'results.json'), 'utf8'));
+    if (report.status && report.status !== 'completed')
+      throw Error(report.status);
+    const frame = (key) => {
+      const png = PNG.sync.read(readFileSync(join(dir, key + '.png')));
+      if (
+        png.width !== png.height ||
+        png.width !== report.shots[key].w ||
+        png.height !== report.shots[key].h
+      )
+        throw Error('Invalid dimensions ' + key);
+      return png;
+    };
+    if (report.version === 'synthetic') {
+      if (
+        !report.done ||
+        report.errors.length ||
+        report.results.length !== syntheticCheckCount ||
+        report.results.some((t) => t.error)
+      )
+        throw Error('Synthetic checks failed');
+      console.log(dir, syntheticCheckCount, 'synthetic checks passed');
+      continue;
+    }
+    const pilot = process.env.REPLAY_PILOT === '1';
+    const { metrics, errors } = score(frame, ct, mask, report, { pilot });
+    if (!pilot)
+      writeFileSync(
+        join(dir, 'metrics.json'),
+        JSON.stringify({ metrics, errors }, null, 2)
+      );
+    console.log(
+      dir,
+      metrics.ct,
+      metrics.sagittalCT,
+      metrics.fill.dice,
+      metrics.sagittal.dice,
+      metrics.accepted,
+      errors
+    );
+    if (errors.length) process.exitCode = 1;
+  } catch (e) {
+    console.error(dir, e.message);
+    process.exitCode = 1;
+  }
+}

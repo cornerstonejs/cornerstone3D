@@ -7,6 +7,7 @@ import {
   showStack,
   showVolume,
   worldOfVoxel,
+  drawPathOf,
 } from './utils/planarSeriesBothModes';
 
 const { utilities, viewportProjection } = cornerstone3D;
@@ -29,10 +30,10 @@ const DISPLAY_AREA = {
 
 /** A direct next planar viewport in each content mode, on each draw path. */
 const CASES = [
-  ['stack', 'GPU', showStack, {}, 'vtkImage'],
-  ['volume', 'GPU', showVolume, {}, 'vtkSampledSlice'],
-  ['stack', 'CPU', showStack, { renderBackend: 'cpu' }, 'cpuImage'],
-  ['volume', 'CPU', showVolume, { renderBackend: 'cpu' }, 'cpuVolume'],
+  ['stack', 'GPU', showStack, {}, 'frame-gpu'],
+  ['volume', 'GPU', showVolume, {}, 'cpu-gpu'],
+  ['stack', 'CPU', showStack, { renderBackend: 'cpu' }, 'frame-cpu'],
+  ['volume', 'CPU', showVolume, { renderBackend: 'cpu' }, 'cpu-cpu'],
 ];
 
 /** Resolves after a few animation frames. */
@@ -90,7 +91,7 @@ function pictureOf(viewport, series) {
 
 /** The zoom, the pan and the scale that the projection service gives. */
 function presentationOf(viewport) {
-  return viewportProjection.getPresentation(viewport, {
+  return viewportProjection.getFraming(viewport, {
     selector: { zoom: true, pan: true, scale: true },
   });
 }
@@ -138,6 +139,7 @@ describe('The projection service on a planar view with a display area -- ', () =
 
   beforeEach(async function () {
     renderingEngine = testUtils.setupTestEnvironment({
+      renderBackend: 'auto',
       renderingEngineId,
       toolGroupIds: ['default'],
     }).renderingEngine;
@@ -152,7 +154,7 @@ describe('The projection service on a planar view with a display area -- ', () =
     });
   });
 
-  for (const [mode, backend, show, options, renderMode] of CASES) {
+  for (const [mode, backend, show, options, drawPath] of CASES) {
     const where = `in ${mode} mode on the ${backend}`;
 
     it(`moves the picture by a pan patch from where the display area put it, at the size that the display area gave, ${where}`, async function () {
@@ -166,14 +168,14 @@ describe('The projection service on a planar view with a display area -- ', () =
       const greyOfVoxel = redAt(next, area.a);
 
       expect(next.getCurrentMode()).toBe(mode);
-      expect(next.getRenderPlan()[0].renderMode).toBe(renderMode);
+      expect(drawPathOf(next)).toBe(drawPath);
       expect(zoom).toBeCloseTo(2, 4);
       expect(area.size / fit.size).toBeCloseTo(2, 3);
       expect(Math.hypot(pan[0], pan[1])).toBeGreaterThan(10);
       expectPresentationOnScreen(next, series, fit);
 
       next.setViewState(
-        viewportProjection.withPresentation(next, {
+        viewportProjection.withFraming(next, {
           pan: [pan[0] + 20, pan[1] - 15],
         })
       );
@@ -203,7 +205,7 @@ describe('The projection service on a planar view with a display area -- ', () =
       const underMouse = next.canvasToWorld(MOUSE);
 
       next.setViewState(
-        viewportProjection.withPresentation(next, { zoom: 2.5 }, undefined, {
+        viewportProjection.withFraming(next, { zoom: 2.5 }, undefined, {
           anchorCanvas: MOUSE,
         })
       );
@@ -220,7 +222,7 @@ describe('The projection service on a planar view with a display area -- ', () =
       expectPresentationOnScreen(next, series, fit);
 
       next.setViewState(
-        viewportProjection.withPresentation(next, { displayArea: DISPLAY_AREA })
+        viewportProjection.withFraming(next, { displayArea: DISPLAY_AREA })
       );
       await settle(next);
       next.setZoom(2.5, MOUSE);
@@ -233,7 +235,7 @@ describe('The projection service on a planar view with a display area -- ', () =
       expect(byTheClass.size).toBeCloseTo(anchored.size, 3);
 
       next.setViewState(
-        viewportProjection.withPresentation(next, { displayArea: DISPLAY_AREA })
+        viewportProjection.withFraming(next, { displayArea: DISPLAY_AREA })
       );
       await settle(next);
 
@@ -244,7 +246,7 @@ describe('The projection service on a planar view with a display area -- ', () =
       expect(back.a[1]).toBeCloseTo(area.a[1], 2);
       expect(back.size).toBeCloseTo(area.size, 3);
 
-      next.setViewState(viewportProjection.withPresentation(next, { zoom: 3 }));
+      next.setViewState(viewportProjection.withFraming(next, { zoom: 3 }));
       await settle(next);
 
       const grown = pictureOf(next, series);
@@ -269,7 +271,7 @@ describe('The projection service on a planar view with a display area -- ', () =
       expect(next.getViewState().anchorWorld).toBeDefined();
 
       next.setViewState(
-        viewportProjection.withPresentation(next, {
+        viewportProjection.withFraming(next, {
           displayArea: DISPLAY_AREA,
         })
       );

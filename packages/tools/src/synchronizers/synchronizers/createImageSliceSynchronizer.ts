@@ -19,7 +19,8 @@ export default function createImageSliceSynchronizer(
   const imageSliceSynchronizer = createSynchronizer(
     synchronizerName,
     NEW_IMAGE,
-    imageSliceSyncCallback
+    imageSliceSyncCallback,
+    { synchronizesPosition: true }
   );
 
   return imageSliceSynchronizer;

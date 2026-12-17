@@ -3,8 +3,8 @@ import {
   cache,
   RenderingEngine,
   Enums,
-  utilities,
   volumeLoader,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   initDemo,
@@ -161,6 +161,8 @@ addButtonToToolbar({
         { volume: ptVolume, lower: ptLowerThreshold, upper: ptUpperThreshold },
       ],
       {
+        segmentationId,
+        recordHistory: true,
         numSlicesToProject,
         overwrite,
         overlapType,
@@ -383,13 +385,11 @@ async function run() {
   ctVolume.load();
 
   // Set volumes on the viewports
-  utilities.genericViewportDisplaySetMetadataProvider.add(ctDisplaySetId, {
-    kind: 'planar',
+  displaySetRegistry.add(ctDisplaySetId, {
     imageIds: ctImageIds,
     volumeId: ctVolumeId,
   });
-  utilities.genericViewportDisplaySetMetadataProvider.add(ptDisplaySetId, {
-    kind: 'planar',
+  displaySetRegistry.add(ptDisplaySetId, {
     imageIds: ptImageIds,
     volumeId: ptVolumeId,
   });
@@ -402,27 +402,20 @@ async function run() {
         { displaySetId: ctDisplaySetId },
         { displaySetId: ptDisplaySetId }
       );
-      viewport.setDisplaySetPresentation(ctDisplaySetId, ctPresentation());
-      viewport.setDisplaySetPresentation(
+      viewport.setDisplaySetAppearance(ctDisplaySetId, ctPresentation());
+      viewport.setDisplaySetAppearance(
         ptDisplaySetId,
         petColorMapPresentation(perfusionColorMap)
       );
     })
   );
 
-  // Add the segmentation representation to the viewports
-  const segmentationRepresentation = {
-    segmentationId,
-    type: csToolsEnums.SegmentationRepresentations.Labelmap,
-  };
-
-  await segmentation.addLabelmapRepresentationToViewportMap({
-    [viewportId1]: [segmentationRepresentation],
-    [viewportId2]: [segmentationRepresentation],
-    [viewportId3]: [segmentationRepresentation],
-  });
-
   // Render the image
+  for (const viewport of renderingEngine.getViewports()) {
+    cornerstoneTools.context
+      .forViewport(viewport)
+      .configure({ activeSegmentationId: segmentationId });
+  }
   renderingEngine.renderViewports([viewportId1, viewportId2, viewportId3]);
 }
 

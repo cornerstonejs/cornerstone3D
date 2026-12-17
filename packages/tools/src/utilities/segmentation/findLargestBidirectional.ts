@@ -1,6 +1,6 @@
 import { vec3 } from 'gl-matrix';
 
-import { createIsInSegment, isLineInSegment } from './isLineInSegment';
+import { isLineInSegment } from './isLineInSegment';
 import type { BidirectionalData } from './createBidirectionalToolData';
 
 const EPSILON = 1e-2;
@@ -26,17 +26,12 @@ const EPSILON = 1e-2;
  */
 export default function findLargestBidirectional(
   contours,
-  segVolumeId: string,
+  isInSegment,
   segment
 ) {
   const { sliceContours } = contours;
-  const { segmentIndex, containedSegmentIndices } = segment;
-  let maxBidirectional;
-  const isInSegment = createIsInSegment(
-    segVolumeId,
-    segmentIndex,
-    containedSegmentIndices
-  );
+  let maxBidirectional: BidirectionalData | undefined;
+
   for (const sliceContour of sliceContours) {
     const bidirectional = createBidirectionalForSlice(
       sliceContour,

@@ -1,3 +1,5 @@
+import { getToolCandidates } from '../../stateManagement/annotation/toolAnnotations';
+import { beginDrawing, endDrawing } from '../../display/drawing';
 import { vec3 } from 'gl-matrix';
 import { ChangeTypes, Events } from '../../enums';
 import { getEnabledElement } from '@cornerstonejs/core';
@@ -5,11 +7,7 @@ import type { Types } from '@cornerstonejs/core';
 
 import { AnnotationTool } from '../base';
 import throttle from '../../utilities/throttle';
-import {
-  addAnnotation,
-  getAnnotations,
-  removeAnnotation,
-} from '../../stateManagement/annotation/annotationState';
+import { addAnnotation } from '../../stateManagement/annotation/annotationState';
 import { isAnnotationLocked } from '../../stateManagement/annotation/annotationLocking';
 import {
   triggerAnnotationCompleted,
@@ -25,8 +23,8 @@ import {
   drawTextBox as drawTextBoxSvg,
 } from '../../drawingSvg';
 import { state } from '../../store/state';
-import { getViewportIdsWithToolToRender } from '../../utilities/viewportFilters';
-import triggerAnnotationRenderForViewportIds from '../../utilities/triggerAnnotationRenderForViewportIds';
+import { getViewportsWithToolToRender } from '../../utilities/viewportFilters';
+import triggerAnnotationRender from '../../utilities/triggerAnnotationRender';
 
 import {
   resetElementCursor,
@@ -45,7 +43,6 @@ import type {
 } from '../../types';
 import type { CobbAngleAnnotation } from '../../types/ToolSpecificAnnotationTypes';
 import type { StyleSpecifier } from '../../types/AnnotationStyle';
-import { isAnnotationVisible } from '../../stateManagement/annotation/annotationVisibility';
 import { getStyleProperty } from '../../stateManagement/annotation/config/helpers';
 import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
 
@@ -60,7 +57,7 @@ class CobbAngleTool extends AnnotationTool {
   _throttledCalculateCachedStats: Function;
   editData: {
     annotation: Annotation;
-    viewportIdsToRender: string[];
+    viewportsToRender: Types.IViewport[];
     handleIndex?: number;
     movingTextBox?: boolean;
     newAnnotation?: boolean;
@@ -124,24 +121,26 @@ class CobbAngleTool extends AnnotationTool {
 
     addAnnotation(annotation, element);
 
-    const viewportIdsToRender = getViewportIdsWithToolToRender(
+    const viewportsToRender = getViewportsWithToolToRender(
       element,
       this.getToolName()
     );
 
     this.editData = {
       annotation,
-      viewportIdsToRender,
+      viewportsToRender,
       handleIndex: 1,
       movingTextBox: false,
       newAnnotation: true,
       hasMoved: false,
     };
+    this.createMemo(element, annotation, { newAnnotation: true });
+    beginDrawing(this, element, annotation);
     this._activateDraw(element);
 
     evt.preventDefault();
 
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+    triggerAnnotationRender(viewportsToRender);
 
     return annotation;
   };
@@ -193,7 +192,7 @@ class CobbAngleTool extends AnnotationTool {
 
     annotation.highlighted = true;
 
-    const viewportIdsToRender = getViewportIdsWithToolToRender(
+    const viewportsToRender = getViewportsWithToolToRender(
       element,
       this.getToolName()
     );
@@ -210,7 +209,7 @@ class CobbAngleTool extends AnnotationTool {
 
     this.editData = {
       annotation,
-      viewportIdsToRender,
+      viewportsToRender,
       movingTextBox: false,
       isNearFirstLine,
       isNearSecondLine,
@@ -220,7 +219,7 @@ class CobbAngleTool extends AnnotationTool {
 
     hideElementCursor(element);
 
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+    triggerAnnotationRender(viewportsToRender);
 
     evt.preventDefault();
   };
@@ -247,14 +246,14 @@ class CobbAngleTool extends AnnotationTool {
     }
 
     // Find viewports to render on drag.
-    const viewportIdsToRender = getViewportIdsWithToolToRender(
+    const viewportsToRender = getViewportsWithToolToRender(
       element,
       this.getToolName()
     );
 
     this.editData = {
       annotation,
-      viewportIdsToRender,
+      viewportsToRender,
       handleIndex,
       movingTextBox,
     };
@@ -262,7 +261,7 @@ class CobbAngleTool extends AnnotationTool {
 
     hideElementCursor(element);
 
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+    triggerAnnotationRender(viewportsToRender);
 
     evt.preventDefault();
   }
@@ -273,7 +272,7 @@ class CobbAngleTool extends AnnotationTool {
     const eventDetail = evt.detail;
     const { element } = eventDetail;
 
-    const { annotation, viewportIdsToRender, newAnnotation, hasMoved } =
+    const { annotation, viewportsToRender, newAnnotation, hasMoved } =
       this.editData;
 
     const { data } = annotation;
@@ -282,8 +281,6 @@ class CobbAngleTool extends AnnotationTool {
       // of click and drag
       return;
     }
-
-    this.doneEditMemo();
 
     // If preventing new measurement means we are in the middle of an existing measurement
     // we shouldn't deactivate modify or draw
@@ -295,6 +292,7 @@ class CobbAngleTool extends AnnotationTool {
       return;
     }
 
+    endDrawing(annotation);
     this.angleStartedNotYetCompleted = false;
     data.handles.activeHandleIndex = null;
 
@@ -305,19 +303,15 @@ class CobbAngleTool extends AnnotationTool {
     const enabledElement = getEnabledElement(element);
     const { renderingEngine } = enabledElement;
 
-    if (
-      this.isHandleOutsideImage &&
-      this.configuration.preventHandleOutsideImage
-    ) {
-      removeAnnotation(annotation.annotationUID);
-    }
+    if (!this.finishAnnotation(element, annotation, newAnnotation)) return;
 
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+    triggerAnnotationRender(viewportsToRender);
 
     if (newAnnotation) {
       triggerAnnotationCompleted(annotation);
     }
 
+    this.doneEditMemo();
     this.editData = null;
     this.isDrawing = false;
   };
@@ -377,14 +371,14 @@ class CobbAngleTool extends AnnotationTool {
 
     const {
       annotation,
-      viewportIdsToRender,
+      viewportsToRender,
       handleIndex,
       movingTextBox,
       isNearFirstLine,
       isNearSecondLine,
       newAnnotation,
     } = this.editData;
-    this.createMemo(element, annotation, { newAnnotation });
+    if (!this.createMemo(element, annotation, { newAnnotation })) return;
 
     const { data } = annotation;
 
@@ -442,7 +436,7 @@ class CobbAngleTool extends AnnotationTool {
     const enabledElement = getEnabledElement(element);
     const { renderingEngine } = enabledElement;
 
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+    triggerAnnotationRender(viewportsToRender);
 
     if (annotation.invalidated) {
       triggerAnnotationModified(
@@ -454,38 +448,23 @@ class CobbAngleTool extends AnnotationTool {
   };
 
   cancel = (element: HTMLDivElement) => {
-    // If it is mid-draw or mid-modify
-    if (!this.isDrawing) {
-      return;
-    }
-
-    this.isDrawing = false;
+    if (!this.editData) return;
     this._deactivateDraw(element);
     this._deactivateModify(element);
     resetElementCursor(element);
-
-    const { annotation, viewportIdsToRender, newAnnotation } = this.editData;
-    const { data } = annotation;
-
-    if (data.handles.points.length < 4) {
-      // If it is mid-draw
-      removeAnnotation(annotation.annotationUID);
-    }
-
-    annotation.highlighted = false;
-    data.handles.activeHandleIndex = null;
-
-    const enabledElement = getEnabledElement(element);
-    const { renderingEngine } = enabledElement;
-
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
-
-    if (newAnnotation) {
-      triggerAnnotationCompleted(annotation);
-    }
-
+    const { annotation, newAnnotation, viewportsToRender } = this.editData;
     this.editData = null;
+    this.isDrawing = false;
     this.angleStartedNotYetCompleted = false;
+    annotation.data.handles.activeHandleIndex = null;
+    annotation.highlighted = false;
+    endDrawing(annotation);
+    if (newAnnotation) {
+      this.discardAnnotation(annotation);
+    } else {
+      this.doneEditMemo();
+    }
+    triggerAnnotationRender(viewportsToRender);
     return annotation.annotationUID;
   };
 
@@ -654,7 +633,7 @@ class CobbAngleTool extends AnnotationTool {
     const { viewport } = enabledElement;
     const { element } = viewport;
 
-    let annotations = getAnnotations(this.getToolName(), element);
+    let annotations = getToolCandidates(this.getToolName(), element);
 
     // Todo: We don't need this anymore, filtering happens in triggerAnnotationRender
     if (!annotations?.length) {
@@ -675,6 +654,7 @@ class CobbAngleTool extends AnnotationTool {
     const styleSpecifier: StyleSpecifier = {
       toolGroupId: this.toolGroupId,
       toolName: this.getToolName(),
+      viewport: enabledElement.viewport,
       viewportId: enabledElement.viewport.id,
     };
 
@@ -747,10 +727,6 @@ class CobbAngleTool extends AnnotationTool {
       if (!viewport.getRenderingEngine()) {
         cs3dLogger.warn('Rendering Engine has been destroyed');
         return renderStatus;
-      }
-
-      if (!isAnnotationVisible(annotationUID)) {
-        continue;
       }
 
       const showHandlesAlways = Boolean(

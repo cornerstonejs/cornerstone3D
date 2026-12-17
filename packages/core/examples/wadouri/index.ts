@@ -4,7 +4,7 @@ import {
   Enums,
   getRenderingEngine,
   init as csRenderInit,
-  utilities,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 
 import { init as initLoader } from '@cornerstonejs/dicom-image-loader';
@@ -52,7 +52,10 @@ addButtonToToolbar({
     // Get the stack viewport
     const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
 
-    viewport.setDisplaySets({ displaySetId: ctDisplaySetId });
+    viewport.setDisplaySets({
+      displaySetId: ctDisplaySetId,
+      options: { initialImageIdIndex: 0 },
+    });
   },
 });
 
@@ -65,7 +68,10 @@ addButtonToToolbar({
     // Get the stack viewport
     const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
 
-    viewport.setDisplaySets({ displaySetId: ptDisplaySetId });
+    viewport.setDisplaySets({
+      displaySetId: ptDisplaySetId,
+      options: { initialImageIdIndex: 0 },
+    });
   },
 });
 /**
@@ -99,22 +105,21 @@ async function run() {
   // Get the stack viewport that was created
   const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
 
-  utilities.genericViewportDisplaySetMetadataProvider.add(ctDisplaySetId, {
-    kind: 'planar',
+  displaySetRegistry.add(ctDisplaySetId, {
     imageIds: ctImageIds,
-    initialImageIdIndex: 0,
   });
-  utilities.genericViewportDisplaySetMetadataProvider.add(ptDisplaySetId, {
-    kind: 'planar',
+  displaySetRegistry.add(ptDisplaySetId, {
     imageIds: ptImageIds,
-    initialImageIdIndex: 0,
   });
 
   // Set the stack on the viewport
-  await viewport.setDisplaySets({ displaySetId: ctDisplaySetId });
+  await viewport.setDisplaySets({
+    displaySetId: ctDisplaySetId,
+    options: { initialImageIdIndex: 0 },
+  });
 
   // Set the VOI of the stack
-  viewport.setDisplaySetPresentation(ctDisplaySetId, { voiRange: ctVoiRange });
+  viewport.setDisplaySetAppearance(ctDisplaySetId, { voiRange: ctVoiRange });
 
   // Render the image
   viewport.render();

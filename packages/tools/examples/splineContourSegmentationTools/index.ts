@@ -1,5 +1,9 @@
 import type { PlanarViewport, Types } from '@cornerstonejs/core';
-import { Enums, RenderingEngine, utilities } from '@cornerstonejs/core';
+import {
+  Enums,
+  RenderingEngine,
+  displaySetRegistry,
+} from '@cornerstonejs/core';
 import * as cornerstoneTools from '@cornerstonejs/tools';
 import {
   addButtonToToolbar,
@@ -16,6 +20,7 @@ import {
 import type { Types as cstTypes } from '@cornerstonejs/tools';
 
 // This is for debugging purposes
+const renderingEngineId = 'myRenderingEngine';
 console.warn(
   'Click on index.ts to open source code for this example --------->'
 );
@@ -92,28 +97,12 @@ function getSegmentsVisibilityState() {
 }
 
 function updateSegmentationConfig(config) {
-  segmentation.config.style.setStyle(
-    {
-      segmentationId,
-      type: csToolsEnums.SegmentationRepresentations.Contour,
-    },
-    config
-  );
+  cornerstoneTools.segmentation
+    .get(segmentationId)
+    .display.setStyle(config, csToolsEnums.SegmentationRepresentations.Contour);
 }
 
 // ============================= //
-
-const cancelDrawingEventListener = (evt) => {
-  const { element, key } = evt.detail;
-  if (key === 'Escape') {
-    cornerstoneTools.cancelActiveManipulations(element);
-  }
-};
-
-element.addEventListener(
-  csToolsEnums.Events.KEY_DOWN,
-  cancelDrawingEventListener
-);
 
 const Splines = {
   CatmullRomSplineROI: {
@@ -162,14 +151,10 @@ addToggleButtonToToolbar({
   onClick: function (toggle) {
     const segmentsVisibility = getSegmentsVisibilityState();
 
-    segmentation.config.visibility.setSegmentationRepresentationVisibility(
-      viewportId,
-      {
-        segmentationId,
-        type: csToolsEnums.SegmentationRepresentations.Contour,
-      },
-      !toggle
-    );
+    cornerstoneTools.segmentation
+      .get(segmentationId)
+      .display.forViewport({ renderingEngineId, viewportId })
+      .setVisible(!toggle);
 
     segmentsVisibility.fill(!toggle);
   },
@@ -181,15 +166,11 @@ addButtonToToolbar({
     const segmentsVisibility = getSegmentsVisibilityState();
     const visible = !segmentsVisibility[activeSegmentIndex];
 
-    segmentation.config.visibility.setSegmentIndexVisibility(
-      viewportId,
-      {
-        segmentationId,
-        type: csToolsEnums.SegmentationRepresentations.Contour,
-      },
-      activeSegmentIndex,
-      visible
-    );
+    cornerstoneTools.segmentation
+      .get(segmentationId)
+      .segment(activeSegmentIndex)
+      .display.forViewport({ renderingEngineId, viewportId })
+      .setVisible(visible);
 
     segmentsVisibility[activeSegmentIndex] = visible;
   },
@@ -235,7 +216,7 @@ addSliderToToolbar({
   step: 1,
   defaultValue: 0,
   onSelectedValueChange: (value) => {
-    const outlineDash = value === '0' ? undefined : `${value},${value}`;
+    const outlineDash = value === '0' ? '' : `${value},${value}`;
     updateSegmentationConfig({ outlineDash: outlineDash });
   },
 });
@@ -307,7 +288,6 @@ async function run() {
   });
 
   // Instantiate a rendering engine
-  const renderingEngineId = 'myRenderingEngine';
   const renderingEngine = new RenderingEngine(renderingEngineId);
 
   // Create the viewports
@@ -329,13 +309,14 @@ async function run() {
   const stackViewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
 
   // Set the stack on the viewport
-  utilities.genericViewportDisplaySetMetadataProvider.add(displaySetId, {
-    kind: 'planar',
+  displaySetRegistry.add(displaySetId, {
     imageIds: imageIds.slice(0, 10),
-    initialImageIdIndex: 0,
   });
 
-  await stackViewport.setDisplaySets({ displaySetId });
+  await stackViewport.setDisplaySets({
+    displaySetId,
+    options: { initialImageIdIndex: 0 },
+  });
 
   // Render the image
   renderingEngine.render();
@@ -355,21 +336,12 @@ async function run() {
     },
   ]);
 
-  // Create a segmentation representation associated to the viewportId
-  await segmentation.addSegmentationRepresentations(viewportId, [
-    {
-      segmentationId,
-      type: csToolsEnums.SegmentationRepresentations.Contour,
-    },
-  ]);
-
   // Store the segmentation representation that was just created
 
   // Make the segmentation created as the active one
-  segmentation.activeSegmentation.setActiveSegmentation(
-    viewportId,
-    segmentationId
-  );
+  cornerstoneTools.context
+    .forViewport({ renderingEngineId, viewportId })
+    .configure({ activeSegmentationId: segmentationId });
 
   updateActiveSegmentIndex(1);
 }

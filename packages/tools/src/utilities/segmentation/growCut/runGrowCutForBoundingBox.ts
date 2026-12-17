@@ -1,6 +1,6 @@
 import { volumeLoader, utilities as csUtils } from '@cornerstonejs/core';
 import type { Types } from '@cornerstonejs/core';
-import { run } from './runGrowCut';
+import { computeSeedVolume } from './runGrowCut';
 import type { GrowCutOptions } from './runGrowCut';
 
 const POSITIVE_SEED_VALUE = 254;
@@ -191,6 +191,7 @@ async function runGrowCutForBoundingBox(
     referencedVolumeId,
     subVolumeBoundsIJK,
     {
+      viewport: options?.viewport,
       targetBuffer: {
         type: 'Float32Array',
       },
@@ -202,7 +203,7 @@ async function runGrowCutForBoundingBox(
     options
   );
 
-  await run(subVolume.volumeId, labelmap.volumeId);
+  await computeSeedVolume(subVolume, labelmap, options);
 
   return labelmap;
 }

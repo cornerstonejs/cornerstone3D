@@ -2,6 +2,7 @@ import { cache, metaData, utilities, type Types } from '@cornerstonejs/core';
 import { SegmentationRepresentations } from '../../../enums';
 import { getSegmentation } from '../getSegmentation';
 import { getLabelmaps } from '../labelmapModel';
+import { cutsLabelmapOfOtherImages } from './labelmapImageMapperSupport';
 
 /**
  * The source (referenced) imageIds a labelmap layer applies to.
@@ -67,9 +68,10 @@ function getLayerFrameOfReferenceUIDs(layer): string[] {
 }
 
 /**
- * Volume viewports resample labelmaps geometrically, so a labelmap derived
- * from a DIFFERENT series is still a legitimate destination as long as it
- * shares the viewport's frame of reference (e.g. a PT-derived labelmap painted
+ * Volume viewports, and planar viewports that draw their source from its
+ * images for a labelmap of other images, cut labelmaps at their plane, so a
+ * labelmap derived from a DIFFERENT series is still a legitimate destination
+ * as long as it shares the viewport's frame of reference (e.g. a PT-derived labelmap painted
  * on CT viewports, or a SEG overlaid on a series it does not reference). Only
  * a frame-of-reference mismatch is a reliable "does not belong" signal here.
  *
@@ -77,7 +79,7 @@ function getLayerFrameOfReferenceUIDs(layer): string[] {
  * undefined, and a half-torn-down viewport may throw - both mean "unknown",
  * so stay permissive.
  */
-function volumeViewportSharesFrameOfReference(
+function viewportSharesFrameOfReference(
   viewport: Types.IViewport,
   layers
 ): boolean {
@@ -154,7 +156,10 @@ function stackViewportReferencesImages(
  * - Labelmap on a stack viewport: the stack must actually display one of the
  *   labelmap's source images (see `stackViewportReferencesImages`); a stack
  *   showing an unrelated series cannot mount the labelmap and would only be
- *   disturbed by it.
+ *   disturbed by it. A planar viewport that draws its source from its images
+ *   also takes a labelmap of other images in its frame of reference: it cuts
+ *   that labelmap at the plane of the image on display
+ *   (`cutsLabelmapOfOtherImages`), as a volume viewport does.
  * - Labelmap on a volume viewport (including fusion): volume viewports resample
  *   labelmaps by geometry, so any labelmap sharing the viewport's
  *   FrameOfReferenceUID is compatible - even one derived from a series the
@@ -163,8 +168,7 @@ function stackViewportReferencesImages(
  *   A viewport counts as a volume viewport when it shows a volume
  *   (`utilities.viewportIsInVolumeMode`): a planar viewport in volume mode, or
  *   a 3D viewport with a mounted volume. A planar viewport that shows a stack
- *   takes the stack rule, as its frame of reference is a synthetic one that no
- *   labelmap can match.
+ *   takes the stack rule.
  *
  * Returns `true` whenever compatibility cannot be determined (unknown
  * segmentation, no source images or frame of reference derivable yet, viewport
@@ -192,7 +196,13 @@ export function isSegmentationOverlayCompatible(
 
   const layers = getLabelmaps(segmentation);
 
-  return utilities.viewportIsInVolumeMode(viewport)
-    ? volumeViewportSharesFrameOfReference(viewport, layers)
-    : stackViewportReferencesImages(viewport, layers);
+  if (utilities.viewportIsInVolumeMode(viewport)) {
+    return viewportSharesFrameOfReference(viewport, layers);
+  }
+
+  return (
+    stackViewportReferencesImages(viewport, layers) ||
+    (cutsLabelmapOfOtherImages(viewport, segmentation) &&
+      viewportSharesFrameOfReference(viewport, layers))
+  );
 }

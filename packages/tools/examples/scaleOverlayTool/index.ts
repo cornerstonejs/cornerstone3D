@@ -1,5 +1,9 @@
 import type { PlanarViewport, Types } from '@cornerstonejs/core';
-import { Enums, RenderingEngine, utilities } from '@cornerstonejs/core';
+import {
+  Enums,
+  RenderingEngine,
+  displaySetRegistry,
+} from '@cornerstonejs/core';
 import {
   initDemo,
   createImageIdsAndCacheMetaData,
@@ -194,20 +198,22 @@ async function run() {
   const stack2 = [imageIds2[0], imageIds2[1], imageIds2[2]];
 
   // Set the stack on the viewport
-  utilities.genericViewportDisplaySetMetadataProvider.add(displaySetId, {
-    kind: 'planar',
+  displaySetRegistry.add(displaySetId, {
     imageIds: stack,
-    initialImageIdIndex: 0,
   });
-  utilities.genericViewportDisplaySetMetadataProvider.add(displaySetId2, {
-    kind: 'planar',
+  displaySetRegistry.add(displaySetId2, {
     imageIds: stack2,
-    initialImageIdIndex: 0,
   });
 
   await Promise.all([
-    viewport.setDisplaySets({ displaySetId }),
-    viewport2.setDisplaySets({ displaySetId: displaySetId2 }),
+    viewport.setDisplaySets({
+      displaySetId,
+      options: { initialImageIdIndex: 0 },
+    }),
+    viewport2.setDisplaySets({
+      displaySetId: displaySetId2,
+      options: { initialImageIdIndex: 0 },
+    }),
   ]);
 
   toolGroup.setToolEnabled(ScaleOverlayTool.toolName);

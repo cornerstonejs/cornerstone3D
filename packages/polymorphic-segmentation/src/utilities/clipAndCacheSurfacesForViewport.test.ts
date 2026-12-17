@@ -9,39 +9,40 @@ setFlagsFromString('--expose_gc');
 const collectGarbage = runInNewContext('gc') as () => void;
 
 /**
- * A stand-in for the polySeg worker. `getSurfacesAABBs` gives each surface
- * the box of its points, and `cutSurfacesIntoPlanes` cuts every surface at
- * every plane into one contour whose first point names the surface, its slice
- * and the box that it was given.
+ * The worker returns every view separately. A contour's first point
+ * identifies its surface, slice and the bounds used to cut it.
  */
 const mockWorker = {
   aabbRequests: [] as string[][],
-  executeTask: jest.fn(async (_name, task, args, options) => {
-    if (task === 'getSurfacesAABBs') {
-      mockWorker.aabbRequests.push(args.surfacesInfo.map(({ id }) => id));
-
-      return new Map(
-        args.surfacesInfo.map(({ id, points }) => [id, [points[0], points[1]]])
-      );
+  executeTask: jest.fn(async (_name, task, args) => {
+    expect(task).toBe('cutSurfacesIntoPlanes');
+    const { surfacesInfo, planesByView, surfacesAABB } = args;
+    const missing = surfacesInfo.filter(({ id }) => !surfacesAABB.has(id));
+    if (missing.length) {
+      mockWorker.aabbRequests.push(missing.map(({ id }) => id));
+      for (const { id, points } of missing) {
+        surfacesAABB.set(id, [points[0], points[1]]);
+      }
     }
-
-    const [, update] = options.callbacks;
-
-    for (const { sliceIndex } of args.planesInfo) {
-      update({
-        sliceIndex,
-        polyDataResults: new Map(
-          args.surfacesInfo.map(({ id, segmentIndex }) => [
-            segmentIndex,
-            {
-              points: [`${id}@${sliceIndex}`, args.surfacesAABB.get(id)[0]],
-              lines: [],
-              numberOfCells: 1,
-            },
+    const cuts = planesByView.map(
+      (planes) =>
+        new Map(
+          planes.map(({ sliceIndex }) => [
+            sliceIndex,
+            new Map(
+              surfacesInfo.map(({ id, segmentIndex }) => [
+                segmentIndex,
+                {
+                  points: [`${id}@${sliceIndex}`, surfacesAABB.get(id)[0]],
+                  lines: [],
+                  numberOfCells: 1,
+                },
+              ])
+            ),
           ])
-        ),
-      });
-    }
+        )
+    );
+    return { cuts, surfacesAABB };
   }),
 };
 
@@ -105,7 +106,67 @@ function boxesOf(polyDataCache, segmentIndex: number) {
 
 describe('clipAndCacheSurfacesForViewport', () => {
   beforeEach(() => {
+    mockWorker.executeTask.mockClear();
     mockWorker.aabbRequests = [];
+  });
+
+  it('shares a mesh across simultaneous cuts and keeps each view separate', async () => {
+    const surface = surfaceOf('shared', 2);
+    const a = viewportOf('sagittal');
+    const b = viewportOf('coronal');
+    b.planes = [{ sliceIndex: 0 }, { sliceIndex: 4 }];
+    const [first, second] = await Promise.all([
+      clipAndCacheSurfacesForViewport([surface], a as never),
+      clipAndCacheSurfacesForViewport([{ ...surface }], b as never),
+    ]);
+    expect(mockWorker.executeTask).toHaveBeenCalledTimes(1);
+    expect(contoursOf(first, 2)).toEqual(['shared@0', 'shared@1']);
+    expect(contoursOf(second, 2)).toEqual(['shared@0', 'shared@4']);
+    expect([...second.get(2).keys()]).toEqual([
+      'coronal-0,0,1-0',
+      'coronal-0,0,1-4',
+    ]);
+  });
+
+  it('uses the nearest slice first without changing a shared plane list', async () => {
+    const view = viewportOf('v');
+    view.getSliceIndex = () => 1;
+    const result = await clipAndCacheSurfacesForViewport(
+      [surfaceOf('a', 1)],
+      view as never
+    );
+    expect([...result.get(1).keys()]).toEqual(['v-0,0,1-1', 'v-0,0,1-0']);
+    expect(view.planes.map((p) => p.sliceIndex)).toEqual([0, 1]);
+  });
+
+  it('reports a failed shared worker to both views and can retry the cut', async () => {
+    const surface = surfaceOf('a', 1);
+    mockWorker.executeTask.mockRejectedValueOnce(new Error('clip failed'));
+    const cut = (id: string) =>
+      clipAndCacheSurfacesForViewport([surface], viewportOf(id) as never);
+    await Promise.all([
+      expect(cut('a')).rejects.toThrow('clip failed'),
+      expect(cut('b')).rejects.toThrow('clip failed'),
+    ]);
+    expect(mockWorker.executeTask).toHaveBeenCalledTimes(1);
+    expect(contoursOf(await cut('b'), 1)).toEqual(['a@0', 'a@1']);
+  });
+
+  it('keeps distinct topology and segment assignments out of a shared cut', async () => {
+    const surface = surfaceOf('mesh', 1);
+    const viewport = viewportOf('axial') as never;
+    await Promise.all([
+      clipAndCacheSurfacesForViewport([surface], viewport),
+      clipAndCacheSurfacesForViewport(
+        [{ ...surface, polys: [...surface.polys] }],
+        viewport
+      ),
+      clipAndCacheSurfacesForViewport(
+        [{ ...surface, segmentIndex: 2 }],
+        viewport
+      ),
+    ]);
+    expect(mockWorker.executeTask).toHaveBeenCalledTimes(3);
   });
 
   it('gives a viewport its own contours when another viewport of the same series and orientation was cut before', async () => {

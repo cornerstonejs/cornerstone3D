@@ -14,8 +14,8 @@ import {
   imageLoadPoolManager,
   imageLoader,
   metaData,
-  getRenderingCapabilities,
   getLossyDownsampling,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   initDemo,
@@ -26,6 +26,14 @@ import {
   addGpuSettingsPresetDropdown,
   addButtonToToolbar,
 } from '../../../../utils/demo/helpers';
+import { applyGpuMemoryUrlParameters } from '../../../../utils/demo/helpers/exampleParameters';
+import {
+  addGpuMemoryLog,
+  addGpuMemoryStatusLine,
+  allocateUntilFailure,
+  attachGpuMemoryFailurePopup,
+  gpuMemoryReport,
+} from './gpuMemoryControls';
 import * as cornerstoneTools from '@cornerstonejs/tools';
 import * as cornerstoneAdapters from '@cornerstonejs/adapters';
 import { wadouri } from '@cornerstonejs/dicom-image-loader';
@@ -146,8 +154,8 @@ const seriesOptions = {
 
 // ======== Set up page ======== //
 setTitleAndDescription(
-  'Progressive Load for Volume Viewport',
-  'Here we demonstrate progressive loading of volumes.'
+  'Progressive volume loading',
+  'Watch a CT reconstruction update as its source images arrive.'
 );
 
 const size = '512px';
@@ -494,13 +502,19 @@ const configHtj2kMixed = {
 async function run() {
   // Init Cornerstone and related libraries
   // The reduction that the GPU settings preset forces is drawn through the
-  // generic viewports and their render paths: a legacy viewport type gives a
-  // generic viewport.
+  // viewports and their render paths.
   // This example turns on final downsampling, so that the GPU settings preset
   // reduces a volume. ?finalDownsampling=false turns it off.
   await initDemo({
     core: { rendering: { lossyDownsampling: { final: true } } },
   });
+
+  /**
+   * `?gpuMemory=512MB` (with `?gpuMemoryHard=1`) sets the memory limit as the
+   * user would in a dialog, and `?gpuReset=1` clears the record of the device.
+   * The status line and the log below show the effect.
+   */
+  const appliedGpuParameters = applyGpuMemoryUrlParameters();
 
   const toolGroupId = 'TOOL_GROUP_ID';
 
@@ -581,9 +595,12 @@ async function run() {
     },
   });
 
-  // An application selects the GPU settings preset, and nothing probes the device. The
-  // strategies of a viewport are built when that viewport adds its actor, so a
-  // change applies at the next load, which rebuilds every viewport.
+  /**
+   * `auto` probes the texture edge of the device and takes its memory from
+   * the limit choice; a named preset overrides it. The strategies of a
+   * viewport are built when that viewport adds its actor, so a change applies
+   * at the next load, which rebuilds every viewport.
+   */
   addGpuSettingsPresetDropdown({
     container: loaders,
     onSelectedValueChange: (gpuSettings) => {
@@ -592,8 +609,12 @@ async function run() {
     },
   });
 
-  // The preset drop down is an application statement; this button shows what
-  // getRenderingCapabilities() actually probed (WebGL level, formats, renderer).
+  /**
+   * This button shows what getRenderingCapabilities() probed (formats,
+   * renderer, edge), the stored record of the device, the memory limit of
+   * `auto` with its source, the memory status, and the history of the sizes
+   * that worked and failed with the suggested limit.
+   */
   const probePanel = document.createElement('div');
   probePanel.style.display = 'none';
   probePanel.style.clear = 'both';
@@ -616,8 +637,7 @@ async function run() {
     title: 'View GPU probe',
     container: loaders,
     onClick: () => {
-      const caps = getRenderingCapabilities();
-      const text = JSON.stringify(caps, null, 2);
+      const text = JSON.stringify(gpuMemoryReport(), null, 2);
       const wasVisible = probePanel.style.display !== 'none';
 
       probeOutput.textContent = text;
@@ -647,6 +667,31 @@ async function run() {
 
   // Instantiate a rendering engine
   const renderingEngine = new RenderingEngine(renderingEngineId);
+
+  /**
+   * "Allocate until failure" grows what the 3D viewport shows until the GPU
+   * fails, for a real failure. The status line, the log and the failure popup
+   * show what happens.
+   */
+  addButtonToToolbar({
+    id: 'allocateUntilFailure',
+    title: 'Allocate until failure',
+    container: loaders,
+    onClick: () =>
+      allocateUntilFailure({
+        renderingEngine,
+        viewportId: viewportId3D,
+        sourceVolumeId: volumeId,
+        log: gpuLog,
+      }),
+  });
+
+  addGpuMemoryStatusLine(loaders);
+
+  const gpuLog = addGpuMemoryLog(loaders);
+
+  appliedGpuParameters.forEach((text) => gpuLog(text));
+  attachGpuMemoryFailurePopup(gpuLog);
 
   // Create the viewports
   const viewportInputArray = [
@@ -760,17 +805,22 @@ async function run() {
       } ms for ${text} with ${imageIds.length} items`;
     });
 
-    utilities.genericViewportDisplaySetMetadataProvider.add(volumeId, {
-      kind: 'planar',
+    displaySetRegistry.add(volumeId, {
       imageIds,
       volumeId,
     });
 
     await Promise.all(
       viewportIds.map((viewportId) =>
-        renderingEngine
-          .getViewport<PlanarViewport | VolumeViewport3D>(viewportId)
-          .setDisplaySets({ displaySetId: volumeId })
+        viewportId === viewportId3D
+          ? renderingEngine
+              .getViewport<VolumeViewport3D>(viewportId)
+              .setDisplaySets({ displaySetId: volumeId })
+          : renderingEngine
+              .getViewport<PlanarViewport>(viewportId)
+              .setDisplaySets({
+                displaySetId: volumeId,
+              })
       )
     );
 
@@ -783,7 +833,7 @@ async function run() {
     const viewport3D =
       renderingEngine.getViewport<VolumeViewport3D>(viewportId3D);
 
-    viewport3D?.setDisplaySetPresentation(volumeId, { preset: 'CT-Bone' });
+    viewport3D?.setDisplaySetAppearance(volumeId, { preset: 'CT-Bone' });
 
     // Render the image
     renderingEngine.renderViewports(viewportIds);
@@ -860,8 +910,7 @@ async function run() {
    * image ids, or null for a series with no segmentation
    */
   function prepareSegmentation(series, referenceImageIds) {
-    csToolsSegmentation.removeAllSegmentationRepresentations();
-    csToolsSegmentation.state.removeSegmentation(segmentationId);
+    csToolsSegmentation.removeSegmentation(segmentationId);
 
     if (!series.segSeriesInstanceUID) {
       return { requested: Promise.resolve(), ready: Promise.resolve(null) };
@@ -950,7 +999,6 @@ async function run() {
           label: segment.SegmentLabel ?? `Segment ${segment.SegmentNumber}`,
           locked: false,
           cachedStats: {},
-          active: false,
         },
       ])
     );
@@ -958,7 +1006,7 @@ async function run() {
     csToolsSegmentation.addSegmentations([
       {
         segmentationId,
-        config: { segments },
+        segments,
         representation: {
           type: csToolsEnums.SegmentationRepresentations.Labelmap,
           data: {
@@ -982,15 +1030,6 @@ async function run() {
   async function showSegmentation(prepared) {
     if (!prepared) {
       return;
-    }
-
-    for (const viewportId of viewportIds.filter((id) => id !== viewportId3D)) {
-      await csToolsSegmentation.addSegmentationRepresentations(viewportId, [
-        {
-          segmentationId,
-          type: csToolsEnums.SegmentationRepresentations.Labelmap,
-        },
-      ]);
     }
 
     renderingEngine.renderViewports(viewportIds);
@@ -1032,17 +1071,17 @@ async function run() {
     const scalarOpacity = [0, 0];
 
     for (const segmentIndex of segmentIndices) {
-      const [r, g, b] = csToolsSegmentation.config.color.getSegmentIndexColor(
-        viewportIds[2],
-        segmentationId,
-        segmentIndex
-      );
+      const [r, g, b] = cornerstoneTools.segmentation
+        .get(segmentationId)
+        .segment(segmentIndex)
+        .display.forViewport({ renderingEngineId, viewportId: viewportIds[2] })
+        .getColor();
 
       colorTransfer.push(segmentIndex, r / 255, g / 255, b / 255);
       scalarOpacity.push(segmentIndex, 1);
     }
 
-    utilities.genericViewportDisplaySetMetadataProvider.add(segVolumeId, {
+    displaySetRegistry.add(segVolumeId, {
       imageIds: labelmapImageIds,
       volumeId: segVolumeId,
     });
@@ -1052,7 +1091,7 @@ async function run() {
 
     await viewport.setDisplaySets({ displaySetId: segVolumeId });
 
-    viewport.setDisplaySetPresentation(segVolumeId, {
+    viewport.setDisplaySetAppearance(segVolumeId, {
       interpolationType: Enums.InterpolationType.NEAREST,
       preset: {
         name: 'segmentLabels',

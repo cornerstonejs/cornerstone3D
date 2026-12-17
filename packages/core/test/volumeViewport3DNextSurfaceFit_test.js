@@ -32,7 +32,7 @@ function createNextViewport(renderingEngine, parallelProjection) {
   document.body.appendChild(element);
   renderingEngine.enableElement({
     viewportId: 'surfaceFit',
-    type: ViewportType.VOLUME_3D_NEXT,
+    type: ViewportType.VOLUME_3D,
     element,
     defaultOptions: {
       orientation: OrientationAxis.SAGITTAL,
@@ -69,7 +69,6 @@ async function showSurface(viewport) {
   });
   await viewport.setDisplaySets({
     displaySetId: geometryId,
-    options: { renderMode: 'vtkGeometry3d' },
   });
 }
 
@@ -162,7 +161,7 @@ describe('The first fit of a surface on a direct next 3D viewport -- ', () => {
   });
 
   afterEach(function () {
-    utilities.genericViewportDisplaySetMetadataProvider.clear();
+    cornerstone3D.displaySetRegistry.clear();
 
     if (cache.getGeometry(geometryId)) {
       cache.removeGeometryLoadObject(geometryId);

@@ -39,7 +39,9 @@ function lengthInMillimetres({ size }, [start, end]) {
 }
 
 function getLengthAnnotations(element) {
-  return annotation.state.getAnnotations(LengthTool.toolName, element) ?? [];
+  return (
+    annotation.state.getAnnotations({ toolName: LengthTool.toolName }) ?? []
+  );
 }
 
 /** The length that the length tool worked out for an annotation. */
@@ -144,7 +146,7 @@ describe('A calibration of an image on a direct next planar viewport -- ', () =>
       renderingEngineId,
       toolGroupIds: [toolGroupId],
     });
-    utilities.genericViewportDisplaySetMetadataProvider.clear?.();
+    cornerstone3D.displaySetRegistry.clear?.();
   });
 
   /** Makes a direct next viewport with the length tool active on it. */

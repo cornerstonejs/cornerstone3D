@@ -79,24 +79,31 @@ The viewport/registry `displaySetId` is the same value as the display set's
 `displaySetId` field — there is one identifier for a display set, used on both
 the metadata object and the viewport API.
 
-`setDisplaySets` finds the display set by its `displaySetId`. Every viewport
-family reads it from one of two places:
+`setDisplaySets` finds the display set by its `displaySetId` in
+`displaySetRegistry`, the one store of display sets. The registry is the
+`DISPLAY_SET` module of the metadata cache, and `@cornerstonejs/metadata` and
+`@cornerstonejs/core` export the same registry. Two calls register a display
+set there:
 
-1. The **generic-viewport display-set provider**, when you registered the
-   renderable data there. This entry wins.
-2. The `DISPLAY_SET` metadata cache, under the display set id.
-   `registerDisplaySetMetadata` stores the display set there (see
+1. `registerDisplaySetMetadata(imageIds, displaySet)` registers the
+   `IDisplaySet` itself under its `displaySetId` (see
    [Caching display sets in the metadata layer](#caching-display-sets-in-the-metadata-layer)).
-   A stack or a volume shows `imageIds`. A video or an ECG shows `instance`
-   (the object to show), else the first entry of `underlyingImageIds`, else the
-   first entry of `imageIds`. A WSI display set uses its own `webClient`, else
-   the `WADO_WEB_CLIENT` metadata of its first image id.
+   A stack shows `imageIds`. A video or an ECG shows the image id of
+   `instance`, else the first entry of `underlyingImageIds`. A WSI display
+   set uses its own `webClient`, else the `WADO_WEB_CLIENT` metadata of its
+   first image id.
+2. `displaySetRegistry.add(displaySetId, descriptor)` registers a descriptor
+   or an application's own display set object. An `add` under the id of a
+   display set that `registerDisplaySetMetadata` stored takes its place.
 
-With the cache, you do not register a second shape for each family. With the
-provider, the registered shape depends on the viewport family:
+The image ids under which `registerDisplaySetMetadata` also stores a display
+set are not display set ids: `setDisplaySets` does not find a display set by
+one of them. The fields that a descriptor needs depend on the viewport
+family:
 
 ```ts
-import { Enums, utilities } from '@cornerstonejs/core';
+import { Enums } from '@cornerstonejs/core';
+import { registerDisplaySetMetadata } from '@cornerstonejs/metadata';
 
 const { ViewportType } = Enums;
 
@@ -107,20 +114,14 @@ const HANDLER_TO_VIEWPORT_TYPE: Record<string, Enums.ViewportType> = {
 };
 
 const displaySetId = displaySet.displaySetId;
-const volumeId = `cornerstoneStreamingImageVolume:${displaySetId}`;
 
-// 1. Register the renderable data so the viewport can resolve `displaySetId`.
-//    a stack uses { imageIds }, a volume adds a volumeId;
-//    video/ecg use { kind, sourceDataId };
-//    wsi uses { kind: 'wsi', imageIds, options: { webClient } }.
-utilities.genericViewportDisplaySetMetadataProvider.add(displaySetId, {
-  imageIds: [...displaySet.imageIds],
-  ...(displaySet.isReconstructable ? { volumeId } : {}),
-});
+// 1. Register the display set under its displaySetId. Every viewport family
+//    reads the IDisplaySet itself. A volume needs no volumeId: its id is made
+//    from the image ids unless the descriptor or the mount names one.
+registerDisplaySetMetadata([], displaySet);
 
-// 2. Choose the viewport: from the handler, else a planar viewport, which
-//    shows the display set as a volume when it was registered with a
-//    volumeId and as a stack otherwise.
+// 2. Choose the viewport: from the handler, else a planar viewport. A planar
+//    viewport decides by itself whether it draws the images or their volume.
 const viewportType =
   HANDLER_TO_VIEWPORT_TYPE[displaySet.handler ?? ''] ?? ViewportType.PLANAR;
 renderingEngine.enableElement({ viewportId, type: viewportType, element });
@@ -209,9 +210,24 @@ ds?.instances; // the full IDisplaySet — including instances and split-rule
 ds?.numImageFrames; // attributes such as isClip / numImageFrames / splitNumber
 ```
 
-`getTyped(MetadataModules.DISPLAY_SET, …)` returns the full `IDisplaySet` that
-was registered, not a narrowed projection, so the cached shape and the typed
-read never drift apart.
+`getTyped(MetadataModules.DISPLAY_SET, …)` returns the object that was
+registered, not a copy. Its type is `DisplaySetDescriptor`, because the module
+holds descriptors and application display sets too; read it as `IDisplaySet`
+where the application registered one.
+
+`registerDisplaySetMetadata` registers the display set in `displaySetRegistry`
+under its `displaySetId` (a viewport mounts it by that id) and stores it under
+the image ids as well. Registering it again under the same `displaySetId`
+replaces the earlier display set and the image ids that it stored.
+`displaySetRegistry.remove(displaySetId)` and `displaySetRegistry.clear()`
+remove these image id entries with the display set; an image id that is a
+display set id keeps its own display set.
+
+A registration outlives `cache.purgeCache()` of `@cornerstonejs/core`, which
+removes images and volumes only. `utilities.clearCacheData()` of
+`@cornerstonejs/metadata` clears the whole metadata cache, registrations
+included; the DICOM image loader's `init` calls it, so register display sets
+after that `init`.
 
 ## Split rules
 
@@ -869,6 +885,11 @@ changes the threshold.
 `"label": "SCOUT"` is a compile error, because `SCOUT` is not a name. The
 message names the template form.
 
+A name with no value gives no text, and each template (in `attributes` and in
+`context`) trims its text. `{SeriesDescription} b={DiffusionBValue}` without a
+description gives `b=0`, not `' b=0'`. The trimmed text of a `context`
+template is also the value that `groupBy`, `matches` and `sortBy` see.
+
 #### The series and the display set
 
 A bare name always means the value of the series. A value of the display set
@@ -917,13 +938,13 @@ does not change the split: groups and split keys stay per rule id.
 entries, over the entries of `defaultMetadataContext`. OHIF reads the map from
 the `metadataContext` customization. Each entry has one of five forms:
 
-| Form                                                     | Meaning                                                                                               |
-| -------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| a number, a boolean, `null` or an array                  | a fixed value; a site changes it with `$set`                                                          |
-| a string                                                 | an expression; a name or a path (`"timeClusters.start"`) is the simplest expression                   |
-| `{ "attribute": "00191010", "vr"?, "vm"? }`              | a declaration: reads one attribute of the instance that the dictionary does not hold                  |
-| `{ "template": "{SeriesDescription} +{sweepOffset} s" }` | text; each `{name}` gives the value of a name or a path                                               |
-| `{ "function": "timeClusters", "args": {...} }`          | a group: one call of a series function; each argument is a fixed value or an expression of the series |
+| Form                                                     | Meaning                                                                                                                                                                         |
+| -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| a number, a boolean, `null` or an array                  | a fixed value; a site changes it with `$set`                                                                                                                                    |
+| a string                                                 | an expression; a name or a path (`"timeClusters.start"`) is the simplest expression                                                                                             |
+| `{ "attribute": "00191010", "creator"?, "vr"?, "vm"? }`  | a declaration: reads one attribute of the instance that the dictionary does not hold; with `creator`, reads the private tag in the block of that creator (`getPrivateTagValue`) |
+| `{ "template": "{SeriesDescription} +{sweepOffset} s" }` | text; each `{name}` gives the value of a name or a path                                                                                                                         |
+| `{ "function": "timeClusters", "args": {...} }`          | a group: one call of a series function; each argument is a fixed value or an expression of the series                                                                           |
 
 The rules:
 
@@ -1291,6 +1312,7 @@ and its place.
 | Id                       | What it does                                                                                                                                                           | Change to the rules                                                                                       |
 | ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
 | `dwiByBValue`            | One display set for each `DiffusionBValue` of a single-frame DWI series. Localizer images stay with the `localizer` rule, and multi-frame instances with `multiFrame`. | new rule, before `mixedDimensionalityBValue`                                                              |
+| `dtiByDirection`         | One display set for each `DiffusionBValue` and `DiffusionGradientOrientation` of a single-frame DTI series, for tests.                                                 | new rule, before `multiFrame`                                                                             |
 | `multiEchoByEchoTime`    | One display set for each `EchoTime` of a single-frame MR series. Localizer images stay with the `localizer` rule.                                                      | new rule, before `volume3d`                                                                               |
 | `singleImageSeriesStack` | One stack for each CR, DX or MG series, sorted by `ImageLaterality`, `ViewPosition`, `InstanceNumber`. CR and DX only up to `singleImageSeriesMaxImages` (9) images.   | new rule, before `singleImageModality`                                                                    |
 | `volumePositionOrder`    | The instances of `volume3d`, with the slices in position order (`sliceDistance`).                                                                                      | `$set` of `volume3d.sortBy`                                                                               |

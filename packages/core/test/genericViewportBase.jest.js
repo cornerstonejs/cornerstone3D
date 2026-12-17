@@ -1,28 +1,25 @@
-import GenericViewport from '../src/RenderingEngine/GenericViewport/GenericViewport';
+import BaseViewport from '../src/RenderingEngine/Viewports/BaseViewport';
 import ViewportType from '../src/enums/ViewportType';
 import ViewportStatus from '../src/enums/ViewportStatus';
 import Events from '../src/enums/Events';
 import {
-  getGenericViewportRegisteredDisplaySet,
-  getGenericViewportImageDisplaySet,
-  getGenericViewportPlanarDisplaySet,
-  getGenericViewportWSIDisplaySet,
-  getGenericViewportSourceDataId,
-  isGenericViewportImageDisplaySet,
-  isGenericViewportWSIDisplaySet,
-  isGenericViewportSourceAliasDisplaySet,
-} from '../src/RenderingEngine/GenericViewport/genericViewportDisplaySetAccess';
-import genericViewportDisplaySetMetadataProvider from '../src/utilities/genericViewportDisplaySetMetadataProvider';
+  getDisplaySetDescriptor,
+  getDisplaySetImageId,
+  getImageDisplaySet,
+  getWSIDisplaySet,
+  isImageDisplaySet,
+} from '../src/RenderingEngine/Viewports/displaySetAccess';
+import { displaySetRegistry } from '@cornerstonejs/metadata';
 
-// ── Test fixture: a minimal concrete GenericViewport subclass ────────────
+// ── Test fixture: a minimal concrete BaseViewport subclass ────────────
 //
-// GenericViewport is abstract and generic over view-state/presentation/
+// BaseViewport is abstract and generic over view-state/presentation/
 // render-context types. The base class only orchestrates bindings, view
 // state, and lifecycle; it delegates rendering, resolved-view computation,
 // view-state normalization, and presentation notifications to subclasses.
 // This fixture implements just enough of those hooks to exercise the base
 // class behavior, with spies exposed so tests can assert on hook calls.
-class TestViewport extends GenericViewport {
+class TestViewport extends BaseViewport {
   constructor({
     id,
     element,
@@ -47,7 +44,6 @@ class TestViewport extends GenericViewport {
     this._normalizeViewState = undefined;
 
     this.normalizeViewStateSpy = jest.fn();
-    this.notifyDataPresentationModifiedSpy = jest.fn();
     this.onDestroySpy = jest.fn();
   }
 
@@ -66,8 +62,9 @@ class TestViewport extends GenericViewport {
       : viewState;
   }
 
-  notifyDataPresentationModified(displaySetId, props) {
-    this.notifyDataPresentationModifiedSpy(displaySetId, props);
+  mount(displaySetId, defaults, appearance) {
+    this.stageMountedAppearance(displaySetId, defaults ?? {}, appearance);
+    this.applyMountedAppearance(displaySetId);
   }
 
   onDestroy() {
@@ -82,7 +79,7 @@ function createAttachment(overrides = {}) {
     rendering: { renderMode: 'fake' },
     removeData: jest.fn(),
     applyViewState: jest.fn(),
-    updateDataPresentation: jest.fn(),
+    updateAppearance: jest.fn(),
     getFrameOfReferenceUID: () => '1.2.3',
     render: jest.fn(),
     resize: jest.fn(),
@@ -158,7 +155,7 @@ async function mountDisplaySet(
   return resolvedAttachment;
 }
 
-describe('GenericViewport', () => {
+describe('BaseViewport', () => {
   describe('setDisplaySets', () => {
     it('throws when an entry is missing options', async () => {
       const { viewport } = createHarness();
@@ -235,11 +232,11 @@ describe('GenericViewport', () => {
       );
 
       // Presentation stored before the display set is ever mounted.
-      viewport.setDisplaySetPresentation('ds-1', { opacity: 0.5 });
+      viewport.setDisplaySetAppearance('ds-1', { opacity: 0.5 });
 
       await viewport.addDisplaySet('ds-1', { renderMode: 'fake' });
 
-      expect(attachment.updateDataPresentation).toHaveBeenCalledWith({
+      expect(attachment.updateAppearance).toHaveBeenCalledWith({
         opacity: 0.5,
       });
       expect(attachment.applyViewState).toHaveBeenCalledWith({ zoom: 1 });
@@ -247,7 +244,7 @@ describe('GenericViewport', () => {
       expect(viewport.renderCount).toBeGreaterThan(0);
       expect(viewport._debug.renderModes['ds-1']).toBe('fake');
       expect(viewport.getDisplaySets()).toEqual([
-        { displaySetId: 'ds-1', options: { role: 'overlay' } },
+        { displaySetId: 'ds-1', options: { role: 'source' } },
       ]);
     });
 
@@ -368,6 +365,38 @@ describe('GenericViewport', () => {
       expect(roleOf('ds-3')).toBe('source');
     });
 
+    it('mounts a display set that addDisplaySet gives without a role as the source on an empty viewport, as an overlay on any other, and with the role it has when it is mounted again', async () => {
+      const { viewport } = createHarness();
+      const roles = () =>
+        viewport
+          .getDisplaySets()
+          .map(({ displaySetId, options }) => [displaySetId, options.role]);
+
+      await mountDisplaySet(viewport, 'ds-1');
+      await mountDisplaySet(viewport, 'ds-2');
+      await mountDisplaySet(viewport, 'ds-1');
+      await mountDisplaySet(viewport, 'ds-2');
+
+      expect(roles()).toEqual([
+        ['ds-1', 'source'],
+        ['ds-2', 'overlay'],
+      ]);
+      expect(viewport.getCurrentMode()).toBe('unknown');
+    });
+
+    it('mounts the display set that addDisplaySet gives without a role as an overlay on a viewport that shows overlays only', async () => {
+      const { viewport } = createHarness();
+
+      await mountDisplaySet(viewport, 'ds-1', { role: 'overlay' });
+      await mountDisplaySet(viewport, 'ds-1');
+      await mountDisplaySet(viewport, 'ds-2');
+
+      expect(viewport.getDisplaySets()).toEqual([
+        { displaySetId: 'ds-1', options: { role: 'overlay' } },
+        { displaySetId: 'ds-2', options: { role: 'overlay' } },
+      ]);
+    });
+
     it('rejects addDisplaySet calls after the viewport has been destroyed', async () => {
       const { viewport } = createHarness();
 
@@ -379,29 +408,109 @@ describe('GenericViewport', () => {
     });
   });
 
-  describe('removeData', () => {
+  describe('removeDisplaySet', () => {
     it('removes the binding, stored presentation, and debug entry, then renders', async () => {
       const { viewport } = createHarness();
 
       await mountDisplaySet(viewport, 'ds-1');
-      viewport.setDisplaySetPresentation('ds-1', { opacity: 0.4 });
+      viewport.setDisplaySetAppearance('ds-1', { opacity: 0.4 });
       const attachment = viewport.bindings.get('ds-1');
       const renderCountBefore = viewport.renderCount;
 
-      viewport.removeData('ds-1');
+      viewport.removeDisplaySet('ds-1');
 
       expect(attachment.removeData).toHaveBeenCalledTimes(1);
       expect(viewport.getDisplaySets()).toEqual([]);
-      expect(viewport.getDisplaySetPresentation('ds-1')).toBeUndefined();
+      expect(viewport.getDisplaySetAppearance('ds-1')).toBeUndefined();
       expect(viewport._debug.renderModes['ds-1']).toBeUndefined();
       expect(viewport.renderCount).toBeGreaterThan(renderCountBefore);
+    });
+
+    it('makes the first display set that remains the source when the source goes, and the getters, the event and the appearance events follow it', async () => {
+      const { viewport, element } = createHarness();
+      const changes = [];
+      const appearanceEvents = [];
+
+      await mountDisplaySet(viewport, 'ds-1', { role: 'source' });
+      await mountDisplaySet(viewport, 'ds-2', { role: 'overlay' });
+      await mountDisplaySet(viewport, 'ds-3', { role: 'overlay' });
+      viewport.setDisplaySetAppearance('ds-2', { opacity: 0.4 });
+      element.addEventListener(Events.DISPLAY_SETS_CHANGED, (evt) =>
+        changes.push({
+          displaySets: evt.detail.displaySets,
+          sourceDisplaySetId: evt.detail.sourceDisplaySetId,
+          sourceChanged: evt.detail.sourceChanged,
+        })
+      );
+      element.addEventListener(Events.DISPLAY_SET_APPEARANCE_CHANGED, (evt) =>
+        appearanceEvents.push(evt.detail)
+      );
+
+      viewport.removeDisplaySet('ds-1');
+      viewport.setDisplaySetAppearance({ visible: false });
+
+      expect(changes).toEqual([
+        {
+          displaySets: [
+            { displaySetId: 'ds-2', role: 'source' },
+            { displaySetId: 'ds-3', role: 'overlay' },
+          ],
+          sourceDisplaySetId: 'ds-2',
+          sourceChanged: true,
+        },
+      ]);
+      expect(viewport.getDisplaySets()).toEqual([
+        { displaySetId: 'ds-2', options: { role: 'source' } },
+        { displaySetId: 'ds-3', options: { role: 'overlay' } },
+      ]);
+      expect(viewport.getSourceBinding()).toBe(viewport.bindings.get('ds-2'));
+      expect(viewport.getCurrentBinding()).toBe(viewport.bindings.get('ds-2'));
+      expect(
+        appearanceEvents.map(({ displaySetId, role, cause, effective }) => ({
+          displaySetId,
+          role,
+          cause,
+          effective,
+        }))
+      ).toEqual([
+        {
+          displaySetId: 'ds-2',
+          role: 'source',
+          cause: 'edit',
+          effective: { opacity: 0.4, visible: false },
+        },
+      ]);
+    });
+
+    it('makes no display set the source when an overlay goes, also on a viewport that shows overlays only', async () => {
+      const { viewport } = createHarness();
+
+      await mountDisplaySet(viewport, 'ds-1', { role: 'source' });
+      await mountDisplaySet(viewport, 'ds-2', { role: 'overlay' });
+      await mountDisplaySet(viewport, 'ds-3', { role: 'overlay' });
+      viewport.removeDisplaySet('ds-2');
+
+      expect(viewport.getDisplaySets()).toEqual([
+        { displaySetId: 'ds-1', options: { role: 'source' } },
+        { displaySetId: 'ds-3', options: { role: 'overlay' } },
+      ]);
+
+      const overlaysOnly = createHarness({ id: 'vp-2' }).viewport;
+
+      await mountDisplaySet(overlaysOnly, 'ds-1', { role: 'overlay' });
+      await mountDisplaySet(overlaysOnly, 'ds-2', { role: 'overlay' });
+      overlaysOnly.removeDisplaySet('ds-1');
+
+      expect(overlaysOnly.getDisplaySets()).toEqual([
+        { displaySetId: 'ds-2', options: { role: 'overlay' } },
+      ]);
     });
 
     it('is a no-op for an unknown display set id', () => {
       const { viewport } = createHarness();
       const renderCountBefore = viewport.renderCount;
 
-      expect(() => viewport.removeData('does-not-exist')).not.toThrow();
+      expect(() => viewport.removeDisplaySet('does-not-exist')).not.toThrow();
       expect(viewport.renderCount).toBe(renderCountBefore);
     });
 
@@ -420,19 +529,20 @@ describe('GenericViewport', () => {
     });
   });
 
-  describe('setDisplaySetPresentation / getDisplaySetPresentation', () => {
+  describe('setDisplaySetAppearance / getDisplaySetAppearance', () => {
     it('targets the first mounted binding when called with props only', async () => {
       const { viewport } = createHarness();
 
       await mountDisplaySet(viewport, 'ds-1', { role: 'source' });
       await mountDisplaySet(viewport, 'ds-2', { role: 'overlay' });
 
-      viewport.setDisplaySetPresentation({ opacity: 0.3 });
+      viewport.setDisplaySetAppearance({ opacity: 0.3 });
 
-      expect(viewport.getDisplaySetPresentation('ds-1')).toEqual({
+      expect(viewport.getDisplaySetAppearance('ds-1')).toEqual({
         opacity: 0.3,
       });
-      expect(viewport.getDisplaySetPresentation('ds-2')).toBeUndefined();
+      expect(viewport.getDisplaySetAppearance()).toEqual({ opacity: 0.3 });
+      expect(viewport.getDisplaySetAppearance('ds-2')).toEqual({});
     });
 
     it('targets an explicit display set id when provided', async () => {
@@ -441,10 +551,10 @@ describe('GenericViewport', () => {
       await mountDisplaySet(viewport, 'ds-1', { role: 'source' });
       await mountDisplaySet(viewport, 'ds-2', { role: 'overlay' });
 
-      viewport.setDisplaySetPresentation('ds-2', { opacity: 0.7 });
+      viewport.setDisplaySetAppearance('ds-2', { opacity: 0.7 });
 
-      expect(viewport.getDisplaySetPresentation('ds-1')).toBeUndefined();
-      expect(viewport.getDisplaySetPresentation('ds-2')).toEqual({
+      expect(viewport.getDisplaySetAppearance('ds-1')).toEqual({});
+      expect(viewport.getDisplaySetAppearance('ds-2')).toEqual({
         opacity: 0.7,
       });
     });
@@ -452,15 +562,51 @@ describe('GenericViewport', () => {
     it('merges new keys with previously stored keys', () => {
       const { viewport } = createHarness();
 
-      viewport.setDisplaySetPresentation('ds-1', {
+      viewport.setDisplaySetAppearance('ds-1', {
         opacity: 0.5,
         visible: true,
       });
-      viewport.setDisplaySetPresentation('ds-1', { opacity: 0.8 });
+      viewport.setDisplaySetAppearance('ds-1', { opacity: 0.8 });
 
-      expect(viewport.getDisplaySetPresentation('ds-1')).toEqual({
+      expect(viewport.getDisplaySetAppearance('ds-1')).toEqual({
         opacity: 0.8,
         visible: true,
+      });
+    });
+
+    it('merges a colormap one level deep, and removes a colormap field given as undefined', () => {
+      const { viewport } = createHarness();
+      const opacityMapping = [
+        { value: 0, opacity: 0 },
+        { value: 5, opacity: 0.9 },
+      ];
+
+      viewport.setDisplaySetAppearance('ds-1', {
+        colormap: { name: 'hsv', opacityMapping },
+      });
+      viewport.setDisplaySetAppearance('ds-1', {
+        colormap: { threshold: 2 },
+        opacity: 0.5,
+      });
+
+      expect(viewport.getDisplaySetAppearance('ds-1')).toEqual({
+        colormap: { name: 'hsv', opacityMapping, threshold: 2 },
+        opacity: 0.5,
+      });
+
+      viewport.setDisplaySetAppearance('ds-1', {
+        colormap: { opacityMapping: undefined },
+      });
+
+      expect(viewport.getDisplaySetAppearance('ds-1').colormap).toEqual({
+        name: 'hsv',
+        threshold: 2,
+      });
+
+      viewport.setDisplaySetAppearance('ds-1', { colormap: undefined });
+
+      expect(viewport.getDisplaySetAppearance('ds-1')).toEqual({
+        opacity: 0.5,
       });
     });
 
@@ -469,7 +615,7 @@ describe('GenericViewport', () => {
       const renderCountBefore = viewport.renderCount;
 
       expect(() =>
-        viewport.setDisplaySetPresentation({ opacity: 0.5 })
+        viewport.setDisplaySetAppearance({ opacity: 0.5 })
       ).not.toThrow();
       expect(viewport.renderCount).toBe(renderCountBefore);
     });
@@ -477,28 +623,204 @@ describe('GenericViewport', () => {
     it('returns stored presentation for a display set that was never mounted', () => {
       const { viewport } = createHarness();
 
-      viewport.setDisplaySetPresentation('never-mounted', { opacity: 0.1 });
+      viewport.setDisplaySetAppearance('never-mounted', { opacity: 0.1 });
 
-      expect(viewport.getDisplaySetPresentation('never-mounted')).toEqual({
+      expect(viewport.getDisplaySetAppearance('never-mounted')).toEqual({
         opacity: 0.1,
       });
     });
   });
 
-  describe('notifyDataPresentationModified hook', () => {
-    it('is only invoked when the target display set is mounted', async () => {
-      const { viewport } = createHarness();
+  describe('overrides, defaults and DISPLAY_SET_APPEARANCE_CHANGED', () => {
+    function recordAppearanceEvents(element) {
+      const details = [];
 
-      viewport.setDisplaySetPresentation('unmounted-ds', { opacity: 0.2 });
-      expect(viewport.notifyDataPresentationModifiedSpy).not.toHaveBeenCalled();
+      element.addEventListener(Events.DISPLAY_SET_APPEARANCE_CHANGED, (evt) =>
+        details.push(evt.detail)
+      );
+
+      return details;
+    }
+
+    it('fires once with cause edit for a change of a mounted display set, nothing for a display set that is not mounted, and nothing for a call that changes nothing', async () => {
+      const { viewport, element } = createHarness();
+      const details = recordAppearanceEvents(element);
+
+      viewport.setDisplaySetAppearance('unmounted-ds', { opacity: 0.2 });
+      await mountDisplaySet(viewport, 'ds-1', { role: 'source' });
+      viewport.setDisplaySetAppearance('ds-1', { opacity: 0.9 });
+      viewport.setDisplaySetAppearance('ds-1', { opacity: 0.9 });
+
+      expect(details).toEqual([
+        {
+          viewportId: 'vp-1',
+          renderingEngineId: 'engine-1',
+          displaySetId: 'ds-1',
+          role: 'source',
+          volumeId: undefined,
+          cause: 'edit',
+          changedKeys: ['opacity'],
+          overrides: { opacity: 0.9 },
+          effective: { opacity: 0.9 },
+        },
+      ]);
+    });
+
+    it('keeps the defaults of a mount out of the overrides, so setting the overrides again changes nothing', async () => {
+      const { viewport, element } = createHarness();
+      const attachment = await mountDisplaySet(viewport, 'ds-1');
+
+      viewport.mount('ds-1', { visible: true, opacity: 1, loop: true });
+      viewport.setDisplaySetAppearance('ds-1', { opacity: 0.4 });
+
+      const details = recordAppearanceEvents(element);
+
+      viewport.setDisplaySetAppearance(
+        'ds-1',
+        viewport.getDisplaySetAppearance('ds-1')
+      );
+
+      expect(viewport.getDisplaySetAppearance('ds-1')).toEqual({
+        opacity: 0.4,
+      });
+      expect(viewport.getEffectiveDisplaySetAppearance('ds-1')).toEqual({
+        visible: true,
+        opacity: 0.4,
+        loop: true,
+      });
+      expect(attachment.updateAppearance).toHaveBeenLastCalledWith({
+        visible: true,
+        opacity: 0.4,
+        loop: true,
+      });
+      expect(details).toEqual([]);
+    });
+
+    it('fires once with cause mount and every key of the effective appearance, with the overrides of the mount', async () => {
+      const { viewport, element } = createHarness();
 
       await mountDisplaySet(viewport, 'ds-1');
-      viewport.setDisplaySetPresentation('ds-1', { opacity: 0.9 });
 
-      expect(viewport.notifyDataPresentationModifiedSpy).toHaveBeenCalledWith(
-        'ds-1',
-        { opacity: 0.9 }
+      const details = recordAppearanceEvents(element);
+
+      viewport.mount('ds-1', { visible: true, opacity: 1 }, { opacity: 0.5 });
+
+      expect(
+        details.map(({ cause, changedKeys, overrides, effective }) => ({
+          cause,
+          changedKeys,
+          overrides,
+          effective,
+        }))
+      ).toEqual([
+        {
+          cause: 'mount',
+          changedKeys: ['visible', 'opacity'],
+          overrides: { opacity: 0.5 },
+          effective: { visible: true, opacity: 0.5 },
+        },
+      ]);
+    });
+
+    it('removes an override that is set to undefined, back to the default', async () => {
+      const { viewport, element } = createHarness();
+
+      await mountDisplaySet(viewport, 'ds-1');
+      viewport.mount('ds-1', { opacity: 1 });
+      viewport.setDisplaySetAppearance('ds-1', {
+        opacity: 0.3,
+        visible: false,
+      });
+
+      const details = recordAppearanceEvents(element);
+
+      viewport.setDisplaySetAppearance('ds-1', { opacity: undefined });
+
+      expect(viewport.getDisplaySetAppearance('ds-1')).toEqual({
+        visible: false,
+      });
+      expect(
+        details.map(({ cause, changedKeys }) => [cause, changedKeys])
+      ).toEqual([['edit', ['opacity']]]);
+    });
+
+    it('resets only the keys given, keeps the defaults, and fires once with cause reset', async () => {
+      const { viewport, element } = createHarness();
+
+      await mountDisplaySet(viewport, 'ds-1');
+      viewport.mount('ds-1', { visible: true, opacity: 1 });
+      viewport.setDisplaySetAppearance('ds-1', {
+        opacity: 0.3,
+        visible: false,
+        lineWidth: 2,
+      });
+
+      const details = recordAppearanceEvents(element);
+
+      viewport.resetDisplaySetAppearance('ds-1', ['opacity', 'visible']);
+
+      expect(viewport.getDisplaySetAppearance('ds-1')).toEqual({
+        lineWidth: 2,
+      });
+      expect(viewport.getEffectiveDisplaySetAppearance('ds-1')).toEqual({
+        visible: true,
+        opacity: 1,
+        lineWidth: 2,
+      });
+      expect(
+        details.map(({ cause, changedKeys }) => [cause, changedKeys])
+      ).toEqual([['reset', ['opacity', 'visible']]]);
+
+      viewport.resetDisplaySetAppearance();
+
+      expect(viewport.getDisplaySetAppearance('ds-1')).toEqual({});
+      expect(
+        details.map(({ cause, changedKeys }) => [cause, changedKeys])
+      ).toEqual([
+        ['reset', ['opacity', 'visible']],
+        ['reset', ['lineWidth']],
+      ]);
+    });
+
+    it('keeps an override that equals the default an override', async () => {
+      const { viewport } = createHarness();
+
+      await mountDisplaySet(viewport, 'ds-1');
+      viewport.mount('ds-1', { opacity: 1 });
+      viewport.setDisplaySetAppearance('ds-1', { opacity: 1 });
+
+      expect(viewport.getDisplaySetAppearance('ds-1')).toEqual({ opacity: 1 });
+    });
+
+    it('has no effective appearance for a display set that is not mounted', () => {
+      const { viewport } = createHarness();
+
+      viewport.setDisplaySetAppearance('never-mounted', { opacity: 0.1 });
+
+      expect(viewport.getEffectiveDisplaySetAppearance('never-mounted')).toBe(
+        undefined
       );
+      expect(viewport.getDisplaySetAppearance('unknown')).toBeUndefined();
+    });
+
+    it('fires nothing with suppressEvents', async () => {
+      const element = document.createElement('div');
+      const viewport = new TestViewport({
+        id: 'vp-quiet',
+        element,
+        dataProvider: createDataProvider(),
+        renderPathResolver: createResolver(),
+      });
+
+      viewport.defaultOptions.suppressEvents = true;
+
+      const details = recordAppearanceEvents(element);
+
+      await mountDisplaySet(viewport, 'ds-1');
+      viewport.mount('ds-1', { opacity: 1 });
+      viewport.setDisplaySetAppearance('ds-1', { opacity: 0.5 });
+
+      expect(details).toEqual([]);
     });
   });
 
@@ -624,7 +946,7 @@ describe('GenericViewport', () => {
 
       await mountDisplaySet(viewport, 'ds-1');
       await mountDisplaySet(viewport, 'ds-2');
-      viewport.setDisplaySetPresentation('ds-1', { opacity: 0.4 });
+      viewport.setDisplaySetAppearance('ds-1', { opacity: 0.4 });
 
       const first = viewport.bindings.get('ds-1');
       const second = viewport.bindings.get('ds-2');
@@ -634,7 +956,7 @@ describe('GenericViewport', () => {
       expect(first.removeData).toHaveBeenCalledTimes(1);
       expect(second.removeData).toHaveBeenCalledTimes(1);
       expect(viewport.getDisplaySets()).toEqual([]);
-      expect(viewport.getDisplaySetPresentation('ds-1')).toBeUndefined();
+      expect(viewport.getDisplaySetAppearance('ds-1')).toBeUndefined();
       expect(Object.keys(viewport._debug.renderModes)).toHaveLength(0);
       expect(element.hasAttribute('data-viewport-uid')).toBe(false);
       expect(element.hasAttribute('data-rendering-engine-uid')).toBe(false);
@@ -728,7 +1050,7 @@ describe('GenericViewport', () => {
 
       await mountDisplaySet(viewport, 'ds-1');
 
-      expect(viewport.getViewReference().dataId).toBe('ds-1');
+      expect(viewport.getViewReference().displaySetId).toBe('ds-1');
     });
 
     it('isReferenceViewable matches on frame of reference and data id from a mounted binding', async () => {
@@ -742,13 +1064,13 @@ describe('GenericViewport', () => {
       expect(
         viewport.isReferenceViewable({
           FrameOfReferenceUID: 'for-match',
-          dataId: 'ds-1',
+          displaySetId: 'ds-1',
         })
       ).toBe(true);
       expect(
         viewport.isReferenceViewable({
           FrameOfReferenceUID: 'no-match',
-          dataId: 'ds-1',
+          displaySetId: 'ds-1',
         })
       ).toBe(false);
     });
@@ -869,119 +1191,82 @@ describe('GenericViewport', () => {
   });
 });
 
-describe('genericViewportDisplaySetAccess', () => {
+describe('displaySetAccess', () => {
   afterEach(() => {
-    genericViewportDisplaySetMetadataProvider.clear();
+    displaySetRegistry.clear();
   });
 
   it('returns undefined for every accessor when nothing is registered', () => {
-    expect(getGenericViewportRegisteredDisplaySet('missing')).toBeUndefined();
-    expect(getGenericViewportImageDisplaySet('missing')).toBeUndefined();
-    expect(getGenericViewportPlanarDisplaySet('missing')).toBeUndefined();
-    expect(getGenericViewportWSIDisplaySet('missing')).toBeUndefined();
+    expect(getDisplaySetDescriptor('missing')).toBeUndefined();
+    expect(getImageDisplaySet('missing')).toBeUndefined();
+    expect(getWSIDisplaySet('missing')).toBeUndefined();
   });
 
-  it('normalizes a bare imageId array into an image/planar display set', () => {
-    genericViewportDisplaySetMetadataProvider.add('ds-array', [
-      'image:1',
-      'image:2',
-    ]);
-
-    expect(getGenericViewportImageDisplaySet('ds-array')).toEqual({
-      imageIds: ['image:1', 'image:2'],
-    });
-    expect(getGenericViewportPlanarDisplaySet('ds-array')).toEqual({
-      imageIds: ['image:1', 'image:2'],
-    });
-  });
-
-  it('passes through a registered planar display set object unchanged', () => {
+  it('passes through a registered descriptor with image ids unchanged', () => {
     const registered = {
       imageIds: ['image:1'],
-      kind: 'planar',
       volumeId: 'vol-1',
     };
-    genericViewportDisplaySetMetadataProvider.add('ds-planar', registered);
+    displaySetRegistry.add('ds-planar', registered);
 
-    expect(getGenericViewportImageDisplaySet('ds-planar')).toBe(registered);
-    expect(getGenericViewportPlanarDisplaySet('ds-planar')).toBe(registered);
+    expect(getDisplaySetDescriptor('ds-planar')).toBe(registered);
+    expect(getImageDisplaySet('ds-planar')).toBe(registered);
   });
 
-  it('excludes non-planar kinds from getGenericViewportPlanarDisplaySet', () => {
+  it('reads the image ids of a slide descriptor too: the viewport family decides', () => {
+    const webClient = { getDICOMwebMetadata: () => {} };
     const registered = {
       imageIds: ['image:1'],
-      kind: 'wsi',
-      options: { webClient: { getDICOMwebMetadata: () => {} } },
-    };
-    genericViewportDisplaySetMetadataProvider.add('ds-non-planar', registered);
-
-    expect(getGenericViewportImageDisplaySet('ds-non-planar')).toBe(registered);
-    expect(getGenericViewportPlanarDisplaySet('ds-non-planar')).toBeUndefined();
-  });
-
-  it('recognizes a canonically-shaped WSI display set', () => {
-    const webClient = { getDICOMwebMetadata: () => {} };
-    const registered = {
-      kind: 'wsi',
-      imageIds: ['wsi:1'],
-      options: { webClient, miniNavigationOverlay: true },
-    };
-    genericViewportDisplaySetMetadataProvider.add('ds-wsi', registered);
-
-    expect(getGenericViewportWSIDisplaySet('ds-wsi')).toEqual(registered);
-  });
-
-  it('normalizes a loosely-shaped WSI-like record into the canonical WSI shape', () => {
-    const webClient = { getDICOMwebMetadata: () => {} };
-    genericViewportDisplaySetMetadataProvider.add('ds-wsi-loose', {
-      imageIds: ['wsi:1'],
       options: { webClient },
-    });
+    };
+    displaySetRegistry.add('ds-slide', registered);
 
-    expect(getGenericViewportWSIDisplaySet('ds-wsi-loose')).toEqual({
-      imageIds: ['wsi:1'],
-      kind: 'wsi',
+    expect(getImageDisplaySet('ds-slide')).toBe(registered);
+    expect(getWSIDisplaySet('ds-slide')).toEqual({
+      imageIds: ['image:1'],
       options: { miniNavigationOverlay: undefined, webClient },
     });
   });
 
-  it('resolves the source data id for strings, arrays, and alias display sets', () => {
-    genericViewportDisplaySetMetadataProvider.add('ds-string', 'source-id-1');
-    genericViewportDisplaySetMetadataProvider.add('ds-array-alias', [
-      'first-id',
-      'second-id',
-    ]);
-    genericViewportDisplaySetMetadataProvider.add('ds-video', {
-      kind: 'video',
-      sourceDataId: 'video-source-id',
+  it('keeps the miniNavigationOverlay of a slide descriptor', () => {
+    const webClient = { getDICOMwebMetadata: () => {} };
+    displaySetRegistry.add('ds-wsi', {
+      imageIds: ['wsi:1'],
+      options: { webClient, miniNavigationOverlay: true },
     });
 
-    expect(getGenericViewportSourceDataId('ds-string')).toBe('source-id-1');
-    expect(getGenericViewportSourceDataId('ds-array-alias')).toBe('first-id');
-    expect(getGenericViewportSourceDataId('ds-video')).toBe('video-source-id');
-    expect(getGenericViewportSourceDataId('ds-unregistered')).toBe(
-      'ds-unregistered'
-    );
+    expect(getWSIDisplaySet('ds-wsi')).toEqual({
+      imageIds: ['wsi:1'],
+      options: { webClient, miniNavigationOverlay: true },
+    });
   });
 
-  it('type guards classify shapes correctly', () => {
-    expect(isGenericViewportImageDisplaySet({ imageIds: ['a'] })).toBe(true);
-    expect(isGenericViewportImageDisplaySet({ imageIds: 'a' })).toBe(false);
-    expect(
-      isGenericViewportWSIDisplaySet({
-        kind: 'wsi',
-        imageIds: ['a'],
-        options: { webClient: { getDICOMwebMetadata: () => {} } },
-      })
-    ).toBe(true);
-    expect(
-      isGenericViewportWSIDisplaySet({ kind: 'video', imageIds: ['a'] })
-    ).toBe(false);
-    expect(
-      isGenericViewportSourceAliasDisplaySet({ kind: 'ecg', sourceDataId: 'x' })
-    ).toBe(true);
-    expect(
-      isGenericViewportSourceAliasDisplaySet({ kind: 'wsi', sourceDataId: 'x' })
-    ).toBe(false);
+  it('takes the web client of a slide descriptor from its webClient', () => {
+    const webClient = { getDICOMwebMetadata: () => {} };
+    displaySetRegistry.add('ds-wsi-client', {
+      imageIds: ['wsi:1'],
+      webClient,
+    });
+
+    expect(getWSIDisplaySet('ds-wsi-client').options.webClient).toBe(webClient);
+  });
+
+  it('gives the image id of a video or ECG descriptor, and the id itself when nothing is registered', () => {
+    displaySetRegistry.add('ds-video', { imageId: 'video-source-id' });
+
+    expect(getDisplaySetImageId('ds-video')).toBe('video-source-id');
+    expect(getDisplaySetImageId('ds-unregistered')).toBe('ds-unregistered');
+  });
+
+  it('gives no image id for a registered descriptor without one', () => {
+    displaySetRegistry.add('ds-stack', { imageIds: ['image:1'] });
+
+    expect(getDisplaySetImageId('ds-stack')).toBeUndefined();
+  });
+
+  it('isImageDisplaySet classifies shapes correctly', () => {
+    expect(isImageDisplaySet({ imageIds: ['a'] })).toBe(true);
+    expect(isImageDisplaySet({ imageIds: 'a' })).toBe(false);
+    expect(isImageDisplaySet({ imageId: 'a' })).toBe(false);
   });
 });

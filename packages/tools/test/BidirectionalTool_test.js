@@ -107,10 +107,9 @@ describe('Cornerstone Tools: ', () => {
 
     const addEventListenerForAnnotationRendered = () => {
       element.addEventListener(csToolsEvents.ANNOTATION_RENDERED, () => {
-        const bidirectionalAnnotations = annotation.state.getAnnotations(
-          BidirectionalTool.toolName,
-          element
-        );
+        const bidirectionalAnnotations = annotation.state.getAnnotations({
+          toolName: BidirectionalTool.toolName,
+        });
         expect(bidirectionalAnnotations).toBeDefined();
         expect(bidirectionalAnnotations.length).toBe(1);
 
@@ -133,7 +132,7 @@ describe('Cornerstone Tools: ', () => {
       });
     };
 
-    element.addEventListener(Events.IMAGE_RENDERED, () => {
+    testUtils.onNextImageRendered(element, () => {
       setTimeout(() => {
         const index1 = [32, 32, 0];
         const index2 = [10, 1, 0];
@@ -221,10 +220,9 @@ describe('Cornerstone Tools: ', () => {
 
     const addEventListenerForAnnotationRendered = () => {
       element.addEventListener(csToolsEvents.ANNOTATION_RENDERED, () => {
-        const bidirectionalAnnotations = annotation.state.getAnnotations(
-          BidirectionalTool.toolName,
-          element
-        );
+        const bidirectionalAnnotations = annotation.state.getAnnotations({
+          toolName: BidirectionalTool.toolName,
+        });
         expect(bidirectionalAnnotations).toBeDefined();
         expect(bidirectionalAnnotations.length).toBe(1);
 
@@ -247,7 +245,7 @@ describe('Cornerstone Tools: ', () => {
       });
     };
 
-    element.addEventListener(Events.IMAGE_RENDERED, () => {
+    testUtils.onNextImageRendered(element, () => {
       setTimeout(() => {
         const index1 = [32, 32, 4];
         const index2 = [10, 1, 4];
@@ -349,10 +347,9 @@ describe('Cornerstone Tools: ', () => {
 
     const addEventListenerForAnnotationRendered = () => {
       element.addEventListener(csToolsEvents.ANNOTATION_RENDERED, () => {
-        const bidirectionalAnnotations = annotation.state.getAnnotations(
-          BidirectionalTool.toolName,
-          element
-        );
+        const bidirectionalAnnotations = annotation.state.getAnnotations({
+          toolName: BidirectionalTool.toolName,
+        });
         expect(bidirectionalAnnotations).toBeDefined();
         expect(bidirectionalAnnotations.length).toBe(1);
 
@@ -378,7 +375,7 @@ describe('Cornerstone Tools: ', () => {
       });
     };
 
-    element.addEventListener(Events.IMAGE_RENDERED, () => {
+    testUtils.onNextImageRendered(element, () => {
       setTimeout(() => {
         // Not not to move the handle too much since the length become width and it would fail
         const index1 = [50, 50, 0];
@@ -518,10 +515,9 @@ describe('Cornerstone Tools: ', () => {
 
     const addEventListenerForAnnotationRendered = () => {
       element.addEventListener(csToolsEvents.ANNOTATION_RENDERED, () => {
-        const bidirectionalAnnotations = annotation.state.getAnnotations(
-          BidirectionalTool.toolName,
-          element
-        );
+        const bidirectionalAnnotations = annotation.state.getAnnotations({
+          toolName: BidirectionalTool.toolName,
+        });
         expect(bidirectionalAnnotations).toBeDefined();
         expect(bidirectionalAnnotations.length).toBe(1);
 
@@ -547,7 +543,7 @@ describe('Cornerstone Tools: ', () => {
       });
     };
 
-    element.addEventListener(Events.IMAGE_RENDERED, () => {
+    testUtils.onNextImageRendered(element, () => {
       setTimeout(() => {
         const index1 = [20, 20, 0];
         const index2 = [20, 30, 0];
@@ -682,10 +678,9 @@ describe('Cornerstone Tools: ', () => {
 
     const addEventListenerForAnnotationRendered = () => {
       element.addEventListener(csToolsEvents.ANNOTATION_RENDERED, () => {
-        const bidirectionalAnnotations = annotation.state.getAnnotations(
-          BidirectionalTool.toolName,
-          element
-        );
+        const bidirectionalAnnotations = annotation.state.getAnnotations({
+          toolName: BidirectionalTool.toolName,
+        });
         expect(bidirectionalAnnotations).toBeDefined();
         expect(bidirectionalAnnotations.length).toBe(1);
 
@@ -746,7 +741,7 @@ describe('Cornerstone Tools: ', () => {
       });
     };
 
-    element.addEventListener(Events.IMAGE_RENDERED, () => {
+    testUtils.onNextImageRendered(element, () => {
       setTimeout(() => {
         const index1 = [20, 20, 0];
         const index2 = [20, 30, 0];
@@ -895,7 +890,7 @@ describe('Cornerstone Tools: ', () => {
 
     let p1, p2;
 
-    element.addEventListener(Events.IMAGE_RENDERED, () => {
+    testUtils.onNextImageRendered(element, () => {
       const index1 = [32, 32, 4];
       const index2 = [10, 1, 4];
 
@@ -959,10 +954,9 @@ describe('Cornerstone Tools: ', () => {
       expect(canceledDataUID).toBeDefined();
 
       setTimeout(() => {
-        const bidirectionalAnnotations = annotation.state.getAnnotations(
-          BidirectionalTool.toolName,
-          element
-        );
+        const bidirectionalAnnotations = annotation.state.getAnnotations({
+          toolName: BidirectionalTool.toolName,
+        });
         expect(bidirectionalAnnotations).toBeDefined();
         expect(bidirectionalAnnotations.length).toBe(1);
 

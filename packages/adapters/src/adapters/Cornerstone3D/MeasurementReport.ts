@@ -1,9 +1,10 @@
+import { imagePlaneNormal } from '@cornerstonejs/core/utilities/getImageDataMetadata';
 import {
   normalizers,
-  data,
   utilities as dcmjsUtilities,
   derivations,
-} from 'dcmjs';
+} from '@dcmjs-org/dcmjs';
+import { addAccessors, DicomMetaDictionary } from '@dcmjs-org/core';
 import {
   cache,
   Enums,
@@ -25,6 +26,7 @@ import { toPoint3 } from '../helpers/toPoint3';
 import {
   COMMENT_CODE,
   CONTROL_POINTS_CODE,
+  CS3D_CODING_SCHEME,
   metaSRAnnotation,
   NO_IMAGE_ID,
   TEXT_ANNOTATION_POSITION,
@@ -41,15 +43,13 @@ const { MetadataModules } = Enums;
 
 type Annotation = Types.Annotation;
 
-const { TID1500, addAccessors } = dcmjsUtilities;
+const { TID1500 } = dcmjsUtilities;
 
 const { StructuredReport } = derivations;
 
 const { Normalizer } = normalizers;
 
 const { TID1500MeasurementReport, TID1501MeasurementGroup } = TID1500;
-
-const { DicomMetaDictionary } = data;
 
 const FINDING = { CodingSchemeDesignator: 'DCM', CodeValue: '121071' };
 const COMMENT = {
@@ -96,7 +96,7 @@ type SetupMeasurementData = {
   NUMGroup: {
     MeasuredValueSequence: {
       MeasurementUnitsCodeSequence: { CodeValue: string };
-      NumericValue: number;
+      NumericValue: number | number[];
     };
   };
   SCOORDGroup?: ScoordType;
@@ -104,14 +104,15 @@ type SetupMeasurementData = {
   ReferencedSOPInstanceUID?: string;
   referencedImageId?: string;
   textBoxPosition?: ScoordType;
-  ReferencedFrameNumber?: string;
+  ReferencedFrameNumber?: number | string;
   SCOORD3DGroup?: ScoordType;
   FrameOfReferenceUID?: string;
+  statsTargetId?: string;
 };
 
 type SpatialCoordinatesData = Omit<
   SetupMeasurementData,
-  'defaultState' | 'NUMGroup'
+  'defaultState' | 'NUMGroup' | 'statsTargetId'
 > & {
   state: SpatialCoordinatesState;
 };
@@ -337,8 +338,14 @@ export default class MeasurementReport {
     metadata,
   }) {
     const { ReferencedSOPSequence } = SCOORDGroup.ContentSequence;
-    const { ReferencedSOPInstanceUID, ReferencedFrameNumber = 1 } =
-      ReferencedSOPSequence;
+    const { ReferencedSOPInstanceUID } = ReferencedSOPSequence;
+    // VM 1-n: dcmjs 1.0 naturalizes it as a list, also for one value.
+    const ReferencedFrameNumber =
+      Number(
+        cornerstoneUtilities.asArrayFirst(
+          ReferencedSOPSequence.ReferencedFrameNumber
+        )
+      ) || 1;
 
     const referencedImageId =
       sopInstanceUIDToImageIdMap[
@@ -349,6 +356,7 @@ export default class MeasurementReport {
       referencedImageId
     );
 
+    const viewPlaneNormal = imagePlaneNormal(imagePlaneModule);
     const annotationUID = DicomMetaDictionary.uid();
     return {
       SCOORDGroup,
@@ -360,6 +368,9 @@ export default class MeasurementReport {
         description: undefined,
         sopInstanceUid: ReferencedSOPInstanceUID,
         annotation: {
+          // Editors can now resample the referenced frame, even when it
+          // differs from the current view. Keep the reported stats until then.
+          ...(viewPlaneNormal && { invalidated: true }),
           data: {
             annotationUID,
             cachedStats: {},
@@ -374,7 +385,8 @@ export default class MeasurementReport {
           metadata: {
             toolName: toolType,
             referencedImageId,
-            FrameOfReferenceUID: imagePlaneModule.frameOfReferenceUID,
+            FrameOfReferenceUID: imagePlaneModule?.frameOfReferenceUID,
+            ...(viewPlaneNormal && { viewPlaneNormal }),
           },
         },
       },
@@ -600,7 +612,12 @@ export default class MeasurementReport {
       toolType,
     });
 
-    const { referencedImageId } = spatialGroup.state.annotation.metadata;
+    const { referencedImageId, FrameOfReferenceUID } =
+      spatialGroup.state.annotation.metadata;
+    // A SCOORD3D references the frame of reference only, with no image
+    const statsTargetId = referencedImageId
+      ? `imageId:${referencedImageId}`
+      : FrameOfReferenceUID && `frameOfReference:${FrameOfReferenceUID}`;
     const is3DMeasurement = !!spatialGroup.SCOORD3DGroup;
     const scoordArgs = {
       referencedImageId,
@@ -615,6 +632,7 @@ export default class MeasurementReport {
       scoordArgs,
       scoord,
       worldCoords,
+      statsTargetId,
     };
   }
 
@@ -762,7 +780,20 @@ export default class MeasurementReport {
     // Merge the derived dataset with the content from the Measurement Report
     report.dataset = Object.assign(report.dataset, contentItem);
     report.dataset._meta = _meta;
-    report.SpecificCharacterSet = 'ISO_IR 192';
+    const codingSchemes = [
+      ...toArray(report.dataset.CodingSchemeIdentificationSequence),
+    ];
+    if (
+      !codingSchemes.some(
+        (scheme) =>
+          scheme?.CodingSchemeDesignator ===
+          CS3D_CODING_SCHEME.CodingSchemeDesignator
+      )
+    ) {
+      codingSchemes.push(CS3D_CODING_SCHEME);
+    }
+    report.dataset.CodingSchemeIdentificationSequence = codingSchemes;
+    report.dataset.SpecificCharacterSet ??= 'ISO_IR 192';
 
     report.dataset.InstanceNumber ||= options.InstanceNumber || 1;
     if (options.predecessorImageId) {

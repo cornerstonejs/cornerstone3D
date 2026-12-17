@@ -3,8 +3,8 @@ import { jumpToSlice } from '../src/utilities/jumpToSlice';
 import { Events } from '../src/enums';
 import eventTarget from '../src/eventTarget';
 import * as getEnabledElementModule from '../src/getEnabledElement';
-import ECGViewport from '../src/RenderingEngine/GenericViewport/ECG/ECGViewport';
-import WSIViewport from '../src/RenderingEngine/GenericViewport/WSI/WSIViewport';
+import ECGViewport from '../src/RenderingEngine/Viewports/ECG/ECGViewport';
+import WSIViewport from '../src/RenderingEngine/Viewports/WSI/WSIViewport';
 import { mountNext, unmount } from './utils/wsiStandIn';
 
 jest.mock('../src/getEnabledElement');
@@ -67,17 +67,11 @@ describe('Scroll on a next viewport that has no slices', () => {
 
   beforeEach(() => {
     outOfBounds = jest.fn();
-    eventTarget.addEventListener(
-      Events.STACK_SCROLL_OUT_OF_BOUNDS,
-      outOfBounds
-    );
+    eventTarget.addEventListener(Events.SCROLL_OUT_OF_BOUNDS, outOfBounds);
   });
 
   afterEach(() => {
-    eventTarget.removeEventListener(
-      Events.STACK_SCROLL_OUT_OF_BOUNDS,
-      outOfBounds
-    );
+    eventTarget.removeEventListener(Events.SCROLL_OUT_OF_BOUNDS, outOfBounds);
     mounted.splice(0).forEach(unmount);
     jest.restoreAllMocks();
   });

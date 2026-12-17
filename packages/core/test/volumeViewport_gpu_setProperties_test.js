@@ -1,9 +1,8 @@
 import * as cornerstone3D from '../src/index';
 import * as testUtils from '../../../utils/test/testUtils';
+import { renderLinearVolumeAtRest } from './utils/planarSeriesBothModes';
 
-const { cache, RenderingEngine, Enums, volumeLoader } = cornerstone3D;
-
-const { Events } = Enums;
+const { Enums, volumeLoader } = cornerstone3D;
 
 const viewportId = 'VIEWPORT';
 
@@ -73,8 +72,8 @@ describe('Volume Viewport SetProperties -- ', () => {
     });
   });
 
-  it('should successfully modify the viewport with invert and setVOI', function (done) {
-    const element = testUtils.createViewports(renderingEngine, {
+  it('should successfully modify the viewport with invert and setVOI', async function () {
+    testUtils.createViewports(renderingEngine, {
       viewportId,
       orientation: Enums.OrientationAxis.CORONAL,
       viewportType: Enums.ViewportType.PLANAR,
@@ -93,34 +92,12 @@ describe('Volume Viewport SetProperties -- ', () => {
     const vp = renderingEngine.getViewport(viewportId);
     const sliceColors = testUtils.colors.slice(0, SLICES);
 
-    element.addEventListener(
-      Events.IMAGE_RENDERED,
-      () => {
-        expect(
-          sliceColors.map((_, slice) => colorAtWorld(vp, sliceCentre(slice)))
-        ).toEqual(sliceColors.map(windowedInvertedColor));
-        done();
-      },
-      { once: true }
-    );
-
-    try {
-      volumeLoader
-        .createAndCacheVolume(volumeId, { imageIds: [] })
-        .then(() => {
-          testUtils.setVolumesOnNextViewport(vp, [volumeId]).then(() => {
-            vp.setDisplaySetPresentation({
-              voiRange: VOI_RANGE,
-              invert: true,
-            });
-            vp.render();
-          });
-        })
-        .catch((e) => {
-          done(e);
-        });
-    } catch (e) {
-      done.fail(e);
-    }
+    await volumeLoader.createAndCacheVolume(volumeId, { imageIds: [] });
+    await testUtils.setVolumesOnNextViewport(vp, [volumeId]);
+    vp.setDisplaySetAppearance({ voiRange: VOI_RANGE, invert: true });
+    await renderLinearVolumeAtRest(vp);
+    expect(
+      sliceColors.map((_, slice) => colorAtWorld(vp, sliceCentre(slice)))
+    ).toEqual(sliceColors.map(windowedInvertedColor));
   });
 });

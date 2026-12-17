@@ -1,4 +1,23 @@
-import HalfFloat from '@kitware/vtk.js/Common/Core/HalfFloat';
+export {
+  probeTextureFormats,
+  getFormatSupportFromProbes,
+  getSignedNorm16Value,
+  getReadbackScale,
+  getNearestTolerance,
+  getLinearTolerance,
+  buildProbeSamples,
+  decodeProbePixels,
+  evaluateProbeSamples,
+  TEXTURE_PROBE_MAX_SAMPLES,
+  LINEAR_WEIGHT_STEPS,
+} from './textureFormatProbe';
+export type {
+  TextureProbeReport,
+  TextureProbeResult,
+  ProbedTextureFormat,
+  TextureProbeSample,
+} from './textureFormatProbe';
+import { createScratchContext, loseContext } from './webglScratch';
 
 /**
  * Per-format results of the offscreen WebGL texture probes. Each flag is true
@@ -6,687 +25,795 @@ import HalfFloat from '@kitware/vtk.js/Common/Core/HalfFloat';
  * expected pixels, so a browser that merely advertises an extension but
  * renders garbage through it (e.g. broken EXT_texture_norm16 on some GPUs)
  * still reports false.
- *
- * `norm16` and `norm16Linear` need both 16-bit normalized formats: R16_SNORM
- * (Int16 images) and R16 (Uint16 images).
  */
 export interface TextureFormatSupport {
+  /** Signed 16-bit normalized (`R16_SNORM`), which most CT data uses. */
   norm16: boolean;
   norm16Linear: boolean;
+  /** Unsigned 16-bit normalized (`R16_EXT`), which most MR data uses. */
+  unorm16: boolean;
+  unorm16Linear: boolean;
   float: boolean;
   floatLinear: boolean;
   halfFloat: boolean;
   halfFloatLinear: boolean;
 }
 
-/** The texture formats that the probes test. */
-export type ProbedTextureFormat = 'R16_SNORM' | 'R16' | 'R32F' | 'R16F';
+/** A texel data type that the probe can test. */
+export type ProbeTextureFormat =
+  | 'uint8'
+  | 'norm16'
+  | 'unorm16'
+  | 'halfFloat'
+  | 'float';
 
-/**
- * One value that a probe reads back: the place in the texture, in texels
- * (0.5 is the centre of the first texel), and the value that a correct GPU
- * returns there, in the units of the uploaded data.
- */
-export interface TextureProbeSample {
-  position: number;
-  expected: number;
-  /** A second value that is also correct, for -32768 in R16_SNORM. */
-  alsoAccepted?: number;
-  /** Largest difference from the expected value that still passes. */
-  tolerance: number;
-}
-
-/** What one probe found. */
-export interface TextureProbeResult {
-  internalFormat: ProbedTextureFormat;
-  filter: 'nearest' | 'linear';
-  /** False when the extension that the format needs is missing. */
-  available: boolean;
-  passed: boolean;
-  /** Largest difference between a value read and the value expected, in data units. */
-  maxError: number;
-  /** Number of values outside their tolerance. */
-  failedSamples: number;
-  sampleCount: number;
-  /** The first value outside its tolerance, for a report. */
-  firstFailure?: { position: number; expected: number; actual: number };
-  /** The values in the texture, in data units. */
-  values: number[];
-}
-
-/** The six flags and the result of each probe behind them. */
-export interface TextureProbeReport {
+/** The result of one run of the combined probe. */
+export interface RenderingLimitsProbeResult {
   formats: TextureFormatSupport;
-  probes: TextureProbeResult[];
+  /** MAX_3D_TEXTURE_SIZE of the probe context. */
+  max3DTextureSize: number;
+  /** The largest edge that passed, or `undefined` when no edge passed. */
+  reliableEdge?: number;
+  /** The smallest edge that failed, or `undefined` when no edge failed. */
+  failedEdge?: number;
+  /** True when the context was lost during the test of `failedEdge`. */
+  contextLost?: boolean;
 }
 
-/**
- * The definition of one probe: the values in a one row texture, the pairs of
- * neighbouring texels whose blend the linear variant checks, and how to
- * upload them.
- */
-interface TextureProbeDefinition {
-  internalFormat: ProbedTextureFormat;
-  extension?: string;
-  values: number[];
-  blends: Array<[number, number]>;
-  sampleScale: number;
-  upload: (
-    gl: WebGL2RenderingContext,
-    extension: Record<string, number> | null,
-    values: number[]
-  ) => {
-    internalFormat: number;
-    type: number;
-    data: ArrayBufferView;
-  };
-  toTextureValue: (value: number) => number;
-  formatStep: (value: number) => number;
+interface FormatSpec {
+  ext?: string;
+  internalFormat: (gl: WebGL2RenderingContext, ext?) => number;
+  glDataType: (gl: WebGL2RenderingContext, ext?) => number;
+  encode: (values: number[]) => ArrayBufferView;
 }
 
-/** Most values one probe reads back, the width of the probe canvas. */
-export const TEXTURE_PROBE_MAX_SAMPLES = 32;
+/** The edge at which a format is tested, so a format failure is not an edge failure. */
+const FORMAT_PROBE_EDGE = 8;
+/** The smallest edge that the search of the edge tests. */
+const MIN_PROBE_EDGE = 16;
+/** The thin axes of the probe texture. */
+const THIN_EDGE = 4;
+/** Each output pixel samples one texel; 8-bit readback allows this error. */
+const TOLERANCE = 3;
 
 /**
- * GPUs blend two texels with about 8 bits of weight, so a linear sample may be
- * off by one 256th of the difference between the two texels.
+ * Four distinct values, none near 0: an incomplete or empty texture samples as
+ * 0, and a uniform gray samples one value at every texel.
  */
-export const LINEAR_WEIGHT_STEPS = 256;
+const FIRST_VALUE = 0.5;
+const FILL_VALUE = 0.75;
+const NEXT_TO_LAST_VALUE = 0.25;
+const LAST_VALUE = 1;
 
-/** The readback offset: values are written as `value * scale + 2^23` in 24 bits. */
-const READBACK_OFFSET = 2 ** 23;
-const READBACK_MAX = 2 ** 24 - 1;
-const R16_EXT = 0x822a;
-const R16_SNORM_EXT = 0x8f98;
-const BLEND_WEIGHTS = [0.25, 0.5, 0.75];
-const NORM16_EXTENSION = 'EXT_texture_norm16';
-const FLOAT_LINEAR_EXTENSION = 'OES_texture_float_linear';
+const HALF_FLOATS = new Map([
+  [0.25, 0x3400],
+  [0.5, 0x3800],
+  [0.75, 0x3a00],
+  [1, 0x3c00],
+]);
+
+const FORMATS: Record<ProbeTextureFormat, FormatSpec> = {
+  uint8: {
+    internalFormat: (gl) => gl.R8,
+    glDataType: (gl) => gl.UNSIGNED_BYTE,
+    encode: (values) => Uint8Array.from(values, (v) => Math.round(v * 255)),
+  },
+  norm16: {
+    ext: 'EXT_texture_norm16',
+    internalFormat: (_gl, ext) => ext.R16_SNORM_EXT,
+    glDataType: (gl) => gl.SHORT,
+    encode: (values) => Int16Array.from(values, (v) => Math.round(v * 32767)),
+  },
+  unorm16: {
+    ext: 'EXT_texture_norm16',
+    internalFormat: (_gl, ext) => ext.R16_EXT,
+    glDataType: (gl) => gl.UNSIGNED_SHORT,
+    encode: (values) => Uint16Array.from(values, (v) => Math.round(v * 65535)),
+  },
+  halfFloat: {
+    internalFormat: (gl) => gl.R16F,
+    glDataType: (gl) => gl.HALF_FLOAT,
+    encode: (values) => Uint16Array.from(values, (v) => HALF_FLOATS.get(v)),
+  },
+  float: {
+    internalFormat: (gl) => gl.R32F,
+    glDataType: (gl) => gl.FLOAT,
+    encode: (values) => Float32Array.from(values),
+  },
+};
 
 const VERTEX_SHADER = `#version 300 es
 void main() {
-  vec2 corner = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
-  gl_Position = vec4(corner * 2.0 - 1.0, 0.0, 1.0);
-}
-`;
+  /** One triangle that covers the canvas. */
+  vec2 position = vec2(gl_VertexID == 1 ? 3.0 : -1.0, gl_VertexID == 2 ? 3.0 : -1.0);
+  gl_Position = vec4(position, 0.0, 1.0);
+}`;
 
 const FRAGMENT_SHADER = `#version 300 es
 precision highp float;
-precision highp int;
-precision highp sampler2D;
+precision highp sampler3D;
 
-uniform sampler2D u_image;
-uniform float u_coordinates[${TEXTURE_PROBE_MAX_SAMPLES}];
-uniform float u_scale;
-uniform float u_offset;
+uniform sampler3D u_image;
+uniform vec3 u_coords[4];
 
 out vec4 color;
 
 void main() {
   int index = int(gl_FragCoord.x);
-  float value = texture(u_image, vec2(u_coordinates[index], 0.5)).r;
-  float encoded = clamp(floor(value * u_scale + u_offset + 0.5), 0.0, ${READBACK_MAX.toFixed(1)});
-  uint bits = uint(encoded);
-  color = vec4(
-    float((bits >> 16u) & 255u),
-    float((bits >> 8u) & 255u),
-    float(bits & 255u),
-    255.0
-  ) / 255.0;
-}
-`;
-
-/** The distance between neighbouring values of a 16-bit normalized format, in data units. */
-function norm16Step(): number {
-  return 1;
-}
-
-/** The distance between neighbouring 32-bit float values near a value. */
-function float32Step(value: number): number {
-  const magnitude = Math.abs(value);
-
-  return magnitude === 0
-    ? 2 ** -126
-    : 2 ** (Math.floor(Math.log2(magnitude)) - 23);
-}
-
-/** The distance between neighbouring 16-bit float values near a value. */
-function float16Step(value: number): number {
-  const magnitude = Math.abs(value);
-
-  return magnitude < 2 ** -14
-    ? 2 ** -24
-    : 2 ** (Math.floor(Math.log2(magnitude)) - 10);
-}
+  vec3 coord = u_coords[0];
+  if (index == 1) { coord = u_coords[1]; }
+  else if (index == 2) { coord = u_coords[2]; }
+  else if (index == 3) { coord = u_coords[3]; }
+  float value = texture(u_image, coord).r;
+  color = vec4(value, value, value, 1.0);
+}`;
 
 /**
- * The value that R16_SNORM returns for an Int16 value. The GL specification
- * converts with `max(c / 32767, -1)`, so -32768 reads as -32767.
- */
-export function getSignedNorm16Value(value: number): number {
-  return Math.max(value, -32767);
-}
-
-/**
- * The probes. Each texture holds the extremes of its format and pairs of
- * values one apart, so that a device that keeps fewer than 16 bits, or scales
- * wrongly, gives a wrong value.
+ * One offscreen WebGL2 context with the probe program.
  *
- * Half float holds whole numbers exactly only up to 2048. Its probe tests
- * whether the format works, so every value in it is one that half float holds
- * exactly (whole numbers up to 2048, halves below 1024, 61440).
+ * The probe draws one row of four pixels. Pixel `i` samples one texel of an
+ * N x 4 x 4 3D texture, through the same `sampler3D` path that a volume uses.
+ * The four texels are the first texel, a middle texel, the texel next to the
+ * last one and the last one of the long axis, and each holds a different
+ * value. A uniform gray, an empty texture or a lost far end therefore fails.
  */
-const PROBE_DEFINITIONS: TextureProbeDefinition[] = [
-  {
-    internalFormat: 'R16_SNORM',
-    extension: NORM16_EXTENSION,
-    values: [
-      -32768, 32767, -1024, 3071, 1000, 1001, -1, 0, 1, 32766, 32767, -32767,
-    ],
-    blends: [
-      [0, 1],
-      [2, 3],
-      [4, 5],
-      [6, 7],
-      [7, 8],
-      [9, 10],
-    ],
-    sampleScale: 32767,
-    upload: (gl, extension, values) => ({
-      internalFormat: extension?.R16_SNORM_EXT ?? R16_SNORM_EXT,
-      type: gl.SHORT,
-      data: new Int16Array(values),
-    }),
-    toTextureValue: getSignedNorm16Value,
-    formatStep: norm16Step,
-  },
-  {
-    internalFormat: 'R16',
-    extension: NORM16_EXTENSION,
-    values: [0, 65535, 1000, 1001, 32767, 32768, 65534, 65535, 1, 4095],
-    blends: [
-      [0, 1],
-      [2, 3],
-      [4, 5],
-      [6, 7],
-      [8, 9],
-    ],
-    sampleScale: 65535,
-    upload: (gl, extension, values) => ({
-      internalFormat: extension?.R16_EXT ?? R16_EXT,
-      type: gl.UNSIGNED_SHORT,
-      data: new Uint16Array(values),
-    }),
-    toTextureValue: (value) => value,
-    formatStep: norm16Step,
-  },
-  {
-    internalFormat: 'R32F',
-    values: [-32768, 65535, 1000, 1001, -1024.5, 3071.25, 0, 0.125],
-    blends: [
-      [0, 1],
-      [2, 3],
-      [4, 5],
-      [6, 7],
-    ],
-    sampleScale: 1,
-    upload: (gl, _extension, values) => ({
-      internalFormat: gl.R32F,
-      type: gl.FLOAT,
-      data: new Float32Array(values),
-    }),
-    toTextureValue: (value) => value,
-    formatStep: float32Step,
-  },
-  {
-    internalFormat: 'R16F',
-    values: [-2048, 2048, 1000, 1001, -1000.5, 0.125, 0, 61440],
-    blends: [
-      [0, 1],
-      [2, 3],
-      [4, 5],
-      [6, 7],
-    ],
-    sampleScale: 1,
-    upload: (gl, _extension, values) => ({
-      internalFormat: gl.R16F,
-      type: gl.HALF_FLOAT,
-      data: new Uint16Array(values.map((value) => HalfFloat.toHalf(value))),
-    }),
-    toTextureValue: (value) => value,
-    formatStep: float16Step,
-  },
-];
+export class TextureProbe {
+  private readonly gl: WebGL2RenderingContext;
+  private readonly coordsLocation: WebGLUniformLocation;
+  public readonly max3DTextureSize: number;
 
-/**
- * The tolerance of a value read at the centre of a texel: half the step of
- * the format at that value, or the resolution of the readback when that is
- * coarser. A correct GPU returns the value exactly.
- */
-export function getNearestTolerance(
-  step: number,
-  readbackResolution: number
-): number {
-  return Math.max(step / 2, 2 * readbackResolution);
-}
+  private readonly program: WebGLProgram;
+  /** The draw target in a context that the probe does not own. */
+  private readonly target?: {
+    framebuffer: WebGLFramebuffer;
+    renderbuffer: WebGLRenderbuffer;
+    vertexArray: WebGLVertexArrayObject;
+  };
 
-/**
- * The tolerance of a value blended from two texels `a` and `b`: one weight
- * step of an 8-bit blend (`|b - a| / 256`), plus one step of the format,
- * because a GPU may round the blended value to the precision of the format,
- * plus the resolution of the readback.
- */
-export function getLinearTolerance(
-  a: number,
-  b: number,
-  step: number,
-  readbackResolution: number
-): number {
-  return Math.abs(b - a) / LINEAR_WEIGHT_STEPS + step + 2 * readbackResolution;
-}
-
-/**
- * The largest power of two that keeps `maxAbsValue * scale` inside the 23
- * bits on each side of the readback offset.
- */
-export function getReadbackScale(maxAbsValue: number): number {
-  return 2 ** Math.floor(Math.log2((READBACK_OFFSET - 1) / maxAbsValue));
-}
-
-/**
- * Builds the values that one probe reads back: the centre of every texel, and
- * for the linear variant three places between each pair of blended texels.
- */
-export function buildProbeSamples(args: {
-  values: number[];
-  blends: Array<[number, number]>;
-  linear: boolean;
-  toTextureValue: (value: number) => number;
-  formatStep: (value: number) => number;
-  readbackResolution: number;
-}): TextureProbeSample[] {
-  const {
-    values,
-    blends,
-    linear,
-    toTextureValue,
-    formatStep,
-    readbackResolution,
-  } = args;
-  const samples: TextureProbeSample[] = values.map((value, index) => {
-    const expected = toTextureValue(value);
-
-    return {
-      position: index + 0.5,
-      expected,
-      alsoAccepted: expected !== value ? value : undefined,
-      tolerance: getNearestTolerance(formatStep(expected), readbackResolution),
-    };
-  });
-
-  if (!linear) {
-    return samples;
+  private constructor(
+    gl: WebGL2RenderingContext,
+    program: WebGLProgram,
+    target?: TextureProbe['target']
+  ) {
+    this.gl = gl;
+    this.program = program;
+    this.target = target;
+    this.coordsLocation = gl.getUniformLocation(program, 'u_coords');
+    this.max3DTextureSize =
+      Number(gl.getParameter(gl.MAX_3D_TEXTURE_SIZE)) || 0;
   }
 
-  blends.forEach(([first, second]) => {
-    const a = toTextureValue(values[first]);
-    const b = toTextureValue(values[second]);
-    const step = formatStep(Math.max(Math.abs(a), Math.abs(b)));
+  /**
+   * Creates the context and compiles the program. Context creation and shader
+   * compilation dominate the cost, so a caller creates one probe for all of
+   * its tests.
+   *
+   * @returns the probe, or `null` when no WebGL2 context or program exists
+   */
+  public static create(): TextureProbe | null {
+    try {
+      const gl = createScratchContext(4, 1);
+      const program = gl && createProbeProgram(gl);
 
-    BLEND_WEIGHTS.forEach((weight) => {
-      samples.push({
-        position: first + 0.5 + weight * (second - first),
-        expected: a + (b - a) * weight,
-        tolerance: getLinearTolerance(a, b, step, readbackResolution),
-      });
-    });
-  });
+      if (!program) {
+        return null;
+      }
 
-  return samples;
-}
+      gl.useProgram(program);
+      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
 
-/**
- * Turns the RGBA8 pixels written by the probe shader back into values. A
- * pixel the shader did not write (alpha not 255) gives NaN.
- */
-export function decodeProbePixels(
-  pixels: Uint8Array,
-  count: number,
-  readbackScale: number
-): number[] {
-  const values: number[] = [];
+      return new TextureProbe(gl, program);
+    } catch {
+      return null;
+    }
+  }
 
-  for (let i = 0; i < count; i++) {
-    const offset = i * 4;
+  /**
+   * Creates a probe in a context that a viewport owns, so the probe adds no
+   * context. The probe draws to its own 4 x 1 framebuffer. Call it only inside
+   * {@link withProbeState}, which sets and restores the state of the context.
+   *
+   * @returns the probe, or `null` when the program does not compile
+   */
+  private static inContext(gl: WebGL2RenderingContext): TextureProbe | null {
+    const program = createProbeProgram(gl);
 
-    if (pixels[offset + 3] !== 255) {
-      values.push(NaN);
-      continue;
+    if (!program) {
+      return null;
     }
 
-    const encoded =
-      pixels[offset] * 65536 + pixels[offset + 1] * 256 + pixels[offset + 2];
+    const renderbuffer = gl.createRenderbuffer();
+    const framebuffer = gl.createFramebuffer();
+    const vertexArray = gl.createVertexArray();
 
-    values.push((encoded - READBACK_OFFSET) / readbackScale);
+    /**
+     * A binding of `null` would bind the default framebuffer, which is the
+     * drawing buffer of the viewport, so the probe does not run then.
+     */
+    if (!renderbuffer || !framebuffer || !vertexArray) {
+      gl.deleteFramebuffer(framebuffer);
+      gl.deleteRenderbuffer(renderbuffer);
+      gl.deleteVertexArray(vertexArray);
+      gl.deleteProgram(program);
+
+      return null;
+    }
+
+    gl.bindRenderbuffer(gl.RENDERBUFFER, renderbuffer);
+    gl.renderbufferStorage(gl.RENDERBUFFER, gl.RGBA8, 4, 1);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
+    gl.framebufferRenderbuffer(
+      gl.FRAMEBUFFER,
+      gl.COLOR_ATTACHMENT0,
+      gl.RENDERBUFFER,
+      renderbuffer
+    );
+    /**
+     * A framebuffer that the driver cannot complete would make every edge
+     * look failed, so the probe does not run then.
+     */
+    if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {
+      gl.deleteFramebuffer(framebuffer);
+      gl.deleteRenderbuffer(renderbuffer);
+      gl.deleteVertexArray(vertexArray);
+      gl.deleteProgram(program);
+
+      return null;
+    }
+
+    gl.bindVertexArray(vertexArray);
+    gl.useProgram(program);
+    gl.viewport(0, 0, 4, 1);
+
+    return new TextureProbe(gl, program, {
+      framebuffer,
+      renderbuffer,
+      vertexArray,
+    });
   }
 
-  return values;
-}
+  /**
+   * Runs `search` with a probe in the context of a viewport, and restores the
+   * state of that context after it.
+   *
+   * @returns the result of `search`, or `null` when the probe cannot run
+   */
+  public static runInContext<T>(
+    gl: WebGL2RenderingContext,
+    search: (probe: TextureProbe) => T
+  ): T | null {
+    return withProbeState(gl, () => {
+      const probe = TextureProbe.inContext(gl);
 
-/**
- * Compares the values read with the expected ones. A value passes when it is
- * within its tolerance of the expected value or of the other accepted value.
- */
-export function evaluateProbeSamples(
-  samples: TextureProbeSample[],
-  actual: number[]
-): Pick<
-  TextureProbeResult,
-  'passed' | 'maxError' | 'failedSamples' | 'sampleCount' | 'firstFailure'
-> {
-  let maxError = 0;
-  let failedSamples = 0;
-  let firstFailure: TextureProbeResult['firstFailure'];
+      if (!probe) {
+        return null;
+      }
 
-  samples.forEach((sample, index) => {
-    const value = actual[index];
-    const errors = [sample.expected, sample.alsoAccepted]
-      .filter((expected) => expected !== undefined)
-      .map((expected) => Math.abs(value - expected));
-    const error = Number.isFinite(value) ? Math.min(...errors) : Infinity;
+      try {
+        return search(probe);
+      } finally {
+        probe.dispose();
+      }
+    });
+  }
 
-    maxError = Math.max(maxError, error);
+  public isContextLost(): boolean {
+    return this.gl.isContextLost();
+  }
 
-    if (error <= sample.tolerance) {
+  /**
+   * Releases the context of the probe, or, in the context of a viewport, the
+   * objects that the probe created there.
+   */
+  public dispose(): void {
+    const { gl, target } = this;
+
+    if (!target) {
+      loseContext(gl);
+
       return;
     }
 
-    failedSamples++;
-    firstFailure ??= {
-      position: sample.position,
-      expected: sample.expected,
-      actual: value,
-    };
-  });
+    gl.deleteFramebuffer(target.framebuffer);
+    gl.deleteRenderbuffer(target.renderbuffer);
+    gl.deleteVertexArray(target.vertexArray);
+    gl.deleteProgram(this.program);
+  }
 
+  /**
+   * Tests one texel data type at a small edge.
+   *
+   * @param format - the data type
+   * @param linear - true to sample with the LINEAR filter
+   */
+  public probeFormat(format: ProbeTextureFormat, linear = false): boolean {
+    return this.probeAxis(format, FORMAT_PROBE_EDGE, 0, linear);
+  }
+
+  /**
+   * Tests one edge on each of the three axes.
+   *
+   * A driver can store the depth axis of a 3D texture as an array of 2D
+   * layers and the other two axes as one 2D image, so one axis can fail while
+   * another passes. The long axis of a volume is often the depth axis, so each
+   * axis is tested; the cost is three thin textures for each edge.
+   */
+  public probeEdge(
+    edge: number,
+    format: ProbeTextureFormat = 'float'
+  ): boolean {
+    if (edge > this.max3DTextureSize || edge < FORMAT_PROBE_EDGE) {
+      return false;
+    }
+
+    return [0, 1, 2].every((axis) => this.probeAxis(format, edge, axis, false));
+  }
+
+  private probeAxis(
+    format: ProbeTextureFormat,
+    edge: number,
+    axis: number,
+    linear: boolean
+  ): boolean {
+    const { gl } = this;
+    const spec = FORMATS[format];
+    let tex: WebGLTexture | null = null;
+
+    try {
+      let ext;
+
+      if (spec.ext) {
+        ext = gl.getExtension(spec.ext);
+
+        if (!ext) {
+          return false;
+        }
+      }
+
+      if (
+        linear &&
+        format === 'float' &&
+        !gl.getExtension('OES_texture_float_linear')
+      ) {
+        return false;
+      }
+
+      const dims = [THIN_EDGE, THIN_EDGE, THIN_EDGE];
+      dims[axis] = edge;
+
+      /**
+       * The value depends on the index along the long axis alone. Every edge
+       * is at least 8, so the middle texel is distinct from the end texels.
+       */
+      const middle = Math.floor(edge / 2);
+      const valueAt = (i: number) =>
+        i === 0
+          ? FIRST_VALUE
+          : i === edge - 1
+            ? LAST_VALUE
+            : i === edge - 2
+              ? NEXT_TO_LAST_VALUE
+              : FILL_VALUE;
+      const strides = [1, dims[0], dims[0] * dims[1]];
+      const values = new Array<number>(dims[0] * dims[1] * dims[2]);
+
+      for (let index = 0; index < values.length; index++) {
+        const along = Math.floor(index / strides[axis]) % dims[axis];
+        values[index] = valueAt(along);
+      }
+
+      while (gl.getError() !== gl.NO_ERROR) {
+        /** Clears an error that an earlier test left. */
+      }
+
+      tex = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_3D, tex);
+      gl.texImage3D(
+        gl.TEXTURE_3D,
+        0,
+        spec.internalFormat(gl, ext),
+        dims[0],
+        dims[1],
+        dims[2],
+        0,
+        gl.RED,
+        spec.glDataType(gl, ext),
+        spec.encode(values)
+      );
+
+      if (gl.getError() !== gl.NO_ERROR) {
+        return false;
+      }
+
+      const filter = linear ? gl.LINEAR : gl.NEAREST;
+      gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MAG_FILTER, filter);
+      gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MIN_FILTER, filter);
+      gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_WRAP_R, gl.CLAMP_TO_EDGE);
+
+      /**
+       * Texel centres, so a LINEAR filter returns the texel value. The thin
+       * axes sample between two equal texels. A LINEAR test replaces the
+       * middle texel with the point halfway between the first two texels,
+       * which hold different values, so a driver that accepts LINEAR but
+       * samples the nearest texel fails.
+       */
+      const sampled = [linear ? 0.5 : middle, 0, edge - 2, edge - 1];
+      const expectedAt = (position: number) =>
+        Number.isInteger(position)
+          ? valueAt(position)
+          : (valueAt(Math.floor(position)) + valueAt(Math.ceil(position))) / 2;
+      const coords = new Float32Array(12);
+
+      sampled.forEach((position, pixel) => {
+        coords[pixel * 3] = 0.5;
+        coords[pixel * 3 + 1] = 0.5;
+        coords[pixel * 3 + 2] = 0.5;
+        coords[pixel * 3 + axis] = (position + 0.5) / edge;
+      });
+      gl.uniform3fv(this.coordsLocation, coords);
+
+      gl.clearColor(0, 0, 0, 0);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+      const pixels = new Uint8Array(16);
+      gl.readPixels(0, 0, 4, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+
+      return sampled.every((position, pixel) => {
+        const expected = Math.round(expectedAt(position) * 255);
+        const [r, g, b] = pixels.subarray(pixel * 4, pixel * 4 + 3);
+
+        return r === g && g === b && Math.abs(r - expected) <= TOLERANCE;
+      });
+    } catch {
+      return false;
+    } finally {
+      if (tex) {
+        gl.deleteTexture(tex);
+      }
+    }
+  }
+}
+
+function formatsOf(probe: TextureProbe): TextureFormatSupport {
   return {
-    passed: samples.length > 0 && failedSamples === 0,
-    maxError,
-    failedSamples,
-    sampleCount: samples.length,
-    firstFailure,
+    norm16: probe.probeFormat('norm16'),
+    norm16Linear: probe.probeFormat('norm16', true),
+    unorm16: probe.probeFormat('unorm16'),
+    unorm16Linear: probe.probeFormat('unorm16', true),
+    float: probe.probeFormat('float'),
+    floatLinear: probe.probeFormat('float', true),
+    halfFloat: probe.probeFormat('halfFloat'),
+    halfFloatLinear: probe.probeFormat('halfFloat', true),
   };
 }
 
 /**
- * Turns the results of the eight probes into the six flags: the norm16 flags
- * need both the signed and the unsigned format.
+ * Runs the combined probe: the texel data types at a small edge, then the
+ * texture edge.
+ *
+ * See {@link searchEdge} for the edge search.
+ *
+ * @returns the result, or `null` when the probe could not run (no context, or
+ * the context was lost during the test of the data types), so that a caller
+ * does not store it
  */
-export function getFormatSupportFromProbes(
-  probes: TextureProbeResult[]
-): TextureFormatSupport {
-  const passed = (format: ProbedTextureFormat, filter: 'nearest' | 'linear') =>
-    probes.some(
-      (probe) =>
-        probe.internalFormat === format &&
-        probe.filter === filter &&
-        probe.passed
-    );
+export function probeRenderingLimits(
+  edgeSearch: EdgeSearchOptions = {}
+): RenderingLimitsProbeResult | null {
+  const probe = TextureProbe.create();
 
-  return {
-    norm16: passed('R16_SNORM', 'nearest') && passed('R16', 'nearest'),
-    norm16Linear: passed('R16_SNORM', 'linear') && passed('R16', 'linear'),
-    float: passed('R32F', 'nearest'),
-    floatLinear: passed('R32F', 'linear'),
-    halfFloat: passed('R16F', 'nearest'),
-    halfFloatLinear: passed('R16F', 'linear'),
-  };
-}
+  if (!probe) {
+    return null;
+  }
 
-/** Compiles one shader, or returns null. */
-function compileShader(
-  gl: WebGL2RenderingContext,
-  type: number,
-  source: string
-): WebGLShader | null {
-  const shader = gl.createShader(type);
-
-  gl.shaderSource(shader, source);
-  gl.compileShader(shader);
-
-  return gl.getShaderParameter(shader, gl.COMPILE_STATUS) ? shader : null;
-}
-
-/**
- * Creates the single offscreen context and the program shared by all probes.
- * The program draws one pixel per value: the pixel samples the texture at a
- * place given by a uniform and writes `value * scale + 2^23` as a 24-bit
- * number in red, green and blue, so the readback through an RGBA8 canvas,
- * which every WebGL2 device has, shows the value with 23 bits.
- */
-function createProbeContext(): WebGL2RenderingContext | null {
   try {
-    const canvas = document.createElement('canvas');
+    const formats = formatsOf(probe);
 
-    canvas.width = TEXTURE_PROBE_MAX_SAMPLES;
-    canvas.height = 1;
-
-    const gl = canvas.getContext('webgl2', {
-      antialias: false,
-      depth: false,
-      preserveDrawingBuffer: false,
-    });
-
-    if (!gl) {
+    /** A context lost during the probe reads zeros, which are not answers. */
+    if (probe.isContextLost()) {
       return null;
     }
 
-    const vertexShader = compileShader(gl, gl.VERTEX_SHADER, VERTEX_SHADER);
-    const fragmentShader = compileShader(
-      gl,
-      gl.FRAGMENT_SHADER,
-      FRAGMENT_SHADER
-    );
+    return {
+      formats,
+      max3DTextureSize: probe.max3DTextureSize,
+      ...searchEdge(probe, {
+        ...edgeSearch,
+        format:
+          edgeSearch.format !== undefined
+            ? edgeSearch.format
+            : searchFormatOf(formats),
+      }),
+    };
+  } finally {
+    probe.dispose();
+  }
+}
 
-    if (!vertexShader || !fragmentShader) {
-      return null;
+/** Where the edge search starts, and the texel type that it tests. */
+export type EdgeSearchOptions = {
+  /** The first edge to test; MAX_3D_TEXTURE_SIZE when that is smaller. */
+  startEdge?: number;
+  /** Every tested edge is below this edge, a failed edge of the record. */
+  belowEdge?: number;
+  /**
+   * The texel type of the test textures; `null` when no float type uploads,
+   * and the search then tests nothing (see {@link searchFormatOf}).
+   */
+  format?: ProbeTextureFormat | null;
+};
+
+/**
+ * The texel type that the edge search tests: float, else half float, else
+ * none. With none, every edge would fail for the format, not for its size,
+ * and a stored failure at 16 would stop every later search.
+ */
+function searchFormatOf(
+  formats: Pick<RenderingLimitsProbeResult['formats'], 'float' | 'halfFloat'>
+): ProbeTextureFormat | null {
+  if (formats.float) {
+    return 'float';
+  }
+
+  return formats.halfFloat ? 'halfFloat' : null;
+}
+
+/**
+ * The next edge after a failure: half the edge, and 16 once more when the
+ * half of an edge that is not a power of two falls below 16.
+ */
+function nextSearchEdge(edge: number): number {
+  const half = Math.floor(edge / 2);
+
+  return edge > MIN_PROBE_EDGE && half < MIN_PROBE_EDGE ? MIN_PROBE_EDGE : half;
+}
+
+/**
+ * Tests from `startEdge` down, halving on each failure, down to 16: 16 is
+ * always the last edge tested. With no texel type (`format: null`), it tests
+ * nothing. Returns the largest edge that passed and the smallest edge that
+ * failed. A context
+ * lost during a test counts as a failure of that edge, and ends the search
+ * (`contextLost`), so the next start begins below it.
+ */
+function searchEdge(
+  probe: TextureProbe,
+  { startEdge = 2048, belowEdge, format = 'float' }: EdgeSearchOptions
+): Pick<
+  RenderingLimitsProbeResult,
+  'reliableEdge' | 'failedEdge' | 'contextLost'
+> {
+  const result: Pick<
+    RenderingLimitsProbeResult,
+    'reliableEdge' | 'failedEdge' | 'contextLost'
+  > = {};
+  let edge = Math.min(startEdge, probe.max3DTextureSize);
+
+  if (format === null) {
+    return result;
+  }
+
+  /** A bound that is not positive (a damaged record) bounds nothing. */
+  while (belowEdge > 0 && edge >= belowEdge && edge > 0) {
+    edge = Math.floor(edge / 2);
+  }
+
+  for (; edge >= MIN_PROBE_EDGE; edge = nextSearchEdge(edge)) {
+    const passed = probe.probeEdge(edge, format);
+
+    if (probe.isContextLost()) {
+      result.failedEdge = edge;
+      result.contextLost = true;
+      break;
     }
 
-    const program = gl.createProgram();
+    if (passed) {
+      result.reliableEdge = edge;
+      break;
+    }
 
-    gl.attachShader(program, vertexShader);
-    gl.attachShader(program, fragmentShader);
+    result.failedEdge = edge;
+  }
+
+  return result;
+}
+
+/**
+ * Runs the edge search of {@link probeRenderingLimits} alone, in the context
+ * of a viewport, so the search adds no WebGL context. The state of that
+ * context is the same after the search.
+ *
+ * @returns the result without formats, or `null` when the probe could not run
+ */
+export function probeEdgeSearch(
+  gl: WebGL2RenderingContext,
+  options: EdgeSearchOptions = {}
+): Omit<RenderingLimitsProbeResult, 'formats'> | null {
+  return TextureProbe.runInContext(gl, (probe) => ({
+    max3DTextureSize: probe.max3DTextureSize,
+    ...searchEdge(probe, options),
+  }));
+}
+
+/** Compiles the probe program, or returns `null`. */
+function createProbeProgram(gl: WebGL2RenderingContext): WebGLProgram | null {
+  const program = gl.createProgram();
+  const shaders: WebGLShader[] = [];
+
+  try {
+    for (const [type, source] of [
+      [gl.VERTEX_SHADER, VERTEX_SHADER],
+      [gl.FRAGMENT_SHADER, FRAGMENT_SHADER],
+    ] as const) {
+      const shader = gl.createShader(type);
+
+      shaders.push(shader);
+      gl.shaderSource(shader, source);
+      gl.compileShader(shader);
+
+      if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+        gl.deleteProgram(program);
+
+        return null;
+      }
+
+      gl.attachShader(program, shader);
+    }
+
     gl.linkProgram(program);
 
     if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+      gl.deleteProgram(program);
+
       return null;
     }
 
-    gl.useProgram(program);
-    gl.disable(gl.DITHER);
-    gl.disable(gl.BLEND);
-    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
-
-    return gl;
-  } catch {
-    return null;
+    return program;
+  } finally {
+    /** A linked program keeps its shaders. */
+    shaders.forEach((shader) => gl.deleteShader(shader));
   }
 }
 
-/** Draws one probe and reads its values back. */
-function readProbeValues(
-  gl: WebGL2RenderingContext,
-  definition: TextureProbeDefinition,
-  extension: Record<string, number> | null,
-  linear: boolean,
-  samples: TextureProbeSample[],
-  readbackScale: number
-): number[] {
-  const program = gl.getParameter(gl.CURRENT_PROGRAM);
-  const { internalFormat, type, data } = definition.upload(
-    gl,
-    extension,
-    definition.values
-  );
-  const width = definition.values.length;
-  const coordinates = new Float32Array(TEXTURE_PROBE_MAX_SAMPLES);
-  const filter = linear ? gl.LINEAR : gl.NEAREST;
-  const texture = gl.createTexture();
+/** The capabilities that the probe turns off, and that vtk.js can turn on. */
+const PROBE_DISABLED_CAPABILITIES = [
+  'BLEND',
+  'CULL_FACE',
+  'DEPTH_TEST',
+  'POLYGON_OFFSET_FILL',
+  'RASTERIZER_DISCARD',
+  'SAMPLE_ALPHA_TO_COVERAGE',
+  'SAMPLE_COVERAGE',
+  'SCISSOR_TEST',
+  'STENCIL_TEST',
+] as const;
 
-  samples.forEach((sample, index) => {
-    coordinates[index] = sample.position / width;
-  });
+/** The pixel store values that the probe sets, with the value it needs. */
+const PROBE_PIXEL_STORE = {
+  PACK_ALIGNMENT: 4,
+  PACK_ROW_LENGTH: 0,
+  PACK_SKIP_PIXELS: 0,
+  PACK_SKIP_ROWS: 0,
+  UNPACK_ALIGNMENT: 1,
+  UNPACK_ROW_LENGTH: 0,
+  UNPACK_IMAGE_HEIGHT: 0,
+  UNPACK_SKIP_PIXELS: 0,
+  UNPACK_SKIP_ROWS: 0,
+  UNPACK_SKIP_IMAGES: 0,
+  UNPACK_FLIP_Y_WEBGL: false,
+  UNPACK_PREMULTIPLY_ALPHA_WEBGL: false,
+} as const;
 
+/**
+ * Runs `run` in the context of a viewport, with the state that the probe
+ * needs, and restores every state that the probe changes: the program, the
+ * framebuffers, the renderbuffer, the vertex array, the viewport, the active
+ * texture unit, the 3D texture and the sampler of unit 0, the buffers of the pixel
+ * transfers, the pixel store, the clear color, the color mask, and the
+ * capabilities. vtk.js binds what it uses before each draw, so it reads none
+ * of the probe state.
+ */
+function withProbeState<T>(gl: WebGL2RenderingContext, run: () => T): T {
+  const unit = gl.getParameter(gl.ACTIVE_TEXTURE);
+
+  /** The sampler of the probe program reads unit 0. */
   gl.activeTexture(gl.TEXTURE0);
-  gl.bindTexture(gl.TEXTURE_2D, texture);
-  gl.texImage2D(
-    gl.TEXTURE_2D,
-    0,
-    internalFormat,
-    width,
-    1,
-    0,
-    gl.RED,
-    type,
-    data
-  );
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filter);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
 
-  gl.uniform1i(gl.getUniformLocation(program, 'u_image'), 0);
-  gl.uniform1fv(gl.getUniformLocation(program, 'u_coordinates'), coordinates);
-  gl.uniform1f(
-    gl.getUniformLocation(program, 'u_scale'),
-    definition.sampleScale * readbackScale
-  );
-  gl.uniform1f(gl.getUniformLocation(program, 'u_offset'), READBACK_OFFSET);
-
-  gl.viewport(0, 0, TEXTURE_PROBE_MAX_SAMPLES, 1);
-  gl.clearColor(0, 0, 0, 0);
-  gl.clear(gl.COLOR_BUFFER_BIT);
-  gl.drawArrays(gl.TRIANGLES, 0, 3);
-
-  const pixels = new Uint8Array(samples.length * 4);
-
-  gl.readPixels(0, 0, samples.length, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
-  gl.deleteTexture(texture);
-
-  return decodeProbePixels(pixels, samples.length, readbackScale);
-}
-
-/** Runs one probe of one format and filter. */
-function runProbe(
-  gl: WebGL2RenderingContext,
-  definition: TextureProbeDefinition,
-  linear: boolean
-): TextureProbeResult {
-  const filter = linear ? 'linear' : 'nearest';
-  const base = {
-    internalFormat: definition.internalFormat,
-    filter,
-    values: definition.values,
-  } as const;
-  const extensionName =
-    definition.extension ??
-    (linear && definition.internalFormat === 'R32F'
-      ? FLOAT_LINEAR_EXTENSION
-      : undefined);
-  const extension = extensionName ? gl.getExtension(extensionName) : null;
-
-  if (extensionName && !extension) {
-    return {
-      ...base,
-      available: false,
-      passed: false,
-      maxError: Infinity,
-      failedSamples: 0,
-      sampleCount: 0,
-    };
-  }
-
-  const maxAbsValue = Math.max(
-    ...definition.values.map((value) => Math.abs(value))
-  );
-  const readbackScale = getReadbackScale(maxAbsValue);
-  const samples = buildProbeSamples({
-    values: definition.values,
-    blends: definition.blends,
-    linear,
-    toTextureValue: definition.toTextureValue,
-    formatStep: definition.formatStep,
-    readbackResolution: 1 / readbackScale,
-  });
+  const saved = {
+    program: gl.getParameter(gl.CURRENT_PROGRAM),
+    drawFramebuffer: gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING),
+    readFramebuffer: gl.getParameter(gl.READ_FRAMEBUFFER_BINDING),
+    renderbuffer: gl.getParameter(gl.RENDERBUFFER_BINDING),
+    vertexArray: gl.getParameter(gl.VERTEX_ARRAY_BINDING),
+    viewport: gl.getParameter(gl.VIEWPORT),
+    texture3D: gl.getParameter(gl.TEXTURE_BINDING_3D),
+    sampler: gl.getParameter(gl.SAMPLER_BINDING),
+    packBuffer: gl.getParameter(gl.PIXEL_PACK_BUFFER_BINDING),
+    unpackBuffer: gl.getParameter(gl.PIXEL_UNPACK_BUFFER_BINDING),
+    clearColor: gl.getParameter(gl.COLOR_CLEAR_VALUE),
+    colorMask: gl.getParameter(gl.COLOR_WRITEMASK),
+    capabilities: PROBE_DISABLED_CAPABILITIES.map((name) =>
+      gl.isEnabled(gl[name])
+    ),
+    pixelStore: Object.keys(PROBE_PIXEL_STORE).map((name) =>
+      gl.getParameter(gl[name])
+    ),
+  };
 
   try {
-    const actual = readProbeValues(
-      gl,
-      definition,
-      definition.extension ? extension : null,
-      linear,
-      samples,
-      readbackScale
+    PROBE_DISABLED_CAPABILITIES.forEach((name) => gl.disable(gl[name]));
+    Object.entries(PROBE_PIXEL_STORE).forEach(([name, value]) =>
+      gl.pixelStorei(gl[name], Number(value))
     );
+    gl.bindSampler(0, null);
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+    gl.bindBuffer(gl.PIXEL_UNPACK_BUFFER, null);
+    gl.colorMask(true, true, true, true);
 
-    return {
-      ...base,
-      available: true,
-      ...evaluateProbeSamples(samples, actual),
-    };
-  } catch {
-    return {
-      ...base,
-      available: true,
-      passed: false,
-      maxError: Infinity,
-      failedSamples: samples.length,
-      sampleCount: samples.length,
-    };
+    return run();
+  } finally {
+    if (!gl.isContextLost()) {
+      gl.useProgram(saved.program);
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, saved.drawFramebuffer);
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, saved.readFramebuffer);
+      gl.bindRenderbuffer(gl.RENDERBUFFER, saved.renderbuffer);
+      gl.bindVertexArray(saved.vertexArray);
+      gl.viewport(
+        saved.viewport[0],
+        saved.viewport[1],
+        saved.viewport[2],
+        saved.viewport[3]
+      );
+      gl.bindTexture(gl.TEXTURE_3D, saved.texture3D);
+      gl.bindSampler(0, saved.sampler);
+      gl.activeTexture(unit);
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, saved.packBuffer);
+      gl.bindBuffer(gl.PIXEL_UNPACK_BUFFER, saved.unpackBuffer);
+      gl.clearColor(
+        saved.clearColor[0],
+        saved.clearColor[1],
+        saved.clearColor[2],
+        saved.clearColor[3]
+      );
+      gl.colorMask(
+        saved.colorMask[0],
+        saved.colorMask[1],
+        saved.colorMask[2],
+        saved.colorMask[3]
+      );
+      PROBE_DISABLED_CAPABILITIES.forEach((name, index) =>
+        saved.capabilities[index] ? gl.enable(gl[name]) : gl.disable(gl[name])
+      );
+      Object.keys(PROBE_PIXEL_STORE).forEach((name, index) =>
+        gl.pixelStorei(gl[name], Number(saved.pixelStore[index]))
+      );
+    }
   }
 }
 
 /**
- * Probes the texture formats of the image and volume paths through a real
- * draw and readback, and compares the values that come back with the values
- * that went in: R16_SNORM and R16 (norm16), R32F (float) and R16F (half
- * float), each with nearest and linear filtering. One context and one program
- * serve all eight probes; the context is released at the end.
- *
- * Returns `null` when the probes could not run (no WebGL2 context, a shader
- * that does not compile, or a context lost during the probes).
- */
-export function probeTextureFormats(): TextureProbeReport | null {
-  const gl = createProbeContext();
-
-  if (!gl) {
-    return null;
-  }
-
-  const probes: TextureProbeResult[] = [];
-
-  PROBE_DEFINITIONS.forEach((definition) => {
-    probes.push(runProbe(gl, definition, false));
-    probes.push(runProbe(gl, definition, true));
-  });
-
-  const contextLost = gl.isContextLost();
-  const webglLoseContext = gl.getExtension('WEBGL_lose_context');
-
-  webglLoseContext?.loseContext();
-
-  if (contextLost) {
-    return null;
-  }
-
-  return { formats: getFormatSupportFromProbes(probes), probes };
-}
-
-/**
- * Probes each texture format through a real draw + readback (see
- * {@link probeTextureFormats}). Returns `null` when the probes could not run
- * at all, so callers can tell "probing failed this run" apart from "the GPU
- * genuinely does not support these formats" and avoid persisting the former.
+ * Probes each texture format through a real draw + readback. Returns `null`
+ * when the probes could not run at all (probe context creation failed — e.g.
+ * the browser's live-context limit was hit — or the context was lost
+ * mid-probe), so callers can tell "probing failed this run" apart from "the
+ * GPU genuinely does not support these formats" and avoid persisting the
+ * former.
  */
 export function getSupportedTextureFormats(): TextureFormatSupport | null {
-  return probeTextureFormats()?.formats ?? null;
+  const probe = TextureProbe.create();
+
+  if (!probe) {
+    return null;
+  }
+
+  try {
+    const formats = formatsOf(probe);
+
+    return probe.isContextLost() ? null : formats;
+  } finally {
+    probe.dispose();
+  }
 }

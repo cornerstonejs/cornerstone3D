@@ -6,6 +6,7 @@ function mockFakeActor() {
   return {
     getClassName: () => 'vtkImageSlice',
     getMapper: () => ({
+      set: jest.fn(),
       modified: jest.fn(),
       setScalarTexture: jest.fn(),
       getInputData: () => undefined,
@@ -26,20 +27,18 @@ jest.mock('../src/RenderingEngine/helpers/createVolumeActor', () => ({
   default: jest.fn(async () => mockFakeActor()),
   createVolumeActorOfVolume: jest.fn(async () => mockFakeActor()),
 }));
-jest.mock(
-  '../src/RenderingEngine/GenericViewport/setVtkCameraClippingRange',
-  () => ({
-    __esModule: true,
-    default: jest.fn(),
-  })
-);
+jest.mock('../src/RenderingEngine/Viewports/setVtkCameraClippingRange', () => ({
+  __esModule: true,
+  default: jest.fn(),
+}));
 
 import { Events, ImageQualityStatus } from '../src/enums';
 import eventTarget from '../src/eventTarget';
-import { VtkVolumeSliceRenderPath } from '../src/RenderingEngine/GenericViewport/Planar/VtkVolumeSliceRenderPath';
-import { VtkVolume3DRenderPath } from '../src/RenderingEngine/GenericViewport/Volume3D/VtkVolume3DRenderPath';
+import { VtkGpuVolumeSliceRenderPath } from '../src/RenderingEngine/Viewports/Planar/VtkGpuVolumeSliceRenderPath';
+import { VtkVolume3DRenderPath } from '../src/RenderingEngine/Viewports/Volume3D/VtkVolume3DRenderPath';
 import { shownStateOf } from '../src/RenderingEngine/helpers/fidelityIndicator/fidelityIndicatorState';
 import { fidelityLinesFromBindings } from '../src/RenderingEngine/helpers/fidelityIndicator/collectFidelityLines';
+import { PLANAR_LOADING_UPDATE_MS } from '../src/RenderingEngine/Viewports/Planar/planarLoadingUpdates';
 
 const fullGrid = {
   origin: [0, 0, 0],
@@ -142,7 +141,7 @@ function shownState(rendering) {
 }
 
 describe.each([
-  ['the slice render path', VtkVolumeSliceRenderPath, 'slice-volume'],
+  ['the slice render path', VtkGpuVolumeSliceRenderPath, 'slice-volume'],
   ['the 3D render path', VtkVolume3DRenderPath, '3d-volume'],
 ])('%s and a streaming volume', (_name, RenderPath, volumeId) => {
   async function mount(options = {}) {
@@ -197,6 +196,9 @@ describe.each([
       missing: 100,
     };
     sendVolumeEvent(Events.IMAGE_VOLUME_MODIFIED, volumeId);
+    await new Promise((resolve) =>
+      setTimeout(resolve, 2 * PLANAR_LOADING_UPDATE_MS + 50)
+    );
     expect(ctx.display.requestRender).toHaveBeenCalled();
     expect(shownState(rendering)).toBe('loading');
 
@@ -279,6 +281,12 @@ describe.each([
     const { rendering } = attachment;
 
     expect(rendering.excludeFromFidelity).toBe(true);
+    if (RenderPath === VtkGpuVolumeSliceRenderPath) {
+      expect(rendering.mapper.set).toHaveBeenCalledWith(
+        { isSegmentationOverlay: true },
+        true
+      );
+    }
     volume.getGridQuality.mockClear();
     sendVolumeEvent(Events.IMAGE_VOLUME_MODIFIED, volumeId);
     rendering.refreshFidelity();

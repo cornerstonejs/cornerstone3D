@@ -130,10 +130,19 @@ function canChangeOrientation(viewport: Types.IViewport): boolean {
 class OrientationControllerTool extends BaseTool {
   static toolName = 'OrientationControllerTool';
 
+  /**
+   * The time in milliseconds from when the tool is enabled, or a viewport is
+   * added to its tool group, to when the tool adds the controller to the
+   * viewport. A check that the viewport shows no controller must wait longer
+   * than this time.
+   */
+  static ADD_MARKER_DELAY_MS = ADD_MARKER_DELAY_MS;
+
   private widget = new vtkOrientationControllerWidget();
   private resizeObservers = new Map<string, ResizeObserver>();
   private cameraHandlers = new Map<string, (evt: CustomEvent) => void>();
   private animationFrameHandles = new Map<string, number>();
+  private markerTimeouts = new Set<ReturnType<typeof setTimeout>>();
   private animationTokens = new Map<string, number>();
 
   constructor(
@@ -145,6 +154,7 @@ class OrientationControllerTool extends BaseTool {
         opacity: 1.0,
         size: 0.04,
         position: 'bottom-right',
+        margin: 8,
         colorScheme: 'rgy',
         letterColorScheme: 'mixed',
         showEdgeFaces: true,
@@ -170,6 +180,7 @@ class OrientationControllerTool extends BaseTool {
     return {
       position: this.configuration.position || 'bottom-right',
       size: this.configuration.size || 0.04,
+      margin: this.configuration.margin ?? 8,
     };
   }
 
@@ -211,6 +222,17 @@ class OrientationControllerTool extends BaseTool {
       LETTER_COLOR_SCHEMES[letterColorScheme] ??
       LETTER_COLOR_SCHEMES[DEFAULT_LETTER_COLOR_SCHEME]
     );
+  }
+
+  /**
+   * Returns true when the viewport shows the orientation controller of this
+   * tool. Returns false before the delay of `ADD_MARKER_DELAY_MS` ends, and
+   * after the tool removes the controller.
+   *
+   * @param viewportId - The id of the viewport.
+   */
+  hasOrientationMarker(viewportId: string): boolean {
+    return !!this.widget.getActors(viewportId);
   }
 
   onSetToolEnabled(): void {
@@ -266,10 +288,37 @@ class OrientationControllerTool extends BaseTool {
       return;
     }
 
-    setTimeout(() => {
+    this.scheduleMarker(viewportId, renderingEngineId);
+  };
+
+  /**
+   * Adds the marker of a viewport after `ADD_MARKER_DELAY_MS`. `removeMarkers`
+   * cancels the markers that wait, so a tool that is disabled, or whose tool
+   * group is destroyed, before the delay ends adds no marker, which would keep
+   * its listeners on the element.
+   */
+  private scheduleMarker(viewportId: string, renderingEngineId: string): void {
+    const timeout = setTimeout(() => {
+      this.markerTimeouts.delete(timeout);
+      // The group may have lost the viewport or replaced the tool during
+      // the delay. Only a scheduled marker depends on that membership.
+      const toolGroup = getToolGroup(this.toolGroupId);
+      if (
+        this.mode === ToolsEnums.ToolModes.Disabled ||
+        toolGroup?.getToolInstance(this.getToolName()) !== this ||
+        !toolGroup.viewportsInfo.some(
+          (info) =>
+            info.viewportId === viewportId &&
+            info.renderingEngineId === renderingEngineId
+        )
+      ) {
+        return;
+      }
       this.addMarkerToViewport(viewportId, renderingEngineId);
     }, ADD_MARKER_DELAY_MS);
-  };
+
+    this.markerTimeouts.add(timeout);
+  }
 
   private onViewportRemoved = (evt: CustomEvent): void => {
     const { viewportId, renderingEngineId, toolGroupId } = evt.detail;
@@ -344,6 +393,8 @@ class OrientationControllerTool extends BaseTool {
     });
 
     this.widget.cleanup();
+    this.markerTimeouts.forEach((timeout) => clearTimeout(timeout));
+    this.markerTimeouts.clear();
     this.resizeObservers.forEach((observer) => observer.disconnect());
     this.resizeObservers.clear();
     this.cameraHandlers.clear();
@@ -377,9 +428,7 @@ class OrientationControllerTool extends BaseTool {
         return;
       }
 
-      setTimeout(() => {
-        this.addMarkerToViewport(viewportId, renderingEngineId);
-      }, ADD_MARKER_DELAY_MS);
+      this.scheduleMarker(viewportId, renderingEngineId);
     });
   };
 
@@ -424,9 +473,6 @@ class OrientationControllerTool extends BaseTool {
     const { viewport } = enabledElement;
 
     if (!canChangeOrientation(viewport as Types.IViewport)) {
-      cs3dLogger.warn(
-        'OrientationControllerTool: Viewport does not support orientation changes'
-      );
       return;
     }
 

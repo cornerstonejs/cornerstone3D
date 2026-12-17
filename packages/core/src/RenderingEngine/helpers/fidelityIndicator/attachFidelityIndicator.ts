@@ -104,7 +104,7 @@ export function attachFidelityIndicator(viewport: IViewport): () => void {
  * the product indicator is not disabled. Uses {@link attachFidelityIndicator},
  * which stores cleanup for {@link detachFidelityIndicator}.
  *
- * A generic family that can show degradable data reports fidelity before it
+ * A viewport family that can show degradable data reports fidelity before it
  * mounts data; the indicator stays `hidden` until it draws such data.
  */
 export function maybeAttachFidelityIndicator(viewport: IViewport): void {
@@ -133,7 +133,7 @@ export function detachFidelityIndicator(viewport: IViewport): void {
 
 /**
  * Whether a viewport can report fidelity (GENVIEW-FIDELITY-8). Declared on
- * `IViewportFidelity`; `Viewport` and `GenericViewport` both implement it.
+ * `IViewportFidelity`; `Viewport` and `BaseViewport` both implement it.
  */
 export function canReportFidelity(viewport: IViewport): boolean {
   return viewport.canReportFidelity() === true;
@@ -272,6 +272,17 @@ function overlayHostOf(element: HTMLDivElement): {
   };
 }
 
+function isolatePointerEvents(root: HTMLElement) {
+  // Keep the label from taking focus away from the application's shortcuts.
+  root.addEventListener('mousedown', (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+  });
+  for (const type of ['pointerdown', 'wheel']) {
+    root.addEventListener(type, (event) => event.stopPropagation());
+  }
+}
+
 function createProductIndicator(
   host: HTMLElement,
   readLines: () => FidelityLine[]
@@ -299,9 +310,7 @@ function createProductIndicator(
   let lastText: string | undefined;
   let lastState: string | undefined;
 
-  for (const type of ['mousedown', 'pointerdown', 'wheel']) {
-    root.addEventListener(type, (event) => event.stopPropagation());
-  }
+  isolatePointerEvents(root);
 
   // The hover text is built only while it shows.
   root.addEventListener('mouseenter', () => {
@@ -524,9 +533,7 @@ function createTextBadge(host: HTMLElement): FidelityView {
   let lastLines: FidelityLine[] = [];
   let lastPillsKey = '';
 
-  for (const type of ['mousedown', 'pointerdown', 'wheel']) {
-    root.addEventListener(type, (event) => event.stopPropagation());
-  }
+  isolatePointerEvents(root);
 
   root.addEventListener('mouseenter', () => {
     hovered = true;

@@ -2,32 +2,32 @@ import { describe, it, expect, jest, beforeAll, afterAll } from '@jest/globals';
 import { InterpolationType } from '../src/enums';
 import * as metaData from '../src/metaData';
 import VoxelManager from '../src/utilities/VoxelManager';
-import { applyPlanarImagePresentation } from '../src/RenderingEngine/helpers/planarImageRendering';
-import { PlanarSampledSliceActor } from '../src/RenderingEngine/GenericViewport/Planar/planarSampledSliceActor';
+import { applyPlanarImageAppearance } from '../src/RenderingEngine/helpers/planarImageRendering';
+import { PlanarCpuSliceActor } from '../src/RenderingEngine/Viewports/Planar/planarCpuSliceActor';
 import {
-  PlanarSampledSliceCanvas,
+  PlanarCpuSliceCanvas,
   colourChannels,
   colourSlice,
   colourWholeNumbers,
   getColourTables,
-} from '../src/RenderingEngine/GenericViewport/Planar/planarSampledSliceCanvas';
-import { PlanarSliceSampler } from '../src/RenderingEngine/GenericViewport/Planar/planarSampledSlice';
+} from '../src/RenderingEngine/Viewports/Planar/planarCpuSliceCanvas';
+import { PlanarSliceSampler } from '../src/RenderingEngine/Viewports/Planar/planarCpuSlice';
 import {
-  CpuImageSliceRenderPath,
+  CanvasFrameRenderPath,
   createImageSliceVolume,
-} from '../src/RenderingEngine/GenericViewport/Planar/CpuImageSliceRenderPath';
+} from '../src/RenderingEngine/Viewports/Planar/CanvasFrameRenderPath';
 
 /**
  * The colour tables that the CPU draw step reads for a presentation, applied
  * as the image path (`image`) or the volume path (`volume`) applies it.
  */
-function tablesFor(presentation, kind = 'image', previous) {
-  const actor = new PlanarSampledSliceActor();
+function tablesFor(appearance, kind = 'image', previous) {
+  const actor = new PlanarCpuSliceActor();
 
   if (kind === 'image') {
-    applyPlanarImagePresentation({ actor: actor.actor, props: presentation });
+    applyPlanarImageAppearance({ actor: actor.actor, props: appearance });
   } else {
-    actor.applyPresentation(presentation, undefined);
+    actor.applyAppearance(appearance, undefined);
   }
 
   return getColourTables(actor, previous);
@@ -72,9 +72,9 @@ describe('colourWholeNumbers', () => {
   ];
 
   arrays.forEach(([arrayName, ArrayType, lowest, highest]) => {
-    Object.entries(PRESENTATIONS).forEach(([lookName, presentation]) => {
+    Object.entries(PRESENTATIONS).forEach(([lookName, appearance]) => {
       it(`gives the pixels of colourSlice: ${arrayName}, ${lookName}`, () => {
-        const tables = tablesFor(presentation);
+        const tables = tablesFor(appearance);
         const pixelData = wholeValues(ArrayType, lowest, highest, 6000);
         const pixels = new Uint32Array(pixelData.length);
 
@@ -137,9 +137,9 @@ describe('colourWholeNumbers', () => {
     pixelData[5] = 400;
 
     const volume = createImageSliceVolume(createImage('lying-range'));
-    const canvas = new PlanarSampledSliceCanvas(volume, 4, 4, 'image');
+    const canvas = new PlanarCpuSliceCanvas(volume, 'image');
     const target = document.createElement('canvas');
-    const presentation = PRESENTATIONS['wide window'];
+    const appearance = PRESENTATIONS['wide window'];
 
     target.width = 4;
     target.height = 4;
@@ -173,7 +173,7 @@ describe('colourWholeNumbers', () => {
         viewPlaneNormal: [0, 0, -1],
         viewUp: [0, -1, 0],
       },
-      presentation,
+      appearance,
       invalidated: true,
     });
 
@@ -182,12 +182,12 @@ describe('colourWholeNumbers', () => {
     );
 
     putImageData.mockRestore();
-    expect(drawn).toEqual(colouredBySlice(pixelData, tablesFor(presentation)));
+    expect(drawn).toEqual(colouredBySlice(pixelData, tablesFor(appearance)));
   });
 });
 
 describe('colourChannels', () => {
-  const presentation = { voiRange: { lower: 50, upper: 200 }, opacity: 0.5 };
+  const appearance = { voiRange: { lower: 50, upper: 200 }, opacity: 0.5 };
   const rgb = [
     [0, 60, 255],
     [120, 199, 51],
@@ -214,7 +214,7 @@ describe('colourChannels', () => {
   };
 
   it('colours each channel of an RGB slice through the colour table', () => {
-    const tables = tablesFor(presentation);
+    const tables = tablesFor(appearance);
     const pixels = new Uint32Array(rgb.length);
 
     colourChannels(Uint8Array.from(rgb.flat()), pixels, tables, 3);
@@ -223,7 +223,7 @@ describe('colourChannels', () => {
   });
 
   it('leaves the fourth channel of an RGBA slice out', () => {
-    const tables = tablesFor(presentation);
+    const tables = tablesFor(appearance);
     const pixels = new Uint32Array(rgb.length);
 
     colourChannels(
@@ -280,12 +280,12 @@ describe('colour tables kept across a window change', () => {
     ],
     [
       'volume',
-      'colormap with an opacity array',
+      'colormap with an opacity mapping',
       {
         voiRange: { lower: 0, upper: 1000 },
         colormap: {
           name: 'hsv',
-          opacity: [
+          opacityMapping: [
             { value: 0, opacity: 0 },
             { value: 0.5, opacity: 0.6 },
             { value: 1, opacity: 0.8 },
@@ -296,7 +296,7 @@ describe('colour tables kept across a window change', () => {
         voiRange: { lower: -200, upper: 50 },
         colormap: {
           name: 'hsv',
-          opacity: [
+          opacityMapping: [
             { value: 0, opacity: 0 },
             { value: 0.5, opacity: 0.6 },
             { value: 1, opacity: 0.8 },
@@ -503,9 +503,9 @@ describe('the image as a volume of one slice', () => {
   );
 });
 
-describe('CpuImageSliceRenderPath on the canvas', () => {
+describe('CanvasFrameRenderPath on the canvas', () => {
   /** Mounts an image on the CPU image path of a canvas with a background. */
-  async function mountImage(presentation) {
+  async function mountImage(appearance) {
     const canvas = document.createElement('canvas');
 
     canvas.width = 12;
@@ -534,7 +534,7 @@ describe('CpuImageSliceRenderPath on the canvas', () => {
       viewport: {
         element: document.createElement('div'),
         getViewState: jest.fn(() => undefined),
-        isCurrentDataId: jest.fn(() => true),
+        isCurrentDisplaySetId: jest.fn(() => true),
         invalidateResolvedView: jest.fn(),
         getOverlayActors: jest.fn(() => []),
       },
@@ -560,7 +560,7 @@ describe('CpuImageSliceRenderPath on the canvas', () => {
         getBackground: () => [0.2, 0.1, 0.3],
       },
     };
-    const attachment = await new CpuImageSliceRenderPath().addData(
+    const attachment = await new CanvasFrameRenderPath().addData(
       ctx,
       {
         id: 'image-data',
@@ -572,13 +572,13 @@ describe('CpuImageSliceRenderPath on the canvas', () => {
       { role: 'source' }
     );
 
-    attachment.updateDataPresentation(presentation);
+    attachment.updateAppearance(appearance);
 
     return { attachment, context, fills };
   }
 
   it('clears to the background of the viewport and draws the image over it', async () => {
-    const draw = jest.spyOn(PlanarSampledSliceCanvas.prototype, 'draw');
+    const draw = jest.spyOn(PlanarCpuSliceCanvas.prototype, 'draw');
     const { attachment, context, fills } = await mountImage({});
 
     context.fillStyle = 'rgb(51, 26, 77)';
@@ -594,7 +594,7 @@ describe('CpuImageSliceRenderPath on the canvas', () => {
   });
 
   it('shows only the background for a layer that is not visible', async () => {
-    const draw = jest.spyOn(PlanarSampledSliceCanvas.prototype, 'draw');
+    const draw = jest.spyOn(PlanarCpuSliceCanvas.prototype, 'draw');
     const { attachment, context, fills } = await mountImage({
       visible: false,
     });

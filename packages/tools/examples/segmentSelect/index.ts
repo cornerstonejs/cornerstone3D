@@ -3,7 +3,6 @@ import {
   Enums,
   RenderingEngine,
   imageLoader,
-  utilities,
   viewportProjection,
 } from '@cornerstonejs/core';
 import * as cornerstone from '@cornerstonejs/core';
@@ -48,8 +47,8 @@ const volumeDisplaySetId = 'segmentSelect:volume';
 
 // ======== Set up page ======== //
 setTitleAndDescription(
-  'Segment Select Tool in Both Stack and Volume Viewport',
-  'Here, we demonstrate how you can use the Segment Select Tool in both stack and volume viewports to hover and select the active segment based on the mouse position. It works after some deliberate delay. In the first row, you can use the brushes to select the active segment on the labelmap data. And for the second row viewports, you can use annotation tools and contour segmentation to select the active segment on the volume data.'
+  'Select a segment',
+  'Hold the pointer over a visible segment to select it. Use the top row for labelmaps and the bottom row for contours.'
 );
 
 const size = '512px';
@@ -214,19 +213,15 @@ async function run() {
   _handleVolumeViewports(volumeImageIds, renderingEngine);
 
   // set the fillAlpha for the labelmap to 0
-  segmentation.config.style.setStyle(
-    {
-      type: csToolsEnums.SegmentationRepresentations.Labelmap,
-    },
+  cornerstoneTools.segmentation.setDefaultStyle(
+    csToolsEnums.SegmentationRepresentations.Labelmap,
     {
       fillAlpha: 0.05,
       activeSegmentOutlineWidthDelta: 3,
     }
   );
-  segmentation.config.style.setStyle(
-    {
-      type: csToolsEnums.SegmentationRepresentations.Contour,
-    },
+  cornerstoneTools.segmentation.setDefaultStyle(
+    csToolsEnums.SegmentationRepresentations.Contour,
     {
       fillAlpha: 0,
       activeSegmentOutlineWidthDelta: 3,
@@ -248,8 +243,7 @@ async function _handleVolumeViewports(volumeImageIds, renderingEngine) {
   await volume.load();
 
   // Set volumes on the viewports
-  utilities.genericViewportDisplaySetMetadataProvider.add(volumeDisplaySetId, {
-    kind: 'planar',
+  cornerstone.displaySetRegistry.add(volumeDisplaySetId, {
     imageIds: volumeImageIds,
     volumeId,
   });
@@ -258,8 +252,10 @@ async function _handleVolumeViewports(volumeImageIds, renderingEngine) {
     [viewportId2, viewportId4].map(async (viewportId) => {
       const viewport: PlanarViewport = renderingEngine.getViewport(viewportId);
 
-      await viewport.setDisplaySets({ displaySetId: volumeDisplaySetId });
-      viewport.setDisplaySetPresentation(volumeDisplaySetId, ctPresentation());
+      await viewport.setDisplaySets({
+        displaySetId: volumeDisplaySetId,
+      });
+      viewport.setDisplaySetAppearance(volumeDisplaySetId, ctPresentation());
     })
   );
 
@@ -277,6 +273,7 @@ async function _handleVolumeViewports(volumeImageIds, renderingEngine) {
   segmentation.addSegmentations([
     {
       segmentationId: volumeSegLabelmapId,
+      collectionId: volumeSegLabelmapId,
       representation: {
         // The type of segmentation
         type: csToolsEnums.SegmentationRepresentations.Labelmap,
@@ -289,30 +286,29 @@ async function _handleVolumeViewports(volumeImageIds, renderingEngine) {
     },
   ]);
 
-  // Add the segmentation representation to the viewport
-  segmentation.addSegmentationRepresentations(viewportId2, [
-    {
-      segmentationId: volumeSegLabelmapId,
-      type: csToolsEnums.SegmentationRepresentations.Labelmap,
-    },
-  ]);
+  cornerstoneTools.context
+    .forViewport(renderingEngine.getViewport(viewportId2))
+    .configure({
+      collections: { [volumeSegLabelmapId]: 'edit' },
+      activeSegmentationId: volumeSegLabelmapId,
+    });
 
   segmentation.addSegmentations([
     {
       segmentationId: volumeSegContourId,
+      collectionId: volumeSegContourId,
       representation: {
         type: csToolsEnums.SegmentationRepresentations.Contour,
       },
     },
   ]);
 
-  // Add the segmentation representation to the viewport
-  await segmentation.addSegmentationRepresentations(viewportId4, [
-    {
-      segmentationId: volumeSegContourId,
-      type: csToolsEnums.SegmentationRepresentations.Contour,
-    },
-  ]);
+  cornerstoneTools.context
+    .forViewport(renderingEngine.getViewport(viewportId4))
+    .configure({
+      collections: { [volumeSegContourId]: 'edit' },
+      activeSegmentationId: volumeSegContourId,
+    });
 
   addMockContourSegmentation({
     segmentationId: volumeSegContourId,
@@ -342,14 +338,18 @@ async function _handleStackViewports(stackImageIds: string[]) {
 
   const segmentationImageIds = segImages.map((it) => it.imageId);
 
-  utilities.genericViewportDisplaySetMetadataProvider.add(stackDisplaySetId, {
-    kind: 'planar',
+  cornerstone.displaySetRegistry.add(stackDisplaySetId, {
     imageIds: imageIdsArray,
-    initialImageIdIndex: 0,
   });
 
-  await viewport1.setDisplaySets({ displaySetId: stackDisplaySetId });
-  await viewport3.setDisplaySets({ displaySetId: stackDisplaySetId });
+  await viewport1.setDisplaySets({
+    displaySetId: stackDisplaySetId,
+    options: { initialImageIdIndex: 0 },
+  });
+  await viewport3.setDisplaySets({
+    displaySetId: stackDisplaySetId,
+    options: { initialImageIdIndex: 0 },
+  });
 
   fillStackSegmentationWithMockData({
     imageIds: imageIdsArray,
@@ -360,6 +360,7 @@ async function _handleStackViewports(stackImageIds: string[]) {
   segmentation.addSegmentations([
     {
       segmentationId: stackSegLabelmapId,
+      collectionId: stackSegLabelmapId,
       representation: {
         type: csToolsEnums.SegmentationRepresentations.Labelmap,
         data: {
@@ -369,30 +370,29 @@ async function _handleStackViewports(stackImageIds: string[]) {
     },
   ]);
 
-  // Add the segmentation representation to the viewport
-  await segmentation.addSegmentationRepresentations(viewportId1, [
-    {
-      segmentationId: stackSegLabelmapId,
-      type: csToolsEnums.SegmentationRepresentations.Labelmap,
-    },
-  ]);
+  cornerstoneTools.context
+    .forViewport(renderingEngine.getViewport(viewportId1))
+    .configure({
+      collections: { [stackSegLabelmapId]: 'edit' },
+      activeSegmentationId: stackSegLabelmapId,
+    });
 
   segmentation.addSegmentations([
     {
       segmentationId: stackSegContourId,
+      collectionId: stackSegContourId,
       representation: {
         type: csToolsEnums.SegmentationRepresentations.Contour,
       },
     },
   ]);
 
-  // Add the segmentation representation to the viewport
-  await segmentation.addSegmentationRepresentations(viewportId3, [
-    {
-      segmentationId: stackSegContourId,
-      type: csToolsEnums.SegmentationRepresentations.Contour,
-    },
-  ]);
+  cornerstoneTools.context
+    .forViewport(renderingEngine.getViewport(viewportId3))
+    .configure({
+      collections: { [stackSegContourId]: 'edit' },
+      activeSegmentationId: stackSegContourId,
+    });
 
   addMockContourSegmentation({
     segmentationId: stackSegContourId,
@@ -413,7 +413,7 @@ async function _handleStackViewports(stackImageIds: string[]) {
 
   setTimeout(() => {
     [viewport1, viewport3].forEach((viewport) => {
-      const viewState = viewportProjection.withPresentation(viewport, {
+      const viewState = viewportProjection.withFraming(viewport, {
         zoom: 5,
       });
 

@@ -1,3 +1,8 @@
+import { getPlanarCrop, insideCrop } from '../Viewports/Planar/planarCrop';
+import { canDrawLayer, isCanvasContextLost } from '../helpers/canvasRecovery';
+import { createCanvas } from '../helpers/getOrCreateCanvas';
+import type { PlanarSliceCanvasTransform } from '../Viewports/Planar/planarCpuSliceCanvas';
+import { createSmoothLabelSampler } from './sampleSmoothLabel';
 import type { CanvasLabelOutline } from './CanvasProperties';
 
 /** A rectangle of canvas pixels. */
@@ -50,10 +55,14 @@ export type CanvasLabelmapSource = {
   outlineAtImageEdges: boolean;
 };
 
-/** The labelmap layers drawn on one canvas in the render pass on screen. */
+type TranslucentLayer = Pick<CanvasLabelmapLayer, 'bounds' | 'imageData'> &
+  ({ kind: 'image' } | { kind: 'mask'; canvas: CanvasLabelmapLayer['canvas'] });
+
+/** The translucent images and labelmaps drawn on one canvas in this pass. */
 type CanvasLabelmapComposition = {
   layerCount: number;
-  firstLayer?: CanvasLabelmapLayer;
+  image?: TranslucentImage;
+  firstLayer?: TranslucentLayer;
   firstAlpha: number;
   /**
    * Five numbers per canvas pixel over the layers so far: the sums of red,
@@ -62,6 +71,14 @@ type CanvasLabelmapComposition = {
    */
   sums?: Float32Array;
   sumsReady: boolean;
+};
+
+/** The image immediately below the masks, before it was blended into the view. */
+type TranslucentImage = {
+  canvas: HTMLCanvasElement;
+  pixels: ImageData;
+  transform: PlanarSliceCanvasTransform;
+  nearest: boolean;
 };
 
 /** The pixels whose outline is checked beyond the canvas: at most 255. */
@@ -106,6 +123,7 @@ export function resetCanvasLabelmapComposition(canvas: object): void {
   }
 
   composition.layerCount = 0;
+  composition.image = undefined;
   composition.firstLayer = undefined;
   composition.sumsReady = false;
 }
@@ -156,13 +174,23 @@ function ensureScratch(length: number, withDistances: boolean): void {
 }
 
 function createLayer(width: number, height: number): CanvasLabelmapLayer {
-  return {
+  const layer: CanvasLabelmapLayer = {
     imageData: new ImageData(width, height),
     canvas:
       typeof OffscreenCanvas === 'undefined'
         ? Object.assign(document.createElement('canvas'), { width, height })
         : new OffscreenCanvas(width, height),
   };
+  // The cached bytes remain valid even when the backing canvas is cleared.
+  layer.canvas.addEventListener('contextrestored', () => {
+    if (layer.bounds) {
+      const { x, y, width, height } = layer.bounds;
+      layer.canvas
+        .getContext('2d')
+        .putImageData(layer.imageData, 0, 0, x, y, width, height);
+    }
+  });
+  return layer;
 }
 
 /**
@@ -241,6 +269,173 @@ function getImageCanvasBounds(
   return x1 > x0 && y1 > y0 ? [x0, x1, y0, y1] : undefined;
 }
 
+type SampleAxis = {
+  offset: number;
+  numerator: number;
+  denominator: number;
+};
+
+/**
+ * Centering an image on the canvas can leave a rounding error in its
+ * span (411.00000000000006px) or its origin (51.000000000000014px).
+ * For an integer span starting at a pixel edge or center, recover that
+ * geometry once per axis. Leave fractional and oblique views unchanged.
+ */
+function sampleAxis(
+  offset: number,
+  inverse: number,
+  size: number,
+  scale?: number
+): SampleAxis {
+  if (scale !== undefined) {
+    const span = scale * size;
+    const pixels = Math.round(span);
+    const origin = Math.round(offset * 2) / 2;
+    const tolerance = Number.EPSILON * Math.abs(span);
+    if (
+      pixels !== 0 &&
+      Math.abs(span - pixels) <= tolerance &&
+      Math.abs(offset - origin) <= tolerance
+    ) {
+      return { offset: origin, numerator: size, denominator: pixels };
+    }
+    // Also divide last on a partial row. With 161 px over 64 mm,
+    // 20.125 / 2.515625 is 8, but multiplying by the reciprocal falls
+    // just below 8 and selects the preceding label.
+    return { offset, numerator: 1, denominator: scale };
+  }
+  return { offset, numerator: inverse, denominator: 1 };
+}
+
+// Divide last. (404.5 * 64) / 809 is 32, but 404.5 * (64 / 809) rounds
+// down. Adding a bias per pixel would change smooth-edge weights.
+function sampleCoordinate(axis: SampleAxis, distance: number): number {
+  return (axis.numerator * distance) / axis.denominator;
+}
+
+// Match cs3dLabel in vtkStreamingOpenGLImageMapper. An exact label boundary
+// can fall just short in device coordinates at fractional pixel ratios.
+// Keep the original coverage and the unrounded weights of smooth edges.
+function labelIndex(position: number, size: number): number {
+  if (position < 0 || position >= size) return Math.floor(position);
+  const tolerance = Math.max(1e-5, size * 1.1920929e-7);
+  return Math.min(size - 1, Math.floor(position + tolerance));
+}
+
+/**
+ * For axis-aligned images each column has one source coordinate for every
+ * row. A quarter turn exchanges the axes and their strides. Evaluate each centre directly, as in the general path, to avoid
+ * drift at voxel boundaries on displays with a fractional pixel ratio.
+ */
+function sampleAligned(
+  source: CanvasLabelmapSource,
+  left: number,
+  top: number,
+  xAxis: SampleAxis,
+  yAxis: SampleAxis,
+  columns: number,
+  rows: number,
+  smooth: ReturnType<typeof createSmoothLabelSampler> | false | undefined,
+  swapped = false
+): boolean {
+  const { labels } = source;
+  const width = swapped ? source.height : source.width;
+  const height = swapped ? source.width : source.height;
+  const rowStride = swapped ? 1 : source.width;
+  const columnStride = swapped ? source.width : 1;
+  if (swapped && smooth) {
+    const sample = smooth;
+    smooth = (x, y) => sample(y, x);
+  }
+  const startX = left + 0.5 - xAxis.offset;
+  const firstY = sampleCoordinate(yAxis, top + 0.5 - yAxis.offset);
+  const lastY = sampleCoordinate(yAxis, top + rows - 0.5 - yAxis.offset);
+
+  if (Math.min(firstY, lastY) < 0 || Math.max(firstY, lastY) >= height) {
+    return false;
+  }
+
+  const nearest = new Int32Array(columns);
+  const adjacent = smooth ? new Int32Array(columns) : undefined;
+  const coords = smooth ? new Float64Array(columns) : undefined;
+  const edges = smooth ? new Int32Array(columns) : undefined;
+
+  for (let x = 0; x < columns; x++) {
+    const u = sampleCoordinate(xAxis, startX + x);
+    const i = smooth ? Math.floor(u) : labelIndex(u, width);
+    if (i < 0 || i >= width) {
+      return false;
+    }
+    nearest[x] = i * columnStride;
+    if (smooth) {
+      const other = u - i < 0.5 ? i - 1 : i + 1;
+      adjacent[x] = Math.max(0, Math.min(width - 1, other)) * columnStride;
+      coords[x] = u;
+    }
+  }
+
+  insideScratch.fill(1, 0, rows * columns);
+  let previous = -1;
+  let previousNext = -1;
+  let edgeCount = 0;
+  for (let y = 0; y < rows; y++) {
+    const v = sampleCoordinate(yAxis, top + y + 0.5 - yAxis.offset);
+    const j = smooth ? Math.floor(v) : labelIndex(v, height);
+    const row = j * rowStride;
+    const start = y * columns;
+
+    if (!smooth) {
+      if (previous === row) {
+        labelScratch.copyWithin(start, start - columns, start);
+      } else {
+        for (let x = 0; x < columns; x++) {
+          labelScratch[start + x] = labels[row + nearest[x]];
+        }
+        previous = row;
+      }
+      continue;
+    }
+
+    // The sampler returns the centre label if the nearest four agree.
+    // Only run the weighted reconstruction at a possible boundary.
+    const other = v - j < 0.5 ? j - 1 : j + 1;
+    const next = Math.max(0, Math.min(height - 1, other)) * rowStride;
+    // At magnification several screen rows use the same two source
+    // rows. The four labels at each column still agree or disagree,
+    // even if the nearer row changed. Only edge weights need resampling.
+    if (
+      (previous === row && previousNext === next) ||
+      (previous === next && previousNext === row)
+    ) {
+      labelScratch.copyWithin(start, start - columns, start);
+      for (let n = 0; n < edgeCount; n++) {
+        const x = edges[n];
+        labelScratch[start + x] = smooth(coords[x], v);
+      }
+      continue;
+    }
+    previous = row;
+    previousNext = next;
+    edgeCount = 0;
+    for (let x = 0; x < columns; x++) {
+      const i = nearest[x];
+      const k = adjacent[x];
+      const label = labels[row + i];
+      if (
+        label === labels[row + k] &&
+        label === labels[next + i] &&
+        label === labels[next + k]
+      ) {
+        labelScratch[start + x] = label;
+      } else {
+        edges[edgeCount++] = x;
+        labelScratch[start + x] = smooth(coords[x], v);
+      }
+    }
+  }
+  return true;
+}
+
 /**
  * Reads the label under the centre of each canvas pixel of a rectangle into
  * the label scratch, with the nearest pixel of the image, as the GPU image
@@ -256,26 +451,58 @@ function sampleLabels(
   rows: number
 ): void {
   const { labels, width, height, outlineAtImageEdges } = source;
+  const smooth =
+    source.outline.smoothEdges &&
+    createSmoothLabelSampler(labels, width, height);
   const { a, b, c, d, e, f } = transform;
   const det = a * d - b * c;
-  const ia = d / det;
+  const aligned = b === 0 && c === 0;
+  const xAxis = sampleAxis(e, d / det, width, aligned ? a : undefined);
+  const yAxis = sampleAxis(f, a / det, height, aligned ? d : undefined);
+  if (
+    aligned &&
+    sampleAligned(source, left, top, xAxis, yAxis, columns, rows, smooth)
+  ) {
+    return;
+  }
+
   const ib = -b / det;
   const ic = -c / det;
-  const id = a / det;
-
+  // Exact quarter turns have a diagonal inverse after swapping source
+  // axes. Keep the same inverse coefficients and edge decisions as below.
+  if (
+    a === 0 &&
+    d === 0 &&
+    sampleAligned(
+      source,
+      left,
+      top,
+      sampleAxis(e, ib, height, c),
+      sampleAxis(f, ic, width, b),
+      columns,
+      rows,
+      smooth,
+      true
+    )
+  )
+    return;
+  const x = left + 0.5 - xAxis.offset;
   for (let row = 0; row < rows; row++) {
-    const y = top + row + 0.5 - f;
-    const x = left + 0.5 - e;
-    let u = ia * x + ic * y;
-    let v = ib * x + id * y;
+    const y = top + row + 0.5 - yAxis.offset;
+    const rowU = ic * y;
+    const rowV = sampleCoordinate(yAxis, y);
     let index = row * columns;
 
     for (let column = 0; column < columns; column++, index++) {
-      const iu = Math.floor(u);
-      const iv = Math.floor(v);
+      // Incrementing u and v accumulates error across a scanline. On a
+      // fractional pixel ratio, a pixel center can lie on a voxel boundary.
+      const u = sampleCoordinate(xAxis, x + column) + rowU;
+      const v = ib * (x + column) + rowV;
+      const iu = smooth ? Math.floor(u) : labelIndex(u, width);
+      const iv = smooth ? Math.floor(v) : labelIndex(v, height);
 
       if (iu >= 0 && iu < width && iv >= 0 && iv < height) {
-        labelScratch[index] = labels[iv * width + iu];
+        labelScratch[index] = smooth ? smooth(u, v) : labels[iv * width + iu];
         insideScratch[index] = 1;
       } else {
         insideScratch[index] = 0;
@@ -286,9 +513,6 @@ function sampleLabels(
                 Math.min(width - 1, Math.max(0, iu))
             ];
       }
-
-      u += ia;
-      v += ib;
     }
   }
 }
@@ -394,17 +618,24 @@ export function drawCanvasLabelmapLayer(
   const columns = x1 - x0 + 2 * margin;
   const rows = y1 - y0 + 2 * margin;
 
-  ensureScratch(columns * rows, margin > 0);
+  ensureScratch(columns * rows, margin > 1);
   sampleLabels(source, transform, left, top, columns, rows);
 
-  if (margin > 0) {
+  if (margin > 1) {
     measureRowDistances(columns, rows, margin + 1);
   }
 
   let lastLabel = 0;
-  let color: ArrayLike<number> = [0, 0, 0, 0];
+  // Pack through the same clamped byte format as ImageData so rounding
+  // and channel order are unchanged on every architecture.
+  const rgba = new Uint32Array(
+    pixels.buffer,
+    pixels.byteOffset,
+    pixels.length / 4
+  );
+  const colors = new Uint32Array(2);
+  const bytes = new Uint8ClampedArray(colors.buffer);
   let thickness = 0;
-  let outlineAlpha = 0;
   let minX = canvasWidth;
   let minY = canvasHeight;
   let maxX = -1;
@@ -412,9 +643,11 @@ export function drawCanvasLabelmapLayer(
 
   for (let y = y0; y < y1; y++) {
     let index = (y - top) * columns + (x0 - left);
-    let offset = (y * canvasWidth + x0) * 4;
+    let offset = y * canvasWidth + x0;
+    let first = x1;
+    let last = -1;
 
-    for (let x = x0; x < x1; x++, index++, offset += 4) {
+    for (let x = x0; x < x1; x++, index++, offset++) {
       const label = labelScratch[index];
 
       if (!insideScratch[index] || label <= 0) {
@@ -423,40 +656,86 @@ export function drawCanvasLabelmapLayer(
 
       if (label !== lastLabel) {
         lastLabel = label;
-        color = getColor(label);
+        const color = getColor(label);
         thickness = getOutlineThickness(outline, label);
-        outlineAlpha = getOutlineAlpha(outline, label);
+        bytes[0] = bytes[4] = color[0];
+        bytes[1] = bytes[5] = color[1];
+        bytes[2] = bytes[6] = color[2];
+        bytes[3] = color[3];
+        bytes[7] = getOutlineAlpha(outline, label);
+        if (!color[3]) colors[0] = 0;
+        if (!bytes[7]) colors[1] = 0;
       }
 
       let onOutline = false;
 
-      for (
-        let step = -thickness;
-        thickness > 0 && step <= thickness && !onOutline;
-        step++
-      ) {
-        const neighbour = index + step * columns;
-
+      // One-pixel outlines only need the eight neighbours. Avoid building
+      // two full distance maps for the common case.
+      if (thickness === 1) {
+        const above = index - columns,
+          below = index + columns;
         onOutline =
-          labelScratch[neighbour] !== label ||
-          leftScratch[neighbour] <= thickness ||
-          rightScratch[neighbour] <= thickness;
+          labelScratch[index - 1] !== label ||
+          labelScratch[index + 1] !== label ||
+          labelScratch[above - 1] !== label ||
+          labelScratch[above] !== label ||
+          labelScratch[above + 1] !== label ||
+          labelScratch[below - 1] !== label ||
+          labelScratch[below] !== label ||
+          labelScratch[below + 1] !== label;
+      } else if (thickness > 1) {
+        for (let step = -thickness; step <= thickness && !onOutline; step++) {
+          const neighbour = index + step * columns;
+          onOutline =
+            labelScratch[neighbour] !== label ||
+            leftScratch[neighbour] <= thickness ||
+            rightScratch[neighbour] <= thickness;
+        }
       }
 
-      const alpha = onOutline ? outlineAlpha : color[3];
-
-      if (!alpha) {
-        continue;
+      // Inside a run only one column of neighbours is new. Once its
+      // three pixels agree, the next pixel also belongs to the fill.
+      let end = x + 1;
+      if (!onOutline && thickness <= 1) {
+        if (thickness === 1) {
+          for (
+            let n = index + 2;
+            end < x1 &&
+            insideScratch[n - 1] &&
+            labelScratch[n] === label &&
+            labelScratch[n - columns] === label &&
+            labelScratch[n + columns] === label;
+            n++
+          ) {
+            end++;
+          }
+        } else {
+          for (
+            let n = index + 1;
+            end < x1 && insideScratch[n] && labelScratch[n] === label;
+            n++
+          ) {
+            end++;
+          }
+        }
       }
-
-      pixels[offset] = color[0];
-      pixels[offset + 1] = color[1];
-      pixels[offset + 2] = color[2];
-      pixels[offset + 3] = alpha;
-      minX = Math.min(minX, x);
-      maxX = Math.max(maxX, x);
+      const value = colors[onOutline ? 1 : 0];
+      const length = end - x;
+      if (value) {
+        if (length === 1) rgba[offset] = value;
+        else rgba.fill(value, offset, offset + length);
+        if (first === x1) first = x;
+        last = end - 1;
+      }
+      x = end - 1;
+      index += length - 1;
+      offset += length - 1;
+    }
+    if (last >= 0) {
+      minX = Math.min(minX, first);
+      maxX = Math.max(maxX, last);
       minY = Math.min(minY, y);
-      maxY = Math.max(maxY, y);
+      maxY = y;
     }
   }
 
@@ -489,6 +768,87 @@ function getComposition(canvas: object): CanvasLabelmapComposition {
   }
 
   return composition;
+}
+
+/**
+ * The first translucent image can draw directly. Keep its raster for the
+ * weighted blend if another image or a labelmap follows in this pass.
+ * Return true when this function already drew the image.
+ */
+export function composeCanvasFusionImage(
+  context: CanvasRenderingContext2D,
+  image: TranslucentImage | undefined
+): boolean {
+  const { canvas } = context;
+  if (!image) {
+    resetCanvasLabelmapComposition(canvas);
+    return false;
+  }
+  const composition = getComposition(canvas);
+  if (!composition.image && !composition.layerCount) {
+    composition.image = image;
+    return false;
+  }
+  const bounds = { x: 0, y: 0, width: canvas.width, height: canvas.height };
+  const raster = fusionPixels(image, bounds, true);
+  if (!raster) return false;
+  composeTranslucentLayer(
+    context,
+    { kind: 'image', imageData: raster.pixels, bounds },
+    1
+  );
+  return true;
+}
+
+let imageScratch: HTMLCanvasElement | undefined;
+
+/** Read just the mask bounds when the coloured slice is on a different grid. */
+function fusionPixels(
+  image: TranslucentImage,
+  bounds: CanvasPixelBounds,
+  fullCanvas = false
+) {
+  const [a, b, c, d, e, f] = image.transform;
+  const { x, y, width, height } = bounds;
+  if (
+    a === 1 &&
+    d === 1 &&
+    !b &&
+    !c &&
+    !e &&
+    !f &&
+    (!fullCanvas ||
+      (width === image.pixels.width && height === image.pixels.height)) &&
+    x + width <= image.pixels.width &&
+    y + height <= image.pixels.height
+  ) {
+    return {
+      pixels: image.pixels,
+      stride: image.pixels.width,
+      start: y * image.pixels.width + x,
+    };
+  }
+
+  // Use the same interpolation and pixel placement as the image draw.
+  const scratch = (imageScratch ??= createCanvas(null, width, height));
+  if (scratch.width < width) scratch.width = width;
+  if (scratch.height < height) scratch.height = height;
+  const ctx = scratch.getContext('2d', { willReadFrequently: true });
+  if (!ctx || isCanvasContextLost(ctx)) {
+    // The image is already on the viewport. Keep drawing masks over it
+    // even if the browser cannot provide an intermediate canvas.
+    imageScratch = undefined;
+    return;
+  }
+  ctx.globalCompositeOperation = 'copy';
+  ctx.imageSmoothingEnabled = !image.nearest;
+  ctx.setTransform(a, b, c, d, e - x, f - y);
+  ctx.drawImage(image.canvas, 0, 0);
+  return {
+    pixels: ctx.getImageData(0, 0, width, height),
+    stride: width,
+    start: 0,
+  };
 }
 
 /**
@@ -560,7 +920,16 @@ export function composeCanvasLabelmapLayer(
   layer: CanvasLabelmapLayer,
   alpha: number
 ): void {
+  composeTranslucentLayer(context, { kind: 'mask', ...layer }, alpha);
+}
+
+function composeTranslucentLayer(
+  context: CanvasRenderingContext2D,
+  layer: TranslucentLayer,
+  alpha: number
+): void {
   const { bounds } = layer;
+  const isMask = layer.kind === 'mask';
 
   if (!bounds || !(alpha > 0)) {
     return;
@@ -578,7 +947,19 @@ export function composeCanvasLabelmapLayer(
     resetCanvasLabelmapComposition(canvas);
   }
 
-  if (composition.layerCount === 0) {
+  const crop = getPlanarCrop(canvas);
+  // A disjoint crop clips images and masks to opposite sides of the box.
+  if (crop && isMask && composition.firstLayer?.kind === 'image') {
+    resetCanvasLabelmapComposition(canvas);
+  }
+  const image =
+    (!crop || !isMask) && composition.image
+      ? fusionPixels(composition.image, bounds)
+      : undefined;
+  if (composition.layerCount === 0 && !image && isMask) {
+    if (!canDrawLayer(layer.canvas.getContext('2d'), canvas)) {
+      return;
+    }
     context.save();
     context.setTransform(1, 0, 0, 1, 0, 0);
     context.globalAlpha = alpha;
@@ -592,15 +973,28 @@ export function composeCanvasLabelmapLayer(
   }
 
   const canvasWidth = canvas.width;
-  const sums = composition.sumsReady
-    ? composition.sums
-    : startSums(composition, canvasWidth * canvas.height);
+  // Only multiple additional layers need a full canvas of accumulated values.
+  let sums: Float32Array | undefined;
+  if (composition.layerCount) {
+    sums = composition.sumsReady
+      ? composition.sums
+      : startSums(composition, canvasWidth * canvas.height);
+  }
   const region = context.getImageData(x, y, width, height);
   const target = region.data;
   const pixels = layer.imageData.data;
 
   for (let row = 0; row < height; row++) {
     for (let column = 0; column < width; column++) {
+      if (
+        crop &&
+        insideCrop(
+          crop.equations,
+          (x + column + 0.5) / canvasWidth,
+          (y + row + 0.5) / canvas.height
+        ) === isMask
+      )
+        continue;
       const pixel = (y + row) * canvasWidth + x + column;
       const layerAlpha = (pixels[pixel * 4 + 3] / 255) * alpha;
 
@@ -609,30 +1003,46 @@ export function composeCanvasLabelmapLayer(
       }
 
       const sum = pixel * 5;
-      const alphaSum = sums[sum + 3];
-      const reveal = sums[sum + 4];
+      // The viewport already includes the fusion image. Count it once in
+      // the weighted mean. Keep the sums for subsequent layers separate.
+      const imageOffset = image
+        ? (image.start + row * image.stride + column) * 4
+        : 0;
+      const imageAlpha = image ? image.pixels.data[imageOffset + 3] / 255 : 0;
+      const maskAlpha = sums?.[sum + 3] ?? 0;
+      const maskReveal = sums?.[sum + 4] ?? 1;
+      const alphaSum = maskAlpha + imageAlpha;
+      const reveal = maskReveal * (1 - imageAlpha);
       const nextAlphaSum = alphaSum + layerAlpha;
       const nextReveal = reveal * (1 - layerAlpha);
       const offset = (row * width + column) * 4;
 
       for (let channel = 0; channel < 3; channel++) {
-        const colourSum = sums[sum + channel];
+        const maskColour = sums?.[sum + channel] ?? 0;
+        const colourSum =
+          maskColour +
+          (image ? image.pixels.data[imageOffset + channel] * imageAlpha : 0);
         const mean = alphaSum > 0 ? colourSum / alphaSum : 0;
         const below = target[offset + channel] - mean * (1 - reveal);
-        const nextColourSum =
-          colourSum + pixels[pixel * 4 + channel] * layerAlpha;
+        const added = pixels[pixel * 4 + channel] * layerAlpha;
 
         target[offset + channel] =
           below * (1 - layerAlpha) +
-          (nextColourSum / nextAlphaSum) * (1 - nextReveal);
-        sums[sum + channel] = nextColourSum;
+          ((colourSum + added) / nextAlphaSum) * (1 - nextReveal);
+        if (sums) sums[sum + channel] = maskColour + added;
       }
 
-      sums[sum + 3] = nextAlphaSum;
-      sums[sum + 4] = nextReveal;
+      if (sums) {
+        sums[sum + 3] = maskAlpha + layerAlpha;
+        sums[sum + 4] = maskReveal * (1 - layerAlpha);
+      }
     }
   }
 
   context.putImageData(region, x, y);
+  if (composition.layerCount === 0) {
+    composition.firstLayer = layer;
+    composition.firstAlpha = alpha;
+  }
   composition.layerCount += 1;
 }

@@ -5,7 +5,7 @@ import {
   volumeLoader,
   getRenderingEngine,
   cache,
-  utilities,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   initDemo,
@@ -256,13 +256,11 @@ async function setUpDisplay() {
   ctVolume.load();
 
   // Set volumes on the viewports
-  utilities.genericViewportDisplaySetMetadataProvider.add(ctDisplaySetId, {
-    kind: 'planar',
+  displaySetRegistry.add(ctDisplaySetId, {
     imageIds: ctImageIds,
     volumeId: ctVolumeId,
   });
-  utilities.genericViewportDisplaySetMetadataProvider.add(ptDisplaySetId, {
-    kind: 'planar',
+  displaySetRegistry.add(ptDisplaySetId, {
     imageIds: ptImageIds,
     volumeId: ptVolumeId,
   });
@@ -278,14 +276,18 @@ async function setUpDisplay() {
 
   await Promise.all(
     ctViewports.map((viewport) =>
-      viewport.setDisplaySets({ displaySetId: ctDisplaySetId })
+      viewport.setDisplaySets({
+        displaySetId: ctDisplaySetId,
+      })
     )
   );
 
   await Promise.all(
     ptViewports.map(async (viewport) => {
-      await viewport.setDisplaySets({ displaySetId: ptDisplaySetId });
-      viewport.setDisplaySetPresentation(ptDisplaySetId, petPresentation());
+      await viewport.setDisplaySets({
+        displaySetId: ptDisplaySetId,
+      });
+      viewport.setDisplaySetAppearance(ptDisplaySetId, petPresentation());
     })
   );
 
@@ -340,15 +342,11 @@ async function run() {
 
   // Tools and synchronizers can be set up in any order.
   await setUpToolGroups();
-
-  const segMap = {
-    [viewportIds.CT.AXIAL]: [{ segmentationId }],
-    [viewportIds.CT.SAGITTAL]: [{ segmentationId }],
-    [viewportIds.PT.AXIAL]: [{ segmentationId }],
-    [viewportIds.PT.SAGITTAL]: [{ segmentationId }],
-  };
-
-  await segmentation.addLabelmapRepresentationToViewportMap(segMap);
+  for (const viewport of renderingEngine.getViewports()) {
+    cornerstoneTools.context
+      .forViewport(viewport)
+      .configure({ activeSegmentationId: segmentationId });
+  }
 }
 
 run();

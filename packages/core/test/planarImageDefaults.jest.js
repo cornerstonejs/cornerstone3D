@@ -11,12 +11,12 @@ import {
   beforeEach,
   jest,
 } from '@jest/globals';
-import { PlanarSampledSliceCanvas } from '../src/RenderingEngine/GenericViewport/Planar/planarSampledSliceCanvas';
+import { PlanarCpuSliceCanvas } from '../src/RenderingEngine/Viewports/Planar/planarCpuSliceCanvas';
 import {
   getDefaultImageInvert,
   getDefaultImageVOIRange,
 } from '../src/RenderingEngine/helpers/planarImageRendering';
-import genericViewportDisplaySetMetadataProvider from '../src/utilities/genericViewportDisplaySetMetadataProvider';
+import { displaySetRegistry } from '@cornerstonejs/metadata';
 import { createPlanarViewportOnStandInEngine } from './utils/planarViewportOnStandInEngine';
 
 const { setRenderBackend, imageLoader, metaData, init, cache } = cornerstone3D;
@@ -100,7 +100,7 @@ async function readDrawnInvert(viewport, drawSpy) {
 
   const calls = drawSpy.mock.calls;
 
-  return calls[calls.length - 1][0].presentation.invert;
+  return calls[calls.length - 1][0].appearance.invert;
 }
 
 describe('Direct next planar viewport and the default invert of an image', () => {
@@ -108,7 +108,7 @@ describe('Direct next planar viewport and the default invert of an image', () =>
   let drawSpy;
 
   beforeEach(() => {
-    drawSpy = jest.spyOn(PlanarSampledSliceCanvas.prototype, 'draw');
+    drawSpy = jest.spyOn(PlanarCpuSliceCanvas.prototype, 'draw');
   });
 
   afterEach(() => {
@@ -118,7 +118,7 @@ describe('Direct next planar viewport and the default invert of an image', () =>
     cache.purgeCache();
     metaData.removeAllProviders();
     imageLoader.unregisterAllImageLoaders();
-    genericViewportDisplaySetMetadataProvider.clear();
+    displaySetRegistry.clear();
     setRenderBackend('auto');
   });
 
@@ -130,14 +130,12 @@ describe('Direct next planar viewport and the default invert of an image', () =>
     const steps = [];
 
     renderingEngines.push(renderingEngine);
-    genericViewportDisplaySetMetadataProvider.add('mixed', {
-      kind: 'planar',
+    displaySetRegistry.add('mixed', {
       imageIds: createPhotometricImageIds([
         'MONOCHROME2',
         'MONOCHROME1',
         'MONOCHROME2',
       ]),
-      initialImageIdIndex: 0,
     });
     await viewport.setDisplaySets({ displaySetId: 'mixed' });
     steps.push(await readDrawnInvert(viewport, drawSpy));
@@ -152,7 +150,7 @@ describe('Direct next planar viewport and the default invert of an image', () =>
     );
     expect(steps[0]).toBe(LEGACY_MIXED_STACK_INVERTS.cpu[0]);
     expect(steps[2]).toBe(false);
-    expect(viewport.getDisplaySetPresentation('mixed').invert).toBeUndefined();
+    expect(viewport.getDisplaySetAppearance('mixed').invert).toBeUndefined();
   });
 
   it('starts a display set of a direct planar viewport inverted and keeps what the application sets', async () => {
@@ -162,25 +160,23 @@ describe('Direct next planar viewport and the default invert of an image', () =>
     );
 
     renderingEngines.push(renderingEngine);
-    genericViewportDisplaySetMetadataProvider.add('xray', {
-      kind: 'planar',
+    displaySetRegistry.add('xray', {
       imageIds: createPhotometricImageIds(['MONOCHROME1']),
-      initialImageIdIndex: 0,
     });
 
     await viewport.setDisplaySets({ displaySetId: 'xray' });
 
-    expect(viewport.getDisplaySetPresentation('xray').invert).toBeUndefined();
+    expect(viewport.getDisplaySetAppearance('xray').invert).toBeUndefined();
     expect(viewport.getDefaultInvert('xray')).toBe(true);
     expect(await readDrawnInvert(viewport, drawSpy)).toBe(true);
 
-    viewport.setDisplaySetPresentation('xray', { invert: false });
+    viewport.setDisplaySetAppearance('xray', { invert: false });
 
     expect(await readDrawnInvert(viewport, drawSpy)).toBe(false);
 
-    viewport.resetDisplaySetPresentation('xray');
+    viewport.resetDisplaySetAppearance('xray');
 
-    expect(viewport.getDisplaySetPresentation('xray').invert).toBeUndefined();
+    expect(viewport.getDisplaySetAppearance('xray').invert).toBeUndefined();
     expect(await readDrawnInvert(viewport, drawSpy)).toBe(true);
   });
 });

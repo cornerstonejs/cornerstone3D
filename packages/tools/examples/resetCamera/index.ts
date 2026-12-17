@@ -4,7 +4,7 @@ import {
   Enums,
   volumeLoader,
   getRenderingEngine,
-  utilities,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import * as cornerstoneTools from '@cornerstonejs/tools';
 
@@ -212,13 +212,14 @@ async function run() {
   const stackViewport =
     renderingEngine.getViewport<PlanarViewport>(viewportIdStack);
 
-  utilities.genericViewportDisplaySetMetadataProvider.add(stackDisplaySetId, {
-    kind: 'planar',
+  displaySetRegistry.add(stackDisplaySetId, {
     imageIds: stackImageIds,
-    initialImageIdIndex: 10,
   });
 
-  await stackViewport.setDisplaySets({ displaySetId: stackDisplaySetId });
+  await stackViewport.setDisplaySets({
+    displaySetId: stackDisplaySetId,
+    options: { initialImageIdIndex: 10 },
+  });
 
   const volumeViewport =
     renderingEngine.getViewport<PlanarViewport>(viewportIdVolume);
@@ -232,17 +233,15 @@ async function run() {
   volume.load();
 
   // Set the volume on the viewport
-  utilities.genericViewportDisplaySetMetadataProvider.add(volumeDisplaySetId, {
-    kind: 'planar',
+  displaySetRegistry.add(volumeDisplaySetId, {
     imageIds,
     volumeId,
   });
 
-  await volumeViewport.setDisplaySets({ displaySetId: volumeDisplaySetId });
-  volumeViewport.setDisplaySetPresentation(
-    volumeDisplaySetId,
-    ctPresentation()
-  );
+  await volumeViewport.setDisplaySets({
+    displaySetId: volumeDisplaySetId,
+  });
+  volumeViewport.setDisplaySetAppearance(volumeDisplaySetId, ctPresentation());
 
   toolGroup.addViewport(viewportIdVolume, renderingEngineId);
   toolGroup.addViewport(viewportIdStack, renderingEngineId);

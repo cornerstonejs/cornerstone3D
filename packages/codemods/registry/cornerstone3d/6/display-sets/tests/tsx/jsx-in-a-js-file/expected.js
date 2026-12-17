@@ -35,11 +35,13 @@ export async function run(element, imageIds) {
   const renderingEngine = new cornerstone.RenderingEngine('engine');
   const stack = renderingEngine.getViewport('stack');
 
-  const displaySetId = JSON.stringify([stack.renderingEngineId, stack.id, imageIds[0]]);
-  csUtils.genericViewportDisplaySetMetadataProvider.add(displaySetId, {
-    kind: 'planar',
-    imageIds,
-    initialImageIdIndex: 0,
-  });
-  await stack.setDisplaySets({ displaySetId });
+  const displaySetId = csUtils.uuidv4();
+  const descriptor = { imageIds };
+  cornerstone.displaySetRegistry.add(displaySetId, descriptor);
+  try {
+    await stack.setDisplaySets({ displaySetId, options: { initialImageIdIndex: 0 } });
+  } catch (error) {
+    if (cornerstone.displaySetRegistry.get(displaySetId) === descriptor) cornerstone.displaySetRegistry.remove(displaySetId);
+    throw error;
+  }
 }

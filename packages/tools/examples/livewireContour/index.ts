@@ -2,8 +2,8 @@ import type { PlanarViewport, Types } from '@cornerstonejs/core';
 import {
   RenderingEngine,
   Enums,
-  utilities,
   volumeLoader,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   initDemo,
@@ -69,10 +69,10 @@ const stackViewportElement = createViewportElement('axial-element');
 const volumeCoronalViewportElement = createViewportElement('coronal-element');
 const volumeSagittalViewportElement = createViewportElement('sagittal-element');
 
+cornerstoneTools.hotkeys.bind(content);
+
 createInfoSection(content)
-  .addInstruction(
-    'Viewports: Axial (Stack), Coronal (Volume), Sagittal (Volume)'
-  )
+  .addInstruction('Axial, coronal and sagittal views')
   .addInstruction('Left click to use the livewire tool')
   .addInstruction('Middle click to use the pan tool')
   .addInstruction('Right click to use the zoom tool')
@@ -81,24 +81,6 @@ createInfoSection(content)
 // ============================= //
 
 const toolGroupId = 'STACK_TOOL_GROUP_ID';
-
-const cancelToolDrawing = (evt) => {
-  const { element, key } = evt.detail;
-  if (key === 'Escape') {
-    cornerstoneTools.cancelActiveManipulations(element);
-  }
-};
-
-stackViewportElement.addEventListener(csToolsEnums.Events.KEY_DOWN, (evt) => {
-  cancelToolDrawing(evt);
-});
-
-volumeCoronalViewportElement.addEventListener(
-  csToolsEnums.Events.KEY_DOWN,
-  (evt) => {
-    cancelToolDrawing(evt);
-  }
-);
 
 /**
  * Runs the demo
@@ -162,8 +144,7 @@ async function run() {
   const stackImageIds = imageIds.slice(0, 5);
 
   // Set the stack on the viewport
-  utilities.genericViewportDisplaySetMetadataProvider.add(stackDisplaySetId, {
-    kind: 'planar',
+  displaySetRegistry.add(stackDisplaySetId, {
     imageIds: stackImageIds,
   });
 
@@ -185,8 +166,7 @@ async function run() {
   // Set the volume to load
   volume.load();
 
-  utilities.genericViewportDisplaySetMetadataProvider.add(volumeDisplaySetId, {
-    kind: 'planar',
+  displaySetRegistry.add(volumeDisplaySetId, {
     imageIds,
     volumeId,
   });
@@ -217,7 +197,7 @@ async function run() {
   await volumeCoronalViewport.setDisplaySets({
     displaySetId: volumeDisplaySetId,
   });
-  volumeCoronalViewport.setDisplaySetPresentation(
+  volumeCoronalViewport.setDisplaySetAppearance(
     volumeDisplaySetId,
     ctPresentation()
   );
@@ -251,7 +231,7 @@ async function run() {
   await volumeSagittalViewport.setDisplaySets({
     displaySetId: volumeDisplaySetId,
   });
-  volumeSagittalViewport.setDisplaySetPresentation(
+  volumeSagittalViewport.setDisplaySetAppearance(
     volumeDisplaySetId,
     ctPresentation()
   );

@@ -1,8 +1,9 @@
 import { expect, test } from '@playwright/test';
 import {
   createExampleUrl,
+  getSegmentationActorClassNames,
   checkForCanvasSnapshot,
-  expectGenericViewportRuntime,
+  expectViewportRuntime,
   getPlainVolumeSliceRenderMode,
   screenShotPaths,
 } from '../utils/index';
@@ -30,18 +31,20 @@ function navigateToExample(params?: Record<string, string>) {
 
 async function expectMountedLabelmapActors(page) {
   const actorState = await page.evaluate(() => {
-    const engine = (window as typeof window & {
-      cornerstone?: {
-        getRenderingEngine?: (id: string) => {
-          getViewport?: (viewportId: string) => {
-            getActors?: () => Array<{
-              representationUID?: string;
-              uid?: string;
-            }>;
+    const engine = (
+      window as typeof window & {
+        cornerstone?: {
+          getRenderingEngine?: (id: string) => {
+            getViewport?: (viewportId: string) => {
+              getActors?: () => Array<{
+                representationUID?: string;
+                uid?: string;
+              }>;
+            } | null;
           } | null;
-        } | null;
-      };
-    }).cornerstone?.getRenderingEngine?.('myRenderingEngine');
+        };
+      }
+    ).cornerstone?.getRenderingEngine?.('myRenderingEngine');
 
     return ['CT_AXIAL', 'CT_SAGITTAL', 'CT_CORONAL'].map((viewportId) => {
       const actors = engine?.getViewport?.(viewportId)?.getActors?.() ?? [];
@@ -69,13 +72,13 @@ test.describe('Labelmap Rendering - Next (GPU)', () => {
   test.beforeEach(navigateToExample());
 
   test('should use PlanarViewport GPU runtime', async ({ page }) => {
-    await expectGenericViewportRuntime(page, [
+    await expectViewportRuntime(page, [
       {
         renderingEngineId: 'myRenderingEngine',
         viewportId: 'CT_AXIAL',
         constructorName: 'PlanarViewport',
         type: 'planar',
-        renderModesByDataId: {
+        renderModesByDisplaySetId: {
           'labelmap-rendering-next:source': getPlainVolumeSliceRenderMode(),
         },
       },
@@ -84,7 +87,7 @@ test.describe('Labelmap Rendering - Next (GPU)', () => {
         viewportId: 'CT_SAGITTAL',
         constructorName: 'PlanarViewport',
         type: 'planar',
-        renderModesByDataId: {
+        renderModesByDisplaySetId: {
           'labelmap-rendering-next:source': getPlainVolumeSliceRenderMode(),
         },
       },
@@ -93,12 +96,17 @@ test.describe('Labelmap Rendering - Next (GPU)', () => {
         viewportId: 'CT_CORONAL',
         constructorName: 'PlanarViewport',
         type: 'planar',
-        renderModesByDataId: {
+        renderModesByDisplaySetId: {
           'labelmap-rendering-next:source': getPlainVolumeSliceRenderMode(),
         },
       },
     ]);
     await expectMountedLabelmapActors(page);
+    const classes = await getSegmentationActorClassNames(
+      page,
+      'MY_SEGMENTATION_ID'
+    );
+    expect(classes).toEqual(['vtkImageSlice']);
   });
 
   test('should render labelmap in all orientations (next GPU)', async ({
@@ -129,14 +137,14 @@ test.describe('Labelmap Rendering - Next (CPU)', () => {
   test.beforeEach(navigateToExample({ cpu: 'true' }));
 
   test('should use PlanarViewport CPU runtime', async ({ page }) => {
-    await expectGenericViewportRuntime(page, [
+    await expectViewportRuntime(page, [
       {
         renderingEngineId: 'myRenderingEngine',
         viewportId: 'CT_AXIAL',
         constructorName: 'PlanarViewport',
         type: 'planar',
-        renderModesByDataId: {
-          'labelmap-rendering-next:source': 'cpuVolume',
+        renderModesByDisplaySetId: {
+          'labelmap-rendering-next:source': 'canvasCpuSlice',
         },
       },
       {
@@ -144,8 +152,8 @@ test.describe('Labelmap Rendering - Next (CPU)', () => {
         viewportId: 'CT_SAGITTAL',
         constructorName: 'PlanarViewport',
         type: 'planar',
-        renderModesByDataId: {
-          'labelmap-rendering-next:source': 'cpuVolume',
+        renderModesByDisplaySetId: {
+          'labelmap-rendering-next:source': 'canvasCpuSlice',
         },
       },
       {
@@ -153,8 +161,8 @@ test.describe('Labelmap Rendering - Next (CPU)', () => {
         viewportId: 'CT_CORONAL',
         constructorName: 'PlanarViewport',
         type: 'planar',
-        renderModesByDataId: {
-          'labelmap-rendering-next:source': 'cpuVolume',
+        renderModesByDisplaySetId: {
+          'labelmap-rendering-next:source': 'canvasCpuSlice',
         },
       },
     ]);

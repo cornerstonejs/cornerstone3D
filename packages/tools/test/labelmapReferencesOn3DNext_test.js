@@ -39,13 +39,12 @@ async function show3D(renderingEngine, series) {
 
   const viewport = renderingEngine.getViewport('labelmapReferences3D');
 
-  utilities.genericViewportDisplaySetMetadataProvider.add(displaySetId, {
+  cornerstone3D.displaySetRegistry.add(displaySetId, {
     imageIds: series.imageIds,
     volumeId: series.volumeId,
   });
   await viewport.setDisplaySets({
     displaySetId,
-    options: { renderMode: 'vtkVolume3d' },
   });
   viewport.render();
   await frames(3);
@@ -65,7 +64,7 @@ describe('The labelmap image references of a segmentation on direct next viewpor
   });
 
   afterEach(function () {
-    utilities.genericViewportDisplaySetMetadataProvider.clear();
+    cornerstone3D.displaySetRegistry.clear();
     testUtils.cleanupTestEnvironment({
       renderingEngineId,
       toolGroupIds: ['default'],
@@ -100,21 +99,17 @@ describe('The labelmap image references of a segmentation on direct next viewpor
       labelmapImageIds
     );
 
-    let reference;
-
-    expect(() => {
-      reference = segmentation.state.updateLabelmapSegmentationImageReferences(
-        viewport3D.id,
-        segmentationId
-      );
-    }).not.toThrow();
-    expect(reference).toBeUndefined();
-
     expect(
-      segmentation.state.updateLabelmapSegmentationImageReferences(
-        stack.id,
+      segmentation.state.getCurrentLabelmapImageIdsForViewport(
+        viewport3D,
         segmentationId
       )
-    ).toBe(labelmapImageIds[2]);
+    ).toBeUndefined();
+    expect(
+      segmentation.state.getCurrentLabelmapImageIdsForViewport(
+        stack,
+        segmentationId
+      )
+    ).toEqual([labelmapImageIds[2]]);
   });
 });

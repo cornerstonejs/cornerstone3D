@@ -15,10 +15,9 @@ name: Publish to npm
 # fail cheaply runs first. A rejected push therefore costs nothing: npm holds
 # nothing yet, and the next run releases the same changes.
 #
-# The state that remains is a tag that npm does not hold yet. That state
-# repairs itself: main carries the version, so a re-run publishes exactly that
-# version rather than a new one. The run for a version commit is the `recover`
-# mode below.
+# If the tag reached GitHub but publication failed, start a fresh manual
+# run on the same branch. A retry keeps the old SHA and fails the tip check.
+# The fresh run builds any missing packages from the original tag.
 #
 # The version commit and the tag are pushed with GITHUB_TOKEN. GitHub does not
 # start a workflow for such a push, so this workflow does not re-trigger itself.
@@ -89,7 +88,7 @@ jobs:
             echo 'proceed=true' >> "$GITHUB_OUTPUT"
           else
             echo 'proceed=false' >> "$GITHUB_OUTPUT"
-            echo "::notice::${GITHUB_REF_NAME} moved past ${GITHUB_SHA}. The run that holds the tip releases."
+            echo "::notice::${GITHUB_REF_NAME} moved past ${GITHUB_SHA}. If a tag was pushed but publication failed, start a new manual run on ${GITHUB_REF_NAME}."
           fi
 
       - name: Setup pnpm
@@ -118,32 +117,25 @@ jobs:
         if: steps.tip.outputs.proceed == 'true'
         run: pnpm install --frozen-lockfile
 
-      # `release` takes a new version. `recover` publishes the version that main
-      # carries already, and takes no new version. Two things force `recover`:
-      #
-      #   - The tip is a version commit. A push of one starts no run, because
-      #     GITHUB_TOKEN pushes it, so only a manual run reaches this. Bumping
-      #     there would publish 11 packages that carry no change.
-      #   - npm does not hold the version that main carries. A new version on
-      #     top of that one would leave the first as a tag npm never receives,
-      #     and every merge after it would do the same. The release heals first.
       - name: Choose the mode for this run
         id: mode
         if: steps.tip.outputs.proceed == 'true'
-        run: |
-          case "$(git log -1 --pretty=%s)" in
-            'chore(version): Update package versions'*)
-              echo "::notice::The tip is a version commit, so this run takes no new version."
-              echo 'mode=recover' >> "$GITHUB_OUTPUT"
-              exit 0
-              ;;
-          esac
+        run: node ./scripts/release-mode.mjs
 
-          MODE="$(node ./scripts/release-mode.mjs)"
-          if [ "$MODE" = 'recover' ]; then
-            echo "::warning::npm does not hold the version that main carries. This run publishes that version, and it takes no new one, so one broken release cannot leave a tag for every merge after it."
-          fi
-          echo "mode=${MODE}" >> "$GITHUB_OUTPUT"
+      # If the branch advanced during a failed release, build only the packages
+      # and sources from that tag. Keep the branch checkout for the publisher.
+      - name: Check out the incomplete release
+        if: steps.mode.outputs.directory == 'recovery'
+        uses: actions/checkout@v6.0.3
+        with:
+          ref: ${{ steps.mode.outputs.commit }}
+          path: recovery
+          persist-credentials: false
+
+      - name: Install the tagged release's dependencies
+        if: steps.mode.outputs.directory == 'recovery'
+        working-directory: recovery
+        run: pnpm install --frozen-lockfile
 
       - name: Compute the next version
         if: steps.mode.outputs.mode == 'release'
@@ -151,6 +143,7 @@ jobs:
 
       - name: Build
         if: steps.tip.outputs.proceed == 'true'
+        working-directory: ${{ steps.mode.outputs.directory }}
         run: pnpm run build
 
       - name: Identify the committer
@@ -164,11 +157,12 @@ jobs:
         run: node ./publish-version.mjs
 
       # Every package of the release carries one version, so the manifest of
-      # core names it. A `recover` run reads the version that main already
+      # core names it. A `recover` run reads the version that the tag already
       # carries, and a `release` run reads the version it has just written.
       - name: Read the version of this release
         id: release
         if: steps.tip.outputs.proceed == 'true'
+        working-directory: ${{ steps.mode.outputs.directory }}
         run: |
           VERSION="$(node -p "require('./packages/core/package.json').version")"
           echo "tag=v${VERSION}" >> "$GITHUB_OUTPUT"
@@ -197,7 +191,8 @@ jobs:
 
       - name: Publish to npm
         if: steps.tip.outputs.proceed == 'true'
-        run: node ./publish-package.mjs
+        working-directory: ${{ steps.mode.outputs.directory }}
+        run: node "$GITHUB_WORKSPACE/publish-package.mjs"
 
       - name: Create the GitHub release
         if: steps.tip.outputs.proceed == 'true'

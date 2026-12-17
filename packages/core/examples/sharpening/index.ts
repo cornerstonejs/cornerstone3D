@@ -4,7 +4,7 @@ import {
   Enums,
   getRenderingEngine,
   volumeLoader,
-  utilities,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   initDemo,
@@ -38,8 +38,8 @@ const toolGroupId = 'myToolGroup';
 
 // ======== Set up page ======== //
 setTitleAndDescription(
-  'Image Sharpening',
-  'Demonstrates image sharpening using Laplacian edge enhancement for Stack & Volume Viewports.'
+  'Image sharpening',
+  'Compare Laplacian sharpening on acquired images and a reconstruction.'
 );
 
 const content = document.getElementById('content');
@@ -94,25 +94,25 @@ viewportsContainer.appendChild(volumeElement);
 
 // Add labels
 const stackLabel = document.createElement('div');
-stackLabel.innerText = 'Stack Viewport 1';
+stackLabel.innerText = 'Image 1';
 stackLabel.style.textAlign = 'center';
 stackLabel.style.marginTop = '10px';
 stackElement.appendChild(stackLabel);
 
 const stackLabel2 = document.createElement('div');
-stackLabel2.innerText = 'Stack Viewport 2';
+stackLabel2.innerText = 'Image 2';
 stackLabel2.style.textAlign = 'center';
 stackLabel2.style.marginTop = '10px';
 stackElement2.appendChild(stackLabel2);
 
 const stackLabel3 = document.createElement('div');
-stackLabel3.innerText = 'Stack Viewport 3';
+stackLabel3.innerText = 'Image 3';
 stackLabel3.style.textAlign = 'center';
 stackLabel3.style.marginTop = '10px';
 stackElement3.appendChild(stackLabel3);
 
 const volumeLabel = document.createElement('div');
-volumeLabel.innerText = 'Volume Viewport';
+volumeLabel.innerText = 'Reconstruction';
 volumeLabel.style.textAlign = 'center';
 volumeLabel.style.marginTop = '10px';
 volumeElement.appendChild(volumeLabel);
@@ -154,7 +154,8 @@ addSliderToToolbar({
   title: 'Sharpening',
   range: [0, 300],
   defaultValue: 0,
-  onSelectedValueChange: (value: number) => {
+  onSelectedValueChange: (percent) => {
+    const value = Number(percent);
     // Get the rendering engine
     const renderingEngine = getRenderingEngine(renderingEngineId);
 
@@ -163,7 +164,7 @@ addSliderToToolbar({
       renderingEngine.getViewport<PlanarViewport>(stackViewportId);
 
     if (stackViewport) {
-      stackViewport.setDisplaySetPresentation(stackDisplaySetId, {
+      stackViewport.setDisplaySetAppearance(stackDisplaySetId, {
         sharpening: value / 100, // Convert percentage to decimal
       });
       stackViewport.render();
@@ -174,7 +175,7 @@ addSliderToToolbar({
       renderingEngine.getViewport<PlanarViewport>(stackViewportId2);
 
     if (stackViewport2) {
-      stackViewport2.setDisplaySetPresentation(stackDisplaySetId2, {
+      stackViewport2.setDisplaySetAppearance(stackDisplaySetId2, {
         sharpening: value / 100, // Convert percentage to decimal
       });
       stackViewport2.render();
@@ -185,7 +186,7 @@ addSliderToToolbar({
       renderingEngine.getViewport<PlanarViewport>(stackViewportId3);
 
     if (stackViewport3) {
-      stackViewport3.setDisplaySetPresentation(stackDisplaySetId3, {
+      stackViewport3.setDisplaySetAppearance(stackDisplaySetId3, {
         sharpening: value / 100, // Convert percentage to decimal
       });
       stackViewport3.render();
@@ -196,7 +197,7 @@ addSliderToToolbar({
       renderingEngine.getViewport<PlanarViewport>(volumeViewportId);
 
     if (volumeViewport) {
-      volumeViewport.setDisplaySetPresentation(volumeDisplaySetId, {
+      volumeViewport.setDisplaySetAppearance(volumeDisplaySetId, {
         sharpening: value / 100, // Convert percentage to decimal
       });
       volumeViewport.render();
@@ -225,10 +226,10 @@ addButtonToToolbar({
       renderingEngine.getViewport<PlanarViewport>(stackViewportId);
 
     if (stackViewport) {
-      stackViewport.setDisplaySetPresentation(stackDisplaySetId, {
+      stackViewport.setDisplaySetAppearance(stackDisplaySetId, {
         sharpening: 0,
       });
-      stackViewport.resetDisplaySetPresentation(stackDisplaySetId);
+      stackViewport.resetDisplaySetAppearance(stackDisplaySetId);
       stackViewport.render();
     }
 
@@ -237,10 +238,10 @@ addButtonToToolbar({
       renderingEngine.getViewport<PlanarViewport>(stackViewportId2);
 
     if (stackViewport2) {
-      stackViewport2.setDisplaySetPresentation(stackDisplaySetId2, {
+      stackViewport2.setDisplaySetAppearance(stackDisplaySetId2, {
         sharpening: 0,
       });
-      stackViewport2.resetDisplaySetPresentation(stackDisplaySetId2);
+      stackViewport2.resetDisplaySetAppearance(stackDisplaySetId2);
       stackViewport2.render();
     }
 
@@ -249,10 +250,10 @@ addButtonToToolbar({
       renderingEngine.getViewport<PlanarViewport>(stackViewportId3);
 
     if (stackViewport3) {
-      stackViewport3.setDisplaySetPresentation(stackDisplaySetId3, {
+      stackViewport3.setDisplaySetAppearance(stackDisplaySetId3, {
         sharpening: 0,
       });
-      stackViewport3.resetDisplaySetPresentation(stackDisplaySetId3);
+      stackViewport3.resetDisplaySetAppearance(stackDisplaySetId3);
       stackViewport3.render();
     }
 
@@ -261,10 +262,10 @@ addButtonToToolbar({
       renderingEngine.getViewport<PlanarViewport>(volumeViewportId);
 
     if (volumeViewport) {
-      volumeViewport.setDisplaySetPresentation(volumeDisplaySetId, {
+      volumeViewport.setDisplaySetAppearance(volumeDisplaySetId, {
         sharpening: 0,
       });
-      volumeViewport.resetDisplaySetPresentation(volumeDisplaySetId);
+      volumeViewport.resetDisplaySetAppearance(volumeDisplaySetId);
       volumeViewport.render();
     }
 
@@ -362,16 +363,17 @@ async function run() {
     renderingEngine.getViewport<PlanarViewport>(stackViewportId);
 
   // Set the stack on the viewport
-  utilities.genericViewportDisplaySetMetadataProvider.add(stackDisplaySetId, {
-    kind: 'planar',
+  displaySetRegistry.add(stackDisplaySetId, {
     imageIds,
-    initialImageIdIndex: 0,
   });
 
-  await stackViewport.setDisplaySets({ displaySetId: stackDisplaySetId });
+  await stackViewport.setDisplaySets({
+    displaySetId: stackDisplaySetId,
+    options: { initialImageIdIndex: 0 },
+  });
 
   // Set the VOI range
-  stackViewport.setDisplaySetPresentation(stackDisplaySetId, {
+  stackViewport.setDisplaySetAppearance(stackDisplaySetId, {
     voiRange: ctVoiRange,
   });
 
@@ -383,16 +385,17 @@ async function run() {
     renderingEngine.getViewport<PlanarViewport>(stackViewportId2);
 
   // Set the stack on the second viewport
-  utilities.genericViewportDisplaySetMetadataProvider.add(stackDisplaySetId2, {
-    kind: 'planar',
+  displaySetRegistry.add(stackDisplaySetId2, {
     imageIds: imageIds2,
-    initialImageIdIndex: 0,
   });
 
-  await stackViewport2.setDisplaySets({ displaySetId: stackDisplaySetId2 });
+  await stackViewport2.setDisplaySets({
+    displaySetId: stackDisplaySetId2,
+    options: { initialImageIdIndex: 0 },
+  });
 
   // Set the VOI range with custom window/level for this viewport
-  stackViewport2.setDisplaySetPresentation(stackDisplaySetId2, {
+  stackViewport2.setDisplaySetAppearance(stackDisplaySetId2, {
     voiRange: {
       lower: 2000 - 4100 / 2, // Level - Window/2
       upper: 2000 + 4100 / 2, // Level + Window/2
@@ -407,16 +410,17 @@ async function run() {
     renderingEngine.getViewport<PlanarViewport>(stackViewportId3);
 
   // Set the stack on the third viewport
-  utilities.genericViewportDisplaySetMetadataProvider.add(stackDisplaySetId3, {
-    kind: 'planar',
+  displaySetRegistry.add(stackDisplaySetId3, {
     imageIds: imageIds3,
-    initialImageIdIndex: 0,
   });
 
-  await stackViewport3.setDisplaySets({ displaySetId: stackDisplaySetId3 });
+  await stackViewport3.setDisplaySets({
+    displaySetId: stackDisplaySetId3,
+    options: { initialImageIdIndex: 0 },
+  });
 
   // Set the VOI range with custom window/level for this viewport
-  stackViewport3.setDisplaySetPresentation(stackDisplaySetId3, {
+  stackViewport3.setDisplaySetAppearance(stackDisplaySetId3, {
     voiRange: {
       lower: 5393 - 1751 / 2, // Level - Window/2
       upper: 5393 + 1751 / 2, // Level + Window/2
@@ -444,17 +448,15 @@ async function run() {
   volume.load();
 
   // Set the volume on the viewport
-  utilities.genericViewportDisplaySetMetadataProvider.add(volumeDisplaySetId, {
-    kind: 'planar',
+  displaySetRegistry.add(volumeDisplaySetId, {
     imageIds,
     volumeId,
   });
 
-  await volumeViewport.setDisplaySets({ displaySetId: volumeDisplaySetId });
-  volumeViewport.setDisplaySetPresentation(
-    volumeDisplaySetId,
-    ctPresentation()
-  );
+  await volumeViewport.setDisplaySets({
+    displaySetId: volumeDisplaySetId,
+  });
+  volumeViewport.setDisplaySetAppearance(volumeDisplaySetId, ctPresentation());
 
   // Render the volume viewport
   volumeViewport.render();

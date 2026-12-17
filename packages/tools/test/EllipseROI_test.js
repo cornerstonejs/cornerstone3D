@@ -106,10 +106,9 @@ describe('Ellipse Tool: ', () => {
 
       const addEventListenerForAnnotationRendered = () => {
         element.addEventListener(csToolsEvents.ANNOTATION_RENDERED, () => {
-          const ellipseAnnotations = annotation.state.getAnnotations(
-            EllipticalROITool.toolName,
-            element
-          );
+          const ellipseAnnotations = annotation.state.getAnnotations({
+            toolName: EllipticalROITool.toolName,
+          });
           // Can successfully add Length tool to annotationManager
           expect(ellipseAnnotations).toBeDefined();
           expect(ellipseAnnotations.length).toBe(1);
@@ -134,7 +133,7 @@ describe('Ellipse Tool: ', () => {
         });
       };
 
-      element.addEventListener(Events.IMAGE_RENDERED, () => {
+      testUtils.onNextImageRendered(element, () => {
         // Since ellipse draws from center to out, we are picking a very center
         // point in the image  (strip is 255 from 10-15 in X and from 0-64 in Y)
         const index1 = [12, 30, 0];
@@ -249,7 +248,7 @@ describe('Ellipse Tool: ', () => {
       const imageId1 = encodeImageIdInfo(imageInfo1);
       const vp = renderingEngine.getViewport(viewportId);
 
-      element.addEventListener(Events.IMAGE_RENDERED, () => {
+      testUtils.onNextImageRendered(element, () => {
         // Since ellipse draws from center to out, we are picking a very center
         // point in the image  (strip is 255 from 10-15 in X and from 0-64 in Y)
         const index1 = [12, 30, 0];
@@ -316,10 +315,9 @@ describe('Ellipse Tool: ', () => {
         expect(canceledDataUID).toBeDefined();
 
         setTimeout(() => {
-          const ellipseAnnotations = annotation.state.getAnnotations(
-            EllipticalROITool.toolName,
-            element
-          );
+          const ellipseAnnotations = annotation.state.getAnnotations({
+            toolName: EllipticalROITool.toolName,
+          });
           // Can successfully add Length tool to annotationManager
           expect(ellipseAnnotations).toBeDefined();
           expect(ellipseAnnotations.length).toBe(1);

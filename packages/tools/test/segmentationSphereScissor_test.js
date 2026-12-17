@@ -22,7 +22,7 @@ const {
 
 const { Events } = csToolsEnums;
 
-const { addSegmentationRepresentations, addSegmentations } = segmentation;
+const { addSegmentations } = segmentation;
 
 const {
   fakeVolumeLoader,
@@ -248,25 +248,11 @@ describe('Segmentation Tools:', () => {
                   },
                 },
               ]);
-
-              addSegmentationRepresentations(viewportId1, [
-                {
-                  segmentationId: segmentationId,
-                  type: csToolsEnums.SegmentationRepresentations.Labelmap,
-                },
-              ]);
-              addSegmentationRepresentations(viewportId2, [
-                {
-                  segmentationId: segmentationId,
-                  type: csToolsEnums.SegmentationRepresentations.Labelmap,
-                },
-              ]);
-              addSegmentationRepresentations(viewportId3, [
-                {
-                  segmentationId: segmentationId,
-                  type: csToolsEnums.SegmentationRepresentations.Labelmap,
-                },
-              ]);
+              for (const pane of renderingEngine.getViewports()) {
+                csTools3d.context
+                  .forViewport(pane)
+                  .configure({ activeSegmentationId: segmentationId });
+              }
             });
         });
       });

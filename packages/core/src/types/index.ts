@@ -1,11 +1,12 @@
+export type { PointInShape } from '../utilities/pointInShapeCallback';
 import type IBaseStreamingImageVolume from './IBaseStreamingImageVolume';
 import type Cornerstone3DConfig from './Cornerstone3DConfig';
-import type { LossyDownsampling } from './Cornerstone3DConfig';
+import type { LossyDownsampling, TextureMode } from './Cornerstone3DConfig';
 import type ICamera from './ICamera';
 import type IEnabledElement from './IEnabledElement';
 import type ICache from './ICache';
 import type { IVolume } from './IVolume';
-import type { VOI, VOIRange } from './voi';
+import type { VOI, VOIRange, VOILUTState } from './voi';
 import type DisplayArea from './displayArea';
 import type ImageLoaderFn from './ImageLoaderFn';
 import type IImageVolume from './IImageVolume';
@@ -20,23 +21,21 @@ import type {
   PublicViewportInput,
   ViewReferenceSpecifier,
   ReferenceCompatibleOptions,
+  ReferenceViewableCheck,
   ViewReference,
-  ViewPresentation,
-  ViewPresentationSelector,
+  ViewFraming,
+  ViewFramingSelector,
   ViewportInput,
   RenderingEngineResizeOptions,
 } from './IViewport';
-import type IGenericViewport from './IGenericViewport';
 import type { ViewportContentMode } from './IViewport';
 import type {
   VolumeActor,
   Actor,
   ActorEntry,
-  ActorMapperProxy,
   ImageActor,
   ICanvasActor,
 } from './IActor';
-import { ActorRenderMode } from './IActor';
 import type {
   IImageLoadObject,
   IVolumeLoadObject,
@@ -104,7 +103,11 @@ import type RGB from './RGB';
 import type { Memo, HistoryMemo } from '../utilities/historyMemo';
 import type { VoxelManager } from '../utilities/VoxelManager';
 import type RLEVoxelMap from '../utilities/RLEVoxelMap';
-import type { ColormapPublic, ColormapRegistration } from './Colormap';
+import type {
+  AppearanceColormap,
+  ColormapRegistration,
+  OpacityMapping,
+} from './Colormap';
 import type {
   PixelDataTypedArray,
   PixelDataTypedArrayString,
@@ -167,7 +170,8 @@ import type {
   OffscreenCanvasContainer,
   VtkOffscreenMultiRenderWindow,
 } from './VtkOffscreenMultiRenderWindow';
-import type { ViewportDataReference } from '../RenderingEngine/GenericViewport';
+import type { ViewportDataReference } from '../RenderingEngine/Viewports';
+import type { DisplaySetDescriptor } from './DisplaySetDescriptor';
 import type { ResetCameraOptions } from './ICamera';
 import type {
   ViewportType,
@@ -205,15 +209,18 @@ import type {
   ViewportFidelityCause,
   ViewportFidelityState,
   ViewportFidelityShownState,
+  FidelityIssue,
 } from './ViewportFidelity';
 
 export type * from './MetadataModuleTypes';
 export type * from './InstanceTypes';
+export type * from './GpuMemory';
 
 export type {
   // config
   Cornerstone3DConfig,
   LossyDownsampling,
+  TextureMode,
   //
   IBaseStreamingImageVolume,
   ICamera,
@@ -244,19 +251,18 @@ export type {
   IRegisterImageLoader,
   IStreamingVolumeProperties,
   IViewport,
-  IGenericViewport,
   ViewportContentMode,
   ViewReference,
-  ViewPresentation,
-  ViewPresentationSelector,
+  ViewFraming,
+  ViewFramingSelector,
   ReferenceCompatibleOptions,
+  ReferenceViewableCheck,
   ViewReferenceSpecifier,
   RenderingEngineResizeOptions,
   PublicViewportInput,
   VolumeActor,
   Actor,
   ActorEntry,
-  ActorMapperProxy,
   ImageActor,
   ICanvasActor,
   IImageLoadObject,
@@ -278,6 +284,7 @@ export type {
   ViewportInputOptions,
   VOIRange,
   VOI,
+  VOILUTState,
   DisplayArea,
   FlipDirection,
   ICachedImage,
@@ -318,8 +325,9 @@ export type {
   IMesh,
   // Color
   RGB,
-  ColormapPublic,
+  AppearanceColormap,
   ColormapRegistration,
+  OpacityMapping,
   // PixelData
   PixelDataTypedArray,
   PixelDataTypedArrayString,
@@ -370,6 +378,7 @@ export type {
   VtkOffscreenMultiRenderWindow,
   OffscreenCanvasContainer,
   ViewportDataReference,
+  DisplaySetDescriptor,
   ViewportType,
   ViewportTypeRegistry,
   ViewportTypeConstants,
@@ -394,6 +403,5 @@ export type {
   ViewportFidelityCause,
   ViewportFidelityState,
   ViewportFidelityShownState,
+  FidelityIssue,
 };
-
-export { ActorRenderMode };

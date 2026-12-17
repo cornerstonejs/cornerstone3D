@@ -1,23 +1,14 @@
 import type { Types } from '@cornerstonejs/core';
 import { cache } from '@cornerstonejs/core';
-import { Enums, segmentation, utilities } from '@cornerstonejs/tools';
+import { segmentation, utilities } from '@cornerstonejs/tools';
 import { extractContourData } from './utils/extractContourData';
 
 import type { PolySegConversionOptions } from '../types';
 import { computeSurfaceFromLabelmapSegmentation } from '../Surface/surfaceComputationStrategies';
 import type { SurfaceClipResult } from '../utilities/clipAndCacheSurfacesForViewport';
 import { clipAndCacheSurfacesForViewport } from '../utilities/clipAndCacheSurfacesForViewport';
-import { createAndAddContourSegmentationsFromClippedSurfaces } from './utils/createAndAddContourSegmentationsFromClippedSurfaces';
-import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
-
-const cs3dLogger = cornerstoneUtilities.logger.polySegLog.getLogger(
-  'Contour.contourComputationStrategies'
-);
-
 const { getUniqueSegmentIndices } = utilities.segmentation;
 const { getSegmentation } = segmentation.state;
-const { segmentationStyle } = segmentation;
-const { SegmentationRepresentations } = Enums;
 
 // the map between segment index and the intersection points and lines
 export type RawContourData = Map<number, SurfaceClipResult[]>;
@@ -25,71 +16,31 @@ export type RawContourData = Map<number, SurfaceClipResult[]>;
 /**
  * Computes contour data for a given segmentation.
  * @param segmentationId - The ID of the segmentation.
- * @param options - Optional parameters for the computation.
- * @returns An object containing the annotation UIDs map.
+ * @param options - The viewport defines the cutting planes. Supply segment indices to limit the cuts.
+ * @returns Clipped polylines by segment. They do not enter annotation state.
  * @throws Error if there is not enough data to convert to contour.
  */
-export async function computeContourData(
+export async function computeContourCuts(
   segmentationId: string,
-  options: PolySegConversionOptions = {}
-) {
+  options: PolySegConversionOptions & { viewport: Types.IViewport }
+): Promise<RawContourData> {
+  if (!options?.viewport)
+    throw new TypeError('computeContourCuts requires a viewport');
   const segmentIndices = options.segmentIndices?.length
     ? options.segmentIndices
-    : getUniqueSegmentIndices(segmentationId);
+    : getUniqueSegmentIndices(segmentationId, options.viewport);
 
-  let rawContourData: RawContourData;
-  const segmentation = getSegmentation(segmentationId);
-  const representationData = segmentation.representationData;
-
-  try {
-    if (representationData.Surface) {
-      rawContourData = await computeContourFromSurfaceSegmentation(
-        segmentationId,
-        {
-          segmentIndices,
-          ...options,
-        }
-      );
-    } else if (representationData.Labelmap) {
-      rawContourData = await computeContourFromLabelmapSegmentation(
-        segmentationId,
-        {
-          segmentIndices,
-          ...options,
-        }
-      );
-    }
-  } catch (error) {
-    cs3dLogger.error(error);
-    throw error;
+  const mask = getSegmentation(segmentationId);
+  const source =
+    mask?.sourceRepresentation ??
+    (mask?.representationData.Surface ? 'Surface' : 'Labelmap');
+  const input = { ...options, segmentIndices };
+  if (source === 'Surface')
+    return computeContourFromSurfaceSegmentation(segmentationId, input);
+  if (source === 'Labelmap' && mask?.representationData.Labelmap) {
+    return computeContourFromLabelmapSegmentation(segmentationId, input);
   }
-
-  if (!rawContourData) {
-    throw new Error(
-      'Not enough data to convert to contour, currently only support converting volume labelmap to contour if available'
-    );
-  }
-
-  const { viewport } = options;
-
-  // create the new annotations and add them to the segmentation state representation
-  // data for the contour representation
-  const annotationUIDsMap = createAndAddContourSegmentationsFromClippedSurfaces(
-    rawContourData,
-    viewport,
-    segmentationId
-  );
-
-  segmentationStyle.setStyle(
-    { segmentationId, type: SegmentationRepresentations.Contour },
-    {
-      fillAlpha: 0,
-    }
-  );
-
-  return {
-    annotationUIDsMap,
-  };
+  throw new Error('Expected a surface or labelmap source');
 }
 
 /**
@@ -112,10 +63,7 @@ async function computeContourFromLabelmapSegmentation(
   );
 
   if (!results?.length) {
-    cs3dLogger.error(
-      'Failed to convert labelmap to surface or labelmap is empty'
-    );
-    return;
+    return new Map() as RawContourData;
   }
 
   const { viewport } = options;
@@ -157,17 +105,13 @@ async function computeContourFromSurfaceSegmentation(
 
   const segmentIndices = options.segmentIndices?.length
     ? options.segmentIndices
-    : getUniqueSegmentIndices(segmentationId);
-
-  const segmentIndexToSurfaceId = new Map() as Map<number, string>;
-  const surfaceIdToSegmentIndex = new Map() as Map<string, number>;
+    : getUniqueSegmentIndices(segmentationId, options.viewport);
 
   const segmentation = getSegmentation(segmentationId);
   const representationData = segmentation.representationData.Surface;
   const surfacesInfo = [];
   representationData.geometryIds.forEach((geometryId, segmentIndex) => {
     if (segmentIndices.includes(segmentIndex)) {
-      segmentIndexToSurfaceId.set(segmentIndex, geometryId);
       const surface = cache.getGeometry(geometryId)?.data as Types.ISurface;
       if (surface) {
         surfacesInfo.push({
@@ -178,10 +122,6 @@ async function computeContourFromSurfaceSegmentation(
         });
       }
     }
-  });
-
-  segmentIndexToSurfaceId.forEach((surfaceId, segmentIndex) => {
-    surfaceIdToSegmentIndex.set(surfaceId, segmentIndex);
   });
 
   const polyDataCache = await clipAndCacheSurfacesForViewport(

@@ -2,8 +2,8 @@ import type { PlanarViewport, Types } from '@cornerstonejs/core';
 import {
   RenderingEngine,
   Enums,
-  utilities as csUtils,
   volumeLoader,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   initDemo,
@@ -35,8 +35,8 @@ const volumeDisplaySetId = 'CINETool:volume';
 
 // ======== Set up page ======== //
 setTitleAndDescription(
-  'CINE Tool',
-  'Show the usage of the CINE Tool to play stack and volume viewports.'
+  'Cine playback',
+  'Play a sequence of acquired images or reconstructed slices.'
 );
 
 const size = '512px';
@@ -145,7 +145,7 @@ function setActiveElement(element) {
   const { framesPerSecond: fps = defaultFramesPerSecond } =
     csToolsUtilities.cine.getToolState(activeElement) ?? {};
 
-  (<HTMLInputElement>document.querySelector('#fpsSlider')).value = fps;
+  (<HTMLInputElement>document.querySelector('#fpsSlider')).value = String(fps);
 
   (<HTMLElement>document.querySelector('#fpsSlider-label')).innerText =
     ` Frames per second: ${fps}`;
@@ -284,13 +284,10 @@ async function run() {
 
   volume.load();
 
-  csUtils.genericViewportDisplaySetMetadataProvider.add(stackDisplaySetId, {
-    kind: 'planar',
+  displaySetRegistry.add(stackDisplaySetId, {
     imageIds,
-    initialImageIdIndex: 0,
   });
-  csUtils.genericViewportDisplaySetMetadataProvider.add(volumeDisplaySetId, {
-    kind: 'planar',
+  displaySetRegistry.add(volumeDisplaySetId, {
     imageIds,
     volumeId,
   });
@@ -299,14 +296,19 @@ async function run() {
 
   await renderingEngine
     .getViewport<PlanarViewport>(stackViewportId)
-    .setDisplaySets({ displaySetId: stackDisplaySetId });
+    .setDisplaySets({
+      displaySetId: stackDisplaySetId,
+      options: { initialImageIdIndex: 0 },
+    });
 
   await Promise.all(
-    volumeViewportsIds.map((viewportId) =>
-      renderingEngine
-        .getViewport<PlanarViewport>(viewportId)
-        .setDisplaySets({ displaySetId: volumeDisplaySetId })
-    )
+    volumeViewportsIds.map(async (viewportId) => {
+      const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
+
+      await viewport.setDisplaySets({
+        displaySetId: volumeDisplaySetId,
+      });
+    })
   );
 
   // Render the image

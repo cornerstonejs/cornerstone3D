@@ -5,20 +5,20 @@ jest.mock('../src/RenderingEngine/helpers/cpuFallback/drawImageSync', () => ({
 
 import vtkImageData from '@kitware/vtk.js/Common/DataModel/ImageData';
 import { BlendModes, Events, InterpolationType } from '../src/enums';
-import { ActorRenderMode } from '../src/types';
+import { PlanarRenderModeId } from '../src/RenderingEngine/Viewports/Planar/planarRenderModeIds';
 import drawImageSync from '../src/RenderingEngine/helpers/cpuFallback/drawImageSync';
 import * as setDefaultVolumeVOIModule from '../src/RenderingEngine/helpers/setDefaultVolumeVOI';
-import { CpuVolumeSliceRenderPath } from '../src/RenderingEngine/GenericViewport/Planar/CpuVolumeSliceRenderPath';
+import { CanvasCpuSliceRenderPath } from '../src/RenderingEngine/Viewports/Planar/CanvasCpuSliceRenderPath';
 import {
-  PlanarSampledSliceCanvas,
+  PlanarCpuSliceCanvas,
   getSliceCanvasTransform,
-} from '../src/RenderingEngine/GenericViewport/Planar/planarSampledSliceCanvas';
+} from '../src/RenderingEngine/Viewports/Planar/planarCpuSliceCanvas';
 import {
   PlanarSliceSampler,
   getScreenSliceGeometry,
-} from '../src/RenderingEngine/GenericViewport/Planar/planarSampledSlice';
-import { worldToCanvasPlanarViewState } from '../src/RenderingEngine/GenericViewport/Planar/planarAdapterCoordinateTransforms';
-import { SAMPLED_SLICE_REST_DELAY_MS } from '../src/RenderingEngine/GenericViewport/Planar/planarSampledSliceRest';
+} from '../src/RenderingEngine/Viewports/Planar/planarCpuSlice';
+import { worldToCanvasPlanarViewState } from '../src/RenderingEngine/Viewports/Planar/planarAdapterCoordinateTransforms';
+import { CPU_SLICE_REST_DELAY_MS } from '../src/RenderingEngine/Viewports/Planar/planarCpuSliceRest';
 import VoxelManager from '../src/utilities/VoxelManager';
 import eventTarget from '../src/eventTarget';
 import { getConfiguration } from '../src/init';
@@ -43,14 +43,16 @@ function createTestVolume({
   modality = 'CT',
   offset = 0,
   dynamic = false,
+  side = 4,
 } = {}) {
-  const dimensions = [4, 4, 4];
-  const scalarData = new ArrayType(64);
+  const dimensions = [side, side, 4];
+  const scalarData = new ArrayType(side * side * 4);
   const fill = (add) => {
     for (let k = 0; k < 4; k++) {
-      for (let j = 0; j < 4; j++) {
-        for (let i = 0; i < 4; i++) {
-          scalarData[i + j * 4 + k * 16] = voxelValue(i, j, k) + add;
+      for (let j = 0; j < side; j++) {
+        for (let i = 0; i < side; i++) {
+          scalarData[i + j * side + k * side * side] =
+            voxelValue(i % 4, j % 4, k) + add;
         }
       }
     }
@@ -162,7 +164,7 @@ function obliqueCamera() {
 
 /**
  * The context of the CPU volume path. The display set is an overlay
- * (`isCurrentDataId` is false), which follows the camera of the view and
+ * (`isCurrentDisplaySetId` is false), which follows the camera of the view and
  * needs no resolved view of the viewport.
  */
 function createContext(canvas, camera) {
@@ -174,7 +176,7 @@ function createContext(canvas, camera) {
     viewport: {
       element,
       getViewState: jest.fn(() => ({})),
-      isCurrentDataId: jest.fn(() => false),
+      isCurrentDisplaySetId: jest.fn(() => false),
       invalidateResolvedView: jest.fn(),
     },
     view: { activeSourceICamera: camera },
@@ -201,11 +203,11 @@ async function mount({
   volume = createTestVolume(),
   canvas = createCanvas(),
   camera = coronalCamera([1.5, 1.5, 1.5]),
-  presentation,
+  appearance,
   reference,
 } = {}) {
   const ctx = createContext(canvas, camera);
-  const path = new CpuVolumeSliceRenderPath();
+  const path = new CanvasCpuSliceRenderPath();
   const attachment = await path.addData(
     ctx,
     {
@@ -222,8 +224,8 @@ async function mount({
 
   ctx.display.renderNow.mockImplementation(() => attachment.render());
 
-  if (presentation) {
-    attachment.updateDataPresentation(presentation);
+  if (appearance) {
+    attachment.updateAppearance(appearance);
   }
 
   return { ctx, attachment, volume, rendering: attachment.rendering };
@@ -246,16 +248,16 @@ function lastDrawnPixels() {
   return Array.from(lastDrawnImage().getPixelData());
 }
 
-describe('CpuVolumeSliceRenderPath', () => {
+describe('CanvasCpuSliceRenderPath', () => {
   let voiSpy;
 
   beforeEach(() => {
     jest.useFakeTimers();
     jest.clearAllMocks();
     voiSpy = jest
-      .spyOn(setDefaultVolumeVOIModule, 'getDefaultVolumeVOIRange')
-      .mockResolvedValue({ lower: 0, upper: 400 });
-    drawSpy = jest.spyOn(PlanarSampledSliceCanvas.prototype, 'draw');
+      .spyOn(setDefaultVolumeVOIModule, 'getDefaultVolumeVOISync')
+      .mockReturnValue({ voiRange: { lower: 0, upper: 400 } });
+    drawSpy = jest.spyOn(PlanarCpuSliceCanvas.prototype, 'draw');
     putImageDataSpy = jest.spyOn(
       CanvasRenderingContext2D.prototype,
       'putImageData'
@@ -284,7 +286,7 @@ describe('CpuVolumeSliceRenderPath', () => {
     expect(rendering.renderingInvalidated).toBe(false);
   });
 
-  it('emits IMAGE_RENDERED for each render, also from the kept slice', async () => {
+  it('reports each draw, including a cached slice, and leaves IMAGE_RENDERED to the viewport', async () => {
     const { attachment, ctx } = await mount();
     const listener = jest.fn();
 
@@ -292,7 +294,7 @@ describe('CpuVolumeSliceRenderPath', () => {
     attachment.render();
     attachment.render();
 
-    expect(listener).toHaveBeenCalledTimes(2);
+    expect(listener).not.toHaveBeenCalled();
     expect(ctx.display.markRendered).toHaveBeenCalledTimes(2);
   });
 
@@ -305,7 +307,7 @@ describe('CpuVolumeSliceRenderPath', () => {
     });
     const imageData = attachment.getImageData();
 
-    expect(entry.actorMapper.renderMode).toBe(ActorRenderMode.CPU_VOLUME);
+    expect(entry.displaySetId).toBe('cpu-volume:data');
     expect(entry.actor).toBe(rendering.compatibilityActor);
     expect(entry.actor.getClassName()).toBe('CanvasActor');
     expect(imageData.dimensions).toEqual([4, 4, 4]);
@@ -321,11 +323,11 @@ describe('CpuVolumeSliceRenderPath', () => {
     expect(lastDrawnImage().width).toBe(4);
     expect(lastDrawnImage().height).toBe(4);
 
-    jest.advanceTimersByTime(SAMPLED_SLICE_REST_DELAY_MS);
+    jest.advanceTimersByTime(CPU_SLICE_REST_DELAY_MS);
 
     expect(rendering.getSliceCacheStatistics().refined).toBe(1);
     expect(lastDrawnImage().width).toBe(1);
-    expect(lastDrawnPixels()).toEqual([167]);
+    expect(lastDrawnPixels()).toEqual([166.5]);
   });
 
   it('samples a linear plane through the half-voxel boundary of the volume', async () => {
@@ -334,9 +336,9 @@ describe('CpuVolumeSliceRenderPath', () => {
     });
 
     attachment.render();
-    jest.advanceTimersByTime(SAMPLED_SLICE_REST_DELAY_MS);
+    jest.advanceTimersByTime(CPU_SLICE_REST_DELAY_MS);
 
-    expect(lastDrawnPixels()).toEqual([152]);
+    expect(lastDrawnPixels()).toEqual([151.5]);
   });
 
   it('draws nothing for a plane outside the volume', async () => {
@@ -352,7 +354,7 @@ describe('CpuVolumeSliceRenderPath', () => {
 
   it('keeps a NEAREST straight cut at voxel size, on the nearest slice, without smoothing', async () => {
     const { attachment, ctx, rendering } = await mount({
-      presentation: { interpolationType: InterpolationType.NEAREST },
+      appearance: { interpolationType: InterpolationType.NEAREST },
     });
     const smoothing = [];
 
@@ -360,7 +362,7 @@ describe('CpuVolumeSliceRenderPath', () => {
       smoothing.push(this.imageSmoothingEnabled);
     });
     attachment.render();
-    jest.advanceTimersByTime(SAMPLED_SLICE_REST_DELAY_MS);
+    jest.advanceTimersByTime(CPU_SLICE_REST_DELAY_MS);
 
     expect(rendering.getSliceCacheStatistics().refined).toBe(0);
     expect(lastDrawnImage().width).toBe(4);
@@ -374,14 +376,14 @@ describe('CpuVolumeSliceRenderPath', () => {
     const { attachment, rendering } = await mount({
       canvas: createCanvas(20, 10),
       camera: obliqueCamera(),
-      presentation: { interpolationType: InterpolationType.NEAREST },
+      appearance: { interpolationType: InterpolationType.NEAREST },
     });
 
     attachment.render();
 
     const voxelSize = lastDrawnImage();
 
-    jest.advanceTimersByTime(SAMPLED_SLICE_REST_DELAY_MS);
+    jest.advanceTimersByTime(CPU_SLICE_REST_DELAY_MS);
 
     expect(voxelSize.width).not.toBe(20);
     expect(rendering.getSliceCacheStatistics().refined).toBe(1);
@@ -394,7 +396,7 @@ describe('CpuVolumeSliceRenderPath', () => {
     const { attachment, ctx, rendering } = await mount({
       canvas: createCanvas(8, 8),
       camera,
-      presentation: { interpolationType: InterpolationType.NEAREST },
+      appearance: { interpolationType: InterpolationType.NEAREST },
     });
 
     attachment.render();
@@ -406,7 +408,7 @@ describe('CpuVolumeSliceRenderPath', () => {
       focalPoint: [1, 1, 1],
     };
     attachment.render();
-    attachment.updateDataPresentation({
+    attachment.updateAppearance({
       interpolationType: InterpolationType.NEAREST,
       voiRange: { lower: 0, upper: 100 },
     });
@@ -422,13 +424,13 @@ describe('CpuVolumeSliceRenderPath', () => {
     const { attachment, ctx, rendering } = await mount({
       canvas: createCanvas(8, 8),
       camera: axialCamera(1),
-      presentation: { interpolationType: InterpolationType.NEAREST },
+      appearance: { interpolationType: InterpolationType.NEAREST },
     });
 
     attachment.render();
     ctx.view.activeSourceICamera = axialCamera(2);
     attachment.render();
-    jest.advanceTimersByTime(SAMPLED_SLICE_REST_DELAY_MS);
+    jest.advanceTimersByTime(CPU_SLICE_REST_DELAY_MS);
     jest.runOnlyPendingTimers();
 
     expect(rendering.getSliceCacheStatistics().prefetched).toBeGreaterThan(0);
@@ -450,7 +452,7 @@ describe('CpuVolumeSliceRenderPath', () => {
       const { attachment } = await mount({
         canvas: createCanvas(8, 8),
         camera: axialCamera(1),
-        presentation: {
+        appearance: {
           interpolationType: InterpolationType.NEAREST,
           slabThickness: 2,
           blendMode,
@@ -474,11 +476,32 @@ describe('CpuVolumeSliceRenderPath', () => {
     ).toBe(true);
   });
 
-  it('draws the plain slice for a slab beyond the CPU work limit, then the slab sampled in steps at rest', async () => {
+  it('draws a coarse slab, never the plain slice, for a slab beyond the work done at once, then the slab sampled in steps at rest', async () => {
+    const planar = getConfiguration().rendering.planar;
+    const { cpuSlab } = planar;
+
+    planar.cpuSlab = { ...cpuSlab, maxVoxelSamples: 0 };
+
+    try {
+      await drawsCoarseSlabThenStepsAtRest();
+    } finally {
+      planar.cpuSlab = cpuSlab;
+    }
+  });
+
+  /**
+   * Mounts a slab far thicker than the volume, which the work at once does
+   * not cover, and checks that the first draw is a coarse slab and the draw
+   * at rest the slab.
+   */
+  async function drawsCoarseSlabThenStepsAtRest() {
+    // Four actual planes must exceed the budget, independent of how
+    // far beyond the data the slab extends.
     const { attachment, rendering } = await mount({
+      volume: createTestVolume({ side: 512 }),
       canvas: createCanvas(8, 8),
-      camera: axialCamera(1),
-      presentation: {
+      camera: { ...axialCamera(1, 256), focalPoint: [255.5, 255.5, 1] },
+      appearance: {
         interpolationType: InterpolationType.NEAREST,
         slabThickness: 2e5,
         blendMode: BlendModes.MAXIMUM_INTENSITY_BLEND,
@@ -489,12 +512,32 @@ describe('CpuVolumeSliceRenderPath', () => {
     rendering.refreshFidelity();
 
     expect(
-      lastDrawnPixels().every((value) => Math.floor(value / 100) === 1)
+      lastDrawnPixels().some((value) => Math.floor(value / 100) !== 1)
     ).toBe(true);
     expect(rendering.qualityPending).toBe(true);
 
-    jest.advanceTimersByTime(SAMPLED_SLICE_REST_DELAY_MS);
+    jest.advanceTimersByTime(CPU_SLICE_REST_DELAY_MS);
     jest.runAllTimers();
+    rendering.refreshFidelity();
+
+    expect(
+      lastDrawnPixels().every((value) => Math.floor(value / 100) === 3)
+    ).toBe(true);
+    expect(rendering.qualityPending).toBe(false);
+  }
+
+  it('draws the full slab of a plane of the voxel grid within the work bound of rendering.planar.cpuSlab at once, with no coarse slab', async () => {
+    const { attachment, rendering } = await mount({
+      canvas: createCanvas(8, 8),
+      camera: axialCamera(1),
+      appearance: {
+        interpolationType: InterpolationType.NEAREST,
+        slabThickness: 2e5,
+        blendMode: BlendModes.MAXIMUM_INTENSITY_BLEND,
+      },
+    });
+
+    attachment.render();
     rendering.refreshFidelity();
 
     expect(
@@ -503,13 +546,13 @@ describe('CpuVolumeSliceRenderPath', () => {
     expect(rendering.qualityPending).toBe(false);
   });
 
-  it('samples again and renders when the time point of a dynamic volume changes', async () => {
+  it('samples again and renders when the dimension group of a dynamic volume changes', async () => {
     const volume = createTestVolume({ dynamic: true });
     const { attachment, ctx, rendering } = await mount({
       volume,
       canvas: createCanvas(8, 8),
       camera: axialCamera(1),
-      presentation: { interpolationType: InterpolationType.NEAREST },
+      appearance: { interpolationType: InterpolationType.NEAREST },
     });
 
     attachment.render();
@@ -559,6 +602,42 @@ describe('CpuVolumeSliceRenderPath', () => {
 
     attachment.removeData();
     cpuVolume.volumeModifiedThrottleMs = throttleMs;
+  });
+
+  it('reads a streaming VOI once across samples, then refreshes the curve at completion', async () => {
+    const volume = createTestVolume();
+    volume.loadStatus = { loaded: false, loading: true };
+    const { attachment, rendering } = await mount({ volume });
+    const initialReads = voiSpy.mock.calls.length;
+    expect(initialReads).toBe(1);
+    attachment.render();
+    attachment.render();
+    expect(voiSpy).toHaveBeenCalledTimes(1);
+    const voiLUT = {
+      firstValueMapped: 0,
+      numBitsPerEntry: 8,
+      lut: [0, 64, 255],
+    };
+    voiSpy.mockReturnValue({
+      voiRange: { lower: 0, upper: 2 },
+      voiLUTFunction: 'SIGMOID',
+      voiLUT,
+    });
+    volume.loadStatus = { loaded: true, loading: false };
+    const completed = () =>
+      eventTarget.dispatchEvent(
+        new CustomEvent(Events.IMAGE_VOLUME_LOADING_COMPLETED, {
+          detail: { volumeId: volume.volumeId },
+        })
+      );
+    completed();
+    expect(rendering.defaultVOILUT).toEqual(voiLUT);
+    expect(rendering.defaultVOILUTFunction).toBe('SIGMOID');
+    expect(rendering.defaultVOIRange).toEqual({ lower: 0, upper: 2 });
+    attachment.render();
+    completed();
+    expect(voiSpy).toHaveBeenCalledTimes(2);
+    attachment.removeData();
   });
 
   it('clears the voxel cache again on the deferred loading-completed render', async () => {
@@ -652,7 +731,7 @@ describe('CpuVolumeSliceRenderPath', () => {
         volume: createColourVolume(numberOfComponents),
         canvas: createCanvas(8, 8),
         camera: axialCamera(1),
-        presentation: { interpolationType: InterpolationType.NEAREST },
+        appearance: { interpolationType: InterpolationType.NEAREST },
       });
 
       attachment.render();
@@ -695,7 +774,7 @@ describe('CpuVolumeSliceRenderPath', () => {
     });
 
     attachment.render();
-    jest.advanceTimersByTime(SAMPLED_SLICE_REST_DELAY_MS);
+    jest.advanceTimersByTime(CPU_SLICE_REST_DELAY_MS);
 
     const image = lastDrawnImage();
     const pixels = lastDrawnPixels();
@@ -712,7 +791,7 @@ describe('CpuVolumeSliceRenderPath', () => {
     const { attachment, rendering } = await mount({
       volume: createTestVolume({ ArrayType: Uint8Array }),
       reference: { kind: 'segmentation' },
-      presentation: { interpolationType: InterpolationType.NEAREST },
+      appearance: { interpolationType: InterpolationType.NEAREST },
     });
     const renderActor = jest
       .spyOn(rendering.compatibilityActor, 'render')
@@ -729,7 +808,7 @@ describe('CpuVolumeSliceRenderPath', () => {
   });
 });
 
-describe('PlanarSampledSliceCanvas', () => {
+describe('PlanarCpuSliceCanvas', () => {
   const slice = (pixelData, overrides = {}) => ({
     pixelData,
     width: 2,
@@ -746,30 +825,26 @@ describe('PlanarSampledSliceCanvas', () => {
     ...overrides,
   });
 
-  it('rounds the float samples of a CT slice for the LUT and keeps those of a PT slice', () => {
-    const ct = new PlanarSampledSliceCanvas(
-      createTestVolume({ ArrayType: Float32Array }),
-      4,
-      4
+  it('keeps fractional CT and PT samples until display mapping', () => {
+    const ct = new PlanarCpuSliceCanvas(
+      createTestVolume({ ArrayType: Float32Array })
     );
-    const pt = new PlanarSampledSliceCanvas(
-      createTestVolume({ ArrayType: Float32Array, modality: 'PT' }),
-      4,
-      4
+    const pt = new PlanarCpuSliceCanvas(
+      createTestVolume({ ArrayType: Float32Array, modality: 'PT' })
     );
     const samples = new Float32Array([1.4, 2.6]);
     const ctImage = ct.setSlice(slice(samples)).image;
     const ptImage = pt.setSlice(slice(samples)).image;
 
-    expect(Array.from(ctImage.getPixelData())).toEqual([1, 3]);
-    expect(ctImage.minPixelValue).toBe(1);
-    expect(ctImage.maxPixelValue).toBe(3);
+    expect(ctImage.getPixelData()).toBe(samples);
+    expect(ctImage.minPixelValue).toBeCloseTo(1.4);
+    expect(ctImage.maxPixelValue).toBeCloseTo(2.6);
     expect(ptImage.getPixelData()).toBe(samples);
     expect(ptImage.minPixelValue).toBeCloseTo(1.4);
   });
 
   it('makes an RGBA image of a slice with 4 components', () => {
-    const canvas = new PlanarSampledSliceCanvas(createColourVolume(4), 4, 4);
+    const canvas = new PlanarCpuSliceCanvas(createColourVolume(4));
     const pixels = new Uint8Array([1, 2, 3, 255, 4, 5, 6, 255]);
     const image = canvas.setSlice(
       slice(pixels, { numberOfComponents: 4 })
@@ -787,8 +862,8 @@ describe('PlanarSampledSliceCanvas', () => {
    * returns the RGBA bytes of the coloured slice and the transform it was
    * drawn with.
    */
-  const drawSlice = (volume, sliceToDraw, presentation) => {
-    const canvas = new PlanarSampledSliceCanvas(volume, 4, 4);
+  const drawSlice = (volume, sliceToDraw, appearance) => {
+    const canvas = new PlanarCpuSliceCanvas(volume);
     const target = createCanvas(4, 4);
     const context = target.getContext('2d');
     const putImageData = jest.spyOn(
@@ -810,7 +885,7 @@ describe('PlanarSampledSliceCanvas', () => {
         viewPlaneNormal: [0, 0, -1],
         viewUp: [0, -1, 0],
       },
-      presentation,
+      appearance,
       invalidated: true,
     });
 
@@ -839,7 +914,7 @@ describe('PlanarSampledSliceCanvas', () => {
     expect(channel(pixels, 3)).toEqual([255, 255, 255, 255]);
   });
 
-  it('reads the values of a colormap opacity array as values of the data, as the legacy volume viewport and the GPU draw step do', () => {
+  it('reads the values of a colormap opacity mapping as values of the data, as the legacy volume viewport and the GPU draw step do', () => {
     const { pixels } = drawSlice(
       createTestVolume({ ArrayType: Float32Array, modality: 'PT' }),
       slice(new Float32Array([0, 1, 5, 10]), { width: 4 }),
@@ -847,7 +922,7 @@ describe('PlanarSampledSliceCanvas', () => {
         voiRange: { lower: 0, upper: 20 },
         colormap: {
           name: 'hsv',
-          opacity: [
+          opacityMapping: [
             { value: 0, opacity: 0 },
             { value: 10, opacity: 1 },
           ],
@@ -886,11 +961,11 @@ describe('PlanarSampledSliceCanvas', () => {
   });
 
   it('moves a NEAREST slice back by a small part of a pixel, so that a tie shows the next pixel as the GPU does', () => {
-    const presentation = { voiRange: { lower: 0, upper: 400 } };
+    const appearance = { voiRange: { lower: 0, upper: 400 } };
     const values = new Float32Array([0, 400]);
-    const linear = drawSlice(createTestVolume(), slice(values), presentation);
+    const linear = drawSlice(createTestVolume(), slice(values), appearance);
     const nearest = drawSlice(createTestVolume(), slice(values), {
-      ...presentation,
+      ...appearance,
       interpolationType: InterpolationType.NEAREST,
     });
     const [a, b, c, d, e, f] = linear.transform;
@@ -912,7 +987,7 @@ describe('PlanarSampledSliceCanvas', () => {
     values[0] = 255;
     values[1] = 1;
 
-    const canvas = new PlanarSampledSliceCanvas(createTestVolume(), 4, 4);
+    const canvas = new PlanarCpuSliceCanvas(createTestVolume());
     const target = createCanvas(4, 4);
     const context = target.getContext('2d');
     const below = context.createImageData(4, 4);
@@ -932,11 +1007,11 @@ describe('PlanarSampledSliceCanvas', () => {
         composition: { clearedRenderPassId: -1, renderPassId: 1 },
       },
       camera,
-      presentation: {
+      appearance: {
         voiRange: { lower: 0, upper: 255 },
         colormap: {
           name: 'hsv',
-          opacity: [
+          opacityMapping: [
             { value: 0, opacity: 0 },
             { value: 255, opacity: 0.6 },
           ],
@@ -959,7 +1034,7 @@ describe('PlanarSampledSliceCanvas', () => {
   });
 
   it('makes the image again only for another slice', () => {
-    const canvas = new PlanarSampledSliceCanvas(createTestVolume(), 4, 4);
+    const canvas = new PlanarCpuSliceCanvas(createTestVolume());
     const first = slice(new Int16Array([1, 2]));
 
     expect(canvas.setSlice(first).changed).toBe(true);

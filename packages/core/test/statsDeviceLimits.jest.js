@@ -29,7 +29,7 @@ function sampledRendering(ArrayType) {
   const mapper = { getInputData: () => input };
 
   return {
-    renderMode: 'vtkSampledSlice',
+    renderMode: 'vtkCpuSlice',
     mapper,
     actor: { getMapper: () => mapper },
   };
@@ -108,9 +108,9 @@ describe('device facts in the debug panel', () => {
           viewportType: 'planar',
           bindings: [
             {
-              dataId: 'pt',
+              displaySetId: 'pt',
               role: 'overlay',
-              renderMode: 'vtkSampledSlice',
+              renderMode: 'vtkCpuSlice',
               gpuTextures: [texture],
             },
           ],

@@ -1,0 +1,62 @@
+{
+  "cornerstone3d-6-manual": [
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "3",
+        "rule": "segmentation.addLabelmapRepresentationToViewport: add data once with segmentation.addSegmentations. Choose a target when multiple masks arrive together. For one representation use mask.display.forViewport(viewport).setRepresentation(type). Convert colorLUTOrIndex to segment colors. Rendering is automatic"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "4",
+        "rule": "segmentation.addSegmentationRepresentations: add data once with segmentation.addSegmentations. Choose a target when multiple masks arrive together. For one representation use mask.display.forViewport(viewport).setRepresentation(type). Convert colorLUTOrIndex to segment colors. Rendering is automatic"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "4",
+        "rule": "useSliceRendering: mask rendering is automatic. Keep smoothEdges and remove only the renderer flag"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "5",
+        "rule": "useSliceRendering: mask rendering is automatic. Keep smoothEdges and remove only the renderer flag"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "6",
+        "rule": "segmentation.removeSegmentationRepresentation: To remove a row, remember exclusions for this presentation and use context.forViewport(viewport).configure({ scope: { exclude: [{ segmentationId }] } }). To keep the row use mask.display.forViewport(viewport).setVisible(false). Neither deletes data"
+      },
+      "count": 1
+    }
+  ],
+  "cornerstone3d-6-review": [
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "2",
+        "rule": "segmentation.config.style.setStyle: useSliceRendering: mask rendering is automatic. Keep smoothEdges and remove only the renderer flag"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "3",
+        "rule": "useSliceRendering: mask rendering is automatic. Keep smoothEdges and remove only the renderer flag"
+      },
+      "count": 1
+    }
+  ]
+}

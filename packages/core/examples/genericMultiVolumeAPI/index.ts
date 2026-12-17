@@ -2,20 +2,19 @@ import type { PlanarViewport, Types } from '@cornerstonejs/core';
 import {
   RenderingEngine,
   Enums,
-  getRenderingEngine,
-  utilities,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import * as cornerstoneTools from '@cornerstonejs/tools';
 import {
   initDemo,
-  createImageIdsAndCacheMetaData,
   setTitleAndDescription,
   addButtonToToolbar,
   addDropdownToToolbar,
   addSliderToToolbar,
   ctVoiRange,
 } from '../../../../utils/demo/helpers';
-import { getBooleanUrlParam } from '../../../../utils/demo/helpers/exampleParameters';
+import { loadDemoSeries } from '../../../../utils/demo/helpers/loadDemoSeries';
+import vtkColorMaps from '@kitware/vtk.js/Rendering/Core/ColorTransferFunction/ColorMaps';
 
 const {
   PanTool,
@@ -26,17 +25,12 @@ const {
 } = cornerstoneTools;
 const { MouseBindings } = csToolsEnums;
 
-// This is for debugging purposes
-console.warn(
-  'Click on index.ts to open source code for this example --------->'
-);
-
 const { ViewportType } = Enums;
 const renderingEngineId = 'myRenderingEngine';
 const viewportId = 'CT_SAGITTAL_STACK_GENERIC';
 const toolGroupId = 'myToolGroupNext';
-const ctDataId = 'multi-volume-api-next:ct';
-const ptDataId = 'multi-volume-api-next:pt';
+const ctDisplaySetId = 'multi-volume-api-next:ct';
+const ptDisplaySetId = 'multi-volume-api-next:pt';
 const defaultOrientation = Enums.OrientationAxis.SAGITTAL;
 
 const volumeLoaderScheme = 'cornerstoneStreamingImageVolume';
@@ -44,210 +38,150 @@ const ctVolumeName = 'CT_VOLUME_ID_GENERIC';
 const ctVolumeId = `${volumeLoaderScheme}:${ctVolumeName}`;
 const ptVolumeName = 'PT_VOLUME_ID_GENERIC';
 const ptVolumeId = `${volumeLoaderScheme}:${ptVolumeName}`;
-const PET_DEFAULT_OPACITY = getDefaultPetOpacity();
-
-function getViewport(): PlanarViewport {
-  return getRenderingEngine(renderingEngineId).getViewport(
-    viewportId
-  ) as PlanarViewport;
-}
-
-function updatePetColormap(patch: {
-  name?: string;
-  opacity?: number;
-  threshold?: number;
-}) {
-  const viewport = getViewport();
-  const currentColormap =
-    viewport.getDisplaySetPresentation(ptDataId)?.colormap || {};
-
-  viewport.setDisplaySetPresentation(ptDataId, {
-    colormap: {
-      ...currentColormap,
-      ...patch,
-    },
-  });
-  viewport.render();
-}
+const PET_OPACITY = 0.4;
+const PET_PALETTE = 'hsv';
 
 setTitleAndDescription(
-  'Multi Volume GenericViewport API',
-  'Demonstrates fused CT/PT rendering using the clean Planar GenericViewport multi-dataset API.'
+  'PET/CT fusion',
+  'Drag or scroll to change slice. Middle-drag to pan and right-drag to zoom. Hide PET to inspect CT alone. The PET settings stay with the display set.'
 );
 
-const content = document.getElementById('content');
 const element = document.createElement('div');
 element.id = 'cornerstone-element';
 element.style.width = '512px';
 element.style.height = '512px';
+element.oncontextmenu = (event) => event.preventDefault();
+document.getElementById('content').appendChild(element);
 
-content.appendChild(element);
-
-const eventDetailsElement = document.createElement('div');
-eventDetailsElement.id = 'event-details';
-eventDetailsElement.style.margin = '10px';
-eventDetailsElement.style.padding = '10px';
-eventDetailsElement.style.border = '1px solid #ccc';
-eventDetailsElement.style.backgroundColor = '#f8f8f8';
-eventDetailsElement.style.fontFamily = 'monospace';
-eventDetailsElement.style.maxHeight = '150px';
-eventDetailsElement.style.overflow = 'auto';
-eventDetailsElement.innerText = 'Colormap modification events will appear here';
-
-content.appendChild(eventDetailsElement);
-
-addSliderToToolbar({
-  title: 'Opacity',
-  range: [0, 1],
-  step: 0.05,
-  defaultValue: PET_DEFAULT_OPACITY,
-  onSelectedValueChange: (value) => {
-    updatePetColormap({
-      opacity: Number(value),
-    });
-  },
-});
-
-addSliderToToolbar({
-  title: 'PET Threshold',
-  range: [0, 5],
-  step: 0.1,
-  defaultValue: 0,
-  onSelectedValueChange: (value) => {
-    const threshold = Number(value);
-
-    updatePetColormap({
-      threshold: threshold > 0 ? threshold : undefined,
-    });
-  },
-});
-
-addButtonToToolbar({
-  title: 'Set CT VOI Range',
-  onClick: () => {
-    const viewport = getViewport();
-
-    viewport.setDisplaySetPresentation(ctDataId, {
-      voiRange: { lower: -1500, upper: 2500 },
-    });
-    viewport.render();
-  },
-});
-
-addButtonToToolbar({
-  title: 'Reset Viewport',
-  onClick: () => {
-    const viewport = getViewport();
-
-    viewport.resetViewState();
-    viewport.render();
-  },
-});
-
-addButtonToToolbar({
-  title: 'toggle PET',
-  onClick: () => {
-    const viewport = getViewport();
-    const visible =
-      viewport.getDisplaySetPresentation(ptDataId)?.visible ?? true;
-
-    viewport.setDisplaySetPresentation(ptDataId, {
-      visible: !visible,
-    });
-    viewport.render();
-  },
-});
-
-const orientationOptions = {
-  axial: 'axial',
-  sagittal: 'sagittal',
-  coronal: 'coronal',
-  oblique: 'oblique',
-};
-
-addDropdownToToolbar({
-  options: {
-    values: ['axial', 'sagittal', 'coronal', 'oblique'],
-    defaultValue: 'sagittal',
-  },
-  onSelectedValueChange: (selectedValue) => {
-    const viewport = getViewport();
-
-    switch (selectedValue) {
-      case orientationOptions.axial:
-        viewport.setOrientation(Enums.OrientationAxis.AXIAL);
-        break;
-      case orientationOptions.sagittal:
-        viewport.setOrientation(Enums.OrientationAxis.SAGITTAL);
-        break;
-      case orientationOptions.coronal:
-        viewport.setOrientation(Enums.OrientationAxis.CORONAL);
-        break;
-      case orientationOptions.oblique:
-        viewport.setViewState({
-          orientation: {
-            viewUp: [
-              -0.5962687530844388, 0.5453181550345819, -0.5891448751239446,
-            ],
-            viewPlaneNormal: [
-              -0.5962687530844388, 0.5453181550345819, -0.5891448751239446,
-            ],
-          },
-        });
-        viewport.resetViewState();
-        break;
-    }
-
-    viewport.render();
-  },
-});
-
-function addColormapEventListener() {
-  element.addEventListener(Enums.Events.COLORMAP_MODIFIED, function (event) {
-    const { volumeId, colormap } = event.detail;
-
-    if (volumeId === ptVolumeId) {
-      const opacity = colormap.opacity;
-      const threshold = colormap.threshold;
-      const opacityToUse = Array.isArray(opacity)
-        ? opacity.reduce((max, current) => Math.max(max, current.opacity), 0)
-        : opacity;
-
-      const details: Record<string, string> = {
-        type: 'Colormap Modified',
-        volumeId,
-        opacity: opacityToUse.toFixed(2),
-        timestamp: new Date().toLocaleTimeString(),
-      };
-
-      if (typeof threshold === 'number') {
-        details.threshold = threshold.toFixed(2);
-      }
-
-      eventDetailsElement.innerText = JSON.stringify(details, null, 2);
-    }
+function applyInitialAppearance(viewport: PlanarViewport) {
+  viewport.setDisplaySetAppearance(ctDisplaySetId, { voiRange: ctVoiRange });
+  viewport.setDisplaySetAppearance(ptDisplaySetId, {
+    colormap: { name: PET_PALETTE },
+    opacity: PET_OPACITY,
   });
+}
+
+function addControls(viewport: PlanarViewport) {
+  const orientations = {
+    axial: Enums.OrientationAxis.AXIAL,
+    sagittal: Enums.OrientationAxis.SAGITTAL,
+    coronal: Enums.OrientationAxis.CORONAL,
+    oblique: {
+      viewUp: [-0.43474846, 0.39759962, 0.80802742] as Types.Point3,
+      viewPlaneNormal: [-0.59626875, 0.54531816, -0.58914488] as Types.Point3,
+    },
+  };
+  const orientation = addDropdownToToolbar({
+    id: 'plane',
+    labelText: 'Plane',
+    options: { values: Object.keys(orientations), defaultValue: 'sagittal' },
+    onSelectedValueChange: (plane) => {
+      viewport.setOrientation(orientations[plane]);
+      viewport.resetViewState({ resetOrientation: false });
+    },
+  });
+
+  addButtonToToolbar({
+    title: 'Set CT VOI Range',
+    onClick: () =>
+      viewport.setDisplaySetAppearance(ctDisplaySetId, {
+        voiRange: { lower: -1500, upper: 2500 },
+      }),
+  });
+
+  // Hiding a layer keeps its bindings, appearance and position.
+  addButtonToToolbar({
+    title: 'Toggle PET',
+    onClick: () => {
+      const { visible = true } =
+        viewport.getEffectiveDisplaySetAppearance(ptDisplaySetId);
+      viewport.setDisplaySetAppearance(ptDisplaySetId, { visible: !visible });
+    },
+  });
+  const palette = addDropdownToToolbar({
+    id: 'pet-palette',
+    labelText: 'PET palette',
+    options: { values: vtkColorMaps.rgbPresetNames, defaultValue: PET_PALETTE },
+    onSelectedValueChange: (name) =>
+      viewport.setDisplaySetAppearance(ptDisplaySetId, { colormap: { name } }),
+  });
+  addSliderToToolbar({
+    id: 'pet-opacity',
+    title: 'PET opacity',
+    range: [0, 1],
+    step: 0.05,
+    defaultValue: PET_OPACITY,
+    onSelectedValueChange: (value) =>
+      viewport.setDisplaySetAppearance(ptDisplaySetId, {
+        opacity: Number(value),
+      }),
+  });
+  addSliderToToolbar({
+    id: 'pet-threshold',
+    title: 'PET threshold',
+    range: [0, 5],
+    step: 0.1,
+    defaultValue: 0,
+    onSelectedValueChange: (value) =>
+      viewport.setDisplaySetAppearance(ptDisplaySetId, {
+        colormap: { threshold: Number(value) || undefined },
+      }),
+  });
+  addButtonToToolbar({
+    title: 'Reset Camera',
+    onClick: () => {
+      viewport.resetViewState();
+      orientation.value = 'sagittal';
+    },
+  });
+  addButtonToToolbar({
+    title: 'Reset Viewport',
+    onClick: () => {
+      viewport.reset();
+      applyInitialAppearance(viewport);
+      orientation.value = 'sagittal';
+    },
+  });
+
+  // Reflect what Cornerstone actually draws, including a reset and zero opacity.
+  const details = document.createElement('output');
+  details.id = 'event-details';
+  element.after(details);
+  const opacityInput = document.querySelector<HTMLInputElement>('#pet-opacity');
+  const thresholdInput =
+    document.querySelector<HTMLInputElement>('#pet-threshold');
+  element.addEventListener(
+    Enums.Events.DISPLAY_SET_APPEARANCE_CHANGED,
+    (event) => {
+      const { displaySetId, effective, cause } = (
+        event as Types.EventTypes.DisplaySetAppearanceChangedEvent
+      ).detail;
+      if (displaySetId !== ptDisplaySetId || !effective) return;
+      const { colormap, opacity = 1, visible = true } = effective;
+      palette.value = colormap?.name ?? PET_PALETTE;
+      opacityInput.value = String(opacity);
+      thresholdInput.value = String(colormap?.threshold ?? 0);
+      details.value = `PET (${cause}) · ${visible ? 'shown' : 'hidden'} · ${palette.value} · Opacity ${opacity.toFixed(2)} · Threshold ${colormap?.threshold?.toFixed(2) ?? 'off'}`;
+    }
+  );
 }
 
 async function run() {
   await initDemo();
 
-  const wadoRsRoot = 'https://d14fa38qiwhyfd.cloudfront.net/dicomweb';
   const StudyInstanceUID =
     '1.3.6.1.4.1.14519.5.2.1.7009.2403.334240657131972136850343327463';
 
-  const ctImageIds = await createImageIdsAndCacheMetaData({
+  const ctImageIds = await loadDemoSeries({
     StudyInstanceUID,
     SeriesInstanceUID:
       '1.3.6.1.4.1.14519.5.2.1.7009.2403.226151125820845824875394858561',
-    wadoRsRoot,
   });
 
-  const ptImageIds = await createImageIdsAndCacheMetaData({
+  const ptImageIds = await loadDemoSeries({
     StudyInstanceUID,
     SeriesInstanceUID:
       '1.3.6.1.4.1.14519.5.2.1.7009.2403.879445243400782656317561081015',
-    wadoRsRoot,
   });
 
   const renderingEngine = new RenderingEngine(renderingEngineId);
@@ -288,53 +222,35 @@ async function run() {
     bindings: [{ mouseButton: MouseBindings.Secondary }],
   });
 
-  element.addEventListener('contextmenu', (e) => e.preventDefault());
-
-  addColormapEventListener();
-
-  utilities.genericViewportDisplaySetMetadataProvider.add(ctDataId, {
+  displaySetRegistry.add(ctDisplaySetId, {
     imageIds: ctImageIds,
-    kind: 'planar',
-    initialImageIdIndex: Math.floor(ctImageIds.length / 2),
     volumeId: ctVolumeId,
   });
-  utilities.genericViewportDisplaySetMetadataProvider.add(ptDataId, {
+  displaySetRegistry.add(ptDisplaySetId, {
     imageIds: ptImageIds,
-    kind: 'planar',
-    initialImageIdIndex: Math.floor(ptImageIds.length / 2),
     volumeId: ptVolumeId,
   });
 
   await viewport.setDisplaySets(
     {
-      displaySetId: ctDataId,
+      displaySetId: ctDisplaySetId,
       options: {
         orientation: defaultOrientation,
+        initialImageIdIndex: Math.floor(ctImageIds.length / 2),
       },
     },
     {
-      displaySetId: ptDataId,
+      displaySetId: ptDisplaySetId,
       options: {
         orientation: defaultOrientation,
+        initialImageIdIndex: Math.floor(ptImageIds.length / 2),
       },
     }
   );
 
-  viewport.setDisplaySetPresentation(ctDataId, {
-    voiRange: ctVoiRange,
-  });
-  viewport.setDisplaySetPresentation(ptDataId, {
-    colormap: {
-      name: 'hsv',
-      opacity: PET_DEFAULT_OPACITY,
-    },
-  });
-
+  addControls(viewport);
+  applyInitialAppearance(viewport);
   viewport.render();
 }
 
 run();
-
-function getDefaultPetOpacity(): number {
-  return getBooleanUrlParam('cpu') ? 0.4 : 0.4;
-}

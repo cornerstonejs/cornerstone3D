@@ -97,6 +97,20 @@ class RenderingEngine {
     return this._implementation.renderViewport(viewportId);
   }
 
+  /**
+   * Registers a task that runs after each frame that drew viewports, with
+   * the ids of those viewports, synchronously right after the
+   * `IMAGE_RENDERED` events of the frame. See
+   * `BaseRenderingEngine.registerAfterRenderTask`.
+   *
+   * @returns A function that removes the task
+   */
+  public registerAfterRenderTask(
+    task: (renderedViewportIds: ReadonlyArray<string>) => void
+  ): () => void {
+    return this._implementation.registerAfterRenderTask(task);
+  }
+
   public destroy(): void {
     return this._implementation.destroy();
   }

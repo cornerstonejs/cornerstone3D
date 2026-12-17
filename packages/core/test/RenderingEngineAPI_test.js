@@ -229,9 +229,30 @@ describe('RenderingEngineAPI -- ', () => {
       const pool = renderingEngine._implementation.contextPool;
 
       expect(pool.getContextCount()).toBeGreaterThan(1);
+      // A slot exists for every configured context, but only a slot that
+      // draws may allocate one. vtk.js exposes its existing context here.
+      const allocated = pool
+        .getAllContexts()
+        .map((window) => window.getOpenGLRenderWindow().getContext())
+        .filter(Boolean);
+      expect(allocated.length).toBe(1);
       ['planar1', 'planar2', 'planar3', 'planar4'].forEach((viewportId) => {
         expect(pool.getContextIndexForViewport(viewportId)).toBe(0);
       });
+    });
+
+    it('releases the private WebGL context on engine destruction even if the caller keeps a reference', function () {
+      createViewports(renderingEngine, { viewportId: axialViewportId });
+      const pool = renderingEngine._implementation.contextPool;
+      const gl = pool.getAllContexts()[0].getOpenGLRenderWindow().getContext();
+      expect(gl.isContextLost()).toBe(false);
+      const canRelease = gl.getExtension('WEBGL_lose_context');
+
+      renderingEngine.destroy();
+
+      if (canRelease) {
+        expect(gl.isContextLost()).toBe(true);
+      }
     });
 
     it('gives the next ECG viewport for ViewportType.ECG when using enableElement', function () {
@@ -248,43 +269,29 @@ describe('RenderingEngineAPI -- ', () => {
     });
 
     [
-      ['planar', 'PLANAR_NEXT', 'planarNext', cornerstone3D.PlanarViewport],
-      [
-        'volume3d',
-        'VOLUME_3D_NEXT',
-        'volume3dNext',
-        cornerstone3D.VolumeViewport3D,
-      ],
-      ['video', 'VIDEO_NEXT', 'videoNext', cornerstone3D.VideoViewport],
-      [
-        'wholeSlide',
-        'WHOLE_SLIDE_NEXT',
-        'wholeSlideNext',
-        cornerstone3D.WSIViewport,
-      ],
-      ['ecg', 'ECG_NEXT', 'ecgNext', cornerstone3D.ECGViewport],
-    ].forEach(([type, nextName, nextType, ViewportClass]) => {
-      it(`makes the ${type} viewport, with the type '${type}', for ViewportType.${nextName} at enableElement and '${nextType}' at setViewports`, function () {
-        createViewports(renderingEngine, {
-          viewportId: 'byNextName',
-          viewportType: ViewportType[nextName],
-          useEnableElement: true,
-        });
+      ['PLANAR', 'planar', 'planarNext'],
+      ['VOLUME_3D', 'volume3d', 'volume3dNext'],
+      ['VIDEO', 'video', 'videoNext'],
+      ['WHOLE_SLIDE', 'wholeSlide', 'wholeSlideNext'],
+      ['ECG', 'ecg', 'ecgNext'],
+    ].forEach(([name, type, nextType]) => {
+      it(`throws at enableElement and at setViewports for the removed 5.x string '${nextType}', with ViewportType.${name} to use instead`, function () {
+        const message = `ViewportType '${nextType}' was removed in Cornerstone3D 6.0: use ViewportType.${name} ('${type}')`;
 
-        const byNextName = renderingEngine.getViewport('byNextName');
-
-        expect(byNextName).toBeInstanceOf(ViewportClass);
-        expect(byNextName.type).toBe(type);
-
-        createViewports(renderingEngine, [
-          { viewportId: 'byNextString', viewportType: nextType },
-        ]);
-
-        const byNextString = renderingEngine.getViewport('byNextString');
-
-        expect(byNextString).toBeInstanceOf(ViewportClass);
-        expect(byNextString.type).toBe(type);
-        expect(byNextString.type).toBe(ViewportType[nextName]);
+        expect(ViewportType[`${name}_NEXT`]).toBeUndefined();
+        expect(() =>
+          createViewports(renderingEngine, {
+            viewportId: 'byNextString',
+            viewportType: nextType,
+            useEnableElement: true,
+          })
+        ).toThrowError(message);
+        expect(() =>
+          createViewports(renderingEngine, [
+            { viewportId: 'byNextString', viewportType: nextType },
+          ])
+        ).toThrowError(message);
+        expect(renderingEngine.getViewport('byNextString')).toBeUndefined();
       });
     });
 

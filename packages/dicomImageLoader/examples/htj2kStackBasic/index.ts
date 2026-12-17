@@ -6,6 +6,7 @@ import {
   ProgressiveRetrieveImages,
   utilities,
   metaData,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   initDemo,
@@ -28,8 +29,8 @@ const { ViewportType, ImageQualityStatus } = Enums;
 
 // ======== Set up page ======== //
 setTitleAndDescription(
-  'HTJ2K Basic Display - Stack',
-  'Displays a single DICOM image in a Stack viewport after clicking the load button.'
+  'HTJ2K image loading',
+  'Click Load to display one HTJ2K DICOM image.'
 );
 
 const content = document.getElementById('content');
@@ -101,7 +102,10 @@ async function showStack(
   element.addEventListener(Enums.Events.NEW_IMAGE, newImageFunction);
   const start = Date.now();
   // Set the stack on the viewport
-  await viewport.setDisplaySets({ displaySetId });
+  await viewport.setDisplaySets({
+    displaySetId,
+    options: { initialImageIdIndex: 0 },
+  });
 
   // Render the image
   viewport.render();
@@ -236,10 +240,8 @@ async function run() {
   // Get the stack viewport that was created
   const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
 
-  utilities.genericViewportDisplaySetMetadataProvider.add(displaySetId, {
-    kind: 'planar',
+  displaySetRegistry.add(displaySetId, {
     imageIds,
-    initialImageIdIndex: 0,
   });
 
   const createButton = (text, action) => {

@@ -12,7 +12,7 @@ import getEnabledElement from '../src/getEnabledElement';
 function nextApi() {
   return {
     setDisplaySets: jest.fn(),
-    setDisplaySetPresentation: jest.fn(),
+    setDisplaySetAppearance: jest.fn(),
     setViewState: jest.fn(),
   };
 }
@@ -66,6 +66,19 @@ describe('legacy viewport utilities on legacy viewports and legacy adapters', ()
   });
 
   describe('scroll', () => {
+    it('ignores a wheel step before a planar viewport has any content', async () => {
+      const viewport = useViewport(
+        makeAdapter('empty', {
+          scroll: jest.fn(),
+          getCurrentImageIdIndex: jest.fn(),
+          setImageIdIndex: jest.fn(),
+        })
+      );
+      await expect(scroll(viewport, { delta: 1 })).resolves.toBeUndefined();
+      expect(viewport.setImageIdIndex).not.toHaveBeenCalled();
+      expect(viewport.getCurrentImageIdIndex).not.toHaveBeenCalled();
+    });
+
     it('throws for a legacy stack viewport without images', () => {
       const viewport = useViewport(
         makeLegacy('stack', { getImageIds: () => [] })
@@ -87,6 +100,7 @@ describe('legacy viewport utilities on legacy viewports and legacy adapters', ()
             getCurrentImageIdIndex: () => 3,
             getCurrentImageId: () => 'd',
             getVolumeId: () => (mode === 'volume' ? 'ct' : undefined),
+            setImageIdIndex: jest.fn(() => Promise.resolve('b')),
             scroll: jest.fn(),
           })
         );
@@ -96,7 +110,7 @@ describe('legacy viewport utilities on legacy viewports and legacy adapters', ()
           debounceLoading: true,
         });
 
-        expect(viewport.scroll.mock.calls[0][0]).toBe(-2);
+        expect(viewport.setImageIdIndex.mock.calls).toEqual([[1]]);
       });
     });
   });

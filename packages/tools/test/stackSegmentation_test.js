@@ -19,8 +19,6 @@ const {
 
 const { Events } = csToolsEnums;
 
-const { addSegmentationRepresentations } = segmentation;
-
 const { fakeMetaDataProvider, compareImages } = testUtils;
 
 const renderingEngineId = 'renderingEngineId-stackSegmentation_test';
@@ -116,19 +114,15 @@ describe('Stack Segmentation Rendering:', () => {
             },
           },
         ]);
+        csTools3d.context
+          .forViewport(vp)
+          .configure({ activeSegmentationId: segmentationId });
 
         testUtils.fillStackSegmentationWithMockData({
           imageIds: [imageId1],
           segmentationImageIds: [segImage.imageId],
           cornerstone: cornerstone3D,
         });
-
-        addSegmentationRepresentations(viewportId1, [
-          {
-            segmentationId,
-            type: csToolsEnums.SegmentationRepresentations.Labelmap,
-          },
-        ]);
 
         renderingEngine.render();
       });
@@ -227,19 +221,9 @@ describe('Stack Segmentation Rendering:', () => {
             },
           },
         ]);
-
-        addSegmentationRepresentations(viewportId1, [
-          {
-            segmentationId,
-            type: csToolsEnums.SegmentationRepresentations.Labelmap,
-          },
-        ]);
-        addSegmentationRepresentations(viewportId1, [
-          {
-            segmentationId: segmentationId2,
-            type: csToolsEnums.SegmentationRepresentations.Labelmap,
-          },
-        ]);
+        csTools3d.context
+          .forViewport(vp)
+          .configure({ activeSegmentationId: segmentationId2 });
 
         renderingEngine.render();
       });
@@ -370,19 +354,15 @@ describe('Stack Segmentation Rendering:', () => {
             },
           },
         ]);
+        csTools3d.context
+          .forViewport(vp)
+          .configure({ activeSegmentationId: segmentationId });
 
         testUtils.fillStackSegmentationWithMockData({
           imageIds: [imageId1],
           segmentationImageIds: [segImage1.imageId],
           cornerstone: cornerstone3D,
         });
-
-        addSegmentationRepresentations(viewportId1, [
-          {
-            segmentationId,
-            type: csToolsEnums.SegmentationRepresentations.Labelmap,
-          },
-        ]);
 
         segmentation.segmentIndex.setActiveSegmentIndex(segmentationId, 2);
 

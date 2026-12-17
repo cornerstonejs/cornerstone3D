@@ -5,7 +5,7 @@ import {
   CONSTANTS,
   imageLoader,
   eventTarget,
-  utilities,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   initDemo,
@@ -70,13 +70,12 @@ viewportGrid.appendChild(element2);
 content.appendChild(viewportGrid);
 
 createInfoSection(content, { ordered: true })
-  .addInstruction('Use the Brush Tool for segmentation in Stack viewports')
+  .addInstruction('Paint on the left image with the brush')
   .addInstruction(
     'Toggle between different segmentation tools like Circle Brush and Eraser'
   )
   .addInstruction('Convert the labelmap to a 3D surface representation')
-  .addInstruction('Manipulate the 3D view using the Trackball Rotate Tool')
-  .addInstruction('Toggle the visibility of the 3D anatomy model');
+  .addInstruction('Drag the surface on the right to rotate it.');
 
 // ============================= //
 const toolGroupId = 'ToolGroup_MPR';
@@ -91,14 +90,15 @@ const segmentIndexes = [1, 2, 3, 4, 5];
 
 addButtonToToolbar({
   title: 'Convert labelmap to surface',
-  onClick: async () => {
-    // add the 3d representation to the 3d toolgroup
-    await segmentation.addSegmentationRepresentations(viewportId2, [
-      {
-        segmentationId,
-        type: csToolsEnums.SegmentationRepresentations.Surface,
-      },
-    ]);
+  onClick: () => {
+    const item = segmentation.get(segmentationId);
+    if (!item) return;
+
+    const output = renderingEngine.getViewport(viewportId2);
+    item.display.forViewport(output).setRepresentation('Surface');
+    cornerstoneTools.context.forViewport(output).configure({
+      scope: { exclude: [] },
+    });
   },
 });
 
@@ -108,7 +108,7 @@ addDropdownToToolbar({
   onSelectedValueChange: (nameAsStringOrNumber) => {
     segmentation.segmentIndex.setActiveSegmentIndex(
       segmentationId,
-      nameAsStringOrNumber as number
+      Number(nameAsStringOrNumber)
     );
   },
 });
@@ -223,14 +223,15 @@ async function run() {
   toolGroup1.addViewport(viewportId1, renderingEngineId);
   toolGroup2.addViewport(viewportId2, renderingEngineId);
 
-  utilities.genericViewportDisplaySetMetadataProvider.add(displaySetId, {
-    kind: 'planar',
+  displaySetRegistry.add(displaySetId, {
     imageIds,
-    initialImageIdIndex: 0,
   });
 
   const viewport1: PlanarViewport = renderingEngine.getViewport(viewportId1);
-  await viewport1.setDisplaySets({ displaySetId });
+  await viewport1.setDisplaySets({
+    displaySetId,
+    options: { initialImageIdIndex: 0 },
+  });
 
   cornerstoneTools.utilities.stackContextPrefetch.enable(element1);
 
@@ -251,13 +252,14 @@ async function run() {
     },
   ]);
 
-  // Add the segmentation representation to the viewport
-  await segmentation.addSegmentationRepresentations(viewportId1, [
-    {
-      segmentationId,
-      type: csToolsEnums.SegmentationRepresentations.Labelmap,
-    },
-  ]);
+  cornerstoneTools.context
+    .forViewport(renderingEngine.getViewport(viewportId1))
+    .configure({ activeSegmentationId: segmentationId });
+
+  // Keep the output empty until the user requests a conversion.
+  cornerstoneTools.context
+    .forViewport(renderingEngine.getViewport(viewportId2))
+    .configure({ scope: { exclude: [{ segmentationId }] } });
 
   // Render the image
   renderingEngine.renderViewports([viewportId1, viewportId2]);

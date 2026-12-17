@@ -1,6 +1,7 @@
 import * as eventListener from './eventListener';
 import csUtils from './invertRgbTransferFunction';
 import createSigmoidRGBTransferFunction from './createSigmoidRGBTransferFunction';
+import createVOILUTSequenceTransferFunction from './createVOILUTSequenceTransferFunction';
 import getVoiFromSigmoidRGBTransferFunction from './getVoiFromSigmoidRGBTransferFunction';
 import createLinearRGBTransferFunction from './createLinearRGBTransferFunction';
 import scaleRgbTransferFunction from './scaleRgbTransferFunction';
@@ -15,6 +16,10 @@ import imageIdToURI from './imageIdToURI';
 import getImagesFrameOfReferenceUID from './getImagesFrameOfReferenceUID';
 import calibratedPixelSpacingMetadataProvider from './calibratedPixelSpacingMetadataProvider';
 import clamp from './clamp';
+import {
+  beginVolume3DInteraction,
+  endVolume3DInteraction,
+} from '../RenderingEngine/helpers/volume3DTargetFps';
 import isOpposite from './isOpposite';
 import getClosestImageId from './getClosestImageId';
 import getSpacingInNormalDirection from './getSpacingInNormalDirection';
@@ -38,6 +43,7 @@ import transformIndexToWorld from './transformIndexToWorld';
 import loadImageToCanvas from './loadImageToCanvas';
 import * as HistoryMemo from './historyMemo';
 import renderToCanvasCPU from './renderToCanvasCPU';
+import renderToImageDataCPU from './renderToImageDataCPU';
 import renderToCanvasGPU from './renderToCanvasGPU';
 import worldToImageCoords from './worldToImageCoords';
 import imageToWorldCoords from './imageToWorldCoords';
@@ -59,25 +65,25 @@ import isPTPrescaledWithSUV from './isPTPrescaledWithSUV';
 import sortImageIdsAndGetSpacing from './sortImageIdsAndGetSpacing';
 import makeVolumeMetadata from './makeVolumeMetadata';
 import genericMetadataProvider from './genericMetadataProvider';
-import { isValidVolume } from './isValidVolume';
+import { isValidVolume, isRegularVolumeGrid } from './isValidVolume';
 import { updateVTKImageDataWithCornerstoneImage } from './updateVTKImageDataWithCornerstoneImage';
 import ProgressiveIterator from './ProgressiveIterator';
 import decimate from './decimate';
 import imageRetrieveMetadataProvider from './imageRetrieveMetadataProvider';
-import genericViewportDisplaySetMetadataProvider from './genericViewportDisplaySetMetadataProvider';
 import isVideoTransferSyntax from './isVideoTransferSyntax';
 import { getBufferConfiguration } from './getBufferConfiguration';
 import { generateVolumePropsFromImageIds } from './generateVolumePropsFromImageIds';
 import VoxelManager from './VoxelManager';
 import CompositeVoxelManager from './CompositeVoxelManager';
 import RLEVoxelMap from './RLEVoxelMap';
-import roundNumber, { roundToPrecision } from './roundNumber';
+import roundNumber, { roundNumberTrim, roundToPrecision } from './roundNumber';
 import convertToGrayscale from './convertToGrayscale';
 import { convertColorArrayToRgbString } from './convertColorArrayToRgbString';
 import getViewportImageIds from './getViewportImageIds';
 import { getRandomSampleFromArray } from './getRandomSampleFromArray';
 import { getVolumeId } from './getVolumeId';
 import { hasFloatScalingParameters } from './hasFloatScalingParameters';
+import { getScalingMode } from './getScalingMode';
 import { pointInShapeCallback } from './pointInShapeCallback';
 import * as ECGUtilitiesModule from './ECGUtilities';
 import * as VideoUtilities from './VideoUtilities';
@@ -86,7 +92,7 @@ import * as voxelGrid from './voxelGrid';
 
 /**
  * @deprecated Kept for 5.x compatibility. Use the ECG functions of
- * `GenericViewport/ECG`, for example `getECGTraceLayout`. 6.x still
+ * `Viewports/ECG`, for example `getECGTraceLayout`. 6.x still
  * exports it.
  */
 const ECGUtilities = ECGUtilitiesModule;
@@ -106,7 +112,8 @@ import { buildMetadata } from './buildMetadata';
 // solving the circular dependency issue
 import { _getViewportModality } from './getViewportModality';
 import { _getScalingDescriptor } from './getScalingDescriptor';
-import { resolveGenericViewportVolumeId } from './resolveGenericViewportVolumeId';
+import { resolveViewportVolumeId } from './resolveViewportVolumeId';
+import { getDefaultVolumeId } from './getDefaultVolumeId';
 import cache from '../cache/cache';
 import getDynamicVolumeInfo from './getDynamicVolumeInfo';
 import autoLoad from './autoLoad';
@@ -123,6 +130,7 @@ import createSubVolume from './createSubVolume';
 import getAcquisitionPlaneOrientation from './getAcquisitionPlaneOrientation';
 import getVolumeDirectionVectors from './getVolumeDirectionVectors';
 import getVolumeViewReferenceId from './getVolumeViewReferenceId';
+export { getTargetDimensionGroup } from './getVolumeViewReferenceId';
 import calculateSpacingBetweenImageIds from './calculateSpacingBetweenImageIds';
 export * as logger from './logger';
 import { calculateNeighborhoodStats } from './calculateNeighborhoodStats';
@@ -142,19 +150,45 @@ export type {
   SampledVolumeSlice,
   VolumeSliceSlab,
 } from './sampleVolumeSlice';
+export {
+  isRenderableVOILUT,
+  getVOILUTSequenceRange,
+  getVOILUTOutputScale,
+  sampleVOILUT,
+  createVOILUTSampler,
+  invertVOILUTSample,
+} from './createVOILUTSequenceTransferFunction';
+export type { RenderableVOILUT } from './createVOILUTSequenceTransferFunction';
+export type {
+  RenderToImageDataCPUOptions,
+  RenderToImageDataCPUResult,
+} from './renderToImageDataCPU';
+export {
+  normalizeVOILUTFunction,
+  getValidVOILUTFunction,
+} from './voiLUTFunction';
+export {
+  default as normalizeVOILUTSequence,
+  getVOILUTBytesPerEntry,
+} from './normalizeVOILUTSequence';
 export * from './getPixelSpacingInformation';
 export * from './getPlaneCubeIntersectionDimensions';
 export * from './rotateToViewCoordinates';
 export * as voxelSlab from './voxelSlab';
-import { asArray, asArrayFirst } from './asArray';
+import {
+  asArray,
+  asArrayFirst,
+  asMultiValueArray,
+  asSingleOrArray,
+} from './asArray';
+import { findPrivateTag, getPrivateTagValue } from './privateTag';
 import {
   viewportSupportsImageSlices,
   viewportSupportsStackCalibration,
   viewportSupportsVolumeActors,
   viewportSupportsVolumeId,
   viewportSupportsVolumeURI,
-  isGenericViewport,
-  viewportSupportsDisplaySetPresentation,
+  viewportSupportsDisplaySetAppearance,
   getViewportContentMode,
   viewportIsInVolumeMode,
   viewportIsInStackMode,
@@ -171,6 +205,12 @@ export { updatePlaneRestriction } from './updatePlaneRestriction';
 export { isAcquisitionPlaneNormal } from './isAcquisitionPlaneNormal';
 export { isInAcquisitionPlane } from './isInAcquisitionPlane';
 export { getSlicesClippingPlanes } from './getSlicesClippingPlanes';
+export { default as getVolumeSliceGrid } from './getVolumeSliceGrid';
+export type {
+  VolumeSliceGridInfo,
+  VolumeSliceGridOptions,
+  VolumeSliceGridOrientation,
+} from './getVolumeSliceGrid';
 export { runDrawSelfTest } from './drawSelfTest';
 export type {
   DrawSelfTestCase,
@@ -197,6 +237,7 @@ export {
   eventListener,
   csUtils as invertRgbTransferFunction,
   createSigmoidRGBTransferFunction,
+  createVOILUTSequenceTransferFunction,
   getVoiFromSigmoidRGBTransferFunction,
   createLinearRGBTransferFunction,
   scaleRgbTransferFunction,
@@ -206,6 +247,8 @@ export {
   fnv1aHash,
   calibratedPixelSpacingMetadataProvider,
   clamp,
+  beginVolume3DInteraction,
+  endVolume3DInteraction,
   uuidv4,
   getMinMax,
   clonePoint3,
@@ -215,7 +258,8 @@ export {
   isOpposite,
   getViewportModality,
   getScalingDescriptor,
-  resolveGenericViewportVolumeId,
+  resolveViewportVolumeId,
+  getDefaultVolumeId,
   windowLevel,
   convertToGrayscale,
   convertColorArrayToRgbString,
@@ -237,6 +281,7 @@ export {
   transformIndexToWorld,
   loadImageToCanvas,
   renderToCanvasCPU,
+  renderToImageDataCPU,
   renderToCanvasGPU,
   worldToImageCoords,
   imageToWorldCoords,
@@ -260,12 +305,12 @@ export {
   ProgressiveIterator,
   decimate,
   imageRetrieveMetadataProvider,
-  genericViewportDisplaySetMetadataProvider,
   transferFunctionUtils,
   updateVTKImageDataWithCornerstoneImage,
   sortImageIdsAndGetSpacing,
   makeVolumeMetadata,
   isValidVolume,
+  isRegularVolumeGrid,
   genericMetadataProvider,
   isVideoTransferSyntax,
   HistoryMemo,
@@ -275,12 +320,14 @@ export {
   CompositeVoxelManager,
   RLEVoxelMap,
   roundNumber,
+  roundNumberTrim,
   roundToPrecision,
   getViewportImageIds,
   getRandomSampleFromArray,
   getVolumeId,
   color,
   hasFloatScalingParameters,
+  getScalingMode,
   getDynamicVolumeInfo,
   autoLoad,
   scaleArray,
@@ -311,13 +358,16 @@ export {
   mapMappedBandToRawRange,
   asArray,
   asArrayFirst,
+  asMultiValueArray,
+  asSingleOrArray,
+  findPrivateTag,
+  getPrivateTagValue,
   viewportSupportsImageSlices,
   viewportSupportsStackCalibration,
   viewportSupportsVolumeActors,
   viewportSupportsVolumeId,
   viewportSupportsVolumeURI,
-  isGenericViewport,
-  viewportSupportsDisplaySetPresentation,
+  viewportSupportsDisplaySetAppearance,
   getViewportContentMode,
   viewportIsInVolumeMode,
   viewportIsInStackMode,
@@ -329,3 +379,8 @@ export {
   resolveApplicationUrl,
   getPublicUrl,
 };
+export {
+  getImageDimensionGroup,
+  getViewportDimensionGroup,
+  getViewportVolume,
+} from './getViewportDimensionGroup';

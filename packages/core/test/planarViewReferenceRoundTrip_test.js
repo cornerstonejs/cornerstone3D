@@ -19,11 +19,13 @@ const displaySetId = 'roundTripVolume';
  * one has 24 and opens on slice 11. After each wheel of the first, its view
  * reference was viewable on the second with navigation (and not without it,
  * on another slice), and `setViewReference` put the second on the same slice;
- * the same the other way.
+ * the same the other way. A next coronal view opens on slice 12, the middle
+ * in view order (its normal points against j), one slice after the legacy
+ * middle in volume order.
  */
 const LEGACY = {
   [OrientationAxis.SAGITTAL]: { slices: 32, firstSlice: 16 },
-  [OrientationAxis.CORONAL]: { slices: 24, firstSlice: 11 },
+  [OrientationAxis.CORONAL]: { slices: 24, firstSlice: 12 },
 };
 
 async function frames(count = 3) {
@@ -40,7 +42,10 @@ async function settle(viewport) {
 
 /** Shows the volume display set of the tests in an orientation. */
 async function showVolumeIn(viewport, orientation) {
-  await viewport.setDisplaySets({ displaySetId, options: { orientation } });
+  await viewport.setDisplaySets({
+    displaySetId,
+    options: { orientation },
+  });
   await settle(viewport);
 }
 
@@ -89,14 +94,14 @@ describe('A copy of a planar volume view through its view reference -- ', () => 
 
     const series = await createSeries({ id: 'roundTrip' });
 
-    utilities.genericViewportDisplaySetMetadataProvider.add(displaySetId, {
+    cornerstone3D.displaySetRegistry.add(displaySetId, {
       imageIds: series.imageIds,
       volumeId: series.volumeId,
     });
   });
 
   afterEach(function () {
-    utilities.genericViewportDisplaySetMetadataProvider.clear();
+    cornerstone3D.displaySetRegistry.clear();
     testUtils.cleanupTestEnvironment({
       renderingEngineId,
       toolGroupIds: ['default'],

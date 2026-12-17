@@ -1,14 +1,14 @@
 // Plan 3: event contracts.
 //
-// Pins the observable event behavior of PlanarViewport (GenericViewport /
+// Pins the observable event behavior of PlanarViewport (BaseViewport /
 // PLANAR) as a contract: which events fire, how many, in what order,
 // with what payload shape, and that nothing fires after teardown. Downstream
 // consumers (tools, OHIF) build on this surface; regressions here are
 // invisible to screenshot tests.
 //
 // Event source facts verified against
-// packages/core/src/RenderingEngine/GenericViewport/Planar/planarImageEvents.ts,
-// GenericViewport.ts, PlanarViewport.ts, BaseRenderingEngine.ts and
+// packages/core/src/RenderingEngine/Viewports/Planar/planarImageEvents.ts,
+// BaseViewport.ts, PlanarViewport.ts, BaseRenderingEngine.ts and
 // ContextPoolRenderingEngine.ts before writing any assertion:
 // - ELEMENT_ENABLED / ELEMENT_DISABLED are triggered on the module-level
 //   `eventTarget` singleton (BaseRenderingEngine.ts), NOT on the viewport
@@ -18,7 +18,7 @@
 //   once per flagged viewport per animation frame, regardless of how many
 //   `render()` calls were coalesced into that frame.
 // - CAMERA_MODIFIED is triggered synchronously (not deferred to a frame) by
-//   `GenericViewport.modified()` every time `setViewState`/the Planar
+//   `BaseViewport.modified()` every time `setViewState`/the Planar
 //   zoom/pan/scale legacy shims run, as long as a previous camera snapshot
 //   was resolvable.
 // - NEW_IMAGE is triggered by `triggerPlanarNewImage` in
@@ -27,12 +27,11 @@
 //   (`resolvePlanarRenderPathCurrentImageIdIndex` dedups against the last
 //   *requested* index) -- so it fires on scroll/setImageIdIndex but not on a
 //   pure zoom/pan/rotation call.
-// - VOI_MODIFIED is triggered by `PlanarViewport.notifyDataPresentationModified`
-//   whenever a `setDisplaySetPresentation` call touches `voiRange`/`invert`/
-//   `voiLUTFunction` AND resolves a non-undefined range. In stack mode a call
-//   that leaves the range, the VOI LUT function and the invert as they were
-//   fires none, as the legacy stack viewport (see test 6); in volume mode
-//   every touching call fires, as the legacy volume viewport.
+// - DISPLAY_SET_APPEARANCE_CHANGED is triggered by
+//   `BaseViewport.notifyAppearanceChanged` once for each change of the
+//   appearance of a display set, at its mount too. A call that leaves every
+//   override and every value on display as it was fires none, in stack and in
+//   volume mode (see test 6).
 //
 // CustomEvents here are created via `triggerEvent` with no `bubbles: true`,
 // so they do not bubble; the recorder is always attached directly to the
@@ -40,7 +39,7 @@
 // singleton for lifecycle events).
 
 import { afterEach, expect, test } from 'vitest';
-import { Enums, eventTarget, utilities } from '@cornerstonejs/core';
+import { Enums, eventTarget, displaySetRegistry } from '@cornerstonejs/core';
 import {
   createPlanarViewport,
   recordEvents,
@@ -122,16 +121,14 @@ async function waitAnimationFrames(count: number): Promise<void> {
 }
 
 // All event types this suite cares about, across every render path (only
-// the vtkImage default mode is exercised here per the harness default, but
+// the vtkFrame default mode is exercised here per the harness default, but
 // the list matches the full set named in the plan plus what
 // planarImageEvents.ts can emit for volume-backed data).
 const ALL_TRACKED_EVENTS = [
   Events.IMAGE_RENDERED,
   Events.CAMERA_MODIFIED,
   Events.CAMERA_RESET,
-  Events.VOI_MODIFIED,
-  Events.COLORMAP_MODIFIED,
-  Events.DISPLAY_AREA_MODIFIED,
+  Events.DISPLAY_SET_APPEARANCE_CHANGED,
   Events.NEW_IMAGE,
   'CORNERSTONE_STACK_NEW_IMAGE',
   'CORNERSTONE_VOLUME_NEW_IMAGE',
@@ -149,15 +146,17 @@ interface CameraModifiedDetail {
 
 interface NewImageDetail {
   viewportId?: string;
+  displaySetId?: string;
   imageId?: string;
-  imageIdIndex?: number;
+  sliceIndex?: number;
   numberOfSlices?: number;
 }
 
-interface VoiModifiedDetail {
+interface AppearanceChangedDetail {
   viewportId?: string;
-  range?: { upper: number; lower: number };
-  invert?: boolean;
+  cause?: string;
+  changedKeys?: string[];
+  effective?: { voiRange?: { upper: number; lower: number } };
 }
 
 async function setupViewport(): Promise<PlanarViewportContext> {
@@ -209,7 +208,7 @@ test('enable fires exactly one ELEMENT_ENABLED on eventTarget with the viewportI
     type: ViewportType.PLANAR,
     element: secondElement,
     defaultOptions: {
-      orientation: OrientationAxis.AXIAL,
+      orientation: OrientationAxis.ACQUISITION,
     },
   });
 
@@ -257,7 +256,7 @@ test('setZoom from steady state fires CAMERA_MODIFIED exactly once', async () =>
   await waitForQuiescence(recorder);
 
   // Observed on a stable run: exactly 1. setZoom -> setScale ->
-  // applyResolvedViewState -> GenericViewport.modified(previousCamera),
+  // applyResolvedViewState -> BaseViewport.modified(previousCamera),
   // which fires triggerCameraModifiedEvent synchronously exactly once; the
   // render() call in the same modified() only schedules a frame and does
   // not itself fire another CAMERA_MODIFIED.
@@ -325,15 +324,13 @@ test('golden event sequence for load -> scroll -> zoom', async () => {
   track(recorder.stop);
 
   // -- load: setDisplaySets + first render --
-  utilities.genericViewportDisplaySetMetadataProvider.add(ctx.displaySetId, {
+  displaySetRegistry.add(ctx.displaySetId, {
     imageIds: ctx.imageIds,
-    kind: 'planar',
-    initialImageIdIndex: 0,
   });
 
   await viewport.setDisplaySets({
     displaySetId: ctx.displaySetId,
-    options: { orientation: OrientationAxis.AXIAL },
+    options: { orientation: OrientationAxis.ACQUISITION, initialImageIdIndex: 0 },
   });
   await renderAndWait(element, viewport);
   await waitForQuiescence(recorder);
@@ -352,11 +349,11 @@ test('golden event sequence for load -> scroll -> zoom', async () => {
   // Golden contract, pinned from an actual run (verified stable across
   // repeated runs of this file). No collapsing of consecutive duplicates
   // was needed -- none occurred. Ordering, per step:
-  //   load:   NEW_IMAGE fires first (the vtkImage mount fires the
+  //   load:   NEW_IMAGE fires first (the vtkFrame mount fires the
   //           initial slice synchronously while building the binding),
-  //           then VOI_MODIFIED (addDisplaySetInternal mirrors legacy
-  //           StackViewport by emitting the resolved default VOI right
-  //           after `setDefaultDataPresentation`), then CAMERA_MODIFIED
+  //           then DISPLAY_SET_APPEARANCE_CHANGED with cause 'mount'
+  //           (addDisplaySetInternal fires the appearance of the mount
+  //           right after the bind), then CAMERA_MODIFIED
   //           (the source-binding's initial camera, emitted directly by
   //           addDisplaySetInternal), then IMAGE_RENDERED (the RAF
   //           callback fires after the mount's render() request).
@@ -369,7 +366,7 @@ test('golden event sequence for load -> scroll -> zoom', async () => {
   //           frame).
   const golden = [
     Events.NEW_IMAGE,
-    Events.VOI_MODIFIED,
+    Events.DISPLAY_SET_APPEARANCE_CHANGED,
     Events.CAMERA_MODIFIED,
     Events.IMAGE_RENDERED,
     Events.CAMERA_MODIFIED,
@@ -427,7 +424,8 @@ test('scroll fires exactly one new-image event whose imageId matches the resolve
   expect(resolvedImageId).toBe(imageIds[1]);
   expect(viewport.getCurrentImageId()).toBe(imageIds[1]);
   expect(detail?.imageId).toBe(viewport.getCurrentImageId());
-  expect(detail?.imageIdIndex).toBe(1);
+  expect(detail?.sliceIndex).toBe(1);
+  expect(detail?.displaySetId).toBe(ctx.displaySetId);
   expect(detail?.numberOfSlices).toBe(imageIds.length);
   expect(detail?.viewportId).toBe(ctx.viewportId);
 });
@@ -436,7 +434,7 @@ test('scroll fires exactly one new-image event whose imageId matches the resolve
 // 6. VOI event
 // ==========================================================================
 
-test('setDisplaySetPresentation with a new voiRange fires VOI_MODIFIED with the new range', async () => {
+test('setDisplaySetAppearance with a new voiRange fires one DISPLAY_SET_APPEARANCE_CHANGED with the new range', async () => {
   const ctx = await setupViewport();
   const { viewport, element, displaySetId } = ctx;
 
@@ -447,29 +445,31 @@ test('setDisplaySetPresentation with a new voiRange fires VOI_MODIFIED with the 
   recorder.clear();
 
   const nextRange = { lower: 0, upper: 100 };
-  viewport.setDisplaySetPresentation(displaySetId, { voiRange: nextRange });
+  viewport.setDisplaySetAppearance(displaySetId, { voiRange: nextRange });
   viewport.render();
   await waitForQuiescence(recorder);
 
-  expect(recorder.count(Events.VOI_MODIFIED)).toBeGreaterThanOrEqual(1);
+  expect(recorder.count(Events.DISPLAY_SET_APPEARANCE_CHANGED)).toBe(1);
 
   const voiEvent = recorder.events.find(
-    (event) => event.type === Events.VOI_MODIFIED
+    (event) => event.type === Events.DISPLAY_SET_APPEARANCE_CHANGED
   );
-  const detail = voiEvent?.detail as VoiModifiedDetail | undefined;
+  const detail = voiEvent?.detail as AppearanceChangedDetail | undefined;
 
   expect(detail?.viewportId).toBe(ctx.viewportId);
-  expect(detail?.range).toEqual(nextRange);
-  expect(viewport.getDisplaySetPresentation(displaySetId)?.voiRange).toEqual(
+  expect(detail?.cause).toBe('edit');
+  expect(detail?.changedKeys).toEqual(['voiRange']);
+  expect(detail?.effective?.voiRange).toEqual(nextRange);
+  expect(viewport.getDisplaySetAppearance(displaySetId)?.voiRange).toEqual(
     nextRange
   );
 });
 
-// The viewport of `setupViewport` shows a stack. `notifyDataPresentationModified`
-// compares the VOI with the stored presentation before the change, so setting
-// the same VOI range a second time fires no VOI_MODIFIED, as the legacy stack
-// viewport on the GPU (it returned early from `setVOIGPU` on an equal range).
-test('setting the same voiRange again in stack mode does not fire VOI_MODIFIED, as the legacy stack viewport', async () => {
+// The viewport of `setupViewport` shows a stack. A change of the appearance
+// fires only when an override or a value on display changes, so setting the
+// same VOI range a second time fires nothing, as the legacy stack viewport on
+// the GPU (it returned early from `setVOIGPU` on an equal range).
+test('setting the same voiRange again in stack mode does not fire DISPLAY_SET_APPEARANCE_CHANGED, as the legacy stack viewport', async () => {
   const ctx = await setupViewport();
   const { viewport, element, displaySetId } = ctx;
 
@@ -477,17 +477,17 @@ test('setting the same voiRange again in stack mode does not fire VOI_MODIFIED, 
   track(recorder.stop);
 
   const sameRange = { lower: 0, upper: 100 };
-  viewport.setDisplaySetPresentation(displaySetId, { voiRange: sameRange });
+  viewport.setDisplaySetAppearance(displaySetId, { voiRange: sameRange });
   viewport.render();
   await waitForQuiescence(recorder);
 
   recorder.clear();
 
-  viewport.setDisplaySetPresentation(displaySetId, { voiRange: sameRange });
+  viewport.setDisplaySetAppearance(displaySetId, { voiRange: sameRange });
   viewport.render();
   await waitForQuiescence(recorder);
 
-  expect(recorder.count(Events.VOI_MODIFIED)).toBe(0);
+  expect(recorder.count(Events.DISPLAY_SET_APPEARANCE_CHANGED)).toBe(0);
 });
 
 // ==========================================================================

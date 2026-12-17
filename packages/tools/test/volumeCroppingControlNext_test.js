@@ -1,3 +1,4 @@
+import { getToolAnnotations } from '../src/stateManagement/annotation/toolAnnotations';
 import * as cornerstone3D from '@cornerstonejs/core';
 import * as csTools3d from '../src/index';
 import * as testUtils from '../../../utils/test/testUtils';
@@ -84,7 +85,7 @@ function expectVectorsToBeClose(actual, expected) {
 
 /** The ids of the viewports that have an annotation of the tool, sorted. */
 function getAnnotatedViewportIds(element) {
-  return (annotation.state.getAnnotations(toolName, element) || [])
+  return (getToolAnnotations(toolName, element) || [])
     .map(({ data }) => data.viewportId)
     .sort();
 }

@@ -39,7 +39,6 @@ import type {
   Segmentation,
   Segment,
   SegmentationPublicInput,
-  SegmentationRepresentation,
   SegmentationState,
 } from './SegmentationStateTypes';
 import type { ISculptToolShape } from './ISculptToolShape';
@@ -51,8 +50,6 @@ import type {
 } from './FloodFillTypes';
 import type IToolClassReference from './IToolClassReference';
 import type { ContourSegmentationData, ContourStyle } from './ContourTypes';
-import type IAnnotationManager from './IAnnotationManager';
-import type AnnotationGroupSelector from './AnnotationGroupSelector';
 import type AnnotationRenderContext from './AnnotationRenderContext';
 import type { Statistics, NamedStatistics } from './CalculatorTypes';
 import type { CanvasCoordinates } from '../utilities/math/ellipse/getCanvasEllipseCorners';
@@ -84,7 +81,6 @@ import type {
   MeasurementTargetPredicate,
   MeasurementTargetsFilter,
 } from './IBaseTool';
-import type { RepresentationStyle } from './../stateManagement/segmentation/SegmentationStyle';
 import type { LogicalOperation } from '../utilities/contourSegmentation';
 import type {
   LabelmapStyle,
@@ -108,12 +104,10 @@ export type {
   ContourSegmentationAnnotation,
   BidirectionalData,
   CanvasCoordinates,
-  IAnnotationManager,
   InterpolationViewportData,
   ImageInterpolationData,
   AnnotationStyle,
   ToolSpecificAnnotationTypes,
-  AnnotationGroupSelector,
   // Rendering
   AnnotationRenderContext,
   // Geometry
@@ -141,7 +135,6 @@ export type {
   TextBoxHandle,
   // Segmentation
   Segmentation,
-  SegmentationRepresentation,
   SegmentationState,
   RepresentationData,
   RepresentationsData,
@@ -184,7 +177,6 @@ export type {
   MeasurementTargetOptions,
   MeasurementTargetPredicate,
   MeasurementTargetsFilter,
-  RepresentationStyle,
   Segment,
   SegmentationPublicInput,
   LabelmapStyle,
@@ -199,3 +191,14 @@ export type {
   InactiveLabelmapStyle,
   LogicalOperation,
 };
+export type * from '../display/types';
+export type { SegmentationPatch } from './SegmentationStateTypes';
+export type {
+  InterpolationSource,
+  AcceptInterpolationSelector,
+} from './InterpolationTypes';
+export type { AnnotationOptions } from '../stateManagement/annotationStore';
+export type {
+  SegmentMaskInput,
+  SegmentMaskOptions,
+} from '../stateManagement/segmentation/editSegmentMask';

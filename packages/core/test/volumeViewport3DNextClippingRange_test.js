@@ -146,13 +146,12 @@ async function showVolume(next) {
     }
   }
 
-  utilities.genericViewportDisplaySetMetadataProvider.add('next3DVolume', {
+  cornerstone3D.displaySetRegistry.add('next3DVolume', {
     imageIds: cache.getVolume(volumeId).imageIds,
     volumeId,
   });
   await next.setDisplaySets({
     displaySetId: 'next3DVolume',
-    options: { renderMode: 'vtkVolume3d' },
   });
 }
 
@@ -181,7 +180,6 @@ async function showSurface(next) {
   });
   await next.setDisplaySets({
     displaySetId: 'clippingBox',
-    options: { renderMode: 'vtkGeometry3d' },
   });
 }
 
@@ -192,7 +190,7 @@ function writeCamera(next, change) {
 
 /** Zooms through the projection service, as the zoom tool does. */
 function zoomBy(next, zoom) {
-  next.setViewState(viewportProjection.withPresentation(next, { zoom }));
+  next.setViewState(viewportProjection.withFraming(next, { zoom }));
 }
 
 /** A point turned about the z axis through a centre. */
@@ -327,7 +325,7 @@ describe('The clipping range of a direct next 3D viewport -- ', () => {
   });
 
   afterEach(function () {
-    utilities.genericViewportDisplaySetMetadataProvider.clear();
+    cornerstone3D.displaySetRegistry.clear();
 
     if (cache.getGeometry('clippingBox')) {
       cache.removeGeometryLoadObject('clippingBox');

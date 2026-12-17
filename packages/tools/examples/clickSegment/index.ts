@@ -6,6 +6,7 @@ import {
   cache,
   metaData,
   utilities as csUtils,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   initDemo,
@@ -234,30 +235,7 @@ async function run() {
 
   // Esc cancels a long-running fill; Ctrl/Cmd+Z undoes the last click or
   // expand/shrink step, Ctrl/Cmd+Shift+Z (or Ctrl+Y) redoes it.
-  document.addEventListener('keydown', (evt) => {
-    if (evt.key === 'Escape') {
-      const toolInstance = toolGroup?.getToolInstance?.(clickToolName) as {
-        cancelActiveOperation?: () => boolean;
-      } | null;
-      if (toolInstance?.cancelActiveOperation?.() === true) {
-        evt.preventDefault();
-        console.info('[clickSegment] cancel requested (Esc)');
-      }
-      return;
-    }
-    const isModifier = evt.ctrlKey || evt.metaKey;
-    if (isModifier && evt.key.toLowerCase() === 'z') {
-      evt.preventDefault();
-      if (evt.shiftKey) {
-        DefaultHistoryMemo.redo();
-      } else {
-        DefaultHistoryMemo.undo();
-      }
-    } else if (isModifier && evt.key.toLowerCase() === 'y') {
-      evt.preventDefault();
-      DefaultHistoryMemo.redo();
-    }
-  });
+  cornerstoneTools.hotkeys.bind(content);
 
   const toolbar = document.getElementById('demo-toolbar');
   appendCursorLegend(toolbar);
@@ -353,25 +331,19 @@ async function run() {
     0,
     Math.min(Math.floor(sortedImageIds.length / 2), sortedImageIds.length - 1)
   );
-  csUtils.genericViewportDisplaySetMetadataProvider.add(displaySetId, {
-    kind: 'planar',
+  displaySetRegistry.add(displaySetId, {
     imageIds: sortedImageIds,
-    initialImageIdIndex: mid,
   });
 
-  await viewport.setDisplaySets({ displaySetId });
+  await viewport.setDisplaySets({
+    displaySetId,
+    options: { initialImageIdIndex: mid },
+  });
   cornerstoneTools.utilities.stackContextPrefetch.enable(element);
 
-  await segmentation.addSegmentationRepresentations(viewportId, [
-    {
-      segmentationId,
-      type: csToolsEnums.SegmentationRepresentations.Labelmap,
-    },
-  ]);
-  segmentation.activeSegmentation.setActiveSegmentation(
-    viewportId,
-    segmentationId
-  );
+  cornerstoneTools.context
+    .forViewport(viewport)
+    .configure({ activeSegmentationId: segmentationId });
   segmentation.segmentIndex.setActiveSegmentIndex(segmentationId, 1);
 
   element.addEventListener(csCoreEvents.NEW_IMAGE, updateStackStatusLabel);

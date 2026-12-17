@@ -2,22 +2,11 @@
  * Paths to the screenshots of the tests.
  */
 const screenShotPaths = {
-  renderingPipelinesCPU: {
-    cpuRendering: 'stackManipulation-cpuRendering.png',
-  },
   renderingPipelines: {
-    preferSizeOverAccuracy1: 'preferSizeOverAccuracy1.png',
-    preferSizeOverAccuracy2: 'preferSizeOverAccuracy2.png',
-    norm16Texture1: 'norm16Texture1.png',
-    norm16Texture2: 'norm16Texture2.png',
+    axial: 'axial.png',
+    sagittal: 'sagittal.png',
+    cpu: '../stackAPI.spec.ts/resetViewport.png',
   },
-  stackBasic: {
-    viewport: 'viewport.png',
-  },
-  stackBasicTiled: {
-    viewport: 'viewport.png',
-  },
-
   stackAPI: {
     initial: 'initial.png',
     flipBoth: 'flipBoth.png',
@@ -77,8 +66,10 @@ const screenShotPaths = {
     centerRightBottom: '../../stackPosition.spec.ts/centerRightBottom.png',
     leftBottom: '../../stackPosition.spec.ts/leftBottom.png',
     rightBottom: '../../stackPosition.spec.ts/rightBottom.png',
-    leftTopHalfWideShort: '../../stackPosition.spec.ts/leftTopHalfWideShort.png',
-    leftTopHalfNarrowTall: '../../stackPosition.spec.ts/leftTopHalfNarrowTall.png',
+    leftTopHalfWideShort:
+      '../../stackPosition.spec.ts/leftTopHalfWideShort.png',
+    leftTopHalfNarrowTall:
+      '../../stackPosition.spec.ts/leftTopHalfNarrowTall.png',
     leftTopHalf: '../../stackPosition.spec.ts/leftTopHalf.png',
     rightTopHalf: '../../stackPosition.spec.ts/rightTopHalf.png',
     leftBottomHalf: '../../stackPosition.spec.ts/leftBottomHalf.png',
@@ -99,12 +90,6 @@ const screenShotPaths = {
     resetToDefaultViewportProperties: 'resetToDefaultViewportProperties.png',
     resetMetadata: 'resetMetadata.png',
   },
-  volumeBasic: {
-    viewport: 'viewport.png',
-  },
-  volumeBasicTiled: {
-    viewport: 'viewport.png',
-  },
   ultrasoundColors: {
     slice1: 'slice1.png',
     slice2: 'slice2.png',
@@ -122,6 +107,7 @@ const screenShotPaths = {
     linearSplineROI: 'linearSplineROI.png',
     bsplineROI: 'bsplineROI.png',
     splinesOnSegmentTwo: 'splinesOnSegmentTwo.png',
+    dashedSplines: 'dashedSplines.png',
   },
   surfaceRendering: {
     viewport: 'surfaceRendering.png',
@@ -270,28 +256,26 @@ const screenShotPaths = {
     afterReformat: 'mpr-reformat-after.png',
     afterInteraction: 'mpr-reformat-after-interaction.png',
   },
+  // Both examples use an oblique third plane. Keep the historical PNG names.
   volumeAnnotation: {
     lengthTool: 'lengthTool.png',
     axialManip: 'axial-manip.png',
     sagittalManip: 'sagittal-manip.png',
-    coronalManip: 'coronal-manip.png',
+    obliqueManip: 'coronal-manip.png',
   },
   volumeAnnotationNext: {
     length: 'length.png',
     sagittal: 'sagittal.png',
-    // Manipulation outputs diverge from legacy by 25% (GPU) / 81% (CPU)
-    // because legacy ORTHOGRAPHIC and next PLANAR viewports map the
-    // same scroll/zoom/pan inputs to different camera/slice deltas. Legacy
-    // baselines still exist under volumeAnnotation.spec.ts/*-manip.png for
-    // standalone coverage; revisit sharing once next reaches input parity.
+    // Both examples apply the same gestures to all three planes. Each test
+    // keeps its own snapshots so either example can regress independently.
     axialManip: 'axial-manip.png',
     sagittalManip: 'sagittal-manip.png',
-    coronalManip: 'coronal-manip.png',
+    obliqueManip: 'coronal-manip.png',
     cpuLength: 'cpu-length.png',
     cpuSagittal: 'cpu-sagittal.png',
     cpuAxialManip: 'cpu-axial-manip.png',
     cpuSagittalManip: 'cpu-sagittal-manip.png',
-    cpuCoronalManip: 'cpu-coronal-manip.png',
+    cpuObliqueManip: 'cpu-coronal-manip.png',
   },
   wsiNext: {
     viewport: 'viewport.png',
@@ -327,31 +311,20 @@ const screenShotPaths = {
     cpuBrush: 'cpu-brush.png',
   },
   labelmapOverlapNext: {
+    active: 'active.png',
     viewport: 'viewport.png',
-  },
-  labelmapSliceRenderingNext: {
-    axial: 'axial.png',
-    coronal: 'coronal.png',
-    sagittal: 'sagittal.png',
-  },
-  labelmapSliceRenderingToolsNext: {
-    sphereBrush: 'sphereBrush.png',
   },
   stackAPINext: {
     setVoi: '../../stackAPI.spec.ts/setVoiRange.png',
     nextImage: '../../stackAPI.spec.ts/nextImage.png',
     flipH: '../../stackAPI.spec.ts/flipH.png',
-    // Next rotation diverges from legacy by ~15% (rotation pivot/origin
-    // differs between PlanarViewport and legacy StackViewport). Skip the
-    // GPU rotate test by routing it at a next-only placeholder baseline.
-    rotate: 'rotate.png',
+    rotate: '../../stackAPI.spec.ts/rotateAbsolute150.png',
     invert: '../../stackAPI.spec.ts/invert.png',
     reset: '../../stackAPI.spec.ts/resetViewport.png',
     cpuSetVoi: '../../stackAPI.spec.ts/setVoiRange.png',
     cpuNextImage: '../../stackAPI.spec.ts/nextImage.png',
     cpuFlipH: '../../stackAPI.spec.ts/flipH.png',
-    // CPU rotation also diverges; the test is skipped at the spec level for
-    // now so this baseline is intentionally unused.
+    // With rotation the canvas sampler rounds edge pixels differently.
     cpuRotate: 'cpu-rotate.png',
     cpuInvert: '../../stackAPI.spec.ts/invert.png',
     cpuReset: '../../stackAPI.spec.ts/resetViewport.png',

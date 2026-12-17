@@ -71,10 +71,8 @@ async function mountCpuStack(
 
   const viewport = createNextViewport(renderingEngine, 'cpuScroll');
 
-  utilities.genericViewportDisplaySetMetadataProvider.add(`${id}Stack`, {
+  cornerstone3D.displaySetRegistry.add(`${id}Stack`, {
     imageIds: series.imageIds,
-    kind: 'planar',
-    initialImageIdIndex: 0,
   });
   await viewport.setDisplaySets({
     displaySetId: `${id}Stack`,
@@ -85,7 +83,7 @@ async function mountCpuStack(
   });
 
   if (interpolationType !== undefined) {
-    viewport.setDisplaySetPresentation({ interpolationType });
+    viewport.setDisplaySetAppearance({ interpolationType });
   }
 
   await wait(REST_MS);
@@ -104,7 +102,7 @@ describe('IMAGE_RENDERED of a scroll of a direct next planar viewport that draws
   });
 
   afterEach(function () {
-    utilities.genericViewportDisplaySetMetadataProvider.clear();
+    cornerstone3D.displaySetRegistry.clear();
     testUtils.cleanupTestEnvironment({
       renderingEngineId,
       toolGroupIds: ['default'],
@@ -194,5 +192,9 @@ describe('IMAGE_RENDERED of a scroll of a direct next planar viewport that draws
     viewport.render();
 
     expect(rendered.length).toBe(2);
+    expect(viewport.viewportStatus).toBe(Enums.ViewportStatus.LOAD_FAILED);
+
+    await viewport.setImageIdIndex(1);
+    expect(viewport.viewportStatus).toBe(Enums.ViewportStatus.RENDERED);
   });
 });

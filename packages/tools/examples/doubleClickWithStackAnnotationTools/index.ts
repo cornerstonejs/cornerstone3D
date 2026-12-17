@@ -3,7 +3,7 @@ import {
   RenderingEngine,
   Enums,
   getRenderingEngine,
-  utilities,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   initDemo,
@@ -43,8 +43,8 @@ document.documentElement.style.userSelect = 'none';
 
 // ======== Set up page ======== //
 setTitleAndDescription(
-  'Double Click With Stack Annotation Tools',
-  'Double click detection before/during/after using annotation tools on a stack viewport.'
+  'Double-click with annotation tools',
+  'Detect a double click before, during or after drawing an annotation.'
 );
 
 const content = document.getElementById('content');
@@ -287,10 +287,8 @@ async function run() {
 
   const viewportIds = ['CT_STACK_0', 'CT_STACK_1'];
 
-  utilities.genericViewportDisplaySetMetadataProvider.add(displaySetId, {
-    kind: 'planar',
+  displaySetRegistry.add(displaySetId, {
     imageIds: [imageIds[0]],
-    initialImageIdIndex: 0,
   });
 
   for (const viewportElement of viewportElements) {
@@ -315,7 +313,10 @@ async function run() {
     const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
 
     // Set the stack on the viewport
-    await viewport.setDisplaySets({ displaySetId });
+    await viewport.setDisplaySets({
+      displaySetId,
+      options: { initialImageIdIndex: 0 },
+    });
 
     // Render the image
     viewport.render();

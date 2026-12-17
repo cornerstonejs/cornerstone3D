@@ -6,14 +6,16 @@ import type ICachedVolume from './ICachedVolume';
 import type ICamera from './ICamera';
 import type IImage from './IImage';
 import type IImageVolume from './IImageVolume';
-import type { VOIRange } from './voi';
-import type VOILUTFunctionType from '../enums/VOILUTFunctionType';
 import type ViewportStatus from '../enums/ViewportStatus';
-import type DisplayArea from './displayArea';
 import type IImageCalibration from './IImageCalibration';
-import type { ColormapPublic } from './Colormap';
-import type { IViewport } from './IViewport';
+import type { PlanarDisplaySetAppearance } from '../RenderingEngine/Viewports/Planar/PlanarViewportTypes';
 import type { ViewportFidelityState } from './ViewportFidelity';
+import type {
+  GpuMemoryCalibratedEventDetail,
+  GpuMemoryFailureEventDetail,
+  GpuMemoryLimitChangedEventDetail,
+  WebGLAvailabilityChangedEventDetail,
+} from './GpuMemory';
 
 /**
  * CAMERA_MODIFIED Event's data
@@ -49,46 +51,86 @@ interface CameraResetEventDetail {
 type CameraResetEvent = CustomEventType<CameraResetEventDetail>;
 
 /**
- * VOI_MODIFIED Event's data
+ * Why the appearance of a display set changed:
+ *
+ * - `'mount'`: the display set was mounted on the viewport and has its first
+ *   appearance: the defaults of its data and family, with the overrides that
+ *   were set before the mount or that the mount asked for. It fires once per
+ *   mount, after the display set is bound, with every key that has a value.
+ * - `'edit'`: a call of `setDisplaySetAppearance` changed an override, and
+ *   with it maybe the effective value. A call that changes nothing fires
+ *   nothing.
+ * - `'reset'`: a call of `resetDisplaySetAppearance` removed overrides; the
+ *   keys are back to their defaults.
+ * - `'default'`: an effective value changed and no call made it: the default
+ *   of a key that has no override changed, for example when a scroll shows
+ *   an image of a stack whose own window differs from the image before. The
+ *   overrides are the same as before.
  */
-interface VoiModifiedEventDetail {
-  /** Viewport Unique ID in the renderingEngine */
-  viewportId: string;
-  /** new VOI range */
-  range: VOIRange;
-  /** Unique ID for the volume in the cache */
-  volumeId?: string;
-  /** VOILUTFunction */
-  VOILUTFunction?: VOILUTFunctionType;
-  /** inverted */
-  invert?: boolean;
-  /** Indicates if the 'invert' state has changed from the previous state */
-  invertStateChanged?: boolean;
-  /** color map */
-  colormap?: ColormapPublic;
-}
+type DisplaySetAppearanceChangeCause = 'mount' | 'edit' | 'reset' | 'default';
 
-interface ColormapModifiedEventDetail {
+/**
+ * DISPLAY_SET_APPEARANCE_CHANGED Event's data. It fires once per change of
+ * the appearance of one display set of a viewport, on the element of the
+ * viewport. The type parameter is the appearance of the viewport family:
+ * `PlanarDisplaySetAppearance` by default, `Volume3DDisplaySetAppearance`,
+ * `VideoDisplaySetAppearance`, `WSIDisplaySetAppearance` or
+ * `ECGDisplaySetAppearance` for the others.
+ *
+ * `overrides` is what `getDisplaySetAppearance(displaySetId)` gives after
+ * the change: what a caller set, also a value equal to the default. Copy or
+ * store these. `effective` is what
+ * `getEffectiveDisplaySetAppearance(displaySetId)` gives: what is drawn,
+ * the defaults included. Show or compare these.
+ */
+interface DisplaySetAppearanceChangedEventDetail<
+  TAppearance extends object = PlanarDisplaySetAppearance,
+> {
   /** Viewport Unique ID in the renderingEngine */
   viewportId: string;
-  /** The new colormap */
-  colormap: ColormapPublic;
-  /** Unique ID for the volume in the cache */
+  /** Unique ID for the renderingEngine */
+  renderingEngineId: string;
+  /** The display set whose appearance changed */
+  displaySetId: string;
+  /** Whether the display set is the source of the viewport or an overlay */
+  role: 'source' | 'overlay';
+  /** The volume that the display set draws, when it draws one */
   volumeId?: string;
+  /** Why it changed. See {@link DisplaySetAppearanceChangeCause}. */
+  cause: DisplaySetAppearanceChangeCause;
+  /**
+   * The keys whose override or effective value changed. For `'mount'`
+   * every key that has an effective value.
+   */
+  changedKeys: Array<keyof TAppearance & string>;
+  /** The explicit overrides after the change */
+  overrides: Partial<TAppearance>;
+  /** The effective values after the change: the overrides over the defaults */
+  effective: TAppearance;
 }
 
 /**
- * DISPLAY_AREA_MODIFIED Event's data
+ * VIEWPORT_DIMENSION_GROUP_CHANGED Event's data: the dimension group that a
+ * planar viewport shows of a dynamic (4D) volume changed.
  */
-interface DisplayAreaModifiedEventDetail {
+interface ViewportDimensionGroupChangedEventDetail {
+  /** Viewport HTML element in the DOM */
+  element: HTMLDivElement;
   /** Viewport Unique ID in the renderingEngine */
   viewportId: string;
-  /** new display area */
-  displayArea: DisplayArea;
-  /** Unique ID for the volume in the cache */
-  volumeId?: string;
-  /** Whether displayArea was stored as initial view */
-  storeAsInitialCamera?: boolean;
+  /** Unique ID for the renderingEngine */
+  renderingEngineId: string;
+  /** The dynamic volume whose dimension group the viewport shows */
+  volumeId: string;
+  /** The dimension group that the viewport shows now, from 1 */
+  dimensionGroupNumber: number;
+  /** The number of dimension groups of the volume */
+  numDimensionGroups: number;
+  /**
+   * True when the viewport has no dimension group of its own and shows the
+   * dimension group of the volume (`volume.dimensionGroupNumber`)
+   */
+  followsVolume: boolean;
 }
 
 /**
@@ -260,42 +302,28 @@ interface VolumeCacheVolumeAddedEventDetail {
 }
 
 /**
- * Volume Scroll Out of Bounds event detail
- */
-type VolumeScrollOutOfBoundsEventDetail = {
-  volumeId: string;
-  viewport: IViewport;
-  desiredStepIndex: number;
-  currentStepIndex: number;
-  delta: number; // difference between the desired and current frame
-  numScrollSteps: number; // total scroll steps in the volume
-  /**
-   * The image id shown after the scroll. Undefined out of the acquisition
-   * plane, where the view shows no single image, as in 5.x.
-   */
-  currentImageId?: string;
-};
-
-/**
  * NEW_IMAGE Event's data. A viewport fires the event when it shows another
- * image: a planar viewport for another image of a stack and for another slice
- * of a volume, a video viewport for another frame. The detail has the same
- * keys in every mode.
+ * image of its source display set: a planar viewport for another image of a
+ * stack and for another slice of a volume, a video viewport for another
+ * frame. The detail has the same keys in every mode.
  */
 interface NewImageEventDetail {
   /** unique id for the viewport */
   viewportId: string;
   /** unique id for the renderingEngine */
   renderingEngineId: string;
+  /** The source display set of the viewport, the one whose image this is. */
+  displaySetId: string;
   /**
-   * The index of what is on display, which is what
-   * `viewport.getCurrentImageIdIndex()` gives. In stack mode it is the index
-   * of the image in the stack. In volume mode it is the slice index of the
-   * view, in any orientation: it counts along the view, which can run against
-   * the order of the image ids, so it is not the place of `imageId` in the
-   * image ids. On a video it is the 0-based index of the frame.
+   * The index of the slice on display along the view, 0-based, which is what
+   * `viewport.getSliceIndex()` and `viewport.getCurrentImageIdIndex()` give
+   * and what a view reference names as `sliceIndex`. In stack mode it is the
+   * index of the image in the stack. In volume mode it counts the slices
+   * along the view, in any orientation, which can run against the order of
+   * the image ids: it is not the place of `imageId` in the image ids. On a
+   * video it is the index of the frame.
    */
-  imageIdIndex: number;
+  sliceIndex: number;
   /**
    * How many there are along the view, which is what
    * `viewport.getNumberOfSlices()` gives. In stack mode it is the number of
@@ -333,24 +361,85 @@ interface ImageSpacingCalibratedEventDetail {
 }
 
 /**
- * The VIEWPORT_NEW_IMAGE_SET event's data, when a planar viewport shows a new stack
+ * One display set that a viewport shows, as DISPLAY_SETS_CHANGED gives it:
+ * its id and its role, `source` for the display set that defines the view
+ * and `overlay` for each one drawn over it.
  */
-interface StackViewportNewStackEventDetail {
-  imageIds: string[];
-  viewportId: string;
-  element: HTMLDivElement;
-  currentImageIdIndex: number;
+interface DisplaySetsChangedEntry {
+  displaySetId: string;
+  role: 'source' | 'overlay';
 }
 
 /**
- * Stack Scroll out of bounds event detail
+ * The DISPLAY_SETS_CHANGED event's data: the display sets that the viewport
+ * shows after one committed `setDisplaySets`, `addDisplaySet` or
+ * `removeDisplaySet`, and what the call changed.
  */
-type StackScrollOutOfBoundsEventDetail = {
-  /** the current imageId index in the stack that we just scroll to */
-  imageIdIndex: number;
-  /** direction of the scroll */
-  direction: number;
-};
+interface DisplaySetsChangedEventDetail {
+  element: HTMLDivElement;
+  viewportId: string;
+  renderingEngineId: string;
+  /**
+   * The display sets that the viewport shows now, in the order of
+   * `viewport.getDisplaySets()`, each with its role.
+   */
+  displaySets: DisplaySetsChangedEntry[];
+  /** The source display set now, undefined when the viewport shows nothing. */
+  sourceDisplaySetId?: string;
+  /**
+   * The display sets that the call mounted: new ones, and one that it
+   * mounted again, as `setDisplaySets` mounts its source again.
+   */
+  added: string[];
+  /** The display sets that the viewport showed before the call and no longer shows. */
+  removed: string[];
+  /**
+   * True when the source display set is another one now, or the call
+   * mounted it again; false when only an overlay came or went, such as a
+   * labelmap. A listener that cares only for the source returns early on
+   * false.
+   */
+  sourceChanged: boolean;
+}
+
+/**
+ * SCROLL_OUT_OF_BOUNDS Event's data: a scroll without `loop` stopped at the
+ * first or the last position short of the position it asked for. A
+ * position is an image of a stack, a slice of a volume along the view in
+ * any orientation, a slab with `scrollSlabs`, a slice of the volume that
+ * `volumeId` of the scroll names, or a frame of a video.
+ */
+interface ScrollOutOfBoundsEventDetail {
+  /** unique id for the viewport */
+  viewportId: string;
+  /** unique id for the renderingEngine */
+  renderingEngineId: string;
+  /** The source display set of the viewport. */
+  displaySetId: string;
+  /**
+   * In volume mode the volume whose slices the scroll counts: the
+   * `volumeId` of the scroll, else the volume on display. Undefined for a
+   * stack and a video.
+   */
+  volumeId?: string;
+  /**
+   * The position the scroll stopped at: 0, or `numberOfSlices - 1`,
+   * counted in the positions of the scroll.
+   */
+  sliceIndex: number;
+  /** How many positions the scroll has. */
+  numberOfSlices: number;
+  /** The signed number of steps that the scroll asked for. */
+  delta: number;
+  /** -1 when the scroll stopped at the first position, 1 at the last. */
+  direction: -1 | 1;
+  /**
+   * The image on display, which is what `viewport.getCurrentImageId()`
+   * gives: undefined for a cut that shows no single image, as an oblique
+   * cut or a reformat. On a video it is the image id of the frame.
+   */
+  imageId?: string;
+}
 
 /**
  * CameraModified Event type
@@ -358,19 +447,17 @@ type StackScrollOutOfBoundsEventDetail = {
 type CameraModifiedEvent = CustomEventType<CameraModifiedEventDetail>;
 
 /**
- * VOI_MODIFIED Event type
+ * DISPLAY_SET_APPEARANCE_CHANGED Event type
  */
-type VoiModifiedEvent = CustomEventType<VoiModifiedEventDetail>;
+type DisplaySetAppearanceChangedEvent<
+  TAppearance extends object = PlanarDisplaySetAppearance,
+> = CustomEventType<DisplaySetAppearanceChangedEventDetail<TAppearance>>;
 
 /**
- * COLORMAP_MODIFIED Event type
+ * VIEWPORT_DIMENSION_GROUP_CHANGED Event type
  */
-type ColormapModifiedEvent = CustomEventType<ColormapModifiedEventDetail>;
-
-/**
- * DISPLAY_AREA_MODIFIED Event type
- */
-type DisplayAreaModifiedEvent = CustomEventType<DisplayAreaModifiedEventDetail>;
+type ViewportDimensionGroupChangedEvent =
+  CustomEventType<ViewportDimensionGroupChangedEventDetail>;
 
 /**
  * ELEMENT_DISABLED Event type
@@ -461,30 +548,39 @@ type ImageSpacingCalibratedEvent =
   CustomEventType<ImageSpacingCalibratedEventDetail>;
 
 /**
- * VIEWPORT_NEW_IMAGE_SET
+ * DISPLAY_SETS_CHANGED
  */
-type StackViewportNewStackEvent =
-  CustomEventType<StackViewportNewStackEventDetail>;
+type DisplaySetsChangedEvent = CustomEventType<DisplaySetsChangedEventDetail>;
 
-type StackScrollOutOfBoundsEvent =
-  CustomEventType<StackScrollOutOfBoundsEventDetail>;
+/** GPU_MEMORY_FAILURE event type */
+type GpuMemoryFailureEvent = CustomEventType<GpuMemoryFailureEventDetail>;
 
-type VolumeScrollOutOfBoundsEvent =
-  CustomEventType<VolumeScrollOutOfBoundsEventDetail>;
+/** GPU_MEMORY_LIMIT_CHANGED event type */
+type GpuMemoryLimitChangedEvent =
+  CustomEventType<GpuMemoryLimitChangedEventDetail>;
+
+/** GPU_MEMORY_CALIBRATED event type */
+type GpuMemoryCalibratedEvent = CustomEventType<GpuMemoryCalibratedEventDetail>;
+
+/** WEBGL_AVAILABILITY_CHANGED event type */
+type WebGLAvailabilityChangedEvent =
+  CustomEventType<WebGLAvailabilityChangedEventDetail>;
+
+/**
+ * SCROLL_OUT_OF_BOUNDS Event type
+ */
+type ScrollOutOfBoundsEvent = CustomEventType<ScrollOutOfBoundsEventDetail>;
 
 export type {
-  VolumeScrollOutOfBoundsEventDetail,
-  VolumeScrollOutOfBoundsEvent,
   ViewportFidelityChangedEventDetail,
   ViewportFidelityChangedEvent,
   CameraModifiedEventDetail,
   CameraModifiedEvent,
-  VoiModifiedEvent,
-  VoiModifiedEventDetail,
-  ColormapModifiedEvent,
-  ColormapModifiedEventDetail,
-  DisplayAreaModifiedEvent,
-  DisplayAreaModifiedEventDetail,
+  DisplaySetAppearanceChangeCause,
+  DisplaySetAppearanceChangedEvent,
+  DisplaySetAppearanceChangedEventDetail,
+  ViewportDimensionGroupChangedEvent,
+  ViewportDimensionGroupChangedEventDetail,
   ElementDisabledEvent,
   ElementDisabledEventDetail,
   ElementEnabledEvent,
@@ -517,10 +613,19 @@ export type {
   NewImageEventDetail,
   ImageSpacingCalibratedEvent,
   ImageSpacingCalibratedEventDetail,
-  StackViewportNewStackEvent,
-  StackViewportNewStackEventDetail,
-  StackScrollOutOfBoundsEvent,
-  StackScrollOutOfBoundsEventDetail,
+  DisplaySetsChangedEntry,
+  DisplaySetsChangedEvent,
+  DisplaySetsChangedEventDetail,
+  ScrollOutOfBoundsEvent,
+  ScrollOutOfBoundsEventDetail,
   CameraResetEvent,
   CameraResetEventDetail,
+  GpuMemoryFailureEvent,
+  GpuMemoryFailureEventDetail,
+  GpuMemoryLimitChangedEvent,
+  GpuMemoryLimitChangedEventDetail,
+  GpuMemoryCalibratedEvent,
+  GpuMemoryCalibratedEventDetail,
+  WebGLAvailabilityChangedEvent,
+  WebGLAvailabilityChangedEventDetail,
 };

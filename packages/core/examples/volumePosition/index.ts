@@ -4,8 +4,8 @@ import {
   Enums,
   getRenderingEngine,
   volumeLoader,
-  utilities,
   viewportProjection,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   initDemo,
@@ -42,8 +42,8 @@ let viewport: PlanarViewport;
 let displayArea: unknown = 'none';
 
 setTitleAndDescription(
-  'Volume Position',
-  'Demonstrates how to use the display area with a sagittal CT volume viewport.'
+  'Position a sagittal CT slice',
+  'Use the display area to position the sagittal reconstruction.'
 );
 
 const content = document.getElementById('content');
@@ -76,7 +76,7 @@ element.addEventListener(Events.CAMERA_MODIFIED, () => {
 
   const { flipHorizontal = false } = viewport.getViewState();
   const { rotation = 0 } =
-    viewportProjection.getPresentation(viewport, {
+    viewportProjection.getFraming(viewport, {
       selector: { rotation: true },
     }) ?? {};
 
@@ -168,10 +168,10 @@ addDropdownToToolbar({
       displayArea: Types.DisplayArea;
     };
 
-    viewport.setDisplayArea(area);
+    viewport.setViewState({ displayArea: area });
     viewport.setViewState({ flipHorizontal });
 
-    const viewState = viewportProjection.withPresentation(viewport, {
+    const viewState = viewportProjection.withFraming(viewport, {
       rotation,
     });
 
@@ -201,10 +201,10 @@ addButtonToToolbar({
     const renderingEngine = getRenderingEngine(renderingEngineId);
     const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
     const { rotation = 0 } =
-      viewportProjection.getPresentation(viewport, {
+      viewportProjection.getFraming(viewport, {
         selector: { rotation: true },
       }) ?? {};
-    const viewState = viewportProjection.withPresentation(viewport, {
+    const viewState = viewportProjection.withFraming(viewport, {
       rotation: rotation + 30,
     });
 
@@ -218,12 +218,11 @@ addButtonToToolbar({
 addButtonToToolbar({
   title: 'Reset Viewport',
   onClick: () => {
-    const renderingEngine = getRenderingEngine(renderingEngineId);
-    const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
-
-    viewport.resetViewState();
-    viewport.resetDisplaySetPresentation(displaySetId);
-    viewport.setOrientation(Enums.OrientationAxis.SAGITTAL);
+    const viewport =
+      getRenderingEngine(renderingEngineId).getViewport<PlanarViewport>(
+        viewportId
+      );
+    viewport.reset();
     viewport.render();
   },
 });
@@ -308,17 +307,16 @@ async function run() {
 
   volume.load();
 
-  utilities.genericViewportDisplaySetMetadataProvider.add(displaySetId, {
-    kind: 'planar',
+  displaySetRegistry.add(displaySetId, {
     imageIds,
     volumeId,
   });
 
   await viewport.setDisplaySets({ displaySetId });
-  viewport.setDisplaySetPresentation(displaySetId, ctPresentation());
+  viewport.setDisplaySetAppearance(displaySetId, ctPresentation());
 
   viewport.setOrientation(Enums.OrientationAxis.SAGITTAL);
-  viewport.setDisplaySetPresentation(displaySetId, {
+  viewport.setDisplaySetAppearance(displaySetId, {
     voiRange: { lower: -160, upper: 240 },
     voiLUTFunction: Enums.VOILUTFunctionType.LINEAR,
     colormap: { name: 'Grayscale' },

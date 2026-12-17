@@ -76,10 +76,9 @@ describe('annotationToolsMatrix', () => {
       mouseClick(element, canvasPoint);
       await rendered;
 
-      const annotations = annotation.state.getAnnotations(
-        ProbeTool.toolName,
-        element
-      );
+      const annotations = annotation.state.getAnnotations({
+        toolName: ProbeTool.toolName,
+      });
       expect(annotations.length).toBe(1);
 
       const probeAnnotation = annotations[0];
@@ -115,10 +114,9 @@ describe('annotationToolsMatrix', () => {
       mouseClick(element, canvasPoint);
       await rendered;
 
-      const annotations = annotation.state.getAnnotations(
-        ProbeTool.toolName,
-        element
-      );
+      const annotations = annotation.state.getAnnotations({
+        toolName: ProbeTool.toolName,
+      });
       expect(annotations.length).toBe(1);
 
       const probeAnnotation = annotations[0];
@@ -186,10 +184,9 @@ describe('annotationToolsMatrix', () => {
       mouseDrag(element, vertexCanvas, cCanvas);
       await waitForAnnotationRendered(element);
 
-      const annotations = annotation.state.getAnnotations(
-        AngleTool.toolName,
-        element
-      );
+      const annotations = annotation.state.getAnnotations({
+        toolName: AngleTool.toolName,
+      });
       expect(annotations.length).toBe(1);
 
       const angleAnnotation = annotations[0];
@@ -241,10 +238,9 @@ describe('annotationToolsMatrix', () => {
       mouseDrag(element, vertexCanvas, cCanvas);
       await waitForAnnotationRendered(element);
 
-      const annotations = annotation.state.getAnnotations(
-        AngleTool.toolName,
-        element
-      );
+      const annotations = annotation.state.getAnnotations({
+        toolName: AngleTool.toolName,
+      });
       expect(annotations.length).toBe(1);
 
       const angleAnnotation = annotations[0];
@@ -276,10 +272,9 @@ describe('annotationToolsMatrix', () => {
       mouseDrag(element, p1Canvas, p2Canvas);
       await rendered;
 
-      const annotations = annotation.state.getAnnotations(
-        BidirectionalTool.toolName,
-        element
-      );
+      const annotations = annotation.state.getAnnotations({
+        toolName: BidirectionalTool.toolName,
+      });
       expect(annotations.length).toBe(1);
 
       const bidirectionalAnnotation = annotations[0];
@@ -345,10 +340,9 @@ describe('annotationToolsMatrix', () => {
       mouseDrag(element, p1Canvas, p2Canvas);
       await rendered;
 
-      const annotations = annotation.state.getAnnotations(
-        RectangleROITool.toolName,
-        element
-      );
+      const annotations = annotation.state.getAnnotations({
+        toolName: RectangleROITool.toolName,
+      });
       expect(annotations.length).toBe(1);
 
       const rectAnnotation = annotations[0];
@@ -415,10 +409,9 @@ describe('annotationToolsMatrix', () => {
       mouseDrag(element, centerCanvas, edgeCanvas);
       await rendered;
 
-      const annotations = annotation.state.getAnnotations(
-        EllipticalROITool.toolName,
-        element
-      );
+      const annotations = annotation.state.getAnnotations({
+        toolName: EllipticalROITool.toolName,
+      });
       expect(annotations.length).toBe(1);
 
       const ellipseAnnotation = annotations[0];
@@ -518,10 +511,9 @@ describe('annotationToolsMatrix', () => {
       mouseDrag(element, centerCanvas, edgeCanvas);
       await rendered;
 
-      const annotations = annotation.state.getAnnotations(
-        CircleROITool.toolName,
-        element
-      );
+      const annotations = annotation.state.getAnnotations({
+        toolName: CircleROITool.toolName,
+      });
       expect(annotations.length).toBe(1);
 
       const circleAnnotation = annotations[0];
@@ -575,10 +567,9 @@ describe('annotationToolsMatrix', () => {
       mouseDrag(element, p1Canvas, p2Canvas);
       await rendered;
 
-      const annotations = annotation.state.getAnnotations(
-        LengthTool.toolName,
-        element
-      );
+      const annotations = annotation.state.getAnnotations({
+        toolName: LengthTool.toolName,
+      });
       expect(annotations.length).toBe(1);
       const lengthAnnotation = annotations[0];
 
@@ -632,9 +623,9 @@ describe('annotationToolsMatrix', () => {
       await rendered;
       events.stop();
 
-      expect(events.count(ToolsEvents.ANNOTATION_MODIFIED)).toBeGreaterThanOrEqual(
-        1
-      );
+      expect(
+        events.count(ToolsEvents.ANNOTATION_MODIFIED)
+      ).toBeGreaterThanOrEqual(1);
 
       const expectedUpdatedLength = worldDistance(
         viewport.canvasToWorld(p1Canvas),
@@ -676,17 +667,19 @@ describe('annotationToolsMatrix', () => {
       mouseDrag(element, p1Canvas, p2Canvas);
       await rendered;
 
-      const annotations = annotation.state.getAnnotations(
-        LengthTool.toolName,
-        element
-      );
+      const annotations = annotation.state.getAnnotations({
+        toolName: LengthTool.toolName,
+      });
       expect(annotations.length).toBe(1);
       const lengthAnnotation = annotations[0];
 
       const originalHandles = lengthAnnotation.data.handles.points.map(
         (point: Types.Point3) => [...point] as Types.Point3
       );
-      const originalLength = worldDistance(originalHandles[0], originalHandles[1]);
+      const originalLength = worldDistance(
+        originalHandles[0],
+        originalHandles[1]
+      );
 
       // Midpoint of the line, far from both handles' hit-test proximity, so
       // this hits the tool body (toolSelectedCallback -> handleIndex

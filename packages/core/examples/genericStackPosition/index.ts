@@ -3,8 +3,8 @@ import {
   RenderingEngine,
   Enums,
   getRenderingEngine,
-  utilities,
   viewportProjection,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   initDemo,
@@ -22,13 +22,13 @@ const { ViewportType, Events } = Enums;
 
 const renderingEngineId = 'myRenderingEngine';
 const viewportId = 'CT_STACK_GENERIC_POSITION';
-const stackDataId = 'stack-position-next:primary';
+const stackDisplaySetId = 'stack-position-next:primary';
 
 type FractionPoint = number | [number, number];
 type DisplayAreaSize = number | [number, number];
 
 let viewport: PlanarViewport;
-let displayArea: Types.ViewPresentation | 'none' = 'none';
+let displayArea: Types.ViewFraming | 'none' = 'none';
 
 /**
  * Applies portable presentation edits through projection, then mutates the
@@ -36,11 +36,11 @@ let displayArea: Types.ViewPresentation | 'none' = 'none';
  */
 function applyPlanarProjectionPresentation(
   viewport: PlanarViewport,
-  presentation: Types.ViewPresentation
+  presentation: Types.ViewFraming
 ): void {
-  const nextViewState = viewportProjection.withPresentation<
+  const nextViewState = viewportProjection.withFraming<
     Parameters<PlanarViewport['setViewState']>[0],
-    Types.ViewPresentation
+    Types.ViewFraming
   >(viewport, presentation);
 
   if (nextViewState) {
@@ -50,7 +50,7 @@ function applyPlanarProjectionPresentation(
 
 setTitleAndDescription(
   'Stack Position Next',
-  'Demonstrates the native Planar GenericViewport display area API.'
+  'Demonstrates the native PlanarViewport display area API.'
 );
 
 const content = document.getElementById('content');
@@ -98,7 +98,7 @@ function createDisplayArea(
   canvasValue: FractionPoint | undefined = pointValue,
   rotation = 0,
   flipHorizontal = false
-): Types.ViewPresentation {
+): Types.ViewFraming {
   const resolvedCanvasValue = canvasValue ?? pointValue;
 
   return {
@@ -114,7 +114,7 @@ function createDisplayArea(
   };
 }
 
-const displayAreas = new Map<string, Types.ViewPresentation>();
+const displayAreas = new Map<string, Types.ViewFraming>();
 displayAreas.set('Center Full', createDisplayArea(1, 0.5));
 displayAreas.set('Center with border', createDisplayArea(1.1, 0.5));
 displayAreas.set('Center Half', createDisplayArea(2, 0.5));
@@ -199,14 +199,11 @@ addButtonToToolbar({
 addButtonToToolbar({
   title: 'Reset Viewport',
   onClick: () => {
-    const renderingEngine = getRenderingEngine(renderingEngineId);
-    const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
-
-    viewport.resetViewState();
-    viewport.setDisplaySetPresentation(stackDataId, {
-      colormap: undefined,
-      invert: false,
-    });
+    const viewport =
+      getRenderingEngine(renderingEngineId).getViewport<PlanarViewport>(
+        viewportId
+      );
+    viewport.reset();
     viewport.render();
   },
 });
@@ -269,15 +266,13 @@ async function run() {
 
   viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
 
-  utilities.genericViewportDisplaySetMetadataProvider.add(stackDataId, {
+  displaySetRegistry.add(stackDisplaySetId, {
     imageIds,
-    kind: 'planar',
-    initialImageIdIndex: 0,
   });
 
   await viewport.setDisplaySets({
-    displaySetId: stackDataId,
-    options: {},
+    displaySetId: stackDisplaySetId,
+    options: { initialImageIdIndex: 0 },
   });
 
   viewport.render();

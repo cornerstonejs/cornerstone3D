@@ -1,4 +1,8 @@
-import type { Types, PlanarViewport } from '@cornerstonejs/core';
+import type {
+  Types,
+  PlanarViewport,
+  RenderPlanChangedEventDetail,
+} from '@cornerstonejs/core';
 import {
   getEnabledElement,
   Enums,
@@ -9,8 +13,8 @@ import { SegmentationRepresentations } from '../../enums';
 import getViewportLabelmapRenderMode from '../../stateManagement/segmentation/helpers/getViewportLabelmapRenderMode';
 import {
   canRenderVolumeViewportLabelmapAsImage,
+  cutsLabelmapOfOtherImages,
   getVolumeViewportLabelmapImageMapperState,
-  shouldUseSliceRendering,
 } from '../../stateManagement/segmentation/helpers/labelmapImageMapperSupport';
 import { getSegmentationRepresentations } from '../../stateManagement/segmentation/getSegmentationRepresentation';
 import { getSegmentation } from '../../stateManagement/segmentation/getSegmentation';
@@ -40,8 +44,12 @@ const enable = function (element: HTMLDivElement): void {
       _imageChangeEventListener as EventListener
     );
     element.addEventListener(
-      Enums.Events.IMAGE_RENDERED,
-      _labelmapImageMapperSupportListener as EventListener
+      Enums.Events.NEW_IMAGE,
+      _imageChangeEventListener as EventListener
+    );
+    element.addEventListener(
+      Enums.Events.RENDER_PLAN_CHANGED,
+      onRenderPlanChanged as EventListener
     );
   }
 
@@ -69,7 +77,7 @@ const enable = function (element: HTMLDivElement): void {
 };
 
 const disable = function (element: HTMLDivElement): void {
-  const viewportId = getEnabledElement(element)?.viewport?.id;
+  const viewport = getEnabledElement(element)?.viewport;
 
   element.removeEventListener(
     Enums.Events.IMAGE_RENDERED,
@@ -84,60 +92,51 @@ const disable = function (element: HTMLDivElement): void {
     _imageChangeEventListener as EventListener
   );
   element.removeEventListener(
-    Enums.Events.IMAGE_RENDERED,
-    _labelmapImageMapperSupportListener as EventListener
+    Enums.Events.RENDER_PLAN_CHANGED,
+    onRenderPlanChanged as EventListener
   );
 
-  if (viewportId) {
-    perViewportManualTriggers.delete(viewportId);
-    perViewportImageMapperSupport.delete(viewportId);
+  if (viewport) {
+    perViewportManualTriggers.delete(viewport);
   }
 };
 
-const perViewportManualTriggers = new Map();
-const perViewportImageMapperSupport = new Map<string, boolean>();
+const perViewportManualTriggers = new WeakMap<Types.IViewport, string>();
 
-/**
- * Renders the labelmaps of a planar next viewport again when the viewport
- * starts or stops being able to draw them as labelmap slice images, so that
- * the labelmap plan is chosen again. A slab change made through the
- * presentation of a display set fires no camera event, and it fires no
- * rendering pipeline event while the source stays on its render path (a
- * sampled slice with a thin slab, or the GPU volume slice path), so this
- * runs after each render of the viewport and costs one check of the
- * viewport state.
- */
-function _labelmapImageMapperSupportListener(evt) {
-  const { viewportId, renderingEngineId } = evt.detail;
-  const viewport = getEnabledElementByIds(viewportId, renderingEngineId)
-    ?.viewport as Types.IViewport | undefined;
-
-  if (!viewport) {
+// Depth changes can keep both the camera and the renderer unchanged. Ignore
+// the mask’s own updates, but follow the reference image in a fusion.
+function onRenderPlanChanged({
+  detail,
+}: CustomEvent<RenderPlanChangedEventDetail>) {
+  const { viewportId, renderingEngineId, current, previous } = detail;
+  if (
+    !previous ||
+    (current.slab === previous.slab && current.draw === previous.draw)
+  ) {
     return;
   }
 
-  const supported = canRenderVolumeViewportLabelmapAsImage(viewport);
-  const previousSupported = perViewportImageMapperSupport.get(viewportId);
-
-  perViewportImageMapperSupport.set(viewportId, supported);
-
-  if (previousSupported === undefined || previousSupported === supported) {
+  const viewport = getEnabledElementByIds(
+    viewportId,
+    renderingEngineId
+  )?.viewport;
+  if (
+    !viewport ||
+    (current.role !== 'source' &&
+      !viewport
+        .getDisplaySets?.({ includeSegmentations: false })
+        .some(({ displaySetId }) => displaySetId === current.displaySetId))
+  )
     return;
-  }
-
-  const hasLabelmapRepresentation = getSegmentationRepresentations(
-    viewportId
-  )?.some(
-    (representation) =>
-      representation.type === SegmentationRepresentations.Labelmap
-  );
-
-  if (!hasLabelmapRepresentation) {
+  if (
+    !getSegmentationRepresentations(viewport)?.some(
+      ({ type }) => type === SegmentationRepresentations.Labelmap
+    )
+  )
     return;
-  }
 
-  perViewportManualTriggers.delete(viewportId);
-  triggerSegmentationRender(viewportId);
+  perViewportManualTriggers.delete(viewport);
+  triggerSegmentationRender(viewport);
 }
 
 /**
@@ -163,10 +162,10 @@ function _imageChangeEventListener(evt) {
   }
 
   const { viewport } = enabledElement;
-  const representations = getSegmentationRepresentations(viewportId);
+  const representations = getSegmentationRepresentations(viewport);
 
   if (!representations?.length) {
-    perViewportManualTriggers.delete(viewportId);
+    perViewportManualTriggers.delete(viewport);
     return;
   }
 
@@ -175,48 +174,50 @@ function _imageChangeEventListener(evt) {
       representation.type === SegmentationRepresentations.Labelmap
   );
 
-  const hasVolumeImageMapperRepresentation = labelmapRepresentations.some(
-    (representation) => {
-      const segmentation = getSegmentation(representation.segmentationId);
-
-      return (
-        canRenderVolumeViewportLabelmapAsImage(viewport) &&
-        shouldUseSliceRendering(
-          segmentation,
-          (
-            representation as {
-              config?: { useSliceRendering?: boolean };
-            }
-          ).config,
-          viewport
-        )
+  const newPlane =
+    evt.type === Enums.Events.NEW_IMAGE &&
+    viewport.type === Enums.ViewportType.PLANAR;
+  if (evt.type === Enums.Events.CAMERA_MODIFIED || newPlane) {
+    // An aligned mask can reuse its cut while a peer on another grid must
+    // resample on pan or zoom. Include every displayed cut in one refresh.
+    const cuts = labelmapRepresentations
+      .map(({ segmentationId }) => getSegmentation(segmentationId))
+      .filter((segmentation) =>
+        canRenderVolumeViewportLabelmapAsImage(viewport, segmentation)
       );
-    }
-  );
-
-  if (evt.type === Enums.Events.CAMERA_MODIFIED) {
-    if (hasVolumeImageMapperRepresentation) {
+    if (newPlane && !cuts.length) return;
+    if (cuts.length) {
       labelmapRepresentations.forEach(({ segmentationId }) => {
-        placeVolumeLabelmapImageMapperActors({ viewport, segmentationId });
+        placeVolumeLabelmapImageMapperActors({
+          viewport,
+          segmentationId,
+          segmentation: getSegmentation(segmentationId),
+        });
       });
 
-      const nextState = getVolumeViewportLabelmapImageMapperState(viewport);
-      const previousState = perViewportManualTriggers.get(viewportId);
-
-      if (previousState === nextState.key) {
+      const key = cuts
+        .map(
+          (segmentation) =>
+            getVolumeViewportLabelmapImageMapperState(viewport, segmentation)
+              .key
+        )
+        .join('|');
+      if (perViewportManualTriggers.get(viewport) !== key) {
+        perViewportManualTriggers.set(viewport, key);
+        triggerSegmentationRender(viewport);
         return;
       }
 
-      perViewportManualTriggers.set(viewportId, nextState.key);
-      triggerSegmentationRender(viewportId);
-      return;
+      if (newPlane || canRenderVolumeViewportLabelmapAsImage(viewport)) {
+        return;
+      }
     }
 
     // A planar viewport fires CAMERA_MODIFIED when it scrolls, so the stack
     // labelmap is synced here.
-    const isPlanarNext = viewport.type === Enums.ViewportType.PLANAR;
-    if (!isPlanarNext) {
-      perViewportManualTriggers.delete(viewportId);
+    const isPlanar = viewport.type === Enums.ViewportType.PLANAR;
+    if (!isPlanar) {
+      perViewportManualTriggers.delete(viewport);
       return;
     }
 
@@ -244,6 +245,10 @@ function _imageChangeEventListener(evt) {
 
   labelmapRepresentations.forEach((representation) => {
     const { segmentationId } = representation;
+
+    if (cutsLabelmapOfOtherImages(viewport, getSegmentation(segmentationId))) {
+      return;
+    }
 
     // if one or more actors were added to the viewport
     // we need to trigger a segmentation render

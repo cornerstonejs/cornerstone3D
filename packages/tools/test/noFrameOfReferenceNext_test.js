@@ -1,3 +1,4 @@
+import { getToolAnnotations } from '../src/stateManagement/annotation/toolAnnotations';
 import * as cornerstone3D from '@cornerstonejs/core';
 import * as csTools3d from '../src/index';
 import * as testUtils from '../../../utils/test/testUtils';
@@ -97,10 +98,8 @@ async function showStackAt(viewport, displaySetId, imageIds, imageIdIndex) {
 
 /** Registers a stack display set of image ids. */
 function registerStack(displaySetId, imageIds) {
-  utilities.genericViewportDisplaySetMetadataProvider.add(displaySetId, {
+  cornerstone3D.displaySetRegistry.add(displaySetId, {
     imageIds,
-    kind: 'planar',
-    initialImageIdIndex: 0,
   });
 }
 
@@ -108,14 +107,18 @@ function registerStack(displaySetId, imageIds) {
  * Adds a Length annotation on the image on display of a viewport, with the
  * view reference of the viewport, as a tool does, and gives it.
  */
-function addLengthAnnotation(viewport, annotationUID) {
+function addLengthAnnotation(
+  viewport,
+  annotationUID,
+  reference = viewport.getViewReference()
+) {
   const made = {
     annotationUID,
     highlighted: false,
     invalidated: false,
     isLocked: false,
     isVisible: true,
-    metadata: { toolName: 'Length', ...viewport.getViewReference() },
+    metadata: { toolName: 'Length', ...reference },
     data: {
       handles: {
         points: [
@@ -134,7 +137,7 @@ function addLengthAnnotation(viewport, annotationUID) {
 
 /** The Length annotations of a viewport, and the ones that it shows. */
 function lengthAnnotationsOf(viewport) {
-  const found = annotation.state.getAnnotations('Length', viewport.element);
+  const found = getToolAnnotations('Length', viewport.element);
 
   return {
     found: (found || []).map(({ annotationUID }) => annotationUID),
@@ -165,7 +168,7 @@ describe('Images without a frame of reference on direct next planar viewports --
 
   afterEach(function () {
     annotation.state.removeAllAnnotations();
-    utilities.genericViewportDisplaySetMetadataProvider.clear();
+    cornerstone3D.displaySetRegistry.clear();
     testUtils.cleanupTestEnvironment({ renderingEngineId });
   });
 
@@ -246,7 +249,7 @@ describe('Images without a frame of reference on direct next planar viewports --
     );
     volumeLoader.createAndCacheVolumeFromImagesSync(volumeId, imageIds);
     registerStack('noFrame:stack', imageIds);
-    utilities.genericViewportDisplaySetMetadataProvider.add('noFrame:volume', {
+    cornerstone3D.displaySetRegistry.add('noFrame:volume', {
       imageIds,
       volumeId,
     });
@@ -255,6 +258,7 @@ describe('Images without a frame of reference on direct next planar viewports --
       displaySetId: 'noFrame:volume',
       options: { orientation: OrientationAxis.ACQUISITION },
     });
+    await volume.ensureVolume();
     await renderAndWait(volume);
 
     const stackRef = stack.getViewReference();
@@ -298,10 +302,10 @@ describe('Images without a frame of reference on direct next planar viewports --
     );
     volumeLoader.createAndCacheVolumeFromImagesSync(volumeId, imageIds);
     registerStack('noFrame:earlier', imageIds);
-    utilities.genericViewportDisplaySetMetadataProvider.add(
-      'noFrame:earlierVolume',
-      { imageIds, volumeId }
-    );
+    cornerstone3D.displaySetRegistry.add('noFrame:earlierVolume', {
+      imageIds,
+      volumeId,
+    });
     await showStackAt(stack, 'noFrame:earlier', imageIds, 4);
 
     const current = stack.getViewReference();
@@ -319,6 +323,7 @@ describe('Images without a frame of reference on direct next planar viewports --
       displaySetId: 'noFrame:earlierVolume',
       options: { orientation: OrientationAxis.ACQUISITION },
     });
+    await volume.ensureVolume();
     await renderAndWait(volume);
 
     expect(saved.FrameOfReferenceUID).not.toBe(stack.getFrameOfReferenceUID());
@@ -349,6 +354,18 @@ describe('Images without a frame of reference on direct next planar viewports --
 
     expect(stack.getCurrentImageIdIndex()).toBe(4);
     expect(volume.getCurrentImageId()).toBe(imageIds[4]);
+    addLengthAnnotation(stack, 'restored', saved);
+    for (const view of [stack, volume]) {
+      expect(
+        csTools3d.context
+          .forViewport(view)
+          .inspect({ annotationUID: 'restored' }).eligible
+      ).toBe(true);
+      expect(lengthAnnotationsOf(view)).toEqual({
+        found: ['restored'],
+        shown: ['restored'],
+      });
+    }
     expect(answers(volume, saved)).toEqual({
       plain: true,
       withNavigation: true,

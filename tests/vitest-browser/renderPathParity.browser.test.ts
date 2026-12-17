@@ -1,32 +1,47 @@
-import { afterEach, describe, expect, test } from 'vitest';
-import { Enums } from '@cornerstonejs/core';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { Enums, resetRenderingCapabilities } from '@cornerstonejs/core';
 import {
   captureViewportState,
   createPlanarViewport,
   renderAndWait,
-  type PlanarRenderMode,
+  type HarnessRenderMode,
   type PlanarViewportContext,
   type ViewportStateSnapshot,
 } from './harness';
 
-const ALL_MODES: PlanarRenderMode[] = [
-  'vtkImage',
-  'vtkSampledSlice',
-  'vtkVolumeSlice',
-  'cpuImage',
-  'cpuVolume',
+const ALL_MODES: HarnessRenderMode[] = [
+  'vtkFrame',
+  'vtkCpuSlice',
+  'vtkGpuVolumeSlice',
+  'canvasFrame',
+  'canvasCpuSlice',
 ];
-const BASELINE_MODE: PlanarRenderMode = 'vtkImage';
+const BASELINE_MODE: HarnessRenderMode = 'vtkFrame';
 
-// vtkVolumeSlice and cpuVolume are volume-backed and genuinely diverge from
-// the vtkImage/cpuImage (stack-backed) baseline; see the confirmed findings
-// documented above the parity tests below. cpuImage is stack-backed exactly
+/**
+ * The draw path of the render plan layer that each mode of the harness
+ * mounts, `slot-surface`: the slot of `registerRenderBackend()` (`frame`
+ * while `getCurrentMode(displaySetId)` is `stack`, `gpuVolume` for `reslice:
+ * 'texture3d'`, else `cpu`) and `gpu` for `draw: 'webgl'` or `cpu` for
+ * `'canvas'`.
+ */
+const DRAW_PATH_OF_MODE: Partial<Record<HarnessRenderMode, string>> = {
+  vtkFrame: 'frame-gpu',
+  vtkCpuSlice: 'cpu-gpu',
+  vtkGpuVolumeSlice: 'gpuVolume-gpu',
+  canvasFrame: 'frame-cpu',
+  canvasCpuSlice: 'cpu-cpu',
+};
+
+// vtkGpuVolumeSlice and canvasCpuSlice are volume-backed and genuinely diverge from
+// the vtkFrame/canvasFrame (stack-backed) baseline; see the confirmed findings
+// documented above the parity tests below. canvasFrame is stack-backed exactly
 // like the baseline (only the render backend differs) and matches exactly.
-const CLEAN_NON_BASELINE_MODES: PlanarRenderMode[] = ['cpuImage'];
-const VOLUME_BACKED_NON_BASELINE_MODES: PlanarRenderMode[] = [
-  'vtkSampledSlice',
-  'vtkVolumeSlice',
-  'cpuVolume',
+const CLEAN_NON_BASELINE_MODES: HarnessRenderMode[] = ['canvasFrame'];
+const VOLUME_BACKED_NON_BASELINE_MODES: HarnessRenderMode[] = [
+  'vtkCpuSlice',
+  'vtkGpuVolumeSlice',
+  'canvasCpuSlice',
 ];
 
 // Safety net: if a test throws before reaching its own cleanup() call, this
@@ -48,7 +63,7 @@ afterEach(() => {
 });
 
 async function setupMode(
-  mode: PlanarRenderMode,
+  mode: HarnessRenderMode,
   displaySetId?: string
 ): Promise<PlanarViewportContext> {
   const ctx = await createPlanarViewport({ renderMode: mode, displaySetId });
@@ -100,8 +115,8 @@ async function runCanonicalScenario(
   await renderAndWait(element, viewport);
   snapshots.push(captureViewportState(viewport, displaySetId));
 
-  // Step 6: set a VOI via setDisplaySetPresentation then render.
-  viewport.setDisplaySetPresentation(displaySetId, {
+  // Step 6: set a VOI via setDisplaySetAppearance then render.
+  viewport.setDisplaySetAppearance(displaySetId, {
     voiRange: { lower: 0, upper: 200 },
   });
   await renderAndWait(element, viewport);
@@ -111,15 +126,15 @@ async function runCanonicalScenario(
 }
 
 /**
- * Runs the baseline (vtkImage) and a target mode through the canonical
- * scenario under a shared displaySetId (so viewReference.dataId and the
+ * Runs the baseline (vtkFrame) and a target mode through the canonical
+ * scenario under a shared displaySetId (so viewReference.displaySetId and the
  * presentation lookup key line up across the two runs and do not pollute
  * the diff with an incidental id mismatch), tearing each context down before
  * the next is created. `targetScrollDelta` is the scroll of step 2 for the
  * target mode.
  */
 async function collectBaselineAndTargetSnapshots(
-  mode: PlanarRenderMode,
+  mode: HarnessRenderMode,
   targetScrollDelta = 2
 ): Promise<{
   baseline: ViewportStateSnapshot[];
@@ -141,7 +156,8 @@ async function collectBaselineAndTargetSnapshots(
 /**
  * The core state of a snapshot without the fields of the volume content mode:
  * the mode name, the slice indices counted along the view direction, the
- * slice of the view state, and the volume id of the view reference.
+ * slice of the view state, and the volume id of the view reference. The
+ * harness requests different orientations, which we check separately.
  */
 function withoutVolumeContentMode(
   core: ViewportStateSnapshot['core']
@@ -154,10 +170,11 @@ function withoutVolumeContentMode(
     viewReference,
     ...rest
   } = core;
-  const { slice: _slice, ...viewStateRest } = viewState as Record<
-    string,
-    unknown
-  >;
+  const {
+    slice: _slice,
+    orientation: _orientation,
+    ...viewStateRest
+  } = viewState as Record<string, unknown>;
   const {
     volumeId: _volumeId,
     sliceIndex: _referenceSliceIndex,
@@ -197,17 +214,17 @@ describe('renderPathParity', () => {
         );
 
         // The actor's render path must match the requested backend: CPU
-        // modes (cpuImage, cpuVolume) mount a CanvasActor; GPU modes
-        // (vtkImage, vtkVolumeSlice) mount a vtk.js actor. Note: vtkImage and
-        // vtkVolumeSlice both mount an actor whose getClassName() is
+        // modes (canvasFrame, canvasCpuSlice) mount a CanvasActor; GPU modes
+        // (vtkFrame, vtkGpuVolumeSlice) mount a vtk.js actor. Note: vtkFrame and
+        // vtkGpuVolumeSlice both mount an actor whose getClassName() is
         // "vtkImageSlice" (ImageActor) -- vtk.js reuses the same actor class
         // for the plain image mapper and the reslice mapper, distinguishing
         // them only by mapper class (vtkImageMapper vs vtkImageResliceMapper,
-        // see packages/core/src/types/IActor.ts ActorMapperProxy). The frozen
+        // which `actor.getMapper()` gives). The frozen
         // pathSpecific contract (actorClassNames/actorUIDs only) cannot
         // surface that distinction, so this check is intentionally scoped to
         // CPU-vs-GPU rather than to the specific GPU sub-mode.
-        const isCpuMode = mode === 'cpuImage' || mode === 'cpuVolume';
+        const isCpuMode = mode === 'canvasFrame' || mode === 'canvasCpuSlice';
         const actorClassNames = snapshot.pathSpecific.actorClassNames;
 
         if (isCpuMode) {
@@ -220,14 +237,24 @@ describe('renderPathParity', () => {
           );
         }
 
-        expect(viewport.getRenderPlan()[0].renderMode).toBe(mode);
+        const { displaySetId, reslice, draw } = viewport.getRenderPlan()[0];
+        const slot =
+          viewport.getCurrentMode(displaySetId) === 'stack'
+            ? 'frame'
+            : reslice === 'texture3d'
+              ? 'gpuVolume'
+              : 'cpu';
+
+        expect(`${slot}-${draw === 'canvas' ? 'cpu' : 'gpu'}`).toBe(
+          DRAW_PATH_OF_MODE[mode]
+        );
       } finally {
         teardown(ctx);
       }
     }
   );
 
-  test('vtkImage baseline snapshot survives a JSON round-trip', async () => {
+  test('vtkFrame baseline snapshot survives a JSON round-trip', async () => {
     const ctx = await setupMode(BASELINE_MODE);
 
     try {
@@ -243,9 +270,9 @@ describe('renderPathParity', () => {
   });
 
   describe.each(CLEAN_NON_BASELINE_MODES)(
-    '%s vs vtkImage baseline core-state parity',
+    '%s vs vtkFrame baseline core-state parity',
     (mode) => {
-      test('core state matches the vtkImage baseline across the canonical scenario', async () => {
+      test('core state matches the vtkFrame baseline across the canonical scenario', async () => {
         const { baseline, target } =
           await collectBaselineAndTargetSnapshots(mode);
 
@@ -263,12 +290,12 @@ describe('renderPathParity', () => {
   // ------------------------------------------------------------------------
   // Confirmed cross-render-path divergences (shared-context rule 5).
   //
-  // vtkVolumeSlice and cpuVolume are volume-backed: the harness registers
-  // their planar display set with an explicit `volumeId` (see
+  // vtkGpuVolumeSlice and canvasCpuSlice are volume-backed: the harness mounts
+  // their planar display set and then calls `ensureVolume()` (see
   // createPlanarViewport.ts) so PlanarRenderPathDecisionService selects the
-  // volume render path (packages/core/src/RenderingEngine/GenericViewport/
-  // Planar/PlanarRenderPathDecisionService.ts, isVolumeBackedDataSet). Two
-  // distinct divergences from the vtkImage/cpuImage (stack-backed) baseline
+  // volume render path (packages/core/src/RenderingEngine/Viewports/
+  // Planar/PlanarRenderPathDecisionService.ts, resolvePathInputs). Two
+  // distinct divergences from the vtkFrame/canvasFrame (stack-backed) baseline
   // were confirmed by inspecting every one of the 6 canonical-scenario steps
   // (see the per-step diffs captured during development of this suite):
   //
@@ -296,13 +323,36 @@ describe('renderPathParity', () => {
   //    modes opening on the last image (z = 4); they open on the first image
   //    now.
   // ------------------------------------------------------------------------
-  // vtkVolumeSliceFrames: a reduced volume draws the acquired frames in the
+  // vtkGpuVolumeSliceFrames: a reduced volume draws the acquired frames in the
   // acquisition plane. A one-pixel bar on a 512 x 512 stack shows the
   // difference: `low` halves the texture and blurs the bar, the frame keeps it.
-  describe('vtkVolumeSliceFrames (acquired frames of a reduced volume)', () => {
+  describe('vtkGpuVolumeSliceFrames (acquired frames of a reduced volume)', () => {
     const stack = { rows: 512, columns: 512, barStart: 256, barWidth: 1 };
 
-    const setupFrames = async (mode: PlanarRenderMode) => {
+    // Software rasterizers ignore GPU memory presets. Exercise the same
+    // reduction as a desktop GPU while keeping all texture and pixel reads real.
+    beforeEach(() => {
+      const prototype = WebGL2RenderingContext.prototype;
+      const original = prototype.getParameter;
+      const spy = vi
+        .spyOn(prototype, 'getParameter')
+        .mockImplementation(function (
+          this: WebGL2RenderingContext,
+          parameter: number
+        ) {
+          if (parameter === 0x9246 || parameter === this.RENDERER) {
+            return 'ANGLE (Vitest, emulated desktop GPU)';
+          }
+          return original.call(this, parameter);
+        });
+      resetRenderingCapabilities();
+      return () => {
+        spy.mockRestore();
+        resetRenderingCapabilities();
+      };
+    });
+
+    const setupFrames = async (mode: HarnessRenderMode) => {
       const ctx = await createPlanarViewport({
         renderMode: mode,
         stack,
@@ -310,14 +360,24 @@ describe('renderPathParity', () => {
         height: 512,
       });
       activeCleanups.push(ctx.cleanup);
+      // The synthetic stack and volume have different default windows.
+      // Compare the acquisition paths with identical grayscale mapping.
+      ctx.viewport.setDisplaySetAppearance(ctx.displaySetId, {
+        voiRange: { lower: 0, upper: 255 },
+      });
+      await renderAndWait(ctx.element, ctx.viewport);
       return ctx;
     };
 
     const frameEntry = (ctx: PlanarViewportContext) =>
       ctx.viewport.getActors().find((entry) => !entry.referencedId);
 
-    const showsFrame = (ctx: PlanarViewportContext) =>
-      frameEntry(ctx)?.actor.getVisibility() === true;
+    const showsFrame = (ctx: PlanarViewportContext) => {
+      const actor = frameEntry(ctx)?.actor;
+      return (
+        !!actor && 'getVisibility' in actor && actor.getVisibility() === true
+      );
+    };
 
     const centerRow = (ctx: PlanarViewportContext) => {
       const canvas = ctx.viewport.getCanvas();
@@ -331,11 +391,11 @@ describe('renderPathParity', () => {
     };
 
     test('shows the frame in the acquisition plane, as the stack draws it', async () => {
-      const stackCtx = await setupFrames('vtkImage');
+      const stackCtx = await setupFrames('vtkFrame');
       const stackRow = centerRow(stackCtx);
       teardown(stackCtx);
 
-      const ctx = await setupFrames('vtkVolumeSliceFrames');
+      const ctx = await setupFrames('vtkGpuVolumeSliceFrames');
 
       await expect.poll(() => showsFrame(ctx)).toBe(true);
       await renderAndWait(ctx.element, ctx.viewport);
@@ -343,12 +403,13 @@ describe('renderPathParity', () => {
       expect(ctx.viewport.getCurrentMode()).toBe('volume');
       expect(ctx.viewport.getDefaultActor().referencedId).toBeDefined();
       expect(ctx.viewport.getFidelityState().lossy).toBe(false);
-      expect(Math.max(...centerRow(ctx))).toBe(Math.max(...stackRow));
+      expect(Math.max(...stackRow)).toBeGreaterThan(150);
+      expect(centerRow(ctx)).toEqual(stackRow);
       teardown(ctx);
     });
 
     test('shows the reduced slice off the acquisition plane, and the same frame actor on return', async () => {
-      const ctx = await setupFrames('vtkVolumeSliceFrames');
+      const ctx = await setupFrames('vtkGpuVolumeSliceFrames');
 
       await expect.poll(() => showsFrame(ctx)).toBe(true);
       await renderAndWait(ctx.element, ctx.viewport);
@@ -381,9 +442,9 @@ describe('renderPathParity', () => {
   });
 
   describe.each(VOLUME_BACKED_NON_BASELINE_MODES)(
-    '%s vs vtkImage baseline core-state parity',
+    '%s vs vtkFrame baseline core-state parity',
     (mode) => {
-      test('core state matches the vtkImage baseline across the canonical scenario, apart from the volume content mode', async () => {
+      test('core state matches the vtkFrame baseline across the canonical scenario, apart from the volume content mode', async () => {
         const { baseline, target } = await collectBaselineAndTargetSnapshots(
           mode,
           -2
@@ -407,6 +468,14 @@ describe('renderPathParity', () => {
           expect(reference.sliceIndex, label).toBe(sliceAlongView);
           expect(reference.volumeId, label).toBeDefined();
           expect(slice.kind, label).toBe('volumePoint');
+          // These two requests coincide on this dataset but must survive
+          // replay on a series acquired in a different plane.
+          expect(base.viewState, label).toMatchObject({
+            orientation: Enums.OrientationAxis.ACQUISITION,
+          });
+          expect(core.viewState, label).toMatchObject({
+            orientation: Enums.OrientationAxis.AXIAL,
+          });
           expect(withoutVolumeContentMode(core), label).toEqual(
             withoutVolumeContentMode(base)
           );

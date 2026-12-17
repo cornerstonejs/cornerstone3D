@@ -16,8 +16,8 @@ In `Cornerstone3D` viewports are created from HTML elements, and the consumer sh
 pass the `element` for which the viewport should be created. For example, a CT series can be
 viewed via 4 viewports in a “4-up” view: Axial MPR, Sagittal MPR, Coronal MPR, A 3D perspective volume render.
 
-See [Viewport Reference and Presentation](./viewportReferencePresentation.md) for more details on the reference
-and presentation details that select which image and how that image is presented.
+See [Viewport Reference and Framing](./viewportReferencePresentation.md) for more details on the reference
+and the framing that select which image and how that image is presented.
 
 Every viewport uses a semantic `ViewState` as its mutation source of truth. Code that needs cross-viewport pan, zoom, rotation,
 scale, or renderer-camera output should use
@@ -33,14 +33,24 @@ copying camera objects between viewport families.
 ## Planar viewport
 
 `PlanarViewport`, made with `ViewportType.PLANAR`. One class shows a stack of
-images or a slice of a volume. What it shows decides how it behaves, and
-`viewport.getCurrentMode()` says `'stack'`, `'volume'` or `'empty'`.
+images or a slice of a volume. The application says what to show and where;
+the viewport decides whether it draws the images or their volume, and the
+picture is the same either way. `viewport.getRenderPlan()` reports how each
+layer is drawn.
 
-- **Stack mode**: a display set registered without a `volumeId`. Suitable for
+- **Stack mode**: the mount names no orientation, or `ACQUISITION`, and the
+  viewport draws the images of the display set. Suitable for
   rendering a stack of images, that might or might not belong to the same
   series. A stack can include 2D images of various shapes, sizes and
   directions, and shows in its acquisition plane.
-- **Volume mode**: a display set registered with a `volumeId`. Suitable for
+- **Volume mode**: the mount names an orientation other than `ACQUISITION`
+  (a named plane or view vectors, also when that plane is the plane of the
+  images), asks for a slab, or shows a display set whose volume is a dynamic
+  volume of the cache or that is registered with a `volumeId` and no image
+  ids. A `volumeId` names the volume and never chooses it. A viewport in
+  stack mode moves to volume mode in place by itself when it is asked for
+  another plane or a slab, or when a tool needs the volume (Crosshairs); it
+  does not go back before the next `setDisplaySets`. Suitable for
   rendering a volumetric data which is considered as one 3D image. It enables
   Multi-planar reformation or reconstruction (MPR) by design, in which you can
   visualize the volume from various different orientations without addition
@@ -53,7 +63,7 @@ images or a slice of a volume. What it shows decides how it behaves, and
 
 - Suitable for actual 3D rendering of a volumetric data.
 - For having different types of presets such as Bone, Soft Tissue, Lung, etc.,
-  as the `preset` key of the presentation.
+  as the `preset` key of the appearance.
 - A surface is a geometry display set of a 3D viewport.
 
 :::note
@@ -84,11 +94,12 @@ Every viewport is created via the `RenderingEngine` API.
 
 ## Initial Display Area
 
-A planar viewport takes a display area: `viewport.setDisplayArea(displayArea)`,
-or the key `displayArea` of its view state. It can be used to programmatically set
+A planar viewport takes a display area as the key `displayArea` of its view
+state: `viewport.setViewState({ displayArea })`. It can be used to programmatically set
 the zoom and pan on an image. By default, the viewport will fit the dicom image to
-the screen. A display area in the options of a viewport is not applied by itself:
-set it after the data is shown. The `displayArea` takes a `DisplayArea` type which
+the screen. A display area in the options of a viewport (`defaultOptions.displayArea`)
+is the first one of its view state, and with `storeAsInitialCamera: true` it is the
+one that `resetViewState()` shows. The `displayArea` takes a `DisplayArea` type which
 has the following fields.
 
 ```js

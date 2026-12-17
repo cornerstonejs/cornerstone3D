@@ -27,3 +27,4 @@ export {
   findHandlePolylineIndex,
   findIslands,
 };
+export { findContourBoundary, type ContourBoundaryHit } from './region';

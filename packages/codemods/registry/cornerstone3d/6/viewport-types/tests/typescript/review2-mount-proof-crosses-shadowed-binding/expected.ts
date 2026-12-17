@@ -15,7 +15,7 @@ export async function shadowed(ids: string[]) {
     }
   }
 
-  return viewport.getCurrentMode() === 'stack';
+  return viewport.type === Enums.ViewportType.STACK;
 }
 
 export async function otherFunction(ids: string[]) {

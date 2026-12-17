@@ -1,0 +1,12 @@
+{
+  "cornerstone3d-6-manual": [
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "2",
+        "rule": "CONSTANTS: Use display.defaultSegmentColor(index) for a default color. For the original array import COLOR_LUT from @cornerstonejs/tools/constants as a named export"
+      },
+      "count": 1
+    }
+  ]
+}

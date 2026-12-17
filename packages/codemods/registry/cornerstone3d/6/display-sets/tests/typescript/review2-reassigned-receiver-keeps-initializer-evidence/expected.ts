@@ -1,4 +1,8 @@
-import { RenderingEngine, utilities } from '@cornerstonejs/core';
+import {
+  RenderingEngine,
+  displaySetRegistry,
+  utilities,
+} from '@cornerstonejs/core';
 import type { Types } from '@cornerstonejs/core';
 
 const engine = new RenderingEngine('engine');
@@ -35,11 +39,13 @@ export async function assignedParameter(viewport: Types.IStackViewport) {
 
 export async function constBinding() {
   const viewport = engine.getViewport('kept');
-  const displaySetId = JSON.stringify([viewport.renderingEngineId, viewport.id, 'kept-1']);
-  utilities.genericViewportDisplaySetMetadataProvider.add(displaySetId, {
-    kind: 'planar',
-    imageIds: ['kept-1'],
-    initialImageIdIndex: 0,
-  });
-  await viewport.setDisplaySets({ displaySetId });
+  const displaySetId = utilities.uuidv4();
+  const descriptor = { imageIds: ['kept-1'] };
+  displaySetRegistry.add(displaySetId, descriptor);
+  try {
+    await viewport.setDisplaySets({ displaySetId });
+  } catch (error) {
+    if (displaySetRegistry.get(displaySetId) === descriptor) displaySetRegistry.remove(displaySetId);
+    throw error;
+  }
 }

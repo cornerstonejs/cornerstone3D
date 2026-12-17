@@ -1,18 +1,30 @@
+import { queryGuides } from '../src/stateManagement/annotation/annotationIndex';
+import { getToolAnnotations } from '../src/stateManagement/annotation/toolAnnotations';
 import * as cornerstone3D from '@cornerstonejs/core';
 import * as csTools3d from '../src/index';
 import * as testUtils from '../../../utils/test/testUtils';
 
-const { utilities, Enums, volumeLoader } = cornerstone3D;
+const { utilities, Enums, volumeLoader, cache } = cornerstone3D;
 const { ViewportType, OrientationAxis } = Enums;
-const {
-  CrosshairsTool,
-  ToolGroupManager,
-  annotation,
-  Enums: csToolsEnums,
-} = csTools3d;
+const { CrosshairsTool, ToolGroupManager, Enums: csToolsEnums } = csTools3d;
 const { Events: csToolsEvents } = csToolsEnums;
 
 const renderingEngineId = utilities.uuidv4();
+
+/**
+ * The index of the point where the middle slices of the axial, sagittal and
+ * coronal views meet: each view opens on its middle slice counted along the
+ * view, `floor(N / 2)`. The sagittal normal follows i; the coronal and the
+ * axial normals point against j and k, so their middle slice counts from the
+ * last voxel plane.
+ */
+function getMiddleOfViews([columns, rows, slices]) {
+  return [
+    Math.floor(columns / 2),
+    rows - 1 - Math.floor(rows / 2),
+    slices - 1 - Math.floor(slices / 2),
+  ];
+}
 const toolGroupId = 'crosshairsNext';
 const viewportIds = ['AXIAL', 'SAGITTAL', 'CORONAL'];
 
@@ -83,9 +95,7 @@ function waitForAnnotationsRendered(elements) {
 
 /** The crosshairs annotations of the frame of reference of an element. */
 function getCrosshairsAnnotations(element) {
-  return (
-    annotation.state.getAnnotations(CrosshairsTool.toolName, element) || []
-  );
+  return getToolAnnotations(CrosshairsTool.toolName, element) || [];
 }
 
 describe('CrosshairsTool on a direct next planar viewport -- ', () => {
@@ -133,7 +143,7 @@ describe('CrosshairsTool on a direct next planar viewport -- ', () => {
       .getViewport(viewportIds[0])
       .getImageData();
     const middle = imageData.indexToWorld(
-      imageData.getDimensions().map((size) => Math.floor(size / 2))
+      getMiddleOfViews(imageData.getDimensions())
     );
     const crosshairsAnnotations = getCrosshairsAnnotations(elements[0]);
     const { toolCenter } = toolGroup.getToolInstance(CrosshairsTool.toolName);
@@ -168,5 +178,49 @@ describe('CrosshairsTool on a direct next planar viewport -- ', () => {
         .sort()
     ).toEqual(viewportIds.slice(0, 2).sort());
     expect(getCrosshairsAnnotations(elements[2]).length).toBe(0);
+  });
+
+  it('destroys its tool group and removes its annotations after the cache removed the volume that its viewports show (row 329)', async function () {
+    const elements = createEmptyViewports(renderingEngine);
+
+    activateCrosshairs();
+    await volumeLoader.createAndCacheVolume(volumeId, { imageIds: [] });
+
+    const annotationsRendered = waitForAnnotationsRendered(elements);
+
+    await testUtils.setVolumesOnNextViewports(
+      renderingEngine,
+      [volumeId],
+      viewportIds
+    );
+    renderingEngine.render();
+    await annotationsRendered;
+
+    const viewports = viewportIds.map((viewportId) =>
+      renderingEngine.getViewport(viewportId)
+    );
+    const frameOfReferenceUID = viewports[0].getFrameOfReferenceUID();
+
+    expect(
+      queryGuides({
+        toolName: CrosshairsTool.toolName,
+        FrameOfReferenceUID: frameOfReferenceUID,
+      }).length
+    ).toBe(3);
+
+    cache.purgeCache();
+
+    viewports.forEach((viewport) => {
+      expect(viewport.getFrameOfReferenceUID()).toBe(frameOfReferenceUID);
+    });
+
+    ToolGroupManager.destroyToolGroup(toolGroupId);
+
+    expect(
+      queryGuides({
+        toolName: CrosshairsTool.toolName,
+        FrameOfReferenceUID: frameOfReferenceUID,
+      })?.length ?? 0
+    ).toBe(0);
   });
 });

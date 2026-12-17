@@ -5,8 +5,8 @@ import {
   volumeLoader,
   getRenderingEngine,
   getEnabledElement,
-  utilities,
   viewportProjection,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   initDemo,
@@ -254,7 +254,7 @@ addDropdownToToolbar({
   },
   onSelectedValueChange: (value) => {
     const displayArea = displayAreaOptions.get(value);
-    viewport.setDisplayArea(displayArea);
+    viewport.setViewState({ displayArea });
     viewport.render();
   },
 });
@@ -275,7 +275,7 @@ addDropdownToToolbar({
     defaultValue: rotations[0],
   },
   onSelectedValueChange: (value) => {
-    const viewState = viewportProjection.withPresentation(viewport, {
+    const viewState = viewportProjection.withFraming(viewport, {
       rotation: Number(value),
     });
 
@@ -324,13 +324,13 @@ function resize() {
 
   if (renderingEngine) {
     const presentations = viewports.map((viewport) =>
-      viewportProjection.getPresentation(viewport)
+      viewportProjection.getFraming(viewport)
     );
     renderingEngine.resize(true, false);
     viewports.forEach((viewport, idx) => {
       const viewState =
         presentations[idx] &&
-        viewportProjection.withPresentation(viewport, presentations[idx]);
+        viewportProjection.withFraming(viewport, presentations[idx]);
 
       if (viewState) {
         viewport.setViewState(viewState);
@@ -351,7 +351,7 @@ function resize() {
  * applied additionally.
  *
  * The presentation is read after the view reference is set:
- * `viewportProjection.withPresentation` gives the whole view state, with the
+ * `viewportProjection.withFraming` gives the whole view state, with the
  * slice that the viewport shows at that time.
  */
 function viewportRenderedListener(event) {
@@ -359,7 +359,7 @@ function viewportRenderedListener(event) {
   const renderedViewport = getPlanarViewport(element);
   viewport = renderedViewport;
   const viewRef = renderedViewport.getViewReference();
-  const viewPres = viewportProjection.getPresentation(renderedViewport);
+  const viewPres = viewportProjection.getFraming(renderedViewport);
   for (const destElement of setViewElements) {
     const destViewport = getPlanarViewport(destElement);
     const isViewable = destViewport.isReferenceViewable(viewRef, {
@@ -374,7 +374,7 @@ function viewportRenderedListener(event) {
       destViewport.setViewReference(viewRef);
     }
     const destViewState =
-      viewPres && viewportProjection.withPresentation(destViewport, viewPres);
+      viewPres && viewportProjection.withFraming(destViewport, viewPres);
     if (destViewState) {
       destViewport.setViewState(destViewState);
     }
@@ -482,19 +482,13 @@ async function run() {
   // Set the volume to load
   volume.load();
 
-  utilities.genericViewportDisplaySetMetadataProvider.add(ctStackDisplaySetId, {
-    kind: 'planar',
+  displaySetRegistry.add(ctStackDisplaySetId, {
     imageIds,
-    initialImageIdIndex: 0,
   });
-  utilities.genericViewportDisplaySetMetadataProvider.add(
-    ctVolumeDisplaySetId,
-    { kind: 'planar', imageIds, volumeId }
-  );
-  utilities.genericViewportDisplaySetMetadataProvider.add(
-    testStackDisplaySetId,
-    { kind: 'planar', imageIds: stackImageIds, initialImageIdIndex: 0 }
-  );
+  displaySetRegistry.add(ctVolumeDisplaySetId, { imageIds, volumeId });
+  displaySetRegistry.add(testStackDisplaySetId, {
+    imageIds: stackImageIds,
+  });
 
   // Set volumes on the viewports
   await Promise.all(
@@ -503,11 +497,10 @@ async function run() {
       .map(async ({ viewportId, displaySetId }) => {
         const volumeViewport =
           renderingEngine.getViewport<PlanarViewport>(viewportId);
-        await volumeViewport.setDisplaySets({ displaySetId });
-        volumeViewport.setDisplaySetPresentation(
+        await volumeViewport.setDisplaySets({
           displaySetId,
-          ctPresentation()
-        );
+        });
+        volumeViewport.setDisplaySetAppearance(displaySetId, ctPresentation());
       })
   );
 

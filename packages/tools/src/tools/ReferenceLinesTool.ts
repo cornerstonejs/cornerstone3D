@@ -11,7 +11,7 @@ import { addAnnotation } from '../stateManagement/annotation/annotationState';
 
 import { drawLine as drawLineSvg } from '../drawingSvg';
 import { filterViewportsWithToolEnabled } from '../utilities/viewportFilters';
-import triggerAnnotationRenderForViewportIds from '../utilities/triggerAnnotationRenderForViewportIds';
+import triggerAnnotationRender from '../utilities/triggerAnnotationRender';
 import getViewportICamera from '../utilities/getViewportICamera';
 import type { PublicToolProps, ToolProps, SVGDrawingHelper } from '../types';
 import type { ReferenceLineAnnotation } from '../types/ToolSpecificAnnotationTypes';
@@ -29,6 +29,7 @@ const { EPSILON } = CONSTANTS;
  * @public
  */
 class ReferenceLines extends AnnotationDisplayTool {
+  static annotationKind = 'toolState' as const;
   static toolName;
 
   _throttledCalculateCachedStats: Function;
@@ -124,10 +125,8 @@ class ReferenceLines extends AnnotationDisplayTool {
       annotation,
     };
 
-    triggerAnnotationRenderForViewportIds(
-      viewports
-        .filter((viewport) => viewport.id !== sourceViewport.id)
-        .map((viewport) => viewport.id)
+    triggerAnnotationRender(
+      viewports.filter((viewport) => viewport.id !== sourceViewport.id)
     );
   };
 
@@ -198,6 +197,7 @@ class ReferenceLines extends AnnotationDisplayTool {
     const styleSpecifier: StyleSpecifier = {
       toolGroupId: this.toolGroupId,
       toolName: this.getToolName(),
+      viewport: enabledElement.viewport,
       viewportId: enabledElement.viewport.id,
     };
 

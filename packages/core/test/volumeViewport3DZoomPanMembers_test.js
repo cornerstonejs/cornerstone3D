@@ -84,13 +84,12 @@ async function showVolume(viewport) {
     }
   }
 
-  utilities.genericViewportDisplaySetMetadataProvider.add('zoomPanMembers3D', {
+  cornerstone3D.displaySetRegistry.add('zoomPanMembers3D', {
     imageIds,
     volumeId,
   });
   await viewport.setDisplaySets({
     displaySetId: 'zoomPanMembers3D',
-    options: { renderMode: 'vtkVolume3d' },
   });
   viewport.resetViewState();
 }
@@ -158,7 +157,7 @@ async function drawnBoxOf(viewport) {
 
 /** The zoom and the pan of the viewport from the projection service. */
 function presentationOf(viewport) {
-  const { zoom, pan } = viewportProjection.getPresentation(viewport, {
+  const { zoom, pan } = viewportProjection.getFraming(viewport, {
     selector: { zoom: true, pan: true },
   });
 
@@ -168,12 +167,7 @@ function presentationOf(viewport) {
 /** Applies a presentation patch through the projection service. */
 function present(viewport, presentation, options) {
   viewport.setViewState(
-    viewportProjection.withPresentation(
-      viewport,
-      presentation,
-      undefined,
-      options
-    )
+    viewportProjection.withFraming(viewport, presentation, undefined, options)
   );
 }
 
@@ -295,7 +289,7 @@ describe('getZoom, setZoom, getPan and setPan of a 3D viewport -- ', () => {
   });
 
   afterEach(function () {
-    utilities.genericViewportDisplaySetMetadataProvider.clear();
+    cornerstone3D.displaySetRegistry.clear();
     testUtils.cleanupTestEnvironment({
       renderingEngineId,
       toolGroupIds: ['default'],
@@ -482,7 +476,7 @@ describe('getZoom, setZoom, getPan and setPan of a 3D viewport -- ', () => {
     const events = recordEvents(viewport, Events.CAMERA_MODIFIED);
 
     viewport.setViewState(
-      viewportProjection.withPresentation(viewport, { zoom: 2 })
+      viewportProjection.withFraming(viewport, { zoom: 2 })
     );
 
     const perViewStateWrite = events.length;

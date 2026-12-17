@@ -83,4 +83,8 @@ auth.json
 
 # Vitest browser mode run artifacts
 .vitest-attachments/
+
+# Local mobile rendering fixtures and captured frames
+/mobile-dist/
+/captures/
 tests/vitest-browser/__screenshots__/

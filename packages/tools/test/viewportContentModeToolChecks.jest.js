@@ -30,10 +30,10 @@ jest.mock('../src/stateManagement/annotation/annotationState', () => ({
 
 jest.mock('../src/utilities/viewportFilters', () => ({
   ...jest.requireActual('../src/utilities/viewportFilters'),
-  getViewportIdsWithToolToRender: jest.fn(() => []),
+  getViewportsWithToolToRender: jest.fn(() => []),
 }));
 
-jest.mock('../src/utilities/triggerAnnotationRenderForViewportIds', () => ({
+jest.mock('../src/utilities/triggerAnnotationRender', () => ({
   __esModule: true,
   default: jest.fn(),
 }));
@@ -56,6 +56,7 @@ import {
   utilities,
   volumeLoader,
 } from '@cornerstonejs/core';
+import { addAnnotation } from '../src/stateManagement/annotation/annotationState';
 import normalizeViewportPlane from '../src/utilities/normalizeViewportPlane';
 import { annotationHydration } from '../src/utilities/annotationHydration';
 import { moveAnnotationToViewPlane } from '../src/utilities/moveAnnotationToViewPlane';
@@ -76,7 +77,7 @@ const VOLUME_TARGET_ID =
 function nextApi() {
   return {
     setDisplaySets: jest.fn(),
-    setDisplaySetPresentation: jest.fn(),
+    setDisplaySetAppearance: jest.fn(),
     setViewState: jest.fn(),
   };
 }
@@ -252,7 +253,7 @@ describe('createLabelmapVolumeForViewport', () => {
     ).toHaveBeenCalledWith('ct', { volumeId: 'seg' });
   });
 
-  it('still rejects a planar viewport in stack mode', async () => {
+  it('refuses a viewport without a source grid or explicit geometry', async () => {
     getEnabledElementByIds.mockReturnValue({ viewport: makePlanar('stack') });
 
     await expect(
@@ -260,7 +261,9 @@ describe('createLabelmapVolumeForViewport', () => {
         viewportId: 'vp',
         renderingEngineId: 're',
       })
-    ).rejects.toThrow('Segmentation only supports VolumeViewport');
+    ).rejects.toThrow(
+      'A labelmap needs source images on a regular grid or explicit geometry'
+    );
   });
 });
 
@@ -378,11 +381,13 @@ describe('MIPJumpToClickTool', () => {
 });
 
 describe('RectangleROIThresholdTool new annotation', () => {
-  it('uses the image of the target id on a planar viewport in stack mode', () => {
-    const tool = new RectangleROIThresholdTool();
+  function draw(tool) {
     tool.getTargetId = () => 'imageId:wadors:image-7';
     const viewport = makePlanar('stack', {
-      getViewReference: () => ({}),
+      getViewReference: () => ({
+        displaySetId: 'series',
+        dimensionGroupNumber: 10,
+      }),
       getResolvedView: () => ({
         toICamera: () => ({ viewPlaneNormal: [0, 0, 1], viewUp: [0, -1, 0] }),
       }),
@@ -390,16 +395,33 @@ describe('RectangleROIThresholdTool new annotation', () => {
     });
     getEnabledElement.mockReturnValue({ viewport, renderingEngine: {} });
 
-    const annotation = tool.addNewAnnotation({
+    return tool.addNewAnnotation({
       detail: {
         element: viewport.element,
         currentPoints: { world: [0, 0, 0] },
       },
       preventDefault: jest.fn(),
     });
+  }
 
+  it('uses the image of the target id on a planar viewport in stack mode', () => {
+    addAnnotation.mockReturnValueOnce('roi-uid');
+    const annotation = draw(new RectangleROIThresholdTool());
+    expect(annotation.metadata).toMatchObject({
+      displaySetId: 'series',
+      dimensionGroupNumber: 10,
+    });
+    expect(annotation.metadata).not.toHaveProperty('enabledElement');
     expect(annotation.metadata.referencedImageId).toBe('wadors:image-7');
     expect(annotation.metadata.volumeId).toBeUndefined();
+  });
+
+  it('stops drawing if the destination rejected the annotation', () => {
+    const tool = new RectangleROIThresholdTool();
+    addAnnotation.mockReturnValueOnce(undefined);
+    expect(draw(tool)).toBeNull();
+    expect(tool.isDrawing).toBe(false);
+    expect(tool.editData).toBeFalsy();
   });
 });
 

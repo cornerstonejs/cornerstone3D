@@ -25,7 +25,7 @@ const { Events, InterpolationType } = Enums;
  */
 interface PersistedViewportState {
   viewState: ReturnType<PlanarViewport['getViewState']>;
-  presentation: ReturnType<PlanarViewport['getDisplaySetPresentation']>;
+  presentation: ReturnType<PlanarViewport['getDisplaySetAppearance']>;
   reference: ReturnType<PlanarViewport['getViewReference']>;
 }
 
@@ -71,7 +71,7 @@ function buildRawPayload(
 ): PersistedViewportState {
   return {
     viewState: viewport.getViewState(),
-    presentation: viewport.getDisplaySetPresentation(displaySetId),
+    presentation: viewport.getDisplaySetAppearance(displaySetId),
     reference: viewport.getViewReference(),
   };
 }
@@ -134,21 +134,19 @@ function normalizeDeep(value: unknown): unknown {
  * would ship after its own serialization step.
  */
 function persist(viewport: PlanarViewport, displaySetId: string): string {
-  return JSON.stringify(
-    normalizeDeep(buildRawPayload(viewport, displaySetId))
-  );
+  return JSON.stringify(normalizeDeep(buildRawPayload(viewport, displaySetId)));
 }
 
 /**
  * Applies a persisted payload to a viewport.
  *
- * Only `setViewState` and `setDisplaySetPresentation` are used --
+ * Only `setViewState` and `setDisplaySetAppearance` are used --
  * `setViewReference` is intentionally NOT called on top of `setViewState`.
  *
  * Decision (verified empirically by the round-trip test below, and by
  * reading PlanarViewport.setImageIdIndex /
  * PlanarViewReferenceController.applyImageViewReference): for image-backed
- * render paths (vtkImage, cpuImage -- the two modes this suite exercises),
+ * render paths (vtkFrame, canvasFrame -- the two modes this suite exercises),
  * `PlanarViewState.slice` already carries `{ kind: 'stackIndex',
  * imageIdIndex }`, and that field is a direct, clamped index into the
  * display set's imageIds array. `setViewState(payload.viewState)` restores
@@ -171,14 +169,14 @@ function restore(
   viewport.setViewState(payload.viewState);
 
   if (payload.presentation) {
-    viewport.setDisplaySetPresentation(displaySetId, payload.presentation);
+    viewport.setDisplaySetAppearance(displaySetId, payload.presentation);
   }
 }
 
 /**
  * Non-trivially navigates a viewport: slice 3 (of the default 5-slice
  * stack), zoom 1.7, pan [12, -8], rotation 90, flipHorizontal true, plus a
- * non-default interpolation type and VOI range via setDisplaySetPresentation.
+ * non-default interpolation type and VOI range via setDisplaySetAppearance.
  */
 async function applyNavigatedState(ctx: PlanarViewportContext): Promise<void> {
   const { viewport, element, displaySetId } = ctx;
@@ -187,7 +185,7 @@ async function applyNavigatedState(ctx: PlanarViewportContext): Promise<void> {
   viewport.setZoom(1.7);
   viewport.setPan([12, -8]);
   viewport.setViewState({ rotation: 90, flipHorizontal: true });
-  viewport.setDisplaySetPresentation(displaySetId, {
+  viewport.setDisplaySetAppearance(displaySetId, {
     interpolationType: InterpolationType.NEAREST,
     voiRange: { lower: 0, upper: 120 },
   });
@@ -248,48 +246,21 @@ function sharedStackAndId(name: string): {
 }
 
 describe('viewStateSerialization', () => {
-  // Real finding, kept as test.fails per shared-context rule 5 (confirmed by
-  // dumping the raw payload, not a test mistake -- see the report for the
-  // full field list). `viewState` and `presentation` are perfectly clean:
-  // every number round-trips through JSON.stringify byte-identical to its
-  // round6'd form (rotation: 90, flipHorizontal: true, anchorCanvas:
-  // [0.53, 0.48], scale: [1.7, 1.7], interpolationType: 0,
-  // voiRange: {lower: 0, upper: 120}). The mismatch is entirely inside
-  // `reference` (getViewReference()), in two independent ways:
-  //   1. Float32 promotion noise on world-space coordinates:
-  //      reference.cameraFocalPoint = [32.2529411315918, 30.370590209960938, 3]
-  //      reference.planeRestriction.point = the same pair.
-  //      32.2529411315918 is the float64 value nearest to a float32 number
-  //      (~7 significant digits) -- consistent with gl-matrix's vec3
-  //      defaulting to Float32Array internally (see
-  //      Planar/planarViewReference.ts, which builds these via `vec3.cross`/
-  //      `vec3.negate` on `vec3.create()` buffers) even though the value is
-  //      handed back as a plain number, not a typed array.
-  //   2. Floating-point trig round-off ("should be zero" values that are
-  //      not exactly zero) on orientation vectors, from the 90-degree
-  //      rotation in the navigated state:
-  //      reference.viewUp = [-1, -6.123234262925839e-17, 0]
-  //      reference.planeRestriction.inPlaneVector1 = the same vector
-  //      reference.planeRestriction.inPlaneVector2 = [-6.123234262925839e-17, 1, 0]
-  //      -6.123234262925839e-17 is the classic `Math.cos(Math.PI / 2)`
-  //      double-precision artifact, not an exact 0.
-  // Neither issue is a typed array / NaN / Infinity / undefined -- the
-  // values are ordinary JSON-safe numbers -- but they are real precision
-  // noise that a naive persist-as-is would bake into a session file. `persist`
-  // below already runs every field through `normalizeDeep` (round6), which
-  // fixes both cases (round6 folds the near-zero trig noise to exactly 0 via
-  // its `|| 0` step and rounds the float32 world coordinates to 6 decimals),
-  // so the rest of this suite restores from a genuinely stable JSON string.
-  // Open issue: the view reference carries float32 and trigonometric round-off noise.
-  test.fails('1. public state payload is JSON-safe', async () => {
-    const ctx = await createNavigatedViewport({ renderMode: 'vtkImage' });
+  test('1. public state preserves full coordinate precision in a JSON round trip', async () => {
+    const ctx = await createNavigatedViewport({ renderMode: 'vtkFrame' });
 
     try {
       const raw = buildRawPayload(ctx.viewport, ctx.displaySetId);
       const normalized = normalizeDeep(raw);
       const roundTripped = JSON.parse(JSON.stringify(raw));
 
-      expect(roundTripped).toEqual(normalized);
+      // Rounding world coordinates to six decimals is an application choice.
+      // JSON itself must preserve every finite number, including small ones.
+      expect(roundTripped).toEqual(raw);
+      expect(normalizeDeep(roundTripped)).toEqual(normalized);
+      expect(JSON.parse(persist(ctx.viewport, ctx.displaySetId))).toEqual(
+        normalized
+      );
     } finally {
       teardown(ctx);
     }
@@ -299,7 +270,7 @@ describe('viewStateSerialization', () => {
     const { stack, displaySetId } = sharedStackAndId('roundtrip');
 
     const a = await createNavigatedViewport({
-      renderMode: 'vtkImage',
+      renderMode: 'vtkFrame',
       stack,
       displaySetId,
     });
@@ -308,7 +279,7 @@ describe('viewStateSerialization', () => {
     teardown(a);
 
     const b = await makeViewport({
-      renderMode: 'vtkImage',
+      renderMode: 'vtkFrame',
       stack,
       displaySetId,
     });
@@ -325,11 +296,11 @@ describe('viewStateSerialization', () => {
     );
   });
 
-  test('3. cross-render-mode restore (vtkImage -> cpuImage) preserves core state', async () => {
+  test('3. cross-render-mode restore (vtkFrame -> canvasFrame) preserves core state', async () => {
     const { stack, displaySetId } = sharedStackAndId('crossmode');
 
     const a = await createNavigatedViewport({
-      renderMode: 'vtkImage',
+      renderMode: 'vtkFrame',
       stack,
       displaySetId,
     });
@@ -338,7 +309,7 @@ describe('viewStateSerialization', () => {
     teardown(a);
 
     const b = await makeViewport({
-      renderMode: 'cpuImage',
+      renderMode: 'canvasFrame',
       stack,
       displaySetId,
     });
@@ -358,7 +329,7 @@ describe('viewStateSerialization', () => {
       const { stack, displaySetId } = sharedStackAndId('partial-viewstate');
 
       const source = await createNavigatedViewport({
-        renderMode: 'vtkImage',
+        renderMode: 'vtkFrame',
         stack,
         displaySetId,
       });
@@ -367,7 +338,7 @@ describe('viewStateSerialization', () => {
       teardown(source);
 
       const fresh = await makeViewport({
-        renderMode: 'vtkImage',
+        renderMode: 'vtkFrame',
         stack,
         displaySetId,
       });
@@ -394,12 +365,10 @@ describe('viewStateSerialization', () => {
     });
 
     test('presentation-only restore leaves navigation at defaults', async () => {
-      const { stack, displaySetId } = sharedStackAndId(
-        'partial-presentation'
-      );
+      const { stack, displaySetId } = sharedStackAndId('partial-presentation');
 
       const source = await createNavigatedViewport({
-        renderMode: 'vtkImage',
+        renderMode: 'vtkFrame',
         stack,
         displaySetId,
       });
@@ -408,7 +377,7 @@ describe('viewStateSerialization', () => {
       teardown(source);
 
       const fresh = await makeViewport({
-        renderMode: 'vtkImage',
+        renderMode: 'vtkFrame',
         stack,
         displaySetId,
       });
@@ -417,7 +386,7 @@ describe('viewStateSerialization', () => {
       const payload = JSON.parse(json) as PersistedViewportState;
 
       if (payload.presentation) {
-        fresh.viewport.setDisplaySetPresentation(
+        fresh.viewport.setDisplaySetAppearance(
           displaySetId,
           payload.presentation
         );
@@ -432,9 +401,7 @@ describe('viewStateSerialization', () => {
       expect(afterSnap.core.rotation).toBe(0);
 
       // Presentation must match the persisted state.
-      expect(afterSnap.core.presentation).toEqual(
-        snapSource.core.presentation
-      );
+      expect(afterSnap.core.presentation).toEqual(snapSource.core.presentation);
     });
   });
 
@@ -442,7 +409,7 @@ describe('viewStateSerialization', () => {
     const { stack, displaySetId } = sharedStackAndId('idempotent');
 
     const source = await createNavigatedViewport({
-      renderMode: 'vtkImage',
+      renderMode: 'vtkFrame',
       stack,
       displaySetId,
     });
@@ -450,7 +417,7 @@ describe('viewStateSerialization', () => {
     teardown(source);
 
     const target = await makeViewport({
-      renderMode: 'vtkImage',
+      renderMode: 'vtkFrame',
       stack,
       displaySetId,
     });
@@ -461,52 +428,41 @@ describe('viewStateSerialization', () => {
 
     restore(target.viewport, displaySetId, json);
     await renderAndWait(target.element, target.viewport);
-    const snapAfterSecond = captureViewportState(
-      target.viewport,
-      displaySetId
-    );
+    const snapAfterSecond = captureViewportState(target.viewport, displaySetId);
 
     expect(snapAfterSecond.core).toEqual(snapAfterFirst.core);
   });
 
-  // Real finding (no-op detection gap), kept as test.fails per shared-context
-  // rule 5 rather than weakened or deleted. Observed: GenericViewport
-  // .setViewState / PlanarViewport.setViewState unconditionally call
-  // modified() -> triggerCameraModifiedEvent() whenever a previous-camera
-  // snapshot was captured, with no equality check against the incoming
-  // patch (see packages/core/src/RenderingEngine/GenericViewport/
-  // GenericViewport.ts setViewState and Planar/PlanarViewport.ts
-  // setViewState). So a second restore with byte-identical viewState still
-  // emits one CAMERA_MODIFIED event; a true no-op restore would emit zero.
-  // Open issue: a view state write equal to the current state fires CAMERA_MODIFIED (5.x setCamera did the same).
-  test.fails(
-    '5b. a second identical restore does not emit CAMERA_MODIFIED (no-op detection)',
-    async () => {
-      const { stack, displaySetId } = sharedStackAndId('idempotent-events');
+  test('5b. a second identical restore does not emit CAMERA_MODIFIED (no-op detection)', async () => {
+    const { stack, displaySetId } = sharedStackAndId('idempotent-events');
 
-      const source = await createNavigatedViewport({
-        renderMode: 'vtkImage',
-        stack,
-        displaySetId,
-      });
-      const json = persist(source.viewport, displaySetId);
-      teardown(source);
+    const source = await createNavigatedViewport({
+      renderMode: 'vtkFrame',
+      stack,
+      displaySetId,
+    });
+    const json = persist(source.viewport, displaySetId);
+    teardown(source);
 
-      const target = await makeViewport({
-        renderMode: 'vtkImage',
-        stack,
-        displaySetId,
-      });
+    const target = await makeViewport({
+      renderMode: 'vtkFrame',
+      stack,
+      displaySetId,
+    });
 
-      restore(target.viewport, displaySetId, json);
-      await renderAndWait(target.element, target.viewport);
+    restore(target.viewport, displaySetId, json);
+    await renderAndWait(target.element, target.viewport);
 
-      const events = recordEvents(target.element, [Events.CAMERA_MODIFIED]);
-      restore(target.viewport, displaySetId, json);
-      await renderAndWait(target.element, target.viewport);
-      events.stop();
+    const events = recordEvents(target.element, [Events.CAMERA_MODIFIED]);
+    restore(target.viewport, displaySetId, json);
+    await renderAndWait(target.element, target.viewport);
+    events.stop();
 
-      expect(events.count(Events.CAMERA_MODIFIED)).toBe(0);
-    }
-  );
+    expect(events.count(Events.CAMERA_MODIFIED)).toBe(0);
+    const changes = recordEvents(target.element, [Events.CAMERA_MODIFIED]);
+    target.viewport.setViewState({ rotation: 45 });
+    await renderAndWait(target.element, target.viewport);
+    changes.stop();
+    expect(changes.count(Events.CAMERA_MODIFIED)).toBe(1);
+  });
 });

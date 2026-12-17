@@ -110,10 +110,9 @@ describe('EllipticalROITool (CPU):', () => {
 
     const addEventListenerForAnnotationRendered = () => {
       element.addEventListener(csToolsEvents.ANNOTATION_RENDERED, () => {
-        const ellipseAnnotations = annotation.state.getAnnotations(
-          EllipticalROITool.toolName,
-          element
-        );
+        const ellipseAnnotations = annotation.state.getAnnotations({
+          toolName: EllipticalROITool.toolName,
+        });
         expect(ellipseAnnotations).toBeDefined();
         expect(ellipseAnnotations.length).toBe(1);
 
@@ -134,7 +133,7 @@ describe('EllipticalROITool (CPU):', () => {
       });
     };
 
-    element.addEventListener(Events.VIEWPORT_NEW_IMAGE_SET, () => {
+    element.addEventListener(Events.DISPLAY_SETS_CHANGED, () => {
       testUtils.expectNextViewportToDrawOnCPU(vp);
 
       const index1 = [12, 30, 0];
@@ -206,7 +205,7 @@ describe('EllipticalROITool (CPU):', () => {
     const imageId1 = encodeImageIdInfo(imageInfo1);
     const vp = renderingEngine.getViewport(viewportId);
 
-    element.addEventListener(Events.VIEWPORT_NEW_IMAGE_SET, () => {
+    element.addEventListener(Events.DISPLAY_SETS_CHANGED, () => {
       const index1 = [12, 30, 0];
       const index2 = [14, 40, 0];
 
@@ -266,10 +265,9 @@ describe('EllipticalROITool (CPU):', () => {
       expect(canceledDataUID).toBeDefined();
 
       setTimeout(() => {
-        const ellipseAnnotations = annotation.state.getAnnotations(
-          EllipticalROITool.toolName,
-          element
-        );
+        const ellipseAnnotations = annotation.state.getAnnotations({
+          toolName: EllipticalROITool.toolName,
+        });
         expect(ellipseAnnotations).toBeDefined();
         expect(ellipseAnnotations.length).toBe(1);
 

@@ -6,9 +6,9 @@ import {
   eventTarget,
   getConfiguration,
   getRenderingEngine,
-  setSliceFirst,
-  utilities,
+  setTextureMode,
   volumeLoader,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import * as cornerstoneTools from '@cornerstonejs/tools';
 import {
@@ -18,7 +18,6 @@ import {
   addButtonToToolbar,
   addDropdownToToolbar,
   addSliderToToolbar,
-  addToggleButtonToToolbar,
   ctVoiRange,
 } from '../../../../utils/demo/helpers';
 
@@ -50,8 +49,8 @@ const ptSeriesInstanceUID =
 const volumeLoaderScheme = 'cornerstoneStreamingImageVolume';
 const ctVolumeId = `${volumeLoaderScheme}:SLICE_FIRST_CT`;
 const ptVolumeId = `${volumeLoaderScheme}:SLICE_FIRST_PT`;
-const ctDataId = 'slice-first:ct';
-const ptDataId = 'slice-first:pt';
+const ctDisplaySetId = 'slice-first:ct';
+const ptDisplaySetId = 'slice-first:pt';
 const ptVoiRange = { lower: 0, upper: 5 };
 /**
  * The PT look of the fusion viewport: hsv over 0 to 5, clear at 0, faint for
@@ -60,7 +59,7 @@ const ptVoiRange = { lower: 0, upper: 5 };
  */
 const ptColormap = {
   name: 'hsv',
-  opacity: [
+  opacityMapping: [
     { value: 0, opacity: 0 },
     { value: 0.5, opacity: 0.25 },
     { value: 2.5, opacity: 0.6 },
@@ -135,14 +134,12 @@ const debugModalShown =
 const narrowWindowWidth = 700;
 
 setTitleAndDescription(
-  'Slice first',
-  'Slice first cuts the slice you see out of the volume on the CPU and draws it as a flat 2D image. ' +
-    'Volume texture puts the whole volume on the GPU as a 3D texture and cuts the slice there. ' +
-    'Press the Rendering button and watch, in the debug panel, the MODE of each binding and the GPU memory line. ' +
-    'A coronal slab always uses the volume texture, so that viewport shows vtkVolumeSlice and a 3D texture. ' +
-    'Touch: one finger scrolls, two fingers zoom and move. ' +
-    'Mouse: wheel scrolls, left drag sets window level, right drag zooms, middle drag moves. ' +
-    'Add ?sliceFirst=0 to start with the volume texture, and ?debug=false to hide the debug panel.'
+  'Planar texture modes',
+  'Auto samples the current plane into a 2D texture and can switch to a 3D texture for a thick slab. ' +
+    'Choose a texture preference and compare the actual mode and GPU memory in the debug panel. ' +
+    'The device can fall back to 2D to preserve accuracy. ' +
+    'Scroll with one finger or the wheel. Pinch to zoom or drag with two fingers to pan. ' +
+    'Add ?textureMode=3d to request a 3D texture or ?debug=false to hide the debug panel.'
 );
 
 const style = document.createElement('style');
@@ -266,8 +263,8 @@ function getViewport(viewportId: string): PlanarViewport | undefined {
 }
 
 /** Returns the display set ids that a viewport of the given spec shows. */
-function getDataIds(spec: ViewportSpec): string[] {
-  return spec.withPet ? [ctDataId, ptDataId] : [ctDataId];
+function getDisplaySetIds(spec: ViewportSpec): string[] {
+  return spec.withPet ? [ctDisplaySetId, ptDisplaySetId] : [ctDisplaySetId];
 }
 
 /** Names a volume of this example for the captions and the report. */
@@ -370,14 +367,27 @@ function formatMegabytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
-/** Names the display sets of a viewport with their render mode, as "CT vtkSampledSlice". */
+/**
+ * Names the display sets of a viewport with how one plane of each is read,
+ * its slab and what draws it, from the render plan, as "CT gather on webgl"
+ * or "PT texture3d, slab 10 mm, on webgl".
+ */
 function describeModes(viewport: PlanarViewport): string {
+  const plan = viewport.getRenderPlan();
+
   return viewport
     .getActors()
-    .map(
-      (entry) =>
-        `${getVolumeLabel(entry.referencedId)} ${entry.actorMapper?.renderMode ?? 'unknown'}`
-    )
+    .map((entry) => {
+      const layer = plan.find(
+        (planLayer) => planLayer.displaySetId === entry.displaySetId
+      );
+      const slab = layer?.slab ? `, slab ${layer.slab} mm,` : '';
+      const path = layer
+        ? `${layer.reslice}${slab} on ${layer.draw}`
+        : 'unknown';
+
+      return `${getVolumeLabel(entry.referencedId)} ${path}`;
+    })
     .join(', ');
 }
 
@@ -404,7 +414,7 @@ function describeSampling(binding: DebugBinding): string | undefined {
     return undefined;
   }
 
-  const label = binding.displaySetId === ptDataId ? 'PT' : 'CT';
+  const label = binding.displaySetId === ptDisplaySetId ? 'PT' : 'CT';
   const [width, height] =
     binding.rendering?.mapper?.getInputData?.()?.getDimensions?.() ?? [];
   const slice = width ? `slice ${width}x${height}, ` : '';
@@ -417,7 +427,7 @@ function describeSampling(binding: DebugBinding): string | undefined {
   );
 }
 
-/** Describes one viewport: render modes, slice index, canvas size, then one line per sampled display set. */
+/** Describes one viewport: its draw paths, slice index, canvas size, then one line per sampled display set. */
 function describeViewport(spec: ViewportSpec): string[] {
   const viewport = getViewport(spec.viewportId);
 
@@ -458,10 +468,11 @@ function getSliceTextureTotal(): number {
 function buildReport(): string {
   deviceLines ??= readDeviceLines();
 
-  const sliceFirst = getConfiguration().rendering?.planar?.sliceFirst ?? false;
+  const textureMode =
+    getConfiguration().rendering?.planar?.textureMode ?? 'auto';
 
   return [
-    `Slice first: ${sliceFirst ? 'on' : 'off'}`,
+    `Texture preference: ${textureMode}`,
     `Coronal slab: ${slabState.blendMode} ${slabState.thickness} mm`,
     ...viewportSpecs.flatMap(describeViewport),
     `GPU memory: 3D volume textures ${formatMegabytes(ImageVolume.textureBytesUsed)}, ` +
@@ -474,7 +485,7 @@ function buildReport(): string {
   ].join('\n');
 }
 
-/** Shows the render mode of the display sets of each viewport in its caption. */
+/** Shows how the display sets of each viewport are drawn, in its caption. */
 function updateCaptions(): void {
   for (const viewportId of viewportIds) {
     const viewport = getViewport(viewportId);
@@ -512,8 +523,8 @@ function applySlab(): void {
 
   const isOff = slabState.blendMode === 'off';
 
-  for (const dataId of [ctDataId, ptDataId]) {
-    viewport.setDisplaySetPresentation(dataId, {
+  for (const displaySetId of [ctDisplaySetId, ptDisplaySetId]) {
+    viewport.setDisplaySetAppearance(displaySetId, {
       blendMode: blendModesByName[slabState.blendMode],
       slabThickness: isOff ? 0 : slabState.thickness,
     });
@@ -573,8 +584,8 @@ function applyInterpolation(name: string): void {
       continue;
     }
 
-    for (const dataId of getDataIds(spec)) {
-      viewport.setDisplaySetPresentation(dataId, { interpolationType });
+    for (const displaySetId of getDisplaySetIds(spec)) {
+      viewport.setDisplaySetAppearance(displaySetId, { interpolationType });
     }
 
     viewport.render();
@@ -802,23 +813,21 @@ function setupTools(): void {
   );
 }
 
-/** The title of the rendering button for slice first on or off. */
-function getRenderingTitle(sliceFirst: boolean): string {
-  return sliceFirst ? 'Rendering: slice first' : 'Rendering: volume texture';
-}
-
-/** Adds the controls, after init so that the slice first button shows the starting value. */
+/** Reflect configuration and URL overrides after initialization. */
 function setupControls(): void {
-  const sliceFirstOn =
-    getConfiguration().rendering?.planar?.sliceFirst ?? false;
-  const sliceFirstButton = addToggleButtonToToolbar({
-    id: 'slice-first-toggle',
-    title: getRenderingTitle(sliceFirstOn),
-    defaultToggle: sliceFirstOn,
-    onClick: (enabled) => {
-      setSliceFirst(enabled);
-      sliceFirstButton.innerHTML = getRenderingTitle(enabled);
-      scheduleCaptions();
+  addDropdownToToolbar({
+    id: 'texture-mode',
+    labelText: 'Texture',
+    options: {
+      values: ['auto', '2d', '3d'],
+      labels: ['Auto', '2D', '3D'],
+      defaultValue: getConfiguration().rendering?.planar?.textureMode ?? 'auto',
+    },
+    onSelectedValueChange: (value) => {
+      if (value === 'auto' || value === '2d' || value === '3d') {
+        setTextureMode(value);
+        scheduleCaptions();
+      }
     },
   });
 
@@ -878,33 +887,36 @@ function setupControls(): void {
 }
 
 /** Mounts the display sets of one viewport and sets their look. */
-async function mountViewport(spec: ViewportSpec): Promise<void> {
+async function mountViewport(
+  spec: ViewportSpec,
+  initialImageIdIndexes: Record<string, number>
+): Promise<void> {
   const viewport = getViewport(spec.viewportId);
-  const options = { orientation: spec.orientation };
 
   await viewport.setDisplaySets(
-    ...getDataIds(spec).map((displaySetId) => ({ displaySetId, options }))
+    ...getDisplaySetIds(spec).map((displaySetId) => ({
+      displaySetId,
+      options: {
+        orientation: spec.orientation,
+        initialImageIdIndex: initialImageIdIndexes[displaySetId],
+      },
+    }))
   );
 
-  viewport.setDisplaySetPresentation(ctDataId, { voiRange: ctVoiRange });
+  viewport.setDisplaySetAppearance(ctDisplaySetId, { voiRange: ctVoiRange });
 
   if (spec.withPet) {
-    viewport.setDisplaySetPresentation(ptDataId, {
+    viewport.setDisplaySetAppearance(ptDisplaySetId, {
       voiRange: ptVoiRange,
       colormap: ptColormap,
     });
   }
 }
 
-/**
- * Starts the example: slice first and the debug modal are on unless the
- * address says `sliceFirst=0` or `debug=false`, which initDemo applies over
- * this config.
- */
 async function run() {
   await initDemo({
     core: {
-      rendering: { planar: { sliceFirst: true } },
+      rendering: { planar: { textureMode: 'auto' } },
       debug: { statsOverlay: true },
     },
   });
@@ -948,20 +960,23 @@ async function run() {
   ctVolume.load();
   ptVolume.load();
 
-  utilities.genericViewportDisplaySetMetadataProvider.add(ctDataId, {
-    kind: 'planar',
+  displaySetRegistry.add(ctDisplaySetId, {
     imageIds: ctImageIds,
-    initialImageIdIndex: Math.floor(ctImageIds.length / 2),
     volumeId: ctVolumeId,
   });
-  utilities.genericViewportDisplaySetMetadataProvider.add(ptDataId, {
-    kind: 'planar',
+  displaySetRegistry.add(ptDisplaySetId, {
     imageIds: ptImageIds,
-    initialImageIdIndex: Math.floor(ptImageIds.length / 2),
     volumeId: ptVolumeId,
   });
 
-  await Promise.all(viewportSpecs.map(mountViewport));
+  const initialImageIdIndexes = {
+    [ctDisplaySetId]: Math.floor(ctImageIds.length / 2),
+    [ptDisplaySetId]: Math.floor(ptImageIds.length / 2),
+  };
+
+  await Promise.all(
+    viewportSpecs.map((spec) => mountViewport(spec, initialImageIdIndexes))
+  );
 
   elementsByViewportId.forEach((element) =>
     element.addEventListener(Events.IMAGE_RENDERED, scheduleCaptions)

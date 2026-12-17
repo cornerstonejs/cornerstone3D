@@ -8,7 +8,6 @@ import {
   HeldMetric,
   analysed,
   bracketKey,
-  comparisonAt,
   coreImportOf,
   declarationNodeOf,
   definitionAt,
@@ -17,7 +16,6 @@ import {
   isCoreEnum,
   isCoreExport,
   isCoreNamespace,
-  isMountedBefore,
   isStableBinding,
   keptValue,
   mergedOperands,
@@ -42,7 +40,7 @@ const LEGACY_CLASS_TYPE: Record<string, string> = {
   StackViewport: 'PlanarViewport',
   VolumeViewport: 'PlanarViewport',
   BaseVolumeViewport: 'PlanarViewport',
-  Viewport: 'GenericViewport',
+  Viewport: 'BaseViewport',
 };
 
 /** The class names that 6.0 renames, deprecated aliases and the legacy 3D name. */
@@ -83,18 +81,16 @@ const TYPES_REPORTED = new Set([
   'ImageSetOptions',
 ]);
 
-/** The test of the content mode that replaces an `instanceof` check. */
-const INSTANCEOF_TEST: Record<
-  string,
-  (utilities: string, value: string) => string
-> = {
-  StackViewport: (utilities, value) =>
-    `${utilities}.viewportIsInStackMode(${value})`,
-  VolumeViewport: (utilities, value) =>
-    `${utilities}.getViewportContentMode(${value}) === 'volume'`,
-  BaseVolumeViewport: (utilities, value) =>
-    `${utilities}.viewportIsInVolumeMode(${value})`,
-};
+/** The legacy classes that an `instanceof` test told a stack from a volume with. */
+const LEGACY_PLANAR_CLASSES = new Set([
+  'StackViewport',
+  'VolumeViewport',
+  'BaseVolumeViewport',
+]);
+
+/** The text of such a test, word for word in the guide. */
+const MODE_TEST =
+  'a 6.0 planar viewport draws the images or their volume as it decides, and the picture is the same, so it has no public stack or volume mode; delete the test where both branches work on a planar viewport, test viewport.type === Enums.ViewportType.PLANAR for the family, or read viewport.getRenderPlan() where the application shows how the viewport draws';
 
 /**
  * The names that typed a 3D viewport in 5.x as well as a volume viewport:
@@ -106,6 +102,17 @@ const VOLUME_OR_3D = new Set([
   'IBaseVolumeViewport',
   'BaseVolumeViewport',
 ]);
+
+/** The names that type a 3D viewport only: the 6.0 class and its 5.x names. */
+const THREE_D_CLASSES = new Set([
+  'VolumeViewport3D',
+  ...Object.keys(RENAMED_CLASS).filter(
+    (name) => RENAMED_CLASS[name] === 'VolumeViewport3D'
+  ),
+]);
+
+/** The kinds of a function that a name can call. */
+const CALLABLE_KINDS = ['arrow_function', 'function_expression', 'function'];
 
 /** A viewport type of 3D, as code names it. */
 const THREE_D_TYPE = /\bVOLUME_3D(_NEXT)?\b|['"]volume3d(Next)?['"]/;
@@ -141,7 +148,9 @@ const INPUT_METHOD: Record<string, string> = {
  * What a test of the viewport type tells about the family of a node;
  * `mixed` when the viewport inputs of its id give a 3D type with another, or
  * a type that only the running code resolves; `unlinked` when they give a 3D
- * type and none of them is shown on the engine of the `getViewport` call.
+ * type and none of them is shown on the engine of the `getViewport` call;
+ * `parameter` when the file passes a 3D viewport and another viewport to the
+ * parameter that the node types.
  */
 type Decision =
   | '3d'
@@ -149,6 +158,7 @@ type Decision =
   | 'ambiguous'
   | 'mixed'
   | 'unlinked'
+  | 'parameter'
   | undefined;
 
 /**
@@ -159,6 +169,82 @@ interface Run {
   rootNode: Node;
   imports: CoreImports;
   edits: EditSet;
+}
+
+/**
+ * The viewport service returns a general viewport. A helper accepting a
+ * stack or volume can become planar here or in a relative import. Report
+ * calls that pass the unrefined result. Only the app knows whether to
+ * narrow the argument or to support other viewport kinds in the helper.
+ */
+function reviewViewportArguments(run: Run) {
+  if (
+    !run.edits
+      .all()
+      .some((edit) => edit.insertedText.includes('PlanarViewport'))
+  )
+    return;
+  for (const node of run.rootNode.findAll({
+    rule: { kind: 'variable_declarator' },
+  })) {
+    const name = node.field('name');
+    const value = node.field('value');
+    if (
+      name?.kind() !== 'identifier' ||
+      !value ||
+      node.field('type') ||
+      value.kind() !== 'call_expression' ||
+      value.field('type_arguments') ||
+      methodCall(value)?.method !== 'getCornerstoneViewport' ||
+      !isStableBinding(name)
+    )
+      continue;
+    for (const arg of declarationReferences(name)) {
+      const args = arg.parent();
+      if (args?.kind() !== 'arguments') continue;
+      const call = args.parent();
+      const fn = call?.field('function');
+      if (fn?.kind() !== 'identifier') continue;
+      // An adapter capability check can itself be the narrowing step.
+      const member = call.parent();
+      const predicate = /^(?:is|has|can|supports|assert)[A-Z]/;
+      if (
+        predicate.test(fn.text()) ||
+        (member?.kind() === 'member_expression' &&
+          predicate.test(member.field('property')?.text() ?? ''))
+      )
+        continue;
+      const decl = declarationNodeOf(fn);
+      const statement = decl
+        ?.ancestors()
+        .find((n) => n.kind() === 'import_statement');
+      const imported = statement && importSource(statement)?.startsWith('.');
+      const i = args
+        .children()
+        .filter((n) => n.isNamed() && n.kind() !== 'comment')
+        .findIndex((n) => n.id() === arg.id());
+      const parameter = decl
+        ?.parent()
+        ?.field('parameters')
+        ?.children()
+        .filter((n) => n.isNamed() && n.kind() !== 'comment')[i];
+      if (
+        !imported &&
+        !parameter
+          ?.field('type')
+          ?.text()
+          .match(/\bI(?:Stack|BaseVolume|Volume)Viewport\b/)
+      )
+        continue;
+      review.increment(
+        site(
+          run.root,
+          `${fn.text()}: check the viewport parameter. If it became PlanarViewport, narrow ${name.text()} with instanceof PlanarViewport or handle the other viewport kinds in the helper`,
+          arg
+        )
+      );
+    }
+  }
 }
 
 /**
@@ -558,8 +644,140 @@ function familyEvidence(run: Run, typeNode: Node): Decision {
 
   return (
     inputFamily(run, typeNode) ??
+    parameterFamily(run, typeNode) ??
     (ambiguous || own === 'ambiguous' ? 'ambiguous' : undefined)
   );
+}
+
+/**
+ * Returns the type node that a value has where the file gives it one: the
+ * type of a cast, the type argument of a `getViewport<T>` call, or the
+ * annotation or the start value of the `const` that a name holds.
+ */
+function valueTypeNode(value: Node, followName = true): Node | undefined {
+  const kind = value.kind();
+  const named = value.children().filter((child) => child.isNamed());
+
+  if (kind === 'parenthesized_expression' || kind === 'non_null_expression') {
+    return named[0] ? valueTypeNode(named[0], followName) : undefined;
+  }
+
+  if (kind === 'as_expression') {
+    return named[named.length - 1];
+  }
+
+  if (kind === 'type_assertion') {
+    return named[0]?.children().find((child) => child.isNamed());
+  }
+
+  if (kind === 'call_expression') {
+    return methodCall(value)?.method === 'getViewport'
+      ? value
+          .field('type_arguments')
+          ?.children()
+          .find((child) => child.isNamed())
+      : undefined;
+  }
+
+  const declaration =
+    kind === 'identifier' && followName ? stableBinding(value) : undefined;
+  const holder = declaration?.parent();
+
+  if (
+    holder?.kind() !== 'variable_declarator' ||
+    holder.field('name')?.id() !== declaration.id()
+  ) {
+    return undefined;
+  }
+
+  const annotation = holder
+    .children()
+    .find((child) => child.kind() === 'type_annotation');
+  const start = holder.field('value');
+
+  return (
+    annotation?.children().find((child) => child.isNamed()) ??
+    (start ? valueTypeNode(start, false) : undefined)
+  );
+}
+
+/**
+ * Tells whether the type node of a value types a 3D viewport: a 3D class by
+ * its name, or a name that typed a 3D viewport as well as a volume viewport
+ * in 5.x where the file shows a 3D viewport (`familyEvidence`).
+ */
+function typesThreeD(run: Run, typeNode: Node): boolean {
+  const name = typeNode.text().split('.').pop() ?? '';
+
+  return (
+    THREE_D_CLASSES.has(name) ||
+    (VOLUME_OR_3D.has(name) && familyEvidence(run, typeNode) === '3d')
+  );
+}
+
+/**
+ * Returns the family of a parameter that a type node types, by the calls of
+ * its function in the file: '3d' when each call passes a viewport that the
+ * file types as 3D, 'parameter' when a call passes one and another call
+ * passes another value, and undefined when no call passes a 3D viewport, or
+ * the node types no parameter of a function that a name calls.
+ */
+function parameterFamily(run: Run, typeNode: Node): Decision {
+  const annotation = typeNode.parent();
+  const parameter =
+    annotation?.kind() === 'type_annotation' ? annotation.parent() : undefined;
+  const list = parameter?.parent();
+  const fn = list?.parent();
+
+  if (
+    !parameter ||
+    !['required_parameter', 'optional_parameter'].includes(parameter.kind()) ||
+    list?.kind() !== 'formal_parameters' ||
+    !fn
+  ) {
+    return undefined;
+  }
+
+  const index = list
+    .children()
+    .filter((child) => child.isNamed() && child.kind() !== 'comment')
+    .findIndex((child) => child.id() === parameter.id());
+  const nameNode =
+    fn.kind() === 'function_declaration'
+      ? fn.field('name')
+      : CALLABLE_KINDS.includes(fn.kind()) &&
+          fn.parent()?.kind() === 'variable_declarator'
+        ? fn.parent()?.field('name')
+        : undefined;
+
+  if (!nameNode || nameNode.kind() !== 'identifier' || index < 0) {
+    return undefined;
+  }
+
+  const families = declarationReferences(nameNode).flatMap((reference) => {
+    const call = reference.parent();
+
+    if (
+      call?.kind() !== 'call_expression' ||
+      call.field('function')?.id() !== reference.id()
+    ) {
+      return [];
+    }
+
+    const argument = call
+      .field('arguments')
+      ?.children()
+      .filter((child) => child.isNamed() && child.kind() !== 'comment')[index];
+    const argumentType = argument ? valueTypeNode(argument) : undefined;
+
+    return [argumentType && typesThreeD(run, argumentType) ? '3d' : 'other'];
+  });
+
+  if (!families.includes('3d')) {
+    return undefined;
+  }
+
+  return families.every((family) => family === '3d') ? '3d' : 'parameter';
 }
 
 /**
@@ -863,13 +1081,20 @@ function classFor(
 
   const family = familyEvidence(run, typeNode);
 
-  if (family === 'ambiguous' || family === 'mixed' || family === 'unlinked') {
+  if (
+    family === 'ambiguous' ||
+    family === 'mixed' ||
+    family === 'unlinked' ||
+    family === 'parameter'
+  ) {
     const reason =
       family === 'mixed'
         ? 'the inputs of this viewport id do not give one static type'
         : family === 'unlinked'
           ? 'the 3D input of this viewport id is not tied to the engine of this call'
-          : 'a test of a 3D type here does not show the family';
+          : family === 'parameter'
+            ? 'the file passes a 3D viewport to this parameter and another value too: type it PlanarViewport | VolumeViewport3D, or split the function'
+            : 'a test of a 3D type here does not show the family';
 
     manual.increment(site(run.root, `${label}: ${reason}`, typeNode));
 
@@ -959,47 +1184,24 @@ function instanceofOf(node: Node): Node | undefined {
 }
 
 /**
- * Rewrites `value instanceof LegacyClass` to the test of the content mode,
- * when an awaited mount of the value comes before it: a 5.x class is known
- * from the creation of the viewport, a 6.0 mode only from its first mount.
- * Reports the test otherwise.
+ * Reports `value instanceof LegacyClass`. A test of `StackViewport`,
+ * `VolumeViewport` or `BaseVolumeViewport` told a stack from a volume in
+ * 5.x; a 6.0 planar viewport decides by itself whether it draws the images
+ * or their volume, and has no public mode to test in its place (ticket
+ * #98). The test stays, and so does the import of the class. Gives false.
  */
 function rewriteInstanceof(run: Run, binary: Node, name: string): boolean {
-  const test = INSTANCEOF_TEST[name];
-  const left = binary.field('left');
-
-  if (test && !isMountedBefore(binary, left)) {
-    manual.increment(
-      site(
-        run.root,
-        `instanceof ${name}: the viewport may not show its data yet`,
-        binary
-      )
-    );
-
-    return false;
-  }
-
-  const utilities = test
-    ? run.imports.ensure('utilities', { at: binary })
-    : undefined;
-
-  if (!test || !utilities) {
-    manual.increment(site(run.root, `instanceof ${name}`, binary));
-
-    return false;
-  }
-
-  const text = test(utilities, left.text());
-  const added = run.edits.add(
-    binary.replace(text.includes(' === ') ? comparisonAt(binary, text) : text)
+  manual.increment(
+    site(
+      run.root,
+      LEGACY_PLANAR_CLASSES.has(name)
+        ? `instanceof ${name}: ${MODE_TEST}`
+        : `instanceof ${name}`,
+      binary
+    )
   );
 
-  if (added) {
-    review.increment(site(run.root, `instanceof ${name}`, binary));
-  }
-
-  return added;
+  return false;
 }
 
 /**
@@ -1271,27 +1473,12 @@ function reportBracketClasses(run: Run): void {
 }
 
 /**
- * Reports `utilities.isGenericViewport(viewport)`: deprecated, true for every
- * viewport, so its check goes and its true branch stays.
- */
-function reportIsGenericViewport(run: Run): void {
-  for (const call of run.rootNode.findAll({
-    rule: { pattern: '$UTILS.isGenericViewport($$$ARGS)' },
-  })) {
-    const callee = call.field('function');
-
-    if (callee && isCoreExport(callee.field('object'), 'utilities')) {
-      manual.increment(site(run.root, 'isGenericViewport', call));
-    }
-  }
-}
-
-/**
  * Reports the removed and renamed `Types` names that a file imports or
  * re-exports from the subpath `@cornerstonejs/core/types`
  * (`import { IStackViewport } from '@cornerstonejs/core/types'`). The
  * rewrites read `Types.X` of the core only, so each name is left to the
- * reader, by its `Types` name.
+ * reader, by its `Types` name. The step `api-names` reports
+ * `IGenericViewport`, which a 6.0 beta also exported.
  */
 function reportTypesSubpath(run: Run): void {
   const typesPath = `${CORE_PACKAGE}/types`;
@@ -1312,11 +1499,7 @@ function reportTypesSubpath(run: Run): void {
     })) {
       const name = specifier.field('name')?.text() ?? '';
 
-      if (
-        TYPES_TO_CLASS[name] ||
-        TYPES_RENAMED[name] ||
-        TYPES_REPORTED.has(name)
-      ) {
+      if (TYPES_TO_CLASS[name] || TYPES_REPORTED.has(name)) {
         manual.increment(site(run.root, `Types.${name}`, specifier));
       }
     }
@@ -1348,8 +1531,9 @@ function reportMergedOperands(run: Run): void {
  * a type and a test of the content mode after `instanceof`, the deprecated
  * class aliases get their plain names, `Types.IStackViewport` and its kin
  * become the class of their family, and a cast of `getViewport` becomes its
- * type argument. Two operands that the renames make the same are reported
- * for review.
+ * type argument. The renamed classes go first, so that a legacy class that
+ * becomes the 3D class takes the import that the rename made. Two operands
+ * that the renames make the same are reported for review.
  */
 const codemod: Codemod<TSX> = (root) => {
   const rootNode = root.root();
@@ -1372,14 +1556,25 @@ const codemod: Codemod<TSX> = (root) => {
       );
     });
 
-  for (const specifier of specifiers) {
+  const named = specifiers.map((specifier) => {
     const name = specifier.field('name')?.text() ?? '';
-    const local = specifier.field('alias')?.text() ?? name;
 
+    return {
+      specifier,
+      name,
+      local: specifier.field('alias')?.text() ?? name,
+    };
+  });
+
+  for (const { specifier, name, local } of named) {
+    if (RENAMED_CLASS[name]) {
+      renameClass(run, specifier, name, local);
+    }
+  }
+
+  for (const { specifier, name, local } of named) {
     if (LEGACY_CLASS_TYPE[name]) {
       rewriteLegacyClass(run, specifier, name, local);
-    } else if (RENAMED_CLASS[name]) {
-      renameClass(run, specifier, name, local);
     }
   }
 
@@ -1387,9 +1582,9 @@ const codemod: Codemod<TSX> = (root) => {
   rewriteNamespaceValues(run);
   rewriteReExports(run);
   reportBracketClasses(run);
-  reportIsGenericViewport(run);
   reportTypesSubpath(run);
   reportMergedOperands(run);
+  reviewViewportArguments(run);
 
   const importEdits = run.imports.edits();
 

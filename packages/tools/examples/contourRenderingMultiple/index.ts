@@ -2,9 +2,9 @@ import type { PlanarViewport, Types } from '@cornerstonejs/core';
 import {
   RenderingEngine,
   Enums,
-  utilities,
   volumeLoader,
   getRenderingEngine,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   initDemo,
@@ -42,8 +42,8 @@ const displaySetId = 'contourRenderingMultiple:ct';
 
 // ======== Set up page ======== //
 setTitleAndDescription(
-  'Contour Segmentation Representation for Volume Viewports',
-  'Here we demonstrate how you can add a contour as a segmentation to a volume viewport. Please note that the contour in this example (for segmentation), is different our annotation tools (including freehandROI). Here, the contour is represented in the 3d space, while our annotation tools are represented via SVG in the 2d space. So you can render the contour segmentation in the 3d viewport (as seen below) but you cannot render e.g,., freehandROI tool contour in the 3d viewport. This example downloads the contour data from the server'
+  'Contour segmentations in 3D',
+  'View the downloaded segmentation contours in 3D. Each contour belongs to a segment.'
 );
 
 const size = '512px';
@@ -157,6 +157,7 @@ async function run() {
         type: csToolsEnums.SegmentationRepresentations.Contour,
         data: {
           geometryIds: geometriesInfo,
+          referencedImageIds: imageIds,
         },
       },
     },
@@ -211,8 +212,7 @@ async function run() {
   volume.load();
 
   // Set volumes on the viewports
-  utilities.genericViewportDisplaySetMetadataProvider.add(displaySetId, {
-    kind: 'planar',
+  displaySetRegistry.add(displaySetId, {
     imageIds,
     volumeId,
   });
@@ -232,30 +232,27 @@ async function run() {
       // Get the rendering engine
       const renderingEngine = getRenderingEngine(renderingEngineId);
 
-      // Add the segmentation representation to the sagittal and coronal viewports
-      await segmentation.addContourRepresentationToViewport(viewportId2, [
-        {
-          segmentationId,
-        },
-      ]);
+      cornerstoneTools.segmentation
+        .get(segmentationId)
+        .display.forViewport(renderingEngine.getViewport(viewportId2))
+        .setVisible(true);
 
-      await segmentation.addContourRepresentationToViewport(viewportId3, [
-        {
-          segmentationId,
-        },
-      ]);
+      cornerstoneTools.segmentation
+        .get(segmentationId)
+        .display.forViewport(renderingEngine.getViewport(viewportId3))
+        .setVisible(true);
 
       // Render to update the viewports
       renderingEngine.render();
     },
   });
 
-  // Add the segmentation representation to the axial viewport only initially
-  await segmentation.addContourRepresentationToViewport(viewportId1, [
-    {
-      segmentationId,
-    },
-  ]);
+  for (const id of [viewportId2, viewportId3]) {
+    cornerstoneTools.segmentation
+      .get(segmentationId)
+      .display.forViewport(renderingEngine.getViewport(id))
+      .setVisible(false);
+  }
 
   // Render the image
   renderingEngine.render();

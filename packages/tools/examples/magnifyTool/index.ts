@@ -1,5 +1,9 @@
 import type { PlanarViewport } from '@cornerstonejs/core';
-import { RenderingEngine, Enums, utilities } from '@cornerstonejs/core';
+import {
+  RenderingEngine,
+  Enums,
+  displaySetRegistry,
+} from '@cornerstonejs/core';
 import {
   initDemo,
   createImageIdsAndCacheMetaData,
@@ -26,8 +30,8 @@ const displaySetId = 'magnifyTool:ct';
 
 // ======== Set up page ======== //
 setTitleAndDescription(
-  'Magnify Tool',
-  'Magnify Tool to zoom in in part of the viewport (StackViewport only as of now)'
+  'Magnify tool',
+  'Magnify a region of the acquired image.'
 );
 
 const content = document.getElementById('content');
@@ -130,13 +134,14 @@ async function run() {
   const stack = [imageIds[0]];
 
   // Set the stack on the viewport
-  utilities.genericViewportDisplaySetMetadataProvider.add(displaySetId, {
-    kind: 'planar',
+  displaySetRegistry.add(displaySetId, {
     imageIds: stack,
-    initialImageIdIndex: 0,
   });
 
-  await viewport.setDisplaySets({ displaySetId });
+  await viewport.setDisplaySets({
+    displaySetId,
+    options: { initialImageIdIndex: 0 },
+  });
 
   // Render the image
   viewport.render();

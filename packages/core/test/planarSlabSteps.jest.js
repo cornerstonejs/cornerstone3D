@@ -1,22 +1,34 @@
-import { describe, it, expect, jest, afterEach } from '@jest/globals';
+import {
+  describe,
+  it,
+  expect,
+  jest,
+  afterEach,
+  beforeEach,
+} from '@jest/globals';
+import { getConfiguration } from '../src/init';
 import vtkImageData from '@kitware/vtk.js/Common/DataModel/ImageData';
 import { BlendModes, InterpolationType } from '../src/enums';
 import VoxelManager from '../src/utilities/VoxelManager';
 import * as sampleVolumeSliceModule from '../src/utilities/sampleVolumeSlice';
+import { getSlabSampleOffsets } from '../src/utilities/sampleVolumeSlice';
 import {
+  MAX_PREVIEW_SLAB_SAMPLES,
   MAX_SLAB_SAMPLES_AT_ONCE,
   PlanarSliceSampler,
-} from '../src/RenderingEngine/GenericViewport/Planar/planarSampledSlice';
+  getOutsideValue,
+  getScreenSliceGeometry,
+} from '../src/RenderingEngine/Viewports/Planar/planarCpuSlice';
 import {
-  VtkSampledSliceRenderPath,
+  VtkCpuSliceRenderPath,
   reportSamplingState,
-} from '../src/RenderingEngine/GenericViewport/Planar/VtkSampledSliceRenderPath';
+} from '../src/RenderingEngine/Viewports/Planar/VtkCpuSliceRenderPath';
 import {
-  SAMPLED_SLICE_REST_DELAY_MS,
-  scheduleSampledSliceRestWork,
-} from '../src/RenderingEngine/GenericViewport/Planar/planarSampledSliceRest';
+  CPU_SLICE_REST_DELAY_MS,
+  scheduleCpuSliceRestWork,
+} from '../src/RenderingEngine/Viewports/Planar/planarCpuSliceRest';
 
-const DIMENSIONS = [128, 96, 60];
+const DIMENSIONS = [192, 96, 80];
 
 /** A volume of real voxels with values that change from voxel to voxel. */
 function createVolume(ArrayType = Int16Array) {
@@ -72,7 +84,7 @@ const CAMERAS = {
   },
 };
 
-function slabInputs(blendMode, interpolationType, thickness = 20) {
+function slabInputs(blendMode, interpolationType, thickness = 80) {
   return { interpolationType, slab: { thickness, blendMode } };
 }
 
@@ -90,9 +102,102 @@ function finishSteps(sampler, volume) {
 }
 
 describe('a slab sampled in steps', () => {
+  const planar = getConfiguration().rendering.planar;
+  const { cpuSlab } = planar;
+
+  beforeEach(() => {
+    planar.cpuSlab = { ...cpuSlab, maxVoxelSamples: 0 };
+  });
+
   afterEach(() => {
+    planar.cpuSlab = cpuSlab;
     jest.restoreAllMocks();
     jest.useRealTimers();
+  });
+
+  it('samples a slab of a plane of the voxel grid at once, as a gather, while its work is within rendering.planar.cpuSlab', () => {
+    planar.cpuSlab = cpuSlab;
+
+    const volume = createVolume();
+    const gather = jest.spyOn(sampleVolumeSliceModule, 'gatherVolumeSlice');
+
+    ['axial', 'coronal'].forEach((view) => {
+      const sampler = new PlanarSliceSampler({ sampleSlabsInSteps: true });
+      const inputs = slabInputs(
+        BlendModes.MAXIMUM_INTENSITY_BLEND,
+        InterpolationType.LINEAR
+      );
+      const slice = sampler.sample(volume, CAMERAS[view], inputs);
+      const expected = sampleVolumeSliceModule.sampleVolumeSlice({
+        volume,
+        geometry: {
+          ...slice,
+          sliceIndex: slice.sampledFor.sliceIndex,
+        },
+        interpolationType: InterpolationType.LINEAR,
+        outsideValue: getOutsideValue(volume),
+        slab: inputs.slab,
+      });
+
+      expect(slice.coarse).toBeUndefined();
+      expect(sampler.hasPendingSteps()).toBe(false);
+      expect(sampler.getStatistics()).toMatchObject({
+        gatheredSlices: 1,
+        generalSamples: 0,
+      });
+      expect(Array.from(slice.pixelData)).toEqual(
+        Array.from(expected.pixelData)
+      );
+    });
+    expect(gather.mock.results.some(({ value }) => value)).toBe(true);
+  });
+
+  it('refines and prefetches a voxel-stepped slab with a Float32 camera normal', () => {
+    const volume = createVolume();
+    volume.spacing = [0.976562, 0.976562, 3.27];
+    volume.imageData.setSpacing(...volume.spacing);
+
+    const angle = (25 * Math.PI) / 180;
+    const sin = Math.fround(Math.sin(angle));
+    const cos = Math.fround(Math.cos(angle));
+    const camera = {
+      focalPoint: [62, 47, 98],
+      viewPlaneNormal: [0, sin, -cos],
+      viewUp: [0, -cos, -sin],
+      parallelScale: 55,
+    };
+    const inputs = {
+      ...slabInputs(
+        BlendModes.MAXIMUM_INTENSITY_BLEND,
+        InterpolationType.LINEAR,
+        10
+      ),
+    };
+    const screen = getScreenSliceGeometry({
+      camera,
+      canvasWidth: 390,
+      canvasHeight: 390,
+    });
+    const sampler = new PlanarSliceSampler({ sampleSlabsInSteps: true });
+    const first = sampler.sample(volume, camera, inputs, screen);
+
+    sampler.sampleFiner(volume, camera, inputs, screen);
+    expect(sampler.hasPendingSteps()).toBe(true);
+    const { slice } = finishSteps(sampler, volume);
+    expect([slice.width, slice.height]).toEqual([390, 390]);
+    expect(slice.sampledFor.slabSampleSpacing).toBe(
+      first.sampledFor.slabSampleSpacing
+    );
+    expect(sampler.sample(volume, camera, inputs, screen)).toBe(slice);
+
+    const next = { ...camera, focalPoint: [62, 47, 101] };
+    expect(sampler.prefetch(volume, next, inputs)).toBe(true);
+    sampler.sample(volume, next, inputs);
+    expect(sampler.getStatistics()).toMatchObject({
+      refined: 1,
+      hits: 1,
+      prefetched: 1,
+    });
   });
 
   const cases = [];
@@ -126,12 +231,15 @@ describe('a slab sampled in steps', () => {
         inputs
       );
       const sampler = new PlanarSliceSampler({ sampleSlabsInSteps: true });
-      const thin = sampler.sample(volume, CAMERAS[view], inputs);
+      const first = sampler.sample(volume, CAMERAS[view], inputs);
 
-      expect(oneShot.width * oneShot.height * 41).toBeGreaterThan(
-        MAX_SLAB_SAMPLES_AT_ONCE
-      );
-      expect(thin.sampledFor.slab).toBeUndefined();
+      expect(
+        oneShot.width *
+          oneShot.height *
+          getSlabSampleOffsets(volume, inputs.slab.thickness).length
+      ).toBeGreaterThan(MAX_SLAB_SAMPLES_AT_ONCE);
+      expect(first.coarse).toBe(true);
+      expect(first.sampledFor.slab).toEqual(inputs.slab);
       expect(sampler.hasPendingSteps()).toBe(true);
 
       const { slice, steps } = finishSteps(sampler, volume);
@@ -146,9 +254,10 @@ describe('a slab sampled in steps', () => {
     }
   );
 
-  it('shows the plain slice of the plane at once, sampled without a slab', () => {
+  it('shows a coarse slab of the plane at once, never the plain slice, within MAX_PREVIEW_SLAB_SAMPLES', () => {
     const volume = createVolume();
     const spy = jest.spyOn(sampleVolumeSliceModule, 'sampleVolumeSlice');
+    const gather = jest.spyOn(sampleVolumeSliceModule, 'gatherVolumeSlice');
     const sampler = new PlanarSliceSampler({ sampleSlabsInSteps: true });
     const inputs = slabInputs(
       BlendModes.MAXIMUM_INTENSITY_BLEND,
@@ -159,17 +268,28 @@ describe('a slab sampled in steps', () => {
     });
 
     spy.mockClear();
+    gather.mockClear();
 
-    const thin = sampler.sample(volume, CAMERAS.axial, inputs);
+    const first = sampler.sample(volume, CAMERAS.axial, inputs);
 
+    expect(gather.mock.calls.filter(([options]) => !options.slab).length).toBe(
+      0
+    );
     expect(spy).toHaveBeenCalledTimes(1);
-    expect(spy.mock.calls[0][0].slab).toBeUndefined();
-    expect(Array.from(thin.pixelData)).toEqual(Array.from(plain.pixelData));
+    expect(spy.mock.calls[0][0].slab).toMatchObject(inputs.slab);
+    expect(
+      sampleVolumeSliceModule.getVolumeSliceSampleCount(spy.mock.calls[0][0])
+    ).toBeLessThanOrEqual(MAX_PREVIEW_SLAB_SAMPLES);
+    expect(first.coarse).toBe(true);
+    expect(Array.from(first.pixelData)).not.toEqual(
+      Array.from(plain.pixelData)
+    );
   });
 
-  it('scrolls through a thick slab with one plain sample per step and keeps only the steps of the last plane', () => {
+  it('scrolls through a thick slab with one coarse sample per step and keeps only the steps of the last plane', () => {
     const volume = createVolume();
     const spy = jest.spyOn(sampleVolumeSliceModule, 'sampleVolumeSlice');
+    const gather = jest.spyOn(sampleVolumeSliceModule, 'gatherVolumeSlice');
     const sampler = new PlanarSliceSampler({ sampleSlabsInSteps: true });
     const inputs = slabInputs(
       BlendModes.MAXIMUM_INTENSITY_BLEND,
@@ -178,19 +298,26 @@ describe('a slab sampled in steps', () => {
 
     for (let z = 20; z < 30; z++) {
       spy.mockClear();
+      gather.mockClear();
       sampler.sample(
         volume,
         { ...CAMERAS.axial, focalPoint: [63.5, 47.5, z] },
         inputs
       );
+      const preview = spy.mock.calls.length;
+
       sampler.continueSampling(volume, -Infinity);
 
+      expect(
+        gather.mock.calls.filter(([options]) => !options.slab).length
+      ).toBe(0);
+      expect(preview).toBe(1);
       expect(spy.mock.calls.filter(([options]) => !options.slab).length).toBe(
-        1
+        0
       );
       expect(
         spy.mock.calls.filter(([options]) => options.slab).length
-      ).toBeLessThanOrEqual(1);
+      ).toBeLessThanOrEqual(2);
     }
 
     const { slice } = finishSteps(sampler, volume);
@@ -244,21 +371,29 @@ describe('a slab sampled in steps', () => {
     expect(spy).not.toHaveBeenCalled();
   });
 
-  it('says a slab is too large and samples none of it', () => {
+  it('says a slab is too large and shows a coarse slab of it within the limit, never the plain slice', () => {
     const volume = createVolume();
-    const sampler = new PlanarSliceSampler({ sampleSlabsInSteps: true });
-    const thin = sampler.sample(
-      volume,
-      CAMERAS.axial,
-      slabInputs(
-        BlendModes.MAXIMUM_INTENSITY_BLEND,
-        InterpolationType.NEAREST,
-        20000
-      )
+    const sampler = new PlanarSliceSampler({
+      sampleSlabsInSteps: true,
+      maxSlabSamples: 1_200_000,
+    });
+    const inputs = slabInputs(
+      BlendModes.MAXIMUM_INTENSITY_BLEND,
+      InterpolationType.NEAREST,
+      20000
     );
 
-    expect(thin.sampledFor.slab).toBeUndefined();
-    expect(sampler.hasPendingSteps()).toBe(false);
+    const first = sampler.sample(volume, CAMERAS.axial, inputs);
+
+    expect(first.sampledFor.slab).toEqual(inputs.slab);
+    expect(first.coarse).toBe(true);
+    expect(sampler.isSlabTooLarge()).toBe(true);
+
+    const { slice } = finishSteps(sampler, volume);
+    const shown = slice ?? first;
+
+    expect(shown.coarse).toBe(true);
+    expect(shown.sampledFor.slab).toEqual(inputs.slab);
     expect(sampler.isSlabTooLarge()).toBe(true);
 
     sampler.sample(volume, CAMERAS.axial, {
@@ -292,7 +427,7 @@ describe('a slab sampled in steps', () => {
     );
     const drawn = [];
     const start = () =>
-      scheduleSampledSliceRestWork({
+      scheduleCpuSliceRestWork({
         sampler,
         volume,
         getCamera: () => CAMERAS.axial,
@@ -312,7 +447,7 @@ describe('a slab sampled in steps', () => {
 
     const cancel = start();
 
-    jest.advanceTimersByTime(SAMPLED_SLICE_REST_DELAY_MS);
+    jest.advanceTimersByTime(CPU_SLICE_REST_DELAY_MS);
     jest.advanceTimersByTime(16);
 
     expect(steps).toHaveBeenCalledTimes(1);
@@ -324,7 +459,7 @@ describe('a slab sampled in steps', () => {
     expect(drawn).toEqual([]);
 
     start();
-    jest.advanceTimersByTime(SAMPLED_SLICE_REST_DELAY_MS + 5000);
+    jest.advanceTimersByTime(CPU_SLICE_REST_DELAY_MS + 5000);
 
     expect(drawn.length).toBe(1);
     expect(drawn[0].sampledFor.slab).toEqual(inputs.slab);
@@ -337,7 +472,7 @@ describe('the sampled slice render path', () => {
     const ctx = { vtk: { renderer: { addActor: jest.fn() } } };
 
     await expect(
-      new VtkSampledSliceRenderPath().addData(
+      new VtkCpuSliceRenderPath().addData(
         ctx,
         {
           id: 'rgb',
@@ -356,7 +491,7 @@ describe('reportSamplingState', () => {
     let slabTooLarge = false;
     const refreshRenderPlan = jest.fn();
     const mount = {
-      dataId: 'ct',
+      displaySetId: 'ct',
       sampler: { isSlabTooLarge: () => slabTooLarge },
       ctx: { viewport: { refreshRenderPlan } },
       rendering: {},

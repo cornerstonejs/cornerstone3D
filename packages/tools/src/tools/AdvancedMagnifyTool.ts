@@ -1,3 +1,8 @@
+import {
+  getToolCandidates,
+  getToolAnnotations,
+} from '../stateManagement/annotation/toolAnnotations';
+import { allRecords } from '../stateManagement/annotation/annotationIndex';
 import { AnnotationTool } from './base';
 
 import {
@@ -7,18 +12,14 @@ import {
   eventTarget,
   Enums,
   CONSTANTS,
-  getEnabledElementByViewportId,
 } from '@cornerstonejs/core';
 import type { PlanarViewport, Types } from '@cornerstonejs/core';
 
 import {
   addAnnotation,
-  getAllAnnotations,
-  getAnnotations,
   removeAnnotation,
 } from '../stateManagement/annotation/annotationState';
 import { isAnnotationLocked } from '../stateManagement/annotation/annotationLocking';
-import { isAnnotationVisible } from '../stateManagement/annotation/annotationVisibility';
 import { triggerAnnotationCompleted } from '../stateManagement/annotation/helpers/state';
 import {
   drawCircle as drawCircleSvg,
@@ -30,10 +31,9 @@ import {
   MouseBindings,
   KeyboardBindings,
   Events as cstEvents,
-  SegmentationRepresentations,
   ToolModes,
 } from '../enums';
-import { getViewportIdsWithToolToRender } from '../utilities/viewportFilters';
+import { getViewportsWithToolToRender } from '../utilities/viewportFilters';
 import {
   resetElementCursor,
   hideElementCursor,
@@ -49,9 +49,9 @@ import type {
 } from '../types';
 import type { AdvancedMagnifyAnnotation } from '../types/ToolSpecificAnnotationTypes';
 
-import triggerAnnotationRenderForViewportIds from '../utilities/triggerAnnotationRenderForViewportIds';
+import triggerAnnotationRender from '../utilities/triggerAnnotationRender';
 import getViewportICamera from '../utilities/getViewportICamera';
-import { getNativeSourceProperties } from '../utilities/genericViewportToolHelpers';
+import { getNativeSourceProperties } from '../utilities/viewportToolHelpers';
 import {
   getWorldHeightPerPixel,
   mountLoupeSource,
@@ -68,8 +68,6 @@ import type {
   ToolModeChangedEventType,
 } from '../types/EventTypes';
 import { distanceToPoint } from '../utilities/math/point';
-import { addSegmentationRepresentations } from '../stateManagement/segmentation';
-import { getSegmentationRepresentations } from '../stateManagement/segmentation/getSegmentationRepresentation';
 import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
 
 const cs3dLogger = cornerstoneUtilities.logger.toolsLog.getLogger(
@@ -169,13 +167,14 @@ interface MagnifyViewportManager {
 }
 
 class AdvancedMagnifyTool extends AnnotationTool {
+  static annotationKind = 'toolState' as const;
   static toolName;
   static Actions = AdvancedMagnifyToolActions;
 
   magnifyViewportManager: MagnifyViewportManager;
   editData: {
     annotation: Annotation;
-    viewportIdsToRender: Array<string>;
+    viewportsToRender: Types.IViewport[];
     handleIndex?: number;
     newAnnotation?: boolean;
     hasMoved?: boolean;
@@ -270,6 +269,7 @@ class AdvancedMagnifyTool extends AnnotationTool {
       },
       data: {
         sourceViewportId: viewport.id,
+        sourceRenderingEngineId: viewport.renderingEngineId,
         magnifyViewportId,
         zoomFactor,
         isCanvasAnnotation: false,
@@ -307,13 +307,13 @@ class AdvancedMagnifyTool extends AnnotationTool {
 
     addAnnotation(annotation, element);
 
-    const viewportIdsToRender = getViewportIdsWithToolToRender(
+    const viewportsToRender = getViewportsWithToolToRender(
       element,
       this.getToolName()
     );
 
     evt.preventDefault();
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+    triggerAnnotationRender(viewportsToRender);
 
     return annotation;
   };
@@ -322,7 +322,7 @@ class AdvancedMagnifyTool extends AnnotationTool {
     // reset
     this.magnifyViewportManager.dispose();
     // remove the annotations from the state for that toolGroup
-    const annotations = getAllAnnotations();
+    const annotations = allRecords();
     annotations.forEach((annotation) => {
       if (annotation.metadata.toolName === this.getToolName()) {
         removeAnnotation(annotation.annotationUID);
@@ -378,21 +378,21 @@ class AdvancedMagnifyTool extends AnnotationTool {
 
     annotation.highlighted = true;
 
-    const viewportIdsToRender = getViewportIdsWithToolToRender(
+    const viewportsToRender = getViewportsWithToolToRender(
       element,
       this.getToolName()
     );
 
     this.editData = {
       annotation,
-      viewportIdsToRender,
+      viewportsToRender,
     };
 
     hideElementCursor(element);
 
     this._activateModify(element);
 
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+    triggerAnnotationRender(viewportsToRender);
 
     evt.preventDefault();
   };
@@ -412,21 +412,21 @@ class AdvancedMagnifyTool extends AnnotationTool {
     const handleIndex = points.findIndex((p) => p === handle);
 
     // Find viewports to render on drag.
-    const viewportIdsToRender = getViewportIdsWithToolToRender(
+    const viewportsToRender = getViewportsWithToolToRender(
       element,
       this.getToolName()
     );
 
     this.editData = {
       annotation,
-      viewportIdsToRender,
+      viewportsToRender,
       handleIndex,
     };
     this._activateModify(element);
 
     hideElementCursor(element);
 
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+    triggerAnnotationRender(viewportsToRender);
 
     evt.preventDefault();
   };
@@ -437,7 +437,7 @@ class AdvancedMagnifyTool extends AnnotationTool {
     const eventDetail = evt.detail;
     const { element } = eventDetail;
 
-    const { annotation, viewportIdsToRender, newAnnotation } = this.editData;
+    const { annotation, viewportsToRender, newAnnotation } = this.editData;
     const { data } = annotation;
 
     data.handles.activeHandleIndex = null;
@@ -449,7 +449,7 @@ class AdvancedMagnifyTool extends AnnotationTool {
     this.editData = null;
     this.isDrawing = false;
 
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+    triggerAnnotationRender(viewportsToRender);
 
     if (newAnnotation) {
       triggerAnnotationCompleted(annotation);
@@ -464,7 +464,7 @@ class AdvancedMagnifyTool extends AnnotationTool {
     const { deltaPoints } = eventDetail;
     const canvasDelta = deltaPoints?.canvas ?? [0, 0, 0];
 
-    const { annotation, viewportIdsToRender } = this.editData;
+    const { annotation, viewportsToRender } = this.editData;
     const { points } = annotation.data.handles;
 
     const worldDelta = this._getWorldDeltaFromCanvasDelta(
@@ -478,7 +478,7 @@ class AdvancedMagnifyTool extends AnnotationTool {
     annotation.invalidated = true;
     this.editData.hasMoved = true;
 
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+    triggerAnnotationRender(viewportsToRender);
   };
 
   _dragModifyCallback = (evt: EventTypes.InteractionEventType): void => {
@@ -486,7 +486,7 @@ class AdvancedMagnifyTool extends AnnotationTool {
     const eventDetail = evt.detail;
     const { element } = eventDetail;
 
-    const { annotation, viewportIdsToRender, handleIndex } = this.editData;
+    const { annotation, viewportsToRender, handleIndex } = this.editData;
     const { data } = annotation;
 
     if (handleIndex === undefined) {
@@ -508,7 +508,7 @@ class AdvancedMagnifyTool extends AnnotationTool {
       annotation.invalidated = true;
     }
 
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+    triggerAnnotationRender(viewportsToRender);
   };
 
   /**
@@ -586,13 +586,13 @@ class AdvancedMagnifyTool extends AnnotationTool {
     this._deactivateModify(element);
     resetElementCursor(element);
 
-    const { annotation, viewportIdsToRender, newAnnotation } = this.editData;
+    const { annotation, viewportsToRender, newAnnotation } = this.editData;
     const { data } = annotation;
 
     annotation.highlighted = false;
     data.handles.activeHandleIndex = null;
 
-    triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+    triggerAnnotationRender(viewportsToRender);
 
     if (newAnnotation) {
       triggerAnnotationCompleted(annotation);
@@ -644,17 +644,21 @@ class AdvancedMagnifyTool extends AnnotationTool {
     const { viewport } = enabledElement;
     const { element } = viewport;
 
-    let annotations = getAnnotations(this.getToolName(), element);
+    let annotations = getToolCandidates(this.getToolName(), element);
 
     if (!annotations?.length) {
       return renderStatus;
     }
 
-    annotations = annotations?.filter(
-      (annotation) =>
-        (<AdvancedMagnifyAnnotation>annotation).data.sourceViewportId ===
-        viewport.id
-    );
+    annotations = annotations.filter((item) => {
+      const { sourceViewportId, sourceRenderingEngineId } = (
+        item as AdvancedMagnifyAnnotation
+      ).data;
+      return (
+        sourceViewportId === viewport.id &&
+        sourceRenderingEngineId === viewport.renderingEngineId
+      );
+    });
 
     const filteredAnnotations = this.filterInteractableAnnotationsForElement(
       element,
@@ -668,6 +672,7 @@ class AdvancedMagnifyTool extends AnnotationTool {
     const styleSpecifier: StyleSpecifier = {
       toolGroupId: this.toolGroupId,
       toolName: this.getToolName(),
+      viewport: enabledElement.viewport,
       viewportId: enabledElement.viewport.id,
     };
 
@@ -695,10 +700,6 @@ class AdvancedMagnifyTool extends AnnotationTool {
       }
 
       let activeHandleCanvasCoords;
-
-      if (!isAnnotationVisible(annotationUID)) {
-        continue;
-      }
 
       if (
         !isAnnotationLocked(annotationUID) &&
@@ -820,13 +821,16 @@ class AdvancedMagnifyTool extends AnnotationTool {
     const canvasPoint = startPoints.canvas;
     const proximity = AdvancedMagnifyTool.TOUCH_PROXIMITY;
 
-    const annotations = (getAnnotations(this.getToolName(), element) ??
+    const annotations = (getToolAnnotations(this.getToolName(), element) ??
       []) as AdvancedMagnifyAnnotation[];
     const annotation = annotations
-      .filter((a) => a.data.sourceViewportId === viewport.id)
+      .filter(
+        (a) =>
+          a.data.sourceViewportId === viewport.id &&
+          a.data.sourceRenderingEngineId === viewport.renderingEngineId
+      )
       .find(
         (a) =>
-          isAnnotationVisible(a.annotationUID) &&
           !isAnnotationLocked(a.annotationUID) &&
           this.isPointNearTool(element, a, canvasPoint, proximity)
       );
@@ -898,11 +902,8 @@ class AdvancedMagnifyTool extends AnnotationTool {
     dropdown.addEventListener('blur', () => commit(dropdown.value));
 
     dropdown.addEventListener('keydown', (evt) => {
-      const shouldCancel =
-        (evt.keyCode ?? evt.which === 27) ||
-        evt.key?.toLowerCase() === 'escape';
-
-      if (shouldCancel) {
+      if (!evt.isComposing && (evt.key === 'Escape' || evt.keyCode === 27)) {
+        evt.preventDefault();
         evt.stopPropagation();
         commit();
       }
@@ -1062,7 +1063,8 @@ class AdvancedMagnifyViewportManager {
       annotation,
     });
 
-    this._addSourceElementEventListener(sourceElement);
+    if (!this._forSource(sourceViewport).length)
+      this._addSourceElementEventListener(sourceElement);
     this._magnifyViewportsMap.set(magnifyViewport.viewportId, {
       annotation,
       magnifyViewport,
@@ -1102,7 +1104,8 @@ class AdvancedMagnifyViewportManager {
       const { viewport: sourceViewport } = magnifyViewport.sourceEnabledElement;
       const { element: sourceElement } = sourceViewport;
 
-      this._removeSourceElementEventListener(sourceElement);
+      if (this._forSource(sourceViewport).length === 1)
+        this._removeSourceElementEventListener(sourceElement);
 
       magnifyViewport.dispose();
       this._magnifyViewportsMap.delete(magnifyViewportId);
@@ -1128,14 +1131,14 @@ class AdvancedMagnifyViewportManager {
     this.destroyViewport(annotation.data.magnifyViewportId);
   };
 
-  private _getMagnifyViewportsMapEntriesBySourceViewportId(sourceViewportId) {
+  private _forSource(source: Types.IViewport) {
     const magnifyViewportsMapEntries = Array.from(
       this._magnifyViewportsMap.values()
     );
 
     return magnifyViewportsMapEntries.filter(({ magnifyViewport }) => {
       const { viewport } = magnifyViewport.sourceEnabledElement;
-      return viewport.id === sourceViewportId;
+      return viewport === source;
     });
   }
 
@@ -1184,16 +1187,14 @@ class AdvancedMagnifyViewportManager {
    * through `getViewportICamera`, since it has no `getCamera`.
    */
   private _newImageCallback = (evt: Types.EventTypes.NewImageEvent) => {
-    const { viewportId: sourceViewportId, imageId, image } = evt.detail;
-    const magnifyViewportsMapEntries =
-      this._getMagnifyViewportsMapEntriesBySourceViewportId(sourceViewportId);
-
-    const { viewport } = getEnabledElementByViewportId(sourceViewportId);
+    const { imageId, image } = evt.detail;
+    const { viewport } = getEnabledElement(evt.currentTarget as HTMLDivElement);
+    const magnifyViewportsMapEntries = this._forSource(viewport);
 
     if (
       this._showsImageOfNewSize(viewport, image, magnifyViewportsMapEntries)
     ) {
-      this._reset(sourceViewportId);
+      this._reset(viewport);
     }
 
     const { viewPlaneNormal: currentViewPlaneNormal } =
@@ -1240,27 +1241,20 @@ class AdvancedMagnifyViewportManager {
     });
   };
 
-  private _reset(sourceViewportId: string) {
-    const magnifyViewports =
-      this._getMagnifyViewportsMapEntriesBySourceViewportId(sourceViewportId);
-
-    magnifyViewports.forEach(
-      ({ magnifyViewport, annotation, magnifyViewportInfo }) => {
-        this.destroyViewport(magnifyViewport.viewportId);
-
-        // if it is new image we need to update the magnifyViewportInfo
-        // since it might have new image dimensions etc.
-        const newEnabledElement =
-          getEnabledElementByViewportId(sourceViewportId);
-
-        this.createViewport(annotation, {
-          ...magnifyViewportInfo,
-          sourceEnabledElement: {
-            ...newEnabledElement,
-          },
-        });
-      }
-    );
+  private _reset(source: Types.IViewport) {
+    const sourceEnabledElement = getEnabledElement(source.element);
+    if (sourceEnabledElement?.viewport !== source) return;
+    for (const {
+      magnifyViewport,
+      annotation,
+      magnifyViewportInfo,
+    } of this._forSource(source)) {
+      this.destroyViewport(magnifyViewport.viewportId);
+      this.createViewport(annotation, {
+        ...magnifyViewportInfo,
+        sourceEnabledElement,
+      });
+    }
   }
 
   private _addEventListeners() {
@@ -1280,25 +1274,20 @@ class AdvancedMagnifyViewportManager {
   private _addSourceElementEventListener(element) {
     element.addEventListener(csEvents.NEW_IMAGE, this._newImageCallback);
 
-    const newStackHandler = (evt) => {
-      const { viewportId: sourceViewportId } = evt.detail;
-      this._reset(sourceViewportId);
+    const displaySetsChangedHandler = (
+      evt: Types.EventTypes.DisplaySetsChangedEvent
+    ) => {
+      if (evt.detail.sourceChanged)
+        this._reset(getEnabledElement(element).viewport);
     };
 
-    element.addEventListener(csEvents.VIEWPORT_NEW_IMAGE_SET, newStackHandler);
-
-    const newVolumeHandler = (evt) => {
-      const { viewportId: sourceViewportId } = evt.detail;
-      this._reset(sourceViewportId);
-    };
     element.addEventListener(
-      csEvents.VOLUME_VIEWPORT_NEW_VOLUME,
-      newVolumeHandler
+      csEvents.DISPLAY_SETS_CHANGED,
+      displaySetsChangedHandler
     );
 
     // Store the event handlers to remove later
-    element.newStackHandler = newStackHandler;
-    element.newVolumeHandler = newVolumeHandler;
+    element.displaySetsChangedHandler = displaySetsChangedHandler;
   }
 
   private _removeSourceElementEventListener(element) {
@@ -1306,17 +1295,12 @@ class AdvancedMagnifyViewportManager {
 
     // Remove using the stored handlers
     element.removeEventListener(
-      csEvents.VIEWPORT_NEW_IMAGE_SET,
-      element.newStackHandler
-    );
-    element.removeEventListener(
-      csEvents.VOLUME_VIEWPORT_NEW_VOLUME,
-      element.newVolumeHandler
+      csEvents.DISPLAY_SETS_CHANGED,
+      element.displaySetsChangedHandler
     );
 
     // Clean up references
-    delete element.newStackHandler;
-    delete element.newVolumeHandler;
+    delete element.displaySetsChangedHandler;
   }
 
   private _initialize() {
@@ -1569,17 +1553,6 @@ class AdvancedMagnifyViewport {
       magnifyViewport.id,
       magnifyViewport.renderingEngineId
     );
-
-    getSegmentationRepresentations(sourceViewport.id, {
-      type: SegmentationRepresentations.Labelmap,
-    }).forEach(({ segmentationId }) => {
-      addSegmentationRepresentations(this.viewportId, [
-        {
-          segmentationId,
-          type: SegmentationRepresentations.Labelmap,
-        },
-      ]);
-    });
 
     return { sourceToolGroup, magnifyToolGroup };
   }
@@ -1958,7 +1931,7 @@ class AdvancedMagnifyViewport {
 
   /**
    * Makes the glass show what the source shows around the world point under
-   * the centre of the glass: the same slice and presentation, turned and
+   * the centre of the glass: the same slice and appearance, turned and
    * flipped as the source, magnified by the zoom factor.
    */
   private _syncViewports() {

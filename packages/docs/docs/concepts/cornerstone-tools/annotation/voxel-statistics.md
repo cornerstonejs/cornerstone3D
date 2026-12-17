@@ -237,32 +237,17 @@ never when it recalculates the statistics.
 
 ### Two conversions of the slab of a planar viewport
 
-The view reference of a planar viewport applies two conversions to the
-`slabThickness` of the presentation of its display set that a reader of the raw
-slab value would miss.
+A planar display set's `slabThickness` gives the full depth in mm. A 10 mm
+slab covers the interval from 5 mm behind the view plane to 5 mm in front
+of it. Both renderers sample that interval. The view reference records
+the same depth in `planeRestriction.referencePlaneThickness`, and
+`utilities.getViewSlabDepthOfViewport(viewport)` in tools reads that field.
 
-**It doubles the value.** A `slabThickness` of `T` shows the slices within
-about `T` of the plane on each side. The GPU path and the CPU path both sample
-the slab as the vtk.js image reslice mapper does, and its samples reach that
-far. The legacy volume viewport of 5.x placed its clipping planes at
-`focalPoint ± slabThickness`, so the same number showed the same slab there.
-The number is therefore a _half_ thickness, and the depth that the user sees
-is twice it, as the legacy volume viewport recorded it.
-
-**It maps the rendering minimum to undefined.** A slab at
-`RENDERING_DEFAULTS.MINIMUM_SLAB_THICKNESS` means "no slab was requested",
-not "a 0.05 mm slab was requested". Recording it literally would give
-`T = 0.1 mm`, which is thinner than any real voxel and would break the
-guarantee that an annotation always covers at least one layer. Mapping it to
-undefined lets `T` fall back to one voxel along the normal.
-
-`utilities.getViewSlabDepth` holds the second conversion, and every caller
-that needs a depth uses it. The caller supplies a full depth, so a caller
-passes twice the `slabThickness` of the presentation. A brush fill reaches the
-function through `getViewSlabDepthOfViewport` in the tools package, which reads
-the presentation of the source display set and gives the same depth as the view
-reference. A caller that reads `slabThickness` and treats the value as a depth
-fills half of the depth that the user sees.
+When the viewport shows a single image or the requested depth is at most
+twice `RENDERING_DEFAULTS.MINIMUM_SLAB_THICKNESS`, the reference gives
+`undefined`. The iterator then uses one voxel along the normal. Custom
+tools can use `utilities.getViewSlabDepth(depth)` in core to apply the
+same minimum to a full depth in mm.
 
 ## Using the iterator
 

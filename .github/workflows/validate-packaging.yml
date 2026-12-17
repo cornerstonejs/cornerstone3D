@@ -12,6 +12,21 @@ on:
   workflow_dispatch:
 
 jobs:
+  verify-native-polyseg:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v6.0.3
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6.4.0
+        with:
+          node-version: '24'
+      - name: Rebuild the pinned PolySeg launcher and WASM and check allocation failure
+        run: sh packages/polyseg-wasm/scripts/build-wasm.sh --verify
+
   build-packages:
     runs-on: ubuntu-latest
     permissions:
@@ -34,8 +49,22 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Verify new package and partial release handling
+        run: node --test scripts/release-mode.test.mjs
+
       - name: Build packages
         run: pnpm run build
+
+      - name: Check the public display API, migration guide and examples against the build
+        run: |
+          pnpm run test:display-api
+          pnpm run test:example-types
+
+      - name: Run the six PolySeg converters from the built package
+        run: pnpm --filter @cornerstonejs/polyseg-wasm test
+
+      - name: Compare PolySeg outputs with ICR and check the scalar fallback
+        run: pnpm --filter @cornerstonejs/polymorphic-segmentation run benchmark:test
 
       - name: Archive built ESM output
         run: tar -czf built-esm-packages.tgz packages/*/dist/esm

@@ -1,3 +1,5 @@
+import { getToolCandidates } from '../src/stateManagement/annotation/toolAnnotations';
+import { projectedContours } from '../src/display/projectedContours';
 import * as cornerstone3D from '@cornerstonejs/core';
 import * as csTools3d from '../src/index';
 import * as polySeg from '../../polymorphic-segmentation/src/index';
@@ -55,7 +57,7 @@ function createSeriesAtDepth(depth) {
  * it misses the others. The id of the surface is new for each depth, as the
  * polymorphic segmentation keeps the bounds of a surface by its id.
  */
-function addBoxSurfaceSegmentation(depth) {
+function addBoxSurfaceSegmentation(depth, hollow = false) {
   const geometryId = `surfaceContourNextBox${depth}`;
   const [x0, x1, y0, y1] = [-4.5, 9.5, 10.5, 28.5];
   const [z0, z1] = [22.5 + depth, 31.5 + depth];
@@ -83,6 +85,17 @@ function addBoxSurfaceSegmentation(depth) {
     [3, 0, 4],
     [3, 4, 7],
   ];
+
+  if (hollow) {
+    // Use an inner box with reversed normals and the same end planes.
+    // Every intersecting slice has an outer region and a hole.
+    points.push(
+      ...points.map((v, i) =>
+        i % 3 === 2 ? v : (v + (i % 3 === 0 ? 2.5 : 19.5)) / 2
+      )
+    );
+    triangles.push(...triangles.map(([a, b, c]) => [a + 8, c + 8, b + 8]));
+  }
 
   geometryLoader.createAndCacheGeometry(geometryId, {
     type: GeometryType.SURFACE,
@@ -123,17 +136,21 @@ async function showContours(viewport) {
     viewport.id,
     renderingEngineId
   );
-  await segmentation.addContourRepresentationToViewportMap({
-    [viewport.id]: [{ segmentationId }],
-  });
-  await waitFor(() => contourAnnotations(viewport).length > 0, 8000);
+  csTools3d.segmentation
+    .get(segmentationId)
+    .display.forViewport(viewport)
+    .setRepresentation('Contour');
+  await waitFor(
+    () => projectedContours(viewport, contourToolName).length > 0,
+    8000
+  );
   await renderAndWait(viewport);
   await nextFrames();
 }
 
 /** Every contour annotation of the frame of reference of the viewport. */
 function contourAnnotations(viewport) {
-  return annotation.state.getAnnotations(contourToolName, viewport.element);
+  return getToolCandidates(contourToolName, viewport.element);
 }
 
 /** The contour annotations that the contour tool shows on the viewport. */
@@ -144,7 +161,7 @@ function shownContours(viewport) {
   return (
     tool.filterInteractableAnnotationsForElement(
       viewport.element,
-      contourAnnotations(viewport)
+      projectedContours(viewport, contourToolName)
     ) ?? []
   );
 }
@@ -199,7 +216,76 @@ describe('A surface shown as contours on a direct next planar viewport -- ', () 
       renderingEngineId,
       toolGroupIds: [toolGroupId],
     });
-    utilities.genericViewportDisplaySetMetadataProvider.clear?.();
+    cornerstone3D.displaySetRegistry.clear?.();
+  });
+
+  it('keeps nested cuts temporary until an application saves a copy', async function () {
+    const series = await createSeriesAtDepth(4000);
+    const viewport = createNextViewport(renderingEngine, 'hollowStack');
+    await showStack(viewport, series, 3);
+    addBoxSurfaceSegmentation(4000, true);
+    await showContours(viewport);
+    const view = csTools3d.context.forViewport(viewport);
+    expect(shownContours(viewport).length).toBe(1);
+    expect(shownContours(viewport)[0].data.contour.holes.length).toBe(1);
+    csTools3d.segmentation
+      .get(segmentationId)
+      .display.forViewport(viewport)
+      .setRepresentation('Contour');
+    await renderAndWait(viewport);
+    const cuts = await polySeg.computeContourCuts(segmentationId, { viewport });
+    const target = 'savedContours';
+    const options = { viewport, segmentationId: target };
+    const records = polySeg.createContourAnnotations(cuts, options);
+    expect(polySeg.createContourAnnotations(new Map(), options)).toEqual([]);
+    expect(records.length).toBe(SLICES_OF_THE_BOX.length);
+    expect(records.every((r) => r.data.contour.holes?.length === 1)).toBeTrue();
+    expect(contourAnnotations(viewport).length).toBe(0);
+    segmentation.addSegmentations([
+      {
+        segmentationId: target,
+        segments: { 1: {} },
+        representation: {
+          type: csToolsEnums.SegmentationRepresentations.Contour,
+          data: { annotationUIDsMap: new Map() },
+        },
+      },
+    ]);
+    const ids = annotation.state.addAnnotations(records);
+    expect(ids.length).toBe(SLICES_OF_THE_BOX.length);
+    expect(contourAnnotations(viewport).length).toBe(ids.length);
+    expect(
+      segmentation.state.getSegmentation(segmentationId).representationData
+        .Contour
+    ).toBeUndefined();
+
+    // Conversion must preserve the void through the mesh, not just attach
+    // metadata to the four stored contours.
+    const data =
+      segmentation.state.getSegmentation(target).representationData.Contour;
+    const surface = await polySeg.convertContourToSurface(data, 1);
+    const sections = await polySeg.clipAndCacheSurfacesForViewport(
+      [
+        {
+          id: 'roundTrip',
+          segmentIndex: 1,
+          points: surface.points,
+          polys: surface.polys,
+        },
+      ],
+      viewport
+    );
+    const roundTrip = polySeg.createContourAnnotations(
+      polySeg.extractContourData(sections),
+      options
+    );
+    const interior = roundTrip.filter(
+      (r) =>
+        Math.abs(r.data.contour.polyline[0][2] - depthOnDisplay(viewport)) < 0.1
+    );
+    expect(interior.length).toBe(1);
+    expect(interior[0]?.data.contour.holes?.length).toBe(1);
+    expect(contourAnnotations(viewport).length).toBe(ids.length);
   });
 
   it('draws in stack mode the one contour of the image on display, and after a scroll the one of the next image', async function () {
@@ -210,7 +296,7 @@ describe('A surface shown as contours on a direct next planar viewport -- ', () 
     addBoxSurfaceSegmentation(1000);
     await showContours(viewport);
 
-    expect(contourAnnotations(viewport).length).toBe(SLICES_OF_THE_BOX.length);
+    expect(contourAnnotations(viewport).length).toBe(0);
     expectTheContourOfTheSliceOnDisplay(viewport);
 
     await scrollOneSlice(viewport);
@@ -235,7 +321,7 @@ describe('A surface shown as contours on a direct next planar viewport -- ', () 
       worldOfVoxel(series, [0, 0, 3])[2],
       3
     );
-    expect(contourAnnotations(viewport).length).toBe(SLICES_OF_THE_BOX.length);
+    expect(contourAnnotations(viewport).length).toBe(0);
     expectTheContourOfTheSliceOnDisplay(viewport);
 
     await scrollOneSlice(viewport);
@@ -260,23 +346,19 @@ describe('A surface shown as contours on a direct next planar viewport -- ', () 
 
     const viewport = renderingEngine.getViewport('contour3D');
 
-    utilities.genericViewportDisplaySetMetadataProvider.add('contour3DVolume', {
+    cornerstone3D.displaySetRegistry.add('contour3DVolume', {
       imageIds: series.imageIds,
       volumeId: series.volumeId,
     });
     await viewport.setDisplaySets({
       displaySetId: 'contour3DVolume',
-      options: { renderMode: 'vtkVolume3d' },
     });
     addBoxSurfaceSegmentation(3000);
 
-    const { annotationUIDsMap } = await polySeg.computeContourData(
-      segmentationId,
-      { viewport }
-    );
+    const cuts = await polySeg.computeContourCuts(segmentationId, { viewport });
 
     expect(viewport.getCurrentMode()).toBe('volume3d');
-    expect(annotationUIDsMap.size).toBe(0);
+    expect(cuts.size).toBe(0);
     expect(contourAnnotations(viewport).length).toBe(0);
   });
 });

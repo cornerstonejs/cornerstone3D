@@ -3,10 +3,25 @@ import { defineConfig } from 'vitest/config';
 import { playwright } from '@vitest/browser-playwright';
 
 export default defineConfig({
+  // The compute worker of the tools imports this module, which no test file
+  // imports: Vite would find it only when the worker loads, optimize it then
+  // and reload the page, and the worker of a cold run never answered.
+  optimizeDeps: {
+    include: [
+      '@dcmjs-org/core',
+      '@dcmjs-org/legacy',
+      '@dcmjs-org/dcmjs',
+      '@kitware/vtk.js/Filters/General/ImageMarchingSquares',
+      '@kitware/vtk.js/Rendering/Core/ImageResliceMapper/ResliceGeometryHelper',
+      '@kitware/vtk.js/Rendering/OpenGL/OrderIndependentTranslucentPass',
+      'itk-wasm',
+      '@itk-wasm/morphological-contour-interpolation',
+    ],
+  },
   resolve: {
     alias: {
-      '@cornerstonejs/core': path.resolve(__dirname, 'packages/core/src/index.ts'),
-      '@cornerstonejs/tools': path.resolve(__dirname, 'packages/tools/src/index.ts'),
+      '@cornerstonejs/core': path.resolve(__dirname, 'packages/core/src'),
+      '@cornerstonejs/tools': path.resolve(__dirname, 'packages/tools/src'),
     },
   },
   test: {
@@ -21,8 +36,33 @@ export default defineConfig({
         },
       },
       provider: playwright({
+        ...(process.env.CS3D_TEST_CHROME === '1' && {
+          launchOptions: {
+            channel: 'chrome',
+            args: [
+              ...(process.env.CS3D_TEST_GPU === '1'
+                ? [
+                    '--enable-gpu',
+                    ...(process.platform === 'darwin'
+                      ? ['--use-angle=metal']
+                      : []),
+                  ]
+                : [
+                    '--use-angle=swiftshader',
+                    '--enable-unsafe-swiftshader',
+                    '--use-webgpu-adapter=swiftshader',
+                  ]),
+              '--enable-unsafe-webgpu',
+              '--disable-dawn-features=disallow_unsafe_apis',
+              '--enable-dawn-features=allow_unsafe_apis',
+              ...(process.env.VITE_PREVIEW_BENCH === '1'
+                ? ['--enable-precise-memory-info', '--js-flags=--expose-gc']
+                : []),
+            ],
+          },
+        }),
         contextOptions: {
-          deviceScaleFactor: 1,
+          deviceScaleFactor: Number(process.env.CS3D_TEST_DPR ?? 1),
         },
       }),
       headless: true,

@@ -1,6 +1,6 @@
 import * as cornerstone3D from '../src/index';
 import { describe, it, expect, afterEach } from '@jest/globals';
-import genericViewportDisplaySetMetadataProvider from '../src/utilities/genericViewportDisplaySetMetadataProvider';
+import { displaySetRegistry } from '@cornerstonejs/metadata';
 import { createPlanarViewportOnStandInEngine } from './utils/planarViewportOnStandInEngine';
 
 const { setRenderBackend, Enums, init, cache, volumeLoader } = cornerstone3D;
@@ -12,13 +12,15 @@ const { OrientationAxis } = Enums;
  * 8 by 4 voxels of 1 by 1 by 3 mm), each with its volume id as actor UID, and
  * then `removeVolumeActors(['volume-b'])`: the actor of volume-a only, the
  * image data and the focal point of volume-a. Its `hasVolumeId('volume-b')`
- * still answered true there; a next viewport answers false.
+ * still answered true there; a next viewport answers false. The focal point
+ * is one slice lower than the legacy z = 5: a view opens on the middle slice
+ * in view order, index 5 of 10 against the k axis, which is k = 4.
  */
 const LEGACY_FUSION_AFTER_REMOVAL = {
   actorReferencedIds: ['volume-a'],
   volumeId: 'volume-a',
   dimensions: [8, 8, 10],
-  focalPoint: [3.5, 3.5, 5],
+  focalPoint: [3.5, 3.5, 4],
 };
 
 function setSize(element, width, height) {
@@ -61,7 +63,7 @@ function createVolumeDisplaySet(volumeId, dimensions, spacing) {
   });
   const displaySetId = `fusion:${volumeId}`;
 
-  genericViewportDisplaySetMetadataProvider.add(displaySetId, {
+  displaySetRegistry.add(displaySetId, {
     imageIds: volume.imageIds,
     volumeId,
   });
@@ -84,10 +86,10 @@ describe('Direct next planar viewport with a fusion', () => {
     renderingEngine = undefined;
     setRenderBackend('auto');
     cache.purgeCache();
-    genericViewportDisplaySetMetadataProvider.clear();
+    displaySetRegistry.clear();
   });
 
-  it('keeps the source, its slice and its camera when removeData takes the overlay away, as the legacy removeVolumeActors', async () => {
+  it('keeps the source, its slice and its camera when removeDisplaySet takes the overlay away, as the legacy removeVolumeActors', async () => {
     let viewport;
 
     ({ renderingEngine, viewport } = createPlanarViewportOnStandInEngine(
@@ -115,7 +117,7 @@ describe('Direct next planar viewport with a fusion', () => {
     expect(viewport.hasVolumeId('volume-b')).toBe(true);
     expect(viewport.getActors().length).toBe(2);
 
-    viewport.removeData(overlayId);
+    viewport.removeDisplaySet(overlayId);
 
     expect(viewport.getActors().map((entry) => entry.referencedId)).toEqual(
       LEGACY_FUSION_AFTER_REMOVAL.actorReferencedIds
@@ -128,7 +130,7 @@ describe('Direct next planar viewport with a fusion', () => {
       viewport.getCameraForEvent().focalPoint,
       LEGACY_FUSION_AFTER_REMOVAL.focalPoint
     );
-    expect(viewport.getSourceDataId()).toBe(sourceId);
+    expect(viewport.getSourceDisplaySetId()).toBe(sourceId);
     expect(viewport.getCurrentImageIdIndex()).toBe(sliceIndex);
     expect(viewport.hasVolumeId('volume-a')).toBe(true);
     expect(viewport.hasVolumeId('volume-b')).toBe(false);

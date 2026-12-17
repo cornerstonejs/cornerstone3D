@@ -26,6 +26,7 @@ function _getRenderingOptions(
   const styleSpecifier: StyleSpecifier = {
     toolGroupId: this.toolGroupId,
     toolName: this.getToolName(),
+    viewport: enabledElement.viewport,
     viewportId: enabledElement.viewport.id,
     annotationUID: annotation.annotationUID,
   };
@@ -54,20 +55,52 @@ function _getRenderingOptions(
 }
 
 /**
+ * Whether the viewport of a draw has its image data, asked once for a draw
+ * and not for each contour that it draws: making the image data reads the
+ * metadata of the drawn image. `getSvgDrawingHelper` makes a helper for each
+ * draw of an element, so the answer is kept with the helper of the draw and
+ * goes with it.
+ */
+const imageDataOfDraws = new WeakMap<SVGDrawingHelper, boolean>();
+
+function hasImageDataForDraw(
+  enabledElement: Types.IEnabledElement,
+  svgDrawingHelper: SVGDrawingHelper
+): boolean {
+  let hasImageData = imageDataOfDraws.get(svgDrawingHelper);
+
+  if (hasImageData === undefined) {
+    hasImageData = Boolean(
+      (enabledElement?.viewport as PlanarViewport)?.getImageData()
+    );
+    imageDataOfDraws.set(svgDrawingHelper, hasImageData);
+  }
+
+  return hasImageData;
+}
+
+/**
  * Renders a `PlanarFreehandROIAnnotation` that is not currently being drawn or edited.
+ *
+ * @returns Whether it drew: not while the viewport has no image data, and not
+ * for a hole, which its parent contour draws.
  */
 function renderContour(
   enabledElement: Types.IEnabledElement,
   svgDrawingHelper: SVGDrawingHelper,
   annotation: PlanarFreehandROIAnnotation
-): void {
+): boolean {
   // prevent drawing or further calculation in case viewport data is not ready yet
-  if (!(enabledElement?.viewport as PlanarViewport)?.getImageData()) {
-    return;
+  if (!hasImageDataForDraw(enabledElement, svgDrawingHelper)) {
+    return false;
   }
   // Check if the contour is an open contour
   if (annotation.data.contour.closed) {
-    this.renderClosedContour(enabledElement, svgDrawingHelper, annotation);
+    return this.renderClosedContour(
+      enabledElement,
+      svgDrawingHelper,
+      annotation
+    );
   } else {
     // If its an open contour, check i its a U-shaped contour
     if (annotation.data.isOpenUShapeContour) {
@@ -88,6 +121,8 @@ function renderContour(
       this.renderOpenContour(enabledElement, svgDrawingHelper, annotation);
     }
   }
+
+  return true;
 }
 
 /**
@@ -107,16 +142,14 @@ function calculateUShapeContourVectorToPeakIfNotPresent(
 
 /**
  * Renders an closed `PlanarFreehandROIAnnotation` annotation.
+ *
+ * @returns Whether it drew: a hole is drawn by its parent contour.
  */
 function renderClosedContour(
   enabledElement: Types.IEnabledElement,
   svgDrawingHelper: SVGDrawingHelper,
   annotation: PlanarFreehandROIAnnotation
-): void {
-  if (annotation.parentAnnotationUID) {
-    return;
-  }
-
+): boolean {
   const { viewport } = enabledElement;
   const options = this._getRenderingOptions(enabledElement, annotation);
 
@@ -129,8 +162,8 @@ function renderClosedContour(
     viewport.worldToCanvas(worldPos)
   );
 
-  const childContours = getContourHolesDataCanvas(annotation, viewport);
-  const allContours = [canvasPolyline, ...childContours];
+  const innerContours = getContourHolesDataCanvas(annotation, viewport);
+  const allContours = [canvasPolyline, ...innerContours];
   const polylineUID = '1';
 
   drawPathSvg(
@@ -140,6 +173,8 @@ function renderClosedContour(
     allContours,
     options
   );
+
+  return true;
 }
 
 /**
@@ -386,18 +421,11 @@ function renderClosedContourBeingEdited(
     return;
   }
 
-  // Get the polylines from child annotations (holes)
-  const childContours = getContourHolesDataCanvas(annotation, viewport);
+  const innerContours = getContourHolesDataCanvas(annotation, viewport);
 
-  const allContours = [fusedCanvasPoints, ...childContours];
+  const allContours = [fusedCanvasPoints, ...innerContours];
   const options = this._getRenderingOptions(enabledElement, annotation);
   const polylineUIDToRender = 'preview-1';
-
-  // Set `fillOpacity` to zero if it is a child annotation (hole) otherwise
-  // it would "close" the hole when editing it
-  if (annotation.parentAnnotationUID && options.fillOpacity) {
-    options.fillOpacity = 0;
-  }
 
   drawPathSvg(
     svgDrawingHelper,
@@ -440,22 +468,21 @@ function renderOpenContourBeingEdited(
 
 /**
  * Renders a point `PlanarFreehandROIAnnotation` annotation by drawing a circle and a crosshair
+ *
+ * @returns Whether it drew: a hole is drawn by its parent contour.
  */
 
 function renderPointContourWithMarker(
   enabledElement: Types.IEnabledElement,
   svgDrawingHelper: SVGDrawingHelper,
   annotation: PlanarFreehandROIAnnotation
-): void {
-  if (annotation.parentAnnotationUID) {
-    return;
-  }
+): boolean {
   const { viewport } = enabledElement;
   const options = this._getRenderingOptions(enabledElement, annotation);
   const canvasPolyline = annotation.data.contour.polyline.map((worldPos) =>
     viewport.worldToCanvas(worldPos)
   );
-  const childContours = getContourHolesDataCanvas(annotation, viewport);
+  const innerContours = getContourHolesDataCanvas(annotation, viewport);
   const polylineUID = '1';
 
   const center = canvasPolyline[0];
@@ -493,7 +520,7 @@ function renderPointContourWithMarker(
     options
   );
 
-  const allContours = [circlePoints, ...childContours];
+  const allContours = [circlePoints, ...innerContours];
 
   drawPathSvg(
     svgDrawingHelper,
@@ -502,6 +529,8 @@ function renderPointContourWithMarker(
     allContours,
     options
   );
+
+  return true;
 }
 /**
  * Registers the render methods of various contour states to the tool instance.

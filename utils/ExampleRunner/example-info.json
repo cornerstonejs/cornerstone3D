@@ -33,29 +33,29 @@
   },
   "examplesByCategory": {
     "core-basic": {
-      "stackBasic": {
-        "name": "Basic Stack Viewport Usage",
-        "description": "Displays a single image in a Stack Viewport."
+      "basicPlanar": {
+        "name": "Basic Planar Viewport",
+        "description": "Show one DICOM image, scroll the series and change planes in the same viewport."
       },
       "stackAPI": {
-        "name": "Stack Viewport API",
-        "description": "Demonstrates how to interact with a Stack viewport (e.g. Set VOI Range, Next/Previous Images, Flip H/V, Rotate, Invert, Zoom/Pan, Reset)"
+        "name": "Source image controls",
+        "description": "Scroll through the series, set the window, flip, rotate, invert, pan, zoom and reset."
       },
       "stackPosition": {
-        "name": "Stack Viewport Positioning",
-        "description": "Demonstrates basic positioning of the viewport image using display area and flip/rotation"
+        "name": "Image Position and Display Area",
+        "description": "Position, flip and rotate an image within the display area."
       },
       "stackVoiSigmoid": {
-        "name": "Stack Sigmoid LUT",
-        "description": "Demonstrates the Sigmoid LUT Function instead of Linear"
+        "name": "Sigmoid VOI on acquired images",
+        "description": "Apply a sigmoid window to a source image."
       },
       "stackEvents": {
-        "name": "Stack Viewport Events",
-        "description": "Demonstrates the Events that are fired during interaction with a Stack Viewport"
+        "name": "Source image events",
+        "description": "Inspect events while navigating acquired images."
       },
       "stackCanvasToWorld": {
-        "name": "Stack Viewport Canvas-to-World",
-        "description": "Demonstrates how to obtain the coordinates in the 3D world from a coordinate on the canvas."
+        "name": "Canvas to World Coordinates",
+        "description": "Map a canvas position to a point in patient space."
       },
       "displaySets": {
         "name": "Display Sets",
@@ -65,13 +65,9 @@
         "name": "Display Set Rules",
         "description": "Edits the display set split rules as data: turn a rule off, apply an optional rule file, or paste, open or fetch a JSON rule set, and see the series split again."
       },
-      "volumeBasic": {
-        "name": "Basic Volume Viewport Usage",
-        "description": "Displays a set of DICOM images in a Volume Viewport."
-      },
       "volumeAPI": {
-        "name": "Volume Viewport API",
-        "description": "Demonstrates how to interact with a Volume viewport  (e.g. Set VOI Range, Change Camera Position / Orientation, Change Slab Thickness, Flip H/V, Rotate, Invert, Zoom/Pan, Reset)"
+        "name": "Reconstructed slice controls",
+        "description": "Change orientation and slab thickness, set the window, flip, rotate, pan, zoom and reset."
       },
       "volumeVoiSigmoid": {
         "name": "Volume Sigmoid LUT",
@@ -81,37 +77,49 @@
         "name": "3D Volume Rendering",
         "description": "Demonstrates how to 3D render a volume and apply a preset"
       },
-      "volumeEvents": {
-        "name": "Volume Viewport Events",
-        "description": "Demonstrates the Events that are fired during interaction with a Volume Viewport"
+      "volumeViewport3DAdvanced": {
+        "name": "Interactive 3D Quality and MPR",
+        "description": "Compare three orthogonal planes with a 3D view. Adjust target FPS and inspect measured frame intervals and sampling distance while rotating."
       },
-      "multiVolumeAPI": {
-        "name": "Multiple Volumes in a Volume Viewport",
-        "description": "Demonstrates how to interact with a Volume viewport when using multiple volumes (e.g. for PET/CT fusion)."
+      "volumeEvents": {
+        "name": "Events during reconstruction",
+        "description": "Inspect events while navigating a reconstructed CT series."
+      },
+      "genericMultiVolumeAPI": {
+        "name": "PET/CT Fusion",
+        "description": "Window CT and adjust the PET palette, opacity, threshold and visibility. Inspect each change in the appearance event."
       },
       "multiVolumeCanvasToWorld": {
         "name": "Multiple Volume Canvas-to-World",
         "description": "Demonstrates how to use the canvasToWorld API to find the intensity value of each volume on mouse hover"
       },
       "polyDataActorAPI": {
-        "name": "Poly Data Actor in a Volume Viewport",
-        "description": "Demonstrates how to render poly data with a Volume viewport"
+        "name": "Render a 3D mesh",
+        "description": "Display polygonal data in a 3D viewport."
       },
       "wadouri": {
         "name": "Legacy DICOMweb (WADO-URI) Support",
         "description": "Demonstrates how to support retrieval of entire Part 10 DICOM files directly via URL"
       },
       "volumeBasicWadoUri": {
-        "name": "Basic Volume using streaming WADOURI",
-        "description": "Demonstrates how to displays a DICOM series (via URL) in a Volume viewport"
+        "name": "Stream a CT Series with WADO-URI",
+        "description": "Stream 135 DICOM files into a cached volume for a sagittal reformat."
       },
       "meshLoader": {
         "name": "Load Mesh of PLY, OBJ, STL or VTP format",
         "description": "Demonstrates how to load a mesh in a volume3D viewport"
       },
       "webLoader": {
-        "name": "Load Web images of PNG or JPG format",
-        "description": "Demonstrates how render web images in a stack viewport"
+        "name": "Web color images",
+        "description": "Display color images from JPEG or PNG files."
+      },
+      "genericDynamicVolume": {
+        "name": "Dynamic PET",
+        "description": "Play 40 dimension groups, adjust the window, and reformat the same PET series in three planes."
+      },
+      "dynamicCineComparison": {
+        "name": "4D Cine Comparison",
+        "description": "Compare two cardiac MR phases and their DICOM SEG masks in the acquisition plane and an orthogonal reconstruction. Play each row independently or both together."
       },
       "dynamicCINETool": {
         "name": "Load a dynamic 4D data",
@@ -121,29 +129,30 @@
         "name": "Render To Canvas",
         "description": "Demonstrates how to use the api to render to a canvas directly"
       },
-      "changeColorMap": {
-        "name": "Change the colormap and adjusting the opacity",
-        "description": "Demonstrate how to interact with a fusion viewport, specifically by changing the colormap and adjusting the opacity."
-      },
       "volumePriorityLoading": {
         "name": "Prioritizing Slices during Volume Loading",
         "description": "Demonstrates how to customize the slice loading order using the streaming-image volume loader"
       },
       "programaticPanZoom": {
-        "name": "Programmatic Pan/Zoom",
-        "description": "Demonstrates how to programmatically pan/zoom a stack viewport. It can be used for setting initial display area and presentation state."
+        "name": "Programmatic Pan and Zoom",
+        "description": "Set the initial display area and control pan and zoom in a planar viewport."
       },
       "local": {
         "name": "DICOM P10 from the local file system",
         "description": "Provides an interface to load a DICOM P10 image from your local file system to the Cornerstone3D"
       },
-      "advancedLocal": {
+      "voiLutFunction": {
+        "name": "VOI LUT Function and VOI LUT Sequence",
+        "description": "Loads a local DICOM P10 file and shows how its VOI is applied: LINEAR / LINEAR_EXACT / SIGMOID VOI LUT Function (0028,1056), and the VOI LUT Sequence (0028,3010) compared against a plain window, on both the GPU and CPU paths"
+      },
+      "localAdvanced": {
+        "previousId": "advancedLocal",
         "name": "DICOM P10 with annotation and CPU choice",
         "description": "Annotation tools with drag and drop and CPU/GPU choice"
       },
       "stackProperties": {
-        "name": "Stack viewport default properties",
-        "description": "Demonstrates how you can set per image properties for a stack viewport that acts as default values for that specific image"
+        "name": "Default image appearance",
+        "description": "Set a different default appearance for individual images in a series."
       },
       "volumeSlabScroll": {
         "name": "Volume Slab Scroll",
@@ -160,10 +169,6 @@
       "viewportProjection": {
         "name": "Viewport Projection Service",
         "description": "Demonstrates projection snapshots and presentation writes for Planar Next and Volume 3D Next viewports."
-      },
-      "stackToVolume": {
-        "name": "Stack to Volume Viewport",
-        "description": "Demonstrates how to convert a Stack Viewport to a Volume Viewport"
       },
       "webWorker": {
         "name": "Custom Web Worker Function",
@@ -182,12 +187,12 @@
         "description": "Demonstrates how to use WebGL context pooling to render many viewports in sync using ContextPoolRenderingEngine"
       },
       "sharpening": {
-        "name": "Image Sharpening For Stack & Volume Viewports",
-        "description": "Demonstrates how to apply image sharpening to stack and volume viewports"
+        "name": "Image sharpening",
+        "description": "Compare Laplacian sharpening on acquired images and a reconstruction."
       },
       "smoothing": {
-        "name": "Image Smoothing For Stack & Volume Viewports",
-        "description": "Demonstrates how to apply image smoothing to stack and volume viewports"
+        "name": "Image smoothing",
+        "description": "Compare Gaussian blur on acquired images and a reconstruction."
       },
       "axisBasedImageStretching": {
         "name": "Axis-based Image Stretching",
@@ -200,8 +205,8 @@
         "description": "Demonstrates how to use the ETDRS Grid tool. An ETDRS Grid (Early Treatment Diabetic Retinopathy Study Grid) is a standardized grid used in ophthalmology to assess macular thickness and retinal changes."
       },
       "imageCPRMapper": {
-        "name": "Image CPR Mapper",
-        "description": "Demonstrates how to take a SplineROI annotation line from a Sagittal viewport and project the volume data along that centerline into a Stack viewport."
+        "name": "Curved Planar Reformation",
+        "description": "Draw a spline on a sagittal image to reconstruct data along the centerline."
       },
       "cursor3D": {
         "name": "3D Volume Picking",
@@ -220,36 +225,48 @@
         "description": "Demonstrates how to bind different annotation tools to left and right mouse buttons. Left click uses the Length tool, and right click uses the Bidirectional tool.  Center/wheel+shift pan/zoom, and shift/left or right click to draw a rectangle or circle."
       },
       "stackManipulationTools": {
-        "name": "Stack Manipulation Tools",
-        "description": "Demonstrates several manipulation tools (window/level, pan, zoom) as well as Stack Viewport-specific scrolling"
+        "name": "Image navigation",
+        "description": "Pan, zoom, adjust the window and scroll through the series."
       },
       "viewportProjectionSynchronizer": {
         "name": "Viewport Projection Synchronizer",
         "description": "Demonstrates a custom tool-driven synchronizer for Planar Next viewports using the projection service."
       },
       "stackManipulationToolsTouch": {
-        "name": "Stack Manipulation Tools Touch",
-        "description": "Demonstrates several manipulation tools (window/level, pan, zoom) as well as Stack Viewport-specific scrolling for mobile touch"
+        "name": "Touch navigation",
+        "description": "Pan, zoom, adjust the window and scroll through the series using touch gestures."
       },
       "annotationToolModes": {
         "name": "Annotation Tool Modes",
         "description": "Demonstrates the various tool modes for annotation tools (active, passive, enabled, disabled)"
       },
       "stackAnnotationTools": {
-        "name": "Stack Annotation Tools",
-        "description": "Demonstrates usage of various annotation tools (Probe, Rectangle ROI, Elliptical ROI, Bidirectional measurements) on a Stack Viewport."
+        "name": "Annotation tools",
+        "description": "Draw measurements on the acquired images and scroll to other slices."
       },
       "stackRange": {
-        "name": "Stack Range",
-        "description": "Demonstrates use of a selection range for key image and other tools"
+        "name": "Slice ranges and key images",
+        "description": "Select a slice range or a key image in the original series or a reconstruction."
       },
       "calibrationTools": {
-        "name": "Calibration Tools",
-        "description": "Demonstrates usage of calibration tools on a Stack Viewport."
+        "name": "Calibration tools",
+        "description": "Calibrate the displayed image. Set any aspect ratio change at initialization."
+      },
+      "viewportDisplay": {
+        "name": "Compare two phases of one volume",
+        "description": "Display measurements, masks and brush previews in independent dimension groups using a local synthetic study."
+      },
+      "linkedReformats": {
+        "name": "Link reconstructed slices",
+        "description": "Scroll groups 10 and 20 together while panning and zooming each viewport independently."
+      },
+      "resetDefaultStyle": {
+        "name": "Reset style defaults",
+        "description": "Reset one tool or labelmap setting in a viewport and watch it follow later application changes."
       },
       "volumeAnnotationTools": {
-        "name": "Volume Annotation Tools ",
-        "description": "Demonstrates annotation using the Length tool in a Volume Viewport (on axial, sagittal, and oblique views)"
+        "name": "Measure Reconstructed Slices",
+        "description": "Draw lengths in axial, sagittal and oblique views."
       },
       "annotationSelectionAndLocking": {
         "name": "Annotation Selection and Locking",
@@ -272,46 +289,49 @@
         "description": "Demonstrates the usage of the magnification tool"
       },
       "advancedMagnifyTool": {
-        "name": "Advanced Magnify Tool",
-        "description": "Demonstrates the usage of the advanced magnification tool on stack and volume viewports"
+        "name": "Advanced Magnification",
+        "description": "Compare a magnified region on an acquired image and a reconstruction."
       },
       "CINETool": {
         "name": "CINE Tool",
         "description": "Demonstrates the usage of the CINE tool"
       },
       "planarFreehandROITool": {
-        "name": "Freehand ROI Tool",
-        "description": "Demonstrates drawing of both open and closed freehand ROIs (contour tool) on stack and volume viewports"
+        "name": "Freehand ROI",
+        "description": "Draw open and closed freehand regions on acquired and reconstructed images."
       },
       "SculptorTool": {
         "name": "Sculptor Tool",
         "description": "Demonstrates sculpting of freehand ROIs and FreehandContourSegmentations"
       },
       "polyDataActorManipulationTools": {
-        "name": "Manipulation Tools with Poly Data in a Volume Viewport API",
-        "description": "Demonstrates how to interact with a Volume viewport (Pan, Zoom, Rotate) by mouse events"
+        "name": "Interact with a 3D mesh",
+        "description": "Pan, zoom and rotate polygonal data with the mouse."
       },
       "volumeViewportOrientation": {
-        "name": "Volume Viewport Orientation",
-        "description": "Demonstrates you can switch between different orientation of a volume viewport"
+        "name": "Acquisition orientation",
+        "description": "Compare the original acquisition plane with anatomical orientation presets."
       },
       "referenceCursors": {
         "name": "Referencing Cursors",
         "description": "Demonstrates how to synchronize the cursor between multiple viewports"
       },
       "doubleClickWithStackAnnotationTools": {
-        "name": "Double Click With Stack Annotation Tools",
-        "description": "Demonstrates double click detection before/during/after using various annotation tools on a stack viewport."
+        "name": "Double-click with annotation tools",
+        "description": "Detect a double click before, during or after drawing an annotation."
       },
-      "colorBar": {
-        "name": "ColorBar",
-        "description": "Demonstrates how to add an interactive color bar to stack viewport"
+      "colorbar": {
+        "previousId": "colorBar",
+        "name": "Interactive color bar",
+        "description": "Drag the color bar to adjust the window level of the displayed image."
       },
-      "advancedColorBar": {
-        "name": "Advanced ColorBar",
-        "description": "Demonstrates how to add an interactive color bar to stack and volume viewports with PT/CT volumes"
+      "advancedColorbar": {
+        "previousId": "advancedColorBar",
+        "name": "PET/CT color bars",
+        "description": "Use independent color bars to adjust the PET and CT windows."
       },
-      "ultrasoundenhancedregion": {
+      "ultrasoundEnhancedRegion": {
+        "previousId": "ultrasoundenhancedregion",
         "name": "Ultrasound Enhanced Region",
         "description": "Demonstrates several tools that can be used on Ultrasound data with Sequence of Ultrasound Regions Attributes"
       },
@@ -383,49 +403,65 @@
         "name": "Labelmap Segmentation Rendering",
         "description": "Demonstrates how to add a Labelmap to the viewports for rendering"
       },
-      "labelmapSliceRendering": {
-        "name": "Labelmap Slice Rendering (useSliceRendering)",
-        "description": "Demonstrates labelmap rendering with useSliceRendering to avoid 3D texture allocation"
+      "genericLabelmapRendering": {
+        "name": "Display a Labelmap on Three Planes",
+        "description": "Draw one mask on axial, sagittal and coronal CT images."
       },
-      "labelmapSliceRenderingTools": {
-        "name": "Labelmap Slice Rendering Tools (useSliceRendering)",
-        "description": "Demonstrates sphere brush painting with useSliceRendering enabled"
+      "genericLabelmapSegmentationTools": {
+        "name": "Paint a Labelmap",
+        "description": "Edit a shared mask with brushes, scissors and erasers and scroll through the three planes."
       },
       "contourRendering": {
-        "name": "Contour Segmentation Representation",
-        "description": "Demonstrates how to use the Contour Segmentation Representation"
+        "name": "Display a Contour Segmentation",
+        "description": "Scroll through an imported CT contour and compare its selected and unselected appearance."
       },
       "surfaceRendering": {
         "name": "Surface Segmentation Representation",
         "description": "Demonstrates how to use the Surface Segmentation Representation"
       },
+      "thresholdToSurface": {
+        "name": "Threshold a mask and update its surface",
+        "description": "Compare inclusive intensity ranges. Hide the 3D surface, edit the mask, then show it again or undo."
+      },
       "labelmapSwapping": {
-        "name": "Labelmap Segmentation Swapping",
-        "description": "Demonstrate how to display segmentations on a volume viewport, and swap which segmentation is being displayed"
+        "name": "Swap labelmaps",
+        "description": "Choose which segmentation to display in the current view."
       },
       "labelmapGlobalConfiguration": {
-        "name": "Global Labelmap Segmentation Configuration",
-        "description": "Demonstrates how to set a global configuration for segmentation representations"
+        "name": "Labelmap defaults",
+        "description": "Set fill and outline defaults for selected and unselected masks."
       },
       "contourRenderingConfiguration": {
         "name": "Contour rendering configuration ",
         "description": "Demonstrates how to set a configuration (such as line thickness) for contour rendering"
       },
       "labelmapViewportSpecificConfiguration": {
-        "name": "Viewport Specific Labelmap Segmentation Configuration",
-        "description": "Demonstrate how to change the configuration of how a specific tool group displays segmentations through via segmentation representations"
+        "name": "Labelmap defaults for one viewport",
+        "description": "Hide the outlines in one viewport while another viewport keeps the shared defaults."
       },
       "labelmapSegmentSpecificConfiguration": {
-        "name": "Labelmap segment-specific Configuration",
-        "description": "Demonstrates how to change the configuration of a specific segment"
+        "name": "Style individual segments",
+        "description": "Adjust the fill opacity of each segment independently."
       },
       "labelmapSegmentationTools": {
-        "name": "Segmentation Tools (Labelmap) - Brush, Scissors",
-        "description": "Demonstrates how to use manual segmentation tools to modify the segmentation data"
+        "name": "Advanced Labelmap Editing",
+        "description": "Rotate a plane, paint a stroke, and change the slab depth and edge smoothing while inspecting the render plan."
       },
       "labelmapOverlapPlayground": {
         "name": "Labelmap Overlap Playground",
         "description": "Minimal overlap demo with brush and eraser variants, segment selection, and an Allow Overlap toggle, with or without cpu=true."
+      },
+      "stackAndVolumeLabelmap": {
+        "name": "Show a CT Mask on PET",
+        "description": "Show or hide a mask in one viewport and edit it from either compatible series."
+      },
+      "volumeAndVolumeLabelmap": {
+        "name": "Edit One Mask Across Two Series",
+        "description": "Edit the same mask from different planes in two preloaded series."
+      },
+      "stackAndStackLabelmap": {
+        "name": "Share a Frame-Based Labelmap",
+        "description": "Map CT mask frames to acquired PET images."
       },
       "labelmapOverlapPetCt": {
         "name": "Labelmap Overlap PET-CT",
@@ -456,12 +492,12 @@
         "description": "Demonstrates how to use the rectangle roi tool to perform threshold segmentation"
       },
       "stackLabelmapSegmentation": {
-        "name": "Stack Labelmap creation/edit for stack viewports",
-        "description": "Demonstrates how to create and edit a segmentation labelmap for stack viewports"
+        "name": "Edit a labelmap on a mammogram",
+        "description": "Create and edit a mask on one mammography image."
       },
       "stackViewportsWithSegmentationSync": {
-        "name": "Stack Viewports with Segmentation Sync",
-        "description": "Demonstrates how to synchronize two stack viewports with a segmentation on one of them"
+        "name": "Synchronized views with and without a mask",
+        "description": "Paint on the left and compare with the original CT on the right. Scroll either view to move both together."
       },
       "splineROITools": {
         "name": "Spline ROI Tools",
@@ -496,8 +532,8 @@
         "description": "Demonstrates how to create contour segmentations using SplineROI tool"
       },
       "splineContourSegmentationToolsAdvanced": {
-        "name": "Advanced Spline Segmentation Tools",
-        "description": "Demonstrates how to create contour segmentations using SplineROI tool on multiple viewports (stack and volume), segmentations and different styles for active and inactive states"
+        "name": "Advanced spline segmentation",
+        "description": "Draw spline contours in several views. Compare the styles of active and inactive segmentations."
       },
       "planarFreehandContourSegmentationTool": {
         "name": "Freehand Segmentation Tool",
@@ -507,7 +543,8 @@
         "name": "Livewire Segmentation Tool",
         "description": "Demonstrates how to create contour segmentations using livewireContour tool"
       },
-      "sculptorTool": {
+      "SculptorTool": {
+        "previousId": "sculptorTool",
         "name": "sculptorTool Tool",
         "description": "Demonstrates how to have similar brush tool effects on the contour"
       },
@@ -534,6 +571,10 @@
       "contourApi": {
         "name": "Contour Utility API",
         "description": "Demonstrates how to use various contour utility functions concerning simplification, smoothing, and hole removal."
+      },
+      "stackToVolumeWithSegmentations": {
+        "name": "Edit One Labelmap Across Planes",
+        "description": "Choose a circle or sphere brush independently of the displayed plane and undo strokes after switching."
       }
     },
     "advanced-gpu-segmentation": {
@@ -580,8 +621,8 @@
         "description": "Demonstrates the WorldCrosshairTool on a PET maximum intensity projection viewport: clicking the MIP snaps the reference point to the hottest voxel along the line of sight and the CT viewports jump to that anatomy."
       },
       "worldCrosshairSliceIntersectionsPetCt": {
-        "name": "World Crosshair + Slice Intersections (PET/CT, Generic Viewports)",
-        "description": "CT and PT rows of native PLANAR viewports (2D planar stack plus axial/sagittal/coronal volume slices and a 3D bone rendering); one intersection line per plane group drives CT and PT together, with both tools independently toggleable."
+        "name": "World Crosshair and Slice Intersections in PET/CT",
+        "description": "Move CT and PET views together and toggle the crosshair and intersections independently."
       },
       "sliceIntersections": {
         "name": "Slice Intersections",
@@ -599,6 +640,10 @@
         "name": "DICOM Reformats in MPR",
         "description": "Aligns MPR viewports to dicom acquisition orientations"
       },
+      "mprFromStack": {
+        "name": "Reconstruct a CT Series",
+        "description": "Compare acquired images with sagittal and coronal views. Inspect how crosshairs or a slab affect rendering."
+      },
       "overlayGrid": {
         "name": "Overlay Grid",
         "description": "Demonstrate overlay grid tool usage with three viewports one for each orientation"
@@ -611,21 +656,22 @@
         "name": "Orientation Marker",
         "description": "Demonstrate orientation marker tool for viewports orientation it has cube, axis and custom actors"
       },
-      "petCT": {
+      "petCt": {
+        "previousId": "petCT",
         "name": "PET-CT Fusion + MIPLayout",
         "description": "PT-CT fusion layout with Crosshairs, and synchronized cameras, CT W/L and PET threshold"
       },
       "sharedToolState": {
-        "name": "Shared Tool State",
-        "description": "Demonstrates that annotations are stored on frame of reference, and can therefore be shared between Stack and Volume Viewports."
+        "name": "Share Measurements Between Views",
+        "description": "Draw on a CT slice and compare independent line styles and scrolling in two views."
       },
       "stackToVolumeWithAnnotations": {
-        "name": "StackViewport to and from VolumeViewport ",
-        "description": "Demonstrates how annotations are preserved and rendered correctly even when a stack viewport is converted to a volume viewport and vice versa. This is an advanced usage for MPR"
+        "name": "Keep Measurements During Reconstruction",
+        "description": "Switch to a cached axial reconstruction and back on the same slice."
       },
       "volumeViewportSynchronization": {
-        "name": "Volume Viewport Synchronization",
-        "description": "Demonstrates how to set up synchronization between viewports for viewport-level (e.g. camera) and actor-level (e.g. VOI) properties."
+        "name": "Synchronize camera and window level",
+        "description": "Share camera changes and window levels across planar views."
       },
       "cancelAnnotationDrawing": {
         "name": "Cancel Annotation Drawing",
@@ -650,9 +696,17 @@
       "toolHistoryGrouping": {
         "name": "Tool History Grouping",
         "description": "Demonstrates how to use the tool history grouping to undo and redo batched tool actions that are related to one another"
+      },
+      "stackToVolumeFusion": {
+        "name": "Add PET and a Labelmap to CT",
+        "description": "Start with CT, add a PET overlay and paint a mask without replacing the viewport."
       }
     },
     "polymorph-segmentation": {
+      "PolySegWasmConversions": {
+        "name": "Explore all six PolySeg converters",
+        "description": "Inspect a 3D surface, a ribbon or a labelmap slice and time the conversion with ICR sample data."
+      },
       "PolySegWasmContourToStackLabelmap": {
         "name": "Convert contour segmentation to stack labelmap",
         "description": "Demonstrates how to convert a contour segmentation to a stack labelmap"
@@ -696,20 +750,24 @@
         "description": "WADO-URI (DICOM P10 via HTTP GET) with different codecs"
       },
       "htj2kStackBasic": {
-        "name": "HTJ2K Stack Basic Loading",
-        "description": "Demonstrates basic loading of HTJ2K"
+        "name": "HTJ2K image loading",
+        "description": "Click Load to display one HTJ2K DICOM image."
       },
       "htj2kVolumeBasic": {
         "name": "HTJ2K Volume Basic Loading",
         "description": "Demonstrates basic loading of HTJ2K in MPR views"
       },
       "stackProgressive": {
-        "name": "Stack Progressive Loading",
-        "description": "Stack progressive loading using HTJ2K and/or other methods."
+        "name": "Progressive image loading",
+        "description": "Load a DICOM image and see it refine as more data arrives."
       },
       "volumeProgressive": {
         "name": "Volume Progressive Loading",
         "description": "Volume progressive loading inter and intra image"
+      },
+      "gpuMemoryTest": {
+        "name": "GPU Memory Test",
+        "description": "Checks the automatic GPU memory limit and the handling of a GPU failure, step by step, with a report"
       },
       "volumeDecimatedLoading": {
         "name": "Volume Decimated Loading",

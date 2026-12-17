@@ -1,0 +1,12 @@
+{
+  "cornerstone3d-6-manual": [
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "15",
+        "rule": "segmentation.state.removeSegmentation: Handle false when a user delete is refused. For deliberate application cleanup use unload({ annotationUID }), unload({ segmentationId }) or unload({ collectionId }). Never infer cleanup from a user delete."
+      },
+      "count": 1
+    }
+  ]
+}

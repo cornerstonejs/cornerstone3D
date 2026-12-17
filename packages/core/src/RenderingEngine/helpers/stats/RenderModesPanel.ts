@@ -5,7 +5,7 @@ import { CONVERSION, PANEL_CONFIG, PANEL_CONFIGS } from './constants';
 import { PanelType } from './enums';
 
 /**
- * Text panel that displays each viewport's GenericViewport bindings from its
+ * Text panel that displays each viewport's BaseViewport bindings from its
  * internal debug map, public actor metadata, and volume {@link VoxelQualityRecord}s.
  */
 export class RenderModesPanel implements Panel {
@@ -268,7 +268,7 @@ export type RenderModePanelEntry = {
 
 export type RenderModePanelBinding = {
   actorUID?: string;
-  dataId: string;
+  displaySetId: string;
   referencedId?: string;
   renderMode: string;
   role: 'source' | 'overlay' | 'data';
@@ -349,7 +349,7 @@ function orderBindings(
       return roleDelta;
     }
 
-    return a.dataId.localeCompare(b.dataId);
+    return a.displaySetId.localeCompare(b.displaySetId);
   });
 }
 
@@ -389,10 +389,9 @@ const ROLE_STYLES: Record<
 
 /** The reasons of a render plan (`RenderPlanReason`), in a few words each. */
 const REASON_TEXT: Record<string, string> = {
-  frame: 'acquired frame',
-  slice: 'plain slice',
   slab: 'slab',
-  sliceFirstOff: 'slice first off',
+  texture2d: '2D texture requested',
+  texture3d: '3D texture requested',
   notSampled: 'not sampled on the CPU',
   floatFilter: 'no float 3D filtering',
   textureSize: '3D texture too large',
@@ -452,15 +451,15 @@ function createBindingRow(binding: RenderModePanelBinding): HTMLDivElement {
     );
   }
 
-  appendField(fields, 'data', binding.dataId, 76);
+  appendField(fields, 'data', binding.displaySetId, 76);
 
-  if (binding.actorUID && binding.actorUID !== binding.dataId) {
+  if (binding.actorUID && binding.actorUID !== binding.displaySetId) {
     appendField(fields, 'actor', binding.actorUID, 76);
   }
 
   if (
     binding.referencedId &&
-    binding.referencedId !== binding.dataId &&
+    binding.referencedId !== binding.displaySetId &&
     binding.referencedId !== binding.actorUID
   ) {
     appendField(fields, 'reference', binding.referencedId, 76);

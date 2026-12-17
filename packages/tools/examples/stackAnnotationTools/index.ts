@@ -3,8 +3,8 @@ import {
   RenderingEngine,
   Enums,
   getRenderingEngine,
-  utilities,
   viewportProjection,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   initDemo,
@@ -47,8 +47,8 @@ const displaySetId = 'stackAnnotationTools:ct';
 
 // ======== Set up page ======== //
 setTitleAndDescription(
-  'Annotation Tools Stack',
-  'Annotation tools for a stack viewport'
+  'Annotation tools',
+  'Draw measurements on the acquired images and scroll to other slices.'
 );
 
 const content = document.getElementById('content');
@@ -93,7 +93,7 @@ element.addEventListener(Events.CAMERA_MODIFIED, (_) => {
   const { flipHorizontal = false, flipVertical = false } =
     viewport.getViewState();
   const { rotation = 0 } =
-    viewportProjection.getPresentation(viewport, {
+    viewportProjection.getFraming(viewport, {
       selector: { rotation: true },
     }) ?? {};
 
@@ -104,17 +104,6 @@ element.addEventListener(Events.CAMERA_MODIFIED, (_) => {
 // ============================= //
 
 const toolGroupId = 'STACK_TOOL_GROUP_ID';
-
-const cancelToolDrawing = (evt) => {
-  const { element, key } = evt.detail;
-  if (key === 'Escape') {
-    cornerstoneTools.cancelActiveManipulations(element);
-  }
-};
-
-element.addEventListener(csToolsEnums.Events.KEY_DOWN, (evt) => {
-  cancelToolDrawing(evt);
-});
 
 const toolsNames = [
   LengthTool.toolName,
@@ -199,10 +188,10 @@ addButtonToToolbar({
     const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
 
     const { rotation = 0 } =
-      viewportProjection.getPresentation(viewport, {
+      viewportProjection.getFraming(viewport, {
         selector: { rotation: true },
       }) ?? {};
-    const viewState = viewportProjection.withPresentation(viewport, {
+    const viewState = viewportProjection.withFraming(viewport, {
       rotation: rotation + 90,
     });
 
@@ -219,20 +208,12 @@ addButtonToToolbar({
  */
 async function run() {
   // Init Cornerstone and related libraries
-  const config = (window as any).IS_TILED
-    ? { core: { renderingEngineMode: 'tiled' } }
-    : {};
-  await initDemo(config);
+  await initDemo();
 
-  const defaultToolStyles =
-    cornerstoneTools.annotation.config.style.getDefaultToolStyles();
-
-  defaultToolStyles.global.showHandlesAlways = true;
-  defaultToolStyles.global.showGrabCursor = true;
-
-  cornerstoneTools.annotation.config.style.setDefaultToolStyles(
-    defaultToolStyles
-  );
+  cornerstoneTools.annotation.setDefaultStyle({
+    showHandlesAlways: true,
+    showGrabCursor: true,
+  });
 
   // Add tools to Cornerstone3D
   cornerstoneTools.addTool(LengthTool);
@@ -329,13 +310,14 @@ async function run() {
   const stack = [imageIds[0]];
 
   // Set the stack on the viewport
-  utilities.genericViewportDisplaySetMetadataProvider.add(displaySetId, {
-    kind: 'planar',
+  displaySetRegistry.add(displaySetId, {
     imageIds: stack,
-    initialImageIdIndex: 0,
   });
 
-  await viewport.setDisplaySets({ displaySetId });
+  await viewport.setDisplaySets({
+    displaySetId,
+    options: { initialImageIdIndex: 0 },
+  });
 
   // Render the image
   viewport.render();

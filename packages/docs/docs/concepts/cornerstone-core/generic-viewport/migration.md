@@ -1,7 +1,7 @@
 ---
 id: migration
 title: Migration
-summary: Before and after examples for moving stack, volume, overlay, segmentation, and camera-style code to Generic Viewport APIs
+summary: Before and after examples for moving stack, volume, overlay, segmentation, and camera-style code to the viewport APIs
 ---
 
 # Migration
@@ -12,12 +12,11 @@ This page shows the move from the legacy viewport API of 5.x, which 6.0 removed.
 
 :::
 
-This migration guide is local to the Generic Viewport architecture. It is not a
+This migration guide is local to the viewport architecture. It is not a
 general Cornerstone migration guide.
 
 The goal is to move application code from viewport-class-specific behavior to
-logical data ids, inferred render paths, bindings, view state, and data
-presentation.
+logical data ids, inferred render paths, bindings, view state, and the appearance of each display set.
 
 If you need to add custom viewport types from extensions, use `Enums.ViewportTypes`
 (register with `registerViewportType`, then `Enums.ViewportTypes.<NAME>`) as
@@ -78,18 +77,16 @@ Now:
 ```ts
 const displaySetId = 'ct-stack';
 
-utilities.genericViewportDisplaySetMetadataProvider.add(displaySetId, {
-  kind: 'planar',
+displaySetRegistry.add(displaySetId, {
   imageIds,
-  initialImageIdIndex: 0,
 });
 
 await viewport.setDisplaySets({
   displaySetId,
-});
-
-viewport.setDisplaySetPresentation(displaySetId, {
-  voiRange: { lower: -1500, upper: 2500 },
+  options: {
+    initialImageIdIndex: 0,
+    appearance: { voiRange: { lower: -1500, upper: 2500 } },
+  },
 });
 viewport.render();
 ```
@@ -114,10 +111,8 @@ Now:
 ```ts
 const displaySetId = 'ct-volume';
 
-utilities.genericViewportDisplaySetMetadataProvider.add(displaySetId, {
-  kind: 'planar',
+displaySetRegistry.add(displaySetId, {
   imageIds,
-  initialImageIdIndex: Math.floor(imageIds.length / 2),
   volumeId,
 });
 
@@ -128,7 +123,7 @@ await viewport.setDisplaySets({
   },
 });
 
-viewport.setDisplaySetPresentation(displaySetId, {
+viewport.setDisplaySetAppearance(displaySetId, {
   voiRange,
   colormap,
 });
@@ -160,14 +155,14 @@ Now, source and overlay are explicit data bindings:
 ```ts
 await viewport.setDisplaySets(
   {
-    displaySetId: ctDataId,
+    displaySetId: ctDisplaySetId,
     options: {
       orientation: Enums.OrientationAxis.SAGITTAL,
       role: 'source',
     },
   },
   {
-    displaySetId: ptDataId,
+    displaySetId: ptDisplaySetId,
     options: {
       orientation: Enums.OrientationAxis.SAGITTAL,
       role: 'overlay',
@@ -175,11 +170,11 @@ await viewport.setDisplaySets(
   }
 );
 
-viewport.setDisplaySetPresentation(ptDataId, {
+viewport.setDisplaySetAppearance(ptDisplaySetId, {
   colormap: {
     name: 'hsv',
-    opacity: 0.4,
   },
+  opacity: 0.4,
 });
 ```
 
@@ -191,22 +186,16 @@ Before:
 viewport.addImages([{ imageId }]);
 ```
 
-Now, prefer registering overlay data and using data presentation:
+Now, prefer registering overlay data and setting the appearance of each display set:
 
 ```ts
-utilities.genericViewportDisplaySetMetadataProvider.add(overlayDataId, {
-  kind: 'planar',
+displaySetRegistry.add(overlayDisplaySetId, {
   imageIds: [imageId],
-  initialImageIdIndex: 0,
 });
 
-await viewport.addDisplaySet(overlayDataId, {
+await viewport.addDisplaySet(overlayDisplaySetId, {
   role: 'overlay',
-});
-
-viewport.setDisplaySetPresentation(overlayDataId, {
-  opacity: 0.5,
-  visible: true,
+  appearance: { opacity: 0.5, visible: true },
 });
 ```
 
@@ -228,7 +217,7 @@ viewport.setProperties({
 Now:
 
 ```ts
-viewport.setDisplaySetPresentation(displaySetId, {
+viewport.setDisplaySetAppearance(displaySetId, {
   voiRange,
   colormap,
   invert: true,
@@ -236,7 +225,7 @@ viewport.setDisplaySetPresentation(displaySetId, {
 });
 ```
 
-This makes presentation explicitly per display set binding, which matters when
+This makes the appearance explicitly per display set binding, which matters when
 the viewport has both source and overlay display sets.
 
 ## Pan, Zoom, Rotation, And Flips
@@ -262,7 +251,7 @@ viewport.updateViewState(({ rotation = 0 }) => ({
   rotation: rotation + 30,
 }));
 
-const nextViewState = viewportProjection.withPresentation(viewport, {
+const nextViewState = viewportProjection.withFraming(viewport, {
   rotation: 90,
 });
 
@@ -275,9 +264,9 @@ viewport.render();
 ```
 
 The legacy adapters of 5.x ran camera-style calls on these viewports. 6.0
-removed them: code uses view state and viewport projection APIs, and a viewport
-has no `getViewPresentation()`, `setViewPresentation()`, `getCamera()` or
-`setCamera()`.
+removed them: code uses view state and viewport projection APIs, a viewport has
+no `getCamera()` or `setCamera()`, and `getViewPresentation()` and
+`setViewPresentation()` are `getViewFraming()` and `setViewFraming()`.
 
 Before:
 
@@ -293,14 +282,11 @@ viewport.setViewPresentation({
 Now:
 
 ```ts
-const presentation = viewportProjection.getPresentation(viewport);
-const nextViewState = viewportProjection.withPresentation(viewport, {
-  zoom: (presentation?.zoom ?? 1) * 2,
-});
+const framing = viewport.getViewFraming();
 
-if (nextViewState) {
-  viewport.setViewState(nextViewState);
-}
+viewport.setViewFraming({
+  zoom: (framing?.zoom ?? 1) * 2,
+});
 ```
 
 Before:
@@ -312,7 +298,7 @@ viewport.setCamera({
 });
 ```
 
-Now, use a view reference for spatial navigation or a presentation patch for
+Now, use a view reference for spatial navigation or a framing patch for
 display navigation:
 
 ```ts
@@ -321,7 +307,7 @@ targetViewport.render();
 ```
 
 ```ts
-const nextViewState = viewportProjection.withPresentation(viewport, {
+const nextViewState = viewportProjection.withFraming(viewport, {
   zoom: 1.5,
 });
 
@@ -372,38 +358,26 @@ targetViewport.render();
 
 ## Segmentations
 
-Before, volume labelmaps commonly rendered as volume actors. That was useful for
-some workflows, but it could allocate full 3D labelmap textures even for a
-single-slice planar workflow.
+In 5.x, applications attached representations to viewports explicitly.
+In 6.0, add the data once with `segmentation.addSegmentations`. Each
+eligible pane displays it according to scope. To change one pane, get
+the object's display for that viewport.
 
 ```ts
-await segmentation.addSegmentationRepresentations(viewportId, [
-  {
-    segmentationId,
-    type: SegmentationRepresentations.Labelmap,
-  },
-]);
+import { context, segmentation } from '@cornerstonejs/tools';
+
+const mask = segmentation.get(segmentationId);
+if (!mask) throw new Error('Unknown segmentation');
+const local = mask.display.forViewport(viewport);
+local.setRepresentation('Labelmap');
+local.setStyle({ fillAlpha: 0.3 }, 'Labelmap');
+context.forViewport(viewport).configure({ activeSegmentationId: segmentationId });
 ```
 
-Now, for compatible planar volume-slice workflows, enable slice rendering:
-
-```ts
-await segmentation.addLabelmapRepresentationToViewportMap({
-  [viewportId]: [
-    {
-      segmentationId,
-      type: SegmentationRepresentations.Labelmap,
-      config: {
-        useSliceRendering: true,
-      },
-    },
-  ],
-});
-```
-
-With `useSliceRendering`, the labelmap representation is projected through the
-image/slice overlay path. It follows the source view state as an overlay
-binding, instead of requiring a separate volume-rendering overlay path.
+Remove any `useSliceRendering` setting. Cornerstone chooses the overlay
+rendering path. Hide with `local.setVisible(false)` and return to the
+shared eye with `local.resetVisibility()`. To remove an item from a
+presentation, use [scope exclusions](../../../migration-guides/6x/6-display-layer.md).
 
 ## Recommended Migration Order
 
@@ -413,8 +387,8 @@ binding, instead of requiring a separate volume-rendering overlay path.
 3. Replace `setStack()` and `setVolumes()` with `setDisplaySets()` or
    `addDisplaySet()`.
 4. Move VOI, colormap, opacity, blend mode, and visibility to
-   `setDisplaySetPresentation(displaySetId, ...)`.
+   `setDisplaySetAppearance(displaySetId, ...)`.
 5. Replace clean-code camera patches with view state, viewport projection, pan,
    zoom, and view reference APIs.
-6. Enable `useSliceRendering` for labelmap segmentation overlays that should
-   render through the slice path.
+6. Add the segmentation once. Set the active segmentation in each pane
+   where you want to edit it.

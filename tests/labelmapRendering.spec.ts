@@ -6,7 +6,10 @@ import {
 } from './utils/index';
 
 test.beforeEach(async ({ page }) => {
-  await visitExample(page, 'labelmapRendering', 0, false, false);
+  await visitExample(page, 'labelmapRendering', {
+    waitForNetwork: false,
+    waitForDom: false,
+  });
 });
 
 test.describe('Labelmap Rendering', async () => {

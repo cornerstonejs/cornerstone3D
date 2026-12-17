@@ -1,32 +1,20 @@
 import type { Types } from '@cornerstonejs/core';
-import { getEnabledElement, utilities as csUtils } from '@cornerstonejs/core';
+import { utilities as csUtils } from '@cornerstonejs/core';
 import type { ContourSegmentationAnnotation } from '../../types/ContourSegmentationAnnotation';
 import { ContourWindingDirection } from '../../types/ContourAnnotation';
 import * as math from '../math';
 import updateContourPolyline from '../contours/updateContourPolyline';
-import {
-  addAnnotation,
-  removeAnnotation,
-  getChildAnnotations,
-  addChildAnnotation,
-} from '../../stateManagement/annotation/annotationState';
-import { addContourSegmentationAnnotation } from './addContourSegmentationAnnotation';
-import { removeContourSegmentationAnnotation } from './removeContourSegmentationAnnotation';
-import { triggerAnnotationModified } from '../../stateManagement/annotation/helpers/state';
-import triggerAnnotationRenderForViewportIds from '../triggerAnnotationRenderForViewportIds';
-import { getViewportIdsWithToolToRender } from '../viewportFilters';
+import { holeFromAnnotation, validRegion } from '../contours/region';
+import { editableContours } from './editableContours';
+import { replaceContours } from './replaceContours';
+import triggerAnnotationRender from '../triggerAnnotationRender';
+import { getViewportsWithToolToRender } from '../viewportFilters';
 import { hasToolByName } from '../../store/addTool';
 import {
   applyBoolean,
   BooleanOp,
   type PolygonWithHoles,
 } from './clipperBooleanOps';
-import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
-
-const cs3dLogger = cornerstoneUtilities.logger.toolsLog.getLogger(
-  'utilities.contourSegmentation.sharedOperations'
-);
-
 const TOLERANCE = 1e-10; // Very small tolerance for floating point comparison
 
 /**
@@ -115,63 +103,44 @@ export function checkIntersection(
   return { hasIntersection, isContourHole, isTargetInsideSource };
 }
 
-/**
- * Retrieves data for all holes (child annotations) of a given contour segmentation.
- */
 export function getContourHolesData(
   viewport: Types.IViewport,
   annotation: ContourSegmentationAnnotation
-): Array<{
-  annotation: ContourSegmentationAnnotation;
-  polyline: Types.Point2[];
-}> {
-  return getChildAnnotations(annotation).map((holeAnnotation) => {
-    const contourHoleAnnotation =
-      holeAnnotation as ContourSegmentationAnnotation;
-    const polyline = convertContourPolylineToCanvasSpace(
-      contourHoleAnnotation.data.contour.polyline,
-      viewport
-    );
-    return { annotation: contourHoleAnnotation, polyline };
-  });
+) {
+  return (annotation.data.contour.holes ?? []).map(({ holeId, polyline }) => ({
+    holeId,
+    polyline: convertContourPolylineToCanvasSpace(polyline, viewport),
+  }));
 }
 
-/**
- * Configures `holeAnnotation` to act as a hole within `targetAnnotation`.
- */
+/** Consume an explicitly selected outline. The new boundary belongs to
+ * the target. A cut with islands requires a full Boolean subtraction. */
 export function createPolylineHole(
   viewport: Types.IViewport,
-  targetAnnotation: ContourSegmentationAnnotation,
-  holeAnnotation: ContourSegmentationAnnotation
+  target: ContourSegmentationAnnotation,
+  source: ContourSegmentationAnnotation
 ): void {
-  // Add holeAnnotation as a child to targetAnnotation
-  addChildAnnotation(targetAnnotation, holeAnnotation);
-  // Remove holeAnnotation from the top-level contour segmentation list
-  removeContourSegmentationAnnotation(holeAnnotation);
-
-  const { contour: holeContour } = holeAnnotation.data;
-  const holePolylineCanvas = convertContourPolylineToCanvasSpace(
-    holeContour.polyline,
-    viewport
-  );
-
-  // Update the hole's polyline and winding direction
-  updateContourPolyline(
-    holeAnnotation,
-    {
-      points: holePolylineCanvas,
-      closed: holeContour.closed,
-      targetWindingDirection:
-        targetAnnotation.data.contour.windingDirection ===
-        ContourWindingDirection.Clockwise
-          ? ContourWindingDirection.CounterClockwise
-          : ContourWindingDirection.Clockwise,
-    },
-    viewport
-  );
-
-  const { element } = viewport;
-  updateViewportsForAnnotations(viewport, [targetAnnotation, holeAnnotation]);
+  if (
+    !editableContours(viewport, source, [target]) ||
+    !source.data.contour.closed ||
+    source.data.contour.holes?.length
+  )
+    return;
+  const hole = holeFromAnnotation(source);
+  hole.holeId = csUtils.uuidv4();
+  const current = target.data.contour;
+  const contour = { ...current, holes: [...(current.holes ?? []), hole] };
+  if (!validRegion(target, contour)) return;
+  if (
+    replaceContours(
+      target.data.segmentation,
+      [source],
+      [],
+      { viewport, recordHistory: true },
+      [{ annotation: target, contour }]
+    )
+  )
+    updateViewportsForAnnotations(viewport, [target, source]);
 }
 
 /**
@@ -187,81 +156,77 @@ export function combinePolylines(
   sourceAnnotation: ContourSegmentationAnnotation,
   sourcePolyline: Types.Point2[]
 ): void {
-  if (!hasToolByName(DEFAULT_CONTOUR_SEG_TOOL_NAME)) {
-    cs3dLogger.warn(
-      `${DEFAULT_CONTOUR_SEG_TOOL_NAME} is not registered in cornerstone. Cannot combine polylines.`
-    );
-    return;
-  }
+  mergeIntersections(viewport, sourceAnnotation, sourcePolyline, [
+    { targetAnnotation, targetPolyline },
+  ]);
+}
 
-  const sourceStartPoint = sourcePolyline[0];
-  const mergePolylines = math.polyline.containsPoint(
-    targetPolyline,
-    sourceStartPoint
-  );
-
-  const contourHolesData = getContourHolesData(viewport, targetAnnotation);
-  const subjects: PolygonWithHoles[] = [
-    {
-      outer: targetPolyline,
-      holes: contourHolesData.length
-        ? contourHolesData.map((h) => h.polyline)
-        : undefined,
-    },
-  ];
-  const clips: PolygonWithHoles[] = [{ outer: sourcePolyline }];
-
-  const resultPolygons = applyBoolean(
-    subjects,
-    clips,
-    mergePolylines ? BooleanOp.Union : BooleanOp.Difference
-  );
-
-  const { element } = viewport;
-
-  // Replace source, target, and all of target's hole annotations with the
-  // freshly computed geometry — hole annotations may differ if source intersected them.
-  const annotationsToRemove: ContourSegmentationAnnotation[] = [
-    sourceAnnotation,
-    targetAnnotation,
-    ...contourHolesData.map((h) => h.annotation),
-  ];
-  annotationsToRemove.forEach((annotation) => {
-    removeAnnotation(annotation.annotationUID);
-    removeContourSegmentationAnnotation(annotation);
-  });
-
-  resultPolygons.forEach((polygon) => {
-    if (polygon.outer.length < 3) {
-      return;
-    }
+/** @internal Common commit for the single-ring and multi-ring entry points. */
+export function annotationsFromPolygons(
+  viewport: Types.IViewport,
+  template: ContourSegmentationAnnotation,
+  polygons: PolygonWithHoles[]
+) {
+  const added: ContourSegmentationAnnotation[] = [];
+  for (const polygon of polygons) {
+    if (polygon.outer.length < 3) continue;
     const parent = createNewAnnotationFromPolyline(
       viewport,
-      targetAnnotation,
-      polygon.outer,
-      ContourWindingDirection.Clockwise
+      template,
+      polygon.outer
     );
-    addAnnotation(parent, element);
-    addContourSegmentationAnnotation(parent);
-    triggerAnnotationModified(parent, element);
+    const holes = polygon.holes?.filter((h) => h.length >= 3);
+    if (holes?.length)
+      parent.data.contour.holes = holes.map((points) => ({
+        polyline: convertContourPolylineToWorld(points, viewport),
+      }));
+    added.push(parent);
+  }
+  return added;
+}
 
-    polygon.holes?.forEach((holePolyline) => {
-      if (holePolyline.length < 3) {
-        return;
-      }
-      const hole = createNewAnnotationFromPolyline(
-        viewport,
-        targetAnnotation,
-        holePolyline,
-        ContourWindingDirection.CounterClockwise
-      );
-      addAnnotation(hole, element);
-      addChildAnnotation(parent, hole);
-      triggerAnnotationModified(hole, element);
-    });
-  });
-
-  updateViewportsForAnnotations(viewport, [targetAnnotation, sourceAnnotation]);
+export function mergeIntersections(
+  viewport: Types.IViewport,
+  source: ContourSegmentationAnnotation,
+  sourcePolyline: Types.Point2[],
+  intersections: {
+    targetAnnotation: ContourSegmentationAnnotation;
+    targetPolyline: Types.Point2[];
+  }[]
+): void {
+  const targets = intersections.map((item) => item.targetAnnotation);
+  if (
+    !hasToolByName(DEFAULT_CONTOUR_SEG_TOOL_NAME) ||
+    !editableContours(viewport, source, targets)
+  )
+    return;
+  const subjects: PolygonWithHoles[] = intersections.map(
+    ({ targetAnnotation, targetPolyline }) => ({
+      outer: targetPolyline,
+      holes: getContourHolesData(viewport, targetAnnotation).map(
+        (h) => h.polyline
+      ),
+    })
+  );
+  const merge = subjects.some(({ outer }) =>
+    math.polyline.containsPoint(outer, sourcePolyline[0])
+  );
+  const polygons = applyBoolean(
+    subjects,
+    [
+      {
+        outer: sourcePolyline,
+        holes: getContourHolesData(viewport, source).map((h) => h.polyline),
+      },
+    ],
+    merge ? BooleanOp.Union : BooleanOp.Difference
+  );
+  const template = targets[0];
+  const added = annotationsFromPolygons(viewport, template, polygons);
+  const removed = [source, ...targets];
+  const target = template.data.segmentation;
+  if (!replaceContours(target, removed, added, {})) return;
+  updateViewportsForAnnotations(viewport, removed);
 }
 
 /**
@@ -288,7 +253,7 @@ export function createNewAnnotationFromPolyline(
       cachedStats: {},
       handles: {
         points: [startPointWorld, endPointWorld],
-        textBox: templateAnnotation.data.handles.textBox
+        textBox: templateAnnotation.data.handles?.textBox
           ? { ...templateAnnotation.data.handles.textBox }
           : undefined,
       },
@@ -296,7 +261,6 @@ export function createNewAnnotationFromPolyline(
         polyline: [],
         closed: true,
       },
-      spline: templateAnnotation.data.spline,
       segmentation: {
         ...templateAnnotation.data.segmentation,
       },
@@ -339,11 +303,8 @@ export function updateViewportsForAnnotations(
 
   for (const toolName of updatedToolNames.values()) {
     if (hasToolByName(toolName)) {
-      const viewportIdsToRender = getViewportIdsWithToolToRender(
-        element,
-        toolName
-      );
-      triggerAnnotationRenderForViewportIds(viewportIdsToRender);
+      const viewportsToRender = getViewportsWithToolToRender(element, toolName);
+      triggerAnnotationRender(viewportsToRender);
     }
   }
 }

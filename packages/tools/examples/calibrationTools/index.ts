@@ -3,8 +3,8 @@ import {
   RenderingEngine,
   Enums,
   getRenderingEngine,
-  utilities as csUtilities,
   viewportProjection,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   initDemo,
@@ -53,8 +53,8 @@ const displaySetId = 'calibrationTools:stack';
 
 // ======== Set up page ======== //
 setTitleAndDescription(
-  'Calibration Tools Stack',
-  'Calibration tools for a stack viewport (aspect ratio changes only supported initially)'
+  'Calibration tools',
+  'Calibrate the displayed image. Set any aspect ratio change at initialization.'
 );
 
 const content = document.getElementById('content');
@@ -99,7 +99,7 @@ element.addEventListener(Events.CAMERA_MODIFIED, (_) => {
   const { flipHorizontal = false, flipVertical = false } =
     viewport.getViewState();
   const { rotation = 0 } =
-    viewportProjection.getPresentation(viewport, {
+    viewportProjection.getFraming(viewport, {
       selector: { rotation: true },
     }) ?? {};
 
@@ -148,7 +148,7 @@ addDropdownToToolbar({
   },
 });
 
-const calibrationFunctions: Record<string, unknown> = {};
+const calibrationFunctions: Record<string, () => void> = {};
 const originalSpacing = 0.976562;
 
 const calibrations = [
@@ -266,7 +266,7 @@ addButtonToToolbar({
 
     const rotation = Math.random() * 360;
 
-    const viewState = viewportProjection.withPresentation(viewport, {
+    const viewState = viewportProjection.withFraming(viewport, {
       rotation,
     });
 
@@ -287,7 +287,7 @@ addButtonToToolbar({
     // Get the stack viewport
     const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
 
-    const viewState = viewportProjection.withPresentation(viewport, {
+    const viewState = viewportProjection.withFraming(viewport, {
       rotation: 0,
     });
 
@@ -309,10 +309,10 @@ addButtonToToolbar({
     const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
 
     const { rotation = 0 } =
-      viewportProjection.getPresentation(viewport, {
+      viewportProjection.getFraming(viewport, {
         selector: { rotation: true },
       }) ?? {};
-    const viewState = viewportProjection.withPresentation(viewport, {
+    const viewState = viewportProjection.withFraming(viewport, {
       rotation: rotation + 30,
     });
 
@@ -447,8 +447,7 @@ async function run() {
   const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
 
   // Define a stack containing a single image
-  csUtilities.genericViewportDisplaySetMetadataProvider.add(displaySetId, {
-    kind: 'planar',
+  displaySetRegistry.add(displaySetId, {
     imageIds: [imageIds[0]],
   });
 

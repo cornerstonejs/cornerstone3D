@@ -37,13 +37,22 @@ async function settle() {
   await frames();
 }
 
-/** The details of the VOI_MODIFIED events of a viewport from now on. */
+/**
+ * The details of the DISPLAY_SET_APPEARANCE_CHANGED events of a viewport from
+ * now on.
+ */
 function recordVOIEvents(viewport) {
   const details = [];
 
-  viewport.element.addEventListener(Events.VOI_MODIFIED, (evt) => {
-    details.push({ range: evt.detail.range, volumeId: evt.detail.volumeId });
-  });
+  viewport.element.addEventListener(
+    Events.DISPLAY_SET_APPEARANCE_CHANGED,
+    (evt) => {
+      details.push({
+        range: evt.detail.effective.voiRange,
+        volumeId: evt.detail.volumeId,
+      });
+    }
+  );
 
   return details;
 }
@@ -60,9 +69,10 @@ function addLabelmapAndWaitForRender(viewport) {
     );
   });
 
-  segmentation.addLabelmapRepresentationToViewportMap({
-    [viewport.id]: [{ segmentationId }],
-  });
+  csTools3d.segmentation
+    .get(segmentationId)
+    .display.forViewport(viewport)
+    .setVisible(true);
 
   return rendered;
 }
@@ -113,7 +123,7 @@ function addStackSegmentation(imageIds, filled) {
   ]);
 }
 
-describe('VOI_MODIFIED of a direct next planar viewport with a labelmap -- ', () => {
+describe('DISPLAY_SET_APPEARANCE_CHANGED of a direct next planar viewport with a labelmap -- ', () => {
   let renderingEngine;
 
   beforeEach(function () {
@@ -156,7 +166,7 @@ describe('VOI_MODIFIED of a direct next planar viewport with a labelmap -- ', ()
         expect(viewport.getDisplaySets().length).toBeGreaterThan(1);
         expect(details).toEqual([]);
 
-        viewport.setDisplaySetPresentation(viewport.getSourceDataId(), {
+        viewport.setDisplaySetAppearance(viewport.getSourceDisplaySetId(), {
           voiRange: { ...SOURCE_RANGE },
         });
         await settle();
@@ -205,7 +215,7 @@ describe('VOI_MODIFIED of a direct next planar viewport with a labelmap -- ', ()
       expect(viewport.getDisplaySets().length).toBeGreaterThan(1);
       expect(details).toEqual([]);
 
-      viewport.setDisplaySetPresentation(viewport.getSourceDataId(), {
+      viewport.setDisplaySetAppearance(viewport.getSourceDisplaySetId(), {
         voiRange: { ...SOURCE_RANGE },
       });
       await settle();

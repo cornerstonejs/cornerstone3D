@@ -3,7 +3,7 @@ import {
   Enums,
   getRenderingEngine,
   RenderingEngine,
-  utilities,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   initDemo,
@@ -151,16 +151,17 @@ async function run() {
     const stack = [imageIds[imageIndex]];
 
     // Set the stack on the viewport
-    utilities.genericViewportDisplaySetMetadataProvider.add(displaySetId, {
-      kind: 'planar',
+    displaySetRegistry.add(displaySetId, {
       imageIds: stack,
-      initialImageIdIndex: 0,
     });
 
-    await viewport.setDisplaySets({ displaySetId });
+    await viewport.setDisplaySets({
+      displaySetId,
+      options: { initialImageIdIndex: 0 },
+    });
 
     // Set the VOI of the stack
-    viewport.setDisplaySetPresentation(displaySetId, { voiRange: ctVoiRange });
+    viewport.setDisplaySetAppearance(displaySetId, { voiRange: ctVoiRange });
   }
 
   // Render all viewports

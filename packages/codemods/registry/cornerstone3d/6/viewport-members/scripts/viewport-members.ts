@@ -10,14 +10,17 @@ import {
   coreImportOf,
   coreReExports,
   enclosingFunction,
+  indentOf,
   isBoundTo,
   isCoreExport,
   isMountedBefore,
   isRenderingEngine,
-  isRepeatable,
+  keptValue,
   viewportEvidence,
+  memberRule,
   methodCall,
   objectEntries,
+  removeProperty,
   site,
   stableBinding,
   unwrap,
@@ -35,15 +38,28 @@ const review = new HeldMetric(useMetricAtom('cornerstone3d-6-review'));
 const RENAMED_METHODS: Record<string, string> = {
   resetCameraForResize: 'resetViewStateForResize',
   getTargetImageIdIndex: 'getCurrentImageIdIndex',
+  getViewPresentation: 'getViewFraming',
+  setViewPresentation: 'setViewFraming',
 };
 
-/** The members whose call becomes a fixed read of `getActors()`. */
+/** The review note of a renamed member whose 6.0 call answers differently. */
+const RENAMED_METHOD_REVIEWS: Record<string, string> = {
+  getViewPresentation:
+    'getViewFraming: zoom and pan are against the fit, the framing has no slab thickness and no window (read them with getDisplaySetAppearance) and no aspect ratio (the stretch is its scale), and it is undefined while the viewport shows nothing',
+  setViewPresentation:
+    'setViewFraming: zoom and pan are against the fit, a slab thickness or a window in the framing does nothing (set them with setDisplaySetAppearance), and an aspect ratio neither (give the stretch as scale)',
+};
+
+/**
+ * The members whose call becomes a fixed read of `getActors()`, of
+ * `getVolumeIds` or of `getImageData()`.
+ */
 const ACTOR_READS: Record<string, (args: string[]) => string | undefined> = {
   getActorUIDs: (args) =>
     args.length === 0 ? 'getActors().map((entry) => entry.uid)' : undefined,
   getAllVolumeIds: (args) =>
     args.length === 0
-      ? 'getActors().map((entry) => entry.referencedId)'
+      ? 'getVolumeIds({ includeSegmentations: true })'
       : undefined,
   getActorByIndex: (args) =>
     args.length === 1 ? `getActors()[${args[0]}]` : undefined,
@@ -54,13 +70,21 @@ const ACTOR_READS: Record<string, (args: string[]) => string | undefined> = {
 };
 
 /**
- * The review note of a rewritten read of `getActors()` whose answer can hold
- * more than the legacy member gave.
+ * The review note of a rewritten read whose answer can differ from what the
+ * legacy member gave.
  */
 const ACTOR_READ_REVIEWS: Record<string, string> = {
   getAllVolumeIds:
-    'getAllVolumeIds: getActors() also lists labelmaps, surfaces and stack images, keep the ids that viewport.hasVolumeId(id) takes',
+    'getAllVolumeIds: getVolumeIds gives the source first, [] while the viewport shows a stack, and no labelmap that the tools draw as images beside a slice cut on the CPU',
 };
+
+/**
+ * The text of `isOrientationChangeable()`, word for word in the guide: a
+ * 6.0 planar viewport has no public stack or volume mode to answer it with
+ * (ticket #98).
+ */
+const ORIENTATION_CHANGEABLE =
+  'a 6.0 planar viewport turns to another plane by itself when its images form a volume, so ask viewport.canRenderOrientation(orientation) for one orientation; a 3D viewport always turns';
 
 /** The members whose call becomes a function of the core `utilities`. */
 const UTILITY_CALLS: Record<
@@ -94,8 +118,6 @@ const REPORTED_METHODS = new Set([
   'clearDefaultProperties',
   'resetToDefaultProperties',
   'getCamera',
-  'getViewPresentation',
-  'setViewPresentation',
   'getActor',
   'addActor',
   'addActors',
@@ -135,10 +157,53 @@ const REPORTED_METHODS = new Set([
   'getClippingPlanesForActor',
   'getAspectRatio',
   'setAspectRatio',
-  'setOptions',
-  'reset',
   'getSliceIndexForImage',
 ]);
+
+/**
+ * The members that a viewport of one family lost in 6.0, with what to call
+ * instead. The other families keep the name, so a site is reported only on
+ * a viewport that the file shows to be of that family.
+ */
+const FAMILY_REPORTS: Partial<Record<string, Record<string, string>>> = {
+  '3d': {
+    setOrientation:
+      'a 3D viewport has no setOrientation in 6.0: viewport.setViewState({ viewPlaneNormal, viewUp }), then viewport.resetViewState()',
+    getImageActor:
+      'a 3D viewport has no getImageActor in 6.0: viewport.getActors().find((entry) => entry.referencedId === volumeId)?.actor',
+    hasImageURI:
+      'a 3D viewport has no hasImageURI in 6.0: viewport.isReferenceViewable({ referencedImageURI }, { withNavigation: true })',
+    getCurrentImageIdIndex: 'a 3D viewport has no slices in 6.0',
+    getSliceIndex: 'a 3D viewport has no slices in 6.0',
+    getCurrentImageId: 'a 3D viewport has no slices in 6.0',
+    getNumberOfSlices: 'a 3D viewport has no slices in 6.0',
+    getRotation:
+      'a 3D viewport has no getRotation in 6.0: read the camera with viewport.getViewState()',
+    scroll: 'a 3D viewport has no slices in 6.0',
+  },
+  video: {
+    end: 'a video viewport has no end in 6.0: viewport.seek(timeSeconds), the start is 0',
+    hasImageURI:
+      'a video viewport has no hasImageURI in 6.0: viewport.isReferenceViewable({ referencedImageURI }, { withNavigation: true })',
+    getCanvas:
+      'a video viewport has no getCanvas in 6.0: viewport.canvas is its canvas, which holds no pixels of the frame, and viewport.getImageData() gives the pixels of the frame',
+  },
+  wsi: {
+    getCanvas:
+      'a whole slide viewport has no getCanvas in 6.0: viewport.canvas, the same canvas',
+  },
+  ecg: {
+    getNumberOfSlices:
+      'an ECG viewport has no getNumberOfSlices in 6.0: an ECG is one record and has no slices',
+    getCanvas:
+      'an ECG viewport has no getCanvas in 6.0: viewport.canvas, the same canvas, on which the waveform is drawn',
+  },
+};
+
+/** The member names of `FAMILY_REPORTS`. */
+const FAMILY_METHODS = new Set(
+  Object.values(FAMILY_REPORTS).flatMap((methods) => Object.keys(methods ?? {}))
+);
 
 /** The legacy properties that the transform reports on a viewport. */
 const REPORTED_PROPERTIES = new Set([
@@ -148,7 +213,6 @@ const REPORTED_PROPERTIES = new Set([
   'sWidth',
   'sHeight',
   '_actors',
-  'options',
   'suppressEvents',
   'scaling',
   'stackActorReInitialized',
@@ -172,8 +236,8 @@ const REPORTED_CORE_NAMES = new Set([
 /** The removed members of a rendering engine that the transform reports. */
 const REPORTED_ENGINE_MEMBERS = new Set(['renderFrameOfReference']);
 
-/** The keys of `setProperties` that are keys of the presentation too. */
-const PRESENTATION_KEYS = new Set([
+/** The keys of `setProperties` that are keys of the appearance too. */
+const APPEARANCE_KEYS = new Set([
   'voiRange',
   'invert',
   'colormap',
@@ -186,14 +250,11 @@ const PRESENTATION_KEYS = new Set([
   'showAmplitudeLabels',
 ]);
 
-/** The keys of `setProperties` that are keys of the presentation of a 3D viewport only. */
-const THREE_D_PRESENTATION_KEYS = new Set([
-  'preset',
-  'sampleDistanceMultiplier',
-]);
+/** The keys of `setProperties` that are keys of the appearance of a 3D viewport only. */
+const THREE_D_APPEARANCE_KEYS = new Set(['preset', 'sampleDistanceMultiplier']);
 
-/** The keys of `setProperties` that change their name in the presentation. */
-const RENAMED_PRESENTATION_KEYS: Record<string, string> = {
+/** The keys of `setProperties` that change their name in the appearance. */
+const RENAMED_APPEARANCE_KEYS: Record<string, string> = {
   VOILUTFunction: 'voiLUTFunction',
 };
 
@@ -214,6 +275,19 @@ const FLIP_KEYS = new Set(['flipHorizontal', 'flipVertical']);
 
 /** The calls that mount data on a viewport. */
 const MOUNT_CALL = /\.(setDisplaySets|setStack|setVolumes|setVideo)\(/;
+
+/** The members whose second argument was `storeAsInitialCamera` in 5.x. */
+const STORED_CAMERA_METHODS = new Set(['setZoom', 'setPan']);
+
+/** The report of a `storeAsInitialCamera` argument, word for word in the guide. */
+const STORED_CAMERA =
+  'the second argument storeAsInitialCamera is gone (6.0 reads a second argument of setZoom as the canvas point to zoom about): a next viewport has no stored initial camera, a reset goes back to the fit, so delete the argument and set the zoom or the pan again after resetViewState where the application went back to it';
+
+/** The reports of a member read without a call, by member. */
+const MEMBER_READS: Record<string, string> = {
+  getAllVolumeIds:
+    'a viewport has no getAllVolumeIds in 6.0, so a test of it is always false: test viewport.getVolumeIds, which a planar viewport has in stack mode too (it gives [] there), or utilities.viewportIsInVolumeMode(viewport)',
+};
 
 /**
  * The state of one run of the transform on a file.
@@ -261,12 +335,12 @@ function literalKeys(arg: Node | undefined): string[] | undefined {
 }
 
 /**
- * Tells whether the presentation of the source display set can be set at a
+ * Tells whether the appearance of the source display set can be set at a
  * call: the receiver is a name whose binding holds one value, a statement
  * that awaits a mount on that binding runs before the call in its function,
  * and no mount on that binding comes after the call in its function or runs
  * before it without `await`. A mount under a condition or in another
- * function proves nothing: 6.0 drops a presentation that is set before the
+ * function proves nothing: 6.0 drops an appearance that is set before the
  * first mount, where 5.x kept it.
  */
 function isMountedAt(run: Run, call: Node, receiver: Node): boolean {
@@ -313,11 +387,16 @@ function keyName(key: Node): string {
 
 /**
  * Returns the text of an object literal with the keys of its pairs renamed by
- * a map of key names. A quoted key keeps its quotes.
+ * a map of key names, and with the edits of `extra` inside it. A quoted key
+ * keeps its quotes.
  */
-function renameKeys(objectNode: Node, names: Record<string, string>): string {
+function renameKeys(
+  objectNode: Node,
+  names: Record<string, string>,
+  extra: Edit[] = []
+): string {
   const offset = objectNode.range().start.index;
-  const keys = objectNode
+  const keyEdits = objectNode
     .children()
     .filter((child) => child.kind() === 'pair')
     .map((pair) => pair.field('key'))
@@ -325,18 +404,202 @@ function renameKeys(objectNode: Node, names: Record<string, string>): string {
       (key) =>
         key && names[keyName(key)] && names[keyName(key)] !== keyName(key)
     )
-    .reverse();
+    .map((key): Edit => {
+      const quote = key.kind() === 'string' ? key.text()[0] : '';
+
+      return {
+        startPos: key.range().start.index,
+        endPos: key.range().end.index,
+        insertedText: `${quote}${names[keyName(key)]}${quote}`,
+      };
+    });
   let text = objectNode.text();
 
-  for (const key of keys) {
-    const start = key.range().start.index - offset;
-    const end = key.range().end.index - offset;
-    const quote = key.kind() === 'string' ? key.text()[0] : '';
-
-    text = `${text.slice(0, start)}${quote}${names[keyName(key)]}${quote}${text.slice(end)}`;
+  for (const edit of [...keyEdits, ...extra].sort(
+    (a, b) => b.startPos - a.startPos
+  )) {
+    text = `${text.slice(0, edit.startPos - offset)}${edit.insertedText}${text.slice(edit.endPos - offset)}`;
   }
 
   return text;
+}
+
+/** The text of a report of `colormap.opacity`, word for word in the guide. */
+const COLORMAP_OPACITY =
+  'colormap.opacity is gone: a number is the opacity of the appearance (opacity beside the colormap), a list of { value, opacity } points is colormap.opacityMapping';
+
+/** The calls that give an array. */
+const ARRAY_METHODS = new Set(['map', 'filter', 'slice', 'concat', 'flatMap']);
+
+/**
+ * The literal that an expression holds: the expression, or the value of the
+ * `const` that a name refers to, through parentheses and casts.
+ */
+function heldLiteral(
+  node: Node | null | undefined,
+  depth = 0
+): Node | undefined {
+  if (!node || depth > 2) {
+    return undefined;
+  }
+
+  const inner = unwrap(node);
+  const kind = inner.kind();
+
+  if (kind !== 'identifier' && kind !== 'shorthand_property_identifier') {
+    return inner;
+  }
+
+  const declaration = stableBinding(inner);
+  const holder = declaration?.parent();
+  const value =
+    holder?.kind() === 'variable_declarator' &&
+    holder.field('name')?.id() === declaration.id()
+      ? holder.field('value')
+      : undefined;
+
+  return value ? heldLiteral(value, depth + 1) : undefined;
+}
+
+/**
+ * What a value of `colormap.opacity` is: a number, a list of points, or
+ * unknown.
+ */
+function opacityKind(value: Node | undefined): 'number' | 'list' | undefined {
+  const literal = heldLiteral(value);
+  const kind = literal?.kind();
+
+  if (
+    kind === 'number' ||
+    (kind === 'unary_expression' && /^[-+]\s*[\d.]/.test(literal.text()))
+  ) {
+    return 'number';
+  }
+
+  if (kind === 'array') {
+    return 'list';
+  }
+
+  const callee =
+    kind === 'call_expression' ? unwrap(literal.field('function')) : undefined;
+
+  if (
+    callee?.kind() === 'member_expression' &&
+    ARRAY_METHODS.has(callee.field('property')?.text() ?? '')
+  ) {
+    return 'list';
+  }
+
+  return callee?.text() === 'Array.from' || callee?.text() === 'Array.of'
+    ? 'list'
+    : undefined;
+}
+
+/**
+ * The edits that write `colormap.opacity` of the literal of `setProperties`
+ * in the form of 6.0, where there is one opacity: a list of points becomes
+ * `colormap.opacityMapping`, a number becomes the `opacity` of the
+ * appearance beside the colormap. A reason when the value is not a number or
+ * a list that the file shows; no edits without `colormap.opacity`.
+ */
+function colormapOpacityEdits(
+  rootNode: Node,
+  objectNode: Node
+): { edits: Edit[] } | { reason: string } {
+  const colormapPair = objectNode
+    .children()
+    .find(
+      (child) =>
+        child.kind() === 'pair' && keyName(child.field('key')) === 'colormap'
+    );
+  const colormap = colormapPair?.field('value')
+    ? unwrap(colormapPair.field('value'))
+    : undefined;
+  const entry =
+    colormap?.kind() === 'object'
+      ? colormap
+          .children()
+          .find(
+            (child) =>
+              (child.kind() === 'pair' &&
+                keyName(child.field('key')) === 'opacity') ||
+              (child.kind() === 'shorthand_property_identifier' &&
+                child.text() === 'opacity')
+          )
+      : undefined;
+
+  if (!entry) {
+    return { edits: [] };
+  }
+
+  const isShorthand = entry.kind() === 'shorthand_property_identifier';
+  const value = isShorthand ? entry : entry.field('value');
+  const kind = opacityKind(value);
+
+  if (kind === 'list') {
+    if (objectEntries(colormap).keys.includes('opacityMapping')) {
+      return { reason: 'the colormap has an opacityMapping too' };
+    }
+
+    const key = isShorthand ? entry : entry.field('key');
+
+    return {
+      edits: [
+        {
+          startPos: key.range().start.index,
+          endPos: key.range().end.index,
+          insertedText: isShorthand
+            ? 'opacityMapping: opacity'
+            : 'opacityMapping',
+        },
+      ],
+    };
+  }
+
+  if (kind !== 'number') {
+    return {
+      reason: 'its value is not a number or a list that the file shows',
+    };
+  }
+
+  const opacityText = isShorthand ? 'opacity' : `opacity: ${value.text()}`;
+  const others = colormap
+    .children()
+    .filter(
+      (child) =>
+        child.isNamed() &&
+        child.kind() !== 'comment' &&
+        child.id() !== entry.id()
+    );
+
+  if (!others.length) {
+    return {
+      edits: [
+        {
+          startPos: colormapPair.range().start.index,
+          endPos: colormapPair.range().end.index,
+          insertedText: opacityText,
+        },
+      ],
+    };
+  }
+
+  const end = colormapPair.range().end.index;
+  const separator =
+    colormapPair.range().start.line > objectNode.range().start.line
+      ? `,\n${indentOf(rootNode, colormapPair)}`
+      : ', ';
+
+  return {
+    edits: [
+      removeProperty(entry),
+      {
+        startPos: end,
+        endPos: end,
+        insertedText: `${separator}${opacityText}`,
+      },
+    ],
+  };
 }
 
 /**
@@ -361,7 +624,7 @@ function rewriteSetProperties(
       .some(
         (child) =>
           child.kind() === 'shorthand_property_identifier' &&
-          RENAMED_PRESENTATION_KEYS[child.text()]
+          RENAMED_APPEARANCE_KEYS[child.text()]
       )
   ) {
     return reportSite(
@@ -372,11 +635,11 @@ function rewriteSetProperties(
   }
 
   const isThreeD = viewportFamily(object) === '3d';
-  const isPresentationKey = (key: string) =>
-    PRESENTATION_KEYS.has(key) ||
-    Boolean(RENAMED_PRESENTATION_KEYS[key]) ||
-    (isThreeD && THREE_D_PRESENTATION_KEYS.has(key));
-  const isPresentation = keys.every(isPresentationKey);
+  const isAppearanceKey = (key: string) =>
+    APPEARANCE_KEYS.has(key) ||
+    Boolean(RENAMED_APPEARANCE_KEYS[key]) ||
+    (isThreeD && THREE_D_APPEARANCE_KEYS.has(key));
+  const isAppearance = keys.every(isAppearanceKey);
   const isEcgView =
     keys.length > 0 &&
     keys.every((key) => ECG_VIEW_KEYS[key]) &&
@@ -388,13 +651,13 @@ function rewriteSetProperties(
           child.text() === 'layoutType'
       );
 
-  if (!isPresentation && !isEcgView) {
-    const key = keys.find((name) => !isPresentationKey(name));
+  if (!isAppearance && !isEcgView) {
+    const key = keys.find((name) => !isAppearanceKey(name));
 
     return reportSite(run, `setProperties: the key ${key}`, call);
   }
 
-  if (isPresentation && !isMountedAt(run, call, object)) {
+  if (isAppearance && !isMountedAt(run, call, object)) {
     return reportSite(
       run,
       'setProperties: the viewport may not show its data yet',
@@ -402,13 +665,141 @@ function rewriteSetProperties(
     );
   }
 
-  const method = isEcgView ? 'setViewState' : 'setDisplaySetPresentation';
-  const names = isEcgView ? ECG_VIEW_KEYS : RENAMED_PRESENTATION_KEYS;
+  const colormap = isAppearance
+    ? colormapOpacityEdits(run.rootNode, args[0])
+    : { edits: [] };
+
+  if ('reason' in colormap) {
+    return reportSite(
+      run,
+      `setProperties: colormap.opacity: ${colormap.reason}, ${COLORMAP_OPACITY}`,
+      call
+    );
+  }
+
+  const method = isEcgView ? 'setViewState' : 'setDisplaySetAppearance';
+  const names = isEcgView ? ECG_VIEW_KEYS : RENAMED_APPEARANCE_KEYS;
 
   return run.edits.add(
     property.replace(method),
-    args[0].replace(renameKeys(args[0], names))
+    args[0].replace(renameKeys(args[0], names, colormap.edits))
   );
+}
+
+/**
+ * Tells whether the value of a call is read for its flip only: a pattern
+ * that takes nothing but `flipHorizontal` and `flipVertical`
+ * (`const { flipHorizontal } = viewport.getCamera()`), or one of the two
+ * read from it (`viewport.getCamera().flipVertical`). The view state of a
+ * planar viewport holds both.
+ */
+function readsOnlyFlip(call: Node): boolean {
+  const value = keptValue(call);
+  const parent = value.parent();
+
+  if (parent?.kind() === 'member_expression') {
+    return FLIP_KEYS.has(parent.field('property')?.text() ?? '');
+  }
+
+  const pattern =
+    parent?.kind() === 'variable_declarator' &&
+    parent.field('value')?.id() === value.id()
+      ? parent.field('name')
+      : undefined;
+
+  if (pattern?.kind() !== 'object_pattern') {
+    return false;
+  }
+
+  const entries = pattern.children().filter((child) => child.isNamed());
+
+  return (
+    entries.length > 0 &&
+    entries.every((entry) => {
+      const key =
+        entry.kind() === 'shorthand_property_identifier_pattern'
+          ? entry
+          : entry.kind() === 'pair_pattern'
+            ? entry.field('key')
+            : undefined;
+
+      return FLIP_KEYS.has(key?.text() ?? '');
+    })
+  );
+}
+
+/**
+ * Rewrites or reports the 5.x `storeAsInitialCamera` argument of `setZoom`
+ * and `setPan` (`STORED_CAMERA`): a literal `false` goes, on a viewport that
+ * the file shows; a literal `true`, a `false` on a receiver that only its
+ * name shows, and any second argument of `setPan`, which takes one argument
+ * in 6.0, are reported. Another second argument of `setZoom` is the canvas
+ * point of 6.0 and stays.
+ */
+function rewriteStoredCamera(
+  run: Run,
+  call: Node,
+  method: string,
+  args: Node[],
+  evidence: string
+): void {
+  const stored = args[1] ? unwrap(args[1]) : undefined;
+  const literal =
+    stored && ['true', 'false'].includes(stored.kind())
+      ? stored.kind()
+      : undefined;
+
+  if (args.length !== 2 || (!literal && method !== 'setPan')) {
+    return;
+  }
+
+  if (literal === 'false' && evidence === 'core') {
+    run.edits.add({
+      startPos: args[0].range().end.index,
+      endPos: args[1].range().end.index,
+      insertedText: '',
+    });
+
+    return;
+  }
+
+  reportSite(run, `${method}: ${STORED_CAMERA}`, call);
+}
+
+/**
+ * Reports a read without a call of a legacy member on a viewport, as the
+ * test `if (!viewport.getAllVolumeIds)`: 6.0 has no such member, so the read
+ * gives undefined. A member that keeps its name on another family, and the
+ * function of a call, which `rewriteCall` takes, are left.
+ */
+function reportMemberReads(run: Run, names: string[]): void {
+  for (const member of run.rootNode.findAll({
+    rule: {
+      kind: 'member_expression',
+      has: { field: 'property', regex: `^(${names.join('|')})$` },
+    },
+  })) {
+    const parent = member.parent();
+    const object = member.field('object');
+    const name = member.field('property')?.text() ?? '';
+
+    if (
+      (parent?.kind() === 'call_expression' &&
+        parent.field('function')?.id() === member.id()) ||
+      !object ||
+      !viewportEvidence(object)
+    ) {
+      continue;
+    }
+
+    reportSite(
+      run,
+      MEMBER_READS[name]
+        ? `${name} read: ${MEMBER_READS[name]}`
+        : `${memberRule(name, object)} read`,
+      member
+    );
+  }
 }
 
 /**
@@ -425,8 +816,25 @@ function rewriteCall(run: Run, call: Node): void {
 
   const { object, property, method, args } = parts;
 
+  if (STORED_CAMERA_METHODS.has(method)) {
+    rewriteStoredCamera(run, call, method, args, evidence);
+
+    return;
+  }
+
+  if (FAMILY_METHODS.has(method)) {
+    const family = evidence === 'core' ? viewportFamily(object) : undefined;
+    const text = family ? FAMILY_REPORTS[family]?.[method] : undefined;
+
+    if (text) {
+      reportSite(run, `${method}: ${text}`, call);
+    }
+
+    return;
+  }
+
   if (evidence === 'name') {
-    reportSite(run, method, call);
+    reportSite(run, memberRule(method, object), call);
 
     return;
   }
@@ -434,6 +842,10 @@ function rewriteCall(run: Run, call: Node): void {
 
   if (RENAMED_METHODS[method]) {
     run.edits.add(property.replace(RENAMED_METHODS[method]));
+
+    if (RENAMED_METHOD_REVIEWS[method]) {
+      review.increment(site(run.root, RENAMED_METHOD_REVIEWS[method], call));
+    }
 
     return;
   }
@@ -490,6 +902,19 @@ function rewriteCall(run: Run, call: Node): void {
 
       return;
 
+    case 'getCamera':
+      if (
+        !args.length &&
+        readsOnlyFlip(call) &&
+        viewportFamily(object) === 'planar'
+      ) {
+        run.edits.add(property.replace('getViewState'));
+      } else {
+        reportSite(run, method, call);
+      }
+
+      return;
+
     case 'setCamera': {
       const keys = literalKeys(args[0]);
 
@@ -507,29 +932,10 @@ function rewriteCall(run: Run, call: Node): void {
       return;
     }
 
-    case 'isOrientationChangeable': {
-      const enums =
-        isRepeatable(object) && !args.length
-          ? run.imports.ensure('Enums', { at: call })
-          : undefined;
-      const utilities = enums
-        ? run.imports.ensure('utilities', { at: call })
-        : undefined;
-      const viewport = unwrap(object).text();
-
-      if (
-        !utilities ||
-        !run.edits.add(
-          call.replace(
-            `(${viewport}.type === ${enums}.ViewportType.VOLUME_3D || ${utilities}.viewportIsInVolumeMode(${viewport}))`
-          )
-        )
-      ) {
-        reportSite(run, method, call);
-      }
+    case 'isOrientationChangeable':
+      reportSite(run, `${method}: ${ORIENTATION_CHANGEABLE}`, call);
 
       return;
-    }
 
     case 'getCornerstoneImage': {
       const cache =
@@ -560,7 +966,7 @@ function rewriteCall(run: Run, call: Node): void {
         );
       } else if (args.length === 1) {
         run.edits.add(
-          property.replace('setDisplaySetPresentation'),
+          property.replace('setDisplaySetAppearance'),
           call.field('arguments').replace(`({ averageWhite: ${argTexts[0]} })`)
         );
       } else {
@@ -569,6 +975,15 @@ function rewriteCall(run: Run, call: Node): void {
 
       return;
 
+    case 'resetProperties':
+    case 'resetToDefaultProperties':
+      reportSite(
+        run,
+        method +
+          ': choose reset() for framing and all sources or resetDisplaySetAppearance(displaySetId) for one source',
+        call
+      );
+      return;
     case 'setFrameRange':
       if (args.length === 1) {
         run.edits.add(
@@ -607,7 +1022,7 @@ function rewriteProperty(run: Run, member: Node): void {
   }
 
   if (evidence === 'name') {
-    reportSite(run, name, member);
+    reportSite(run, memberRule(name, member.field('object')), member);
 
     return;
   }
@@ -743,7 +1158,7 @@ function reportBracketMembers(run: Run, names: Set<string>): void {
 
 /**
  * Rewrites the members of the legacy viewports that have a fixed 6.0 call:
- * `resetCamera`, `setProperties` of presentation keys, the actor reads, the
+ * `resetCamera`, `setProperties` of appearance keys, the actor reads, the
  * questions that became functions of `utilities`, and the renamed
  * properties. Every other legacy member on a viewport is reported, and so
  * are the removed helpers of the core and the removed members of a
@@ -762,6 +1177,7 @@ const codemod: Codemod<TSX> = (root) => {
     ...Object.keys(ACTOR_READS),
     ...Object.keys(UTILITY_CALLS),
     ...REPORTED_METHODS,
+    ...FAMILY_METHODS,
     'resetCamera',
     'setProperties',
     'setCamera',
@@ -781,9 +1197,28 @@ const codemod: Codemod<TSX> = (root) => {
     },
   });
 
-  for (const call of calls) {
+  const storedCameraCalls = rootNode.findAll({
+    rule: {
+      kind: 'call_expression',
+      has: {
+        field: 'function',
+        kind: 'member_expression',
+        has: {
+          field: 'property',
+          regex: `^(${[...STORED_CAMERA_METHODS].join('|')})$`,
+        },
+      },
+    },
+  });
+
+  for (const call of [...calls, ...storedCameraCalls]) {
     rewriteCall(run, call);
   }
+
+  reportMemberReads(
+    run,
+    methodNames.filter((name) => !FAMILY_METHODS.has(name))
+  );
 
   const propertyNames = [
     ...Object.keys(RENAMED_PROPERTIES),
@@ -801,7 +1236,14 @@ const codemod: Codemod<TSX> = (root) => {
     rewriteProperty(run, member);
   }
 
-  reportBracketMembers(run, new Set([...methodNames, ...propertyNames]));
+  reportBracketMembers(
+    run,
+    new Set(
+      [...methodNames, ...propertyNames].filter(
+        (name) => !FAMILY_METHODS.has(name)
+      )
+    )
+  );
   reportCoreNames(run);
   reportEngineMembers(run);
 

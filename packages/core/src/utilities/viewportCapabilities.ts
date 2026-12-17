@@ -106,23 +106,9 @@ export function viewportSupportsVolumeActors(
 function viewportHasDisplaySetApi(viewport: unknown): viewport is IViewport {
   return (
     viewportHasMethod(viewport, 'setDisplaySets') &&
-    viewportHasMethod(viewport, 'setDisplaySetPresentation') &&
+    viewportHasMethod(viewport, 'setDisplaySetAppearance') &&
     viewportHasMethod(viewport, 'setViewState')
   );
-}
-
-/**
- * Whether the value is a viewport. Since 6.0 every viewport is one of the
- * families of `GenericViewport`, so this is true for every viewport and
- * false for a value that is not a viewport.
- *
- * @deprecated Every viewport has the members of `Types.IViewport` in 6.0, so
- * a viewport needs no narrowing. To narrow to a family, use
- * `viewportSupportsDisplaySetPresentation`, `getViewportContentMode` or the
- * class of the family.
- */
-export function isGenericViewport(viewport: unknown): viewport is IViewport {
-  return viewportHasDisplaySetApi(viewport);
 }
 
 /**
@@ -130,23 +116,23 @@ export function isGenericViewport(viewport: unknown): viewport is IViewport {
  * These live only on the `PlanarViewport` family (not video / WSI / ECG /
  * 3D), so they are gated by a focused guard rather than declared on
  * `IViewport`; narrowing to this lets the VOI-region / livewire tools read
- * the bound dataId and its default VOI without an inline cast.
+ * the bound displaySetId and its default VOI without an inline cast.
  *
  * `getCurrentImageId` is a member of the planar family too. The guard does
  * not test for it.
  */
-export type DisplaySetPresentationViewport = IViewport & {
-  getSourceDataId(): string | undefined;
-  getDefaultVOIRange(dataId?: string): VOIRange | undefined;
+export type DisplaySetAppearanceViewport = IViewport & {
+  getSourceDisplaySetId(): string | undefined;
+  getDefaultVOIRange(displaySetId?: string): VOIRange | undefined;
   getCurrentImageId(): string | undefined;
 };
 
-export function viewportSupportsDisplaySetPresentation(
+export function viewportSupportsDisplaySetAppearance(
   viewport: unknown
-): viewport is DisplaySetPresentationViewport {
+): viewport is DisplaySetAppearanceViewport {
   return (
     viewportHasDisplaySetApi(viewport) &&
-    viewportHasMethod(viewport, 'getSourceDataId') &&
+    viewportHasMethod(viewport, 'getSourceDisplaySetId') &&
     viewportHasMethod(viewport, 'getDefaultVOIRange')
   );
 }
@@ -185,7 +171,11 @@ export function viewportSupportsWaveform(
  * what the viewport is actually showing. A planar viewport cannot
  * answer that through `viewportSupportsImageSlices` /
  * `viewportSupportsVolumeId` alone, since it supports both regardless of
- * content. See {@link ViewportContentMode}.
+ * content. See {@link ViewportContentMode}. Internal, as
+ * `IViewport.getCurrentMode` is: the public report of how a planar viewport
+ * draws is `PlanarViewport.getRenderPlan()`.
+ *
+ * @internal
  */
 export function getViewportContentMode(
   viewport: unknown
@@ -200,6 +190,8 @@ export function getViewportContentMode(
 /**
  * Returns `true` when the viewport is currently rendering volume-backed content
  * (a volume slice or a 3D volume). Content-true; see {@link getViewportContentMode}.
+ *
+ * @internal
  */
 export function viewportIsInVolumeMode(viewport: unknown): boolean {
   const mode = getViewportContentMode(viewport);
@@ -209,6 +201,8 @@ export function viewportIsInVolumeMode(viewport: unknown): boolean {
 /**
  * Returns `true` when the viewport is currently rendering image-id stack
  * content. Content-true; see {@link getViewportContentMode}.
+ *
+ * @internal
  */
 export function viewportIsInStackMode(viewport: unknown): boolean {
   return getViewportContentMode(viewport) === 'stack';

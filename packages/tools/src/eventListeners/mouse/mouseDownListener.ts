@@ -1,3 +1,4 @@
+import { setPointerHeld } from '../pointerState';
 import {
   getEnabledElement,
   triggerEvent,
@@ -131,6 +132,12 @@ const doubleClickState: IDoubleClickState = {
  * @private
  */
 function mouseDownListener(evt: MouseEvent) {
+  if (
+    doubleClickState.mouseUpEvent &&
+    (evt.detail === 1 || evt.currentTarget !== state.element)
+  ) {
+    flushMouseClick();
+  }
   if (doubleClickState.doubleClickTimeout) {
     // A second identical click will be a double click event, so ignore it
     if (evt.buttons === doubleClickState.mouseDownEvent.buttons) {
@@ -160,7 +167,9 @@ function mouseDownListener(evt: MouseEvent) {
   // First mouse down of a potential double click. So save it and start
   // a timeout to determine a double click.
   doubleClickState.mouseDownEvent = evt;
-  doubleClickState.ignoreDoubleClick = false;
+  // A wheel turn or shortcut may already have delivered the first click.
+  // Keep that decision through the second press and its native dblclick.
+  if (evt.detail !== 2) doubleClickState.ignoreDoubleClick = false;
 
   state.element = <HTMLDivElement>evt.currentTarget;
 
@@ -168,6 +177,7 @@ function mouseDownListener(evt: MouseEvent) {
 
   const enabledElement = getEnabledElement(state.element);
   if (!enabledElement) {
+    _clearDoubleClickTimeoutAndEvents();
     state = utilities.deepClone(defaultState);
     return;
   }
@@ -184,6 +194,7 @@ function mouseDownListener(evt: MouseEvent) {
 
   const startPoints = getMouseEventPoints(evt, state.element);
   if (!startPoints) {
+    _clearDoubleClickTimeoutAndEvents();
     clearTimeout(state.preventClickTimeout);
     state = utilities.deepClone(defaultState);
     return;
@@ -197,6 +208,7 @@ function mouseDownListener(evt: MouseEvent) {
 
   document.addEventListener('mouseup', _onMouseUp);
   document.addEventListener('mousemove', _onMouseDrag);
+  setPointerHeld('mouse', true);
 }
 
 /**
@@ -264,8 +276,11 @@ function _onMouseDrag(evt: MouseEvent) {
 
   if (doubleClickState.doubleClickTimeout) {
     if (_isDragPastDoubleClickTolerance(deltaPoints.canvas)) {
-      // Dragging past the tolerance means no double click should occur.
+      // Movement over a panel may reach the document after the button is
+      // up. Resolve the waiting click without sending a drag to a cleared pane.
+      const released = !!doubleClickState.mouseUpEvent;
       _doStateMouseDownAndUp();
+      if (released) return;
     } else {
       return;
     }
@@ -312,7 +327,7 @@ function _onMouseDrag(evt: MouseEvent) {
  * @private
  * @param evt - The mouse event.
  */
-function _onMouseUp(evt: MouseEvent): void {
+function _onMouseUp(evt: MouseEvent, interrupted = false): void {
   // Cancel the timeout preventing the click event from triggering
   clearTimeout(state.preventClickTimeout);
 
@@ -324,6 +339,7 @@ function _onMouseUp(evt: MouseEvent): void {
       doubleClickState.mouseUpEvent = evt;
 
       state.element.addEventListener('mousemove', _onMouseMove);
+      setPointerHeld('mouse', false);
     } else {
       // this is the second mouse up of a double click!
       _cleanUp();
@@ -333,9 +349,12 @@ function _onMouseUp(evt: MouseEvent): void {
     // after it expired. In either case this block is being executed after the time out has expired
     // or after a drag started.
 
-    const eventName = state.isClickEvent ? MOUSE_CLICK : MOUSE_UP;
+    const eventName =
+      !interrupted && state.isClickEvent ? MOUSE_CLICK : MOUSE_UP;
 
-    const currentPoints = getMouseEventPoints(evt, state.element);
+    const currentPoints = interrupted
+      ? _copyPoints(state.lastPoints)
+      : getMouseEventPoints(evt, state.element);
     if (!currentPoints) {
       _cleanUp();
       return;
@@ -359,9 +378,13 @@ function _onMouseUp(evt: MouseEvent): void {
       deltaPoints,
     };
 
-    triggerEvent(eventDetail.element, eventName, eventDetail);
-
-    _cleanUp();
+    ending = true;
+    try {
+      triggerEvent(eventDetail.element, eventName, eventDetail);
+    } finally {
+      _cleanUp();
+      ending = false;
+    }
   }
 
   // Remove the drag as soon as we get the mouse up because either we have executed
@@ -463,7 +486,40 @@ function _clearDoubleClickTimeoutAndEvents() {
   doubleClickState.mouseUpEvent = null;
 }
 
+export function flushMouseClick(next?: PointerEvent) {
+  if (
+    doubleClickState.mouseUpEvent &&
+    !next?.composedPath().includes(state.element)
+  )
+    _doStateMouseDownAndUp();
+}
+
+let ending = false;
+/** Finish a delivered drag at the last known point when no up can arrive.
+ * A press still waiting for click detection hasn't started a tool. */
+export function finishMouseInput(element?: HTMLDivElement) {
+  if (ending || !state.element || (element && state.element !== element))
+    return;
+  if (doubleClickState.mouseUpEvent && !element) flushMouseClick();
+  if (!state.element) return;
+  if (
+    doubleClickState.doubleClickTimeout ||
+    !getEnabledElement(state.element)
+  ) {
+    _cleanUp();
+    return;
+  }
+  const [clientX, clientY] = state.lastPoints.client;
+  _onMouseUp(new MouseEvent('mouseup', { clientX, clientY }), true);
+}
+
+export function clearMouseInput(element?: HTMLDivElement) {
+  if (state.element && (!element || state.element === element)) _cleanUp();
+}
+
 function _cleanUp() {
+  clearTimeout(state.preventClickTimeout);
+  document.removeEventListener('mousemove', _onMouseDrag);
   document.removeEventListener('mouseup', _onMouseUp);
   state.element?.removeEventListener('mousemove', _onMouseMove);
 
@@ -473,6 +529,7 @@ function _cleanUp() {
   _clearDoubleClickTimeoutAndEvents();
 
   state = utilities.deepClone(defaultState);
+  setPointerHeld('mouse', false);
 }
 
 /**

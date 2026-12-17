@@ -1,6 +1,7 @@
 import type { PlanarViewport, Types } from '@cornerstonejs/core';
 import {
   addTool,
+  context,
   PlanarFreehandContourSegmentationTool,
   PanTool,
   StackScrollTool,
@@ -14,7 +15,7 @@ import {
   Enums,
   volumeLoader,
   getRenderingEngine,
-  utilities,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   initDemo,
@@ -108,7 +109,7 @@ createInfoSection(content, { title: 'Contour Utilities' })
     'Remove Small Islands: Filters out closed contours smaller than area threshold (3 cm2 units). Only affects closed contours, preserves open polylines.'
   )
   .addInstruction(
-    'Decimate Polylines: Simplifies polylines by removing points using Ramer-Douglas-Peucker algorithm with epsilon tolerance of 2.0 units. Shows reduction percentage.'
+    'Decimate Polylines: Simplifies polylines by removing points using Ramer-Douglas-Peucker algorithm with epsilon tolerance of 0.1 mm.'
   )
   .addInstruction(
     'Convert Holes: Converts holes to a new segment. This is useful for removing holes from a segment and adding them to another segment.'
@@ -120,7 +121,9 @@ addButtonToToolbar({
   onClick: () => {
     const segmentIndex =
       segmentation.segmentIndex.getActiveSegmentIndex(segmentationId);
-    segmentation.utilities.removeContourHoles(segmentationId, segmentIndex);
+    segmentation.utilities.removeContourHoles(segmentationId, segmentIndex, {
+      recordHistory: true,
+    });
     const renderingEngine = getRenderingEngine(renderingEngineId);
     renderingEngine.render();
   },
@@ -132,7 +135,8 @@ addButtonToToolbar({
     const segmentIndex =
       segmentation.segmentIndex.getActiveSegmentIndex(segmentationId);
     segmentation.utilities.removeContourIslands(segmentationId, segmentIndex, {
-      threshold: 10,
+      threshold: 3,
+      recordHistory: true,
     });
     const renderingEngine = getRenderingEngine(renderingEngineId);
     renderingEngine.render();
@@ -144,7 +148,9 @@ addButtonToToolbar({
   onClick: () => {
     const segmentIndex =
       segmentation.segmentIndex.getActiveSegmentIndex(segmentationId);
-    segmentation.utilities.smoothContours(segmentationId, segmentIndex);
+    segmentation.utilities.smoothContours(segmentationId, segmentIndex, {
+      recordHistory: true,
+    });
     const renderingEngine = getRenderingEngine(renderingEngineId);
     renderingEngine.render();
   },
@@ -155,7 +161,9 @@ addButtonToToolbar({
   onClick: () => {
     const segmentIndex =
       segmentation.segmentIndex.getActiveSegmentIndex(segmentationId);
-    segmentation.utilities.decimateContours(segmentationId, segmentIndex);
+    segmentation.utilities.decimateContours(segmentationId, segmentIndex, {
+      recordHistory: true,
+    });
     const renderingEngine = getRenderingEngine(renderingEngineId);
     renderingEngine.render();
   },
@@ -175,12 +183,11 @@ addButtonToToolbar({
   onClick: () => {
     const segmentIndex =
       segmentation.segmentIndex.getActiveSegmentIndex(segmentationId);
-    segmentation.utilities.convertContourHoles(
-      segmentationId,
-      segmentIndex,
-      segmentationId,
-      convertHolesOutputSegmentIndex
-    );
+    segmentation.utilities.convertContourHoles({
+      from: { segmentationId, segmentIndex },
+      to: { segmentationId, segmentIndex: convertHolesOutputSegmentIndex },
+      recordHistory: true,
+    });
     const renderingEngine = getRenderingEngine(renderingEngineId);
     renderingEngine.render();
   },
@@ -302,25 +309,27 @@ async function run() {
   );
 
   // Set the stack on the viewport
-  utilities.genericViewportDisplaySetMetadataProvider.add(stackDisplaySetId, {
-    kind: 'planar',
+  displaySetRegistry.add(stackDisplaySetId, {
     imageIds: smallStackImageIds,
-    initialImageIdIndex: 0,
   });
 
-  await stackViewport.setDisplaySets({ displaySetId: stackDisplaySetId });
+  await stackViewport.setDisplaySets({
+    displaySetId: stackDisplaySetId,
+    options: { initialImageIdIndex: 0 },
+  });
 
   // Set the volume to load
   volume.load();
 
   // Set the volume on the viewport
-  utilities.genericViewportDisplaySetMetadataProvider.add(volumeDisplaySetId, {
-    kind: 'planar',
+  displaySetRegistry.add(volumeDisplaySetId, {
     imageIds: volumeImageIds,
     volumeId,
   });
 
-  await volumeViewport.setDisplaySets({ displaySetId: volumeDisplaySetId });
+  await volumeViewport.setDisplaySets({
+    displaySetId: volumeDisplaySetId,
+  });
 
   // Render the image
   renderingEngine.renderViewports(viewportIds);
@@ -334,20 +343,11 @@ async function run() {
     },
   ]);
 
-  // Create a segmentation representation associated to the viewportId
-  await segmentation.addSegmentationRepresentations(viewportIds[0], [
-    {
-      segmentationId,
-      type: csToolsEnums.SegmentationRepresentations.Contour,
-    },
-  ]);
-  await segmentation.addSegmentationRepresentations(viewportIds[1], [
-    {
-      segmentationId,
-      type: csToolsEnums.SegmentationRepresentations.Contour,
-    },
-  ]);
-
+  for (const viewport of renderingEngine.getViewports()) {
+    context
+      .forViewport(viewport)
+      .configure({ activeSegmentationId: segmentationId });
+  }
   segmentation.segmentIndex.setActiveSegmentIndex(segmentationId, 1);
 }
 

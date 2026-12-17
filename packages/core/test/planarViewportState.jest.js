@@ -5,16 +5,16 @@ import {
   OrientationAxis,
   ViewportType,
 } from '../src/enums';
-import { ActorRenderMode } from '../src/types';
+import { PlanarRenderModeId } from '../src/RenderingEngine/Viewports/Planar/planarRenderModeIds';
 import * as metaData from '../src/metaData';
 import {
   planarProjection,
   viewportProjection,
   volume3DProjection,
-} from '../src/RenderingEngine/GenericViewport';
-import PlanarViewport from '../src/RenderingEngine/GenericViewport/Planar/PlanarViewport';
+} from '../src/RenderingEngine/Viewports';
+import PlanarViewport from '../src/RenderingEngine/Viewports/Planar/PlanarViewport';
 import renderingEngineCache from '../src/RenderingEngine/renderingEngineCache';
-import genericViewportDisplaySetMetadataProvider from '../src/utilities/genericViewportDisplaySetMetadataProvider';
+import { displaySetRegistry } from '@cornerstonejs/metadata';
 import getViewportsWithVolumeId from '../src/utilities/getViewportsWithVolumeId';
 import imageIdToURI from '../src/utilities/imageIdToURI';
 
@@ -127,19 +127,19 @@ function addPlanarImageMetadata(imageIds) {
 }
 
 function mountStackBinding(viewport, images) {
-  const dataId = `stack:${viewport.id}`;
+  const displaySetId = `stack:${viewport.id}`;
   const rendering = {
-    actorEntryUID: `${dataId}:actor`,
+    actorEntryUID: `${displaySetId}:actor`,
     currentImage: images[0],
     currentImageIdIndex: 0,
     imageData: {},
     loadRequestId: 0,
-    renderMode: ActorRenderMode.VTK_IMAGE,
+    renderMode: PlanarRenderModeId.VTK_FRAME,
   };
   const binding = {
     applyViewState: jest.fn(),
     data: {
-      id: dataId,
+      id: displaySetId,
       type: 'image',
       image: images[0],
       imageIds: images.map((image) => image.imageId),
@@ -148,23 +148,26 @@ function mountStackBinding(viewport, images) {
     removeData: jest.fn(),
     rendering,
     role: 'source',
-    updateDataPresentation: jest.fn(),
+    updateAppearance: jest.fn(),
   };
 
-  viewport.bindings.set(dataId, binding);
-  viewport.mountedData.promoteSourceDataId(dataId);
+  viewport.bindings.set(displaySetId, binding);
+  viewport.mountedData.promoteSourceDisplaySetId(displaySetId);
 
-  return { binding, dataId, rendering };
+  return { binding, displaySetId, rendering };
 }
 
-function mountVolumeBinding(viewport, { dataId, imageData, role, volumeId }) {
+function mountVolumeBinding(
+  viewport,
+  { displaySetId, imageData, role, volumeId }
+) {
   const rendering = {
-    renderMode: ActorRenderMode.VTK_VOLUME_SLICE,
+    renderMode: PlanarRenderModeId.VTK_GPU_VOLUME_SLICE,
   };
   const binding = {
     applyViewState: jest.fn(),
     data: {
-      id: dataId,
+      id: displaySetId,
       type: 'volume',
       volumeId,
     },
@@ -173,15 +176,15 @@ function mountVolumeBinding(viewport, { dataId, imageData, role, volumeId }) {
     removeData: jest.fn(),
     rendering,
     role,
-    updateDataPresentation: jest.fn(),
+    updateAppearance: jest.fn(),
   };
 
-  viewport.bindings.set(dataId, binding);
+  viewport.bindings.set(displaySetId, binding);
   if (role === 'source') {
-    viewport.mountedData.promoteSourceDataId(dataId);
+    viewport.mountedData.promoteSourceDisplaySetId(displaySetId);
   }
 
-  return { binding, dataId, rendering };
+  return { binding, displaySetId, rendering };
 }
 
 describe('PlanarViewport view state', () => {
@@ -198,7 +201,7 @@ describe('PlanarViewport view state', () => {
       metaData.removeProvider(provider);
     }
     metadataProviders = [];
-    genericViewportDisplaySetMetadataProvider.clear();
+    displaySetRegistry.clear();
     jest.clearAllMocks();
   });
 
@@ -207,11 +210,8 @@ describe('PlanarViewport view state', () => {
     return viewportContext;
   }
 
-  function applyProjectionPresentation(viewport, presentation) {
-    const nextViewState = viewportProjection.withPresentation(
-      viewport,
-      presentation
-    );
+  function applyProjectionPresentation(viewport, framing) {
+    const nextViewState = viewportProjection.withFraming(viewport, framing);
 
     expect(nextViewState).toBeDefined();
     viewport.setViewState(nextViewState);
@@ -317,12 +317,36 @@ describe('PlanarViewport view state', () => {
     });
 
     expect(renderingEngine.renderViewport).toHaveBeenCalledTimes(1);
-    const presentation = viewportProjection.getPresentation(viewport);
+    const framing = viewportProjection.getFraming(viewport);
 
-    expect(presentation.zoom).toBeCloseTo(2, 5);
-    expect(presentation.pan[0]).toBeCloseTo(10, 5);
-    expect(presentation.pan[1]).toBeCloseTo(-5, 5);
-    expect(presentation.rotation).toBe(15);
+    expect(framing.zoom).toBeCloseTo(2, 5);
+    expect(framing.pan[0]).toBeCloseTo(10, 5);
+    expect(framing.pan[1]).toBeCloseTo(-5, 5);
+    expect(framing.rotation).toBe(15);
+  });
+
+  it('reads and writes the framing of the view on the viewport, as the projection service does', () => {
+    const { renderingEngine, viewport } = track(createViewport());
+    const image = createPlanarImage('view-framing-image');
+
+    addPlanarImageMetadata([image.imageId]);
+    mountStackBinding(viewport, [image]);
+    renderingEngine.renderViewport.mockClear();
+
+    viewport.setViewFraming({ zoom: 2, pan: [10, -5], rotation: 15 });
+
+    expect(renderingEngine.renderViewport).toHaveBeenCalledTimes(1);
+
+    const framing = viewport.getViewFraming();
+
+    expect(framing).toEqual(viewportProjection.getFraming(viewport));
+    expect(framing.zoom).toBeCloseTo(2, 5);
+    expect(framing.pan[0]).toBeCloseTo(10, 5);
+    expect(framing.pan[1]).toBeCloseTo(-5, 5);
+    expect(framing.rotation).toBe(15);
+    expect(viewport.getViewFraming({ zoom: true })).toEqual(
+      viewportProjection.getFraming(viewport, { selector: { zoom: true } })
+    );
   });
 
   it('exposes the current planar camera through the projection service', () => {
@@ -335,18 +359,18 @@ describe('PlanarViewport view state', () => {
     });
 
     const snapshot = viewportProjection.get(viewport);
-    const presentation = planarProjection.adapter.getPresentation(snapshot);
-    const servicePresentation = viewportProjection.getPresentation(viewport);
+    const framing = planarProjection.adapter.getFraming(snapshot);
+    const servicePresentation = viewportProjection.getFraming(viewport);
 
     expect(snapshot.kind).toBe('planar');
     expect(snapshot.adapterId).toBe('planar');
-    expect(snapshot.presentation.scale.kind).toBe('fit');
-    expect(snapshot.presentation.position.kind).toBe('anchor');
+    expect(snapshot.framing.scale.kind).toBe('fit');
+    expect(snapshot.framing.position.kind).toBe('anchor');
     expect(servicePresentation.zoom).toBeCloseTo(2, 5);
-    expect(presentation.zoom).toBeCloseTo(2, 5);
-    expect(presentation.pan[0]).toBeCloseTo(10, 5);
-    expect(presentation.pan[1]).toBeCloseTo(-5, 5);
-    expect(presentation.rotation).toBe(15);
+    expect(framing.zoom).toBeCloseTo(2, 5);
+    expect(framing.pan[0]).toBeCloseTo(10, 5);
+    expect(framing.pan[1]).toBeCloseTo(-5, 5);
+    expect(framing.rotation).toBe(15);
   });
 
   it('exposes resolved planar projection capabilities and transforms', () => {
@@ -374,8 +398,8 @@ describe('PlanarViewport view state', () => {
       world: true,
     });
     expect(snapshot.frameOfReferenceUID).toBe('planar-test-frame');
-    expect(snapshot.presentation.scale.kind).toBe('fitWidth');
-    expect(snapshot.presentation.position).toEqual({
+    expect(snapshot.framing.scale.kind).toBe('fitWidth');
+    expect(snapshot.framing.position).toEqual({
       kind: 'anchor',
       worldPoint: [5, 4, 0],
       canvasPoint: [0.5, 0.5],
@@ -389,7 +413,7 @@ describe('PlanarViewport view state', () => {
     const { viewport } = track(createViewport());
     const initialState = viewport.getViewState();
 
-    const nextViewState = viewportProjection.withPresentation(viewport, {
+    const nextViewState = viewportProjection.withFraming(viewport, {
       zoom: 2,
       pan: [10, -5],
       rotation: 30,
@@ -399,20 +423,22 @@ describe('PlanarViewport view state', () => {
 
     viewport.setViewState(nextViewState);
 
-    const presentation = viewportProjection.getPresentation(viewport);
+    const framing = viewportProjection.getFraming(viewport);
 
-    expect(presentation.zoom).toBeCloseTo(2, 5);
-    expect(presentation.pan[0]).toBeCloseTo(10, 5);
-    expect(presentation.pan[1]).toBeCloseTo(-5, 5);
-    expect(presentation.rotation).toBe(30);
+    expect(framing.zoom).toBeCloseTo(2, 5);
+    expect(framing.pan[0]).toBeCloseTo(10, 5);
+    expect(framing.pan[1]).toBeCloseTo(-5, 5);
+    expect(framing.rotation).toBe(30);
   });
 
   it('can clear display area through view-presentation projection writes', () => {
     const { viewport } = track(createViewport());
 
-    viewport.setDisplayArea({
-      imageArea: [0.5, 0.5],
-      type: 'FIT',
+    viewport.setViewState({
+      displayArea: {
+        imageArea: [0.5, 0.5],
+        type: 'FIT',
+      },
     });
 
     applyProjectionPresentation(viewport, {
@@ -420,7 +446,297 @@ describe('PlanarViewport view state', () => {
     });
 
     expect(viewport.getViewState().displayArea).toBeUndefined();
-    expect(viewport.getDisplayArea()).toBeUndefined();
+  });
+
+  describe('the display area in the view state', () => {
+    const AREA = { imageArea: [0.5, 0.5] };
+    const PANNED_ZOOM = {
+      anchorCanvas: [0.6, 0.4],
+      anchorWorld: [1, 2, 3],
+      scale: [2, 2],
+      scaleMode: 'fitAspect',
+    };
+
+    /** A viewport with a stack and a zoom, a pan and a scale mode. */
+    function createZoomedViewport(defaultOptions) {
+      const context = track(createViewport(defaultOptions));
+      const image = createPlanarImage(`area-image-${viewportCounter}`);
+
+      addPlanarImageMetadata([image.imageId]);
+      mountStackBinding(context.viewport, [image]);
+      context.viewport.setViewState({
+        displayArea: undefined,
+        ...PANNED_ZOOM,
+      });
+
+      return context.viewport;
+    }
+
+    function framingStateOf(viewport) {
+      const { anchorCanvas, anchorWorld, displayArea, scale, scaleMode } =
+        viewport.getViewState();
+
+      return { anchorCanvas, anchorWorld, displayArea, scale, scaleMode };
+    }
+
+    it('is the display area of defaultOptions at creation, shown as it is', () => {
+      const { viewport } = track(
+        createViewport({
+          displayArea: { ...AREA, scaleMode: 'fitWidth' },
+        })
+      );
+
+      expect(framingStateOf(viewport)).toEqual({
+        anchorCanvas: [0.5, 0.5],
+        anchorWorld: undefined,
+        displayArea: { ...AREA, scaleMode: 'fitWidth' },
+        scale: [1, 1],
+        scaleMode: 'fitWidth',
+      });
+    });
+
+    it('is shown as it is by a patch with no scale, scale mode or anchor', () => {
+      const viewport = createZoomedViewport();
+
+      viewport.setViewState({ displayArea: AREA });
+
+      expect(framingStateOf(viewport)).toEqual({
+        anchorCanvas: [0.5, 0.5],
+        anchorWorld: undefined,
+        displayArea: AREA,
+        scale: [1, 1],
+        scaleMode: 'fit',
+      });
+    });
+
+    it('takes the scale mode of the display area', () => {
+      const viewport = createZoomedViewport();
+
+      viewport.setViewState({
+        displayArea: { ...AREA, scaleMode: 'fitHeight' },
+      });
+
+      expect(viewport.getViewState().scaleMode).toBe('fitHeight');
+      expect(viewport.getViewState().scale).toEqual([1, 1]);
+    });
+
+    it.each([
+      ['scale', { scale: [3, 3] }, { scale: [3, 3] }],
+      [
+        'scaleMode',
+        { scaleMode: 'absolute' },
+        { scale: [2, 2], scaleMode: 'absolute' },
+      ],
+      [
+        'anchorWorld',
+        { anchorWorld: [4, 5, 6] },
+        { anchorWorld: [4, 5, 6], scale: [2, 2] },
+      ],
+      [
+        'anchorCanvas',
+        { anchorCanvas: [0.2, 0.3] },
+        { anchorCanvas: [0.2, 0.3], scale: [2, 2] },
+      ],
+    ])(
+      'keeps the rest of the view state when the patch has %s',
+      (_key, patch, expected) => {
+        const viewport = createZoomedViewport();
+
+        viewport.setViewState({ displayArea: AREA, ...patch });
+
+        expect(framingStateOf(viewport)).toEqual({
+          anchorCanvas: PANNED_ZOOM.anchorCanvas,
+          anchorWorld: PANNED_ZOOM.anchorWorld,
+          displayArea: AREA,
+          scaleMode: PANNED_ZOOM.scaleMode,
+          ...expected,
+        });
+      }
+    );
+
+    it('is cleared by { displayArea: undefined }, which changes nothing else', () => {
+      const viewport = createZoomedViewport();
+
+      viewport.setViewState({ displayArea: AREA, scale: [3, 3] });
+      viewport.setViewState({ displayArea: undefined });
+
+      expect(framingStateOf(viewport)).toEqual({
+        anchorCanvas: PANNED_ZOOM.anchorCanvas,
+        anchorWorld: PANNED_ZOOM.anchorWorld,
+        displayArea: undefined,
+        scale: [3, 3],
+        scaleMode: PANNED_ZOOM.scaleMode,
+      });
+    });
+
+    it('stays through a patch that does not name it', () => {
+      const viewport = createZoomedViewport();
+
+      viewport.setViewState({ displayArea: AREA });
+      viewport.setViewState({ rotation: 90 });
+
+      expect(viewport.getViewState().displayArea).toEqual(AREA);
+      expect(viewport.getViewState().scale).toEqual([1, 1]);
+    });
+
+    it('is cleared by resetViewState when none was given with storeAsInitialCamera', () => {
+      const viewport = createZoomedViewport({ displayArea: AREA });
+
+      viewport.setViewState({ displayArea: AREA });
+      viewport.resetViewState();
+
+      expect(framingStateOf(viewport)).toEqual({
+        anchorCanvas: [0.5, 0.5],
+        anchorWorld: undefined,
+        displayArea: undefined,
+        scale: [1, 1],
+        scaleMode: 'fit',
+      });
+    });
+
+    it('goes back to the display area of defaultOptions with storeAsInitialCamera at resetViewState', () => {
+      const stored = {
+        ...AREA,
+        scaleMode: 'fitWidth',
+        storeAsInitialCamera: true,
+      };
+      const viewport = createZoomedViewport({ displayArea: stored });
+
+      expect(viewport.getViewState().displayArea).toBeUndefined();
+
+      viewport.resetViewState();
+
+      expect(framingStateOf(viewport)).toEqual({
+        anchorCanvas: [0.5, 0.5],
+        anchorWorld: undefined,
+        displayArea: stored,
+        scale: [1, 1],
+        scaleMode: 'fitWidth',
+      });
+    });
+
+    it('goes back to the last display area given with storeAsInitialCamera at resetViewState', () => {
+      const later = { imageArea: [0.25, 0.25], storeAsInitialCamera: true };
+      const viewport = createZoomedViewport({
+        displayArea: { ...AREA, storeAsInitialCamera: true },
+      });
+
+      viewport.setViewState({ displayArea: later });
+      viewport.setViewState({ displayArea: AREA });
+      viewport.resetViewState();
+
+      expect(viewport.getViewState().displayArea).toEqual(later);
+    });
+
+    it('stays through a reset that keeps the pan or the zoom', () => {
+      const viewport = createZoomedViewport({
+        displayArea: { ...AREA, storeAsInitialCamera: true },
+      });
+
+      viewport.setViewState({ displayArea: { imageArea: [0.25, 0.25] } });
+      viewport.resetViewState({ resetPan: false });
+
+      expect(viewport.getViewState().displayArea).toEqual({
+        imageArea: [0.25, 0.25],
+      });
+    });
+
+    it('is in the framing with the scale mode and the scale of the view state', () => {
+      const viewport = createZoomedViewport();
+
+      viewport.setViewState({
+        displayArea: { ...AREA, scaleMode: 'fitWidth' },
+        scale: [2, 2],
+      });
+
+      const framing = viewport.getViewFraming();
+
+      expect(framing.displayArea).toEqual({ ...AREA, scaleMode: 'fitWidth' });
+      expect(framing.scaleMode).toBe('fitWidth');
+      expect(framing.fitScale).toEqual([2, 2]);
+      expect(viewport.getViewFraming({ scaleMode: true })).toEqual({
+        scaleMode: 'fitWidth',
+      });
+    });
+
+    it.each([
+      ['a fit with a pan', { displayArea: undefined, scaleMode: 'fit' }],
+      ['a stretched fit with a pan', { displayArea: undefined }],
+      [
+        'a stretched fit',
+        { displayArea: undefined, scale: [2, 1], scaleMode: 'fitAspect' },
+      ],
+      [
+        'a stretched scale',
+        { displayArea: undefined, scale: [2, 1], scaleMode: 'fit' },
+      ],
+      [
+        'fitWidth',
+        { displayArea: undefined, scale: [1.5, 1.5], scaleMode: 'fitWidth' },
+      ],
+      [
+        'a display area with fitHeight and a scale',
+        {
+          displayArea: { ...AREA, scaleMode: 'fitHeight' },
+          scale: [2, 2],
+        },
+      ],
+      [
+        'a display area with absolute',
+        { displayArea: { imageArea: [0.5, 0.25], scaleMode: 'absolute' } },
+      ],
+    ])(
+      'gives back the view state of %s through setViewFraming(getViewFraming())',
+      (_name, patch) => {
+        const viewport = createZoomedViewport();
+
+        viewport.setViewState(patch);
+
+        const before = viewport.getViewState();
+        const picture = viewport.getResolvedView();
+
+        viewport.setViewFraming(viewport.getViewFraming());
+
+        const after = viewport.getViewState();
+        const resolved = viewport.getResolvedView();
+
+        expect(after.displayArea).toEqual(before.displayArea);
+        expect(after.scaleMode).toBe(before.scaleMode);
+        expect(after.scale[0]).toBeCloseTo(before.scale[0], 9);
+        expect(after.scale[1]).toBeCloseTo(before.scale[1], 9);
+        expect(resolved.pan[0]).toBeCloseTo(picture.pan[0], 3);
+        expect(resolved.pan[1]).toBeCloseTo(picture.pan[1], 3);
+        expect(resolved.scale[0]).toBeCloseTo(picture.scale[0], 9);
+        expect(resolved.scale[1]).toBeCloseTo(picture.scale[1], 9);
+      }
+    );
+
+    it('keeps the display area of a framing patch that has a pan too', () => {
+      const viewport = createZoomedViewport();
+
+      viewport.setViewFraming({ displayArea: AREA, pan: [40, 10] });
+
+      expect(framingStateOf(viewport)).toEqual({
+        anchorCanvas: [0.5, 0.5],
+        anchorWorld: undefined,
+        displayArea: AREA,
+        scale: [1, 1],
+        scaleMode: 'fit',
+      });
+    });
+
+    it('takes the fitScale of a framing patch over its scale and zoom', () => {
+      const viewport = createZoomedViewport();
+
+      viewport.setViewFraming({
+        displayArea: AREA,
+        fitScale: [3, 3],
+        scale: [7, 7],
+        zoom: 5,
+      });
+
+      expect(viewport.getViewState().scale).toEqual([3, 3]);
+    });
   });
 
   it('exposes volume3d cameras through the projection service', () => {
@@ -458,7 +774,7 @@ describe('PlanarViewport view state', () => {
     });
 
     const snapshot = viewportProjection.get(viewport);
-    const nextCamera = viewportProjection.withPresentation(viewport, {
+    const nextCamera = viewportProjection.withFraming(viewport, {
       camera: { parallelScale: 25 },
     });
 
@@ -470,15 +786,15 @@ describe('PlanarViewport view state', () => {
       renderer: true,
       world: true,
     });
-    expect(snapshot.presentation.position).toEqual({
+    expect(snapshot.framing.position).toEqual({
       kind: 'focalPoint',
       worldPoint: [1, 2, 3],
     });
-    expect(snapshot.presentation.scale).toEqual({
+    expect(snapshot.framing.scale).toEqual({
       kind: 'physical',
       mmPerCanvasPixel: 1,
     });
-    expect(volume3DProjection.adapter.getPresentation(snapshot).camera).toEqual(
+    expect(volume3DProjection.adapter.getFraming(snapshot).camera).toEqual(
       expect.objectContaining(camera)
     );
     expect(snapshot.transforms.canvasToWorld([3, 4])).toEqual([3, 4, 7]);
@@ -525,13 +841,13 @@ describe('PlanarViewport view state', () => {
     const overlayImageData = { name: 'overlay' };
 
     mountVolumeBinding(viewport, {
-      dataId: 'ct-display-set',
+      displaySetId: 'ct-display-set',
       imageData: sourceImageData,
       role: 'source',
       volumeId: 'volume:ct',
     });
     mountVolumeBinding(viewport, {
-      dataId: 'pt-display-set',
+      displaySetId: 'pt-display-set',
       imageData: overlayImageData,
       role: 'overlay',
       volumeId: 'volume:pt',
@@ -680,10 +996,10 @@ describe('PlanarViewport view state', () => {
     const imageId = 'same-image-id';
     const firstImage = { imageId };
     const secondImage = { imageId };
-    const firstDataId = `image-object:${first.viewport.id}:${imageIdToURI(
+    const firstDisplaySetId = `image-object:${first.viewport.id}:${imageIdToURI(
       imageId
     )}`;
-    const secondDataId = `image-object:${second.viewport.id}:${imageIdToURI(
+    const secondDisplaySetId = `image-object:${second.viewport.id}:${imageIdToURI(
       imageId
     )}`;
 
@@ -694,41 +1010,26 @@ describe('PlanarViewport view state', () => {
     await second.viewport.renderImageObject(secondImage);
 
     expect(first.viewport.setDisplaySets).toHaveBeenCalledWith({
-      displaySetId: firstDataId,
+      displaySetId: firstDisplaySetId,
       options: { orientation: expect.anything() },
     });
     expect(second.viewport.setDisplaySets).toHaveBeenCalledWith({
-      displaySetId: secondDataId,
+      displaySetId: secondDisplaySetId,
       options: { orientation: expect.anything() },
     });
-    expect(
-      genericViewportDisplaySetMetadataProvider.get(
-        genericViewportDisplaySetMetadataProvider.VIEWPORT_V2_DISPLAY_SET,
-        firstDataId
-      ).image
-    ).toBe(firstImage);
-    expect(
-      genericViewportDisplaySetMetadataProvider.get(
-        genericViewportDisplaySetMetadataProvider.VIEWPORT_V2_DISPLAY_SET,
-        secondDataId
-      ).image
-    ).toBe(secondImage);
-    expect(
-      genericViewportDisplaySetMetadataProvider.get(
-        genericViewportDisplaySetMetadataProvider.VIEWPORT_V2_DISPLAY_SET,
-        imageId
-      )
-    ).toBeUndefined();
+    expect(displaySetRegistry.get(firstDisplaySetId).image).toBe(firstImage);
+    expect(displaySetRegistry.get(secondDisplaySetId).image).toBe(secondImage);
+    expect(displaySetRegistry.get(imageId)).toBeUndefined();
   });
 
   it('removes stale renderImageObject metadata when replacing the image', async () => {
     const { viewport } = track(createViewport());
     const firstImage = { imageId: 'first-image-id' };
     const secondImage = { imageId: 'second-image-id' };
-    const firstDataId = `image-object:${viewport.id}:${imageIdToURI(
+    const firstDisplaySetId = `image-object:${viewport.id}:${imageIdToURI(
       firstImage.imageId
     )}`;
-    const secondDataId = `image-object:${viewport.id}:${imageIdToURI(
+    const secondDisplaySetId = `image-object:${viewport.id}:${imageIdToURI(
       secondImage.imageId
     )}`;
 
@@ -737,18 +1038,8 @@ describe('PlanarViewport view state', () => {
     await viewport.renderImageObject(firstImage);
     await viewport.renderImageObject(secondImage);
 
-    expect(
-      genericViewportDisplaySetMetadataProvider.get(
-        genericViewportDisplaySetMetadataProvider.VIEWPORT_V2_DISPLAY_SET,
-        firstDataId
-      )
-    ).toBeUndefined();
-    expect(
-      genericViewportDisplaySetMetadataProvider.get(
-        genericViewportDisplaySetMetadataProvider.VIEWPORT_V2_DISPLAY_SET,
-        secondDataId
-      ).image
-    ).toBe(secondImage);
+    expect(displaySetRegistry.get(firstDisplaySetId)).toBeUndefined();
+    expect(displaySetRegistry.get(secondDisplaySetId).image).toBe(secondImage);
   });
 });
 
@@ -771,11 +1062,10 @@ describe('PlanarViewport fidelity events', () => {
     addPlanarImageMetadata([image.imageId]);
     const { binding, rendering } = mountStackBinding(viewport, [image]);
     let quality = ImageQualityStatus.LOSSY;
-    // A CPU path draws in `render()`, marks the frame and fires IMAGE_RENDERED.
+    // A CPU path marks its draw. The viewport emits one event for the frame.
     binding.render = jest.fn(() => {
       rendering.imageQualityStatus = quality;
       viewport.renderContext.display.markRendered();
-      element.dispatchEvent(new CustomEvent(Events.IMAGE_RENDERED));
     });
     const states = [];
     element.addEventListener(Events.VIEWPORT_FIDELITY_CHANGED, (evt) =>
@@ -801,7 +1091,6 @@ describe('PlanarViewport fidelity events', () => {
     binding.render = () => {
       rendering.imageQualityStatus = ImageQualityStatus.LOSSY;
       viewport.renderContext.display.markRendered();
-      element.dispatchEvent(new CustomEvent(Events.IMAGE_RENDERED));
     };
     const order = [];
     element.addEventListener(Events.IMAGE_RENDERED, () =>
@@ -814,6 +1103,35 @@ describe('PlanarViewport fidelity events', () => {
     viewport.render();
 
     expect(order).toEqual(['rendered', 'fidelity']);
+  });
+
+  it('announces the composed Canvas frame once after drawing the last overlay', () => {
+    context = createViewport();
+    const { viewport, element } = context;
+    const image = createPlanarImage('cpu:composite');
+    addPlanarImageMetadata([image.imageId]);
+    const { binding } = mountStackBinding(viewport, [image]);
+    const order = [];
+    binding.render = () => {
+      order.push('image');
+      viewport.renderContext.display.markRendered();
+    };
+    viewport.bindings.set('overlay', {
+      ...binding,
+      data: { ...binding.data, id: 'overlay' },
+      role: 'overlay',
+      render: () => {
+        order.push('mask');
+        viewport.renderContext.display.markRendered();
+      },
+    });
+    element.addEventListener(Events.IMAGE_RENDERED, ({ detail }) => {
+      expect(detail.viewportId).toBe(viewport.id);
+      expect(detail.element).toBe(element);
+      order.push('rendered');
+    });
+    viewport.render();
+    expect(order).toEqual(['image', 'mask', 'rendered']);
   });
 
   it('leaves the event to the engine for a render path that the engine draws', () => {

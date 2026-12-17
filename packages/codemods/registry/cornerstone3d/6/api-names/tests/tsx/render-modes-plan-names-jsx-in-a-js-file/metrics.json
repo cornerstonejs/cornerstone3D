@@ -1,0 +1,12 @@
+{
+  "cornerstone3d-6-manual": [
+    {
+      "cardinality": {
+        "file": "input.js",
+        "line": "8",
+        "rule": "slice: replaced by reslice ('none' | 'gather' | 'resample' | 'texture3d'): 'gpuVolume' is 'texture3d', 'frame' is 'none', and 'cpu' is 'none' in the plane of the images, else 'gather' or 'resample'"
+      },
+      "count": 1
+    }
+  ]
+}

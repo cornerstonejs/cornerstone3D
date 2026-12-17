@@ -1,8 +1,9 @@
 import { expect, test } from '@playwright/test';
 import {
   createExampleUrl,
+  getSegmentationActorClassNames,
   checkForCanvasSnapshot,
-  expectGenericViewportRuntime,
+  expectViewportRuntime,
   getPlainVolumeSliceRenderMode,
   getVisibleViewportCanvas,
   screenShotPaths,
@@ -82,16 +83,18 @@ async function selectSphereBrushAndPaint(page) {
 
 async function disableActivePrimaryTool(page) {
   await page.evaluate(() => {
-    const toolGroup = (window as typeof window & {
-      cornerstoneTools?: {
-        ToolGroupManager?: {
-          getToolGroup?: (toolGroupId: string) => {
-            getActivePrimaryMouseButtonTool?: () => string | undefined;
-            setToolDisabled?: (toolName: string) => void;
-          } | null;
+    const toolGroup = (
+      window as typeof window & {
+        cornerstoneTools?: {
+          ToolGroupManager?: {
+            getToolGroup?: (toolGroupId: string) => {
+              getActivePrimaryMouseButtonTool?: () => string | undefined;
+              setToolDisabled?: (toolName: string) => void;
+            } | null;
+          };
         };
-      };
-    }).cornerstoneTools?.ToolGroupManager?.getToolGroup?.('MY_TOOLGROUP_ID');
+      }
+    ).cornerstoneTools?.ToolGroupManager?.getToolGroup?.('MY_TOOLGROUP_ID');
 
     const activeToolName = toolGroup?.getActivePrimaryMouseButtonTool?.();
 
@@ -169,17 +172,19 @@ async function waitForRedBrushRendering(page) {
 
 async function expectPaintedSegmentation(page) {
   const stats = await page.evaluate((segmentationId) => {
-    const volume = (window as typeof window & {
-      cornerstone?: {
-        cache?: {
-          getVolume?: (id: string) => {
-            voxelManager?: {
-              getCompleteScalarDataArray?: () => ArrayLike<number>;
-            };
-          } | null;
+    const volume = (
+      window as typeof window & {
+        cornerstone?: {
+          cache?: {
+            getVolume?: (id: string) => {
+              voxelManager?: {
+                getCompleteScalarDataArray?: () => ArrayLike<number>;
+              };
+            } | null;
+          };
         };
-      };
-    }).cornerstone?.cache?.getVolume?.(segmentationId);
+      }
+    ).cornerstone?.cache?.getVolume?.(segmentationId);
 
     const scalarData = volume?.voxelManager?.getCompleteScalarDataArray?.();
 
@@ -201,54 +206,27 @@ async function expectPaintedSegmentation(page) {
     };
   }, SEGMENTATION_ID);
 
-  expect(stats, 'segmentation volume should be available after painting').not.toBeNull();
-  expect(stats?.nonZero ?? 0, 'sphere brush should paint at least one voxel').toBeGreaterThan(0);
-}
-
-async function getSegmentationActorRenderModes(page) {
-  return page.evaluate((segmentationId) => {
-    const enabledElements =
-      (window as typeof window & {
-        cornerstone?: {
-          getEnabledElements?: () => Array<{
-            viewport?: {
-              getActors?: () => Array<{
-                actorMapper?: {
-                  renderMode?: string;
-                };
-                representationUID?: string;
-                uid?: string;
-              }>;
-            };
-          }>;
-        };
-      }).cornerstone?.getEnabledElements?.() ?? [];
-
-    const viewport = enabledElements[0]?.viewport;
-    const actors = viewport?.getActors?.() ?? [];
-
-    return actors
-      .filter(
-        (actor) =>
-          actor.representationUID?.startsWith?.(`${segmentationId}-`) ||
-          actor.uid?.startsWith?.(`${segmentationId}-`)
-      )
-      .map((actor) => actor.actorMapper?.renderMode)
-      .filter(Boolean);
-  }, SEGMENTATION_ID);
+  expect(
+    stats,
+    'segmentation volume should be available after painting'
+  ).not.toBeNull();
+  expect(
+    stats?.nonZero ?? 0,
+    'sphere brush should paint at least one voxel'
+  ).toBeGreaterThan(0);
 }
 
 test.describe('Labelmap Segmentation Tools - Next (GPU)', () => {
   test.beforeEach(navigateToExample());
 
   test('should use PlanarViewport GPU runtime', async ({ page }) => {
-    await expectGenericViewportRuntime(page, [
+    await expectViewportRuntime(page, [
       {
         renderingEngineId: 'myRenderingEngine',
         viewportId: 'CT_AXIAL',
         constructorName: 'PlanarViewport',
         type: 'planar',
-        renderModesByDataId: {
+        renderModesByDisplaySetId: {
           'labelmap-segmentation-tools-next:source':
             getPlainVolumeSliceRenderMode(),
         },
@@ -258,7 +236,7 @@ test.describe('Labelmap Segmentation Tools - Next (GPU)', () => {
         viewportId: 'CT_SAGITTAL',
         constructorName: 'PlanarViewport',
         type: 'planar',
-        renderModesByDataId: {
+        renderModesByDisplaySetId: {
           'labelmap-segmentation-tools-next:source':
             getPlainVolumeSliceRenderMode(),
         },
@@ -268,7 +246,7 @@ test.describe('Labelmap Segmentation Tools - Next (GPU)', () => {
         viewportId: 'CT_CORONAL',
         constructorName: 'PlanarViewport',
         type: 'planar',
-        renderModesByDataId: {
+        renderModesByDisplaySetId: {
           'labelmap-segmentation-tools-next:source':
             getPlainVolumeSliceRenderMode(),
         },
@@ -290,37 +268,44 @@ test.describe('Labelmap Segmentation Tools - Next (GPU)', () => {
   });
 });
 
-test.describe('Labelmap Segmentation Tools - Next (2D Slice Rendering)', () => {
-  test.beforeEach(navigateToExample({ useSliceRendering: 'true' }));
-
-  test('should use vtkImage segmentation actors when useSliceRendering is enabled', async ({
-    page,
-  }) => {
-    await expect(page.locator('#segmentation-rendering-mode')).toHaveValue(
-      'slice'
-    );
-
-    const renderModes = await getSegmentationActorRenderModes(page);
-
-    expect(renderModes.length).toBeGreaterThan(0);
-    for (const renderMode of renderModes) {
-      expect(renderMode).toBe('vtkImage');
-    }
-  });
+test('single planes use automatic 2D mask textures without a renderer selector', async ({
+  page,
+}) => {
+  await navigateToExample()({ page });
+  await expect(page.locator('#segmentation-rendering-mode')).toHaveCount(0);
+  const classes = await getSegmentationActorClassNames(page, SEGMENTATION_ID);
+  expect(classes).toEqual(['vtkImageSlice']);
+  const masks = await page.evaluate(() =>
+    window.cornerstone.getEnabledElements().map(({ viewport }) => {
+      if (!(viewport instanceof window.cornerstone.PlanarViewport)) {
+        throw new Error('Expected a planar mask in ' + viewport.id);
+      }
+      const layer = viewport
+        .getRenderPlan()
+        .find((item) => item.role === 'overlay');
+      return [viewport.id, layer?.draw, layer?.reslice, layer?.slab];
+    })
+  );
+  // The sagittal and coronal cuts gather mask voxels before the 2D upload.
+  expect(masks.sort()).toEqual([
+    ['CT_AXIAL', 'webgl', 'none', 0],
+    ['CT_CORONAL', 'webgl', 'gather', 0],
+    ['CT_SAGITTAL', 'webgl', 'gather', 0],
+  ]);
 });
 
 test.describe('Labelmap Segmentation Tools - Next (CPU)', () => {
   test.beforeEach(navigateToExample({ cpu: 'true' }));
 
   test('should use PlanarViewport CPU runtime', async ({ page }) => {
-    await expectGenericViewportRuntime(page, [
+    await expectViewportRuntime(page, [
       {
         renderingEngineId: 'myRenderingEngine',
         viewportId: 'CT_AXIAL',
         constructorName: 'PlanarViewport',
         type: 'planar',
-        renderModesByDataId: {
-          'labelmap-segmentation-tools-next:source': 'cpuVolume',
+        renderModesByDisplaySetId: {
+          'labelmap-segmentation-tools-next:source': 'canvasCpuSlice',
         },
       },
       {
@@ -328,8 +313,8 @@ test.describe('Labelmap Segmentation Tools - Next (CPU)', () => {
         viewportId: 'CT_SAGITTAL',
         constructorName: 'PlanarViewport',
         type: 'planar',
-        renderModesByDataId: {
-          'labelmap-segmentation-tools-next:source': 'cpuVolume',
+        renderModesByDisplaySetId: {
+          'labelmap-segmentation-tools-next:source': 'canvasCpuSlice',
         },
       },
       {
@@ -337,8 +322,8 @@ test.describe('Labelmap Segmentation Tools - Next (CPU)', () => {
         viewportId: 'CT_CORONAL',
         constructorName: 'PlanarViewport',
         type: 'planar',
-        renderModesByDataId: {
-          'labelmap-segmentation-tools-next:source': 'cpuVolume',
+        renderModesByDisplaySetId: {
+          'labelmap-segmentation-tools-next:source': 'canvasCpuSlice',
         },
       },
     ]);

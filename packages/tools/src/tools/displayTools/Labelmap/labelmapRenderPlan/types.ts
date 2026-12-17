@@ -32,9 +32,6 @@ type LabelmapRenderPlanUpdateArgs = {
 type LabelmapRenderPlan = {
   kind: LabelmapRenderPlanKind;
   renderMode: ViewportLabelmapRenderMode;
-  useSliceRendering: boolean;
-  isVolumeImageMapper: boolean;
-  unsupportedStateKey?: string;
   getExpectedRepresentationUIDs: () => string[];
   mount: (
     args: LabelmapRenderPlanMountArgs
@@ -48,13 +45,10 @@ type LabelmapRenderPlan = {
 };
 
 type CreateLabelmapRenderPlanArgs = {
-  isVolumeImageMapper: boolean;
   kind: LabelmapRenderPlanKind;
   renderMode: ViewportLabelmapRenderMode;
   segmentationId: string;
-  unsupportedStateKey?: string;
   updateAfterMount?: boolean;
-  useSliceRendering: boolean;
   viewport: Types.IViewport;
   canRenderCurrentViewport?: () => boolean;
   getExpectedRepresentationUIDs?: () => string[];

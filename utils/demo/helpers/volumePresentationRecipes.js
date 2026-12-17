@@ -78,7 +78,7 @@ const petColorMapOpacity = [
  * callback `setCtTransferFunctionForVolumeActor` draws: a grey window of
  * width 400 and centre 40.
  *
- * @returns The presentation for `setDisplaySetPresentation`.
+ * @returns The presentation for `setDisplaySetAppearance`.
  */
 export function ctPresentation() {
   return { voiRange: { ...ctVoiRange } };
@@ -89,7 +89,7 @@ export function ctPresentation() {
  * `setPetTransferFunctionForVolumeActor` draws: SUV 0 to 5, inverted, so a
  * high uptake is dark.
  *
- * @returns The presentation for `setDisplaySetPresentation`.
+ * @returns The presentation for `setDisplaySetAppearance`.
  */
 export function petPresentation() {
   return { voiRange: { ...petVoiRange }, invert: true };
@@ -101,9 +101,8 @@ export function petPresentation() {
  * viewport: a colormap over SUV 0 to 5 with the opacities of
  * `petColorMapOpacity`, which are weaker than the numbers of the callback.
  * They go in `opacityMapping`, whose values are values of the data, as in
- * the callback. The overall `opacity` is 1, so that `COLORMAP_MODIFIED` carries a
- * number as it did on a legacy viewport. Without a registration the colormap
- * is hsv, as in the callback. A registration, as the `preset` that some
+ * the callback; the `opacity` of the appearance scales them. Without a
+ * registration the colormap is hsv, as in the callback. A registration, as the `preset` that some
  * examples give the callback, is registered under its name first.
  *
  * The exponent with which the legacy viewport drew an opacity was not the same
@@ -117,7 +116,7 @@ export function petPresentation() {
  *
  * @param [colormapRegistration] - The colormap of the callback's `preset`, if any.
  * @param [legacySliceOpacityExponent] - The exponent of the legacy look, 0.125 by default.
- * @returns The presentation for `setDisplaySetPresentation`.
+ * @returns The presentation for `setDisplaySetAppearance`.
  */
 export function petColorMapPresentation(
   colormapRegistration,
@@ -135,7 +134,6 @@ export function petColorMapPresentation(
     voiRange: { ...petVoiRange },
     colormap: {
       name,
-      opacity: 1,
       opacityMapping: petColorMapOpacity.map(([value, opacity]) => ({
         value,
         opacity: power === 1 ? opacity : 1 - (1 - opacity) ** power,

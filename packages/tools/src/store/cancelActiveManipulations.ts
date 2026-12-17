@@ -1,20 +1,25 @@
+import { getEnabledElement } from '@cornerstonejs/core';
+import { cancelDrawing, isDrawing } from '../display/drawing';
+import { annotationEntry } from '../stateManagement/records';
 import { ToolModes } from '../enums';
 import getToolsWithModesForElement from '../utilities/getToolsWithModesForElement';
 import filterToolsWithAnnotationsForElement from './filterToolsWithAnnotationsForElement';
 
-/**
- * Cancel the current active manipulation that is being performed on the provided
- * element. It filters all the active and passive tools for the enabledElement
- * and calls cancel() method for all of them, and returns the tool that has executed its
- * cancellation (returned its annotationUID), since tools that are not being manipulated will
- * short circuit early. Note: not all tools currently implement a cancel method.
- *
- * @param element - canvas element
- * @returns annotationUID that is cancelled
- */
+/** Stop the current gesture. For simple measurements the default preserves
+ * the last geometry, as in 5.x. Use context.forViewport(viewport).cancel()
+ * for Escape or pass keepAnnotation: false to discard a drawing. */
 export default function cancelActiveManipulations(
-  element: HTMLDivElement
+  element: HTMLDivElement,
+  {
+    keepAnnotation = true,
+    collectionId,
+  }: { keepAnnotation?: boolean; collectionId?: string } = {}
 ): string | undefined {
+  const viewport = getEnabledElement(element)?.viewport;
+  if (viewport) {
+    const id = cancelDrawing(viewport, collectionId, keepAnnotation);
+    if (id) return id;
+  }
   const tools = getToolsWithModesForElement(element, [
     ToolModes.Active,
     ToolModes.Passive,
@@ -22,8 +27,17 @@ export default function cancelActiveManipulations(
 
   const toolsWithData = filterToolsWithAnnotationsForElement(element, tools);
   for (const { tool } of toolsWithData) {
-    const annotationUID = tool.cancel(element);
+    if (isDrawing(tool.editData?.annotation)) continue;
+    if (
+      collectionId &&
+      annotationEntry(tool.editData?.annotation?.annotationUID)
+        ?.collectionId !== collectionId
+    ) {
+      continue;
+    }
+    const annotationUID = tool.cancel?.(element);
     if (annotationUID) {
+      tool.doneEditMemo?.();
       return annotationUID;
     }
   }

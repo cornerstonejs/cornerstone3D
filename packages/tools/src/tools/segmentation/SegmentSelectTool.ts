@@ -1,11 +1,15 @@
 import { getEnabledElement } from '@cornerstonejs/core';
-import type { Types, PlanarViewport } from '@cornerstonejs/core';
+import type { Types } from '@cornerstonejs/core';
 
 import { BaseTool } from '../base';
 import type { PublicToolProps, ToolProps, EventTypes } from '../../types';
-import { triggerSegmentationModified } from '../../stateManagement/segmentation/triggerSegmentationEvents';
-import triggerAnnotationRenderForViewportIds from '../../utilities/triggerAnnotationRenderForViewportIds';
-import { getActiveSegmentation } from '../../stateManagement/segmentation/activeSegmentation';
+import { check, representationFor } from '../../display/evaluation';
+import { activeId } from '../../display/settings';
+import { released } from '../../display/lifetime';
+import { inputHeld } from '../../eventListeners/pointerState';
+import { segmentationEntry } from '../../stateManagement/records';
+import triggerAnnotationRender from '../../utilities/triggerAnnotationRender';
+import { getActiveSegmentation } from '../../stateManagement/segmentation/getActiveSegmentation';
 import { setActiveSegmentIndex } from '../../stateManagement/segmentation/segmentIndex';
 import {
   getHoveredContourSegmentationAnnotation,
@@ -14,7 +18,7 @@ import {
 } from '../../utilities/segmentation';
 import { state } from '../../store/state';
 import type { Segmentation } from '../../types/SegmentationStateTypes';
-import { ToolModes } from '../../enums';
+import { SegmentationRepresentations, ToolModes } from '../../enums';
 
 /**
  * Represents a tool used for segment selection. It is used to select a segment
@@ -47,7 +51,12 @@ class SegmentSelectTool extends BaseTool {
   }
 
   mouseMoveCallback = (evt: EventTypes.InteractionEventType): boolean => {
-    if (this.mode !== ToolModes.Active) {
+    if (
+      this.mode !== ToolModes.Active ||
+      inputHeld() ||
+      state.isInteractingWithTool
+    ) {
+      this._cancelPendingHover();
       return;
     }
 
@@ -64,11 +73,27 @@ class SegmentSelectTool extends BaseTool {
       this._detachHoverLeaveListener();
       this.hoverElement = element;
       element.addEventListener('mouseleave', this._cancelPendingHover);
+      element.addEventListener('pointerdown', this._cancelPendingHover, true);
+      element.addEventListener('mousedown', this._cancelPendingHover, true);
     }
 
+    const origin = getEnabledElement(element)?.viewport;
+    const selected = origin && segmentationEntry(activeId(origin));
+    const initialIndex = (selected?.data() as Segmentation)?.activeSegmentIndex;
+    const reference = origin?.getViewReferenceId?.();
     this.hoverTimer = setTimeout(() => {
-      this._setActiveSegment(evt);
       this.hoverTimer = null;
+      if (
+        origin &&
+        (released(origin) ||
+          getEnabledElement(element)?.viewport !== origin ||
+          selected !== segmentationEntry(activeId(origin)) ||
+          initialIndex !==
+            (selected?.data() as Segmentation)?.activeSegmentIndex ||
+          reference !== origin.getViewReferenceId?.())
+      )
+        return;
+      this._setActiveSegment(evt);
     }, this.configuration.hoverTimeout);
 
     return true;
@@ -86,6 +111,16 @@ class SegmentSelectTool extends BaseTool {
       this.hoverElement.removeEventListener(
         'mouseleave',
         this._cancelPendingHover
+      );
+      this.hoverElement.removeEventListener(
+        'pointerdown',
+        this._cancelPendingHover,
+        true
+      );
+      this.hoverElement.removeEventListener(
+        'mousedown',
+        this._cancelPendingHover,
+        true
       );
       this.hoverElement = null;
     }
@@ -116,7 +151,11 @@ class SegmentSelectTool extends BaseTool {
   };
 
   _setActiveSegment(evt = {} as EventTypes.InteractionEventType): void {
-    if (state.isInteractingWithTool) {
+    if (
+      this.mode !== ToolModes.Active ||
+      inputHeld() ||
+      state.isInteractingWithTool
+    ) {
       return;
     }
 
@@ -130,9 +169,9 @@ class SegmentSelectTool extends BaseTool {
       return;
     }
 
-    const viewport = enabledElement.viewport as PlanarViewport;
+    const { viewport } = enabledElement;
 
-    const activeSegmentation = getActiveSegmentation(viewport.id);
+    const activeSegmentation = getActiveSegmentation(viewport);
 
     if (!activeSegmentation) {
       return;
@@ -144,57 +183,65 @@ class SegmentSelectTool extends BaseTool {
   _setActiveSegmentForType(
     activeSegmentation: Segmentation,
     worldPoint: Types.Point3,
-    viewport: PlanarViewport
+    viewport: Types.IViewport
   ): void {
-    const imageDataInfo = viewport.getImageData();
-
-    if (!imageDataInfo) {
+    const { segmentationId } = activeSegmentation;
+    const entry = segmentationEntry(segmentationId);
+    if (
+      !entry ||
+      entry.data() !== activeSegmentation ||
+      activeId(viewport) !== segmentationId ||
+      this.mode !== ToolModes.Active ||
+      inputHeld() ||
+      state.isInteractingWithTool
+    )
       return;
-    }
-
-    const { segmentationId, representationData } = activeSegmentation;
-
-    let hoveredSegmentIndex;
-
-    if (this.configuration.mode === SegmentSelectTool.SelectMode.Inside) {
-      hoveredSegmentIndex = getSegmentIndexAtWorldPoint(
-        segmentationId,
-        worldPoint,
-        {
-          viewport,
-        }
-      );
-    } else {
-      if (representationData.Labelmap) {
-        hoveredSegmentIndex = getSegmentIndexAtLabelmapBorder(
-          segmentationId,
-          worldPoint,
-          {
+    const kind = representationFor(viewport, entry);
+    if (
+      kind !== SegmentationRepresentations.Labelmap &&
+      kind !== SegmentationRepresentations.Contour
+    )
+      return;
+    if (!activeSegmentation.representationData[kind]) return;
+    const searchRadius = this.configuration.searchRadius;
+    const hoveredSegmentIndex =
+      this.configuration.mode === SegmentSelectTool.SelectMode.Inside
+        ? getSegmentIndexAtWorldPoint(segmentationId, worldPoint, {
             viewport,
-            searchRadius: this.configuration.searchRadius,
-          }
-        );
-      } else if (representationData.Contour) {
-        hoveredSegmentIndex =
-          getHoveredContourSegmentationAnnotation(segmentationId);
-      } else if (representationData.Surface) {
-        // Handle Surface representation if needed
-      }
-    }
+            representationType: kind,
+          })
+        : kind === SegmentationRepresentations.Labelmap
+          ? getSegmentIndexAtLabelmapBorder(segmentationId, worldPoint, {
+              viewport,
+              searchRadius,
+            })
+          : getHoveredContourSegmentationAnnotation(segmentationId, {
+              viewport,
+              worldPoint,
+              searchRadius,
+            });
 
-    // No need to select background
-    if (!hoveredSegmentIndex || hoveredSegmentIndex === 0) {
+    if (
+      !hoveredSegmentIndex ||
+      activeSegmentation.activeSegmentIndex === hoveredSegmentIndex
+    )
       return;
-    }
+    const action =
+      kind === SegmentationRepresentations.Labelmap ? 'paint' : 'addContour';
+    if (
+      !check(viewport, action, {
+        segmentationId,
+        segmentIndex: hoveredSegmentIndex,
+      }).allowed
+    )
+      return;
 
     setActiveSegmentIndex(segmentationId, hoveredSegmentIndex);
 
     const renderingEngine = viewport.getRenderingEngine();
-    const viewportIds = renderingEngine.getViewports().map((v) => v.id);
+    const viewports = renderingEngine.getViewports();
 
-    // update states
-    triggerSegmentationModified(segmentationId);
-    triggerAnnotationRenderForViewportIds(viewportIds);
+    triggerAnnotationRender(viewports);
   }
 }
 

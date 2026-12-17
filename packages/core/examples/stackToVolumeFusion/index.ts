@@ -1,299 +1,144 @@
-import type { PlanarViewport, Types } from '@cornerstonejs/core';
 import {
   RenderingEngine,
   Enums,
-  getRenderingEngine,
-  volumeLoader,
-  utilities,
+  displaySetRegistry,
+  imageLoader,
   viewportProjection,
+  type PlanarViewport,
 } from '@cornerstonejs/core';
 import {
-  initDemo,
-  createImageIdsAndCacheMetaData,
-  setTitleAndDescription,
+  addTool,
+  BrushTool,
+  context,
+  Enums as ToolsEnums,
+  segmentation,
+  ToolGroupManager,
+} from '@cornerstonejs/tools';
+import {
   addButtonToToolbar,
+  addManipulationBindings,
+  initDemo,
+  loadDemoSeries,
+  setTitleAndDescription,
 } from '../../../../utils/demo/helpers';
 import {
   ctPresentation,
   petColorMapPresentation,
 } from '../../../../utils/demo/helpers/volumePresentationRecipes';
-import * as cornerstoneTools from '@cornerstonejs/tools';
 
-// This is for debugging purposes
-console.warn(
-  'Click on index.ts to open source code for this example --------->'
-);
-
-const { ViewportType } = Enums;
-const { segmentation } = cornerstoneTools;
-
-// ======== Constants ======= //
-const renderingEngineId = 'myRenderingEngine';
-const viewportId = 'CT_STACK';
-
-// Define unique ids for the volumes
-const volumeLoaderScheme = 'cornerstoneStreamingImageVolume'; // Loader id which defines which volume loader to use
-const ctVolumeName = 'CT_VOLUME_ID'; // Id of the volume less loader prefix
-const ctVolumeId = `${volumeLoaderScheme}:${ctVolumeName}`; // VolumeId with loader id + volume id
-
-// Define a unique id for the volume
-const ptVolumeName = 'PT_VOLUME_ID';
-const ptVolumeId = `${volumeLoaderScheme}:${ptVolumeName}`;
-const stackDisplaySetId = 'stackToVolumeFusion:stack';
-const ctDisplaySetId = 'stackToVolumeFusion:ct';
-const ptDisplaySetId = 'stackToVolumeFusion:pt';
-
-// Segmentation ID
-const segmentationId = 'MY_SEGMENTATION_ID';
-
-// Parse URL flags for comparison: ?url=<wadoRsRoot>&useLegacyMetadataProvider=true
-const urlParams = new URLSearchParams(
-  typeof window !== 'undefined' ? window.location.search : ''
-);
-const wadoRsRootFromUrl = urlParams.get('url') ?? urlParams.get('wadoRsRoot');
+const params = new URLSearchParams(location.search);
+const wadoRsRoot = params.get('url') || params.get('wadoRsRoot') || undefined;
 const useLegacyMetadataProvider =
-  urlParams.get('useLegacyMetadataProvider') === 'true';
+  params.get('useLegacyMetadataProvider') === 'true';
+const StudyInstanceUID =
+  '1.3.6.1.4.1.14519.5.2.1.7009.2403.334240657131972136850343327463';
 
-const defaultWadoRsRoot = 'https://d33do7qe4w26qo.cloudfront.net/dicomweb';
-const wadoRsRoot = wadoRsRootFromUrl ?? defaultWadoRsRoot;
-
-// ======== Set up page ======== //
-const descParts: string[] = [];
-if (useLegacyMetadataProvider) descParts.push('Legacy metadata provider');
-if (wadoRsRootFromUrl) descParts.push(`URL: ${wadoRsRoot}`);
 setTitleAndDescription(
-  'Stack Viewport First then Add Overlay Volume',
-  descParts.length ? descParts.join(' | ') : ''
+  'Add PET and a labelmap to CT',
+  'Start with CT. Scroll, pan or zoom, then add PET or create a mask and paint with the left button. The CT stays in place.'
 );
-
-const content = document.getElementById('content');
 const element = document.createElement('div');
 element.id = 'cornerstone-element';
 element.style.width = '512px';
 element.style.height = '512px';
+element.oncontextmenu = (event) => event.preventDefault();
+document.getElementById('content').appendChild(element);
 
-content.appendChild(element);
-let viewport: PlanarViewport;
-let renderingEngine: RenderingEngine;
-let ctImageIds, ptImageIds;
-addButtonToToolbar({
-  title: 'Stack to Volume',
-  onClick: async () => {
-    const viewPresentation = viewportProjection.getPresentation(viewport);
-    const viewReference = viewport.getViewReference();
-
-    await convertStackToFusionVolume();
-    viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
-
-    // viewport.render();
-
-    console.warn(
-      'Setting view presentation and reference',
-      viewPresentation,
-      viewReference
-    );
-
-    const viewState = viewportProjection.withPresentation(
-      viewport,
-      viewPresentation
-    );
-
-    if (viewState) {
-      viewport.setViewState(viewState);
-    }
-
-    viewport.setViewReference(viewReference);
-    viewport.render();
-  },
-});
-
-addButtonToToolbar({
-  title: 'Stack to Volume with Labelmap',
-  onClick: async () => {
-    const viewReference = viewport.getViewReference();
-
-    await convertStackToVolumeWithLabelmap();
-    viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
-
-    viewport.setViewReference(viewReference);
-    viewport.render();
-  },
-});
-
-/**
- * Runs the demo
- */
 async function run() {
-  // Init Cornerstone and related libraries (useLegacyMetadataProvider from URL for comparison)
   await initDemo({ useLegacyMetadataProvider });
-
-  ptImageIds = await createImageIdsAndCacheMetaData({
-    StudyInstanceUID:
-      '1.3.6.1.4.1.14519.5.2.1.7009.2403.334240657131972136850343327463',
-    SeriesInstanceUID:
-      '1.3.6.1.4.1.14519.5.2.1.7009.2403.879445243400782656317561081015',
-    wadoRsRoot,
-  });
-
-  ctImageIds = await createImageIdsAndCacheMetaData({
-    StudyInstanceUID:
-      '1.3.6.1.4.1.14519.5.2.1.7009.2403.334240657131972136850343327463',
+  const imageIds = await loadDemoSeries({
+    StudyInstanceUID,
     SeriesInstanceUID:
       '1.3.6.1.4.1.14519.5.2.1.7009.2403.226151125820845824875394858561',
     wadoRsRoot,
   });
-
-  // Instantiate a rendering engine
-  renderingEngine = new RenderingEngine(renderingEngineId);
-
-  // Create a stack viewport
-  utilities.genericViewportDisplaySetMetadataProvider.add(stackDisplaySetId, {
-    kind: 'planar',
-    imageIds: ctImageIds,
-  });
-  utilities.genericViewportDisplaySetMetadataProvider.add(ctDisplaySetId, {
-    kind: 'planar',
-    imageIds: ctImageIds,
-    volumeId: ctVolumeId,
-  });
-  utilities.genericViewportDisplaySetMetadataProvider.add(ptDisplaySetId, {
-    kind: 'planar',
-    imageIds: ptImageIds,
-    volumeId: ptVolumeId,
-  });
-
-  const viewportInput = {
+  const engine = new RenderingEngine('myRenderingEngine');
+  const viewportId = 'CT_STACK';
+  engine.enableElement({
     viewportId,
-    type: ViewportType.PLANAR,
+    type: Enums.ViewportType.PLANAR,
     element,
-    defaultOptions: {
-      background: [0.2, 0, 0.2] as Types.Point3,
+    defaultOptions: { background: [0.2, 0, 0.2] },
+  });
+  const viewport = engine.getViewport<PlanarViewport>(viewportId);
+  const tools = ToolGroupManager.createToolGroup('fusion');
+  addManipulationBindings(tools);
+  tools.addViewport(viewportId, engine.id);
+  displaySetRegistry.add('CT', { imageIds });
+  await viewport.setDisplaySets({
+    displaySetId: 'CT',
+    options: {
+      initialImageIdIndex: Math.floor(imageIds.length / 2),
+      appearance: ctPresentation(),
     },
-  };
-
-  renderingEngine.enableElement(viewportInput);
-
-  // Get the stack viewport that was created
-  viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
-
-  // Set the stack on the viewport
-  await viewport.setDisplaySets({ displaySetId: stackDisplaySetId });
-
-  // Create and cache both volumes
-  const ctVolume = await volumeLoader.createAndCacheVolume(ctVolumeId, {
-    imageIds: ctImageIds,
   });
-
-  const ptVolume = await volumeLoader.createAndCacheVolume(ptVolumeId, {
-    imageIds: ptImageIds,
+  const framing = viewportProjection.withFraming(viewport, {
+    zoom: 2.4,
+    pan: [-100 / 2.4, -100 / 2.4],
   });
-
-  // Load the volumes
-  await ctVolume.load();
-  await ptVolume.load();
-
-  // Create a segmentation of the same resolution as the source data
-  volumeLoader.createAndCacheDerivedLabelmapVolume(ctVolumeId, {
-    volumeId: segmentationId,
-  });
-
-  // Render the image - note the offset/zoom is specifically set to to be re-rendered after the viewport is updated
+  if (framing) viewport.setViewState(framing);
   viewport.render();
 
-  const zoom = 2.4;
-  const viewState = viewportProjection.withPresentation(viewport, {
-    zoom,
-    pan: [-100 / zoom, -100 / zoom],
+  // Fetch the PET series only on request. It is an overlay on the CT.
+  const pet = addButtonToToolbar({
+    title: 'Add PET',
+    onClick: async () => {
+      pet.disabled = true;
+      try {
+        if (
+          viewport.getDisplaySets().some((set) => set.displaySetId === 'PET')
+        ) {
+          await viewport.removeDisplaySet('PET');
+          pet.textContent = 'Add PET';
+        } else {
+          if (!displaySetRegistry.get('PET')) {
+            const petImages = await loadDemoSeries({
+              StudyInstanceUID,
+              SeriesInstanceUID:
+                '1.3.6.1.4.1.14519.5.2.1.7009.2403.879445243400782656317561081015',
+              wadoRsRoot,
+            });
+            displaySetRegistry.add('PET', { imageIds: petImages });
+          }
+          await viewport.addDisplaySet('PET', {
+            role: 'overlay',
+            appearance: petColorMapPresentation(),
+          });
+          pet.textContent = 'Remove PET';
+        }
+        viewport.render();
+      } finally {
+        pet.disabled = false;
+      }
+    },
   });
 
-  if (viewState) {
-    viewport.setViewState(viewState);
-  }
-}
-
-/**
- * Converts stack viewport to volume viewport with fusion
- */
-async function convertStackToFusionVolume() {
-  // Disable the current viewport
-  const renderingEngine = getRenderingEngine(renderingEngineId);
-  renderingEngine.disableElement(viewportId);
-
-  // Create new volume viewport
-  const viewportInput = {
-    viewportId,
-    type: ViewportType.PLANAR,
-    element,
-    defaultOptions: {
-      orientation: Enums.OrientationAxis.AXIAL,
-      background: [0.5, 0.7, 0.5] as Types.Point3,
-    },
-  };
-
-  // Enable the volume viewport
-  renderingEngine.enableElement(viewportInput);
-
-  viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
-
-  // Set both volumes on the viewport with fusion
-  await viewport.setDisplaySets(
-    { displaySetId: ctDisplaySetId },
-    { displaySetId: ptDisplaySetId }
-  );
-  viewport.setDisplaySetPresentation(ctDisplaySetId, ctPresentation());
-  viewport.setDisplaySetPresentation(ptDisplaySetId, petColorMapPresentation());
-}
-
-/**
- * Converts stack viewport to volume viewport with a labelmap for segmentation
- */
-async function convertStackToVolumeWithLabelmap() {
-  // Disable the current viewport
-  const renderingEngine = getRenderingEngine(renderingEngineId);
-  renderingEngine.disableElement(viewportId);
-
-  // Create new volume viewport
-  const viewportInput = {
-    viewportId,
-    type: ViewportType.PLANAR,
-    element,
-    defaultOptions: {
-      orientation: Enums.OrientationAxis.AXIAL,
-      background: [0.2, 0.7, 0.2] as Types.Point3,
-    },
-  };
-
-  // Enable the volume viewport
-  renderingEngine.enableElement(viewportInput);
-
-  viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
-
-  // Add the segmentation to state
-  await segmentation.addSegmentations([
-    {
-      segmentationId,
-      representation: {
-        type: cornerstoneTools.Enums.SegmentationRepresentations.Labelmap,
-        data: {
-          volumeId: segmentationId,
+  // The labelmap always uses the CT grid, even when PET is visible.
+  const mask = addButtonToToolbar({
+    title: 'Create editable labelmap',
+    onClick: async () => {
+      mask.disabled = true;
+      const images = imageLoader.createAndCacheDerivedLabelmapImages(imageIds);
+      const segmentationId = 'MY_SEGMENTATION_ID';
+      await segmentation.addSegmentations([
+        {
+          segmentationId,
+          representation: {
+            type: ToolsEnums.SegmentationRepresentations.Labelmap,
+            data: { imageIds: images.map((image) => image.imageId) },
+          },
         },
-      },
+      ]);
+      context
+        .forViewport(viewport)
+        .configure({ activeSegmentationId: segmentationId });
+      addTool(BrushTool);
+      tools.addTool(BrushTool.toolName);
+      tools.setToolActive(BrushTool.toolName, {
+        bindings: [{ mouseButton: ToolsEnums.MouseBindings.Primary }],
+      });
+      mask.textContent = 'Editing CT labelmap';
     },
-  ]);
-
-  // Set the volume on the viewport
-  await viewport.setDisplaySets({ displaySetId: ctDisplaySetId });
-  viewport.setDisplaySetPresentation(ctDisplaySetId, ctPresentation());
-
-  // Add the segmentation representation to the viewport
-  const segmentationRepresentation = {
-    segmentationId,
-    type: cornerstoneTools.Enums.SegmentationRepresentations.Labelmap,
-  };
-
-  await segmentation.addLabelmapRepresentationToViewport(viewportId, [
-    segmentationRepresentation,
-  ]);
+  });
 }
-
 run();

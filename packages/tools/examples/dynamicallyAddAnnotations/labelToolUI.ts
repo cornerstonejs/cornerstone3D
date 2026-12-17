@@ -68,7 +68,7 @@ function addButtonListeners(form: HTMLFormElement): void {
           ? utilities.imageToWorldCoords(currentImageId, coords)
           : viewport.canvasToWorld(coords);
 
-      LabelTool.hydrate(viewport.id, position, text);
+      LabelTool.hydrate(viewport, position, text);
     });
   });
 }

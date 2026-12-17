@@ -9,7 +9,7 @@ import { resetRenderingCapabilities } from '../src/utilities/renderingCapabiliti
 import ContextPoolRenderingEngine from '../src/RenderingEngine/ContextPoolRenderingEngine';
 import TiledRenderingEngine from '../src/RenderingEngine/TiledRenderingEngine';
 import vtkStreamingOpenGLRenderWindow from '../src/RenderingEngine/vtkClasses/vtkStreamingOpenGLRenderWindow';
-import { SAMPLED_SLICE_REST_DELAY_MS } from '../src/RenderingEngine/GenericViewport/Planar/planarSampledSliceRest';
+import { CPU_SLICE_REST_DELAY_MS } from '../src/RenderingEngine/Viewports/Planar/planarCpuSliceRest';
 
 const { Enums, cache, imageLoader, metaData, utilities } = cornerstone3D;
 const { Events, ViewportType } = Enums;
@@ -52,7 +52,8 @@ function removeWebGL() {
 
 /** Runs init() again, so that it finds the WebGL of the browser as it is now. */
 function initAgain() {
-  resetRenderingCapabilities();
+  // A cold start without a GPU differs from temporary blocking of a known GPU.
+  resetRenderingCapabilities({ clearStorage: true });
   resetInitialization();
   init();
 }
@@ -130,7 +131,7 @@ async function waitForFrames(count) {
  */
 async function waitForDraws() {
   await new Promise((resolve) =>
-    setTimeout(resolve, 3 * SAMPLED_SLICE_REST_DELAY_MS)
+    setTimeout(resolve, 3 * CPU_SLICE_REST_DELAY_MS)
   );
   await waitForFrames(3);
 }
@@ -154,11 +155,13 @@ async function showStackWithoutWebGL(engine) {
     element.addEventListener(Events.IMAGE_RENDERED, resolve, { once: true });
   });
 
-  utilities.genericViewportDisplaySetMetadataProvider.add(
-    'withoutWebGL:stack',
-    { kind: 'planar', imageIds: createImageIds(), initialImageIdIndex: 0 }
-  );
-  await viewport.setDisplaySets({ displaySetId: 'withoutWebGL:stack' });
+  cornerstone3D.displaySetRegistry.add('withoutWebGL:stack', {
+    imageIds: createImageIds(),
+  });
+  await viewport.setDisplaySets({
+    displaySetId: 'withoutWebGL:stack',
+    options: { initialImageIdIndex: 0 },
+  });
   await mounted;
   await waitForDraws();
 
@@ -186,7 +189,7 @@ describe('A planar viewport on a device without WebGL -- ', () => {
   afterEach(() => {
     engine?.destroy();
     engine = undefined;
-    utilities.genericViewportDisplaySetMetadataProvider.clear();
+    cornerstone3D.displaySetRegistry.clear();
     cache.purgeCache();
     metaData.removeAllProviders();
     imageLoader.unregisterAllImageLoaders();
@@ -217,23 +220,25 @@ describe('A planar viewport on a device without WebGL -- ', () => {
         });
       });
 
-      utilities.genericViewportDisplaySetMetadataProvider.add(
-        'withoutWebGL:stack',
-        {
-          kind: 'planar',
-          imageIds: createImageIds(),
-          initialImageIdIndex: 0,
-        }
-      );
-      await viewport.setDisplaySets({ displaySetId: 'withoutWebGL:stack' });
+      cornerstone3D.displaySetRegistry.add('withoutWebGL:stack', {
+        imageIds: createImageIds(),
+      });
+      await viewport.setDisplaySets({
+        displaySetId: 'withoutWebGL:stack',
+        options: { initialImageIdIndex: 0 },
+      });
       await rendered;
 
       expect(
-        viewport.getRenderPlan().map(({ draw, renderMode }) => ({
+        viewport.getRenderPlan().map(({ reslice, draw, backend, reason }) => ({
+          reslice,
           draw,
-          renderMode,
+          backend,
+          reason,
         }))
-      ).toEqual([{ draw: 'cpu', renderMode: 'cpuImage' }]);
+      ).toEqual([
+        { reslice: 'none', draw: 'canvas', backend: 'cpu', reason: 'noWebGL' },
+      ]);
       expect(brightestShownValue(element)).toBeGreaterThan(0);
       expect(webGL.counter.webGLContexts).toBe(0);
       expect(renderWindowSpy).not.toHaveBeenCalled();
@@ -316,6 +321,33 @@ describe('A planar viewport on a device without WebGL -- ', () => {
           .filter((canvas) => canvas.style.display !== 'none')
           .map(({ width, height }) => [width, height]),
       }).toEqual({ renderedEvents: 1, drawn: true, canvasSizes: [[96, 96]] });
+      expect(webGL.counter.webGLContexts).toBe(0);
+    });
+
+    it(`keeps the camera through a resize of ${name} with keepCamera true, and fits the view to the new size with keepCamera false`, async () => {
+      engine = new Engine(`withoutWebGLKeepCamera:${Engine.name}`);
+
+      const element = await showStackWithoutWebGL(engine);
+      const viewport = engine.getViewport('withoutWebGL');
+      const parallelScale = () =>
+        viewport.getResolvedView().toICamera().parallelScale;
+
+      viewport.setViewFraming({ zoom: 2, pan: [0, 0] });
+
+      const before = parallelScale();
+
+      element.style.height = '96px';
+      engine.resize(true, true);
+      await waitForDraws();
+
+      expect(parallelScale()).toBeCloseTo(before, 4);
+      expect(viewport.getViewFraming().zoom).not.toBeCloseTo(2, 2);
+
+      element.style.height = '128px';
+      engine.resize(true, false);
+      await waitForDraws();
+
+      expect(viewport.getViewFraming().zoom).toBeCloseTo(1, 4);
       expect(webGL.counter.webGLContexts).toBe(0);
     });
   });

@@ -1,3 +1,4 @@
+import { viewportKey } from '../viewportKey';
 import type { Types } from '@cornerstonejs/core';
 import {
   getRenderingEngine,
@@ -22,9 +23,11 @@ type auxiliaryEvent = {
 };
 
 export type SynchronizerOptions = {
+  /** Pausing a target for drawing also pauses playback on sources that move it. */
+  synchronizesPosition?: boolean;
   auxiliaryEvents?: auxiliaryEvent[];
   eventSource?: eventSource;
-  viewPresentation?: Types.ViewPresentationSelector;
+  viewFraming?: Types.ViewFramingSelector;
   syncInvertState?: boolean;
   syncColormap?: boolean;
 };
@@ -43,8 +46,15 @@ class Synchronizer {
   private _eventHandler: ISynchronizerEventHandler;
   private _eventListener: EventListenerOrEventListenerObject;
   private _eventSource: eventSource;
-  private _ignoreFiredEvents: boolean;
+  private _dispatching = false;
+  private _loading?: { source: Types.IViewportId; latest?: Event };
   private _sourceViewports: Array<Types.IViewportId>;
+  /**
+   * The element of each source viewport whose events the synchronizer
+   * listens to, by engine and viewport ID. A source that is not
+   * enabled yet has none until its ELEMENT_ENABLED.
+   */
+  private _sourceElements = new Map<string, HTMLDivElement>();
   private _targetViewports: Array<Types.IViewportId>;
   private _viewportOptions: Record<string, Record<string, unknown>> = {};
   /**
@@ -68,7 +78,6 @@ class Synchronizer {
     this._eventName = eventName;
     this._eventHandler = eventHandler;
     this._eventListener = this._onEvent.bind(this);
-    this._ignoreFiredEvents = false;
     this._sourceViewports = [];
     this._targetViewports = [];
     this._options = options || {};
@@ -85,6 +94,10 @@ class Synchronizer {
    */
   public isDisabled(): boolean {
     return !this._enabled || !this._hasSourceElements();
+  }
+
+  public get synchronizesPosition(): boolean {
+    return this._options.synchronizesPosition === true;
   }
 
   /**
@@ -127,6 +140,7 @@ class Synchronizer {
    */
   public setEnabled(enabled: boolean) {
     this._enabled = enabled;
+    if (!enabled && this._loading) this._loading.latest = undefined;
   }
 
   /**
@@ -152,7 +166,9 @@ class Synchronizer {
   }
 
   /**
-   * Add a viewport to the list of targets and sources both.
+   * Add a viewport to the list of targets and sources both. A viewport that
+   * is not enabled yet is added too, and becomes a source when it is
+   * enabled (see `addSource`).
    * @param viewportInfo - The viewportId and its renderingEngineId to add to the list of targets and sources.
    */
   public add(viewportInfo: Types.IViewportId): void {
@@ -161,7 +177,14 @@ class Synchronizer {
   }
 
   /**
-   * Add a viewport to the list of sources (source ONLY)
+   * Add a viewport to the list of sources (source ONLY).
+   *
+   * The viewport is known by its rendering engine id and its viewport id, so
+   * it can be added before it is enabled, as an application names the panes
+   * of a group before they exist: the synchronizer then listens to its events
+   * from its ELEMENT_ENABLED on. A viewport that is disabled leaves the
+   * synchronizer, so one that is enabled again under the same id is added
+   * again, before or after that enable.
    * @param viewportInfo - The viewportId and its renderingEngineId to add to the list of targets and sources.
    */
   public addSource(viewportInfo: Types.IViewportId): void {
@@ -170,31 +193,9 @@ class Synchronizer {
     }
 
     const { renderingEngineId, viewportId } = viewportInfo;
-
-    const viewport =
-      getRenderingEngine(renderingEngineId).getViewport(viewportId);
-
-    if (!viewport) {
-      cs3dLogger.warn(
-        `Synchronizer.addSource: No viewport for ${renderingEngineId} ${viewportId}`
-      );
-      return;
-    }
-
-    const eventSource =
-      this._eventSource === 'element' ? viewport.element : eventTarget;
-
-    eventSource.addEventListener(this._eventName, this._eventListener);
-
-    // Use a default source of 'element' if not provided just like we do for the main event.
-    this._auxiliaryEvents.forEach(({ name, source = 'element' }) => {
-      const target = source === 'element' ? viewport.element : eventTarget;
-      target.addEventListener(name, this._eventListener);
-    });
-
-    this._updateDisableHandlers();
-
-    this._sourceViewports.push(viewportInfo);
+    this._sourceViewports.push({ renderingEngineId, viewportId });
+    this._listenToSource(viewportInfo);
+    this._updateElementHandlers();
   }
 
   /**
@@ -208,7 +209,7 @@ class Synchronizer {
     }
 
     this._targetViewports.push(viewportInfo);
-    this._updateDisableHandlers();
+    this._updateElementHandlers();
   }
 
   /**
@@ -227,9 +228,12 @@ class Synchronizer {
     return this._targetViewports;
   }
 
+  /**
+   * Takes every viewport out of the synchronizer and removes its listeners.
+   */
   public destroy(): void {
-    this._sourceViewports.forEach((s) => this.removeSource(s));
-    this._targetViewports.forEach((t) => this.removeTarget(t));
+    [...this._sourceViewports].forEach((s) => this.removeSource(s));
+    [...this._targetViewports].forEach((t) => this.removeTarget(t));
   }
 
   /**
@@ -252,24 +256,10 @@ class Synchronizer {
       return;
     }
 
-    const eventSource =
-      this._eventSource === 'element'
-        ? this.getViewportElement(viewportInfo)
-        : eventTarget;
-
-    this._sourceViewports.splice(index, 1);
-
-    eventSource.removeEventListener(this._eventName, this._eventListener);
-
-    this._auxiliaryEvents.forEach(({ name, source = 'element' }) => {
-      const target =
-        source === 'element'
-          ? this.getViewportElement(viewportInfo)
-          : eventTarget;
-      target.removeEventListener(name, this._eventListener);
-    });
-
-    this._updateDisableHandlers();
+    const [removed] = this._sourceViewports.splice(index, 1);
+    if (this._loading?.source === removed) this._loading.latest = undefined;
+    this._stopListeningToSource(viewportInfo);
+    this._updateElementHandlers();
   }
 
   /**
@@ -286,7 +276,7 @@ class Synchronizer {
     }
 
     this._targetViewports.splice(index, 1);
-    this._updateDisableHandlers();
+    this._updateElementHandlers();
   }
 
   public hasSourceViewport(
@@ -313,12 +303,21 @@ class Synchronizer {
     sourceViewport: Types.IViewportId,
     sourceEvent: Event
   ): void {
-    if (this.isDisabled() || this._ignoreFiredEvents) {
+    if (this.isDisabled() || this._dispatching) return;
+
+    // Keep up with rapid scrolling while the target is loading. Events from
+    // the target are feedback and must not move the original source.
+    if (this._loading) {
+      if (
+        this.synchronizesPosition &&
+        this._loading.source === sourceViewport
+      ) {
+        this._loading.latest = sourceEvent;
+      }
       return;
     }
 
-    this._ignoreFiredEvents = true;
-
+    this._dispatching = true;
     const promises = [];
     try {
       for (let i = 0; i < this._targetViewports.length; i++) {
@@ -339,8 +338,6 @@ class Synchronizer {
           this._options
         );
 
-        // if the result is a promise, then add it to the list of promises
-        // to wait for before setting _ignoreFiredEvents to false
         if (result instanceof Promise) {
           promises.push(result);
         }
@@ -348,20 +345,20 @@ class Synchronizer {
     } catch (ex) {
       cs3dLogger.warn(`Synchronizer, for: ${this._eventName}`, ex);
     } finally {
+      this._dispatching = false;
       if (promises.length) {
+        this._loading = { source: sourceViewport };
         Promise.allSettled(promises).then(() => {
-          this._ignoreFiredEvents = false;
+          const { latest } = this._loading;
+          this._loading = undefined;
+          if (latest) this.fireEvent(sourceViewport, latest);
         });
-      } else {
-        this._ignoreFiredEvents = false;
       }
     }
   }
 
   private _onEvent = (evt: Event): void => {
-    if (this._ignoreFiredEvents === true) {
-      return;
-    }
+    if (this._dispatching) return;
 
     // If no target viewports, then return immediately, this is useful
     // when switching between layouts, when previous layout has disabled
@@ -381,102 +378,134 @@ class Synchronizer {
       return;
     }
 
-    const { renderingEngineId, viewportId } = enabledElement;
-
-    // If the viewport has been removed from the synchronizer before the event is
-    // fired, then return immediately.
-    if (
-      !_containsViewport(this._sourceViewports, {
-        renderingEngineId,
-        viewportId,
-      })
-    ) {
-      return;
-    }
-
-    this.fireEvent(
-      {
-        renderingEngineId,
-        viewportId,
-      },
-      evt
-    );
+    const source =
+      this._sourceViewports[
+        _getViewportIndex(this._sourceViewports, enabledElement)
+      ];
+    if (source) this.fireEvent(source, evt);
   };
 
   private _hasSourceElements(): boolean {
     return this._sourceViewports.length !== 0;
   }
 
-  private _updateDisableHandlers(): void {
-    const viewports = _getUniqueViewports(
-      this._sourceViewports,
-      this._targetViewports
-    );
-    const _remove = this.remove.bind(this);
-    const disableHandler = (elementDisabledEvent) => {
-      _remove(elementDisabledEvent.detail.element);
-    };
+  /**
+   * Listens to the events of a source viewport, on its element or on the
+   * global event target, when the viewport is enabled; a viewport that is
+   * not enabled yet gets its listeners at its ELEMENT_ENABLED.
+   */
+  private _listenToSource(viewportInfo: Types.IViewportId): void {
+    const { renderingEngineId, viewportId } = viewportInfo;
+    const viewport =
+      getRenderingEngine(renderingEngineId)?.getViewport(viewportId);
 
-    viewports.forEach((vp) => {
-      const eventSource = this.getEventSource(vp);
+    if (!viewport) {
+      return;
+    }
 
-      if (!eventSource) {
-        return;
-      }
+    const { element } = viewport;
+    const eventSource = this._eventSource === 'element' ? element : eventTarget;
 
-      eventSource.removeEventListener(
-        Enums.Events.ELEMENT_DISABLED,
-        disableHandler
-      );
-      eventSource.addEventListener(
-        Enums.Events.ELEMENT_DISABLED,
-        disableHandler
-      );
+    eventSource.addEventListener(this._eventName, this._eventListener);
+
+    this._auxiliaryEvents.forEach(({ name, source = 'element' }) => {
+      const target = source === 'element' ? element : eventTarget;
+      target.addEventListener(name, this._eventListener);
+    });
+
+    this._sourceElements.set(viewportKey(viewportInfo), element);
+  }
+
+  /**
+   * Removes the listeners of a source viewport from the element they were
+   * added to, which a disabled viewport no longer gives. A source that was
+   * never enabled has none.
+   */
+  private _stopListeningToSource(viewportInfo: Types.IViewportId): void {
+    const key = viewportKey(viewportInfo);
+    const element = this._sourceElements.get(key);
+
+    if (!element) {
+      return;
+    }
+
+    this._sourceElements.delete(key);
+
+    const eventSource = this._eventSource === 'element' ? element : eventTarget;
+
+    eventSource.removeEventListener(this._eventName, this._eventListener);
+
+    this._auxiliaryEvents.forEach(({ name, source = 'element' }) => {
+      const target = source === 'element' ? element : eventTarget;
+      target.removeEventListener(name, this._eventListener);
     });
   }
 
-  private getEventSource(viewportInfo: Types.IViewportId): EventTarget {
-    return this._eventSource === 'element'
-      ? this.getViewportElement(viewportInfo)
-      : eventTarget;
-  }
+  /**
+   * Listens to the events of a source viewport that was added before it was
+   * enabled, by the rendering engine id and the viewport id of the event.
+   */
+  private _onElementEnabled = (
+    evt: Types.EventTypes.ElementEnabledEvent
+  ): void => {
+    const { renderingEngineId, viewportId } = evt.detail;
+    const viewportInfo = { renderingEngineId, viewportId };
 
-  private getViewportElement(viewportInfo: Types.IViewportId): HTMLDivElement {
-    const { renderingEngineId, viewportId } = viewportInfo;
-    const renderingEngine = getRenderingEngine(renderingEngineId);
-    if (!renderingEngine) {
-      return null;
-    }
-    const viewport = renderingEngine.getViewport(viewportId);
-    if (!viewport) {
-      return null;
-    }
-    return viewport.element;
-  }
-}
-
-function _getUniqueViewports(
-  vp1: Array<Types.IViewportId>,
-  vp2: Array<Types.IViewportId>
-): Array<Types.IViewportId> {
-  const unique = [];
-
-  const vps = vp1.concat(vp2);
-
-  for (let i = 0; i < vps.length; i++) {
-    const vp = vps[i];
     if (
-      !unique.some(
-        (u) =>
-          vp.renderingEngineId === u.renderingEngineId &&
-          vp.viewportId === u.viewportId
-      )
+      !_containsViewport(this._sourceViewports, viewportInfo) ||
+      this._sourceElements.has(viewportKey(viewportInfo))
     ) {
-      unique.push(vp);
+      return;
+    }
+
+    this._listenToSource(viewportInfo);
+    this._updateElementHandlers();
+  };
+
+  /**
+   * Takes the viewport of a disabled element out of the synchronizer, by the
+   * rendering engine id and the viewport id of the event.
+   */
+  private _onElementDisabled = (
+    evt: Types.EventTypes.ElementDisabledEvent
+  ): void => {
+    const { renderingEngineId, viewportId } = evt.detail;
+
+    this.remove({ renderingEngineId, viewportId });
+  };
+
+  /**
+   * Listens to `ELEMENT_DISABLED` while the synchronizer has a viewport, and
+   * to `ELEMENT_ENABLED` while it has a source that is not enabled yet, each
+   * with one function for the synchronizer, on the global event target where
+   * the rendering engine fires the events, so each listener is added once
+   * and goes with the last viewport that needs it.
+   */
+  private _updateElementHandlers(): void {
+    if (this._sourceViewports.length || this._targetViewports.length) {
+      eventTarget.addEventListener(
+        Enums.Events.ELEMENT_DISABLED,
+        this._onElementDisabled
+      );
+    } else {
+      eventTarget.removeEventListener(
+        Enums.Events.ELEMENT_DISABLED,
+        this._onElementDisabled
+      );
+    }
+
+    if (this._sourceViewports.length > this._sourceElements.size) {
+      eventTarget.addEventListener(
+        Enums.Events.ELEMENT_ENABLED,
+        this._onElementEnabled
+      );
+    } else {
+      eventTarget.removeEventListener(
+        Enums.Events.ELEMENT_ENABLED,
+        this._onElementEnabled
+      );
     }
   }
-
-  return unique;
 }
 
 function _getViewportIndex(

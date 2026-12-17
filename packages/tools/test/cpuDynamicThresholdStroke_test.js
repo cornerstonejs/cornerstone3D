@@ -133,7 +133,9 @@ describe('The dynamic threshold brush on a CPU viewport:', () => {
       sliceIndex: 0,
     });
 
-    await testUtils.setStackOnNextViewport(gpuViewport, [imageId], 0);
+    await testUtils.setStackOnNextViewport(gpuViewport, [imageId], 0, {
+      renderBackend: 'gpu',
+    });
     await testUtils.setStackOnNextViewport(cpuViewport, [imageId], 0, {
       renderBackend: 'cpu',
     });
@@ -146,6 +148,7 @@ describe('The dynamic threshold brush on a CPU viewport:', () => {
       segmentation.addSegmentations([
         {
           segmentationId,
+          collectionId: viewportId,
           representation: {
             type: Labelmap,
             data: { imageIds: [labelmapImage.imageId] },
@@ -157,18 +160,19 @@ describe('The dynamic threshold brush on a CPU viewport:', () => {
     });
 
     for (const { viewportId, segmentationId } of labelmaps) {
-      await segmentation.addSegmentationRepresentations(viewportId, [
-        { segmentationId, type: Labelmap },
-      ]);
+      csTools3d.context
+        .forViewport(renderingEngine.getViewport(viewportId))
+        .configure({
+          collections: { [viewportId]: 'edit' },
+          activeSegmentationId: segmentationId,
+        });
     }
     renderingEngine.render();
     await wait(500);
 
-    if (gpuViewport.getRenderPlan()[0].draw !== 'gpu') {
-      pending('this karma run draws every viewport on the CPU');
-    }
+    expect(gpuViewport.getRenderPlan()[0].draw).toBe('webgl');
 
-    expect(cpuViewport.getRenderPlan()[0].draw).toBe('cpu');
+    expect(cpuViewport.getRenderPlan()[0].draw).toBe('canvas');
 
     await strokeAlongRow(gpuViewport, 32, 8, 40);
     await strokeAlongRow(cpuViewport, 32, 8, 40);

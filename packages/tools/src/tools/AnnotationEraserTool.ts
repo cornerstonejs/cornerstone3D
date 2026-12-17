@@ -1,10 +1,10 @@
-import { BaseTool, AnnotationTool } from './base';
+import { getToolCandidates } from '../stateManagement/annotation/toolAnnotations';
+import { getEnabledElement } from '@cornerstonejs/core';
+import { canEditAnnotation } from '../display/gesture';
+import { isToolState } from '../stateManagement/annotation/annotationIndex';
+import { BaseTool } from './base';
 import type { EventTypes, PublicToolProps, ToolProps } from '../types';
-import {
-  getAnnotations,
-  getAnnotation,
-  removeAnnotation,
-} from '../stateManagement/annotation/annotationState';
+import { removeAnnotation } from '../stateManagement/annotation/annotationState';
 import { setAnnotationSelected } from '../stateManagement/annotation/annotationSelection';
 import { getToolGroupForViewport } from '../store/ToolGroupManager';
 
@@ -38,10 +38,12 @@ class AnnotationEraserTool extends BaseTool {
       return false;
     }
 
+    const { viewport } = getEnabledElement(element);
     const tools = toolGroup._toolInstances;
     const annotationsToRemove = [];
 
     for (const toolName in tools) {
+      if (isToolState(toolName)) continue;
       const toolInstance = tools[toolName];
 
       if (
@@ -52,7 +54,7 @@ class AnnotationEraserTool extends BaseTool {
         continue;
       }
 
-      const annotations = getAnnotations(toolName, element);
+      const annotations = getToolCandidates(toolName, element);
 
       const interactableAnnotations =
         toolInstance.filterInteractableAnnotationsForElement(
@@ -72,7 +74,8 @@ class AnnotationEraserTool extends BaseTool {
             currentPoints.canvas,
             10,
             interactionType
-          )
+          ) &&
+          canEditAnnotation(element, annotation)
         ) {
           annotationsToRemove.push(annotation.annotationUID);
         }
@@ -81,11 +84,7 @@ class AnnotationEraserTool extends BaseTool {
 
     for (const annotationUID of annotationsToRemove) {
       setAnnotationSelected(annotationUID);
-      const annotation = getAnnotation(annotationUID);
-      AnnotationTool.createAnnotationMemo(element, annotation, {
-        deleting: true,
-      });
-      removeAnnotation(annotationUID);
+      removeAnnotation(annotationUID, { recordHistory: true, viewport });
     }
 
     evt.preventDefault();

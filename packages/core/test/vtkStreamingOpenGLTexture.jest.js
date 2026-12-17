@@ -2,9 +2,12 @@ import { describe, it, expect, jest, beforeEach } from '@jest/globals';
 
 const mockConfig = { rendering: {} };
 const mockVolumes = new Map();
+const mockImages = new Map();
 
 jest.mock('../src/init', () => ({
   getConfiguration: () => mockConfig,
+  getShouldUseCPURendering: () => false,
+  getLossyDownsampling: () => ({ final: false }),
 }));
 jest.mock('../src/utilities/autoLoad', () => ({
   __esModule: true,
@@ -36,12 +39,13 @@ jest.mock('../src/cache/cache', () => ({
   __esModule: true,
   default: {
     getVolume: (volumeId) => mockVolumes.get(volumeId),
-    getImage: () => undefined,
+    getImage: (id) => mockImages.get(id),
   },
 }));
 
 import { extend } from '../src/RenderingEngine/vtkClasses/vtkStreamingOpenGLTexture';
 import autoLoad from '../src/utilities/autoLoad';
+import * as gpuAllocationTracker from '../src/utilities/gpuAllocationTracker';
 
 const depth = 8;
 const frameLength = 4 * 4;
@@ -108,6 +112,46 @@ function emptyVolume() {
 
   return volume;
 }
+
+it('widens compact CT uploads in one scratch slice per fill, with each value copied before reuse', () => {
+  const imageIds = ['ct:0', 'ct:1', 'ct:2'];
+  const volume = {
+    dataType: 'Float32Array',
+    isDynamicVolume: () => false,
+    imageIds,
+  };
+  const { texture, model } = reducedTexture(volume);
+  Object.assign(model, {
+    width: 4,
+    height: 4,
+    depth: 3,
+    components: 1,
+    inputDataType: 'Float32Array',
+  });
+  const copies = [];
+  const buffers = new Set();
+  model.context.texSubImage3D.mockImplementation((...args) => {
+    const data = args.at(-1);
+    buffers.add(data);
+    copies.push(data[0]);
+  });
+  imageIds.forEach((id, i) => {
+    const frame = new Int16Array(16).fill(i * 2000 - 1024);
+    mockImages.set(id, { voxelManager: { getScalarData: () => frame } });
+  });
+  try {
+    texture.update3DFromRaw();
+    expect(copies).toEqual([-1024, 976, 2976]);
+    expect(buffers.size).toBe(1);
+    expect([...buffers][0]).toBeInstanceOf(Float32Array);
+    texture.markAllFramesUpdated();
+    texture.update3DFromRaw();
+    expect(copies.slice(3)).toEqual(copies.slice(0, 3));
+    expect(buffers.size).toBe(2);
+  } finally {
+    mockImages.clear();
+  }
+});
 
 describe('vtkStreamingOpenGLTexture budgeted fill of a reduced texture', () => {
   // An unreachable time budget makes the slice budget the only limit, so the
@@ -288,5 +332,26 @@ describe('vtkStreamingOpenGLTexture storage fence', () => {
     expect(gl.getSyncParameter).not.toHaveBeenCalled();
     expect(modified).not.toHaveBeenCalled();
     expect(autoLoad).not.toHaveBeenCalled();
+  });
+});
+
+describe('vtkStreamingOpenGLTexture allocation tracking', () => {
+  it('cancels the noted allocation of this texture when it is released or deleted', () => {
+    const cancel = jest.spyOn(gpuAllocationTracker, 'cancelTextureAllocation');
+
+    try {
+      const { texture } = reducedTexture();
+
+      texture.releaseGraphicsResources();
+
+      expect(cancel).toHaveBeenLastCalledWith(texture);
+
+      cancel.mockClear();
+      texture.delete();
+
+      expect(cancel).toHaveBeenCalledWith(texture);
+    } finally {
+      cancel.mockRestore();
+    }
   });
 });

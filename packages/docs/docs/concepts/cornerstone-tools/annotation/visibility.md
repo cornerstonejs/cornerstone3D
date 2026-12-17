@@ -1,37 +1,44 @@
 ---
 id: visibility
 title: Visibility
-summary: API for controlling the visibility of annotations with methods to show/hide individual annotations or show all hidden annotations
+summary: Show and hide measurements locally or everywhere and explain what the viewport draws.
 ---
 
 # Visibility
 
-Annotations can have their visibility changed. You can use
-the visibility API to show/hide annotations.
+Set an eye in one viewport, or set the shared eye for every viewport
+that inherits it. A local choice wins until it is reset.
 
-## API
+```ts
+import { annotation, context } from '@cornerstonejs/tools';
 
-There are various APIs for showing and hiding annotations along with get/set methods
-
-```js
-import { annotation } from '@cornerstonejs/tools';
-
-// changing an annotation visibility to be visible (implicit visible param).
-annotation.visibility.setAnnotationVisibility(annotationUID);
-
-// changing an annotation visibility to NOT be visible.
-annotation.visibility.setAnnotationVisibility(annotationUID, false);
-
-// show all annotation(hidden)
-annotation.visibility.showAllAnnotations();
-
-// get if an annotation is visible or not.
-// Possible results are: undefined if there is no annotation for given UID, true if visible and false if not.
-annotation.visibility.isAnnotationVisible(annotationUID);
+const target = { annotationUID };
+const view = context.forViewport(viewport);
+const item = annotation.get(annotationUID);
+if (item) {
+  item.display.setVisible(false);
+  const local = item.display.forViewport(viewport);
+  local.setVisible(true);
+  local.resetVisibility(); // Follow the shared eye again.
+}
 ```
 
-## Read more
+An eye does not override collection membership, scope or the current
+slice. Hiding a collection also hides its children while keeping their
+individual eyes. To update a list on a change, subscribe to the view.
 
-:::note TIP
-Read more about the visibility API [here](/docs/api/tools/namespaces/annotation/namespaces/visibility)
-:::
+```ts
+function refresh() {
+  for (const { target, eye, visible, wouldDraw, reason } of view.list('annotation')) {
+    console.log(target.annotationUID, eye, visible, wouldDraw, reason);
+  }
+}
+refresh();
+const unsubscribe = view.subscribe(refresh);
+// When the panel closes
+unsubscribe();
+```
+
+An absent row can still be stored. Use `view.inspect(target)` to check
+its scope and collection. If the UID has been removed the result is
+`undefined`. See [scope and panel queries](../../../migration-guides/6x/6-display-layer.md).

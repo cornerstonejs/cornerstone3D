@@ -1,3 +1,4 @@
+import { overrideTextureFormats } from '../utils/overrideTextureFormats';
 import { expect, test, type Browser, type Page } from '@playwright/test';
 import { createExampleUrl, waitForRenderSettled } from '../utils/index';
 import {
@@ -16,11 +17,13 @@ const CT_DATA_ID = 'slice-first:ct';
 const PT_DATA_ID = 'slice-first:pt';
 const CT_VOLUME_ID = 'cornerstoneStreamingImageVolume:SLICE_FIRST_CT';
 const PT_VOLUME_ID = 'cornerstoneStreamingImageVolume:SLICE_FIRST_PT';
-const STORAGE_KEY = 'cornerstone3D.renderingCapabilities';
-const PROBE_VERSION = 2;
 const MAX_3D_TEXTURE_SIZE = 0x8073;
-/** The slab of every case: a maximum intensity slab of 10 mm. */
-const SLAB_THICKNESS = 10;
+/**
+ * The slab of every case: a maximum intensity slab of 20 mm, thicker than
+ * the 10 mm that automatic texture selection computes on the CPU, so a layer that the GPU
+ * can draw takes the GPU volume path.
+ */
+const SLAB_THICKNESS = 20;
 /**
  * The tolerance of `genericSliceFirstSlab.spec.ts` for a layer drawn by the
  * sampled path against the GPU volume path: at most 1 percent of the pixels
@@ -31,7 +34,7 @@ const MAX_DIFFERING_FRACTION = 0.01;
 const MIN_CONTENT_FRACTION = 0.05;
 /**
  * The part of the canvas whose stack image may differ by more than 1 level
- * between `vtkImage` and `cpuImage`: the tolerance of
+ * between `vtkFrame` and `canvasFrame`: the tolerance of
  * `genericStackDrawParity.spec.ts` for an image that is not moved.
  */
 const STACK_DIFFERING_FRACTION = 0.0002;
@@ -39,30 +42,31 @@ const LOAD_TIMEOUT_MS = 180000;
 const SWITCH_TIMEOUT_MS = 30000;
 
 type PlanLayer = {
-  dataId: string;
+  displaySetId: string;
   role: string;
-  slice: string;
+  reslice: string;
+  slab: number;
   draw: string;
-  renderMode: string;
-  reason: string;
+  backend: string;
+  reason?: string;
 };
 
 type PlanEvent = {
-  dataId: string;
+  displaySetId: string;
   previous?: PlanLayer;
   current: PlanLayer;
-  reason: string;
+  reason?: string;
 };
 
-type TestWindow = typeof window & {
+type TestWindow = {
   cornerstone: {
     getRenderingEngine: (id: string) => {
       getViewport: (viewportId: string) =>
         | {
             getActors: () => unknown[];
             getRenderPlan: () => PlanLayer[];
-            setDisplaySetPresentation: (
-              dataId: string,
+            setDisplaySetAppearance: (
+              displaySetId: string,
               props: { slabThickness?: number; blendMode?: number }
             ) => void;
             render: () => void;
@@ -89,19 +93,19 @@ type TestWindow = typeof window & {
     };
   };
   routerPlanEvents?: PlanEvent[];
-  routerTexStorage3D?: { failWidth?: number; calls: number[] };
+  routerAllocations?: { failWidth?: number; calls: number[] };
   routerContexts?: WebGL2RenderingContext[];
-};
+} & typeof window;
 
 /**
- * Opens the example with slice first on and waits until both volumes have
+ * Opens the example with automatic texture selection and waits until both volumes have
  * loaded, the coronal viewport draws the CT and the PT, and the render plan
  * changes of that viewport are recorded.
  */
 async function openExample(page: Page): Promise<void> {
   const url = createExampleUrl(EXAMPLE + '.html');
 
-  url.searchParams.set('sliceFirst', '1');
+  url.searchParams.set('textureMode', 'auto');
   url.searchParams.set('debug', 'false');
 
   await page.goto(url.toString());
@@ -161,15 +165,15 @@ function getPlan(page: Page): Promise<PlanLayer[]> {
   );
 }
 
-/** The slice, the draw, the render mode and the reason of the CT and the PT. */
+/** The reslice, the draw, the backend and the reason of the CT and the PT. */
 async function getPlanSummary(page: Page): Promise<string[][]> {
   const plan = await getPlan(page);
 
-  return [CT_DATA_ID, PT_DATA_ID].map((dataId) => {
-    const layer = plan.find((entry) => entry.dataId === dataId);
+  return [CT_DATA_ID, PT_DATA_ID].map((displaySetId) => {
+    const layer = plan.find((entry) => entry.displaySetId === displaySetId);
 
     return layer
-      ? [layer.slice, layer.draw, layer.renderMode, layer.reason]
+      ? [layer.reslice, layer.draw, layer.backend, layer.reason]
       : ['missing'];
   });
 }
@@ -177,8 +181,8 @@ async function getPlanSummary(page: Page): Promise<string[][]> {
 /** Waits until the plan of the CT and the PT is the given one. */
 async function expectPlan(
   page: Page,
-  ct: string[],
-  pt: string[]
+  ct: Array<string | undefined>,
+  pt: Array<string | undefined>
 ): Promise<void> {
   await expect
     .poll(() => getPlanSummary(page), { timeout: SWITCH_TIMEOUT_MS })
@@ -206,15 +210,15 @@ async function setCoronalSlab(
   slabThickness: number
 ): Promise<void> {
   await page.evaluate(
-    ({ engineId, viewportId, dataIds, slabThickness }) => {
+    ({ engineId, viewportId, displaySetIds, slabThickness }) => {
       const { cornerstone } = window as TestWindow;
       const viewport = cornerstone
         .getRenderingEngine(engineId)
         .getViewport(viewportId);
       const { BlendModes } = cornerstone.Enums;
 
-      for (const dataId of dataIds) {
-        viewport.setDisplaySetPresentation(dataId, {
+      for (const displaySetId of displaySetIds) {
+        viewport.setDisplaySetAppearance(displaySetId, {
           slabThickness,
           blendMode: slabThickness
             ? BlendModes.MAXIMUM_INTENSITY_BLEND
@@ -227,7 +231,7 @@ async function setCoronalSlab(
     {
       engineId: ENGINE_ID,
       viewportId: CORONAL_VIEWPORT_ID,
-      dataIds: [CT_DATA_ID, PT_DATA_ID],
+      displaySetIds: [CT_DATA_ID, PT_DATA_ID],
       slabThickness,
     }
   );
@@ -320,10 +324,10 @@ async function recordWebGLContexts(page: Page): Promise<void> {
       type: string,
       ...args: unknown[]
     ) {
-      const context = getContext.call(this, type, ...args);
+      const context = Reflect.apply(getContext, this, [type, ...args]);
 
       if (type === 'webgl2' && context) {
-        testWindow.routerContexts.push(context as WebGL2RenderingContext);
+        testWindow.routerContexts.push(context);
       }
 
       return context;
@@ -378,8 +382,8 @@ async function getHealthyPicture(browser: Browser): Promise<ViewportPixels> {
     await setCoronalSlab(page, SLAB_THICKNESS);
     await expectPlan(
       page,
-      ['gpuVolume', 'gpu', 'vtkVolumeSlice', 'slab'],
-      ['gpuVolume', 'gpu', 'vtkVolumeSlice', 'slab']
+      ['texture3d', 'webgl', 'gpu', 'slab'],
+      ['texture3d', 'webgl', 'gpu', 'slab']
     );
     healthyPicture = await readCoronal(page);
   } finally {
@@ -395,9 +399,9 @@ async function getHealthyPicture(browser: Browser): Promise<ViewportPixels> {
  */
 async function expectStaysDown(
   page: Page,
-  movedDataId: string,
-  ct: string[],
-  pt: string[]
+  movedDisplaySetId: string,
+  ct: Array<string | undefined>,
+  pt: Array<string | undefined>
 ): Promise<void> {
   await takePlanEvents(page);
 
@@ -412,10 +416,10 @@ async function expectStaysDown(
 
   expect(
     events
-      .filter((event) => event.dataId === movedDataId)
-      .map((event) => event.current.renderMode),
-    `${movedDataId}: render modes during a second slab on and off`
-  ).not.toContain('vtkVolumeSlice');
+      .filter((event) => event.displaySetId === movedDisplaySetId)
+      .map((event) => event.current.reslice),
+    `${movedDisplaySetId}: reslices during a second slab on and off`
+  ).not.toContain('texture3d');
 }
 
 test.describe('Router: a layer leaves the GPU volume path when its 3D texture cannot work', () => {
@@ -434,30 +438,15 @@ test.describe('Router: a layer leaves the GPU volume path when its 3D texture ca
       (window as TestWindow).cornerstone.getRenderingCapabilities()
     );
 
-    await page.evaluate(
-      ({ key, value }) => window.localStorage.setItem(key, value),
-      {
-        key: STORAGE_KEY,
-        value: JSON.stringify({
-          probeVersion: PROBE_VERSION,
-          renderer: capabilities.renderer,
-          formats: {
-            norm16: capabilities.norm16,
-            norm16Linear: capabilities.norm16Linear,
-            float: capabilities.float,
-            floatLinear: false,
-            halfFloat: capabilities.halfFloat,
-            halfFloatLinear: capabilities.halfFloatLinear,
-          },
-        }),
-      }
-    );
+    const restore = await overrideTextureFormats(page, capabilities.renderer, {
+      floatLinear: false,
+    });
 
     const ctFloat = !(capabilities.norm16 && capabilities.norm16Linear);
     const ctPlan = ctFloat
-      ? ['cpu', 'gpu', 'vtkSampledSlice', 'floatFilter']
-      : ['gpuVolume', 'gpu', 'vtkVolumeSlice', 'slab'];
-    const ptPlan = ['cpu', 'gpu', 'vtkSampledSlice', 'floatFilter'];
+      ? ['gather', 'webgl', 'gpu', 'floatFilter']
+      : ['texture3d', 'webgl', 'gpu', 'slab'];
+    const ptPlan = ['gather', 'webgl', 'gpu', 'floatFilter'];
 
     console.log(
       `the CT 3D texture is ${ctFloat ? 'R32F (no norm16 here)' : 'norm16'}, so the CT ${ctFloat ? 'moves too' : 'stays on the GPU'}`
@@ -475,8 +464,8 @@ test.describe('Router: a layer leaves the GPU volume path when its 3D texture ca
       ).toBe(false);
       await expectPlan(
         page,
-        ['cpu', 'gpu', 'vtkSampledSlice', 'slice'],
-        ['cpu', 'gpu', 'vtkSampledSlice', 'slice']
+        ['gather', 'webgl', 'gpu', undefined],
+        ['gather', 'webgl', 'gpu', undefined]
       );
       await takePlanEvents(page);
       await setCoronalSlab(page, SLAB_THICKNESS);
@@ -485,7 +474,7 @@ test.describe('Router: a layer leaves the GPU volume path when its 3D texture ca
       const events = await takePlanEvents(page);
 
       expect(
-        events.map((event) => [event.dataId, event.reason]).sort()
+        events.map((event) => [event.displaySetId, event.reason]).sort()
       ).toEqual([
         [CT_DATA_ID, ctPlan[3]],
         [PT_DATA_ID, 'floatFilter'],
@@ -498,10 +487,7 @@ test.describe('Router: a layer leaves the GPU volume path when its 3D texture ca
       await expectStaysDown(page, PT_DATA_ID, ctPlan, ptPlan);
       expect(await getTextureSetCount(page, PT_VOLUME_ID)).toBe(0);
     } finally {
-      await page.evaluate(
-        (key) => window.localStorage.removeItem(key),
-        STORAGE_KEY
-      );
+      await restore();
     }
   });
 
@@ -531,8 +517,8 @@ test.describe('Router: a layer leaves the GPU volume path when its 3D texture ca
     await setCoronalSlab(page, SLAB_THICKNESS);
     await expectPlan(
       page,
-      ['cpu', 'gpu', 'vtkSampledSlice', 'textureSize'],
-      ['gpuVolume', 'gpu', 'vtkVolumeSlice', 'slab']
+      ['gather', 'webgl', 'gpu', 'textureSize'],
+      ['texture3d', 'webgl', 'gpu', 'slab']
     );
 
     const events = await takePlanEvents(page);
@@ -540,7 +526,7 @@ test.describe('Router: a layer leaves the GPU volume path when its 3D texture ca
     expect(
       events
         .filter((event) => event.previous)
-        .map((event) => [event.dataId, event.reason])
+        .map((event) => [event.displaySetId, event.reason])
         .sort()
     ).toEqual([
       [CT_DATA_ID, 'textureSize'],
@@ -554,8 +540,8 @@ test.describe('Router: a layer leaves the GPU volume path when its 3D texture ca
     await expectStaysDown(
       page,
       CT_DATA_ID,
-      ['cpu', 'gpu', 'vtkSampledSlice', 'textureSize'],
-      ['gpuVolume', 'gpu', 'vtkVolumeSlice', 'slab']
+      ['gather', 'webgl', 'gpu', 'textureSize'],
+      ['texture3d', 'webgl', 'gpu', 'slab']
     );
     expect(await getTextureSetCount(page, CT_VOLUME_ID)).toBe(0);
   });
@@ -565,44 +551,26 @@ test.describe('Router: a layer leaves the GPU volume path when its 3D texture ca
 
     await page.addInitScript(() => {
       const testWindow = window as TestWindow;
-      const texStorage3D = WebGL2RenderingContext.prototype.texStorage3D;
+      const gl = WebGL2RenderingContext.prototype;
+      const { texStorage3D, texImage3D } = gl;
+      testWindow.routerAllocations = { calls: [] };
 
-      testWindow.routerTexStorage3D = { calls: [] };
-      WebGL2RenderingContext.prototype.texStorage3D = function (
-        target,
-        levels,
-        internalFormat,
-        width,
-        height,
-        depth
-      ) {
-        const state = testWindow.routerTexStorage3D;
-
+      // vtk.js uses texImage3D for 16-bit normalized textures on WebKit
+      // on macOS. A negative width fails either allocation with INVALID_VALUE.
+      const allocationWidth = (width: number) => {
+        const state = testWindow.routerAllocations;
         state.calls.push(width);
-
-        if (state.failWidth === width) {
-          state.failWidth = undefined;
-
-          return texStorage3D.call(
-            this,
-            target,
-            levels,
-            internalFormat,
-            0,
-            0,
-            0
-          );
-        }
-
-        return texStorage3D.call(
-          this,
-          target,
-          levels,
-          internalFormat,
-          width,
-          height,
-          depth
-        );
+        if (state.failWidth !== width) return width;
+        state.failWidth = undefined;
+        return -1;
+      };
+      gl.texStorage3D = function (...args) {
+        args[3] = allocationWidth(args[3]);
+        return Reflect.apply(texStorage3D, this, args);
+      };
+      gl.texImage3D = function (...args) {
+        args[3] = allocationWidth(args[3]);
+        return Reflect.apply(texImage3D, this, args);
       };
     });
     await openExample(page);
@@ -612,7 +580,7 @@ test.describe('Router: a layer leaves the GPU volume path when its 3D texture ca
       const width =
         testWindow.cornerstone.cache.getVolume(volumeId).dimensions[0];
 
-      testWindow.routerTexStorage3D.failWidth = width;
+      testWindow.routerAllocations.failWidth = width;
 
       return width;
     }, CT_VOLUME_ID);
@@ -621,8 +589,8 @@ test.describe('Router: a layer leaves the GPU volume path when its 3D texture ca
     await setCoronalSlab(page, SLAB_THICKNESS);
     await expectPlan(
       page,
-      ['cpu', 'gpu', 'vtkSampledSlice', 'textureFailed'],
-      ['gpuVolume', 'gpu', 'vtkVolumeSlice', 'slab']
+      ['gather', 'webgl', 'gpu', 'textureFailed'],
+      ['texture3d', 'webgl', 'gpu', 'slab']
     );
 
     const events = await takePlanEvents(page);
@@ -630,11 +598,11 @@ test.describe('Router: a layer leaves the GPU volume path when its 3D texture ca
     expect(
       events
         .filter((event) => event.reason === 'textureFailed')
-        .map((event) => [event.dataId, event.previous?.renderMode])
-    ).toEqual([[CT_DATA_ID, 'vtkVolumeSlice']]);
-    expect(events.filter((event) => event.dataId === PT_DATA_ID).length).toBe(
-      1
-    );
+        .map((event) => [event.displaySetId, event.previous?.reslice])
+    ).toEqual([[CT_DATA_ID, 'texture3d']]);
+    expect(
+      events.filter((event) => event.displaySetId === PT_DATA_ID).length
+    ).toBe(1);
     expectHealthyPicture(
       healthy,
       await readCoronal(page),
@@ -643,7 +611,7 @@ test.describe('Router: a layer leaves the GPU volume path when its 3D texture ca
 
     const callsBefore = await page.evaluate(
       (width) =>
-        (window as TestWindow).routerTexStorage3D.calls.filter(
+        (window as TestWindow).routerAllocations.calls.filter(
           (call) => call === width
         ).length,
       ctWidth
@@ -652,13 +620,13 @@ test.describe('Router: a layer leaves the GPU volume path when its 3D texture ca
     await expectStaysDown(
       page,
       CT_DATA_ID,
-      ['cpu', 'gpu', 'vtkSampledSlice', 'textureFailed'],
-      ['gpuVolume', 'gpu', 'vtkVolumeSlice', 'slab']
+      ['gather', 'webgl', 'gpu', 'textureFailed'],
+      ['texture3d', 'webgl', 'gpu', 'slab']
     );
     expect(
       await page.evaluate(
         (width) =>
-          (window as TestWindow).routerTexStorage3D.calls.filter(
+          (window as TestWindow).routerAllocations.calls.filter(
             (call) => call === width
           ).length,
         ctWidth
@@ -672,8 +640,8 @@ test.describe('Router: a layer leaves the GPU volume path when its 3D texture ca
     browser,
   }) => {
     const healthy = await getHealthyPicture(browser);
-    const gpuPlan = ['gpuVolume', 'gpu', 'vtkVolumeSlice', 'slab'];
-    const cpuPlan = ['cpu', 'cpu', 'cpuVolume', 'contextLost'];
+    const gpuPlan = ['texture3d', 'webgl', 'gpu', 'slab'];
+    const cpuPlan = ['gather', 'canvas', 'cpu', 'contextLost'];
 
     await recordWebGLContexts(page);
     await openExample(page);
@@ -697,7 +665,9 @@ test.describe('Router: a layer leaves the GPU volume path when its 3D texture ca
 
     const events = await takePlanEvents(page);
 
-    expect(events.map((event) => [event.dataId, event.reason]).sort()).toEqual([
+    expect(
+      events.map((event) => [event.displaySetId, event.reason]).sort()
+    ).toEqual([
       [CT_DATA_ID, 'contextLost'],
       [PT_DATA_ID, 'contextLost'],
     ]);
@@ -708,10 +678,10 @@ test.describe('Router: a layer leaves the GPU volume path when its 3D texture ca
     );
     await expectStaysDown(page, CT_DATA_ID, cpuPlan, cpuPlan);
   });
-  test('a stack image whose context does not come back is drawn by cpuImage with the GPU picture', async ({
+  test('a stack image whose context does not come back is drawn by canvasFrame with the GPU picture', async ({
     page,
   }) => {
-    const stackDataId = 'stack-api-next:primary';
+    const stackDisplaySetId = 'stack-api-next:primary';
     const viewportId = 'CT_STACK_GENERIC';
     const stackPlan = async () =>
       (
@@ -723,10 +693,10 @@ test.describe('Router: a layer leaves the GPU volume path when its 3D texture ca
               .getRenderPlan(),
           { engineId: ENGINE_ID, viewportId }
         )
-      ).map((layer) => [layer.dataId, layer.draw, layer.renderMode]);
+      ).map((layer) => [layer.displaySetId, layer.reslice, layer.draw]);
     const url = createExampleUrl('genericStackAPI.html');
 
-    url.searchParams.set('sliceFirst', '1');
+    url.searchParams.set('textureMode', 'auto');
     await recordWebGLContexts(page);
     await page.goto(url.toString());
     await page.waitForFunction(
@@ -758,14 +728,14 @@ test.describe('Router: a layer leaves the GPU volume path when its 3D texture ca
         }
       );
     }, viewportId);
-    expect(await stackPlan()).toEqual([[stackDataId, 'gpu', 'vtkImage']]);
+    expect(await stackPlan()).toEqual([[stackDisplaySetId, 'none', 'webgl']]);
 
     const gpu = await readViewportPixels(page, 0, { stableMs: 500 });
 
     expect(await loseWebGLContexts(page)).toBeGreaterThan(0);
     await expect
       .poll(stackPlan, { timeout: SWITCH_TIMEOUT_MS })
-      .toEqual([[stackDataId, 'cpu', 'cpuImage']]);
+      .toEqual([[stackDisplaySetId, 'none', 'canvas']]);
     await waitForRenderSettled(page, { quietMs: 800, timeout: 30000 });
 
     const events = await takePlanEvents(page);
@@ -779,12 +749,12 @@ test.describe('Router: a layer leaves the GPU volume path when its 3D texture ca
     );
     expect(
       events.map((event) => [
-        event.dataId,
-        event.previous?.renderMode,
-        event.current.renderMode,
+        event.displaySetId,
+        event.previous?.backend,
+        event.current.backend,
         event.reason,
       ])
-    ).toEqual([[stackDataId, 'vtkImage', 'cpuImage', 'contextLost']]);
+    ).toEqual([[stackDisplaySetId, 'gpu', 'cpu', 'contextLost']]);
     expect(
       countContentPixels(cpu),
       'pixels that are not background'

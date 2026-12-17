@@ -164,6 +164,9 @@ module.exports = function (config) {
     reporters: ['junit', 'coverage', 'spec'],
     client: {
       forceCpuRendering,
+      createCpuBaselines: process.env.CREATE_CPU_BASELINES === 'true',
+      rtBenchmark: process.env.CS3D_RT_BENCH === '1',
+      rtWarm: process.env.CS3D_RT_WARM === '1',
       args: grepPattern ? ['--grep', grepPattern] : [],
       jasmine: {
         random: false, // don't randomize the order of tests
@@ -210,6 +213,16 @@ module.exports = function (config) {
     ],
     frameworks: ['jasmine', 'webpack'],
     files: [
+      ...(process.env.CS3D_RT_BENCH === '1'
+        ? [
+            {
+              pattern: 'node_modules/.cache/cs3d-rtstruct.json',
+              included: false,
+              served: true,
+              watched: false,
+            },
+          ]
+        : []),
       ...(process.env.KARMA_PACKAGE === 'core'
         ? []
         : ['packages/tools/test/**/*_test.js']),
@@ -339,8 +352,8 @@ module.exports = function (config) {
           url: false,
         },
         alias: {
-          '@cornerstonejs/core': path.resolve('packages/core/src/index'),
-          '@cornerstonejs/tools': path.resolve('packages/tools/src/index'),
+          '@cornerstonejs/core': path.resolve('packages/core/src'),
+          '@cornerstonejs/tools': path.resolve('packages/tools/src'),
           '@cornerstonejs/dicom-image-loader': path.resolve(
             'packages/dicomImageLoader/src/index'
           ),

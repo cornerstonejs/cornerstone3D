@@ -15,7 +15,6 @@ import {
   getCalibratedProbeUnitsAndValue,
   getCalibratedAspect,
 } from './getCalibratedUnits';
-import triggerAnnotationRenderForViewportIds from './triggerAnnotationRenderForViewportIds';
 import triggerAnnotationRenderForToolGroupIds from './triggerAnnotationRenderForToolGroupIds';
 import triggerAnnotationRender from './triggerAnnotationRender';
 
@@ -67,7 +66,7 @@ import {
   jumpToFocalPoint,
   navigatePlanarViewportToPoint,
   getViewSlabDepthOfViewport,
-} from './genericViewportToolHelpers';
+} from './viewportToolHelpers';
 import pickIntensityPointInSlab, {
   getSlabIntensityPickContext,
 } from './pickIntensityPointInSlab';
@@ -95,7 +94,6 @@ export {
   getPixelValueUnitsImageId,
   segmentation,
   contours,
-  triggerAnnotationRenderForViewportIds,
   triggerAnnotationRenderForToolGroupIds,
   triggerAnnotationRender,
   getSphereBoundsInfo,
@@ -134,3 +132,4 @@ export {
   pickIntensityPointInSlab,
   getSlabIntensityPickContext,
 };
+export { captureRevision } from './captureRevision';

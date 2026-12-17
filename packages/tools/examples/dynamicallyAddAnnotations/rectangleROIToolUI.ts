@@ -116,7 +116,7 @@ function addButtonListeners(form: HTMLFormElement): void {
         convertPoint(coords.topRight),
       ];
 
-      RectangleROITool.hydrate(viewport.id, points);
+      RectangleROITool.hydrate(viewport, points);
     });
   });
 }

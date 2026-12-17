@@ -8,6 +8,7 @@ import {
   type PlanarViewport,
   type Types,
   setRenderBackend,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   initDemo,
@@ -30,8 +31,8 @@ const ctDisplaySetId = 'stackProgressive:ct';
 
 // ======== Set up page ======== //
 setTitleAndDescription(
-  'Progressive Stack',
-  'Displays a single DICOM image in a Stack viewport after clicking the load button.'
+  'Progressive image loading',
+  'Load a DICOM image and see it refine as more data arrives.'
 );
 
 const content = document.getElementById('content');
@@ -329,15 +330,11 @@ async function run() {
   // Get the stack viewport that was created
   const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
 
-  utilities.genericViewportDisplaySetMetadataProvider.add(displaySetId, {
-    kind: 'planar',
+  displaySetRegistry.add(displaySetId, {
     imageIds,
-    initialImageIdIndex: 0,
   });
-  utilities.genericViewportDisplaySetMetadataProvider.add(ctDisplaySetId, {
-    kind: 'planar',
+  displaySetRegistry.add(ctDisplaySetId, {
     imageIds: imageIdsCt,
-    initialImageIdIndex: 0,
   });
 
   const createButton = (text, action) => {

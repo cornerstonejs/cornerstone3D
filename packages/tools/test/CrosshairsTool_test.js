@@ -1,3 +1,4 @@
+import { getToolAnnotations } from '../src/stateManagement/annotation/toolAnnotations';
 import * as cornerstone3D from '@cornerstonejs/core';
 import * as csTools3d from '../src/index';
 import * as testUtils from '../../../utils/test/testUtils';
@@ -36,6 +37,21 @@ const { fakeMetaDataProvider, fakeVolumeLoader, createNormalizedMouseEvent } =
   testUtils;
 
 const renderingEngineId = utilities.uuidv4();
+
+/**
+ * The index of the point where the middle slices of the axial, sagittal and
+ * coronal views meet: each view opens on its middle slice counted along the
+ * view, `floor(N / 2)`. The sagittal normal follows i; the coronal and the
+ * axial normals point against j and k, so their middle slice counts from the
+ * last voxel plane.
+ */
+function getMiddleOfViews([columns, rows, slices]) {
+  return [
+    Math.floor(columns / 2),
+    rows - 1 - Math.floor(rows / 2),
+    slices - 1 - Math.floor(slices / 2),
+  ];
+}
 
 const viewportIds = ['VIEWPORT1', 'VIEWPORT2', 'VIEWPORT3'];
 
@@ -149,13 +165,11 @@ describe('Cornerstone Tools: ', () => {
       const vp = renderingEngine.getViewport(viewportIds[0]);
       const { imageData } = vp.getImageData();
 
-      const indexMiddle = imageData
-        .getDimensions()
-        .map((s) => Math.floor(s / 2));
+      const indexMiddle = getMiddleOfViews(imageData.getDimensions());
 
       const imageCenterWorld = imageData.indexToWorld(indexMiddle);
 
-      const crosshairAnnotations = annotation.state.getAnnotations(
+      const crosshairAnnotations = getToolAnnotations(
         CrosshairsTool.toolName,
         elements[0]
       );
@@ -252,7 +266,7 @@ describe('Cornerstone Tools: ', () => {
       const vp1 = renderingEngine.getViewport(viewportIds[0]);
       const { imageData } = vp1.getImageData();
 
-      const crosshairAnnotations = annotation.state.getAnnotations(
+      const crosshairAnnotations = getToolAnnotations(
         CrosshairsTool.toolName,
         elements[0]
       );
@@ -324,7 +338,7 @@ describe('Cornerstone Tools: ', () => {
       document.dispatchEvent(evt);
 
       setTimeout(() => {
-        const crosshairAnnotationsAfter = annotation.state.getAnnotations(
+        const crosshairAnnotationsAfter = getToolAnnotations(
           CrosshairsTool.toolName,
           elements[0]
         );

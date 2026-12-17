@@ -6,7 +6,7 @@ import {
   volumeLoader,
   cache,
   metaData,
-  utilities,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   initDemo,
@@ -16,7 +16,7 @@ import {
 } from '../../../../utils/demo/helpers';
 import * as cornerstoneTools from '@cornerstonejs/tools';
 import { adaptersSEG, helpers } from '@cornerstonejs/adapters';
-import dcmjs from 'dcmjs';
+import dcmjs from '@dcmjs-org/dcmjs';
 
 const { downloadDICOMData } = helpers;
 
@@ -78,7 +78,6 @@ viewportGrid.appendChild(element3);
 content.appendChild(viewportGrid);
 let renderingEngine: RenderingEngine;
 let segmentationVolume;
-let segmentationRepresentationUID;
 
 function generateMockMetadata(segmentIndex, color) {
   const RecommendedDisplayCIELabValue = dcmjs.data.Colors.rgb2DICOMLAB(
@@ -110,20 +109,22 @@ addButtonToToolbar({
   title: 'Create SEG',
   onClick: async () => {
     const volume = cache.getVolume(volumeId);
-    const segUID = segmentationRepresentationUID[0];
 
     const images = volume.getCornerstoneImages();
 
-    const labelmapObj =
-      Cornerstone3D.Segmentation.generateLabelMaps2DFrom3D(segmentationVolume);
+    const labelmapObj = {
+      ...Cornerstone3D.Segmentation.generateLabelMaps2DFrom3D(
+        segmentationVolume
+      ),
+      metadata: [],
+    };
 
-    // Generate fake metadata as an example
-    labelmapObj.metadata = [];
+    // Supply the segment metadata used by this export.
     labelmapObj.segmentsOnLabelmap.forEach((segmentIndex) => {
-      const color = segmentation.config.color.getSegmentIndexColor(
-        segUID,
-        segmentIndex
-      );
+      const color =
+        cornerstoneTools.segmentation.state.getSegmentation(segmentationId)
+          ?.segments[segmentIndex]?.color ??
+        cornerstoneTools.display.defaultSegmentColor(segmentIndex);
 
       const segmentMetadata = generateMockMetadata(segmentIndex, color);
       labelmapObj.metadata[segmentIndex] = segmentMetadata;
@@ -284,8 +285,7 @@ async function run() {
   volume.load();
 
   // Set volumes on the viewports
-  utilities.genericViewportDisplaySetMetadataProvider.add(displaySetId, {
-    kind: 'planar',
+  displaySetRegistry.add(displaySetId, {
     imageIds,
     volumeId,
   });
@@ -298,28 +298,12 @@ async function run() {
     )
   );
 
-  // // Add the segmentation representation to the viewport
-  segmentationRepresentationUID =
-    await segmentation.addSegmentationRepresentations(viewportId1, [
-      {
-        segmentationId,
-        type: csToolsEnums.SegmentationRepresentations.Labelmap,
-      },
-    ]);
-  await segmentation.addSegmentationRepresentations(viewportId2, [
-    {
-      segmentationId,
-      type: csToolsEnums.SegmentationRepresentations.Labelmap,
-    },
-  ]);
-  await segmentation.addSegmentationRepresentations(viewportId3, [
-    {
-      segmentationId,
-      type: csToolsEnums.SegmentationRepresentations.Labelmap,
-    },
-  ]);
-
   // Render the image
+  for (const viewport of renderingEngine.getViewports()) {
+    cornerstoneTools.context
+      .forViewport(viewport)
+      .configure({ activeSegmentationId: segmentationId });
+  }
   renderingEngine.renderViewports([viewportId1, viewportId2, viewportId3]);
 }
 

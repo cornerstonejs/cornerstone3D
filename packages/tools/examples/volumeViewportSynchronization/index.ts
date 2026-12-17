@@ -3,7 +3,7 @@ import {
   RenderingEngine,
   Enums,
   volumeLoader,
-  utilities,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   initDemo,
@@ -53,8 +53,8 @@ const viewportIds = [
 
 // ======== Set up page ======== //
 setTitleAndDescription(
-  'Synchronization of Volume Viewport Properties',
-  'Here we demonstrate camera and window/level synchronization across viewports.'
+  'Synchronize camera and window level',
+  'Share camera changes and window levels across planar views.'
 );
 
 const size = '512px';
@@ -268,8 +268,7 @@ async function run() {
   // Set the volume to load
   volume.load();
 
-  utilities.genericViewportDisplaySetMetadataProvider.add(displaySetId, {
-    kind: 'planar',
+  displaySetRegistry.add(displaySetId, {
     imageIds,
     volumeId,
   });

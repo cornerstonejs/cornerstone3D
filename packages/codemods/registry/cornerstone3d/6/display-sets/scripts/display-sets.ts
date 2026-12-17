@@ -17,6 +17,7 @@ import {
   isOptionalCall,
   isPlainValue,
   isRepeatable,
+  memberRule,
   methodCall,
   objectEntries,
   referencesOf,
@@ -27,6 +28,7 @@ import {
   statementsBefore,
   unwrap,
   viewportEvidence,
+  viewportFamily,
 } from './lib.ts';
 import type { Node } from './lib.ts';
 
@@ -324,7 +326,7 @@ function isWaitedFor(call: Node): boolean {
  * Formats the registration of a planar display set.
  */
 function registration(
-  utilities: string,
+  registry: string,
   idText: string,
   entries: Array<[string, string]>,
   indent: string
@@ -333,17 +335,18 @@ function registration(
     ([key, value]) => `${indent}  ${key === value ? key : `${key}: ${value}`},`
   );
 
-  return `${utilities}.genericViewportDisplaySetMetadataProvider.add(${idText}, {\n${indent}  kind: 'planar',\n${lines.join('\n')}\n${indent}});`;
+  return `${registry}.add(${idText}, {\n${lines.join('\n')}\n${indent}});`;
 }
 
 /**
  * Formats the awaited call that mounts a display set by the expression of its
- * id.
+ * id, with the mount options `options` (the text of their properties), if
+ * any.
  */
-function mountCall(viewport: string, id: string): string {
+function mountCall(viewport: string, id: string, options?: string): string {
   const key = id === 'displaySetId' ? id : `displaySetId: ${id}`;
 
-  return `await ${viewport}.setDisplaySets({ ${key} });`;
+  return `await ${viewport}.setDisplaySets({ ${key}${options ? `, options: { ${options} }` : ''} });`;
 }
 
 /**
@@ -404,10 +407,9 @@ function withoutParentheses(node: Node): Node {
 
 /**
  * Rewrites `viewport.setStack(imageIds, index)` in a statement to the
- * registration of a display set and its mount. The display set id is the
- * JSON of the rendering engine id, the viewport id and the first image id,
- * so another series gets another id, two engines never share one, and no
- * two of these tuples give one text. A viewport that is a property read,
+ * registration of a display set and its mount. The first image is not a
+ * series key. Start with a unique ID and report the choice of an application
+ * owner and the lifetime of a successful mount. A viewport property,
  * such as a getter, is read once into a `const` before the image list, and
  * so is a name that a write can change (a `let`, a `var`, a written
  * parameter) when an argument can run code, such as a getter that assigns
@@ -436,15 +438,15 @@ function rewriteSetStack(
           : !statementInfo?.awaited
             ? 'not awaited'
             : undefined);
-  const utilities = reason
+  const registry = reason
     ? undefined
-    : run.imports.ensure('utilities', { at: call });
+    : run.imports.ensure('displaySetRegistry', { at: call });
 
-  if (reason || !utilities) {
+  if (reason || !registry) {
     manual.increment(
       site(
         run.root,
-        `setStack: ${reason ?? 'utilities cannot be imported'}`,
+        `setStack: ${reason ?? 'displaySetRegistry cannot be imported'}`,
         call
       )
     );
@@ -460,44 +462,52 @@ function rewriteSetStack(
       (stableBinding(target) || args.every((arg) => isPlainValue(arg))))
       ? undefined
       : run.imports.fresh('viewport');
-  const receiver = viewportLocal ?? target.text();
   const [list, indexArg] = args;
   const listLocal = isPlainValue(list)
     ? undefined
     : run.imports.fresh('imageIds');
-  const firstElement =
-    list.kind() === 'array'
-      ? list
-          .children()
-          .find((child) => child.isNamed() && child.kind() !== 'comment')
-      : undefined;
-  const first =
-    !listLocal && firstElement
-      ? firstElement.text()
-      : `${listLocal ?? asPrimary(list)}[0]`;
+  const utilities = run.imports.ensure('utilities', { at: call });
+  if (!utilities) {
+    manual.increment(
+      site(run.root, 'setStack: supply a unique display set ID', call)
+    );
+    return;
+  }
+  const descriptor = run.imports.fresh('descriptor');
+  const ids = listLocal ?? list.text();
   const idLocal = run.imports.fresh('displaySetId');
-  const index = indexArg?.text() ?? '0';
+  const indexOption = indexArg
+    ? indexArg.text() === 'initialImageIdIndex'
+      ? 'initialImageIdIndex'
+      : `initialImageIdIndex: ${indexArg.text()}`
+    : undefined;
   const edit = replaceStatement(run.rootNode, statement, (indent) => [
     ...(viewportLocal
       ? [`const ${viewportLocal} = ${withoutParentheses(object).text()};`]
       : []),
     ...(listLocal ? [`const ${listLocal} = ${list.text()};`] : []),
-    `const ${idLocal} = JSON.stringify([${receiver}.renderingEngineId, ${receiver}.id, ${first}]);`,
-    registration(
-      utilities,
-      idLocal,
-      [
-        ['imageIds', listLocal ?? list.text()],
-        ['initialImageIdIndex', index],
-      ],
-      indent
-    ),
-    mountCall(viewportLocal ?? object.text(), idLocal),
+    `const ${idLocal} = ${utilities}.uuidv4();`,
+    `const ${descriptor} = { ${ids === 'imageIds' ? ids : 'imageIds: ' + ids} };`,
+    `${registry}.add(${idLocal}, ${descriptor});`,
+    'try {',
+    '  ' + mountCall(viewportLocal ?? object.text(), idLocal, indexOption),
+    '} catch (error) {',
+    `  if (${registry}.get(${idLocal}) === ${descriptor}) ${registry}.remove(${idLocal});`,
+    '  throw error;',
+    '}',
   ]);
 
   if (!run.edits.add(edit)) {
     manual.increment(site(run.root, 'setStack', call));
+    return;
   }
+  manual.increment(
+    site(
+      run.root,
+      'setStack: supply one stable ID per logical display set for reuse. The application that calls add must call displaySetRegistry.remove(displaySetId) after the last consumer releases a successful mount. A fresh ID is generated here to prevent collisions',
+      call
+    )
+  );
 }
 
 /**
@@ -525,18 +535,19 @@ function rewriteSetVolumes(
           : !statementInfo?.awaited
             ? 'not awaited'
             : undefined)));
-  const utilities = reason
+  const family = viewportFamily(object);
+  const registry = reason
     ? undefined
-    : run.imports.ensure('utilities', { at: call });
+    : run.imports.ensure('displaySetRegistry', { at: call });
 
-  if (reason || !utilities) {
-    manual.increment(
-      site(
-        run.root,
-        `setVolumes: ${reason ?? 'utilities cannot be imported'}`,
-        call
-      )
-    );
+  if (reason || !registry || (!family && !isRepeatable(object))) {
+    const cause =
+      reason ??
+      (!registry
+        ? 'displaySetRegistry cannot be imported'
+        : 'the viewport is not a name');
+
+    manual.increment(site(run.root, `setVolumes: ${cause}`, call));
 
     return;
   }
@@ -545,7 +556,7 @@ function rewriteSetVolumes(
   const id = volumeId.text();
   const edit = replaceStatement(run.rootNode, statement, (indent) => [
     registration(
-      utilities,
+      registry,
       id,
       [
         ['imageIds', imageIds],
@@ -589,15 +600,15 @@ function rewriteSetVolumesForViewports(run: Run, call: Node): boolean {
             : !awaits
               ? 'not awaited'
               : undefined)));
-  const utilities = reason
+  const registry = reason
     ? undefined
-    : run.imports.ensure('utilities', { at: call });
-  const enums = utilities
+    : run.imports.ensure('displaySetRegistry', { at: call });
+  const enums = registry
     ? run.imports.ensure('Enums', { at: call })
     : undefined;
 
-  if (reason || !utilities || !enums) {
-    const missing = utilities ? 'Enums' : 'utilities';
+  if (reason || !registry || !enums) {
+    const missing = registry ? 'Enums' : 'displaySetRegistry';
 
     manual.increment(
       site(
@@ -656,7 +667,7 @@ function rewriteSetVolumesForViewports(run: Run, call: Node): boolean {
     ].join('\n'),
     '',
     registration(
-      utilities,
+      registry,
       id,
       [
         ['imageIds', imageIds],
@@ -667,7 +678,9 @@ function rewriteSetVolumesForViewports(run: Run, call: Node): boolean {
     '',
     [
       'await Promise.all(',
-      `${indent}  ${viewports}.map((${element}) => ${element}.setDisplaySets({ displaySetId: ${id} }))`,
+      `${indent}  ${viewports}.map((${element}) =>`,
+      `${indent}    ${element}.setDisplaySets({ displaySetId: ${id} })`,
+      `${indent}  )`,
       `${indent});`,
     ].join('\n'),
   ]);
@@ -751,7 +764,7 @@ function rewriteMembers(run: Run): void {
     const { object, property, method, args } = methodCall(call);
 
     if (REPORTED_MEMBERS.has(method) || viewportEvidence(object) !== 'core') {
-      manual.increment(site(run.root, method, call));
+      manual.increment(site(run.root, memberRule(method, object), call));
       continue;
     }
 

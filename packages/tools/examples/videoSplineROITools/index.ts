@@ -1,3 +1,4 @@
+import { hotkeys } from '@cornerstonejs/tools';
 import type { Types, VideoViewport } from '@cornerstonejs/core';
 import { RenderingEngine, Enums } from '@cornerstonejs/core';
 import {
@@ -41,6 +42,7 @@ setTitleAndDescription(
 );
 
 const content = document.getElementById('content');
+hotkeys.bind(content);
 const element = document.createElement('div');
 
 // Disable right click context menu so we can have right click tools
@@ -95,16 +97,10 @@ addInstruction(
 
 const toolGroupId = 'STACK_TOOL_GROUP_ID';
 
-const cancelToolDrawing = (evt) => {
-  const { element, key } = evt.detail;
-  if (key === 'Escape') {
-    cornerstoneTools.cancelActiveManipulations(element);
-  }
+type SplineSettings = {
+  drawPreviewEnabled: boolean;
+  configuration: Record<string, { resolution: number; scale: number }>;
 };
-
-element.addEventListener(csToolsEnums.Events.KEY_DOWN, (evt) => {
-  cancelToolDrawing(evt);
-});
 
 const Splines = {
   CardinalSplineROI: {
@@ -168,7 +164,7 @@ addCheckboxToToolbar({
       const splineConfig = toolGroup.getToolConfiguration(
         splineToolName,
         'spline'
-      );
+      ) as SplineSettings;
       splineConfig.drawPreviewEnabled = drawPreviewEnabled;
       toolGroup.setToolConfiguration(splineToolName, { spline: splineConfig });
     });
@@ -189,9 +185,9 @@ addSliderToToolbar({
       const splineConfig = toolGroup.getToolConfiguration(
         splineToolName,
         'spline'
-      );
+      ) as SplineSettings;
 
-      splineConfig.configuration[splineType].resolution = value;
+      splineConfig.configuration[splineType].resolution = Number(value);
       toolGroup.setToolConfiguration(splineToolName, { spline: splineConfig });
     });
   },
@@ -210,9 +206,9 @@ addSliderToToolbar({
     const splineConfig = toolGroup.getToolConfiguration(
       splineToolName,
       'spline'
-    );
+    ) as SplineSettings;
 
-    splineConfig.configuration.CARDINAL.scale = value;
+    splineConfig.configuration.CARDINAL.scale = Number(value);
     toolGroup.setToolConfiguration(splineToolName, { spline: splineConfig });
   },
 });

@@ -6,7 +6,7 @@
 import * as cornerstone3D from '../../src/index';
 import * as testUtils from '../../../../utils/test/testUtils';
 
-const { Enums, volumeLoader, imageLoader, utilities, metaData } = cornerstone3D;
+const { Enums, volumeLoader, imageLoader, metaData } = cornerstone3D;
 const { ViewportType, OrientationAxis, Events } = Enums;
 
 /** The default size of a test series: 32 columns, 24 rows and 8 slices. */
@@ -186,6 +186,20 @@ export function waitFor(check, timeout = 4000) {
   });
 }
 
+/**
+ * A small LINEAR volume fixture first shows the interactive Canvas picture.
+ * Wait for the screen-grid sample, so comparisons test interpolation before
+ * color mapping. There is no rest pass to wait for on WebGL.
+ */
+export async function renderLinearVolumeAtRest(viewport) {
+  await renderAndWait(viewport);
+  for (const { displaySetId, draw } of viewport.getRenderPlan()) {
+    if (draw !== 'canvas') continue;
+    const { rendering } = viewport.getBinding(displaySetId);
+    await waitFor(() => rendering.getSliceCacheStatistics().refined > 0);
+  }
+}
+
 /** Renders the viewport and resolves at its next IMAGE_RENDERED event. */
 export function renderAndWait(viewport) {
   return new Promise((resolve) => {
@@ -208,14 +222,16 @@ export async function showStack(
 ) {
   const displaySetId = `stack:${viewport.id}`;
 
-  utilities.genericViewportDisplaySetMetadataProvider.add(displaySetId, {
+  cornerstone3D.displaySetRegistry.add(displaySetId, {
     imageIds: series.imageIds,
-    kind: 'planar',
-    initialImageIdIndex: 0,
   });
   await viewport.setDisplaySets({
     displaySetId,
-    options: { orientation: OrientationAxis.ACQUISITION, ...options },
+    options: {
+      initialImageIdIndex: 0,
+      orientation: OrientationAxis.ACQUISITION,
+      ...options,
+    },
   });
   await renderAndWait(viewport);
   viewport.setViewState({
@@ -240,14 +256,18 @@ export async function showVolume(
 ) {
   const displaySetId = `volume:${viewport.id}`;
 
-  utilities.genericViewportDisplaySetMetadataProvider.add(displaySetId, {
+  cornerstone3D.displaySetRegistry.add(displaySetId, {
     imageIds: series.imageIds,
     volumeId: series.volumeId,
   });
   await viewport.setDisplaySets({
     displaySetId,
-    options: { orientation: OrientationAxis.ACQUISITION, ...options },
+    options: {
+      orientation: OrientationAxis.ACQUISITION,
+      ...options,
+    },
   });
+  await viewport.ensureVolume();
   await renderAndWait(viewport);
   viewport.setViewState({
     slice: {
@@ -267,4 +287,34 @@ export function expectPointsClose(actual, expected, precision = 4) {
   Array.from(actual).forEach((value, index) => {
     expect(value).toBeCloseTo(expected[index], precision);
   });
+}
+
+/**
+ * The code path of a layer of a planar viewport in one word (the first layer
+ * of its render plan when no display set is given): the slot of
+ * `registerRenderBackend()` that draws it and what draws it. The slot is
+ * `frame` while the layer is drawn from its images (`getCurrentMode` of the
+ * display set), `gpuVolume` for `reslice: 'texture3d'` and `cpu` for any
+ * other read of a volume; `gpu` stands for `draw: 'webgl'`, `cpu` for
+ * `'canvas'`. So `frame-gpu`, `cpu-gpu`, `gpuVolume-gpu`, `frame-cpu` or
+ * `cpu-cpu`.
+ */
+export function drawPathOf(viewport, displaySetId) {
+  const plan = viewport.getRenderPlan();
+  const layer = displaySetId
+    ? plan.find((entry) => entry.displaySetId === displaySetId)
+    : plan[0];
+
+  if (!layer) {
+    return undefined;
+  }
+
+  const slot =
+    viewport.getCurrentMode(layer.displaySetId) === 'stack'
+      ? 'frame'
+      : layer.reslice === 'texture3d'
+        ? 'gpuVolume'
+        : 'cpu';
+
+  return `${slot}-${layer.draw === 'canvas' ? 'cpu' : 'gpu'}`;
 }

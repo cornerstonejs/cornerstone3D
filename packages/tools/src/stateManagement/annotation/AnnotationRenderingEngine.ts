@@ -31,10 +31,10 @@ class AnnotationRenderingEngine {
   private _needsRender: Set<HTMLDivElement> = new Set();
   private _animationFrameSet = false;
   private _animationFrameHandle: number | null = null;
-  private _viewportElements: Map<string, HTMLDivElement>;
+  private _viewportElements: Set<HTMLDivElement>;
 
   constructor() {
-    this._viewportElements = new Map();
+    this._viewportElements = new Set();
   }
 
   /**
@@ -45,7 +45,7 @@ class AnnotationRenderingEngine {
    * @param element - HTMLDivElement
    */
   public addViewportElement(viewportId: string, element: HTMLDivElement) {
-    this._viewportElements.set(viewportId, element);
+    this._viewportElements.add(element);
   }
 
   /**
@@ -53,16 +53,12 @@ class AnnotationRenderingEngine {
    * @param viewportId - Viewport Unique identifier
    */
   public removeViewportElement(viewportId: string, element: HTMLDivElement) {
-    this._viewportElements.delete(viewportId);
+    this._viewportElements.delete(element);
 
     // delete element from needsRender if element exist
     this._needsRender.delete(element);
 
-    // I don' think there is any disadvantage to canceling the animation frame
-    // and resetting the flags on viewport's element removal, since the removeVIewportElement
-    // might be as a result of reEnabling the element (in re-enable we disable first), hence the need to render the
-    // new one while removing the old one
-    this._reset();
+    if (!this._needsRender.size) this._reset();
   }
 
   /**
@@ -88,35 +84,27 @@ class AnnotationRenderingEngine {
   }
 
   private _renderFlaggedViewports = () => {
-    this._throwIfDestroyed();
-
-    const elements = Array.from(this._viewportElements.values());
-
-    for (let i = 0; i < elements.length; i++) {
-      const element = elements[i];
-      if (this._needsRender.has(element)) {
-        this._triggerRender(element);
-
-        // This viewport has been rendered, we can remove it from the set
-        this._needsRender.delete(element);
-
-        // If there is nothing left that is flagged for rendering, stop here
-        // and allow RAF to be called again
-        if (this._needsRender.size === 0) {
-          break;
+    try {
+      this._throwIfDestroyed();
+      // Consume a request before drawing. If a listener flags the same pane
+      // again, its new request belongs to the next frame.
+      for (const element of [...this._needsRender]) {
+        if (
+          !this._needsRender.delete(element) ||
+          !this._viewportElements.has(element)
+        )
+          continue;
+        try {
+          this._triggerRender(element);
+        } catch (error) {
+          console.error('Cornerstone annotation render failed', error);
         }
       }
+    } finally {
+      this._animationFrameSet = false;
+      this._animationFrameHandle = null;
+      if (!this.hasBeenDestroyed) this._render();
     }
-
-    this._animationFrameSet = false;
-    this._animationFrameHandle = null;
-
-    // Call render again which will use RAF to call this function asynchronously
-    // if there is any viewport that needs to be rendered because when
-    // `triggerRender` is called inside the render loop a listener can flag new
-    // viewports that need to be rendered and some of the viewports that were
-    // already rendered can be added back to `_needsRender`.
-    this._render();
   };
 
   private _setAllViewportsToBeRenderedNextFrame() {

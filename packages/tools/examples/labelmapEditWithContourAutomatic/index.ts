@@ -1,11 +1,5 @@
 import type { PlanarViewport, Types } from '@cornerstonejs/core';
-import {
-  RenderingEngine,
-  Enums,
-  utilities,
-  volumeLoader,
-  getEnabledElement,
-} from '@cornerstonejs/core';
+import { RenderingEngine, Enums, volumeLoader } from '@cornerstonejs/core';
 import {
   initDemo,
   createImageIdsAndCacheMetaData,
@@ -237,8 +231,7 @@ async function run() {
   volume.load();
 
   // Set volumes on the viewports
-  utilities.genericViewportDisplaySetMetadataProvider.add(displaySetId, {
-    kind: 'planar',
+  cornerstone.displaySetRegistry.add(displaySetId, {
     imageIds,
     volumeId,
   });
@@ -251,29 +244,12 @@ async function run() {
     )
   );
 
-  const segMap = (segmentationId: string) => ({
-    [viewportId1]: [
-      {
-        segmentationId,
-      },
-    ],
-    [viewportId2]: [
-      {
-        segmentationId,
-      },
-    ],
-    [viewportId3]: [
-      {
-        segmentationId,
-      },
-    ],
-  });
-
-  await segmentation.addLabelmapRepresentationToViewportMap(
-    segMap(segmentationId)
-  );
-
   // Render the image
+  for (const viewport of renderingEngine.getViewports()) {
+    cornerstoneTools.context
+      .forViewport(viewport)
+      .configure({ activeSegmentationId: segmentationId });
+  }
   renderingEngine.render();
 
   // The controller captures this camera, so create it after the volume sets
@@ -282,18 +258,9 @@ async function run() {
     renderingEngine.getViewport<PlanarViewport>(viewportId1)
   );
 
-  elements.forEach((element) =>
-    element.addEventListener(csToolsEnums.Events.KEY_DOWN, (evt) => {
-      const { key, element } = evt.detail;
-      if (key === 'Escape') {
-        console.warn('Hello reject current bindings');
-        cornerstoneTools.cancelActiveManipulations(element);
-      } else if (key === 'Enter') {
-        const { viewport } = getEnabledElement(element);
-        cornerstoneTools.BrushTool.viewportContoursToLabelmap(viewport);
-      }
-    })
-  );
+  cornerstoneTools.hotkeys.bind(content, {
+    ...cornerstoneTools.hotkeys.defaults,
+  });
 }
 
 run();

@@ -1,13 +1,15 @@
 import type {
+  PlanarMountOptions,
   PlanarViewport,
   PlanarViewState,
   Types,
 } from '@cornerstonejs/core';
+import { eventTarget, Enums } from '@cornerstonejs/core';
+import { Events } from '../enums';
+import { restore, snapshot } from '../display/settings';
+import { mountOf } from '../display/mounted';
 import { vec3 } from 'gl-matrix';
-import {
-  applyViewportPresentation,
-  getViewportZoomPan,
-} from './viewportPresentation';
+import { applyViewportFraming, getViewportZoomPan } from './viewportFraming';
 
 /**
  * The world distance between two canvas points one pixel apart along the
@@ -26,66 +28,108 @@ export function getWorldHeightPerPixel(viewport: {
 
 /**
  * The display sets of a planar viewport that a loupe shows, in mount order
- * with their roles: all but the labelmaps, which the tools mount as display
- * sets named by the representation of the segmentation and which a loupe
- * gets as segmentation representations.
+ * with the options of their mounts (role, volume): all but the
+ * labelmaps, which the tools mount as display sets named by the
+ * representation of the segmentation and which a loupe gets as segmentation
+ * representations.
  */
 function getMagnifiedDisplaySets(
   viewport: PlanarViewport
-): Array<{ displaySetId: string; role?: 'source' | 'overlay' }> {
-  const labelmapIds = new Set(
-    viewport
-      .getActors()
-      .map(({ representationUID }) => representationUID)
-      .filter(Boolean)
-  );
-
-  return viewport
-    .getDisplaySets()
-    .filter(({ displaySetId }) => !labelmapIds.has(displaySetId))
-    .map(({ displaySetId, options }) => ({
-      displaySetId,
-      role: (options as { role?: 'source' | 'overlay' } | undefined)?.role,
-    }));
+): Array<{ displaySetId: string; options: PlanarMountOptions }> {
+  return viewport.getDisplaySets({ includeSegmentations: false });
 }
 
 /**
  * Mounts on a loupe the display sets of the planar viewport that it
- * magnifies, in the orientation of the view of that viewport: its source
- * display set and its overlays, as a fusion. A stack shows its images, a
- * volume shows its slices.
+ * magnifies, in the orientation of the view of that viewport and with the
+ * options of their mounts there: the source display set and its overlays,
+ * as a fusion, each with the volume that it shows. The options do not say
+ * whether the source is drawn from its images or from their volume in the
+ * plane of the images, so a loupe of a source that draws a volume is moved
+ * to the volume after its mount (`ensureVolume`).
  *
  * @returns False when the source viewport shows nothing.
  */
+function followSource(source: PlanarViewport, loupe: PlanarViewport) {
+  const owner = mountOf(source);
+  const child = mountOf(loupe);
+  if (!owner || !child) return;
+
+  // Copy only local overrides. Both panes inherit the same live defaults.
+  function copySettings(event?: CustomEvent) {
+    if (
+      event &&
+      (event.detail?.viewportId !== source.id ||
+        event.detail?.renderingEngineId !== source.renderingEngineId)
+    )
+      return;
+    restore(loupe, snapshot(source));
+  }
+  function copyGroup() {
+    if (loupe.getCurrentMode() !== 'volume') return;
+    const { dimensionGroupNumber } = source.getViewState();
+    loupe.setViewState({ dimensionGroupNumber });
+    loupe.render();
+  }
+  function disconnect() {
+    owner.cleanup.delete(disconnect);
+    child.cleanup.delete(disconnect);
+    eventTarget.removeEventListener(Events.DISPLAY_MODIFIED, copySettings);
+    source.element.removeEventListener(
+      Enums.Events.VIEWPORT_DIMENSION_GROUP_CHANGED,
+      copyGroup
+    );
+  }
+  owner.cleanup.add(disconnect);
+  child.cleanup.add(disconnect);
+  eventTarget.addEventListener(Events.DISPLAY_MODIFIED, copySettings);
+  source.element.addEventListener(
+    Enums.Events.VIEWPORT_DIMENSION_GROUP_CHANGED,
+    copyGroup
+  );
+  copySettings();
+}
+
 export async function mountLoupeSource(
   sourceViewport: PlanarViewport,
   loupeViewport: PlanarViewport
 ): Promise<boolean> {
   const displaySets = getMagnifiedDisplaySets(sourceViewport);
 
-  if (!sourceViewport.getSourceDataId() || !displaySets.length) {
+  if (!sourceViewport.getSourceDisplaySetId() || !displaySets.length) {
     return false;
   }
 
+  const sourceId = sourceViewport.getSourceDisplaySetId();
+  followSource(sourceViewport, loupeViewport);
+  const active = () =>
+    !loupeViewport.isDestroyed &&
+    !sourceViewport.isDestroyed &&
+    sourceViewport.getSourceDisplaySetId() === sourceId;
   const { orientation } = sourceViewport.getViewState();
 
   await loupeViewport.setDisplaySets(
-    ...displaySets.map(({ displaySetId, role }) => ({
+    ...displaySets.map(({ displaySetId, options }) => ({
       displaySetId,
-      options: { orientation, role },
+      options: { ...options, orientation },
     }))
   );
 
-  return true;
+  if (!active()) return false;
+  if (sourceViewport.getCurrentMode() === 'volume') {
+    await loupeViewport.ensureVolume();
+  }
+
+  return active();
 }
 
 /**
  * Makes a loupe show what its source viewport shows around a world point.
  *
- * Each display set of the loupe takes the presentation that it has on the
+ * Each display set of the loupe takes the appearance that it has on the
  * source (window, invert, colormap, opacity and the rest); a key that the
- * source no longer has, as after `resetDisplaySetPresentation` of the source,
- * resets the presentation of the loupe first, since a set merges. The loupe
+ * source no longer has, as after `resetDisplaySetAppearance` of the source,
+ * resets the appearance of the loupe first, since a set merges. The loupe
  * takes from the view state of the source the orientation, the slice, the
  * rotation and the flips, and the stretch: the ratio of the horizontal to the
  * vertical scale that the source resolves to, from its `scale`, its scale
@@ -101,34 +145,41 @@ export function syncLoupeWithSource(
   worldPerPixel: number
 ): void {
   if (
-    !sourceViewport.getSourceDataId() ||
+    !sourceViewport.getSourceDisplaySetId() ||
     loupeViewport.getCurrentMode() === 'empty'
   ) {
     return;
   }
 
   getMagnifiedDisplaySets(loupeViewport).forEach(({ displaySetId }) => {
-    const presentation = sourceViewport.getDisplaySetPresentation(displaySetId);
+    const appearance = sourceViewport.getDisplaySetAppearance(displaySetId);
 
-    if (!presentation) {
+    if (!appearance) {
       return;
     }
 
-    const loupePresentation =
-      loupeViewport.getDisplaySetPresentation(displaySetId) ?? {};
+    const loupeAppearance =
+      loupeViewport.getDisplaySetAppearance(displaySetId) ?? {};
 
-    if (Object.keys(loupePresentation).some((key) => !(key in presentation))) {
-      loupeViewport.resetDisplaySetPresentation(displaySetId);
+    if (Object.keys(loupeAppearance).some((key) => !(key in appearance))) {
+      loupeViewport.resetDisplaySetAppearance(displaySetId);
     }
 
-    loupeViewport.setDisplaySetPresentation(displaySetId, presentation);
+    loupeViewport.setDisplaySetAppearance(displaySetId, appearance);
   });
 
-  const { orientation, slice, rotation, flipHorizontal, flipVertical } =
-    sourceViewport.getViewState();
+  const {
+    orientation,
+    slice,
+    rotation,
+    flipHorizontal,
+    flipVertical,
+    dimensionGroupNumber,
+  } = sourceViewport.getViewState();
   const sourceScale = getViewportZoomPan(sourceViewport)?.scale ?? [1, 1];
   const viewState: Partial<PlanarViewState> = {
     orientation,
+    dimensionGroupNumber,
     rotation,
     flipHorizontal,
     flipVertical,
@@ -152,7 +203,7 @@ export function syncLoupeWithSource(
     return;
   }
 
-  applyViewportPresentation(loupeViewport, {
+  applyViewportFraming(loupeViewport, {
     zoom: (zoomPan.zoom * currentWorldPerPixel) / worldPerPixel,
   });
 }

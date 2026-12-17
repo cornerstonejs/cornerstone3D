@@ -116,10 +116,9 @@ describe('Bidirectional Tool (CPU): ', () => {
 
     const addEventListenerForAnnotationRendered = () => {
       element.addEventListener(csToolsEvents.ANNOTATION_RENDERED, () => {
-        const bidirectionalAnnotations = annotation.state.getAnnotations(
-          BidirectionalTool.toolName,
-          element
-        );
+        const bidirectionalAnnotations = annotation.state.getAnnotations({
+          toolName: BidirectionalTool.toolName,
+        });
         // Can successfully add Length tool to annotationManager
         expect(bidirectionalAnnotations).toBeDefined();
         expect(bidirectionalAnnotations.length).toBe(1);
@@ -143,7 +142,7 @@ describe('Bidirectional Tool (CPU): ', () => {
       });
     };
 
-    element.addEventListener(Events.VIEWPORT_NEW_IMAGE_SET, () => {
+    element.addEventListener(Events.DISPLAY_SETS_CHANGED, () => {
       testUtils.expectNextViewportToDrawOnCPU(vp);
 
       const index1 = [32, 32, 0];
@@ -234,10 +233,9 @@ describe('Bidirectional Tool (CPU): ', () => {
 
     const addEventListenerForAnnotationRendered = () => {
       element.addEventListener(csToolsEvents.ANNOTATION_RENDERED, () => {
-        const bidirectionalAnnotations = annotation.state.getAnnotations(
-          BidirectionalTool.toolName,
-          element
-        );
+        const bidirectionalAnnotations = annotation.state.getAnnotations({
+          toolName: BidirectionalTool.toolName,
+        });
         // Can successfully add Length tool to annotationManager
         expect(bidirectionalAnnotations).toBeDefined();
         expect(bidirectionalAnnotations.length).toBe(1);
@@ -264,7 +262,7 @@ describe('Bidirectional Tool (CPU): ', () => {
       });
     };
 
-    element.addEventListener(Events.VIEWPORT_NEW_IMAGE_SET, () => {
+    element.addEventListener(Events.DISPLAY_SETS_CHANGED, () => {
       // Not not to move the handle too much since the length become width and it would fail
       const index1 = [50, 50, 0];
       const index2 = [5, 5, 0];
@@ -388,10 +386,9 @@ describe('Bidirectional Tool (CPU): ', () => {
 
     const addEventListenerForAnnotationRendered = () => {
       element.addEventListener(csToolsEvents.ANNOTATION_RENDERED, () => {
-        const bidirectionalAnnotations = annotation.state.getAnnotations(
-          BidirectionalTool.toolName,
-          element
-        );
+        const bidirectionalAnnotations = annotation.state.getAnnotations({
+          toolName: BidirectionalTool.toolName,
+        });
         // Can successfully add Length tool to annotationManager
         expect(bidirectionalAnnotations).toBeDefined();
         expect(bidirectionalAnnotations.length).toBe(1);
@@ -418,7 +415,7 @@ describe('Bidirectional Tool (CPU): ', () => {
       });
     };
 
-    element.addEventListener(Events.VIEWPORT_NEW_IMAGE_SET, () => {
+    element.addEventListener(Events.DISPLAY_SETS_CHANGED, () => {
       const index1 = [20, 20, 0];
       const index2 = [20, 30, 0];
 
@@ -537,10 +534,9 @@ describe('Bidirectional Tool (CPU): ', () => {
 
     const addEventListenerForAnnotationRendered = () => {
       element.addEventListener(csToolsEvents.ANNOTATION_RENDERED, () => {
-        const bidirectionalAnnotations = annotation.state.getAnnotations(
-          BidirectionalTool.toolName,
-          element
-        );
+        const bidirectionalAnnotations = annotation.state.getAnnotations({
+          toolName: BidirectionalTool.toolName,
+        });
         // Can successfully add Length tool to annotationManager
         expect(bidirectionalAnnotations).toBeDefined();
         expect(bidirectionalAnnotations.length).toBe(1);
@@ -604,7 +600,7 @@ describe('Bidirectional Tool (CPU): ', () => {
       });
     };
 
-    element.addEventListener(Events.VIEWPORT_NEW_IMAGE_SET, () => {
+    element.addEventListener(Events.DISPLAY_SETS_CHANGED, () => {
       const index1 = [20, 20, 0];
       const index2 = [20, 30, 0];
 
@@ -739,7 +735,7 @@ describe('Bidirectional Tool (CPU): ', () => {
 
     let p1, p2;
 
-    element.addEventListener(Events.VIEWPORT_NEW_IMAGE_SET, () => {
+    element.addEventListener(Events.DISPLAY_SETS_CHANGED, () => {
       const index1 = [32, 32, 4];
       const index2 = [10, 1, 4];
 
@@ -806,10 +802,9 @@ describe('Bidirectional Tool (CPU): ', () => {
       expect(canceledDataUID).toBeDefined();
 
       setTimeout(() => {
-        const bidirectionalAnnotations = annotation.state.getAnnotations(
-          BidirectionalTool.toolName,
-          element
-        );
+        const bidirectionalAnnotations = annotation.state.getAnnotations({
+          toolName: BidirectionalTool.toolName,
+        });
         // Can successfully add Length tool to annotationManager
         expect(bidirectionalAnnotations).toBeDefined();
         expect(bidirectionalAnnotations.length).toBe(1);

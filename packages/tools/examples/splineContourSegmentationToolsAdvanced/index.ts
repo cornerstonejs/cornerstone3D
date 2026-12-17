@@ -2,8 +2,8 @@ import type { PlanarViewport, Types } from '@cornerstonejs/core';
 import {
   Enums,
   RenderingEngine,
-  utilities,
   volumeLoader,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import * as cornerstoneTools from '@cornerstonejs/tools';
 import {
@@ -18,6 +18,7 @@ import {
 } from '../../../../utils/demo/helpers';
 
 // This is for debugging purposes
+const renderingEngineId = 'myRenderingEngine';
 console.warn(
   'Click on index.ts to open source code for this example --------->'
 );
@@ -62,10 +63,8 @@ let activeSegmentIndex = 1;
 // ======== Set up page ======== //
 
 setTitleAndDescription(
-  'Spline Segmentation ROI Tool (Advanced)',
-  'Here we demonstrate how to use spline segmentation ROI tools on multiple ' +
-    'viewports (stack and volume), segmentations and different styles for ' +
-    'active and inactive states'
+  'Advanced spline segmentation',
+  'Draw spline contours in several views. Compare the styles of active and inactive segmentations.'
 );
 
 const size = '512px';
@@ -154,16 +153,6 @@ async function addNewSegmentation() {
 
   // Add the segmentation representation to the viewport
 
-  for (let i = 0; i < viewportIds.length; i++) {
-    const viewportId = viewportIds[i];
-    await segmentation.addSegmentationRepresentations(viewportId, [
-      {
-        segmentationId: newSegmentationId,
-        type: csToolsEnums.SegmentationRepresentations.Contour,
-      },
-    ]);
-  }
-
   // Update global state
   segmentationIds.push(newSegmentationId);
   activeSegmentationId = newSegmentationId;
@@ -176,10 +165,9 @@ function updateActiveSegmentationState() {
   const index = segmentationIds.indexOf(activeSegmentationId);
 
   viewportIds.forEach((viewportId) => {
-    segmentation.activeSegmentation.setActiveSegmentation(
-      viewportId,
-      activeSegmentationId
-    );
+    cornerstoneTools.context
+      .forViewport({ renderingEngineId, viewportId })
+      .configure({ activeSegmentationId: activeSegmentationId });
   });
 
   segmentation.segmentIndex.setActiveSegmentIndex(
@@ -201,35 +189,19 @@ function getSegmentsVisibilityState(activeSegmentationId: string) {
 
 // ============================= //
 
-const cancelDrawingEventListener = (evt) => {
-  const { element, key } = evt.detail;
-  if (key === 'Escape') {
-    cornerstoneTools.cancelActiveManipulations(element);
-  }
-};
-
-elements.forEach((element) => {
-  element.addEventListener(
-    csToolsEnums.Events.KEY_DOWN,
-    cancelDrawingEventListener
-  );
-});
-
 function updateCurrentSegmentationConfig(config) {
-  const style = segmentation.config.style.getStyle({
-    segmentationId: activeSegmentationId,
-    type: csToolsEnums.SegmentationRepresentations.Contour,
-  });
+  const style = cornerstoneTools.segmentation
+    .get(activeSegmentationId)
+    .display.getStyle(csToolsEnums.SegmentationRepresentations.Contour);
 
   const mergedConfig = { ...style, ...config };
 
-  segmentation.config.style.setStyle(
-    {
-      segmentationId: activeSegmentationId,
-      type: csToolsEnums.SegmentationRepresentations.Contour,
-    },
-    mergedConfig
-  );
+  cornerstoneTools.segmentation
+    .get(activeSegmentationId)
+    .display.setStyle(
+      mergedConfig,
+      csToolsEnums.SegmentationRepresentations.Contour
+    );
 }
 const Splines = {
   CatmullRomSplineROI: {
@@ -301,14 +273,10 @@ addToggleButtonToToolbar({
     const segmentsVisibility = getSegmentsVisibilityState(activeSegmentationId);
 
     viewportIds.forEach((viewportId) => {
-      segmentation.config.visibility.setSegmentationRepresentationVisibility(
-        viewportId,
-        {
-          segmentationId: activeSegmentationId,
-          type: csToolsEnums.SegmentationRepresentations.Contour,
-        },
-        !toggle
-      );
+      cornerstoneTools.segmentation
+        .get(activeSegmentationId)
+        .display.forViewport({ renderingEngineId, viewportId })
+        .setVisible(!toggle);
     });
 
     segmentsVisibility.fill(!toggle);
@@ -322,15 +290,11 @@ addButtonToToolbar({
     const visible = !segmentsVisibility[activeSegmentIndex];
 
     viewportIds.forEach((viewportId) => {
-      segmentation.config.visibility.setSegmentIndexVisibility(
-        viewportId,
-        {
-          segmentationId: activeSegmentationId,
-          type: csToolsEnums.SegmentationRepresentations.Contour,
-        },
-        activeSegmentIndex,
-        visible
-      );
+      cornerstoneTools.segmentation
+        .get(activeSegmentationId)
+        .segment(activeSegmentIndex)
+        .display.forViewport({ renderingEngineId, viewportId })
+        .setVisible(visible);
     });
 
     segmentsVisibility[activeSegmentIndex] = visible;
@@ -410,7 +374,7 @@ addSliderToToolbar({
   step: 1,
   defaultValue: 0,
   onSelectedValueChange: (value) => {
-    const outlineDash = value === '0' ? undefined : `${value},${value}`;
+    const outlineDash = value === '0' ? '' : `${value},${value}`;
     updateCurrentSegmentationConfig({ outlineDash: outlineDash });
   },
 });
@@ -422,7 +386,7 @@ addSliderToToolbar({
   step: 1,
   defaultValue: 0,
   onSelectedValueChange: (value) => {
-    const outlineDash = value === '0' ? undefined : `${value},${value}`;
+    const outlineDash = value === '0' ? '' : `${value},${value}`;
     updateCurrentSegmentationConfig({ outlineDashInactive: outlineDash });
   },
 });
@@ -528,7 +492,6 @@ async function run() {
   });
 
   // Instantiate a rendering engine
-  const renderingEngineId = 'myRenderingEngine';
   const renderingEngine = new RenderingEngine(renderingEngineId);
 
   // Create the viewports
@@ -575,29 +538,27 @@ async function run() {
     viewportIds[0]
   );
 
-  utilities.genericViewportDisplaySetMetadataProvider.add(stackDisplaySetId, {
-    kind: 'planar',
+  displaySetRegistry.add(stackDisplaySetId, {
     imageIds,
-    initialImageIdIndex: 0,
   });
-  utilities.genericViewportDisplaySetMetadataProvider.add(volumeDisplaySetId, {
-    kind: 'planar',
+  displaySetRegistry.add(volumeDisplaySetId, {
     imageIds,
     volumeId,
   });
 
   // Set the stack on the viewport
-  await stackViewport.setDisplaySets({ displaySetId: stackDisplaySetId });
+  await stackViewport.setDisplaySets({
+    displaySetId: stackDisplaySetId,
+    options: { initialImageIdIndex: 0 },
+  });
 
   // Set volumes on the viewports
   await Promise.all(
-    viewportIds
-      .slice(1)
-      .map((viewportId) =>
-        renderingEngine
-          .getViewport<PlanarViewport>(viewportId)
-          .setDisplaySets({ displaySetId: volumeDisplaySetId })
-      )
+    viewportIds.slice(1).map((viewportId) =>
+      renderingEngine.getViewport<PlanarViewport>(viewportId).setDisplaySets({
+        displaySetId: volumeDisplaySetId,
+      })
+    )
   );
 
   // Render the image

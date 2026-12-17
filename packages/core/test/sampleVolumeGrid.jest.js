@@ -1,5 +1,5 @@
 import { InterpolationType } from '../src/enums';
-import { getSpatiallyClampedContinuousIndex } from '../src/RenderingEngine/GenericViewport/Planar/planarCPUVolumeSamplingUtils';
+import { getSpatiallyClampedContinuousIndex } from '../src/RenderingEngine/Viewports/Planar/planarCPUVolumeSamplingUtils';
 import sampleVolumeGrid, {
   isIndexInsideVolume,
 } from '../src/utilities/sampleVolumeGrid';
@@ -783,6 +783,159 @@ describe('sampleVolumeGrid', () => {
       volumeArray[sliceSize + pixel + 1] * 0.25 +
         volumeArray[2 * sliceSize + pixel + 1] * 0.75
     );
+  });
+});
+
+describe('frame-parallel grids', () => {
+  it('preserves reversed columns when mixing a different pair of planes on each row', () => {
+    const width = 512;
+    const data = Int16Array.from({ length: width * 3 }, (_, i) => i - 700);
+    const pixelData = new Float32Array(width * 3);
+    const volume = {
+      dimensions: [width, 1, 3],
+      voxelManager: { getWritableScalarData: () => data },
+    };
+    const range = sampleVolumeGrid({
+      volume,
+      pixelData,
+      width,
+      height: 3,
+      startIndex: [width - 1, 0, 0.25],
+      columnStep: [-1, 0, 0],
+      rowStep: [0, 0, 0.75],
+      interpolationType: InterpolationType.LINEAR,
+    });
+    const expected = Float32Array.from(
+      pixelData,
+      (_, i) =>
+        width -
+        1 -
+        (i % width) +
+        (0.25 + Math.floor(i / width) * 0.75) * width -
+        700
+    );
+    expect(pixelData).toEqual(expected);
+    expect(range).toEqual({ min: -572, max: 707 });
+  });
+
+  it.each([129, 512, 4095, 4096, 4097])(
+    'matches double precision for %i columns across clipped rows and edits',
+    (width) => {
+      const columns = 256;
+      const rows = 17;
+      const dimensions = [columns, rows, 7];
+      const values = Int16Array.from(
+        { length: columns * rows * dimensions[2] },
+        (_, i) => ((i * 5711) % 30000) + 300
+      );
+      const volume = {
+        dimensions,
+        voxelManager: { getWritableScalarData: () => values },
+      };
+      const reference = {
+        dimensions,
+        voxelManager: {
+          getAtIJK: (i, j, k) => values[(k * rows + j) * columns + i],
+        },
+      };
+      const grid = {
+        width,
+        height: 21,
+        startIndex: [columns + 1.25, -0.75, 0.19],
+        columnStep: [-(columns + 4) / width, 0, 0],
+        rowStep: [0, 0.91, 0.31],
+        interpolationType: InterpolationType.LINEAR,
+        outsideValue: 45000.75,
+      };
+      const pixelData = new Float32Array(width * grid.height);
+      for (let pass = 0; pass < 2; pass++) {
+        const expected = sampleGrid(reference, grid);
+        const range = sampleVolumeGrid({ volume, pixelData, ...grid });
+        expect(range).toEqual(expected.range);
+        expect(
+          pixelData.findIndex(
+            (value, i) => !Object.is(value, Math.fround(expected.values[i]))
+          )
+        ).toBe(-1);
+        values.fill(-321);
+      }
+    }
+  );
+
+  it.each([0, -0])('defers padding when finding an extremum of %p', (value) => {
+    const data = new Float32Array(9 * 3 * 2).fill(value);
+    const volume = {
+      dimensions: [9, 3, 2],
+      voxelManager: { getWritableScalarData: () => data },
+    };
+    const { values, range } = sampleGrid(volume, {
+      width: 9,
+      height: 4,
+      startIndex: [0, -1, 0.25],
+      columnStep: [0.875, 0, 0],
+      rowStep: [0, 1, 0],
+      interpolationType: InterpolationType.LINEAR,
+      outsideValue: -value,
+    });
+
+    expect(values[0]).toBe(-value);
+    expect(values[9]).toBe(value);
+    expect(range.min).toBe(value);
+    expect(range.max).toBe(value);
+  });
+
+  it('keeps zero-weight NaNs and discards horizontal weights after an edit', () => {
+    const data = new Float32Array(4 * 3 * 2).fill(7);
+    const volume = {
+      dimensions: [4, 3, 2],
+      voxelManager: { getWritableScalarData: () => data },
+    };
+    const grid = {
+      width: 8,
+      height: 8,
+      startIndex: [0, 0, 0],
+      columnStep: [0.5, 0, 0],
+      rowStep: [0, 0.25, 0],
+      interpolationType: InterpolationType.LINEAR,
+    };
+    data[12] = NaN;
+    const first = sampleGrid(volume, grid);
+    expect(first.values[0]).toBeNaN();
+    expect(first.values[2]).toBe(7);
+
+    data[12] = 5;
+    data[0] = 1;
+    expect(sampleGrid(volume, grid).values.slice(0, 3)).toEqual([1, 4, 7]);
+  });
+
+  it('returns the unrounded range across a full block and a short tail', () => {
+    const width = 514,
+      height = 17,
+      size = width * height;
+    const data = new Uint16Array(2 * size).fill(45001);
+    data[0] = 11;
+    data[2 * size - 1] = 65535;
+    const volume = {
+      dimensions: [width, height, 2],
+      voxelManager: { getWritableScalarData: () => data },
+    };
+    const pixelData = new Float32Array(size);
+    const weight = 0.37;
+    const range = sampleVolumeGrid({
+      volume,
+      pixelData,
+      width,
+      height,
+      startIndex: [0, 0, weight],
+      columnStep: [1, 0, 0],
+      rowStep: [0, 1, 0],
+      interpolationType: InterpolationType.LINEAR,
+    });
+    const min = 11 * (1 - weight) + 45001 * weight;
+    const max = 45001 * (1 - weight) + 65535 * weight;
+    expect(range).toEqual({ min, max });
+    expect(pixelData[0]).toBe(Math.fround(min));
+    expect(pixelData[size - 1]).toBe(Math.fround(max));
   });
 });
 

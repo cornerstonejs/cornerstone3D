@@ -28,7 +28,7 @@ import filterViewportsWithFrameOfReferenceUID from '../../src/utilities/viewport
 import filterViewportsWithSameOrientation from '../../src/utilities/viewportFilters/filterViewportsWithSameOrientation';
 import filterViewportsWithParallelNormals from '../../src/utilities/viewportFilters/filterViewportsWithParallelNormals';
 import filterViewportsWithToolEnabled from '../../src/utilities/viewportFilters/filterViewportsWithToolEnabled';
-import getViewportIdsWithToolToRender from '../../src/utilities/viewportFilters/getViewportIdsWithToolToRender';
+import getViewportsWithToolToRender from '../../src/utilities/viewportFilters/getViewportsWithToolToRender';
 
 function createViewport({
   id = 'vp',
@@ -275,7 +275,7 @@ describe('filterViewportsWithToolEnabled', () => {
   });
 });
 
-describe('getViewportIdsWithToolToRender', () => {
+describe('getViewportsWithToolToRender', () => {
   beforeEach(() => {
     getToolGroupForViewport.mockReset();
     getEnabledElement.mockReset();
@@ -335,9 +335,9 @@ describe('getViewportIdsWithToolToRender', () => {
     });
 
     const element = document.createElement('div');
-    const result = getViewportIdsWithToolToRender(element, 'MyTool');
+    const result = getViewportsWithToolToRender(element, 'MyTool');
 
-    expect(result).toEqual(['current', 'parallel-tool']);
+    expect(result).toEqual([current, parallelWithTool]);
   });
 
   it('skips the parallel-normal filter when requireParallelNormals is false', () => {
@@ -369,9 +369,9 @@ describe('getViewportIdsWithToolToRender', () => {
     });
 
     const element = document.createElement('div');
-    const result = getViewportIdsWithToolToRender(element, 'MyTool', false);
+    const result = getViewportsWithToolToRender(element, 'MyTool', false);
 
-    expect(result).toEqual(['current', 'perp-tool']);
+    expect(result).toEqual([current, perpendicularWithTool]);
   });
 
   it('excludes viewports outside the frame of reference even with the tool enabled', () => {
@@ -403,8 +403,8 @@ describe('getViewportIdsWithToolToRender', () => {
     });
 
     const element = document.createElement('div');
-    const result = getViewportIdsWithToolToRender(element, 'MyTool');
+    const result = getViewportsWithToolToRender(element, 'MyTool');
 
-    expect(result).toEqual(['current']);
+    expect(result).toEqual([current]);
   });
 });

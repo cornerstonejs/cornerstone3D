@@ -1,6 +1,6 @@
 import * as cornerstone3D from '../src/index';
 import * as testUtils from '../../../utils/test/testUtils';
-import { SAMPLED_SLICE_REST_DELAY_MS } from '../src/RenderingEngine/GenericViewport/Planar/planarSampledSliceRest';
+import { CPU_SLICE_REST_DELAY_MS } from '../src/RenderingEngine/Viewports/Planar/planarCpuSliceRest';
 import {
   createNextViewport,
   createSeries,
@@ -10,6 +10,7 @@ import {
   showVolume,
   storedValue,
   worldOfVoxel,
+  drawPathOf,
 } from './utils/planarSeriesBothModes';
 
 const { utilities, viewportProjection, Enums } = cornerstone3D;
@@ -170,9 +171,7 @@ async function showSeries(renderingEngine, id, show) {
 
 /** Writes a presentation through the projection service and renders. */
 async function writePresentation(viewport, presentation) {
-  viewport.setViewState(
-    viewportProjection.withPresentation(viewport, presentation)
-  );
+  viewport.setViewState(viewportProjection.withFraming(viewport, presentation));
   await renderAndWait(viewport);
 }
 
@@ -212,7 +211,7 @@ function expectView(viewport, expected) {
 
 /** Checks the rotation and the flips that a view reads back. */
 function expectPresentation(viewport, expected) {
-  const presentation = viewportProjection.getPresentation(viewport);
+  const presentation = viewportProjection.getFraming(viewport);
 
   expect(presentation.rotation).toBeCloseTo(expected.rotation, 6);
   expect(presentation.flipHorizontal).toBe(expected.flipHorizontal);
@@ -237,7 +236,7 @@ describe('A planar view turns and flips as the 5.x viewports did -- ', () => {
 
   afterEach(function () {
     testUtils.cleanupTestEnvironment({ renderingEngineId });
-    utilities.genericViewportDisplaySetMetadataProvider.clear?.();
+    cornerstone3D.displaySetRegistry.clear?.();
   });
 
   MODES.forEach(({ mode, show }) => {
@@ -266,7 +265,7 @@ describe('A planar view turns and flips as the 5.x viewports did -- ', () => {
 
           await writePresentation(
             viewport,
-            viewportProjection.getPresentation(viewport)
+            viewportProjection.getFraming(viewport)
           );
 
           expectLegacy(viewport, expected);
@@ -389,7 +388,7 @@ async function showStackWithBackend(
   const viewport = renderingEngine.getViewport(viewportId);
 
   await showStack(viewport, series, 2, { renderBackend: backend });
-  viewport.setDisplaySetPresentation(`stack:${viewportId}`, {
+  viewport.setDisplaySetAppearance(`stack:${viewportId}`, {
     voiRange: { lower: 0, upper: 255 },
     interpolationType: Enums.InterpolationType.NEAREST,
   });
@@ -418,7 +417,7 @@ function readRedAt(viewport, canvasPoint) {
 /** Waits for the draws at rest and the frames of the rendering engine. */
 async function waitForDraws() {
   await new Promise((resolve) =>
-    setTimeout(resolve, 3 * SAMPLED_SLICE_REST_DELAY_MS)
+    setTimeout(resolve, 3 * CPU_SLICE_REST_DELAY_MS)
   );
 
   for (let frame = 0; frame < 3; frame++) {
@@ -437,7 +436,7 @@ describe('A turned and flipped stack on the CPU path -- ', () => {
 
   afterEach(function () {
     testUtils.cleanupTestEnvironment({ renderingEngineId });
-    utilities.genericViewportDisplaySetMetadataProvider.clear?.();
+    cornerstone3D.displaySetRegistry.clear?.();
   });
 
   FLIPS.filter(({ name }) => name === 'H' || name === 'V').forEach(
@@ -462,8 +461,8 @@ describe('A turned and flipped stack on the CPU path -- ', () => {
         await writePresentation(cpu, view);
         await waitForDraws();
 
-        expect(gpu.getRenderPlan()[0].renderMode).toBe('vtkImage');
-        expect(cpu.getRenderPlan()[0].renderMode).toBe('cpuImage');
+        expect(drawPathOf(gpu)).toBe('frame-gpu');
+        expect(drawPathOf(cpu)).toBe('frame-cpu');
 
         PROBE_VOXELS.forEach(([i, j]) => {
           const world = worldOfVoxel(series, [i, j, 2]);

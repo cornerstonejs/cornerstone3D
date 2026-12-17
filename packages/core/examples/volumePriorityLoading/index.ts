@@ -1,11 +1,12 @@
 import type { PlanarViewport, Types } from '@cornerstonejs/core';
 import {
   RenderingEngine,
+  StreamingImageVolume,
   Enums,
   volumeLoader,
   imageLoadPoolManager,
-  utilities,
   CONSTANTS,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   initDemo,
@@ -149,13 +150,11 @@ async function run() {
   });
 
   // Set the volume on the viewport
-  utilities.genericViewportDisplaySetMetadataProvider.add(ctDisplaySetId, {
-    kind: 'planar',
+  displaySetRegistry.add(ctDisplaySetId, {
     imageIds: ctImageIds,
     volumeId: ctVolumeId,
   });
-  utilities.genericViewportDisplaySetMetadataProvider.add(ptDisplaySetId, {
-    kind: 'planar',
+  displaySetRegistry.add(ptDisplaySetId, {
     imageIds: ptImageIds,
     volumeId: ptVolumeId,
   });
@@ -164,11 +163,17 @@ async function run() {
     { displaySetId: ctDisplaySetId },
     { displaySetId: ptDisplaySetId }
   );
-  viewport.setDisplaySetPresentation(ctDisplaySetId, ctPresentation());
-  viewport.setDisplaySetPresentation(ptDisplaySetId, petColorMapPresentation());
+  viewport.setDisplaySetAppearance(ctDisplaySetId, ctPresentation());
+  viewport.setDisplaySetAppearance(ptDisplaySetId, petColorMapPresentation());
 
-  const ctRequests = ctVolume.getImageLoadRequests();
-  const ptRequests = ptVolume.getImageLoadRequests();
+  if (
+    !(ctVolume instanceof StreamingImageVolume) ||
+    !(ptVolume instanceof StreamingImageVolume)
+  ) {
+    throw new Error('Priority loading needs two streaming image volumes.');
+  }
+  const ctRequests = ctVolume.getImageLoadRequests(5);
+  const ptRequests = ptVolume.getImageLoadRequests(5);
 
   // Alternate requests between volumes. This is a basic example, you could:
   // - Take more care to load equal regions of space between fused volumes, where dimensions are different.

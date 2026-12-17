@@ -1,17 +1,12 @@
 import type { PlanarViewport, Types } from '@cornerstonejs/core';
-import {
-  RenderingEngine,
-  Enums,
-  cache,
-  utilities,
-  volumeLoader,
-} from '@cornerstonejs/core';
+import { RenderingEngine, Enums, volumeLoader } from '@cornerstonejs/core';
 import * as cornerstone from '@cornerstonejs/core';
 import {
   initDemo,
   createImageIdsAndCacheMetaData,
   setTitleAndDescription,
   addDropdownToToolbar,
+  addCheckboxToToolbar,
 } from '../../../../utils/demo/helpers';
 import { ctPresentation } from '../../../../utils/demo/helpers/volumePresentationRecipes';
 import { fillVolumeLabelmapWithMockData } from '../../../../utils/test/testUtils';
@@ -49,16 +44,15 @@ const volumeName = 'CT_VOLUME_ID'; // Id of the volume less loader prefix
 const volumeLoaderScheme = 'cornerstoneStreamingImageVolume'; // Loader id which defines which volume loader to use
 const volumeId = `${volumeLoaderScheme}:${volumeName}`; // VolumeId with loader id + volume id
 const toolGroupIds = new Set<string>();
-const stackDisplaySetId = 'advancedMagnifyTool:stack';
-const volumeDisplaySetId = 'advancedMagnifyTool:volume';
+const axialDisplaySetId = 'ct-images';
+const reformatDisplaySetId = 'ct-reformats';
 
 const viewportsInfo = [
   {
-    toolGroupId: 'STACK_TOOLGROUP_ID',
-    segmentationEnabled: false,
-    showsStack: true,
+    toolGroupId: 'axial',
+    displaySetId: axialDisplaySetId,
     viewportInput: {
-      viewportId: 'CT_STACK_AXIAL',
+      viewportId: 'CT_AXIAL',
       type: ViewportType.PLANAR,
       element: null,
       defaultOptions: {
@@ -67,9 +61,10 @@ const viewportsInfo = [
     },
   },
   {
-    toolGroupId: 'VOLUME_TOOLGROUP_ID',
+    toolGroupId: 'reformats',
+    displaySetId: reformatDisplaySetId,
     viewportInput: {
-      viewportId: 'CT_VOLUME_SAGITTAL',
+      viewportId: 'CT_SAGITTAL',
       type: ViewportType.PLANAR,
       element: null,
       defaultOptions: {
@@ -79,9 +74,10 @@ const viewportsInfo = [
     },
   },
   {
-    toolGroupId: 'VOLUME_TOOLGROUP_ID',
+    toolGroupId: 'reformats',
+    displaySetId: reformatDisplaySetId,
     viewportInput: {
-      viewportId: 'CT_VOLUME_CORONAL',
+      viewportId: 'CT_CORONAL',
       type: ViewportType.PLANAR,
       element: null,
       defaultOptions: {
@@ -95,7 +91,7 @@ const viewportsInfo = [
 // ======== Set up page ======== //
 setTitleAndDescription(
   'Advanced Magnifying Glass',
-  'Advanced magnifying glass that works on stack and volume viewports'
+  'Magnify a CT image, a reformat and their segmentations.'
 );
 
 const content = document.getElementById('content');
@@ -120,7 +116,7 @@ const addInstruction = (instruction) => {
 };
 
 addInstruction(
-  'Viewports: Stack/Axial (left) | Volume/Sagittal + Segmentation (middle) | Volume/Coronal + Segmentation (right)'
+  'The segmentation scope includes all three CT views (axial, sagittal and coronal). Each magnifier follows the visibility of its source viewport.'
 );
 addInstruction('Left Click to use selected tool');
 addInstruction('Ctrl + Left Click to activate the magnifying glass');
@@ -170,82 +166,27 @@ addDropdownToToolbar({
   },
 });
 
-async function addSegmentationsToState(volumeId: string) {
-  let segmentationVolume = cache.getVolume(segmentationId);
-
-  if (segmentationVolume) {
-    return;
-  }
-
-  // Create a segmentation of the same resolution as the source data
-  segmentationVolume = volumeLoader.createAndCacheDerivedLabelmapVolume(
-    volumeId,
-    {
-      volumeId: segmentationId,
-    }
-  );
-
-  // Add the segmentations to state
+function addMask() {
+  const labelmap = volumeLoader.createAndCacheDerivedLabelmapVolume(volumeId, {
+    volumeId: segmentationId,
+  });
   segmentation.addSegmentations([
     {
-      segmentationId: segmentationId,
+      segmentationId,
       representation: {
-        // The type of segmentation
         type: csToolsEnums.SegmentationRepresentations.Labelmap,
-        // The actual segmentation data, in the case of labelmap this is a
-        // reference to the source volume of the segmentation.
-        data: {
-          volumeId: segmentationId,
-        },
+        data: { volumeId: labelmap.volumeId },
       },
     },
   ]);
-
-  // Add some data to the segmentations
-  fillVolumeLabelmapWithMockData({
-    volumeId: segmentationVolume.volumeId,
-    cornerstone,
-  });
-}
-
-async function initializeVolumeViewport(
-  viewport: PlanarViewport,
-  volumeId: string,
-  imageIds: string[]
-) {
-  let volume = cache.getVolume(volumeId) as any;
-
-  if (!volume) {
-    volume = await volumeLoader.createAndCacheVolume(volumeId, {
-      imageIds,
-    });
-
-    // Set the volume to load
-    volume.load();
-
-    // Add some segmentations based on the source data volume
-    await addSegmentationsToState(volumeId);
-
-    utilities.genericViewportDisplaySetMetadataProvider.add(
-      volumeDisplaySetId,
-      { kind: 'planar', imageIds, volumeId }
-    );
-  }
-
-  // Set the volume on the viewport
-  await viewport.setDisplaySets({ displaySetId: volumeDisplaySetId });
-  viewport.setDisplaySetPresentation(volumeDisplaySetId, ctPresentation());
-
-  return volume;
+  fillVolumeLabelmapWithMockData({ volumeId: labelmap.volumeId, cornerstone });
 }
 
 async function initializeViewport(
-  renderingEngine,
+  renderingEngine: RenderingEngine,
   toolGroup,
-  viewportInfo,
-  imageIds
+  { viewportInput, displaySetId }: (typeof viewportsInfo)[number]
 ) {
-  const { viewportInput } = viewportInfo;
   const element = document.createElement('div');
 
   // Disable right click context menu so we can have right click tools
@@ -265,32 +206,22 @@ async function initializeViewport(
   // Set the tool group on the viewport
   toolGroup.addViewport(viewportId, renderingEngineId);
 
-  // Get the stack viewport that was created
-  const viewport: PlanarViewport = renderingEngine.getViewport(viewportId);
-
-  if (viewportInfo.showsStack) {
-    // Set the stack on the viewport
-    utilities.genericViewportDisplaySetMetadataProvider.add(stackDisplaySetId, {
-      kind: 'planar',
-      imageIds,
-      initialImageIdIndex: 0,
-    });
-
-    await viewport.setDisplaySets({ displaySetId: stackDisplaySetId });
-  } else {
-    await initializeVolumeViewport(viewport, volumeId, imageIds);
-
-    // Add the segmentation representations to toolgroup1
-    await segmentation.addSegmentationRepresentations(viewport.id, [
-      {
-        segmentationId,
-        type: csToolsEnums.SegmentationRepresentations.Labelmap,
-      },
-    ]);
-  }
+  const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
+  await viewport.setDisplaySets({ displaySetId });
+  viewport.setDisplaySetAppearance(displaySetId, ctPresentation());
+  addCheckboxToToolbar({
+    id: 'mask-' + viewportId,
+    title: viewportId.split('_')[1].toLowerCase() + ' mask',
+    checked: true,
+    onChange: (shown) =>
+      segmentation
+        .get(segmentationId)
+        .display.forViewport(viewport)
+        .setVisible(shown),
+  });
 }
 
-function initializeToolGroup(toolGroupId, segmentationEnabled = true) {
+function initializeToolGroup(toolGroupId: string) {
   let toolGroup = ToolGroupManager.getToolGroup(toolGroupId);
 
   if (toolGroup) {
@@ -409,19 +340,20 @@ async function run() {
   // Instantiate a rendering engine
   const renderingEngine = new RenderingEngine(renderingEngineId);
 
-  for (let i = 0; i < viewportsInfo.length; i++) {
-    const viewportInfo = viewportsInfo[i];
-    const { toolGroupId, segmentationEnabled = true } = viewportInfo;
-    const toolGroup = initializeToolGroup(toolGroupId, segmentationEnabled);
-
-    toolGroupIds.add(toolGroupId);
-
-    await initializeViewport(
-      renderingEngine,
-      toolGroup,
-      viewportInfo,
-      imageIds
-    );
+  const volume = await volumeLoader.createAndCacheVolume(volumeId, {
+    imageIds,
+  });
+  volume.load();
+  cornerstone.displaySetRegistry.add(axialDisplaySetId, { imageIds });
+  cornerstone.displaySetRegistry.add(reformatDisplaySetId, {
+    imageIds,
+    volumeId,
+  });
+  addMask();
+  for (const info of viewportsInfo) {
+    const group = initializeToolGroup(info.toolGroupId);
+    toolGroupIds.add(info.toolGroupId);
+    await initializeViewport(renderingEngine, group, info);
   }
 }
 

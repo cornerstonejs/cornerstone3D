@@ -1,5 +1,5 @@
 // State-based tests covering two contract areas of @cornerstonejs/tools against
-// the GenericViewport (PLANAR) harness:
+// the BaseViewport (PLANAR) harness:
 //
 //   A. ToolGroupManager / tool-mode state machine as observable public state
 //      and events (createToolGroup/getToolGroup/destroyToolGroup, mode
@@ -18,8 +18,8 @@
 //     setToolDisabled all call `triggerEvent(eventTarget, ...)`), never on the
 //     viewport element. Verified empirically in the first A2 test below by
 //     recording on both targets simultaneously.
-//   - VOI_MODIFIED fires on the viewport `element` (PlanarViewport's
-//     `notifyDataPresentationModified` calls `triggerEvent(this.element, ...)`).
+//   - DISPLAY_SET_APPEARANCE_CHANGED fires on the viewport `element`
+//     (`notifyAppearanceChanged` calls `triggerEvent(this.element, ...)`).
 //   - IMAGE_RENDERED / NEW_IMAGE fire on the viewport `element`.
 import { afterEach, describe, expect, test } from 'vitest';
 import { Enums, eventTarget, utilities } from '@cornerstonejs/core';
@@ -45,7 +45,11 @@ const {
   annotation,
   cancelActiveManipulations,
 } = cornerstoneTools;
-const { Events: ToolsEvents, MouseBindings, ToolModes } = cornerstoneTools.Enums;
+const {
+  Events: ToolsEvents,
+  MouseBindings,
+  ToolModes,
+} = cornerstoneTools.Enums;
 const { Events: CoreEvents } = Enums;
 
 // ---------------------------------------------------------------------------
@@ -142,10 +146,10 @@ function dispatchMouseUpOnDocument(
   element: HTMLElement,
   canvasPoint: [number, number]
 ): void {
-  const [clientX, clientY] = clientPointFromCanvasPoint(
-    element,
-    [Math.round(canvasPoint[0]), Math.round(canvasPoint[1])]
-  );
+  const [clientX, clientY] = clientPointFromCanvasPoint(element, [
+    Math.round(canvasPoint[0]),
+    Math.round(canvasPoint[1]),
+  ]);
   document.dispatchEvent(
     new MouseEvent('mouseup', {
       bubbles: true,
@@ -175,9 +179,9 @@ interface TwoViewportToolGroupContext {
  * internally (init/addTool BEFORE createPlanarViewport -- see
  * harness/tools.ts's setupTools doc comment for why the ordering matters).
  */
-async function setupTwoViewportToolGroup(
-  toolClass: { toolName: string }
-): Promise<TwoViewportToolGroupContext> {
+async function setupTwoViewportToolGroup(toolClass: {
+  toolName: string;
+}): Promise<TwoViewportToolGroupContext> {
   cornerstoneTools.init();
   cornerstoneTools.addTool(toolClass);
 
@@ -467,19 +471,31 @@ describe('ToolGroupManager state machine', () => {
     const { a, b, toolGroup } = group;
 
     expect(
-      ToolGroupManager.getToolGroupForViewport(a.viewportId, a.renderingEngine.id)
+      ToolGroupManager.getToolGroupForViewport(
+        a.viewportId,
+        a.renderingEngine.id
+      )
     ).toBe(toolGroup);
     expect(
-      ToolGroupManager.getToolGroupForViewport(b.viewportId, b.renderingEngine.id)
+      ToolGroupManager.getToolGroupForViewport(
+        b.viewportId,
+        b.renderingEngine.id
+      )
     ).toBe(toolGroup);
 
     toolGroup.removeViewports(b.renderingEngine.id, b.viewportId);
 
     expect(
-      ToolGroupManager.getToolGroupForViewport(a.viewportId, a.renderingEngine.id)
+      ToolGroupManager.getToolGroupForViewport(
+        a.viewportId,
+        a.renderingEngine.id
+      )
     ).toBe(toolGroup);
     expect(
-      ToolGroupManager.getToolGroupForViewport(b.viewportId, b.renderingEngine.id)
+      ToolGroupManager.getToolGroupForViewport(
+        b.viewportId,
+        b.renderingEngine.id
+      )
     ).toBeUndefined();
   });
 });
@@ -561,7 +577,7 @@ describe('Manipulation tools with exact viewport-state values', () => {
     expect(relativeError).toBeLessThan(0.01);
   });
 
-  test('WindowLevelTool: horizontal drag widens the window, vertical drag shifts the center, VOI_MODIFIED detail matches stored presentation, and the round trip is reversible', async () => {
+  test('WindowLevelTool: horizontal drag widens the window, vertical drag shifts the center, the DISPLAY_SET_APPEARANCE_CHANGED detail matches the stored appearance, and the round trip is reversible', async () => {
     const ctx = await setupTools({
       tools: [WindowLevelTool],
       activeTool: WindowLevelTool.toolName,
@@ -569,17 +585,17 @@ describe('Manipulation tools with exact viewport-state values', () => {
     activeCleanup = ctx.cleanup;
     const { viewport, element, displaySetId } = ctx;
 
-    // getDisplaySetPresentation(displaySetId).voiRange is only populated once
+    // getDisplaySetAppearance(displaySetId).voiRange is only populated once
     // something has explicitly written it (e.g. a WindowLevel drag calling
-    // setDisplaySetPresentation). Before the first drag, the presentation
+    // setDisplaySetAppearance). Before the first drag, the presentation
     // store only holds `{ visible: true }` (set by the mount-time
-    // setDefaultDataPresentation call) -- the mounted default VOI is
+    // setDefaultAppearance call) -- the mounted default VOI is
     // observable only via getDefaultVOIRange, never through
-    // getDisplaySetPresentation, until it is written for real. This mirrors
+    // getDisplaySetAppearance, until it is written for real. This mirrors
     // WindowLevelTool's own getViewportVOIProperties helper, which reads
-    // `dataPresentation?.voiRange ?? defaultVOIRange`.
+    // `appearance?.voiRange ?? defaultVOIRange`.
     function getVoiRange() {
-      const presentation = viewport.getDisplaySetPresentation(displaySetId) as
+      const presentation = viewport.getDisplaySetAppearance(displaySetId) as
         | { voiRange?: { lower: number; upper: number } }
         | undefined;
       const voiRange =
@@ -596,7 +612,7 @@ describe('Manipulation tools with exact viewport-state values', () => {
     // deltaCanvas.x * multiplier, added directly to windowWidth -- a
     // positive (rightward) horizontal delta increases window width.
     const events1 = recordEvents(element, [
-      CoreEvents.VOI_MODIFIED,
+      CoreEvents.DISPLAY_SET_APPEARANCE_CHANGED,
       CoreEvents.IMAGE_RENDERED,
     ]);
     mouseDrag(element, [200, 200], [280, 200]);
@@ -606,16 +622,17 @@ describe('Manipulation tools with exact viewport-state values', () => {
     const width1 = voiRange1.upper - voiRange1.lower;
     expect(width1).toBeGreaterThan(width0);
 
-    // Exact-value contract: VOI_MODIFIED's event detail range equals the
-    // presentation's stored voiRange exactly (event/state consistency).
+    // Exact-value contract: the window on display in the detail of the last
+    // DISPLAY_SET_APPEARANCE_CHANGED equals the stored voiRange exactly
+    // (event/state consistency).
     const voiModifiedEvents = events1.events.filter(
-      (event) => event.type === CoreEvents.VOI_MODIFIED
+      (event) => event.type === CoreEvents.DISPLAY_SET_APPEARANCE_CHANGED
     );
     expect(voiModifiedEvents.length).toBeGreaterThan(0);
     const lastVoiModifiedDetail = voiModifiedEvents[
       voiModifiedEvents.length - 1
-    ].detail as { range?: { lower: number; upper: number } };
-    expect(lastVoiModifiedDetail.range).toEqual(voiRange1);
+    ].detail as { effective?: { voiRange?: { lower: number; upper: number } } };
+    expect(lastVoiModifiedDetail.effective?.voiRange).toEqual(voiRange1);
 
     // Vertical-only drag (deltaX = 0): isolates the center-only shift.
     // Pinned contract: wcDelta = deltaCanvas.y * multiplier, added to
@@ -671,18 +688,9 @@ describe('Manipulation tools with exact viewport-state values', () => {
       await events.waitFor(CoreEvents.IMAGE_RENDERED);
     }
 
-    // Empirically verified sign convention for this harness (see report):
-    // negative deltaY advances forward, positive deltaY scrolls backward.
-    // This is the OPPOSITE of a naive reading of
-    // packages/tools/test/StackScrollToolTool_test.js's `deltaY: 12`
-    // forward-scroll fixture, whose direction depends on the browser's
-    // legacy `wheelDelta` emulation (normalizeWheel.ts prefers
-    // `wheelDelta`/`wheelDeltaY` over `deltaY` when present); that legacy
-    // emulation differs between the Karma test's browser and this
-    // Playwright-driven headless Chromium, so the sign was confirmed by
-    // direct observation rather than assumed from the Karma fixture.
-    const FORWARD = -12;
-    const BACKWARD = 12;
+    // Same wheel convention as the StackScrollTool Karma fixture.
+    const FORWARD = 12;
+    const BACKWARD = -12;
 
     await wheelAndWait(FORWARD);
     expect(viewport.getSliceIndex()).toBe(1);
@@ -718,10 +726,9 @@ describe('Manipulation tools with exact viewport-state values', () => {
 
     // Mid-draw: the annotation already exists (LengthTool creates it on
     // mousedown) but has not been completed by a mouseup yet.
-    const midDrawAnnotations = annotation.state.getAnnotations(
-      LengthTool.toolName,
-      element
-    );
+    const midDrawAnnotations = annotation.state.getAnnotations({
+      toolName: LengthTool.toolName,
+    });
     expect(midDrawAnnotations.length).toBe(1);
 
     const canceledUID = cancelActiveManipulations(element);
@@ -734,10 +741,9 @@ describe('Manipulation tools with exact viewport-state values', () => {
     // deleted. It is left in annotation state, completed (ANNOTATION_COMPLETED
     // fires internally for a brand-new annotation), with its handles frozen
     // at their last dragged position -- not reverted to the mousedown point.
-    const afterCancelAnnotations = annotation.state.getAnnotations(
-      LengthTool.toolName,
-      element
-    );
+    const afterCancelAnnotations = annotation.state.getAnnotations({
+      toolName: LengthTool.toolName,
+    });
     expect(afterCancelAnnotations.length).toBe(1);
     expect(afterCancelAnnotations[0].annotationUID).toBe(canceledUID);
 
@@ -762,10 +768,9 @@ describe('Manipulation tools with exact viewport-state values', () => {
     mouseDrag(element, p2a, p2b);
     await rendered;
 
-    const finalAnnotations = annotation.state.getAnnotations(
-      LengthTool.toolName,
-      element
-    );
+    const finalAnnotations = annotation.state.getAnnotations({
+      toolName: LengthTool.toolName,
+    });
     expect(finalAnnotations.length).toBe(2);
 
     const newAnnotation = finalAnnotations.find(

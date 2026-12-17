@@ -3,8 +3,8 @@ import {
   RenderingEngine,
   Enums,
   volumeLoader,
-  utilities,
   cache,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   initDemo,
@@ -215,8 +215,7 @@ async function initViewports(volume, elements) {
   renderingEngine.setViewports(viewportInputArray);
 
   // Set volumes on the viewports
-  utilities.genericViewportDisplaySetMetadataProvider.add(displaySetId, {
-    kind: 'planar',
+  displaySetRegistry.add(displaySetId, {
     imageIds,
     volumeId,
   });
@@ -225,8 +224,10 @@ async function initViewports(volume, elements) {
     viewportIds.map(async (viewportId) => {
       const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
 
-      await viewport.setDisplaySets({ displaySetId });
-      viewport.setDisplaySetPresentation(displaySetId, petPresentation());
+      await viewport.setDisplaySets({
+        displaySetId,
+      });
+      viewport.setDisplaySetAppearance(displaySetId, petPresentation());
     })
   );
 

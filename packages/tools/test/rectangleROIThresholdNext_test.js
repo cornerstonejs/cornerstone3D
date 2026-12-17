@@ -84,10 +84,9 @@ function expectPointsToBeClose(actual, expected) {
  */
 function expectRectangleBetween(viewport, startWorld, endWorld) {
   const annotations =
-    annotation.state.getAnnotations(
-      RectangleROIThresholdTool.toolName,
-      viewport.element
-    ) || [];
+    annotation.state.getAnnotations({
+      toolName: RectangleROIThresholdTool.toolName,
+    }) || [];
 
   expect(annotations.length).toBe(1);
 

@@ -2,7 +2,7 @@ import * as cornerstone from '@cornerstonejs/core';
 import * as cornerstoneTools from '@cornerstonejs/tools';
 import * as cornerstoneDicomImageLoader from '@cornerstonejs/dicom-image-loader';
 import * as cornerstoneAdapters from '@cornerstonejs/adapters';
-import dcmjs from 'dcmjs';
+import dcmjs from '@dcmjs-org/dcmjs';
 
 const { cache, imageLoader, metaData } = cornerstone;
 const { segmentation: csToolsSegmentation } = cornerstoneTools;
@@ -39,6 +39,11 @@ export async function createEmptySegmentation(state) {
       },
     },
   ]);
+  for (const viewport of state.renderingEngine.getViewports()) {
+    cornerstoneTools.context
+      .forViewport(viewport)
+      .configure({ activeSegmentationId: segmentationId });
+  }
 }
 
 export async function createSegmentation({ state, labelMapImages }) {
@@ -57,6 +62,11 @@ export async function createSegmentation({ state, labelMapImages }) {
       },
     },
   ]);
+  for (const viewport of state.renderingEngine.getViewports()) {
+    cornerstoneTools.context
+      .forViewport(viewport)
+      .configure({ activeSegmentationId: segmentationId });
+  }
 }
 
 export async function readSegmentation(file: File, state) {
@@ -126,7 +136,7 @@ export async function loadSegmentationFromImageId(segImageId: string, state) {
 }
 
 export async function exportSegmentation(state) {
-  const { segmentationId, viewportIds } = state;
+  const { segmentationId } = state;
   const segmentationIds = getSegmentationIds();
   if (!segmentationIds.length) {
     return;
@@ -177,11 +187,10 @@ export async function exportSegmentation(state) {
   };
 
   labelmap3D.segmentsOnLabelmap.forEach((segmentIndex) => {
-    const color = csToolsSegmentation.config.color.getSegmentIndexColor(
-      viewportIds[0],
-      segmentationId,
-      segmentIndex
-    );
+    const color =
+      cornerstoneTools.segmentation.state.getSegmentation(segmentationId)
+        ?.segments[segmentIndex]?.color ??
+      cornerstoneTools.display.defaultSegmentColor(segmentIndex);
     const RecommendedDisplayCIELabValue = dcmjs.data.Colors.rgb2DICOMLAB(
       color.slice(0, 3).map((value) => value / 255)
     ).map((value) => Math.round(value));
@@ -224,11 +233,9 @@ export function restart(state) {
 
   cache.removeVolumeLoadObject(volumeId);
 
-  csToolsSegmentation.removeAllSegmentationRepresentations();
-
   const segmentationIds = getSegmentationIds();
+  csToolsSegmentation.removeAllSegmentations();
   segmentationIds.forEach((segmentationId) => {
-    csToolsSegmentation.state.removeSegmentation(segmentationId);
     cache.removeVolumeLoadObject(segmentationId);
   });
 }

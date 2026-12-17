@@ -3,7 +3,7 @@ import {
   RenderingEngine,
   Enums,
   eventTarget,
-  utilities,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   initDemo,
@@ -94,14 +94,15 @@ const segmentIndexes = [1, 2, 3, 4, 5];
 
 addButtonToToolbar({
   title: 'Convert contour segmentation to labelmap segmentation',
-  onClick: async () => {
-    // add the 3d representation to the 3d toolgroup
-    await segmentation.addSegmentationRepresentations(viewportId2, [
-      {
-        segmentationId,
-        type: csToolsEnums.SegmentationRepresentations.Labelmap,
-      },
-    ]);
+  onClick: () => {
+    const item = segmentation.get(segmentationId);
+    if (!item) return;
+
+    const output = renderingEngine.getViewport(viewportId2);
+    item.display.forViewport(output).setRepresentation('Labelmap');
+    cornerstoneTools.context.forViewport(output).configure({
+      scope: { exclude: [] },
+    });
   },
 });
 
@@ -111,7 +112,7 @@ addDropdownToToolbar({
   onSelectedValueChange: (number) => {
     segmentation.segmentIndex.setActiveSegmentIndex(
       segmentationId,
-      Number(number) as number
+      Number(number)
     );
   },
 });
@@ -204,17 +205,21 @@ async function run() {
   toolGroup1.addViewport(viewportId1, renderingEngineId);
   toolGroup2.addViewport(viewportId2, renderingEngineId);
 
-  utilities.genericViewportDisplaySetMetadataProvider.add(displaySetId, {
-    kind: 'planar',
+  displaySetRegistry.add(displaySetId, {
     imageIds,
-    initialImageIdIndex: 0,
   });
 
   const viewport1: PlanarViewport = renderingEngine.getViewport(viewportId1);
-  await viewport1.setDisplaySets({ displaySetId });
+  await viewport1.setDisplaySets({
+    displaySetId,
+    options: { initialImageIdIndex: 0 },
+  });
 
   const viewport2: PlanarViewport = renderingEngine.getViewport(viewportId2);
-  await viewport2.setDisplaySets({ displaySetId });
+  await viewport2.setDisplaySets({
+    displaySetId,
+    options: { initialImageIdIndex: 0 },
+  });
 
   cornerstoneTools.utilities.stackContextPrefetch.enable(element1);
   // Add the segmentations to state
@@ -228,13 +233,14 @@ async function run() {
     },
   ]);
 
-  // // Add the segmentation representation to the viewport
-  await segmentation.addSegmentationRepresentations(viewportId1, [
-    {
-      segmentationId,
-      type: csToolsEnums.SegmentationRepresentations.Contour,
-    },
-  ]);
+  cornerstoneTools.context
+    .forViewport(renderingEngine.getViewport(viewportId1))
+    .configure({ activeSegmentationId: segmentationId });
+
+  // Keep the output empty until the user requests a conversion.
+  cornerstoneTools.context
+    .forViewport(renderingEngine.getViewport(viewportId2))
+    .configure({ scope: { exclude: [{ segmentationId }] } });
 
   // Render the image
   renderingEngine.renderViewports([viewportId1, viewportId2]);

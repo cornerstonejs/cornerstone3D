@@ -1,182 +1,126 @@
-import type { PlanarViewport } from '@cornerstonejs/core';
-import { volumeLoader, imageLoader } from '@cornerstonejs/core';
-import { utilities } from '@cornerstonejs/tools';
-import * as cornerstoneTools from '@cornerstonejs/tools';
-import type { Types as ToolsTypes } from '@cornerstonejs/tools';
 import {
-  convertContourToStackLabelmap,
-  convertContourToVolumeLabelmap,
-} from './convertContourToLabelmap';
-import { convertSurfaceToVolumeLabelmap } from './convertSurfaceToLabelmap';
+  cache,
+  imageLoader,
+  volumeLoader,
+  utilities as coreUtils,
+} from '@cornerstonejs/core';
+import {
+  segmentation,
+  utilities,
+  type Types as ToolsTypes,
+} from '@cornerstonejs/tools';
 import type { PolySegConversionOptions } from '../types';
-import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
-
-const cs3dLogger = cornerstoneUtilities.logger.polySegLog.getLogger(
-  'Labelmap.labelmapComputationStrategies'
-);
-
-const { computeStackLabelmapFromVolume, getUniqueSegmentIndices } =
-  utilities.segmentation;
-const { getSegmentation } = cornerstoneTools.segmentation.state;
+import { labelArray } from '../workers/labelArray';
+import { convertContourToLabelmap } from './convertContourToLabelmap';
+import { convertSurfaceToLabelmap } from './convertSurfaceToLabelmap';
+import {
+  frameGrids,
+  referenceGrid,
+  type Destination,
+  type FrameGrid,
+} from './referenceGrid';
 
 export type RawLabelmapData =
   | ToolsTypes.LabelmapSegmentationDataVolume
   | ToolsTypes.LabelmapSegmentationDataStack;
 
+/** Rasterize the source into its reference grid. Publish a derived mask only
+ * after a successful conversion while the source is still current. */
 export async function computeLabelmapData(
   segmentationId: string,
   options: PolySegConversionOptions = {}
-) {
+): Promise<RawLabelmapData | undefined> {
+  const record = segmentation.state.getSegmentation(segmentationId);
+  if (!record) throw new Error('Unknown segmentation: ' + segmentationId);
   const segmentIndices = options.segmentIndices?.length
     ? options.segmentIndices
-    : getUniqueSegmentIndices(segmentationId);
-
-  let rawLabelmapData: RawLabelmapData;
-  const segmentation = getSegmentation(segmentationId);
-  const representationData = segmentation.representationData;
-
-  try {
-    if (representationData.Contour) {
-      rawLabelmapData = await computeLabelmapFromContourSegmentation(
+    : utilities.segmentation.getUniqueSegmentIndices(
         segmentationId,
-        {
-          segmentIndices,
-          ...options,
-        }
+        options.viewport
       );
-    } else if (representationData.Surface) {
-      rawLabelmapData = await computeLabelmapFromSurfaceSegmentation(
-        segmentation.segmentationId,
-        {
-          segmentIndices,
-          ...options,
-        }
-      );
-    }
-  } catch (error) {
-    cs3dLogger.error(error);
-    throw error;
-  }
-
-  if (!rawLabelmapData) {
-    throw new Error(
-      'Not enough data to convert to surface, currently only support converting volume labelmap to surface if available'
-    );
-  }
-
-  return rawLabelmapData;
-}
-
-async function computeLabelmapFromContourSegmentation(
-  segmentationId,
-  options: PolySegConversionOptions = {}
-): Promise<
-  | ToolsTypes.LabelmapSegmentationDataVolume
-  | ToolsTypes.LabelmapSegmentationDataStack
-> {
-  const isVolume = options.viewport
-    ? cornerstoneUtilities.viewportIsInVolumeMode(options.viewport)
-    : true;
-
-  if (isVolume && !options.viewport) {
-    // Todo: we don't have support for volume viewport without providing the
-    // viewport, since we need to get the referenced volumeId from the viewport
-    // but we can alternatively provide the volumeId directly, or even better
-    // the target metadata for the volume (spacing, origin, dimensions, etc.)
-    // and then we can create the volume from that
-    throw new Error(
-      'Cannot compute labelmap from contour segmentation without providing the viewport'
-    );
-  }
-
-  const segmentIndices = options.segmentIndices?.length
-    ? options.segmentIndices
-    : getUniqueSegmentIndices(segmentationId);
-
-  const segmentation = getSegmentation(segmentationId);
-  const representationData = segmentation.representationData.Contour;
-
-  const convertFunction = isVolume
-    ? convertContourToVolumeLabelmap
-    : convertContourToStackLabelmap;
-
-  const result = await convertFunction(representationData, {
-    segmentIndices,
-    viewport: options.viewport,
-  });
-
-  return result;
-}
-
-async function computeLabelmapFromSurfaceSegmentation(
-  segmentationId,
-  options: PolySegConversionOptions = {}
-): Promise<
-  | ToolsTypes.LabelmapSegmentationDataVolume
-  | ToolsTypes.LabelmapSegmentationDataStack
-> {
+  const { Contour, Surface } = record.representationData;
   const { viewport } = options;
-  const isVolume = viewport
-    ? cornerstoneUtilities.viewportIsInVolumeMode(viewport)
-    : true;
+  const isCurrent =
+    options.isCurrent ??
+    utilities.captureRevision({ segmentationId }, viewport);
+  if (!isCurrent()) return;
+  const reference = referenceGrid(record, options);
+  const wide = labelArray(segmentIndices) === Uint16Array;
+  const targetBuffer = { type: 'Uint16Array' as const };
 
-  const segmentIndices = options.segmentIndices?.length
-    ? options.segmentIndices
-    : getUniqueSegmentIndices(segmentationId);
-
-  const segmentation = getSegmentation(segmentationId);
-
-  const segmentsGeometryIds = new Map() as Map<number, string>;
-  const representationData = segmentation.representationData.Surface;
-  representationData.geometryIds.forEach((geometryId, segmentIndex) => {
-    if (segmentIndices.includes(segmentIndex)) {
-      segmentsGeometryIds.set(segmentIndex, geometryId);
+  function rasterize(destination: Destination) {
+    if (
+      Contour &&
+      (!record.sourceRepresentation ||
+        record.sourceRepresentation === 'Contour')
+    ) {
+      return convertContourToLabelmap(Contour, segmentIndices, destination);
     }
+    if (Surface)
+      return convertSurfaceToLabelmap(Surface, segmentIndices, destination);
+    throw new Error('A contour or surface is required to create a labelmap');
+  }
+
+  if (reference.volumeId) {
+    const { volumeId } = reference;
+    const source = cache.getVolume(volumeId);
+    if (!source) throw new Error('Reference volume is not loaded: ' + volumeId);
+    // Resolve the phase of the originating pane, even if another pane uses
+    // the same volume with a different phase.
+    const current = () =>
+      viewport && source.isDynamicVolume()
+        ? coreUtils.getViewportVolume(viewport, source)
+        : source;
+    const grid = current();
+    const phase = coreUtils.getViewportDimensionGroup(viewport, source);
+    if (
+      phase !== undefined &&
+      record.source?.dimensionGroupNumber !== undefined &&
+      phase !== record.source.dimensionGroupNumber
+    ) {
+      throw new Error('The reference volume is on a different dimension group');
+    }
+    const { dimensions, origin, direction, spacing } = grid;
+    const pixels = await rasterize({ dimensions, origin, direction, spacing });
+    if (
+      !isCurrent() ||
+      phase !== coreUtils.getViewportDimensionGroup(viewport, source) ||
+      cache.getVolume(volumeId) !== source ||
+      current() !== grid
+    )
+      return;
+
+    const mask = volumeLoader.createAndCacheDerivedLabelmapVolume(volumeId, {
+      viewport,
+      ...(wide && { targetBuffer }),
+    });
+    mask.voxelManager.setCompleteScalarDataArray(pixels);
+    mask.modified();
+    return { volumeId: mask.volumeId };
+  }
+
+  const { imageIds } = reference;
+  const { frames, current } = frameGrids(imageIds);
+  const result: Map<string, FrameGrid> = await rasterize({
+    segmentationsInfo: frames,
   });
-
-  if (isVolume && !viewport) {
-    // Todo: we don't have support for volume viewport without providing the
-    // viewport, since we need to get the referenced volumeId from the viewport
-    // but we can alternatively provide the volumeId directly, or even better
-    // the target metadata for the volume (spacing, origin, dimensions, etc.)
-    // and then we can create the volume from that
-    throw new Error(
-      'Cannot compute labelmap from surface segmentation without providing the viewport'
-    );
-  }
-
-  let segmentationVolume;
-  if (isVolume) {
-    const volumeId = (viewport as PlanarViewport).getVolumeId();
-    segmentationVolume =
-      volumeLoader.createAndCacheDerivedLabelmapVolume(volumeId);
-  } else {
-    const imageIds = (options.viewport as PlanarViewport).getImageIds();
-    const segImages = imageLoader.createAndCacheDerivedLabelmapImages(imageIds);
-
-    const segImageIds = segImages.map((image) => image.imageId);
-
-    segmentationVolume = await volumeLoader.createAndCacheVolumeFromImages(
-      'generatedSegmentationVolumeId',
-      segImageIds
-    );
-  }
-
-  const result = await convertSurfaceToVolumeLabelmap(
-    { geometryIds: segmentsGeometryIds },
-    segmentationVolume
-  );
-
-  if (isVolume) {
-    return result;
-  }
-
-  // we need to convert the volume labelmap to a stack labelmap
-  const stackData = (await computeStackLabelmapFromVolume({
-    volumeId: segmentationVolume.volumeId,
-  })) as ToolsTypes.LabelmapSegmentationDataStack;
-
-  return stackData;
+  if (!isCurrent() || !current()) return;
+  const images = wide
+    ? imageLoader.createAndCacheDerivedImages(imageIds, {
+        targetBuffer,
+        voxelRepresentation:
+          imageLoader.getDefaultLabelmapVoxelRepresentation(),
+      })
+    : imageLoader.createAndCacheDerivedLabelmapImages(imageIds);
+  images.forEach((image, i) => {
+    const pixels = result.get(imageIds[i])?.scalarData;
+    if (!pixels) return;
+    // A labelmap can be RLE-backed. Writing its expanded array is insufficient.
+    image.voxelManager.setFromScalarData(pixels);
+    image.imageFrame?.pixelData?.set(pixels);
+  });
+  return {
+    imageIds: images.map((image) => image.imageId),
+    referencedImageIds: imageIds,
+  };
 }
-
-export { computeLabelmapFromContourSegmentation };

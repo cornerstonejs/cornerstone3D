@@ -46,7 +46,7 @@ async function registerVolume(displaySetId, { rows, columns, slices }) {
   });
 
   await volumeLoader.createAndCacheVolume(volumeId, { imageIds: [] });
-  utilities.genericViewportDisplaySetMetadataProvider.add(displaySetId, {
+  cornerstone3D.displaySetRegistry.add(displaySetId, {
     imageIds: cache.getVolume(volumeId).imageIds,
     volumeId,
   });
@@ -118,7 +118,7 @@ function sceneOf(viewport) {
 
 /** A volume display set entry of `setDisplaySets`. */
 function volumeEntry(displaySetId) {
-  return { displaySetId, options: { renderMode: 'vtkVolume3d' } };
+  return { displaySetId };
 }
 
 describe('A failed replacement of the display sets of a 3D viewport -- ', () => {
@@ -132,7 +132,7 @@ describe('A failed replacement of the display sets of a 3D viewport -- ', () => 
 
   afterEach(function () {
     testUtils.cleanupTestEnvironment({ renderingEngineId });
-    utilities.genericViewportDisplaySetMetadataProvider.clear?.();
+    cornerstone3D.displaySetRegistry.clear?.();
   });
 
   it('rejects and keeps the scene that was shown, as the legacy setVolumes did when a volume was missing', async function () {
@@ -150,14 +150,13 @@ describe('A failed replacement of the display sets of a 3D viewport -- ', () => 
     });
     await viewport.setDisplaySets({
       displaySetId: 'replacement3D:shown',
-      options: { renderMode: 'vtkVolume3d' },
     });
     await renderAndWait(viewport);
 
     const shownPicture = pictureOf(viewport);
     const newVolumeEvents = [];
 
-    viewport.element.addEventListener(Events.VOLUME_VIEWPORT_NEW_VOLUME, () =>
+    viewport.element.addEventListener(Events.DISPLAY_SETS_CHANGED, () =>
       newVolumeEvents.push(true)
     );
 
@@ -167,11 +166,9 @@ describe('A failed replacement of the display sets of a 3D viewport -- ', () => 
       await viewport.setDisplaySets(
         {
           displaySetId: 'replacement3D:first',
-          options: { renderMode: 'vtkVolume3d' },
         },
         {
           displaySetId: 'replacement3D:missing',
-          options: { renderMode: 'vtkVolume3d' },
         }
       );
     } catch (caught) {
@@ -180,7 +177,10 @@ describe('A failed replacement of the display sets of a 3D viewport -- ', () => 
 
     expect(error).toBeDefined();
     expect(viewport.getDisplaySets()).toEqual([
-      { displaySetId: 'replacement3D:shown', options: { role: 'source' } },
+      {
+        displaySetId: 'replacement3D:shown',
+        options: { role: 'source', volumeId: shownVolumeId },
+      },
     ]);
     expect(
       viewport.getActors().map(({ referencedId }) => referencedId)
@@ -232,7 +232,7 @@ describe('A failed replacement of the display sets of a 3D viewport -- ', () => 
     const shownPicture = pictureOf(viewport);
     const newVolumeEvents = [];
 
-    viewport.element.addEventListener(Events.VOLUME_VIEWPORT_NEW_VOLUME, () =>
+    viewport.element.addEventListener(Events.DISPLAY_SETS_CHANGED, () =>
       newVolumeEvents.push(true)
     );
 
@@ -241,7 +241,6 @@ describe('A failed replacement of the display sets of a 3D viewport -- ', () => 
     try {
       await viewport.setDisplaySets(volumeEntry('replacement3D:first'), {
         displaySetId: 'replacement3D:contour',
-        options: { renderMode: 'vtkGeometry3d' },
       });
     } catch (caught) {
       error = caught;
@@ -250,7 +249,10 @@ describe('A failed replacement of the display sets of a 3D viewport -- ', () => 
     expect(error).toBeDefined();
     expect(sceneOf(viewport)).toEqual({
       displaySets: [
-        { displaySetId: 'replacement3D:shown', options: { role: 'source' } },
+        {
+          displaySetId: 'replacement3D:shown',
+          options: { role: 'source', volumeId: shownVolumeId },
+        },
       ],
       actors: [shownVolumeId],
     });
@@ -287,19 +289,16 @@ describe('Two replacements of the display sets of a 3D viewport, one after the o
     await viewport.setDisplaySets(volumeEntry('replacement3D:shown'));
     provider = wrapDataProvider(viewport);
     newVolumeEvents = [];
-    viewport.element.addEventListener(
-      Events.VOLUME_VIEWPORT_NEW_VOLUME,
-      (event) => {
-        newVolumeEvents.push(
-          event.detail.volumeActors.map(({ referencedId }) => referencedId)
-        );
-      }
-    );
+    viewport.element.addEventListener(Events.DISPLAY_SETS_CHANGED, () => {
+      newVolumeEvents.push(
+        viewport.getActors().map(({ referencedId }) => referencedId)
+      );
+    });
   });
 
   afterEach(function () {
     testUtils.cleanupTestEnvironment({ renderingEngineId });
-    utilities.genericViewportDisplaySetMetadataProvider.clear?.();
+    cornerstone3D.displaySetRegistry.clear?.();
   });
 
   it('keeps the newer scene when the older call loads after the newer call mounted', async function () {
@@ -313,7 +312,10 @@ describe('Two replacements of the display sets of a 3D viewport, one after the o
 
     expect(sceneOf(viewport)).toEqual({
       displaySets: [
-        { displaySetId: 'replacement3D:newer', options: { role: 'source' } },
+        {
+          displaySetId: 'replacement3D:newer',
+          options: { role: 'source', volumeId: volumeIds.newer },
+        },
       ],
       actors: [volumeIds.newer],
     });
@@ -330,7 +332,7 @@ describe('Two replacements of the display sets of a 3D viewport, one after the o
     await older;
 
     expect(sceneOf(viewport)).toEqual({ displaySets: [], actors: [] });
-    expect(newVolumeEvents).toEqual([]);
+    expect(newVolumeEvents).toEqual([[]]);
   });
 
   it('keeps the shown scene when the older call loads before the newer call, which then mounts', async function () {
@@ -345,7 +347,10 @@ describe('Two replacements of the display sets of a 3D viewport, one after the o
 
     expect(sceneOf(viewport)).toEqual({
       displaySets: [
-        { displaySetId: 'replacement3D:shown', options: { role: 'source' } },
+        {
+          displaySetId: 'replacement3D:shown',
+          options: { role: 'source', volumeId: volumeIds.shown },
+        },
       ],
       actors: [volumeIds.shown],
     });
@@ -356,7 +361,10 @@ describe('Two replacements of the display sets of a 3D viewport, one after the o
 
     expect(sceneOf(viewport)).toEqual({
       displaySets: [
-        { displaySetId: 'replacement3D:newer', options: { role: 'source' } },
+        {
+          displaySetId: 'replacement3D:newer',
+          options: { role: 'source', volumeId: volumeIds.newer },
+        },
       ],
       actors: [volumeIds.newer],
     });
@@ -387,37 +395,38 @@ describe('A replacement of the display sets of a 3D viewport that a newer call c
 
     await viewport.setDisplaySets(volumeEntry('replacement3D:shown'));
     newVolumeEvents = [];
-    viewport.element.addEventListener(
-      Events.VOLUME_VIEWPORT_NEW_VOLUME,
-      (event) => {
-        newVolumeEvents.push({
-          volumeActors: event.detail.volumeActors.map(
-            ({ referencedId }) => referencedId
-          ),
-          scene: sceneOf(viewport),
-        });
-      }
-    );
+    viewport.element.addEventListener(Events.DISPLAY_SETS_CHANGED, () => {
+      newVolumeEvents.push({
+        volumeActors: viewport
+          .getActors()
+          .map(({ referencedId }) => referencedId),
+        scene: sceneOf(viewport),
+      });
+    });
   });
 
   afterEach(function () {
     testUtils.cleanupTestEnvironment({ renderingEngineId });
-    utilities.genericViewportDisplaySetMetadataProvider.clear?.();
+    cornerstone3D.displaySetRegistry.clear?.();
   });
 
   /**
    * Replaces the shown scene with the older source and overlay, and starts
-   * the newer call in the VOI_MODIFIED listener of the mount of the older
-   * source, before the mount of the older overlay. Resolves with both calls.
+   * the newer call in the DISPLAY_SET_APPEARANCE_CHANGED listener of the
+   * mount of the older source, before the mount of the older overlay.
+   * Resolves with both calls.
    */
   function replaceWithNewerBetweenMounts(newerDisplaySetId) {
     let newer;
 
-    viewport.element.addEventListener(Events.VOI_MODIFIED, (event) => {
-      if (!newer && event.detail.volumeId === volumeIds.olderSource) {
-        newer = viewport.setDisplaySets(volumeEntry(newerDisplaySetId));
+    viewport.element.addEventListener(
+      Events.DISPLAY_SET_APPEARANCE_CHANGED,
+      (event) => {
+        if (!newer && event.detail.volumeId === volumeIds.olderSource) {
+          newer = viewport.setDisplaySets(volumeEntry(newerDisplaySetId));
+        }
       }
-    });
+    );
 
     const older = viewport.setDisplaySets(
       volumeEntry('replacement3D:olderSource'),
@@ -438,18 +447,21 @@ describe('A replacement of the display sets of a 3D viewport that a newer call c
       displaySets: [
         {
           displaySetId: 'replacement3D:olderSource',
-          options: { role: 'source' },
+          options: { role: 'source', volumeId: volumeIds.olderSource },
         },
         {
           displaySetId: 'replacement3D:olderOverlay',
-          options: { role: 'overlay' },
+          options: { role: 'overlay', volumeId: volumeIds.olderOverlay },
         },
       ],
       actors: [volumeIds.olderSource, volumeIds.olderOverlay],
     };
     const newerScene = {
       displaySets: [
-        { displaySetId: 'replacement3D:newer', options: { role: 'source' } },
+        {
+          displaySetId: 'replacement3D:newer',
+          options: { role: 'source', volumeId: volumeIds.newer },
+        },
       ],
       actors: [volumeIds.newer],
     };
@@ -481,11 +493,11 @@ describe('A replacement of the display sets of a 3D viewport that a newer call c
       displaySets: [
         {
           displaySetId: 'replacement3D:olderSource',
-          options: { role: 'source' },
+          options: { role: 'source', volumeId: volumeIds.olderSource },
         },
         {
           displaySetId: 'replacement3D:olderOverlay',
-          options: { role: 'overlay' },
+          options: { role: 'overlay', volumeId: volumeIds.olderOverlay },
         },
       ],
       actors: [volumeIds.olderSource, volumeIds.olderOverlay],
@@ -529,7 +541,7 @@ describe('A replacement of the display sets of a 3D viewport and its loads -- ',
 
   afterEach(function () {
     testUtils.cleanupTestEnvironment({ renderingEngineId });
-    utilities.genericViewportDisplaySetMetadataProvider.clear?.();
+    cornerstone3D.displaySetRegistry.clear?.();
   });
 
   it('loads each display set once', async function () {
@@ -544,8 +556,14 @@ describe('A replacement of the display sets of a 3D viewport and its loads -- ',
     });
     expect(sceneOf(viewport)).toEqual({
       displaySets: [
-        { displaySetId: 'replacement3D:first', options: { role: 'source' } },
-        { displaySetId: 'replacement3D:second', options: { role: 'overlay' } },
+        {
+          displaySetId: 'replacement3D:first',
+          options: { role: 'source', volumeId: volumeIds.first },
+        },
+        {
+          displaySetId: 'replacement3D:second',
+          options: { role: 'overlay', volumeId: volumeIds.second },
+        },
       ],
       actors: [volumeIds.first, volumeIds.second],
     });
@@ -554,14 +572,11 @@ describe('A replacement of the display sets of a 3D viewport and its loads -- ',
   it('mounts what it loaded when the registration of the first display set goes while the second loads', async function () {
     const newVolumeEvents = [];
 
-    viewport.element.addEventListener(
-      Events.VOLUME_VIEWPORT_NEW_VOLUME,
-      (event) => {
-        newVolumeEvents.push(
-          event.detail.volumeActors.map(({ referencedId }) => referencedId)
-        );
-      }
-    );
+    viewport.element.addEventListener(Events.DISPLAY_SETS_CHANGED, () => {
+      newVolumeEvents.push(
+        viewport.getActors().map(({ referencedId }) => referencedId)
+      );
+    });
     provider.hold('replacement3D:second');
 
     const replacement = viewport.setDisplaySets(
@@ -570,16 +585,20 @@ describe('A replacement of the display sets of a 3D viewport and its loads -- ',
     );
 
     await provider.reached('replacement3D:second');
-    utilities.genericViewportDisplaySetMetadataProvider.remove(
-      'replacement3D:first'
-    );
+    cornerstone3D.displaySetRegistry.remove('replacement3D:first');
     provider.release('replacement3D:second');
     await replacement;
 
     expect(sceneOf(viewport)).toEqual({
       displaySets: [
-        { displaySetId: 'replacement3D:first', options: { role: 'source' } },
-        { displaySetId: 'replacement3D:second', options: { role: 'overlay' } },
+        {
+          displaySetId: 'replacement3D:first',
+          options: { role: 'source', volumeId: volumeIds.first },
+        },
+        {
+          displaySetId: 'replacement3D:second',
+          options: { role: 'overlay', volumeId: volumeIds.second },
+        },
       ],
       actors: [volumeIds.first, volumeIds.second],
     });
@@ -589,12 +608,9 @@ describe('A replacement of the display sets of a 3D viewport and its loads -- ',
   it('rejects and keeps the shown scene when the volume that it loaded leaves the cache while the second loads', async function () {
     const newVolumeEvents = [];
 
-    viewport.element.addEventListener(
-      Events.VOLUME_VIEWPORT_NEW_VOLUME,
-      (event) => {
-        newVolumeEvents.push(event.detail.volumeActors.length);
-      }
-    );
+    viewport.element.addEventListener(Events.DISPLAY_SETS_CHANGED, () => {
+      newVolumeEvents.push(viewport.getActors().length);
+    });
     const shownScene = sceneOf(viewport);
 
     provider.hold('replacement3D:second');
@@ -648,8 +664,14 @@ describe('A replacement of the display sets of a 3D viewport and its loads -- ',
     await replacement;
 
     expect(sceneOf(viewport).displaySets).toEqual([
-      { displaySetId: 'replacement3D:first', options: { role: 'source' } },
-      { displaySetId: 'replacement3D:second', options: { role: 'overlay' } },
+      {
+        displaySetId: 'replacement3D:first',
+        options: { role: 'source', volumeId: volumeIds.first },
+      },
+      {
+        displaySetId: 'replacement3D:second',
+        options: { role: 'overlay', volumeId: volumeIds.second },
+      },
     ]);
     expect(
       viewport.getActors()[0].actor.getMapper().getInputData() ===

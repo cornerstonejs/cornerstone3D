@@ -5,6 +5,7 @@ import {
   getRenderingEngine,
   volumeLoader,
   utilities as csUtils,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   initDemo,
@@ -28,11 +29,7 @@ console.warn(
   'Click on index.ts to open source code for this example --------->'
 );
 
-const {
-  ToolGroupManager,
-  Enums: csToolsEnums,
-  AnnotationTool,
-} = cornerstoneTools;
+const { ToolGroupManager, Enums: csToolsEnums } = cornerstoneTools;
 
 const { ViewportType } = Enums;
 const renderingEngineId = 'myRenderingEngine';
@@ -102,17 +99,6 @@ info.appendChild(instructions);
 
 const toolGroupId = 'STACK_TOOL_GROUP_ID';
 
-const cancelToolDrawing = (evt) => {
-  const { element, key } = evt.detail;
-  if (key === 'Escape') {
-    cornerstoneTools.cancelActiveManipulations(element);
-  }
-};
-
-element.addEventListener(csToolsEnums.Events.KEY_DOWN, (evt) => {
-  cancelToolDrawing(evt);
-});
-
 addDropdownToToolbar({
   options: { map: toolMap, defaultValue: defaultTool },
   onSelectedValueChange: (newSelectedToolName, data) => {
@@ -135,10 +121,13 @@ addDropdownToToolbar({
     const isContour =
       data?.segmentationType ===
       csToolsEnums.SegmentationRepresentations.Contour;
-    segmentation.activeSegmentation.setActiveSegmentation(
-      viewportId,
-      isContour ? contourSegmentationId : labelmapSegmentationId
-    );
+    cornerstoneTools.context
+      .forViewport({ renderingEngineId, viewportId })
+      .configure({
+        activeSegmentationId: isContour
+          ? contourSegmentationId
+          : labelmapSegmentationId,
+      });
   },
 });
 
@@ -213,15 +202,11 @@ addButtonToToolbar({
     );
 
     if (annotation) {
-      // Note that delete needs to have a memo created for it, as the underlying
-      // state manager doesn't record this directly.
-      // The deleting flag is set to true meaning that this annotation is about
-      // to be deleted (but is NOT yet deleted).
-      AnnotationTool.createAnnotationMemo(element, annotation, {
-        deleting: true,
-      });
       cornerstoneTools.annotation.state.removeAnnotation(
-        annotation.annotationUID
+        annotation.annotationUID,
+        {
+          recordHistory: true,
+        }
       );
       getRenderingEngine(renderingEngineId).render();
     }
@@ -310,8 +295,7 @@ async function run() {
   volume.load();
 
   // Set volumes on the viewports
-  csUtils.genericViewportDisplaySetMetadataProvider.add(displaySetId, {
-    kind: 'planar',
+  displaySetRegistry.add(displaySetId, {
     imageIds,
     volumeId,
   });
@@ -320,10 +304,6 @@ async function run() {
 
   // Render the image
   viewport.render();
-
-  await segmentation.addLabelmapRepresentationToViewport(viewportId, [
-    { segmentationId: labelmapSegmentationId },
-  ]);
 }
 
 run();

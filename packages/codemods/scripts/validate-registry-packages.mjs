@@ -1,4 +1,4 @@
-import { spawnSync } from 'node:child_process';
+import { runCodemod } from './codemod-cli.mjs';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { basename, dirname, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -44,14 +44,10 @@ for (const directory of registryPackageDirs.sort()) {
   const displayPath = relative(packageRoot, directory);
   console.log(`Validating ${displayPath}`);
 
-  const result = spawnSync(
-    'npx',
-    ['codemod', 'workflow', 'validate', '-w', directory],
-    {
-      cwd: packageRoot,
-      stdio: 'inherit',
-    }
-  );
+  const result = runCodemod(['workflow', 'validate', '-w', directory], {
+    cwd: packageRoot,
+    stdio: 'inherit',
+  });
 
   if (result.status !== 0) {
     process.exit(result.status || 1);

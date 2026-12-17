@@ -1,31 +1,40 @@
 # Cornerstone3D Codemods
 
-Codemod registry packages for Cornerstone3D migrations. These are published to
-the Codemod registry so users run them with `npx codemod`.
+## Upgrade from 5.x to 6.0
 
-## Usage
-
-Run the full Cornerstone3D v5 migration:
-
-```sh
-npx codemod @cornerstonejs/cornerstone3d-5
-```
-
-Run only the Generic Viewport migration:
+Use the executable shipped with `@cornerstonejs/codemods`. Its eight
+local steps and `codemod@1.18.7` dependency are pinned together. Start
+from a clean working tree. From a Cornerstone3D checkout before publication,
+run `npm pack ./packages/codemods` and install that archive in the
+application with `npm install --save-dev --save-exact /path/to/archive.tgz`.
+After publication, install the matching 6.x release and keep the lockfile.
 
 ```sh
-npx codemod @cornerstonejs/cornerstone3d-5-generic-viewport
+# In the application
+./node_modules/.bin/cornerstone-migrate --dry-run --json preview.json --diff preview.patch src
+# Check review and manual entries before applying
+./node_modules/.bin/cornerstone-migrate --json applied.json --diff applied.patch src
 ```
 
-Run the full Cornerstone3D 6.0 migration, from the latest 5.x:
+Reports should live outside the source directory. Each JSON `entries` row
+contains a rule, step, metric, snippet and location. For `location: 'final'`,
+look at `target` and `line` in the proposed output. For `'step-input'`, use
+the snippet and `inputLine` in the input to that step. Earlier edits can shift
+lines. Save `--work` in an empty directory when troubleshooting. If analysis
+is missing or unreadable, the runner fails before writing sources.
+
+See [the rules](registry/cornerstone3d/6/README.md) and
+[the viewer fixture](test/viewer). Compare `before.ts`, `automatic.ts` and
+`after.ts`. Applications make the choices in the final file. Run your type
+checker and verify visibility, editing, Undo and export in a real viewer.
+
+For earlier 5.x upgrades, the separate registry packages below remain
+available. Run those with an installed Codemod CLI.
 
 ```sh
-npx codemod @cornerstonejs/cornerstone3d-6
+codemod @cornerstonejs/cornerstone3d-5
+codemod @cornerstonejs/cornerstone3d-5-generic-viewport
 ```
-
-It prints the sites that it leaves to you as the metrics
-`cornerstone3d-6-manual` and `cornerstone3d-6-review`. See
-[registry/cornerstone3d/6/README.md](registry/cornerstone3d/6/README.md).
 
 ## Registry Packages
 
@@ -45,13 +54,28 @@ The Generic Viewport migration changes:
 For simple variable declarations, `getStackViewport(id)` also adds a runtime
 capability guard.
 
-- `@cornerstonejs/cornerstone3d-6`: runs the seven Cornerstone3D 6.0
+- `@cornerstonejs/cornerstone3d-6`: runs the eight Cornerstone3D 6.0
   migration packages in the recommended order: `-settings`,
   `-viewport-types`, `-classes-and-types`, `-events`, `-display-sets`,
-  `-viewport-members` and `-tools` (each under
-  `@cornerstonejs/cornerstone3d-6-`). Each package keeps a copy of
-  `scripts/lib.ts`, because each is published on its own;
-  `yarn validate:registry` checks that the copies are equal.
+  `-viewport-members`, `-tools` and `-api-names` (each under
+  `@cornerstonejs/cornerstone3d-6-`). `-api-names` holds the names that
+  changed after 6.0.0-beta.2, including
+  [measurements, segmentations and display](./registry/cornerstone3d/6/api-names/README.md#measurements-segmentations-and-display).
+  On a 6.0 beta, run `--steps settings,api-names`. Include `viewport-types`
+  between them for any remaining legacy type strings. Each published step keeps its own `scripts/lib.ts`.
+  Run `pnpm run validate:registry` to check those copies.
+
+The codemod flags a helper that returns `display.forViewport(viewport)`
+for manual migration because it cannot trace callers in other files.
+Use `context.forViewport(viewport)` for pane controls and move calls
+such as `view.setVisible` or `view.setStyle` to the corresponding
+`item.display.forViewport(viewport)`. Type-check all consumers.
+When a pane has several eligible segmentations, select the brush target
+with `context.forViewport(viewport).configure({ activeSegmentationId })`.
+A pane initially selects its sole eligible segmentation.
+
+See [Measure](#measure) to check the remaining migration work on a copy
+of an OHIF checkout.
 
 ## Development
 
@@ -59,34 +83,157 @@ Validate all registry packages and run fixture tests:
 
 ```sh
 cd packages/codemods
-yarn validate
+pnpm run validate
 ```
 
 Validate only registry workflow metadata:
 
 ```sh
 cd packages/codemods
-yarn validate:registry
+pnpm run validate:registry
 ```
+
+Check the API map against the steps (`validate` runs it too):
+
+```sh
+cd packages/codemods
+pnpm run validate:api-map
+```
+
+`scripts/check-api-map.mjs` reads the code of the Legacy cell of each
+`Replaced` or `Removed` row of
+`packages/docs/docs/migration-guides/6x/3-api-map.md` that is not Private,
+and checks that a step names it as a rule does (in quotes, as the key of a
+table, in a regular expression of names or at the end of a module path). A
+name that no step can reach, such as a member that 6.0 keeps as a deprecated
+one or a key that is reported with its call, is listed in `UNREACHABLE` of
+the script with the reason. A name in neither place fails the check, with
+its line in the map.
 
 Run only the JSSG fixture tests:
 
 ```sh
 cd packages/codemods
-yarn test
+pnpm run test
 ```
 
-`yarn test` runs the fixtures of every registry package. A 6.0 package keeps
+`pnpm run test` runs the fixtures of every registry package. A 6.0 package keeps
 the fixtures of `.ts` files in `tests/typescript`, parsed as TypeScript, and
 the others in `tests/tsx`; each `metrics.json` holds the sites that a fixture
-reports.
+reports. A package with `scripts/self-test.ts` also runs the fixtures of
+`tests/self-test` with it (`-api-names` tests its table engine there on
+made-up names).
 
-Run a local registry package against a target checkout:
+After the fixtures of a folder, the test runs the package on the `expected`
+files of that folder, as inputs: a package changes nothing in its own
+output. A fixture that a package does not pass this way would be named in
+`idempotencySkips` of `scripts/test-registry-packages.mjs`, with the reason.
+None is.
+
+Run the fixtures of one package, or only those whose name holds a filter:
 
 ```sh
 cd packages/codemods
-npx codemod workflow run -w registry/cornerstone3d/5/generic-viewport -t /path/to/project --dry-run
+node scripts/test-registry-packages.mjs --package 6/api-names --filter display-sets
 ```
+
+`--no-idempotency` leaves out the runs on the `expected` files, and
+`--only-idempotency` runs only those.
+
+## Running the local packages on code
+
+`scripts/run-registry.mjs` is the source of `cornerstone-migrate`. It
+reads the local steps from `registry/cornerstone3d/6/workflow.yaml` and
+runs each on a disposable copy with the installed CLI. Packaged rules can
+therefore be tested before registry publication.
+
+```sh
+cd packages/codemods
+# every step on this repository's examples, without writing anything
+node scripts/run-registry.mjs --dry-run ../*/examples
+# one step, also on the code blocks of the docs, with the diff
+node scripts/run-registry.mjs --dry-run --steps api-names --markdown \
+  --diff /tmp/run.diff ../docs/docs/concepts ../docs/docs/tutorials
+# every step on an application, written back in place
+node scripts/run-registry.mjs /path/to/application/src
+```
+
+The steps run on a copy of the targets in a work folder; without
+`--dry-run` the changed files are written back at the end. It prints, per
+step, the files and lines it changed and the sites it reported; per rule,
+the rewritten, manual and review sites; per file, the same. The rewritten
+sites of a rule come from the metric `cornerstone3d-6-rewritten`, which the
+runner turns on (`--param cornerstone3d-6-rewritten=true`) and which only
+`-api-names` fills; for the other steps the changed lines stand for it.
+With `--markdown` the `ts`, `tsx`, `js` and `jsx` code blocks of the `.md`
+and `.mdx` files are files of their own (`page.md.snippet-3.ts`), and a
+changed block goes back into its page. The pages of a `migration-guides`
+folder are always left out, also when one is named as a target: their code
+shows the old names on purpose (the runner prints how many it left out). `--json` writes every entry, `--steps` takes names separated by
+commas, `--registry` another registry folder, `--help` the rest.
+
+## Measure
+
+`scripts/measure-registry.mjs` measures every 6.0 step, in the order of the
+workflow, on real code that it copies with `git archive` into a folder
+outside the repository (by default in the temporary folder of the system):
+
+```sh
+cd packages/codemods
+# the example files of a commit of this repository, released 5.29.5 by default
+node scripts/measure-registry.mjs --ref 7a6af7983
+# all steps on OHIF using 5.x
+node scripts/measure-registry.mjs --ohif /path/to/Viewers --ohif-ref 18b95bc298
+# only the beta migration steps on OHIF using the 6.0 display preview
+node scripts/measure-registry.mjs --ohif /path/to/Viewers --ohif-ref 93198eedf --steps settings,api-names
+```
+
+The numbers, as they are counted:
+
+- Sites: on the examples, the matches of the 5.x names that 6.0 removes or
+  renames, in six families (viewport types, types and classes, events,
+  settings, data calls, members), in every `.ts`, `.tsx` and `.js` file of
+  `packages/*/examples`, outside comment lines. Rewritten: the sites of the
+  input minus those in the output.
+- Rewritten on OHIF: by kind, the matches of each legacy name (such as
+  `IStackViewport` or `.setStack(`) on the removed lines of the diff less
+  those on its added lines.
+- Manual and review: the sites of the metrics, and the files that have one.
+- Type errors: the input and the output are type checked against the
+  sources of this checkout: the examples in the layout of the repository
+  with `utils` linked, OHIF with the `node_modules` folders of the checkout
+  linked into the copy. An error of the output is new when the input had no
+  error with the same code and message at the same place: the line that
+  the output line stood on before the run (lines move by what the hunks of
+  the diff above them added or removed), or, for a line that the run
+  changed, one of the old lines of its hunk. The path of the checked tree
+  in a message counts as the same in both. The new errors of the changed
+  files are printed with file and line:
+  - on a changed line, an error at a site that a step left and reported (a
+    name that the error quotes stood there before the run and a manual or
+    review entry of the file names it, as
+    `(<PlanarViewport>viewport).setStack(ids)`: the cast was rewritten and
+    the `setStack` left with its report), or else a wrong rewrite;
+  - off the changed lines (`new errors off changed lines`), for a reader to
+    judge, with whether a manual or review entry of a step is on that line
+    of the output (the line of an entry is carried from the input of its
+    step to the output). A rewrite can give an error on another line, as a
+    renamed event gives its untyped listener the type of its detail, and
+    a rewritten cast gives the members of the 6.0 class to the lines that
+    use the viewport.
+    New errors in the files that the run did not change are printed too.
+- Wrong: a syntax error that the run made (the TypeScript parser on each
+  file), or a new type error on a changed line that is not at a site a step
+  left and reported.
+
+It prints the numbers and writes `measure.json` (the numbers, every new
+type error and every report entry), `diff.patch` and the logs of the type
+checks (`before.tsc.log`, `after.tsc.log`) into the measure folder
+(`--work`). `--skip-typecheck` leaves the type checks out.
+
+See [the 5.29.5 and OHIF checks](../docs/docs/migration-guides/6x/4-upgrade-step-by-step.md#what-to-expect-from-an-automated-run)
+for the exact inputs, commands and downstream diagnostics. An error count
+cannot detect a change in runtime behavior.
 
 ## Registry Publishing
 

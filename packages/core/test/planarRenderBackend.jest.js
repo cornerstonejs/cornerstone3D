@@ -1,4 +1,4 @@
-import { ActorRenderMode } from '../src/types';
+import { PlanarRenderModeId } from '../src/RenderingEngine/Viewports/Planar/planarRenderModeIds';
 import { Events, RenderBackends } from '../src/enums';
 import {
   getEffectiveRenderBackend,
@@ -9,21 +9,25 @@ import {
 } from '../src/init';
 import eventTarget from '../src/eventTarget';
 import cache from '../src/cache/cache';
-import { PlanarRenderPathDecisionService } from '../src/RenderingEngine/GenericViewport/Planar/PlanarRenderPathDecisionService';
+import { PlanarRenderPathDecisionService } from '../src/RenderingEngine/Viewports/Planar/PlanarRenderPathDecisionService';
 import {
   __resetRenderBackendRegistry,
   getRenderBackendForRenderMode,
+  getRenderModeForBackend,
+  getRenderBackendSlotForRenderMode,
   getRenderSurfaceForRenderMode,
   isRegisteredRenderBackend,
   registerRenderBackend,
 } from '../src/RenderingEngine/helpers/renderBackendRegistry';
-import { createDefaultPlanarRenderPaths } from '../src/RenderingEngine/GenericViewport/Planar/PlanarRenderPathResolver';
+import { createDefaultPlanarRenderPaths } from '../src/RenderingEngine/Viewports/Planar/PlanarRenderPathResolver';
+import { createRenderPlanLayer } from '../src/RenderingEngine/Viewports/Planar/planarRenderPlan';
 
 const IMAGE_DATASET = { imageIds: ['plain-img-1'] };
 const VOLUME_DATASET = {
   imageIds: ['vol-img-1', 'vol-img-2'],
   volumeId: 'vol-1',
 };
+const VOLUME_MODE = { preferVolumePath: true };
 
 describe('Planar render backend resolution', () => {
   let service;
@@ -47,13 +51,13 @@ describe('Planar render backend resolution', () => {
   describe('image path', () => {
     it('selects the GPU image path by default (auto, no CPU flag)', () => {
       const { renderMode } = service.select(IMAGE_DATASET);
-      expect(renderMode).toBe(ActorRenderMode.VTK_IMAGE);
+      expect(renderMode).toBe(PlanarRenderModeId.VTK_FRAME);
     });
 
     it('selects the CPU image path when the global backend is pinned to cpu', () => {
       setRenderBackend('cpu');
       const { renderMode } = service.select(IMAGE_DATASET);
-      expect(renderMode).toBe(ActorRenderMode.CPU_IMAGE);
+      expect(renderMode).toBe(PlanarRenderModeId.CANVAS_FRAME);
     });
 
     it('lets a per-mount cpu pin win over a global gpu pin', () => {
@@ -61,7 +65,7 @@ describe('Planar render backend resolution', () => {
       const { renderMode } = service.select(IMAGE_DATASET, {
         renderBackend: 'cpu',
       });
-      expect(renderMode).toBe(ActorRenderMode.CPU_IMAGE);
+      expect(renderMode).toBe(PlanarRenderModeId.CANVAS_FRAME);
     });
 
     it('lets a per-mount gpu pin win over a global cpu pin', () => {
@@ -69,7 +73,7 @@ describe('Planar render backend resolution', () => {
       const { renderMode } = service.select(IMAGE_DATASET, {
         renderBackend: 'gpu',
       });
-      expect(renderMode).toBe(ActorRenderMode.VTK_IMAGE);
+      expect(renderMode).toBe(PlanarRenderModeId.VTK_FRAME);
     });
 
     it('resolves a per-mount auto from capability detection even under a global cpu pin', () => {
@@ -77,35 +81,37 @@ describe('Planar render backend resolution', () => {
       const { renderMode } = service.select(IMAGE_DATASET, {
         renderBackend: 'auto',
       });
-      expect(renderMode).toBe(ActorRenderMode.VTK_IMAGE);
+      expect(renderMode).toBe(PlanarRenderModeId.VTK_FRAME);
     });
   });
 
   describe('volume path', () => {
     it('selects the GPU volume slice path by default', () => {
-      const { renderMode } = service.select(VOLUME_DATASET);
-      expect(renderMode).toBe(ActorRenderMode.VTK_VOLUME_SLICE);
+      const { renderMode } = service.select(VOLUME_DATASET, VOLUME_MODE);
+      expect(renderMode).toBe(PlanarRenderModeId.VTK_GPU_VOLUME_SLICE);
     });
 
     it('honors a per-mount cpu pin for volume datasets', () => {
       const { renderMode } = service.select(VOLUME_DATASET, {
+        ...VOLUME_MODE,
         renderBackend: 'cpu',
       });
-      expect(renderMode).toBe(ActorRenderMode.CPU_VOLUME);
+      expect(renderMode).toBe(PlanarRenderModeId.CANVAS_CPU_SLICE);
     });
 
     it('honors a per-mount gpu pin over a global cpu pin for volume datasets', () => {
       setRenderBackend('cpu');
       const { renderMode } = service.select(VOLUME_DATASET, {
+        ...VOLUME_MODE,
         renderBackend: 'gpu',
       });
-      expect(renderMode).toBe(ActorRenderMode.VTK_VOLUME_SLICE);
+      expect(renderMode).toBe(PlanarRenderModeId.VTK_GPU_VOLUME_SLICE);
     });
 
     it('selects the CPU volume path with a global cpu pin', () => {
       setRenderBackend('cpu');
-      const { renderMode } = service.select(VOLUME_DATASET);
-      expect(renderMode).toBe(ActorRenderMode.CPU_VOLUME);
+      const { renderMode } = service.select(VOLUME_DATASET, VOLUME_MODE);
+      expect(renderMode).toBe(PlanarRenderModeId.CANVAS_CPU_SLICE);
     });
   });
 
@@ -166,6 +172,150 @@ describe('Planar render backend resolution', () => {
     });
   });
 
+  describe('the slots of registerRenderBackend', () => {
+    afterEach(() => {
+      __resetRenderBackendRegistry();
+    });
+
+    /**
+     * The plan entry of a layer drawn with a render mode, without its ids,
+     * for a sagittal view of an axial volume.
+     */
+    function layerOf(renderMode) {
+      const { reslice, draw, backend } = createRenderPlanLayer(
+        'layer',
+        'source',
+        renderMode,
+        'pinned',
+        {
+          volume: {
+            direction: [1, 0, 0, 0, 1, 0, 0, 0, 1],
+            spacing: [1, 1, 3],
+          },
+          viewPlaneNormal: [1, 0, 0],
+        }
+      );
+
+      return { reslice, draw, backend };
+    }
+
+    it('files the modes of the core backends under frame, cpu and gpuVolume', () => {
+      expect(getRenderModeForBackend('gpu', 'frame')).toBe(
+        PlanarRenderModeId.VTK_FRAME
+      );
+      expect(getRenderModeForBackend('gpu', 'cpu')).toBe(
+        PlanarRenderModeId.VTK_CPU_SLICE
+      );
+      expect(getRenderModeForBackend('gpu', 'gpuVolume')).toBe(
+        PlanarRenderModeId.VTK_GPU_VOLUME_SLICE
+      );
+      expect(getRenderModeForBackend('cpu', 'frame')).toBe(
+        PlanarRenderModeId.CANVAS_FRAME
+      );
+      expect(getRenderModeForBackend('cpu', 'cpu')).toBe(
+        PlanarRenderModeId.CANVAS_CPU_SLICE
+      );
+      expect(getRenderModeForBackend('cpu', 'gpuVolume')).toBeUndefined();
+      expect(layerOf(PlanarRenderModeId.CANVAS_CPU_SLICE)).toEqual({
+        reslice: 'gather',
+        draw: 'canvas',
+        backend: 'cpu',
+      });
+      expect(layerOf(PlanarRenderModeId.VTK_CPU_SLICE)).toEqual({
+        reslice: 'gather',
+        draw: 'webgl',
+        backend: 'gpu',
+      });
+    });
+
+    it('gives a layer the reslice of the slot of its mode, for each slot', () => {
+      registerRenderBackend({
+        backend: 'test:slots',
+        renderModes: {
+          frame: { id: 'test:slotsFrame' },
+          cpu: { id: 'test:slotsCpu' },
+          gpuVolume: { id: 'test:slotsGpuVolume' },
+        },
+      });
+
+      expect(layerOf('test:slotsFrame')).toEqual({
+        reslice: 'none',
+        draw: 'webgl',
+        backend: 'test:slots',
+      });
+      expect(layerOf('test:slotsCpu')).toEqual({
+        reslice: 'gather',
+        draw: 'webgl',
+        backend: 'test:slots',
+      });
+      expect(layerOf('test:slotsGpuVolume')).toEqual({
+        reslice: 'texture3d',
+        draw: 'webgl',
+        backend: 'test:slots',
+      });
+      expect(getRenderBackendSlotForRenderMode('test:slotsCpu')).toBe('cpu');
+    });
+
+    it('selects the frame slot for a stack and the slot that a volume needs', () => {
+      registerRenderBackend({
+        backend: 'test:canvasCpu',
+        renderModes: {
+          frame: { id: 'test:canvasCpuFrame' },
+          cpu: { id: 'test:canvasCpuSlice' },
+        },
+        surface: 'cpu',
+      });
+      registerRenderBackend({
+        backend: 'test:gpuVolumeOnly',
+        renderModes: {
+          frame: { id: 'test:gpuVolumeOnlyFrame' },
+          gpuVolume: { id: 'test:gpuVolumeOnlySlice' },
+        },
+      });
+
+      expect(
+        service.select(IMAGE_DATASET, { renderBackend: 'test:canvasCpu' })
+          .renderMode
+      ).toBe('test:canvasCpuFrame');
+      expect(
+        service.select(VOLUME_DATASET, {
+          preferVolumePath: true,
+          renderBackend: 'test:canvasCpu',
+        }).renderMode
+      ).toBe('test:canvasCpuSlice');
+      expect(layerOf('test:canvasCpuSlice')).toEqual({
+        reslice: 'gather',
+        draw: 'canvas',
+        backend: 'test:canvasCpu',
+      });
+      expect(
+        service.select(VOLUME_DATASET, {
+          preferVolumePath: true,
+          renderBackend: 'test:gpuVolumeOnly',
+        }).renderMode
+      ).toBe('test:gpuVolumeOnlySlice');
+      expect(layerOf('test:gpuVolumeOnlySlice').reslice).toBe('texture3d');
+    });
+
+    it('rejects a backend without a frame mode, as one with the old slot names', () => {
+      expect(() =>
+        registerRenderBackend({
+          backend: 'test:noFrame',
+          renderModes: { gpuVolume: { id: 'test:noFrameVolume' } },
+        })
+      ).toThrow(/must declare renderModes.frame/);
+      expect(() =>
+        registerRenderBackend({
+          backend: 'test:oldSlots',
+          renderModes: {
+            image: { id: 'test:oldSlotsImage' },
+            volume: { id: 'test:oldSlotsVolume' },
+          },
+        })
+      ).toThrow(/must declare renderModes.frame/);
+    });
+  });
+
   describe('registered custom backends', () => {
     const fancyRenderPath = {
       id: 'test:fancy-image-slice',
@@ -182,17 +332,17 @@ describe('Planar render backend resolution', () => {
         name: 'FANCY',
         backend: 'test:fancy',
         renderModes: {
-          image: {
+          frame: {
             id: 'test:fancyImage',
             createDefinition: () => fancyRenderPath,
           },
-          volume: { id: 'test:fancyVolume' },
+          cpu: { id: 'test:fancyVolume' },
         },
         surface: 'cpu',
       });
       registerRenderBackend({
         backend: 'test:imageOnly',
-        renderModes: { image: { id: 'test:imageOnlyImage' } },
+        renderModes: { frame: { id: 'test:imageOnlyImage' } },
       });
     });
 
@@ -224,7 +374,7 @@ describe('Planar render backend resolution', () => {
       setRenderBackend('test:fancy');
 
       expect(service.select(IMAGE_DATASET).renderMode).toBe('test:fancyImage');
-      expect(service.select(VOLUME_DATASET).renderMode).toBe(
+      expect(service.select(VOLUME_DATASET, VOLUME_MODE).renderMode).toBe(
         'test:fancyVolume'
       );
     });
@@ -245,7 +395,7 @@ describe('Planar render backend resolution', () => {
       expect(service.select(IMAGE_DATASET).renderMode).toBe(
         'test:imageOnlyImage'
       );
-      expect(() => service.select(VOLUME_DATASET)).toThrow(
+      expect(() => service.select(VOLUME_DATASET, VOLUME_MODE)).toThrow(
         /does not support volume-backed rendering/
       );
     });
@@ -254,15 +404,15 @@ describe('Planar render backend resolution', () => {
       expect(getRenderBackendForRenderMode('test:fancyImage')).toBe(
         'test:fancy'
       );
-      expect(getRenderBackendForRenderMode(ActorRenderMode.VTK_IMAGE)).toBe(
+      expect(getRenderBackendForRenderMode(PlanarRenderModeId.VTK_FRAME)).toBe(
         'gpu'
       );
-      expect(getRenderBackendForRenderMode(ActorRenderMode.CPU_VOLUME)).toBe(
-        'cpu'
-      );
+      expect(
+        getRenderBackendForRenderMode(PlanarRenderModeId.CANVAS_CPU_SLICE)
+      ).toBe('cpu');
       expect(getRenderBackendForRenderMode('unknown')).toBeUndefined();
       expect(getRenderSurfaceForRenderMode('test:fancyImage')).toBe('cpu');
-      expect(getRenderSurfaceForRenderMode(ActorRenderMode.VTK_IMAGE)).toBe(
+      expect(getRenderSurfaceForRenderMode(PlanarRenderModeId.VTK_FRAME)).toBe(
         'vtk'
       );
       expect(getRenderSurfaceForRenderMode('unknown')).toBe('vtk');
@@ -272,34 +422,34 @@ describe('Planar render backend resolution', () => {
       const ids = createDefaultPlanarRenderPaths().map((path) => path.id);
 
       expect(ids).toContain('test:fancy-image-slice');
-      expect(ids).toContain('planar:cpu-image-slice');
+      expect(ids).toContain('planar:canvas-frame');
     });
 
     it('rejects duplicate backend ids, reserved ids and duplicate render modes', () => {
       expect(() =>
         registerRenderBackend({
           backend: 'test:fancy',
-          renderModes: { image: { id: 'test:other' } },
+          renderModes: { frame: { id: 'test:other' } },
         })
       ).toThrow(/already registered/);
       expect(() =>
         registerRenderBackend({
           backend: 'auto',
-          renderModes: { image: { id: 'test:other' } },
+          renderModes: { frame: { id: 'test:other' } },
         })
       ).toThrow(/reserved/);
       expect(() =>
         registerRenderBackend({
           backend: 'test:poacher',
-          renderModes: { image: { id: 'test:fancyImage' } },
+          renderModes: { frame: { id: 'test:fancyImage' } },
         })
       ).toThrow(/already provided by render backend/);
       expect(() =>
         registerRenderBackend({
           backend: 'test:sameModes',
           renderModes: {
-            image: { id: 'test:same' },
-            volume: { id: 'test:same' },
+            frame: { id: 'test:same' },
+            gpuVolume: { id: 'test:same' },
           },
         })
       ).toThrow(/distinct render modes/);

@@ -49,12 +49,13 @@ async function showStack(viewport) {
     })
   );
 
-  utilities.genericViewportDisplaySetMetadataProvider.add(displaySetId, {
+  cornerstone3D.displaySetRegistry.add(displaySetId, {
     imageIds,
-    kind: 'planar',
-    initialImageIdIndex: 0,
   });
-  await viewport.setDisplaySets({ displaySetId });
+  await viewport.setDisplaySets({
+    displaySetId,
+    options: { initialImageIdIndex: 0 },
+  });
   await renderAndWait(viewport);
 
   return displaySetId;
@@ -83,11 +84,14 @@ async function showVolume(
   });
 
   await volumeLoader.createAndCacheVolume(volumeId, { imageIds: [] });
-  utilities.genericViewportDisplaySetMetadataProvider.add(displaySetId, {
+  cornerstone3D.displaySetRegistry.add(displaySetId, {
     imageIds: cache.getVolume(volumeId).imageIds,
     volumeId,
   });
-  await viewport.setDisplaySets({ displaySetId, options: { orientation } });
+  await viewport.setDisplaySets({
+    displaySetId,
+    options: { orientation },
+  });
   await renderAndWait(viewport);
 
   return displaySetId;
@@ -109,7 +113,7 @@ async function showTwoVolumes(viewport) {
   const options = { orientation: OrientationAxis.ACQUISITION };
 
   [fine, coarse].forEach(({ imageIds, volumeId }) => {
-    utilities.genericViewportDisplaySetMetadataProvider.add(volumeId, {
+    cornerstone3D.displaySetRegistry.add(volumeId, {
       imageIds,
       volumeId,
     });
@@ -118,6 +122,7 @@ async function showTwoVolumes(viewport) {
     { displaySetId: fine.volumeId, options },
     { displaySetId: coarse.volumeId, options }
   );
+  await viewport.ensureVolume();
   await renderAndWait(viewport);
 
   return coarse.volumeId;
@@ -156,7 +161,7 @@ describe('Jump and scroll on a direct next planar viewport -- ', () => {
 
   afterEach(function () {
     testUtils.cleanupTestEnvironment({ renderingEngineId });
-    utilities.genericViewportDisplaySetMetadataProvider.clear?.();
+    cornerstone3D.displaySetRegistry.clear?.();
   });
 
   describe('utilities.jumpToSlice', () => {
@@ -233,34 +238,26 @@ describe('Jump and scroll on a direct next planar viewport -- ', () => {
 
   describe('utilities.scroll', () => {
     /**
-     * STACK_SCROLL_OUT_OF_BOUNDS is the event of the legacy stack viewport. A
-     * legacy volume viewport fired the volume scroll events in its place
-     * (measured on 58914567b), and so does volume mode:
-     * `planarScrollEvents_test.js`.
+     * A scroll that stops at an end fires SCROLL_OUT_OF_BOUNDS in both
+     * modes, with the position it stopped at; `planarScrollEvents_test.js`
+     * tests the event itself.
      */
     const modes = [
-      {
-        mode: 'stack',
-        show: showStack,
-        slices: 10,
-        stackOutOfBounds: [
-          { imageIdIndex: 4, direction: 40 },
-          { imageIdIndex: 9, direction: -40 },
-        ],
-      },
-      { mode: 'volume', show: showVolume, slices: 12, stackOutOfBounds: [] },
+      { mode: 'stack', show: showStack, slices: 10 },
+      { mode: 'volume', show: showVolume, slices: 12 },
     ];
 
-    modes.forEach(({ mode, show, slices, stackOutOfBounds }) => {
+    modes.forEach(({ mode, show, slices }) => {
       it(`steps by delta slices in ${mode} mode and stops at both ends`, async function () {
         const viewport = createNextViewport(renderingEngine);
         const outOfBounds = [];
-        const onOutOfBounds = (evt) => outOfBounds.push(evt.detail);
+        const onOutOfBounds = (evt) =>
+          outOfBounds.push([evt.detail.sliceIndex, evt.detail.direction]);
 
         await show(viewport);
         await utilities.jumpToSlice(viewport.element, { imageIndex: 3 });
         eventTarget.addEventListener(
-          Events.STACK_SCROLL_OUT_OF_BOUNDS,
+          Events.SCROLL_OUT_OF_BOUNDS,
           onOutOfBounds
         );
 
@@ -271,14 +268,17 @@ describe('Jump and scroll on a direct next planar viewport -- ', () => {
         });
 
         eventTarget.removeEventListener(
-          Events.STACK_SCROLL_OUT_OF_BOUNDS,
+          Events.SCROLL_OUT_OF_BOUNDS,
           onOutOfBounds
         );
         await renderAndWait(viewport);
 
         expect(viewport.getCurrentMode()).toBe(mode);
         expect(indices).toEqual([5, 4, slices - 1, 0]);
-        expect(outOfBounds).toEqual(stackOutOfBounds);
+        expect(outOfBounds).toEqual([
+          [slices - 1, 1],
+          [0, -1],
+        ]);
       });
 
       it(`wraps at both ends with loop in ${mode} mode`, async function () {
@@ -304,7 +304,7 @@ describe('Jump and scroll on a direct next planar viewport -- ', () => {
         const displaySetId = await show(viewport);
 
         await utilities.jumpToSlice(viewport.element, { imageIndex: 6 });
-        viewport.setDisplaySetPresentation(displaySetId, { slabThickness: 4 });
+        viewport.setDisplaySetAppearance(displaySetId, { slabThickness: 4 });
 
         expect(viewport.getNumberOfSlices()).toBe(slices);
         expect(viewport.getNumberOfSlices(undefined, true)).toBe(slices);
@@ -322,7 +322,7 @@ describe('Jump and scroll on a direct next planar viewport -- ', () => {
       );
 
       await utilities.jumpToSlice(viewport.element, { imageIndex: 4 });
-      viewport.setDisplaySetPresentation(displaySetId, { slabThickness: 4 });
+      viewport.setDisplaySetAppearance(displaySetId, { slabThickness: 4 });
 
       expect(
         scrollAndMeasure(viewport, { delta: 1, scrollSlabs: true })
@@ -344,7 +344,7 @@ describe('Jump and scroll on a direct next planar viewport -- ', () => {
         13
       );
 
-      viewport.setDisplaySetPresentation(displaySetId, { slabThickness: 4 });
+      viewport.setDisplaySetAppearance(displaySetId, { slabThickness: 4 });
       await utilities.jumpToSlice(viewport.element, { imageIndex: 0 });
 
       const indices = [-1, 1, 2, 3].map((delta) => {

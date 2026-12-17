@@ -64,10 +64,9 @@ async function drawContour(page) {
 function readContourStyle(page) {
   return page.evaluate(
     (segmentationId) =>
-      window.cornerstoneTools.segmentation.config.style.getStyle({
-        segmentationId,
-        type: 'Contour',
-      }),
+      window.cornerstoneTools.segmentation
+        .get(segmentationId)
+        .display.getStyle('Contour'),
     SEGMENTATION_ID
   );
 }

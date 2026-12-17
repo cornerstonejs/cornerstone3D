@@ -39,6 +39,23 @@ function createImageIds(id) {
   );
 }
 
+/**
+ * The ids of two images of two sizes, which form no volume: an overlay of
+ * them is drawn from its images, so its mount loads its first image and the
+ * mount waits for it. An overlay whose images form a volume is cut out of
+ * that volume, whose mount waits for no image (Vikunja #94).
+ */
+function createOverlayImageIds(id) {
+  return createImageIds(id).map((imageId, index) =>
+    index
+      ? testUtils.encodeImageIdInfo({
+          ...testUtils.decodeImageIdInfo(imageId),
+          rows: 8,
+        })
+      : imageId
+  );
+}
+
 /** A promise and the function that resolves it. */
 function createGate() {
   let open;
@@ -164,14 +181,16 @@ describe('A stack of a direct next planar viewport whose final image stage comes
 
   afterEach(function () {
     utilities.imageRetrieveMetadataProvider.clear();
-    utilities.genericViewportDisplaySetMetadataProvider.clear();
+    cornerstone3D.displaySetRegistry.clear();
     testUtils.cleanupTestEnvironment({ renderingEngineId });
   });
 
   for (const renderBackend of ['gpu', 'cpu']) {
     it(`draws the final image on the ${renderBackend.toUpperCase()}, not the preview`, async function () {
       const sourceImageIds = createImageIds(`stagedSource${renderBackend}`);
-      const overlayImageIds = createImageIds(`stagedOverlay${renderBackend}`);
+      const overlayImageIds = createOverlayImageIds(
+        `stagedOverlay${renderBackend}`
+      );
       const finalStage = createGate();
       const overlay = createGate();
       const overlayRequested = createGate();
@@ -187,15 +206,12 @@ describe('A stack of a direct next planar viewport whose final image stage comes
         overlay,
         overlayRequested,
       });
-      utilities.genericViewportDisplaySetMetadataProvider.add('staged:source', {
+      cornerstone3D.displaySetRegistry.add('staged:source', {
         imageIds: sourceImageIds,
-        kind: 'planar',
-        initialImageIdIndex: 0,
       });
-      utilities.genericViewportDisplaySetMetadataProvider.add(
-        'staged:overlay',
-        { imageIds: overlayImageIds, kind: 'planar', initialImageIdIndex: 0 }
-      );
+      cornerstone3D.displaySetRegistry.add('staged:overlay', {
+        imageIds: overlayImageIds,
+      });
 
       const viewport = createNextViewport(renderingEngine, 'stagedPreview');
       const finalLoaded = finalImageLoaded(sourceImageIds[0]);
@@ -213,7 +229,7 @@ describe('A stack of a direct next planar viewport whose final image stage comes
       expect(viewport.getCurrentImageId()).toBe(sourceImageIds[0]);
       expect(largestSourceValue(viewport)).toBeGreaterThan(0);
 
-      viewport.setDisplaySetPresentation('staged:overlay', { visible: false });
+      viewport.setDisplaySetAppearance('staged:overlay', { visible: false });
       await renderAndWait(viewport);
 
       expect(shownValueOfPixel(viewport, [8, 8])).toBeGreaterThan(
@@ -223,7 +239,9 @@ describe('A stack of a direct next planar viewport whose final image stage comes
 
     it(`draws the final image on the ${renderBackend.toUpperCase()} when it comes just after the commit looks for the best cached image`, async function () {
       const sourceImageIds = createImageIds(`commitSource${renderBackend}`);
-      const overlayImageIds = createImageIds(`commitOverlay${renderBackend}`);
+      const overlayImageIds = createOverlayImageIds(
+        `commitOverlay${renderBackend}`
+      );
       const finalStage = createGate();
       const overlay = createGate();
       const overlayRequested = createGate();
@@ -239,15 +257,12 @@ describe('A stack of a direct next planar viewport whose final image stage comes
         overlay,
         overlayRequested,
       });
-      utilities.genericViewportDisplaySetMetadataProvider.add('commit:source', {
+      cornerstone3D.displaySetRegistry.add('commit:source', {
         imageIds: sourceImageIds,
-        kind: 'planar',
-        initialImageIdIndex: 0,
       });
-      utilities.genericViewportDisplaySetMetadataProvider.add(
-        'commit:overlay',
-        { imageIds: overlayImageIds, kind: 'planar', initialImageIdIndex: 0 }
-      );
+      cornerstone3D.displaySetRegistry.add('commit:overlay', {
+        imageIds: overlayImageIds,
+      });
 
       const viewport = createNextViewport(renderingEngine, 'stagedCommit');
       const finalLoaded = finalImageLoaded(sourceImageIds[0]);
@@ -297,7 +312,7 @@ describe('A stack of a direct next planar viewport whose final image stage comes
       );
       expect(largestSourceValue(viewport)).toBeGreaterThan(0);
 
-      viewport.setDisplaySetPresentation('commit:overlay', { visible: false });
+      viewport.setDisplaySetAppearance('commit:overlay', { visible: false });
       await renderAndWait(viewport);
 
       expect(shownValueOfPixel(viewport, [8, 8])).toBeGreaterThan(
@@ -317,7 +332,7 @@ describe('A display set of a direct next planar viewport whose registration goes
   });
 
   afterEach(function () {
-    utilities.genericViewportDisplaySetMetadataProvider.clear();
+    cornerstone3D.displaySetRegistry.clear();
     testUtils.cleanupTestEnvironment({ renderingEngineId });
   });
 
@@ -347,10 +362,8 @@ describe('A display set of a direct next planar viewport whose registration goes
       ['registration:source', sourceImageIds],
       ['registration:overlay', overlayImageIds],
     ].forEach(([displaySetId, imageIds]) =>
-      utilities.genericViewportDisplaySetMetadataProvider.add(displaySetId, {
+      cornerstone3D.displaySetRegistry.add(displaySetId, {
         imageIds,
-        kind: 'planar',
-        initialImageIdIndex: 0,
       })
     );
 
@@ -368,16 +381,13 @@ describe('A display set of a direct next planar viewport whose registration goes
     );
 
     await overlayRequested.promise;
-    utilities.genericViewportDisplaySetMetadataProvider.remove(
-      'registration:source'
-    );
+    cornerstone3D.displaySetRegistry.remove('registration:source');
     overlay.open();
     await mount;
 
-    expect(viewport.getRenderPlan().map(({ dataId }) => dataId)).toEqual([
-      'registration:source',
-      'registration:overlay',
-    ]);
+    expect(
+      viewport.getRenderPlan().map(({ displaySetId }) => displaySetId)
+    ).toEqual(['registration:source', 'registration:overlay']);
     expect(viewport.getImageIds()).toEqual(sourceImageIds);
     expect(viewport.getCurrentImageId()).toBe(sourceImageIds[0]);
   });
@@ -403,29 +413,33 @@ describe('A display set of a direct next planar viewport whose registration goes
 
       return testUtils.fakeImageLoader(imageId, options);
     });
-    utilities.genericViewportDisplaySetMetadataProvider.add('voi:scan', {
+    cornerstone3D.displaySetRegistry.add('voi:scan', {
       imageIds: seriesA.imageIds,
       volumeId: seriesA.volumeId,
     });
-    utilities.genericViewportDisplaySetMetadataProvider.add('voi:overlay', {
+    cornerstone3D.displaySetRegistry.add('voi:overlay', {
       imageIds: overlayImageIds,
-      kind: 'planar',
-      initialImageIdIndex: 0,
     });
 
     const viewport = createNextViewport(renderingEngine, 'stagedVOI');
     const events = [];
     const listener = (evt) => events.push(evt.detail);
 
-    viewport.element.addEventListener(Events.VOI_MODIFIED, listener);
+    viewport.element.addEventListener(
+      Events.DISPLAY_SET_APPEARANCE_CHANGED,
+      listener
+    );
 
     const mount = viewport.setDisplaySets(
-      { displaySetId: 'voi:scan', options },
+      {
+        displaySetId: 'voi:scan',
+        options: { ...options, orientation: OrientationAxis.AXIAL },
+      },
       { displaySetId: 'voi:overlay', options }
     );
 
     await overlayRequested.promise;
-    utilities.genericViewportDisplaySetMetadataProvider.add('voi:scan', {
+    cornerstone3D.displaySetRegistry.add('voi:scan', {
       imageIds: seriesB.imageIds,
       volumeId: seriesB.volumeId,
     });
@@ -437,13 +451,16 @@ describe('A display set of a direct next planar viewport whose registration goes
     expect(events[0].volumeId).toBe(seriesA.volumeId);
 
     events.length = 0;
-    viewport.setDisplaySetPresentation('voi:scan', {
+    viewport.setDisplaySetAppearance('voi:scan', {
       voiRange: { lower: 10, upper: 90 },
     });
 
     expect(events.length).toBe(1);
     expect(events[0].volumeId).toBe(seriesA.volumeId);
-    viewport.element.removeEventListener(Events.VOI_MODIFIED, listener);
+    viewport.element.removeEventListener(
+      Events.DISPLAY_SET_APPEARANCE_CHANGED,
+      listener
+    );
   });
 });
 
@@ -460,7 +477,7 @@ describe('A stack of a direct next planar viewport whose render backend changes 
 
   afterEach(function () {
     setRenderBackend(previousRenderBackend);
-    utilities.genericViewportDisplaySetMetadataProvider.clear();
+    cornerstone3D.displaySetRegistry.clear();
     testUtils.cleanupTestEnvironment({ renderingEngineId });
   });
 
@@ -486,15 +503,11 @@ describe('A stack of a direct next planar viewport whose render backend changes 
 
       return testUtils.fakeImageLoader(imageId, options);
     });
-    utilities.genericViewportDisplaySetMetadataProvider.add('backend:source', {
+    cornerstone3D.displaySetRegistry.add('backend:source', {
       imageIds: sourceImageIds,
-      kind: 'planar',
-      initialImageIdIndex: 0,
     });
-    utilities.genericViewportDisplaySetMetadataProvider.add('backend:overlay', {
+    cornerstone3D.displaySetRegistry.add('backend:overlay', {
       imageIds: overlayImageIds,
-      kind: 'planar',
-      initialImageIdIndex: 0,
     });
     setRenderBackend('gpu');
 
@@ -513,10 +526,28 @@ describe('A stack of a direct next planar viewport whose render backend changes 
     expect(
       viewport
         .getRenderPlan()
-        .map(({ dataId, draw, renderMode }) => ({ dataId, draw, renderMode }))
+        .map(({ displaySetId, reslice, slab, draw, backend }) => ({
+          displaySetId,
+          reslice,
+          slab,
+          draw,
+          backend,
+        }))
     ).toEqual([
-      { dataId: 'backend:source', draw: 'cpu', renderMode: 'cpuImage' },
-      { dataId: 'backend:overlay', draw: 'cpu', renderMode: 'cpuImage' },
+      {
+        displaySetId: 'backend:source',
+        reslice: 'none',
+        slab: 0,
+        draw: 'canvas',
+        backend: 'cpu',
+      },
+      {
+        displaySetId: 'backend:overlay',
+        reslice: 'none',
+        slab: 0,
+        draw: 'canvas',
+        backend: 'cpu',
+      },
     ]);
     expect(loads[sourceImageIds[0]]).toBe(1);
   });

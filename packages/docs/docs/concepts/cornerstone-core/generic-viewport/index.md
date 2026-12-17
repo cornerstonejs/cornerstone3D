@@ -1,16 +1,16 @@
 ---
 id: index
-title: Generic Viewport
-summary: Why the Generic Viewport architecture separates data loading, render paths, bindings, and view state
+title: Viewport Architecture
+summary: Why the viewport architecture separates data loading, render paths, bindings, and view state
 ---
 
 import DocCardList from '@theme/DocCardList';
 import {useCurrentSidebarCategory} from '@docusaurus/theme-common';
 
-# Generic Viewport
+# Viewport Architecture
 
-The Generic Viewport architecture is the viewport architecture of
-Cornerstone3D 6.0: every viewport is a Generic viewport. It replaced the split
+This is the viewport architecture of Cornerstone3D 6.0: every viewport is of
+a family of `BaseViewport`. It replaced the split
 of 5.x between the legacy stack and volume viewport classes, CPU rendering, VTK
 image rendering, VTK volume rendering, and segmentation overlays. The legacy
 classes are gone in 6.0; the
@@ -19,7 +19,7 @@ each of their calls.
 
 The old model worked, but the ownership boundaries were not clear enough.
 Stack and volume viewports each had their own loading path, camera path,
-presentation path, actor path, and overlay path. CPU stack image rendering,
+properties path, actor path, and overlay path. CPU stack image rendering,
 GPU image rendering, GPU volume rendering, and volume slice rendering solved
 similar problems in different places. As features were added, behavior became
 spread across viewport classes, mapper helpers, synchronizers, segmentation
@@ -38,7 +38,7 @@ That made common workflows harder than they needed to be:
 - Adding a new render mode meant touching more viewport behavior than the
   renderer actually needed.
 
-Generic Viewport keeps the existing rendering power, but moves the ownership to a
+The architecture keeps the existing rendering power, but moves the ownership to a
 smaller set of concepts.
 
 ## What Changed
@@ -50,7 +50,7 @@ logical data id
   -> DataProvider
   -> RenderPath
   -> ViewportDataBinding
-  -> viewState + DataPresentation
+  -> viewState + DisplaySetAppearance
   -> renderer command
 ```
 
@@ -88,21 +88,31 @@ paths and state models.
 The important rule is that render paths do not own viewport navigation. They
 receive state from the viewport and project it into renderer-specific commands.
 
-## Presentation Split
+## View State, Framing and Appearance
 
-Generic Viewport separates two kinds of presentation:
+Three words name what a viewport keeps:
 
-- View presentation: pan, zoom or scale, rotation, flips, and display area.
-  Every viewport reads and writes this through `viewportProjection`.
-- Data presentation: VOI, opacity, colormap, blend mode, interpolation, and
-  visibility for one mounted dataset.
+- The view state (`getViewState()`, `setViewState()`) is the navigation and
+  the layout of the viewport in the terms of its family: the slice, the
+  orientation, the anchors, the scale, the rotation and the flips.
+- The framing (`getViewFraming()`, `setViewFraming()`, or
+  `viewportProjection.getFraming()` and `withFraming()`) is the camera part
+  of the view that another viewport can take: pan, zoom or scale, rotation,
+  flips, and display area, measured against the fit. Setting a framing
+  writes the view state.
+- The appearance (`setDisplaySetAppearance()`, `resetDisplaySetAppearance()`)
+  is the look of one display set in one viewport: VOI, opacity, colormap,
+  blend mode, slab, interpolation, and visibility.
+  `getDisplaySetAppearance()` gives what a caller set, and
+  `getEffectiveDisplaySetAppearance()` what is drawn, the defaults of the
+  data included.
 
 This is what makes a CT source and PET overlay share the same view while still
 having independent VOI, color, and opacity.
 
 ## Camera In Brief
 
-Generic viewports prefer semantic state over durable VTK-style camera
+The viewports prefer semantic state over durable VTK-style camera
 fields. For planar, video, ECG, and WSI, the viewport state is the source of
 truth and the runtime camera, canvas transform, media transform, signal
 transform, or OpenLayers view is derived from it. The 3D viewport is

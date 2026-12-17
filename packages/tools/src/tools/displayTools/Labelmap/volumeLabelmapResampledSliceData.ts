@@ -1,6 +1,7 @@
 import vtkDataArray from '@kitware/vtk.js/Common/Core/DataArray';
 import vtkImageData from '@kitware/vtk.js/Common/DataModel/ImageData';
 import { type Types, utilities } from '@cornerstonejs/core';
+import { screenSliceGeometry } from '@cornerstonejs/core/utilities/volumeSliceGeometry';
 import {
   createSliceImageData,
   getSliceRenderingCamera,
@@ -38,7 +39,27 @@ function getResampledSliceGeometry(
     return;
   }
 
-  return utilities.getVolumeSliceGeometry(volume, camera);
+  const cut = utilities.getVolumeSliceGeometry(volume, camera);
+  const canvas = viewport.canvas;
+  if (
+    !cut ||
+    !canvas?.width ||
+    !canvas.height ||
+    utilities.getExactSliceAxis(volume, camera.viewPlaneNormal) !== undefined
+  ) {
+    return cut;
+  }
+  // A second nearest read from a coarse oblique cut can select another
+  // label than a pick at the same pixel. Sample directly at pixel centres,
+  // with the same 2048-pixel bound as the ordinary volume slice.
+  const width = Math.min(2048, canvas.width);
+  const height = Math.min(2048, canvas.height);
+  const dx = (canvas.clientWidth || canvas.width) / width;
+  const dy = (canvas.clientHeight || canvas.height) / height;
+  const screen = screenSliceGeometry(camera, width, height, (col, row) =>
+    viewport.canvasToWorld([(col + 0.5) * dx, (row + 0.5) * dy])
+  );
+  return screen ? { ...screen, sliceIndex: cut.sliceIndex } : cut;
 }
 
 /**
@@ -57,7 +78,15 @@ function createResampledSliceImageData(
     return;
   }
 
-  const { pixelData } = utilities.sampleVolumeSlice({ volume, geometry });
+  const shown = utilities.getViewportVolume(viewport, volume);
+  const voxelManager = utilities.VoxelManager.forRender(shown.voxelManager);
+  const { pixelData } = utilities.sampleVolumeSlice({
+    volume:
+      voxelManager === shown.voxelManager
+        ? shown
+        : Object.create(shown, { voxelManager: { value: voxelManager } }),
+    geometry,
+  });
   const dataType = vtkDataArray.getDataType(pixelData as never);
   const scalarArray = vtkDataArray.newInstance({
     dataType,
@@ -108,14 +137,22 @@ function createPlanarSliceImageData(
       ? createSliceImageData(volume, viewport, camera)
       : undefined;
 
-  if (alignedSlice) {
-    return {
-      imageData: alignedSlice.imageData,
-      sliceIndex: alignedSlice.state.sliceIndex,
-    };
-  }
+  const slice = alignedSlice
+    ? {
+        imageData: alignedSlice.imageData,
+        sliceIndex: alignedSlice.state.sliceIndex,
+      }
+    : createResampledSliceImageData(volume, viewport, camera);
 
-  return createResampledSliceImageData(volume, viewport, camera);
+  // A ready frame can still be a reconstruction. Pass just the source grid
+  // to the render plan without retaining a reference to the volume's pixels.
+  slice?.imageData.set(
+    {
+      sliceSourceGrid: { direction: volume.direction, spacing: volume.spacing },
+    },
+    true
+  );
+  return slice;
 }
 
 /**

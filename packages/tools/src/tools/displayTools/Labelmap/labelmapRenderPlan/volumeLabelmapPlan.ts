@@ -1,6 +1,5 @@
 import {
   type Types,
-  ActorRenderMode,
   Enums,
   cache,
   gpuSettingsForRender,
@@ -26,22 +25,24 @@ import {
 } from '../../../../stateManagement/segmentation/helpers/labelmapSegmentationState';
 import { tagLabelmapVolume } from '../../../../stateManagement/segmentation/labelmapModel/labelmapLayerStore';
 import { createLabelmapRepresentationUID } from '../labelmapRepresentationUID';
+import { sourceSlabThickness } from '../../../../stateManagement/segmentation/helpers/labelmapImageMapperSupport';
+import { createLabelmapRenderPlan } from './createLabelmapRenderPlan';
 import {
-  createLabelmapRenderPlan,
-  getActorEntryRenderMode,
-} from './createLabelmapRenderPlan';
+  getRenderPlanLayer,
+  isImageLayer,
+} from '../../../../utilities/viewport/getRenderPlanLayer';
 import {
-  addLabelmapToPlanarGenericViewport,
-  isPlanarNextVolumeViewport,
-} from './planarGenericVolumeLabelmap';
+  addLabelmapToPlanarVolumeViewport,
+  isPlanarVolumeViewport,
+} from './planarVolumeLabelmap';
 import type {
   LabelmapRenderPlan,
   LabelmapRenderPlanMountResult,
 } from './types';
 import {
-  addLabelmapToVolume3DNextViewport,
-  isVolume3DNextViewport,
-} from './volume3DNextLabelmap';
+  addLabelmapToVolume3DViewport,
+  isVolume3DViewport,
+} from './volume3DLabelmap';
 import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
 
 const cs3dLogger = cornerstoneUtilities.logger.toolsLog.getLogger(
@@ -57,27 +58,21 @@ const { uuidv4 } = utilities;
  */
 function createVolumeLabelmapPlan({
   config,
-  isVolumeImageMapper,
   renderMode,
   segmentation,
   segmentationId,
-  useSliceRendering,
   viewport,
 }: {
   config: LabelmapRenderingConfig;
-  isVolumeImageMapper: boolean;
   renderMode: ViewportLabelmapRenderMode;
   segmentation: Segmentation;
   segmentationId: string;
-  useSliceRendering: boolean;
   viewport: Types.IViewport;
 }): LabelmapRenderPlan {
   return createLabelmapRenderPlan({
-    isVolumeImageMapper,
     kind: 'legacy-volume',
     renderMode,
     segmentationId,
-    useSliceRendering,
     viewport,
     getExpectedRepresentationUIDs: () =>
       getExpectedVolumeLabelmapRepresentationUIDs(segmentation, segmentationId),
@@ -86,7 +81,20 @@ function createVolumeLabelmapPlan({
     // representation UID but not its shape; force a remount through the
     // volume path.
     isActorEntryCompatible: (actorEntry) =>
-      !isImageMountedActorEntry(actorEntry),
+      !isImageMountedActorEntry(viewport, actorEntry),
+    update: ({ actorEntries }) => {
+      if (!isPlanarVolumeViewport(viewport)) {
+        return;
+      }
+      const slabThickness = sourceSlabThickness(viewport, segmentation);
+      for (const { displaySetId } of actorEntries) {
+        if (!displaySetId) continue;
+        const current = viewport.getDisplaySetAppearance?.(displaySetId);
+        if (current && (current.slabThickness ?? 0) !== slabThickness) {
+          viewport.setDisplaySetAppearance(displaySetId, { slabThickness });
+        }
+      }
+    },
     mount: ({ labelMapData }) =>
       mountVolumeLabelmap({
         config,
@@ -98,12 +106,17 @@ function createVolumeLabelmapPlan({
   });
 }
 
-function isImageMountedActorEntry(actorEntry: Types.ActorEntry): boolean {
-  const renderMode = getActorEntryRenderMode(actorEntry);
-
-  return (
-    renderMode === ActorRenderMode.VTK_IMAGE ||
-    renderMode === ActorRenderMode.CPU_IMAGE
+/**
+ * Whether the viewport draws an actor entry as a frame: its layer of the
+ * render plan is drawn from its images (`isImageLayer`).
+ */
+function isImageMountedActorEntry(
+  viewport: Types.IViewport,
+  actorEntry: Types.ActorEntry
+): boolean {
+  return isImageLayer(
+    viewport,
+    getRenderPlanLayer(viewport, actorEntry.displaySetId)
   );
 }
 
@@ -141,9 +154,11 @@ async function mountVolumeLabelmap({
   const volumeCompatibleViewport = viewport as Types.IViewport & {
     getVolumeId?: () => string;
   };
-  const labelmapLayers = getVolumeBackedLabelmapLayers(segmentation);
+  const labelmapLayers = getVolumeBackedLabelmapLayers(segmentation, viewport);
 
   if (!labelmapLayers.length) {
+    // Never synthesize a volume behind the grid resolver's back.
+    if (getLabelmaps(segmentation).length) return;
     const volumeLabelMapData = labelMapData as LabelmapSegmentationDataVolume;
     const volumeId = ensureVolumeHasVolumeId(volumeLabelMapData, segmentation);
 
@@ -219,9 +234,10 @@ async function mountVolumeLabelmap({
     }
   }
 
-  if (isPlanarNextVolumeViewport(viewport)) {
-    return addLabelmapToPlanarGenericViewport({
+  if (isPlanarVolumeViewport(viewport)) {
+    return addLabelmapToPlanarVolumeViewport({
       blendMode,
+      slabThickness: sourceSlabThickness(viewport, segmentation),
       labelmapLayers,
       segmentationId,
       viewport,
@@ -229,8 +245,8 @@ async function mountVolumeLabelmap({
     });
   }
 
-  if (isVolume3DNextViewport(viewport)) {
-    return addLabelmapToVolume3DNextViewport({
+  if (isVolume3DViewport(viewport)) {
+    return addLabelmapToVolume3DViewport({
       blendMode: useIndependentComponents
         ? Enums.BlendModes.MAXIMUM_INTENSITY_BLEND
         : blendMode,
@@ -266,7 +282,10 @@ function canResolveLayerAsVolume(layer: LabelmapLayer): boolean {
   );
 }
 
-function getVolumeBackedLabelmapLayers(segmentation: Segmentation): Array<
+function getVolumeBackedLabelmapLayers(
+  segmentation: Segmentation,
+  viewport: Types.IViewport
+): Array<
   LabelmapLayer & {
     volumeId: string;
   }
@@ -277,7 +296,7 @@ function getVolumeBackedLabelmapLayers(segmentation: Segmentation): Array<
         return layer as LabelmapLayer & { volumeId: string };
       }
 
-      const volume = getOrCreateLabelmapVolume(layer);
+      const volume = getOrCreateLabelmapVolume(layer, viewport);
 
       if (!volume?.volumeId) {
         return;

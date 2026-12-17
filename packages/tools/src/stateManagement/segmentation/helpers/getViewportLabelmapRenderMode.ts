@@ -1,16 +1,8 @@
-import { ActorRenderMode, Enums, type Types } from '@cornerstonejs/core';
-import {
-  canRenderVolumeViewportLabelmapAsImage,
-  isSliceRenderingEnabled,
-} from './labelmapImageMapperSupport';
-
+import { Enums, type Types } from '@cornerstonejs/core';
 export type ViewportLabelmapRenderMode = 'image' | 'volume' | 'unsupported';
 
 export default function getViewportLabelmapRenderMode(
-  viewport: Types.IViewport,
-  options?: {
-    useSliceRendering?: boolean;
-  }
+  viewport: Types.IViewport
 ): ViewportLabelmapRenderMode {
   const compatibilityViewport = viewport as Types.IViewport & {
     getCurrentImageId?: () => string;
@@ -18,9 +10,13 @@ export default function getViewportLabelmapRenderMode(
     getVolumeId?: () => string | undefined;
     type?: string;
   };
-  const useSliceRendering = isSliceRenderingEnabled(options);
+  const contentMode = viewport.getCurrentMode?.();
 
-  if (useSliceRendering && canRenderVolumeViewportLabelmapAsImage(viewport)) {
+  if (contentMode === 'volume') {
+    return 'volume';
+  }
+
+  if (contentMode === 'stack') {
     return 'image';
   }
 
@@ -28,32 +24,6 @@ export default function getViewportLabelmapRenderMode(
     typeof compatibilityViewport.getDefaultActor === 'function'
       ? compatibilityViewport.getDefaultActor()
       : undefined;
-  const actorMapper = defaultActor?.actorMapper as
-    | {
-        renderMode?: Types.ActorRenderMode;
-      }
-    | undefined;
-  const renderMode = actorMapper?.renderMode;
-
-  if (
-    renderMode === ActorRenderMode.VTK_VOLUME ||
-    renderMode === ActorRenderMode.VTK_VOLUME_SLICE ||
-    renderMode === ActorRenderMode.VTK_SAMPLED_SLICE
-  ) {
-    return 'volume';
-  }
-
-  if (renderMode === ActorRenderMode.CPU_VOLUME) {
-    return 'volume';
-  }
-
-  if (
-    renderMode === ActorRenderMode.VTK_IMAGE ||
-    renderMode === ActorRenderMode.CPU_IMAGE
-  ) {
-    return 'image';
-  }
-
   const actorClassName =
     typeof defaultActor?.actor?.getClassName === 'function'
       ? defaultActor.actor.getClassName()
@@ -63,17 +33,7 @@ export default function getViewportLabelmapRenderMode(
     return 'volume';
   }
 
-  if (actorClassName === 'vtkImageSlice') {
-    return 'image';
-  }
-
-  if (actorClassName === 'CanvasActor') {
-    const defaultActorRenderMode = actorMapper?.renderMode;
-
-    if (defaultActorRenderMode === ActorRenderMode.CPU_VOLUME) {
-      return 'volume';
-    }
-
+  if (actorClassName === 'vtkImageSlice' || actorClassName === 'CanvasActor') {
     return 'image';
   }
 

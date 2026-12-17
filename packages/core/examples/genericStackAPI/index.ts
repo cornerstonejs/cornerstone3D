@@ -3,7 +3,7 @@ import {
   RenderingEngine,
   Enums,
   getRenderingEngine,
-  utilities,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   initDemo,
@@ -26,7 +26,7 @@ const { ViewportType, Events } = Enums;
 
 const renderingEngineId = 'myRenderingEngine';
 const viewportId = 'CT_STACK_GENERIC';
-const stackDataId = 'stack-api-next:primary';
+const stackDisplaySetId = 'stack-api-next:primary';
 
 function parseStackReadyDelayMs(): number {
   const raw = getStringUrlParam('stackReadyDelayMs');
@@ -38,8 +38,8 @@ function parseStackReadyDelayMs(): number {
 }
 
 setTitleAndDescription(
-  'Stack GenericViewport API',
-  'Demonstrates the clean Planar GenericViewport API for stack-like workflows.'
+  'Planar image controls',
+  'Control the image sequence with the planar viewport API.'
 );
 
 const content = document.getElementById('content');
@@ -100,7 +100,7 @@ addToolbarButton({
     const renderingEngine = getRenderingEngine(renderingEngineId);
     const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
 
-    viewport.setDisplaySetPresentation(stackDataId, {
+    viewport.setDisplaySetAppearance(stackDisplaySetId, {
       voiRange: { upper: 2500, lower: -1500 },
     });
     viewport.render();
@@ -201,9 +201,9 @@ addToolbarButton({
     const renderingEngine = getRenderingEngine(renderingEngineId);
     const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
     const { invert = false } =
-      viewport.getDisplaySetPresentation(stackDataId) || {};
+      viewport.getDisplaySetAppearance(stackDisplaySetId) || {};
 
-    viewport.setDisplaySetPresentation(stackDataId, {
+    viewport.setDisplaySetAppearance(stackDisplaySetId, {
       invert: !invert,
     });
     viewport.render();
@@ -229,7 +229,7 @@ addToolbarButton({
     const renderingEngine = getRenderingEngine(renderingEngineId);
     const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
 
-    viewport.setDisplaySetPresentation(stackDataId, {
+    viewport.setDisplaySetAppearance(stackDisplaySetId, {
       colormap: { name: 'hsv' },
     });
     viewport.render();
@@ -239,13 +239,12 @@ addToolbarButton({
 addToolbarButton({
   title: 'Reset Viewport',
   onClick: () => {
-    const renderingEngine = getRenderingEngine(renderingEngineId);
-    const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
-
-    viewport.resetViewState();
-    viewport.setDisplaySetPresentation(stackDataId, {
-      colormap: undefined,
-      invert: false,
+    const viewport =
+      getRenderingEngine(renderingEngineId).getViewport<PlanarViewport>(
+        viewportId
+      );
+    viewport.reset();
+    viewport.setDisplaySetAppearance(stackDisplaySetId, {
       voiRange: ctVoiRange,
     });
     viewport.render();
@@ -277,17 +276,17 @@ async function run() {
   const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
   const stack = [imageIds[0], imageIds[1], imageIds[2]];
 
-  utilities.genericViewportDisplaySetMetadataProvider.add(stackDataId, {
+  displaySetRegistry.add(stackDisplaySetId, {
     imageIds: stack,
-    kind: 'planar',
-    initialImageIdIndex: 0,
   });
 
   await viewport.setDisplaySets({
-    displaySetId: stackDataId,
-    options: {},
+    displaySetId: stackDisplaySetId,
+    options: { initialImageIdIndex: 0 },
   });
-  viewport.setDisplaySetPresentation(stackDataId, { voiRange: ctVoiRange });
+  viewport.setDisplaySetAppearance(stackDisplaySetId, {
+    voiRange: ctVoiRange,
+  });
   viewport.render();
 
   const delayMs = parseStackReadyDelayMs();

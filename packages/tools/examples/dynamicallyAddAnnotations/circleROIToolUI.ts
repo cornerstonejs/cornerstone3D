@@ -97,7 +97,7 @@ function addButtonListeners(form: HTMLFormElement): void {
             )
           : viewport.canvasToWorld(coords.radiusPoint);
 
-      CircleROITool.hydrate(viewport.id, [worldCenter, worldRadiusPoint], {
+      CircleROITool.hydrate(viewport, [worldCenter, worldRadiusPoint], {
         referencedImageId: imageId,
       });
     });

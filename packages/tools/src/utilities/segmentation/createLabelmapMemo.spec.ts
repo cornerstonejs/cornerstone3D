@@ -152,10 +152,10 @@ describe('createLabelmapMemo', () => {
 
       expect(memo.commitMemo()).toBe(true);
 
-      const originalSetAtIJKPoint = source.setAtIJKPoint;
-      source.setAtIJKPoint = (point, value) => {
+      const originalSetAtIndex = source.setAtIndex;
+      source.setAtIndex = (index, value) => {
         order.push('ownVoxels');
-        return originalSetAtIJKPoint(point, value);
+        return originalSetAtIndex(index, value);
       };
 
       memo.restoreMemo(true);

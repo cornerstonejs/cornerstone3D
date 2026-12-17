@@ -2,8 +2,8 @@ import type { PlanarViewport, Types } from '@cornerstonejs/core';
 import {
   RenderingEngine,
   Enums,
-  utilities,
   volumeLoader,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   initDemo,
@@ -104,11 +104,9 @@ addDropdownToToolbar({
 addToggleButtonToToolbar({
   title: 'Toggle Locked Segment 1',
   onClick: (toggle) => {
-    segmentation.segmentLocking.setSegmentIndexLocked(
-      segmentationId,
-      1,
-      toggle
-    );
+    const segment = segmentation.get(segmentationId)?.segment(1);
+    if (toggle) segment?.lock();
+    else segment?.unlock();
   },
   defaultToggle: false,
 });
@@ -252,8 +250,7 @@ async function run() {
   volume.load();
 
   // Set volumes on the viewports
-  utilities.genericViewportDisplaySetMetadataProvider.add(displaySetId, {
-    kind: 'planar',
+  displaySetRegistry.add(displaySetId, {
     imageIds,
     volumeId,
   });
@@ -266,19 +263,12 @@ async function run() {
     )
   );
 
-  // Add the segmentation representation to the viewports
-  const segmentationRepresentation = {
-    segmentationId,
-    type: csToolsEnums.SegmentationRepresentations.Labelmap,
-  };
-
-  await segmentation.addLabelmapRepresentationToViewportMap({
-    [viewportId1]: [segmentationRepresentation],
-    [viewportId2]: [segmentationRepresentation],
-    [viewportId3]: [segmentationRepresentation],
-  });
-
   // Render the image
+  for (const viewport of renderingEngine.getViewports()) {
+    cornerstoneTools.context
+      .forViewport(viewport)
+      .configure({ activeSegmentationId: segmentationId });
+  }
   renderingEngine.render();
 }
 

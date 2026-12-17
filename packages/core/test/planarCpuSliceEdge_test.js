@@ -1,7 +1,8 @@
 import vtkColorTransferFunction from '@kitware/vtk.js/Rendering/Core/ColorTransferFunction';
 import * as cornerstone3D from '../src/index';
 import * as testUtils from '../../../utils/test/testUtils';
-import { SAMPLED_SLICE_REST_DELAY_MS } from '../src/RenderingEngine/GenericViewport/Planar/planarSampledSliceRest';
+import { CPU_SLICE_REST_DELAY_MS } from '../src/RenderingEngine/Viewports/Planar/planarCpuSliceRest';
+import { drawPathOf } from './utils/planarSeriesBothModes';
 
 const { Enums, volumeLoader, imageLoader, utilities, cache } = cornerstone3D;
 const { ViewportType, OrientationAxis, Events, InterpolationType } = Enums;
@@ -123,7 +124,7 @@ function renderAndWait(viewport) {
  */
 async function waitForDraws() {
   await new Promise((resolve) =>
-    setTimeout(resolve, 3 * SAMPLED_SLICE_REST_DELAY_MS)
+    setTimeout(resolve, 3 * CPU_SLICE_REST_DELAY_MS)
   );
 
   for (let frame = 0; frame < 3; frame++) {
@@ -162,7 +163,7 @@ async function showVolume(renderingEngine, viewportId, volumeId, options) {
   const viewport = createViewport(renderingEngine, viewportId);
   const displaySetId = `volume:${utilities.uuidv4()}`;
 
-  utilities.genericViewportDisplaySetMetadataProvider.add(displaySetId, {
+  cornerstone3D.displaySetRegistry.add(displaySetId, {
     imageIds: cache.getVolume(volumeId).imageIds,
     volumeId,
   });
@@ -170,7 +171,7 @@ async function showVolume(renderingEngine, viewportId, volumeId, options) {
     displaySetId,
     options: { ...options, orientation: OrientationAxis.AXIAL },
   });
-  viewport.setDisplaySetPresentation(displaySetId, { voiRange: VOI_RANGE });
+  viewport.setDisplaySetAppearance(displaySetId, { voiRange: VOI_RANGE });
   await renderAndWait(viewport);
 
   return viewport;
@@ -181,16 +182,18 @@ async function showStack(renderingEngine, viewportId, imageIds, options) {
   const viewport = createViewport(renderingEngine, viewportId);
   const displaySetId = `stack:${utilities.uuidv4()}`;
 
-  utilities.genericViewportDisplaySetMetadataProvider.add(displaySetId, {
+  cornerstone3D.displaySetRegistry.add(displaySetId, {
     imageIds,
-    kind: 'planar',
-    initialImageIdIndex: 0,
   });
   await viewport.setDisplaySets({
     displaySetId,
-    options: { ...options, orientation: OrientationAxis.ACQUISITION },
+    options: {
+      initialImageIdIndex: 0,
+      ...options,
+      orientation: OrientationAxis.ACQUISITION,
+    },
   });
-  viewport.setDisplaySetPresentation(displaySetId, { voiRange: VOI_RANGE });
+  viewport.setDisplaySetAppearance(displaySetId, { voiRange: VOI_RANGE });
   await renderAndWait(viewport);
 
   return viewport;
@@ -224,10 +227,8 @@ async function addFullLabelmap(viewport, volumeId) {
     image.maxPixelValue = 1;
   });
   labelmap.modified();
-  utilities.genericViewportDisplaySetMetadataProvider.add(representationUID, {
-    kind: 'planar',
+  cornerstone3D.displaySetRegistry.add(representationUID, {
     imageIds: labelmap.imageIds,
-    initialImageIdIndex: 0,
     volumeId: labelmapId,
     reference: {
       kind: 'segmentation',
@@ -239,7 +240,9 @@ async function addFullLabelmap(viewport, volumeId) {
   await viewport.addDisplaySet(representationUID, {
     role: 'overlay',
     renderBackend: 'cpu',
+    initialImageIdIndex: 0,
   });
+  await viewport.ensureVolume(representationUID);
 
   const colours = vtkColorTransferFunction.newInstance();
 
@@ -320,7 +323,7 @@ function stripes(x) {
  * more than a tenth of VALUE, none after it.
  */
 function showStripedEdges(viewport) {
-  viewport.setDisplaySetPresentation(viewport.getRenderPlan()[0].dataId, {
+  viewport.setDisplaySetAppearance(viewport.getRenderPlan()[0].displaySetId, {
     interpolationType: InterpolationType.LINEAR,
   });
   viewport.setViewState({ rotation: 45, scale: [0.33, 0.33] });
@@ -341,7 +344,7 @@ function isMiddleLayer(k) {
  * more than a tenth of VALUE, up to half of VALUE.
  */
 function showStripedSlabEdges(viewport) {
-  viewport.setDisplaySetPresentation(viewport.getRenderPlan()[0].dataId, {
+  viewport.setDisplaySetAppearance(viewport.getRenderPlan()[0].displaySetId, {
     interpolationType: InterpolationType.LINEAR,
     slabThickness: 4,
     blendMode: Enums.BlendModes.MAXIMUM_INTENSITY_BLEND,
@@ -351,22 +354,34 @@ function showStripedSlabEdges(viewport) {
 
 /**
  * Shows a volume on a GPU and a CPU viewport with the view of
- * `showStripedSlabEdges` and compares the edge pixels of their pictures.
+ * `showStripedSlabEdges` and compares the edge pixels of their pictures. The
+ * GPU viewport draws the slab from the 3D texture: the threshold of
+ * `rendering.planar.cpuSlab` is 0 while it draws, since a 4 mm slab is
+ * computed on the CPU otherwise.
  */
 async function compareStripedSlabEdges(renderingEngine, valueOf) {
-  const volumeId = await createVolume(valueOf);
-  const gpu = await showVolume(renderingEngine, 'gpu', volumeId, {
-    renderBackend: 'gpu',
-  });
-  const cpu = await showVolume(renderingEngine, 'cpu', volumeId, {
-    renderBackend: 'cpu',
-  });
-  const { gpuRed, cpuRed } = await drawBoth(gpu, cpu, showStripedSlabEdges);
+  const planar = cornerstone3D.getConfiguration().rendering.planar;
+  const { cpuSlab } = planar;
 
-  expect(gpu.getRenderPlan()[0].renderMode).toBe('vtkVolumeSlice');
-  expect(cpu.getRenderPlan()[0].renderMode).toBe('cpuVolume');
+  planar.cpuSlab = { ...cpuSlab, maxThicknessMm: 0 };
 
-  return compareEdges(gpuRed, cpuRed);
+  try {
+    const volumeId = await createVolume(valueOf);
+    const gpu = await showVolume(renderingEngine, 'gpu', volumeId, {
+      renderBackend: 'gpu',
+    });
+    const cpu = await showVolume(renderingEngine, 'cpu', volumeId, {
+      renderBackend: 'cpu',
+    });
+    const { gpuRed, cpuRed } = await drawBoth(gpu, cpu, showStripedSlabEdges);
+
+    expect(drawPathOf(gpu)).toBe('gpuVolume-gpu');
+    expect(drawPathOf(cpu)).toBe('cpu-cpu');
+
+    return compareEdges(gpuRed, cpuRed);
+  } finally {
+    planar.cpuSlab = cpuSlab;
+  }
 }
 
 /**
@@ -437,8 +452,8 @@ describe('The edge pixels of a slice on the CPU against the GPU picture -- ', ()
     );
     const result = compare(gpuRed, cpuRed);
 
-    expect(gpu.getRenderPlan()[0].renderMode).toBe('vtkSampledSlice');
-    expect(cpu.getRenderPlan()[0].renderMode).toBe('cpuVolume');
+    expect(drawPathOf(gpu)).toBe('cpu-gpu');
+    expect(drawPathOf(cpu)).toBe('cpu-cpu');
     expect(result.edge).toBeGreaterThan(0);
     expect(result.max).toBeLessThanOrEqual(ONE_SAMPLE);
     expect(result.differing).toBeLessThanOrEqual(
@@ -459,8 +474,8 @@ describe('The edge pixels of a slice on the CPU against the GPU picture -- ', ()
     );
     const result = compare(gpuRed, cpuRed);
 
-    expect(gpu.getRenderPlan()[0].renderMode).toBe('vtkImage');
-    expect(cpu.getRenderPlan()[0].renderMode).toBe('cpuImage');
+    expect(drawPathOf(gpu)).toBe('frame-gpu');
+    expect(drawPathOf(cpu)).toBe('frame-cpu');
     expect(result.edge).toBeGreaterThan(0);
     expect(result.max).toBeLessThanOrEqual(ONE_SAMPLE);
     expect(result.differing).toBeLessThanOrEqual(
@@ -479,8 +494,8 @@ describe('The edge pixels of a slice on the CPU against the GPU picture -- ', ()
     const { gpuRed, cpuRed } = await drawBoth(gpu, cpu, showStripedEdges);
     const result = compareEdges(gpuRed, cpuRed);
 
-    expect(gpu.getRenderPlan()[0].renderMode).toBe('vtkImage');
-    expect(cpu.getRenderPlan()[0].renderMode).toBe('cpuImage');
+    expect(drawPathOf(gpu)).toBe('frame-gpu');
+    expect(drawPathOf(cpu)).toBe('frame-cpu');
     expect(result.edge).toBeGreaterThan(0);
     expect(result.max).toBeLessThanOrEqual(ONE_SAMPLE);
     expect(result.differing).toBeLessThanOrEqual(
@@ -499,8 +514,8 @@ describe('The edge pixels of a slice on the CPU against the GPU picture -- ', ()
     const { gpuRed, cpuRed } = await drawBoth(gpu, cpu, showStripedEdges);
     const result = compareEdges(gpuRed, cpuRed);
 
-    expect(gpu.getRenderPlan()[0].renderMode).toBe('vtkSampledSlice');
-    expect(cpu.getRenderPlan()[0].renderMode).toBe('cpuVolume');
+    expect(drawPathOf(gpu)).toBe('cpu-gpu');
+    expect(drawPathOf(cpu)).toBe('cpu-cpu');
     expect(result.edge).toBeGreaterThan(0);
     expect(result.max).toBeLessThanOrEqual(ONE_SAMPLE);
     expect(result.differing).toBeLessThanOrEqual(
@@ -545,7 +560,7 @@ describe('The edge pixels of a slice on the CPU against the GPU picture -- ', ()
     );
     const result = compare(gpuRed, cpuRed);
 
-    expect(gpu.getRenderPlan()[0].renderMode).toBe('vtkSampledSlice');
+    expect(drawPathOf(gpu)).toBe('cpu-gpu');
     expect(result.edge).toBe(0);
     expect(result.differing).toBe(0);
   }, 30000);
@@ -595,7 +610,9 @@ describe('The edge pixels of a slice on the CPU against the GPU picture -- ', ()
     expect(cpu.getRenderPlan().length).toBe(2);
     cpu
       .getRenderPlan()
-      .forEach((layer) => expect(layer.renderMode).toBe('cpuVolume'));
+      .forEach((layer) =>
+        expect(drawPathOf(cpu, layer.displaySetId)).toBe('cpu-cpu')
+      );
     expect(inside).toBeGreaterThan(0);
     expect(inside).toBeLessThan(slice.length);
     expect(labelledFarOutside).toBe(0);

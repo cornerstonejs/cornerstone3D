@@ -1,0 +1,20 @@
+{
+  "cornerstone3d-6-review": [
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "6",
+        "rule": "segmentation.addSegmentationRepresentations: Register the data first. Other compatible panes can also draw this segmentation. Use scope to restrict it and select the active segmentation explicitly"
+      },
+      "count": 1
+    },
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "7",
+        "rule": "segmentation.addContourRepresentationToViewport: Register the data first. Other compatible panes can also draw this segmentation. Use scope to restrict it and select the active segmentation explicitly"
+      },
+      "count": 1
+    }
+  ]
+}

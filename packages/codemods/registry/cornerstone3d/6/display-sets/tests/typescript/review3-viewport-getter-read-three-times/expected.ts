@@ -1,4 +1,9 @@
-import { getEnabledElement, type Types, utilities } from '@cornerstonejs/core';
+import {
+  getEnabledElement,
+  type Types,
+  displaySetRegistry,
+  utilities,
+} from '@cornerstonejs/core';
 
 interface Holder {
   viewport: Types.IViewport;
@@ -8,13 +13,15 @@ interface Holder {
 export async function fromGetter(holder: Holder) {
   const viewport = holder.viewport as Types.IStackViewport;
   const imageIds = holder.images;
-  const displaySetId = JSON.stringify([viewport.renderingEngineId, viewport.id, imageIds[0]]);
-  utilities.genericViewportDisplaySetMetadataProvider.add(displaySetId, {
-    kind: 'planar',
-    imageIds,
-    initialImageIdIndex: 1,
-  });
-  await viewport.setDisplaySets({ displaySetId });
+  const displaySetId = utilities.uuidv4();
+  const descriptor = { imageIds };
+  displaySetRegistry.add(displaySetId, descriptor);
+  try {
+    await viewport.setDisplaySets({ displaySetId, options: { initialImageIdIndex: 1 } });
+  } catch (error) {
+    if (displaySetRegistry.get(displaySetId) === descriptor) displaySetRegistry.remove(displaySetId);
+    throw error;
+  }
 }
 
 export async function fromEnabledElement(
@@ -24,11 +31,13 @@ export async function fromEnabledElement(
   const enabledElement = getEnabledElement(element);
 
   const viewport2 = enabledElement.viewport;
-  const displaySetId2 = JSON.stringify([viewport2.renderingEngineId, viewport2.id, ids[0]]);
-  utilities.genericViewportDisplaySetMetadataProvider.add(displaySetId2, {
-    kind: 'planar',
-    imageIds: ids,
-    initialImageIdIndex: 0,
-  });
-  await viewport2.setDisplaySets({ displaySetId: displaySetId2 });
+  const displaySetId2 = utilities.uuidv4();
+  const descriptor2 = { imageIds: ids };
+  displaySetRegistry.add(displaySetId2, descriptor2);
+  try {
+    await viewport2.setDisplaySets({ displaySetId: displaySetId2 });
+  } catch (error) {
+    if (displaySetRegistry.get(displaySetId2) === descriptor2) displaySetRegistry.remove(displaySetId2);
+    throw error;
+  }
 }

@@ -1,4 +1,4 @@
-import { utilities } from '@cornerstonejs/core';
+import { displaySetRegistry, utilities } from '@cornerstonejs/core';
 import type { Types } from '@cornerstonejs/core';
 
 export async function getterInTheList(
@@ -16,13 +16,15 @@ export async function getterInTheList(
 
   const viewport2 = viewport as Types.IStackViewport;
   const imageIds2 = holder.images;
-  const displaySetId = JSON.stringify([viewport2.renderingEngineId, viewport2.id, imageIds2[0]]);
-  utilities.genericViewportDisplaySetMetadataProvider.add(displaySetId, {
-    kind: 'planar',
-    imageIds: imageIds2,
-    initialImageIdIndex: 0,
-  });
-  await viewport2.setDisplaySets({ displaySetId });
+  const displaySetId = utilities.uuidv4();
+  const descriptor = { imageIds: imageIds2 };
+  displaySetRegistry.add(displaySetId, descriptor);
+  try {
+    await viewport2.setDisplaySets({ displaySetId });
+  } catch (error) {
+    if (displaySetRegistry.get(displaySetId) === descriptor) displaySetRegistry.remove(displaySetId);
+    throw error;
+  }
 }
 
 export async function callInTheIndex(
@@ -38,13 +40,15 @@ export async function callInTheIndex(
   };
 
   const viewport3 = viewport as Types.IStackViewport;
-  const displaySetId2 = JSON.stringify([viewport3.renderingEngineId, viewport3.id, imageIds[0]]);
-  utilities.genericViewportDisplaySetMetadataProvider.add(displaySetId2, {
-    kind: 'planar',
-    imageIds,
-    initialImageIdIndex: pick(),
-  });
-  await viewport3.setDisplaySets({ displaySetId: displaySetId2 });
+  const displaySetId2 = utilities.uuidv4();
+  const descriptor2 = { imageIds };
+  displaySetRegistry.add(displaySetId2, descriptor2);
+  try {
+    await viewport3.setDisplaySets({ displaySetId: displaySetId2, options: { initialImageIdIndex: pick() } });
+  } catch (error) {
+    if (displaySetRegistry.get(displaySetId2) === descriptor2) displaySetRegistry.remove(displaySetId2);
+    throw error;
+  }
 }
 
 export async function writtenParameter(
@@ -53,13 +57,15 @@ export async function writtenParameter(
 ) {
   const viewport4 = viewport as Types.IStackViewport;
   const imageIds3 = next();
-  const displaySetId3 = JSON.stringify([viewport4.renderingEngineId, viewport4.id, imageIds3[0]]);
-  utilities.genericViewportDisplaySetMetadataProvider.add(displaySetId3, {
-    kind: 'planar',
-    imageIds: imageIds3,
-    initialImageIdIndex: 0,
-  });
-  await viewport4.setDisplaySets({ displaySetId: displaySetId3 });
+  const displaySetId3 = utilities.uuidv4();
+  const descriptor3 = { imageIds: imageIds3 };
+  displaySetRegistry.add(displaySetId3, descriptor3);
+  try {
+    await viewport4.setDisplaySets({ displaySetId: displaySetId3 });
+  } catch (error) {
+    if (displaySetRegistry.get(displaySetId3) === descriptor3) displaySetRegistry.remove(displaySetId3);
+    throw error;
+  }
   viewport = undefined;
 }
 
@@ -69,12 +75,14 @@ export async function plainArguments(
 ) {
   let viewport = first;
 
-  const displaySetId4 = JSON.stringify([viewport.renderingEngineId, viewport.id, imageIds[0]]);
-  utilities.genericViewportDisplaySetMetadataProvider.add(displaySetId4, {
-    kind: 'planar',
-    imageIds,
-    initialImageIdIndex: 2,
-  });
-  await (viewport as Types.IStackViewport).setDisplaySets({ displaySetId: displaySetId4 });
+  const displaySetId4 = utilities.uuidv4();
+  const descriptor4 = { imageIds };
+  displaySetRegistry.add(displaySetId4, descriptor4);
+  try {
+    await (viewport as Types.IStackViewport).setDisplaySets({ displaySetId: displaySetId4, options: { initialImageIdIndex: 2 } });
+  } catch (error) {
+    if (displaySetRegistry.get(displaySetId4) === descriptor4) displaySetRegistry.remove(displaySetId4);
+    throw error;
+  }
   viewport = undefined;
 }

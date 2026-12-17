@@ -405,13 +405,14 @@ async function showStack(source) {
   const imageIds = createRampImageIds();
 
   await loadRampImages(imageIds);
-  utilities.genericViewportDisplaySetMetadataProvider.add('magnifyRamp', {
+  cornerstone3D.displaySetRegistry.add('magnifyRamp', {
     imageIds,
-    kind: 'planar',
-    initialImageIdIndex: 1,
   });
-  await source.setDisplaySets({ displaySetId: 'magnifyRamp' });
-  source.setDisplaySetPresentation('magnifyRamp', PRESENTATION);
+  await source.setDisplaySets({
+    displaySetId: 'magnifyRamp',
+    options: { initialImageIdIndex: 1 },
+  });
+  source.setDisplaySetAppearance('magnifyRamp', PRESENTATION);
   source.setViewState(STACK_VIEW);
   source.setZoom(1.5);
   await renderAndWait(source);
@@ -424,7 +425,7 @@ async function showStack(source) {
 async function showVolume(source, name, orientation, imageIdIndex, view) {
   const volume = await createRampVolume(name);
 
-  utilities.genericViewportDisplaySetMetadataProvider.add(name, {
+  cornerstone3D.displaySetRegistry.add(name, {
     imageIds: volume.imageIds,
     volumeId: volume.volumeId,
   });
@@ -432,8 +433,9 @@ async function showVolume(source, name, orientation, imageIdIndex, view) {
     displaySetId: name,
     options: { orientation },
   });
+  await source.ensureVolume();
   await source.setImageIdIndex(imageIdIndex);
-  source.setDisplaySetPresentation(name, PRESENTATION);
+  source.setDisplaySetAppearance(name, PRESENTATION);
   source.setViewState(view);
   source.setZoom(1.2);
   await renderAndWait(source);
@@ -452,10 +454,10 @@ async function showFusion(source, name) {
   const displaySetIds = [`${name}Base`, `${name}Overlay`];
 
   [base, overlay].forEach((volume, index) => {
-    utilities.genericViewportDisplaySetMetadataProvider.add(
-      displaySetIds[index],
-      { imageIds: volume.imageIds, volumeId: volume.volumeId }
-    );
+    cornerstone3D.displaySetRegistry.add(displaySetIds[index], {
+      imageIds: volume.imageIds,
+      volumeId: volume.volumeId,
+    });
   });
   await source.setDisplaySets(
     {
@@ -464,16 +466,20 @@ async function showFusion(source, name) {
     },
     {
       displaySetId: displaySetIds[1],
-      options: { orientation: OrientationAxis.AXIAL, role: 'overlay' },
+      options: {
+        orientation: OrientationAxis.AXIAL,
+        role: 'overlay',
+      },
     }
   );
   await source.setImageIdIndex(7);
-  source.setDisplaySetPresentation(displaySetIds[0], {
+  source.setDisplaySetAppearance(displaySetIds[0], {
     voiRange: PRESENTATION.voiRange,
   });
-  source.setDisplaySetPresentation(displaySetIds[1], {
+  source.setDisplaySetAppearance(displaySetIds[1], {
     voiRange: { lower: 0, upper: 160 },
-    colormap: { name: 'hsv', opacity: 0.5 },
+    colormap: { name: 'hsv' },
+    opacity: 0.5,
   });
   source.setZoom(1.2);
   await renderAndWait(source);
@@ -658,8 +664,8 @@ function expectColoursOfSource(loupe, source) {
 
 /** Expects the presentation of the source display set on the loupe. */
 function expectPresentationOfSource(loupe, source) {
-  const displaySetId = source.getSourceDataId();
-  const presentation = loupe.getDisplaySetPresentation(displaySetId);
+  const displaySetId = source.getSourceDisplaySetId();
+  const presentation = loupe.getDisplaySetAppearance(displaySetId);
 
   expect(presentation.voiRange.lower).toBeCloseTo(PRESENTATION.voiRange.lower);
   expect(presentation.voiRange.upper).toBeCloseTo(PRESENTATION.voiRange.upper);
@@ -713,9 +719,14 @@ async function addLabelmap(viewport, volumeId, segmentationId) {
     }
   }
 
+  csTools3d.context
+    .forViewport(viewport)
+    .configure({ collections: { reader: 'edit' } });
+  const rendered = waitForSegmentationRender(viewport);
   segmentation.addSegmentations([
     {
       segmentationId,
+      collectionId: 'reader',
       representation: {
         type: SegmentationRepresentations.Labelmap,
         data: { volumeId: segmentationId },
@@ -723,11 +734,6 @@ async function addLabelmap(viewport, volumeId, segmentationId) {
     },
   ]);
 
-  const rendered = waitForSegmentationRender(viewport);
-
-  await segmentation.addSegmentationRepresentations(viewport.id, [
-    { segmentationId, type: SegmentationRepresentations.Labelmap },
-  ]);
   await rendered;
 }
 
@@ -875,6 +881,44 @@ describe('The loupe of MagnifyTool on a next planar viewport -- ', () => {
     await pressAndDrag(source, [180, 160], LEGACY_MAGNIFY.volume);
   }, 20000);
 
+  it('shows the volume that the mount of its source names in place of the volume of the registration', async function () {
+    const source = createSource(renderingEngine);
+    const registered = await createRampVolume('magnifyLoupeRegistered');
+    const mounted = await createRampVolume(
+      'magnifyLoupeMounted',
+      (i, j, k) => 3 * i + k
+    );
+    const getLoupe = () => renderingEngine.getViewport(MAGNIFY_VIEWPORT_ID);
+
+    cornerstone3D.displaySetRegistry.add('magnifyLoupeMountVolume', {
+      imageIds: registered.imageIds,
+      volumeId: registered.volumeId,
+    });
+    await source.setDisplaySets({
+      displaySetId: 'magnifyLoupeMountVolume',
+      options: {
+        orientation: OrientationAxis.AXIAL,
+        volumeId: mounted.volumeId,
+      },
+    });
+    await renderAndWait(source);
+
+    tool.preMouseDownCallback({
+      type: csTools3d.Enums.Events.MOUSE_DOWN,
+      detail: pointer(source, [180, 160]),
+      preventDefault() {},
+    });
+
+    const loupe = await waitForLoupe(getLoupe);
+
+    expect(source.getVolumeIds()).toEqual([mounted.volumeId]);
+    expect(loupe.getCurrentMode()).toBe('volume');
+    expect(loupe.getVolumeIds()).toEqual([mounted.volumeId]);
+    expect(loupe.getDisplaySets()[0].options.volumeId).toBe(mounted.volumeId);
+
+    tool._dragEndCallback({ detail: { element: source.element } });
+  }, 20000);
+
   it('shows the overlays of its source with their presentation', async function () {
     const source = createSource(renderingEngine);
     const displaySetIds = await showFusion(source, 'magnifyLoupeFusion');
@@ -987,33 +1031,30 @@ describe('The glass of AdvancedMagnifyTool on a next planar viewport -- ', () =>
     await showStack(source);
 
     const glass = await addGlass(source, [230, 120]);
-    const displaySetId = source.getSourceDataId();
+    const displaySetId = source.getSourceDisplaySetId();
 
     expectPresentationOfSource(glass, source);
 
     const glassRendered = waitForRender(glass);
 
-    source.resetDisplaySetPresentation(displaySetId);
+    source.resetDisplaySetAppearance(displaySetId);
     await renderAndWait(source);
     await glassRendered;
 
-    expect(source.getDisplaySetPresentation(displaySetId)).toEqual({});
-    expect(glass.getDisplaySetPresentation(displaySetId)).toEqual({});
+    expect(source.getDisplaySetAppearance(displaySetId)).toEqual({});
+    expect(glass.getDisplaySetAppearance(displaySetId)).toEqual({});
     expectColoursOfSource(glass, source);
 
-    const resets = spyOn(
-      glass,
-      'resetDisplaySetPresentation'
-    ).and.callThrough();
+    const resets = spyOn(glass, 'resetDisplaySetAppearance').and.callThrough();
     const glassRenderedAgain = waitForRender(glass);
 
-    source.setDisplaySetPresentation(displaySetId, {
+    source.setDisplaySetAppearance(displaySetId, {
       voiRange: PRESENTATION.voiRange,
     });
     await renderAndWait(source);
     await glassRenderedAgain;
 
-    expect(glass.getDisplaySetPresentation(displaySetId)).toEqual({
+    expect(glass.getDisplaySetAppearance(displaySetId)).toEqual({
       voiRange: PRESENTATION.voiRange,
     });
     expect(resets).not.toHaveBeenCalled();
@@ -1079,12 +1120,29 @@ describe('The glass of AdvancedMagnifyTool on a next planar viewport -- ', () =>
     await waitForSegmentationRender(glass);
 
     expectNextPlanarLoupe(glass);
+    const view = csTools3d.context.forViewport(glass);
+    const target = { segmentationId: 'advancedLoupeSeg' };
     expect(
-      segmentation.state
-        .getSegmentationRepresentations(glass.id)
-        .map(({ segmentationId, type }) => [segmentationId, type])
+      view
+        .list('segmentation')
+        .map((item) => [item.target.segmentationId, item.representation])
     ).toEqual([['advancedLoupeSeg', SegmentationRepresentations.Labelmap]]);
     expectColoursOfSource(glass, source);
+    const original = csTools3d.context.forViewport(source);
+    csTools3d.segmentation
+      .get(target.segmentationId)
+      .display.forViewport(source)
+      .setVisible(false);
+    expect(view.inspect(target).visible).toBe(false);
+    csTools3d.segmentation
+      .get(target.segmentationId)
+      .display.forViewport(source)
+      .setVisible(true);
+    original.configure({ collections: { reader: 'view' } });
+    expect(view.inspect(target).visible).toBe(true);
+    expect(view.check('paint', { ...target, segmentIndex: 1 }).allowed).toBe(
+      false
+    );
   }, 20000);
 
   it('shows the overlays of its source with their presentation', async function () {

@@ -1,9 +1,9 @@
 import { describe, it, expect, afterEach, beforeEach } from '@jest/globals';
 import { Events, MetadataModules } from '../src/enums';
 import * as metaData from '../src/metaData';
-import ECGViewport from '../src/RenderingEngine/GenericViewport/ECG/ECGViewport';
-import { viewportProjection } from '../src/RenderingEngine/GenericViewport/viewportProjection';
-import { ECG_PX_PER_MM } from '../src/RenderingEngine/GenericViewport/ECG/ecgWaveform';
+import ECGViewport from '../src/RenderingEngine/Viewports/ECG/ECGViewport';
+import { viewportProjection } from '../src/RenderingEngine/Viewports/viewportProjection';
+import { ECG_PX_PER_MM } from '../src/RenderingEngine/Viewports/ECG/ecgWaveform';
 
 const ECG_ID = 'ecg:legacyNext';
 const LEADS = [
@@ -445,12 +445,12 @@ describe('Zoom and pan of the next ECG viewport in the projection service', () =
 
     byMembers.setZoom(2, anchorCanvas);
     byService.setViewState(
-      viewportProjection.withPresentation(byService, { zoom: 2 }, undefined, {
+      viewportProjection.withFraming(byService, { zoom: 2 }, undefined, {
         anchorCanvas,
       })
     );
 
-    const { pan, zoom } = viewportProjection.getPresentation(byService, {
+    const { pan, zoom } = viewportProjection.getFraming(byService, {
       selector: { zoom: true, pan: true },
     });
 
@@ -459,7 +459,7 @@ describe('Zoom and pan of the next ECG viewport in the projection service', () =
 
     byMembers.setPan([byMembers.getPan()[0] + 12, byMembers.getPan()[1] - 7]);
     byService.setViewState(
-      viewportProjection.withPresentation(byService, {
+      viewportProjection.withFraming(byService, {
         pan: [pan[0] + 12 / zoom, pan[1] - 7 / zoom],
       })
     );
@@ -513,5 +513,61 @@ describe('suppressEvents on the direct next ECG viewport', () => {
     expect('suppressEvents' in next).toBe(false);
     expect(nextCounts.modified).toBeGreaterThan(0);
     expect(nextCounts.reset).toBe(1);
+  });
+});
+
+describe('The appearance of the next ECG viewport', () => {
+  it('keeps the defaults of the mount out of the overrides, so that setting the overrides again changes nothing, and fires once at the mount and once for a reset', async () => {
+    const details = [];
+    const listener = (evt) => details.push(evt.detail);
+
+    document.addEventListener(
+      Events.DISPLAY_SET_APPEARANCE_CHANGED,
+      listener,
+      true
+    );
+
+    try {
+      const viewport = await mountNext();
+
+      viewport.setDisplaySetAppearance(ECG_ID, { lineWidth: 2 });
+      viewport.setDisplaySetAppearance(
+        ECG_ID,
+        viewport.getDisplaySetAppearance(ECG_ID)
+      );
+
+      expect(viewport.getDisplaySetAppearance(ECG_ID)).toEqual({
+        lineWidth: 2,
+      });
+      expect(viewport.getEffectiveDisplaySetAppearance(ECG_ID)).toEqual({
+        visible: true,
+        opacity: 1,
+        lineWidth: 2,
+        showGrid: true,
+      });
+
+      viewport.resetDisplaySetAppearance(ECG_ID, ['lineWidth']);
+
+      expect(viewport.getDisplaySetAppearance(ECG_ID)).toEqual({});
+      expect(viewport.getEffectiveDisplaySetAppearance(ECG_ID).lineWidth).toBe(
+        1
+      );
+      expect(
+        details.map(({ cause, changedKeys }) => ({ cause, changedKeys }))
+      ).toEqual([
+        {
+          cause: 'mount',
+          changedKeys: ['visible', 'opacity', 'lineWidth', 'showGrid'],
+        },
+        { cause: 'edit', changedKeys: ['lineWidth'] },
+        { cause: 'reset', changedKeys: ['lineWidth'] },
+      ]);
+    } finally {
+      document.removeEventListener(
+        Events.DISPLAY_SET_APPEARANCE_CHANGED,
+        listener,
+        true
+      );
+    }
   });
 });

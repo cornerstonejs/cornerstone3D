@@ -4,8 +4,8 @@ import {
   Enums,
   volumeLoader,
   CONSTANTS,
-  utilities,
   eventTarget,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   initDemo,
@@ -103,14 +103,15 @@ const segmentIndexes = [1, 2, 3, 4, 5];
 
 addButtonToToolbar({
   title: 'Convert labelmap to surface',
-  onClick: async () => {
-    // add the 3d representation to the 3d toolgroup
-    await segmentation.addSegmentationRepresentations(viewportId3, [
-      {
-        segmentationId,
-        type: csToolsEnums.SegmentationRepresentations.Surface,
-      },
-    ]);
+  onClick: () => {
+    const item = segmentation.get(segmentationId);
+    if (!item) return;
+
+    const output = renderingEngine.getViewport(viewportId3);
+    item.display.forViewport(output).setRepresentation('Surface');
+    cornerstoneTools.context.forViewport(output).configure({
+      scope: { exclude: [] },
+    });
   },
 });
 
@@ -120,7 +121,7 @@ addDropdownToToolbar({
   onSelectedValueChange: (nameAsStringOrNumber) => {
     segmentation.segmentIndex.setActiveSegmentIndex(
       segmentationId,
-      nameAsStringOrNumber as number
+      Number(nameAsStringOrNumber)
     );
   },
 });
@@ -159,7 +160,7 @@ addToggleButtonToToolbar({
       renderingEngine.getViewport(viewportId3);
 
     const visibility = toggle;
-    viewport3.setDisplaySetPresentation(displaySetId, { visible: visibility });
+    viewport3.setDisplaySetAppearance(displaySetId, { visible: visibility });
 
     // seems like we should reset camera, most likely this is clipping planes
     // not critical but we should fix it later
@@ -273,8 +274,7 @@ async function run() {
   volume.load();
 
   // Set volumes on the viewports
-  utilities.genericViewportDisplaySetMetadataProvider.add(displaySetId, {
-    kind: 'planar',
+  displaySetRegistry.add(displaySetId, {
     imageIds,
     volumeId,
   });
@@ -283,8 +283,10 @@ async function run() {
     [viewportId1, viewportId2].map(async (viewportId) => {
       const viewport: PlanarViewport = renderingEngine.getViewport(viewportId);
 
-      await viewport.setDisplaySets({ displaySetId });
-      viewport.setDisplaySetPresentation(displaySetId, ctPresentation());
+      await viewport.setDisplaySets({
+        displaySetId,
+      });
+      viewport.setDisplaySetAppearance(displaySetId, ctPresentation());
     })
   );
 
@@ -293,7 +295,7 @@ async function run() {
   await viewport3.setDisplaySets({ displaySetId });
 
   // set the anatomy at first invisible
-  viewport3.setDisplaySetPresentation(displaySetId, {
+  viewport3.setDisplaySetAppearance(displaySetId, {
     preset: 'CT-Bone',
     visible: false,
   });
@@ -320,16 +322,16 @@ async function run() {
     },
   ]);
 
-  // Add the segmentation representation to the viewports
-  const segmentationRepresentation = {
-    segmentationId,
-    type: csToolsEnums.SegmentationRepresentations.Labelmap,
-  };
+  for (const viewportId of [viewportId1, viewportId2]) {
+    cornerstoneTools.context
+      .forViewport(renderingEngine.getViewport(viewportId))
+      .configure({ activeSegmentationId: segmentationId });
+  }
 
-  await segmentation.addLabelmapRepresentationToViewportMap({
-    [viewportId1]: [segmentationRepresentation],
-    [viewportId2]: [segmentationRepresentation],
-  });
+  // Keep the output empty until the user requests a conversion.
+  cornerstoneTools.context
+    .forViewport(renderingEngine.getViewport(viewportId3))
+    .configure({ scope: { exclude: [{ segmentationId }] } });
 
   // Render the image
   renderingEngine.render();

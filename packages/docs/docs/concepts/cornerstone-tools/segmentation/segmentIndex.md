@@ -14,6 +14,12 @@ When drawing with segmentation tools, you can specify which segment index to use
 
 </div>
 
+Selecting an index changes the brush target for this segmentation.
+Choosing an unused positive index defers creation until the first
+successful edit. Use `segmentation.addSegment` to show a named, empty row
+immediately. A segment index identifies a segment even when its pixels
+move to a different [labelmap layer](./locking.md#overlapping-segments).
+
 ## API
 
 ```js

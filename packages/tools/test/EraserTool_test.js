@@ -90,16 +90,15 @@ describe('EraserTool:', () => {
       const vp = renderingEngine.getViewport(viewportId);
 
       eventTarget.addEventListener(csToolsEvents.ANNOTATION_REMOVED, () => {
-        const lengthAnnotations = annotation.state.getAnnotations(
-          LengthTool.toolName,
-          element
-        );
+        const lengthAnnotations = annotation.state.getAnnotations({
+          toolName: LengthTool.toolName,
+        });
         expect(lengthAnnotations).toBeDefined();
         expect(lengthAnnotations.length).toBe(0);
         done();
       });
 
-      element.addEventListener(Events.IMAGE_RENDERED, () => {
+      testUtils.onNextImageRendered(element, () => {
         const index1 = [32, 32, 0];
         const index2 = [10, 1, 0];
 

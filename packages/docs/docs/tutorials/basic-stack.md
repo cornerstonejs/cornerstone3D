@@ -85,21 +85,22 @@ const imageIds = await createImageIdsAndCacheMetaData({
 const viewport = renderingEngine.getViewport(viewportId);
 const displaySetId = 'ctStack';
 
-utilities.genericViewportDisplaySetMetadataProvider.add(displaySetId, {
-  kind: 'planar',
+displaySetRegistry.add(displaySetId, {
   imageIds,
-  initialImageIdIndex: 60,
 });
 
-await viewport.setDisplaySets({ displaySetId });
+await viewport.setDisplaySets({
+  displaySetId,
+  options: { initialImageIdIndex: 60 },
+});
 
 viewport.render();
 ```
 
 :::note Tip
 Since imageIds is an arrays of imageId, we can set which one to be displayed using
-`initialImageIdIndex` of the display set. A display set without a `volumeId` shows
-as a stack.
+the `initialImageIdIndex` option of the mount. A display set mounted without a
+mode shows as a stack in its acquisition plane.
 :::
 
 ## Final code
@@ -111,8 +112,8 @@ as a stack.
 import {
   RenderingEngine,
   Enums,
-  utilities,
   init as coreInit,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import { init as dicomImageLoaderInit } from '@cornerstonejs/dicom-image-loader';
 import { createImageIdsAndCacheMetaData } from '../../../../utils/demo/helpers';
@@ -158,13 +159,14 @@ async function run() {
   const viewport = renderingEngine.getViewport(viewportId);
   const displaySetId = 'ctStack';
 
-  utilities.genericViewportDisplaySetMetadataProvider.add(displaySetId, {
-    kind: 'planar',
+  displaySetRegistry.add(displaySetId, {
     imageIds,
-    initialImageIdIndex: 60,
   });
 
-  await viewport.setDisplaySets({ displaySetId });
+  await viewport.setDisplaySets({
+    displaySetId,
+    options: { initialImageIdIndex: 60 },
+  });
 
   viewport.render();
 }

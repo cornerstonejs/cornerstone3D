@@ -47,6 +47,7 @@ import {
   ProgressiveRetrieveImages,
   eventTarget,
   imageLoadPoolManager,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   initDemo,
@@ -85,7 +86,7 @@ const { ViewportType, InterpolationType, Events, RequestType } = Enums;
 const volumeLoaderScheme = 'decimatedVolumeLoader'; // Loader id which defines which volume loader to use
 
 // Retrive configuration
-const config = {};
+const config: Types.IRetrieveConfiguration = {};
 
 // Function to generate a unique volume ID each time
 function generateVolumeId(): string {
@@ -275,9 +276,11 @@ content.append(instructions);
 async function run() {
   // Force consistent GPU rendering across different hardware
   await initDemo({
-    rendering: {
-      preferSizeOverAccuracy: false, // Use full precision for consistency
-      strictZSpacingForVolumeViewport: true, // Strict Z spacing calculation
+    core: {
+      rendering: {
+        preferSizeOverAccuracy: false,
+        strictZSpacingForVolumeViewport: true,
+      },
     },
   });
 
@@ -429,7 +432,7 @@ async function run() {
         if (
           vrtViewport &&
           volume.voxelManager &&
-          volume.voxelManager.scalarData
+          volume.voxelManager.getScalarDataLength()
         ) {
           console.log(
             '🔄 Resetting 3D viewport camera after volume load completion'
@@ -459,8 +462,7 @@ async function run() {
 
     // Set volumes for orthographic and 3D viewports (excluding stack viewport)
     const volumeViewportIds = viewportIds.filter((id) => id !== viewportId2);
-    utilities.genericViewportDisplaySetMetadataProvider.add(currentVolumeId, {
-      kind: 'planar',
+    displaySetRegistry.add(currentVolumeId, {
       imageIds: volume.imageIds,
       volumeId: currentVolumeId,
     });
@@ -471,28 +473,31 @@ async function run() {
       renderingEngine.getViewport<VolumeViewport3D>(viewportId4);
     await Promise.all([
       ...planarViewports.map((viewport) =>
-        viewport.setDisplaySets({ displaySetId: currentVolumeId })
+        viewport.setDisplaySets({
+          displaySetId: currentVolumeId,
+        })
       ),
       vrtViewport.setDisplaySets({ displaySetId: currentVolumeId }),
     ]);
     planarViewports.forEach((viewport) =>
-      viewport.setDisplaySetPresentation(currentVolumeId, ctPresentation())
+      viewport.setDisplaySetAppearance(currentVolumeId, ctPresentation())
     );
-    vrtViewport.setDisplaySetPresentation(currentVolumeId, ctPresentation());
+    vrtViewport.setDisplaySetAppearance(currentVolumeId, ctPresentation());
 
     // Set up the stack viewport separately with axial images
     const stackViewport =
       renderingEngine.getViewport<PlanarViewport>(viewportId2);
     const centerSliceIndex = Math.floor(imageIds.length / 2);
     const stackDisplaySetId = `${currentVolumeId}:stack`;
-    utilities.genericViewportDisplaySetMetadataProvider.add(stackDisplaySetId, {
-      kind: 'planar',
+    displaySetRegistry.add(stackDisplaySetId, {
       imageIds,
-      initialImageIdIndex: centerSliceIndex,
     });
-    await stackViewport.setDisplaySets({ displaySetId: stackDisplaySetId }); // Start at center slice
+    await stackViewport.setDisplaySets({
+      displaySetId: stackDisplaySetId,
+      options: { initialImageIdIndex: centerSliceIndex },
+    }); // Start at center slice
 
-    vrtViewport.setDisplaySetPresentation(currentVolumeId, {
+    vrtViewport.setDisplaySetAppearance(currentVolumeId, {
       preset: 'CT-Bone',
       interpolationType: Enums.InterpolationType.NEAREST,
       // Not seeing a difference between LINEAR and NEAREST.

@@ -99,7 +99,7 @@ describe('the check of a 3D texture allocation', () => {
       throws: false,
       created: true,
     });
-    mockConfig.rendering = { planar: { sliceFirst: true } };
+    mockConfig.rendering = { planar: { textureMode: 'auto' } };
   });
 
   it('records nothing for an allocation that works', () => {
@@ -145,22 +145,18 @@ describe('the check of a 3D texture allocation', () => {
     expect(mockRecordFailure).toHaveBeenCalledWith('ct');
   });
 
-  it('checks nothing and reads no GL error with slice first off', () => {
+  it('detects GPU failures even for an explicit 3d request', () => {
     const { texture, gl } = createTexture();
 
-    mockConfig.rendering = { planar: { sliceFirst: false } };
+    mockConfig.rendering = { planar: { textureMode: '3d' } };
     mockAllocation.error = OUT_OF_MEMORY;
     allocate(texture);
 
-    expect(gl.getError).not.toHaveBeenCalled();
-    expect(mockRecordFailure).not.toHaveBeenCalled();
-
-    mockAllocation.throws = true;
-
-    expect(() => allocate(texture)).toThrow('texStorage3D failed');
+    expect(gl.getError).toHaveBeenCalled();
+    expect(mockRecordFailure).toHaveBeenCalledWith('ct');
   });
 
-  it('checks the allocation when the configuration does not name slice first', () => {
+  it('checks the allocation when no texture preference is configured', () => {
     const { texture } = createTexture();
 
     mockConfig.rendering = {};

@@ -13,6 +13,7 @@ import type {
   RemoveIslandData,
 } from '../base/GrowCutBaseTool';
 import { calculateGrowCutSeeds } from '../../utilities/segmentation/growCut/runOneClickGrowCut';
+import { check } from '../../display/evaluation';
 import { ToolModes } from '../../enums';
 
 type RegionSegmentPlusToolData = GrowCutToolData & {
@@ -23,13 +24,14 @@ class RegionSegmentPlusTool extends GrowCutBaseTool {
   static toolName = 'RegionSegmentPlus';
   protected growCutData: RegionSegmentPlusToolData | null;
   private mouseTimer: number | null = null;
-  private allowedToProceed = false;
+  private hover?: Pick<GrowCutToolData, 'viewport' | 'current' | 'options'> & {
+    world: Types.Point3;
+  };
   constructor(
     toolProps: PublicToolProps = {},
     defaultToolProps: ToolProps = {
       supportedInteractionTypes: ['Mouse', 'Touch'],
       configuration: {
-        isPartialVolume: false,
         positiveSeedVariance: 0.4,
         negativeSeedVariance: 0.9,
         subVolumePaddingPercentage: 0.1,
@@ -53,6 +55,7 @@ class RegionSegmentPlusTool extends GrowCutBaseTool {
     const { currentPoints, element } = eventData;
     const { world: worldPoint } = currentPoints;
 
+    this.hover = undefined;
     element.style.cursor = 'default';
 
     // Reset timer on mouse move
@@ -62,110 +65,69 @@ class RegionSegmentPlusTool extends GrowCutBaseTool {
     }
 
     this.mouseTimer = window.setTimeout(() => {
-      this.onMouseStable(evt, worldPoint, element);
+      this.onMouseStable(worldPoint, element);
     }, this.configuration.mouseStabilityDelay || 500);
   }
 
-  async onMouseStable(
-    evt: EventTypes.MouseMoveEventType,
-    worldPoint: Types.Point3,
-    element: HTMLDivElement
-  ) {
-    await super.preMouseDownCallback(
-      evt as EventTypes.MouseDownActivateEventType
-    );
-
-    const refVolume = cache.getVolume(
-      this.growCutData.segmentation.referencedVolumeId
-    );
-    const seeds = calculateGrowCutSeeds(refVolume, worldPoint, {}) || {
-      positiveSeedIndices: new Set(),
-      negativeSeedIndices: new Set(),
-    };
-
-    const { positiveSeedIndices, negativeSeedIndices } = seeds;
-
-    // if the ratio of positive to negative is significant, this is not a good
-    // seed and we should not run grow cut. These are just heuristics numbers
-    // and can be adjusted.
-    let cursor;
+  private onMouseStable(worldPoint: Types.Point3, element: HTMLDivElement) {
+    const viewport = getEnabledElement(element)?.viewport;
+    if (!viewport || this.mode !== ToolModes.Active) return;
+    const segmentation = this.getLabelmapSegmentationData(viewport);
     if (
-      positiveSeedIndices.size / negativeSeedIndices.size > 20 ||
-      negativeSeedIndices.size < 30
+      !segmentation ||
+      !check(viewport, 'paint', {
+        segmentationId: segmentation.segmentationId,
+        segmentIndex: segmentation.segmentIndex,
+      }).allowed
+    )
+      return;
+    const source = csUtils.getViewportVolume(
+      viewport,
+      cache.getVolume(segmentation.referencedVolumeId)
+    );
+    const seeds = calculateGrowCutSeeds(source, worldPoint, {});
+    if (
+      !seeds ||
+      seeds.negativeSeedIndices.size < 30 ||
+      seeds.positiveSeedIndices.size > 20 * seeds.negativeSeedIndices.size
     ) {
-      cursor = 'not-allowed';
-      this.allowedToProceed = false;
-    } else {
-      cursor = 'copy';
-      this.allowedToProceed = true;
+      element.style.cursor = 'not-allowed';
+      return;
     }
-
-    // Get the enabled element first
-    const enabledElement = getEnabledElement(element);
-
-    if (element) {
-      element.style.cursor = cursor;
-
-      requestAnimationFrame(() => {
-        if (element.style.cursor !== cursor) {
-          element.style.cursor = cursor;
-        }
-      });
-    }
-
-    if (this.allowedToProceed) {
-      this.seeds = seeds;
-    }
-
-    // Ensure the viewport renders after cursor is updated
-    if (enabledElement && enabledElement.viewport) {
-      enabledElement.viewport.render();
-    }
+    this.hover = {
+      viewport,
+      world: [...worldPoint],
+      options: { seeds },
+      current: this.captureTarget(viewport, segmentation),
+    };
+    element.style.cursor = 'copy';
   }
 
   async preMouseDownCallback(
     evt: EventTypes.MouseDownActivateEventType
   ): Promise<boolean> {
-    // change cursor to loading
-    if (!this.allowedToProceed) {
+    const {
+      element,
+      currentPoints: { world },
+    } = evt.detail;
+    const hover = this.hover;
+    if (
+      !hover ||
+      hover.viewport !== getEnabledElement(element)?.viewport ||
+      !hover.current() ||
+      !csUtils.isEqual(hover.world, world)
+    )
       return false;
+    if (!(await super.preMouseDownCallback(evt))) return false;
+    element.style.cursor = 'wait';
+    try {
+      this.growCutData.worldPoint = world;
+      this.growCutData.options = hover.options;
+      await this.runGrowCut();
+      return true;
+    } finally {
+      if (element.style.cursor === 'wait') element.style.cursor = 'default';
     }
-
-    const eventData = evt.detail;
-    const { currentPoints, element } = eventData;
-    const enabledElement = getEnabledElement(element);
-    if (enabledElement) {
-      element.style.cursor = 'wait';
-
-      requestAnimationFrame(() => {
-        if (element.style.cursor !== 'wait') {
-          element.style.cursor = 'wait';
-        }
-      });
-    }
-
-    const { world: worldPoint } = currentPoints;
-
-    await super.preMouseDownCallback(evt);
-
-    this.growCutData = csUtils.deepMerge(this.growCutData, {
-      worldPoint,
-      islandRemoval: {
-        worldIslandPoints: [worldPoint],
-      },
-    });
-
-    this.growCutData.worldPoint = worldPoint;
-    this.growCutData.islandRemoval = {
-      worldIslandPoints: [worldPoint],
-    };
-    await this.runGrowCut();
-
-    if (element) {
-      element.style.cursor = 'default';
-    }
-
-    return true;
   }
 
   protected getRemoveIslandData(
@@ -189,7 +151,6 @@ class RegionSegmentPlusTool extends GrowCutBaseTool {
     const mergedOptions = {
       ...options,
       subVolumePaddingPercentage,
-      seeds: this.seeds,
     };
 
     return growCut.runOneClickGrowCut({

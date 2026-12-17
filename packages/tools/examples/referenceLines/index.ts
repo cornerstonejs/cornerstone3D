@@ -2,8 +2,8 @@ import type { PlanarViewport, Types } from '@cornerstonejs/core';
 import {
   RenderingEngine,
   Enums,
-  utilities,
   volumeLoader,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   initDemo,
@@ -45,13 +45,8 @@ const displaySetIds = {
 
 // ======== Set up page ======== //
 setTitleAndDescription(
-  'Reference Lines',
-  'Here we demonstrate the usage of reference lines tool. \
-   Below, you will see 5 viewports, representing a prostate MRI scan. \
-   The viewports contain Stack Viewports in purple backGround, and a volume \
-   viewport in red background. By default the first viewport (sagittal) is \
-    selected. You can use the dropdown to select the other viewports. \
-    '
+  'Reference lines',
+  'Choose a reference plane from the five prostate MRI views. The other views show where it intersects their images. The sagittal view is selected initially.'
 );
 
 const size = '512px';
@@ -332,32 +327,21 @@ async function run() {
   // Set the volume to load
   volume.load();
 
-  const { genericViewportDisplaySetMetadataProvider } = utilities;
-
-  genericViewportDisplaySetMetadataProvider.add(displaySetIds.volume, {
-    kind: 'planar',
+  displaySetRegistry.add(displaySetIds.volume, {
     imageIds: t2_tse_tra_vol,
     volumeId,
   });
-  genericViewportDisplaySetMetadataProvider.add(displaySetIds.sagittal, {
-    kind: 'planar',
+  displaySetRegistry.add(displaySetIds.sagittal, {
     imageIds: t2_tse_sag,
-    initialImageIdIndex: Math.floor(t2_tse_sag.length / 2),
   });
-  genericViewportDisplaySetMetadataProvider.add(displaySetIds.transverse, {
-    kind: 'planar',
+  displaySetRegistry.add(displaySetIds.transverse, {
     imageIds: t2_tse_tra,
-    initialImageIdIndex: Math.floor(t2_tse_tra.length / 2),
   });
-  genericViewportDisplaySetMetadataProvider.add(displaySetIds.coronal, {
-    kind: 'planar',
+  displaySetRegistry.add(displaySetIds.coronal, {
     imageIds: t2_tse_cor,
-    initialImageIdIndex: Math.floor(t2_tse_cor.length / 2),
   });
-  genericViewportDisplaySetMetadataProvider.add(displaySetIds.adc, {
-    kind: 'planar',
+  displaySetRegistry.add(displaySetIds.adc, {
     imageIds: adc,
-    initialImageIdIndex: Math.floor(adc.length / 2),
   });
 
   const volumeViewport = renderingEngine.getViewport<PlanarViewport>(
@@ -381,11 +365,25 @@ async function run() {
   );
 
   await Promise.all([
-    volumeViewport.setDisplaySets({ displaySetId: displaySetIds.volume }),
-    stackViewport.setDisplaySets({ displaySetId: displaySetIds.sagittal }),
-    stackViewport2.setDisplaySets({ displaySetId: displaySetIds.transverse }),
-    stackViewport3.setDisplaySets({ displaySetId: displaySetIds.coronal }),
-    stackViewport4.setDisplaySets({ displaySetId: displaySetIds.adc }),
+    volumeViewport.setDisplaySets({
+      displaySetId: displaySetIds.volume,
+    }),
+    stackViewport.setDisplaySets({
+      displaySetId: displaySetIds.sagittal,
+      options: { initialImageIdIndex: Math.floor(t2_tse_sag.length / 2) },
+    }),
+    stackViewport2.setDisplaySets({
+      displaySetId: displaySetIds.transverse,
+      options: { initialImageIdIndex: Math.floor(t2_tse_tra.length / 2) },
+    }),
+    stackViewport3.setDisplaySets({
+      displaySetId: displaySetIds.coronal,
+      options: { initialImageIdIndex: Math.floor(t2_tse_cor.length / 2) },
+    }),
+    stackViewport4.setDisplaySets({
+      displaySetId: displaySetIds.adc,
+      options: { initialImageIdIndex: Math.floor(adc.length / 2) },
+    }),
   ]);
 
   // Render the image

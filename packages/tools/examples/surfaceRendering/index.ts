@@ -7,7 +7,7 @@ import {
   RenderingEngine,
   Enums,
   volumeLoader,
-  utilities,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   initDemo,
@@ -48,8 +48,8 @@ const axialDisplaySetId = 'surfaceRendering:ct:axial';
 
 // ======== Set up page ======== //
 setTitleAndDescription(
-  'Surface Segmentation Representation for Volume Viewports',
-  'This example first downloads the surface data. In this demonstration, we will show you how to render surfaces. On the left side there is an axial viewport, and on the right side a 3D viewport that shows the surfaces. On the axial viewport, the SegmentationIntersectionTool draws the lines where the surfaces cut the slice on display, and the lines follow when you scroll. The lines of a slice are calculated on its first visit and kept for the next ones.'
+  'Surface segmentation',
+  'Compare an axial slice with a 3D surface rendering.'
 );
 
 const size = '512px';
@@ -218,12 +218,11 @@ async function run() {
   volume.load();
 
   // Set volumes on the viewports
-  utilities.genericViewportDisplaySetMetadataProvider.add(displaySetId, {
+  displaySetRegistry.add(displaySetId, {
     imageIds,
     volumeId,
   });
-  utilities.genericViewportDisplaySetMetadataProvider.add(axialDisplaySetId, {
-    kind: 'planar',
+  displaySetRegistry.add(axialDisplaySetId, {
     imageIds,
     volumeId,
   });
@@ -231,12 +230,14 @@ async function run() {
   const axialViewport: PlanarViewport =
     renderingEngine.getViewport(viewportId1);
 
-  await axialViewport.setDisplaySets({ displaySetId: axialDisplaySetId });
+  await axialViewport.setDisplaySets({
+    displaySetId: axialDisplaySetId,
+  });
 
   const viewport3d: VolumeViewport3D = renderingEngine.getViewport(viewportId2);
 
   await viewport3d.setDisplaySets({ displaySetId });
-  viewport3d.setDisplaySetPresentation(displaySetId, {
+  viewport3d.setDisplaySetAppearance(displaySetId, {
     preset: 'CT-Chest-Contrast-Enhanced',
   });
 
@@ -246,11 +247,9 @@ async function run() {
 
   viewport3d.render();
 
-  await segmentation.addSurfaceRepresentationToViewport(viewportId2, [
-    {
-      segmentationId,
-    },
-  ]);
+  cornerstoneTools.context
+    .forViewport(renderingEngine.getViewport(viewportId2))
+    .configure({ defaultRepresentation: 'Surface' });
 
   toolGroup.setToolEnabled(SegmentationIntersectionTool.toolName);
 

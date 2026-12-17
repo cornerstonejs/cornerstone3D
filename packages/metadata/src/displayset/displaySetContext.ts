@@ -12,14 +12,13 @@
  * @module displayset/displaySetContext
  */
 
-import { asArray, logging } from '@cornerstonejs/utils';
+import { asArray, getPrivateTagValue, logging } from '@cornerstonejs/utils';
 import {
   at,
   collectReads,
   didYouMean,
   compileExpressionAt,
   FORBIDDEN_PROPERTIES,
-  hasNoValue,
   hasOwn,
   invalidAt,
   isUnsafeKey,
@@ -28,6 +27,7 @@ import {
   parseTemplate,
   readOwn,
   RuleCompileError,
+  templateText,
 } from '../safeFunctions';
 import type {
   CompiledExpression,
@@ -92,7 +92,7 @@ export type ContextEntry =
   | null
   | readonly unknown[]
   | string
-  | { attribute: string; vr?: string; vm?: string }
+  | { attribute: string; creator?: string; vr?: string; vm?: string }
   | { template: string }
   | ContextGroupEntry
   | InstanceContextFunction;
@@ -197,6 +197,7 @@ const RESERVED_LITERALS = new Set([
   'defined',
 ]);
 const HEX_TAG = /^[0-9A-Fa-f]{8}$/;
+const PRIVATE_HEX_TAG = /^[0-9A-Fa-f]{3}[13579BDFbdf][0-9A-Fa-f]{4}$/;
 
 /** True when the name is a keyword of the DICOM dictionary of dcmjs. */
 export function isTagKeyword(name: string): boolean {
@@ -254,6 +255,8 @@ type Definition = {
   reads: ExpressionRead[];
   value?: unknown;
   attribute?: string;
+  /** The private creator of a declaration of a private tag. */
+  creator?: string;
   /** The VR and the VM of a declaration, recorded for a later JSON Schema. */
   vr?: string;
   vm?: string;
@@ -1403,8 +1406,16 @@ export class ContextProgram {
         break;
       }
       case 'declaration': {
-        const { attribute } = definition;
-        bound.compute = (_runtime, instance) => readOwn(instance, attribute);
+        const { attribute, creator } = definition;
+        bound.compute = creator
+          ? (_runtime, instance) =>
+              getPrivateTagValue(
+                instance,
+                attribute.slice(0, 4),
+                creator,
+                attribute.slice(6, 8)
+              )
+          : (_runtime, instance) => readOwn(instance, attribute);
         break;
       }
       case 'code': {
@@ -1455,12 +1466,7 @@ export class ContextProgram {
               }
         );
         bound.compute = (runtime, instance) =>
-          parts
-            .map((part) => {
-              const value = part(runtime, instance);
-              return hasNoValue(value) ? '' : String(value);
-            })
-            .join('');
+          templateText(parts.map((part) => part(runtime, instance)));
         break;
       }
       case 'group': {
@@ -1561,12 +1567,23 @@ export class ContextProgram {
           `the attribute '${attribute}' is on the deny list of the host, so no rule can read it`
         );
       }
+      if (
+        fields.creator !== undefined &&
+        !(fields.creator && PRIVATE_HEX_TAG.test(attribute))
+      ) {
+        return invalidAt(
+          at(site, 'creator'),
+          'expected a non-empty creator, with an attribute that is an 8-digit private (odd group) hex tag',
+          fields.creator
+        );
+      }
 
       return {
         ...base,
         kind: 'declaration',
         reads: [],
         attribute: fields.attribute as string,
+        creator: fields.creator as string | undefined,
         vr: fields.vr as string | undefined,
         vm: fields.vm as string | undefined,
       };

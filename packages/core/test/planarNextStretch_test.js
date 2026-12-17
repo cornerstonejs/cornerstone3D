@@ -55,12 +55,13 @@ async function showStack(viewport, renderBackend) {
     })
   );
 
-  utilities.genericViewportDisplaySetMetadataProvider.add(displaySetId, {
+  cornerstone3D.displaySetRegistry.add(displaySetId, {
     imageIds,
-    kind: 'planar',
-    initialImageIdIndex: 0,
   });
-  await viewport.setDisplaySets({ displaySetId, options: { renderBackend } });
+  await viewport.setDisplaySets({
+    displaySetId,
+    options: { renderBackend, initialImageIdIndex: 0 },
+  });
   await renderAndWait(viewport);
 }
 
@@ -86,13 +87,16 @@ async function showVolume(viewport, renderBackend) {
     await volumeLoader.createAndCacheVolume(volumeId, { imageIds: [] });
   }
 
-  utilities.genericViewportDisplaySetMetadataProvider.add(displaySetId, {
+  cornerstone3D.displaySetRegistry.add(displaySetId, {
     imageIds: cache.getVolume(volumeId).imageIds,
     volumeId,
   });
   await viewport.setDisplaySets({
     displaySetId,
-    options: { orientation: OrientationAxis.AXIAL, renderBackend },
+    options: {
+      orientation: OrientationAxis.AXIAL,
+      renderBackend,
+    },
   });
   await renderAndWait(viewport);
 }
@@ -136,7 +140,7 @@ function getDrawnBox(viewport) {
 
 /** The scale pair of the view, read through the projection. */
 function getScale(viewport) {
-  return viewportProjection.getPresentation(viewport, {
+  return viewportProjection.getFraming(viewport, {
     selector: { scale: true },
   }).scale;
 }
@@ -233,7 +237,7 @@ describe('The stretch of a direct next planar viewport -- ', () => {
 
   afterEach(function () {
     testUtils.cleanupTestEnvironment({ renderingEngineId });
-    utilities.genericViewportDisplaySetMetadataProvider.clear?.();
+    cornerstone3D.displaySetRegistry.clear?.();
   });
 
   ['stack', 'volume'].forEach((mode) => {

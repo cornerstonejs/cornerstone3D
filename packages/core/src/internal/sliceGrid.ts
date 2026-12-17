@@ -1,0 +1,105 @@
+import { vec3 } from 'gl-matrix';
+import * as metaData from '../metaData';
+import { MetadataModules } from '../enums';
+
+/**
+ * How far the gap between two neighbouring slices may be from the slice
+ * spacing of the volume, as a fraction of that spacing, for the images to
+ * count as a regular grid. It is the tolerance by which
+ * `isReconstructableInstances` of `@cornerstonejs/metadata` and OHIF take a
+ * series as reconstructable.
+ */
+const SLICE_SPACING_TOLERANCE = 0.2;
+
+/** @internal Allow position rounding in the image plane. Bound the error
+ * in both millimetres and pixels, independently of the number of slices. */
+export function inPlaneTolerance(pixelSpacing: ArrayLike<number>): number {
+  return 0.05 * Math.min(1, pixelSpacing?.[0] || 1, pixelSpacing?.[1] || 1);
+}
+
+/** @internal Explicit planar mounts have historically allowed uneven
+ * slice gaps. Distinguish those from a displacement within the plane. */
+export function sliceGridStatus(
+  imageIds: string[]
+): 'regular' | 'uneven' | 'displaced' | 'unknown' {
+  if (imageIds.length === 1) return 'regular';
+  const { imageOrientationPatient, pixelSpacing } =
+    metaData.get(MetadataModules.IMAGE_PLANE, imageIds[0]) ?? {};
+
+  // Local images can carry the full 3x3 direction. The first two columns
+  // specify the acquired plane in both forms.
+  if (
+    imageOrientationPatient?.length !== 6 &&
+    imageOrientationPatient?.length !== 9
+  ) {
+    return 'unknown';
+  }
+
+  const row = imageOrientationPatient.slice(0, 3);
+  const column = imageOrientationPatient.slice(3, 6);
+  const scanAxis = vec3.cross(vec3.create(), row, column);
+  const positions: { depth: number; x: number; y: number }[] = [];
+
+  for (const imageId of imageIds) {
+    const position = metaData.get(
+      MetadataModules.IMAGE_PLANE,
+      imageId
+    )?.imagePositionPatient;
+
+    if (
+      !position ||
+      position.length !== 3 ||
+      !position.every(Number.isFinite)
+    ) {
+      return 'unknown';
+    }
+
+    positions.push({
+      depth: vec3.dot(scanAxis, position),
+      x: vec3.dot(row, position),
+      y: vec3.dot(column, position),
+    });
+  }
+
+  positions.sort((a, b) => a.depth - b.depth);
+  const steps = positions.length - 1;
+  const first = positions[0];
+  const last = positions[steps];
+  const spacing = (last.depth - first.depth) / steps;
+
+  if (!(spacing > 0)) return 'uneven';
+
+  // Test each origin against the same affine the loader builds from the
+  // endpoints. A sideways jump and return is invisible to a gap check.
+  // TODO: Support per-slice geometry correction like 3D Slicer's acquisition
+  // transform. Until then, decline reconstruction when one affine cannot
+  // represent the recorded slice positions within the in-plane tolerance.
+  const dx = (last.x - first.x) / steps;
+  const dy = (last.y - first.y) / steps;
+  const tolerance = inPlaneTolerance(pixelSpacing);
+  let even = true;
+  for (let index = 1; index <= steps; index++) {
+    const { depth, x, y } = positions[index];
+    const gap = depth - positions[index - 1].depth;
+
+    if (Math.abs(gap - spacing) > spacing * SLICE_SPACING_TOLERANCE) {
+      even = false;
+    }
+    if (
+      Math.hypot(x - first.x - index * dx, y - first.y - index * dy) > tolerance
+    ) {
+      // A missing slice also changes the lateral distance traveled along
+      // a tilted acquisition. Test the actual depth before classifying it
+      // as a sideways jump. The index-based affine is still unsuitable.
+      const step = (depth - first.depth) / spacing;
+      if (
+        Math.hypot(x - first.x - step * dx, y - first.y - step * dy) > tolerance
+      ) {
+        return 'displaced';
+      }
+      even = false;
+    }
+  }
+
+  return even ? 'regular' : 'uneven';
+}

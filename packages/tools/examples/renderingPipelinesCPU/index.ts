@@ -7,7 +7,7 @@ import {
   cache,
   resetInitialization,
   getRenderingEngines,
-  utilities,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   initDemo,
@@ -37,8 +37,8 @@ const displaySetId = 'renderingPipelinesCPU:ct';
 
 // ======== Set up page ======== //
 setTitleAndDescription(
-  'Basic Stack Manipulation with CPU/GPU Toggle',
-  'Stack viewport with option to switch between CPU and GPU rendering'
+  'Compare Canvas and WebGL',
+  'Switch rendering backends while viewing the same series.'
 );
 
 const content = document.getElementById('content');
@@ -136,13 +136,14 @@ async function run() {
 
   const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
 
-  utilities.genericViewportDisplaySetMetadataProvider.add(displaySetId, {
-    kind: 'planar',
+  displaySetRegistry.add(displaySetId, {
     imageIds,
-    initialImageIdIndex: 0,
   });
 
-  await viewport.setDisplaySets({ displaySetId });
+  await viewport.setDisplaySets({
+    displaySetId,
+    options: { initialImageIdIndex: 0 },
+  });
 
   viewport.render();
 }

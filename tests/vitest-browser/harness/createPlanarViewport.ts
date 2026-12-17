@@ -1,4 +1,4 @@
-// Shared GenericViewport (PLANAR) test-harness setup, generalizing the
+// Shared BaseViewport (PLANAR) test-harness setup, generalizing the
 // setup flow proven in tests/vitest-browser/genericStackApi.browser.test.ts
 // to all four planar render modes.
 
@@ -16,6 +16,7 @@ import {
   utilities,
   volumeLoader,
   type PlanarViewport,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   registerFakeImageStack,
@@ -24,22 +25,27 @@ import {
 
 const { Events, OrientationAxis, RenderBackends, ViewportType } = Enums;
 
-// vtkSampledSlice is the default path of a plain volume slice: slice first
-// is on, the CPU cuts the slice and the GPU draws it. vtkVolumeSlice turns
-// slice first off for its display set, so the slice comes from the volume
-// texture. vtkVolumeSliceFrames is vtkVolumeSlice with final downsampling on
+// vtkCpuSlice lets the CPU sample the plane and WebGL draw its 2D texture.
+// vtkGpuVolumeSlice requests a 3D texture for the same display set.
+// vtkGpuVolumeSliceFrames adds final downsampling
 // and the `low` preset, so the reduced volume draws the acquired frames in
 // the acquisition plane. It needs a stack larger than the edge of `low` (256).
-export type PlanarRenderMode =
-  | 'vtkImage'
-  | 'vtkSampledSlice'
-  | 'vtkVolumeSlice'
-  | 'vtkVolumeSliceFrames'
-  | 'cpuImage'
-  | 'cpuVolume';
+export type HarnessRenderMode =
+  | 'vtkFrame'
+  | 'vtkCpuSlice'
+  | 'vtkGpuVolumeSlice'
+  | 'vtkGpuVolumeSliceFrames'
+  | 'canvasFrame'
+  | 'canvasCpuSlice';
 
 export interface CreatePlanarViewportOptions {
-  renderMode?: PlanarRenderMode;
+  renderMode?: HarnessRenderMode;
+  /**
+   * The orientation of the viewport options and of the mount. A planar mount
+   * has no mode: the orientation chooses. Without one, a frame render mode
+   * takes ACQUISITION, which draws the images of the stack, and a
+   * volume-backed render mode takes AXIAL, which draws a cut of their volume.
+   */
   orientation?: Enums.OrientationAxis;
   width?: number;
   height?: number;
@@ -47,6 +53,8 @@ export interface CreatePlanarViewportOptions {
   viewportId?: string;
   renderingEngineId?: string;
   displaySetId?: string;
+  /** The background colour of the viewport, RGB from 0 to 1. Default black. */
+  background?: [number, number, number];
   /**
    * When true, enable the element but do not register/set display sets. For
    * lifecycle tests that need an enabled-but-empty viewport.
@@ -65,12 +73,12 @@ export interface PlanarViewportContext {
   cleanup(): void;
 }
 
-// Volume-backed render modes (vtkVolumeSlice, cpuVolume) build an IImageVolume
+// Volume-backed render modes (vtkGpuVolumeSlice, canvasCpuSlice) build an IImageVolume
 // from the stack's imageIds. The built-in cornerstoneStreamingImageVolumeLoader
 // already does exactly what is needed here (load each imageId through the
 // registered image loader and derive volume props from per-image metadata),
 // so it is reused under a dedicated scheme rather than duplicated.
-const FAKE_VOLUME_LOADER_SCHEME = 'vitestFakePlanarVolume';
+export const FAKE_VOLUME_LOADER_SCHEME = 'vitestFakePlanarVolume';
 let fakeVolumeLoaderRegistered = false;
 
 function ensureFakeVolumeLoaderRegistered(): void {
@@ -117,8 +125,7 @@ export function renderAndWait(
 export async function createPlanarViewport(
   opts: CreatePlanarViewportOptions = {}
 ): Promise<PlanarViewportContext> {
-  const renderMode = opts.renderMode ?? 'vtkImage';
-  const orientation = opts.orientation ?? OrientationAxis.AXIAL;
+  const renderMode = opts.renderMode ?? 'vtkFrame';
   const width = opts.width ?? 400;
   const height = opts.height ?? 400;
   const viewportId = opts.viewportId ?? nextId('vitest-planar-viewport');
@@ -129,14 +136,17 @@ export async function createPlanarViewport(
 
   init();
 
-  const drawsAcquiredFrames = renderMode === 'vtkVolumeSliceFrames';
+  const drawsAcquiredFrames = renderMode === 'vtkGpuVolumeSliceFrames';
   const drawsVolumeTexture =
-    renderMode === 'vtkVolumeSlice' || drawsAcquiredFrames;
+    renderMode === 'vtkGpuVolumeSlice' || drawsAcquiredFrames;
   const isVolumeBacked =
-    renderMode === 'vtkSampledSlice' ||
-    renderMode === 'cpuVolume' ||
+    renderMode === 'vtkCpuSlice' ||
+    renderMode === 'canvasCpuSlice' ||
     drawsVolumeTexture;
-  const isCpu = renderMode === 'cpuImage' || renderMode === 'cpuVolume';
+  const isCpu = renderMode === 'canvasFrame' || renderMode === 'canvasCpuSlice';
+  const orientation =
+    opts.orientation ??
+    (isVolumeBacked ? OrientationAxis.AXIAL : OrientationAxis.ACQUISITION);
 
   if (isVolumeBacked) {
     ensureFakeVolumeLoaderRegistered();
@@ -163,6 +173,7 @@ export async function createPlanarViewport(
     element,
     defaultOptions: {
       orientation,
+      ...(opts.background ? { background: opts.background } : {}),
     },
   });
 
@@ -180,7 +191,7 @@ export async function createPlanarViewport(
     cache.purgeCache();
     fakeStack.unregister();
     csImageLoader.unregisterAllImageLoaders();
-    utilities.genericViewportDisplaySetMetadataProvider.clear?.();
+    displaySetRegistry.clear?.();
 
     if (element.parentNode) {
       element.parentNode.removeChild(element);
@@ -204,10 +215,8 @@ export async function createPlanarViewport(
     };
   }
 
-  utilities.genericViewportDisplaySetMetadataProvider.add(displaySetId, {
+  displaySetRegistry.add(displaySetId, {
     imageIds,
-    kind: 'planar',
-    initialImageIdIndex: 0,
     ...(isVolumeBacked
       ? { volumeId: `${FAKE_VOLUME_LOADER_SCHEME}:${displaySetId}` }
       : {}),
@@ -217,13 +226,18 @@ export async function createPlanarViewport(
     await viewport.setDisplaySets({
       displaySetId,
       options: {
+        initialImageIdIndex: 0,
         orientation,
         renderBackend: isCpu ? RenderBackends.CPU : RenderBackends.GPU,
         ...(isVolumeBacked && !isCpu
-          ? { sliceFirst: !drawsVolumeTexture }
+          ? { textureMode: drawsVolumeTexture ? '3d' : 'auto' }
           : {}),
       },
     });
+
+    if (isVolumeBacked) {
+      await viewport.ensureVolume();
+    }
   } catch (error) {
     cleanup();
     throw error;

@@ -3,15 +3,18 @@ import vtkImageData from '@kitware/vtk.js/Common/DataModel/ImageData';
 import { SlabTypes } from '@kitware/vtk.js/Rendering/Core/ImageResliceMapper/Constants';
 import { BlendModes, InterpolationType } from '../src/enums';
 import sampleVolumeSlice, {
+  getValueRange,
   getSlabSampleOffsets,
   getVolumeSliceArrayType,
+  getVolumeSliceSampleCount,
+  sampleVolumeSliceByLayers,
 } from '../src/utilities/sampleVolumeSlice';
 import * as sampleVolumeGridModule from '../src/utilities/sampleVolumeGrid';
 import sampleVolumeGrid, {
   isIndexInsideVolume,
 } from '../src/utilities/sampleVolumeGrid';
 import { getVolumeSliceGeometry } from '../src/utilities/volumeSliceGeometry';
-import { mapBlendModeToSlabType } from '../src/RenderingEngine/GenericViewport/Planar/planarVolumeSliceBlendMode';
+import { mapBlendModeToSlabType } from '../src/RenderingEngine/Viewports/Planar/planarVolumeSliceBlendMode';
 import VoxelManager from '../src/utilities/VoxelManager';
 
 const dimensions = [6, 5, 20];
@@ -100,34 +103,22 @@ function pixelVoxels(volume, geometry) {
   return voxels;
 }
 
-/**
- * The positions of the slab samples of the vtk.js image reslice mapper for a
- * pixel whose samples all lie in the volume, written as the shader loop of
- * vtk.js 36 (getSlabSampleLoopLines), without trapezoid integration.
- */
-function vtkSlabOffsets(thickness, smallestSpacing) {
-  const scaling = smallestSpacing * 0.5;
+/** Independent construction of a symmetric physical interval. */
+function referenceOffsets(thickness, step) {
   const offsets = [0];
-  let numSlices = 1;
-  let step = scaling;
-  let distTraveled = scaling;
-
-  while (distTraveled < thickness * 0.5) {
-    distTraveled += scaling;
-
-    const fnumSlices = numSlices;
-
-    if (distTraveled > thickness * 0.5) {
-      step = (thickness * 0.5) / fnumSlices;
-    }
-
-    offsets.push(-fnumSlices * step);
-    numSlices += 1;
-    offsets.push(fnumSlices * step);
-    numSlices += 1;
-  }
-
+  const half = thickness / 2;
+  for (let n = 1; n * step < half - 1e-5 * step; ++n)
+    offsets.push(-n * step, n * step);
+  offsets.push(-half, half);
   return offsets;
+}
+
+function rayOffsets(volume, thickness, normalStep) {
+  if (thickness <= Math.min(...volume.spacing)) return [0];
+  const rate = Math.max(...normalStep.map(Math.abs));
+  const oblique =
+    normalStep.filter((x) => Math.abs(x) > 1e-5 * rate).length > 1;
+  return referenceOffsets(thickness, 1 / rate / (oblique ? 8 : 1));
 }
 
 /**
@@ -321,6 +312,10 @@ function referenceGrid(volume, geometry) {
   );
   const rowStep = snapToWholeIndex(indexStep(yDirection, geometry.spacing[1]));
   const normalStep = indexStep(zDirection, 1);
+  // Use the declared physical spacing on exact principal axes so rounding
+  // of an inverse matrix does not decide a half-integer intensity tie.
+  const axial = zDirection.findIndex((x) => Math.abs(x) === 1);
+  if (axial >= 0) normalStep[axial] = zDirection[axial] / volume.spacing[axial];
   const columnAxis = getStepAxis(columnStep);
   const rowAxis = getStepAxis(rowStep);
 
@@ -354,7 +349,7 @@ function sampleSlabReference(volume, geometry, options) {
   const pixelData = new ArrayType(pixelCount);
   const round = ArrayType !== Float32Array && ArrayType !== Float64Array;
   const slabType = mapBlendModeToSlabType(slab.blendMode);
-  const offsets = getSlabSampleOffsets(volume, slab.thickness);
+  const offsets = rayOffsets(volume, slab.thickness, normalStep);
   const combined = new Float64Array(pixelCount);
   const counts = new Uint32Array(pixelCount);
   const planeValues = new Float64Array(pixelCount);
@@ -448,22 +443,7 @@ function sampleSlabReference(volume, geometry, options) {
   return { pixelData: Array.from(pixelData), min, max };
 }
 
-/**
- * The slab of the vtk.js image reslice mapper, run pixel by pixel as its
- * shader loop does (vtk.js 36, getSlabSampleLoopLines, without trapezoid
- * integration): a counter of samples that starts at 1, a distance that grows
- * by half the smallest voxel spacing per turn, a pair of positions per turn
- * at the counter of the start of the turn times that step, negative side
- * first, and the last pair at half the thickness. Only a position inside the
- * volume (voxel index from -0.5 to the size minus 0.5 on every axis, the
- * texture coordinates 0 to 1) is sampled and counted. The loop stops when a
- * position outside has been seen on both sides before the last pair.
- *
- * Each sample is read with sampleVolumeGrid at the point of the pixel in the
- * layer, so only the loop is under test. A NaN voxel is left out of the
- * combination, as sampleVolumeSlice does, but counts as a sample inside for
- * the positions. An integer volume is rounded.
- */
+/** Verify per-pixel clipping separately from the optimized row and layer passes. */
 function sampleSlabShaderReference(volume, geometry, options) {
   const { interpolationType, outsideValue, slab } = options;
   const { startIndex, columnStep, rowStep, normalStep, snapToWholeIndex } =
@@ -473,8 +453,7 @@ function sampleSlabShaderReference(volume, geometry, options) {
   const round = ArrayType !== Float32Array && ArrayType !== Float64Array;
   const slabType = mapBlendModeToSlabType(slab.blendMode);
   const pixelData = new ArrayType(width * height);
-  const scaling = Math.min(...volume.spacing) * 0.5;
-  const halfThickness = slab.thickness * 0.5;
+  const positions = rayOffsets(volume, slab.thickness, normalStep);
   const isInside = (index) =>
     index.every(
       (value, axis) =>
@@ -519,38 +498,9 @@ function sampleSlabShaderReference(volume, geometry, options) {
       }
 
       const values = [centre.value];
-      let numSlices = 1;
-      let distTraveled = scaling;
-      let negExited = false;
-      let posExited = false;
-
-      while (distTraveled < halfThickness) {
-        distTraveled += scaling;
-
-        const fnumSlices = numSlices;
-        const atSlabBoundary = distTraveled > halfThickness;
-        const distance = atSlabBoundary ? halfThickness : fnumSlices * scaling;
-        const negative = sampleAt(-distance, column, row);
-
-        if (isInside(negative.index)) {
-          values.push(negative.value);
-          numSlices += 1;
-        } else if (!atSlabBoundary) {
-          negExited = true;
-        }
-
-        const positive = sampleAt(distance, column, row);
-
-        if (isInside(positive.index)) {
-          values.push(positive.value);
-          numSlices += 1;
-        } else if (!atSlabBoundary) {
-          posExited = true;
-        }
-
-        if (negExited && posExited) {
-          break;
-        }
+      for (const offset of positions.slice(1)) {
+        const sample = sampleAt(offset, column, row);
+        if (isInside(sample.index)) values.push(sample.value);
       }
 
       const samples = values.filter((value) => value === value);
@@ -602,7 +552,7 @@ function sampleSlabShaderReference(volume, geometry, options) {
 function isStraightSlabInside(volume, geometry, thickness) {
   const { startIndex, normalStep } = referenceGrid(volume, geometry);
 
-  return getSlabSampleOffsets(volume, thickness).every((offset) =>
+  return rayOffsets(volume, thickness, normalStep).every((offset) =>
     [0, 1, 2].every((axis) => {
       const value = startIndex[axis] + offset * normalStep[axis];
 
@@ -874,16 +824,16 @@ describe('sampleVolumeSlice', () => {
   });
 
   it.each([
-    [6, 11],
-    [5.4, 11],
-    [4.6, 9],
+    [6, 7],
+    [5.4, 7],
+    [4.6, 7],
   ])(
-    'takes the slab samples of a %p mm slab where the vtk.js reslice mapper takes them',
+    'samples a %p mm slab from its centre through both endpoints',
     (thickness, sampleCount) => {
       const volume = makeVolume();
       const k = 10;
       const geometry = axialGeometry(volume, k);
-      const offsets = vtkSlabOffsets(thickness, 1);
+      const offsets = referenceOffsets(thickness, 1);
       const voxels = pixelVoxels(volume, geometry);
       const samplesOf = ([i, j]) =>
         offsets.map((offset) =>
@@ -917,7 +867,7 @@ describe('sampleVolumeSlice', () => {
     }
   );
 
-  it('moves the slab samples of a straight cut near a face closer together, as the reslice shader does', () => {
+  it('clips a straight slab near a volume face without shifting its other samples', () => {
     const volume = makeVolume(Float32Array);
     const k = 1;
     const geometry = axialGeometry(volume, k);
@@ -926,7 +876,7 @@ describe('sampleVolumeSlice', () => {
       geometry,
       slab: { thickness: 6, blendMode: BlendModes.AVERAGE_INTENSITY_BLEND },
     });
-    const sampleIndices = [1, 0.5, 1.5, -0.5, 2.5, 3.5, 4, 4.5];
+    const sampleIndices = [1, 0, 2, 3, 4];
     const expected = pixelVoxels(volume, geometry).map(([i, j]) => {
       const samples = sampleIndices.map(
         (index) =>
@@ -968,15 +918,15 @@ describe('sampleVolumeSlice', () => {
           offset <= 0 ? 0 : 100 * Math.max(0, 1 - Math.abs(offset - 2))
         )
         .reduce((a, b) => Math.max(a, b))
-    ).toBe(50);
+    ).toBe(100);
     expect(sample(BlendModes.MAXIMUM_INTENSITY_BLEND)).toEqual([
       100, 100, 100, 100,
     ]);
     expect(sample(BlendModes.AVERAGE_INTENSITY_BLEND)).toEqual([
-      29, 29, 29, 29,
+      25, 25, 25, 25,
     ]);
     expect(sample(BlendModes.AVERAGE_INTENSITY_BLEND, true)).toEqual(
-      new Array(4).fill(Math.fround(200 / 7))
+      new Array(4).fill(100 / 4)
     );
   });
 
@@ -1066,7 +1016,7 @@ describe('sampleVolumeSlice', () => {
       ...axialGeometry(volume, k),
       width: columns + 1,
     };
-    const offsets = vtkSlabOffsets(thickness, 1);
+    const offsets = referenceOffsets(thickness, 1);
     const valueAt = (i, j, voxelK) =>
       i === nanVoxel[0] && j === nanVoxel[1] && voxelK === nanVoxel[2]
         ? NaN
@@ -1351,7 +1301,7 @@ describe('sampleVolumeSlice', () => {
     it('keeps the fraction of an average slab and of an oblique sample', () => {
       const volume = makeVolume(Int16Array);
       const geometry = axialGeometry(volume, 10);
-      const offsets = vtkSlabOffsets(4.6, 1);
+      const offsets = referenceOffsets(4.6, 1);
       const { pixelData } = sampleWith(volume, geometry, {
         slab: { thickness: 4.6, blendMode: BlendModes.AVERAGE_INTENSITY_BLEND },
       });
@@ -1486,4 +1436,463 @@ describe('sampleVolumeSlice', () => {
       }
     );
   });
+});
+
+describe('the slab of the CPU against the general sampler', () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  it('reads the voxels themselves for a slab that steps by the voxels of a volume whose index matrix holds its spacing in single precision', () => {
+    const exact = makeVolumeOf(
+      [24, 6, 5],
+      [1.01, 1, 3],
+      Int16Array,
+      (i, j, k) => ((i * 37 + j * 101 + k * 53) % 211) - 70
+    );
+    const single = makeVolumeOf(
+      [24, 6, 5],
+      [1.01, 1, 3],
+      Int16Array,
+      (i, j, k) => ((i * 37 + j * 101 + k * 53) % 211) - 70
+    );
+
+    single.imageData.setSpacing([Math.fround(1.01), 1, 3]);
+
+    [
+      BlendModes.MAXIMUM_INTENSITY_BLEND,
+      BlendModes.AVERAGE_INTENSITY_BLEND,
+    ].forEach((blendMode) => {
+      const options = {
+        interpolationType: InterpolationType.LINEAR,
+        outsideValue: -3000,
+        keepFractions: true,
+        slab: { thickness: 10, blendMode, sampleSpacing: 1.01 },
+      };
+      const fromSingle = sampleVolumeSlice({
+        ...options,
+        volume: single,
+        geometry: straightGeometry(single, 0, 12),
+      });
+      const fromExact = sampleVolumeSlice({
+        ...options,
+        volume: exact,
+        geometry: straightGeometry(exact, 0, 12),
+      });
+
+      expect(Array.from(fromSingle.pixelData)).toEqual(
+        Array.from(fromExact.pixelData)
+      );
+      expect(Array.from(fromSingle.pixelData)).toEqual(
+        Array.from(
+          sampleVolumeSliceByLayers({
+            ...options,
+            volume: single,
+            geometry: straightGeometry(single, 0, 12),
+          }).pixelData
+        )
+      );
+    });
+  });
+
+  const spacings = [
+    ['an axial CT', [0.8, 0.8, 2.5]],
+    ['a thin-slice CT', [1, 1, 0.3]],
+  ];
+  const arrayTypes = [
+    ['Int16Array', Int16Array, false],
+    ['Float32Array with NaN voxels', Float32Array, true],
+  ];
+
+  describe.each(spacings)('on %s', (_name, volumeSpacing) => {
+    describe.each(arrayTypes)('of %s', (_type, ArrayType, withNaN) => {
+      const volumeDimensions = [9, 8, 23];
+      const volume = makeVolumeOf(
+        volumeDimensions,
+        volumeSpacing,
+        ArrayType,
+        (i, j, k) => {
+          const value = ((i * 37 + j * 101 + k * 53) % 211) - 70;
+
+          if (withNaN && (i * 7 + j * 3 + k) % 41 === 0) {
+            return NaN;
+          }
+
+          return ArrayType === Float32Array ? value + 0.25 : value;
+        }
+      );
+      it('gives the same pixels on every plane of the voxel grid, at the first, the last, a middle and a between slice, for every slab', () => {
+        const spy = jest.spyOn(sampleVolumeGridModule, 'default');
+        let compared = 0;
+
+        [0, 1, 2].forEach((normalAxis) => {
+          const last = volumeDimensions[normalAxis] - 1;
+
+          [0, last, Math.floor(last / 2), 2.5].forEach((position) => {
+            const geometry = straightGeometry(volume, normalAxis, position);
+            const spacingAlongNormal = volumeSpacing[normalAxis];
+
+            [spacingAlongNormal * 0.4, 2, 3, 4, 5, 7.3, 10].forEach(
+              (thickness) => {
+                [undefined, spacingAlongNormal].forEach((sampleSpacing) => {
+                  [InterpolationType.NEAREST, InterpolationType.LINEAR].forEach(
+                    (interpolationType) => {
+                      slabBlendModes.forEach((blendMode) => {
+                        const options = {
+                          geometry,
+                          interpolationType,
+                          outsideValue: -3000,
+                          keepFractions:
+                            interpolationType === InterpolationType.LINEAR,
+                          slab: { thickness, blendMode, sampleSpacing },
+                        };
+
+                        spy.mockClear();
+
+                        const fast = sampleVolumeSlice({ ...options, volume });
+                        const fastCalls = spy.mock.calls.length;
+                        const reference = sampleVolumeSliceByLayers({
+                          ...options,
+                          volume,
+                        });
+                        const layers =
+                          getVolumeSliceSampleCount({ ...options, volume }) /
+                          (geometry.width * geometry.height);
+                        const label = {
+                          normalAxis,
+                          position,
+                          thickness,
+                          sampleSpacing,
+                          interpolationType,
+                          blendMode,
+                        };
+
+                        expect({ ...label, fastCalls }).toEqual({
+                          ...label,
+                          fastCalls: layers > 1 ? 0 : 1,
+                        });
+                        expect({
+                          ...label,
+                          pixelData: Array.from(fast.pixelData),
+                          min: fast.min,
+                          max: fast.max,
+                        }).toEqual({
+                          ...label,
+                          pixelData: Array.from(reference.pixelData),
+                          min: reference.min,
+                          max: reference.max,
+                        });
+                        compared++;
+                      });
+                    }
+                  );
+                });
+              }
+            );
+          });
+        });
+
+        expect(compared).toBe(3 * 4 * 7 * 2 * 2 * 3);
+      });
+
+      it('gives the same pixels on a plane turned about the frame axis, as a crosshairs turn gives, on a frame and between two', () => {
+        const spy = jest.spyOn(sampleVolumeGridModule, 'default');
+        let compared = 0;
+
+        [0.2, 0.35, 1.1, 2.6].forEach((angle) => {
+          [10, 10.5].forEach((frame) => {
+            const geometry = getVolumeSliceGeometry(
+              volume,
+              {
+                focalPoint: volume.imageData.indexToWorld([4.2, 3.7, frame]),
+                viewPlaneNormal: [Math.cos(angle), Math.sin(angle), 0],
+                viewUp: [0, 0, 1],
+              },
+              { snapToSlice: false, maxSize: 2048 }
+            );
+
+            [3, 6.5].forEach((thickness) => {
+              [undefined, 0.9].forEach((sampleSpacing) => {
+                [InterpolationType.NEAREST, InterpolationType.LINEAR].forEach(
+                  (interpolationType) => {
+                    slabBlendModes.forEach((blendMode) => {
+                      const options = {
+                        volume,
+                        geometry,
+                        interpolationType,
+                        outsideValue: -3000,
+                        slab: { thickness, blendMode, sampleSpacing },
+                      };
+
+                      spy.mockClear();
+
+                      const fast = sampleVolumeSlice(options);
+
+                      expect(spy).not.toHaveBeenCalled();
+                      expect({
+                        angle,
+                        frame,
+                        thickness,
+                        blendMode,
+                        pixelData: Array.from(fast.pixelData),
+                      }).toEqual({
+                        angle,
+                        frame,
+                        thickness,
+                        blendMode,
+                        pixelData: Array.from(
+                          sampleVolumeSliceByLayers(options).pixelData
+                        ),
+                      });
+                      compared++;
+                    });
+                  }
+                );
+              });
+            });
+          });
+        });
+
+        expect(compared).toBe(4 * 2 * 2 * 2 * 2 * 3);
+      });
+
+      it('gives the same pixels on an oblique plane, with a stated tolerance of 0', () => {
+        const random = createRandom(97);
+        const spy = jest.spyOn(sampleVolumeGridModule, 'default');
+
+        for (let caseNumber = 0; caseNumber < 40; caseNumber++) {
+          const geometry = makeRandomGeometry(random, volume, false);
+          const thickness = 1 + random() * 9;
+          const sampleSpacing = random() < 0.5 ? undefined : 0.7 + random();
+          const interpolationType =
+            random() < 0.5
+              ? InterpolationType.NEAREST
+              : InterpolationType.LINEAR;
+
+          slabBlendModes.forEach((blendMode) => {
+            const options = {
+              geometry,
+              interpolationType,
+              outsideValue: -3000,
+              slab: { thickness, blendMode, sampleSpacing },
+            };
+
+            spy.mockClear();
+
+            const fast = sampleVolumeSlice({ ...options, volume });
+            const fastCalls = spy.mock.calls.length;
+            const reference = sampleVolumeSliceByLayers({ ...options, volume });
+
+            expect({ caseNumber, blendMode, fastCalls }).toEqual({
+              caseNumber,
+              blendMode,
+              fastCalls: 0,
+            });
+            expect({
+              caseNumber,
+              blendMode,
+              pixelData: Array.from(fast.pixelData),
+            }).toEqual({
+              caseNumber,
+              blendMode,
+              pixelData: Array.from(reference.pixelData),
+            });
+          });
+        }
+      });
+    });
+  });
+});
+
+describe('reslice row and layer fast paths', () => {
+  // Keep the reference out of the typed-array row and slab samplers. Both
+  // volumes share geometry, voxel values and the exact same layer offsets.
+  function compareWithReader(volume, geometry, blendMode) {
+    const { voxelManager } = volume;
+    const options = {
+      geometry,
+      keepFractions: true,
+      outsideValue: -3210,
+      interpolationType: InterpolationType.LINEAR,
+      slab: { thickness: 5.5, sampleSpacing: 1, blendMode },
+    };
+    const reader = {
+      getConstructor: () => voxelManager.getConstructor(),
+      getAtIJK: (i, j, k) => voxelManager.getAtIJK(i, j, k),
+    };
+    const actual = sampleVolumeSlice({ ...options, volume });
+    const expected = sampleVolumeSliceByLayers({
+      ...options,
+      volume: { ...volume, voxelManager: reader },
+    });
+    expect(actual.pixelData.constructor).toBe(expected.pixelData.constructor);
+    expect(
+      Buffer.from(actual.pixelData.buffer).equals(
+        Buffer.from(expected.pixelData.buffer)
+      )
+    ).toBe(true);
+    expect(actual.min).toBe(expected.min);
+    expect(actual.max).toBe(expected.max);
+  }
+
+  it.each([Int16Array, Uint16Array])(
+    'matches a voxel reader for reversed and clipped %p slabs',
+    (Type) => {
+      const volume = makeVolumeOf(
+        [256, 11, 13],
+        [1, 1, 1],
+        Type,
+        (i, j, k) => (i * 4157 + j * 6571 + k * 3989) & 65535
+      );
+      const at = (i, j, k) => volume.imageData.indexToWorld([i, j, k]);
+      const axial = straightGeometry(volume, 2, 6);
+      const tilted = {
+        ...axial,
+        origin: at(255, 1, 4),
+        xDirection: [-1, 0, 0],
+        yDirection: [0, 0.8, 0.6],
+        zDirection: [0, 0.6, -0.8],
+      };
+      for (const blendMode of slabBlendModes) {
+        for (const geometry of [
+          axial,
+          straightGeometry(volume, 1, 5),
+          { ...axial, origin: at(0.5, 0.5, 6) },
+          tilted,
+          {
+            ...tilted,
+            origin: at(255.25, -1.25, 3.5),
+            width: 259,
+            spacing: [1.015, 0.8],
+          },
+        ])
+          compareWithReader(volume, geometry, blendMode);
+      }
+    }
+  );
+
+  it('keeps the last partial batch and its extrema when gathering complete layers', () => {
+    const volume = makeVolumeOf(
+      [512, 67, 13],
+      [1, 1, 1],
+      Int16Array,
+      (i, j, k) => (j === 66 ? 32767 : i - j * 200 - k)
+    );
+    const geometry = straightGeometry(volume, 2, 6);
+    const sampled = sampleVolumeSlice({
+      volume,
+      geometry,
+      keepFractions: true,
+      interpolationType: InterpolationType.NEAREST,
+      slab: {
+        thickness: 5,
+        sampleSpacing: 1,
+        blendMode: BlendModes.MAXIMUM_INTENSITY_BLEND,
+      },
+    });
+    expect(sampled.pixelData[512 * 66]).toBe(32767);
+    expect(sampled.max).toBe(32767);
+    expect(sampled.min).toBe(Math.min(...sampled.pixelData));
+  });
+
+  it('keeps range ordering for shared buffers, NaNs and signed zero', () => {
+    const values = new Float32Array(65541).fill(10);
+    const view = values.subarray(3);
+    view[1] = -0;
+    view[2] = 0;
+    view[view.length - 1] = 42;
+    expect(getValueRange(view)).toEqual({ min: -0, max: 42 });
+    view[0] = NaN;
+    view[view.length - 2] = -17;
+    expect(getValueRange(view)).toEqual({ min: -17, max: 42 });
+  });
+});
+
+describe('physical slab limits', () => {
+  it('bounds a full-depth request independently of its input magnitude', () => {
+    const volume = makeVolumeOf(
+      [4, 4, 4],
+      [1, 1, 1],
+      Int16Array,
+      (_i, _j, k) => k
+    );
+    const geometry = straightGeometry(volume, 2, 1);
+    for (const thickness of [1e8, Number.MAX_VALUE]) {
+      const slab = {
+        thickness,
+        blendMode: BlendModes.ADDITIVE_INTENSITY_BLEND,
+      };
+      expect(getSlabSampleOffsets(volume, thickness).length).toBeLessThan(32);
+      expect(getVolumeSliceSampleCount({ volume, geometry, slab })).toEqual(
+        4 * 4 * 4
+      );
+      const { pixelData } = sampleVolumeSlice({ volume, geometry, slab });
+      expect(pixelData).toBeInstanceOf(Float32Array);
+      expect(Array.from(pixelData)).toEqual(Array(16).fill(6));
+    }
+    for (const thickness of [Infinity, -Infinity, -1, NaN]) {
+      expect(() => getSlabSampleOffsets(volume, thickness)).toThrow(RangeError);
+      expect(() =>
+        sampleVolumeSlice({
+          volume,
+          geometry,
+          slab: { thickness, blendMode: BlendModes.MAXIMUM_INTENSITY_BLEND },
+        })
+      ).toThrow(RangeError);
+    }
+    expect(() => getSlabSampleOffsets(volume, 2, 1e-30)).toThrow(RangeError);
+  });
+  it.each([0, 0.22, -0.22])(
+    'keeps an oblique one-voxel plane close to a dense reference with gantry shear %p',
+    (shear) => {
+      const volume = makeVolumeOf(
+        [41, 33, 21],
+        [0.7, 0.7, 5],
+        Int16Array,
+        (i) => (i === 20 ? 1000 : 40)
+      );
+      const imageData = volume.imageData;
+      imageData.setDirection([1, 0, 0, 0, 1, 0, shear, 0, 1]);
+      const zDirection = [0.5, 0, Math.sqrt(0.75)];
+      const xDirection = [Math.sqrt(0.75), 0, -0.5];
+      for (let n = 0; n < 18; n++) {
+        const focus = imageData.indexToWorld([18.5 + n * 0.18, 16, 10]);
+        const geometry = {
+          origin: focus,
+          xDirection,
+          yDirection: [0, 1, 0],
+          zDirection,
+          spacing: [1, 1, 1],
+          width: 1,
+          height: 1,
+          sliceIndex: 10,
+        };
+        const result = sampleVolumeSlice({
+          volume,
+          geometry,
+          slab: {
+            thickness: 10,
+            blendMode: BlendModes.MAXIMUM_INTENSITY_BLEND,
+          },
+          interpolationType: InterpolationType.LINEAR,
+          keepFractions: true,
+        });
+        // The source intensity is a triangular function of continuous i.
+        let reference = 0;
+        for (let tick = -5000; tick <= 5000; tick++) {
+          const x = imageData.worldToIndex(
+            focus.map((v, axis) => v + (zDirection[axis] * tick) / 1000)
+          )[0];
+          reference = Math.max(
+            reference,
+            40 + 960 * Math.max(0, 1 - Math.abs(20 - x))
+          );
+        }
+        expect(reference).toBeGreaterThan(999);
+        expect(Math.abs(result.pixelData[0] - reference)).toBeLessThanOrEqual(
+          60.01
+        );
+      }
+    }
+  );
 });

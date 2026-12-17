@@ -11,6 +11,21 @@ import ImageQualityStatus from '../../enums/ImageQualityStatus';
 import autoLoad from '../../utilities/autoLoad';
 import { getConfiguration, recordVolumeTextureFailure } from '../../init';
 import { sampleUnfilterableFloatNearest } from './floatLinearFilter';
+import {
+  cancelTextureAllocation,
+  checkTextureOutOfMemory,
+  isRefusedAfterOutOfMemory,
+  noteTextureAllocation,
+  refuseAfterOutOfMemory,
+} from '../../utilities/gpuAllocationTracker';
+import { gpuTextureBytesPerVoxel } from '../../utilities/gpuSettingsPresets';
+import {
+  getGpuMemoryEntryBytes,
+  getGpuMemoryTotal,
+  removeGpuMemoryEntry,
+  setGpuMemoryEntry,
+} from '../../utilities/gpuMemoryLedger';
+import allocatedTextureBytes from './allocatedTextureBytes';
 
 const DEFAULT_MAX_SLICES_PER_RENDER = 16;
 const DEFAULT_MAX_MILLISECONDS_PER_RENDER = 8;
@@ -56,16 +71,6 @@ function reducedTextureFillBudget() {
  */
 const MAX_DRAINED_GL_ERRORS = 8;
 
-/**
- * Whether the allocation of a 3D texture is checked for a failure
- * (`allocationFailed`): only with slice first on, because only the router of
- * the planar next viewports acts on a failure. With slice first off the
- * allocation runs exactly as before.
- */
-function watchesAllocation() {
-  return getConfiguration()?.rendering?.planar?.sliceFirst !== false;
-}
-
 /** Reads and drops the GL errors that are pending on a context. */
 function drainGLErrors(gl) {
   if (typeof gl?.getError !== 'function') {
@@ -96,17 +101,22 @@ function allocationFailed(gl, created) {
   return typeof gl.getError === 'function' && gl.getError() !== gl.NO_ERROR;
 }
 
-/**
- * Converts the input data array to the specified data type
- * @param {TypedArray} data - The source data array
- * @param {string} targetDataType - The target data type to convert to
- * @returns {TypedArray} The converted data array
- */
-function convertDataType(data, targetDataType) {
-  const Constructor = getConstructorFromType(targetDataType);
-  const convertedData = new Constructor(data.length);
-  convertedData.set(data);
-  return convertedData;
+// WebGL consumes texSubImage3D's input before it returns. Reuse one slice
+// for a fill, even when every decoded CT frame needs widening. Nothing is
+// retained on the texture or shared between render calls.
+function sliceConverter(dataType) {
+  let buffer;
+  return (data) => {
+    if (data.constructor.name === dataType) {
+      return data;
+    }
+    if (buffer?.length !== data.length) {
+      const Constructor = getConstructorFromType(dataType, false);
+      buffer = new Constructor(data.length);
+    }
+    buffer.set(data);
+    return buffer;
+  };
 }
 
 /**
@@ -137,6 +147,7 @@ function vtkStreamingOpenGLTexture(publicAPI, model) {
   // Fidelity reads it so the record matches the voxels in the texture
   // (FIDELITY-RECORD-3), not a later `volume.reductionStatistic`.
   model.statistic = null;
+  model.dimensionGroupNumber = undefined;
 
   const superCreate3DFilterableFromRaw = publicAPI.create3DFilterableFromRaw;
 
@@ -166,33 +177,122 @@ function vtkStreamingOpenGLTexture(publicAPI, model) {
   const superCreate3DFromRaw = publicAPI.create3DFromRaw;
 
   /**
+   * Tells the allocation tracker about a new GPU allocation, before it
+   * happens. A new upload of the same shape into the storage that the texture
+   * holds is no allocation. A release forgets the shape, so an upload after a
+   * move to another context is noted, and a loss or a crash during it is
+   * recorded. The shape counts as allocated only after an upload succeeded
+   * (see `create3DFromRaw`), so a retry after a failed upload is noted again.
+   *
+   * The size is the count of the strategy (see `gpuTextureBytesPerVoxel`).
+   * The ledger takes the size that vtk.js states after the allocation (see
+   * `noteAllocated`).
+   *
+   * @returns the shape of the upload
+   */
+  function noteAllocation(options) {
+    const shape = shapeOf(options);
+
+    if (shape === model.allocatedShape) {
+      return shape;
+    }
+
+    noteTextureAllocation({ ...sizesOf(options), owner: publicAPI });
+
+    return shape;
+  }
+
+  /**
+   * The bytes of an upload, and of the page with it. The page total leaves
+   * out the earlier upload that this one replaces.
+   */
+  function sizesOf({ width, height, depth, numComps, dataType }) {
+    const textureBytes =
+      width *
+      height *
+      depth *
+      gpuTextureBytesPerVoxel(dataType, numComps, {
+        norm16: Boolean(model.oglNorm16Ext),
+      });
+
+    return {
+      textureBytes,
+      totalBytes:
+        getGpuMemoryTotal() - getGpuMemoryEntryBytes(publicAPI) + textureBytes,
+    };
+  }
+
+  /** The shape of an upload, which tells a new allocation from a repeat. */
+  function shapeOf({ width, height, depth, numComps, dataType }) {
+    return `${width}x${height}x${depth}x${numComps}x${dataType}`;
+  }
+
+  /**
+   * Records the upload in the GPU memory ledger, with the bytes of the type
+   * that vtk.js uploaded (norm16, half float or float).
+   */
+  function noteAllocated() {
+    setGpuMemoryEntry(publicAPI, {
+      kind: 'texture',
+      bytes: allocatedTextureBytes(publicAPI),
+      volumeId: model.volumeId,
+    });
+  }
+
+  /**
    * The mappers allocate with `data: null`, which leaves the GPU storage empty,
    * so every slice needs a fill. `modified()` no longer implies that, and a
    * re-allocation after the first fill would otherwise stay black.
+   *
+   * Firefox and Safari report a GPU out of memory through `getError()` and
+   * keep the context. The storage is then released, the shape is refused for
+   * a time (see `refuseAfterOutOfMemory`), and the caller skips the draw, as
+   * for a texture that the GPU settings refuse. The sizes go with the check
+   * for an upload that wrote no pending record of this texture, for example
+   * a texture that moved to another context and uploads its shape again.
    */
   publicAPI.create3DFromRaw = (options) => {
-    const watch = watchesAllocation();
-
-    if (watch) {
-      drainGLErrors(model.context);
-    }
-
-    let created;
-
-    try {
-      created = superCreate3DFromRaw(options);
-    } catch (error) {
-      if (!watch) {
-        throw error;
-      }
-
-      recordVolumeTextureFailure(model.volumeId);
-
+    /** A shape that ran out of GPU memory waits; see `refuseAfterOutOfMemory`. */
+    if (isRefusedAfterOutOfMemory(model.outOfMemoryRefusal, shapeOf(options))) {
       return false;
     }
 
-    if (watch && allocationFailed(model.context, created)) {
+    // A live CT texture can change format as frames arrive. WebGL cannot
+    // resize or retype a handle allocated with texStorage3D. Keep the
+    // shared texture object, but let vtk.js allocate a fresh handle.
+    if (model.allocatedShape && model.allocatedShape !== shapeOf(options)) {
+      publicAPI.releaseGraphicsResources();
+    }
+    const sizes = sizesOf(options);
+    const shape = noteAllocation(options);
+    drainGLErrors(model.context);
+    let created;
+    try {
+      created = superCreate3DFromRaw(options);
+    } catch {
+      cancelTextureAllocation(publicAPI);
       recordVolumeTextureFailure(model.volumeId);
+      return false;
+    }
+
+    /** Firefox and Safari keep the context after an out of memory. */
+    if (created && checkTextureOutOfMemory(model.context, publicAPI, sizes)) {
+      model.outOfMemoryRefusal = refuseAfterOutOfMemory(
+        shape,
+        model.outOfMemoryRefusal
+      );
+      publicAPI.releaseGraphicsResources();
+      created = false;
+    }
+
+    if (allocationFailed(model.context, created)) {
+      recordVolumeTextureFailure(model.volumeId);
+    }
+
+    if (created) {
+      model.outOfMemoryRefusal = undefined;
+      model.allocatedShape = shape;
+      noteAllocated();
     }
 
     if (created && !options.data) {
@@ -364,6 +464,11 @@ function vtkStreamingOpenGLTexture(publicAPI, model) {
     const window = model._openGLRenderWindow;
 
     releaseInitFence();
+    removeGpuMemoryEntry(publicAPI);
+    /** A released texture is no allocation that a later loss can report. */
+    cancelTextureAllocation(publicAPI);
+    /** The next upload allocates again, also at the same shape. */
+    model.allocatedShape = undefined;
     superReleaseGraphicsResources(
       rwin ?? (window?.isDeleted?.() ? undefined : window)
     );
@@ -397,6 +502,9 @@ function vtkStreamingOpenGLTexture(publicAPI, model) {
 
   publicAPI.delete = () => {
     releaseInitFence();
+    removeGpuMemoryEntry(publicAPI);
+    /** A released texture is no allocation that a later loss can report. */
+    cancelTextureAllocation(publicAPI);
     superDelete();
   };
 
@@ -432,7 +540,12 @@ function vtkStreamingOpenGLTexture(publicAPI, model) {
     publicAPI.createTexture();
     publicAPI.bind();
 
-    if (volume.isDynamicVolume()) {
+    // A grouped volume that exposes one complete group as imageIds uses
+    // dirty-slice uploads. A streaming 4D source holds every phase in imageIds.
+    if (
+      volume.isDynamicVolume() &&
+      volume.imageIds?.length !== volume.dimensions?.[2]
+    ) {
       updateDynamicVolumeTexture();
       return;
     }
@@ -584,7 +697,10 @@ function vtkStreamingOpenGLTexture(publicAPI, model) {
       return null;
     }
 
-    let frame = image?.voxelManager?.getScalarData();
+    let frame = VoxelManager.forRender(
+      image?.voxelManager,
+      true
+    )?.getScalarData();
 
     // A reduced image of a progressive load holds fewer voxels than the
     // frame. `getSliceData` scales it to the frame, so it can still count.
@@ -674,7 +790,10 @@ function vtkStreamingOpenGLTexture(publicAPI, model) {
       // A slice that the cache has evicted gives nothing, and the caller then
       // computes that one slice. The other slices still read the cache.
       return (slice) =>
-        cache.getImage(imageIds[slice])?.voxelManager?.getScalarData();
+        VoxelManager.forRender(
+          cache.getImage(imageIds[slice])?.voxelManager,
+          true
+        )?.getScalarData();
     }
 
     const voxels = representation.voxelManager?.getWritableScalarData?.();
@@ -737,13 +856,15 @@ function vtkStreamingOpenGLTexture(publicAPI, model) {
    * the first render: a volume of 512 x 512 x 1232 took about 17 seconds.
    */
   function updateTextureFromComposite(volume) {
+    const dataType = model.inputDataType ?? volume.dataType;
+    const uploadSlice = sliceConverter(dataType);
     const { grid } = model;
     const [width, height, depth] = grid.dimensions;
-    // The slab must hold the type that the volume declares, because the upload
+    // The slab must hold the type that the texture declares, because the upload
     // below states that type to GL. `isVolumeBuffer` would widen an Int16Array
     // to a Float32Array, and the upload would then read the bytes of one type
     // as another.
-    const Constructor = getConstructorFromType(volume.dataType, false);
+    const Constructor = getConstructorFromType(dataType, false);
     const frameLength = width * height;
     const composite = volume.compositeVoxelManager;
     const gl = model.context;
@@ -831,12 +952,8 @@ function vtkStreamingOpenGLTexture(publicAPI, model) {
         continue;
       }
 
-      if (volume.dataType !== data.constructor.name) {
-        data = convertDataType(data, volume.dataType);
-      }
-
-      const [pixData] = publicAPI.updateArrayDataTypeForGL(volume.dataType, [
-        data,
+      const [pixData] = publicAPI.updateArrayDataTypeForGL(dataType, [
+        uploadSlice(data),
       ]);
 
       publicAPI.bind();
@@ -919,16 +1036,29 @@ function vtkStreamingOpenGLTexture(publicAPI, model) {
 
   function updateTextureImagesUsingVoxelManager() {
     const volume = cache.getVolume(model.volumeId);
-    const imageIds = volume.imageIds;
+    const dataType = model.inputDataType ?? volume.dataType;
+    const uploadSlice = sliceConverter(dataType);
+    const imageIds = model.dimensionGroupNumber
+      ? volume.getDimensionGroupImageIds(model.dimensionGroupNumber)
+      : volume.imageIds;
+    // A position change can draw the old overlay once before it unmounts.
+    // An uncovered group has no frames. Clear it instead of showing stale data.
+    const blank = !imageIds.length
+      ? new (getConstructorFromType(dataType, true))(
+          model.width * model.height * (model.components || 1)
+        )
+      : undefined;
     for (let i = 0; i < model.updatedFrames.length; i++) {
       if (model.updatedFrames[i]) {
         // find the updated frames
-        const image = cache.getImage(imageIds[i]);
-        if (!image) {
+        const image = imageIds[i] && cache.getImage(imageIds[i]);
+        if (!image && !blank) {
           continue;
         }
 
-        let data = image.voxelManager.getScalarData();
+        let data =
+          blank ??
+          VoxelManager.forRender(image.voxelManager, true).getScalarData();
         const gl = model.context;
 
         // A progressive loader can cache a reduced image, which holds fewer
@@ -952,12 +1082,8 @@ function vtkStreamingOpenGLTexture(publicAPI, model) {
           }
         }
 
-        if (volume.dataType !== data.constructor.name) {
-          data = convertDataType(data, volume.dataType);
-        }
-
-        const [pixData] = publicAPI.updateArrayDataTypeForGL(volume.dataType, [
-          data,
+        const [pixData] = publicAPI.updateArrayDataTypeForGL(dataType, [
+          uploadSlice(data),
         ]);
 
         // Bind the texture
@@ -999,9 +1125,13 @@ function vtkStreamingOpenGLTexture(publicAPI, model) {
 
   function updateDynamicVolumeTexture() {
     const volume = cache.getVolume(model.volumeId);
+    const dataType = model.inputDataType ?? volume.dataType;
+    const uploadSlice = sliceConverter(dataType);
 
-    // loop over imageIds of the current time point and update the texture
-    const imageIds = volume.getCurrentDimensionGroupImageIds();
+    // loop over imageIds of the dimension group of this texture and update it
+    const imageIds = model.dimensionGroupNumber
+      ? volume.getDimensionGroupImageIds(model.dimensionGroupNumber)
+      : volume.getCurrentDimensionGroupImageIds();
 
     if (!imageIds.length) {
       return false;
@@ -1019,21 +1149,17 @@ function vtkStreamingOpenGLTexture(publicAPI, model) {
       }
       if (!image) {
         // if there is no data we should set zero
-        constructor = getConstructorFromType(volume.dataType, true);
+        constructor = getConstructorFromType(dataType, true);
         data = new constructor(model.width * model.height);
       } else {
-        data = image.voxelManager.getScalarData();
+        data = VoxelManager.forRender(image.voxelManager, true).getScalarData();
         constructor = data.constructor;
       }
 
       const gl = model.context;
 
-      if (volume.dataType !== data.constructor.name) {
-        data = convertDataType(data, volume.dataType);
-      }
-
-      const [pixData] = publicAPI.updateArrayDataTypeForGL(volume.dataType, [
-        data,
+      const [pixData] = publicAPI.updateArrayDataTypeForGL(dataType, [
+        uploadSlice(data),
       ]);
 
       // Bind the texture
@@ -1141,6 +1267,25 @@ function vtkStreamingOpenGLTexture(publicAPI, model) {
    */
   publicAPI.getStatistic = () => model.statistic;
 
+  /**
+   * States the dimension group of a dynamic volume that this texture holds,
+   * for a viewport that shows a dimension group of its own. Undefined holds
+   * the dimension group of the volume. A change refills the texture at the
+   * next render.
+   */
+  publicAPI.setDimensionGroupNumber = (dimensionGroupNumber) => {
+    if (model.dimensionGroupNumber === dimensionGroupNumber) {
+      return;
+    }
+
+    model.dimensionGroupNumber = dimensionGroupNumber;
+    publicAPI.markAllFramesUpdated();
+    publicAPI.modified();
+  };
+
+  /** The dimension group that this texture holds, see `setDimensionGroupNumber`. */
+  publicAPI.getDimensionGroupNumber = () => model.dimensionGroupNumber;
+
   publicAPI.setTextureParameters = ({
     width,
     height,
@@ -1152,7 +1297,7 @@ function vtkStreamingOpenGLTexture(publicAPI, model) {
     model.height ??= height;
     model.depth ??= depth;
     model.inputNumComps ??= numberOfComponents;
-    model.inputDataType ??= dataType;
+    model.inputDataType = dataType;
   };
 
   publicAPI.getTextureParameters = () => ({

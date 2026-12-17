@@ -1,33 +1,37 @@
 import type { Types } from '@cornerstonejs/core';
+import { getScalingMode } from './getScalingMode';
 
 export default function scaleArray(
   array: Types.PixelDataTypedArray,
-  scalingParameters
+  scalingParameters,
+  source: Types.PixelDataTypedArray = array
 ): boolean {
   const arrayLength = array.length;
-  const { rescaleSlope, rescaleIntercept, suvbw, doseGridScaling } =
-    scalingParameters;
+  const {
+    rescaleSlope = 1,
+    rescaleIntercept = 0,
+    suvbw,
+    doseGridScaling,
+  } = scalingParameters;
 
-  if (
-    scalingParameters.modality === 'PT' &&
-    typeof suvbw === 'number' &&
-    !isNaN(suvbw)
-  ) {
-    for (let i = 0; i < arrayLength; i++) {
-      array[i] = suvbw * (array[i] * rescaleSlope + rescaleIntercept);
-    }
-  } else if (
-    scalingParameters.modality === 'RTDOSE' &&
-    typeof doseGridScaling === 'number' &&
-    !isNaN(doseGridScaling)
-  ) {
-    for (let i = 0; i < arrayLength; i++) {
-      array[i] = array[i] * doseGridScaling;
-    }
-  } else {
-    for (let i = 0; i < arrayLength; i++) {
-      array[i] = array[i] * rescaleSlope + rescaleIntercept;
-    }
+  switch (getScalingMode(scalingParameters)) {
+    case 'PT_SUV':
+      for (let i = 0; i < arrayLength; i++) {
+        array[i] = suvbw * (source[i] * rescaleSlope + rescaleIntercept);
+      }
+      break;
+    case 'RTDOSE':
+      for (let i = 0; i < arrayLength; i++) {
+        array[i] = source[i] * doseGridScaling;
+      }
+      break;
+    case 'RESCALE':
+      for (let i = 0; i < arrayLength; i++) {
+        array[i] = source[i] * rescaleSlope + rescaleIntercept;
+      }
+      break;
+    default:
+      if (array !== source) array.set(source);
   }
 
   return true;

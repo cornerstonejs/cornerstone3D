@@ -2,8 +2,8 @@ import {
   Enums,
   RenderingEngine,
   imageLoader,
-  utilities,
   volumeLoader,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import type { PlanarViewport } from '@cornerstonejs/core';
 import * as cornerstoneTools from '@cornerstonejs/tools';
@@ -16,7 +16,12 @@ import {
   getLocalUrl,
   addSegmentIndexDropdown,
 } from '../../../../utils/demo/helpers';
-import { ONNXSegmentationController } from '@cornerstonejs/ai';
+import {
+  ONNXSegmentationController,
+  MarkerIncludeTool,
+  MarkerExcludeTool,
+  BoxPromptTool,
+} from '@cornerstonejs/ai';
 
 const { ViewportType, OrientationAxis } = Enums;
 const { MouseBindings, SegmentationRepresentations, Events, KeyboardBindings } =
@@ -52,13 +57,13 @@ const models = {
   sam_b: [
     {
       name: 'sam-b-encoder',
-      url: 'https://huggingface.co/schmuell/sam-b-fp16/resolve/main/sam_vit_b_01ec64.encoder-fp16.onnx',
+      url: 'https://huggingface.co/schmuell/sam-b-fp16/resolve/b64d0347d4d2cafd9a4e43b38853d6b5daa319fb/sam_vit_b_01ec64.encoder-fp16.onnx',
       size: 180,
       key: 'encoder',
     },
     {
       name: 'sam-b-decoder',
-      url: 'https://huggingface.co/schmuell/sam-b-fp16/resolve/main/sam_vit_b_01ec64.decoder.onnx',
+      url: 'https://huggingface.co/schmuell/sam-b-fp16/resolve/b64d0347d4d2cafd9a4e43b38853d6b5daa319fb/sam_vit_b_01ec64.decoder.onnx',
       size: 17,
       key: 'decoder',
     },
@@ -93,8 +98,9 @@ const BoxPromptToolName = ONNXSegmentationController.BoxPrompt;
 cornerstoneTools.addTool(cornerstoneTools.PanTool);
 cornerstoneTools.addTool(cornerstoneTools.ZoomTool);
 cornerstoneTools.addTool(cornerstoneTools.StackScrollTool);
-cornerstoneTools.addTool(cornerstoneTools.ProbeTool); // Needed as a base for MarkerInclude/Exclude
-cornerstoneTools.addTool(cornerstoneTools.RectangleROITool); // Base for BoxPrompt
+for (const Tool of [MarkerIncludeTool, MarkerExcludeTool, BoxPromptTool]) {
+  cornerstoneTools.addTool(Tool);
+}
 
 // Create a tool group and add the needed tools
 const toolGroup =
@@ -104,13 +110,9 @@ toolGroup.addTool(cornerstoneTools.ZoomTool.toolName);
 toolGroup.addTool(cornerstoneTools.StackScrollTool.toolName);
 toolGroup.addTool(cornerstoneTools.PanTool.toolName);
 // MarkerInclude - a probe variant
-toolGroup.addToolInstance(
-  MarkerIncludeToolName,
-  cornerstoneTools.ProbeTool.toolName,
-  {
-    getTextLines: () => null,
-  }
-);
+toolGroup.addTool(MarkerIncludeToolName, {
+  getTextLines: () => null,
+});
 toolGroup.setToolActive(MarkerIncludeToolName, {
   bindings: [
     { mouseButton: MouseBindings.Primary },
@@ -119,40 +121,30 @@ toolGroup.setToolActive(MarkerIncludeToolName, {
 });
 
 // MarkerExclude - a probe variant with right-click
-toolGroup.addToolInstance(
-  MarkerExcludeToolName,
-  cornerstoneTools.ProbeTool.toolName,
-  {
-    getTextLines: () => null,
-  }
-);
+toolGroup.addTool(MarkerExcludeToolName, {
+  getTextLines: () => null,
+});
 toolGroup.setToolActive(MarkerExcludeToolName, {
   bindings: [
     { mouseButton: MouseBindings.Primary, modifierKey: KeyboardBindings.Ctrl },
   ],
 });
 
-cornerstoneTools.annotation.config.style.setToolGroupToolStyles(toolGroupId, {
-  [MarkerIncludeToolName]: {
-    color: 'rgb(0, 255, 0)', // Green
-    colorHighlighted: 'rgb(0, 255, 0)',
-    colorSelected: 'rgb(0, 255, 0)',
-  },
-  [MarkerExcludeToolName]: {
-    color: 'rgb(255, 0, 0)', // Red
-    colorHighlighted: 'rgb(255, 0, 0)',
-    colorSelected: 'rgb(255, 0, 0)',
-  },
-});
+for (const [toolName, color] of [
+  [MarkerIncludeToolName, 'rgb(0, 255, 0)'],
+  [MarkerExcludeToolName, 'rgb(255, 0, 0)'],
+]) {
+  cornerstoneTools.annotation.setDefaultStyle(toolName, {
+    color,
+    colorHighlighted: color,
+    colorSelected: color,
+  });
+}
 
 // BoxPrompt - a rectangle ROI variant with Ctrl+click
-toolGroup.addToolInstance(
-  BoxPromptToolName,
-  cornerstoneTools.RectangleROITool.toolName,
-  {
-    getTextLines: () => null,
-  }
-);
+toolGroup.addTool(BoxPromptToolName, {
+  getTextLines: () => null,
+});
 toolGroup.setToolActive(BoxPromptToolName, {
   bindings: [{ mouseButton: MouseBindings.Primary }],
 });
@@ -244,13 +236,12 @@ async function updateViewport() {
 
   if (renderingEngine) {
     // renderingEngine.destroy();
-    segmentation.removeAllSegmentationRepresentations();
     segmentation.removeAllSegmentations();
   }
 
   renderingEngine = new RenderingEngine(renderingEngineId);
 
-  const viewportInput = {
+  const viewportInput: Parameters<RenderingEngine['enableElement']>[0] = {
     viewportId,
     element: viewportContainer,
     type: ViewportType.PLANAR,
@@ -267,8 +258,7 @@ async function updateViewport() {
   const imageIds = await createAndLoadData();
 
   if (currentViewportMode === 'stack') {
-    utilities.genericViewportDisplaySetMetadataProvider.add(stackDisplaySetId, {
-      kind: 'planar',
+    displaySetRegistry.add(stackDisplaySetId, {
       imageIds,
     });
     viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
@@ -280,16 +270,14 @@ async function updateViewport() {
       imageIds,
     });
     volume.load();
-    utilities.genericViewportDisplaySetMetadataProvider.add(
-      volumeDisplaySetId,
-      {
-        kind: 'planar',
-        imageIds,
-        volumeId,
-      }
-    );
+    displaySetRegistry.add(volumeDisplaySetId, {
+      imageIds,
+      volumeId,
+    });
     viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
-    await viewport.setDisplaySets({ displaySetId: volumeDisplaySetId });
+    await viewport.setDisplaySets({
+      displaySetId: volumeDisplaySetId,
+    });
     viewport.render();
   }
 
@@ -311,27 +299,18 @@ async function updateViewport() {
     },
   ]);
 
-  const segMap = {
-    [viewport.id]: [{ segmentationId }],
-  };
-
-  // Create a segmentation representation associated to the toolGroupId
-  await segmentation.addLabelmapRepresentationToViewportMap(segMap);
-
   activeViewport = viewport;
   await ai.initModel();
+  cornerstoneTools.context
+    .forViewport(viewport)
+    .configure({ activeSegmentationId: segmentationId });
   ai.initViewport(viewport);
 
   viewport.element.addEventListener(Events.KEY_DOWN, (evt) => {
-    const { key } = evt.detail;
-    const { element } = activeViewport;
-    if (key === 'Escape') {
-      cornerstoneTools.cancelActiveManipulations(element);
-      ai.rejectPreview(element);
-    } else if (key === 'Enter') {
-      ai.acceptPreview(element);
-    } else if (key === 'n') {
-      ai.interpolateScroll(activeViewport, 1);
+    const { key, repeat, altKey, ctrlKey, metaKey } = evt.detail;
+    if (key === 'n' && !repeat && !altKey && !ctrlKey && !metaKey) {
+      evt.preventDefault();
+      ai.interpolateScroll(viewport, 1);
     }
   });
 }

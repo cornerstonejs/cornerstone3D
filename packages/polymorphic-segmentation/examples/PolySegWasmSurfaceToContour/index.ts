@@ -5,7 +5,7 @@ import {
   volumeLoader,
   CONSTANTS,
   eventTarget,
-  utilities,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   initDemo,
@@ -32,7 +32,7 @@ const {
 
 setTitleAndDescription(
   'Surface to Contour Segmentations',
-  'Wait for the surface to load. This demonstration showcases the usage of our PolySEG converters to compute a contour representation from a surface. After adding the contour, you can edit it'
+  'Wait for the lungs to appear, then select Convert surface to contour. Scroll through the CT to see the outlines.'
 );
 
 const { ViewportType } = Enums;
@@ -51,27 +51,21 @@ const content = document.getElementById('content');
 const viewportGrid = document.createElement('div');
 
 viewportGrid.style.display = 'flex';
-viewportGrid.style.display = 'flex';
 viewportGrid.style.flexDirection = 'row';
 
 const element1 = document.createElement('div');
 const element2 = document.createElement('div');
-const element3 = document.createElement('div');
 element1.style.width = size;
 element1.style.height = size;
 element2.style.width = size;
 element2.style.height = size;
-element3.style.width = size;
-element3.style.height = size;
 
 // Disable right click context menu so we can have right click tools
 element1.oncontextmenu = (e) => e.preventDefault();
 element2.oncontextmenu = (e) => e.preventDefault();
-element3.oncontextmenu = (e) => e.preventDefault();
 
 viewportGrid.appendChild(element1);
 viewportGrid.appendChild(element2);
-viewportGrid.appendChild(element3);
 
 content.appendChild(viewportGrid);
 
@@ -86,14 +80,15 @@ const viewportId2 = 'CT';
 
 addButtonToToolbar({
   title: 'Convert surface to contour',
-  onClick: async () => {
-    // add the 3d representation to the 3d toolgroup
-    await segmentation.addSegmentationRepresentations(viewportId2, [
-      {
-        segmentationId,
-        type: csToolsEnums.SegmentationRepresentations.Contour,
-      },
-    ]);
+  onClick: () => {
+    const item = segmentation.get(segmentationId);
+    if (!item) return;
+
+    const output = renderingEngine.getViewport(viewportId2);
+    item.display.forViewport(output).setRepresentation('Contour');
+    cornerstoneTools.context.forViewport(output).configure({
+      scope: { exclude: [] },
+    });
   },
 });
 
@@ -178,8 +173,7 @@ async function run() {
   volume.load();
 
   // Set volumes on the viewports
-  utilities.genericViewportDisplaySetMetadataProvider.add(displaySetId, {
-    kind: 'planar',
+  displaySetRegistry.add(displaySetId, {
     imageIds,
     volumeId,
   });
@@ -187,9 +181,11 @@ async function run() {
   const viewport2: PlanarViewport = renderingEngine.getViewport(viewportId2);
 
   await viewport2.setDisplaySets({ displaySetId });
-  viewport2.setDisplaySetPresentation(displaySetId, ctPresentation());
+  viewport2.setDisplaySetAppearance(displaySetId, ctPresentation());
 
-  const geometryIds = await createAndCacheGeometriesFromSurfaces();
+  const geometryIds = await createAndCacheGeometriesFromSurfaces({
+    frameOfReferenceUID: viewport2.getFrameOfReferenceUID(),
+  });
 
   // Add the segmentations to state
   segmentation.addSegmentations([
@@ -207,13 +203,15 @@ async function run() {
     },
   ]);
 
-  // // Add the segmentation representation to the viewport
-  await segmentation.addSegmentationRepresentations(viewportId1, [
-    {
-      segmentationId,
-      type: csToolsEnums.SegmentationRepresentations.Surface,
-    },
-  ]);
+  const input = renderingEngine.getViewport(viewportId1);
+  segmentation
+    .get(segmentationId)
+    .display.forViewport(input)
+    .setRepresentation('Surface');
+  // Keep the output empty until the user requests a conversion.
+  cornerstoneTools.context
+    .forViewport(renderingEngine.getViewport(viewportId2))
+    .configure({ scope: { exclude: [{ segmentationId }] } });
 
   // Render the image
   renderingEngine.renderViewports([viewportId1, viewportId2]);

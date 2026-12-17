@@ -3,7 +3,7 @@ import {
   RenderingEngine,
   Enums,
   getRenderingEngine,
-  utilities,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import * as cornerstoneTools from '@cornerstonejs/tools';
 import dicomImageLoader from '@cornerstonejs/dicom-image-loader';
@@ -29,11 +29,11 @@ const { ViewportType } = Enums;
 
 const renderingEngineId = 'myRenderingEngine';
 const viewportId = 'wsiGenericViewport';
-const wsiDataId = 'wsi-next:primary';
+const wsiDisplaySetId = 'wsi-next:primary';
 
 setTitleAndDescription(
-  'WSI GenericViewport',
-  'Demonstrates whole slide imaging with the clean GenericViewport WSI API.'
+  'WSIViewport',
+  'Demonstrates whole slide imaging with the clean WSIViewport API.'
 );
 
 addButtonToToolbar({
@@ -79,7 +79,7 @@ async function run() {
 
   const wadoRsRoot =
     getLocalUrl() || 'https://d14fa38qiwhyfd.cloudfront.net/dicomweb';
-  const client = new api.DICOMwebClient({ url: wadoRsRoot });
+  const client = new api.DICOMwebClient({ url: wadoRsRoot, singlepart: false });
   const imageIds = await createImageIdsAndCacheMetaData({
     StudyInstanceUID: '2.25.269859997690759739055099378767846712697',
     SeriesInstanceUID: '2.25.274641717059635090989922952756233538416',
@@ -101,14 +101,16 @@ async function run() {
 
   const viewport = renderingEngine.getViewport<WSIViewport>(viewportId);
 
-  client.getDICOMwebMetadata = (imageId) => wadors.metaDataManager.get(imageId);
+  Object.assign(client, {
+    getDICOMwebMetadata: (imageId: string) =>
+      wadors.metaDataManager.get(imageId),
+  });
 
-  utilities.genericViewportDisplaySetMetadataProvider.add(wsiDataId, {
+  displaySetRegistry.add(wsiDisplaySetId, {
     imageIds,
-    kind: 'wsi',
     options: { webClient: client },
   });
-  await viewport.setDisplaySets({ displaySetId: wsiDataId });
+  await viewport.setDisplaySets({ displaySetId: wsiDisplaySetId });
 
   toolGroup.addViewport(viewportId, renderingEngineId);
 }

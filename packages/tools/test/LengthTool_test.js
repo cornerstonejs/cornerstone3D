@@ -104,10 +104,9 @@ describe('LengthTool:', () => {
 
     const addEventListenerForAnnotationRendered = () => {
       element.addEventListener(csToolsEvents.ANNOTATION_RENDERED, () => {
-        const lengthAnnotations = annotation.state.getAnnotations(
-          LengthTool.toolName,
-          element
-        );
+        const lengthAnnotations = annotation.state.getAnnotations({
+          toolName: LengthTool.toolName,
+        });
         // Can successfully add Length tool to annotationManager
         expect(lengthAnnotations).toBeDefined();
         expect(lengthAnnotations.length).toBe(1);
@@ -127,7 +126,7 @@ describe('LengthTool:', () => {
       });
     };
 
-    element.addEventListener(Events.IMAGE_RENDERED, () => {
+    testUtils.onNextImageRendered(element, () => {
       setTimeout(() => {
         const index1 = [32, 32, 4];
         const index2 = [10, 1, 4];
@@ -218,10 +217,9 @@ describe('LengthTool:', () => {
 
     const addEventListenerForAnnotationRendered = () => {
       element.addEventListener(csToolsEvents.ANNOTATION_RENDERED, () => {
-        const lengthAnnotations = annotation.state.getAnnotations(
-          LengthTool.toolName,
-          element
-        );
+        const lengthAnnotations = annotation.state.getAnnotations({
+          toolName: LengthTool.toolName,
+        });
         // Can successfully add Length tool to annotationManager
         expect(lengthAnnotations).toBeDefined();
         expect(lengthAnnotations.length).toBe(1);
@@ -241,7 +239,7 @@ describe('LengthTool:', () => {
         done();
       });
     };
-    element.addEventListener(Events.IMAGE_RENDERED, () => {
+    testUtils.onNextImageRendered(element, () => {
       setTimeout(() => {
         const index1 = [50, 50, 0];
         const index2 = [5, 5, 0];
@@ -366,10 +364,9 @@ describe('LengthTool:', () => {
 
     const addEventListenerForAnnotationRendered = () => {
       element.addEventListener(csToolsEvents.ANNOTATION_RENDERED, () => {
-        const lengthAnnotations = annotation.state.getAnnotations(
-          LengthTool.toolName,
-          element
-        );
+        const lengthAnnotations = annotation.state.getAnnotations({
+          toolName: LengthTool.toolName,
+        });
         // Can successfully add Length tool to annotationManager
         expect(lengthAnnotations).toBeDefined();
         expect(lengthAnnotations.length).toBe(1);
@@ -390,7 +387,7 @@ describe('LengthTool:', () => {
       });
     };
 
-    element.addEventListener(Events.IMAGE_RENDERED, () => {
+    testUtils.onNextImageRendered(element, () => {
       setTimeout(() => {
         const index1 = [20, 20, 0];
         const index2 = [20, 30, 0];
@@ -510,10 +507,9 @@ describe('LengthTool:', () => {
 
     const addEventListenerForAnnotationRendered = () => {
       element.addEventListener(csToolsEvents.ANNOTATION_RENDERED, () => {
-        const lengthAnnotations = annotation.state.getAnnotations(
-          LengthTool.toolName,
-          element
-        );
+        const lengthAnnotations = annotation.state.getAnnotations({
+          toolName: LengthTool.toolName,
+        });
         // Can successfully add Length tool to annotationManager
         expect(lengthAnnotations).toBeDefined();
         expect(lengthAnnotations.length).toBe(1);
@@ -570,7 +566,7 @@ describe('LengthTool:', () => {
       });
     };
 
-    element.addEventListener(Events.IMAGE_RENDERED, () => {
+    testUtils.onNextImageRendered(element, () => {
       setTimeout(() => {
         const index1 = [20, 20, 0];
         const index2 = [20, 30, 0];
@@ -709,10 +705,9 @@ describe('LengthTool:', () => {
 
     const addEventListenerForAnnotationRendered = () => {
       element.addEventListener(csToolsEvents.ANNOTATION_RENDERED, () => {
-        const lengthAnnotations = annotation.state.getAnnotations(
-          LengthTool.toolName,
-          element
-        );
+        const lengthAnnotations = annotation.state.getAnnotations({
+          toolName: LengthTool.toolName,
+        });
         // Can successfully add Length tool to annotationManager
         expect(lengthAnnotations).toBeDefined();
         expect(lengthAnnotations.length).toBe(1);
@@ -728,10 +723,9 @@ describe('LengthTool:', () => {
 
         expect(data[targets[0]].length).toBe(calculateLength(p1, p2));
 
-        const annotationsAfterRemove = annotation.state.getAnnotations(
-          LengthTool.toolName,
-          element
-        );
+        const annotationsAfterRemove = annotation.state.getAnnotations({
+          toolName: LengthTool.toolName,
+        });
 
         expect(annotationsAfterRemove).toBeDefined();
         expect(annotationsAfterRemove.length).toBe(1);
@@ -740,7 +734,7 @@ describe('LengthTool:', () => {
       });
     };
 
-    element.addEventListener(Events.IMAGE_RENDERED, () => {
+    testUtils.onNextImageRendered(element, () => {
       setTimeout(() => {
         const index1 = [32, 32, 0];
         const index2 = [10, 1, 0];
@@ -816,12 +810,17 @@ describe('LengthTool:', () => {
   function testAutoDelete(done, imageInfo1, index1, index2, shouldDelete) {
     // avoid multiple call of done() in case of multiple events being triggered
     const originalDone = done;
+    // A final stats callback may be queued when the removal event completes
+    // the test. Never let that callback inspect the next test's store.
+    let finished = false;
     done = () => {
+      finished = true;
       done = () => {};
       done.fail = () => {};
       originalDone();
     };
     done.fail = (message) => {
+      finished = true;
       done = () => {};
       done.fail = () => {};
       originalDone.fail(message);
@@ -851,10 +850,10 @@ describe('LengthTool:', () => {
     });
 
     const detectNormalCompletion = () => {
-      const lengthAnnotations = annotation.state.getAnnotations(
-        LengthTool.toolName,
-        element
-      );
+      if (finished) return;
+      const lengthAnnotations = annotation.state.getAnnotations({
+        toolName: LengthTool.toolName,
+      });
       // Can successfully add Length tool to annotationManager
       expect(lengthAnnotations).toBeDefined();
       expect(lengthAnnotations.length).toBe(1);
@@ -886,6 +885,7 @@ describe('LengthTool:', () => {
     });
     eventTarget.addEventListener(csToolsEvents.ANNOTATION_MODIFIED, () => {
       setTimeout(() => {
+        if (finished) return;
         try {
           if (!trackComplete) {
             trackComplete = true;
@@ -901,6 +901,7 @@ describe('LengthTool:', () => {
     });
     eventTarget.addEventListener(csToolsEvents.ANNOTATION_ADDED, () => {
       setTimeout(() => {
+        if (finished) return;
         try {
           const { imageData } = vp.getImageData();
           const {
@@ -927,8 +928,9 @@ describe('LengthTool:', () => {
       }, 1);
     });
 
-    element.addEventListener(Events.IMAGE_RENDERED, () => {
+    testUtils.onNextImageRendered(element, () => {
       setTimeout(() => {
+        if (finished) return;
         try {
           const { imageData } = vp.getImageData();
           const {

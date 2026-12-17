@@ -4,7 +4,7 @@ import {
   Enums,
   CONSTANTS,
   eventTarget,
-  utilities,
+  displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
   initDemo,
@@ -12,7 +12,6 @@ import {
   setTitleAndDescription,
   addButtonToToolbar,
   createInfoSection,
-  downloadSurfacesData,
   addManipulationBindings,
   addLabelToToolbar,
   createAndCacheGeometriesFromSurfaces,
@@ -28,12 +27,11 @@ const {
   ToolGroupManager,
   Enums: csToolsEnums,
   segmentation,
-  BrushTool,
 } = cornerstoneTools;
 
 setTitleAndDescription(
   'Surface to Stack Labelmap',
-  'This demonstration showcases the usage of PolySEG WASM module to convert a surface to a labelmap. '
+  'Convert the five lung surfaces into a labelmap on the CT stack.'
 );
 
 const { ViewportType } = Enums;
@@ -49,38 +47,28 @@ const content = document.getElementById('content');
 const viewportGrid = document.createElement('div');
 
 viewportGrid.style.display = 'flex';
-viewportGrid.style.display = 'flex';
 viewportGrid.style.flexDirection = 'row';
 
 const element1 = document.createElement('div');
 const element2 = document.createElement('div');
-const element3 = document.createElement('div');
 element1.style.width = size;
 element1.style.height = size;
 element2.style.width = size;
 element2.style.height = size;
-element3.style.width = size;
-element3.style.height = size;
 
 // Disable right click context menu so we can have right click tools
 element1.oncontextmenu = (e) => e.preventDefault();
 element2.oncontextmenu = (e) => e.preventDefault();
-element3.oncontextmenu = (e) => e.preventDefault();
 
 viewportGrid.appendChild(element1);
 viewportGrid.appendChild(element2);
-viewportGrid.appendChild(element3);
 
 content.appendChild(viewportGrid);
 
 createInfoSection(content, { ordered: true })
-  .addInstruction('Use the Brush Tool for segmentation in MPR viewports')
-  .addInstruction(
-    'Toggle between different segmentation tools like Sphere Brush and Eraser'
-  )
-  .addInstruction('Convert the labelmap to a 3D surface representation')
-  .addInstruction('Manipulate the 3D view using the Trackball Rotate Tool')
-  .addInstruction('Toggle the visibility of the 3D anatomy model');
+  .addInstruction('Wait for the lung surfaces to appear on the left.')
+  .addInstruction('Select Convert surface to labelmap.')
+  .addInstruction('Scroll through the CT on the right to inspect the labels.');
 
 // ============================= //
 const toolGroupId = 'ToolGroup_MPR';
@@ -93,14 +81,15 @@ const viewportId2 = 'CT';
 
 addButtonToToolbar({
   title: 'Convert surface to labelmap',
-  onClick: async () => {
-    // add the 3d representation to the 3d toolgroup
-    await segmentation.addSegmentationRepresentations(viewportId2, [
-      {
-        segmentationId,
-        type: csToolsEnums.SegmentationRepresentations.Labelmap,
-      },
-    ]);
+  onClick: () => {
+    const item = segmentation.get(segmentationId);
+    if (!item) return;
+
+    const output = renderingEngine.getViewport(viewportId2);
+    item.display.forViewport(output).setRepresentation('Labelmap');
+    cornerstoneTools.context.forViewport(output).configure({
+      scope: { exclude: [] },
+    });
   },
 });
 
@@ -127,7 +116,6 @@ async function run() {
   await initDemo();
 
   // Add tools to Cornerstone3D
-  cornerstoneTools.addTool(BrushTool);
 
   // Define tool groups to add the segmentation display tool to
   toolGroup1 = ToolGroupManager.createToolGroup(toolGroupId);
@@ -174,8 +162,7 @@ async function run() {
   toolGroup1.addViewport(viewportId1, renderingEngineId);
   toolGroup2.addViewport(viewportId2, renderingEngineId);
 
-  utilities.genericViewportDisplaySetMetadataProvider.add(displaySetId, {
-    kind: 'planar',
+  displaySetRegistry.add(displaySetId, {
     imageIds,
   });
 
@@ -185,9 +172,9 @@ async function run() {
 
   cornerstoneTools.utilities.stackContextPrefetch.enable(stackViewport.element);
 
-  const surfaces = await downloadSurfacesData();
-
-  const geometriesInfo = await createAndCacheGeometriesFromSurfaces(surfaces);
+  const geometriesInfo = await createAndCacheGeometriesFromSurfaces({
+    frameOfReferenceUID: stackViewport.getFrameOfReferenceUID(),
+  });
 
   // Add the segmentations to state
   segmentation.addSegmentations([
@@ -205,13 +192,15 @@ async function run() {
     },
   ]);
 
-  // // Add the segmentation representation to the viewport
-  await segmentation.addSegmentationRepresentations(viewportId1, [
-    {
-      segmentationId,
-      type: csToolsEnums.SegmentationRepresentations.Surface,
-    },
-  ]);
+  const input = renderingEngine.getViewport(viewportId1);
+  segmentation
+    .get(segmentationId)
+    .display.forViewport(input)
+    .setRepresentation('Surface');
+  // Keep the output empty until the user requests a conversion.
+  cornerstoneTools.context
+    .forViewport(renderingEngine.getViewport(viewportId2))
+    .configure({ scope: { exclude: [{ segmentationId }] } });
 
   // Render the image
   renderingEngine.renderViewports([viewportId1, viewportId2]);

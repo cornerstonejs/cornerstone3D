@@ -1,4 +1,9 @@
-import { RenderingEngine, Enums, utilities } from '@cornerstonejs/core';
+import {
+  RenderingEngine,
+  Enums,
+  displaySetRegistry,
+  utilities,
+} from '@cornerstonejs/core';
 
 async function run(element, imageIds) {
   const renderingEngine = new RenderingEngine('engine');
@@ -11,13 +16,15 @@ async function run(element, imageIds) {
 
   const viewport = renderingEngine.getViewport('stack');
 
-  const displaySetId = JSON.stringify([viewport.renderingEngineId, viewport.id, imageIds[0]]);
-  utilities.genericViewportDisplaySetMetadataProvider.add(displaySetId, {
-    kind: 'planar',
-    imageIds,
-    initialImageIdIndex: 0,
-  });
-  await viewport.setDisplaySets({ displaySetId });
+  const displaySetId = utilities.uuidv4();
+  const descriptor = { imageIds };
+  displaySetRegistry.add(displaySetId, descriptor);
+  try {
+    await viewport.setDisplaySets({ displaySetId, options: { initialImageIdIndex: 0 } });
+  } catch (error) {
+    if (displaySetRegistry.get(displaySetId) === descriptor) displaySetRegistry.remove(displaySetId);
+    throw error;
+  }
 }
 
 export default run;
