@@ -241,7 +241,21 @@ function defaultGetTextLines(data, targetId): string[] {
 
   textLines.push(`(${index[0]}, ${index[1]}, ${index[2]})`);
 
-  textLines.push(`${value.toFixed(2)} ${modalityUnit}`);
+  // A color image gives an RGB value, and an ultrasound region gives one value
+  // per axis with its own unit, as in ProbeTool.
+  if (value instanceof Array && modalityUnit instanceof Array) {
+    for (let i = 0; i < value.length; i++) {
+      textLines.push(
+        `${cornerstoneUtilities.roundNumber(value[i])} ${modalityUnit[i]}`
+      );
+    }
+  } else if (value instanceof Array) {
+    textLines.push(
+      `${cornerstoneUtilities.roundNumber(value)} ${modalityUnit}`
+    );
+  } else {
+    textLines.push(`${value.toFixed(2)} ${modalityUnit}`);
+  }
 
   return textLines;
 }
