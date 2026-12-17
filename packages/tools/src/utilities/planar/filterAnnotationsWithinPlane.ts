@@ -19,7 +19,7 @@ const PARALLEL_THRESHOLD = 1 - EPSILON;
  */
 export function filterAnnotationsWithinSamePlane(
   annotations: Annotations,
-  camera: Types.ICamera
+  camera: Pick<Types.ICamera, 'viewPlaneNormal'>
 ): Annotations {
   const { viewPlaneNormal } = camera;
 
