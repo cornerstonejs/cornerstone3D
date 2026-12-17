@@ -73,6 +73,8 @@ export interface PlanarRegisteredDataSet {
   imageData?: vtkImageData;
   useWorldCoordinateImageData?: boolean;
   reference?: ViewportDataReference;
+  /** The display set flag: false keeps an oblique data set on its acquired frames. */
+  isReconstructable?: boolean;
 }
 
 export interface PlanarSetDataOptions {
