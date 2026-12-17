@@ -118,6 +118,16 @@ describe('stackViewport_node_render', function () {
     return promise;
   });
 
+  it('does not throw on a reset before the image loads', async () => {
+    expect(() => viewport.resetProperties()).not.toThrow();
+    expect(() => viewport.resetToDefaultProperties()).not.toThrow();
+
+    const pending = viewport.setStack([imageId], 0);
+    expect(() => viewport.resetProperties()).not.toThrow();
+    expect(() => viewport.resetToDefaultProperties()).not.toThrow();
+    await pending;
+  });
+
   describe('VOI on the CPU path', () => {
     const lutA = { firstValueMapped: 0, numBitsPerEntry: 8, lut: [0, 64, 255] };
     const lutB = {
