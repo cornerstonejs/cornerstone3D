@@ -156,11 +156,11 @@ export function iterateOverPointsInShape({
           pointsInShape.push({
             value,
             index,
-            pointIJK,
+            pointIJK: [...pointIJK],
             pointLPS: pointLPS.slice(),
           });
 
-          callback({ value, index, pointIJK, pointLPS });
+          callback?.({ value, index, pointIJK, pointLPS });
         }
       }
     }
