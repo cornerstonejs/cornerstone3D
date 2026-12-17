@@ -131,20 +131,59 @@ const doubleClickState: IDoubleClickState = {
  * @private
  */
 function mouseDownListener(evt: MouseEvent) {
+  // Set when this press flushes a rejected double-click pair. The browser may
+  // still emit a native dblclick for that pair, which must not clean up this
+  // press's pending click or emit MOUSE_DOUBLE_CLICK.
+  let rejectedDoubleClickPair = false;
+
   if (doubleClickState.doubleClickTimeout) {
-    // A second identical click will be a double click event, so ignore it
+    // A second press with the same buttons is only a double click when it
+    // lands on the same element and within the drag tolerance of the first
+    // press. Movement normally flushes the pending click via _onMouseMove,
+    // but pen/touch input, remote desktops and automation can deliver two
+    // presses with no mousemove on this element at all. Without this check
+    // the second press is ignored and the second mouseup simply discards the
+    // pending first click, losing both clicks.
     if (evt.buttons === doubleClickState.mouseDownEvent.buttons) {
+      const pending = doubleClickState.mouseDownEvent;
+      const isSamePress =
+        evt.currentTarget === state.element &&
+        Math.abs(evt.clientX - pending.clientX) +
+          Math.abs(evt.clientY - pending.clientY) <=
+          DOUBLE_CLICK_DRAG_TOLERANCE;
+      if (isSamePress) {
+        // A real double click: the browser's dblclick event follows.
+        doubleClickState.ignoreDoubleClick = false;
+        return;
+      }
+
+      // _doStateMouseDownAndUp only runs the mouse-up cleanup when a mouseup
+      // was recorded. Pen/touch emulation and automation can deliver two
+      // presses without one, so finish the previous interaction by hand
+      // before its state is replaced below.
+      if (!doubleClickState.mouseUpEvent) {
+        clearTimeout(state.preventClickTimeout);
+        // A long first press may already have fired _preventClickHandler and
+        // marked it as not a click. Clearing the timer does not undo that, so
+        // reset it for the new press's own click classification.
+        state.isClickEvent = true;
+        state.element?.addEventListener('mousemove', mouseMoveListener);
+      }
+
+      // The first press was a click of its own; dispatch it before this
+      // press starts its own double-click window below.
+      _doStateMouseDownAndUp();
+      rejectedDoubleClickPair = true;
+    } else {
+      // Record the second button or the changed button event as the initial
+      // button down state so that the multi-button event can be detected
+      doubleClickState.mouseDownEvent = evt;
+
+      // If second button is added, then ensure double click timeout is terminated
+      // and do not handle three or more button gestures.
+      _doStateMouseDownAndUp();
       return;
     }
-
-    // Record the second button or the changed button event as the initial
-    // button down state so that the multi-button event can be detected
-    doubleClickState.mouseDownEvent = evt;
-
-    // If second button is added, then ensure double click timeout is terminated
-    // and do not handle three or more button gestures.
-    _doStateMouseDownAndUp();
-    return;
   }
 
   // Handle multi-button clicks by adding a delay before handling them.
@@ -160,7 +199,9 @@ function mouseDownListener(evt: MouseEvent) {
   // First mouse down of a potential double click. So save it and start
   // a timeout to determine a double click.
   doubleClickState.mouseDownEvent = evt;
-  doubleClickState.ignoreDoubleClick = false;
+  if (!rejectedDoubleClickPair) {
+    doubleClickState.ignoreDoubleClick = false;
+  }
 
   state.element = <HTMLDivElement>evt.currentTarget;
 
