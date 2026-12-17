@@ -95,8 +95,11 @@ export class NaturalTagListener {
     const dictEntry =
       !tagData && !isPrivate ? dictionaryLookup(tag) : undefined;
     const info = isPrivate ? undefined : tagInfo;
+    // The Tags name comes first: a few Tags entries use a name that differs
+    // from the dcmjs keyword (e.g. RadiopharmaceuticalInfo for 00540016), and
+    // the dcmjs reader passes its own keyword as tagInfo.name.
     const name =
-      info?.name || tagData?.[DEFAULT_NAME_KEY] || dictEntry?.name || tag;
+      tagData?.[DEFAULT_NAME_KEY] || info?.name || dictEntry?.name || tag;
     const singleVm = resolveSingleVm(tagData, dictEntry, info);
 
     next(tag, tagInfo);
