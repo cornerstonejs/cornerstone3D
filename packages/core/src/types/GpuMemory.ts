@@ -153,6 +153,16 @@ type RunGpuMemoryCalibrationOptions = {
   startBytes?: number;
   /** The growth of each step, in bytes. */
   stepBytes?: number;
+  /**
+   * The largest step, in bytes: by default twice the failed size. A run never
+   * allocates more than 32 GB.
+   */
+  maxBytes?: number;
+  /**
+   * Cancels the run before its next step. The run then records nothing,
+   * ends its wait for WebGL, and rejects with the reason of the signal.
+   */
+  signal?: AbortSignal;
 };
 
 /**

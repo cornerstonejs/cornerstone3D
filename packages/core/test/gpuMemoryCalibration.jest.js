@@ -225,13 +225,40 @@ describe('a calibration run', () => {
     expect(leftWith).toBeNull();
   });
 
-  it('stops at 32 GB with no failure, and ends its wait', async () => {
+  it('stops at twice the failed size with no failure, and ends its wait', async () => {
+    fail(300 * MEGABYTE);
+
+    const { stress, steps } = fakeStress(Infinity);
+    const result = await runGpuMemoryCalibration();
+    const start = Math.round(0.9 * 300 * MEGABYTE);
+    const step = Math.round(0.1 * start);
+    const targets = steps.map(({ targetBytes }) => targetBytes);
+
+    /** 13 steps, where 32 GB took some 1,200 steps of 27 MB. */
+    expect(targets).toEqual(
+      Array.from({ length: 13 }, (_, index) => start + index * step)
+    );
+    expect(targets.at(-1)).toBeLessThanOrEqual(600 * MEGABYTE);
+    expect(targets.at(-1) + step).toBeGreaterThan(600 * MEGABYTE);
+    expect(result).toEqual({
+      largestSuccessBytes: targets.at(-1),
+      at: expect.any(Number),
+    });
+    expect(getStoredRenderingCapabilities().history.calibration).toEqual(
+      result
+    );
+    expect(stress.release).toHaveBeenCalled();
+    expect(isWebGLBlocked()).toBe(false);
+  });
+
+  it('never allocates above 32 GB, whatever its largest step', async () => {
     fail(GIGABYTE);
 
     const { steps } = fakeStress(Infinity);
     const result = await runGpuMemoryCalibration({
       startBytes: 30 * GIGABYTE,
       stepBytes: GIGABYTE,
+      maxBytes: 64 * GIGABYTE,
     });
 
     expect(steps.map(({ targetBytes }) => targetBytes / GIGABYTE)).toEqual([
@@ -239,6 +266,47 @@ describe('a calibration run', () => {
     ]);
     expect(result.largestSuccessBytes).toBe(32 * GIGABYTE);
     expect(result.failedBytes).toBeUndefined();
+    expect(isWebGLBlocked()).toBe(false);
+  });
+
+  it('stops before its next step when its signal aborts, records nothing, and ends its wait', async () => {
+    fail(GIGABYTE);
+
+    const controller = new AbortController();
+    const reason = new Error('cancelled by the user');
+    const { stress, steps } = fakeStress(Infinity, () => {
+      if (steps.length === 2) {
+        controller.abort(reason);
+      }
+    });
+
+    await expect(
+      runGpuMemoryCalibration({ signal: controller.signal })
+    ).rejects.toBe(reason);
+
+    expect(steps).toHaveLength(2);
+    expect(
+      getStoredRenderingCapabilities().history.calibration
+    ).toBeUndefined();
+    expect(window.localStorage.getItem(CALIBRATION_PENDING_KEY)).toBeNull();
+    expect(stress.release).toHaveBeenCalled();
+    expect(isWebGLBlocked()).toBe(false);
+    expect(canRunGpuMemoryCalibration()).toBe(true);
+  });
+
+  it('allocates nothing when its signal has aborted before the start', async () => {
+    fail(GIGABYTE);
+    fakeStress(Infinity);
+    createGpuMemoryStress.mockClear();
+
+    const controller = new AbortController();
+
+    controller.abort();
+
+    await expect(
+      runGpuMemoryCalibration({ signal: controller.signal })
+    ).rejects.toBeDefined();
+    expect(createGpuMemoryStress).not.toHaveBeenCalled();
     expect(isWebGLBlocked()).toBe(false);
   });
 

@@ -40,8 +40,16 @@ const log = coreLog.getLogger('utilities', 'gpuMemoryCalibration');
  */
 export const CALIBRATION_PENDING_KEY = 'cornerstone3D.gpuMemoryCalibration';
 
-/** A run stops here when nothing failed. */
+/** No run allocates more than this. */
 const CALIBRATION_MAX_BYTES = 32 * 1024 ** 3;
+
+/**
+ * A run with no failure stops at this multiple of the failed size. A GPU that
+ * shares system memory pages instead of failing, so with no stop below 32 GB
+ * a run on it climbs for hundreds of steps. A success above the failed size
+ * gives no larger suggestion either (see `suggestedLimitFor`).
+ */
+const CALIBRATION_MAX_SHARE = 2;
 
 /** The first step is this share of the failed size. */
 const START_SHARE = 0.9;
@@ -120,6 +128,13 @@ function removePending(): void {
   }
 }
 
+/** The error of a cancelled run: the reason of its signal, when it has one. */
+function cancelReason(signal: AbortSignal): unknown {
+  return (
+    signal.reason ?? new Error('runGpuMemoryCalibration: the run was cancelled')
+  );
+}
+
 /** Stores a result and fires `GPU_MEMORY_CALIBRATED`. */
 function finish(result: GpuMemoryCalibration): GpuMemoryCalibration {
   storeGpuMemoryCalibration(result);
@@ -137,7 +152,8 @@ function finish(result: GpuMemoryCalibration): GpuMemoryCalibration {
  * the viewports, so the result is the texture memory with the viewer open.
  *
  * - The first step is 90 % of the failed size of the last failure, and each
- *   step adds 10 % of the first step, up to 32 GB.
+ *   step adds 10 % of the first step, up to twice the failed size (never
+ *   above 32 GB). A run that reaches that size with no failure ends there.
  * - Before each step, a record of the step is stored, so a run that stops the
  *   tab is recorded by the next page of the tab, and a wait for WebGL starts
  *   in every tab, so the other tabs upload no large texture meanwhile.
@@ -150,12 +166,17 @@ function finish(result: GpuMemoryCalibration): GpuMemoryCalibration {
  * - A page that the user closes or leaves during the run removes the record
  *   of its step (`pagehide`), so the run records nothing. A tab that the
  *   system stops gets no `pagehide`, and its record stays.
+ * - An abort of `options.signal` stops the run before its next step: the run
+ *   records nothing, ends its wait and rejects with the reason of the
+ *   signal. A step that is under way finishes first.
  *
  * It runs only when the application calls it, never at the start of a page.
  * It rejects when `canRunGpuMemoryCalibration()` is false.
  *
  * @param options.startBytes - the size of the first step
  * @param options.stepBytes - the growth of each step
+ * @param options.maxBytes - the largest step
+ * @param options.signal - cancels the run
  * @returns the result, when the page survives the run
  *
  * @experimental It may change in a later 5.x version.
@@ -178,6 +199,21 @@ async function runGpuMemoryCalibration(
     options.stepBytes > 0
       ? options.stepBytes
       : Math.max(1024 * 1024, Math.round(startBytes * STEP_SHARE));
+  const maxBytes = Math.min(
+    CALIBRATION_MAX_BYTES,
+    Math.max(
+      startBytes,
+      options.maxBytes > 0
+        ? options.maxBytes
+        : failedBytes * CALIBRATION_MAX_SHARE
+    )
+  );
+  const { signal } = options;
+
+  if (signal?.aborted) {
+    throw cancelReason(signal);
+  }
+
   const stress = createGpuMemoryStress();
 
   if (!stress) {
@@ -188,6 +224,7 @@ async function runGpuMemoryCalibration(
   const renderer = getRenderingCapabilities().renderer;
   let lastOkBytes = 0;
   let failedAt: number | undefined;
+  let cancelled = false;
 
   running = true;
   window.addEventListener('pagehide', removePending);
@@ -195,9 +232,14 @@ async function runGpuMemoryCalibration(
   try {
     for (
       let step = 0, targetBytes = startBytes;
-      targetBytes <= CALIBRATION_MAX_BYTES;
+      targetBytes <= maxBytes;
       step++, targetBytes += stepBytes
     ) {
+      if (signal?.aborted) {
+        cancelled = true;
+        break;
+      }
+
       writePending({
         tabId,
         pageId,
@@ -227,6 +269,14 @@ async function runGpuMemoryCalibration(
   /** With no failure, nothing stops the other tabs any longer. */
   if (failedAt === undefined) {
     endWebGLBlock('calibration');
+  }
+
+  if (cancelled) {
+    log.info(
+      `the calibration was cancelled after ${lastOkBytes} bytes that worked`
+    );
+
+    throw cancelReason(signal);
   }
 
   return finish({
