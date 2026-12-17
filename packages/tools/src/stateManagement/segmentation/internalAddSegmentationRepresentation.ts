@@ -1,11 +1,16 @@
-import { getEnabledElementByViewportId, utilities } from '@cornerstonejs/core';
+import {
+  eventTarget,
+  getEnabledElementByViewportId,
+  utilities,
+} from '@cornerstonejs/core';
 import type {
   RenderingConfig,
   RepresentationPublicInput,
 } from '../../types/SegmentationStateTypes';
+import type { SegmentationRenderedEventDetail } from '../../types/EventTypes';
 import CORNERSTONE_COLOR_LUT from '../../constants/COLOR_LUT';
 import { triggerAnnotationRenderForViewportIds } from '../../utilities/triggerAnnotationRenderForViewportIds';
-import { SegmentationRepresentations } from '../../enums';
+import { Events, SegmentationRepresentations } from '../../enums';
 import {
   triggerSegmentationModified,
   triggerSegmentationDataModified,
@@ -20,6 +25,53 @@ import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
 const cs3dLogger = cornerstoneUtilities.logger.toolsLog.getLogger(
   'stateManagement.segmentation.internalAddSegmentationRepresentation'
 );
+
+/**
+ * Tracks segmentations that already have a pending "data modified after render"
+ * trigger scheduled, so multiple representation additions for the same
+ * segmentation (e.g. a labelmap in a 2D viewport and a surface in a 3D viewport)
+ * result in a single trigger.
+ */
+const pendingRenderTriggers = new Set<string>();
+
+/**
+ * Schedules a single triggerSegmentationDataModified for the segmentation once
+ * its representation has rendered (i.e. the viewport actors exist).
+ *
+ * Triggering synchronously during the add runs before the actors exist and does
+ * not complete the visual refresh, while triggering it from more than one place
+ * runs the conversion twice for the same change. Waiting for a single render and
+ * coalescing per segmentation keeps it to one trigger after the actors are in
+ * place.
+ */
+function scheduleSegmentationDataModifiedAfterRender(segmentationId: string) {
+  if (pendingRenderTriggers.has(segmentationId)) {
+    return;
+  }
+
+  pendingRenderTriggers.add(segmentationId);
+
+  const onSegmentationRendered = (
+    event: CustomEvent<SegmentationRenderedEventDetail>
+  ) => {
+    if (event.detail?.segmentationId !== segmentationId) {
+      return;
+    }
+
+    eventTarget.removeEventListener(
+      Events.SEGMENTATION_RENDERED,
+      onSegmentationRendered as EventListener
+    );
+    pendingRenderTriggers.delete(segmentationId);
+
+    triggerSegmentationDataModified(segmentationId);
+  };
+
+  eventTarget.addEventListener(
+    Events.SEGMENTATION_RENDERED,
+    onSegmentationRendered as EventListener
+  );
+}
 
 function internalAddSegmentationRepresentation(
   viewportId: string,
@@ -86,10 +138,7 @@ function internalAddSegmentationRepresentation(
     triggerAnnotationRenderForViewportIds([viewportId]);
   }
 
-  if (representationInput.type === SegmentationRepresentations.Surface) {
-    triggerSegmentationDataModified(segmentationId);
-  }
-
+  scheduleSegmentationDataModifiedAfterRender(segmentationId);
   triggerSegmentationModified(segmentationId);
 }
 
