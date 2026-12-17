@@ -3,6 +3,7 @@ import {
   triggerSegmentationRenderBySegmentationId,
   triggerSegmentationRenderForModified,
 } from '../../stateManagement/segmentation/SegmentationRenderingEngine';
+import { isPhaseChange } from '../../stateManagement/segmentation/events/triggerSegmentationDataModified';
 import onLabelmapSegmentationDataModified from './labelmap/onLabelmapSegmentationDataModified';
 import { getSegmentation } from '../../stateManagement/segmentation/getSegmentation';
 import { updateContourCutsOfModifiedSegmentation } from '../../tools/displayTools/Contour/contourCuts';
@@ -27,9 +28,7 @@ const onSegmentationDataModified = function (
 
   // A whole phase switch must repaint on the next frame. Waiting for
   // playback to go quiet would freeze the overlay for the entire cine.
-  const { dimensionGroupNumber, segmentIndex, modifiedSlicesToUse } =
-    evt.detail;
-  if (dimensionGroupNumber && !segmentIndex && !modifiedSlicesToUse) {
+  if (isPhaseChange(evt.detail)) {
     triggerSegmentationRenderBySegmentationId(segmentationId);
     return;
   }

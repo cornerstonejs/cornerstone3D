@@ -35,6 +35,8 @@ import {
   RectangleROIStartEndThresholdTool,
   CircleROIStartEndThresholdTool,
   PaintFillTool,
+  RectangleScissorsTool,
+  CircleScissorsTool,
   BrushTool,
   LengthTool,
   ProbeTool,
@@ -52,6 +54,9 @@ import {
 } from '../../packages/tools/src/utilities/magnifyLoupe';
 import { createStudy } from '../../packages/tools/examples/viewportDisplay/createStudy';
 import {
+  dispatchMouseDownOnElement,
+  dispatchMouseMoveOnDocument,
+  dispatchMouseUpOnDocument,
   mouseDragPath,
   mouseDrag,
   renderAndWait,
@@ -147,6 +152,56 @@ async function pair(threeD = false, editWithContour = false, fill = false) {
   }
   return { left, right };
 }
+
+test.each(
+  [CircleScissorsTool, RectangleScissorsTool].map(
+    (Tool) => [Tool.toolName, Tool] as const
+  )
+)(
+  'discards a %s outline if the source phase changes before pointer up',
+  async (toolName, Tool) => {
+    const { left } = await pair();
+    const masks = imageLoader.createAndCacheDerivedLabelmapImages(
+      study.imageIds
+    );
+    segmentation.addSegmentations([
+      {
+        segmentationId: target.segmentationId,
+        segments: { 1: {} },
+        representation: {
+          type: Enums.SegmentationRepresentations.Labelmap,
+          data: {
+            imageIds: masks.map((mask) => mask.imageId),
+            referencedImageIds: study.imageIds,
+          },
+        },
+      },
+    ]);
+    const { element, toolGroup } = ctx;
+    addTool(Tool);
+    toolGroup.addTool(toolName);
+    toolGroup.setToolPassive(BrushTool.toolName);
+    toolGroup.setToolActive(toolName, { bindings: [{ mouseButton: 1 }] });
+    const scissors = toolGroup.getToolInstance(toolName) as InstanceType<
+      typeof Tool
+    >;
+    const painted = () => masks.some((m) => m.getPixelData().some(Boolean));
+    await renderAndWait(element, left);
+    dispatchMouseDownOnElement(element, [93, 92], 1);
+    dispatchMouseMoveOnDocument(element, [129, 133], 1);
+    expect(scissors.isDrawing).toBe(true);
+    left.setViewState({ dimensionGroupNumber: 20 });
+    dispatchMouseUpOnDocument(element, [129, 133]);
+    expect(scissors.isDrawing).toBe(false);
+    expect(painted()).toBe(false);
+    await renderAndWait(element, left);
+    mouseDrag(element, [93, 92], [129, 133]);
+    await expect.poll(painted).toBe(true);
+    expect(
+      masks.slice(0, 95).every((m) => !m.getPixelData().some(Boolean))
+    ).toBe(true);
+  }
+);
 
 test('keeps original group numbers for a mask covering only groups 10 and 20 of the scan', async () => {
   const { left, right } = await pair();
@@ -1439,6 +1494,44 @@ test('reports a 3D point in volume order while sampling a reversed stack in imag
 });
 
 describe('shared dynamic volume', () => {
+  test('rejects an invalid 3D group before changing the phase or camera', async () => {
+    const { left } = await pair(true);
+    const right = ctx.renderingEngine.getViewport<VolumeViewport3D>('second');
+    study.volume.dimensionGroupNumber = 5;
+    const before = right.getViewState();
+    const pixel = () => right.getImageData().voxelManager.getAtIJK(32, 32, 2);
+    const events: string[] = [];
+    const record = (e: Event) => events.push(e.type);
+    const names = [
+      Core.Events.CAMERA_MODIFIED,
+      Core.Events.VIEWPORT_DIMENSION_GROUP_CHANGED,
+    ];
+    for (const name of names) right.element.addEventListener(name, record);
+    try {
+      for (const dimensionGroupNumber of [0, 21, 2.5, NaN, Infinity]) {
+        expect(() =>
+          right.setViewState({
+            dimensionGroupNumber,
+            parallelScale: before.parallelScale * 2,
+          })
+        ).toThrow(RangeError);
+      }
+      expect(right.getViewState()).toEqual(before);
+      expect(right.getViewReference().dimensionGroupNumber).toBe(20);
+      expect(pixel()).toBe(140);
+      expect(left.getViewReference().dimensionGroupNumber).toBe(10);
+      expect(study.volume.dimensionGroupNumber).toBe(5);
+      expect(events).toEqual([]);
+    } finally {
+      for (const name of names) right.element.removeEventListener(name, record);
+    }
+    right.setViewReference({ dimensionGroupNumber: 21 });
+    expect(right.getViewReference().dimensionGroupNumber).toBe(20);
+    right.setViewState({ dimensionGroupNumber: undefined });
+    expect(right.getViewReference().dimensionGroupNumber).toBe(5);
+    expect(pixel()).toBe(35);
+  });
+
   test.each([false, true])(
     'pins actual image data and pixels to 10 and 20 (MIP = %s)',
     async (threeD) => {

@@ -1,7 +1,5 @@
 import { refreshOnce } from '../stateManagement/batch';
-import { membership } from './evaluation';
 import { Enums, eventTarget, getEnabledElement } from '@cornerstonejs/core';
-import type { Types } from '@cornerstonejs/core';
 import {
   Events,
   SegmentationRepresentations as Representation,
@@ -19,7 +17,12 @@ import {
   addDefaultSegmentationListener,
   removeSegmentationListener,
 } from '../stateManagement/segmentation/segmentationEventManager';
-import { activeSegmentationEntry, describe } from './evaluation';
+import {
+  activeSegmentationEntry,
+  describe,
+  membership,
+  selectInitialSegmentation,
+} from './evaluation';
 import { observe, notifySurfaceRemoved } from './mounted';
 import { scopeContext } from './scope';
 import {
@@ -28,7 +31,10 @@ import {
   preferredRepresentation,
   styleFor,
 } from './settings';
-import { segmentationEntries } from '../stateManagement/records';
+import {
+  displayChanged,
+  segmentationEntries,
+} from '../stateManagement/records';
 import type { Entry } from '../stateManagement/records';
 
 const viewEvents = [
@@ -73,6 +79,12 @@ export function bindDisplay(element: HTMLDivElement) {
       if (previous.size || !segmentationEntries().next().done)
         triggerSegmentationRender(viewport);
     });
+  };
+  // A registered mask may predate the pane's source or selected phase.
+  // DISPLAY_MODIFIED already refreshes the pane when selection changes.
+  const refreshSource = () => {
+    if (selectInitialSegmentation(viewport)) displayChanged(viewport);
+    else refresh();
   };
   const mount = {
     refresh,
@@ -166,7 +178,7 @@ export function bindDisplay(element: HTMLDivElement) {
     },
     dispose() {
       for (const event of viewEvents)
-        element.removeEventListener(event, refresh);
+        element.removeEventListener(event, refreshSource);
       for (const event of globalEvents)
         eventTarget.removeEventListener(event, refresh);
       for (const item of previous.values()) {
@@ -192,15 +204,16 @@ export function bindDisplay(element: HTMLDivElement) {
       const next = group();
       if (previousGroup === next) return;
       previousGroup = next;
-      refresh();
+      refreshSource();
     };
     element.addEventListener(Enums.Events.CAMERA_MODIFIED, onCamera);
     mount.cleanup.add(() =>
       element.removeEventListener(Enums.Events.CAMERA_MODIFIED, onCamera)
     );
   }
-  for (const event of viewEvents) element.addEventListener(event, refresh);
+  for (const event of viewEvents)
+    element.addEventListener(event, refreshSource);
   for (const event of globalEvents)
     eventTarget.addEventListener(event, refresh);
-  refresh();
+  refreshSource();
 }

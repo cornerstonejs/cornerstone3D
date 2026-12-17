@@ -25,6 +25,9 @@ import { copySegment } from '../copySegment';
 import { removeSegment } from '../removeSegment';
 import { getSegmentation } from '../getSegmentation';
 import { removeAllSegmentations } from '../removeSegmentation';
+import * as rendering from '../SegmentationRenderingEngine';
+import onSegmentationDataModified from '../../../eventListeners/segmentation/segmentationDataModifiedEventListener';
+import { triggerSegmentationDataModified } from '../events/triggerSegmentationDataModified';
 import dynamicVolumeDimensionGroupChangedListener from '../../../eventListeners/segmentation/dynamicVolumeDimensionGroupChangedListener';
 import { Events } from '../../../enums';
 import type { Segmentation } from '../../../types/SegmentationStateTypes';
@@ -495,15 +498,41 @@ describe('dynamic labelmap volume', () => {
     const onModified = (evt) => details.push(evt.detail);
     eventTarget.addEventListener(Events.SEGMENTATION_DATA_MODIFIED, onModified);
 
-    dynamicVolumeDimensionGroupChangedListener({
-      detail: { volumeId: 'image-4d' },
-    } as CustomEvent);
-
-    eventTarget.removeEventListener(
+    const immediate = jest
+      .spyOn(rendering, 'triggerSegmentationRenderBySegmentationId')
+      .mockImplementation(() => {});
+    const edit = jest
+      .spyOn(rendering, 'triggerSegmentationRenderForModified')
+      .mockImplementation(() => {});
+    eventTarget.addEventListener(
       Events.SEGMENTATION_DATA_MODIFIED,
-      onModified
+      onSegmentationDataModified
     );
-    jest.restoreAllMocks();
+    try {
+      dynamicVolumeDimensionGroupChangedListener({
+        detail: { volumeId: 'image-4d' },
+      } as CustomEvent);
+      expect(immediate).toHaveBeenCalledWith('seg-4d');
+      expect(edit).not.toHaveBeenCalled();
+      eventTarget.removeEventListener(
+        Events.SEGMENTATION_DATA_MODIFIED,
+        onModified
+      );
+      // A whole-mask edit can have the same group and no slice or segment.
+      triggerSegmentationDataModified('seg-4d');
+      expect(edit).toHaveBeenCalledWith('seg-4d');
+      expect(immediate).toHaveBeenCalledTimes(1);
+    } finally {
+      eventTarget.removeEventListener(
+        Events.SEGMENTATION_DATA_MODIFIED,
+        onModified
+      );
+      eventTarget.removeEventListener(
+        Events.SEGMENTATION_DATA_MODIFIED,
+        onSegmentationDataModified
+      );
+      jest.restoreAllMocks();
+    }
     expect(details).toEqual([
       expect.objectContaining({
         segmentationId: 'seg-4d',

@@ -1,4 +1,9 @@
-import { getEnabledElementByIds, type Types } from '@cornerstonejs/core';
+import {
+  Enums,
+  getEnabledElementByIds,
+  type Types,
+  type VolumeViewport3D,
+} from '@cornerstonejs/core';
 import { released } from './lifetime';
 import type { ViewportSelector } from './types';
 import type { SegmentationRepresentation } from '../types/SegmentationStateTypes';
@@ -26,6 +31,35 @@ export function onSurfaceRemoved(listener: () => void) {
 
 export function notifySurfaceRemoved() {
   surfaceRemoved.forEach((listener) => listener());
+}
+
+// An intersection follows the mesh mounted on the 3D actor until its
+// replacement is ready. Retiring the conversion must not erase the outline
+// between frames, or keep the actor alive after unmount.
+export const mountedSurfaceByActor = new WeakMap<
+  object,
+  {
+    segmentationId: string;
+    surface: Types.ISurface;
+    group?: number;
+  }
+>();
+
+export function mountedSurfaces(
+  viewport: VolumeViewport3D,
+  segmentationId: string
+) {
+  return viewport
+    .getActors()
+    .map(({ actor }) => mountedSurfaceByActor.get(actor))
+    .filter((item) => item?.segmentationId === segmentationId);
+}
+
+/** Only a 3D pane mounts surfaces as geometry display sets. */
+export function showsSurfacesAsDisplaySets(
+  viewport: Types.IViewport
+): viewport is VolumeViewport3D {
+  return viewport.type === Enums.ViewportType.VOLUME_3D;
 }
 
 export const mountedViews = () => mounted.keys();

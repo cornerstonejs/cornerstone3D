@@ -1,4 +1,9 @@
 import { cache, geometryLoader, Enums } from '@cornerstonejs/core';
+import {
+  mountedSurfaceByActor,
+  observe,
+  unobserve,
+} from '../src/display/mounted';
 import { getConfig, setConfig } from '../src/config';
 import {
   generatedSurfaceFor,
@@ -72,6 +77,51 @@ test('shares work, ignores presentation changes and retries a failed conversion'
   cache.removeGeometryLoadObject(data.geometryIds.get(7));
   expect(await read()).not.toBe(data);
   expect(compute).toHaveBeenCalledTimes(3);
+});
+
+test('bounds cine meshes, reuses recent phases and keeps the displayed peer', async () => {
+  pixels.isDynamicVolume = () => true;
+  pixels.numDimensionGroups = 12;
+  const actor = {};
+  const peer = {
+    type: Enums.ViewportType.VOLUME_3D,
+    getActors: () => [{ actor }],
+    getViewState: () => ({ dimensionGroupNumber: 1 }),
+  };
+  let phase = 2;
+  const current = { getViewState: () => ({ dimensionGroupNumber: phase }) };
+  const surface = async (pane) =>
+    (await generatedSurfaceFor(mask(), pane)).geometryIds.get(7);
+  observe(peer, {
+    current: [{ segmentationId, type: 'Surface' }],
+    cleanup: new Set(),
+    dispose() {},
+  });
+  try {
+    const fixed = await surface(peer);
+    // The peer still draws phase 2 while waiting for phase 1 to mount.
+    mountedSurfaceByActor.set(actor, { segmentationId, group: 2 });
+    const keys = [];
+    for (phase = 2; phase <= 12; phase++) {
+      keys.push(await surface(current));
+    }
+    expect(cache.getGeometry(keys[0])).toBeDefined();
+    expect(cache.getGeometry(keys[1])).toBeUndefined();
+    expect(
+      keys.filter((key) => cache.getGeometry(key)).length
+    ).toBeLessThanOrEqual(3);
+    expect(await surface(peer)).toBe(fixed);
+    phase = 11;
+    expect(await surface(current)).toBe(keys.at(-2));
+    mountedSurfaceByActor.delete(actor);
+    phase = 3;
+    expect(await surface(current)).not.toBe(keys[1]);
+    expect(cache.getGeometry(keys[0])).toBeUndefined();
+    expect(cache.getGeometry(keys.at(-1))).toBeUndefined();
+    expect(cache.getGeometry(keys.at(-2))).toBeDefined();
+  } finally {
+    unobserve(peer);
+  }
 });
 
 test('evicting and reusing a geometry ID never lets a stale conversion delete its replacement', async () => {

@@ -48,9 +48,24 @@ export function triggerSegmentationDataModified(
   notifySegmentationDataModified(eventDetail);
 }
 
-/** @internal Playback changes what the labelmap shows without editing a phase.
- * Preserve the existing event and refresh the statistics for the new group. */
-export function notifySegmentationDataModified(
+// Only playback needs an immediate surface refresh. Whole-mask edits can
+// carry identical public event details, including the dimension group.
+const phaseChanges = new WeakSet<SegmentationDataModifiedEventDetail>();
+
+/** @internal */
+export function isPhaseChange(detail: SegmentationDataModifiedEventDetail) {
+  return phaseChanges.has(detail);
+}
+
+/** @internal Announce the new phase without retiring the previous phase's mesh. */
+export function notifyDimensionGroupChanged(
+  detail: SegmentationDataModifiedEventDetail
+) {
+  phaseChanges.add(detail);
+  notifySegmentationDataModified(detail);
+}
+
+function notifySegmentationDataModified(
   eventDetail: SegmentationDataModifiedEventDetail
 ) {
   setSegmentationDirty(eventDetail.segmentationId);

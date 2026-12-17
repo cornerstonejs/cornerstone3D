@@ -549,6 +549,14 @@ export function refreshTextureCosts(
       );
     }
   }
+  // Widening bypasses provision(). Release idle textures if the larger
+  // allocation no longer fits, keeping the resources of every live mapper.
+  if (
+    volumeTextureStore.budget &&
+    volumeTextureStore.bytesUsed > volumeTextureStore.budget
+  ) {
+    volumeTextureStore.evictUnheld();
+  }
 }
 
 export { VolumeTextureStore, volumeTextureStore };

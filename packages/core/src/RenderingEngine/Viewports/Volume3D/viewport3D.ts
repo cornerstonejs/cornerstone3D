@@ -21,7 +21,7 @@ import type {
 import { isImageActor } from '../../../utilities/actorCheck';
 import isEqual from '../../../utilities/isEqual';
 import { coreLog } from '../../../utilities/logger';
-import triggerEvent from '../../../utilities/triggerEvent';
+import validateDimensionGroup from '../../../utilities/validateDimensionGroup';
 import renderingEngineCache from '../../renderingEngineCache';
 import { createSharpeningSmoothingRenderPasses } from '../../renderPasses';
 import type {
@@ -718,14 +718,26 @@ class VolumeViewport3D extends BaseViewport<
    * gives it, is not applied.
    *
    * @param viewStatePatch - The camera fields to change.
+   * @throws RangeError if the mounted dynamic volume has no such dimension group.
    */
   setViewState(viewStatePatch: Partial<Volume3DCamera>): void {
     if (this.isDestroyed) {
       return;
     }
 
-    const previousCamera = this.getCameraForEvent();
+    // Check the phase before applying any camera fields. A geometry-only
+    // pane can still pin a phase for its surfaces without an image volume.
+    if (viewStatePatch.dimensionGroupNumber !== undefined) {
+      const volume = this.getMountedDynamicVolume();
+      if (volume) {
+        validateDimensionGroup(
+          viewStatePatch.dimensionGroupNumber,
+          volume.numDimensionGroups
+        );
+      }
+    }
 
+    const previousCamera = this.getCameraForEvent();
     const previous = this.viewState.dimensionGroupNumber;
     applyVolume3DCamera(this.renderContext, viewStatePatch);
     this.viewState = this.getRuntimeCamera();
@@ -743,20 +755,29 @@ class VolumeViewport3D extends BaseViewport<
     if (id) this.notifyGroup(id);
   };
 
-  private notifyGroup(changedVolumeId?: string) {
-    if (this.isDestroyed || this.suppressEvents) return;
+  /** Prefer the source, then the first dynamic overlay, as in a planar fusion. */
+  private getMountedDynamicVolume(
+    id?: string
+  ): IDynamicImageVolume | undefined {
     for (const volumeId of this.getVolumeIds()) {
-      if (changedVolumeId && changedVolumeId !== volumeId) continue;
+      if (id && id !== volumeId) continue;
       const volume = this.getVolumeRenderingOf(
         this.getDisplaySetIdForVolumeId(volumeId)
       )?.imageVolume;
-      if (!volume?.isDynamicVolume?.()) continue;
-      if (changedVolumeId && getOwnDimensionGroupNumber(this.viewState, volume))
-        continue;
-      notifyDimensionGroup(this, volume as IDynamicImageVolume, this.viewState);
-      if (changedVolumeId) this.render();
-      return;
+      if (volume?.isDynamicVolume?.()) return volume as IDynamicImageVolume;
     }
+  }
+
+  private notifyGroup(changedVolumeId?: string) {
+    if (this.isDestroyed || this.suppressEvents) return;
+    const volume = this.getMountedDynamicVolume(changedVolumeId);
+    if (
+      !volume ||
+      (changedVolumeId && getOwnDimensionGroupNumber(this.viewState, volume))
+    )
+      return;
+    notifyDimensionGroup(this, volume, this.viewState);
+    if (changedVolumeId) this.render();
   }
 
   /**
@@ -1195,18 +1216,17 @@ class VolumeViewport3D extends BaseViewport<
 
     const viewStatePatch = getViewReferenceCamera(this.getViewState(), viewRef);
 
+    // A reference may come from a different pane. Ignore an unavailable
+    // phase here, even if a second volume in the fusion has that phase.
     const group = viewRef.dimensionGroupNumber;
     if (
       group !== undefined &&
-      this.getVolumeIds().some((volumeId) => {
-        const binding = this.getVolumeBinding(volumeId);
-        const data = binding && this.getVolume3DPayload(binding);
-        return (
-          data?.renderMode === 'vtkVolume3d' &&
-          (!viewRef.volumeId || volumeId === viewRef.volumeId) &&
-          getOwnDimensionGroupNumber(viewRef, data.imageVolume)
-        );
-      })
+      getOwnDimensionGroupNumber(viewRef, this.getMountedDynamicVolume()) &&
+      (!viewRef.volumeId ||
+        getOwnDimensionGroupNumber(
+          viewRef,
+          this.getMountedDynamicVolume(viewRef.volumeId)
+        ))
     ) {
       this.setViewState({ ...viewStatePatch, dimensionGroupNumber: group });
     } else if (viewStatePatch) {

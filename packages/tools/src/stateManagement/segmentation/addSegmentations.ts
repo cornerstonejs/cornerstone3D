@@ -55,7 +55,7 @@ export function addSegmentations(
       initialEye(segmentationEntry(input.segmentationId), input.visible);
     registerContourSets(contours[i]);
   });
-  if (prepared.length) selectInitialSegmentations();
+  if (prepared.length) selectInitialSegmentations(suppressEvents);
   if (!suppressEvents) {
     for (const { segmentationId } of prepared) {
       triggerSegmentationAdded(segmentationId);

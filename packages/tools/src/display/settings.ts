@@ -127,8 +127,16 @@ function settings(viewport?: Viewport): Settings {
   return store;
 }
 
+const eligibilityListeners = new Set<(viewport: Viewport) => void>();
+
+export function onEligibilityChanged(listener: (viewport: Viewport) => void) {
+  eligibilityListeners.add(listener);
+}
+
 export function initializePane(viewport: Viewport) {
+  if (locals.has(viewport)) return;
   settings(viewport);
+  for (const select of eligibilityListeners) select(viewport);
 }
 
 function eachStore(fn: (store: Settings, viewport?: Viewport) => void) {
@@ -958,11 +966,13 @@ function planSettings(viewport: Viewport, commands: readonly Command[]) {
           Object.hasOwn(store, field) !== Object.hasOwn(next, field)))
   );
   if (!changes.length && !fieldsChanged.length) return;
+  const eligibility = fieldsChanged.some((key) =>
+    ['collections', 'scope', 'activeSegmentationId'].includes(key)
+  );
   return {
     viewport,
-    access: fieldsChanged.some((key) =>
-      ['collections', 'editing', 'scope', 'activeSegmentationId'].includes(key)
-    ),
+    eligibility,
+    access: eligibility || fieldsChanged.includes('editing'),
     apply(eyes: Set<Entry>) {
       for (const key of fieldsChanged) {
         if (!Object.hasOwn(next, key)) delete store[key];
@@ -1038,6 +1048,11 @@ function prepareSettings(commands: readonly Command[]): Prepared {
       if (!plans.length) return false;
       const eyes = new Set<Entry>();
       for (const plan of plans) plan.apply(eyes);
+      // Resolve selection against the complete batch before notifying observers.
+      for (const plan of plans) {
+        if (plan.viewport && plan.eligibility)
+          for (const select of eligibilityListeners) select(plan.viewport);
+      }
       if (plans.some((plan) => plan.access)) accessChanged();
       if (eyes.size) for (const listener of eyeListeners) listener(eyes);
       if (plans.some((plan) => !plan.viewport)) displayChanged();

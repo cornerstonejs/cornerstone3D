@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, it } from '@jest/globals';
+import { afterEach, describe, expect, it, jest } from '@jest/globals';
+import * as capabilities from '../src/utilities/renderingCapabilities';
 import ImageVolume from '../src/cache/classes/ImageVolume';
 import volumeTextureStore from '../src/cache/volumeTextureStore';
 import VoxelManager from '../src/utilities/VoxelManager';
@@ -150,6 +151,68 @@ describe('Float32 volume with integer decoded frames', () => {
     expect(voxels.getAtIndex(1)).toBe(62000);
     expect(getVolumeTextureDataType(volume)).toBe('Float32Array');
   });
+  it.each([Int8Array, Uint8ClampedArray, Int32Array, Uint32Array])(
+    'preserves fractional single and bulk writes to a Float32 volume backed by %p',
+    (storage) => {
+      const { voxels } = createVolume(false, storage);
+      voxels.setAtIndex(0, -1.25);
+      expect(voxels.getAtIndex(0)).toBe(-1.25);
+      const data = Float32Array.of(4, 3, 2, 1, 11, 12.25, -0.5, 14);
+      voxels.setCompleteScalarDataArray(data);
+      expect(voxels.getCompleteScalarDataArray()).toEqual(data);
+    }
+  );
+
+  it('makes room for a wider frame without evicting a claimed texture', () => {
+    const { volume, voxels } = createVolume();
+    const previousLimit = cache.getMaxCacheSize();
+    const previousBudget = volumeTextureStore.budget;
+    const idle = 'idle';
+    const profile = jest
+      .spyOn(capabilities, 'getRenderingCapabilities')
+      .mockReturnValue({
+        ...capabilities.getRenderingCapabilities(),
+        norm16: true,
+        norm16Linear: true,
+      });
+    try {
+      const pixels = new Int16Array(4);
+      cache.putImageSync(idle, {
+        imageId: idle,
+        sizeInBytes: pixels.byteLength,
+        getPixelData: () => pixels,
+      });
+      cache.setMaxCacheSize(cache.getCacheSize());
+      const texture = volume.getFullResolutionTexture();
+      const [held] = volume.textureSets;
+      volumeTextureStore.claim(volume.volumeId, held.name);
+      volumeTextureStore.provision({
+        volumeId: idle,
+        name: idle,
+        grids: [volume.voxelGrid],
+        volumeGrid: volume.voxelGrid,
+        dataType: 'Float32Array',
+        createTexture: () => ({}),
+      });
+      const oldBytes = held.bytes;
+      volumeTextureStore.setBudget(volumeTextureStore.bytesUsed);
+      voxels.setAtIndex(0, 0.5);
+      expect(cache.getImage(idle)).toBeUndefined();
+      expect(cache.getCacheSize()).toBeLessThanOrEqual(cache.getMaxCacheSize());
+      expect(volume.getFullResolutionTexture()).toBe(texture);
+      expect(held.bytes).toBe(oldBytes * 2);
+      expect(volumeTextureStore.getSet(idle, idle)).toBeUndefined();
+      expect(volumeTextureStore.bytesUsed).toBeLessThanOrEqual(
+        volumeTextureStore.budget
+      );
+    } finally {
+      profile.mockRestore();
+      cache.setMaxCacheSize(previousLimit);
+      volumeTextureStore.setBudget(previousBudget);
+      volumeTextureStore.evictVolume(idle);
+    }
+  });
+
   it('can dispose with an evicted frame and a partial image without a voxel manager', () => {
     const { volume, images } = createVolume();
     cache.removeImageLoadObject(images[1].imageId, { force: true });

@@ -21,6 +21,9 @@ export function joinContourRings(outer: Ring, holes: { polyline: Ring }[]) {
   const path = [...outer, outer[0]];
   const counts = [outer.length];
   for (const { polyline } of holes) {
+    // An incomplete ring has no interior. Bridging it would invalidate the
+    // ring counts for every other hole on import.
+    if (polyline.length < 3) continue;
     const reverse = vec3.dot(normal, getNormal3(polyline)) > 0;
     counts.push(reverse ? -polyline.length : polyline.length);
     const start = reverse ? polyline.length - 1 : 0;
@@ -29,6 +32,7 @@ export function joinContourRings(outer: Ring, holes: { polyline: Ring }[]) {
     }
     path.push(polyline[start], outer[0]);
   }
+  if (counts.length === 1) return;
   return { path, contourRings: counts.join(' ') };
 }
 

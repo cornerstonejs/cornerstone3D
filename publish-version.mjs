@@ -2,6 +2,7 @@ import { execa } from 'execa';
 import fs from 'fs/promises';
 import {
   getAllPackages,
+  isEntryPoint,
   isPublishable,
 } from './scripts/workspace-packages.mjs';
 
@@ -113,7 +114,7 @@ async function run() {
   console.log(`Committed and tagged v${nextVersion}`);
 }
 
-if (import.meta.main) {
+if (isEntryPoint(import.meta)) {
   run().catch((err) => {
     console.error('Error encountered during version bump:', err);
     process.exit(1);

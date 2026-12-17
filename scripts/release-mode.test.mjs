@@ -1,6 +1,15 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { releasePlan } from './release-mode.mjs';
+import { isEntryPoint } from './workspace-packages.mjs';
+
+test('runs a release script only as the entry point, including on early Node 24', () => {
+  const filename = process.argv[1];
+  assert.equal(isEntryPoint({ filename }), true);
+  assert.equal(isEntryPoint({ filename: 'another-script.mjs' }), false);
+  assert.equal(isEntryPoint({ main: false, filename }), false);
+  assert.equal(isEntryPoint({ main: true }), true);
+});
 
 const version = '6.0.0-beta.2';
 const core = '@cornerstonejs/core';

@@ -1,7 +1,11 @@
 import { appendFile, readFile } from 'node:fs/promises';
 import { execa } from 'execa';
 import semver from 'semver';
-import { findUnpublished, isPublishable } from './workspace-packages.mjs';
+import {
+  findUnpublished,
+  isEntryPoint,
+  isPublishable,
+} from './workspace-packages.mjs';
 
 async function git(...args) {
   const { stdout } = await execa('git', args);
@@ -74,7 +78,7 @@ async function run() {
   console.log(mode);
 }
 
-if (import.meta.main) {
+if (isEntryPoint(import.meta)) {
   run().catch((err) => {
     console.error('Error encountered while choosing the release mode:', err);
     process.exitCode = 1;

@@ -108,6 +108,41 @@ it('selects the single eligible segmentation in each viewport and keeps its life
   expect(right.activeSegmentationId).toBe('other');
 });
 
+it('chooses at pane initialization or scope commit, never during a read', () => {
+  left.configure({ collections: { reader: 'edit' } });
+  add();
+  const late = context.forViewport(pane('late'));
+  expect(late.snapshot().activeSegmentationId).toBe('organs');
+  const observed = [];
+  const changed = ({ detail }) => {
+    if (detail.viewportId === a.id)
+      observed.push(left.snapshot().activeSegmentationId);
+  };
+  eventTarget.addEventListener(Enums.Events.DISPLAY_MODIFIED, changed);
+  try {
+    const refused = batch(() => {
+      left.configure({ collections: { default: 'edit' } });
+      right.configure({ activeSegmentationId: 'missing' });
+    });
+    expect(refused.ok).toBe(false);
+    expect(left.snapshot().activeSegmentationId).toBeUndefined();
+    expect(observed).toHaveLength(0);
+
+    batch(() => {
+      left.configure({ collections: { default: 'edit' } });
+      expect(left.activeSegmentationId).toBeUndefined();
+      expect(left.snapshot().activeSegmentationId).toBeUndefined();
+    });
+    expect(observed).toEqual(['organs']);
+    const saved = left.snapshot();
+    expect(left.activeSegmentationId).toBe('organs');
+    expect(left.snapshot()).toEqual(saved);
+    expect(observed).toHaveLength(1);
+  } finally {
+    eventTarget.removeEventListener(Enums.Events.DISPLAY_MODIFIED, changed);
+  }
+});
+
 it('counts eligible segmentations before visibility, independently of arrival order', () => {
   const rows = ['first', 'second'].map((segmentationId, i) => ({
     segmentationId,

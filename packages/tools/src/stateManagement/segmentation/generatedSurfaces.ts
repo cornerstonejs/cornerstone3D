@@ -1,5 +1,12 @@
 import { cache, utilities, type Types } from '@cornerstonejs/core';
 import { getAddOns, getPolySeg } from '../../config';
+import {
+  mountOf,
+  mountedViews,
+  mountedSurfaces,
+  showsSurfacesAsDisplaySets,
+} from '../../display/mounted';
+import { SegmentationRepresentations } from '../../enums';
 import type { Segmentation } from '../../types/SegmentationStateTypes';
 import type { SurfaceSegmentationData } from '../../types/SurfaceTypes';
 import { isCurrent, onDetach, segmentationEntry, type Entry } from '../records';
@@ -158,6 +165,45 @@ export function invalidateGeneratedSurfaces(owner: Entry, group?: number) {
 
 onDetach((entry) => invalidateGeneratedSurfaces(entry));
 
+// Keep two recent phases for back-and-forth cine. A comparison pane may
+// hold another phase indefinitely, and a 3D actor keeps its old mesh until
+// the replacement mounts. Neither should be evicted by a different pane.
+const idlePhaseLimit = 2;
+
+function touchPhase(owner: Entry, group: number) {
+  const slots = conversions.get(owner);
+  // Maintain recency on both cache hits and asynchronous completions.
+  const current = slots.get(group);
+  slots.delete(group);
+  slots.set(group, current);
+  if (slots.size <= idlePhaseLimit) return;
+  const mask = owner.data() as Segmentation;
+  const showing = new Set<number>();
+  for (const viewport of mountedViews()) {
+    if (
+      viewport.isDestroyed ||
+      !mountOf(viewport)?.current.some(
+        (item) =>
+          item.segmentationId === mask.segmentationId &&
+          item.type === SegmentationRepresentations.Surface
+      )
+    )
+      continue;
+    showing.add(inputsFor(mask, viewport, true)?.group);
+    if (showsSurfacesAsDisplaySets(viewport)) {
+      for (const mesh of mountedSurfaces(viewport, mask.segmentationId))
+        showing.add(mesh.group);
+    }
+  }
+  const idle: number[] = [];
+  for (const [group, slot] of slots) {
+    if (group === undefined || !slot.data || showing.has(group)) continue;
+    idle.push(group);
+  }
+  for (let i = 0; i < idle.length - idlePhaseLimit; i++)
+    invalidateGeneratedSurfaces(owner, idle[i]);
+}
+
 /** Independently supplied surfaces always belong to the application. */
 export function usesGeneratedSurface(mask: Segmentation) {
   const { Surface, Labelmap, Contour } = mask.representationData;
@@ -215,8 +261,10 @@ export async function generatedSurfaceFor(
         ([key, geometry]) =>
           geometry && identity(cache.getGeometry(key)) === geometry
       )
-    )
+    ) {
+      if (group !== undefined) touchPhase(owner, group);
       return previous.data;
+    }
   }
   if (previous) invalidateGeneratedSurfaces(owner, group);
   const slots =
@@ -254,6 +302,8 @@ export async function generatedSurfaceFor(
       // A phase-specific mesh must never masquerade as the shared surface.
       if (group === undefined) {
         (owner.data() as Segmentation).representationData.Surface = data;
+      } else {
+        touchPhase(owner, group);
       }
       return data;
     } finally {

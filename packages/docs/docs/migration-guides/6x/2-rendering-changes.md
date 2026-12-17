@@ -1505,10 +1505,9 @@ an acquisition view. You can still register your own loader for the same
 scheme. A plain list of images carries no request to group the frames.
 See [Open a dynamic volume](pathname:///live-examples/genericDynamicVolume.html).
 
-5.19.0 put the dimension group of a dynamic volume into the view reference of
-the legacy volume viewport. A planar viewport that shows a dynamic volume
-does the same, and in 6.0 each planar viewport has a dimension group of its
-own:
+In 5.19.0, a volume viewport included its dimension group in the view
+reference. In 6.0, planar and 3D viewports can show different phases of the
+same dynamic volume.
 
 - **`setViewReference({ dimensionGroupNumber })` changes this viewport
   alone.** The viewport keeps the number in its view state
@@ -1520,10 +1519,13 @@ own:
   display, for example the PET overlay of a fusion; the reference must be in
   the frame of reference of the viewport (or name none) and its number one
   of the volume (1 to `numDimensionGroups`), else nothing changes.
-  `setViewState({ dimensionGroupNumber })` and the shared volume setter
-  require an integer between 1 and `numDimensionGroups`. An invalid value
-  throws `RangeError` and leaves the previous phase intact. A bad view
-  reference still leaves the current view unchanged.
+- **An invalid phase leaves the camera and phase unchanged.** For a mounted
+  dynamic volume, `setViewState({ dimensionGroupNumber })` on planar and 3D
+  viewports throws `RangeError` unless the number is an integer from 1 through
+  `numDimensionGroups`. The shared volume setter checks the same range.
+  Earlier 6.0 builds could report phase 21 of a 20-phase study in 3D while
+  displaying the shared phase. A 3D viewport showing only surfaces can
+  still select a phase without an image volume.
 - **A viewport that has no dimension group of its own follows the
   volume.** `volume.dimensionGroupNumber = n` and `volume.scroll(delta)` stay
   the shared default: they move every viewport of the volume that never set
@@ -2682,7 +2684,9 @@ segmentation.addSegmentations([
 ]);
 // With the default segmentation scope the PET pane can display this
 // compatible labelmap. Choose its representation only if needed.
-segmentation.get('ctSeg')?.display.forViewport(petViewport)
+segmentation
+  .get('ctSeg')
+  ?.display.forViewport(petViewport)
   .setRepresentation('Labelmap');
 ```
 
@@ -4513,9 +4517,10 @@ GetSpacingBetweenLines: Contour spacing is not consistent` for a structure
   legacy volume viewport did not keep an orientation on that reset anyway.
   `resetCroppingSpheres(element)` takes the element of a viewport that it
   leaves; without one it resets every view, as before.
-- **A brush edits a segmentation in world coordinates.** Choose the edit
-  target explicitly with `context.forViewport(viewport).configure({
-  activeSegmentationId })`. The selected segment belongs to that mask.
+- **A brush edits a segmentation in world coordinates.** A pane initially
+  selects its only eligible segmentation. If two arrive together, choose the
+  target with `context.forViewport(viewport).configure({ activeSegmentationId })`.
+  The selected segment belongs to that mask.
   On a stretched image the brush uses the view scale to keep a round
   cursor. It maps positions into the target grid and samples threshold
   values in the reference data, including for different voxel grids.

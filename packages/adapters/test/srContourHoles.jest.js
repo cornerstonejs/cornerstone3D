@@ -192,6 +192,24 @@ const closeToRing = (points, reference) => {
 describe.each(['PlanarFreehandROI', 'LivewireContour', 'SplineROI'])(
   '%s SR',
   (name) => {
+    it.each([false, true])(
+      'ignores incomplete rings without losing valid holes (valid hole present = %s)',
+      (withHole) => {
+        const holes = withHole ? [cutouts[0]] : [];
+        const roi = region(name, outer, holes);
+        for (const n of [0, 1, 2]) {
+          roi.data.contour.holes.unshift({
+            holeId: 'incomplete-' + n,
+            polyline: cutouts[1].slice(0, n),
+          });
+        }
+        const [{ contour }] = reload(name, [roi]);
+        closeToRing(contour.polyline, outer);
+        expect(contour.holes ?? []).toHaveLength(holes.length);
+        if (withHole) closeToRing(contour.holes[0].polyline, cutouts[0]);
+      }
+    );
+
     it.each([0, 1, 2])(
       'preserves one region with %i cutouts and an unrelated solid ROI',
       (count) => {

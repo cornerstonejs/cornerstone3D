@@ -1,6 +1,11 @@
 import fs from 'fs/promises';
 import { execa } from 'execa';
 
+// Node 24.0 and 24.1 have import.meta.filename but lack import.meta.main.
+export function isEntryPoint(meta) {
+  return meta.main ?? meta.filename === process.argv[1];
+}
+
 // The release covers `packages/*` only. `addOns/*` are workspace members that
 // this repository does not publish.
 const PACKAGES_ROOT = 'packages';

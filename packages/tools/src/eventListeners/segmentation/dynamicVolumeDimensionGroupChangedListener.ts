@@ -6,7 +6,7 @@ import {
   isDynamicLabelmapVolume,
   syncDynamicLabelmapVolume,
 } from '../../stateManagement/segmentation/labelmapModel/dynamicLabelmapVolume';
-import { notifySegmentationDataModified } from '../../stateManagement/segmentation/events/triggerSegmentationDataModified';
+import { notifyDimensionGroupChanged } from '../../stateManagement/segmentation/events/triggerSegmentationDataModified';
 
 /**
  * Listens to the core DYNAMIC_VOLUME_DIMENSION_GROUP_CHANGED event.
@@ -56,7 +56,7 @@ const dynamicVolumeDimensionGroupChangedListener = function (
     });
 
     if (changed || followsImageVolume) {
-      notifySegmentationDataModified({
+      notifyDimensionGroupChanged({
         segmentationId: segmentation.segmentationId,
         dimensionGroupNumber,
         ...(changed ? {} : { voxelsUnchanged: true }),

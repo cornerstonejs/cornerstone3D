@@ -8,6 +8,7 @@ import { SegmentationRepresentations as Representation } from '../enums';
 import {
   activeId,
   needsInitialSelection,
+  onEligibilityChanged,
   rememberInitialSelection,
   forUnselectedPanes,
   isExcluded,
@@ -21,6 +22,7 @@ import {
 } from './settings';
 import {
   allowed,
+  displayChanged,
   segmentationEntry,
   segmentationEntries,
   annotationEntry,
@@ -127,36 +129,49 @@ export function membership(
   return result;
 }
 
-/** An eye controls presentation only. Count eligible masks before checking
- * eyes and permissions. Never guess between two masks. */
+/** Resolve the stored target without changing the pane during a read. */
 export function activeSegmentationEntry(
   context: Evaluation
 ): Entry | undefined {
   if ('active' in context) return context.active;
   const { viewport } = context;
   const entry = segmentationEntry(activeId(viewport));
-  if (entry || !needsInitialSelection(viewport)) {
-    context.active =
-      entry && membership(context, entry).allowed ? entry : undefined;
-    return context.active;
-  }
-  let sole: Entry | undefined;
-  for (const mask of segmentationEntries()) {
-    if (!membership(context, mask).allowed) continue;
-    if (sole) return (context.active = undefined);
-    sole = mask;
-  }
-  if (sole) rememberInitialSelection(viewport, sole.target.segmentationId);
-  return (context.active = sole);
+  context.active =
+    entry && membership(context, entry).allowed ? entry : undefined;
+  return context.active;
 }
 
-/** Run once after the entire registration, before observers can add another
- * segmentation or start a stroke. */
-export function selectInitialSegmentations() {
+/** Count eligible masks before checking eyes and permissions. Never guess
+ * between two masks or redirect an existing selection when an eye closes. */
+export function selectInitialSegmentation(viewport: Types.IViewport) {
+  if (
+    released(viewport) ||
+    !needsInitialSelection(viewport) ||
+    viewport.getCurrentMode?.() === 'empty'
+  )
+    return false;
+  let context: Evaluation;
+  let sole: Entry | undefined;
+  for (const mask of segmentationEntries()) {
+    context ??= scopeContext(viewport);
+    if (!membership(context, mask).allowed) continue;
+    if (sole) return false;
+    sole = mask;
+  }
+  if (!sole) return false;
+  rememberInitialSelection(viewport, sole.target.segmentationId);
+  return true;
+}
+
+onEligibilityChanged(selectInitialSegmentation);
+
+/** Finish selection in every pane before any observer can register a peer. */
+export function selectInitialSegmentations(suppressEvents = false) {
+  const changed: Types.IViewport[] = [];
   forUnselectedPanes((viewport) => {
-    if (viewport.getCurrentMode?.() !== 'empty')
-      activeSegmentationEntry(scopeContext(viewport));
+    if (selectInitialSegmentation(viewport)) changed.push(viewport);
   });
+  if (!suppressEvents) for (const viewport of changed) displayChanged(viewport);
 }
 
 function presentation(

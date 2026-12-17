@@ -293,6 +293,12 @@ A pane initially selects its **only eligible segmentation**, even if it
 has several segments. The active segment index belongs to the segmentation.
 Two viewports editing the same mask share that index.
 
+The initial choice happens when you open the pane, add the data, or change
+which segmentations qualify. You can save the layout immediately. Reading
+`activeSegmentationId` or calling `snapshot()` never changes the selection.
+A batch makes its choice after all settings apply. A refused batch leaves
+the selection unchanged.
+
 - Add A, then B. A remains selected.
 - Add A and B together. Choose the brush target in each editable pane.
   Closing an eye leaves both candidates in the list.

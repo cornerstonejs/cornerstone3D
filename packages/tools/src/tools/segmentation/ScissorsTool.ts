@@ -5,11 +5,8 @@ import {
 } from '../../cursors/elementCursor';
 import { beginSegmentDrawing } from '../../display/drawing';
 import { check } from '../../display/evaluation';
-import {
-  captureRevision,
-  editEntry,
-  rejectChange,
-} from '../../stateManagement/records';
+import { editEntry, rejectChange } from '../../stateManagement/records';
+import { captureRevision } from '../../utilities/captureRevision';
 import { drawCircle, drawRect } from '../../drawingSvg';
 import { Events } from '../../enums';
 import type { EventTypes, SVGDrawingHelper } from '../../types';
@@ -60,7 +57,7 @@ export default abstract class ScissorsTool extends LabelmapBaseTool {
       viewport,
       start: [...currentPoints.world],
       target,
-      current: captureRevision(entry),
+      current: captureRevision(target, viewport),
     };
     this.outline = outline;
     for (const name of moving) element.addEventListener(name, this.move);
@@ -146,7 +143,11 @@ export default abstract class ScissorsTool extends LabelmapBaseTool {
     { viewport }: Types.IEnabledElement,
     helper: SVGDrawingHelper
   ): boolean => {
-    if (this.outline?.viewport !== viewport || !this.outline.points)
+    if (
+      this.outline?.viewport !== viewport ||
+      !this.outline.points ||
+      !this.outline.current()
+    )
       return false;
     const { points, target } = this.outline;
     if (!check(viewport, 'paint', target).allowed) return false;

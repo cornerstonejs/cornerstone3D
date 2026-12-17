@@ -1,45 +1,13 @@
-import { Enums, type Types } from '@cornerstonejs/core';
+import type { Types } from '@cornerstonejs/core';
 import type { VolumeViewport3D } from '@cornerstonejs/core';
 import SegmentationRepresentations from '../../../enums/SegmentationRepresentations';
 import { getSurfaceRepresentationUID } from '../../../stateManagement/segmentation/helpers/getSegmentationActor';
 import { resetViewportCamera } from '../../../utilities/setViewportCamera';
-import { mountOf } from '../../../display/mounted';
+import { mountOf, mountedSurfaceByActor } from '../../../display/mounted';
 import { describe } from '../../../display/evaluation';
 import { scopeContext } from '../../../display/scope';
 import { segmentationEntry } from '../../../stateManagement/records';
 import { generatedSurfaceMount } from '../../../stateManagement/segmentation/generatedSurfaces';
-
-// An intersection follows the mesh mounted on the 3D actor until its
-// replacement is ready. Retiring the conversion must not erase the outline
-// between frames, or keep the actor alive after unmount.
-const mounted = new WeakMap<
-  object,
-  {
-    segmentationId: string;
-    surface: Types.ISurface;
-    group?: number;
-  }
->();
-
-export function mountedSurfaces(
-  viewport: VolumeViewport3D,
-  segmentationId: string
-) {
-  return viewport
-    .getActors()
-    .map(({ actor }) => mounted.get(actor))
-    .filter((item) => item?.segmentationId === segmentationId);
-}
-
-/**
- * Whether a surface goes on the viewport as a geometry display set: a next
- * 3D viewport.
- */
-function showsSurfacesAsDisplaySets(
-  viewport: Types.IViewport
-): viewport is VolumeViewport3D {
-  return viewport.type === Enums.ViewportType.VOLUME_3D;
-}
 
 /**
  * Mount a segment as a 3D geometry display set. Fit the camera on the
@@ -125,7 +93,7 @@ async function addOrUpdateSurfaceDisplaySet(
     .getActors()
     .find((item) => item.referencedId === geometryId);
   if (!entry) return;
-  mounted.set(entry.actor, {
+  mountedSurfaceByActor.set(entry.actor, {
     segmentationId,
     surface,
     group: request?.group,
@@ -156,8 +124,8 @@ function removeSurfaceDisplaySets(
   });
 }
 
+export { addOrUpdateSurfaceDisplaySet, removeSurfaceDisplaySets };
 export {
-  addOrUpdateSurfaceDisplaySet,
-  removeSurfaceDisplaySets,
+  mountedSurfaces,
   showsSurfacesAsDisplaySets,
-};
+} from '../../../display/mounted';

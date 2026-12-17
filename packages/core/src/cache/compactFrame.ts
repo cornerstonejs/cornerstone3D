@@ -22,7 +22,9 @@ export function fitsCompactFrame(
       value <= (data instanceof Uint8Array ? 255 : 32767)
     );
   }
-  return true;
+  // The write has already been rounded to the volume's Float32 precision.
+  // Unknown integer storage must never truncate or wrap it.
+  return data instanceof Float32Array || data instanceof Float64Array;
 }
 
 export function widenFrame(
@@ -31,6 +33,21 @@ export function widenFrame(
   pixels: PixelDataTypedArray
 ) {
   const image = cache.getImage(imageId);
+  const extraBytes =
+    pixels.length * Float32Array.BYTES_PER_ELEMENT - pixels.byteLength;
+  const entry = cache.getCachedImageBasedOnImageURI(imageId);
+  if (extraBytes > 0 && entry?.loaded && entry.image === image) {
+    // The frame being written can itself be an eviction candidate if the
+    // reader outlived its volume. Reserve space without counting it as free.
+    if (
+      cache.getBytesAvailable() < extraBytes &&
+      cache.isCacheable(
+        extraBytes + (entry.sharedCacheKey ? 0 : entry.sizeInBytes)
+      )
+    ) {
+      cache.decacheIfNecessaryUntilBytesAvailable(extraBytes, [imageId]);
+    }
+  }
   const data = new Float32Array(pixels);
   manager.setScalarData(data);
   if (image?.voxelManager !== manager) {
@@ -43,10 +60,12 @@ export function widenFrame(
     image.imageFrame.pixelData = data;
   }
   image.dataType = 'Float32Array';
-  const extraBytes = data.byteLength - pixels.byteLength;
   image.sizeInBytes += extraBytes;
-  const entry = cache.getCachedImageBasedOnImageURI(imageId);
-  if (entry?.image === image && entry.loaded) {
+  if (
+    entry?.image === image &&
+    entry.loaded &&
+    cache.getImage(imageId) === image
+  ) {
     entry.sizeInBytes += extraBytes;
     cache.incrementImageCacheSize(extraBytes);
   }
