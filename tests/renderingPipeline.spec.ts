@@ -30,9 +30,12 @@ for (const [option, preferSize] of [
         layers: cs
           .getRenderingEngines()[0]
           .getViewports()
-          .map((viewport) =>
-            viewport.getRenderPlan().map((layer) => layer.draw)
-          ),
+          .map((viewport) => {
+            if (!(viewport instanceof cs.PlanarViewport)) {
+              throw new Error('Expected planar CT views');
+            }
+            return viewport.getRenderPlan().map((layer) => layer.draw);
+          }),
         dimensions: volume.dimensions,
         length: volume.voxelManager.getScalarDataLength(),
         sample: volume.voxelManager.getAtIndex(250 * 512 + 243),
@@ -49,6 +52,17 @@ for (const [option, preferSize] of [
     // Both settings show the same CT. Use the same references for both.
     await checkForCanvasSnapshot(page, '', paths.axial, 0);
     await checkForCanvasSnapshot(page, '', paths.sagittal, 1);
+    // Keep the native layout for the screenshots. Before drawing, give
+    // the 100 px gesture the same physical extent in a narrow phone pane.
+    await page.evaluate(() => {
+      const cs = window.cornerstone;
+      const view = cs.getRenderingEngines()[0].getViewport('CT_AXIAL_STACK');
+      if (!(view instanceof cs.PlanarViewport))
+        throw new Error('Expected the axial CT');
+      const { clientWidth, clientHeight } = view.element;
+      view.setScale(512 / Math.min(clientWidth, clientHeight));
+      view.render();
+    });
     await measureEllipse(page, { mean: -334, max: 1136 });
   });
 }
@@ -61,6 +75,9 @@ test('the stack keeps its pixels and tools when switching to CPU', async ({
   const mode = await page.evaluate(() => {
     const cs = window.cornerstone;
     const viewport = cs.getRenderingEngines()[0].getViewport('CT_STACK');
+    if (!(viewport instanceof cs.PlanarViewport)) {
+      throw new Error('Expected a planar CT view');
+    }
     return {
       backend: cs.getEffectiveRenderBackend(),
       layers: viewport.getRenderPlan().map((layer) => layer.draw),

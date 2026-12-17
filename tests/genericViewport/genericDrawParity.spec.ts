@@ -290,6 +290,7 @@ const VIEW_CASES: ParityCase[] = [
 ];
 
 type TestViewport = {
+  element: HTMLDivElement;
   getRenderPlan: () => Array<{
     displaySetId: string;
     reslice: string;
@@ -313,10 +314,11 @@ type TestViewport = {
   render: () => void;
 };
 
-type TestWindow = typeof window & {
+type TestWindow = {
   cornerstone: {
     getRenderingEngine: (id: string) => {
       getViewport: (viewportId: string) => TestViewport;
+      resize: (immediate: boolean, resetCamera: boolean) => void;
     };
     cache: {
       getVolume: (volumeId: string) => {
@@ -333,7 +335,7 @@ type TestWindow = typeof window & {
     };
     Enums: { BlendModes: Record<string, number> };
   };
-};
+} & typeof window;
 
 /**
  * Opens the example with automatic texture selection and waits until both volumes have
@@ -742,9 +744,26 @@ test.describe('Draw parity: the CPU draw step draws the picture of the GPU draw 
     ]);
     expect(countPixelsDifferingBy(full, await read(), 0)).toBe(0);
 
-    // The oblique cut traverses the fine axes at subvoxel steps. Its
-    // in-bounds work alone exceeds the budget even after clipping.
-    await project('CT_OBLIQUE', 1000);
+    // The work depends on the screen grid as well as the physical depth.
+    // This same clipped slab fits on a phone but exceeds the sample budget
+    // on a larger grid. Resize just the oblique viewport, keeping the camera.
+    const sizeOblique = (side: number) =>
+      page.evaluate(
+        ({ engineId, side }) => {
+          const engine = (window as TestWindow).cornerstone.getRenderingEngine(
+            engineId
+          );
+          const { element } = engine.getViewport('CT_OBLIQUE');
+          element.style.width = element.style.height = `${side}px`;
+          engine.resize(true, false);
+        },
+        { engineId: ENGINE_ID, side }
+      );
+    await sizeOblique(227);
+    expect(await exact('CT_OBLIQUE', 1000)).toEqual([
+      ['resample', 1000, 'canvas', 'pinned', false],
+    ]);
+    await sizeOblique(614);
     await expect
       .poll(() => plan('CT_OBLIQUE'), { timeout: 15000 })
       .toEqual([['resample', 1000, 'canvas', 'slabTooLarge', true]]);

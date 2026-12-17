@@ -11,9 +11,15 @@ async function draw(page: Page, pane: number, y: number) {
   const canvas = getVisibleViewportCanvas(page, pane);
   await canvas.scrollIntoViewIfNeeded();
   const bounds = await canvas.boundingBox();
-  await page.mouse.move(bounds.x + 220, bounds.y + y);
+  // The example lays out two 512 px panes side by side. A phone narrows
+  // each pane to about 242 px, so fixed coordinates cross into its peer.
+  const scaleX = bounds.width / 512;
+  const scaleY = bounds.height / 512;
+  await page.mouse.move(bounds.x + 220 * scaleX, bounds.y + y * scaleY);
   await page.mouse.down();
-  await page.mouse.move(bounds.x + 295, bounds.y + y + 40, { steps: 6 });
+  await page.mouse.move(bounds.x + 295 * scaleX, bounds.y + (y + 40) * scaleY, {
+    steps: 6,
+  });
   await page.mouse.up();
   await page.mouse.move(20, 20);
 }

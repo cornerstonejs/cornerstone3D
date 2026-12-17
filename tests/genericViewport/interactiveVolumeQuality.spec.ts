@@ -58,6 +58,16 @@ test('3D rotation uses the selected quality policy and restores the still image 
         box.x + box.width * (0.3 + 0.04 * i),
         box.y + box.height * 0.5
       );
+      // WebKit can dispatch a whole synthetic drag before the next render.
+      // The FPS controller skips the first frame of every interaction.
+      if (adaptive) {
+        await page.evaluate(
+          () =>
+            new Promise<void>((resolve) =>
+              requestAnimationFrame(() => resolve())
+            )
+        );
+      }
     }
     await expect(readout).toContainText('Current');
     const during = await quality();

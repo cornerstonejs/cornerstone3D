@@ -8,6 +8,9 @@ export default defineConfig({
   // and reload the page, and the worker of a cold run never answered.
   optimizeDeps: {
     include: [
+      '@dcmjs-org/core',
+      '@dcmjs-org/legacy',
+      '@dcmjs-org/dcmjs',
       '@kitware/vtk.js/Filters/General/ImageMarchingSquares',
       '@kitware/vtk.js/Rendering/OpenGL/OrderIndependentTranslucentPass',
       'itk-wasm',

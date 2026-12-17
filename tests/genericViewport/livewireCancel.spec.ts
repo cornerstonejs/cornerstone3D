@@ -22,15 +22,19 @@ for (const example of ['livewireContour', 'livewireContourSegmentation']) {
       undefined,
       { timeout: 60000 }
     );
-    const ids = () =>
+    const contours = () =>
       page.evaluate(() => {
         const { cornerstoneTools } = window as Window & {
           cornerstoneTools: typeof import('@cornerstonejs/tools');
         };
         return cornerstoneTools.annotation.state
           .getAllAnnotations()
-          .map((a) => a.annotationUID);
+          .map((a) => ({
+            id: a.annotationUID,
+            handles: a.data.handles?.points.length,
+          }));
       });
+    const ids = async () => (await contours()).map(({ id }) => id);
     const panes = page.locator('[data-viewport-uid]');
     await expect(panes).toHaveCount(3);
     for (const index of [0, 1, 2]) {
@@ -57,15 +61,30 @@ for (const example of ['livewireContour', 'livewireContourSegmentation']) {
 
     const canvas = getVisibleViewportCanvas(page, 0);
     const { width, height } = await canvas.boundingBox();
-    for (const [x, y] of [
-      [0.34, 0.46],
-      [0.48, 0.34],
-      [0.62, 0.5],
-      [0.44, 0.58],
-      [0.34, 0.46],
-    ]) {
-      await canvas.click({ position: { x: x * width, y: y * height } });
-    }
+    // The axial image fits inside the shorter side of the canvas. Phone
+    // layouts have a large margin above and below it.
+    const side = Math.min(width, height);
+    const clickImage = (x: number, y: number) =>
+      canvas.click({
+        position: {
+          x: width / 2 + (x - 0.5) * side,
+          y: height / 2 + (y - 0.5) * side,
+        },
+      });
+    const clickMargin = () =>
+      canvas.click({ position: { x: 0.48 * width, y: 0.34 * height } });
+    const hasMargin = height > 2 * width;
+    const handles = async () => (await contours())[0]?.handles;
+    // A click in the margin must not start a contour or extend one.
+    if (hasMargin) await clickMargin();
+    await clickImage(0.34, 0.46);
+    await clickImage(0.48, 0.34);
+    await expect.poll(handles).toBe(2);
+    if (hasMargin) await clickMargin();
+    await clickImage(0.62, 0.5);
+    await expect.poll(handles).toBe(3);
+    await clickImage(0.44, 0.58);
+    await clickImage(0.34, 0.46);
     // The last click completes after the tool has ruled out a double click.
     // A segmentation stroke can become a new contour during that operation.
     await page.waitForFunction(
@@ -80,7 +99,7 @@ for (const example of ['livewireContour', 'livewireContourSegmentation']) {
       { timeout: 6000 }
     );
     const complete = await ids();
-    await canvas.click({ position: { x: 0.7 * width, y: 0.4 * height } });
+    await clickImage(0.7, 0.4);
     await expect.poll(ids).toHaveLength(2);
     await page.keyboard.press('Escape');
     await expect.poll(ids).toEqual(complete);

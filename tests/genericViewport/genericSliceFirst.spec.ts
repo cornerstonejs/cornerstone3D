@@ -59,7 +59,7 @@ type TestViewport = {
   render: () => void;
 };
 
-type TestWindow = typeof window & {
+type TestWindow = {
   cornerstone: {
     getRenderingEngine: (id: string) => {
       getViewport: (viewportId: string) => TestViewport | undefined;
@@ -73,7 +73,7 @@ type TestWindow = typeof window & {
     ImageVolume: { textureBytesUsed: number };
     Enums: { BlendModes: Record<string, number> };
   };
-};
+} & typeof window;
 
 /**
  * Opens the example with automatic texture selection set by the URL, whatever
@@ -448,8 +448,9 @@ test.describe('Automatic texture selection', () => {
       })
       .toBe(SAMPLED_MODE);
   });
-  test('shows the bindings of every viewport in the debug modal by default', async ({
+  test('shows the bindings of every viewport in the debug overlay', async ({
     page,
+    isMobile,
   }) => {
     await openDebugExample(page);
 
@@ -464,7 +465,13 @@ test.describe('Automatic texture selection', () => {
         [SAMPLED_MODE],
       ]);
 
-    await expect(page.getByText('VIEWPORT BINDINGS')).toBeVisible();
+    const bindings = page.getByText('VIEWPORT BINDINGS');
+    if (isMobile) {
+      // On a phone the overlay starts collapsed to leave the images visible.
+      await expect(bindings).toBeHidden();
+      await page.getByRole('button', { name: 'Expand stats overlay' }).click();
+    }
+    await expect(bindings).toBeVisible();
 
     for (const viewportId of DEBUG_EXAMPLE_VIEWPORT_IDS) {
       const section = page

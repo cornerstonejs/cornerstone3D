@@ -58,7 +58,7 @@ type PlanEvent = {
   reason?: string;
 };
 
-type TestWindow = typeof window & {
+type TestWindow = {
   cornerstone: {
     getRenderingEngine: (id: string) => {
       getViewport: (viewportId: string) =>
@@ -93,9 +93,9 @@ type TestWindow = typeof window & {
     };
   };
   routerPlanEvents?: PlanEvent[];
-  routerTexStorage3D?: { failWidth?: number; calls: number[] };
+  routerAllocations?: { failWidth?: number; calls: number[] };
   routerContexts?: WebGL2RenderingContext[];
-};
+} & typeof window;
 
 /**
  * Opens the example with automatic texture selection and waits until both volumes have
@@ -324,10 +324,10 @@ async function recordWebGLContexts(page: Page): Promise<void> {
       type: string,
       ...args: unknown[]
     ) {
-      const context = getContext.call(this, type, ...args);
+      const context = Reflect.apply(getContext, this, [type, ...args]);
 
       if (type === 'webgl2' && context) {
-        testWindow.routerContexts.push(context as WebGL2RenderingContext);
+        testWindow.routerContexts.push(context);
       }
 
       return context;
@@ -551,44 +551,26 @@ test.describe('Router: a layer leaves the GPU volume path when its 3D texture ca
 
     await page.addInitScript(() => {
       const testWindow = window as TestWindow;
-      const texStorage3D = WebGL2RenderingContext.prototype.texStorage3D;
+      const gl = WebGL2RenderingContext.prototype;
+      const { texStorage3D, texImage3D } = gl;
+      testWindow.routerAllocations = { calls: [] };
 
-      testWindow.routerTexStorage3D = { calls: [] };
-      WebGL2RenderingContext.prototype.texStorage3D = function (
-        target,
-        levels,
-        internalFormat,
-        width,
-        height,
-        depth
-      ) {
-        const state = testWindow.routerTexStorage3D;
-
+      // vtk.js uses texImage3D for 16-bit normalized textures on WebKit
+      // on macOS. A negative width fails either allocation with INVALID_VALUE.
+      const allocationWidth = (width: number) => {
+        const state = testWindow.routerAllocations;
         state.calls.push(width);
-
-        if (state.failWidth === width) {
-          state.failWidth = undefined;
-
-          return texStorage3D.call(
-            this,
-            target,
-            levels,
-            internalFormat,
-            0,
-            0,
-            0
-          );
-        }
-
-        return texStorage3D.call(
-          this,
-          target,
-          levels,
-          internalFormat,
-          width,
-          height,
-          depth
-        );
+        if (state.failWidth !== width) return width;
+        state.failWidth = undefined;
+        return -1;
+      };
+      gl.texStorage3D = function (...args) {
+        args[3] = allocationWidth(args[3]);
+        return Reflect.apply(texStorage3D, this, args);
+      };
+      gl.texImage3D = function (...args) {
+        args[3] = allocationWidth(args[3]);
+        return Reflect.apply(texImage3D, this, args);
       };
     });
     await openExample(page);
@@ -598,7 +580,7 @@ test.describe('Router: a layer leaves the GPU volume path when its 3D texture ca
       const width =
         testWindow.cornerstone.cache.getVolume(volumeId).dimensions[0];
 
-      testWindow.routerTexStorage3D.failWidth = width;
+      testWindow.routerAllocations.failWidth = width;
 
       return width;
     }, CT_VOLUME_ID);
@@ -629,7 +611,7 @@ test.describe('Router: a layer leaves the GPU volume path when its 3D texture ca
 
     const callsBefore = await page.evaluate(
       (width) =>
-        (window as TestWindow).routerTexStorage3D.calls.filter(
+        (window as TestWindow).routerAllocations.calls.filter(
           (call) => call === width
         ).length,
       ctWidth
@@ -644,7 +626,7 @@ test.describe('Router: a layer leaves the GPU volume path when its 3D texture ca
     expect(
       await page.evaluate(
         (width) =>
-          (window as TestWindow).routerTexStorage3D.calls.filter(
+          (window as TestWindow).routerAllocations.calls.filter(
             (call) => call === width
           ).length,
         ctWidth

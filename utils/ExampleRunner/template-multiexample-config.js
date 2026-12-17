@@ -78,6 +78,8 @@ module.exports = {
       __BASE_PATH__: "''",
     }),
     new rspack.CopyRspackPlugin({
+      // The local server reloads scripts so WebKit sees the isolation
+      // headers on decoder workers after navigating back to an example.
       patterns: [
         {
           from: '${root.replace(/\\/g, '/')}/utils/ExampleRunner/serve.json',
