@@ -48,10 +48,7 @@ export class RectangleROI extends BaseAdapter3D {
 
     const cachedStats = statsTargetId
       ? {
-          [statsTargetId]: {
-            area: 0,
-            ...restoreAdditionalMetrics(measurementNUMGroups),
-          },
+          [statsTargetId]: restoreAdditionalMetrics(measurementNUMGroups),
         }
       : {};
     const handlesPoints = [points[0], points[1], points[3], points[2]];
