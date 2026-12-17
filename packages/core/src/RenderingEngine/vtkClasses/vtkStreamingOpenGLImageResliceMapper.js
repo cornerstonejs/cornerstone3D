@@ -1,4 +1,8 @@
 import { installPlanarCropShader } from './planarCropShader';
+import {
+  addPixelCenterShader,
+  setPixelCenterViewport,
+} from './pixelCenterShader';
 import macro from '@kitware/vtk.js/macros';
 import { resliceShader } from './physicalSlabShader';
 import labelmapFragmentShader from './labelmapFragmentShader';
@@ -202,6 +206,22 @@ function vtkStreamingOpenGLImageResliceMapper(publicAPI, model) {
     shaders.Fragment = labelmapFragmentShader(
       resliceShader(shaders.Fragment, thickness, isOverlay)
     );
+    if (
+      !isOverlay &&
+      model.numberOfComponents === 1 &&
+      !model.labelOutlineProperties.length
+    ) {
+      // vtk.js reuses this program when interpolation changes. Consult the
+      // same per-draw uniform as the sampler so switching back to nearest
+      // keeps its exact texel-boundary rule.
+      addPixelCenterShader(shaders, 'vec3');
+      shaders.Fragment = shaders.Fragment.replace(
+        'vec3 fragWorldPos = vertexWCVSOutput.xyz;',
+        `vec3 fragWorldPos = nearestInputMask == 0
+          ? cs3dPixelCenter(vertexWCVSOutput.xyz)
+          : vertexWCVSOutput.xyz;`
+      );
+    }
     if (isOverlay && !model.multiTexturePerVolumeEnabled && !thickness) {
       // Round an in-plane tie to the same voxel as the 2D labelmap.
       // At fractional pixel ratios, interpolating the world position can
@@ -224,6 +244,7 @@ function vtkStreamingOpenGLImageResliceMapper(publicAPI, model) {
   publicAPI.setPropertyShaderParameters = (cellBO, ren, actor) => {
     setPropertyShaderParameters(cellBO, ren, actor);
     const program = cellBO.getProgram();
+    setPixelCenterViewport(program, model._openGLRenderer);
     if (program.isUniformUsed('nearestInputMask')) {
       let nearest = 0;
       for (let i = 0; i < model.currentValidInputs.length; i++) {

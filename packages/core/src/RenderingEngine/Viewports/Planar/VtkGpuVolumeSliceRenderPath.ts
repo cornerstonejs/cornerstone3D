@@ -52,6 +52,7 @@ import { applyPlanarVolumeAppearance } from './planarVolumeAppearance';
 import {
   getPlanarVolumeDefaults,
   watchPlanarVolumeDefaults,
+  getPlanarDefaultVOIRange,
   withPlanarVolumeDefaults,
 } from './planarVolumeDefaultAppearance';
 import { withAcquiredFrames } from './planarAcquiredFrames';
@@ -215,6 +216,7 @@ export class VtkGpuVolumeSliceRenderPath
       currentImageIdIndex: payload.initialImageIdIndex ?? 0,
       maxImageIdIndex: payload.imageIds.length - 1,
       defaultVOIRange: defaults.defaultVOIRange,
+      defaultWindowRange: defaults.defaultWindowRange,
       defaultInvert: defaults.defaultInvert,
       defaultVOILUTFunction: defaults.defaultVOILUTFunction,
       defaultVOILUT: defaults.defaultVOILUT,
@@ -386,7 +388,7 @@ export class VtkGpuVolumeSliceRenderPath
       actor: rendering.actor,
       defaultVOIRange: rendering.isSegmentationOverlay
         ? undefined
-        : rendering.defaultVOIRange,
+        : getPlanarDefaultVOIRange(rendering),
       mapper: rendering.mapper,
       props: withPlanarVolumeDefaults(rendering),
     });

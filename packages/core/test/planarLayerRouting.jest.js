@@ -11,6 +11,8 @@ import { BlendModes, OrientationAxis } from '../src/enums';
 import { PlanarRenderModeId } from '../src/RenderingEngine/Viewports/Planar/planarRenderModeIds';
 import cache from '../src/cache/cache';
 import StreamingImageVolume from '../src/cache/classes/StreamingImageVolume';
+import StreamingDynamicImageVolume from '../src/cache/classes/StreamingDynamicImageVolume';
+import VoxelManager from '../src/utilities/VoxelManager';
 import * as metaData from '../src/metaData';
 import { getVolumeDataType } from '../src/cache/volumeDataType';
 import { canRenderFloatTextures, setTextureMode } from '../src/init';
@@ -142,20 +144,25 @@ describe('slab routing of each layer of a fusion viewport', () => {
   it.each([
     ['complete', true],
     ['late outlier', false],
+    ['negative outlier in another phase', false],
     ['changed scaling', false],
     ['eviction', false],
-    ['live texture', false],
+    ['live texture', true],
   ])(
     'uses the proven texture type of a streamed CT on a phone (%s)',
     (scenario, compact) => {
       setProfile(PHONE);
-      const imageIds = ['stream:1', 'stream:2', 'stream:3'];
+      const dynamic = scenario === 'negative outlier in another phase';
+      const imageIdGroups = [['stream:1', 'stream:2', 'stream:3']];
+      if (dynamic) imageIdGroups.push(['stream:4', 'stream:5', 'stream:6']);
+      const imageIds = imageIdGroups.flat();
+      const dimensions = [2, 2, 3];
       const volumeId = 'stream-ct';
       const metadata = {
         Modality: 'CT',
         BitsStored: 16,
         BitsAllocated: 16,
-        PixelRepresentation: scenario === 'changed scaling' ? 1 : 0,
+        PixelRepresentation: dynamic || scenario === 'changed scaling' ? 1 : 0,
       };
       const scalingParameters = { rescaleSlope: 1, rescaleIntercept: -1024 };
       let currentScaling = scalingParameters;
@@ -170,13 +177,27 @@ describe('slab routing of each layer of a fusion viewport', () => {
       try {
         const dataType = getVolumeDataType(imageIds, metadata);
         expect(dataType).toBe('Float32Array');
-        const volume = new StreamingImageVolume(
+        const Volume = dynamic
+          ? StreamingDynamicImageVolume
+          : StreamingImageVolume;
+        const volume = new Volume(
           {
             volumeId,
             imageIds,
             metadata,
             dataType,
-            dimensions: [2, 2, 3],
+            dimensions,
+            ...(dynamic && {
+              imageIdGroups,
+              splittingTag: 'TemporalPositionIdentifier',
+              voxelManager: VoxelManager.createScalarDynamicVolumeVoxelManager({
+                dimensions,
+                imageIdGroups,
+                dimensionGroupNumber: 1,
+                numberOfComponents: 1,
+                dataType,
+              }),
+            }),
             origin: [0, 0, 0],
             direction: [1, 0, 0, 0, 1, 0, 0, 0, 1],
             spacing: [1, 1, 1],
@@ -209,14 +230,16 @@ describe('slab routing of each layer of a fusion viewport', () => {
           options: { additionalDetails },
         } of requests) {
           expect(additionalDetails.volumeId).toBe(volumeId);
-          expect(mode()).toBe(PlanarRenderModeId.VTK_CPU_SLICE);
+          expect(volume.imageData.get('dataType').dataType).toBe('Int16Array');
+          expect(mode()).toBe(PlanarRenderModeId.VTK_GPU_VOLUME_SLICE);
           const wide =
-            scenario === 'late outlier' && imageId === imageIds.at(-1);
+            (dynamic || scenario === 'late outlier') &&
+            imageId === imageIds.at(-1);
           const frame = {
             voxelManager: { clear: jest.fn() },
             dataType: wide ? 'Float32Array' : 'Int16Array',
-            minPixelValue: -1024,
-            maxPixelValue: wide ? 64511 : 3071,
+            minPixelValue: dynamic && wide ? -33792 : -1024,
+            maxPixelValue: !dynamic && wide ? 64511 : 3071,
             preScale: { scaled: true, scalingParameters },
           };
           images.set(imageId, frame);
@@ -225,6 +248,12 @@ describe('slab routing of each layer of a fusion viewport', () => {
             currentScaling = { ...scalingParameters, rescaleIntercept: 0 };
           }
           volume.successCallback(imageId, frame);
+          if (wide) {
+            expect(volume.imageData.get('dataType').dataType).toBe(
+              'Float32Array'
+            );
+            if (dynamic) expect(volume.dimensionGroupNumber).toBe(1);
+          }
         }
         expect(volume.dataType).toBe('Float32Array');
         expect(volume.voxelManager.getConstructor()).toBe(Float32Array);
@@ -236,9 +265,15 @@ describe('slab routing of each layer of a fusion viewport', () => {
             ? PlanarRenderModeId.VTK_GPU_VOLUME_SLICE
             : PlanarRenderModeId.VTK_CPU_SLICE
         );
+        const clear = jest.spyOn(volume.voxelManager, 'clear');
         volume.destroy();
-        for (const frame of images.values()) {
-          expect(frame.voxelManager.clear).toHaveBeenCalledTimes(1);
+        expect(clear).toHaveBeenCalledTimes(1);
+        // The dynamic volume owns a separate group manager. A static
+        // volume clears the individual frames still present in the cache.
+        if (!dynamic) {
+          for (const frame of images.values()) {
+            expect(frame.voxelManager.clear).toHaveBeenCalledTimes(1);
+          }
         }
       } finally {
         metaData.removeProvider(provider);

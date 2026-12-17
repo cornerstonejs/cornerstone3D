@@ -63,6 +63,7 @@ import { resolveSlabThickness } from './planarVolumeSliceBlendMode';
 import {
   getPlanarVolumeDefaults,
   watchPlanarVolumeDefaults,
+  getPlanarDefaultVOIRange,
   withPlanarVolumeDefaults,
 } from './planarVolumeDefaultAppearance';
 
@@ -182,6 +183,7 @@ export class CanvasCpuSliceRenderPath
       currentImageIdIndex: payload.initialImageIdIndex ?? 0,
       maxImageIdIndex: payload.imageIds.length - 1,
       defaultVOIRange: defaults.defaultVOIRange,
+      defaultWindowRange: defaults.defaultWindowRange,
       defaultInvert: defaults.defaultInvert,
       defaultVOILUTFunction: defaults.defaultVOILUTFunction,
       defaultVOILUT: defaults.defaultVOILUT,
@@ -619,7 +621,7 @@ export class CanvasCpuSliceRenderPath
       target: ctx.cpu,
       camera,
       appearance: withPlanarVolumeDefaults(rendering),
-      defaultVOIRange: rendering.defaultVOIRange,
+      defaultVOIRange: getPlanarDefaultVOIRange(rendering),
       invalidated: rendering.renderingInvalidated,
       canvasActor: rendering.compositeActor
         ? rendering.compatibilityActor

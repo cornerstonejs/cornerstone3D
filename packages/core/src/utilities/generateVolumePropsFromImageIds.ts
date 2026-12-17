@@ -55,11 +55,30 @@ function getVolumeGeometryFromImageIds(imageIds: string[]): {
   const dimensions = [columns, rows, numFrames].map((it) =>
     Math.floor(it)
   ) as Point3;
-  const direction = [
-    ...rowCosineVec,
-    ...colCosineVec,
-    ...scanAxisNormal,
-  ] as Mat3;
+  // A tilted acquisition advances along the table, not necessarily along
+  // the plane normal. Preserve that in-plane displacement in the k step of
+  // the affine, so the same pixel in an image and its labelmap maps to the
+  // same world point in a reconstruction. Ignore position rounding noise.
+  const sliceAxis = vec3.clone(scanAxisNormal);
+  if (numFrames > 1 && zSpacing > 0) {
+    const last = metaData.get(
+      MetadataModules.IMAGE_PLANE,
+      sortedImageIds[numFrames - 1]
+    )?.imagePositionPatient;
+    if (last && origin) {
+      const delta = vec3.sub(vec3.create(), last, origin);
+      const height = vec3.dot(delta, scanAxisNormal);
+      const lateral = Math.hypot(
+        vec3.dot(delta, rowCosineVec),
+        vec3.dot(delta, colCosineVec)
+      );
+      if (height > 0 && lateral > 0.01 * Math.min(spacing[0], spacing[1])) {
+        vec3.normalize(sliceAxis, delta);
+        spacing[2] = vec3.length(delta) / (numFrames - 1);
+      }
+    }
+  }
+  const direction = [...rowCosineVec, ...colCosineVec, ...sliceAxis] as Mat3;
 
   return { dimensions, spacing, origin, direction, sortedImageIds };
 }

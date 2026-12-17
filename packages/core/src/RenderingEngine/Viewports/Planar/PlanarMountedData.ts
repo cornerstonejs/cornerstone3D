@@ -5,6 +5,7 @@ import type {
   VOIRange,
 } from '../../../types';
 import type { VOILUTFunctionType } from '../../../enums';
+import { getPlanarDefaultVOIRange } from './planarVolumeDefaultAppearance';
 import { isImageRenderMode } from '../../helpers/renderBackendRegistry';
 import { isSegmentationOverlayData } from '../renderingFidelity';
 import { getImageScalarRange, getVolumeScalarRange } from '../scalarRange';
@@ -280,7 +281,7 @@ class PlanarMountedData {
           | { defaultVOIRange?: VOIRange }
           | undefined)
       : undefined;
-    const defaultVOIRange = rendering?.defaultVOIRange;
+    const defaultVOIRange = rendering && getPlanarDefaultVOIRange(rendering);
 
     return defaultVOIRange ? { ...defaultVOIRange } : undefined;
   }

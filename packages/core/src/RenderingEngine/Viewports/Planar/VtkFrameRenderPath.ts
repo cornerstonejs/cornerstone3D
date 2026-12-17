@@ -86,6 +86,10 @@ export class VtkFrameRenderPath
     // (vtkClasses/norm16ExtensionGate), so this mapper follows the same
     // texture probe as the streaming volume texture.
     const mapper = vtkImageMapper.newInstance();
+    const isSegmentationOverlay = isSegmentationOverlayData(payload, options);
+    if (isSegmentationOverlay) {
+      mapper.set({ isSegmentationOverlay: true }, true);
+    }
     const actor = vtkImageSlice.newInstance();
     const imageData =
       payload.imageData ?? createVTKImageDataFromImage(payload.image);
@@ -108,7 +112,7 @@ export class VtkFrameRenderPath
       currentImage: payload.image,
       imageQualityStatus: imageQualityStatusOf(payload.image),
       fidelityIssues: fidelityIssuesOfImage(payload.image),
-      excludeFromFidelity: isSegmentationOverlayData(payload, options),
+      excludeFromFidelity: isSegmentationOverlay,
       mapper,
       imageData,
       sliceSourceGrid: payload.useWorldCoordinateImageData

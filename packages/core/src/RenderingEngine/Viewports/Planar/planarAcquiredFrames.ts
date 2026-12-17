@@ -20,7 +20,10 @@ import { applyPlanarICameraToActor } from './planarRenderCamera';
 import { getPlanarRenderPathActiveSourceICamera } from './planarRenderPathProjection';
 import { acquiredFrameActors } from './planarSliceDepth';
 import { VtkFrameRenderPath } from './VtkFrameRenderPath';
-import { withPlanarVolumeDefaults } from './planarVolumeDefaultAppearance';
+import {
+  getPlanarDefaultVOIRange,
+  withPlanarVolumeDefaults,
+} from './planarVolumeDefaultAppearance';
 
 const log = coreLog.getLogger('RenderingEngine', 'planarAcquiredFrames');
 
@@ -151,7 +154,8 @@ export function withAcquiredFrames(
     voiLUT: undefined,
     ...withPlanarVolumeDefaults(volumeRendering),
     voiRange:
-      volumeRendering.appearance?.voiRange ?? volumeRendering.defaultVOIRange,
+      volumeRendering.appearance?.voiRange ??
+      getPlanarDefaultVOIRange(volumeRendering),
   });
 
   function updateVisibility(): void {

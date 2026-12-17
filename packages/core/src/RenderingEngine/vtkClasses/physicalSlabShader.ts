@@ -12,13 +12,14 @@ export function resliceShader(
 ): string {
   if (slabThickness > 0) return physicalSlabShader(fragment);
   // Single-slice labelmaps have their own texel boundary rules.
-  return isSegmentationOverlay ? fragment : withNearestSampling(fragment);
+  return isSegmentationOverlay ? fragment : withNearestSampling(fragment, true);
 }
 
-function withNearestSampling(source: string): string {
+function withNearestSampling(source: string, singleSlice = false): string {
   // vtk emits one texture read per input, including when several inputs
-  // share a mapper. Only nearest inputs use the CPU tie rule. At a voxel
-  // face, pick the lower index and allow one float ULP in texture space.
+  // share a mapper. At a face between slices use the lower sample, as the
+  // CPU reslicer does. In the plane of a straight cut, match 2D texture
+  // filtering (upper texel). A slab keeps the ray sampler's tie rule.
   const sampler = 'vec4 rawSampleTexture(';
   const read = /texture\(volumeTexture\[(\d+)\], tc\1\)/g;
   if (!source.includes(sampler) || !source.match(read)) {
@@ -38,8 +39,20 @@ function withNearestSampling(source: string): string {
       ivec3 size = textureSize(image, 0);
       vec3 position = tc * vec3(size);
       vec3 tolerance = max(vec3(${NEAREST_VOXEL_TIE_EPSILON}), abs(position) * 1.1920929e-7);
-      ivec3 index = ivec3(floor(position) - step(fract(position), tolerance));
-      return texelFetch(image, clamp(index, ivec3(0), size - 1), 0);
+      vec3 lower = floor(position) - step(fract(position), tolerance);
+      ${
+        singleSlice
+          ? `
+      vec3 span = fwidth(position);
+      bvec3 inPlane = greaterThan(span, tolerance);
+      if (!all(inPlane)) {
+        vec3 upper = floor(position + max(tolerance, vec3(size) * 1.1920929e-7));
+        lower = mix(lower, upper, inPlane);
+      }
+      `
+          : ''
+      }
+      return texelFetch(image, clamp(ivec3(lower), ivec3(0), size - 1), 0);
     }
     $&`
     );

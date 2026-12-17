@@ -15,6 +15,7 @@ import { PlanarRenderModeId } from '../src/RenderingEngine/Viewports/Planar/plan
 import * as metaData from '../src/metaData';
 import cache from '../src/cache/cache';
 import * as utilities from '../src/utilities';
+import { getVolumeGeometryFromImageIds } from '../src/utilities/generateVolumePropsFromImageIds';
 import * as imageLoader from '../src/loaders/imageLoader';
 import PlanarViewport from '../src/RenderingEngine/Viewports/Planar/PlanarViewport';
 import { PlanarRenderPathDecisionService } from '../src/RenderingEngine/Viewports/Planar/PlanarRenderPathDecisionService';
@@ -109,6 +110,56 @@ it('keeps segmentation slices above every image layer in either mount order', ()
   expect([pet, other, firstMask, secondMask].map(order)).toEqual([1, 2, 3, 4]);
   overlays.reverse();
   expect([other, pet, secondMask, firstMask].map(order)).toEqual([1, 2, 3, 4]);
+});
+
+describe('acquired frame geometry', () => {
+  it.each([0, -0.5, 0.5])(
+    'maps a pixel to the same voxel and source frame with %p mm lateral travel per slice',
+    (travel) => {
+      const imageIds = ['grid:0', 'grid:1', 'grid:2'];
+      const provider = (type, id) => {
+        const k = imageIds.indexOf(id);
+        if (type === MetadataModules.IMAGE_PLANE && k >= 0) {
+          return {
+            rows: 32,
+            columns: 48,
+            pixelSpacing: [0.75, 0.5],
+            imageOrientationPatient: [1, 0, 0, 0, 1, 0],
+            imagePositionPatient: [10, 20 + k * travel, -8 + 2 * k],
+          };
+        }
+      };
+      metaData.addProvider(provider, 10000);
+      try {
+        const geometry = getVolumeGeometryFromImageIds([...imageIds].reverse());
+        expect(geometry.sortedImageIds).toEqual(imageIds);
+        expect(geometry.spacing[2]).toBeCloseTo(Math.hypot(2, travel));
+        expect(utilities.isAcquisitionPlaneNormal(geometry, [0, 0, -1])).toBe(
+          true
+        );
+        // Pixel (8, 12) lies 4 mm across and 9 mm down from each frame origin.
+        imageIds.forEach((imageId, k) => {
+          const world = [14, 29 + k * travel, -8 + 2 * k];
+          const ijk = utilities.VoxelManager.worldToIndexContinuous(
+            geometry,
+            world
+          );
+          [8, 12, k].forEach((value, axis) =>
+            expect(ijk[axis]).toBeCloseTo(value, 5)
+          );
+          expect(
+            utilities.getClosestImageId(
+              { ...geometry, imageIds },
+              world,
+              [0, 0, 1]
+            )
+          ).toBe(imageId);
+        });
+      } finally {
+        metaData.removeProvider(provider);
+      }
+    }
+  );
 });
 
 describe('PlanarRenderPathDecisionService acquired frames (API)', () => {

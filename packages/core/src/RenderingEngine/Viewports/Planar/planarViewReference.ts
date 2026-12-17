@@ -28,6 +28,7 @@ import type {
 import { EPSILON } from '../../../constants';
 import type { PlaneRestriction } from '../../../types/IViewport';
 import getClosestImageId from '../../../utilities/getClosestImageId';
+import { acquisitionNormal } from '../../../utilities/isAcquisitionPlaneNormal';
 import imageIdToURI from '../../../utilities/imageIdToURI';
 import isEqual from '../../../utilities/isEqual';
 import getVolumeViewReferenceId from '../../../utilities/getVolumeViewReferenceId';
@@ -154,14 +155,16 @@ function getClosestImageIdOfVolume(
     return getClosestImageId(imageVolume, worldPos, viewPlaneNormal);
   }
 
-  const kVector = [direction[6], direction[7], direction[8]] as Point3;
+  const kVector = acquisitionNormal(direction);
+  const separation =
+    spacing[2] * vec3.dot(kVector, [direction[6], direction[7], direction[8]]);
 
   if (Math.abs(vec3.dot(kVector, viewPlaneNormal)) < 1 - EPSILON) {
     return;
   }
 
   const slice = Math.round(
-    vec3.dot(vec3.sub(vec3.create(), worldPos, origin), kVector) / spacing[2]
+    vec3.dot(vec3.sub(vec3.create(), worldPos, origin), kVector) / separation
   );
   const nearImageIds = [slice - 1, slice, slice + 1]
     .filter((index) => index >= 0 && index < imageIds.length)

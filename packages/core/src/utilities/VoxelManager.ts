@@ -2,6 +2,8 @@ import cache from '../cache/cache';
 import {
   fitsCompactFrame,
   markFrameRangeDirty,
+  onVolumePromotion,
+  promoteVolumeToFloat,
   refreshFrameRange,
   widenFrame,
 } from '../cache/compactFrame';
@@ -817,17 +819,20 @@ export default class VoxelManager<T> implements IVoxelManager<T> {
 
     const direction = volumeGeometry.direction;
     const spacing = volumeGeometry.spacing;
+    // A gantry tilt can make the slice step non-orthogonal to the rows.
+    // Inverting once per grid also handles that case, unlike a transpose.
     const transform = mat3.fromValues(
-      direction[0] / spacing[0],
-      direction[3] / spacing[1],
-      direction[6] / spacing[2],
-      direction[1] / spacing[0],
-      direction[4] / spacing[1],
-      direction[7] / spacing[2],
-      direction[2] / spacing[0],
-      direction[5] / spacing[1],
-      direction[8] / spacing[2]
+      direction[0] * spacing[0],
+      direction[1] * spacing[0],
+      direction[2] * spacing[0],
+      direction[3] * spacing[1],
+      direction[4] * spacing[1],
+      direction[5] * spacing[1],
+      direction[6] * spacing[2],
+      direction[7] * spacing[2],
+      direction[8] * spacing[2]
     );
+    mat3.invert(transform, transform);
 
     worldToIndexTransformCache.set(volumeGeometry as object, transform);
 
@@ -1220,7 +1225,7 @@ export default class VoxelManager<T> implements IVoxelManager<T> {
   }): IVolumeVoxelManager<number> | IVolumeVoxelManager<RGB> {
     const [width, height, depth] = dimensions;
     const pixelsPerSlice = width * height;
-    const floatVolume = dataType === 'Float32Array' && numberOfComponents === 1;
+    let floatVolume = dataType === 'Float32Array' && numberOfComponents === 1;
     // Typed as the class, because `setCompleteScalarDataArray` reads the
     // private `scalarData` of a slice voxel manager.
     const sliceVoxelManagers = new Array<
@@ -1485,6 +1490,13 @@ export default class VoxelManager<T> implements IVoxelManager<T> {
       _id: id || 'createImageVolumeVoxelManager',
     });
 
+    if (!floatVolume && numberOfComponents === 1 && dataType) {
+      onVolumePromotion(voxelManager, () => {
+        dataType = 'Float32Array';
+        floatVolume = true;
+      });
+    }
+
     voxelManager.invalidateCache = () => {
       sliceVoxelManagers.fill(undefined);
       sliceScalings.fill(undefined);
@@ -1687,15 +1699,16 @@ export default class VoxelManager<T> implements IVoxelManager<T> {
         return new Uint8Array(0);
       }
 
-      const dataLength = voxelManager.getScalarDataLength();
-      const scalarData = new ScalarDataConstructor(dataLength);
-
-      const sliceSize = dimensions[0] * dimensions[1] * numberOfComponents;
+      // A later slice may arrive before slice zero. Allocate the full
+      // grid on the first available frame, even if the first slice is absent.
+      const sliceSize = pixelsPerSlice * numberOfComponents;
+      let scalarData: PixelDataTypedArray;
 
       for (let sliceIndex = 0; sliceIndex < dimensions[2]; sliceIndex++) {
         const imageVoxelManager = resolveSliceVoxelManager(sliceIndex);
 
         if (imageVoxelManager) {
+          scalarData ??= new ScalarDataConstructor(sliceSize * depth);
           const sliceStart = sliceIndex * sliceSize;
           // `getSliceData` scales an image that holds a different number of
           // voxels from the slice, and it copies an image that matches.
@@ -1716,7 +1729,7 @@ export default class VoxelManager<T> implements IVoxelManager<T> {
         }
       }
 
-      return scalarData;
+      return scalarData ?? new ScalarDataConstructor(0);
     };
 
     voxelManager.setCompleteScalarDataArray = (scalarData) => {
@@ -1936,6 +1949,10 @@ export default class VoxelManager<T> implements IVoxelManager<T> {
       numberOfComponents,
       _id: id || 'createScalarDynamicVolumeVoxelManager',
     }) as IVoxelManager<number> | IVoxelManager<RGB>;
+
+    onVolumePromotion(voxelManager, () => {
+      voxelGroups.forEach(promoteVolumeToFloat);
+    });
 
     voxelManager.getScalarDataLength = () => {
       return voxelGroups[activeDimensionGroup].getScalarDataLength();

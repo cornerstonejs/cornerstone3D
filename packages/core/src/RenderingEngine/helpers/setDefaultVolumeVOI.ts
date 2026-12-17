@@ -248,7 +248,8 @@ export async function getDefaultVolumeVOI(
   const voi = getDefaultVolumeVOISync(imageVolume);
 
   if (voi) {
-    return voi;
+    const { voiRange, voiLUT, voiLUTFunction } = voi;
+    return { voiRange, voiLUT, voiLUTFunction };
   }
 
   const minMaxRange = await getVOIFromMiddleSliceMinMax(imageVolume);
@@ -270,7 +271,7 @@ export async function getDefaultVolumeVOI(
 export function getDefaultVolumeVOISync(
   imageVolume: IImageVolume,
   imageId?: string
-): VolumeVOI | undefined {
+): (VolumeVOI & { windowRange?: VOIRange }) | undefined {
   // A prescaled PT volume contains SUV values, but the window and the curve in
   // the metadata are in the unscaled counts. Thus neither applies to it, and it
   // uses the default range 0 to 5. This is also correct for a volume that has
@@ -297,6 +298,9 @@ export function getDefaultVolumeVOISync(
 
   return {
     voiRange,
+    ...(source?.voiLUT && {
+      windowRange: getRangeFromVOISource({ ...source, voiLUT: undefined }),
+    }),
     voiLUT: source?.voiLUT,
     voiLUTFunction: source?.voiLUTFunction,
   };
@@ -469,15 +473,15 @@ function getVOISourceFromImageId(imageId: string): VolumeVOISource | undefined {
   const voiLUTFunction = normalizeVOILUTFunction(voiLutModule.voiLUTFunction);
   const voiLUT = getVOILUTSequenceForImageId(imageId, voiLutModule);
 
-  // The sequence is the whole VOI transformation. Thus it wins over a window
-  // that the same instance also carries (C.11.2.1), as on the stack viewport.
-  if (voiLUT) {
-    return { voiLUT, voiLUTFunction };
-  }
-
   const { windowWidth, windowCenter } = voiLutModule;
   const width = asArrayFirst(windowWidth);
   const center = asArrayFirst(windowCenter);
+
+  // The sequence wins by default. Keep the window from this same instance
+  // for displays that explicitly turn the sequence off.
+  if (voiLUT) {
+    return { voiLUT, voiLUTFunction, windowWidth: width, windowCenter: center };
+  }
 
   // A center of 0 is a correct window. Prescaled PT volumes, parametric maps
   // and centered MR volumes use one. Thus make sure that the center exists,

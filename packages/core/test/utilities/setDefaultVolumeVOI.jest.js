@@ -2,10 +2,12 @@ import { describe, it, expect, afterEach } from '@jest/globals';
 import vtkVolume from '@kitware/vtk.js/Rendering/Core/Volume';
 import setDefaultVolumeVOI, {
   getDefaultVolumeVOI,
+  getDefaultVolumeVOISync,
   getDefaultVolumeVOIRange,
   getVolumeVOIShape,
 } from '../../src/RenderingEngine/helpers/setDefaultVolumeVOI';
 import * as metaData from '../../src/metaData';
+import { getPlanarDefaultVOIRange } from '../../src/RenderingEngine/Viewports/Planar/planarVolumeDefaultAppearance';
 import { MetadataModules } from '../../src/enums';
 
 // imageIds that no loader can resolve, so the min/max fallback cannot run and
@@ -164,6 +166,26 @@ describe('getDefaultVolumeVOIRange', function () {
       voiRange: { lower: 100, upper: 103 },
       voiLUT,
       voiLUTFunction: undefined,
+    });
+    const { voiRange, windowRange } = getDefaultVolumeVOISync(volume);
+    const defaults = {
+      defaultVOIRange: voiRange,
+      defaultWindowRange: windowRange,
+      defaultVOILUT: voiLUT,
+    };
+    expect(getPlanarDefaultVOIRange(defaults)).toEqual({
+      lower: 100,
+      upper: 103,
+    });
+    expect(
+      getPlanarDefaultVOIRange({
+        ...defaults,
+        appearance: { useVOILUTSequence: false },
+      })
+    ).toEqual({ lower: -200, upper: 199 });
+    expect(getPlanarDefaultVOIRange(defaults)).toEqual({
+      lower: 100,
+      upper: 103,
     });
   });
 

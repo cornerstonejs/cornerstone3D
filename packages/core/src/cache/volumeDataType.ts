@@ -1,6 +1,8 @@
 import type {
   IImageVolume,
+  IImage,
   Metadata,
+  ScalingParameters,
   PixelDataTypedArrayString,
 } from '../types';
 import { ImageQualityStatus } from '../enums';
@@ -9,9 +11,21 @@ import getScalingParameters from '../utilities/getScalingParameters';
 import { getScalingMode } from '../utilities/getScalingMode';
 import { hasFloatScalingParameters } from '../utilities/hasFloatScalingParameters';
 import { canRenderFloatTextures } from '../init';
+import { coreLog } from '../utilities/logger';
 
-/** The VTK mappers allocate from imageData. A completed stream can use a
- * narrower upload type than the stable type of its CPU volume reads. */
+const log = coreLog.getLogger('cache', 'volumeDataType');
+
+// Integer types selected by typeFromSeries for monochrome images.
+const integerRanges: Partial<
+  Record<PixelDataTypedArrayString, [number, number]>
+> = {
+  Uint8Array: [0, 255],
+  Uint16Array: [0, 65535],
+  Int16Array: [-32768, 32767],
+};
+
+/** The VTK mappers allocate from imageData. A stream may use a narrower
+ * upload type than the array used for CPU volume reads. */
 export function getVolumeTextureDataType(
   volume: IImageVolume
 ): PixelDataTypedArrayString {
@@ -32,6 +46,41 @@ export function getVolumeTextureDataType(
  * @returns The array type of the volume.
  */
 export function getVolumeDataType(
+  imageIds: string[],
+  volumeMetadata: Metadata
+): PixelDataTypedArrayString {
+  const type = typeFromSeries(imageIds, volumeMetadata);
+  // A cached frame is readable before load() and a synchronous volume
+  // never receives a streaming callback. Check its decoded extrema now.
+  if (
+    volumeMetadata.Modality === 'CT' &&
+    (volumeMetadata.SamplesPerPixel ?? 1) === 1 &&
+    integerRanges[type] &&
+    imageIds.some((id) => ctFrameOverflows(cache.getImage(id), type))
+  ) {
+    return 'Float32Array';
+  }
+  return type;
+}
+
+/** The decoder reports the scaled extrema. Checking them costs constant
+ * time per frame, even when only part of the series has been decoded. */
+export function ctFrameOverflows(
+  image: IImage | undefined,
+  type: PixelDataTypedArrayString
+): boolean {
+  const range = integerRanges[type];
+  if (!image || !range) return false;
+  if (image.minPixelValue < range[0] || image.maxPixelValue > range[1]) {
+    log.warn(
+      `Decoded CT range [${image.minPixelValue}, ${image.maxPixelValue}] exceeds the ${type} range selected from the header. Using Float32Array for the volume.`
+    );
+    return true;
+  }
+  return false;
+}
+
+function typeFromSeries(
   imageIds: string[],
   volumeMetadata: Metadata
 ): PixelDataTypedArrayString {
@@ -84,8 +133,35 @@ export function decodedCTFitsInt16(imageIds: string[]): boolean {
   return imageIds.length > 0 && imageIds.every(fitsDecodedInt16);
 }
 
+/** Only an integral, constant CT offset may start a compact GPU stream.
+ * Every cached and arriving frame is checked before upload. CPU reads use
+ * the conservative volume type regardless of the current texture format. */
+export function canStreamCTAsInt16(imageIds: string[]): boolean {
+  let offset: number;
+  return (
+    imageIds.length > 0 &&
+    imageIds.every((id) => {
+      const params = getScalingParameters(id);
+      offset ??= params.rescaleIntercept;
+      if (
+        params.modality !== 'CT' ||
+        params.rescaleSlope !== 1 ||
+        !Number.isInteger(offset) ||
+        params.rescaleIntercept !== offset
+      )
+        return false;
+      const image = cache.getImage(id);
+      return !image || fitsCTFrame(image, params);
+    })
+  );
+}
+
 function fitsDecodedInt16(imageId: string): boolean {
   const image = cache.getImage(imageId, ImageQualityStatus.FULL_RESOLUTION);
+  return !!image && fitsCTFrame(image, getScalingParameters(imageId));
+}
+
+export function fitsCTFrame(image: IImage, params: ScalingParameters): boolean {
   if (
     !image ||
     image.imageQualityPending ||
@@ -97,7 +173,6 @@ function fitsDecodedInt16(imageId: string): boolean {
 
   const { minPixelValue: min, maxPixelValue: max, dataType } = image;
   const applied = image.preScale.scalingParameters;
-  const params = getScalingParameters(imageId);
   return (
     params.modality === 'CT' &&
     !hasFloatScalingParameters(params) &&

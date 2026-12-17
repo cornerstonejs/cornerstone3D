@@ -55,11 +55,14 @@ export type CanvasLabelmapSource = {
   outlineAtImageEdges: boolean;
 };
 
-/** The labelmap layers drawn on one canvas in the render pass on screen. */
+type TranslucentLayer = Pick<CanvasLabelmapLayer, 'bounds' | 'imageData'> &
+  ({ kind: 'image' } | { kind: 'mask'; canvas: CanvasLabelmapLayer['canvas'] });
+
+/** The translucent images and labelmaps drawn on one canvas in this pass. */
 type CanvasLabelmapComposition = {
   layerCount: number;
   image?: TranslucentImage;
-  firstLayer?: CanvasLabelmapLayer;
+  firstLayer?: TranslucentLayer;
   firstAlpha: number;
   /**
    * Five numbers per canvas pixel over the layers so far: the sums of red,
@@ -759,22 +762,43 @@ function getComposition(canvas: object): CanvasLabelmapComposition {
 }
 
 /**
- * WebGL blends a translucent fusion image and the masks above it together.
- * Keep the image's existing raster until the first mask needs it. An opaque
- * image is already the background and contributes no translucent colour.
+ * The first translucent image can draw directly. Keep its raster for the
+ * weighted blend if another image or a labelmap follows in this pass.
+ * Return true when this function already drew the image.
  */
-export function setCanvasFusionImage(
-  canvas: HTMLCanvasElement,
+export function composeCanvasFusionImage(
+  context: CanvasRenderingContext2D,
   image: TranslucentImage | undefined
-): void {
-  const composition = image ? getComposition(canvas) : compositions.get(canvas);
-  if (composition) composition.image = image;
+): boolean {
+  const { canvas } = context;
+  if (!image) {
+    resetCanvasLabelmapComposition(canvas);
+    return false;
+  }
+  const composition = getComposition(canvas);
+  if (!composition.image && !composition.layerCount) {
+    composition.image = image;
+    return false;
+  }
+  const bounds = { x: 0, y: 0, width: canvas.width, height: canvas.height };
+  const raster = fusionPixels(image, bounds, true);
+  if (!raster) return false;
+  composeTranslucentLayer(
+    context,
+    { kind: 'image', imageData: raster.pixels, bounds },
+    1
+  );
+  return true;
 }
 
 let imageScratch: HTMLCanvasElement | undefined;
 
 /** Read just the mask bounds when the coloured slice is on a different grid. */
-function fusionPixels(image: TranslucentImage, bounds: CanvasPixelBounds) {
+function fusionPixels(
+  image: TranslucentImage,
+  bounds: CanvasPixelBounds,
+  fullCanvas = false
+) {
   const [a, b, c, d, e, f] = image.transform;
   const { x, y, width, height } = bounds;
   if (
@@ -784,11 +808,13 @@ function fusionPixels(image: TranslucentImage, bounds: CanvasPixelBounds) {
     !c &&
     !e &&
     !f &&
+    (!fullCanvas ||
+      (width === image.pixels.width && height === image.pixels.height)) &&
     x + width <= image.pixels.width &&
     y + height <= image.pixels.height
   ) {
     return {
-      data: image.pixels.data,
+      pixels: image.pixels,
       stride: image.pixels.width,
       start: y * image.pixels.width + x,
     };
@@ -810,7 +836,7 @@ function fusionPixels(image: TranslucentImage, bounds: CanvasPixelBounds) {
   ctx.setTransform(a, b, c, d, e - x, f - y);
   ctx.drawImage(image.canvas, 0, 0);
   return {
-    data: ctx.getImageData(0, 0, width, height).data,
+    pixels: ctx.getImageData(0, 0, width, height),
     stride: width,
     start: 0,
   };
@@ -885,7 +911,16 @@ export function composeCanvasLabelmapLayer(
   layer: CanvasLabelmapLayer,
   alpha: number
 ): void {
+  composeTranslucentLayer(context, { kind: 'mask', ...layer }, alpha);
+}
+
+function composeTranslucentLayer(
+  context: CanvasRenderingContext2D,
+  layer: TranslucentLayer,
+  alpha: number
+): void {
   const { bounds } = layer;
+  const isMask = layer.kind === 'mask';
 
   if (!bounds || !(alpha > 0)) {
     return;
@@ -905,11 +940,14 @@ export function composeCanvasLabelmapLayer(
 
   const crop = getPlanarCrop(canvas);
   // A disjoint crop clips images and masks to opposite sides of the box.
+  if (crop && isMask && composition.firstLayer?.kind === 'image') {
+    resetCanvasLabelmapComposition(canvas);
+  }
   const image =
-    !crop && composition.image
+    (!crop || !isMask) && composition.image
       ? fusionPixels(composition.image, bounds)
       : undefined;
-  if (composition.layerCount === 0 && !image) {
+  if (composition.layerCount === 0 && !image && isMask) {
     if (!canDrawLayer(layer.canvas.getContext('2d'), canvas)) {
       return;
     }
@@ -926,7 +964,7 @@ export function composeCanvasLabelmapLayer(
   }
 
   const canvasWidth = canvas.width;
-  // Only multiple masks need the full canvas of accumulated mask values.
+  // Only multiple additional layers need a full canvas of accumulated values.
   let sums: Float32Array | undefined;
   if (composition.layerCount) {
     sums = composition.sumsReady
@@ -945,7 +983,7 @@ export function composeCanvasLabelmapLayer(
           crop.equations,
           (x + column + 0.5) / canvasWidth,
           (y + row + 0.5) / canvas.height
-        )
+        ) === isMask
       )
         continue;
       const pixel = (y + row) * canvasWidth + x + column;
@@ -957,11 +995,11 @@ export function composeCanvasLabelmapLayer(
 
       const sum = pixel * 5;
       // The viewport already includes the fusion image. Count it once in
-      // the weighted mean, keeping the running sums exclusive to masks.
+      // the weighted mean. Keep the sums for subsequent layers separate.
       const imageOffset = image
         ? (image.start + row * image.stride + column) * 4
         : 0;
-      const imageAlpha = image ? image.data[imageOffset + 3] / 255 : 0;
+      const imageAlpha = image ? image.pixels.data[imageOffset + 3] / 255 : 0;
       const maskAlpha = sums?.[sum + 3] ?? 0;
       const maskReveal = sums?.[sum + 4] ?? 1;
       const alphaSum = maskAlpha + imageAlpha;
@@ -974,7 +1012,7 @@ export function composeCanvasLabelmapLayer(
         const maskColour = sums?.[sum + channel] ?? 0;
         const colourSum =
           maskColour +
-          (image ? image.data[imageOffset + channel] * imageAlpha : 0);
+          (image ? image.pixels.data[imageOffset + channel] * imageAlpha : 0);
         const mean = alphaSum > 0 ? colourSum / alphaSum : 0;
         const below = target[offset + channel] - mean * (1 - reveal);
         const added = pixels[pixel * 4 + channel] * layerAlpha;

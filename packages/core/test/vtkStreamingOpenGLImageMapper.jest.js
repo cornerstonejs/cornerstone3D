@@ -90,6 +90,46 @@ describe('norm16 texel back to the data value', () => {
 });
 
 describe('vtkStreamingOpenGLImageMapper', () => {
+  it('interpolates scalar values in high precision before the VOI lookup only for linear images', () => {
+    const api = {};
+    const model = {};
+    extend(api, model);
+    const actor = vtkImageSlice.newInstance();
+    const mapper = vtkImageMapper.newInstance();
+    model.renderable = mapper;
+    actor.setMapper(mapper);
+    const fragment = (components = 1) => {
+      model.openGLTexture.set({ components }, true);
+      const shaders = { Vertex: '', Fragment: '', Geometry: '' };
+      api.getShaderTemplate(shaders, undefined, actor);
+      api.replaceShaderValues(shaders, undefined, actor);
+      if (shaders.Fragment.includes('cs3dLinearScalar')) {
+        expect(shaders.Vertex).toContain('cs3dClip = gl_Position.xyw');
+      }
+      return shaders.Fragment;
+    };
+
+    actor.getProperty().setInterpolationTypeToLinear();
+    const linear = fragment();
+    expect(linear).toContain('float intensity = cs3dLinearScalar(');
+    expect(linear).toContain('gl_FragCoord.xy - cs3dViewport.xy');
+    expect(linear).toContain('texelFetch(image,');
+    expect(linear).toContain('intensity * cscale0 + cshift0');
+    expect(fragment(3)).not.toContain('cs3dLinearScalar');
+    actor.getProperty().setUseLabelOutline(true);
+    expect(fragment()).not.toContain('cs3dLinearScalar');
+    actor.getProperty().setUseLabelOutline(false);
+    actor.getProperty().setInterpolationTypeToNearest();
+    const nearest = fragment();
+    expect(nearest).not.toContain('cs3dLinearScalar');
+    expect(nearest).toContain(
+      'cs3dPixelCenter(tcoordVCVSOutput) + vec2(1.1920929e-7)'
+    );
+    mapper.set({ isSegmentationOverlay: true }, true);
+    expect(fragment()).not.toContain('cs3dPixelCenter');
+    expect(fragment()).toContain('tcoordVCVSOutput + vec2(1.1920929e-7)');
+  });
+
   it('draws through a vtk.js texture', () => {
     const publicAPI = {};
     const model = {};
@@ -158,6 +198,24 @@ describe('label outline at the edges of the image', () => {
     publicAPI.replaceShaderValues(shaders, undefined, actor);
     return shaders.Fragment;
   }
+
+  it('corrects rasterizer rounding on linear scalar reslices only', () => {
+    for (const slab of [0, 5]) {
+      const image = buildResliceFragment({
+        overlay: false,
+        outline: false,
+        slab,
+      });
+      expect(image).toMatch(
+        /fragWorldPos = nearestInputMask == 0\s*\? cs3dPixelCenter\(vertexWCVSOutput.xyz\)\s*: vertexWCVSOutput.xyz;/
+      );
+    }
+    for (const outline of [true, false]) {
+      expect(buildResliceFragment({ outline })).not.toContain(
+        'cs3dPixelCenter'
+      );
+    }
+  });
 
   it('also discards label zero when sampling a 3D texture', () => {
     expect(buildResliceFragment()).toMatch(

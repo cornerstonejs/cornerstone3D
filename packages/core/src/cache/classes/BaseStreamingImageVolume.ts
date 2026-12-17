@@ -9,6 +9,7 @@ import eventTarget from '../../eventTarget';
 import imageLoadPoolManager from '../../requestPool/imageLoadPoolManager';
 import type {
   DeliveredRegion,
+  IImage,
   IImagesLoader,
   ImageLoadRequests,
   ImageVolumeProps,
@@ -18,9 +19,17 @@ import type {
 } from '../../types';
 import { boundsOfFrame } from '../../utilities/voxelGrid';
 import cache from '../cache';
-import { decodedCTFitsInt16 } from '../volumeDataType';
+import {
+  canStreamCTAsInt16,
+  ctFrameOverflows,
+  decodedCTFitsInt16,
+  fitsCTFrame,
+  getVolumeTextureDataType,
+} from '../volumeDataType';
+import { promoteVolumeToFloat, setCTTextureType } from '../compactFrame';
 import ProgressiveIterator from '../../utilities/ProgressiveIterator';
 import imageRetrieveMetadataProvider from '../../utilities/imageRetrieveMetadataProvider';
+import getScalingParameters from '../../utilities/getScalingParameters';
 import { getScalingMode } from '../../utilities/getScalingMode';
 import { hasFloatScalingParameters } from '../../utilities/hasFloatScalingParameters';
 import autoLoad from '../../utilities/autoLoad';
@@ -69,6 +78,38 @@ export class BaseStreamingImageVolume
   ) {
     super(imageVolumeProperties);
     this.loadStatus = streamingProperties.loadStatus;
+    if (
+      this.dataType === 'Float32Array' &&
+      this.metadata.Modality === 'CT' &&
+      this.metadata.BitsAllocated === 16 &&
+      this.voxelManager.numberOfComponents === 1 &&
+      canStreamCTAsInt16(this.imageIds)
+    ) {
+      // No mapper is bound yet. A device without float filtering can now
+      // use its integer texture from the very first frame.
+      this.imageData.set({ dataType: 'Int16Array' }, true);
+    }
+  }
+
+  private checkFrameStorage(imageId: string, image: IImage) {
+    if (
+      this.metadata.Modality === 'CT' &&
+      this.voxelManager.numberOfComponents === 1 &&
+      ctFrameOverflows(image, this.dataType)
+    ) {
+      promoteVolumeToFloat(this.voxelManager);
+      this.dataType = 'Float32Array';
+      setCTTextureType(this, 'Float32Array');
+      return;
+    }
+    if (
+      this.dataType === 'Float32Array' &&
+      getVolumeTextureDataType(this) === 'Int16Array' &&
+      image &&
+      !fitsCTFrame(image, getScalingParameters(imageId))
+    ) {
+      setCTTextureType(this, 'Float32Array');
+    }
   }
 
   /**
@@ -159,19 +200,19 @@ export class BaseStreamingImageVolume
     const { FrameOfReferenceUID } = metadata;
 
     if (framesProcessed === totalNumFrames) {
-      // Only now can all frames (including later dimension groups) prove
-      // a narrower texture safe. Never reinterpret an existing allocation
-      // or change the public volume/voxel manager type under a consumer.
+      // Check final quality, edits, evictions and every dimension group.
+      // A live texture uses the same policy as one mounted after loading.
       if (
         this.framesLoaded === totalNumFrames &&
         this.dataType === 'Float32Array' &&
         metadata.Modality === 'CT' &&
         metadata.BitsAllocated === 16 &&
-        this.imageData &&
-        !this.textureSets.length &&
-        decodedCTFitsInt16(this.imageIds)
+        this.imageData
       ) {
-        this.imageData.set({ dataType: 'Int16Array' }, true);
+        setCTTextureType(
+          this,
+          decodedCTFitsInt16(this.imageIds) ? 'Int16Array' : 'Float32Array'
+        );
       }
       this.flushVolumeModified();
       loadStatus.callbacks.forEach((callback) => callback(evt));
@@ -318,10 +359,11 @@ export class BaseStreamingImageVolume
       const { imageId } = event.detail?.image ?? {};
       const imageIdIndex = imageId ? this.getImageIdIndex(imageId) : -1;
 
-      if (imageIdIndex < 0) {
+      if (imageIdIndex == null || imageIdIndex < 0) {
         return;
       }
 
+      this.checkFrameStorage(imageId, event.detail.image.image);
       const frameIndex = this.imageIdIndexToFrameIndex(imageIdIndex);
       const quality = this.cachedFrames[imageIdIndex];
 
@@ -368,7 +410,8 @@ export class BaseStreamingImageVolume
       return;
     }
 
-    // if it is not a cached image or volume
+    // Progressive loaders may deliver before the cache event.
+    this.checkFrameStorage(imageId, image);
     this.updateTextureAndTriggerEvents(
       imageIdIndex,
       imageId,

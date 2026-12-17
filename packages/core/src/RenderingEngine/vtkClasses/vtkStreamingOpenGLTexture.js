@@ -257,6 +257,12 @@ function vtkStreamingOpenGLTexture(publicAPI, model) {
       return false;
     }
 
+    // A live CT texture can change format as frames arrive. WebGL cannot
+    // resize or retype a handle allocated with texStorage3D. Keep the
+    // shared texture object, but let vtk.js allocate a fresh handle.
+    if (model.allocatedShape && model.allocatedShape !== shapeOf(options)) {
+      publicAPI.releaseGraphicsResources();
+    }
     const sizes = sizesOf(options);
     const shape = noteAllocation(options);
     drainGLErrors(model.context);

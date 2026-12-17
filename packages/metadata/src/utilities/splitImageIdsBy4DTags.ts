@@ -369,7 +369,14 @@ function test4DTag(
 }
 
 function getTagValue(imageId: string, tag: string): number | undefined {
-  const value = metaData.get(tag, imageId);
+  // DICOMweb and Part 10 providers expose the temporal identifier on
+  // the instance. Keep an application's explicit tag provider first.
+  const value =
+    metaData.get(tag, imageId) ??
+    (tag === 'TemporalPositionIdentifier'
+      ? metaData.get(MetadataModules.INSTANCE, imageId)
+          ?.TemporalPositionIdentifier
+      : undefined);
   try {
     return parseFloat(value);
   } catch {

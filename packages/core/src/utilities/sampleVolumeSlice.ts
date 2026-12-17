@@ -14,6 +14,7 @@ import {
 import { SlabTypes } from '@kitware/vtk.js/Rendering/Core/ImageResliceMapper/Constants';
 import { vec3 } from 'gl-matrix';
 import InterpolationType from '../enums/InterpolationType';
+import VoxelStatistics from '../enums/VoxelStatistics';
 import type BlendModes from '../enums/BlendModes';
 import {
   NEAREST_VOXEL_TIE_EPSILON,
@@ -426,6 +427,24 @@ function planVolumeSlice(options: SampleVolumeSliceOptions): SlicePlan {
     (linear && (isSlab || !isOnVoxelCentres(grid))) ||
     (isSlab && slabType === SlabTypes.MEAN);
   const fractions = keepFractions && integers && mixes;
+
+  if (
+    !linear &&
+    slabType === undefined &&
+    volume.reductionStatistic === VoxelStatistics.ForegroundMajority
+  ) {
+    // Nearest intensity samplers bias exact ties down. Cancel that bias
+    // for a mask so oblique cuts use the picker's higher voxel as well.
+    for (let axis = 0; axis < 3; axis++) {
+      if (
+        !Number.isInteger(grid.columnStep[axis]) ||
+        !Number.isInteger(grid.rowStep[axis]) ||
+        !Number.isInteger(grid.startIndex[axis])
+      ) {
+        grid.startIndex[axis] += NEAREST_VOXEL_TIE_EPSILON;
+      }
+    }
+  }
 
   return {
     grid,

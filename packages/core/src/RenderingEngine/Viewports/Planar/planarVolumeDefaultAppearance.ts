@@ -29,6 +29,8 @@ const log = coreLog.getLogger(
  */
 export type PlanarVolumeDefaults = {
   defaultVOIRange?: VOIRange;
+  /** The alternative window when a VOI LUT Sequence is disabled. */
+  defaultWindowRange?: VOIRange;
   /** True when the canonical middle image is MONOCHROME1. */
   defaultInvert?: boolean;
   /** The VOI LUT function of the metadata of the canonical middle image. */
@@ -147,6 +149,7 @@ export function getPlanarVolumeDefaults(
     middleImageId,
     watchPixelRange: !!middleImageId && !getUsableRange(voi?.voiRange),
     defaultVOIRange: settledRange ?? getVolumeVoxelRange(imageVolume),
+    defaultWindowRange: fallbackWindow(voi, imageVolume, middleImageId),
     defaultInvert:
       imagePixelModule?.photometricInterpretation === 'MONOCHROME1',
     defaultVOILUTFunction: voi?.voiLUTFunction,
@@ -218,7 +221,12 @@ export function watchPlanarVolumeDefaults(args: {
       voi &&
       (voi.voiLUTFunction !== rendering.defaultVOILUTFunction ||
         voi.voiLUT !== rendering.defaultVOILUT);
-    if (!rangeChanged && !shapeChanged) return;
+    const windowRange = fallbackWindow(voi, imageVolume, middleImageId);
+    const windowChanged =
+      voi &&
+      (windowRange?.lower !== rendering.defaultWindowRange?.lower ||
+        windowRange?.upper !== rendering.defaultWindowRange?.upper);
+    if (!rangeChanged && !shapeChanged && !windowChanged) return;
     const previousDefaults = {
       voiRange: rendering.defaultVOIRange,
       invert: rendering.defaultInvert,
@@ -228,6 +236,7 @@ export function watchPlanarVolumeDefaults(args: {
     if (voi) {
       rendering.defaultVOILUTFunction = voi.voiLUTFunction;
       rendering.defaultVOILUT = voi.voiLUT;
+      rendering.defaultWindowRange = windowRange;
     }
     reapply();
     ctx.viewport.notifyDefaultAppearanceOfNewImage?.(
@@ -298,6 +307,34 @@ export function watchPlanarVolumeDefaults(args: {
     cancelStart?.();
     removeVolumeSubscriptions();
   };
+}
+
+function fallbackWindow(
+  voi: ReturnType<typeof getDefaultVolumeVOISync>,
+  volume: IImageVolume,
+  imageId?: string
+): VOIRange | undefined {
+  if (!voi?.voiLUT) return;
+  return (
+    voi.windowRange ??
+    (imageId ? getDeliveredVolumeImageVOIRange(volume, imageId) : undefined)
+  );
+}
+
+/** Select the actual default window without replacing an explicit user VOI. */
+export function getPlanarDefaultVOIRange(
+  rendering: PlanarVolumeDefaults & { appearance?: PlanarDisplaySetAppearance }
+): VOIRange | undefined {
+  if (
+    rendering.defaultWindowRange &&
+    !resolveVOILUTSequenceToApply({
+      defaultVOILUT: rendering.defaultVOILUT,
+      defaultVOILUTFunction: rendering.defaultVOILUTFunction,
+      props: rendering.appearance,
+    })
+  )
+    return rendering.defaultWindowRange;
+  return rendering.defaultVOIRange;
 }
 
 /**

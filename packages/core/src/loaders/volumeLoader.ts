@@ -75,7 +75,10 @@ export interface LocalVolumeOptions {
 
 // Install the default once. registerVolumeLoader can override it before
 // initialization, and a later init() must not replace the application's choice.
-const volumeLoaders = {
+type StreamingVolumeLoader =
+  | typeof cornerstoneStreamingImageVolumeLoader
+  | typeof cornerstoneStreamingDynamicImageVolumeLoader;
+const volumeLoaders: Record<string, VolumeLoaderFn | StreamingVolumeLoader> = {
   [DYNAMIC_VOLUME_LOADER_SCHEME]: cornerstoneStreamingDynamicImageVolumeLoader,
 };
 
@@ -468,7 +471,7 @@ export function createLocalVolume(
 }
 
 /**
- * Registers an volumeLoader plugin with cornerstone for the specified scheme
+ * Registers a volume loader for the specified scheme.
  *
  * @param scheme - The scheme to use for this volume loader (e.g. 'dicomweb', 'wadouri', 'http')
  * @param volumeLoader - A Cornerstone Volume Loader function
@@ -476,6 +479,16 @@ export function createLocalVolume(
 export function registerVolumeLoader(
   scheme: string,
   volumeLoader: VolumeLoaderFn
+): void;
+/** Keep the full union available to registries using Parameters<>. The
+ * first overload preserves contextual typing for custom loader callbacks. */
+export function registerVolumeLoader(
+  scheme: string,
+  volumeLoader: VolumeLoaderFn | StreamingVolumeLoader
+): void;
+export function registerVolumeLoader(
+  scheme: string,
+  volumeLoader: VolumeLoaderFn | StreamingVolumeLoader
 ): void {
   volumeLoaders[scheme] = volumeLoader;
 }

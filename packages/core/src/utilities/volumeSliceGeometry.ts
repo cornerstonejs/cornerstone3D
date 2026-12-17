@@ -503,3 +503,81 @@ export type {
   VolumeSliceGeometry,
   VolumeSliceGeometryOptions,
 };
+
+/**
+ * @internal Shared by the planar reslicer and oblique labelmaps. A screen
+ * pixel is sampled at its centre. Project roundoff back onto the view plane.
+ */
+export function screenSliceGeometry(
+  camera: VolumeSliceCamera,
+  width: number,
+  height: number,
+  toWorld: (column: number, row: number) => Point3
+): VolumeSliceGeometry | undefined {
+  const normal = vec3.normalize(
+    createVector(),
+    camera.viewPlaneNormal as unknown as vec3
+  );
+  const firstPixel = toWorld(0, 0) as unknown as vec3;
+  const origin = vec3.subtract(
+    createVector(),
+    firstPixel,
+    getNormalPart(
+      vec3.subtract(
+        createVector(),
+        firstPixel,
+        camera.focalPoint as unknown as vec3
+      ),
+      normal
+    )
+  );
+  const xStep = getStepInPlane(firstPixel, toWorld(width, 0), width, normal);
+  const yStep = getStepInPlane(firstPixel, toWorld(0, height), height, normal);
+  const spacing: Point2 = [vec3.length(xStep), vec3.length(yStep)];
+
+  if (!(spacing[0] > 0) || !(spacing[1] > 0)) {
+    return;
+  }
+
+  return {
+    origin: toPoint3(origin),
+    xDirection: toPoint3(vec3.scale(xStep, xStep, 1 / spacing[0])),
+    yDirection: toPoint3(vec3.scale(yStep, yStep, 1 / spacing[1])),
+    zDirection: toPoint3(normal),
+    spacing,
+    width,
+    height,
+    sliceIndex: 0,
+  };
+}
+
+/** The part of a vector along a unit normal. */
+function getNormalPart(vector: vec3, normal: vec3): vec3 {
+  return vec3.scale(createVector(), normal, vec3.dot(vector, normal));
+}
+
+/**
+ * The world step of one sample from `start` towards `end`, which lies `count`
+ * samples away, without its part along the normal. The canvas to world
+ * function builds its world points from single precision directions, which
+ * puts them up to a few micrometres off the view plane; the screen grid lies
+ * exactly in the plane, as the slice of the plane does.
+ */
+function getStepInPlane(
+  start: vec3,
+  end: Point3,
+  count: number,
+  normal: vec3
+): vec3 {
+  const step = vec3.scale(
+    createVector(),
+    vec3.subtract(createVector(), end as unknown as vec3, start),
+    1 / count
+  );
+
+  return vec3.subtract(step, step, getNormalPart(step, normal));
+}
+
+function toPoint3(vector: vec3): Point3 {
+  return [vector[0], vector[1], vector[2]];
+}

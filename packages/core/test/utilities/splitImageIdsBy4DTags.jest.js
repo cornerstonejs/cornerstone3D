@@ -214,6 +214,28 @@ describe('splitImageIdsBy4DTags - Multiframe 4D Functions', () => {
     });
   });
 
+  it.each([false, true])(
+    'reads temporal positions on instances and prioritizes an explicit provider (%s)',
+    (custom) => {
+      const ids = ['a0', 'b0', 'a1', 'b1'];
+      mockMetaDataGet.mockImplementation((type, imageId) => {
+        if (type === 'imagePlaneModule')
+          return { imagePositionPatient: [0, 0, Number(imageId[1])] };
+        if (type === 'instance')
+          return { TemporalPositionIdentifier: imageId[0] === 'a' ? 1 : 2 };
+        if (custom && type === 'TemporalPositionIdentifier')
+          return imageId[0] === 'a' ? 2 : 1;
+      });
+      const { splittingTag, imageIdGroups } = splitImageIdsBy4DTags(ids);
+      expect(splittingTag).toBe('TemporalPositionIdentifier');
+      const groups = [
+        ['a0', 'a1'],
+        ['b0', 'b1'],
+      ];
+      expect(imageIdGroups).toEqual(custom ? groups.reverse() : groups);
+    }
+  );
+
   describe('GE diffusion b-value', () => {
     it('splits by the b-value of the GEMS_PARM_01 block of a copied dcmjs 1.0 instance', () => {
       const instances = {};

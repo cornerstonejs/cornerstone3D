@@ -12,6 +12,7 @@ import type {
 import type { PlaneRestriction } from '../../../types/IViewport';
 import cache from '../../../cache/cache';
 import getClosestImageId from '../../../utilities/getClosestImageId';
+import { acquisitionNormal } from '../../../utilities/isAcquisitionPlaneNormal';
 import { calculateMinimalDistanceForStackViewport } from '../../../utilities/getClosestStackImageIndexForPoint';
 import calculateSpacingBetweenImageIds from '../../../utilities/calculateSpacingBetweenImageIds';
 import * as metaData from '../../../metaData';
@@ -478,7 +479,7 @@ class PlanarViewReferenceController {
         sliceIndex,
       })?.getSliceBasis()
     );
-    const scanAxis = direction.slice(6, 9) as Point3;
+    const scanAxis = acquisitionNormal(direction);
 
     if (
       !first ||
@@ -1354,11 +1355,10 @@ class PlanarViewReferenceController {
 
     return (
       Math.abs(
-        vec3.dot(viewPlaneNormal as unknown as vec3, [
-          direction[6],
-          direction[7],
-          direction[8],
-        ])
+        vec3.dot(
+          viewPlaneNormal as unknown as vec3,
+          acquisitionNormal(direction)
+        )
       ) > PARALLEL_COSINE
     );
   }

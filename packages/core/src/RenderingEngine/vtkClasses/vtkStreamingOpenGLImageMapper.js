@@ -1,6 +1,10 @@
 import { smoothLabelmapShader } from './smoothLabelmapShader';
 import labelmapFragmentShader from './labelmapFragmentShader';
 import { installPlanarCropShader } from './planarCropShader';
+import {
+  addPixelCenterShader,
+  setPixelCenterViewport,
+} from './pixelCenterShader';
 import macro from '@kitware/vtk.js/macros';
 import vtkOpenGLImageMapper from '@kitware/vtk.js/Rendering/OpenGL/ImageMapper';
 import { Filter } from '@kitware/vtk.js/Rendering/OpenGL/Texture/Constants';
@@ -72,6 +76,25 @@ export function requestImageTextureRows(mapper, rows) {
   pendingTextureRows.set(mapper, pending);
   mapper.modified();
 }
+
+// A hardware LINEAR sampler can round the interpolated value to the
+// precision of the texture. A single integer step spans 13 grey levels in
+// a 20 HU window. Interpolate the original scalar values before applying
+// the window or colormap. Clamp both taps at the edge of a one-pixel axis.
+const LINEAR_SCALAR = `
+highp float cs3dLinearScalar(highp sampler2D image, highp vec2 uv) {
+  ivec2 last = textureSize(image, 0) - 1;
+  highp vec2 p = clamp(uv * vec2(last + 1) - 0.5, vec2(0.0), vec2(last));
+  ivec2 lo = ivec2(p);
+  ivec2 hi = min(lo + 1, last);
+  highp vec2 weight = fract(p);
+  highp float a = texelFetch(image, lo, 0).r;
+  highp float b = texelFetch(image, ivec2(hi.x, lo.y), 0).r;
+  highp float c = texelFetch(image, ivec2(lo.x, hi.y), 0).r;
+  highp float d = texelFetch(image, hi, 0).r;
+  return mix(mix(a, b, weight.x), mix(c, d, weight.x), weight.y);
+}
+`;
 
 /**
  * The rows of the 2D texture of an image mapper that wait for their upload
@@ -368,11 +391,23 @@ function vtkStreamingOpenGLImageMapper(publicAPI, model) {
     }
   };
 
+  const superSetCameraShaderParameters = publicAPI.setCameraShaderParameters;
+  publicAPI.setCameraShaderParameters = (cellBO, ren, actor) => {
+    superSetCameraShaderParameters(cellBO, ren, actor);
+    setPixelCenterViewport(cellBO.getProgram(), model._openGLRenderer);
+  };
+
   const superReplaceShaderValues = publicAPI.replaceShaderValues;
 
   publicAPI.replaceShaderValues = (shaders, ren, actor) => {
     superReplaceShaderValues(shaders, ren, actor);
     shaders.Fragment = labelmapFragmentShader(shaders.Fragment);
+
+    const interpolation = actor.getProperty().getInterpolationType();
+    const scalarImage =
+      model.openGLTexture.getComponents() === 1 &&
+      !actor.getProperty().getUseLabelOutline() &&
+      !model.renderable?.getReferenceByName?.('isSegmentationOverlay');
 
     // At a texel boundary WebKit can interpolate the UV on opposite sides
     // in the two triangles of a quad. Break nearest-neighbor ties toward
@@ -380,15 +415,36 @@ function vtkStreamingOpenGLImageMapper(publicAPI, model) {
     // The outline pass computes the UV from the screen pixel instead of
     // the interpolated UV. Use the same rule there for the center and
     // every neighbor. At DPR 2.625 a whole row can land on the boundary.
-    if (
-      actor.getProperty().getInterpolationType() === InterpolationType.NEAREST
-    ) {
+    if (interpolation === InterpolationType.NEAREST) {
+      // At a small display size, rounding a projected image corner can
+      // select a different texel even away from an exact tie. Correct the
+      // sample position before the tie break. Keep label fill and outline
+      // on their shared grid.
+      if (scalarImage) {
+        addPixelCenterShader(shaders, 'vec2');
+      }
+      const uv = scalarImage
+        ? 'cs3dPixelCenter(tcoordVCVSOutput)'
+        : 'tcoordVCVSOutput';
       shaders.Fragment = shaders.Fragment.replace(
         /texture2D\(texture1, tcoordVCVSOutput(?:\.st)?\)/g,
-        'texture2D(texture1, tcoordVCVSOutput + vec2(1.1920929e-7))'
+        `texture2D(texture1, ${uv} + vec2(1.1920929e-7))`
       ).replace(
         'return (index + vec3(0.5)) / vec3(imageDimensions);',
         'return (index + vec3(0.5)) / vec3(imageDimensions) + vec3(1.1920929e-7);'
+      );
+    } else if (
+      interpolation === InterpolationType.LINEAR &&
+      scalarImage &&
+      !isUnfilterableFloatTexture(model.openGLTexture)
+    ) {
+      addPixelCenterShader(shaders, 'vec2');
+      shaders.Fragment = shaders.Fragment.replace(
+        'void main(',
+        LINEAR_SCALAR + 'void main('
+      ).replace(
+        'texture2D(texture1, tcoordVCVSOutput).r',
+        'cs3dLinearScalar(texture1, cs3dPixelCenter(tcoordVCVSOutput))'
       );
     }
 

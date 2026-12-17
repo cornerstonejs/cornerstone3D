@@ -141,6 +141,7 @@ export type PlanarCanvasCpuSliceRendering = MountedRendering<{
   currentImageIdIndex: number;
   maxImageIdIndex: number;
   defaultVOIRange?: VOIRange;
+  defaultWindowRange?: VOIRange;
   /**
    * Whether the slices start inverted: the canonical middle image is
    * MONOCHROME1.
@@ -186,6 +187,7 @@ export type PlanarVtkGpuVolumeSliceRendering = MountedRendering<{
   currentImageIdIndex: number;
   maxImageIdIndex: number;
   defaultVOIRange?: VOIRange;
+  defaultWindowRange?: VOIRange;
   /**
    * Whether the slices start inverted: the canonical middle image is
    * MONOCHROME1.
@@ -230,6 +232,7 @@ export type PlanarVtkCpuSliceRendering = MountedRendering<{
   currentImageIdIndex: number;
   maxImageIdIndex: number;
   defaultVOIRange?: VOIRange;
+  defaultWindowRange?: VOIRange;
   /**
    * Whether the slices start inverted: the canonical middle image is
    * MONOCHROME1.

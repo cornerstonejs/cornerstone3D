@@ -5227,17 +5227,20 @@ class PlanarViewport extends BaseViewport<
 
     const loadedOnVolumePath =
       !!loaded && isVolumeRenderMode(loaded.selectedPath.renderMode);
-    const selectedPath = context.keepsFramePath
-      ? defaultPlanarRenderPathDecisionService.selectFramePath(
-          dataSet,
-          decisionOptions
-        )
-      : selectPlanarRenderPath(
-          dataSet,
-          loadedOnVolumePath
-            ? { ...decisionOptions, preferVolumePath: true }
-            : decisionOptions
-        );
+    // addImages supplies an already sampled layer. An orientation inherited
+    // from the viewport must not turn that one frame into a 3D texture.
+    const selectedPath =
+      context.keepsFramePath || (options.role === 'overlay' && dataSet.image)
+        ? defaultPlanarRenderPathDecisionService.selectFramePath(
+            dataSet,
+            decisionOptions
+          )
+        : selectPlanarRenderPath(
+            dataSet,
+            loadedOnVolumePath
+              ? { ...decisionOptions, preferVolumePath: true }
+              : decisionOptions
+          );
     context.pendingModes?.set(displaySetId, selectedPath.renderMode);
     const data =
       loaded &&

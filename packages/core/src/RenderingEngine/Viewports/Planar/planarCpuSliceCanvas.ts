@@ -2,6 +2,7 @@ import { beginCanvasFrame, canDrawLayer } from '../../helpers/canvasRecovery';
 import type { CPUFallbackLUT } from '../../../types';
 import { toWindowLevel } from '../../../utilities/windowLevel';
 import { InterpolationType, VOILUTFunctionType } from '../../../enums';
+import { NEAREST_VOXEL_TIE_EPSILON } from './planarCPUVolumeSamplingUtils';
 import type {
   ICanvasActor,
   IImage,
@@ -34,7 +35,7 @@ import type {
 import { PlanarCpuSliceActor } from './planarCpuSliceActor';
 import {
   resetCanvasLabelmapComposition,
-  setCanvasFusionImage,
+  composeCanvasFusionImage,
   setOutlineAtImageEdges,
 } from '../../CanvasActor/canvasLabelmapLayer';
 
@@ -382,20 +383,32 @@ export class PlanarCpuSliceCanvas {
         : undefined;
     }
 
-    setCanvasFusionImage(
-      target.canvas,
-      tables.opacity < 1
-        ? {
-            canvas: this.sliceCanvas,
-            pixels: this.sliceImageData,
-            transform,
-            nearest: tables.nearest,
-          }
-        : undefined
-    );
     if (
-      this.colouredAlphas &&
-      (tables.nearest || isIdentityTransform(transform))
+      composeCanvasFusionImage(
+        target.context,
+        tables.opacity < 1
+          ? {
+              canvas: this.sliceCanvas,
+              pixels: this.sliceImageData,
+              transform,
+              nearest: tables.nearest,
+            }
+          : undefined
+      )
+    )
+      return;
+    // Accelerated Canvas rounds the source coordinates of drawImage during
+    // minification. At 2:1 every destination pixel can fall on a texel face.
+    // Resolve those reads directly instead of shifting the image by a
+    // browser-dependent fraction of a voxel.
+    const minifying =
+      tables.nearest &&
+      (Math.hypot(transform[0], transform[1]) < 1 - NEAREST_VOXEL_TIE_EPSILON ||
+        Math.hypot(transform[2], transform[3]) < 1 - NEAREST_VOXEL_TIE_EPSILON);
+    if (
+      minifying ||
+      (this.colouredAlphas &&
+        (tables.nearest || isIdentityTransform(transform)))
     ) {
       blendSlice(
         target,
@@ -1355,7 +1368,7 @@ function blendSlice(
   target: PlanarCanvasTarget,
   slice: Pick<PlanarCpuSlice, 'width' | 'height'>,
   sliceImageData: ImageData,
-  alphas: Float32Array,
+  alphas: Float32Array | undefined,
   transform: PlanarSliceCanvasTransform
 ): void {
   const { canvas, context } = target;
@@ -1385,8 +1398,12 @@ function blendSlice(
         continue;
       const dx = x + 0.5 - e;
       const dy = y + 0.5 - f;
-      const column = Math.floor((d * dx - c * dy) / determinant);
-      const row = Math.floor((a * dy - b * dx) / determinant);
+      const column = Math.floor(
+        (d * dx - c * dy) / determinant + NEAREST_VOXEL_TIE_EPSILON
+      );
+      const row = Math.floor(
+        (a * dy - b * dx) / determinant + NEAREST_VOXEL_TIE_EPSILON
+      );
 
       if (column < 0 || row < 0 || column >= width || row >= height) {
         continue;
@@ -1398,7 +1415,7 @@ function blendSlice(
         continue;
       }
 
-      const alpha = alphas[index];
+      const alpha = alphas?.[index] ?? 1;
       const out = (y * canvas.width + x) * 4;
 
       for (let channel = 0; channel < 3; channel++) {

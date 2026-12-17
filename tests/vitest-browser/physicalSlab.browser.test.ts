@@ -241,9 +241,16 @@ test('resizing an oblique slab routes the current device pixels in both directio
   await waitForPath(false);
 });
 
-test.each([false, true])(
-  'an initially uncached CT projects the decoded values on the GPU (late outlier %s)',
-  async (outlier) => {
+test.each([
+  { bitsStored: 16, peak: 400 },
+  { bitsStored: 16, peak: 64511 },
+  { bitsStored: 12, peak: 400 },
+  // Stored 40000 contradicts the header. After the -1024 offset the
+  // last slice must contribute 38976 to the maximum, never -26560.
+  { bitsStored: 12, peak: 38976 },
+])(
+  'an initially uncached CT projects the decoded values on the GPU ($bitsStored bits, peak $peak)',
+  async ({ bitsStored, peak }) => {
     ctx = await createPlanarViewport({
       skipDisplaySets: true,
       renderMode: 'vtkGpuVolumeSlice',
@@ -265,9 +272,9 @@ test.each([false, true])(
       if (type === 'imagePixelModule')
         return {
           bitsAllocated: 16,
-          bitsStored: 16,
+          bitsStored,
           pixelRepresentation: 0,
-          highBit: 15,
+          highBit: bitsStored - 1,
           samplesPerPixel: 1,
           photometricInterpretation: 'MONOCHROME2',
         };
@@ -277,8 +284,9 @@ test.each([false, true])(
       const volume = await volumeLoader.createAndCacheVolume(volumeId, {
         imageIds,
       });
-      expect(volume.dataType).toBe('Float32Array');
-      const peak = outlier ? 64511 : 400;
+      const initialType = bitsStored === 12 ? 'Int16Array' : 'Float32Array';
+      const outlier = peak > 32767;
+      expect(volume.dataType).toBe(initialType);
       imageIds.forEach((id, k) => {
         const wide = outlier && k === imageIds.length - 1;
         const pixels = new (wide ? Float32Array : Int16Array)(33 * 33).fill(
@@ -294,6 +302,10 @@ test.each([false, true])(
         frame.preScale = { enabled: true, scaled: true, scalingParameters };
       });
       await new Promise<void>((resolve) => volume.load(() => resolve()));
+      expect(volume.dataType).toBe(outlier ? 'Float32Array' : initialType);
+      const voxels = volume.voxelManager.getCompleteScalarDataArray();
+      expect(voxels.constructor.name).toBe(volume.dataType);
+      expect(voxels[voxels.length - 1]).toBe(peak);
       expect(volume.imageData.get('dataType')).toMatchObject({
         dataType: outlier ? 'Float32Array' : 'Int16Array',
       });
@@ -486,5 +498,49 @@ test.each(['auto', '2d', '3d'] as const)(
       lower: 100,
       upper: 100,
     });
+  }
+);
+
+test.each([
+  ['cpu', 'auto'],
+  ['gpu', '2d'],
+  ['gpu', '3d'],
+] as const)(
+  'preserves in-plane ties when switching interpolation at 2:1 minification (%s %s)',
+  async (renderBackend, textureMode) => {
+    ctx = await createPlanarViewport({
+      skipDisplaySets: true,
+      orientation: OrientationAxis.AXIAL,
+      width: 24,
+      height: 24,
+    });
+    const v = ctx.viewport;
+    register('min', [48, 48, 5], [1, 1, 1], (i, j) =>
+      i % 2 && j % 2 ? 255 : 0
+    );
+    await v.setDisplaySets({
+      displaySetId: 'min',
+      options: { renderBackend, textureMode, initialImageIdIndex: 2 },
+    });
+    // Every pixel lands exactly between four voxels. Only the upper
+    // texel in both axes is white. The same actor should switch between
+    // that texel and the mean of the four, then return to the white one.
+    for (const [interpolationType, expected] of [
+      [InterpolationType.NEAREST, 255],
+      [InterpolationType.LINEAR, 64],
+      [InterpolationType.NEAREST, 255],
+    ] as const) {
+      v.setDisplaySetAppearance('min', {
+        interpolationType,
+        voiRange: { lower: 0, upper: 255 },
+      });
+      await renderAndWait(ctx.element, v);
+      const canvas = v.getCanvas();
+      const pixels = canvas.getContext('2d').getImageData(0, 0, 24, 24).data;
+      expect(canvas.width).toBe(24);
+      const values = pixels.filter((_, index) => index % 4 === 0);
+      expect(Math.min(...values)).toBeGreaterThanOrEqual(expected - 1);
+      expect(Math.max(...values)).toBeLessThanOrEqual(expected + 1);
+    }
   }
 );

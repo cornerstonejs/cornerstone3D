@@ -70,6 +70,7 @@ import { inBackgroundTask } from '../../../utilities/whenIdle';
 import {
   getPlanarVolumeDefaults,
   watchPlanarVolumeDefaults,
+  getPlanarDefaultVOIRange,
   withPlanarVolumeDefaults,
 } from './planarVolumeDefaultAppearance';
 
@@ -160,6 +161,9 @@ export class VtkCpuSliceRenderPath
       viewportId: ctx.viewportId,
     });
 
+    if (isSegmentationOverlay) {
+      draw.mapper.set({ isSegmentationOverlay: true }, true);
+    }
     draw.setClipPlanes(getVolumeClipPlanes(imageVolume));
     ctx.display.activateRenderMode(PlanarRenderModeId.VTK_CPU_SLICE);
     ctx.vtk.renderer.addActor(draw.actor);
@@ -184,6 +188,7 @@ export class VtkCpuSliceRenderPath
       currentImageIdIndex: payload.initialImageIdIndex ?? 0,
       maxImageIdIndex: payload.imageIds.length - 1,
       defaultVOIRange: defaults.defaultVOIRange,
+      defaultWindowRange: defaults.defaultWindowRange,
       defaultInvert: defaults.defaultInvert,
       defaultVOILUTFunction: defaults.defaultVOILUTFunction,
       defaultVOILUT: defaults.defaultVOILUT,
@@ -397,7 +402,9 @@ export class VtkCpuSliceRenderPath
     rendering.appearance = props as PlanarDisplaySetAppearance | undefined;
     draw.applyAppearance(
       withPlanarVolumeDefaults(rendering),
-      rendering.isSegmentationOverlay ? undefined : rendering.defaultVOIRange
+      rendering.isSegmentationOverlay
+        ? undefined
+        : getPlanarDefaultVOIRange(rendering)
     );
     this.updateSlice(mount, getPlanarRenderPathActiveSourceICamera(ctx));
     ctx.vtk.renderer.resetCameraClippingRange();

@@ -1,8 +1,26 @@
-import type { IImage, PixelDataTypedArray, IVoxelManager } from '../types';
+import type {
+  IImage,
+  PixelDataTypedArray,
+  IVoxelManager,
+  IImageVolume,
+} from '../types';
 import cache from './cache';
 import { getVolumeTextureDataType } from './volumeDataType';
 import { refreshTextureCosts } from './volumeTextureStore';
 import getMinMax from '../utilities/getMinMax';
+
+// A late CT frame can invalidate the integer type chosen before decoding.
+// Update readers in place so tools retaining a manager or a dimension
+// group keep working. This hook stays internal to image-backed volumes.
+const promotions = new WeakMap<object, () => void>();
+
+export function onVolumePromotion(manager: object, promote: () => void) {
+  promotions.set(manager, promote);
+}
+
+export function promoteVolumeToFloat(manager: object) {
+  promotions.get(manager)?.();
+}
 
 // A full-resolution CT can be much smaller than its declared Float32 volume.
 // Keep integer frames until a write would change the value on readback. A
@@ -80,14 +98,25 @@ export function widenFrame(
     ) {
       continue;
     }
-    volume.imageData.set({ dataType: 'Float32Array' }, true);
-    refreshTextureCosts(
-      volume.volumeId,
-      volume.dataType,
-      volume.voxelManager.numberOfComponents
-    );
-    volume.invalidate();
+    setCTTextureType(volume, 'Float32Array');
   }
+}
+
+/** Both VTK mappers reallocate storage on a type change. Mark every
+ * slice for re-upload and keep the budget for live and idle sets accurate. */
+export function setCTTextureType(
+  volume: IImageVolume,
+  dataType: 'Float32Array' | 'Int16Array'
+) {
+  if (!volume.imageData || getVolumeTextureDataType(volume) === dataType)
+    return;
+  volume.imageData.set({ dataType }, true);
+  refreshTextureCosts(
+    volume.volumeId,
+    dataType,
+    volume.voxelManager.numberOfComponents
+  );
+  volume.invalidate();
 }
 
 // Computing the extrema after every voxel write would scan a slice for
