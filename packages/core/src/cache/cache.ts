@@ -396,7 +396,9 @@ class Cache {
     image: IImage,
     cachedImage: ICachedImage
   ): void {
-    if (!this._imageCache.has(imageId)) {
+    // The entry may have been removed, or replaced by a newer load of the same
+    // imageId, while this load was in flight.
+    if (this._imageCache.get(imageId) !== cachedImage) {
       log.warn(
         'The image was purged from the cache before it completed loading.'
       );
