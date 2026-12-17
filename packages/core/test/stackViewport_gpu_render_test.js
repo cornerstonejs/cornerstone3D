@@ -1534,6 +1534,60 @@ describe('renderingCore -- Stack', () => {
       }
     });
 
+    it('Should be able to turn flips off with setViewPresentation', function (done) {
+      const element = testUtils.createViewports(renderingEngine, {
+        viewportId,
+        orientation: Enums.OrientationAxis.AXIAL,
+      });
+
+      const imageInfo = {
+        loader: 'fakeImageLoader',
+        name: 'imageURI',
+        rows: 64,
+        columns: 64,
+        barStart: 20,
+        barWidth: 5,
+        xSpacing: 1,
+        ySpacing: 1,
+      };
+      const imageId = testUtils.encodeImageIdInfo(imageInfo);
+
+      const vp = renderingEngine.getViewport(viewportId);
+      element.addEventListener(Events.IMAGE_RENDERED, () => {
+        const { flipHorizontal, flipVertical } = vp.getViewPresentation();
+        expect(flipHorizontal).toBe(false);
+        expect(flipVertical).toBe(false);
+
+        const canvas = vp.getCanvas();
+        const image = canvas.toDataURL('image/png');
+        testUtils
+          .compareImages(
+            image,
+            imageURI_64_64_20_5_1_1_0_nearest,
+            'imageURI_64_64_20_5_1_1_0_nearest'
+          )
+          .then(done, done.fail);
+      });
+
+      try {
+        vp.setStack([imageId], 0).then(() => {
+          vp.setProperties({
+            interpolationType: InterpolationType.NEAREST,
+          });
+
+          vp.setViewPresentation({ flipHorizontal: true, flipVertical: true });
+          vp.setViewPresentation({
+            flipHorizontal: false,
+            flipVertical: false,
+          });
+
+          vp.render();
+        });
+      } catch (e) {
+        done.fail(e);
+      }
+    });
+
     it('Should be able to flip a stack viewport vertically and rotate it', function (done) {
       const element = testUtils.createViewports(renderingEngine, {
         viewportId,
