@@ -118,6 +118,14 @@ const ANIMATE_RESET_CAMERA_OPTIONS = {
 class OrientationControllerTool extends BaseTool {
   static toolName = 'OrientationControllerTool';
 
+  /**
+   * The time in milliseconds from when the tool is enabled, or a viewport is
+   * added to its tool group, to when the tool adds the controller to the
+   * viewport. A check that the viewport shows no controller must wait longer
+   * than this time.
+   */
+  static ADD_MARKER_DELAY_MS = ADD_MARKER_DELAY_MS;
+
   private widget = new vtkOrientationControllerWidget();
   private resizeObservers = new Map<string, ResizeObserver>();
   private cameraHandlers = new Map<string, (evt: CustomEvent) => void>();
@@ -201,6 +209,17 @@ class OrientationControllerTool extends BaseTool {
       LETTER_COLOR_SCHEMES[letterColorScheme] ??
       LETTER_COLOR_SCHEMES[DEFAULT_LETTER_COLOR_SCHEME]
     );
+  }
+
+  /**
+   * Returns true when the viewport shows the orientation controller of this
+   * tool. Returns false before the delay of `ADD_MARKER_DELAY_MS` ends, and
+   * after the tool removes the controller.
+   *
+   * @param viewportId - The id of the viewport.
+   */
+  hasOrientationMarker(viewportId: string): boolean {
+    return !!this.widget.getActors(viewportId);
   }
 
   onSetToolEnabled(): void {
