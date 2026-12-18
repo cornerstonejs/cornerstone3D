@@ -148,13 +148,18 @@ const viewportIdSagittal = 'CT_SAGITTAL';
 const viewportId3D = 'CT_3D';
 
 let surfaces;
-async function addSegmentationsToState() {
+async function addSegmentationsToState(frameOfReferenceUID: string) {
   // Download the surface data. Please note that this is a large file
   // and may take a while to download
 
-  const geometriesInfo = await createAndCacheGeometriesFromSurfaces();
+  // The downloaded surfaces carry a placeholder frame of reference. Give them
+  // the CT's, or no view of the CT would draw them.
+  const geometriesInfo = await createAndCacheGeometriesFromSurfaces({
+    frameOfReferenceUID,
+  });
 
-  // Add the segmentations to state
+  // All four views match the scope. With 'auto', the 3D view uses the Surface
+  // supplied here. The planar views prefer contours, set below.
   segmentation.addSegmentations([
     {
       segmentationId,
@@ -262,7 +267,7 @@ async function run() {
   });
 
   // Add some segmentations based on the source data volume
-  await addSegmentationsToState();
+  await addSegmentationsToState(volume.metadata.FrameOfReferenceUID);
 
   // Instantiate a rendering engine
   const renderingEngineId = 'myRenderingEngine';

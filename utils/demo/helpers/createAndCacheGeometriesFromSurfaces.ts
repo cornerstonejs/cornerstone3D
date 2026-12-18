@@ -68,9 +68,10 @@ export async function createAndCacheGeometriesFromSurfaces(options?: {
   return processGeometries(surfaces, options?.frameOfReferenceUID);
 }
 
-export async function createAndCacheGeometriesFromOneSurface(): Promise<
-  Map<number, string>
-> {
+/** Downloads one of the demo surfaces, with the same options. */
+export async function createAndCacheGeometriesFromOneSurface(options?: {
+  frameOfReferenceUID?: string;
+}): Promise<Map<number, string>> {
   const surfaces = await downloadOneSurface();
-  return processGeometries([surfaces]);
+  return processGeometries([surfaces], options?.frameOfReferenceUID);
 }

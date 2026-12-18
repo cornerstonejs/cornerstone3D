@@ -71,13 +71,17 @@ content.append(instructions);
 const viewportId2 = 'CT_3D';
 
 let surfaces;
-async function addSegmentationsToState() {
+async function addSegmentationsToState(frameOfReferenceUID: string) {
   // Download the surface data. Please note that this is a large file
   // and may take a while to download
 
-  const geometriesInfo = await createAndCacheGeometriesFromOneSurface();
+  // The downloaded surface carries a placeholder frame of reference. Give it
+  // the CT's, or no view of the CT would draw it.
+  const geometriesInfo = await createAndCacheGeometriesFromOneSurface({
+    frameOfReferenceUID,
+  });
 
-  // Add the segmentations to state
+  // The view matches the scope. With 'auto', it uses the Surface supplied here.
   segmentation.addSegmentations([
     {
       segmentationId,
@@ -153,7 +157,7 @@ async function run() {
   });
 
   // Add some segmentations based on the source data volume
-  await addSegmentationsToState();
+  await addSegmentationsToState(volume.metadata.FrameOfReferenceUID);
 
   // Instantiate a rendering engine
   const renderingEngineId = 'myRenderingEngine';
