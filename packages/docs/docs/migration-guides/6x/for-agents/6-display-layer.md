@@ -414,9 +414,11 @@ Use `leftMask.resetRepresentation()` to follow the shared choice again.
 The data must be available or computable by the installed conversion
 add-on. Edit the source representation. A derived surface cannot be painted.
 
-A 3D pane shows surface data by default. Select `'Surface'` to convert
-a labelmap or contours with the add-on, or `'Labelmap'` for a volume texture.
-Only a choice for that pane or that mask counts, see
+A 3D pane shows surface data by default. It skips an application
+default of `'Labelmap'` or `'Contour'`, a preference for planar views.
+Select `'Surface'` to convert a labelmap or contours with the add-on, or
+`'Labelmap'` for a volume texture. A volume texture needs a choice for
+that pane or that mask, see
 [Choose the representation](#choose-the-representation).
 For a 4D labelmap, each dimension group has its own generated surface.
 A 3D pane has no slice on which to draw contour lines. Use
@@ -473,16 +475,18 @@ these choices that exists wins:
 1. the mask's choice in this viewport, `leftMask.setRepresentation(type)`;
 2. the mask's shared choice, `liverHandle.display.setRepresentation(type)`;
 3. the viewport's own default, `left.configure({ defaultRepresentation })`;
-4. the application default, `initTools({ display: { defaultRepresentation } })`;
+4. the application default, `initTools({ display: { defaultRepresentation } })`,
+   which a 3D pane skips when it is `'Labelmap'` or `'Contour'`;
 5. the automatic selection.
 
 `'auto'` is a value for the two defaults only, and it selects
 automatically. Omitting the application default is the same as `'auto'`.
 A viewport configured with `'auto'` ignores a concrete application
 default, while choices for a mask still win. A viewport without its own
-default follows the application default, also when it opens after the
-data. `setRepresentation()`, `inspect()`, stored data and conversions
-always use a concrete type, and `setRepresentation('auto')` throws.
+default follows the application default as step 4 says, also when it
+opens after the data. `setRepresentation()`, `inspect()`, stored data
+and conversions always use a concrete type, and
+`setRepresentation('auto')` throws.
 
 The automatic selection takes the type given to `addSegmentations`.
 Without one it takes a surface in a 3D pane, then the labelmap, contour
@@ -500,12 +504,16 @@ right.configure({ defaultRepresentation: 'auto' }); // automatic again
 ```
 
 An application default is a fallback, not a choice for a 3D pane. A 3D
-pane uploads a labelmap volume only for a choice for that pane or that
-mask: steps 1 to 3 above. With `defaultRepresentation: 'Labelmap'` at
-initialization, a 3D pane resolves the labelmap and refuses it with
-`reason: 'representation'`, also for surface data. Configure that pane
-with `'auto'` or `'Surface'`. A 3D pane without an image of its own
-draws a surface only for such a choice too.
+pane skips an application default of `'Labelmap'` or `'Contour'`,
+because it is a preference for planar views, and selects automatically
+as if no default was set: it answers `inspect()`, mounts, uploads and
+converts exactly as without one. A labelmap or contour source is then
+refused with `reason: 'representation'`, and a pane that shows an image
+draws surface data. A 3D pane uploads a labelmap volume only for a
+choice for that pane or that mask: steps 1 to 3 above, never the
+automatic selection. An application default of `'Surface'` applies in a
+3D pane that shows an image. A 3D pane without an image of its own
+draws a surface only for a choice for that pane or that mask.
 
 Keep only the choices that change something. A setter that restates the
 default pins that viewport, so a later shared choice no longer reaches

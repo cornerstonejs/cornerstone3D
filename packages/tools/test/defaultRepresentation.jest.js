@@ -4,12 +4,17 @@ import ts from 'typescript';
 import { displaySetRegistry } from '@cornerstonejs/core';
 import { annotation, context, destroy, init, segmentation } from '../src';
 import { resetDisplay } from '../src/display';
-import { initializeDisplay } from '../src/display/settings';
+import {
+  initializeDisplay,
+  preferredRepresentation,
+} from '../src/display/settings';
+import { getEntry } from '../src/stateManagement/records';
 import { defaultSegmentationStateManager as masks } from '../src/stateManagement/segmentation/SegmentationStateManager';
 
 const organs = { segmentationId: 'organs' };
 const perfusion = { segmentationId: 'perfusion' };
 const model = { segmentationId: 'model' };
+const outline = { segmentationId: 'outline' };
 const length = { annotationUID: 'ct-length' };
 const surfaceData = () => ({
   type: 'Surface',
@@ -296,6 +301,20 @@ it('resolves an item choice, then the viewport default, then the application def
   const late = context.forViewport(pane('late'));
   expect(late.inspect(organs).representation).toBe('Contour');
   expect(late.snapshot()).not.toHaveProperty('defaultRepresentation');
+
+  // A 3D viewport skips an application default of 'Labelmap' or 'Contour'
+  // and selects automatically. The choices above it still win, also when
+  // they name the type it skipped.
+  const threeDViewport = pane('3d', { type: 'volume3d' });
+  const threeD = context.forViewport(threeDViewport);
+  expect(threeD.inspect(organs).representation).toBe('Labelmap');
+  mask.display.setRepresentation('Surface');
+  expect(threeD.inspect(organs).representation).toBe('Surface');
+  mask.display.resetRepresentation();
+  threeD.configure({ defaultRepresentation: 'Contour' });
+  expect(threeD.inspect(organs).representation).toBe('Contour');
+  mask.display.forViewport(threeDViewport).setRepresentation('Surface');
+  expect(threeD.inspect(organs).representation).toBe('Surface');
 });
 
 it('saves only the viewport’s own default and restores inherited and automatic choices apart', () => {
@@ -420,13 +439,107 @@ it('opens a 3D viewport to a labelmap volume only for a choice made for that vie
   });
   view.restore({});
 
-  // The application default also applies to surface data in 3D, where it
-  // is refused. The viewport keeps the surface with 'auto' or 'Surface'.
+  // The 3D viewport skips the application default, so surface data shows.
+  // The viewport's own 'Labelmap' is a choice and applies to it.
   addMask(model, { representation: surfaceData() });
+  const surface = { representation: 'Surface', visible: true };
+  expect(view.inspect(model)).toMatchObject(surface);
+  view.configure({ defaultRepresentation: 'Labelmap' });
   expect(view.inspect(model)).toMatchObject(refused);
   view.configure({ defaultRepresentation: 'auto' });
-  expect(view.inspect(model)).toMatchObject({
-    representation: 'Surface',
-    visible: true,
+  expect(view.inspect(model)).toMatchObject(surface);
+});
+
+/** What a planar viewport, a 3D viewport and an empty 3D viewport resolve
+ * for a labelmap, a contour and a surface segmentation. */
+function resolveIn3D(defaultRepresentation) {
+  resetDisplay();
+  masks.resetState();
+  if (defaultRepresentation) initializeDisplay({ defaultRepresentation });
+  const viewports = {
+    planar: pane('planar'),
+    threeD: pane('3d', { type: 'volume3d' }),
+    empty3D: pane('empty3d', { type: 'volume3d', sets: [] }),
+  };
+  addMask();
+  addMask(outline, {
+    representation: { type: 'Contour', data: { geometryIds: [] } },
   });
+  addMask(model, { representation: surfaceData() });
+  return Object.fromEntries(
+    Object.entries(viewports).map(([name, viewport]) => {
+      const view = context.forViewport(viewport);
+      const row = (target) => {
+        const { eligible, visible, representation, reason } =
+          view.inspect(target);
+        // The preference that mounting draws, and converts to when the data
+        // lacks it. Undefined runs the automatic selection, which converts
+        // nothing.
+        const mounts = preferredRepresentation(viewport, getEntry(target));
+        return { eligible, visible, representation, reason, mounts };
+      };
+      const saved = view.snapshot();
+      return [
+        name,
+        {
+          organs: row(organs),
+          outline: row(outline),
+          model: row(model),
+          ownDefault: saved.defaultRepresentation,
+          overrides: saved.overrides ?? [],
+        },
+      ];
+    })
+  );
+}
+
+it.each(['Labelmap', 'Contour'])(
+  'gives a 3D viewport under an application default of %s what it gives without one',
+  (defaultRepresentation) => {
+    const without = resolveIn3D();
+    const inherited = resolveIn3D(defaultRepresentation);
+    expect(inherited.threeD).toEqual(without.threeD);
+    expect(inherited.empty3D).toEqual(without.empty3D);
+
+    // The surface shows. Nothing asks for a labelmap or a conversion.
+    expect(inherited.threeD.model).toMatchObject({
+      representation: 'Surface',
+      visible: true,
+      mounts: undefined,
+    });
+    expect(inherited.threeD.organs).toMatchObject({
+      representation: 'Labelmap',
+      visible: false,
+      reason: 'representation',
+      mounts: undefined,
+    });
+    expect(inherited.threeD.outline).toMatchObject({
+      representation: 'Contour',
+      visible: false,
+      reason: 'representation',
+    });
+    // A planar viewport still follows the application default.
+    for (const target of ['organs', 'outline', 'model'])
+      expect(inherited.planar[target]).toMatchObject({
+        representation: defaultRepresentation,
+        mounts: defaultRepresentation,
+      });
+
+    // The 3D viewport's own default is the choice that opens the labelmap.
+    const threeD = context.forViewport(pane('3d-own', { type: 'volume3d' }));
+    threeD.configure({ defaultRepresentation: 'Labelmap' });
+    expect(threeD.inspect(organs)).toMatchObject({
+      representation: 'Labelmap',
+      visible: true,
+    });
+  }
+);
+
+it('keeps an application default of Surface in a 3D viewport', () => {
+  const inherited = resolveIn3D('Surface');
+  for (const target of ['organs', 'outline', 'model'])
+    expect(inherited.threeD[target]).toMatchObject({
+      representation: 'Surface',
+      mounts: 'Surface',
+    });
 });

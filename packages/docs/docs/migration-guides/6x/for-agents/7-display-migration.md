@@ -57,7 +57,9 @@ the `setRepresentation` line the codemod wrote for it. Keep a choice
 only where a viewport draws another type: `view.configure({ defaultRepresentation })`
 for all masks in that viewport, or the mask's `setRepresentation(type)`
 for one mask. A 3D viewport that showed a 5.x labelmap volume needs that
-choice, because an application default does not reach it. Do not add
+choice. A 3D viewport skips an application default of `'Labelmap'` or
+`'Contour'`, a preference for planar views, and selects automatically,
+so it needs no `'auto'` of its own to keep showing surfaces. Do not add
 `display: { defaultRepresentation: 'auto' }` or the built-in scope to
 `init`: they are the defaults. Check a viewport that opens after the data
 and a saved layout. See [Choose the representation](./6-display-layer.md#choose-the-representation).

@@ -5,6 +5,7 @@ import {
   getGpuMemoryByKind,
   imageLoader,
   Enums as CoreEnums,
+  type Types as CoreTypes,
   type VolumeViewport3D,
 } from '@cornerstonejs/core';
 import {
@@ -21,7 +22,7 @@ import {
   type ToolsContext,
 } from './harness';
 
-const { Labelmap, Surface } = Enums.SegmentationRepresentations;
+const { Contour, Labelmap, Surface } = Enums.SegmentationRepresentations;
 const mask = { segmentationId: 'mask' };
 const model = { segmentationId: 'model' };
 let ctx: ToolsContext | undefined;
@@ -79,6 +80,15 @@ const drawn = (viewport: VolumeViewport3D) =>
   viewport.getActors().some((entry) => entry.representationUID);
 const textureBytes = () => getGpuMemoryByKind().texture;
 
+/** The pixel at the centre of the viewport's canvas. */
+function centre(viewport: VolumeViewport3D) {
+  const { canvas } = viewport;
+  const copy = document.createElement('canvas').getContext('2d');
+  const [x, y] = [Math.floor(canvas.width / 2), Math.floor(canvas.height / 2)];
+  copy.drawImage(canvas, x, y, 1, 1, 0, 0, 1, 1);
+  return Array.from(copy.getImageData(0, 0, 1, 1).data);
+}
+
 test('an application default of Labelmap uploads no labelmap volume in a 3D viewport', async () => {
   const { three, imageIds } = await start(Labelmap);
   const view = context.forViewport(three);
@@ -122,6 +132,62 @@ test('an application default of Labelmap uploads no labelmap volume in a 3D view
   await expect.poll(() => drawn(three)).toBe(false);
   expect(view.inspect(mask)).toMatchObject({ reason: 'representation' });
 });
+
+// 'auto' is the run without an application default. A 3D viewport skips a
+// 'Labelmap' or 'Contour' default and draws the same.
+test.each(['auto', Labelmap, Contour] as const)(
+  'a 3D viewport draws a surface segmentation under an application default of %s',
+  async (defaultRepresentation) => {
+    const { three } = await start(defaultRepresentation);
+    const view = context.forViewport(three);
+    // The camera faces a square in front of the CT volume.
+    const camera = {
+      parallelProjection: true,
+      focalPoint: [32, 32, 5] as CoreTypes.Point3,
+      position: [32, 32, -110] as CoreTypes.Point3,
+      viewUp: [0, -1, 0] as CoreTypes.Point3,
+      parallelScale: 40,
+    };
+    three.setViewState(camera);
+    await renderAndWait(three.element, three);
+    await frames(3);
+    const baseline = textureBytes();
+    const volumeOnly = centre(three);
+    const geometryId = `square-${defaultRepresentation}`;
+    await geometryLoader.createAndCacheGeometry(geometryId, {
+      type: CoreEnums.GeometryType.SURFACE,
+      geometryData: {
+        id: geometryId,
+        color: [200, 0, 0],
+        frameOfReferenceUID: three.getFrameOfReferenceUID(),
+        points: [16, 16, -2, 48, 16, -2, 48, 48, -2, 16, 48, -2],
+        polys: [3, 0, 1, 2, 3, 0, 2, 3],
+        segmentIndex: 1,
+      },
+    });
+    segmentation.addSegmentations([
+      {
+        ...model,
+        segments: { 1: { label: 'Model' } },
+        representation: {
+          type: Surface,
+          data: { geometryIds: new Map([[1, geometryId]]) },
+        },
+      },
+    ]);
+    await expect.poll(() => drawn(three)).toBe(true);
+    expect(view.inspect(model)).toMatchObject({
+      representation: 'Surface',
+      visible: true,
+    });
+    three.setViewState(camera);
+    await renderAndWait(three.element, three);
+    await frames(3);
+    expect(centre(three)).not.toEqual(volumeOnly);
+    // A surface uploads no texture, and nothing else was uploaded.
+    expect(textureBytes()).toBe(baseline);
+  }
+);
 
 test('a 3D viewport without an image draws a surface only when asked for there', async () => {
   const { three } = await start(Surface, false);

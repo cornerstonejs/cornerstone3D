@@ -205,8 +205,8 @@ function presentation(
     const mask = segmentation.data() as Segmentation;
     if (viewport.type === 'volume3d') {
       // A 3D pane has no slice for contour lines. Upload a labelmap texture
-      // only when it was chosen for this item or this pane. An application
-      // default for planar masks must not reach every 3D pane.
+      // only when it was chosen for this item or this pane, never for the
+      // automatic selection.
       if (
         representation === Representation.Contour ||
         (representation === Representation.Labelmap &&

@@ -203,7 +203,9 @@ export type DisplaySettings = {
   editing?: boolean;
   collections?: Readonly<Record<string, CollectionMode>>;
   drawTo?: string;
-  /** Without one the viewport follows the application default. `'auto'`
+  /** Without one the viewport follows the application default. A 3D
+   * viewport skips an application default of `'Labelmap'` or `'Contour'`,
+   * a preference for planar views, and selects automatically. `'auto'`
    * selects automatically even when the application prefers a type. */
   defaultRepresentation?: DefaultRepresentation;
   /** A single eligible segmentation is selected initially. Pass undefined

@@ -131,8 +131,9 @@ export type Config = {
   addons?: AddOns;
   display?: {
     scope?: import('./display/types').DisplayScope;
-    /** The default of every viewport that sets none. The built-in
-     * `'auto'` selects from the data. */
+    /** The default of every viewport that sets none. A 3D viewport skips
+     * `'Labelmap'` and `'Contour'`, preferences for planar views, and
+     * selects automatically. The built-in `'auto'` selects from the data. */
     defaultRepresentation?: import('./display/types').DefaultRepresentation;
   };
   computeWorker?: ComputeWorkerConfig;

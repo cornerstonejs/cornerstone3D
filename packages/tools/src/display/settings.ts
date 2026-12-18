@@ -414,11 +414,24 @@ function concrete(choice: DefaultRepresentation | undefined) {
     | undefined;
 }
 
+/** A 3D viewport skips an application default of 'Labelmap' or 'Contour'.
+ * It is a preference for planar views, so the 3D viewport selects
+ * automatically, as if no default was set. */
+function applicationDefault(viewport: Viewport) {
+  const planarPreference =
+    initialRepresentation === 'Labelmap' || initialRepresentation === 'Contour';
+  return planarPreference && viewport.type === 'volume3d'
+    ? undefined
+    : initialRepresentation;
+}
+
 /** The representation asked for before the automatic selection runs. A
- * viewport without its own default follows the application's. */
+ * viewport without its own default follows the application's, except for
+ * the default a 3D viewport skips. Drawing, inspect() and conversions all
+ * read this one answer. */
 export function preferredRepresentation(viewport: Viewport, entry?: Entry) {
   const choice = chosenRepresentation(locals.get(viewport), entry);
-  return concrete(choice ?? initialRepresentation);
+  return concrete(choice ?? applicationDefault(viewport));
 }
 
 /** A choice made for this item or this viewport. A 3D viewport needs one to
