@@ -27,11 +27,7 @@ console.warn(
 
 const { Cornerstone3D } = adaptersSEG;
 
-const {
-  ToolGroupManager,
-  Enums: csToolsEnums,
-  segmentation,
-} = cornerstoneTools;
+const { Enums: csToolsEnums, segmentation } = cornerstoneTools;
 
 const { ViewportType } = Enums;
 
@@ -41,7 +37,6 @@ const volumeLoaderScheme = 'cornerstoneStreamingImageVolume'; // Loader id which
 const volumeId = `${volumeLoaderScheme}:${volumeName}`; // VolumeId with loader id + volume id
 const displaySetId = 'segmentationExport:ct';
 const segmentationId = 'MY_SEGMENTATION_ID';
-const toolGroupId = 'MY_TOOLGROUP_ID';
 // Create the viewports
 const viewportId1 = 'CT_AXIAL';
 const viewportId2 = 'CT_SAGITTAL';
@@ -243,10 +238,6 @@ async function run() {
     },
   });
 
-  // The views join a tool group, although it has no tools: contours, such as
-  // those of defaultRepresentation: 'Contour', draw only in a tool group.
-  const toolGroup = ToolGroupManager.createToolGroup(toolGroupId);
-
   // Get Cornerstone imageIds for the source data and fetch metadata into RAM
   const imageIds = await createImageIdsAndCacheMetaData({
     StudyInstanceUID:
@@ -299,10 +290,6 @@ async function run() {
   ];
 
   renderingEngine.setViewports(viewportInputArray);
-
-  toolGroup.addViewport(viewportId1, renderingEngineId);
-  toolGroup.addViewport(viewportId2, renderingEngineId);
-  toolGroup.addViewport(viewportId3, renderingEngineId);
 
   // Set the volume to load
   volume.load();

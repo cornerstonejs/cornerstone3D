@@ -8,12 +8,7 @@ import {
 } from '@cornerstonejs/core';
 import { adaptersSEG } from '@cornerstonejs/adapters';
 import { metaData } from '@cornerstonejs/metadata';
-import {
-  batch,
-  Enums as ToolEnums,
-  segmentation,
-  ToolGroupManager,
-} from '@cornerstonejs/tools';
+import { batch, Enums as ToolEnums, segmentation } from '@cornerstonejs/tools';
 import dcmjs from '@dcmjs-org/dcmjs';
 import { api } from 'dicomweb-client';
 import {
@@ -359,9 +354,6 @@ async function run() {
   content.style.maxWidth = '1024px';
   content.style.gap = '4px';
 
-  // The views join a tool group, although it has no tools: contours, such as
-  // those of defaultRepresentation: 'Contour', draw only in a tool group.
-  const toolGroup = ToolGroupManager.createToolGroup('cine-comparison');
   const views = ['top-left', 'top-right', 'bottom-left', 'bottom-right'].map(
     (viewportId, i) => {
       const element = document.createElement('div');
@@ -374,7 +366,6 @@ async function run() {
         type: Enums.ViewportType.PLANAR,
         defaultOptions: { orientation: initialPlanes[i % 2] },
       });
-      toolGroup.addViewport(viewportId, engine.id);
       return engine.getViewport<PlanarViewport>(viewportId);
     }
   );

@@ -8,7 +8,7 @@ import {
 } from '../../../../utils/demo/helpers';
 import * as cornerstoneTools from '@cornerstonejs/tools';
 import { fillVolumeLabelmapWithMockData } from '../../../../utils/test/testUtils';
-const { ToolGroupManager, segmentation, Enums: toolEnums } = cornerstoneTools;
+const { segmentation, Enums: toolEnums } = cornerstoneTools;
 
 const { ViewportType } = Enums;
 
@@ -18,7 +18,6 @@ const volumeLoaderScheme = 'cornerstoneStreamingImageVolume'; // Loader id which
 const volumeId = `${volumeLoaderScheme}:${volumeName}`; // VolumeId with loader id + volume id
 const displaySetId = 'labelmapRendering:ct';
 const segmentationId = 'MY_SEGMENTATION_ID';
-const toolGroupId = 'MY_TOOLGROUP_ID';
 
 // ======== Set up page ======== //
 setTitleAndDescription(
@@ -71,10 +70,6 @@ async function run() {
       },
     },
   });
-
-  // The views join a tool group, although it has no tools: contours, such as
-  // those of defaultRepresentation: 'Contour', draw only in a tool group.
-  const toolGroup = ToolGroupManager.createToolGroup(toolGroupId);
 
   // Get Cornerstone imageIds for the source data and fetch metadata into RAM
   const imageIds = await createImageIdsAndCacheMetaData({
@@ -130,10 +125,6 @@ async function run() {
   ];
 
   renderingEngine.setViewports(viewportInputArray);
-
-  toolGroup.addViewport(viewportId1, renderingEngineId);
-  toolGroup.addViewport(viewportId2, renderingEngineId);
-  toolGroup.addViewport(viewportId3, renderingEngineId);
 
   // Set the volume to load
   volume.load();

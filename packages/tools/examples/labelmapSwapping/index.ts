@@ -16,11 +16,7 @@ console.warn(
   'Click on index.ts to open source code for this example --------->'
 );
 
-const {
-  ToolGroupManager,
-  Enums: csToolsEnums,
-  segmentation,
-} = cornerstoneTools;
+const { Enums: csToolsEnums, segmentation } = cornerstoneTools;
 
 const { ViewportType } = Enums;
 
@@ -31,7 +27,6 @@ const volumeId = `${volumeLoaderScheme}:${volumeName}`; // VolumeId with loader 
 const displaySetId = 'labelmapSwapping:ct';
 const segmentationId1 = 'SEGMENTATION_ID_1';
 const segmentationId2 = 'SEGMENTATION_ID_2';
-const toolGroupId = 'MY_ TOOL_GROUP_ID';
 
 // ======== Set up page ======== //
 setTitleAndDescription(
@@ -154,10 +149,6 @@ async function run() {
     },
   });
 
-  // The view joins a tool group, although it has no tools: contours, such as
-  // those of defaultRepresentation: 'Contour', draw only in a tool group.
-  const toolGroup = ToolGroupManager.createToolGroup(toolGroupId);
-
   // Get Cornerstone imageIds for the source data and fetch metadata into RAM
   const imageIds = await createImageIdsAndCacheMetaData({
     StudyInstanceUID:
@@ -192,8 +183,6 @@ async function run() {
       background: <Types.Point3>[0.2, 0, 0.2],
     },
   };
-
-  toolGroup.addViewport(viewportId, renderingEngineId);
 
   renderingEngine.enableElement(viewportInput);
 

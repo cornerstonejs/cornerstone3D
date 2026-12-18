@@ -8,7 +8,7 @@ import {
 } from '../../../../utils/demo/helpers';
 import * as cornerstoneTools from '@cornerstonejs/tools';
 import { fillVolumeLabelmapWithMockData } from '../../../../utils/test/testUtils';
-const { ToolGroupManager, segmentation, Enums: toolEnums } = cornerstoneTools;
+const { segmentation, Enums: toolEnums } = cornerstoneTools;
 
 const { ViewportType } = Enums;
 
@@ -16,7 +16,6 @@ const volumeName = 'CT_VOLUME_ID';
 const volumeLoaderScheme = 'cornerstoneStreamingImageVolume';
 const volumeId = `${volumeLoaderScheme}:${volumeName}`;
 const segmentationId = 'MY_SEGMENTATION_ID';
-const toolGroupId = 'MY_TOOLGROUP_ID';
 const displaySetId = 'labelmap-rendering-next:source';
 
 setTitleAndDescription(
@@ -66,8 +65,6 @@ async function run() {
     },
   });
 
-  const toolGroup = ToolGroupManager.createToolGroup(toolGroupId);
-
   const imageIds = await createImageIdsAndCacheMetaData({
     StudyInstanceUID:
       '1.3.6.1.4.1.14519.5.2.1.7009.2403.334240657131972136850343327463',
@@ -116,10 +113,6 @@ async function run() {
       },
     }))
   );
-
-  toolGroup.addViewport(viewportId1, renderingEngineId);
-  toolGroup.addViewport(viewportId2, renderingEngineId);
-  toolGroup.addViewport(viewportId3, renderingEngineId);
 
   volume.load();
 

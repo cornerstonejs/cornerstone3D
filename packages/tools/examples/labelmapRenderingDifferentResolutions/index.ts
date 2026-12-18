@@ -14,11 +14,7 @@ console.warn(
   'Click on index.ts to open source code for this example --------->'
 );
 
-const {
-  ToolGroupManager,
-  Enums: csToolsEnums,
-  segmentation,
-} = cornerstoneTools;
+const { Enums: csToolsEnums, segmentation } = cornerstoneTools;
 
 const { ViewportType } = Enums;
 
@@ -161,11 +157,6 @@ async function run() {
     },
   });
 
-  // The view joins a tool group, although it has no tools: contours, such as
-  // those of defaultRepresentation: 'Contour', draw only in a tool group.
-  const toolGroupId = 'HIGH_RESOLUTION_TOOLGROUP_ID';
-  const toolGroup = ToolGroupManager.createToolGroup(toolGroupId);
-
   // Get Cornerstone imageIds for the source data and fetch metadata into RAM
   const imageIds = await createImageIdsAndCacheMetaData({
     StudyInstanceUID:
@@ -206,8 +197,6 @@ async function run() {
   renderingEngine.setViewports(viewportInputArray);
 
   addSegmentations();
-
-  toolGroup.addViewport(viewportId1, renderingEngineId);
 
   // Set the volume to load
   volume.load();
