@@ -58,8 +58,9 @@ const groups = splitImageIdsBySplitRules(seriesImageIds, {
   splitRules: compiledDisplaySetRules,
 });
 
-const displaySets: IDisplaySet[] = groups.map((group) =>
-  createDisplaySetFromGroup(group)
+// The split number keeps the id of each group of one series unique.
+const displaySets: IDisplaySet[] = groups.map((group, splitNumber) =>
+  createDisplaySetFromGroup(group, { splitNumber })
 );
 ```
 

@@ -33,6 +33,9 @@ In `'auto'` mode a single planar image usually needs a 2D texture.
 A reconstructed plane is sampled in memory. WebGL draws the result,
 or the CPU draws on a canvas when WebGL is unavailable. A slab can use
 a 3D texture depending on [its depth and work estimate](#slab-texture-selection).
+A volume with more than one component per voxel, such as an RGB volume,
+is not sampled on the CPU: in `'auto'` and `'2d'` its reformats and slabs
+use the 3D texture (`decideSliceOnCpu` in `PlanarRenderPathDecisionService.ts`).
 
 For scalar images, WebGL now corrects for rounding of the projected image
 corners during linear interpolation with 2D and 3D textures. With a 2D
