@@ -28,6 +28,7 @@ export async function createEmptySegmentation(state) {
     (image) => image.imageId
   );
 
+  // All three views match the scope. With 'auto', they use the Labelmap supplied here.
   csToolsSegmentation.addSegmentations([
     {
       segmentationId,
@@ -51,6 +52,7 @@ export async function createSegmentation({ state, labelMapImages, segments }) {
 
   const imageIds = labelMapImages?.flat().map((image) => image.imageId);
 
+  // All three views match the scope. With 'auto', they use the Labelmap supplied here.
   csToolsSegmentation.addSegmentations([
     {
       segmentationId,

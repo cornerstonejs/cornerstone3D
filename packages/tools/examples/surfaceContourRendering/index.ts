@@ -172,8 +172,19 @@ async function addSegmentationsToState() {
  * Runs the demo
  */
 async function run() {
-  // Init Cornerstone and related libraries
-  await initDemo();
+  // These are the built-in defaults. An app can omit them or set them once at startup.
+  // Cornerstone also checks the frame of reference automatically.
+  await initDemo({
+    tools: {
+      display: {
+        scope: {
+          annotation: { displaySet: 'same', dimensionGroup: 'same' },
+          segmentation: { dimensionGroup: 'same' },
+        },
+        defaultRepresentation: 'auto',
+      },
+    },
+  });
 
   // Add tools to Cornerstone3D
   cornerstoneTools.addTool(PanTool);
@@ -352,6 +363,8 @@ async function run() {
   // Render all viewports
   renderingEngine.render();
 
+  // Unlike the built-in 'auto', the planar views prefer contours. The 3D view
+  // keeps 'auto'.
   for (const id of [viewportIdAxial, viewportIdCoronal, viewportIdSagittal]) {
     cornerstoneTools.context
       .forViewport(renderingEngine.getViewport(id))

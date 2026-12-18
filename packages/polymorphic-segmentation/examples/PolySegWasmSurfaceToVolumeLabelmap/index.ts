@@ -121,12 +121,22 @@ eventTarget.addEventListener(Enums.Events.WEB_WORKER_PROGRESS, (evt) => {
  * Runs the demo
  */
 async function run() {
-  // Init Cornerstone and related libraries
-  await initDemo();
+  // These are the built-in defaults. An app can omit them or set them once at startup.
+  // Cornerstone also checks the frame of reference automatically.
+  await initDemo({
+    tools: {
+      display: {
+        scope: {
+          annotation: { displaySet: 'same', dimensionGroup: 'same' },
+          segmentation: { dimensionGroup: 'same' },
+        },
+        defaultRepresentation: 'auto',
+      },
+    },
+  });
 
   // Add tools to Cornerstone3D
 
-  // Define tool groups to add the segmentation display tool to
   toolGroup1 = ToolGroupManager.createToolGroup(toolGroupId);
   toolGroup2 = ToolGroupManager.createToolGroup(toolGroupId2);
 
@@ -192,7 +202,8 @@ async function run() {
     frameOfReferenceUID: viewport2.getFrameOfReferenceUID(),
   });
 
-  // Add the segmentations to state
+  // Both views match the scope. With 'auto', they use the Surface supplied
+  // here, but a 3D view without an image draws it only when asked, as below.
   segmentation.addSegmentations([
     {
       segmentationId,

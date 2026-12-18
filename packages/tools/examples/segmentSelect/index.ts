@@ -141,8 +141,19 @@ function setupTools(toolGroupId, isContour = false) {
  * Runs the demo
  */
 async function run() {
-  // Init Cornerstone and related libraries
-  await initDemo();
+  // These are the built-in defaults. An app can omit them or set them once at startup.
+  // Cornerstone also checks the frame of reference automatically.
+  await initDemo({
+    tools: {
+      display: {
+        scope: {
+          annotation: { displaySet: 'same', dimensionGroup: 'same' },
+          segmentation: { dimensionGroup: 'same' },
+        },
+        defaultRepresentation: 'auto',
+      },
+    },
+  });
 
   const stackLabelmapToolGroup = setupTools(stackSegLabelmapToolGroupId);
   const volumeLabelmapToolGroup = setupTools(volumeSegLabelmapToolGroupId);
@@ -264,7 +275,8 @@ async function _handleVolumeViewports(volumeImageIds, renderingEngine) {
     cornerstone,
   });
 
-  // Add the segmentations to state
+  // Both CT views match the scope, and the one configured below keeps this
+  // collection. With 'auto', it uses the Labelmap supplied here.
   segmentation.addSegmentations([
     {
       segmentationId: volumeSegLabelmapId,
@@ -288,6 +300,8 @@ async function _handleVolumeViewports(volumeImageIds, renderingEngine) {
     activeSegmentationId: volumeSegLabelmapId,
   });
 
+  // The other CT view keeps this collection. With 'auto', it uses the Contour
+  // supplied here.
   segmentation.addSegmentations([
     {
       segmentationId: volumeSegContourId,
@@ -352,6 +366,8 @@ async function _handleStackViewports(stackImageIds: string[]) {
     cornerstone,
   });
 
+  // Both ultrasound views match the scope, and the one configured below keeps
+  // this collection. With 'auto', it uses the Labelmap supplied here.
   segmentation.addSegmentations([
     {
       segmentationId: stackSegLabelmapId,
@@ -371,6 +387,8 @@ async function _handleStackViewports(stackImageIds: string[]) {
     activeSegmentationId: stackSegLabelmapId,
   });
 
+  // The other ultrasound view keeps this collection. With 'auto', it uses the
+  // Contour supplied here.
   segmentation.addSegmentations([
     {
       segmentationId: stackSegContourId,

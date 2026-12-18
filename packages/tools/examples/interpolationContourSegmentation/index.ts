@@ -296,8 +296,19 @@ function addBindings(toolGroupId) {
  * Runs the demo
  */
 async function run() {
-  // Init Cornerstone and related libraries
-  await initDemo();
+  // These are the built-in defaults. An app can omit them or set them once at startup.
+  // Cornerstone also checks the frame of reference automatically.
+  await initDemo({
+    tools: {
+      display: {
+        scope: {
+          annotation: { displaySet: 'same', dimensionGroup: 'same' },
+          segmentation: { dimensionGroup: 'same' },
+        },
+        defaultRepresentation: 'auto',
+      },
+    },
+  });
 
   // Add tools to Cornerstone3D
   cornerstoneTools.addTool(PlanarFreehandContourSegmentationTool);
@@ -420,7 +431,8 @@ async function run() {
   // Render the image
   renderingEngine.renderViewports(viewportIds);
 
-  // Add a segmentation that will contains the contour annotations
+  // Both views match the scope of each segmentation. Each view keeps its own
+  // collection below and, with 'auto', uses the Contour supplied here.
   for (const [index, segmentationId] of segmentationIds.entries()) {
     segmentation.addSegmentations([
       {

@@ -220,7 +220,8 @@ async function addSegmentationsToState() {
     volumeId: labelmapSegmentationId,
   });
 
-  // Add the segmentations to state
+  // The view matches the scope of both. With 'auto', it uses the Labelmap and
+  // the Contour supplied here.
   segmentation.addSegmentations([
     {
       segmentationId: labelmapSegmentationId,
@@ -247,8 +248,19 @@ async function addSegmentationsToState() {
  * Runs the demo
  */
 async function run() {
-  // Init Cornerstone and related libraries
-  await initDemo();
+  // These are the built-in defaults. An app can omit them or set them once at startup.
+  // Cornerstone also checks the frame of reference automatically.
+  await initDemo({
+    tools: {
+      display: {
+        scope: {
+          annotation: { displaySet: 'same', dimensionGroup: 'same' },
+          segmentation: { dimensionGroup: 'same' },
+        },
+        defaultRepresentation: 'auto',
+      },
+    },
+  });
 
   // Define a tool group, which defines how mouse events map to tool commands for
   // Any viewport using the group

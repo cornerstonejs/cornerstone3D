@@ -507,6 +507,17 @@ async function run() {
   // reduces a volume. ?finalDownsampling=false turns it off.
   await initDemo({
     core: { rendering: { lossyDownsampling: { final: true } } },
+    // These are the built-in defaults. An app can omit them or set them once at startup.
+    // Cornerstone also checks the frame of reference automatically.
+    tools: {
+      display: {
+        scope: {
+          annotation: { displaySet: 'same', dimensionGroup: 'same' },
+          segmentation: { dimensionGroup: 'same' },
+        },
+        defaultRepresentation: 'auto',
+      },
+    },
   });
 
   /**
@@ -1003,6 +1014,8 @@ async function run() {
       ])
     );
 
+    // All five views match the scope. With 'auto', the planar views use the
+    // Labelmap supplied here, and a 3D view draws a labelmap only when asked.
     csToolsSegmentation.addSegmentations([
       {
         segmentationId,

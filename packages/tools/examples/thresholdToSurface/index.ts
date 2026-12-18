@@ -30,7 +30,21 @@ setTitleAndDescription(
 );
 
 async function run() {
-  await initDemo();
+  // These are the built-in defaults. An app can omit them or set them once at startup.
+  // Cornerstone also checks the frame of reference automatically.
+  await initDemo({
+    tools: {
+      display: {
+        scope: {
+          annotation: { displaySet: 'same', dimensionGroup: 'same' },
+          segmentation: { dimensionGroup: 'same' },
+        },
+        defaultRepresentation: 'auto',
+      },
+    },
+  });
+  // The study adds its mask once, and both views match the scope. With 'auto',
+  // the planar view uses the Labelmap it supplies; the 3D view prefers surfaces.
   const study = createIntensityStudy();
   const { source, mask, segmentationId, values } = study;
   const engine = new RenderingEngine('threshold');

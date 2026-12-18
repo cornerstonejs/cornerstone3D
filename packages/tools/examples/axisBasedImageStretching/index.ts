@@ -389,7 +389,7 @@ async function addSegmentationsToState() {
     volumeId: segmentationId,
   });
 
-  // Add the segmentations to state
+  // All four views match the scope. With 'auto', they use the Labelmap supplied here.
   segmentation.addSegmentations([
     {
       segmentationId,
@@ -410,8 +410,19 @@ async function addSegmentationsToState() {
  * Runs the demo
  */
 async function run() {
-  // Init Cornerstone and related libraries
-  await initDemo();
+  // These are the built-in defaults. An app can omit them or set them once at startup.
+  // Cornerstone also checks the frame of reference automatically.
+  await initDemo({
+    tools: {
+      display: {
+        scope: {
+          annotation: { displaySet: 'same', dimensionGroup: 'same' },
+          segmentation: { dimensionGroup: 'same' },
+        },
+        defaultRepresentation: 'auto',
+      },
+    },
+  });
 
   setRenderBackend(useCpu ? 'cpu' : 'auto');
 

@@ -72,7 +72,8 @@ async function run() {
     },
   });
 
-  // Define tool groups to add the segmentation display tool to
+  // The views join a tool group, although it has no tools: contours, such as
+  // those of defaultRepresentation: 'Contour', draw only in a tool group.
   const toolGroup = ToolGroupManager.createToolGroup(toolGroupId);
 
   // Get Cornerstone imageIds for the source data and fetch metadata into RAM

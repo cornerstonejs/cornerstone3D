@@ -2,14 +2,19 @@ import * as core from '@cornerstonejs/core';
 import { Enums, segmentation } from '@cornerstonejs/tools';
 import { fillVolumeLabelmapWithMockData } from '../../test/fillVolumeLabelmapWithMockData';
 import initDemo from './initDemo';
+import type { DemoConfig } from './exampleParameters';
 import { loadDemoSeries } from './loadDemoSeries';
 
-/** The CT and concentric masks shared by the labelmap styling examples. */
+/**
+ * The CT and concentric masks shared by the labelmap styling examples.
+ * `demoConfig` goes to `initDemo`.
+ */
 export async function createLabelmapExample(
   viewportIds: string[],
-  masks: { segmentationId: string; offset: number }[]
+  masks: { segmentationId: string; offset: number }[],
+  demoConfig?: DemoConfig
 ) {
-  await initDemo();
+  await initDemo(demoConfig);
   const imageIds = (
     await loadDemoSeries({
       StudyInstanceUID:

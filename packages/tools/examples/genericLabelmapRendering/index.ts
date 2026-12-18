@@ -52,7 +52,19 @@ viewportGrid.appendChild(element3);
 content.appendChild(viewportGrid);
 
 async function run() {
-  await initDemo();
+  // These are the built-in defaults. An app can omit them or set them once at startup.
+  // Cornerstone also checks the frame of reference automatically.
+  await initDemo({
+    tools: {
+      display: {
+        scope: {
+          annotation: { displaySet: 'same', dimensionGroup: 'same' },
+          segmentation: { dimensionGroup: 'same' },
+        },
+        defaultRepresentation: 'auto',
+      },
+    },
+  });
 
   const toolGroup = ToolGroupManager.createToolGroup(toolGroupId);
 
@@ -143,6 +155,7 @@ async function run() {
     cornerstone,
   });
 
+  // All three views match the scope. With 'auto', they use the Labelmap supplied here.
   segmentation.addSegmentations([
     {
       segmentationId,

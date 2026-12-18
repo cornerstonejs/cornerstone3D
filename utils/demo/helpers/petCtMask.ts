@@ -13,6 +13,7 @@ import {
   setTitleAndDescription,
 } from './index';
 import { loadDemoSeries } from './loadDemoSeries';
+import type { DemoConfig } from './exampleParameters';
 
 const study =
   '1.3.6.1.4.1.14519.5.2.1.7009.2403.334240657131972136850343327463';
@@ -21,10 +22,17 @@ const ctSeries =
 const petSeries =
   '1.3.6.1.4.1.14519.5.2.1.7009.2403.879445243400782656317561081015';
 
-/** Shared controls and public sample data for the PET/CT labelmap examples. */
-export async function preparePetCtMask(title: string, description: string) {
+/**
+ * Shared controls and public sample data for the PET/CT labelmap examples.
+ * `demoConfig` goes to `initDemo`.
+ */
+export async function preparePetCtMask(
+  title: string,
+  description: string,
+  demoConfig?: DemoConfig
+) {
   setTitleAndDescription(title, description);
-  await initDemo();
+  await initDemo(demoConfig);
   const content = document.getElementById('content');
   const grid = document.createElement('div');
   grid.style.cssText = 'display:flex; flex-wrap:wrap; gap:8px;';

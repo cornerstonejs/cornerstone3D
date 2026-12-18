@@ -1,5 +1,5 @@
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { join, relative, resolve } from 'node:path';
 import ts from 'typescript';
 import { displaySetRegistry } from '@cornerstonejs/core';
 import { annotation, context, destroy, init, segmentation } from '../src';
@@ -82,27 +82,53 @@ function literal(node, source) {
   throw new Error('Unexpected example syntax ' + node.getText(source));
 }
 
-/** The display block the example passes to initDemo. */
-function exampleDefaults() {
-  const path = resolve(__dirname, '../examples/labelmapRendering/index.ts');
-  const source = ts.createSourceFile(
-    path,
-    readFileSync(path, 'utf8'),
-    ts.ScriptTarget.Latest,
-    true
-  );
-  let options;
-  const visit = (node) => {
-    if (
-      ts.isCallExpression(node) &&
-      node.expression.getText(source) === 'initDemo'
-    )
-      options = node.arguments[0];
-    else ts.forEachChild(node, visit);
+const packages = resolve(__dirname, '../..');
+const marker = 'These are the built-in defaults.';
+const modelExample = join(
+  packages,
+  'tools/examples/labelmapRendering/index.ts'
+);
+
+/** Every example file that states the defaults under the marker comment. */
+function examplesWithDefaults() {
+  const files = [];
+  const walk = (dir) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const path = join(dir, entry.name);
+      if (entry.isDirectory()) walk(path);
+      else if (/\.[jt]s$/.test(entry.name)) files.push(path);
+    }
   };
-  visit(source);
-  if (!options) throw new Error('No initDemo options in ' + path);
-  return literal(options, source).tools.display;
+  for (const name of readdirSync(packages)) {
+    const dir = join(packages, name, 'examples');
+    if (existsSync(dir)) walk(dir);
+  }
+  return files.filter((path) => readFileSync(path, 'utf8').includes(marker));
+}
+
+/** The display object below the marker comment, whichever call it goes to. */
+function exampleDefaults(path = modelExample) {
+  const text = readFileSync(path, 'utf8');
+  const source = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true);
+  const display = (node) => {
+    if (
+      ts.isPropertyAssignment(node) &&
+      node.name.getText(source) === 'display' &&
+      ts.isObjectLiteralExpression(node.initializer)
+    )
+      return node.initializer;
+    return ts.forEachChild(node, display);
+  };
+  const marked = (node) => {
+    const comments = ts.getLeadingCommentRanges(text, node.getFullStart());
+    if (comments?.some(({ pos, end }) => text.slice(pos, end).includes(marker)))
+      return display(node);
+    return ts.forEachChild(node, marked);
+  };
+  const stated = ts.forEachChild(source, marked);
+  if (!stated)
+    throw new Error('No display defaults below the marker in ' + path);
+  return literal(stated, source);
 }
 
 beforeEach(() => {
@@ -117,18 +143,33 @@ afterEach(() => {
   displaySetRegistry.clear();
 });
 
-it('keeps the defaults that the labelmapRendering example states equal to the built-in ones', () => {
-  const stated = exampleDefaults();
-  const { exclude, ...rules } = context.forViewport(pane('a')).scope.get();
-  expect(exclude).toEqual([]);
-  expect(stated).toEqual({ scope: rules, defaultRepresentation: 'auto' });
-  resetDisplay();
-  initializeDisplay(stated);
-  expect(context.forViewport(pane('b')).scope.get()).toEqual({
-    ...rules,
-    exclude,
-  });
+const examples = examplesWithDefaults().map((path) => [
+  relative(packages, path),
+  path,
+]);
+
+it('finds the stated defaults in the example to copy', () => {
+  expect(examples).toContainEqual([
+    relative(packages, modelExample),
+    modelExample,
+  ]);
 });
+
+it.each(examples)(
+  'keeps the defaults that %s states equal to the built-in ones',
+  (_, path) => {
+    const stated = exampleDefaults(path);
+    const { exclude, ...rules } = context.forViewport(pane('a')).scope.get();
+    expect(exclude).toEqual([]);
+    expect(stated).toEqual({ scope: rules, defaultRepresentation: 'auto' });
+    resetDisplay();
+    initializeDisplay(stated);
+    expect(context.forViewport(pane('b')).scope.get()).toEqual({
+      ...rules,
+      exclude,
+    });
+  }
+);
 
 /** CT, PET, fusion, MPR, another frame, two phases and a late viewport. */
 function scenario() {

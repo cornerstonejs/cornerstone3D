@@ -317,7 +317,19 @@ addToggleButtonToToolbar({
  * Runs the demo
  */
 async function run() {
-  await initDemo();
+  // These are the built-in defaults. An app can omit them or set them once at startup.
+  // Cornerstone also checks the frame of reference automatically.
+  await initDemo({
+    tools: {
+      display: {
+        scope: {
+          annotation: { displaySet: 'same', dimensionGroup: 'same' },
+          segmentation: { dimensionGroup: 'same' },
+        },
+        defaultRepresentation: 'auto',
+      },
+    },
+  });
 
   state.toolGroup = cornerstoneTools.ToolGroupManager.createToolGroup(
     state.toolGroupId

@@ -433,7 +433,7 @@ async function addSegmentationsToState() {
     volumeId: segmentationId,
   });
 
-  // Add the segmentations to state
+  // All three views match the scope. With 'auto', they use the Labelmap supplied here.
   segmentation.addSegmentations([
     {
       segmentationId,
@@ -458,6 +458,15 @@ async function run() {
   // Init Cornerstone and related libraries
   await initDemo({
     tools: {
+      // These are the built-in defaults. An app can omit them or set them once at startup.
+      // Cornerstone also checks the frame of reference automatically.
+      display: {
+        scope: {
+          annotation: { displaySet: 'same', dimensionGroup: 'same' },
+          segmentation: { dimensionGroup: 'same' },
+        },
+        defaultRepresentation: 'auto',
+      },
       segmentation: {
         overwriteMode:
           overwriteMode === 'all' ||
@@ -486,7 +495,6 @@ async function run() {
   cornerstoneTools.addTool(BrushTool);
   cornerstoneTools.addTool(CrosshairsTool);
 
-  // Define tool groups to add the segmentation display tool to
   const toolGroup = ToolGroupManager.createToolGroup(toolGroupId);
 
   // Manipulation Tools

@@ -232,7 +232,19 @@ addDropdownToToolbar({
 });
 
 async function updateViewport() {
-  await initDemo();
+  // These are the built-in defaults. An app can omit them or set them once at startup.
+  // Cornerstone also checks the frame of reference automatically.
+  await initDemo({
+    tools: {
+      display: {
+        scope: {
+          annotation: { displaySet: 'same', dimensionGroup: 'same' },
+          segmentation: { dimensionGroup: 'same' },
+        },
+        defaultRepresentation: 'auto',
+      },
+    },
+  });
 
   if (renderingEngine) {
     // renderingEngine.destroy();
@@ -281,12 +293,12 @@ async function updateViewport() {
     viewport.render();
   }
 
-  // Add a segmentation that will contains the contour annotations
   const segmentationImages =
     await imageLoader.createAndCacheDerivedLabelmapImages(imageIds);
 
   const segmentationImageIds = segmentationImages.map((image) => image.imageId);
 
+  // The view matches the scope. With 'auto', it uses the Labelmap supplied here.
   segmentation.addSegmentations([
     {
       segmentationId,

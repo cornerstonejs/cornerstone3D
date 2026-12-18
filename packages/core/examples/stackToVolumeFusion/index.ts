@@ -43,7 +43,20 @@ element.oncontextmenu = (event) => event.preventDefault();
 document.getElementById('content').appendChild(element);
 
 async function run() {
-  await initDemo({ useLegacyMetadataProvider });
+  await initDemo({
+    useLegacyMetadataProvider,
+    // These are the built-in defaults. An app can omit them or set them once at startup.
+    // Cornerstone also checks the frame of reference automatically.
+    tools: {
+      display: {
+        scope: {
+          annotation: { displaySet: 'same', dimensionGroup: 'same' },
+          segmentation: { dimensionGroup: 'same' },
+        },
+        defaultRepresentation: 'auto',
+      },
+    },
+  });
   const imageIds = await loadDemoSeries({
     StudyInstanceUID,
     SeriesInstanceUID:
@@ -114,6 +127,8 @@ async function run() {
       mask.disabled = true;
       const images = imageLoader.createAndCacheDerivedLabelmapImages(imageIds);
       const segmentationId = 'MY_SEGMENTATION_ID';
+      // The view matches the scope, with or without PET. With 'auto', it uses
+      // the Labelmap supplied here.
       await segmentation.addSegmentations([
         {
           segmentationId,

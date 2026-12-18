@@ -185,6 +185,7 @@ async function addSegmentationToState(imageIds: string[]) {
   const segImages =
     await imageLoader.createAndCacheDerivedLabelmapImages(imageIds);
 
+  // The view matches the scope. With 'auto', it uses the Labelmap supplied here.
   segmentation.addSegmentations([
     {
       segmentationId,
@@ -199,7 +200,19 @@ async function addSegmentationToState(imageIds: string[]) {
 }
 
 async function run() {
-  await initDemo({});
+  // These are the built-in defaults. An app can omit them or set them once at startup.
+  // Cornerstone also checks the frame of reference automatically.
+  await initDemo({
+    tools: {
+      display: {
+        scope: {
+          annotation: { displaySet: 'same', dimensionGroup: 'same' },
+          segmentation: { dimensionGroup: 'same' },
+        },
+        defaultRepresentation: 'auto',
+      },
+    },
+  });
 
   cornerstoneTools.addTool(ClickSegmentTool);
   cornerstoneTools.addTool(WindowLevelTool);

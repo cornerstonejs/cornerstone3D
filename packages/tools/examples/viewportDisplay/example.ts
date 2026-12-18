@@ -34,7 +34,17 @@ export async function mountExample(
   renderBackend?: Types.EffectiveRenderBackend
 ) {
   init();
-  initTools();
+  // These are the built-in defaults. An app can omit them or set them once at startup.
+  // Cornerstone also checks the frame of reference automatically.
+  initTools({
+    display: {
+      scope: {
+        annotation: { displaySet: 'same', dimensionGroup: 'same' },
+        segmentation: { dimensionGroup: 'same' },
+      },
+      defaultRepresentation: 'auto',
+    },
+  });
   const study = createStudy();
   const { displaySetId, imageIds } = study;
   const engine = new RenderingEngine('compare');
@@ -131,6 +141,8 @@ export async function mountExample(
   const left = await makePane('left', 10);
   const right = await makePane('right', 20);
   const frames = imageLoader.createAndCacheDerivedLabelmapImages(imageIds);
+  // Both panes match the scope, and each draws the mask frames of its own
+  // dimension group. With 'auto', they use the Labelmap supplied here.
   segmentation.addSegmentations([
     {
       segmentationId: lesion.segmentationId,

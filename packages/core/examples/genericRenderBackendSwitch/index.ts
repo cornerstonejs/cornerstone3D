@@ -299,6 +299,8 @@ async function addSegmentationOverlays(
     scale: [1.35, 1, 1.2],
   });
 
+  // All three views match the scope of every mask, and the collections below
+  // keep one mask in each. With 'auto', they use the Labelmap supplied here.
   segmentation.addSegmentations([
     {
       segmentationId: stackSegmentationId,
@@ -533,7 +535,19 @@ addButtonToToolbar({
 });
 
 async function run() {
-  await initDemo();
+  // These are the built-in defaults. An app can omit them or set them once at startup.
+  // Cornerstone also checks the frame of reference automatically.
+  await initDemo({
+    tools: {
+      display: {
+        scope: {
+          annotation: { displaySet: 'same', dimensionGroup: 'same' },
+          segmentation: { dimensionGroup: 'same' },
+        },
+        defaultRepresentation: 'auto',
+      },
+    },
+  });
 
   const [ctImageIds, ptImageIds] = await Promise.all([
     createImageIdsAndCacheMetaData({

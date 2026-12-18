@@ -194,8 +194,9 @@ async function addSegmentationsToState() {
     }
   );
 
-  // Add the segmentations to state. The mock data below writes labels 1
-  // and 2, so declare both segments, with the names the SEG gives them.
+  // All three views match the scope. With 'auto', they use the Labelmap supplied here.
+  // The mock data below writes labels 1 and 2, so declare both segments, with
+  // the names the SEG gives them.
   segmentation.addSegmentations([
     {
       segmentationId,
@@ -228,10 +229,22 @@ async function addSegmentationsToState() {
  * Runs the demo
  */
 async function run() {
-  // Init Cornerstone and related libraries
-  await initDemo();
+  // These are the built-in defaults. An app can omit them or set them once at startup.
+  // Cornerstone also checks the frame of reference automatically.
+  await initDemo({
+    tools: {
+      display: {
+        scope: {
+          annotation: { displaySet: 'same', dimensionGroup: 'same' },
+          segmentation: { dimensionGroup: 'same' },
+        },
+        defaultRepresentation: 'auto',
+      },
+    },
+  });
 
-  // Define tool groups to add the segmentation display tool to
+  // The views join a tool group, although it has no tools: contours, such as
+  // those of defaultRepresentation: 'Contour', draw only in a tool group.
   const toolGroup = ToolGroupManager.createToolGroup(toolGroupId);
 
   // Get Cornerstone imageIds for the source data and fetch metadata into RAM

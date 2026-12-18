@@ -86,8 +86,19 @@ addButtonToToolbar({
  * Runs the demo
  */
 async function run() {
-  // Init Cornerstone and related libraries
-  await initDemo();
+  // These are the built-in defaults. An app can omit them or set them once at startup.
+  // Cornerstone also checks the frame of reference automatically.
+  await initDemo({
+    tools: {
+      display: {
+        scope: {
+          annotation: { displaySet: 'same', dimensionGroup: 'same' },
+          segmentation: { dimensionGroup: 'same' },
+        },
+        defaultRepresentation: 'auto',
+      },
+    },
+  });
   cornerstoneTools.addTool(VolumeRotateTool);
   cornerstoneTools.addTool(StackScrollTool);
   cornerstoneTools.addTool(SegmentSelectTool);
@@ -238,7 +249,8 @@ async function run() {
     activeSegmentOutlineWidthDelta: 0,
   });
 
-  // Add the segmentations to state
+  // Both views match the scope. With 'auto', they use the Labelmap supplied here.
+  // The projection view starts with the mask hidden.
   segmentation.addSegmentations([
     {
       segmentationId,

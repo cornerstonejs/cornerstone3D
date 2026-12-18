@@ -221,6 +221,15 @@ addToggleButtonToToolbar({
 async function run() {
   await initDemo({
     tools: {
+      // These are the built-in defaults. An app can omit them or set them once at startup.
+      // Cornerstone also checks the frame of reference automatically.
+      display: {
+        scope: {
+          annotation: { displaySet: 'same', dimensionGroup: 'same' },
+          segmentation: { dimensionGroup: 'same' },
+        },
+        defaultRepresentation: 'auto',
+      },
       segmentation: {
         overwriteMode: 'all',
       },
@@ -295,6 +304,8 @@ async function run() {
   // Create segmentation from CT image IDs
   const labelmapImages = imageLoader.createAndCacheDerivedImages(ctImageIds);
 
+  // The CT and PET views share the frame of reference, so all six match the
+  // scope. With 'auto', they use the Labelmap supplied here.
   segmentation.addSegmentations([
     {
       segmentationId,

@@ -11,12 +11,27 @@ setTitleAndDescription(
 );
 
 async function run() {
+  // The helper adds both masks once. Both views match the scope, and with
+  // 'auto' they use the Labelmap the helper supplies.
   const [left, right] = await createLabelmapExample(
     ['CT_AXIAL_STACK', 'CT_AXIAL_STACK_2'],
     [
       { segmentationId: 'SEGMENTATION_ID_1', offset: 50 },
       { segmentationId: 'SEGMENTATION_ID_2', offset: -50 },
-    ]
+    ],
+    // These are the built-in defaults. An app can omit them or set them once at startup.
+    // Cornerstone also checks the frame of reference automatically.
+    {
+      tools: {
+        display: {
+          scope: {
+            annotation: { displaySet: 'same', dimensionGroup: 'same' },
+            segmentation: { dimensionGroup: 'same' },
+          },
+          defaultRepresentation: 'auto',
+        },
+      },
+    }
   );
   for (const viewport of [left, right]) {
     context

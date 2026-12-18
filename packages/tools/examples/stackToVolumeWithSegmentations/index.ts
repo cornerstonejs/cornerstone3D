@@ -36,7 +36,19 @@ element.oncontextmenu = (event) => event.preventDefault();
 document.getElementById('content').appendChild(element);
 
 async function run() {
-  await initDemo();
+  // These are the built-in defaults. An app can omit them or set them once at startup.
+  // Cornerstone also checks the frame of reference automatically.
+  await initDemo({
+    tools: {
+      display: {
+        scope: {
+          annotation: { displaySet: 'same', dimensionGroup: 'same' },
+          segmentation: { dimensionGroup: 'same' },
+        },
+        defaultRepresentation: 'auto',
+      },
+    },
+  });
   const imageIds = await loadDemoSeries({
     StudyInstanceUID:
       '1.3.6.1.4.1.14519.5.2.1.7009.2403.334240657131972136850343327463',
@@ -66,8 +78,9 @@ async function run() {
   toolUtilities.stackContextPrefetch.enable(element);
   viewport.render();
 
-  // Register the mask once and explicitly choose it for editing. Both brush
-  // strategies write the same data, irrespective of how the CT is rendered.
+  // The view matches the scope in every plane. With 'auto', it uses the Labelmap
+  // supplied here. Both brush strategies write the same data, irrespective of
+  // how the CT is rendered.
   const images = imageLoader.createAndCacheDerivedLabelmapImages(imageIds);
   const segmentationId = 'SegId';
   await segmentation.addSegmentations([

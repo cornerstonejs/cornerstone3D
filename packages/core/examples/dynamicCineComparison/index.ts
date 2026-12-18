@@ -125,6 +125,7 @@ async function loadSegmentation(imageIds: string[]) {
       },
     ])
   );
+  // All four views match the scope. With 'auto', they use the Labelmap supplied here.
   segmentation.addSegmentations([
     {
       segmentationId,
@@ -331,7 +332,20 @@ function addControls(
 }
 
 async function run() {
-  await initDemo({ dicomImageLoader: { maxWebWorkers: 4 } });
+  await initDemo({
+    dicomImageLoader: { maxWebWorkers: 4 },
+    // These are the built-in defaults. An app can omit them or set them once at startup.
+    // Cornerstone also checks the frame of reference automatically.
+    tools: {
+      display: {
+        scope: {
+          annotation: { displaySet: 'same', dimensionGroup: 'same' },
+          segmentation: { dimensionGroup: 'same' },
+        },
+        defaultRepresentation: 'auto',
+      },
+    },
+  });
   await registerCine();
   const engine = new RenderingEngine('cine-comparison');
   content.textContent = '';

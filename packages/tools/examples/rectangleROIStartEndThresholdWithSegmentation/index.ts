@@ -424,7 +424,8 @@ async function addSegmentationsToState() {
     volumeId: segmentationId,
   });
 
-  // Add the segmentations to state
+  // All three views match the scope, with PET alone or fused with CT. With
+  // 'auto', they use the Labelmap supplied here.
   segmentation.addSegmentations([
     {
       segmentationId,
@@ -445,8 +446,19 @@ async function addSegmentationsToState() {
  * Runs the demo
  */
 async function run() {
-  // Init Cornerstone and related libraries
-  await initDemo();
+  // These are the built-in defaults. An app can omit them or set them once at startup.
+  // Cornerstone also checks the frame of reference automatically.
+  await initDemo({
+    tools: {
+      display: {
+        scope: {
+          annotation: { displaySet: 'same', dimensionGroup: 'same' },
+          segmentation: { dimensionGroup: 'same' },
+        },
+        defaultRepresentation: 'auto',
+      },
+    },
+  });
 
   // Add tools to Cornerstone3D
   cornerstoneTools.addTool(PanTool);
@@ -454,7 +466,6 @@ async function run() {
   cornerstoneTools.addTool(StackScrollTool);
   cornerstoneTools.addTool(RectangleROIStartEndThresholdTool);
 
-  // Define tool groups to add the segmentation display tool to
   const toolGroup = ToolGroupManager.createToolGroup(toolGroupId);
 
   // Manipulation Tools
@@ -577,8 +588,7 @@ async function run() {
   // Set the volume to load
   volume.load();
 
-  // Start on the PT only view.  `setViewMode` sets the volumes of the
-  // viewports and adds the segmentation representation to each of them.
+  // Start on the PT only view. `setViewMode` sets the volumes of the viewports.
   await setViewMode(PT_ONLY_VIEW);
 }
 

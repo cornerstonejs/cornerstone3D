@@ -5,7 +5,20 @@ import { preparePetCtMask } from '../../../../utils/demo/helpers/petCtMask';
 async function run() {
   const { ct, pet, ctImageIds, petImageIds } = await preparePetCtMask(
     'Edit one mask across two series',
-    'Compare sagittal CT with axial PET. The brush maps each stroke to the CT mask in world coordinates, even on the PET view.'
+    'Compare sagittal CT with axial PET. The brush maps each stroke to the CT mask in world coordinates, even on the PET view.',
+    // These are the built-in defaults. An app can omit them or set them once at startup.
+    // Cornerstone also checks the frame of reference automatically.
+    {
+      tools: {
+        display: {
+          scope: {
+            annotation: { displaySet: 'same', dimensionGroup: 'same' },
+            segmentation: { dimensionGroup: 'same' },
+          },
+          defaultRepresentation: 'auto',
+        },
+      },
+    }
   );
   const segmentationId = 'SEGMENTATION';
   const volumeId = 'VOLUME_ID';
@@ -36,6 +49,8 @@ async function run() {
   const mask = volumeLoader.createAndCacheDerivedLabelmapVolume(volumeId, {
     volumeId: 'SEGMENTATION_VOLUME_ID',
   });
+  // The CT and PET views share the frame of reference, so both match the scope.
+  // With 'auto', they use the Labelmap supplied here.
   segmentation.addSegmentations([
     {
       segmentationId,

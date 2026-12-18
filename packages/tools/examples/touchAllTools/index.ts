@@ -719,6 +719,17 @@ async function run() {
         ...(preferSizeOverAccuracy ? { preferSizeOverAccuracy: true } : {}),
       },
     },
+    // These are the built-in defaults. An app can omit them or set them once at startup.
+    // Cornerstone also checks the frame of reference automatically.
+    tools: {
+      display: {
+        scope: {
+          annotation: { displaySet: 'same', dimensionGroup: 'same' },
+          segmentation: { dimensionGroup: 'same' },
+        },
+        defaultRepresentation: 'auto',
+      },
+    },
   });
 
   console.log(
@@ -871,6 +882,7 @@ async function run() {
   volumeLoader.createAndCacheDerivedLabelmapVolume(volumeId, {
     volumeId: segmentationId,
   });
+  // Both views match the scope. With 'auto', they use the Labelmap supplied here.
   segmentation.addSegmentations([
     {
       segmentationId,

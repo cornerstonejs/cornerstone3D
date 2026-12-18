@@ -6,7 +6,20 @@ import { addToggleButtonToToolbar } from '../../../../utils/demo/helpers';
 async function run() {
   const { ct, pet, ctImageIds, petImageIds } = await preparePetCtMask(
     'Show a CT mask on PET',
-    'Paint in sagittal CT, then turn on Show mask on PET. Paint in either view. Both use the same CT mask.'
+    'Paint in sagittal CT, then turn on Show mask on PET. Paint in either view. Both use the same CT mask.',
+    // These are the built-in defaults. An app can omit them or set them once at startup.
+    // Cornerstone also checks the frame of reference automatically.
+    {
+      tools: {
+        display: {
+          scope: {
+            annotation: { displaySet: 'same', dimensionGroup: 'same' },
+            segmentation: { dimensionGroup: 'same' },
+          },
+          defaultRepresentation: 'auto',
+        },
+      },
+    }
   );
   const segmentationId = 'SEGMENTATION';
   const volumeId = 'VOLUME_ID';
@@ -30,6 +43,8 @@ async function run() {
   const mask = volumeLoader.createAndCacheDerivedLabelmapVolume(volumeId, {
     volumeId: 'SEGMENTATION_VOLUME_ID',
   });
+  // The CT and PET views share the frame of reference, so both match the scope.
+  // With 'auto', they use the Labelmap supplied here.
   segmentation.addSegmentations([
     {
       segmentationId,
