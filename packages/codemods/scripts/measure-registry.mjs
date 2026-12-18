@@ -701,22 +701,32 @@ function archive(checkout, ref, folder, pathspecs = []) {
   rmSync(folder, { recursive: true, force: true });
   mkdirSync(folder, { recursive: true });
 
-  const result = spawnSync(
-    'bash',
-    [
-      '-c',
-      'set -o pipefail; c=$1; r=$2; f=$3; shift 3; git -C "$c" archive --format=tar "$r" -- "$@" | tar -x -C "$f"',
-      'archive',
-      checkout,
-      ref,
-      folder,
-      ...pathspecs,
-    ],
-    { encoding: 'utf8' }
-  );
+  // A file between git and tar, so that neither runs in a shell.
+  const tarball = `${folder}.tar`;
+  const run = (command, args) => {
+    const result = spawnSync(command, args, { encoding: 'utf8' });
 
-  if (result.status !== 0) {
-    throw new Error(`git archive of ${ref} failed: ${result.stderr}`);
+    if (result.status !== 0) {
+      throw new Error(
+        `git archive of ${ref} failed: ${result.stderr || result.error}`
+      );
+    }
+  };
+
+  try {
+    run('git', [
+      '-C',
+      checkout,
+      'archive',
+      '--format=tar',
+      `--output=${tarball}`,
+      ref,
+      '--',
+      ...pathspecs,
+    ]);
+    run('tar', ['-x', '-f', tarball, '-C', folder]);
+  } finally {
+    rmSync(tarball, { force: true });
   }
 }
 
