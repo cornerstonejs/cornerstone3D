@@ -128,10 +128,10 @@ Smoothing defaults to off. Paths using a 3D texture keep discrete edges.
 ## Convert a contour to a surface
 
 PolySeg ships with Cornerstone. If a viewer needs the contour as a 3D
-surface, that conversion can be expensive. In one [PolySeg benchmark](https://github.com/cornerstonejs/cornerstone3D/blob/5993fd82f0fb2b0da772c0b7ab2b8a1131000ce9/packages/polymorphic-segmentation/benchmarks/OPTIMIZATION.md)
-a body outline took **2.44 seconds** with the original port and **37
-milliseconds** with the optimized build on the same Mac. All 121 output
-checks matched. Timing varies with the shape and conversion.
+surface, that conversion can be expensive. On one Mac, a body outline took
+**2.44 seconds** with the original port and **37 milliseconds** with the
+optimized build, and both gave the same output. Timing varies with the
+shape and conversion.
 
 [Time a sample conversion](pathname:///live-examples/PolySegWasmConversions.html)
 

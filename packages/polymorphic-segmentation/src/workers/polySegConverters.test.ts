@@ -7,7 +7,7 @@ jest.mock('comlink', () => ({
   transfer: jest.fn((result) => result),
 }));
 
-// Native equivalence is tested against the original WASM in benchmarks.
+// Native equivalence is tested against the original WASM in packages/polyseg-wasm/test.
 // This mock simulates an abort on the middle crop of a worker message.
 jest.mock('@cornerstonejs/polyseg-wasm', () => ({
   __esModule: true,

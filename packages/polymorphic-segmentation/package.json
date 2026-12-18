@@ -28,12 +28,6 @@
   },
   "scripts": {
     "prebuild": "node ../../scripts/generate-version.js ./",
-    "benchmark": "node benchmarks/run.mjs",
-    "benchmark:quick": "node benchmarks/run.mjs --quick",
-    "benchmark:full": "node benchmarks/run.mjs --full",
-    "benchmark:profile": "node benchmarks/run.mjs --profile",
-    "benchmark:test": "node --test benchmarks/*.test.mjs",
-    "benchmark:report": "node benchmarks/report.mjs",
     "test": "jest --testTimeout 60000",
     "clean": "rimraf dist",
     "build": "pnpm run build:esm",

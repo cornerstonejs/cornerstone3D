@@ -1,4 +1,4 @@
-// Unmeasured differential checks supplement the fixed benchmark workloads.
+// Differential checks against the frozen ICR 0.4.0 module in ./reference.
 // Compare the actual release module against ICR, including the order and bits
 // of the returned typed arrays. Never generate expected values from the port.
 import assert from 'node:assert/strict';
@@ -6,8 +6,8 @@ import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { gunzipSync } from 'node:zlib';
 import createModule from '@cornerstonejs/polyseg-wasm/js';
-import { original, sha } from './compatibility.mjs';
-import { identity, rings } from './inputs.mjs';
+import { original, sha } from './reference/frozen.mjs';
+import { identity, rings } from './fixtures/rings.mjs';
 
 async function referenceAsset(name) {
   const bytes = gunzipSync(

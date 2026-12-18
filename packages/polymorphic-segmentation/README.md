@@ -70,15 +70,6 @@ crops to the requested segments and sends large blocks separately.
 An allocation failure on a large block lowers the size limit for later
 conversions. WebGL texture budgets govern a separate resource.
 
-## PolySeg benchmarks
-
-From the built workspace, run
-`pnpm --filter @cornerstonejs/polymorphic-segmentation benchmark:quick`.
-The [benchmark guide](./benchmarks/README.md) covers the full conversion
-suite, geometry checks, memory measurements and native profiling.
-See the [before and after results](./benchmarks/OPTIMIZATION.md) for the
-6.0 implementation and checks on browsers with and without SIMD.
-
 ## License
 
 MIT

@@ -95,35 +95,12 @@ It uses all five contour samples and all three NIfTI labelmaps in
 `test/fixtures`. Only the runtime, declarations, documentation and notices
 are published to npm.
 
-### Benchmark
+### Equivalence with ICR
 
-The [Cornerstone PolySeg benchmark suite](../polymorphic-segmentation/benchmarks/README.md)
-measures the built package and the real add-on worker. It includes a frozen
-ICR reference, generated scaling cases, geometry checks and a separate
-instrumented native build. Start with the quick run.
-
-```sh
-pnpm --filter @cornerstonejs/polymorphic-segmentation benchmark:quick
-pnpm --filter @cornerstonejs/polymorphic-segmentation benchmark:full
-pnpm --filter @cornerstonejs/polymorphic-segmentation benchmark BODY.dat
-pnpm --filter @cornerstonejs/polyseg-wasm build:profile
-pnpm --filter @cornerstonejs/polymorphic-segmentation benchmark:profile
-```
-
-See the [before and after comparison](../polymorphic-segmentation/benchmarks/OPTIMIZATION.md)
-for measurements, output checks and remaining limitations. The
-[original 6.0 measurements](../polymorphic-segmentation/benchmarks/BASELINE.md)
-describe the first import.
-
-The benchmark uses local Chrome by default. Set
-`POLYSEG_BROWSER_CHANNEL=chromium` to use Playwright Chromium. It uses an
-ephemeral loopback server and a fresh browser per input. The default is
-`Trans.dat`. The all-input run takes several minutes. It covers all six
-direct conversions, four worker operations and single- and multi-label
-surface extraction. Input decoding and result checks run outside the timer.
-The first worker call includes worker startup. The JSON includes every
-warm sample, output hashes and the first call separately. Compare like
-inputs and label counts on the same machine.
+`test/native-equivalence.test.mjs` runs the original ICR 0.4.0 module from
+[`test/reference`](./test/reference/README.md) next to this build and
+requires the same output bits, including on the scalar path used when
+WebAssembly SIMD is unavailable. The package `test` command runs it.
 
 ### Native rebuild
 
