@@ -427,18 +427,12 @@ function applicationDefault(viewport: Viewport) {
 
 /** The representation asked for before the source type applies. A
  * viewport without its own default follows the application's, except for
- * the default a 3D viewport skips. Drawing, inspect() and conversions all
- * read this one answer. */
+ * the default a 3D viewport skips, so a 3D viewport uploads a labelmap
+ * volume only for a choice made for it. Drawing, inspect() and conversions
+ * all read this one answer. */
 export function preferredRepresentation(viewport: Viewport, entry?: Entry) {
   const choice = chosenRepresentation(locals.get(viewport), entry);
   return concrete(choice ?? applicationDefault(viewport));
-}
-
-/** A choice made for this item or this viewport. A 3D viewport needs one to
- * upload a labelmap volume or to draw without an image of its own. An
- * inherited application default never counts. */
-export function explicitRepresentation(viewport: Viewport, entry?: Entry) {
-  return concrete(chosenRepresentation(locals.get(viewport), entry));
 }
 
 /** Seed a legacy import once. Presentation lives only in the override map. */

@@ -414,11 +414,12 @@ Use `leftMask.resetRepresentation()` to follow the shared choice again.
 The data must be available or computable by the installed conversion
 add-on. Edit the source representation. A derived surface cannot be painted.
 
-A 3D pane shows surface data by default. It skips an application
-default of `'Labelmap'` or `'Contour'`, a preference for planar views.
-Select `'Surface'` to convert a labelmap or contours with the add-on, or
-`'Labelmap'` for a volume texture. A volume texture needs a choice for
-that pane or that mask, see
+A 3D pane draws surface data by itself, with or without an image. A
+labelmap or contours wait for a choice: select `'Surface'` to convert
+them with the add-on, or `'Labelmap'` for a volume texture over the
+pane's image. Until then `inspect()` answers `visible: false` with
+`reason: 'representation'`. The pane skips an application default of
+`'Labelmap'` or `'Contour'`, a preference for planar views, see
 [Choose the representation](#choose-the-representation).
 For a 4D labelmap, each dimension group has its own generated surface.
 A 3D pane has no slice on which to draw contour lines. Use
@@ -512,12 +513,13 @@ pane skips an application default of `'Labelmap'` or `'Contour'`,
 because it is a preference for planar views, and draws the source type
 as if no default was set: it answers `inspect()`, mounts, uploads and
 converts exactly as without one. A labelmap or contour source is then
-refused with `reason: 'representation'`, and a pane that shows an image
-draws surface data. A 3D pane uploads a labelmap volume only for a
-choice for that pane or that mask: steps 1 to 3 above, never the
-source type. An application default of `'Surface'` applies in a
-3D pane that shows an image. A 3D pane without an image of its own
-draws a surface only for a choice for that pane or that mask.
+refused with `reason: 'representation'`, and every 3D pane draws surface
+data, with or without an image. A 3D pane uploads a labelmap volume only
+for a choice for that pane or that mask: steps 1 to 3 above, never the
+source type. A 3D pane without an image of its own draws no labelmap
+volume, also for a choice, and `inspect()` says so: a surface that it
+draws for a segmentation does not count as its image. An application
+default of `'Surface'` applies in every 3D pane.
 
 Keep only the choices that change something. A setter that restates the
 default pins that viewport, so a later shared choice no longer reaches

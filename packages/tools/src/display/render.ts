@@ -27,7 +27,6 @@ import { observe, notifySurfaceRemoved } from './mounted';
 import { scopeContext } from './scope';
 import { getViewportDrawing } from '../internal/viewportDrawing';
 import {
-  explicitRepresentation,
   eyesOpen,
   initializePane,
   preferredRepresentation,
@@ -95,14 +94,13 @@ export function bindDisplay(element: HTMLDivElement) {
     pending: new Set<() => void>(),
     reconcile() {
       const next = new Map<Entry, SegmentationRepresentation>();
-      const mode = getViewportDrawing(viewport);
+      // A 3D pane draws with or without an image, and inspect() says what.
+      // Any other pane waits for its source.
       const ready =
-        mode !== 'empty' &&
-        (!viewport.getDisplaySets || viewport.getDisplaySets().length);
-      const geometryView =
-        viewport.type === 'volume3d' &&
-        (mode === 'empty' || mode === 'geometry3d');
-      if ((ready || geometryView) && !segmentationEntries().next().done) {
+        viewport.type === 'volume3d' ||
+        (getViewportDrawing(viewport) !== 'empty' &&
+          (!viewport.getDisplaySets || viewport.getDisplaySets().length));
+      if (ready && !segmentationEntries().next().done) {
         const context = scopeContext(viewport);
         const active = activeSegmentationEntry(context);
         for (const entry of segmentationEntries()) {
@@ -110,14 +108,6 @@ export function bindDisplay(element: HTMLDivElement) {
           const { segmentationId } = mask;
           const info = describe(context, entry);
           const type = info.representation;
-          // A 3D pane without an image draws only a surface chosen for this
-          // item or this pane, never one from the application default.
-          if (
-            !ready &&
-            (type !== Representation.Surface ||
-              !explicitRepresentation(viewport, entry))
-          )
-            continue;
           if (
             !type ||
             !info.visible ||

@@ -562,6 +562,78 @@ it('opens a 3D viewport to a labelmap volume only for a choice made for that vie
   expect(view.inspect(model)).toMatchObject(surface);
 });
 
+it('draws surface data in a 3D viewport with or without an image and makes a labelmap or contour wait for a choice', () => {
+  const image = pane('3d', { type: 'volume3d' });
+  const empty = pane('empty3d', { type: 'volume3d', sets: [] });
+  // A 3D viewport whose only display set is a surface it draws for a
+  // segmentation, as a viewport without an image is once it draws one.
+  const drawing = pane('drawing3d', { type: 'volume3d', sets: [] });
+  drawing.getDisplaySets = (options) =>
+    options?.includeSegmentations === false
+      ? []
+      : [{ displaySetId: 'model-1', options: { role: 'overlay' } }];
+  addMask();
+  addMask(outline, {
+    representation: { type: 'Contour', data: { geometryIds: [] } },
+  });
+  addMask(model, { representation: surfaceData() });
+  const waits = (representation) => ({
+    representation,
+    visible: false,
+    wouldDraw: false,
+    reason: 'representation',
+  });
+  const viewports = [image, empty, drawing];
+  for (const viewport of viewports) {
+    const view = context.forViewport(viewport);
+    expect(view.inspect(model)).toMatchObject({
+      representation: 'Surface',
+      visible: true,
+      wouldDraw: true,
+    });
+    expect(view.inspect(organs)).toMatchObject(waits('Labelmap'));
+    expect(view.inspect(outline)).toMatchObject(waits('Contour'));
+    // Nothing asks for a type, so nothing converts.
+    for (const target of [organs, outline, model])
+      expect(preferredRepresentation(viewport, getEntry(target))).toBe(
+        undefined
+      );
+  }
+
+  // A labelmap chosen for a 3D viewport is drawn over an image only. A
+  // surface the viewport draws is not one, and check() agrees.
+  for (const viewport of viewports)
+    context
+      .forViewport(viewport)
+      .configure({ defaultRepresentation: 'Labelmap' });
+  const segment = { segmentationId: 'organs', segmentIndex: 1 };
+  expect(context.forViewport(image).inspect(organs)).toMatchObject({
+    representation: 'Labelmap',
+    visible: true,
+  });
+  for (const viewport of [empty, drawing]) {
+    const view = context.forViewport(viewport);
+    expect(view.inspect(organs)).toMatchObject(waits('Labelmap'));
+    expect(view.check('paint', segment)).toEqual({
+      allowed: false,
+      reason: 'representation',
+    });
+  }
+
+  // A contour is never drawn as contour lines in 3D, even when chosen.
+  for (const viewport of viewports) {
+    const view = context.forViewport(viewport);
+    view.configure({ defaultRepresentation: 'Contour' });
+    expect(view.inspect(outline)).toMatchObject(waits('Contour'));
+    // A surface chosen for the viewport draws surface data again.
+    view.configure({ defaultRepresentation: 'Surface' });
+    expect(view.inspect(model)).toMatchObject({
+      representation: 'Surface',
+      visible: true,
+    });
+  }
+});
+
 /** What a planar viewport, a 3D viewport and an empty 3D viewport resolve
  * for a labelmap, a contour and a surface segmentation. */
 function resolveIn3D(defaultRepresentation) {

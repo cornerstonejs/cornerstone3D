@@ -4,6 +4,7 @@ import {
   geometryLoader,
   getGpuMemoryByKind,
   imageLoader,
+  metaData,
   Enums as CoreEnums,
   type Types as CoreTypes,
   type VolumeViewport3D,
@@ -189,16 +190,14 @@ test.each(['source', Labelmap, Contour] as const)(
   }
 );
 
-test('a 3D viewport without an image draws a surface only when asked for there', async () => {
-  const { three } = await start(Surface, false);
-  const view = context.forViewport(three);
-  const geometryId = 'model-1';
+/** Add a surface segmentation of one square in the given frame. */
+async function addModel(geometryId: string, frameOfReferenceUID: string) {
   await geometryLoader.createAndCacheGeometry(geometryId, {
     type: CoreEnums.GeometryType.SURFACE,
     geometryData: {
       id: geometryId,
       color: [200, 0, 0],
-      frameOfReferenceUID: 'model-frame',
+      frameOfReferenceUID,
       points: [0, 0, 5, 30, 0, 5, 30, 20, 5, 0, 20, 5],
       polys: [3, 0, 1, 2, 3, 0, 2, 3],
       segmentIndex: 1,
@@ -214,11 +213,77 @@ test('a 3D viewport without an image draws a surface only when asked for there',
       },
     },
   ]);
-  await frames(5);
-  // The application default does not ask an empty 3D viewport for it.
-  expect(drawn(three)).toBe(false);
-  view.configure({ defaultRepresentation: Surface });
+}
+
+test('a 3D viewport without an image draws a surface segmentation with no setting', async () => {
+  const { three } = await start('source', false);
+  const view = context.forViewport(three);
+  await addModel('model-1', 'model-frame');
   await expect.poll(() => drawn(three)).toBe(true);
+  expect(view.inspect(model)).toMatchObject({
+    representation: 'Surface',
+    visible: true,
+  });
+  // The surface is its own type: a choice dropped there leaves it drawn.
+  view.configure({ defaultRepresentation: Surface });
+  expect(view.resetDefaultRepresentation()).toBe(true);
+  await frames(5);
+  expect(drawn(three)).toBe(true);
+});
+
+// The surface that a 3D viewport draws is a display set too. It is no image,
+// before or after a choice is dropped, so a labelmap waits there.
+test('a 3D viewport without an image draws no labelmap once it draws a surface', async () => {
+  const { three, imageIds } = await start('source', false);
+  const view = context.forViewport(three);
+  const { frameOfReferenceUID } = metaData.get(
+    'imagePlaneModule',
+    imageIds[0]
+  ) as { frameOfReferenceUID: string };
+  await addModel('model-ct', frameOfReferenceUID);
+  await expect.poll(() => drawn(three)).toBe(true);
+  await frames(3);
+  const baseline = textureBytes();
+  const labels = imageLoader.createAndCacheDerivedLabelmapImages(imageIds);
+  for (const label of labels) label.voxelManager.setAtIJK(32, 32, 0, 1);
+  segmentation.addSegmentations([
+    {
+      ...mask,
+      segments: { 1: { color: [255, 0, 0] } },
+      representation: {
+        type: Labelmap,
+        data: {
+          imageIds: labels.map((label) => label.imageId),
+          referencedImageIds: imageIds,
+        },
+      },
+    },
+  ]);
+  const local = segmentation
+    .get(mask.segmentationId)
+    .display.forViewport(three);
+  const waits = {
+    representation: 'Labelmap',
+    visible: false,
+    reason: 'representation',
+  };
+  expect(view.inspect(mask)).toMatchObject(waits);
+  // Even a labelmap chosen there needs an image of the viewport's own.
+  local.setRepresentation(Labelmap);
+  await frames(10);
+  expect(view.inspect(mask)).toMatchObject(waits);
+  expect(view.check('paint', { ...mask, segmentIndex: 1 })).toEqual({
+    allowed: false,
+    reason: 'representation',
+  });
+  expect(three.getActors().map((entry) => entry.representationUID)).toEqual([
+    'model-Surface-1',
+  ]);
+  expect(textureBytes()).toBe(baseline);
+  local.resetRepresentation();
+  await frames(5);
+  expect(view.inspect(mask)).toMatchObject(waits);
+  expect(view.inspect(model)).toMatchObject({ visible: true });
 });
 
 test('a 3D viewport draws the surface again after resetDefaultRepresentation', async () => {

@@ -160,9 +160,10 @@ segmentation.addSegmentations([{ segmentationId: 'organs', representation }]);
 ```
 
 A viewport that should draw something else gets a default of its own. A
-3D viewport, for example, draws a segmentation that came as a labelmap or
-as contours only when you choose how. The PolySeg add-on computes a
-surface that the data does not have.
+3D viewport, with or without an image, draws a segmentation that came as
+a surface by itself, and one that came as a labelmap or as contours only
+when you choose how. The PolySeg add-on computes a surface that the data
+does not have.
 
 ```ts
 // This 3D viewport draws every segmentation as a surface
