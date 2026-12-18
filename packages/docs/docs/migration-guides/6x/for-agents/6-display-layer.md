@@ -537,6 +537,13 @@ pane without an image of its own draws no labelmap volume, also for a
 choice, and `inspect()` says so: a surface that it draws for a
 segmentation does not count as its image.
 
+A 3D pane without an image has no frame of reference until the first
+surface it mounts gives it one. Until then the frame does not limit its
+scope, so it draws every surface segmentation that its other rules admit.
+In an application with several frames, give such a pane an image, or
+leave the other frames' segmentations out with
+`view.scope.exclude({ segmentationId })` before they are drawn.
+
 Keep only the choices that change something. A setter that restates the
 default pins that viewport, so a later shared choice no longer reaches
 it, and it adds an override to every saved layout. When you migrate a
