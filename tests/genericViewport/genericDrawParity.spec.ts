@@ -7,7 +7,7 @@ import {
   type ViewportPixels,
 } from '../utils/viewportPixels';
 
-const EXAMPLE = 'genericSliceFirst';
+const FIXTURE = 'planarRenderingFixture';
 const ENGINE_ID = 'myRenderingEngine';
 const VIEWPORT_IDS = [
   'CT_AXIAL',
@@ -150,10 +150,10 @@ const SINGLE_LAYER_CASES: ParityCase[] = [
   },
 ];
 
-/** The cases of the coronal fusion of the example: CT with a PT in hsv. */
+/** The cases of the coronal fusion of the fixture: CT with a PT in hsv. */
 const FUSION_CASES: ParityCase[] = [
   {
-    name: 'fusion, opacity array of the example',
+    name: 'fusion, opacity array of the fixture',
     viewportId: 'FUSION_CORONAL',
     tolerance: GPU_FILTERING,
   },
@@ -338,11 +338,11 @@ type TestWindow = {
 } & typeof window;
 
 /**
- * Opens the example with automatic texture selection and waits until both volumes have
+ * Opens the fixture with automatic texture selection and waits until both volumes have
  * loaded and the viewports have rendered.
  */
-async function openExample(page: Page): Promise<void> {
-  const url = createExampleUrl(EXAMPLE + '.html');
+async function openFixture(page: Page): Promise<void> {
+  const url = createExampleUrl(FIXTURE + '.html');
 
   url.searchParams.set('textureMode', 'auto');
   url.searchParams.set('debug', 'false');
@@ -672,11 +672,11 @@ async function expectSamePicture(
   ).toBeLessThanOrEqual(total * parityCase.tolerance.overEight);
 }
 
-/** Runs each case of a group on a freshly opened example. */
+/** Runs each case of a group on a freshly opened fixture. */
 function describeCases(title: string, cases: ParityCase[]): void {
   test(title, async ({ page }) => {
     for (const parityCase of cases) {
-      await openExample(page);
+      await openFixture(page);
       await expectSamePicture(page, parityCase);
     }
   });
@@ -694,7 +694,7 @@ test.describe('Draw parity: the CPU draw step draws the picture of the GPU draw 
   test('a full slab clips to each volume and only flags a cut that exceeds the CPU sample budget', async ({
     page,
   }) => {
-    await openExample(page);
+    await openFixture(page);
     await pinBackend(page, 'FUSION_CORONAL', 'cpu');
     const project = (viewportId: string, thickness: number) =>
       applyCase(page, {

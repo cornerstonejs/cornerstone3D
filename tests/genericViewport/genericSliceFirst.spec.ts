@@ -309,14 +309,14 @@ function getTextureBytesUsed(page: Page): Promise<number> {
   );
 }
 
-const DEBUG_EXAMPLE = 'genericSliceFirst';
-const DEBUG_EXAMPLE_VIEWPORT_IDS = [
+const FIXTURE = 'planarRenderingFixture';
+const FIXTURE_VIEWPORT_IDS = [
   'CT_AXIAL',
   'CT_SAGITTAL',
   'FUSION_CORONAL',
   'CT_OBLIQUE',
 ];
-const DEBUG_EXAMPLE_VOLUME_IDS = [
+const FIXTURE_VOLUME_IDS = [
   'cornerstoneStreamingImageVolume:SLICE_FIRST_CT',
   'cornerstoneStreamingImageVolume:SLICE_FIRST_PT',
 ];
@@ -324,14 +324,14 @@ const GPU_MEMORY_PATTERN =
   /3D volumes ([\d.]+) MB, 2D slices (?:about )?([\d.]+) MB/;
 
 /**
- * Opens the automatic texture selection example with the given extra address parameters and
- * waits until both volumes have loaded.
+ * Opens the fixture with the given extra address parameters and waits until
+ * both volumes have loaded.
  */
-async function openDebugExample(
+async function openFixture(
   page: Page,
   parameters: Record<string, string> = {}
 ): Promise<void> {
-  const url = createExampleUrl(DEBUG_EXAMPLE + '.html');
+  const url = createExampleUrl(FIXTURE + '.html');
 
   for (const [name, value] of Object.entries(parameters)) {
     url.searchParams.set(name, value);
@@ -348,14 +348,14 @@ async function openDebugExample(
           (window as TestWindow).cornerstone?.cache?.getVolume(volumeId)
             ?.loadStatus?.loaded === true
       ),
-    DEBUG_EXAMPLE_VOLUME_IDS,
+    FIXTURE_VOLUME_IDS,
     { timeout: LOAD_TIMEOUT_MS }
   );
   await waitForRenderSettled(page, { quietMs: 500, timeout: 30000 });
 }
 
-/** Returns the draw paths of every actor of every viewport of the automatic texture selection example. */
-function getDebugExampleRenderModes(page: Page): Promise<string[][]> {
+/** Returns the draw paths of every actor of every viewport of the fixture. */
+function getFixtureRenderModes(page: Page): Promise<string[][]> {
   return page.evaluate(
     ({ engineId, viewportIds }) => {
       const engine = (window as TestWindow).cornerstone.getRenderingEngine(
@@ -379,7 +379,7 @@ function getDebugExampleRenderModes(page: Page): Promise<string[][]> {
         );
       });
     },
-    { engineId: ENGINE_ID, viewportIds: DEBUG_EXAMPLE_VIEWPORT_IDS }
+    { engineId: ENGINE_ID, viewportIds: FIXTURE_VIEWPORT_IDS }
   );
 }
 
@@ -452,10 +452,10 @@ test.describe('Automatic texture selection', () => {
     page,
     isMobile,
   }) => {
-    await openDebugExample(page);
+    await openFixture(page);
 
     await expect
-      .poll(() => getDebugExampleRenderModes(page), {
+      .poll(() => getFixtureRenderModes(page), {
         timeout: SWITCH_TIMEOUT_MS,
       })
       .toEqual([
@@ -473,7 +473,7 @@ test.describe('Automatic texture selection', () => {
     }
     await expect(bindings).toBeVisible();
 
-    for (const viewportId of DEBUG_EXAMPLE_VIEWPORT_IDS) {
+    for (const viewportId of FIXTURE_VIEWPORT_IDS) {
       const section = page
         .locator(`div[title="${ENGINE_ID}/${viewportId}"]`)
         .locator('..');
@@ -494,7 +494,7 @@ test.describe('Automatic texture selection', () => {
   });
 
   test('hides the debug modal with debug=false', async ({ page }) => {
-    await openDebugExample(page, { debug: 'false' });
+    await openFixture(page, { debug: 'false' });
 
     await page.waitForTimeout(1500);
     await expect(page.getByText('VIEWPORT BINDINGS')).toHaveCount(0);

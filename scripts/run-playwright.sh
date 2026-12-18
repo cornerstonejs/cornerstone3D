@@ -55,6 +55,7 @@ build_static_examples() {
     node "$ROOT_DIR/utils/ExampleRunner/build-all-examples-cli.js" \
       --build \
       --fromRoot \
+      --test-fixtures \
       --packages "$packages"
 }
 

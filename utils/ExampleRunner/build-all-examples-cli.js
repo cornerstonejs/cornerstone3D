@@ -40,6 +40,10 @@ program
     '--packages <list>',
     'Restrict to a comma-separated list of packages under ./packages (e.g. core,tools)'
   )
+  .option(
+    '--test-fixtures',
+    'Also build the pages under tests/fixtures that only the Playwright specs open. They are not examples, so a build without this option leaves them out'
+  )
   .parse(process.argv);
 
 const options = program.opts();
@@ -133,6 +137,10 @@ if (options.fromRoot === true) {
       ].join(',')}`
     );
     process.exit(1);
+  }
+
+  if (options.testFixtures) {
+    filteredPackages.push({ path: 'tests/fixtures', regexp: 'index.ts' });
   }
 
   configuration = { examples: filteredPackages };

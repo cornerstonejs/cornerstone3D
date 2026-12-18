@@ -7,10 +7,10 @@ import {
   type ViewportPixels,
 } from '../utils/viewportPixels';
 
-const EXAMPLE = 'genericSliceFirst';
+const FIXTURE = 'planarRenderingFixture';
 const ENGINE_ID = 'myRenderingEngine';
 const CORONAL_VIEWPORT_ID = 'FUSION_CORONAL';
-/** The coronal fusion viewport is the third viewport of the example. */
+/** The coronal fusion viewport is the third viewport of the fixture. */
 const CORONAL_VIEWPORT_INDEX = 2;
 const CT_DATA_ID = 'slice-first:ct';
 const PT_DATA_ID = 'slice-first:pt';
@@ -117,11 +117,11 @@ type TestWindow = typeof window & {
 };
 
 /**
- * Opens the example with automatic texture selection set by the URL and waits until both
+ * Opens the fixture with automatic texture selection set by the URL and waits until both
  * volumes have loaded and the coronal viewport draws the CT and the PT.
  */
-async function openExample(page: Page, mode: 'auto' | '3d'): Promise<void> {
-  const url = createExampleUrl(EXAMPLE + '.html');
+async function openFixture(page: Page, mode: 'auto' | '3d'): Promise<void> {
+  const url = createExampleUrl(FIXTURE + '.html');
 
   url.searchParams.set('textureMode', mode);
 
@@ -202,8 +202,8 @@ async function expectCoronalModes(
 }
 
 /**
- * Sets the slab of both display sets of the coronal viewport, as the slab
- * controls of the example do: a thickness of 0 with composite is no slab.
+ * Sets the slab of both display sets of the coronal viewport: a thickness of
+ * 0 with composite is no slab.
  */
 async function setCoronalSlab(
   page: Page,
@@ -514,7 +514,7 @@ test.describe('Automatic texture selection with a slab', () => {
   test('computes a slab of up to 10 mm on the CPU with no 3D texture, in agreement with the slab of the 3D texture, draws a thicker one on the GPU volume path with the CT visible, and frees the 3D texture when the slab is off', async ({
     page,
   }) => {
-    await openExample(page, '3d');
+    await openFixture(page, '3d');
 
     const gpuPictures = new Map<number, ViewportPixels>();
 
@@ -639,7 +639,7 @@ test.describe('Automatic texture selection with a slab', () => {
   test('keeps the CT visible when only the CT moves to the GPU volume path', async ({
     page,
   }) => {
-    await openExample(page, '3d');
+    await openFixture(page, '3d');
 
     await setCoronalSlab(page, 40, 'MAXIMUM_INTENSITY_BLEND', [CT_DATA_ID]);
     await waitForRenderSettled(page, { quietMs: 800, timeout: 30000 });
@@ -673,7 +673,7 @@ test.describe('Automatic texture selection with a slab', () => {
   test('switches automatic texture selection with no intermediate picture', async ({
     page,
   }) => {
-    await openExample(page, 'auto');
+    await openFixture(page, 'auto');
 
     await startFrameRecorder(page);
     await markStop(page);

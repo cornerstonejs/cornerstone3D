@@ -70,6 +70,22 @@ test.describe('Your Example Name', async () => {
 
 This will also make your example appear in our docs page, so that users can see how to use the example, so you are adding double value by adding a new example.
 
+## Testing against a test fixture
+
+A test that needs a page that should not teach the API, for example one that
+forces rendering paths, opens a test fixture instead of an example. Put it in
+`tests/fixtures/{fixture_name}/index.ts` and write it like an example. The
+build includes the fixtures only with `--test-fixtures`, which
+`./scripts/run-playwright.sh` and `playwright.globalSetup.ts` pass, so the
+docs never publish them. Open one with `createExampleUrl('{fixture_name}.html')`
+from `tests/utils`.
+
+To open a fixture by hand:
+
+```bash
+node utils/ExampleRunner/build-all-examples-cli.js --fromRoot --test-fixtures {fixture_name}
+```
+
 ## Screenshots
 
 A good way to check your tests is working as expected is to capture screenshots at different stages of the test. You can use our `checkForScreenshot` function located in `tests/utils/checkForScreenshot.ts` to capture screenshots. You should also plan your screenshots in advance, screenshots need to be defined in the `tests/utils/screenshotPaths.ts` file. For example, if you would to capture a screenshot after a measurement is added, you can define a screenshot path like this:

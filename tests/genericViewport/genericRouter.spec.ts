@@ -8,10 +8,10 @@ import {
   type ViewportPixels,
 } from '../utils/viewportPixels';
 
-const EXAMPLE = 'genericSliceFirst';
+const FIXTURE = 'planarRenderingFixture';
 const ENGINE_ID = 'myRenderingEngine';
 const CORONAL_VIEWPORT_ID = 'FUSION_CORONAL';
-/** The coronal fusion viewport is the third viewport of the example. */
+/** The coronal fusion viewport is the third viewport of the fixture. */
 const CORONAL_VIEWPORT_INDEX = 2;
 const CT_DATA_ID = 'slice-first:ct';
 const PT_DATA_ID = 'slice-first:pt';
@@ -98,12 +98,12 @@ type TestWindow = {
 } & typeof window;
 
 /**
- * Opens the example with automatic texture selection and waits until both volumes have
+ * Opens the fixture with automatic texture selection and waits until both volumes have
  * loaded, the coronal viewport draws the CT and the PT, and the render plan
  * changes of that viewport are recorded.
  */
-async function openExample(page: Page): Promise<void> {
-  const url = createExampleUrl(EXAMPLE + '.html');
+async function openFixture(page: Page): Promise<void> {
+  const url = createExampleUrl(FIXTURE + '.html');
 
   url.searchParams.set('textureMode', 'auto');
   url.searchParams.set('debug', 'false');
@@ -203,7 +203,7 @@ function takePlanEvents(page: Page): Promise<PlanEvent[]> {
 
 /**
  * Sets a maximum intensity slab of `slabThickness` on both layers of the
- * coronal viewport, or no slab for 0, as the slab controls of the example do.
+ * coronal viewport, or no slab for 0.
  */
 async function setCoronalSlab(
   page: Page,
@@ -378,7 +378,7 @@ async function getHealthyPicture(browser: Browser): Promise<ViewportPixels> {
   const page = await context.newPage();
 
   try {
-    await openExample(page);
+    await openFixture(page);
     await setCoronalSlab(page, SLAB_THICKNESS);
     await expectPlan(
       page,
@@ -432,7 +432,7 @@ test.describe('Router: a layer leaves the GPU volume path when its 3D texture ca
   }) => {
     const healthy = await getHealthyPicture(browser);
 
-    await openExample(page);
+    await openFixture(page);
 
     const capabilities = await page.evaluate(() =>
       (window as TestWindow).cornerstone.getRenderingCapabilities()
@@ -453,7 +453,7 @@ test.describe('Router: a layer leaves the GPU volume path when its 3D texture ca
     );
 
     try {
-      await openExample(page);
+      await openFixture(page);
 
       expect(
         await page.evaluate(
@@ -504,7 +504,7 @@ test.describe('Router: a layer leaves the GPU volume path when its 3D texture ca
         return name === parameter ? 256 : getParameter.call(this, name);
       };
     }, MAX_3D_TEXTURE_SIZE);
-    await openExample(page);
+    await openFixture(page);
 
     expect(
       await page.evaluate(
@@ -573,7 +573,7 @@ test.describe('Router: a layer leaves the GPU volume path when its 3D texture ca
         return Reflect.apply(texImage3D, this, args);
       };
     });
-    await openExample(page);
+    await openFixture(page);
 
     const ctWidth = await page.evaluate((volumeId) => {
       const testWindow = window as TestWindow;
@@ -644,7 +644,7 @@ test.describe('Router: a layer leaves the GPU volume path when its 3D texture ca
     const cpuPlan = ['gather', 'canvas', 'cpu', 'contextLost'];
 
     await recordWebGLContexts(page);
-    await openExample(page);
+    await openFixture(page);
     await setCoronalSlab(page, SLAB_THICKNESS);
     await expectPlan(page, gpuPlan, gpuPlan);
     expectHealthyPicture(healthy, await readCoronal(page), 'before a loss');
