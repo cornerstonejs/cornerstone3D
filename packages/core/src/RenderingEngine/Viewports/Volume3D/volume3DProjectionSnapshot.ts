@@ -8,6 +8,7 @@ import {
   getVolume3DProjectionScale,
   getVolume3DProjectionWorldPan,
   getVolume3DProjectionZoom,
+  getVolume3DRotationReference,
 } from './volume3DProjectionCamera';
 import { getOrientationVectors } from './vtkVolume3DInitialCamera';
 import {
@@ -53,7 +54,7 @@ export function setVolume3DZeroRotationViewUp(
  */
 function getZeroRotationView(
   viewport: Volume3DProjectionRequest['viewport'],
-  camera: Volume3DCamera & ICamera
+  camera: ZeroRotationView
 ): ZeroRotationView | undefined {
   const orientation = viewport.defaultOptions?.orientation;
 
@@ -74,6 +75,28 @@ function getZeroRotationView(
   }
 
   return zeroRotationViews.get(viewport);
+}
+
+/**
+ * The view up of rotation 0 of a 3D viewport for the view plane normal of a
+ * camera: the view up that the rotation of the framing is measured from
+ * there. The fit of a camera is the fit for this view up, so a turn about
+ * the view axis keeps the zoom of the framing. Undefined where the view of
+ * rotation 0 gives no direction.
+ *
+ * @internal
+ */
+export function getVolume3DZeroRotationViewUp(
+  viewport: Volume3DProjectionRequest['viewport'],
+  camera: ZeroRotationView
+): Point3 | undefined {
+  const zeroRotationView = getZeroRotationView(viewport, camera);
+
+  return getVolume3DRotationReference(
+    camera.viewPlaneNormal,
+    zeroRotationView?.viewUp,
+    zeroRotationView?.viewPlaneNormal
+  );
 }
 
 /**

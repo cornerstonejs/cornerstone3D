@@ -267,6 +267,33 @@ describe('Zoom and pan of a direct next 3D viewport through viewportProjection -
     expect(zoomPanOf(viewport).zoom).toBeCloseTo(1, 6);
   });
 
+  it('keeps the zoom through a rotation about the view axis, and gives the zoom of a patch that rotates too', function () {
+    const fit = viewport.getViewState();
+
+    present(viewport, { rotation: 30 });
+
+    expect(viewportProjection.getFraming(viewport).rotation).toBeCloseTo(30, 4);
+    expect(viewport.getViewState().parallelScale).toBeCloseTo(
+      fit.parallelScale,
+      6
+    );
+    expect(zoomPanOf(viewport).zoom).toBeCloseTo(1, 6);
+
+    present(viewport, { rotation: 0 });
+    present(viewport, { rotation: 30, zoom: 2 });
+
+    expect(viewportProjection.getFraming(viewport).rotation).toBeCloseTo(30, 4);
+    expect(zoomPanOf(viewport).zoom).toBeCloseTo(2, 6);
+    expect(viewport.getViewState().parallelScale).toBeCloseTo(
+      fit.parallelScale / 2,
+      6
+    );
+
+    present(viewport, { rotation: 75 });
+
+    expect(zoomPanOf(viewport).zoom).toBeCloseTo(2, 6);
+  });
+
   it('keeps no zoom reference of its own: the zoom is against the fit after any camera change', function () {
     const fit = viewport.getViewState();
 

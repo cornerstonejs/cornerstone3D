@@ -61,7 +61,10 @@ import {
   type Volume3DProjectionFit,
   type Volume3DProjectionFraming,
 } from './Volume3DProjectionTypes';
-import { setVolume3DZeroRotationViewUp } from './volume3DProjectionSnapshot';
+import {
+  getVolume3DZeroRotationViewUp,
+  setVolume3DZeroRotationViewUp,
+} from './volume3DProjectionSnapshot';
 import {
   VOLUME_3D_FIT_VIEW_ANGLE,
   getOrientationVectors,
@@ -783,11 +786,13 @@ class VolumeViewport3D extends BaseViewport<
 
   /**
    * The zoom of the view, the `zoom` that `viewportProjection.getFraming`
-   * gives: 1 for the fit that `resetViewState` gives for the direction of the
-   * camera now, 2 when the picture is twice as large. The fit is computed at
-   * each read, so the zoom changes when the camera turns to a side where the
-   * content has another extent. With a perspective camera it is the size of
-   * what lies at the focal point. 1 when the viewport shows nothing to fit.
+   * gives: 1 for the fit that `resetViewState` gives for the view plane
+   * normal of the camera now at rotation 0, 2 when the picture is twice as
+   * large. The fit is computed at each read, so the zoom changes when the
+   * camera turns to look from a side where the content has another extent; a
+   * turn about the view axis keeps it. With a perspective camera it is the
+   * size of what lies at the focal point. 1 when the viewport shows nothing
+   * to fit.
    *
    * @returns The zoom against the fit.
    */
@@ -1276,13 +1281,17 @@ class VolumeViewport3D extends BaseViewport<
   }
 
   /**
-   * The fit that `resetViewState` would give now, for the zoom and the pan
-   * of the projection service: its focal point, its parallel scale, and the
-   * distance and the view angle of its camera. Undefined when the viewport
-   * shows nothing to fit.
+   * The fit of the zoom and the pan of the projection service: the fit that
+   * `resetViewState` gives for the view plane normal of the direction at
+   * rotation 0, with its focal point, its parallel scale, and the distance
+   * and the view angle of its camera. A turn about the view axis does not
+   * change it, so a rotation keeps the zoom, as on the planar viewport and
+   * on the legacy 3D viewport. Undefined when the viewport shows nothing to
+   * fit.
    *
-   * @param direction - The view plane normal and the view up of the fit; the
-   *   ones of the camera now when not given.
+   * @param direction - The view plane normal of the fit, and the view up of
+   *   rotation 0 where the viewport has no view of rotation 0 to take it
+   *   from; the ones of the camera now when not given.
    */
   private getProjectionFit(
     direction: Pick<
@@ -1305,7 +1314,7 @@ class VolumeViewport3D extends BaseViewport<
       this.renderContext,
       content,
       direction.viewPlaneNormal,
-      direction.viewUp
+      getVolume3DZeroRotationViewUp(this, direction) ?? direction.viewUp
     );
 
     return {

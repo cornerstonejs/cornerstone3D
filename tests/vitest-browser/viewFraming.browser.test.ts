@@ -157,9 +157,9 @@ describe('A framing copied between two phases of one dynamic volume', () => {
       volume3D: [left, right],
     } = await mountPhases();
 
-    left.setViewFraming({ rotation: 30 });
-    left.setViewFraming({ zoom: 2 });
+    left.setViewFraming({ rotation: 30, zoom: 2 });
     expect(zoomOf(left)).toBeCloseTo(2, 4);
+    expect(left.getViewFraming().rotation).toBeCloseTo(30, 4);
 
     right.setViewFraming({ rotation: 90 });
 

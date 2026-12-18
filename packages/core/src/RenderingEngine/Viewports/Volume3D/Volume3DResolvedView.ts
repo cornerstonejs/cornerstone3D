@@ -21,8 +21,9 @@ type Volume3DResolvedViewState = {
   renderer: vtkRenderer;
   /**
    * Computes the fit of the viewport: the camera that `resetViewState` would
-   * give now, for the direction of the camera or for another one. Undefined
-   * when the viewport shows nothing to fit.
+   * give now for the view plane normal of the camera, or of another
+   * direction, at rotation 0, so a turn about the view axis keeps it.
+   * Undefined when the viewport shows nothing to fit.
    */
   getFit?: (
     direction?: Pick<Volume3DCamera, 'viewPlaneNormal' | 'viewUp'>
@@ -47,8 +48,9 @@ class Volume3DResolvedView extends ResolvedViewportView<Volume3DResolvedViewStat
   }
 
   /**
-   * The fit of the viewport for a camera that looks in another direction:
-   * the reference of a zoom and a pan written together with that camera.
+   * The fit of the viewport for a camera that looks in another direction, at
+   * rotation 0: the reference of a zoom and a pan written together with that
+   * camera.
    */
   getFitFor(
     direction: Pick<Volume3DCamera, 'viewPlaneNormal' | 'viewUp'>

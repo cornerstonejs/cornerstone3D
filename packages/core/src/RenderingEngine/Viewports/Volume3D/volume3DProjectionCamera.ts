@@ -35,10 +35,9 @@ export function cloneVolume3DCamera(camera: Volume3DCamera & ICamera) {
 const ROTATION_POLE_TOLERANCE = 1e-3;
 
 /**
- * The rotation of a 3D view in degrees, from 0 up to 360: the angle about the
- * view plane normal from the reference view up, taken into the view plane,
- * to the view up of the camera, counterclockwise as seen from the camera, as
- * the legacy 3D viewport turned it. 0 without a reference.
+ * The view up of rotation 0 for a view plane normal: the reference view up
+ * taken into the view plane, as a unit vector. Undefined without a reference,
+ * or where it gives no direction in the view plane.
  *
  * When the camera looks along the reference view up, that view up gives no
  * direction in the view plane, and the reference view plane normal does:
@@ -46,21 +45,19 @@ const ROTATION_POLE_TOLERANCE = 1e-3;
  * against the view up, the normal itself. That is where the reference view
  * up taken into the view plane goes when the camera orbits from the view of
  * rotation 0 to there, so the rotation keeps its value on that orbit. Without
- * a reference view plane normal the rotation there is 0.
+ * a reference view plane normal there is no direction there.
  *
- * @param camera - The camera now.
+ * @param viewPlaneNormal - The view plane normal of the camera.
  * @param referenceViewUp - The view up of rotation 0.
  * @param referenceViewPlaneNormal - The view plane normal of rotation 0.
  */
-export function getVolume3DProjectionRotation(
-  camera: Volume3DCamera & ICamera,
+export function getVolume3DRotationReference(
+  viewPlaneNormal: Point3,
   referenceViewUp?: Point3,
   referenceViewPlaneNormal?: Point3
-): number {
-  const { viewPlaneNormal, viewUp } = camera;
-
-  if (!referenceViewUp || !viewPlaneNormal || !viewUp) {
-    return 0;
+): Point3 | undefined {
+  if (!referenceViewUp || !viewPlaneNormal) {
+    return;
   }
 
   const normal = vec3.normalize(vec3.create(), viewPlaneNormal);
@@ -91,9 +88,47 @@ export function getVolume3DProjectionRotation(
   }
 
   if (vec3.length(reference) < 1e-6) {
+    return;
+  }
+
+  vec3.normalize(reference, reference);
+
+  return [reference[0], reference[1], reference[2]];
+}
+
+/**
+ * The rotation of a 3D view in degrees, from 0 up to 360: the angle about the
+ * view plane normal from the view up of rotation 0 for that normal (see
+ * `getVolume3DRotationReference`) to the view up of the camera,
+ * counterclockwise as seen from the camera, as the legacy 3D viewport turned
+ * it. 0 without a reference, or where the reference gives no direction.
+ *
+ * @param camera - The camera now.
+ * @param referenceViewUp - The view up of rotation 0.
+ * @param referenceViewPlaneNormal - The view plane normal of rotation 0.
+ */
+export function getVolume3DProjectionRotation(
+  camera: Volume3DCamera & ICamera,
+  referenceViewUp?: Point3,
+  referenceViewPlaneNormal?: Point3
+): number {
+  const { viewPlaneNormal, viewUp } = camera;
+
+  if (!viewPlaneNormal || !viewUp) {
     return 0;
   }
 
+  const reference = getVolume3DRotationReference(
+    viewPlaneNormal,
+    referenceViewUp,
+    referenceViewPlaneNormal
+  );
+
+  if (!reference) {
+    return 0;
+  }
+
+  const normal = vec3.normalize(vec3.create(), viewPlaneNormal);
   const sine = vec3.dot(vec3.cross(vec3.create(), reference, viewUp), normal);
   const degrees =
     (Math.atan2(sine, vec3.dot(reference, viewUp)) * 180) / Math.PI;
