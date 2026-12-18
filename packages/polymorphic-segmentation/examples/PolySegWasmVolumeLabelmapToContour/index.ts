@@ -253,10 +253,6 @@ async function run() {
     },
   ]);
 
-  cornerstoneTools.context
-    .forViewport(renderingEngine.getViewport(viewportId1))
-    .configure({ activeSegmentationId: segmentationId });
-
   // The right viewport shows the same volume, so it would draw the labelmap
   // at once. Keep it hidden there until the user converts it.
   const output = renderingEngine.getViewport(viewportId2);

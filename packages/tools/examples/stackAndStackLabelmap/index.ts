@@ -1,6 +1,5 @@
 import { displaySetRegistry, imageLoader } from '@cornerstonejs/core';
 import {
-  context,
   Enums as ToolEnums,
   segmentation,
   utilities,
@@ -37,9 +36,6 @@ async function run() {
     },
   ]);
   for (const viewport of [ct, pet]) {
-    context
-      .forViewport(viewport)
-      .configure({ activeSegmentationId: segmentationId });
     viewport.render();
   }
 }

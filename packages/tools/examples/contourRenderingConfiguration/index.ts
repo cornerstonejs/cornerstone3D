@@ -206,9 +206,6 @@ async function run() {
 
   const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
   await viewport.setDisplaySets({ displaySetId });
-  cornerstoneTools.context
-    .forViewport(viewport)
-    .configure({ activeSegmentationId: segmentationId });
   addDisplayControls(viewport);
   renderingEngine.render();
 }

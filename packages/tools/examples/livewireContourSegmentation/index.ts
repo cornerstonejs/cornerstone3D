@@ -411,7 +411,9 @@ async function run() {
   // Render the image
   volumeSagittalViewport.render();
 
-  // Add a segmentation that will contains the contour annotations
+  // Add a segmentation that will contain the contour annotations. Each
+  // viewport makes its only segmentation the active one, so livewire draws
+  // into it.
   segmentation.addSegmentations([
     {
       segmentationId,
@@ -422,11 +424,6 @@ async function run() {
   ]);
 
   updateActiveSegmentIndex(1);
-  for (const viewport of renderingEngine.getViewports()) {
-    cornerstoneTools.context
-      .forViewport(viewport)
-      .configure({ activeSegmentationId: segmentationId });
-  }
 }
 
 run();

@@ -1,4 +1,4 @@
-import { context, segmentation } from '@cornerstonejs/tools';
+import { segmentation } from '@cornerstonejs/tools';
 import {
   addSliderToToolbar,
   setTitleAndDescription,
@@ -16,9 +16,6 @@ async function run() {
     ['CT_AXIAL_STACK'],
     [{ segmentationId, offset: 0 }]
   );
-  context
-    .forViewport(viewport)
-    .configure({ activeSegmentationId: segmentationId });
   const mask = segmentation.get(segmentationId);
   for (const index of [1, 2]) {
     const segment = mask.segment(index);

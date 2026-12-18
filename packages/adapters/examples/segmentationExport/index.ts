@@ -298,12 +298,10 @@ async function run() {
     )
   );
 
+  // Each viewport makes its only segmentation the active one when the CT
+  // mounts, so the example does not select it.
+
   // Render the image
-  for (const viewport of renderingEngine.getViewports()) {
-    cornerstoneTools.context
-      .forViewport(viewport)
-      .configure({ activeSegmentationId: segmentationId });
-  }
   renderingEngine.renderViewports([viewportId1, viewportId2, viewportId3]);
 }
 

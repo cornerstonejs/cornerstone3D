@@ -226,11 +226,6 @@ async function run() {
       outlineDash: '10, 10',
     });
 
-  for (const viewport of renderingEngine.getViewports()) {
-    cornerstoneTools.context
-      .forViewport(viewport)
-      .configure({ activeSegmentationId: segmentationId });
-  }
   renderingEngine.render();
 }
 

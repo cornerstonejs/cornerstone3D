@@ -237,10 +237,6 @@ async function run() {
     },
   ]);
 
-  cornerstoneTools.context
-    .forViewport(renderingEngine.getViewport(viewportId1))
-    .configure({ activeSegmentationId: segmentationId });
-
   // The right viewport shows the same images, so it would draw the contour
   // at once. Keep it hidden there until the user converts it.
   const mask = segmentation.get(segmentationId);

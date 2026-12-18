@@ -336,13 +336,6 @@ async function run() {
     },
   ]);
 
-  // Store the segmentation representation that was just created
-
-  // Make the segmentation created as the active one
-  cornerstoneTools.context
-    .forViewport({ renderingEngineId, viewportId })
-    .configure({ activeSegmentationId: segmentationId });
-
   updateActiveSegmentIndex(1);
 }
 

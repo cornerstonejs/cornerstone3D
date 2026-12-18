@@ -1,9 +1,5 @@
 import { displaySetRegistry, Enums, volumeLoader } from '@cornerstonejs/core';
-import {
-  context,
-  Enums as ToolEnums,
-  segmentation,
-} from '@cornerstonejs/tools';
+import { Enums as ToolEnums, segmentation } from '@cornerstonejs/tools';
 import { preparePetCtMask } from '../../../../utils/demo/helpers/petCtMask';
 import { addToggleButtonToToolbar } from '../../../../utils/demo/helpers';
 
@@ -45,9 +41,6 @@ async function run() {
     },
   ]);
   for (const viewport of [ct, pet]) {
-    context
-      .forViewport(viewport)
-      .configure({ activeSegmentationId: segmentationId });
     viewport.render();
   }
 

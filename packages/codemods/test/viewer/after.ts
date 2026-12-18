@@ -33,8 +33,8 @@ export function viewer(viewport: PlanarViewport) {
           },
         },
       ]);
-      // Display is automatic. Select explicitly for editing.
-      view.configure({ activeSegmentationId: segmentationId });
+      // Display is automatic, and the pane makes its only segmentation the
+      // brush target. Select one explicitly only when several qualify.
       // A signed import must remain protected through Undo.
       return LengthTool.hydrate(viewport, points, {
         annotationUID: 'prior',

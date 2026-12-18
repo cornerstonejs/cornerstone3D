@@ -341,9 +341,6 @@ async function run() {
   });
   cornerstoneTools.utilities.stackContextPrefetch.enable(element);
 
-  cornerstoneTools.context
-    .forViewport(viewport)
-    .configure({ activeSegmentationId: segmentationId });
   segmentation.segmentIndex.setActiveSegmentIndex(segmentationId, 1);
 
   element.addEventListener(csCoreEvents.NEW_IMAGE, updateStackStatusLabel);

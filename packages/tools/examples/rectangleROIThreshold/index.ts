@@ -411,11 +411,6 @@ async function run() {
   );
 
   // Render the image
-  for (const viewport of renderingEngine.getViewports()) {
-    cornerstoneTools.context
-      .forViewport(viewport)
-      .configure({ activeSegmentationId: segmentationId });
-  }
   renderingEngine.renderViewports([viewportId1, viewportId2, viewportId3]);
 }
 

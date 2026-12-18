@@ -259,11 +259,6 @@ async function run() {
     },
   ]);
 
-  for (const viewport of renderingEngine.getViewports()) {
-    cornerstoneTools.context
-      .forViewport(viewport)
-      .configure({ activeSegmentationId: segmentationId });
-  }
   showProjection(false);
 
   triggerSegmentationDataModified(segmentationId);

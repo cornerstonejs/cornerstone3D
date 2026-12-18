@@ -9,7 +9,6 @@ import {
 import {
   addTool,
   BrushTool,
-  context,
   Enums as ToolsEnums,
   segmentation,
   ToolGroupManager,
@@ -129,9 +128,6 @@ async function run() {
           },
         },
       ]);
-      context
-        .forViewport(viewport)
-        .configure({ activeSegmentationId: segmentationId });
       addTool(BrushTool);
       tools.addTool(BrushTool.toolName);
       tools.setToolActive(BrushTool.toolName, {

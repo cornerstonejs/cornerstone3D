@@ -1242,8 +1242,9 @@ and the [tools API map](./3-api-map.md#display-measurement-and-segmentation-apis
   target when several arrive together. Obtain a new binding after replacing a viewport.
 - Register each segmentation once. Set a shared style or eye on
   `item.display` and a local override on `item.display.forViewport(viewport)`.
-  An eligible mask can display without being selected. Select the target
-  explicitly with `view.configure({ activeSegmentationId })`.
+  An eligible mask can display without being selected. When several
+  qualify, select the target explicitly with
+  `view.configure({ activeSegmentationId })`.
 - Replace annotation manager queries with `annotation.state` queries.
   Decide whether each 5.x lock was a user action or a read-only restriction.
 - Resolve `segmentation.getPreview(viewport)`. On a pending preview call

@@ -262,9 +262,6 @@ async function run() {
   ]);
 
   updateInputsForCurrentSegmentation();
-  cornerstoneTools.context
-    .forViewport(viewport)
-    .configure({ activeSegmentationId: segmentationId });
 }
 
 run();

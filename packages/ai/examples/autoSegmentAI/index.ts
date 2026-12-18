@@ -216,11 +216,11 @@ async function updateViewport() {
       },
     },
   ]);
+  // The viewport makes its only segmentation the active one, so the brush
+  // paints into it. With several, choose one with
+  // context.forViewport(viewport).configure({ activeSegmentationId }).
 
   activeViewport = viewport;
-  cornerstoneTools.context
-    .forViewport(viewport)
-    .configure({ activeSegmentationId: segmentationId });
 }
 
 async function createAndLoadData() {

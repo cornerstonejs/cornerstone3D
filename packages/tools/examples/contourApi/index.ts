@@ -1,7 +1,6 @@
 import type { PlanarViewport, Types } from '@cornerstonejs/core';
 import {
   addTool,
-  context,
   PlanarFreehandContourSegmentationTool,
   PanTool,
   StackScrollTool,
@@ -343,11 +342,6 @@ async function run() {
     },
   ]);
 
-  for (const viewport of renderingEngine.getViewports()) {
-    context
-      .forViewport(viewport)
-      .configure({ activeSegmentationId: segmentationId });
-  }
   segmentation.segmentIndex.setActiveSegmentIndex(segmentationId, 1);
 }
 

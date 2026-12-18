@@ -145,10 +145,6 @@ export async function mountExample(
     },
   ]);
 
-  for (const view of [left, right]) {
-    view.configure({ activeSegmentationId: lesion.segmentationId });
-  }
-
   const share = get<HTMLInputElement>('share');
   share.onchange = () =>
     batch(() => {

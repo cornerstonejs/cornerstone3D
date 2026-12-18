@@ -258,6 +258,10 @@ async function run() {
 
   await viewport.setDisplaySets({ displaySetId });
 
+  // Two segmentations qualify, so choose the one the default brush edits.
+  const view = cornerstoneTools.context.forViewport(viewport);
+  view.configure({ activeSegmentationId: labelmapSegmentationId });
+
   // Render the image
   viewport.render();
 }

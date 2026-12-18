@@ -262,10 +262,7 @@ async function run() {
     synchronizer.add({ renderingEngineId, viewportId: viewportIds[0] });
     synchronizer.add({ renderingEngineId, viewportId: viewportIds[1] });
   }
-  const [left, right] = stackViewports;
-  cornerstoneTools.context
-    .forViewport(left)
-    .configure({ activeSegmentationId: segmentationId });
+  const right = stackViewports[1];
   segmentation.get(segmentationId).display.forViewport(right).setVisible(false);
 }
 

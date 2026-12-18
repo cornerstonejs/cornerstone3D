@@ -270,10 +270,6 @@ async function run() {
     },
   ]);
 
-  cornerstoneTools.context
-    .forViewport(renderingEngine.getViewport(viewportId1))
-    .configure({ activeSegmentationId: segmentationId });
-
   // The 3D viewport cannot draw a contour, so it stays empty until the user
   // asks it for a surface.
 

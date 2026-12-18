@@ -1,4 +1,4 @@
-import { context, segmentation } from '@cornerstonejs/tools';
+import { segmentation } from '@cornerstonejs/tools';
 import {
   addButtonToToolbar,
   setTitleAndDescription,
@@ -21,9 +21,6 @@ async function run() {
   mask.segment(2).display.forViewport(left).setStyle({ color: '#ffff00' });
 
   for (const viewport of [left, right]) {
-    context
-      .forViewport(viewport)
-      .configure({ activeSegmentationId: segmentationId });
     const side = viewport === left ? 'Left' : 'Right';
     const reset: Array<() => void> = [];
     for (const index of [1, 2]) {

@@ -258,15 +258,12 @@ interpolation, and visibility.
 ## Labelmap Segmentations
 
 Register a labelmap once. In this example, `maskVolumeId` is an existing
-labelmap volume. Compatible panes can display the same data. Selecting a
-segmentation for editing is an explicit step.
+labelmap volume. Compatible panes can display the same data. A pane makes
+its only eligible segmentation the editing target. When several qualify,
+select one with `context.forViewport(viewport).configure({ activeSegmentationId })`.
 
 ```ts
-import {
-  context,
-  segmentation,
-  Enums as ToolEnums,
-} from '@cornerstonejs/tools';
+import { segmentation, Enums as ToolEnums } from '@cornerstonejs/tools';
 
 const segmentationId = 'liver';
 segmentation.addSegmentations([
@@ -282,9 +279,6 @@ segmentation.addSegmentations([
 const liver = segmentation.get(segmentationId);
 if (!liver) throw new Error('Could not register mask');
 liver.display.forViewport(viewport).setStyle({ fillAlpha: 0.3 }, 'Labelmap');
-context
-  .forViewport(viewport)
-  .configure({ activeSegmentationId: segmentationId });
 ```
 
 Tools chooses how to draw the mask for the current view. The brush maps

@@ -696,11 +696,6 @@ async function run() {
   addButtonToToolbar({ title: 'Undo', onClick: () => history.undo() });
   addButtonToToolbar({ title: 'Redo', onClick: () => history.redo() });
 
-  for (const viewport of renderingEngine.getViewports()) {
-    cornerstoneTools.context
-      .forViewport(viewport)
-      .configure({ activeSegmentationId: segmentationId });
-  }
   renderingEngine.render();
 }
 

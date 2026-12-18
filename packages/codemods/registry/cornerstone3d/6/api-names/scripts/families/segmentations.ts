@@ -525,7 +525,7 @@ export const rewriteSegmentation: Rewrite = (path, args, use) => {
         representation +
         ')',
       review:
-        'Register the data first. Other compatible panes can also draw this segmentation. Use scope to restrict it and select the active segmentation explicitly. Delete this call if it restates the type given to addSegmentations: it pins this pane and adds an override to saved layouts. Keep it for another type or a labelmap volume in 3D',
+        'Register the data first. Other compatible panes can also draw this segmentation. Use scope to restrict it, and select the active segmentation explicitly when several qualify. Delete this call if it restates the type given to addSegmentations: it pins this pane and adds an override to saved layouts. Keep it for another type or a labelmap volume in 3D',
     };
   }
   if (

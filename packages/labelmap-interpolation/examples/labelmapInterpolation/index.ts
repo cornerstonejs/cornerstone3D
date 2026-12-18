@@ -342,11 +342,6 @@ async function run() {
     title: 'Redo',
     onClick: () => utilities.HistoryMemo.DefaultHistoryMemo.redo(),
   });
-  for (const viewport of renderingEngine.getViewports()) {
-    cornerstoneTools.context
-      .forViewport(viewport)
-      .configure({ activeSegmentationId: segmentationId });
-  }
   renderingEngine.render();
 }
 

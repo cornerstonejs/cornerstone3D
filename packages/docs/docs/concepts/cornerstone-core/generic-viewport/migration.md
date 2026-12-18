@@ -360,20 +360,19 @@ targetViewport.render();
 
 In 5.x, applications attached representations to viewports explicitly.
 In 6.0, add the data once with `segmentation.addSegmentations`. Each
-eligible pane displays it according to scope. To change one pane, get
-the object's display for that viewport.
+eligible pane displays it according to scope. A pane makes its only
+eligible segmentation the brush target. When several qualify, choose one
+with `context.forViewport(viewport).configure({ activeSegmentationId })`.
+To change one pane, get the object's display for that viewport.
 
 ```ts
-import { context, segmentation } from '@cornerstonejs/tools';
+import { segmentation } from '@cornerstonejs/tools';
 
 const mask = segmentation.get(segmentationId);
 if (!mask) throw new Error('Unknown segmentation');
 const local = mask.display.forViewport(viewport);
 local.setRepresentation('Labelmap');
 local.setStyle({ fillAlpha: 0.3 }, 'Labelmap');
-context
-  .forViewport(viewport)
-  .configure({ activeSegmentationId: segmentationId });
 ```
 
 Remove any `useSliceRendering` setting. Cornerstone chooses the overlay

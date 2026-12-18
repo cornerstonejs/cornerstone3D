@@ -244,9 +244,6 @@ async function run() {
       },
     },
   ]);
-  cornerstoneTools.context
-    .forViewport(viewport)
-    .configure({ activeSegmentationId: segmentationId });
 }
 
 run();

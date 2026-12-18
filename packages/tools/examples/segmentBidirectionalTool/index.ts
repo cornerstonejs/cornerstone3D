@@ -336,11 +336,6 @@ async function run() {
   segmentation.segmentIndex.setActiveSegmentIndex(segmentationId, 1);
 
   // Render the image
-  for (const viewport of renderingEngine.getViewports()) {
-    cornerstoneTools.context
-      .forViewport(viewport)
-      .configure({ activeSegmentationId: segmentationId });
-  }
   renderingEngine.renderViewports([viewportId1]);
 }
 

@@ -89,7 +89,7 @@ export async function showSpheres(
   engine: RenderingEngine,
   row: HTMLElement,
   viewportId: string,
-  { displaySetId, segmentationId }: ReturnType<typeof createIntensityStudy>
+  { displaySetId }: ReturnType<typeof createIntensityStudy>
 ) {
   const { element, caption } = makePane(row);
   engine.enableElement({
@@ -107,7 +107,6 @@ export async function showSpheres(
   });
   await viewport.setImageIdIndex(12);
   const view = context.forViewport(viewport);
-  view.configure({ activeSegmentationId: segmentationId });
   viewport.render();
   return { viewport, view, caption };
 }

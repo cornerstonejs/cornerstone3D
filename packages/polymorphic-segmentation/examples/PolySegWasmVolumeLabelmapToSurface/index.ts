@@ -320,12 +320,6 @@ async function run() {
     },
   ]);
 
-  for (const viewportId of [viewportId1, viewportId2]) {
-    cornerstoneTools.context
-      .forViewport(renderingEngine.getViewport(viewportId))
-      .configure({ activeSegmentationId: segmentationId });
-  }
-
   // The 3D viewport draws a labelmap only when asked, so it stays empty
   // until the user asks it for a surface.
 

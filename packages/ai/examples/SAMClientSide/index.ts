@@ -301,9 +301,6 @@ async function updateViewport() {
 
   activeViewport = viewport;
   await ai.initModel();
-  cornerstoneTools.context
-    .forViewport(viewport)
-    .configure({ activeSegmentationId: segmentationId });
   ai.initViewport(viewport);
 
   viewport.element.addEventListener(Events.KEY_DOWN, (evt) => {

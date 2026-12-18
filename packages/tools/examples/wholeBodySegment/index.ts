@@ -342,11 +342,6 @@ async function run() {
 
   // Tools and synchronizers can be set up in any order.
   await setUpToolGroups();
-  for (const viewport of renderingEngine.getViewports()) {
-    cornerstoneTools.context
-      .forViewport(viewport)
-      .configure({ activeSegmentationId: segmentationId });
-  }
 }
 
 run();

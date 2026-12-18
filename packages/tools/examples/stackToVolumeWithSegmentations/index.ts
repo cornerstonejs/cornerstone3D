@@ -11,7 +11,6 @@ import {
   BrushTool,
   ToolGroupManager,
   Enums as ToolsEnums,
-  context,
   segmentation,
   utilities as toolUtilities,
 } from '@cornerstonejs/tools';
@@ -80,9 +79,6 @@ async function run() {
       },
     },
   ]);
-  context
-    .forViewport(viewport)
-    .configure({ activeSegmentationId: segmentationId });
 
   const { ACQUISITION, AXIAL, SAGITTAL, CORONAL } = Enums.OrientationAxis;
   addDropdownToToolbar({
