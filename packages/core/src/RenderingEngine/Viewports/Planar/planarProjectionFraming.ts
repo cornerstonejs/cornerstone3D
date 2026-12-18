@@ -297,16 +297,53 @@ function withScaleMode(
 }
 
 /**
+ * A framing that was read gives its zoom as the vertical value of its
+ * `scale`. A patch whose zoom differs from the vertical value of its own
+ * `scale` is a copy whose zoom the caller changed: the zoom is the new
+ * vertical scale against the fit, the `scale` gives only the ratio of the two
+ * axes, so the copy keeps its stretch, and the `fitScale`, which would give
+ * the old size back, is left out. Any other patch is returned as it is.
+ */
+function withZoomChangedInCopy(
+  framing: Partial<PlanarViewFraming>
+): Partial<PlanarViewFraming> {
+  const { zoom, scale } = framing;
+  const scaleY = Array.isArray(scale) ? scale[1] : scale;
+
+  if (
+    typeof zoom !== 'number' ||
+    !Number.isFinite(zoom) ||
+    scale === undefined ||
+    zoom === scaleY
+  ) {
+    return framing;
+  }
+
+  const [scaleX, normalizedScaleY] = normalizePlanarScale(scale);
+  const copy: Partial<PlanarViewFraming> = {
+    ...framing,
+    scale: [(zoom * scaleX) / normalizedScaleY, zoom],
+  };
+
+  delete copy.fitScale;
+
+  return copy;
+}
+
+/**
  * Converts a Planar view-framing patch back into normalized semantic
  * PlanarViewState.
  *
  * A zoom in the patch is the new vertical scale against the fit and keeps
  * the ratio of the two axes, so a stretched view stays stretched. A scale in
- * the patch is taken as it is, and wins over a zoom. A `fitScale` wins over
- * both: it is the scale of the view state in the scale mode of the patch,
- * so a framing that was read gives the same fit on a canvas of another size.
- * A `scaleMode` in the patch is the scale mode of the view state; without
- * one, a patch that sets the scale gives `fit`.
+ * the patch is taken as it is, and a `fitScale` in place of both: it is the
+ * scale of the view state in the scale mode of the patch, so a framing that
+ * was read gives the same fit on a canvas of another size. A patch whose
+ * zoom differs from the vertical value of its scale is a copy of a framing
+ * with a changed zoom: the zoom wins, and the scale gives only the ratio of
+ * the two axes (see `withZoomChangedInCopy`). A `scaleMode` in the patch is
+ * the scale mode of the view state; without one, a patch that sets the scale
+ * gives `fit`.
  *
  * A rotation and flips in one patch flip the view first and turn it after,
  * as the view setter of 5.x did. A patch that changes a flip and has
@@ -344,9 +381,10 @@ function withScaleMode(
  */
 export function withPlanarProjectionFraming(
   snapshot: PlanarProjectionSnapshot,
-  framing: Partial<PlanarViewFraming>,
+  patch: Partial<PlanarViewFraming>,
   options: ProjectionWriteOptions = {}
 ): PlanarViewState {
+  const framing = withZoomChangedInCopy(patch);
   const {
     pan,
     worldPan,

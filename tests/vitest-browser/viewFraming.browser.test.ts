@@ -244,6 +244,15 @@ async function addImagePane(
   return pane;
 }
 
+/** A display area that shows its image area at another zoom on a wide pane. */
+const AREA = {
+  imageArea: [0.6, 0.3] as Types.Point2,
+  imageCanvasPoint: {
+    imagePoint: [0.25, 0.75] as Types.Point2,
+    canvasPoint: [0.5, 0.5] as Types.Point2,
+  },
+};
+
 /** The world point at the centre of the canvas of a pane. */
 function centreOf(pane: PlanarViewport): Types.Point3 {
   const { clientWidth, clientHeight } = pane.element;
@@ -292,16 +301,18 @@ describe('A framing of a 256 by 256 image at 1 mm', () => {
     expect(metrics).not.toHaveProperty('rawPan');
   });
 
-  test('restores a whole framing, and a spread keeps its zoom and pan where a patch of one key changes them', async () => {
+  test('restores a whole framing, applies a zoom changed in a spread, and keeps the pan of a spread where a patch of one key changes it', async () => {
     const viewport = await mountImage();
 
     viewport.setViewFraming({ zoom: 2, pan: [40, -20] });
 
     const frame = viewport.getViewFraming();
 
-    // A whole framing has fitScale and scale, which win over zoom.
+    // The zoom of a read is the vertical value of its scale, so a spread
+    // whose zoom differs had its zoom changed, and the zoom wins.
     viewport.setViewFraming({ ...frame, zoom: 3 });
-    expect(viewport.getViewFraming().zoom).toBeCloseTo(2, 6);
+    expect(viewport.getViewFraming().zoom).toBeCloseTo(3, 6);
+    expectCloseTo(viewport.getViewFraming().pan, [40, -20], 1e-4);
 
     viewport.setViewFraming({ zoom: 3 });
     expect(viewport.getViewFraming().zoom).toBeCloseTo(3, 6);
@@ -336,6 +347,101 @@ describe('A framing of a 256 by 256 image at 1 mm', () => {
     });
     expect(viewport.getViewFraming().zoom).toBeCloseTo(1, 6);
     expectCloseTo(fitScale, scale, 1e-6);
+  });
+
+  test('applies a zoom changed in a copy with the stretch, the scale mode, the display area, the rotation, the flips and the centre of the copy, on a pane of the same size and of another', async () => {
+    const source = await mountImage();
+    const other = await addImagePane(800, 400);
+    const views: (() => void)[] = [
+      () => source.setViewFraming({ scale: [4, 2], pan: [40, -20] }),
+      () =>
+        source.setViewState({
+          scale: [4, 2],
+          scaleMode: 'fitAspect',
+          rotation: 90,
+          flipVertical: true,
+        }),
+      () => {
+        source.setViewState({ displayArea: AREA });
+        source.setViewState({ scale: [2, 1] });
+      },
+    ];
+
+    for (const setView of views) {
+      source.resetViewState();
+      setView();
+
+      const frame = source.getViewFraming();
+      const centre = centreOf(source);
+
+      for (const pane of [source, other]) {
+        pane.resetViewState();
+        pane.setViewFraming({ ...frame, zoom: 3 });
+
+        const framing = pane.getViewFraming();
+
+        expect(framing.zoom).toBeCloseTo(3, 9);
+        expect(framing.scale[0] / framing.scale[1]).toBeCloseTo(
+          frame.scale[0] / frame.scale[1],
+          9
+        );
+        expect(framing.scaleMode).toBe(frame.scaleMode);
+        expect(framing.displayArea).toEqual(frame.displayArea);
+        expect(framing.rotation).toBe(frame.rotation);
+        expect(framing.flipHorizontal).toBe(frame.flipHorizontal);
+        expect(framing.flipVertical).toBe(frame.flipVertical);
+        expectCloseTo(centreOf(pane), centre, 1e-6);
+      }
+    }
+  });
+
+  test('restores an unchanged read as before, also through JSON and on a pane of another aspect ratio, where the same fit has another zoom', async () => {
+    const source = await mountImage();
+    const other = await addImagePane(800, 400);
+
+    source.setViewState({ scale: [4, 2], scaleMode: 'fitAspect' });
+
+    const stretched = source.getViewFraming();
+    const stretchedState = source.getViewState();
+
+    source.resetViewState();
+    source.setViewFraming(JSON.parse(JSON.stringify(stretched)));
+    expect(source.getViewState()).toEqual(stretchedState);
+
+    // The fit of the stretched slice is another one on a wide pane: the
+    // same scale against it is zoom 2 there, where the source shows zoom 1.
+    other.setViewFraming(JSON.parse(JSON.stringify(stretched)));
+    expect(stretched.zoom).toBeCloseTo(1, 9);
+    expect(other.getViewFraming().zoom).toBeCloseTo(2, 9);
+    expect(other.getViewState()).toMatchObject({
+      scale: [4, 2],
+      scaleMode: 'fitAspect',
+    });
+
+    source.resetViewState();
+    source.setViewState({ displayArea: AREA });
+
+    const area = source.getViewFraming();
+
+    other.resetViewState();
+    other.setViewFraming(area);
+    expect(area.zoom).toBeCloseTo(1 / 0.6, 9);
+    expect(other.getViewFraming().zoom).toBeCloseTo(1 / 0.3, 9);
+    expect(other.getViewState().displayArea).toEqual(AREA);
+  });
+
+  test('takes the zoom of a patch whose zoom and scale disagree, and its scale only for the ratio of the two axes', async () => {
+    const viewport = await mountImage();
+
+    viewport.setViewFraming({ zoom: 2, scale: [1.5, 3] });
+    expectCloseTo(viewport.getViewFraming().scale, [1, 2], 1e-9);
+
+    viewport.setViewFraming({ scale: [4, 2] });
+
+    const frame = viewport.getViewFraming();
+
+    viewport.setViewFraming({ ...frame, scale: [3, 3] });
+    expectCloseTo(viewport.getViewFraming().scale, [2, 2], 1e-9);
   });
 
   test('restores a stretched view, a display area and a zoom about a canvas point', async () => {

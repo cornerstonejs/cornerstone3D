@@ -305,7 +305,7 @@ describe('A zoom of the planar projection on a stretched view -- ', () => {
       expect(panned.pan[1]).toBeCloseTo(-5, 4);
     }, 15000);
 
-    it(`takes a scale of a patch as it is, and setZoom of the class still gives both axes the zoom, ${where}`, async function () {
+    it(`takes the zoom of a patch over a scale that disagrees, with the ratio of the scale, a scale alone as it is, and setZoom of the class still gives both axes the zoom, ${where}`, async function () {
       await show(next, series, 2, options);
       next.setViewState({ scale: [1.5, 1] });
 
@@ -313,7 +313,7 @@ describe('A zoom of the planar projection on a stretched view -- ', () => {
         viewportProjection.withFraming(next, { zoom: 4, scale: [2, 2] })
       );
 
-      expect(scaleOf(next)).toEqual([2, 2]);
+      expect(scaleOf(next)).toEqual([4, 4]);
 
       next.setViewState({ scale: [1.5, 1] });
       next.setViewState(viewportProjection.withFraming(next, { scale: 3 }));

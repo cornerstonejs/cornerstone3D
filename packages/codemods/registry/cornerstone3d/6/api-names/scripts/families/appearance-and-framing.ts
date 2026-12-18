@@ -1642,93 +1642,13 @@ function keepPanAfterSpread(run: Run): void {
   }
 }
 
-/** The review text of a zoom after a spread that the step cannot keep. */
-const ZOOM_AFTER_SPREAD_REVIEW =
-  'a framing that getViewFraming gives has fitScale and scale, which setViewFraming takes in place of zoom: pass { zoom } alone, or leave fitScale and scale out of the spread';
-
-/** Whether an object literal gives a key a value other than `undefined`. */
-function setsKey(object: Node, key: string): boolean {
-  const found = entryOf(object, key);
-
-  return Boolean(
-    found &&
-      (found.entry.kind() !== 'pair' ||
-        found.entry.field('value')?.text() !== 'undefined')
-  );
-}
-
-/**
- * Whether a spread spreads the rest of a destructured framing that left out
- * `fitScale` and `scale`: `const { fitScale, scale, ...rest } = framing`.
- */
-function spreadsRestWithoutScale(spread: Node): boolean {
-  const argument = spread.children().find((child) => child.isNamed());
-  const declaration =
-    argument?.kind() === 'identifier' ? declarationNodeOf(argument) : undefined;
-  const rest = declaration?.parent();
-  const pattern = rest?.parent();
-
-  return Boolean(
-    rest?.kind() === 'rest_pattern' &&
-      pattern?.kind() === 'object_pattern' &&
-      ['fitScale', 'scale'].every((key) =>
-        pattern
-          .children()
-          .some(
-            (entry) =>
-              staticKeyName(
-                entry.kind() === 'pair_pattern' ? entry.field('key') : entry
-              ) === key
-          )
-      )
-  );
-}
-
-/**
- * Reports a framing patch that spreads another framing and sets `zoom` after
- * it: `viewport.setViewFraming({ ...framing, zoom })`. A framing that
- * `getViewFraming` gives has `fitScale` and `scale`, which a patch takes in
- * place of `zoom`, so the zoom of the patch would do nothing. A `scale` set
- * to `undefined` still counts as given, so no rewrite keeps the zoom. A patch
- * that gives `fitScale` or `scale` a value, whose `zoom` comes before its
- * last spread, or whose last spread is the rest of a framing without
- * `fitScale` and `scale`, is not reported.
- */
-function reportZoomAfterSpread(run: Run): void {
-  for (const place of FRAMING_PATCH_PLACES) {
-    for (const { object } of placeObjects(run, place)) {
-      const zoom = entryOf(object, 'zoom');
-      const spreads = object
-        .children()
-        .filter((child) => child.kind() === 'spread_element');
-      const lastSpread = spreads[spreads.length - 1];
-      const zoomStart = zoom?.entry.range().start.index;
-
-      if (
-        !zoom ||
-        !lastSpread ||
-        setsKey(object, 'fitScale') ||
-        setsKey(object, 'scale') ||
-        zoomStart < lastSpread.range().start.index ||
-        spreadsRestWithoutScale(lastSpread) ||
-        run.handled.has(zoomStart)
-      ) {
-        continue;
-      }
-
-      run.handled.add(zoomStart);
-      report(run, 'review', `zoom: ${ZOOM_AFTER_SPREAD_REVIEW}`, zoom.entry);
-    }
-  }
-}
-
 /**
  * The rewrites of the framing that no table entry says: the module of the
  * framing of the tools, the `presentation` of a projection snapshot and its
  * pan, the display area calls of a viewport and the pan of a patch that
  * spreads a framing. The names of the framing imported from a subpath of the
- * core, each projection adapter of the application and a zoom after a spread
- * are reported.
+ * core and each projection adapter of the application are reported. A zoom
+ * after a spread is left as it is: `setViewFraming` applies it.
  */
 /**
  * Some 5.x examples pass a viewport through a local function or let
@@ -1846,7 +1766,6 @@ function rewriteFraming(run: Run): void {
   reportProjectionAdapters(run);
   rewriteDisplayArea(run);
   keepPanAfterSpread(run);
-  reportZoomAfterSpread(run);
 }
 
 /**

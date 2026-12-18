@@ -416,7 +416,9 @@ export interface PlanarViewFraming extends ViewFraming {
    * The scale of the view state: against the display area when there is
    * one, against the fit of the stretched slice for `scaleMode: 'fitAspect'`,
    * and against the plain fit otherwise. A patch with it takes it in place of
-   * `scale` and `zoom`.
+   * `scale` and `zoom`, unless the `zoom` of the patch differs from the
+   * vertical value of its `scale`: that zoom was changed in a copy of a
+   * framing, so the zoom gives the size and the `fitScale` is not used.
    */
   fitScale?: Point2;
 }

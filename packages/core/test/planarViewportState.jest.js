@@ -752,8 +752,17 @@ describe('PlanarViewport view state', () => {
       });
     });
 
-    it('takes the fitScale of a framing patch over its scale and zoom', () => {
+    it('takes the fitScale of a framing patch over its scale and zoom when the zoom is the vertical scale, as in a read, and a zoom that differs over both', () => {
       const viewport = createZoomedViewport();
+
+      viewport.setViewFraming({
+        displayArea: AREA,
+        fitScale: [3, 3],
+        scale: [7, 7],
+        zoom: 7,
+      });
+
+      expect(viewport.getViewState().scale).toEqual([3, 3]);
 
       viewport.setViewFraming({
         displayArea: AREA,
@@ -762,7 +771,11 @@ describe('PlanarViewport view state', () => {
         zoom: 5,
       });
 
-      expect(viewport.getViewState().scale).toEqual([3, 3]);
+      const framing = viewport.getViewFraming();
+
+      expect(framing.displayArea).toEqual(AREA);
+      expect(framing.zoom).toBeCloseTo(5, 9);
+      expect(framing.scale[0]).toBeCloseTo(5, 9);
     });
   });
 

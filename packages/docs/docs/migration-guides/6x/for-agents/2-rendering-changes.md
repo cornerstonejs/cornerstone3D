@@ -1371,7 +1371,9 @@ into a colormap whose type has an `opacity`, and each read of
   against the fit of the stretched picture for `scaleMode: 'fitAspect'`, and
   against the fit otherwise. `zoom`, `scale` and `pan` stay those of the
   picture against the fit, as tools read them. A `fitScale` in a patch wins
-  over `scale` and `zoom`. So `viewport.setViewFraming(viewport.getViewFraming())`
+  over `scale` and `zoom`, except next to a zoom that was changed in a copy
+  of a framing (see "A whole framing restores a view" below). So
+  `viewport.setViewFraming(viewport.getViewFraming())`
   changes no pixel, in every scale mode and with a stretch, also after a
   resize, and the framing of one viewport gives another viewport of another
   size the same fit: a display area that fits the width fits the width there.
@@ -1483,28 +1485,39 @@ into a colormap whose type has an `opacity`, and each read of
   const { canvasPan } = viewportProjection.get(viewport).metrics;
   ```
 
-- **A whole framing restores a view; a patch of one key edits it.** A
-  planar framing read without a selector has `zoom`, `scale` and `fitScale`,
-  and both `pan` and `worldPan`, so that it restores a stretched view, a
-  display area and a view of another size exactly. In a patch `fitScale`
-  wins over `scale`, which wins over `zoom`, and `worldPan` wins over `pan`.
-  So `setViewFraming({ ...framing, zoom: 3 })` keeps the zoom of `framing`,
-  and `setViewFraming({ ...framing, pan: [0, 0] })` keeps its pan. The 5.x
-  presentation had neither `scale` nor `worldPan`, so the same spread
-  changed the zoom there. Pass the key alone, or leave out the keys that
-  win. A key given as `undefined` counts for `scale`, which is then
-  `[1, 1]`, but not for `fitScale` or `worldPan`. The codemod rewrites a pan
-  after a spread to `worldPan: undefined, pan` and reports a zoom after a
-  spread.
+- **A whole framing restores a view; a zoom changed in a copy of it is
+  applied.** A planar framing read without a selector has `zoom`, `scale`
+  and `fitScale`, and both `pan` and `worldPan`, so that it restores a
+  stretched view, a display area and a view of another size exactly. In a
+  patch `fitScale` wins over `scale`, which wins over `zoom`, and `worldPan`
+  wins over `pan`. A read always gives its `zoom` as the vertical value of
+  its `scale`, so a patch whose `zoom` differs from the vertical value of
+  its own `scale` is a copy with a changed zoom: the zoom gives the size,
+  the `scale` gives only the stretch (the ratio of its two values) and the
+  `fitScale` is not used. So `setViewFraming({ ...framing, zoom: 3 })` shows
+  zoom 3 and keeps the stretch, the scale mode, the display area, the
+  rotation and the flips, as the same spread did in 5.x and as the other
+  families do. The zoom is taken against the fit of the viewport it is
+  written to: on a viewport of another aspect ratio, a stretched fit or a
+  display area with a changed zoom shows that zoom, not the restored picture
+  times the change. Before this change the zoom of such a copy did nothing
+  on a planar viewport.
+
+  A pan changed in a copy is still not used:
+  `setViewFraming({ ...framing, pan: [0, 0] })` keeps the pan of `framing`,
+  because its `worldPan` wins and nothing in the object tells a changed pan
+  from a read. Pass the pan alone, or leave `worldPan` out. A key given as
+  `undefined` counts for `scale`, which is then `[1, 1]`, so a zoom next to
+  `scale: undefined` is not applied; it does not count for `fitScale` or
+  `worldPan`. The codemod rewrites a pan after a spread to
+  `worldPan: undefined, pan` and leaves a zoom after a spread as it is.
 
   ```ts
-  // Before: stays at the zoom of framing
+  // The zoom of a copy is applied
   viewport.setViewFraming({ ...framing, zoom: 3 });
 
-  // After
-  viewport.setViewFraming({ zoom: 3 });
-  const { fitScale, scale, ...rest } = framing;
-  viewport.setViewFraming({ ...rest, zoom: 3 });
+  // A pan needs the worldPan of the copy left out
+  viewport.setViewFraming({ pan: [0, 0] });
   viewport.setViewFraming({ ...framing, worldPan: undefined, pan: [0, 0] });
   ```
 
