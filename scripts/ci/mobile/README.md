@@ -59,19 +59,20 @@ Select an installed Xcode simulator runtime with `CS3D_IOS_VERSION`
 local macOS host driver. Verify its renderer before accepting results.
 
 [Physical mobile rendering](../../../.github/workflows/mobile-devices.yml)
-is off by default. Before enabling it, verify Automate access and capacity,
-and restrict the `mobile-devices` environment to the default branch with
-reviewers. Put `BROWSERSTACK_USERNAME` and `BROWSERSTACK_ACCESS_KEY`
-in that environment only. Verify the [Local binary](https://www.browserstack.com/docs/local-testing/binary-params)
+runs only when a maintainer requests it. Its device job uses the
+`mobile-smoke-pilot` environment, which holds `BROWSERSTACK_USERNAME` and
+`BROWSERSTACK_ACCESS_KEY`. Keep them in that environment only. Requests run
+on the default branch, so the environment's deployment branches must include
+it. With required reviewers on the environment, each device job waits for
+approval. Verify the [Local binary](https://www.browserstack.com/docs/local-testing/binary-params)
 checksum against the approved binary before changing its pinned digest.
 The tunnel permits only the HTTP test server on `bs-local.com:39625`.
 Keep `--force-local` off because it overrides the `--only` restriction.
-Set `MOBILE_DEVICE_CHECKS=true` after those checks.
 
 ## Request a device run
 
-Once the workflow and its scripts are on the [default branch](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#issue_comment)
-and enabled, a user with repository write access can post one command
+Once the workflow and its scripts are on the [default branch](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#issue_comment),
+a user with repository write access can post one command
 as a new comment on the PR’s **Conversation** tab. Put it alone in the
 comment. Edits and inline review comments do not start runs.
 
@@ -79,7 +80,6 @@ comment. Edits and inline review comments do not start runs.
   Galaxy S24 with automatic rendering.
 - `/run mobile all` runs the same checks plus explicit 2D, 3D and Canvas
   rendering on those phones and on iPad Pro, Galaxy M32 and Pixel 6.
-  This is also the weekly suite.
 
 Both comments request the latest PR head when the revision job reads it.
 A push between the comment and that lookup can therefore change which
@@ -88,10 +88,10 @@ on the default branch with the PR number and full SHA. The manual phone
 run refuses a SHA that no longer matches the PR head.
 
 Open **Actions → Physical mobile rendering** and find the PR number.
-Check the pinned commit in the job name before approving the device job.
-The job verifies the commenter's access and the open PR head again after
-approval. If the head changed, review the new commit and post a new
-command.
+If the device job waits for approval, check the pinned commit in its name
+first. The job verifies the commenter's access and the open PR head again
+before it uses the devices. If the head changed, review the new commit and
+post a new command.
 
 The PR builds in a separate job without device credentials. No job of the
 workflow can use the Actions cache (`cache-mode: none`), so the PR's code

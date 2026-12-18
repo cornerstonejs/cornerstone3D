@@ -1,8 +1,10 @@
-# Opt-in and advisory. Run this from the default branch after reviewing a
-# specific PR revision. Restrict the mobile-devices environment to that branch.
+# On demand and advisory. A maintainer starts it for a reviewed PR revision
+# with a PR comment or from the Actions tab. Both run on the default branch,
+# so the mobile-smoke-pilot environment, which holds the BrowserStack
+# secrets, must allow that branch.
 name: Physical mobile rendering
 run-name: >-
-  Physical mobile rendering · ${{ github.event_name == 'schedule' && 'weekly' || format('PR #{0}', github.event.issue.number || inputs.pr) }} · ${{ github.actor }}
+  Physical mobile rendering · PR #${{ github.event.issue.number || inputs.pr }} · ${{ github.actor }}
 on:
   issue_comment:
     types: [created]
@@ -16,18 +18,15 @@ on:
         description: Full reviewed head SHA
         required: true
         type: string
-  schedule:
-    - cron: '35 4 * * 1'
 permissions:
   contents: read
-# The build job runs a pull request's code. Dispatch and schedule runs could
+# The build job runs a pull request's code. Comment and dispatch runs could
 # write the default branch's cache, which the release workflow restores.
 # No job here uses the cache, so none gets access to it.
 cache-mode: none
 jobs:
   revision:
     if: >-
-      vars.MOBILE_DEVICE_CHECKS == 'true' &&
       github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
       (github.event_name != 'issue_comment' ||
         (github.event.issue.pull_request && github.event.issue.state == 'open' &&
@@ -85,7 +84,7 @@ jobs:
     needs: [revision, build]
     runs-on: ubuntu-24.04
     timeout-minutes: 45
-    environment: mobile-devices
+    environment: mobile-smoke-pilot
     permissions:
       contents: read
       pull-requests: read
@@ -116,8 +115,7 @@ jobs:
           curl -fsSL --proto '=https' --max-time 45 https://www.browserstack.com/browserstack-local/BrowserStackLocal-linux-x64.zip -o local.zip
           echo 'fc90913e38071de41a139abc7843817912ec866ce51972f552b3effa8aeb4ac7  local.zip' | sha256sum -c -
           unzip -q local.zip BrowserStackLocal
-      - name: Recheck PR head and permissions after approval
-        if: github.event_name != 'schedule'
+      - name: Recheck PR head and permissions
         env:
           GH_TOKEN: ${{ github.token }}
           PINNED_SHA: ${{ needs.revision.outputs.sha }}

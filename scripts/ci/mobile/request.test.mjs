@@ -131,9 +131,9 @@ test('manual runs require a matching full reviewed SHA and a numeric PR', () => 
   );
 });
 
-test('weekly runs use the default branch commit and the extended suite', () => {
-  assert.deepEqual(resolveRequest({ name: 'schedule', sha }, assert.fail), {
-    sha,
-    suite: 'extended',
-  });
+test('a schedule is not a device request', () => {
+  assert.throws(
+    () => resolveRequest({ name: 'schedule', sha }, assert.fail),
+    /Unexpected mobile workflow event/
+  );
 });

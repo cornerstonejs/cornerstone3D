@@ -16,11 +16,7 @@ function checkedSha(sha) {
   return sha;
 }
 
-export function resolveRequest({ name, event, sha, attempt, pinned }, read) {
-  if (name === 'schedule') {
-    return { sha: checkedSha(sha), suite: 'extended' };
-  }
-
+export function resolveRequest({ name, event, attempt, pinned }, read) {
   let pr;
   let suite;
   if (name === 'issue_comment') {
@@ -81,7 +77,6 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     {
       name: env.GITHUB_EVENT_NAME,
       event: JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, 'utf8')),
-      sha: env.GITHUB_SHA,
       attempt: env.GITHUB_RUN_ATTEMPT,
       pinned: confirm ? checkedSha(env.PINNED_SHA) : undefined,
     },
