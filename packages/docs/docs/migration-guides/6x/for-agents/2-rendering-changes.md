@@ -2717,6 +2717,21 @@ viewport.addDisplaySet('labelmap', { role: 'overlay' });
   boundaries). Each contour of the result of
   `clipAndCacheSurfacesForViewport` has the `sliceIndex` of its slice. The
   points of a contour are the same, in another order.
+- **A slice whose cut does not form regions shows its lines.** The Contour
+  representation of a surface, a labelmap or a contour set on another plane
+  builds the closed loops of the cut of each slice into regions with their
+  holes. Where that throws for a segment on a slice (loops that cross or
+  touch in a way a region does not allow, as on a few slices of a large
+  smoothed surface of a body), that segment shows the lines of its cut on
+  that slice: each closed loop is a closed contour of its own and each open
+  line stays open, drawn as an outline without a fill, so nothing is filled
+  across a loop that would have been a hole. The other segments of the slice
+  keep their regions. One warning on the logger
+  `cs3d.tools.tools.displayTools.Contour.contourCuts` names the
+  segmentation, the segment, the slice and the reason, once for the
+  segmentation and the plane. Before, such a slice drew nothing, a scroll
+  onto it threw in the listeners of the view, and a first show on it warned
+  that the cut failed.
 - **A Surface representation shows as its cut.** On a planar viewport the
   surface of each segment is a prop of the renderer of the viewport. It
   draws the lines where the surface crosses the plane on display, 2 px
@@ -4521,7 +4536,9 @@ viewport.getDisplaySetAppearance();
     fails or gives no surface) gets no cut and one warning on the logger
     `cs3d.tools.tools.displayTools.Contour.contourCuts` that names the
     segmentation, the segment and the reason, once for each version of the
-    contours.
+    contours. A segment whose cut on a slice does not form regions shows the
+    lines of its cut there
+    ([Surfaces in a planar viewport](#surfaces-in-a-planar-viewport)).
   - `Events.SEGMENTATION_CONTOUR_CUTS_COMPLETED` (new) fires on the
     `eventTarget` when the cuts of a segmentation on a viewport are all drawn
     for its plane: every segment that needs a cut is cut or has failed, and

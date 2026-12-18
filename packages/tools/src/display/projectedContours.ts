@@ -5,6 +5,19 @@ import type { Annotation } from '../types/AnnotationTypes';
 // be shared by several panes, each of which releases its own reference.
 const projections = new WeakMap<Types.IViewport, Map<string, Annotation[]>>();
 
+// The lines of a cut that do not form regions draw without a fill.
+const outlines = new WeakSet<Annotation>();
+
+/** Draws a contour of a cut as its line only, without a fill. */
+export function drawAsOutline(annotation: Annotation) {
+  outlines.add(annotation);
+}
+
+/** Whether a contour of a cut draws as its line only, without a fill. */
+export function drawsAsOutline(annotation: Annotation): boolean {
+  return outlines.has(annotation);
+}
+
 export function setProjectedContours(
   viewport: Types.IViewport,
   segmentationId: string,

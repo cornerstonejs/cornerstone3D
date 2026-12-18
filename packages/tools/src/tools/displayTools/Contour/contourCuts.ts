@@ -18,7 +18,10 @@ import {
 } from '../../../config';
 import { getAnnotation } from '../../../stateManagement/annotation/annotationState';
 import { getSegmentation } from '../../../stateManagement/segmentation/getSegmentation';
-import { setProjectedContours } from '../../../display/projectedContours';
+import {
+  drawAsOutline,
+  setProjectedContours,
+} from '../../../display/projectedContours';
 import { matchAnnotation, scopeContext } from '../../../display/scope';
 import { annotationEntry } from '../../../stateManagement/records';
 import { eyesOpen } from '../../../display/settings';
@@ -514,7 +517,7 @@ function showSliceOfViewport(planeCut: PlaneCut, viewport: Types.IViewport) {
   if (!shownSlice) {
     shownSlice = {
       annotations: sliceAnnotations(
-        planeCut.segmentationId,
+        planeCut,
         planeCut.slices.get(sliceIndex),
         viewport
       ),
@@ -558,18 +561,176 @@ function hideSliceOfViewport(
   }
 }
 
+/**
+ * The contour annotations of the cut of one slice: the regions of each
+ * segment, with their holes. A segment whose contours do not form regions
+ * (building them throws) shows the lines of its cut instead
+ * (`cutLinesOfSegment`), and the other segments of the slice keep their
+ * regions; it is reported once for the plane. Nothing of it throws, so a
+ * scroll draws every slice.
+ */
 function sliceAnnotations(
-  segmentationId: string,
+  planeCut: PlaneCut,
   contours: Map<number, SurfaceClipResult[]> | undefined,
   viewport: Types.IViewport
 ): Annotation[] {
   if (!contours?.size) return [];
-  const cuts = getPolySeg().createContourAnnotations(contours, {
-    viewport,
-    segmentationId,
-  });
+  const polySeg = getPolySeg();
+  const options = { viewport, segmentationId: planeCut.segmentationId };
+  let cuts: Annotation[];
+  try {
+    cuts = polySeg.createContourAnnotations(contours, options);
+  } catch {
+    cuts = [];
+    contours.forEach((segmentContours, segmentIndex) => {
+      try {
+        cuts.push(
+          ...polySeg.createContourAnnotations(
+            new Map([[segmentIndex, segmentContours]]),
+            options
+          )
+        );
+      } catch (error) {
+        cuts.push(
+          ...cutLinesOfSegment(polySeg, segmentIndex, segmentContours, options)
+        );
+        reportCutLines(planeCut, segmentIndex, segmentContours, error);
+      }
+    });
+  }
   for (const cut of cuts) cut.isLocked = true;
   return cuts;
+}
+
+/**
+ * The contours of one segment on one slice as the lines of the cut, without
+ * regions: each closed loop is a closed contour of its own and each open line
+ * stays open, all drawn as their lines without a fill (`drawAsOutline`), so
+ * nothing is filled across a loop that would have been a hole. The PolySeg
+ * add-on makes the annotations: a loop goes to it as an open line, so it
+ * builds no region from it, and comes back closed.
+ */
+function cutLinesOfSegment(
+  polySeg: ReturnType<typeof getPolySeg>,
+  segmentIndex: number,
+  contours: SurfaceClipResult[],
+  options: { viewport: Types.IViewport; segmentationId: string }
+): Annotation[] {
+  const loops: SurfaceClipResult[] = [];
+  const lines: SurfaceClipResult[] = [];
+
+  for (const { points, lines: cells, numberOfCells, sliceIndex } of contours) {
+    const loopCells: number[] = [];
+    const lineCells: number[] = [];
+    let loopCount = 0;
+    let lineCount = 0;
+
+    for (
+      let i = 0, offset = 0;
+      i < numberOfCells && offset < cells.length;
+      i++
+    ) {
+      const start = offset + 1;
+      const count = Math.min(cells[offset], cells.length - start);
+      let open = count;
+
+      offset = start + cells[offset];
+
+      while (
+        open > 1 &&
+        isSamePoint(points, cells[start], cells[start + open - 1])
+      ) {
+        open--;
+      }
+
+      // A loop goes without the points that repeat its first point.
+      const target = open < count ? loopCells : lineCells;
+
+      if (open < count && open < 3) {
+        continue;
+      }
+
+      target.push(open);
+      for (let k = 0; k < open; k++) {
+        target.push(cells[start + k]);
+      }
+      if (open < count) {
+        loopCount++;
+      } else {
+        lineCount++;
+      }
+    }
+
+    loops.push({
+      points,
+      lines: loopCells,
+      numberOfCells: loopCount,
+      sliceIndex,
+    });
+    lines.push({
+      points,
+      lines: lineCells,
+      numberOfCells: lineCount,
+      sliceIndex,
+    });
+  }
+
+  const annotations: Annotation[] = [];
+
+  try {
+    for (const loop of polySeg.createContourAnnotations(
+      new Map([[segmentIndex, loops]]),
+      options
+    )) {
+      if (loop.data.contour.polyline.length < 3) continue;
+      loop.data.contour.closed = true;
+      annotations.push(loop);
+    }
+    annotations.push(
+      ...polySeg.createContourAnnotations(
+        new Map([[segmentIndex, lines]]),
+        options
+      )
+    );
+  } catch {
+    // Cut data that gives no line at all shows nothing.
+  }
+
+  annotations.forEach(drawAsOutline);
+
+  return annotations;
+}
+
+function isSamePoint(points: ArrayLike<number>, a: number, b: number) {
+  return (
+    a === b ||
+    (points[a * 3] === points[b * 3] &&
+      points[a * 3 + 1] === points[b * 3 + 1] &&
+      points[a * 3 + 2] === points[b * 3 + 2])
+  );
+}
+
+/**
+ * Reports, once for the plane of a cut, a segment whose contours on a slice do
+ * not form regions and show as the lines of the cut.
+ */
+function reportCutLines(
+  planeCut: PlaneCut,
+  segmentIndex: number,
+  contours: SurfaceClipResult[],
+  error: unknown
+): void {
+  const segmentationCuts = cutsBySegmentation.get(planeCut.segmentationId);
+  const key = `regions|${planeCut.plane}`;
+
+  if (!segmentationCuts || segmentationCuts.reported.has(key)) {
+    return;
+  }
+
+  segmentationCuts.reported.add(key);
+  cs3dLogger.warn(
+    `The cut of segmentation ${planeCut.segmentationId}, segment ${segmentIndex}, on slice ${contours[0]?.sliceIndex} does not form regions: ${describe(error)}. The slices of this plane where that happens show the lines of the cut without a fill.`
+  );
 }
 
 /**
@@ -752,11 +913,7 @@ async function cutWaitingSurfaces(
 
     const additions =
       shownViewport &&
-      sliceAnnotations(
-        planeCut.segmentationId,
-        cutSlices.get(sliceIndex),
-        shownViewport
-      );
+      sliceAnnotations(planeCut, cutSlices.get(sliceIndex), shownViewport);
     if (additions?.length) {
       shownSlice.annotations.push(...additions);
       triggerAnnotationRender([...shownSlice.viewports]);

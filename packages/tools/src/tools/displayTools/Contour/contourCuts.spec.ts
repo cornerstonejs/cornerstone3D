@@ -5,7 +5,10 @@ import {
   updateContourCutsOfModifiedSegmentation,
 } from './contourCuts';
 import { getAddOns, getPolySeg } from '../../../config';
-import { projectedContours } from '../../../display/projectedContours';
+import {
+  drawsAsOutline,
+  projectedContours,
+} from '../../../display/projectedContours';
 import { removeAnnotation } from '../../../stateManagement/annotation/annotationState';
 import { utilities } from '@cornerstonejs/core';
 
@@ -204,6 +207,134 @@ describe('contourCuts', () => {
       expect(removeAnnotation).not.toHaveBeenCalled();
     }
   );
+
+  it('draws a slice whose regions cannot be built as the lines of its cut, keeps the regions of the other segments, throws nothing at a scroll, and reports it once for the plane', async () => {
+    const segmentationId = 'failingRegions';
+    const square = (size, z) => [
+      0,
+      0,
+      z,
+      size,
+      0,
+      z,
+      size,
+      size,
+      z,
+      0,
+      size,
+      z,
+    ];
+    const inner = (z) => [2, 2, z, 4, 2, z, 4, 4, z, 2, 4, z];
+    // One closed loop: four points and the first again.
+    const loop = (points, sliceIndex) => ({
+      points,
+      lines: [5, 0, 1, 2, 3, 0],
+      numberOfCells: 1,
+      sliceIndex,
+    });
+
+    mockSegmentations.set(segmentationId, {
+      segmentationId,
+      sourceRepresentation: 'Surface',
+      representationData: { Surface: {} },
+      segments: { 1: {}, 2: {} },
+    });
+    (polySeg.computeContourCuts as jest.Mock).mockResolvedValue(
+      new Map([
+        [1, [loop(square(1, 0), 0), loop(square(1, 1), 1)]],
+        [
+          2,
+          [
+            loop(square(10, 0), 0),
+            loop(inner(0), 0),
+            loop(square(10, 1), 1),
+            loop(inner(1), 1),
+          ],
+        ],
+      ])
+    );
+    // As the add-on does: a closed loop goes into the regions of its segment
+    // and an open line stays open. Building the regions of segment 2 throws,
+    // as it did on slices of a large surface.
+    (polySeg.createContourAnnotations as jest.Mock).mockImplementation(
+      (contours) => {
+        const records = [];
+
+        contours.forEach((cuts, segmentIndex) => {
+          const rings = [];
+
+          for (const { points, lines } of cuts) {
+            for (let offset = 0; offset < lines.length; ) {
+              const count = lines[offset];
+              const polyline = lines
+                .slice(offset + 1, offset + 1 + count)
+                .map((id) => points.slice(id * 3, id * 3 + 3));
+              const closed =
+                polyline[0].join() === polyline[polyline.length - 1].join();
+
+              offset += count + 1;
+              if (closed) polyline.pop();
+              (closed ? rings : records).push({
+                annotationUID: `${segmentIndex}-${records.length}`,
+                data: {
+                  contour: { closed, polyline },
+                  segmentation: { segmentationId, segmentIndex },
+                },
+                metadata: { toolName: 'contour' },
+              });
+            }
+          }
+          if (segmentIndex === 2 && rings.length > 1) {
+            throw new Error(
+              'Expected simple, non-overlapping holes inside a closed contour on the same plane'
+            );
+          }
+          records.push(...rings);
+        });
+
+        return records;
+      }
+    );
+
+    const pane = addViewport('failingRegionsAxial', AXIAL);
+    let slice = 0;
+
+    pane.getSliceIndex = () => slice;
+    await updateContourCuts(pane as never, segmentationId);
+
+    const bySegment = (segmentIndex) =>
+      projectedContours(pane as never, 'contour').filter(
+        (cut) => cut.data.segmentation.segmentIndex === segmentIndex
+      );
+
+    expect(bySegment(1)).toHaveLength(1);
+    expect(drawsAsOutline(bySegment(1)[0])).toBe(false);
+    expect(bySegment(2)).toHaveLength(2);
+    bySegment(2).forEach((cut) => {
+      expect(cut.data.contour.closed).toBe(true);
+      expect(cut.data.contour.polyline).toHaveLength(4);
+      expect(cut.isLocked).toBe(true);
+      expect(drawsAsOutline(cut)).toBe(true);
+    });
+    expect(mockLogger.warn).toHaveBeenCalledTimes(1);
+    expect(mockLogger.warn.mock.calls[0][0]).toContain(
+      'failingRegions, segment 2, on slice 0 does not form regions'
+    );
+    expect(mockLogger.warn.mock.calls[0][0]).not.toContain(
+      'not drawn on planes other than their own'
+    );
+
+    const [, onViewChanged] = pane.element.addEventListener.mock.calls.find(
+      ([eventName]) => eventName === 'IMAGE_RENDERED'
+    );
+
+    slice = 1;
+    expect(() => onViewChanged()).not.toThrow();
+    expect(bySegment(1)).toHaveLength(1);
+    expect(bySegment(2)).toHaveLength(2);
+    expect(mockLogger.warn).toHaveBeenCalledTimes(1);
+    removeContourCuts(pane as never, segmentationId);
+  });
 
   it('reads one membership snapshot per plane and rejects superseded worker requests', async () => {
     const id = 'snapshots';

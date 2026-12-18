@@ -29,6 +29,7 @@ import { getActiveSegmentation } from '../../stateManagement/segmentation/getAct
 import { getViewportsWithSegmentation } from '../../stateManagement/segmentation/getViewportIdsWithSegmentation';
 import { getActiveSegmentIndex } from '../../stateManagement/segmentation/getActiveSegmentIndex';
 import { getSVGStyleForSegment } from '../../utilities/segmentation/getSVGStyleForSegment';
+import { drawsAsOutline } from '../../display/projectedContours';
 
 /**
  * A base contour segmentation class responsible for rendering, registering
@@ -334,7 +335,8 @@ abstract class ContourSegmentationBaseTool extends ContourBaseTool {
       color,
       fillColor,
       lineWidth,
-      fillOpacity,
+      // The lines of a cut that do not form regions have no inside to fill.
+      fillOpacity: drawsAsOutline(annotation) ? 0 : fillOpacity,
       lineDash,
       renderOnePointAsCrosshairs,
       textbox: {
