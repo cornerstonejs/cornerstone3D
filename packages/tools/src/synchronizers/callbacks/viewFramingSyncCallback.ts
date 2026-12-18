@@ -14,9 +14,7 @@ import {
 
 /**
  * The fields of a framing that a selector names, or the whole
- * framing without a selector. The 3D family gives every field whatever
- * the selector, its camera too, and a camera in a patch replaces the camera
- * of the target.
+ * framing without a selector.
  */
 function selectedFieldsOf(
   framing: unknown,

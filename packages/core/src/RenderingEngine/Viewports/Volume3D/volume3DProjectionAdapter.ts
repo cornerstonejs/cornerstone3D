@@ -54,7 +54,8 @@ export const volume3DProjectionAdapter: ViewportProjectionAdapter<
   viewportTypes: [ViewportType.VOLUME_3D],
   getSnapshot: (request) =>
     getVolume3DProjectionSnapshot(request as Volume3DProjectionRequest),
-  getFraming: (snapshot) => getVolume3DProjectionFraming(snapshot),
+  getFraming: (snapshot, selector) =>
+    getVolume3DProjectionFraming(snapshot, selector),
   withFraming: (
     snapshot,
     framing: Partial<Volume3DProjectionFraming>,

@@ -1,3 +1,5 @@
+import type { ICamera } from '../../../types';
+import type { ViewFramingSelector } from '../../../types/IViewport';
 import type { ProjectionWriteOptions } from '../ViewportProjectionTypes';
 import {
   cloneVolume3DCamera,
@@ -28,18 +30,50 @@ const CAMERA_PATCH_KEYS = [
 ] as const;
 
 /**
+ * The keys of a 3D framing that a selector can name. A 3D viewport has no
+ * flips and no display area.
+ */
+const FRAMING_KEYS = [
+  'camera',
+  'pan',
+  'position',
+  'rotation',
+  'scale',
+  'worldPan',
+  'zoom',
+] as const;
+
+type Volume3DFramingSelector = ViewFramingSelector &
+  Partial<Record<(typeof FRAMING_KEYS)[number], boolean>>;
+
+/**
+ * A copy of a camera without its dimension group. The phase of a dynamic
+ * volume belongs to each viewport, so a framing does not carry it.
+ */
+function withoutDimensionGroup<T extends Partial<Volume3DCamera>>(
+  camera: T
+): T {
+  const portable = { ...camera };
+
+  delete portable.dimensionGroupNumber;
+
+  return portable;
+}
+
+/**
  * The camera fields of a framing patch: its `camera`, or else the fields of
  * a camera that the patch has itself, as a raw camera patch. The `position`
  * of a framing is a projection position and its `scale` a projection scale,
  * which the reader gives and the writer does not apply, so a framing that was
  * read without its camera keeps the direction; a `position` that is a point
- * is the position of the camera.
+ * is the position of the camera. The dimension group of a `camera` is not
+ * taken: the viewport keeps its own phase.
  */
 function getCameraPatch(
   framing: Partial<Volume3DProjectionFraming>
 ): Partial<Volume3DCamera> {
   if (hasOwn(framing, 'camera')) {
-    return framing.camera ?? {};
+    return withoutDimensionGroup(framing.camera ?? {});
   }
 
   const cameraPatch: Partial<Volume3DCamera> = {};
@@ -62,19 +96,36 @@ function getCameraPatch(
  * Converts a Volume3D projection snapshot to the framing of a 3D
  * viewport: the camera, and the zoom and the pan against the fit when the
  * viewport shows something to fit. The pan is in canvas pixels at zoom 1, as
- * on the planar viewport. The selector is not read: every field comes back.
+ * on the planar viewport. The camera has no dimension group. With a
+ * selector, only the selected keys that have a value come back.
  */
 export function getVolume3DProjectionFraming(
-  snapshot: Volume3DProjectionSnapshot
+  snapshot: Volume3DProjectionSnapshot,
+  selector?: Volume3DFramingSelector
 ): Volume3DProjectionFraming {
-  const { rawPan, zoom, ...framing } = snapshot.framing;
-
-  return {
-    ...framing,
-    camera: cloneVolume3DCamera(snapshot.framing.camera),
+  const { rawPan, zoom, camera, ...metrics } = snapshot.framing;
+  const framing: Volume3DProjectionFraming = {
+    ...metrics,
+    camera: withoutDimensionGroup(
+      cloneVolume3DCamera(camera)
+    ) as Volume3DCamera & ICamera,
     pan: rawPan && zoom ? [rawPan[0] / zoom, rawPan[1] / zoom] : undefined,
     zoom,
   };
+
+  if (!selector) {
+    return framing;
+  }
+
+  const selected: Partial<Volume3DProjectionFraming> = {};
+
+  for (const key of FRAMING_KEYS) {
+    if (selector[key] && framing[key] !== undefined) {
+      Object.assign(selected, { [key]: framing[key] });
+    }
+  }
+
+  return selected as Volume3DProjectionFraming;
 }
 
 /**
@@ -92,7 +143,8 @@ export function getVolume3DProjectionFraming(
  * of the orientation of the viewport options, is the one asked for. A zoom
  * without a pan keeps the world point of `options.anchorCanvas` under that
  * canvas point. A zoom and a pan do nothing when the viewport shows nothing
- * to fit.
+ * to fit. The view state keeps the dimension group of the snapshot: a phase
+ * changes only through `setViewState({ dimensionGroupNumber })`.
  */
 export function withVolume3DProjectionFraming(
   snapshot: Volume3DProjectionSnapshot,

@@ -77,7 +77,8 @@ export type Volume3DRenderTarget = Pick<Volume3DViewportRenderContext, 'vtk'>;
  *
  * They are missing when the viewport shows nothing to fit.
  *
- * `camera` is the camera of the view. A patch with it takes the direction
+ * `camera` is the camera of the view, without the dimension group: each
+ * viewport keeps its own phase. A patch with it takes the direction
  * and the projection of that camera, and then its `zoom` and its pan
  * against the fit of the viewport for that direction, so that
  * `setViewFraming(getViewFraming())` changes nothing, and gives the same

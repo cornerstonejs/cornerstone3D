@@ -1416,6 +1416,28 @@ into a colormap whose type has an `opacity`, and each read of
   direction of the view and applies its `zoom`, `pan` and `rotation`, as a
   partial framing does on a planar viewport; before, its `position` and
   `scale` were taken as camera fields and the view lost its direction.
+- **A selector gives only what it names, and a framing carries no phase.**
+  `getViewFraming({ zoom: true })` is `{ zoom }` on every family, a 3D
+  viewport too (`camera`, `scale` and `position` are selectable there
+  through `viewportProjection.getFraming`). The `camera` of a 3D framing has
+  no `dimensionGroupNumber`, and `setViewFraming` keeps the dimension group
+  of the viewport it is written to, also for a `camera` that has one: a
+  framing copied from a pane on group 10 to a pane on group 20 leaves that
+  pane on group 20. Change the group with
+  `setViewState({ dimensionGroupNumber })`. Before this change a 3D
+  viewport gave every key whatever the selector, its camera with the
+  dimension group too, so a copied zoom also copied the direction and the
+  group. The 5.x `getViewPresentation(selector)` gave only the selected
+  keys.
+
+  ```ts
+  // Before: the right pane moved to group 10 and to the direction of the left
+  right.setViewFraming(left.getViewFraming({ zoom: true }));
+
+  // After: only the zoom; the right pane keeps group 20 and its direction
+  right.setViewFraming(left.getViewFraming({ zoom: true }));
+  ```
+
 - **A framing can be read and written while the element has no size.** While
   the element of a viewport is hidden (`display: none`), detached from the
   document (a pane that unmounts) or of zero width or height, every family
