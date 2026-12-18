@@ -639,9 +639,13 @@ operation.
   panes can show the same data. Set collections and scope to constrain it.
   The step removes a simple call and leaves a comment in its place, which
   names the type the call added and the `setRepresentation` call to use
-  only if that pane needs another type. A 3D pane that showed a labelmap
-  volume needs that call. A call it cannot rewrite stays and is reported:
-  delete it if it restates the type given to `addSegmentations`.
+  only if that pane needs another type. For a labelmap or contours on a 3D
+  pane a third line says that a 3D viewport shows them only as a surface,
+  with the `setRepresentation('Surface')` call. The pane's input of
+  `enableElement` or `setViewports` in the file tells a 3D pane by its
+  `ViewportType`, else the pane's type does. Where neither tells, the line
+  begins "If this is a 3D viewport". A call it cannot rewrite stays and is
+  reported: delete it if it restates the type given to `addSegmentations`.
 - **Manual** entries include unresolved viewport IDs, computed segment
   maps, ambiguous active rows, custom managers, mutable internal state,
   and previews without an origin. Use `segmentation.getPreview(viewport)`

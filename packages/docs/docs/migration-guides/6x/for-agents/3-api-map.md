@@ -47,7 +47,8 @@ different response.
 
 - **Review** — A simple `addSegmentationRepresentations` call is removed,
   with a comment in its place. Every compatible viewport draws the type given
-  to `addSegmentations`. Check the [other compatible
+  to `addSegmentations`. For a labelmap or contours on a 3D viewport the
+  comment names `setRepresentation('Surface')`. Check the [other compatible
   panes](./5-two-viewport-example.md) too. They can now show the registered mask.
 - **Manual** — `getAnnotations('Length', element)` could feed an export
   or a viewport panel. Use a [store query](./7-display-migration.md#count-and-export-the-stored-records)

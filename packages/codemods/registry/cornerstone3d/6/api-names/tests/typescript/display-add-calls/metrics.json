@@ -14,7 +14,7 @@
       "cardinality": {
         "file": "input.ts",
         "line": "10",
-        "rule": "segmentation.addSurfaceRepresentationToViewport: the call is removed and a comment left in its place. Register the data first: every viewport in scope draws the type given to addSegmentations. Use scope to restrict it, and select the active segmentation explicitly when several qualify. If this viewport needs another type, or a labelmap volume in 3D, use mask.display.forViewport(viewport).setRepresentation(type)"
+        "rule": "segmentation.addSurfaceRepresentationToViewport: the call is removed and a comment left in its place. Register the data first: every viewport in scope draws the type given to addSegmentations. Use scope to restrict it, and select the active segmentation explicitly when several qualify. If this viewport needs another type, use mask.display.forViewport(viewport).setRepresentation(type). A 3D viewport shows a labelmap or contours only as a surface: choose 'Surface' there"
       },
       "count": 1
     },
@@ -22,7 +22,7 @@
       "cardinality": {
         "file": "input.ts",
         "line": "5",
-        "rule": "segmentation.addSegmentationRepresentations: the call is removed and a comment left in its place. Register the data first: every viewport in scope draws the type given to addSegmentations. Use scope to restrict it, and select the active segmentation explicitly when several qualify. If this viewport needs another type, or a labelmap volume in 3D, use mask.display.forViewport(viewport).setRepresentation(type)"
+        "rule": "segmentation.addSegmentationRepresentations: the call is removed and a comment left in its place. Register the data first: every viewport in scope draws the type given to addSegmentations. Use scope to restrict it, and select the active segmentation explicitly when several qualify. If this viewport needs another type, use mask.display.forViewport(viewport).setRepresentation(type). A 3D viewport shows a labelmap or contours only as a surface: choose 'Surface' there"
       },
       "count": 1
     },
@@ -30,7 +30,7 @@
       "cardinality": {
         "file": "input.ts",
         "line": "8",
-        "rule": "segmentation.addSegmentationRepresentations: the call is removed and a comment left in its place. Register the data first: every viewport in scope draws the type given to addSegmentations. Use scope to restrict it, and select the active segmentation explicitly when several qualify. If this viewport needs another type, or a labelmap volume in 3D, use mask.display.forViewport(viewport).setRepresentation(type)"
+        "rule": "segmentation.addSegmentationRepresentations: the call is removed and a comment left in its place. Register the data first: every viewport in scope draws the type given to addSegmentations. Use scope to restrict it, and select the active segmentation explicitly when several qualify. If this viewport needs another type, use mask.display.forViewport(viewport).setRepresentation(type). A 3D viewport shows a labelmap or contours only as a surface: choose 'Surface' there"
       },
       "count": 1
     },
@@ -38,7 +38,7 @@
       "cardinality": {
         "file": "input.ts",
         "line": "9",
-        "rule": "segmentation.addSegmentationRepresentations: the call is removed and a comment left in its place. Register the data first: every viewport in scope draws the type given to addSegmentations. Use scope to restrict it, and select the active segmentation explicitly when several qualify. If this viewport needs another type, or a labelmap volume in 3D, use mask.display.forViewport(viewport).setRepresentation(type)"
+        "rule": "segmentation.addSegmentationRepresentations: the call is removed and a comment left in its place. Register the data first: every viewport in scope draws the type given to addSegmentations. Use scope to restrict it, and select the active segmentation explicitly when several qualify. If this viewport needs another type, use mask.display.forViewport(viewport).setRepresentation(type). A 3D viewport shows a labelmap or contours only as a surface: choose 'Surface' there"
       },
       "count": 1
     }

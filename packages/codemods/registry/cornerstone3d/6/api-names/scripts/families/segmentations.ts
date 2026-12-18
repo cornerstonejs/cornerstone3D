@@ -1,12 +1,16 @@
 import type { Node } from '../lib.ts';
 import {
+  castCoreTypes,
   declarationNodeOf,
+  isCoreEnum,
   referencesOf,
   removeProperty,
   replaceStatement,
   statementOfCall,
   staticKeyName,
+  topLevelCoreTypes,
   unwrap,
+  viewportFamily,
 } from '../lib.ts';
 import { entryOf, noteRewritten, report } from '../rules.ts';
 import type { Run } from '../rules.ts';
@@ -432,12 +436,140 @@ function codeAfterOnLine(statement: Node) {
   return rest !== '' && !rest.startsWith('//');
 }
 
-/** How a 5.x add call named its type: "as a Labelmap", or its expression. */
-function addedAs(type: string) {
-  const name =
+/** The type that a 5.x add call names, when it names one. */
+function typeName(type: string) {
+  return (
     type.match(/^(?:.*\.)?(Labelmap|Contour|Surface)$/)?.[1] ??
-    type.match(/^['"`](Labelmap|Contour|Surface)['"`]$/)?.[1];
-  return name ? 'as a ' + name : 'with the type in `' + type + '`';
+    type.match(/^['"`](Labelmap|Contour|Surface)['"`]$/)?.[1]
+  );
+}
+
+/** The 5.x volume viewport types, which a 3D viewport has too. */
+const sharedWith3D = new Set([
+  'IVolumeViewport',
+  'IBaseVolumeViewport',
+  'BaseVolumeViewport',
+]);
+
+/** The text of a viewport id that is a string, or a const that holds one. */
+function idText(node: Node): string | undefined {
+  let inner = unwrap(node);
+  if (inner.kind() === 'identifier') {
+    const held = constValue(inner);
+    if (!held) return;
+    inner = unwrap(held);
+  }
+  return inner.kind() === 'string' ? inner.text().slice(1, -1) : undefined;
+}
+
+/** Two viewport ids are one: names of one declaration, or equal strings. */
+function sameId(a: Node, b: Node) {
+  const [left, right] = [unwrap(a), unwrap(b)];
+  const declared = (node: Node) =>
+    node.kind() === 'identifier' ||
+    node.kind() === 'shorthand_property_identifier'
+      ? declarationNodeOf(node)?.range().start.index
+      : undefined;
+  const first = declared(left);
+  if (first !== undefined && first === declared(right)) return true;
+  const text = idText(left);
+  return text !== undefined && text === idText(right);
+}
+
+/** Whether the viewport inputs of the file, as of enableElement or
+ * setViewports, give an id the 3D type. Undefined when none or they differ. */
+function inputIs3D(id: Node): boolean | undefined {
+  const found = new Set<boolean>();
+  for (const object of id
+    .getRoot()
+    .root()
+    .findAll({ rule: { kind: 'object' } })) {
+    let value: Node | undefined;
+    let type: Node | undefined;
+    for (const child of object.children()) {
+      if (
+        child.kind() === 'shorthand_property_identifier' &&
+        child.text() === 'viewportId'
+      )
+        value = child;
+      if (child.kind() !== 'pair') continue;
+      const key = staticKeyName(child.field('key'));
+      if (key === 'viewportId') value = child.field('value');
+      if (key === 'type' || key === 'viewportType') type = child.field('value');
+    }
+    const member = type && unwrap(type);
+    const owner =
+      member?.kind() === 'member_expression' ? member.field('object') : null;
+    if (!value || !owner || !isCoreEnum(owner, 'ViewportType')) continue;
+    if (!sameId(value, id)) continue;
+    found.add(
+      /^VOLUME_3D(_NEXT)?$/.test(member.field('property')?.text() ?? '')
+    );
+  }
+  return found.size === 1 ? [...found][0] : undefined;
+}
+
+/** The id of `engine.getViewport(id)`, also through a const. */
+function idOfViewport(viewport: Node): Node | undefined {
+  let value = unwrap(viewport);
+  if (value.kind() === 'identifier') {
+    const held = constValue(value);
+    if (!held) return;
+    value = unwrap(held);
+  }
+  const callee =
+    value.kind() === 'call_expression' ? value.field('function') : null;
+  if (callee?.field('property')?.text() !== 'getViewport') return;
+  return value
+    .field('arguments')
+    ?.children()
+    .find((child) => child.isNamed());
+}
+
+/** The core types of a viewport expression: its casts, and the annotation
+ * and the cast value of the declaration of a name. */
+function typesOf(viewport: Node): string[] {
+  const inner = unwrap(viewport);
+  const holder =
+    inner.kind() === 'identifier'
+      ? declarationNodeOf(inner)?.parent()
+      : undefined;
+  const annotation = holder
+    ?.children()
+    .find((child) => child.kind() === 'type_annotation');
+  return [
+    ...castCoreTypes(viewport),
+    ...topLevelCoreTypes(annotation),
+    ...castCoreTypes(
+      holder?.kind() === 'variable_declarator' ? holder.field('value') : null
+    ),
+  ];
+}
+
+/** The viewport of an id that viewportText accepts: `viewport.id`, or a
+ * const that holds it. */
+function viewportOfId(id: Node): Node | undefined {
+  const value =
+    id.kind() === 'identifier' && constValue(id) ? unwrap(constValue(id)) : id;
+  return value.field('object') ?? undefined;
+}
+
+/**
+ * Whether the viewport of a 5.x add call is a 3D viewport. Its input of
+ * enableElement or setViewports in the file decides, then its type. A 5.x
+ * volume viewport type tells nothing: a 3D viewport has it too. Undefined
+ * when the file cannot tell.
+ */
+function isVolume3D(viewport: Node | undefined): boolean | undefined {
+  if (!viewport) return undefined;
+  const id = idOfViewport(viewport);
+  const fromInput = id ? inputIs3D(id) : undefined;
+  if (fromInput !== undefined) return fromInput;
+  const family = viewportFamily(viewport);
+  if (family === '3d') return true;
+  if (family && !typesOf(viewport).some((name) => sharedWith3D.has(name)))
+    return false;
+  return undefined;
 }
 
 export const rewriteSegmentation: Rewrite = (path, args, use) => {
@@ -547,15 +679,31 @@ export const rewriteSegmentation: Rewrite = (path, args, use) => {
       ')?.display.forViewport(' +
       viewport +
       ')';
-    const added = explicit ? 'as a ' + explicit[1] : addedAs(entry.type.text());
+    const name = explicit ? explicit[1] : typeName(entry.type.text());
+    const added = name
+      ? 'as a ' + name
+      : 'with the type in `' + entry.type.text() + '`';
+    const lines = [
+      `// 5.x added this segmentation here ${added}. 6.0 draws it in every viewport in scope.`,
+      `// Only if this viewport needs another type: ${mask}.setRepresentation(type)`,
+    ];
+    // A 3D viewport shows a labelmap or contours only as a surface. Where
+    // the file cannot tell the viewport's type, the line says if.
+    if (name === 'Labelmap' || name === 'Contour') {
+      const surface = `${mask}.setRepresentation('Surface')`;
+      const threeD = isVolume3D(viewportOfId(first));
+      if (threeD)
+        lines.push(`// A 3D viewport shows it only as a surface: ${surface}`);
+      else if (threeD === undefined)
+        lines.push(
+          `// If this is a 3D viewport, it shows the segmentation only as a surface: ${surface}`
+        );
+    }
     return {
       text: '',
-      edit: replaceStatement(first.getRoot().root(), owner, () => [
-        `// 5.x added this segmentation here ${added}. 6.0 draws it in every viewport in scope.`,
-        `// Only if this viewport needs another type: ${mask}.setRepresentation(type)`,
-      ]),
+      edit: replaceStatement(first.getRoot().root(), owner, () => lines),
       review:
-        'the call is removed and a comment left in its place. Register the data first: every viewport in scope draws the type given to addSegmentations. Use scope to restrict it, and select the active segmentation explicitly when several qualify. If this viewport needs another type, or a labelmap volume in 3D, use mask.display.forViewport(viewport).setRepresentation(type)',
+        "the call is removed and a comment left in its place. Register the data first: every viewport in scope draws the type given to addSegmentations. Use scope to restrict it, and select the active segmentation explicitly when several qualify. If this viewport needs another type, use mask.display.forViewport(viewport).setRepresentation(type). A 3D viewport shows a labelmap or contours only as a surface: choose 'Surface' there",
     };
   }
   if (
