@@ -152,18 +152,25 @@ warning.
 When WebGL is missing or lost, planar views keep drawing on a 2D canvas (see
 [Rendering fallbacks](#rendering-fallbacks)).
 
-The suite tests mobile rendering continuously across:
+Mobile rendering is checked at three levels:
 
-- **Real phones and tablets (BrowserStack):** iPhone 16 and iPad Pro with
-  Safari; Pixel 9, Galaxy S24, Galaxy M32, and Pixel 6 with Chrome.
-- **Simulators and emulator:** iPhone 16 and iPad Pro 11-inch (M5) simulators
-  with Safari; Android emulator (API 36, Pixel 9 profile) with Chrome.
-- **Browser emulation:** Chromium phone (2 viewports) and tablet (4 viewports)
-  touch layouts on every rendering pull request.
+- **Browser emulation, on every pull request that touches rendering:**
+  Chromium phone (2 viewports) and tablet (4 viewports) touch layouts.
+- **Simulators and emulator, when the repository turns them on:** iPhone 16
+  and iPad Pro 11-inch (M5) simulators with Safari; Android emulator (API 36,
+  Pixel 9 profile) with Chrome.
+- **Real phones and tablets on BrowserStack, when a maintainer starts them:**
+  iPhone 16 and iPad Pro with Safari; Pixel 9, Galaxy S24, Galaxy M32, and
+  Pixel 6 with Chrome.
 
 Tests render a chest CT with lung segmentation and verify pinch zoom, CT
 windowing, mask alignment, smooth edges, and brush footprint against reference
 frames.
+
+To check your own device, open the
+[rendering check](pathname:///live-examples/renderingCheck.html). It runs a
+few rendering tests on the device, checks each picture by itself, and gives you
+one zip file to attach to a GitHub issue.
 
 ```ts
 // Inspect how each layer is sampled and drawn here
