@@ -1,6 +1,6 @@
 {
   "name": "@cornerstonejs/polyseg-wasm",
-  "version": "6.0.0-beta.6",
+  "version": "6.0.0-beta.7",
   "description": "WebAssembly converters for planar contours, surfaces, ribbons and labelmaps",
   "files": [
     "dist",
