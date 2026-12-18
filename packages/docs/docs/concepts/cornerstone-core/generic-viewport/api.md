@@ -20,7 +20,6 @@ requested orientation, rendering configuration and WebGL support.
 import {
   Enums,
   RenderingEngine,
-  viewportProjection,
   displaySetRegistry,
   type PlanarViewport,
 } from '@cornerstonejs/core';
@@ -196,38 +195,31 @@ viewport.updateViewState(({ rotation = 0 }) => ({
 viewport.resetViewState();
 ```
 
-Use viewport projection when the input is a portable framing patch rather
-rather than native view state. The projection service is pure: it returns the
-next native `ViewState`, and the caller applies it.
+Use the framing when the input is a portable patch of zoom, pan, rotation
+or flips rather than native view state. `setViewFraming` writes it as one
+change of the view state. Pass only the keys that change:
 
 ```ts
-const nextViewState = viewportProjection.withFraming(viewport, {
-  zoom: 1.5,
-  pan: [40, -20],
-});
-
-if (nextViewState) {
-  viewport.setViewState(nextViewState);
-}
+viewport.setViewFraming({ zoom: 1.5, pan: [40, -20] });
 viewport.render();
 ```
 
-Read the framing through the same service:
+Read the framing from the viewport, all of it or the keys of a selector:
 
 ```ts
-const framing = viewportProjection.getFraming(viewport, {
-  selector: {
-    pan: true,
-    zoom: true,
-    rotation: true,
-  },
+const framing = viewport.getViewFraming({
+  pan: true,
+  zoom: true,
+  rotation: true,
 });
 ```
 
 `viewport.getViewFraming(selector)` and `viewport.setViewFraming(framing)`
-read and write the same framing on the viewport. They replace the
-`getViewPresentation()` and `setViewPresentation()` of the 5.x legacy
-viewports.
+replace the `getViewPresentation()` and `setViewPresentation()` of the 5.x
+legacy viewports. They call `viewportProjection.getFraming` and
+`viewportProjection.withFraming`, which stay public for custom viewport
+families, synchronizers and calculations: `withFraming` returns the next
+native `ViewState` without applying it.
 
 Use `setImageIdIndex()` for index-style navigation. For volume-backed data,
 the viewport resolves the requested index into a volume slice point internally.
@@ -362,28 +354,15 @@ references or a synchronizer that explicitly maps scale and position semantics
 for that case.
 
 ```ts
-const framing = viewportProjection.getFraming(viewport, {
-  selector: {
-    displayArea: true,
-    flipHorizontal: true,
-    flipVertical: true,
-    pan: true,
-    rotation: true,
-    zoom: true,
-  },
-});
+const framing = viewport.getViewFraming();
 
-if (!framing) {
-  return;
-}
-
-// `withFraming` is pure: it translates the framing for the target
-// viewport, but it does not mutate the target or schedule rendering.
-const nextViewState = viewportProjection.withFraming(otherViewport, framing);
-
-if (nextViewState) {
-  // `setViewState` remains the single mutation path for viewports.
-  otherViewport.setViewState(nextViewState);
+if (framing) {
+  // The other viewport works out its own scale and position for its size.
+  otherViewport.setViewFraming(framing);
   otherViewport.render();
 }
 ```
+
+A synchronizer that decides when to write can compute the view state first
+with `viewportProjection.withFraming(otherViewport, framing)`, which changes
+nothing, and apply it with `otherViewport.setViewState`.

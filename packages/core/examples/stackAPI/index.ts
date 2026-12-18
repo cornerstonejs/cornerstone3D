@@ -3,7 +3,6 @@ import {
   RenderingEngine,
   Enums,
   getRenderingEngine,
-  viewportProjection,
   displaySetRegistry,
 } from '@cornerstonejs/core';
 import {
@@ -64,12 +63,11 @@ element.addEventListener(Events.CAMERA_MODIFIED, (_) => {
     return;
   }
 
-  const { flipHorizontal = false, flipVertical = false } =
-    viewport.getViewState();
-  const { rotation = 0 } =
-    viewportProjection.getFraming(viewport, {
-      selector: { rotation: true },
-    }) ?? {};
+  const {
+    rotation = 0,
+    flipHorizontal = false,
+    flipVertical = false,
+  } = viewport.getViewFraming() ?? {};
 
   rotationInfo.innerText = `Rotation: ${Math.round(rotation)}`;
   flipHorizontalInfo.innerText = `Flip horizontal: ${flipHorizontal}`;
@@ -183,14 +181,7 @@ addButtonToToolbar({
 
     const rotation = Math.random() * 360;
 
-    const viewState = viewportProjection.withFraming(viewport, {
-      rotation,
-    });
-
-    if (viewState) {
-      viewport.setViewState(viewState);
-    }
-
+    viewport.setViewFraming({ rotation });
     viewport.render();
   },
 });
@@ -204,14 +195,7 @@ addButtonToToolbar({
     // Get the stack viewport
     const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
 
-    const viewState = viewportProjection.withFraming(viewport, {
-      rotation: 150,
-    });
-
-    if (viewState) {
-      viewport.setViewState(viewState);
-    }
-
+    viewport.setViewFraming({ rotation: 150 });
     viewport.render();
   },
 });
@@ -225,18 +209,9 @@ addButtonToToolbar({
     // Get the stack viewport
     const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
 
-    const { rotation = 0 } =
-      viewportProjection.getFraming(viewport, {
-        selector: { rotation: true },
-      }) ?? {};
-    const viewState = viewportProjection.withFraming(viewport, {
-      rotation: rotation + 30,
-    });
+    const { rotation = 0 } = viewport.getViewFraming({ rotation: true }) ?? {};
 
-    if (viewState) {
-      viewport.setViewState(viewState);
-    }
-
+    viewport.setViewFraming({ rotation: rotation + 30 });
     viewport.render();
   },
 });
@@ -273,15 +248,10 @@ addButtonToToolbar({
     // defaults for this demo. Note that changes could be relative instead.
     viewport.resetViewState();
 
-    const presentation = cameraHelpers.getRandomZoomAndPanPresentation(
-      viewport,
-      50
-    );
-    const viewState =
-      presentation && viewportProjection.withFraming(viewport, presentation);
+    const framing = cameraHelpers.getRandomZoomAndPanPresentation(viewport, 50);
 
-    if (viewState) {
-      viewport.setViewState(viewState);
+    if (framing) {
+      viewport.setViewFraming(framing);
     }
     viewport.render();
   },

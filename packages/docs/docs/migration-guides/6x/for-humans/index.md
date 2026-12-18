@@ -47,7 +47,8 @@ version share their imports and variables within that page.
    series once and show it in two panes. Replace two slice listeners with one.
 2. **[Control the image and compare phases](./2-rendering.md)** — Change
    the PET window without moving the CT, keep a reference phase still
-   during playback and see what changed in GPU memory.
+   during playback, [copy the view to a pane of another size](./2-rendering.md#view-state-vs-framing)
+   and see what changed in GPU memory.
 3. **[Show measurements and masks](./3-display.md)** — Decide whether a CT
    length appears on PET, hide one segment in one pane and export hidden
    measurements.

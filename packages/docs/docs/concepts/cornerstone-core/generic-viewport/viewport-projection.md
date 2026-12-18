@@ -68,10 +68,10 @@ The family namespaces are intentionally exported as advanced helpers:
 Use those namespaces when building a custom synchronizer, tool, test, or new
 viewport family that needs lower-level snapshot or renderer-camera behavior.
 They are a tier below the core viewport methods and may change while the
-viewport API is still settling. Application code should prefer
-`viewportProjection.getFraming()` and
-`viewportProjection.withFraming()`, or `viewport.getViewFraming()` and
-`viewport.setViewFraming()`, for framing reads and writes.
+viewport API is still settling. Application code should read and write the
+framing with `viewport.getViewFraming()` and `viewport.setViewFraming()`.
+`viewportProjection.get()`, `getFraming()` and `withFraming()` are for
+snapshots, custom viewport families, synchronizers and calculations.
 
 ## Core Types
 
@@ -272,8 +272,19 @@ if (scale?.kind === 'physical') {
 
 ## Writing Framing
 
-Use `withFraming` when you need the adapter to translate a framing
-patch back into semantic state:
+A viewport reads and writes its framing with `viewport.getViewFraming(selector)`
+and `viewport.setViewFraming(framing)`. A zoom by a factor of two passes just
+the key that changes:
+
+```ts
+const { zoom = 1 } = viewport.getViewFraming({ zoom: true }) ?? {};
+
+viewport.setViewFraming({ zoom: zoom * 2 });
+```
+
+`setViewFraming` writes, with `setViewState`, the view state that
+`viewportProjection.withFraming` gives. Use `withFraming` itself when you need
+that view state without applying it, as a synchronizer or a calculation does:
 
 ```ts
 const nextState = viewportProjection.withFraming(viewport, {
@@ -286,31 +297,8 @@ if (nextState) {
 }
 ```
 
-A viewport reads and writes its framing with `viewport.getViewFraming(selector)`
-and `viewport.setViewFraming(framing)`, which call
-`viewportProjection.getFraming` and `viewportProjection.withFraming` and write
-the result with `setViewState`, the only viewport mutation primitive. The
-`getViewPresentation` and `setViewPresentation` of the 5.x legacy viewports are
-gone; the codemod rewrites them to the framing calls.
-
-A zoom by a factor of two:
-
-```ts
-const framing = viewportProjection.getFraming(viewport, {
-  selector: {
-    pan: true,
-    zoom: true,
-  },
-});
-
-const nextViewState = viewportProjection.withFraming(viewport, {
-  zoom: (framing?.zoom ?? 1) * 2,
-});
-
-if (nextViewState) {
-  viewport.setViewState(nextViewState);
-}
-```
+The `getViewPresentation` and `setViewPresentation` of the 5.x legacy
+viewports are gone; the codemod rewrites them to the framing calls.
 
 Do not make a custom projection adapter mutate its viewport. It should return
 native view state and let the caller decide whether to call `setViewState`.

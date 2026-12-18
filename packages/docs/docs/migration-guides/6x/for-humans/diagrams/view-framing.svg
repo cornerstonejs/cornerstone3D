@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 624 324" width="624" height="324" role="img" aria-labelledby="view-framing-title view-framing-desc">
+  <title id="view-framing-title">Copying the framing to a pane of another size</title>
+  <desc id="view-framing-desc">A 512 by 512 pane on phase 10 and a 300 by 200 pane on phase 20 show the same lesion at the center after Copy framing. The wider pane shows more of the body on each side, and each pane keeps its own phase.</desc>
+  <rect width="624" height="324" rx="18" fill="#101e33"/>
+  <g font-family="system-ui, sans-serif" text-anchor="middle" fill="#ecf5ff" font-size="22" font-weight="600">
+    <defs>
+      <g id="view-framing-anatomy">
+        <ellipse rx="118" ry="84" fill="#8194a9"/>
+        <ellipse rx="111" ry="77" fill="#435265"/>
+        <path d="M-88 10Q-104-52-40-62C-14-64-6 2-38 22Q-74 42-88 10Z" fill="#101e2c"/>
+        <path d="M88 10Q104-52 40-62C14-64 6 2 38 22Q74 42 88 10Z" fill="#101e2c"/>
+        <circle cy="58" r="14" fill="#b2c3d4"/>
+        <circle cy="58" r="6" fill="#445b72"/>
+        <circle cx="-48" cy="-22" r="9" fill="#ffe49a"/>
+      </g>
+      <g id="view-framing-center" fill="none" stroke="#82efd4" stroke-width="3" stroke-linecap="round">
+        <circle r="20"/>
+        <path d="M-30 0H-24M24 0H30M0-30V-24M0 24V30"/>
+      </g>
+      <clipPath id="view-framing-left">
+        <rect width="200" height="200" rx="13"/>
+      </clipPath>
+      <clipPath id="view-framing-right">
+        <rect width="216" height="144" rx="13"/>
+      </clipPath>
+    </defs>
+    <g fill="#bed1e9">
+      <text x="124" y="50">512 × 512</text>
+      <text x="492" y="50">300 × 200</text>
+    </g>
+    <g transform="translate(24 70)">
+      <rect width="200" height="200" rx="13" fill="#06101d"/>
+      <g clip-path="url(#view-framing-left)">
+        <use href="#view-framing-anatomy" transform="translate(100 100) scale(1.6) translate(48 22)"/>
+      </g>
+      <rect width="200" height="200" rx="13" fill="none" stroke="#3c5772" stroke-width="2"/>
+      <use href="#view-framing-center" x="100" y="100"/>
+    </g>
+    <g transform="translate(384 98)">
+      <rect width="216" height="144" rx="13" fill="#06101d"/>
+      <g clip-path="url(#view-framing-right)">
+        <use href="#view-framing-anatomy" transform="translate(108 72) scale(1.152) translate(48 22)"/>
+      </g>
+      <rect width="216" height="144" rx="13" fill="none" stroke="#3c5772" stroke-width="2"/>
+      <use href="#view-framing-center" x="108" y="72"/>
+    </g>
+    <text x="304" y="152" font-size="20">Copy framing</text>
+    <path d="M240 170H364M352 158 364 170 352 182" fill="none" stroke="#b2c8e7" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect x="64" y="281" width="120" height="30" rx="9" fill="#263d5c"/>
+    <rect x="432" y="281" width="120" height="30" rx="9" fill="#134e4e" stroke="#52cbb3" stroke-width="2"/>
+    <text x="124" y="303" font-size="20">Phase 10</text>
+    <text x="492" y="303" font-size="20" fill="#c3ffed">Phase 20</text>
+  </g>
+</svg>

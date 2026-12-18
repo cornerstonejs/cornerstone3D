@@ -24,33 +24,22 @@ are commands sent to VTK, CPU canvas, DOM, OpenLayers, or another runtime.
 Runtime engine state is private to that renderer.
 
 The framing of a view (pan, zoom, rotation, flips and display area against
-the fit) is read and written through the projection service, or with
-`viewport.getViewFraming()` and `viewport.setViewFraming()`, which call it:
+the fit) is read and written with `viewport.getViewFraming()` and
+`viewport.setViewFraming()`:
 
 ```ts
-import { viewportProjection } from '@cornerstonejs/core';
-
-const framing = viewportProjection.getFraming(viewport, {
-  selector: {
-    pan: true,
-    zoom: true,
-    rotation: true,
-  },
+const framing = viewport.getViewFraming({
+  pan: true,
+  zoom: true,
+  rotation: true,
 });
 
-const nextViewState = viewportProjection.withFraming(viewport, {
-  zoom: 2,
-  pan: [20, -10],
-});
-
-if (nextViewState) {
-  viewport.setViewState(nextViewState);
-}
+viewport.setViewFraming({ zoom: 2, pan: [20, -10] });
 ```
 
-`viewportProjection.withFraming()` is pure. It translates the framing
-patch into the viewport family's native `ViewState`, but it does not mutate the
-viewport and it does not render. `setViewState()` and `updateViewState()` remain
+They call the projection service. `viewportProjection.withFraming()` is
+pure. It translates the framing patch into the viewport family's native
+`ViewState`, but it does not mutate the viewport and it does not render. `setViewState()` and `updateViewState()` remain
 the paths for arbitrary view-state changes; `resetViewState()` is the
 clean reset helper.
 
@@ -161,7 +150,7 @@ output through `viewportProjection`.
 
 Code written for the legacy viewports of 5.x often wrote durable camera
 fields with `setCamera({ focalPoint, position, parallelScale })`. A 6.0
-viewport has no `setCamera`. Write native state or projection patches:
+viewport has no `setCamera`. Write native state or framing patches:
 
 ```ts
 viewport.updateViewState((viewState) => ({
@@ -171,13 +160,7 @@ viewport.updateViewState((viewState) => ({
 ```
 
 ```ts
-const nextViewState = viewportProjection.withFraming(viewport, {
-  zoom: 2,
-});
-
-if (nextViewState) {
-  viewport.setViewState(nextViewState);
-}
+viewport.setViewFraming({ zoom: 2 });
 ```
 
 Use `ViewReference` for spatial navigation across slices or datasets:

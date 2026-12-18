@@ -34,18 +34,6 @@ fusion.setDisplaySetAppearance(petDisplaySetId, {
 fusion.render();
 ```
 
-**Framing** lets you copy pan, zoom, rotation and flips to a second
-pane without copying the PET window. For example, when the reader links
-a second view of the same anatomy, copy the framing after both are ready.
-
-```ts title="6.0"
-const framing = fusion.getViewFraming();
-if (framing) {
-  other.setViewFraming(framing);
-  other.render();
-}
-```
-
 A **Reset view** button can call `fusion.resetViewState()`. A **Reset PET**
 button can call `fusion.resetDisplaySetAppearance(petDisplaySetId)`.
 The first restores navigation, including the default plane and phase.
@@ -81,6 +69,66 @@ Now a slider for the right pane can change just its group. To let that
 pane follow the volume during playback again, set its
 `dimensionGroupNumber` to `undefined`. The left pane stays on 10.
 [Try the two rows in the 4D example](pathname:///live-examples/dynamicCineComparison.html).
+
+## View state vs framing
+
+You are comparing two phases of the same scan. Both viewports show the
+same plane and slice. The larger viewport on the left shows phase 10, the
+smaller one on the right phase 20. You zoom in on the left and want to see
+the same region on the right **without losing phase 20**.
+
+![A 512 × 512 pane on phase 10 and a 300 × 200 pane on phase 20 keep the same lesion at the center after Copy framing. The wider pane shows more to each side.](./diagrams/view-framing.svg)
+
+**View state** describes how one viewport is set up. In a planar viewport
+it includes the plane, slice, phase and where the image sits on the
+canvas. Use it to change the phase of one viewport.
+
+```ts title="6.0"
+right.setViewState({ dimensionGroupNumber: 20 });
+```
+
+Why not copy the whole state? `right.setViewState(left.getViewState())`
+also copies phase 10. It can even move the anatomy away from the center:
+a point a quarter of the way across a wide canvas sits at a different
+distance from the center on a narrow one.
+
+**Framing** describes how the image fits in the viewport: zoom, pan,
+rotation and flips. Cornerstone calculates it from the current view. When
+you apply it, the receiving viewport works out its own scale and position.
+With matching image geometry and the same plane and slice, the two
+viewports keep the same world point at the center, even at different
+sizes.
+
+In 5.x the legacy viewport called this _view presentation_.
+
+```ts title="5.x"
+right.setViewPresentation(left.getViewPresentation());
+right.render();
+```
+
+In 6.0 copy the framing once both viewports are ready.
+
+```ts title="6.0"
+const framing = left.getViewFraming();
+if (framing) {
+  right.setViewFraming(framing);
+  right.render();
+}
+```
+
+The left viewport stays on phase 10 and the right on phase 20. Each keeps
+its own window and level. This copies the view once; a synchronizer can
+repeat it as the reader moves.
+
+For a zoom button, pass just the property you want to change.
+
+```ts title="6.0"
+right.setViewFraming({ zoom: 2 });
+```
+
+**Rule of thumb.** Use view state to choose the phase or slice. Use
+framing to share how the anatomy sits on screen. Use display set
+appearance to change how the pixels look.
 
 ## PET/CT and 4D memory
 
