@@ -207,11 +207,16 @@ html[data-theme='dark'] .figure {
   margin-bottom: 0;
 }
 
+/* Before it loads, a picture takes the ratio that the figure gives
+   (--ba-picture-ratio), so the figure has its final height from the start;
+   once loaded, its own ratio applies (auto). Without the ratio the
+   declaration has no effect, and a picture has no height until it loads. */
 .panels img {
   display: block;
   width: 100%;
   max-width: 100%;
   height: auto;
+  aspect-ratio: auto var(--ba-picture-ratio);
   margin: 0;
 }
 

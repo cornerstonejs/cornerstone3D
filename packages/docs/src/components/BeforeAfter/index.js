@@ -64,9 +64,15 @@ function Arrow({ back }) {
  *
  * Pass the two states as `<BeforeAfter.Before>` and `<BeforeAfter.After>`
  * children (Markdown works inside them), or as the `before` and `after` props.
+ *
+ * Pass `aspectRatio`, the width / height of the two pictures as their SVG
+ * gives it (for example `"680 / 340"`). Markdown pictures load lazily and
+ * have no size until then, so without it the figure grows when they load and
+ * the page jumps. A loaded picture keeps its own ratio.
  */
 export default function BeforeAfter({
   title,
+  aspectRatio,
   beforeLabel = 'before',
   afterLabel = 'after',
   beforeTag = '5.x',
@@ -163,7 +169,12 @@ export default function BeforeAfter({
           ))}
         </div>
 
-        <div className={styles.panels}>
+        <div
+          className={styles.panels}
+          style={
+            aspectRatio ? { '--ba-picture-ratio': aspectRatio } : undefined
+          }
+        >
           {STATES.map((state) => (
             <div
               key={state}

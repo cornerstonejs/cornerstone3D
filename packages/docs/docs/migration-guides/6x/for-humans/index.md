@@ -46,6 +46,7 @@ viewport classes, each backed by a different GPU texture model:
 
 <BeforeAfter
 title="Viewport model: acquisition vs. reformat"
+aspectRatio="680 / 340"
 beforeCaption="Switching from an acquired slice to a sagittal reformat meant replacing the Stack viewport with a Volume viewport (convertStackToVolumeViewport) and rebinding code holding the old viewport."
 afterCaption="One Planar viewport renders the acquisition plane and any reformat (axial, sagittal, coronal, or oblique) in place using 2D slice textures by default—keeping the same viewport object, tools, and display sets."
 
@@ -63,6 +64,7 @@ afterCaption="One Planar viewport renders the acquisition plane and any reformat
 
 <BeforeAfter
 title="GPU memory for a sagittal slice"
+aspectRatio="680 / 350"
 beforeCaption="Displaying a single sagittal slice required uploading the entire axial series to GPU memory as a 3D texture—311 MiB for a 512 × 512 × 311 CT—risking 3D texture limits or lossy downsampling."
 afterCaption="The WebAssembly reslicer cuts only the sagittal slice in CPU memory and uploads a single 2D texture—0.6 MiB for the same CT—with no downsampling."
 
@@ -118,6 +120,7 @@ limits automatically. When WebGL is missing or lost, planar viewports draw on a
 
 <BeforeAfter
 title="Mobile and tablet GPU limits"
+aspectRatio="680 / 350"
 beforeCaption="Uploading a full-series 3D texture exceeded tight mobile GPU budgets—hitting Android 256-per-axis driver limits (gray canvas / WebGL context loss), silent iOS tab kills, and float-texture filtering failures."
 afterCaption="Planar views and MPR upload a single 2D slice texture per view—keeping GPU memory low on iOS and Android, handling float-texture filtering limits automatically, and falling back to 2D Canvas when WebGL is unavailable."
 
@@ -154,6 +157,7 @@ only the single visible slice.
 
 <BeforeAfter
 title="4D dimension groups across viewports"
+aspectRatio="680 / 350"
 beforeCaption="The active dimension group lived on the shared volume: stepping Viewport B to Group 20 forced Viewport A to jump too and re-uploaded all 60 slices (240 KiB per change; 300 planes over 5 changes)."
 afterCaption="Each planar viewport picks its own dimension group independently: Viewport A stays pinned on Group 10 while Viewport B steps to Group 20, uploading only 1 slice (4 KiB—60× less)."
 
@@ -197,6 +201,7 @@ visibility rules and incompatible APIs:
 
 <BeforeAfter
 title="Visibility rules and APIs for measurements and masks"
+aspectRatio="680 / 380"
 beforeCaption="Annotations leaked across series in volume viewports yet stayed image-only in stack viewports, masks had to be wired manually per viewport, contours required a tool group, and annotations and segments used separate APIs."
 afterCaption="One viewport scope keeps the Length annotation on CT and CT + PET (displaySet: 'same') while routing masks across all viewports sharing the same frame of reference without tool groups—controlled through one object API."
 
@@ -240,6 +245,7 @@ review.
 
 <BeforeAfter
 title="PolySeg conversion time and WebAssembly memory"
+aspectRatio="680 / 390"
 beforeCaption="@icr/polyseg-wasm 0.4.0 took 2.44–13.6 s for body-outline conversions and left 1,229.75 MiB of WebAssembly memory allocated for a 512³ volume-to-surface conversion."
 afterCaption="@cornerstonejs/polyseg-wasm completes the same conversions in 37–77 ms (66× to 314× faster), cuts updated contours in 3.2 ms (vs. 56 ms, 17.7× faster), and uses 16 MiB of WebAssembly memory."
 
