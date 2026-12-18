@@ -3,10 +3,14 @@ import {
   visitExample,
   simulateClicksOnElement,
   getVisibleViewportCanvas,
+  waitForViewportsRendered,
 } from './utils/index';
 
 test.beforeEach(async ({ page }) => {
   await visitExample(page, 'rectangleROIStartEndThresholdWithSegmentation');
+  // visitExample gives up on the PET after 15 s and goes on. On a busy runner
+  // slices still arrive later, and the statistics would leave them out.
+  await waitForViewportsRendered(page, { timeout: 60000 });
 });
 
 // The UI numbers slices from one. jumpToSlice takes a zero-based index,

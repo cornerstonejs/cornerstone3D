@@ -126,23 +126,26 @@ test('an equal-endpoint threshold changes the mesh when reopened and undo restor
         view.getViewState();
       return { parallelScale, focalPoint, position, viewUp };
     });
+  // A worker builds each mesh. On a busy runner the worker first spends
+  // seconds loading its scripts.
+  const meshTimeout = { timeout: 30000 };
   await expect(selected).toHaveText(full);
-  await expect.poll(extent).toBeGreaterThan(75);
+  await expect.poll(extent, meshTimeout).toBeGreaterThan(75);
   await page.getByRole('button', { name: 'Hide surface' }).click();
   await expect.poll(extent).toBe(0);
   await page.getByRole('button', { name: '100–100' }).click();
   await expect(selected).toHaveText('Selected · 100');
   await page.getByRole('button', { name: 'Show surface' }).click();
-  await expect.poll(extent).toBeGreaterThan(15);
+  await expect.poll(extent, meshTimeout).toBeGreaterThan(15);
   expect(await extent()).toBeLessThan(25);
   const before = await framing();
   await page.getByRole('button', { name: 'Undo' }).click();
   await expect(selected).toHaveText(full);
-  await expect.poll(extent).toBeGreaterThan(75);
+  await expect.poll(extent, meshTimeout).toBeGreaterThan(75);
   expect(await framing()).toEqual(before);
   await page.getByRole('button', { name: 'Redo' }).click();
   await expect(selected).toHaveText('Selected · 100');
-  await expect.poll(extent).toBeLessThan(25);
-  await expect.poll(extent).toBeGreaterThan(15);
+  await expect.poll(extent, meshTimeout).toBeLessThan(25);
+  await expect.poll(extent, meshTimeout).toBeGreaterThan(15);
   expect(await framing()).toEqual(before);
 });

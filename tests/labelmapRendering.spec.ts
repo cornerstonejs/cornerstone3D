@@ -3,6 +3,7 @@ import {
   checkForCanvasSnapshot,
   visitExample,
   screenShotPaths,
+  waitForViewportsRendered,
 } from './utils/index';
 
 test.beforeEach(async ({ page }) => {
@@ -10,6 +11,9 @@ test.beforeEach(async ({ page }) => {
     waitForNetwork: false,
     waitForDom: false,
   });
+  // visitExample gives up on the CT after 15 s and goes on. On a busy runner
+  // slices still arrive later, and a reformat would miss them.
+  await waitForViewportsRendered(page, { timeout: 60000 });
 });
 
 test.describe('Labelmap Rendering', async () => {
