@@ -10,9 +10,9 @@ summary: The slice grid of a volume view - its range, step, count, positions, de
 
 This specification gives the design that meets the
 [volume slice navigation requirements](./requirements.md) (VSN-U-1 to
-VSN-U-11) in a planar viewport in volume mode. It is for the developer who
+VSN-U-11) in a planar viewport that cuts the slice from the volume of the images. It is for the developer who
 builds an application on Cornerstone3D or changes the slice code. A planar
-viewport in stack mode shows its images; it has no slice grid.
+viewport that draws its images shows them as they are; it has no slice grid.
 
 Change rule: change this document when the design changes. The requirements
 change only by their own rule.
@@ -133,7 +133,7 @@ a reset is the slice it showed; a new mount opens on the default slice.
 
 ## What each API reports
 
-| API                                                                  | Volume mode                                                                                                                                                                                                                                                              |
+| API                                                                  | Cut from the volume                                                                                                                                                                                                                                                      |
 | -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `getNumberOfSlices()`                                                | `M + 1`                                                                                                                                                                                                                                                                  |
 | `getCurrentImageIdIndex()`, `getSliceIndex()`                        | The index of the slice on display (VSN-I-4)                                                                                                                                                                                                                              |
