@@ -1,3 +1,4 @@
+import type { Edit } from 'codemod:ast-grep';
 import type { Node } from '../lib.ts';
 import { pathOf } from '../rules.ts';
 import { constValue } from './display-sets.ts';
@@ -11,7 +12,8 @@ import {
 } from '../lib.ts';
 
 export type Use = (name: 'annotation' | 'segmentation' | 'context') => string;
-export type Replacement = { text: string; review?: string };
+/** `text` replaces the call, or `edit` changes the code around it. */
+export type Replacement = { text: string; review?: string; edit?: Edit };
 export type Rewrite = (
   path: string,
   args: Node[],

@@ -53,8 +53,10 @@ coordinate mismatch by changing the frame UID alone.
 
 **Representations.** A 5.x add call chose the representation of one
 viewport. In 6.0 every compatible viewport draws the type given to
-`addSegmentations`. Delete each add call that restates that type, and
-the `setRepresentation` line the codemod wrote for it. Keep a choice
+`addSegmentations`. The codemod removes each simple add call and leaves
+a comment in its place that names the type it added. Delete the comment
+once the viewport is checked, and each add call the codemod reported
+that restates that type. Keep a choice
 only where a viewport draws another type: `view.configure({ defaultRepresentation })`
 for all masks in that viewport, or the mask's `setRepresentation(type)`
 for one mask. A 3D viewport that showed a 5.x labelmap volume needs that

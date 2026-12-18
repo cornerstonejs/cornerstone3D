@@ -3,8 +3,10 @@ import type { Types } from '@cornerstonejs/core';
 
 function setup(viewport: Types.IViewport, id: string) {
   const pane = viewport.id;
-  masks.get(id)?.display.forViewport(viewport).setRepresentation(Enums.SegmentationRepresentations.Labelmap);
-  masks.get(id)?.display.forViewport(viewport).setRepresentation('Contour');
+  // 5.x added this segmentation here as a Labelmap. 6.0 draws it in every viewport in scope.
+  // Only if this viewport needs another type: masks.get(id)?.display.forViewport(viewport).setRepresentation(type)
+  // 5.x added this segmentation here as a Contour. 6.0 draws it in every viewport in scope.
+  // Only if this viewport needs another type: masks.get(id)?.display.forViewport(viewport).setRepresentation(type)
   context.forViewport(viewport).configure({ renderInactiveSegmentations: false });
   const inactive = context.forViewport(viewport).renderInactiveSegmentations;
   masks.setDefaultStyle(Enums.SegmentationRepresentations.Contour, {outlineWidth: 4});

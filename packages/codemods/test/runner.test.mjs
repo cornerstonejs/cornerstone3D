@@ -241,7 +241,8 @@ test('a dry run predicts the report, edits and line numbers, then applying twice
     snippet.includes('setAnnotationLocked')
   );
   assert.equal(lock.inputLine, 20);
-  assert.equal(lock.line, 16);
+  // The comment in place of the 5.x add call takes two lines.
+  assert.equal(lock.line, 17);
   assert.equal(
     result.entries.find(({ snippet }) => snippet.includes('config:')).location,
     'step-input'

@@ -11,7 +11,8 @@ export function viewer(viewport: PlanarViewport) {
         }, label: 'Liver',
           activeSegmentIndex: 1, segments: { 1: { label: 'Rim' }, 2: { label: 'Core' } } }
       ]);
-      await segmentation.get(segmentationId)?.display.forViewport(viewport).setRepresentation(Enums.SegmentationRepresentations.Labelmap);
+      // 5.x added this segmentation here as a Labelmap. 6.0 draws it in every viewport in scope.
+      // Only if this viewport needs another type: segmentation.get(segmentationId)?.display.forViewport(viewport).setRepresentation(type)
       LengthTool.hydrate(viewport.id, points, { annotationUID: 'prior' });
       annotation.locking.setAnnotationLocked('prior', true);
     },

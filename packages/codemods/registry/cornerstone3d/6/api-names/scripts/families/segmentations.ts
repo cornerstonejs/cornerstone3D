@@ -3,6 +3,8 @@ import {
   declarationNodeOf,
   referencesOf,
   removeProperty,
+  replaceStatement,
+  statementOfCall,
   staticKeyName,
   unwrap,
 } from '../lib.ts';
@@ -421,6 +423,23 @@ export function liftConfig(run: Run, arg?: Node) {
   }
 }
 
+/** Code after a statement on its line would end up in a line comment. */
+function codeAfterOnLine(statement: Node) {
+  const source = statement.getRoot().root().text();
+  const end = statement.range().end.index;
+  const lineEnd = source.indexOf('\n', end);
+  const rest = source.slice(end, lineEnd < 0 ? undefined : lineEnd).trim();
+  return rest !== '' && !rest.startsWith('//');
+}
+
+/** How a 5.x add call named its type: "as a Labelmap", or its expression. */
+function addedAs(type: string) {
+  const name =
+    type.match(/^(?:.*\.)?(Labelmap|Contour|Surface)$/)?.[1] ??
+    type.match(/^['"`](Labelmap|Contour|Surface)['"`]$/)?.[1];
+  return name ? 'as a ' + name : 'with the type in `' + type + '`';
+}
+
 export const rewriteSegmentation: Rewrite = (path, args, use) => {
   if (!path.startsWith('segmentation.')) return;
   const [first, second, third, fourth] = args;
@@ -503,10 +522,9 @@ export const rewriteSegmentation: Rewrite = (path, args, use) => {
     second.kind() === 'array' &&
     (explicit || path === 'segmentation.addSegmentationRepresentations')
   ) {
-    const statement = first.parent()?.parent()?.parent();
-    const owner =
-      statement?.kind() === 'await_expression' ? statement.parent() : statement;
-    if (owner?.kind() !== 'expression_statement') return;
+    const call = first.parent()?.parent();
+    const owner = call && statementOfCall(call)?.statement;
+    if (!owner || codeAfterOnLine(owner)) return;
     const entries = second.children().filter((node) => node.isNamed());
     if (entries.length !== 1) return;
     const entry = fields(
@@ -519,17 +537,25 @@ export const rewriteSegmentation: Rewrite = (path, args, use) => {
       !Object.values(entry).every(simple)
     )
       return;
-    const representation = explicit
-      ? "'" + explicit[1] + "'"
-      : entry.type.text();
+    // 6.0 draws the data in every viewport in scope. A call per viewport
+    // would pin it there, so it goes, and a comment says what it did.
+    const receiver = call.field('function')?.field('object')?.text();
+    const mask =
+      (receiver ?? 'segmentation') +
+      '.get(' +
+      entry.segmentationId.text() +
+      ')?.display.forViewport(' +
+      viewport +
+      ')';
+    const added = explicit ? 'as a ' + explicit[1] : addedAs(entry.type.text());
     return {
-      text:
-        item(use, entry.segmentationId, undefined, viewport) +
-        '.setRepresentation(' +
-        representation +
-        ')',
+      text: '',
+      edit: replaceStatement(first.getRoot().root(), owner, () => [
+        `// 5.x added this segmentation here ${added}. 6.0 draws it in every viewport in scope.`,
+        `// Only if this viewport needs another type: ${mask}.setRepresentation(type)`,
+      ]),
       review:
-        'Register the data first. Other compatible panes can also draw this segmentation. Use scope to restrict it, and select the active segmentation explicitly when several qualify. Delete this call if it restates the type given to addSegmentations: it pins this pane and adds an override to saved layouts. Keep it for another type or a labelmap volume in 3D',
+        'the call is removed and a comment left in its place. Register the data first: every viewport in scope draws the type given to addSegmentations. Use scope to restrict it, and select the active segmentation explicitly when several qualify. If this viewport needs another type, or a labelmap volume in 3D, use mask.display.forViewport(viewport).setRepresentation(type)',
     };
   }
   if (

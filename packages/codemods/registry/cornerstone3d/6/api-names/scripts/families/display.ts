@@ -706,7 +706,8 @@ export function rewrite(run: Run) {
     const result =
       rewriteAnnotation(path, args, use) ??
       rewriteSegmentation(path, args, use);
-    if (!result || !run.edits.add(call.replace(result.text))) continue;
+    if (!result || !run.edits.add(result.edit ?? call.replace(result.text)))
+      continue;
     const key = fn.field('property') ?? fn.field('index');
     if (key) run.handled.add(key.range().start.index);
     consumed.add(fn.range().start.index);
