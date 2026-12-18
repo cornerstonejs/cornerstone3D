@@ -1,0 +1,211 @@
+/**
+ * How the check page and the scenario tabs talk without a server. Both are
+ * pages of one origin, so they share `localStorage` and a `BroadcastChannel`:
+ *
+ * - The result of a scenario is stored, so it survives a reload of either
+ *   page and reaches the check page through the `storage` event even where
+ *   `BroadcastChannel` is missing.
+ * - Progress goes over the channel only; losing it loses nothing.
+ * - A scenario marks itself active before it starts and clears the mark when
+ *   it stores its result. A page that finds its own mark at load was reloaded
+ *   in the middle of its run: the tab stopped, which is how iOS ends a tab
+ *   that runs out of memory.
+ */
+import type { DeviceInfo } from './deviceInfo';
+import type { ScenarioResult, UserAnswer } from './types';
+
+export const CHANNEL_NAME = 'cs3d-rendering-check';
+const PREFIX = 'cs3dRenderingCheck:';
+const RUN_KEY = `${PREFIX}run`;
+const ACTIVE_KEY = `${PREFIX}active`;
+const resultKey = (runId: string, scenarioId: string) =>
+  `${PREFIX}result:${runId}:${scenarioId}`;
+
+export type RunOptions = {
+  /** Draw with the CPU (`?cpu=1`). */
+  cpu: boolean;
+  /** Ask for 3D textures, as 5.x drew a reformat (`?textureMode=3d`). */
+  texture3d?: boolean;
+  /** Run the scenarios one after the other without asking the user. */
+  auto: boolean;
+};
+
+export type RunState = {
+  runId: string;
+  createdAt: string;
+  options: RunOptions;
+  /** The scenarios that the user picked, in order. */
+  picked: string[];
+  device?: DeviceInfo;
+};
+
+/** The mark of a scenario that runs now. */
+export type ActiveScenario = {
+  runId: string;
+  scenarioId: string;
+  startedAt: number;
+  heartbeatAt: number;
+  visible: boolean;
+  stage: string;
+};
+
+export type Message =
+  | { type: 'progress'; runId: string; scenarioId: string; stage: string }
+  | { type: 'result'; runId: string; scenarioId: string }
+  | { type: 'answer'; runId: string; scenarioId: string };
+
+function read<T>(key: string): T | undefined {
+  try {
+    const text = window.localStorage.getItem(key);
+    return text ? (JSON.parse(text) as T) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Writes a value; false when the browser refuses (private mode, full). */
+function write(key: string, value: unknown): boolean {
+  try {
+    window.localStorage.setItem(key, JSON.stringify(value));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function remove(key: string): void {
+  try {
+    window.localStorage.removeItem(key);
+  } catch {
+    // Nothing to remove where storage is refused.
+  }
+}
+
+export function loadRun(): RunState | undefined {
+  return read<RunState>(RUN_KEY);
+}
+
+export function saveRun(run: RunState): boolean {
+  return write(RUN_KEY, run);
+}
+
+export function loadResult(
+  runId: string,
+  scenarioId: string
+): ScenarioResult | undefined {
+  return read<ScenarioResult>(resultKey(runId, scenarioId));
+}
+
+export function saveResult(result: ScenarioResult): boolean {
+  return write(resultKey(result.runId, result.scenarioId), result);
+}
+
+/** A result with nothing measured yet: a test that starts, or that stopped. */
+export function emptyResult(
+  runId: string,
+  scenarioId: string,
+  title: string,
+  url = ''
+): ScenarioResult {
+  return {
+    schema: 1,
+    runId,
+    scenarioId,
+    title,
+    status: 'failed',
+    startedAt: new Date().toISOString(),
+    durationMs: 0,
+    wasHidden: false,
+    url,
+    timings: {},
+    interactions: {},
+    memory: {},
+    panes: [],
+    events: {
+      contextLost: 0,
+      contextRestored: 0,
+      renderPathErrors: [],
+      imageLoadFailures: 0,
+      gpuMemoryFailures: 0,
+      planChanges: [],
+    },
+    errors: [],
+  };
+}
+
+/** Adds the user's answer to a stored result. */
+export function saveAnswer(
+  runId: string,
+  scenarioId: string,
+  answer: UserAnswer
+): void {
+  const result = loadResult(runId, scenarioId);
+
+  if (result) {
+    saveResult({ ...result, answer });
+  }
+}
+
+/** Removes the results of a run, and the run when it is the current one. */
+export function clearRun(runId: string, scenarioIds: string[]): void {
+  scenarioIds.forEach((id) => remove(resultKey(runId, id)));
+
+  if (loadRun()?.runId === runId) {
+    remove(RUN_KEY);
+  }
+
+  const active = getActive();
+
+  if (active?.runId === runId) {
+    remove(ACTIVE_KEY);
+  }
+}
+
+export function getActive(): ActiveScenario | undefined {
+  return read<ActiveScenario>(ACTIVE_KEY);
+}
+
+export function setActive(active: ActiveScenario | undefined): void {
+  if (active) {
+    write(ACTIVE_KEY, active);
+  } else {
+    remove(ACTIVE_KEY);
+  }
+}
+
+/** True for a key that this protocol writes, for the `storage` event. */
+export function isProtocolKey(key: string | null): boolean {
+  return !key || key.startsWith(PREFIX);
+}
+
+let channel: BroadcastChannel | null | undefined;
+
+function getChannel(): BroadcastChannel | null {
+  if (channel === undefined) {
+    channel =
+      typeof BroadcastChannel === 'undefined'
+        ? null
+        : new BroadcastChannel(CHANNEL_NAME);
+  }
+
+  return channel;
+}
+
+export function post(message: Message): void {
+  getChannel()?.postMessage(message);
+}
+
+export function listen(handler: (message: Message) => void): void {
+  getChannel()?.addEventListener('message', (event) =>
+    handler(event.data as Message)
+  );
+}
+
+/** A random id of a run, short enough to read in a file name. */
+export function newRunId(): string {
+  const bytes = new Uint8Array(6);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join(
+    ''
+  );
+}

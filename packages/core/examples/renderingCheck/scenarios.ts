@@ -1,0 +1,373 @@
+/**
+ * The test data and the layouts of the rendering check. Every series is
+ * public test data on the server of the examples. The sizes were measured on
+ * that server: the number of instances with QIDO, the download from the size
+ * of sampled frames (JPEG-LS lossless).
+ */
+export const WADO_RS_ROOT = 'https://d14fa38qiwhyfd.cloudfront.net/dicomweb';
+
+/** The version of the scenarios: a report records it, so two reports compare. */
+export const CHECK_VERSION = 1;
+
+export type SeriesKey = 'ct' | 'pt' | 'wholeBodyCt' | 'wholeBodyPt' | 'thinCt';
+
+export type SeriesSpec = {
+  label: string;
+  StudyInstanceUID: string;
+  SeriesInstanceUID: string;
+  modality: 'CT' | 'PT';
+  slices: number;
+  rows: number;
+  columns: number;
+  /** What a user downloads, in MB, measured on 18 Dec 2026. */
+  downloadMB: number;
+};
+
+const PET_CT_STUDY =
+  '1.3.6.1.4.1.14519.5.2.1.7009.2403.334240657131972136850343327463';
+const WHOLE_BODY_STUDY =
+  '1.3.6.1.4.1.14519.5.2.1.7009.2403.871108593056125491804754960339';
+
+export const SERIES: Record<SeriesKey, SeriesSpec> = {
+  ct: {
+    label: 'CT of a PET/CT, 135 slices of 512 x 512',
+    StudyInstanceUID: PET_CT_STUDY,
+    SeriesInstanceUID:
+      '1.3.6.1.4.1.14519.5.2.1.7009.2403.226151125820845824875394858561',
+    modality: 'CT',
+    slices: 135,
+    rows: 512,
+    columns: 512,
+    downloadMB: 22,
+  },
+  pt: {
+    label: 'PET of the same study, 135 slices of 128 x 128',
+    StudyInstanceUID: PET_CT_STUDY,
+    SeriesInstanceUID:
+      '1.3.6.1.4.1.14519.5.2.1.7009.2403.879445243400782656317561081015',
+    modality: 'PT',
+    slices: 135,
+    rows: 128,
+    columns: 128,
+    downloadMB: 1.6,
+  },
+  wholeBodyCt: {
+    label: 'Whole-body CT, 311 slices of 512 x 512',
+    StudyInstanceUID: WHOLE_BODY_STUDY,
+    SeriesInstanceUID:
+      '1.3.6.1.4.1.14519.5.2.1.7009.2403.367700692008930469189923116409',
+    modality: 'CT',
+    slices: 311,
+    rows: 512,
+    columns: 512,
+    downloadMB: 49,
+  },
+  wholeBodyPt: {
+    label: 'Whole-body PET, 311 slices of 128 x 128',
+    StudyInstanceUID: WHOLE_BODY_STUDY,
+    SeriesInstanceUID:
+      '1.3.6.1.4.1.14519.5.2.1.7009.2403.780462962868572737240023906400',
+    modality: 'PT',
+    slices: 311,
+    rows: 128,
+    columns: 128,
+    downloadMB: 3.6,
+  },
+  thinCt: {
+    label: 'Thin-slice CT, 2464 slices of 512 x 512 (0.3 mm apart)',
+    StudyInstanceUID:
+      '1.3.6.1.4.1.14519.5.2.1.99.1071.24993177073256607564948872275593',
+    SeriesInstanceUID:
+      '1.3.6.1.4.1.14519.5.2.1.99.1071.13277129293167305892649949655853',
+    modality: 'CT',
+    slices: 2464,
+    rows: 512,
+    columns: 512,
+    downloadMB: 396,
+  },
+};
+
+/** How a layer looks: a CT window, a PET in grey, or a PET over a CT. */
+export type Look = 'ct' | 'pet' | 'petOverCt';
+
+export type PaneSpec = {
+  id: string;
+  label: string;
+  orientation: 'axial' | 'sagittal' | 'coronal';
+  /** The first layer is the source; a second one is drawn over it. */
+  layers: Array<{ series: SeriesKey; look: Look }>;
+  /** A maximum intensity projection through the whole volume. */
+  mip?: boolean;
+  /** CSS grid placement on a wide screen: row and column, from 1. */
+  row: number;
+  column: number;
+  rowSpan?: number;
+};
+
+export type ScenarioSpec = {
+  id: string;
+  title: string;
+  /** What a pass proves, in one sentence. */
+  proves: string;
+  series: SeriesKey[];
+  rows: number;
+  columns: number;
+  panes: PaneSpec[];
+  /** A synthetic labelmap on the grid of this series. */
+  labelmap?: { series: SeriesKey; kind: 'ellipsoid' | 'petThreshold' };
+  /** The pane that the scripted scroll moves through. */
+  scrollPane?: string;
+  /** The pane that the scripted reformat turns to oblique planes. */
+  reformatPane?: string;
+  /** The MIP pane that the scripted rotation turns. */
+  rotatePane?: string;
+  /** Too heavy for a phone on mobile data: unticked there by default. */
+  heavy?: boolean;
+  /** The time after which the scenario counts as failed, in ms. */
+  timeoutMs: number;
+  /** Runs the draw self-test of the library instead of a layout. */
+  selfTest?: boolean;
+};
+
+const ct = (series: SeriesKey = 'ct') => [{ series, look: 'ct' as Look }];
+const pet = (series: SeriesKey = 'pt') => [{ series, look: 'pet' as Look }];
+const fusion = (ctSeries: SeriesKey, ptSeries: SeriesKey) => [
+  { series: ctSeries, look: 'ct' as Look },
+  { series: ptSeries, look: 'petOverCt' as Look },
+];
+
+/** Three panes in a row, axial, sagittal and coronal, of one look. */
+function mprRow(
+  prefix: string,
+  name: string,
+  layers: PaneSpec['layers'],
+  row: number
+): PaneSpec[] {
+  return (['axial', 'sagittal', 'coronal'] as const).map(
+    (orientation, index) => ({
+      id: `${prefix}_${orientation}`,
+      label: `${name} ${orientation}`,
+      orientation,
+      layers,
+      row,
+      column: index + 1,
+    })
+  );
+}
+
+/**
+ * The scenarios, from light to heavy: the download grows, and so do the
+ * number of panes and layers. The thin-slice CT is the heaviest by far and
+ * comes last.
+ */
+export const SCENARIOS: ScenarioSpec[] = [
+  {
+    id: 'selfTest',
+    title: 'Draw self-test',
+    proves:
+      'The GPU draws 16-bit and float images with the right grey levels. No download.',
+    series: [],
+    rows: 1,
+    columns: 1,
+    panes: [],
+    selfTest: true,
+    timeoutMs: 60000,
+  },
+  {
+    id: 'ctMpr',
+    title: 'MPR of a CT',
+    proves:
+      'Axial, sagittal and coronal planes of a regular CT draw, scroll and turn to oblique planes.',
+    series: ['ct'],
+    rows: 1,
+    columns: 3,
+    panes: mprRow('ct', 'CT', ct(), 1),
+    scrollPane: 'ct_axial',
+    reformatPane: 'ct_sagittal',
+    timeoutMs: 180000,
+  },
+  {
+    id: 'ctLabelmap',
+    title: 'Labelmap on a CT',
+    proves:
+      'A labelmap of two segments draws over the CT in the three planes and follows an oblique plane.',
+    series: ['ct'],
+    rows: 1,
+    columns: 3,
+    panes: mprRow('seg', 'CT and labelmap', ct(), 1),
+    labelmap: { series: 'ct', kind: 'ellipsoid' },
+    scrollPane: 'seg_axial',
+    reformatPane: 'seg_sagittal',
+    timeoutMs: 180000,
+  },
+  {
+    id: 'petMip',
+    title: 'PET planes and MIP',
+    proves:
+      'A PET draws in three planes, and a maximum intensity projection of the whole volume draws and turns.',
+    series: ['pt'],
+    rows: 1,
+    columns: 4,
+    panes: [
+      ...mprRow('pt', 'PET', pet(), 1),
+      {
+        id: 'pt_mip',
+        label: 'PET MIP',
+        orientation: 'coronal',
+        layers: pet(),
+        mip: true,
+        row: 1,
+        column: 4,
+      },
+    ],
+    scrollPane: 'pt_axial',
+    reformatPane: 'pt_sagittal',
+    rotatePane: 'pt_mip',
+    timeoutMs: 180000,
+  },
+  {
+    id: 'petCtFusion',
+    title: 'CT, PET and fusion in 2 x 2',
+    proves:
+      'A CT, a PET and the PET drawn over the CT in colour draw side by side; the fusion turns to oblique planes.',
+    series: ['ct', 'pt'],
+    rows: 2,
+    columns: 2,
+    panes: [
+      {
+        id: 'f_ct',
+        label: 'CT axial',
+        orientation: 'axial',
+        layers: ct(),
+        row: 1,
+        column: 1,
+      },
+      {
+        id: 'f_pt',
+        label: 'PET axial',
+        orientation: 'axial',
+        layers: pet(),
+        row: 1,
+        column: 2,
+      },
+      {
+        id: 'f_fusion_axial',
+        label: 'Fusion axial',
+        orientation: 'axial',
+        layers: fusion('ct', 'pt'),
+        row: 2,
+        column: 1,
+      },
+      {
+        id: 'f_fusion_coronal',
+        label: 'Fusion coronal',
+        orientation: 'coronal',
+        layers: fusion('ct', 'pt'),
+        row: 2,
+        column: 2,
+      },
+    ],
+    scrollPane: 'f_fusion_axial',
+    reformatPane: 'f_fusion_coronal',
+    timeoutMs: 180000,
+  },
+  {
+    id: 'petCtRows',
+    title: 'PET/CT in two rows with a MIP',
+    proves:
+      'Seven panes of a PET/CT hanging protocol draw at once: CT and PET in three planes and a PET MIP.',
+    series: ['ct', 'pt'],
+    rows: 2,
+    columns: 4,
+    panes: [
+      ...mprRow('r_ct', 'CT', ct(), 1),
+      ...mprRow('r_pt', 'PET', pet(), 2),
+      {
+        id: 'r_mip',
+        label: 'PET MIP',
+        orientation: 'coronal',
+        layers: pet(),
+        mip: true,
+        row: 1,
+        column: 4,
+        rowSpan: 2,
+      },
+    ],
+    scrollPane: 'r_ct_axial',
+    reformatPane: 'r_ct_sagittal',
+    rotatePane: 'r_mip',
+    timeoutMs: 240000,
+  },
+  {
+    id: 'tmtv',
+    title: 'Whole-body TMTV layout',
+    proves:
+      'Ten panes of a whole-body PET/CT draw with a PET labelmap on every pane: CT, PET and fusion in three planes, and a MIP.',
+    series: ['wholeBodyCt', 'wholeBodyPt'],
+    rows: 3,
+    columns: 4,
+    panes: [
+      ...mprRow('t_ct', 'CT', ct('wholeBodyCt'), 1),
+      ...mprRow('t_pt', 'PET', pet('wholeBodyPt'), 2),
+      ...mprRow('t_fusion', 'Fusion', fusion('wholeBodyCt', 'wholeBodyPt'), 3),
+      {
+        id: 't_mip',
+        label: 'PET MIP',
+        orientation: 'coronal',
+        layers: pet('wholeBodyPt'),
+        mip: true,
+        row: 1,
+        column: 4,
+        rowSpan: 3,
+      },
+    ],
+    labelmap: { series: 'wholeBodyPt', kind: 'petThreshold' },
+    scrollPane: 't_fusion_axial',
+    reformatPane: 't_fusion_sagittal',
+    rotatePane: 't_mip',
+    heavy: true,
+    timeoutMs: 300000,
+  },
+  {
+    id: 'thinCtMpr',
+    title: 'MPR of a 2464-slice CT',
+    proves:
+      'A CT with more slices than a 3D texture holds draws in three planes, scrolls and turns to oblique planes.',
+    series: ['thinCt'],
+    rows: 1,
+    columns: 3,
+    panes: mprRow('thin', 'Thin CT', ct('thinCt'), 1),
+    scrollPane: 'thin_axial',
+    reformatPane: 'thin_sagittal',
+    heavy: true,
+    timeoutMs: 900000,
+  },
+];
+
+/** The scenario of an id, or undefined. */
+export function getScenario(id: string): ScenarioSpec | undefined {
+  return SCENARIOS.find((scenario) => scenario.id === id);
+}
+
+/** The download of a scenario in MB: each series once. */
+export function downloadOf(scenario: ScenarioSpec): number {
+  return scenario.series.reduce(
+    (total, key) => total + SERIES[key].downloadMB,
+    0
+  );
+}
+
+/**
+ * The memory of the voxels of a scenario in MB, at 2 bytes a voxel for a CT
+ * and 4 for a PET (scaled to SUV).
+ */
+export function voxelMemoryOf(scenario: ScenarioSpec): number {
+  return Math.round(
+    scenario.series.reduce((total, key) => {
+      const { slices, rows, columns, modality } = SERIES[key];
+      return (
+        total + (slices * rows * columns * (modality === 'PT' ? 4 : 2)) / 1e6
+      );
+    }, 0)
+  );
+}
