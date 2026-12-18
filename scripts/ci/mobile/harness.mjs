@@ -19,10 +19,25 @@ export const cases = {
   '2d': 'ct/index.html?texture=2d',
   '3d': 'ct/index.html?texture=3d',
   canvas: 'ct/index.html?backend=cpu',
+  // The same CT study drawn by released 5.29.5, as a baseline.
+  v5: 'v5/ct/index.html',
+  // WebGL 2 alone: does the device drop the last vertex of a buffer?
+  probe: 'probe/index.html',
 };
 export function caseUrl(name, tablet) {
   if (!Object.hasOwn(cases, name)) throw Error('Unknown mobile test');
-  return '/' + cases[name] + (tablet && name !== 'synthetic' ? '&panes=4' : '');
+  const page = cases[name];
+  return '/' + page + (tablet && page.startsWith('ct/') ? '&panes=4' : '');
+}
+// The version field that each page writes into its report.
+export function reportVersion(name) {
+  return { synthetic: 'synthetic', v5: 'v5', probe: 'probe' }[name] ?? 'ct';
+}
+
+function assets(root, dir) {
+  return readdirSync(join(root, dir))
+    .filter((n) => /^[\w.-]+\.(js|css|wasm)$/.test(n))
+    .map((n) => dir + '/' + n);
 }
 
 export async function serve(root, port = 0) {
@@ -33,15 +48,25 @@ export async function serve(root, port = 0) {
     !lstatSync(join(root, 'ct')).isDirectory()
   )
     throw Error('Expected a static build');
+  // The probe and the 5.29.5 baseline are optional parts of a build.
+  const optional = (path) => {
+    try {
+      return lstatSync(join(root, path)).isDirectory();
+    } catch {
+      return false;
+    }
+  };
   let remaining = 128 * 1024 * 1024;
   for (const name of [
     'index.html',
     'ct/index.html',
     'ct.bin',
     'mask.bin',
-    ...readdirSync(join(root, 'assets'))
-      .filter((n) => /^[\w.-]+\.(js|css|wasm)$/.test(n))
-      .map((n) => 'assets/' + n),
+    ...assets(root, 'assets'),
+    ...(optional('probe') ? ['probe/index.html'] : []),
+    ...(optional('v5')
+      ? ['v5/ct/index.html', ...assets(root, 'v5/assets')]
+      : []),
   ]) {
     const path = join(root, name);
     const info = lstatSync(path);
@@ -79,6 +104,8 @@ export async function serve(root, port = 0) {
     });
     res.end(file.data);
   });
+  // Which test pages this build contains.
+  server.serves = (name) => files.has(caseUrl(name, false).split('?')[0]);
   server.listen(port, '127.0.0.1');
   await once(server, 'listening');
   return server;
@@ -138,7 +165,7 @@ export async function runCase(
         !incoming.shots ||
         typeof incoming.shots !== 'object' ||
         !Array.isArray(incoming.errors) ||
-        incoming.version !== (name === 'synthetic' ? 'synthetic' : 'ct')
+        incoming.version !== reportVersion(name)
       )
         throw Error();
       report = incoming;

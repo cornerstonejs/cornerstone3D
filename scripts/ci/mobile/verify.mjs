@@ -1,9 +1,11 @@
 import { createHash } from 'node:crypto';
-import { readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
+import { basename, join } from 'node:path';
 import { PNG } from 'pngjs';
 import { syntheticCheckCount } from './checks.mjs';
+import { advisoryCases } from './devicePlan.mjs';
 import { score } from './ct/score.mjs';
+import { probeVerdict } from './probe/verdict.mjs';
 const [root, ...dirs] = process.argv.slice(2);
 if (!dirs.length)
   throw Error('Pass the fixture directory and at least one capture directory');
@@ -27,9 +29,25 @@ const mask = fixture(
   '3cc663ba86e51562fc4a762347aa8ffcbdb80a71732c921dc4c7d9fe7beb1a00',
   Uint8Array
 );
+// One row per capture for the job summary.
+const rows = [];
+function row(dir, result, notes, report) {
+  const cells = [dir, report.gpu ?? '', result, notes];
+  rows.push(
+    '| ' + cells.map((c) => String(c).replace(/[|\n]/g, ' ')).join(' | ') + ' |'
+  );
+}
 for (const dir of dirs) {
+  // The probe and the 5.29.5 baseline are reported but never fail the run.
+  const advisory = advisoryCases.has(basename(dir));
+  let report = {};
+  function failed(why) {
+    console.error(dir, why);
+    row(dir, advisory ? 'fails (advisory)' : 'FAIL', why, report);
+    if (!advisory) process.exitCode = 1;
+  }
   try {
-    const report = JSON.parse(readFileSync(join(dir, 'results.json'), 'utf8'));
+    report = JSON.parse(readFileSync(join(dir, 'results.json'), 'utf8'));
     if (report.status && report.status !== 'completed')
       throw Error(report.status);
     const frame = (key) => {
@@ -42,6 +60,12 @@ for (const dir of dirs) {
         throw Error('Invalid dimensions ' + key);
       return png;
     };
+    if (report.version === 'probe') {
+      const verdict = probeVerdict(report);
+      console.log(dir, 'vertex probe:', verdict);
+      row(dir, 'probe (advisory)', verdict, report);
+      continue;
+    }
     if (report.version === 'synthetic') {
       if (
         !report.done ||
@@ -51,6 +75,7 @@ for (const dir of dirs) {
       )
         throw Error('Synthetic checks failed');
       console.log(dir, syntheticCheckCount, 'synthetic checks passed');
+      row(dir, 'pass', syntheticCheckCount + ' checks', report);
       continue;
     }
     const pilot = process.env.REPLAY_PILOT === '1';
@@ -69,9 +94,22 @@ for (const dir of dirs) {
       metrics.accepted,
       errors
     );
-    if (errors.length) process.exitCode = 1;
+    if (errors.length) failed(errors.join('; '));
+    else row(dir, advisory ? 'passes (advisory)' : 'pass', '', report);
   } catch (e) {
-    console.error(dir, e.message);
-    process.exitCode = 1;
+    failed(e.message);
   }
 }
+if (process.env.GITHUB_STEP_SUMMARY)
+  appendFileSync(
+    process.env.GITHUB_STEP_SUMMARY,
+    [
+      `### ${process.env.SUMMARY_TITLE || 'Mobile pictures'}`,
+      '',
+      '| Capture | GPU | Result | Notes |',
+      '| --- | --- | --- | --- |',
+      ...rows,
+      '',
+      '',
+    ].join('\n')
+  );

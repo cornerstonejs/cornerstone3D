@@ -10,6 +10,9 @@ const extended = {
   galaxyM32: /\bGalaxy M32$/,
   pixel6: /\bPixel 6$/,
 };
+// Reported, never a failure of the run: the vertex probe describes the
+// device, and released 5.29.5 cannot be fixed by the candidate.
+export const advisoryCases = new Set(['probe', 'v5']);
 export function devicePlan(catalog, includeTablets = false) {
   return Object.entries(
     includeTablets ? { ...phones, ...extended } : phones
@@ -24,9 +27,11 @@ export function devicePlan(catalog, includeTablets = false) {
       osVersion: choice?.os_version,
       browser: apple ? 'safari' : 'chrome',
       tablet: id === 'ipad',
+      // The probe and automatic rendering first: they answer the most if a
+      // session ends early.
       cases: includeTablets
-        ? ['synthetic', 'auto', 'canvas', '2d', '3d']
-        : ['synthetic', 'auto'],
+        ? ['probe', 'auto', 'canvas', '2d', '3d', 'synthetic', 'v5']
+        : ['probe', 'auto', 'synthetic', 'v5'],
     };
   });
 }

@@ -105,6 +105,13 @@ function delta(a, b) {
 export function score(frame, ct, labels, report, { pilot = false } = {}) {
   const errors = [],
     metrics = {};
+  // Released 5.29.5 draws the same study as a baseline. It is held to the
+  // same CT and label geometry. Its own behavior is not a device fault: it
+  // blends the fill more lightly, has no smooth edges or eye on the source,
+  // writes the brush preview into the labelmap, and an undo there brings back
+  // preview voxels that reject no longer removes.
+  const released = report.version === 'v5';
+  const full = !pilot && !released;
   function check(ok, why) {
     if (!ok) errors.push(why);
   }
@@ -137,16 +144,16 @@ export function score(frame, ct, labels, report, { pilot = false } = {}) {
   for (const key of [
     'fill',
     'sagittal',
-    ...(!pilot || shots.smooth ? ['smooth'] : []),
-    ...(!pilot ? ['isolated'] : []),
+    ...(full || shots.smooth ? ['smooth'] : []),
+    ...(full ? ['isolated'] : []),
     ...(peers ? ['peerFill'] : []),
   ]) {
     const m = compare(frame(key), labels, key === 'sagittal', true);
     metrics[key] = m;
     check(m.dice > 0.99 && m.painted > 1000, key + ' label position');
-    check(m.colorError < 8, key + ' label colors');
+    if (!released) check(m.colorError < 8, key + ' label colors');
   }
-  if (!pilot) {
+  if (full) {
     const samples = Object.values(shots)
       .map((s) => s.memory)
       .filter(Boolean);
@@ -196,7 +203,7 @@ export function score(frame, ct, labels, report, { pilot = false } = {}) {
     );
   }
   check(
-    report.preview && report.canUndo && report.restoredPreview,
+    report.preview && report.canUndo && (released || report.restoredPreview),
     'preview lifecycle'
   );
   const before = frame('before');
@@ -204,12 +211,15 @@ export function score(frame, ct, labels, report, { pilot = false } = {}) {
     const s = shots[key];
     const pending = key === 'preview' || key === 'undo';
     check(
-      (key === 'accepted' || s.changed === 0) &&
-        (pilot || (!s.stray && s.pending === pending)),
+      released
+        ? key !== 'before' || s.changed === 0
+        : (key === 'accepted' || s.changed === 0) &&
+            (pilot || (!s.stray && s.pending === pending)),
       key + ' stored labels or preview'
     );
     const d = delta(before, frame(key));
     metrics[key] = d;
+    if (released && key === 'restored') continue;
     const edited = pending || key === 'accepted';
     const footprint = shots.accepted.changed * (before.width / 512) ** 2;
     check(

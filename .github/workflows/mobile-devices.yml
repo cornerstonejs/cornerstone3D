@@ -67,11 +67,16 @@ jobs:
           node-version: '24'
           package-manager-cache: false
       - run: pnpm install --frozen-lockfile
-      - name: Bundle browser checks and the two verified public inputs
+      - name: Bundle the browser checks, released 5.29.5 and the two verified public inputs
         run: |
           python3 -m venv "$RUNNER_TEMP/ctenv"
           "$RUNNER_TEMP/ctenv/bin/pip" install -q pydicom==3.0.2 numpy==2.2.6
           "$RUNNER_TEMP/ctenv/bin/python" scripts/ci/mobile/ct/prepare.py "$RUNNER_TEMP/ct" mobile-dist
+          # The baseline: the CT page built again from released 5.29.5.
+          export LEGACY_DIR="$RUNNER_TEMP/cs5"
+          npm install --prefix "$LEGACY_DIR" --no-fund --no-audit --ignore-scripts --legacy-peer-deps \
+            @cornerstonejs/core@5.29.5 @cornerstonejs/tools@5.29.5 @cornerstonejs/metadata@5.29.5 \
+            @cornerstonejs/utils@5.29.5 @kitware/vtk.js@36.4.1 d3-array@3.2.4 d3-interpolate@3.0.1 gl-matrix@3.4.3
           node scripts/ci/mobile/build.mjs
           cp scripts/ci/mobile/ct/SOURCES.md mobile-dist/
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
@@ -79,6 +84,7 @@ jobs:
           name: static-study
           path: mobile-dist/
           retention-days: 1
+          overwrite: true
 
   devices:
     needs: [revision, build]
@@ -134,13 +140,99 @@ jobs:
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         if: always() && (steps.capture.outcome == 'success' || steps.capture.outcome == 'failure')
         with:
-          name: device-frames-${{ needs.revision.outputs.sha }}
+          name: frames-devices
           path: captures/
           retention-days: 3
+          overwrite: true
+
+  # `/run mobile all` also runs Safari on iPhone and iPad simulators and
+  # Chrome on an Android emulator. Hosted runners draw these through emulated
+  # GPUs, so they are advisory: a failure shows on the job, not on the run.
+  simulators:
+    needs: [revision, build]
+    if: needs.revision.outputs.suite == 'extended'
+    continue-on-error: true
+    runs-on: macos-26
+    timeout-minutes: 40
+    outputs:
+      capture: ${{ steps.capture.outcome }}
+    steps:
+      # No secrets here. The runner serves the candidate's build as static
+      # files and installs nothing.
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: static-study
+          path: mobile-dist
+      - name: Check Safari on iPhone and iPad simulators
+        id: capture
+        env:
+          IOS_VERSION: ${{ vars.CS3D_IOS_VERSION }}
+        run: bash scripts/ci/mobile/ios.sh
+      - name: Include public CT attribution
+        if: always() && (steps.capture.outcome == 'success' || steps.capture.outcome == 'failure')
+        run: mkdir -p captures && cp scripts/ci/mobile/ct/SOURCES.md captures/
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always() && (steps.capture.outcome == 'success' || steps.capture.outcome == 'failure')
+        with:
+          name: frames-simulators
+          path: captures/
+          retention-days: 3
+          overwrite: true
+
+  emulator:
+    needs: [revision, build]
+    if: needs.revision.outputs.suite == 'extended'
+    continue-on-error: true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    outputs:
+      capture: ${{ steps.capture.outcome }}
+    steps:
+      # No secrets here. Playwright drives Chrome in the emulator.
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: static-study
+          path: mobile-dist
+      - name: Check Chrome on an accelerated Android emulator
+        id: capture
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
+          bash scripts/ci/mobile/android.sh
+      - name: Include public CT attribution
+        if: always() && (steps.capture.outcome == 'success' || steps.capture.outcome == 'failure')
+        run: mkdir -p captures && cp scripts/ci/mobile/ct/SOURCES.md captures/
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always() && (steps.capture.outcome == 'success' || steps.capture.outcome == 'failure')
+        with:
+          name: frames-emulator
+          path: captures/
+          retention-days: 3
+          overwrite: true
 
   compare:
-    needs: [revision, devices]
-    if: always() && (needs.devices.outputs.capture == 'success' || needs.devices.outputs.capture == 'failure')
+    needs: [revision, build, devices, simulators, emulator]
+    if: always() && needs.build.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
@@ -158,15 +250,44 @@ jobs:
         with:
           name: static-study
           path: mobile-dist
+      # A job uploads its frames whenever its capture step ran.
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        if: needs.devices.outputs.capture == 'success' || needs.devices.outputs.capture == 'failure'
         with:
-          name: device-frames-${{ needs.revision.outputs.sha }}
-          path: captures
-      - name: Check every available study and retain partial failures
-        run: node scripts/ci/mobile/verify.mjs mobile-dist captures/*/*
+          name: frames-devices
+          path: captures/devices
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        if: needs.simulators.outputs.capture == 'success' || needs.simulators.outputs.capture == 'failure'
+        with:
+          name: frames-simulators
+          path: captures/simulators
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        if: needs.emulator.outputs.capture == 'success' || needs.emulator.outputs.capture == 'failure'
+        with:
+          name: frames-emulator
+          path: captures/emulator
+      - name: Check the real phones against the expected pictures
+        if: needs.devices.outputs.capture == 'success' || needs.devices.outputs.capture == 'failure'
+        env:
+          SUMMARY_TITLE: Real phones
+        run: node scripts/ci/mobile/verify.mjs mobile-dist captures/devices/*/*
+      - name: Check the simulators and the emulator (advisory)
+        if: always() && needs.revision.outputs.suite == 'extended'
+        continue-on-error: true
+        env:
+          SUMMARY_TITLE: Simulators and emulator (advisory)
+        run: |
+          shopt -s nullglob
+          dirs=(captures/simulators/*/* captures/emulator/*/*)
+          if (( ${#dirs[@]} == 0 )); then
+            echo '::warning::The simulators and the emulator captured no frames.'
+            exit 1
+          fi
+          node scripts/ci/mobile/verify.mjs mobile-dist "${dirs[@]}"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         if: always()
         with:
-          name: device-metrics-${{ needs.revision.outputs.sha }}
-          path: captures/*/*/metrics.json
+          name: metrics
+          path: captures/*/*/*/metrics.json
           retention-days: 3
+          overwrite: true

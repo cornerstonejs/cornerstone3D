@@ -15,7 +15,10 @@ try {
     args: ['--enable-unsafe-swiftshader'],
   });
   try {
-    for (const name of selected.length ? selected : Object.keys(cases)) {
+    const names = selected.length
+      ? selected
+      : Object.keys(cases).filter((name) => server.serves(name));
+    for (const name of names) {
       const page = await browser.newPage({
         deviceScaleFactor: Number(scale),
         viewport: { width: tablet ? 1050 : 390, height: 900 },
