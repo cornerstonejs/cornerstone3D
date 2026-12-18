@@ -37,7 +37,12 @@ export default function normalizeViewportPlane(
   viewport: Types.IViewport,
   boundsIJK: Types.BoundsIJK
 ) {
-  const { viewPlaneNormal } = getViewportICamera(viewport);
+  // A caller that works on a private mask can pass an object that is no
+  // viewport. It has no plane, as before the view reference was read here.
+  const { viewPlaneNormal } =
+    typeof viewport?.getViewReference === 'function'
+      ? getViewportICamera(viewport)
+      : ({} as ReturnType<typeof getViewportICamera>);
   if (!viewPlaneNormal) {
     // A viewport with no plane shows its images as they were acquired.
     return { ...acquisitionMapping, boundsIJKPrime: boundsIJK };
