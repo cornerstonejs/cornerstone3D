@@ -51,6 +51,16 @@ phase-specific import tied to its group with
 phases can omit the group. Every segmentation belongs to a collection.
 Omit `collectionId` to use `default`.
 
+Images that do not form a regular volume, such as a series with a missing
+slice, keep one mask frame for each image. This holds for an image labelmap
+and for a labelmap volume derived from a reconstruction of the series. A
+brush stroke on an acquired image changes the frame of that image. In a pane
+that shows the same reconstruction, a stroke changes the frame of the image
+drawn at that slice. In any other pane the frame cannot be established, so
+the stroke is refused before it writes anything, with a `CHANGE_REFUSED`
+event whose reason is `representation`. Edit such a mask on its acquired
+images or in a pane of its reconstruction. Missing slices are never filled.
+
 ## Working with stored data
 
 ```ts

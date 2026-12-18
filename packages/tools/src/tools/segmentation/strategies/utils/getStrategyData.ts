@@ -14,6 +14,7 @@ import {
   resolveLabelmapForSegment,
   getLabelmapLayerImageId,
 } from '../../../../stateManagement/segmentation/labelmapModel';
+import { getIrregularLabelmapFrames } from '../../../../stateManagement/segmentation/labelmapModel/labelmapImageIdMapping';
 import { getSegmentation } from '../../../../stateManagement/segmentation/getSegmentation';
 import {
   frameGeometry,
@@ -88,10 +89,12 @@ function editGrid(
   if (layer) {
     const grid = resolveLabelmapGrid(mask, layer, viewport);
     if (data.volumeId && !grid?.volume) return;
+    const frames =
+      layer.imageIds ?? getIrregularLabelmapFrames(layer)?.imageIds;
     if (
       data.imageId &&
       grid?.imageId &&
-      layer.imageIds?.includes(data.imageId) &&
+      frames?.includes(data.imageId) &&
       data.imageId !== grid.imageId
     )
       return;

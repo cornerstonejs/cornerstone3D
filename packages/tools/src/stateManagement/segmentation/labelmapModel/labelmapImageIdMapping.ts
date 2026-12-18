@@ -1,5 +1,85 @@
-import { cache, type Types, type PlanarViewport } from '@cornerstonejs/core';
+import {
+  cache,
+  metaData,
+  utilities,
+  type Types,
+  type PlanarViewport,
+} from '@cornerstonejs/core';
 import type { LabelmapLayer } from '../../../types/LabelmapTypes';
+
+const sourcesByVolume = new WeakMap<
+  Types.IImageVolume,
+  { imageIds: string[]; length: number; sources?: string[] }
+>();
+const framesByLayer = new WeakMap<
+  LabelmapLayer,
+  { imageIds: string[]; sources: string[]; frames: LabelmapLayer }
+>();
+
+/** The source image of each frame, when the sources are not one regular grid
+ * (the test and tolerance that decide a reconstruction in core). */
+function irregularSources(volume: Types.IImageVolume): string[] | undefined {
+  const { imageIds } = volume;
+  if (!(imageIds?.length > 1) || volume.isDynamicVolume?.()) return;
+  const known = sourcesByVolume.get(volume);
+  if (known?.imageIds === imageIds && known.length === imageIds.length)
+    return known.sources;
+  const sources = imageIds.map(
+    (imageId, k) =>
+      volume.referencedImageIds?.[k] ??
+      cache.getImage(imageId)?.referencedImageId
+  );
+  // Without a position for every source, the grid is the only geometry.
+  if (
+    !sources.every(
+      (id) => id && metaData.get('imagePlaneModule', id)?.imagePositionPatient
+    )
+  )
+    return;
+  const irregular =
+    new Set(sources).size === sources.length &&
+    !utilities.isRegularVolumeGrid(sources);
+  sourcesByVolume.set(volume, {
+    imageIds,
+    length: imageIds.length,
+    sources: irregular ? sources : undefined,
+  });
+  return irregular ? sources : undefined;
+}
+
+/**
+ * A labelmap volume has one frame for each of its source images. When those
+ * images are not one regular grid, the even grid of the volume is only a
+ * reconstruction to draw: an edit of an image belongs in its frame, on the
+ * plane of that image. This gives such a layer's frames as a layer of
+ * images, which the frame routes pair and edit by reference. Undefined when
+ * the layer has no volume, or the grid of its volume holds its frames.
+ */
+function getIrregularLabelmapFrames(
+  layer: LabelmapLayer
+): LabelmapLayer | undefined {
+  const volume = layer?.volumeId && cache.getVolume(layer.volumeId);
+  const sources = volume && irregularSources(volume);
+  if (!sources) return;
+  let entry = framesByLayer.get(layer);
+  if (entry?.imageIds !== volume.imageIds || entry.sources !== sources) {
+    entry = {
+      imageIds: volume.imageIds,
+      sources,
+      frames: {
+        labelmapId: layer.labelmapId,
+        storageKind: 'stack',
+        imageIds: volume.imageIds,
+        referencedImageIds: sources,
+        get labelToSegmentIndex() {
+          return layer.labelToSegmentIndex;
+        },
+      },
+    };
+    framesByLayer.set(layer, entry);
+  }
+  return entry.frames;
+}
 
 function getReferencedImageIdForImageIndex(
   layer: LabelmapLayer,
@@ -93,6 +173,7 @@ function hasMultipleLabelmapImagesPerReferencedImageId(
 
 export {
   forEachLabelmapImageReference,
+  getIrregularLabelmapFrames,
   getLabelmapImageIdsForReferencedImageId,
   getReferencedImageIdForImageIndex,
   hasMultipleLabelmapImagesPerReferencedImageId,

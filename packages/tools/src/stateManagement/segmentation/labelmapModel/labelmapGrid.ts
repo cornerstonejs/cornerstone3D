@@ -17,12 +17,14 @@ import {
 } from './labelmapLayerStore';
 import {
   forEachLabelmapImageReference,
+  getIrregularLabelmapFrames,
   getReferencedImageIdForImageIndex,
   getLabelmapImageIdsForReferencedImageId,
   hasMultipleLabelmapImagesPerReferencedImageId,
 } from './labelmapImageIdMapping';
 import { labelmapFrameGroup } from './labelmapFrames';
 import { getLabelmapPixels } from './dynamicLabelmapVolume';
+import { drawsSameGrid, samePlane } from './labelmapReconstruction';
 
 /** A grid owns its geometry and its pixels. No actor is needed to read or edit it. */
 export type LabelmapGrid = {
@@ -88,11 +90,13 @@ export function frameGrid(imageId: string): LabelmapGrid | undefined {
  * A gap contributes no pixels. Keep each frame's own in-plane transform
  * and let the usual brush iterator test the exact voxel centres. */
 export function intersectedFrames(
-  layer: LabelmapLayer,
+  maskLayer: LabelmapLayer,
   imageId: string,
   centers: Types.Point3[],
   radius: number
 ): string[] {
+  const layer =
+    (maskLayer && getIrregularLabelmapFrames(maskLayer)) ?? maskLayer;
   const index = layer?.imageIds?.indexOf(imageId) ?? -1;
   if (
     index < 0 ||
@@ -131,7 +135,9 @@ export function intersectedFrames(
  * Use the mask's whole grid whenever it has one. Resolving a single referenced
  * frame first would discard the slice spacing and the adjacent voxels, even
  * when the cursor is between slice centers. Video and independent 2D images
- * can still be edited one frame at a time on the referenced plane.
+ * can still be edited one frame at a time on the referenced plane. The grid
+ * of a volume over images that are not one regular grid is a reconstruction,
+ * so it stands for the frames only in a pane of that reconstruction.
  */
 export function resolveLabelmapGrid(
   segmentation: Segmentation,
@@ -150,7 +156,21 @@ export function resolveLabelmapGrid(
   if (volume) {
     const uid = volume.metadata?.FrameOfReferenceUID;
     if (frame && uid && frame !== uid) return;
-    return volumeGrid(volume, viewport);
+    const frames = layer.volumeId && getIrregularLabelmapFrames(layer);
+    // Slice k of a pane on the same reconstruction draws the image of frame k.
+    if (!frames || drawsSameGrid(volume, frames.referencedImageIds, viewport))
+      return volumeGrid(volume, viewport);
+    // Elsewhere the grid puts a frame off the plane of its image. Only the
+    // frame of the image on display has a known place, and a current image
+    // of another volume is only a nearest reference.
+    if (needsVolume || (viewport as PlanarViewport)?.getVolumeId?.()) return;
+    const imageId = (viewport as PlanarViewport)?.getCurrentImageId?.();
+    const matches = imageId
+      ? getLabelmapImageIdsForReferencedImageId(frames, imageId)
+      : [];
+    if (matches.length === 1 && samePlane(matches[0], imageId))
+      return alignedFrameGrid(matches[0], viewport);
+    return;
   }
   if (!layer.imageIds?.length) return;
   const imageId = (viewport as PlanarViewport)?.getCurrentImageId?.();
@@ -177,24 +197,29 @@ export function resolveLabelmapGrid(
           segmentation.segmentationId
         )?.filter((id) => layer.imageIds.includes(id)) ?? [])
       : getLabelmapImageIdsForReferencedImageId(layer, imageId);
-    if (matches.length > 1) return;
-    if (matches.length === 1) {
-      const grid = frameGrid(matches[0]);
-      if (!grid) return;
-      const normal = viewport?.getViewReference?.()?.viewPlaneNormal;
-      const direction = grid.imageData.getDirection();
-      if (
-        !normal ||
-        Math.abs(
-          normal[0] * direction[6] +
-            normal[1] * direction[7] +
-            normal[2] * direction[8]
-        ) >
-          1 - 1e-5
-      ) {
-        return grid;
-      }
-    }
+    if (matches.length === 1) return alignedFrameGrid(matches[0], viewport);
+  }
+}
+
+/** A frame grid, when the pane looks at that frame along its normal. */
+function alignedFrameGrid(
+  imageId: string,
+  viewport?: Types.IViewport
+): LabelmapGrid | undefined {
+  const grid = frameGrid(imageId);
+  if (!grid) return;
+  const normal = viewport?.getViewReference?.()?.viewPlaneNormal;
+  const direction = grid.imageData.getDirection();
+  if (
+    !normal ||
+    Math.abs(
+      normal[0] * direction[6] +
+        normal[1] * direction[7] +
+        normal[2] * direction[8]
+    ) >
+      1 - 1e-5
+  ) {
+    return grid;
   }
 }
 

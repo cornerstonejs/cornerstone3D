@@ -2,6 +2,7 @@ import { cache, Enums, metaData, type Types } from '@cornerstonejs/core';
 import type { LabelmapLayer } from '../../../types/LabelmapTypes';
 import {
   forEachLabelmapImageReference,
+  getIrregularLabelmapFrames,
   getReferencedImageIdForImageIndex,
 } from './labelmapImageIdMapping';
 import OverlayImageCandidates from './overlayImageCandidates';
@@ -148,7 +149,11 @@ export class StackLabelmapImageReferences {
 
   constructor(stackImageIds: string[], layers: LabelmapLayer[]) {
     this.stackImageIds = stackImageIds ?? [];
-    this.layers = layers;
+    // The grid of a volume over images that are not one regular grid puts
+    // its frames off their images. Pair each frame with its own image.
+    this.layers = layers.map(
+      (layer) => getIrregularLabelmapFrames(layer) ?? layer
+    );
     this.signature = getSignature(stackImageIds, layers);
   }
 

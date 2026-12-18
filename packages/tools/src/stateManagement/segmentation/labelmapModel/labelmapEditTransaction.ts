@@ -9,6 +9,7 @@ import type {
 } from '../../../types/LabelmapTypes';
 import { getLabelmap, getOrCreateLabelmapVolume } from './labelmapLayerStore';
 import {
+  getIrregularLabelmapFrames,
   getLabelmapImageIdsForReferencedImageId,
   getReferencedImageIdForImageIndex,
 } from './labelmapImageIdMapping';
@@ -321,10 +322,9 @@ function getLockedVoxelsOnOtherLayers(
 
     // A sparse sibling can contain no image on this slice. If several
     // images share the reference, respect protection on every one.
-    const images =
-      targetOptions.preferVolume || layer.volumeId
-        ? [undefined]
-        : matchingFrames(layer, targetOptions);
+    const images = editsVolume(layer, targetOptions)
+      ? [undefined]
+      : matchingFrames(layer, targetOptions);
     for (const imageId of images) {
       const { voxelManager } = resolveLabelmapLayerEditTarget(
         layer,
@@ -359,17 +359,32 @@ function getCurrentViewportImageId(viewport?: Types.IViewport): string {
     : undefined;
 }
 
-function matchingFrames(
+/** A volume over images that are not one regular grid is edited through its
+ * frames, unless the stroke itself is on a volume grid. */
+function editsVolume(
   layer: LabelmapLayer,
+  options: Pick<ResolveLabelmapLayerEditTargetOptions, 'preferVolume'>
+): boolean {
+  return (
+    !!options.preferVolume ||
+    (!!layer.volumeId && !getIrregularLabelmapFrames(layer))
+  );
+}
+
+function matchingFrames(
+  maskLayer: LabelmapLayer,
   options: ResolveLabelmapLayerEditTargetOptions
 ): string[] {
+  const layer = getIrregularLabelmapFrames(maskLayer) ?? maskLayer;
   const current =
     options.imageId ?? getCurrentViewportImageId(options.viewport);
   const images = layer.imageIds;
   if (!current || !images?.length) return [];
   if (images.includes(current)) return [current];
 
-  const source = options.sourceLayer;
+  const source =
+    options.sourceLayer &&
+    (getIrregularLabelmapFrames(options.sourceLayer) ?? options.sourceLayer);
   const index = source?.imageIds?.indexOf(current) ?? -1;
   const reference =
     index < 0 ? current : getReferencedImageIdForImageIndex(source, index);
@@ -398,7 +413,7 @@ function resolveLabelmapLayerEditTarget(
   layer: LabelmapLayer,
   options: ResolveLabelmapLayerEditTargetOptions = {}
 ): LabelmapLayerEditTarget {
-  if (options.preferVolume || layer.volumeId) {
+  if (editsVolume(layer, options)) {
     const volume = getOrCreateLabelmapVolume(layer, options.viewport);
 
     return {
@@ -546,7 +561,7 @@ function eraseLabelmapEditTransactionOverwrites(
       return;
     }
 
-    if (options.preferVolume || layer.volumeId) {
+    if (editsVolume(layer, options)) {
       eraseVolumeLayer(layer, binding, options, modifiedSlices);
       return;
     }

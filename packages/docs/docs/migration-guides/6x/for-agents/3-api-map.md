@@ -1141,6 +1141,7 @@ and [editing masks that overlap](./6-display-layer.md#editing-overlapping-masks)
 | `utilities.segmentation.segmentContourAction`                                                             | Public | Replaced | Use `utilities.segmentation.getSegmentLargestBidirectional` and hydrate the resulting measurement with `SegmentBidirectionalTool`.                                                            |
 | `utilities.segmentation.growCut.run`                                                                      | Public | Changed  | Pass a segment target and options with the source viewport. For detached seeds use `growCut.compute` instead.                                                                                 |
 | `interpolate`                                                                                             | Public | Changed  | In `@cornerstonejs/labelmap-interpolation`, put `preview` beside `segmentIndex`. Supply a viewport for a draft. The segment determines the label.                                             |
+| Painting a labelmap volume of images that are not one regular grid, as a series with a missing slice      | Public | Changed  | A stroke on an acquired image changes that image's frame. A pane of the same reconstruction changes the frame its slice draws. Other panes refuse: `CHANGE_REFUSED`, reason `representation`. |
 
 ### Contours, ranges and redraw
 

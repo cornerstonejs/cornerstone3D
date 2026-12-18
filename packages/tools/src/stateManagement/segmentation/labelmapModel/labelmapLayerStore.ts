@@ -18,6 +18,7 @@ import {
 } from './labelmapReconstruction';
 import {
   forEachLabelmapImageReference,
+  getIrregularLabelmapFrames,
   hasMultipleLabelmapImagesPerReferencedImageId,
 } from './labelmapImageIdMapping';
 import {
@@ -320,7 +321,9 @@ function getLabelmapForImageId(
   imageId: string
 ): LabelmapLayer | undefined {
   return getLabelmaps(segmentation).find((layer) =>
-    layer.imageIds?.includes(imageId)
+    (layer.imageIds ?? getIrregularLabelmapFrames(layer)?.imageIds)?.includes(
+      imageId
+    )
   );
 }
 

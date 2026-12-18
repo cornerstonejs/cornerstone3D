@@ -17,6 +17,7 @@ import { getLockedSegmentIndices } from '../../stateManagement/segmentation/segm
 
 import { getSegmentation } from '../../stateManagement/segmentation/getSegmentation';
 import { resolveLabelmapGrid } from '../../stateManagement/segmentation/labelmapModel/labelmapGrid';
+import { getIrregularLabelmapFrames } from '../../stateManagement/segmentation/labelmapModel/labelmapImageIdMapping';
 import { getActiveSegmentIndex } from '../../stateManagement/segmentation/getActiveSegmentIndex';
 import { StrategyCallbacks } from '../../enums';
 import { runEdit } from '../../display/runEdit';
@@ -210,10 +211,15 @@ export default class LabelmapBaseTool extends BaseTool {
       resolveLabelmapForSegment(active, activeSegmentIndex);
     const grid = layer && resolveLabelmapGrid(active, layer, viewport);
     if (!grid) return;
+    // A frame of a volume over irregular images reads its own image. The
+    // reconstruction would sample a neighboring image near a gap.
+    const framed = !grid.volume && getIrregularLabelmapFrames(layer);
     const referencedVolumeId =
       this.configuration.threshold?.volumeId ??
-      getLabelmapReferenceVolume(viewport, active, layer)?.volumeId ??
-      grid.volume?.referencedVolumeId;
+      (framed
+        ? undefined
+        : (getLabelmapReferenceVolume(viewport, active, layer)?.volumeId ??
+          grid.volume?.referencedVolumeId));
     return grid.volume
       ? { volumeId: grid.volume.volumeId, referencedVolumeId, segmentsLocked }
       : { imageId: grid.imageId, referencedVolumeId, segmentsLocked };
@@ -507,7 +513,8 @@ export default class LabelmapBaseTool extends BaseTool {
     const layer = resolveLabelmapForSegment(mask, segmentIndex);
     if (!layer) return false;
     const resolved = resolveLabelmapGrid(mask, layer, viewport);
-    if (!resolved) return false;
+    // As the brush does: this pane cannot establish the destination frame.
+    if (!resolved) return rejectChange('representation', target, viewport);
     const { imageData, voxelManager: pixels } = resolved;
     const volume = {
       dimensions: imageData.getDimensions(),

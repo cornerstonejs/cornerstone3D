@@ -34,7 +34,7 @@ function sameNumbers(
   return true;
 }
 
-function samePlane(maskId: string, sourceId: string) {
+export function samePlane(maskId: string, sourceId: string) {
   const mask = metaData.get('imagePlaneModule', maskId);
   const source = metaData.get('imagePlaneModule', sourceId);
   return (
@@ -51,6 +51,44 @@ function samePlane(maskId: string, sourceId: string) {
     ) &&
     sameNumbers(mask.pixelSpacing, source.pixelSpacing, 2)
   );
+}
+
+const sameGrids = new WeakMap<
+  Types.IImageVolume,
+  WeakSet<Types.IImageVolume>
+>();
+
+/** Whether a pane draws a volume of `sources`, in order, on the grid of
+ * `volume`. Its slice k then shows the image of frame k of `volume`. */
+export function drawsSameGrid(
+  volume: Types.IImageVolume,
+  sources: string[],
+  viewport?: Types.IViewport
+): boolean {
+  const ids = (viewport as PlanarViewport)?.getVolumeIds?.();
+  if (!ids?.length) return false;
+  let matches = sameGrids.get(volume);
+  for (const id of ids) {
+    const source = cache.getVolume(id);
+    if (!source || source.isDynamicVolume?.()) continue;
+    if (matches?.has(source)) return true;
+    if (
+      source.imageIds?.length === sources.length &&
+      source.imageIds.every((imageId, k) => imageId === sources[k]) &&
+      sameNumbers(source.origin, volume.origin, 3) &&
+      sameNumbers(source.direction, volume.direction, 9) &&
+      sameNumbers(source.spacing, volume.spacing, 3) &&
+      sameNumbers(source.dimensions, volume.dimensions, 3)
+    ) {
+      if (!matches) {
+        matches = new WeakSet();
+        sameGrids.set(volume, matches);
+      }
+      matches.add(source);
+      return true;
+    }
+  }
+  return false;
 }
 
 /** Only a complete, one-to-one match can share a source's reconstruction.
