@@ -995,6 +995,11 @@ describe('SegmentationIntersectionTool with the surface of a segmentation on a 3
       height: 300,
       useEnableElement: true,
     });
+    // A 3D viewport without an image draws every surface in its scope and
+    // takes the frame of the first. Leave the sphere of the first frame out.
+    csTools3d.context
+      .forViewport(renderingEngine.getViewport(other3DId))
+      .scope.exclude({ segmentationId });
     addSphereSegmentation({
       id: otherFrameSegmentationId,
       surfaceGeometryId: `${geometryId}OtherFrame`,
