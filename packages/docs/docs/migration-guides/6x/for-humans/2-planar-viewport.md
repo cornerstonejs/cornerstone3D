@@ -146,14 +146,46 @@ device can draw it (`setTextureMode('3d')`), and by the 3D viewport. See
 [slab texture selection](../for-agents/2-rendering-changes.md#slab-texture-selection)
 and [choose a texture mode](../for-agents/2-rendering-changes.md#choose-a-texture-mode).
 
+## The look of each display set
+
+In 5.x a viewport had property calls: `setProperties` set the window, the
+colormap or the invert, `getProperties` read them and `resetProperties`
+cleared them. In a fusion, a volume id chose the volume. In 6.0 the look is
+the **appearance** of one display set in one viewport. Every viewport sets
+it by the display set id, and the same display set in another viewport
+keeps its own.
+
+```ts
+// Window the PET of this fusion; the CT keeps its own window
+viewport.setDisplaySetAppearance(petDisplaySetId, {
+  voiRange: { lower: 0, upper: 5 },
+});
+
+// Without an id, the call sets the display set mounted first
+viewport.setDisplaySetAppearance({ invert: true });
+
+// What the PET is drawn with, its defaults included
+viewport.getEffectiveDisplaySetAppearance(petDisplaySetId);
+
+// Back to the defaults of the PET
+viewport.resetDisplaySetAppearance(petDisplaySetId);
+```
+
+The other property calls of 5.x are keys of the appearance too, such as a
+slab (`setSlabThickness`, `setBlendMode`) and the window of a video or a
+slide (`setVOI`). The default properties are gone: the application keeps
+its own default and sets it.
+[The keys of setProperties](../for-agents/3-api-map.md#the-keys-of-setproperties)
+lists every key.
+
 ## Phones and tablets
 
-On phones and tablets the 3D texture was the weak point. Some Android
-devices report a 3D texture size of 2048 or more and draw only 256 per
-axis, and iOS stops a tab that runs out of GPU memory without an event. A
-planar viewport shows every plane without a 3D texture of the series, and a
-device without WebGL draws the slices on a 2D canvas. That removes the
-cause of the failures that 5.x had on these devices.
+6.0 solves rendering on phones and tablets. On these devices the 3D texture
+was the weak point: some Android devices report a 3D texture size of 2048
+or more and draw only 256 per axis, and iOS stops a tab that runs out of
+GPU memory without an event. A planar viewport shows every plane without a
+3D texture of the series, and a device without WebGL draws the slices on a
+2D canvas.
 
 The repository tests it on these devices:
 

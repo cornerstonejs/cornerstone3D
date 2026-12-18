@@ -34,7 +34,7 @@ const humanInputs = {
   'for-humans/2-planar-viewport.md': `
     import { Enums, setTextureMode } from '@cornerstonejs/core';
     declare const viewport: Pane;
-    declare const displaySetId: string;
+    declare const displaySetId: string, petDisplaySetId: string;
   `,
   'for-humans/3-dimension-groups.md': `
     declare const left: Pane, right: Pane;

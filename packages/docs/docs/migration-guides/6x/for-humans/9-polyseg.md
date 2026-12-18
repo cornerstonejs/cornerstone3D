@@ -38,16 +38,14 @@ for the details.
 
 ## What changed
 
-<!-- prettier-ignore-start -->
-| Change | What it speeds up | Gain of this change alone |
-| --- | --- | --- |
-| Joining the contours of neighboring slices reuses nearest-point searches and bounds its search for a path, with the same seams as before | Contours to a surface | {/* Waiting for the owner: the gain of this change alone is not recorded. */} |
-| A labelmap is read in slabs, all labels in one pass, and only where it holds labels | Labelmap to a surface | {/* Waiting for the owner: the gain of this change alone is not recorded. */} |
-| Mesh neighbors are built in vertex order, and the smoothing keeps the passband and 20 passes of VTK | Labelmap to a surface | {/* Waiting for the owner: the gain of this change alone is not recorded. */} |
-| The smoothing loop runs on WebAssembly SIMD where the browser can, else the same loop in scalar code | Labelmap to a surface | Body outline: 99 ms without SIMD, 84 ms with it |
-| A plane sweep visits only the triangles that a slice crosses, and the rasterizer writes runs of voxels | Surface, contours or ribbon to a labelmap | {/* Waiting for the owner: the gain of this change alone is not recorded. */} |
-| The worker fills contours line by line and loads its dependencies only when it needs them | Contours to a labelmap, filled in the worker | {/* Waiting for the owner: the gain of this change alone is not recorded. */} |
-<!-- prettier-ignore-end -->
+| Change                                                                                                                                   | What it speeds up                            |
+| ---------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------- |
+| Joining the contours of neighboring slices reuses nearest-point searches and bounds its search for a path, with the same seams as before | Contours to a surface                        |
+| A labelmap is read in slabs, all labels in one pass, and only where it holds labels                                                      | Labelmap to a surface                        |
+| Mesh neighbors are built in vertex order, and the smoothing keeps the passband and 20 passes of VTK                                      | Labelmap to a surface                        |
+| The smoothing loop runs on WebAssembly SIMD where the browser can, else the same loop in scalar code                                     | Labelmap to a surface                        |
+| A plane sweep visits only the triangles that a slice crosses, and the rasterizer writes runs of voxels                                   | Surface, contours or ribbon to a labelmap    |
+| The worker fills contours line by line and loads its dependencies only when it needs them                                                | Contours to a labelmap, filled in the worker |
 
 The SIMD loop is part of the one WebAssembly file. A browser that cannot
 run it takes the scalar loop by itself, with no setting and no other
