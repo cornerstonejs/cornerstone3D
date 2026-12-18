@@ -584,6 +584,30 @@ async function showComparison(
         .flatMap((report) => report.scenarios)
         .find((entry) => entry.scenarioId === id)?.title ?? id;
 
+    // The self-test draws no layout: its texture formats say more than
+    // timings it does not have.
+    if (reports.some((report) => find(report)?.selfTest)) {
+      rows.push(
+        [`${title}: status`, (report) => find(report)?.status ?? 'not run'],
+        [
+          `${title}: texture formats`,
+          (report) => {
+            const cases = (
+              find(report)?.selfTest as
+                | { cases?: Array<{ dataType: string; textureFormat: string }> }
+                | undefined
+            )?.cases;
+            return (cases ?? [])
+              .map(
+                ({ dataType, textureFormat }) => `${dataType} ${textureFormat}`
+              )
+              .join(', ');
+          },
+        ]
+      );
+      return;
+    }
+
     rows.push(
       [`${title}: status`, (report) => find(report)?.status ?? 'not run'],
       [
