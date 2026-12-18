@@ -14,12 +14,22 @@ export const CONTROL_POINTS_CODE = {
   value: 'ControlPoints',
 };
 
+/**
+ * The concept name of the TEXT item that adds support for contours with holes:
+ * the vertex count of each ring of the closed path, outline first, negative
+ * for a ring stored in reverse (for example "4 -4 4"). Readers that do not
+ * know it read the path as one polygon whose area already excludes the holes.
+ */
 export const CONTOUR_RINGS_CODE = {
   schemeDesignator: CS3D_DESIGNATOR,
   meaning: 'Contour Ring Vertex Counts',
   value: 'ContourRings',
 };
 
+/**
+ * The concept name of the optional TEXT item with each hole's control points
+ * and spline type (JSON), for editing holes after import.
+ */
 export const HOLE_CONTROLS_CODE = {
   schemeDesignator: CS3D_DESIGNATOR,
   meaning: 'Contour Hole Editing Data',

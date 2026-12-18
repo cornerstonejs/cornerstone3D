@@ -38,8 +38,11 @@ export default class ControlPointPolyline extends TID300Polyline {
       use3DSpatialCoordinates: is3DMeasurement,
     } = self.props;
 
-    // Keep ring ownership on this measurement, even for freehand ROIs
-    // that have no control points. Never infer ownership from proximity.
+    // Adds support for contours with holes. The graphic is one closed path:
+    // the outline, then each hole in the opposite direction (joinContourRings).
+    // Store the ring vertex counts and any hole editing data as 99CS3D TEXT
+    // items so a reader can split the path again. This runs before the early
+    // return below, so freehand ROIs without control points keep their holes.
     if (self.props.contourRings) {
       const firstNumeric = contentEntries.findIndex(
         (item) => item.ValueType === 'NUM'

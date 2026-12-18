@@ -79,6 +79,8 @@ class PlanarFreehandROI extends BaseAdapter3D {
     const mgContentSeq = toArray(
       (MeasurementGroup as Record<string, unknown>).ContentSequence
     );
+    // Holes come only from the ContourRings item. Separate boundaries are
+    // never turned into holes because one encloses another.
     const ringItem = mgContentSeq.find((item) =>
       MeasurementReport.codeValueMatch(item, {
         CodeValue: CONTOUR_RINGS_CODE.value,
