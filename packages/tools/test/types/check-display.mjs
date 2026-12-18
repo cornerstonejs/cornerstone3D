@@ -45,32 +45,10 @@ const humanInputs = {
   'for-humans/5-scope.md': `
     import {
       display,
-      init as toolsInit,
+      init,
       segmentation,
       type Types,
     } from '@cornerstonejs/tools';
-    // Bridge the decided 'source' / per-viewport-type defaultRepresentation
-    // shape landing in a sibling branch while keeping all other init fields
-    // checked against @cornerstonejs/tools.
-    type DecidedDefaultRepresentation =
-      | 'source'
-      | Types.DisplayRepresentation
-      | {
-          planar?: 'source' | Types.DisplayRepresentation;
-          volume3d?: 'source' | Types.DisplayRepresentation;
-        };
-    type DecidedToolsConfig = Omit<
-      NonNullable<Parameters<typeof toolsInit>[0]>,
-      'display'
-    > & {
-      display?: Omit<
-        NonNullable<NonNullable<Parameters<typeof toolsInit>[0]>['display']>,
-        'defaultRepresentation'
-      > & {
-        defaultRepresentation?: DecidedDefaultRepresentation;
-      };
-    };
-    declare function init(config?: DecidedToolsConfig): boolean;
     declare module '@cornerstonejs/tools' {
       interface SourceScopeKeys {
         cardiacPhase: 'same';
