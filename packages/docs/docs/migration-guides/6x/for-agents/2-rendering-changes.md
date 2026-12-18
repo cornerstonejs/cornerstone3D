@@ -2640,15 +2640,16 @@ viewport.addDisplaySet('labelmap', { role: 'overlay' });
   `clipAndCacheSurfacesForViewport` has the `sliceIndex` of its slice. The
   points of a contour are the same, in another order.
 - **A Surface representation shows as its cut.** On a planar viewport the
-  surface of each segment is a prop of the renderer of the viewport. Where
-  the viewport cuts the slice from the volume of the images, the surface is
-  clipped to the slice on display, 0.05 mm on each side, as
-  on the legacy volume viewport: a thin outline on a slice that cuts the
-  surface, nothing on a slice that does not, and the clipping follows each
-  scroll. Where the viewport draws its images, the surface is drawn whole,
-  as on the legacy stack viewport:
-  in front of the image where it stands toward the viewer, hidden by the
-  image where it stands behind it. Adding a surface does not move the view.
+  surface of each segment is a prop of the renderer of the viewport. It
+  draws the lines where the surface crosses the plane on display, 2 px
+  wide, whether the viewport draws its images or cuts the slice from a
+  volume: an outline on a slice that cuts the surface, nothing on a slice
+  that does not. The main thread cuts the surface again at each change of
+  the camera, so the lines follow each scroll and change of orientation.
+  The style `renderFullSurface: true` draws the whole surface instead. With
+  the CPU backend a planar viewport has no renderer for the prop, and a
+  Surface representation does not show; a Contour representation of the
+  same segmentation does. Adding a surface does not move the view.
   The legacy viewport reset its camera, which moved a volume to its centre
   slice. The colour of a segment follows a change, as in 3D.
   `getActors()` does not list the prop. `getSurfaceActorEntry` of
