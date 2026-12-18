@@ -279,7 +279,7 @@ async function run() {
     core: {
       rendering: {
         preferSizeOverAccuracy: false,
-        strictZSpacingForVolumeViewport: true,
+        strictSliceSpacing: true,
       },
     },
   });

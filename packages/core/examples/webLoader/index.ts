@@ -148,7 +148,6 @@ addButtonToToolbar({
 async function run() {
   // Init Cornerstone and related libraries
   await initDemo();
-  // Define tool groups to add the segmentation display tool to
   const toolGroup = ToolGroupManager.createToolGroup(toolGroupId);
   addManipulationBindings(toolGroup);
 

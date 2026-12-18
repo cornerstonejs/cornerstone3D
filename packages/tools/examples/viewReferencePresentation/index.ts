@@ -503,7 +503,6 @@ async function run() {
   // Assign the initial viewport
   viewport = renderingEngine.getViewport<PlanarViewport>(viewportId0);
 
-  // Define tool groups to add the segmentation display tool to
   const toolGroup = ToolGroupManager.createToolGroup(toolGroupId);
   addManipulationBindings(toolGroup);
   toolGroup.setToolActive(cornerstoneTools.PanTool.toolName, {

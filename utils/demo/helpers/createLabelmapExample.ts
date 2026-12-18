@@ -1,5 +1,5 @@
 import * as core from '@cornerstonejs/core';
-import { Enums, segmentation } from '@cornerstonejs/tools';
+import { Enums, segmentation, ToolGroupManager } from '@cornerstonejs/tools';
 import { fillVolumeLabelmapWithMockData } from '../../test/fillVolumeLabelmapWithMockData';
 import initDemo from './initDemo';
 import type { DemoConfig } from './exampleParameters';
@@ -52,6 +52,9 @@ export async function createLabelmapExample(
     ]);
   }
   const engine = new core.RenderingEngine('myRenderingEngine');
+  // The views join a tool group, although it has no tools: contours, such as
+  // those of defaultRepresentation: 'Contour', draw only in a tool group.
+  const toolGroup = ToolGroupManager.createToolGroup('labelmap-styles');
   const row = document.createElement('div');
   row.style.display = 'flex';
   document.getElementById('content').appendChild(row);
@@ -70,6 +73,7 @@ export async function createLabelmapExample(
           background: [0.2, 0, 0.2],
         },
       });
+      toolGroup.addViewport(viewportId, engine.id);
       const viewport = engine.getViewport<core.PlanarViewport>(viewportId);
       await viewport.setDisplaySets({ displaySetId });
       return viewport;

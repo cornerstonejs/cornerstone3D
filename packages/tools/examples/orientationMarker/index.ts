@@ -136,7 +136,6 @@ const renderingEngineId = 'myRenderingEngine';
  * Runs the demo
  */
 async function run() {
-  // Define tool groups to add the segmentation display tool to
   ctToolGroup = ToolGroupManager.createToolGroup(ctToolGroupId);
   ptToolGroup = ToolGroupManager.createToolGroup(ptToolGroupId);
 

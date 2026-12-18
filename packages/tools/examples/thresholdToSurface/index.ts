@@ -52,6 +52,10 @@ async function run() {
   row.style.cssText = 'display:flex;gap:12px;flex-wrap:wrap';
   document.getElementById('content').append(row);
   const left = await showSpheres(engine, row, 'mask', study);
+  // The planar view joins a tool group, although it has no tools: contours,
+  // such as a defaultRepresentation of 'Contour', draw only in a tool group.
+  const maskGroup = ToolGroupManager.createToolGroup('mask');
+  maskGroup.addViewport(left.viewport.id, engine.id);
   const { element, caption } = makePane(row);
   const viewportId = 'surface';
   engine.enableElement({
