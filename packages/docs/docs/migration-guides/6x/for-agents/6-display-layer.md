@@ -542,6 +542,14 @@ Cornerstone registers itself. A contour shows on its own slice only, also
 in a thick slab or a MIP view, while a labelmap follows the slab, as in
 5.x.
 
+A contour draws in the SVG layer of the tools over the canvas, as an
+annotation does, as in 5.x. It shows above every image and labelmap of
+the pane, whatever their order. `blendMode` is a labelmap style, and a
+Contour style refuses it. A capture of the canvas pixels, such as
+`viewport.canvas.toDataURL()`, holds no contours: add the SVG layer,
+`viewport.element.querySelector('.svg-layer')`, to the capture, as for
+annotations.
+
 ```ts
 // At startup, before any viewport. Each type without a value draws 'source'.
 initTools({
