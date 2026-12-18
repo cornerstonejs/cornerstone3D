@@ -509,7 +509,11 @@ function isCornerstoneInitialized(): boolean {
 function resetInitialization(): void {
   initialWebGLWait = undefined;
   csRenderInitialized = false;
+  warnedStrictZSpacing = false;
 }
+
+/** The 5.x name of `rendering.strictSliceSpacing` is reported once. */
+let warnedStrictZSpacing = false;
 
 /**
  * Gives a configuration with the 5.x key
@@ -517,7 +521,8 @@ function resetInitialization(): void {
  * `rendering.strictSliceSpacing`, for `init` to merge with the defaults and
  * for `setConfiguration` to keep. When both keys are given, the new one
  * wins, also when it is false; a key whose value is undefined is not given.
- * The configuration that the caller passed is not changed.
+ * The first 5.x key logs a warning that names the new key, once per
+ * initialization. The configuration that the caller passed is not changed.
  */
 function normalizeConfiguration(
   configuration: Cornerstone3DConfig
@@ -529,6 +534,13 @@ function normalizeConfiguration(
   }
 
   const { strictZSpacingForVolumeViewport, ...renamed } = rendering;
+
+  if (strictZSpacingForVolumeViewport !== undefined && !warnedStrictZSpacing) {
+    warnedStrictZSpacing = true;
+    log.warn(
+      'rendering.strictZSpacingForVolumeViewport is now rendering.strictSliceSpacing. The 5.x name still works in init and setConfiguration, but getConfiguration() holds only the new one, which wins when both are given.'
+    );
+  }
 
   if (renamed.strictSliceSpacing === undefined) {
     renamed.strictSliceSpacing = strictZSpacingForVolumeViewport;

@@ -5,6 +5,7 @@ import {
   beforeAll,
   afterAll,
   afterEach,
+  jest,
 } from '@jest/globals';
 import {
   init,
@@ -14,6 +15,7 @@ import {
 } from '../src/init';
 import { addProvider, removeProvider } from '../src/metaData';
 import calculateSpacingBetweenImageIds from '../src/utilities/calculateSpacingBetweenImageIds';
+import { coreLog } from '../src/utilities/logger';
 
 /**
  * Two images at one position, as the frames of a multiframe file without a
@@ -183,5 +185,36 @@ describe('rendering.strictSliceSpacing and its 5.x name', () => {
 
     expect(getConfiguration().rendering.strictSliceSpacing).toBe(true);
     expect(spacing()).toBe(0);
+  });
+  it('warns once that the 5.x key is renamed, and never for the new key', () => {
+    const warn = jest
+      .spyOn(coreLog.getLogger('init'), 'warn')
+      .mockImplementation(() => {});
+    const renamed = () =>
+      warn.mock.calls.filter(([message]) =>
+        /strictZSpacingForVolumeViewport is now/.test(String(message))
+      ).length;
+
+    try {
+      initWith({ rendering: { strictSliceSpacing: false } });
+      expect(renamed()).toBe(0);
+
+      initWith({ rendering: { strictZSpacingForVolumeViewport: false } });
+      const config = getConfiguration();
+      setConfiguration({
+        ...config,
+        rendering: {
+          ...config.rendering,
+          strictZSpacingForVolumeViewport: true,
+        },
+      });
+      expect(renamed()).toBe(1);
+
+      // A new initialization reports it again.
+      initWith({ rendering: { strictZSpacingForVolumeViewport: true } });
+      expect(renamed()).toBe(2);
+    } finally {
+      warn.mockRestore();
+    }
   });
 });

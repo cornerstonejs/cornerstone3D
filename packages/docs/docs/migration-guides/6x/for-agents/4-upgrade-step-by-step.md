@@ -1353,7 +1353,8 @@ once more, with the list of
   before it is lost.
 - `rendering.strictZSpacingForVolumeViewport` is
   `rendering.strictSliceSpacing`. `init` and `setConfiguration` still read
-  the 5.x key, but when both keys are given the new one wins, also when it
+  the 5.x key and log a warning that names the new key, once per
+  initialization, but when both keys are given the new one wins, also when it
   is `false`. `getConfiguration()` holds the new key, so a 5.x key next to a
   spread of it changes nothing:
   `setConfiguration({ ...config, rendering: { ...config.rendering, strictZSpacingForVolumeViewport: false } })`
