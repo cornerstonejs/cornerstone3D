@@ -14,21 +14,23 @@ import {
 } from '../utils/viewportPixels';
 
 const EXAMPLE = 'genericStackAPI';
-const SETTLE_MS = 5000;
+// The example enables its toolbar once the stack is mounted and drawn. On a
+// busy runner the images can take longer than any fixed wait to arrive.
+const READY_TIMEOUT_MS = 60000;
 
 function navigateToExample(
   params?: Record<string, string>,
   options: {
-    settleMs?: number;
     waitForCanvas?: boolean;
     waitForNetworkIdle?: boolean;
+    waitForReady?: boolean;
   } = {}
 ) {
   return async ({ page }) => {
     const {
-      settleMs = SETTLE_MS,
       waitForCanvas = true,
       waitForNetworkIdle = false,
+      waitForReady = true,
     } = options;
     const url = createExampleUrl(EXAMPLE + '.html');
 
@@ -56,10 +58,31 @@ function navigateToExample(
       await page.waitForLoadState('networkidle');
     }
 
-    if (settleMs > 0) {
-      await page.waitForTimeout(settleMs);
+    if (waitForReady) {
+      await expect(
+        page.getByRole('button', { name: 'Next Image' })
+      ).toBeEnabled({ timeout: READY_TIMEOUT_MS });
     }
   };
+}
+
+// The index of the image the viewport shows, or -1 while it loads one. The
+// current index moves as soon as Next Image asks for an image, which then
+// comes from the server; the viewport draws the old image until it arrives.
+function readShownImageIndex(page) {
+  return page.evaluate(() => {
+    const cornerstone = window.cornerstone;
+    const engine = cornerstone?.getRenderingEngine?.('myRenderingEngine');
+    const viewport = engine?.getViewport<PlanarViewport>('CT_STACK_GENERIC');
+    const image =
+      viewport && cornerstone.cache.getImage(viewport.getCurrentImageId());
+    const shown =
+      viewport?.viewportStatus === 'rendered' &&
+      !!image?.voxelManager &&
+      viewport.getImageData()?.voxelManager === image.voxelManager;
+
+    return shown ? viewport.getCurrentImageIdIndex() : -1;
+  });
 }
 
 function createStackAPITests(
@@ -80,6 +103,9 @@ function createStackAPITests(
 
   test(`should move to next image (${mode})`, async ({ page }) => {
     await page.getByRole('button', { name: 'Next Image' }).click();
+    await expect
+      .poll(() => readShownImageIndex(page), { timeout: READY_TIMEOUT_MS })
+      .toBe(1);
     await checkForCanvasSnapshot(page, '', paths.nextImage, 0);
   });
 
@@ -158,26 +184,17 @@ test.describe('Stack API Next (CPU readiness)', () => {
   }) => {
     await navigateToExample(
       { cpu: 'true', stackReadyDelayMs: '1000' },
-      { settleMs: 0, waitForCanvas: false }
+      { waitForCanvas: false, waitForReady: false }
     )({ page });
 
     const nextImageButton = page.getByRole('button', { name: 'Next Image' });
 
     await expect(nextImageButton).toBeDisabled();
-    await expect(nextImageButton).toBeEnabled({ timeout: 15000 });
+    await expect(nextImageButton).toBeEnabled({ timeout: READY_TIMEOUT_MS });
     await nextImageButton.click();
 
     await expect
-      .poll(async () => {
-        return page.evaluate(() => {
-          const engine =
-            window.cornerstone?.getRenderingEngine?.('myRenderingEngine');
-          const viewport =
-            engine?.getViewport<PlanarViewport>('CT_STACK_GENERIC');
-
-          return viewport?.getCurrentImageIdIndex?.() ?? -1;
-        });
-      })
+      .poll(() => readShownImageIndex(page), { timeout: READY_TIMEOUT_MS })
       .toBe(1);
   });
 });
@@ -208,16 +225,7 @@ test.describe('Stack API Next (CPU)', () => {
     await page.getByRole('button', { name: 'Next Image' }).click();
 
     await expect
-      .poll(async () => {
-        return page.evaluate(() => {
-          const engine =
-            window.cornerstone?.getRenderingEngine?.('myRenderingEngine');
-          const viewport =
-            engine?.getViewport<PlanarViewport>('CT_STACK_GENERIC');
-
-          return viewport?.getCurrentImageIdIndex?.() ?? -1;
-        });
-      })
+      .poll(() => readShownImageIndex(page), { timeout: READY_TIMEOUT_MS })
       .toBe(1);
 
     // The image index can change before WebKit composites the next frame.

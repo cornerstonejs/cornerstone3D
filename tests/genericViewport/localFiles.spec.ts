@@ -46,7 +46,11 @@ for (const example of ['local', 'localAdvanced', 'localCPU']) {
         await page.locator('#selectFile').setInputFiles(ct);
       }
 
-      await expect(page.locator('#numberofimages')).toHaveText('1');
+      // The decode workers load their scripts only now, which takes seconds
+      // on a busy runner. The example fills all fields at once.
+      await expect(page.locator('#numberofimages')).toHaveText('1', {
+        timeout: 30000,
+      });
       await expect(page.locator('#modality')).toHaveText('CT');
       await expect(page.locator('#rows')).toHaveText('512');
       const pixels = await readViewportPixels(page);
