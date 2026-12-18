@@ -34,7 +34,7 @@ export {
   getPlanarProjectionZoom,
 };
 export type {
-  PlanarProjectionFraming,
+  PlanarProjectionMetrics,
   PlanarProjectionRequest,
   PlanarProjectionSnapshot,
 } from './PlanarProjectionTypes';

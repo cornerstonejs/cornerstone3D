@@ -21,7 +21,7 @@ export const wsiProjection = {
   getSnapshot: getWSIProjectionSnapshot,
 };
 export type {
-  WSIProjectionFraming,
+  WSIProjectionMetrics,
   WSIProjectionRequest,
   WSIProjectionSnapshot,
 } from './wsiProjectionAdapter';

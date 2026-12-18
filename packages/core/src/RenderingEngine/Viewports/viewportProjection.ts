@@ -1,5 +1,5 @@
 import type {
-  ProjectionFraming,
+  ProjectionMetrics,
   ProjectionRequest,
   ProjectionSnapshot,
   ProjectionWriteOptions,
@@ -49,7 +49,7 @@ type ViewportLike = {
 type RegisteredProjectionAdapter = ViewportProjectionAdapter<
   unknown,
   unknown,
-  ProjectionSnapshot<unknown, ProjectionFraming<unknown>>
+  ProjectionSnapshot<unknown, ProjectionMetrics<unknown>>
 >;
 
 export type BuiltInViewportProjectionByKind = {
@@ -217,7 +217,7 @@ class ViewportProjectionService {
     TFraming,
     TSnapshot extends ProjectionSnapshot<
       TViewState,
-      ProjectionFraming<unknown>
+      ProjectionMetrics<unknown>
     >,
   >(adapter: ViewportProjectionAdapter<TViewState, TFraming, TSnapshot>): void {
     this.adapters.set(

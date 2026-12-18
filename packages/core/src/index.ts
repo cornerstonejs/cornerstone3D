@@ -100,7 +100,7 @@ export type {
   ProjectionFramingForViewport,
   ProjectionFramingForViewportType,
   ProjectionPosition,
-  ProjectionFraming,
+  ProjectionMetrics,
   ProjectionRequest,
   ProjectionScale,
   ProjectionSnapshotForKind,
@@ -124,7 +124,7 @@ export type {
 export type { DisplaySetDescriptor } from './types/DisplaySetDescriptor';
 export type {
   ECGMountOptions,
-  ECGProjectionFraming,
+  ECGProjectionMetrics,
   ECGProjectionRequest,
   ECGProjectionSnapshot,
   ECGViewState,
@@ -133,7 +133,7 @@ export type {
 } from './RenderingEngine/Viewports/ECG';
 export type {
   VideoMountOptions,
-  VideoProjectionFraming,
+  VideoProjectionMetrics,
   VideoProjectionRequest,
   VideoProjectionSnapshot,
   VideoViewState,
@@ -143,7 +143,7 @@ export type {
   PlanarSliceBasis,
   PlanarDisplayArea,
   PlanarMountOptions,
-  PlanarProjectionFraming,
+  PlanarProjectionMetrics,
   PlanarProjectionRequest,
   PlanarProjectionSnapshot,
   PlanarViewFraming,
@@ -157,7 +157,7 @@ export type {
 } from './RenderingEngine/Viewports/Planar';
 export type {
   WSIMountOptions,
-  WSIProjectionFraming,
+  WSIProjectionMetrics,
   WSIProjectionRequest,
   WSIProjectionSnapshot,
   WSIViewState,
@@ -166,6 +166,7 @@ export type {
   Volume3DCamera,
   Volume3DMountOptions,
   Volume3DProjectionFraming,
+  Volume3DProjectionMetrics,
   Volume3DProjectionRequest,
   Volume3DProjectionSnapshot,
 } from './RenderingEngine/Viewports/Volume3D';

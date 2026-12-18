@@ -22,6 +22,7 @@ export const volume3DProjection = {
 };
 export type {
   Volume3DProjectionFraming,
+  Volume3DProjectionMetrics,
   Volume3DProjectionRequest,
   Volume3DProjectionSnapshot,
 } from './volume3DProjectionAdapter';

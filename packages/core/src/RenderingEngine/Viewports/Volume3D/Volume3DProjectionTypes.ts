@@ -3,7 +3,7 @@ import type { ICamera, Point2, Point3 } from '../../../types';
 import type { ViewFraming } from '../../../types/IViewport';
 import type ViewportInputOptions from '../../../types/ViewportInputOptions';
 import type {
-  ProjectionFraming,
+  ProjectionMetrics,
   ProjectionPosition,
   ProjectionRequest,
   ProjectionScale,
@@ -81,7 +81,8 @@ export type Volume3DRenderTarget = Pick<Volume3DViewportRenderContext, 'vtk'>;
  * They are missing when the viewport shows nothing to fit.
  *
  * `camera` is the camera of the view, without the dimension group: each
- * viewport keeps its own phase. A patch with it takes the direction
+ * viewport keeps its own phase. A read with a selector gives it only when
+ * the selector names it. A patch with it takes the direction
  * and the projection of that camera, and then its `zoom` and its pan
  * against the fit of the viewport for that direction, so that
  * `setViewFraming(getViewFraming())` changes nothing, and gives the same
@@ -89,16 +90,21 @@ export type Volume3DRenderTarget = Pick<Volume3DViewportRenderContext, 'vtk'>;
  * viewport of another size.
  */
 export interface Volume3DProjectionFraming extends ViewFraming {
-  camera: Volume3DCamera & ICamera;
+  camera?: Volume3DCamera & ICamera;
   scale?: ProjectionScale;
   position?: ProjectionPosition;
 }
 
+/**
+ * The metrics of a 3D projection snapshot: those of every family, measured
+ * on the canvas now, and the camera of the view.
+ */
+export interface Volume3DProjectionMetrics extends ProjectionMetrics {
+  camera: Volume3DCamera & ICamera;
+}
+
 export interface Volume3DProjectionSnapshot
-  extends ProjectionSnapshot<
-    Volume3DCamera,
-    ProjectionFraming & { camera: Volume3DCamera & ICamera }
-  > {
+  extends ProjectionSnapshot<Volume3DCamera, Volume3DProjectionMetrics> {
   canvasHeight: number;
   canvasWidth: number;
   fit?: Volume3DProjectionFit;

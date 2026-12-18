@@ -33,7 +33,7 @@ export {
   type ECGClinicalSensitivity,
 } from './ecgWaveform';
 export type {
-  ECGProjectionFraming,
+  ECGProjectionMetrics,
   ECGProjectionRequest,
   ECGProjectionSnapshot,
 } from './ecgProjectionAdapter';

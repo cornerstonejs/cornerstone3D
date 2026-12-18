@@ -16,5 +16,15 @@
       },
       "count": 1
     }
+  ],
+  "cornerstone3d-6-review": [
+    {
+      "cardinality": {
+        "file": "input.ts",
+        "line": "42",
+        "rule": "Volume3DProjectionPresentation: the framing of a 3D viewport; where the type is that of the metrics of a snapshot (snapshot.metrics), use Volume3DProjectionMetrics"
+      },
+      "count": 1
+    }
   ]
 }

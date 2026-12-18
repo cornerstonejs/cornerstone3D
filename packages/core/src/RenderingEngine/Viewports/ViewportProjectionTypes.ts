@@ -52,7 +52,7 @@ export type ProjectionPosition =
  * but scale and position should remain tagged so their semantics stay
  * explicit at call sites.
  */
-export interface ProjectionFraming<TDisplayArea = DisplayArea> {
+export interface ProjectionMetrics<TDisplayArea = DisplayArea> {
   rotation?: number;
   displayArea?: TDisplayArea;
   zoom?: number;
@@ -96,7 +96,7 @@ export interface ProjectionTransforms {
  */
 export interface ProjectionSnapshot<
   TViewState = unknown,
-  TMetrics extends ProjectionFraming<unknown> = ProjectionFraming,
+  TMetrics extends ProjectionMetrics<unknown> = ProjectionMetrics,
 > {
   kind: string;
   adapterId: string;
@@ -105,7 +105,7 @@ export interface ProjectionSnapshot<
   frameOfReferenceUID?: string;
   spaces: ProjectionSpaces;
   transforms?: ProjectionTransforms;
-  /** The view measured on the canvas now, see `ProjectionFraming`. */
+  /** The view measured on the canvas now, see `ProjectionMetrics`. */
   metrics: TMetrics;
   rendererCamera?: ICamera<unknown>;
   viewState?: TViewState;
@@ -140,7 +140,7 @@ export interface ViewportProjectionAdapter<
   TFraming = unknown,
   TSnapshot extends ProjectionSnapshot<
     TViewState,
-    ProjectionFraming<unknown>
+    ProjectionMetrics<unknown>
   > = ProjectionSnapshot<TViewState>,
 > {
   id: string;

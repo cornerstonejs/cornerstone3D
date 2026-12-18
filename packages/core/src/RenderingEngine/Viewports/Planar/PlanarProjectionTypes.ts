@@ -1,7 +1,7 @@
 import { ViewportType } from '../../../enums';
 import type { Point2, Point3 } from '../../../types';
 import type {
-  ProjectionFraming,
+  ProjectionMetrics,
   ProjectionRequest,
   ProjectionSnapshot,
 } from '../ViewportProjectionTypes';
@@ -54,15 +54,15 @@ export type PlanarProjectionViewport = {
   getViewState?(): PlanarViewState;
 };
 
-export interface PlanarProjectionFraming
-  extends ProjectionFraming<PlanarDisplayArea> {
+export interface PlanarProjectionMetrics
+  extends ProjectionMetrics<PlanarDisplayArea> {
   canvasPan: Point2;
   /** The scale of each canvas axis against the fit. */
   scaleVector: Point2;
 }
 
 export interface PlanarProjectionSnapshot
-  extends ProjectionSnapshot<PlanarViewState, PlanarProjectionFraming> {
+  extends ProjectionSnapshot<PlanarViewState, PlanarProjectionMetrics> {
   canvasHeight: number;
   canvasWidth: number;
   displayArea?: PlanarDisplayArea;

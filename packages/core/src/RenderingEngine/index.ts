@@ -50,7 +50,7 @@ export type {
   ProjectionFramingForViewport,
   ProjectionFramingForViewportType,
   ProjectionPosition,
-  ProjectionFraming,
+  ProjectionMetrics,
   ProjectionRequest,
   ProjectionScale,
   ProjectionSnapshotForKind,
@@ -66,20 +66,20 @@ export type {
   ViewportProjectionAdapter,
 } from './Viewports';
 export type {
-  ECGProjectionFraming,
+  ECGProjectionMetrics,
   ECGProjectionRequest,
   ECGProjectionSnapshot,
   ECGViewState,
 } from './Viewports/ECG';
 export type {
-  VideoProjectionFraming,
+  VideoProjectionMetrics,
   VideoProjectionRequest,
   VideoProjectionSnapshot,
   VideoViewState,
 } from './Viewports/Video';
 export type {
   PlanarDisplayArea,
-  PlanarProjectionFraming,
+  PlanarProjectionMetrics,
   PlanarProjectionRequest,
   PlanarProjectionSnapshot,
   PlanarViewFraming,
@@ -87,7 +87,7 @@ export type {
   PlanarViewState,
 } from './Viewports/Planar';
 export type {
-  WSIProjectionFraming,
+  WSIProjectionMetrics,
   WSIProjectionRequest,
   WSIProjectionSnapshot,
   WSIViewState,
@@ -95,6 +95,7 @@ export type {
 export type {
   Volume3DCamera,
   Volume3DProjectionFraming,
+  Volume3DProjectionMetrics,
   Volume3DProjectionRequest,
   Volume3DProjectionSnapshot,
 } from './Viewports/Volume3D';

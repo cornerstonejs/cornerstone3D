@@ -43,7 +43,7 @@ export const planarProjection = {
   createVolumeSliceBasis: createPlanarVolumeSliceBasis,
 };
 export type {
-  PlanarProjectionFraming,
+  PlanarProjectionMetrics,
   PlanarProjectionRequest,
   PlanarProjectionSnapshot,
 } from './planarProjectionAdapter';

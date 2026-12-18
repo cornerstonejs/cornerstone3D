@@ -2,7 +2,7 @@ import type {
   PlanarViewport,
   ProjectionPosition,
   ProjectionScale,
-  ProjectionFraming,
+  ProjectionMetrics,
   ProjectionSnapshot as Snapshot,
   Types,
   VolumeViewport3D,
@@ -45,7 +45,7 @@ const projectionInfo = new Map<string, HTMLPreElement>();
 let projectionUpdateCount = 0;
 let lastProjectionAction = 'initial load';
 
-type ProjectionSnapshot = Snapshot<unknown, ProjectionFraming<unknown>>;
+type ProjectionSnapshot = Snapshot<unknown, ProjectionMetrics<unknown>>;
 type CanvasSizedProjectionSnapshot = ProjectionSnapshot & {
   canvasHeight?: number;
   canvasWidth?: number;

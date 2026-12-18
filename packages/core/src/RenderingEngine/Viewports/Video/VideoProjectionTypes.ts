@@ -1,7 +1,7 @@
 import { ViewportType } from '../../../enums';
 import type { ICamera, Point2, Point3 } from '../../../types';
 import type {
-  ProjectionFraming,
+  ProjectionMetrics,
   ProjectionRequest,
   ProjectionSnapshot,
 } from '../ViewportProjectionTypes';
@@ -46,12 +46,12 @@ export type VideoProjectionViewport = {
   getViewState?(): VideoViewState;
 };
 
-export interface VideoProjectionFraming extends ProjectionFraming<never> {
+export interface VideoProjectionMetrics extends ProjectionMetrics<never> {
   canvasPan: Point2;
 }
 
 export interface VideoProjectionSnapshot
-  extends ProjectionSnapshot<VideoViewState, VideoProjectionFraming> {
+  extends ProjectionSnapshot<VideoViewState, VideoProjectionMetrics> {
   canvasHeight: number;
   canvasWidth: number;
   resolvedView?: VideoResolvedViewLike;

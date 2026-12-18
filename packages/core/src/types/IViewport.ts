@@ -593,11 +593,16 @@ interface IViewport<
   resetViewState(options?: unknown): boolean;
   /**
    * The framing of the view: zoom, pan, rotation, flips and display area
-   * against the fit, which another viewport can take. Undefined while the
-   * viewport shows nothing.
+   * against the fit, which another viewport can take. A viewport that shows
+   * nothing gives the framing of its view state, without what only content
+   * can measure. Undefined for a family without a projection adapter.
    */
   getViewFraming(selector?: TFramingSelector): TFraming | undefined;
-  /** Sets the framing of the view as one change of the view state. */
+  /**
+   * Sets the framing of the view as one change of the view state. A viewport
+   * that shows nothing takes the keys that need no content, such as a
+   * rotation.
+   */
   setViewFraming(
     framing: Partial<TFraming>,
     options?: ProjectionWriteOptions

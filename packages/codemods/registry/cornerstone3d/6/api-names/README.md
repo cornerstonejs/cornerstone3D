@@ -181,19 +181,22 @@ part of a view that another viewport can take is its framing.
   viewport type.
 - `utilities.viewportSupportsDisplaySetPresentation` becomes
   `utilities.viewportSupportsDisplaySetAppearance`.
-- The types `ProjectionPresentation`, `ProjectionPresentationForKind`,
-  `ProjectionPresentationForViewport`, `ProjectionPresentationForViewportType`,
-  `PlanarProjectionPresentation`, `Volume3DProjectionPresentation`,
-  `VideoProjectionPresentation`, `ECGProjectionPresentation`,
-  `WSIProjectionPresentation`, `PlanarViewPresentation` and
-  `PlanarViewPresentationSelector` become `ProjectionFraming`,
-  `ProjectionFramingForKind`, `ProjectionFramingForViewport`,
-  `ProjectionFramingForViewportType`, `PlanarProjectionFraming`,
-  `Volume3DProjectionFraming`, `VideoProjectionFraming`,
-  `ECGProjectionFraming`, `WSIProjectionFraming`, `PlanarViewFraming` and
-  `PlanarViewFramingSelector`; `Types.ViewPresentation` and
-  `Types.ViewPresentationSelector` become `Types.ViewFraming` and
-  `Types.ViewFramingSelector`.
+- The types of the metrics of a projection snapshot
+  `ProjectionPresentation`, `PlanarProjectionPresentation`,
+  `VideoProjectionPresentation`, `ECGProjectionPresentation` and
+  `WSIProjectionPresentation` become `ProjectionMetrics`,
+  `PlanarProjectionMetrics`, `VideoProjectionMetrics`,
+  `ECGProjectionMetrics` and `WSIProjectionMetrics`. The types of a framing
+  `ProjectionPresentationForKind`, `ProjectionPresentationForViewport`,
+  `ProjectionPresentationForViewportType`, `PlanarViewPresentation` and
+  `PlanarViewPresentationSelector` become `ProjectionFramingForKind`,
+  `ProjectionFramingForViewport`, `ProjectionFramingForViewportType`,
+  `PlanarViewFraming` and `PlanarViewFramingSelector`;
+  `Types.ViewPresentation` and `Types.ViewPresentationSelector` become
+  `Types.ViewFraming` and `Types.ViewFramingSelector`.
+  `Volume3DProjectionPresentation` becomes `Volume3DProjectionFraming`, in
+  the review list: 5.x typed the metrics of a 3D snapshot with it too, and
+  their type is `Volume3DProjectionMetrics`.
 - `viewportProjection.getPresentation` and `withPresentation` become
   `getFraming` and `withFraming`, also on the `adapter` of `planarProjection`,
   `volume3DProjection`, `videoProjection`, `ecgProjection` and

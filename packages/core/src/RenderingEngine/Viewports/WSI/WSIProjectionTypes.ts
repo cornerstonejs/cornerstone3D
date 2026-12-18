@@ -2,7 +2,7 @@ import { ViewportType } from '../../../enums';
 import type { ICamera, Point2, Point3 } from '../../../types';
 import type { WSIMapViewLike } from '../../../utilities/WSIUtilities';
 import type {
-  ProjectionFraming,
+  ProjectionMetrics,
   ProjectionRequest,
   ProjectionSnapshot,
 } from '../ViewportProjectionTypes';
@@ -43,7 +43,7 @@ export type WSIProjectionViewport = {
   getViewState?(): WSIViewState;
 };
 
-export interface WSIProjectionFraming extends ProjectionFraming<never> {
+export interface WSIProjectionMetrics extends ProjectionMetrics<never> {
   /**
    * The pan in pixels of the canvas now: where the centre of the slide
    * shows, less the centre of the canvas.
@@ -52,7 +52,7 @@ export interface WSIProjectionFraming extends ProjectionFraming<never> {
 }
 
 export interface WSIProjectionSnapshot
-  extends ProjectionSnapshot<WSIViewState, WSIProjectionFraming> {
+  extends ProjectionSnapshot<WSIViewState, WSIProjectionMetrics> {
   canvasHeight: number;
   canvasWidth: number;
   resolvedView?: WSIResolvedViewLike;

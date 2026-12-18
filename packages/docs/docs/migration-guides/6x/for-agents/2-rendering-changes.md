@@ -1526,9 +1526,10 @@ into a colormap whose type has an `opacity`, and each read of
 - **`getViewFraming` has the framing of the family.** On a planar viewport it
   takes a `PlanarViewFramingSelector` and gives a `PlanarViewFraming`, so
   `viewport.getViewFraming({ scale: true })?.scale` needs no cast; on a 3D
-  viewport it gives the `Volume3DProjectionFraming` with its `camera`.
-  `Types.IViewport` takes the framing as type parameters and gives the
-  general `ViewFraming` without them.
+  viewport it gives the `Volume3DProjectionFraming` with its `camera`. The
+  type marks `camera` optional: a read with a selector that does not name it
+  leaves it out. `Types.IViewport` takes the framing as type parameters and
+  gives the general `ViewFraming` without them.
 - **A turn after a pan turns the picture about its own centre.** A pan set
   through `viewportProjection.withFraming(viewport, { zoom, pan })` stays
   through a later rotation, so the picture turns about its own centre. The

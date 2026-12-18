@@ -52,7 +52,9 @@ types:
 - `ViewportProjectionService`
 - `ViewportProjectionTypes.ts`
 - `ProjectionSnapshot`
-- `ProjectionFraming`, the type of `snapshot.metrics`
+- `ProjectionMetrics`, the type of `snapshot.metrics`, and the metrics of
+  each family, such as `PlanarProjectionMetrics` and
+  `Volume3DProjectionMetrics`
 - `ProjectionScale`
 - `ProjectionPosition`
 - `ViewportProjectionAdapter`
@@ -115,7 +117,7 @@ interface ProjectionSnapshot {
     worldToCanvas?(point: Point3): Point2;
   };
 
-  metrics: ProjectionFraming;
+  metrics: ProjectionMetrics;
   rendererCamera?: ICamera;
 }
 ```

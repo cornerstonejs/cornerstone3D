@@ -1,7 +1,7 @@
 import { ViewportType } from '../../../enums';
 import type { ICamera, Point2, Point3 } from '../../../types';
 import type {
-  ProjectionFraming,
+  ProjectionMetrics,
   ProjectionRequest,
   ProjectionSnapshot,
 } from '../ViewportProjectionTypes';
@@ -38,12 +38,12 @@ export type ECGProjectionViewport = {
   getViewState?(): ECGViewState;
 };
 
-export interface ECGProjectionFraming extends ProjectionFraming<never> {
+export interface ECGProjectionMetrics extends ProjectionMetrics<never> {
   canvasPan: Point2;
 }
 
 export interface ECGProjectionSnapshot
-  extends ProjectionSnapshot<ECGViewState, ECGProjectionFraming> {
+  extends ProjectionSnapshot<ECGViewState, ECGProjectionMetrics> {
   canvasHeight: number;
   canvasWidth: number;
   resolvedView?: ECGResolvedViewLike;

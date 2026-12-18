@@ -1048,7 +1048,12 @@ abstract class BaseViewport<
    * The framing of the view: zoom, pan, rotation, flips and display area
    * against the fit, which another viewport of any size can take. It is what
    * `viewportProjection.getFraming(viewport, { selector })` gives. Undefined
-   * while the viewport shows nothing.
+   * for a family without a projection adapter.
+   *
+   * A viewport that shows nothing gives the framing of its view state, zoom 1
+   * and pan `[0, 0]` until a framing is set, without what only content can
+   * measure: no zoom and pan on a 3D viewport, and no zoom on a whole slide
+   * viewport.
    *
    * @param selector - The keys to read; every key when not given.
    */
@@ -1058,8 +1063,14 @@ abstract class BaseViewport<
 
   /**
    * Sets the framing of the view as one change of the view state, the one
-   * that `viewportProjection.withFraming(viewport, framing)` gives. Does
-   * nothing while the viewport shows nothing.
+   * that `viewportProjection.withFraming(viewport, framing)` gives.
+   *
+   * A viewport that shows nothing writes into its view state the keys that
+   * need no content: a planar viewport its zoom, pan, rotation and flips, a
+   * video viewport its zoom and rotation, an ECG viewport its zoom, and a 3D
+   * and a whole slide viewport their rotation. A pan of the other families
+   * and a zoom of a 3D or a whole slide viewport are measured against the
+   * content, and do nothing then.
    *
    * While the element has no size the framing is measured at the last size
    * that the canvas had (see `getFramingCanvasSize`), so `getViewFraming`

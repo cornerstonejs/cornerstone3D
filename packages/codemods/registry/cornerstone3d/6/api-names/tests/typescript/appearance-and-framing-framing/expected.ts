@@ -1,7 +1,7 @@
 import type {
   PlanarViewFraming,
   PlanarViewFramingSelector as Selector,
-  ProjectionFraming,
+  ProjectionMetrics,
   ProjectionSnapshot,
   Types,
   Volume3DProjectionFraming,
@@ -40,7 +40,7 @@ export function copy(
   const rotation = current.metrics.rotation;
   const pick: Types.ViewFramingSelector = { rotation: true };
   const threeD: Volume3DProjectionFraming = { zoom: 2 };
-  const base: ProjectionFraming = snapshot.metrics;
+  const base: ProjectionMetrics = snapshot.metrics;
 
   utilities.loadImageToCanvas({ canvas, imageId: 'x', viewFraming: all });
   applyViewportPresentation(target, getViewportPresentation(source, pick));

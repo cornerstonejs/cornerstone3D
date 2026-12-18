@@ -18,7 +18,7 @@ import type { ECGViewState } from './ECGViewportTypes';
 
 export { getECGProjectionSnapshot };
 export type {
-  ECGProjectionFraming,
+  ECGProjectionMetrics,
   ECGProjectionRequest,
   ECGProjectionSnapshot,
 } from './ECGProjectionTypes';

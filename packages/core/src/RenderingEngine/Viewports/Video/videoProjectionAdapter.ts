@@ -18,7 +18,7 @@ import type { VideoViewState } from './VideoViewportTypes';
 
 export { getVideoProjectionSnapshot };
 export type {
-  VideoProjectionFraming,
+  VideoProjectionMetrics,
   VideoProjectionRequest,
   VideoProjectionSnapshot,
 } from './VideoProjectionTypes';

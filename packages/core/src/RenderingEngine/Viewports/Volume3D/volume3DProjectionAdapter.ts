@@ -21,6 +21,7 @@ import type { Volume3DCamera } from './viewport3DTypes';
 export { getVolume3DProjectionSnapshot };
 export type {
   Volume3DProjectionFraming,
+  Volume3DProjectionMetrics,
   Volume3DProjectionRequest,
   Volume3DProjectionSnapshot,
 } from './Volume3DProjectionTypes';

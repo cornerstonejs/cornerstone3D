@@ -21,7 +21,7 @@ export const videoProjection = {
   getSnapshot: getVideoProjectionSnapshot,
 };
 export type {
-  VideoProjectionFraming,
+  VideoProjectionMetrics,
   VideoProjectionRequest,
   VideoProjectionSnapshot,
 } from './videoProjectionAdapter';

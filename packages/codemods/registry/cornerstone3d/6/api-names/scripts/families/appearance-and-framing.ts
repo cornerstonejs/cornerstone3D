@@ -203,19 +203,32 @@ const APPEARANCE_SUBPATH_NAMES: SubpathNames = {
   },
 };
 
-/** The types of the framing that the top of the core exports. */
+/**
+ * The types of the framing and of the metrics of a projection snapshot that
+ * the top of the core exports.
+ */
 const FRAMING_TYPES: Record<string, string> = {
-  ProjectionPresentation: 'ProjectionFraming',
+  ProjectionPresentation: 'ProjectionMetrics',
   ProjectionPresentationForKind: 'ProjectionFramingForKind',
   ProjectionPresentationForViewport: 'ProjectionFramingForViewport',
   ProjectionPresentationForViewportType: 'ProjectionFramingForViewportType',
-  PlanarProjectionPresentation: 'PlanarProjectionFraming',
+  PlanarProjectionPresentation: 'PlanarProjectionMetrics',
   Volume3DProjectionPresentation: 'Volume3DProjectionFraming',
-  VideoProjectionPresentation: 'VideoProjectionFraming',
-  ECGProjectionPresentation: 'ECGProjectionFraming',
-  WSIProjectionPresentation: 'WSIProjectionFraming',
+  VideoProjectionPresentation: 'VideoProjectionMetrics',
+  ECGProjectionPresentation: 'ECGProjectionMetrics',
+  WSIProjectionPresentation: 'WSIProjectionMetrics',
   PlanarViewPresentation: 'PlanarViewFraming',
   PlanarViewPresentationSelector: 'PlanarViewFramingSelector',
+};
+
+/**
+ * The text of each rewrite of a type of `FRAMING_TYPES` that goes to the
+ * review list: 5.x typed the framing of a 3D viewport and the metrics of its
+ * snapshot with one type, and 6.0 has one for each.
+ */
+const FRAMING_TYPE_REVIEWS: Record<string, string> = {
+  Volume3DProjectionPresentation:
+    'the framing of a 3D viewport; where the type is that of the metrics of a snapshot (snapshot.metrics), use Volume3DProjectionMetrics',
 };
 
 /** The types of `Types` of the framing. */
@@ -313,7 +326,13 @@ const framing: Rules = {
       })
     ),
     ...Object.entries(FRAMING_TYPES).map(
-      ([name, to]): ExportRule => ({ name, to })
+      ([name, to]): ExportRule => ({
+        name,
+        to,
+        ...(FRAMING_TYPE_REVIEWS[name] && {
+          review: FRAMING_TYPE_REVIEWS[name],
+        }),
+      })
     ),
     ...Object.entries(FRAMING_NAMESPACE_TYPES).map(
       ([name, to]): ExportRule => ({ namespace: 'Types', name, to })

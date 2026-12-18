@@ -18,7 +18,7 @@ import type { WSIViewState } from './WSIViewportTypes';
 
 export { getWSIProjectionSnapshot };
 export type {
-  WSIProjectionFraming,
+  WSIProjectionMetrics,
   WSIProjectionRequest,
   WSIProjectionSnapshot,
 } from './WSIProjectionTypes';
