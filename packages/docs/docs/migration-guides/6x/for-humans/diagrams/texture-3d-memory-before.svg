@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="680" height="350" viewBox="0 0 680 350" role="img" aria-labelledby="tex3d-before-title tex3d-before-desc" font-family="system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" fill="#edf4ff">
+<title id="tex3d-before-title">5.x volume viewport: one sagittal slice needs the whole axial series as one 3D texture</title>
+<desc id="tex3d-before-desc">To show 1 sagittal slice cut across an axial series, the 5.x volume viewport uploads every slice of the series from system RAM to GPU memory as one 3D texture and shows the sagittal slice from it, which fills the GPU gauge. A series over the GPU 3D texture limit fails, or forces lossy downsampling. GPU image textures in a measured 10-viewport CT/PET/fusion layout: 335.6 MiB, the full scale.</desc>
+<defs>
+<path id="sl" d="M0 0h96l34-18H34z"/>
+<g id="stk"><use href="#sl"/><use href="#sl" y="-8"/><use href="#sl" y="-16"/><use href="#sl" y="-24"/><use href="#sl" y="-32"/><use href="#sl" y="-40"/><use href="#sl" y="-48"/><use href="#sl" y="-56"/><use href="#sl" y="-64"/><use href="#sl" y="-72"/></g>
+</defs>
+<rect x="1" y="1" width="678" height="348" rx="14" fill="#0f1b2d" stroke="#28415e" stroke-width="2"/>
+
+<rect x="20" y="14" width="52" height="26" rx="13" fill="#2e1c22" stroke="#c95d44" stroke-width="1.5"/>
+<text x="46" y="32.5" text-anchor="middle" font-size="15" font-weight="700" fill="#f08060">5.x</text>
+<text x="86" y="33" font-size="18" font-weight="700">Volume viewport · whole axial series → <tspan fill="#f08060">one 3D texture</tspan></text>
+
+<rect x="20" y="52" width="230" height="206" rx="10" fill="#16263d" stroke="#2b4566" stroke-width="1.5"/>
+<text x="34" y="74" font-size="14" font-weight="700" fill="#9cb4d2">System RAM</text>
+<text x="34" y="132" font-size="14" fill="#9cb4d2">Axial</text>
+<text x="34" y="150" font-size="14" fill="#9cb4d2">series</text>
+<rect x="92" y="83" width="146" height="108" rx="8" fill="#f08060" fill-opacity=".12" stroke="#f08060" stroke-width="2"/>
+<use href="#stk" x="100" y="182" fill="#5a3130" stroke="#f08060" stroke-width="1.2" stroke-linejoin="round"/>
+<text x="135" y="212" text-anchor="middle" font-size="14" font-weight="700" fill="#f08060">Uploads every slice</text>
+<text x="135" y="231" text-anchor="middle" font-size="13.5" fill="#9cb4d2">as one 3D texture</text>
+
+<text x="310" y="114" text-anchor="middle" font-size="14" font-weight="700" fill="#f08060">whole series</text>
+<path d="M256 134h80v-12l28 24-28 24v-12h-80z" fill="#f08060"/>
+
+<rect x="370" y="52" width="290" height="206" rx="10" fill="#2e1c22" stroke="#c95d44" stroke-width="1.5"/>
+<text x="384" y="74" font-size="14" font-weight="700" fill="#9cb4d2">GPU memory</text>
+<g stroke="#c95d44" stroke-linejoin="round">
+<path d="M528 110l34-18v72l-34 18z" fill="#43262a"/>
+<path d="M432 110l34-18h96l-34 18z" fill="#7b4237"/>
+<path d="M432 110h96v72h-96z" fill="#5a3130"/>
+<path d="M432 118h96M432 126h96M432 134h96M432 142h96M432 150h96M432 158h96M432 166h96M432 174h96M528 118l34-18M528 126l34-18M528 134l34-18M528 142l34-18M528 150l34-18M528 158l34-18M528 166l34-18M528 174l34-18" fill="none" stroke-opacity=".55"/>
+</g>
+<path d="M480 182V110l34-18v72z" fill="#f5a48c" stroke="#edf4ff" stroke-width="1.6" stroke-linejoin="round"/>
+<rect x="604" y="92" width="14" height="90" rx="7" fill="#0f1b2d" stroke="#c95d44"/>
+<rect x="604" y="92" width="14" height="90" rx="7" fill="#f08060"/>
+<text x="384" y="208" font-size="14"><tspan font-weight="700" fill="#f08060">3D texture</tspan> · 1 sagittal slice shown</text>
+<path d="M392 218l8 14h-16z" fill="#f08060"/>
+<path d="M392 222.5v5" stroke="#2e1c22" stroke-width="1.8"/>
+<circle cx="392" cy="229.6" r="1" fill="#2e1c22"/>
+<text x="408" y="232" font-size="13.5" font-weight="700" fill="#f08060">Over the GPU 3D texture limit:</text>
+<text x="408" y="250" font-size="13.5" fill="#f5a48c">fails, or forces lossy downsampling</text>
+
+<rect x="14" y="266" width="652" height="76" rx="10" fill="#16263d" stroke="#2b4566" stroke-width="1.5"/>
+<text x="30" y="287" font-size="14"><tspan font-weight="700">GPU image textures</tspan><tspan fill="#9cb4d2"> · measured 10-viewport CT/PET/fusion layout</tspan></text>
+<rect x="30" y="296" width="460" height="18" rx="5" fill="#f08060"/>
+<text x="482" y="310" text-anchor="end" font-size="13" font-weight="700" fill="#2e1c22">100%</text>
+<text x="502" y="311" font-size="16" font-weight="700" fill="#f08060">335.6 MiB</text>
+</svg>

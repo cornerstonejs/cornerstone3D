@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="680" height="340" viewBox="0 0 680 340" role="img" aria-labelledby="planes-after-title planes-after-desc">
+  <title id="planes-after-title">6.0: one planar viewport for one series</title>
+  <desc id="planes-after-desc">Left: the same series volume drawn as a cube, with the horizontal acquisition plane in cyan and a vertical sagittal reformat in mint intersecting inside it. Right: in Cornerstone3D 6.0 one Planar viewport, using 2D slice textures by default, switches in place between the acquisition plane and a reformat. Any plane is switched in place: axial, sagittal, coronal or oblique. It keeps the same viewport object, the same tools and the same display sets.</desc>
+  <rect x="1" y="1" width="678" height="338" rx="14" fill="#0f1b2d" stroke="#28415e" stroke-width="2"/>
+  <g font-family="system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" fill="#edf4ff">
+    <!-- left: the series and the two planes (identical in planes-before.svg) -->
+    <rect x="16" y="16" width="236" height="308" rx="12" fill="#16263d" stroke="#2b4566"/>
+    <text x="134" y="46" font-size="17" font-weight="700" text-anchor="middle">Plane shown</text>
+    <g fill="none" stroke-linejoin="round">
+      <path d="M44 235L104 190H224M104 190V70" stroke="#8ea8c9" stroke-opacity=".45" stroke-dasharray="3 3"/>
+      <path d="M44 220H164L224 175M44 205H164L224 160M44 190H164L224 145M44 160H164L224 115M44 145H164L224 100M44 130H164L224 85" stroke="#8ea8c9" stroke-opacity=".22"/>
+      <polygon points="44,175 164,175 224,130 104,130" fill="#5acce6" fill-opacity=".28" stroke="#5acce6" stroke-width="1.8"/>
+      <polygon points="104,235 164,190 164,70 104,115" fill="#4ee0bc" fill-opacity=".28" stroke="#4ee0bc" stroke-width="1.8"/>
+      <path d="M104 175L164 130" stroke="#edf4ff" stroke-opacity=".75" stroke-width="1.4"/>
+      <path d="M44 235H164V115H44ZM44 115L104 70H224L164 115M164 235L224 190V70" stroke="#8ea8c9" stroke-width="1.6"/>
+    </g>
+    <rect x="58" y="257" width="14" height="14" rx="3.5" fill="#5acce6"/>
+    <rect x="58" y="285" width="14" height="14" rx="3.5" fill="#4ee0bc"/>
+    <g font-size="14">
+      <text x="80" y="269">Acquisition</text>
+      <text x="80" y="297">Reformat (Sagittal)</text>
+    </g>
+
+    <!-- right: 6.0 -->
+    <rect x="264" y="16" width="400" height="308" rx="12" fill="#16263d" stroke="#2b4566"/>
+    <rect x="280" y="28" width="46" height="24" rx="12" fill="#0e3438" stroke="#3cc6a9"/>
+    <text x="303" y="45" font-size="14" font-weight="700" text-anchor="middle" fill="#4ee0bc">6.0</text>
+    <text x="338" y="46" font-size="18" font-weight="700">One planar viewport</text>
+
+    <rect x="280" y="64" width="368" height="248" rx="10" fill="#0e3438" stroke="#3cc6a9" stroke-width="1.5"/>
+    <text x="296" y="91" font-size="17" font-weight="700">Planar viewport</text>
+    <rect x="296" y="102" width="140" height="24" rx="12" fill="#0b2a2e" stroke="#3cc6a9"/>
+    <text x="366" y="119" font-size="14" text-anchor="middle" fill="#aefce8">2D slice textures</text>
+    <text x="446" y="119" font-size="13.5" fill="#9cb4d2">by default</text>
+
+    <rect x="296" y="138" width="336" height="38" rx="10" fill="#0a2629" stroke="#1f5f58"/>
+    <rect x="302" y="144" width="132" height="26" rx="7" fill="#5acce6" fill-opacity=".18" stroke="#5acce6" stroke-opacity=".85"/>
+    <text x="368" y="162" font-size="14" text-anchor="middle">Acquisition</text>
+    <path d="M441 157H459M445.5 152.5L441 157L445.5 161.5M454.5 152.5L459 157L454.5 161.5" fill="none" stroke="#aefce8" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect x="466" y="144" width="160" height="26" rx="7" fill="#4ee0bc" fill-opacity=".18" stroke="#4ee0bc" stroke-opacity=".85"/>
+    <text x="546" y="162" font-size="14" text-anchor="middle">Reformat (Sagittal)</text>
+    <text x="296" y="197" font-size="14" font-weight="600">Any plane switched in place:</text>
+    <text x="296" y="215" font-size="13.5" fill="#9cb4d2">axial, sagittal, coronal, oblique</text>
+
+    <path d="M296 229H632" stroke="#1f5f58"/>
+    <path d="M298 245.5l3.5 3.5 7-7.5M298 268.5l3.5 3.5 7-7.5M298 291.5l3.5 3.5 7-7.5" fill="none" stroke="#4ee0bc" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+    <g font-size="14" fill="#aefce8">
+      <text x="318" y="251">Same viewport object</text>
+      <text x="318" y="274">Same tools</text>
+      <text x="318" y="297">Same display sets</text>
+    </g>
+  </g>
+</svg>

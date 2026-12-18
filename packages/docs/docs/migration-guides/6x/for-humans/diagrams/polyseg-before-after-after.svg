@@ -1,0 +1,72 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="680" height="390" viewBox="0 0 680 390" role="img" aria-labelledby="polyseg-after-title polyseg-after-desc" font-family="system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" fill="#edf4ff">
+<title id="polyseg-after-title">6.0 PolySeg conversions with @cornerstonejs/polyseg-wasm: 37 ms to 77 ms per conversion and 16 MiB of WebAssembly memory</title>
+<desc id="polyseg-after-desc">6.0 PolySeg with @cornerstonejs/polyseg-wasm on the same body outline of 482 contours, drawn on the same scale as 5.x, where a full track is 13.6 s or 1,229.75 MiB; dashed outlines show the 5.x bars, and 6.0 bars have a 3 px minimum width so they stay visible. Contours to surface 37 ms instead of 2.44 s (66.1× faster), surface to labelmap 43 ms instead of 3.67 s (84.8×), contours to labelmap through a mesh 77 ms instead of 5.78 s (75.5×), and contours filled in a worker 43 ms instead of 13.6 s (314.1×). WebAssembly memory after converting a 512³ volume to a surface: 16 MiB instead of 1,229.75 MiB. With 1 of 40 contours moved, the first updated contour cut takes 3.2 ms instead of 56 ms (17.7×): conversions run under 100 ms and 3D surfaces update live in 16 MiB.</desc>
+<rect x="1" y="1" width="678" height="388" rx="14" fill="#0f1b2d" stroke="#28415e" stroke-width="2"/>
+
+<rect x="20" y="14" width="52" height="26" rx="13" fill="#0e3438" stroke="#3cc6a9" stroke-width="1.5"/>
+<text x="46" y="32.5" text-anchor="middle" font-size="15" font-weight="700" fill="#4ee0bc">6.0</text>
+<text x="86" y="33" font-size="18" font-weight="700">PolySeg conversions · <tspan fill="#4ee0bc">@cornerstonejs/polyseg-wasm</tspan></text>
+<text x="86" y="56" font-size="13.5" fill="#9cb4d2">Body outline (482 contours) &amp; 512³ volume · same scale as 5.x (3 px minimum)</text>
+
+<rect x="14" y="68" width="652" height="232" rx="10" fill="#16263d" stroke="#2b4566" stroke-width="1.5"/>
+<g font-size="14" font-weight="600">
+<text x="30" y="90">Contours → Surface</text>
+<text x="30" y="130">Surface → Labelmap</text>
+<text x="30" y="170">Contours → Labelmap (mesh)</text>
+<text x="30" y="210">Contours fill (worker)</text>
+<text x="30" y="266">512³ WASM memory<tspan font-weight="400" fill="#9cb4d2"> (volume → surface)</tspan></text>
+</g>
+<text x="370" y="90" text-anchor="end" font-size="13" fill="#9cb4d2">full track = 13.6 s</text>
+<path d="M30 244.5h620" stroke="#2b4566"/>
+<g fill="#0f1b2d" stroke="#2b4566">
+<rect x="30" y="96" width="340" height="16" rx="4"/>
+<rect x="30" y="136" width="340" height="16" rx="4"/>
+<rect x="30" y="176" width="340" height="16" rx="4"/>
+<rect x="30" y="216" width="340" height="16" rx="4"/>
+<rect x="30" y="272" width="340" height="16" rx="4"/>
+</g>
+<g fill="#f08060" fill-opacity=".08" stroke="#f08060" stroke-opacity=".6" stroke-width="1.2" stroke-dasharray="4 3">
+<rect x="30" y="96" width="61" height="16" rx="4"/>
+<rect x="30" y="136" width="92" height="16" rx="4"/>
+<rect x="30" y="176" width="144.5" height="16" rx="4"/>
+<rect x="30" y="216" width="340" height="16" rx="4"/>
+<rect x="30" y="272" width="340" height="16" rx="4"/>
+</g>
+<g fill="#4ee0bc">
+<rect x="30" y="96" width="3" height="16" rx="1"/>
+<rect x="30" y="136" width="3" height="16" rx="1"/>
+<rect x="30" y="176" width="3" height="16" rx="1"/>
+<rect x="30" y="216" width="3" height="16" rx="1"/>
+<rect x="30" y="272" width="4.4" height="16" rx="1.5"/>
+</g>
+<g font-size="15" font-weight="700" fill="#4ee0bc">
+<text x="386" y="109.5">37 ms</text>
+<text x="386" y="149.5">43 ms</text>
+<text x="386" y="189.5">77 ms</text>
+<text x="386" y="229.5">43 ms</text>
+<text x="386" y="285.5">16 MiB</text>
+</g>
+<g fill="#0e3438" stroke="#3cc6a9" stroke-width="1.2">
+<rect x="442" y="94" width="62" height="20" rx="10"/>
+<rect x="442" y="134" width="62" height="20" rx="10"/>
+<rect x="442" y="174" width="62" height="20" rx="10"/>
+<rect x="442" y="214" width="62" height="20" rx="10"/>
+</g>
+<g font-size="13" font-weight="700" fill="#aefce8" text-anchor="middle">
+<text x="473" y="108.5">66.1×</text>
+<text x="473" y="148.5">84.8×</text>
+<text x="473" y="188.5">75.5×</text>
+<text x="473" y="228.5">314.1×</text>
+</g>
+<g font-size="13" fill="#f08060" fill-opacity=".85">
+<text x="518" y="109">5.x · 2.44 s</text>
+<text x="518" y="149">5.x · 3.67 s</text>
+<text x="518" y="189">5.x · 5.78 s</text>
+<text x="518" y="229">5.x · 13.6 s</text>
+<text x="518" y="285">5.x · 1,229.75 MiB</text>
+</g>
+
+<rect x="14" y="308" width="652" height="68" rx="10" fill="#0e3438" stroke="#3cc6a9" stroke-width="1.5"/>
+<text x="30" y="334" font-size="14"><tspan font-weight="700" fill="#4ee0bc">Now:</tspan> <tspan font-weight="700" fill="#aefce8">Sub-100 ms</tspan> conversions, <tspan font-weight="700" fill="#aefce8">3.2 ms</tspan> updated contour cuts</text>
+<text x="30" y="355" font-size="14">(vs. 56 ms · <tspan font-weight="700" fill="#aefce8">17.7×</tspan>, 1 of 40 contours moved), and live 3D surfaces in <tspan font-weight="700" fill="#aefce8">16 MiB</tspan>.</text>
+</svg>

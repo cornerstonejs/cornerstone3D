@@ -4,6 +4,8 @@ title: For humans
 summary: The structural limits in Cornerstone 5.x—viewport split, 3D textures, mobile GPUs, 4D locking, fragmented finding rules, and slow PolySeg conversions—that 6.0 was built to remove.
 ---
 
+import BeforeAfter from '@site/src/components/BeforeAfter';
+
 # What held Cornerstone back before 6.0
 
 Cornerstone 6.0 breaks the 5.x API on purpose. Every breaking change answers a
@@ -42,9 +44,39 @@ viewport classes, each backed by a different GPU texture model:
   resolution: 5.x either failed or fell back to lossy downsampling that altered
   the pixels on screen.
 
-![Schematic comparing 5.x Stack (2D texture) and Volume (3D texture) viewports—which required replacing the viewport to switch planes—against 6.0's single Planar viewport, which renders both acquisition and reformats in place using 2D slice textures by default.](./diagrams/planes.svg)
+<BeforeAfter
+title="Viewport model: acquisition vs. reformat"
+beforeCaption="Switching from an acquired slice to a sagittal reformat meant replacing the Stack viewport with a Volume viewport (convertStackToVolumeViewport) and rebinding code holding the old viewport."
+afterCaption="One Planar viewport renders the acquisition plane and any reformat (axial, sagittal, coronal, or oblique) in place using 2D slice textures by default—keeping the same viewport object, tools, and display sets."
 
-![Sequential animated comparison of GPU memory for a sagittal slice: first 5.x uploads the entire axial series as a 3D texture (335.6 MiB in a 10-viewport PET/CT layout) to display one sagittal plane; then 6.0 cuts only that sagittal slice with its WebAssembly reslicer and uploads a single 2D texture (29.9 MiB in the same layout) with no downsampling.](./diagrams/texture-3d-memory.svg)
+> <BeforeAfter.Before>
+
+![5.x required two viewport classes: a Stack viewport (2D texture) for the acquisition plane, replaced via convertStackToVolumeViewport with a Volume viewport (3D texture) to show a sagittal reformat, forcing code holding the old viewport to rebind.](./diagrams/planes-before.svg)
+
+</BeforeAfter.Before>
+<BeforeAfter.After>
+
+![6.0 uses one Planar viewport with 2D slice textures by default to switch between the acquisition plane and any reformat (axial, sagittal, coronal, or oblique) in place without replacing the viewport object, tools, or display sets.](./diagrams/planes-after.svg)
+
+</BeforeAfter.After>
+</BeforeAfter>
+
+<BeforeAfter
+title="GPU memory for a sagittal slice"
+beforeCaption="Displaying a single sagittal slice required uploading the entire axial series to GPU memory as a 3D texture—335.6 MiB in a measured 10-viewport CT/PET/fusion layout—risking 3D texture limits or lossy downsampling."
+afterCaption="The WebAssembly reslicer cuts only the sagittal slice in CPU memory and uploads a single 2D texture—29.9 MiB in the same 10-viewport layout (only the deep 400 mm PET MIP keeps a 3D texture), with no downsampling."
+
+> <BeforeAfter.Before>
+
+![In 5.x, showing one sagittal slice uploaded the entire axial series from System RAM to GPU memory as a 3D texture (335.6 MiB in a measured 10-viewport CT/PET/fusion layout), risking GPU memory exhaustion or lossy downsampling.](./diagrams/texture-3d-memory-before.svg)
+
+</BeforeAfter.Before>
+<BeforeAfter.After>
+
+![In 6.0, the WebAssembly reslicer cuts only the sagittal slice in System RAM and uploads a single 2D texture to GPU memory (29.9 MiB in the same 10-viewport layout; only the deep 400 mm PET MIP keeps a 3D texture).](./diagrams/texture-3d-memory-after.svg)
+
+</BeforeAfter.After>
+</BeforeAfter>
 
 ## Phones and tablets
 
@@ -73,7 +105,22 @@ uploading a full-series 3D texture. 6.0 solves mobile and tablet rendering by
 drawing planar slices from 2D textures, handling float-texture filtering limits
 automatically, and falling back to 2D canvas when WebGL is unavailable.
 
-![Sequential animated comparison of phones and tablets: first 5.x uploads a full 3D texture and hits Android 256-axis limits (gray canvas / context loss) or iOS GPU memory limits (tab killed); then 6.0 draws a single 2D slice texture cleanly on iOS and Android.](./diagrams/mobile-gpu-limits.svg)
+<BeforeAfter
+title="Mobile and tablet GPU limits"
+beforeCaption="Uploading a full-series 3D texture exceeded tight mobile GPU budgets—hitting Android 256-per-axis driver limits (gray canvas / WebGL context loss), silent iOS tab kills, and float-texture filtering failures."
+afterCaption="Planar views and MPR upload a single 2D slice texture per view—keeping GPU memory low on iOS and Android, handling float-texture filtering limits automatically, and falling back to 2D Canvas when WebGL is unavailable."
+
+> <BeforeAfter.Before>
+
+![In 5.x, uploading a full-series 3D texture on phones and tablets exceeded GPU memory—causing WebGL context loss, Android 256-per-axis gray canvases, silent iOS tab kills, and broken float-texture filtering.](./diagrams/mobile-gpu-limits-before.svg)
+
+</BeforeAfter.Before>
+<BeforeAfter.After>
+
+![In 6.0, uploading a single 2D slice texture keeps mobile GPU memory low, draws the CT chest slice cleanly on iOS and Android, handles float-texture filtering limits automatically, and falls back to 2D Canvas when WebGL is unavailable.](./diagrams/mobile-gpu-limits-after.svg)
+
+</BeforeAfter.After>
+</BeforeAfter>
 
 ## 4D and dimension groups
 
@@ -94,7 +141,22 @@ belonged to the shared volume rather than each viewport:
 In 6.0, each viewport chooses its own dimension group independently and uploads
 only the single visible slice.
 
-![Sequential animated comparison of 4D dimension groups: first 5.x moves Viewport B from group 10 to 20, forcing Viewport A to jump too and re-uploading all 60 slices (240 KiB); then 6.0 keeps Viewport A pinned on group 10 while Viewport B steps to group 20, uploading only 1 slice (4 KiB).](./diagrams/dimension-groups-4d.svg)
+<BeforeAfter
+title="4D dimension groups across viewports"
+beforeCaption="The active dimension group lived on the shared volume: stepping Viewport B to Group 20 forced Viewport A to jump too and re-uploaded all 60 slices (240 KiB per change; 300 planes over 5 changes)."
+afterCaption="Each planar viewport picks its own dimension group independently: Viewport A stays pinned on Group 10 while Viewport B steps to Group 20, uploading only 1 slice (4 KiB—60× less)."
+
+> <BeforeAfter.Before>
+
+![In 5.x, stepping Viewport B to dimension group 20 moved Viewport A to group 20 too because they shared a volume, and re-uploaded all 60 slices (240 KiB per change; 300 planes over 5 changes).](./diagrams/dimension-groups-4d-before.svg)
+
+</BeforeAfter.Before>
+<BeforeAfter.After>
+
+![In 6.0, Viewport A stays pinned on dimension group 10 while Viewport B steps to group 20 on planar viewports, uploading only 1 slice (4 KiB, 60 times less).](./diagrams/dimension-groups-4d-after.svg)
+
+</BeforeAfter.After>
+</BeforeAfter>
 
 ## Fragmented rules for measurements and masks
 
@@ -122,7 +184,22 @@ visibility rules and incompatible APIs:
   prior studies or multiple readers had no place to express display rules, and
   labelmap boundaries always rendered as jagged voxel staircases.
 
-![Sequential animated comparison of measurement and mask rules: first 5.x shows mismatched stack vs. volume rules, manual per-viewport wiring, and tool-group-bound contours; then 6.0 shows one viewport scope and one object API routing measurements by display set and segmentations by frame of reference automatically.](./diagrams/measurements-masks-split.svg)
+<BeforeAfter
+title="Visibility rules and APIs for measurements and masks"
+beforeCaption="Annotations leaked across series in volume viewports yet stayed image-only in stack viewports, masks had to be wired manually per viewport, contours required a tool group, and annotations and segments used separate APIs."
+afterCaption="One viewport scope keeps the Length annotation on CT and CT + PET (displaySet: 'same') while routing masks across all viewports sharing the same frame of reference without tool groups—controlled through one object API."
+
+> <BeforeAfter.Before>
+
+![In 5.x, a Length drawn on CT leaked onto PET in volume viewports while stack viewports hid it on other slices; labelmaps had to be added manually per viewport, contours required a tool group, and annotations and segments used separate APIs.](./diagrams/measurements-masks-split-before.svg)
+
+</BeforeAfter.Before>
+<BeforeAfter.After>
+
+![In 6.0, one viewport scope keeps the Length on CT and CT + PET (displaySet: 'same') while PET stays clean; a mask added once appears in all three viewports sharing the same frame of reference without tool groups, and one object API controls both.](./diagrams/measurements-masks-split-after.svg)
+
+</BeforeAfter.After>
+</BeforeAfter>
 
 ## Slow segmentation conversions with PolySeg
 
@@ -150,4 +227,19 @@ With ICR's approval, PolySeg now lives inside Cornerstone as
 cross-plane contour cuts and near-instant 3D surfaces practical during clinical
 review.
 
-![Sequential animated before-and-after PolySeg benchmark: first 5.x (@icr/polyseg-wasm 0.4.0) stalls for 2.44 s to 13.6 s and uses 1,229.75 MiB WASM memory; then 6.0 (@cornerstonejs/polyseg-wasm) completes the same conversions in 37 to 77 ms (3.2 ms per contour edit cut) using 16 MiB WASM memory.](./diagrams/polyseg-before-after.svg)
+<BeforeAfter
+title="PolySeg conversion time and WebAssembly memory"
+beforeCaption="@icr/polyseg-wasm 0.4.0 took 2.44–13.6 s for body-outline conversions and left 1,229.75 MiB of WebAssembly memory allocated for a 512³ volume-to-surface conversion."
+afterCaption="@cornerstonejs/polyseg-wasm completes the same conversions in 37–77 ms (66× to 314× faster), cuts updated contours in 3.2 ms (vs. 56 ms, 17.7× faster), and uses 16 MiB of WebAssembly memory."
+
+> <BeforeAfter.Before>
+
+![In 5.x (@icr/polyseg-wasm 0.4.0), warm median conversion times for a 482-contour body outline were 2.44 s (contours to surface), 3.67 s (surface to labelmap), 5.78 s (contours to labelmap via mesh), and 13.6 s (contours fill in worker), with 1,229.75 MiB WebAssembly memory for a 512-cubed volume-to-surface conversion.](./diagrams/polyseg-before-after-before.svg)
+
+</BeforeAfter.Before>
+<BeforeAfter.After>
+
+![In 6.0 (@cornerstonejs/polyseg-wasm), the same conversions finish in 37 ms (66.1x), 43 ms (84.8x), 77 ms (75.5x), and 43 ms (314.1x), with 3.2 ms updated contour cuts (vs. 56 ms, 17.7x) and 16 MiB WebAssembly memory.](./diagrams/polyseg-before-after-after.svg)
+
+</BeforeAfter.After>
+</BeforeAfter>
