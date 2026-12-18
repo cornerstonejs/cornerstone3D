@@ -218,3 +218,59 @@ jobs:
             --repo "${GITHUB_REPOSITORY}" \
             --title "$TAG" \
             --generate-notes $PRERELEASE
+
+  # GITHUB_TOKEN pushes the version commit, so GitHub holds the pull request
+  # workflows of that commit until someone with write access approves them,
+  # and the pull request from beta shows no result for its head. A
+  # workflow_dispatch event from GITHUB_TOKEN starts a run without approval,
+  # so this job starts those workflows on the version commit. GitHub leaves
+  # the checks of a dispatched run off the pull request, so each of these
+  # workflows reports its result there as a commit status (its `report` job).
+  #
+  # The job runs after the publication and cannot fail the release.
+  pull-request-checks:
+    name: Start the pull request checks on the version commit
+    needs: publish
+    # The version commit reaches beta before npm, so a failed publication
+    # still leaves a version commit to check.
+    if: ${{ !cancelled() && github.ref == 'refs/heads/beta' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    continue-on-error: true
+    permissions:
+      actions: write # start the workflows
+      contents: read # read the head of beta
+    steps:
+      - name: Start the workflows when beta holds the version commit of this run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          HEAD_SHA="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${GITHUB_REF_NAME}" --jq .sha)"
+          PARENT_SHA="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${HEAD_SHA}" --jq '.parents[0].sha')"
+          SUBJECT="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${HEAD_SHA}" --jq '.commit.message | split("\n")[0]')"
+
+          # publish-version.mjs commits on top of the commit this run released.
+          # Any other head started its own checks when it was pushed.
+          if [ "$PARENT_SHA" != "$GITHUB_SHA" ] || [[ "$SUBJECT" != 'chore(version): '* ]]; then
+            echo "::notice::${GITHUB_REF_NAME} is at ${HEAD_SHA}, not at the version commit of this run. Nothing to start."
+            exit 0
+          fi
+
+          # The workflows of a pull request into main, except CodeQL (the pull
+          # request takes its result from code scanning, which a branch run
+          # does not update), OHIF downstream (a dispatched run tests OHIF
+          # master, not the OHIF_REF of the pull request body) and the
+          # dependency audit (it reads the pull request).
+          for WORKFLOW in test.yml validate-packaging.yml format-check.yml \
+            validate-codemod-registry.yml docusaurus-build.yml playwright.yml \
+            mobile-smoke.yml; do
+            if gh api -X POST "repos/${GITHUB_REPOSITORY}/actions/workflows/${WORKFLOW}/dispatches" \
+              -f ref="${GITHUB_REF_NAME}"; then
+              echo "Started ${WORKFLOW} on ${HEAD_SHA}."
+            else
+              # GitHub starts a dispatched workflow only when its file is on
+              # the default branch.
+              echo "::warning::GitHub did not start ${WORKFLOW} on ${HEAD_SHA}."
+            fi
+          done

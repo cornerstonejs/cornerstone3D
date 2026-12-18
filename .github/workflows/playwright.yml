@@ -6,6 +6,10 @@ on:
     # would have started running on the shared self-hosted box against it with
     # nobody having decided that.
     branches: [main, beta]
+  # publish.yml starts this workflow on the version commit of beta. Only a
+  # user with write access, or a workflow of this repository, can start a
+  # run this way, and the gate lets such a run proceed.
+  workflow_dispatch:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -231,3 +235,27 @@ jobs:
           name: playwright-report-${{ matrix.mode }}
           path: reports/*playwright
           retention-days: 7
+
+  # publish.yml starts this workflow on the version commit that it pushes to
+  # beta. GitHub leaves the checks of such a run off the pull request, so this
+  # job reports the result there as a commit status. It runs on a hosted
+  # runner and executes no code of the repository.
+  report:
+    name: Report the result on the version commit
+    needs: [gate, playwright-tests]
+    if: ${{ always() && github.event_name == 'workflow_dispatch' && github.actor == 'github-actions[bot]' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      statuses: write
+    steps:
+      - name: Set the commit status
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STATE: ${{ contains(needs.*.result, 'failure') && 'failure' || contains(needs.*.result, 'cancelled') && 'error' || 'success' }}
+        run: |
+          gh api -X POST "repos/${GITHUB_REPOSITORY}/statuses/${GITHUB_SHA}" \
+            -f state="$STATE" \
+            -f context="$GITHUB_WORKFLOW" \
+            -f description='Run on the version commit of the release' \
+            -f target_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"

@@ -9,6 +9,8 @@ on:
     branches: [ '*' ]
   push:
     branches: [ beta ]
+  # publish.yml starts this workflow on the version commit of beta.
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -39,3 +41,26 @@ jobs:
 
       - name: Run format check
         run: pnpm run format-check
+
+  # publish.yml starts this workflow on the version commit that it pushes to
+  # beta. GitHub leaves the checks of such a run off the pull request, so this
+  # job reports the result there as a commit status.
+  report:
+    name: Report the result on the version commit
+    needs: [lint]
+    if: ${{ always() && github.event_name == 'workflow_dispatch' && github.actor == 'github-actions[bot]' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      statuses: write
+    steps:
+      - name: Set the commit status
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STATE: ${{ contains(needs.*.result, 'failure') && 'failure' || contains(needs.*.result, 'cancelled') && 'error' || 'success' }}
+        run: |
+          gh api -X POST "repos/${GITHUB_REPOSITORY}/statuses/${GITHUB_SHA}" \
+            -f state="$STATE" \
+            -f context="$GITHUB_WORKFLOW" \
+            -f description='Run on the version commit of the release' \
+            -f target_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
