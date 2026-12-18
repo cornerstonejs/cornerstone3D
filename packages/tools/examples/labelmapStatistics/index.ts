@@ -48,8 +48,8 @@ const toolGroupId = 'TOOL_GROUP_ID';
 
 // ======== Set up page ======== //
 setTitleAndDescription(
-  'Stack Segmentation Statistics',
-  'Here we demonstrate how to calculate statistics for a stack segmentation.'
+  'Segmentation Statistics on the Acquisition Plane',
+  'Here we demonstrate how to calculate statistics for a segmentation on the acquisition plane.'
 );
 
 const size = '512px';

@@ -49,16 +49,16 @@ const {
 const { ViewportType } = Enums;
 const { MouseBindings } = csToolsEnums;
 const renderingEngineId = 'myRenderingEngine';
-const stackViewportId = 'CT_STACK';
-const volumeCoronalViewportId = 'CT_CORONAL';
-const volumeSagittalViewportId = 'CT_SAGITTAL';
+const acquisitionViewportId = 'CT_ACQUISITION';
+const coronalViewportId = 'CT_CORONAL';
+const sagittalViewportId = 'CT_SAGITTAL';
 const stackDisplaySetId = 'livewireContourSegmentation:stack';
 const volumeDisplaySetId = 'livewireContourSegmentation:ct';
 
 const viewportIds = [
-  stackViewportId,
-  volumeCoronalViewportId,
-  volumeSagittalViewportId,
+  acquisitionViewportId,
+  coronalViewportId,
+  sagittalViewportId,
 ];
 
 const segmentationId = `SEGMENTATION_ID`;
@@ -97,9 +97,9 @@ const createViewportElement = (id: string) => {
   return element;
 };
 
-const stackViewportElement = createViewportElement('axial-element');
-const volumeCoronalViewportElement = createViewportElement('coronal-element');
-const volumeSagittalViewportElement = createViewportElement('sagittal-element');
+const acquisitionViewportElement = createViewportElement('axial-element');
+const coronalViewportElement = createViewportElement('coronal-element');
+const sagittalViewportElement = createViewportElement('sagittal-element');
 
 cornerstoneTools.hotkeys.bind(content);
 
@@ -285,24 +285,25 @@ async function run() {
   // Instantiate a rendering engine
   const renderingEngine = new RenderingEngine(renderingEngineId);
 
-  // Create a stack viewport
-  const stackViewportInput = {
-    viewportId: stackViewportId,
+  // Create the acquisition viewport
+  const acquisitionViewportInput = {
+    viewportId: acquisitionViewportId,
     type: ViewportType.PLANAR,
-    element: stackViewportElement,
+    element: acquisitionViewportElement,
     defaultOptions: {
       background: <Types.Point3>[0.2, 0, 0.2],
     },
   };
 
-  renderingEngine.enableElement(stackViewportInput);
+  renderingEngine.enableElement(acquisitionViewportInput);
 
   // Set the tool group on stack the viewport
-  toolGroup.addViewport(stackViewportId, renderingEngineId);
+  toolGroup.addViewport(acquisitionViewportId, renderingEngineId);
 
-  // Get the stack viewport that was created
-  const stackViewport =
-    renderingEngine.getViewport<PlanarViewport>(stackViewportId);
+  // Get the acquisition viewport that was created
+  const acquisitionViewport = renderingEngine.getViewport<PlanarViewport>(
+    acquisitionViewportId
+  );
 
   // Define a stack containing a few images
   const stackImageIds = imageIds.slice(0, 5);
@@ -312,10 +313,10 @@ async function run() {
     imageIds: stackImageIds,
   });
 
-  await stackViewport.setDisplaySets({ displaySetId: stackDisplaySetId });
+  await acquisitionViewport.setDisplaySets({ displaySetId: stackDisplaySetId });
 
   // Render the image
-  stackViewport.render();
+  acquisitionViewport.render();
 
   // Define a unique id for the volume
   const volumeName = 'CT_VOLUME_ID'; // Id of the volume less loader prefix
@@ -335,71 +336,66 @@ async function run() {
     volumeId,
   });
 
-  // Create a volume viewport (Coronal)
-  const volumeCoronalViewportInput = {
-    viewportId: volumeCoronalViewportId,
+  // Create the coronal viewport
+  const coronalViewportInput = {
+    viewportId: coronalViewportId,
     type: ViewportType.PLANAR,
-    element: volumeCoronalViewportElement,
+    element: coronalViewportElement,
     defaultOptions: {
       orientation: Enums.OrientationAxis.CORONAL,
       background: <Types.Point3>[0.2, 0, 0.2],
     },
   };
 
-  renderingEngine.enableElement(volumeCoronalViewportInput);
+  renderingEngine.enableElement(coronalViewportInput);
 
   // Set the tool group on stack the viewport
-  toolGroup.addViewport(volumeCoronalViewportId, renderingEngineId);
+  toolGroup.addViewport(coronalViewportId, renderingEngineId);
 
-  // Get the volume viewport that was created
-  const volumeCoronalViewport = renderingEngine.getViewport<PlanarViewport>(
-    volumeCoronalViewportId
-  );
+  // Get the coronal viewport that was created
+  const coronalViewport =
+    renderingEngine.getViewport<PlanarViewport>(coronalViewportId);
 
   // Set the volume on the viewport
-  await volumeCoronalViewport.setDisplaySets({
+  await coronalViewport.setDisplaySets({
     displaySetId: volumeDisplaySetId,
   });
-  volumeCoronalViewport.setDisplaySetAppearance(
-    volumeDisplaySetId,
-    ctPresentation()
-  );
+  coronalViewport.setDisplaySetAppearance(volumeDisplaySetId, ctPresentation());
 
   // Render the image
-  volumeCoronalViewport.render();
+  coronalViewport.render();
 
-  // Create a volume viewport (Coronal)
-  const volumeSagittalViewportInput = {
-    viewportId: volumeSagittalViewportId,
+  // Create the sagittal viewport
+  const sagittalViewportInput = {
+    viewportId: sagittalViewportId,
     type: ViewportType.PLANAR,
-    element: volumeSagittalViewportElement,
+    element: sagittalViewportElement,
     defaultOptions: {
       orientation: Enums.OrientationAxis.SAGITTAL,
       background: <Types.Point3>[0.2, 0, 0.2],
     },
   };
 
-  renderingEngine.enableElement(volumeSagittalViewportInput);
+  renderingEngine.enableElement(sagittalViewportInput);
 
   // Set the tool group on stack the viewport
-  toolGroup.addViewport(volumeSagittalViewportId, renderingEngineId);
+  toolGroup.addViewport(sagittalViewportId, renderingEngineId);
 
-  // Get the volume viewport that was created
-  const volumeSagittalViewport = renderingEngine.getViewport<PlanarViewport>(
-    volumeSagittalViewportId
-  );
+  // Get the sagittal viewport that was created
+  const sagittalViewport =
+    renderingEngine.getViewport<PlanarViewport>(sagittalViewportId);
 
   // Set the volume on the viewport
-  await volumeSagittalViewport.setDisplaySets({
+  await sagittalViewport.setDisplaySets({
     displaySetId: volumeDisplaySetId,
   });
-  volumeSagittalViewport.setDisplaySetAppearance(
+  sagittalViewport.setDisplaySetAppearance(
     volumeDisplaySetId,
     ctPresentation()
   );
 
   // Render the image
-  volumeSagittalViewport.render();
+  sagittalViewport.render();
 
   // Add a segmentation that will contain the contour annotations. Each
   // viewport makes its only segmentation the active one, so livewire draws

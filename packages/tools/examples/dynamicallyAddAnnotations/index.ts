@@ -26,7 +26,7 @@ import {
 } from '@cornerstonejs/tools';
 import { createToolUI } from './toolSpecificUI';
 import addDropDownToToolbar from '../../../../utils/demo/helpers/addDropdownToToolbar';
-import { STACK_VIEWPORT_ID, VOLUME_VIEWPORT_ID } from './constants';
+import { ACQUISITION_VIEWPORT_ID, AXIAL_VIEWPORT_ID } from './constants';
 
 // This is for debugging purposes
 console.debug(
@@ -58,10 +58,10 @@ const volumeId = `${volumeLoaderScheme}:${volumeName}`; // VolumeId with loader 
 
 const viewportsInfo = [
   {
-    toolGroupId: 'STACK_TOOLGROUP_ID',
+    toolGroupId: 'ACQUISITION_TOOLGROUP_ID',
     showsStack: true,
     viewportInput: {
-      viewportId: STACK_VIEWPORT_ID,
+      viewportId: ACQUISITION_VIEWPORT_ID,
       type: ViewportType.PLANAR,
       element: null,
       defaultOptions: {
@@ -70,9 +70,9 @@ const viewportsInfo = [
     },
   },
   {
-    toolGroupId: 'VOLUME_TOOLGROUP_ID',
+    toolGroupId: 'AXIAL_TOOLGROUP_ID',
     viewportInput: {
-      viewportId: VOLUME_VIEWPORT_ID,
+      viewportId: AXIAL_VIEWPORT_ID,
       type: ViewportType.PLANAR,
       element: null,
       defaultOptions: {
@@ -164,7 +164,7 @@ forms.forEach((form) => {
   demoToolbar.appendChild(form);
 });
 
-async function initializeVolumeViewport(
+async function initializeAxialViewport(
   viewport: PlanarViewport,
   volumeId: string,
   imageIds: string[]
@@ -214,7 +214,7 @@ async function initializeViewport(
   // Set the tool group on the viewport
   toolGroup.addViewport(viewportId, renderingEngineId);
 
-  // Get the stack viewport that was created
+  // Get the viewport that was created
   const viewport: PlanarViewport = renderingEngine.getViewport(viewportId);
 
   if (viewportInfo.showsStack) {
@@ -228,7 +228,7 @@ async function initializeViewport(
       options: { initialImageIdIndex: 0 },
     });
   } else {
-    await initializeVolumeViewport(viewport, volumeId, imageIds);
+    await initializeAxialViewport(viewport, volumeId, imageIds);
   }
 
   element.addEventListener('mousemove', (evt) => {

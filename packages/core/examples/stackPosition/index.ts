@@ -43,7 +43,7 @@ const toolGroupId = 'STACK_POSITION_TOOL_GROUP';
 
 // ======== Set up page ======== //
 setTitleAndDescription(
-  'Stack Position',
+  'Image Position and Display Area',
   'Demonstrates how to use the display area with rotation and flip'
 );
 

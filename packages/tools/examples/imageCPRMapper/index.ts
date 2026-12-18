@@ -49,7 +49,7 @@ let renderingEngine: RenderingEngine;
 let centerline;
 let cprActor: vtkImageSlice;
 
-const viewportIds = ['CT_VOLUME_SAGITTAL', 'CT_STACK'];
+const viewportIds = ['CT_SAGITTAL', 'CT_CPR'];
 
 // ======== Set up page ======== //
 setTitleAndDescription(
@@ -261,7 +261,7 @@ async function run() {
     imageIds: volumeImageIds,
   });
 
-  const volumeViewport = renderingEngine.getViewport<PlanarViewport>(
+  const sagittalViewport = renderingEngine.getViewport<PlanarViewport>(
     viewportIds[0]
   );
 
@@ -278,7 +278,7 @@ async function run() {
   });
 
   // Set the volume on the viewport
-  volumeViewport.setDisplaySets({
+  sagittalViewport.setDisplaySets({
     displaySetId: volumeDisplaySetId,
   });
 

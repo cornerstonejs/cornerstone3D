@@ -40,7 +40,7 @@ const displaySetId = 'webGLContextPooling:ct';
 const viewportIds: string[] = [];
 for (let row = 0; row < 8; row++) {
   for (let col = 0; col < 8; col++) {
-    viewportIds.push(`STACK_VIEWPORT_${row}_${col}`);
+    viewportIds.push(`VIEWPORT_${row}_${col}`);
   }
 }
 
@@ -261,13 +261,13 @@ async function run() {
     imageIds,
   });
 
-  const stackViewports = viewportIds.map((viewportId) =>
+  const viewports = viewportIds.map((viewportId) =>
     renderingEngine.getViewport<PlanarViewport>(viewportId)
   );
 
   // Set the stack on each viewport
   await Promise.all(
-    stackViewports.map(async (viewport) => {
+    viewports.map(async (viewport) => {
       await viewport.setDisplaySets({ displaySetId });
 
       // Update initial slice count
@@ -302,7 +302,7 @@ async function run() {
   });
 
   // Enable stack prefetch for all viewports
-  stackViewports.forEach((viewport) => {
+  viewports.forEach((viewport) => {
     cornerstoneTools.utilities.stackPrefetch.enable(viewport.element);
   });
 

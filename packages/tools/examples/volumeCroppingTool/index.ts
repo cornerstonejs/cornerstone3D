@@ -87,9 +87,9 @@ if (toolbar) {
   toolbar.appendChild(controlRow);
 }
 
-// Add dropdown to toolbar to select number of orthographic viewports (reloads page with URL param)
+// Add dropdown to toolbar to select number of planar viewports (reloads page with URL param)
 addDropdownToToolbar({
-  labelText: 'Number of Orthographic Viewports:',
+  labelText: 'Number of Planar Viewports:',
   options: {
     values: [1, 2, 3],
     defaultValue: getNumViewportsFromUrl(),
@@ -107,7 +107,7 @@ const renderingEngineId = 'myRenderingEngine';
 // ======== Set up page ======== //
 setTitleAndDescription(
   'Volume Cropping and Orientation Controller',
-  'Demonstrates the volume cropping and the orientation controller tools in a volume3d viewport along with the volume cropping control tool in 1 to 3 orthographic viewports.'
+  'Demonstrates the volume cropping and the orientation controller tools in a volume3d viewport along with the volume cropping control tool in 1 to 3 planar viewports.'
 );
 
 const size = '400px';
@@ -172,9 +172,9 @@ content.appendChild(viewportGrid);
 const instructions = document.createElement('p');
 instructions.innerText = `
   Basic controls:
-  - Click/Drag the spheres in 3D or reference lines in the orthographic viewports.
+  - Click/Drag the spheres in 3D or reference lines in the planar viewports.
   - Rotate, pan or zoom the 3D viewport using the mouse.
-  - Use the scroll wheel to scroll through the slices in the orthographic viewports.
+  - Use the scroll wheel to scroll through the slices in the planar viewports.
   - Toggle the clipping planes, handles, and rotate clipping planes on drag.
   - Click on the faces/edges/corners of the beveled cube orientation widget to change the orientation.
   URL params: numViewports=1|2|3
@@ -314,7 +314,7 @@ const orientationAppearancePresets: Record<
 };
 
 /**
- * Get the number of orthographic viewports from the URL (?numViewports=1|2|3)
+ * Get the number of planar viewports from the URL (?numViewports=1|2|3)
  */
 function getNumViewportsFromUrl() {
   const params = new URLSearchParams(window.location.search);
@@ -327,7 +327,7 @@ function getNumViewportsFromUrl() {
 }
 
 /**
- * Runs the demo with a configurable number of orthographic viewports
+ * Runs the demo with a configurable number of planar viewports
  */
 async function run(numViewports = getNumViewportsFromUrl()) {
   await initDemo();
@@ -357,8 +357,8 @@ async function run(numViewports = getNumViewportsFromUrl()) {
 
   const renderingEngine = new RenderingEngine(renderingEngineId);
 
-  // Only include the requested number of orthographic viewports
-  const orthographicViewports = [
+  // Only include the requested number of planar viewports
+  const planarViewportInputs = [
     {
       viewportId: viewportId1,
       type: ViewportType.PLANAR,
@@ -388,7 +388,7 @@ async function run(numViewports = getNumViewportsFromUrl()) {
     },
   ].slice(0, numViewports);
 
-  // Show/hide orthographic viewport elements based on numViewports
+  // Show/hide planar viewport elements based on numViewports
   [element1, element2, element3].forEach((el, idx) => {
     if (idx < numViewports) {
       el.style.display = 'block';
@@ -400,7 +400,7 @@ async function run(numViewports = getNumViewportsFromUrl()) {
 
   // Always set viewport4 (3D viewport) orientation to CORONAL
   const viewportInputArray = [
-    ...orthographicViewports,
+    ...planarViewportInputs,
     {
       viewportId: viewportId4,
       type: ViewportType.VOLUME_3D,
@@ -418,7 +418,7 @@ async function run(numViewports = getNumViewportsFromUrl()) {
 
   // Only set volumes for the active viewport IDs
   const activeViewportIds = [
-    ...orthographicViewports.map((vp) => vp.viewportId),
+    ...planarViewportInputs.map((vp) => vp.viewportId),
     viewportId4,
   ];
   displaySetRegistry.add(displaySetId, {
@@ -427,7 +427,7 @@ async function run(numViewports = getNumViewportsFromUrl()) {
   });
 
   await Promise.all([
-    ...orthographicViewports.map(async ({ viewportId }) => {
+    ...planarViewportInputs.map(async ({ viewportId }) => {
       const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
       await viewport.setDisplaySets({
         displaySetId,
@@ -439,9 +439,9 @@ async function run(numViewports = getNumViewportsFromUrl()) {
       .setDisplaySets({ displaySetId }),
   ]);
 
-  // Tool group for orthographic viewports
+  // Tool group for planar viewports
   const toolGroup = ToolGroupManager.createToolGroup(toolGroupId);
-  orthographicViewports.forEach((vp) => {
+  planarViewportInputs.forEach((vp) => {
     toolGroup.addViewport(vp.viewportId, renderingEngineId);
   });
 

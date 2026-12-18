@@ -79,7 +79,7 @@ const viewportSpecs: ViewportSpec[] = [
 
 setTitleAndDescription(
   'PET Planar Render Backend Grid',
-  'Four PET PlanarViewport viewports. Top row is pinned to GPU rendering, bottom row is pinned to CPU rendering; left column is stack-like PET and right column is sagittal PET volume slicing.'
+  'Four PET PlanarViewport viewports. Top row is pinned to GPU rendering, bottom row is pinned to CPU rendering; left column shows PET on its acquisition plane and right column a sagittal reformat of the PET volume.'
 );
 
 const content = document.getElementById('content');
@@ -149,7 +149,7 @@ function renderAllViewports(): void {
 }
 
 addButtonToToolbar({
-  title: 'Next Stack Image',
+  title: 'Next Acquisition Image',
   onClick: () => {
     for (const viewportId of [
       viewportIds.PET_STACK_GPU,

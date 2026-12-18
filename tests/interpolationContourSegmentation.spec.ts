@@ -34,7 +34,7 @@ test.describe('Contour Freehand Annotation Tool', async () => {
           };
           const viewport = cornerstone
             .getRenderingEngine('myRenderingEngine')
-            .getViewport('CT_STACK');
+            .getViewport('CT_ACQUISITION');
           const contours = cornerstoneTools.annotation.state.getAnnotations({
             collectionId: 'SEGMENTATION_ID_STACK',
           }) as ToolTypes.ContourSegmentationAnnotation[];

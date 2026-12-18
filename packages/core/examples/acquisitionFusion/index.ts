@@ -64,7 +64,7 @@ async function run() {
     wadoRsRoot,
   });
   const engine = new RenderingEngine('myRenderingEngine');
-  const viewportId = 'CT_STACK';
+  const viewportId = 'CT_ACQUISITION';
   engine.enableElement({
     viewportId,
     type: Enums.ViewportType.PLANAR,

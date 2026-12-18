@@ -37,7 +37,7 @@ const toolGroupId = 'MY_TOOLGROUP_ID';
 const ctStackDisplaySetId = 'viewReferencePresentation:ct-stack';
 const ctVolumeDisplaySetId = 'viewReferencePresentation:ct-volume';
 const testStackDisplaySetId = 'viewReferencePresentation:test-stack';
-const viewportId0 = 'CT_STACK';
+const viewportId0 = 'CT_ACQUISITION';
 const viewportId1 = 'CT_AXIAL';
 const viewportId2 = 'CT_SAGITTAL';
 const viewportId3 = 'CT_CORONAL';
@@ -479,12 +479,15 @@ async function run() {
     viewportInputArray
       .filter((it) => it.displaySetId === ctVolumeDisplaySetId)
       .map(async ({ viewportId, displaySetId }) => {
-        const volumeViewport =
+        const reformatViewport =
           renderingEngine.getViewport<PlanarViewport>(viewportId);
-        await volumeViewport.setDisplaySets({
+        await reformatViewport.setDisplaySets({
           displaySetId,
         });
-        volumeViewport.setDisplaySetAppearance(displaySetId, ctPresentation());
+        reformatViewport.setDisplaySetAppearance(
+          displaySetId,
+          ctPresentation()
+        );
       })
   );
 
@@ -493,9 +496,9 @@ async function run() {
     if (displaySetId === ctVolumeDisplaySetId) {
       continue;
     }
-    const stackViewport =
+    const acquisitionViewport =
       renderingEngine.getViewport<PlanarViewport>(viewportId);
-    await stackViewport.setDisplaySets({ displaySetId });
+    await acquisitionViewport.setDisplaySets({ displaySetId });
   }
   // Assign the initial viewport
   viewport = renderingEngine.getViewport<PlanarViewport>(viewportId0);

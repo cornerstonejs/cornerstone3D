@@ -47,7 +47,7 @@ const volumeId = `${volumeLoaderScheme}:${volumeName}`;
 const stackDisplaySetId = 'labelmapOverlapPlayground:stack';
 const volumeDisplaySetId = 'labelmapOverlapPlayground:ct';
 const viewportIds = {
-  STACK: 'OVERLAP_STACK',
+  ACQUISITION: 'OVERLAP_ACQUISITION',
   AXIAL: 'OVERLAP_AXIAL',
   SAGITTAL: 'OVERLAP_SAGITTAL',
   CORONAL: 'OVERLAP_CORONAL',
@@ -112,12 +112,12 @@ function createViewportElement(width: string, height: string) {
   return viewportElement;
 }
 
-const stackElement = createViewportElement('640px', '640px');
+const acquisitionElement = createViewportElement('640px', '640px');
 const axialElement = createViewportElement('420px', '420px');
 const sagittalElement = createViewportElement('420px', '420px');
 const coronalElement = createViewportElement('420px', '420px');
 
-topRow.appendChild(stackElement);
+topRow.appendChild(acquisitionElement);
 bottomRow.appendChild(axialElement);
 bottomRow.appendChild(sagittalElement);
 bottomRow.appendChild(coronalElement);
@@ -338,9 +338,9 @@ async function run() {
 
   renderingEngine.setViewports([
     {
-      viewportId: viewportIds.STACK,
+      viewportId: viewportIds.ACQUISITION,
       type: ViewportType.PLANAR,
-      element: stackElement,
+      element: acquisitionElement,
       defaultOptions: {
         background: [0.2, 0, 0.2] as Types.Point3,
       },
@@ -386,21 +386,21 @@ async function run() {
     volumeId,
   });
 
-  const stackViewport = renderingEngine.getViewport<PlanarViewport>(
-    viewportIds.STACK
+  const acquisitionViewport = renderingEngine.getViewport<PlanarViewport>(
+    viewportIds.ACQUISITION
   );
-  await stackViewport.setDisplaySets({
+  await acquisitionViewport.setDisplaySets({
     displaySetId: stackDisplaySetId,
     options: { initialImageIdIndex: Math.floor(imageIds.length / 2) },
   });
 
-  const volumeViewportIds = [
+  const mprViewportIds = [
     viewportIds.AXIAL,
     viewportIds.SAGITTAL,
     viewportIds.CORONAL,
   ];
   await Promise.all(
-    volumeViewportIds.map((viewportId) =>
+    mprViewportIds.map((viewportId) =>
       renderingEngine.getViewport<PlanarViewport>(viewportId).setDisplaySets({
         displaySetId: volumeDisplaySetId,
       })

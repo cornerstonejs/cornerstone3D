@@ -183,7 +183,7 @@ instructionsDiv.append(instructions);
 
 // ============================= //
 
-const toolGroupId = 'STACK_TOOL_GROUP_ID';
+const toolGroupId = 'TOOL_GROUP_ID';
 
 const toolsNames = [
   LengthTool.toolName,
@@ -285,16 +285,16 @@ async function run() {
   // Instantiate a rendering engine
   const renderingEngine = new RenderingEngine(renderingEngineId);
 
-  const viewportIds = ['CT_STACK_0', 'CT_STACK_1'];
+  const viewportIds = ['CT_ACQUISITION_0', 'CT_ACQUISITION_1'];
 
   displaySetRegistry.add(displaySetId, {
     imageIds: [imageIds[0]],
   });
 
   for (const viewportElement of viewportElements) {
-    const viewportId = `CT_STACK_${viewportElement.id}`;
+    const viewportId = `CT_ACQUISITION_${viewportElement.id}`;
 
-    // Create a stack viewport
+    // Create a viewport
     const viewportInput = {
       viewportId,
       type: ViewportType.PLANAR,
@@ -309,7 +309,7 @@ async function run() {
     // Set the tool group on the viewport
     toolGroup.addViewport(viewportId, renderingEngineId);
 
-    // Get the stack viewport that was created
+    // Get the viewport that was created
     const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
 
     // Set the stack on the viewport

@@ -117,7 +117,7 @@ test.describe('Labelmap Overlap Playground - Next', () => {
     await expectViewportRuntime(page, [
       {
         renderingEngineId: 'labelmapOverlapPlaygroundRenderingEngine',
-        viewportId: 'OVERLAP_STACK',
+        viewportId: 'OVERLAP_ACQUISITION',
         constructorName: 'PlanarViewport',
         type: 'planar',
         renderModesByDisplaySetId: {
@@ -199,7 +199,7 @@ test.describe('Labelmap Overlap Playground - Next (CPU)', () => {
     await expectViewportRuntime(page, [
       {
         renderingEngineId: 'labelmapOverlapPlaygroundRenderingEngine',
-        viewportId: 'OVERLAP_STACK',
+        viewportId: 'OVERLAP_ACQUISITION',
         constructorName: 'PlanarViewport',
         type: 'planar',
         renderModesByDisplaySetId: {

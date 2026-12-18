@@ -45,11 +45,7 @@ const cameraSynchronizerId = 'CAMERA_SYNCHRONIZER_ID';
 const voiSynchronizerId = 'VOI_SYNCHRONIZER_ID';
 
 const renderingEngineId = 'myRenderingEngine';
-const viewportIds = [
-  'CT_SAGITTAL_STACK_1',
-  'CT_SAGITTAL_STACK_2',
-  'CT_SAGITTAL_STACK_3',
-];
+const viewportIds = ['CT_SAGITTAL_1', 'CT_SAGITTAL_2', 'CT_SAGITTAL_3'];
 
 // ======== Set up page ======== //
 setTitleAndDescription(
@@ -91,7 +87,7 @@ content.appendChild(viewportGrid);
 const instructions = document.createElement('p');
 instructions.innerText = `
 Left Click to change window/level
-Use the mouse wheel to scroll through the stack.
+Use the mouse wheel to scroll through the slices.
 
 Toggle the controls to add viewports to the synchronization groups.
 `;

@@ -211,7 +211,7 @@ async function run() {
   const renderingEngine = new RenderingEngine(renderingEngineId);
 
   // Create the viewports
-  const viewportIds = ['CT_AXIAL_VOLUME', 'CT_AXIAL_STACK', 'CT_AXIAL_STACK2'];
+  const viewportIds = ['CT_OBLIQUE', 'CT_ACQUISITION', 'CT_ACQUISITION_2'];
 
   const viewportInputArray = [
     {
@@ -253,14 +253,14 @@ async function run() {
     imageIds: smallVolumeImageIds,
   });
 
-  const volumeViewport = renderingEngine.getViewport<PlanarViewport>(
+  const obliqueViewport = renderingEngine.getViewport<PlanarViewport>(
     viewportIds[0]
   );
-  const stackViewport = renderingEngine.getViewport<PlanarViewport>(
+  const acquisitionViewport = renderingEngine.getViewport<PlanarViewport>(
     viewportIds[1]
   );
 
-  const stackViewport2 = renderingEngine.getViewport<PlanarViewport>(
+  const acquisitionViewport2 = renderingEngine.getViewport<PlanarViewport>(
     viewportIds[2]
   );
 
@@ -272,13 +272,13 @@ async function run() {
     volumeId,
   });
 
-  // Set the stack on the stackViewport
+  // Show the images in both acquisition viewports
   await Promise.all([
-    stackViewport.setDisplaySets({
+    acquisitionViewport.setDisplaySets({
       displaySetId: stackDisplaySetId,
       options: { initialImageIdIndex: 0 },
     }),
-    stackViewport2.setDisplaySets({
+    acquisitionViewport2.setDisplaySets({
       displaySetId: stackDisplaySetId,
       options: { initialImageIdIndex: 0 },
     }),
@@ -288,10 +288,10 @@ async function run() {
   volume.load();
 
   // Set the volume on the viewport
-  await volumeViewport.setDisplaySets({
+  await obliqueViewport.setDisplaySets({
     displaySetId: volumeDisplaySetId,
   });
-  volumeViewport.setViewState({
+  obliqueViewport.setViewState({
     orientation: {
       viewPlaneNormal: [0, 0.1, -1],
       viewUp: [0, 1, 0.1],

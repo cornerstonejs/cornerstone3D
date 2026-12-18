@@ -344,43 +344,43 @@ async function run() {
     imageIds: adc,
   });
 
-  const volumeViewport = renderingEngine.getViewport<PlanarViewport>(
+  const obliqueViewport = renderingEngine.getViewport<PlanarViewport>(
     viewportIds[4]
   );
 
-  const stackViewport = renderingEngine.getViewport<PlanarViewport>(
+  const sagittalViewport = renderingEngine.getViewport<PlanarViewport>(
     viewportIds[0]
   );
 
-  const stackViewport2 = renderingEngine.getViewport<PlanarViewport>(
+  const transverseViewport = renderingEngine.getViewport<PlanarViewport>(
     viewportIds[1]
   );
 
-  const stackViewport3 = renderingEngine.getViewport<PlanarViewport>(
+  const coronalViewport = renderingEngine.getViewport<PlanarViewport>(
     viewportIds[2]
   );
 
-  const stackViewport4 = renderingEngine.getViewport<PlanarViewport>(
+  const adcViewport = renderingEngine.getViewport<PlanarViewport>(
     viewportIds[3]
   );
 
   await Promise.all([
-    volumeViewport.setDisplaySets({
+    obliqueViewport.setDisplaySets({
       displaySetId: displaySetIds.volume,
     }),
-    stackViewport.setDisplaySets({
+    sagittalViewport.setDisplaySets({
       displaySetId: displaySetIds.sagittal,
       options: { initialImageIdIndex: Math.floor(t2_tse_sag.length / 2) },
     }),
-    stackViewport2.setDisplaySets({
+    transverseViewport.setDisplaySets({
       displaySetId: displaySetIds.transverse,
       options: { initialImageIdIndex: Math.floor(t2_tse_tra.length / 2) },
     }),
-    stackViewport3.setDisplaySets({
+    coronalViewport.setDisplaySets({
       displaySetId: displaySetIds.coronal,
       options: { initialImageIdIndex: Math.floor(t2_tse_cor.length / 2) },
     }),
-    stackViewport4.setDisplaySets({
+    adcViewport.setDisplaySets({
       displaySetId: displaySetIds.adc,
       options: { initialImageIdIndex: Math.floor(adc.length / 2) },
     }),

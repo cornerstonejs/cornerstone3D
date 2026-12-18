@@ -11,7 +11,7 @@ const ENGINE_ID = 'myRenderingEngine';
 const STACK_EXAMPLE = 'genericStackAPI';
 const STACK_VIEWPORT_IDS = ['CT_STACK_GENERIC'];
 const VOLUME_EXAMPLE = 'genericVolumeAnnotationTools';
-const VOLUME_VIEWPORT_IDS = ['CT_AXIAL_STACK', 'CT_SAGITTAL_STACK'];
+const VOLUME_VIEWPORT_IDS = ['CT_AXIAL', 'CT_SAGITTAL'];
 const VOLUME_ID = 'cornerstoneStreamingImageVolume:CT_VOLUME_ID';
 const MAX_GREY_DIFFERENCE = 1;
 /** The part of a canvas that must be content, not background. */

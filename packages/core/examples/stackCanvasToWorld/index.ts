@@ -23,7 +23,7 @@ const displaySetId = 'stackCanvasToWorld:ct';
 
 // ======== Set up page ======== //
 setTitleAndDescription(
-  'Stack CanvasToWorld',
+  'Canvas to World Coordinates',
   'Displays the world and image (ijk) coordinates when the mouse is moved over the canvas.'
 );
 

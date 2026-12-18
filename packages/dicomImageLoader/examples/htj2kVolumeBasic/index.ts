@@ -46,11 +46,7 @@ const volumeLoaderScheme = 'cornerstoneStreamingImageVolume'; // Loader id which
 const volumeId = `${volumeLoaderScheme}:${volumeName}`; // VolumeId with loader id + volume id
 
 const renderingEngineId = 'myRenderingEngine';
-const viewportIds = [
-  'CT_SAGITTAL_STACK_1',
-  'CT_SAGITTAL_STACK_2',
-  'CT_SAGITTAL_STACK_3',
-];
+const viewportIds = ['CT_SAGITTAL', 'CT_CORONAL', 'CT_AXIAL'];
 
 // ======== Set up page ======== //
 setTitleAndDescription(

@@ -33,8 +33,8 @@ console.warn(
 );
 const { ViewportType } = Enums;
 const renderingEngineId = 'myRenderingEngine';
-const viewportId1 = 'CT_SAGITTAL_STACK';
-const viewportId2 = 'COMPUTED_STACK';
+const viewportId1 = 'SOURCE_4D';
+const viewportId2 = 'COMPUTED';
 let dimensionGroups;
 
 const orientations = [
@@ -109,7 +109,7 @@ addDropdownToToolbar({
     if (!renderingEngine) {
       return;
     }
-    // Get the volume viewport
+    // Get the source viewport
     const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId1);
     viewport.setOrientation(<Enums.OrientationAxis>selectedValue);
     viewport.render();
@@ -265,7 +265,7 @@ async function run() {
   // Add viewport to toolGroup
   toolGroup.addViewport(viewportId1, renderingEngineId);
 
-  // Get the stack viewport that was created
+  // Get the viewports that were created
   viewport = renderingEngine.getViewport(viewportId1);
   viewport2 = renderingEngine.getViewport(viewportId2);
 

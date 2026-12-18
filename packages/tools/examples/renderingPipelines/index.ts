@@ -39,8 +39,8 @@ const displaySetId = 'renderingPipelines:ct';
 
 // ======== Set up page ======== //
 setTitleAndDescription(
-  'Annotation Tools On Volumes',
-  'Here we demonstrate how annotation tools can be drawn/rendered on any plane.'
+  'Compare Rendering Pipelines',
+  'Choose a rendering option and draw annotations on the same series in axial and sagittal views.'
 );
 
 const size = '512px';
@@ -165,7 +165,7 @@ async function run() {
   const renderingEngine = new RenderingEngine(renderingEngineId);
 
   // Create the viewports
-  const viewportIds = ['CT_AXIAL_STACK', 'CT_SAGITTAL_STACK'];
+  const viewportIds = ['CT_AXIAL', 'CT_SAGITTAL'];
 
   const viewportInputArray = [
     {

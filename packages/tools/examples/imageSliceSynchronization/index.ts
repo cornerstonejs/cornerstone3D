@@ -43,9 +43,9 @@ const renderingEngineId = 'myRenderingEngine';
 const stackDisplaySetId = 'imageSliceSynchronization:stack';
 const volumeDisplaySetId = 'imageSliceSynchronization:volume';
 const viewportIds = [
-  'CT_SAGITTAL_STACK_1',
-  'CT_SAGITTAL_STACK_2',
-  'CT_VOLUME_1',
+  'CT_ACQUISITION_1',
+  'CT_ACQUISITION_2',
+  'CT_ACQUISITION_3',
 ];
 
 // ======== Set up page ======== //
@@ -226,11 +226,9 @@ async function run() {
     volumeId,
   });
 
-  const volumeViewport = renderingEngine.getViewport<PlanarViewport>(
-    viewportIds[2]
-  );
+  const vp3 = renderingEngine.getViewport<PlanarViewport>(viewportIds[2]);
 
-  await volumeViewport.setDisplaySets({
+  await vp3.setDisplaySets({
     displaySetId: volumeDisplaySetId,
   });
 

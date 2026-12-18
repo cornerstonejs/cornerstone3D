@@ -57,29 +57,25 @@ toolMap.set(PlanarRotateTool.toolName, { tool: PlanarRotateTool });
 // Define a unique id for the volume
 const volumeName = 'CT_VOLUME_ID'; // Id of the volume less loader prefix
 const segmentationId = 'MY_SEGMENTATION_ID';
-const stackToolGroupId = 'STACK_TOOLGROUP_ID';
-const volumeToolGroupId = 'VOLUME_TOOLGROUP_ID';
+const acquisitionToolGroupId = 'ACQUISITION_TOOLGROUP_ID';
+const mprToolGroupId = 'MPR_TOOLGROUP_ID';
 const volumeLoaderScheme = 'cornerstoneStreamingImageVolume'; // Loader id which defines which volume loader to use
 const volumeId = `${volumeLoaderScheme}:${volumeName}`;
 const stackDisplaySetId = 'axisBasedImageStretching:stack';
 const volumeDisplaySetId = 'axisBasedImageStretching:volume';
 const renderingEngineId = 'myRenderingEngine';
-const stackViewportId = 'CT_STACK';
+const acquisitionViewportId = 'CT_ACQUISITION';
 const axialViewportId = 'CT_AXIAL';
 const sagittalViewportId = 'CT_SAGITTAL';
 const coronalViewportId = 'CT_CORONAL';
-const volumeViewportIds = [
-  axialViewportId,
-  sagittalViewportId,
-  coronalViewportId,
-];
-const allViewportIds = [stackViewportId, ...volumeViewportIds];
+const mprViewportIds = [axialViewportId, sagittalViewportId, coronalViewportId];
+const allViewportIds = [acquisitionViewportId, ...mprViewportIds];
 const params = new URLSearchParams(window.location.search);
 const useCpu = params.get('useCpu') === 'true';
-const activeViewportIds = useCpu ? [stackViewportId] : allViewportIds;
+const activeViewportIds = useCpu ? [acquisitionViewportId] : allViewportIds;
 const activeToolGroupIds = useCpu
-  ? [stackToolGroupId]
-  : [stackToolGroupId, volumeToolGroupId];
+  ? [acquisitionToolGroupId]
+  : [acquisitionToolGroupId, mprToolGroupId];
 
 // ======== Set up page ======== //
 setTitleAndDescription(
@@ -278,7 +274,7 @@ let selectedAxis = stretchAxis[0];
 
 const setStretch = (value) => {
   const renderingEngine = getRenderingEngine(renderingEngineId);
-  const viewportIdForStretch = useCpu ? stackViewportId : axialViewportId;
+  const viewportIdForStretch = useCpu ? acquisitionViewportId : axialViewportId;
   const viewport = renderingEngine.getViewport(viewportIdForStretch);
   if (!viewport) {
     return;
@@ -356,7 +352,7 @@ addDropdownToToolbar({
   onSelectedValueChange: (valueAsStringOrNumber) => {
     const rotation = Number(valueAsStringOrNumber);
     const renderingEngine = getRenderingEngine(renderingEngineId);
-    volumeViewportIds.forEach((id) => {
+    mprViewportIds.forEach((id) => {
       const vp = renderingEngine.getViewport<PlanarViewport>(id);
       vp.setViewFraming({ rotation });
       vp.render();
@@ -368,7 +364,7 @@ addButtonToToolbar({
   title: 'Flip',
   onClick: () => {
     const renderingEngine = getRenderingEngine(renderingEngineId);
-    volumeViewportIds.forEach((id) => {
+    mprViewportIds.forEach((id) => {
       const vp = renderingEngine.getViewport<PlanarViewport>(id);
       const { flipHorizontal = false, flipVertical = false } =
         vp.getViewState();
@@ -432,41 +428,43 @@ async function run() {
     ProgressiveRetrieveImages.interleavedRetrieveStages
   );
 
-  // Define tool groups: stack tools and MPR tools are configured separately.
-  const stackToolGroup = ToolGroupManager.createToolGroup(stackToolGroupId);
-  const volumeToolGroup = useCpu
+  // Define tool groups: acquisition and MPR tools are configured separately.
+  const acquisitionToolGroup = ToolGroupManager.createToolGroup(
+    acquisitionToolGroupId
+  );
+  const mprToolGroup = useCpu
     ? null
-    : ToolGroupManager.createToolGroup(volumeToolGroupId);
-  addManipulationBindings(stackToolGroup, {
+    : ToolGroupManager.createToolGroup(mprToolGroupId);
+  addManipulationBindings(acquisitionToolGroup, {
     toolMap,
     enableShiftClickZoom: true,
   });
-  if (volumeToolGroup) {
-    addManipulationBindings(volumeToolGroup, {
+  if (mprToolGroup) {
+    addManipulationBindings(mprToolGroup, {
       toolMap,
       enableShiftClickZoom: true,
     });
   }
 
   // Keep brush editing on default left click in both groups.
-  stackToolGroup.setToolActive(defaultTool, {
+  acquisitionToolGroup.setToolActive(defaultTool, {
     bindings: [{ mouseButton: MouseBindings.Primary }],
   });
-  if (volumeToolGroup) {
-    volumeToolGroup.setToolActive(defaultTool, {
+  if (mprToolGroup) {
+    mprToolGroup.setToolActive(defaultTool, {
       bindings: [{ mouseButton: MouseBindings.Primary }],
     });
   }
 
-  // Crosshairs are only supported on orthographic volume viewports.
-  if (volumeToolGroup) {
+  // Crosshairs are only supported on the MPR viewports.
+  if (mprToolGroup) {
     try {
       cornerstoneTools.addTool(CrosshairsTool);
     } catch {
       // Tool might already be registered by another example session.
     }
-    volumeToolGroup.addTool(CrosshairsTool.toolName);
-    volumeToolGroup.setToolActive(CrosshairsTool.toolName, {
+    mprToolGroup.addTool(CrosshairsTool.toolName);
+    mprToolGroup.setToolActive(CrosshairsTool.toolName, {
       bindings: [
         {
           mouseButton: MouseBindings.Primary,
@@ -492,7 +490,7 @@ async function run() {
   const viewportInputArray = useCpu
     ? [
         {
-          viewportId: stackViewportId,
+          viewportId: acquisitionViewportId,
           type: ViewportType.PLANAR,
           element: element1,
           defaultOptions: {
@@ -502,7 +500,7 @@ async function run() {
       ]
     : [
         {
-          viewportId: stackViewportId,
+          viewportId: acquisitionViewportId,
           type: ViewportType.PLANAR,
           element: element1,
           defaultOptions: {
@@ -540,10 +538,10 @@ async function run() {
 
   renderingEngine.setViewports(viewportInputArray);
 
-  stackToolGroup.addViewport(stackViewportId, renderingEngineId);
-  if (volumeToolGroup) {
-    volumeViewportIds.forEach((viewportId) => {
-      volumeToolGroup.addViewport(viewportId, renderingEngineId);
+  acquisitionToolGroup.addViewport(acquisitionViewportId, renderingEngineId);
+  if (mprToolGroup) {
+    mprViewportIds.forEach((viewportId) => {
+      mprToolGroup.addViewport(viewportId, renderingEngineId);
     });
   }
 
@@ -552,7 +550,7 @@ async function run() {
   });
 
   await renderingEngine
-    .getViewport<PlanarViewport>(stackViewportId)
+    .getViewport<PlanarViewport>(acquisitionViewportId)
     .setDisplaySets({ displaySetId: stackDisplaySetId });
   if (!useCpu) {
     // Define a volume in memory and load segmentations only for GPU mode.
@@ -565,7 +563,7 @@ async function run() {
     displaySetRegistry.add(volumeDisplaySetId, { imageIds, volumeId });
 
     await Promise.all(
-      volumeViewportIds.map(async (viewportId) => {
+      mprViewportIds.map(async (viewportId) => {
         const viewport =
           renderingEngine.getViewport<PlanarViewport>(viewportId);
 

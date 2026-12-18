@@ -41,10 +41,10 @@ const {
 const renderingEngineId = 'myRenderingEngine';
 const toolGroupId = 'RENDER_BACKEND_SWITCH_TOOL_GROUP';
 
-const stackViewportId = 'STACK_AUTO';
+const ctViewportId = 'CT_AUTO';
 const mprViewportId = 'MPR_AUTO';
-const petViewportId = 'PET_STACK_AUTO';
-const viewportIds = [stackViewportId, mprViewportId, petViewportId];
+const petViewportId = 'PET_AUTO';
+const viewportIds = [ctViewportId, mprViewportId, petViewportId];
 
 const stackDisplaySetId = 'render-backend-switch:stack';
 const volumeDisplaySetId = 'render-backend-switch:volume';
@@ -78,7 +78,7 @@ type FakeBidirectionalSpec = {
 
 const fakeBidirectionalSpecs: FakeBidirectionalSpec[] = [
   {
-    viewportId: stackViewportId,
+    viewportId: ctViewportId,
     center: [0.38, 0.46],
     longAxisCanvasLength: 54,
     shortAxisCanvasLength: 30,
@@ -123,9 +123,9 @@ function createViewportElement(label: string): HTMLDivElement {
   return element;
 }
 
-const stackElement = createViewportElement('Stack (follows global backend)');
+const ctElement = createViewportElement('CT (follows global backend)');
 const mprElement = createViewportElement('MPR (follows global backend)');
-const petElement = createViewportElement('PET Stack (follows global backend)');
+const petElement = createViewportElement('PET (follows global backend)');
 
 const statusPanel = document.createElement('pre');
 statusPanel.id = 'backend-status';
@@ -342,7 +342,7 @@ async function addSegmentationOverlays(
   ]);
 
   for (const [viewportId, collectionId] of [
-    [stackViewportId, stackSegmentationId],
+    [ctViewportId, stackSegmentationId],
     [mprViewportId, mprSegmentationId],
     [petViewportId, petSegmentationId],
   ]) {
@@ -394,7 +394,7 @@ function updateStatusPanel(): void {
   statusPanel.innerText = [
     `configured backend: ${getRenderBackend()}`,
     `effective backend:  ${getEffectiveRenderBackend()}`,
-    describeViewport(stackViewportId, stackDisplaySetId),
+    describeViewport(ctViewportId, stackDisplaySetId),
     describeViewport(mprViewportId, volumeDisplaySetId),
     describeViewport(petViewportId, petDisplaySetId),
   ].join('\n');
@@ -471,9 +471,9 @@ addButtonToToolbar({
 });
 
 addButtonToToolbar({
-  title: 'Next Image (stacks)',
+  title: 'Next Image (CT and PET)',
   onClick: () => {
-    for (const viewportId of [stackViewportId, petViewportId]) {
+    for (const viewportId of [ctViewportId, petViewportId]) {
       const viewport = getViewport(viewportId);
 
       if (!viewport) {
@@ -496,7 +496,7 @@ addButtonToToolbar({
   title: 'Set VOI Range',
   onClick: () => {
     const targets: Array<[string, string]> = [
-      [stackViewportId, stackDisplaySetId],
+      [ctViewportId, stackDisplaySetId],
       [mprViewportId, volumeDisplaySetId],
     ];
 
@@ -513,7 +513,7 @@ addButtonToToolbar({
 addButtonToToolbar({
   title: 'Apply Zoom And Pan',
   onClick: () => {
-    for (const viewportId of [stackViewportId, mprViewportId, petViewportId]) {
+    for (const viewportId of [ctViewportId, mprViewportId, petViewportId]) {
       const viewport = getViewport(viewportId);
 
       if (!viewport) {
@@ -566,9 +566,9 @@ async function run() {
 
   renderingEngine.setViewports([
     {
-      viewportId: stackViewportId,
+      viewportId: ctViewportId,
       type: ViewportType.PLANAR,
-      element: stackElement,
+      element: ctElement,
       defaultOptions: { background: [0.2, 0, 0.2] as Types.Point3 },
     },
     {
@@ -606,12 +606,12 @@ async function run() {
     imageIds: ptStack,
   });
 
-  const stackViewport = getViewport(stackViewportId);
-  await stackViewport.setDisplaySets({
+  const ctViewport = getViewport(ctViewportId);
+  await ctViewport.setDisplaySets({
     displaySetId: stackDisplaySetId,
     options: { initialImageIdIndex: 0 },
   });
-  stackViewport.setDisplaySetAppearance(stackDisplaySetId, {
+  ctViewport.setDisplaySetAppearance(stackDisplaySetId, {
     voiRange: ctVoiRange,
   });
 

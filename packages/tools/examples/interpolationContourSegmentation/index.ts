@@ -44,7 +44,7 @@ const renderingEngineId = 'myRenderingEngine';
 const stackDisplaySetId = 'interpolationContourSegmentation:stack';
 const volumeDisplaySetId = 'interpolationContourSegmentation:volume';
 let renderingEngine;
-const viewportIds = ['CT_STACK', 'CT_VOLUME_SAGITTAL'];
+const viewportIds = ['CT_ACQUISITION', 'CT_SAGITTAL'];
 const viewports = [];
 const segmentationIdStack = `SEGMENTATION_ID_STACK`;
 const segmentationIdVolume = `SEGMENTATION_ID_VOLUME`;
@@ -345,7 +345,7 @@ async function run() {
   // Instantiate a rendering engine
   renderingEngine = new RenderingEngine(renderingEngineId);
 
-  // Create a stack and a volume viewport
+  // Create an acquisition and a sagittal viewport
   const viewportInputArray = [
     {
       viewportId: viewportIds[0],
@@ -388,10 +388,10 @@ async function run() {
   });
 
   // Get the viewports that were just created
-  const stackViewport: PlanarViewport = renderingEngine.getViewport(
+  const acquisitionViewport: PlanarViewport = renderingEngine.getViewport(
     viewportIds[0]
   );
-  const volumeViewport: PlanarViewport = renderingEngine.getViewport(
+  const sagittalViewport: PlanarViewport = renderingEngine.getViewport(
     viewportIds[1]
   );
 
@@ -400,17 +400,17 @@ async function run() {
     imageIds: stackImageIds,
   });
 
-  await stackViewport.setDisplaySets({
+  await acquisitionViewport.setDisplaySets({
     displaySetId: stackDisplaySetId,
     options: { initialImageIdIndex: 0 },
   });
-  viewports.push(stackViewport);
-  stackViewport.setViewState({
+  viewports.push(acquisitionViewport);
+  acquisitionViewport.setViewState({
     displayArea: {
       imageArea: [0.9, 0.9],
     },
   });
-  stackViewport.setDisplaySetAppearance(stackDisplaySetId, {
+  acquisitionViewport.setDisplaySetAppearance(stackDisplaySetId, {
     interpolationType: InterpolationType.NEAREST,
   });
 
@@ -423,10 +423,10 @@ async function run() {
     volumeId,
   });
 
-  await volumeViewport.setDisplaySets({
+  await sagittalViewport.setDisplaySets({
     displaySetId: volumeDisplaySetId,
   });
-  viewports.push(volumeViewport);
+  viewports.push(sagittalViewport);
 
   // Render the image
   renderingEngine.renderViewports(viewportIds);
@@ -451,7 +451,7 @@ async function run() {
     });
   }
 
-  frameOfReferenceUID = volumeViewport.getFrameOfReferenceUID();
+  frameOfReferenceUID = sagittalViewport.getFrameOfReferenceUID();
 }
 
 function updateActiveSegmentIndex(segmentIndex: number): void {

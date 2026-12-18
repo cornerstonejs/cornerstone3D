@@ -44,14 +44,10 @@ const volumeLoaderScheme = 'cornerstoneStreamingImageVolume'; // Loader id which
 const volumeId = `${volumeLoaderScheme}:${volumeName}`; // VolumeId with loader id + volume id
 const stackDisplaySetId = 'splineContourSegmentationToolsAdvanced:stack';
 const volumeDisplaySetId = 'splineContourSegmentationToolsAdvanced:volume';
-const stackToolGroupId = 'STACK_TOOLGROUP_ID';
-const volumeToolGroupId = 'VOLUME_TOOLGROUP_ID';
+const acquisitionToolGroupId = 'ACQUISITION_TOOLGROUP_ID';
+const reformatToolGroupId = 'REFORMAT_TOOLGROUP_ID';
 const numViewports = 3;
-const viewportIds = [
-  'CT_STACK_AXIAL',
-  'CT_VOLUME_CORONAL',
-  'CT_VOLUME_SAGITTAL',
-];
+const viewportIds = ['CT_ACQUISITION', 'CT_CORONAL', 'CT_SAGITTAL'];
 let segmentationSequenceId = 1;
 const segmentationIds = [];
 const segmentationsDropDownId = 'SEGMENTATION_DROPDOWN';
@@ -248,7 +244,7 @@ addDropdownToToolbar({
   options: { values: splineToolsNames, defaultValue: selectedToolName },
   onSelectedValueChange: (newSelectedToolNameAsStringOrNumber) => {
     const newSelectedToolName = String(newSelectedToolNameAsStringOrNumber);
-    const toolGroups = [stackToolGroupId, volumeToolGroupId]
+    const toolGroups = [acquisitionToolGroupId, reformatToolGroupId]
       .map((toolGroupId) => ToolGroupManager.getToolGroup(toolGroupId))
       .filter(Boolean);
 
@@ -416,10 +412,13 @@ async function run() {
   cornerstoneTools.addTool(StackScrollTool);
   cornerstoneTools.addTool(TrackballRotateTool);
 
-  const stackToolGroup = ToolGroupManager.createToolGroup(stackToolGroupId);
-  const volumeToolGroup = ToolGroupManager.createToolGroup(volumeToolGroupId);
+  const acquisitionToolGroup = ToolGroupManager.createToolGroup(
+    acquisitionToolGroupId
+  );
+  const reformatToolGroup =
+    ToolGroupManager.createToolGroup(reformatToolGroupId);
 
-  [stackToolGroup, volumeToolGroup].forEach((toolGroup) => {
+  [acquisitionToolGroup, reformatToolGroup].forEach((toolGroup) => {
     toolGroup.addTool(PlanarFreehandContourSegmentationTool.toolName);
     toolGroup.addTool(SplineContourSegmentationTool.toolName);
     toolGroup.addTool(StackScrollTool.toolName);
@@ -535,15 +534,15 @@ async function run() {
 
   renderingEngine.setViewports(viewportInputArray);
 
-  stackToolGroup.addViewport(viewportIds[0], renderingEngineId);
-  volumeToolGroup.addViewport(viewportIds[1], renderingEngineId);
-  volumeToolGroup.addViewport(viewportIds[2], renderingEngineId);
+  acquisitionToolGroup.addViewport(viewportIds[0], renderingEngineId);
+  reformatToolGroup.addViewport(viewportIds[1], renderingEngineId);
+  reformatToolGroup.addViewport(viewportIds[2], renderingEngineId);
 
   // Set the volume to load
   volume.load();
 
-  // Get the stack viewport that was created
-  const stackViewport = renderingEngine.getViewport<PlanarViewport>(
+  // Get the acquisition viewport that was created
+  const acquisitionViewport = renderingEngine.getViewport<PlanarViewport>(
     viewportIds[0]
   );
 
@@ -556,7 +555,7 @@ async function run() {
   });
 
   // Set the stack on the viewport
-  await stackViewport.setDisplaySets({
+  await acquisitionViewport.setDisplaySets({
     displaySetId: stackDisplaySetId,
     options: { initialImageIdIndex: 0 },
   });

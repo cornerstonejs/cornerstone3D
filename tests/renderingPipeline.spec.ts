@@ -56,7 +56,7 @@ for (const [option, preferSize] of [
     // the 100 px gesture the same physical extent in a narrow phone pane.
     await page.evaluate(() => {
       const cs = window.cornerstone;
-      const view = cs.getRenderingEngines()[0].getViewport('CT_AXIAL_STACK');
+      const view = cs.getRenderingEngines()[0].getViewport('CT_AXIAL');
       if (!(view instanceof cs.PlanarViewport))
         throw new Error('Expected the axial CT');
       const { clientWidth, clientHeight } = view.element;

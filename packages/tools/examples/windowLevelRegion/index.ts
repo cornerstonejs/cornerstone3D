@@ -41,11 +41,11 @@ const toolGroupIds = new Set<string>();
 
 const viewportsInfo = [
   {
-    toolGroupId: 'STACK_TOOLGROUP_ID',
+    toolGroupId: 'ACQUISITION_TOOLGROUP_ID',
     segmentationEnabled: false,
     displaySetId: stackDisplaySetId,
     viewportInput: {
-      viewportId: 'CT_STACK_AXIAL',
+      viewportId: 'CT_ACQUISITION',
       type: ViewportType.PLANAR,
       element: null,
       defaultOptions: {
@@ -54,10 +54,10 @@ const viewportsInfo = [
     },
   },
   {
-    toolGroupId: 'VOLUME_TOOLGROUP_ID',
+    toolGroupId: 'AXIAL_TOOLGROUP_ID',
     displaySetId: volumeDisplaySetId,
     viewportInput: {
-      viewportId: 'CT_VOLUME_AXIAL',
+      viewportId: 'CT_AXIAL',
       type: ViewportType.PLANAR,
       element: null,
       defaultOptions: {
@@ -129,7 +129,7 @@ addDropdownToToolbar({
   },
 });
 
-async function initializeVolumeViewport(
+async function initializeAxialViewport(
   viewport: PlanarViewport,
   volumeId: string,
   imageIds: string[]
@@ -180,14 +180,14 @@ async function initializeViewport(
   // Set the tool group on the viewport
   toolGroup.addViewport(viewportId, renderingEngineId);
 
-  // Get the stack viewport that was created
+  // Get the viewport that was created
   const viewport: PlanarViewport = renderingEngine.getViewport(viewportId);
 
   if (displaySetId === stackDisplaySetId) {
     // Set the stack on the viewport
     await viewport.setDisplaySets({ displaySetId });
   } else if (displaySetId === volumeDisplaySetId) {
-    await initializeVolumeViewport(viewport, volumeId, imageIds);
+    await initializeAxialViewport(viewport, volumeId, imageIds);
   } else {
     throw new Error('Invalid viewport type');
   }

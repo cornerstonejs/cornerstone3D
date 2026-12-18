@@ -50,7 +50,7 @@ async function run() {
   const renderingEngine = new RenderingEngine(renderingEngineId);
 
   // Create a planar viewport for the sagittal view.
-  const viewportId = 'CT_SAGITTAL_STACK';
+  const viewportId = 'CT_SAGITTAL';
   const viewportInput = {
     viewportId,
     type: ViewportType.PLANAR,

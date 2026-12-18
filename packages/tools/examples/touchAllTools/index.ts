@@ -78,11 +78,11 @@ const volumeName = 'CT_VOLUME_ID';
 const volumeLoaderScheme = 'cornerstoneStreamingImageVolume';
 const volumeId = `${volumeLoaderScheme}:${volumeName}`;
 const segmentationId = 'TOUCH_SEGMENTATION_ID';
-const volumeToolGroupId = 'VOLUME_TOOLGROUP_ID';
-const stackToolGroupId = 'STACK_TOOLGROUP_ID';
+const sagittalToolGroupId = 'SAGITTAL_TOOLGROUP_ID';
+const acquisitionToolGroupId = 'ACQUISITION_TOOLGROUP_ID';
 const renderingEngineId = 'myRenderingEngine';
 const viewportIdSagittal = 'CT_SAGITTAL';
-const viewportIdStack = 'CT_STACK';
+const viewportIdAcquisition = 'CT_ACQUISITION';
 const volumeDisplaySetId = 'touchAllTools:volume';
 const stackDisplaySetId = 'touchAllTools:stack';
 
@@ -91,7 +91,7 @@ setTitleAndDescription(
   'Test navigation, measurements, editing and magnification on a phone or tablet. The upper pane shows a sagittal reconstruction. The lower pane shows the acquired images. This example enables Magnify in the lower pane.'
 );
 
-// Two rows: sagittal volume viewport on top, stack viewport below, each
+// Two rows: the sagittal viewport on top, the acquisition viewport below, each
 // near full width on a phone and capped for desktop.
 const size = 'min(94vw, 512px)';
 const content = document.getElementById('content');
@@ -102,9 +102,9 @@ viewportGrid.style.flexDirection = 'column';
 viewportGrid.style.gap = '2px';
 
 const elementSagittal = document.createElement('div');
-const elementStack = document.createElement('div');
+const elementAcquisition = document.createElement('div');
 
-[elementSagittal, elementStack].forEach((element) => {
+[elementSagittal, elementAcquisition].forEach((element) => {
   element.style.width = size;
   element.style.height = size;
   element.style.flexShrink = '0';
@@ -270,7 +270,7 @@ const selectableToolNames = [
 ];
 
 function setSelectedTool(toolName: string) {
-  [volumeToolGroupId, stackToolGroupId].forEach((toolGroupId) => {
+  [sagittalToolGroupId, acquisitionToolGroupId].forEach((toolGroupId) => {
     const toolGroup = ToolGroupManager.getToolGroup(toolGroupId);
 
     if (!toolGroup.hasTool(toolName)) {
@@ -311,7 +311,7 @@ addSliderToToolbar({
   defaultValue: 25,
   onSelectedValueChange: (valueAsStringOrNumber) => {
     const value = Number(valueAsStringOrNumber);
-    segmentationUtils.setBrushSizeForToolGroup(volumeToolGroupId, value);
+    segmentationUtils.setBrushSizeForToolGroup(sagittalToolGroupId, value);
   },
 });
 
@@ -321,7 +321,7 @@ addButtonToToolbar({
   title: 'Reset Cameras',
   onClick: () => {
     const renderingEngine = window.renderingEngine as RenderingEngine;
-    [viewportIdSagittal, viewportIdStack].forEach((viewportId) => {
+    [viewportIdSagittal, viewportIdAcquisition].forEach((viewportId) => {
       const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
       viewport.resetViewState();
       viewport.render();
@@ -337,7 +337,7 @@ addButtonToToolbar({
   },
 });
 
-function addToolsToGroup(toolGroup, { isVolumeGroup }: { isVolumeGroup }) {
+function addToolsToGroup(toolGroup, { isSagittalGroup }: { isSagittalGroup }) {
   // Always-on manipulation bindings matching OHIF's standard touch surface
   toolGroup.addTool(PanTool.toolName);
   toolGroup.addTool(ZoomTool.toolName);
@@ -393,7 +393,7 @@ function addToolsToGroup(toolGroup, { isVolumeGroup }: { isVolumeGroup }) {
   toolGroup.addTool(LivewireContourTool.toolName);
   toolGroup.addTool(SculptorTool.toolName);
 
-  if (isVolumeGroup) {
+  if (isSagittalGroup) {
     toolGroup.addTool(VolumeRotateTool.toolName);
 
     // Labelmap editing tools
@@ -417,7 +417,8 @@ function addToolsToGroup(toolGroup, { isVolumeGroup }: { isVolumeGroup }) {
     toolGroup.addTool(PaintFillTool.toolName);
     toolGroup.addTool(LabelMapEditWithContourTool.toolName);
   } else {
-    // Magnify is stack-viewport-only (it throws on volume viewports)
+    // Magnify works on acquired images only (it throws on a view drawn from a
+    // volume)
     toolGroup.addTool(MagnifyTool.toolName);
   }
 
@@ -775,11 +776,14 @@ async function run() {
 
   toolClasses.forEach((toolClass) => cornerstoneTools.addTool(toolClass));
 
-  const volumeToolGroup = ToolGroupManager.createToolGroup(volumeToolGroupId);
-  const stackToolGroup = ToolGroupManager.createToolGroup(stackToolGroupId);
+  const sagittalToolGroup =
+    ToolGroupManager.createToolGroup(sagittalToolGroupId);
+  const acquisitionToolGroup = ToolGroupManager.createToolGroup(
+    acquisitionToolGroupId
+  );
 
-  addToolsToGroup(volumeToolGroup, { isVolumeGroup: true });
-  addToolsToGroup(stackToolGroup, { isVolumeGroup: false });
+  addToolsToGroup(sagittalToolGroup, { isSagittalGroup: true });
+  addToolsToGroup(acquisitionToolGroup, { isSagittalGroup: false });
 
   let imageIds = await createImageIdsAndCacheMetaData({
     StudyInstanceUID:
@@ -830,17 +834,17 @@ async function run() {
       },
     },
     {
-      viewportId: viewportIdStack,
+      viewportId: viewportIdAcquisition,
       type: ViewportType.PLANAR,
-      element: elementStack,
+      element: elementAcquisition,
       defaultOptions: {
         background: [0, 0, 0] as Types.Point3,
       },
     },
   ]);
 
-  volumeToolGroup.addViewport(viewportIdSagittal, renderingEngineId);
-  stackToolGroup.addViewport(viewportIdStack, renderingEngineId);
+  sagittalToolGroup.addViewport(viewportIdSagittal, renderingEngineId);
+  acquisitionToolGroup.addViewport(viewportIdAcquisition, renderingEngineId);
 
   volume.load();
 
@@ -864,19 +868,24 @@ async function run() {
     imageIds,
   });
 
-  const stackViewport =
-    renderingEngine.getViewport<PlanarViewport>(viewportIdStack);
-  await stackViewport.setDisplaySets({
+  const acquisitionViewport = renderingEngine.getViewport<PlanarViewport>(
+    viewportIdAcquisition
+  );
+  await acquisitionViewport.setDisplaySets({
     displaySetId: stackDisplaySetId,
     options: { initialImageIdIndex: Math.floor(imageIds.length / 2) },
   });
-  stackViewport.setDisplaySetAppearance(stackDisplaySetId, {
+  acquisitionViewport.setDisplaySetAppearance(stackDisplaySetId, {
     voiRange: ctVoiRange,
   });
 
-  // The stack viewport decodes independently of the volume, so checking both
-  // separates a decoder failure (neither has data) from a volume-pipeline one.
-  logVoxelRange('stack image', stackViewport.getImageData()?.voxelManager);
+  // The acquisition viewport decodes its images independently of the volume,
+  // so checking both separates a decoder failure (neither has data) from a
+  // volume-pipeline one.
+  logVoxelRange(
+    'stack image',
+    acquisitionViewport.getImageData()?.voxelManager
+  );
 
   // Labelmap segmentation for the brush/scissors/fill/contour-edit tools
   volumeLoader.createAndCacheDerivedLabelmapVolume(volumeId, {

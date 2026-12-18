@@ -180,14 +180,16 @@ async function run() {
     imageIds,
   });
 
-  const stackViewport: PlanarViewport =
+  const acquisitionViewport: PlanarViewport =
     renderingEngine.getViewport(viewportId2);
-  await stackViewport.setDisplaySets({ displaySetId });
+  await acquisitionViewport.setDisplaySets({ displaySetId });
 
-  cornerstoneTools.utilities.stackContextPrefetch.enable(stackViewport.element);
+  cornerstoneTools.utilities.stackContextPrefetch.enable(
+    acquisitionViewport.element
+  );
 
   const geometriesInfo = await createAndCacheGeometriesFromSurfaces({
-    frameOfReferenceUID: stackViewport.getFrameOfReferenceUID(),
+    frameOfReferenceUID: acquisitionViewport.getFrameOfReferenceUID(),
   });
 
   // Both views match the scope. With 'auto', they use the Surface supplied
@@ -212,7 +214,7 @@ async function run() {
   mask.display.forViewport(input).setRepresentation('Surface');
   // The CT viewport would draw the outline of the surface at once. Keep it
   // hidden there until the user converts it.
-  mask.display.forViewport(stackViewport).setVisible(false);
+  mask.display.forViewport(acquisitionViewport).setVisible(false);
 
   // Render the image
   renderingEngine.renderViewports([viewportId1, viewportId2]);

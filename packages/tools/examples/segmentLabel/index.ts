@@ -99,10 +99,10 @@ const volumeSegLabelmapId = 'SEGMENTATION_LABELMAP_VOLUME';
 const stackSegContourId = 'SEGMENTATION_CONTOUR_STACK';
 const volumeSegContourId = 'SEGMENTATION_CONTOUR_VOLUME';
 
-const stackSegLabelmapToolGroupId = 'TOOL_GROUP_STACK';
-const volumeSegLabelmapToolGroupId = 'TOOL_GROUP_VOLUME';
-const stackSegContourToolGroupId = 'TOOL_GROUP_STACK_CONTOUR';
-const volumeSegContourToolGroupId = 'TOOL_GROUP_VOLUME_CONTOUR';
+const acquisitionLabelmapToolGroupId = 'TOOL_GROUP_ACQUISITION';
+const sagittalLabelmapToolGroupId = 'TOOL_GROUP_SAGITTAL';
+const acquisitionContourToolGroupId = 'TOOL_GROUP_ACQUISITION_CONTOUR';
+const sagittalContourToolGroupId = 'TOOL_GROUP_SAGITTAL_CONTOUR';
 
 const viewportId1 = 'viewport1';
 const viewportId2 = 'viewport2';
@@ -162,10 +162,15 @@ async function run() {
     },
   });
 
-  const stackLabelmapToolGroup = setupTools(stackSegLabelmapToolGroupId);
-  const volumeLabelmapToolGroup = setupTools(volumeSegLabelmapToolGroupId);
-  const stackContourToolGroup = setupTools(stackSegContourToolGroupId, true);
-  const volumeContourToolGroup = setupTools(volumeSegContourToolGroupId, true);
+  const acquisitionLabelmapToolGroup = setupTools(
+    acquisitionLabelmapToolGroupId
+  );
+  const sagittalLabelmapToolGroup = setupTools(sagittalLabelmapToolGroupId);
+  const acquisitionContourToolGroup = setupTools(
+    acquisitionContourToolGroupId,
+    true
+  );
+  const sagittalContourToolGroup = setupTools(sagittalContourToolGroupId, true);
 
   const stackImageIds = await createImageIdsAndCacheMetaData({
     StudyInstanceUID: '1.2.840.113663.1500.1.248223208.1.1.20110323.105903.687',
@@ -217,13 +222,13 @@ async function run() {
   ];
   renderingEngine.setViewports(viewportInputArray);
 
-  stackLabelmapToolGroup.addViewport(viewportId1, renderingEngineId);
-  volumeLabelmapToolGroup.addViewport(viewportId2, renderingEngineId);
-  stackContourToolGroup.addViewport(viewportId3, renderingEngineId);
-  volumeContourToolGroup.addViewport(viewportId4, renderingEngineId);
+  acquisitionLabelmapToolGroup.addViewport(viewportId1, renderingEngineId);
+  sagittalLabelmapToolGroup.addViewport(viewportId2, renderingEngineId);
+  acquisitionContourToolGroup.addViewport(viewportId3, renderingEngineId);
+  sagittalContourToolGroup.addViewport(viewportId4, renderingEngineId);
 
-  _handleStackViewports(stackImageIds);
-  _handleVolumeViewports(volumeImageIds, renderingEngine);
+  _handleAcquisitionViewports(stackImageIds);
+  _handleSagittalViewports(volumeImageIds, renderingEngine);
 
   // set the fillAlpha for the labelmap to 0
   cornerstoneTools.segmentation.setDefaultStyle(
@@ -244,7 +249,7 @@ async function run() {
 
 run();
 
-async function _handleVolumeViewports(volumeImageIds, renderingEngine) {
+async function _handleSagittalViewports(volumeImageIds, renderingEngine) {
   const volume = (await cornerstone.volumeLoader.createAndCacheVolume(
     volumeId,
     {
@@ -323,10 +328,10 @@ async function _handleVolumeViewports(volumeImageIds, renderingEngine) {
     },
   ]);
 
-  const volumeContourViewport: PlanarViewport =
+  const sagittalContourViewport: PlanarViewport =
     renderingEngine.getViewport(viewportId4);
   const contourView = cornerstoneTools.context.forViewport(
-    volumeContourViewport
+    sagittalContourViewport
   );
   contourView.configure({
     collections: { [volumeSegContourId]: 'edit' },
@@ -340,7 +345,7 @@ async function _handleVolumeViewports(volumeImageIds, renderingEngine) {
   // away, seed segment 2, then return to segment 1's slice.
   addMockContourSegmentation({
     segmentationId: volumeSegContourId,
-    viewport: volumeContourViewport,
+    viewport: sagittalContourViewport,
     contours: [
       {
         segmentIndex: 1,
@@ -352,7 +357,7 @@ async function _handleVolumeViewports(volumeImageIds, renderingEngine) {
   // Remember segment 1's slice (view reference) so we can return to it
   // deterministically after seeding segment 2, instead of relying on a
   // symmetric scroll back.
-  const segment1ViewReference = volumeContourViewport.getViewReference();
+  const segment1ViewReference = sagittalContourViewport.getViewReference();
 
   // Move several slices away before seeding segment 2.
   //
@@ -360,13 +365,13 @@ async function _handleVolumeViewports(volumeImageIds, renderingEngine) {
   // demo/test breaks. Retry scroll() until it actually changes the slice so
   // segment 2 is guaranteed to land on a different slice.
   await scrollUntilSliceChanges(
-    volumeContourViewport,
+    sagittalContourViewport,
     SEGMENT_SLICE_SEPARATION
   );
 
   addMockContourSegmentation({
     segmentationId: volumeSegContourId,
-    viewport: volumeContourViewport,
+    viewport: sagittalContourViewport,
     contours: [
       {
         segmentIndex: 2,
@@ -379,12 +384,12 @@ async function _handleVolumeViewports(volumeImageIds, renderingEngine) {
   // Return to segment 1's slice so the bug is reproducible on load. Restore the
   // view reference directly (rather than scroll(-SEGMENT_SLICE_SEPARATION)) so
   // the displayed slice is exactly segment 1's, independent of scroll timing.
-  volumeContourViewport.setViewReference(segment1ViewReference);
+  sagittalContourViewport.setViewReference(segment1ViewReference);
   renderingEngine.render();
 }
 
 /**
- * Scrolls the volume viewport by `delta` slices, retrying until the slice
+ * Scrolls the sagittal viewport by `delta` slices, retrying until the slice
  * index actually changes. This guards against scrolling before the volume
  * is ready (which makes scroll() a no-op).
  */
@@ -411,7 +416,7 @@ async function scrollUntilSliceChanges(
   );
 }
 
-async function _handleStackViewports(stackImageIds: string[]) {
+async function _handleAcquisitionViewports(stackImageIds: string[]) {
   const viewport1: PlanarViewport = renderingEngine.getViewport(viewportId1);
   const viewport3: PlanarViewport = renderingEngine.getViewport(viewportId3);
 

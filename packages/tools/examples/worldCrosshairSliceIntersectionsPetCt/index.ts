@@ -76,24 +76,24 @@ type PlanarViewportSpec = {
 const ctViewportSpecs: PlanarViewportSpec[] = [
   {
     viewportId: 'CT_STACK',
-    title: 'CT 2D (planar stack)',
+    title: 'CT Acquisition',
     background: [0.04, 0.04, 0.08],
   },
   {
     viewportId: 'CT_AXIAL',
-    title: 'CT Axial (volume slice)',
+    title: 'CT Axial',
     orientation: OrientationAxis.AXIAL,
     background: [0.06, 0, 0],
   },
   {
     viewportId: 'CT_SAGITTAL',
-    title: 'CT Sagittal (volume slice)',
+    title: 'CT Sagittal',
     orientation: OrientationAxis.SAGITTAL,
     background: [0.06, 0.06, 0],
   },
   {
     viewportId: 'CT_CORONAL',
-    title: 'CT Coronal (volume slice)',
+    title: 'CT Coronal',
     orientation: OrientationAxis.CORONAL,
     background: [0, 0.06, 0],
   },
@@ -102,24 +102,24 @@ const ctViewportSpecs: PlanarViewportSpec[] = [
 const ptViewportSpecs: PlanarViewportSpec[] = [
   {
     viewportId: 'PT_STACK',
-    title: 'PT 2D (planar stack)',
+    title: 'PT Acquisition',
     background: [0.04, 0.04, 0.08],
   },
   {
     viewportId: 'PT_AXIAL',
-    title: 'PT Axial (volume slice)',
+    title: 'PT Axial',
     orientation: OrientationAxis.AXIAL,
     background: [0.06, 0, 0],
   },
   {
     viewportId: 'PT_SAGITTAL',
-    title: 'PT Sagittal (volume slice)',
+    title: 'PT Sagittal',
     orientation: OrientationAxis.SAGITTAL,
     background: [0.06, 0.06, 0],
   },
   {
     viewportId: 'PT_CORONAL',
-    title: 'PT Coronal (volume slice)',
+    title: 'PT Coronal',
     orientation: OrientationAxis.CORONAL,
     background: [0, 0.06, 0],
   },
@@ -133,7 +133,7 @@ const allViewportIds = allViewportSpecs.map(({ viewportId }) => viewportId);
 // ----------------------------------------------------------------------------
 setTitleAndDescription(
   'World Crosshair + Slice Intersections (PET/CT)',
-  'Both new tools running exclusively on the 6.0 viewports. Top row: CT as a 2D planar stack, axial/sagittal/coronal volume slices, and a 3D bone-preset volume rendering that mirrors the reference point as world-space intersecting lines. Bottom row: the PT series of the same study. Viewports showing the same plane (CT + PT + 2D stack) form one plane group: each viewport shows exactly one line per other plane, and dragging a line moves every viewport of that plane together. Each tool can be toggled on and off independently.'
+  'Both new tools running exclusively on the 6.0 viewports. Top row: CT on its acquisition plane, axial, sagittal and coronal views of the CT volume, and a 3D bone-preset volume rendering that mirrors the reference point as world-space intersecting lines. Bottom row: the PT series of the same study. Viewports showing the same plane (CT + PT + acquisition) form one plane group: each viewport shows exactly one line per other plane, and dragging a line moves every viewport of that plane together. Each tool can be toggled on and off independently.'
 );
 
 const content = document.getElementById('content');

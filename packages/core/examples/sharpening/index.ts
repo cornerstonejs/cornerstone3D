@@ -26,14 +26,14 @@ const { ViewportType } = Enums;
 
 // ======== Constants ======= //
 const renderingEngineId = 'myRenderingEngine';
-const stackViewportId = 'CT_STACK';
-const stackViewportId2 = 'CT_STACK_2';
-const stackViewportId3 = 'CT_STACK_3';
+const acquisitionViewportId = 'CT_ACQUISITION';
+const acquisitionViewportId2 = 'CT_ACQUISITION_2';
+const acquisitionViewportId3 = 'CT_ACQUISITION_3';
 const stackDisplaySetId = 'sharpening:stack';
 const stackDisplaySetId2 = 'sharpening:stack2';
 const stackDisplaySetId3 = 'sharpening:stack3';
 const volumeDisplaySetId = 'sharpening:volume';
-const volumeViewportId = 'CT_VOLUME';
+const sagittalViewportId = 'CT_SAGITTAL';
 const toolGroupId = 'myToolGroup';
 
 // ======== Set up page ======== //
@@ -50,72 +50,75 @@ viewportsContainer.style.gap = '10px';
 
 content.appendChild(viewportsContainer);
 
-// Create stack viewport element
-const stackElement = document.createElement('div');
-stackElement.id = 'cornerstone-stack-element';
-stackElement.style.width = '400px';
-stackElement.style.height = '400px';
+// Create the first acquisition viewport element
+const acquisitionElement = document.createElement('div');
+acquisitionElement.id = 'cornerstone-acquisition-element';
+acquisitionElement.style.width = '400px';
+acquisitionElement.style.height = '400px';
 
-viewportsContainer.appendChild(stackElement);
+viewportsContainer.appendChild(acquisitionElement);
 
-// Create second stack viewport element
-const stackElement2 = document.createElement('div');
-stackElement2.id = 'cornerstone-stack-element-2';
-stackElement2.style.width = '400px';
-stackElement2.style.height = '400px';
+// Create the second acquisition viewport element
+const acquisitionElement2 = document.createElement('div');
+acquisitionElement2.id = 'cornerstone-acquisition-element-2';
+acquisitionElement2.style.width = '400px';
+acquisitionElement2.style.height = '400px';
 
-viewportsContainer.appendChild(stackElement2);
+viewportsContainer.appendChild(acquisitionElement2);
 
-// Create third stack viewport element
-const stackElement3 = document.createElement('div');
-stackElement3.id = 'cornerstone-stack-element-3';
-stackElement3.style.width = '400px';
-stackElement3.style.height = '400px';
+// Create the third acquisition viewport element
+const acquisitionElement3 = document.createElement('div');
+acquisitionElement3.id = 'cornerstone-acquisition-element-3';
+acquisitionElement3.style.width = '400px';
+acquisitionElement3.style.height = '400px';
 
-viewportsContainer.appendChild(stackElement3);
+viewportsContainer.appendChild(acquisitionElement3);
 
-// Create volume viewport element
-const volumeElement = document.createElement('div');
-volumeElement.id = 'cornerstone-volume-element';
-volumeElement.style.width = '400px';
-volumeElement.style.height = '400px';
+// Create the sagittal viewport element
+const sagittalElement = document.createElement('div');
+sagittalElement.id = 'cornerstone-sagittal-element';
+sagittalElement.style.width = '400px';
+sagittalElement.style.height = '400px';
 
-viewportsContainer.appendChild(volumeElement);
+viewportsContainer.appendChild(sagittalElement);
 
 // Disable right-click context menu on all viewport elements
-[stackElement, stackElement2, stackElement3, volumeElement].forEach(
-  (element) => {
-    element.addEventListener('contextmenu', (e) => {
-      e.preventDefault();
-      return false;
-    });
-  }
-);
+[
+  acquisitionElement,
+  acquisitionElement2,
+  acquisitionElement3,
+  sagittalElement,
+].forEach((element) => {
+  element.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+    return false;
+  });
+});
 
 // Add labels
-const stackLabel = document.createElement('div');
-stackLabel.innerText = 'Image 1';
-stackLabel.style.textAlign = 'center';
-stackLabel.style.marginTop = '10px';
-stackElement.appendChild(stackLabel);
+const acquisitionLabel = document.createElement('div');
+acquisitionLabel.innerText = 'Image 1';
+acquisitionLabel.style.textAlign = 'center';
+acquisitionLabel.style.marginTop = '10px';
+acquisitionElement.appendChild(acquisitionLabel);
 
-const stackLabel2 = document.createElement('div');
-stackLabel2.innerText = 'Image 2';
-stackLabel2.style.textAlign = 'center';
-stackLabel2.style.marginTop = '10px';
-stackElement2.appendChild(stackLabel2);
+const acquisitionLabel2 = document.createElement('div');
+acquisitionLabel2.innerText = 'Image 2';
+acquisitionLabel2.style.textAlign = 'center';
+acquisitionLabel2.style.marginTop = '10px';
+acquisitionElement2.appendChild(acquisitionLabel2);
 
-const stackLabel3 = document.createElement('div');
-stackLabel3.innerText = 'Image 3';
-stackLabel3.style.textAlign = 'center';
-stackLabel3.style.marginTop = '10px';
-stackElement3.appendChild(stackLabel3);
+const acquisitionLabel3 = document.createElement('div');
+acquisitionLabel3.innerText = 'Image 3';
+acquisitionLabel3.style.textAlign = 'center';
+acquisitionLabel3.style.marginTop = '10px';
+acquisitionElement3.appendChild(acquisitionLabel3);
 
-const volumeLabel = document.createElement('div');
-volumeLabel.innerText = 'Reconstruction';
-volumeLabel.style.textAlign = 'center';
-volumeLabel.style.marginTop = '10px';
-volumeElement.appendChild(volumeLabel);
+const sagittalLabel = document.createElement('div');
+sagittalLabel.innerText = 'Reconstruction';
+sagittalLabel.style.textAlign = 'center';
+sagittalLabel.style.marginTop = '10px';
+sagittalElement.appendChild(sagittalLabel);
 
 const info = document.createElement('div');
 content.appendChild(info);
@@ -159,48 +162,51 @@ addSliderToToolbar({
     // Get the rendering engine
     const renderingEngine = getRenderingEngine(renderingEngineId);
 
-    // Update stack viewport 1
-    const stackViewport =
-      renderingEngine.getViewport<PlanarViewport>(stackViewportId);
+    // Update acquisition viewport 1
+    const acquisitionViewport = renderingEngine.getViewport<PlanarViewport>(
+      acquisitionViewportId
+    );
 
-    if (stackViewport) {
-      stackViewport.setDisplaySetAppearance(stackDisplaySetId, {
+    if (acquisitionViewport) {
+      acquisitionViewport.setDisplaySetAppearance(stackDisplaySetId, {
         sharpening: value / 100, // Convert percentage to decimal
       });
-      stackViewport.render();
+      acquisitionViewport.render();
     }
 
-    // Update stack viewport 2
-    const stackViewport2 =
-      renderingEngine.getViewport<PlanarViewport>(stackViewportId2);
+    // Update acquisition viewport 2
+    const acquisitionViewport2 = renderingEngine.getViewport<PlanarViewport>(
+      acquisitionViewportId2
+    );
 
-    if (stackViewport2) {
-      stackViewport2.setDisplaySetAppearance(stackDisplaySetId2, {
+    if (acquisitionViewport2) {
+      acquisitionViewport2.setDisplaySetAppearance(stackDisplaySetId2, {
         sharpening: value / 100, // Convert percentage to decimal
       });
-      stackViewport2.render();
+      acquisitionViewport2.render();
     }
 
-    // Update stack viewport 3
-    const stackViewport3 =
-      renderingEngine.getViewport<PlanarViewport>(stackViewportId3);
+    // Update acquisition viewport 3
+    const acquisitionViewport3 = renderingEngine.getViewport<PlanarViewport>(
+      acquisitionViewportId3
+    );
 
-    if (stackViewport3) {
-      stackViewport3.setDisplaySetAppearance(stackDisplaySetId3, {
+    if (acquisitionViewport3) {
+      acquisitionViewport3.setDisplaySetAppearance(stackDisplaySetId3, {
         sharpening: value / 100, // Convert percentage to decimal
       });
-      stackViewport3.render();
+      acquisitionViewport3.render();
     }
 
-    // Update volume viewport
-    const volumeViewport =
-      renderingEngine.getViewport<PlanarViewport>(volumeViewportId);
+    // Update the sagittal viewport
+    const sagittalViewport =
+      renderingEngine.getViewport<PlanarViewport>(sagittalViewportId);
 
-    if (volumeViewport) {
-      volumeViewport.setDisplaySetAppearance(volumeDisplaySetId, {
+    if (sagittalViewport) {
+      sagittalViewport.setDisplaySetAppearance(volumeDisplaySetId, {
         sharpening: value / 100, // Convert percentage to decimal
       });
-      volumeViewport.render();
+      sagittalViewport.render();
     }
 
     sharpeningInfo.innerText = `Sharpening: ${value}%`;
@@ -221,52 +227,55 @@ addButtonToToolbar({
     // Get the rendering engine
     const renderingEngine = getRenderingEngine(renderingEngineId);
 
-    // Reset stack viewport 1
-    const stackViewport =
-      renderingEngine.getViewport<PlanarViewport>(stackViewportId);
+    // Reset acquisition viewport 1
+    const acquisitionViewport = renderingEngine.getViewport<PlanarViewport>(
+      acquisitionViewportId
+    );
 
-    if (stackViewport) {
-      stackViewport.setDisplaySetAppearance(stackDisplaySetId, {
+    if (acquisitionViewport) {
+      acquisitionViewport.setDisplaySetAppearance(stackDisplaySetId, {
         sharpening: 0,
       });
-      stackViewport.resetDisplaySetAppearance(stackDisplaySetId);
-      stackViewport.render();
+      acquisitionViewport.resetDisplaySetAppearance(stackDisplaySetId);
+      acquisitionViewport.render();
     }
 
-    // Reset stack viewport 2
-    const stackViewport2 =
-      renderingEngine.getViewport<PlanarViewport>(stackViewportId2);
+    // Reset acquisition viewport 2
+    const acquisitionViewport2 = renderingEngine.getViewport<PlanarViewport>(
+      acquisitionViewportId2
+    );
 
-    if (stackViewport2) {
-      stackViewport2.setDisplaySetAppearance(stackDisplaySetId2, {
+    if (acquisitionViewport2) {
+      acquisitionViewport2.setDisplaySetAppearance(stackDisplaySetId2, {
         sharpening: 0,
       });
-      stackViewport2.resetDisplaySetAppearance(stackDisplaySetId2);
-      stackViewport2.render();
+      acquisitionViewport2.resetDisplaySetAppearance(stackDisplaySetId2);
+      acquisitionViewport2.render();
     }
 
-    // Reset stack viewport 3
-    const stackViewport3 =
-      renderingEngine.getViewport<PlanarViewport>(stackViewportId3);
+    // Reset acquisition viewport 3
+    const acquisitionViewport3 = renderingEngine.getViewport<PlanarViewport>(
+      acquisitionViewportId3
+    );
 
-    if (stackViewport3) {
-      stackViewport3.setDisplaySetAppearance(stackDisplaySetId3, {
+    if (acquisitionViewport3) {
+      acquisitionViewport3.setDisplaySetAppearance(stackDisplaySetId3, {
         sharpening: 0,
       });
-      stackViewport3.resetDisplaySetAppearance(stackDisplaySetId3);
-      stackViewport3.render();
+      acquisitionViewport3.resetDisplaySetAppearance(stackDisplaySetId3);
+      acquisitionViewport3.render();
     }
 
-    // Reset volume viewport
-    const volumeViewport =
-      renderingEngine.getViewport<PlanarViewport>(volumeViewportId);
+    // Reset the sagittal viewport
+    const sagittalViewport =
+      renderingEngine.getViewport<PlanarViewport>(sagittalViewportId);
 
-    if (volumeViewport) {
-      volumeViewport.setDisplaySetAppearance(volumeDisplaySetId, {
+    if (sagittalViewport) {
+      sagittalViewport.setDisplaySetAppearance(volumeDisplaySetId, {
         sharpening: 0,
       });
-      volumeViewport.resetDisplaySetAppearance(volumeDisplaySetId);
-      volumeViewport.render();
+      sagittalViewport.resetDisplaySetAppearance(volumeDisplaySetId);
+      sagittalViewport.render();
     }
 
     sharpeningInfo.innerText = 'Sharpening: 0%';
@@ -322,33 +331,33 @@ async function run() {
   // Create the viewports
   const viewportInputArray = [
     {
-      viewportId: stackViewportId,
+      viewportId: acquisitionViewportId,
       type: ViewportType.PLANAR,
-      element: stackElement,
+      element: acquisitionElement,
       defaultOptions: {
         background: [0.2, 0, 0.2] as Types.Point3,
       },
     },
     {
-      viewportId: stackViewportId2,
+      viewportId: acquisitionViewportId2,
       type: ViewportType.PLANAR,
-      element: stackElement2,
+      element: acquisitionElement2,
       defaultOptions: {
         background: [0.2, 0, 0.2] as Types.Point3,
       },
     },
     {
-      viewportId: stackViewportId3,
+      viewportId: acquisitionViewportId3,
       type: ViewportType.PLANAR,
-      element: stackElement3,
+      element: acquisitionElement3,
       defaultOptions: {
         background: [0.2, 0, 0.2] as Types.Point3,
       },
     },
     {
-      viewportId: volumeViewportId,
+      viewportId: sagittalViewportId,
       type: ViewportType.PLANAR,
-      element: volumeElement,
+      element: sagittalElement,
       defaultOptions: {
         orientation: Enums.OrientationAxis.SAGITTAL,
         background: [0.2, 0, 0.2] as Types.Point3,
@@ -358,81 +367,84 @@ async function run() {
 
   renderingEngine.setViewports(viewportInputArray);
 
-  // Get the stack viewport
-  const stackViewport =
-    renderingEngine.getViewport<PlanarViewport>(stackViewportId);
+  // Get the first acquisition viewport
+  const acquisitionViewport = renderingEngine.getViewport<PlanarViewport>(
+    acquisitionViewportId
+  );
 
   // Set the stack on the viewport
   displaySetRegistry.add(stackDisplaySetId, {
     imageIds,
   });
 
-  await stackViewport.setDisplaySets({
+  await acquisitionViewport.setDisplaySets({
     displaySetId: stackDisplaySetId,
     options: { initialImageIdIndex: 0 },
   });
 
   // Set the VOI range
-  stackViewport.setDisplaySetAppearance(stackDisplaySetId, {
+  acquisitionViewport.setDisplaySetAppearance(stackDisplaySetId, {
     voiRange: ctVoiRange,
   });
 
-  // Render the stack viewport
-  stackViewport.render();
+  // Render the first acquisition viewport
+  acquisitionViewport.render();
 
-  // Get the second stack viewport
-  const stackViewport2 =
-    renderingEngine.getViewport<PlanarViewport>(stackViewportId2);
+  // Get the second acquisition viewport
+  const acquisitionViewport2 = renderingEngine.getViewport<PlanarViewport>(
+    acquisitionViewportId2
+  );
 
   // Set the stack on the second viewport
   displaySetRegistry.add(stackDisplaySetId2, {
     imageIds: imageIds2,
   });
 
-  await stackViewport2.setDisplaySets({
+  await acquisitionViewport2.setDisplaySets({
     displaySetId: stackDisplaySetId2,
     options: { initialImageIdIndex: 0 },
   });
 
   // Set the VOI range with custom window/level for this viewport
-  stackViewport2.setDisplaySetAppearance(stackDisplaySetId2, {
+  acquisitionViewport2.setDisplaySetAppearance(stackDisplaySetId2, {
     voiRange: {
       lower: 2000 - 4100 / 2, // Level - Window/2
       upper: 2000 + 4100 / 2, // Level + Window/2
     },
   });
 
-  // Render the second stack viewport
-  stackViewport2.render();
+  // Render the second acquisition viewport
+  acquisitionViewport2.render();
 
-  // Get the third stack viewport
-  const stackViewport3 =
-    renderingEngine.getViewport<PlanarViewport>(stackViewportId3);
+  // Get the third acquisition viewport
+  const acquisitionViewport3 = renderingEngine.getViewport<PlanarViewport>(
+    acquisitionViewportId3
+  );
 
   // Set the stack on the third viewport
   displaySetRegistry.add(stackDisplaySetId3, {
     imageIds: imageIds3,
   });
 
-  await stackViewport3.setDisplaySets({
+  await acquisitionViewport3.setDisplaySets({
     displaySetId: stackDisplaySetId3,
     options: { initialImageIdIndex: 0 },
   });
 
   // Set the VOI range with custom window/level for this viewport
-  stackViewport3.setDisplaySetAppearance(stackDisplaySetId3, {
+  acquisitionViewport3.setDisplaySetAppearance(stackDisplaySetId3, {
     voiRange: {
       lower: 5393 - 1751 / 2, // Level - Window/2
       upper: 5393 + 1751 / 2, // Level + Window/2
     },
   });
 
-  // Render the third stack viewport
-  stackViewport3.render();
+  // Render the third acquisition viewport
+  acquisitionViewport3.render();
 
-  // Get the volume viewport
-  const volumeViewport =
-    renderingEngine.getViewport<PlanarViewport>(volumeViewportId);
+  // Get the sagittal viewport
+  const sagittalViewport =
+    renderingEngine.getViewport<PlanarViewport>(sagittalViewportId);
 
   // Define a unique id for the volume
   const volumeName = 'CT_VOLUME_ID';
@@ -453,22 +465,25 @@ async function run() {
     volumeId,
   });
 
-  await volumeViewport.setDisplaySets({
+  await sagittalViewport.setDisplaySets({
     displaySetId: volumeDisplaySetId,
   });
-  volumeViewport.setDisplaySetAppearance(volumeDisplaySetId, ctPresentation());
+  sagittalViewport.setDisplaySetAppearance(
+    volumeDisplaySetId,
+    ctPresentation()
+  );
 
-  // Render the volume viewport
-  volumeViewport.render();
+  // Render the sagittal viewport
+  sagittalViewport.render();
 
   // Create a tool group
   const toolGroup = ToolGroupManager.createToolGroup(toolGroupId);
 
   // Add all viewports to the tool group
-  toolGroup.addViewport(stackViewportId, renderingEngineId);
-  toolGroup.addViewport(stackViewportId2, renderingEngineId);
-  toolGroup.addViewport(stackViewportId3, renderingEngineId);
-  toolGroup.addViewport(volumeViewportId, renderingEngineId);
+  toolGroup.addViewport(acquisitionViewportId, renderingEngineId);
+  toolGroup.addViewport(acquisitionViewportId2, renderingEngineId);
+  toolGroup.addViewport(acquisitionViewportId3, renderingEngineId);
+  toolGroup.addViewport(sagittalViewportId, renderingEngineId);
 
   // Add all tools to the tool group
   toolGroup.addTool(StackScrollTool.toolName);

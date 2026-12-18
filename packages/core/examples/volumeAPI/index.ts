@@ -35,7 +35,7 @@ console.warn(
 const { ViewportType } = Enums;
 
 const renderingEngineId = 'myRenderingEngine';
-const viewportId = 'CT_SAGITTAL_STACK';
+const viewportId = 'CT';
 const displaySetId = 'volumeAPI:ct';
 const toolGroupId = 'volumeAPIToolGroup';
 

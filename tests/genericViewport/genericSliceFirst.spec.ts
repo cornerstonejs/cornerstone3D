@@ -9,11 +9,7 @@ import {
 
 const EXAMPLE = 'genericVolumeAnnotationTools';
 const ENGINE_ID = 'myRenderingEngine';
-const VIEWPORT_IDS = [
-  'CT_AXIAL_STACK',
-  'CT_SAGITTAL_STACK',
-  'CT_OBLIQUE_STACK',
-];
+const VIEWPORT_IDS = ['CT_AXIAL', 'CT_SAGITTAL', 'CT_OBLIQUE'];
 const ALIGNED_VIEWPORT_INDICES = [0, 1];
 const VOLUME_ID = 'cornerstoneStreamingImageVolume:CT_VOLUME_ID';
 const DATA_ID = 'volume-annotation-tools-next:source';

@@ -36,8 +36,8 @@ console.warn(
 );
 
 const renderingEngineId = 'myRenderingEngine';
-const viewportIdStack = 'CT_STACK';
-const viewportIdVolume = 'CT_VOLUME';
+const acquisitionViewportId = 'CT_ACQUISITION';
+const sagittalViewportId = 'CT_SAGITTAL';
 
 // Define a unique id for the volume
 const volumeName = 'CT_VOLUME_ID'; // Id of the volume less loader prefix
@@ -70,14 +70,14 @@ content.appendChild(element1);
 content.appendChild(element2);
 // ============================= //
 
-let selectedViewportId = viewportIdStack;
+let selectedViewportId = acquisitionViewportId;
 let resetPan = true;
 let resetZoom = true;
 
 addDropdownToToolbar({
   options: {
-    values: [viewportIdStack, viewportIdVolume],
-    defaultValue: viewportIdStack,
+    values: [acquisitionViewportId, sagittalViewportId],
+    defaultValue: acquisitionViewportId,
   },
   onSelectedValueChange: (value) => {
     selectedViewportId = value as string;
@@ -90,7 +90,7 @@ addButtonToToolbar({
     // Get the rendering engine
     const renderingEngine = getRenderingEngine(renderingEngineId);
 
-    // Get the stack viewport
+    // Get the selected viewport
     const viewport =
       renderingEngine.getViewport<PlanarViewport>(selectedViewportId);
 
@@ -185,10 +185,10 @@ async function run() {
   // Instantiate a rendering engine
   const renderingEngine = new RenderingEngine(renderingEngineId);
 
-  // Create a stack viewport
+  // Create the viewports
   const viewportInputs = [
     {
-      viewportId: viewportIdStack,
+      viewportId: acquisitionViewportId,
       type: ViewportType.PLANAR,
       element: element1,
       defaultOptions: {
@@ -196,7 +196,7 @@ async function run() {
       },
     },
     {
-      viewportId: viewportIdVolume,
+      viewportId: sagittalViewportId,
       type: ViewportType.PLANAR,
       element: element2,
       defaultOptions: {
@@ -208,21 +208,22 @@ async function run() {
 
   renderingEngine.setViewports(viewportInputs);
 
-  // Get the stack viewport that was created
-  const stackViewport =
-    renderingEngine.getViewport<PlanarViewport>(viewportIdStack);
+  // Get the acquisition viewport that was created
+  const acquisitionViewport = renderingEngine.getViewport<PlanarViewport>(
+    acquisitionViewportId
+  );
 
   displaySetRegistry.add(stackDisplaySetId, {
     imageIds: stackImageIds,
   });
 
-  await stackViewport.setDisplaySets({
+  await acquisitionViewport.setDisplaySets({
     displaySetId: stackDisplaySetId,
     options: { initialImageIdIndex: 10 },
   });
 
-  const volumeViewport =
-    renderingEngine.getViewport<PlanarViewport>(viewportIdVolume);
+  const sagittalViewport =
+    renderingEngine.getViewport<PlanarViewport>(sagittalViewportId);
 
   // Define a volume in memory
   const volume = await volumeLoader.createAndCacheVolume(volumeId, {
@@ -238,13 +239,16 @@ async function run() {
     volumeId,
   });
 
-  await volumeViewport.setDisplaySets({
+  await sagittalViewport.setDisplaySets({
     displaySetId: volumeDisplaySetId,
   });
-  volumeViewport.setDisplaySetAppearance(volumeDisplaySetId, ctPresentation());
+  sagittalViewport.setDisplaySetAppearance(
+    volumeDisplaySetId,
+    ctPresentation()
+  );
 
-  toolGroup.addViewport(viewportIdVolume, renderingEngineId);
-  toolGroup.addViewport(viewportIdStack, renderingEngineId);
+  toolGroup.addViewport(sagittalViewportId, renderingEngineId);
+  toolGroup.addViewport(acquisitionViewportId, renderingEngineId);
 
   // Render the image
   renderingEngine.render();

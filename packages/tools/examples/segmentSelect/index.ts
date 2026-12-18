@@ -90,10 +90,10 @@ const volumeSegLabelmapId = 'SEGMENTATION_LABELMAP_VOLUME';
 const stackSegContourId = 'SEGMENTATION_CONTOUR_STACK';
 const volumeSegContourId = 'SEGMENTATION_CONTOUR_VOLUME';
 
-const stackSegLabelmapToolGroupId = 'TOOL_GROUP_STACK';
-const volumeSegLabelmapToolGroupId = 'TOOL_GROUP_VOLUME';
-const stackSegContourToolGroupId = 'TOOL_GROUP_STACK_CONTOUR';
-const volumeSegContourToolGroupId = 'TOOL_GROUP_VOLUME_CONTOUR';
+const acquisitionLabelmapToolGroupId = 'TOOL_GROUP_ACQUISITION';
+const sagittalLabelmapToolGroupId = 'TOOL_GROUP_SAGITTAL';
+const acquisitionContourToolGroupId = 'TOOL_GROUP_ACQUISITION_CONTOUR';
+const sagittalContourToolGroupId = 'TOOL_GROUP_SAGITTAL_CONTOUR';
 
 const viewportId1 = 'viewport1';
 const viewportId2 = 'viewport2';
@@ -155,10 +155,15 @@ async function run() {
     },
   });
 
-  const stackLabelmapToolGroup = setupTools(stackSegLabelmapToolGroupId);
-  const volumeLabelmapToolGroup = setupTools(volumeSegLabelmapToolGroupId);
-  const stackContourToolGroup = setupTools(stackSegContourToolGroupId, true);
-  const volumeContourToolGroup = setupTools(volumeSegContourToolGroupId, true);
+  const acquisitionLabelmapToolGroup = setupTools(
+    acquisitionLabelmapToolGroupId
+  );
+  const sagittalLabelmapToolGroup = setupTools(sagittalLabelmapToolGroupId);
+  const acquisitionContourToolGroup = setupTools(
+    acquisitionContourToolGroupId,
+    true
+  );
+  const sagittalContourToolGroup = setupTools(sagittalContourToolGroupId, true);
 
   const stackImageIds = await createImageIdsAndCacheMetaData({
     StudyInstanceUID: '1.2.840.113663.1500.1.248223208.1.1.20110323.105903.687',
@@ -210,13 +215,13 @@ async function run() {
   ];
   renderingEngine.setViewports(viewportInputArray);
 
-  stackLabelmapToolGroup.addViewport(viewportId1, renderingEngineId);
-  volumeLabelmapToolGroup.addViewport(viewportId2, renderingEngineId);
-  stackContourToolGroup.addViewport(viewportId3, renderingEngineId);
-  volumeContourToolGroup.addViewport(viewportId4, renderingEngineId);
+  acquisitionLabelmapToolGroup.addViewport(viewportId1, renderingEngineId);
+  sagittalLabelmapToolGroup.addViewport(viewportId2, renderingEngineId);
+  acquisitionContourToolGroup.addViewport(viewportId3, renderingEngineId);
+  sagittalContourToolGroup.addViewport(viewportId4, renderingEngineId);
 
-  _handleStackViewports(stackImageIds);
-  _handleVolumeViewports(volumeImageIds, renderingEngine);
+  _handleAcquisitionViewports(stackImageIds);
+  _handleSagittalViewports(volumeImageIds, renderingEngine);
 
   // set the fillAlpha for the labelmap to 0
   cornerstoneTools.segmentation.setDefaultStyle(
@@ -237,7 +242,7 @@ async function run() {
 
 run();
 
-async function _handleVolumeViewports(volumeImageIds, renderingEngine) {
+async function _handleSagittalViewports(volumeImageIds, renderingEngine) {
   const volume = (await cornerstone.volumeLoader.createAndCacheVolume(
     volumeId,
     {
@@ -336,7 +341,7 @@ async function _handleVolumeViewports(volumeImageIds, renderingEngine) {
   });
 }
 
-async function _handleStackViewports(stackImageIds: string[]) {
+async function _handleAcquisitionViewports(stackImageIds: string[]) {
   const viewport1: PlanarViewport = renderingEngine.getViewport(viewportId1);
   const viewport3: PlanarViewport = renderingEngine.getViewport(viewportId3);
 

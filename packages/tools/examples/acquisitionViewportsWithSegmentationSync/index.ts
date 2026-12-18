@@ -39,7 +39,7 @@ const { createImageSliceSynchronizer } = synchronizers;
 // Define unique ids
 const imageSliceSync = 'IMAGE_SLICE_SYNCHRONIZER_ID';
 const renderingEngineId = 'myRenderingEngine';
-const viewportIds = ['STACK_VIEWPORT_1', 'STACK_VIEWPORT_2'];
+const viewportIds = ['CT_ACQUISITION_1', 'CT_ACQUISITION_2'];
 const toolGroupId1 = 'TOOL_GROUP_ID_1'; // Tool group for left viewport (with segmentation)
 const toolGroupId2 = 'TOOL_GROUP_ID_2'; // Tool group for right viewport (without segmentation)
 const segmentationId = 'MY_SEGMENTATION_ID';
@@ -230,7 +230,7 @@ async function run() {
   toolGroup1.addViewport(viewportIds[0], renderingEngineId); // Left viewport with segmentation
   toolGroup2.addViewport(viewportIds[1], renderingEngineId); // Right viewport without segmentation
 
-  const stackViewports = viewportIds.map((viewportId) =>
+  const acquisitionViewports = viewportIds.map((viewportId) =>
     renderingEngine.getViewport<PlanarViewport>(viewportId)
   );
 
@@ -239,12 +239,16 @@ async function run() {
   });
 
   // Set the stack on each viewport
-  await stackViewports[0].setDisplaySets({ displaySetId });
-  await stackViewports[1].setDisplaySets({ displaySetId });
+  await acquisitionViewports[0].setDisplaySets({ displaySetId });
+  await acquisitionViewports[1].setDisplaySets({ displaySetId });
 
   // Enable stack prefetch for both viewports
-  cornerstoneTools.utilities.stackPrefetch.enable(stackViewports[0].element);
-  cornerstoneTools.utilities.stackPrefetch.enable(stackViewports[1].element);
+  cornerstoneTools.utilities.stackPrefetch.enable(
+    acquisitionViewports[0].element
+  );
+  cornerstoneTools.utilities.stackPrefetch.enable(
+    acquisitionViewports[1].element
+  );
 
   // Render the viewports
   renderingEngine.renderViewports(viewportIds);
@@ -275,7 +279,7 @@ async function run() {
   }
   // Show the mask on the left viewport only.
   const mask = segmentation.get(segmentationId);
-  const right = stackViewports[1];
+  const right = acquisitionViewports[1];
   mask.display.forViewport(right).setVisible(false);
 }
 

@@ -36,7 +36,7 @@ const {
 const { ViewportType } = Enums;
 
 // Define a unique id for the volume
-const toolGroupId = 'STACK_TOOLGROUP_ID';
+const toolGroupId = 'ACQUISITION_TOOLGROUP_ID';
 
 const segmentationId = `SEGMENTATION_ID`;
 const displaySetId = 'splineContourSegmentationTools:ct';
@@ -58,7 +58,7 @@ const viewportGrid = document.createElement('div');
 viewportGrid.style.display = 'flex';
 viewportGrid.style.flexDirection = 'row';
 
-const viewportId = 'CT_STACK_ACQUISITION';
+const viewportId = 'CT_ACQUISITION';
 const element = document.createElement('div');
 
 element.oncontextmenu = () => false;
@@ -313,15 +313,15 @@ async function run() {
   renderingEngine.setViewports(viewportInputArray);
   toolGroup.addViewport(viewportId, renderingEngineId);
 
-  // Get the stack viewport that was created
-  const stackViewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
+  // Get the viewport that was created
+  const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
 
   // Set the stack on the viewport
   displaySetRegistry.add(displaySetId, {
     imageIds: imageIds.slice(0, 10),
   });
 
-  await stackViewport.setDisplaySets({
+  await viewport.setDisplaySets({
     displaySetId,
     options: { initialImageIdIndex: 0 },
   });

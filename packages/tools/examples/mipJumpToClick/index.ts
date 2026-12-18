@@ -38,7 +38,7 @@ const ptVolumeId = `${volumeLoaderScheme}:${ptVolumeName}`;
 const ctDisplaySetId = 'mipJumpToClick:ct';
 const ptDisplaySetId = 'mipJumpToClick:pt';
 
-const viewportIds = ['CT_AXIAL_STACK', 'CT_SAGITTAL_STACK', 'CT_OBLIQUE_STACK'];
+const viewportIds = ['CT_SAGITTAL', 'PT_CORONAL', 'PT_MIP'];
 
 // ======== Set up page ======== //
 setTitleAndDescription(

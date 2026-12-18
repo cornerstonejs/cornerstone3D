@@ -75,14 +75,14 @@ const colormapDropdownLabels = ['CT', 'PT'];
 const viewportsInfo = [
   {
     displaySetIds: [ctStackDisplaySetId],
-    toolGroupId: 'STACK_TOOLGROUP_ID',
+    toolGroupId: 'ACQUISITION_TOOLGROUP_ID',
     fusion: false,
     colorbar: {
       position: 'right',
       instances: [],
     },
     viewportInput: {
-      viewportId: 'CT_STACK_AXIAL',
+      viewportId: 'CT_ACQUISITION',
       type: ViewportType.PLANAR,
       element: null,
       defaultOptions: {
@@ -93,14 +93,14 @@ const viewportsInfo = [
   {
     volumeIds: [ctVolumeId, ptVolumeId],
     displaySetIds: [ctVolumeDisplaySetId, ptVolumeDisplaySetId],
-    toolGroupId: 'VOLUME_TOOLGROUP_ID',
+    toolGroupId: 'REFORMAT_TOOLGROUP_ID',
     fusion: true,
     colorbar: {
       position: 'right',
       instances: [],
     },
     viewportInput: {
-      viewportId: 'CT_VOLUME_SAGITTAL',
+      viewportId: 'CT_SAGITTAL',
       type: ViewportType.PLANAR,
       element: null,
       defaultOptions: {
@@ -112,14 +112,14 @@ const viewportsInfo = [
   {
     volumeIds: [ctVolumeId, ptVolumeId],
     displaySetIds: [ctVolumeDisplaySetId, ptVolumeDisplaySetId],
-    toolGroupId: 'VOLUME_TOOLGROUP_ID',
+    toolGroupId: 'REFORMAT_TOOLGROUP_ID',
     fusion: true,
     colorbar: {
       position: 'right',
       instances: [],
     },
     viewportInput: {
-      viewportId: 'CT_VOLUME_CORONAL',
+      viewportId: 'CT_CORONAL',
       type: ViewportType.PLANAR,
       element: null,
       defaultOptions: {
@@ -176,7 +176,7 @@ function setViewportColormap(viewportId, displaySetId, colormapName) {
   // Get the rendering engine
   const renderingEngine = getRenderingEngine(renderingEngineId);
 
-  // Get the volume viewport
+  // Get the viewport
   const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
 
   viewport.setDisplaySetAppearance(displaySetId, {
@@ -198,7 +198,7 @@ async function createAndCacheVolume(volumeId, imageIds) {
   }
 }
 
-async function initializeVolumeViewport(
+async function initializeReformatViewport(
   viewportInfo,
   viewport: PlanarViewport
 ) {
@@ -331,8 +331,9 @@ function initializeColorbars(viewportInfo, colorbarContainers) {
     viewportInfo;
   const { element } = viewportInput;
 
-  // Volume viewport has one or two volumeIds while stack viewport does not have
-  const isVolumeViewport = !!volumeIds?.length;
+  // A view that shows volumes has one or two volumeIds; the acquisition view
+  // has none
+  const showsVolumes = !!volumeIds?.length;
 
   const scaleStyle = {
     font: '12px Arial',
@@ -355,8 +356,8 @@ function initializeColorbars(viewportInfo, colorbarContainers) {
     },
   };
 
-  // Colorbars on volume viewports must have a volumeId
-  if (isVolumeViewport) {
+  // The color bars of a view that shows volumes need a volumeId
+  if (showsVolumes) {
     ctColorbarProps.volumeId = displaySetIds[0];
   }
 
@@ -533,7 +534,7 @@ async function initializeViewport(renderingEngine, toolGroup, viewportInfo) {
   const viewport: PlanarViewport = renderingEngine.getViewport(viewportId);
 
   if (viewportInfo.volumeIds) {
-    await initializeVolumeViewport(viewportInfo, viewport);
+    await initializeReformatViewport(viewportInfo, viewport);
   } else {
     displaySetRegistry.add(ctStackDisplaySetId, {
       imageIds: ctImageIds,

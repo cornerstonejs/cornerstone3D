@@ -211,12 +211,12 @@ async function run() {
   const renderingEngineId = 'myRenderingEngine';
   const renderingEngine = new RenderingEngine(renderingEngineId);
 
-  // Create a stack viewport
+  // Create the viewports
   const viewportIds = [
-    'CT_AXIAL_STACK',
-    'CT_CORONAL_VOLUME',
-    'CT_SAGITTAL_VOLUME',
-    'CT_OBLIQUE_VOLUME',
+    'CT_ACQUISITION',
+    'CT_CORONAL',
+    'CT_SAGITTAL',
+    'CT_OBLIQUE',
   ];
 
   const viewportInputArray = [
@@ -292,17 +292,17 @@ async function run() {
     volumeId,
   });
 
-  const [stackViewportId, ...volumeViewportsIds] = viewportIds;
+  const [acquisitionViewportId, ...reformatViewportIds] = viewportIds;
 
   await renderingEngine
-    .getViewport<PlanarViewport>(stackViewportId)
+    .getViewport<PlanarViewport>(acquisitionViewportId)
     .setDisplaySets({
       displaySetId: stackDisplaySetId,
       options: { initialImageIdIndex: 0 },
     });
 
   await Promise.all(
-    volumeViewportsIds.map(async (viewportId) => {
+    reformatViewportIds.map(async (viewportId) => {
       const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
 
       await viewport.setDisplaySets({

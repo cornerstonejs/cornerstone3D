@@ -35,7 +35,7 @@ const viewportId = 'VIDEO_STACK';
 
 // ======== Set up page ======== //
 setTitleAndDescription(
-  'Video Spline Tools Stack',
+  'Video Spline Tools',
   'Spline tools for a video viewport with some settings that can be changed such ' +
     'as resolution, scale (Cardinal Splines only) and it is also possible to ' +
     'enable/disable the preview when adding a control point to a spline'

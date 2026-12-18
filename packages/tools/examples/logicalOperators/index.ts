@@ -46,7 +46,7 @@ const toolGroupId = 'STACK_TOOLGROUP_ID';
 
 // Define a unique id for the volume
 const renderingEngineId = 'myRenderingEngine';
-const viewportIds = ['CT_STACK'];
+const viewportIds = ['CT_ACQUISITION'];
 const displaySetId = 'logicalOperators:stack';
 const segmentationId = `SEGMENTATION_ID`;
 let selectedOperation = LogicalOperation.Union;
@@ -341,7 +341,7 @@ async function run() {
   // Instantiate a rendering engine
   const renderingEngine = new RenderingEngine(renderingEngineId);
 
-  // Create a stack and a volume viewport
+  // Create the viewport
   const viewportInputArray = [
     {
       viewportId: viewportIds[0],
@@ -361,16 +361,14 @@ async function run() {
   );
 
   // Get the viewports that were just created
-  const stackViewport = renderingEngine.getViewport<PlanarViewport>(
-    viewportIds[0]
-  );
+  const viewport = renderingEngine.getViewport<PlanarViewport>(viewportIds[0]);
 
   // Set the stack on the viewport
   displaySetRegistry.add(displaySetId, {
     imageIds: smallStackImageIds,
   });
 
-  await stackViewport.setDisplaySets({ displaySetId });
+  await viewport.setDisplaySets({ displaySetId });
 
   // Render the image
   renderingEngine.renderViewports(viewportIds);

@@ -42,7 +42,7 @@ let imageIds: string[],
   viewport: PlanarViewport,
   renderingEngine: RenderingEngine;
 const renderingEngineId = 'myRenderingEngine';
-const viewportId = 'CT_SAGITTAL_STACK';
+const viewportId = 'CT_SAGITTAL';
 // 16 gb cache size
 const LargeCacheSize = 16 * 1024 * 1024 * 1024;
 

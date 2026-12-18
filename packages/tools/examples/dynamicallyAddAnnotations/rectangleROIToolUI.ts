@@ -70,11 +70,11 @@ function createFormElement(): HTMLFormElement {
       <input style="width:40px" type="number" id="${coordType}-bottomright-1" value="110">
       <input style="width:40px" type="number" id="${coordType}-bottomright-2" value="110">
       <br>
-      <button style="margin-left: 52px;" type="button" id="${coordType}-stack">Add Stack</button>
-      <button type="button" id="${coordType}-volume">Add Volume</button>
+      <button style="margin-left: 52px;" type="button" id="${coordType}-acquisition">Add to acquisition view</button>
+      <button type="button" id="${coordType}-axial">Add to axial view</button>
       ${
         coordType === 'image'
-          ? `<button type="button" id="${coordType}-volume-imageId">Add to specific image in volume (first imageId/inferior-most image in volume)</button> `
+          ? `<button type="button" id="${coordType}-axial-imageId">Add to specific image in volume (first imageId/inferior-most image in volume)</button> `
           : ''
       }
       <br><br>

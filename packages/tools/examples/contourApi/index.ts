@@ -43,7 +43,7 @@ const volumeLoaderScheme = 'cornerstoneStreamingImageVolume'; // Loader id which
 const volumeId = `${volumeLoaderScheme}:${volumeName}`; // VolumeId with loader id + volume id
 const renderingEngineId = 'myRenderingEngine';
 
-const viewportIds = ['CT_STACK', 'CT_VOLUME_SAGITTAL'];
+const viewportIds = ['CT_ACQUISITION', 'CT_SAGITTAL'];
 const stackDisplaySetId = 'contourApi:stack';
 const volumeDisplaySetId = 'contourApi:volume';
 const segmentIndices = [1, 2, 3, 4, 5];
@@ -274,7 +274,7 @@ async function run() {
     wadoRsRoot: 'https://d14fa38qiwhyfd.cloudfront.net/dicomweb',
   });
 
-  // Create a stack and a volume viewport
+  // Create an acquisition and a sagittal viewport
   const viewportInputArray = [
     {
       viewportId: viewportIds[0],
@@ -311,10 +311,10 @@ async function run() {
   });
 
   // Get the viewports that were just created
-  const stackViewport = renderingEngine.getViewport<PlanarViewport>(
+  const acquisitionViewport = renderingEngine.getViewport<PlanarViewport>(
     viewportIds[0]
   );
-  const volumeViewport = renderingEngine.getViewport<PlanarViewport>(
+  const sagittalViewport = renderingEngine.getViewport<PlanarViewport>(
     viewportIds[1]
   );
 
@@ -323,7 +323,7 @@ async function run() {
     imageIds: smallStackImageIds,
   });
 
-  await stackViewport.setDisplaySets({
+  await acquisitionViewport.setDisplaySets({
     displaySetId: stackDisplaySetId,
     options: { initialImageIdIndex: 0 },
   });
@@ -337,7 +337,7 @@ async function run() {
     volumeId,
   });
 
-  await volumeViewport.setDisplaySets({
+  await sagittalViewport.setDisplaySets({
     displaySetId: volumeDisplaySetId,
   });
 

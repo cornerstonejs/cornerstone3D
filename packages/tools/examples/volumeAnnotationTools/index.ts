@@ -37,8 +37,8 @@ const displaySetId = 'volumeAnnotationTools:ct';
 
 // ======== Set up page ======== //
 setTitleAndDescription(
-  'Annotation Tools On Volumes',
-  'Here we demonstrate how annotation tools can be drawn/rendered on any plane.'
+  'Annotation Tools in MPR',
+  'Here we demonstrate how annotation tools can be drawn and rendered in axial, sagittal and oblique views.'
 );
 
 const size = '512px';
@@ -149,11 +149,7 @@ async function run() {
   const renderingEngine = new RenderingEngine(renderingEngineId);
 
   // Create the viewports
-  const viewportIds = [
-    'CT_AXIAL_STACK',
-    'CT_SAGITTAL_STACK',
-    'CT_OBLIQUE_STACK',
-  ];
+  const viewportIds = ['CT_AXIAL', 'CT_SAGITTAL', 'CT_OBLIQUE'];
 
   const viewportInputArray = [
     {

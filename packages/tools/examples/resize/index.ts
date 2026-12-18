@@ -39,7 +39,7 @@ const toolGroupId = 'MY_TOOLGROUP_ID';
 const viewportId1 = 'CT_AXIAL';
 const viewportId2 = 'CT_SAGITTAL';
 const viewportId3 = 'CT_CORONAL';
-const viewportId4 = 'CT_STACK';
+const viewportId4 = 'CT_ACQUISITION';
 const viewportId5 = 'TEST_STACK';
 const viewportIds = [
   viewportId1,
@@ -503,37 +503,36 @@ async function run() {
 
   await Promise.all(
     [viewportId1, viewportId2, viewportId3].map(async (viewportId) => {
-      const volumeViewport =
+      const reformatViewport =
         renderingEngine.getViewport<PlanarViewport>(viewportId);
 
-      await volumeViewport.setDisplaySets({
+      await reformatViewport.setDisplaySets({
         displaySetId: volumeDisplaySetId,
       });
-      volumeViewport.setDisplaySetAppearance(
+      reformatViewport.setDisplaySetAppearance(
         volumeDisplaySetId,
         ctPresentation()
       );
     })
   );
 
-  const stackViewport5 =
-    renderingEngine.getViewport<PlanarViewport>(viewportId5);
-  await stackViewport5.setDisplaySets({
+  const testViewport = renderingEngine.getViewport<PlanarViewport>(viewportId5);
+  await testViewport.setDisplaySets({
     displaySetId: testStackDisplaySetId,
     options: { initialImageIdIndex: 0 },
   });
-  // stackViewport5.setProperties({
+  // testViewport.setProperties({
   //   interpolationType: Enums.InterpolationType.NEAREST,
   // });
 
-  const stackViewport4 =
+  const acquisitionViewport =
     renderingEngine.getViewport<PlanarViewport>(viewportId4);
-  await stackViewport4.setDisplaySets({
+  await acquisitionViewport.setDisplaySets({
     displaySetId: ctStackDisplaySetId,
     options: { initialImageIdIndex: 0 },
   });
   // Assign the initial viewport
-  viewport = stackViewport4;
+  viewport = acquisitionViewport;
 
   // Define tool groups to add the segmentation display tool to
   const toolGroup = ToolGroupManager.createToolGroup(toolGroupId);

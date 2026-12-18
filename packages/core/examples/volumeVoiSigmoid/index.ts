@@ -38,7 +38,7 @@ const displaySetId = 'volumeVoiSigmoid:ct';
 
 // ======== Set up page ======== //
 setTitleAndDescription(
-  'Sigmoid VOI Volume',
+  'Sigmoid VOI on a sagittal reformat',
   'Compare the two curves at WW 1000 and WC -300. Look for differences in the lung and bone. Drag to change the window.'
 );
 

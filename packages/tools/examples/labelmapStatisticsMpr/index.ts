@@ -118,7 +118,7 @@ instructions.innerText = `
   Left Click: Use selected Segmentation Tool.
   Middle Click: Pan
   Right Click: Zoom
-  Mouse wheel: Scroll Stack
+  Mouse wheel: Scroll slices
   `;
 
 content.append(instructions);

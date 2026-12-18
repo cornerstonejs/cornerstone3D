@@ -42,7 +42,7 @@ const volumeId = `${volumeLoaderScheme}:${volumeName}`; // VolumeId with loader 
 const stackDisplaySetId = 'SculptorTool:stack';
 const volumeDisplaySetId = 'SculptorTool:volume';
 const renderingEngineId = 'myRenderingEngine';
-const viewportIds = ['CT_STACK', 'CT_VOLUME_SAGITTAL'];
+const viewportIds = ['CT_ACQUISITION', 'CT_SAGITTAL'];
 
 const segmentationId = `SEGMENTATION_ID`;
 
@@ -225,7 +225,7 @@ async function run() {
   // Instantiate a rendering engine
   const renderingEngine = new RenderingEngine(renderingEngineId);
 
-  // Create a stack and a volume viewport
+  // Create an acquisition and a sagittal viewport
   const viewportInputArray = [
     {
       viewportId: viewportIds[0],
@@ -259,10 +259,10 @@ async function run() {
   });
 
   // Get the viewports that were just created
-  const stackViewport = renderingEngine.getViewport<PlanarViewport>(
+  const acquisitionViewport = renderingEngine.getViewport<PlanarViewport>(
     viewportIds[0]
   );
-  const volumeViewport = renderingEngine.getViewport<PlanarViewport>(
+  const sagittalViewport = renderingEngine.getViewport<PlanarViewport>(
     viewportIds[1]
   );
 
@@ -275,7 +275,7 @@ async function run() {
   });
 
   // Set the stack on the viewport
-  await stackViewport.setDisplaySets({
+  await acquisitionViewport.setDisplaySets({
     displaySetId: stackDisplaySetId,
     options: { initialImageIdIndex: 0 },
   });
@@ -284,7 +284,7 @@ async function run() {
   volume.load();
 
   // Set the volume on the viewport
-  await volumeViewport.setDisplaySets({
+  await sagittalViewport.setDisplaySets({
     displaySetId: volumeDisplaySetId,
   });
 

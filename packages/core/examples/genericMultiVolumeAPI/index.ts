@@ -27,7 +27,7 @@ const { MouseBindings } = csToolsEnums;
 
 const { ViewportType } = Enums;
 const renderingEngineId = 'myRenderingEngine';
-const viewportId = 'CT_SAGITTAL_STACK_GENERIC';
+const viewportId = 'CT_SAGITTAL_GENERIC';
 const toolGroupId = 'myToolGroupNext';
 const ctDisplaySetId = 'multi-volume-api-next:ct';
 const ptDisplaySetId = 'multi-volume-api-next:pt';

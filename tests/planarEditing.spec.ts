@@ -151,7 +151,7 @@ test('a mask remains visible over PET regardless of which layer is added first',
   const pane = await page.evaluateHandle(() =>
     window.cornerstone
       .getRenderingEngines()[0]
-      .getViewport<PlanarViewport>('CT_STACK')
+      .getViewport<PlanarViewport>('CT_ACQUISITION')
   );
   const framing = () =>
     pane.evaluate((p) => ({
@@ -170,7 +170,7 @@ test('a mask remains visible over PET regardless of which layer is added first',
         const core = window.cornerstone;
         const view = core
           .getRenderingEngines()[0]
-          .getViewport<PlanarViewport>('CT_STACK');
+          .getViewport<PlanarViewport>('CT_ACQUISITION');
         const pet = view
           .getVolumeIds()
           .find((id) => view.getDisplaySetIdForVolumeId(id) === 'PET');

@@ -53,7 +53,7 @@ function createMultiVolumeTests(mode: string, screenshotPath: string) {
       page.evaluate(() => {
         const view = window.cornerstone
           .getRenderingEngine('myRenderingEngine')
-          .getViewport<PlanarViewport>('CT_SAGITTAL_STACK_GENERIC');
+          .getViewport<PlanarViewport>('CT_SAGITTAL_GENERIC');
         return {
           state: view.getViewState(),
           ct: view.getDisplaySetAppearance('multi-volume-api-next:ct'),
@@ -64,7 +64,7 @@ function createMultiVolumeTests(mode: string, screenshotPath: string) {
     await page.evaluate(async () => {
       const view = window.cornerstone
         .getRenderingEngine('myRenderingEngine')
-        .getViewport<PlanarViewport>('CT_SAGITTAL_STACK_GENERIC');
+        .getViewport<PlanarViewport>('CT_SAGITTAL_GENERIC');
       await view.scroll(2);
       view.setViewState({ scale: [1.2, 1.2], anchorCanvas: [0.53, 0.49] });
     });
@@ -125,7 +125,7 @@ test.describe('Multi Volume API Next (GPU)', () => {
     await expectViewportRuntime(page, [
       {
         renderingEngineId: 'myRenderingEngine',
-        viewportId: 'CT_SAGITTAL_STACK_GENERIC',
+        viewportId: 'CT_SAGITTAL_GENERIC',
         constructorName: 'PlanarViewport',
         type: 'planar',
         renderModesByDisplaySetId: {
@@ -146,7 +146,7 @@ test.describe('Multi Volume API Next (CPU)', () => {
     await expectViewportRuntime(page, [
       {
         renderingEngineId: 'myRenderingEngine',
-        viewportId: 'CT_SAGITTAL_STACK_GENERIC',
+        viewportId: 'CT_SAGITTAL_GENERIC',
         constructorName: 'PlanarViewport',
         type: 'planar',
         renderModesByDisplaySetId: {

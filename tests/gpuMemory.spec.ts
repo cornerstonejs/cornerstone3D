@@ -20,9 +20,9 @@ import {
 const EXAMPLE = 'volumeProgressive';
 const CT_VOLUME_ID = 'cornerstoneStreamingImageVolume:CT_VOLUME_ID';
 const CT_VIEWPORT_IDS = [
-  'CT_SAGITTAL_STACK_1',
-  'CT_SAGITTAL_STACK_2',
-  'CT_SAGITTAL_STACK_3',
+  'CT_SAGITTAL',
+  'CT_CORONAL',
+  'CT_AXIAL',
   'CT_VOLUME_3D',
 ];
 const MEGABYTE = 1024 ** 2;

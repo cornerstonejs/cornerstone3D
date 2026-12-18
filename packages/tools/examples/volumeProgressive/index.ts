@@ -79,12 +79,7 @@ const viewportId3D = 'CT_VOLUME_3D';
 // reaches it.
 const viewportId3DSeg = 'SEG_VOLUME_3D';
 const segVolumeId = 'SEG_LABELMAP_VOLUME_3D';
-const viewportIds = [
-  'CT_SAGITTAL_STACK_1',
-  'CT_SAGITTAL_STACK_2',
-  'CT_SAGITTAL_STACK_3',
-  viewportId3D,
-];
+const viewportIds = ['CT_SAGITTAL', 'CT_CORONAL', 'CT_AXIAL', viewportId3D];
 
 /**
  * The series that this example can load.

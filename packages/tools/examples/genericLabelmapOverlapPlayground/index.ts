@@ -47,7 +47,7 @@ const stackDisplaySetId = 'labelmap-overlap-next:stack';
 const volumeDisplaySetId = 'labelmap-overlap-next:volume';
 
 const viewportIds = {
-  STACK: 'OVERLAP_STACK',
+  ACQUISITION: 'OVERLAP_ACQUISITION',
   AXIAL: 'OVERLAP_AXIAL',
   SAGITTAL: 'OVERLAP_SAGITTAL',
   CORONAL: 'OVERLAP_CORONAL',
@@ -112,12 +112,12 @@ function createViewportElement(width: string, height: string) {
   return viewportElement;
 }
 
-const stackElement = createViewportElement('640px', '640px');
+const acquisitionElement = createViewportElement('640px', '640px');
 const axialElement = createViewportElement('420px', '420px');
 const sagittalElement = createViewportElement('420px', '420px');
 const coronalElement = createViewportElement('420px', '420px');
 
-topRow.appendChild(stackElement);
+topRow.appendChild(acquisitionElement);
 bottomRow.appendChild(axialElement);
 bottomRow.appendChild(sagittalElement);
 bottomRow.appendChild(coronalElement);
@@ -338,9 +338,9 @@ async function run() {
 
   renderingEngine.setViewports([
     {
-      viewportId: viewportIds.STACK,
+      viewportId: viewportIds.ACQUISITION,
       type: ViewportType.PLANAR,
-      element: stackElement,
+      element: acquisitionElement,
       defaultOptions: {
         background: [0.2, 0, 0.2] as Types.Point3,
       },
@@ -386,15 +386,15 @@ async function run() {
     volumeId,
   });
 
-  const stackViewport = renderingEngine.getViewport(
-    viewportIds.STACK
+  const acquisitionViewport = renderingEngine.getViewport(
+    viewportIds.ACQUISITION
   ) as PlanarViewport;
-  await stackViewport.setDisplaySets({
+  await acquisitionViewport.setDisplaySets({
     displaySetId: stackDisplaySetId,
     options: { initialImageIdIndex: Math.floor(imageIds.length / 2) },
   });
 
-  const volumeViewportInputs = [
+  const mprViewportInputs = [
     {
       viewportId: viewportIds.AXIAL,
       orientation: Enums.OrientationAxis.AXIAL,
@@ -410,7 +410,7 @@ async function run() {
   ];
 
   await Promise.all(
-    volumeViewportInputs.map(async ({ viewportId, orientation }) => {
+    mprViewportInputs.map(async ({ viewportId, orientation }) => {
       const viewport = renderingEngine.getViewport(
         viewportId
       ) as PlanarViewport;

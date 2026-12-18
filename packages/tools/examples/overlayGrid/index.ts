@@ -137,7 +137,7 @@ async function run() {
   // Define tool groups to add the segmentation display tool to
   const toolGroup = ToolGroupManager.createToolGroup(toolGroupId);
 
-  const stackViewport = renderingEngine.getViewport<PlanarViewport>(
+  const axialViewport = renderingEngine.getViewport<PlanarViewport>(
     viewportIds[0]
   );
 
@@ -145,7 +145,7 @@ async function run() {
     imageIds: ctStacks,
   });
 
-  await stackViewport.setDisplaySets({
+  await axialViewport.setDisplaySets({
     displaySetId: ctStackDisplaySetId,
     options: { initialImageIdIndex: 0 },
   });

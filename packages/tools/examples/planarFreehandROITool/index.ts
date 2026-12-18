@@ -43,7 +43,7 @@ const volumeDisplaySetId = 'planarFreehandROITool:volume';
 const renderingEngineId = 'myRenderingEngine';
 const toolGroupId = 'STACK_TOOL_GROUP_ID';
 
-const viewportIds = ['CT_STACK', 'CT_VOLUME_SAGITTAL'];
+const viewportIds = ['CT_ACQUISITION', 'CT_SAGITTAL'];
 
 // ======== Set up page ======== //
 setTitleAndDescription(
@@ -262,7 +262,7 @@ async function run() {
     wadoRsRoot: 'https://d14fa38qiwhyfd.cloudfront.net/dicomweb',
   });
 
-  // Create a stack and a volume viewport
+  // Create an acquisition and a sagittal viewport
   const viewportInputArray = [
     {
       viewportId: viewportIds[0],
@@ -299,10 +299,10 @@ async function run() {
   });
 
   // Get the viewports that were just created
-  const stackViewport = renderingEngine.getViewport<PlanarViewport>(
+  const acquisitionViewport = renderingEngine.getViewport<PlanarViewport>(
     viewportIds[0]
   );
-  const volumeViewport = renderingEngine.getViewport<PlanarViewport>(
+  const sagittalViewport = renderingEngine.getViewport<PlanarViewport>(
     viewportIds[1]
   );
 
@@ -315,7 +315,7 @@ async function run() {
   });
 
   // Set the stack on the viewport
-  await stackViewport.setDisplaySets({
+  await acquisitionViewport.setDisplaySets({
     displaySetId: stackDisplaySetId,
     options: { initialImageIdIndex: 0 },
   });
@@ -324,7 +324,7 @@ async function run() {
   volume.load();
 
   // Set the volume on the viewport
-  await volumeViewport.setDisplaySets({
+  await sagittalViewport.setDisplaySets({
     displaySetId: volumeDisplaySetId,
   });
 

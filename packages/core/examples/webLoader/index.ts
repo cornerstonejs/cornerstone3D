@@ -78,7 +78,7 @@ element3.oncontextmenu = (e) => e.preventDefault();
 element4.oncontextmenu = (e) => e.preventDefault();
 
 const renderingEngineId = 'myRenderingEngine';
-const viewportId = 'COLOR_STACK';
+const viewportId = 'COLOR_ACQUISITION';
 const stackDisplaySetId = 'webLoader:stack';
 const volumeDisplaySetId = 'webLoader:volume';
 
@@ -114,7 +114,7 @@ addSliderToToolbar({
     // Get the rendering engine
     const renderingEngine = getRenderingEngine(renderingEngineId);
 
-    // Get the volume viewport
+    // Get the acquisition viewport
     const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
 
     viewport.setImageIdIndex(valueAsNumber);
@@ -128,7 +128,7 @@ addButtonToToolbar({
     // Get the rendering engine
     const renderingEngine = getRenderingEngine(renderingEngineId);
 
-    // Get the volume viewport
+    // Get the acquisition viewport
     const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
 
     const invert =
@@ -163,12 +163,12 @@ async function run() {
 
   const viewportInputArray = [
     {
-      viewportId: 'COLOR_STACK',
+      viewportId: 'COLOR_ACQUISITION',
       type: ViewportType.PLANAR,
       element: element1,
     },
     {
-      viewportId: 'COLOR_VOLUME_1',
+      viewportId: 'COLOR_AXIAL',
       type: ViewportType.PLANAR,
       element: element2,
       defaultOptions: {
@@ -176,7 +176,7 @@ async function run() {
       },
     },
     {
-      viewportId: 'COLOR_VOLUME_2',
+      viewportId: 'COLOR_CORONAL',
       type: ViewportType.PLANAR,
       element: element3,
       defaultOptions: {
@@ -184,7 +184,7 @@ async function run() {
       },
     },
     {
-      viewportId: 'COLOR_VOLUME_3',
+      viewportId: 'COLOR_SAGITTAL',
       type: ViewportType.PLANAR,
       element: element4,
       defaultOptions: {
@@ -193,10 +193,10 @@ async function run() {
     },
   ];
 
-  toolGroup.addViewport('COLOR_STACK', renderingEngineId);
-  toolGroup.addViewport('COLOR_VOLUME_1', renderingEngineId);
-  toolGroup.addViewport('COLOR_VOLUME_2', renderingEngineId);
-  toolGroup.addViewport('COLOR_VOLUME_3', renderingEngineId);
+  toolGroup.addViewport('COLOR_ACQUISITION', renderingEngineId);
+  toolGroup.addViewport('COLOR_AXIAL', renderingEngineId);
+  toolGroup.addViewport('COLOR_CORONAL', renderingEngineId);
+  toolGroup.addViewport('COLOR_SAGITTAL', renderingEngineId);
 
   const volumeId = 'cornerstoneStreamingImageVolume:COLOR_VOLUME';
 
@@ -214,17 +214,17 @@ async function run() {
     volumeId,
   });
 
-  const stackViewport =
-    renderingEngine.getViewport<PlanarViewport>('COLOR_STACK');
+  const acquisitionViewport =
+    renderingEngine.getViewport<PlanarViewport>('COLOR_ACQUISITION');
 
-  // render stack-compatible viewport
-  stackViewport.setDisplaySets({ displaySetId: stackDisplaySetId });
+  // Show the images on the acquisition viewport
+  acquisitionViewport.setDisplaySets({ displaySetId: stackDisplaySetId });
 
   await Promise.all(
-    ['COLOR_VOLUME_1', 'COLOR_VOLUME_2', 'COLOR_VOLUME_3'].map(
-      (volumeViewportId) =>
+    ['COLOR_AXIAL', 'COLOR_CORONAL', 'COLOR_SAGITTAL'].map(
+      (reformatViewportId) =>
         renderingEngine
-          .getViewport<PlanarViewport>(volumeViewportId)
+          .getViewport<PlanarViewport>(reformatViewportId)
           .setDisplaySets({
             displaySetId: volumeDisplaySetId,
           })
@@ -233,7 +233,7 @@ async function run() {
 
   await volume.load();
 
-  // render volume viewports
+  // Render every viewport
   renderingEngine.render();
 }
 

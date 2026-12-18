@@ -48,7 +48,7 @@ const volumeId = `${volumeLoaderScheme}:${volumeName}`; // VolumeId with loader 
 const stackDisplaySetId = 'planarFreehandContourSegmentationTool:stack';
 const volumeDisplaySetId = 'planarFreehandContourSegmentationTool:volume';
 const renderingEngineId = 'myRenderingEngine';
-const viewportIds = ['CT_STACK', 'CT_VOLUME_SAGITTAL'];
+const viewportIds = ['CT_ACQUISITION', 'CT_SAGITTAL'];
 
 const segmentationId = `SEGMENTATION_ID`;
 const segmentIndexes = [1, 2, 3, 4, 5];
@@ -393,7 +393,7 @@ async function run() {
   // Instantiate a rendering engine
   renderingEngine = new RenderingEngine(renderingEngineId);
 
-  // Create a stack and a volume viewport
+  // Create an acquisition and a sagittal viewport
   const viewportInputArray = [
     {
       viewportId: viewportIds[0],
@@ -427,10 +427,10 @@ async function run() {
   });
 
   // Get the viewports that were just created
-  const stackViewport: PlanarViewport = renderingEngine.getViewport(
+  const acquisitionViewport: PlanarViewport = renderingEngine.getViewport(
     viewportIds[0]
   );
-  const volumeViewport: PlanarViewport = renderingEngine.getViewport(
+  const sagittalViewport: PlanarViewport = renderingEngine.getViewport(
     viewportIds[1]
   );
 
@@ -443,7 +443,7 @@ async function run() {
   });
 
   // Set the stack on the viewport
-  await stackViewport.setDisplaySets({
+  await acquisitionViewport.setDisplaySets({
     displaySetId: stackDisplaySetId,
     options: { initialImageIdIndex: 0 },
   });
@@ -452,7 +452,7 @@ async function run() {
   volume.load();
 
   // Set the volume on the viewport
-  await volumeViewport.setDisplaySets({
+  await sagittalViewport.setDisplaySets({
     displaySetId: volumeDisplaySetId,
   });
 

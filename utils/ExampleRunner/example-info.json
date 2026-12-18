@@ -70,7 +70,7 @@
         "description": "Change orientation and slab thickness, set the window, flip, rotate, pan, zoom and reset."
       },
       "volumeVoiSigmoid": {
-        "name": "Volume Sigmoid LUT",
+        "name": "Sigmoid VOI on a sagittal reformat",
         "description": "Demonstrates the Sigmoid LUT Function instead of Linear"
       },
       "volumeViewport3D": {

@@ -24,7 +24,7 @@ console.warn(
 const { ViewportType } = Enums;
 
 const renderingEngineId = 'myRenderingEngine';
-const viewportId = 'CT_SAGITTAL_STACK';
+const viewportId = 'CT_SAGITTAL';
 const displaySetId = 'volumeEvents:ct';
 
 // Define a unique id for the volume

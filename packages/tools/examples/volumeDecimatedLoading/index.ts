@@ -99,9 +99,9 @@ function generateVolumeId(): string {
 const toolGroupId = 'MY_TOOLGROUP_ID';
 const toolGroupIdVRT = 'MY_TOOLGROUP_VRT_ID';
 
-const viewportId1 = 'CT_VOLUME_AXIAL';
-const viewportId2 = 'CT_STACK_AXIAL';
-const viewportId3 = 'CT_VOLUME_SAGITTAL';
+const viewportId1 = 'CT_AXIAL';
+const viewportId2 = 'CT_ACQUISITION';
+const viewportId3 = 'CT_SAGITTAL';
 const viewportId4 = 'CT_3D_VOLUME'; // New 3D volume viewport
 const viewportIds = [viewportId1, viewportId2, viewportId3, viewportId4];
 
@@ -317,7 +317,7 @@ async function run() {
 
   const renderingEngine = new RenderingEngine(renderingEngineId);
 
-  const orthographicViewports = [
+  const planarViewportInputs = [
     {
       viewportId: viewportId1,
       type: ViewportType.PLANAR,
@@ -347,7 +347,7 @@ async function run() {
     },
   ];
   const viewportInputArray = [
-    ...orthographicViewports,
+    ...planarViewportInputs,
     {
       viewportId: viewportId4,
       type: ViewportType.VOLUME_3D,
@@ -460,13 +460,13 @@ async function run() {
       imageIdsCount: volume?.imageIds?.length,
     });
 
-    // Set volumes for orthographic and 3D viewports (excluding stack viewport)
-    const volumeViewportIds = viewportIds.filter((id) => id !== viewportId2);
+    // Show the decimated volume in every viewport but the acquisition viewport
+    const decimatedViewportIds = viewportIds.filter((id) => id !== viewportId2);
     displaySetRegistry.add(currentVolumeId, {
       imageIds: volume.imageIds,
       volumeId: currentVolumeId,
     });
-    const planarViewports = volumeViewportIds
+    const planarViewports = decimatedViewportIds
       .filter((id) => id !== viewportId4)
       .map((id) => renderingEngine.getViewport<PlanarViewport>(id));
     const vrtViewport =
@@ -484,15 +484,15 @@ async function run() {
     );
     vrtViewport.setDisplaySetAppearance(currentVolumeId, ctPresentation());
 
-    // Set up the stack viewport separately with axial images
-    const stackViewport =
+    // Show the original axial images in the acquisition viewport
+    const acquisitionViewport =
       renderingEngine.getViewport<PlanarViewport>(viewportId2);
     const centerSliceIndex = Math.floor(imageIds.length / 2);
     const stackDisplaySetId = `${currentVolumeId}:stack`;
     displaySetRegistry.add(stackDisplaySetId, {
       imageIds,
     });
-    await stackViewport.setDisplaySets({
+    await acquisitionViewport.setDisplaySets({
       displaySetId: stackDisplaySetId,
       options: { initialImageIdIndex: centerSliceIndex },
     }); // Start at center slice
@@ -564,7 +564,7 @@ async function run() {
 
   // Tool group for orthographic viewports
   const toolGroup = ToolGroupManager.createToolGroup(toolGroupId);
-  orthographicViewports.forEach((vp) => {
+  planarViewportInputs.forEach((vp) => {
     toolGroup.addViewport(vp.viewportId, renderingEngineId);
   });
   toolGroup.addTool(StackScrollTool.toolName, {

@@ -103,7 +103,7 @@ test.describe('Volume Annotation - Next (GPU)', () => {
     await expectViewportRuntime(page, [
       {
         renderingEngineId: 'myRenderingEngine',
-        viewportId: 'CT_AXIAL_STACK',
+        viewportId: 'CT_AXIAL',
         constructorName: 'PlanarViewport',
         type: 'planar',
         renderModesByDisplaySetId: {
@@ -113,7 +113,7 @@ test.describe('Volume Annotation - Next (GPU)', () => {
       },
       {
         renderingEngineId: 'myRenderingEngine',
-        viewportId: 'CT_SAGITTAL_STACK',
+        viewportId: 'CT_SAGITTAL',
         constructorName: 'PlanarViewport',
         type: 'planar',
         renderModesByDisplaySetId: {
@@ -123,7 +123,7 @@ test.describe('Volume Annotation - Next (GPU)', () => {
       },
       {
         renderingEngineId: 'myRenderingEngine',
-        viewportId: 'CT_OBLIQUE_STACK',
+        viewportId: 'CT_OBLIQUE',
         constructorName: 'PlanarViewport',
         type: 'planar',
         renderModesByDisplaySetId: {
@@ -187,7 +187,7 @@ test.describe('Volume Annotation - Next (CPU)', () => {
     await expectViewportRuntime(page, [
       {
         renderingEngineId: 'myRenderingEngine',
-        viewportId: 'CT_AXIAL_STACK',
+        viewportId: 'CT_AXIAL',
         constructorName: 'PlanarViewport',
         type: 'planar',
         renderModesByDisplaySetId: {
@@ -196,7 +196,7 @@ test.describe('Volume Annotation - Next (CPU)', () => {
       },
       {
         renderingEngineId: 'myRenderingEngine',
-        viewportId: 'CT_SAGITTAL_STACK',
+        viewportId: 'CT_SAGITTAL',
         constructorName: 'PlanarViewport',
         type: 'planar',
         renderModesByDisplaySetId: {
@@ -205,7 +205,7 @@ test.describe('Volume Annotation - Next (CPU)', () => {
       },
       {
         renderingEngineId: 'myRenderingEngine',
-        viewportId: 'CT_OBLIQUE_STACK',
+        viewportId: 'CT_OBLIQUE',
         constructorName: 'PlanarViewport',
         type: 'planar',
         renderModesByDisplaySetId: {

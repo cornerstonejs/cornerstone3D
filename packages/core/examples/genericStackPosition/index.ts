@@ -30,7 +30,7 @@ let viewport: PlanarViewport;
 let displayArea: Types.ViewFraming | 'none' = 'none';
 
 setTitleAndDescription(
-  'Stack Position Next',
+  'Display Area with Guides',
   'Demonstrates the native PlanarViewport display area API.'
 );
 

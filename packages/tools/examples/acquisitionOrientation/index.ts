@@ -67,7 +67,7 @@ addDropdownToToolbar({
     // Get the rendering engine
     const renderingEngine = getRenderingEngine(renderingEngineId);
 
-    // Get the volume viewport
+    // Get the viewport
     const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
 
     viewport.setOrientation(selectedValue as Enums.OrientationAxis);
@@ -116,7 +116,7 @@ async function run() {
   // Instantiate a rendering engine
   const renderingEngine = new RenderingEngine(renderingEngineId);
 
-  // Create a stack viewport
+  // Create the viewport
   const viewportInput: Types.PublicViewportInput = {
     viewportId,
     type: ViewportType.PLANAR,
@@ -130,7 +130,7 @@ async function run() {
   renderingEngine.enableElement(viewportInput);
   toolGroup.addViewport(viewportId, renderingEngineId);
 
-  // Get the stack viewport that was created
+  // Get the viewport that was created
   const viewport = renderingEngine.getViewport<PlanarViewport>(viewportId);
 
   // Define a volume in memory

@@ -83,7 +83,7 @@ const toolGroupId2 = 'ToolGroup_3D';
 let toolGroup1, toolGroup2;
 let renderingEngine;
 // Create the viewports
-const viewportId1 = 'CT_STACK';
+const viewportId1 = 'CT_ACQUISITION';
 const viewportId2 = 'CT_3D';
 
 const segmentIndexes = [1, 2, 3, 4, 5];
