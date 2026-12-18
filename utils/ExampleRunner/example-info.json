@@ -316,7 +316,7 @@
         "name": "Interact with a 3D mesh",
         "description": "Pan, zoom and rotate polygonal data with the mouse."
       },
-      "volumeViewportOrientation": {
+      "acquisitionOrientation": {
         "name": "Acquisition orientation",
         "description": "Compare the original acquisition plane with anatomical orientation presets."
       },
@@ -324,7 +324,7 @@
         "name": "Referencing Cursors",
         "description": "Demonstrates how to synchronize the cursor between multiple viewports"
       },
-      "doubleClickWithStackAnnotationTools": {
+      "doubleClickWithAnnotationTools": {
         "name": "Double-click with annotation tools",
         "description": "Detect a double click before, during or after drawing an annotation."
       },
@@ -503,7 +503,7 @@
         "name": "Edit a labelmap on a mammogram",
         "description": "Create and edit a mask on one mammography image."
       },
-      "stackViewportsWithSegmentationSync": {
+      "acquisitionViewportsWithSegmentationSync": {
         "name": "Synchronized views with and without a mask",
         "description": "Paint on the left and compare with the original CT on the right. Scroll either view to move both together."
       },
@@ -580,7 +580,7 @@
         "name": "Contour Utility API",
         "description": "Demonstrates how to use various contour utility functions concerning simplification, smoothing, and hole removal."
       },
-      "stackToVolumeWithSegmentations": {
+      "acquisitionToReformatWithSegmentations": {
         "name": "Edit One Labelmap Across Planes",
         "description": "Choose a circle or sphere brush independently of the displayed plane and undo strokes after switching."
       }
@@ -648,7 +648,7 @@
         "name": "DICOM Reformats in MPR",
         "description": "Aligns MPR viewports to dicom acquisition orientations"
       },
-      "mprFromStack": {
+      "mprFromAcquisition": {
         "name": "Reconstruct a CT Series",
         "description": "Compare acquired images with sagittal and coronal views. Inspect how crosshairs or a slab affect rendering."
       },
@@ -677,11 +677,11 @@
         "name": "Share Measurements Between Views",
         "description": "Draw on a CT slice and compare independent line styles and scrolling in two views."
       },
-      "stackToVolumeWithAnnotations": {
+      "acquisitionToReformatWithAnnotations": {
         "name": "Keep Measurements During Reconstruction",
         "description": "Switch to a cached axial reconstruction and back on the same slice."
       },
-      "volumeViewportSynchronization": {
+      "planarViewportSynchronization": {
         "name": "Synchronize camera and window level",
         "description": "Share camera changes and window levels across planar views."
       },
@@ -709,7 +709,7 @@
         "name": "Tool History Grouping",
         "description": "Demonstrates how to use the tool history grouping to undo and redo batched tool actions that are related to one another"
       },
-      "stackToVolumeFusion": {
+      "acquisitionFusion": {
         "name": "Add PET and a Labelmap to CT",
         "description": "Start with CT, add a PET overlay and paint a mask without replacing the viewport."
       }
@@ -719,37 +719,37 @@
         "name": "Explore all six PolySeg converters",
         "description": "Inspect a 3D surface, a ribbon or a labelmap slice and time the conversion with ICR sample data."
       },
-      "PolySegWasmContourToStackLabelmap": {
-        "name": "Convert contour segmentation to stack labelmap",
-        "description": "Demonstrates how to convert a contour segmentation to a stack labelmap"
+      "PolySegWasmContourToLabelmapAcquisition": {
+        "name": "Convert contour segmentation to labelmap on the acquisition plane",
+        "description": "Demonstrates how to convert a contour drawn on acquired images to a labelmap"
       },
-      "PolySegWasmContourToVolumeLabelmap": {
-        "name": "Convert contour segmentation to volume labelmap",
-        "description": "Demonstrates how to convert a contour segmentation to a volume labelmap"
+      "PolySegWasmContourToLabelmapSagittal": {
+        "name": "Convert contour segmentation to labelmap on a sagittal reformat",
+        "description": "Demonstrates how to convert a contour drawn on a sagittal reformat to a labelmap"
       },
       "PolySegWasmContourToSurface": {
         "name": "Convert contour segmentation to surface",
         "description": "Demonstrates how to convert a contour segmentation to a closed surface"
       },
-      "PolySegWasmStackLabelmapToSurface": {
-        "name": "Convert stack labelmap to surface",
-        "description": "Demonstrates how to convert a stack labelmap to a closed surface"
+      "PolySegWasmLabelmapToSurfaceAcquisition": {
+        "name": "Convert labelmap to surface from the acquisition plane",
+        "description": "Demonstrates how to convert a labelmap painted on acquired images to a closed surface"
       },
-      "PolySegWasmVolumeLabelmapToSurface": {
-        "name": "Convert volume labelmap to surface",
-        "description": "Demonstrates how to convert a volume labelmap to a closed surface"
+      "PolySegWasmLabelmapToSurfaceMpr": {
+        "name": "Convert labelmap to surface from MPR",
+        "description": "Demonstrates how to convert a labelmap painted in axial and sagittal views to a closed surface"
       },
-      "PolySegWasmSurfaceToVolumeLabelmap": {
-        "name": "Convert surface to volume labelmap",
-        "description": "Demonstrates how to convert a closed surface to a volume labelmap"
+      "PolySegWasmSurfaceToLabelmapSagittal": {
+        "name": "Convert surface to labelmap on a sagittal reformat",
+        "description": "Demonstrates how to convert a closed surface to a labelmap shown on a sagittal reformat"
       },
-      "PolySegWasmSurfaceToStackLabelmap": {
-        "name": "Convert surface to stack labelmap",
-        "description": "Demonstrates how to convert a closed surface to a stack labelmap"
+      "PolySegWasmSurfaceToLabelmapAcquisition": {
+        "name": "Convert surface to labelmap on the acquisition plane",
+        "description": "Demonstrates how to convert a closed surface to a labelmap shown on acquired images"
       },
-      "PolySegWasmVolumeLabelmapToContour": {
-        "name": "Convert volume labelmap to contour",
-        "description": "Demonstrates how to convert a volume labelmap to a contour segmentation"
+      "PolySegWasmLabelmapToContour": {
+        "name": "Convert labelmap to contour",
+        "description": "Demonstrates how to convert a labelmap to a contour segmentation"
       },
       "PolySegWasmSurfaceToContour": {
         "name": "Convert surface to contour",
@@ -787,13 +787,13 @@
       }
     },
     "adapters": {
-      "segmentationStack": {
-        "name": "DICOM SEG Stack",
-        "description": "Demonstrates how to import or export a segmentation to DICOM SEG from a Cornerstone3D stack"
+      "segmentationAcquisition": {
+        "name": "DICOM SEG on the acquisition plane",
+        "description": "Demonstrates how to import or export a segmentation to DICOM SEG in one view of the acquisition plane"
       },
-      "segmentationVolume": {
-        "name": "DICOM SEG Volume",
-        "description": "Demonstrates how to import or export a segmentation to DICOM SEG from a Cornerstone3D volume"
+      "segmentationMpr": {
+        "name": "DICOM SEG in MPR",
+        "description": "Demonstrates how to import or export a segmentation to DICOM SEG in axial, sagittal and coronal views"
       }
     },
     "nifti": {

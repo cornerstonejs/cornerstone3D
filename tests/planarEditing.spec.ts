@@ -50,7 +50,7 @@ test('shares measurements on the same slice with independent viewport styles', a
 test('returns to both lengths on the same image after opening a cached reconstruction', async ({
   page,
 }) => {
-  await visitExample(page, 'stackToVolumeWithAnnotations');
+  await visitExample(page, 'acquisitionToReformatWithAnnotations');
   const show = page.getByRole('button', { name: 'Show axial reconstruction' });
   const back = page.getByRole('button', { name: 'Show original images' });
   await expect(show).toBeEnabled();
@@ -85,7 +85,7 @@ test('returns to both lengths on the same image after opening a cached reconstru
 test('circle and sphere edits share one target and undo history across planes', async ({
   page,
 }) => {
-  await visitExample(page, 'stackToVolumeWithSegmentations');
+  await visitExample(page, 'acquisitionToReformatWithSegmentations');
   const plane = page.locator('#plane');
   const brush = page.locator('#brush');
   await expect(brush).toHaveValue('Circle');
@@ -147,7 +147,7 @@ test('circle and sphere edits share one target and undo history across planes', 
 test('a mask remains visible over PET regardless of which layer is added first', async ({
   page,
 }) => {
-  await visitExample(page, 'stackToVolumeFusion');
+  await visitExample(page, 'acquisitionFusion');
   const pane = await page.evaluateHandle(() =>
     window.cornerstone
       .getRenderingEngines()[0]
@@ -204,7 +204,7 @@ test('a mask remains visible over PET regardless of which layer is added first',
 test('the unmarked CT stays in sync with the editable viewport', async ({
   page,
 }) => {
-  await visitExample(page, 'stackViewportsWithSegmentationSync');
+  await visitExample(page, 'acquisitionViewportsWithSegmentationSync');
   const right = await readViewportPixels(page, 1);
   await draw(page, 0, 205);
   const painted = await readViewportPixels(page);

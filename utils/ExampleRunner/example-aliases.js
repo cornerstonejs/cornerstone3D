@@ -14,6 +14,33 @@ const aliases = {
   genericLabelmapSliceRenderingTools: ['genericLabelmapSegmentationTools'],
   dynamicVolume: ['genericDynamicVolume'],
   changeColormap: ['genericMultiVolumeAPI'],
+  // Named after the plane they show, not the 5.x viewport class or labelmap kind.
+  stackToVolumeFusion: ['acquisitionFusion'],
+  segmentationStack: ['segmentationAcquisition'],
+  segmentationVolume: ['segmentationMpr'],
+  PolySegWasmContourToStackLabelmap: [
+    'PolySegWasmContourToLabelmapAcquisition',
+  ],
+  PolySegWasmContourToVolumeLabelmap: ['PolySegWasmContourToLabelmapSagittal'],
+  PolySegWasmSurfaceToStackLabelmap: [
+    'PolySegWasmSurfaceToLabelmapAcquisition',
+  ],
+  PolySegWasmSurfaceToVolumeLabelmap: ['PolySegWasmSurfaceToLabelmapSagittal'],
+  PolySegWasmStackLabelmapToSurface: [
+    'PolySegWasmLabelmapToSurfaceAcquisition',
+  ],
+  PolySegWasmVolumeLabelmapToContour: ['PolySegWasmLabelmapToContour'],
+  PolySegWasmVolumeLabelmapToSurface: ['PolySegWasmLabelmapToSurfaceMpr'],
+  mprFromStack: ['mprFromAcquisition'],
+  labelmapStatisticsVolume: ['labelmapStatisticsMpr'],
+  stackToVolumeWithAnnotations: ['acquisitionToReformatWithAnnotations'],
+  stackToVolumeWithSegmentations: ['acquisitionToReformatWithSegmentations'],
+  stackViewportsWithSegmentationSync: [
+    'acquisitionViewportsWithSegmentationSync',
+  ],
+  volumeViewportOrientation: ['acquisitionOrientation'],
+  volumeViewportSynchronization: ['planarViewportSynchronization'],
+  doubleClickWithStackAnnotationTools: ['doubleClickWithAnnotationTools'],
 };
 
 function exampleName(name) {
