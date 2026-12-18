@@ -281,6 +281,33 @@ describe('PlanarViewport view state', () => {
     expect(events).toHaveLength(0);
   });
 
+  it('fires one CAMERA_MODIFIED for each change of the rotation, by every way to write it, and none for the rotation that it has', () => {
+    const { element, viewport } = track(createViewport());
+    const image = createPlanarImage('rotation-event-image');
+
+    addPlanarImageMetadata([image.imageId]);
+    mountStackBinding(viewport, [image]);
+
+    const rotations = [];
+
+    element.addEventListener(Events.CAMERA_MODIFIED, (evt) => {
+      expect(evt.detail.camera.viewUp).not.toEqual(
+        evt.detail.previousCamera.viewUp
+      );
+      rotations.push(Math.round(viewport.getViewFraming().rotation));
+    });
+
+    viewport.setViewState({ rotation: 30 });
+    viewport.setViewState({ rotation: 30 });
+    viewport.setViewFraming({ rotation: 60 });
+    viewport.setViewFraming({ rotation: 60 });
+    applyProjectionPresentation(viewport, { rotation: 90 });
+    applyProjectionPresentation(viewport, { rotation: 90 });
+    viewport.updateViewState(({ rotation }) => ({ rotation: rotation + 30 }));
+
+    expect(rotations).toEqual([30, 60, 90, 120]);
+  });
+
   it('does not expose view-presentation methods on Planar Next', () => {
     const { viewport } = track(createViewport());
 
