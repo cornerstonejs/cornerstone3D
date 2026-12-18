@@ -247,8 +247,13 @@ class SegmentationRenderingEngine {
     });
   }
 
+  /**
+   * Registers the freehand contour tool, which draws cuts and imported
+   * contours in every viewport. A tool group without the tool gets it in
+   * passive mode, as in 5.x, so that its viewports keep selecting and editing
+   * contours. Drawing does not need the tool group.
+   */
   _addPlanarFreeHandToolIfAbsent(viewport) {
-    // if it is contour we should check if the cornerstoneTools have the planarFreeHandTool added
     if (!(planarContourToolName in state.tools)) {
       addTool(PlanarFreehandContourSegmentationTool);
     }

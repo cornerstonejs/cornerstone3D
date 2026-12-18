@@ -492,9 +492,12 @@ The automatic selection takes the type given to `addSegmentations`.
 Without one it takes a surface in a 3D pane, then the labelmap, contour
 or surface that the data has. It never starts a conversion. A choice can:
 when the data lacks the chosen type, the add-on computes it. A pane draws
-a contour only when it belongs to a tool group, to which Cornerstone adds
-`PlanarFreehandContourSegmentationTool` in passive mode. A pane without one
-lists the rows of the mask with `wouldDraw: false` and `reason: 'tool'`.
+a contour as it draws a labelmap or a surface, with or without a tool
+group and whatever the mode of a contour tool. Hide it with the eye or
+the scope. A tool group adds only editing: Cornerstone adds
+`PlanarFreehandContourSegmentationTool` in passive mode to the tool group
+of a pane that shows contours, so that the contours can be selected and
+edited there.
 
 ```ts
 // At startup, before any viewport. 'auto' is the built-in default.
@@ -715,9 +718,13 @@ the current slice as well.
 | A parent eye is closed            | true       | true  | false     | false       | `hidden`         |
 | Collection omitted from this pane | false      | true  | false     | false       | `collection`     |
 | Wrong phase                       | false      | true  | false     | false       | `scope`          |
+| Length tool not drawing here      | true       | true  | true      | false       | `tool`           |
 
 Each row assumes the other conditions pass. `wouldDraw` is a display
 decision. Wait for a render event when you need completed pixels.
+`tool` means that the pane's tool group lacks the annotation's tool or
+holds it `Disabled`. A segmentation, its segments and its contours never
+get it: they draw in every pane, as labelmaps and surfaces do.
 Use the selected target and the actual action for button states.
 
 ```ts

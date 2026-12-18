@@ -15,8 +15,13 @@ import {
 import {
   addTool,
   removeTool,
+  LengthTool,
   PlanarFreehandContourSegmentationTool as Freehand,
+  PlanarFreehandROITool as FreehandROI,
+  ToolGroupManager,
 } from '../src';
+import { observe, unobserve } from '../src/display/mounted';
+import { segmentationContourDrawers } from '../src/tools/displayTools/Contour/contourDrawers';
 import interpolate from '../src/utilities/contours/interpolation/interpolate';
 import deleteRelatedAnnotations from '../src/utilities/segmentation/InterpolationManager/deleteRelatedAnnotations';
 import { triggerAnnotationCompleted } from '../src/stateManagement/annotation/helpers/state';
@@ -743,3 +748,111 @@ it.each(['generated', 'manual', 'locked'])(
     else expect(getAnnotation(middle.annotationUID)).toBe(middle);
   }
 );
+describe('a contour segmentation draws in every viewport, as a labelmap does', () => {
+  const groupId = 'contour drawing';
+  const outline = { annotationUID: 'outline' };
+  const length = { annotationUID: 'length' };
+  let mount;
+  /** Modes change before the pane joins: a mode change renders its panes. */
+  function joinGroup(modes = {}) {
+    const group = ToolGroupManager.createToolGroup(groupId);
+    for (const [toolName, mode] of Object.entries(modes)) {
+      group.addTool(toolName);
+      group[`setTool${mode}`](toolName);
+    }
+    group.viewportsInfo.push({
+      viewportId: viewport.id,
+      renderingEngineId: viewport.renderingEngineId,
+    });
+    return group;
+  }
+  const drawers = (groupTools = []) =>
+    segmentationContourDrawers(viewport, groupTools).map((tool) =>
+      tool.getToolName()
+    );
+  beforeEach(() => {
+    for (const Tool of [Freehand, FreehandROI, LengthTool]) addTool(Tool);
+    mount = {
+      current: [{ segmentationId: 'mask', type: 'Contour' }],
+      cleanup: new Set(),
+      dispose() {},
+    };
+    observe(viewport, mount);
+  });
+  afterEach(() => {
+    ToolGroupManager.destroyToolGroup(groupId);
+    unobserve(viewport);
+    for (const Tool of [Freehand, FreehandROI, LengthTool]) removeTool(Tool);
+  });
+
+  it('answers inspect() alike without a tool group, with an empty one and with the tool passive or disabled', () => {
+    square('outline');
+    const view = context.forViewport(viewport);
+    const rows = () => [next, from, outline].map((item) => view.inspect(item));
+    const alone = rows();
+    for (const row of alone) {
+      expect(row).toMatchObject({ visible: true, wouldDraw: true });
+      expect(row.reason).toBeUndefined();
+    }
+    for (const modes of [
+      {},
+      { [Freehand.toolName]: 'Passive' },
+      { [Freehand.toolName]: 'Disabled' },
+    ]) {
+      joinGroup(modes);
+      expect(rows()).toEqual(alone);
+      ToolGroupManager.destroyToolGroup(groupId);
+    }
+  });
+
+  it('keeps the tool reason for an annotation that is not a contour of a segmentation', () => {
+    addAnnotation({
+      ...length,
+      metadata: {
+        toolName: LengthTool.toolName,
+        FrameOfReferenceUID: 'frame',
+        displaySetId: 'series',
+        dimensionGroupNumber: 10,
+      },
+      data: {
+        handles: {
+          points: [
+            [0, 0, 5],
+            [9, 9, 5],
+          ],
+        },
+      },
+    });
+    const view = context.forViewport(viewport);
+    const tool = { visible: true, wouldDraw: false, reason: 'tool' };
+    expect(view.inspect(length)).toMatchObject(tool);
+    joinGroup({ [LengthTool.toolName]: 'Disabled' });
+    expect(view.inspect(length)).toMatchObject(tool);
+    ToolGroupManager.destroyToolGroup(groupId);
+    joinGroup({ [LengthTool.toolName]: 'Passive' });
+    expect(view.inspect(length)).toMatchObject({ wouldDraw: true });
+    expect(view.inspect(length).reason).toBeUndefined();
+  });
+
+  it('draws each contour tool once: through the tool of the group in a mode that draws, else through a drawer of the display', () => {
+    // A freehand ROI measures, so it never draws without its tool.
+    expect(drawers()).toEqual([Freehand.toolName]);
+    const group = joinGroup({ [Freehand.toolName]: 'Passive' });
+    expect(drawers([group.getToolInstance(Freehand.toolName)])).toEqual([]);
+    const tool = group.getToolInstance(Freehand.toolName);
+    const [drawer] = segmentationContourDrawers(viewport, []);
+    expect(drawer).not.toBe(tool);
+    expect(drawer.toolGroupId).toBeUndefined();
+    // It draws with the configuration that the application gave the tool.
+    expect(drawer.configuration).toBe(tool.configuration);
+    expect(segmentationContourDrawers(viewport, [])[0]).toBe(drawer);
+    // Without a tool group that holds the tool, the defaults of the tool.
+    ToolGroupManager.destroyToolGroup(groupId);
+    const [alone] = segmentationContourDrawers(viewport, []);
+    expect(alone).toBe(drawer);
+    expect(alone.configuration).not.toBe(tool.configuration);
+    expect(alone.configuration).toMatchObject({ calculateStats: false });
+    mount.current = [{ segmentationId: 'mask', type: 'Labelmap' }];
+    expect(drawers()).toEqual([]);
+  });
+});

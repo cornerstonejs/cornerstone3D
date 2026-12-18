@@ -58,6 +58,10 @@ segmentation
   .setRepresentation('Contour');
 ```
 
+A viewport draws the contours as it draws a labelmap or a surface, whether
+or not it belongs to a tool group. Editing them needs a contour tool, such as
+`PlanarFreehandContourSegmentationTool`, in the viewport's tool group.
+
 Each segmentation contour has a view reference. The segmentation scope checks
 its phase independently so contours can be added to the same segment
 on different phases. See [scopes](../../../migration-guides/6x/for-agents/6-display-layer.md#choose-what-travels-between-panes).

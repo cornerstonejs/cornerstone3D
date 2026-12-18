@@ -52,6 +52,9 @@ await segmentation.addSegmentationRepresentations(ctViewport.id, [
 In 6.0 you add the data once. Every pane whose scope admits it draws it,
 including a pane opened later, as the representation you added. Delete
 the 5.x call. Set a default only where a pane should draw something else.
+Contours draw like labelmaps and surfaces, with or without a tool group.
+In 5.x a pane drew them only through the contour tool of its tool group,
+so disabling that tool hid them. In 6.0 close the eye instead.
 
 ```ts title="6.0"
 // This 3D pane draws the mask as a surface. Other panes keep the labelmap.

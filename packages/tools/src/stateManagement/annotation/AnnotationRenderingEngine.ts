@@ -6,6 +6,7 @@ import {
 import { Events, ToolModes } from '../../enums';
 import { draw as drawSvg } from '../../drawingSvg';
 import getToolsWithModesForElement from '../../utilities/getToolsWithModesForElement';
+import { segmentationContourDrawers } from '../../tools/displayTools/Contour/contourDrawers';
 import type { AnnotationRenderedEventDetail } from '../../types/EventTypes';
 import { utilities as cornerstoneUtilities } from '@cornerstonejs/core';
 
@@ -165,11 +166,17 @@ class AnnotationRenderingEngine {
       return;
     }
 
-    const enabledTools = getToolsWithModesForElement(element, [
+    const groupTools = getToolsWithModesForElement(element, [
       Active,
       Passive,
       Enabled,
     ]);
+    // Contours of segmentations draw in every viewport, also without a tool
+    // group, as labelmaps and surfaces do. A tool group adds interaction.
+    const enabledTools = [
+      ...groupTools,
+      ...segmentationContourDrawers(enabledElement.viewport, groupTools),
+    ];
 
     const { renderingEngineId, viewportId } = enabledElement;
     const eventDetail: AnnotationRenderedEventDetail = {

@@ -19,8 +19,9 @@ function removeRepresentation(
   }
 }
 
-/** The annotation tool draws stored contours. Cross-sections and derived
- * contours share a per-plane cache and never enter annotation state. */
+/** The contour tools draw stored contours, in every viewport that shows them
+ * (`contourDrawers`). Cross-sections and derived contours share a per-plane
+ * cache and never enter annotation state. */
 async function render(
   viewport: Types.IViewport,
   { segmentationId }: ContourRepresentation

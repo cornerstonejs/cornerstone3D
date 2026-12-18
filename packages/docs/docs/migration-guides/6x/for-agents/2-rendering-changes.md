@@ -4503,7 +4503,9 @@ GetSpacingBetweenLines: Contour spacing is not consistent` for a structure
   only while a contour was drawn or edited, so a pane that showed only the
   contours of an RTSTRUCT, or finished freehand contours, never fired the
   event. A draw that draws nothing, as a slice with no contour, fires none.
-  The spline and livewire contour tools already said so.
+  The spline and livewire contour tools already said so. A viewport in no
+  tool group draws the contours of a segmentation too, so it fires the
+  event as well.
 
   ```ts
   // 5.x: never fired on a pane with only the contours of an RTSTRUCT

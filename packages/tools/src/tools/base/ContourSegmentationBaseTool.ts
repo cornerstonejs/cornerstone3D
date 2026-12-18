@@ -23,8 +23,7 @@ import ContourBaseTool from './ContourBaseTool';
 import { triggerSegmentationDataModified } from '../../stateManagement/segmentation/triggerSegmentationEvents';
 import InterpolationManager from '../../utilities/segmentation/InterpolationManager/InterpolationManager';
 
-import { triggerAnnotationRenderForToolGroupIds } from '../../utilities/triggerAnnotationRenderForToolGroupIds';
-import { getToolGroupForViewport } from '../../store/ToolGroupManager';
+import { triggerAnnotationRender } from '../../utilities/triggerAnnotationRender';
 import { getSegmentationRepresentation } from '../../stateManagement/segmentation/getSegmentationRepresentation';
 import { getActiveSegmentation } from '../../stateManagement/segmentation/getActiveSegmentation';
 import { getViewportsWithSegmentation } from '../../stateManagement/segmentation/getViewportIdsWithSegmentation';
@@ -234,23 +233,9 @@ abstract class ContourSegmentationBaseTool extends ContourBaseTool {
       )).data.segmentation;
       triggerSegmentationDataModified(segmentationId);
 
-      // check which other viewport is rendering the same segmentationId
-      // and trigger the event for them to be able to render the segmentation
-      // annotation as well
-
-      const viewports = getViewportsWithSegmentation(segmentationId);
-
-      const toolGroupIds = viewports
-        .map((viewport) => {
-          const toolGroup = getToolGroupForViewport(
-            viewport.id,
-            viewport.renderingEngineId
-          );
-          return toolGroup?.id;
-        })
-        .filter((toolGroupId): toolGroupId is string => toolGroupId != null);
-
-      triggerAnnotationRenderForToolGroupIds(toolGroupIds);
+      // Every viewport that shows the segmentation draws the changed contour,
+      // whether or not it belongs to a tool group.
+      triggerAnnotationRender(getViewportsWithSegmentation(segmentationId));
     }
 
     return renderResult;

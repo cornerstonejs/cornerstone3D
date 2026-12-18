@@ -164,7 +164,8 @@ function subscribe(
 }
 
 /** A panel and a single-target query use the same decisions. Resolve the
- * camera, reference check and tool group once for the entire panel. */
+ * camera, reference check and tool group once for the entire panel. The tool
+ * group decides only for annotations that are not contours of a segmentation. */
 function inspectEntries(
   viewport: Viewport,
   entries: Iterable<Entry>,
@@ -183,16 +184,17 @@ function inspectEntries(
     rows.push(row);
     const annotation =
       entry.target.annotationUID && (entry.data() as Annotation);
+    // A segmentation draws its contours in every viewport, as it draws its
+    // labelmap or surface. Any other annotation needs its tool in the tool
+    // group of the viewport, in a mode that draws.
     if (
       mounted &&
       row.visible &&
-      (annotation || row.representation === 'Contour')
+      annotation &&
+      !annotation.data?.segmentation
     ) {
-      const name = annotation
-        ? annotation.metadata.toolName
-        : 'PlanarFreehandContourSegmentationTool';
-      const mode = group?.getToolOptions(name)?.mode;
-      if (!group || (annotation && !mode) || mode === 'Disabled') {
+      const mode = group?.getToolOptions(annotation.metadata.toolName)?.mode;
+      if (!mode || mode === 'Disabled') {
         row.wouldDraw = false;
         row.reason = 'tool';
       }
