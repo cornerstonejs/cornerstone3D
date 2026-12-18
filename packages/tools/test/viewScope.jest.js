@@ -406,6 +406,56 @@ it('restores saved snapshots that contain a scope', () => {
   ).toThrow();
 });
 
+it('keeps a dropped starting exception and condition out of a restored layout', () => {
+  display.addScopeKey('reader', {
+    annotation: (item, name) => item.data.reviewer === name,
+  });
+  display.addScopeKey('signed', {
+    annotation: (item, value) => (item.data.signed ?? true) === value,
+  });
+  initializeScope({ where: { reader: 'alice', signed: true }, exclude: [a] });
+  store.addAnnotations([record('a'), record('b', 'bob')]);
+  const first = context.forViewport(pane('first'));
+  const second = context.forViewport(pane('second'));
+  first.scope.reset(a);
+  first.scope.configure({ where: { reader: null } });
+  const saved = JSON.parse(JSON.stringify(first.snapshot()));
+  expect(saved.scope).toEqual({
+    ...builtIn,
+    where: { signed: true, reader: null },
+    exclude: [],
+  });
+  expect(second.restore(saved)).toBe(true);
+  expect(second.scope.get()).toEqual({
+    ...builtIn,
+    where: { signed: true },
+    exclude: [],
+  });
+  expect(second.inspect(a).eligible).toBe(true);
+  expect(second.inspect(b).eligible).toBe(true);
+  expect(second.snapshot()).toEqual(saved);
+  expect(second.restore(saved)).toBe(false);
+
+  first.scope.configure({ where: null });
+  const effective = JSON.parse(JSON.stringify(first.snapshot('effective')));
+  expect(effective.scope).toEqual({ ...builtIn, where: null, exclude: [] });
+  expect(second.restore(effective)).toBe(true);
+  expect(second.scope.get()).toEqual({ ...builtIn, exclude: [] });
+
+  // A layout saved before this record still applies over the initial scope.
+  const { annotation: measurements, segmentation: masksRule } = saved.scope;
+  expect(
+    second.restore({
+      scope: { annotation: measurements, segmentation: masksRule },
+    })
+  ).toBe(true);
+  expect(second.scope.get()).toEqual({
+    ...builtIn,
+    where: { reader: 'alice', signed: true },
+    exclude: [a],
+  });
+});
+
 describe('a preview', () => {
   const target = { segmentationId: 'mask', segmentIndex: 2 };
   const imageId = 'mask-frame';

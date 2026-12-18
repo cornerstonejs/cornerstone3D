@@ -742,6 +742,8 @@ for the application. These resets leave visibility and representation choices
 alone. Try [Reset style defaults](pathname:///live-examples/resetDefaultStyle.html).
 
 `snapshot()` saves local presentation and the resolved scope.
+It also records a starting exception or `where` condition that the
+viewport dropped, so a restore does not bring it back.
 `snapshot('effective')` also includes shared presentation values.
 Use the latter to freeze a look for comparison. Neither stores the
 image data, findings, user locks, application protection, highlights or

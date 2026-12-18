@@ -1295,6 +1295,26 @@ function withExclusions(scope: ResolvedScope, waiting: Dormant[]) {
   return { ...scope, exclude: targets };
 }
 
+/** A restore applies a saved scope over the initial one. Record the initial
+ * exceptions and conditions this viewport dropped, so they stay dropped. */
+function savedScope(scope: ResolvedScope): DisplayScope {
+  if (!scope) return scope;
+  const saved: DisplayScope = { ...scope };
+  if (initialScope.exclude && !scope.exclude) saved.exclude = [];
+  const dropped = Object.keys(initialScope.where ?? {}).filter(
+    (key) => !Object.hasOwn(scope.where ?? {}, key)
+  );
+  if (dropped.length) {
+    saved.where = scope.where
+      ? {
+          ...scope.where,
+          ...Object.fromEntries(dropped.map((key) => [key, null])),
+        }
+      : null;
+  }
+  return saved;
+}
+
 export function snapshot(
   viewport: Viewport,
   mode?: 'effective'
@@ -1304,7 +1324,7 @@ export function snapshot(
   // A deleted item's choices stay in the layout while Undo can bring it back.
   const waiting = store ? [...returning(store).values()] : [];
   const rows = waiting.flatMap(({ override }) => (override ? [override] : []));
-  const scope = withExclusions(own.scope, waiting);
+  const scope = savedScope(withExclusions(own.scope, waiting));
   function save(data: Patch): DisplaySnapshot {
     const identities: Record<string, string> = {};
     // JSON omits undefined. Preserve a deliberately empty selection without
