@@ -1,27 +1,33 @@
 /* stylelint-disable docusaurus/copyright-header */
 
-/* Text colours keep at least 4.5:1 and state dots at least 3:1 against
-   their backgrounds in both themes. */
+/* Text keeps at least 4.5:1 against its background in both themes. The
+   pictures are dark in both themes, and the selected tab takes their own
+   navy, edge and version colours, so it reads as part of the picture. */
 .figure {
   --ba-bg: var(--ifm-background-surface-color);
   --ba-border: var(--ifm-color-emphasis-300);
-  --ba-divider: var(--ifm-color-emphasis-200);
-  --ba-header-bg: #f6f8fb;
-  --ba-track-bg: #eceff4;
-  --ba-hover-bg: rgb(0 0 0 / 5%);
   --ba-title: #1c2733;
-  --ba-muted: #555d6b;
   --ba-caption: var(--ifm-font-color-base);
   --ba-focus: #0151d9;
-  --ba-before-accent: #d9583c;
+  --ba-tab-bg: #eef1f6;
+  --ba-tab-hover-bg: #e1e6ee;
+  --ba-tab-edge: #c3cbd8;
+  --ba-tab-ink: #3b4352;
+  --ba-picture-bg: #0f1b2d;
+  --ba-picture-edge: #28415e;
+  --ba-picture-ink: #c9d6ea;
+  --ba-before-on-picture: #f08060;
+  --ba-after-on-picture: #4ee0bc;
   --ba-before-ink: #a33a1f;
   --ba-before-tint: #faebe8;
   --ba-before-edge: rgb(217 88 60 / 45%);
-  --ba-after-accent: #0d8a72;
   --ba-after-ink: #06654f;
   --ba-after-tint: #e2f1ee;
   --ba-after-edge: rgb(13 138 114 / 45%);
-  --ba-duration: 280ms;
+  --ba-duration: 220ms;
+
+  /* How far the selected tab reaches down over the picture's top edge. */
+  --ba-join: 3px;
 
   display: flex;
   flex-direction: column;
@@ -37,19 +43,16 @@
 html[data-theme='dark'] .figure {
   --ba-bg: #0c1238;
   --ba-border: #26306b;
-  --ba-divider: #1f2860;
-  --ba-header-bg: #101842;
-  --ba-track-bg: #0a0f30;
-  --ba-hover-bg: rgb(255 255 255 / 7%);
   --ba-title: #ffffff;
-  --ba-muted: #b4c0dc;
   --ba-caption: #c8d2ea;
   --ba-focus: #ffffff;
-  --ba-before-accent: #f08060;
+  --ba-tab-bg: #19235a;
+  --ba-tab-hover-bg: #222e70;
+  --ba-tab-edge: #36438f;
+  --ba-tab-ink: #c3cde6;
   --ba-before-ink: #ffb29b;
   --ba-before-tint: #2f2138;
   --ba-before-edge: rgb(240 128 96 / 50%);
-  --ba-after-accent: #4ee0bc;
   --ba-after-ink: #4ee0bc;
   --ba-after-tint: #142c44;
   --ba-after-edge: rgb(78 224 188 / 45%);
@@ -57,150 +60,142 @@ html[data-theme='dark'] .figure {
   box-shadow: 0 1px 3px rgb(0 0 0 / 30%);
 }
 
-/* Header: title on the left, switch on the right; stacks when narrow. */
-
-.header {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.75rem 1rem;
-  padding: 0.75rem 1rem;
-  border-bottom: 1px solid var(--ba-divider);
-  background: var(--ba-header-bg);
-}
-
 .title {
-  flex: 1 1 14rem;
-  min-width: 0;
   margin: 0;
+  padding: 0.9rem 1rem 0;
   color: var(--ba-title);
-  font-size: 0.95rem;
+  font-size: 1rem;
   font-weight: 600;
   line-height: 1.35;
   overflow-wrap: break-word;
 }
 
-.toggle {
-  display: inline-flex;
-  flex: 0 0 auto;
-  gap: 0.25rem;
-  margin-left: auto;
-  padding: 0.25rem;
-  border: 1px solid var(--ba-divider);
-  border-radius: 999px;
-  background: var(--ba-track-bg);
+.stage {
+  padding: 0.75rem 1rem 0;
 }
 
-.button {
+/* Tabs: folder tabs standing on the picture's top edge. They start past
+   the picture's rounded corner, so the selected tab meets a straight edge. */
+
+.tabs {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: flex-end;
+  gap: 0.375rem;
+  padding: 0 1.25rem;
+}
+
+.tab {
   display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0.45rem;
-  min-height: 36px;
+  align-items: baseline;
+  gap: 0.4rem;
   margin: 0;
-  padding: 0.3rem 0.85rem;
-  border: 1px solid transparent;
-  border-radius: 999px;
-  background: transparent;
-  color: var(--ba-muted);
+  padding: 0.5rem 0.9rem 0.45rem;
+  border: 1px solid var(--ba-tab-edge);
+  border-bottom: 0;
+  border-radius: 0.55rem 0.55rem 0 0;
+  background: var(--ba-tab-bg);
+  color: var(--ba-tab-ink);
   font: inherit;
-  font-size: 0.8rem;
-  font-weight: 600;
   line-height: 1.2;
   white-space: nowrap;
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
   transition:
-    background-color 180ms ease-out,
-    border-color 180ms ease-out,
-    color 180ms ease-out;
+    background-color 150ms ease-out,
+    color 150ms ease-out;
 }
 
-.button:hover {
-  background: var(--ba-hover-bg);
+.version {
+  font-size: 0.95rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.role {
+  font-size: 0.85rem;
+  font-weight: 500;
+}
+
+.tab:hover {
+  background: var(--ba-tab-hover-bg);
   color: var(--ba-title);
 }
 
-.button:focus-visible {
+.tab:focus-visible {
   outline: 2px solid var(--ba-focus);
   outline-offset: 2px;
 }
 
-/* Hollow dot when off, filled dot when on: the state does not rest on
-   colour alone. */
-.dot {
-  flex: none;
-  width: 0.5rem;
-  height: 0.5rem;
-  border-radius: 50%;
-  box-shadow: inset 0 0 0 1.5px currentColor;
-  opacity: 0.7;
-}
-
-.button[aria-pressed='true'] {
+/* The selected tab reaches over the picture's top edge and takes its
+   colours, so tab and picture read as one object. */
+.tab[aria-selected='true'] {
+  margin-bottom: calc(-1 * var(--ba-join));
+  padding-bottom: calc(0.45rem + var(--ba-join));
+  border-color: var(--ba-picture-edge);
+  background: var(--ba-picture-bg);
+  color: var(--ba-picture-ink);
   cursor: default;
 }
 
-.button[aria-pressed='true'] .dot {
-  box-shadow: none;
-  opacity: 1;
+/* A top edge in the version's colour marks the selected tab; in dark mode
+   the fills alone are too close. */
+.tab.before[aria-selected='true'] {
+  box-shadow: inset 0 3px 0 var(--ba-before-on-picture);
 }
 
-.button.before[aria-pressed='true'] {
-  border-color: var(--ba-before-edge);
-  background: var(--ba-before-tint);
-  color: var(--ba-before-ink);
+.tab.after[aria-selected='true'] {
+  box-shadow: inset 0 3px 0 var(--ba-after-on-picture);
 }
 
-.button.before[aria-pressed='true'] .dot {
-  background: var(--ba-before-accent);
+.tab.before[aria-selected='true'] .version {
+  color: var(--ba-before-on-picture);
 }
 
-.button.after[aria-pressed='true'] {
-  border-color: var(--ba-after-edge);
-  background: var(--ba-after-tint);
-  color: var(--ba-after-ink);
+.tab.after[aria-selected='true'] .version {
+  color: var(--ba-after-on-picture);
 }
 
-.button.after[aria-pressed='true'] .dot {
-  background: var(--ba-after-accent);
-}
+/* Pictures: both share one grid cell, so the stage keeps the taller one's
+   height and never changes when the reader switches. They align to the top,
+   so the picture's top edge always meets the tabs. */
 
-/* Stage: both panels share one grid cell, so its height is the taller
-   panel's and never changes when the reader switches. */
-
-.stage {
+.panels {
+  position: relative;
+  z-index: 0;
   display: grid;
-  padding: 1rem 1rem 0;
 }
 
 .panel {
   grid-area: 1 / 1;
-  align-self: center;
+  align-self: start;
   min-width: 0;
   opacity: 0;
-  transform: translateY(4px);
   visibility: hidden;
   pointer-events: none;
   transition:
     opacity var(--ba-duration) ease-out,
-    transform var(--ba-duration) ease-out,
     visibility 0s linear var(--ba-duration);
 }
 
 .panel.active {
   opacity: 1;
-  transform: translateY(0);
   visibility: visible;
   pointer-events: auto;
   transition:
     opacity var(--ba-duration) ease-out,
-    transform var(--ba-duration) ease-out,
     visibility 0s linear 0s;
 }
 
+.panel:focus-visible {
+  outline: 2px solid var(--ba-focus);
+  outline-offset: 3px;
+  border-radius: 0.9rem;
+}
+
 /* MDX wraps a Markdown image in a paragraph; keep the image flush. */
-.stage p {
+.panels p {
   margin: 0;
 }
 
@@ -212,7 +207,7 @@ html[data-theme='dark'] .figure {
   margin-bottom: 0;
 }
 
-.stage img {
+.panels img {
   display: block;
   width: 100%;
   max-width: 100%;
@@ -220,14 +215,19 @@ html[data-theme='dark'] .figure {
   margin: 0;
 }
 
-/* Caption */
+/* Caption, then the button to the other version. */
 
 .caption {
   display: grid;
+  gap: 0.75rem;
   padding: 0.85rem 1rem 1rem;
   color: var(--ba-caption);
   font-size: 0.85rem;
   line-height: 1.55;
+}
+
+.captionStack {
+  display: grid;
 }
 
 .captionRow {
@@ -238,7 +238,7 @@ html[data-theme='dark'] .figure {
   min-width: 0;
 }
 
-.captionSizer {
+.sizer {
   visibility: hidden;
 }
 
@@ -263,14 +263,13 @@ html[data-theme='dark'] .figure {
 
 .pill {
   flex: none;
-  padding: 0.05rem 0.5rem;
+  padding: 0.05rem 0.45rem;
   border: 1px solid transparent;
   border-radius: 999px;
-  font-family: var(--ifm-font-family-monospace);
-  font-size: 0.72rem;
+  font-size: 0.75rem;
   font-weight: 700;
-  line-height: 1.5;
-  letter-spacing: 0.02em;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.45;
 }
 
 .pill.before {
@@ -285,27 +284,102 @@ html[data-theme='dark'] .figure {
   color: var(--ba-after-ink);
 }
 
-/* Phone width: the switch takes the full row with two equal targets. */
+.hintRow {
+  display: flex;
+  justify-content: flex-end;
+}
+
+/* The button takes the colours of the version it leads to. */
+.hint {
+  display: inline-grid;
+  align-items: center;
+  justify-items: center;
+  min-height: 2.25rem;
+  margin: 0;
+  padding: 0.35rem 0.95rem;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  font: inherit;
+  font-size: 0.85rem;
+  font-weight: 600;
+  line-height: 1.2;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: border-color 150ms ease-out;
+}
+
+.hint.after {
+  border-color: var(--ba-after-edge);
+  background: var(--ba-after-tint);
+  color: var(--ba-after-ink);
+}
+
+.hint.before {
+  border-color: var(--ba-before-edge);
+  background: var(--ba-before-tint);
+  color: var(--ba-before-ink);
+}
+
+.hint:hover {
+  border-color: currentColor;
+}
+
+.hint:focus-visible {
+  outline: 2px solid var(--ba-focus);
+  outline-offset: 2px;
+}
+
+.hintLabel {
+  display: inline-flex;
+  grid-area: 1 / 1;
+  align-items: center;
+  gap: 0.4rem;
+  white-space: nowrap;
+}
+
+.arrow {
+  flex: none;
+  width: 1rem;
+  height: 1rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transition: transform 150ms ease-out;
+}
+
+.hint.after:hover .arrow {
+  transform: translateX(2px);
+}
+
+.hint.before:hover .arrow {
+  transform: translateX(-2px);
+}
+
+/* Phone width: tighter padding; the tabs still fit side by side. */
 
 @media (max-width: 480px) {
-  .header {
-    padding: 0.65rem 0.75rem;
-  }
-
-  .toggle {
-    flex: 1 1 100%;
-  }
-
-  .button {
-    flex: 1 1 0;
-    min-width: 0;
-    padding: 0.3rem 0.5rem;
-    white-space: normal;
-    text-align: center;
+  .title {
+    padding: 0.75rem 0.75rem 0;
+    font-size: 0.95rem;
   }
 
   .stage {
-    padding: 0.75rem 0.75rem 0;
+    padding: 0.65rem 0.75rem 0;
+  }
+
+  .tabs {
+    gap: 0.25rem;
+    padding: 0 0.75rem;
+  }
+
+  .tab {
+    padding: 0.45rem 0.7rem 0.4rem;
+  }
+
+  .tab[aria-selected='true'] {
+    padding-bottom: calc(0.4rem + var(--ba-join));
   }
 
   .caption {
@@ -316,33 +390,39 @@ html[data-theme='dark'] .figure {
 @media (prefers-reduced-motion: reduce) {
   .panel,
   .panel.active,
-  .button {
+  .tab,
+  .hint,
+  .arrow {
     transition: none !important;
-  }
-
-  .panel,
-  .panel.active {
-    transform: none !important;
   }
 
   .captionEnter {
     animation: none !important;
   }
+
+  .hint:hover .arrow {
+    transform: none !important;
+  }
 }
 
 @media (forced-colors: active) {
-  .button[aria-pressed='true'] {
+  .tab.before[aria-selected='true'],
+  .tab.after[aria-selected='true'] {
     border-color: Highlight;
     background: Highlight;
     color: HighlightText;
+    box-shadow: none;
     forced-color-adjust: none;
   }
 
-  .button[aria-pressed='true'] .dot {
-    background: HighlightText;
+  .tab.before[aria-selected='true'] .version,
+  .tab.after[aria-selected='true'] .version {
+    color: HighlightText;
   }
 
-  .button:focus-visible {
+  .tab:focus-visible,
+  .hint:focus-visible,
+  .panel:focus-visible {
     outline-color: CanvasText;
   }
 }
