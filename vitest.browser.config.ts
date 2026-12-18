@@ -27,6 +27,12 @@ export default defineConfig({
         'packages/metadata/src'
       ),
       '@cornerstonejs/utils': path.resolve(__dirname, 'packages/utils/src'),
+      // The PolySeg worker imports this package, and CI runs this suite
+      // without building the packages, as karma.conf.js does.
+      '@cornerstonejs/polyseg-wasm': path.resolve(
+        __dirname,
+        'packages/polyseg-wasm/src'
+      ),
     },
   },
   test: {
