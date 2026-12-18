@@ -33,15 +33,25 @@ import filterAnnotationsForDisplay from '../../src/utilities/planar/filterAnnota
 
 /**
  * Which annotations `filterAnnotationsForDisplay` keeps, for a mixed set on
- * each viewport family that shares it. The expected names are what the
- * filter kept before lane FX11 read the facts of the view once per filter
- * (`getReferenceViewableCheck`) instead of once per annotation: the change
- * must not change which annotations are drawn. An annotation that only a
- * frame of reference, a plane or points place (`no-image-within`,
- * `no-image-beyond`, `points-only`, and `volume-no-image` of a volume that
- * the viewport does not show) is viewable on the slice that holds its
- * points, and with navigation on every slice, whether the images are drawn
- * as they are or cut from their volume.
+ * each viewport family that shares it.
+ *
+ * A planar viewport keeps one set for each slice, whether it draws the
+ * images as they are or cuts the slice from their volume: the slice reaches
+ * half the distance to the next image on each side, and an annotation that
+ * points place shows when it lies there (a shape with a plane parallel to
+ * the slice). So it keeps an annotation of another stack, or of no image,
+ * that lies within half a slice (`image-of-another-stack`,
+ * `no-image-within`, `points-only`, `instance-without-frame`), and never one
+ * of another frame of reference (`contour-3-other-frame`,
+ * `other-frame-no-image`) or with a focal point of NaN (`not-a-number-3`).
+ * Before, the images kept only what named the image on display or lay on
+ * its plane, and the volume kept those five more for the same slice. A range
+ * of slices and an annotation on the canvas keep their rule.
+ *
+ * With `withNavigation` or `asVolume` the options ask what the viewport could
+ * show after a move or a turn, which `isReferenceViewable` answers the same
+ * way for both: before, the volume did not read them. Video, whole slide
+ * and ECG viewports keep their rules.
  */
 const FRAME = 'equivalence-frame';
 const AXIAL = [1, 0, 0, 0, 1, 0];
@@ -54,10 +64,12 @@ const EXPECTED = {
   'regular@3:none': [
     'canvas',
     'contour-3',
-    'contour-3-other-frame',
     'contour-3-reversed-normal',
+    'image-of-another-stack', // Its points lie on the slice.
+    'no-image-within', // 0.3 mm from the image, within half a slice.
     'other-display-set-3',
     'plane-restriction-3',
+    'points-only', // 0.3 mm from the image, within half a slice.
     'range-1-to-3',
     'slice-index-3',
     'slice-index-3-no-display-set',
@@ -183,6 +195,44 @@ const EXPECTED = {
     'uri-3',
     'volume-no-image',
   ],
+  'regular@7:none': ['canvas', 'contour-7'],
+  'regular@7:withNavigation': [
+    'canvas',
+    'contour-0',
+    'contour-1',
+    'contour-2',
+    'contour-3',
+    'contour-3-reversed-normal',
+    'contour-4',
+    'contour-5',
+    'contour-6',
+    'contour-7',
+    'no-image-beyond',
+    'no-image-within',
+    'other-display-set-1',
+    'other-display-set-3',
+    'plane-restriction-3',
+    'points-only',
+    'range-1-to-3',
+    'range-4-to-5',
+    'slice-index-3',
+    'slice-index-3-no-display-set',
+    'uri-3',
+    'volume-image-5',
+    'volume-no-image',
+  ],
+  'regular@7:asVolume': [
+    'canvas',
+    'contour-7',
+    'no-image-beyond',
+    'no-image-within',
+    'plane-restriction-3',
+    'points-only',
+    'slice-index-3',
+    'slice-index-3-no-display-set',
+    'uri-3',
+    'volume-no-image',
+  ],
   'irregular@2:none': ['canvas', 'contour-2', 'range-1-to-3'],
   'irregular@2:withNavigation': [
     'canvas',
@@ -224,10 +274,12 @@ const EXPECTED = {
   'irregular@3:none': [
     'canvas',
     'contour-3',
-    'contour-3-other-frame',
     'contour-3-reversed-normal',
+    'image-of-another-stack',
+    'no-image-within',
     'other-display-set-3',
     'plane-restriction-3',
+    'points-only',
     'range-1-to-3',
     'slice-index-3',
     'slice-index-3-no-display-set',
@@ -347,10 +399,13 @@ const EXPECTED = {
   'multiframe@3:none': [
     'canvas',
     'contour-3',
-    'contour-3-other-frame',
     'contour-3-reversed-normal',
+    'image-of-another-stack',
+    'instance-without-frame', // It names the instance; its points, the frame.
+    'no-image-within',
     'other-display-set-3',
     'plane-restriction-3',
+    'points-only',
     'range-1-to-3',
     'slice-index-3',
     'slice-index-3-no-display-set',
@@ -442,77 +497,6 @@ const EXPECTED = {
     'uri-3',
     'volume-no-image',
   ],
-  'volume@3:none': ['canvas', 'contour-4', 'range-4-to-5'],
-  'volume@3:withNavigation': [
-    'canvas',
-    'contour-4',
-    'range-1-to-3',
-    'range-4-to-5',
-  ],
-  'volume@3:asVolume': ['canvas', 'contour-4', 'range-4-to-5'],
-  'volume@4:none': [
-    'canvas',
-    'contour-3',
-    'contour-3-other-frame',
-    'contour-3-reversed-normal',
-    'image-of-another-stack',
-    'no-image-within',
-    'not-a-number-3',
-    'other-display-set-3',
-    'other-frame-no-image',
-    'plane-restriction-3',
-    'points-only', // 6.0 uses the same slice-depth tolerance for every point.
-    'range-1-to-3',
-    'slice-index-3',
-    'slice-index-3-no-display-set',
-    'uri-3',
-    'volume-no-image',
-  ],
-  'volume@4:withNavigation': [
-    'canvas',
-    'contour-3',
-    'contour-3-other-frame',
-    'contour-3-reversed-normal',
-    'image-of-another-stack',
-    'no-image-within',
-    'not-a-number-3',
-    'other-display-set-3',
-    'other-frame-no-image',
-    'plane-restriction-3',
-    'points-only', // 6.0 uses the same slice-depth tolerance for every point.
-    'range-1-to-3',
-    'range-4-to-5',
-    'slice-index-3',
-    'slice-index-3-no-display-set',
-    'uri-3',
-    'volume-no-image',
-  ],
-  'volume@4:asVolume': [
-    'canvas',
-    'contour-3',
-    'contour-3-other-frame',
-    'contour-3-reversed-normal',
-    'image-of-another-stack',
-    'no-image-within',
-    'not-a-number-3',
-    'other-display-set-3',
-    'other-frame-no-image',
-    'plane-restriction-3',
-    'points-only', // 6.0 uses the same slice-depth tolerance for every point.
-    'range-1-to-3',
-    'slice-index-3',
-    'slice-index-3-no-display-set',
-    'uri-3',
-    'volume-no-image',
-  ],
-  'volume@0:none': ['canvas', 'contour-7'],
-  'volume@0:withNavigation': [
-    'canvas',
-    'contour-7',
-    'range-1-to-3',
-    'range-4-to-5',
-  ],
-  'volume@0:asVolume': ['canvas', 'contour-7'],
   'video@1': ['frame-1', 'whole-video'],
   'video@5': ['frame-5', 'frames-3-to-9', 'whole-video'],
   'video@12': ['whole-video'],
@@ -520,6 +504,21 @@ const EXPECTED = {
   'ecg:all-leads': ['lead-0', 'lead-2', 'record'],
   'ecg:without-lead-0': ['lead-2', 'record'],
 };
+
+/**
+ * The same images in volume mode keep, on each slice, the set of the image
+ * that the slice shows. The view of the volume looks along -z, so its slice
+ * index k shows the image at z = 7 - k. Before, the volume also kept
+ * `contour-3-other-frame`, `other-frame-no-image` and `not-a-number-3` on the
+ * slice of the image at z = 3, which no slice keeps now, and with
+ * `withNavigation` or `asVolume` it kept what it kept without them.
+ */
+for (const sliceIndex of [3, 4, 0, 7]) {
+  for (const label of ['none', 'withNavigation', 'asVolume']) {
+    EXPECTED[`volume@${sliceIndex}:${label}`] =
+      EXPECTED[`regular@${7 - sliceIndex}:${label}`];
+  }
+}
 
 /** Gives an element its size, as the browser would after layout. */
 function setSize(element, width, height) {
@@ -673,7 +672,7 @@ const OPTIONS = {
   asVolume: { asVolume: true },
 };
 
-describe('filterAnnotationsForDisplay keeps the annotations that it kept before lane FX11', () => {
+describe('filterAnnotationsForDisplay keeps one set for each slice, whatever draws it', () => {
   let renderingEngine;
 
   beforeAll(() => {
@@ -939,8 +938,8 @@ describe('filterAnnotationsForDisplay keeps the annotations that it kept before 
 
   /**
    * Shows each slice of the probes and records the kept names for each set
-   * of options. The set is made again for each probe, as the volume path
-   * writes a normal into annotations that have none.
+   * of options. The set is made again for each probe, so that no filter
+   * sees what an earlier one did to an annotation.
    */
   async function probe(scenario, viewport, slices, makeSet) {
     for (const sliceIndex of slices) {
@@ -979,7 +978,7 @@ describe('filterAnnotationsForDisplay keeps the annotations that it kept before 
   it('on a stack of parallel images, one per millimetre', async () => {
     const { viewport, imageIds } = await mountStack('regular', REGULAR);
 
-    await probe('regular', viewport, [3, 4, 0], () =>
+    await probe('regular', viewport, [3, 4, 0, 7], () =>
       mixedSet(viewport, imageIds, REGULAR, 'regular')
     );
   });
@@ -1023,7 +1022,7 @@ describe('filterAnnotationsForDisplay keeps the annotations that it kept before 
     });
     await viewport.ensureVolume();
 
-    await probe('volume', viewport, [3, 4, 0], () =>
+    await probe('volume', viewport, [3, 4, 0, 7], () =>
       mixedSet(viewport, imageIds, REGULAR, 'regular')
     );
   });

@@ -90,10 +90,12 @@ an off-slice drawing onto the current slice. All configured source rules
 must match **one** layer in a fusion pane.
 
 To compare CT measurements on a PET pane, remove the display set rule
-on that pane and retain the phase check. If a measurement identifies its
-plane in world coordinates, the receiving pane checks that plane against
-its current slice. The two grids may have different spacing or slice
-order. An image-only reference still has to match its image.
+on that pane and retain the phase check. The receiving pane then shows a
+measurement on each of its slices that the points of the measurement
+reach, whatever the spacing or slice order of the two grids (see
+[An annotation shows on the slices where it lies](./2-rendering-changes.md#an-annotation-shows-on-the-slices-where-it-lies)).
+An annotation that no point places, as a key image without a point, still
+has to match its image.
 Try [What appears where on PET/CT](pathname:///live-examples/petCtFusionScope.html).
 
 ```ts

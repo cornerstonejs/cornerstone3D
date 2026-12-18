@@ -1,35 +1,48 @@
 import { imagePlaneNormal } from '@cornerstonejs/core/utilities/getImageDataMetadata';
+import {
+  readSliceBand,
+  type SliceBand,
+} from '@cornerstonejs/core/utilities/sliceBand';
 import { annotationEntry } from '../../stateManagement/records';
 import { filterFindings } from '../../display/evaluation';
-import type { Types, PlanarViewport } from '@cornerstonejs/core';
-import {
-  Enums,
-  utilities as csUtils,
-  displaySetRegistry,
-  metaData,
-} from '@cornerstonejs/core';
+import type { Types } from '@cornerstonejs/core';
+import { Enums, displaySetRegistry, metaData } from '@cornerstonejs/core';
 
-import { onSlice } from './filterAnnotationsWithinSlice';
-import getViewportICamera from '../getViewportICamera';
+import {
+  isAnnotationOnSlice,
+  isPlacedByPoints,
+} from './filterAnnotationsWithinSlice';
 import type { Annotation, Annotations } from '../../types';
-import { getViewportDrawing } from '../../internal/viewportDrawing';
 
 /**
  * Given the viewport and the annotations, it filters the annotations array and only
  * return those annotation that should be displayed on the viewport.
- * A viewport that checks references by `isReferenceViewable` also gets the
- * handle points of each annotation in the `points` option. The filter asks
- * one check of the viewport (`getReferenceViewableCheck`) for all the
- * annotations, so that the facts of the drawn view are read once for a
- * filter and not once for each annotation.
  *
- * An annotation with a range of slices (a `multiSliceReference` in its
- * metadata, which `AnnotationMultiSlice` sets) shows on the slices of the
- * range and not on the others, in volume mode as in stack mode: the viewport
- * decides it by its reference. A range of images shows on the slices that
- * show those images. A range of slices of a volume in another plane counts in
- * the slices of that plane of that volume: it shows on those slices of a
- * viewport that shows the volume in that plane, and not in another plane.
+ * The scope of the viewport decides first which annotations belong to it
+ * (`filterFindings`: its scope rules, the eyes and the frame of reference);
+ * then their place decides which of those are on the slice on display. A
+ * planar viewport decides it by one geometric test, the same whether it
+ * draws the images or cuts the slice from their volume
+ * (`isAnnotationOnSlice`, as in 3D Slicer): the slice reaches half the
+ * distance to the next slice on each side, a Probe or another annotation of
+ * one point shows in any orientation when its point lies there, and a shape
+ * with a plane shows on each slice that the depths of its points reach,
+ * when its plane is parallel to the slice. Its reference decides for the
+ * others: an annotation on the canvas shows; one with a range of slices (a
+ * `multiSliceReference`, which `AnnotationMultiSlice` sets) shows on the
+ * slices of its range; one that no point places shows by what its reference
+ * names. On a slice that its place cannot tell from other images of the
+ * viewport (images without a position, the frames of a cine at one
+ * position), an annotation that names an image shows on that image only.
+ *
+ * With `withNavigation`, `withOrientation` or `asVolume` the options ask
+ * whether the viewport could show an annotation after it moves or turns,
+ * which the reference check of the viewport answers, with the handle points
+ * of each annotation in the `points` option. So does a viewport that has no
+ * slice, as a video, a whole slide image, an ECG or a 3D viewport. The
+ * filter asks one check of the viewport (`getReferenceViewableCheck`) for
+ * all the annotations, so that the facts of the drawn view are read once for
+ * a filter and not once for each annotation.
  * @param annotations - Annotations
  * @returns A filtered version of the annotations.
  */
@@ -38,72 +51,93 @@ export default function filterAnnotationsForDisplay(
   annotations: Annotations,
   filterOptions: Types.ReferenceCompatibleOptions = {}
 ): Annotations {
-  // On an MPR pane most imported contours are on another slice or
-  // plane. Reject those with the same geometric test before resolving
-  // their segment, scope and presentation. Range and stack references
-  // still use the collection and source checks before the viewport check.
-  if (
-    annotations.length &&
-    getViewportDrawing(viewport) === 'volume' &&
-    annotations.every(
-      (item) => item.metadata && item.data && !hasSliceRange(item)
-    )
-  ) {
-    return filterFindings(viewport, volumeSlice(viewport, annotations));
-  }
-  return filterByPosition(
-    viewport,
-    filterFindings(viewport, annotations),
-    filterOptions
-  );
+  if (!annotations.length) return [];
+  const band = readSliceBandFor(viewport, filterOptions);
+
+  // The two tests are independent of each other. On an MPR pane most
+  // imported contours lie on another slice, and the geometric test rejects
+  // them more cheaply than their segment, scope and eyes resolve.
+  return band
+    ? filterFindings(
+        viewport,
+        filterByPlace(viewport, annotations, filterOptions, band)
+      )
+    : filterByPlace(
+        viewport,
+        filterFindings(viewport, annotations),
+        filterOptions,
+        band
+      );
 }
 
-function volumeSlice(viewport: Types.IViewport, annotations: Annotations) {
-  const camera = getViewportICamera(viewport) as Types.ICamera;
-  const { spacingInNormalDirection } =
-    csUtils.getTargetVolumeAndSpacingInNormalDir(
-      viewport as PlanarViewport,
-      camera
-    );
-  return onSlice(annotations, camera, spacingInNormalDirection);
-}
-
-/** Apply slice, range and plane checks. */
+/**
+ * Filters annotations by their place: on the slice on display of a planar
+ * viewport by the geometric test, and by the reference check of the viewport
+ * otherwise, as `filterAnnotationsForDisplay` describes.
+ */
 export function filterByPosition(
   viewport: Types.IViewport,
   annotations: Annotations,
   filterOptions: Types.ReferenceCompatibleOptions = {}
 ): Annotations {
-  if (!annotations.length) return [];
-  // Volume-backed viewports project annotations GEOMETRICALLY: an annotation
-  // drawn on any viewport sharing the volume / frame of reference renders onto
-  // this slice when it lies within it (parallel plane + world-space proximity).
-  // This covers PLANAR viewports in volume mode (MPR), which MUST use this
-  // geometric path rather than the index-based isReferenceViewable below: a
-  // measurement drawn in vtkImage/stack mode carries a STACK sliceIndex that
-  // never matches the MPR volume's currentImageIdIndex, so the index check rejects it -- but the
-  // world-space slice proximity still holds, so the geometric path renders it
-  // across to MPR exactly as legacy did. (ohifohifnextapi-23b)
-  if (getViewportDrawing(viewport) === 'volume') {
-    const annotationsWithinSlice = new Set(
-      volumeSlice(
-        viewport,
-        annotations.filter((annotation) => !hasSliceRange(annotation))
-      )
-    );
-    const isRangeViewable = createAnnotationViewableCheck(viewport);
+  return filterByPlace(
+    viewport,
+    annotations,
+    filterOptions,
+    readSliceBandFor(viewport, filterOptions)
+  );
+}
 
-    return annotations.filter((annotation) =>
-      hasSliceRange(annotation)
-        ? isRangeViewable(annotation, filterOptions)
-        : annotationsWithinSlice.has(annotation)
-    );
-  }
+function filterByPlace(
+  viewport: Types.IViewport,
+  annotations: Annotations,
+  filterOptions: Types.ReferenceCompatibleOptions,
+  band: SliceBand | undefined
+): Annotations {
+  if (!annotations.length) return [];
   const isViewable = createAnnotationViewableCheck(viewport);
 
-  return annotations.filter((annotation) =>
-    isViewable(annotation, filterOptions)
-  );
+  if (!band) {
+    return annotations.filter((annotation) =>
+      isViewable(annotation, filterOptions)
+    );
+  }
+
+  let imageIds: string[] | undefined;
+
+  return annotations.filter((annotation) => {
+    if (annotation.data?.isCanvasAnnotation) {
+      return true;
+    }
+
+    if (
+      hasSliceRange(annotation) ||
+      !isPlacedByPoints(annotation) ||
+      (band.byImage && namesImage(annotation))
+    ) {
+      return isViewable(annotation, filterOptions);
+    }
+
+    imageIds ??=
+      (viewport as { getImageIds?: () => string[] }).getImageIds?.() ?? [];
+
+    return isAnnotationOnSlice(annotation, band, imageIds);
+  });
+}
+
+/**
+ * The slice band of the slice on display, when the options ask about that
+ * slice and the viewport has one (a planar viewport that shows a slice).
+ */
+function readSliceBandFor(
+  viewport: Types.IViewport,
+  filterOptions: Types.ReferenceCompatibleOptions
+): SliceBand | undefined {
+  const { withNavigation, withOrientation, asVolume } = filterOptions;
+
+  return withNavigation || withOrientation || asVolume
+    ? undefined
+    : readSliceBand(viewport);
 }
 
 /**
@@ -112,6 +146,13 @@ export function filterByPosition(
  */
 function hasSliceRange(annotation: Annotation): boolean {
   return Boolean(annotation.metadata?.multiSliceReference);
+}
+
+/** Whether an annotation names an image, by its id or its URI. */
+function namesImage(annotation: Annotation): boolean {
+  const { referencedImageId, referencedImageURI } = annotation.metadata ?? {};
+
+  return Boolean(referencedImageId || referencedImageURI);
 }
 
 /**

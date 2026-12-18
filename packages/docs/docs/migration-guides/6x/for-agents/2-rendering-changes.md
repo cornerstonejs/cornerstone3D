@@ -1984,7 +1984,10 @@ remove();
   shows when the point lies within half a slice of the slice on display:
   half the distance to the next image in the plane of the images (see "The
   half slice of a stack is half the distance to the next image" below), half
-  the spacing of the volume along the view in another plane.
+  the scroll step of the volume along the view in another plane, without the
+  upper edge along the normal. A reference that only its point places takes
+  the same half slice without the option (see
+  [An annotation shows on the slices where it lies](#an-annotation-shows-on-the-slices-where-it-lies)).
 - **`isReferenceViewable` honours `asVolume`,** which asks whether a volume
   of the data could show the reference, in any plane and at any slice, also
   when the images form no regular grid. A reference that names no image is
@@ -2128,9 +2131,9 @@ true })` is true for a reference that names an image of the viewport
   point.** A reference that names no image, no slice index, no range and no
   plane restriction, as a 3D point annotation or
   `{ FrameOfReferenceUID, viewPlaneNormal, cameraFocalPoint }`, is viewable
-  on the slice that holds its focal point, with `asNearbyProjection` within
-  half a slice of it (the next bullet), and with navigation on every slice of
-  its plane. One without a focal point is placed by the points of its
+  on the slice that holds its focal point, which reaches half a slice to
+  each side (the next bullet), with or without `asNearbyProjection`, and with
+  navigation on every slice of its plane. One without a focal point is placed by the points of its
   annotation (the option `points`), each of which must lie there; one with
   neither, as `{ FrameOfReferenceUID }` or `{ displaySetId }`, is viewable on
   every slice. `setViewReference` goes to the image nearest to the point, as
@@ -2148,8 +2151,8 @@ true })` is true for a reference that names an image of the viewport
   // Before, where the viewport drew the images: false on every slice, also
   // with withNavigation, as the legacy stack viewport of 5.18.3. Where it
   // drew the volume: true on every slice of the plane.
-  // After: true on the slice of the point, and with withNavigation on every
-  // slice of the plane.
+  // After: true on the slice that holds the point, within half a slice, and
+  // with withNavigation on every slice of the plane.
   viewport.setViewReference(pointReference);
   // Before, where the viewport drew the images: no move. After: to the image
   // nearest to the point.
@@ -2165,7 +2168,8 @@ true })` is true for a reference that names an image of the viewport
   distance to that neighbour (on each side its own neighbour, so a stack of
   uneven spacing has an uneven half slice); beyond the first or the last
   image, half the distance to its one neighbour. A volume view has the same
-  half slice, half its slice spacing. The legacy 5.x stack viewport used
+  half slice, half its scroll step. A point halfway between two images
+  belongs to the one further along the view plane normal. The legacy 5.x stack viewport used
   half the z spacing of the image data. With its 0.001 mm spacing it
   only accepted a point within 0.0005 mm of the
   image: a 3D point annotation 0.2 mm from the image did not show.
@@ -2177,7 +2181,8 @@ true })` is true for a reference that names an image of the viewport
     { asNearbyProjection: true }
   );
   // Before: false (within 0.0005 mm only)
-  // After: true (within 0.5 mm, half the distance to the next image)
+  // After: true (within 0.5 mm, half the distance to the next image), also
+  // without the option
   ```
 
   The neighbours are the images before and after the image on display in
@@ -2191,11 +2196,15 @@ true })` is true for a reference that names an image of the viewport
   stack (`getImageData().spacing[2]`) stays 0.001 mm; other code reads it.
 
   What changes with it: `isReferenceViewable` and
-  `getReferenceViewableCheck()` with `asNearbyProjection`, and
-  `filterAnnotationsForDisplay(viewport, annotations, { asNearbyProjection:
-true })`, in the plane of the images whether the viewport draws them or cuts
-  them from their volume. In another plane the half slice is half the
-  spacing of the volume along the view.
+  `getReferenceViewableCheck()` with `asNearbyProjection`, and for a
+  reference that only its point places without it, and the annotations that
+  `filterAnnotationsForDisplay(viewport, annotations)` keeps (see
+  [An annotation shows on the slices where it lies](#an-annotation-shows-on-the-slices-where-it-lies)),
+  in the plane of the images whether the viewport draws them or cuts them
+  from their volume. In another plane the half slice is half the scroll step
+  of the volume along the view, `rendering.sliceStepMeasure`: on an oblique
+  view it is longer than the spacing of the volume along the normal, which
+  6.0 betas took, so the slices of the view leave no point out.
 
 - **A stack takes a slice index only of its own display set.** Where the
   viewport draws its images,
@@ -2401,6 +2410,75 @@ true })`, in the plane of the images whether the viewport draws them or cuts
   of `getImageData()`, the plain object above. The 5.x next planar viewport
   gave undefined for both, so the ONNX segmentation controller of
   `@cornerstonejs/ai` threw on a CPU viewport.
+
+### An annotation shows on the slices where it lies
+
+A planar viewport decides which annotations show on the slice on display in
+two steps, the same whether it draws the images of a display set or cuts
+the slice from their volume, on the GPU and on the CPU, as 3D Slicer does:
+
+1. **Scope:** the scope rules of the viewport, the eyes and the frame of
+   reference decide which annotations belong to it (see
+   [Choose what travels between panes](./6-display-layer.md#choose-what-travels-between-panes)).
+2. **Place:** one geometric test decides which of those lie on the slice.
+
+The slice reaches half the distance to the next slice on each side: in the
+plane of the images, half the distance to the neighbouring image on that
+side; in another plane, half the scroll step of the volume along the view.
+The slab thickness does not count. A point at the signed distance `d` from
+the plane of the slice, along the view plane normal, lies on the slice when
+`-h <= d < h`, so a point halfway between two slices lies on one of them:
+the one further along the normal.
+
+- **One point, as a Probe:** the annotation shows in any orientation when
+  its point lies on the slice, so a Probe shows on the axial, the sagittal
+  and the coronal slice through its point. This is decided from the data:
+  every annotation whose handles are one point, which the Probe, drag
+  probe, key image, label and ETDRS grid tools make, and a contour while it
+  has its first point only.
+- **A shape with a plane:** the `viewPlaneNormal` that it stores, else the
+  normal of its `planeRestriction`, else the normal of the image that it
+  names. The plane must be parallel to the slice (the cosine of the angle at
+  least 0.999), and the depths of all its points (its handles, else the
+  polyline of its contour) must reach the slice: a contour that tilts across
+  several slices shows on each of them.
+- **Points without a plane**, as a 3D annotation of several points: every
+  point lies on the slice.
+- **Never:** an annotation of another frame of reference, or with a point,
+  a normal or a focal point that is not a finite number.
+- **By its reference, as before:** an annotation on the canvas (always), one
+  with a range of slices (`multiSliceReference`, on the slices of its range),
+  and one that no point places, as a key image without a point (where the
+  viewport shows what it names). On a slice that its place cannot tell from
+  the other images of the viewport, an annotation that names an image shows
+  on that image only: images without a position of their own (an
+  ultrasound, a photograph, whose loader fills in default values), and the
+  frames of a cine at one position.
+
+`utilities.planar.filterAnnotationsForDisplay(viewport, annotations)` applies
+both steps, and `context.forViewport(viewport).inspect(target).position` reports
+the second (`'onSlice'`, `'otherSlice'`, `'otherPlane'`). With
+`withNavigation`, `withOrientation` or `asVolume` in its options the filter
+asks what the viewport could show after a move or a turn, which
+`isReferenceViewable` answers, the same for both ways of drawing.
+`utilities.planar.filterAnnotationsWithinSlice(annotations, camera, spacing)`
+applies the place test to the visible annotations for slices `spacing`
+apart around the focal point of the camera, with no frame of reference to
+check; there an annotation that no point places shows when its plane is
+parallel, as before.
+
+```ts
+// Images 1 mm apart. A Probe at z = 10.3, a Length on the image at z = 10.
+filterAnnotationsForDisplay(viewport, [probe, length]);
+// On the image at z = 10: both. On the image at z = 11: neither.
+// On the sagittal slice through the Probe: the Probe only.
+```
+
+| Before                                                | The rule                                                                                                                                                                                                                                     |
+| ----------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 5.x stack viewport                                    | By the image: an annotation showed on the image that it names, and one that names no image did not show.                                                                                                                                     |
+| 5.x volume viewport, and 6.0 betas that drew a volume | One point: a parallel plane, and its first handle or polyline point within half the slice spacing plus 0.001 mm on both sides. A tilted shape showed by its first point, a Probe only in its own plane, and no frame of reference was asked. |
+| 6.0 betas that drew the images                        | By the image on display; another series by its first point within half a slice; no image only exactly on the plane. The same slice of a volume kept more.                                                                                    |
 
 ### An overlay of a streaming volume shows no copy of another slice
 
@@ -4678,8 +4756,10 @@ GetSpacingBetweenLines: Contour spacing is not consistent` for a structure
   it shows on those slices of a viewport that shows the volume in that plane,
   and in no other plane. The viewport decides such an annotation by its
   reference, as for its images, so it needs the frame of reference of the
-  viewport. An annotation without a range is still drawn on a slice cut from
-  a volume by where it lies. In 5.x the tools drew every annotation on a volume by where it
+  viewport. An annotation without a range is drawn by where it lies, also
+  where the viewport draws the images (see
+  [An annotation shows on the slices where it lies](#an-annotation-shows-on-the-slices-where-it-lies)).
+  In 5.x the tools drew every annotation on a volume by where it
   lies, on the legacy volume viewport as on a next viewport in volume mode,
   so a range did not spread it over the slices: it showed only on the slice
   where it lies.

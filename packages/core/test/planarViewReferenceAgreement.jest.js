@@ -324,8 +324,10 @@ describe('setViewReference and isReferenceViewable of a stack agree', () => {
     expect(viewport.getCurrentImageIdIndex()).toBe(3);
   });
 
+  // The point of the first reference lies 0.2 mm from the image at z = 4,
+  // within half the distance to its neighbours: on the slice of that image.
   it.each([
-    ['frame of reference, plane and point', []],
+    ['frame of reference, plane and point', [4]],
     ['frame of reference and point', [4]],
     ['point only', [4]],
     ['frame of reference only', [0, 2, 4]],

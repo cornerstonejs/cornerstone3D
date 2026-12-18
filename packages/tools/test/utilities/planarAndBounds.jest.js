@@ -28,10 +28,10 @@ const nextViewportApi = () => ({
   setViewState: jest.fn(),
 });
 
-// filterAnnotationsForDisplay's native-volume branch calls getViewportICamera
-// to bridge a resolved-view viewport into an ICamera-shaped object. That
-// bridging logic (clonePoint3 / getResolvedView) is
-// outside the scope of this filter, so we stub it directly.
+// getPointInLineOfSightWithCriteria calls getViewportICamera to bridge a
+// resolved-view viewport into an ICamera-shaped object. That bridging logic
+// (clonePoint3 / getResolvedView) is outside the scope of these helpers, so
+// we stub it directly.
 jest.mock('../../src/utilities/getViewportICamera', () => ({
   __esModule: true,
   default: jest.fn(),
@@ -148,7 +148,10 @@ describe('utilities/planar/filterAnnotationsWithinSlice', () => {
     // distance.
     const annotation = makeAnnotation({
       viewPlaneNormal: [1, 0, 0],
-      points: [[0, 0, 0]],
+      points: [
+        [0, 0, 0],
+        [0, 3, 0],
+      ],
     });
 
     const result = filterAnnotationsWithinSlice(
@@ -158,6 +161,54 @@ describe('utilities/planar/filterAnnotationsWithinSlice', () => {
     );
 
     expect(result).toEqual([]);
+  });
+
+  it('keeps an annotation of one point, as a Probe, in any orientation when its point is within the slice', () => {
+    const annotation = makeAnnotation({
+      viewPlaneNormal: [1, 0, 0],
+      points: [[0, 0, 0.5]],
+    });
+    const beyond = makeAnnotation({
+      viewPlaneNormal: [1, 0, 0],
+      points: [[0, 0, 1]],
+    });
+
+    const result = filterAnnotationsWithinSlice(
+      [annotation, beyond],
+      camera,
+      spacingInNormalDirection
+    );
+
+    expect(result).toEqual([annotation]);
+  });
+
+  it('keeps a shape on each slice that the depths of its points reach, and a point halfway between two slices on one of them', () => {
+    const tilted = makeAnnotation({
+      viewPlaneNormal: [0, 0, 1],
+      points: [
+        [0, 0, 1.5],
+        [100, 0, 4.2],
+      ],
+    });
+    const halfway = makeAnnotation({
+      viewPlaneNormal: [0, 0, 1],
+      points: [
+        [0, 0, 1],
+        [3, 0, 1],
+      ],
+    });
+    const at = (z) =>
+      filterAnnotationsWithinSlice(
+        [tilted, halfway],
+        { ...camera, focalPoint: [0, 0, z] },
+        spacingInNormalDirection
+      );
+
+    // Slices 2 mm apart reach 1 mm each way, without their upper edge.
+    expect(at(0)).toEqual([]);
+    expect(at(2)).toEqual([tilted, halfway]);
+    expect(at(4)).toEqual([tilted]);
+    expect(at(6)).toEqual([]);
   });
 
   it('excludes invisible annotations even if otherwise in-slice', () => {
@@ -275,7 +326,10 @@ describe('utilities/planar/filterAnnotationsWithinSlice', () => {
     });
     const annotation = makeAnnotation({
       referencedImageId: 'image:1',
-      points: [[0, 0, 0]],
+      points: [
+        [0, 0, 0],
+        [0, 3, 0],
+      ],
     });
 
     const result = filterAnnotationsWithinSlice(
@@ -358,23 +412,36 @@ describe('utilities/planar/filterAnnotationsForDisplay', () => {
     jest.clearAllMocks();
   });
 
-  it('native volume-mode viewport: uses getViewportICamera bridge + geometric filter', () => {
-    csUtils.getTargetVolumeAndSpacingInNormalDir.mockReturnValue({
-      spacingInNormalDirection: 2,
-    });
-    getViewportICamera.mockReturnValue(camera);
-
+  it('planar viewport: decides by the slice band of the viewport, whatever draws it', () => {
     const inSlice = makeAnnotation({
       viewPlaneNormal: [0, 0, 1],
       points: [[0, 0, 0.2]],
     });
-    // A next viewport, or a legacy adapter, in volume mode.
-    const viewport = { ...nextViewportApi(), getCurrentMode: () => 'volume' };
+    const beyond = makeAnnotation({
+      viewPlaneNormal: [0, 0, 1],
+      points: [[0, 0, 1.2]],
+    });
+    const getReferenceViewableCheck = jest.fn();
 
-    const result = filterAnnotationsForDisplay(viewport, [inSlice]);
+    for (const mode of ['stack', 'volume']) {
+      const viewport = {
+        ...nextViewportApi(),
+        getCurrentMode: () => mode,
+        getSliceBand: () => ({
+          point: camera.focalPoint,
+          normal: camera.viewPlaneNormal,
+          below: 1,
+          above: 1,
+        }),
+        getReferenceViewableCheck,
+      };
 
-    expect(result).toEqual([inSlice]);
-    expect(getViewportICamera).toHaveBeenCalledWith(viewport);
+      expect(filterAnnotationsForDisplay(viewport, [inSlice, beyond])).toEqual([
+        inSlice,
+      ]);
+    }
+
+    expect(getReferenceViewableCheck).not.toHaveBeenCalled();
   });
 
   it('a viewport in stack mode: excludes invisible annotations without calling isReferenceViewable', () => {

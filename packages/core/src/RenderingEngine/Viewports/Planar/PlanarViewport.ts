@@ -90,14 +90,18 @@ import type { ViewReferenceContext } from '../viewReferenceCompatibility';
 import {
   getReferencedImageIdOfContexts,
   getStackImageHalfSlices,
+  hasImagePosition,
+  hasNeighbourImageAtSamePosition,
   isOnTurnedSlice,
   isViewReferenceViewable,
   isViewReferenceViewableAsVolume,
-  isPointNearImagePlane,
 } from '../viewReferenceCompatibility';
-import getSpacingInNormalDirection from '../../../utilities/getSpacingInNormalDirection';
+import {
+  SLICE_BAND_MEMBER,
+  isPointInSliceBand,
+  type SliceBand,
+} from '../../../utilities/sliceBand';
 import toCacheVolumeId from '../../helpers/toCacheVolumeId';
-import { EPSILON } from '../../../constants';
 import {
   displaySetShapeError,
   labelmapDescriptor,
@@ -160,6 +164,7 @@ import {
 import {
   createPlanarCpuVolumeSliceBasis,
   createPlanarVolumeSliceBasis,
+  getPlanarVolumeSliceGrid,
   getVolumeImageIdIndexWorldPoint,
 } from './planarSliceBasis';
 import type {
@@ -3091,14 +3096,17 @@ class PlanarViewport extends BaseViewport<
    *   with orientation and navigation in another plane.
    * - A reference that places itself by its focal point alone
    *   (`locatesOnlyByPoint`: no image, slice index, range or plane
-   *   restriction) is viewable on the slice that holds the point, with
-   *   `asNearbyProjection` within half a slice of it: half the distance to
-   *   the neighbouring image on each side of the image on display
-   *   (`getStackImageHalfSlices`), else half the spacing of the volume along
-   *   the view. With navigation it is viewable on every slice of its plane.
-   *   One with no focal point is placed by the points of its annotation
-   *   (`points`), each of which must lie there; one with neither, as
-   *   `{ displaySetId }`, is viewable on every slice.
+   *   restriction) is viewable when the point lies within the slice on
+   *   display (`SliceBand`), with or without `asNearbyProjection`: from half
+   *   the distance to the slice before it to half the distance to the slice
+   *   after it, half open, so a point halfway between two slices is on one.
+   *   In the plane of the images that is half the distance to the
+   *   neighbouring image on each side (`getStackImageHalfSlices`), else half
+   *   the scroll step of the volume along the view. With navigation it is
+   *   viewable on every slice of its plane. One with no focal point is
+   *   placed by the points of its annotation (`points`), each of which must
+   *   lie there; one with neither, as `{ displaySetId }`, is viewable on
+   *   every slice.
    * - A plane restriction holds its point as a focal point does. A reference
    *   over a range of slices (`multiSliceReference`) is viewable on every
    *   slice of the range; its plane restriction, which pins its first slice,
@@ -3128,20 +3136,15 @@ class PlanarViewport extends BaseViewport<
     let sourceCanTurn: boolean | undefined;
     const canTurn = (): boolean =>
       (sourceCanTurn ??= this.canSourceMoveToVolume());
-    let isNearSlice: ((point: Point3) => boolean) | undefined;
+    let band: SliceBand | null | undefined;
     const isNearSliceOnDisplay = (point: Point3): boolean => {
-      isNearSlice ??= this.createNearSliceCheck(currentImageId);
+      band ??= this.createSliceBand(currentImageId) ?? null;
 
-      return isNearSlice(point);
+      return Boolean(band) && isPointInSliceBand(band, point);
     };
     let camera: Pick<ICamera, 'focalPoint' | 'viewPlaneNormal'> | null;
     const getCamera = () =>
       (camera ??= this.getResolvedView()?.toICamera() ?? null);
-    const isOnSliceOnDisplay = (point: Point3): boolean =>
-      Boolean(getCamera()?.viewPlaneNormal) &&
-      isOnTurnedSlice(point, getCamera().viewPlaneNormal as Point3, {
-        cameraFocalPoint: getCamera().focalPoint as Point3,
-      });
     const contexts = this.getReferenceViewContexts().map((reference) => ({
       ...reference,
       isPointOnSlice: isNearSliceOnDisplay,
@@ -3198,9 +3201,7 @@ class PlanarViewport extends BaseViewport<
           );
         }
 
-        return points.every(
-          options.asNearbyProjection ? isNearSliceOnDisplay : isOnSliceOnDisplay
-        );
+        return points.every(isNearSliceOnDisplay);
       }
 
       const imageReference =
@@ -3221,19 +3222,48 @@ class PlanarViewport extends BaseViewport<
   }
 
   /**
-   * Whether a point lies within the slice on display, for nearby
-   * projections. In the plane of the images it is within half the distance
-   * to the neighbouring image on each side of the image on display
-   * (`getStackImageHalfSlices`), by the image planes of the images, so the
-   * images drawn as they are and their volume give the same answer. In a
-   * plane across the images it is within half the spacing of the volume
-   * along the view.
+   * The slice on display as a part of the world (`SliceBand`), for the
+   * library itself (`getSliceBand` at run time, in no declaration): the
+   * tools decide by it whether an annotation is on the slice, the same way
+   * whether the viewport draws the images or cuts the slice from their
+   * volume. Undefined while the viewport shows nothing.
    */
-  private createNearSliceCheck(
+  [SLICE_BAND_MEMBER](): SliceBand | undefined {
+    return this.createSliceBand(this.getCurrentImageId());
+  }
+
+  /**
+   * The slice band of the slice on display. In the plane of the images it
+   * lies on the image on display and reaches half the distance to the
+   * neighbouring image on each side (`getStackImageHalfSlices`), by the
+   * image planes of the images, so the images drawn as they are and their
+   * volume give the same band. In a plane across the images it lies on the
+   * focal point and reaches half the scroll step of the volume along the
+   * view each way: the step of the slices that a scroll moves through.
+   */
+  private createSliceBand(
     currentImageId: string | undefined
-  ): (point: Point3) => boolean {
+  ): SliceBand | undefined {
+    const view = this.getResolvedView()?.toICamera();
+    const viewNormal = view?.viewPlaneNormal;
+    const length = viewNormal
+      ? Math.hypot(viewNormal[0], viewNormal[1], viewNormal[2])
+      : 0;
+
+    if (!view?.focalPoint || !(length > 0)) {
+      return;
+    }
+
+    const normal: Point3 = [
+      viewNormal[0] / length,
+      viewNormal[1] / length,
+      viewNormal[2] / length,
+    ];
+    const FrameOfReferenceUID = this.getFrameOfReferenceUID();
+
     if (currentImageId) {
       const imageIds = this.getImageIds();
+      const imageIdIndex = Math.max(0, imageIds.indexOf(currentImageId));
       // The image data of images drawn as they are is that of the image on
       // display; that of a volume starts at its first slice.
       const imagePlane = isImageRenderMode(
@@ -3243,43 +3273,47 @@ class PlanarViewport extends BaseViewport<
         : getImagePlaneData(currentImageId);
 
       if (!imagePlane) {
-        return () => false;
+        return;
       }
 
       const halfSlices = getStackImageHalfSlices(
         imageIds,
-        Math.max(0, imageIds.indexOf(currentImageId)),
+        imageIdIndex,
         imagePlane
       );
+      const imageNormal = imagePlane.direction.slice(6, 9) as Point3;
+      // The half slices count along the normal of the image, which the view
+      // can look along either way.
+      const reversed =
+        vec3.dot(imageNormal as unknown as vec3, normal as unknown as vec3) < 0;
 
-      return (point) => isPointNearImagePlane(point, imagePlane, halfSlices);
+      return {
+        FrameOfReferenceUID,
+        point: [...imagePlane.origin] as Point3,
+        normal,
+        below: reversed ? halfSlices.above : halfSlices.below,
+        above: reversed ? halfSlices.below : halfSlices.above,
+        byImage:
+          !hasImagePosition(currentImageId) ||
+          hasNeighbourImageAtSamePosition(imageIds, imageIdIndex, imageNormal),
+      };
     }
 
-    const view = this.getResolvedView()?.toICamera();
     const volume = this.mountedData.getImageVolume();
 
-    if (!view?.focalPoint || !view.viewPlaneNormal || !volume) {
-      return () => false;
+    if (!volume) {
+      return;
     }
 
-    const halfSlice =
-      getSpacingInNormalDirection(
-        { direction: volume.direction, spacing: volume.spacing },
-        view.viewPlaneNormal as Point3
-      ) / 2;
+    const { step } = getPlanarVolumeSliceGrid(volume, normal);
 
-    return (point) =>
-      Math.abs(
-        vec3.dot(
-          vec3.sub(
-            vec3.create(),
-            point as unknown as vec3,
-            view.focalPoint as unknown as vec3
-          ),
-          view.viewPlaneNormal as unknown as vec3
-        )
-      ) <=
-      halfSlice + EPSILON;
+    return {
+      FrameOfReferenceUID,
+      point: [...view.focalPoint] as Point3,
+      normal,
+      below: step / 2,
+      above: step / 2,
+    };
   }
 
   /**

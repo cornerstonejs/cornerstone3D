@@ -257,7 +257,9 @@ describe('One rule for references and volume lookups, however a planar viewport 
     expect(expected['image on display, by its id']).toBe('TTTTT');
     expect(expected['another image, by its id']).toBe('.TT..');
     expect(expected['point and plane two slices away']).toBe('.TT.T');
-    expect(expected['point a third of a slice away']).toBe('.TTTT');
+    // Within half a slice: on the slice on display, with or without
+    // `asNearbyProjection`.
+    expect(expected['point a third of a slice away']).toBe('TTTTT');
     viewports.forEach((viewport, index) =>
       expect({ pane: PANES[index].name, ...table(viewport) }).toEqual({
         pane: PANES[index].name,

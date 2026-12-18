@@ -15,14 +15,12 @@ import {
 import filterAnnotationsForDisplay from '../../src/utilities/planar/filterAnnotationsForDisplay';
 
 /**
- * Which annotations of a stack the display filter keeps after the half slice
- * of a stack became half the distance to the next image for
- * `asNearbyProjection` (row 264). The tools ask no `asNearbyProjection`, so
- * the annotations that a stack draws do not change: a 3D point annotation
- * (a frame of reference, a plane and a point, no image) shows on no image of
- * the stack. An application that passes `asNearbyProjection` to the filter
- * now gets such an annotation on the image nearest to its point; 5.x and
- * the betas kept it only within 0.0005 mm of the image.
+ * Which annotations of a stack the display filter keeps, now that the slice
+ * of an image reaches half the distance to the next image on each side: a
+ * Probe, or a 3D point annotation (a frame of reference, a plane and a
+ * point, no image), shows on the image nearest to its point, with or without
+ * `asNearbyProjection`. 5.x and the betas kept it only on the plane of the
+ * image without the option, and within 0.0005 mm of it with the option.
  */
 function fakeImageId(sliceIndex) {
   return `fakeImageLoader:${encodeURIComponent(
@@ -114,7 +112,7 @@ describe('filterAnnotationsForDisplay on a stack with asNearbyProjection (row 26
     );
   }
 
-  it('draws a point annotation on the image that holds its point without the option, and on the image nearest to it with the option', async () => {
+  it('draws a point annotation on the image nearest to its point, with or without the option', async () => {
     const { viewport, imageIds } = await mountStack(1);
     const frame = viewport.getFrameOfReferenceUID();
     const annotations = [
@@ -126,14 +124,12 @@ describe('filterAnnotationsForDisplay on a stack with asNearbyProjection (row 26
       pointAnnotation('image-2', frame, 2, { referencedImageId: imageIds[2] }),
       pointAnnotation('image-1', frame, 1, { referencedImageId: imageIds[1] }),
     ];
+    const onImage1 = ['on-image', 'within-0.3', 'within-0.45-below', 'image-1'];
 
-    expect(kept(viewport, annotations, {})).toEqual(['on-image', 'image-1']);
-    expect(kept(viewport, annotations, { asNearbyProjection: true })).toEqual([
-      'on-image',
-      'within-0.3',
-      'within-0.45-below',
-      'image-1',
-    ]);
+    expect(kept(viewport, annotations, {})).toEqual(onImage1);
+    expect(kept(viewport, annotations, { asNearbyProjection: true })).toEqual(
+      onImage1
+    );
 
     await viewport.setImageIdIndex(2);
 

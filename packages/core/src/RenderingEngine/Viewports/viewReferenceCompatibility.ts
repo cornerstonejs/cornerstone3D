@@ -1284,29 +1284,48 @@ function getImageSliceSpacingFromMetadata(imageId: string | undefined): number {
 }
 
 /**
- * Whether a point lies within the half slice of an image on the side of its
- * plane that the point is on, measured along the normal of its image data
- * (the third column of its direction) from its origin. The legacy stack
- * viewport of 5.x checked `asNearbyProjection` against half the spacing of
- * the image data along its normal on both sides.
+ * Whether an image has a place of its own in the world: its image plane
+ * metadata gives a position and an orientation, and not the default values
+ * that a loader fills in for an image without them (`usingDefaultValues`),
+ * as for an ultrasound or a photograph.
  */
-export function isPointNearImagePlane(
-  point: Point3,
-  imageData: Pick<CPUIImageData, 'direction' | 'origin'>,
-  halfSlices: StackImageHalfSlices
-): boolean {
-  const { direction, origin } = imageData;
-  const viewPlaneNormal = direction.slice(6, 9) as Point3;
-  const distanceToPlane = vec3.dot(
-    vec3.subtract(
-      vec3.create(),
-      point as unknown as vec3,
-      origin as unknown as vec3
-    ),
-    viewPlaneNormal as unknown as vec3
-  );
+export function hasImagePosition(imageId: string | undefined): boolean {
+  const plane = imageId
+    ? metaData.get(MetadataModules.IMAGE_PLANE, imageId)
+    : undefined;
 
-  return distanceToPlane >= 0
-    ? distanceToPlane <= halfSlices.above
-    : -distanceToPlane <= halfSlices.below;
+  return Boolean(
+    plane &&
+      !plane.usingDefaultValues &&
+      plane.imagePositionPatient?.length === 3 &&
+      ((plane.rowCosines?.length === 3 && plane.columnCosines?.length === 3) ||
+        plane.imageOrientationPatient?.length === 6)
+  );
+}
+
+/**
+ * Whether the image before or the image after an image of a stack lies at
+ * its position along a normal, as the frames of a cine at one position do:
+ * then the position of the image does not tell it from that neighbour.
+ */
+export function hasNeighbourImageAtSamePosition(
+  imageIds: string[],
+  imageIdIndex: number,
+  normal: Point3
+): boolean {
+  const position = getImagePositionAlongNormal(imageIds[imageIdIndex], normal);
+
+  if (position === undefined) {
+    return false;
+  }
+
+  return [imageIds[imageIdIndex - 1], imageIds[imageIdIndex + 1]].some(
+    (imageId) => {
+      const neighbour = getImagePositionAlongNormal(imageId, normal);
+
+      return (
+        neighbour !== undefined && Math.abs(neighbour - position) <= EPSILON
+      );
+    }
+  );
 }

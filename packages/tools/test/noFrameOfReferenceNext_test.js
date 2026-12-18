@@ -105,13 +105,15 @@ function registerStack(displaySetId, imageIds) {
 
 /**
  * Adds a Length annotation on the image on display of a viewport, with the
- * view reference of the viewport, as a tool does, and gives it.
+ * view reference of the viewport, as a tool does, and gives it. Its points
+ * lie on the plane of the image of the reference, as the points of a tool do.
  */
 function addLengthAnnotation(
   viewport,
   annotationUID,
   reference = viewport.getViewReference()
 ) {
+  const z = reference.cameraFocalPoint[2];
   const made = {
     annotationUID,
     highlighted: false,
@@ -122,8 +124,8 @@ function addLengthAnnotation(
     data: {
       handles: {
         points: [
-          [10, 10, 0],
-          [20, 20, 0],
+          [10, 10, z],
+          [20, 20, z],
         ],
       },
       cachedStats: {},

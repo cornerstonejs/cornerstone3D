@@ -10,8 +10,10 @@ import { createPlanarViewportOnStandInEngine } from './utils/planarViewportOnSta
 const { setRenderBackend, imageLoader, metaData, init, cache } = cornerstone3D;
 
 /**
- * The half slice of a stack for `asNearbyProjection` (row 264): a point
- * belongs to the image of the stack nearest to it along the normal. Towards
+ * The half slice of a stack for `asNearbyProjection` (row 264), and for a
+ * reference that only a point places with or without that option: a point
+ * belongs to the image of the stack nearest to it along the normal, and a
+ * point halfway between two images to one of them. Towards
  * a neighbour image the image reaches half the distance to that neighbour;
  * beyond the first or the last image, half the distance to its one
  * neighbour; a stack without a neighbour of known position in a parallel
@@ -158,9 +160,16 @@ describe('asNearbyProjection on a stack takes a point within half the distance t
   it('takes a point up to half the distance to each neighbour of an image inside the stack, 1 mm apart', async () => {
     const viewport = await showStack(createImageIds([0, 1, 2, 3], 'even'), 1);
 
+    // A point halfway between two images belongs to one of them. The view
+    // looks along -z, so the image at z = 1 holds the point at 1.5 and the
+    // image at z = 0 the point at 0.5.
     expect(nearby(viewport, [1.002, 1.49, 0.51, 1.51, 0.49, 1.5, 0.5])).toEqual(
-      [true, true, true, false, false, true, true]
+      [true, true, true, false, false, true, false]
     );
+
+    await viewport.setImageIdIndex(0);
+
+    expect(nearby(viewport, [0.5])).toEqual([true]);
   });
 
   it('takes a point beyond the first or the last image up to half the distance to its one neighbour', async () => {
@@ -342,7 +351,10 @@ describe('asNearbyProjection on a stack takes a point within half the distance t
         asNearbyProjection: true,
       })
     ).toBe(true);
-    expect(viewport.isReferenceViewable(pointReference(1.4))).toBe(false);
+    // A reference placed by a point is on the slice that holds the point,
+    // with or without the option.
+    expect(viewport.isReferenceViewable(pointReference(1.4))).toBe(true);
+    expect(viewport.isReferenceViewable(pointReference(1.6))).toBe(false);
     expect(viewport.isReferenceViewable(pointReference(1))).toBe(true);
   });
 });
