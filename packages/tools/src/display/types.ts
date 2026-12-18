@@ -206,7 +206,8 @@ export type DisplaySettings = {
   /** Without one the viewport follows the application default. A 3D
    * viewport skips an application default of `'Labelmap'` or `'Contour'`,
    * a preference for planar views, and selects automatically. `'auto'`
-   * selects automatically even when the application prefers a type. */
+   * selects automatically even when the application prefers a type.
+   * `resetDefaultRepresentation()` follows the application default again. */
   defaultRepresentation?: DefaultRepresentation;
   /** A single eligible segmentation is selected initially. Pass undefined
    * explicitly to clear the edit target. Omission preserves the choice. */
@@ -385,6 +386,9 @@ export interface ViewportDisplay extends PresentationControls {
     target: R
   ): StyleByRepresentation[R];
   configure(settings: DisplaySettings): boolean;
+  /** Drop this viewport's own `defaultRepresentation`, so it follows the
+   * application default again. False when it has none. */
+  resetDefaultRepresentation(): boolean;
   snapshot(mode?: 'effective'): DisplaySnapshot;
   /** A stale item refuses the entire restore and emits CHANGE_REFUSED. */
   restore(snapshot: DisplaySnapshot): boolean;

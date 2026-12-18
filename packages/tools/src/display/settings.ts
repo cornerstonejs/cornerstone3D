@@ -904,7 +904,13 @@ type ScopeChange =
   | { kind: 'exclude' | 'reset'; target?: FindingTarget };
 type Command = {
   viewport?: Viewport;
-  action: 'configure' | 'restore' | 'items' | 'resetStyles' | 'scope';
+  action:
+    | 'configure'
+    | 'restore'
+    | 'items'
+    | 'resetStyles'
+    | 'resetDefaultRepresentation'
+    | 'scope';
   input: Patch & Pick<DisplaySnapshot, 'identities'>;
   owner?: Entry;
   reset?: { target: StyleTarget; field?: string; kind?: DisplayRepresentation };
@@ -1031,6 +1037,10 @@ function planSettings(viewport: Viewport, commands: readonly Command[]) {
         dropExclusion(key);
       }
       if (excludesSelection(next)) next.activeSegmentationId = undefined;
+      continue;
+    }
+    if (action === 'resetDefaultRepresentation') {
+      delete next.defaultRepresentation;
       continue;
     }
     if (action === 'resetStyles') {
@@ -1533,6 +1543,11 @@ export function resetDefaultStyle(
 
 export function resetStyles(viewport: Viewport) {
   return change(viewport, 'resetStyles', {});
+}
+/** Drop the viewport's own default, so it follows the application default
+ * again, as a viewport that never set one. */
+export function resetDefaultRepresentation(viewport: Viewport) {
+  return change(viewport, 'resetDefaultRepresentation', {});
 }
 export function setRepresentation(
   viewport: Viewport,

@@ -220,3 +220,47 @@ test('a 3D viewport without an image draws a surface only when asked for there',
   view.configure({ defaultRepresentation: Surface });
   await expect.poll(() => drawn(three)).toBe(true);
 });
+
+test('a 3D viewport draws the surface again after resetDefaultRepresentation', async () => {
+  const { three } = await start(Labelmap);
+  const view = context.forViewport(three);
+  // Its own default is a type it refuses, so the surface is not drawn.
+  view.configure({ defaultRepresentation: Contour });
+  const geometryId = 'square-reset';
+  await geometryLoader.createAndCacheGeometry(geometryId, {
+    type: CoreEnums.GeometryType.SURFACE,
+    geometryData: {
+      id: geometryId,
+      color: [200, 0, 0],
+      frameOfReferenceUID: three.getFrameOfReferenceUID(),
+      points: [16, 16, -2, 48, 16, -2, 48, 48, -2, 16, 48, -2],
+      polys: [3, 0, 1, 2, 3, 0, 2, 3],
+      segmentIndex: 1,
+    },
+  });
+  segmentation.addSegmentations([
+    {
+      ...model,
+      segments: { 1: { label: 'Model' } },
+      representation: {
+        type: Surface,
+        data: { geometryIds: new Map([[1, geometryId]]) },
+      },
+    },
+  ]);
+  await frames(5);
+  expect(drawn(three)).toBe(false);
+  expect(view.inspect(model)).toMatchObject({
+    representation: 'Contour',
+    visible: false,
+  });
+  // Back to the application default, which a 3D viewport skips for
+  // 'Labelmap': it selects automatically and draws the surface.
+  expect(view.resetDefaultRepresentation()).toBe(true);
+  await expect.poll(() => drawn(three)).toBe(true);
+  expect(view.inspect(model)).toMatchObject({
+    representation: 'Surface',
+    visible: true,
+  });
+  expect(view.snapshot()).not.toHaveProperty('defaultRepresentation');
+});

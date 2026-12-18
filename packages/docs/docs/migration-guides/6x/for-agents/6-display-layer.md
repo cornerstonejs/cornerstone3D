@@ -501,6 +501,7 @@ lists the rows of the mask with `wouldDraw: false` and `reason: 'tool'`.
 initTools({ display: { defaultRepresentation: 'auto' } });
 right.configure({ defaultRepresentation: 'Contour' }); // all masks, right pane
 right.configure({ defaultRepresentation: 'auto' }); // automatic again
+right.resetDefaultRepresentation(); // follow the application default again
 ```
 
 An application default is a fallback, not a choice for a 3D pane. A 3D
@@ -524,8 +525,13 @@ in 3D: the viewport's default for all its masks, or the mask's
 `setRepresentation(type)` for one mask.
 
 `snapshot()` saves the viewport's own default, including `'auto'`, and
-never the application default. `restore()` brings back exactly that, and
-`restore({})` makes the viewport follow the application default again.
+never the application default. `restore()` brings back exactly that.
+`resetDefaultRepresentation()` drops the viewport's own default, so it
+follows the application default again, as a viewport that never set one,
+and changes nothing else. It returns `false` when the viewport has no
+default of its own, and inside `batch()` it is staged with the other
+changes. `restore({})` also drops the default, but it resets every other
+setting of the viewport too.
 
 ### Editing overlapping masks
 

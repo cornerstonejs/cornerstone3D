@@ -858,6 +858,7 @@ exports[`keeps the published package indexes and display entry points deliberate
     "inspect",
     "list",
     "renderInactiveSegmentations",
+    "resetDefaultRepresentation",
     "resetDefaultStyle",
     "resetStyles",
     "restore",

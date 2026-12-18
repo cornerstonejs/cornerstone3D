@@ -62,7 +62,8 @@ context
 
 `init({ display: { defaultRepresentation } })` sets the default for every
 pane at startup. A pane's own default wins over it, and `'auto'` gives a
-pane the automatic choice back. A choice for one mask,
+pane the automatic choice back. `view.resetDefaultRepresentation()` makes
+the pane follow the startup default again. A choice for one mask,
 `mask.display.setRepresentation(type)`, wins over both. A 3D pane skips an
 application default of `'Labelmap'` or `'Contour'`, because it is a
 preference for planar panes, and selects automatically. It uploads a

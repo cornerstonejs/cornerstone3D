@@ -2,7 +2,14 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import ts from 'typescript';
 import { displaySetRegistry } from '@cornerstonejs/core';
-import { annotation, context, destroy, init, segmentation } from '../src';
+import {
+  annotation,
+  batch,
+  context,
+  destroy,
+  init,
+  segmentation,
+} from '../src';
 import { resetDisplay } from '../src/display';
 import {
   initializeDisplay,
@@ -344,6 +351,101 @@ it('saves only the viewport’s own default and restores inherited and automatic
   expect(right.inspect(organs).representation).toBe('Labelmap');
   left.restore({ defaultRepresentation: 'Surface' });
   expect(left.inspect(organs).representation).toBe('Surface');
+});
+
+it('follows the application default again after resetDefaultRepresentation', () => {
+  initializeDisplay({ defaultRepresentation: 'Contour' });
+  const leftViewport = pane('left');
+  const left = context.forViewport(leftViewport);
+  const right = context.forViewport(pane('right'));
+  const mask = addMask();
+  const changes = jest.fn();
+  const stop = left.subscribe(changes);
+
+  // A viewport without its own default has nothing to drop.
+  expect(left.resetDefaultRepresentation()).toBe(false);
+  expect(changes).not.toHaveBeenCalled();
+
+  for (const own of ['Surface', 'auto']) {
+    left.configure({ defaultRepresentation: own });
+    expect(left.snapshot().defaultRepresentation).toBe(own);
+    changes.mockClear();
+    expect(left.resetDefaultRepresentation()).toBe(true);
+    expect(changes).toHaveBeenCalled();
+    expect(left.snapshot()).not.toHaveProperty('defaultRepresentation');
+    expect(left.inspect(organs).representation).toBe('Contour');
+    changes.mockClear();
+    expect(left.resetDefaultRepresentation()).toBe(false);
+    expect(changes).not.toHaveBeenCalled();
+  }
+  stop();
+
+  // It drops only the viewport default: other settings and the choices
+  // made for a mask stay.
+  const onLeft = mask.display.forViewport(leftViewport);
+  left.configure({ defaultRepresentation: 'Surface', editing: false });
+  onLeft.setRepresentation('Labelmap');
+  expect(left.resetDefaultRepresentation()).toBe(true);
+  expect(left.editing).toBe(false);
+  expect(left.inspect(organs).representation).toBe('Labelmap');
+  onLeft.resetRepresentation();
+  expect(left.inspect(organs).representation).toBe('Contour');
+
+  // A layout saved after the reset follows the application default where
+  // it is restored, as a layout that never had a default.
+  const saved = JSON.parse(JSON.stringify(left.snapshot()));
+  right.configure({ defaultRepresentation: 'Surface' });
+  expect(right.restore(saved)).toBe(true);
+  expect(right.inspect(organs).representation).toBe('Contour');
+});
+
+it('stages resetDefaultRepresentation with the other changes of a batch', () => {
+  initializeDisplay({ defaultRepresentation: 'Contour' });
+  const view = context.forViewport(pane('left'));
+  addMask();
+  view.configure({ defaultRepresentation: 'Surface' });
+  const result = batch(() => {
+    view.configure({ editing: false });
+    view.resetDefaultRepresentation();
+  });
+  expect(result).toMatchObject({ ok: true, changed: true });
+  expect(view.editing).toBe(false);
+  expect(view.snapshot()).not.toHaveProperty('defaultRepresentation');
+  expect(view.inspect(organs).representation).toBe('Contour');
+
+  // The order inside a batch decides, as for any two changes of one field.
+  batch(() => {
+    view.resetDefaultRepresentation();
+    view.configure({ defaultRepresentation: 'Surface' });
+  });
+  expect(view.snapshot().defaultRepresentation).toBe('Surface');
+});
+
+it('lets a 3D viewport skip the application default again after resetDefaultRepresentation', () => {
+  initializeDisplay({ defaultRepresentation: 'Labelmap' });
+  const view = context.forViewport(pane('3d', { type: 'volume3d' }));
+  addMask();
+  addMask(model, { representation: surfaceData() });
+  view.configure({ defaultRepresentation: 'Labelmap' });
+  expect(view.inspect(organs)).toMatchObject({
+    representation: 'Labelmap',
+    visible: true,
+  });
+  expect(view.inspect(model)).toMatchObject({
+    representation: 'Labelmap',
+    visible: false,
+    reason: 'representation',
+  });
+  expect(view.resetDefaultRepresentation()).toBe(true);
+  expect(view.inspect(organs)).toMatchObject({
+    representation: 'Labelmap',
+    visible: false,
+    reason: 'representation',
+  });
+  expect(view.inspect(model)).toMatchObject({
+    representation: 'Surface',
+    visible: true,
+  });
 });
 
 it('takes the application default from the first initialization and forgets it on destroy', () => {

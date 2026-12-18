@@ -147,6 +147,10 @@ view.configure({ defaultRepresentation: automatic });
 const ownDefault: Types.DefaultRepresentation | undefined =
   view.snapshot().defaultRepresentation;
 view.restore({ defaultRepresentation: ownDefault });
+// Follow the application default again.
+const dropped: boolean = view.resetDefaultRepresentation();
+// @ts-expect-error The reset takes no value.
+view.resetDefaultRepresentation('Surface');
 // @ts-expect-error Unknown representation.
 init({ display: { defaultRepresentation: 'Mesh' } });
 view.restore({

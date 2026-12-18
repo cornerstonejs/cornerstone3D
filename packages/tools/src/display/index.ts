@@ -31,6 +31,7 @@ import {
   renderInactive,
   resetStyles,
   resetDefaultStyle,
+  resetDefaultRepresentation,
   releaseSettings,
   resetSettings,
   setStyle,
@@ -295,6 +296,7 @@ function forViewport(selector: ViewportSelector): ViewportDisplay {
       resetDefaultStyle(current(), target, field),
     getDefaultStyle: (target) => getStyle(current(), target),
     configure: (input: DisplaySettings) => configure(current(), input),
+    resetDefaultRepresentation: () => resetDefaultRepresentation(current()),
     snapshot: (mode?: 'effective') => snapshot(snapshotOwner(viewport), mode),
     restore: (input: DisplaySnapshot) => restore(current(), input),
     get editing() {
