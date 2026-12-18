@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="680" height="350" viewBox="0 0 680 350" role="img" aria-labelledby="tex3d-before-title tex3d-before-desc" font-family="system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" fill="#edf4ff">
 <title id="tex3d-before-title">5.x volume viewport: one sagittal slice needs the whole axial series as one 3D texture</title>
-<desc id="tex3d-before-desc">To show 1 sagittal slice cut across an axial series, the 5.x volume viewport uploads every slice of the series from system RAM to GPU memory as one 3D texture and shows the sagittal slice from it, which fills the GPU gauge. A series over the GPU 3D texture limit fails, or forces lossy downsampling. GPU image textures in a measured 10-viewport CT/PET/fusion layout: 335.6 MiB, the full scale.</desc>
+<desc id="tex3d-before-desc">To show 1 sagittal slice cut across an axial series, the 5.x volume viewport uploads every slice of the series from system RAM to GPU memory as one 3D texture and shows the sagittal slice from it, which fills the GPU gauge. A series over the GPU 3D texture limit fails, or forces lossy downsampling. GPU image textures for this pane, measured with a 512 × 512 × 311 CT at 4 bytes per texel: 311 MiB, the whole CT, for one sagittal slice.</desc>
 <defs>
 <path id="sl" d="M0 0h96l34-18H34z"/>
 <g id="stk"><use href="#sl"/><use href="#sl" y="-8"/><use href="#sl" y="-16"/><use href="#sl" y="-24"/><use href="#sl" y="-32"/><use href="#sl" y="-40"/><use href="#sl" y="-48"/><use href="#sl" y="-56"/><use href="#sl" y="-64"/><use href="#sl" y="-72"/></g>
@@ -42,8 +42,9 @@
 <text x="408" y="250" font-size="13.5" fill="#f5a48c">fails, or forces lossy downsampling</text>
 
 <rect x="14" y="266" width="652" height="76" rx="10" fill="#16263d" stroke="#2b4566" stroke-width="1.5"/>
-<text x="30" y="287" font-size="14"><tspan font-weight="700">GPU image textures</tspan><tspan fill="#9cb4d2"> · measured 10-viewport CT/PET/fusion layout</tspan></text>
+<text x="30" y="287" font-size="14"><tspan font-weight="700">GPU image textures for this pane</tspan><tspan fill="#9cb4d2"> · CT 512 × 512 × 311, 4 bytes per texel</tspan></text>
 <rect x="30" y="296" width="460" height="18" rx="5" fill="#f08060"/>
 <text x="482" y="310" text-anchor="end" font-size="13" font-weight="700" fill="#2e1c22">100%</text>
-<text x="502" y="311" font-size="16" font-weight="700" fill="#f08060">335.6 MiB</text>
+<text x="502" y="311" font-size="16" font-weight="700" fill="#f08060">311 MiB</text>
+<text x="30" y="334" font-size="13.5" fill="#9cb4d2">the whole CT, to show one sagittal slice</text>
 </svg>

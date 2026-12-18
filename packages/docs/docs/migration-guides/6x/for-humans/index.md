@@ -63,17 +63,17 @@ afterCaption="One Planar viewport renders the acquisition plane and any reformat
 
 <BeforeAfter
 title="GPU memory for a sagittal slice"
-beforeCaption="Displaying a single sagittal slice required uploading the entire axial series to GPU memory as a 3D texture—335.6 MiB in a measured 10-viewport CT/PET/fusion layout—risking 3D texture limits or lossy downsampling."
-afterCaption="The WebAssembly reslicer cuts only the sagittal slice in CPU memory and uploads a single 2D texture—29.9 MiB in the same 10-viewport layout (only the deep 400 mm PET MIP keeps a 3D texture), with no downsampling."
+beforeCaption="Displaying a single sagittal slice required uploading the entire axial series to GPU memory as a 3D texture—311 MiB for a 512 × 512 × 311 CT—risking 3D texture limits or lossy downsampling."
+afterCaption="The WebAssembly reslicer cuts only the sagittal slice in CPU memory and uploads a single 2D texture—0.6 MiB for the same CT—with no downsampling."
 
 > <BeforeAfter.Before>
 
-![In 5.x, showing one sagittal slice uploaded the entire axial series from System RAM to GPU memory as a 3D texture (335.6 MiB in a measured 10-viewport CT/PET/fusion layout), risking GPU memory exhaustion or lossy downsampling.](./diagrams/texture-3d-memory-before.svg)
+![In 5.x, showing one sagittal slice uploaded the entire axial series from System RAM to GPU memory as a 3D texture (311 MiB for a 512 × 512 × 311 CT), risking GPU memory exhaustion or lossy downsampling.](./diagrams/texture-3d-memory-before.svg)
 
 </BeforeAfter.Before>
 <BeforeAfter.After>
 
-![In 6.0, the WebAssembly reslicer cuts only the sagittal slice in System RAM and uploads a single 2D texture to GPU memory (29.9 MiB in the same 10-viewport layout; only the deep 400 mm PET MIP keeps a 3D texture).](./diagrams/texture-3d-memory-after.svg)
+![In 6.0, the WebAssembly reslicer cuts only the sagittal slice in System RAM and uploads a single 2D texture to GPU memory (0.6 MiB for the same CT).](./diagrams/texture-3d-memory-after.svg)
 
 </BeforeAfter.After>
 </BeforeAfter>
