@@ -21,4 +21,4 @@ adb -s "$serial" shell cmd connectivity airplane-mode enable
 adb -s "$serial" shell input keyevent 82
 # A fresh Play Store image otherwise ignores Playwright's first-run flags.
 adb -s "$serial" shell am set-debug-app --persistent com.android.chrome
-node scripts/ci/mobile/simulator.mjs "$serial" mobile-dist captures/android synthetic auto canvas
+node scripts/ci/mobile/simulator.mjs "$serial" mobile-dist captures/android probe synthetic auto canvas

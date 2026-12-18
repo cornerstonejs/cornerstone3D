@@ -4,7 +4,12 @@ import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { syntheticCheckCount } from './checks.mjs';
-import { capacity, category, devicePlan } from './devicePlan.mjs';
+import {
+  advisoryCases,
+  capacity,
+  category,
+  devicePlan,
+} from './devicePlan.mjs';
 import { runCase, saveReport, serve } from './harness.mjs';
 
 const {
@@ -98,14 +103,26 @@ async function run(server, target) {
       browserVersion: allocation.capabilities?.browserVersion,
     };
     for (const name of cases) {
-      const result = await runCase(server, {
-        name,
-        dir: join(dir, name),
-        origin,
-        device: details,
-        tablet,
-        open: (url) => request(session + '/url', 'POST', { url }),
-      });
+      const advisory = advisoryCases.has(name);
+      if (advisory && !server.serves(name)) {
+        console.log(id, name, 'not in this build (advisory)');
+        continue;
+      }
+      let result;
+      try {
+        result = await runCase(server, {
+          name,
+          dir: join(dir, name),
+          origin,
+          device: details,
+          tablet,
+          open: (url) => request(session + '/url', 'POST', { url }),
+        });
+      } catch (e) {
+        if (!advisory) throw e;
+        console.log(id, name, category(e), '(advisory)');
+        continue;
+      }
       const bad =
         !result.gpu ||
         result.dpr < 2 ||
@@ -116,9 +133,10 @@ async function run(server, target) {
         id,
         name,
         Math.round(performance.now() - start),
-        bad ? 'rendering failed' : 'captured'
+        bad ? 'rendering failed' : 'captured',
+        advisory ? '(advisory)' : ''
       );
-      if (bad) process.exitCode = 1;
+      if (bad && !advisory) process.exitCode = 1;
     }
   } catch (e) {
     const status = category(e);

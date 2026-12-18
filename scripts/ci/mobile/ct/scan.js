@@ -1,17 +1,18 @@
 import { upload } from '../upload';
 import * as core from '@cornerstonejs/core';
 import * as tools from '@cornerstonejs/tools';
+// LEGACY is true only in the build of this page from released 5.29.5, which
+// draws the same study through the 5.x API as a baseline on each device.
 const { Enums, volumeLoader, RenderingEngine, metaData, utilities } = core;
 const { segmentation, BrushTool, ToolGroupManager } = tools;
-const version = 'ct';
+const version = LEGACY ? 'v5' : 'ct';
 const params = new URLSearchParams(location.search);
 const renderBackend = params.get('backend') ?? 'gpu';
 const textureMode = params.get('texture') ?? 'auto';
-const four = params.get('panes') === '4';
+const four = !LEGACY && params.get('panes') === '4';
 const result = (window.mobileSmoke = {
   version,
-  renderBackend,
-  textureMode,
+  ...(LEGACY ? {} : { renderBackend, textureMode }),
   panes: four ? 4 : 2,
   shots: {},
   errors: [],
@@ -123,7 +124,7 @@ async function run() {
     });
   register(imageIds, 'CT');
   metaData.addProvider((t, id) => getMap.get(id)?.[t], 10000);
-  core.displaySetRegistry.add('chest', { imageIds, volumeId });
+  if (!LEGACY) core.displaySetRegistry.add('chest', { imageIds, volumeId });
   const engine = new RenderingEngine('trial');
   tools.addTool(BrushTool);
   const group = ToolGroupManager.createToolGroup('brush');
@@ -135,6 +136,10 @@ async function run() {
     bindings: [{ mouseButton: tools.Enums.MouseBindings.Primary }],
   });
   tools.utilities.segmentation.setBrushSizeForToolGroup(group.id, 9);
+  // 5.29.5 keeps the brush preview on the tool, 6.0 on the viewport.
+  const brush = () => group.getToolInstance(BrushTool.toolName);
+  const pendingPreview = () =>
+    LEGACY ? brush()._previewData?.preview : segmentation.getPreview(right);
   const ids = ['base', 'mask'];
   if (four) {
     for (const id of ['plain-peer', 'mask-peer']) {
@@ -147,7 +152,9 @@ async function run() {
   for (const id of ids) {
     engine.enableElement({
       viewportId: id,
-      type: Enums.ViewportType.PLANAR,
+      type: LEGACY
+        ? Enums.ViewportType.ORTHOGRAPHIC
+        : Enums.ViewportType.PLANAR,
       element: byId(id),
       defaultOptions: { orientation: Enums.OrientationAxis.AXIAL },
     });
@@ -156,17 +163,22 @@ async function run() {
   const panes = ids.map((id) => engine.getViewport(id));
   const [left, right] = panes;
   stage('mount');
-  for (const vp of panes) {
-    await vp.setDisplaySets({
-      displaySetId: 'chest',
-      options: {
-        role: 'source',
-        renderBackend,
-        textureMode,
-        orientation: Enums.OrientationAxis.AXIAL,
-      },
-    });
-    vp.setDisplaySetAppearance('chest', { voiRange: range });
+  if (LEGACY) {
+    await core.setVolumesForViewports(engine, [{ volumeId }], ids);
+    for (const vp of panes) vp.setProperties({ voiRange: range });
+  } else {
+    for (const vp of panes) {
+      await vp.setDisplaySets({
+        displaySetId: 'chest',
+        options: {
+          role: 'source',
+          renderBackend,
+          textureMode,
+          orientation: Enums.OrientationAxis.AXIAL,
+        },
+      });
+      vp.setDisplaySetAppearance('chest', { voiRange: range });
+    }
   }
   async function settle() {
     await delay(160);
@@ -189,8 +201,9 @@ async function run() {
       else if (r > 40 && r < 245) gray++;
     }
     result.shots[key] = {
-      plan: vp.getRenderPlan(),
-      memory: core.getGpuMemoryStatus(),
+      ...(LEGACY
+        ? {}
+        : { plan: vp.getRenderPlan(), memory: core.getGpuMemoryStatus() }),
       w,
       h,
       colored,
@@ -217,7 +230,7 @@ async function run() {
       Object.assign(result.shots[key], {
         changed,
         stray,
-        pending: !!segmentation.getPreview(right),
+        pending: !!pendingPreview(),
       });
     }
     shots[key] = canvas.toDataURL('image/png').split(',')[1];
@@ -241,7 +254,6 @@ async function run() {
     referencedVolumeId: volumeId,
   });
   register(mask.imageIds, 'SEG');
-  const view = tools.context.forViewport(right);
 
   const segments = {
     1: { label: 'Left lung', color: rgb[1] },
@@ -250,16 +262,48 @@ async function run() {
   segmentation.addSegmentations([
     {
       segmentationId,
-      segments,
+      ...(LEGACY ? {} : { segments }),
       representation: { type, data: { volumeId: segmentationId } },
     },
   ]);
-  const item = segmentation.get(segmentationId);
-  item.display.forViewport(left).setVisible(false);
-  if (four) item.display.forViewport(panes[2]).setVisible(false);
-  view.configure({ activeSegmentationId: segmentationId });
+  let item;
+  if (LEGACY) {
+    await segmentation.addLabelmapRepresentationToViewportMap({
+      mask: [{ segmentationId }],
+    });
+    for (const i of [1, 2])
+      segmentation.config.color.setSegmentIndexColor(
+        'mask',
+        segmentationId,
+        i,
+        [...rgb[i], 255]
+      );
+    segmentation.triggerSegmentationEvents.triggerSegmentationDataModified(
+      segmentationId
+    );
+  } else {
+    const view = tools.context.forViewport(right);
+    item = segmentation.get(segmentationId);
+    item.display.forViewport(left).setVisible(false);
+    if (four) item.display.forViewport(panes[2]).setVisible(false);
+    view.configure({ activeSegmentationId: segmentationId });
+  }
   segmentation.segmentIndex.setActiveSegmentIndex(segmentationId, 1);
   function style(opts) {
+    if (LEGACY) {
+      segmentation.config.style.setStyle(
+        { type },
+        {
+          renderFill: true,
+          fillAlpha: 0.55,
+          renderOutline: false,
+          outlineWidth: 2,
+          outlineOpacity: 1,
+          ...opts,
+        }
+      );
+      return;
+    }
     const s = {
       renderFill: true,
       fillAlpha: 0.55,
@@ -283,20 +327,26 @@ async function run() {
     capture('peerCT', panes[2]);
     capture('peerFill', panes[3]);
   }
-  stage('mask only');
-  right.setDisplaySetAppearance('chest', { visible: false });
-  await settle();
-  capture('isolated');
-  right.setDisplaySetAppearance('chest', { visible: true });
+  if (!LEGACY) {
+    stage('mask only');
+    right.setDisplaySetAppearance('chest', { visible: false });
+    await settle();
+    capture('isolated');
+    right.setDisplaySetAppearance('chest', { visible: true });
+  }
   stage('outline');
   style({ fillAlpha: 0, renderOutline: true });
   await settle();
   capture('outline');
-  stage('smooth');
-  style({ smoothEdges: true });
-  await settle();
-  capture('smooth');
-  style({ smoothEdges: false });
+  if (LEGACY) {
+    style({});
+  } else {
+    stage('smooth');
+    style({ smoothEdges: true });
+    await settle();
+    capture('smooth');
+    style({ smoothEdges: false });
+  }
   await settle();
   capture('before');
   try {
@@ -321,10 +371,11 @@ async function run() {
     await settle();
     capture('preview');
     if (four) capture('peerPreview', panes[3]);
-    const preview = segmentation.getPreview(right);
+    const preview = pendingPreview();
     result.preview = !!preview;
     stage('accept');
-    result.accepted = preview?.accept();
+    if (LEGACY) brush().acceptPreview(el);
+    else result.accepted = preview?.accept();
     await settle();
     capture('accepted');
     capture('plainAfterEdit', left);
@@ -336,9 +387,10 @@ async function run() {
     await settle();
     capture('undo');
     if (four) capture('peerUndo', panes[3]);
-    const restored = segmentation.getPreview(right);
+    const restored = pendingPreview();
     result.restoredPreview = !!restored;
-    result.rejected = restored?.reject();
+    if (LEGACY) brush().rejectPreview(el);
+    else result.rejected = restored?.reject();
     await settle();
     capture('restored');
     if (four) capture('peerRestored', panes[3]);
@@ -348,12 +400,25 @@ async function run() {
   stage('sagittal');
   for (const vp of [left, right]) {
     await vp.setOrientation(Enums.OrientationAxis.SAGITTAL);
-    vp.setViewState({
-      slice: {
-        kind: 'volumePoint',
-        sliceWorldPoint: [155 * p, 255.5 * p, 64],
-      },
-    });
+    if (LEGACY) {
+      vp.resetCamera();
+      const cam = vp.getCamera();
+      vp.setCamera({
+        position: [
+          cam.position[0] + (155 * p - cam.focalPoint[0]),
+          cam.position[1],
+          cam.position[2],
+        ],
+        focalPoint: [155 * p, cam.focalPoint[1], cam.focalPoint[2]],
+      });
+    } else {
+      vp.setViewState({
+        slice: {
+          kind: 'volumePoint',
+          sliceWorldPoint: [155 * p, 255.5 * p, 64],
+        },
+      });
+    }
   }
   await settle();
   capture('sagittal');

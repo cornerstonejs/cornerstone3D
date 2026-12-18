@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { join } from 'node:path';
+import { advisoryCases } from './devicePlan.mjs';
 import { serve, runCase } from './harness.mjs';
 
 const [id, root = 'mobile-dist', output = 'captures/simulator', ...selected] =
@@ -36,14 +37,22 @@ try {
       execFileSync('xcrun', ['simctl', 'openurl', id, url], { timeout: 40000 });
   }
   for (const name of selected.length ? selected : ['synthetic', 'auto']) {
-    const result = await runCase(server, {
-      name,
-      tablet: process.env.CS_TABLET === '1',
-      dir: join(output, name),
-      origin: 'http://127.0.0.1:' + port,
-      open,
-      timeout: 90000,
-    });
+    const advisory = advisoryCases.has(name);
+    let result;
+    try {
+      result = await runCase(server, {
+        name,
+        tablet: process.env.CS_TABLET === '1',
+        dir: join(output, name),
+        origin: 'http://127.0.0.1:' + port,
+        open,
+        timeout: 90000,
+      });
+    } catch (e) {
+      if (!advisory) throw e;
+      console.log(name, e.name, '(advisory)');
+      continue;
+    }
     console.log(
       name,
       result.dpr,
@@ -53,10 +62,11 @@ try {
       result.errors
     );
     if (
-      !result.gpu ||
-      result.dpr < 2 ||
-      result.errors.length ||
-      (name === 'synthetic' && !result.touch)
+      !advisory &&
+      (!result.gpu ||
+        result.dpr < 2 ||
+        result.errors.length ||
+        (name === 'synthetic' && !result.touch))
     )
       process.exitCode = 1;
   }

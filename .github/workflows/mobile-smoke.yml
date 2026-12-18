@@ -1,4 +1,6 @@
 # Advisory. Leave this workflow outside branch protection requirements.
+# Simulators, the emulator and real phones run on request in
+# mobile-devices.yml.
 name: Mobile rendering
 on:
   workflow_dispatch:
@@ -18,11 +20,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   browser:
-    strategy:
-      fail-fast: false
-      matrix:
-        runner: ${{ fromJSON(vars.MOBILE_EMULATORS == 'true' && '["desktop", "ios", "android"]' || '["desktop"]') }}
-    runs-on: ${{ matrix.runner == 'ios' && 'macos-26' || 'ubuntu-24.04' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
       TEST_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
@@ -47,25 +45,11 @@ jobs:
           node scripts/ci/mobile/build.mjs
           cp scripts/ci/mobile/ct/SOURCES.md mobile-dist/
       - name: Check phone and tablet frames in Chromium
-        if: matrix.runner == 'desktop'
         run: |
           pnpm exec playwright install --with-deps chromium --only-shell
           CS3D_TEST_DPR=2.625 pnpm run test:vitest:browser mobileLabelmap smoothEdges viewportDisplayExample
           node scripts/ci/mobile/desktop.mjs mobile-dist captures/phone 2.625 2
           node scripts/ci/mobile/desktop.mjs mobile-dist captures/tablet 2 4
-      - name: Check Safari on iPhone and iPad simulators
-        if: matrix.runner == 'ios'
-        env:
-          IOS_VERSION: ${{ vars.CS3D_IOS_VERSION }}
-        run: bash scripts/ci/mobile/ios.sh
-      - name: Check Chrome on an accelerated Android emulator
-        if: matrix.runner == 'android'
-        run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
-          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
-          bash scripts/ci/mobile/android.sh
       - name: Compare captured frames with the source
         if: always()
         run: node scripts/ci/mobile/verify.mjs mobile-dist captures/*/*
@@ -75,7 +59,7 @@ jobs:
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         if: always()
         with:
-          name: mobile-${{ matrix.runner }}-${{ env.TEST_SHA }}
+          name: mobile-desktop-${{ env.TEST_SHA }}
           path: captures/
           retention-days: 3
 
