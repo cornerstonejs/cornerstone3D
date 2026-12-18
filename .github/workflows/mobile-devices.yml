@@ -119,9 +119,12 @@ jobs:
           "$RUNNER_TEMP/ctenv/bin/python" scripts/ci/mobile/ct/prepare.py "$RUNNER_TEMP/ct" mobile-dist
           # The baseline: the CT page built again from released 5.29.5.
           export LEGACY_DIR="$RUNNER_TEMP/cs5"
+          # --legacy-peer-deps installs no peer dependency, so each one that a
+          # bundled module imports is named here: metadata 5.29.5 imports dcmjs.
           npm install --prefix "$LEGACY_DIR" --no-fund --no-audit --ignore-scripts --legacy-peer-deps \
             @cornerstonejs/core@5.29.5 @cornerstonejs/tools@5.29.5 @cornerstonejs/metadata@5.29.5 \
-            @cornerstonejs/utils@5.29.5 @kitware/vtk.js@36.4.1 d3-array@3.2.4 d3-interpolate@3.0.1 gl-matrix@3.4.3
+            @cornerstonejs/utils@5.29.5 @kitware/vtk.js@36.4.1 d3-array@3.2.4 d3-interpolate@3.0.1 gl-matrix@3.4.3 \
+            @dcmjs-org/core@1.1.1 @dcmjs-org/legacy@1.1.1
           node scripts/ci/mobile/build.mjs
           cp scripts/ci/mobile/ct/SOURCES.md mobile-dist/
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
