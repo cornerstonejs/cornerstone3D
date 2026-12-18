@@ -1,6 +1,6 @@
 {
   "name": "@cornerstonejs/polymorphic-segmentation",
-  "version": "6.0.0-beta.5",
+  "version": "6.0.0-beta.6",
   "description": "Polymorphic Segmentation utility for Cornerstone3D",
   "files": [
     "dist"
@@ -52,17 +52,17 @@
   },
   "homepage": "https://github.com/cornerstonejs/cornerstone3D/blob/main/packages/polymorphic-segmentation/README.md",
   "dependencies": {
-    "@cornerstonejs/polyseg-wasm": "6.0.0-beta.5",
+    "@cornerstonejs/polyseg-wasm": "6.0.0-beta.6",
     "comlink": "4.4.2",
     "gl-matrix": "3.4.3"
   },
   "devDependencies": {
-    "@cornerstonejs/core": "6.0.0-beta.5",
-    "@cornerstonejs/tools": "6.0.0-beta.5"
+    "@cornerstonejs/core": "6.0.0-beta.6",
+    "@cornerstonejs/tools": "6.0.0-beta.6"
   },
   "peerDependencies": {
-    "@cornerstonejs/core": "6.0.0-beta.5",
-    "@cornerstonejs/tools": "6.0.0-beta.5",
+    "@cornerstonejs/core": "6.0.0-beta.6",
+    "@cornerstonejs/tools": "6.0.0-beta.6",
     "@kitware/vtk.js": "38.2.20"
   }
 }
