@@ -5004,9 +5004,10 @@ is one, see [Functions of the core package](./3-api-map.md#functions-of-the-core
   formats (`norm16`, `float`, `halfFloat` and their linear filtering), unless
   they are stored for the renderer from an earlier page load, and
   `webglCanvasCopy` are measured at the first read of any of them, or in the
-  first idle periods after `init()`, once, each on a context of its own. The
-  answers are the same. `init()` took 15 to 20 ms on a first visit, most of
-  it in those probes; it takes about 6 ms. `detectRenderingCapabilities()`
+  first idle periods after `init()` unless the render backend is `'cpu'`,
+  once, each on a context of its own. The answers are the same. `init()`
+  took 15 to 20 ms on a first visit, most of it in those probes; it takes
+  about 6 ms. `detectRenderingCapabilities()`
   returns a profile measured the same way, so code that counts probe runs or
   reads the stored formats right after it reads a format answer first.
 

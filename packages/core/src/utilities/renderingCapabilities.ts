@@ -151,6 +151,18 @@ export function setMaxTextureEdgeReader(reader: () => unknown): void {
 }
 
 /**
+ * Reads whether CPU rendering is chosen (`rendering.planar.renderBackend`
+ * is 'cpu'). The probes that only a WebGL draw needs then wait for their
+ * first read instead of running in the first idle periods. `init` sets the
+ * reader, because `init` imports this module.
+ */
+let readCpuRenderingChosen: () => boolean = () => false;
+
+export function setCpuRenderingChosenReader(reader: () => boolean): void {
+  readCpuRenderingChosen = reader;
+}
+
+/**
  * `maxTextureEdge` of `rendering.autoGpuSettings`, or `Infinity` when it is
  * missing or not a positive number. It caps the edge of `auto` and the edge
  * that a probe tests.
@@ -1462,8 +1474,13 @@ export function getRenderingCapabilities(): RenderingCapabilities {
     const profile = detectRenderingCapabilities();
     cachedCapabilities = profile;
     if (profile.webgl && !profile.webglBlocked) {
-      whenIdle(() => cachedCapabilities === profile && profile.norm16);
-      whenIdle(() => cachedCapabilities === profile && profile.webglCanvasCopy);
+      // Each opens a WebGL context of its own, which CPU rendering does not
+      // need: with the CPU chosen, the first WebGL draw reads them.
+      const warmsUp = () =>
+        cachedCapabilities === profile && !readCpuRenderingChosen();
+
+      whenIdle(() => warmsUp() && profile.norm16);
+      whenIdle(() => warmsUp() && profile.webglCanvasCopy);
     }
   }
 

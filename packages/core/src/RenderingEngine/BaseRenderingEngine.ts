@@ -1,4 +1,6 @@
+import vtkRenderer from '@kitware/vtk.js/Rendering/Core/Renderer';
 import Events from '../enums/Events';
+import RenderBackends from '../enums/RenderBackends';
 import renderingEngineCache from './renderingEngineCache';
 import eventTarget from '../eventTarget';
 import uuidv4 from '../utilities/uuidv4';
@@ -19,12 +21,14 @@ import {
   isWebGLUnavailable,
   isCornerstoneInitialized,
   getConfiguration,
+  getEffectiveRenderBackend,
 } from '../init';
 import type EngineViewport from './EngineViewport';
 import {
   getViewportClassForInput,
   throwIfRemovedViewportType,
 } from './helpers/viewportTypeToViewportClass';
+import PlanarViewport from './Viewports/Planar/PlanarViewport';
 
 import type * as EventTypes from '../types/EventTypes';
 import type {
@@ -76,10 +80,23 @@ abstract class BaseRenderingEngine {
   protected _animationFrameSet = false;
   protected _animationFrameHandle: number | null = null;
   /**
-   * True when init() found no WebGL on the device. The engine then makes no
-   * WebGL context when it is made, and the planar viewports draw on the CPU.
+   * True when CPU rendering is chosen when the engine is made: init() found
+   * no WebGL on the device, or the render backend resolves to the CPU
+   * (`rendering.planar.renderBackend` is 'cpu', or 'auto' while the browser
+   * holds WebGL back). The engine then makes no WebGL context when it is
+   * made; the first viewport that draws through WebGL makes it.
    */
   protected useCPURendering: boolean;
+
+  /**
+   * The renderers of the planar viewports that wait for WebGL, by viewport
+   * id. A planar viewport mounted while CPU rendering is chosen gets a
+   * renderer of its own and no place in a WebGL context, so a viewport that
+   * draws on the CPU makes no context, as the 5.x stack viewport made none.
+   * When it draws through WebGL, the engine gives it its context and keeps
+   * the renderer (`_attachViewportWaitingForWebGL`).
+   */
+  protected _renderersWaitingForWebGL = new Map<string, vtkRenderer>();
 
   /**
    * Renders every viewport when a wait for WebGL ends, so the textures and the
@@ -110,7 +127,7 @@ abstract class BaseRenderingEngine {
    */
   constructor(id?: string) {
     this.id = id ? id : uuidv4();
-    this.useCPURendering = isWebGLUnavailable();
+    this.useCPURendering = isWebGLUnavailable() || this._choosesCpuRendering();
 
     renderingEngineCache.set(this);
 
@@ -249,9 +266,10 @@ abstract class BaseRenderingEngine {
     // 4. Remove the related renderer from the offScreenMultiRenderWindow
     if (
       !viewportTypeUsesCustomRenderingPipeline(viewport.type) &&
-      this.offscreenMultiRenderWindow
+      this.offscreenMultiRenderWindow?.getRenderer(viewportId)
     ) {
-      // Only remove renderer if offscreenMultiRenderWindow exists (not in ContextPoolRenderingEngine)
+      // Only the tiled engine has this window. A viewport that waited for
+      // WebGL until its removal has no renderer in it.
       this.offscreenMultiRenderWindow.removeRenderer(viewportId);
     }
 
@@ -693,15 +711,22 @@ abstract class BaseRenderingEngine {
    * @returns The renderer for the viewport.
    */
   public getRenderer(viewportId) {
-    return this.offscreenMultiRenderWindow.getRenderer(viewportId);
+    return (
+      this._renderersWaitingForWebGL?.get(viewportId) ??
+      this.offscreenMultiRenderWindow.getRenderer(viewportId)
+    );
   }
 
   /**
-   * Returns the offscreen multi-render window used for rendering.
+   * Returns the offscreen multi-render window used for rendering. A viewport
+   * that waits for WebGL gets its place in the window first, because the
+   * caller draws with vtk.js in it.
    */
   public getOffscreenMultiRenderWindow(
-    _viewportId?: string
+    viewportId?: string
   ): VtkOffscreenMultiRenderWindow {
+    this._attachIfWaitingForWebGL(viewportId);
+
     if (!this.offscreenMultiRenderWindow) {
       throw new Error('Offscreen multi render window is not available.');
     }
@@ -876,12 +901,123 @@ abstract class BaseRenderingEngine {
   /**
    * Releases what the engine holds for a viewport that goes, by a removal or by
    * a reset of the layout: for example its renderer and its GPU memory
-   * entries. The base engine holds nothing for a viewport.
+   * entries. The base engine holds the renderer of a viewport that waits for
+   * WebGL.
    *
-   * @param _viewport - the viewport that goes
+   * @param viewport - the viewport that goes
    */
-  protected _releaseViewportResources(_viewport: IViewport): void {
-    return;
+  protected _releaseViewportResources(viewport: IViewport): void {
+    this._dropRendererWaitingForWebGL(viewport.id);
+  }
+
+  /**
+   * Deletes the renderer of a viewport that waited for WebGL until it went.
+   *
+   * @returns whether the viewport waited for WebGL
+   */
+  protected _dropRendererWaitingForWebGL(viewportId: string): boolean {
+    const renderer = this._renderersWaitingForWebGL?.get(viewportId);
+
+    if (!renderer) {
+      return false;
+    }
+
+    this._renderersWaitingForWebGL.delete(viewportId);
+    renderer.delete();
+
+    return true;
+  }
+
+  /**
+   * Whether CPU rendering is chosen for this engine now: the render backend
+   * resolves to the CPU, as with `rendering.planar.renderBackend: 'cpu'`.
+   */
+  protected _choosesCpuRendering(): boolean {
+    return getEffectiveRenderBackend(undefined, this.id) === RenderBackends.CPU;
+  }
+
+  /**
+   * Whether a viewport mounted now waits for WebGL: a planar viewport, which
+   * can draw on the CPU, while CPU rendering is chosen. Another viewport
+   * that vtk.js draws, as a 3D viewport, needs WebGL at its mount.
+   */
+  protected _waitsForWebGL(
+    viewportInputEntry: Pick<NormalizedViewportInput, 'type'>
+  ): boolean {
+    const ViewportClass: unknown = getViewportClassForInput(viewportInputEntry);
+    const isPlanar =
+      ViewportClass === PlanarViewport ||
+      (typeof ViewportClass === 'function' &&
+        ViewportClass.prototype instanceof PlanarViewport);
+
+    return isPlanar && this._choosesCpuRendering();
+  }
+
+  /**
+   * Makes the renderer of a viewport that waits for WebGL, as the offscreen
+   * window makes the renderer of a viewport, outside any window.
+   */
+  protected _addRendererWaitingForWebGL(
+    viewportId: string,
+    background: [number, number, number] | undefined
+  ): void {
+    this._renderersWaitingForWebGL.set(
+      viewportId,
+      vtkRenderer.newInstance({
+        viewport: [0, 0, 1, 1],
+        background: background ?? [0, 0, 0],
+      })
+    );
+  }
+
+  /**
+   * Whether a viewport that waits for WebGL draws through WebGL now: its
+   * vtk.js canvas shows, and vtk.js has something to draw in it, the actor
+   * of a display set drawn on the GPU, a prop of the application or a
+   * widget. A planar viewport hides that canvas while it draws on the CPU.
+   */
+  protected _drawsThroughWebGL(viewport: EngineViewport): boolean {
+    const renderer = this._renderersWaitingForWebGL?.get(viewport.id);
+    const { canvas } = viewport;
+
+    if (!renderer || !canvas?.clientWidth || !canvas.clientHeight) {
+      return false;
+    }
+
+    return (
+      renderer.getViewProps().length > 0 ||
+      (viewport.getWidgets?.().length ?? 0) > 0
+    );
+  }
+
+  /**
+   * Fills the canvas of a viewport that waits for WebGL with the background
+   * of its renderer: what WebGL would draw for a renderer with nothing to
+   * draw.
+   */
+  protected _fillWithBackgroundOfRenderer(viewport: EngineViewport): void {
+    const [red, green, blue] = this._renderersWaitingForWebGL
+      .get(viewport.id)
+      .getBackground();
+
+    this.fillCanvasWithBackgroundColor(viewport.canvas, [red, green, blue]);
+  }
+
+  /**
+   * Gives a viewport that waits for WebGL its place in a WebGL context, for
+   * a caller that draws with vtk.js in it. Any other viewport stays as it
+   * is.
+   */
+  protected _attachIfWaitingForWebGL(viewportId: string | undefined): void {
+    if (!viewportId || !this._renderersWaitingForWebGL?.has(viewportId)) {
+      return;
+    }
+
+    const viewport = this.getViewport<EngineViewport>(viewportId);
+
+    if (viewport) {
+      this._attachViewportWaitingForWebGL(viewport);
+    }
   }
 
   /**
@@ -997,6 +1133,18 @@ abstract class BaseRenderingEngine {
   protected abstract addVtkjsDrivenViewport(
     viewportInputEntry: InternalViewportInput,
     offscreenCanvasProperties?: unknown
+  ): void;
+
+  /**
+   * Gives a viewport that waits for WebGL its place in the WebGL context of
+   * the engine, with the renderer that it has had since its mount, which
+   * keeps its props and its camera. The engine makes its WebGL window when
+   * it has none yet.
+   *
+   * @param viewport - A viewport whose renderer waits for WebGL
+   */
+  protected abstract _attachViewportWaitingForWebGL(
+    viewport: EngineViewport
   ): void;
 
   /**

@@ -215,46 +215,6 @@ describe('RenderingEngineAPI -- ', () => {
       expect(renderingEngine.getViewports().length).toBe(0);
     });
 
-    it('draws every planar viewport through the first WebGL context of the pool', function () {
-      createViewports(renderingEngine, [
-        { viewportId: 'planar1' },
-        { viewportId: 'planar2' },
-        { viewportId: 'planar3' },
-      ]);
-      createViewports(renderingEngine, {
-        viewportId: 'planar4',
-        useEnableElement: true,
-      });
-
-      const pool = renderingEngine._implementation.contextPool;
-
-      expect(pool.getContextCount()).toBeGreaterThan(1);
-      // A slot exists for every configured context, but only a slot that
-      // draws may allocate one. vtk.js exposes its existing context here.
-      const allocated = pool
-        .getAllContexts()
-        .map((window) => window.getOpenGLRenderWindow().getContext())
-        .filter(Boolean);
-      expect(allocated.length).toBe(1);
-      ['planar1', 'planar2', 'planar3', 'planar4'].forEach((viewportId) => {
-        expect(pool.getContextIndexForViewport(viewportId)).toBe(0);
-      });
-    });
-
-    it('releases the private WebGL context on engine destruction even if the caller keeps a reference', function () {
-      createViewports(renderingEngine, { viewportId: axialViewportId });
-      const pool = renderingEngine._implementation.contextPool;
-      const gl = pool.getAllContexts()[0].getOpenGLRenderWindow().getContext();
-      expect(gl.isContextLost()).toBe(false);
-      const canRelease = gl.getExtension('WEBGL_lose_context');
-
-      renderingEngine.destroy();
-
-      if (canRelease) {
-        expect(gl.isContextLost()).toBe(true);
-      }
-    });
-
     it('gives the next ECG viewport for ViewportType.ECG when using enableElement', function () {
       createViewports(renderingEngine, {
         viewportId: customOrientationViewportId,
@@ -303,6 +263,109 @@ describe('RenderingEngineAPI -- ', () => {
       });
 
       expect(() => renderingEngine.resize()).not.toThrow();
+    });
+  });
+
+  // The pool holds the WebGL contexts of what WebGL draws, so each suite
+  // pins its backend, also in the run with CPU rendering forced.
+  describe('The WebGL context pool with the GPU backend:', function () {
+    let renderingEngine;
+
+    beforeEach(function () {
+      const testEnv = setupTestEnvironment({
+        renderingEngineId,
+        renderBackend: 'gpu',
+      });
+      renderingEngine = testEnv.renderingEngine;
+    });
+
+    afterEach(function () {
+      cleanupTestEnvironment({
+        renderingEngineId,
+      });
+    });
+
+    it('draws every planar viewport through the first WebGL context of the pool', function () {
+      createViewports(renderingEngine, [
+        { viewportId: 'planar1' },
+        { viewportId: 'planar2' },
+        { viewportId: 'planar3' },
+      ]);
+      createViewports(renderingEngine, {
+        viewportId: 'planar4',
+        useEnableElement: true,
+      });
+
+      const pool = renderingEngine._implementation.contextPool;
+
+      expect(pool.getContextCount()).toBeGreaterThan(1);
+      // A slot exists for every configured context, but only a slot that
+      // draws may allocate one. vtk.js exposes its existing context here.
+      const allocated = pool
+        .getAllContexts()
+        .map((window) => window.getOpenGLRenderWindow().getContext())
+        .filter(Boolean);
+      expect(allocated.length).toBe(1);
+      ['planar1', 'planar2', 'planar3', 'planar4'].forEach((viewportId) => {
+        expect(pool.getContextIndexForViewport(viewportId)).toBe(0);
+      });
+    });
+
+    it('releases the private WebGL context on engine destruction even if the caller keeps a reference', function () {
+      createViewports(renderingEngine, { viewportId: axialViewportId });
+      const pool = renderingEngine._implementation.contextPool;
+      const gl = pool.getAllContexts()[0].getOpenGLRenderWindow().getContext();
+      expect(gl.isContextLost()).toBe(false);
+      const canRelease = gl.getExtension('WEBGL_lose_context');
+
+      renderingEngine.destroy();
+
+      if (canRelease) {
+        expect(gl.isContextLost()).toBe(true);
+      }
+    });
+  });
+
+  describe('The WebGL context pool with the CPU backend:', function () {
+    let renderingEngine;
+
+    beforeEach(function () {
+      const testEnv = setupTestEnvironment({
+        renderingEngineId,
+        renderBackend: 'cpu',
+      });
+      renderingEngine = testEnv.renderingEngine;
+    });
+
+    afterEach(function () {
+      cleanupTestEnvironment({
+        renderingEngineId,
+      });
+    });
+
+    it('makes no pool and no WebGL context for planar viewports, and makes them for a 3D viewport', function () {
+      createViewports(renderingEngine, [
+        { viewportId: 'planar1' },
+        { viewportId: 'planar2' },
+      ]);
+      renderingEngine.render();
+
+      expect(renderingEngine._implementation.contextPool).toBeUndefined();
+
+      createViewports(renderingEngine, {
+        viewportId: 'volume3d',
+        viewportType: ViewportType.VOLUME_3D,
+        orientation: Enums.OrientationAxis.CORONAL,
+        useEnableElement: true,
+      });
+
+      const pool = renderingEngine._implementation.contextPool;
+      const gl = pool.getAllContexts()[0].getOpenGLRenderWindow().getContext();
+
+      expect(gl).toBeTruthy();
+      expect(pool.getContextIndexForViewport('volume3d')).toBe(0);
+      expect(pool.getContextIndexForViewport('planar1')).toBeUndefined();
+      expect(pool.getContextIndexForViewport('planar2')).toBeUndefined();
     });
   });
 });

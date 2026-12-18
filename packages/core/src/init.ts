@@ -9,6 +9,7 @@ import type {
 import CentralizedWebWorkerManager from './webWorkerManager/webWorkerManager';
 import {
   getRenderingCapabilities,
+  setCpuRenderingChosenReader,
   setMaxTextureEdgeReader,
 } from './utilities/renderingCapabilities';
 import isIOS from './utilities/isIOS';
@@ -116,6 +117,7 @@ let config: Cornerstone3DConfig = {
 setMaxTextureEdgeReader(
   () => config.rendering?.autoGpuSettings?.maxTextureEdge
 );
+setCpuRenderingChosenReader(() => getRenderBackend() === RenderBackends.CPU);
 
 let webWorkerManager: CentralizedWebWorkerManager | null = null;
 
@@ -160,7 +162,12 @@ function init(configuration = config): boolean {
   if (isIOS()) {
     if (configuration.rendering?.preferSizeOverAccuracy) {
       config.rendering.preferSizeOverAccuracy = true;
-    } else if (!_hasNorm16TextureSupport()) {
+    } else if (
+      // The texture probe of this check opens a WebGL context, which CPU
+      // rendering does not need.
+      getRenderBackend() !== RenderBackends.CPU &&
+      !_hasNorm16TextureSupport()
+    ) {
       log.info(
         'norm16 texture not supported, you can turn on the preferSizeOverAccuracy flag to use native data type, but be aware of the inaccuracy of the rendering in high bits'
       );
@@ -237,7 +244,9 @@ function getRenderBackend(): RenderBackendValue {
  * Whether init() found no WebGL on this device. The rendering engines then
  * make no WebGL context, and the 'auto' render backend draws on the CPU. It
  * is the decision of the library: an application that wants the CPU on a
- * device with WebGL sets `rendering.planar.renderBackend` to 'cpu'.
+ * device with WebGL sets `rendering.planar.renderBackend` to 'cpu', and the
+ * engines then make no WebGL context either until a viewport draws through
+ * WebGL.
  * @internal
  */
 function isWebGLUnavailable(): boolean {

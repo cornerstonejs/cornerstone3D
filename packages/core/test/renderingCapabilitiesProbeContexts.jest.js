@@ -12,6 +12,7 @@ import {
   resetRenderingCapabilities,
 } from '../src/utilities/renderingCapabilities';
 import { probeRenderingLimits } from '../src/utilities/textureSupport';
+import { init, resetInitialization } from '../src/init';
 
 jest.mock('../src/utilities/textureSupport', () => ({
   ...jest.requireActual('../src/utilities/textureSupport'),
@@ -253,6 +254,71 @@ describe('The contexts of the capability probe', () => {
     expect(probeRenderingLimits).not.toHaveBeenCalled();
     expect(made.webgl2).toHaveLength(0);
     expect(made['2d']).toHaveLength(0);
+  });
+
+  it('with CPU rendering chosen, init() opens one WebGL context, releases it at once, and measures nothing in the idle periods', () => {
+    resetInitialization();
+
+    try {
+      init({ rendering: { planar: { renderBackend: 'cpu' } } });
+
+      expect(made.webgl2).toHaveLength(1);
+      expect(made.webgl2[0].gl.lost).toBe(1);
+
+      idleCallbacks.forEach((callback) => callback());
+
+      expect(probeRenderingLimits).not.toHaveBeenCalled();
+      expect(made.webgl2).toHaveLength(1);
+      expect(made['2d']).toHaveLength(0);
+    } finally {
+      resetInitialization();
+    }
+  });
+
+  it.each([
+    ['cpu', 0],
+    ['auto', 1],
+  ])(
+    'on iOS with the %s backend, init() runs the texture probe of its norm16 check %d times',
+    (renderBackend, probes) => {
+      const platform = Object.getOwnPropertyDescriptor(navigator, 'platform');
+
+      Object.defineProperty(navigator, 'platform', {
+        value: 'iPhone',
+        configurable: true,
+      });
+      resetInitialization();
+
+      try {
+        init({ rendering: { planar: { renderBackend } } });
+
+        expect(probeRenderingLimits).toHaveBeenCalledTimes(probes);
+      } finally {
+        if (platform) {
+          Object.defineProperty(navigator, 'platform', platform);
+        } else {
+          delete navigator.platform;
+        }
+        resetInitialization();
+      }
+    }
+  );
+
+  it('with the GPU, init() leaves the formats and the canvas copy to the idle periods', () => {
+    resetInitialization();
+
+    try {
+      init({ rendering: { planar: { renderBackend: 'auto' } } });
+
+      expect(made.webgl2).toHaveLength(1);
+
+      idleCallbacks.forEach((callback) => callback());
+
+      expect(probeRenderingLimits).toHaveBeenCalledTimes(1);
+      expect(made.webgl2).toHaveLength(2);
+    } finally {
+      resetInitialization();
+    }
   });
 
   it('reports no canvas copy without WebGL, and schedules no idle work', () => {

@@ -50,11 +50,18 @@ function vtkOffscreenMultiRenderWindow(publicAPI, model) {
   model.interactor.setEnableRender(true);
 
   publicAPI.addRenderer = ({ viewport, id, background }) => {
-    const renderer = vtkRenderer.newInstance({
-      viewport,
-      background: background || model.background,
-    });
+    publicAPI.adoptRenderer(
+      id,
+      vtkRenderer.newInstance({
+        viewport,
+        background: background || model.background,
+      })
+    );
+  };
 
+  // A viewport that drew without WebGL until now keeps its renderer, with
+  // its props and camera, when it starts to draw through this window.
+  publicAPI.adoptRenderer = (id, renderer) => {
     model.renderWindow.addRenderer(renderer);
     model.rendererMap[id] = renderer;
   };

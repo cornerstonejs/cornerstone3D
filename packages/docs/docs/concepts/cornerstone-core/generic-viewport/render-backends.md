@@ -40,6 +40,20 @@ after prompting the user.
 `getRenderBackend()` returns the configured preference;
 `getEffectiveRenderBackend()` returns the resolved concrete backend.
 
+### WebGL Contexts With The CPU Backend
+
+A planar viewport that draws on the CPU needs no WebGL context. A rendering
+engine made, or a planar viewport mounted, while the backend resolves to
+`'cpu'` makes none: the engine makes its context when a viewport draws
+through WebGL, a 3D viewport at its mount, or a planar viewport when the GPU
+draws one of its display sets (`setRenderBackend('gpu')` or `'auto'`, a
+display set pinned with `renderBackend: 'gpu'`, the restore of a lost
+context). The viewport keeps its `getRenderer()`. `init()` opens one WebGL
+context, which it releases at once, to find out whether the device has
+WebGL, which `'auto'` and the render plan read. With `'auto'` or `'gpu'`, an
+engine has its context from its first planar viewport, also when that
+viewport pins its display sets to the CPU.
+
 ## Registering A Custom Backend
 
 :::caution Experimental

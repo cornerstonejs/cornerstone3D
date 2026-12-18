@@ -19,6 +19,8 @@ import type {
   InternalViewportInput,
   NormalizedViewportInput,
 } from '../types/IViewport';
+import type { VtkOffscreenMultiRenderWindow } from '../types';
+import type vtkRenderer from '@kitware/vtk.js/Rendering/Core/Renderer';
 import { getViewportClassForInput } from './helpers/viewportTypeToViewportClass';
 import { isCanvasContextLost } from './helpers/canvasRecovery';
 import copyWebGLCanvasToCanvas from './helpers/copyWebGLCanvasToCanvas';
@@ -37,6 +39,14 @@ function sizeCanvasToElement(canvas: HTMLCanvasElement): void {
   canvas.width = width;
   canvas.height = height;
 }
+
+/**
+ * The offscreen window, which also takes in the renderer that a viewport
+ * had before it drew through WebGL (`adoptRenderer`).
+ */
+type RenderWindowThatAdopts = VtkOffscreenMultiRenderWindow & {
+  adoptRenderer: (id: string, renderer: vtkRenderer) => void;
+};
 
 interface ViewportDisplayCoords {
   sxStartDisplayCoords: number;
@@ -113,6 +123,81 @@ class TiledRenderingEngine extends BaseRenderingEngine {
   }
 
   /**
+   * The viewports that vtk.js draws in the offscreen window: those of the
+   * vtk.js pipeline, except the viewports that wait for WebGL.
+   */
+  private _getViewportsDrawnInWindow(): EngineViewport[] {
+    return this._getViewportsAsArray().filter(
+      (vp) =>
+        viewportTypeUsesCustomRenderingPipeline(vp.type) === false &&
+        !this._renderersWaitingForWebGL.has(vp.id)
+    );
+  }
+
+  /**
+   * Gives a viewport that waited for WebGL its part of the offscreen canvas,
+   * as a viewport that the GPU draws gets it at its mount, with the renderer
+   * that it has had since its mount. The engine makes its window now when
+   * it has none; the first render of the window makes the WebGL context.
+   */
+  protected _attachViewportWaitingForWebGL(viewport: EngineViewport): void {
+    const renderer = this._renderersWaitingForWebGL.get(viewport.id);
+
+    if (!renderer) {
+      return;
+    }
+
+    this._renderersWaitingForWebGL.delete(viewport.id);
+    this.ensureOffscreenResources();
+
+    const viewports = this._getViewportsDrawnInWindow();
+    // The window renders when it fits its canvas, before the renderer joins,
+    // as at a mount.
+    const { offScreenCanvasWidth, offScreenCanvasHeight } =
+      this._resizeOffScreenCanvas(
+        viewports.map((vp) => getOrCreateCanvas(vp.element))
+      );
+
+    (this.offscreenMultiRenderWindow as RenderWindowThatAdopts).adoptRenderer(
+      viewport.id,
+      renderer
+    );
+    this._resize(viewports, offScreenCanvasWidth, offScreenCanvasHeight);
+  }
+
+  /**
+   * The frame of a viewport that waits for WebGL and has nothing for WebGL
+   * to draw: what the copy of a frame of its empty renderer gives, its
+   * background, with no WebGL context.
+   */
+  private _renderWithoutWebGL(
+    viewport: EngineViewport
+  ): EventTypes.ImageRenderedEventDetail {
+    const {
+      element,
+      canvas,
+      id: viewportId,
+      renderingEngineId,
+      suppressEvents,
+    } = viewport;
+
+    if (isCanvasContextLost(canvas.getContext('2d'))) {
+      this._skippedByLostContext.add(viewportId);
+      return;
+    }
+
+    this._fillWithBackgroundOfRenderer(viewport);
+
+    return {
+      element,
+      suppressEvents,
+      viewportId,
+      renderingEngineId,
+      viewportStatus: viewport.viewportStatus,
+    };
+  }
+
+  /**
    * Renders once more every viewport that vtk.js draws, after the browser
    * restored the WebGL context of the offscreen canvas. The GL objects of that
    * context were dropped before this runs, so the render builds them again
@@ -152,16 +237,21 @@ class TiledRenderingEngine extends BaseRenderingEngine {
   protected enableVTKjsDrivenViewport(
     viewportInputEntry: NormalizedViewportInput
   ) {
+    const canvas = getOrCreateCanvas(viewportInputEntry.element);
+
+    sizeCanvasToElement(canvas);
+
+    // A viewport that waits for WebGL takes no part of the offscreen canvas.
+    if (this._waitsForWebGL(viewportInputEntry)) {
+      this.addVtkjsDrivenViewport({ ...viewportInputEntry, canvas });
+      return;
+    }
+
     this.ensureOffscreenResources();
-    const viewports = this._getViewportsAsArray();
-    const viewportsDrivenByVtkJs = viewports.filter(
-      (vp) => viewportTypeUsesCustomRenderingPipeline(vp.type) === false
-    );
+    const viewportsDrivenByVtkJs = this._getViewportsDrawnInWindow();
 
     const canvasesDrivenByVtkJs = viewportsDrivenByVtkJs.map((vp) => vp.canvas);
 
-    const canvas = getOrCreateCanvas(viewportInputEntry.element);
-    sizeCanvasToElement(canvas);
     canvasesDrivenByVtkJs.push(canvas);
 
     // 2.c Calculating the new size for offScreen Canvas
@@ -189,6 +279,12 @@ class TiledRenderingEngine extends BaseRenderingEngine {
   /**
    *  Adds a viewport driven by vtk.js to the `RenderingEngine`.
    *
+   * A planar viewport mounted while CPU rendering is chosen waits for WebGL:
+   * it gets a renderer of its own and no part of the offscreen canvas until
+   * it draws through WebGL (`_attachViewportWaitingForWebGL`), so a viewport
+   * that draws on the CPU makes no WebGL context. Its callers then pass no
+   * `offscreenCanvasProperties`.
+   *
    * @param viewportInputEntry - Information object used to construct and enable the viewport.
    * @param options - Options object used to configure the viewport.
    * @param options.offScreenCanvasWidth - The width of the offscreen canvas.
@@ -203,7 +299,6 @@ class TiledRenderingEngine extends BaseRenderingEngine {
       xOffset: number;
     }
   ): void {
-    this.ensureOffscreenResources();
     const { element, canvas, viewportId, type, defaultOptions } =
       viewportInputEntry;
 
@@ -214,38 +309,48 @@ class TiledRenderingEngine extends BaseRenderingEngine {
     // (scroll, pinch-zoom, double-tap zoom). Restored in _resetViewport.
     setElementTouchActionNone(element);
 
-    const { offScreenCanvasWidth, offScreenCanvasHeight, xOffset } =
-      offscreenCanvasProperties;
+    let place: Pick<ViewportDisplayCoords, 'sx' | 'sy' | 'sWidth' | 'sHeight'>;
 
-    // 1. Calculate the size of location of the viewport on the offScreen canvas
-    const {
-      sxStartDisplayCoords,
-      syStartDisplayCoords,
-      sxEndDisplayCoords,
-      syEndDisplayCoords,
-      sx,
-      sy,
-      sWidth,
-      sHeight,
-    } = this._getViewportCoordsOnOffScreenCanvas(
-      viewportInputEntry,
-      offScreenCanvasWidth,
-      offScreenCanvasHeight,
-      xOffset
-    );
-    // 2. Add a renderer to the offScreenMultiRenderWindow
-    this.offscreenMultiRenderWindow.addRenderer({
-      viewport: [
+    if (this._waitsForWebGL(viewportInputEntry)) {
+      this._addRendererWaitingForWebGL(viewportId, defaultOptions.background);
+      place = { sx: 0, sy: 0, sWidth: canvas.width, sHeight: canvas.height };
+    } else {
+      this.ensureOffscreenResources();
+
+      const { offScreenCanvasWidth, offScreenCanvasHeight, xOffset } =
+        offscreenCanvasProperties;
+
+      // 1. Calculate the size of location of the viewport on the offScreen canvas
+      const {
         sxStartDisplayCoords,
         syStartDisplayCoords,
         sxEndDisplayCoords,
         syEndDisplayCoords,
-      ],
-      id: viewportId,
-      background: defaultOptions.background
-        ? defaultOptions.background
-        : [0, 0, 0],
-    });
+        sx,
+        sy,
+        sWidth,
+        sHeight,
+      } = this._getViewportCoordsOnOffScreenCanvas(
+        viewportInputEntry,
+        offScreenCanvasWidth,
+        offScreenCanvasHeight,
+        xOffset
+      );
+      // 2. Add a renderer to the offScreenMultiRenderWindow
+      this.offscreenMultiRenderWindow.addRenderer({
+        viewport: [
+          sxStartDisplayCoords,
+          syStartDisplayCoords,
+          sxEndDisplayCoords,
+          syEndDisplayCoords,
+        ],
+        id: viewportId,
+        background: defaultOptions.background
+          ? defaultOptions.background
+          : [0, 0, 0],
+      });
+      place = { sx, sy, sWidth, sHeight };
+    }
 
     // 3. ViewportInput to be passed to a stack/volume viewport
     const viewportInput = {
@@ -254,10 +359,7 @@ class TiledRenderingEngine extends BaseRenderingEngine {
       renderingEngineId: this.id,
       type,
       canvas,
-      sx,
-      sy,
-      sWidth,
-      sHeight,
+      ...place,
       defaultOptions: defaultOptions || {},
     } as ViewportInput;
 
@@ -304,9 +406,21 @@ class TiledRenderingEngine extends BaseRenderingEngine {
       // Ensure the canvas size includes any scaling due to device pixel ratio
       vtkDrivenCanvases.forEach(sizeCanvasToElement);
 
+      // A viewport that waits for WebGL takes no part of the offscreen canvas.
+      const waits = viewportInputEntries.map((entry) =>
+        this._waitsForWebGL(entry)
+      );
+      const drawnCanvases = vtkDrivenCanvases.filter((_, i) => !waits[i]);
+
       // 2. Set canvas size based on height and sum of widths
-      const { offScreenCanvasWidth, offScreenCanvasHeight } =
-        this._resizeOffScreenCanvas(vtkDrivenCanvases);
+      let offScreenCanvasWidth = 0;
+      let offScreenCanvasHeight = 0;
+
+      if (drawnCanvases.length) {
+        this.ensureOffscreenResources();
+        ({ offScreenCanvasWidth, offScreenCanvasHeight } =
+          this._resizeOffScreenCanvas(drawnCanvases));
+      }
 
       /*
           TODO: Commenting this out until we can mock the Canvas usage in the tests (or use jsdom?)
@@ -324,6 +438,11 @@ class TiledRenderingEngine extends BaseRenderingEngine {
           ...vtkDrivenViewportInputEntry,
           canvas,
         };
+
+        if (waits[i]) {
+          this.addVtkjsDrivenViewport(internalViewportEntry);
+          continue;
+        }
 
         this.addVtkjsDrivenViewport(internalViewportEntry, {
           offScreenCanvasWidth,
@@ -359,17 +478,28 @@ class TiledRenderingEngine extends BaseRenderingEngine {
     // reset the canvas size to the client size
     canvasesDrivenByVtkJs.forEach(sizeCanvasToElement);
 
-    if (canvasesDrivenByVtkJs.length) {
+    // A viewport that waits for WebGL takes no part of the offscreen canvas:
+    // it keeps the size of its canvas.
+    const waits = (vp: EngineViewport) =>
+      this._renderersWaitingForWebGL.has(vp.id);
+    const drawnViewports = vtkDrivenViewports.filter((vp) => !waits(vp));
+
+    vtkDrivenViewports.filter(waits).forEach((vp) => {
+      vp.sx = 0;
+      vp.sy = 0;
+      vp.sWidth = vp.canvas.width;
+      vp.sHeight = vp.canvas.height;
+    });
+
+    if (drawnViewports.length) {
       // 1. Recalculate and resize the offscreen canvas size
       const { offScreenCanvasWidth, offScreenCanvasHeight } =
-        this._resizeOffScreenCanvas(canvasesDrivenByVtkJs);
+        this._resizeOffScreenCanvas(
+          drawnViewports.map((vp) => getOrCreateCanvas(vp.element))
+        );
 
       // 2. Recalculate the viewports location on the off screen canvas
-      this._resize(
-        vtkDrivenViewports,
-        offScreenCanvasWidth,
-        offScreenCanvasHeight
-      );
+      this._resize(drawnViewports, offScreenCanvasWidth, offScreenCanvasHeight);
     }
 
     vtkDrivenViewports.forEach((vp) => {
@@ -405,6 +535,17 @@ class TiledRenderingEngine extends BaseRenderingEngine {
     const eventDetailArray = [];
     const renderedViewports: EngineViewport[] = [];
     try {
+      // A flagged viewport that waited for WebGL and now draws through it
+      // joins the window first, so the one draw call draws it too.
+      this._getViewportsAsArray().forEach((viewport) => {
+        if (
+          this._needsRender.has(viewport.id) &&
+          this._drawsThroughWebGL(viewport)
+        ) {
+          this._attachViewportWaitingForWebGL(viewport);
+        }
+      });
+
       if (this.offscreenMultiRenderWindow) {
         this.performVtkDrawCall();
       }
@@ -510,6 +651,8 @@ class TiledRenderingEngine extends BaseRenderingEngine {
     }
     if (viewportTypeUsesCustomRenderingPipeline(viewport.type) === true) {
       eventDetail = renderCustomPipelineViewport(viewport);
+    } else if (this._renderersWaitingForWebGL?.has(viewport.id)) {
+      eventDetail = this._renderWithoutWebGL(viewport);
     } else {
       if (!this.offscreenMultiRenderWindow) {
         throw new Error(
