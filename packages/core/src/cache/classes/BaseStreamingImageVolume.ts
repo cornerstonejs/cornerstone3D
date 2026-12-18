@@ -36,6 +36,7 @@ import autoLoad from '../../utilities/autoLoad';
 import triggerEvent from '../../utilities/triggerEvent';
 import ImageVolume from './ImageVolume';
 import ProgressiveRetrieveImages from '../../loaders/ProgressiveRetrieveImages';
+import untilImageCached from '../../loaders/untilImageCached';
 import { canRenderFloatTextures } from '../../init';
 import { loadAndCacheImage } from '../../loaders/imageLoader';
 import { coreLog } from '../../utilities/logger';
@@ -778,14 +779,15 @@ export class BaseStreamingImageVolume
 
     // `successCallback` marks the frame with the quality of the delivery, and
     // `listenForCachedImages` marks it again when the image reaches the cache.
-    const uncompressedIterator = ProgressiveIterator.as(
-      loadAndCacheImage(imageId, options)
-    );
+    const loaded = loadAndCacheImage(imageId, options);
+    const uncompressedIterator = ProgressiveIterator.as(loaded);
 
     return uncompressedIterator.forEach(
-      (image) => {
-        // scalarData is the volume container we are progressively loading into
-        // image is the pixelData decoded from workers in cornerstoneDICOMImageLoader
+      async (image, done) => {
+        if (done) {
+          // This volume reads its voxels from the cache.
+          await untilImageCached(loaded);
+        }
         this.successCallback(imageId, image);
       },
       (error, done) => this.errorCallback(imageId, done, error)

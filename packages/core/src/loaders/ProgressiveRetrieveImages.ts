@@ -22,6 +22,7 @@ import { ImageQualityStatus, RequestType, Events } from '../enums';
 import cache from '../cache/cache';
 import eventTarget from '../eventTarget';
 import { fillNearbyFrames } from './fillNearbyFrames';
+import untilImageCached from './untilImageCached';
 import { coreLog } from '../utilities/logger';
 import { getLossyDownsampling } from '../init';
 
@@ -209,6 +210,12 @@ class ProgressiveRetrieveImagesInstance {
           // We already have a better status, so don't update it
           this.updateStageStatus(request.stage, null, true);
           return;
+        }
+
+        if (done) {
+          // A volume reads its voxels from the cache. The nearby copies of
+          // this image wait with it, so one IMAGE_VOLUME_MODIFIED covers both.
+          await untilImageCached(loadedPromise);
         }
 
         this.listener.successCallback(imageId, image);
