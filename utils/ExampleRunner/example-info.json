@@ -652,6 +652,10 @@
         "name": "Reconstruct a CT Series",
         "description": "Compare acquired images with sagittal and coronal views. Inspect how crosshairs or a slab affect rendering."
       },
+      "mprCpuBackend": {
+        "name": "MPR on the CPU",
+        "description": "Pin the CPU render backend for the acquisition plane and two reformats of a CT, with or without WebGL, and read each render plan."
+      },
       "overlayGrid": {
         "name": "Overlay Grid",
         "description": "Demonstrate overlay grid tool usage with three viewports one for each orientation"
