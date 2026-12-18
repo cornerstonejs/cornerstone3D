@@ -76,6 +76,7 @@ _(Chrome memory is sampled every 100 ms across all browser processes.)_
 
 ## Bit-exact parity with the original
 
-Tests run `@icr/polyseg-wasm` 0.4.0 side by side with the new module and require
-bit-for-bit identical output arrays on both SIMD and scalar paths. All 121 test
-cases matched across Chrome, Edge, Firefox, and WebKit.
+A package test runs `@icr/polyseg-wasm` 0.4.0 side by side with the new module
+on every pull request and requires bit-for-bit identical output arrays on both
+SIMD and scalar paths. During development the same comparison passed all 121
+cases in Chrome, Edge, Firefox, and WebKit.
