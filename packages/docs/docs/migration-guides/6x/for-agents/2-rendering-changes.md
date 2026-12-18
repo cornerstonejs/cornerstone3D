@@ -3403,7 +3403,9 @@ memory and CPU image data separately.
   either path. In 5.x a next viewport on the CPU drew the labelmap added last
   on top.
 
-Not equal yet: a slab through the whole volume is not drawn on the CPU.
+Not equal yet: the CPU samples a slab in steps of at most 200 million voxel
+samples. A deeper slab, such as one through the whole volume, is drawn coarser,
+and the render plan of its layer reports `slabTooLarge`.
 
 ## A labelmap fill is drawn with the configured alpha
 
