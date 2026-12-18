@@ -10,6 +10,7 @@ import {
   RectangleROITool,
   RectangleROIStartEndThresholdTool,
   ToolGroupManager,
+  VideoRedactionTool,
   measurementTargetFilters,
 } from '../src';
 import { resetDisplay } from '../src/display';
@@ -255,6 +256,20 @@ describe('identity and labels', () => {
 });
 
 describe('getMeasurements', () => {
+  it('gives an empty list, without an error, for a tool that keeps no measurements', () => {
+    addTool(VideoRedactionTool);
+    const box = addRecord('VR1', VideoRedactionTool.toolName, {
+      'imageId:a': { area: 4, mean: 1, stdDev: 0 },
+    });
+    const viewport = {
+      id: 'video-pane',
+      renderingEngineId: 'engine',
+      getViewReferenceId: () => 'imageId:a',
+    };
+    expect(box.getMeasurements()).toEqual([]);
+    expect(box.getMeasurements({ viewport })).toEqual([]);
+  });
+
   it('reads one Length, including a length of zero', () => {
     const line = addRecord('L1', 'Length', {
       'imageId:a': { length: 5, unit: 'mm', statsArray: [] },

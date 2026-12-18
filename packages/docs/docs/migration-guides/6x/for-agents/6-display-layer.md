@@ -933,6 +933,8 @@ copies. Each result has `toolName`, a `targetId` and the values of the
 tool, such as `length` and `unit` for a Length, or `area`, `areaUnit`,
 `mean`, `max` and `modalityUnit` for a rectangle ROI. Check `toolName`
 before reading the values. Compare a `targetId`, but do not parse it.
+A tool that keeps no measurements, such as `VideoRedactionTool`, whose
+box hides part of a video, gives an empty list and no error.
 
 - Without options, the list has every current result. With `{ viewport }`,
   it has the results of the targets that the viewport measures. The tool
